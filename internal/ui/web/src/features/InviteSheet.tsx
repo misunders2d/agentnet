@@ -114,7 +114,10 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
   const [guestCheck,setGuestCheck]=useState<T.GuestCheck|null>(null);
   const [checkError,setCheckError]=useState("");
   useEffect(()=>{let alive=true;setGuestCheck(null);setCheckError("");if(route==="guest"&&c?.person?.address&&t)store.api.checkGuest({conv:t.id,host:c.person.address}).then(v=>{if(alive)setGuestCheck(v);}).catch(e=>{if(alive)setCheckError(errorText(e));});return()=>{alive=false;};},[route,c?.key,t?.id]);
-  const list = useMemo(() => (contentReady && t ? shareable(t).filter((m) => (topic === undefined || (m.topic || "") === topic) && (!guest && (route === "group" || t.kind === "group") ? !!m.group_ref : true)) : []), [t, route, topic, guest, contentReady]);
+  // Group history carried to people needs an exact group_ref; an agent's grant
+  // names messages by id, so other agents' messages and their files count too.
+  const needsGroupRef = !guest && (route === "group" || (t?.kind === "group" && (route !== "agent" || teamHistory)));
+  const list = useMemo(() => (contentReady && t ? shareable(t).filter((m) => (topic === undefined || (m.topic || "") === topic) && (needsGroupRef ? !!m.group_ref : true)) : []), [t, topic, needsGroupRef, contentReady]);
   const cap = t?.kind === "group" && teamPeople.length > 0 && teamHistory ? capFor("group") : route ? capFor(route) : 200;
   const max = Math.min(cap, list.length);
   const count = Math.min(recent, max);

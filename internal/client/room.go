@@ -176,9 +176,19 @@ type roomCause struct {
 	human                                  *envelope.HumanTurn
 }
 
+// An edit of a running request is run as a local follow-up job (requestEditJob).
+// It is the same signed request: a cause naming that job resolves to the
+// original, and an active follow-up keeps the original's chain active.
 func roomCauseIn(q dbq, conv, ref, self, fp string) (roomCause, error) {
 	var c roomCause
 	var target, human string
+	var parent string
+	switch err := q.QueryRow(`SELECT reply_to FROM inbox WHERE conv=? AND (id=? OR lid=?) AND sub=? AND reply_to IS NOT NULL LIMIT 1`, conv, ref, ref, requestEditJob).Scan(&parent); {
+	case err == nil:
+		ref = parent
+	case !errors.Is(err, sql.ErrNoRows):
+		return c, err
+	}
 	rows, err := q.Query(`SELECT lid,sender,coalesce(verified_by,''),kind,coalesce(pid,''),coalesce(reply_to,''),state,coalesce(target,''),coalesce(human,'') FROM inbox WHERE conv=? AND (id=? OR lid=?) AND verified_by IS NOT NULL AND sub IS NULL AND kind IN ('question','task') AND target IS NOT NULL
  UNION ALL SELECT lid,?, ?,kind,coalesce(pid,''),coalesce(reply_to,''),state,coalesce(target,''),coalesce(human,'') FROM outbox WHERE conv=? AND (id=? OR lid=?) AND sub IS NULL AND kind IN ('question','task') AND target IS NOT NULL`, conv, ref, ref, self, fp, conv, ref, ref)
 	if err != nil {
@@ -205,6 +215,16 @@ func roomCauseIn(q dbq, conv, ref, self, fp string) (roomCause, error) {
 	}
 	if !found {
 		return c, sql.ErrNoRows
+	}
+	rows.Close()
+	if c.state != stateRunning && c.state != stateHelpersWaiting {
+		var edit string
+		err = q.QueryRow(`SELECT e.state FROM inbox e JOIN inbox p ON p.id=e.reply_to WHERE p.conv=? AND p.lid=? AND p.replica=0 AND e.sub=? AND e.state IN (?,?) LIMIT 1`, conv, c.id, requestEditJob, stateRunning, stateHelpersWaiting).Scan(&edit)
+		if err == nil {
+			c.state = edit
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return c, err
+		}
 	}
 	if target != "" {
 		if err = json.Unmarshal([]byte(target), &c.target); err != nil {
@@ -386,7 +406,8 @@ func roomLocalParent(q dbq, r agentReq, self, fp string) (string, error) {
 		seen[c.id] = true
 		if c.target != nil && c.target.Address == self && c.target.Fingerprint == fp {
 			var id, state string
-			err = q.QueryRow(`SELECT id, state FROM inbox WHERE conv=? AND lid=? AND replica=0 AND state IN ('running',?)`, r.Conv, c.id, stateHelpersWaiting).Scan(&id, &state)
+			// The original or its running edit follow-up (roomCauseIn).
+			err = q.QueryRow(`SELECT id, state FROM inbox WHERE conv=? AND replica=0 AND state IN ('running',?) AND (lid=? OR sub=? AND reply_to IN (SELECT id FROM inbox WHERE conv=? AND lid=? AND replica=0)) ORDER BY sub IS NULL LIMIT 1`, r.Conv, stateHelpersWaiting, c.id, requestEditJob, r.Conv, c.id).Scan(&id, &state)
 			if err == nil && state == stateHelpersWaiting {
 				return "", nil // no process holds its lanes: the ask back runs on its own
 			}
