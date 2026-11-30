@@ -53,8 +53,8 @@ func TestRunJobProposal(t *testing.T) {
 	}
 }
 
-// A cut-off proposal is never sent: the person sees it instead.
-func TestTruncatedProposalNeedsHuman(t *testing.T) {
+// The exact task in a proposal has to fit inline before it can be confirmed.
+func TestOversizedProposalNeedsHuman(t *testing.T) {
 	st := installStub(t, "proposebig")
 	w := newWorld(t, "")
 	setResponder(t, w.bob, "stub", st.dir, time.Minute)
@@ -68,12 +68,12 @@ func TestTruncatedProposalNeedsHuman(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitState(t, w.bob, q.ID, stateNeedHuman)
-	if row := inboxRow(t, w.bob, q.ID); !strings.Contains(row.Detail, "cut off") {
-		t.Fatalf("detail %q", row.Detail)
+	if row := inboxRow(t, w.bob, q.ID); !strings.Contains(row.Detail, "too large for an inline proposal") || !strings.HasSuffix(row.Detail, strings.Repeat("x", 300000)) {
+		t.Fatalf("complete proposal missing from the local detail (%d bytes)", len(row.Detail))
 	}
 	time.Sleep(200 * time.Millisecond)
 	if m, ok := findReply(w.alice, q.ID); ok {
-		t.Fatalf("a cut-off proposal was sent: %+v", m)
+		t.Fatalf("an oversized proposal was sent: %s", m.ID)
 	}
 }
 

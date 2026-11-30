@@ -960,9 +960,6 @@ func (a *Agent) finishAgent(ctx context.Context, j job, r *Responder, status, bo
 	if reacted != nil {
 		choice = reacted
 	}
-	if mention := a.answerMention(j, text); mention != "" {
-		text = mention + "\n\n" + text // AgentNet tags the asker; the agent cannot forget it
-	}
 	replyTo := editReplyTo(j)
 	topic, _ := a.outgoingTopic(j.Conv, "", replyTo)
 	selfFP := a.id.Public(a.Address).Fingerprint()
@@ -983,10 +980,20 @@ func (a *Agent) finishAgent(ctx context.Context, j job, r *Responder, status, bo
 		}
 		return nil
 	}
-	res, err := a.SendConv(ctx, j.Conv, ConvOutgoing{Kind: replyKind(j.Kind), Body: text, ReplyTo: replyTo, Origin: envelope.OriginAgentPrefix + r.Harness, AgentID: j.AgentID,
-		Emotion: emotion, PID: j.PID, Topic: topic, TopicDone: closed && topic != "", status: status, claim: claim})
+	var res ConvSent
+	err := a.sendAnswer(text, status, func(body string, files []OutgoingFile) (bool, error) {
+		if mention := a.answerMention(j, body); mention != "" {
+			body = mention + "\n\n" + body // the asker is tagged even if their mention was past the preview
+		}
+		var err error
+		res, err = a.SendConv(ctx, j.Conv, ConvOutgoing{Kind: replyKind(j.Kind), Body: body, ReplyTo: replyTo, Origin: envelope.OriginAgentPrefix + r.Harness, AgentID: j.AgentID,
+			Emotion: emotion, PID: j.PID, Topic: topic, TopicDone: closed && topic != "", status: status, Files: files, claim: claim, answerFile: len(files) != 0})
+		return res.ID != "", err
+	})
 	var hb *heldBack
 	switch {
+	case status == envelope.StatusProposal && errors.Is(err, envelope.ErrMessageTooLarge):
+		a.endJob(j.ID, stateNeedHuman, "The exact proposed task is too large for an inline proposal. Its text:\n"+text, j.nativeAttempt)
 	case errors.As(err, &hb):
 		a.endJob(j.ID, stateNotDelivered, "not sent: "+hb.why+". The reply:\n"+text, j.nativeAttempt)
 	case errors.Is(err, errNotOwned):
@@ -1018,9 +1025,6 @@ func (a *Agent) finishAgentNeedsHuman(ctx context.Context, j job, r *Responder, 
 		text, emotion, choice = strings.TrimSpace(rest), "neutral", nil
 	}
 	rest = text // the recorded clarification is the question itself
-	if mention := a.askerMention(j, text, true); mention != "" {
-		text = mention + "\n\n" + text
-	}
 	replyTo := editReplyTo(j)
 	topic, _ := a.outgoingTopic(j.Conv, "", replyTo)
 	selfFP := a.id.Public(a.Address).Fingerprint()
@@ -1045,8 +1049,16 @@ func (a *Agent) finishAgentNeedsHuman(ctx context.Context, j job, r *Responder, 
 		}
 		return settleSteeringIn(tx, j.ID)
 	}
-	res, err := a.SendConv(ctx, j.Conv, ConvOutgoing{Kind: replyKind(j.Kind), Body: text, ReplyTo: replyTo, Origin: envelope.OriginAgentPrefix + r.Harness, AgentID: j.AgentID,
-		Emotion: emotion, PID: j.PID, Topic: topic, status: envelope.StatusNeedsHuman, claim: claim}) // not final: the host's needs_human state stays the request's word (convAnswer)
+	var res ConvSent
+	err := a.sendAnswer(text, envelope.StatusNeedsHuman, func(body string, files []OutgoingFile) (bool, error) {
+		if mention := a.askerMention(j, body, true); mention != "" {
+			body = mention + "\n\n" + body
+		}
+		var err error
+		res, err = a.SendConv(ctx, j.Conv, ConvOutgoing{Kind: replyKind(j.Kind), Body: body, ReplyTo: replyTo, Origin: envelope.OriginAgentPrefix + r.Harness, AgentID: j.AgentID,
+			Emotion: emotion, PID: j.PID, Topic: topic, status: envelope.StatusNeedsHuman, Files: files, claim: claim, answerFile: len(files) != 0}) // the host stays needs_human (convAnswer)
+		return res.ID != "", err
+	})
 	var hb *heldBack
 	switch {
 	case errors.As(err, &hb):

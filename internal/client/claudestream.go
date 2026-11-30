@@ -358,9 +358,6 @@ func (b *claudeStreamBridge) event(raw []byte) {
 			b.failLocked(why)
 			return
 		}
-		if len(e.Result) > maxOutput+1 {
-			e.Result = e.Result[:maxOutput+1]
-		}
 		b.answer = e.Result
 		b.publishLocked()
 	case "control_request":

@@ -554,8 +554,8 @@ func (a *Agent) ClaudeChatHook(handle, event, sid, _, prompt, last string) {
 			to, detail, from = chatSuperseded, "The Claude chat's turn for this ended without a recorded answer (stopped, or replaced by another prompt). It was not sent again.", []any{chatStarted}
 		case event == "Stop" && row.State == chatStarted:
 			to, answer, from = chatAnswered, last, []any{chatStarted}
-			if len(answer) > maxOutput {
-				answer = answer[:maxOutput] + "\n[output truncated]"
+			if len(last) > maxAnswerBytes {
+				to, detail, answer = chatSuperseded, "The Claude chat: "+answerLimitDetail+".", ""
 			}
 		case event == "Stop":
 			// A Stop before this frame started a turn: if the chat already

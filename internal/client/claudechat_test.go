@@ -214,7 +214,8 @@ func TestClaudeChatAnswersOnlyItsExactTurn(t *testing.T) {
 	f.hook("UserPromptSubmit", "person typed something else", "")
 	f.hook("Stop", "", "THE PERSON'S OWN ANSWER")
 	f.hook("UserPromptSubmit", content, "")
-	f.hook("Stop", "", "CHAT-ANSWER four")
+	want := longAnswerText()
+	f.hook("Stop", "", want)
 	f.hook("Stop", "", "A LATER STOP AFTER A HOOK BLOCK")
 	waitDone(t, done)
 	if s, _ := f.w.bob.store.jobState(request); s != stateAnswered {
@@ -231,8 +232,8 @@ func TestClaudeChatAnswersOnlyItsExactTurn(t *testing.T) {
 	if err = f.w.alice.accept(tctx(t), env); err != nil {
 		t.Fatal(err)
 	}
-	if got := inboxRow(t, f.w.alice, answerID).Body; !strings.Contains(got, "CHAT-ANSWER four") || strings.Contains(got, "PERSON") || strings.Contains(got, "LATER") {
-		t.Fatalf("answer %q", got)
+	if got := inboxRow(t, f.w.alice, answerID).Body; got != want {
+		t.Fatalf("answer differs from the exact turn (%d bytes, want %d)", len(got), len(want))
 	}
 	noMoreFrames(t, f.inbox)
 

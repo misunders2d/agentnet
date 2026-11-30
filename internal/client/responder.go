@@ -314,7 +314,7 @@ func checkOMPLaunch(ctx context.Context, r *Responder) error {
 	cmd := exec.CommandContext(ctx, launch.Path, "--help")
 	cmd.Dir = r.Dir
 	var out, stderr limitedBuffer
-	out.max, stderr.max = maxOutput, 4<<10
+	out.max, stderr.max = 64<<10, 4<<10 // --help inspection, not an answer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	ownProcessGroup(cmd)
 	defer stopGroup(cmd)

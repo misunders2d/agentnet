@@ -35,6 +35,7 @@ gate) touch "$AGENT_LOG.started"; while [ ! -e "$AGENT_LOG.go" ]; do sleep 0.05;
 reactgate) touch "$AGENT_LOG.started"; while [ ! -e "$AGENT_LOG.go" ]; do sleep 0.05; done; printf 'reaction: 👍\nemotion: calm\n' ;;
 propose) printf 'AGENTNET: PROPOSE-TASK\nRestart the deploy from step 3.\nemotion: calm\n' ;;
 echo) printf '%s\nemotion: calm\n' "$AGENT_ANSWER" ;;
+long-answer) cat "$AGENT_ANSWER_FILE"; printf '\nemotion: calm\n' ;;
 needs) printf 'AGENTNET: NEEDS-HUMAN\nWhich carrier should I book?\n' ;;
 needsfeel) printf 'AGENTNET: NEEDS-HUMAN\nWhich carrier should I book?\n\nemotion: focused\n' ;;
 esac

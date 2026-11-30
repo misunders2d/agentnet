@@ -178,7 +178,7 @@ func (a *Agent) codexRoomTool(ctx context.Context, cause string, raw json.RawMes
 const nativeStatusPrefix = "AgentNet: "
 
 const (
-	codexLineMax       = 4 << 20
+	codexLineMax       = nativeRecordMax // bounded JSON frames, including terminal answer records
 	codexDiagnosticMax = 16
 )
 
