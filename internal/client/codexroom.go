@@ -291,7 +291,7 @@ func (b *codexRoomBridge) begin() {
 			b.stateMu.Unlock()
 			var id any
 			_ = json.Unmarshal([]byte(b.turnReq), &id)
-			b.send(map[string]any{"id": id, "method": "turn/start", "params": map[string]any{"threadId": b.thread, "cwd": b.cwd, "input": []any{map[string]any{"type": "text", "text": b.prompt}}}})
+			b.send(map[string]any{"id": id, "method": "turn/start", "params": codexTurnParams(b.thread, b.cwd, b.prompt)})
 		}()
 	}
 	// Prompt is retained only for this invocation, never in command arguments.
@@ -513,7 +513,7 @@ func (b *codexRoomBridge) event(raw []byte) {
 			if protocol.ValidReportedModel(r.Model) {
 				b.model = nativeModelObservation(r.Model, r.Reasoning)
 			}
-			b.send(map[string]any{"id": 3, "method": "turn/start", "params": map[string]any{"threadId": b.thread, "cwd": b.cwd, "input": []any{map[string]any{"type": "text", "text": b.prompt}}}})
+			b.send(map[string]any{"id": 3, "method": "turn/start", "params": codexTurnParams(b.thread, b.cwd, b.prompt)})
 		case "3":
 			var r struct {
 				Turn struct {
@@ -948,4 +948,12 @@ func (b *codexRoomBridge) steer(ctx context.Context, id, text string) string {
 	delete(b.steering, key)
 	b.stateMu.Unlock()
 	return steerUnknown
+}
+
+// codexTurnParams starts one turn. The app server sends no reasoning
+// summaries unless a turn asks, so the chat could only say "Working"; "auto"
+// asks for them (owner, 2026-11-30: show what the agent is doing, like
+// Slack). Display only: model, effort, sandbox and approvals are unchanged.
+func codexTurnParams(thread, cwd, prompt string) map[string]any {
+	return map[string]any{"threadId": thread, "cwd": cwd, "input": []any{map[string]any{"type": "text", "text": prompt}}, "summary": "auto"}
 }

@@ -44,7 +44,7 @@ func installWarmHarness(t *testing.T, name string, startMS string) (st *stub) {
 		t.Setenv("STUB_TURN", "")
 	} else {
 		h.bin = filepath.Join(t.TempDir(), name)
-		script := "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then echo '" + help + "'; exit 0; fi\necho \"run args=$*\" >> \"$STUB_LOG\"\nexport AGENTNET_NATIVE_STUB_PROMPT=\"$STUB_LOG.stdin\"\n" +
+		script := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 1; fi\nif [ \"$1\" = \"--help\" ]; then echo '" + help + "'; exit 0; fi\necho \"run args=$*\" >> \"$STUB_LOG\"\nexport AGENTNET_NATIVE_STUB_PROMPT=\"$STUB_LOG.stdin\"\n" +
 			nativeAnswerLauncher(t, name, "native answer\n\nemotion: calm\n")
 		if err := os.WriteFile(h.bin, []byte(script), 0o700); err != nil {
 			t.Fatal(err)

@@ -1349,3 +1349,33 @@ able to confirm."
   decision capability. A host on a release before this one cannot read the
   field and drops the decision; under the latest-only relay rule it updates
   within the grace period, and the person decides again.
+
+## November 30, 2026 — the running card shows what the agent is doing, like Slack
+
+Owner: "why … is there 'native event reported' when all the harnesses show
+their real thinking in Slack?" Reference: Slack's agent row, "bezos is
+working…" with a live italic line such as "Running shell…".
+
+- Cause, checked: Claude in print mode sends thinking blocks empty unless it
+  is launched with `--thinking-display summarized`; the Codex app server sends
+  no reasoning summaries unless a turn asks (`summary: "auto"`). With neither,
+  only the generic "Working" reached the card, followed by the jargon
+  "Native event reported <time>".
+- Claude is launched with `--thinking-display summarized` when its version is
+  2.1.112 or later (the flag is hidden from `--help`); an explicit
+  `--thinking-display` already in the launch is kept. Codex turns ask for
+  `summary: "auto"`. Display only: model, effort, sandbox, approvals and
+  tools stay native. A Codex `model_reasoning_summary` set in the person's own
+  config is overridden by this per-turn request (known limit).
+- The card's live line is plain italic text: the host's safe thinking line or
+  the step ("Running a command…"). The report time stays on hover; no
+  "Native event reported". The host's existing safe-line filter is unchanged,
+  because the line reaches everyone in the chat.
+- A well-formed optional Claude event of an unexpected shape, or a blank
+  line, no longer discards the answer ("Claude sent an unreadable protocol
+  line", owner report the same day). Session, prompt replay, answer and result
+  events of another shape still fail closed, naming only the field. The exact
+  line behind the owner's report was not captured; three live reproductions
+  were clean.
+
+The October 17 acceptance of a generic fallback for Codex/Claude is superseded.

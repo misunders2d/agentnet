@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -61,6 +65,75 @@ func prepClaudeStreamLaunch(ctx context.Context, cmd *exec.Cmd) {
 	if claudePartialMessagesSupported(ctx, cmd) {
 		cmd.Args = append(cmd.Args, "--include-partial-messages")
 	}
+	// Print mode sends thinking blocks empty unless summaries are asked for,
+	// so the chat could only say "Working" (owner, 2026-11-30: show what the
+	// agent is doing, like Slack). Display only; no permission or model change.
+	if !slices.ContainsFunc(cmd.Args, func(a string) bool { return a == "--thinking-display" || strings.HasPrefix(a, "--thinking-display=") }) &&
+		claudeThinkingDisplaySupported(ctx, cmd) {
+		cmd.Args = append(cmd.Args, "--thinking-display", "summarized")
+	}
+}
+
+// claudeThinkingDisplayMin is the first release known to accept the hidden
+// --thinking-display flag; --help does not list it, so the version decides.
+var claudeThinkingDisplayMin = [3]int{2, 1, 112}
+
+// claudeThinkingDisplaySupported asks the same launcher for its version, with
+// the same bounds as the --help probe. Anything unreadable omits the flag.
+func claudeThinkingDisplaySupported(ctx context.Context, work *exec.Cmd) bool {
+	// One probe per installed binary: a launch must not pay for it again
+	// (the answer changes only when the file does).
+	var key string
+	if fi, err := os.Stat(work.Path); err == nil {
+		key = fmt.Sprintf("%s\x00%d\x00%d", work.Path, fi.Size(), fi.ModTime().UnixNano())
+		if v, ok := claudeVersionProbes.Load(key); ok {
+			return v.(bool)
+		}
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	probe := exec.CommandContext(probeCtx, work.Path, "--version")
+	probe.Dir, probe.Env = work.Dir, work.Environ()
+	probe.WaitDelay = 100 * time.Millisecond
+	var out, stderr limitedBuffer
+	out.max, stderr.max = 4<<10, 4<<10
+	probe.Stdout, probe.Stderr = &out, &stderr
+	ownProcessGroup(probe)
+	defer stopGroup(probe)
+	if probe.Run() != nil || probeCtx.Err() != nil || out.truncated || stderr.truncated {
+		return false // not cached: a slow or busy moment may pass
+	}
+	ok := claudeVersionAtLeast(out.String(), claudeThinkingDisplayMin)
+	if key != "" {
+		claudeVersionProbes.Store(key, ok)
+	}
+	return ok
+}
+
+// claudeVersionProbes caches claudeThinkingDisplaySupported by launcher path,
+// size and modification time.
+var claudeVersionProbes sync.Map
+
+// claudeVersionAtLeast reads "2.1.332 (Claude Code)".
+func claudeVersionAtLeast(out string, min [3]int) bool {
+	fields := strings.Fields(out)
+	if len(fields) < 2 || fields[1] != "(Claude" {
+		return false
+	}
+	parts := strings.Split(fields[0], ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return false
+		}
+		if n != min[i] {
+			return n > min[i]
+		}
+	}
+	return true
 }
 
 // attachClaudeStreamBridge decodes one request of session expected over
@@ -239,8 +312,22 @@ func (b *claudeStreamBridge) event(raw []byte) {
 		IsError bool              `json:"is_error"`
 		Denials []json.RawMessage `json:"permission_denials"`
 	}
-	if json.Unmarshal(raw, &e) != nil {
-		b.fail("Claude sent an unreadable protocol line; no answer was used")
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return // a blank line carries nothing
+	}
+	if err := json.Unmarshal(raw, &e); err != nil {
+		// A well-formed event whose optional field has another shape (a newer
+		// Claude event kind) is skipped. The events an answer rests on still
+		// fail closed, naming the field but never the line's text.
+		var shape *json.UnmarshalTypeError
+		if !errors.As(err, &shape) {
+			b.fail("Claude sent an unreadable protocol line; no answer was used")
+			return
+		}
+		if claudeAnswerEvent(e.Type, e.Subtype) {
+			b.fail("Claude sent an unreadable " + claudeEventName(e.Type, e.Subtype) + " event (field " + shape.Field + "); no answer was used")
+			return
+		}
 		return
 	}
 	b.mu.Lock()
@@ -486,4 +573,21 @@ func (b *claudeStreamBridge) steer(ctx context.Context, id, text string) string 
 	delete(b.pending, id)
 	b.mu.Unlock()
 	return steerUnknown
+}
+
+// claudeAnswerEvent names the events that carry the session, the prompt's
+// replay, the answer or its result; the rest are optional telemetry.
+func claudeAnswerEvent(typ, subtype string) bool {
+	return typ == "result" || typ == "assistant" || typ == "user" || typ == "system" && subtype == "init"
+}
+
+func claudeEventName(typ, subtype string) string {
+	name := typ
+	if subtype != "" {
+		name += "/" + subtype
+	}
+	if len(name) > 40 || strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r > 0x7e }) {
+		return "protocol"
+	}
+	return name
 }
