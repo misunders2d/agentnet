@@ -172,17 +172,46 @@ func (a *Agent) DeleteConversation(ctx context.Context, conv string) (Conversati
 	if len(turns) == 0 {
 		// A DM or group that never had a turn here: its deletion names a
 		// marker turn of its own (see the top of this file). One deleted
-		// already, or a recovered person's chat (it shows its earlier DMs
-		// too), has nothing to delete. The "My agents" room is hidden the
+		// already has nothing to delete. The "My agents" room is hidden the
 		// same way: its agents still find it (MyAgentsRoomIn).
-		var erased int
-		if err := tx.QueryRow(`SELECT count(*) FROM conv_erased WHERE conv = ?`, conv).Scan(&erased); err != nil {
-			return out, err
-		}
-		if erased > 0 || !empty || len(family) > 1 { // !empty: its turns went meanwhile
+		if !empty { // its turns went meanwhile
 			return out, ErrNothingToDelete
 		}
-		turns, marker = []envelope.Ref{{Fingerprint: selfFP, ID: out.Deletion}}, true
+		// A recovered person's chat is one row over the person's DMs
+		// (continuityFamily). With no turn in any of them it leaves the list
+		// (owner decision D, 2026-11-30): each one not deleted yet gets a
+		// marker deletion of its own (shareErased sends one conversation
+		// per deletion); a turn in any of them lists the row again
+		// (projectContinuityDMs). Nothing is erased: their history stays.
+		hide := []string{conv}
+		if len(family) > 1 {
+			hide = hide[:0]
+			for _, f := range family {
+				if t, err := convTurns(tx, f.ID, selfFP); err != nil {
+					return out, err
+				} else if len(t) > 0 {
+					return out, ErrNothingToDelete
+				}
+				hide = append(hide, f.ID)
+			}
+		}
+		deletion := out.Deletion
+		for _, id := range hide {
+			var erased int
+			if err := tx.QueryRow(`SELECT count(*) FROM conv_erased WHERE conv = ?`, id).Scan(&erased); err != nil {
+				return out, err
+			}
+			if erased > 0 {
+				continue
+			}
+			if _, err := tx.Exec(`INSERT INTO conv_erased(conv, key, lid, deletion, shared) VALUES(?, ?, ?, ?, 0)`, id, selfFP, deletion, deletion); err != nil {
+				return out, err
+			}
+			marker, deletion = true, protocol.NewID()
+		}
+		if !marker {
+			return out, ErrNothingToDelete
+		}
 	}
 	for _, t := range turns {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO conv_erased(conv, key, lid, deletion, shared) VALUES(?, ?, ?, ?, 0)`, conv, t.Fingerprint, t.ID, out.Deletion); err != nil {

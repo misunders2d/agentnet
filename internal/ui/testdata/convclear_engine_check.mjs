@@ -313,6 +313,25 @@ assert.deepEqual((await a.overview()).removed_devices, [{ address: tablet.addres
   check((await a2.overview()).dms.some((d) => d.id === empty) && (await phone2.overview()).dms.some((d) => d.id === empty), 'a new turn brings it back on both');
 }
 
+// Owner decision D (2026-11-30): a recovered person's chat (one row over the
+// person's DMs) with no turn in any of them deletes too: every DM of it gets
+// a marker deletion of its own; it was refused as "nothing here to delete".
+{
+  const w3 = await world(), { alice: a3, bob: b3 } = w3;
+  const first = await a3.newDM(b3.address), rec = await a3.store.get('convs', first), later = wire.newID().padEnd(64, '0').slice(0, 64);
+  await a3.store.write([{ s: 'convs', k: later, v: { ...rec, id: later, created: rec.created + 1 } }]);
+  const real = a3.continuityDMs.bind(a3); // the family as a recovered person's (personcontinuity covers how it forms)
+  a3.continuityDMs = async (id, convs = null, aliases = null) => [first, later].includes(id) ? (convs || await a3.store.all('convs')).filter((c) => [first, later].includes(c.id)).sort((x, y) => x.created - y.created) : real(id, convs, aliases);
+  check((await a3.overview()).dms.filter((d) => [first, later].includes(d.id)).length === 1, 'the recovered person\'s empty chat is one listed row');
+  await a3.api('/api/conversation/delete', { conv: first });
+  const markers = (await a3.store.all('erased')).filter((r) => [first, later].includes(r.conv));
+  check(markers.length === 2 && new Set(markers.map((r) => r.deletion)).size === 2, 'each DM of the chat gets a marker deletion of its own: ' + markers.length);
+  check(!(await a3.overview()).dms.some((d) => [first, later].includes(d.id)), 'the recovered person\'s empty chat leaves the list');
+  await refuses(() => a3.deleteConversation({ conv: first }), /nothing here to delete/);
+  await a3.sendDM({ conv: first, body: 'HELLO AGAIN' });
+  check((await a3.overview()).dms.some((d) => d.id === first), 'a new turn lists the chat again');
+}
+
 // An empty group leaves the list too, membership kept; the built-in
 // "My agents" room is kept (its agents find it there). The group world of
 // human_engine_check.mjs, whose synthetic server carries groups.

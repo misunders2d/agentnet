@@ -10154,9 +10154,18 @@ export class Engine {
     }
     const deletion = wire.newID(), ops = [], checks = [];
     if (!names.size) { // a DM or group never written in: its deletion names a marker turn (client convclear.go), as TDLib removes an empty chat from the list
-      // Not a recovered person's chat (it shows earlier DMs). The "My agents" room is hidden too: overview.my_agents still names it.
-      if (this.erasedConv(conv) || (await this.continuityDMs(conv)).length > 1) throw new Error("There is nothing here to delete.");
-      names.set(erasedKey(conv, this.fp, deletion), { key: this.fp, lid: deletion });
+      // The "My agents" room is hidden too: overview.my_agents still names it. A recovered person's chat (one row over the
+      // person's DMs) with no turn in any of them leaves the list too (owner decision D, 2026-11-30): each DM not deleted
+      // yet gets a marker deletion of its own (shareErased sends one conversation per deletion); its history stays.
+      const family = await this.continuityDMs(conv), hide = family.length > 1 ? family.map((f) => f.id) : [conv];
+      if (family.length > 1 && [...inbox, ...outbox].some((r) => r.conv !== conv && hide.includes(r.conv) && this.erasable(r) && !this.erasedRow(r))) throw new Error("There is nothing here to delete.");
+      let next = deletion;
+      for (const id of hide.filter((id) => !this.erasedConv(id))) {
+        const k = erasedKey(id, this.fp, next);
+        ops.push({ s: "erased", k, v: { conv: id, key: this.fp, lid: next, deletion: next, shared: false } }); this.erased.add(k);
+        next = wire.newID();
+      }
+      if (!ops.length) throw new Error("There is nothing here to delete.");
     }
     for (const [k, n] of names) { ops.push({ s: "erased", k, v: { conv, key: n.key, lid: n.lid, deletion, shared: false } }); this.erased.add(k); }
     let kept = 0;

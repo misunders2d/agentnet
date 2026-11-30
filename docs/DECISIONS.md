@@ -1260,3 +1260,26 @@ July 14, 2021). Both posts were read on November 27.
   device or the network is slower; a run that moved 5,000-copy parts
   peaked at 86 MB on the new device. The "before" run shared the CPU with
   other tests for part of its time and was stopped at 30 minutes.
+
+## November 30, 2026 — departed people and deleted chats (owner answers A–D)
+
+Sergey's answers to the edge-case list behind the "no single-device stall"
+rule (AGENTS.md):
+
+- **A. A group whose only admin is gone** (account deleted, every device
+  lost, or recovered under a new identity): any member can claim admin.
+  The owner chose this over the recommendation (the recovered person first,
+  then the longest-standing member). The claim opens only while the admin is
+  verifiably gone, meaning account deleted or every device removed or frozen.
+  An admin who is only offline keeps the role. The claim is a signed group
+  event that every member sees. Not built yet.
+- **B. A deleted chat** comes back only for a message sent after the
+  deletion. An older message that arrives late stays hidden. Not built yet.
+- **C. A deleted account** shows as "Deleted account": sending to that person
+  is off and the history stays readable. Not built yet.
+- **D. A recovered person's chat with no messages** (one row over the
+  person's DMs) leaves the list on Delete, as an empty DM does. Each of its
+  DMs gets a deletion marker of its own, and nothing is erased. A message in
+  any of those DMs lists the row again. Delete used to refuse it with "There
+  is nothing here to delete." Built on desktop (client) and phone/browser
+  (engine).
