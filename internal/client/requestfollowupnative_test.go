@@ -373,6 +373,7 @@ func TestNativeRequestFollowupUnsupportedAndUnknownDoNotReplay(t *testing.T) {
 // A real worker invocation talks to the re-executed mock app-server. No native
 // user session, provider, credentials or model request is involved.
 func TestNativeRequestFollowupOwnedWorkerProcess(t *testing.T) {
+	t.Run("local group topic edit", editLocalGroupTopicSteersCodex)
 	installCodexFollowupFixture(t)
 	a, parent, ref := nativeFollowupFixture(t)
 	parent.nativeAttempt = 1

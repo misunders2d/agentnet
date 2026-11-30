@@ -248,8 +248,13 @@ at claim, duplicate delivery and out-of-order revisions.
 `TestEditRemoteGroupRequestSteersOrFollowsUp` covers a signed edit crossing
 devices, acknowledged native input, an original finishing before handover,
 a follow-up with earlier result context, delivery after a transport outage,
-and the stopped-run boundary. The retry uses the exact edit job's stored
-result and checks participation again while quoting the original turn.
+one follow-up after known native refusal, and the stopped-run boundary.
+The retry uses the exact edit job's stored result and checks participation
+again while quoting the original turn.
+`TestNativeRequestFollowupOwnedWorkerProcess/local_group_topic_edit` submits a
+local named Codex revision during an active turn while a newly shared topic file
+would block staging. A text edit goes to the exact turn independently of a
+context refresh.
 `TestEditFollowsUpCompletedRequest` exercises the direct worker path.
 Antigravity steers over ACP like Pi, Claude and Codex (docs/revival/M4.md);
 `TestAgyACP*` cover an edit reaching agy's running turn with one answer,

@@ -343,6 +343,11 @@ func TestCodexRoomFixtureProcess(t *testing.T) {
 				continue
 			}
 			if mode == "steer" {
+				if path := os.Getenv("AGENTNET_CODEX_STEER_READY"); path != "" {
+					if os.WriteFile(path, nil, 0600) != nil {
+						os.Exit(2)
+					}
+				}
 				continue
 			}
 			enc.Encode(map[string]any{"id": "tool", "method": "item/tool/call", "params": map[string]any{"threadId": "thread", "turnId": "turn", "tool": "agentnet_room", "callId": "call", "arguments": map[string]string{"action": "wait", "id": "fixture"}}})
@@ -355,6 +360,9 @@ func TestCodexRoomFixtureProcess(t *testing.T) {
 			}
 			if json.Unmarshal(m.Params, &p) != nil || p.ThreadID != "thread" || p.ExpectedTurnID != "turn" || p.ClientID == "" || len(p.Input) != 1 || !strings.Contains(p.Input[0].Text, "Use English instead") {
 				os.Exit(2)
+			}
+			if os.Getenv("AGENTNET_CODEX_STEER_READY") != "" && !strings.HasSuffix(p.Input[0].Text, "\nUse English instead") {
+				os.Exit(2) // a revision carries the replacement text alone
 			}
 			enc.Encode(map[string]any{"id": m.ID, "result": map[string]string{"turnId": "turn"}})
 			enc.Encode(map[string]any{"method": "item/completed", "params": map[string]any{"threadId": "thread", "turnId": "turn", "item": map[string]string{"type": "agentMessage", "text": "OWNED_CORRECTION_ACCEPTED"}}})
