@@ -899,7 +899,9 @@ func TestBrowserEngineAgents(t *testing.T) {
 	}
 	w.until("active in the browser", func() bool { a = agents()[0].(map[string]any); return a["state"] == "active" && a["can_ask"] == true })
 	w.refuses("deciding in the browser", w.call(map[string]any{"op": "api", "path": "/api/dm/agent/decide", "body": map[string]any{"pid": pid, "accept": true}}), "runs no agent")
-	asked := w.api("/api/dm/agent/ask", map[string]any{"pid": pid, "body": "which branch?"})["id"].(string)
+	w.refuses("reply parent must be held in the same DM", w.call(map[string]any{"op": "api", "path": "/api/dm/agent/ask",
+		"body": map[string]any{"pid": pid, "body": "unknown parent", "reply_to": protocol.NewID()}}), "parent is not kept here")
+	asked := w.api("/api/dm/agent/ask", map[string]any{"pid": pid, "body": "which branch?", "reply_to": hello.ID})["id"].(string)
 	var req client.ConvMessage
 	w.until("the question at alice", func() bool {
 		ms, _ := alice.ConversationMessages(conv)
@@ -910,7 +912,7 @@ func TestBrowserEngineAgents(t *testing.T) {
 		}
 		return req.ID != ""
 	})
-	if req.PID != pid || req.Target == nil || req.Target.Address != alice.Address || req.Kind != "question" {
+	if req.PID != pid || req.Target == nil || req.Target.Address != alice.Address || req.Kind != "question" || req.ReplyTo != hello.LID || req.Quote != hello.LID {
 		t.Fatalf("the browser's question as alice holds it: %+v", req)
 	}
 

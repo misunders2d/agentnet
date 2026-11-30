@@ -360,7 +360,7 @@ func (a *Agent) prepareScheduled(in ScheduledSendInput, keep []ScheduledFile) (S
 	if in.immediate && in.pid != audience.AuthorPID {
 		return ScheduledSend{}, errors.New("this send names a different author than this topic allows")
 	}
-	if in.ask != nil && (!in.immediate || in.ReplyTo != "" || in.Quote != "" || in.ask.PID == "" || in.ask.PID == audience.AuthorPID) {
+	if in.ask != nil && (!in.immediate || in.ReplyTo != in.Quote || in.ask.PID == "" || in.ask.PID == audience.AuthorPID) {
 		return ScheduledSend{}, errors.New("an agent request is queued only as itself")
 	}
 	// Resolve reply/quote with the existing local chat authority, never a remote hunt.
@@ -781,7 +781,7 @@ func (a *Agent) dispatchScheduledLocked(ctx context.Context, id string, stored *
 			}
 			return fail(ScheduledNeedsReview, "This agent is no longer active in this chat.", errors.New("the participation is "+info.State))
 		}
-		if msg, e = a.askOutgoing(info, ask.Kind, s.Body, s.Topic, ask.Receiver, files); e != nil {
+		if msg, e = a.askOutgoing(info, ask.Kind, s.Body, s.Topic, s.ReplyTo, ask.Receiver, files); e != nil {
 			if scheduledWait(e) {
 				return fail(ScheduledPending, "Waiting for current chat information or connectivity.", e)
 			}

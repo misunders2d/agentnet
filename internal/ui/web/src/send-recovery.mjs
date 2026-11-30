@@ -4,7 +4,7 @@ const idPattern = /^[0-9a-f]{32}$/;
 const fields = {
   "/api/send": ["id", "to", "agent_id", "kind", "body", "reply_to", "quote", "files"],
   "/api/dm/send": ["id", "conv", "pid", "topic", "body", "reply_to", "quote", "files"],
-  "/api/dm/agent/ask": ["id", "pid", "send_group", "kind", "body", "topic", "files"],
+  "/api/dm/agent/ask": ["id", "pid", "send_group", "kind", "body", "topic", "reply_to", "files"],
   "/api/act": ["do", "id", "send_id", "body"],
 };
 const empty = value => value === undefined || value === "";
@@ -57,7 +57,7 @@ function dmMatches(entry, thread, me) {
   // With a parent, the displayed topic can be inherited rather than explicitly
   // signed. That projection cannot prove an explicit topic in the saved intent.
   if (!empty(r.topic) && !empty(r.reply_to)) return false;
-  const reply = reference(messages, r.reply_to), quote = reference(messages, r.quote);
+  const reply = reference(messages, r.reply_to), quote = ask ? reply : reference(messages, r.quote);
   if (reply === undefined || quote === undefined) return false;
   const agents = ask ? (thread.agents || []).filter(a => a.pid === r.pid || a.pids?.includes(r.pid)) : [];
   if (ask && (typeof r.pid !== "string" || !r.pid || agents.length !== 1)) return false;

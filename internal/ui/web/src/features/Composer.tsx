@@ -31,7 +31,7 @@ import { coarse, useFieldFocus } from "./Composer.focus";
 import { usePortal } from "../owned";
 import { TrustNotice } from "./Trust";
 import { AgentModelReport } from "./AgentModelReport";
-import { composerReplyFollowup, currentComposerFollowup, currentDirectComposerFollowup, replyFollowupAgent, type ComposerFollowup } from "./Composer.followup";
+import { currentComposerFollowup, currentDirectComposerFollowup, replyAgentAuthor, replyFollowupAgent, type ComposerFollowup } from "./Composer.followup";
 import type { Ctx } from "./Message.model";
 import { ScheduleDialogs, type SchedulePane } from "./Composer.schedule";
 import { useTextFormatting } from "./TextFormatting";
@@ -149,12 +149,15 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
 
   const followupContext: Ctx = {conv,dm:dm || null,thread:thread || null,overview:overview || null,names,canReply:true};
   const mentioned = agentTargets(text, spans, draft.agent);
-  // Reply on an agent's clarification answers that same request (MEL-692);
-  // Stop keeps it an ordinary message.
-  const replyAgent = !mentioned.length && !draft.plainReply && !draft.newTopic ? replyFollowupAgent(dm, draft.topic || "", followupContext, draft.replyTo) : undefined;
-  const selectedPIDs = replyAgent ? [replyAgent] : mentioned;
+  // Keep exact continuations, and otherwise tag the verified agent author.
+  // Removing the chip keeps the quote and sends an ordinary chat reply.
+  const replyFollowup = !draft.plainReply && !draft.newTopic ? replyFollowupAgent(dm, draft.topic || "", followupContext, draft.replyTo) : undefined;
+  const replyTag = !replyFollowup && !draft.plainReply && !draft.newTopic ? replyAgentAuthor(dm, draft.topic || "", draft.replyTo) : undefined;
+  const replyAgent = replyTag || (!mentioned.length ? replyFollowup : undefined);
+  const selectedPIDs = replyAgent ? [...new Set([replyAgent, ...mentioned])] : mentioned;
   const audience = useMemo(() => {
     const refs = spans.flatMap(span => span.kind === "collective" ? span.refs || [] : [{ kind: span.kind, id: span.id }]);
+    if (replyAgent) refs.push({ kind: "agent", id: replyAgent });
     if (!refs.length) refs.push(...selectedPIDs.map(id => ({ kind: "agent" as const, id })));
     return [...new Map(refs.map(ref => [ref.kind + ":" + ref.id, ref])).values()];
   }, [spans, selectedPIDs.join(" ")]);
@@ -175,7 +178,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   }, [dm, thread, draft.agent, draft.text, draft.topic, draft.newTopic, replyAgent, answerable?.id, answerable?.kind, overview, names]);
   const latest = (): Draft => store.get().drafts[conv] ?? EMPTY;
   const selectedFollowup = (pid:string, d: Draft): ComposerFollowup | undefined =>
-    d.newTopic ? undefined : currentComposerFollowup(dm,pid,d.topic || "",followupContext,d.replyTo);
+    d.newTopic || replyTag ? undefined : currentComposerFollowup(dm,pid,d.topic || "",followupContext,d.replyTo);
   const selectedTargetFollowup = (to: Target, d: Draft): ComposerFollowup | undefined =>
     d.newTopic ? undefined : to.kind === "agent" ? selectedFollowup(to.pid,d)
       : to.kind === "device" && to.ask ? currentDirectComposerFollowup(thread,followupContext,d.replyTo) : undefined;
@@ -474,8 +477,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     if (store.host.platform === "android") { if (!retry) await sendAndroid(); return; }
     if (!retry && (!ready || (!dm && !thread))) return;
     if (!retry && dm) {
-      const captured = latest(), decoded = decode(captured.text);
-      const pids = agentTargets(decoded.text, decoded.spans, captured.agent);
+      const captured = latest();
+      const pids = selectedPIDs;
       if (pids.length > 1) {
         const topic = captured.newTopic ? sendID() : captured.topic, group = sendID();
         // Each target owns a stable request ID, preview, staged files and retry.
@@ -565,7 +568,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
           announce(result.note);
           r = {id,lid:id,state:"queued"};
         }
-        else if (to.kind === "agent") r = await store.api.askAgent({ id, send_group: group, pid: to.pid, kind: "question", body, topic:d.topic, files: fileIds });
+        else if (to.kind === "agent") r = await store.api.askAgent({ id, send_group: group, pid: to.pid, kind: "question", body, topic:d.topic, reply_to: reply, files: fileIds });
         else if (device) {
           const last = (device.messages || []).at(-1);
           // A new topic starts a separate conversation with this agent; otherwise the thread continues.
@@ -617,7 +620,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     let device = thread;
     const host = store.host, workspace = host.workspace.id;
     const decoded = decode(captured.text), body = encode(decoded.text, decoded.spans, true).trim();
-    const pids = here ? agentTargets(decoded.text, decoded.spans, captured.agent) : [];
+    const pids = here ? selectedPIDs : [];
     const topic = here && captured.newTopic ? sendID() : captured.topic;
     const group = pids.length > 1 ? sendID() : undefined;
     const destinations: Target[] = pids.length > 1 ? pids.map(pid => {
@@ -655,7 +658,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         let endpoint: JournalEntry["endpoint"], request: Record<string,unknown>;
         if (to.kind === "answer") {endpoint="/api/act";request={do:"reply",id:to.id,send_id:id,body};}
         else if (followup) {endpoint="/api/request/followup";request={id,conv:here ? c : "",ref:followup.ref,attempt:followup.attempt,body,files};}
-        else if (to.kind === "agent") {endpoint="/api/dm/agent/ask";request={id,send_group:group,pid:to.pid,kind:"question",body,topic,files};}
+        else if (to.kind === "agent") {endpoint="/api/dm/agent/ask";request={id,send_group:group,pid:to.pid,kind:"question",body,topic,reply_to:reply,files};}
         else if (device) {const last=(device.messages || []).at(-1);endpoint="/api/send";request={id,to:threadAgentHost(device),
           agent_id:to.kind === "device" && to.ask ? threadAgentID(device) : undefined,
           kind:to.kind === "device" && !to.ask ? "message" : "question",body,
@@ -801,7 +804,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   if (!dm && !thread) return null;
 
   // ---- what the composer says
-  const replyMsg = draft.replyTo && (target.kind !== "agent" || replyAgent) ? messageOf(draft.replyTo, words, dm, thread) : undefined;
+  const replyMsg = draft.replyTo ? messageOf(draft.replyTo, words, dm, thread) : undefined;
   const placeholder = target.kind === "answer" ? (target.task ? "Write your reply" : "Write your answer")
     : target.kind === "readonly" ? "Read only: write in a chat"
     : target.kind === "device" && !target.ask ? "Message " + target.name
@@ -1019,7 +1022,8 @@ function messageOf(id: string, w: Words, dm?: T.DMThread, thread?: T.Thread): { 
     // An agent wrote it only when the message says so (m.pid alone is also
     // the agent a person asked); otherwise the person whose device sent it.
     const agentWrote = m.verified_agent; // a DM turn is an agent's only when proven
-    const agent = agentWrote && m.pid ? (dm.agents || []).find((a) => a.pid === m.pid) : undefined;
+    const author = m.agent_author_pid || m.pid;
+    const agent = agentWrote && author ? dm.agents?.find(a => a.pid === author || a.pids?.includes(author)) : undefined;
     const sentFrom = (p?: T.PersonView | null) => !!p && (p.address === m.from || (p.devices || []).some((d) => d.address === m.from));
     const guest = (dm.guests || []).find((g) => sentFrom(g.host));
     const person = [dm.peer, ...(dm.members || []), ...(w.overview?.people || [])].find(sentFrom);
