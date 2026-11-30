@@ -621,6 +621,9 @@ const server = http.createServer((req, res) => {
         await dialog.getByRole('checkbox', { name: 'Select Topic 3', exact: true }).check();
         // One topic is never deleted, only archived or marked done (owner, 2026-11-27).
         assert.equal(await dialog.getByRole('button', { name: /Delete/ }).count(), 0, tag + ': no topic delete offered');
+        // Archived topics offer no Archive again; a reply brings one back (MEL-868).
+        await dialog.getByRole('button', { name: 'Mark done', exact: true }).waitFor();
+        assert.equal(await dialog.getByRole('button', { name: 'Archive', exact: true }).count(), 0, tag + ': Archived tab offers no Archive');
         assert.equal(await page.evaluate(() => fixture.requests.some(r => r.path === '/api/topic/delete')), false, tag + ': nothing deleted');
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, tag + ': modal fits');
         await shot('archived');

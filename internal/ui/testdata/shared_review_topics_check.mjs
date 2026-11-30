@@ -86,6 +86,13 @@ if(process.argv.includes('--before-topics'))process.exit(0);
  const f=topicFixture();f.data=Array.from({length:263},(_,i)=>topic(i));f.update();const popup=await f.open();for(let i=0;i<5;i++){button(popup,'Show more').click();await tick();}const rows=role(popup,'Active topics');assert.equal(rows.children.length,263);const first=rows.children[0],check=first.children[0];check.checked=true;check.onchange();f.data=[...f.data.slice(1).map(t=>({...t,count:9})),topic('new')];f.push();await tick();assert.equal(rows.children.length,264);assert.equal(rows.children[0],first);assert.equal(first.children[1].getAttribute('aria-disabled'),'true');button(popup,'Mark done').click();button(popup,'Confirm').click();assert.equal(f.timers.size,1);const timer=[...f.timers.values()][0];assert.equal(timer.ms,6000);button(popup,'Undo').click();assert.equal(f.timers.size,0);assert.equal(f.calls.filter(c=>c.body).length,0);
  check.checked=true;check.onchange();button(popup,'Mark done').click();button(popup,'Confirm').click();const pending=[...f.timers.values()][0];await pending.fn();await tick();const action=f.calls.find(c=>c.body);assert.equal(action.path,'/api/topic/done');assert.deepEqual(action.body.ids,['0']);assert.deepEqual(action.body.counts,{'0':2});assert(f.root.textContent.includes('2 unread'));f.controls.stop();assert.equal(f.timers.size,0);
 }
+// Archived topics offer no Archive again; a reply brings one back (MEL-868).
+{
+ const f=topicFixture();f.update();const popup=await f.open();const has=label=>all(popup).some(n=>n.tagName==='BUTTON'&&n.textContent===label);
+ let check=role(popup,'Active topics').children[0].children[0];check.checked=true;check.onchange();assert(has('Archive'),'Active topics offer Archive');button(popup,'Cancel selection').click();
+ button(popup,/^Archived/).click();await tick();check=role(popup,'Archived topics').children[0].children[0];check.checked=true;check.onchange();
+ assert(has('Mark done'));assert.equal(has('Archive'),false,'Archived topics offer no Archive');f.controls.stop();
+}
 console.log('PASS shared Review/topics:263 prefix/opaque bounded refill, stable pointer/focus/selection DOM, exact navigation/no actions, search all statuses/clear, preserved bulk counts/undo, stale scope/stop/cursor/stamp fences');
 
 // Page boundaries may repeat/move rows; opaque cursors are never looked up locally.
