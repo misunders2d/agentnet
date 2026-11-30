@@ -11064,15 +11064,21 @@ export class Engine {
     const selected=infos.filter(p=>inTopic(p)&&(p.role==="human"||helperReader&&p.role===""&&p.external||writerProof&&p.pid===sourcePID));
     const h = { ...(authorPID ? { author_pid: authorPID } : {}), audience: [], proof: [] };
     for (let p of selected) {
-      if(p.state==="active"&&p.held)throw Error("Human audience evidence is pending; review again.");
+      // Owner rule 2026-11-30 (as client humanturn.go): one person's lost,
+      // changed or revoked device never stalls a chat. A reader whose
+      // evidence does not count here is left out (not following, it receives
+      // nothing); only the writer's own such participation refuses the turn.
+      const own=p.pid===sourcePID||p.pid===authorPID;
+      if(p.state==="active"&&p.held&&own)throw Error("Human audience evidence is pending; review again.");
       if(p.state!=="active"||p.held)continue;
       await this.refreshPerson(p.host);
       events=await this.convEvents(c.id);members=await this.dmMembers(c,events);
       p=this.resolveAgent(p.pid,events,members);
-      if(p.state!=="active"||p.held)throw Error("Human audience changed during send; review again.");
+      if(p.state!=="active"||p.held){if(own)throw Error("Human audience changed during send; review again.");continue;}
       const accept = events.find(x => x.hash === p.decision)?.e;
       if (!accept) throw new Error("Human acceptance proof missing.");
-      const scope = await this.participationScope(c, p, events).catch(() => { throw new Error("Human audience evidence is pending; review again."); }); // the public projection: never the invitation's note or grant
+      const scope = await this.participationScope(c, p, events).catch(() => null); // the public projection: never the invitation's note or grant
+      if (!scope) { if (own) throw new Error("Human audience evidence is pending; review again."); continue; }
       h.audience.push({ pid: p.pid, invite: p.invite, decision: p.decision }); h.proof.push(scope, accept);
     }
     if (authorPID && !h.audience.some(a=>a.pid===authorPID))throw Error("Human participation is not active in this topic.");
@@ -12261,11 +12267,13 @@ export class Engine {
   }
 
   // A retired signing phone changes live authority, never a verified terminal
-  // history record. This temporary view is returned only when fully closed and
-  // carries no grants; dmMembers and resolveAgent keep their current-key rules.
+  // history record, in groups and DMs alike (MEL-863, as client
+  // participationclosed.go). This temporary view is returned only when fully
+  // closed and carries no grants; dmMembers and resolveAgent keep their
+  // current-key rules.
   async closedParticipation(c, pid, events, m, fallback, view=null) {
     events=events.filter(x=>x.e.pid===pid);
-    if(!m.group||!fallback.held||!events.some(x=>["dismiss","decline"].includes(x.e.type)))return fallback;
+    if(!fallback.held||!events.some(x=>["dismiss","decline"].includes(x.e.type)))return fallback;
     const past=new Map(m);Object.assign(past,m);past.epochs=new Map(m.epochs);
     for(const {e} of events) {
       const original=m.get(e.author.person);
@@ -12276,11 +12284,10 @@ export class Engine {
       try{await wire.verifyEvent(e,(await this.pubOf(pin)).sign_key);}catch{return fallback;}
       const p=past.get(e.author.person);
       if(!p.devices.some(d=>d.address===e.author.address&&d.fingerprint===e.author.fingerprint))past.set(p.person,{...p,devices:[...p.devices,{address:e.author.address,fingerprint:e.author.fingerprint}]});
-      const member=wire.groupMember(m.group.state,p.person);
+      const member=m.group&&wire.groupMember(m.group.state,p.person);
       if(member)past.epochs.set(e.author.fingerprint,await wire.groupAdmissionHash(member.admission));
     }
-    const g=await this.store.get("kv","group/"+c.id);
-    this.participationInviteBindings(past,g,events);
+    if(m.group)this.participationInviteBindings(past,await this.store.get("kv","group/"+c.id),events);
     const closed=this.resolveAgent(pid,events,past);
     if(closed.held||!["dismissed","declined"].includes(closed.state)||!closed.dismissal&&!closed.decision)return fallback;
     return {...closed,grant:[],taskKeys:[],shares:[]};
