@@ -203,57 +203,6 @@ func TestRunInboundRefusesBadDigest(t *testing.T) {
 	}
 }
 
-func outboxRun(t *testing.T) *runDir {
-	t.Helper()
-	r := &runDir{path: filepath.Join(t.TempDir(), "runs", protocol.NewID())}
-	if err := r.makeOut(); err != nil {
-		t.Fatal(err)
-	}
-	return r
-}
-
-func put(t *testing.T, dir, name, data string) string {
-	t.Helper()
-	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-// The outbox's regular top-level files are copied, in name order, under
-// their own names; an empty or removed outbox sends nothing.
-func TestOutboxCollects(t *testing.T) {
-	r := outboxRun(t)
-	put(t, r.outPath(), "b.bin", "BBB")
-	put(t, r.outPath(), "a report.txt", "AAA")
-	files, why := r.collectOutbox()
-	if len(why) != 0 || len(files) != 2 || files[0].Name != "a report.txt" || files[1].Name != "b.bin" {
-		t.Fatalf("files %+v, why %v", files, why)
-	}
-	for i, want := range []string{"AAA", "BBB"} {
-		if filepath.Dir(files[i].Path) != filepath.Join(r.path, "send") || mustRead(t, files[i].Path) != want {
-			t.Fatalf("copy %d: %+v", i, files[i])
-		}
-	}
-	// What is sent is the copy: a later change in out/ is not.
-	put(t, r.outPath(), "a report.txt", "CHANGED")
-	if mustRead(t, files[0].Path) != "AAA" {
-		t.Fatal("the copy follows out/")
-	}
-	if files, why := outboxRun(t).collectOutbox(); files != nil || why != nil {
-		t.Fatalf("empty outbox: %v %v", files, why)
-	}
-	removed := outboxRun(t)
-	os.Remove(removed.outPath())
-	if files, why := removed.collectOutbox(); files != nil || why != nil {
-		t.Fatalf("removed outbox: %v %v", files, why)
-	}
-	if files, why := (&runDir{path: r.path}).collectOutbox(); files != nil || why != nil {
-		t.Fatal("a run without an outbox collected files")
-	}
-}
-
 // Every violation holds back the whole set, a valid file included, and
 // says why.
 func TestOutboxRefusals(t *testing.T) {

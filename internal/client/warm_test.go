@@ -281,7 +281,7 @@ func TestWarmWorkerDeviceConversation(t *testing.T) {
 // The native fixture reads through the launch grant. Binary content makes
 // a prompt that only echoed the file text insufficient to pass.
 var warmFilePath = regexp.MustCompile(`(?m)^(?:- "[^"\n]+" \(\d+ bytes, SHA256 [0-9a-f]+\): |Selected file .* is available read-only at )("(?:[^"\\]|\\.)*")(?:$| under your normal file permissions\.$)`)
-var warmOutboxPath = regexp.MustCompile(`place them directly in ("(?:[^"\\]|\\.)*")\.`)
+var outboxPromptPath = regexp.MustCompile(`place them directly in ("(?:[^"\\]|\\.)*")`)
 
 func warmFileTestAnswer(prompt, answer string) string {
 	if os.Getenv("AGENTNET_TEST_WARM_FILES") == "" {
@@ -316,7 +316,7 @@ func warmFileTestAnswer(prompt, answer string) string {
 		}
 		answer += fmt.Sprintf("\nfile=%q bytes=%x", rel, data)
 	}
-	if match := warmOutboxPath.FindStringSubmatch(prompt); match != nil {
+	if match := outboxPromptPath.FindStringSubmatch(prompt); match != nil {
 		path, err := strconv.Unquote(match[1])
 		if err != nil {
 			return "cannot decode the outbox path: " + err.Error()
@@ -480,21 +480,19 @@ func TestWarmWorkerFiles(t *testing.T) {
 					t.Fatalf("eviction and cold resume need the same reason: %s", logs)
 				}
 			}
-			if outboxSupported {
-				t1, r1 := send(envelope.KindTask, "first task", "", first)
-				taskProc := idle(t1)
-				t2, r2 := send(envelope.KindTask, "second task", r1.ID, second)
-				check(r2, t2, taskProc, second)
-				if idle(t2) != taskProc || len(r1.Attachments) != 1 || len(r2.Attachments) != 1 {
-					t.Fatalf("task outbox lost or restarted process: attachments %d and %d", len(r1.Attachments), len(r2.Attachments))
-				}
-				opened, _, err := w.alice.OpenAttachment(tctx(t), r2.ID, 0)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if got := string(readAll(t, opened)); got != "warm report" {
-					t.Fatalf("bad task result attachment %q", got)
-				}
+			t1, r1 := send(envelope.KindTask, "first task", "", first)
+			taskProc := idle(t1)
+			t2, r2 := send(envelope.KindTask, "second task", r1.ID, second)
+			check(r2, t2, taskProc, second)
+			if idle(t2) != taskProc || len(r1.Attachments) != 1 || len(r2.Attachments) != 1 {
+				t.Fatalf("task outbox lost or restarted process: attachments %d and %d", len(r1.Attachments), len(r2.Attachments))
+			}
+			opened, _, err := w.alice.OpenAttachment(tctx(t), r2.ID, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := string(readAll(t, opened)); got != "warm report" {
+				t.Fatalf("bad task result attachment %q", got)
 			}
 		})
 	}

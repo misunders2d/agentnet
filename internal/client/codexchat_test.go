@@ -180,6 +180,16 @@ func (f *codexChatFixture) answer(t *testing.T, request string) string {
 	return inboxRow(t, f.w.alice, answerID).Body
 }
 
+func TestCodexChatAttachesFinalFileAndLongAnswerInTopic(t *testing.T) {
+	f := newCodexChatFixture(t, true)
+	request, conv, topic := askDesktopChatForFile(t, f.w.bob, f.agentID)
+	e, turn := f.dispatch(t)
+	path := writeDesktopChatReport(t, e.Text)
+	want := strings.Repeat("x", envelope.MaxCiphertext) + "\nFull answer tail."
+	f.event(t, map[string]any{"type": "task_complete", "turn_id": turn, "last_agent_message": want})
+	checkDesktopChatReport(t, f.w.bob, request, conv, topic, path, want)
+}
+
 func TestCodexChatAnswersOnlyItsExactTurn(t *testing.T) {
 	f := newCodexChatFixture(t)
 	request := f.ask(t, "PROBE-1 what is two plus two?")
