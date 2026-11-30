@@ -4909,3 +4909,31 @@ throughout. Not executed here: the real WebKitGTK/WebView2 app and Android;
 the full relay round trip is covered by Go tests
 (`TestGroupAdminAppointedAfterAdminGone`, `TestGroupAdminRecoveredTakesOwnSlot`)
 and the Go/browser parity check (`TestBrowserGroupAppointmentMatchesGo`).
+
+## An agent invitation decided from another own device (MEL-864)
+
+Owner, 2026-11-30: any of the person's signed-in devices decides an invitation
+for their agent. Controls: Approvals' invitation card "Let it join" and
+"Decline" on a device that does not run the agent (Comic and Office share
+`Approvals.conv.tsx`), and the chat's "Invitations waiting for you" card
+"Let it join"/"Decline" for the same agent (`RoomPanel.tsx`
+`PendingInvitations`, the same `PendingCard` the In this chat panel shows). Reused flow: the existing operator decision
+(`client.Decide`, engine `decide`): a signed device control to the host and
+its status answer.
+
+Evidence: `invite_elsewhere_rendered.cjs` (actual Store, OksView and Toasts at
+1440 and 390 px: "Letting it join…" shows at once, measured 36–263 ms; a held
+then refused write shows the reason and the buttons come back; a sent decision
+leaves Needs attention (count 0) and says "Sent to your other device. Your
+agent joins once it confirms."; never "Your agent joined."; an unrelated draft
+is kept); the chat card at both widths (the button disables at once,
+measured 389–395 ms; refusal re-enables it; a sent decision removes the card
+and never says it joined). `workspace_identity_engine_check.mjs` (engine: decidable item with
+actions; a changed host key, a held invitation, another person's agent and an
+owner-invited one stay read-only; sent decision hides the item, a refusal
+lists it again; strict wire parse of `invite`). Go:
+`TestInviteAcceptedFromAnotherOwnDevice` (the phone lists it, sends, the host
+accepts, every device converges, another person's device is refused, a replay
+signs nothing again) and `TestInviteDeclinedFromAnotherOwnDevice`.
+Not run: WebKitGTK/WebView2 or a real phone, and a live two-device run
+through the browser engine (its route is covered by the engine check only).

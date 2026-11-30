@@ -5615,7 +5615,7 @@ export class Engine {
     const agentCards=new Map();
     for(const i of infos) {
       if(!i.host || i.role==="human")continue;
-      const v=this.agentView(i,messages,null,members,role),key=v.host.address+"#"+v.host.fingerprint+"#"+(v.agent_id||"")+"#"+(v.topic==null?"all":"topic/"+v.topic)+(["active","invited"].includes(v.state)?"":"#"+v.pid);
+      const v=this.withInviteDecision(this.agentView(i,messages,null,members,role),inbox,outbox),key=v.host.address+"#"+v.host.fingerprint+"#"+(v.agent_id||"")+"#"+(v.topic==null?"all":"topic/"+v.topic)+(["active","invited"].includes(v.state)?"":"#"+v.pid);
       const prior=agentCards.get(key);
       if(prior && ["active","invited"].includes(prior.state) && ["active","invited"].includes(v.state)) {
         const rank=x=>x.state==="active"?0:1;
@@ -10802,7 +10802,7 @@ export class Engine {
       const originals = member ? [] : [...(await this.dmMembers(c, null, [], null, null, read)).values()];
       if (!member) msgs = msgs.filter(m => m.sub !== "event" || participations.some(p => p.pid === m.pid && (p.role !== "human" || p.host?.address === this.address && p.host.fingerprint === this.fp || p.decision && ["active", "dismissed"].includes(p.state))));
       msgs = await this.oneRowPerRecord(msgs, new Map(participations.filter(p => p.role === "human").map(p => [p.pid, p])));
-      this.needsYouOf(c.id, participations, msgs, inbox.filter((r) => r.control && r.conv === c.id), needsYou, heldTurns, words, privateReports);
+      this.needsYouOf(c.id, participations, msgs, inbox.filter((r) => r.control && r.conv === c.id), needsYou, heldTurns, words, privateReports, { inbox, outbox });
       if (this.erasedConv(c.id) && !msgs.some((m) => !m.sub)) continue; // deleted here, and no later turn: not listed until one comes
       for (const info of participations.filter(p => p.role !== "human")) {
         if (!info.host) continue;
@@ -10847,7 +10847,7 @@ export class Engine {
         }
       }
       const parts=await this.participationsOf({id:conv,kind:"group",root:g.root},read).catch(()=>[]),last=visible.length?this.lastEvent(visible.at(-1),view.members):undefined;
-      this.needsYouOf(conv,parts,visible,inbox.filter(r=>r.control&&r.conv===conv),needsYou,heldTurns,words,privateReports);
+      this.needsYouOf(conv,parts,visible,inbox.filter(r=>r.control&&r.conv===conv),needsYou,heldTurns,words,privateReports,{inbox,outbox});
       const hiddenHere=this.erasedConv(conv)&&!visible.some(m=>!m.sub);
       if(packet.state.title==="My agents"&&!view.frozen&&view.members?.length===1&&view.members[0].person===this.me?.person){
         const best=hiddenHere?myAgentsDeleted:myAgents;
@@ -10994,7 +10994,7 @@ export class Engine {
     const pinned = (read.persons).filter((p) => p.state === "pinned"); // names for a record's author (liveagent.go dmPeople.known)
     return { id, peer: this.personView(peer), ...(member ? {} : { members: originals.map(p => this.personView(p)) }), role: member ? "member" : guests.some(p => p.host_here) ? "human_guest" : "visitor", guests, audience_pending: guests.some(p => p.audience_pending), created: iso(c.created * 1000), mine: c.creator === this.address,
       frozen: peer && peer.state === "conflict" ? peer.address + " published a different person record than the one kept here, so this conversation is frozen: nothing more is sent in it." : await this.deletedAccount(peer) ? deletedAccountFrozen : "",
-      agents: (await (await this.messagingParticipationsOf(c, read)).filter(p => p.role !== "human")).map((info) => { const view = this.agentView(info, msgs, peer); if (!member) { view.can_ask = guestActive && view.can_ask; view.can_dismiss = false; if (view.can_ask) view.state_text = "In this conversation, on " + info.host.address + ". Ask it with @mention; its owner's permissions decide whether it runs."; } return view; }), // an accepted guest addresses active assistants under their owners' permissions
+      agents: (await (await this.messagingParticipationsOf(c, read)).filter(p => p.role !== "human")).map((info) => { const view = this.withInviteDecision(this.agentView(info, msgs, peer), read.inbox, read.outbox); if (!member) { view.can_ask = guestActive && view.can_ask; view.can_dismiss = false; if (view.can_ask) view.state_text = "In this conversation, on " + info.host.address + ". Ask it with @mention; its owner's permissions decide whether it runs."; } return view; }), // an accepted guest addresses active assistants under their owners' permissions
       messages: await Promise.all(msgs.map(async (m) => {
         const here = !m.fp && !m.excerpt_pid, out = here || !!m.own; // claimed excerpts have no verified original author key
         const state = m.state === "conv_held" && !this.heldOpen(m, msgs) ? "manual" : m.state; // answered here (client.turnClosesHeld)
@@ -12609,7 +12609,7 @@ export class Engine {
   // is read-only: decided on decide_on, never here or by opening it. Person
   // turns held for the person go to held: they are answered here. Its
   // sentences name devices with words (peerWordsFn), never the address.
-  needsYouOf(conv, infos, msgs, ctls, needsYou, held, words = (a) => a, reports = []) {
+  needsYouOf(conv, infos, msgs, ctls, needsYou, held, words = (a) => a, reports = [], rows = { inbox: [], outbox: [] }) {
     const mine = (h) => !!h && !!this.me && h.person === this.me.person && h.address !== this.address;
     for (const info of infos) {
       if (info.host && this.revokedRecipientKeys?.has(info.host.address + "/" + info.host.fingerprint)) continue;
@@ -12624,8 +12624,14 @@ export class Engine {
       // Listed when its first record reached this browser (msgs are oldest
       // first); the inviter's own time is only its claim.
       const first = msgs.find((m) => m.sub === "event" && m.pid === info.pid);
-      needsYou.push({ reason: "agent_invite", conv, pid: info.pid, peer: info.inviter ? info.inviter.address : "", why: (info.inviter ? info.inviter.label : "Someone") + " invited your agent on " + words(info.host.address) + ". Decide there: this browser runs no agent.",
-        excerpt: firstLine(info.note), at: first ? iso(first.at) : isoClaim(info.invited) || iso(this.now()), decide_on: info.host.address });
+      // Decided from here: a signed decision goes to the device that runs
+      // it, which applies it as its own person's (MEL-864).
+      // A decision sent from here no longer needs the person; a refusal
+      // lists it again with its reason (client.hostInvites).
+      const decidable = this.ownAgentElsewhere(info), sent = decidable ? this.inviteDecisionOf(info.pid, rows.inbox, rows.outbox) : null;
+      if (sent && !sent.refused) continue;
+      needsYou.push({ reason: "agent_invite", conv, pid: info.pid, peer: info.inviter ? info.inviter.address : "", why: sent ? words(info.host.address) + " did not apply your decision: " + sent.refused : (info.inviter ? info.inviter.label : "Someone") + " invited your agent on " + words(info.host.address) + (decidable ? ". Nothing runs unless you accept." : ". Decide there: this browser runs no agent."),
+        excerpt: firstLine(info.note), at: first ? iso(first.at) : isoClaim(info.invited) || iso(this.now()), ...(decidable ? { actions: ["accept", "decline"] } : { decide_on: info.host.address }) });
     }
     for (const m of msgs) {
       if (m.state === "conv_held") {
@@ -12688,7 +12694,9 @@ export class Engine {
     case "invited":
       v.state_text = info.owner_invited && !hostHere ? (info.held ? "Waiting for this invitation to verify on " : "Joining on ") + info.host.address + ". Waiting for that device to confirm. No further approval is needed."
         : hostHere ? "It names this browser to run an agent, but this browser runs none: it cannot accept."
+        : this.ownAgentElsewhere(info) ? label(info.inviter) + " invited your agent on " + info.host.address + ". Nothing runs unless you accept."
         : "Invited. " + label(info.host) + " accepts or declines it on " + info.host.address + ".";
+      v.can_decide = this.ownAgentElsewhere(info);
       v.can_dismiss = true;
       break;
     case "active":
@@ -12709,6 +12717,64 @@ export class Engine {
     } else if (info.external && !people.some((p) => p.person === this.me?.person && wire.validID(p.person) && p.person !== info.host.person)) { v.can_ask = false; v.can_dismiss = false; }
     if(info.topic!=null){const where=info.topic?"this topic":"Main flow";v.state_text=v.state_text.replaceAll("this DM",where).replaceAll("this group",where).replaceAll("this conversation",where).replaceAll("every new message and file here","new messages and files in "+where);if(info.state==="active"&&!info.held)v.state_text="Participates only in "+where+". Its owner decides what runs. Earlier shared copies remain.";}
     return v;
+  }
+
+  // ownAgentElsewhere: info invites one of this person's own agents that
+  // another of their devices runs, still waiting for its owner. This
+  // browser, a current own human device, decides it there (MEL-864;
+  // client.OwnAgentElsewhere).
+  ownAgentElsewhere(info) {
+    const own = this.me;
+    return !!info && info.role !== "human" && info.state === "invited" && !info.owner_invited && !info.held && !!info.invite && !!info.host &&
+      !!own && own.state === "self" && (own.human_keys || []).includes(this.fp) && info.host.person === own.person && info.host.address !== this.address &&
+      own.devices.some((d) => d.address === info.host.address && d.fingerprint === info.host.fingerprint);
+  }
+
+  // inviteDecisionOf is this device's newest decision on invitation pid sent
+  // to the device that runs it, and that device's answer once it came.
+  inviteDecisionOf(pid, inbox, outbox) {
+    let sent = null, made = null;
+    for (const r of outbox) {
+      if (!r.control || r.sub !== wire.SubDecision || r.ref?.id !== pid) continue;
+      let d; try { d = JSON.parse(r.body); } catch (e) { continue; }
+      if (d.invite && (!sent || r.at > sent.at)) { sent = r; made = d; }
+    }
+    if (!sent) return null;
+    for (const s of inbox) {
+      if (!s.control || s.sub !== wire.SubStatus || s.from !== sent.to) continue;
+      let st; try { st = wire.parseControl(s.sub, s.body); } catch (e) { continue; }
+      if (st.decision === sent.id) return { action: made.action, answered: true, refused: st.refused || "" };
+    }
+    return { action: made.action, answered: false, refused: "" };
+  }
+
+  // withInviteDecision shows a sent decision on v until the invitation
+  // changes here: waiting for that device; a refusal says why and lets the
+  // person decide again (liveagent.go remoteDecision).
+  withInviteDecision(v, inbox, outbox) {
+    if (v.host_here || v.state !== "invited" || !v.can_decide) return v;
+    const d = this.inviteDecisionOf(v.pid, inbox, outbox);
+    if (!d) return v;
+    if (d.refused) return { ...v, state_text: v.host.address + " did not apply your decision: " + d.refused };
+    return { ...v, deciding: d.action, can_decide: false, state_text: d.answered ? v.host.address + " applied your decision. It changes here once its record arrives."
+      : "Sent to " + v.host.address + " to " + (d.action === "accept" ? "let it join" : "decline it") + ". It changes here once that device confirms." };
+  }
+
+  // decideInviteRemote is POST /api/dm/agent/decide here: this browser runs
+  // no agent, so the decision goes, signed, to the own device that runs it
+  // (client.DecideInviteRemote); that device applies it, and its accept or
+  // decline record reaches this browser as usual.
+  async decideInviteRemote(pid, accept) {
+    const { c, info } = await this.agentConv(String(pid || ""));
+    if (!this.ownAgentElsewhere(info)) throw new Error("This browser runs no agent: only an invitation for your own agent on another of your devices is decided here.");
+    const pin = await this.pinned(info.host.address);
+    if (pin.pending || pin.fingerprint !== info.host.fingerprint) throw new Error("The agent's computer changed its key: it needs attention first.");
+    const action = accept ? "accept" : "decline";
+    await this.sendDeviceControl(info.host.address, { id: info.pid, fingerprint: info.host.fingerprint }, wire.SubDecision,
+      JSON.stringify({ action, expect: "invited", attempt: 0, text: "", report: "", invite: info.invite }), wire.CapOwnSyncV3);
+    this.changed();
+    const m = await this.dmMembers(c);
+    return this.withInviteDecision(this.agentView(info, [], null, m.group ? [...m.values()] : null, "member"), [], await this.store.all("outbox"));
   }
 
   // agentConv finds the conversation and participation of pid.
@@ -13679,7 +13745,7 @@ export class Engine {
     case "/api/notify/resolve": return { conv: await this.resolveChannel(u.searchParams.get("chan") || "") };
     case "/api/dm/agent/dismiss": return this.dismissAgent(body.pid);
     case "/api/dm/agent/ask": return this.askAgent(body);
-    case "/api/dm/agent/decide": throw new Error("This browser runs no agent: an agent is accepted on the computer that runs it.");
+    case "/api/dm/agent/decide": return this.decideInviteRemote(body.pid, !!body.accept);
     case "/api/person/picture":
       if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some(k=>k!=="png") || typeof body.png !== "string") throw Error("Choose a picture.");
       return this.setPersonPicture(body.png);

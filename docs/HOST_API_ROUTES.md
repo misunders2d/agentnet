@@ -249,7 +249,7 @@ Host-internal). Google Drive is outside AgentNet end-to-end encryption.
 | `GET /api/reply-receivers` | D | Local reply-receiver bindings: replies continued in native sessions or by managed agents. B: "Unknown request." | — | `[{id, conv?, request_ref, receiver, label, host, state, detail?, handoff_state?, handoff_label?, inputs?}]` |
 | `GET /api/reply-sessions` | D B | The native sessions a reply can be routed to. Without a query: this host (B: an empty list). With `host` and `host_key` together: a linked host's catalog. | `?host=&host_key=` optional, both or neither | `{host, local, sessions:[{handle, harness, label, active}]}`; a linked host adds `host_key, status` (pending, ready or unavailable), `at?, detail?` |
 | `POST /api/dm/agent/invite` | D B | Invite a member's agent; an accepted human topic guest may bring only their own agent into that exact topic, with already-visible selected history and no task-key grant. | `{conv, host, share:[message id], tasks_from:[fingerprint], note, agent_id?, topic?}` | `AgentView` |
-| `POST /api/dm/agent/decide` | D B† | Accept or decline an invitation for this device's agent (`needs_you` reason `agent_invite` without `role:"human"`; D refuses a guest invitation here with 409). B: "This browser runs no agent: an agent is accepted on the computer that runs it." | `{pid, accept}` | `AgentView` |
+| `POST /api/dm/agent/decide` | D B | Accept or decline an invitation for this device's agent (`needs_you` reason `agent_invite` without `role:"human"`; D refuses a guest invitation here with 409). For your own agent on another of your devices (D or B; `AgentView.can_decide` with `host_here` false), the decision is sent, signed, to that device, which applies it as yours (MEL-864): the answer's `deciding` is `accept` or `decline` while that device has not confirmed, and the item leaves `needs_you`; a refusal lists it again with the reason. | `{pid, accept}` | `AgentView` |
 | `POST /api/dm/agent/dismiss` | D B | End an agent's part in a conversation. | `{pid}` | `AgentView` |
 | `POST /api/dm/agent/ask` | D B | Ask a question of, or give a task to, an active participant agent. The same `reply_receiver` refusals as `/api/dm/send` apply on B and Android. | `{pid, kind, body, topic?, files?: [staged], id?, send_group?, reply_receiver?}` | `{id, lid?, state, path?, detail?}` |
 
@@ -617,7 +617,8 @@ and `attempt`, and is what `/api/operator/decide` echoes as `expect`.
   `cancel`, and it is never an approval.
 - `agent_invite`: an invitation waits. With `role:"human"` it invites you
   as a guest: decide it with `/api/dm/guest/decide`. Otherwise it is for
-  your agent: `/api/dm/agent/decide`.
+  your agent: `/api/dm/agent/decide`, also when another of your devices
+  runs that agent (then `actions` is set and `decide_on` is not).
 - `person_turn`: a held turn, answered in the chat.
 
 `decide_on` names another host where the item is decided. The item is then

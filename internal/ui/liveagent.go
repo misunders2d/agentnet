@@ -382,7 +382,7 @@ func (l *Live) agentViews(infos []client.ParticipationInfo, p dmPeople, msgs []c
 		if info.Role == protocol.RoleHuman {
 			continue
 		}
-		out = append(out, agentView(info, p, msgs, l.namedAgentReady(info)))
+		out = append(out, l.remoteDecision(agentView(info, p, msgs, l.namedAgentReady(info))))
 	}
 	if p.group {
 		unique := map[string]int{}
@@ -480,6 +480,9 @@ func agentView(info client.ParticipationInfo, p dmPeople, msgs []client.ConvMess
 		}
 	}
 	host := p.whose(info.Host.Person)
+	// One of your own agents that another of your devices runs: decided
+	// from here too, sent to that device (MEL-864).
+	ownElsewhere := !info.HostHere && info.Role != protocol.RoleHuman && info.Host.Person != "" && info.Host.Person == p.me.Person
 	if info.External {
 		host = info.Host.Label + "'s"
 	}
@@ -500,10 +503,12 @@ func agentView(info client.ParticipationInfo, p dmPeople, msgs []client.ConvMess
 			}
 		} else if v.HostHere {
 			v.StateText = p.who(info.Inviter.Person) + " invited your agent. Nothing runs unless you accept."
+		} else if ownElsewhere {
+			v.StateText = p.who(info.Inviter.Person) + " invited your agent on " + info.Host.Address + ". Nothing runs unless you accept."
 		} else {
 			v.StateText = "Invited. " + info.Host.Label + " accepts or declines it on " + info.Host.Address + "."
 		}
-		v.CanDecide, v.CanDismiss = v.HostHere && !info.OwnerInvited, true
+		v.CanDecide, v.CanDismiss = (v.HostHere || ownElsewhere) && !info.OwnerInvited, true
 	case client.PartActive:
 		v.StateText = "In this DM. It answers what either of you asks it, on " + info.Host.Address + " with " + host +
 			" own setup, and is shown only what was shared and what is asked of it here."
@@ -594,7 +599,34 @@ func (l *Live) agentResult(info client.ParticipationInfo, err error) (AgentView,
 	if derr != nil {
 		return AgentView{}, derr
 	}
-	return agentView(info, p, msgs, l.namedAgentReady(info)), nil
+	return l.remoteDecision(agentView(info, p, msgs, l.namedAgentReady(info))), nil
+}
+
+// remoteDecision shows a decision this device sent on an invitation another
+// of the person's devices hosts: waiting for that device until it answers;
+// a refusal says why and lets the person decide again.
+func (l *Live) remoteDecision(v AgentView) AgentView {
+	if v.HostHere || v.State != client.PartInvited || !v.CanDecide {
+		return v
+	}
+	action, refused, answered, err := l.a.InviteDecisionSent(v.PID)
+	if err != nil || action == "" {
+		return v
+	}
+	if refused != "" {
+		v.StateText = v.Host.Address + " did not apply your decision: " + refused
+		return v
+	}
+	verb := "let it join"
+	if action == "decline" {
+		verb = "decline it"
+	}
+	v.Deciding, v.CanDecide = action, false
+	v.StateText = "Sent to " + v.Host.Address + " to " + verb + ". It changes here once that device confirms."
+	if answered {
+		v.StateText = v.Host.Address + " applied your decision. It changes here once its record arrives."
+	}
+	return v
 }
 
 // InviteAgent implements Participants.
@@ -647,6 +679,12 @@ func (l *Live) DecideAgent(pid string, accept bool) (AgentView, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
 	defer cancel()
+	if p, err := l.a.Participation(pid); err == nil && !p.HostHere && l.a.OwnAgentElsewhere(p) {
+		if _, err = l.a.DecideInviteRemote(ctx, pid, accept); err != nil {
+			return AgentView{}, Refuse(l.updateSentence(err))
+		}
+		return l.agentResult(l.a.Participation(pid))
+	}
 	if accept {
 		return l.agentResult(l.a.AcceptParticipation(ctx, pid))
 	}

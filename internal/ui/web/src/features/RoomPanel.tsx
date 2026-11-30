@@ -161,13 +161,15 @@ function useRoomAction(conv: string, onDismissed?: (s: Snack) => void) {
     setBusy(g.key);
     const api = store.api;
     const name = callName(g.name);
+    // Your own agent on another of your devices: the decision is sent there (MEL-864).
+    const remote = g.kind === "agent" && !g.hostHere;
     try {
       const ok = await store.run<unknown>(
         () => what === "accept" ? (g.kind === "agent" ? api.decideAgent(g.pid, true) : api.decideGuest(g.pid, true))
           : what === "decline" ? (g.kind === "agent" ? api.decideAgent(g.pid, false) : api.decideGuest(g.pid, false))
           : g.kind === "agent" ? api.dismissAgent(g.pid) : api.endGuest(g.pid),
-        what === "accept" ? (g.kind === "agent" ? cap(name) + " joined — it sees only what was shared with it" : "You joined — you’ll see new messages while you’re here")
-          : what === "decline" ? "Declined. Nothing was shared." : what === "cancel" ? "Invitation cancelled" : what === "leave" ? "You left. What you saw stays with you." : undefined,
+        what === "accept" ? (g.kind === "agent" ? (remote ? "Sent to your other device. " + cap(name) + " joins once that device confirms" : cap(name) + " joined — it sees only what was shared with it") : "You joined — you’ll see new messages while you’re here")
+          : what === "decline" ? (remote ? "Sent to your other device. It declines there" : "Declined. Nothing was shared.") : what === "cancel" ? "Invitation cancelled" : what === "leave" ? "You left. What you saw stays with you." : undefined,
       );
       if (ok !== undefined && current() && !await store.refreshOpen()) return;
       if (ok && current() && what === "dismiss") onDismissed?.({ name: g.name, kind: g.kind, who: g.who, pid: g.kind === "agent" ? g.pid : undefined, id: Date.now() });

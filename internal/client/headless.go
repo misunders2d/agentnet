@@ -690,6 +690,9 @@ func (a *Agent) admitDecision(ctx context.Context, env envelope.Envelope, in env
 	if nativeDecision(d) {
 		return a.admitNativeDecision(ctx, env, in, sender, d)
 	}
+	if d.Invite != "" {
+		return a.admitInviteDecision(ctx, env, in, sender, d)
+	}
 	answer := func(state, refused string) {
 		a.answerDecision(ctx, env.From, in, d, state, refused)
 	}
