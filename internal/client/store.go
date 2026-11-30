@@ -330,7 +330,7 @@ CREATE TABLE reported(
 CREATE INDEX outbox_conv_lid ON outbox(conv, lid);
 `, historyReceiptSchema, deviceHistorySchema, proposalChoiceSchema, receiptGenerationSchema, requestFollowupSchema, answeredConversationStatusSchema, modelReportSchema, heldCopySchema, retainedConversationStatusSchema, heldLogicalSchema, waitingConversationStatusSchema, topicMarkSyncSchema, skippedCopySchema, historyArchiveSchema, `
 ALTER TABLE quarantine ADD COLUMN relay_ingress INTEGER NOT NULL DEFAULT 0;
-`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema}
+`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, requestRetractionSchema}
 
 // unsentReceipts runs on every wake. Without these it read all three tables
 // whole (about 96 ms on 200k rows, 0.02 ms with them).
@@ -913,11 +913,17 @@ func insertInner(tx *sql.Tx, in envelope.Inner, verifiedBy string) error {
 	if err != nil {
 		return err
 	}
+	retracted, err := requestAlreadyRetracted(tx, in, verifiedBy)
+	if err != nil {
+		return err
+	}
 	// A proposal confirmed a second time (another device of the asker, a
 	// retry) is not run twice (proposal.go); the requester learns it from
 	// the request's status.
 	duplicate := ""
-	if proposal, prior, err := claimProposalChoice(tx, in, verifiedBy); err != nil {
+	if retracted {
+		state = stateNotRun
+	} else if proposal, prior, err := claimProposalChoice(tx, in, verifiedBy); err != nil {
 		return err
 	} else if proposal != "" {
 		duplicate = prior
@@ -943,6 +949,11 @@ func insertInner(tx *sql.Tx, in envelope.Inner, verifiedBy string) error {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil // already stored
+	}
+	if retracted {
+		if _, err := tx.Exec(`UPDATE inbox SET detail=?,status_due=1 WHERE id=?`, retiredRequestDetail, in.ID); err != nil {
+			return err
+		}
 	}
 	if err := storeRequestFollowup(tx, "inbox", in.ID, in.Followup); err != nil {
 		return err
@@ -970,8 +981,10 @@ func insertInner(tx *sql.Tx, in envelope.Inner, verifiedBy string) error {
 	if err := bindFollowUp(tx, in); err != nil {
 		return err
 	}
-	if err := bindReplyReceiverInput(tx, in, verifiedBy); err != nil {
-		return err
+	if !retracted {
+		if err := bindReplyReceiverInput(tx, in, verifiedBy); err != nil {
+			return err
+		}
 	}
 	if err := queueDeviceAlert(tx, in, verifiedBy); err != nil {
 		return err

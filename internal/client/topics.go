@@ -124,6 +124,8 @@ var topicUndelivered = map[string]bool{stateFailed: true, stateNotDelivered: tru
 // topicOpen reports whether one message keeps its topic pending.
 func topicOpen(r threadRow, replied bool) bool {
 	switch {
+	case r.deleted:
+		return false
 	case r.notice:
 		return r.state == stateNeedHuman // an open review notice
 	case r.in || r.localJob:

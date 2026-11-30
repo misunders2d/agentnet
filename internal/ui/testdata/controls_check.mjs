@@ -187,11 +187,14 @@ const ctl = (id, sub, body, ref, from = "peer/desk") => ({ id, v: 3, control: tr
   const ops = await e.admitControl(retraction(ID, PEER), env("r1".padEnd(32, "0")), pin);
   await store.write(ops);
   check((await store.get("inbox", ID)).body === "" && (await store.get("inbox", "rv".padEnd(32, "0"))).body === "", "the author's retraction blanks the text and its revision text");
+  check((await e.thread(Q)).topic.pending_ids?.includes(Q), "the held request starts with a pending target");
   const opsQ = await e.admitControl(retraction(Q, PEER), env("r2".padEnd(32, "0")), pin);
   await store.write(opsQ);
   const q = await store.get("inbox", Q);
-  check(q.body === "what time?", "a retracted question keeps its admitted text (disclosed under Details)");
-  const vm = (await e.thread(ID)).messages.find((m) => m.id === ID), vq = (await e.thread(Q)).messages.find((m) => m.id === Q);
+  check(q.body === "what time?" && q.state === "not_run", "a retracted question retires and keeps its admitted text (disclosed under Details)");
+  const questionThread = await e.thread(Q);
+  check(!questionThread.topic.pending && !questionThread.topic.pending_ids?.length, "the deleted direct request has no pending target");
+  const vm = (await e.thread(ID)).messages.find((m) => m.id === ID), vq = questionThread.messages.find((m) => m.id === Q);
   check(vm.deleted && !vm.can.length && vq.deleted && vq.body === "what time?", "both show as deleted with no actions; the question's original stays in the view for Details");
 }
 
@@ -571,7 +574,9 @@ async function makeWorld() {
     conv: convId, lid: LQ, root: rootJSON, fan: [{ person: A.e.me.person, roster: H0 }, { person: A.bob.person, roster: HB }] }, keysB, pubA);
   await A.store.write(await A.e.admitInner(lateQ, wire.parseEnvelope(lateQ)));
   const q = await A.store.get("inbox", "d3".padEnd(32, "0"));
-  check(q && q.body === "what time is it?", "a question's admitted text stays on record");
+  check(q && q.body === "what time is it?" && q.state === "not_run", "a late question stays retired and its admitted text stays on record");
+  const { main_topic } = await A.e.chatTopicSummaries(convId);
+  check(!main_topic?.pending_ids?.includes(q.id), "the deleted conversation request has no pending target");
   // my own deleted message cannot be edited from the page
   const mine = { id: "b2".padEnd(32, "0"), v: 2, conv: convId, lid: "e".repeat(32), to: "bob/desk", kind: "message", body: "mine", at: 9 };
   await A.store.write([{ s: "outbox", k: mine.id, v: mine }, { s: "outbox", k: "b3".padEnd(32, "0"), v: { id: "b3".padEnd(32, "0"), v: 3, control: true, conv: convId, lid: "e2".padEnd(32, "0"), to: "bob/desk", fp: A.e.fp, person: A.e.me.person, sub: wire.SubRetraction, body: "{}", ref: { id: mine.lid, fingerprint: A.e.fp }, at: 10, aside: true } }]);

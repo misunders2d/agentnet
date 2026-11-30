@@ -414,7 +414,7 @@ func (a *Agent) admitDeviceHistory(ctx context.Context, env envelope.Envelope, i
 	var retracted *ControlRef
 	if h.Sub == envelope.SubRetraction && h.Ref != nil {
 		retracted = &ControlRef{ID: h.Ref.ID, Fingerprint: h.Ref.Fingerprint} // device scope: no conversation
-		if err = redactRetractedText(tx, *retracted, a.Self().Fingerprint()); err != nil {
+		if err = applyRetractionRows(tx, *retracted, a.Self().Fingerprint()); err != nil {
 			return err
 		}
 	}

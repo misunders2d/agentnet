@@ -5,7 +5,7 @@
 // fit, and last "All topics (N)", which lists every topic. The open topic's
 // chip is its menu: rename, mark done, reopen. A done or archived topic says
 // so at the end of its messages.
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
 import {
   IconAlertCircle, IconArchive, IconChevronDown, IconCircleCheck, IconClock, IconClockQuestion, IconListSearch, IconPencil, IconPlus, IconRotateClockwise,
@@ -247,6 +247,15 @@ export function TopicMenu({ topic, trigger, onAll, onHeldChange,onDirectMerge }:
   const [merge, setMerge] = useState<string[] | null>(null);
   const dm = useStore(store, s => topic.conv ? s.views[topic.conv] as T.DMThread | undefined : undefined);
   const thread=useStore(store,s=>!topic.conv && s.open?.kind==="thread" ? s.views[s.open.id] as T.Thread | undefined:undefined);
+  const view = dm || (thread?.id === topic.id ? thread : undefined);
+  const pendingMessages = useMemo(() => {
+    if (dm?.frozen || !topic.pendingIDs?.length || !view?.messages) return [];
+    const byID = new Map<string, AnyMsg>(view.messages.map(m => [m.id, m]));
+    return topic.pendingIDs.flatMap(id => {
+      const message = byID.get(id);
+      return message && !message.deleted ? [message] : [];
+    });
+  }, [dm?.frozen, topic.pendingIDs, view?.messages]);
   const item = "flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 text-[15px] font-medium outline-none data-[highlighted]:bg-sunken";
   return (
     <>
@@ -255,7 +264,7 @@ export function TopicMenu({ topic, trigger, onAll, onHeldChange,onDirectMerge }:
         <Menu.Portal container={portal}>
           <Menu.Positioner side="bottom" align="start" sideOffset={6} collisionPadding={12} className="z-50">
             <Menu.Popup className="min-w-60 rounded-2xl bg-surface p-1.5 text-ink outline-none stroke shadow-pop transition-[opacity,scale] duration-150 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
-              {!!topic.pendingIDs?.length && <Menu.Item className={item} onClick={() => setPending(true)}><IconClock size={20} aria-hidden="true" />Show pending requests ({topic.pendingIDs.length})</Menu.Item>}
+              {!!pendingMessages.length && <Menu.Item className={item} onClick={() => setPending(true)}><IconClock size={20} aria-hidden="true" />Show pending requests ({pendingMessages.length})</Menu.Item>}
               <Menu.Item disabled={!!busy} className={item} onClick={() => setRename(true)}><IconPencil size={20} aria-hidden="true" />Rename…</Menu.Item>
               {dm && !dm.frozen && (!dm.role || dm.role === "member") && <Menu.Item className={item} onClick={() => setMerge((dm.messages || []).filter(m => m.topic === topic.id && !m.topic_event && !m.event && !m.deleted && !m.excerpt_pid).map(m => m.id))}>Merge into another topic…</Menu.Item>}
               {thread && !thread.key?.pending && <Menu.Item className={item} onClick={() => {const ids=(thread.messages||[]).filter(m=>!m.deleted).map(m=>m.id);if(onDirectMerge)onDirectMerge(ids);else setMerge(ids);}}>Merge into another topic…</Menu.Item>}
@@ -269,7 +278,7 @@ export function TopicMenu({ topic, trigger, onAll, onHeldChange,onDirectMerge }:
         </Menu.Portal>
       </Menu.Root>
       <RenameTopic open={rename} onOpenChange={setRename} topic={topic} />
-      <PendingTopic open={pending} onOpenChange={setPending} topic={topic} />
+      <PendingTopic open={pending} onOpenChange={setPending} topic={topic} messages={pendingMessages} history={view?.messages || []} />
       {merge && (dm || thread) && <OrganizeMessages dm={dm} thread={thread} ids={merge} merge={topic.id} onClose={() => setMerge(null)} onDone={() => setMerge(null)} />}
     </>
   );
@@ -294,31 +303,29 @@ function pendingLine(m: AnyMsg, all: AnyMsg[], o: T.Overview | null): string {
 }
 
 /** Navigation to the exact contributing requests, with their existing actions. */
-function PendingTopic({ open, onOpenChange, topic }: { open: boolean; onOpenChange: (open: boolean) => void; topic: Topic }) {
+function PendingTopic({ open, onOpenChange, topic, messages, history }: { open: boolean; onOpenChange: (open: boolean) => void; topic: Topic; messages: AnyMsg[]; history: AnyMsg[] }) {
   const store = useApp();
-  const view = useStore(store, s => s.views[topic.conv || topic.id]);
   const overview = useStore(store, s => s.overview);
   return <Sheet open={open} onOpenChange={onOpenChange} title="Pending requests"
     description={(topic.state === "done" ? "This topic is already done. Requests can still need attention. " : "") +
       "Open one to see its current status and available actions."}>
     <div className="grid gap-2">
-      {(topic.unconfirmed || 0) > 0 && <p className="text-[14px] text-text-2">“No result recorded”: no answer and no current status has reached this device from the device that runs the request. Nothing is guessed or run again.</p>}
-      {(topic.pendingIDs || []).map((id, i) => {
-        const m = view?.messages?.find(m => m.id === id);
-        return <Button key={id} variant="ghost" className="h-auto min-h-12 justify-start whitespace-normal text-left" onClick={() => {
+      {!!messages.length && (topic.unconfirmed || 0) > 0 && <p className="text-[14px] text-text-2">“No result recorded”: no answer and no current status has reached this device from the device that runs the request. Nothing is guessed or run again.</p>}
+      {messages.map((m, i) =>
+        <Button key={m.id} variant="ghost" className="h-auto min-h-12 justify-start whitespace-normal text-left" onClick={() => {
           onOpenChange(false);
           // The loaded direct topic already proves this request's scope. Its
           // child ID is not a conversation root and needs no global lookup.
-          if (!topic.conv && view?.id === topic.id && m && !m.deleted) void store.open({ kind: "thread", id: topic.id, peer: topic.peer, focus: id });
-          else void store.openMessage(id, topic.conv ? { conv: topic.conv } : undefined);
+          if (!topic.conv) void store.open({ kind: "thread", id: topic.id, peer: topic.peer, focus: m.id });
+          else void store.openMessage(m.id, { conv: topic.conv });
         }}>
-          <span><span className="block text-[12px] text-text-2">Open pending {m?.kind === "task" ? "task" : m?.kind === "question" ? "question" : "item"} {i + 1}</span>
-            <span>{m ? firstLine(shownText(m)) || "Message without text" : "Open request"}</span>
-            {m && <span className="block pt-1 text-[12px] text-text-2">{pendingLine(m, view?.messages || [], overview)}</span>}
+          <span><span className="block text-[12px] text-text-2">Open pending {m.kind === "task" ? "task" : m.kind === "question" ? "question" : "item"} {i + 1}</span>
+            <span>{firstLine(shownText(m)) || "Message without text"}</span>
+            <span className="block pt-1 text-[12px] text-text-2">{pendingLine(m, history, overview)}</span>
           </span>
-        </Button>;
-      })}
-      {!topic.pendingIDs?.length && <p className="text-text-2">No pending requests remain in this topic.</p>}
+        </Button>
+      )}
+      {!messages.length && <p className="text-text-2">No pending requests remain in this topic.</p>}
     </div>
   </Sheet>;
 }
