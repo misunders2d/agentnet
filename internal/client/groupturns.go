@@ -938,7 +938,7 @@ func (a *Agent) admitGroupOwnCopy(ctx context.Context, env envelope.Envelope, in
 		}
 		return hold(reasonInvalid, err.Error())
 	}
-	res, err := a.store.addHistoryInbox(original, item.At, item.FromKey, env.From, env.ID, fromQuarantine, func(tx *sql.Tx) error { return checkItem(tx) })
+	res, err := a.addHistoryInbox(ctx, original, item.At, item.FromKey, env.From, env.ID, fromQuarantine, func(tx *sql.Tx) error { return checkItem(tx) })
 	if err != nil {
 		return err
 	}

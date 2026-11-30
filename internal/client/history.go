@@ -619,20 +619,22 @@ func (a *Agent) admitHistory(ctx context.Context, env envelope.Envelope, in enve
 			return err
 		})
 	}
-	res, err := a.store.addHistoryInbox(orig, item.At, item.FromKey, env.From, env.ID, fromQuarantine, also, guards...)
+	after := func(res string) {
+		if res == admitted && orig.Sub == envelope.SubEvent {
+			a.convWork.due(convRetry)
+			a.kickNow()
+			a.wakeWorker() // a participation may resolve differently; nothing here runs from history
+		}
+		if res == admitted {
+			a.convWork.due(convHistory)
+			a.retryHeldFor(orig) // its executor's status may have come first
+			a.kickNow()
+			a.applyRetraction(orig) // remove retracted text and cache here too
+		}
+	}
+	err = a.storeHistoryItem(ctx, env, orig, item.At, item.FromKey, fromQuarantine, also, after, guards...)
 	if errors.Is(err, ErrSharedTopicTitleConflict) || errors.Is(err, errTooManyEvents) {
 		return hold(reasonInvalid, err.Error())
-	}
-	if err == nil && res == admitted && orig.Sub == envelope.SubEvent {
-		a.convWork.due(convRetry)
-		a.kickNow()
-		a.wakeWorker() // a participation may resolve differently; nothing here runs from history
-	}
-	if err == nil && res == admitted {
-		a.convWork.due(convHistory)
-		a.retryHeldFor(orig) // its executor's status may have come first
-		a.kickNow()
-		a.applyRetraction(orig) // a deletion reaching this device as history removes the text and cache here too
 	}
 	return err
 }

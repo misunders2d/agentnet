@@ -293,7 +293,7 @@ func (a *Agent) admitGroupControlHistory(ctx context.Context, env envelope.Envel
 		}
 		return hold(reasonInvalid, err.Error())
 	}
-	result, err := a.store.addHistoryInbox(item.inner(in.Conv), item.At, item.FromKey, env.From, env.ID, fromQuarantine, func(tx *sql.Tx) error {
+	result, err := a.addHistoryInbox(ctx, item.inner(in.Conv), item.At, item.FromKey, env.From, env.ID, fromQuarantine, func(tx *sql.Tx) error {
 		if _, e := tx.Exec(`UPDATE inbox SET group_admission=? WHERE id=?`, item.GroupAdmission, item.ID); e != nil {
 			return e
 		}

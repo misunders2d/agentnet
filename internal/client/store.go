@@ -548,9 +548,13 @@ func (s *store) config(k string) (string, error) {
 
 // peer returns the pinned key and any different key the directory now offers.
 func (s *store) peer(address string) (pinned identity.Public, pending *identity.Public, found bool, err error) {
+	return peerIn(s.db, address)
+}
+
+func peerIn(q querier, address string) (pinned identity.Public, pending *identity.Public, found bool, err error) {
 	var pub string
 	var pend sql.NullString
-	err = s.db.QueryRow(`SELECT public, pending FROM peers WHERE address = ?`, address).Scan(&pub, &pend)
+	err = q.QueryRow(`SELECT public, pending FROM peers WHERE address = ?`, address).Scan(&pub, &pend)
 	if errors.Is(err, sql.ErrNoRows) {
 		return pinned, nil, false, nil
 	}
@@ -804,8 +808,12 @@ func (s *store) queuedWhere(filesOnly bool, laneFilter string) ([]envelope.Envel
 
 // seen reports whether an envelope id is already in the inbox or quarantine.
 func (s *store) seen(id string) (bool, error) {
+	return seenIn(s.db, id)
+}
+
+func seenIn(q querier, id string) (bool, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT (SELECT count(*) FROM inbox WHERE id = ?) + (SELECT count(*) FROM quarantine WHERE id = ?) + (SELECT count(*) FROM history_receipts WHERE id = ?)`, id, id, id).Scan(&n)
+	err := q.QueryRow(`SELECT (SELECT count(*) FROM inbox WHERE id = ?) + (SELECT count(*) FROM quarantine WHERE id = ?) + (SELECT count(*) FROM history_receipts WHERE id = ?)`, id, id, id).Scan(&n)
 	return n > 0, err
 }
 
@@ -1072,10 +1080,11 @@ func (s *store) quarantine(id, sender, reason string, raw []byte) error {
 // logical: the record the copy carries (heldLogicalKey), "" before it opened.
 func (s *store) quarantineDiagnostic(id, sender, reason string, raw []byte, why, logical string, relay ...bool) error {
 	marked := len(relay) > 0 && relay[0]
-	_, err := s.db.Exec(`INSERT INTO quarantine(id, sender, reason, envelope, received_at, detail_code, logical,relay_ingress) VALUES(?, ?, ?, ?, ?, ?, ?,?) ON CONFLICT(id) DO UPDATE SET relay_ingress=max(quarantine.relay_ingress,excluded.relay_ingress) WHERE quarantine.envelope=excluded.envelope AND quarantine.relay_ingress<excluded.relay_ingress`,
-		id, sender, reason, string(raw), time.Now().Unix(), heldFailureCode(reason, why), logical, marked)
+	_, err := s.db.Exec(quarantineDiagnosticInsert, id, sender, reason, string(raw), time.Now().Unix(), heldFailureCode(reason, why), logical, marked)
 	return s.done(err)
 }
+
+const quarantineDiagnosticInsert = `INSERT INTO quarantine(id, sender, reason, envelope, received_at, detail_code, logical,relay_ingress) VALUES(?, ?, ?, ?, ?, ?, ?,?) ON CONFLICT(id) DO UPDATE SET relay_ingress=max(quarantine.relay_ingress,excluded.relay_ingress) WHERE quarantine.envelope=excluded.envelope AND quarantine.relay_ingress<excluded.relay_ingress`
 
 // held returns envelopes quarantined for sender with reason, oldest first.
 // Rows stay in place until each is promoted.
@@ -1143,46 +1152,16 @@ func (s *store) unsentReceipts() ([]receipt, error) {
 	return out, rows.Err()
 }
 
-// archiveChildAdmitted records one archive entry in a single commit: that a
-// copy stored here owes no receipt of its own, while it is still only an
-// archive copy, and the job's checkpoint. One statement per table, each
-// conditional on the archive row, so a relay arrival that removed that row
-// (and reset the receipt) is never overridden. Every commit is a disk sync;
-// separate commits per entry made one 5000-entry part take minutes on
-// Windows.
+// The descriptor's receipt covers each imported copy. Suppress its receipt
+// only while the archive row exists. A real relay arrival removes that row
+// and resets its receipt, so it can still get an ACK.
 var archiveChildAcks = [...]string{
 	`UPDATE inbox SET acked = 1 WHERE id = ? AND acked = 0 AND EXISTS(SELECT 1 FROM history_archive_children c WHERE c.id = ?)`,
 	`UPDATE quarantine SET acked = 1 WHERE id = ? AND acked = 0 AND EXISTS(SELECT 1 FROM history_archive_children c WHERE c.id = ?)`,
 	`UPDATE history_receipts SET acked = 1 WHERE id = ? AND acked = 0 AND EXISTS(SELECT 1 FROM history_archive_children c WHERE c.id = ?)`,
 }
 
-const archiveJobPos = `UPDATE history_archive_jobs SET pos=? WHERE id=?`
-
-func (s *store) archiveChildAdmitted(child, job string, pos int, stored bool) error {
-	var acks [len(archiveChildAcks)]*sql.Stmt
-	if stored {
-		for i, q := range archiveChildAcks {
-			acks[i] = s.db.hot(q)
-		}
-	}
-	checkpoint := s.db.hot(archiveJobPos)
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if stored {
-		for i, q := range archiveChildAcks {
-			if _, err = execHot(tx, acks[i], q, child, child); err != nil {
-				return err
-			}
-		}
-	}
-	if _, err = execHot(tx, checkpoint, archiveJobPos, pos, job); err != nil {
-		return err
-	}
-	return tx.Commit() // the import signals its change once, at its end
-}
+const archiveJobPos = `UPDATE history_archive_jobs SET pos=max(pos,?) WHERE id=?`
 
 // resendReceipt marks id's receipt unsent again; used when the Hub pushes a
 // message we already processed, which means it never recorded our receipt.
