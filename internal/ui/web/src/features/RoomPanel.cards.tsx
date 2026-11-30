@@ -8,7 +8,7 @@ import { useAgentNames, useApp } from "../context";
 import { plain, timeOf, when } from "../model";
 import { useStore } from "../store";
 import { AgentAvatar, PersonAvatar, type Mood } from "../ui/Avatar";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { Tag } from "../ui/Tag";
 import { callName, exposure, guestUpdateDraft, guestUpdatePeople, lineOf, plural, shortName, speaker, type Guest, type Waiting } from "./RoomPanel.model";
@@ -132,6 +132,7 @@ export function WaitingRow({ w, onShow }: { w: Waiting; onShow: () => void }) {
 export function PastRow({ g, onBringBack, returnState }: { g: Guest; onBringBack?: () => void; returnState?: string }) {
   const what = g.state === "declined" ? ["declined"] : !g.joined ? ["invite cancelled" + (g.endedBy ? " by " + g.endedBy : "")] : [sawWords(g.shared.length + g.missing), endedWords(g)];
   const at = g.endedAt || g.invitedAt;
+  const action = g.joined ? "Bring back" : "Invite again";
   return (
     <li className="flex min-h-12 items-center gap-3 py-1">
       <span className="grayscale-[.5]"><GuestAvatar g={g} size={32} mood="asleep" past /></span>
@@ -140,7 +141,9 @@ export function PastRow({ g, onBringBack, returnState }: { g: Guest; onBringBack
         <span className="block text-[13px] leading-snug text-muted">{[at && when(at), ...what].filter(Boolean).join(" · ")}</span>
       </div>
       {returnState && <span className="text-[13px] text-muted">{returnState}</span>}
-      {onBringBack && <Button size="sm" variant="ghost" icon={<IconArrowBackUp size={18} />} onClick={onBringBack}>{g.joined ? "Bring back" : "Invite again"}</Button>}
+      {onBringBack && (g.kind === "agent"
+        ? <IconButton label={action + ": " + g.name} className="shrink-0" onClick={onBringBack}><IconArrowBackUp size={18} aria-hidden="true" /></IconButton>
+        : <Button size="sm" variant="ghost" icon={<IconArrowBackUp size={18} />} onClick={onBringBack}>{action}</Button>)}
     </li>
   );
 }

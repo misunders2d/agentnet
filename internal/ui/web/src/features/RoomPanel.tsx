@@ -2,8 +2,8 @@
 // agents, each with exactly what they were shown), who is invited, which
 // requests wait for an owner's OK, and who has left. Every button comes from
 // the server's can_* flags; dismissing stops what is new, never what was shared.
-import { useEffect, useRef, useState } from "react";
-import { IconLock, IconUserPlus, IconX } from "@tabler/icons-react";
+import { useEffect, useId, useRef, useState, type ReactElement } from "react";
+import { IconChevronDown, IconLock, IconUserPlus, IconX } from "@tabler/icons-react";
 import { errorText, type T } from "../api";
 import { useAgentNames, useApp, useWide } from "../context";
 import { useStore, type Store } from "../store";
@@ -49,7 +49,7 @@ export function RoomPanel() {
           <IconButton label="Close panel" onClick={close} className="stroke bg-surface"><IconX size={18} /></IconButton>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
-          <RoomBody t={current} onDismissed={(s) => { store.setPanel(true); setSnack(s); }} />
+          <RoomBody key={current.id} t={current} onDismissed={(s) => { store.setPanel(true); setSnack(s); }} />
           {snack && <BringBackSnack key={snack.id} snack={snack} onClose={() => setSnack(null)}
             onBringBack={agentRejoinState(current, snack.pid) ? undefined : () => { setSnack(null); bringIn(store, current, true, snack.who, undefined, snack.pid); }} />}
         </div>
@@ -72,7 +72,7 @@ export function RoomSheet() {
   // nothing covers the conversation and its new "left" divider.
   return (
     <Sheet open={panel && !!current} onOpenChange={(v) => { if (!v) { store.setPanel(false); setSnack(null); } }} title="In this chat">
-      {current && <RoomBody t={current} onDismissed={setSnack} />}
+      {current && <RoomBody key={current.id} t={current} onDismissed={setSnack} />}
       {snack && current && <BringBackSnack key={snack.id} snack={snack} onClose={() => setSnack(null)}
         onBringBack={agentRejoinState(current, snack.pid) ? undefined : () => { setSnack(null); bringIn(store, current, false, snack.who, undefined, snack.pid); }} />}
     </Sheet>
@@ -81,22 +81,39 @@ export function RoomSheet() {
 
 /** bringIn opens "Bring someone in" for t; for "Bring back", with that person
  *  or agent chosen and what was said since they left already selected. */
-export async function bringIn(store: Store, t: T.DMThread, wide: boolean, who?: string, since?: string, pid?: string) {
-  if (pid) {
-    const open = store.get().open, tab = store.get().tab;
-    const current = () => store.isActive() && store.get().open === open && !store.get().pending && store.get().tab === tab;
-    if (!current() || open?.kind !== "dm" || open.id !== t.id) return;
-    try {
-      const latest = await store.api.dm(t.id);
-      if (!current()) return;
-      const state = agentRejoinState(latest, pid);
-      if (state) { store.toast(state, "ok"); await store.refetch(); return; }
-      t = latest;
-    } catch (e) { if (current()) store.toast(errorText(e), "error"); return; }
+export async function bringIn(store: Store, t: T.DMThread, wide: boolean, who?: string, since?: string, pid?: string, showPicker = false) {
+  const preset = who ? { who, label: "Since they left" } : undefined;
+  const openPicker = (chat: T.DMThread) => {
+    const later = since ? shareable(chat).filter((m) => m.at > since).map((m) => m.id) : [];
+    if (!wide) store.setPanel(false);
+    store.openInvite(chat.id, later.length ? later : undefined, preset);
+  };
+  if (!pid) { openPicker(t); return; }
+
+  const { open, tab, pending, invite } = store.get();
+  if (!store.isActive() || pending || open?.kind !== "dm" || open.id !== t.id || (showPicker && invite)) return;
+  // Show the destination at once. Its picker stays inert until the exact
+  // participation is checked and any preselected history is known.
+  if (showPicker && preset) store.openInvite(t.id, undefined, { ...preset, checking: true });
+  const preview = showPicker && preset ? store.get().invite : null;
+  const current = () => store.isActive() && store.get().open === open && !store.get().pending && store.get().tab === tab &&
+    (!preview || store.get().invite === preview);
+  try {
+    const latest = await store.api.dm(t.id);
+    if (!current()) return;
+    const state = agentRejoinState(latest, pid);
+    if (state) {
+      if (preview) store.closeInvite();
+      store.toast(state, "ok");
+      await store.refetch();
+      return;
+    }
+    openPicker(latest);
+  } catch (e) {
+    if (current()) store.toast(errorText(e), "error");
+  } finally {
+    if (preview && store.get().invite === preview) store.closeInvite();
   }
-  const later = since ? shareable(t).filter((m) => m.at > since).map((m) => m.id) : [];
-  if (!wide) store.setPanel(false);
-  store.openInvite(t.id, later.length ? later : undefined, who ? { who, label: "Since they left" } : undefined);
 }
 
 function GroupInviteCard({ invite: i }: { invite: GroupInvite }) {
@@ -215,6 +232,15 @@ function RoomBody({ t, onDismissed }: { t: T.DMThread; onDismissed: (s: Snack) =
   const [diagnostics, setDiagnostics] = useState(false);
   const unresolved = [...(t.agents || []), ...(t.guests || [])].filter(p => p.state === "pending");
   const memberOf = (person?: string) => (person ? (t.members || []).find((x) => x.person === person) : undefined);
+  const pastPeople = r.past.filter(g => g.kind === "person");
+  const pastAgents = r.past.filter(g => g.kind === "agent");
+  const pastRow = (g: Guest) => {
+    const agent = g.kind === "agent";
+    const returnState = agent ? agentRejoinState(t, g.pid) : "";
+    const canReturn = invitable && (agent ? !!o?.agents && !returnState : t.kind !== "group" && !g.hostHere);
+    return <PastRow key={g.key} g={g} returnState={returnState}
+      onBringBack={canReturn ? () => bringIn(store, t, wide, g.who, g.joined ? g.endedAt : undefined, agent ? g.pid : undefined, agent) : undefined} />;
+  };
   return (
     <div className="relative flex flex-col pb-2">
       <GroupChanges conv={t.id} />
@@ -266,10 +292,11 @@ function RoomBody({ t, onDismissed }: { t: T.DMThread; onDismissed: (s: Snack) =
         <div className="flex flex-col gap-2">{r.waiting.map((w) => <WaitingRow key={w.id} w={w} onShow={() => { void store.open({ kind: "dm", id: t.id, focus: w.id }); if (!wide) store.setPanel(false); }} />)}</div>
       </>}
 
-      {r.past.length > 0 && <>
+      {pastPeople.length > 0 && <>
         <Label>Past guests</Label>
-        <ul className="flex flex-col">{r.past.map((g) => <PastRow key={g.key} g={g} returnState={g.kind === "agent" ? agentRejoinState(t, g.pid) : ""} onBringBack={invitable && canReturn(g, t, o) ? () => bringIn(store, t, wide, g.who, g.joined ? g.endedAt : undefined, g.kind === "agent" ? g.pid : undefined) : undefined} />)}</ul>
+        <ul className="flex flex-col">{pastPeople.map(pastRow)}</ul>
       </>}
+      {pastAgents.length > 0 && <PastAgents latest={pastAgents} earlier={r.earlierAgents} renderRow={pastRow} />}
 
       <p className="mt-5 flex gap-2 border-t-2 border-dashed border-hairline pt-3 text-[13px] font-semibold leading-snug text-text-2">
         <IconLock size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -284,9 +311,34 @@ function RoomBody({ t, onDismissed }: { t: T.DMThread; onDismissed: (s: Snack) =
   );
 }
 
-/** canReturn: a past guest can be invited again the same way they first came. */
-const canReturn = (g: Guest, t: T.DMThread, o: T.Overview | null) =>
-  g.kind === "agent" ? !!o?.agents && !agentRejoinState(t, g.pid) : t.kind !== "group" && !g.hostHere;
+function PastAgents({ latest, earlier, renderRow }: {
+  latest: Guest[]; earlier: Guest[]; renderRow: (g: Guest) => ReactElement;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const [showEarlier, setShowEarlier] = useState(false);
+  return (
+    <section className="mt-5 border-t border-hairline pt-1">
+      <Button size="sm" variant="ghost" className="w-full !justify-between" aria-expanded={open} aria-controls={id}
+        onClick={() => setOpen(!open)}>
+        Past agents ({latest.length})
+        <IconChevronDown size={16} aria-hidden="true" className={open ? "rotate-180" : ""} />
+      </Button>
+      <div id={id} hidden={!open}>
+        {open && <>
+          <ul className="flex flex-col" aria-label="Past agents">{latest.map(renderRow)}</ul>
+          {earlier.length > 0 && <>
+            <Button size="sm" variant="ghost" aria-expanded={showEarlier} aria-controls={id + "-earlier"}
+              onClick={() => setShowEarlier(!showEarlier)}>Show earlier</Button>
+            <ul id={id + "-earlier"} hidden={!showEarlier} aria-label="Show earlier">
+              {showEarlier && earlier.map(renderRow)}
+            </ul>
+          </>}
+        </>}
+      </div>
+    </section>
+  );
+}
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
