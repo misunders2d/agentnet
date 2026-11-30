@@ -68,9 +68,10 @@ const timeline = (t: T.DMThread) => (t.messages || []).filter((m) => !m.event &&
 /** Messages a person could be shown: every real message of this conversation,
  * whoever wrote it and whichever device holds it (own other devices' and own
  * agents' messages arrive here as copies and are shareable too), but not
- * excerpts shared with a guest of this computer, history copies or messages
- * of an earlier DM with the same person. */
-export const shareable = (t: T.DMThread) => timeline(t).filter((m) => t.role === "human_guest" ? !!guestParent(t, m.topic || "") : !m.excerpt_pid && !m.synced_from && !m.other_dm);
+ * excerpts shared with a guest of this computer, history copies, messages
+ * of an earlier DM with the same person, or sends still waiting or failed
+ * here (never sent, so not a message of the conversation yet). */
+export const shareable = (t: T.DMThread) => timeline(t).filter((m) => !m.queued_send && (t.role === "human_guest" ? !!guestParent(t, m.topic || "") : !m.excerpt_pid && !m.synced_from && !m.other_dm));
 
 // ---- the room -----------------------------------------------------------------
 

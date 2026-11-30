@@ -23,7 +23,13 @@ const msgs=[
   {id:'synced',body:'A history copy',replica:true,synced_from:'admin/phone'},
   {id:'event',body:'joined',event:'joined'},
   {id:'gone',body:'deleted',deleted:true},
+  // Owner, 2026-11-30: a failed "ping" still on screen made Bring in refuse
+  // ("not an earlier message of this DM"): unsent sends are not messages yet.
+  {id:'failed-send',body:'ping',dir:'out',state:'failed',queued_send:{state:'needs_review',rev:1}},
+  {id:'sending',body:'on its way',dir:'out',state:'queued',queued_send:{state:'pending',rev:1}},
 ];
 const ids=shareable({role:'member',messages:msgs}).map(m=>m.id);
 assert.deepEqual(ids,['human','mine-here','mine-phone','own-pi','own-codex','other-agent'],'every real message is shareable, own copies and agents included');
-console.log('PASS bring-in context offers own agents’ and own other devices’ messages; guest excerpts and earlier DMs stay out');
+const guest=shareable({role:'human_guest',messages:[{id:'g-failed',body:'ping',topic:'',queued_send:{state:'needs_review',rev:1}}],guests:[]}).map(m=>m.id);
+assert.deepEqual(guest,[],'a guest’s unsent send is never offered either');
+console.log('PASS bring-in context offers own agents’ and own other devices’ messages; guest excerpts, earlier DMs and unsent sends stay out');
