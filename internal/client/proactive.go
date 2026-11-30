@@ -37,7 +37,7 @@ func (a *Agent) SendAgentMessage(ctx context.Context, pid, topic, body string, f
 	}
 	var audience *envelope.HumanTurn
 	if p.Member {
-		audience, err = a.roomAudience(p.Conv, p.PID, topic)
+		audience, err = a.roomReaders(p.Conv, p.PID, topic)
 	} else if root.Kind == protocol.ConvKindDM {
 		audience, err = a.livePlan(ctx, p.Conv, p.PID, p.PID, topic)
 	}

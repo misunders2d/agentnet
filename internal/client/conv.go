@@ -878,7 +878,7 @@ func (a *Agent) SendConv(ctx context.Context, conv string, m ConvOutgoing) (Conv
 				if !info.HostHere || !info.HumanActive() {
 					return ConvSent{}, errors.New("only the exact active guest device writes as that guest")
 				}
-				h, e := a.roomAudience(conv, info.PID, m.Topic)
+				h, e := a.roomReaders(conv, info.PID, m.Topic)
 				if e != nil {
 					return ConvSent{}, e
 				}
@@ -893,7 +893,7 @@ func (a *Agent) SendConv(ctx context.Context, conv string, m ConvOutgoing) (Conv
 			}
 			for _, p := range infos {
 				if p.Following() {
-					h, e := a.roomAudience(conv, "", m.Topic)
+					h, e := a.roomReaders(conv, "", m.Topic)
 					if e != nil {
 						return ConvSent{}, e
 					}

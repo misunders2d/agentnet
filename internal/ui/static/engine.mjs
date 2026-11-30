@@ -11051,7 +11051,7 @@ export class Engine {
       if(!authorPID)return this.roomPlan(c,events,members,topic);
       const guest=this.resolveAgent(authorPID,events,members);
       if(guest.role!=="human" || guest.state!=="active" || guest.held || guest.host?.address!==this.address || guest.host.fingerprint!==this.fp || members.has(this.me?.person))throw Error("Only the exact active guest device writes as that guest.");
-      const h=await this.roomPlan(c,events,members,topic);
+      const h=await this.roomPlan(c,events,members,topic,false,authorPID);
       if(!h || !h.audience.some(a=>a.pid===authorPID))throw Error("Human participation is not active in this topic.");
       h.author_pid=authorPID;await wire.validateHumanTurn(h,c.id);return h;
     }
@@ -11069,15 +11069,21 @@ export class Engine {
     const selected=infos.filter(p=>inTopic(p)&&(p.role==="human"||helperReader&&p.role===""&&p.external||writerProof&&p.pid===sourcePID));
     const h = { ...(authorPID ? { author_pid: authorPID } : {}), audience: [], proof: [] };
     for (let p of selected) {
-      if(p.state==="active"&&p.held)throw Error("Human audience evidence is pending; review again.");
+      // Owner rule 2026-11-30 (as client humanturn.go): one person's lost,
+      // changed or revoked device never stalls a chat. A reader whose
+      // evidence does not count here is left out (not following, it receives
+      // nothing); only the writer's own such participation refuses the turn.
+      const own=p.pid===sourcePID||p.pid===authorPID;
+      if(p.state==="active"&&p.held&&own)throw Error("Human audience evidence is pending; review again.");
       if(p.state!=="active"||p.held)continue;
       await this.refreshPerson(p.host);
       events=await this.convEvents(c.id);members=await this.dmMembers(c,events);
       p=this.resolveAgent(p.pid,events,members);
-      if(p.state!=="active"||p.held)throw Error("Human audience changed during send; review again.");
+      if(p.state!=="active"||p.held){if(own)throw Error("Human audience changed during send; review again.");continue;}
       const accept = events.find(x => x.hash === p.decision)?.e;
       if (!accept) throw new Error("Human acceptance proof missing.");
-      const scope = await this.participationScope(c, p, events).catch(() => { throw new Error("Human audience evidence is pending; review again."); }); // the public projection: never the invitation's note or grant
+      const scope = await this.participationScope(c, p, events).catch(e => { if (e?.code !== "scope_pending") throw e; if (own) throw new Error("Human audience evidence is pending; review again."); return null; }); // the public projection: never the invitation's note or grant
+      if (!scope) continue;
       h.audience.push({ pid: p.pid, invite: p.invite, decision: p.decision }); h.proof.push(scope, accept);
     }
     if (authorPID && !h.audience.some(a=>a.pid===authorPID))throw Error("Human participation is not active in this topic.");
@@ -11172,15 +11178,20 @@ export class Engine {
     ops.push({s:"kv",k:"room-memberships/"+conv,v:kept});return ops;
   }
 
-  async roomPlan(c,events,members,topic="") {
+  // roomPlan is client.roomReaders, or with strict client.roomAudience (an
+  // addressed request's target must be proven): a reader whose public scope
+  // is not held here yet gets nothing this turn (owner rule 2026-11-30).
+  async roomPlan(c,events,members,topic="",strict=false,author="") {
     const h={audience:[],proof:[]};
     for(const pid of new Set(events.map(x=>x.e.pid))) {
       const p=this.resolveAgent(pid,events,members);
       if(!follows(p)||p.state!=="active"||p.held||p.topic!=null&&p.topic!==topic)continue;
       const accept=events.find(x=>x.hash===p.decision)?.e;
       if(!accept)throw Error("Room acceptance proof missing.");
+      const scope=await this.participationScope(c,p,events).catch(e=>{if(strict||p.pid===author||e?.code!=="scope_pending")throw e;return null;});
+      if(!scope)continue;
       h.audience.push({pid:p.pid,invite:p.invite,decision:p.decision});
-      h.proof.push(await this.participationScope(c,p,events),accept);
+      h.proof.push(scope,accept);
     }
     if(!h.audience.length)return null;
     await wire.validateHumanTurn(h,c.id);return h;
@@ -11193,7 +11204,7 @@ export class Engine {
     const held = info.scope && events.find(x => x.hash === info.scope);
     if (held) return held.e;
     const inv = events.find(x => x.hash === info.invite)?.e;
-    if (inv?.type !== "invite" || inv.group && inv.audience!=="room" || inv.author.address !== this.address || inv.author.fingerprint !== this.fp) throw new Error("Participation's public scope is not held here yet.");
+    if (inv?.type !== "invite" || inv.group && inv.audience!=="room" || inv.author.address !== this.address || inv.author.fingerprint !== this.fp) throw Object.assign(new Error("Participation's public scope is not held here yet."),{code:"scope_pending"});
     const s = await wire.signEvent(this.keys, await wire.scopeOf(inv, Math.floor(this.now() / 1000)));
     await this.sendConv(c, { kind: "message", sub: "event", body: wire.eventJSON(s), pid: s.pid });
     return s;
@@ -11355,9 +11366,20 @@ export class Engine {
       const guest=h.author_pid && evidence.scopes.get(h.author_pid);
       if(!guest || guest.role!=="human" || guest.state!=="active" || guest.held || guest.host?.address!==this.address || guest.host.fingerprint!==this.fp)throw Error("Only a current member or exact accepted guest writes a group turn.");
     }
-    const hosts = [...evidence.scopes.values()].map(p => p.host.devices.find(d => d.address === p.host.address && d.fingerprint === p.host.fingerprint));
+    // Owner rule 2026-11-30: one person's lost, changed or revoked device
+    // never stalls a chat. A reader's host whose key cannot be used now gets
+    // no copy (client sendHumanTurn); the writer's own participation and a
+    // request's executing host still refuse the turn.
+    const memberDevices = [...evidence.members.values()].flatMap(p => p.devices), readerHosts = new Set(), hosts = [];
+    for (const p of evidence.scopes.values()) {
+      const reader = p.pid !== h.author_pid && !(request && p.host.address === x.host.address);
+      const d = p.host.devices.find(d => d.address === p.host.address && d.fingerprint === p.host.fingerprint);
+      if (!d) { if (reader) continue; throw new Error("Human host key changed."); }
+      if (reader && !memberDevices.some(m => m.address === d.address)) readerHosts.add(d.address);
+      hosts.push(d);
+    }
     if (request && x.external) hosts.push({ address: x.host.address, fingerprint: x.host.fingerprint }); // the outside assistant host reads the addressed request only
-    const devices = [...new Map([...evidence.members.values()].flatMap(p => p.devices).concat(hosts).filter(d => d.address !== this.address).map(d => [d.address, d])).values()];
+    const devices = [...new Map(memberDevices.concat(hosts).filter(d => d.address !== this.address).map(d => [d.address, d])).values()];
     const lid = this.localSendID(n.id), firstID = wire.newID(), at = this.now(), plain = [], recs = [];
     for (const f of n.files || []) plain.push({ name: wire.safeName(f.name), bytes: f.bytes instanceof Uint8Array ? f.bytes : new Uint8Array(await f.arrayBuffer()) });
     checkFiles(plain.map(f => ({ name: f.name, size: f.bytes.length })));
@@ -11371,11 +11393,11 @@ export class Engine {
     const prepared = request ? null : await this.prepareReceiverRequest(n.receiver, { id: firstID, lid, conv: c.id, root: c.root, ts: Math.floor(at / 1000), kind: "message", body: n.body, quote:n.quote||"",reply_to: n.reply_to || "", origin: "ui", pid: h.author_pid || "", human: h, ...receiverGroup }, plain, checks);
     const turn = request ? { kind: n.kind, pid: n.pid, target: n.target } : { kind: "message", pid: h.author_pid || "" };
     for (const d of devices) {
-      // A changed key refuses the whole turn until it is trusted, as a DM
-      // turn's does (client sendHumanTurn): never a turn only the guest
-      // and this person's own devices get.
+      // A member's changed key refuses the whole turn until it is trusted, as
+      // a DM turn's does (client sendHumanTurn): never a turn only the guest
+      // and this person's own devices get. A reader's host alone gets none.
       const pin = await this.groupRead(checks, "pins", d.address);
-      if (!pin || pin.pending || pin.fingerprint !== d.fingerprint) throw new Error("Human audience device key changed.");
+      if (!pin || pin.pending || pin.fingerprint !== d.fingerprint) { if (readerHosts.has(d.address)) continue; throw new Error("Human audience device key changed."); }
       const isHost = request && d.address === x.host.address && d.fingerprint === x.host.fingerprint;
       await this.humanTurnAuthorization({ ...n, ...turn, conv:c.id, human: h }, evidence, x, this.address, this.fp, d.address, d.fingerprint,false,checks);
       // A reader that cannot read this yet keeps its sealed copy waiting
@@ -11961,7 +11983,7 @@ export class Engine {
         if(waiting.invite!==d.prev||waiting.state!=="invited"||waiting.held)throw new Error(`The invite is ${waiting.state}, not waiting for a decision.`);
       }
     }
-    if(members.group && (info.member||info.parent) && !n.sub && !n.human) n={...n,human:await this.roomPlan(c,events,members,n.topic||"")};
+    if(members.group && (info.member||info.parent) && !n.sub && !n.human) n={...n,human:await this.roomPlan(c,events,members,n.topic||"",!!n.target)};
     await this.externalRole({...n,conv:c.id}, info, members, this.address, this.fp,checks);
     checkFiles(n.files || []);
     const host = info.host.devices.find((d) => d.address === info.host.address && d.fingerprint === info.host.fingerprint);
@@ -11971,6 +11993,9 @@ export class Engine {
       const evidence=await this.humanEvidence(c,n.human,checks);
       for(const p of evidence.scopes.values())roomHosts.push(p.host.devices.find(d=>d.address===p.host.address&&d.fingerprint===p.host.fingerprint));
     }
+    // Owner rule 2026-11-30 (client sendExternalParticipation): a room
+    // reader's host whose key cannot be used now gets no copy.
+    const roomReaders=new Set(roomHosts.filter(Boolean).map(d=>d.address).filter(a=>a!==info.host.address&&a!==n.target?.address&&![...members.values()].some(p=>p.devices.some(d=>d.address===a))));
     if(info.parent) {
       const parent=members.guestParents.get(info.parent);
       if(parent?.state==="active")roomHosts.push(parent.host.devices.find(d=>d.address===parent.host.address&&d.fingerprint===parent.host.fingerprint));
@@ -11986,7 +12011,7 @@ export class Engine {
     const recs = [], fan = [...members.values()].map((p) => ({ person: p.person, roster: p.hash }));
     for (const dev of devices) {
       const pin = await this.groupRead(checks,"pins",dev.address);
-      if (!pin || pin.pending || pin.fingerprint !== dev.fingerprint) throw new Error("Participation recipient key is no longer pinned.");
+      if (!pin || pin.pending || pin.fingerprint !== dev.fingerprint) { if (roomReaders.has(dev.address)) continue; throw new Error("Participation recipient key is no longer pinned."); }
       // Execution authority stays strict; other group copies are readers.
       const executing=!n.sub&&["question","task"].includes(n.kind)&&!n.replica&&n.target?.address===dev.address&&n.target.fingerprint===dev.fingerprint;
       const strict=dev.address===info.host.address||executing||!members.group;
@@ -12266,11 +12291,13 @@ export class Engine {
   }
 
   // A retired signing phone changes live authority, never a verified terminal
-  // history record. This temporary view is returned only when fully closed and
-  // carries no grants; dmMembers and resolveAgent keep their current-key rules.
+  // history record, in groups and DMs alike (MEL-863, as client
+  // participationclosed.go). This temporary view is returned only when fully
+  // closed and carries no grants; dmMembers and resolveAgent keep their
+  // current-key rules.
   async closedParticipation(c, pid, events, m, fallback, view=null) {
     events=events.filter(x=>x.e.pid===pid);
-    if(!m.group||!fallback.held||!events.some(x=>["dismiss","decline"].includes(x.e.type)))return fallback;
+    if(!fallback.held||!events.some(x=>["dismiss","decline"].includes(x.e.type)))return fallback;
     const past=new Map(m);Object.assign(past,m);past.epochs=new Map(m.epochs);
     for(const {e} of events) {
       const original=m.get(e.author.person);
@@ -12281,11 +12308,10 @@ export class Engine {
       try{await wire.verifyEvent(e,(await this.pubOf(pin)).sign_key);}catch{return fallback;}
       const p=past.get(e.author.person);
       if(!p.devices.some(d=>d.address===e.author.address&&d.fingerprint===e.author.fingerprint))past.set(p.person,{...p,devices:[...p.devices,{address:e.author.address,fingerprint:e.author.fingerprint}]});
-      const member=wire.groupMember(m.group.state,p.person);
+      const member=m.group&&wire.groupMember(m.group.state,p.person);
       if(member)past.epochs.set(e.author.fingerprint,await wire.groupAdmissionHash(member.admission));
     }
-    const g=await this.store.get("kv","group/"+c.id);
-    this.participationInviteBindings(past,g,events);
+    if(m.group)this.participationInviteBindings(past,await this.store.get("kv","group/"+c.id),events);
     const closed=this.resolveAgent(pid,events,past);
     if(closed.held||!["dismissed","declined"].includes(closed.state)||!closed.dismissal&&!closed.decision)return fallback;
     return {...closed,grant:[],taskKeys:[],shares:[]};

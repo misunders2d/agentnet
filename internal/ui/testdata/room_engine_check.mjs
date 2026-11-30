@@ -193,3 +193,24 @@ console.log('PASS P6 fixes engine: all-PID consent, reader epochs, share visibil
   }
   console.log('PASS retired inviter: verified terminal history remains closed across fresh Engine; live authority and grants stay absent, forged end rejected');
 }
+
+// MEL-863: the same holds in a DM. A dismissal signed by a since-removed own
+// phone stays a verified end, so the chat never counts the guest active again
+// with held evidence (which stalled every send).
+{
+  const oldKeys=await wire.newKeys(), oldPub=await wire.publicEntry(oldKeys,'alice/dm-old-phone'), oldFP=await wire.fingerprint(oldPub);
+  const m=members(false);
+  m.set(alice.person,{...alice,state:'pinned',steps:[{hash:h64('a'),devices:[oldPub.address+'|'+oldFP]}]});
+  const original=await wire.signEvent(oldKeys,{...invite(),author:{...author(false),address:oldPub.address,fingerprint:oldFP}});
+  const end=await wire.signEvent(oldKeys,{conv,pid:original.pid,type:'dismiss',prev:await wire.eventHash(original),ts:sec,author:original.author});
+  const events=[await rec(original),await rec(end)], base=e.resolveAgent(original.pid,events,m);
+  assert.equal(base.state,'pending');assert(base.held>0,'the old phone\'s events do not count live');
+  await e.store.write([{s:'pins',k:oldPub.address,v:{address:oldPub.address,fingerprint:oldFP,json:wire.marshalPublic(oldPub)}}]);
+  const closed=await e.closedParticipation({id:conv},original.pid,events,m,base);
+  assert.equal(closed.state,'dismissed','DM dismissal by a removed phone stays final');assert.equal(closed.held,0);
+  assert.deepEqual(closed.taskKeys,[]);assert.deepEqual(closed.grant,[]);
+  assert.equal(e.resolveAgent(original.pid,events,m).state,'pending','historical view must not mutate live membership');
+  const bad={...end,sig:new Uint8Array(end.sig)};bad.sig[0]^=1;
+  assert.equal((await e.closedParticipation({id:conv},original.pid,[events[0],await rec(bad)],m,base)).state,'pending','forged DM end rejected');
+  console.log('PASS MEL-863 DM: a removed phone\'s verified dismissal stays final; no live authority, forged end rejected');
+}

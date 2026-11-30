@@ -574,7 +574,7 @@ func (a *Agent) sendExternalParticipation(ctx context.Context, root protocol.Con
 				return ConvSent{}, e
 			}
 			if c.human != nil {
-				h, e := a.roomAudience(info.Conv, "", out.Topic)
+				h, e := a.roomReaders(info.Conv, "", out.Topic)
 				if e != nil {
 					return ConvSent{}, e
 				}
@@ -591,7 +591,11 @@ func (a *Agent) sendExternalParticipation(ctx context.Context, root protocol.Con
 			}
 		}
 		if out.human == nil {
-			h, e := a.roomAudience(info.Conv, "", out.Topic)
+			audience := a.roomAudience
+			if out.Target == nil {
+				audience = a.roomReaders
+			}
+			h, e := audience(info.Conv, "", out.Topic)
 			if e != nil {
 				return ConvSent{}, e
 			}
@@ -696,11 +700,17 @@ func (a *Agent) sendExternalParticipation(ctx context.Context, root protocol.Con
 				continue
 			}
 			key, e := a.sendKey(ctx, p.Host.Address)
+			if e == nil && key.Fingerprint() != p.Host.Fingerprint {
+				e = errRosterKey
+			}
+			if e != nil && deviceKeyUnusable(e) && (in.Target == nil || in.Target.Address != p.Host.Address) {
+				// Owner rule 2026-11-30: a reader's host whose key cannot be
+				// used now gets no copy; the room still hears the agent.
+				a.Logf("conversation %s: room reader host %s gets no copy: %v", in.Conv, p.Host.Address, e)
+				continue
+			}
 			if e != nil {
 				return ConvSent{}, e
-			}
-			if key.Fingerprint() != p.Host.Fingerprint {
-				return ConvSent{}, errors.New("room audience host key changed")
 			}
 			devices = append(devices, key)
 			seen[key.Address] = true

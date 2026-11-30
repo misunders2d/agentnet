@@ -33,7 +33,6 @@ export async function contributionPreview(e,input) {
  let audience_pending=false;
  for(const pid of new Set(events.map(x=>x.e.pid))) {
   const p=e.resolveAgent(pid,events,members);if(p.state==='invited')audience_pending=true;
-  if(p.state==='active'&&(['human'].includes(p.role)||p.audience==='room')&&p.held)throw Error('Destination audience proof is pending; review after recovery.');
   if(p.state!=='active'||p.held||!(p.role==='human'||p.audience==='room')||p.topic!=null&&p.topic!==(r.topic||''))continue;
   audience.push({person:p.host.person,address:p.host.address,fingerprint:p.host.fingerprint,label:p.role==='human'?p.host.label:`Agent ${(p.agent_id||p.pid).slice(0,12)} at ${p.host.label}`,role:p.role==='human'?'guest':'agent',pid:p.pid,...(p.agent_id?{agent_id:p.agent_id}:{}),...(p.topic!=null?{topic:p.topic}:{})});
  }
