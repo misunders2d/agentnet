@@ -656,7 +656,12 @@ func TestEachHarnessResumesInAgentConversation(t *testing.T) {
 		warmPoolOf(t, w.bob).discardIdle("test: cold resume")
 		q2 := convAsk(t, w.alice, conv, pid, "second")
 		runs := agyRuns(t, log)
-		if len(runs) != 2 || slices.Contains(runs[0].Args, "--conversation") || !slices.Equal(runs[1].Args[len(runs[1].Args)-2:], []string{"--conversation", ref.ID}) {
+		// The warm worker's session file grant (--add-dir) may follow the resume.
+		at := -1
+		if len(runs) == 2 {
+			at = slices.Index(runs[1].Args, "--conversation")
+		}
+		if at < 0 || at+1 >= len(runs[1].Args) || runs[1].Args[at+1] != ref.ID || slices.Contains(runs[0].Args, "--conversation") {
 			t.Fatalf("agy did not resume: %+v", runs)
 		}
 		if r2 := sessionOf(t, w.bob, q2); r2 == nil || r2.ID != ref.ID {

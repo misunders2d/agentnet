@@ -188,7 +188,12 @@ func TestAgyWorkerSessionsAndTaskApproval(t *testing.T) {
 	runWith(t, w, w.bob, RunOptions{})
 	q2, _ := ask(t, w, a1)
 	second := agyRuns(t, log)
-	if len(second) != 2 || !slices.Equal(second[1].Args[len(second[1].Args)-2:], []string{"--conversation", ref.ID}) || sessionOf(t, w.bob, q2).ID != ref.ID {
+	// The warm worker's session file grant (--add-dir) may follow the resume.
+	conv := -1
+	if len(second) == 2 {
+		conv = slices.Index(second[1].Args, "--conversation")
+	}
+	if conv < 0 || conv+1 >= len(second[1].Args) || second[1].Args[conv+1] != ref.ID || sessionOf(t, w.bob, q2).ID != ref.ID {
 		t.Fatalf("resume=%+v", second)
 	}
 	task, err := w.alice.SendMessage(tctx(t), Outgoing{To: w.bob.Address, Kind: envelope.KindTask, Body: "synthetic task", ReplyTo: a1})
