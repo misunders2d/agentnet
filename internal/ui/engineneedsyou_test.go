@@ -124,7 +124,8 @@ func TestBrowserEngineNeedsYouReadOnly(t *testing.T) {
 		t.Fatalf("the held question: %v (needs-you %v)", h, list("needs_you"))
 	}
 
-	// Bob invites the laptop's agent: shown here, decided there.
+	// Bob invites the laptop's agent: shown here, decided here or there
+	// (MEL-864: any own signed-in device decides; the host applies it).
 	inv, err := bob.InviteAgent(ctx, conv, laptop.Address, nil, nil, "help")
 	if err != nil {
 		t.Fatal(err)
@@ -137,19 +138,21 @@ func TestBrowserEngineNeedsYouReadOnly(t *testing.T) {
 	})
 	w.until("the invitation in needs-you", func() bool { return item(client.ReviewInvite) != nil })
 	it := item(client.ReviewInvite)
+	itActions, _ := it["actions"].([]any)
 	if it["conv"] != conv || it["pid"] != inv.PID || it["id"] != nil || it["peer"] != bob.Address || it["excerpt"] != "help" ||
-		it["decide_on"] != laptop.Address || it["actions"] != nil || !strings.Contains(it["why"].(string), "runs no agent") {
+		it["decide_on"] != nil || !slices.Equal(itActions, []any{"accept", "decline"}) || !strings.Contains(it["why"].(string), "Nothing runs unless you accept") {
 		t.Fatalf("the invitation in the browser: %v", it)
 	}
-	w.refuses("deciding in the browser", w.call(map[string]any{"op": "api", "path": "/api/dm/agent/decide", "body": map[string]any{"pid": inv.PID, "accept": true}}), "runs no agent")
 	w.api("/api/dm?id="+conv, nil) // opening it decides nothing
 	if info, err := laptop.Participation(inv.PID); err != nil || info.State != client.PartInvited {
-		t.Fatalf("the invitation was decided from the browser: %+v %v", info, err)
+		t.Fatalf("the invitation was decided by opening it: %+v %v", info, err)
 	}
-	if _, err := laptop.AcceptParticipation(ctx, inv.PID); err != nil {
-		t.Fatal(err)
-	}
-	w.until("decided on the laptop", func() bool { return item(client.ReviewInvite) == nil })
+	w.api("/api/dm/agent/decide", map[string]any{"pid": inv.PID, "accept": true})
+	w.until("the browser's decision leaves needs-you", func() bool { return item(client.ReviewInvite) == nil })
+	waitFor(t, "the laptop to apply the browser's accept", func() bool {
+		info, err := laptop.Participation(inv.PID)
+		return err == nil && info.State == client.PartActive
+	})
 
 	// The laptop invites Bob's agent: not Alice's to decide, not listed.
 	theirs, err := laptop.InviteAgent(ctx, conv, bob.Address, nil, nil, "")
