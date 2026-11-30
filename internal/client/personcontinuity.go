@@ -350,7 +350,7 @@ func (a *Agent) projectContinuityDMs(rows []ConversationInfo) ([]ConversationInf
 		return nil, e
 	}
 	views := continuityViews(stored, aliases)
-	seen := map[string]bool{}
+	seen := map[string]int{} // view → its index in out
 	out := rows[:0]
 	for _, r := range rows {
 		if r.Kind != protocol.ConvKindDM {
@@ -361,10 +361,13 @@ func (a *Agent) projectContinuityDMs(rows []ConversationInfo) ([]ConversationInf
 		if v := views[r.ID]; v != "" {
 			view = v
 		}
-		if seen[view] {
+		if i, ok := seen[view]; ok {
+			// The row is deleted only while every DM it shows is: a turn
+			// in any of them lists it again.
+			out[i].Deleted = out[i].Deleted && r.Deleted
 			continue
 		}
-		seen[view] = true
+		seen[view] = len(out)
 		r.ID = view
 		if to := aliases[r.Peer.Person]; to != "" && to != r.Peer.Person {
 			p, ok, e := a.store.personByID(to)
