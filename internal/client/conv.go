@@ -1032,10 +1032,13 @@ func (a *Agent) SendConv(ctx context.Context, conv string, m ConvOutgoing) (Conv
 			Conv: conv, Kind: m.Kind, Sub: m.sub, Status: m.status,
 			ReplyTo: m.ReplyTo, Target: m.Target, PID: m.PID, Origin: m.Origin,
 		})
+		answer := m.claim != nil && m.PID != "" && m.Target == nil && m.ReplyTo != "" &&
+			envelope.AgentOrigin(m.Origin) && m.status == envelope.StatusDone &&
+			(m.Kind == envelope.KindAnswer || m.Kind == envelope.KindResult)
 		// Reviewed inert quotations use this same native disclosure claim for
 		// files, as group sends already do; the flag is never received on wire.
-		if m.sub != "" || (m.claim != nil && !m.contribution || (m.PID != "" || m.selfJob) && !addressed) && !proactive {
-			return ConvSent{}, errors.New("files go only with a message, question or task a person sends")
+		if m.sub != "" || (m.claim != nil && !m.contribution || (m.PID != "" || m.selfJob) && !addressed) && !proactive && !answer {
+			return ConvSent{}, errors.New("files require a permitted message, request or completed agent reply")
 		}
 		if len(m.Files) > envelope.MaxAttachments {
 			return ConvSent{}, fmt.Errorf("at most %d attachments per message", envelope.MaxAttachments)

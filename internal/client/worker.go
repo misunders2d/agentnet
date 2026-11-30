@@ -344,7 +344,7 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 	// prompt names one, depends on it (runfiles.go). A planning error ends
 	// the job below, after the checks that come first.
 	plan, planErr := a.planSession(j, r, h)
-	if j.run = a.newRun(j, !chat && planErr == nil && outboxFor(j, h, plan.resume)); j.run != nil {
+	if j.run = a.newRun(j, !chat && planErr == nil && outboxFor(j)); j.run != nil {
 		defer func() {
 			if err := j.run.remove(); err != nil {
 				a.Logf("%s %s: run folder not removed: %v", j.Kind, j.ID, err)
