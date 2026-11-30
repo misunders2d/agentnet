@@ -928,6 +928,7 @@ type DMDraft struct {
 	Body          string                  `json:"body"`
 	ReplyTo       string                  `json:"reply_to,omitempty"`
 	Files         []string                `json:"files,omitempty"`
+	PreviewFile   string                  `json:"preview_file,omitempty"` // optional local stage, dropped if unavailable
 	Quote         string                  `json:"quote,omitempty"`
 }
 

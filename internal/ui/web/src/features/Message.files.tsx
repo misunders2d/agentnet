@@ -16,13 +16,15 @@ import { VideoViewer, type VideoPlace } from "../ui/VideoViewer";
 import { Button } from "../ui/Button";
 import { useLeaving } from "../ui/Motion";
 import { openPictureEditor, sniffVideo } from "../pictures.mjs";
-import { isThreadMsg, type AnyMsg } from "./Message.model";
+import { isThreadMsg, shownText, type AnyMsg } from "./Message.model";
 import { SaveToDrive } from "./Drive";
 import { previewText, textPreviewName, TEXT_PREVIEW_LIMIT } from "./Message.files.text";
 import { Markdown } from "./Markdown";
 import { interleaveMp4 } from "./video-interleave";
 import { capturePoster } from "./video-poster";
 import { ALBUM_WIDTH, groupRanges, layoutMediaGroup, validRatio, type GroupKind } from "./Message.groups";
+import { youtubeLinks, youtubePreviewID, youtubeTitle } from "../youtube";
+import { YouTubeMessageCard } from "./YouTubePreview";
 
 interface FileItem { index: number; name: string; size: number; openable: boolean; availability?: string; note?: string; fetch?: string }
 
@@ -94,7 +96,18 @@ export function MessageFiles({ m, className = "mt-1.5" }: { m: AnyMsg; className
   // video's poster or 16:9). The album lays out once all its pictures are known.
   const [ratios, setRatios] = useState(() => new Map<string, number>());
   const [broken] = useState(() => new Set<string>()); // failed here: file rows until the next open
-  const files = filesOf(m);
+  const attached = filesOf(m);
+  const hasPreview = attached.some(f => youtubePreviewID(f.name));
+  const originalLinks = hasPreview ? youtubeLinks(m.body) : undefined;
+  const visibleLinks = hasPreview && m.edited ? youtubeLinks(shownText(m)) : originalLinks;
+  const preview = attached.find(f => {
+    const id = youtubePreviewID(f.name);
+    return id && originalLinks?.has(id) && visibleLinks?.has(id);
+  });
+  const files = attached.filter(f => {
+    const id = youtubePreviewID(f.name);
+    return !id || !originalLinks?.has(id);
+  });
   const kinds = files.map(f => kindOf(m, f, broken));
   const groups = groupRanges(kinds).map(g => ({ ...g, files: files.slice(g.from, g.till) }));
   const album = viewer ? groups.find(g => g.album && g.kind === "media" && g.files.some(f => f.index === viewer.index)) : undefined;
@@ -103,13 +116,14 @@ export function MessageFiles({ m, className = "mt-1.5" }: { m: AnyMsg; className
   const selected = viewer ? shown.findIndex(f => f.index === viewer.index) : -1;
   // A removed or no longer openable attachment closes its viewer.
   if (viewer && selected < 0) setViewer(null);
-  if (!files.length) return null;
+  if (!files.length && !preview) return null;
   const known = (key: string, ratio: number) => setRatios(current => current.get(key) === ratio ? current : new Map(current).set(key, ratio));
   // notPicture: the bytes were sniffed and are not a picture; otherwise the
   // fetch or decode failed, which is tried again on the next open.
   const failed = (key: string, notPicture: boolean) => { (notPicture ? notPictures : broken).add(key); rerender(n => n + 1); };
   return (
     <div className={"flex min-w-0 flex-col gap-1.5 " + className}>
+      {preview && standing(m, preview) === "open" && <YouTubeAttachment key={pictureKey(m, preview)} m={m} f={preview} id={youtubePreviewID(preview.name)!} />}
       {groups.map(g => {
         const key = pictureKey(m, g.files[0]);
         if (g.album && g.kind === "media") return <MediaAlbum key={"album\n" + key} m={m} files={g.files} ratios={ratios} onKnown={known} onFailed={failed}
@@ -329,7 +343,7 @@ function save(url: string, name: string, into: HTMLElement) {
 // Picture uses it. clearPictures frees them all (unmount). warmPictures
 // fetches the newest pictures of a conversation about to open.
 const PICTURES_KEPT = 48;
-type Pic = { url: string; picture: boolean; ratio?: number };
+type Pic = { url: string; picture: boolean; ratio?: number; youtube?: string };
 const pictures = new Map<string, Pic>();
 const fetchingPics = new Map<string, Promise<Pic>>();
 const inUse = new Map<string, number>(); // mounted Pictures per key
@@ -405,13 +419,30 @@ function fetchPicture(api: Api, m: AnyMsg, f: FileItem): Promise<Pic> {
   if (!p) {
     p = api.file(m.id, f.index, m.dir).then(({ bytes: b }) => {
       const type = sniff(b);
-      const pic = { url: URL.createObjectURL(new Blob([b as BlobPart], { type: type || "application/octet-stream" })), picture: !!type };
+      const pic = { url: URL.createObjectURL(new Blob([b as BlobPart], { type: type || "application/octet-stream" })), picture: !!type,
+        youtube: type === "image/jpeg" && youtubePreviewID(f.name) ? youtubeTitle(b) : undefined };
       if (fetchingPics.get(key) === p) rememberPicture(key, pic);
       return pic;
     }).finally(() => fetchingPics.delete(key));
     fetchingPics.set(key, p);
   }
   return p;
+}
+
+function YouTubeAttachment({ m, f, id }: { m: AnyMsg; f: FileItem; id: string }) {
+  const { api } = useApp();
+  const key = pictureKey(m, f);
+  const [picture, setPicture] = useState(() => pictures.get(key));
+  const [failed, setFailed] = useState(false);
+  useInUse(key);
+  useEffect(() => {
+    let active = true;
+    void fetchPicture(api, m, f).then(result => { if (active) setPicture(result); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [api, key]);
+  if (failed || !picture?.youtube) return null;
+  return <YouTubeMessageCard id={id} title={picture.youtube} url={picture.url} failed={() => setFailed(true)} />;
 }
 
 /** warmPictures fetches the newest few pictures of a conversation (the ones

@@ -1234,6 +1234,26 @@ func TestBrowserEngineFiles(t *testing.T) {
 			t.Fatalf("a message of files only in the DM list: %q", d["last"])
 		}
 	}
+	preview := youtubeFixtureJPEG(t, true)
+	newSend := w.ok(map[string]any{"op": "sendFiles", "conv": conv, "body": youtubeFixtureLink,
+		"files": []any{}, "preview": file(youtubeFixtureName, preview)})["v"].(map[string]any)
+	var previewRec map[string]any
+	w.until("YouTube preview custody", func() bool {
+		previewRec = w.ok(map[string]any{"op": "outbox", "id": newSend["id"]})["rec"].(map[string]any)
+		return previewRec["state"] == "custody" || previewRec["state"] == "delivered"
+	})
+	outer := []byte(previewRec["envelope"].(string))
+	strictJSON(outer, &env)
+	if bytes.Contains(outer, []byte(youtubeFixtureID)) || bytes.Contains(outer, []byte(youtubeFixtureTitle)) {
+		t.Fatal("preview metadata is visible in the outer envelope")
+	}
+	openedPreview, err := envelope.Open(env, aliceID, alice.Address, w.devicePublic(t))
+	if err != nil || openedPreview.Body != youtubeFixtureLink || len(openedPreview.Attachments) != 1 || openedPreview.Attachments[0].Name != youtubeFixtureName {
+		t.Fatalf("legacy envelope codec could not open preview link and attachment: %+v %v", openedPreview.Attachments, err)
+	}
+	if got := aliceGot(openedPreview.Attachments[0].Blob.ID); !bytes.Equal(got, preview) {
+		t.Fatal("Go did not decrypt the original thumbnail and title")
+	}
 
 	// Go's own client reads the browser's file, checked against the digest
 	// the browser signed; a flipped ciphertext byte at the Hub is refused.

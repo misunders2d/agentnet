@@ -1040,6 +1040,36 @@ disappeared, and **View reply** remained available. Desktop and narrow
 sheet captures were inspected. The held sync and settlement are provider
 fixtures. Physical clients, relay timing and other skins were outside this run.
 
+## MEL-866 YouTube preview and playback
+
+Signal Android revision `2dd57038758b7630c028dcfd5eaf4e27acc0b11a` uses
+[`LinkPreviewViewModelV2`](https://github.com/signalapp/Signal-Android/blob/2dd57038758b7630c028dcfd5eaf4e27acc0b11a/app/src/main/java/org/thoughtcrime/securesms/linkpreview/LinkPreviewViewModelV2.kt#L73-L142)
+to replace and cancel draft lookups,
+[`LinkPreviewRepository`](https://github.com/signalapp/Signal-Android/blob/2dd57038758b7630c028dcfd5eaf4e27acc0b11a/app/src/main/java/org/thoughtcrime/securesms/linkpreview/LinkPreviewRepository.java#L138-L169)
+to fetch metadata and prepare a thumbnail attachment, and
+[`LinkPreview`](https://github.com/signalapp/Signal-Android/blob/2dd57038758b7630c028dcfd5eaf4e27acc0b11a/app/src/main/java/org/thoughtcrime/securesms/linkpreview/LinkPreview.java#L34-L67)
+to carry the title and attachment together. AgentNet uses that draft and
+removal flow with YouTube oEmbed. It puts the title in the JPEG so the
+existing signed file manifest, encrypted transfers and link body stay wire-compatible.
+
+| Control or state | Required local behavior | Evidence |
+|---|---|---|
+| `youtube.draft-preview` | Editing a visible YouTube link makes a removable card when its sender-side metadata, image and local stage are ready | `TestYouTubePreviewRendered` stubs both endpoints and checks the local image, original link and staged payload |
+| `youtube.remove-preview` | Remove immediately hides the draft card and keeps the original text | Same journey measures removal and sends the unchanged Markdown link without a preview |
+| `youtube.preview-unavailable` | Slow or failed fetch leaves Send available. Spoilers and literal code stay local | Same journey delays the metadata, returns a failure and substitutes an untrusted thumbnail URL. All send the original link promptly |
+| `youtube.received-preview` | Opening a chat renders the transferred thumbnail and title without contacting YouTube | Same journey checks a decrypted blob, zero external requests and zero frames at open. `TestLiveFiles` and `TestBrowserEngineFiles` verify exact bytes through the relay |
+| `youtube.play` | Play opens the in-chat frame immediately in a browser | Same journey measures frame insertion, then waits separately for the stub player. The origin-only referrer identifies the embedding app as required by [YouTube](https://developers.google.com/youtube/terms/required-minimum-functionality) |
+| `youtube.open-external` | A visible external link remains available after opening the player. Android and the Tauri desktop shell offer external playback from the card | Same journey checks the browser fallback link and clicks the external card in Chromium with each shell marker. Android WebView keeps its subresource rules. Tauri uses its existing external navigation, including on Windows where Tauri injects initialization scripts into subframes |
+
+Chromium renders Comic and Office at 1440 px with 10 messages and 390 px touch
+with 100 messages. The fixture holds native admission for 600 ms while the
+local send appears. The measured frame insertion was 29–47 ms, preview
+removal 28–29 ms and pending feedback for a send with preview 30–45 ms.
+The test checks external navigation separately from frame insertion. Composer,
+received card and player screenshots were inspected in both skins and widths.
+YouTube content and shell markers are stubbed. Real media playback, physical
+devices and native webview playback were outside this run.
+
 ## MEL-750 video posters — unreleased, November 9, 2026
 
 Owner: "video upload should show a preview or something." A video was a

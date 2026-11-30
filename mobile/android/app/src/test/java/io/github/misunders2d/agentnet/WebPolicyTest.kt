@@ -45,6 +45,21 @@ class WebPolicyTest {
             raw.replace("published/", "published//"), raw + "?private=1", raw + "#fragment", "not a URL"
         )) assertFalse(url, policy.gallery(url, "GET", false))
     }
+    @Test fun youtubeAllowsPreviewReadsAndKeepsPlaybackOutside() {
+        val metadata = "https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DM7lc1UVf-VE&format=json"
+        val thumbnail = "https://i.ytimg.com/vi/M7lc1UVf-VE/hqdefault.jpg"
+        for (url in listOf(metadata, thumbnail)) {
+            assertTrue(url, policy.youtubePreview(url, "GET", false))
+            assertFalse(url, policy.youtubePreview(url, "GET", true))
+            assertFalse(url, policy.youtubePreview(url, "POST", false))
+            assertFalse(url, policy.bridge(url, false))
+        }
+        for (url in listOf(metadata + "&extra=1", metadata.replace("youtube.com/oembed", "youtube.com.evil/oembed"),
+            metadata.replace("www.youtube.com%2F", "another.example%2F"), thumbnail + "?q=1",
+            thumbnail.replace("/vi/", "/vi/%2e%2e/"), "https://www.youtube-nocookie.com/embed/M7lc1UVf-VE")) {
+            assertFalse(url, policy.youtubePreview(url, "GET", false))
+        }
+    }
     @Test fun notificationDestinationsKeepExactWorkspaceAndDirection() {
         val workspace = "a".repeat(32); val conv = "b".repeat(64); val msg = "c".repeat(32)
         assertEquals("msg=$msg&conv=$conv&dir=out&workspace=$workspace", WebPolicy.notificationDestination(workspace, "msg=$msg&conv=$conv&dir=out"))
