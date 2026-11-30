@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -1790,8 +1791,10 @@ type ParticipationContext struct {
 	olderGrantedFiles []ConvMessage // explicit file shares whose text did not fit
 }
 
-// defaultContextBytes bounds the message bodies given to an agent.
-const defaultContextBytes = 64 << 10
+// defaultContextBytes: no cap on the message bodies given to an agent
+// (owner, 2026-11-30: "No cap"; was 64 KiB). Everything granted and admitted
+// goes in; a caller may still pass a smaller limit.
+const defaultContextBytes = math.MaxInt32
 
 // ParticipationContext shows, for an invited or active participation, what
 // its agent would be given with a new request now (agentContext): the
