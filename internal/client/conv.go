@@ -668,6 +668,7 @@ type ConvSent struct {
 	State   string // the least advanced copy's: custody, delivered, queued, or waiting (kept: that device cannot read it now)
 	Detail  string
 	Copies  []ConvCopy
+	Note    string `json:"-"` // optional local guidance for the sender
 }
 
 // ConvCopy is one device's copy of a sent conversation message.

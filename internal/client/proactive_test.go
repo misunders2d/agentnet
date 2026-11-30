@@ -5,11 +5,60 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
+
+func TestProactiveAgentMessageTagNote(t *testing.T) {
+	w, _, packet, _ := groupTurnsFixture(t)
+	conv := packet.State.Conv
+	if err := w.alice.SetResponder(&Responder{Harness: "claude", Dir: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	from := p6Member(t, w.alice, w.alice, conv)
+	to := p6Member(t, w.alice, w.bob, conv)
+	eventually(t, "peer is active in the sender's group", func() bool { return stateAt(t, w.alice, to.PID).Claimable() })
+	tag := mentionAnchor("agent", to.PID, "Codex")
+	for _, tc := range []struct {
+		name, body string
+		note       bool
+	}{
+		{"canonical peer", tag + " could you check this?", true},
+		{"no tag", "Ordinary update for Codex", false},
+		{"code spans", "Quoted `" + tag + "` and\n```\n" + tag + "\n```", false},
+		{"self", mentionAnchor("agent", from.PID, "Claude") + " update", false},
+		{"unknown", mentionAnchor("agent", protocol.NewID(), "Codex") + " update", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sent, err := w.alice.SendAgentMessage(tctx(t), from.PID, "", tc.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.note {
+				command := `agentnet room ask --pid ` + to.PID + ` --kind task "..."`
+				if !strings.Contains(sent.Note, "agent tags in chat updates start no work") || !strings.Contains(sent.Note, command) || strings.Contains(sent.Note, "\n") {
+					t.Fatalf("unexpected handoff note %q", sent.Note)
+				}
+			} else if sent.Note != "" {
+				t.Fatalf("unexpected handoff note %q", sent.Note)
+			}
+			eventually(t, "ordinary message arrives unchanged", func() bool {
+				m, n := convMsg(t, w.bob, conv, func(m ConvMessage) bool { return m.LID == sent.LID })
+				return n == 1 && m.Body == tc.body && m.Kind == envelope.KindMessage && m.PID == from.PID && m.ReplyTo == ""
+			})
+			for _, a := range []*Agent{w.alice, w.bob} {
+				var count int
+				err := a.store.db.QueryRow(`SELECT (SELECT count(*) FROM inbox WHERE conv=? AND kind IN ('question','task')) + (SELECT count(*) FROM outbox WHERE conv=? AND kind IN ('question','task'))`, conv, conv).Scan(&count)
+				if err != nil || count != 0 {
+					t.Fatalf("%s: proactive send created %d requests (query error %v)", a.Address, count, err)
+				}
+			}
+		})
+	}
+}
 
 func TestProactiveAgentMessageAdmission(t *testing.T) {
 	for _, mode := range []string{"dm", "external", "group", "group_guest"} {

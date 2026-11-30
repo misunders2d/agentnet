@@ -194,9 +194,22 @@ func TestCodexRoomToolQuestionAndCancellation(t *testing.T) {
 	if _, e = w.alice.store.db.Exec(`UPDATE inbox SET state=? WHERE id=?`, stateRunning, root.LID); e != nil {
 		t.Fatal(e)
 	}
-	j := job{Kind: envelope.KindQuestion, PID: from.PID, Conv: conv}
+	j := job{ID: root.LID, Kind: envelope.KindQuestion, PID: from.PID, Conv: conv}
 	if !w.alice.codexRoomEligible(j, &Responder{Harness: "codex"}, sessionPlan{}) {
 		t.Fatal("active Codex room question not selected")
+	}
+	prompt, e := w.alice.agentPrompt(j, &Responder{Harness: "codex"}, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, want := range []string{
+		"agentnet_room action ask with the exact roster PID, kind and text",
+		"agentnet room ask --pid PID --kind task TEXT for delegated work",
+		"agentnet room ask --pid PID --kind question TEXT for questions",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("group prompt lacks %q", want)
+		}
 	}
 	j.Kind = envelope.KindTask
 	if w.alice.codexRoomEligible(j, &Responder{Harness: "codex"}, sessionPlan{}) {
@@ -249,6 +262,22 @@ func TestCodexRoomToolQuestionAndCancellation(t *testing.T) {
 	for _, bad := range []string{`{"action":"task","pid":"x","text":"forbidden"}`, `{"action":"ask","pid":"x","text":"foreign"}`, `{"action":"wait","id":"x","extra":"forbidden"}`, `{"action":"ask","pid":"x","text":"foreign"} {}`, `{"action":"ask","kind":"message","pid":"` + to.PID + `","text":"invalid kind"}`, `{"action":"wait","kind":"question","id":"` + child + `"}`, `{"action":"organize","kind":"task"}`, `{"action":"react","kind":"question"}`, `{"action":"send","kind":"task"}`} {
 		if _, e = w.alice.codexRoomTool(tctx(t), root.LID, json.RawMessage(bad)); e == nil {
 			t.Fatal("accepted", bad)
+		}
+	}
+	if e = w.alice.SetResponder(&Responder{Harness: "agentstub", Dir: stub.dir}); e != nil {
+		t.Fatal(e)
+	}
+	for _, tc := range []struct {
+		body     string
+		wantNote bool
+	}{
+		{mentionAnchor("agent", to.PID, "peer") + " update", true},
+		{"Plain update", false},
+	} {
+		sendRaw, _ := json.Marshal(map[string]string{"action": "send", "text": tc.body})
+		result, e := w.alice.codexRoomTool(tctx(t), root.LID, sendRaw)
+		if e != nil || !strings.HasPrefix(result, "agent message ") || strings.Contains(result, "\nNote:") != tc.wantNote || tc.wantNote && !strings.Contains(result, "agentnet room ask --pid "+to.PID+" --kind task") {
+			t.Fatalf("native send result %q: %v", result, e)
 		}
 	}
 	if _, e = w.alice.store.db.Exec(`UPDATE inbox SET state=? WHERE id=?`, stateCancelled, root.LID); e != nil {

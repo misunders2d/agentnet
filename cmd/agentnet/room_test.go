@@ -25,8 +25,8 @@ func TestRoomSendWithoutIncomingRequest(t *testing.T) {
 	if err := runRoom(context.Background(), a, []string{"send", "--pid", p.PID, "Proactive CLI update"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(strings.Fields(out.String())) < 2 {
-		t.Fatalf("missing persisted message ID/delivery state: %s", &out)
+	if len(strings.Fields(out.String())) < 2 || strings.Contains(out.String(), "Note:") {
+		t.Fatalf("unexpected untagged send receipt: %s", &out)
 	}
 	wait("ordinary agent message", func() bool {
 		msgs, err := b.ConversationMessages(conv)
@@ -40,6 +40,31 @@ func TestRoomSendWithoutIncomingRequest(t *testing.T) {
 		}
 		return false
 	})
+	if err := b.SetResponder(&client.Responder{Harness: "codex", Dir: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	peer, err := a.InviteAgent(context.Background(), conv, b.Address, nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait("peer invitation reaches its host", func() bool {
+		part, err := b.Participation(peer.PID)
+		return err == nil && part.State == client.PartInvited
+	})
+	if _, err := b.AcceptParticipation(context.Background(), peer.PID); err != nil {
+		t.Fatal(err)
+	}
+	wait("peer acceptance reaches sender", func() bool {
+		part, err := a.Participation(peer.PID)
+		return err == nil && part.Claimable()
+	})
+	out.Reset()
+	if err := runRoom(context.Background(), a, []string{"send", "--pid", p.PID, "[@Codex](agentnet:agent/" + peer.PID + ") update"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "\nNote: agent tags in chat updates start no work.") || !strings.Contains(out.String(), "agent PID "+peer.PID+" in this chat, use its exact tag in your final reply.") {
+		t.Fatalf("missing DM handoff advice: %s", &out)
+	}
 	t.Setenv(replyBindingEnv, "exact-delegated-binding")
 	if err := runRoom(context.Background(), nil, []string{"send", "--pid", p.PID, "escape binding"}, &out); err == nil || !strings.Contains(err.Error(), refusedText) {
 		t.Fatalf("delegated routing escaped: %v", err)
