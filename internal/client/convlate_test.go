@@ -46,3 +46,34 @@ func TestDeletedChatIgnoresLateOlderTurn(t *testing.T) {
 		t.Fatalf("a newer turn does not list the chat again: %q", b)
 	}
 }
+
+// An own device told of the deletion takes the newest erased turn's time as
+// the cutoff, never the clear's own: a clear replayed to a device linked
+// later, or forwarded, is sent after the deletion and would hide turns sent
+// in between.
+func TestToldDeletionCutsAtNewestErasedTurn(t *testing.T) {
+	w := newWorld(t, "")
+	runAgent(t, w.alice)
+	runAgent(t, w.bob)
+	persons(t, w.alice, w.bob)
+	phone := linked(t, w.alice)
+	conv := newDM(t, w.bob, w.alice)
+	_, raw := rootOf(t, w.bob, conv) // nothing has reached alice yet
+	old, lid := time.Now().Add(-time.Hour).Unix(), protocol.NewID()
+	for _, to := range []*Agent{w.alice, phone} {
+		to.verifyAndStore(tctx(t), craft(t, w.bob, to, envelope.Inner{Kind: envelope.KindMessage, Body: "an hour ago", Conv: conv, LID: lid, TS: old, Root: raw,
+			Origin: envelope.OriginUI, Fan: convFan(t, w.bob, to)}))
+	}
+	if len(convBodies(t, phone, conv)) != 1 {
+		t.Fatal("the phone does not hold the turn")
+	}
+	withConvClear(t, w.alice, phone)
+	if _, err := w.alice.DeleteConversation(tctx(t), conv); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the phone to apply the deletion", func() bool { return convInfo(t, phone, conv).Deleted })
+	var at int64
+	if err := phone.store.db.QueryRow(`SELECT at FROM conv_deleted_at WHERE conv = ?`, conv).Scan(&at); err != nil || at != old {
+		t.Fatalf("the phone's cutoff is %d (%v), want the erased turn's %d", at, err, old)
+	}
+}

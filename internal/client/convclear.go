@@ -33,9 +33,10 @@ import (
 // late delivery, is kept only as a skeleton: its ids still stop duplicates,
 // nothing shows it.
 //
-// Nothing else is inferred: a turn the deleting device never held is not
-// named, so a device that holds it keeps it (and shows it), as any later
-// turn. No order or time decides what is erased.
+// Nothing else is inferred from names: a turn the deleting device never held
+// is not named. Time decides one thing only (owner decision B, 2026-11-30,
+// convDeletedAtSchema): a turn sent before the conversation was deleted that
+// arrives later is erased on arrival, so it never lists the chat again.
 //
 // A DM or group with no turn yet (started, nothing said) is deleted too, as
 // TDLib's delete_dialog_history removes an empty chat from the list (owner,
@@ -89,6 +90,18 @@ func noteDeletedAt(tx *sql.Tx, conv string, at int64) error {
 	}
 	_, err := tx.Exec(`INSERT INTO conv_deleted_at(conv, at) VALUES(?, ?) ON CONFLICT(conv) DO UPDATE SET at = max(at, excluded.at)`, conv, at)
 	return err
+}
+
+// noteErasedTurnsAt keeps, as conv's deletion time on a device told of a
+// deletion, the newest signed time of conv's turns erased here. A device's
+// own deletion keeps its clock instead (DeleteConversation).
+func noteErasedTurnsAt(tx *sql.Tx, conv, selfFP string) error {
+	var at sql.NullInt64
+	if err := tx.QueryRow(`SELECT max(t) FROM (SELECT i.ts AS t FROM inbox i WHERE i.conv = ? AND i.local = 0 AND `+erasedIn+`
+		UNION ALL SELECT o.created_at FROM outbox o WHERE o.conv = ? AND `+erasedOut+`)`, conv, conv, selfFP).Scan(&at); err != nil || !at.Valid {
+		return err
+	}
+	return noteDeletedAt(tx, conv, at.Int64)
 }
 
 // eraseLateIn erases inbox row id, just stored, when it is a turn of a
@@ -584,7 +597,10 @@ func (a *Agent) admitClear(ctx context.Context, env envelope.Envelope, in envelo
 			}
 		}
 	}
-	if err := noteDeletedAt(tx, in.Conv, in.TS); err != nil {
+	// Not the clear's own time: a replayed or forwarded clear (replayErased,
+	// forwardClear) is sent later and would hide turns sent after the
+	// deletion. The newest erased turn here is never later than it.
+	if err := noteErasedTurnsAt(tx, in.Conv, selfFP); err != nil {
 		return err
 	}
 	if err := eraseCoveredIn(tx, in.Conv, selfFP); err != nil {
