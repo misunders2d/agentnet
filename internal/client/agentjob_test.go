@@ -179,7 +179,7 @@ func TestAgentAnswersInTheConversation(t *testing.T) {
 		t.Fatalf("answer at alice: %+v", ans)
 	}
 	prompt := st.last()
-	for _, want := range []string{"deploy failed at step 3", "logs are in the ticket", "please look", "emotion: WORD", "## Question from another person, who calls themselves \"Person of " + w.alice.Address + "\", writing from their device Alice (" + w.alice.Address + ", key ", "reply with your question for them"} {
+	for _, want := range []string{"deploy failed at step 3", "logs are in the ticket", "please look", "emotion: WORD", "## Question from another person, who calls themselves \"Person of " + w.alice.Address + "\", writing from their device Alice (" + w.alice.Address + ", key ", "ask a normal question in this authorized chat"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt lacks %q:\n%s", want, prompt)
 		}

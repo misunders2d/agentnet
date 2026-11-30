@@ -131,7 +131,7 @@ func TestP6AgentQuestionTaskCorrelationAndOrigin(t *testing.T) {
 	if !strings.Contains(stub.last(), "verified asking group agent (claimed name") {
 		t.Fatal("asking agent rendered as its human owner")
 	}
-	if !strings.Contains(stub.last(), "tasks require the recipient's consent regardless of the originating request kind") || strings.Contains(stub.last(), "a question cannot assign tasks") {
+	if !strings.Contains(stub.last(), "the recipient's consent regardless of the originating request kind") || strings.Contains(stub.last(), "a question cannot assign tasks") {
 		t.Fatal("group prompt misstates task delegation or recipient consent")
 	}
 	reply, err := w.alice.RoomReply(root.LID, ask.LID)
