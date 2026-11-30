@@ -9,10 +9,12 @@ package client
 // DeletedAccountFrozen is why a DM with such a person sends nothing.
 const DeletedAccountFrozen = "Deleted account: this person deleted their AgentNet account. Nothing more can be sent; the history stays here."
 
-const deletedAccountSchema = `CREATE TABLE deleted_accounts(
+// The mark changes how every chat with that person shows (the list's name,
+// the frozen composer): its writes mark every view ("*"), as persons does.
+var deletedAccountSchema = `CREATE TABLE deleted_accounts(
   person TEXT PRIMARY KEY,
   at INTEGER NOT NULL);
-`
+` + viewTable("deleted_accounts", "deleted_accounts", viewFixedKey("*"))
 
 // noteDeletedAccount marks the person whose device address, under key
 // fingerprint, the relay reports deleted.
