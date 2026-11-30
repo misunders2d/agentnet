@@ -1044,12 +1044,8 @@ func (a *Agent) waitCodexChat(runCtx context.Context, j job, row codexChatRow, l
 			a.setCodexChat(j.ID, chatStarted, chatSuperseded, p.why)
 			return chatEnd(stateNeedHuman, p.why)
 		case p.done:
-			answer := p.answer
-			if len(answer) > maxOutput {
-				answer = answer[:maxOutput] + "\n[output truncated]"
-			}
-			a.setCodexChat(j.ID, chatStarted, chatAnswered, "", "answer", answer)
-			return chatOutcome{answer: answer}
+			a.setCodexChat(j.ID, chatStarted, chatAnswered, "", "answer", p.answer)
+			return chatOutcome{answer: p.answer}
 		case p.started && !reported:
 			activity.report(activityWorking)
 			reported = true

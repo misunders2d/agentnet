@@ -977,9 +977,6 @@ func (a *Agent) finishAgent(ctx context.Context, j job, r *Responder, status, bo
 	if reacted != nil {
 		choice = reacted
 	}
-	if mention := a.answerMention(j, text); mention != "" {
-		text = mention + "\n\n" + text // AgentNet tags the asker; the agent cannot forget it
-	}
 	replyTo := editReplyTo(j)
 	topic, _ := a.outgoingTopic(j.Conv, "", replyTo)
 	detail := ""
@@ -1009,17 +1006,29 @@ func (a *Agent) finishAgent(ctx context.Context, j job, r *Responder, status, bo
 		}
 		return nil
 	}
-	out := ConvOutgoing{Kind: replyKind(j.Kind), Body: text, ReplyTo: replyTo, Origin: envelope.OriginAgentPrefix + r.Harness, AgentID: j.AgentID,
-		Emotion: emotion, PID: j.PID, Topic: topic, TopicDone: closed && topic != "", Files: files, status: status, claim: claim}
-	res, err := a.SendConv(ctx, j.Conv, out)
+	var res ConvSent
+	// The agent's final-answer files go with its reply; a reply too long to
+	// send inline also carries its full text as answer.md.
+	send := func(agentFiles []OutgoingFile, note string) error {
+		return a.sendAnswer(text+note, status, func(body string, answer []OutgoingFile) (bool, error) {
+			if mention := a.answerMention(j, body); mention != "" {
+				body = mention + "\n\n" + body // the asker is tagged even if their mention was past the preview
+			}
+			var err error
+			res, err = a.SendConv(ctx, j.Conv, ConvOutgoing{Kind: replyKind(j.Kind), Body: body, ReplyTo: replyTo, Origin: envelope.OriginAgentPrefix + r.Harness, AgentID: j.AgentID,
+				Emotion: emotion, PID: j.PID, Topic: topic, TopicDone: closed && topic != "", status: status, Files: append(slices.Clone(agentFiles), answer...), claim: claim, answerFile: len(answer) != 0})
+			return res.ID != "", err
+		})
+	}
+	err := send(files, "")
 	var hb *heldBack
 	if err != nil && res.ID == "" && len(files) > 0 && !errors.As(err, &hb) && !errors.Is(err, errNotOwned) {
 		detail = "files in the outbox were not sent: " + err.Error()
-		out.Body += "\n\n(The files in the outbox could not be sent with this reply.)"
-		out.Files = nil
-		res, err = a.SendConv(ctx, j.Conv, out)
+		err = send(nil, "\n\n(The files in the outbox could not be sent with this reply.)")
 	}
 	switch {
+	case status == envelope.StatusProposal && errors.Is(err, envelope.ErrMessageTooLarge):
+		a.endJob(j.ID, stateNeedHuman, "The exact proposed task is too large for an inline proposal. Its text:\n"+text, j.nativeAttempt)
 	case errors.As(err, &hb):
 		a.endJob(j.ID, stateNotDelivered, "not sent: "+hb.why+". The reply:\n"+text, j.nativeAttempt)
 	case errors.Is(err, errNotOwned):
@@ -1051,9 +1060,6 @@ func (a *Agent) finishAgentNeedsHuman(ctx context.Context, j job, r *Responder, 
 		text, emotion, choice = strings.TrimSpace(rest), "neutral", nil
 	}
 	rest = text // the recorded clarification is the question itself
-	if mention := a.askerMention(j, text, true); mention != "" {
-		text = mention + "\n\n" + text
-	}
 	replyTo := editReplyTo(j)
 	topic, _ := a.outgoingTopic(j.Conv, "", replyTo)
 	selfFP := a.id.Public(a.Address).Fingerprint()
@@ -1078,8 +1084,16 @@ func (a *Agent) finishAgentNeedsHuman(ctx context.Context, j job, r *Responder, 
 		}
 		return settleSteeringIn(tx, j.ID)
 	}
-	res, err := a.SendConv(ctx, j.Conv, ConvOutgoing{Kind: replyKind(j.Kind), Body: text, ReplyTo: replyTo, Origin: envelope.OriginAgentPrefix + r.Harness, AgentID: j.AgentID,
-		Emotion: emotion, PID: j.PID, Topic: topic, status: envelope.StatusNeedsHuman, claim: claim}) // not final: the host's needs_human state stays the request's word (convAnswer)
+	var res ConvSent
+	err := a.sendAnswer(text, envelope.StatusNeedsHuman, func(body string, files []OutgoingFile) (bool, error) {
+		if mention := a.askerMention(j, body, true); mention != "" {
+			body = mention + "\n\n" + body
+		}
+		var err error
+		res, err = a.SendConv(ctx, j.Conv, ConvOutgoing{Kind: replyKind(j.Kind), Body: body, ReplyTo: replyTo, Origin: envelope.OriginAgentPrefix + r.Harness, AgentID: j.AgentID,
+			Emotion: emotion, PID: j.PID, Topic: topic, status: envelope.StatusNeedsHuman, Files: files, claim: claim, answerFile: len(files) != 0}) // the host stays needs_human (convAnswer)
+		return res.ID != "", err
+	})
 	var hb *heldBack
 	switch {
 	case errors.As(err, &hb):

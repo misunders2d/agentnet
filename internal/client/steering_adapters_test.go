@@ -419,7 +419,7 @@ type adapterWriteCloser struct{ io.Writer }
 func (adapterWriteCloser) Close() error { return nil }
 func TestNativeAdapterFramingAndAnswerLimits(t *testing.T) {
 	b, _, out := claudeAdapterFixture(t)
-	data := []byte(strings.Repeat("x", codexLineMax+1))
+	data := make([]byte, codexLineMax+1)
 	b.Write(data)
 	if len(b.buf) != 0 || out.Len() != 0 || b.failureText() != "Claude sent a protocol line over the size bound" {
 		t.Fatal("unbounded native frame")
@@ -428,10 +428,11 @@ func TestNativeAdapterFramingAndAnswerLimits(t *testing.T) {
 	defer cancel()
 	in, pipe := io.Pipe()
 	defer in.Close()
-	sink := &limitedBuffer{max: maxOutput}
+	sink := &limitedBuffer{max: maxAnswerBytes}
 	c := &claudeStreamBridge{ctx: ctx, input: pipe, output: sink, ready: make(chan struct{}), session: "owned", pending: map[string]*piSteer{}}
-	claudeAdapterEvent(c, map[string]any{"type": "result", "session_id": "owned", "result": strings.Repeat("a", maxOutput*2)})
-	if len(c.answer) != maxOutput+1 || sink.Len() != maxOutput || !sink.truncated {
-		t.Fatal("answer limits lost")
+	answer := strings.Repeat("a", 128<<10)
+	claudeAdapterEvent(c, map[string]any{"type": "result", "session_id": "owned", "result": answer})
+	if c.answer != answer || sink.String() != answer+"\n" || sink.truncated {
+		t.Fatal("complete native answer lost")
 	}
 }

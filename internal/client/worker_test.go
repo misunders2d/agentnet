@@ -35,7 +35,17 @@ environment) echo "Preflight: this directory is not a checkout and no target ses
 sleep) sleep 30 & echo $! > "$STUB_LOG.child"; wait ;;
 slow) sleep 1; echo "stub answer" ;;
 propose) printf 'AGENTNET: PROPOSE-TASK\nUpdate CHANGELOG.md: add the 0.8.0 entry.\n' ;;
-proposebig) printf 'AGENTNET: PROPOSE-TASK\n'; head -c 70000 /dev/zero | tr '\0' x ;;
+proposebig) printf 'AGENTNET: PROPOSE-TASK\n'; head -c 300000 /dev/zero | tr '\0' x ;;
+long-answer)
+ if [ -n "$STUB_RELEASE" ]; then
+  touch "$STUB_LOG.started"
+  while [ ! -e "$STUB_RELEASE" ]; do sleep 0.05; done
+ fi
+ while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--answer-file" ]; then cat "$STUB_ANSWER_FILE" > "$2"; exit; fi
+  shift
+ done
+ cat "$STUB_ANSWER_FILE" ;;
 fail) echo "boom" >&2; exit 3 ;;
 *) echo "stub answer" ;;
 esac

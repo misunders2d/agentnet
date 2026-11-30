@@ -85,6 +85,8 @@ func TestAgyProcessHelper(t *testing.T) {
 		// lists the denied action.
 		fmt.Fprintln(os.Stderr, strings.Repeat("progress\n", 600)+"run_command required approval that headless mode cannot prompt for, so it was auto-denied.")
 		fmt.Println(agyTestDeniedResult(id))
+	} else if mode == "long-answer" {
+		fmt.Println(agyTestResult(id, "SUCCESS", longAnswerText()))
 	} else {
 		fmt.Println(agyTestResult(id, "SUCCESS", answer(in)))
 	}

@@ -48,6 +48,9 @@ const Version3 = 3
 // MaxCiphertext bounds a message body; files travel separately.
 const MaxCiphertext = 256 << 10
 
+// ErrMessageTooLarge means the encrypted message did not fit in one envelope.
+var ErrMessageTooLarge = errors.New("message too large")
+
 // MaxAttachments bounds the files one message may carry.
 const MaxAttachments = 8
 
@@ -1042,7 +1045,7 @@ func sealEnvelope(in Inner, sender ed25519.PrivateKey, recipient age.Recipient, 
 		return Envelope{}, err
 	}
 	if ct.Len() > MaxCiphertext {
-		return Envelope{}, fmt.Errorf("message too large (%d bytes encrypted, max %d)", ct.Len(), MaxCiphertext)
+		return Envelope{}, fmt.Errorf("%w (%d bytes encrypted, max %d)", ErrMessageTooLarge, ct.Len(), MaxCiphertext)
 	}
 	env := Envelope{V: in.V, ID: in.ID, From: in.From, To: in.To, TS: in.TS, Kind: in.Kind, CT: ct.Bytes(),
 		Session: in.Session, Fallback: in.Fallback, Attn: channel != "", Chan: channel}

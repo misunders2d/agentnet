@@ -28,10 +28,12 @@ import (
 // polls the network.
 
 const (
-	maxOutput  = 64 << 10 // answer/result text kept
-	maxContext = 64 << 10 // per context file
-	threadSize = 4        // earlier messages given as conversation context
+	maxAnswerBytes = 64 << 20 // runaway-output safeguard, not an inline message limit
+	maxContext     = 64 << 10 // per context file
+	threadSize     = 4        // earlier messages given as conversation context
 )
+
+const answerLimitDetail = "the answer exceeded the 64 MiB capture safety limit; no partial answer was sent"
 
 // needsHumanMarker, as the whole first line of a responder's output, is the
 // structured outcome "the local human must decide": nothing is sent, and the
@@ -499,20 +501,20 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		case stopWhy != "":
 			a.endJob(j.ID, stateNotDelivered, "stopped and not sent: "+stopWhy+". "+reached, j.nativeAttempt)
 		case cancelled.Load():
-			a.finishRun(ctx, j, r, envelope.StatusCancelled, "cancelled by the recipient", "", false, false, func(bool) {})
+			a.finishRun(ctx, j, r, envelope.StatusCancelled, "cancelled by the recipient", "", false, func(bool) {})
 		case errors.Is(runCtx.Err(), context.DeadlineExceeded):
-			a.finishRun(ctx, j, r, envelope.StatusTimeout, fmt.Sprintf("stopped after %s", r.Timeout), "", false, false, func(bool) {})
+			a.finishRun(ctx, j, r, envelope.StatusTimeout, fmt.Sprintf("stopped after %s", r.Timeout), "", false, func(bool) {})
 		case out.state != "":
 			a.endJob(j.ID, out.state, out.detail, j.nativeAttempt)
 		case strings.TrimSpace(out.answer) == "":
 			a.endJob(j.ID, stateNeedHuman, "The "+name+"'s turn ended without an answer.", j.nativeAttempt)
 		default:
-			a.finishRun(ctx, j, r, envelope.StatusDone, strings.TrimSpace(out.answer), out.answer, false, true, func(bool) {})
+			a.finishRun(ctx, j, r, envelope.StatusDone, strings.TrimSpace(out.answer), out.answer, true, func(bool) {})
 		}
 		return
 	}
 	var stdout, stderr limitedBuffer
-	stdout.max, stderr.max = maxOutput, 4<<10
+	stdout.max, stderr.max = maxAnswerBytes, 4<<10
 	outPath := ""
 	nativeCodex := h.sessions == codexSessions
 	roomCodex := a.codexRoomEligible(j, r, plan) || a.codexAgentActionsEligible(j, r, plan)
@@ -1213,12 +1215,16 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		}
 	}
 
-	useFile := outPath != ""
-	if useFile {
+	if outPath != "" {
 		stdout.Reset()
-		stdout.truncated = false
-		if data, err := readCapped(outPath, maxOutput+1); err == nil {
-			stdout.Write([]byte(data))
+		if f, _, err := openRegular(outPath); err == nil {
+			_, err = io.Copy(&stdout, io.LimitReader(f, maxAnswerBytes+1))
+			f.Close()
+			if err != nil && runErr == nil {
+				runErr = err
+			}
+		} else if runErr == nil {
+			runErr = err
 		}
 	}
 	output := stdout.String()
@@ -1252,10 +1258,6 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 			return
 		}
 		output = body
-		if len(body) > maxOutput {
-			body, output = body[:maxOutput], output[:maxOutput]
-			stdout.truncated = true
-		}
 	case nativeFailure != "":
 		// The peer gets the exact protocol reason; the harness's own stderr
 		// stays in the local daemon log.
@@ -1273,17 +1275,15 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		if plan.resume {
 			body = "resuming the background session " + plan.ref.ID + " failed; not retried automatically. " + body
 		}
+	case stdout.truncated:
+		status, body, output = envelope.StatusFailed, r.Harness+": "+answerLimitDetail, ""
 	case body == "":
 		// The peer gets a generic reason; the harness's own words stay in
 		// the local daemon log.
 		a.Logf("%s %s: %s gave no answer; its stderr ends: %q", j.Kind, j.ID, r.Harness, tail(stderr.String(), 1024))
 		status, body = envelope.StatusFailed, r.Harness+" produced no answer"
 	}
-	if stdout.truncated {
-		body += "\n[output truncated]"
-		output += "\n[output truncated]"
-	}
-	if status == envelope.StatusDone && !stdout.truncated && j.Executor != nil && j.Receiver == nil {
+	if status == envelope.StatusDone && j.Executor != nil && j.Receiver == nil {
 		var model modelObservation
 		body, model = reportedModel(body)
 		if model.Model != "" {
@@ -1304,12 +1304,12 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		}
 	}
 	cleanTurn := !stdout.truncated && nativeFailure == "" && runErr == nil && !cancelled.Load() && stopWhy == "" && ctx.Err() == nil
-	a.finishRun(ctx, j, r, status, body, output, stdout.truncated, cleanTurn, endWarm)
+	a.finishRun(ctx, j, r, status, body, output, cleanTurn, endWarm)
 }
 
 // finishRun ends a run that produced its output: the agent's own question
 // or proposal, waiting for other agents, or the reply (worker.go, claudechat.go).
-func (a *Agent) finishRun(ctx context.Context, j job, r *Responder, status, body, output string, truncated, cleanTurn bool, endWarm func(bool)) {
+func (a *Agent) finishRun(ctx context.Context, j job, r *Responder, status, body, output string, cleanTurn bool, endWarm func(bool)) {
 	outcome, rest := outcomeOf(output) // inspect the real first line before display trimming
 	if outcome == outcomeNeedsHuman && status == envelope.StatusDone {
 		// The agent's own question to its person ended its turn cleanly: its
@@ -1340,14 +1340,12 @@ func (a *Agent) finishRun(ctx context.Context, j job, r *Responder, status, body
 	}
 	if outcome == outcomeProposal && status == envelope.StatusDone {
 		// The proposed task is sent exactly as written, or not at all: a
-		// cut-off or empty one, or one from a run that may not propose, is
+		// empty one, or one from a run that may not propose, is
 		// the person's to look at.
 		why := ""
 		switch {
 		case !j.proposalEligible():
 			why = r.Harness + " proposed an action, which only a question's own answer can carry, so nothing was sent. Its proposal:\n" + rest
-		case truncated:
-			why = r.Harness + " proposed an action, but its text was cut off, so nothing was sent. What it wrote:\n" + rest
 		case strings.TrimSpace(rest) == "":
 			why = r.Harness + " proposed an action but wrote no task"
 		}
@@ -1440,7 +1438,7 @@ func (j job) progressEligible() bool {
 	return !j.followUp() && j.Receiver == nil && !j.Local && (j.Conv == "" || j.PID != "")
 }
 
-// outFilePrefix names the private files harnesses write answers to.
+// outFilePrefix names private temporary answer files, swept at daemon startup.
 const outFilePrefix = "answer-"
 
 // reviewAttention tells the person about items that entered review: by a
@@ -1565,11 +1563,12 @@ func (a *Agent) finish(ctx context.Context, j job, status, body string) {
 	// A completed task's outbox goes with its result; any violation holds
 	// back every file, and the result and the job say why (runfiles.go).
 	var files []OutgoingFile
+	var fileNote string
 	if status == envelope.StatusDone {
 		var why []string
 		if files, why = j.run.collectOutbox(); len(why) > 0 {
 			detail = "files in the outbox were held back: " + strings.Join(why, "; ")
-			body += "\n\n(" + detail + ".)"
+			fileNote = "\n\n(" + detail + ".)"
 		}
 	}
 	claim := func(tx *sql.Tx, replyID string) error {
@@ -1584,13 +1583,29 @@ func (a *Agent) finish(ctx context.Context, j job, status, body string) {
 		return nil
 	}
 	replyTo := editReplyTo(j)
-	res, err := a.SendMessage(ctx, Outgoing{To: j.From, Body: body, ReplyTo: replyTo, Kind: replyKind(j.Kind), Status: status, TopicDone: j.TopicDone, AgentID: j.AgentID, Named: files, claim: claim})
-	if err != nil && res.ID == "" && len(files) > 0 {
-		// The files could not go (nothing was stored): the result goes
-		// without them, saying so; the local reason stays here.
-		detail = "files in the outbox were not sent: " + err.Error()
-		res, err = a.SendMessage(ctx, Outgoing{To: j.From, Body: body + "\n\n(The files in the outbox could not be sent with this result.)", ReplyTo: replyTo,
-			Kind: replyKind(j.Kind), Status: status, TopicDone: j.TopicDone, AgentID: j.AgentID, claim: claim})
+	var res SendResult
+	err := a.sendAnswer(body, status, func(text string, answer []OutgoingFile) (bool, error) {
+		m := Outgoing{To: j.From, Body: text + fileNote, ReplyTo: replyTo, Kind: replyKind(j.Kind), Status: status, TopicDone: j.TopicDone, AgentID: j.AgentID, claim: claim}
+		var err error
+		if len(files)+len(answer) > envelope.MaxAttachments {
+			err = errors.New("the full answer needs one of the attachment slots")
+		} else {
+			m.Named = append(answer, files...)
+			res, err = a.SendMessage(ctx, m)
+		}
+		if err != nil && res.ID == "" && len(files) > 0 && !errors.Is(err, envelope.ErrMessageTooLarge) {
+			// The outbox files could not go. Keep the full answer attachment
+			// and the existing all-or-nothing policy for the harness's files.
+			detail = "files in the outbox were not sent: " + err.Error()
+			m.Body += "\n\n(The files in the outbox could not be sent with this result.)"
+			m.Named = answer
+			res, err = a.SendMessage(ctx, m)
+		}
+		return res.ID != "", err
+	})
+	if status == envelope.StatusProposal && errors.Is(err, envelope.ErrMessageTooLarge) {
+		a.endJob(j.ID, stateNeedHuman, "The exact proposed task is too large for an inline proposal. Its text:\n"+body, j.nativeAttempt)
+		return
 	}
 	if err != nil && res.ID == "" {
 		// The reply could not even be stored (e.g. the sender was revoked).
@@ -1782,14 +1797,26 @@ type limitedBuffer struct {
 }
 
 func (l *limitedBuffer) Write(p []byte) (int, error) {
-	if room := l.max - l.Len(); room < len(p) {
+	l.Builder.Write(p[:l.keep(len(p))])
+	return len(p), nil
+}
+
+func (l *limitedBuffer) WriteString(s string) (int, error) {
+	l.Builder.WriteString(s[:l.keep(len(s))])
+	return len(s), nil
+}
+
+func (l *limitedBuffer) Reset() {
+	l.Builder.Reset()
+	l.truncated = false
+}
+
+func (l *limitedBuffer) keep(n int) int {
+	room := l.max - l.Len()
+	if room < n {
 		l.truncated = true
-		if room > 0 {
-			l.Builder.Write(p[:room])
-		}
-		return len(p), nil
 	}
-	return l.Builder.Write(p)
+	return min(room, n)
 }
 
 const requestIntentPromptText = "The question/task label is transport metadata, not a restriction on the request's intent. " +

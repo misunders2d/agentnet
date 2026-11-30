@@ -680,6 +680,7 @@ type ConvOutgoing struct {
 	human        *envelope.HumanTurn
 	selfJob      bool // a request to this device's own agent: its job is recorded with it
 	contribution bool // reviewed ordinary quoted history; its local claim rechecks disclosure
+	answerFile   bool // a worker's generated full-text attachment, with its atomic reply claim
 }
 
 // ConvSent is what became of a conversation message: one copy per device
@@ -1032,9 +1033,11 @@ func (a *Agent) SendConv(ctx context.Context, conv string, m ConvOutgoing) (Conv
 			Conv: conv, Kind: m.Kind, Sub: m.sub, Status: m.status,
 			ReplyTo: m.ReplyTo, Target: m.Target, PID: m.PID, Origin: m.Origin,
 		})
+		// A completed agent reply may carry its final-answer files; any reply
+		// too long to send inline carries exactly its answer.md.
 		answer := m.claim != nil && m.PID != "" && m.Target == nil && m.ReplyTo != "" &&
-			envelope.AgentOrigin(m.Origin) && m.status == envelope.StatusDone &&
-			(m.Kind == envelope.KindAnswer || m.Kind == envelope.KindResult)
+			envelope.AgentOrigin(m.Origin) && (m.Kind == envelope.KindAnswer || m.Kind == envelope.KindResult) &&
+			(m.status == envelope.StatusDone || m.answerFile && len(m.Files) == 1 && m.Files[0].Name == answerFileName)
 		// Reviewed inert quotations use this same native disclosure claim for
 		// files, as group sends already do; the flag is never received on wire.
 		if m.sub != "" || (m.claim != nil && !m.contribution || (m.PID != "" || m.selfJob) && !addressed) && !proactive && !answer {
