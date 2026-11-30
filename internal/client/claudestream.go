@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -80,6 +81,15 @@ var claudeThinkingDisplayMin = [3]int{2, 1, 112}
 // claudeThinkingDisplaySupported asks the same launcher for its version, with
 // the same bounds as the --help probe. Anything unreadable omits the flag.
 func claudeThinkingDisplaySupported(ctx context.Context, work *exec.Cmd) bool {
+	// One probe per installed binary: a launch must not pay for it again
+	// (the answer changes only when the file does).
+	var key string
+	if fi, err := os.Stat(work.Path); err == nil {
+		key = fmt.Sprintf("%s\x00%d\x00%d", work.Path, fi.Size(), fi.ModTime().UnixNano())
+		if v, ok := claudeVersionProbes.Load(key); ok {
+			return v.(bool)
+		}
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	probe := exec.CommandContext(probeCtx, work.Path, "--version")
@@ -91,10 +101,18 @@ func claudeThinkingDisplaySupported(ctx context.Context, work *exec.Cmd) bool {
 	ownProcessGroup(probe)
 	defer stopGroup(probe)
 	if probe.Run() != nil || probeCtx.Err() != nil || out.truncated || stderr.truncated {
-		return false
+		return false // not cached: a slow or busy moment may pass
 	}
-	return claudeVersionAtLeast(out.String(), claudeThinkingDisplayMin)
+	ok := claudeVersionAtLeast(out.String(), claudeThinkingDisplayMin)
+	if key != "" {
+		claudeVersionProbes.Store(key, ok)
+	}
+	return ok
 }
+
+// claudeVersionProbes caches claudeThinkingDisplaySupported by launcher path,
+// size and modification time.
+var claudeVersionProbes sync.Map
 
 // claudeVersionAtLeast reads "2.1.332 (Claude Code)".
 func claudeVersionAtLeast(out string, min [3]int) bool {
