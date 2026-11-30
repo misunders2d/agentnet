@@ -10,6 +10,47 @@ import (
 	"github.com/misunders2d/agentnet/internal/client"
 )
 
+func TestRoomHelpExplainsAgentRun(t *testing.T) {
+	for _, tc := range []struct {
+		subcommand string
+		want       []string
+	}{
+		{"", []string{
+			"your chat, current topic (title and ID)", "roster with participation PIDs", "agentnet dm agents CONV",
+			"agentnet room topics --pid PID", "agentnet room send --pid PID --topic ID TEXT", "Omit --topic to use the request's topic",
+			"out/ folder, put regular files", "AgentNet attaches them to the completed reply.", "A path in the reply delivers no file.",
+			`Before saying "done" or "готово"`, "If the prompt gives no out/ path, automatic final-reply attachments are unavailable",
+			"agentnet room ask --pid PID --kind task|question TEXT", "wait for its correlated reply", "only draws attention and starts no work",
+			"agentnet room file MESSAGE_LID AUTHOR_KEY SHA256", "Look for the filename under selected files in the prompt",
+			"Look up topic IDs, roster PIDs and files before asking a person", "Ask people for missing business information or decisions",
+		}},
+		{"send", []string{"agentnet room topics --pid PID", "Omit --topic to use the request's topic", `--topic="" to choose Main`, "out/ folder", "only draws attention and starts no work"}},
+		{"topics", []string{"List topic IDs, titles and states", "Use your own PID from the run prompt"}},
+		{"ask", []string{"agentnet room ask --pid PID [--kind task|question] TEXT", "other active agent's exact roster PID", "waits for the correlated reply"}},
+		{"wait", []string{"agentnet room wait REQUEST_ID", "Reads local stored replies only"}},
+		{"file", []string{"agentnet room file MESSAGE_LID AUTHOR_KEY SHA256", "omitted attachment by filename", "raw bytes to stdout", "> PATH"}},
+	} {
+		args := []string{"room"}
+		if tc.subcommand != "" {
+			args = append(args, tc.subcommand)
+		}
+		args = append(args, "--help")
+		if !wantsHelp(args) {
+			t.Fatalf("help not recognized for %v", args)
+		}
+		var out bytes.Buffer
+		if err := printHelp(&out, args); err != nil {
+			t.Fatal(err)
+		}
+		help := strings.Join(strings.Fields(out.String()), " ")
+		for _, want := range tc.want {
+			if !strings.Contains(help, want) {
+				t.Errorf("%v lacks %q", args, want)
+			}
+		}
+	}
+}
+
 func TestRoomSendWithoutIncomingRequest(t *testing.T) {
 	a, b, _, conv, wait := dmWorld(t)
 	if err := a.SetResponder(&client.Responder{Harness: "claude", Dir: t.TempDir()}); err != nil {

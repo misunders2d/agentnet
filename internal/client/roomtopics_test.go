@@ -110,11 +110,33 @@ func TestRoomTopicsAndFileSendFromBoundGroupRequest(t *testing.T) {
 	if out, err := run(req, attempt+1, "topics", "--pid", broad.PID); err == nil {
 		t.Fatalf("stale attempt listed topics: %s", out)
 	}
-	promptLine := `Current topic: "Radar ads" (ID ` + topic + "). To post a separate file update here, use agentnet room send --pid " + broad.PID + " --topic " + topic + " --file PATH TEXT."
-	eventually(t, "prompt names current topic and shows file and discovery commands", func() bool {
-		prompt := stub.last()
-		return strings.Contains(prompt, promptLine) && strings.Contains(prompt, "agentnet room topics --pid "+broad.PID)
+	eventually(t, "prompt reaches the agent", func() bool {
+		return strings.Contains(stub.last(), "Please post a report here")
 	})
+	prompt := stub.last()
+	for _, want := range []string{
+		`Current chat: group "` + packet.State.Title + `" (ID ` + conv + `).`,
+		`Current topic: "Radar ads" (ID ` + topic + `).`,
+		"Your participation PID: " + broad.PID,
+		"(PID " + narrow.PID + ", host device ",
+		"agentnet room topics --pid " + broad.PID,
+		"agentnet room send --pid " + broad.PID + " --topic ID TEXT",
+		"Omit --topic to use the request's topic. Add --file PATH before TEXT",
+		"agentnet room ask --pid PID --kind task TEXT",
+		"agentnet room ask --pid PID --kind question TEXT",
+		"Use the other agent's exact roster PID.",
+		"agentnet room file MESSAGE_LID AUTHOR_KEY SHA256",
+		"Use your tools to look up topic IDs, roster PIDs and files before asking a person.",
+		"For reviews, open the relevant evidence and cite specific findings and gaps.",
+		"Ask people for missing business information or decisions.",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("group prompt lacks %q", want)
+		}
+	}
+	if strings.Count(prompt, "only draw attention and start no work") != 1 {
+		t.Error("group prompt should explain plain tags once")
+	}
 	file := filepath.Join(dir, "radar.txt")
 	const report = "synthetic radar report"
 	if err := os.WriteFile(file, []byte(report), 0o600); err != nil {
@@ -144,8 +166,14 @@ func TestRoomTopicsAndFileSendFromBoundGroupRequest(t *testing.T) {
 		t.Fatal("recipient attachment differs")
 	}
 	replyOut := filepath.Join(host.home, "runs", req.LID, "out")
-	if !strings.Contains(stub.last(), "To attach files to your final reply, place them directly in "+strconv.Quote(replyOut)) {
-		t.Fatal("prompt omitted the final-reply attachment directory")
+	for _, want := range []string{
+		"To attach files to your final reply, place them directly in " + strconv.Quote(replyOut),
+		"paths named in your reply, are never sent.",
+		`Before saying "done" or "готово" for a file request, verify the requested files are in that folder.`,
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt lacks final-reply attachment guidance %q", want)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(replyOut, "answer.txt"), []byte(report), 0o600); err != nil {
 		t.Fatal(err)

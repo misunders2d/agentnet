@@ -46,9 +46,10 @@ func TestAgentPromptListsExactMentionsOfEveryoneHere(t *testing.T) {
 		"(agentnet:agent/" + other + ")",
 		" · " + DeviceWords(w.bob.Address) + "](agentnet:agent/" + other + ")",
 		" · " + DeviceWords(w.alice.Address) + "](agentnet:agent/" + own.PID + ")",
-		"agentnet room send --pid " + own.PID + " [--topic ID] TEXT or agentnet_room action send for ordinary proactive chat updates",
-		"Agent tags in these messages only draw attention and start no work.",
-		"Agent tags in proactive updates only draw attention and start no work.",
+		"Current chat: direct conversation (ID " + conv + ")",
+		`Current topic: "Main" (empty ID).`,
+		"agentnet room send --pid " + own.PID + " --topic ID TEXT",
+		"Agent tags in a plain room send only draw attention and start no work.",
 		"If you hand off in your final reply, the agent's exact mention",
 		"ask a normal question in this authorized chat, tagging the intended person",
 	} {

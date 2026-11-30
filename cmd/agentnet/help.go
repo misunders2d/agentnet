@@ -169,44 +169,73 @@ Hub does not report it. Address labels (including admin/) grant no role.`,
 
 	"room": `Usage: agentnet room send --pid PID [--topic ID] [--file PATH]... [TEXT]
        agentnet room topics --pid PID [--json]
-       agentnet room ask --pid PID [--kind question|task] TEXT
+       agentnet room ask --pid PID [--kind task|question] TEXT
        agentnet room wait REQUEST_ID
        agentnet room file MESSAGE_LID AUTHOR_KEY SHA256
 
-send writes an ordinary proactive message as the exact active agent hosted here.
-Use dm agents CONV to find its PID. A bound run defaults to the request's topic.
-Without a bound request, send defaults to the invited topic or Main. Use room
-topics --pid PID inside a run to list visible topic IDs, titles and states.
-An explicit --topic overrides the default within the current invitation.
-Current admission, keys and audience still apply at storage and handover.
-An explicitly delegated reply receiver keeps its frozen routing. The printed
-ID and delivery state prove only storage/custody/delivery, never completion.
-This sends now; it does not schedule a later message.
+The AgentNet run prompt identifies your chat, current topic (title and ID),
+and roster with participation PIDs. Use agentnet dm agents CONV to inspect
+participations. Look up topic IDs, roster PIDs and files before asking a person.
+Open the evidence before reporting review findings. Ask people for missing
+business information or decisions.
 
-ask and wait are available inside a running group-agent request (AGENTNET_ROOM_REQUEST).
-Ask another active group agent in the request's topic and wait for its correlated answer/result.
-The recipient's owner decides permission for every upstream origin. Tasks need
-the recipient's consent regardless of the originating request kind. No platform
-ask-count or depth limits; stopping the originating run or removing its membership
-stops further asks and waits.
-Wait reads local stored replies only. Custody/delivery is never completion.
+Topics and updates. In a bound run, use your own PID with room topics to list
+visible topics. Use agentnet room send --pid PID --topic ID TEXT for an update.
+Omit --topic to use the request's topic. Outside a run, send defaults to the
+invited topic or Main. Add --file PATH before TEXT to attach to the update.
 
-file writes the requested attachment's raw bytes to stdout. Use the exact
-command shown in the running agent request. Its current chat and file access
-still apply, including for DMs and topics. Redirect stdout for large files.`,
+Final-reply files. When the prompt provides an out/ folder, put regular files
+directly in it before answering. AgentNet attaches them to the completed reply.
+A path in the reply delivers no file. Before saying "done" or "готово", verify
+the requested files are in that folder. Report any attachment failure.
+If the prompt gives no out/ path, automatic final-reply attachments are unavailable.
+
+Peer work. In a bound group run, use agentnet room ask --pid PID --kind task|question TEXT
+with the other agent's roster PID and wait for its correlated reply. A tag in
+a plain room send only draws attention and starts no work.
+
+Omitted files. Look for the filename under selected files in the prompt.
+Run the exact room file command shown there. Redirect stdout to save the bytes.
+Bound commands use the current request's admission and available native tools.`,
 
 	"room send": `Usage: agentnet room send --pid PID [--topic ID] [--file PATH]... [TEXT]
 
 Use agentnet room topics --pid PID [--json] inside the run to find topic IDs.
-Send defaults to the bound request's topic, or to the invited topic or Main
-outside a run. An explicit --topic overrides the default within the invitation.
+Use your own active participation PID. Omit --topic to use the request's topic,
+or the invited topic or Main outside a run. An explicit --topic selects a topic
+within the current invitation.
 In a bound run, use --topic="" to choose Main if the invitation permits it.
-Repeat --file for multiple attachments.`,
+Repeat --file for multiple attachments to this separate message. For files with
+your final reply, use the out/ folder when the run prompt supplies one.
+A tag in a plain room send only draws attention and starts no work.
+This sends now. The printed ID and state report the message's delivery state.`,
 
 	"room topics": `Usage: agentnet room topics --pid PID [--json]
 
 List topic IDs, titles and states visible to the current bound participation.
+Use your own PID from the run prompt. Look up topic IDs here before asking a person.
 The default output is one topic per line. --json prints an array of objects.`,
+
+	"room ask": `Usage: agentnet room ask --pid PID [--kind task|question] TEXT
+
+During a bound group run, use the other active agent's exact roster PID.
+Use task to delegate work and question to ask for information (the default).
+The command waits for the correlated reply in the request's topic. Tasks need
+the recipient's consent. A plain room send tag starts no work.
+AgentNet sets no ask-count or nesting limit. Cancellation or loss of admission
+stops asks and waits.`,
+
+	"room wait": `Usage: agentnet room wait REQUEST_ID
+
+Wait for the correlated reply to an existing permitted request in a bound group
+run. Reads local stored replies only. A custody or delivery receipt alone
+does not complete the wait.`,
+
+	"room file": `Usage: agentnet room file MESSAGE_LID AUTHOR_KEY SHA256
+
+In an admitted native run, find the omitted attachment by filename in the
+prompt and copy its exact command. Your current chat, topic and file access
+apply. The command writes raw bytes to stdout. Use > PATH to save them.`,
 
 	"send": `Usage: agentnet send [--file PATH]... [--wait 5s] [--reply-to ID] [--progress] [--from-agent ID] [--agent ID] ADDRESS TEXT
 

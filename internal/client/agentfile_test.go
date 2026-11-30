@@ -58,13 +58,22 @@ func TestRunFileBudgetKeepsSmallGrantAndOffersExactFetch(t *testing.T) {
 	if len(j.run.in) != 2 || !strings.HasSuffix(j.run.in[0], "-review.md") || !strings.HasSuffix(j.run.in[1], "-newest.bin") || strings.Contains(prompt, olderText) {
 		t.Fatalf("staged %v, prompt %s", j.run.in, prompt)
 	}
-	for _, want := range []string{`"large.bin" (32768 bytes`, "from message " + large.LID + " omitted", "byte limit would be exceeded", "agentnet room file " + large.LID + " " + author + " " + digest} {
+	for _, want := range []string{`"large.bin" (32768 bytes`, "from message " + large.LID + " omitted", "byte limit would be exceeded", "agentnet room file " + large.LID + " " + author + " " + digest, "This run has no final-reply attachment folder."} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("missing %q in %s", want, prompt)
 		}
 	}
 	if strings.Contains(prompt, "private.bin") || strings.Contains(prompt, private.LID) {
 		t.Fatal("ungranted file appeared in prompt", prompt)
+	}
+	desktopJob := j
+	desktopJob.run = nil
+	desktop, err := w.bob.agentPrompt(desktopJob, &Responder{Harness: ClaudeChatHarness, Chat: &ClaudeChat{}}, "", tctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(desktop, `Selected file "large.bin"`) || strings.Contains(desktop, "agentnet room file") {
+		t.Fatalf("desktop prompt should name the omitted file without offering a bound fetch:\n%s", desktop)
 	}
 	attempt := int(j.nativeAttempt)
 	r, err := w.bob.OpenRunFile(tctx(t), j.ID, attempt, large, digest)

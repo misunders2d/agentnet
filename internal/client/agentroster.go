@@ -50,7 +50,7 @@ func mentionRoster(info ParticipationInfo, m dmMembers, present []ParticipationI
 		switch {
 		case p.Role == protocol.RoleHuman && p.HumanActive():
 			if anchor := mentionAnchor("guest", p.PID, p.Host.Label); anchor != "" {
-				lines = append(lines, fmt.Sprintf("- a guest, %s on %s: %s", promptLabel(p.Host.Label), DeviceWords(p.Host.Address), anchor))
+				lines = append(lines, fmt.Sprintf("- a guest, %s on %s (PID %s): %s", promptLabel(p.Host.Label), DeviceWords(p.Host.Address), p.PID, anchor))
 			}
 		case p.Role == "":
 			whose := "another person's agent"

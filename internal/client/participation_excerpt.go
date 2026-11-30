@@ -135,7 +135,7 @@ func (a *Agent) requestContextFiles(id string, local bool, ref protocol.GrantRef
 // Selected files are copied read-only into the run's in/ folder. Keep their
 // paths and omission notices separate from the budget for message and file
 // contents, so a long chat or earlier inline file cannot hide a file's entry.
-func (a *Agent) agentSharedFiles(ctx context.Context, j job, c ParticipationContext, delivered ...*agentContextCursor) string {
+func (a *Agent) agentSharedFiles(ctx context.Context, j job, c ParticipationContext, canFetch bool, delivered ...*agentContextCursor) string {
 	type selectedFile struct {
 		message *ConvMessage
 		index   int
@@ -211,7 +211,7 @@ func (a *Agent) agentSharedFiles(ctx context.Context, j job, c ParticipationCont
 		}
 		if path == "" {
 			fmt.Fprintf(&b, "\nSelected file %q (%d bytes, SHA256 %s) from message %s omitted: %s.\n", f.Name, f.Size, f.SHA256, ref.LID, reason)
-			if protocol.ValidID(ref.LID) && protocol.ValidFingerprint(ref.Fingerprint) && protocol.ValidHash(f.SHA256) {
+			if canFetch && protocol.ValidID(ref.LID) && protocol.ValidFingerprint(ref.Fingerprint) && protocol.ValidHash(f.SHA256) {
 				fmt.Fprintf(&b, "Fetch its bytes with: agentnet room file %s %s %s\n", ref.LID, ref.Fingerprint, f.SHA256)
 			}
 			continue

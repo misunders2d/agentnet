@@ -196,7 +196,7 @@ func TestCodexRoomToolQuestionAndCancellation(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = w.alice.store.db.Exec(`UPDATE inbox SET state=? WHERE id=?`, stateRunning, root.LID); e != nil {
+	if _, e = w.alice.store.db.Exec(`UPDATE inbox SET state=?, attempts=1 WHERE id=?`, stateRunning, root.LID); e != nil {
 		t.Fatal(e)
 	}
 	j := job{ID: root.LID, Kind: envelope.KindQuestion, PID: from.PID, Conv: conv}
@@ -208,12 +208,26 @@ func TestCodexRoomToolQuestionAndCancellation(t *testing.T) {
 		t.Fatal(e)
 	}
 	for _, want := range []string{
-		"agentnet_room action ask with the exact roster PID, kind and text",
+		"The agentnet_room action ask can also be used when it supports the requested kind.",
 		"agentnet room ask --pid PID --kind task TEXT for delegated work",
 		"agentnet room ask --pid PID --kind question TEXT for questions",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("group prompt lacks %q", want)
+		}
+	}
+	desktop, e := w.alice.agentPrompt(j, &Responder{Harness: CodexChatHarness, CodexChat: &CodexChat{}}, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, want := range []string{"This desktop-chat run has no bound room CLI.", "This run has no final-reply attachment folder."} {
+		if !strings.Contains(desktop, want) {
+			t.Errorf("desktop prompt lacks %q", want)
+		}
+	}
+	for _, unavailable := range []string{"agentnet room ask", "agentnet room topics", "agentnet room send", "To attach files to your final reply"} {
+		if strings.Contains(desktop, unavailable) {
+			t.Errorf("desktop prompt offers unavailable capability %q", unavailable)
 		}
 	}
 	j.Kind = envelope.KindTask

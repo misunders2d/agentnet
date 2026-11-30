@@ -35,7 +35,7 @@ import (
 // asker's), which are not a new request (TestRoomBusyAncestorCallback). The chain is what this host holds; another
 // person's host checks its own grants for every ask regardless.
 
-const agentTagPromptText = "For peer work during this run, use the bound room ask when available. If you hand off in your final reply, the agent's exact mention from this list sends it as a request: a task for your owner's own agents when your requester may give you tasks, otherwise a question. Your final reply is held, and you run again with the peer's answer. Only use an agent tag in your final reply when you want that agent to act or answer. Agent tags in proactive updates only draw attention and start no work.\n"
+const agentTagPromptText = "If you hand off in your final reply, the agent's exact mention from this list sends it as a request: a task for your owner's own agents when your requester may give you tasks, otherwise a question. Your final reply is held, and you run again with the peer's answer. Only use an agent tag in your final reply when you want that agent to act or answer.\n"
 
 var agentTagRe = regexp.MustCompile(`\[@[^\]\r\n]{1,80}\]\(agentnet:agent/([A-Za-z0-9_-]{1,64})\)`)
 

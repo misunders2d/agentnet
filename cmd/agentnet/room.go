@@ -112,7 +112,7 @@ func runRoom(ctx context.Context, a *client.Agent, args []string, out io.Writer)
 			return err
 		}
 		fs := flag.NewFlagSet("room send", flag.ContinueOnError)
-		pid := fs.String("pid", "", "this device's active agent participation")
+		pid := fs.String("pid", "", "your active participation PID from the run roster")
 		topic := fs.String("topic", "", "existing topic ID (find with room topics --pid PID); defaults to the running request's topic, otherwise the invited topic or Main")
 		var files []client.OutgoingFile
 		fs.Func("file", "attach a file (repeatable)", func(path string) error { files = append(files, client.OutgoingFile{Path: path}); return nil })
@@ -156,7 +156,7 @@ func runRoom(ctx context.Context, a *client.Agent, args []string, out io.Writer)
 			return err
 		}
 		fs := flag.NewFlagSet("room topics", flag.ContinueOnError)
-		pid := fs.String("pid", "", "this run's active agent participation")
+		pid := fs.String("pid", "", "your own participation PID from the run prompt")
 		asJSON := fs.Bool("json", false, "output JSON")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
@@ -194,8 +194,8 @@ func runRoom(ctx context.Context, a *client.Agent, args []string, out io.Writer)
 	switch args[0] {
 	case "ask":
 		fs := flag.NewFlagSet("room ask", flag.ContinueOnError)
-		pid := fs.String("pid", "", "other group agent participation")
-		kind := fs.String("kind", "question", "question or task")
+		pid := fs.String("pid", "", "other group agent's exact roster PID")
+		kind := fs.String("kind", "question", "task to delegate work, question to ask for information")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
