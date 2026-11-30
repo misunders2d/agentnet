@@ -69,6 +69,7 @@ const env = {store, conv, dm, thread:undefined, ready:true, overview, names:{}, 
   decode, encode, agentTargets, guestAuthor,
   clearSent:id => state.drafts[id] = {text:''}, setNotice:n => {if (n) notices.push(n);}, setBusy:() => {}, typing:{stop:() => {}},
   releaseFiles:() => {}, forgetStaged:() => {}, announce:() => {}, errorText:e => e.message,
+  youtubeDraft:undefined, youtube:{take:() => undefined}, youtubeLinks:() => new Set(),
 };
 runInNewContext(stripTypeScriptTypes(groupSelectSource) + '\n' + stripTypeScriptTypes(selectSource) + '\nglobalThis.choose = selectedTargetFollowup;', env);
 env.selectedTargetFollowup = env.choose;

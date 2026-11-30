@@ -69,6 +69,7 @@ a contract: AgentNet keeps them on the same elements, and
 | `timeline` | The message log |
 | `message` | One message (`data-from`: me, person, agent) |
 | `bubble` | Its bubble |
+| `youtube-preview` | A YouTube link's preview in a message: title, thumbnail, Play |
 | `typing` | Who is typing |
 | `composer` | The message box |
 | `composer-field` | Its frame: the formatting strip (desktop), the full-width draft and the tools row |
@@ -76,6 +77,7 @@ a contract: AgentNet keeps them on the same elements, and
 | `composer-tools` | The tools row below the draft: Aa, file, @, emoji, then schedule (phone) and Send |
 | `send` | The send control |
 | `send-menu` | The desktop Send menu's chevron (Schedule…) beside `send` |
+| `youtube-draft-preview` | The removable YouTube preview above the draft, sent with the message |
 | `request` | A request card (`data-tone`: act, work, quiet) |
 | `relay-attachment-storage` | Relay-wide attachment storage status and admin controls |
 

@@ -126,7 +126,9 @@ printf 'TAGGED_DONE: freed 40 GB, over to you [@lead](agentnet:agent/`+lead+`)\n
 		data, _ := os.ReadFile(filepath.Join(stubs[home], "claude.runs"))
 		return string(data)
 	}
-	if strings.Count(runs("alice"), "run") != 2 || strings.Count(runs("phone"), "run") != 1 {
+	// One line per run; args may name a .../runs/... folder (warm file grant).
+	count := func(home string) int { return strings.Count("\n"+runs(home), "\nrun") }
+	if count("alice") != 2 || count("phone") != 1 {
 		t.Fatalf("runs: lead %q, helper %q; want 2 and 1", runs("alice"), runs("phone"))
 	}
 }
