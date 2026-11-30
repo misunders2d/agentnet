@@ -184,8 +184,13 @@ func (a *Agent) QueueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 	var priorBody, priorRef, priorConv, priorID, priorDir string
 	err = a.store.db.QueryRow(`SELECT body,coalesce(request_followup,''),coalesce(conv,''),id,'out' FROM outbox WHERE id=? OR lid=? UNION ALL SELECT body,coalesce(request_followup,''),coalesce(conv,''),id,'in' FROM inbox WHERE local=1 AND (id=? OR lid=?) LIMIT 1`, x.ID, x.ID, x.ID, x.ID).Scan(&priorBody, &priorRef, &priorConv, &priorID, &priorDir)
 	if err == nil {
-		if priorBody != x.Body || priorRef != requestFollowupJSON(bound) || priorConv != x.Conv {
+		// A steer whose run had ended was sent as the next turn (attempt 0).
+		late := x.Attempt > 0 && priorRef == requestFollowupJSON(&envelope.FollowupRef{Ref: x.Ref})
+		if priorBody != x.Body || priorRef != requestFollowupJSON(bound) && !late || priorConv != x.Conv {
 			return "", errors.New("send ID already names a different follow-up")
+		}
+		if late {
+			x.Attempt = 0
 		}
 		table := "sent_attachments"
 		if priorDir == "in" {
@@ -233,10 +238,18 @@ func (a *Agent) QueueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
+	// A message to an agent never dead-ends because its run just ended
+	// (MEL-745): steering that missed the selected run is the person's next
+	// turn for the same agent, never injected into later work.
+	late := false
 	if x.Attempt > 0 {
 		view, e := a.followupExecution(selected, x.Conv)
+		if e != nil && !errors.Is(e, sql.ErrNoRows) {
+			return "", e
+		}
 		if e != nil || view == nil || view.State != stateRunning || view.Attempt != x.Attempt || view.Stale {
-			return "", errors.New("the exact running attempt is no longer current; steering was not sent")
+			x.Attempt, late = 0, true
+			bound = &envelope.FollowupRef{Ref: x.Ref}
 		}
 	}
 	ctx = WithQueuedSend(ctx, x.ID)
@@ -264,6 +277,9 @@ func (a *Agent) QueueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 	}
 	if x.Attempt > 0 {
 		return "Steering sent for the exact current attempt; native consumption is not yet proven.", nil
+	}
+	if late {
+		return "The run had already finished, so this went to the same agent as its next message.", nil
 	}
 	return "Follow-up queued for the same agent. Sending has not proven native acceptance; the host reports whether it was accepted into the current run or remains queued.", nil
 }
