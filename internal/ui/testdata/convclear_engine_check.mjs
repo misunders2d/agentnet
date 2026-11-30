@@ -9,6 +9,7 @@ import { world as groupWorld } from './human_engine_check.mjs';
 let checks = 0, sequence = 1;
 const id = () => (sequence++).toString(16).padStart(32, '0');
 const now = 1790000000123;
+const deletedAccounts = new Set(); // relay answers: the device's account was deleted (hub persondelete.go)
 const check = (v, why) => { assert.ok(v, why); checks++; };
 const refuses = async (fn, re) => { await assert.rejects(fn, re); checks++; };
 const json = (v, status = 200) => new Response(v == null ? null : JSON.stringify(v), { status });
@@ -25,7 +26,7 @@ async function world() {
       const pid = p.slice(12, -6), after = Number(new URL(url).searchParams.get('after'));
       return json({ records: (rosters.get(pid) || []).filter((r) => r.seq > after), more: false });
     }
-    if (/^\/v1\/agents\/[^/]+\/[^/]+$/.test(p)) return json({ public: JSON.parse(wire.marshalPublic(pubs.get(p.slice(11)))) });
+    if (/^\/v1\/agents\/[^/]+\/[^/]+$/.test(p)) return json({ public: JSON.parse(wire.marshalPublic(pubs.get(p.slice(11)))), ...(deletedAccounts.has(p.slice(11)) ? { revoked: true, deleted: true } : {}) });
     if (p === '/v1/messages') { const env = wire.parseEnvelope(o.body); await wire.verifyEnvelope(env, pubs.get(env.from).sign_key); posts.push(o.body); return json({ state: 'custody' }); }
     if (p.endsWith('/wait')) return json({ state: 'custody' });
     if (p.endsWith('/ack') || p === '/v1/caps') return json(null, 204);
@@ -396,6 +397,22 @@ assert.deepEqual((await a.overview()).removed_devices, [{ address: tablet.addres
   check(!(await a4.store.all('inbox')).some((r) => r.body === 'SENT BEFORE THE DELETION'), 'the late older turn keeps no text');
   await w4.receive(await from(Math.floor(now / 1000) + 1, 'SENT AFTER THE DELETION'), a4);
   check((await a4.overview()).dms.some((d) => d.id === chat), 'a turn sent after the deletion lists it again');
+}
+
+// Owner decision C (2026-11-30): once the relay says a person deleted their
+// account, their DM shows "Deleted account", sends nothing more, and keeps
+// its history.
+{
+  const w5 = await world(), { alice: a5, bob: b5 } = w5;
+  const chat = await a5.newDM(b5.address);
+  await a5.sendDM({ conv: chat, body: 'BEFORE' });
+  check(!(await a5.dm(chat)).frozen, 'the chat with bob sends before');
+  deletedAccounts.add(b5.address);
+  await a5.directory(b5.address);
+  const row = (await a5.overview()).dms.find((d) => d.id === chat), view = await a5.dm(chat);
+  check(/^Deleted account/.test(row?.frozen || '') && /^Deleted account/.test(view.frozen), 'the deleted account\'s chat says so and sends nothing more');
+  check(view.messages.some((m) => m.body === 'BEFORE' || m.text === 'BEFORE'), 'its history stays readable');
+  deletedAccounts.delete(b5.address);
 }
 
 console.log(JSON.stringify({ shapes, checks }));

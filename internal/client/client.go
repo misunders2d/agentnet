@@ -406,6 +406,11 @@ func (a *Agent) askDirectory(ctx context.Context, address string) (protocol.Dire
 	if err := e.Public.Verify(); err != nil {
 		return e, errors.Join(errPermanent, err)
 	}
+	if e.Revoked && e.Deleted {
+		if err := a.store.noteDeletedAccount(address, e.Public.Fingerprint()); err != nil {
+			a.Logf("deleted account %s: %v", address, err)
+		}
+	}
 	return e, nil
 }
 

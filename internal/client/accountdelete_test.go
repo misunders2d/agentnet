@@ -45,3 +45,36 @@ func TestDeleteAccountRevokesOwnDevices(t *testing.T) {
 		}
 	}
 }
+
+// Owner decision C (2026-11-30): once the relay says a person deleted their
+// account, their DM here shows "Deleted account" and sends nothing more; its
+// history stays readable. A removed device alone does not.
+func TestDeletedAccountFreezesTheirChat(t *testing.T) {
+	w := newWorld(t, "")
+	runAgent(t, w.alice)
+	runAgent(t, w.bob)
+	persons(t, w.alice, w.bob)
+	conv := newDM(t, w.alice, w.bob)
+	sendConv(t, w.alice, conv, ConvOutgoing{Body: "hello"})
+	eventually(t, "the turn at bob", func() bool { return len(convBodies(t, w.bob, conv)) == 1 })
+	if convInfo(t, w.alice, conv).Frozen != "" {
+		t.Fatal("the fixture chat is frozen")
+	}
+	bob, _, err := w.bob.store.selfPerson(w.bob.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.bob.DeleteAccount(tctx(t), bob.info.Person); err != nil {
+		t.Fatal(err)
+	}
+	// Alice learns it from the relay on her next send to bob.
+	if _, err := w.alice.SendConv(tctx(t), conv, ConvOutgoing{Body: "are you there?"}); err == nil {
+		t.Log("the send to a deleted account was accepted (no copy for bob)")
+	}
+	if got := convInfo(t, w.alice, conv).Frozen; got != DeletedAccountFrozen {
+		t.Fatalf("the chat is not marked deleted: %q", got)
+	}
+	if b := convBodies(t, w.alice, conv); len(b) != 1 {
+		t.Fatalf("the history is not readable: %v", b)
+	}
+}
