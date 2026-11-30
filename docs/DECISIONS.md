@@ -1283,3 +1283,45 @@ rule (AGENTS.md):
   any of those DMs lists the row again. Delete used to refuse it with "There
   is nothing here to delete." Built on desktop (client) and phone/browser
   (engine).
+
+## November 30, 2026 — a group whose admins are all gone gets a new admin
+
+**Owner decision (Sergey, November 30):** "if group's admin is gone, relay's
+admin can make another person an admin." A member of such a group taps
+"Ask relay admin"; a relay admin approves it, as with the Google sign-in
+approval (MEL-736), and that member becomes the group's admin. It works
+when the relay admin is not in the group. A recovered admin gets no admin
+back automatically: they ask the same way and keep their earlier place.
+A relay admin never overrides a group admin who still has a working device.
+This replaces the earlier answers (any member may claim it; a recovered
+admin regains it; governance stops).
+
+**Implementation (not owner decisions):**
+- "Gone" means: the admin's person has no unrevoked, approved human device
+  on the relay, or no current person record at all (deleted account). An
+  agent host does not keep an admin present.
+- The relay admin signs a `GroupAppointment` binding the group, its realm
+  and bootstrap, the next sequence and previous state hash, the appointed
+  person and, for a returning person, the earlier person slot it replaces
+  (both must carry the same verified email). The member's own device then
+  publishes the next state with it: that member as the only admin, the
+  title and every other member's admission unchanged, and only the earlier
+  slot swapped for a fresh admission. Every member checks the signature and
+  this exact shape; any other change fails.
+- This is the one place where being a relay admin carries authority inside
+  a group, and the one place members trust the relay. Members cannot check
+  from their own records that the old admins are gone, and the relay admin
+  role is relay state, not something a member can verify: a member checks
+  that a verified human device signed this exact appointment and trusts the
+  relay that it is a relay admin's. The relay refuses the request and the
+  commit while any admin is still present, so it only helps where nobody
+  else can act.
+- The relay cannot see who is in a group (membership is encrypted), so it
+  cannot check that the person asking is a member. Members refuse an
+  appointed state whose actor was not a member, but the relay would still
+  record its admin list. The relay admin's confirm sheet therefore says the
+  relay cannot confirm membership: approve only people you know are in it.
+- Requests live on the relay (`group_admin_requests`), are pushed to relay
+  admins and to the asking device, and are never polled. Relay admins see
+  them with "needs you" items; deciding hides the row at once and restores
+  it with an error if the relay refuses.

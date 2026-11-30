@@ -70,6 +70,10 @@ func (h *Hub) routes() http.Handler {
 	mux.HandleFunc("POST /v1/groups/{id}/cancel-invitation", h.handleGroupInvitationCancel)
 	mux.HandleFunc("POST /v1/groups/{id}/chain", h.handleGroupCommit) // hub/groups.go: encrypted signed group journal (admins)
 	mux.HandleFunc("GET /v1/groups/{id}/chain", h.handleGroupChain)
+	mux.HandleFunc("POST /v1/groups/{id}/admin-request", h.handleGroupAdminRequest) // hub/groupappoint.go: a member asks for a new admin
+	mux.HandleFunc("GET /v1/groups/{id}/admin-request", h.handleOwnGroupAdminRequest)
+	mux.HandleFunc("GET /v1/admin/group-requests", h.handleGroupAdminRequests) // relay admins only
+	mux.HandleFunc("POST /v1/admin/group-requests", h.handleGroupAdminRequests)
 	mux.HandleFunc("POST /v1/admin/invites", h.handleInvite)
 	mux.HandleFunc("GET /v1/admin/invites", h.handleInvites) // hub/invites.go: any member; the list for admins only
 	mux.HandleFunc("POST /v1/admin/invites/revoke", h.handleInviteRevoke)

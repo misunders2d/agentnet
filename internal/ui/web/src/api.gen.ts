@@ -335,6 +335,7 @@ export interface DMThread {
   kind?: string;
   title?: string;
   members?: GroupMemberView[];
+  no_admin?: boolean;
   role?: string;
   id: string;
   peer: PersonView;
@@ -539,6 +540,21 @@ export interface GoogleEmail {
   email: string;
   admin: boolean;
   denied: boolean;
+}
+
+export interface GroupAdminDecisionDraft {
+  conv: string;
+  bootstrap: string;
+  person: string;
+  approve: boolean | null;
+}
+
+export interface GroupAdminRequestView {
+  conv: string;
+  bootstrap: string;
+  person: PersonView;
+  returning?: boolean;
+  created: string;
 }
 
 export interface GroupChange {
@@ -914,6 +930,7 @@ export interface Overview {
   role?: string;
   link?: LinkState;
   links?: LinkRequest[];
+  group_admin_asks?: GroupAdminRequestView[];
   history?: HistoryCopy[];
   workspace?: WorkspaceView;
   agent_devices: string[] | null;

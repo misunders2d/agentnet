@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/misunders2d/agentnet/internal/client"
 	"github.com/misunders2d/agentnet/internal/protocol"
@@ -54,6 +55,13 @@ func (l *Live) ManageGroup(ctx context.Context, c GroupChange) (GroupChangeResul
 		case "remove":
 			_, err = l.a.RemoveGroupMember(ctx, c.Conv, c.Person)
 		}
+	case "ask-admin":
+		// Every admin is gone: ask the relay admins to make this person the
+		// group's admin (owner decision A, 2026-11-30). Saved means asked.
+		if c.Person != "" || c.Title != "" {
+			return out, Refuse("Asking for admin refers only to this group.")
+		}
+		_, err = l.a.RequestGroupAdmin(ctx, c.Conv)
 	case "leave":
 		if c.Person != "" || c.Title != "" {
 			return out, Refuse("Leave refers only to this group.")
@@ -178,6 +186,90 @@ func (l *Live) RefreshGroup(ctx context.Context, id string) (GroupInvitationView
 	return groupInvitationView(i), nil
 }
 
+// GroupAdminAsks is the relay admin's side: requests from members of groups
+// whose admins are all gone, each approved or declined once.
+type GroupAdminAsks interface {
+	GroupAdminRequests(context.Context) ([]GroupAdminRequestView, error)
+	DecideGroupAdminRequest(context.Context, GroupAdminDecisionDraft) error
+}
+
+type GroupAdminRequestView struct {
+	Conv      string     `json:"conv"`
+	Bootstrap string     `json:"bootstrap"`
+	Person    PersonView `json:"person"`
+	Returning bool       `json:"returning,omitempty"` // signed in again, taking their own earlier admin slot
+	Created   time.Time  `json:"created"`
+}
+
+type GroupAdminDecisionDraft struct {
+	Conv      string `json:"conv"`
+	Bootstrap string `json:"bootstrap"`
+	Person    string `json:"person"`
+	Approve   *bool  `json:"approve"`
+}
+
+func (l *Live) GroupAdminRequests(ctx context.Context) ([]GroupAdminRequestView, error) {
+	ctx, cancel := context.WithTimeout(ctx, l.timeout)
+	defer cancel()
+	list, err := l.a.GroupAdminRequests(ctx)
+	if err != nil {
+		return nil, Refuse(sentence(err))
+	}
+	return l.groupAdminRequestViews(list)
+}
+
+func (l *Live) groupAdminRequestViews(list []protocol.GroupAdminRequestInfo) ([]GroupAdminRequestView, error) {
+	known, err := l.a.KnownPersons()
+	if err != nil {
+		return nil, err
+	}
+	listed, err := l.a.ListedPersons()
+	if err != nil {
+		return nil, err
+	}
+	out := []GroupAdminRequestView{}
+	for _, r := range list {
+		// The requester's name as this device knows it, else as the relay
+		// lists it: a hint for the relay admin, never authority.
+		v := GroupAdminRequestView{Conv: r.Conv, Bootstrap: r.Bootstrap, Person: PersonView{Person: r.Person, Address: r.Address, Label: r.Address, State: PersonListed}, Returning: r.Replaces != "", Created: time.Unix(r.Created, 0)}
+		for _, p := range known {
+			if p.Person == r.Person {
+				v.Person = personView(p)
+			}
+		}
+		if v.Person.State == PersonListed {
+			for _, p := range listed {
+				if p.Address == r.Address {
+					v.Person.Label, v.Person.Email, v.Person.Picture, v.Person.PictureURL = p.Label, p.Email, p.Picture, pictureURL(p.Picture)
+				}
+			}
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func (l *Live) DecideGroupAdminRequest(ctx context.Context, d GroupAdminDecisionDraft) error {
+	if d.Approve == nil {
+		return Refuse("Choose approve or decline explicitly.")
+	}
+	ctx, cancel := context.WithTimeout(ctx, l.timeout)
+	defer cancel()
+	list := l.a.PendingGroupAdminAsks()
+	if fresh, err := l.a.GroupAdminRequests(ctx); err == nil {
+		list = fresh
+	}
+	for _, r := range list {
+		if r.Conv == d.Conv && r.Bootstrap == d.Bootstrap && r.Person == d.Person {
+			if err := l.a.DecideGroupAdminRequest(ctx, r, *d.Approve); err != nil {
+				return Refuse(sentence(err))
+			}
+			return nil
+		}
+	}
+	return Refuse("This request is no longer waiting: the group changed or another admin answered it.")
+}
+
 func (l *Live) groupMembers(c client.ConversationInfo) ([]GroupMemberView, error) {
 	result := []GroupMemberView{}
 	for _, p := range c.Members {
@@ -191,6 +283,32 @@ func (l *Live) groupMembers(c client.ConversationInfo) ([]GroupMemberView, error
 		result = append(result, GroupMemberView{PersonView: personView(p), Admin: m.Person == p.Person && m.Admin})
 	}
 	return result, nil
+}
+
+func (s *Server) groupAdminRequests(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.p.(GroupAdminAsks)
+	if !ok {
+		writeErr(w, NotFound("group admin requests are unavailable from this provider"))
+		return
+	}
+	if r.Method == http.MethodGet {
+		v, err := p.GroupAdminRequests(r.Context())
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, v)
+		return
+	}
+	var d GroupAdminDecisionDraft
+	if !readJSON(w, r, &d) {
+		return
+	}
+	if err := p.DecideGroupAdminRequest(r.Context(), d); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"recorded": true})
 }
 
 func (s *Server) groups(w http.ResponseWriter, r *http.Request) {

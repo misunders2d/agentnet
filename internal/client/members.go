@@ -173,7 +173,7 @@ func (a *Agent) onMembers(data []byte) {
 	// does not sweep that again: a flapping device would otherwise re-check
 	// every group context on each push. A device that reconnects or updates
 	// still gets its history through readerWait below.
-	work := convRelease | convPersons | convRetry
+	work := convRelease | convPersons | convRetry | convGroupAdmin
 	if discovery == old.discovery {
 		work = convRelease | convPersons | convRetryHeld
 	}
