@@ -1074,7 +1074,7 @@ Other flags (--out, --from, cleanup ages) have no variable.`,
 	"hub serve": `Usage: agentnet hub serve --data DIR [--listen ADDR] [--public-url URL]
                          [--platform-tls] [--web] [--max-file 100MiB] [--quota 1GiB]
                          [--upload-ttl 24h] [--admin-label admin] [--push-hosts H,...]
-                         [--update-grace 30m]
+                         [--update-grace 168h]
 
 Serve a Hub. On first start it writes a one-time admin invite to
 DIR/bootstrap-invite.txt (read it with agentnet hub bootstrap-invite).

@@ -51,7 +51,7 @@ type Config struct {
 	// how long a device on an AgentNet older than the relay's release may
 	// still use it after the relay first ran a release newer than the
 	// device's; then the device is suspended until it updates (update.go).
-	// Default 30 minutes; negative: no grace.
+	// Zero uses DefaultUpdateGrace (seven days). Negative disables grace.
 	Version     string
 	UpdateGrace time.Duration
 
@@ -163,7 +163,7 @@ func Open(cfg Config) (*Hub, error) {
 		cfg.Version = protocol.Version
 	}
 	if cfg.UpdateGrace == 0 {
-		cfg.UpdateGrace = 30 * time.Minute
+		cfg.UpdateGrace = DefaultUpdateGrace
 	} else if cfg.UpdateGrace < 0 {
 		cfg.UpdateGrace = 0
 	}

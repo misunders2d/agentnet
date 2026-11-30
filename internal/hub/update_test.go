@@ -91,10 +91,15 @@ const updateRequiredV120 = `{"error":"update_required","latest":"v1.2.0","url":"
 // throughout; a suspended client keeps its stream's acknowledgements, the
 // recommendation and what needs no authentication.
 func TestOutdatedClientSuspendedAfterGrace(t *testing.T) {
-	h := releaseHub(t, filepath.Join(t.TempDir(), "hub"), "v1.2.0", time.Hour, 0)
-	defer h.Close()
+	dir := filepath.Join(t.TempDir(), "hub")
+	h := releaseHub(t, dir, "v1.2.0", 0, 0)
+	defer func() { h.Close() }()
 	alice, bob := enroll(t, h, "alice"), enroll(t, h, "bob")
-	clients := map[string]bool{ // reported version: current
+	backdate(t, h, 167*time.Hour)
+	h.Close()
+	h = releaseHub(t, dir, "v1.2.0", 0, 0) // same release with one hour left
+	// Reported version: whether it is current.
+	clients := map[string]bool{
 		"": false, "dev": false, "v1.1.9": false, "v1.1.9-3-gabcdef1": false, "v1.2.0-rc1": false, "v 1.2.0": false,
 		"v1.2.0": true, "v1.2.0-3-gabcdef1": true, "v1.2.0+0760ccc": true, "v1.2.0-dirty": true, "v1.3.0": true,
 	}
@@ -103,7 +108,7 @@ func TestOutdatedClientSuspendedAfterGrace(t *testing.T) {
 			t.Fatalf("%q within the grace period: %d %s", v, c, b)
 		}
 	}
-	backdate(t, h, time.Hour)
+	backdate(t, h, time.Hour) // seven days after the first start
 	for v, current := range clients {
 		c, b := alice.callAs(t, h, v, "GET", "/v1/agents", nil)
 		switch {
