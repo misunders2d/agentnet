@@ -4631,6 +4631,31 @@ holds the first image's native-open response while navigating to the second,
 checks that the second image's Open control is immediately usable, then
 releases the response and checks its result on the first image.
 
+## MEL-865 — Copy image in the viewer (November 30, 2026)
+
+[Telegram Desktop at `fe59d02d`](https://github.com/telegramdesktop/tdesktop/blob/fe59d02db2e887905de550eb8df3a013efc6db70/Telegram/SourceFiles/media/view/media_view_overlay_widget.cpp#L2385)
+offers Copy when the current image is loaded and uses `copyMedia()` to put
+image data on the system clipboard. Comic and Office reuse that viewer
+flow and the existing device-link clipboard feedback pattern. The web
+write starts during the click with an `image/png` ClipboardItem promise, as
+[WebKit's Clipboard API](https://webkit.org/blog/10855/async-clipboard-api/) supports.
+An existing PNG is passed through. Other decoded images are encoded to PNG
+at natural size. Android extends its own foreground clipboard bridge and
+staged attachment transfer to publish a PNG content URI using the
+[Android clipboard framework](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste).
+
+| Control | Immediate local feedback | Confirmed / failed | Rendered check |
+| --- | --- | --- | --- |
+| Viewer Copy image (click or tap, Comic and Office) | Copying… while the selected image is being written; album navigation stays usable | Copied briefly after acknowledgement; an explicit error and retry after refusal; a late result stays with the original image | `TestImageViewerCopyRendered` |
+
+The normal-history Chromium fixture passed for Comic and Office at 1440 px
+and 390 px. Held writes showed Copying in 45–107 ms. Successful original-PNG
+writes confirmed in 140–833 ms. Clipboard readback verified natural-size
+pixels for the original PNG and for a JPEG converted to PNG on retry.
+The Android debug build and unit tests passed. The web bridge staging and
+cancellation test used a simulated native reply. Native cross-app paste on
+Android, Linux WebKitGTK and Windows WebView2 remains unverified.
+
 ## MEL-828 — Antigravity in Connect an agent (November 26, 2026)
 
 Sergey reported that agy was missing from his available agents. On base

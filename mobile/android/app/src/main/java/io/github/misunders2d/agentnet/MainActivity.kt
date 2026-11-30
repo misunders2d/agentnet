@@ -3,8 +3,11 @@ package io.github.misunders2d.agentnet
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -28,6 +31,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.FileProvider
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
@@ -65,6 +69,8 @@ class MainActivity : Activity() {
     private var scanReply: ((String?, String?) -> Unit)? = null
     private val files = Executors.newSingleThreadExecutor()
     private lateinit var exports: ExportTransfer
+    private lateinit var clipboardImages: ExportTransfer
+    private val clipboardDirectory get() = File(cacheDir, "clipboard-images")
     private var chosenFiles: ValueCallback<Array<Uri>>? = null
     private var permissionReply: ((Boolean) -> Unit)? = null
     private var saving: ExportTransfer.Ready? = null
@@ -79,8 +85,10 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(
             android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { handleBack() }
         exports = ExportTransfer(File(cacheDir, "attachment-exports"))
+        clipboardImages = ExportTransfer(File(cacheDir, "clipboard-staging"))
         // Stale plaintext from interrupted exports is never a retained attachment.
         File(cacheDir, "attachment-exports").listFiles()?.forEach { it.delete() }
+        File(cacheDir, "clipboard-staging").listFiles()?.forEach { it.delete() }
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         destination = intentDestination(intent)
         showOpening()
@@ -106,7 +114,7 @@ class MainActivity : Activity() {
         scanReply = null
         pendingUpdate?.file?.delete(); pendingUpdate = null; updatePermissionReply = null
         updates.shutdown()
-        files.execute { exports.close() }; files.shutdown()
+        files.execute { exports.close(); clipboardImages.close() }; files.shutdown()
         web?.apply { stopLoading(); webChromeClient = null; removeAllViews(); destroy() }; web = null
         super.onDestroy()
     }
@@ -314,7 +322,8 @@ class MainActivity : Activity() {
     private fun bridge(raw: String, proxy: JavaScriptReplyProxy) {
         if (raw.length > 800 * 1024) return
         val request = runCatching { JSONObject(raw) }.getOrNull() ?: return
-        if (request.optString("type") !in setOf("clipboard:write", "drafts:ack") && raw.length > 72 * 1024) return
+        val type = request.optString("type")
+        if (type !in setOf("clipboard:write", "drafts:ack") && raw.length > 72 * 1024) return
         val id = request.optString("id"); if (id.isEmpty() || id.length > 128) return
         fun reply(data: JSONObject = JSONObject(), error: String? = null) {
             runOnUiThread {
@@ -322,7 +331,9 @@ class MainActivity : Activity() {
             }
         }
         try {
-            when (request.optString("type")) {
+            val imageCopy = type.startsWith("clipboard:image:")
+            val transfer = if (imageCopy) clipboardImages else exports
+            when (type) {
                 "app:status", "app:check", "app:update" -> {
                     require(request.keys().asSequence().all { it == "id" || it == "type" }) { "Update requests cannot select an installation source." }
                     val action = request.getString("type")
@@ -394,8 +405,7 @@ class MainActivity : Activity() {
                     require(resumed)
                     val text = request.getString("text")
                     require(text.length <= 128 * 1024)
-                    getSystemService(android.content.ClipboardManager::class.java)
-                        .setPrimaryClip(android.content.ClipData.newPlainText("AgentNet", text))
+                    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AgentNet", text))
                     reply()
                 }
                 "connection:get" -> {
@@ -440,23 +450,57 @@ class MainActivity : Activity() {
                         reply(host.notificationStatus())
                     } catch (_: Exception) { reply(error = "Android allowed notifications, but could not start the background connection. Try again from Connection settings.") }
                 }
-                "export:start" -> files.execute {
-                    try {
-                        val number = request.get("size") as? Number ?: throw IllegalArgumentException()
-                        val size = number.toLong(); require(number.toDouble() == size.toDouble())
-                        reply(JSONObject().put("transfer", exports.begin(request.getString("name"), request.optString("mime"), size)))
-                    } catch (_: Exception) { reply(error = "Cannot start this download. Check its size or finish the current download.") }
+                "export:start", "clipboard:image:start" -> {
+                    require(!imageCopy || resumed)
+                    files.execute {
+                        try {
+                            val number = request.get("size") as? Number ?: throw IllegalArgumentException()
+                            val size = number.toLong(); require(number.toDouble() == size.toDouble())
+                            val name = if (imageCopy) "image.png" else request.getString("name")
+                            val mime = if (imageCopy) "image/png" else request.optString("mime")
+                            reply(JSONObject().put("transfer", transfer.begin(name, mime, size)))
+                        } catch (_: Exception) {
+                            reply(error = if (imageCopy) "Cannot start copying this image." else "Cannot start this download. Check its size or finish the current download.")
+                        }
+                    }
                 }
-                "export:chunk" -> files.execute {
+                "export:chunk", "clipboard:image:chunk" -> files.execute {
                     try {
                         val data = request.getString("data"); require(data.length <= 65536)
                         val bytes = Base64.decode(data, Base64.NO_WRAP)
-                        reply(JSONObject().put("written", exports.append(request.getString("transfer"), bytes)))
-                    } catch (_: Exception) { reply(error = "The download chunk is invalid.") }
+                        reply(JSONObject().put("written", transfer.append(request.getString("transfer"), bytes)))
+                    } catch (_: Exception) { reply(error = if (imageCopy) "The image chunk is invalid." else "The download chunk is invalid.") }
                 }
-                "export:cancel" -> files.execute {
-                    try { exports.cancel(request.getString("transfer")); reply() }
-                    catch (_: Exception) { reply(error = "Unknown download.") }
+                "export:cancel", "clipboard:image:cancel" -> files.execute {
+                    try { transfer.cancel(request.getString("transfer")); reply() }
+                    catch (_: Exception) { reply(error = if (imageCopy) "Unknown image copy." else "Unknown download.") }
+                }
+                "clipboard:image:finish" -> files.execute {
+                    try {
+                        val ready = clipboardImages.finish(request.getString("transfer"))
+                        val png = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(ready.file.path, png)
+                        require(png.outMimeType == "image/png" && png.outWidth > 0 && png.outHeight > 0)
+                        clipboardDirectory.mkdirs()
+                        val image = File(clipboardDirectory, ready.file.nameWithoutExtension + ".png")
+                        check(ready.file.renameTo(image))
+                        runOnUiThread {
+                            try {
+                                check(resumed && !destroyed)
+                                val uri = FileProvider.getUriForFile(this, "$packageName.clipboard", image)
+                                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newUri(contentResolver, "AgentNet image", uri))
+                                // Keep the URI readable while it is on the clipboard.
+                                runCatching { clipboardDirectory.listFiles()?.filter { it != image }?.forEach { it.delete() } }
+                            } catch (_: Exception) {
+                                image.delete()
+                                reply(error = "Android could not copy this image.")
+                                return@runOnUiThread
+                            } finally {
+                                clipboardImages.close()
+                            }
+                            reply()
+                        }
+                    } catch (_: Exception) { reply(error = "Android could not copy this image.") }
                 }
                 "export:finish" -> files.execute {
                     try {
