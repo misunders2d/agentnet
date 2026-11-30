@@ -295,11 +295,25 @@ func (a *Agent) runRoomChildren(stop, ctx context.Context, parent job) {
 }
 
 func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan struct{}) {
-	selectedAt := time.Now()
+	selectedAt := j.claimedAt
+	if selectedAt.IsZero() {
+		selectedAt = time.Now()
+	}
 	var storedAt int64
 	if err := a.store.db.QueryRow(`SELECT coalesce(nullif(received_ms,0),received_at*1000) FROM inbox WHERE id=?`, j.ID).Scan(&storedAt); err == nil {
 		// Stored age includes approval waits; it is not model startup latency.
-		a.Logf("%s %s: worker selected: stored_age_ms=%d", j.Kind, j.ID, max(0, selectedAt.UnixMilli()-storedAt))
+		a.Logf("%s %s: worker selected: received_unix_ms=%d claimed_unix_ms=%d stored_age_ms=%d", j.Kind, j.ID, storedAt, selectedAt.UnixMilli(), max(0, selectedAt.UnixMilli()-storedAt))
+	}
+	var inputOnce, firstOutput sync.Once
+	inputSent := func() {
+		inputOnce.Do(func() {
+			a.Logf("%s %s: native input sent: worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
+		})
+	}
+	first := func() {
+		firstOutput.Do(func() {
+			a.Logf("%s %s: first output: worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
+		})
 	}
 	var prompt string
 	var err error
@@ -390,6 +404,7 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		a.Logf("%s %s: new session: %s", j.Kind, j.ID, plan.note)
 		prompt = "(New background session: " + plan.note + ".)\n\n" + prompt
 	}
+	a.Logf("%s %s: context ready: worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
 	if plan.ref != nil && plan.ref.ID != "" {
 		// Known before the run (claude, or any resume): record it first.
 		if err := a.store.setSessionRef(j.ID, *plan.ref); err != nil {
@@ -397,13 +412,15 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 			return
 		}
 	}
-	args := append(append(plan.args, lookup.args...), j.run.args(h)...)
+	runArgs := j.run.args(h)
+	args := append(append(plan.args, lookup.args...), runArgs...)
 	limit := r.Timeout
 	if r.isChat() {
 		limit = 0 // the chat's own wait applies it, and says how far it got
 	}
 	runCtx, cancel := runContext(ctx, limit)
 	defer cancel()
+	runCtx = context.WithValue(runCtx, nativeInputLogKey{}, inputSent)
 	if j.PID != "" && j.Conv != "" {
 		nestedDone := make(chan struct{})
 		go func() { defer close(nestedDone); a.runRoomChildren(runCtx, ctx, j) }()
@@ -452,12 +469,16 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 	}()
 
 	if chat {
+		a.Logf("%s %s: warm miss: desktop chat uses an existing native session; worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
 		name := r.chatName()
 		var out chatOutcome
 		if r.CodexChat != nil {
 			out = a.runCodexChat(runCtx, j, r, prompt, activity)
 		} else {
 			out = a.runClaudeChat(runCtx, j, r, prompt, activity)
+		}
+		if out.answer != "" {
+			first() // Only the correlated answer is exposed by Desktop.
 		}
 		cancel()
 		<-watchDone
@@ -513,7 +534,24 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 	// A conversation agent's turn of a saved native session may run in a
 	// warm worker (warm.go): its process is not bound to this run's context.
 	pool := a.warm.Load()
-	warmOK := pool != nil && launchErr == nil && warmHarness(r.Harness) && plan.ref != nil && j.Receiver == nil && len(j.run.args(h)) == 0 && outPath == ""
+	warmWhy := ""
+	switch {
+	case pool == nil:
+		warmWhy = "warm pool unavailable"
+	case launchErr != nil:
+		warmWhy = "native launcher unavailable"
+	case !warmHarness(r.Harness):
+		warmWhy = "harness has no warm transport"
+	case j.Receiver != nil:
+		warmWhy = "selected receiver has its own transport"
+	case plan.ref == nil:
+		warmWhy = "no saved-session scope"
+	case len(runArgs) != 0:
+		warmWhy = "run needs a per-run directory grant"
+	case outPath != "":
+		warmWhy = "run needs a per-run output path"
+	}
+	warmOK := warmWhy == ""
 	var cmd *exec.Cmd
 	if warmOK {
 		cmd = exec.Command(launch.Path, args...)
@@ -581,6 +619,7 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		}
 	}
 	handle := ""
+	var spawnErr error
 	if warmOK {
 		var names []string
 		for _, kv := range perJob {
@@ -590,22 +629,25 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 				names = append(names, kv[0])
 			}
 		}
-		fp := warmFingerprint(r.Harness, plan.ref.Mode, plan.ref.Preset, r.Dir, launch.Path, append(slices.Clone(lookup.args), j.run.args(h)...), cmd.Env, names)
+		fp := warmFingerprint(r.Harness, plan.ref.Mode, plan.ref.Preset, r.Dir, launch.Path, lookup.args, cmd.Env, names)
 		if plan.resume {
+			warmWhy = "no retained process for this session"
 			if old := pool.take(key); old != nil {
 				if ok, why := pool.fits(old, fp, r.Timeout); ok {
 					wp, reused = old, true
 				} else {
+					warmWhy = why
 					old.discard(why) // exited before this session starts again
 				}
 			}
+		} else {
+			warmWhy = "new native session"
 		}
 		handle = protocol.NewID()
 		if reused {
 			handle = wp.handle
-		} else if wp, err = pool.spawn(cmd, r.Harness, fp, handle); err != nil {
-			a.endJob(j.ID, stateJobFailed, "native "+r.Harness+" transport unavailable: "+err.Error(), j.nativeAttempt)
-			return
+		} else {
+			wp, spawnErr = pool.spawn(cmd, r.Harness, fp, handle)
 		}
 		for _, kv := range perJob {
 			switch kv[0] {
@@ -629,20 +671,23 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 			cmd.Env = append(cmd.Env, kv[0]+"="+kv[1])
 		}
 	}
+	if reused {
+		a.Logf("%s %s: warm hit: worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
+	} else {
+		a.Logf("%s %s: warm miss: %s; worker_elapsed_ms=%d", j.Kind, j.ID, warmWhy, time.Since(selectedAt).Milliseconds())
+	}
+	if spawnErr != nil {
+		a.endJob(j.ID, stateJobFailed, "native "+r.Harness+" transport unavailable: "+spawnErr.Error(), j.nativeAttempt)
+		return
+	}
 	if h.stdin && wp == nil {
 		input := prompt
 		if h.sessions == agySessions {
 			input = agyInput(prompt)
 		}
-		cmd.Stdin = strings.NewReader(input)
+		cmd.Stdin = nativePromptReader{strings.NewReader(input), inputSent}
 	}
 	// Native session adapters keep completed answers separate from tool output.
-	var firstOutput sync.Once
-	first := func() {
-		firstOutput.Do(func() {
-			a.Logf("%s %s: first output: worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
-		})
-	}
 	var agy *agyStream
 	var agyErr agyDiagnostics
 	var agyTurn *agyWarmTurn
@@ -653,6 +698,7 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		}
 		if wp != nil {
 			agyTurn = newAgyWarmTurn(wp.input(), prompt)
+			agyTurn.onSent = inputSent
 			agy.onResult = agyTurn.settle
 			if reused {
 				// A running agy must stay silent until this turn's message.
@@ -1004,6 +1050,9 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		if runErr != nil {
 			a.Logf("%s %s: launch failed: setup_ms=%d start_ms=%d (%v)", j.Kind, j.ID, setupMS, time.Since(launchAt).Milliseconds(), runErr)
 		} else {
+			if !h.stdin {
+				inputSent() // The process received its prompt in argv at Start.
+			}
 			a.Logf("%s %s: process started: setup_ms=%d start_ms=%d", j.Kind, j.ID, setupMS, time.Since(launchAt).Milliseconds())
 			// Its process group, for a later daemon to stop if this one dies
 			// while it runs (stopSurvivors).

@@ -185,7 +185,7 @@ func (b *agyACPBridge) begin() {
 			"protocolVersion":    1,
 			"clientCapabilities": map[string]any{"fs": map[string]bool{"readTextFile": false, "writeTextFile": false}, "terminal": false},
 			"clientInfo":         map[string]string{"name": "agentnet", "version": nativeClientVersion()},
-		}), "Antigravity did not accept the protocol start")
+		}), "Antigravity did not accept the protocol start", false)
 	}
 	b.mu.Unlock()
 	go func() {
@@ -216,7 +216,7 @@ func (b *agyACPBridge) idLocked() int64 { b.next++; return b.next }
 // write returns. Writes leave in the order they were made, so agy reads a
 // correction after the request it corrects. A write that fails ends the
 // request with why.
-func (b *agyACPBridge) writeLocked(v any, why string) {
+func (b *agyACPBridge) writeLocked(v any, why string, prompt bool) {
 	if b.done {
 		return
 	}
@@ -226,7 +226,10 @@ func (b *agyACPBridge) writeLocked(v any, why string) {
 	go func() {
 		defer b.writes.Done()
 		agyACPBeforeWrite(v)
-		if b.send(turn, v, nil) != nil && why != "" {
+		err := b.send(turn, v, nil)
+		if err == nil && prompt {
+			noteNativeInputSent(b.ctx)
+		} else if err != nil && why != "" {
 			b.mu.Lock()
 			b.failLocked(why)
 			b.mu.Unlock()
@@ -261,7 +264,7 @@ func (b *agyACPBridge) promptLocked() {
 	b.active = true
 	b.readyOnce.Do(func() { close(b.ready) })
 	b.writeLocked(acpCall(id, "session/prompt", map[string]any{"sessionId": b.session, "prompt": []map[string]string{{"type": "text", "text": b.prompt}}}),
-		"Antigravity did not accept the request input")
+		"Antigravity did not accept the request input", true)
 }
 
 func (b *agyACPBridge) settledCh() <-chan struct{}     { return b.settled }
@@ -524,7 +527,7 @@ func (b *agyACPBridge) requestLocked(id json.RawMessage, method string, params j
 		b.waiting = true
 		reply["error"] = acpError{Code: -32601, Message: "AgentNet does not answer this; it needs the owner in their native setup"}
 	}
-	b.writeLocked(reply, "")
+	b.writeLocked(reply, "", false)
 }
 
 func (b *agyACPBridge) updateLocked(raw json.RawMessage) {
@@ -614,7 +617,7 @@ func (b *agyACPBridge) responseLocked(id int64, result json.RawMessage, e *acpEr
 				return
 			}
 		}
-		b.writeLocked(acpCall(b.sessionID, method, params), "Antigravity did not accept the conversation start")
+		b.writeLocked(acpCall(b.sessionID, method, params), "Antigravity did not accept the conversation start", false)
 	case id == b.sessionID && b.sessionID != 0:
 		b.sessionID = 0
 		why := "Antigravity could not start a conversation"

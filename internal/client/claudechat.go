@@ -319,6 +319,9 @@ func (a *Agent) runClaudeChat(runCtx context.Context, j job, r *Responder, promp
 		if row, why = a.deliverClaudeChat(j, *c, prompt, listener.address); why != "" {
 			return chatEnd(stateJobFailed, "not sent to the Claude chat: "+why)
 		}
+		if row.State == chatWritten {
+			noteNativeInputSent(runCtx)
+		}
 	} else if row.PID != c.PID || row.Ticks != c.Ticks || row.Handle != c.Handle {
 		return chatEnd(stateNeedHuman, "This was delivered to an earlier Claude chat process; it is not sent again.")
 	} else if row.State == chatSending {

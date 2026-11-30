@@ -730,6 +730,7 @@ func (a *Agent) deliverCodexChat(runCtx context.Context, j job, c CodexChat, pro
 	}
 	id, err := codexQueueAdd(runCtx, row.server(), c.Thread, row.ClientID, prompt)
 	if err == nil {
+		noteNativeInputSent(runCtx)
 		a.setCodexChat(j.ID, chatSending, codexQueued, "", "queue_id", id)
 		row.State, row.QueueID = codexQueued, id
 		return row, nil

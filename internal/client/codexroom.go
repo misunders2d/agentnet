@@ -287,7 +287,7 @@ func (b *codexRoomBridge) begin() {
 			b.stateMu.Unlock()
 			var id any
 			_ = json.Unmarshal([]byte(b.turnReq), &id)
-			b.send(map[string]any{"id": id, "method": "turn/start", "params": map[string]any{"threadId": b.thread, "cwd": b.cwd, "input": []any{map[string]any{"type": "text", "text": b.prompt}}}})
+			b.sendPrompt(id)
 		}()
 	}
 	// Prompt is retained only for this invocation, never in command arguments.
@@ -305,10 +305,16 @@ func (b *codexRoomBridge) close() {
 		b.input.Close()
 	})
 }
-func (b *codexRoomBridge) send(v any) {
+func (b *codexRoomBridge) send(v any) error {
 	b.writeMu.Lock()
 	defer b.writeMu.Unlock()
-	_ = json.NewEncoder(b.input).Encode(v)
+	return json.NewEncoder(b.input).Encode(v)
+}
+
+func (b *codexRoomBridge) sendPrompt(id any) {
+	if b.send(map[string]any{"id": id, "method": "turn/start", "params": map[string]any{"threadId": b.thread, "cwd": b.cwd, "input": []any{map[string]any{"type": "text", "text": b.prompt}}}}) == nil {
+		noteNativeInputSent(b.ctx)
+	}
 }
 func (b *codexRoomBridge) failLocked(why string) {
 	if !b.done {
@@ -509,7 +515,7 @@ func (b *codexRoomBridge) event(raw []byte) {
 			if protocol.ValidReportedModel(r.Model) {
 				b.model = nativeModelObservation(r.Model, r.Reasoning)
 			}
-			b.send(map[string]any{"id": 3, "method": "turn/start", "params": map[string]any{"threadId": b.thread, "cwd": b.cwd, "input": []any{map[string]any{"type": "text", "text": b.prompt}}}})
+			b.sendPrompt(3)
 		case "3":
 			var r struct {
 				Turn struct {

@@ -1374,9 +1374,10 @@ type job struct {
 	Target           *envelope.Target
 	Local            bool // asked here, by this device's own person
 
-	nativeAttempt int64   // immutable attempt of this owned native process
-	editOf        string  // private queue projection of an edit of this request
-	run           *runDir // its run folder while it runs (runfiles.go)
+	claimedAt     time.Time // successful claim commit, before dispatch
+	nativeAttempt int64     // immutable attempt of this owned native process
+	editOf        string    // private queue projection of an edit of this request
+	run           *runDir   // its run folder while it runs (runfiles.go)
 }
 
 // followUp reports whether j processes a reply to one of our requests,
@@ -1591,6 +1592,7 @@ func (s *store) claimJob(responder string, resolve ...func(dbq, job) (*ExecutorS
 		if err = tx.Commit(); err != nil {
 			return job{}, false, err
 		}
+		j.claimedAt = time.Now()
 		s.changed()
 		return j, true, nil
 	}

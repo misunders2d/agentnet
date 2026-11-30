@@ -15,9 +15,10 @@ package client
 // idle is forgotten and the next turn resumes the saved session cold; work
 // is never re-run. AgentNet differences: planSession (session.go) stays the
 // only authority on which saved session a job continues, so a worker is
-// reused only for a resume of its exact native session id; per-job
-// environment values become one stable handle that the CLI resolves to the
-// current turn (RunCause), since a running process's environment is fixed.
+// reused only for a resume of its exact native session id. Idle retention
+// is one hour. Per-job environment values become one stable handle that the
+// CLI resolves to the current turn (RunCause), since a running process's
+// environment is fixed.
 
 import (
 	"crypto/sha256"
@@ -47,7 +48,7 @@ type warmLimits struct {
 
 func (l warmLimits) withDefaults() warmLimits {
 	if l.idle <= 0 {
-		l.idle = 900 * time.Second
+		l.idle = time.Hour
 	}
 	if l.lifetime <= 0 {
 		l.lifetime = 14400 * time.Second
@@ -192,10 +193,10 @@ func (p *warmPool) take(k warmKey) *warmProc {
 }
 
 // fits reports whether w may serve a turn that may run for timeout: alive,
-// same launch, and its lifetime leaves room for the whole turn.
+// same launch, still inside the idle window, and enough lifetime for the turn.
 func (p *warmPool) fits(w *warmProc, fp string, timeout time.Duration) (bool, string) {
 	p.mu.Lock()
-	lifetime := p.limits.lifetime
+	limits := p.limits
 	p.mu.Unlock()
 	switch {
 	case !w.alive():
@@ -206,7 +207,9 @@ func (p *warmPool) fits(w *warmProc, fp string, timeout time.Duration) (bool, st
 		// agy answers only a message it was sent: an event between turns
 		// could be taken for the next turn's answer.
 		return false, "it wrote output between turns"
-	case time.Since(w.born)+timeout >= lifetime:
+	case time.Since(w.idleAt) >= limits.idle:
+		return false, "its idle window elapsed"
+	case time.Since(w.born)+timeout >= limits.lifetime:
 		return false, "it reached its lifetime"
 	}
 	return true, ""
@@ -299,10 +302,16 @@ func (p *warmPool) release(w *warmProc, k warmKey) bool {
 	w.key, w.idleAt = k, time.Now()
 	p.idle[k] = w
 	wait := min(p.limits.idle, time.Until(w.born.Add(p.limits.lifetime)))
+	idleAt := w.idleAt
 	w.timer = time.AfterFunc(max(wait, time.Millisecond), func() {
-		if p.take(k) == w {
-			w.discard("idle")
+		p.mu.Lock()
+		if p.idle[k] != w || w.idleAt != idleAt {
+			p.mu.Unlock()
+			return
 		}
+		delete(p.idle, k)
+		p.mu.Unlock()
+		w.discard("idle")
 	})
 	var evict []*warmProc
 	for len(p.idle) > p.limits.max {

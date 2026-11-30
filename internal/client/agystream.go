@@ -155,6 +155,7 @@ func (s *agyStream) flush() {
 type agyWarmTurn struct {
 	in      io.WriteCloser
 	prompt  string
+	onSent  func()
 	settled chan struct{}
 	sent    chan struct{} // the whole event was written
 	failed  chan struct{} // the event could not be written; err says why
@@ -198,6 +199,9 @@ func (t *agyWarmTurn) begin() {
 			t.err = err
 			close(t.failed)
 			return
+		}
+		if t.onSent != nil {
+			t.onSent()
 		}
 		close(t.sent)
 	}()

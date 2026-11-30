@@ -258,8 +258,9 @@ func TestAgyWarmTurnGuards(t *testing.T) {
 // Output a warm agy process writes between turns makes it unfit for the
 // next one: an event then could be taken for that turn's answer.
 func TestAgyWarmStrayOutputUnfit(t *testing.T) {
-	p := &warmPool{limits: warmLimits{lifetime: time.Hour}}
-	w := &warmProc{pool: p, harness: "agy", fp: "f", born: time.Now(), exited: make(chan struct{})}
+	p := &warmPool{limits: (warmLimits{lifetime: time.Hour}).withDefaults()}
+	now := time.Now()
+	w := &warmProc{pool: p, harness: "agy", fp: "f", born: now, idleAt: now, exited: make(chan struct{})}
 	if ok, why := p.fits(w, "f", time.Minute); !ok {
 		t.Fatalf("clean idle agy unfit: %s", why)
 	}

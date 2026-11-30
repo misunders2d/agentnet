@@ -1,10 +1,12 @@
 package client
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,6 +77,16 @@ func warmPoolOf(t *testing.T, a *Agent) *warmPool {
 
 func (s *stub) prompt() string { data, _ := os.ReadFile(s.log + ".stdin"); return string(data) }
 
+func ageIdleWorker(t *testing.T, pool *warmPool, age time.Duration) {
+	t.Helper()
+	eventually(t, "the worker kept warm", func() bool { return pool.idleCount() == 1 })
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	for _, worker := range pool.idle {
+		worker.idleAt = time.Now().Add(-age)
+	}
+}
+
 // MEL-746 Part B, acceptance 1: the same person's next message in the same
 // conversation goes into the live native process of their saved session (no
 // new spawn) and is answered faster than the cold start.
@@ -91,7 +103,7 @@ func TestWarmWorkerContinuesSameSession(t *testing.T) {
 			if ref == nil || ref.ID == "" {
 				t.Fatalf("no saved session: %+v", ref)
 			}
-			eventually(t, "the worker kept warm", func() bool { return pool.idleCount() == 1 })
+			ageIdleWorker(t, pool, 35*time.Minute)
 			q2 := convAsk(t, w.alice, conv, pid, "second")
 			warm := time.Duration(pool.lastTurn.Load())
 			if runs := st.runs(); len(runs) != 1 || pool.spawns.Load() != 1 {
@@ -121,6 +133,95 @@ func TestWarmWorkerContinuesSameSession(t *testing.T) {
 			}
 			t.Logf("%s: cold %v, warm %v", name, cold, warm)
 		})
+	}
+}
+
+func TestWarmWorkerExpiresAfterAnHourIdle(t *testing.T) {
+	st, w, conv, pid := warmFixture(t, "claude", "0")
+	pool := warmPoolOf(t, w.bob)
+	q1 := convAsk(t, w.alice, conv, pid, "first")
+	ref := sessionOf(t, w.bob, q1)
+	if ref == nil || ref.ID == "" {
+		t.Fatalf("no saved session: %+v", ref)
+	}
+	ageIdleWorker(t, pool, time.Hour+time.Second)
+	q2 := convAsk(t, w.alice, conv, pid, "after an hour")
+	if runs := st.runs(); len(runs) != 2 || !strings.Contains(runs[1], "--resume "+ref.ID) {
+		t.Fatalf("idle worker did not resume cold: %v", runs)
+	}
+	if r2 := sessionOf(t, w.bob, q2); r2 == nil || r2.ID != ref.ID {
+		t.Fatalf("second turn's session %+v, want %s", r2, ref.ID)
+	}
+}
+
+func TestWarmWorkerStartsWithoutRemoteRosterLookup(t *testing.T) {
+	var blocked atomic.Bool
+	var lookups atomic.Int32
+	previousWrap := wrapTransport
+	wrapTransport = func(base http.RoundTripper) http.RoundTripper {
+		if previousWrap != nil {
+			base = previousWrap(base)
+		}
+		return roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if blocked.Load() && r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/agent-catalog") {
+				lookups.Add(1)
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}
+			return base.RoundTrip(r)
+		})
+	}
+	t.Cleanup(func() { wrapTransport = previousWrap })
+
+	st, w, conv, pid := warmFixture(t, "claude", "0")
+	setResponder(t, w.alice, "claude", st.dir, time.Minute)
+	peer, err := w.alice.InviteAgent(tctx(t), conv, w.alice.Address, nil, nil, "peer reviewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "remote participation is visible", func() bool {
+		return stateAt(t, w.bob, peer.PID).Claimable()
+	})
+	convAsk(t, w.alice, conv, pid, "warm up")
+	eventually(t, "Claude kept warm", func() bool { return warmPoolOf(t, w.bob).idleCount() == 1 })
+
+	blocked.Store(true)
+	q, err := w.alice.AskAgent(tctx(t), pid, envelope.KindQuestion, "answer with slow roster")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const inputBound = 6 * time.Second
+	deadline := time.NewTimer(inputBound)
+	defer deadline.Stop()
+	check := time.NewTicker(10 * time.Millisecond)
+	defer check.Stop()
+	for !strings.Contains(st.prompt(), "answer with slow roster") {
+		select {
+		case <-deadline.C:
+			t.Fatalf("native prompt did not arrive within %v of send (catalog requests: %d)", inputBound, lookups.Load())
+		case <-check.C:
+		}
+	}
+	observed := time.Now()
+	var receivedMS int64
+	if err := w.bob.store.db.QueryRow(`SELECT received_ms FROM inbox WHERE id=?`, q.ID).Scan(&receivedMS); err != nil {
+		t.Fatal(err)
+	}
+	elapsed := observed.Sub(time.UnixMilli(receivedMS))
+	if elapsed >= inputBound {
+		t.Fatalf("native prompt took %v from receipt (bound %v, catalog requests: %d)", elapsed, inputBound, lookups.Load())
+	}
+	t.Logf("receipt to native input: %v", elapsed)
+	prompt := st.prompt()
+	if !strings.Contains(prompt, "'s agent · "+DeviceWords(w.alice.Address)+"](agentnet:agent/"+peer.PID+")") {
+		t.Fatal("prompt lost the remote agent's exact mention or fallback")
+	}
+	replyAt(t, w.alice, conv, q.ID)
+	if n := lookups.Load(); n != 0 {
+		t.Fatalf("launch looked up remote roster %d times", n)
+	}
+	if n := len(st.runs()); n != 1 {
+		t.Fatalf("second turn started another process: %d runs", n)
 	}
 }
 

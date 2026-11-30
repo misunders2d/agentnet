@@ -1,9 +1,6 @@
 package client
 
-import (
-	"context"
-	"testing"
-)
+import "testing"
 
 func TestRoomAgentNamesMatchSignedCatalog(t *testing.T) {
 	stub := installStub(t, "answer")
@@ -23,7 +20,7 @@ func TestRoomAgentNamesMatchSignedCatalog(t *testing.T) {
 		{PID: "codex-pid", State: PartActive, HostHere: true, AgentID: second.ID, Host: PersonInfo{Address: w.alice.Address}},
 		{PID: "unknown-pid", State: PartActive, HostHere: true, AgentID: "missing", Host: PersonInfo{Address: w.alice.Address}},
 	}
-	got := w.alice.roomAgentNames(context.Background(), parts)
+	got := w.alice.roomAgentNames(parts)
 	if got["pi-pid"] != "Pi" || got["codex-pid"] != "Codex" || got["unknown-pid"] != "name unavailable; use verified PID" {
 		t.Fatalf("names=%v", got)
 	}
