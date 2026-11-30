@@ -247,7 +247,7 @@ func (h *Hub) handleDirectory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "", "unknown agent")
 		return
 	}
-	writeJSON(w, http.StatusOK, protocol.DirectoryEntry{Public: a.Public, Revoked: a.Revoked})
+	writeJSON(w, http.StatusOK, protocol.DirectoryEntry{Public: a.Public, Revoked: a.Revoked, Deleted: a.Revoked && a.RevokedReason == "deleted"})
 }
 
 func (h *Hub) handlePostMessage(w http.ResponseWriter, r *http.Request) {

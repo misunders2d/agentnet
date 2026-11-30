@@ -53,6 +53,7 @@ export const BUILD = "";
 const stores = ["kv", "pins", "persons", "convs", "inbox", "outbox", "held", "lids", "receipts", "files", "erased"];
 // Conversation deletion (client convclear.go): what a deletion erases, and
 // what unfinished work keeps until it ends.
+const deletedAccountFrozen = "Deleted account: this person deleted their AgentNet account. Nothing more can be sent; the history stays here."; // client DeletedAccountFrozen
 const erasableSubs = new Set(["", "excerpt", "reaction", "revision", "retraction"]);
 const erasedKey = (conv, key, lid) => conv + "|" + key + "|" + lid;
 const retainedIn = (r) => ["question", "task"].includes(r.kind) && ["pending", "accepted", "held", "awaiting", "running", "cancel_requested", "part_waiting", "helpers_waiting", "needs_human"].includes(r.state);
@@ -3629,8 +3630,18 @@ export class Engine {
     const d = await this.call("GET", "/v1/agents/" + label + "/" + agent, undefined, {}, admission);
     const pub = await wire.parsePublic(d.public);
     if (pub.address !== address) throw new Error("the server answered for another address");
-    return { pub, fingerprint: await wire.fingerprint(pub), json: wire.marshalPublic(pub), revoked: !!d.revoked };
+    const fingerprint = await wire.fingerprint(pub);
+    if (d.revoked && d.deleted) await this.noteDeletedAccount(address, fingerprint).catch(() => {});
+    return { pub, fingerprint, json: wire.marshalPublic(pub), revoked: !!d.revoked };
   }
+
+  // A person who deleted their account (client deletedaccount.go, owner decision C, 2026-11-30): the relay says so
+  // for a device kept here under the same key; their DM then shows "Deleted account" and sends nothing more.
+  async noteDeletedAccount(address, fingerprint) {
+    const p = (await this.store.all("persons")).find((p) => (p.devices || []).some((d) => d.address === address && d.fingerprint === fingerprint));
+    if (p && !(await this.store.get("kv", "deleted-account/" + p.person))) { await this.store.write([{ s: "kv", k: "deleted-account/" + p.person, v: { type: "deleted-account", person: p.person } }]); this.changed(); }
+  }
+  async deletedAccount(person) { return !!person?.person && !!(await this.store.get("kv", "deleted-account/" + person.person)); }
 
   async pubOf(pin) {
     if (!this.pubs.has(pin.address + pin.fingerprint)) this.pubs.set(pin.address + pin.fingerprint, await wire.parsePublic(JSON.parse(pin.json)));
@@ -10692,7 +10703,7 @@ export class Engine {
         : !m.body && (m.attachments || []).length ? "📎 " + m.attachments.map((a) => wire.safeName(a.name)).join(", ") // files only: their names
           : bodyPreview(m.body));
       const last = msgs.length ? this.lastEvent(msgs.at(-1), [peer, ...originals], pinned) : undefined;
-      dms.push({ id: view, peer: this.personView(peer), ...(member ? {} : { members: originals.map(p => this.personView(p)) }), role: member ? "member" : participations.some(p => p.role === "human" && p.host?.address === this.address && p.host.fingerprint === this.fp) ? "human_guest" : "visitor", created: iso(c.created * 1000), mine: c.creator === this.address, count: msgs.length,
+      dms.push({ id: view, ...(await this.deletedAccount(peer) ? { frozen: deletedAccountFrozen } : {}), peer: this.personView(peer), ...(member ? {} : { members: originals.map(p => this.personView(p)) }), role: member ? "member" : participations.some(p => p.role === "human" && p.host?.address === this.address && p.host.fingerprint === this.fp) ? "human_guest" : "visitor", created: iso(c.created * 1000), mine: c.creator === this.address, count: msgs.length,
         title: msgs[0] ? line(msgs[0]) : "", last: msgs.length ? wire.topicOrganization(msgs.at(-1).topic_event)?await this.topicOrganizationNotice(c.id,msgs.at(-1).topic):line(msgs.at(-1)) : "",
         ...(msgs.length ? {last_id:previewMessageID(msgs,msgs.at(-1))} : {}),
         last_at: iso(msgs.length ? msgs[msgs.length - 1].at : c.created * 1000),
@@ -10860,7 +10871,7 @@ export class Engine {
     const shownReply = linkReplies(msgs, this.fp);
     const pinned = (read.persons).filter((p) => p.state === "pinned"); // names for a record's author (liveagent.go dmPeople.known)
     return { id, peer: this.personView(peer), ...(member ? {} : { members: originals.map(p => this.personView(p)) }), role: member ? "member" : guests.some(p => p.host_here) ? "human_guest" : "visitor", guests, audience_pending: guests.some(p => p.audience_pending), created: iso(c.created * 1000), mine: c.creator === this.address,
-      frozen: peer && peer.state === "conflict" ? peer.address + " published a different person record than the one kept here, so this conversation is frozen: nothing more is sent in it." : "",
+      frozen: peer && peer.state === "conflict" ? peer.address + " published a different person record than the one kept here, so this conversation is frozen: nothing more is sent in it." : await this.deletedAccount(peer) ? deletedAccountFrozen : "",
       agents: (await (await this.messagingParticipationsOf(c, read)).filter(p => p.role !== "human")).map((info) => { const view = this.agentView(info, msgs, peer); if (!member) { view.can_ask = guestActive && view.can_ask; view.can_dismiss = false; if (view.can_ask) view.state_text = "In this conversation, on " + info.host.address + ". Ask it with @mention; its owner's permissions decide whether it runs."; } return view; }), // an accepted guest addresses active assistants under their owners' permissions
       messages: await Promise.all(msgs.map(async (m) => {
         const here = !m.fp && !m.excerpt_pid, out = here || !!m.own; // claimed excerpts have no verified original author key

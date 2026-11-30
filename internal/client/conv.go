@@ -516,8 +516,15 @@ func (a *Agent) conversationsIn(only ...string) ([]ConversationInfo, error) {
 		return nil, err
 	}
 	selfFP := a.Self().Fingerprint()
+	gone, err := a.store.deletedAccounts()
+	if err != nil {
+		return nil, err
+	}
 	for i := range out {
 		out[i].Deleted = a.store.convDeleted(out[i].ID, selfFP)
+		if out[i].Kind == protocol.ConvKindDM && out[i].Frozen == "" && gone[out[i].Peer.Person] {
+			out[i].Frozen = DeletedAccountFrozen
+		}
 	}
 	return out, nil
 }

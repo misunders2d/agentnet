@@ -315,6 +315,10 @@ const (
 type DirectoryEntry struct {
 	Public  identity.Public `json:"public"`
 	Revoked bool            `json:"revoked"`
+	// Deleted says the device was revoked because its person deleted their
+	// account (docs/DECISIONS.md, November 25 and 30, 2026). The relay's
+	// word, as Revoked: it only labels a chat "Deleted account".
+	Deleted bool `json:"deleted,omitempty"`
 }
 
 // PingAck acknowledges a push-stream ping; Conn is the id the ping carried.
