@@ -265,7 +265,12 @@ func (a *Agent) conversationPlan(ctx context.Context, conv, authorPID, sourcePID
 		if p.Role != protocol.RoleHuman && !(helperReader && p.Role == "" && p.External || writerProof && p.PID == sourcePID) {
 			continue
 		}
-		if p.State == PartActive && p.Held != 0 {
+		// Owner rule 2026-11-30: one person's lost, changed or revoked device
+		// never stalls a chat. A reader whose evidence does not count here
+		// (held, so not Following: it receives nothing) is left out of this
+		// turn; only the writer's own such participation refuses it.
+		own := p.PID == sourcePID || p.PID == authorPID
+		if p.State == PartActive && p.Held != 0 && own {
 			return nil, errors.New("human: audience evidence is pending")
 		}
 		if p.State != PartActive || p.Held != 0 {
@@ -279,7 +284,10 @@ func (a *Agent) conversationPlan(ctx context.Context, conv, authorPID, sourcePID
 			return nil, err
 		}
 		if p.State != PartActive || p.Held != 0 {
-			return nil, errors.New("human: audience changed during send; review again")
+			if own {
+				return nil, errors.New("human: audience changed during send; review again")
+			}
+			continue // it stopped following meanwhile: it receives nothing
 		}
 		events, err := a.store.participationEvents(conv, p.PID)
 		if err != nil {
@@ -296,7 +304,11 @@ func (a *Agent) conversationPlan(ctx context.Context, conv, authorPID, sourcePID
 		}
 		scope, err := a.participationScope(ctx, p) // the public projection: never the invitation's note or grant
 		if err != nil {
-			return nil, errors.New("human: audience evidence is pending")
+			if own {
+				return nil, errors.New("human: audience evidence is pending")
+			}
+			a.Logf("conversation %s: participation %s left out of this turn, its public scope is not available here: %v", conv, p.PID, err)
+			continue
 		}
 		h.Audience = append(h.Audience, envelope.HumanScope{PID: p.PID, Invite: p.Invite, Decision: p.Decision})
 		h.Proof = append(h.Proof, scope, *decision)

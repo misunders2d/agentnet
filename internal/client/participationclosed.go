@@ -11,11 +11,15 @@ import (
 )
 
 // closedParticipation preserves terminal history after an author's phone is
-// retired. This separate projection can only return a fully verified dismissal
-// or decline; it never returns a live invitation, consent or task grant. The
-// normal resolver continues to require current keys for every live operation.
+// retired, in groups and DMs alike (MEL-863: a DM whose guest was dismissed
+// from a since-removed phone otherwise counts the guest active again with
+// held evidence, and every send in it fails; owner rule 2026-11-30, one
+// person's lost, changed or revoked device never stalls a chat). This
+// separate projection can only return a fully verified dismissal or decline;
+// it never returns a live invitation, consent or task grant. The normal
+// resolver continues to require current keys for every live operation.
 func closedParticipation(q dbq, conv, pid string, events []protocol.ParticipationEvent, current dmMembers, fallback ParticipationInfo) (ParticipationInfo, error) {
-	if current.group == nil || fallback.Held == 0 || !slices.ContainsFunc(events, func(e protocol.ParticipationEvent) bool {
+	if fallback.Held == 0 || !slices.ContainsFunc(events, func(e protocol.ParticipationEvent) bool {
 		return e.Type == protocol.EventDismiss || e.Type == protocol.EventDecline
 	}) {
 		return fallback, nil

@@ -151,13 +151,19 @@ func (a *Agent) historyContributionAudience(q dbq, conv, topic string, allowDM .
 				selected = append(selected, e)
 			}
 		}
-		p := resolve(conv, pid, selected, m)
+		// A verified ending by a since-removed device still counts (MEL-863),
+		// as it does for every participation read (participation.go).
+		p, err := closedParticipation(q, conv, pid, selected, m, resolve(conv, pid, selected, m))
+		if err != nil {
+			return nil, false, err
+		}
 		if p.State == PartInvited {
 			pending = true
 		}
-		if p.State == PartActive && p.follows() && p.Held != 0 {
-			return nil, false, errors.New("destination audience proof is pending; review it after recovery")
-		}
+		// Evidence that still does not count here leaves only this reader out
+		// (it is not Following, so it receives nothing): one person's lost,
+		// changed or revoked device never stalls the chat (owner rule
+		// 2026-11-30).
 		if !p.Following() || p.Topic != nil && *p.Topic != topic {
 			continue
 		}
