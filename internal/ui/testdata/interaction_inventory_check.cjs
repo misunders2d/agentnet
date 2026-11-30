@@ -42,7 +42,7 @@ const expected={
  // Legacy heuristic witness only: nested prop children are omitted here.
  // The owning TS/TSX path separately requires those children and own props.
  'Conversation.tsx':[['Timeline','key={open.id + ":"'],['button','aria-label="Stop selecting"'],['button','>Try again</button>']],
- 'Conversation.topics.tsx':[['Button','key={id} variant="ghost"'],['input','id="rename-topic-name" value={title}'],['Button','>Open {ctx.dm.topics'],['Button','aria-busy={!!busy} icon={<IconRotateClockwise']],
+ 'Conversation.topics.tsx':[['Button','key={m.id} variant="ghost"'],['input','id="rename-topic-name" value={title}'],['Button','>Open {ctx.dm.topics'],['Button','aria-busy={!!busy} icon={<IconRotateClockwise']],
 };
 for(const [file,anchors] of Object.entries(expected))check('actual source '+file,()=>{
  const source=fs.readFileSync(path.join(__dirname,'../web/src/features',file),'utf8');
