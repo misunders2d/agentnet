@@ -30,7 +30,7 @@ func (w *googleCSPWriter) apply() {
 	c = strings.Replace(c, "script-src 'self';", "script-src 'self' https://accounts.google.com/gsi/client;", 1)
 	c = strings.Replace(c, "style-src 'self';", "style-src 'self' https://accounts.google.com/gsi/style;", 1)
 	c = strings.Replace(c, "connect-src 'self'", "connect-src 'self' https://accounts.google.com/gsi/", 1)
-	h.Set("Content-Security-Policy", c+"; frame-src https://accounts.google.com/gsi/;")
+	h.Set("Content-Security-Policy", strings.Replace(c, "frame-src ", "frame-src https://accounts.google.com/gsi/ ", 1))
 	h.Set("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
 }
 func (w *googleCSPWriter) WriteHeader(s int)           { w.apply(); w.ResponseWriter.WriteHeader(s) }

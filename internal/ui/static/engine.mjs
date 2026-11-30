@@ -4111,13 +4111,19 @@ export class Engine {
 
   // sendDM sends a message to the person. Never a question or task for
   // them, never v1.
-  async sendDM({ id: sendID = "", conv, body, topic="",topic_event=null,quote="", reply_to: replyTo, files = [], reply_receiver = null, pid = "", beforeStore = null }) {
+  async sendDM({ id: sendID = "", conv, body, topic="",topic_event=null,quote="", reply_to: replyTo, files = [], preview_file, reply_receiver = null, pid = "", beforeStore = null }) {
     if(!pid && !reply_receiver)conv=await this.currentDM(conv);
     topic=await this.outgoingTopic(conv,topic,replyTo);
     if(topic&&!replyTo&&!topic_event)replyTo=await this.chatTopicHead(conv,topic);
     body = String(body || "").trim();
     if (wire.blank(body) && !files.length && !wire.topicRename(topic_event) && !wire.conversationResources(topic_event)) throw new Error("Write a message or add a file first.");
     checkFiles(files);
+    if (!topic_event && preview_file && /^AgentNet YouTube preview [A-Za-z0-9_-]{11}\.jpg$/.test(preview_file.name) &&
+        Number.isSafeInteger(preview_file.size) && preview_file.size > 0 && preview_file.size <= (100 << 10) &&
+        typeof preview_file.arrayBuffer === "function" && files.length < 8 &&
+        files.reduce((size, file) => size + file.size, preview_file.size) <= wire.BrowserMaxMessage) {
+      files = [...files, preview_file];
+    }
     const c = (await this.store.get("convs", conv)) || await this.groupRecord(conv);
     if (!c) throw new Error("No conversation " + conv + " here.");
     if(wire.conversationResources(topic_event)){

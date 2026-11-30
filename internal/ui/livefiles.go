@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"regexp"
 	"sync"
 	"time"
 
@@ -37,6 +39,22 @@ const (
 	maxStaged = 32
 	stagedFor = time.Hour
 )
+
+var youtubePreviewName = regexp.MustCompile(`^AgentNet YouTube preview [A-Za-z0-9_-]{11}\.jpg$`)
+
+// An optional preview stage can expire during recovery. Its absence must
+// leave the ordinary send intact, with every required file still checked.
+func (l *Live) takeYouTubePreview(id string) ([]client.OutgoingFile, func()) {
+	files, cleanup, err := l.takeStaged([]string{id})
+	if err != nil {
+		return nil, func() {}
+	}
+	info, err := os.Stat(files[0].Path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > 100<<10 || !youtubePreviewName.MatchString(files[0].Name) {
+		return nil, cleanup
+	}
+	return files, cleanup
+}
 
 func (l *Live) fileLimits() *FileLimits {
 	return &FileLimits{MaxFile: client.MaxFileSize, MaxCount: envelope.MaxAttachments}

@@ -58,7 +58,9 @@ export class WorkspaceShell {
   const prefix="/workspaces/"+id+"/"+entry.binding.handle;
   const thisShell=this;
   const check=()=>{if(entry.blockedError)throw entry.blockedError;if(!entry.connected||this.members.get(id)!==entry)throw new Error("Stale workspace handle");};
-  const call=async(p,body)=>{check();route(p);if(body?.files?.some(f=>f&&typeof f==="object"&&f.workspace!==id))throw new Error("File belongs to another workspace");return entry.engine?entry.engine.api(p,body):json(this.fetch,prefix+p,body).then(v=>qualifyPictureURLs(v,prefix));};
+  const call=async(p,body)=>{check();route(p);if(body?.files?.some(f=>f&&typeof f==="object"&&f.workspace!==id))throw new Error("File belongs to another workspace");
+   if(body?.preview_file && typeof body.preview_file==="object" && body.preview_file.workspace!==id)body={...body,preview_file:undefined};
+   return entry.engine?entry.engine.api(p,body):json(this.fetch,prefix+p,body).then(v=>qualifyPictureURLs(v,prefix));};
   const provider = entry.engine ? entry.engine.driveService?.() : daemonDriveProvider(call, (p, init) => {
    check(); route(p); return thisShell.fetch(prefix + p, init);
   });

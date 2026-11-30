@@ -27,8 +27,20 @@ class WebPolicy(val origin: String) {
                 else -> false
             }
     }.getOrDefault(false)
+    /** Composer metadata and thumbnails only. Video opens through the external link handler. */
+    fun youtubePreview(url: String, method: String, mainFrame: Boolean): Boolean = !mainFrame && method == "GET" && runCatching {
+        val u = URI(url)
+        u.scheme == "https" && u.rawUserInfo == null && u.port in setOf(-1, 443) && u.rawFragment == null && when (u.host) {
+            "www.youtube.com" -> u.rawPath == "/oembed" && u.rawQuery?.matches(youtubeOEmbed) == true
+            "i.ytimg.com" -> u.rawQuery == null && u.rawPath.matches(youtubeThumbnail)
+            else -> false
+        }
+    }.getOrDefault(false)
     fun bridge(source: String, mainFrame: Boolean) = mainFrame && internal(source) && runCatching { URI(source).rawPath.isNullOrEmpty() || URI(source).rawPath == "/" }.getOrDefault(false)
     companion object {
+        private val youtubeOEmbed = Regex("url=https%3A%2F%2Fwww\\.youtube\\.com%2Fwatch%3Fv%3D[A-Za-z0-9_-]{11}&format=json")
+        private val youtubeThumbnail = Regex("/vi/[A-Za-z0-9_-]{11}/[A-Za-z0-9_-]+\\.jpg")
+
         /** A portable link only supplies validated identifiers to the trusted
          * local page. It never supplies a URL for WebView navigation. */
         fun externalLink(value: String): String? = runCatching {

@@ -245,6 +245,7 @@ export interface DMDraft {
   body: string;
   reply_to?: string;
   files?: string[];
+  preview_file?: string;
   quote?: string;
 }
 

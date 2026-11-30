@@ -296,7 +296,7 @@ func TestGalleryConnectSourcesMatchModule(t *testing.T) {
 	if GalleryConnectSources != want {
 		t.Fatalf("GalleryConnectSources %q, module fetches %q", GalleryConnectSources, want)
 	}
-	if !strings.Contains(relayCSP, "connect-src 'self' "+GalleryConnectSources+";") || strings.Contains(relayCSP, "*") {
+	if !strings.Contains(relayCSP, "connect-src 'self' "+GalleryConnectSources+" "+YouTubeConnectSources+";") || strings.Contains(relayCSP, "*") {
 		t.Fatalf("relay CSP %s", relayCSP)
 	}
 }

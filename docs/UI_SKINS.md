@@ -496,7 +496,14 @@ types are the Go structs in `internal/ui/*.go`, generated into
   not reported, never inferred from names/configuration; a report can be stale
   even while the host is online. No report grants access or controls a harness.
 - Device threads are read only since v0.10.0 (MEL-713): `/api/send` refuses. Show them, and decide their received requests with `/api/act`; write in a DM or chat instead.
-  Conversations: `/api/dm/new`; `/api/dm/send` `{conv,body,reply_to,files}`.
+  Conversations: `/api/dm/new`; `/api/dm/send` `{conv,body,reply_to,files,preview_file?}`.
+  Comic and Office can stage a YouTube thumbnail while composing an ordinary chat
+  message. The JPEG attachment is named `AgentNet YouTube preview <video ID>.jpg`
+  and begins with a JPEG comment containing `AgentNet YouTube preview\n` followed
+  by its UTF-8 title. Read it through `host.file` only when the signed message
+  contains the corresponding link and the visible text still includes it.
+  Other skins can display it as an ordinary attachment. Only create a YouTube
+  player after an explicit play gesture. Native shells use their external link path.
 - Decisions: `/api/act`; returned message actions determine request-decision
   availability. Personal unread controls are separate: normal admitted message
   rows carry effective `unread` and optional `attention:{rev,writer}`. Offer
