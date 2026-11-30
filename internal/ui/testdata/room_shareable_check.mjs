@@ -34,6 +34,13 @@ const msgs=[
 ];
 const ids=shareable({role:'member',messages:msgs}).map(m=>m.id);
 assert.deepEqual(ids,['human','mine-here','mine-phone','own-pi','own-codex','other-agent'],'every real message is shareable, own copies and agents included');
-const guest=shareable({role:'human_guest',messages:[{id:'g-failed',body:'ping',topic:'',queued_send:{state:'needs_review',rev:1}}],guests:[]}).map(m=>m.id);
-assert.deepEqual(guest,[],'a guest’s unsent send is never offered either');
+// A guest who may bring others in (an active topic hosted here) is offered
+// that topic's real messages, never its unsent sends.
+const guests=[{host_here:true,can_send:true,state:'active',held:false,topic:'t1'}];
+const guest=shareable({role:'human_guest',guests,messages:[
+  {id:'g-real',body:'real',topic:'t1'},
+  {id:'g-failed',body:'ping',topic:'t1',dir:'out',queued_send:{state:'needs_review',rev:1}},
+  {id:'g-local',body:'typed',topic:'t1',dir:'out',_local:true},
+]}).map(m=>m.id);
+assert.deepEqual(guest,['g-real'],'a guest is offered real messages of its topic, never unsent sends');
 console.log('PASS bring-in context offers own agents’ and own other devices’ messages; guest excerpts, earlier DMs and unsent sends stay out');
