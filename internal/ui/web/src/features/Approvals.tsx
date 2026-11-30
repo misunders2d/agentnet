@@ -323,7 +323,7 @@ function GroupAdminRow({ a }: { a: T.GroupAdminRequestView }) {
         </div>
       </Body>
       <ConfirmSheet open={sure} onOpenChange={setSure} title={"Make " + name + " the group’s admin?"}
-        body="They can then add and remove people, rename the group and choose other admins. The relay refuses this if an admin can still use AgentNet."
+        body="They can then add and remove people, rename the group and choose other admins. The relay refuses this if an admin can still use AgentNet. It can’t see who is in the group, so approve only if you know they are."
         confirm="Make admin" onConfirm={() => decide(true)}>
         <div className="pt-2">
           <Details>
