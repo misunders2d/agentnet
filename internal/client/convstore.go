@@ -358,7 +358,15 @@ func addConvInboxTx(tx *sql.Tx, st txStmts, in envelope.Inner, verifiedBy, state
 // quarantine with it, if held).
 // at (unix ms) places it in the conversation as the forwarding device had
 // it (0: now).
+var historyInboxInsert = `INSERT OR IGNORE INTO inbox(id, sender, ts, kind, body, reply_to, received_at, status, state,
+			conv, lid, sub, replica, origin, emotion, target, content_hash, received_ms, pid, claimed_fp, via, acked, ref_id, ref_fp, agent_id)
+			VALUES(?, ?, ?, ?, ?, nullif(?, ''), ?, nullif(?, ''), '', ?, ?, nullif(?, ''), 1, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, nullif(?, ''), ?, ?, 1, ?, ?, nullif(?, ''))`
+
+const historyInboxTopic = `UPDATE inbox SET topic=nullif(?,''),topic_event=nullif(?,''),quote=nullif(?,''),topic_done=? WHERE id=?`
+
 func (s *store) addHistoryInbox(in envelope.Inner, at int64, claimedFP, via, carrier string, fromQuarantine bool, also func(*sql.Tx) error, guards ...func(*sql.Tx) error) (string, error) {
+	// Prepared once, before the transaction takes the one writer (store.go).
+	insert, topic, erase := s.db.hot(historyInboxInsert), s.db.hot(historyInboxTopic), s.db.hot(eraseArrival)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return "", err
@@ -397,15 +405,13 @@ func (s *store) addHistoryInbox(in envelope.Inner, at int64, claimedFP, via, car
 		}
 		in = tombstoned(tx, in, claimedFP) // history of a deleted message carries no text
 		refID, refFP := refCols(in.Ref)
-		res, err := tx.Exec(`INSERT OR IGNORE INTO inbox(id, sender, ts, kind, body, reply_to, received_at, status, state,
-			conv, lid, sub, replica, origin, emotion, target, content_hash, received_ms, pid, claimed_fp, via, acked, ref_id, ref_fp, agent_id)
-			VALUES(?, ?, ?, ?, ?, nullif(?, ''), ?, nullif(?, ''), '', ?, ?, nullif(?, ''), 1, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, nullif(?, ''), ?, ?, 1, ?, ?, nullif(?, ''))`,
+		res, err := execHot(tx, insert, historyInboxInsert,
 			in.ID, in.From, in.TS, in.Kind, in.Body, in.ReplyTo, in.TS, in.Status,
 			in.Conv, in.LID, in.Sub, in.Origin, in.Emotion, targetJSON(in.Target), contentHash(in), at, in.PID, claimedFP, via, refID, refFP, in.AgentID)
 		if err != nil {
 			return "", err
 		}
-		if _, err := tx.Exec(`UPDATE inbox SET topic=nullif(?,''),topic_event=nullif(?,''),quote=nullif(?,''),topic_done=? WHERE id=?`, in.Topic, topicEventJSON(in.TopicEvent), in.Quote, in.TopicDone, in.ID); err != nil {
+		if _, err := execHot(tx, topic, historyInboxTopic, in.Topic, topicEventJSON(in.TopicEvent), in.Quote, in.TopicDone, in.ID); err != nil {
 			return "", err
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
@@ -437,7 +443,7 @@ func (s *store) addHistoryInbox(in envelope.Inner, at int64, claimedFP, via, car
 					return "", err
 				}
 			}
-			if err := eraseArrivalIn(tx, in.ID); err != nil { // history of a turn deleted here keeps no text (convclear.go)
+			if _, err := execHot(tx, erase, eraseArrival, in.ID); err != nil { // history of a turn deleted here keeps no text (convclear.go)
 				return "", err
 			}
 		}

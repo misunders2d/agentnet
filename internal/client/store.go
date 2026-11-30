@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -406,10 +407,43 @@ type store struct {
 type storeDB struct {
 	*sql.DB
 	reads *sql.DB
+
+	hotMu sync.Mutex
+	hots  map[string]*sql.Stmt
 }
 
 // readsOn is a store on one handle for both, as a read-only snapshot opens it.
-func readsOn(db *sql.DB) *storeDB { return &storeDB{db, db} }
+func readsOn(db *sql.DB) *storeDB { return &storeDB{DB: db, reads: db} }
+
+// hot returns query prepared once on the writer, or nil when it cannot be.
+// Preparing an insert or update of inbox compiles every trigger on it, and
+// that parse was most of each stored message's cost (a 5000-message history
+// import took minutes on Windows). Call it outside a transaction: the writer
+// is one connection, which an open transaction holds.
+func (d *storeDB) hot(query string) *sql.Stmt {
+	d.hotMu.Lock()
+	defer d.hotMu.Unlock()
+	if st := d.hots[query]; st != nil {
+		return st
+	}
+	st, err := d.DB.Prepare(query)
+	if err != nil {
+		return nil
+	}
+	if d.hots == nil {
+		d.hots = map[string]*sql.Stmt{}
+	}
+	d.hots[query] = st
+	return st
+}
+
+// execHot runs query in tx, through st when it was prepared.
+func execHot(tx *sql.Tx, st *sql.Stmt, query string, args ...any) (sql.Result, error) {
+	if st != nil {
+		return tx.Stmt(st).Exec(args...)
+	}
+	return tx.Exec(query, args...)
+}
 
 func (d *storeDB) Query(query string, args ...any) (*sql.Rows, error) {
 	return d.reads.Query(query, args...)
@@ -436,6 +470,12 @@ func (d *storeDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, er
 }
 
 func (d *storeDB) Close() error {
+	d.hotMu.Lock()
+	for _, st := range d.hots {
+		st.Close()
+	}
+	d.hots = nil
+	d.hotMu.Unlock()
 	err := d.DB.Close()
 	if d.reads != d.DB {
 		err = errors.Join(err, d.reads.Close())
@@ -461,7 +501,7 @@ func openStore(path string) (*store, error) {
 		reads.Close()
 		return nil, err
 	}
-	s := &store{db: &storeDB{writer, reads}}
+	s := &store{db: &storeDB{DB: writer, reads: reads}}
 	s.continuityDirty.Store(true)
 	return s, nil
 }
@@ -1103,17 +1143,45 @@ func (s *store) unsentReceipts() ([]receipt, error) {
 	return out, rows.Err()
 }
 
-// archivedChildNeedsNoReceipt records that an archive-imported copy owes no
-// receipt of its own, while it is still only an archive copy. One statement
-// per table, each conditional on the archive row, so a relay arrival that
-// removed that row (and reset the receipt) is never overridden.
-func (s *store) archivedChildNeedsNoReceipt(id string) error {
-	for _, table := range []string{"inbox", "quarantine", "history_receipts"} {
-		if _, err := s.db.Exec(`UPDATE `+table+` SET acked = 1 WHERE id = ? AND acked = 0 AND EXISTS(SELECT 1 FROM history_archive_children c WHERE c.id = ?)`, id, id); err != nil {
-			return err
+// archiveChildAdmitted records one archive entry in a single commit: that a
+// copy stored here owes no receipt of its own, while it is still only an
+// archive copy, and the job's checkpoint. One statement per table, each
+// conditional on the archive row, so a relay arrival that removed that row
+// (and reset the receipt) is never overridden. Every commit is a disk sync;
+// separate commits per entry made one 5000-entry part take minutes on
+// Windows.
+var archiveChildAcks = [...]string{
+	`UPDATE inbox SET acked = 1 WHERE id = ? AND acked = 0 AND EXISTS(SELECT 1 FROM history_archive_children c WHERE c.id = ?)`,
+	`UPDATE quarantine SET acked = 1 WHERE id = ? AND acked = 0 AND EXISTS(SELECT 1 FROM history_archive_children c WHERE c.id = ?)`,
+	`UPDATE history_receipts SET acked = 1 WHERE id = ? AND acked = 0 AND EXISTS(SELECT 1 FROM history_archive_children c WHERE c.id = ?)`,
+}
+
+const archiveJobPos = `UPDATE history_archive_jobs SET pos=? WHERE id=?`
+
+func (s *store) archiveChildAdmitted(child, job string, pos int, stored bool) error {
+	var acks [len(archiveChildAcks)]*sql.Stmt
+	if stored {
+		for i, q := range archiveChildAcks {
+			acks[i] = s.db.hot(q)
 		}
 	}
-	return nil
+	checkpoint := s.db.hot(archiveJobPos)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if stored {
+		for i, q := range archiveChildAcks {
+			if _, err = execHot(tx, acks[i], q, child, child); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err = execHot(tx, checkpoint, archiveJobPos, pos, job); err != nil {
+		return err
+	}
+	return tx.Commit() // the import signals its change once, at its end
 }
 
 // resendReceipt marks id's receipt unsent again; used when the Hub pushes a

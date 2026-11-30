@@ -744,12 +744,9 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 			// flushes from walking every imported copy. A relay arrival of
 			// the same message first removes its archive row (daemon.go), so
 			// a real receipt is never suppressed.
-			if e = a.store.archivedChildNeedsNoReceipt(child.ID); e != nil {
-				return failed(e)
-			}
 		}
 		pos++
-		if _, err = a.store.db.Exec(`UPDATE history_archive_jobs SET pos=? WHERE id=?`, pos, id); err != nil {
+		if err = a.store.archiveChildAdmitted(child.ID, id, pos, !seen); err != nil {
 			return failed(err)
 		}
 	}
