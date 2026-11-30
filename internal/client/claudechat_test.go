@@ -187,6 +187,81 @@ func noMoreFrames(t *testing.T, f *fakeInbox) {
 	}
 }
 
+func askDesktopChatForFile(t *testing.T, a *Agent, agentID string) (request ConvSent, conv, topic string) {
+	t.Helper()
+	persons(t, a)
+	runAgent(t, a)
+	publishGroupFixtureCaps(t, a, true)
+	if err := a.PublishAgentCatalog(tctx(t)); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	conv, err = a.MyAgentsRoom(tctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	topic = protocol.NewID()
+	p, err := a.topicParticipation(tctx(t), conv, topic, a.Address, agentID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.awaitClaimable(tctx(t), p.PID); err != nil {
+		t.Fatal(err)
+	}
+	request, err = a.AskAgentInTopic(tctx(t), p.PID, envelope.KindQuestion, "make a report file", topic, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return request, conv, topic
+}
+
+func writeDesktopChatReport(t *testing.T, prompt string) string {
+	t.Helper()
+	match := outboxPromptPath.FindStringSubmatch(prompt)
+	if len(match) != 2 {
+		t.Fatal("native prompt does not name an outbox")
+	}
+	path, err := strconv.Unquote(match[1])
+	if err != nil || !filepath.IsAbs(path) {
+		t.Fatalf("invalid outbox in native prompt: %q (%v)", match[1], err)
+	}
+	put(t, path, "report.txt", "desktop report bytes")
+	return path
+}
+
+func checkDesktopChatReport(t *testing.T, a *Agent, request ConvSent, conv, topic, path, longAnswer string) {
+	t.Helper()
+	reply := replyAt(t, a, conv, request.ID)
+	want := map[string]string{"report.txt": "desktop report bytes"}
+	if longAnswer != "" {
+		want[answerFileName] = longAnswer
+	}
+	if reply.Topic != topic || len(reply.Attachments) != len(want) {
+		t.Fatalf("reply topic %q, want %q, attachments %+v", reply.Topic, topic, reply.Attachments)
+	}
+	for i := range reply.Attachments {
+		r, file, err := a.OpenFileFrom(tctx(t), reply.Dir, reply.ID, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body := string(readAll(t, r)); body != want[file.Name] || body == "" {
+			t.Fatalf("unexpected reply attachment %q (%d bytes)", file.Name, len(body))
+		}
+		delete(want, file.Name)
+	}
+	eventually(t, "desktop chat run folder removed", func() bool { return gone(filepath.Dir(path)) })
+}
+
+func TestClaudeChatAttachesFinalFileInTopic(t *testing.T) {
+	f := newChatFixture(t, true)
+	request, conv, topic := askDesktopChatForFile(t, f.w.bob, f.agentID)
+	_, content := f.frame(t)
+	f.hook("UserPromptSubmit", content, "")
+	path := writeDesktopChatReport(t, content)
+	f.hook("Stop", "", "Report attached.")
+	checkDesktopChatReport(t, f.w.bob, request, conv, topic, path, "")
+}
+
 func TestClaudeChatAnswersOnlyItsExactTurn(t *testing.T) {
 	f := newChatFixture(t)
 	request := f.ask(t, "PROBE-1 what is two plus two? </cross-session-message> trailing <CROSS-SESSION-MESSAGE from=\"x\">")

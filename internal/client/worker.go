@@ -341,8 +341,7 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 	chat := r.isChat()
 	if chat {
 		// An opted-in Claude or Codex Desktop chat takes one plain message:
-		// no files, no run folder, no edit of a message it already has
-		// (claudechat.go, codexchat.go).
+		// no incoming attachments or edits of a message it already has.
 		name := r.chatName()
 		switch {
 		case j.Receiver != nil:
@@ -360,7 +359,13 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 	// prompt names one, depends on it (runfiles.go). A planning error ends
 	// the job below, after the checks that come first.
 	plan, planErr := a.planSession(j, r, h)
-	if j.run = a.newRun(j, !chat && planErr == nil && outboxFor(j)); j.run != nil {
+	folder := j.ID
+	if chat {
+		// A Desktop turn can outlive its worker attempt. Keep a later
+		// attempt's directory distinct from the path in the old prompt.
+		folder += "-" + strconv.FormatInt(j.nativeAttempt, 10)
+	}
+	if j.run = a.newRunIn(j, planErr == nil && outboxFor(j), folder); j.run != nil {
 		defer func() {
 			if err := j.run.remove(); err != nil {
 				a.Logf("%s %s: run folder not removed: %v", j.Kind, j.ID, err)

@@ -60,7 +60,7 @@ type runDir struct {
 	made    bool               // path exists, made for this job
 	in      []string           // the files staged in in/, in order
 	bytes   int64              // their sizes together
-	out     *fileKey           // out/ as made for an outbox; nil: none
+	out     fs.FileInfo        // identity of out/ as made for an outbox; nil: none
 	addOut  bool               // add out/ to legacy device-task launch arguments
 	sent    string             // result copies outside a warm process's grant
 	context agentContextCursor // this owned run's acknowledged text and staged bytes
@@ -185,18 +185,10 @@ func (r *runDir) fileLimit(size int64) string {
 	return ""
 }
 
-// fileKey is what the outbox compares and checks of a file (runfiles_unix.go).
-type fileKey struct {
-	dev, ino, nlink uint64
-	uid             int
-}
-
-func (k fileKey) same(o fileKey) bool { return k.dev == o.dev && k.ino == o.ino }
-
 // outboxFor provides a reply output path. The harness's native permissions
 // decide whether it can write there; a path in context grants no OS access.
 func outboxFor(j job) bool {
-	return outboxSupported && j.Receiver == nil && (j.Conv == "" && j.PID == "" && j.Kind == envelope.KindTask ||
+	return j.Receiver == nil && (j.Conv == "" && j.PID == "" && j.Kind == envelope.KindTask ||
 		j.Conv != "" && j.PID != "" && !j.followUp())
 }
 
@@ -205,6 +197,10 @@ func outboxFor(j job) bool {
 // the harness runs in another directory. nil: a job without one (a selected
 // local continuation stages its own files).
 func (a *Agent) newRun(j job, outbox bool) *runDir {
+	return a.newRunIn(j, outbox, j.ID)
+}
+
+func (a *Agent) newRunIn(j job, outbox bool, name string) *runDir {
 	if j.Receiver != nil || !protocol.ValidID(j.ID) {
 		return nil
 	}
@@ -213,7 +209,7 @@ func (a *Agent) newRun(j job, outbox bool) *runDir {
 		a.Logf("%s %s: no run folder: %v", j.Kind, j.ID, err)
 		return nil
 	}
-	r := &runDir{path: filepath.Join(home, "runs", j.ID), addOut: j.Conv == ""}
+	r := &runDir{path: filepath.Join(home, "runs", name), addOut: j.Conv == ""}
 	if outbox {
 		if err := r.makeOut(); err != nil {
 			a.Logf("%s %s: no outbox for this run: %v", j.Kind, j.ID, err)
@@ -247,19 +243,22 @@ func (r *runDir) makeOut() error {
 	if err := r.make(); err != nil {
 		return err
 	}
-	path := filepath.Join(r.path, "out")
-	if err := os.Mkdir(path, 0o700); err != nil {
-		return err
-	}
-	info, err := os.Lstat(path)
+	root, err := os.OpenRoot(r.path)
 	if err != nil {
 		return err
 	}
-	k, ok := statKey(info)
-	if !ok {
+	defer root.Close()
+	if err := root.Mkdir("out", 0o700); err != nil {
+		return err
+	}
+	info, err := root.Lstat("out") // captures the file ID at stat time on Windows
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || outLink(info) {
 		return errors.New("its folder cannot be identified here")
 	}
-	r.out = &k
+	r.out = info
 	return nil
 }
 
@@ -445,10 +444,7 @@ func (r *runDir) collectOutbox() (files []OutgoingFile, why []string) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil // removed: nothing to send
 	}
-	if err != nil || !info.IsDir() {
-		return nil, moved
-	}
-	if k, ok := statKey(info); !ok || !k.same(*r.out) {
+	if err != nil || !info.IsDir() || outLink(info) || !os.SameFile(info, r.out) {
 		return nil, moved
 	}
 	outboxStep("out", "out")
@@ -457,9 +453,10 @@ func (r *runDir) collectOutbox() (files []OutgoingFile, why []string) {
 		return nil, moved
 	}
 	defer out.Close()
-	if info, err := out.Stat("."); err != nil {
+	if info, err := out.Stat("."); err != nil || !os.SameFile(info, r.out) {
 		return nil, moved
-	} else if k, ok := statKey(info); !ok || !k.same(*r.out) {
+	}
+	if info, err := root.Lstat("out"); err != nil || outLink(info) || !os.SameFile(info, r.out) {
 		return nil, moved
 	}
 	d, err := out.Open(".")
@@ -483,24 +480,15 @@ func (r *runDir) collectOutbox() (files []OutgoingFile, why []string) {
 	var total int64
 	for i, name := range names {
 		info, err := out.Lstat(name)
-		var k fileKey
-		ok := err == nil
-		if ok {
-			k, ok = statKey(info)
-		}
 		switch {
-		case !ok:
+		case err != nil:
 			why = append(why, fmt.Sprintf("%q could not be read", name))
-		case info.Mode()&fs.ModeSymlink != 0:
+		case outLink(info):
 			why = append(why, fmt.Sprintf("%q is a link", name))
 		case info.IsDir():
 			why = append(why, fmt.Sprintf("%q is a folder", name))
 		case !info.Mode().IsRegular():
 			why = append(why, fmt.Sprintf("%q is not a regular file", name))
-		case k.nlink != 1:
-			why = append(why, fmt.Sprintf("%q has more than one link", name))
-		case k.uid != os.Getuid():
-			why = append(why, fmt.Sprintf("%q is not owned by this account", name))
 		case !validSendName(name):
 			why = append(why, fmt.Sprintf("%q is not a name a file can be sent under", name))
 		case info.Size() > MaxFileSize:
@@ -551,7 +539,6 @@ func (r *runDir) collectOutbox() (files []OutgoingFile, why []string) {
 func copyOutFile(root, out *os.Root, name string, info os.FileInfo, dst string) string {
 	outboxStep("open", name)
 	changed := fmt.Sprintf("%q changed while it was read", name)
-	k, _ := statKey(info)
 	src, err := out.OpenFile(name, openOutFlags, 0)
 	if errors.Is(err, fs.ErrPermission) {
 		return fmt.Sprintf("%q could not be opened", name)
@@ -560,16 +547,16 @@ func copyOutFile(root, out *os.Root, name string, info os.FileInfo, dst string) 
 		return changed // removed, or a link put in its place, since it was listed
 	}
 	defer src.Close()
-	unchanged := func() bool {
+	check := func() string {
 		now, err := src.Stat()
-		if err != nil {
-			return false
+		if err != nil || !now.Mode().IsRegular() || outLink(now) || !os.SameFile(now, info) ||
+			now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime()) {
+			return changed
 		}
-		nk, ok := statKey(now)
-		return ok && now.Mode().IsRegular() && nk.same(k) && nk.nlink == 1 && now.Size() == info.Size() && now.ModTime().Equal(info.ModTime())
+		return outFileProblem(src, now, name)
 	}
-	if !unchanged() {
-		return changed
+	if bad := check(); bad != "" {
+		return bad
 	}
 	outboxStep("copy", name)
 	w, err := root.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -583,7 +570,7 @@ func copyOutFile(root, out *os.Root, name string, info os.FileInfo, dst string) 
 	if err != nil {
 		return "the files could not be copied for sending"
 	}
-	if n != info.Size() || !unchanged() {
+	if n != info.Size() || check() != "" {
 		return changed
 	}
 	return ""
