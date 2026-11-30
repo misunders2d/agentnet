@@ -329,7 +329,7 @@ function save(url: string, name: string, into: HTMLElement) {
 // Picture uses it. clearPictures frees them all (unmount). warmPictures
 // fetches the newest pictures of a conversation about to open.
 const PICTURES_KEPT = 48;
-type Pic = { url: string; picture: boolean; ratio?: number };
+type Pic = { url: string; blob?: Blob; picture: boolean; ratio?: number };
 const pictures = new Map<string, Pic>();
 const fetchingPics = new Map<string, Promise<Pic>>();
 const inUse = new Map<string, number>(); // mounted Pictures per key
@@ -405,7 +405,8 @@ function fetchPicture(api: Api, m: AnyMsg, f: FileItem): Promise<Pic> {
   if (!p) {
     p = api.file(m.id, f.index, m.dir).then(({ bytes: b }) => {
       const type = sniff(b);
-      const pic = { url: URL.createObjectURL(new Blob([b as BlobPart], { type: type || "application/octet-stream" })), picture: !!type };
+      const blob = new Blob([b as BlobPart], { type: type || "application/octet-stream" });
+      const pic = { url: URL.createObjectURL(blob), blob: type ? blob : undefined, picture: !!type };
       if (fetchingPics.get(key) === p) rememberPicture(key, pic);
       return pic;
     }).finally(() => fetchingPics.delete(key));
@@ -454,7 +455,7 @@ function MediaGallery({ m, f, inAlbum, opener, onClose, navigation }: {
   if (video) return <ImageViewer name={f.name} imageKey={key} loadFailed={false} onClose={onClose} opener={opener} navigation={navigation}
     content={<VideoFile key={key} m={m} f={f} inViewer />} actions={drive} />;
   const src = result?.picture ? result.url : undefined;
-  return <ImageViewer src={src} name={f.name} imageKey={key} loadFailed={result !== undefined && !src}
+  return <ImageViewer src={src} blob={result?.blob} nativeCopy={store.host.android?.copyImage} name={f.name} imageKey={key} loadFailed={result !== undefined && !src}
     onClose={onClose} opener={opener} navigation={navigation}
     openInApp={src && store.api.host.platform === "daemon" ? () => store.api.openImage(m.id, f.index, m.dir) : undefined}
     actions={src && <><Button icon={<IconDownload size={20} />} onClick={() => save(src, f.name, portal)}>Download</Button>

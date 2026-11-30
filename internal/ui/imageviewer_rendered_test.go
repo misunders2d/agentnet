@@ -157,6 +157,14 @@ func TestImageViewerRendered(t *testing.T) {
 	}
 }
 
+func TestImageViewerCopyRendered(t *testing.T) {
+	if os.Getenv("AGENTNET_PLAYWRIGHT") == "" {
+		t.Skip("opt-in: set AGENTNET_PLAYWRIGHT to installed Playwright")
+	}
+	_, url := startImageViewer(t, nil)
+	t.Log(browserCheck(t, "testdata/image_clipboard_check.cjs", url))
+}
+
 // MEL-750: a video card shows a still made here from the file, with Play
 // over it, in Chromium, Firefox and WebKit; the capture never plays, never
 // blocks the composer, and a file without a still keeps Play and Download.
