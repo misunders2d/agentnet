@@ -675,9 +675,22 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, contexts ...
 		}
 	}
 	if info.HostHere && info.Claimable() {
-		fmt.Fprintf(&b, "To send an ordinary proactive message as this exact admitted agent, use agentnet room send --pid %s [--topic ID] TEXT. It requires no incoming request; current admission/topic/audience still apply. This sends now, not on a timer.\n", info.PID)
+		if topic := *info.Topic; topic != "" {
+			title := "Untitled topic"
+			if named, _, err := a.SharedTopicTitle(j.Conv, topic); err == nil && named.Title != "" {
+				title = named.Title
+			} else {
+				topics, err := a.roomTopicSummaries(info, c.Messages, a.jobContextRef(j))
+				if err == nil && len(topics) != 0 {
+					title = topics[0].Title
+				}
+			}
+			fmt.Fprintf(&b, "Current topic: %q (ID %s). To post a separate file update here, use agentnet room send --pid %s --topic %s --file PATH TEXT.\n", title, topic, info.PID, topic)
+		}
+		fmt.Fprintf(&b, "List visible topics with agentnet room topics --pid %s [--json]. To send an ordinary message now as this admitted agent, use agentnet room send --pid %s [--topic ID] TEXT. The destination defaults to the request's topic. Current invitation and audience still apply.\n", info.PID, info.PID)
 		fmt.Fprintf(&b, "You may choose social feedback on an ordinary message mentioning your canonical PID, if it is in your admitted context: agentnet room react --pid %s --message LID --key AUTHOR_KEY [--remove] EMOJI. It posts only your signed reaction, without a question or reply. Names do not authorize it.\n", info.PID)
 	}
+	b.WriteString(outboxPrompt(j.run))
 	if j.Kind == envelope.KindTask {
 		if p, err := a.ProposalOf(j.ID); err == nil && p != nil {
 			b.WriteString(proposalPrompt(p))
@@ -862,8 +875,11 @@ func (a *Agent) requestContextParticipation(j job) (ParticipationInfo, error) {
 		return info, err
 	}
 	if info.Topic == nil {
-		var topic string
-		if err = a.store.db.QueryRow(`SELECT coalesce(topic,'') FROM inbox WHERE id=?`, j.ID).Scan(&topic); err != nil {
+		topic, err := topicReference(a.store.db, j.Conv, editReplyTo(j), "")
+		if errors.Is(err, errParticipationTopicPending) {
+			err = a.store.db.QueryRow(`SELECT coalesce(topic,'') FROM inbox WHERE id=?`, j.ID).Scan(&topic)
+		}
+		if err != nil {
 			return info, err
 		}
 		info.Topic = &topic
@@ -965,6 +981,15 @@ func (a *Agent) finishAgent(ctx context.Context, j job, r *Responder, status, bo
 	}
 	replyTo := editReplyTo(j)
 	topic, _ := a.outgoingTopic(j.Conv, "", replyTo)
+	detail := ""
+	var files []OutgoingFile
+	if status == envelope.StatusDone {
+		var why []string
+		if files, why = j.run.collectOutbox(); len(why) > 0 {
+			detail = "files in the outbox were held back: " + strings.Join(why, "; ")
+			text += "\n\n(" + detail + ".)"
+		}
+	}
 	selfFP := a.id.Public(a.Address).Fingerprint()
 	claim := func(tx *sql.Tx, replyID string) error {
 		v, why, err := agentVerdict(tx, j.agentReq(stateRunning), a.Address, selfFP, true, map[string]*partView{})
@@ -974,7 +999,7 @@ func (a *Agent) finishAgent(ctx context.Context, j job, r *Responder, status, bo
 		if v != verdictRun {
 			return &heldBack{why}
 		}
-		res, err := tx.Exec(`UPDATE inbox SET state = ?, detail = NULL, result_id = ? WHERE id = ? AND state = ? AND (?<=0 OR attempts=?)`, stateAnswered, replyID, j.ID, stateRunning, j.nativeAttempt, j.nativeAttempt)
+		res, err := tx.Exec(`UPDATE inbox SET state = ?, detail = nullif(?, ''), result_id = ? WHERE id = ? AND state = ? AND (?<=0 OR attempts=?)`, stateAnswered, detail, replyID, j.ID, stateRunning, j.nativeAttempt, j.nativeAttempt)
 		if err != nil {
 			return err
 		}
@@ -983,9 +1008,16 @@ func (a *Agent) finishAgent(ctx context.Context, j job, r *Responder, status, bo
 		}
 		return nil
 	}
-	res, err := a.SendConv(ctx, j.Conv, ConvOutgoing{Kind: replyKind(j.Kind), Body: text, ReplyTo: replyTo, Origin: envelope.OriginAgentPrefix + r.Harness, AgentID: j.AgentID,
-		Emotion: emotion, PID: j.PID, Topic: topic, TopicDone: closed && topic != "", status: status, claim: claim})
+	out := ConvOutgoing{Kind: replyKind(j.Kind), Body: text, ReplyTo: replyTo, Origin: envelope.OriginAgentPrefix + r.Harness, AgentID: j.AgentID,
+		Emotion: emotion, PID: j.PID, Topic: topic, TopicDone: closed && topic != "", Files: files, status: status, claim: claim}
+	res, err := a.SendConv(ctx, j.Conv, out)
 	var hb *heldBack
+	if err != nil && res.ID == "" && len(files) > 0 && !errors.As(err, &hb) && !errors.Is(err, errNotOwned) {
+		detail = "files in the outbox were not sent: " + err.Error()
+		out.Body += "\n\n(The files in the outbox could not be sent with this reply.)"
+		out.Files = nil
+		res, err = a.SendConv(ctx, j.Conv, out)
+	}
 	switch {
 	case errors.As(err, &hb):
 		a.endJob(j.ID, stateNotDelivered, "not sent: "+hb.why+". The reply:\n"+text, j.nativeAttempt)

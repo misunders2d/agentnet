@@ -117,11 +117,7 @@ func (a *Agent) codexRoomTool(ctx context.Context, cause string, raw json.RawMes
 			}
 			return fmt.Sprintf("agent reaction %s stored (%s)", sent.ID, sent.State), nil
 		}
-		topic := ""
-		if p.Topic != nil {
-			topic = *p.Topic
-		}
-		sent, e := a.SendAgentMessage(ctx, pid, topic, p.Text)
+		sent, e := a.SendAgentMessageForRun(ctx, pid, cause, attempt, p.Topic, p.Text)
 		if e != nil {
 			return "", e
 		}

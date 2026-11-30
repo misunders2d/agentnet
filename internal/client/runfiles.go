@@ -26,12 +26,11 @@ import (
 // a harness loads from a folder it was given (CLAUDE.md, AGENTS.md). The
 // prompt gives each file's name, size and SHA-256 as the sender's claim.
 //
-// out/ is a device-thread task's outbox: after a run that completed, the
+// out/ is an admitted conversation run's or device-task's outbox: after a run that completed, the
 // regular files placed directly in it go with the result (collectOutbox),
 // and nothing else ever does: not paths named in the agent's output, links,
 // folders, anything outside out/, files of runs that failed, were cancelled,
-// stopped or need the person, nor progress. Conversation results get no
-// outbox until old readers are shown to accept their files (ROOM_V1 §9 P0f).
+// stopped or need the person, nor progress.
 // The outbox is a guard, not a boundary: it does not prevent exfiltration
 // by an agent that may already send or reach the network.
 //
@@ -60,6 +59,7 @@ type runDir struct {
 	in      []string           // the files staged in in/, in order
 	bytes   int64              // their sizes together
 	out     *fileKey           // out/ as made for an outbox; nil: none
+	addOut  bool               // add out/ to legacy device-task launch arguments
 	context agentContextCursor // this owned run's acknowledged text and staged bytes
 }
 
@@ -71,10 +71,11 @@ type fileKey struct {
 
 func (k fileKey) same(o fileKey) bool { return k.dev == o.dev && k.ino == o.ino }
 
-// outboxFor provides a task output path. The harness's native permissions
+// outboxFor provides a reply output path. The harness's native permissions
 // decide whether it can write there; a path in context grants no OS access.
-func outboxFor(j job, h harness, resume bool) bool {
-	return outboxSupported && j.Kind == envelope.KindTask && j.Conv == "" && j.PID == "" && j.Receiver == nil
+func outboxFor(j job) bool {
+	return outboxSupported && j.Receiver == nil && (j.Conv == "" && j.PID == "" && j.Kind == envelope.KindTask ||
+		j.Conv != "" && j.PID != "" && !j.followUp())
 }
 
 // newRun prepares job j's run folder, with an outbox if outbox; it is made
@@ -90,7 +91,7 @@ func (a *Agent) newRun(j job, outbox bool) *runDir {
 		a.Logf("%s %s: no run folder: %v", j.Kind, j.ID, err)
 		return nil
 	}
-	r := &runDir{path: filepath.Join(home, "runs", j.ID)}
+	r := &runDir{path: filepath.Join(home, "runs", j.ID), addOut: j.Conv == ""}
 	if outbox {
 		if err := r.makeOut(); err != nil {
 			a.Logf("%s %s: no outbox for this run: %v", j.Kind, j.ID, err)
@@ -217,9 +218,9 @@ func (r *runDir) remove() error {
 }
 
 // args give harness h this run's folders, only those it has (ROOM_V1 §6):
-// in/ to a harness that reads through added folders (claude), out/ to any
-// harness that adds folders (a run has one only where outboxFor allows it);
-// pi gets none.
+// in/ to a harness that reads through added folders (claude). A device task
+// also passes out/ to harnesses that add folders. Conversation runs name
+// out/ in the prompt, preserving their warm launch and native permissions.
 func (r *runDir) args(h harness) []string {
 	if r == nil || h.addDir == "" {
 		return nil
@@ -228,7 +229,7 @@ func (r *runDir) args(h harness) []string {
 	if h.addIn && len(r.in) > 0 {
 		args = append(args, h.addDir, filepath.Join(r.path, "in"))
 	}
-	if r.out != nil {
+	if r.out != nil && r.addOut {
 		args = append(args, h.addDir, r.outPath())
 	}
 	return args
@@ -282,17 +283,17 @@ func (a *Agent) requestFiles(ctx context.Context, j job) string {
 	return b.String()
 }
 
-// outboxPrompt tells a task run where it may place files to send back.
+// outboxPrompt tells a run where it may place files to send back.
 func outboxPrompt(r *runDir) string {
 	if r.outPath() == "" {
 		return ""
 	}
-	return fmt.Sprintf("To send files back with your report, place them directly in %q. Only regular files at its top level are sent, with your report, "+
+	return fmt.Sprintf("To attach files to your final reply, place them directly in %q before answering. Only regular files at its top level are attached, "+
 		"at most %d of them, each within %d bytes and %d bytes together; a link, a folder or anything else there holds back every file. "+
 		"Files anywhere else, and paths named in your reply, are never sent.\n", r.outPath(), envelope.MaxAttachments, MaxFileSize, maxOutBytes)
 }
 
-// collectOutbox gathers the files a completed task run placed in its
+// collectOutbox gathers the files a completed run placed in its
 // outbox (ROOM_V1 §6): out/ must still be the folder made for the run, and
 // only its top level is read; each entry must be a regular file with one
 // link, owned by this account, within MaxFileSize, at most

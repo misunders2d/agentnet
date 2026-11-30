@@ -19,13 +19,13 @@ import (
 func TestRunArgsGolden(t *testing.T) {
 	path := filepath.Join("home", "runs", "R")
 	in, out := filepath.Join(path, "in"), filepath.Join(path, "out")
-	task := &runDir{path: path, in: []string{filepath.Join(in, "01-0123abcd-a.txt")}, out: &fileKey{}}
+	task := &runDir{path: path, in: []string{filepath.Join(in, "01-0123abcd-a.txt")}, out: &fileKey{}, addOut: true}
 	question := &runDir{path: path, in: task.in}
-	outOnly := &runDir{path: path, out: &fileKey{}}
+	outOnly := &runDir{path: path, out: &fileKey{}, addOut: true}
 	none := &runDir{path: path}
 	claude, codex, pi := Harnesses["claude"], Harnesses["codex"], Harnesses["pi"]
-	argv := func(base []string, r *runDir, h harness, resume bool) []string {
-		if r.out != nil && !outboxFor(job{ID: "R", Kind: envelope.KindTask}, h, resume) {
+	argv := func(base []string, r *runDir, h harness) []string {
+		if r.out != nil && !outboxFor(job{ID: "R", Kind: envelope.KindTask}) {
 			r = &runDir{path: r.path, in: r.in} // as runJob makes it: no outbox
 		}
 		return append(slices.Clone(base), r.args(h)...) // as runJob composes them (no lookups)
@@ -41,25 +41,25 @@ func TestRunArgsGolden(t *testing.T) {
 		name      string
 		got, want []string
 	}{
-		{"claude question", argv(claude.question, question, claude, false),
+		{"claude question", argv(claude.question, question, claude),
 			[]string{"-p", "--output-format", "text", "--no-session-persistence", "--permission-mode", "auto", "--add-dir", in}},
-		{"claude question without files", argv(claude.question, none, claude, false),
+		{"claude question without files", argv(claude.question, none, claude),
 			[]string{"-p", "--output-format", "text", "--no-session-persistence", "--permission-mode", "auto"}},
-		{"claude task", argv(claude.task, task, claude, false),
+		{"claude task", argv(claude.task, task, claude),
 			withOut("-p", "--output-format", "text", "--no-session-persistence", "--permission-mode", "auto", "--add-dir", in)},
-		{"claude task without received files", argv(claude.task, outOnly, claude, false),
+		{"claude task without received files", argv(claude.task, outOnly, claude),
 			withOut("-p", "--output-format", "text", "--no-session-persistence", "--permission-mode", "auto")},
-		{"claude task resumed", argv(resumeArgs(claude, "task", claude.task, "S"), task, claude, true),
+		{"claude task resumed", argv(resumeArgs(claude, "task", claude.task, "S"), task, claude),
 			withOut("-p", "--output-format", "text", "--permission-mode", "auto", "--resume", "S", "--add-dir", in)},
-		{"codex question", argv(codex.question, question, codex, false),
+		{"codex question", argv(codex.question, question, codex),
 			[]string{"app-server"}},
-		{"codex task", argv(codex.task, task, codex, false),
+		{"codex task", argv(codex.task, task, codex),
 			[]string{"app-server"}},
-		{"codex task resumed", argv(resumeArgs(codex, "task", codex.task, "T"), task, codex, true),
+		{"codex task resumed", argv(resumeArgs(codex, "task", codex.task, "T"), task, codex),
 			[]string{"app-server"}},
-		{"pi question", argv(pi.question, question, pi, false),
+		{"pi question", argv(pi.question, question, pi),
 			[]string{"-p", "--no-session"}},
-		{"pi task", argv(pi.task, task, pi, false), []string{"-p", "--no-session"}},
+		{"pi task", argv(pi.task, task, pi), []string{"-p", "--no-session"}},
 	} {
 		if !slices.Equal(c.got, c.want) {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, c.got, c.want)
@@ -77,8 +77,9 @@ func TestRunArgsGolden(t *testing.T) {
 		t.Fatal("a job without a run folder or outbox is given one")
 	}
 	device := job{ID: "R", Kind: envelope.KindTask}
-	if outboxFor(device, codex, true) != outboxSupported || outboxFor(device, claude, false) != outboxSupported || outboxFor(device, codex, false) != outboxSupported || outboxFor(device, pi, false) != outboxSupported {
-		t.Fatal("outbox given or withheld wrongly")
+	conversation := job{ID: "R", Conv: "C", PID: "P", Kind: envelope.KindQuestion}
+	if outboxFor(device) != outboxSupported || outboxFor(conversation) != outboxSupported || len((&runDir{path: path, out: &fileKey{}}).args(claude)) != 0 {
+		t.Fatal("conversation outbox must preserve native launch arguments")
 	}
 }
 

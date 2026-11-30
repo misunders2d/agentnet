@@ -12,18 +12,55 @@ import (
 // SendAgentMessage sends an ordinary turn as one exact locally hosted agent.
 // Its current invitation is authority; no incoming request or reply is invented.
 func (a *Agent) SendAgentMessage(ctx context.Context, pid, topic, body string, files ...OutgoingFile) (ConvSent, error) {
+	return a.sendAgentMessage(ctx, pid, "", 0, &topic, body, files)
+}
+
+// SendAgentMessageForRun defaults to the signed topic of the exact running
+// request. An explicit destination remains subject to the same invitation.
+func (a *Agent) SendAgentMessageForRun(ctx context.Context, pid, cause string, attempt int, destination *string, body string, files ...OutgoingFile) (ConvSent, error) {
+	if cause == "" {
+		return ConvSent{}, errRoomRun
+	}
+	return a.sendAgentMessage(ctx, pid, cause, attempt, destination, body, files)
+}
+
+func (a *Agent) proactiveParticipation(pid string) (ParticipationInfo, error) {
 	p, err := a.Participation(pid)
+	if err != nil {
+		return p, err
+	}
+	if !p.HostHere || p.Host.Fingerprint != a.Self().Fingerprint() || !p.Claimable() || p.Role != "" {
+		return p, errors.New("choose an active agent participation hosted on this device")
+	}
+	if enabled, err := a.agentEnabled(p.AgentID); err != nil || !enabled {
+		return p, errors.New("the invited agent is not enabled on this device")
+	}
+	return p, nil
+}
+
+func (a *Agent) sendAgentMessage(ctx context.Context, pid, cause string, attempt int, destination *string, body string, files []OutgoingFile) (ConvSent, error) {
+	p, err := a.proactiveParticipation(pid)
 	if err != nil {
 		return ConvSent{}, err
 	}
-	if !p.HostHere || !p.Claimable() || p.Role != "" {
-		return ConvSent{}, errors.New("choose an active agent participation hosted on this device")
+	topic := ""
+	if destination != nil {
+		topic = *destination
 	}
-	if enabled, err := a.agentEnabled(p.AgentID); err != nil || !enabled {
-		return ConvSent{}, errors.New("the invited agent is not enabled on this device")
+	if cause != "" {
+		ref, err := roomRunReference(a.store.db, p, cause, attempt)
+		if err != nil {
+			return ConvSent{}, err
+		}
+		if destination == nil {
+			topic, err = topicReference(a.store.db, p.Conv, ref, "")
+			if err != nil {
+				return ConvSent{}, err
+			}
+		}
 	}
 	if p.Topic != nil {
-		if topic != "" && topic != *p.Topic {
+		if topic != *p.Topic && (cause != "" || topic != "") {
 			return ConvSent{}, errParticipationTopic
 		}
 		topic = *p.Topic
@@ -46,6 +83,11 @@ func (a *Agent) SendAgentMessage(ctx context.Context, pid, topic, body string, f
 	}
 	out := ConvOutgoing{Kind: envelope.KindMessage, Body: body, Topic: topic, Files: files, PID: p.PID, AgentID: p.AgentID, Origin: envelope.OriginAgentPrefix + "proactive", Emotion: "neutral", human: audience}
 	out.claim = func(tx *sql.Tx, _ string) error {
+		if cause != "" {
+			if _, err := roomRunReference(tx, p, cause, attempt); err != nil {
+				return err
+			}
+		}
 		return a.proactiveAuthority(tx, envelope.Inner{Conv: p.Conv, PID: p.PID, AgentID: p.AgentID, Topic: topic})
 	}
 	if root.Kind == protocol.ConvKindGroup || p.External || audience != nil {

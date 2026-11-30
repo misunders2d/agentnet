@@ -573,9 +573,8 @@ func TestDeviceQuestionGetsNoOutbox(t *testing.T) {
 	eventually(t, "the run folder removed", func() bool { return gone(run) })
 }
 
-// A conversation request's file reaches the agent's run the same way; a
-// conversation task gets no outbox until old readers are shown to accept
-// result files (ROOM_V1 §9 P0f).
+// A conversation task gets read-only inputs and can attach its report to
+// its result, without changing its native launch arguments for the outbox.
 func TestConversationRunFiles(t *testing.T) {
 	st := installRunStub(t, "file")
 	w, conv, _, _ := agentWorld(t)
@@ -593,12 +592,20 @@ func TestConversationRunFiles(t *testing.T) {
 	in := filepath.Join(run, "in")
 	staged := filepath.Join(in, stagedName(1, "AGENTS.md", content))
 	log, prompt := mustRead(t, st.log), st.prompt(t)
-	if res.Kind != envelope.KindResult || len(res.Attachments) != 0 || !strings.Contains(log, "=== run --task-mode --add-dir "+in+"\n") ||
-		lsMode(log, in) != "dr-x------" || lsMode(log, staged) != "-r--------" || lsMode(log, filepath.Join(run, "out")) != "" {
+	if res.Kind != envelope.KindResult || len(res.Attachments) != 1 || !strings.Contains(log, "=== run --task-mode --add-dir "+in+"\n") ||
+		lsMode(log, in) != "dr-x------" || lsMode(log, staged) != "-r--------" || lsMode(log, filepath.Join(run, "out")) != "drwx------" {
 		t.Fatalf("result %+v\n%s", res, log)
 	}
-	if !strings.Contains(prompt, `"AGENTS.md"`) || !strings.Contains(prompt, `is available read-only at "`+staged+`"`) || strings.Contains(prompt, "place them directly in") {
+	if !strings.Contains(prompt, `"AGENTS.md"`) || !strings.Contains(prompt, `is available read-only at "`+staged+`"`) ||
+		!strings.Contains(prompt, `place them directly in "`+filepath.Join(run, "out")+`"`) {
 		t.Fatalf("prompt:\n%s", prompt)
+	}
+	r, f, err := w.alice.OpenFileFrom(tctx(t), "in", res.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Name != "report.txt" || string(readAll(t, r)) != "REPORT_BYTES_77\n" {
+		t.Fatal("attached conversation report changed")
 	}
 	eventually(t, "the run folder removed", func() bool { return gone(run) })
 }
