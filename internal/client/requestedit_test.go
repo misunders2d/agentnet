@@ -3,6 +3,8 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +65,7 @@ func TestEditQueuedRequestUsesNewestSignedTextOnce(t *testing.T) {
 }
 
 func TestEditRemoteGroupRequestSteersOrFollowsUp(t *testing.T) {
-	for _, mode := range []string{"native", "finished", "finished-before-handover", "stopped"} {
+	for _, mode := range []string{"native", "native-unsupported", "finished", "finished-before-handover", "stopped"} {
 		t.Run(mode, func(t *testing.T) {
 			stub := installAgentStub(t)
 			var faults *faults
@@ -143,6 +145,19 @@ func TestEditRemoteGroupRequestSteersOrFollowsUp(t *testing.T) {
 					t.Fatal("edit did not reach native input")
 				}
 			} else {
+				if mode == "native-unsupported" {
+					ready := make(chan struct{})
+					close(ready)
+					a.watchNativeFollowups(tctx(t), parent, refusedFollowup{ready, steerUnsupported}, nil)
+					var state string
+					var attempts int
+					if err := a.store.db.QueryRow(`SELECT state,attempts FROM inbox WHERE sub=? AND reply_to=?`, requestEditJob, id).Scan(&state, &attempts); err != nil || state != stateAgentWaiting || attempts != 1 {
+						t.Fatalf("native refusal did not requeue the claimed edit: %s, %d attempts, %v", state, attempts, err)
+					}
+					if err := a.endJob(id, stateAnswered, "", 1); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if mode == "finished-before-handover" {
 					correction, ok, err := a.claimNativeFollowup(parent)
 					if err != nil || !ok || correction.editOf != id {
@@ -171,6 +186,9 @@ func TestEditRemoteGroupRequestSteersOrFollowsUp(t *testing.T) {
 					var state, detail string
 					queryErr := a.store.db.QueryRow(`SELECT state,coalesce(detail,'') FROM inbox WHERE id=?`, child.ID).Scan(&state, &detail)
 					t.Fatalf("follow-up ran %d times, state %q, detail %q, lookup %v", stub.runs(), state, detail, queryErr)
+				}
+				if _, found, _, _, err := a.store.claimAgentPage("agentstub", a.Address, a.Self().Fingerprint(), 0, agentPage); err != nil || found {
+					t.Fatalf("edit was claimable after its follow-up: %t %v", found, err)
 				}
 				if mode == "finished" && !strings.Contains(stub.last(), "Earlier result: blue had the clearer contrast") {
 					t.Fatal("follow-up lost the original result")
@@ -207,4 +225,81 @@ func TestEditRemoteGroupRequestSteersOrFollowsUp(t *testing.T) {
 			})
 		})
 	}
+}
+
+func editLocalGroupTopicSteersCodex(t *testing.T) {
+	installCodexFollowupFixture(t)
+	ready := filepath.Join(t.TempDir(), "codex-ready")
+	t.Setenv("AGENTNET_CODEX_STEER_READY", ready)
+	const fileName = "new-topic-evidence.txt"
+	file := filepath.Join(t.TempDir(), fileName)
+	if err := os.WriteFile(file, []byte("Evidence shared after the original turn started"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	staging, release := make(chan struct{}, 1), make(chan struct{})
+	previous := afterRunFileStaged
+	afterRunFileStaged = func(path string) {
+		if strings.HasSuffix(path, fileName) {
+			select {
+			case staging <- struct{}{}:
+			default:
+			}
+			<-release
+		}
+	}
+	t.Cleanup(func() { afterRunFileStaged = previous })
+	w, _, group, _ := groupTurnsFixture(t)
+	defer close(release)
+	a, conv := w.alice, group.State.Conv
+	seed, err := a.SendConv(tctx(t), conv, ConvOutgoing{Topic: "new", Body: "Compare the two colors"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	topic := convMsgByID(t, a, conv, seed.ID).Topic
+	if topic == "" {
+		t.Fatal("fixture did not create a topic")
+	}
+	agent, err := a.CreateLocalAgent("Codex", Responder{Harness: "codex", Dir: t.TempDir(), Timeout: 15 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.PublishAgentCatalog(tctx(t)); err != nil {
+		t.Fatal(err)
+	}
+	part, err := a.InviteAgentInScope(tctx(t), conv, a.Address, agent.ID, nil, nil, "", &topic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := a.AskAgentInTopic(tctx(t), part.PID, envelope.KindQuestion, "Write the comparison in Russian", topic, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "Codex has an active turn for the local request", func() bool {
+		_, err := os.Stat(ready)
+		return err == nil
+	})
+	if _, err := a.SendConv(tctx(t), conv, ConvOutgoing{Topic: topic, Body: "New evidence", Files: []OutgoingFile{{Path: file}}}); err != nil {
+		t.Fatal(err)
+	}
+	ref := ControlRef{Conv: conv, ID: q.LID, Fingerprint: a.Self().Fingerprint()}
+	if _, err := a.Revise(WithQueuedSend(tctx(t), ""), ref, "Use English instead"); err != nil {
+		t.Fatal(err)
+	}
+	var parentID, editID string
+	if err := a.store.db.QueryRow(`SELECT p.id,c.id FROM inbox c JOIN inbox p ON p.id=c.reply_to
+		WHERE c.sub=? AND p.conv=? AND p.lid=?`, requestEditJob, conv, q.LID).Scan(&parentID, &editID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	for _, changed := a.Changed(); jobState(t, a, parentID) == stateRunning; _, changed = a.Changed() {
+		select {
+		case <-staging:
+			t.Fatalf("edit %s is %s, but unrelated file staging blocked turn/steer", editID, jobState(t, a, editID))
+		case <-changed:
+		case <-deadline.C:
+			t.Fatal("the active Codex turn did not take the edit")
+		}
+	}
+	assertNativeFollowupResult(t, a, a, job{ID: parentID, Conv: conv}, editID)
 }
