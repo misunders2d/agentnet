@@ -69,6 +69,40 @@ CREATE TABLE conv_erased(
 CREATE INDEX conv_erased_unshared ON conv_erased(deletion) WHERE shared = 0;
 `
 
+// convDeletedAtSchema keeps when each conversation was last deleted here
+// (owner decision B, 2026-11-30): a deleted chat comes back only for a turn
+// sent after the deletion. An older turn that arrives late (an offline
+// device, a retry, history) is erased on arrival (eraseLateIn) and never
+// lists the chat again. "At" is this device's clock when it deleted, or the
+// signed time of the deletion another own device sent; a turn's time is its
+// sender's signed time, so clocks that disagree by more than the gap between
+// a deletion and a new turn could hide that turn.
+const convDeletedAtSchema = `CREATE TABLE conv_deleted_at(
+  conv TEXT PRIMARY KEY,
+  at INTEGER NOT NULL);
+`
+
+// noteDeletedAt keeps the latest deletion time of conv.
+func noteDeletedAt(tx *sql.Tx, conv string, at int64) error {
+	if conv == "" {
+		return nil // device chats name their turns only
+	}
+	_, err := tx.Exec(`INSERT INTO conv_deleted_at(conv, at) VALUES(?, ?) ON CONFLICT(conv) DO UPDATE SET at = max(at, excluded.at)`, conv, at)
+	return err
+}
+
+// eraseLateIn erases inbox row id, just stored, when it is a turn of a
+// conversation deleted here after the turn was sent (convDeletedAtSchema).
+// The name is kept as told (shared): each own device applies its own copy
+// of the deletion time.
+func eraseLateIn(tx *sql.Tx, id string) error {
+	_, err := tx.Exec(`INSERT OR IGNORE INTO conv_erased(conv, key, lid, deletion, shared)
+		SELECT i.conv, coalesce(i.verified_by, i.claimed_fp), i.lid, ?, 1 FROM inbox i JOIN conv_deleted_at d ON d.conv = i.conv
+		 WHERE i.id = ? AND i.local = 0 AND i.lid IS NOT NULL AND coalesce(i.verified_by, i.claimed_fp) IS NOT NULL
+		   AND coalesce(i.sub, '') IN `+erasableSubs+` AND i.ts < d.at`, protocol.NewID(), id)
+	return err
+}
+
 // erasableSubs are the rows whose text a deletion removes: turns, shared
 // excerpts and message controls. Membership, proof, status, decision, file,
 // history, drive and deletion rows stay as they are.
@@ -188,6 +222,9 @@ func (a *Agent) DeleteConversation(ctx context.Context, conv string) (Conversati
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO conv_erased(conv, key, lid, deletion, shared) VALUES(?, ?, ?, ?, 0)`, conv, t.Fingerprint, t.ID, out.Deletion); err != nil {
 			return out, err
 		}
+	}
+	if err := noteDeletedAt(tx, conv, time.Now().Unix()); err != nil {
+		return out, err
 	}
 	if err := eraseCoveredIn(tx, conv, selfFP); err != nil {
 		return out, err
@@ -374,6 +411,9 @@ func eraseCoveredIn(tx *sql.Tx, conv, selfFP string) error {
 // late copy of an erased turn never shows (views leave erased turns out) and
 // keeps no text.
 func eraseArrivalIn(tx *sql.Tx, id string) error {
+	if err := eraseLateIn(tx, id); err != nil {
+		return err
+	}
 	_, err := tx.Exec(eraseArrival, id)
 	return err
 }
@@ -543,6 +583,9 @@ func (a *Agent) admitClear(ctx context.Context, env envelope.Envelope, in envelo
 				return err
 			}
 		}
+	}
+	if err := noteDeletedAt(tx, in.Conv, in.TS); err != nil {
+		return err
 	}
 	if err := eraseCoveredIn(tx, in.Conv, selfFP); err != nil {
 		return err

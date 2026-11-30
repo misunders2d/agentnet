@@ -363,4 +363,20 @@ assert.deepEqual((await a.overview()).removed_devices, [{ address: tablet.addres
   check((await ga.overview()).my_agents === room, 'with both listed, the oldest wins');
 }
 
+// Owner decision B (2026-11-30): a deleted chat comes back only for a turn
+// sent after the deletion; one sent before it that arrives late stays out.
+{
+  const w4 = await world(), { alice: a4, bob: b4 } = w4;
+  const chat = await a4.newDM(b4.address), root = (await a4.store.get('convs', chat)).root;
+  await a4.sendDM({ conv: chat, body: 'BEFORE' });
+  await a4.deleteConversation({ conv: chat });
+  check(!(await a4.overview()).dms.some((d) => d.id === chat), 'the deleted chat leaves the list');
+  const from = (ts, body) => wire.seal({ v: 2, id: id(), from: b4.address, to: a4.address, ts, conv: chat, root, lid: id(), kind: 'message', body }, b4.keys, a4.pub);
+  await w4.receive(await from(Math.floor(now / 1000) - 60, 'SENT BEFORE THE DELETION'), a4);
+  check(!(await a4.overview()).dms.some((d) => d.id === chat), 'a late turn sent before the deletion does not bring it back');
+  check(!(await a4.store.all('inbox')).some((r) => r.body === 'SENT BEFORE THE DELETION'), 'the late older turn keeps no text');
+  await w4.receive(await from(Math.floor(now / 1000) + 1, 'SENT AFTER THE DELETION'), a4);
+  check((await a4.overview()).dms.some((d) => d.id === chat), 'a turn sent after the deletion lists it again');
+}
+
 console.log(JSON.stringify({ shapes, checks }));

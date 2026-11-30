@@ -1765,7 +1765,10 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
    w=await world();await w.receive(c.proof);await w.receive(c.context);await w.receive(pv.ordinary);await w.e.retryHeld();
    check((await w.e.groupThread(conv)).messages.some(m=>m.id===pv.ordinary.inner.id),'group turn shown before deletion');
    const groupBefore=JSON.stringify(await w.st.get('kv','group/'+conv)),epochBefore=(await w.e.dmMembers(await w.e.groupRecord(conv))).epochs.get(w.e.fp);
-   const done=await w.e.deleteConversation({conv});
+   // The later turns are signed before this run's clock: delete just before them, so they are later than the
+   // deletion (owner decision B, 2026-11-30: a turn sent before a deletion never reopens the chat).
+   const clock=w.e.now;w.e.now=()=>Math.min(...['member-invite','member-accept','member-question'].map(k=>pv[k].inner.ts))*1000-1000;
+   const done=await w.e.deleteConversation({conv});w.e.now=clock;
    check(/No other device of yours was linked/.test(done.note),'group deletion with no other own device says so');
    check(!(await w.e.groupThread(conv)).messages.some(m=>m.id===pv.ordinary.inner.id)&&!(await w.e.overview()).dms.some(d=>d.id===conv),'group turn hidden and group left out of the list');
    check((await w.st.all('inbox')).filter(r=>r.conv===conv&&!r.control&&!r.sub).every(r=>r.body===''),'group turn text erased here');

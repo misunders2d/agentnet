@@ -7512,7 +7512,7 @@ export class Engine {
       await this.store.write(ops, ops.checks);
       if (ops.visitorInvite) await this.admitHeldDismissals(ops.visitorInvite.from, ops.visitorInvite.conv, ops.visitorInvite.pid).catch(() => {}); // before it is shown (MEL-841)
       if (fromHeld) this.flushReceipts().catch(() => {});
-      if (ops.some((o) => o.s === "erased")) await this.loadErased();
+      if (ops.some((o) => o.s === "erased" || o.s === "kv" && o.v?.type === "deleted-at")) await this.loadErased();
       this.changed(true);
       if(ops.archive)this.archives().wake().catch(()=>{});
       if (ops.some(o => o.s === "inbox" && o.v?.sub === "event")) { this.recoverHumanExcerpts().catch(() => {}); this.discloseHumanAudience(); this.retryHeld().catch(() => {}); }
@@ -10090,6 +10090,13 @@ export class Engine {
 
   async loadErased() {
     this.erased = new Set((await this.store.all("erased")).map((r) => erasedKey(r.conv, r.key, r.lid)));
+    this.deletedAt = new Map((await this.store.all("kv")).filter((r) => r && r.type === "deleted-at").map((r) => [r.conv, r.at]));
+  }
+  // deletedAtOp keeps the latest time conv was deleted here (client convDeletedAtSchema, owner decision B, 2026-11-30):
+  // a deleted chat comes back only for a turn sent after it; an older one arriving late is erased (eraseArrivals).
+  deletedAtOp(conv, at) {
+    const old = this.deletedAt?.get(conv) || 0;
+    return conv && at > old ? [{ s: "kv", k: "deleted-at/" + conv, v: { type: "deleted-at", conv, at } }] : [];
   }
   // A row's turn name: its conversation ("" for a device thread), sender key, and logical id (a device thread's message id).
   rowName(r) { return { conv: r.conv || "", key: r.to ? this.fp : r.history ? r.claimed_key || r.fp || "" : r.fp || "", lid: r.conv ? r.lid || "" : r.id }; }
@@ -10159,6 +10166,7 @@ export class Engine {
       names.set(erasedKey(conv, this.fp, deletion), { key: this.fp, lid: deletion });
     }
     for (const [k, n] of names) { ops.push({ s: "erased", k, v: { conv, key: n.key, lid: n.lid, deletion, shared: false } }); this.erased.add(k); }
+    ops.push(...this.deletedAtOp(conv, Math.floor(this.now() / 1000)));
     let kept = 0;
     try {
       ops.push(...await this.eraseOps(conv, inbox, outbox, checks)); kept = this.keptCount(conv, inbox, outbox);
@@ -10299,6 +10307,7 @@ export class Engine {
       next.add(k);
     }
     this.erased = next;
+    ops.push(...this.deletedAtOp(n.conv, Number(n.ts) || 0));
     if (!n.conv) { // a device chat's topics: their names and marks go with them (deleteThread)
       const ids = new Set(turns.map((t) => t.id));
       for (const r of [...await this.store.all("inbox"), ...await this.store.all("outbox")]) {
@@ -10323,6 +10332,11 @@ export class Engine {
   eraseArrivals(ops) {
     for (let i = ops.length - 1; i >= 0; i--) {
       const o = ops[i];
+      const cut = o.s === "inbox" && o.v?.conv && this.deletedAt?.get(o.v.conv);
+      if (cut && !o.v.local && Number(o.v.ts) < cut && this.erasable(o.v) && !this.erasedRow(o.v)) { // sent before this chat was deleted here (client eraseLateIn)
+        const n = this.rowName(o.v), k = erasedKey(n.conv, n.key, n.lid);
+        if (n.key && n.lid) { ops.push({ s: "erased", k, v: { conv: n.conv, key: n.key, lid: n.lid, deletion: wire.newID(), shared: true } }); this.erased.add(k); }
+      }
       if (o.s === "inbox" && o.v && o.v.body && this.erasedRow(o.v) && !retainedIn(o.v)) o.v = { ...o.v, body: "", attachments: o.v.attachments?.map(({ blob, ...a }) => a) };
       if (o.s === "outbox" && o.v?.sub === "history" && o.v.conv) {
         let h; try { h = wire.parseHistory(o.v.body); } catch (e) { continue; }
