@@ -67,7 +67,9 @@ export function topicControls(root,{api,choose,chooseRoot,fresh,changed,announce
   function renderActions(){
    if(confirming)return;actions.replaceChildren();if(!selected.size)return;
    actions.append(node('span',selected.size+' selected'),control('Cancel selection',()=>{selected.clear();counts.clear();stable.release();render();}));
-   for(const [what,label]of [['done','Mark done'],['archive','Archive']]){const b=control(label,()=>confirm(what,label));b.disabled=busy;actions.append(b);}
+   // Topics that are all archived already offer no Archive (MEL-868); a reply brings one back.
+   const archived=[...selected].every(id=>cards.get(id)?.topic?.state==='archived');
+   for(const [what,label]of [['done','Mark done'],...(archived?[]:[['archive','Archive']])]){const b=control(label,()=>confirm(what,label));b.disabled=busy;actions.append(b);}
   }
   function render(){
    if(dead||all!==popup)return;

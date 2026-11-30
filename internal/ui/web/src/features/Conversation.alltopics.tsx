@@ -146,7 +146,7 @@ export function AllTopics({ open, onOpenChange, peer,conv, binding, agent, curre
           {actionNote && <p role="status" className="px-4 pt-3 text-[14px] font-semibold text-text-2">{actionNote}</p>}
           {selected.length>0 && <div className="shrink-0 border-b border-hairline px-4 py-2" aria-live="polite">
             <p className="text-[14px] font-semibold">{selected.length} selected</p>
-            {!action ? <div className="mt-2 flex flex-wrap gap-2">{(["done","archive"] as const).map(what=><Button key={what} size="sm" disabled={busy || what==="done"&&items.some(t=>selected.includes(t.id)&&t.root)} onClick={()=>setAction(what)}>{what==="done"?"Mark done":"Archive"}</Button>)}<Button size="sm" disabled={busy} onClick={()=>setSelected([])}>Cancel selection</Button></div>
+            {!action ? <div className="mt-2 flex flex-wrap gap-2">{(selected.every(id=>items.find(t=>t.id===id)?.state==="archived")?["done"] as const:["done","archive"] as const).map(what=><Button key={what} size="sm" disabled={busy || what==="done"&&items.some(t=>selected.includes(t.id)&&t.root)} onClick={()=>setAction(what)}>{what==="done"?"Mark done":"Archive"}</Button>)}<Button size="sm" disabled={busy} onClick={()=>setSelected([])}>Cancel selection</Button></div>
               : <><p className="mt-1 text-[14px]">{action==="done"
                     ? `Mark ${selected.length} ${selected.length===1?"topic":"topics"} done ${conv?"for everyone in this chat":"on your linked devices"}? You can reopen from Done.`
                     : `Archive ${selected.length} ${selected.length===1?"topic":"topics"} on your linked devices? Nothing is deleted. Find them in Archived.`}</p>
