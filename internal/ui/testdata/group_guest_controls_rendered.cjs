@@ -575,14 +575,24 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
    const chip=form.getByRole('button',{name:/Don’t ask .*Analyst/});
    const quote=form.getByRole('button',{name:'Cancel reply',exact:true});
    const calls=()=>page.evaluate(()=>fixture.requests.filter(r=>['/api/dm/agent/ask','/api/dm/send','/api/request/followup'].includes(r.path)));
+   // A send just before re-renders the timeline; the hover-only action bar
+   // can detach mid-click, so hover (or reopen) again, as a person would.
    const reply=async id=>{
     const row=page.locator('[data-mid="'+id+'"]');
-    if(width===390){
-     const actions=row.getByRole('button',{name:/^(Message|More) actions$/});
-     await actions.focus();await actions.press('Enter');
+    for(let attempt=1;;attempt++){
+     try{
+      if(width===390){
+       const actions=row.getByRole('button',{name:/^(Message|More) actions$/});
+       await actions.focus();await actions.press('Enter');
+      }
+      else await row.hover();
+      await (width===390?page.getByRole('dialog'):row).getByRole('button',{name:'Reply',exact:true}).click({timeout:3000});
+      return;
+     }catch(e){
+      if(attempt>=3)throw e;
+      if(width===390)await page.keyboard.press('Escape');
+     }
     }
-    else await row.hover();
-    await (width===390?page.getByRole('dialog'):row).getByRole('button',{name:'Reply',exact:true}).click();
    };
    const timings={};
    const seen=async(name,action,state)=>{
