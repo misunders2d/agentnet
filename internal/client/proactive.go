@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
@@ -48,10 +49,42 @@ func (a *Agent) SendAgentMessage(ctx context.Context, pid, topic, body string, f
 	out.claim = func(tx *sql.Tx, _ string) error {
 		return a.proactiveAuthority(tx, envelope.Inner{Conv: p.Conv, PID: p.PID, AgentID: p.AgentID, Topic: topic})
 	}
+	var sent ConvSent
 	if root.Kind == protocol.ConvKindGroup || p.External || audience != nil {
-		return a.sendExternalParticipation(ctx, root, raw, p, out)
+		sent, err = a.sendExternalParticipation(ctx, root, raw, p, out)
+	} else {
+		sent, err = a.SendConv(ctx, p.Conv, out)
 	}
-	return a.SendConv(ctx, p.Conv, out)
+	if err == nil {
+		sent.Note = a.proactiveAgentTagNote(p, topic, body)
+	}
+	return sent, err
+}
+
+// Guidance is best effort and has no effect on the message or its delivery.
+func (a *Agent) proactiveAgentTagNote(from ParticipationInfo, topic, body string) string {
+	targets := taggedAgents(body)
+	if len(targets) == 0 {
+		return ""
+	}
+	m, err := a.dmMembers(from.Conv)
+	if err != nil {
+		return ""
+	}
+	for _, pid := range targets {
+		if pid == from.PID {
+			continue
+		}
+		to, err := participationIn(a.store.db, from.Conv, pid, m, a.Address)
+		if err != nil || to.Role != "" || !to.Claimable() || to.Topic != nil && *to.Topic != topic {
+			continue
+		}
+		if m.group != nil {
+			return fmt.Sprintf(`Note: agent tags in chat updates start no work. A group member's agent running in this topic can delegate with agentnet room ask --pid %s --kind task "..." or use --kind question for a question.`, to.PID)
+		}
+		return fmt.Sprintf("Note: agent tags in chat updates start no work. To hand off to agent PID %s in this chat, use its exact tag in your final reply.", to.PID)
+	}
+	return ""
 }
 
 func (a *Agent) proactiveAuthority(q dbq, in envelope.Inner) error {

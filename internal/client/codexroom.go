@@ -125,7 +125,11 @@ func (a *Agent) codexRoomTool(ctx context.Context, cause string, raw json.RawMes
 		if e != nil {
 			return "", e
 		}
-		return fmt.Sprintf("agent message %s stored (%s)", sent.LID, sent.State), nil
+		result := fmt.Sprintf("agent message %s stored (%s)", sent.LID, sent.State)
+		if sent.Note != "" {
+			result += "\n" + sent.Note
+		}
+		return result, nil
 	case "ask":
 		if !protocol.ValidID(p.PID) || strings.TrimSpace(p.Text) == "" || p.ID != "" {
 			return "", errors.New("choose an exact current group agent PID and request text")

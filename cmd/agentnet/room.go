@@ -104,6 +104,9 @@ func runRoom(ctx context.Context, a *client.Agent, args []string, out io.Writer)
 		if sent.Detail != "" {
 			fmt.Fprintln(out, sent.Detail)
 		}
+		if sent.Note != "" {
+			fmt.Fprintln(out, sent.Note)
+		}
 		return nil
 	}
 	cause := os.Getenv(client.RoomRequestEnv)
