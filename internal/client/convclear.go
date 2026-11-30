@@ -94,14 +94,17 @@ func noteDeletedAt(tx *sql.Tx, conv string, at int64) error {
 
 // noteErasedTurnsAt keeps, as conv's deletion time on a device told of a
 // deletion, the newest signed time of conv's turns erased here. A device's
-// own deletion keeps its clock instead (DeleteConversation).
-func noteErasedTurnsAt(tx *sql.Tx, conv, selfFP string) error {
+// own deletion keeps its clock instead (DeleteConversation). A sender's
+// time is its own claim: one later than this device received it, or later
+// than the clear (clearTS, signed by an own device), is not taken, so a
+// turn dated in the future cannot hide the turns that follow it.
+func noteErasedTurnsAt(tx *sql.Tx, conv, selfFP string, clearTS int64) error {
 	var at sql.NullInt64
-	if err := tx.QueryRow(`SELECT max(t) FROM (SELECT i.ts AS t FROM inbox i WHERE i.conv = ? AND i.local = 0 AND `+erasedIn+`
+	if err := tx.QueryRow(`SELECT max(t) FROM (SELECT i.ts AS t FROM inbox i WHERE i.conv = ? AND i.local = 0 AND i.ts <= i.received_at AND `+erasedIn+`
 		UNION ALL SELECT o.created_at FROM outbox o WHERE o.conv = ? AND `+erasedOut+`)`, conv, conv, selfFP).Scan(&at); err != nil || !at.Valid {
 		return err
 	}
-	return noteDeletedAt(tx, conv, at.Int64)
+	return noteDeletedAt(tx, conv, min(at.Int64, clearTS))
 }
 
 // eraseLateIn erases inbox row id, just stored, when it is a turn of a
@@ -600,7 +603,7 @@ func (a *Agent) admitClear(ctx context.Context, env envelope.Envelope, in envelo
 	// Not the clear's own time: a replayed or forwarded clear (replayErased,
 	// forwardClear) is sent later and would hide turns sent after the
 	// deletion. The newest erased turn here is never later than it.
-	if err := noteErasedTurnsAt(tx, in.Conv, selfFP); err != nil {
+	if err := noteErasedTurnsAt(tx, in.Conv, selfFP, in.TS); err != nil {
 		return err
 	}
 	if err := eraseCoveredIn(tx, in.Conv, selfFP); err != nil {

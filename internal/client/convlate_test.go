@@ -60,11 +60,16 @@ func TestToldDeletionCutsAtNewestErasedTurn(t *testing.T) {
 	conv := newDM(t, w.bob, w.alice)
 	_, raw := rootOf(t, w.bob, conv) // nothing has reached alice yet
 	old, lid := time.Now().Add(-time.Hour).Unix(), protocol.NewID()
+	// A turn its sender dated a year ahead is erased too, but its claimed
+	// time is not a cutoff: it would hide every turn for a year.
+	future, ahead := time.Now().AddDate(1, 0, 0).Unix(), protocol.NewID()
 	for _, to := range []*Agent{w.alice, phone} {
 		to.verifyAndStore(tctx(t), craft(t, w.bob, to, envelope.Inner{Kind: envelope.KindMessage, Body: "an hour ago", Conv: conv, LID: lid, TS: old, Root: raw,
 			Origin: envelope.OriginUI, Fan: convFan(t, w.bob, to)}))
+		to.verifyAndStore(tctx(t), craft(t, w.bob, to, envelope.Inner{Kind: envelope.KindMessage, Body: "dated next year", Conv: conv, LID: ahead, TS: future, Root: raw,
+			Origin: envelope.OriginUI, Fan: convFan(t, w.bob, to)}))
 	}
-	if len(convBodies(t, phone, conv)) != 1 {
+	if len(convBodies(t, phone, conv)) != 2 {
 		t.Fatal("the phone does not hold the turn")
 	}
 	withConvClear(t, w.alice, phone)

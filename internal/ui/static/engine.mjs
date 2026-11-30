@@ -10308,7 +10308,7 @@ export class Engine {
     }
     this.erased = next;
     // The newest erased turn's signed time, not the clear's own: a replayed or forwarded clear is sent later (client noteErasedTurnsAt).
-    if (n.conv) { let at = 0; for (const r of [...await this.store.all("inbox"), ...await this.store.all("outbox")]) if (r.conv === n.conv && !r.local && this.erasedRow(r)) at = Math.max(at, r.to ? Math.floor((r.at || 0) / 1000) : Number(r.ts) || 0); if (at) ops.push(...this.deletedAtOp(n.conv, at)); }
+    if (n.conv) { let at = 0; for (const r of [...await this.store.all("inbox"), ...await this.store.all("outbox")]) if (r.conv === n.conv && !r.local && this.erasedRow(r) && (r.to || Number(r.ts) * 1000 <= (r.at || 0))) at = Math.max(at, r.to ? Math.floor((r.at || 0) / 1000) : Number(r.ts) || 0); if (at) ops.push(...this.deletedAtOp(n.conv, Math.min(at, Number(n.ts) || at))); } // a sender's time later than its arrival or the clear is not taken
     if (!n.conv) { // a device chat's topics: their names and marks go with them (deleteThread)
       const ids = new Set(turns.map((t) => t.id));
       for (const r of [...await this.store.all("inbox"), ...await this.store.all("outbox")]) {
