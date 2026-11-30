@@ -250,7 +250,7 @@ Host-internal). Google Drive is outside AgentNet end-to-end encryption.
 | `POST /api/dm/agent/invite` | D B | Invite a member's agent; an accepted human topic guest may bring only their own agent into that exact topic, with already-visible selected history and no task-key grant. | `{conv, host, share:[message id], tasks_from:[fingerprint], note, agent_id?, topic?}` | `AgentView` |
 | `POST /api/dm/agent/decide` | D B† | Accept or decline an invitation for this device's agent (`needs_you` reason `agent_invite` without `role:"human"`; D refuses a guest invitation here with 409). B: "This browser runs no agent: an agent is accepted on the computer that runs it." | `{pid, accept}` | `AgentView` |
 | `POST /api/dm/agent/dismiss` | D B | End an agent's part in a conversation. | `{pid}` | `AgentView` |
-| `POST /api/dm/agent/ask` | D B | Ask a question of, or give a task to, an active participant agent. The same `reply_receiver` refusals as `/api/dm/send` apply on B and Android. | `{pid, kind, body, topic?, files?: [staged], id?, send_group?, reply_receiver?}` | `{id, lid?, state, path?, detail?}` |
+| `POST /api/dm/agent/ask` | D B | Ask a question of, or give a task to, an active participant agent. Optional `reply_to` also quotes the resolved parent in the same conversation. The same `reply_receiver` refusals as `/api/dm/send` apply on B and Android. | `{pid, kind, body, topic?, reply_to?, files?: [staged], id?, send_group?, reply_receiver?}` | `{id, lid?, state, path?, detail?}` |
 
 An ordinary tagged message or direct-agent follow-up binds to that agent's
 verified, nonstale `running` request in the current chat/topic. Direct threads

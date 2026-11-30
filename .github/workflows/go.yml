@@ -163,7 +163,7 @@ jobs:
         if: ${{ (!inputs.test_run || contains(inputs.test_run, 'Rendered')) && (!inputs.test_packages || contains(inputs.test_packages, './...') || contains(inputs.test_packages, 'internal/ui')) }}
         shell: bash
         env:
-          AGENTNET_RENDERED_RUN: ${{ inputs.test_run || '^(TestLocalChangesRendered|TestPersonCreationRendered|TestNotificationChangesRendered|TestDeviceLinkRendered|TestGroupDecisionsRendered|TestTeamCreationRendered|TestTeamChangesRendered|TestTeamPeopleRendered|TestInviteOpenRendered|TestInvitationSendRendered|TestNewGroupRendered|TestHistoryContributionComicRendered|TestTopicOrganizationComicRendered|TestReactionPendingRendered|TestPaneEntranceRendered|TestTimelineKeyboardRendered|TestFirstUnreadTimelineRendered|TestFileDropRendered|TestAttentionReplyPendingRendered)$' }}
+          AGENTNET_RENDERED_RUN: ${{ inputs.test_run || '^(TestLocalChangesRendered|TestPersonCreationRendered|TestNotificationChangesRendered|TestDeviceLinkRendered|TestGroupDecisionsRendered|TestTeamCreationRendered|TestTeamChangesRendered|TestTeamPeopleRendered|TestInviteOpenRendered|TestInvitationSendRendered|TestNewGroupRendered|TestHistoryContributionComicRendered|TestTopicOrganizationComicRendered|TestReactionPendingRendered|TestPaneEntranceRendered|TestTimelineKeyboardRendered|TestFirstUnreadTimelineRendered|TestFileDropRendered|TestAttentionReplyPendingRendered|TestReplyAgentTagRendered)$' }}
           AGENTNET_RENDERED_COUNT: ${{ inputs.test_count || '1' }}
         run: |
           tooling="$RUNNER_TEMP/agentnet-interaction-regressions"

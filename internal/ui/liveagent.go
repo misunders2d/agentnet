@@ -714,7 +714,7 @@ func (l *Live) AskAgent(d AgentAsk) (Sent, error) {
 	defer cancel()
 	// Sent now, or kept as this exact ask until another device's signed scope
 	// arrives here (client.AskAgentInTopicQueued); files are kept before cleanup.
-	res, queued, err := l.a.AskAgentInTopicQueued(ctx, d.ID, d.PID, kind, body, d.Topic, receiver, d.SendGroup, l.sendWait, files...)
+	res, queued, err := l.a.AskAgentReplyInTopicQueued(ctx, d.ID, d.PID, kind, body, d.Topic, d.ReplyTo, receiver, d.SendGroup, l.sendWait, files...)
 	if err != nil {
 		if errors.Is(err, client.ErrNoParticipation) {
 			return Sent{}, NotFound("no such agent in a DM here")

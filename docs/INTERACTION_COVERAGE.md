@@ -1,5 +1,37 @@
 # Next-release interaction coverage and responsiveness
 
+## MEL-867 reply to an agent in a DM or group
+
+Telegram routes a group reply to the addressed bot under Privacy Mode, even
+without a typed mention. Telegram's routing service is closed source. The
+counterpart was checked against the [Telegram Bot FAQ](https://core.telegram.org/bots/faq#what-messages-will-my-bot-get).
+
+AgentNet reuses its existing **Reply**, **Asking**, and **Don’t ask**
+controls. It shows the verified author as an explicit, removable recipient
+before sending, and uses the manual tag's normal question endpoint.
+
+| Control or state | Expected local feedback and send |
+| --- | --- |
+| **Reply** on another person's agent turn | Show the quote and the verified author's removable **Asking** chip. Selecting Reply performs no send. An agent-to-agent turn tags its author, including when its recipient is a different agent. |
+| **Don’t ask** | Remove the tag immediately. Retain the text and quote. Send an ordinary reply with no agent request. |
+| **Ask** with the reply tag | Render the pending turn before the host responds. Send one question with the same logical parent and quote on every copy. A definite daemon refusal restores the quote, tag and draft when the composer is empty. |
+| **Reply** to an answer for your own exact request | Continue that request via the existing follow-up path. An unrelated running request stays independent. |
+| **Reply** on an unverified author claim | Keep the ordinary quote. |
+
+`TestReplyAgentTagRendered` covers Comic and Office at 1280 px and 390 px,
+in DMs and groups, with a blocked and refused send plus local feedback
+measurements. All eight Chromium cases passed. Observed maxima in the
+focused UI run were 743 ms to show the chip, 790 ms to show the pending
+send, and 198 ms to remove the chip. The fixture held host confirmation
+until explicitly released. `TestReplyAgentTagUsesNormalAskAdmission` uses a local Hub and
+stub harness to check recipient delivery, one-time acceptance, standing
+group approval, plain replies, and exact retry identity. Existing DM member
+and group approval rules apply. `TestBrowserEngineAgents` verifies the
+browser's logical parent and quote reach the Go host. The Composer and
+saved-send tests cover Android's captured payload and recovery matching.
+These are local checks with a small fixture. Native devices and
+next-release history and synchronization loads remain unmeasured here.
+
 ## Delete an empty DM or group — unreleased, November 27, 2026
 
 Reported: a DM with a pinned person where nothing was ever said ("Nothing

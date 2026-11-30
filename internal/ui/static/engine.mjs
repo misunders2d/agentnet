@@ -10872,10 +10872,11 @@ export class Engine {
         const state = m.state === "conv_held" && !this.heldOpen(m, msgs) ? "manual" : m.state; // answered here (client.turnClosesHeld)
         const event = m.sub === "continuity" ? m.body : m.sub === "event" ? this.eventText(m.body, peer, null, humans.get(m.pid) || false, { originals, member }) : "";
         const ev = m.sub === "event" ? this.eventFields(m.body, [peer, ...originals], pinned) : null;
+        const agentAuthor = m.human && wire.agentAuthor(m.human) ? m.human.author_pid : "";
         return { id: m.id, lid: m.lid, dir: out ? "out" : "in", from: here ? this.address : m.from, kind: m.kind, status: m.status || "", actions: await this.proposalActions(m), proposal:await this.proposalProvenance(m, read), body: event ? "" : m.body, reply_to: shownReply(m.reply_to),quote:shownReply(m.quote),sent_at:sentAt(m),delivery:m.delivery||"",
           ...(ev && ev.type ? { event_type: ev.type, event_by: ev.by } : {}),
           ...(m.agent_id ? { agent_id: m.agent_id } : {}), ...(m.target ? { target: m.target } : {}),
-          send_group:m.send_group_conflict?"":m.send_group||"", send_group_author:here?this.fp:m.fp||m.claimed_key||"", origin: m.origin || "", verified_agent: verifiedAgent(m, parts.get(m.human&&wire.agentAuthor(m.human)?m.human.author_pid:m.pid), here ? this.address : m.from, here ? this.fp : m.fp),
+          send_group:m.send_group_conflict?"":m.send_group||"", send_group_author:here?this.fp:m.fp||m.claimed_key||"", origin: m.origin || "", ...(agentAuthor ? { agent_author_pid: agentAuthor } : {}), verified_agent: verifiedAgent(m, parts.get(agentAuthor || m.pid), here ? this.address : m.from, here ? this.fp : m.fp),
           job_detail: this.needsYouText(m, privateReports),
           state, detail: m.detail || "", ...this.cancellationView(m), at: iso(m.at), ...this.attentionFields(m,read,out), replica: !!m.replica, ...(m.other_dm ? { other_dm: true } : {}),
           pid: m.pid || "", to: m.target ? m.target.address : "", event, via: m.own && !m.history ? m.from : "", copies: here ? await this.shownCopies(m.copies) : undefined,
@@ -12694,18 +12695,19 @@ export class Engine {
     if (info.role === "human") throw new Error("Human participants receive ordinary chat, never agent requests.");
     if (info.state !== "active" || info.held > 0) throw new Error("The agent's participation is " + info.state + ": not active.");
     if (info.host.address === this.address) throw new Error("This browser runs no agent.");
-    topic=await this.outgoingTopic(c.id,topic,"");
+    const quote = followup ? "" : await this.logicalReply(c.id, reply_to, true, "Conversation");
+    topic=await this.outgoingTopic(c.id,topic,quote);
     await this.checkParticipationTopic(info.topic,{conv:c.id,topic});
-    const replyTo=reply_to || (topic?await this.chatTopicHead(c.id,topic):"");
+    const replyTo=quote || reply_to || (topic?await this.chatTopicHead(c.id,topic):"");
     const members=await this.dmMembers(c);
     if (!members.group) { // with guests present the room sees addressed work too; a guest asks only as her exact accepted scope
       const guest = members.has(this.me?.person) ? null : (await this.participationsOf(c)).find(p => p.role === "human" && p.state === "active" && !p.held && p.host?.address === this.address && p.host.fingerprint === this.fp && (p.topic==null || p.topic===topic));
       if (!members.has(this.me?.person) && !guest) throw new Error("Only a current conversation member or accepted guest asks its agent.");
       const human = await this.livePlan(c,guest?.pid||"",pid,topic);
-      if (human) return this.sendHumanTurn(c, { id: sendID, queued: true, kind, body, topic,send_group,followup,reply_to:replyTo,files, pid, origin: "ui", receiver: reply_receiver, target: { address: info.host.address, fingerprint: info.host.fingerprint, ...(info.agent_id ? { agent_id: info.agent_id } : {}) } }, human, info);
+      if (human) return this.sendHumanTurn(c, { id: sendID, queued: true, kind, body, topic,send_group,followup,reply_to:replyTo,quote,files, pid, origin: "ui", receiver: reply_receiver, target: { address: info.host.address, fingerprint: info.host.fingerprint, ...(info.agent_id ? { agent_id: info.agent_id } : {}) } }, human, info);
     }
     if (!members.has(this.me?.person)) throw new Error("Only a current conversation member asks its agent.");
-    return this.sendConv(c, { id: sendID, queued: true, kind, body, topic,send_group,followup,reply_to:replyTo,files, pid, origin: "ui", receiver:reply_receiver, target: { address: info.host.address, fingerprint: info.host.fingerprint, ...(info.agent_id ? { agent_id: info.agent_id } : {}), ...(members.group?{group_admission:members.epochs.get(this.fp)}:{}) } });
+    return this.sendConv(c, { id: sendID, queued: true, kind, body, topic,send_group,followup,reply_to:replyTo,quote,files, pid, origin: "ui", receiver:reply_receiver, target: { address: info.host.address, fingerprint: info.host.fingerprint, ...(info.agent_id ? { agent_id: info.agent_id } : {}), ...(members.group?{group_admission:members.epochs.get(this.fp)}:{}) } });
   }
 
   // Confirmation binds the original question and exact executor, including

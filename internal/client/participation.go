@@ -1716,6 +1716,10 @@ func (a *Agent) AskAgentWithReceiver(ctx context.Context, pid, kind, body string
 }
 
 func (a *Agent) AskAgentInTopic(ctx context.Context, pid, kind, body, topic string, receiver *ReplyReceiver, files ...OutgoingFile) (ConvSent, error) {
+	return a.askAgentInTopic(ctx, pid, kind, body, topic, "", receiver, files...)
+}
+
+func (a *Agent) askAgentInTopic(ctx context.Context, pid, kind, body, topic, replyTo string, receiver *ReplyReceiver, files ...OutgoingFile) (ConvSent, error) {
 	info, err := a.Participation(pid)
 	if err != nil {
 		return ConvSent{}, err
@@ -1726,7 +1730,7 @@ func (a *Agent) AskAgentInTopic(ctx context.Context, pid, kind, body, topic stri
 	if kind != envelope.KindQuestion && kind != envelope.KindTask {
 		return ConvSent{}, errors.New("an agent is asked a question or given a task")
 	}
-	out, err := a.askOutgoing(info, kind, body, topic, receiver, files)
+	out, err := a.askOutgoing(info, kind, body, topic, replyTo, receiver, files)
 	if err != nil {
 		return ConvSent{}, err
 	}
@@ -1736,7 +1740,17 @@ func (a *Agent) AskAgentInTopic(ctx context.Context, pid, kind, body, topic stri
 // askOutgoing is the one request an ask sends, direct or queued: the exact
 // current host and agent of a claimable participation, with this device's
 // current group admission. A queued ask rebuilds it at each attempt.
-func (a *Agent) askOutgoing(info ParticipationInfo, kind, body, topic string, receiver *ReplyReceiver, files []OutgoingFile) (ConvOutgoing, error) {
+func (a *Agent) askOutgoing(info ParticipationInfo, kind, body, topic, replyTo string, receiver *ReplyReceiver, files []OutgoingFile) (ConvOutgoing, error) {
+	if replyTo != "" {
+		parent, known, err := humanReplyParent(a.store.db, info.Conv, replyTo)
+		if err != nil {
+			return ConvOutgoing{}, err
+		}
+		if !known {
+			return ConvOutgoing{}, errors.New("a reply stays within its conversation")
+		}
+		replyTo = parent
+	}
 	target := &envelope.Target{Address: info.Host.Address, Fingerprint: info.Host.Fingerprint, AgentID: info.AgentID}
 	if m, e := a.dmMembers(info.Conv); e != nil {
 		return ConvOutgoing{}, e
@@ -1747,7 +1761,7 @@ func (a *Agent) askOutgoing(info ParticipationInfo, kind, body, topic string, re
 		}
 		target.GroupAdmission = adm.Hash()
 	}
-	return ConvOutgoing{Kind: kind, Body: body, Topic: topic, Files: files, PID: info.PID, selfJob: info.HostHere, ReplyReceiver: receiver, Target: target}, nil
+	return ConvOutgoing{Kind: kind, Body: body, Topic: topic, ReplyTo: replyTo, Quote: replyTo, Files: files, PID: info.PID, selfJob: info.HostHere, ReplyReceiver: receiver, Target: target}, nil
 }
 
 // checkParticipationEvent checks an event received in a DM message from

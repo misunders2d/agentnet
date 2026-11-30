@@ -879,6 +879,7 @@ type AgentInvite struct {
 type AgentAsk struct {
 	SendGroup     string                  `json:"send_group,omitempty"`
 	Topic         string                  `json:"topic,omitempty"`
+	ReplyTo       string                  `json:"reply_to,omitempty"`
 	ID            string                  `json:"id,omitempty"` // optional local send correlation (logical id in a conversation)
 	ReplyReceiver *ReplyReceiverSelection `json:"reply_receiver,omitempty"`
 	PID           string                  `json:"pid"`

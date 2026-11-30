@@ -173,8 +173,13 @@ for (const oldAfterReload of [false, true]) {
   const invited = await e.api("/api/dm/agent/invite", { conv: f.conv, host: f.peerAddress, agent_id: f.agentB.id });
   const inviteRow = (await f.store.all("outbox")).find((r) => r.pid === invited.pid);
   check(wire.parseEvent(inviteRow.body).host.agent_id === f.agentB.id && inviteRow.required_cap === "agi1", "optional DM selected invite uses exact verified catalog");
+  const relayAsk = { ...await f.store.get("inbox", held), id: id(), lid: id(), kind: "question", pid: invited.pid,
+    human: { author_pid: futurePID, proof: [{ type: "scope", pid: futurePID }] } };
+  await f.store.write([{ s: "inbox", k: relayAsk.id, v: relayAsk }]);
   const dm = await e.dm(f.conv);
   check(dm.agents.find((a) => a.pid === futurePID).agent_id === f.agentA.id && dm.messages.find((m) => m.id === held).agent_id === f.agentA.id, "participation/message view preserves named identity");
+  const replyTarget = dm.messages.find((m) => m.id === relayAsk.id);
+  check(replyTarget.verified_agent && replyTarget.agent_author_pid === futurePID && replyTarget.pid === invited.pid, "DM view keeps the verified agent author distinct from its addressed agent");
 
   // A device linked later receives original author/ID as sibling-vouched history.
   const siblingKeys = await wire.newKeys(), siblingAddress = "self/later", siblingPub = await wire.publicEntry(siblingKeys, siblingAddress);

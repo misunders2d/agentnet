@@ -17,6 +17,7 @@ export interface Action {
 export interface AgentAsk {
   send_group?: string;
   topic?: string;
+  reply_to?: string;
   id?: string;
   reply_receiver?: ReplyReceiverSelection;
   pid: string;
