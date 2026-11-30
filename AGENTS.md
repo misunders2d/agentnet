@@ -114,6 +114,17 @@ program, `agentnet`, that is both the laptop client and the Hub.
 - **Fail closed:** TLS is never skipped (pinned certificate or system CAs),
   changed peer keys block until trusted, revoked agents are refused, secrets
   and plaintext never go to logs.
+- **One person's lost, changed or revoked device never stalls a chat**
+  (owner rule, 2026-11-30: "a single person with revoked privileges or
+  lost/changed device can't stall the whole chat"). A removed, revoked,
+  lost or re-keyed device, a frozen or conflicted person record, or a
+  departed admin or guest may cost that person (or that participation)
+  their own access, never everyone else's ability to send, receive, invite,
+  dismiss or govern in that DM or group. Evidence that no longer counts
+  fails closed for the affected party only: it is excluded from the
+  audience, not a reason to refuse the whole send. Access is never widened
+  to restore liveness. A raw internal error in place of a working chat is
+  a defect (MEL-863; edge cases in its comments).
 - **Latest version only; outdated devices never impede others** (owner
   rule, v0.8.17). A relay running a release serves only that release: after
   its grace period an older device is suspended (HTTP 426 update_required;
