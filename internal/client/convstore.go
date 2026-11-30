@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -191,7 +192,15 @@ const (
 // (a participation event's own record): a duplicate or conflicting message
 // has no effect at all, and if also fails nothing is stored.
 func (s *store) addConvInbox(in envelope.Inner, verifiedBy, state string, fromQuarantine bool, also func(*sql.Tx) error) (string, error) {
-	tx, err := s.db.Begin()
+	return s.addConvInboxWithEntry(context.Background(), nil, in, verifiedBy, state, fromQuarantine, also)
+}
+
+func (a *Agent) addArchiveConvInbox(ctx context.Context, in envelope.Inner, verifiedBy string, fromQuarantine bool, also func(*sql.Tx) error) (string, error) {
+	return a.store.addConvInboxWithEntry(ctx, archiveEntry(ctx, in.ID), in, verifiedBy, "", fromQuarantine, also)
+}
+
+func (s *store) addConvInboxWithEntry(ctx context.Context, entry *archiveImportEntry, in envelope.Inner, verifiedBy, state string, fromQuarantine bool, also func(*sql.Tx) error) (string, error) {
+	tx, err := entry.begin(ctx, s)
 	if err != nil {
 		return "", err
 	}
@@ -200,7 +209,7 @@ func (s *store) addConvInbox(in envelope.Inner, verifiedBy, state string, fromQu
 	if err != nil || !keep {
 		return res, err
 	}
-	return res, s.done(tx.Commit())
+	return res, s.done(entry.commit(tx))
 }
 
 // addConvInboxTx is addConvInbox within tx; keep reports whether what it
@@ -361,12 +370,44 @@ func addConvInboxTx(tx *sql.Tx, st txStmts, in envelope.Inner, verifiedBy, state
 // quarantine with it, if held).
 // at (unix ms) places it in the conversation as the forwarding device had
 // it (0: now).
+var historyInboxInsert = `INSERT OR IGNORE INTO inbox(id, sender, ts, kind, body, reply_to, received_at, status, state,
+			conv, lid, sub, replica, origin, emotion, target, content_hash, received_ms, pid, claimed_fp, via, acked, ref_id, ref_fp, agent_id)
+			VALUES(?, ?, ?, ?, ?, nullif(?, ''), ?, nullif(?, ''), '', ?, ?, nullif(?, ''), 1, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, nullif(?, ''), ?, ?, 1, ?, ?, nullif(?, ''))`
+
+const historyInboxTopic = `UPDATE inbox SET topic=nullif(?,''),topic_event=nullif(?,''),quote=nullif(?,''),topic_done=? WHERE id=?`
+
+type historyInboxStatements struct {
+	insert, topic, erase *sql.Stmt
+}
+
+func (s *store) historyInboxStatements() historyInboxStatements {
+	return historyInboxStatements{s.db.hot(historyInboxInsert), s.db.hot(historyInboxTopic), s.db.hot(eraseArrival)}
+}
+
 func (s *store) addHistoryInbox(in envelope.Inner, at int64, claimedFP, via, carrier string, fromQuarantine bool, also func(*sql.Tx) error, guards ...func(*sql.Tx) error) (string, error) {
-	tx, err := s.db.Begin()
+	return s.addHistoryInboxWithEntry(context.Background(), nil, in, at, claimedFP, via, carrier, fromQuarantine, also, guards...)
+}
+
+func (a *Agent) addHistoryInbox(ctx context.Context, in envelope.Inner, at int64, claimedFP, via, carrier string, fromQuarantine bool, also func(*sql.Tx) error, guards ...func(*sql.Tx) error) (string, error) {
+	return a.store.addHistoryInboxWithEntry(ctx, archiveEntry(ctx, carrier), in, at, claimedFP, via, carrier, fromQuarantine, also, guards...)
+}
+
+func (s *store) addHistoryInboxWithEntry(ctx context.Context, entry *archiveImportEntry, in envelope.Inner, at int64, claimedFP, via, carrier string, fromQuarantine bool, also func(*sql.Tx) error, guards ...func(*sql.Tx) error) (string, error) {
+	// Prepared once, before the transaction takes the one writer (store.go).
+	st := s.historyInboxStatements()
+	tx, err := entry.begin(ctx, s)
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
+	result, err := addHistoryInboxIn(tx, st, in, at, claimedFP, via, carrier, fromQuarantine, also, guards...)
+	if err != nil {
+		return "", err
+	}
+	return result, s.done(entry.commit(tx))
+}
+
+func addHistoryInboxIn(tx *sql.Tx, st historyInboxStatements, in envelope.Inner, at int64, claimedFP, via, carrier string, fromQuarantine bool, also func(*sql.Tx) error, guards ...func(*sql.Tx) error) (string, error) {
 	if err := historyRecoveryCheck(tx, via, carrier); err != nil {
 		return "", err
 	}
@@ -400,15 +441,13 @@ func (s *store) addHistoryInbox(in envelope.Inner, at int64, claimedFP, via, car
 		}
 		in = tombstoned(tx, in, claimedFP) // history of a deleted message carries no text
 		refID, refFP := refCols(in.Ref)
-		res, err := tx.Exec(`INSERT OR IGNORE INTO inbox(id, sender, ts, kind, body, reply_to, received_at, status, state,
-			conv, lid, sub, replica, origin, emotion, target, content_hash, received_ms, pid, claimed_fp, via, acked, ref_id, ref_fp, agent_id)
-			VALUES(?, ?, ?, ?, ?, nullif(?, ''), ?, nullif(?, ''), '', ?, ?, nullif(?, ''), 1, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, nullif(?, ''), ?, ?, 1, ?, ?, nullif(?, ''))`,
+		res, err := execHot(tx, st.insert, historyInboxInsert,
 			in.ID, in.From, in.TS, in.Kind, in.Body, in.ReplyTo, in.TS, in.Status,
 			in.Conv, in.LID, in.Sub, in.Origin, in.Emotion, targetJSON(in.Target), contentHash(in), at, in.PID, claimedFP, via, refID, refFP, in.AgentID)
 		if err != nil {
 			return "", err
 		}
-		if _, err := tx.Exec(`UPDATE inbox SET topic=nullif(?,''),topic_event=nullif(?,''),quote=nullif(?,''),topic_done=? WHERE id=?`, in.Topic, topicEventJSON(in.TopicEvent), in.Quote, in.TopicDone, in.ID); err != nil {
+		if _, err := execHot(tx, st.topic, historyInboxTopic, in.Topic, topicEventJSON(in.TopicEvent), in.Quote, in.TopicDone, in.ID); err != nil {
 			return "", err
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
@@ -440,7 +479,7 @@ func (s *store) addHistoryInbox(in envelope.Inner, at int64, claimedFP, via, car
 					return "", err
 				}
 			}
-			if err := eraseArrivalIn(tx, in.ID); err != nil { // history of a turn deleted here keeps no text (convclear.go)
+			if _, err := execHot(tx, st.erase, eraseArrival, in.ID); err != nil { // history of a turn deleted here keeps no text (convclear.go)
 				return "", err
 			}
 		}
@@ -458,7 +497,7 @@ func (s *store) addHistoryInbox(in envelope.Inner, at int64, claimedFP, via, car
 	if _, err := tx.Exec(`INSERT INTO history_receipts(id,acked) VALUES(?,0) ON CONFLICT(id) DO UPDATE SET acked=0`, carrier); err != nil {
 		return "", err
 	}
-	return result, s.done(tx.Commit())
+	return result, nil
 }
 
 // historyBlob starts the placeholder blob id of a file known from history

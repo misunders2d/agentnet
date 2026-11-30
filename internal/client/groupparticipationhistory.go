@@ -486,7 +486,7 @@ func (a *Agent) admitGroupParticipationHistory(ctx context.Context, env envelope
 	}
 	var admittedEvent *protocol.ParticipationEvent
 	var admissionErr error
-	result, err := a.store.addHistoryInbox(item.inner(in.Conv), item.At, item.FromKey, env.From, env.ID, fromQuarantine, func(tx *sql.Tx) error {
+	result, err := a.addHistoryInbox(ctx, item.inner(in.Conv), item.At, item.FromKey, env.From, env.ID, fromQuarantine, func(tx *sql.Tx) error {
 		ev := admittedEvent
 		var e error
 		if item.Human != nil && item.GroupHistory == nil {

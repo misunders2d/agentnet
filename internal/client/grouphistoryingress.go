@@ -108,7 +108,7 @@ func (a *Agent) admitGroupHistory(ctx context.Context, env envelope.Envelope, in
 	}
 	// Parent absence is deliberate selected-history context, never a fetch or
 	// authority failure. The original logical ReplyTo is preserved as a claim.
-	_, err = a.store.addHistoryInbox(item.inner(in.Conv), item.At, item.FromKey, env.From, env.ID, fromQuarantine, func(tx *sql.Tx) error {
+	err = a.storeHistoryItem(ctx, env, item.inner(in.Conv), item.At, item.FromKey, fromQuarantine, func(tx *sql.Tx) error {
 		// A selected import remains unstamped. A verified current own live
 		// forwarding copy preserves that exact admission, never today's guess.
 		current, e := groupTurnPacketIn(tx, in.Conv)
@@ -127,14 +127,12 @@ func (a *Agent) admitGroupHistory(ctx context.Context, env envelope.Envelope, in
 		}
 		_, e = tx.Exec(`UPDATE inbox SET group_admission=? WHERE id=?`, item.GroupAdmission, item.ID)
 		return e
+	}, func(string) {
+		a.convWork.due(convRetry)
+		a.kickNow()
 	}, func(tx *sql.Tx) error { return check(tx) })
 	if errors.Is(err, ErrSharedTopicTitleConflict) {
 		return hold(reasonInvalid, err.Error())
 	}
-	if err != nil {
-		return err
-	}
-	a.convWork.due(convRetry)
-	a.kickNow()
-	return nil
+	return err
 }

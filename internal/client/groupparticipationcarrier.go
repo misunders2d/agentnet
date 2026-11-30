@@ -474,7 +474,7 @@ func (a *Agent) admitGroupVisitorCarrier(ctx context.Context, env envelope.Envel
 		}
 		return hold(reasonInvalid, err.Error())
 	}
-	result, err := a.store.addConvInbox(in, sender.Fingerprint(), "", fromQuarantine, func(tx *sql.Tx) error {
+	result, err := a.addArchiveConvInbox(ctx, in, sender.Fingerprint(), fromQuarantine, func(tx *sql.Tx) error {
 		_, e := tx.Exec(`UPDATE inbox SET read_at=? WHERE id=?`, time.Now().Unix(), in.ID)
 		return e
 	})
