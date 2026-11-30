@@ -38,9 +38,9 @@ import (
 // Controls stay out of chat history. An authorized revision of a request
 // can inform its first claim or queue a correction to its exact run. The
 // signed original text remains available as execution evidence. A
-// retraction never cancels or reruns anything and recalls nothing already
-// read, saved or given to an agent. It hides the text and files here and
-// drops this device's cached ciphertext of the target's files (saved
+// retraction retires unstarted requests, leaves running jobs alone, and
+// recalls nothing already read, saved or given to an agent. It hides the text
+// and files here and drops this device's cached ciphertext of the target's files (saved
 // files are the person's).
 
 // Controls is what controls did to one message, as this device resolves
@@ -231,8 +231,8 @@ func (a *Agent) Revise(ctx context.Context, ref ControlRef, text string) (Contro
 }
 
 // Retract marks a message this device's person sent as deleted wherever it
-// is held. It stops nothing: a job it started keeps running, and what was
-// read, saved or given to an agent stays with whoever has it.
+// is held. An unstarted request is retired. A job it started keeps running,
+// and what was read, saved or given to an agent stays with whoever has it.
 func (a *Agent) Retract(ctx context.Context, ref ControlRef, reason string) (ControlSent, error) {
 	if len(reason) > envelope.MaxReasonBytes {
 		return ControlSent{}, fmt.Errorf("a reason is at most %d bytes", envelope.MaxReasonBytes)
@@ -911,8 +911,8 @@ func (s *store) addControlInbox(in envelope.Inner, verifiedBy string, fromQuaran
 	return s.done(tx.Commit())
 }
 
-// addRetractionInbox is addControlInbox for an authorized retraction of ref:
-// the text it deletes goes in the same transaction (redactRetractedText).
+// addRetractionInbox applies an authorized device retraction in the same
+// transaction that stores the control.
 func (s *store) addRetractionInbox(in envelope.Inner, verifiedBy string, fromQuarantine bool, ref ControlRef, self string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -922,7 +922,7 @@ func (s *store) addRetractionInbox(in envelope.Inner, verifiedBy string, fromQua
 	if err := addControlInboxIn(tx, in, verifiedBy, fromQuarantine); err != nil {
 		return err
 	}
-	if err := redactRetractedText(tx, ref, self); err != nil {
+	if err := applyRetractionRows(tx, ref, self); err != nil {
 		return err
 	}
 	return s.done(tx.Commit())
@@ -1063,6 +1063,8 @@ func (a *Agent) admitControl(ctx context.Context, env envelope.Envelope, in enve
 		}
 		a.dropCache(ref)
 		a.redactRetracted(ref)
+		a.wakeStatus()
+		a.wakeWorker()
 		return nil
 	}
 	root, _, found, err := a.store.conversation(in.Conv)
@@ -1226,8 +1228,8 @@ func (a *Agent) admitControl(ctx context.Context, env envelope.Envelope, in enve
 		if e := insertCopies(tx, forward); e != nil {
 			return e
 		}
-		if in.Sub == envelope.SubRetraction { // its text goes with it (applyRetraction does the rest)
-			return redactRetractedText(tx, ControlRef{Conv: in.Conv, ID: in.Ref.ID, Fingerprint: in.Ref.Fingerprint}, a.Self().Fingerprint())
+		if in.Sub == envelope.SubRetraction {
+			return redactRetractionIn(tx, in, a.Self().Fingerprint())
 		}
 		return queueRunningRequestEdit(tx, in, sender.Fingerprint())
 	}
@@ -1828,14 +1830,20 @@ func controlAuthorized(q dbq, m dmMembers, in envelope.Inner, author string) (re
 // is refused (held diagnostic control_target_person_mismatch).
 const controlOtherPerson = "only the person who sent a message edits or deletes it"
 
-// redactRetractionIn is applyRetraction's text part, run inside the
-// transaction that stores in: a stored deletion never sits beside its text.
-// The rest (requests, cached files, history copies) follows the commit.
+// redactRetractionIn applies the row changes inside the transaction that
+// stores the control. Cached files and history copies follow the commit.
 func redactRetractionIn(q execer, in envelope.Inner, self string) error {
 	if in.Sub != envelope.SubRetraction || in.Ref == nil {
 		return nil
 	}
-	return redactRetractedText(q, ControlRef{Conv: in.Conv, ID: in.Ref.ID, Fingerprint: in.Ref.Fingerprint}, self)
+	return applyRetractionRows(q, ControlRef{Conv: in.Conv, ID: in.Ref.ID, Fingerprint: in.Ref.Fingerprint}, self)
+}
+
+func applyRetractionRows(q execer, ref ControlRef, self string) error {
+	if err := retireRetractedRequest(q, ref); err != nil {
+		return err
+	}
+	return redactRetractedText(q, ref, self)
 }
 
 // applyRetraction does what an authorized, stored retraction does here.
@@ -1849,6 +1857,8 @@ func (a *Agent) applyRetraction(in envelope.Inner) {
 	}
 	a.dropCache(ref)
 	a.redactRetracted(ref)
+	a.wakeStatus()
+	a.wakeWorker()
 }
 
 // personOfKeyIn is the member person a device key belongs to, current or

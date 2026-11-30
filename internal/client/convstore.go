@@ -275,7 +275,15 @@ func addConvInboxTx(tx *sql.Tx, st txStmts, in envelope.Inner, verifiedBy, state
 	// requester and their other devices had no word that it waits here.
 	due := statusDue(state, in.Kind)
 	duplicate := ""
-	if proposal, prior, err := claimProposalChoice(tx, in, verifiedBy); err != nil {
+	retracted, err := requestAlreadyRetracted(tx, in, verifiedBy)
+	if err != nil {
+		return "", false, err
+	}
+	if retracted {
+		if state != "" {
+			state = stateNotRun
+		}
+	} else if proposal, prior, err := claimProposalChoice(tx, in, verifiedBy); err != nil {
 		return "", false, err
 	} else if proposal != "" {
 		duplicate = prior
@@ -301,7 +309,11 @@ func addConvInboxTx(tx *sql.Tx, st txStmts, in envelope.Inner, verifiedBy, state
 	if n, _ := inserted.RowsAffected(); n == 0 {
 		return admittedAgain, false, nil // this envelope id is stored already
 	}
-	if duplicate != "" {
+	if retracted && state == stateNotRun {
+		if _, err := tx.Exec(`UPDATE inbox SET detail=? WHERE id=?`, retiredRequestDetail, in.ID); err != nil {
+			return "", false, err
+		}
+	} else if duplicate != "" {
 		if _, err := tx.Exec(`UPDATE inbox SET detail=? WHERE id=?`, "that proposal was confirmed already, as task "+duplicate+": not run twice", in.ID); err != nil {
 			return "", false, err
 		}
@@ -341,8 +353,10 @@ func addConvInboxTx(tx *sql.Tx, st txStmts, in envelope.Inner, verifiedBy, state
 	if err := recordRoomContext(tx, in, verifiedBy, in.To); err != nil {
 		return "", false, err
 	}
-	if err := bindReplyReceiverInput(tx, in, verifiedBy); err != nil {
-		return "", false, err
+	if !retracted {
+		if err := bindReplyReceiverInput(tx, in, verifiedBy); err != nil {
+			return "", false, err
+		}
 	}
 	if err := eraseLateIn(tx, in.ID); err != nil { // a turn sent before this chat was deleted here (convclear.go)
 		return "", false, err
@@ -711,6 +725,14 @@ func addConvOutboxTx(tx *sql.Tx, copies []outCopy, local envelope.Inner, claim f
 	if len(selected) > 0 {
 		if err := bindReplyReceiver(tx, selected[0], originals); err != nil {
 			return err
+		}
+	}
+	if len(copies) > 0 {
+		in := copies[0].in
+		if in.Sub == envelope.SubRetraction && in.Ref != nil {
+			if err := retireRetractedRequest(tx, ControlRef{Conv: in.Conv, ID: in.Ref.ID, Fingerprint: in.Ref.Fingerprint}); err != nil {
+				return err
+			}
 		}
 	}
 	if jobKey != "" {

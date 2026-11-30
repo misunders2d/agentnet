@@ -4937,3 +4937,19 @@ accepts, every device converges, another person's device is refused, a replay
 signs nothing again) and `TestInviteDeclinedFromAnotherOwnDevice`.
 Not run: WebKitGTK/WebView2 or a real phone, and a live two-device run
 through the browser engine (its route is covered by the engine check only).
+
+## Deleted requests leave pending topics
+
+The pending menu and open sheet reuse the current message projection,
+including the local deletion and its existing failure recovery. This follows
+the previously inspected Telegram Web A `deleteMessages` flow at
+`f67a40879a7d78c2683ec5a296cf55bc22417d56`
+([messages.ts](https://github.com/Ajaxy/telegram-tt/blob/f67a40879a7d78c2683ec5a296cf55bc22417d56/src/global/actions/api/messages.ts#L1203)).
+AgentNet stores an unstarted request's terminal state with its authorized
+deletion and uses the existing control and execution-status sync.
+
+`TestTopicPendingRequestsComicRendered` keeps both summary IDs stale while
+the chat update deletes one message and removes the other. The open sheet
+loses both navigation buttons and the topic menu drops its pending entry.
+The four fixtures cover group and direct-agent views at 390 and 1280 px
+on Linux Chromium.

@@ -544,6 +544,23 @@ const server = http.createServer((req, res) => {
           assert.equal(await composer.inputValue(),'Draft survives pending request navigation',tag+': draft remains in the bound conversation');
           await shot('pending-focused');
           assert.equal((await page.evaluate(()=>fixture.requests.filter(r=>r.body&&r.path!='/api/refresh'&&r.path!='/api/topic/transfer/location'&&!(r.path==='/api/act'&&r.body.do==='read')))).length,0,tag+': navigation sends no grants/retries/cancel/topic decisions');
+          await current().click();
+          await page.getByRole('menuitem',{name:'Show pending requests (2)',exact:true}).click();
+          await pending.waitFor();
+          await page.evaluate(()=>{
+            fixture.thread.messages.find(m=>m.id===fixture.topics[0].id).deleted=true;
+            fixture.thread.messages=fixture.thread.messages.filter(m=>m.id!=='b'.repeat(32));
+            // Keep both summary IDs stale while the exact view changes.
+            refreshFixture();
+          });
+          await pending.getByText('No pending requests remain in this topic.',{exact:true}).waitFor();
+          assert.equal(await pending.getByRole('button',{name:/Open pending/}).count(),0,tag+': deleted and missing rows offer no open targets');
+          await shot('pending-retired');
+          await page.keyboard.press('Escape');
+          await pending.waitFor({state:'hidden'});
+          await current().click();
+          assert.equal(await page.getByRole('menuitem',{name:/Show pending requests/}).count(),0,tag+': stale IDs do not keep the pending menu');
+          await page.keyboard.press('Escape');
           await page.evaluate(()=>resolvePending());
           await page.waitForTimeout(100);
           await current().click();

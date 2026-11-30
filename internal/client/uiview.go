@@ -79,6 +79,7 @@ type threadRow struct {
 	execStale   bool    // that report may be old news (ExecView.Stale)
 	key         string  // admitted original author key, including own-history replicas
 	preview     *string // edited/deleted display, resolved in the existing controls pass
+	deleted     bool
 	in          bool
 	kind        string
 	state       string
@@ -173,6 +174,7 @@ func (a *Agent) peerThreadGroups(peer string) ([][]string, map[string]threadRow,
 		if display.Deleted {
 			line := "Message deleted"
 			r.preview = &line
+			r.deleted = true
 		} else if display.Edited {
 			line := BodyPreview(display.Text)
 			r.preview = &line

@@ -707,9 +707,9 @@ const replyCloses = (r) => (r.kind === "answer" || r.kind === "result") && r.sta
 const topicExecutionClosed = new Set(["done", "answered", "failed", "timeout", "cancelled", "stopped", "declined", "resolved", "not_run", "proposal", "unavailable"]);
 const topicRequest = (k) => k === "question" || k === "task";
 // topicOpen: one message keeps its topic pending (client topicOpen).
-const topicOpen = (r, replied) => r.notice ? r.state === "needs_human"
+const topicOpen = (r, replied) => !r.deleted && (r.notice ? r.state === "needs_human"
   : r.in || r.localJob ? !r.selected && (topicOpenIn.has(r.state) || r.state === "interrupted" && topicRequest(r.kind)) // interrupted: waits for the person (client reviewStates)
-  : topicRequest(r.kind) && !replied && !r.replied && !topicUndelivered.has(r.state) && !topicExecutionClosed.has(r.execState);
+  : topicRequest(r.kind) && !replied && !r.replied && !topicUndelivered.has(r.state) && !topicExecutionClosed.has(r.execState));
 const pendingTopicRows = g => {
   const replied = new Set(g.filter(r => r.in && r.reply_to && r.status !== "progress").map(r => r.reply_to));
   return g.flatMap((r,i) => topicOpen(r,replied.has(r.id)) ? [i] : []);
@@ -797,7 +797,7 @@ function summarizeChatTopicView(conv,msgs,locals,now,main,assigned=null) {
  for(const m of msgs){if(m.sub)continue;if(m.topic_event){if(!main)events.set(m.topic,[...(events.get(m.topic)||[]),m]);continue;}const id=assigned.get(m.lid)||"";if(main?!id:!!id)groups.set(id,[...(groups.get(id)||[]),m]);}
  for(const [id,g] of groups){sortChatTurns(g);const first=anchors.get(id)||g[0],last=g.at(-1),local=locals.get(conv+"/"+id)||{};let shared={},by="",autoTitle=bodyPreview(first.body),namedBy=null;
   const aliases=new Map();for(const m of g){if(m.id)aliases.set(m.id,m.lid);for(const c of m.copies||[])if(c.id)aliases.set(c.id,m.lid);}
-  const facts=g.map(m=>{const job=m.job||"",state=job||m.state||"";return {id:m.lid,reply_to:aliases.get(m.reply_to)||m.reply_to||"",at:chatSent(m),kind:m.kind,status:m.status||"",topic_done:!!m.topic_done,in:!!job&&!m.to||["answer","result"].includes(m.kind),state,localJob:!!job,execState:m.exec?.state||"",execStale:!!m.exec?.stale};});
+  const facts=g.map(m=>{const job=m.job||"",state=job||m.state||"";return {id:m.lid,reply_to:aliases.get(m.reply_to)||m.reply_to||"",at:chatSent(m),kind:m.kind,status:m.status||"",topic_done:!!m.topic_done,in:!!job&&!m.to||["answer","result"].includes(m.kind),state,localJob:!!job,execState:m.exec?.state||"",execStale:!!m.exec?.stale,deleted:m.deleted};});
   for(const m of sortChatEvents(events.get(id)||[])){
    if(wire.agentTopicOrganization(m)&&(!namedBy||chatOrder(m,namedBy)<0)){const title=topicOrganizationNoticeTitle(id,m.body);if(title){autoTitle=title;namedBy=m;}}
    if(!["done","open"].includes(m.topic_event.action))continue;const seen=new Set(m.topic_event.seen||[]);if(g.every(r=>seen.has(r.lid))){shared={mark:m.topic_event.action,mark_at:chatSent(m),mark_count:g.length};by=m.from||"";}else{shared={};by="";}
@@ -2159,10 +2159,14 @@ export class Engine {
     for(const c of [...view.inbox,...view.outbox])if(c.control&&c.sub===wire.SubRetraction&&c.ref){const key=(c.conv||"")+"/"+c.ref.fingerprint+"/"+c.ref.id,list=view.attentionRetractions.get(key)||[];list.push(c);view.attentionRetractions.set(key,list);}
     return view;
   }
-  attentionFields(m,view,out=!!m.to||!!m.own) {
-    const ref=this.attentionRef(m);if(!ref||m.deleted||this.erasedRow(m))return {unread:false};
+  retractedInView(m,view,ref=this.attentionRef(m)) {
+    if(m.deleted)return true;
+    if(!ref||!view)return false;
     const controls=view.attentionRetractions?.get(ref.conv+"/"+ref.fingerprint+"/"+ref.lid)||[],person=view.fpPersons?.get(ref.fingerprint);
-    if(this.retractedBy({...m,fp:ref.fingerprint},controls,person))return {unread:false};
+    return controls.length>0&&this.retractedBy({...m,fp:ref.fingerprint},controls,person);
+  }
+  attentionFields(m,view,out=!!m.to||!!m.own) {
+    const ref=this.attentionRef(m);if(!ref||this.retractedInView(m,view,ref)||this.erasedRow(m))return {unread:false};
     const mark=view.attention.get(this.attentionKey(view.attentionOwner?.person,ref));
     if(mark)return mark.state==="unread"?{unread:true,attention:{rev:mark.rev,writer:mark.writer}}:{unread:false};
     return {unread:!out&&!m.read};
@@ -5103,7 +5107,7 @@ export class Engine {
         const controls=textControls.get(m.peer+"/"+m.author_fp+"/"+m.id);
         if(controls){
           const display=this.controlsOn(controls,m.author_fp,c=>c.preview_author,()=>"",()=>false);
-          if(display.deleted)m.preview_line="Message deleted";
+          if(display.deleted){m.preview_line="Message deleted";m.deleted=true;}
           else if(display.edited)m.preview_line=bodyPreview(display.text || "");
         }
       }
@@ -5145,11 +5149,11 @@ export class Engine {
     // (replyV1: "answered") was answered by hand, the Go client's "manual".
     const state = (m) => notice(m) ? (m.resolved ? "resolved" : "needs_human") : m.dir === "in" && topicRequest(m.kind) && m.state === "answered" ? "manual" : m.state || "";
     const facts = g.map((m) => ({ id: m.id, reply_to: m.reply_to || "", at: Math.floor(m.at / 1000), in: m.dir === "in", kind: m.kind,
-      state: state(m), replied:!!m.original_replied, status: m.status || "", topic_done:!!m.topic_done, notice: notice(m), selected: false, execState:m.exec?.state||"", execStale:!!m.exec?.stale }));
+      state: state(m), replied:!!m.original_replied, status: m.status || "", topic_done:!!m.topic_done, notice: notice(m), selected: false, execState:m.exec?.state||"", execStale:!!m.exec?.stale, deleted:m.deleted }));
     const v = deriveTopic(facts, local, now), concluded = v.conclusion ? g.find((m) => m.id === v.conclusion) : null;
     const destination=first.destination;
     const t = { id: g[0].display_topic||first.id, peer: first.peer, title: line(first), last: line(last), last_at: iso(last.at), count: g.length, ...(destination?{agent_id:destination.agent_id||"",agent_host:destination.host,agent_key:destination.fingerprint,agent_legacy:!destination.agent_id&&g.some(m=>["question","task","answer","result"].includes(m.kind)||m.status==="progress")}:{}),
-      review: g.filter((m) => m.dir === "in" && m.state === "held").length, unread: g.filter((m) => m.personal_attention?.unread).length, running: 0,
+      review: g.filter((m) => m.dir === "in" && m.state === "held" && !m.deleted).length, unread: g.filter((m) => m.personal_attention?.unread).length, running: 0,
       waiting: pendingTopicRows(facts).some(i=>!facts[i].in),
       key_changed: !!(pin && pin.pending), notices: g.filter((m) => m.dir === "in" && notice(m) && !m.resolved).length, notice_only: g.every(notice),
       state: v.state, pending: v.pending, quiet_since: iso(v.quiet_since * 1000), ...(v.done_by ? { done_by: v.done_by } : {}),
@@ -5355,7 +5359,7 @@ export class Engine {
     msgs=msgs.map(m=>{
       const fp=m.to?this.fp:m.fp||(m.history?m.claimed_key:"");
       const exec=!m.excerpt_pid&&topicRequest(m.kind)&&m.target&&fp?this.execOn(controls.filter(c=>c.ref?.id===m.lid&&c.ref.fingerprint===fp&&c.from===m.target.address),m.target.address,false):undefined;
-      return {...m,...(m.to?{from:this.address}:{}),exec};
+      return {...m,...(m.to?{from:this.address}:{}),exec,deleted:this.retractedInView(m,read)};
     });
     assigned ||= chatTopicAssignments(msgs);
     const ids=[...new Set(assigned.values())].filter(id=>wire.validID(id)),scope=await mainTopicScope(conv);
@@ -7928,7 +7932,10 @@ export class Engine {
     // this DM's channel here, never used to route anything.
     if (env.attn && !own) rec.attn = env.chan === (await wire.notifyChannel(n.conv, this.fp)) ? "ok" : "mismatch";
     if (n.sub === wire.SubDriveSpace) rec.read = true; // a quiet record: never unread, shown or alerting
-    if (rec.kind === "message" && rec.body && (await this.tombstoned(rec))) rec.body = ""; // deleted before it got here: no plain text is stored
+    if ((rec.kind === "message" && rec.body || rec.state === "conv_held") && await this.tombstoned(rec)) {
+      if (rec.state === "conv_held") rec.state = "not_run";
+      else rec.body = "";
+    }
     const forwards = own ? [] : await this.forwardStale(n, env, pin, conv || { root: n.root }, admission);
     const result=[...ops, { s: "inbox", k: env.id, v: rec }, { s: "lids", k: key, v: { id: env.id, hash } }, ...forwards.map((r) => ({ s: "outbox", k: r.id, v: r }))];
     if(organizationChecks.length)result.checks=organizationChecks;return result;
@@ -9802,7 +9809,14 @@ export class Engine {
   // Details. Files' cached ciphertext is dropCached's business.
   async blankRetracted(target, store, checks = []) {
     const key = target.conv ? target.lid : target.id, fp = store === "outbox" ? this.fp : target.fp || this.fp, conv = target.conv || "";
-    if (["question","task"].includes(target.kind)) return this.cancelRequestCopies(conv,{id:key,fingerprint:fp},checks);
+    if (topicRequest(target.kind)) {
+      const ops = await this.cancelRequestCopies(conv,{id:key,fingerprint:fp},checks);
+      if (store === "inbox") {
+        const row = await this.groupRead(checks,store,target.id);
+        if (row && ["held","conv_held"].includes(row.state)) ops.push({s:store,k:row.id,v:{...row,state:"not_run"}});
+      }
+      return ops;
+    }
     if (target.kind !== "message") return [];
     const ops = [];
     const rows = [...(await this.store.all("inbox")).map((r) => ({ r, s: "inbox" })), ...(await this.store.all("outbox")).map((r) => ({ r, s: "outbox" }))];
@@ -10805,7 +10819,7 @@ export class Engine {
       const originals = member ? [] : [...(await this.dmMembers(c, null, [], null, null, read)).values()];
       if (!member) msgs = msgs.filter(m => m.sub !== "event" || participations.some(p => p.pid === m.pid && (p.role !== "human" || p.host?.address === this.address && p.host.fingerprint === this.fp || p.decision && ["active", "dismissed"].includes(p.state))));
       msgs = await this.oneRowPerRecord(msgs, new Map(participations.filter(p => p.role === "human").map(p => [p.pid, p])));
-      this.needsYouOf(c.id, participations, msgs, inbox.filter((r) => r.control && r.conv === c.id), needsYou, heldTurns, words, privateReports, { inbox, outbox });
+      this.needsYouOf(c.id, participations, msgs, inbox.filter((r) => r.control && r.conv === c.id), needsYou, heldTurns, words, privateReports, read);
       if (this.erasedConv(c.id) && !msgs.some((m) => !m.sub)) continue; // deleted here, and no later turn: not listed until one comes
       for (const info of participations.filter(p => p.role !== "human")) {
         if (!info.host) continue;
@@ -10832,7 +10846,7 @@ export class Engine {
         title: msgs[0] ? line(msgs[0]) : "", last: msgs.length ? wire.topicOrganization(msgs.at(-1).topic_event)?await this.topicOrganizationNotice(c.id,msgs.at(-1).topic):line(msgs.at(-1)) : "",
         ...(msgs.length ? {last_id:previewMessageID(msgs,msgs.at(-1))} : {}),
         last_at: iso(msgs.length ? msgs[msgs.length - 1].at : c.created * 1000),
-        unread: [...presented.values()].filter(m=>m.unread&&!m.deleted).length, held: msgs.filter((m) => this.heldOpen(m, msgs)).length,
+        unread: [...presented.values()].filter(m=>m.unread&&!m.deleted).length, held: msgs.filter((m) => this.heldOpen(m, msgs) && !this.retractedInView(m,read)).length,
         waiting: msgs.filter((m) => !!m.to && (m.delivery || m.state) === "waiting").length,
         guests: participations.filter((p) => p.state === "active").length, decide: 0, // who is present to help; decisions counted below
         ...(last ? { last_event: last } : {}) });
@@ -10850,7 +10864,7 @@ export class Engine {
         }
       }
       const parts=await this.participationsOf({id:conv,kind:"group",root:g.root},read).catch(()=>[]),last=visible.length?this.lastEvent(visible.at(-1),view.members):undefined;
-      this.needsYouOf(conv,parts,visible,inbox.filter(r=>r.control&&r.conv===conv),needsYou,heldTurns,words,privateReports,{inbox,outbox});
+      this.needsYouOf(conv,parts,visible,inbox.filter(r=>r.control&&r.conv===conv),needsYou,heldTurns,words,privateReports,read);
       const hiddenHere=this.erasedConv(conv)&&!visible.some(m=>!m.sub);
       if(packet.state.title==="My agents"&&!view.frozen&&view.members?.length===1&&view.members[0].person===this.me?.person){
         const best=hiddenHere?myAgentsDeleted:myAgents;
@@ -12612,7 +12626,7 @@ export class Engine {
   // is read-only: decided on decide_on, never here or by opening it. Person
   // turns held for the person go to held: they are answered here. Its
   // sentences name devices with words (peerWordsFn), never the address.
-  needsYouOf(conv, infos, msgs, ctls, needsYou, held, words = (a) => a, reports = [], rows = { inbox: [], outbox: [] }) {
+  needsYouOf(conv, infos, msgs, ctls, needsYou, held, words = (a) => a, reports = [], read = null) {
     const mine = (h) => !!h && !!this.me && h.person === this.me.person && h.address !== this.address;
     for (const info of infos) {
       if (info.host && this.revokedRecipientKeys?.has(info.host.address + "/" + info.host.fingerprint)) continue;
@@ -12631,14 +12645,14 @@ export class Engine {
       // it, which applies it as its own person's (MEL-864).
       // A decision sent from here no longer needs the person; a refusal
       // lists it again with its reason (client.hostInvites).
-      const decidable = this.ownAgentElsewhere(info), sent = decidable ? this.inviteDecisionOf(info.pid, rows.inbox, rows.outbox) : null;
+      const decidable = this.ownAgentElsewhere(info), sent = decidable ? this.inviteDecisionOf(info.pid, read?.inbox || [], read?.outbox || []) : null;
       if (sent && !sent.refused) continue;
       needsYou.push({ reason: "agent_invite", conv, pid: info.pid, peer: info.inviter ? info.inviter.address : "", why: sent ? words(info.host.address) + " did not apply your decision: " + sent.refused : (info.inviter ? info.inviter.label : "Someone") + " invited your agent on " + words(info.host.address) + (decidable ? ". Nothing runs unless you accept." : ". Decide there: this browser runs no agent."),
         excerpt: firstLine(info.note), at: first ? iso(first.at) : isoClaim(info.invited) || iso(this.now()), ...(decidable ? { actions: ["accept", "decline"] } : { decide_on: info.host.address }) });
     }
     for (const m of msgs) {
       if (m.state === "conv_held") {
-        if (this.heldOpen(m, msgs)) held.push({ reason: "person_turn", actions: ["resolve"], conv, ...(m.pid ? { pid: m.pid } : {}), id: m.id, peer: m.from, kind: m.kind, why: "Held for you: nothing runs it. Answer here if you want to.", excerpt: firstLine(maskSpoilers(m.body || "")), at: iso(m.at), ...(m.read ? {} : { unread: true }) });
+        if (this.heldOpen(m, msgs) && !this.retractedInView(m,read)) held.push({ reason: "person_turn", actions: ["resolve"], conv, ...(m.pid ? { pid: m.pid } : {}), id: m.id, peer: m.from, kind: m.kind, why: "Held for you: nothing runs it. Answer here if you want to.", excerpt: firstLine(maskSpoilers(m.body || "")), at: iso(m.at), ...(m.read ? {} : { unread: true }) });
         continue;
       }
       const info = m.pid && m.target && ["question", "task"].includes(m.kind) ? infos.find((p) => p.pid === m.pid) : null;
@@ -12647,6 +12661,7 @@ export class Engine {
       const answered = msgs.some((r) => r.fp && r.reply_to === m.id && replyCloses(r));
       const e = this.execOn(ctls.filter((x) => x.sub === wire.SubStatus && x.ref && x.ref.id === m.lid && x.ref.fingerprint === fp && x.from === m.target.address), m.target.address, answered);
       if (!e || !["awaiting", "needs_human", "interrupted", "running"].includes(e.state)) continue; // client.PageReview's states
+      if (e.state === "awaiting" && this.retractedInView(m,read)) continue;
       // A decision waits there only while its host's word is current: a
       // stale word (the host not connected now, suspended until it
       // updates, or a run past EXEC_RUNNING_MAX_AGE) reports no result
