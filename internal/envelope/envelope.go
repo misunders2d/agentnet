@@ -372,6 +372,11 @@ type Decision struct {
 	Attempt int64  `json:"attempt"`
 	Text    string `json:"text,omitempty"`
 	Report  string `json:"report,omitempty"` // the report message the operator acted on
+	// Invite, when set, makes this the host person's own decision on an
+	// agent invitation from another of their devices: Ref.ID is the
+	// participation, Ref.Fingerprint the host's key, Invite the exact
+	// invitation's hash; Action is accept or decline, Expect "invited".
+	Invite string `json:"invite,omitempty"`
 }
 
 // Decision actions.
@@ -627,7 +632,8 @@ func checkVersion3(in Inner) error {
 		var r Decision
 		if in.Conv != "" || dec.Decode(&r) != nil || !decisionActions[r.Action] || !validStateToken(r.Expect) || r.Attempt < 0 ||
 			len(r.Text) > MaxDecisionText || !utf8.ValidString(r.Text) || (r.Report != "" && !validID(r.Report)) ||
-			((r.Action == "reply" || r.Action == "decline" || r.Action == "continue") && strings.TrimSpace(r.Text) == "") {
+			(r.Invite == "" && (r.Action == "reply" || r.Action == "decline" || r.Action == "continue") && strings.TrimSpace(r.Text) == "") ||
+			(r.Invite != "" && (!protocol.ValidHash(r.Invite) || r.Action != "accept" && r.Action != "decline" || r.Expect != "invited" || r.Attempt != 0 || r.Report != "" || r.Text != "")) {
 			return errors.New("malformed decision")
 		}
 	case SubClear:
