@@ -1,5 +1,37 @@
 # Next-release interaction coverage and responsiveness
 
+## MEL-867 reply to an agent in a DM or group
+
+Telegram routes a group reply to the addressed bot under Privacy Mode, even
+without a typed mention. Telegram's routing service is closed source. The
+counterpart was checked against the [Telegram Bot FAQ](https://core.telegram.org/bots/faq#what-messages-will-my-bot-get).
+
+AgentNet reuses its existing **Reply**, **Asking**, and **Don’t ask**
+controls. It shows the verified author as an explicit, removable recipient
+before sending, and uses the manual tag's normal question endpoint.
+
+| Control or state | Expected local feedback and send |
+| --- | --- |
+| **Reply** on another person's agent turn | Show the quote and the verified author's removable **Asking** chip. Selecting Reply performs no send. An agent-to-agent turn tags its author, including when its recipient is a different agent. |
+| **Don’t ask** | Remove the tag immediately. Retain the text and quote. Send an ordinary reply with no agent request. |
+| **Ask** with the reply tag | Render the pending turn before the host responds. Send one question with the same logical parent and quote on every copy. A definite daemon refusal restores the quote, tag and draft when the composer is empty. |
+| **Reply** to an answer for your own exact request | Continue that request via the existing follow-up path. An unrelated running request stays independent. |
+| **Reply** on an unverified author claim | Keep the ordinary quote. |
+
+`TestReplyAgentTagRendered` covers Comic and Office at 1280 px and 390 px,
+in DMs and groups, with a blocked and refused send plus local feedback
+measurements. All eight Chromium cases passed. Observed maxima in the
+focused UI run were 743 ms to show the chip, 790 ms to show the pending
+send, and 198 ms to remove the chip. The fixture held host confirmation
+until explicitly released. `TestReplyAgentTagUsesNormalAskAdmission` uses a local Hub and
+stub harness to check recipient delivery, one-time acceptance, standing
+group approval, plain replies, and exact retry identity. Existing DM member
+and group approval rules apply. `TestBrowserEngineAgents` verifies the
+browser's logical parent and quote reach the Go host. The Composer and
+saved-send tests cover Android's captured payload and recovery matching.
+These are local checks with a small fixture. Native devices and
+next-release history and synchronization loads remain unmeasured here.
+
 ## Delete an empty DM or group — unreleased, November 27, 2026
 
 Reported: a DM with a pinned person where nothing was ever said ("Nothing
@@ -248,8 +280,13 @@ at claim, duplicate delivery and out-of-order revisions.
 `TestEditRemoteGroupRequestSteersOrFollowsUp` covers a signed edit crossing
 devices, acknowledged native input, an original finishing before handover,
 a follow-up with earlier result context, delivery after a transport outage,
-and the stopped-run boundary. The retry uses the exact edit job's stored
-result and checks participation again while quoting the original turn.
+one follow-up after known native refusal, and the stopped-run boundary.
+The retry uses the exact edit job's stored result and checks participation
+again while quoting the original turn.
+`TestNativeRequestFollowupOwnedWorkerProcess/local_group_topic_edit` submits a
+local named Codex revision during an active turn while a newly shared topic file
+would block staging. A text edit goes to the exact turn independently of a
+context refresh.
 `TestEditFollowsUpCompletedRequest` exercises the direct worker path.
 Antigravity steers over ACP like Pi, Claude and Codex (docs/revival/M4.md);
 `TestAgyACP*` cover an edit reaching agy's running turn with one answer,
@@ -1040,6 +1077,36 @@ disappeared, and **View reply** remained available. Desktop and narrow
 sheet captures were inspected. The held sync and settlement are provider
 fixtures. Physical clients, relay timing and other skins were outside this run.
 
+## MEL-866 YouTube preview and playback
+
+Signal Android revision `2dd57038758b7630c028dcfd5eaf4e27acc0b11a` uses
+[`LinkPreviewViewModelV2`](https://github.com/signalapp/Signal-Android/blob/2dd57038758b7630c028dcfd5eaf4e27acc0b11a/app/src/main/java/org/thoughtcrime/securesms/linkpreview/LinkPreviewViewModelV2.kt#L73-L142)
+to replace and cancel draft lookups,
+[`LinkPreviewRepository`](https://github.com/signalapp/Signal-Android/blob/2dd57038758b7630c028dcfd5eaf4e27acc0b11a/app/src/main/java/org/thoughtcrime/securesms/linkpreview/LinkPreviewRepository.java#L138-L169)
+to fetch metadata and prepare a thumbnail attachment, and
+[`LinkPreview`](https://github.com/signalapp/Signal-Android/blob/2dd57038758b7630c028dcfd5eaf4e27acc0b11a/app/src/main/java/org/thoughtcrime/securesms/linkpreview/LinkPreview.java#L34-L67)
+to carry the title and attachment together. AgentNet uses that draft and
+removal flow with YouTube oEmbed. It puts the title in the JPEG so the
+existing signed file manifest, encrypted transfers and link body stay wire-compatible.
+
+| Control or state | Required local behavior | Evidence |
+|---|---|---|
+| `youtube.draft-preview` | Editing a visible YouTube link makes a removable card when its sender-side metadata, image and local stage are ready | `TestYouTubePreviewRendered` stubs both endpoints and checks the local image, original link and staged payload |
+| `youtube.remove-preview` | Remove immediately hides the draft card and keeps the original text | Same journey measures removal and sends the unchanged Markdown link without a preview |
+| `youtube.preview-unavailable` | Slow or failed fetch leaves Send available. Spoilers and literal code stay local | Same journey delays the metadata, returns a failure and substitutes an untrusted thumbnail URL. All send the original link promptly |
+| `youtube.received-preview` | Opening a chat renders the transferred thumbnail and title without contacting YouTube | Same journey checks a decrypted blob, zero external requests and zero frames at open. `TestLiveFiles` and `TestBrowserEngineFiles` verify exact bytes through the relay |
+| `youtube.play` | Play opens the in-chat frame immediately in a browser | Same journey measures frame insertion, then waits separately for the stub player. The origin-only referrer identifies the embedding app as required by [YouTube](https://developers.google.com/youtube/terms/required-minimum-functionality) |
+| `youtube.open-external` | A visible external link remains available after opening the player. Android and the Tauri desktop shell offer external playback from the card | Same journey checks the browser fallback link and clicks the external card in Chromium with each shell marker. Android WebView keeps its subresource rules. Tauri uses its existing external navigation, including on Windows where Tauri injects initialization scripts into subframes |
+
+Chromium renders Comic and Office at 1440 px with 10 messages and 390 px touch
+with 100 messages. The fixture holds native admission for 600 ms while the
+local send appears. The measured frame insertion was 29–47 ms, preview
+removal 28–29 ms and pending feedback for a send with preview 30–45 ms.
+The test checks external navigation separately from frame insertion. Composer,
+received card and player screenshots were inspected in both skins and widths.
+YouTube content and shell markers are stubbed. Real media playback, physical
+devices and native webview playback were outside this run.
+
 ## MEL-750 video posters — unreleased, November 9, 2026
 
 Owner: "video upload should show a preview or something." A video was a
@@ -1737,6 +1804,36 @@ not fixed here.
 Not covered: the daemon's own time per dismissal (the owner's 10–15 s) is
 not measured; the room no longer waits on it. The phone single-guest bar
 already waits per guest. Human guests' End still uses the room lock.
+
+## Past agents in the room panel — November 30, 2026
+
+Telegram Desktop at [`5ff61571`](https://github.com/telegramdesktop/tdesktop/blob/5ff61571/Telegram/SourceFiles/boxes/peers/edit_participants_box.cpp#L1483-L1493)
+uses distinct Members and Removed lists. Its Removed list offers Add to Group
+through a [participant action](https://github.com/telegramdesktop/tdesktop/blob/5ff61571/Telegram/SourceFiles/boxes/peers/edit_participants_box.cpp#L2104-L2118).
+AgentNet uses that list separation and row-local action in its existing chat
+panel. The removed list becomes a disclosure because it contains past agent
+visits, which can repeat. Comic and Office use the same room component in the
+desktop panel and phone sheet.
+
+| Control | Immediate local feedback | Result and recovery | Rendered case |
+|---|---|---|---|
+| Past agents (N) | Opens or closes the list | Starts closed. Counts distinct agent identities, with their latest past visits ordered newest first. Current and invited agents remain above it. | `TestPastAgentsRendered` opens, closes, and reopens with Space. |
+| Show earlier | Reveals or hides earlier visits | Keeps the timestamp, exposure and dismissal details of each earlier record. | `TestPastAgentsRendered` reveals and hides the duplicate agent's earlier record. |
+| Bring back, latest or earlier visit | Opens the invitation picker with its loading status | Same exact-participation refresh and history preselection. A refresh failure restores the room action with an error, and an agent that has already returned shows its current state. | `TestPastAgentsRendered` holds and rejects a refresh, retries, checks both visits' history selections, and simulates a concurrent return. |
+| Invite again, previously cancelled invite | Opens the same loading picker | Preselects the original agent after refresh. | `TestPastAgentsRendered` cancels one pending picker and opens another to completion. |
+| Close while the picker refreshes | Closes the picker and returns to the room | A late response cannot reopen the picker. | `TestPastAgentsRendered` closes before releasing the held response. |
+
+The dismissal toast's existing Bring back action remains visible after
+confirmation. The fixture checks that opening or closing a picker sends no
+invitation. Its only write is the synthetic dismissal used for the toast check.
+
+Executed on Linux Chromium at 1440 × 900 and 390 × 900, with 10 and 100
+earlier messages plus the same visit records in each run. All eight
+skin/width/history cases passed. Local feedback took 48–195 ms. Releasing
+the held refresh to the preselected picker took 112–200 ms. The four
+collapsed/expanded pairs were inspected. The fixture uses a synthetic host.
+Native engines, live invite delivery and full release qualification were
+outside this run.
 
 ## Big received files wait for a tap — unreleased, November 1
 
@@ -4596,6 +4693,31 @@ holds the first image's native-open response while navigating to the second,
 checks that the second image's Open control is immediately usable, then
 releases the response and checks its result on the first image.
 
+## MEL-865 — Copy image in the viewer (November 30, 2026)
+
+[Telegram Desktop at `fe59d02d`](https://github.com/telegramdesktop/tdesktop/blob/fe59d02db2e887905de550eb8df3a013efc6db70/Telegram/SourceFiles/media/view/media_view_overlay_widget.cpp#L2385)
+offers Copy when the current image is loaded and uses `copyMedia()` to put
+image data on the system clipboard. Comic and Office reuse that viewer
+flow and the existing device-link clipboard feedback pattern. The web
+write starts during the click with an `image/png` ClipboardItem promise, as
+[WebKit's Clipboard API](https://webkit.org/blog/10855/async-clipboard-api/) supports.
+An existing PNG is passed through. Other decoded images are encoded to PNG
+at natural size. Android extends its own foreground clipboard bridge and
+staged attachment transfer to publish a PNG content URI using the
+[Android clipboard framework](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste).
+
+| Control | Immediate local feedback | Confirmed / failed | Rendered check |
+| --- | --- | --- | --- |
+| Viewer Copy image (click or tap, Comic and Office) | Copying… while the selected image is being written; album navigation stays usable | Copied briefly after acknowledgement; an explicit error and retry after refusal; a late result stays with the original image | `TestImageViewerCopyRendered` |
+
+The normal-history Chromium fixture passed for Comic and Office at 1440 px
+and 390 px. Held writes showed Copying in 45–107 ms. Successful original-PNG
+writes confirmed in 140–833 ms. Clipboard readback verified natural-size
+pixels for the original PNG and for a JPEG converted to PNG on retry.
+The Android debug build and unit tests passed. The web bridge staging and
+cancellation test used a simulated native reply. Native cross-app paste on
+Android, Linux WebKitGTK and Windows WebView2 remains unverified.
+
 ## MEL-828 — Antigravity in Connect an agent (November 26, 2026)
 
 Sergey reported that agy was missing from his available agents. On base
@@ -4876,3 +4998,75 @@ several peers says "Others keep their copies." (Go `DeviceChatNote`, engine
 marks its deletions told (no other device exists to tell; a device linked
 later gets them from `replayErased`), so a content change no longer
 re-sweeps them.
+
+## A group with no admin left: Ask relay admin, Make admin, Decline (owner decision A, 2026-11-30)
+
+Reused pattern: the existing group change flow (GroupChangeSheet, shared
+pending card, Try again, held write; `group_changes_rendered.cjs`) for the
+member's request, and the device approval row on Approvals
+(`device_decisions_rendered.cjs`: hide at once, restore with the error) for
+the relay admin's answer. No new interaction pattern.
+
+Controls, each executed with trusted clicks in `group_admin_ask_rendered.cjs`
+(actual Store, RoomPanel and OksView; 1440 px and 390 px; held and refused
+writes; invented data):
+
+| Control | Local feedback | Measured (click to visible) |
+|---|---|---|
+| Members panel "Ask relay admin…" (only when every admin is gone; absent while one has a working device) | sheet opens | 275 / 38 ms |
+| Sheet "Ask relay admin" | "Asking a relay admin…" card; role unchanged | 61 / 52 ms |
+| Refused request → "Try group change again" | error alert, then "Asked. You become admin once a relay admin says yes." | — |
+| Approvals "Decline" | card leaves; returns with the relay's error | 248 / 238 ms |
+| Approvals "Make admin" | confirm sheet with Details (email, device, time) | 58 / 49 ms |
+| Confirm "Make admin" | card leaves; Needs attention count drops once recorded | 33 / 33 ms |
+
+The member's role changes only when the newer signed group state arrives
+(then the card leaves and "Rename group…" appears); an unrelated draft is kept
+throughout. Not executed here: the real WebKitGTK/WebView2 app and Android;
+the full relay round trip is covered by Go tests
+(`TestGroupAdminAppointedAfterAdminGone`, `TestGroupAdminRecoveredTakesOwnSlot`)
+and the Go/browser parity check (`TestBrowserGroupAppointmentMatchesGo`).
+
+## An agent invitation decided from another own device (MEL-864)
+
+Owner, 2026-11-30: any of the person's signed-in devices decides an invitation
+for their agent. Controls: Approvals' invitation card "Let it join" and
+"Decline" on a device that does not run the agent (Comic and Office share
+`Approvals.conv.tsx`), and the chat's "Invitations waiting for you" card
+"Let it join"/"Decline" for the same agent (`RoomPanel.tsx`
+`PendingInvitations`, the same `PendingCard` the In this chat panel shows). Reused flow: the existing operator decision
+(`client.Decide`, engine `decide`): a signed device control to the host and
+its status answer.
+
+Evidence: `invite_elsewhere_rendered.cjs` (actual Store, OksView and Toasts at
+1440 and 390 px: "Letting it join…" shows at once, measured 36–263 ms; a held
+then refused write shows the reason and the buttons come back; a sent decision
+leaves Needs attention (count 0) and says "Sent to your other device. Your
+agent joins once it confirms."; never "Your agent joined."; an unrelated draft
+is kept); the chat card at both widths (the button disables at once,
+measured 389–395 ms; refusal re-enables it; a sent decision removes the card
+and never says it joined). `workspace_identity_engine_check.mjs` (engine: decidable item with
+actions; a changed host key, a held invitation, another person's agent and an
+owner-invited one stay read-only; sent decision hides the item, a refusal
+lists it again; strict wire parse of `invite`). Go:
+`TestInviteAcceptedFromAnotherOwnDevice` (the phone lists it, sends, the host
+accepts, every device converges, another person's device is refused, a replay
+signs nothing again) and `TestInviteDeclinedFromAnotherOwnDevice`.
+Not run: WebKitGTK/WebView2 or a real phone, and a live two-device run
+through the browser engine (its route is covered by the engine check only).
+
+## Deleted requests leave pending topics
+
+The pending menu and open sheet reuse the current message projection,
+including the local deletion and its existing failure recovery. This follows
+the previously inspected Telegram Web A `deleteMessages` flow at
+`f67a40879a7d78c2683ec5a296cf55bc22417d56`
+([messages.ts](https://github.com/Ajaxy/telegram-tt/blob/f67a40879a7d78c2683ec5a296cf55bc22417d56/src/global/actions/api/messages.ts#L1203)).
+AgentNet stores an unstarted request's terminal state with its authorized
+deletion and uses the existing control and execution-status sync.
+
+`TestTopicPendingRequestsComicRendered` keeps both summary IDs stale while
+the chat update deletes one message and removes the other. The open sheet
+loses both navigation buttons and the topic menu drops its pending entry.
+The four fixtures cover group and direct-agent views at 390 and 1280 px
+on Linux Chromium.

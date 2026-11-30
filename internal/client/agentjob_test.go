@@ -35,6 +35,7 @@ gate) touch "$AGENT_LOG.started"; while [ ! -e "$AGENT_LOG.go" ]; do sleep 0.05;
 reactgate) touch "$AGENT_LOG.started"; while [ ! -e "$AGENT_LOG.go" ]; do sleep 0.05; done; printf 'reaction: 👍\nemotion: calm\n' ;;
 propose) printf 'AGENTNET: PROPOSE-TASK\nRestart the deploy from step 3.\nemotion: calm\n' ;;
 echo) printf '%s\nemotion: calm\n' "$AGENT_ANSWER" ;;
+long-answer) cat "$AGENT_ANSWER_FILE"; printf '\nemotion: calm\n' ;;
 needs) printf 'AGENTNET: NEEDS-HUMAN\nWhich carrier should I book?\n' ;;
 needsfeel) printf 'AGENTNET: NEEDS-HUMAN\nWhich carrier should I book?\n\nemotion: focused\n' ;;
 esac
@@ -178,7 +179,7 @@ func TestAgentAnswersInTheConversation(t *testing.T) {
 		t.Fatalf("answer at alice: %+v", ans)
 	}
 	prompt := st.last()
-	for _, want := range []string{"deploy failed at step 3", "logs are in the ticket", "please look", "emotion: WORD", "## Question from another person, who calls themselves \"Person of " + w.alice.Address + "\", writing from their device Alice (" + w.alice.Address + ", key ", "reply with your question for them"} {
+	for _, want := range []string{"deploy failed at step 3", "logs are in the ticket", "please look", "emotion: WORD", "## Question from another person, who calls themselves \"Person of " + w.alice.Address + "\", writing from their device Alice (" + w.alice.Address + ", key ", "ask a normal question in this authorized chat"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt lacks %q:\n%s", want, prompt)
 		}

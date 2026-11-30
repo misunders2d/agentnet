@@ -460,9 +460,11 @@ on PATH. If the app attaches to an older manually managed daemon, follow the
 [existing-installation instructions](docs/revival/INSTALL.md#existing-installs-and-recovery).
 
 **Latest-release policy:** a released relay requires its own release version.
-After a grace period (30 minutes by default; `hub serve --update-grace` or
-`AGENTNET_UPDATE_GRACE`), older devices are suspended from new work. Their
-messages wait in custody until they update; other devices keep working.
+Older devices see an update notice and keep working for seven days by default
+(`hub serve --update-grace` or `AGENTNET_UPDATE_GRACE`). The grace starts when
+the relay first runs a newer release than theirs and survives relay restarts.
+After grace, older devices are suspended from new work. Their messages wait
+in custody until they update. Other devices keep working.
 Already-admitted answers/results and their required lookups, acknowledgements
 and uploads may finish. An admin recommendation alone cannot suspend devices.
 

@@ -35,7 +35,17 @@ environment) echo "Preflight: this directory is not a checkout and no target ses
 sleep) sleep 30 & echo $! > "$STUB_LOG.child"; wait ;;
 slow) sleep 1; echo "stub answer" ;;
 propose) printf 'AGENTNET: PROPOSE-TASK\nUpdate CHANGELOG.md: add the 0.8.0 entry.\n' ;;
-proposebig) printf 'AGENTNET: PROPOSE-TASK\n'; head -c 70000 /dev/zero | tr '\0' x ;;
+proposebig) printf 'AGENTNET: PROPOSE-TASK\n'; head -c 300000 /dev/zero | tr '\0' x ;;
+long-answer)
+ if [ -n "$STUB_RELEASE" ]; then
+  touch "$STUB_LOG.started"
+  while [ ! -e "$STUB_RELEASE" ]; do sleep 0.05; done
+ fi
+ while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--answer-file" ]; then cat "$STUB_ANSWER_FILE" > "$2"; exit; fi
+  shift
+ done
+ cat "$STUB_ANSWER_FILE" ;;
 fail) echo "boom" >&2; exit 3 ;;
 *) echo "stub answer" ;;
 esac
@@ -714,17 +724,22 @@ func TestWorkerStartupTimingAndLaunchFailure(t *testing.T) {
 			mu.Lock()
 			joined := strings.Join(logs, "\n")
 			mu.Unlock()
-			if !strings.Contains(joined, "stored_age_ms=") || strings.Contains(joined, "PRIVATE_STARTUP_CONTENT") {
-				t.Fatalf("startup diagnostics missing or disclosed content: %s", joined)
+			for _, milestone := range []string{"received_unix_ms=", "claimed_unix_ms=", "stored_age_ms=", "context ready:", "warm miss:"} {
+				if !strings.Contains(joined, milestone) {
+					t.Fatalf("missing %q in startup diagnostics: %s", milestone, joined)
+				}
+			}
+			if strings.Contains(joined, "PRIVATE_STARTUP_CONTENT") {
+				t.Fatalf("startup diagnostics disclosed content: %s", joined)
 			}
 			if missing {
-				if !strings.Contains(joined, "launch failed: setup_ms=") || strings.Contains(joined, "first output:") || st.count() != 0 {
+				if !strings.Contains(joined, "launch failed: setup_ms=") || strings.Contains(joined, "first output:") || strings.Contains(joined, "native input sent:") || st.count() != 0 {
 					t.Fatalf("failed launch falsely ran: %s", joined)
 				}
 				if w.bob.runNext(tctx(t), nil) {
 					t.Fatal("failed launch reran without explicit acceptance")
 				}
-			} else if !strings.Contains(joined, "process started: setup_ms=") || strings.Count(joined, "first output:") != 1 || st.count() != 1 {
+			} else if !strings.Contains(joined, "process started: setup_ms=") || strings.Count(joined, "first output:") != 1 || strings.Count(joined, "native input sent:") != 1 || st.count() != 1 {
 				t.Fatalf("startup milestones incorrect: %s", joined)
 			}
 		})
@@ -739,6 +754,7 @@ func TestOMPResponderQuestionAndAcceptedTask(t *testing.T) {
 	Harnesses["omp"] = h
 	t.Cleanup(func() { Harnesses["omp"] = original })
 	script := `#!/bin/sh
+ if [ "$1" = "--version" ]; then exit 1; fi
  if [ "$1" = "--help" ]; then echo "--print --no-session --config --approval-mode --extension"; exit 0; fi
  echo "run cwd=$(pwd) args=$*" >> "$STUB_LOG"
  for arg do

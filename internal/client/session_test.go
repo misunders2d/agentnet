@@ -600,7 +600,7 @@ func TestEachHarnessResumesInAgentConversation(t *testing.T) {
 			h.bin = filepath.Join(t.TempDir(), name)
 			Harnesses[name] = h
 			t.Cleanup(func() { Harnesses[name] = old })
-			script := "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then echo '" + help + "'; exit 0; fi\necho \"run args=$*\" >> \"$STUB_LOG\"\nexport AGENTNET_NATIVE_STUB_PROMPT=\"$STUB_LOG.stdin\"\n" +
+			script := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 1; fi\nif [ \"$1\" = \"--help\" ]; then echo '" + help + "'; exit 0; fi\necho \"run args=$*\" >> \"$STUB_LOG\"\nexport AGENTNET_NATIVE_STUB_PROMPT=\"$STUB_LOG.stdin\"\n" +
 				nativeAnswerLauncher(t, name, "native answer\n\nemotion: calm\n")
 			if err := os.WriteFile(h.bin, []byte(script), 0o700); err != nil {
 				t.Fatal(err)
@@ -656,7 +656,12 @@ func TestEachHarnessResumesInAgentConversation(t *testing.T) {
 		warmPoolOf(t, w.bob).discardIdle("test: cold resume")
 		q2 := convAsk(t, w.alice, conv, pid, "second")
 		runs := agyRuns(t, log)
-		if len(runs) != 2 || slices.Contains(runs[0].Args, "--conversation") || !slices.Equal(runs[1].Args[len(runs[1].Args)-2:], []string{"--conversation", ref.ID}) {
+		// The warm worker's session file grant (--add-dir) may follow the resume.
+		at := -1
+		if len(runs) == 2 {
+			at = slices.Index(runs[1].Args, "--conversation")
+		}
+		if at < 0 || at+1 >= len(runs[1].Args) || runs[1].Args[at+1] != ref.ID || slices.Contains(runs[0].Args, "--conversation") {
 			t.Fatalf("agy did not resume: %+v", runs)
 		}
 		if r2 := sessionOf(t, w.bob, q2); r2 == nil || r2.ID != ref.ID {

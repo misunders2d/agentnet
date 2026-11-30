@@ -113,6 +113,18 @@ test("agent request finds exact PID root beyond aggregated chat, preserving exec
   }
 });
 
+test("a saved agent reply needs both its exact parent and its quote", async () => {
+  const pid = "agent-participation", agent = { pid, host: { address: peer, fingerprint: "7".repeat(64) } };
+  const e = { ...dmEntry(), endpoint: "/api/dm/agent/ask", request: { id, pid, body: "original", kind: "question", reply_to: parentID } };
+  const parent = { id: "1".repeat(32), lid: parentID, kind: "answer", verified_agent: true };
+  const m = { ...dmMessage(), kind: "question", pid, reply_to: parent.id, quote: parent.id,
+    target: { address: peer, fingerprint: agent.host.fingerprint } };
+  const view = message => dmHost(message, { messages: [parent, message], agents: [agent] });
+  assert.equal(await isSendPersisted(view(m), e), true);
+  assert.equal(await isSendPersisted(view({ ...m, quote: "" }), e), false);
+  assert.equal(await isSendPersisted(view({ ...m, reply_to: "2".repeat(32) }), e), false);
+});
+
 test("manual reply proof binds saved send ID to original inbox question/task and raw body", async () => {
   const e = { id, conversation: parentID, endpoint: "/api/act", request: { do: "reply", id: parentID, send_id: id, body: " original " } };
   const parent = { id: parentID, dir: "in", from: peer, kind: "task" };

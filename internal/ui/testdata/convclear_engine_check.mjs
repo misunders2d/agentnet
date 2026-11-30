@@ -9,6 +9,7 @@ import { world as groupWorld } from './human_engine_check.mjs';
 let checks = 0, sequence = 1;
 const id = () => (sequence++).toString(16).padStart(32, '0');
 const now = 1790000000123;
+const deletedAccounts = new Set(); // relay answers: the device's account was deleted (hub persondelete.go)
 const check = (v, why) => { assert.ok(v, why); checks++; };
 const refuses = async (fn, re) => { await assert.rejects(fn, re); checks++; };
 const json = (v, status = 200) => new Response(v == null ? null : JSON.stringify(v), { status });
@@ -25,7 +26,7 @@ async function world() {
       const pid = p.slice(12, -6), after = Number(new URL(url).searchParams.get('after'));
       return json({ records: (rosters.get(pid) || []).filter((r) => r.seq > after), more: false });
     }
-    if (/^\/v1\/agents\/[^/]+\/[^/]+$/.test(p)) return json({ public: JSON.parse(wire.marshalPublic(pubs.get(p.slice(11)))) });
+    if (/^\/v1\/agents\/[^/]+\/[^/]+$/.test(p)) return json({ public: JSON.parse(wire.marshalPublic(pubs.get(p.slice(11)))), ...(deletedAccounts.has(p.slice(11)) ? { revoked: true, deleted: true } : {}) });
     if (p === '/v1/messages') { const env = wire.parseEnvelope(o.body); await wire.verifyEnvelope(env, pubs.get(env.from).sign_key); posts.push(o.body); return json({ state: 'custody' }); }
     if (p.endsWith('/wait')) return json({ state: 'custody' });
     if (p.endsWith('/ack') || p === '/v1/caps') return json(null, 204);
@@ -313,6 +314,25 @@ assert.deepEqual((await a.overview()).removed_devices, [{ address: tablet.addres
   check((await a2.overview()).dms.some((d) => d.id === empty) && (await phone2.overview()).dms.some((d) => d.id === empty), 'a new turn brings it back on both');
 }
 
+// Owner decision D (2026-11-30): a recovered person's chat (one row over the
+// person's DMs) with no turn in any of them deletes too: every DM of it gets
+// a marker deletion of its own; it was refused as "nothing here to delete".
+{
+  const w3 = await world(), { alice: a3, bob: b3 } = w3;
+  const first = await a3.newDM(b3.address), rec = await a3.store.get('convs', first), later = wire.newID().padEnd(64, '0').slice(0, 64);
+  await a3.store.write([{ s: 'convs', k: later, v: { ...rec, id: later, created: rec.created + 1 } }]);
+  const real = a3.continuityDMs.bind(a3); // the family as a recovered person's (personcontinuity covers how it forms)
+  a3.continuityDMs = async (id, convs = null, aliases = null) => [first, later].includes(id) ? (convs || await a3.store.all('convs')).filter((c) => [first, later].includes(c.id)).sort((x, y) => x.created - y.created) : real(id, convs, aliases);
+  check((await a3.overview()).dms.filter((d) => [first, later].includes(d.id)).length === 1, 'the recovered person\'s empty chat is one listed row');
+  await a3.api('/api/conversation/delete', { conv: first });
+  const markers = (await a3.store.all('erased')).filter((r) => [first, later].includes(r.conv));
+  check(markers.length === 2 && new Set(markers.map((r) => r.deletion)).size === 2, 'each DM of the chat gets a marker deletion of its own: ' + markers.length);
+  check(!(await a3.overview()).dms.some((d) => [first, later].includes(d.id)), 'the recovered person\'s empty chat leaves the list');
+  await refuses(() => a3.deleteConversation({ conv: first }), /nothing here to delete/);
+  await a3.sendDM({ conv: first, body: 'HELLO AGAIN' });
+  check((await a3.overview()).dms.some((d) => d.id === first), 'a new turn lists the chat again');
+}
+
 // An empty group leaves the list too, membership kept; the built-in
 // "My agents" room is kept (its agents find it there). The group world of
 // human_engine_check.mjs, whose synthetic server carries groups.
@@ -361,6 +381,38 @@ assert.deepEqual((await a.overview()).removed_devices, [{ address: tablet.addres
   check((await ga.overview()).my_agents === room, 'with both deleted, the oldest wins');
   await ga.sendDM({ conv: room, body: 'BACK' });
   check((await ga.overview()).my_agents === room, 'with both listed, the oldest wins');
+}
+
+// Owner decision B (2026-11-30): a deleted chat comes back only for a turn
+// sent after the deletion; one sent before it that arrives late stays out.
+{
+  const w4 = await world(), { alice: a4, bob: b4 } = w4;
+  const chat = await a4.newDM(b4.address), root = (await a4.store.get('convs', chat)).root;
+  await a4.sendDM({ conv: chat, body: 'BEFORE' });
+  await a4.deleteConversation({ conv: chat });
+  check(!(await a4.overview()).dms.some((d) => d.id === chat), 'the deleted chat leaves the list');
+  const from = (ts, body) => wire.seal({ v: 2, id: id(), from: b4.address, to: a4.address, ts, conv: chat, root, lid: id(), kind: 'message', body }, b4.keys, a4.pub);
+  await w4.receive(await from(Math.floor(now / 1000) - 60, 'SENT BEFORE THE DELETION'), a4);
+  check(!(await a4.overview()).dms.some((d) => d.id === chat), 'a late turn sent before the deletion does not bring it back');
+  check(!(await a4.store.all('inbox')).some((r) => r.body === 'SENT BEFORE THE DELETION'), 'the late older turn keeps no text');
+  await w4.receive(await from(Math.floor(now / 1000) + 1, 'SENT AFTER THE DELETION'), a4);
+  check((await a4.overview()).dms.some((d) => d.id === chat), 'a turn sent after the deletion lists it again');
+}
+
+// Owner decision C (2026-11-30): once the relay says a person deleted their
+// account, their DM shows "Deleted account", sends nothing more, and keeps
+// its history.
+{
+  const w5 = await world(), { alice: a5, bob: b5 } = w5;
+  const chat = await a5.newDM(b5.address);
+  await a5.sendDM({ conv: chat, body: 'BEFORE' });
+  check(!(await a5.dm(chat)).frozen, 'the chat with bob sends before');
+  deletedAccounts.add(b5.address);
+  await a5.directory(b5.address);
+  const row = (await a5.overview()).dms.find((d) => d.id === chat), view = await a5.dm(chat);
+  check(/^Deleted account/.test(row?.frozen || '') && /^Deleted account/.test(view.frozen), 'the deleted account\'s chat says so and sends nothing more');
+  check(view.messages.some((m) => m.body === 'BEFORE' || m.text === 'BEFORE'), 'its history stays readable');
+  deletedAccounts.delete(b5.address);
 }
 
 console.log(JSON.stringify({ shapes, checks }));

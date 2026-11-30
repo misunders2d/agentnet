@@ -373,6 +373,7 @@ func TestNativeRequestFollowupUnsupportedAndUnknownDoNotReplay(t *testing.T) {
 // A real worker invocation talks to the re-executed mock app-server. No native
 // user session, provider, credentials or model request is involved.
 func TestNativeRequestFollowupOwnedWorkerProcess(t *testing.T) {
+	t.Run("local group topic edit", editLocalGroupTopicSteersCodex)
 	installCodexFollowupFixture(t)
 	a, parent, ref := nativeFollowupFixture(t)
 	parent.nativeAttempt = 1
@@ -967,14 +968,31 @@ func TestSteerRunningFollowupOfFinishedRequest(t *testing.T) {
 	if claim, found, err := a.claimNativeFollowup(current); err != nil || !found || claim.ID != steer.ID {
 		t.Fatalf("running follow-up did not take the steer: %+v %v %v", claim.job.ID, found, err)
 	}
-	// A finished run is still refused: nothing is steered into ended work.
+	// Sergey, 2026-11-30: a second message sent as the run ended showed
+	// "Not sent: the exact running attempt is no longer current". Nothing is
+	// steered into ended work, and the message never dead-ends either: it is
+	// the next turn for the same agent (attempt 0), retry-safe by send ID.
 	if _, err := a.store.db.Exec(`UPDATE inbox SET state=? WHERE id=?`, stateAnswered, running); err != nil {
 		t.Fatal(err)
 	}
 	late := steer
 	late.ID, late.Body = protocol.NewID(), "Too late"
-	if _, err := a.QueueRequestFollowup(tctx(t), late); err == nil || !strings.Contains(err.Error(), "no longer current") {
-		t.Fatalf("steer into finished follow-up: %v", err)
+	for i := range 2 {
+		note, err := a.QueueRequestFollowup(tctx(t), late)
+		if err != nil || !strings.Contains(note, "next message") && !strings.Contains(note, "already queued") {
+			t.Fatalf("late steer %d: %q %v", i, note, err)
+		}
+	}
+	if marker, err := storedRequestFollowup(a.store.db, "in", late.ID); err != nil || marker == nil || marker.Ref != ref || marker.Attempt != 0 {
+		t.Fatalf("late steer is not the next turn: %+v %v", marker, err)
+	}
+	var copies int
+	var lateState string
+	if err := a.store.db.QueryRow(`SELECT count(*),max(state) FROM inbox WHERE (id=? OR lid=?) AND replica=0`, late.ID, late.ID).Scan(&copies, &lateState); err != nil || copies != 1 {
+		t.Fatalf("late steer jobs: %d %v", copies, err)
+	}
+	if lateState != stateAgentWaiting && lateState != statePending {
+		t.Fatalf("late steer does not wait to run: %q", lateState)
 	}
 }
 

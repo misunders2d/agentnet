@@ -203,57 +203,6 @@ func TestRunInboundRefusesBadDigest(t *testing.T) {
 	}
 }
 
-func outboxRun(t *testing.T) *runDir {
-	t.Helper()
-	r := &runDir{path: filepath.Join(t.TempDir(), "runs", protocol.NewID())}
-	if err := r.makeOut(); err != nil {
-		t.Fatal(err)
-	}
-	return r
-}
-
-func put(t *testing.T, dir, name, data string) string {
-	t.Helper()
-	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-// The outbox's regular top-level files are copied, in name order, under
-// their own names; an empty or removed outbox sends nothing.
-func TestOutboxCollects(t *testing.T) {
-	r := outboxRun(t)
-	put(t, r.outPath(), "b.bin", "BBB")
-	put(t, r.outPath(), "a report.txt", "AAA")
-	files, why := r.collectOutbox()
-	if len(why) != 0 || len(files) != 2 || files[0].Name != "a report.txt" || files[1].Name != "b.bin" {
-		t.Fatalf("files %+v, why %v", files, why)
-	}
-	for i, want := range []string{"AAA", "BBB"} {
-		if filepath.Dir(files[i].Path) != filepath.Join(r.path, "send") || mustRead(t, files[i].Path) != want {
-			t.Fatalf("copy %d: %+v", i, files[i])
-		}
-	}
-	// What is sent is the copy: a later change in out/ is not.
-	put(t, r.outPath(), "a report.txt", "CHANGED")
-	if mustRead(t, files[0].Path) != "AAA" {
-		t.Fatal("the copy follows out/")
-	}
-	if files, why := outboxRun(t).collectOutbox(); files != nil || why != nil {
-		t.Fatalf("empty outbox: %v %v", files, why)
-	}
-	removed := outboxRun(t)
-	os.Remove(removed.outPath())
-	if files, why := removed.collectOutbox(); files != nil || why != nil {
-		t.Fatalf("removed outbox: %v %v", files, why)
-	}
-	if files, why := (&runDir{path: r.path}).collectOutbox(); files != nil || why != nil {
-		t.Fatal("a run without an outbox collected files")
-	}
-}
-
 // Every violation holds back the whole set, a valid file included, and
 // says why.
 func TestOutboxRefusals(t *testing.T) {
@@ -573,9 +522,8 @@ func TestDeviceQuestionGetsNoOutbox(t *testing.T) {
 	eventually(t, "the run folder removed", func() bool { return gone(run) })
 }
 
-// A conversation request's file reaches the agent's run the same way; a
-// conversation task gets no outbox until old readers are shown to accept
-// result files (ROOM_V1 §9 P0f).
+// A conversation task gets read-only inputs and can attach its report to
+// its result, without changing its native launch arguments for the outbox.
 func TestConversationRunFiles(t *testing.T) {
 	st := installRunStub(t, "file")
 	w, conv, _, _ := agentWorld(t)
@@ -593,12 +541,20 @@ func TestConversationRunFiles(t *testing.T) {
 	in := filepath.Join(run, "in")
 	staged := filepath.Join(in, stagedName(1, "AGENTS.md", content))
 	log, prompt := mustRead(t, st.log), st.prompt(t)
-	if res.Kind != envelope.KindResult || len(res.Attachments) != 0 || !strings.Contains(log, "=== run --task-mode --add-dir "+in+"\n") ||
-		lsMode(log, in) != "dr-x------" || lsMode(log, staged) != "-r--------" || lsMode(log, filepath.Join(run, "out")) != "" {
+	if res.Kind != envelope.KindResult || len(res.Attachments) != 1 || !strings.Contains(log, "=== run --task-mode --add-dir "+in+"\n") ||
+		lsMode(log, in) != "dr-x------" || lsMode(log, staged) != "-r--------" || lsMode(log, filepath.Join(run, "out")) != "drwx------" {
 		t.Fatalf("result %+v\n%s", res, log)
 	}
-	if !strings.Contains(prompt, `"AGENTS.md"`) || !strings.Contains(prompt, `is available read-only at "`+staged+`"`) || strings.Contains(prompt, "place them directly in") {
+	if !strings.Contains(prompt, `"AGENTS.md"`) || !strings.Contains(prompt, `is available read-only at "`+staged+`"`) ||
+		!strings.Contains(prompt, `place them directly in "`+filepath.Join(run, "out")+`"`) {
 		t.Fatalf("prompt:\n%s", prompt)
+	}
+	r, f, err := w.alice.OpenFileFrom(tctx(t), "in", res.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Name != "report.txt" || string(readAll(t, r)) != "REPORT_BYTES_77\n" {
+		t.Fatal("attached conversation report changed")
 	}
 	eventually(t, "the run folder removed", func() bool { return gone(run) })
 }
@@ -654,7 +610,7 @@ func sharedFilesOf(t *testing.T, a *Agent, j job) (string, *runDir) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return a.agentSharedFiles(tctx(t), j, info, c), j.run
+	return a.agentSharedFiles(tctx(t), j, c, true), j.run
 }
 
 // A file copied for a conversation run whose agent may no longer run (here:

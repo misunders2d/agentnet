@@ -11,6 +11,10 @@ program, `agentnet`, that is both the laptop client and the Hub.
 
 ## Product rules that code must keep
 
+- **Agents are kept warm** (owner rule, 2026-11-30): a session's native
+  process stays alive between turns for at least 15 minutes idle (currently
+  60); files never force a cold start; every cold start or eviction is logged
+  with its reason.
 - **Ordinary clarification belongs in tagged chat** (owner rule,
   2026-10-22; MEL-497). Missing business information and ordinary choices are
   normal questions tagging the intended person, requester by default. A fresh
@@ -126,16 +130,17 @@ program, `agentnet`, that is both the laptop client and the Hub.
   internal error in place of a working chat is a defect (MEL-863; edge
   cases in its comments).
 - **Latest version only; outdated devices never impede others** (owner
-  rule, v0.8.17). A relay running a release serves only that release: after
-  its grace period an older device is suspended (HTTP 426 update_required;
-  it may still ack, finish admitted answers/results and their read-only
-  lookups and uploads) and is told to update; messages for it wait in custody.
-  Only the relay's own release sets the threshold — an admin recommendation
-  never suspends anyone. Senders never wait for a suspended device and never
-  drop its copies. Every client updates itself (desktop app, headless/server
-  daemon, browser reload) from the fixed release origin with checksums, only
-  when no job runs. The version header is unsigned: availability only, never
-  authority.
+  rule, v0.8.17). Older devices see an update notice and keep working for
+  seven days by default. Grace starts when the relay first runs a release
+  newer than the device's and survives relay restarts. After grace, an older
+  device is suspended (HTTP 426 update_required) and is told to update. It
+  may still ack, finish admitted answers/results and their read-only lookups
+  and uploads. Messages for it wait in custody. Only the relay's own release
+  sets the threshold — an admin recommendation never suspends anyone.
+  Senders never wait for a suspended device and never drop its copies. Every
+  client updates itself (desktop app, headless/server daemon, browser reload)
+  from the fixed release origin with checksums, only when no job runs. The
+  version header is unsigned: availability only, never authority.
 - **Keep it lean:** standard library first; current direct dependencies are
   age, modernc SQLite, x/sys, x/text Unicode normalization and the official A2A SDK. Add one only when a
   requirement needs it. No MCP server, no extra services.
@@ -215,8 +220,8 @@ program, `agentnet`, that is both the laptop client and the Hub.
   `Co-authored-by: Claude <noreply@anthropic.com>`. Credit actual contributors;
   do not invent account emails for other assistants.
 - Tests: `go vet ./...`, `scripts/race-shard.sh others`, and all client
-  partitions `scripts/race-shard.sh client-K 24` for K=0 through 23 (owner-approved
-  November 9, 2026). The script derives the current test list and keeps every race package at 600 seconds.
+  partitions `scripts/race-shard.sh client-K 28` for K=0 through 27 (owner-approved
+  November 30, 2026; 24 from November 9 outgrew the bound with v0.11.15). The script derives the current test list and keeps every race package at 600 seconds.
   `others` runs the remaining packages first, then isolates `internal/ui` in
   three sequential partitions (owner-approved October 22, 2026). Focused UI
   reruns use `scripts/race-shard.sh ui-0`, `ui-1` and `ui-2`; UI always has
@@ -225,7 +230,7 @@ program, `agentnet`, that is both the laptop client and the Hub.
   and both cmd partitions) and `others-1` (the three UI partitions); together
   they run exactly `others`. CI's native job runs `go test` while
   `native-rendered` runs the browser-rendered checks on the same three OSes.
-  The older four/six/twelve/eighteen partitions outgrew that bound; do not reuse their
+  The older four/six/twelve/eighteen/twenty-four partitions outgrew that bound; do not reuse their
   obsolete duration estimates or raise timeouts to make a run fit. Retain passing
   unchanged partitions when correcting a failure. Native Windows client
   qualification uses `bash scripts/native-client-shard.sh K 6` for K=0 through

@@ -598,10 +598,13 @@ export function parseControl(sub, body) {
     return { state: r.state, n: r.n, at: r.at || 0, detail: r.detail || "", refused: r.refused || "", decision: r.decision || "", report: r.report || "", attempt: r.attempt || 0 };
   }
   if (sub === SubDecision) { // an operator's decision about one request on a host, bound to the state it saw
-    const r = strict(v, "decision", { action: "string", expect: "string", attempt: "int", text: "string", report: "string" });
+    const r = strict(v, "decision", { action: "string", expect: "string", attempt: "int", text: "string", report: "string", invite: "string" });
+    // invite: the agent owner's decision on that exact invitation from
+    // another of their devices (envelope.Decision.Invite, MEL-864).
     if (!DecisionActions.includes(r.action) || !validStateToken(r.expect || "") || !(r.attempt >= 0) || utf8.encode(r.text || "").length > MaxDecisionText || !wellFormed(r.text || "") ||
-      (r.report && !validID(r.report)) || ((r.action === "reply" || r.action === "decline" || r.action === "continue") && !(r.text || "").trim())) throw new Error("malformed decision");
-    return { action: r.action, expect: r.expect, attempt: r.attempt, text: r.text || "", report: r.report || "" };
+      (r.report && !validID(r.report)) || (!r.invite && (r.action === "reply" || r.action === "decline" || r.action === "continue") && !(r.text || "").trim()) ||
+      (r.invite && (!/^[0-9a-f]{64}$/.test(r.invite) || !["accept", "decline"].includes(r.action) || r.expect !== "invited" || r.attempt !== 0 || r.report || r.text))) throw new Error("malformed decision");
+    return { action: r.action, expect: r.expect, attempt: r.attempt, text: r.text || "", report: r.report || "", ...(r.invite ? { invite: r.invite } : {}) };
   }
   if (sub === SubClear) { // envelope.Clear: exact names only (no cut, anchors or other fields)
     const r = strict(v, "conversation deletion", { deletion: "string", part: "int", parts: "int", turns: "array" });
@@ -1635,6 +1638,7 @@ export async function verifyRoot(c, creatorKey) {
 // A verified proof result is only codec evidence: no membership or execution grant.
 const groupDomain = "agentnet-group-state-v1\n", groupAdmissionDomain = "agentnet-group-admission-v1\n";
 const groupWithdrawalDomain = "agentnet-group-withdrawal-v1\n", groupCommitDomain = "agentnet-group-commit-v1\n";
+const groupAppointmentDomain = "agentnet-group-appointment-v1\n";
 const groupArray = (a, fn) => a ? "[" + a.map(fn).join(",") + "]" : "null";
 const groupSig = (r) => r.sig ? unb64(r.sig, "group signature") : null;
 const sameStrings = (a, b) => (a || []).length === (b || []).length && (a || []).every((x, i) => x === b[i]);
@@ -1686,10 +1690,62 @@ export async function verifyGroupAdmission(a, resolve) {
 export async function signGroupAdmission(keys, a) { validateGroupAdmission(a); return { ...a, sig: await signBytes(keys, groupAdmissionCanonical(a)) }; }
 export const groupAllowsHistory = (a, r) => (a.history || []).some(x => x.lid === r.lid && x.author === r.author && x.hash === r.hash);
 
+// A relay admin's OK for one member to become the only administrator of a
+// group whose administrators are all gone (owner decision A, 2026-11-30);
+// mirrors protocol/groupappoint.go.
+function marshalGroupAppointment(a, signed) {
+  return '{"conv":' + goString(a.conv) + ',"realm":' + goString(a.realm) + ',"bootstrap":' + goString(a.bootstrap) + ',"seq":' + goInt(a.seq, "seq") + ',"prev":' + goString(a.prev) + ',"person":' + goString(a.person) +
+    (a.replaces ? ',"replaces":' + goString(a.replaces) : "") + ',"by_person":' + goString(a.by_person) + ',"by_roster":' + goString(a.by_roster) + ',"by":' + goString(a.by) + sigJSON(a, signed) + "}";
+}
+export const groupAppointmentJSON = (a) => marshalGroupAppointment(a, true);
+export const groupAppointmentCanonical = (a) => utf8.encode(groupAppointmentDomain + marshalGroupAppointment(a, false));
+export function validateGroupAppointment(a) {
+  if (!validHash(a.conv) || !validID(a.realm) || !validFingerprint(a.bootstrap) || !Number.isSafeInteger(a.seq) || a.seq < 1 || !validHash(a.prev) || !validID(a.person) || a.replaces && (!validID(a.replaces) || a.replaces === a.person) || !validID(a.by_person) || !validHash(a.by_roster) || !validFingerprint(a.by)) throw new Error("group appointment: invalid binding");
+}
+export function parseGroupAppointment(json) {
+  const f = strictRecord(json, MaxGroupState, "group appointment", { conv: "string", realm: "string", bootstrap: "string", seq: "int", prev: "string", person: "string", replaces: "string", by_person: "string", by_roster: "string", by: "string", sig: "string" });
+  const a = { conv: f.conv || "", realm: f.realm || "", bootstrap: f.bootstrap || "", seq: f.seq || 0, prev: f.prev || "", person: f.person || "", replaces: f.replaces || "", by_person: f.by_person || "", by_roster: f.by_roster || "", by: f.by || "", sig: groupSig(f) };
+  validateGroupAppointment(a); return a;
+}
+export async function verifyGroupAppointment(a, resolve) {
+  validateGroupAppointment(a);
+  let r;
+  try { r = await pinnedGroupRoster(resolve, a.by_person, a.by_roster); } catch { throw new Error("group appointment: verified relay admin device required"); }
+  if (!await rosterHuman(r, a.by)) throw new Error("group appointment: verified relay admin device required");
+  const signer = await rosterDevice(r, a.by);
+  if (!signer || !await verifyBytes(signer.sign_key, groupAppointmentCanonical(a), a.sig)) throw new Error("group appointment: invalid signature");
+}
+export async function signGroupAppointment(keys, a) { validateGroupAppointment(a); return { ...a, sig: await signBytes(keys, groupAppointmentCanonical(a)) }; }
+const appointmentBinds = (a, conv, realm, bootstrap, seq, prev, actor) => a.conv === conv && a.realm === realm && a.bootstrap === bootstrap && a.seq === seq && a.prev === prev && a.person === actor;
+const sameAppointment = (a, b) => !a || !b ? !a && !b : groupAppointmentJSON(a) === groupAppointmentJSON(b);
+async function verifyGroupAppointed(s, root, previous, resolve, withdrawals) {
+  const a = s.appointment;
+  if (!appointmentBinds(a, s.conv, s.realm, root.creator.fingerprint, s.seq, s.prev, s.actor)) throw new Error("group appointment: binds another transition");
+  await verifyGroupAppointment(a, resolve);
+  if (groupMember(previous, s.actor)?.admin) throw new Error("group appointment: actor is already an administrator");
+  const admins = groupAdmins(s);
+  if (admins.length !== 1 || admins[0] !== s.actor || s.title !== previous.title) throw new Error("group appointment: only the appointed member may become administrator");
+  const want = new Map(previous.members.map(m => [m.person, m]));
+  if (a.replaces) {
+    const old = want.get(a.replaces);
+    if (!old || want.has(s.actor)) throw new Error("group appointment: replaced slot must be a member and the actor new");
+    let before, after;
+    try { before = await pinnedGroupRoster(resolve, old.person, old.roster); after = await pinnedGroupRoster(resolve, s.actor, s.actor_roster); } catch { before = after = null; }
+    if (!before || !after || !before.email || before.email !== after.email) throw new Error("group appointment: only the same person may take their earlier slot");
+    want.delete(a.replaces);
+  } else { const old = want.get(s.actor); if (!old || await groupWithdrawn(previous, old, withdrawals)) throw new Error("group appointment: actor must be a current member"); }
+  if (s.members.length !== want.size + (a.replaces ? 1 : 0)) throw new Error("group appointment: membership changed");
+  for (const m of s.members) {
+    if (m.person === s.actor && a.replaces) continue; // a fresh admission, checked by the caller
+    const old = want.get(m.person);
+    if (!old || old.roster !== m.roster || await groupAdmissionHash(old.admission) !== await groupAdmissionHash(m.admission)) throw new Error("group appointment: membership changed");
+  }
+}
+
 function marshalGroupState(s, signed) {
   return '{"v":' + goInt(s.v, "version") + ',"conv":' + goString(s.conv) + ',"realm":' + goString(s.realm) + ',"seq":' + goInt(s.seq, "seq") + ',"prev":' + goString(s.prev) + ',"title":' + goString(s.title) +
     ',"members":' + groupArray(s.members, m => '{"person":' + goString(m.person) + ',"roster":' + goString(m.roster) + ',"admin":' + (m.admin ? "true" : "false") + ',"admission":' + groupAdmissionJSON(m.admission) + "}") +
-    ',"actor":' + goString(s.actor) + ',"actor_roster":' + goString(s.actor_roster) + ',"by":' + goString(s.by) + sigJSON(s, signed) + "}";
+    ',"actor":' + goString(s.actor) + ',"actor_roster":' + goString(s.actor_roster) + ',"by":' + goString(s.by) + (s.appointment ? ',"appointment":' + groupAppointmentJSON(s.appointment) : "") + sigJSON(s, signed) + "}";
 }
 export const groupStateJSON = (s) => marshalGroupState(s, true);
 export const groupStateCanonical = (s) => utf8.encode(groupDomain + marshalGroupState(s, false));
@@ -1706,11 +1762,12 @@ export function validateGroupState(s) {
     if (!validID(m.person) || !validHash(m.roster) || m.person <= previous || typeof m.admin !== "boolean" || !a || a.person !== m.person || a.roster !== m.roster || a.conv !== s.conv || a.realm !== s.realm || a.seq > s.seq) throw new Error("group: invalid member admission");
     validateGroupAdmission(a); previous = m.person;
   }
+  if (s.appointment) { if (s.seq === 0) throw new Error("group: invalid appointment"); validateGroupAppointment(s.appointment); }
   fitsRecord(marshalGroupState(s, false), MaxGroupState - utf8.encode(groupDomain).length, "group state");
 }
 export function parseGroupState(json) {
-  const f = strictRecord(json, MaxGroupState, "group state", { v: "int", conv: "string", realm: "string", seq: "int", prev: "string", title: "string", members: "array", actor: "string", actor_roster: "string", by: "string", sig: "string" });
-  const s = { v: f.v || 0, conv: f.conv || "", realm: f.realm || "", seq: f.seq || 0, prev: f.prev || "", title: f.title || "", members: f.members ? f.members.map(m => { const x = strict(m, "group member", { person: "string", roster: "string", admin: "boolean", admission: "object" }); return { person: x.person || "", roster: x.roster || "", admin: !!x.admin, admission: parseGroupAdmission(x.admission || {}) }; }) : null, actor: f.actor || "", actor_roster: f.actor_roster || "", by: f.by || "", sig: groupSig(f) };
+  const f = strictRecord(json, MaxGroupState, "group state", { v: "int", conv: "string", realm: "string", seq: "int", prev: "string", title: "string", members: "array", actor: "string", actor_roster: "string", by: "string", appointment: "object", sig: "string" });
+  const s = { v: f.v || 0, conv: f.conv || "", realm: f.realm || "", seq: f.seq || 0, prev: f.prev || "", title: f.title || "", members: f.members ? f.members.map(m => { const x = strict(m, "group member", { person: "string", roster: "string", admin: "boolean", admission: "object" }); return { person: x.person || "", roster: x.roster || "", admin: !!x.admin, admission: parseGroupAdmission(x.admission || {}) }; }) : null, actor: f.actor || "", actor_roster: f.actor_roster || "", by: f.by || "", ...(f.appointment ? { appointment: parseGroupAppointment(f.appointment) } : {}), sig: groupSig(f) };
   validateGroupState(s); return s;
 }
 async function verifyGroupSigned(s, root, resolve) {
@@ -1733,7 +1790,8 @@ export async function verifyGroupState(s, root, previous, resolve, withdrawals =
     return;
   }
   if (s.conv !== previous.conv || s.realm !== previous.realm || s.seq !== previous.seq + 1 || s.prev !== await groupStateHash(previous)) throw new Error("group: stale transition");
-  if (!groupMember(previous, s.actor)?.admin) throw new Error("group: actor not a previous admin");
+  if (s.appointment) await verifyGroupAppointed(s, root, previous, resolve, withdrawals);
+  else if (!groupMember(previous, s.actor)?.admin) throw new Error("group: actor not a previous admin");
   for (const m of s.members) {
     if (m.admin && await groupWithdrawn(s, m, withdrawals)) throw new Error("group: withdrawn admission cannot become admin");
     const old = groupMember(previous, m.person), fresh = !old || await groupAdmissionHash(old.admission) !== await groupAdmissionHash(m.admission);
@@ -1741,7 +1799,10 @@ export async function verifyGroupState(s, root, previous, resolve, withdrawals =
     if (old && fresh && !await groupWithdrawn(previous, old, withdrawals)) throw new Error("group: active member admission cannot be replaced silently");
   }
 }
-export async function signGroupState(keys, s) { validateGroupState(s); return { ...s, sig: await signBytes(keys, groupStateCanonical(s)) }; }
+export async function signGroupState(keys, s) {
+  if (s.appointment && s.appointment.seq !== s.seq) { s = { ...s }; delete s.appointment; } // an appointment binds one transition only
+  validateGroupState(s); return { ...s, sig: await signBytes(keys, groupStateCanonical(s)) };
+}
 
 function marshalGroupWithdrawal(w, signed) { return '{"conv":' + goString(w.conv) + ',"realm":' + goString(w.realm) + ',"person":' + goString(w.person) + ',"admission":' + goString(w.admission) + ',"roster":' + goString(w.roster) + ',"by":' + goString(w.by) + sigJSON(w, signed) + "}"; }
 export const groupWithdrawalJSON = (w) => marshalGroupWithdrawal(w, true);
@@ -1762,22 +1823,23 @@ export async function verifyGroupWithdrawalSignature(w, resolve) {
 export async function signGroupWithdrawal(keys, w) { return { ...w, sig: await signBytes(keys, groupWithdrawalCanonical(w)) }; }
 
 function marshalGroupCommit(c, signed) {
-  return '{"bootstrap":' + goString(c.bootstrap) + ',"v":' + goInt(c.v, "version") + ',"conv":' + goString(c.conv) + ',"realm":' + goString(c.realm) + ',"seq":' + goInt(c.seq, "seq") + ',"prev":' + goString(c.prev) + ',"hash":' + goString(c.hash) + ',"admins":' + goStrings(c.admins) + ',"writer":' + goString(c.writer) + ',"actor":' + goString(c.actor) + ',"actor_roster":' + goString(c.actor_roster) + ',"ciphertext":' + goBytes(c.ciphertext) + sigJSON(c, signed) + "}";
+  return '{"bootstrap":' + goString(c.bootstrap) + ',"v":' + goInt(c.v, "version") + ',"conv":' + goString(c.conv) + ',"realm":' + goString(c.realm) + ',"seq":' + goInt(c.seq, "seq") + ',"prev":' + goString(c.prev) + ',"hash":' + goString(c.hash) + ',"admins":' + goStrings(c.admins) + ',"writer":' + goString(c.writer) + ',"actor":' + goString(c.actor) + ',"actor_roster":' + goString(c.actor_roster) + ',"ciphertext":' + goBytes(c.ciphertext) + (c.appointment ? ',"appointment":' + groupAppointmentJSON(c.appointment) : "") + sigJSON(c, signed) + "}";
 }
 export const groupCommitJSON = (c) => marshalGroupCommit(c, true);
 export const groupCommitCanonical = (c) => utf8.encode(groupCommitDomain + marshalGroupCommit(c, false));
 export function validateGroupCommit(c) {
   if (!validFingerprint(c.bootstrap) || c.v !== 1 || !validID(c.actor) || !validHash(c.actor_roster) || !validHash(c.conv) || !validID(c.realm) || !validHash(c.hash) || !groupSeq(c.seq, c.prev) || !c.admins?.length || c.admins.length > MaxGroupMembers || !(c.ciphertext instanceof Uint8Array) || !c.ciphertext.length || c.ciphertext.length > MaxGroupCiphertext || !validAddress(c.writer)) throw new Error("group commit: invalid identity or bounds");
+  if (c.appointment) { if (c.seq === 0) throw new Error("group commit: invalid appointment"); validateGroupAppointment(c.appointment); }
   let previous = ""; for (const p of c.admins) { if (!validID(p) || p <= previous) throw new Error("group commit: distinct sorted admin persons required"); previous = p; }
 }
 export function parseGroupCommit(json) {
-  const f = strictRecord(json, MaxBody, "group commit", { bootstrap: "string", v: "int", conv: "string", realm: "string", seq: "int", prev: "string", hash: "string", admins: "array", writer: "string", actor: "string", actor_roster: "string", ciphertext: "string", sig: "string" });
-  const c = { bootstrap: f.bootstrap || "", v: f.v || 0, conv: f.conv || "", realm: f.realm || "", seq: f.seq || 0, prev: f.prev || "", hash: f.hash || "", admins: f.admins || null, writer: f.writer || "", actor: f.actor || "", actor_roster: f.actor_roster || "", ciphertext: f.ciphertext ? unb64(f.ciphertext, "group ciphertext") : null, sig: groupSig(f) };
+  const f = strictRecord(json, MaxBody, "group commit", { bootstrap: "string", v: "int", conv: "string", realm: "string", seq: "int", prev: "string", hash: "string", admins: "array", writer: "string", actor: "string", actor_roster: "string", ciphertext: "string", appointment: "object", sig: "string" });
+  const c = { bootstrap: f.bootstrap || "", v: f.v || 0, conv: f.conv || "", realm: f.realm || "", seq: f.seq || 0, prev: f.prev || "", hash: f.hash || "", admins: f.admins || null, writer: f.writer || "", actor: f.actor || "", actor_roster: f.actor_roster || "", ciphertext: f.ciphertext ? unb64(f.ciphertext, "group ciphertext") : null, ...(f.appointment ? { appointment: parseGroupAppointment(f.appointment) } : {}), sig: groupSig(f) };
   validateGroupCommit(c); return c;
 }
 export async function verifyGroupCommit(c, writer) { validateGroupCommit(c); if (writer.address !== c.writer) throw new Error("group commit: invalid writer signature"); await checkPublic(writer); if (!await verifyBytes(writer.sign_key, groupCommitCanonical(c), c.sig)) throw new Error("group commit: invalid writer signature"); }
 export async function signGroupCommit(keys, c) { validateGroupCommit(c); return { ...c, sig: await signBytes(keys, groupCommitCanonical(c)) }; }
-export async function groupCommitMatches(c, s) { return c.conv === s.conv && c.realm === s.realm && c.seq === s.seq && c.prev === s.prev && c.hash === await groupStateHash(s) && sameStrings(c.admins, groupAdmins(s)) && c.actor === s.actor && c.actor_roster === s.actor_roster; }
+export async function groupCommitMatches(c, s) { return c.conv === s.conv && c.realm === s.realm && c.seq === s.seq && c.prev === s.prev && c.hash === await groupStateHash(s) && sameStrings(c.admins, groupAdmins(s)) && c.actor === s.actor && c.actor_roster === s.actor_roster && sameAppointment(c.appointment, s.appointment); }
 export async function verifyGroupCommitChain(c, root, previous, resolve) {
   const roster = await pinnedGroupRoster(resolve, c.actor, c.actor_roster), writer = roster.devices.find(d => d.address === c.writer);
   if (!writer) throw new Error("group commit: writer absent from actor roster");
@@ -1786,7 +1848,11 @@ export async function verifyGroupCommitChain(c, root, previous, resolve) {
   if (!previous) {
     if (c.seq !== 0 || c.actor !== root.creator.person || c.actor_roster !== root.creator.roster || c.writer !== root.creator.address || await fingerprint(writer) !== root.creator.fingerprint || !sameStrings(c.admins, root.admins)) throw new Error("group commit: root authority mismatch");
     await verifyRoot(root, writer.sign_key);
-  } else if (c.seq !== previous.seq + 1 || c.prev !== previous.hash || c.conv !== previous.conv || c.bootstrap !== previous.bootstrap || c.realm !== previous.realm || !previous.admins.includes(c.actor)) throw new Error("group commit: stale or unauthorized append");
+  } else if (c.seq !== previous.seq + 1 || c.prev !== previous.hash || c.conv !== previous.conv || c.bootstrap !== previous.bootstrap || c.realm !== previous.realm || !c.appointment && !previous.admins.includes(c.actor)) throw new Error("group commit: stale or unauthorized append");
+  else if (c.appointment) {
+    if (previous.admins.includes(c.actor) || !appointmentBinds(c.appointment, c.conv, c.realm, c.bootstrap, c.seq, c.prev, c.actor) || !sameStrings(c.admins, [c.actor])) throw new Error("group commit: appointment binds another append");
+    await verifyGroupAppointment(c.appointment, resolve);
+  }
 }
 // authority and slot() must come from independently verified original public
 // proof (verifyGroupProofPage), not an unverified relay head or opaque snapshot.

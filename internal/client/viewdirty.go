@@ -155,7 +155,8 @@ func (a *Agent) SetViewCachesOff(off bool) { a.topicCache.off.Store(off) }
 // the Claude and Codex chat delivery ledgers (a request's own row shows its state).
 var viewCoverSkip = []string{"sqlite_sequence", "unread_dirty", "view_dirty", "routes", "reported", "claude_chat_deliveries", "codex_chat_deliveries",
 	"agent_model_copies", "attention_mark_copies", "direct_topic_copies", "group_invitation_copies", "own_invitation_copies",
-	"person_block_copies", "read_mark_copies", "reminder_mark_copies", "topic_location_copies", "topic_mark_copies", "topic_title_copies"}
+	"person_block_copies", "read_mark_copies", "reminder_mark_copies", "topic_location_copies", "topic_mark_copies", "topic_title_copies",
+	"conv_deleted_at"} // a deleted chat's cutoff: read only when admitting a late turn
 
 // viewMessageKey names the chat of the message whose id is col.
 func viewMessageKey(col string) func(string) string {

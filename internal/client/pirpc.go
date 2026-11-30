@@ -76,6 +76,8 @@ func (b *piRPCBridge) begin() {
 		defer b.writes.Done()
 		if b.send(b.ctx, "", nil, map[string]any{"id": b.requestID(), "type": "prompt", "message": b.prompt}) != nil {
 			b.fail(b.nativeName() + " did not accept the request input")
+		} else {
+			noteNativeInputSent(b.ctx)
 		}
 	}()
 	go func() {
@@ -221,14 +223,16 @@ func piMessageText(raw json.RawMessage) (role, text, stop string, tool bool) {
 	if json.Unmarshal(m.Content, &blocks) != nil {
 		return
 	}
+	var result strings.Builder
 	for _, v := range blocks {
 		if v.Type == "text" {
-			text += v.Text
+			result.WriteString(v.Text)
 		}
 		if v.Type == "toolCall" {
 			tool = true
 		}
 	}
+	text = result.String()
 	return
 }
 func (b *piRPCBridge) event(raw []byte) {
@@ -377,9 +381,6 @@ func (b *piRPCBridge) event(raw []byte) {
 				}
 				b.failLocked(why)
 				return
-			}
-			if len(text) > maxOutput+1 {
-				text = text[:maxOutput+1]
 			}
 			b.answer = text
 		}

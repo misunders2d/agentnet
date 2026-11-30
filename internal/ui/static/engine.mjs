@@ -53,6 +53,7 @@ export const BUILD = "";
 const stores = ["kv", "pins", "persons", "convs", "inbox", "outbox", "held", "lids", "receipts", "files", "erased"];
 // Conversation deletion (client convclear.go): what a deletion erases, and
 // what unfinished work keeps until it ends.
+const deletedAccountFrozen = "Deleted account: this person deleted their AgentNet account. Nothing more can be sent; the history stays here."; // client DeletedAccountFrozen
 const erasableSubs = new Set(["", "excerpt", "reaction", "revision", "retraction"]);
 const erasedKey = (conv, key, lid) => conv + "|" + key + "|" + lid;
 const retainedIn = (r) => ["question", "task"].includes(r.kind) && ["pending", "accepted", "held", "awaiting", "running", "cancel_requested", "part_waiting", "helpers_waiting", "needs_human"].includes(r.state);
@@ -706,9 +707,9 @@ const replyCloses = (r) => (r.kind === "answer" || r.kind === "result") && r.sta
 const topicExecutionClosed = new Set(["done", "answered", "failed", "timeout", "cancelled", "stopped", "declined", "resolved", "not_run", "proposal", "unavailable"]);
 const topicRequest = (k) => k === "question" || k === "task";
 // topicOpen: one message keeps its topic pending (client topicOpen).
-const topicOpen = (r, replied) => r.notice ? r.state === "needs_human"
+const topicOpen = (r, replied) => !r.deleted && (r.notice ? r.state === "needs_human"
   : r.in || r.localJob ? !r.selected && (topicOpenIn.has(r.state) || r.state === "interrupted" && topicRequest(r.kind)) // interrupted: waits for the person (client reviewStates)
-  : topicRequest(r.kind) && !replied && !r.replied && !topicUndelivered.has(r.state) && !topicExecutionClosed.has(r.execState);
+  : topicRequest(r.kind) && !replied && !r.replied && !topicUndelivered.has(r.state) && !topicExecutionClosed.has(r.execState));
 const pendingTopicRows = g => {
   const replied = new Set(g.filter(r => r.in && r.reply_to && r.status !== "progress").map(r => r.reply_to));
   return g.flatMap((r,i) => topicOpen(r,replied.has(r.id)) ? [i] : []);
@@ -796,7 +797,7 @@ function summarizeChatTopicView(conv,msgs,locals,now,main,assigned=null) {
  for(const m of msgs){if(m.sub)continue;if(m.topic_event){if(!main)events.set(m.topic,[...(events.get(m.topic)||[]),m]);continue;}const id=assigned.get(m.lid)||"";if(main?!id:!!id)groups.set(id,[...(groups.get(id)||[]),m]);}
  for(const [id,g] of groups){sortChatTurns(g);const first=anchors.get(id)||g[0],last=g.at(-1),local=locals.get(conv+"/"+id)||{};let shared={},by="",autoTitle=bodyPreview(first.body),namedBy=null;
   const aliases=new Map();for(const m of g){if(m.id)aliases.set(m.id,m.lid);for(const c of m.copies||[])if(c.id)aliases.set(c.id,m.lid);}
-  const facts=g.map(m=>{const job=m.job||"",state=job||m.state||"";return {id:m.lid,reply_to:aliases.get(m.reply_to)||m.reply_to||"",at:chatSent(m),kind:m.kind,status:m.status||"",topic_done:!!m.topic_done,in:!!job&&!m.to||["answer","result"].includes(m.kind),state,localJob:!!job,execState:m.exec?.state||"",execStale:!!m.exec?.stale};});
+  const facts=g.map(m=>{const job=m.job||"",state=job||m.state||"";return {id:m.lid,reply_to:aliases.get(m.reply_to)||m.reply_to||"",at:chatSent(m),kind:m.kind,status:m.status||"",topic_done:!!m.topic_done,in:!!job&&!m.to||["answer","result"].includes(m.kind),state,localJob:!!job,execState:m.exec?.state||"",execStale:!!m.exec?.stale,deleted:m.deleted};});
   for(const m of sortChatEvents(events.get(id)||[])){
    if(wire.agentTopicOrganization(m)&&(!namedBy||chatOrder(m,namedBy)<0)){const title=topicOrganizationNoticeTitle(id,m.body);if(title){autoTitle=title;namedBy=m;}}
    if(!["done","open"].includes(m.topic_event.action))continue;const seen=new Set(m.topic_event.seen||[]);if(g.every(r=>seen.has(r.lid))){shared={mark:m.topic_event.action,mark_at:chatSent(m),mark_count:g.length};by=m.from||"";}else{shared={};by="";}
@@ -2158,10 +2159,14 @@ export class Engine {
     for(const c of [...view.inbox,...view.outbox])if(c.control&&c.sub===wire.SubRetraction&&c.ref){const key=(c.conv||"")+"/"+c.ref.fingerprint+"/"+c.ref.id,list=view.attentionRetractions.get(key)||[];list.push(c);view.attentionRetractions.set(key,list);}
     return view;
   }
-  attentionFields(m,view,out=!!m.to||!!m.own) {
-    const ref=this.attentionRef(m);if(!ref||m.deleted||this.erasedRow(m))return {unread:false};
+  retractedInView(m,view,ref=this.attentionRef(m)) {
+    if(m.deleted)return true;
+    if(!ref||!view)return false;
     const controls=view.attentionRetractions?.get(ref.conv+"/"+ref.fingerprint+"/"+ref.lid)||[],person=view.fpPersons?.get(ref.fingerprint);
-    if(this.retractedBy({...m,fp:ref.fingerprint},controls,person))return {unread:false};
+    return controls.length>0&&this.retractedBy({...m,fp:ref.fingerprint},controls,person);
+  }
+  attentionFields(m,view,out=!!m.to||!!m.own) {
+    const ref=this.attentionRef(m);if(!ref||this.retractedInView(m,view,ref)||this.erasedRow(m))return {unread:false};
     const mark=view.attention.get(this.attentionKey(view.attentionOwner?.person,ref));
     if(mark)return mark.state==="unread"?{unread:true,attention:{rev:mark.rev,writer:mark.writer}}:{unread:false};
     return {unread:!out&&!m.read};
@@ -3629,8 +3634,18 @@ export class Engine {
     const d = await this.call("GET", "/v1/agents/" + label + "/" + agent, undefined, {}, admission);
     const pub = await wire.parsePublic(d.public);
     if (pub.address !== address) throw new Error("the server answered for another address");
-    return { pub, fingerprint: await wire.fingerprint(pub), json: wire.marshalPublic(pub), revoked: !!d.revoked };
+    const fingerprint = await wire.fingerprint(pub);
+    if (d.revoked && d.deleted) await this.noteDeletedAccount(address, fingerprint).catch(() => {});
+    return { pub, fingerprint, json: wire.marshalPublic(pub), revoked: !!d.revoked };
   }
+
+  // A person who deleted their account (client deletedaccount.go, owner decision C, 2026-11-30): the relay says so
+  // for a device kept here under the same key; their DM then shows "Deleted account" and sends nothing more.
+  async noteDeletedAccount(address, fingerprint) {
+    const p = (await this.store.all("persons")).find((p) => (p.devices || []).some((d) => d.address === address && d.fingerprint === fingerprint));
+    if (p && !(await this.store.get("kv", "deleted-account/" + p.person))) { await this.store.write([{ s: "kv", k: "deleted-account/" + p.person, v: { type: "deleted-account", person: p.person } }]); this.changed(); }
+  }
+  async deletedAccount(person) { return !!person?.person && !!(await this.store.get("kv", "deleted-account/" + person.person)); }
 
   async pubOf(pin) {
     if (!this.pubs.has(pin.address + pin.fingerprint)) this.pubs.set(pin.address + pin.fingerprint, await wire.parsePublic(JSON.parse(pin.json)));
@@ -4096,13 +4111,19 @@ export class Engine {
 
   // sendDM sends a message to the person. Never a question or task for
   // them, never v1.
-  async sendDM({ id: sendID = "", conv, body, topic="",topic_event=null,quote="", reply_to: replyTo, files = [], reply_receiver = null, pid = "", beforeStore = null }) {
+  async sendDM({ id: sendID = "", conv, body, topic="",topic_event=null,quote="", reply_to: replyTo, files = [], preview_file, reply_receiver = null, pid = "", beforeStore = null }) {
     if(!pid && !reply_receiver)conv=await this.currentDM(conv);
     topic=await this.outgoingTopic(conv,topic,replyTo);
     if(topic&&!replyTo&&!topic_event)replyTo=await this.chatTopicHead(conv,topic);
     body = String(body || "").trim();
     if (wire.blank(body) && !files.length && !wire.topicRename(topic_event) && !wire.conversationResources(topic_event)) throw new Error("Write a message or add a file first.");
     checkFiles(files);
+    if (!topic_event && preview_file && /^AgentNet YouTube preview [A-Za-z0-9_-]{11}\.jpg$/.test(preview_file.name) &&
+        Number.isSafeInteger(preview_file.size) && preview_file.size > 0 && preview_file.size <= (100 << 10) &&
+        typeof preview_file.arrayBuffer === "function" && files.length < 8 &&
+        files.reduce((size, file) => size + file.size, preview_file.size) <= wire.BrowserMaxMessage) {
+      files = [...files, preview_file];
+    }
     const c = (await this.store.get("convs", conv)) || await this.groupRecord(conv);
     if (!c) throw new Error("No conversation " + conv + " here.");
     if(wire.conversationResources(topic_event)){
@@ -4300,18 +4321,21 @@ export class Engine {
     const me=await this.groupRead(checks,"kv","person");
     if(!me||me.state!=="self"||!me.human_keys?.includes(this.fp)||!me.devices.some(d=>d.address===this.address&&d.fingerprint===this.fp)||!await this.directHistory().human(me,r.item.from,r.item.from_key))throw Error("Only the original human can follow up this request.");
     const old=(await this.store.get("outbox",id))||(conv?(await this.authorityRows({conv,lid:id})).find(m=>m.to):null);
-    if(old){if(old.body!==body||(old.conv||"")!==conv||JSON.stringify(old.followup)!==JSON.stringify(ref))throw Error("Send ID already names a different follow-up.");
+    // A correction whose run had ended went as the next turn (attempt 0): MEL-745, never a dead end.
+    const plain={id:ref.id,fingerprint:ref.fingerprint};let late=!!attempt&&JSON.stringify(old?.followup)===JSON.stringify(plain);
+    if(old){if(old.body!==body||(old.conv||"")!==conv||JSON.stringify(old.followup)!==JSON.stringify(ref)&&!late)throw Error("Send ID already names a different follow-up.");
       const saved=old.attachments||[];if(saved.length!==files.length)throw Error("Send ID already has different saved attachments.");
       for(let i=0;i<files.length;i++){const f=files[i],bytes=f.bytes instanceof Uint8Array?f.bytes:new Uint8Array(await f.arrayBuffer());if(wire.safeName(f.name)!==saved[i].name||bytes.length!==saved[i].size||wire.hex(await wire.sha256(bytes))!==saved[i].sha256)throw Error("Send ID already has different saved attachments.");}
-      return attempt?"Correction already sent for the captured run; native acceptance is reported by its host.":"Follow-up already queued; the original request is unchanged.";
+      return attempt&&!late?"Correction already sent for the captured run; native acceptance is reported by its host.":"Follow-up already queued; the original request is unchanged.";
     }
-    if(attempt)await this.followupAttemptCurrent(conv,r,ref);
+    if(attempt)try{await this.followupAttemptCurrent(conv,r,ref);}catch{late=true;attempt=0;ref=plain;}
     const pin=await this.sendKey(r.to);if(pin.pending||pin.fingerprint!==r.key)throw Error("The original target key changed.");
     if(conv){const {c,info}=await this.agentConv(r.item.pid);if(c.id!==conv||info.state!=="active"||info.held||info.host.address!==r.to||info.host.fingerprint!==r.key||(info.agent_id||"")!==(r.item.target?.agent_id||""))throw Error("The original agent participation is no longer active.");
       const members=await this.dmMembers(c);if(members.group&&members.epochs.get(this.fp)!==r.item.target.group_admission)throw Error("The original group admission changed.");
       await this.askAgent({id,pid:r.item.pid,kind:r.item.kind,body,topic:r.item.topic||"",followup:ref,reply_to:replyTo,files});
     } else await this.sendV1({id,queued:true,to:r.to,kind:r.item.kind,body,replyTo,followup:ref,target:r.item.target,files});
     if(attempt)return "Correction sent for the captured run. Native consumption is reported by its host; it cannot start later work.";
+    if(late)return "The run had already finished, so this went to the same agent as its next message.";
     return "Follow-up queued for the same agent. Sending has not proven native acceptance; the host reports whether it was accepted into the current run or remains queued.";
   }
 
@@ -5089,7 +5113,7 @@ export class Engine {
         const controls=textControls.get(m.peer+"/"+m.author_fp+"/"+m.id);
         if(controls){
           const display=this.controlsOn(controls,m.author_fp,c=>c.preview_author,()=>"",()=>false);
-          if(display.deleted)m.preview_line="Message deleted";
+          if(display.deleted){m.preview_line="Message deleted";m.deleted=true;}
           else if(display.edited)m.preview_line=bodyPreview(display.text || "");
         }
       }
@@ -5131,11 +5155,11 @@ export class Engine {
     // (replyV1: "answered") was answered by hand, the Go client's "manual".
     const state = (m) => notice(m) ? (m.resolved ? "resolved" : "needs_human") : m.dir === "in" && topicRequest(m.kind) && m.state === "answered" ? "manual" : m.state || "";
     const facts = g.map((m) => ({ id: m.id, reply_to: m.reply_to || "", at: Math.floor(m.at / 1000), in: m.dir === "in", kind: m.kind,
-      state: state(m), replied:!!m.original_replied, status: m.status || "", topic_done:!!m.topic_done, notice: notice(m), selected: false, execState:m.exec?.state||"", execStale:!!m.exec?.stale }));
+      state: state(m), replied:!!m.original_replied, status: m.status || "", topic_done:!!m.topic_done, notice: notice(m), selected: false, execState:m.exec?.state||"", execStale:!!m.exec?.stale, deleted:m.deleted }));
     const v = deriveTopic(facts, local, now), concluded = v.conclusion ? g.find((m) => m.id === v.conclusion) : null;
     const destination=first.destination;
     const t = { id: g[0].display_topic||first.id, peer: first.peer, title: line(first), last: line(last), last_at: iso(last.at), count: g.length, ...(destination?{agent_id:destination.agent_id||"",agent_host:destination.host,agent_key:destination.fingerprint,agent_legacy:!destination.agent_id&&g.some(m=>["question","task","answer","result"].includes(m.kind)||m.status==="progress")}:{}),
-      review: g.filter((m) => m.dir === "in" && m.state === "held").length, unread: g.filter((m) => m.personal_attention?.unread).length, running: 0,
+      review: g.filter((m) => m.dir === "in" && m.state === "held" && !m.deleted).length, unread: g.filter((m) => m.personal_attention?.unread).length, running: 0,
       waiting: pendingTopicRows(facts).some(i=>!facts[i].in),
       key_changed: !!(pin && pin.pending), notices: g.filter((m) => m.dir === "in" && notice(m) && !m.resolved).length, notice_only: g.every(notice),
       state: v.state, pending: v.pending, quiet_since: iso(v.quiet_since * 1000), ...(v.done_by ? { done_by: v.done_by } : {}),
@@ -5341,7 +5365,7 @@ export class Engine {
     msgs=msgs.map(m=>{
       const fp=m.to?this.fp:m.fp||(m.history?m.claimed_key:"");
       const exec=!m.excerpt_pid&&topicRequest(m.kind)&&m.target&&fp?this.execOn(controls.filter(c=>c.ref?.id===m.lid&&c.ref.fingerprint===fp&&c.from===m.target.address),m.target.address,false):undefined;
-      return {...m,...(m.to?{from:this.address}:{}),exec};
+      return {...m,...(m.to?{from:this.address}:{}),exec,deleted:this.retractedInView(m,read)};
     });
     assigned ||= chatTopicAssignments(msgs);
     const ids=[...new Set(assigned.values())].filter(id=>wire.validID(id)),scope=await mainTopicScope(conv);
@@ -5604,7 +5628,7 @@ export class Engine {
     const agentCards=new Map();
     for(const i of infos) {
       if(!i.host || i.role==="human")continue;
-      const v=this.agentView(i,messages,null,members,role),key=v.host.address+"#"+v.host.fingerprint+"#"+(v.agent_id||"")+"#"+(v.topic==null?"all":"topic/"+v.topic)+(["active","invited"].includes(v.state)?"":"#"+v.pid);
+      const v=this.withInviteDecision(this.agentView(i,messages,null,members,role),inbox,outbox),key=v.host.address+"#"+v.host.fingerprint+"#"+(v.agent_id||"")+"#"+(v.topic==null?"all":"topic/"+v.topic)+(["active","invited"].includes(v.state)?"":"#"+v.pid);
       const prior=agentCards.get(key);
       if(prior && ["active","invited"].includes(prior.state) && ["active","invited"].includes(v.state)) {
         const rank=x=>x.state==="active"?0:1;
@@ -5623,7 +5647,8 @@ export class Engine {
     }
     const humans=new Map(infos.filter(i=>i.role==="human").map(i=>[i.pid,i])),humanHosts=[...humans.values()].map(i=>i.host);
     const resources=role==="member"&&!frozen?await this.conversationResources(conv):undefined;
-    return {id:conv,kind:"group",title:packet.state.title,peer:{label:packet.state.title,address:"",state:""},role,members,frozen,...(resources?{resources}:{}),created:iso(packet.root.created*1000),mine:packet.root.creator.address===this.address,agents:[...agentCards.values()],guests:infos.filter(i=>i.role==="human").map(i=>this.guestView(i,role==="member")),audience_pending:infos.some(i=>i.role==="human"&&i.state==="active"&&i.held),messages:await Promise.all(messages.map(async m=>{
+    const noAdmin=role==="member"&&!frozen&&await this.groupAdminsGone(packet.state);
+    return {id:conv,kind:"group",title:packet.state.title,peer:{label:packet.state.title,address:"",state:""},role,members,frozen,...(noAdmin?{no_admin:true}:{}),...(resources?{resources}:{}),created:iso(packet.root.created*1000),mine:packet.root.creator.address===this.address,agents:[...agentCards.values()],guests:infos.filter(i=>i.role==="human").map(i=>this.guestView(i,role==="member")),audience_pending:infos.some(i=>i.role==="human"&&i.state==="active"&&i.held),messages:await Promise.all(messages.map(async m=>{
       const here=!m.fp&&!m.history,out=here||!!m.own,event=m.sub==="continuity"?m.body:m.sub==="event"?this.eventText(m.body,null,members,humans.get(m.pid)||false,{originals:members,member:role==="member"}):"",fp=m.fp||m.claimed_key||this.fp,ev=m.sub==="event"?this.eventFields(m.body,members,humanHosts):null;
       const targetPerson=await this.personOfFp(fp,read),rel=ctls.filter(x=>x.ref?.id===m.lid&&x.ref.fingerprint===fp&&x.sub!==wire.SubDecision);
       const view=event||m.excerpt_pid?{can:[],reactions:[]}:this.controlsOn(rel,targetPerson,x=>x.person||"",personLabel,p=>p===this.me.person,undefined,pid=>infos.find(i=>i.pid===pid)?.host?.label||"");
@@ -5917,9 +5942,97 @@ export class Engine {
     return {older:false,ops};
   }
 
+  // Owner decision A (2026-11-30): a group whose admins are all gone gets a
+  // new one when a member asks and a relay admin approves. The relay checks
+  // the approver and that the admins are gone; members check the signed
+  // appointment (wire.verifyGroupAppointed). Mirrors client/groupappoint.go.
+  async groupAdminsGone(state) {
+    const admins=wire.groupAdmins(state);
+    if(!admins.length||admins.includes(this.me?.person))return false; // cheap: most groups stop here or at the first live admin
+    let revoked=null,aliases=null;
+    for(const p of admins){
+      const r=await this.store.get("persons",p);
+      revoked||=new Set((await this.store.prefix("kv","revoked-device/")).map(d=>d.address+"/"+d.fingerprint));
+      if(r&&r.state!=="self"&&r.devices?.length&&r.devices.every(d=>revoked.has(d.address+"/"+d.fingerprint)))continue;
+      aliases||=await this.logicalPersons();
+      const to=aliases.get(p);if(to&&to!==p)continue; // signed in again: the old identity no longer administrates
+      return false;
+    }
+    return true;
+  }
+  async requestGroupAdmin(conv) {
+    const packet=await this.groupCurrentState(conv), me=await this.store.get("kv","person");
+    if(!me)throw Error("This device has no person yet.");
+    const effective=await wire.effectiveGroupMembers(packet.state,packet.withdrawals||[]), own=effective.find(m=>m.person===me.person);
+    let replaces="";
+    if(own){if(own.admin)throw Error("You are already an admin of this group.");}
+    else {const aliases=await this.logicalPersons();replaces=effective.find(m=>m.admin&&aliases.get(m.person)===me.person)?.person||"";if(!replaces)throw Error("Only a member can ask for a new admin.");}
+    const bootstrap=packet.root.creator.fingerprint;
+    try{await this.call("POST","/v1/groups/"+conv+"/admin-request",{bootstrap,...(replaces?{replaces}:{})});}
+    catch(e){if(e.code==="group_has_admin")throw Error("An admin of this group can still use AgentNet: ask them instead.");throw e;}
+    await put(this.store,"kv","group-admin-ask/"+conv,{conv,bootstrap});this.changed();
+  }
+  async groupAdminRequests() {
+    const list=await this.call("GET","/v1/admin/group-requests");
+    return Promise.all((Array.isArray(list)?list:[]).map(r=>this.groupAdminRequestView(r)));
+  }
+  async groupAdminRequestView(r) {
+    const p=r.person===this.me?.person?this.me:await this.store.get("persons",r.person), listed=this.members.list.find(m=>m.address===r.address);
+    return {conv:r.conv,bootstrap:r.bootstrap,person:{person:r.person,address:r.address,label:p?.label||listed?.person?.label||r.address,...(p?.email?{email:p.email}:{}),state:p?.state||"listed"},...(r.replaces?{returning:true}:{}),created:iso(r.created*1000)};
+  }
+  async decideGroupAdminRequest(d) {
+    if(!d||typeof d!=="object"||typeof d.approve!=="boolean")throw Error("Choose approve or decline explicitly.");
+    let list=this.groupAdminAsks||[];try{list=await this.call("GET","/v1/admin/group-requests");}catch{}
+    const r=(list||[]).find(x=>x.conv===d.conv&&x.bootstrap===d.bootstrap&&x.person===d.person);
+    if(!r)throw Error("This request is no longer waiting: the group changed or another admin answered it.");
+    const body={conv:r.conv,bootstrap:r.bootstrap,person:r.person,approve:d.approve};
+    if(d.approve){const me=await this.store.get("kv","person");body.appointment=JSON.parse(wire.groupAppointmentJSON(await wire.signGroupAppointment(this.keys,{conv:r.conv,realm:r.realm,bootstrap:r.bootstrap,seq:r.seq,prev:r.prev,person:r.person,replaces:r.replaces||"",by_person:me.person,by_roster:me.hash,by:this.fp})));}
+    await this.call("POST","/v1/admin/group-requests",body);
+    this.groupAdminAsks=(this.groupAdminAsks||[]).filter(x=>!(x.conv===r.conv&&x.bootstrap===r.bootstrap&&x.person===r.person));this.changed();
+    return {recorded:true};
+  }
+  // On the relay's member-list push (never a timer): a relay admin rereads the
+  // waiting requests; a member finishes an approved appointment.
+  async finishGroupAdminAsks() {
+    if(this.groupAdminRun){this.groupAdminAgain=true;return this.groupAdminRun;}
+    const run=(async()=>{do{this.groupAdminAgain=false;
+      const self=this.members.list.find(m=>m.address===this.address);let list=[];
+      if(self?.admin){try{list=await this.call("GET","/v1/admin/group-requests")||[];}catch{list=this.groupAdminAsks||[];}}
+      if(JSON.stringify(list)!==JSON.stringify(this.groupAdminAsks||[])){this.groupAdminAsks=list;this.changed();}
+      for(const ask of await this.store.prefix("kv","group-admin-ask/")){
+        let info;
+        try{info=await this.call("GET","/v1/groups/"+ask.conv+"/admin-request?creator="+encodeURIComponent(ask.bootstrap));}
+        catch(e){if(e.status===404)await put(this.store,"kv","group-admin-ask/"+ask.conv,undefined);continue;}
+        if(info.state==="pending")continue;
+        if(info.state==="approved"){try{await this.appointSelf(ask.conv,info);}catch(e){if(retryable(e))continue;}}
+        await put(this.store,"kv","group-admin-ask/"+ask.conv,undefined);this.changed();
+      }
+    }while(this.groupAdminAgain);})();
+    this.groupAdminRun=run;
+    try{return await run;}finally{if(this.groupAdminRun===run)this.groupAdminRun=null;}
+  }
+  // The one transition an appointment allows: this person becomes the only
+  // admin, taking their own earlier slot if they signed in again.
+  async appointSelf(conv, info) {
+    const current=await this.groupCurrentState(conv), me=await this.store.get("kv","person"), a=wire.parseGroupAppointment(info.appointment||{});
+    if(current.state.seq+1!==a.seq||await wire.groupStateHash(current.state)!==a.prev)throw Error("The group changed since the request; ask again.");
+    if(!me||a.person!==me.person)throw Error("The appointment names another person.");
+    const state=structuredClone(current.state);
+    if(a.replaces){
+      const i=state.members.findIndex(m=>m.person===a.replaces);if(i<0)throw Error("The earlier slot is gone; ask again.");
+      const admission=await wire.signGroupAdmission(this.keys,{conv,realm:current.root.realm,person:me.person,roster:me.hash,seq:a.seq,prev:a.prev,history:state.members[i].admission.history||null,by:this.fp});
+      state.members[i]={person:me.person,roster:me.hash,admin:false,admission};state.members.sort((x,y)=>x.person<y.person?-1:x.person>y.person?1:0);
+    }
+    for(const m of state.members)m.admin=m.person===me.person;
+    state.seq=a.seq;state.prev=a.prev;state.actor=me.person;state.actor_roster=me.hash;state.by=this.fp;state.appointment=a;
+    const withdrawals=[];for(const w of current.withdrawals||[]){const m=wire.groupMember(state,w.person);if(m&&!m.admin&&await wire.groupAdmissionHash(m.admission)===w.admission)withdrawals.push(w);}
+    await this.publishGroupPacket({root:current.root,proof:null,state:await wire.signGroupState(this.keys,state),withdrawals},null,[]);
+  }
+
   async manageGroup(change) {
-    if(!change||typeof change!=="object"||Array.isArray(change)||Object.keys(change).some(k=>!["conv","action","title","person"].includes(k))||!["rename","promote","demote","remove","leave"].includes(change.action))throw Error("Unknown group action.");
-    if(change.action==="rename"?change.person:change.action==="leave"?change.person||change.title:change.title||!change.person)throw Error("Group action has unexpected target fields.");
+    if(!change||typeof change!=="object"||Array.isArray(change)||Object.keys(change).some(k=>!["conv","action","title","person"].includes(k))||!["rename","promote","demote","remove","leave","ask-admin"].includes(change.action))throw Error("Unknown group action.");
+    if(change.action==="rename"?change.person:change.action==="leave"||change.action==="ask-admin"?change.person||change.title:change.title||!change.person)throw Error("Group action has unexpected target fields.");
+    if(change.action==="ask-admin"){await this.requestGroupAdmin(change.conv);return {queued:false};}
     // The person's "My agents" room keeps its name and its person: their
     // agents find it by name (owner, 2026-11-27; client.ErrBuiltInGroup).
     if((change.action==="rename"||change.action==="leave")&&await this.builtInGroup(change.conv))throw Error("My agents is your built-in group for your own agents: it can't be renamed or left.");
@@ -6206,7 +6319,7 @@ export class Engine {
         for(const device of p.devices) {const pin=device.address===this.address?null:await this.groupDevicePin(device,checks);if(pin?.skip)continue;if(pin)add(await this.pubOf(pin));} // a changed key never reads it; the others do
       }
       const ciphertext=await encryption.encrypt(new TextEncoder().encode(wire.groupContextJSON(packet)));
-      record=await wire.signGroupCommit(this.keys,{v:1,conv,realm:packet.state.realm,bootstrap:packet.root.creator.fingerprint,seq:packet.state.seq,prev:packet.state.prev,hash:await wire.groupStateHash(packet.state),admins:wire.groupAdmins(packet.state),writer:this.address,actor:me.person,actor_roster:me.hash,ciphertext});
+      record=await wire.signGroupCommit(this.keys,{v:1,conv,realm:packet.state.realm,bootstrap:packet.root.creator.fingerprint,seq:packet.state.seq,prev:packet.state.prev,hash:await wire.groupStateHash(packet.state),admins:wire.groupAdmins(packet.state),writer:this.address,actor:me.person,actor_roster:me.hash,ciphertext,...(packet.state.appointment?{appointment:packet.state.appointment}:{})});
       await this.store.write([{s:"kv",k:pendingKey,v:{type:"group-publication",conv,seq:packet.state.seq,record:wire.groupCommitJSON(record),context:wire.groupContextJSON(packet),invitation,...(terminal?{terminal}:{})}}],checks);
     }
     let result;
@@ -6979,8 +7092,11 @@ export class Engine {
 
   async groupResolver(root, records, packet, old, checks, extraRefs = [], admission = null) {
     const refs = [{ person: root.creator.person, roster: root.creator.roster }, ...records.map((c) => ({ person: c.actor, roster: c.actor_roster })), ...extraRefs];
+    // A relay admin's appointment names its signer's roster (wire.verifyGroupAppointment).
+    for (const c of records) if (c.appointment) refs.push({ person: c.appointment.by_person, roster: c.appointment.by_roster });
     if (packet) refs.push({ person: packet.state.actor, roster: packet.state.actor_roster }, ...packet.state.members,
       ...(packet.withdrawals || []), ...(old.pending || []).map(wire.parseGroupWithdrawal));
+    if (packet?.state.appointment) refs.push({ person: packet.state.appointment.by_person, roster: packet.state.appointment.by_roster });
     const raw = { ...(old.rosters || {}) }, rosters = new Map(), people = new Map();
     for (const person of new Set(refs.map((r) => r.person))) {
       if (person === this.me?.person) this.me = (await this.store.get("kv", "person")) || this.me;
@@ -7517,7 +7633,7 @@ export class Engine {
       await this.store.write(ops, ops.checks);
       if (ops.visitorInvite) await this.admitHeldDismissals(ops.visitorInvite.from, ops.visitorInvite.conv, ops.visitorInvite.pid).catch(() => {}); // before it is shown (MEL-841)
       if (fromHeld) this.flushReceipts().catch(() => {});
-      if (ops.some((o) => o.s === "erased")) await this.loadErased();
+      if (ops.some((o) => o.s === "erased" || o.s === "kv" && o.v?.type === "deleted-at")) await this.loadErased();
       this.changed(true);
       if(ops.archive)this.archives().wake().catch(()=>{});
       if (ops.some(o => o.s === "inbox" && o.v?.sub === "event")) { this.recoverHumanExcerpts().catch(() => {}); this.discloseHumanAudience(); this.retryHeld().catch(() => {}); }
@@ -7822,7 +7938,10 @@ export class Engine {
     // this DM's channel here, never used to route anything.
     if (env.attn && !own) rec.attn = env.chan === (await wire.notifyChannel(n.conv, this.fp)) ? "ok" : "mismatch";
     if (n.sub === wire.SubDriveSpace) rec.read = true; // a quiet record: never unread, shown or alerting
-    if (rec.kind === "message" && rec.body && (await this.tombstoned(rec))) rec.body = ""; // deleted before it got here: no plain text is stored
+    if ((rec.kind === "message" && rec.body || rec.state === "conv_held") && await this.tombstoned(rec)) {
+      if (rec.state === "conv_held") rec.state = "not_run";
+      else rec.body = "";
+    }
     const forwards = own ? [] : await this.forwardStale(n, env, pin, conv || { root: n.root }, admission);
     const result=[...ops, { s: "inbox", k: env.id, v: rec }, { s: "lids", k: key, v: { id: env.id, hash } }, ...forwards.map((r) => ({ s: "outbox", k: r.id, v: r }))];
     if(organizationChecks.length)result.checks=organizationChecks;return result;
@@ -8888,6 +9007,7 @@ export class Engine {
       this.members = { listed: "listed", current: true, at: this.now(), list: Array.isArray(m.members) ? m.members : [], truncated: !!m.truncated, discovery_generation: Number.isSafeInteger(m.discovery_generation) && m.discovery_generation >= 0 ? m.discovery_generation : 0 };
       await this.keepMemberFacts(m);
       this.reconcileRevokedRecipients().catch(() => {});
+      this.finishGroupAdminAsks().catch(() => {});
       // A member's person reference that is ahead of the step pinned here is
       // followed (verified step by step); others' claimed names are read
       // once per step for the people list, never trusted.
@@ -9695,7 +9815,14 @@ export class Engine {
   // Details. Files' cached ciphertext is dropCached's business.
   async blankRetracted(target, store, checks = []) {
     const key = target.conv ? target.lid : target.id, fp = store === "outbox" ? this.fp : target.fp || this.fp, conv = target.conv || "";
-    if (["question","task"].includes(target.kind)) return this.cancelRequestCopies(conv,{id:key,fingerprint:fp},checks);
+    if (topicRequest(target.kind)) {
+      const ops = await this.cancelRequestCopies(conv,{id:key,fingerprint:fp},checks);
+      if (store === "inbox") {
+        const row = await this.groupRead(checks,store,target.id);
+        if (row && ["held","conv_held"].includes(row.state)) ops.push({s:store,k:row.id,v:{...row,state:"not_run"}});
+      }
+      return ops;
+    }
     if (target.kind !== "message") return [];
     const ops = [];
     const rows = [...(await this.store.all("inbox")).map((r) => ({ r, s: "inbox" })), ...(await this.store.all("outbox")).map((r) => ({ r, s: "outbox" }))];
@@ -10095,6 +10222,13 @@ export class Engine {
 
   async loadErased() {
     this.erased = new Set((await this.store.all("erased")).map((r) => erasedKey(r.conv, r.key, r.lid)));
+    this.deletedAt = new Map((await this.store.all("kv")).filter((r) => r && r.type === "deleted-at").map((r) => [r.conv, r.at]));
+  }
+  // deletedAtOp keeps the latest time conv was deleted here (client convDeletedAtSchema, owner decision B, 2026-11-30):
+  // a deleted chat comes back only for a turn sent after it; an older one arriving late is erased (eraseArrivals).
+  deletedAtOp(conv, at) {
+    const old = this.deletedAt?.get(conv) || 0;
+    return conv && at > old ? [{ s: "kv", k: "deleted-at/" + conv, v: { type: "deleted-at", conv, at } }] : [];
   }
   // A row's turn name: its conversation ("" for a device thread), sender key, and logical id (a device thread's message id).
   rowName(r) { return { conv: r.conv || "", key: r.to ? this.fp : r.history ? r.claimed_key || r.fp || "" : r.fp || "", lid: r.conv ? r.lid || "" : r.id }; }
@@ -10159,11 +10293,21 @@ export class Engine {
     }
     const deletion = wire.newID(), ops = [], checks = [];
     if (!names.size) { // a DM or group never written in: its deletion names a marker turn (client convclear.go), as TDLib removes an empty chat from the list
-      // Not a recovered person's chat (it shows earlier DMs). The "My agents" room is hidden too: overview.my_agents still names it.
-      if (this.erasedConv(conv) || (await this.continuityDMs(conv)).length > 1) throw new Error("There is nothing here to delete.");
-      names.set(erasedKey(conv, this.fp, deletion), { key: this.fp, lid: deletion });
+      // The "My agents" room is hidden too: overview.my_agents still names it. A recovered person's chat (one row over the
+      // person's DMs) with no turn in any of them leaves the list too (owner decision D, 2026-11-30): each DM not deleted
+      // yet gets a marker deletion of its own (shareErased sends one conversation per deletion); its history stays.
+      const family = await this.continuityDMs(conv), hide = family.length > 1 ? family.map((f) => f.id) : [conv];
+      if (family.length > 1 && [...inbox, ...outbox].some((r) => r.conv !== conv && hide.includes(r.conv) && this.erasable(r) && !this.erasedRow(r))) throw new Error("There is nothing here to delete.");
+      let next = deletion;
+      for (const id of hide.filter((id) => !this.erasedConv(id))) {
+        const k = erasedKey(id, this.fp, next);
+        ops.push({ s: "erased", k, v: { conv: id, key: this.fp, lid: next, deletion: next, shared: false } }); this.erased.add(k);
+        next = wire.newID();
+      }
+      if (!ops.length) throw new Error("There is nothing here to delete.");
     }
     for (const [k, n] of names) { ops.push({ s: "erased", k, v: { conv, key: n.key, lid: n.lid, deletion, shared: false } }); this.erased.add(k); }
+    ops.push(...this.deletedAtOp(conv, Math.floor(this.now() / 1000)));
     let kept = 0;
     try {
       ops.push(...await this.eraseOps(conv, inbox, outbox, checks)); kept = this.keptCount(conv, inbox, outbox);
@@ -10304,6 +10448,8 @@ export class Engine {
       next.add(k);
     }
     this.erased = next;
+    // The newest erased turn's signed time, not the clear's own: a replayed or forwarded clear is sent later (client noteErasedTurnsAt).
+    if (n.conv) { let at = 0; for (const r of [...await this.store.all("inbox"), ...await this.store.all("outbox")]) if (r.conv === n.conv && !r.local && this.erasedRow(r) && (r.to || Number(r.ts) * 1000 <= (r.at || 0))) at = Math.max(at, r.to ? Math.floor((r.at || 0) / 1000) : Number(r.ts) || 0); if (at) ops.push(...this.deletedAtOp(n.conv, Math.min(at, Number(n.ts) || at))); } // a sender's time later than its arrival or the clear is not taken
     if (!n.conv) { // a device chat's topics: their names and marks go with them (deleteThread)
       const ids = new Set(turns.map((t) => t.id));
       for (const r of [...await this.store.all("inbox"), ...await this.store.all("outbox")]) {
@@ -10328,6 +10474,11 @@ export class Engine {
   eraseArrivals(ops) {
     for (let i = ops.length - 1; i >= 0; i--) {
       const o = ops[i];
+      const cut = o.s === "inbox" && o.v?.conv && this.deletedAt?.get(o.v.conv);
+      if (cut && !o.v.local && Number(o.v.ts) < cut && this.erasable(o.v) && !this.erasedRow(o.v)) { // sent before this chat was deleted here (client eraseLateIn)
+        const n = this.rowName(o.v), k = erasedKey(n.conv, n.key, n.lid);
+        if (n.key && n.lid) { ops.push({ s: "erased", k, v: { conv: n.conv, key: n.key, lid: n.lid, deletion: wire.newID(), shared: true } }); this.erased.add(k); }
+      }
       if (o.s === "inbox" && o.v && o.v.body && this.erasedRow(o.v) && !retainedIn(o.v)) o.v = { ...o.v, body: "", attachments: o.v.attachments?.map(({ blob, ...a }) => a) };
       if (o.s === "outbox" && o.v?.sub === "history" && o.v.conv) {
         let h; try { h = wire.parseHistory(o.v.body); } catch (e) { continue; }
@@ -10674,7 +10825,7 @@ export class Engine {
       const originals = member ? [] : [...(await this.dmMembers(c, null, [], null, null, read)).values()];
       if (!member) msgs = msgs.filter(m => m.sub !== "event" || participations.some(p => p.pid === m.pid && (p.role !== "human" || p.host?.address === this.address && p.host.fingerprint === this.fp || p.decision && ["active", "dismissed"].includes(p.state))));
       msgs = await this.oneRowPerRecord(msgs, new Map(participations.filter(p => p.role === "human").map(p => [p.pid, p])));
-      this.needsYouOf(c.id, participations, msgs, inbox.filter((r) => r.control && r.conv === c.id), needsYou, heldTurns, words, privateReports);
+      this.needsYouOf(c.id, participations, msgs, inbox.filter((r) => r.control && r.conv === c.id), needsYou, heldTurns, words, privateReports, read);
       if (this.erasedConv(c.id) && !msgs.some((m) => !m.sub)) continue; // deleted here, and no later turn: not listed until one comes
       for (const info of participations.filter(p => p.role !== "human")) {
         if (!info.host) continue;
@@ -10697,11 +10848,11 @@ export class Engine {
         : !m.body && (m.attachments || []).length ? "📎 " + m.attachments.map((a) => wire.safeName(a.name)).join(", ") // files only: their names
           : bodyPreview(m.body));
       const last = msgs.length ? this.lastEvent(msgs.at(-1), [peer, ...originals], pinned) : undefined;
-      dms.push({ id: view, peer: this.personView(peer), ...(member ? {} : { members: originals.map(p => this.personView(p)) }), role: member ? "member" : participations.some(p => p.role === "human" && p.host?.address === this.address && p.host.fingerprint === this.fp) ? "human_guest" : "visitor", created: iso(c.created * 1000), mine: c.creator === this.address, count: msgs.length,
+      dms.push({ id: view, ...(await this.deletedAccount(peer) ? { frozen: deletedAccountFrozen } : {}), peer: this.personView(peer), ...(member ? {} : { members: originals.map(p => this.personView(p)) }), role: member ? "member" : participations.some(p => p.role === "human" && p.host?.address === this.address && p.host.fingerprint === this.fp) ? "human_guest" : "visitor", created: iso(c.created * 1000), mine: c.creator === this.address, count: msgs.length,
         title: msgs[0] ? line(msgs[0]) : "", last: msgs.length ? wire.topicOrganization(msgs.at(-1).topic_event)?await this.topicOrganizationNotice(c.id,msgs.at(-1).topic):line(msgs.at(-1)) : "",
         ...(msgs.length ? {last_id:previewMessageID(msgs,msgs.at(-1))} : {}),
         last_at: iso(msgs.length ? msgs[msgs.length - 1].at : c.created * 1000),
-        unread: [...presented.values()].filter(m=>m.unread&&!m.deleted).length, held: msgs.filter((m) => this.heldOpen(m, msgs)).length,
+        unread: [...presented.values()].filter(m=>m.unread&&!m.deleted).length, held: msgs.filter((m) => this.heldOpen(m, msgs) && !this.retractedInView(m,read)).length,
         waiting: msgs.filter((m) => !!m.to && (m.delivery || m.state) === "waiting").length,
         guests: participations.filter((p) => p.state === "active").length, decide: 0, // who is present to help; decisions counted below
         ...(last ? { last_event: last } : {}) });
@@ -10719,7 +10870,7 @@ export class Engine {
         }
       }
       const parts=await this.participationsOf({id:conv,kind:"group",root:g.root},read).catch(()=>[]),last=visible.length?this.lastEvent(visible.at(-1),view.members):undefined;
-      this.needsYouOf(conv,parts,visible,inbox.filter(r=>r.control&&r.conv===conv),needsYou,heldTurns,words,privateReports);
+      this.needsYouOf(conv,parts,visible,inbox.filter(r=>r.control&&r.conv===conv),needsYou,heldTurns,words,privateReports,read);
       const hiddenHere=this.erasedConv(conv)&&!visible.some(m=>!m.sub);
       if(packet.state.title==="My agents"&&!view.frozen&&view.members?.length===1&&view.members[0].person===this.me?.person){
         const best=hiddenHere?myAgentsDeleted:myAgents;
@@ -10793,7 +10944,7 @@ export class Engine {
       groups:true, group_invitations:await this.groupInvitations(),
       person: this.personView(this.me, this.me ? { published: !!this.me.published } : undefined) || undefined, people, dms, ...((myAgents||myAgentsDeleted) ? { my_agents: (myAgents||myAgentsDeleted).id } : {}),
       // A browser is always a person's device (never a service).
-      role: this.me ? "person" : "unset", link, links: asks.length ? asks : undefined, history: history.length ? history : undefined,
+      role: this.me ? "person" : "unset", link, links: asks.length ? asks : undefined, group_admin_asks: this.groupAdminAsks?.length ? await Promise.all(this.groupAdminAsks.map(r => this.groupAdminRequestView(r))) : undefined, history: history.length ? history : undefined,
     };
     if(collectUnread&&(!this.unreadIndex||this.unreadIndex.seq<=capturedSeq))this.unreadIndex={seq:capturedSeq,rows:unreadRows,sorted:false};
     return overview;
@@ -10865,17 +11016,18 @@ export class Engine {
     const shownReply = linkReplies(msgs, this.fp);
     const pinned = (read.persons).filter((p) => p.state === "pinned"); // names for a record's author (liveagent.go dmPeople.known)
     return { id, peer: this.personView(peer), ...(member ? {} : { members: originals.map(p => this.personView(p)) }), role: member ? "member" : guests.some(p => p.host_here) ? "human_guest" : "visitor", guests, audience_pending: guests.some(p => p.audience_pending), created: iso(c.created * 1000), mine: c.creator === this.address,
-      frozen: peer && peer.state === "conflict" ? peer.address + " published a different person record than the one kept here, so this conversation is frozen: nothing more is sent in it." : "",
-      agents: (await (await this.messagingParticipationsOf(c, read)).filter(p => p.role !== "human")).map((info) => { const view = this.agentView(info, msgs, peer); if (!member) { view.can_ask = guestActive && view.can_ask; view.can_dismiss = false; if (view.can_ask) view.state_text = "In this conversation, on " + info.host.address + ". Ask it with @mention; its owner's permissions decide whether it runs."; } return view; }), // an accepted guest addresses active assistants under their owners' permissions
+      frozen: peer && peer.state === "conflict" ? peer.address + " published a different person record than the one kept here, so this conversation is frozen: nothing more is sent in it." : await this.deletedAccount(peer) ? deletedAccountFrozen : "",
+      agents: (await (await this.messagingParticipationsOf(c, read)).filter(p => p.role !== "human")).map((info) => { const view = this.withInviteDecision(this.agentView(info, msgs, peer), read.inbox, read.outbox); if (!member) { view.can_ask = guestActive && view.can_ask; view.can_dismiss = false; if (view.can_ask) view.state_text = "In this conversation, on " + info.host.address + ". Ask it with @mention; its owner's permissions decide whether it runs."; } return view; }), // an accepted guest addresses active assistants under their owners' permissions
       messages: await Promise.all(msgs.map(async (m) => {
         const here = !m.fp && !m.excerpt_pid, out = here || !!m.own; // claimed excerpts have no verified original author key
         const state = m.state === "conv_held" && !this.heldOpen(m, msgs) ? "manual" : m.state; // answered here (client.turnClosesHeld)
         const event = m.sub === "continuity" ? m.body : m.sub === "event" ? this.eventText(m.body, peer, null, humans.get(m.pid) || false, { originals, member }) : "";
         const ev = m.sub === "event" ? this.eventFields(m.body, [peer, ...originals], pinned) : null;
+        const agentAuthor = m.human && wire.agentAuthor(m.human) ? m.human.author_pid : "";
         return { id: m.id, lid: m.lid, dir: out ? "out" : "in", from: here ? this.address : m.from, kind: m.kind, status: m.status || "", actions: await this.proposalActions(m), proposal:await this.proposalProvenance(m, read), body: event ? "" : m.body, reply_to: shownReply(m.reply_to),quote:shownReply(m.quote),sent_at:sentAt(m),delivery:m.delivery||"",
           ...(ev && ev.type ? { event_type: ev.type, event_by: ev.by } : {}),
           ...(m.agent_id ? { agent_id: m.agent_id } : {}), ...(m.target ? { target: m.target } : {}),
-          send_group:m.send_group_conflict?"":m.send_group||"", send_group_author:here?this.fp:m.fp||m.claimed_key||"", origin: m.origin || "", verified_agent: verifiedAgent(m, parts.get(m.human&&wire.agentAuthor(m.human)?m.human.author_pid:m.pid), here ? this.address : m.from, here ? this.fp : m.fp),
+          send_group:m.send_group_conflict?"":m.send_group||"", send_group_author:here?this.fp:m.fp||m.claimed_key||"", origin: m.origin || "", ...(agentAuthor ? { agent_author_pid: agentAuthor } : {}), verified_agent: verifiedAgent(m, parts.get(agentAuthor || m.pid), here ? this.address : m.from, here ? this.fp : m.fp),
           job_detail: this.needsYouText(m, privateReports),
           state, detail: m.detail || "", ...this.cancellationView(m), at: iso(m.at), ...this.attentionFields(m,read,out), replica: !!m.replica, ...(m.other_dm ? { other_dm: true } : {}),
           pid: m.pid || "", to: m.target ? m.target.address : "", event, via: m.own && !m.history ? m.from : "", copies: here ? await this.shownCopies(m.copies) : undefined,
@@ -12481,7 +12633,7 @@ export class Engine {
   // is read-only: decided on decide_on, never here or by opening it. Person
   // turns held for the person go to held: they are answered here. Its
   // sentences name devices with words (peerWordsFn), never the address.
-  needsYouOf(conv, infos, msgs, ctls, needsYou, held, words = (a) => a, reports = []) {
+  needsYouOf(conv, infos, msgs, ctls, needsYou, held, words = (a) => a, reports = [], read = null) {
     const mine = (h) => !!h && !!this.me && h.person === this.me.person && h.address !== this.address;
     for (const info of infos) {
       if (info.host && this.revokedRecipientKeys?.has(info.host.address + "/" + info.host.fingerprint)) continue;
@@ -12496,12 +12648,18 @@ export class Engine {
       // Listed when its first record reached this browser (msgs are oldest
       // first); the inviter's own time is only its claim.
       const first = msgs.find((m) => m.sub === "event" && m.pid === info.pid);
-      needsYou.push({ reason: "agent_invite", conv, pid: info.pid, peer: info.inviter ? info.inviter.address : "", why: (info.inviter ? info.inviter.label : "Someone") + " invited your agent on " + words(info.host.address) + ". Decide there: this browser runs no agent.",
-        excerpt: firstLine(info.note), at: first ? iso(first.at) : isoClaim(info.invited) || iso(this.now()), decide_on: info.host.address });
+      // Decided from here: a signed decision goes to the device that runs
+      // it, which applies it as its own person's (MEL-864).
+      // A decision sent from here no longer needs the person; a refusal
+      // lists it again with its reason (client.hostInvites).
+      const decidable = this.ownAgentElsewhere(info), sent = decidable ? this.inviteDecisionOf(info.pid, read?.inbox || [], read?.outbox || []) : null;
+      if (sent && !sent.refused) continue;
+      needsYou.push({ reason: "agent_invite", conv, pid: info.pid, peer: info.inviter ? info.inviter.address : "", why: sent ? words(info.host.address) + " did not apply your decision: " + sent.refused : (info.inviter ? info.inviter.label : "Someone") + " invited your agent on " + words(info.host.address) + (decidable ? ". Nothing runs unless you accept." : ". Decide there: this browser runs no agent."),
+        excerpt: firstLine(info.note), at: first ? iso(first.at) : isoClaim(info.invited) || iso(this.now()), ...(decidable ? { actions: ["accept", "decline"] } : { decide_on: info.host.address }) });
     }
     for (const m of msgs) {
       if (m.state === "conv_held") {
-        if (this.heldOpen(m, msgs)) held.push({ reason: "person_turn", actions: ["resolve"], conv, ...(m.pid ? { pid: m.pid } : {}), id: m.id, peer: m.from, kind: m.kind, why: "Held for you: nothing runs it. Answer here if you want to.", excerpt: firstLine(maskSpoilers(m.body || "")), at: iso(m.at), ...(m.read ? {} : { unread: true }) });
+        if (this.heldOpen(m, msgs) && !this.retractedInView(m,read)) held.push({ reason: "person_turn", actions: ["resolve"], conv, ...(m.pid ? { pid: m.pid } : {}), id: m.id, peer: m.from, kind: m.kind, why: "Held for you: nothing runs it. Answer here if you want to.", excerpt: firstLine(maskSpoilers(m.body || "")), at: iso(m.at), ...(m.read ? {} : { unread: true }) });
         continue;
       }
       const info = m.pid && m.target && ["question", "task"].includes(m.kind) ? infos.find((p) => p.pid === m.pid) : null;
@@ -12510,6 +12668,7 @@ export class Engine {
       const answered = msgs.some((r) => r.fp && r.reply_to === m.id && replyCloses(r));
       const e = this.execOn(ctls.filter((x) => x.sub === wire.SubStatus && x.ref && x.ref.id === m.lid && x.ref.fingerprint === fp && x.from === m.target.address), m.target.address, answered);
       if (!e || !["awaiting", "needs_human", "interrupted", "running"].includes(e.state)) continue; // client.PageReview's states
+      if (e.state === "awaiting" && this.retractedInView(m,read)) continue;
       // A decision waits there only while its host's word is current: a
       // stale word (the host not connected now, suspended until it
       // updates, or a run past EXEC_RUNNING_MAX_AGE) reports no result
@@ -12560,7 +12719,9 @@ export class Engine {
     case "invited":
       v.state_text = info.owner_invited && !hostHere ? (info.held ? "Waiting for this invitation to verify on " : "Joining on ") + info.host.address + ". Waiting for that device to confirm. No further approval is needed."
         : hostHere ? "It names this browser to run an agent, but this browser runs none: it cannot accept."
+        : this.ownAgentElsewhere(info) ? label(info.inviter) + " invited your agent on " + info.host.address + ". Nothing runs unless you accept."
         : "Invited. " + label(info.host) + " accepts or declines it on " + info.host.address + ".";
+      v.can_decide = this.ownAgentElsewhere(info);
       v.can_dismiss = true;
       break;
     case "active":
@@ -12581,6 +12742,64 @@ export class Engine {
     } else if (info.external && !people.some((p) => p.person === this.me?.person && wire.validID(p.person) && p.person !== info.host.person)) { v.can_ask = false; v.can_dismiss = false; }
     if(info.topic!=null){const where=info.topic?"this topic":"Main flow";v.state_text=v.state_text.replaceAll("this DM",where).replaceAll("this group",where).replaceAll("this conversation",where).replaceAll("every new message and file here","new messages and files in "+where);if(info.state==="active"&&!info.held)v.state_text="Participates only in "+where+". Its owner decides what runs. Earlier shared copies remain.";}
     return v;
+  }
+
+  // ownAgentElsewhere: info invites one of this person's own agents that
+  // another of their devices runs, still waiting for its owner. This
+  // browser, a current own human device, decides it there (MEL-864;
+  // client.OwnAgentElsewhere).
+  ownAgentElsewhere(info) {
+    const own = this.me;
+    return !!info && info.role !== "human" && info.state === "invited" && !info.owner_invited && !info.held && !!info.invite && !!info.host &&
+      !!own && own.state === "self" && (own.human_keys || []).includes(this.fp) && info.host.person === own.person && info.host.address !== this.address &&
+      own.devices.some((d) => d.address === info.host.address && d.fingerprint === info.host.fingerprint);
+  }
+
+  // inviteDecisionOf is this device's newest decision on invitation pid sent
+  // to the device that runs it, and that device's answer once it came.
+  inviteDecisionOf(pid, inbox, outbox) {
+    let sent = null, made = null;
+    for (const r of outbox) {
+      if (!r.control || r.sub !== wire.SubDecision || r.ref?.id !== pid) continue;
+      let d; try { d = JSON.parse(r.body); } catch (e) { continue; }
+      if (d.invite && (!sent || r.at > sent.at)) { sent = r; made = d; }
+    }
+    if (!sent) return null;
+    for (const s of inbox) {
+      if (!s.control || s.sub !== wire.SubStatus || s.from !== sent.to) continue;
+      let st; try { st = wire.parseControl(s.sub, s.body); } catch (e) { continue; }
+      if (st.decision === sent.id) return { action: made.action, answered: true, refused: st.refused || "" };
+    }
+    return { action: made.action, answered: false, refused: "" };
+  }
+
+  // withInviteDecision shows a sent decision on v until the invitation
+  // changes here: waiting for that device; a refusal says why and lets the
+  // person decide again (liveagent.go remoteDecision).
+  withInviteDecision(v, inbox, outbox) {
+    if (v.host_here || v.state !== "invited" || !v.can_decide) return v;
+    const d = this.inviteDecisionOf(v.pid, inbox, outbox);
+    if (!d) return v;
+    if (d.refused) return { ...v, state_text: v.host.address + " did not apply your decision: " + d.refused };
+    return { ...v, deciding: d.action, can_decide: false, state_text: d.answered ? v.host.address + " applied your decision. It changes here once its record arrives."
+      : "Sent to " + v.host.address + " to " + (d.action === "accept" ? "let it join" : "decline it") + ". It changes here once that device confirms." };
+  }
+
+  // decideInviteRemote is POST /api/dm/agent/decide here: this browser runs
+  // no agent, so the decision goes, signed, to the own device that runs it
+  // (client.DecideInviteRemote); that device applies it, and its accept or
+  // decline record reaches this browser as usual.
+  async decideInviteRemote(pid, accept) {
+    const { c, info } = await this.agentConv(String(pid || ""));
+    if (!this.ownAgentElsewhere(info)) throw new Error("This browser runs no agent: only an invitation for your own agent on another of your devices is decided here.");
+    const pin = await this.pinned(info.host.address);
+    if (pin.pending || pin.fingerprint !== info.host.fingerprint) throw new Error("The agent's computer changed its key: it needs attention first.");
+    const action = accept ? "accept" : "decline";
+    await this.sendDeviceControl(info.host.address, { id: info.pid, fingerprint: info.host.fingerprint }, wire.SubDecision,
+      JSON.stringify({ action, expect: "invited", attempt: 0, text: "", report: "", invite: info.invite }), wire.CapOwnSyncV3);
+    this.changed();
+    const m = await this.dmMembers(c);
+    return this.withInviteDecision(this.agentView(info, [], null, m.group ? [...m.values()] : null, "member"), [], await this.store.all("outbox"));
   }
 
   // agentConv finds the conversation and participation of pid.
@@ -12694,18 +12913,19 @@ export class Engine {
     if (info.role === "human") throw new Error("Human participants receive ordinary chat, never agent requests.");
     if (info.state !== "active" || info.held > 0) throw new Error("The agent's participation is " + info.state + ": not active.");
     if (info.host.address === this.address) throw new Error("This browser runs no agent.");
-    topic=await this.outgoingTopic(c.id,topic,"");
+    const quote = followup ? "" : await this.logicalReply(c.id, reply_to, true, "Conversation");
+    topic=await this.outgoingTopic(c.id,topic,quote);
     await this.checkParticipationTopic(info.topic,{conv:c.id,topic});
-    const replyTo=reply_to || (topic?await this.chatTopicHead(c.id,topic):"");
+    const replyTo=quote || reply_to || (topic?await this.chatTopicHead(c.id,topic):"");
     const members=await this.dmMembers(c);
     if (!members.group) { // with guests present the room sees addressed work too; a guest asks only as her exact accepted scope
       const guest = members.has(this.me?.person) ? null : (await this.participationsOf(c)).find(p => p.role === "human" && p.state === "active" && !p.held && p.host?.address === this.address && p.host.fingerprint === this.fp && (p.topic==null || p.topic===topic));
       if (!members.has(this.me?.person) && !guest) throw new Error("Only a current conversation member or accepted guest asks its agent.");
       const human = await this.livePlan(c,guest?.pid||"",pid,topic);
-      if (human) return this.sendHumanTurn(c, { id: sendID, queued: true, kind, body, topic,send_group,followup,reply_to:replyTo,files, pid, origin: "ui", receiver: reply_receiver, target: { address: info.host.address, fingerprint: info.host.fingerprint, ...(info.agent_id ? { agent_id: info.agent_id } : {}) } }, human, info);
+      if (human) return this.sendHumanTurn(c, { id: sendID, queued: true, kind, body, topic,send_group,followup,reply_to:replyTo,quote,files, pid, origin: "ui", receiver: reply_receiver, target: { address: info.host.address, fingerprint: info.host.fingerprint, ...(info.agent_id ? { agent_id: info.agent_id } : {}) } }, human, info);
     }
     if (!members.has(this.me?.person)) throw new Error("Only a current conversation member asks its agent.");
-    return this.sendConv(c, { id: sendID, queued: true, kind, body, topic,send_group,followup,reply_to:replyTo,files, pid, origin: "ui", receiver:reply_receiver, target: { address: info.host.address, fingerprint: info.host.fingerprint, ...(info.agent_id ? { agent_id: info.agent_id } : {}), ...(members.group?{group_admission:members.epochs.get(this.fp)}:{}) } });
+    return this.sendConv(c, { id: sendID, queued: true, kind, body, topic,send_group,followup,reply_to:replyTo,quote,files, pid, origin: "ui", receiver:reply_receiver, target: { address: info.host.address, fingerprint: info.host.fingerprint, ...(info.agent_id ? { agent_id: info.agent_id } : {}), ...(members.group?{group_admission:members.epochs.get(this.fp)}:{}) } });
   }
 
   // Confirmation binds the original question and exact executor, including
@@ -13477,6 +13697,7 @@ export class Engine {
     case "/api/groups/refresh": return this.refreshGroup(body);
     case "/api/groups/publish": return this.publishGroupInvitation(body.id);
     case "/api/groups/manage": return this.manageGroup(body);
+    case "/api/groups/admin-requests": return body===undefined?this.groupAdminRequests():this.decideGroupAdminRequest(body);
     case "/api/reply-sessions": {
       if (body !== undefined) throw Error("Receiver catalog is read only.");
       const address = u.searchParams.get("host"), fingerprint = u.searchParams.get("host_key");
@@ -13550,7 +13771,7 @@ export class Engine {
     case "/api/notify/resolve": return { conv: await this.resolveChannel(u.searchParams.get("chan") || "") };
     case "/api/dm/agent/dismiss": return this.dismissAgent(body.pid);
     case "/api/dm/agent/ask": return this.askAgent(body);
-    case "/api/dm/agent/decide": throw new Error("This browser runs no agent: an agent is accepted on the computer that runs it.");
+    case "/api/dm/agent/decide": return this.decideInviteRemote(body.pid, !!body.accept);
     case "/api/person/picture":
       if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some(k=>k!=="png") || typeof body.png !== "string") throw Error("Choose a picture.");
       return this.setPersonPicture(body.png);

@@ -1260,3 +1260,122 @@ July 14, 2021). Both posts were read on November 27.
   device or the network is slower; a run that moved 5,000-copy parts
   peaked at 86 MB on the new device. The "before" run shared the CPU with
   other tests for part of its time and was stopped at 30 minutes.
+
+## November 30, 2026 — departed people and deleted chats (owner answers A–D)
+
+Sergey's answers to the edge-case list behind the "no single-device stall"
+rule (AGENTS.md):
+
+- **A. A group whose only admin is gone** (account deleted, every device
+  lost, or recovered under a new identity): any member can claim admin.
+  The owner chose this over the recommendation (the recovered person first,
+  then the longest-standing member). The claim opens only while the admin is
+  verifiably gone, meaning account deleted or every device removed or frozen.
+  An admin who is only offline keeps the role. The claim is a signed group
+  event that every member sees. Not built yet.
+- **B. A deleted chat** comes back only for a message sent after the
+  deletion. An older message that arrives late stays hidden. Not built yet.
+- **C. A deleted account** shows as "Deleted account": sending to that person
+  is off and the history stays readable. Not built yet.
+- **D. A recovered person's chat with no messages** (one row over the
+  person's DMs) leaves the list on Delete, as an empty DM does. Each of its
+  DMs gets a deletion marker of its own, and nothing is erased. A message in
+  any of those DMs lists the row again. Delete used to refuse it with "There
+  is nothing here to delete." Built on desktop (client) and phone/browser
+  (engine).
+
+## November 30, 2026 — a group whose admins are all gone gets a new admin
+
+**Owner decision (Sergey, November 30):** "if group's admin is gone, relay's
+admin can make another person an admin." A member of such a group taps
+"Ask relay admin"; a relay admin approves it, as with the Google sign-in
+approval (MEL-736), and that member becomes the group's admin. It works
+when the relay admin is not in the group. A recovered admin gets no admin
+back automatically: they ask the same way and keep their earlier place.
+A relay admin never overrides a group admin who still has a working device.
+This replaces the earlier answers (any member may claim it; a recovered
+admin regains it; governance stops).
+
+**Implementation (not owner decisions):**
+- "Gone" means: the admin's person has no unrevoked, approved human device
+  on the relay, or no current person record at all (deleted account). An
+  agent host does not keep an admin present.
+- The relay admin signs a `GroupAppointment` binding the group, its realm
+  and bootstrap, the next sequence and previous state hash, the appointed
+  person and, for a returning person, the earlier person slot it replaces
+  (both must carry the same verified email). The member's own device then
+  publishes the next state with it: that member as the only admin, the
+  title and every other member's admission unchanged, and only the earlier
+  slot swapped for a fresh admission. Every member checks the signature and
+  this exact shape; any other change fails.
+- This is the one place where being a relay admin carries authority inside
+  a group, and the one place members trust the relay. Members cannot check
+  from their own records that the old admins are gone, and the relay admin
+  role is relay state, not something a member can verify: a member checks
+  that a verified human device signed this exact appointment and trusts the
+  relay that it is a relay admin's. The relay refuses the request and the
+  commit while any admin is still present, so it only helps where nobody
+  else can act.
+- The relay cannot see who is in a group (membership is encrypted), so it
+  cannot check that the person asking is a member. Members refuse an
+  appointed state whose actor was not a member, but the relay would still
+  record its admin list. The relay admin's confirm sheet therefore says the
+  relay cannot confirm membership: approve only people you know are in it.
+- Requests live on the relay (`group_admin_requests`), are pushed to relay
+  admins and to the asking device, and are never polled. Relay admins see
+  them with "needs you" items; deciding hides the row at once and restores
+  it with an error if the relay refuses.
+
+## November 30, 2026 — any own signed-in device decides an agent invitation (MEL-864)
+
+**Owner (Sergey, November 30):** "yes, any of my signed in devices should be
+able to confirm."
+
+- An invitation for one of your agents can be accepted or declined on any of
+  your current signed-in devices: phone, browser or another computer. Before,
+  only the computer that runs the agent could, and the others were read-only.
+- That device sends a signed decision naming the exact invitation (its hash)
+  to the device that runs the agent (`envelope.Decision.Invite`). The host
+  applies it only when the sender is a current verified human device of the
+  host's own person (exact pinned key, `ownHumanDeviceHolds`) and the same
+  invitation still waits, through the usual accept/decline. Another person's
+  device is refused. A replay meets the recorded outcome and signs nothing
+  again.
+- The deciding device shows the decision as sent (the item leaves Needs
+  attention) until the host's own accept or decline record arrives; a refusal
+  lists it again with the reason. Nothing claims the agent joined before that.
+- No new capability name: a device's list is full at 32
+  (`protocol.MaxAdvertisedCaps`). The check is `own3`, the own-device
+  decision capability. A host on a release before this one cannot read the
+  field and drops the decision; under the latest-only relay rule it updates
+  within the grace period, and the person decides again.
+
+## November 30, 2026 — the running card shows what the agent is doing, like Slack
+
+Owner: "why … is there 'native event reported' when all the harnesses show
+their real thinking in Slack?" Reference: Slack's agent row, "bezos is
+working…" with a live italic line such as "Running shell…".
+
+- Cause, checked: Claude in print mode sends thinking blocks empty unless it
+  is launched with `--thinking-display summarized`; the Codex app server sends
+  no reasoning summaries unless a turn asks (`summary: "auto"`). With neither,
+  only the generic "Working" reached the card, followed by the jargon
+  "Native event reported <time>".
+- Claude is launched with `--thinking-display summarized` when its version is
+  2.1.112 or later (the flag is hidden from `--help`); an explicit
+  `--thinking-display` already in the launch is kept. Codex turns ask for
+  `summary: "auto"`. Display only: model, effort, sandbox, approvals and
+  tools stay native. A Codex `model_reasoning_summary` set in the person's own
+  config is overridden by this per-turn request (known limit).
+- The card's live line is plain italic text: the host's safe thinking line or
+  the step ("Running a command…"). The report time stays on hover; no
+  "Native event reported". The host's existing safe-line filter is unchanged,
+  because the line reaches everyone in the chat.
+- A well-formed optional Claude event of an unexpected shape, or a blank
+  line, no longer discards the answer ("Claude sent an unreadable protocol
+  line", owner report the same day). Session, prompt replay, answer and result
+  events of another shape still fail closed, naming only the field. The exact
+  line behind the owner's report was not captured; three live reproductions
+  were clean.
+
+The October 17 acceptance of a generic fallback for Codex/Claude is superseded.

@@ -173,7 +173,11 @@ function InviteRow({ c, o }: Props) {
   const tasks = (a?.tasks_from || []).filter((p) => p.person !== o.person?.person).map((p) => p.label || p.address);
   const meta = a?.owner_invited ? a.state_text : c.decide_on ? "Nothing runs unless you let it join." : failed ? "Couldn’t check what it would see here."
     : !a ? "Checking what it would see…" : (seen ? "It would see " + (seen === 1 ? "1 earlier message" : seen + " earlier messages") : "It would see nothing earlier") + " and what’s asked of it.";
-  const decide = (accept: boolean) => run(accept ? "accept" : "decline", (api) => api.decideAgent(c.pid!, accept), accept ? "Your agent joined." : "Declined. Your agent stays out.");
+  // Your agent on another of your devices: the decision is sent there and
+  // applies once that device confirms (MEL-864).
+  const remote = !!a && !a.host_here;
+  const decide = (accept: boolean) => run(accept ? "accept" : "decline", (api) => api.decideAgent(c.pid!, accept),
+    remote ? (accept ? "Sent to your other device. Your agent joins once it confirms." : "Sent to your other device. It declines there.") : accept ? "Your agent joined." : "Declined. Your agent stays out.");
   const actions = a?.owner_invited ? undefined : c.decide_on ? <DecideOn address={c.decide_on} o={o} /> : acts.length ? <>
     {/* Letting it join waits for what it would see: the decision must name it.
         When that can't be read here, the chat's own card decides instead. */}

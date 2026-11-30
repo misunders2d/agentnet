@@ -825,6 +825,49 @@ func TestLiveFiles(t *testing.T) {
 	if d, _ := pb.DM(conv); len(d.Messages[0].Attachments) != 1 || d.Messages[0].Attachments[0].Name != "_numbers.csv" {
 		t.Fatalf("bob's page lists his sent file: %+v", d.Messages[0])
 	}
+
+	preview := youtubeFixtureJPEG(t, true)
+	previewID, err := pb.StageFile(youtubeFixtureName, bytes.NewReader(preview))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		stage string
+		count int
+	}{{previewID, 1}, {previewID, 0}} { // A consumed stage never blocks the next plain send.
+		send, err := pb.SendDM(DMDraft{Conv: conv, Body: youtubeFixtureLink, PreviewFile: tc.stage})
+		if err != nil {
+			t.Fatal(err)
+		}
+		send = storedSend(t, pb, conv, send)
+		eventually("the YouTube link at alice", func() bool {
+			d, err := pa.DM(conv)
+			if err != nil {
+				return false
+			}
+			for _, m := range d.Messages {
+				if m.ID != send.ID {
+					continue
+				}
+				if m.Body != youtubeFixtureLink || len(m.Attachments) != tc.count {
+					t.Fatalf("YouTube message = %+v, want link and %d attachments", m, tc.count)
+				}
+				return true
+			}
+			return false
+		})
+		if tc.count != 0 {
+			r, name, err := pa.OpenFile(ctx, "in", send.ID, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opened, err := io.ReadAll(r)
+			r.Close()
+			if err != nil || name != youtubeFixtureName || !bytes.Equal(opened, preview) {
+				t.Fatalf("encrypted preview did not round-trip: %q, %v", name, err)
+			}
+		}
+	}
 }
 
 func TestDMNotRunUsesExactCauseReason(t *testing.T) {

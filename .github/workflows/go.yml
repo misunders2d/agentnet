@@ -163,7 +163,7 @@ jobs:
         if: ${{ (!inputs.test_run || contains(inputs.test_run, 'Rendered')) && (!inputs.test_packages || contains(inputs.test_packages, './...') || contains(inputs.test_packages, 'internal/ui')) }}
         shell: bash
         env:
-          AGENTNET_RENDERED_RUN: ${{ inputs.test_run || '^(TestLocalChangesRendered|TestPersonCreationRendered|TestNotificationChangesRendered|TestDeviceLinkRendered|TestGroupDecisionsRendered|TestTeamCreationRendered|TestTeamChangesRendered|TestTeamPeopleRendered|TestInviteOpenRendered|TestInvitationSendRendered|TestNewGroupRendered|TestHistoryContributionComicRendered|TestTopicOrganizationComicRendered|TestReactionPendingRendered|TestPaneEntranceRendered|TestTimelineKeyboardRendered|TestFirstUnreadTimelineRendered|TestFileDropRendered|TestAttentionReplyPendingRendered)$' }}
+          AGENTNET_RENDERED_RUN: ${{ inputs.test_run || '^(TestLocalChangesRendered|TestPersonCreationRendered|TestNotificationChangesRendered|TestDeviceLinkRendered|TestGroupDecisionsRendered|TestTeamCreationRendered|TestTeamChangesRendered|TestTeamPeopleRendered|TestInviteOpenRendered|TestInvitationSendRendered|TestNewGroupRendered|TestHistoryContributionComicRendered|TestTopicOrganizationComicRendered|TestReactionPendingRendered|TestPaneEntranceRendered|TestTimelineKeyboardRendered|TestFirstUnreadTimelineRendered|TestFileDropRendered|TestAttentionReplyPendingRendered|TestReplyAgentTagRendered)$' }}
           AGENTNET_RENDERED_COUNT: ${{ inputs.test_count || '1' }}
         run: |
           tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
@@ -176,7 +176,7 @@ jobs:
         if: ${{ !inputs.test_run && (!inputs.test_packages || contains(inputs.test_packages, './...') || contains(inputs.test_packages, 'internal/ui')) }}
         shell: bash
         env:
-          AGENTNET_RENDERED_RUN: ${{ inputs.test_run || '^(TestPictureChangesRendered|TestPersonRenameRendered|TestWorkspaceNameRendered|TestGoogleAccessRendered|TestDeviceDecisionsRendered|TestDeviceRemovalRendered|TestGroupChangesRendered|TestAgentDismissalsRendered|TestTeamSelectionRendered|TestNewChatRendered|TestReminderChangesRendered|TestResponsiveEditorDraftsRendered|TestSheetImmediateRendered|TestMessagePopupsImmediateRendered|TestTimelineNavigationRendered|TestReviewUnreadRetainsPresentationRendered|TestAndroidSendPendingRendered|TestComicStatusPopupsRendered)$' }}
+          AGENTNET_RENDERED_RUN: ${{ inputs.test_run || '^(TestPictureChangesRendered|TestPersonRenameRendered|TestWorkspaceNameRendered|TestGoogleAccessRendered|TestDeviceDecisionsRendered|TestDeviceRemovalRendered|TestGroupChangesRendered|TestAgentDismissalsRendered|TestPastAgentsRendered|TestTeamSelectionRendered|TestNewChatRendered|TestReminderChangesRendered|TestResponsiveEditorDraftsRendered|TestSheetImmediateRendered|TestMessagePopupsImmediateRendered|TestTimelineNavigationRendered|TestReviewUnreadRetainsPresentationRendered|TestAndroidSendPendingRendered|TestComicStatusPopupsRendered)$' }}
           AGENTNET_RENDERED_COUNT: ${{ inputs.test_count || '1' }}
         run: |
           tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
@@ -264,7 +264,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.race_shards || '["client-0","client-1","client-2","client-3","client-4","client-5","client-6","client-7","client-8","client-9","client-10","client-11","client-12","client-13","client-14","client-15","client-16","client-17","client-18","client-19","client-20","client-21","client-22","client-23","others-0","others-1"]') }}
+        shard: ${{ fromJSON(inputs.race_shards || '["client-0","client-1","client-2","client-3","client-4","client-5","client-6","client-7","client-8","client-9","client-10","client-11","client-12","client-13","client-14","client-15","client-16","client-17","client-18","client-19","client-20","client-21","client-22","client-23","client-24","client-25","client-26","client-27","others-0","others-1"]') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -288,7 +288,7 @@ jobs:
       - name: race (${{ matrix.shard }})
         env:
           AGENTNET_RACE_SHARD: ${{ matrix.shard }}
-        run: scripts/race-shard.sh "$AGENTNET_RACE_SHARD" 24
+        run: scripts/race-shard.sh "$AGENTNET_RACE_SHARD" 28
       - name: browser storage (real IndexedDB, headless)
         if: matrix.shard == 'others' || matrix.shard == 'others-0' || matrix.shard == 'ui-1'
         shell: bash

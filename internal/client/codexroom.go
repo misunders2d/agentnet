@@ -117,15 +117,15 @@ func (a *Agent) codexRoomTool(ctx context.Context, cause string, raw json.RawMes
 			}
 			return fmt.Sprintf("agent reaction %s stored (%s)", sent.ID, sent.State), nil
 		}
-		topic := ""
-		if p.Topic != nil {
-			topic = *p.Topic
-		}
-		sent, e := a.SendAgentMessage(ctx, pid, topic, p.Text)
+		sent, e := a.SendAgentMessageForRun(ctx, pid, cause, attempt, p.Topic, p.Text)
 		if e != nil {
 			return "", e
 		}
-		return fmt.Sprintf("agent message %s stored (%s)", sent.LID, sent.State), nil
+		result := fmt.Sprintf("agent message %s stored (%s)", sent.LID, sent.State)
+		if sent.Note != "" {
+			result += "\n" + sent.Note
+		}
+		return result, nil
 	case "ask":
 		if !protocol.ValidID(p.PID) || strings.TrimSpace(p.Text) == "" || p.ID != "" {
 			return "", errors.New("choose an exact current group agent PID and request text")
@@ -178,7 +178,7 @@ func (a *Agent) codexRoomTool(ctx context.Context, cause string, raw json.RawMes
 const nativeStatusPrefix = "AgentNet: "
 
 const (
-	codexLineMax       = 4 << 20
+	codexLineMax       = nativeRecordMax // bounded JSON frames, including terminal answer records
 	codexDiagnosticMax = 16
 )
 
@@ -287,7 +287,7 @@ func (b *codexRoomBridge) begin() {
 			b.stateMu.Unlock()
 			var id any
 			_ = json.Unmarshal([]byte(b.turnReq), &id)
-			b.send(map[string]any{"id": id, "method": "turn/start", "params": map[string]any{"threadId": b.thread, "cwd": b.cwd, "input": []any{map[string]any{"type": "text", "text": b.prompt}}}})
+			b.sendPrompt(id)
 		}()
 	}
 	// Prompt is retained only for this invocation, never in command arguments.
@@ -305,10 +305,16 @@ func (b *codexRoomBridge) close() {
 		b.input.Close()
 	})
 }
-func (b *codexRoomBridge) send(v any) {
+func (b *codexRoomBridge) send(v any) error {
 	b.writeMu.Lock()
 	defer b.writeMu.Unlock()
-	_ = json.NewEncoder(b.input).Encode(v)
+	return json.NewEncoder(b.input).Encode(v)
+}
+
+func (b *codexRoomBridge) sendPrompt(id any) {
+	if b.send(map[string]any{"id": id, "method": "turn/start", "params": codexTurnParams(b.thread, b.cwd, b.prompt)}) == nil {
+		noteNativeInputSent(b.ctx)
+	}
 }
 func (b *codexRoomBridge) failLocked(why string) {
 	if !b.done {
@@ -509,7 +515,7 @@ func (b *codexRoomBridge) event(raw []byte) {
 			if protocol.ValidReportedModel(r.Model) {
 				b.model = nativeModelObservation(r.Model, r.Reasoning)
 			}
-			b.send(map[string]any{"id": 3, "method": "turn/start", "params": map[string]any{"threadId": b.thread, "cwd": b.cwd, "input": []any{map[string]any{"type": "text", "text": b.prompt}}}})
+			b.sendPrompt(3)
 		case "3":
 			var r struct {
 				Turn struct {
@@ -944,4 +950,12 @@ func (b *codexRoomBridge) steer(ctx context.Context, id, text string) string {
 	delete(b.steering, key)
 	b.stateMu.Unlock()
 	return steerUnknown
+}
+
+// codexTurnParams starts one turn. The app server sends no reasoning
+// summaries unless a turn asks, so the chat could only say "Working"; "auto"
+// asks for them (owner, 2026-11-30: show what the agent is doing, like
+// Slack). Display only: model, effort, sandbox and approvals are unchanged.
+func codexTurnParams(thread, cwd, prompt string) map[string]any {
+	return map[string]any{"threadId": thread, "cwd": cwd, "input": []any{map[string]any{"type": "text", "text": prompt}}, "summary": "auto"}
 }

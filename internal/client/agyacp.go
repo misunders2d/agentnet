@@ -56,7 +56,10 @@ type agyACPBridge struct {
 	seen        map[string]string   // corrections agy took: id → text
 
 	active, done, complete     bool
-	run, answer, stop          string
+	run                        limitedBuffer
+	answer, stop               string
+	answerTooLarge             bool
+	oversizeFrame              bool
 	denied, waiting, auth, bad bool
 	failure                    string
 	answering                  bool
@@ -170,7 +173,7 @@ func attachAgyACPBridge(ctx context.Context, input io.WriteCloser, dir, prompt, 
 	}
 	b := &agyACPBridge{ctx: ctx, input: input, dir: dir, prompt: prompt, session: session, resume: resume, attached: attached,
 		next: int64(turn) << 20, ready: make(chan struct{}), settled: make(chan struct{}), closed: make(chan struct{}),
-		steers: map[int64]*acpSteer{}, seen: map[string]string{}}
+		steers: map[int64]*acpSteer{}, seen: map[string]string{}, run: limitedBuffer{max: maxAnswerBytes}}
 	b.writeTurn = sync.NewCond(&b.writeMu)
 	return b
 }
@@ -185,7 +188,7 @@ func (b *agyACPBridge) begin() {
 			"protocolVersion":    1,
 			"clientCapabilities": map[string]any{"fs": map[string]bool{"readTextFile": false, "writeTextFile": false}, "terminal": false},
 			"clientInfo":         map[string]string{"name": "agentnet", "version": nativeClientVersion()},
-		}), "Antigravity did not accept the protocol start")
+		}), "Antigravity did not accept the protocol start", false)
 	}
 	b.mu.Unlock()
 	go func() {
@@ -216,7 +219,7 @@ func (b *agyACPBridge) idLocked() int64 { b.next++; return b.next }
 // write returns. Writes leave in the order they were made, so agy reads a
 // correction after the request it corrects. A write that fails ends the
 // request with why.
-func (b *agyACPBridge) writeLocked(v any, why string) {
+func (b *agyACPBridge) writeLocked(v any, why string, prompt bool) {
 	if b.done {
 		return
 	}
@@ -226,7 +229,10 @@ func (b *agyACPBridge) writeLocked(v any, why string) {
 	go func() {
 		defer b.writes.Done()
 		agyACPBeforeWrite(v)
-		if b.send(turn, v, nil) != nil && why != "" {
+		err := b.send(turn, v, nil)
+		if err == nil && prompt {
+			noteNativeInputSent(b.ctx)
+		} else if err != nil && why != "" {
 			b.mu.Lock()
 			b.failLocked(why)
 			b.mu.Unlock()
@@ -261,7 +267,7 @@ func (b *agyACPBridge) promptLocked() {
 	b.active = true
 	b.readyOnce.Do(func() { close(b.ready) })
 	b.writeLocked(acpCall(id, "session/prompt", map[string]any{"sessionId": b.session, "prompt": []map[string]string{{"type": "text", "text": b.prompt}}}),
-		"Antigravity did not accept the request input")
+		"Antigravity did not accept the request input", true)
 }
 
 func (b *agyACPBridge) settledCh() <-chan struct{}     { return b.settled }
@@ -440,7 +446,7 @@ func (b *agyACPBridge) Write(data []byte) (int, error) {
 		if len(b.buf)+n > codexLineMax {
 			b.buf = nil
 			b.mu.Lock()
-			b.bad = true
+			b.bad, b.oversizeFrame = true, true
 			b.failLocked("")
 			b.mu.Unlock()
 			return len(data), nil
@@ -524,7 +530,7 @@ func (b *agyACPBridge) requestLocked(id json.RawMessage, method string, params j
 		b.waiting = true
 		reply["error"] = acpError{Code: -32601, Message: "AgentNet does not answer this; it needs the owner in their native setup"}
 	}
-	b.writeLocked(reply, "")
+	b.writeLocked(reply, "", false)
 }
 
 func (b *agyACPBridge) updateLocked(raw json.RawMessage) {
@@ -546,10 +552,7 @@ func (b *agyACPBridge) updateLocked(raw json.RawMessage) {
 	case "agent_message_chunk":
 		if p.Update.Content.Type == "text" {
 			b.said += len(p.Update.Content.Text)
-			if len(b.run) <= maxOutput {
-				b.run += p.Update.Content.Text
-				b.run = b.run[:min(len(b.run), maxOutput+1)] // the worker marks it cut off
-			}
+			b.run.WriteString(p.Update.Content.Text)
 			if !b.answering {
 				b.answering = true
 				emitNativeActivity(b.onActivity, activityAnswer)
@@ -557,10 +560,7 @@ func (b *agyACPBridge) updateLocked(raw json.RawMessage) {
 		}
 	case "tool_call":
 		// Text before a tool call is commentary; the answer is the last text.
-		if strings.TrimSpace(b.run) != "" {
-			b.answer = b.run
-		}
-		b.run, b.answering = "", false
+		b.keepRunLocked()
 		emitNativeActivity(b.onActivity, acpToolActivity(p.Update.Tool))
 	}
 }
@@ -614,7 +614,7 @@ func (b *agyACPBridge) responseLocked(id int64, result json.RawMessage, e *acpEr
 				return
 			}
 		}
-		b.writeLocked(acpCall(b.sessionID, method, params), "Antigravity did not accept the conversation start")
+		b.writeLocked(acpCall(b.sessionID, method, params), "Antigravity did not accept the conversation start", false)
 	case id == b.sessionID && b.sessionID != 0:
 		b.sessionID = 0
 		why := "Antigravity could not start a conversation"
@@ -723,16 +723,14 @@ func (b *agyACPBridge) promptResponseLocked(id int64, result json.RawMessage, e 
 			if next.sent {
 				b.acceptLocked(next)
 			}
-			b.run, b.answer, b.answering = "", "", false
+			b.run.Reset()
+			b.answer, b.answering, b.answerTooLarge = "", false, false
 			b.denied, b.waiting = false, false
 			return
 		}
 		// A newer prompt answered before an older one: keep what it said
 		// for the answer and wait for the rest of the turn.
-		if strings.TrimSpace(b.run) != "" {
-			b.answer = b.run
-		}
-		b.run, b.answering = "", false
+		b.keepRunLocked()
 		return
 	}
 	b.completeLocked(r.Stop)
@@ -743,9 +741,7 @@ func (b *agyACPBridge) promptResponseLocked(id int64, result json.RawMessage, e 
 // linked follow-up; one whose write began may have run, so its outcome is
 // unknown (never repeated) and agy is asked to cancel it.
 func (b *agyACPBridge) completeLocked(stop string) {
-	if strings.TrimSpace(b.run) != "" {
-		b.answer = b.run
-	}
+	b.keepRunLocked()
 	b.stop, b.complete = stop, true
 	for rpc, s := range b.steers {
 		delete(b.steers, rpc)
@@ -802,6 +798,18 @@ func (b *agyACPBridge) completeLocked(stop string) {
 	}()
 }
 
+// keepRunLocked remembers the last nonempty text block, as before, including
+// whether that block passed the capture limit. Later text can replace it.
+func (b *agyACPBridge) keepRunLocked() {
+	if b.run.truncated {
+		b.answer, b.answerTooLarge = "", true
+	} else if text := b.run.String(); strings.TrimSpace(text) != "" {
+		b.answer, b.answerTooLarge = text, false
+	}
+	b.run.Reset()
+	b.answering = false
+}
+
 // lateCorrection reports a correction agy received after the request ended:
 // its process may still be working on it, so it is not kept warm.
 func (b *agyACPBridge) lateCorrection() bool {
@@ -819,7 +827,8 @@ func (b *agyACPBridge) outcome() (s agyStream, failure string, auth bool) {
 	if b.failure != "" && !b.bad {
 		return agyStream{}, b.failure, false
 	}
-	s = agyStream{conversation: b.session, complete: b.complete, damaged: b.bad, denied: b.denied, response: b.answer}
+	s = agyStream{conversation: b.session, complete: b.complete, damaged: b.bad, denied: b.denied,
+		response: b.answer, answerTooLarge: b.answerTooLarge, oversizeFrame: b.oversizeFrame}
 	switch {
 	case b.waiting:
 		s.status = "WAITING"

@@ -3,7 +3,6 @@ package client
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -676,7 +675,7 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 	if err != nil {
 		return failed(err)
 	}
-	// Inflate this bounded part once, then checkpoint each ordinary admission.
+	// Inflate this bounded part once, then admit it in wire order.
 	chunk, err := envelope.DecodeHistoryArchivePart(part)
 	part.Close()
 	if err != nil {
@@ -686,35 +685,64 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 		return failed(errors.New("archive count does not match signed manifest"))
 	}
 	ctx = context.WithValue(ctx, historyArchiveRefreshKey{}, map[string]error{})
-	// No transaction spans crypto, network, or filesystem work.
+	batch := archiveImportBatch{agent: a, job: id, source: source, manifest: manifest, names: make(map[string]bool)}
+	batch.prepare()
 	for pos < len(chunk.Entries) {
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
+		if len(batch.rows) >= archiveImportBatchSize || len(batch.rows) > 0 && time.Since(batch.start) >= archiveImportBatchAge {
+			if err := batch.flush(ctx); err != nil {
+				return false, err
+			}
+		}
+		if err := batch.authority(a.store.db); err != nil {
+			return failed(err)
+		}
 		entry := chunk.Entries[pos]
-		current, pending, found, e := a.store.peer(env.From)
-		if e != nil {
-			return failed(e)
-		}
-		if !found || pending != nil || current.Fingerprint() != fp {
-			return failed(errors.New("archive source key is no longer trusted"))
-		}
-		if _, e = a.archiveAuthority(ctx, env, in, current); e != nil {
-			return failed(e)
-		}
 		child := entry.Envelope
-		if child.From != env.From || child.To != a.Address {
-			return failed(errors.New("archive child endpoints differ from descriptor"))
-		}
+		admission := archiveImportEntry{batch: &batch, child: child, pos: pos + 1}
 		inner, e := envelope.Open(child, a.id, a.Address, source)
+		if child.From != env.From || child.To != a.Address || e != nil || envelope.ValidateHistoryArchiveChild(inner) != nil ||
+			len(entry.Blobs) > 0 && inner.Sub != envelope.SubGroupProof && inner.Sub != envelope.SubGroupContext {
+			// The descriptor is valid, but this child cannot be admitted.
+			// The checkpoint can skip it without reserving its untrusted ID.
+			batch.add(admission, HistoryItem{})
+			pos++
+			continue
+		}
+		admission.hash, e = archiveChildHash(child)
 		if e != nil {
-			return failed(e)
+			return false, e
 		}
-		if e = envelope.ValidateHistoryArchiveChild(inner); e != nil {
-			return failed(e)
+		openedCtx := context.WithValue(ctx, openedKey{}, opened{child.ID, source, inner})
+		var item HistoryItem
+		if inner.Sub == envelope.SubHistory && json.Unmarshal([]byte(inner.Body), &item) == nil && archiveBatchable(inner, item) {
+			if batch.names[item.ID] || batch.names[item.LID] || batch.names[item.ReplyTo] {
+				if err := batch.flush(ctx); err != nil {
+					return false, err
+				}
+			}
+			seen, e := a.store.seen(child.ID)
+			if e != nil {
+				return false, e
+			}
+			if !seen {
+				admission.stage = true
+				stageCtx := context.WithValue(openedCtx, archiveImportEntryKey{}, &admission)
+				if e = a.verifyAndStore(stageCtx, child); e != nil && !errors.Is(e, errArchiveSerial) {
+					return false, e
+				}
+			}
+			if seen || admission.write != nil {
+				batch.add(admission, item)
+				pos++
+				continue
+			}
+			admission.stage = false
 		}
-		if len(entry.Blobs) > 0 && inner.Sub != envelope.SubGroupProof && inner.Sub != envelope.SubGroupContext {
-			return failed(errors.New("archive embeds nonstructural ciphertext"))
+		if err := batch.flush(ctx); err != nil {
+			return false, err
 		}
 		for _, blob := range entry.Blobs {
 			if e = secfile.EnsureDir(filepath.Dir(a.downloadPath(blob.ID))); e != nil {
@@ -726,36 +754,25 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 		}
 		seen, e := a.store.seen(child.ID)
 		if e != nil {
-			return failed(e)
+			return false, e
 		}
 		if !seen {
-			rawChild, e := json.Marshal(child)
-			if e != nil {
-				return failed(e)
-			}
-			if _, e = a.store.db.Exec(`INSERT OR IGNORE INTO history_archive_children(id,manifest,wire_sha256) VALUES(?,?,?)`, child.ID, id, fmt.Sprintf("%x", sha256.Sum256(rawChild))); e != nil {
-				return failed(e)
-			}
-			if e = a.verifyAndStore(ctx, child); e != nil {
-				return failed(e)
-			}
-			// The descriptor's receipt covers this copy: no relay holds it,
-			// so it has no receipt of its own. Recording that keeps receipt
-			// flushes from walking every imported copy. A relay arrival of
-			// the same message first removes its archive row (daemon.go), so
-			// a real receipt is never suppressed.
-			if e = a.store.archivedChildNeedsNoReceipt(child.ID); e != nil {
-				return failed(e)
+			entryCtx := context.WithValue(openedCtx, archiveImportEntryKey{}, &admission)
+			if e = a.verifyAndStore(entryCtx, child); e != nil && !errors.Is(e, errArchiveAlreadySeen) {
+				return false, e
 			}
 		}
 		pos++
-		if _, err = a.store.db.Exec(`UPDATE history_archive_jobs SET pos=? WHERE id=?`, pos, id); err != nil {
-			return failed(err)
+		if !admission.saved {
+			batch.add(admission, HistoryItem{})
 		}
+	}
+	if err := batch.flush(ctx); err != nil {
+		return false, err
 	}
 	_, err = a.store.db.Exec(`UPDATE history_archive_jobs SET pos=?,done=?,error='' WHERE id=?`, pos, pos == len(chunk.Entries), id)
 	if err != nil {
-		return failed(err)
+		return false, err
 	}
 	a.NoteChange()
 	// Final admissions and cursor are durable. The small completed descriptor

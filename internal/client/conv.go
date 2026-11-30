@@ -51,6 +51,7 @@ const (
 	convFetch                         // keep received conversation files (historyfiles.go)
 	convRecipients                    // continue bounded exact revocation discovery
 	convRetryHeld                     // restart the held look, keep deferred history
+	convGroupAdmin                    // finish a group admin appointment a relay admin approved (groupappoint.go)
 )
 
 // proofPage bounds the held messages looked at in one sync.
@@ -221,6 +222,9 @@ func (a *Agent) convSync(ctx context.Context) {
 				a.kick()
 			}
 		}
+	}
+	if work&convGroupAdmin != 0 {
+		a.finishGroupAdminAsks(ctx)
 	}
 	if work&convRelease != 0 {
 		a.releaseConv(ctx, feats)
@@ -516,8 +520,25 @@ func (a *Agent) conversationsIn(only ...string) ([]ConversationInfo, error) {
 		return nil, err
 	}
 	selfFP := a.Self().Fingerprint()
+	gone, err := a.store.deletedAccounts()
+	if err != nil {
+		return nil, err
+	}
+	var aliases map[string]string // a deleted person who came back (continuity) is not gone
+	if len(gone) > 0 {
+		if aliases, err = logicalPersons(a.store.db); err != nil {
+			return nil, err
+		}
+	}
 	for i := range out {
 		out[i].Deleted = a.store.convDeleted(out[i].ID, selfFP)
+		person := out[i].Peer.Person
+		if to := aliases[person]; to != "" {
+			person = to
+		}
+		if out[i].Kind == protocol.ConvKindDM && out[i].Frozen == "" && gone[person] {
+			out[i].Frozen = DeletedAccountFrozen
+		}
 	}
 	return out, nil
 }
@@ -659,6 +680,7 @@ type ConvOutgoing struct {
 	human        *envelope.HumanTurn
 	selfJob      bool // a request to this device's own agent: its job is recorded with it
 	contribution bool // reviewed ordinary quoted history; its local claim rechecks disclosure
+	answerFile   bool // a worker's generated full-text attachment, with its atomic reply claim
 }
 
 // ConvSent is what became of a conversation message: one copy per device
@@ -668,6 +690,7 @@ type ConvSent struct {
 	State   string // the least advanced copy's: custody, delivered, queued, or waiting (kept: that device cannot read it now)
 	Detail  string
 	Copies  []ConvCopy
+	Note    string `json:"-"` // optional local guidance for the sender
 }
 
 // ConvCopy is one device's copy of a sent conversation message.
@@ -1010,10 +1033,15 @@ func (a *Agent) SendConv(ctx context.Context, conv string, m ConvOutgoing) (Conv
 			Conv: conv, Kind: m.Kind, Sub: m.sub, Status: m.status,
 			ReplyTo: m.ReplyTo, Target: m.Target, PID: m.PID, Origin: m.Origin,
 		})
+		// A completed agent reply may carry its final-answer files; any reply
+		// too long to send inline carries exactly its answer.md.
+		answer := m.claim != nil && m.PID != "" && m.Target == nil && m.ReplyTo != "" &&
+			envelope.AgentOrigin(m.Origin) && (m.Kind == envelope.KindAnswer || m.Kind == envelope.KindResult) &&
+			(m.status == envelope.StatusDone || m.answerFile && len(m.Files) == 1 && m.Files[0].Name == answerFileName)
 		// Reviewed inert quotations use this same native disclosure claim for
 		// files, as group sends already do; the flag is never received on wire.
-		if m.sub != "" || (m.claim != nil && !m.contribution || (m.PID != "" || m.selfJob) && !addressed) && !proactive {
-			return ConvSent{}, errors.New("files go only with a message, question or task a person sends")
+		if m.sub != "" || (m.claim != nil && !m.contribution || (m.PID != "" || m.selfJob) && !addressed) && !proactive && !answer {
+			return ConvSent{}, errors.New("files require a permitted message, request or completed agent reply")
 		}
 		if len(m.Files) > envelope.MaxAttachments {
 			return ConvSent{}, fmt.Errorf("at most %d attachments per message", envelope.MaxAttachments)
@@ -1163,7 +1191,7 @@ func (a *Agent) SendConv(ctx context.Context, conv string, m ConvOutgoing) (Conv
 		jobKey = me.info.Fingerprint
 	}
 	local := envelope.Inner{V: envelope.Version2, ID: protocol.NewID(), From: a.Address, To: a.Address, TS: time.Now().Unix(),
-		Kind: m.Kind, Body: m.Body, ReplyTo: m.ReplyTo, Followup: m.Followup, Topic: m.Topic, TopicEvent: m.TopicEvent, SendGroup: m.SendGroup, Conv: conv, LID: lid, Origin: m.Origin, Target: m.Target, PID: m.PID, Fan: fan, AgentID: m.AgentID, Human: agentAsk}
+		Kind: m.Kind, Body: m.Body, ReplyTo: m.ReplyTo, Quote: m.Quote, Followup: m.Followup, Topic: m.Topic, TopicEvent: m.TopicEvent, SendGroup: m.SendGroup, Conv: conv, LID: lid, Origin: m.Origin, Target: m.Target, PID: m.PID, Fan: fan, AgentID: m.AgentID, Human: agentAsk}
 	if binding != nil && m.Target == nil {
 		binding.person = peerID
 	}

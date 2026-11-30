@@ -9,12 +9,13 @@
 # UI always uses three partitions and cmd always two; COUNT is
 # client-only. The full others and client shards run every test once, with each
 # race invocation bounded at 600 seconds per package.
-# CI runs client-0 … client-23 with COUNT 24 (owner-approved November 9, 2026).
+# CI runs client-0 … client-27 with COUNT 28 (owner-approved November 30, 2026;
+# 24 from November 9 outgrew the 600-second bound with v0.11.15).
 # Usage: scripts/race-shard.sh others|others-0|others-1|client-K|cmd-0|cmd-1|ui-0|ui-1|ui-2 [COUNT]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 shard=${1:-}
-count=${2:-24}
+count=${2:-28}
 if ! [[ "$count" =~ ^[1-9][0-9]*$ ]] ||
    ! [[ "$shard" =~ ^others(-[01])?$ || "$shard" =~ ^(client|cmd|ui)-[0-9]+$ ]]; then
 	echo 'usage: race-shard.sh others|others-0|others-1|client-K|cmd-0|cmd-1|ui-0|ui-1|ui-2 [positive client COUNT]' >&2
@@ -61,6 +62,17 @@ run_partition() {
 				if ($0=="TestConversationResourcesNewMember") part=6
 				if ($0=="TestReceiverRemoteGroupNamedNativeMemberVisitor") part=22
 				if ($0=="TestHistoryArchiveImportedTailRemainsBounded") part=10
+			}
+			if (client && n==28) {
+				if ($0=="TestOwnPersonTasksDirectAndGroup") part=0
+				if ($0=="TestTopicTransferThousandRowsUsesBoundedApply") part=25
+				if ($0=="TestGroupHistoryWitnessGuestDerivedParent") part=24
+				if ($0=="TestGroupReplyReceiverMemberAndVisitorPIDNative") part=17
+				if ($0=="TestTopicGuestInvitesOwnAgent") part=12
+				if ($0=="TestReceiverRemoteGroupNamedNativeMemberVisitor") part=21
+				if ($0=="TestBackToBackRemoteAsksReachOneNativeRun") part=13
+				if ($0=="TestNativeCursorRetriesUnavailableFile") part=17
+				if ($0=="TestProactiveAgentMessageAdmission") part=12
 			}
 			if (client && n==12) {
 				if ($0=="TestGroupInteractionNamedMemberAndVisitor") part=1

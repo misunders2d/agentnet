@@ -1118,16 +1118,13 @@ func TestGroupInteractionNamedMemberAndVisitor(t *testing.T) {
 	if stub.runs() != 5 {
 		t.Fatal("request edit/deletion executed a job")
 	}
-	if err = w.bob.Accept(memberTask.ID); err != nil {
-		t.Fatal(err)
+	// A request deleted for everyone retires everywhere (owner, 2026-11-30):
+	// it is no longer awaiting acceptance and never runs.
+	if err = w.bob.Accept(memberTask.ID); err == nil {
+		t.Fatal("a task deleted for everyone was still accepted")
 	}
-	replyAt(t, w.alice, packet.State.Conv, memberTask.ID)
-	runs, prompt := stub.runs(), stub.last()
-	if runs != 6 {
-		t.Fatalf("admitted request rerun: runs=%d want=6 prompt=%q", runs, prompt)
-	}
-	if !strings.HasSuffix(strings.TrimSuffix(prompt, modelReportPrompt), "immutable group task baseline\n") {
-		t.Fatalf("admitted request baseline changed: runs=%d prompt=%q", runs, prompt)
+	if runs := stub.runs(); runs != 5 {
+		t.Fatalf("deleted task ran: runs=%d want=5", runs)
 	}
 	phone, await, _ := linkPhone(t, host, "visitor-phone")
 	if err = host.DecideLink(tctx(t), pendingLink(t, host).ID, true); err != nil {

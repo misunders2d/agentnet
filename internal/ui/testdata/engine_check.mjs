@@ -460,7 +460,12 @@ async function handle(req) {
     return { chan: await wire.notifyChannel(req.conv, req.fp || engine.fp) };
   case "sendFiles": { // a DM message with files, as the page gives File objects
     const files = req.files.map((f) => { const bytes = new Uint8Array(Buffer.from(f.b64, "base64")); return { name: f.name, size: bytes.length, bytes }; });
-    return { v: await engine.api("/api/dm/send", { conv: req.conv, body: req.body || "", files }) };
+    let preview_file;
+    if (req.preview) {
+      const bytes = new Uint8Array(Buffer.from(req.preview.b64, "base64"));
+      preview_file = { name: req.preview.name, size: bytes.length, arrayBuffer: async () => bytes.buffer };
+    }
+    return { v: await engine.api("/api/dm/send", { conv: req.conv, body: req.body || "", files, preview_file }) };
   }
   case "holdUploads": { // uploads wait for releaseUploads; the start of one is awaited by sendFilesLater
     const orig = engine.uploadBlob.bind(engine);

@@ -74,7 +74,7 @@ func TestNativeBlobFetchPolicyKeepsPageStrict(t *testing.T) {
 				t.Fatal(response.Code)
 			}
 			policy := response.Header().Get("Content-Security-Policy")
-			want := "connect-src 'self' " + static.GalleryConnectSources
+			want := "connect-src 'self' " + static.GalleryConnectSources + " " + static.YouTubeConnectSources
 			if tc.blob {
 				want += " blob:"
 			}

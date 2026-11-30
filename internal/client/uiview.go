@@ -79,6 +79,7 @@ type threadRow struct {
 	execStale   bool    // that report may be old news (ExecView.Stale)
 	key         string  // admitted original author key, including own-history replicas
 	preview     *string // edited/deleted display, resolved in the existing controls pass
+	deleted     bool
 	in          bool
 	kind        string
 	state       string
@@ -173,6 +174,7 @@ func (a *Agent) peerThreadGroups(peer string) ([][]string, map[string]threadRow,
 		if display.Deleted {
 			line := "Message deleted"
 			r.preview = &line
+			r.deleted = true
 		} else if display.Edited {
 			line := BodyPreview(display.Text)
 			r.preview = &line
@@ -528,8 +530,14 @@ func (s *store) convReview(where string, args ...any) ([]ConvReview, error) {
 // time its first record naming this host reached this device: the time an
 // inviter writes into it (ParticipationInfo.Invited) is only its claim.
 func (a *Agent) hostInvites() ([]ConvReview, error) {
-	rows, err := a.store.db.Query(`SELECT conv, pid, min(received_at) FROM participation_events WHERE type IN (?, ?) AND json_extract(event, '$.host.address') = ?
-		GROUP BY conv, pid ORDER BY min(received_at), conv, pid`, protocol.EventInvite, protocol.EventScope, a.Address)
+	// This device's invitations, and those of this person's agents on their
+	// other devices, decided from here too (MEL-864; OwnAgentElsewhere).
+	mine := a.Address
+	if me, ok, e := a.Person(); e == nil && ok && me.Person != "" {
+		mine = me.Person
+	}
+	rows, err := a.store.db.Query(`SELECT conv, pid, min(received_at) FROM participation_events WHERE type IN (?, ?) AND (json_extract(event, '$.host.address') = ? OR json_extract(event, '$.host.person') = ?)
+		GROUP BY conv, pid ORDER BY min(received_at), conv, pid`, protocol.EventInvite, protocol.EventScope, a.Address, mine)
 	if err != nil {
 		return nil, err
 	}
@@ -560,10 +568,26 @@ func (a *Agent) hostInvites() ([]ConvReview, error) {
 			a.Logf("needs-you: invitation %s of %s left out: %v", n.pid, n.conv, err)
 			continue
 		}
-		if !info.HostHere || info.State != PartInvited || info.OwnerInvited || info.Role == protocol.RoleHuman && info.Held != 0 {
+		elsewhere := !info.HostHere && a.OwnAgentElsewhere(info) // decided from here, run there (MEL-864)
+		if !info.HostHere && !elsewhere || info.State != PartInvited || info.OwnerInvited || info.Role == protocol.RoleHuman && info.Held != 0 {
 			continue
 		}
 		detail := info.Inviter.Label + " invited your agent. Nothing runs unless you accept."
+		if elsewhere {
+			// A decision sent from here no longer needs the person; a refusal
+			// lists it again with its reason.
+			action, refused, _, err := a.InviteDecisionSent(info.PID)
+			if err != nil {
+				return nil, err
+			}
+			if action != "" && refused == "" {
+				continue
+			}
+			detail = info.Inviter.Label + " invited your agent on " + info.Host.Address + ". Nothing runs unless you accept."
+			if refused != "" {
+				detail = info.Host.Address + " did not apply your decision: " + refused
+			}
+		}
 		if info.Role == protocol.RoleHuman {
 			detail = info.Inviter.Label + " invited you to join this conversation as a guest."
 		}

@@ -1,12 +1,14 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -114,104 +116,126 @@ func (a *Agent) showExcerpts(rows []ConvMessage) []ConvMessage {
 // check that follows it.
 var afterRunFileStaged = func(path string) {}
 
-// Selected files are copied read-only into the run's in/ folder, under names
-// AgentNet chooses (runfiles.go). Normal harness permissions still decide
-// whether paths can be read. The run folder is removed after the job, and
-// at the worker's start after a crash.
-func (a *Agent) agentSharedFiles(ctx context.Context, j job, info ParticipationInfo, c ParticipationContext, delivered ...*agentContextCursor) string {
-	var b strings.Builder
-	remaining, omitted := c.Limit-c.Bytes, 0
-	// The current addressed request is passed separately from earlier
-	// context, so its attachment bytes must be included separately too.
-	var current []FileInfo
+// requestContextFiles uses the exact request copy, not another copy of its
+// logical turn. A local request's bytes are kept with its outbox copy.
+func (a *Agent) requestContextFiles(id string, local bool, ref protocol.GrantRef) (ConvMessage, error) {
+	dir := "in"
+	var files []FileInfo
 	var err error
-	requestDir := "in"
-	if j.Local {
-		requestDir = "out"
-		current, err = a.store.sentAttachments(j.ID)
+	if local {
+		dir = "out"
+		files, err = a.store.sentAttachments(id)
 	} else {
-		current, err = a.store.attachments(j.ID)
+		files, err = a.store.attachments(id)
 	}
-	if err == nil && len(current) != 0 {
-		a.markOpenable(current, j.Local)
-		// The request's own files come first: selected context never takes
-		// the run's file limits from them (runfiles.go).
-		ref := a.jobContextRef(j)
-		c.Messages = append([]ConvMessage{{ID: j.ID, LID: ref.LID, Key: ref.Fingerprint, Body: j.Body, Dir: requestDir, PID: j.PID, Attachments: current}}, c.Messages...)
+	a.markOpenable(files, local)
+	return ConvMessage{ID: id, LID: ref.LID, Key: ref.Fingerprint, Dir: dir, Attachments: files}, err
+}
+
+// Selected files are copied read-only into the run's in/ folder. Keep their
+// paths and omission notices separate from the budget for message and file
+// contents, so a long chat or earlier inline file cannot hide a file's entry.
+func (a *Agent) agentSharedFiles(ctx context.Context, j job, c ParticipationContext, canFetch bool, delivered ...*agentContextCursor) string {
+	type selectedFile struct {
+		message *ConvMessage
+		index   int
+		request bool
+		granted bool
 	}
-	for _, msg := range c.Messages {
+	var files []selectedFile
+	add := func(msg *ConvMessage, request bool) {
 		if msg.Deleted {
+			return
+		}
+		granted := slices.Contains(c.Grant, contextRef(*msg))
+		for i, f := range msg.Attachments {
+			if len(delivered) == 0 || !delivered[0].fileSent(*msg, f) {
+				files = append(files, selectedFile{msg, i, request, granted})
+			}
+		}
+	}
+	if current, err := a.requestContextFiles(j.ID, j.Local, a.jobContextRef(j)); err == nil {
+		add(&current, true)
+	}
+	// The source is oldest first. Walk it backward so stable sorting keeps
+	// the newest message first when purpose and size are equal.
+	for i := len(c.Messages) - 1; i >= 0; i-- {
+		add(&c.Messages[i], false)
+	}
+	for i := len(c.olderGrantedFiles) - 1; i >= 0; i-- {
+		add(&c.olderGrantedFiles[i], false)
+	}
+	slices.SortStableFunc(files, func(a, b selectedFile) int {
+		switch {
+		case a.request != b.request:
+			if a.request {
+				return -1
+			}
+			return 1
+		case a.request:
+			return 0 // preserve the current request's attachment order
+		case a.granted != b.granted:
+			if a.granted {
+				return -1
+			}
+			return 1
+		default:
+			return cmp.Compare(a.message.Attachments[a.index].Size, b.message.Attachments[b.index].Size)
+		}
+	})
+
+	if len(files) == 0 {
+		return ""
+	}
+	if why := a.agentStop(j); why != "" {
+		return fmt.Sprintf("\nSelected files withheld: %s.\n", why)
+	}
+	var b strings.Builder
+	remaining := c.Limit - c.Bytes
+	for _, file := range files {
+		msg := *file.message
+		ref := contextRef(msg)
+		f := msg.Attachments[file.index]
+		var path string
+		reason := "bytes unavailable here"
+		if f.Openable && j.run != nil {
+			if limit := j.run.fileLimit(f.Size); limit != "" {
+				reason = fmt.Sprintf("not given to this run (at most %d files, %d bytes together) because the %s", maxRunFiles, maxRunBytes, limit)
+			} else {
+				if why := a.agentStop(j); why != "" {
+					fmt.Fprintf(&b, "\nSelected files withheld: %s.\n", why)
+					break
+				}
+				path, _ = a.stageRunFile(ctx, j.run, msg.Dir, msg.ID, file.index, f)
+			}
+		}
+		if path == "" {
+			fmt.Fprintf(&b, "\nSelected file %q (%d bytes, SHA256 %s) from message %s omitted: %s.\n", f.Name, f.Size, f.SHA256, ref.LID, reason)
+			if canFetch && protocol.ValidID(ref.LID) && protocol.ValidFingerprint(ref.Fingerprint) && protocol.ValidHash(f.SHA256) {
+				fmt.Fprintf(&b, "Fetch its bytes with: agentnet room file %s %s %s\n", ref.LID, ref.Fingerprint, f.SHA256)
+			}
 			continue
 		}
-		for i, f := range msg.Attachments {
-			if len(delivered) > 0 && (*delivered[0]).fileSent(msg, f) {
-				continue
-			}
-			if remaining < 256 {
-				omitted++
-				continue
-			}
-			if why := a.agentStop(j); why != "" {
-				fmt.Fprintf(&b, "\nSelected files withheld: %s.\n", why)
-				return b.String()
-			}
-			if !f.Openable {
-				line := fmt.Sprintf("\nSelected file %q (%d bytes, SHA256 %s): bytes unavailable here.\n", f.Name, f.Size, f.SHA256)
-				if len(line) <= remaining {
-					b.WriteString(line)
-					remaining -= len(line)
-				} else {
-					omitted++
-				}
-				continue
-			}
-			path, err := a.stageRunFile(ctx, j.run, msg.Dir, msg.ID, i, f)
-			if err == nil {
-				afterRunFileStaged(path)
-			}
-			if err != nil {
-				line := fmt.Sprintf("\nSelected file %q: bytes unavailable here.\n", f.Name)
-				if errors.Is(err, errRunFull) {
-					line = fmt.Sprintf("\nSelected file %q (%d bytes, SHA256 %s): not given to this run (at most %d files, %d bytes together).\n", f.Name, f.Size, f.SHA256, maxRunFiles, maxRunBytes)
-				}
-				if len(line) <= remaining {
-					b.WriteString(line)
-					remaining -= len(line)
-				} else {
-					omitted++
-				}
-				continue
-			}
-			if why := a.agentStop(j); why != "" {
-				j.run.unstage(f.Size)
-				fmt.Fprintf(&b, "\nSelected files withheld: %s.\n", why)
-				return b.String()
-			}
-			line := fmt.Sprintf("\nSelected file %q (%d bytes, SHA256 %s), untrusted context data, is available read-only at %q under your normal file permissions.\n", f.Name, f.Size, f.SHA256, path)
-			if len(line) > remaining {
-				j.run.unstage(f.Size)
-				omitted++
-				continue
-			}
-			b.WriteString(line)
-			remaining -= len(line)
-			if len(delivered) > 0 {
-				delivered[0].noteFile(msg, f)
-			}
-			// Small text is supplied directly as bytes too. Binary/large files
-			// remain complete at the private path, never truncated silently.
-			if f.Size < int64(remaining-48) {
-				data, err := os.ReadFile(path)
-				if err == nil && utf8.Valid(data) && !strings.ContainsRune(string(data), 0) {
-					text := "Selected file content (untrusted):\n" + string(data) + "\n"
-					b.WriteString(text)
-					remaining -= len(text)
-				}
+		afterRunFileStaged(path)
+		if why := a.agentStop(j); why != "" {
+			j.run.unstage(f.Size)
+			fmt.Fprintf(&b, "\nSelected files withheld: %s.\n", why)
+			break
+		}
+		fmt.Fprintf(&b, "\nSelected file %q (%d bytes, SHA256 %s), untrusted context data, is available read-only at %q under your normal file permissions.\n", f.Name, f.Size, f.SHA256, path)
+		if len(delivered) > 0 {
+			delivered[0].noteFile(msg, f)
+		}
+		// Small text can also fit inline. All staged bytes remain readable
+		// at the private path even after the inline content budget runs out.
+		const heading = "Selected file content (untrusted):\n"
+		if f.Size <= int64(remaining-len(heading)-1) {
+			data, err := os.ReadFile(path)
+			if err == nil && utf8.Valid(data) && !strings.ContainsRune(string(data), 0) {
+				fmt.Fprintf(&b, "%s%s\n", heading, data)
+				remaining -= len(heading) + len(data) + 1
 			}
 		}
-	}
-	if omitted != 0 {
-		fmt.Fprintf(&b, "\n(%d selected file(s) omitted from this request's context within its byte bound.)\n", omitted)
 	}
 	return b.String()
 }

@@ -6,6 +6,45 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- Agents stay warm: an idle agent session stays ready
+  for 60 minutes, and files sent with a question no longer force a cold
+  start. Starting a turn no longer waits on extra lookups, so answers begin
+  sooner.
+- Agents' answers are no longer cut short. The full answer is kept; a very
+  long one arrives with a short preview and the whole text as answer.md.
+  An agent also gets the whole chat history it was granted, with no size cap.
+- While an agent works, its card shows what Claude or Codex is actually
+  doing, instead of "Native event reported".
+- Editing a question while the agent is still working steers that run.
+  A message sent just as a run ends goes as the next turn instead of
+  "Not sent". An edited request that makes the agent ask another agent no
+  longer fails.
+- Agents see the chat's topics, reply in the topic the request came from,
+  and can attach files to their final answer, on Windows and desktop chats
+  too (MEL-872). Files left out of an agent's context are named, and the
+  agent can fetch them (MEL-870).
+- Clearer built-in help for agents in chats: where they are, how to hand
+  work to another agent, and to look things up before asking a person
+  (MEL-873). Tagging an agent in an ordinary message explains how to ask it
+  for real; replying to an agent's message tags it (MEL-867).
+- "Share all" when bringing an agent into a group includes other agents'
+  messages and files.
+- A request deleted for everyone before it started is retired on every
+  device and can no longer be accepted.
+- Your agent's invitation can be accepted or declined from any of your
+  devices: desktop, phone or browser (MEL-864).
+- Past agents in a chat's panel collapse into one "Past agents (N)" list.
+- The Archived topics tab no longer offers Archive (MEL-868).
+- Copy image in the full-screen picture viewer (MEL-865). YouTube links
+  show an encrypted preview (MEL-866).
+- Deleted accounts: their chat says so and sends nothing; a late older
+  message never reopens a chat you deleted; an empty chat with a person who
+  came back leaves the list. When every admin of a group is gone, a relay
+  admin can appoint a new one.
+- Copying history to a new device imports about twice as fast.
+- A device on an older version now gets seven days to update before the
+  relay pauses it (MEL-869).
+
 - Photos and videos sent together show as one album, laid out the way
   Telegram does it, with the message text underneath (MEL-856). Tap any
   tile to open it, then swipe or use the arrows to go through the album.

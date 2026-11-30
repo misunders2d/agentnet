@@ -46,10 +46,19 @@ func TestAgentPromptListsExactMentionsOfEveryoneHere(t *testing.T) {
 		"(agentnet:agent/" + other + ")",
 		" · " + DeviceWords(w.bob.Address) + "](agentnet:agent/" + other + ")",
 		" · " + DeviceWords(w.alice.Address) + "](agentnet:agent/" + own.PID + ")",
+		"Current chat: direct conversation (ID " + conv + ")",
+		`Current topic: "Main" (empty ID).`,
+		"agentnet room send --pid " + own.PID + " --topic ID TEXT",
+		"Agent tags in a plain room send only draw attention and start no work.",
+		"If you hand off in your final reply, the agent's exact mention",
+		"ask a normal question in this authorized chat, tagging the intended person",
 	} {
 		if !strings.Contains(prompt, want) {
-			t.Errorf("prompt lacks %q:\n%s", want, prompt[strings.Index(prompt, "## Who is here"):])
+			t.Errorf("prompt lacks %q:\n%s", want, prompt)
 		}
+	}
+	if strings.Contains(prompt, "agentnet room ask --pid PID") {
+		t.Error("DM prompt recommends a group-only command")
 	}
 	// Owner, 2026-11-10: an agent posted "[@Sergey\x27s agent](…)". Every
 	// label this prompt gives is "owner's agent · device" with a literal

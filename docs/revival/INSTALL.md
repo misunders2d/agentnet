@@ -401,7 +401,7 @@ physical-phone qualification.
 | `--max-file` | `AGENTNET_MAX_FILE` | `100MiB` |
 | `--quota` | `AGENTNET_QUOTA` | `1GiB` (all attachment ciphertext) |
 | `--upload-ttl` | `AGENTNET_UPLOAD_TTL` | `24h` (unfinished uploads) |
-| `--update-grace` | `AGENTNET_UPDATE_GRACE` | `30m` (outdated devices keep working this long; `0`: none) |
+| `--update-grace` | `AGENTNET_UPDATE_GRACE` | `168h` (seven days; `0` disables grace) |
 
 ### A coding agent on the Hub server
 
@@ -779,10 +779,12 @@ admin's when that names a newer release. Every client says which version it
 runs on each request (the unsigned `Agentnet-Version` header; a browser
 device sends the version of the relay that served its page). The member
 list shows each device's version as its connection last reported it, and
-whether it is suspended. A device older than the Hub's own release keeps
-working for the grace period (`--update-grace`, env `AGENTNET_UPDATE_GRACE`,
-default 30 minutes, `0` for none) after this Hub first ran a release newer
-than the device's; then it is suspended until it updates. It may still
+whether it is suspended. A device older than the Hub's own release sees
+the update notice and keeps working for the grace period (`--update-grace`,
+env `AGENTNET_UPDATE_GRACE`, seven days by default, `0` for none). Grace
+starts when this Hub first runs a release newer than the device's. The
+Hub records that time in its database and uses it again after restart.
+After grace, the device is suspended until it updates. It may still
 finish what it was asked before: acknowledge what it received, make the
 read-only lookups an answer needs first (the asker's directory entry,
 sessions and profile, and the conversation members' person chains), upload

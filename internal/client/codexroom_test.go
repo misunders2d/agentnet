@@ -92,6 +92,11 @@ func TestCodexRoomBridgeBoundTransport(t *testing.T) {
 	if turn["approvalPolicy"] != nil || turn["sandboxPolicy"] != nil || turn["sandbox"] != nil || turn["config"] != nil || turn["threadId"] != "thread" {
 		t.Fatal(turn)
 	}
+	// Reasoning summaries are asked for so the chat shows what Codex is
+	// doing (owner, 2026-11-30); model and effort stay native.
+	if turn["summary"] != "auto" || turn["model"] != nil || turn["effort"] != nil {
+		t.Fatal(turn)
+	}
 	event(`{"id":3,"result":{"turn":{"id":"turn"}}}`)
 	tool := `{"id":"tool1","method":"item/tool/call","params":{"threadId":"thread","turnId":"turn","tool":"agentnet_room","callId":"call1","arguments":{"action":"wait","id":"exact"}}}`
 	event(tool)
@@ -191,12 +196,39 @@ func TestCodexRoomToolQuestionAndCancellation(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = w.alice.store.db.Exec(`UPDATE inbox SET state=? WHERE id=?`, stateRunning, root.LID); e != nil {
+	if _, e = w.alice.store.db.Exec(`UPDATE inbox SET state=?, attempts=1 WHERE id=?`, stateRunning, root.LID); e != nil {
 		t.Fatal(e)
 	}
-	j := job{Kind: envelope.KindQuestion, PID: from.PID, Conv: conv}
+	j := job{ID: root.LID, Kind: envelope.KindQuestion, PID: from.PID, Conv: conv}
 	if !w.alice.codexRoomEligible(j, &Responder{Harness: "codex"}, sessionPlan{}) {
 		t.Fatal("active Codex room question not selected")
+	}
+	prompt, e := w.alice.agentPrompt(j, &Responder{Harness: "codex"}, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, want := range []string{
+		"The agentnet_room action ask can also be used when it supports the requested kind.",
+		"agentnet room ask --pid PID --kind task TEXT for delegated work",
+		"agentnet room ask --pid PID --kind question TEXT for questions",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("group prompt lacks %q", want)
+		}
+	}
+	desktop, e := w.alice.agentPrompt(j, &Responder{Harness: CodexChatHarness, CodexChat: &CodexChat{}}, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, want := range []string{"This desktop-chat run has no bound room CLI.", "This run has no final-reply attachment folder."} {
+		if !strings.Contains(desktop, want) {
+			t.Errorf("desktop prompt lacks %q", want)
+		}
+	}
+	for _, unavailable := range []string{"agentnet room ask", "agentnet room topics", "agentnet room send", "To attach files to your final reply"} {
+		if strings.Contains(desktop, unavailable) {
+			t.Errorf("desktop prompt offers unavailable capability %q", unavailable)
+		}
 	}
 	j.Kind = envelope.KindTask
 	if w.alice.codexRoomEligible(j, &Responder{Harness: "codex"}, sessionPlan{}) {
@@ -249,6 +281,22 @@ func TestCodexRoomToolQuestionAndCancellation(t *testing.T) {
 	for _, bad := range []string{`{"action":"task","pid":"x","text":"forbidden"}`, `{"action":"ask","pid":"x","text":"foreign"}`, `{"action":"wait","id":"x","extra":"forbidden"}`, `{"action":"ask","pid":"x","text":"foreign"} {}`, `{"action":"ask","kind":"message","pid":"` + to.PID + `","text":"invalid kind"}`, `{"action":"wait","kind":"question","id":"` + child + `"}`, `{"action":"organize","kind":"task"}`, `{"action":"react","kind":"question"}`, `{"action":"send","kind":"task"}`} {
 		if _, e = w.alice.codexRoomTool(tctx(t), root.LID, json.RawMessage(bad)); e == nil {
 			t.Fatal("accepted", bad)
+		}
+	}
+	if e = w.alice.SetResponder(&Responder{Harness: "agentstub", Dir: stub.dir}); e != nil {
+		t.Fatal(e)
+	}
+	for _, tc := range []struct {
+		body     string
+		wantNote bool
+	}{
+		{mentionAnchor("agent", to.PID, "peer") + " update", true},
+		{"Plain update", false},
+	} {
+		sendRaw, _ := json.Marshal(map[string]string{"action": "send", "text": tc.body})
+		result, e := w.alice.codexRoomTool(tctx(t), root.LID, sendRaw)
+		if e != nil || !strings.HasPrefix(result, "agent message ") || strings.Contains(result, "\nNote:") != tc.wantNote || tc.wantNote && !strings.Contains(result, "agentnet room ask --pid "+to.PID+" --kind task") {
+			t.Fatalf("native send result %q: %v", result, e)
 		}
 	}
 	if _, e = w.alice.store.db.Exec(`UPDATE inbox SET state=? WHERE id=?`, stateCancelled, root.LID); e != nil {
@@ -314,6 +362,11 @@ func TestCodexRoomFixtureProcess(t *testing.T) {
 				continue
 			}
 			if mode == "steer" {
+				if path := os.Getenv("AGENTNET_CODEX_STEER_READY"); path != "" {
+					if os.WriteFile(path, nil, 0600) != nil {
+						os.Exit(2)
+					}
+				}
 				continue
 			}
 			enc.Encode(map[string]any{"id": "tool", "method": "item/tool/call", "params": map[string]any{"threadId": "thread", "turnId": "turn", "tool": "agentnet_room", "callId": "call", "arguments": map[string]string{"action": "wait", "id": "fixture"}}})
@@ -326,6 +379,9 @@ func TestCodexRoomFixtureProcess(t *testing.T) {
 			}
 			if json.Unmarshal(m.Params, &p) != nil || p.ThreadID != "thread" || p.ExpectedTurnID != "turn" || p.ClientID == "" || len(p.Input) != 1 || !strings.Contains(p.Input[0].Text, "Use English instead") {
 				os.Exit(2)
+			}
+			if os.Getenv("AGENTNET_CODEX_STEER_READY") != "" && !strings.HasSuffix(p.Input[0].Text, "\nUse English instead") {
+				os.Exit(2) // a revision carries the replacement text alone
 			}
 			enc.Encode(map[string]any{"id": m.ID, "result": map[string]string{"turnId": "turn"}})
 			enc.Encode(map[string]any{"method": "item/completed", "params": map[string]any{"threadId": "thread", "turnId": "turn", "item": map[string]string{"type": "agentMessage", "text": "OWNED_CORRECTION_ACCEPTED"}}})

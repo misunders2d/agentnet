@@ -15,9 +15,10 @@ package client
 // idle is forgotten and the next turn resumes the saved session cold; work
 // is never re-run. AgentNet differences: planSession (session.go) stays the
 // only authority on which saved session a job continues, so a worker is
-// reused only for a resume of its exact native session id; per-job
-// environment values become one stable handle that the CLI resolves to the
-// current turn (RunCause), since a running process's environment is fixed.
+// reused only for a resume of its exact native session id. Idle retention
+// is one hour. Per-job environment values become one stable handle that the
+// CLI resolves to the current turn (RunCause), since a running process's
+// environment is fixed.
 
 import (
 	"crypto/sha256"
@@ -47,7 +48,7 @@ type warmLimits struct {
 
 func (l warmLimits) withDefaults() warmLimits {
 	if l.idle <= 0 {
-		l.idle = 900 * time.Second
+		l.idle = time.Hour
 	}
 	if l.lifetime <= 0 {
 		l.lifetime = 14400 * time.Second
@@ -69,10 +70,9 @@ func warmHarness(name string) bool {
 	return name == "pi" || name == "omp" || name == "claude" || name == "codex" || name == "agy"
 }
 
-// warmKey: the exact saved native session (planSession scopes it to one
-// conversation/participation/topic, verified person, agent, mode, directory
-// and preset), the verified person and the harness.
-type warmKey struct{ session, person, harness string }
+// warmKey includes the exact native ID and its AgentNet scope. A native ID
+// alone cannot select a process or its file grant in another scope.
+type warmKey struct{ session, scope, person, agent, harness string }
 
 // warmSink routes a retained process's output to the current turn only.
 type warmSink struct {
@@ -100,6 +100,7 @@ type warmProc struct {
 	harness string
 	fp      string
 	handle  string // stable request handle in its environment (RunCause)
+	files   *warmFileRoot
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
 	wmu     sync.Mutex // one writer at a time on the native input
@@ -118,6 +119,7 @@ type warmProc struct {
 	key       warmKey
 	idleAt    time.Time
 	timer     *time.Timer
+	retiring  string
 	discarded bool
 }
 
@@ -161,9 +163,33 @@ type warmPool struct {
 	mu       sync.Mutex
 	idle     map[warmKey]*warmProc
 	live     map[*warmProc]struct{}
+	ended    []warmEnd // bounded history for cold-start diagnostics only
 	closed   bool
 	spawns   atomic.Int64 // processes started (tests)
 	lastTurn atomic.Int64 // the last turn's launch-to-answer time, ns (tests)
+}
+
+type warmEnd struct {
+	key warmKey
+	why string
+}
+
+// rememberEnd records why an idle process disappeared. Call under p.mu.
+func (p *warmPool) rememberEnd(key warmKey, why string) {
+	const maxWarmEnds = 32
+	p.ended = slices.DeleteFunc(p.ended, func(end warmEnd) bool { return end.key == key })
+	if len(p.ended) == maxWarmEnds {
+		p.ended = slices.Delete(p.ended, 0, 1)
+	}
+	p.ended = append(p.ended, warmEnd{key, why})
+}
+
+// retireIdle removes an idle worker from reuse while it shuts down. Call under p.mu.
+func (p *warmPool) retireIdle(w *warmProc, why string) {
+	delete(p.idle, w.key)
+	w.timer.Stop()
+	w.retiring = why
+	p.rememberEnd(w.key, why)
 }
 
 func newWarmPool(a *Agent, l warmLimits) *warmPool {
@@ -177,25 +203,44 @@ func newWarmPool(a *Agent, l warmLimits) *warmPool {
 // take removes and returns key's idle worker, or nil. The caller reuses it
 // for exactly this turn or discards it before any cold start of the same
 // session: one session never has two processes.
-func (p *warmPool) take(k warmKey) *warmProc {
+func (p *warmPool) take(k warmKey) (*warmProc, string) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	w := p.idle[k]
 	if w == nil {
-		return nil
+		why := "no retained process for this session in this daemon"
+		for i, end := range p.ended {
+			if end.key == k {
+				p.ended = slices.Delete(p.ended, i, i+1)
+				why = end.why
+				break
+			}
+		}
+		var retiring *warmProc
+		for candidate := range p.live {
+			if candidate.key == k && candidate.retiring != "" {
+				retiring, why = candidate, candidate.retiring
+				break
+			}
+		}
+		p.mu.Unlock()
+		if retiring != nil {
+			retiring.discard(why)
+		}
+		return nil, why
 	}
 	delete(p.idle, k)
 	if w.timer != nil {
 		w.timer.Stop()
 	}
-	return w
+	p.mu.Unlock()
+	return w, ""
 }
 
 // fits reports whether w may serve a turn that may run for timeout: alive,
-// same launch, and its lifetime leaves room for the whole turn.
+// same launch, still inside the idle window, and enough lifetime for the turn.
 func (p *warmPool) fits(w *warmProc, fp string, timeout time.Duration) (bool, string) {
 	p.mu.Lock()
-	lifetime := p.limits.lifetime
+	limits := p.limits
 	p.mu.Unlock()
 	switch {
 	case !w.alive():
@@ -206,7 +251,9 @@ func (p *warmPool) fits(w *warmProc, fp string, timeout time.Duration) (bool, st
 		// agy answers only a message it was sent: an event between turns
 		// could be taken for the next turn's answer.
 		return false, "it wrote output between turns"
-	case time.Since(w.born)+timeout >= lifetime:
+	case time.Since(w.idleAt) >= limits.idle:
+		return false, "its idle window elapsed"
+	case time.Since(w.born)+timeout >= limits.lifetime:
 		return false, "it reached its lifetime"
 	}
 	return true, ""
@@ -215,7 +262,7 @@ func (p *warmPool) fits(w *warmProc, fp string, timeout time.Duration) (bool, st
 // spawn prepares a retained process for cmd (arguments already set for the
 // native transport). The caller starts it after the first turn's bridge is
 // attached (start).
-func (p *warmPool) spawn(cmd *exec.Cmd, harness, fp, handle string) (*warmProc, error) {
+func (p *warmPool) spawn(cmd *exec.Cmd, key warmKey, fp, handle string, files *warmFileRoot) (*warmProc, error) {
 	p.mu.Lock()
 	closed := p.closed
 	p.mu.Unlock()
@@ -227,7 +274,7 @@ func (p *warmPool) spawn(cmd *exec.Cmd, harness, fp, handle string) (*warmProc, 
 	if err != nil {
 		return nil, err
 	}
-	w := &warmProc{pool: p, harness: harness, fp: fp, handle: handle, cmd: cmd, stdin: stdin, exited: make(chan struct{})}
+	w := &warmProc{pool: p, harness: key.harness, key: key, fp: fp, handle: handle, files: files, cmd: cmd, stdin: stdin, exited: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = w.outputs()
 	return w, nil
 }
@@ -260,26 +307,40 @@ func (w *warmProc) start() error {
 
 func (w *warmProc) wait() {
 	err := w.cmd.Wait()
+	stopGroup(w.cmd) // helpers it left behind in its group
+	w.endFiles()
 	p := w.pool
 	p.mu.Lock()
 	w.waitErr = err
-	wasIdle := p.idle[w.key] == w
+	key := w.key
+	wasIdle := p.idle[key] == w
 	if wasIdle {
-		delete(p.idle, w.key)
+		delete(p.idle, key)
 		if w.timer != nil {
 			w.timer.Stop()
 		}
+		p.rememberEnd(key, "its native process exited while idle")
 	}
 	delete(p.live, w)
 	discarded := w.discarded
-	p.mu.Unlock()
+	retiring := w.retiring
 	close(w.exited)
-	stopGroup(w.cmd) // helpers it left behind in its group
+	p.mu.Unlock()
 	p.a.dropWarmBinding(w.handle)
-	if wasIdle && !discarded {
-		// Nothing ran: the next turn resumes the saved session in a new
-		// process. Nothing is run again.
-		p.a.Logf("warm %s worker of session %s exited while idle (%v); its next turn starts a new process", w.harness, w.key.session, err)
+	if !discarded {
+		if retiring != "" {
+			p.a.Logf("warm %s worker of session %s ended: %s", w.harness, key.session, retiring)
+		} else {
+			p.a.Logf("warm %s worker of session %s ended: native process exited (idle=%t, exit=%v)", w.harness, key.session, wasIdle, err)
+		}
+	}
+}
+
+func (w *warmProc) endFiles() {
+	if w.files != nil {
+		if err := w.files.end(); err != nil {
+			w.pool.a.Logf("warm %s file directory not removed: %v", w.harness, err)
+		}
 	}
 }
 
@@ -287,23 +348,51 @@ func (w *warmProc) wait() {
 // false when w was discarded instead.
 func (p *warmPool) release(w *warmProc, k warmKey) bool {
 	p.mu.Lock()
-	if p.closed || !w.alive() || k.session == "" || time.Since(w.born) >= p.limits.lifetime {
+	if !w.alive() || w.discarded {
 		p.mu.Unlock()
-		w.discard("not retained")
+		return false
+	}
+	why := ""
+	switch {
+	case p.closed:
+		why = "the worker stopped"
+	case k.session == "":
+		why = "the harness reported no saved session"
+	case time.Since(w.born) >= p.limits.lifetime:
+		why = "it reached its lifetime"
+	}
+	if why != "" {
+		if k.session != "" {
+			w.key = k
+			w.retiring = why
+			p.rememberEnd(k, why)
+		}
+		p.mu.Unlock()
+		w.discard(why)
 		return false
 	}
 	if old := p.idle[k]; old != nil && old != w {
-		delete(p.idle, k)
+		p.retireIdle(old, "replaced")
 		go old.discard("replaced")
 	}
 	w.key, w.idleAt = k, time.Now()
 	p.idle[k] = w
-	wait := min(p.limits.idle, time.Until(w.born.Add(p.limits.lifetime)))
+	wait, expiry := p.limits.idle, "its idle window elapsed"
+	if remaining := time.Until(w.born.Add(p.limits.lifetime)); remaining < wait {
+		wait, expiry = remaining, "it reached its lifetime"
+	}
+	idleAt := w.idleAt
 	w.timer = time.AfterFunc(max(wait, time.Millisecond), func() {
-		if p.take(k) == w {
-			w.discard("idle")
+		p.mu.Lock()
+		if p.idle[k] != w || w.idleAt != idleAt {
+			p.mu.Unlock()
+			return
 		}
+		p.retireIdle(w, expiry)
+		p.mu.Unlock()
+		w.discard(expiry)
 	})
+	const capped = "idle worker cap reached (least recently used)"
 	var evict []*warmProc
 	for len(p.idle) > p.limits.max {
 		var oldest *warmProc
@@ -312,13 +401,12 @@ func (p *warmPool) release(w *warmProc, k warmKey) bool {
 				oldest = v
 			}
 		}
-		delete(p.idle, oldest.key)
-		oldest.timer.Stop()
+		p.retireIdle(oldest, capped)
 		evict = append(evict, oldest)
 	}
 	p.mu.Unlock()
 	for _, v := range evict {
-		go v.discard("least recently used")
+		go v.discard(capped)
 	}
 	return true
 }
@@ -335,17 +423,28 @@ func (w *warmProc) stop(why string, interrupt any) { w.end(why, interrupt, time.
 func (w *warmProc) end(why string, interrupt any, grace time.Duration) {
 	p := w.pool
 	p.mu.Lock()
+	key := w.key
+	if !w.alive() {
+		p.mu.Unlock()
+		return
+	}
+	if w.retiring != "" {
+		why = w.retiring
+	}
 	first := !w.discarded
 	w.discarded = true
-	if p.idle[w.key] == w {
-		delete(p.idle, w.key)
+	if p.idle[key] == w {
+		p.retireIdle(w, why)
 	}
 	p.mu.Unlock()
 	if first && w.cmd.Process != nil {
-		p.a.Logf("warm %s worker of session %s ended: %s", w.harness, w.key.session, why)
+		p.a.Logf("warm %s worker of session %s ended: %s", w.harness, key.session, why)
 	}
 	if w.cmd.Process == nil {
 		_ = w.stdin.Close()
+		if first {
+			w.endFiles()
+		}
 		return
 	}
 	if first {
@@ -398,11 +497,8 @@ func nativeInterrupt(harness, thread, turn string) any {
 func (p *warmPool) discardIdle(why string) {
 	p.mu.Lock()
 	var all []*warmProc
-	for k, w := range p.idle {
-		delete(p.idle, k)
-		if w.timer != nil {
-			w.timer.Stop()
-		}
+	for _, w := range p.idle {
+		p.retireIdle(w, why)
 		all = append(all, w)
 	}
 	p.mu.Unlock()

@@ -207,6 +207,7 @@ func (a *Agent) claimReplyReceiverJob(available ...func(dbq, *ExecutorStamp) (bo
 		if err = tx.Commit(); err != nil {
 			return job{}, false, err
 		}
+		j.claimedAt = time.Now()
 		a.store.changed()
 		return j, true, nil
 	}

@@ -924,9 +924,9 @@ func TestRetractionSurvivesReorderedArrivals(t *testing.T) {
 	if _, err := w.alice.store.addConvInbox(q, bobFP, stateConvHeld, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	var qbody string
-	if err := w.alice.store.db.QueryRow(`SELECT body FROM inbox WHERE id = ?`, q.ID).Scan(&qbody); err != nil || qbody != "ORIGINAL question" {
-		t.Fatalf("a question's admitted text: %q %v", qbody, err)
+	var qbody, qstate string
+	if err := w.alice.store.db.QueryRow(`SELECT body,state FROM inbox WHERE id = ?`, q.ID).Scan(&qbody, &qstate); err != nil || qbody != "ORIGINAL question" || qstate != stateNotRun {
+		t.Fatalf("late question body=%q state=%q: %v", qbody, qstate, err)
 	}
 	// Device thread: an edit arriving after the retraction keeps no text.
 	hello, err := w.bob.Send(tctx(t), w.alice.Address, "device text", "")

@@ -31,14 +31,17 @@ import { coarse, useFieldFocus } from "./Composer.focus";
 import { usePortal } from "../owned";
 import { TrustNotice } from "./Trust";
 import { AgentModelReport } from "./AgentModelReport";
-import { composerReplyFollowup, currentComposerFollowup, currentDirectComposerFollowup, replyFollowupAgent, type ComposerFollowup } from "./Composer.followup";
+import { currentComposerFollowup, currentDirectComposerFollowup, replyAgentAuthor, replyFollowupAgent, type ComposerFollowup } from "./Composer.followup";
 import type { Ctx } from "./Message.model";
 import { ScheduleDialogs, type SchedulePane } from "./Composer.schedule";
 import { useTextFormatting } from "./TextFormatting";
 import { scheduleReason } from "./Composer.schedule-model";
 import { mediaKind, prepareMedia } from "./Composer.media";
+import { YouTubeDraftCard, useYouTubeDraft } from "./YouTubePreview";
+import { youtubeLinks } from "../youtube";
 
 const EMPTY: Draft = { text: "" };
+type SendPreview = { file: File; stage?: unknown };
 // Whether the desktop formatting strip shows above the draft: open unless
 // this device's person closed it (a convenience, kept on this device only).
 const formatKey = brand.storage + ".composer-formatting";
@@ -112,10 +115,15 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   useEffect(() => setSchedulePane(null), [conv]);
   useEffect(() => setAudienceOpen(false), [conv]);
   const [zone, setZone] = useState<HTMLElement | null>(null);
+  const [edited, setEdited] = useState<{ conv: string; text: string }>();
   useEmojiPreload(emojiWarm);
 
   const { text, spans } = useMemo(() => decode(draft.text), [draft.text]);
-  const write = (d: Draft, at?: number) => { if (at != null) caretNext.current = at; store.setDraft(conv, d); };
+  const write = (d: Draft, at?: number) => {
+    if (at != null) caretNext.current = at;
+    if (d.text !== draft.text) setEdited({ conv, text: d.text });
+    store.setDraft(conv, d);
+  };
   // After a choice made around the text, the cursor goes back to it on a
   // desktop, and on a phone only when the person was typing (Composer.focus.ts).
   const { watch, focusField } = useFieldFocus(field);
@@ -149,12 +157,15 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
 
   const followupContext: Ctx = {conv,dm:dm || null,thread:thread || null,overview:overview || null,names,canReply:true};
   const mentioned = agentTargets(text, spans, draft.agent);
-  // Reply on an agent's clarification answers that same request (MEL-692);
-  // Stop keeps it an ordinary message.
-  const replyAgent = !mentioned.length && !draft.plainReply && !draft.newTopic ? replyFollowupAgent(dm, draft.topic || "", followupContext, draft.replyTo) : undefined;
-  const selectedPIDs = replyAgent ? [replyAgent] : mentioned;
+  // Keep exact continuations, and otherwise tag the verified agent author.
+  // Removing the chip keeps the quote and sends an ordinary chat reply.
+  const replyFollowup = !draft.plainReply && !draft.newTopic ? replyFollowupAgent(dm, draft.topic || "", followupContext, draft.replyTo) : undefined;
+  const replyTag = !replyFollowup && !draft.plainReply && !draft.newTopic ? replyAgentAuthor(dm, draft.topic || "", draft.replyTo) : undefined;
+  const replyAgent = replyTag || (!mentioned.length ? replyFollowup : undefined);
+  const selectedPIDs = replyAgent ? [...new Set([replyAgent, ...mentioned])] : mentioned;
   const audience = useMemo(() => {
     const refs = spans.flatMap(span => span.kind === "collective" ? span.refs || [] : [{ kind: span.kind, id: span.id }]);
+    if (replyAgent) refs.push({ kind: "agent", id: replyAgent });
     if (!refs.length) refs.push(...selectedPIDs.map(id => ({ kind: "agent" as const, id })));
     return [...new Map(refs.map(ref => [ref.kind + ":" + ref.id, ref])).values()];
   }, [spans, selectedPIDs.join(" ")]);
@@ -175,7 +186,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   }, [dm, thread, draft.agent, draft.text, draft.topic, draft.newTopic, replyAgent, answerable?.id, answerable?.kind, overview, names]);
   const latest = (): Draft => store.get().drafts[conv] ?? EMPTY;
   const selectedFollowup = (pid:string, d: Draft): ComposerFollowup | undefined =>
-    d.newTopic ? undefined : currentComposerFollowup(dm,pid,d.topic || "",followupContext,d.replyTo);
+    d.newTopic || replyTag ? undefined : currentComposerFollowup(dm,pid,d.topic || "",followupContext,d.replyTo);
   const selectedTargetFollowup = (to: Target, d: Draft): ComposerFollowup | undefined =>
     d.newTopic ? undefined : to.kind === "agent" ? selectedFollowup(to.pid,d)
       : to.kind === "device" && to.ask ? currentDirectComposerFollowup(thread,followupContext,d.replyTo) : undefined;
@@ -201,6 +212,11 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   const gone = target.kind === "agent" && !target.canAsk;
   const needsAgent = visitor && target.kind !== "agent";
   const ready = !closed && !sending && !files.some(f => f.preparing || f.nativeReading || f.nativeError) && !gone && !needsAgent && !handled && !missingReply && !missingTopic && !limit && (!!text.trim() || (files.length > 0 && target.kind !== "answer"));
+  const youtubeID = useMemo(() => edited?.conv === conv && edited.text === draft.text
+    ? youtubeLinks(text).values().next().value : undefined, [conv, draft.text, edited, text]);
+  const youtube = useYouTubeDraft(conv, filesAllowed && dm && target.kind === "conversation" &&
+    lim && files.length < lim.max_count ? youtubeID : undefined);
+  const youtubeDraft = youtube.visible && !overLimit([...files, youtube.visible.file], lim) ? youtube.visible : undefined;
 
   const typingScope = dm && !closed && !visitor && !(dm.kind === "group" && target.kind === "agent") ? { conv: dm.id } : null;
   const typing = useTypingSignal(store.api, typingScope, typingView);
@@ -469,13 +485,13 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   };
 
   // ---- sending
-  async function send(retry?: { id: string; c: string; d: Draft; to: Target; here?: T.DMThread; device?: T.Thread; fanout?: boolean; group?: string; at?: string; followup?: ComposerFollowup }) {
+  async function send(retry?: { id: string; c: string; d: Draft; to: Target; here?: T.DMThread; device?: T.Thread; fanout?: boolean; group?: string; at?: string; followup?: ComposerFollowup; preview?: SendPreview }) {
     if (!retry && target.kind === "readonly") { setNotice({ conv, text: target.note }); return; }
     if (store.host.platform === "android") { if (!retry) await sendAndroid(); return; }
     if (!retry && (!ready || (!dm && !thread))) return;
     if (!retry && dm) {
-      const captured = latest(), decoded = decode(captured.text);
-      const pids = agentTargets(decoded.text, decoded.spans, captured.agent);
+      const captured = latest();
+      const pids = selectedPIDs;
       if (pids.length > 1) {
         const topic = captured.newTopic ? sendID() : captured.topic, group = sendID();
         // Each target owns a stable request ID, preview, staged files and retry.
@@ -525,10 +541,12 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         if (d.newTopic && !retry) store.setDraft(c, { ...store.draft(c), newTopic: false, ...(here ? { topic: d.topic } : {}) },false,true);
       }
     } catch(e){setNotice({conv:c,text:errorText(e)});return;}
+    const stage = !retry && retain && youtubeDraft && youtubeLinks(body).has(youtubeDraft.id) ? youtube.take() : undefined;
+    const preview = retry?.preview || (stage && youtubeDraft ? { file: youtubeDraft.file, stage } : undefined);
     store.sends.begin(c, { id, ...(here ? { lid: id, origin: "ui", send_group: group, send_group_author: store.get().overview?.me.fingerprint, pid: to.kind === "agent" ? to.pid : "" } : { author: { label: "You", about: "" }, to: device?.peer }),
       _topic: !!d.newTopic, topic: d.topic, dir: "out", from: store.get().overview?.me.address || "", kind: followup?.kind || (to.kind === "answer" ? "answer" : here && to.kind !== "agent" || to.kind === "device" && !to.ask ? "message" : "question"), body, at,
       reply_to: d.replyTo, quote: d.replyTo, attachments: sent.map(f => ({ name: f.name, size: f.size, openable: false })), files: sent.map(f => ({ name: f.name, size: f.size, openable: false })) },
-      () => { store.sends.remove(id); void send({ id, c, d, to, here, device, fanout:retry?.fanout, group, at, followup }); },
+      () => { store.sends.remove(id); void send({ id, c, d, to, here, device, fanout:retry?.fanout, group, at, followup, preview }); },
       recovery);
     setNotice(null);
     typing.stop();
@@ -546,6 +564,9 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         ids.push(id);
         if (typeof id === "string") keepStaged(c, f.key, id);
       }
+      // An explicit retry uses the same bytes as its first request. The
+      // daemon may have consumed the stage even when its reply was lost.
+      if (preview && !preview.stage) preview.stage = await store.api.stage(preview.file);
       progress(sent.length ? "Sending…" : "");
       const fileIds = ids.length ? (ids as string[]) : undefined;
       if (followup && (!store.isActive() || store.get().open !== selectedView || store.get().pending)) {
@@ -565,7 +586,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
           announce(result.note);
           r = {id,lid:id,state:"queued"};
         }
-        else if (to.kind === "agent") r = await store.api.askAgent({ id, send_group: group, pid: to.pid, kind: "question", body, topic:d.topic, files: fileIds });
+        else if (to.kind === "agent") r = await store.api.askAgent({ id, send_group: group, pid: to.pid, kind: "question", body, topic:d.topic, reply_to: reply, files: fileIds });
         else if (device) {
           const last = (device.messages || []).at(-1);
           // A new topic starts a separate conversation with this agent; otherwise the thread continues.
@@ -575,7 +596,12 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
           if (d.newTopic) store.sends.move(id, id);
           else if ((last as (T.Message & { _topic?: boolean }) | undefined)?._topic) store.sends.move(id, last!.id);
           if (d.newTopic && r && store.isActive()) { store.setDraft(c, { ...(store.get().drafts[c] ?? EMPTY), newTopic: false }); void store.open({ kind: "thread", id: r.id }); }
-        } else r = await store.api.sendDM({ id, conv: c, topic:d.topic,body, reply_to: reply, quote:reply, files: fileIds, ...(here && guestAuthor(here, d.topic || "") ? { pid: guestAuthor(here, d.topic || "")!.pid } : {}) });
+        } else {
+          const previewStage = preview?.stage;
+          if (preview) preview.stage = undefined; // a send consumes the local stage
+          r = await store.api.sendDM({ id, conv: c, topic:d.topic,body, reply_to: reply, quote:reply, files: fileIds,
+            preview_file: previewStage as string | undefined, ...(here && guestAuthor(here, d.topic || "") ? { pid: guestAuthor(here, d.topic || "")!.pid } : {}) });
+        }
       } finally {
         for (const f of sent) f.staged = undefined;
         forgetStaged(c, sent); // a send takes the files it names, sent or refused
@@ -617,7 +643,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     let device = thread;
     const host = store.host, workspace = host.workspace.id;
     const decoded = decode(captured.text), body = encode(decoded.text, decoded.spans, true).trim();
-    const pids = here ? agentTargets(decoded.text, decoded.spans, captured.agent) : [];
+    const pids = here ? selectedPIDs : [];
     const topic = here && captured.newTopic ? sendID() : captured.topic;
     const group = pids.length > 1 ? sendID() : undefined;
     const destinations: Target[] = pids.length > 1 ? pids.map(pid => {
@@ -627,6 +653,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         canAsk:!!a?.can_ask && scopeMatches(a, captured.newTopic ? "__new__" : captured.topic || ""),why:a?.state_text};
     }) : [target];
     if (destinations.every(to => to.kind === "none" || to.kind === "readonly")) return;
+    const previewStage = here && target.kind === "conversation" && youtubeDraft && youtubeLinks(body).has(youtubeDraft.id) ? youtube.take() : undefined;
     const sent = captured.files || [];
     const plans: {entry: JournalEntry; to: Target; followup?: ComposerFollowup}[] = [];
     androidPreparing.current.add(c);
@@ -655,12 +682,13 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         let endpoint: JournalEntry["endpoint"], request: Record<string,unknown>;
         if (to.kind === "answer") {endpoint="/api/act";request={do:"reply",id:to.id,send_id:id,body};}
         else if (followup) {endpoint="/api/request/followup";request={id,conv:here ? c : "",ref:followup.ref,attempt:followup.attempt,body,files};}
-        else if (to.kind === "agent") {endpoint="/api/dm/agent/ask";request={id,send_group:group,pid:to.pid,kind:"question",body,topic,files};}
+        else if (to.kind === "agent") {endpoint="/api/dm/agent/ask";request={id,send_group:group,pid:to.pid,kind:"question",body,topic,reply_to:reply,files};}
         else if (device) {const last=(device.messages || []).at(-1);endpoint="/api/send";request={id,to:threadAgentHost(device),
           agent_id:to.kind === "device" && to.ask ? threadAgentID(device) : undefined,
           kind:to.kind === "device" && !to.ask ? "message" : "question",body,
           reply_to:captured.newTopic ? undefined : last?.id,quote:reply,files};}
         else {endpoint="/api/dm/send";request={id,conv:c,topic,body,reply_to:reply,quote:reply,files,
+          preview_file:typeof previewStage === "string" ? previewStage : undefined,
           ...(here && guestAuthor(here, topic || "") ? {pid:guestAuthor(here, topic || "")!.pid} : {})};}
         // JSON removes optional undefined fields and captures no File objects.
         plans.push({to,followup,entry:{id,conversation:c,endpoint,request:JSON.parse(JSON.stringify(request)),createdAt:new Date().toISOString()}});
@@ -682,6 +710,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       // No submit call has started. Roll back only these unsubmitted records;
       // if storage refuses that too, the exact records and active draft remain.
       for(const id of journaled){try{acknowledge(savedStorage(),workspace,id);}catch{/* never hide or replace the retained request */}}
+      if (!journaled.length && typeof previewStage === "string") void store.api.discard([previewStage]).catch(() => {});
       setNotice({conv:c,text:"Send was not submitted. Your draft is kept: "+errorText(e),refresh:(e as Error).name==="ComposerRecovery"});
       setBusy(({[c]:_,...rest})=>rest);androidPreparing.current.delete(c);return;
     }
@@ -801,7 +830,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   if (!dm && !thread) return null;
 
   // ---- what the composer says
-  const replyMsg = draft.replyTo && (target.kind !== "agent" || replyAgent) ? messageOf(draft.replyTo, words, dm, thread) : undefined;
+  const replyMsg = draft.replyTo ? messageOf(draft.replyTo, words, dm, thread) : undefined;
   const placeholder = target.kind === "answer" ? (target.task ? "Write your reply" : "Write your answer")
     : target.kind === "readonly" ? "Read only: write in a chat"
     : target.kind === "device" && !target.ask ? "Message " + target.name
@@ -883,6 +912,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
           onCancel={() => { write({ ...latest(), newTopic: false }); focusField(); }} />
       )}
       <FilesTray files={files} lim={lim} busy={sending} onRemove={removeFile} onMedia={chooseMedia} />
+      {youtubeDraft && <YouTubeDraftCard title={youtubeDraft.title} url={youtubeDraft.url} remove={() => { youtube.remove(); focusField(); }} />}
       {(target.kind === "agent" || (target.kind === "device" && target.ask)) && !handled && (
         <IntentRow name={target.name} seed={target.seed}
           onStop={target.kind === "agent" ? () => { stopAsking(); focusField(); } : undefined}
@@ -1019,7 +1049,8 @@ function messageOf(id: string, w: Words, dm?: T.DMThread, thread?: T.Thread): { 
     // An agent wrote it only when the message says so (m.pid alone is also
     // the agent a person asked); otherwise the person whose device sent it.
     const agentWrote = m.verified_agent; // a DM turn is an agent's only when proven
-    const agent = agentWrote && m.pid ? (dm.agents || []).find((a) => a.pid === m.pid) : undefined;
+    const author = m.agent_author_pid || m.pid;
+    const agent = agentWrote && author ? dm.agents?.find(a => a.pid === author || a.pids?.includes(author)) : undefined;
     const sentFrom = (p?: T.PersonView | null) => !!p && (p.address === m.from || (p.devices || []).some((d) => d.address === m.from));
     const guest = (dm.guests || []).find((g) => sentFrom(g.host));
     const person = [dm.peer, ...(dm.members || []), ...(w.overview?.people || [])].find(sentFrom);

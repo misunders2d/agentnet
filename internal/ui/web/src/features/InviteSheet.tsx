@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { IconAt, IconInfoCircle, IconLock, IconPaperclip, IconSearch, IconCheck } from "@tabler/icons-react";
 import { errorText, type T } from "../api";
 import { useAgentNames, useApp } from "../context";
-import { useStore } from "../store";
+import { useStore, type Store } from "../store";
 import { invitationResult, type InvitationSend, type InvitationTarget } from "../invitation-sends";
 import { AgentAvatar, PersonAvatar } from "../ui/Avatar";
 import { Button } from "../ui/Button";
@@ -32,19 +32,19 @@ const seqs = new WeakMap<object, number>();
 let next = 0;
 const seq = (o: object) => seqs.get(o) ?? (seqs.set(o, ++next), next);
 
-type Invite = { conv: string; selected?: string[]; who?: string; label?: string; topic?: string };
+type Invite = NonNullable<ReturnType<Store["get"]>["invite"]>;
 
 function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
   const store = useApp();
   const [contentReady, setContentReady] = useState(false);
   useEffect(() => {
-    if (!open) return;
+    if (!open || invite.checking) return;
     // Commit the destination and its Close control before directory matching,
     // catalog replies and the full picker compete for its first frame.
     let timer: ReturnType<typeof setTimeout> | undefined;
     const frame = requestAnimationFrame(() => { timer = setTimeout(() => setContentReady(true), 0); });
     return () => { cancelAnimationFrame(frame); if (timer !== undefined) clearTimeout(timer); };
-  }, [open]);
+  }, [open, invite.checking]);
   const submission = useStore(store, s => s.invitationSends?.[invite.conv]);
   const busy = !!submission && !submission.done && !submission.error;
   const o = useStore(store, (s) => s.overview);
@@ -114,7 +114,10 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
   const [guestCheck,setGuestCheck]=useState<T.GuestCheck|null>(null);
   const [checkError,setCheckError]=useState("");
   useEffect(()=>{let alive=true;setGuestCheck(null);setCheckError("");if(route==="guest"&&c?.person?.address&&t)store.api.checkGuest({conv:t.id,host:c.person.address}).then(v=>{if(alive)setGuestCheck(v);}).catch(e=>{if(alive)setCheckError(errorText(e));});return()=>{alive=false;};},[route,c?.key,t?.id]);
-  const list = useMemo(() => (contentReady && t ? shareable(t).filter((m) => (topic === undefined || (m.topic || "") === topic) && (!guest && (route === "group" || t.kind === "group") ? !!m.group_ref : true)) : []), [t, route, topic, guest, contentReady]);
+  // Group history carried to people needs an exact group_ref; an agent's grant
+  // names messages by id, so other agents' messages and their files count too.
+  const needsGroupRef = !guest && (route === "group" || (t?.kind === "group" && (route !== "agent" || teamHistory)));
+  const list = useMemo(() => (contentReady && t ? shareable(t).filter((m) => (topic === undefined || (m.topic || "") === topic) && (needsGroupRef ? !!m.group_ref : true)) : []), [t, topic, needsGroupRef, contentReady]);
   const cap = t?.kind === "group" && teamPeople.length > 0 && teamHistory ? capFor("group") : route ? capFor(route) : 200;
   const max = Math.min(cap, list.length);
   const count = Math.min(recent, max);

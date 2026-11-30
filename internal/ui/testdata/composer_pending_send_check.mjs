@@ -63,12 +63,13 @@ const store = {host, get:() => state, isActive:() => true,
   sends:pendingSends(host), toast:() => {}, refetch:async () => {},
 };
 const env = {store, conv, dm, thread:undefined, ready:true, overview, names:{}, words:{}, visible:{current:conv}, EMPTY:{text:''},
-  target:{kind:'agent', pid, name:'Fixture agent'}, latest:() => state.drafts[conv],
+  target:{kind:'agent', pid, name:'Fixture agent'}, selectedPIDs:[pid], replyTag:undefined, latest:() => state.drafts[conv],
   followupContext:{conv, dm, thread:null, overview, names:{}, canReply:true}, currentComposerFollowup,
   sendID:() => (++serial).toString(16).padStart(32, '0'),
   decode, encode, agentTargets, guestAuthor,
   clearSent:id => state.drafts[id] = {text:''}, setNotice:n => {if (n) notices.push(n);}, setBusy:() => {}, typing:{stop:() => {}},
   releaseFiles:() => {}, forgetStaged:() => {}, announce:() => {}, errorText:e => e.message,
+  youtubeDraft:undefined, youtube:{take:() => undefined}, youtubeLinks:() => new Set(),
 };
 runInNewContext(stripTypeScriptTypes(groupSelectSource) + '\n' + stripTypeScriptTypes(selectSource) + '\nglobalThis.choose = selectedTargetFollowup;', env);
 env.selectedTargetFollowup = env.choose;
@@ -86,6 +87,7 @@ assert.equal(calls[0].body.attempt, 1);
 
 state.drafts[conv] = {text:'Synthetic ordinary message'};
 env.target = {kind:'conversation'};
+env.selectedPIDs = [];
 const second = send();
 await turn();
 const heldRows = store.sends.merge(conv, []);

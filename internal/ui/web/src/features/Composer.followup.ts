@@ -52,25 +52,21 @@ export function activeComposerFollowups(dm: T.DMThread | undefined, pids: string
   return result;
 }
 
-// Resolve only stored reply ancestry within this chat/topic. A quote's text or
-// an agent's display name never chooses between separate running requests.
-export function composerReplyFollowup(dm: T.DMThread | undefined, pid: string, topic: string, ctx: Ctx, replyTo?: string, strict = false): ComposerFollowup | undefined {
+// Resolve only stored reply ancestry within this chat/topic.
+function replyRequestRows(dm: T.DMThread | undefined, topic: string, replyTo?: string, strict = false, includeUnavailable = false): T.DMMessage[] | undefined {
   const messages = dm?.messages || [], seen = new Set<string>();
   let next = replyTo;
   while (next && !seen.has(next)) {
     seen.add(next);
     const exact = messages.filter(m => m.id === next);
     const rows = exact.length ? exact : messages.filter(m => m.lid === next);
+    const request = rows.some(m => isRequest(m));
+    if (request && includeUnavailable) return rows;
     if (!rows.length || rows.some(m => m.deleted || ("_local" in m && m._local) || m.excerpt_pid || ("history" in m && m.history) || (m.topic || "") !== topic)) {
       if (strict) throw Error("The selected reply or its topic is unavailable. Nothing was sent; your draft is kept.");
       return;
     }
-    if (rows.some(m => isRequest(m))) {
-      const current = rows.map(m => composerFollowup(m,pid,topic,ctx,true));
-      if (current.every((m): m is ComposerFollowup => !!m) && current.every(m => JSON.stringify(m) === JSON.stringify(current[0]))) return current[0];
-      if (strict) throw Error("The selected request or its exact agent cannot be continued. Nothing was sent; your draft is kept.");
-      return;
-    }
+    if (request) return rows;
     const parents = new Set(rows.map(m => m.reply_to || ""));
     if (parents.size !== 1) {
       if (strict) throw Error("The selected reply has ambiguous ancestry. Nothing was sent; your draft is kept.");
@@ -81,9 +77,15 @@ export function composerReplyFollowup(dm: T.DMThread | undefined, pid: string, t
   if (next && strict) throw Error("The selected reply has cyclic ancestry. Nothing was sent; your draft is kept.");
 }
 
-// A standard Reply on an agent's message continues that agent's exact request
-// only when stored reply ancestry binds it; any other Reply stays an ordinary
-// message. A display name or quote never chooses the agent.
+export function composerReplyFollowup(dm: T.DMThread | undefined, pid: string, topic: string, ctx: Ctx, replyTo?: string, strict = false): ComposerFollowup | undefined {
+  const rows = replyRequestRows(dm, topic, replyTo, strict);
+  if (!rows) return;
+  const current = rows.map(m => composerFollowup(m,pid,topic,ctx,true));
+  if (current.every((m): m is ComposerFollowup => !!m) && current.every(m => JSON.stringify(m) === JSON.stringify(current[0]))) return current[0];
+  if (strict) throw Error("The selected request or its exact agent cannot be continued. Nothing was sent; your draft is kept.");
+}
+
+// A standard Reply continues only an exact request bound by stored ancestry.
 export function replyFollowupAgent(dm: T.DMThread | undefined, topic: string, ctx: Ctx, replyTo?: string): string | undefined {
   if (!dm || !replyTo) return;
   const exact = (dm.messages || []).filter(m => m.id === replyTo);
@@ -91,6 +93,20 @@ export function replyFollowupAgent(dm: T.DMThread | undefined, topic: string, ct
   const pid = rows[0]?.pid;
   if (!pid || rows.some(m => m.pid !== pid) || !dm.agents?.some(a => a.pid === pid)) return;
   return composerReplyFollowup(dm, pid, topic, ctx, replyTo) ? pid : undefined;
+}
+
+// A fresh tag addresses the verified author, not the recipient of an
+// agent-to-agent request. Merged invitations name the same exact executor.
+export function replyAgentAuthor(dm: T.DMThread | undefined, topic: string, replyTo?: string): string | undefined {
+  const message = dm?.messages?.find(m => m.id === replyTo);
+  if (!message?.verified_agent || message.deleted || message.excerpt_pid || (message.topic || "") !== topic) return;
+  // Keep the existing continuation rules even if our original request has
+  // since become unavailable. Its reply must not silently start new work.
+  if (replyRequestRows(dm, topic, replyTo, false, true)?.some(m => m.dir === "out" && !m.verified_agent)) return;
+  const author = message.agent_author_pid || message.pid;
+  if (!author) return;
+  return dm?.agents?.find(a => a.can_ask && scopeMatches(a, topic) &&
+    (a.pid === author || a.pids?.includes(author)))?.pid;
 }
 
 export function currentComposerFollowup(dm: T.DMThread | undefined, pid: string, topic: string, ctx: Ctx, replyTo?: string): ComposerFollowup | undefined {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -330,7 +331,7 @@ CREATE TABLE reported(
 CREATE INDEX outbox_conv_lid ON outbox(conv, lid);
 `, historyReceiptSchema, deviceHistorySchema, proposalChoiceSchema, receiptGenerationSchema, requestFollowupSchema, answeredConversationStatusSchema, modelReportSchema, heldCopySchema, retainedConversationStatusSchema, heldLogicalSchema, waitingConversationStatusSchema, topicMarkSyncSchema, skippedCopySchema, historyArchiveSchema, `
 ALTER TABLE quarantine ADD COLUMN relay_ingress INTEGER NOT NULL DEFAULT 0;
-`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema}
+`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema}
 
 // unsentReceipts runs on every wake. Without these it read all three tables
 // whole (about 96 ms on 200k rows, 0.02 ms with them).
@@ -406,10 +407,43 @@ type store struct {
 type storeDB struct {
 	*sql.DB
 	reads *sql.DB
+
+	hotMu sync.Mutex
+	hots  map[string]*sql.Stmt
 }
 
 // readsOn is a store on one handle for both, as a read-only snapshot opens it.
-func readsOn(db *sql.DB) *storeDB { return &storeDB{db, db} }
+func readsOn(db *sql.DB) *storeDB { return &storeDB{DB: db, reads: db} }
+
+// hot returns query prepared once on the writer, or nil when it cannot be.
+// Preparing an insert or update of inbox compiles every trigger on it, and
+// that parse was most of each stored message's cost (a 5000-message history
+// import took minutes on Windows). Call it outside a transaction: the writer
+// is one connection, which an open transaction holds.
+func (d *storeDB) hot(query string) *sql.Stmt {
+	d.hotMu.Lock()
+	defer d.hotMu.Unlock()
+	if st := d.hots[query]; st != nil {
+		return st
+	}
+	st, err := d.DB.Prepare(query)
+	if err != nil {
+		return nil
+	}
+	if d.hots == nil {
+		d.hots = map[string]*sql.Stmt{}
+	}
+	d.hots[query] = st
+	return st
+}
+
+// execHot runs query in tx, through st when it was prepared.
+func execHot(tx *sql.Tx, st *sql.Stmt, query string, args ...any) (sql.Result, error) {
+	if st != nil {
+		return tx.Stmt(st).Exec(args...)
+	}
+	return tx.Exec(query, args...)
+}
 
 func (d *storeDB) Query(query string, args ...any) (*sql.Rows, error) {
 	return d.reads.Query(query, args...)
@@ -436,6 +470,12 @@ func (d *storeDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, er
 }
 
 func (d *storeDB) Close() error {
+	d.hotMu.Lock()
+	for _, st := range d.hots {
+		st.Close()
+	}
+	d.hots = nil
+	d.hotMu.Unlock()
 	err := d.DB.Close()
 	if d.reads != d.DB {
 		err = errors.Join(err, d.reads.Close())
@@ -461,7 +501,7 @@ func openStore(path string) (*store, error) {
 		reads.Close()
 		return nil, err
 	}
-	s := &store{db: &storeDB{writer, reads}}
+	s := &store{db: &storeDB{DB: writer, reads: reads}}
 	s.continuityDirty.Store(true)
 	return s, nil
 }
@@ -508,9 +548,13 @@ func (s *store) config(k string) (string, error) {
 
 // peer returns the pinned key and any different key the directory now offers.
 func (s *store) peer(address string) (pinned identity.Public, pending *identity.Public, found bool, err error) {
+	return peerIn(s.db, address)
+}
+
+func peerIn(q querier, address string) (pinned identity.Public, pending *identity.Public, found bool, err error) {
 	var pub string
 	var pend sql.NullString
-	err = s.db.QueryRow(`SELECT public, pending FROM peers WHERE address = ?`, address).Scan(&pub, &pend)
+	err = q.QueryRow(`SELECT public, pending FROM peers WHERE address = ?`, address).Scan(&pub, &pend)
 	if errors.Is(err, sql.ErrNoRows) {
 		return pinned, nil, false, nil
 	}
@@ -764,8 +808,12 @@ func (s *store) queuedWhere(filesOnly bool, laneFilter string) ([]envelope.Envel
 
 // seen reports whether an envelope id is already in the inbox or quarantine.
 func (s *store) seen(id string) (bool, error) {
+	return seenIn(s.db, id)
+}
+
+func seenIn(q querier, id string) (bool, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT (SELECT count(*) FROM inbox WHERE id = ?) + (SELECT count(*) FROM quarantine WHERE id = ?) + (SELECT count(*) FROM history_receipts WHERE id = ?)`, id, id, id).Scan(&n)
+	err := q.QueryRow(`SELECT (SELECT count(*) FROM inbox WHERE id = ?) + (SELECT count(*) FROM quarantine WHERE id = ?) + (SELECT count(*) FROM history_receipts WHERE id = ?)`, id, id, id).Scan(&n)
 	return n > 0, err
 }
 
@@ -913,11 +961,17 @@ func insertInner(tx *sql.Tx, in envelope.Inner, verifiedBy string) error {
 	if err != nil {
 		return err
 	}
+	retracted, err := requestAlreadyRetracted(tx, in, verifiedBy)
+	if err != nil {
+		return err
+	}
 	// A proposal confirmed a second time (another device of the asker, a
 	// retry) is not run twice (proposal.go); the requester learns it from
 	// the request's status.
 	duplicate := ""
-	if proposal, prior, err := claimProposalChoice(tx, in, verifiedBy); err != nil {
+	if retracted {
+		state = stateNotRun
+	} else if proposal, prior, err := claimProposalChoice(tx, in, verifiedBy); err != nil {
 		return err
 	} else if proposal != "" {
 		duplicate = prior
@@ -943,6 +997,11 @@ func insertInner(tx *sql.Tx, in envelope.Inner, verifiedBy string) error {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil // already stored
+	}
+	if retracted {
+		if _, err := tx.Exec(`UPDATE inbox SET detail=?,status_due=1 WHERE id=?`, retiredRequestDetail, in.ID); err != nil {
+			return err
+		}
 	}
 	if err := storeRequestFollowup(tx, "inbox", in.ID, in.Followup); err != nil {
 		return err
@@ -970,8 +1029,10 @@ func insertInner(tx *sql.Tx, in envelope.Inner, verifiedBy string) error {
 	if err := bindFollowUp(tx, in); err != nil {
 		return err
 	}
-	if err := bindReplyReceiverInput(tx, in, verifiedBy); err != nil {
-		return err
+	if !retracted {
+		if err := bindReplyReceiverInput(tx, in, verifiedBy); err != nil {
+			return err
+		}
 	}
 	if err := queueDeviceAlert(tx, in, verifiedBy); err != nil {
 		return err
@@ -1032,10 +1093,11 @@ func (s *store) quarantine(id, sender, reason string, raw []byte) error {
 // logical: the record the copy carries (heldLogicalKey), "" before it opened.
 func (s *store) quarantineDiagnostic(id, sender, reason string, raw []byte, why, logical string, relay ...bool) error {
 	marked := len(relay) > 0 && relay[0]
-	_, err := s.db.Exec(`INSERT INTO quarantine(id, sender, reason, envelope, received_at, detail_code, logical,relay_ingress) VALUES(?, ?, ?, ?, ?, ?, ?,?) ON CONFLICT(id) DO UPDATE SET relay_ingress=max(quarantine.relay_ingress,excluded.relay_ingress) WHERE quarantine.envelope=excluded.envelope AND quarantine.relay_ingress<excluded.relay_ingress`,
-		id, sender, reason, string(raw), time.Now().Unix(), heldFailureCode(reason, why), logical, marked)
+	_, err := s.db.Exec(quarantineDiagnosticInsert, id, sender, reason, string(raw), time.Now().Unix(), heldFailureCode(reason, why), logical, marked)
 	return s.done(err)
 }
+
+const quarantineDiagnosticInsert = `INSERT INTO quarantine(id, sender, reason, envelope, received_at, detail_code, logical,relay_ingress) VALUES(?, ?, ?, ?, ?, ?, ?,?) ON CONFLICT(id) DO UPDATE SET relay_ingress=max(quarantine.relay_ingress,excluded.relay_ingress) WHERE quarantine.envelope=excluded.envelope AND quarantine.relay_ingress<excluded.relay_ingress`
 
 // held returns envelopes quarantined for sender with reason, oldest first.
 // Rows stay in place until each is promoted.
@@ -1103,18 +1165,16 @@ func (s *store) unsentReceipts() ([]receipt, error) {
 	return out, rows.Err()
 }
 
-// archivedChildNeedsNoReceipt records that an archive-imported copy owes no
-// receipt of its own, while it is still only an archive copy. One statement
-// per table, each conditional on the archive row, so a relay arrival that
-// removed that row (and reset the receipt) is never overridden.
-func (s *store) archivedChildNeedsNoReceipt(id string) error {
-	for _, table := range []string{"inbox", "quarantine", "history_receipts"} {
-		if _, err := s.db.Exec(`UPDATE `+table+` SET acked = 1 WHERE id = ? AND acked = 0 AND EXISTS(SELECT 1 FROM history_archive_children c WHERE c.id = ?)`, id, id); err != nil {
-			return err
-		}
-	}
-	return nil
+// The descriptor's receipt covers each imported copy. Suppress its receipt
+// only while the archive row exists. A real relay arrival removes that row
+// and resets its receipt, so it can still get an ACK.
+var archiveChildAcks = [...]string{
+	`UPDATE inbox SET acked = 1 WHERE id = ? AND acked = 0 AND EXISTS(SELECT 1 FROM history_archive_children c WHERE c.id = ?)`,
+	`UPDATE quarantine SET acked = 1 WHERE id = ? AND acked = 0 AND EXISTS(SELECT 1 FROM history_archive_children c WHERE c.id = ?)`,
+	`UPDATE history_receipts SET acked = 1 WHERE id = ? AND acked = 0 AND EXISTS(SELECT 1 FROM history_archive_children c WHERE c.id = ?)`,
 }
+
+const archiveJobPos = `UPDATE history_archive_jobs SET pos=max(pos,?) WHERE id=?`
 
 // resendReceipt marks id's receipt unsent again; used when the Hub pushes a
 // message we already processed, which means it never recorded our receipt.
@@ -1374,9 +1434,10 @@ type job struct {
 	Target           *envelope.Target
 	Local            bool // asked here, by this device's own person
 
-	nativeAttempt int64   // immutable attempt of this owned native process
-	editOf        string  // private queue projection of an edit of this request
-	run           *runDir // its run folder while it runs (runfiles.go)
+	claimedAt     time.Time // successful claim commit, before dispatch
+	nativeAttempt int64     // immutable attempt of this owned native process
+	editOf        string    // private queue projection of an edit of this request
+	run           *runDir   // its run folder while it runs (runfiles.go)
 }
 
 // followUp reports whether j processes a reply to one of our requests,
@@ -1591,6 +1652,7 @@ func (s *store) claimJob(responder string, resolve ...func(dbq, job) (*ExecutorS
 		if err = tx.Commit(); err != nil {
 			return job{}, false, err
 		}
+		j.claimedAt = time.Now()
 		s.changed()
 		return j, true, nil
 	}

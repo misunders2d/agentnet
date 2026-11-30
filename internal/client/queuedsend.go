@@ -204,7 +204,7 @@ func (a *Agent) queuedAlreadySent(in ScheduledSendInput) (ScheduledSend, error) 
 
 // sameCommittedAsk: the request already stored under in.ID is this exact ask:
 // conversation, participation, kind, text, host and agent, reply receiver,
-// send group, topic and files (the retained-request and queued-row identity
+// send group, topic, quoted parent and files (the retained-request and queued-row identity
 // checks). The same id alone is not the same ask.
 func (a *Agent) sameCommittedAsk(in ScheduledSendInput) (bool, error) {
 	r, err := a.retainedAgentRequest(in.ID)
@@ -217,10 +217,17 @@ func (a *Agent) sameCommittedAsk(in ScheduledSendInput) (bool, error) {
 	if r.Conv != in.Conv || r.PID != in.ask.PID || r.kind != in.ask.Kind || r.body != in.Body || !a.sameRequestReceiver(r.binding, in.ask.Receiver) {
 		return false, nil
 	}
-	var topic, group string
+	var topic, group, reply, quote string
 	var target bool
-	err = a.store.db.QueryRow(`SELECT coalesce(topic,''),send_group,coalesce(json_extract(target,'$.address')=? AND json_extract(target,'$.fingerprint')=? AND coalesce(json_extract(target,'$.agent_id'),'')=?,0) FROM outbox WHERE id=? UNION ALL SELECT coalesce(topic,''),send_group,coalesce(json_extract(target,'$.address')=? AND json_extract(target,'$.fingerprint')=? AND coalesce(json_extract(target,'$.agent_id'),'')=?,0) FROM inbox WHERE id=? AND sender=? AND local=1 LIMIT 1`,
-		in.ask.HostAddress, in.ask.HostFingerprint, in.ask.AgentID, r.Sent.ID, in.ask.HostAddress, in.ask.HostFingerprint, in.ask.AgentID, r.Sent.ID, a.Address).Scan(&topic, &group, &target)
+	err = a.store.db.QueryRow(`
+		SELECT coalesce(topic,''),send_group,coalesce(reply_to,''),coalesce(quote,''),
+		       coalesce(json_extract(target,'$.address')=? AND json_extract(target,'$.fingerprint')=? AND coalesce(json_extract(target,'$.agent_id'),'')=?,0)
+		FROM (
+			SELECT topic,send_group,reply_to,quote,target FROM outbox WHERE id=?
+			UNION ALL
+			SELECT topic,send_group,reply_to,quote,target FROM inbox WHERE id=? AND sender=? AND local=1
+		) LIMIT 1`, in.ask.HostAddress, in.ask.HostFingerprint, in.ask.AgentID, r.Sent.ID, r.Sent.ID, a.Address).
+		Scan(&topic, &group, &reply, &quote, &target)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -229,6 +236,9 @@ func (a *Agent) sameCommittedAsk(in ScheduledSendInput) (bool, error) {
 	}
 	if !target || group != in.ask.SendGroup {
 		return false, nil
+	}
+	if quote == "" {
+		reply = "" // a topic may supply its own implicit causal parent
 	}
 	rows, err := a.store.db.Query(`SELECT sha256,size,name FROM (SELECT 0 AS t,rowid AS r,sha256,size,name FROM sent_attachments WHERE message_id=? UNION ALL SELECT 1,rowid,sha256,size,name FROM attachments WHERE message_id=?) ORDER BY t,r`, r.Sent.ID, r.Sent.ID)
 	if err != nil {
@@ -246,8 +256,8 @@ func (a *Agent) sameCommittedAsk(in ScheduledSendInput) (bool, error) {
 	if err = rows.Err(); err != nil {
 		return false, err
 	}
-	// Text, topic and files compare exactly as a kept queued row does.
-	return a.sameScheduledCreate(ScheduledSend{Immediate: true, Conv: r.Conv, Body: r.body, Topic: topic, Files: files, Ask: in.ask}, in)
+	// Text, topic, references and files compare as for a kept queued row.
+	return a.sameScheduledCreate(ScheduledSend{Immediate: true, Conv: r.Conv, Body: r.body, Topic: topic, ReplyTo: reply, Quote: quote, Files: files, Ask: in.ask}, in)
 }
 
 // AskAgentInTopicQueued is the person's ask from this device's UI. It is sent
@@ -258,6 +268,12 @@ func (a *Agent) sameCommittedAsk(in ScheduledSendInput) (bool, error) {
 // When this participation cannot be asked from here, the direct refusal stays
 // the answer; when the queue refuses (conflict, discarded, storage), that does.
 func (a *Agent) AskAgentInTopicQueued(ctx context.Context, id, pid, kind, body, topic string, receiver *ReplyReceiver, sendGroup string, wait time.Duration, files ...OutgoingFile) (ConvSent, *QueuedSendResult, error) {
+	return a.AskAgentReplyInTopicQueued(ctx, id, pid, kind, body, topic, "", receiver, sendGroup, wait, files...)
+}
+
+// AskAgentReplyInTopicQueued keeps an optional chat parent with the same
+// human ask. A reply does not change who is asking or how the host admits it.
+func (a *Agent) AskAgentReplyInTopicQueued(ctx context.Context, id, pid, kind, body, topic, replyTo string, receiver *ReplyReceiver, sendGroup string, wait time.Duration, files ...OutgoingFile) (ConvSent, *QueuedSendResult, error) {
 	if id == "" {
 		id = protocol.NewID()
 	}
@@ -269,7 +285,7 @@ func (a *Agent) AskAgentInTopicQueued(ctx context.Context, id, pid, kind, body, 
 			return nil, false, nil
 		}
 		ask := &ScheduledAsk{PID: info.PID, Kind: kind, HostAddress: info.Host.Address, HostFingerprint: info.Host.Fingerprint, AgentID: info.AgentID, SendGroup: sendGroup, Receiver: receiver}
-		res, e := a.QueueSend(ScheduledSendInput{ID: id, Conv: info.Conv, Topic: topic, Body: body, Files: files, ask: ask}, "", wait)
+		res, e := a.QueueSend(ScheduledSendInput{ID: id, Conv: info.Conv, Topic: topic, Body: body, ReplyTo: replyTo, Quote: replyTo, Files: files, ask: ask}, "", wait)
 		if e != nil {
 			return nil, true, e // conflict, discarded or storage failure: the truthful answer
 		}
@@ -286,7 +302,7 @@ func (a *Agent) AskAgentInTopicQueued(ctx context.Context, id, pid, kind, body, 
 			return ConvSent{}, res, err
 		}
 	}
-	sent, err := a.AskAgentInTopic(WithHumanSendGroup(WithQueuedSend(ctx, id), sendGroup), pid, kind, body, topic, receiver, files...)
+	sent, err := a.askAgentInTopic(WithHumanSendGroup(WithQueuedSend(ctx, id), sendGroup), pid, kind, body, topic, replyTo, receiver, files...)
 	if errors.Is(err, ErrParticipationScopePending) || errors.Is(err, ErrSendAlreadyKept) || errors.Is(err, ErrScheduledIDConflict) {
 		if res, ok, e := queue(); ok {
 			return ConvSent{}, res, e

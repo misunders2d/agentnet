@@ -74,6 +74,9 @@ func (a *Agent) IngestGroupProofPage(ctx context.Context, root protocol.ConvRoot
 			return errors.New("group: proof page root or sequence mismatch")
 		}
 		refs.Proof = append(refs.Proof, protocol.GroupState{Actor: c.Actor, ActorRoster: c.ActorRoster})
+		if a := c.Appointment; a != nil {
+			refs.Proof = append(refs.Proof, protocol.GroupState{Actor: a.ByPerson, ActorRoster: a.ByRoster})
+		}
 	}
 	resolve, err := a.groupResolver(ctx, refs)
 	if err != nil {

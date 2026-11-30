@@ -294,7 +294,8 @@ func (a *Agent) admitDeviceHistory(ctx context.Context, env envelope.Envelope, i
 		clear(refreshed)
 		return holdForPerson(err, hold)
 	}
-	tx, err := a.store.db.Begin()
+	entry := archiveEntry(ctx, env.ID)
+	tx, err := entry.begin(ctx, a.store)
 	if err != nil {
 		return err
 	}
@@ -319,7 +320,7 @@ func (a *Agent) admitDeviceHistory(ctx context.Context, env envelope.Envelope, i
 				return err
 			}
 		}
-		return a.store.done(tx.Commit())
+		return a.store.done(entry.commit(tx))
 	}
 	var erasedHash string
 	err = tx.QueryRow(`SELECT h.hash FROM device_history_rows h JOIN inbox i ON i.id=h.id JOIN conv_erased e ON e.conv='' AND e.key=h.author_fp AND e.lid=h.id WHERE h.storage='in' AND h.id=? AND h.author_fp=? AND h.recipient=?`, r.id, r.item.FromKey, r.to).Scan(&erasedHash)
@@ -336,7 +337,7 @@ func (a *Agent) admitDeviceHistory(ctx context.Context, env envelope.Envelope, i
 				return err
 			}
 		}
-		return a.store.done(tx.Commit())
+		return a.store.done(entry.commit(tx))
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -380,7 +381,7 @@ func (a *Agent) admitDeviceHistory(ctx context.Context, env envelope.Envelope, i
 				return err
 			}
 		}
-		return a.store.done(tx.Commit())
+		return a.store.done(entry.commit(tx))
 	}
 	h := r.item
 	refID, refFP := refCols(h.Ref)
@@ -414,7 +415,7 @@ func (a *Agent) admitDeviceHistory(ctx context.Context, env envelope.Envelope, i
 	var retracted *ControlRef
 	if h.Sub == envelope.SubRetraction && h.Ref != nil {
 		retracted = &ControlRef{ID: h.Ref.ID, Fingerprint: h.Ref.Fingerprint} // device scope: no conversation
-		if err = redactRetractedText(tx, *retracted, a.Self().Fingerprint()); err != nil {
+		if err = applyRetractionRows(tx, *retracted, a.Self().Fingerprint()); err != nil {
 			return err
 		}
 	}
@@ -426,7 +427,7 @@ func (a *Agent) admitDeviceHistory(ctx context.Context, env envelope.Envelope, i
 			return err
 		}
 	}
-	if err = a.store.done(tx.Commit()); err == nil {
+	if err = a.store.done(entry.commit(tx)); err == nil {
 		if retracted != nil {
 			a.applyRetraction(envelope.Inner{Sub: h.Sub, Ref: h.Ref})
 		}

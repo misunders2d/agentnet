@@ -252,7 +252,7 @@ func (a *Agent) admitRootSync(ctx context.Context, env envelope.Envelope, in env
 	if peer == me.info.Person {
 		peer = root.Members[1].Person
 	}
-	result, err := a.store.addConvInbox(in, sender.Fingerprint(), "", held, func(tx *sql.Tx) error {
+	result, err := a.addArchiveConvInbox(ctx, in, sender.Fingerprint(), held, func(tx *sql.Tx) error {
 		if err := rootSyncAuthority(tx, root, env.From, sender.Fingerprint(), a.Address, a.Self().Fingerprint()); err != nil {
 			return err
 		}

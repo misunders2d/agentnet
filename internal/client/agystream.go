@@ -41,9 +41,11 @@ type agyStream struct {
 	input                    bool        // agy reported reading this turn's message
 	line                     []byte
 	skipping, damaged        bool
+	oversizeFrame            bool
 	denied                   bool // the result lists actions agy auto-denied
 	conversation, expected   string
 	complete                 bool
+	answerTooLarge           bool // ACP accumulates text across multiple JSON records
 	status, response, detail string
 }
 
@@ -77,6 +79,7 @@ func (s *agyStream) Write(p []byte) (int, error) {
 func (s *agyStream) flush() {
 	defer func() { s.line, s.skipping = s.line[:0], false }()
 	if s.skipping {
+		s.oversizeFrame = true
 		s.fail()
 		return
 	}
@@ -155,6 +158,7 @@ func (s *agyStream) flush() {
 type agyWarmTurn struct {
 	in      io.WriteCloser
 	prompt  string
+	onSent  func()
 	settled chan struct{}
 	sent    chan struct{} // the whole event was written
 	failed  chan struct{} // the event could not be written; err says why
@@ -198,6 +202,9 @@ func (t *agyWarmTurn) begin() {
 			t.err = err
 			close(t.failed)
 			return
+		}
+		if t.onSent != nil {
+			t.onSent()
 		}
 		close(t.sent)
 	}()
@@ -296,6 +303,8 @@ func (s *agyStream) result(runErr error, d *agyDiagnostics) (body, status, atten
 		return "", status, nativeStatusPrefix + "Antigravity requires sign-in. Open agy in its configured directory and sign in, then explicitly retry this request."
 	case s.status == "WAITING" && s.complete && !s.damaged:
 		return "", status, nativeStatusPrefix + "Antigravity is waiting for native input. Open agy in its configured directory to review what it needs; this request was not retried."
+	case s.oversizeFrame:
+		return "Antigravity sent a protocol line over the size bound; no partial answer was used.", status, ""
 	case s.damaged:
 		return "Antigravity's result or conversation identity could not be verified; no partial answer was used.", status, ""
 	case s.complete && s.status == "CANCELED":
@@ -306,6 +315,8 @@ func (s *agyStream) result(runErr error, d *agyDiagnostics) (body, status, atten
 		return "Antigravity did not report a completed turn; no partial answer was used.", status, ""
 	case s.status != "SUCCESS" || d.failed:
 		return "Antigravity did not complete the run (" + s.status + "); review its native diagnostics. This request was not retried.", status, ""
+	case s.answerTooLarge:
+		return "Antigravity: " + answerLimitDetail, status, ""
 	case strings.TrimSpace(s.response) == "":
 		return "Antigravity completed without an answer.", status, ""
 	default:

@@ -58,6 +58,11 @@ func TestAgyProcessHelper(t *testing.T) {
 		id = args[i+1]
 	}
 	mode := os.Getenv("AGENTNET_TEST_AGY_MODE")
+	answer := func(line string) string {
+		var msg struct{ Message struct{ Content string } }
+		_ = json.Unmarshal([]byte(line), &msg)
+		return warmFileTestAnswer(msg.Message.Content, "agy fixture answer")
+	}
 	if mode == "auth" {
 		fmt.Fprintln(os.Stderr, "authentication required")
 		os.Exit(1)
@@ -80,8 +85,10 @@ func TestAgyProcessHelper(t *testing.T) {
 		// lists the denied action.
 		fmt.Fprintln(os.Stderr, strings.Repeat("progress\n", 600)+"run_command required approval that headless mode cannot prompt for, so it was auto-denied.")
 		fmt.Println(agyTestDeniedResult(id))
+	} else if mode == "long-answer" {
+		fmt.Println(agyTestResult(id, "SUCCESS", longAnswerText()))
 	} else {
-		fmt.Println(agyTestResult(id, "SUCCESS", "agy fixture answer"))
+		fmt.Println(agyTestResult(id, "SUCCESS", answer(in)))
 	}
 	if mode == "stray" {
 		// Once the test says the process is idle in the pool.
@@ -102,7 +109,7 @@ func TestAgyProcessHelper(t *testing.T) {
 				f.Close()
 			}
 			readStep()
-			fmt.Println(agyTestResult(id, "SUCCESS", "agy fixture answer"))
+			fmt.Println(agyTestResult(id, "SUCCESS", answer(line)))
 		}
 		if err != nil {
 			os.Exit(0)
@@ -181,7 +188,12 @@ func TestAgyWorkerSessionsAndTaskApproval(t *testing.T) {
 	runWith(t, w, w.bob, RunOptions{})
 	q2, _ := ask(t, w, a1)
 	second := agyRuns(t, log)
-	if len(second) != 2 || !slices.Equal(second[1].Args[len(second[1].Args)-2:], []string{"--conversation", ref.ID}) || sessionOf(t, w.bob, q2).ID != ref.ID {
+	// The warm worker's session file grant (--add-dir) may follow the resume.
+	conv := -1
+	if len(second) == 2 {
+		conv = slices.Index(second[1].Args, "--conversation")
+	}
+	if conv < 0 || conv+1 >= len(second[1].Args) || second[1].Args[conv+1] != ref.ID || sessionOf(t, w.bob, q2).ID != ref.ID {
 		t.Fatalf("resume=%+v", second)
 	}
 	task, err := w.alice.SendMessage(tctx(t), Outgoing{To: w.bob.Address, Kind: envelope.KindTask, Body: "synthetic task", ReplyTo: a1})
@@ -223,7 +235,7 @@ func TestAgyWorkerKeptWarm(t *testing.T) {
 	if ref == nil || len(ref.ID) != 36 {
 		t.Fatalf("session=%+v", ref)
 	}
-	eventually(t, "agy kept warm", func() bool { return pool.idleCount() == 1 })
+	ageIdleWorker(t, pool, 35*time.Minute)
 	q2, _ := ask(t, w, a1)
 	if runs := agyRuns(t, log); len(runs) != 1 || pool.spawns.Load() != 1 {
 		t.Fatalf("the second message started another agy process: %+v (spawns %d)", runs, pool.spawns.Load())

@@ -107,6 +107,28 @@ if(variant.startsWith('composer-followup-q1')){
  fixture.followupFailed=true;
  if(variant.endsWith('-dm')){fixture.thread.kind='dm';fixture.thread.peer=fixture.thread.members[1];fixture.thread.members=[];Object.assign(fixture.overview.dms[0],{kind:'dm',peer:fixture.thread.peer});}
 }
+if(variant.startsWith('reply-agent-tag-')){
+ const myKey='aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa',hostKey='bbbbbbbb-bbbbbbbb-bbbbbbbb-bbbbbbbb';
+ const me=fixture.overview.me, host=fixture.thread.members[1], pid='reply-agent', agentID='a'.repeat(32);
+ me.fingerprint=myKey;host.fingerprint=hostKey;
+ fixture.overview.group_invitations=[];fixture.thread.guests=[];
+ fixture.thread.agents=[{pid,host,agent_id:agentID,pids:[pid,'answer-author-alias'],state:'active',host_here:false,shared:[],can_ask:true,inviter:fixture.overview.person,invited:'2026-10-05T10:00:00Z',member:variant.endsWith('-group')}];
+ const request=(id,body,from,dir)=>({id,lid:id,body,from,dir,pid,kind:'question',at:'2026-10-05T10:01:00Z',target:{address:host.address,fingerprint:hostKey,agent_id:agentID},state:'delivered'});
+ const answer=(id,body,parent,authorPID=pid)=>({id,lid:id,body,from:host.address,dir:'in',pid:authorPID,agent_id:agentID,verified_agent:true,kind:'answer',reply_to:parent,at:'2026-10-05T10:02:00Z',state:'delivered'});
+ fixture.thread.messages.push(
+  request('1'.repeat(32),'Someone else asked this question',host.address,'in'),
+  {...request('2'.repeat(32),'I asked this question',me.address,'out'),send_group_author:myKey,exec:{state:'answered',host:host.address}},
+  {...request('3'.repeat(32),'My unrelated running request',me.address,'out'),send_group_author:myKey,exec:{state:'running',host:host.address,attempt:1}},
+  answer('foreign-answer','Answer to someone else','1'.repeat(32),'answer-author-alias'),
+  answer('own-answer','Answer to my question','2'.repeat(32)),
+  {...answer('agent-cross-ask','Agent asks another agent',undefined,'other-agent'),kind:'question',agent_author_pid:pid},
+  {...answer('unverified-answer','Unverified claimed agent turn','1'.repeat(32)),verified_agent:false}
+ );
+ if(variant.endsWith('-dm')){
+  fixture.thread.kind='dm';fixture.thread.peer=host;fixture.thread.members=[];
+  Object.assign(fixture.overview.dms[0],{kind:'dm',peer:host});
+ }
+}
 if(variant==='browser-app'){
  fixture.overview.device={browser:true};fixture.overview.me.browser=true;
 }
@@ -380,6 +402,12 @@ if((variant==='followup'||variant.startsWith('composer-followup'))&&p==='/api/re
 }
 
 if(variant.startsWith('composer-followup')&&p==='/api/dm/agent/ask')return {id:body.id,lid:body.id,state:'custody'};
+if(variant.startsWith('reply-agent-tag-')){
+ if(p==='/api/request/followup')return {note:'Fixture continued the original request'};
+ if(p==='/api/dm/agent/ask')return new Promise((resolve,reject)=>{
+  fixture.finishReplyTag=refuse=>refuse?reject(Object.assign(Error('Fixture refused the question'),{status:409})):resolve({id:body.id,lid:body.id,state:'custody'});
+ });
+}
 if(variant==='reactions'&&p==='/api/message/react'){
  if(body.conv!==fixture.thread.id||body.id!=='context'||body.dir!=='in')throw Error('Unexpected reaction target');
  if(fixture.failReaction){fixture.failReaction=false;throw Error('Synthetic reaction failed');}
@@ -519,7 +547,7 @@ if(new URL(location.href).searchParams.get('native')==='1'){
 
 `;
 let nativeFinish;
-const server=http.createServer((req,res)=>{if(req.url==='/native-result'&&req.method==='POST'){let body="";req.on("data",chunk=>body+=chunk);req.on("end",()=>{fs.writeFileSync(path.join(evidence,"native-result.json"),body);res.end("{}");nativeFinish?.();});return;}const u=new URL(req.url,'http://127.0.0.1');if(u.pathname==='/'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}#skin{height:100dvh}</style><div id="skin"></div><script type="module" src="/boot.mjs"></script>');return;}if(u.pathname==='/boot.mjs'){res.setHeader('Content-Type','text/javascript');res.end(boot);return;}if(u.pathname.startsWith('/assets/')){const file=path.resolve(root,'.'+u.pathname.slice(7));if(file.startsWith(root+path.sep)&&fs.existsSync(file)&&fs.statSync(file).isFile()){res.setHeader('Content-Type',file.endsWith('.mjs')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.json')?'application/json':file.endsWith('.woff2')?'font/woff2':'application/octet-stream');res.end(fs.readFileSync(file));return;}}res.statusCode=404;res.end('fixture route missing');});
+const server=http.createServer((req,res)=>{if(req.url==='/native-result'&&req.method==='POST'){let body="";req.on("data",chunk=>body+=chunk);req.on("end",()=>{fs.writeFileSync(path.join(evidence,"native-result.json"),body);res.end("{}");nativeFinish?.();});return;}const u=new URL(req.url,'http://127.0.0.1');if(u.pathname==='/'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}#skin{height:100dvh}</style><div id="skin"></div><script type="module" src="/boot.mjs"></script>');return;}if(u.pathname==='/boot.mjs'){res.setHeader('Content-Type','text/javascript');res.end(boot);return;}if(u.pathname.startsWith('/assets/')){let file=path.resolve(root,'.'+u.pathname.slice(7));const office=path.join(root,'skins','office')+path.sep;if(file.startsWith(office)&&!fs.existsSync(file))file=path.join(root,'skins','comic',file.slice(office.length));if(file.startsWith(root+path.sep)&&fs.existsSync(file)&&fs.statSync(file).isFile()){res.setHeader('Content-Type',file.endsWith('.mjs')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.json')?'application/json':file.endsWith('.woff2')?'font/woff2':'application/octet-stream');res.end(fs.readFileSync(file));return;}}res.statusCode=404;res.end('fixture route missing');});
 (async()=>{
  let browser;const errors=[],shots=[];
  try{
@@ -538,6 +566,108 @@ const server=http.createServer((req,res)=>{if(req.url==='/native-result'&&req.me
 
   for(const skin of (process.env.AGENTNET_TEST_SKINS||'comic').split(','))for(const width of (process.env.AGENTNET_GUEST_INLINE==='1'?[1024,1279,390]:[1280,390])){
   const openCase=async (variant,platform)=>{const phone=width===390;const context=await browser.newContext({viewport:{width,height:900},isMobile:phone,hasTouch:phone,reducedMotion:process.env.AGENTNET_GUI_INVITE_LABELS==='1'?'no-preference':'reduce'});await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());if(platform)await context.addInitScript(p=>Object.defineProperty(navigator,'platform',{get:()=>p}),platform);const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(skin+': '+e.stack));if(process.env.AGENTNET_V32_RENDERED==='1'||(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1'))page.on('console',m=>{if(m.type()==='error')errors.push(skin+': '+m.text());});if(process.env.AGENTNET_V32_RENDERED==='1'||(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1')){page.on('response',r=>{if(r.status()>=400)errors.push(skin+': HTTP '+r.status()+' '+r.url());});page.on('requestfailed',r=>errors.push(skin+': '+r.url()+' '+r.failure()?.errorText));}await page.goto(origin+'/?skin='+skin+'&case='+variant);try{await page.waitForFunction(()=>window.ready);}catch(e){console.error(JSON.stringify({skin,width,variant,errors,text:await page.locator('body').innerText()}));throw e;}if(variant.startsWith('v32-direct-')||variant==='completion'||variant==='direct-files'||variant==='device-oks'||variant.startsWith('delivery-')||variant.startsWith('decline-invite-'))return {page,context};await page.evaluate(()=>openGroup());if(variant.startsWith('guest-events-')){await page.getByRole('log',{name:'Messages',exact:true}).waitFor();return {page,context};}try{await page.getByText(variant==='oks'?'Main flow conversation':'Selected warehouse context',{exact:false}).first().waitFor();}catch(e){console.error(JSON.stringify({errors,text:await page.locator('#skin').evaluate(e=>e.shadowRoot.innerText||e.shadowRoot.textContent)}));throw e;}return {page,context};};
+
+if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
+ for(const room of ['group','dm']){
+  const {page,context}=await openCase('reply-agent-tag-'+room);
+  try{
+   const form=page.locator('[data-part=composer]'),field=form.locator('textarea'),send=form.locator('[data-part=send]');
+   const chip=form.getByRole('button',{name:/Don’t ask .*Analyst/});
+   const quote=form.getByRole('button',{name:'Cancel reply',exact:true});
+   const calls=()=>page.evaluate(()=>fixture.requests.filter(r=>['/api/dm/agent/ask','/api/dm/send','/api/request/followup'].includes(r.path)));
+   // A send just before re-renders the timeline; the hover-only action bar
+   // can detach mid-click, so hover (or reopen) again, as a person would.
+   const reply=async id=>{
+    const row=page.locator('[data-mid="'+id+'"]');
+    for(let attempt=1;;attempt++){
+     try{
+      if(width===390){
+       const actions=row.getByRole('button',{name:/^(Message|More) actions$/});
+       await actions.focus();await actions.press('Enter');
+      }
+      else await row.hover();
+      await (width===390?page.getByRole('dialog'):row).getByRole('button',{name:'Reply',exact:true}).click({timeout:3000});
+      return;
+     }catch(e){
+      if(attempt>=3)throw e;
+      if(width===390)await page.keyboard.press('Escape');
+     }
+    }
+   };
+   const timings={};
+   const seen=async(name,action,state)=>{
+    const start=performance.now();
+    await action();
+    await state();
+    timings[name]=Math.round(performance.now()-start);
+    assert(timings[name]<1100,name+' local feedback took '+timings[name]+' ms');
+   };
+
+   await seen('reply',()=>reply('foreign-answer'),()=>chip.waitFor({timeout:1100}));
+   await quote.waitFor();
+   assert.equal((await calls()).length,0,'selecting Reply never sends');
+   const shot=path.join(evidence,skin+'-reply-agent-tag-'+room+'-'+width+'.png');
+   await page.screenshot({path:shot});shots.push(shot);
+   await field.fill('Can you explain the result?');
+   const pending=page.locator('[data-local-send]').filter({hasText:'Sending'}).first();
+   await seen('pending',()=>send.click(),()=>pending.waitFor({timeout:1100}));
+   await page.waitForFunction(()=>!!fixture.finishReplyTag);
+   const [tagged]=await calls();
+   assert.equal(tagged.path,'/api/dm/agent/ask');
+   assert.deepEqual({...JSON.parse(JSON.stringify(tagged.body)),id:undefined},{id:undefined,pid:'reply-agent',kind:'question',reply_to:'foreign-answer',body:'Can you explain the result?'});
+   await field.fill('New typing while the host is blocked');
+   assert.equal(await field.inputValue(),'New typing while the host is blocked');
+   await field.clear();
+   await page.evaluate(()=>fixture.finishReplyTag(true));
+   await form.getByText(/Fixture refused the question/).waitFor();
+   await chip.waitFor();await quote.waitFor();
+   assert.equal(await field.inputValue(),tagged.body.body);
+
+   await seen('remove',()=>chip.click(),()=>chip.waitFor({state:'hidden',timeout:1100}));
+   await quote.waitFor();
+   assert.equal(await field.inputValue(),tagged.body.body);
+   await send.click();
+   await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/dm/send'));
+   const plain=(await calls())[1];
+   assert.equal(plain.path,'/api/dm/send');
+   assert.equal(plain.body.reply_to,'foreign-answer');
+   assert.equal(plain.body.quote,'foreign-answer');
+   assert.equal(plain.body.pid,undefined);
+
+   await reply('foreign-answer');
+   await field.fill('Fresh question after refusal');
+   await page.evaluate(()=>{fixture.finishReplyTag=undefined;});
+   await send.click();
+   await page.waitForFunction(()=>!!fixture.finishReplyTag);
+   await page.evaluate(()=>fixture.finishReplyTag(false));
+   assert.equal((await calls())[2].path,'/api/dm/agent/ask');
+   assert.equal((await calls())[2].body.pid,'reply-agent');
+   assert.equal((await calls())[2].body.reply_to,'foreign-answer');
+
+   await reply('own-answer');
+   await chip.waitFor();
+   await field.fill('Continue my original question');
+   await send.click();
+   await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/request/followup'));
+   const continued=(await calls())[3];
+   assert.equal(continued.path,'/api/request/followup');
+   assert.deepEqual(continued.body.ref,{id:'2'.repeat(32),fingerprint:'aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa'});
+   assert.equal(continued.body.attempt,0);
+
+   await reply('agent-cross-ask');
+   await chip.waitFor();
+   await form.getByText('Recipients and details (1)',{exact:true}).click();
+   await form.locator('[data-recipient=reply-agent]').waitFor();
+   await quote.click();await chip.waitFor({state:'hidden'});
+   await reply('unverified-answer');
+   await quote.waitFor();
+   assert.equal(await chip.count(),0);
+   assert.equal((await calls()).length,4);
+   console.log('reply agent tag rendered PASS',skin,room,width,JSON.stringify(timings));
+  }finally{await context.close();}
+ }
+ continue;
+}
 
 if(process.env.AGENTNET_V32_RENDERED==='1'){
  const findings=[];const fonts=await browser.newContext().then(async context=>{try{const page=await context.newPage();const urls=[];page.on('response',r=>{if(r.url().endsWith('.woff2'))urls.push({url:r.url(),status:r.status()});});await page.goto(origin+'/?skin=comic&case=v32-attention');await page.waitForFunction(()=>window.ready);await page.evaluate(()=>openGroup());await settle(page);const loaded=await page.evaluate(()=>[...document.fonts].filter(f=>f.status==='loaded').map(f=>f.family));assert(loaded.length>=2,'both unchanged font families load through the corrected fixture routes');return{urls,loaded};}finally{await context.close();}});fs.writeFileSync(path.join(evidence,'v32-fonts-'+width+'.json'),JSON.stringify(fonts,null,2));

@@ -711,6 +711,9 @@ func (l *Live) dmPage(id string, page DMPage, fresh bool) (DMThread, error) {
 				return DMThread{}, err
 			}
 			if c.Role == "member" {
+				if t.NoAdmin, err = l.a.GroupAdminsGone(id); err != nil {
+					return DMThread{}, err
+				}
 				me, ok, e := l.a.Person()
 				if e != nil {
 					return DMThread{}, e
@@ -939,6 +942,13 @@ func (l *Live) SendDM(d DMDraft) (Sent, error) {
 		return Sent{}, err
 	}
 	defer cleanup() // SendConv encrypted them into the spool, or refused: either way the staged copies go
+	if d.PreviewFile != "" {
+		preview, discard := l.takeYouTubePreview(d.PreviewFile)
+		defer discard()
+		if len(files) < envelope.MaxAttachments {
+			files = append(files, preview...)
+		}
+	}
 	if receiver == nil {
 		if sent, done, e := l.queueDM(d, body, files); done {
 			return sent, e

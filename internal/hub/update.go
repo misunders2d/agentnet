@@ -25,6 +25,9 @@ import (
 // enforced (a typo or a tag not yet published must lock nobody out), and a
 // development relay (no vX.Y.Z tag) suspends nobody.
 
+// DefaultUpdateGrace is the time clients have to update after becoming outdated.
+const DefaultUpdateGrace = 7 * 24 * time.Hour
+
 const updateSchema = `
 ALTER TABLE agents ADD COLUMN client_version TEXT;
 CREATE TABLE releases_served(version TEXT PRIMARY KEY, since_ms INTEGER NOT NULL);

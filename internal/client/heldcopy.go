@@ -56,7 +56,7 @@ func heldCopyKey(env envelope.Envelope, in envelope.Inner, sender identity.Publi
 // (heldLogicalKey), settles an exact re-sent copy (heldCopyKey) into the
 // first held row of its record, and logs only a change of hold state.
 func (a *Agent) holdOpened(ctx context.Context, what string, env envelope.Envelope, in envelope.Inner, sender identity.Public, reason, why string) error {
-	of, changed, err := a.store.holdCopy(env, heldCopyKey(env, in, sender), heldLogicalKey(in, sender.Fingerprint()), reason, why, relayIngress(ctx, env.ID))
+	of, changed, err := a.store.holdCopyWithEntry(ctx, env, heldCopyKey(env, in, sender), heldLogicalKey(in, sender.Fingerprint()), reason, why, relayIngress(ctx, env.ID))
 	if err == nil {
 		a.logHold(what, env, reason, why, of, changed)
 	}
@@ -75,10 +75,14 @@ func (a *Agent) holdOpened(ctx context.Context, what string, env envelope.Envelo
 // copy of. Only a change is signalled to the UI: an unchanged recheck
 // changes nothing shown.
 func (s *store) holdCopy(env envelope.Envelope, key, logical, reason, why string, relay ...bool) (of string, changed bool, err error) {
-	marked := len(relay) > 0 && relay[0]
+	return s.holdCopyWithEntry(context.Background(), env, key, logical, reason, why, len(relay) > 0 && relay[0])
+}
+
+func (s *store) holdCopyWithEntry(ctx context.Context, env envelope.Envelope, key, logical, reason, why string, marked bool) (of string, changed bool, err error) {
+	entry := archiveEntry(ctx, env.ID)
 	raw, _ := json.Marshal(env)
 	code := heldFailureCode(reason, why)
-	tx, err := s.db.Begin()
+	tx, err := entry.begin(ctx, s)
 	if err != nil {
 		return "", false, err
 	}
@@ -111,7 +115,7 @@ func (s *store) holdCopy(env envelope.Envelope, key, logical, reason, why string
 			return "", false, err
 		}
 	}
-	if err = tx.Commit(); err == nil && (changed || moved || named) {
+	if err = entry.commit(tx); err == nil && (changed || moved || named) {
 		s.changed()
 	}
 	return of, changed, err

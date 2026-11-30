@@ -147,7 +147,10 @@ type GroupState struct {
 	Actor       string        `json:"actor"`
 	ActorRoster string        `json:"actor_roster"`
 	By          string        `json:"by"`
-	Sig         []byte        `json:"sig,omitempty"`
+	// Appointment: set only on the transition a relay admin approved for a
+	// group whose administrators are gone (groupappoint.go).
+	Appointment *GroupAppointment `json:"appointment,omitempty"`
+	Sig         []byte            `json:"sig,omitempty"`
 }
 
 func (s GroupState) Canonical() []byte {
@@ -180,6 +183,9 @@ func (s GroupState) Validate() error {
 	}
 	if s.Seq == 0 && s.Prev != "" || s.Seq > 0 && !ValidHash(s.Prev) {
 		return errors.New("group: invalid chain predecessor")
+	}
+	if s.Appointment != nil && (s.Seq == 0 || s.Appointment.Validate() != nil) {
+		return errors.New("group: invalid appointment")
 	}
 	if len(s.Members) == 0 || len(s.Members) > MaxGroupMembers || len(s.Admins()) == 0 {
 		return errors.New("group: explicit remaining admin required")
@@ -221,8 +227,11 @@ func (s GroupState) Verify(root ConvRoot, previous *GroupState, resolve GroupRos
 	if s.Conv != previous.Conv || s.Realm != previous.Realm || s.Seq != previous.Seq+1 || s.Prev != previous.Hash() {
 		return errors.New("group: stale transition")
 	}
-	admin, ok := previous.Member(s.Actor)
-	if !ok || !admin.Admin {
+	if s.Appointment != nil {
+		if err := s.verifyAppointed(root, previous, resolve, withdrawals); err != nil {
+			return err
+		}
+	} else if admin, ok := previous.Member(s.Actor); !ok || !admin.Admin {
 		return errors.New("group: actor not a previous admin")
 	}
 	for _, m := range s.Members {
@@ -371,7 +380,10 @@ type GroupCommit struct {
 	Actor       string   `json:"actor"`
 	ActorRoster string   `json:"actor_roster"`
 	Ciphertext  []byte   `json:"ciphertext"`
-	Sig         []byte   `json:"sig,omitempty"`
+	// Appointment repeats the state's, so the public chain shows why a
+	// member who was not an administrator could append (groupappoint.go).
+	Appointment *GroupAppointment `json:"appointment,omitempty"`
+	Sig         []byte            `json:"sig,omitempty"`
 }
 
 func (c GroupCommit) Canonical() []byte {
@@ -386,6 +398,9 @@ func (c GroupCommit) Validate() error {
 	}
 	if _, _, err := SplitAddress(c.Writer); err != nil {
 		return err
+	}
+	if c.Appointment != nil && (c.Seq == 0 || c.Appointment.Validate() != nil) {
+		return errors.New("group commit: invalid appointment")
 	}
 	previous := ""
 	for _, p := range c.Admins {
@@ -406,7 +421,7 @@ func (c GroupCommit) Verify(writer identity.Public) error {
 	return nil
 }
 func (c GroupCommit) Matches(s GroupState) bool {
-	return c.Conv == s.Conv && c.Realm == s.Realm && c.Seq == s.Seq && c.Prev == s.Prev && c.Hash == s.Hash() && slices.Equal(c.Admins, s.Admins()) && c.Actor == s.Actor && c.ActorRoster == s.ActorRoster
+	return c.Conv == s.Conv && c.Realm == s.Realm && c.Seq == s.Seq && c.Prev == s.Prev && c.Hash == s.Hash() && slices.Equal(c.Admins, s.Admins()) && c.Actor == s.Actor && c.ActorRoster == s.ActorRoster && sameAppointment(c.Appointment, s.Appointment)
 }
 
 // VerifyChain proves public append authority independently of the relay.
@@ -437,8 +452,17 @@ func (c GroupCommit) VerifyChain(root ConvRoot, previous *GroupCommit, resolve G
 		if c.Seq != 0 || c.Actor != root.Creator.Person || c.ActorRoster != root.Creator.Roster || c.Writer != root.Creator.Address || writer.Fingerprint() != root.Creator.Fingerprint || !slices.Equal(c.Admins, root.Admins) || root.Verify(writer.SignKey) != nil {
 			return errors.New("group commit: root authority mismatch")
 		}
-	} else if c.Seq != previous.Seq+1 || c.Prev != previous.Hash || c.Conv != previous.Conv || c.Bootstrap != previous.Bootstrap || c.Realm != previous.Realm || !slices.Contains(previous.Admins, c.Actor) {
+	} else if c.Seq != previous.Seq+1 || c.Prev != previous.Hash || c.Conv != previous.Conv || c.Bootstrap != previous.Bootstrap || c.Realm != previous.Realm {
 		return errors.New("group commit: stale or unauthorized append")
+	} else if c.Appointment == nil && !slices.Contains(previous.Admins, c.Actor) {
+		return errors.New("group commit: stale or unauthorized append")
+	} else if a := c.Appointment; a != nil {
+		if slices.Contains(previous.Admins, c.Actor) || !a.Binds(c.Conv, c.Realm, c.Bootstrap, c.Seq, c.Prev, c.Actor) || !slices.Equal(c.Admins, []string{c.Actor}) {
+			return errors.New("group commit: appointment binds another append")
+		}
+		if err := a.Verify(resolve); err != nil {
+			return err
+		}
 	}
 	return nil
 }

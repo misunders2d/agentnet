@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
@@ -26,12 +28,11 @@ import (
 // a harness loads from a folder it was given (CLAUDE.md, AGENTS.md). The
 // prompt gives each file's name, size and SHA-256 as the sender's claim.
 //
-// out/ is a device-thread task's outbox: after a run that completed, the
+// out/ is an admitted conversation run's or device-task's outbox: after a run that completed, the
 // regular files placed directly in it go with the result (collectOutbox),
 // and nothing else ever does: not paths named in the agent's output, links,
 // folders, anything outside out/, files of runs that failed, were cancelled,
-// stopped or need the person, nor progress. Conversation results get no
-// outbox until old readers are shown to accept their files (ROOM_V1 §9 P0f).
+// stopped or need the person, nor progress.
 // The outbox is a guard, not a boundary: it does not prevent exfiltration
 // by an agent that may already send or reach the network.
 //
@@ -59,22 +60,136 @@ type runDir struct {
 	made    bool               // path exists, made for this job
 	in      []string           // the files staged in in/, in order
 	bytes   int64              // their sizes together
-	out     *fileKey           // out/ as made for an outbox; nil: none
+	out     fs.FileInfo        // identity of out/ as made for an outbox; nil: none
+	addOut  bool               // add out/ to legacy device-task launch arguments
+	sent    string             // result copies outside a warm process's grant
 	context agentContextCursor // this owned run's acknowledged text and staged bytes
+	warm    *warmFileRoot      // pins a live process's root through answer handling
 }
 
-// fileKey is what the outbox compares and checks of a file (runfiles_unix.go).
-type fileKey struct {
-	dev, ino, nlink uint64
-	uid             int
+// warmFileRoot is a private file directory for one native process. Its
+// job folders are published only after staging and sealing outside the grant.
+// A native transcript need not contain the staged bytes, so each job removes
+// its own copy when it finishes, including when the process stays warm.
+type warmFileRoot struct {
+	path string
+	info fs.FileInfo
+
+	mu      sync.Mutex
+	pins    int
+	closed  bool
+	tainted bool
 }
 
-func (k fileKey) same(o fileKey) bool { return k.dev == o.dev && k.ino == o.ino }
+func newWarmFileRoot(r *runDir) (*warmFileRoot, error) {
+	if r == nil {
+		return nil, errors.New("no run folder")
+	}
+	parent := filepath.Dir(r.path)
+	if err := secfile.EnsureDir(parent); err != nil {
+		return nil, err
+	}
+	path, err := os.MkdirTemp(parent, "warm-")
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, errors.Join(err, removeRun(path))
+	}
+	return &warmFileRoot{path: path, info: info}, nil
+}
 
-// outboxFor provides a task output path. The harness's native permissions
+func (f *warmFileRoot) args(h harness) []string {
+	if f == nil {
+		return nil
+	}
+	return []string{h.addDir, f.path}
+}
+
+// publish keeps a failed move on its original one-shot path. The prompt
+// names the exact copies after the move, using the same quoting as staging.
+func (f *warmFileRoot) publish(r *runDir, prompt string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	info, err := os.Lstat(f.path)
+	if err != nil || !os.SameFile(f.info, info) || f.closed || f.tainted {
+		return prompt, errors.New("the warm file directory is no longer available")
+	}
+	out := r.outPath()
+	if len(r.in) == 0 && out == "" {
+		return prompt, nil
+	}
+	path := filepath.Join(f.path, filepath.Base(r.path))
+	if err := os.Rename(r.path, path); err != nil {
+		return prompt, err
+	}
+	paths := make([]string, 0, 2*(len(r.in)+1))
+	if out != "" {
+		paths = append(paths, strconv.Quote(out), strconv.Quote(filepath.Join(path, "out")))
+	}
+	for i, before := range r.in {
+		after := filepath.Join(path, "in", filepath.Base(before))
+		paths = append(paths, strconv.Quote(before), strconv.Quote(after))
+		r.in[i] = after
+	}
+	r.path, r.warm = path, f
+	f.pins++
+	return strings.NewReplacer(paths...).Replace(prompt), nil
+}
+
+// end removes the grant on process exit, or leaves it for the last active
+// job to clean after handling its answer if the harness has already exited.
+func (f *warmFileRoot) end() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = true
+	if f.pins == 0 {
+		return f.remove()
+	}
+	return nil
+}
+
+func (f *warmFileRoot) finishTurn(clean bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pins--
+	f.tainted = f.tainted || !clean
+	if f.closed && f.pins == 0 {
+		return f.remove()
+	}
+	return nil
+}
+
+func (f *warmFileRoot) remove() error {
+	info, err := os.Lstat(f.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(f.info, info) {
+		return errors.New("the warm file directory was replaced")
+	}
+	return removeRun(f.path)
+}
+
+func (r *runDir) fileLimit(size int64) string {
+	if len(r.in) >= maxRunFiles {
+		return "file count limit was reached"
+	}
+	if size > maxRunBytes-r.bytes {
+		return "byte limit would be exceeded"
+	}
+	return ""
+}
+
+// outboxFor provides a reply output path. The harness's native permissions
 // decide whether it can write there; a path in context grants no OS access.
-func outboxFor(j job, h harness, resume bool) bool {
-	return outboxSupported && j.Kind == envelope.KindTask && j.Conv == "" && j.PID == "" && j.Receiver == nil
+func outboxFor(j job) bool {
+	return j.Receiver == nil && (j.Conv == "" && j.PID == "" && j.Kind == envelope.KindTask ||
+		j.Conv != "" && j.PID != "" && !j.followUp())
 }
 
 // newRun prepares job j's run folder, with an outbox if outbox; it is made
@@ -82,6 +197,10 @@ func outboxFor(j job, h harness, resume bool) bool {
 // the harness runs in another directory. nil: a job without one (a selected
 // local continuation stages its own files).
 func (a *Agent) newRun(j job, outbox bool) *runDir {
+	return a.newRunIn(j, outbox, j.ID)
+}
+
+func (a *Agent) newRunIn(j job, outbox bool, name string) *runDir {
 	if j.Receiver != nil || !protocol.ValidID(j.ID) {
 		return nil
 	}
@@ -90,7 +209,7 @@ func (a *Agent) newRun(j job, outbox bool) *runDir {
 		a.Logf("%s %s: no run folder: %v", j.Kind, j.ID, err)
 		return nil
 	}
-	r := &runDir{path: filepath.Join(home, "runs", j.ID)}
+	r := &runDir{path: filepath.Join(home, "runs", name), addOut: j.Conv == ""}
 	if outbox {
 		if err := r.makeOut(); err != nil {
 			a.Logf("%s %s: no outbox for this run: %v", j.Kind, j.ID, err)
@@ -124,19 +243,22 @@ func (r *runDir) makeOut() error {
 	if err := r.make(); err != nil {
 		return err
 	}
-	path := filepath.Join(r.path, "out")
-	if err := os.Mkdir(path, 0o700); err != nil {
-		return err
-	}
-	info, err := os.Lstat(path)
+	root, err := os.OpenRoot(r.path)
 	if err != nil {
 		return err
 	}
-	k, ok := statKey(info)
-	if !ok {
+	defer root.Close()
+	if err := root.Mkdir("out", 0o700); err != nil {
+		return err
+	}
+	info, err := root.Lstat("out") // captures the file ID at stat time on Windows
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || outLink(info) {
 		return errors.New("its folder cannot be identified here")
 	}
-	r.out = &k
+	r.out = info
 	return nil
 }
 
@@ -154,7 +276,7 @@ func (r *runDir) stage(f FileInfo, src io.Reader) (string, error) {
 	if r == nil {
 		return "", errors.New("no run folder")
 	}
-	if len(r.in) >= maxRunFiles || r.bytes+f.Size > maxRunBytes {
+	if r.fileLimit(f.Size) != "" {
 		return "", errRunFull
 	}
 	if !protocol.ValidHash(f.SHA256) { // part of the copy's name
@@ -213,13 +335,21 @@ func (r *runDir) remove() error {
 	if r == nil || !r.made {
 		return nil
 	}
-	return removeRun(r.path)
+	err := removeRun(r.path)
+	if root := r.warm; root != nil {
+		r.warm = nil
+		err = errors.Join(err, root.finishTurn(err == nil))
+	}
+	if r.sent != "" {
+		err = errors.Join(err, removeRun(r.sent))
+	}
+	return err
 }
 
 // args give harness h this run's folders, only those it has (ROOM_V1 §6):
-// in/ to a harness that reads through added folders (claude), out/ to any
-// harness that adds folders (a run has one only where outboxFor allows it);
-// pi gets none.
+// in/ to a harness that reads through added folders (claude). A device task
+// also passes out/ to harnesses that add folders. Conversation runs name
+// out/ in the prompt, preserving their warm launch and native permissions.
 func (r *runDir) args(h harness) []string {
 	if r == nil || h.addDir == "" {
 		return nil
@@ -228,7 +358,7 @@ func (r *runDir) args(h harness) []string {
 	if h.addIn && len(r.in) > 0 {
 		args = append(args, h.addDir, filepath.Join(r.path, "in"))
 	}
-	if r.out != nil {
+	if r.out != nil && r.addOut {
 		args = append(args, h.addDir, r.outPath())
 	}
 	return args
@@ -240,7 +370,7 @@ func (a *Agent) stageRunFile(ctx context.Context, r *runDir, dir, msgID string, 
 	if r == nil {
 		return "", errors.New("no run folder")
 	}
-	if len(r.in) >= maxRunFiles || r.bytes+f.Size > maxRunBytes {
+	if r.fileLimit(f.Size) != "" {
 		return "", errRunFull
 	}
 	src, _, err := a.OpenFileFrom(ctx, dir, msgID, index)
@@ -282,17 +412,17 @@ func (a *Agent) requestFiles(ctx context.Context, j job) string {
 	return b.String()
 }
 
-// outboxPrompt tells a task run where it may place files to send back.
+// outboxPrompt tells a run where it may place files to send back.
 func outboxPrompt(r *runDir) string {
 	if r.outPath() == "" {
 		return ""
 	}
-	return fmt.Sprintf("To send files back with your report, place them directly in %q. Only regular files at its top level are sent, with your report, "+
+	return fmt.Sprintf("To attach files to your final reply, place them directly in %q before answering. Only regular files at its top level are attached, "+
 		"at most %d of them, each within %d bytes and %d bytes together; a link, a folder or anything else there holds back every file. "+
 		"Files anywhere else, and paths named in your reply, are never sent.\n", r.outPath(), envelope.MaxAttachments, MaxFileSize, maxOutBytes)
 }
 
-// collectOutbox gathers the files a completed task run placed in its
+// collectOutbox gathers the files a completed run placed in its
 // outbox (ROOM_V1 §6): out/ must still be the folder made for the run, and
 // only its top level is read; each entry must be a regular file with one
 // link, owned by this account, within MaxFileSize, at most
@@ -314,10 +444,7 @@ func (r *runDir) collectOutbox() (files []OutgoingFile, why []string) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil // removed: nothing to send
 	}
-	if err != nil || !info.IsDir() {
-		return nil, moved
-	}
-	if k, ok := statKey(info); !ok || !k.same(*r.out) {
+	if err != nil || !info.IsDir() || outLink(info) || !os.SameFile(info, r.out) {
 		return nil, moved
 	}
 	outboxStep("out", "out")
@@ -326,9 +453,10 @@ func (r *runDir) collectOutbox() (files []OutgoingFile, why []string) {
 		return nil, moved
 	}
 	defer out.Close()
-	if info, err := out.Stat("."); err != nil {
+	if info, err := out.Stat("."); err != nil || !os.SameFile(info, r.out) {
 		return nil, moved
-	} else if k, ok := statKey(info); !ok || !k.same(*r.out) {
+	}
+	if info, err := root.Lstat("out"); err != nil || outLink(info) || !os.SameFile(info, r.out) {
 		return nil, moved
 	}
 	d, err := out.Open(".")
@@ -352,24 +480,15 @@ func (r *runDir) collectOutbox() (files []OutgoingFile, why []string) {
 	var total int64
 	for i, name := range names {
 		info, err := out.Lstat(name)
-		var k fileKey
-		ok := err == nil
-		if ok {
-			k, ok = statKey(info)
-		}
 		switch {
-		case !ok:
+		case err != nil:
 			why = append(why, fmt.Sprintf("%q could not be read", name))
-		case info.Mode()&fs.ModeSymlink != 0:
+		case outLink(info):
 			why = append(why, fmt.Sprintf("%q is a link", name))
 		case info.IsDir():
 			why = append(why, fmt.Sprintf("%q is a folder", name))
 		case !info.Mode().IsRegular():
 			why = append(why, fmt.Sprintf("%q is not a regular file", name))
-		case k.nlink != 1:
-			why = append(why, fmt.Sprintf("%q has more than one link", name))
-		case k.uid != os.Getuid():
-			why = append(why, fmt.Sprintf("%q is not owned by this account", name))
 		case !validSendName(name):
 			why = append(why, fmt.Sprintf("%q is not a name a file can be sent under", name))
 		case info.Size() > MaxFileSize:
@@ -384,15 +503,32 @@ func (r *runDir) collectOutbox() (files []OutgoingFile, why []string) {
 	if len(why) > 0 || len(names) == 0 {
 		return nil, why
 	}
-	if err := root.Mkdir("send", 0o700); err != nil {
-		return nil, []string{"the files could not be copied for sending"}
+	copies, prefix := root, "send"
+	copyFailure := []string{"the files could not be copied for sending"}
+	if r.warm == nil {
+		if err := root.Mkdir(prefix, 0o700); err != nil {
+			return nil, copyFailure
+		}
+	} else {
+		// The native process stays alive after its answer. Keep the checked
+		// copies used for sending outside its added directory.
+		r.sent, err = os.MkdirTemp(filepath.Dir(r.warm.path), "result-")
+		if err != nil {
+			return nil, copyFailure
+		}
+		copies, err = os.OpenRoot(r.sent)
+		if err != nil {
+			return nil, copyFailure
+		}
+		defer copies.Close()
+		prefix = ""
 	}
 	for i, name := range names {
-		copyName := fmt.Sprintf("%02d", i+1)
-		if bad := copyOutFile(root, out, name, listed[i], filepath.Join("send", copyName)); bad != "" {
+		path := filepath.Join(prefix, fmt.Sprintf("%02d", i+1))
+		if bad := copyOutFile(copies, out, name, listed[i], path); bad != "" {
 			return nil, []string{bad}
 		}
-		files = append(files, OutgoingFile{Name: name, Path: filepath.Join(r.path, "send", copyName)})
+		files = append(files, OutgoingFile{Name: name, Path: filepath.Join(copies.Name(), path)})
 	}
 	return files, nil
 }
@@ -403,7 +539,6 @@ func (r *runDir) collectOutbox() (files []OutgoingFile, why []string) {
 func copyOutFile(root, out *os.Root, name string, info os.FileInfo, dst string) string {
 	outboxStep("open", name)
 	changed := fmt.Sprintf("%q changed while it was read", name)
-	k, _ := statKey(info)
 	src, err := out.OpenFile(name, openOutFlags, 0)
 	if errors.Is(err, fs.ErrPermission) {
 		return fmt.Sprintf("%q could not be opened", name)
@@ -412,16 +547,16 @@ func copyOutFile(root, out *os.Root, name string, info os.FileInfo, dst string) 
 		return changed // removed, or a link put in its place, since it was listed
 	}
 	defer src.Close()
-	unchanged := func() bool {
+	check := func() string {
 		now, err := src.Stat()
-		if err != nil {
-			return false
+		if err != nil || !now.Mode().IsRegular() || outLink(now) || !os.SameFile(now, info) ||
+			now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime()) {
+			return changed
 		}
-		nk, ok := statKey(now)
-		return ok && now.Mode().IsRegular() && nk.same(k) && nk.nlink == 1 && now.Size() == info.Size() && now.ModTime().Equal(info.ModTime())
+		return outFileProblem(src, now, name)
 	}
-	if !unchanged() {
-		return changed
+	if bad := check(); bad != "" {
+		return bad
 	}
 	outboxStep("copy", name)
 	w, err := root.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -435,7 +570,7 @@ func copyOutFile(root, out *os.Root, name string, info os.FileInfo, dst string) 
 	if err != nil {
 		return "the files could not be copied for sending"
 	}
-	if n != info.Size() || !unchanged() {
+	if n != info.Size() || check() != "" {
 		return changed
 	}
 	return ""

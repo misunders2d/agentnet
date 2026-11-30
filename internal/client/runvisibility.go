@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -47,12 +48,36 @@ type activityWriter struct {
 }
 
 func (w activityWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 && w.first != nil {
+		w.first() // before decoding output, which can trigger protocol writes
+	}
 	n, err := w.Writer.Write(p)
 	if n > 0 {
-		if w.first != nil {
-			w.first()
-		}
 		w.activity.touch(time.Now())
+	}
+	return n, err
+}
+
+// Native adapters report the first prompt write, after their handshakes.
+// The callback is optional for adapters used outside the background worker.
+type nativeInputLogKey struct{}
+
+func noteNativeInputSent(ctx context.Context) {
+	if sent, ok := ctx.Value(nativeInputLogKey{}).(func()); ok {
+		sent()
+	}
+}
+
+// The one-shot stdin copier uses WriteTo to deliver the prompt to the pipe.
+type nativePromptReader struct {
+	*strings.Reader
+	sent func()
+}
+
+func (r nativePromptReader) WriteTo(w io.Writer) (int64, error) {
+	n, err := r.Reader.WriteTo(w)
+	if err == nil && n > 0 {
+		r.sent()
 	}
 	return n, err
 }

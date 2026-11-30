@@ -216,14 +216,19 @@ var relayContent = sync.OnceValue(func() map[string][2]string {
 	return out
 })
 
-// GalleryConnectSources are the only other places a page may read: the skin
+// GalleryConnectSources are the fixed places the page may read for the skin
 // gallery's latest published release and that release's files, in one fixed
 // repository (skin-gallery.mjs LATEST and RAW). Nothing is sent there.
 const GalleryConnectSources = "https://api.github.com/repos/misunders2d/agentnet-skins/releases/latest https://raw.githubusercontent.com/misunders2d/agentnet-skins/"
 
+// YouTubeConnectSources are sender-side preview reads. The player is a
+// separate frame and is only created by the recipient's play action.
+const YouTubeConnectSources = "https://www.youtube.com/oembed https://i.ytimg.com/vi/"
+const YouTubeFrameSource = "https://www.youtube-nocookie.com/embed/"
+
 // relayCSP lets the page run only its own origin's files and talk only to
 // its own origin and the skin gallery's fixed sources.
-const relayCSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; media-src blob:; connect-src 'self' " + GalleryConnectSources + "; manifest-src 'self'; worker-src 'self'; " +
+const relayCSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; media-src blob:; connect-src 'self' " + GalleryConnectSources + " " + YouTubeConnectSources + "; frame-src " + YouTubeFrameSource + "; manifest-src 'self'; worker-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // Relay serves the browser page and its files on a relay's origin, for GET

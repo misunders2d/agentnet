@@ -116,6 +116,14 @@ func TestAgyACPProcessHelper(t *testing.T) {
 		case "session/prompt":
 			first := m["id"]
 			switch mode {
+			case "long-answer":
+				answer := longAnswerText()
+				for len(answer) > 0 {
+					n := min(4096, len(answer))
+					chunk(answer[:n])
+					answer = answer[n:]
+				}
+				reply(first, map[string]any{"stopReason": "end_turn"})
 			case "bare-before-write":
 				// The request ends with a bare end_turn while AgentNet has not
 				// yet written the correction: nothing was handed over.
@@ -196,6 +204,11 @@ func TestAgyACPProcessHelper(t *testing.T) {
 					os.Exit(5)
 				}
 				chunk("an answer written after a denied action")
+				reply(first, map[string]any{"stopReason": "end_turn"})
+			case "warm files":
+				blocks := m["params"].(map[string]any)["prompt"].([]any)
+				text := blocks[0].(map[string]any)["text"].(string)
+				chunk(warmFileTestAnswer(text, "agy ACP fixture answer"))
 				reply(first, map[string]any{"stopReason": "end_turn"})
 			default:
 				chunk("Answer for: " + promptText(m))
@@ -679,7 +692,7 @@ func agyACPBridgeCases(t *testing.T) {
 					eventually(t, "native commentary read", func() bool {
 						b.mu.Lock()
 						defer b.mu.Unlock()
-						return b.answer != "" || strings.Contains(b.run, "original city")
+						return b.answer != "" || strings.Contains(b.run.String(), "original city")
 					})
 				}
 				steered = make(chan string, 1)

@@ -7,6 +7,17 @@ import (
 	"testing"
 )
 
+func TestReplyAgentTagRendered(t *testing.T) {
+	privateScreenshots(t)
+	t.Setenv("AGENTNET_TEST_SKINS", "comic,office")
+	t.Setenv("AGENTNET_REPLY_AGENT_TAG", "1")
+	out := browserCheck(t, "testdata/group_guest_controls_rendered.cjs")
+	if n := strings.Count(out, "reply agent tag rendered PASS"); n != 8 {
+		t.Fatalf("completed %d of 8 rendered cases:\n%s", n, out)
+	}
+	t.Log(out)
+}
+
 func TestBrowserAppConnectionRendered(t *testing.T) {
 	if os.Getenv("AGENTNET_PLAYWRIGHT") == "" {
 		t.Skip("opt-in: set AGENTNET_PLAYWRIGHT to installed Playwright")

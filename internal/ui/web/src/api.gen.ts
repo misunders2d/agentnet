@@ -17,6 +17,7 @@ export interface Action {
 export interface AgentAsk {
   send_group?: string;
   topic?: string;
+  reply_to?: string;
   id?: string;
   reply_receiver?: ReplyReceiverSelection;
   pid: string;
@@ -104,6 +105,7 @@ export interface AgentView {
   can_dismiss: boolean;
   can_ask: boolean;
   owner_invited?: boolean;
+  deciding?: string;
 }
 
 export interface ApprovalRevoke {
@@ -243,6 +245,7 @@ export interface DMDraft {
   body: string;
   reply_to?: string;
   files?: string[];
+  preview_file?: string;
   quote?: string;
 }
 
@@ -335,6 +338,7 @@ export interface DMThread {
   kind?: string;
   title?: string;
   members?: GroupMemberView[];
+  no_admin?: boolean;
   role?: string;
   id: string;
   peer: PersonView;
@@ -539,6 +543,21 @@ export interface GoogleEmail {
   email: string;
   admin: boolean;
   denied: boolean;
+}
+
+export interface GroupAdminDecisionDraft {
+  conv: string;
+  bootstrap: string;
+  person: string;
+  approve: boolean | null;
+}
+
+export interface GroupAdminRequestView {
+  conv: string;
+  bootstrap: string;
+  person: PersonView;
+  returning?: boolean;
+  created: string;
 }
 
 export interface GroupChange {
@@ -914,6 +933,7 @@ export interface Overview {
   role?: string;
   link?: LinkState;
   links?: LinkRequest[];
+  group_admin_asks?: GroupAdminRequestView[];
   history?: HistoryCopy[];
   workspace?: WorkspaceView;
   agent_devices: string[] | null;

@@ -180,6 +180,16 @@ func (f *codexChatFixture) answer(t *testing.T, request string) string {
 	return inboxRow(t, f.w.alice, answerID).Body
 }
 
+func TestCodexChatAttachesFinalFileAndLongAnswerInTopic(t *testing.T) {
+	f := newCodexChatFixture(t, true)
+	request, conv, topic := askDesktopChatForFile(t, f.w.bob, f.agentID)
+	e, turn := f.dispatch(t)
+	path := writeDesktopChatReport(t, e.Text)
+	want := strings.Repeat("x", envelope.MaxCiphertext) + "\nFull answer tail."
+	f.event(t, map[string]any{"type": "task_complete", "turn_id": turn, "last_agent_message": want})
+	checkDesktopChatReport(t, f.w.bob, request, conv, topic, path, want)
+}
+
 func TestCodexChatAnswersOnlyItsExactTurn(t *testing.T) {
 	f := newCodexChatFixture(t)
 	request := f.ask(t, "PROBE-1 what is two plus two?")
@@ -198,13 +208,14 @@ func TestCodexChatAnswersOnlyItsExactTurn(t *testing.T) {
 		row, _, _ := codexChatRowIn(f.w.bob.store.db, request)
 		return row.State == chatStarted && row.Turn == turn
 	})
-	f.event(t, map[string]any{"type": "task_complete", "turn_id": turn, "last_agent_message": "CHAT-ANSWER four"})
+	want := longAnswerText()
+	f.event(t, map[string]any{"type": "task_complete", "turn_id": turn, "last_agent_message": want})
 	waitDone(t, done)
 	if s, _ := f.w.bob.store.jobState(request); s != stateAnswered {
 		t.Fatalf("state %s: %+v", s, inboxRow(t, f.w.bob, request))
 	}
-	if got := f.answer(t, request); !strings.Contains(got, "CHAT-ANSWER four") || strings.Contains(got, "PERSON") {
-		t.Fatalf("answer %q", got)
+	if got := f.answer(t, request); got != want {
+		t.Fatalf("answer differs from the exact turn (%d bytes, want %d)", len(got), len(want))
 	}
 	if q := f.queue(); len(q) != 0 {
 		t.Fatalf("queue %+v", q)

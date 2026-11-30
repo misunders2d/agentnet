@@ -87,6 +87,7 @@ export interface Guest {
   member?: boolean;
   name: string;
   seed: string;
+  agentIdentity?: string;      // signed host and configured agent, across visits
   who: string;                 // the invite sheet's key for this same person or agent ("Bring back")
   line: string;                // "Your agent · Laptop" / "Invited by you"
   device?: DeviceKind;
@@ -141,7 +142,8 @@ export interface Room {
   groupInvites: GroupInvite[]; // outbound member proposals, separate from guests
   invited: Guest[];            // verified invitation, not in yet
   waiting: Waiting[];          // requests here that wait for an owner's OK
-  past: Guest[];               // dismissed, left or declined
+  past: Guest[];               // latest dismissed, left or declined visit per identity
+  earlierAgents: Guest[];      // older visits by those same agents
 }
 
 const LIVE = new Set(["active", "conflict"]);
@@ -187,6 +189,7 @@ export function room(t: T.DMThread, o: T.Overview | null, names: Record<string, 
     return {
       topic: a.topic, scope: a.topic !== undefined ? a.topic ? t.topics?.find(x => x.id === a.topic)?.title || "Selected topic" : "Main flow" : undefined,
       key: "a:" + a.pid, pid: a.pid, kind: "agent", name, seed: a.agent_id || a.host.address,
+      agentIdentity: JSON.stringify([a.host.address, a.host.fingerprint, a.agent_id || ""]),
       who: "a:" + a.host.address + "#" + (a.agent_id || ""),
       member: a.member,
       line: a.member ? "Invited by " + (a.inviters?.length ? a.inviters : [a.inviter]).map(inviterWord).join(" and ") : agentWhere(a.host, a.host.address, me), device: a.member ? undefined : deviceKind(a.host.address),
@@ -215,6 +218,17 @@ export function room(t: T.DMThread, o: T.Overview | null, names: Record<string, 
   });
   const all = [...people, ...agents];
   const byTime = (a: Guest, b: Guest) => (b.endedAt || b.invitedAt || "").localeCompare(a.endedAt || a.invitedAt || "");
+  const seen = new Set<string>();
+  const past: Guest[] = [], earlierAgents: Guest[] = [];
+  for (const g of all.filter(g => ENDED.has(g.state)).sort(byTime)) {
+    const identity = g.agentIdentity || g.who;
+    if (!seen.has(identity)) {
+      seen.add(identity);
+      past.push(g);
+    } else if (g.kind === "agent") {
+      earlierAgents.push(g);
+    }
+  }
 
   const waiting: Waiting[] = [];
   for (const m of msgs) {
@@ -235,8 +249,8 @@ export function room(t: T.DMThread, o: T.Overview | null, names: Record<string, 
     groupInvites: pendingGroupInvites(t, o),
     invited: all.filter((g) => g.state === "invited"),
     waiting,
-    // One row per person or agent: their latest visit.
-    past: all.filter((g) => ENDED.has(g.state)).sort(byTime).filter((g, i, list) => list.findIndex((x) => x.who === g.who) === i),
+    past,
+    earlierAgents,
   };
 }
 

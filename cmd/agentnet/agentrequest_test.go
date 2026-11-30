@@ -39,7 +39,7 @@ func TestCLIQueuedNamedAgentJourney(t *testing.T) {
 	} {
 		// Both native adapters send one JSON input record and keep stdin open
 		// for steering, so the stand-ins must not wait for EOF.
-		script := "#!/bin/sh\nif test \"$1\" = --help; then exit 0; fi\nIFS= read -r prompt\nprintf '%s\\n' \"$AGENTNET_REQUEST_ID\" >> \"$CLI_TEST_RUNS\"\ncase \"$prompt\" in *'delayed request'*) while ! test -f \"$CLI_TEST_RELEASE\"; do sleep 0.05; done ;; esac\n" + result
+		script := "#!/bin/sh\ncase \"$1\" in --help|--version) exit 0 ;; esac\nIFS= read -r prompt\nprintf '%s\\n' \"$AGENTNET_REQUEST_ID\" >> \"$CLI_TEST_RUNS\"\ncase \"$prompt\" in *'delayed request'*) while ! test -f \"$CLI_TEST_RELEASE\"; do sleep 0.05; done ;; esac\n" + result
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0700); err != nil {
 			t.Fatal(err)
 		}

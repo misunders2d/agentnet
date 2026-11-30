@@ -142,11 +142,11 @@ func TestP6FixAnswerAudienceAndStoredReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	big := replyAt(t, w.alice, conv, large.LID)
-	if len(big.Body) < maxOutput || !strings.Contains(big.Body, "[output truncated]") {
-		t.Fatalf("not a capped answer: len=%d", len(big.Body))
+	if !strings.HasSuffix(big.Body, strings.Repeat("x", 70000)) || len(big.Attachments) != 0 {
+		t.Fatalf("inline answer is incomplete: len=%d", len(big.Body))
 	}
 	if got, e := w.alice.RoomReply(root.LID, large.LID); e != nil || got == nil || got.Body != big.Body {
-		t.Fatalf("capped answer lookup: %+v %v", got, e)
+		t.Fatalf("long answer lookup differs: %v", e)
 	}
 	refused, err := carol.AskAgent(tctx(t), to.PID, envelope.KindQuestion, "declined request")
 	if err != nil {

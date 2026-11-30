@@ -114,6 +114,7 @@ export interface Host {
     notificationStatus(): Promise<AndroidNotificationStatus>;
     notificationSettings?(): Promise<{ opened: boolean }>;
     copyText(text: string): Promise<unknown>;
+    copyImage?(png: Promise<Blob>): Promise<unknown>;
     legacyDrafts(): Promise<{ drafts: { key: string; value: string }[] }>;
     acknowledgeLegacyDraft(key: string, value: string): Promise<{ removed: boolean }>;
     scanQR(): Promise<{ text?: string; canceled?: boolean }>;

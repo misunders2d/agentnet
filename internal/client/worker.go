@@ -28,10 +28,12 @@ import (
 // polls the network.
 
 const (
-	maxOutput  = 64 << 10 // answer/result text kept
-	maxContext = 64 << 10 // per context file
-	threadSize = 4        // earlier messages given as conversation context
+	maxAnswerBytes = 64 << 20 // runaway-output safeguard, not an inline message limit
+	maxContext     = 64 << 10 // per context file
+	threadSize     = 4        // earlier messages given as conversation context
 )
+
+const answerLimitDetail = "the answer exceeded the 64 MiB capture safety limit; no partial answer was sent"
 
 // needsHumanMarker, as the whole first line of a responder's output, is the
 // structured outcome "the local human must decide": nothing is sent, and the
@@ -295,11 +297,25 @@ func (a *Agent) runRoomChildren(stop, ctx context.Context, parent job) {
 }
 
 func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan struct{}) {
-	selectedAt := time.Now()
+	selectedAt := j.claimedAt
+	if selectedAt.IsZero() {
+		selectedAt = time.Now()
+	}
 	var storedAt int64
 	if err := a.store.db.QueryRow(`SELECT coalesce(nullif(received_ms,0),received_at*1000) FROM inbox WHERE id=?`, j.ID).Scan(&storedAt); err == nil {
 		// Stored age includes approval waits; it is not model startup latency.
-		a.Logf("%s %s: worker selected: stored_age_ms=%d", j.Kind, j.ID, max(0, selectedAt.UnixMilli()-storedAt))
+		a.Logf("%s %s: worker selected: received_unix_ms=%d claimed_unix_ms=%d stored_age_ms=%d", j.Kind, j.ID, storedAt, selectedAt.UnixMilli(), max(0, selectedAt.UnixMilli()-storedAt))
+	}
+	var inputOnce, firstOutput sync.Once
+	inputSent := func() {
+		inputOnce.Do(func() {
+			a.Logf("%s %s: native input sent: worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
+		})
+	}
+	first := func() {
+		firstOutput.Do(func() {
+			a.Logf("%s %s: first output: worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
+		})
 	}
 	var prompt string
 	var err error
@@ -325,8 +341,7 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 	chat := r.isChat()
 	if chat {
 		// An opted-in Claude or Codex Desktop chat takes one plain message:
-		// no files, no run folder, no edit of a message it already has
-		// (claudechat.go, codexchat.go).
+		// no incoming attachments or edits of a message it already has.
 		name := r.chatName()
 		switch {
 		case j.Receiver != nil:
@@ -344,7 +359,13 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 	// prompt names one, depends on it (runfiles.go). A planning error ends
 	// the job below, after the checks that come first.
 	plan, planErr := a.planSession(j, r, h)
-	if j.run = a.newRun(j, !chat && planErr == nil && outboxFor(j, h, plan.resume)); j.run != nil {
+	folder := j.ID
+	if chat {
+		// A Desktop turn can outlive its worker attempt. Keep a later
+		// attempt's directory distinct from the path in the old prompt.
+		folder += "-" + strconv.FormatInt(j.nativeAttempt, 10)
+	}
+	if j.run = a.newRunIn(j, planErr == nil && outboxFor(j), folder); j.run != nil {
 		defer func() {
 			if err := j.run.remove(); err != nil {
 				a.Logf("%s %s: run folder not removed: %v", j.Kind, j.ID, err)
@@ -390,6 +411,7 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		a.Logf("%s %s: new session: %s", j.Kind, j.ID, plan.note)
 		prompt = "(New background session: " + plan.note + ".)\n\n" + prompt
 	}
+	a.Logf("%s %s: context ready: worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
 	if plan.ref != nil && plan.ref.ID != "" {
 		// Known before the run (claude, or any resume): record it first.
 		if err := a.store.setSessionRef(j.ID, *plan.ref); err != nil {
@@ -397,13 +419,15 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 			return
 		}
 	}
-	args := append(append(plan.args, lookup.args...), j.run.args(h)...)
+	runArgs := j.run.args(h)
+	args := append(plan.args, lookup.args...)
 	limit := r.Timeout
 	if r.isChat() {
 		limit = 0 // the chat's own wait applies it, and says how far it got
 	}
 	runCtx, cancel := runContext(ctx, limit)
 	defer cancel()
+	runCtx = context.WithValue(runCtx, nativeInputLogKey{}, inputSent)
 	if j.PID != "" && j.Conv != "" {
 		nestedDone := make(chan struct{})
 		go func() { defer close(nestedDone); a.runRoomChildren(runCtx, ctx, j) }()
@@ -452,12 +476,16 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 	}()
 
 	if chat {
+		a.Logf("%s %s: warm miss: desktop chat uses an existing native session; worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
 		name := r.chatName()
 		var out chatOutcome
 		if r.CodexChat != nil {
 			out = a.runCodexChat(runCtx, j, r, prompt, activity)
 		} else {
 			out = a.runClaudeChat(runCtx, j, r, prompt, activity)
+		}
+		if out.answer != "" {
+			first() // Only the correlated answer is exposed by Desktop.
 		}
 		cancel()
 		<-watchDone
@@ -478,20 +506,20 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		case stopWhy != "":
 			a.endJob(j.ID, stateNotDelivered, "stopped and not sent: "+stopWhy+". "+reached, j.nativeAttempt)
 		case cancelled.Load():
-			a.finishRun(ctx, j, r, envelope.StatusCancelled, "cancelled by the recipient", "", false, false, func(bool) {})
+			a.finishRun(ctx, j, r, envelope.StatusCancelled, "cancelled by the recipient", "", false, func(bool) {})
 		case errors.Is(runCtx.Err(), context.DeadlineExceeded):
-			a.finishRun(ctx, j, r, envelope.StatusTimeout, fmt.Sprintf("stopped after %s", r.Timeout), "", false, false, func(bool) {})
+			a.finishRun(ctx, j, r, envelope.StatusTimeout, fmt.Sprintf("stopped after %s", r.Timeout), "", false, func(bool) {})
 		case out.state != "":
 			a.endJob(j.ID, out.state, out.detail, j.nativeAttempt)
 		case strings.TrimSpace(out.answer) == "":
 			a.endJob(j.ID, stateNeedHuman, "The "+name+"'s turn ended without an answer.", j.nativeAttempt)
 		default:
-			a.finishRun(ctx, j, r, envelope.StatusDone, strings.TrimSpace(out.answer), out.answer, false, true, func(bool) {})
+			a.finishRun(ctx, j, r, envelope.StatusDone, strings.TrimSpace(out.answer), out.answer, true, func(bool) {})
 		}
 		return
 	}
 	var stdout, stderr limitedBuffer
-	stdout.max, stderr.max = maxOutput, 4<<10
+	stdout.max, stderr.max = maxAnswerBytes, 4<<10
 	outPath := ""
 	nativeCodex := h.sessions == codexSessions
 	roomCodex := a.codexRoomEligible(j, r, plan) || a.codexAgentActionsEligible(j, r, plan)
@@ -507,19 +535,33 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		args = append(args, h.out, outPath)
 	}
 	if !h.stdin {
+		args = append(args, runArgs...)
 		args = append(args, "--", prompt)
 	}
 	launch, launchErr := resolveNativeLaunch(h.bin)
 	// A conversation agent's turn of a saved native session may run in a
 	// warm worker (warm.go): its process is not bound to this run's context.
 	pool := a.warm.Load()
-	warmOK := pool != nil && launchErr == nil && warmHarness(r.Harness) && plan.ref != nil && j.Receiver == nil && len(j.run.args(h)) == 0 && outPath == ""
-	var cmd *exec.Cmd
-	if warmOK {
-		cmd = exec.Command(launch.Path, args...)
-	} else {
-		cmd = exec.CommandContext(runCtx, launch.Path, args...)
+	warmFiles := (r.Harness == "claude" || r.Harness == "agy") && h.addIn && h.addDir != "" && j.run != nil
+	warmWhy := ""
+	switch {
+	case pool == nil:
+		warmWhy = "warm pool unavailable"
+	case launchErr != nil:
+		warmWhy = "native launcher unavailable"
+	case !warmHarness(r.Harness):
+		warmWhy = "harness has no warm transport"
+	case j.Receiver != nil:
+		warmWhy = "selected receiver has its own transport"
+	case plan.ref == nil:
+		warmWhy = "no saved-session scope"
+	case len(runArgs) != 0 && !warmFiles:
+		warmWhy = "run needs a per-run directory grant"
+	case outPath != "":
+		warmWhy = "run needs a per-run output path"
 	}
+	warmOK := warmWhy == ""
+	cmd := exec.CommandContext(runCtx, launch.Path, args...)
 	cmd.Dir = r.Dir
 	// cmd.Environ, after Dir, keeps the PWD=Dir that exec sets when Env is
 	// nil; AgentNet's own hooks stay out of this session.
@@ -573,7 +615,7 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 	reused := false
 	var key warmKey
 	if plan.ref != nil {
-		key = warmKey{session: plan.ref.ID, person: plan.ref.Person, harness: r.Harness}
+		key = warmKey{session: plan.ref.ID, scope: plan.ref.Scope, person: plan.ref.Person, agent: plan.ref.Agent, harness: r.Harness}
 		if key.person == "" {
 			// A device conversation's session is its verified sender's
 			// reply chain (sessionAncestor): that sender is the asker.
@@ -581,6 +623,9 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		}
 	}
 	handle := ""
+	var spawnErr error
+	var files *warmFileRoot
+	var fingerprint func(*warmFileRoot) string
 	if warmOK {
 		var names []string
 		for _, kv := range perJob {
@@ -590,22 +635,71 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 				names = append(names, kv[0])
 			}
 		}
-		fp := warmFingerprint(r.Harness, plan.ref.Mode, plan.ref.Preset, r.Dir, launch.Path, append(slices.Clone(lookup.args), j.run.args(h)...), cmd.Env, names)
+		fingerprint = func(root *warmFileRoot) string {
+			fpArgs := append(slices.Clone(lookup.args), root.args(h)...)
+			if agyACP {
+				fpArgs = append(fpArgs, "acp")
+			}
+			return warmFingerprint(r.Harness, plan.ref.Mode, plan.ref.Preset, r.Dir, launch.Path, fpArgs, cmd.Env, names)
+		}
 		if plan.resume {
-			if old := pool.take(key); old != nil {
-				if ok, why := pool.fits(old, fp, r.Timeout); ok {
+			var old *warmProc
+			old, warmWhy = pool.take(key)
+			if old != nil {
+				ok, why := pool.fits(old, fingerprint(old.files), r.Timeout)
+				if ok && warmFiles {
+					switch {
+					case old.files == nil:
+						ok, why = false, "the retained process has no session file directory"
+					default:
+						var err error
+						if prompt, err = old.files.publish(j.run, prompt); err != nil {
+							ok, why = false, "the retained file directory cannot serve this turn"
+							a.Logf("%s %s: %s: %v", j.Kind, j.ID, why, err)
+						}
+					}
+				}
+				if ok {
 					wp, reused = old, true
 				} else {
+					warmWhy = why
 					old.discard(why) // exited before this session starts again
 				}
 			}
+		} else {
+			warmWhy = "new native session"
+			if plan.note != "" {
+				warmWhy = plan.note
+			}
 		}
+		if !reused && warmFiles {
+			var err error
+			if files, err = newWarmFileRoot(j.run); err == nil {
+				prompt, err = files.publish(j.run, prompt)
+			}
+			if err != nil {
+				if files != nil {
+					err = errors.Join(err, files.end())
+				}
+				warmOK, warmWhy = false, "session file directory unavailable"
+				a.Logf("%s %s: %s: %v", j.Kind, j.ID, warmWhy, err)
+			}
+		}
+	}
+	if warmOK {
+		// The context stops a turn. Only the pool stops a retained process.
+		warmCmd := exec.Command(cmd.Path, cmd.Args[1:]...)
+		warmCmd.Dir, warmCmd.Env = cmd.Dir, cmd.Env
+		cmd = warmCmd
 		handle = protocol.NewID()
 		if reused {
 			handle = wp.handle
-		} else if wp, err = pool.spawn(cmd, r.Harness, fp, handle); err != nil {
-			a.endJob(j.ID, stateJobFailed, "native "+r.Harness+" transport unavailable: "+err.Error(), j.nativeAttempt)
-			return
+		} else {
+			cmd.Args = append(cmd.Args, files.args(h)...)
+			wp, spawnErr = pool.spawn(cmd, key, fingerprint(files), handle, files)
+			if spawnErr != nil && files != nil {
+				spawnErr = errors.Join(spawnErr, files.end())
+			}
 		}
 		for _, kv := range perJob {
 			switch kv[0] {
@@ -620,29 +714,35 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 			}
 		}
 	} else {
+		if h.stdin {
+			cmd.Args = append(cmd.Args, runArgs...)
+		}
 		if pool != nil && plan.resume {
-			if old := pool.take(key); old != nil {
-				old.discard("this turn starts its own process") // never two processes on one session
+			if old, _ := pool.take(key); old != nil {
+				old.discard(warmWhy) // never two processes on one session
 			}
 		}
 		for _, kv := range perJob {
 			cmd.Env = append(cmd.Env, kv[0]+"="+kv[1])
 		}
 	}
+	if reused {
+		a.Logf("%s %s: warm hit: worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
+	} else {
+		a.Logf("%s %s: warm miss: %s; worker_elapsed_ms=%d", j.Kind, j.ID, warmWhy, time.Since(selectedAt).Milliseconds())
+	}
+	if spawnErr != nil {
+		a.endJob(j.ID, stateJobFailed, "native "+r.Harness+" transport unavailable: "+spawnErr.Error(), j.nativeAttempt)
+		return
+	}
 	if h.stdin && wp == nil {
 		input := prompt
 		if h.sessions == agySessions {
 			input = agyInput(prompt)
 		}
-		cmd.Stdin = strings.NewReader(input)
+		cmd.Stdin = nativePromptReader{strings.NewReader(input), inputSent}
 	}
 	// Native session adapters keep completed answers separate from tool output.
-	var firstOutput sync.Once
-	first := func() {
-		firstOutput.Do(func() {
-			a.Logf("%s %s: first output: worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
-		})
-	}
 	var agy *agyStream
 	var agyErr agyDiagnostics
 	var agyTurn *agyWarmTurn
@@ -653,6 +753,7 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		}
 		if wp != nil {
 			agyTurn = newAgyWarmTurn(wp.input(), prompt)
+			agyTurn.onSent = inputSent
 			agy.onResult = agyTurn.settle
 			if reused {
 				// A running agy must stay silent until this turn's message.
@@ -676,6 +777,40 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		cmd.Stderr = activityWriter{Writer: io.MultiWriter(&stderr, &agyErr), activity: activity, first: first}
 	}
 	var roomBridge *codexRoomBridge
+	// endWarm ends this turn's hold on its warm worker: retained after a
+	// clean answer (keep), otherwise discarded. It runs once.
+	warmEnded := false
+	var releaseWarmVouch func()
+	endWarm := func(keep bool) {
+		if wp == nil || warmEnded {
+			return
+		}
+		warmEnded = true
+		if releaseWarmVouch != nil {
+			releaseWarmVouch()
+		}
+		if err := a.setWarmBinding(wp.handle, "", 0); err != nil {
+			keep = false
+		}
+		wp.out.set(nil)
+		wp.errOut.set(nil)
+		if keep && wp.alive() {
+			wp.turns++
+			if roomBridge != nil {
+				wp.thread, wp.model = roomBridge.thread, roomBridge.modelReport()
+				key.session = plan.ref.ID
+			}
+			if agy != nil {
+				key.session = plan.ref.ID // agy names a new conversation only once it has answered
+			}
+			if pool.release(wp, key) {
+				a.Logf("%s %s: %s session %s kept warm for its next turn", j.Kind, j.ID, r.Harness, key.session)
+			}
+			return
+		}
+		go wp.discard("its turn did not end with a clean answer")
+	}
+	defer endWarm(false) // bridge setup can fail before launch
 	var piBridge *piRPCBridge
 	var claudeBridge *claudeStreamBridge
 	var followupBridge nativeFollowupBridge
@@ -819,40 +954,7 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 	setupMS := time.Since(selectedAt).Milliseconds()
 	launchAt := time.Now()
 	runErr := launchErr
-	// endWarm ends this turn's hold on its warm worker: retained after a
-	// clean answer (keep), otherwise discarded. It runs once.
-	warmEnded := false
-	var releaseWarmVouch func()
-	endWarm := func(keep bool) {
-		if wp == nil || warmEnded {
-			return
-		}
-		warmEnded = true
-		if releaseWarmVouch != nil {
-			releaseWarmVouch()
-		}
-		if err := a.setWarmBinding(wp.handle, "", 0); err != nil {
-			keep = false
-		}
-		wp.out.set(nil)
-		wp.errOut.set(nil)
-		if keep && wp.alive() {
-			wp.turns++
-			if roomBridge != nil {
-				wp.thread, wp.model = roomBridge.thread, roomBridge.modelReport()
-				key.session = plan.ref.ID
-			}
-			if agy != nil {
-				key.session = plan.ref.ID // agy names a new conversation only once it has answered
-			}
-			if pool.release(wp, key) {
-				a.Logf("%s %s: %s session %s kept warm for its next turn", j.Kind, j.ID, r.Harness, key.session)
-			}
-			return
-		}
-		go wp.discard("its turn did not end with a clean answer")
-	}
-	defer endWarm(false)
+	defer endWarm(false) // discard before a bridge waits for its pending writes
 	if wp != nil {
 		var settled <-chan struct{}
 		var begin func()
@@ -1004,6 +1106,9 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		if runErr != nil {
 			a.Logf("%s %s: launch failed: setup_ms=%d start_ms=%d (%v)", j.Kind, j.ID, setupMS, time.Since(launchAt).Milliseconds(), runErr)
 		} else {
+			if !h.stdin {
+				inputSent() // The process received its prompt in argv at Start.
+			}
 			a.Logf("%s %s: process started: setup_ms=%d start_ms=%d", j.Kind, j.ID, setupMS, time.Since(launchAt).Milliseconds())
 			// Its process group, for a later daemon to stop if this one dies
 			// while it runs (stopSurvivors).
@@ -1115,12 +1220,16 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		}
 	}
 
-	useFile := outPath != ""
-	if useFile {
+	if outPath != "" {
 		stdout.Reset()
-		stdout.truncated = false
-		if data, err := readCapped(outPath, maxOutput+1); err == nil {
-			stdout.Write([]byte(data))
+		if f, _, err := openRegular(outPath); err == nil {
+			_, err = io.Copy(&stdout, io.LimitReader(f, maxAnswerBytes+1))
+			f.Close()
+			if err != nil && runErr == nil {
+				runErr = err
+			}
+		} else if runErr == nil {
+			runErr = err
 		}
 	}
 	output := stdout.String()
@@ -1154,10 +1263,6 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 			return
 		}
 		output = body
-		if len(body) > maxOutput {
-			body, output = body[:maxOutput], output[:maxOutput]
-			stdout.truncated = true
-		}
 	case nativeFailure != "":
 		// The peer gets the exact protocol reason; the harness's own stderr
 		// stays in the local daemon log.
@@ -1175,17 +1280,15 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		if plan.resume {
 			body = "resuming the background session " + plan.ref.ID + " failed; not retried automatically. " + body
 		}
+	case stdout.truncated:
+		status, body, output = envelope.StatusFailed, r.Harness+": "+answerLimitDetail, ""
 	case body == "":
 		// The peer gets a generic reason; the harness's own words stay in
 		// the local daemon log.
 		a.Logf("%s %s: %s gave no answer; its stderr ends: %q", j.Kind, j.ID, r.Harness, tail(stderr.String(), 1024))
 		status, body = envelope.StatusFailed, r.Harness+" produced no answer"
 	}
-	if stdout.truncated {
-		body += "\n[output truncated]"
-		output += "\n[output truncated]"
-	}
-	if status == envelope.StatusDone && !stdout.truncated && j.Executor != nil && j.Receiver == nil {
+	if status == envelope.StatusDone && j.Executor != nil && j.Receiver == nil {
 		var model modelObservation
 		body, model = reportedModel(body)
 		if model.Model != "" {
@@ -1206,12 +1309,12 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		}
 	}
 	cleanTurn := !stdout.truncated && nativeFailure == "" && runErr == nil && !cancelled.Load() && stopWhy == "" && ctx.Err() == nil
-	a.finishRun(ctx, j, r, status, body, output, stdout.truncated, cleanTurn, endWarm)
+	a.finishRun(ctx, j, r, status, body, output, cleanTurn, endWarm)
 }
 
 // finishRun ends a run that produced its output: the agent's own question
 // or proposal, waiting for other agents, or the reply (worker.go, claudechat.go).
-func (a *Agent) finishRun(ctx context.Context, j job, r *Responder, status, body, output string, truncated, cleanTurn bool, endWarm func(bool)) {
+func (a *Agent) finishRun(ctx context.Context, j job, r *Responder, status, body, output string, cleanTurn bool, endWarm func(bool)) {
 	outcome, rest := outcomeOf(output) // inspect the real first line before display trimming
 	if outcome == outcomeNeedsHuman && status == envelope.StatusDone {
 		// The agent's own question to its person ended its turn cleanly: its
@@ -1242,14 +1345,12 @@ func (a *Agent) finishRun(ctx context.Context, j job, r *Responder, status, body
 	}
 	if outcome == outcomeProposal && status == envelope.StatusDone {
 		// The proposed task is sent exactly as written, or not at all: a
-		// cut-off or empty one, or one from a run that may not propose, is
+		// empty one, or one from a run that may not propose, is
 		// the person's to look at.
 		why := ""
 		switch {
 		case !j.proposalEligible():
 			why = r.Harness + " proposed an action, which only a question's own answer can carry, so nothing was sent. Its proposal:\n" + rest
-		case truncated:
-			why = r.Harness + " proposed an action, but its text was cut off, so nothing was sent. What it wrote:\n" + rest
 		case strings.TrimSpace(rest) == "":
 			why = r.Harness + " proposed an action but wrote no task"
 		}
@@ -1342,7 +1443,7 @@ func (j job) progressEligible() bool {
 	return !j.followUp() && j.Receiver == nil && !j.Local && (j.Conv == "" || j.PID != "")
 }
 
-// outFilePrefix names the private files harnesses write answers to.
+// outFilePrefix names private temporary answer files, swept at daemon startup.
 const outFilePrefix = "answer-"
 
 // reviewAttention tells the person about items that entered review: by a
@@ -1467,11 +1568,12 @@ func (a *Agent) finish(ctx context.Context, j job, status, body string) {
 	// A completed task's outbox goes with its result; any violation holds
 	// back every file, and the result and the job say why (runfiles.go).
 	var files []OutgoingFile
+	var fileNote string
 	if status == envelope.StatusDone {
 		var why []string
 		if files, why = j.run.collectOutbox(); len(why) > 0 {
 			detail = "files in the outbox were held back: " + strings.Join(why, "; ")
-			body += "\n\n(" + detail + ".)"
+			fileNote = "\n\n(" + detail + ".)"
 		}
 	}
 	claim := func(tx *sql.Tx, replyID string) error {
@@ -1486,13 +1588,29 @@ func (a *Agent) finish(ctx context.Context, j job, status, body string) {
 		return nil
 	}
 	replyTo := editReplyTo(j)
-	res, err := a.SendMessage(ctx, Outgoing{To: j.From, Body: body, ReplyTo: replyTo, Kind: replyKind(j.Kind), Status: status, TopicDone: j.TopicDone, AgentID: j.AgentID, Named: files, claim: claim})
-	if err != nil && res.ID == "" && len(files) > 0 {
-		// The files could not go (nothing was stored): the result goes
-		// without them, saying so; the local reason stays here.
-		detail = "files in the outbox were not sent: " + err.Error()
-		res, err = a.SendMessage(ctx, Outgoing{To: j.From, Body: body + "\n\n(The files in the outbox could not be sent with this result.)", ReplyTo: replyTo,
-			Kind: replyKind(j.Kind), Status: status, TopicDone: j.TopicDone, AgentID: j.AgentID, claim: claim})
+	var res SendResult
+	err := a.sendAnswer(body, status, func(text string, answer []OutgoingFile) (bool, error) {
+		m := Outgoing{To: j.From, Body: text + fileNote, ReplyTo: replyTo, Kind: replyKind(j.Kind), Status: status, TopicDone: j.TopicDone, AgentID: j.AgentID, claim: claim}
+		var err error
+		if len(files)+len(answer) > envelope.MaxAttachments {
+			err = errors.New("the full answer needs one of the attachment slots")
+		} else {
+			m.Named = append(answer, files...)
+			res, err = a.SendMessage(ctx, m)
+		}
+		if err != nil && res.ID == "" && len(files) > 0 && !errors.Is(err, envelope.ErrMessageTooLarge) {
+			// The outbox files could not go. Keep the full answer attachment
+			// and the existing all-or-nothing policy for the harness's files.
+			detail = "files in the outbox were not sent: " + err.Error()
+			m.Body += "\n\n(The files in the outbox could not be sent with this result.)"
+			m.Named = answer
+			res, err = a.SendMessage(ctx, m)
+		}
+		return res.ID != "", err
+	})
+	if status == envelope.StatusProposal && errors.Is(err, envelope.ErrMessageTooLarge) {
+		a.endJob(j.ID, stateNeedHuman, "The exact proposed task is too large for an inline proposal. Its text:\n"+body, j.nativeAttempt)
+		return
 	}
 	if err != nil && res.ID == "" {
 		// The reply could not even be stored (e.g. the sender was revoked).
@@ -1684,14 +1802,26 @@ type limitedBuffer struct {
 }
 
 func (l *limitedBuffer) Write(p []byte) (int, error) {
-	if room := l.max - l.Len(); room < len(p) {
+	l.Builder.Write(p[:l.keep(len(p))])
+	return len(p), nil
+}
+
+func (l *limitedBuffer) WriteString(s string) (int, error) {
+	l.Builder.WriteString(s[:l.keep(len(s))])
+	return len(s), nil
+}
+
+func (l *limitedBuffer) Reset() {
+	l.Builder.Reset()
+	l.truncated = false
+}
+
+func (l *limitedBuffer) keep(n int) int {
+	room := l.max - l.Len()
+	if room < n {
 		l.truncated = true
-		if room > 0 {
-			l.Builder.Write(p[:room])
-		}
-		return len(p), nil
 	}
-	return l.Builder.Write(p)
+	return min(room, n)
 }
 
 const requestIntentPromptText = "The question/task label is transport metadata, not a restriction on the request's intent. " +

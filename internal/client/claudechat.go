@@ -319,6 +319,9 @@ func (a *Agent) runClaudeChat(runCtx context.Context, j job, r *Responder, promp
 		if row, why = a.deliverClaudeChat(j, *c, prompt, listener.address); why != "" {
 			return chatEnd(stateJobFailed, "not sent to the Claude chat: "+why)
 		}
+		if row.State == chatWritten {
+			noteNativeInputSent(runCtx)
+		}
 	} else if row.PID != c.PID || row.Ticks != c.Ticks || row.Handle != c.Handle {
 		return chatEnd(stateNeedHuman, "This was delivered to an earlier Claude chat process; it is not sent again.")
 	} else if row.State == chatSending {
@@ -554,8 +557,8 @@ func (a *Agent) ClaudeChatHook(handle, event, sid, _, prompt, last string) {
 			to, detail, from = chatSuperseded, "The Claude chat's turn for this ended without a recorded answer (stopped, or replaced by another prompt). It was not sent again.", []any{chatStarted}
 		case event == "Stop" && row.State == chatStarted:
 			to, answer, from = chatAnswered, last, []any{chatStarted}
-			if len(answer) > maxOutput {
-				answer = answer[:maxOutput] + "\n[output truncated]"
+			if len(last) > maxAnswerBytes {
+				to, detail, answer = chatSuperseded, "The Claude chat: "+answerLimitDetail+".", ""
 			}
 		case event == "Stop":
 			// A Stop before this frame started a turn: if the chat already

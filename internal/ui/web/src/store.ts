@@ -159,7 +159,7 @@ export interface State {
   messageLanding: MessageLanding | null; // one exact notification, only for this mounted workspace
   loadError: string;
   groupContextPending: string; // selected group keeps its last verified view while its new context arrives
-  invite: null | { conv: string; selected?: string[]; who?: string; label?: string; topic?: string };  // the "Bring someone in" sheet
+  invite: null | { conv: string; selected?: string[]; who?: string; label?: string; topic?: string; checking?: boolean };  // the "Bring someone in" sheet
   section: string;                                        // the open settings section, when chosen from elsewhere
   agentNames: Record<string, string>;                     // agent ids → the names their owners gave them
   topicBusy: Record<string, string>;
@@ -1890,7 +1890,7 @@ export class Store {
     this.set({ tab, section });
     if (tab === "chats" && previous !== "chats") this.markOpenRead();
   }
-  openInvite(conv: string, selected?: string[], preset?: { who: string; label?: string }) {
+  openInvite(conv: string, selected?: string[], preset?: { who: string; label: string; checking?: boolean }) {
     this.dismissMessageLanding();
     // Capture the visible scope once. Empty means Main flow, never all topics.
     this.set({ invite: { conv, selected, ...preset, topic: this.draft(conv).topic || "" } });

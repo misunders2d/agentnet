@@ -262,7 +262,7 @@ func summarizeChatTopicView(conv string, msgs []ConvMessage, locals map[string]t
 			if m.Exec != nil {
 				execState, execStale = m.Exec.State, m.Exec.Stale
 			}
-			facts[i] = threadRow{link: link{id: m.LID, replyTo: m.ReplyTo, at: m.Sent}, kind: m.Kind, status: m.status, topicDone: m.TopicDone, in: incoming || m.Kind == envelope.KindAnswer || m.Kind == envelope.KindResult, state: state, localJob: m.Job != "", execState: execState, execStale: execStale}
+			facts[i] = threadRow{link: link{id: m.LID, replyTo: m.ReplyTo, at: m.Sent}, kind: m.Kind, status: m.status, topicDone: m.TopicDone, in: incoming || m.Kind == envelope.KindAnswer || m.Kind == envelope.KindResult, state: state, localJob: m.Job != "", execState: execState, execStale: execStale, deleted: m.Deleted}
 		}
 		local := locals[id]
 		shared := topicLocal{}

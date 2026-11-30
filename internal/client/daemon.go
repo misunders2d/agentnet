@@ -963,6 +963,17 @@ func (a *Agent) hold(env envelope.Envelope, reason string) error {
 
 func (a *Agent) holdDiagnostic(ctx context.Context, env envelope.Envelope, reason, why string) error {
 	raw, _ := json.Marshal(env)
+	if entry := archiveEntry(ctx, env.ID); entry != nil {
+		tx, err := entry.begin(ctx, a.store)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err = tx.Exec(quarantineDiagnosticInsert, env.ID, env.From, reason, string(raw), time.Now().Unix(), heldFailureCode(reason, why), "", relayIngress(ctx, env.ID)); err != nil {
+			return err
+		}
+		return a.store.done(entry.commit(tx))
+	}
 	return a.store.quarantineDiagnostic(env.ID, env.From, reason, raw, why, "", relayIngress(ctx, env.ID))
 }
 

@@ -199,9 +199,9 @@ func TestHistoryArchiveUpgradeCopiesVersion1PartsAgain(t *testing.T) {
 	}
 }
 
-// A crash part-way through a part resumes at the next copy: nothing is
-// admitted twice and nothing is lost.
-func TestHistoryArchivePartResumesMidPartWithoutDuplicates(t *testing.T) {
+// A failure after an entry writes but before its batch commits leaves the
+// cursor and all archive-owned rows at the last durable batch.
+func TestHistoryArchivePartResumesMidBatchWithoutDuplicates(t *testing.T) {
 	_, a, phone, conv := archiveFixture(t, 40)
 	for range 12 {
 		if _, err := a.pageByHand(tctx(t), phone.Self()); err != nil {
@@ -225,18 +225,27 @@ func TestHistoryArchivePartResumesMidPartWithoutDuplicates(t *testing.T) {
 	if err := phone.storeReceived(tctx(t), desc); err != nil {
 		t.Fatal(err)
 	}
-	// The process dies storing the 11th copy, after its archive row.
-	if _, err := phone.store.db.Exec(`CREATE TRIGGER test_crash_mid_part BEFORE INSERT ON inbox WHEN (SELECT count(*) FROM history_archive_children) > 10 BEGIN SELECT RAISE(ABORT,'synthetic crash'); END`); err != nil {
+	// Abort the checkpoint of a multi-entry batch after its admissions
+	// have run. Time-based flushing can vary with load, so detect the
+	// transaction by its actual checkpoint delta.
+	if _, err := phone.store.db.Exec(`CREATE TRIGGER test_crash_mid_batch BEFORE UPDATE OF pos ON history_archive_jobs
+		WHEN NEW.pos - OLD.pos > 1 BEGIN SELECT RAISE(ABORT,'synthetic batch crash'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := phone.archiveImportStep(tctx(t)); err == nil {
-		t.Fatal("import ran past the crash")
+	if _, err := phone.archiveImportStep(tctx(t)); err == nil || !strings.Contains(err.Error(), "synthetic batch crash") {
+		t.Fatalf("import did not reach a batch checkpoint: %v", err)
 	}
-	var pos int
-	if err := phone.store.db.QueryRow(`SELECT pos FROM history_archive_jobs WHERE id=?`, desc.ID).Scan(&pos); err != nil || pos != 10 {
-		t.Fatalf("checkpoint after crash: pos=%d %v", pos, err)
+	var pos, done, total, distinct, children, receipts int
+	if err := phone.store.db.QueryRow(`SELECT pos,done FROM history_archive_jobs WHERE id=?`, desc.ID).Scan(&pos, &done); err != nil || pos >= entries || done != 0 {
+		t.Fatalf("checkpoint after crash: pos=%d/%d done=%d %v", pos, entries, done, err)
 	}
-	if _, err := phone.store.db.Exec(`DROP TRIGGER test_crash_mid_part; UPDATE history_archive_jobs SET error='' WHERE id=?`, desc.ID); err != nil {
+	if err := phone.store.db.QueryRow(`SELECT count(*),(SELECT count(*) FROM history_receipts r JOIN history_archive_children c ON c.id=r.id WHERE c.manifest=?) FROM history_archive_children WHERE manifest=?`, desc.ID, desc.ID).Scan(&children, &receipts); err != nil || children != pos || receipts != pos {
+		t.Fatalf("partial batch survived: pos=%d children=%d receipts=%d %v", pos, children, receipts, err)
+	}
+	if err := phone.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE conv=? AND body LIKE 'row-%'`, conv).Scan(&total); err != nil || total != pos {
+		t.Fatalf("partial batch left visible rows: pos=%d rows=%d %v", pos, total, err)
+	}
+	if _, err := phone.store.db.Exec(`DROP TRIGGER test_crash_mid_batch`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := phone.archiveImportStep(tctx(t)); err != nil {
@@ -245,7 +254,6 @@ func TestHistoryArchivePartResumesMidPartWithoutDuplicates(t *testing.T) {
 	if more, err := phone.archiveImportStep(tctx(t)); err != nil || more {
 		t.Fatalf("completed part ran again: %v %v", more, err)
 	}
-	var done, total, distinct, children int
 	if err := phone.store.db.QueryRow(`SELECT pos,done FROM history_archive_jobs WHERE id=?`, desc.ID).Scan(&pos, &done); err != nil || pos != entries || done != 1 {
 		t.Fatalf("resumed job: pos=%d/%d done=%d %v", pos, entries, done, err)
 	}
@@ -255,7 +263,7 @@ func TestHistoryArchivePartResumesMidPartWithoutDuplicates(t *testing.T) {
 	if err := phone.store.db.QueryRow(`SELECT count(*) FROM history_archive_children WHERE manifest=?`, desc.ID).Scan(&children); err != nil {
 		t.Fatal(err)
 	}
-	if total != distinct || children != entries {
+	if total != entries || distinct != entries || children != entries {
 		t.Fatalf("resume duplicated or lost copies: rows=%d distinct=%d children=%d entries=%d", total, distinct, children, entries)
 	}
 }

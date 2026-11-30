@@ -351,12 +351,15 @@ type mixedWorld struct {
 	admin   *mixedDevice
 }
 
-// startHub (re)starts the relay with a grace period for outdated devices.
+// startHub (re)starts the relay. Zero grace uses the relay's default.
 func (w *mixedWorld) startHub(grace time.Duration) {
 	w.t.Helper()
 	w.hubRuns++
-	w.stopHub = w.head.start(fmt.Sprintf("hub-%d.log", w.hubRuns), "hub", "serve", "--data", "hub", "--listen", w.addr,
-		"--update-grace", grace.String())
+	args := []string{"hub", "serve", "--data", "hub", "--listen", w.addr}
+	if grace != 0 {
+		args = append(args, "--update-grace", grace.String())
+	}
+	w.stopHub = w.head.start(fmt.Sprintf("hub-%d.log", w.hubRuns), args...)
 	if w.hubRuns == 1 {
 		waitFile(w.t, filepath.Join(w.dir, "hub", "bootstrap-invite.txt"))
 		return
@@ -606,7 +609,8 @@ func TestMixedVersion(t *testing.T) {
 	})
 
 	w := &mixedWorld{t: t, dir: dir, head: head, release: release, addr: freeAddr(t)}
-	w.startHub(time.Hour) // phase 1: everyone within the grace period
+	t.Setenv("AGENTNET_UPDATE_GRACE", "")
+	w.startHub(0) // phase 1: everyone within the default grace period
 	alice := w.join("alice", "", "laptop", "Alice", head)
 	w.admin = alice
 	bob := w.join("bob", "bob", "desk", "Bob", head)
@@ -670,6 +674,11 @@ func TestMixedVersion(t *testing.T) {
 		return alice.shows(ab, "ba in grace") && alice.shows(ac, "carol to alice in grace") && alice.shows(ad, "dave to alice in grace") &&
 			alice.shows(g, "carol to the group in grace") && bob.shows(g, "carol to the group in grace")
 	})
+	for _, d := range []*mixedDevice{carol, dave} {
+		if out, err := d.try("version"); err != nil || !strings.Contains(out, "recommends agentnet "+release) {
+			t.Fatalf("%s did not show the pushed update to %s during grace: %v\n%s", d.address, release, err, out)
+		}
+	}
 	t.Logf("phase 1: conversations ready and used within the grace period after %s", time.Since(start).Round(time.Second))
 
 	// J3: alice adds an own device on the older release, then one on this
@@ -887,6 +896,9 @@ func TestMixedVersion(t *testing.T) {
 	w.stopHub()
 	grace := time.Since(since).Round(time.Second) + 15*time.Second
 	w.startHub(grace)
+	if got := w.releaseSince(release); !got.Equal(since) {
+		t.Fatalf("the relay changed its first start time on restart: got %s, want %s", got, since)
+	}
 	end := since.Add(grace)
 	devices := []*mixedDevice{alice, alicePhone, bob, carol, dave, aliceOld}
 	suspended := []*mixedDevice{carol, dave, aliceOld}

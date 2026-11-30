@@ -205,6 +205,40 @@ func TestOMPRPCRejectsReceiptAndUnsettledCompletion(t *testing.T) {
 		}
 	}
 }
+// A well-formed optional event of another shape or a blank line never
+// discards the answer (owner report, 2026-11-30); an answer event of another
+// shape still fails closed and names only its field.
+func TestClaudeStreamSkipsUnknownOptionalShapes(t *testing.T) {
+	b, _, out := claudeAdapterFixture(t)
+	b.event([]byte(""))
+	b.event([]byte("  \r"))
+	claudeAdapterEvent(b, map[string]any{"type": "system", "subtype": "future_event", "session_id": "owned", "message": "a plain string", "result": map[string]any{"kind": "x"}})
+	claudeAdapterEvent(b, map[string]any{"type": "result", "session_id": "owned", "result": "Final answer", "is_error": false})
+	b.finish()
+	if b.failureText() != "" || out.String() != "Final answer\n" {
+		t.Fatalf("failure %q output %q", b.failureText(), out.String())
+	}
+
+	b, _, out = claudeAdapterFixture(t)
+	claudeAdapterEvent(b, map[string]any{"type": "result", "subtype": "success", "session_id": "owned", "result": map[string]any{"private": "PRIVATE TEXT"}})
+	b.finish()
+	if f := b.failureText(); f != "Claude sent an unreadable result/success event (field result); no answer was used" || out.Len() != 0 {
+		t.Fatalf("failure %q output %q", f, out.String())
+	}
+}
+
+func TestClaudeVersionAtLeast(t *testing.T) {
+	for out, want := range map[string]bool{
+		"2.1.332 (Claude Code)\n": true, "2.1.112 (Claude Code)": true, "3.0.0 (Claude Code)": true,
+		"2.1.111 (Claude Code)": false, "1.9.999 (Claude Code)": false, "2.1.112-beta (Claude Code)": false,
+		"2.1.332": false, "": false, "v2.1.332 (Claude Code)": false, "2.1 (Claude Code)": false,
+	} {
+		if got := claudeVersionAtLeast(out, claudeThinkingDisplayMin); got != want {
+			t.Errorf("%q: %t", out, got)
+		}
+	}
+}
+
 func TestClaudePartialMessagesCapabilityIsOptional(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fake CLI fixture")
@@ -231,6 +265,17 @@ if [ "$1" = "--help" ]; then
  esac
  exit 0
 fi
+if [ "$1" = "--version" ]; then
+ printf 'version|%s|%s\n' "$CLAUDE_CAPABILITY_SETTING" "$PWD" >> "$CLAUDE_CAPABILITY_LOG"
+ case "$CLAUDE_CAPABILITY_MODE" in
+ supported) printf '2.1.332 (Claude Code)\n';;
+ old) printf '2.1.111 (Claude Code)\n';;
+ near-match) printf '2.1.112-beta (Claude Code)\n';;
+ refused) exit 9;;
+ *) printf 'not a version\n';;
+ esac
+ exit 0
+fi
 printf 'work\n' >> "$CLAUDE_CAPABILITY_LOG"
 IFS= read -r request
 printf '{"type":"result","session_id":"owned","result":"original answer","is_error":false}\n'
@@ -253,12 +298,13 @@ printf '{"type":"result","session_id":"owned","result":"original answer","is_err
 			if time.Since(began) > 2*time.Second {
 				t.Fatal("optional help exceeded two-second bound")
 			}
-			partial := false
-			for _, arg := range cmd.Args {
+			partial, thinking := false, false
+			for i, arg := range cmd.Args {
 				partial = partial || arg == "--include-partial-messages"
+				thinking = thinking || arg == "--thinking-display" && i+1 < len(cmd.Args) && cmd.Args[i+1] == "summarized"
 			}
-			if partial != (mode == "supported") {
-				t.Fatalf("mode %s optional flag=%t", mode, partial)
+			if partial != (mode == "supported") || thinking != (mode == "supported") {
+				t.Fatalf("mode %s optional flags partial=%t thinking=%t", mode, partial, thinking)
 			}
 			if err := cmd.Run(); err != nil {
 				t.Fatal(err)
@@ -271,7 +317,7 @@ printf '{"type":"result","session_id":"owned","result":"original answer","is_err
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(calls) != "help|owner-setting|"+dir+"\nwork\n" {
+			if string(calls) != "help|owner-setting|"+dir+"\nversion|owner-setting|"+dir+"\nwork\n" {
 				t.Fatalf("probe lost environment/directory or repeated work: %q", calls)
 			}
 		})
@@ -373,7 +419,7 @@ type adapterWriteCloser struct{ io.Writer }
 func (adapterWriteCloser) Close() error { return nil }
 func TestNativeAdapterFramingAndAnswerLimits(t *testing.T) {
 	b, _, out := claudeAdapterFixture(t)
-	data := []byte(strings.Repeat("x", codexLineMax+1))
+	data := make([]byte, codexLineMax+1)
 	b.Write(data)
 	if len(b.buf) != 0 || out.Len() != 0 || b.failureText() != "Claude sent a protocol line over the size bound" {
 		t.Fatal("unbounded native frame")
@@ -382,10 +428,11 @@ func TestNativeAdapterFramingAndAnswerLimits(t *testing.T) {
 	defer cancel()
 	in, pipe := io.Pipe()
 	defer in.Close()
-	sink := &limitedBuffer{max: maxOutput}
+	sink := &limitedBuffer{max: maxAnswerBytes}
 	c := &claudeStreamBridge{ctx: ctx, input: pipe, output: sink, ready: make(chan struct{}), session: "owned", pending: map[string]*piSteer{}}
-	claudeAdapterEvent(c, map[string]any{"type": "result", "session_id": "owned", "result": strings.Repeat("a", maxOutput*2)})
-	if len(c.answer) != maxOutput+1 || sink.Len() != maxOutput || !sink.truncated {
-		t.Fatal("answer limits lost")
+	answer := strings.Repeat("a", 128<<10)
+	claudeAdapterEvent(c, map[string]any{"type": "result", "session_id": "owned", "result": answer})
+	if c.answer != answer || sink.String() != answer+"\n" || sink.truncated {
+		t.Fatal("complete native answer lost")
 	}
 }

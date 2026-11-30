@@ -295,7 +295,6 @@ func (a *Agent) watchNativeFollowups(ctx context.Context, parent job, bridge nat
 			if !found {
 				break
 			}
-			text := fmt.Sprintf("Explicit correction %s to this exact current request. Preserve earlier instructions except where this human correction changes them; do not repeat already-completed effects. Native permissions remain unchanged.\n%s", correction.ID, correction.Body)
 			next := slices.Clone(cursor)
 			for i := range next {
 				next[i].Files = slices.Clone(next[i].Files)
@@ -303,7 +302,13 @@ func (a *Agent) watchNativeFollowups(ctx context.Context, parent job, bridge nat
 			correctionRef := a.jobContextRef(correction.job)
 			next.noteText(ConvMessage{LID: correctionRef.LID, Key: correctionRef.Fingerprint, Body: correction.Body})
 			var refresh ParticipationContext
-			if parent.PID != "" {
+			text := fmt.Sprintf("Explicit correction %s to this exact current request. Preserve earlier instructions except where this human correction changes them; do not repeat already-completed effects. Native permissions remain unchanged.\n%s", correction.ID, correction.Body)
+			switch {
+			case correction.editOf != "":
+				// A signed revision replaces the request text. Hand it over
+				// without waiting for unrelated history or file staging.
+				text = "The author edited this exact current request. Use the revised request below in place of the original request text. Do not repeat already-completed effects. Native permissions remain unchanged.\n" + correction.Body
+			case parent.PID != "":
 				info, e := a.requestContextParticipation(parent)
 				parentRef := a.jobContextRef(parent)
 				excluded := []protocol.GrantRef{correctionRef}
@@ -324,8 +329,8 @@ func (a *Agent) watchNativeFollowups(ctx context.Context, parent job, bridge nat
 						next.noteText(m)
 					}
 				}
-				text += a.agentSharedFiles(ctx, correction.job, info, refresh, &next)
-			} else if correction.Attachments > 0 {
+				text += a.agentSharedFiles(ctx, correction.job, refresh, true, &next)
+			case correction.Attachments > 0:
 				correction.run = a.newRun(correction.job, false)
 				files = append(files, correction.run)
 				text += a.requestFiles(ctx, correction.job)

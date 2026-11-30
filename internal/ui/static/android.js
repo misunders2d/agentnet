@@ -22,6 +22,21 @@
     if (reply.ok) pending.resolve(reply);
     else pending.reject(new Error(reply.error || 'Android could not complete this action.'));
   };
+  const stage = async (operation, blob, fields = {}) => {
+    const { transfer } = await request(operation + ':start', { ...fields, size: blob.size });
+    try {
+      for (let offset = 0; offset < blob.size; offset += 32768) {
+        const bytes = new Uint8Array(await blob.slice(offset, offset + 32768).arrayBuffer());
+        let raw = '';
+        for (const byte of bytes) raw += String.fromCharCode(byte);
+        await request(operation + ':chunk', { transfer, data: btoa(raw) });
+      }
+      await request(operation + ':finish', { transfer });
+    } catch (error) {
+      await request(operation + ':cancel', { transfer }).catch(() => {});
+      throw error;
+    }
+  };
   window.__agentnetPlatform = 'android';
   // The shell alone chooses release, URL and installer file. This hook
   // replaces the desktop-only HTTP route used by the shared loader.
@@ -42,6 +57,12 @@
     notificationStatus: () => request('notifications:status'),
     notificationSettings: () => request('notifications:settings'),
     copyText: text => request('clipboard:write', {text}),
+    copyImage: async png => {
+      if (!navigator.userActivation?.isActive) throw new Error('Tap Copy image to write to the clipboard.');
+      const blob = await png;
+      if (blob.type !== 'image/png') throw new Error('Android clipboard requires a PNG.');
+      await stage('clipboard:image', blob);
+    },
     legacyDrafts: () => request('drafts:legacy'),
     acknowledgeLegacyDraft: (key, value) => request('drafts:ack', {key, value}),
     scanQR: () => request('qr:scan'),
@@ -71,23 +92,12 @@
     event.preventDefault();
     if (exporting) return;
     exporting = true;
-    let transfer = '';
     (async () => {
       const response = await fetch(link.href);
       if (!response.ok) throw new Error('Could not read this attachment. Try Download again.');
       const blob = await response.blob();
-      const started = await request('export:start', { name: link.download || 'attachment', mime: blob.type || 'application/octet-stream', size: blob.size });
-      transfer = started.transfer;
-      for (let offset = 0; offset < blob.size; offset += 32768) {
-        const bytes = new Uint8Array(await blob.slice(offset, offset + 32768).arrayBuffer());
-        let raw = '';
-        for (const byte of bytes) raw += String.fromCharCode(byte);
-        await request('export:chunk', { transfer, data: btoa(raw) });
-      }
-      await request('export:finish', { transfer });
-      transfer = '';
-    })().catch(async error => {
-      if (transfer) await request('export:cancel', { transfer }).catch(() => {});
+      await stage('export', blob, { name: link.download || 'attachment', mime: blob.type || 'application/octet-stream' });
+    })().catch(error => {
       window.alert(error.message || 'Could not save this attachment.');
     }).finally(() => { exporting = false; });
   }, true);
