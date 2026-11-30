@@ -255,9 +255,9 @@ func editLocalGroupTopicSteersCodex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	topic := convMsgByID(t, a, conv, seed.ID).Topic
-	if topic == "" {
-		t.Fatal("fixture did not create a topic")
+	topic, err := topicReference(a.store.db, conv, seed.LID, a.Self().Fingerprint())
+	if err != nil || topic == "" {
+		t.Fatalf("fixture did not create a topic: %v", err)
 	}
 	agent, err := a.CreateLocalAgent("Codex", Responder{Harness: "codex", Dir: t.TempDir(), Timeout: 15 * time.Second})
 	if err != nil {
