@@ -25,7 +25,7 @@ func testNativeProcessExitClassification(t *testing.T) {
 			for _, mode := range []string{"exit-only", "started-exit", "approval-exit", "provider-exit", "malformed-exit", "incomplete-clean", "partial-line-clean"} {
 				t.Run(mode, func(t *testing.T) {
 					bin := t.TempDir()
-					script := "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then echo \"--print --no-session --extension\"; exit 0; fi\nsid=fixture-session; prev=; for a in \"$@\"; do [ \"$prev\" = --session-id ] && sid=$a; prev=$a; done\nIFS= read -r request\nprintf run >> \"$NATIVE_EXIT_RUN_LOG\"\necho LOCAL_STDERR_DETAIL >&2\n"
+					script := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 1; fi\nif [ \"$1\" = \"--help\" ]; then echo \"--print --no-session --extension\"; exit 0; fi\nsid=fixture-session; prev=; for a in \"$@\"; do [ \"$prev\" = --session-id ] && sid=$a; prev=$a; done\nIFS= read -r request\nprintf run >> \"$NATIVE_EXIT_RUN_LOG\"\necho LOCAL_STDERR_DETAIL >&2\n"
 					want, reason := stateJobFailed, name+" ended before its request settled (exit status 1)"
 					switch mode {
 					case "exit-only":

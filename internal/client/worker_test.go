@@ -739,6 +739,7 @@ func TestOMPResponderQuestionAndAcceptedTask(t *testing.T) {
 	Harnesses["omp"] = h
 	t.Cleanup(func() { Harnesses["omp"] = original })
 	script := `#!/bin/sh
+ if [ "$1" = "--version" ]; then exit 1; fi
  if [ "$1" = "--help" ]; then echo "--print --no-session --config --approval-mode --extension"; exit 0; fi
  echo "run cwd=$(pwd) args=$*" >> "$STUB_LOG"
  for arg do

@@ -92,6 +92,11 @@ func TestCodexRoomBridgeBoundTransport(t *testing.T) {
 	if turn["approvalPolicy"] != nil || turn["sandboxPolicy"] != nil || turn["sandbox"] != nil || turn["config"] != nil || turn["threadId"] != "thread" {
 		t.Fatal(turn)
 	}
+	// Reasoning summaries are asked for so the chat shows what Codex is
+	// doing (owner, 2026-11-30); model and effort stay native.
+	if turn["summary"] != "auto" || turn["model"] != nil || turn["effort"] != nil {
+		t.Fatal(turn)
+	}
 	event(`{"id":3,"result":{"turn":{"id":"turn"}}}`)
 	tool := `{"id":"tool1","method":"item/tool/call","params":{"threadId":"thread","turnId":"turn","tool":"agentnet_room","callId":"call1","arguments":{"action":"wait","id":"exact"}}}`
 	event(tool)
