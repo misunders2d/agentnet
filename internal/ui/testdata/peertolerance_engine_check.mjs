@@ -208,6 +208,13 @@ const groupEngine = async (devices) => {
   check(lonely.committed.length === 1 && lonely.committed[0].state === 'waiting' && lonelySent.copies.length === 2, 'a waiting copy still counts as sent to someone');
   const nobody = await groupEngine([{ ...await device('gus/desk', NEW), pin: { address: 'gus/desk', fingerprint: 'x', json: '{}', pending: { fingerprint: 'y' } } }]);
   await assert.rejects(() => nobody.sendGroupTurn({ id: 'd'.repeat(64) }, { body: 'nobody' }), /no other current device/); checks++;
+  // Owner rule 2026-11-30 (MEL-863): another member whose record is frozen
+  // here gets nothing, recorded as not sent; everyone else gets the turn.
+  const thawed = await device('hal/desk', NEW), frozenAt = await groupEngine([thawed]), plain = frozenAt.groupTurnEvidence;
+  frozenAt.groupTurnEvidence = async (conv, checks, captured, frozen) => { frozen?.push({ person: '9'.repeat(32), state: 'conflict', devices: [{ address: 'zed/desk', fingerprint: 'z'.repeat(64) }] }); return plain(conv, checks, captured, frozen); };
+  const frozenSent = await frozenAt.sendGroupTurn({ id: 'd'.repeat(64) }, { body: 'past a frozen member' });
+  check(frozenAt.committed.length === 1 && frozenAt.committed[0].to === thawed.address && frozenAt.committed[0].state === 'queued', 'a frozen member never stops the others\' group turn');
+  check(frozenSent.copies.some((x) => x.to === 'zed/desk' && x.state === 'not_delivered' && /frozen/.test(x.detail)) && !frozenAt.posted.includes('zed/desk'), 'the frozen member gets nothing and the send names it');
 }
 
 // ---- CG-2: publication carriers per device; a stuck accepted invitation says why

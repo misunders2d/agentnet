@@ -113,3 +113,34 @@ func TestGroupTurnSkipsOneUnusableDevice(t *testing.T) {
 		t.Fatalf("bob's view reads as delivered past carol's removed device: %q %+v", m.Delivery, m.Copies)
 	}
 }
+
+// Owner rule 2026-11-30: one person's lost, changed or revoked device never
+// stalls a chat. A member whose person record is frozen here (a conflicting
+// roster step) gets nothing, and only that member: the group's turns still
+// reach everyone else, and the message says that member's devices were not
+// sent to.
+func TestGroupTurnSkipsFrozenMember(t *testing.T) {
+	w, carol, packet, _ := groupTurnsFixture(t)
+	conv := packet.State.Conv
+	if _, err := w.alice.store.db.Exec(`UPDATE persons SET state=? WHERE person=(SELECT person FROM person_devices WHERE address=?)`, personConflict, carol.Address); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := w.alice.SendConv(tctx(t), conv, ConvOutgoing{Body: "carol is frozen"})
+	if err != nil {
+		t.Fatalf("one frozen member stopped the group turn: %v", err)
+	}
+	var skipped bool
+	for _, c := range sent.Copies {
+		if c.To == carol.Address {
+			skipped = c.NotSent && c.State == stateNotDelivered
+		}
+	}
+	if !skipped || sent.State != stateNotDelivered {
+		t.Fatalf("frozen member's device not named as not sent: %s %q %+v", sent.State, sent.Detail, sent.Copies)
+	}
+	var stored int
+	if err := w.alice.store.db.QueryRow(`SELECT count(*) FROM outbox WHERE lid=? AND recipient=?`, sent.LID, carol.Address).Scan(&stored); err != nil || stored != 0 {
+		t.Fatalf("a copy was sealed for the frozen member: %d %v", stored, err)
+	}
+	eventually(t, "bob has alice's turn", func() bool { return slices.Contains(convBodies(t, w.bob, conv), "in:carol is frozen") })
+}

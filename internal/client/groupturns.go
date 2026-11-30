@@ -291,10 +291,20 @@ func (a *Agent) sendGroupTurn(ctx context.Context, conv string, m ConvOutgoing, 
 	}
 	a.prefetchGroup(ctx, persons)
 	waiting := ""
+	self, _, err := a.store.selfPerson(a.Address)
+	if err != nil {
+		return ConvSent{}, err
+	}
+	// Owner rule 2026-11-30: one person's lost, changed or revoked device
+	// never stalls a chat. Another member whose record is frozen here gets
+	// nothing this turn, recorded as not sent; everyone else still does.
+	frozen := map[string]error{}
 	for _, member := range packet.State.Members {
 		if _, err = a.refreshPerson(ctx, member.Person, false); hubUnreachable(err) {
 			waiting = WaitServerUnavailable + "cannot reach the Hub: " + err.Error()
 			break
+		} else if errors.Is(err, errPersonConflict) && member.Person != self.info.Person {
+			frozen[member.Person] = err
 		} else if err != nil {
 			return ConvSent{}, err
 		}
@@ -365,6 +375,13 @@ func (a *Agent) sendGroupTurn(ctx context.Context, conv string, m ConvOutgoing, 
 		}
 		others = others || person.roster.Person != me.roster.Person
 		rosters[person.roster.Person] = person.roster.Hash()
+		if why := frozen[member.Person]; why != nil {
+			for _, device := range person.roster.Devices {
+				a.Logf("group copy for %s not sent: %v", device.Address, why)
+				skipped = append(skipped, skippedCopy(device.Address, member.Person, false, why))
+			}
+			continue
+		}
 		for _, device := range person.roster.Devices {
 			if device.Address == a.Address {
 				continue

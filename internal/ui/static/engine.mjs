@@ -5634,10 +5634,14 @@ export class Engine {
     }))};
   }
 
-  async groupPeople(packet, checks = []) {
+  // With frozen (an array), another member whose record is frozen here is
+  // left out and listed there (client sendGroupTurn, owner rule 2026-11-30:
+  // one person's lost, changed or revoked device never stalls a chat).
+  async groupPeople(packet, checks = [], frozen = null) {
     const out=[],aliases=await this.logicalPersons();
     for(const m of await this.logicalGroupMembers(packet)){
       const old=await this.groupRead(checks,m.person===this.me?.person?"kv":"persons",m.person===this.me?.person?"person":m.person);
+      if(frozen&&old?.state==="conflict"&&m.person!==this.me?.person){frozen.push(old);continue;}
       if(!old||old.state==="conflict"||!old.hashes?.includes(m.roster))throw new Hold("proof_pending","Group signed member identity is not kept here.");
       const id=aliases.get(m.person)||m.person,p=id===old.person?old:await this.groupRead(checks,id===this.me?.person?"kv":"persons",id===this.me?.person?"person":id);
       if(!p||!["self","pinned"].includes(p.state))throw new Hold("proof_pending","Group member identity is not current here.");
@@ -5678,7 +5682,7 @@ export class Engine {
     }
     try {
       if (!c) throw Error("Group context is not kept here.");
-      const packet = await this.groupCurrent(c.id), members = await this.groupPeople(packet);
+      const packet = await this.groupCurrent(c.id), members = await this.groupPeople(packet, [], []);
       if (rec) {
         const dev = members.flatMap(m => m.devices || []).find(d => d.address === rec.to && d.fingerprint === rec.recipient_fp);
         const self = (await this.logicalGroupMember(packet,this.me.person));
@@ -6321,11 +6325,11 @@ export class Engine {
     this.syncInvitations().catch(()=>{});
   }
 
-  async groupTurnEvidence(conv, checks=[], captured=false) {
+  async groupTurnEvidence(conv, checks=[], captured=false, frozen=null) {
     const g=await this.groupRead(checks,"kv","group/"+conv), head=await this.groupRead(checks,"kv","group-head/"+conv);
     const packet=await (captured?this.groupCurrentState(conv):this.groupCurrent(conv));
     if(!g?.context || g.context!==wire.groupContextJSON({...packet,withdrawals:wire.parseGroupContext(g.context).withdrawals})) throw new StoreConflict();
-    const members=await this.groupPeople(packet,checks), identity=await this.groupRead(checks,"kv","identity");
+    const members=await this.groupPeople(packet,checks,frozen), identity=await this.groupRead(checks,"kv","identity");
     if(!identity || identity.revoked || identity.address!==this.address || identity.fingerprint!==this.fp) throw Error("Local group identity changed.");
     if(head && (head.conflict || head.seq>packet.state.seq || head.seq===packet.state.seq && head.hash!==await wire.groupStateHash(packet.state))) throw new Hold("proof_pending","Group current state is behind the latest head.");
     return {packet,members,g};
@@ -6351,7 +6355,7 @@ export class Engine {
     if(wire.topicOrganization(topic_event)){wire.checkTopic({v:wire.Version2,kind:"message",topic,topic_event,attachments:files,receiver_route:receiver});await this.topicOrganizationAuthor(c);}
     const consentChecks=[], consentEvents=await this.convEvents(c.id,consentChecks), consentMembers=await this.dmMembers(c,consentEvents,consentChecks), human=wire.topicOrganization(topic_event)||wire.conversationResources(topic_event)?null:await this.roomPlan(c,consentEvents,consentMembers,topic);
     if(human&&!wire.topicOrganization(topic_event)&&!wire.conversationResources(topic_event))return this.sendHumanTurn(c,{id:sendID,queued,kind:"message",body,topic,topic_event,quote,reply_to,files,receiver,contribution_review,beforeStore},human);
-    const checks=consentChecks, {packet,members}=await this.groupTurnEvidence(c.id,checks), me=await this.groupRead(checks,"kv","person"), own=me.email?await this.logicalGroupMember(packet,me.person):wire.groupMember(packet.state,me.person), reply=await this.groupReply(c.id,reply_to);
+    const checks=consentChecks, frozen=[], {packet,members}=await this.groupTurnEvidence(c.id,checks,false,frozen), me=await this.groupRead(checks,"kv","person"), own=me.email?await this.logicalGroupMember(packet,me.person):wire.groupMember(packet.state,me.person), reply=await this.groupReply(c.id,reply_to);
     if(wire.conversationResources(topic_event)){wire.checkTopic({v:wire.Version2,kind:"message",body,topic,topic_event,quote,reply_to,attachments:files,receiver_route:receiver});await this.resourceMembers(c.id,checks);}
     quote=await this.groupReply(c.id,quote);
     const plain=[];for(const file of files)plain.push({name:wire.safeName(file.name),bytes:file.bytes instanceof Uint8Array?file.bytes:new Uint8Array(await file.arrayBuffer())});
@@ -6361,6 +6365,7 @@ export class Engine {
     replyKeys.sort((a,b)=>a.key.localeCompare(b.key));
     const prepared=await this.prepareReceiverRequest(receiver,{id:firstID,lid,conv:c.id,root:wire.rootJSON(packet.root),ts:Math.floor(at/1000),kind:"message",body,quote,reply_to:reply,origin:"ui",group_admission:stamp,group_replies:replyKeys},plain,checks);
     const skipped=[];
+    for(const p of frozen)for(const device of p.devices || [])skipped.push({id:wire.newID(),to:device.address,state:"not_delivered",detail:"not sent: this person's record conflicts with the one kept here; it is frozen.",person:p.person});
     for(const member of members)for(const device of member.devices || []) {
       if(device.address===this.address)continue;
       // One device never stops the group (client sendGroupTurn): a changed
