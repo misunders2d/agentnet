@@ -36,8 +36,18 @@ func TestInviteAcceptedFromAnotherOwnDevice(t *testing.T) {
 	}
 	eventually(t, "the phone to see the invitation", func() bool { return pollState(t, phone, p.PID).State == PartInvited })
 	info := stateAt(t, phone, p.PID)
-	if info.HostHere || info.Host.Address != w.bob.Address {
+	if info.HostHere || info.Host.Address != w.bob.Address || !phone.OwnAgentElsewhere(info) || w.alice.OwnAgentElsewhere(stateAt(t, w.alice, p.PID)) {
 		t.Fatalf("the phone's view of the invitation: %+v", info)
+	}
+	page, err := phone.PageReview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(page.Conv); n != 1 || page.Conv[0].PID != p.PID || page.Conv[0].Reason != ReviewInvite {
+		t.Fatalf("the phone's needs-you list: %+v", page.Conv)
+	}
+	if action, _, _, _ := phone.InviteDecisionSent(p.PID); action != "" {
+		t.Fatal("a decision shows before one was sent")
 	}
 
 	// The inviter's device is not the agent owner's: refused, nothing decided.
@@ -55,6 +65,12 @@ func TestInviteAcceptedFromAnotherOwnDevice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if action, refused, _, _ := phone.InviteDecisionSent(p.PID); action != "accept" || refused != "" {
+		t.Fatalf("the sent decision shows as %q (refused %q)", action, refused)
+	}
+	if page, err = phone.PageReview(); err != nil || len(page.Conv) != 0 {
+		t.Fatalf("a sent decision still needs the phone: %+v %v", page.Conv, err)
+	}
 	eventually(t, "the host to accept", func() bool { return stateAt(t, w.bob, p.PID).State == PartActive })
 	eventually(t, "the inviter and the phone to see it accepted", func() bool {
 		return pollState(t, w.alice, p.PID).State == PartActive && pollState(t, phone, p.PID).State == PartActive
@@ -62,6 +78,9 @@ func TestInviteAcceptedFromAnotherOwnDevice(t *testing.T) {
 	eventually(t, "the answer", func() bool { ok, _ := decisionAnswer(t, phone, sent.ID); return ok })
 	if _, why := decisionAnswer(t, phone, sent.ID); why != "" {
 		t.Fatalf("the accepted decision was answered with a refusal: %q", why)
+	}
+	if page, err = phone.PageReview(); err != nil || len(page.Conv) != 0 {
+		t.Fatalf("the accepted invitation still needs the phone: %+v %v", page.Conv, err)
 	}
 
 	// The same decision again: its recorded outcome, no second event.

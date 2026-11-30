@@ -127,4 +127,43 @@ const needs = [];
 e.needsYouOf("f".repeat(32), [{ role: "agent", state: "invited", pid: "9".repeat(32), host: { person: e.me.person, address: "self/laptop" }, inviter: { label: "Vitalii", address: "vitalii/desk" }, note: "" }], [], [], needs, [], pw);
 assert.equal(needs[0].why, "Vitalii invited your agent on your Laptop. Decide there: this browser runs no agent.");
 assert.equal(needs[0].decide_on, "self/laptop");
+// MEL-864: this browser, a current own human device, decides an invitation
+// for the person's own agent on another of their devices: actions, not
+// read-only. A changed host key, a held one or another person's stay read-only.
+const own = { ...e.me };
+e.me = { ...own, state: "self", human_keys: [e.fp], devices: own.devices.map((d) => d.address === "self/phone" ? { ...d, fingerprint: e.fp } : d) };
+const laptop = e.me.devices.find((d) => d.address === "self/laptop");
+const invite = { role: "agent", state: "invited", pid: "8".repeat(32), invite: "7".repeat(64), held: 0, host: { person: e.me.person, address: laptop.address, fingerprint: laptop.fingerprint }, inviter: { label: "Vitalii", address: "vitalii/desk" }, note: "" };
+const decidable = [];
+e.needsYouOf("f".repeat(32), [invite], [], [], decidable, [], pw);
+assert.equal(decidable[0].why, "Vitalii invited your agent on your Laptop. Nothing runs unless you accept.");
+assert.deepEqual(decidable[0].actions, ["accept", "decline"]);
+assert.equal(decidable[0].decide_on, undefined);
+for (const other of [{ ...invite, host: { ...invite.host, fingerprint: fpOf("ffffffff") } }, { ...invite, held: 1 }, { ...invite, host: { ...invite.host, person: "b".repeat(32) } }, { ...invite, owner_invited: true }]) {
+  assert.equal(e.ownAgentElsewhere(other), false, "not decidable here: " + JSON.stringify(other.host) + " held " + other.held);
+}
+// The sent decision shows until the invitation changes: waiting, then a
+// refusal that lets the person decide again.
+const view = { pid: invite.pid, state: "invited", host_here: false, can_decide: true, host: { address: "self/laptop" }, state_text: "" };
+const sentRow = { id: "6".repeat(32), control: true, sub: wire.SubDecision, to: "self/laptop", ref: { id: invite.pid, fingerprint: laptop.fingerprint }, at: 5, body: JSON.stringify({ action: "accept", expect: "invited", attempt: 0, text: "", report: "", invite: invite.invite }) };
+const waiting = e.withInviteDecision(view, [], [sentRow]);
+assert.equal(waiting.can_decide, false);
+assert.equal(waiting.deciding, "accept");
+assert.match(waiting.state_text, /^Sent to self\/laptop to let it join\./);
+const refusal = { control: true, sub: wire.SubStatus, from: "self/laptop", body: JSON.stringify({ state: "not_run", n: 1, at: 6, refused: "that invitation changed; look at it again", decision: sentRow.id }) };
+const refused = e.withInviteDecision(view, [refusal], [sentRow]);
+assert.equal(refused.can_decide, true);
+assert.equal(refused.state_text, "self/laptop did not apply your decision: that invitation changed; look at it again");
+assert.equal(e.withInviteDecision(view, [], []), view, "nothing sent: unchanged");
+const afterSend = [];
+e.needsYouOf("f".repeat(32), [invite], [], [], afterSend, [], pw, [], { inbox: [], outbox: [sentRow] });
+assert.equal(afterSend.length, 0, "a sent decision still needs the person");
+const afterRefusal = [];
+e.needsYouOf("f".repeat(32), [invite], [], [], afterRefusal, [], pw, [], { inbox: [refusal], outbox: [sentRow] });
+assert.equal(afterRefusal[0].why, "your Laptop did not apply your decision: that invitation changed; look at it again");
+assert.deepEqual(afterRefusal[0].actions, ["accept", "decline"]);
+assert.deepEqual(wire.parseControl(wire.SubDecision, sentRow.body).invite, invite.invite);
+assert.throws(() => wire.parseControl(wire.SubDecision, JSON.stringify({ action: "accept", expect: "invited", attempt: 1, invite: invite.invite })), /malformed decision/);
+assert.throws(() => wire.parseControl(wire.SubDecision, JSON.stringify({ action: "reply", expect: "invited", attempt: 0, text: "x", invite: invite.invite })), /malformed decision/);
+e.me = own;
 console.log("Browser workspace name, agent devices, persistence, rename routes, skin bar words, device words and person words PASS");

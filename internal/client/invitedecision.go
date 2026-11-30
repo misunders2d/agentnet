@@ -159,3 +159,37 @@ func (a *Agent) answerInviteDecision(ctx context.Context, to string, in envelope
 	}
 	a.answerDecision(ctx, to, in, d, state, refused)
 }
+
+// OwnAgentElsewhere reports whether info is an invitation for one of this
+// person's own agents that another of their devices runs: one this device
+// may decide remotely (DecideInviteRemote).
+func (a *Agent) OwnAgentElsewhere(info ParticipationInfo) bool {
+	if info.HostHere || info.Role == protocol.RoleHuman || info.State != PartInvited || info.OwnerInvited || info.Host.Person == "" {
+		return false
+	}
+	me, ok, err := a.Person()
+	return err == nil && ok && me.Person == info.Host.Person
+}
+
+// InviteDecisionSent is this device's newest remote decision on invitation
+// pid: its action ("" when none was sent) and, once the host answered, the
+// refusal it gave ("" while unanswered or when it was applied).
+func (a *Agent) InviteDecisionSent(pid string) (action, refused string, answered bool, err error) {
+	var id string
+	err = a.store.db.QueryRow(`SELECT id, json_extract(body, '$.action') FROM outbox WHERE sub = ? AND ref_id = ? AND json_extract(body, '$.invite') IS NOT NULL
+		ORDER BY created_ms DESC, id DESC LIMIT 1`, envelope.SubDecision, pid).Scan(&id, &action)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	var body string
+	if a.store.db.QueryRow(`SELECT body FROM inbox WHERE sub = ? AND json_extract(body, '$.decision') = ?`, envelope.SubStatus, id).Scan(&body) == nil {
+		var st envelope.Status
+		if json.Unmarshal([]byte(body), &st) == nil {
+			return action, st.Refused, true, nil
+		}
+	}
+	return action, "", false, nil
+}

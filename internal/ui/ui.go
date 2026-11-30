@@ -914,6 +914,9 @@ type AgentView struct {
 	CanAsk     bool         `json:"can_ask"`
 
 	OwnerInvited bool `json:"owner_invited,omitempty"` // host owner's verified human invitation needs no second consent
+	// Deciding is "accept" or "decline" while this device's decision waits
+	// for the other own device that runs the agent (MEL-864).
+	Deciding string `json:"deciding,omitempty"`
 }
 
 // DMDraft is a message the person writes in a DM. The page sends messages

@@ -598,10 +598,13 @@ export function parseControl(sub, body) {
     return { state: r.state, n: r.n, at: r.at || 0, detail: r.detail || "", refused: r.refused || "", decision: r.decision || "", report: r.report || "", attempt: r.attempt || 0 };
   }
   if (sub === SubDecision) { // an operator's decision about one request on a host, bound to the state it saw
-    const r = strict(v, "decision", { action: "string", expect: "string", attempt: "int", text: "string", report: "string" });
+    const r = strict(v, "decision", { action: "string", expect: "string", attempt: "int", text: "string", report: "string", invite: "string" });
+    // invite: the agent owner's decision on that exact invitation from
+    // another of their devices (envelope.Decision.Invite, MEL-864).
     if (!DecisionActions.includes(r.action) || !validStateToken(r.expect || "") || !(r.attempt >= 0) || utf8.encode(r.text || "").length > MaxDecisionText || !wellFormed(r.text || "") ||
-      (r.report && !validID(r.report)) || ((r.action === "reply" || r.action === "decline" || r.action === "continue") && !(r.text || "").trim())) throw new Error("malformed decision");
-    return { action: r.action, expect: r.expect, attempt: r.attempt, text: r.text || "", report: r.report || "" };
+      (r.report && !validID(r.report)) || (!r.invite && (r.action === "reply" || r.action === "decline" || r.action === "continue") && !(r.text || "").trim()) ||
+      (r.invite && (!/^[0-9a-f]{64}$/.test(r.invite) || !["accept", "decline"].includes(r.action) || r.expect !== "invited" || r.attempt !== 0 || r.report || r.text))) throw new Error("malformed decision");
+    return { action: r.action, expect: r.expect, attempt: r.attempt, text: r.text || "", report: r.report || "", ...(r.invite ? { invite: r.invite } : {}) };
   }
   if (sub === SubClear) { // envelope.Clear: exact names only (no cut, anchors or other fields)
     const r = strict(v, "conversation deletion", { deletion: "string", part: "int", parts: "int", turns: "array" });

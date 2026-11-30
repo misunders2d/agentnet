@@ -1260,3 +1260,27 @@ July 14, 2021). Both posts were read on November 27.
   device or the network is slower; a run that moved 5,000-copy parts
   peaked at 86 MB on the new device. The "before" run shared the CPU with
   other tests for part of its time and was stopped at 30 minutes.
+
+## November 30, 2026 — any own signed-in device decides an agent invitation (MEL-864)
+
+**Owner (Sergey, November 30):** "yes, any of my signed in devices should be
+able to confirm."
+
+- An invitation for one of your agents can be accepted or declined on any of
+  your current signed-in devices: phone, browser or another computer. Before,
+  only the computer that runs the agent could, and the others were read-only.
+- That device sends a signed decision naming the exact invitation (its hash)
+  to the device that runs the agent (`envelope.Decision.Invite`). The host
+  applies it only when the sender is a current verified human device of the
+  host's own person (exact pinned key, `ownHumanDeviceHolds`) and the same
+  invitation still waits, through the usual accept/decline. Another person's
+  device is refused. A replay meets the recorded outcome and signs nothing
+  again.
+- The deciding device shows the decision as sent (the item leaves Needs
+  attention) until the host's own accept or decline record arrives; a refusal
+  lists it again with the reason. Nothing claims the agent joined before that.
+- No new capability name: a device's list is full at 32
+  (`protocol.MaxAdvertisedCaps`). The check is `own3`, the own-device
+  decision capability. A host on a release before this one cannot read the
+  field and drops the decision; under the latest-only relay rule it updates
+  within the grace period, and the person decides again.
