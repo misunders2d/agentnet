@@ -410,7 +410,7 @@ func TestNativeFixtureAnswerProcess(t *testing.T) {
 			}
 			_ = enc.Encode(map[string]any{"type": "user", "uuid": protocol.NewID(), "isReplay": true, "parent_tool_use_id": nil, "session_id": session, "message": message})
 			nativeFixtureHang(prompt)
-			_ = enc.Encode(map[string]string{"type": "result", "session_id": session, "result": answer})
+			_ = enc.Encode(map[string]string{"type": "result", "session_id": session, "result": warmFileTestAnswer(prompt, answer)})
 		} else {
 			if name != "omp" && name != "pi" || request.Type != "prompt" || request.ID == "" || json.Unmarshal(request.Message, &prompt) != nil {
 				os.Exit(map[bool]int{true: 6, false: 8}[turn == 1])

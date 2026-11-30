@@ -413,7 +413,7 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		}
 	}
 	runArgs := j.run.args(h)
-	args := append(append(plan.args, lookup.args...), runArgs...)
+	args := append(plan.args, lookup.args...)
 	limit := r.Timeout
 	if r.isChat() {
 		limit = 0 // the chat's own wait applies it, and says how far it got
@@ -528,12 +528,14 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		args = append(args, h.out, outPath)
 	}
 	if !h.stdin {
+		args = append(args, runArgs...)
 		args = append(args, "--", prompt)
 	}
 	launch, launchErr := resolveNativeLaunch(h.bin)
 	// A conversation agent's turn of a saved native session may run in a
 	// warm worker (warm.go): its process is not bound to this run's context.
 	pool := a.warm.Load()
+	warmFiles := (r.Harness == "claude" || r.Harness == "agy") && h.addIn && h.addDir != "" && j.run != nil
 	warmWhy := ""
 	switch {
 	case pool == nil:
@@ -546,18 +548,13 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		warmWhy = "selected receiver has its own transport"
 	case plan.ref == nil:
 		warmWhy = "no saved-session scope"
-	case len(runArgs) != 0:
+	case len(runArgs) != 0 && !warmFiles:
 		warmWhy = "run needs a per-run directory grant"
 	case outPath != "":
 		warmWhy = "run needs a per-run output path"
 	}
 	warmOK := warmWhy == ""
-	var cmd *exec.Cmd
-	if warmOK {
-		cmd = exec.Command(launch.Path, args...)
-	} else {
-		cmd = exec.CommandContext(runCtx, launch.Path, args...)
-	}
+	cmd := exec.CommandContext(runCtx, launch.Path, args...)
 	cmd.Dir = r.Dir
 	// cmd.Environ, after Dir, keeps the PWD=Dir that exec sets when Env is
 	// nil; AgentNet's own hooks stay out of this session.
@@ -611,7 +608,7 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 	reused := false
 	var key warmKey
 	if plan.ref != nil {
-		key = warmKey{session: plan.ref.ID, person: plan.ref.Person, harness: r.Harness}
+		key = warmKey{session: plan.ref.ID, scope: plan.ref.Scope, person: plan.ref.Person, agent: plan.ref.Agent, harness: r.Harness}
 		if key.person == "" {
 			// A device conversation's session is its verified sender's
 			// reply chain (sessionAncestor): that sender is the asker.
@@ -620,6 +617,8 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 	}
 	handle := ""
 	var spawnErr error
+	var files *warmFileRoot
+	var fingerprint func(*warmFileRoot) string
 	if warmOK {
 		var names []string
 		for _, kv := range perJob {
@@ -629,11 +628,31 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 				names = append(names, kv[0])
 			}
 		}
-		fp := warmFingerprint(r.Harness, plan.ref.Mode, plan.ref.Preset, r.Dir, launch.Path, lookup.args, cmd.Env, names)
+		fingerprint = func(root *warmFileRoot) string {
+			fpArgs := append(slices.Clone(lookup.args), root.args(h)...)
+			if agyACP {
+				fpArgs = append(fpArgs, "acp")
+			}
+			return warmFingerprint(r.Harness, plan.ref.Mode, plan.ref.Preset, r.Dir, launch.Path, fpArgs, cmd.Env, names)
+		}
 		if plan.resume {
-			warmWhy = "no retained process for this session"
-			if old := pool.take(key); old != nil {
-				if ok, why := pool.fits(old, fp, r.Timeout); ok {
+			var old *warmProc
+			old, warmWhy = pool.take(key)
+			if old != nil {
+				ok, why := pool.fits(old, fingerprint(old.files), r.Timeout)
+				if ok && warmFiles {
+					switch {
+					case old.files == nil:
+						ok, why = false, "the retained process has no session file directory"
+					default:
+						var err error
+						if prompt, err = old.files.publish(j.run, prompt); err != nil {
+							ok, why = false, "the retained file directory cannot serve this turn"
+							a.Logf("%s %s: %s: %v", j.Kind, j.ID, why, err)
+						}
+					}
+				}
+				if ok {
 					wp, reused = old, true
 				} else {
 					warmWhy = why
@@ -642,12 +661,38 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 			}
 		} else {
 			warmWhy = "new native session"
+			if plan.note != "" {
+				warmWhy = plan.note
+			}
 		}
+		if !reused && warmFiles {
+			var err error
+			if files, err = newWarmFileRoot(j.run); err == nil {
+				prompt, err = files.publish(j.run, prompt)
+			}
+			if err != nil {
+				if files != nil {
+					err = errors.Join(err, files.end())
+				}
+				warmOK, warmWhy = false, "session file directory unavailable"
+				a.Logf("%s %s: %s: %v", j.Kind, j.ID, warmWhy, err)
+			}
+		}
+	}
+	if warmOK {
+		// The context stops a turn. Only the pool stops a retained process.
+		warmCmd := exec.Command(cmd.Path, cmd.Args[1:]...)
+		warmCmd.Dir, warmCmd.Env = cmd.Dir, cmd.Env
+		cmd = warmCmd
 		handle = protocol.NewID()
 		if reused {
 			handle = wp.handle
 		} else {
-			wp, spawnErr = pool.spawn(cmd, r.Harness, fp, handle)
+			cmd.Args = append(cmd.Args, files.args(h)...)
+			wp, spawnErr = pool.spawn(cmd, key, fingerprint(files), handle, files)
+			if spawnErr != nil && files != nil {
+				spawnErr = errors.Join(spawnErr, files.end())
+			}
 		}
 		for _, kv := range perJob {
 			switch kv[0] {
@@ -662,9 +707,12 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 			}
 		}
 	} else {
+		if h.stdin {
+			cmd.Args = append(cmd.Args, runArgs...)
+		}
 		if pool != nil && plan.resume {
-			if old := pool.take(key); old != nil {
-				old.discard("this turn starts its own process") // never two processes on one session
+			if old, _ := pool.take(key); old != nil {
+				old.discard(warmWhy) // never two processes on one session
 			}
 		}
 		for _, kv := range perJob {
@@ -722,6 +770,40 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		cmd.Stderr = activityWriter{Writer: io.MultiWriter(&stderr, &agyErr), activity: activity, first: first}
 	}
 	var roomBridge *codexRoomBridge
+	// endWarm ends this turn's hold on its warm worker: retained after a
+	// clean answer (keep), otherwise discarded. It runs once.
+	warmEnded := false
+	var releaseWarmVouch func()
+	endWarm := func(keep bool) {
+		if wp == nil || warmEnded {
+			return
+		}
+		warmEnded = true
+		if releaseWarmVouch != nil {
+			releaseWarmVouch()
+		}
+		if err := a.setWarmBinding(wp.handle, "", 0); err != nil {
+			keep = false
+		}
+		wp.out.set(nil)
+		wp.errOut.set(nil)
+		if keep && wp.alive() {
+			wp.turns++
+			if roomBridge != nil {
+				wp.thread, wp.model = roomBridge.thread, roomBridge.modelReport()
+				key.session = plan.ref.ID
+			}
+			if agy != nil {
+				key.session = plan.ref.ID // agy names a new conversation only once it has answered
+			}
+			if pool.release(wp, key) {
+				a.Logf("%s %s: %s session %s kept warm for its next turn", j.Kind, j.ID, r.Harness, key.session)
+			}
+			return
+		}
+		go wp.discard("its turn did not end with a clean answer")
+	}
+	defer endWarm(false) // bridge setup can fail before launch
 	var piBridge *piRPCBridge
 	var claudeBridge *claudeStreamBridge
 	var followupBridge nativeFollowupBridge
@@ -865,40 +947,7 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 	setupMS := time.Since(selectedAt).Milliseconds()
 	launchAt := time.Now()
 	runErr := launchErr
-	// endWarm ends this turn's hold on its warm worker: retained after a
-	// clean answer (keep), otherwise discarded. It runs once.
-	warmEnded := false
-	var releaseWarmVouch func()
-	endWarm := func(keep bool) {
-		if wp == nil || warmEnded {
-			return
-		}
-		warmEnded = true
-		if releaseWarmVouch != nil {
-			releaseWarmVouch()
-		}
-		if err := a.setWarmBinding(wp.handle, "", 0); err != nil {
-			keep = false
-		}
-		wp.out.set(nil)
-		wp.errOut.set(nil)
-		if keep && wp.alive() {
-			wp.turns++
-			if roomBridge != nil {
-				wp.thread, wp.model = roomBridge.thread, roomBridge.modelReport()
-				key.session = plan.ref.ID
-			}
-			if agy != nil {
-				key.session = plan.ref.ID // agy names a new conversation only once it has answered
-			}
-			if pool.release(wp, key) {
-				a.Logf("%s %s: %s session %s kept warm for its next turn", j.Kind, j.ID, r.Harness, key.session)
-			}
-			return
-		}
-		go wp.discard("its turn did not end with a clean answer")
-	}
-	defer endWarm(false)
+	defer endWarm(false) // discard before a bridge waits for its pending writes
 	if wp != nil {
 		var settled <-chan struct{}
 		var begin func()

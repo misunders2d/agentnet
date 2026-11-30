@@ -11,6 +11,10 @@ program, `agentnet`, that is both the laptop client and the Hub.
 
 ## Product rules that code must keep
 
+- **Agents are kept warm** (owner rule, 2026-11-30): a session's native
+  process stays alive between turns for at least 15 minutes idle (currently
+  60); files never force a cold start; every cold start or eviction is logged
+  with its reason.
 - **Ordinary clarification belongs in tagged chat** (owner rule,
   2026-10-22; MEL-497). Missing business information and ordinary choices are
   normal questions tagging the intended person, requester by default. A fresh
