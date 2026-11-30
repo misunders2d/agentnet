@@ -151,8 +151,10 @@ func TestComposerOwnGroupCurrentAttempt(t *testing.T) {
 	}
 	capture("own-running-2-status-1", "running", 2)
 	ref := envelope.Ref{ID: q.LID, Fingerprint: a.Self().Fingerprint()}
-	if _, err = live.RequestFollowup(RequestFollowupDraft{Conv: conv, Ref: ref, ID: protocol.NewID(), Attempt: 1, Body: "Wrong stale attempt"}); err == nil {
-		t.Fatal("stale attempt1 accepted for current2")
+	// A steer for a stale attempt never steers the current attempt2: it goes
+	// to the same agent as its next turn (MEL-745), never "Not sent".
+	if note, e := live.RequestFollowup(RequestFollowupDraft{Conv: conv, Ref: ref, ID: protocol.NewID(), Attempt: 1, Body: "Wrong stale attempt"}); e != nil || !strings.Contains(note, "next message") {
+		t.Fatalf("stale attempt1 for current2 = %q, %v; want next turn", note, e)
 	}
 	if _, err = live.RequestFollowup(RequestFollowupDraft{Conv: conv, Ref: ref, ID: protocol.NewID(), Attempt: 2, Body: "And what is weather tomorrow?"}); err != nil {
 		t.Fatalf("exact attempt2 route: %v", err)
@@ -163,8 +165,8 @@ func TestComposerOwnGroupCurrentAttempt(t *testing.T) {
 	}
 	stage("cancelled", 2, false)
 	capture("own-ended-status-1", "cancelled", 0)
-	if _, err = live.RequestFollowup(RequestFollowupDraft{Conv: conv, Ref: ref, ID: protocol.NewID(), Attempt: 2, Body: "Ended work"}); err == nil {
-		t.Fatal("ended attempt accepted")
+	if note, e := live.RequestFollowup(RequestFollowupDraft{Conv: conv, Ref: ref, ID: protocol.NewID(), Attempt: 2, Body: "Ended work"}); e != nil || !strings.Contains(note, "next message") {
+		t.Fatalf("ended attempt2 = %q, %v; want next turn", note, e)
 	}
 	stage("running", 0, false)
 	capture("own-unverifiable-status-1", "running", 0)
