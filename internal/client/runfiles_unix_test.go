@@ -654,7 +654,7 @@ func sharedFilesOf(t *testing.T, a *Agent, j job) (string, *runDir) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return a.agentSharedFiles(tctx(t), j, info, c), j.run
+	return a.agentSharedFiles(tctx(t), j, c), j.run
 }
 
 // A file copied for a conversation run whose agent may no longer run (here:

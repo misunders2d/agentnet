@@ -1786,7 +1786,8 @@ type ParticipationContext struct {
 	Events    int                 `json:"events"`    // event messages left out (records, not context)
 	Unrelated int                 `json:"unrelated"` // other messages of the DM left out (not granted, not addressed)
 
-	lines []string // Messages as rendered for the agent
+	lines             []string      // Messages as rendered for the agent
+	olderGrantedFiles []ConvMessage // explicit file shares whose text did not fit
 }
 
 // defaultContextBytes bounds the message bodies given to an agent.

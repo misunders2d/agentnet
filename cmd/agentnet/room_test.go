@@ -55,3 +55,20 @@ func TestP6RoomCLIRequiresRunningRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestRoomFileCLIRequiresBoundNativeRun(t *testing.T) {
+	args := []string{"file", strings.Repeat("a", 32), strings.Repeat("b", 64), strings.Repeat("c", 64)}
+	t.Setenv(client.AgentRequestEnv, strings.Repeat("d", 32))
+	t.Setenv(client.AgentAttemptEnv, "1")
+	for _, binding := range []string{"", "delegated"} {
+		if binding == "" {
+			runEnv(t, "", "", "", "")
+		} else {
+			runEnv(t, "1", "", "", binding)
+		}
+		var out bytes.Buffer
+		if err := runRoom(context.Background(), nil, args, &out); err == nil || !strings.Contains(err.Error(), "current admitted native agent request") || out.Len() != 0 {
+			t.Fatalf("unbound file command returned %q, %v", &out, err)
+		}
+	}
+}
