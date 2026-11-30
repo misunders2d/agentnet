@@ -172,6 +172,11 @@ func (a *Agent) sendHumanTurn(ctx context.Context, root protocol.ConvRoot, raw [
 			}
 		}
 	}
+	// Owner rule 2026-11-30: one person's lost, changed or revoked device
+	// never stalls a chat. A reader's host whose key cannot be used now gets
+	// no copy; everyone else's still go. Only the writer's own participation
+	// and a request's executing host still refuse the turn.
+	readerHost := map[string]bool{}
 	for _, scope := range h.Audience {
 		p, err := a.Participation(scope.PID)
 		if err != nil {
@@ -184,13 +189,19 @@ func (a *Agent) sendHumanTurn(ctx context.Context, root protocol.ConvRoot, raw [
 		if !ok {
 			return ConvSent{}, errors.New("human host proof missing")
 		}
+		reader := scope.PID != h.AuthorPID && !(request && p.Host.Address == x.Host.Address)
 		d, ok := host.device(p.Host.Address)
 		if !ok || d.Fingerprint() != p.Host.Fingerprint {
+			if reader {
+				a.Logf("conversation %s: participation %s gets no copy, its host key changed", root.ID(), p.PID)
+				continue
+			}
 			return ConvSent{}, errors.New("human host key changed")
 		}
 		if d.Address != a.Address && !seen[d.Address] {
 			devices = append(devices, d)
 			seen[d.Address] = true
+			readerHost[d.Address] = reader
 		}
 	}
 	if request && x.External { // the outside assistant host reads the addressed request only
@@ -234,11 +245,18 @@ func (a *Agent) sendHumanTurn(ctx context.Context, root protocol.ConvRoot, raw [
 	var seals []sealing
 	for _, device := range devices {
 		key, err := a.sendKey(ctx, device.Address)
+		if err == nil && key.Fingerprint() != device.Fingerprint() {
+			err = errors.New("human recipient key changed")
+			if readerHost[device.Address] {
+				err = errRosterKey
+			}
+		}
+		if err != nil && readerHost[device.Address] && deviceKeyUnusable(err) {
+			a.Logf("conversation %s: reader host %s gets no copy: %v", root.ID(), device.Address, err)
+			continue
+		}
 		if err != nil {
 			return ConvSent{}, err
-		}
-		if key.Fingerprint() != device.Fingerprint() {
-			return ConvSent{}, errors.New("human recipient key changed")
 		}
 		recipient, err := key.Recipient()
 		if err != nil {

@@ -113,6 +113,18 @@ func recordRoomContext(tx *sql.Tx, in envelope.Inner, fp, self string) error {
 
 // roomAudience supplies exact signed consent; labels never confer access.
 func (a *Agent) roomAudience(conv, author string, topic ...string) (*envelope.HumanTurn, error) {
+	return a.roomTurnAudience(conv, author, false, topic...)
+}
+
+// roomReaders is roomAudience for an ordinary message turn: a reader whose
+// public scope is not held here yet gets nothing this turn (owner rule
+// 2026-11-30: one person's lost, changed or revoked device never stalls a
+// chat). Addressed requests keep roomAudience: their target must be proven.
+func (a *Agent) roomReaders(conv, author string, topic ...string) (*envelope.HumanTurn, error) {
+	return a.roomTurnAudience(conv, author, true, topic...)
+}
+
+func (a *Agent) roomTurnAudience(conv, author string, skipPending bool, topic ...string) (*envelope.HumanTurn, error) {
 	infos, err := a.Participations(conv)
 	if err != nil {
 		return nil, err
@@ -127,6 +139,10 @@ func (a *Agent) roomAudience(conv, author string, topic ...string) (*envelope.Hu
 		}
 		scope, err := a.participationScope(context.Background(), p)
 		if err != nil {
+			if skipPending && p.PID != author && errors.Is(err, ErrParticipationScopePending) {
+				a.Logf("conversation %s: participation %s left out of this turn, its public scope is not available here: %v", conv, p.PID, err)
+				continue
+			}
 			return nil, err
 		}
 		events, err := a.store.participationEvents(conv, p.PID)

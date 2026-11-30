@@ -277,6 +277,10 @@ func (a *Agent) conversationPlan(ctx context.Context, conv, authorPID, sourcePID
 			continue
 		}
 		if _, err := a.refreshPerson(ctx, p.Host.Person, false); err != nil {
+			if !own && errors.Is(err, errPersonConflict) {
+				a.Logf("conversation %s: participation %s left out of this turn, its host person record is frozen: %v", conv, p.PID, err)
+				continue
+			}
 			return nil, err
 		}
 		p, err = a.Participation(p.PID)
@@ -304,7 +308,7 @@ func (a *Agent) conversationPlan(ctx context.Context, conv, authorPID, sourcePID
 		}
 		scope, err := a.participationScope(ctx, p) // the public projection: never the invitation's note or grant
 		if err != nil {
-			if own {
+			if own || !errors.Is(err, ErrParticipationScopePending) {
 				return nil, errors.New("human: audience evidence is pending")
 			}
 			a.Logf("conversation %s: participation %s left out of this turn, its public scope is not available here: %v", conv, p.PID, err)
