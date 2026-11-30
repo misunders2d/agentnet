@@ -335,6 +335,9 @@ func addConvInboxTx(tx *sql.Tx, st txStmts, in envelope.Inner, verifiedBy, state
 	if err := bindReplyReceiverInput(tx, in, verifiedBy); err != nil {
 		return "", false, err
 	}
+	if err := eraseLateIn(tx, in.ID); err != nil { // a turn sent before this chat was deleted here (convclear.go)
+		return "", false, err
+	}
 	if _, err := st.exec(tx, eraseArrival, in.ID); err != nil { // a turn deleted here keeps no text (convclear.go)
 		return "", false, err
 	}
