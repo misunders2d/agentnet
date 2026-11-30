@@ -316,7 +316,7 @@ const restarted=new Engine({store:a.store,base:a.base,fetch});Object.assign(rest
  await caps(host,[wire.CapEnv2,wire.CapPerson,wire.CapRoom,wire.CapRequestSteer]);await phone.followupDeliveryGate(strictSaved);
  check((await phone.api('/api/request/followup',{ref,id:strictID,body:strictBody,attempt:3,files})).note.includes('already sent')&&(await phone.store.get('outbox',strictID)).envelope===strictSaved.envelope,'strict uncertain retry retains ID/body/ref/attempt/ciphertext');
  await assert.rejects(()=>phone.api('/api/request/followup',{ref,id:strictID,body:strictBody,attempt:4,files:[]}),/different follow-up/);checks++;
- await assert.rejects(()=>phone.api('/api/request/followup',{ref,id:wire.newID(),body:strictBody,attempt:4,files:[]}),/no longer current/);checks++;
+ {const lateID=wire.newID(),late=await phone.api('/api/request/followup',{ref,id:lateID,body:strictBody,attempt:4,files:[]});const saved=await phone.store.get('outbox',lateID);check(late.note.includes('next message')&&saved&&!saved.followup?.attempt,'a correction whose run ended goes as the next turn, never a dead end');check((await phone.api('/api/request/followup',{ref,id:lateID,body:strictBody,attempt:4,files:[]})).note.includes('already queued'),'late correction retry is idempotent');}
  await phone.post({...strictSaved,state:'queued'});if(phone.outboxPass)await phone.outboxPass;
  check((await phone.store.get('outbox',strictID)).envelope===strictSaved.envelope&&posts.some(raw=>wire.parseEnvelope(raw).id===strictID),'flw2 upgrade releases same signed ciphertext');
  await receive(strictSaved.envelope,host);check((await host.store.get('inbox',strictID)).followup.attempt===3,'actual signed native-target receive retains attempt');

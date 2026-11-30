@@ -4311,18 +4311,21 @@ export class Engine {
     const me=await this.groupRead(checks,"kv","person");
     if(!me||me.state!=="self"||!me.human_keys?.includes(this.fp)||!me.devices.some(d=>d.address===this.address&&d.fingerprint===this.fp)||!await this.directHistory().human(me,r.item.from,r.item.from_key))throw Error("Only the original human can follow up this request.");
     const old=(await this.store.get("outbox",id))||(conv?(await this.authorityRows({conv,lid:id})).find(m=>m.to):null);
-    if(old){if(old.body!==body||(old.conv||"")!==conv||JSON.stringify(old.followup)!==JSON.stringify(ref))throw Error("Send ID already names a different follow-up.");
+    // A correction whose run had ended went as the next turn (attempt 0): MEL-745, never a dead end.
+    const plain={id:ref.id,fingerprint:ref.fingerprint};let late=!!attempt&&JSON.stringify(old?.followup)===JSON.stringify(plain);
+    if(old){if(old.body!==body||(old.conv||"")!==conv||JSON.stringify(old.followup)!==JSON.stringify(ref)&&!late)throw Error("Send ID already names a different follow-up.");
       const saved=old.attachments||[];if(saved.length!==files.length)throw Error("Send ID already has different saved attachments.");
       for(let i=0;i<files.length;i++){const f=files[i],bytes=f.bytes instanceof Uint8Array?f.bytes:new Uint8Array(await f.arrayBuffer());if(wire.safeName(f.name)!==saved[i].name||bytes.length!==saved[i].size||wire.hex(await wire.sha256(bytes))!==saved[i].sha256)throw Error("Send ID already has different saved attachments.");}
-      return attempt?"Correction already sent for the captured run; native acceptance is reported by its host.":"Follow-up already queued; the original request is unchanged.";
+      return attempt&&!late?"Correction already sent for the captured run; native acceptance is reported by its host.":"Follow-up already queued; the original request is unchanged.";
     }
-    if(attempt)await this.followupAttemptCurrent(conv,r,ref);
+    if(attempt)try{await this.followupAttemptCurrent(conv,r,ref);}catch{late=true;attempt=0;ref=plain;}
     const pin=await this.sendKey(r.to);if(pin.pending||pin.fingerprint!==r.key)throw Error("The original target key changed.");
     if(conv){const {c,info}=await this.agentConv(r.item.pid);if(c.id!==conv||info.state!=="active"||info.held||info.host.address!==r.to||info.host.fingerprint!==r.key||(info.agent_id||"")!==(r.item.target?.agent_id||""))throw Error("The original agent participation is no longer active.");
       const members=await this.dmMembers(c);if(members.group&&members.epochs.get(this.fp)!==r.item.target.group_admission)throw Error("The original group admission changed.");
       await this.askAgent({id,pid:r.item.pid,kind:r.item.kind,body,topic:r.item.topic||"",followup:ref,reply_to:replyTo,files});
     } else await this.sendV1({id,queued:true,to:r.to,kind:r.item.kind,body,replyTo,followup:ref,target:r.item.target,files});
     if(attempt)return "Correction sent for the captured run. Native consumption is reported by its host; it cannot start later work.";
+    if(late)return "The run had already finished, so this went to the same agent as its next message.";
     return "Follow-up queued for the same agent. Sending has not proven native acceptance; the host reports whether it was accepted into the current run or remains queued.";
   }
 
