@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { IconAt, IconInfoCircle, IconLock, IconPaperclip, IconSearch, IconCheck } from "@tabler/icons-react";
 import { errorText, type T } from "../api";
 import { useAgentNames, useApp } from "../context";
-import { useStore } from "../store";
+import { useStore, type Store } from "../store";
 import { invitationResult, type InvitationSend, type InvitationTarget } from "../invitation-sends";
 import { AgentAvatar, PersonAvatar } from "../ui/Avatar";
 import { Button } from "../ui/Button";
@@ -32,19 +32,19 @@ const seqs = new WeakMap<object, number>();
 let next = 0;
 const seq = (o: object) => seqs.get(o) ?? (seqs.set(o, ++next), next);
 
-type Invite = { conv: string; selected?: string[]; who?: string; label?: string; topic?: string };
+type Invite = NonNullable<ReturnType<Store["get"]>["invite"]>;
 
 function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
   const store = useApp();
   const [contentReady, setContentReady] = useState(false);
   useEffect(() => {
-    if (!open) return;
+    if (!open || invite.checking) return;
     // Commit the destination and its Close control before directory matching,
     // catalog replies and the full picker compete for its first frame.
     let timer: ReturnType<typeof setTimeout> | undefined;
     const frame = requestAnimationFrame(() => { timer = setTimeout(() => setContentReady(true), 0); });
     return () => { cancelAnimationFrame(frame); if (timer !== undefined) clearTimeout(timer); };
-  }, [open]);
+  }, [open, invite.checking]);
   const submission = useStore(store, s => s.invitationSends?.[invite.conv]);
   const busy = !!submission && !submission.done && !submission.error;
   const o = useStore(store, (s) => s.overview);

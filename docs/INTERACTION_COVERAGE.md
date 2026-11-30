@@ -1738,6 +1738,36 @@ Not covered: the daemon's own time per dismissal (the owner's 10–15 s) is
 not measured; the room no longer waits on it. The phone single-guest bar
 already waits per guest. Human guests' End still uses the room lock.
 
+## Past agents in the room panel — November 30, 2026
+
+Telegram Desktop at [`5ff61571`](https://github.com/telegramdesktop/tdesktop/blob/5ff61571/Telegram/SourceFiles/boxes/peers/edit_participants_box.cpp#L1483-L1493)
+uses distinct Members and Removed lists. Its Removed list offers Add to Group
+through a [participant action](https://github.com/telegramdesktop/tdesktop/blob/5ff61571/Telegram/SourceFiles/boxes/peers/edit_participants_box.cpp#L2104-L2118).
+AgentNet uses that list separation and row-local action in its existing chat
+panel. The removed list becomes a disclosure because it contains past agent
+visits, which can repeat. Comic and Office use the same room component in the
+desktop panel and phone sheet.
+
+| Control | Immediate local feedback | Result and recovery | Rendered case |
+|---|---|---|---|
+| Past agents (N) | Opens or closes the list | Starts closed. Counts distinct agent identities, with their latest past visits ordered newest first. Current and invited agents remain above it. | `TestPastAgentsRendered` opens, closes, and reopens with Space. |
+| Show earlier | Reveals or hides earlier visits | Keeps the timestamp, exposure and dismissal details of each earlier record. | `TestPastAgentsRendered` reveals and hides the duplicate agent's earlier record. |
+| Bring back, latest or earlier visit | Opens the invitation picker with its loading status | Same exact-participation refresh and history preselection. A refresh failure restores the room action with an error, and an agent that has already returned shows its current state. | `TestPastAgentsRendered` holds and rejects a refresh, retries, checks both visits' history selections, and simulates a concurrent return. |
+| Invite again, previously cancelled invite | Opens the same loading picker | Preselects the original agent after refresh. | `TestPastAgentsRendered` cancels one pending picker and opens another to completion. |
+| Close while the picker refreshes | Closes the picker and returns to the room | A late response cannot reopen the picker. | `TestPastAgentsRendered` closes before releasing the held response. |
+
+The dismissal toast's existing Bring back action remains visible after
+confirmation. The fixture checks that opening or closing a picker sends no
+invitation. Its only write is the synthetic dismissal used for the toast check.
+
+Executed on Linux Chromium at 1440 × 900 and 390 × 900, with 10 and 100
+earlier messages plus the same visit records in each run. All eight
+skin/width/history cases passed. Local feedback took 48–195 ms. Releasing
+the held refresh to the preselected picker took 112–200 ms. The four
+collapsed/expanded pairs were inspected. The fixture uses a synthetic host.
+Native engines, live invite delivery and full release qualification were
+outside this run.
+
 ## Big received files wait for a tap — unreleased, November 1
 
 Owner: "large video files (>10Mb) should be offered for download instead of
