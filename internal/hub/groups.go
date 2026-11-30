@@ -142,7 +142,16 @@ func (s *store) putGroupCommit(caller identity.Public, c protocol.GroupCommit, r
 	}
 	// An exact already-stored replay proves custody only. It creates no append
 	// authority after self-removal; a removed device is still refused above.
-	if c.ActorRoster != roster.Hash() || found && !slices.Contains(head.admins, me.Person) {
+	if c.ActorRoster != roster.Hash() {
+		return result, errGroupForbidden
+	}
+	if found && !slices.Contains(head.admins, me.Person) {
+		if appointed, err := groupAppointedIn(tx, c, me, head); err != nil {
+			return result, err
+		} else if !appointed {
+			return result, errGroupForbidden
+		}
+	} else if c.Appointment != nil {
 		return result, errGroupForbidden
 	}
 	if found && (c.Seq != head.seq+1 || c.Prev != head.hash) || !found && (c.Seq != 0 || c.Prev != "") {

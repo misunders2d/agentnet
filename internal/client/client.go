@@ -43,6 +43,13 @@ func (e *KeyChangedError) Error() string {
 
 // Agent is one enrolled agent's local state and Hub connection.
 type Agent struct {
+	// groupAdminAsks: requests from members of groups whose admins are
+	// gone, as the relay last listed them for this relay admin
+	// (groupappoint.go). Read on the relay's push, never by polling.
+	groupAdminAsks struct {
+		sync.Mutex
+		list []protocol.GroupAdminRequestInfo
+	}
 	Address string
 	Logf    func(format string, args ...any)
 

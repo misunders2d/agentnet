@@ -57,6 +57,11 @@ func (l *Live) identityOverview(o *Overview) error {
 				RequestedAt: time.Unix(r.RequestedAt, 0), Expires: time.Unix(r.Expires, 0), State: r.State})
 		}
 	}
+	if asks := l.a.PendingGroupAdminAsks(); len(asks) > 0 {
+		if o.GroupAdminAsks, err = l.groupAdminRequestViews(asks); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

@@ -138,6 +138,8 @@ func (s *Server) Handler() http.Handler {
 	for _, action := range []string{"new", "invite", "decide", "publish", "cancel", "refresh", "manage"} {
 		mux.HandleFunc("POST /api/groups/"+action, s.groups)
 	}
+	mux.HandleFunc("GET /api/groups/admin-requests", s.groupAdminRequests) // relay admins: members of groups whose admins are gone
+	mux.HandleFunc("POST /api/groups/admin-requests", s.groupAdminRequests)
 	mux.HandleFunc("POST /api/team", s.changeTeam)
 	mux.HandleFunc("POST /api/teams/snapshot", s.teamSnapshot)
 	mux.HandleFunc("GET /api/typing", s.typingView)

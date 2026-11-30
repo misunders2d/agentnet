@@ -5623,7 +5623,8 @@ export class Engine {
     }
     const humans=new Map(infos.filter(i=>i.role==="human").map(i=>[i.pid,i])),humanHosts=[...humans.values()].map(i=>i.host);
     const resources=role==="member"&&!frozen?await this.conversationResources(conv):undefined;
-    return {id:conv,kind:"group",title:packet.state.title,peer:{label:packet.state.title,address:"",state:""},role,members,frozen,...(resources?{resources}:{}),created:iso(packet.root.created*1000),mine:packet.root.creator.address===this.address,agents:[...agentCards.values()],guests:infos.filter(i=>i.role==="human").map(i=>this.guestView(i,role==="member")),audience_pending:infos.some(i=>i.role==="human"&&i.state==="active"&&i.held),messages:await Promise.all(messages.map(async m=>{
+    const noAdmin=role==="member"&&!frozen&&await this.groupAdminsGone(packet.state);
+    return {id:conv,kind:"group",title:packet.state.title,peer:{label:packet.state.title,address:"",state:""},role,members,frozen,...(noAdmin?{no_admin:true}:{}),...(resources?{resources}:{}),created:iso(packet.root.created*1000),mine:packet.root.creator.address===this.address,agents:[...agentCards.values()],guests:infos.filter(i=>i.role==="human").map(i=>this.guestView(i,role==="member")),audience_pending:infos.some(i=>i.role==="human"&&i.state==="active"&&i.held),messages:await Promise.all(messages.map(async m=>{
       const here=!m.fp&&!m.history,out=here||!!m.own,event=m.sub==="continuity"?m.body:m.sub==="event"?this.eventText(m.body,null,members,humans.get(m.pid)||false,{originals:members,member:role==="member"}):"",fp=m.fp||m.claimed_key||this.fp,ev=m.sub==="event"?this.eventFields(m.body,members,humanHosts):null;
       const targetPerson=await this.personOfFp(fp,read),rel=ctls.filter(x=>x.ref?.id===m.lid&&x.ref.fingerprint===fp&&x.sub!==wire.SubDecision);
       const view=event||m.excerpt_pid?{can:[],reactions:[]}:this.controlsOn(rel,targetPerson,x=>x.person||"",personLabel,p=>p===this.me.person,undefined,pid=>infos.find(i=>i.pid===pid)?.host?.label||"");
@@ -5917,9 +5918,97 @@ export class Engine {
     return {older:false,ops};
   }
 
+  // Owner decision A (2026-11-30): a group whose admins are all gone gets a
+  // new one when a member asks and a relay admin approves. The relay checks
+  // the approver and that the admins are gone; members check the signed
+  // appointment (wire.verifyGroupAppointed). Mirrors client/groupappoint.go.
+  async groupAdminsGone(state) {
+    const admins=wire.groupAdmins(state);
+    if(!admins.length||admins.includes(this.me?.person))return false; // cheap: most groups stop here or at the first live admin
+    let revoked=null,aliases=null;
+    for(const p of admins){
+      const r=await this.store.get("persons",p);
+      revoked||=new Set((await this.store.prefix("kv","revoked-device/")).map(d=>d.address+"/"+d.fingerprint));
+      if(r&&r.state!=="self"&&r.devices?.length&&r.devices.every(d=>revoked.has(d.address+"/"+d.fingerprint)))continue;
+      aliases||=await this.logicalPersons();
+      const to=aliases.get(p);if(to&&to!==p)continue; // signed in again: the old identity no longer administrates
+      return false;
+    }
+    return true;
+  }
+  async requestGroupAdmin(conv) {
+    const packet=await this.groupCurrentState(conv), me=await this.store.get("kv","person");
+    if(!me)throw Error("This device has no person yet.");
+    const effective=await wire.effectiveGroupMembers(packet.state,packet.withdrawals||[]), own=effective.find(m=>m.person===me.person);
+    let replaces="";
+    if(own){if(own.admin)throw Error("You are already an admin of this group.");}
+    else {const aliases=await this.logicalPersons();replaces=effective.find(m=>m.admin&&aliases.get(m.person)===me.person)?.person||"";if(!replaces)throw Error("Only a member can ask for a new admin.");}
+    const bootstrap=packet.root.creator.fingerprint;
+    try{await this.call("POST","/v1/groups/"+conv+"/admin-request",{bootstrap,...(replaces?{replaces}:{})});}
+    catch(e){if(e.code==="group_has_admin")throw Error("An admin of this group can still use AgentNet: ask them instead.");throw e;}
+    await put(this.store,"kv","group-admin-ask/"+conv,{conv,bootstrap});this.changed();
+  }
+  async groupAdminRequests() {
+    const list=await this.call("GET","/v1/admin/group-requests");
+    return Promise.all((Array.isArray(list)?list:[]).map(r=>this.groupAdminRequestView(r)));
+  }
+  async groupAdminRequestView(r) {
+    const p=r.person===this.me?.person?this.me:await this.store.get("persons",r.person), listed=this.members.list.find(m=>m.address===r.address);
+    return {conv:r.conv,bootstrap:r.bootstrap,person:{person:r.person,address:r.address,label:p?.label||listed?.person?.label||r.address,...(p?.email?{email:p.email}:{}),state:p?.state||"listed"},...(r.replaces?{returning:true}:{}),created:iso(r.created*1000)};
+  }
+  async decideGroupAdminRequest(d) {
+    if(!d||typeof d!=="object"||typeof d.approve!=="boolean")throw Error("Choose approve or decline explicitly.");
+    let list=this.groupAdminAsks||[];try{list=await this.call("GET","/v1/admin/group-requests");}catch{}
+    const r=(list||[]).find(x=>x.conv===d.conv&&x.bootstrap===d.bootstrap&&x.person===d.person);
+    if(!r)throw Error("This request is no longer waiting: the group changed or another admin answered it.");
+    const body={conv:r.conv,bootstrap:r.bootstrap,person:r.person,approve:d.approve};
+    if(d.approve){const me=await this.store.get("kv","person");body.appointment=JSON.parse(wire.groupAppointmentJSON(await wire.signGroupAppointment(this.keys,{conv:r.conv,realm:r.realm,bootstrap:r.bootstrap,seq:r.seq,prev:r.prev,person:r.person,replaces:r.replaces||"",by_person:me.person,by_roster:me.hash,by:this.fp})));}
+    await this.call("POST","/v1/admin/group-requests",body);
+    this.groupAdminAsks=(this.groupAdminAsks||[]).filter(x=>!(x.conv===r.conv&&x.bootstrap===r.bootstrap&&x.person===r.person));this.changed();
+    return {recorded:true};
+  }
+  // On the relay's member-list push (never a timer): a relay admin rereads the
+  // waiting requests; a member finishes an approved appointment.
+  async finishGroupAdminAsks() {
+    if(this.groupAdminRun){this.groupAdminAgain=true;return this.groupAdminRun;}
+    const run=(async()=>{do{this.groupAdminAgain=false;
+      const self=this.members.list.find(m=>m.address===this.address);let list=[];
+      if(self?.admin){try{list=await this.call("GET","/v1/admin/group-requests")||[];}catch{list=this.groupAdminAsks||[];}}
+      if(JSON.stringify(list)!==JSON.stringify(this.groupAdminAsks||[])){this.groupAdminAsks=list;this.changed();}
+      for(const ask of await this.store.prefix("kv","group-admin-ask/")){
+        let info;
+        try{info=await this.call("GET","/v1/groups/"+ask.conv+"/admin-request?creator="+encodeURIComponent(ask.bootstrap));}
+        catch(e){if(e.status===404)await put(this.store,"kv","group-admin-ask/"+ask.conv,undefined);continue;}
+        if(info.state==="pending")continue;
+        if(info.state==="approved"){try{await this.appointSelf(ask.conv,info);}catch(e){if(retryable(e))continue;}}
+        await put(this.store,"kv","group-admin-ask/"+ask.conv,undefined);this.changed();
+      }
+    }while(this.groupAdminAgain);})();
+    this.groupAdminRun=run;
+    try{return await run;}finally{if(this.groupAdminRun===run)this.groupAdminRun=null;}
+  }
+  // The one transition an appointment allows: this person becomes the only
+  // admin, taking their own earlier slot if they signed in again.
+  async appointSelf(conv, info) {
+    const current=await this.groupCurrentState(conv), me=await this.store.get("kv","person"), a=wire.parseGroupAppointment(info.appointment||{});
+    if(current.state.seq+1!==a.seq||await wire.groupStateHash(current.state)!==a.prev)throw Error("The group changed since the request; ask again.");
+    if(!me||a.person!==me.person)throw Error("The appointment names another person.");
+    const state=structuredClone(current.state);
+    if(a.replaces){
+      const i=state.members.findIndex(m=>m.person===a.replaces);if(i<0)throw Error("The earlier slot is gone; ask again.");
+      const admission=await wire.signGroupAdmission(this.keys,{conv,realm:current.root.realm,person:me.person,roster:me.hash,seq:a.seq,prev:a.prev,history:state.members[i].admission.history||null,by:this.fp});
+      state.members[i]={person:me.person,roster:me.hash,admin:false,admission};state.members.sort((x,y)=>x.person<y.person?-1:x.person>y.person?1:0);
+    }
+    for(const m of state.members)m.admin=m.person===me.person;
+    state.seq=a.seq;state.prev=a.prev;state.actor=me.person;state.actor_roster=me.hash;state.by=this.fp;state.appointment=a;
+    const withdrawals=[];for(const w of current.withdrawals||[]){const m=wire.groupMember(state,w.person);if(m&&!m.admin&&await wire.groupAdmissionHash(m.admission)===w.admission)withdrawals.push(w);}
+    await this.publishGroupPacket({root:current.root,proof:null,state:await wire.signGroupState(this.keys,state),withdrawals},null,[]);
+  }
+
   async manageGroup(change) {
-    if(!change||typeof change!=="object"||Array.isArray(change)||Object.keys(change).some(k=>!["conv","action","title","person"].includes(k))||!["rename","promote","demote","remove","leave"].includes(change.action))throw Error("Unknown group action.");
-    if(change.action==="rename"?change.person:change.action==="leave"?change.person||change.title:change.title||!change.person)throw Error("Group action has unexpected target fields.");
+    if(!change||typeof change!=="object"||Array.isArray(change)||Object.keys(change).some(k=>!["conv","action","title","person"].includes(k))||!["rename","promote","demote","remove","leave","ask-admin"].includes(change.action))throw Error("Unknown group action.");
+    if(change.action==="rename"?change.person:change.action==="leave"||change.action==="ask-admin"?change.person||change.title:change.title||!change.person)throw Error("Group action has unexpected target fields.");
+    if(change.action==="ask-admin"){await this.requestGroupAdmin(change.conv);return {queued:false};}
     // The person's "My agents" room keeps its name and its person: their
     // agents find it by name (owner, 2026-11-27; client.ErrBuiltInGroup).
     if((change.action==="rename"||change.action==="leave")&&await this.builtInGroup(change.conv))throw Error("My agents is your built-in group for your own agents: it can't be renamed or left.");
@@ -6206,7 +6295,7 @@ export class Engine {
         for(const device of p.devices) {const pin=device.address===this.address?null:await this.groupDevicePin(device,checks);if(pin?.skip)continue;if(pin)add(await this.pubOf(pin));} // a changed key never reads it; the others do
       }
       const ciphertext=await encryption.encrypt(new TextEncoder().encode(wire.groupContextJSON(packet)));
-      record=await wire.signGroupCommit(this.keys,{v:1,conv,realm:packet.state.realm,bootstrap:packet.root.creator.fingerprint,seq:packet.state.seq,prev:packet.state.prev,hash:await wire.groupStateHash(packet.state),admins:wire.groupAdmins(packet.state),writer:this.address,actor:me.person,actor_roster:me.hash,ciphertext});
+      record=await wire.signGroupCommit(this.keys,{v:1,conv,realm:packet.state.realm,bootstrap:packet.root.creator.fingerprint,seq:packet.state.seq,prev:packet.state.prev,hash:await wire.groupStateHash(packet.state),admins:wire.groupAdmins(packet.state),writer:this.address,actor:me.person,actor_roster:me.hash,ciphertext,...(packet.state.appointment?{appointment:packet.state.appointment}:{})});
       await this.store.write([{s:"kv",k:pendingKey,v:{type:"group-publication",conv,seq:packet.state.seq,record:wire.groupCommitJSON(record),context:wire.groupContextJSON(packet),invitation,...(terminal?{terminal}:{})}}],checks);
     }
     let result;
@@ -6979,8 +7068,11 @@ export class Engine {
 
   async groupResolver(root, records, packet, old, checks, extraRefs = [], admission = null) {
     const refs = [{ person: root.creator.person, roster: root.creator.roster }, ...records.map((c) => ({ person: c.actor, roster: c.actor_roster })), ...extraRefs];
+    // A relay admin's appointment names its signer's roster (wire.verifyGroupAppointment).
+    for (const c of records) if (c.appointment) refs.push({ person: c.appointment.by_person, roster: c.appointment.by_roster });
     if (packet) refs.push({ person: packet.state.actor, roster: packet.state.actor_roster }, ...packet.state.members,
       ...(packet.withdrawals || []), ...(old.pending || []).map(wire.parseGroupWithdrawal));
+    if (packet?.state.appointment) refs.push({ person: packet.state.appointment.by_person, roster: packet.state.appointment.by_roster });
     const raw = { ...(old.rosters || {}) }, rosters = new Map(), people = new Map();
     for (const person of new Set(refs.map((r) => r.person))) {
       if (person === this.me?.person) this.me = (await this.store.get("kv", "person")) || this.me;
@@ -8888,6 +8980,7 @@ export class Engine {
       this.members = { listed: "listed", current: true, at: this.now(), list: Array.isArray(m.members) ? m.members : [], truncated: !!m.truncated, discovery_generation: Number.isSafeInteger(m.discovery_generation) && m.discovery_generation >= 0 ? m.discovery_generation : 0 };
       await this.keepMemberFacts(m);
       this.reconcileRevokedRecipients().catch(() => {});
+      this.finishGroupAdminAsks().catch(() => {});
       // A member's person reference that is ahead of the step pinned here is
       // followed (verified step by step); others' claimed names are read
       // once per step for the people list, never trusted.
@@ -10793,7 +10886,7 @@ export class Engine {
       groups:true, group_invitations:await this.groupInvitations(),
       person: this.personView(this.me, this.me ? { published: !!this.me.published } : undefined) || undefined, people, dms, ...((myAgents||myAgentsDeleted) ? { my_agents: (myAgents||myAgentsDeleted).id } : {}),
       // A browser is always a person's device (never a service).
-      role: this.me ? "person" : "unset", link, links: asks.length ? asks : undefined, history: history.length ? history : undefined,
+      role: this.me ? "person" : "unset", link, links: asks.length ? asks : undefined, group_admin_asks: this.groupAdminAsks?.length ? await Promise.all(this.groupAdminAsks.map(r => this.groupAdminRequestView(r))) : undefined, history: history.length ? history : undefined,
     };
     if(collectUnread&&(!this.unreadIndex||this.unreadIndex.seq<=capturedSeq))this.unreadIndex={seq:capturedSeq,rows:unreadRows,sorted:false};
     return overview;
@@ -13451,6 +13544,7 @@ export class Engine {
     case "/api/groups/refresh": return this.refreshGroup(body);
     case "/api/groups/publish": return this.publishGroupInvitation(body.id);
     case "/api/groups/manage": return this.manageGroup(body);
+    case "/api/groups/admin-requests": return body===undefined?this.groupAdminRequests():this.decideGroupAdminRequest(body);
     case "/api/reply-sessions": {
       if (body !== undefined) throw Error("Receiver catalog is read only.");
       const address = u.searchParams.get("host"), fingerprint = u.searchParams.get("host_key");

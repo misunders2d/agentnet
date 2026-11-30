@@ -51,6 +51,7 @@ const (
 	convFetch                         // keep received conversation files (historyfiles.go)
 	convRecipients                    // continue bounded exact revocation discovery
 	convRetryHeld                     // restart the held look, keep deferred history
+	convGroupAdmin                    // finish a group admin appointment a relay admin approved (groupappoint.go)
 )
 
 // proofPage bounds the held messages looked at in one sync.
@@ -221,6 +222,9 @@ func (a *Agent) convSync(ctx context.Context) {
 				a.kick()
 			}
 		}
+	}
+	if work&convGroupAdmin != 0 {
+		a.finishGroupAdminAsks(ctx)
 	}
 	if work&convRelease != 0 {
 		a.releaseConv(ctx, feats)

@@ -5,7 +5,7 @@
 // already saved, and no role grants anyone tasks for an agent.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
-import { IconCrown, IconDoorExit, IconDotsVertical, IconPencil, IconUserMinus } from "@tabler/icons-react";
+import { IconCrown, IconDoorExit, IconDotsVertical, IconPencil, IconUserMinus, IconUserQuestion } from "@tabler/icons-react";
 import { errorText, type T } from "../api";
 import { useApp } from "../context";
 import { useStore, type PendingGroupChange } from "../store";
@@ -14,7 +14,7 @@ import { usePortal } from "../owned";
 import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 
-export type GroupAction = "rename" | "promote" | "demote" | "remove" | "leave";
+export type GroupAction = "rename" | "promote" | "demote" | "remove" | "leave" | "ask-admin";
 
 /** The group's title limit, as the old app and the signed group state keep it. */
 const TITLE_MAX = 64;
@@ -55,6 +55,8 @@ export function GroupChangeSheet({ open, onOpenChange, t, action, member }: {
       body: "They stop getting new messages once the change reaches them. Anything they already saved stays with them: it can’t be taken back." },
     leave: { title: "Leave " + group + "?", ok: "Leave group", danger: true,
       body: "You stop getting its messages once the others get your departure. What’s on your devices stays. If you’re its last admin, make someone else admin first." },
+    "ask-admin": { title: "Ask to become " + group + "’s admin?", ok: "Ask relay admin",
+      body: "Every admin of this group deleted their account or lost all their devices. A relay admin gets your request. Once they say yes, you become the group’s admin. They can’t read the group." },
   };
   const w = words[action];
 
@@ -103,7 +105,8 @@ function groupChangeLabel(p: PendingGroupChange) {
   const name = who ? personName(who) : "Member";
   return ({ rename: "Name: “" + p.change.title + "”", promote: name + ": admin requested",
     demote: name + ": member role requested", remove: name + ": removal requested",
-    leave: "You chose to leave “" + (p.original.title || "this group") + "”" })[p.change.action] || "Group change requested";
+    leave: "You chose to leave “" + (p.original.title || "this group") + "”",
+    "ask-admin": "You asked a relay admin to make you admin" })[p.change.action] || "Group change requested";
 }
 
 function GroupChangeCard({ p }: { p: PendingGroupChange }) {
@@ -121,8 +124,9 @@ function GroupChangeCard({ p }: { p: PendingGroupChange }) {
   return <div role={p.error ? "alert" : "status"} className="rounded-xl border border-hairline bg-surface p-3 text-sm">
     {p.change.action !== "leave" && <p className="text-muted">{p.original.title || "Group"}</p>}
     <p className="font-semibold">{groupChangeLabel(p)}</p>
-    <p className="mt-1 text-muted">{p.error ? "Could not confirm this change. " + p.error : p.saved
-      ? (p.queued ? "Saved locally; delivery is pending. " : "Saved. ") + "Checking the current group…"
+    <p className="mt-1 text-muted">{p.error ? "Could not confirm this change. " + p.error : p.change.action === "ask-admin"
+      ? p.saved ? "Asked. You become admin once a relay admin says yes." : "Asking a relay admin…"
+      : p.saved ? (p.queued ? "Saved locally; delivery is pending. " : "Saved. ") + "Checking the current group…"
       : "Saving this change… Roles and membership are not confirmed yet."}</p>
     {error && <p role="alert" className="text-danger">{error}</p>}
     {(p.saved || p.error) && <Button size="sm" variant="ghost" disabled={checking} onClick={() => void check()}>{checking ? "Checking group…" : "Check group change"}</Button>}
@@ -167,9 +171,14 @@ export function MemberMenu({ t, member, me, onPick }: { t: T.DMThread; member: T
 /** GroupFooter: "Rename group…" for an admin and "Leave group…" for anyone
  * in it; the built-in "My agents" group says what it is instead (its agents
  * find it by name, so it keeps it: owner, 2026-11-27). */
-export function GroupFooter({ admin, builtIn = false, onPick }: { admin: boolean; builtIn?: boolean; onPick: (a: GroupAction) => void }) {
+export function GroupFooter({ admin, builtIn = false, noAdmin = false, onPick }: { admin: boolean; builtIn?: boolean; noAdmin?: boolean; onPick: (a: GroupAction) => void }) {
   return (
     <div className="mt-2.5 flex flex-wrap gap-2">
+      {/* Every admin is gone (owner decision A, 2026-11-30): a member asks a relay admin. */}
+      {noAdmin && !admin && !builtIn && <div className="w-full" data-no-admin>
+        <p className="mb-2 text-[14px] text-text-2">This group has no admin: each one deleted their account or lost all their devices.</p>
+        <Button size="sm" variant="outline" icon={<IconUserQuestion size={18} />} onClick={() => onPick("ask-admin")}>Ask relay admin…</Button>
+      </div>}
       {admin && !builtIn && <Button size="sm" variant="outline" icon={<IconPencil size={18} />} onClick={() => onPick("rename")}>Rename group…</Button>}
       {builtIn ? <p className="w-full text-[13px] text-muted" data-built-in-group>{BUILT_IN_NOTE}</p>
         : <Button size="sm" variant="danger" icon={<IconDoorExit size={18} />} onClick={() => onPick("leave")}>Leave group…</Button>}

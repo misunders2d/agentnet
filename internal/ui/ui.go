@@ -120,10 +120,13 @@ type Overview struct {
 	// device's own request to join its person while it is not done, new
 	// devices asking to join this person (approved here, by a person), and
 	// the chats being copied to newly added devices.
-	Role    string        `json:"role,omitempty"`
-	Link    *LinkState    `json:"link,omitempty"`
-	Links   []LinkRequest `json:"links,omitempty"`
-	History []HistoryCopy `json:"history,omitempty"`
+	Role  string        `json:"role,omitempty"`
+	Link  *LinkState    `json:"link,omitempty"`
+	Links []LinkRequest `json:"links,omitempty"`
+	// GroupAdminAsks: members of groups whose admins are all gone ask this
+	// relay admin to make them the group's admin (owner decision A).
+	GroupAdminAsks []GroupAdminRequestView `json:"group_admin_asks,omitempty"`
+	History        []HistoryCopy           `json:"history,omitempty"`
 
 	// The workspace as people see it (MEL-524): the name its admin set and
 	// the relay's host name, the fallback when none is set.
@@ -514,7 +517,8 @@ type DMThread struct {
 	Kind            string                        `json:"kind,omitempty"`
 	Title           string                        `json:"title,omitempty"`
 	Members         []GroupMemberView             `json:"members,omitempty"`
-	Role            string                        `json:"role,omitempty"` // visitor context confers no ordinary room actions
+	NoAdmin         bool                          `json:"no_admin,omitempty"` // every group admin is gone: a member may ask a relay admin (GroupAdminAsks)
+	Role            string                        `json:"role,omitempty"`     // visitor context confers no ordinary room actions
 	ID              string                        `json:"id"`
 	Peer            PersonView                    `json:"peer"`
 	Created         time.Time                     `json:"created"`

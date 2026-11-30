@@ -11,8 +11,8 @@ import { incomingGroupInvites } from "./RoomPanel.model";
 // the same way. An invitation card also reads its chat once, to name what
 // your agent would see there.
 import { useLayoutEffect, useRef, useState } from "react";
-import { IconDeviceMobile, IconUsersGroup } from "@tabler/icons-react";
-import type { T } from "../api";
+import { IconDeviceMobile, IconUserQuestion, IconUsersGroup } from "@tabler/icons-react";
+import { errorText, type T } from "../api";
 import { useAgentNames, useApp } from "../context";
 import { agentName, askerWords, firstLine, isRunningElsewhere, isWorkingItem, isWorkingReview, when } from "../model";
 import { focusedIn } from "../owned";
@@ -34,6 +34,7 @@ export { ApprovalCard } from "./Approvals.card";
 
 const groupInvites = (o: T.Overview) => incomingGroupInvites(o.group_invitations);
 const deviceAsks = (o: T.Overview) => (o.links || []).filter((l) => l.state === "pending");
+const groupAdminAsks = (o: T.Overview) => o.group_admin_asks || [];
 const reviewAsks = (o: T.Overview) => (o.review || []).filter((r) => !r.notice && !isWorkingReview(r));
 
 /** needsYouCount: unresolved items needing attention on this device, as the overview
@@ -44,7 +45,7 @@ const reviewAsks = (o: T.Overview) => (o.review || []).filter((r) => !r.notice &
 export function needsYouCount(o: T.Overview | null, local = false): number {
   if (!o) return 0;
   const native = (o.review || []).filter(r => r.notice).reduce((count,r) => count + (r.report?.items || []).filter(x => x.native && !x.result && (x.native.expires === 0 || x.native.expires > Date.now())).length,0);
-  return native + decidable(o).length + reviewAsks(o).length + groupInvites(o).length + deviceAsks(o).length + heldDecisionPeers(o, local).size;
+  return native + decidable(o).length + reviewAsks(o).length + groupInvites(o).length + deviceAsks(o).length + groupAdminAsks(o).length + heldDecisionPeers(o, local).size;
 }
 
 /** useNeedsYou: the one count of what waits for you, for the Review badge, the
@@ -126,6 +127,7 @@ export function OksView() {
     }
     for (const g of groupInvites(o)) items.push({ key: "g:" + g.id, at: "", node: <GroupRow g={g} o={o} /> });
     for (const l of deviceAsks(o)) items.push({ key: "d:" + l.id, at: l.requested_at, node: <DeviceRow l={l} /> });
+    for (const a of groupAdminAsks(o)) items.push({ key: "a:" + a.conv + ":" + a.person.person, at: a.created, node: <GroupAdminRow a={a} /> });
     items.sort(newestFirst);
     elsewhere.sort(newestFirst);
     unreported.sort(newestFirst);
@@ -288,6 +290,49 @@ function GroupRow({ g, o }: { g: T.GroupInvitationView; o: T.Overview }) {
           <Button variant="outline" size="sm" disabled={busy} onClick={() => decide(false)}>No thanks</Button>
         </div>
       </Body>
+    </Card>
+  );
+}
+
+/** GroupAdminRow: a member of a group whose admins are all gone asks this
+ *  relay admin to make them its admin (owner decision A, 2026-11-30). The
+ *  card leaves at once on a decision and comes back if the relay refuses it. */
+function GroupAdminRow({ a }: { a: T.GroupAdminRequestView }) {
+  const store = useApp();
+  const land = useLand();
+  const [sure, setSure] = useState(false);
+  const [gone, setGone] = useState(false);
+  const [error, setError] = useState("");
+  const name = a.person.label || "A member";
+  const decide = (approve: boolean) => {
+    setGone(true); setError(""); land();
+    void store.api.decideGroupAdmin({ conv: a.conv, bootstrap: a.bootstrap, person: a.person.person || "", approve })
+      .then(() => { void store.refetch(); })
+      .catch((e) => { if (store.isActive()) { setGone(false); setError(errorText(e)); } });
+  };
+  if (gone) return null;
+  return (
+    <Card>
+      <span className="grid size-10 shrink-0 place-items-center rounded-full bg-guest-bg text-guest-ink stroke" aria-hidden="true"><IconUserQuestion size={20} /></span>
+      <Body tag={<Tag tone="muted">Group admin</Tag>} at={a.created} title={<>{name} asks to become a group’s admin</>}
+        meta={a.returning ? "They signed in again and want their own admin role back. Every admin of the group is gone." : "Every admin of that group deleted their account or lost all their devices. You can’t read the group; this only makes them its admin."}>
+        {error && <p role="alert" className="mt-2 text-danger">{error}</p>}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="act" size="sm" onClick={() => setSure(true)}>Make admin</Button>
+          <Button variant="outline" size="sm" onClick={() => decide(false)}>Decline</Button>
+        </div>
+      </Body>
+      <ConfirmSheet open={sure} onOpenChange={setSure} title={"Make " + name + " the group’s admin?"}
+        body="They can then add and remove people, rename the group and choose other admins. The relay refuses this if an admin can still use AgentNet."
+        confirm="Make admin" onConfirm={() => decide(true)}>
+        <div className="pt-2">
+          <Details>
+            {a.person.email && <Row k="Email">{a.person.email}</Row>}
+            <Row k="Device">{a.person.address}</Row>
+            <Row k="Asked">{new Date(a.created).toLocaleString()}</Row>
+          </Details>
+        </div>
+      </ConfirmSheet>
     </Card>
   );
 }

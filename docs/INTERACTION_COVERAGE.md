@@ -4876,3 +4876,31 @@ several peers says "Others keep their copies." (Go `DeviceChatNote`, engine
 marks its deletions told (no other device exists to tell; a device linked
 later gets them from `replayErased`), so a content change no longer
 re-sweeps them.
+
+## A group with no admin left: Ask relay admin, Make admin, Decline (owner decision A, 2026-11-30)
+
+Reused pattern: the existing group change flow (GroupChangeSheet, shared
+pending card, Try again, held write; `group_changes_rendered.cjs`) for the
+member's request, and the device approval row on Approvals
+(`device_decisions_rendered.cjs`: hide at once, restore with the error) for
+the relay admin's answer. No new interaction pattern.
+
+Controls, each executed with trusted clicks in `group_admin_ask_rendered.cjs`
+(actual Store, RoomPanel and OksView; 1440 px and 390 px; held and refused
+writes; invented data):
+
+| Control | Local feedback | Measured (click to visible) |
+|---|---|---|
+| Members panel "Ask relay admin…" (only when every admin is gone; absent while one has a working device) | sheet opens | 275 / 38 ms |
+| Sheet "Ask relay admin" | "Asking a relay admin…" card; role unchanged | 61 / 52 ms |
+| Refused request → "Try group change again" | error alert, then "Asked. You become admin once a relay admin says yes." | — |
+| Approvals "Decline" | card leaves; returns with the relay's error | 248 / 238 ms |
+| Approvals "Make admin" | confirm sheet with Details (email, device, time) | 58 / 49 ms |
+| Confirm "Make admin" | card leaves; Needs attention count drops once recorded | 33 / 33 ms |
+
+The member's role changes only when the newer signed group state arrives
+(then the card leaves and "Rename group…" appears); an unrelated draft is kept
+throughout. Not executed here: the real WebKitGTK/WebView2 app and Android;
+the full relay round trip is covered by Go tests
+(`TestGroupAdminAppointedAfterAdminGone`, `TestGroupAdminRecoveredTakesOwnSlot`)
+and the Go/browser parity check (`TestBrowserGroupAppointmentMatchesGo`).

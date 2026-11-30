@@ -113,6 +113,8 @@ export function api(host: Host) {
     cancelGroup: (id: string) => post<{ cancelled: boolean }>("/api/groups/cancel", { id }),
     refreshGroup: (id: string) => post<T.GroupInvitationView>("/api/groups/refresh", { id }),
     manageGroup: (c: T.GroupChange) => post<T.GroupChangeResult>("/api/groups/manage", c),
+    // A relay admin answers a member of a group whose admins are all gone.
+    decideGroupAdmin: (d: T.GroupAdminDecisionDraft) => post<{ recorded: boolean }>("/api/groups/admin-requests", d),
 
     // Messages
     react: (c: T.ControlAction) => post<{ note: string }>("/api/message/react", c),

@@ -49,6 +49,9 @@ func (a *Agent) groupResolver(ctx context.Context, packet GroupContext) (protoco
 	add(packet.Root.Creator.Person, packet.Root.Creator.Roster)
 	for _, s := range append(append([]protocol.GroupState{}, packet.Proof...), packet.State) {
 		add(s.Actor, s.ActorRoster)
+		if a := s.Appointment; a != nil {
+			add(a.ByPerson, a.ByRoster)
+		}
 		for _, m := range s.Members {
 			add(m.Person, m.Roster)
 			add(m.Admission.Person, m.Admission.Roster)
@@ -223,7 +226,7 @@ func (a *Agent) BuildGroupCommit(ctx context.Context, packet GroupContext) (prot
 		return out, err
 	}
 	s := packet.State
-	out = protocol.GroupCommit{Bootstrap: packet.Root.Creator.Fingerprint, V: 1, Conv: s.Conv, Realm: s.Realm, Seq: s.Seq, Prev: s.Prev, Hash: s.Hash(), Admins: s.Admins(), Writer: a.Address, Actor: s.Actor, ActorRoster: s.ActorRoster, Ciphertext: ciphertext.Bytes()}
+	out = protocol.GroupCommit{Bootstrap: packet.Root.Creator.Fingerprint, V: 1, Conv: s.Conv, Realm: s.Realm, Seq: s.Seq, Prev: s.Prev, Hash: s.Hash(), Admins: s.Admins(), Writer: a.Address, Actor: s.Actor, ActorRoster: s.ActorRoster, Ciphertext: ciphertext.Bytes(), Appointment: s.Appointment}
 	out.Sign(a.id.Sign)
 	return out, out.Validate()
 }
@@ -1046,6 +1049,9 @@ func (a *Agent) SignGroupState(ctx context.Context, packet GroupContext) (GroupC
 	}
 	if packet.State.Seq == 0 && (packet.Root.Creator.Person != self.roster.Person || packet.Root.Creator.Roster != self.roster.Hash()) {
 		return packet, errors.New("group: bootstrap creator roster changed; rebuild root and obtain fresh consent")
+	}
+	if a := packet.State.Appointment; a != nil && a.Seq != packet.State.Seq {
+		packet.State.Appointment = nil // an appointment binds one transition, never the next ones
 	}
 	packet.State.Actor = self.roster.Person
 	packet.State.ActorRoster = self.roster.Hash()
