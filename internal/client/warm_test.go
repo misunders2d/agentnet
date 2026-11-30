@@ -1,11 +1,16 @@
 package client
 
 import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -104,7 +109,16 @@ func TestWarmWorkerContinuesSameSession(t *testing.T) {
 				t.Fatalf("no saved session: %+v", ref)
 			}
 			ageIdleWorker(t, pool, 35*time.Minute)
-			q2 := convAsk(t, w.alice, conv, pid, "second")
+			path := filepath.Join(t.TempDir(), "second.bin")
+			if err := os.WriteFile(path, []byte{0, 7, 0xfe}, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			sent, err := w.alice.AskAgent(tctx(t), pid, envelope.KindQuestion, "second", OutgoingFile{Path: path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			q2 := sent.ID
+			replyAt(t, w.alice, conv, q2)
 			warm := time.Duration(pool.lastTurn.Load())
 			if runs := st.runs(); len(runs) != 1 || pool.spawns.Load() != 1 {
 				t.Fatalf("the second message started another process: %v (spawns %d)", runs, pool.spawns.Load())
@@ -112,12 +126,12 @@ func TestWarmWorkerContinuesSameSession(t *testing.T) {
 			if r2 := sessionOf(t, w.bob, q2); r2 == nil || r2.ID != ref.ID {
 				t.Fatalf("second turn's session %+v, want %s", r2, ref.ID)
 			}
-			if name != "codex" && !strings.Contains(st.prompt(), "second") {
+			if name != "codex" && !strings.Contains(st.prompt(), "Selected file \"second.bin\"") {
 				t.Fatalf("the live process did not get the second turn: %q", st.prompt())
 			}
 			if name == "codex" {
 				raw, _ := os.ReadFile(st.log + ".prompt")
-				if !strings.Contains(string(raw), "second") {
+				if !strings.Contains(string(raw), "second.bin") {
 					t.Fatalf("the live app-server did not get the second turn: %q", raw)
 				}
 				rpc, _ := os.ReadFile(st.log + ".rpc")
@@ -143,6 +157,11 @@ func TestWarmWorkerExpiresAfterAnHourIdle(t *testing.T) {
 	ref := sessionOf(t, w.bob, q1)
 	if ref == nil || ref.ID == "" {
 		t.Fatalf("no saved session: %+v", ref)
+	}
+	ageIdleWorker(t, pool, 15*time.Minute)
+	convAsk(t, w.alice, conv, pid, "after 15 minutes")
+	if runs := st.runs(); len(runs) != 1 {
+		t.Fatalf("worker restarted after 15 minutes idle: %v", runs)
 	}
 	ageIdleWorker(t, pool, time.Hour+time.Second)
 	q2 := convAsk(t, w.alice, conv, pid, "after an hour")
@@ -256,6 +275,228 @@ func TestWarmWorkerDeviceConversation(t *testing.T) {
 	pool.mu.Unlock()
 	if key.person != w.alice.Address || key.session != ref.ID {
 		t.Fatalf("warm key %+v", key)
+	}
+}
+
+// The native fixture reads through the launch grant. Binary content makes
+// a prompt that only echoed the file text insufficient to pass.
+var warmFilePath = regexp.MustCompile(`(?m)^(?:- "[^"\n]+" \(\d+ bytes, SHA256 [0-9a-f]+\): |Selected file .* is available read-only at )("(?:[^"\\]|\\.)*")(?:$| under your normal file permissions\.$)`)
+var warmOutboxPath = regexp.MustCompile(`place them directly in ("(?:[^"\\]|\\.)*")\.`)
+
+func warmFileTestAnswer(prompt, answer string) string {
+	if os.Getenv("AGENTNET_TEST_WARM_FILES") == "" {
+		return answer
+	}
+	var root string
+	for i, arg := range os.Args[:len(os.Args)-1] {
+		if arg == "--add-dir" {
+			if root != "" {
+				return "multiple directory grants"
+			}
+			root = os.Args[i+1]
+		}
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "cannot read directory grant: " + err.Error()
+	}
+	answer = fmt.Sprintf("pid=%d root=%q entries=%d", os.Getpid(), root, len(entries))
+	for _, match := range warmFilePath.FindAllStringSubmatch(prompt, -1) {
+		path, err := strconv.Unquote(match[1])
+		if err != nil {
+			return "cannot decode the staged path: " + err.Error()
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil || !filepath.IsLocal(rel) {
+			return "path outside the directory grant: " + path
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "cannot read the staged path: " + err.Error()
+		}
+		answer += fmt.Sprintf("\nfile=%q bytes=%x", rel, data)
+	}
+	if match := warmOutboxPath.FindStringSubmatch(prompt); match != nil {
+		path, err := strconv.Unquote(match[1])
+		if err != nil {
+			return "cannot decode the outbox path: " + err.Error()
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil || !filepath.IsLocal(rel) {
+			return "outbox outside the directory grant: " + path
+		}
+		if err := os.WriteFile(filepath.Join(path, "report.txt"), []byte("warm report"), 0o600); err != nil {
+			return "cannot write the outbox: " + err.Error()
+		}
+	}
+	return answer
+}
+
+func TestWarmWorkerFiles(t *testing.T) {
+	for _, name := range []string{"claude", "agy-stream", "agy-acp"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AGENTNET_TEST_WARM_FILES", "1")
+			var harness, dir string
+			switch name {
+			case "claude":
+				harness, dir = "claude", installWarmHarness(t, "claude", "0").dir
+			case "agy-stream":
+				harness = "agy"
+				_, dir = agyFixture(t, "answer")
+			case "agy-acp":
+				harness = "agy"
+				_, dir = agyACPFixture(t, "warm files")
+			}
+			w := newWorld(t, "")
+			setResponder(t, w.bob, harness, dir, time.Minute)
+			if err := w.bob.Approve(w.alice.Address); err != nil {
+				t.Fatal(err)
+			}
+			var logMu sync.Mutex
+			var logLines []string
+			logf := func(format string, args ...any) {
+				if strings.Contains(format, "warm miss") || strings.Contains(format, "ended:") {
+					logMu.Lock()
+					logLines = append(logLines, fmt.Sprintf(format, args...))
+					logMu.Unlock()
+				}
+				t.Logf(format, args...)
+			}
+			runWith(t, w, w.bob, RunOptions{}, logf)
+			runWith(t, w, w.alice, RunOptions{})
+			pool := warmPoolOf(t, w.bob)
+			send := func(kind, body, replyTo string, data []byte) (string, Message) {
+				t.Helper()
+				var files []string
+				if data != nil {
+					path := filepath.Join(t.TempDir(), "input.bin")
+					if err := os.WriteFile(path, data, 0o600); err != nil {
+						t.Fatal(err)
+					}
+					files = append(files, path)
+				}
+				q, err := w.alice.SendMessage(tctx(t), Outgoing{To: w.bob.Address, Body: body, Kind: kind, ReplyTo: replyTo, Files: files})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if kind == envelope.KindTask {
+					waitState(t, w.bob, q.ID, stateAwaiting)
+					if err := w.bob.Accept(q.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var ans Message
+				eventually(t, "answer to "+body, func() bool {
+					var ok bool
+					ans, ok = findReply(w.alice, q.ID)
+					return ok
+				})
+				return q.ID, ans
+			}
+			idle := func(id string) *warmProc {
+				t.Helper()
+				ref := sessionOf(t, w.bob, id)
+				if ref == nil || ref.ID == "" {
+					t.Fatalf("no native session for %s", id)
+				}
+				var proc *warmProc
+				eventually(t, "session retained", func() bool {
+					pool.mu.Lock()
+					defer pool.mu.Unlock()
+					for key, w := range pool.idle {
+						if key.session == ref.ID {
+							proc = w
+							return true
+						}
+					}
+					return false
+				})
+				if proc.files == nil {
+					t.Fatal("no session directory")
+				}
+				return proc
+			}
+			check := func(ans Message, id string, proc *warmProc, data []byte) {
+				t.Helper()
+				want := fmt.Sprintf("pid=%d root=%q entries=%d", proc.cmd.Process.Pid, proc.files.path, 0)
+				if data != nil {
+					hash := sha256.Sum256(data)
+					file := filepath.Join(id, "in", fmt.Sprintf("01-%x-input.bin", hash[:4]))
+					want = fmt.Sprintf("pid=%d root=%q entries=1\nfile=%q bytes=%x",
+						proc.cmd.Process.Pid, proc.files.path, file, data)
+				}
+				if !strings.Contains(ans.Body, want) {
+					t.Fatalf("answer %q did not contain %q", ans.Body, want)
+				}
+				eventually(t, "turn directory cleaned", func() bool {
+					entries, err := os.ReadDir(proc.files.path)
+					return err == nil && len(entries) == 0
+				})
+			}
+			first := []byte{0, 1, 0xfe}
+			q1, a1 := send(envelope.KindQuestion, "first file", "", first)
+			proc1 := idle(q1)
+			check(a1, q1, proc1, first)
+
+			second := []byte{0, 2, 0xff}
+			q2, a2 := send(envelope.KindQuestion, "second file", a1.ID, second)
+			check(a2, q2, proc1, second)
+			if idle(q2) != proc1 {
+				t.Fatal("file turn switched native processes")
+			}
+			q3, a3 := send(envelope.KindQuestion, "text only", a2.ID, nil)
+			check(a3, q3, proc1, nil)
+			if idle(q3) != proc1 || pool.spawns.Load() != 1 {
+				t.Fatal("text turn switched native processes")
+			}
+
+			pool.setLimits(warmLimits{max: 1})
+			q4, a4 := send(envelope.KindQuestion, "separate session", "", second)
+			proc2 := idle(q4)
+			check(a4, q4, proc2, second)
+			if proc2 == proc1 || proc2.files.path == proc1.files.path || strings.Contains(a4.Body, proc1.files.path) {
+				t.Fatalf("separate session received the earlier grant: %q", a4.Body)
+			}
+			eventually(t, "evicted directory removed", func() bool {
+				_, err := os.Stat(proc1.files.path)
+				return errors.Is(err, os.ErrNotExist)
+			})
+			if err := proc2.stdin.Close(); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "exited worker directory removed", func() bool {
+				_, err := os.Stat(proc2.files.path)
+				return !proc2.alive() && errors.Is(err, os.ErrNotExist)
+			})
+			if name == "claude" {
+				q5, _ := send(envelope.KindQuestion, "resume after eviction", a3.ID, nil)
+				ref := sessionOf(t, w.bob, q1)
+				logMu.Lock()
+				logs := strings.Join(logLines, "\n")
+				logMu.Unlock()
+				const reason = "idle worker cap reached (least recently used)"
+				if !strings.Contains(logs, "session "+ref.ID+" ended: "+reason) ||
+					!strings.Contains(logs, "question "+q5+": warm miss: "+reason) {
+					t.Fatalf("eviction and cold resume need the same reason: %s", logs)
+				}
+			}
+			if outboxSupported {
+				t1, r1 := send(envelope.KindTask, "first task", "", first)
+				taskProc := idle(t1)
+				t2, r2 := send(envelope.KindTask, "second task", r1.ID, second)
+				check(r2, t2, taskProc, second)
+				if idle(t2) != taskProc || len(r1.Attachments) != 1 || len(r2.Attachments) != 1 {
+					t.Fatalf("task outbox lost or restarted process: attachments %d and %d", len(r1.Attachments), len(r2.Attachments))
+				}
+				opened, _, err := w.alice.OpenAttachment(tctx(t), r2.ID, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := string(readAll(t, opened)); got != "warm report" {
+					t.Fatalf("bad task result attachment %q", got)
+				}
+			}
+		})
 	}
 }
 

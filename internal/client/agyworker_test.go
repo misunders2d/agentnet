@@ -58,6 +58,11 @@ func TestAgyProcessHelper(t *testing.T) {
 		id = args[i+1]
 	}
 	mode := os.Getenv("AGENTNET_TEST_AGY_MODE")
+	answer := func(line string) string {
+		var msg struct{ Message struct{ Content string } }
+		_ = json.Unmarshal([]byte(line), &msg)
+		return warmFileTestAnswer(msg.Message.Content, "agy fixture answer")
+	}
 	if mode == "auth" {
 		fmt.Fprintln(os.Stderr, "authentication required")
 		os.Exit(1)
@@ -81,7 +86,7 @@ func TestAgyProcessHelper(t *testing.T) {
 		fmt.Fprintln(os.Stderr, strings.Repeat("progress\n", 600)+"run_command required approval that headless mode cannot prompt for, so it was auto-denied.")
 		fmt.Println(agyTestDeniedResult(id))
 	} else {
-		fmt.Println(agyTestResult(id, "SUCCESS", "agy fixture answer"))
+		fmt.Println(agyTestResult(id, "SUCCESS", answer(in)))
 	}
 	if mode == "stray" {
 		// Once the test says the process is idle in the pool.
@@ -102,7 +107,7 @@ func TestAgyProcessHelper(t *testing.T) {
 				f.Close()
 			}
 			readStep()
-			fmt.Println(agyTestResult(id, "SUCCESS", "agy fixture answer"))
+			fmt.Println(agyTestResult(id, "SUCCESS", answer(line)))
 		}
 		if err != nil {
 			os.Exit(0)

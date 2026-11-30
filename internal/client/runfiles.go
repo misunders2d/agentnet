@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
@@ -60,7 +62,117 @@ type runDir struct {
 	in      []string           // the files staged in in/, in order
 	bytes   int64              // their sizes together
 	out     *fileKey           // out/ as made for an outbox; nil: none
+	sent    string             // result copies outside a warm process's grant
 	context agentContextCursor // this owned run's acknowledged text and staged bytes
+	warm    *warmFileRoot      // pins a live process's root through answer handling
+}
+
+// warmFileRoot is a private file directory for one native process. Its
+// job folders are published only after staging and sealing outside the grant.
+// A native transcript need not contain the staged bytes, so each job removes
+// its own copy when it finishes, including when the process stays warm.
+type warmFileRoot struct {
+	path string
+	info fs.FileInfo
+
+	mu      sync.Mutex
+	pins    int
+	closed  bool
+	tainted bool
+}
+
+func newWarmFileRoot(r *runDir) (*warmFileRoot, error) {
+	if r == nil {
+		return nil, errors.New("no run folder")
+	}
+	parent := filepath.Dir(r.path)
+	if err := secfile.EnsureDir(parent); err != nil {
+		return nil, err
+	}
+	path, err := os.MkdirTemp(parent, "warm-")
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, errors.Join(err, removeRun(path))
+	}
+	return &warmFileRoot{path: path, info: info}, nil
+}
+
+func (f *warmFileRoot) args(h harness) []string {
+	if f == nil {
+		return nil
+	}
+	return []string{h.addDir, f.path}
+}
+
+// publish keeps a failed move on its original one-shot path. The prompt
+// names the exact copies after the move, using the same quoting as staging.
+func (f *warmFileRoot) publish(r *runDir, prompt string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	info, err := os.Lstat(f.path)
+	if err != nil || !os.SameFile(f.info, info) || f.closed || f.tainted {
+		return prompt, errors.New("the warm file directory is no longer available")
+	}
+	out := r.outPath()
+	if len(r.in) == 0 && out == "" {
+		return prompt, nil
+	}
+	path := filepath.Join(f.path, filepath.Base(r.path))
+	if err := os.Rename(r.path, path); err != nil {
+		return prompt, err
+	}
+	paths := make([]string, 0, 2*(len(r.in)+1))
+	if out != "" {
+		paths = append(paths, strconv.Quote(out), strconv.Quote(filepath.Join(path, "out")))
+	}
+	for i, before := range r.in {
+		after := filepath.Join(path, "in", filepath.Base(before))
+		paths = append(paths, strconv.Quote(before), strconv.Quote(after))
+		r.in[i] = after
+	}
+	r.path, r.warm = path, f
+	f.pins++
+	return strings.NewReplacer(paths...).Replace(prompt), nil
+}
+
+// end removes the grant on process exit, or leaves it for the last active
+// job to clean after handling its answer if the harness has already exited.
+func (f *warmFileRoot) end() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = true
+	if f.pins == 0 {
+		return f.remove()
+	}
+	return nil
+}
+
+func (f *warmFileRoot) finishTurn(clean bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pins--
+	f.tainted = f.tainted || !clean
+	if f.closed && f.pins == 0 {
+		return f.remove()
+	}
+	return nil
+}
+
+func (f *warmFileRoot) remove() error {
+	info, err := os.Lstat(f.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(f.info, info) {
+		return errors.New("the warm file directory was replaced")
+	}
+	return removeRun(f.path)
 }
 
 // fileKey is what the outbox compares and checks of a file (runfiles_unix.go).
@@ -213,7 +325,15 @@ func (r *runDir) remove() error {
 	if r == nil || !r.made {
 		return nil
 	}
-	return removeRun(r.path)
+	err := removeRun(r.path)
+	if root := r.warm; root != nil {
+		r.warm = nil
+		err = errors.Join(err, root.finishTurn(err == nil))
+	}
+	if r.sent != "" {
+		err = errors.Join(err, removeRun(r.sent))
+	}
+	return err
 }
 
 // args give harness h this run's folders, only those it has (ROOM_V1 §6):
@@ -384,15 +504,32 @@ func (r *runDir) collectOutbox() (files []OutgoingFile, why []string) {
 	if len(why) > 0 || len(names) == 0 {
 		return nil, why
 	}
-	if err := root.Mkdir("send", 0o700); err != nil {
-		return nil, []string{"the files could not be copied for sending"}
+	copies, prefix := root, "send"
+	copyFailure := []string{"the files could not be copied for sending"}
+	if r.warm == nil {
+		if err := root.Mkdir(prefix, 0o700); err != nil {
+			return nil, copyFailure
+		}
+	} else {
+		// The native process stays alive after its answer. Keep the checked
+		// copies used for sending outside its added directory.
+		r.sent, err = os.MkdirTemp(filepath.Dir(r.warm.path), "result-")
+		if err != nil {
+			return nil, copyFailure
+		}
+		copies, err = os.OpenRoot(r.sent)
+		if err != nil {
+			return nil, copyFailure
+		}
+		defer copies.Close()
+		prefix = ""
 	}
 	for i, name := range names {
-		copyName := fmt.Sprintf("%02d", i+1)
-		if bad := copyOutFile(root, out, name, listed[i], filepath.Join("send", copyName)); bad != "" {
+		path := filepath.Join(prefix, fmt.Sprintf("%02d", i+1))
+		if bad := copyOutFile(copies, out, name, listed[i], path); bad != "" {
 			return nil, []string{bad}
 		}
-		files = append(files, OutgoingFile{Name: name, Path: filepath.Join(r.path, "send", copyName)})
+		files = append(files, OutgoingFile{Name: name, Path: filepath.Join(copies.Name(), path)})
 	}
 	return files, nil
 }

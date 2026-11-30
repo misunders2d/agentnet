@@ -197,6 +197,11 @@ func TestAgyACPProcessHelper(t *testing.T) {
 				}
 				chunk("an answer written after a denied action")
 				reply(first, map[string]any{"stopReason": "end_turn"})
+			case "warm files":
+				blocks := m["params"].(map[string]any)["prompt"].([]any)
+				text := blocks[0].(map[string]any)["text"].(string)
+				chunk(warmFileTestAnswer(text, "agy ACP fixture answer"))
+				reply(first, map[string]any{"stopReason": "end_turn"})
 			default:
 				chunk("Answer for: " + promptText(m))
 				reply(first, map[string]any{"stopReason": "end_turn", "usage": map[string]int{"totalTokens": 3}})
