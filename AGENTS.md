@@ -121,10 +121,10 @@ program, `agentnet`, that is both the laptop client and the Hub.
   departed admin or guest may cost that person (or that participation)
   their own access, never everyone else's ability to send, receive, invite,
   dismiss or govern in that DM or group. Evidence that no longer counts
-  fails closed for the affected party only: it is excluded from the
-  audience, not a reason to refuse the whole send. Access is never widened
-  to restore liveness. A raw internal error in place of a working chat is
-  a defect (MEL-863; edge cases in its comments).
+  fails closed for the affected party only; it never refuses everyone
+  else's turn, and access is never widened to restore liveness. A raw
+  internal error in place of a working chat is a defect (MEL-863; edge
+  cases in its comments).
 - **Latest version only; outdated devices never impede others** (owner
   rule, v0.8.17). A relay running a release serves only that release: after
   its grace period an older device is suspended (HTTP 426 update_required;
