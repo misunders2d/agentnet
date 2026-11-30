@@ -223,7 +223,7 @@ func TestAgyWorkerKeptWarm(t *testing.T) {
 	if ref == nil || len(ref.ID) != 36 {
 		t.Fatalf("session=%+v", ref)
 	}
-	eventually(t, "agy kept warm", func() bool { return pool.idleCount() == 1 })
+	ageIdleWorker(t, pool, 35*time.Minute)
 	q2, _ := ask(t, w, a1)
 	if runs := agyRuns(t, log); len(runs) != 1 || pool.spawns.Load() != 1 {
 		t.Fatalf("the second message started another agy process: %+v (spawns %d)", runs, pool.spawns.Load())

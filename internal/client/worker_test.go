@@ -714,17 +714,22 @@ func TestWorkerStartupTimingAndLaunchFailure(t *testing.T) {
 			mu.Lock()
 			joined := strings.Join(logs, "\n")
 			mu.Unlock()
-			if !strings.Contains(joined, "stored_age_ms=") || strings.Contains(joined, "PRIVATE_STARTUP_CONTENT") {
-				t.Fatalf("startup diagnostics missing or disclosed content: %s", joined)
+			for _, milestone := range []string{"received_unix_ms=", "claimed_unix_ms=", "stored_age_ms=", "context ready:", "warm miss:"} {
+				if !strings.Contains(joined, milestone) {
+					t.Fatalf("missing %q in startup diagnostics: %s", milestone, joined)
+				}
+			}
+			if strings.Contains(joined, "PRIVATE_STARTUP_CONTENT") {
+				t.Fatalf("startup diagnostics disclosed content: %s", joined)
 			}
 			if missing {
-				if !strings.Contains(joined, "launch failed: setup_ms=") || strings.Contains(joined, "first output:") || st.count() != 0 {
+				if !strings.Contains(joined, "launch failed: setup_ms=") || strings.Contains(joined, "first output:") || strings.Contains(joined, "native input sent:") || st.count() != 0 {
 					t.Fatalf("failed launch falsely ran: %s", joined)
 				}
 				if w.bob.runNext(tctx(t), nil) {
 					t.Fatal("failed launch reran without explicit acceptance")
 				}
-			} else if !strings.Contains(joined, "process started: setup_ms=") || strings.Count(joined, "first output:") != 1 || st.count() != 1 {
+			} else if !strings.Contains(joined, "process started: setup_ms=") || strings.Count(joined, "first output:") != 1 || strings.Count(joined, "native input sent:") != 1 || st.count() != 1 {
 				t.Fatalf("startup milestones incorrect: %s", joined)
 			}
 		})

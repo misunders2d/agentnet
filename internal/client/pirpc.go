@@ -76,6 +76,8 @@ func (b *piRPCBridge) begin() {
 		defer b.writes.Done()
 		if b.send(b.ctx, "", nil, map[string]any{"id": b.requestID(), "type": "prompt", "message": b.prompt}) != nil {
 			b.fail(b.nativeName() + " did not accept the request input")
+		} else {
+			noteNativeInputSent(b.ctx)
 		}
 	}()
 	go func() {

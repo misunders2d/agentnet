@@ -1,11 +1,9 @@
 package client
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
@@ -30,24 +28,7 @@ func agentMentionLabel(host PersonInfo, name string) string {
 // labeled, so it can tag anyone here exactly instead of writing a name
 // (owner, 2026-11-09: agents addressed each other as plain text). Labels
 // are claims; only the mention's ID identifies whom it tags.
-func (a *Agent) mentionRoster(contexts []context.Context, j job, info ParticipationInfo, m dmMembers) string {
-	parts, err := a.Participations(j.Conv)
-	if err != nil {
-		return ""
-	}
-	ctx := context.Background()
-	if len(contexts) != 0 {
-		ctx = contexts[0]
-	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	var present []ParticipationInfo
-	for _, p := range parts {
-		if p.Claimable() && (p.Topic == nil || sameParticipationTopic(p.Topic, info.Topic)) {
-			present = append(present, p)
-		}
-	}
-	names := a.roomAgentNames(ctx, present)
+func mentionRoster(info ParticipationInfo, m dmMembers, present []ParticipationInfo, names map[string]string) string {
 	var lines []string
 	others := false
 	persons := make([]personRow, 0, len(m.persons))

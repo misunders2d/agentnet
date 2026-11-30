@@ -149,6 +149,8 @@ func (b *claudeStreamBridge) begin() {
 		defer b.writes.Done()
 		if b.send(b.ctx, "", nil, map[string]any{"type": "user", "message": map[string]string{"role": "user", "content": b.prompt}}) != nil {
 			b.fail("Claude did not accept the request input")
+		} else {
+			noteNativeInputSent(b.ctx)
 		}
 	}()
 	go func() {
