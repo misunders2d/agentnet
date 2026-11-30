@@ -520,9 +520,19 @@ func (a *Agent) conversationsIn(only ...string) ([]ConversationInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	var aliases map[string]string // a deleted person who came back (continuity) is not gone
+	if len(gone) > 0 {
+		if aliases, err = logicalPersons(a.store.db); err != nil {
+			return nil, err
+		}
+	}
 	for i := range out {
 		out[i].Deleted = a.store.convDeleted(out[i].ID, selfFP)
-		if out[i].Kind == protocol.ConvKindDM && out[i].Frozen == "" && gone[out[i].Peer.Person] {
+		person := out[i].Peer.Person
+		if to := aliases[person]; to != "" {
+			person = to
+		}
+		if out[i].Kind == protocol.ConvKindDM && out[i].Frozen == "" && gone[person] {
 			out[i].Frozen = DeletedAccountFrozen
 		}
 	}
