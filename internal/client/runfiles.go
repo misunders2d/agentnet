@@ -63,6 +63,16 @@ type runDir struct {
 	context agentContextCursor // this owned run's acknowledged text and staged bytes
 }
 
+func (r *runDir) fileLimit(size int64) string {
+	if len(r.in) >= maxRunFiles {
+		return "file count limit was reached"
+	}
+	if size > maxRunBytes-r.bytes {
+		return "byte limit would be exceeded"
+	}
+	return ""
+}
+
 // fileKey is what the outbox compares and checks of a file (runfiles_unix.go).
 type fileKey struct {
 	dev, ino, nlink uint64
@@ -155,7 +165,7 @@ func (r *runDir) stage(f FileInfo, src io.Reader) (string, error) {
 	if r == nil {
 		return "", errors.New("no run folder")
 	}
-	if len(r.in) >= maxRunFiles || r.bytes+f.Size > maxRunBytes {
+	if r.fileLimit(f.Size) != "" {
 		return "", errRunFull
 	}
 	if !protocol.ValidHash(f.SHA256) { // part of the copy's name
@@ -241,7 +251,7 @@ func (a *Agent) stageRunFile(ctx context.Context, r *runDir, dir, msgID string, 
 	if r == nil {
 		return "", errors.New("no run folder")
 	}
-	if len(r.in) >= maxRunFiles || r.bytes+f.Size > maxRunBytes {
+	if r.fileLimit(f.Size) != "" {
 		return "", errRunFull
 	}
 	src, _, err := a.OpenFileFrom(ctx, dir, msgID, index)

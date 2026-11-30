@@ -761,7 +761,7 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, contexts ...
 	for _, m := range c.Messages {
 		delivered.noteText(m)
 	}
-	b.WriteString(a.agentSharedFiles(fileCtx, j, info, c, &delivered))
+	b.WriteString(a.agentSharedFiles(fileCtx, j, c, &delivered))
 	if data, _ := json.Marshal(delivered); len(data) > maxContext {
 		return "", errors.New("the owned run's bounded evidence cursor is full; review the exact work before continuing")
 	}
@@ -1488,6 +1488,10 @@ func (a *Agent) retainedContextProof(msg ConvMessage, members dmMembers) (bool, 
 }
 
 func (a *Agent) agentContextForRun(info ParticipationInfo, before string, limit int, delivered agentContextCursor, filesOnly *protocol.GrantRef, parent *job, excluded ...[]protocol.GrantRef) (ParticipationContext, error) {
+	return a.selectAgentContext(info, before, limit, delivered, filesOnly, parent, nil, excluded...)
+}
+
+func (a *Agent) selectAgentContext(info ParticipationInfo, before string, limit int, delivered agentContextCursor, filesOnly *protocol.GrantRef, parent *job, match *protocol.GrantRef, excluded ...[]protocol.GrantRef) (ParticipationContext, error) {
 	if limit <= 0 {
 		limit = defaultContextBytes
 	}
@@ -1506,7 +1510,11 @@ func (a *Agent) agentContextForRun(info ParticipationInfo, before string, limit 
 			return ParticipationContext{}, err
 		}
 	}
-	msgs, err := a.conversationMessages(info.Conv, "", selection)
+	reply := ""
+	if match != nil {
+		reply = match.LID
+	}
+	msgs, err := a.conversationMessages(info.Conv, reply, selection)
 	if err != nil {
 		return ParticipationContext{}, err
 	}
@@ -1578,7 +1586,7 @@ func (a *Agent) agentContextForRun(info ParticipationInfo, before string, limit 
 			break
 		}
 		ref := contextRef(msg)
-		if slices.Contains(exclude, ref) {
+		if match != nil && ref != *match || slices.Contains(exclude, ref) {
 			continue
 		}
 		// Unchanged, already supplied legacy text needs no repeated reply
@@ -1695,6 +1703,10 @@ func (a *Agent) agentContextForRun(info ParticipationInfo, before string, limit 
 		}
 	}
 	c.Missing = len(info.Grant) - len(found)
+	if match != nil { // apply admission without the prompt's text cutoff
+		c.Messages = selected
+		return c, nil
+	}
 	// Keep the newest within the bound.
 	keep := len(lines)
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -1706,6 +1718,13 @@ func (a *Agent) agentContextForRun(info ParticipationInfo, before string, limit 
 	}
 	c.Omitted = keep
 	c.Messages, c.lines = selected[keep:], lines[keep:]
+	if parent != nil {
+		for _, msg := range selected[:keep] {
+			if !msg.Deleted && len(msg.Attachments) > 0 && granted[contextRef(msg)] {
+				c.olderGrantedFiles = append(c.olderGrantedFiles, msg)
+			}
+		}
+	}
 	if c.Messages == nil {
 		c.Messages = []ConvMessage{}
 	}

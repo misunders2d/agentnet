@@ -171,6 +171,7 @@ Hub does not report it. Address labels (including admin/) grant no role.`,
        agentnet room topics --pid PID [--json]
        agentnet room ask --pid PID [--kind question|task] TEXT
        agentnet room wait REQUEST_ID
+       agentnet room file MESSAGE_LID AUTHOR_KEY SHA256
 
 send writes an ordinary proactive message as the exact active agent hosted here.
 Use dm agents CONV to find its PID. A bound run defaults to the request's topic.
@@ -188,7 +189,11 @@ The recipient's owner decides permission for every upstream origin. Tasks need
 the recipient's consent regardless of the originating request kind. No platform
 ask-count or depth limits; stopping the originating run or removing its membership
 stops further asks and waits.
-Wait reads local stored replies only. Custody/delivery is never completion.`,
+Wait reads local stored replies only. Custody/delivery is never completion.
+
+file writes the requested attachment's raw bytes to stdout. Use the exact
+command shown in the running agent request. Its current chat and file access
+still apply, including for DMs and topics. Redirect stdout for large files.`,
 
 	"room send": `Usage: agentnet room send --pid PID [--topic ID] [--file PATH]... [TEXT]
 

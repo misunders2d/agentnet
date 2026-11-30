@@ -12,11 +12,36 @@ import (
 	"strings"
 
 	"github.com/misunders2d/agentnet/internal/client"
+	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
 func runRoom(ctx context.Context, a *client.Agent, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: room send | room topics | room ask | room wait")
+		return errors.New("usage: room ask | room wait | room file | room organize | room react | room send | room topics")
+	}
+	if args[0] == "file" {
+		if len(args) != 4 {
+			return errors.New("usage: room file MESSAGE_LID AUTHOR_KEY SHA256")
+		}
+		cause := os.Getenv(client.AgentRequestEnv)
+		const needsRun = "room file belongs to the current admitted native agent request"
+		if !inRun() || receiverRun() || cause == "" {
+			return errors.New(needsRun)
+		}
+		attempt, err := strconv.Atoi(os.Getenv(client.AgentAttemptEnv))
+		if id, n, warm := a.RunCause(cause); warm {
+			cause, attempt, err = id, n, nil
+		}
+		if err != nil || cause == "" || attempt < 1 {
+			return errors.New(needsRun)
+		}
+		r, err := a.OpenRunFile(ctx, cause, attempt, protocol.GrantRef{LID: args[1], Fingerprint: args[2]}, args[3])
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		_, err = io.Copy(out, r)
+		return err
 	}
 	if args[0] == "organize" {
 		if err := receiverGuard(a, "room organize", "topic organization", ""); err != nil {

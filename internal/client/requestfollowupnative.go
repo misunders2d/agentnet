@@ -329,7 +329,7 @@ func (a *Agent) watchNativeFollowups(ctx context.Context, parent job, bridge nat
 						next.noteText(m)
 					}
 				}
-				text += a.agentSharedFiles(ctx, correction.job, info, refresh, &next)
+				text += a.agentSharedFiles(ctx, correction.job, refresh, &next)
 			case correction.Attachments > 0:
 				correction.run = a.newRun(correction.job, false)
 				files = append(files, correction.run)
