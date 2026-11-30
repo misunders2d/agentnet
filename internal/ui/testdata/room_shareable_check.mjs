@@ -27,6 +27,10 @@ const msgs=[
   // ("not an earlier message of this DM"): unsent sends are not messages yet.
   {id:'failed-send',body:'ping',dir:'out',state:'failed',queued_send:{state:'needs_review',rev:1}},
   {id:'sending',body:'on its way',dir:'out',state:'queued',queued_send:{state:'pending',rev:1}},
+  // The screen's own send ledger (static/optimistic.mjs) shows a send before
+  // and after the host keeps it: neither is a message of the DM yet.
+  {id:'local-sending',body:'just typed',dir:'out',state:'queued',delivery:'queued',_local:true},
+  {id:'local-failed',body:'ping',dir:'out',delivery:'failed',_local:true,_failed:true},
 ];
 const ids=shareable({role:'member',messages:msgs}).map(m=>m.id);
 assert.deepEqual(ids,['human','mine-here','mine-phone','own-pi','own-codex','other-agent'],'every real message is shareable, own copies and agents included');

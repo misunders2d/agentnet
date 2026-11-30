@@ -70,8 +70,9 @@ const timeline = (t: T.DMThread) => (t.messages || []).filter((m) => !m.event &&
  * agents' messages arrive here as copies and are shareable too), but not
  * excerpts shared with a guest of this computer, history copies, messages
  * of an earlier DM with the same person, or sends still waiting or failed
- * here (never sent, so not a message of the conversation yet). */
-export const shareable = (t: T.DMThread) => timeline(t).filter((m) => !m.queued_send && (t.role === "human_guest" ? !!guestParent(t, m.topic || "") : !m.excerpt_pid && !m.synced_from && !m.other_dm));
+ * here, kept (queued_send) or only on this screen (_local): never sent, so
+ * not a message of the conversation yet. */
+export const shareable = (t: T.DMThread) => timeline(t).filter((m) => !m.queued_send && !(m as { _local?: boolean })._local && (t.role === "human_guest" ? !!guestParent(t, m.topic || "") : !m.excerpt_pid && !m.synced_from && !m.other_dm));
 
 // ---- the room -----------------------------------------------------------------
 
