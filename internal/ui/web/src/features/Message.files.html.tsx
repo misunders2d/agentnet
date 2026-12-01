@@ -9,14 +9,15 @@
 // sandboxes it as an opaque origin without the app's cookies, storage or
 // bridges, and the frame document's policy holds the shell's navigations.
 // The page posts the decoded text to the frame document once, when it first
-// loads. Offline is the default: the shell allows only inline code and
-// data:/blob: URLs. "Load online content" reopens this one file in the
-// online shell, which also allows https: subresources. What the frame
-// relays back comes from the sender's code: a link is only offered here,
-// and opens in the browser only when the person presses Open (a real link,
-// as the chat's links open). WebRTC is not governed by these policies.
-// Android's WebView refuses every outside request (WebPolicy.kt), so online
-// content is not offered there.
+// loads. Offline is the default: the file's scripts are off (so nothing,
+// WebRTC included, can tell its sender it was opened) and only inline styles
+// and data:/blob: URLs render. "Load online content" reopens this one file in
+// the online shell, which runs its scripts and allows https: subresources.
+// What the frame relays back comes from the shell: a link is only offered
+// here, and opens in the browser only when the person presses Open (a real
+// link, as the chat's links open). Android's WebView refuses every outside
+// request (WebPolicy.kt), so online content is not offered there and files
+// stay script-free.
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
@@ -189,8 +190,9 @@ function HtmlViewer({ m, start, who, opener, onClose }: { m: AnyMsg; start: numb
             <Dialog.Close aria-label="Close" className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken"><IconX size={20} /></Dialog.Close>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-hairline bg-surface px-3 py-1.5 text-[13px] text-text-2" data-html-network={online ? "online" : "offline"}>
-            <span className="min-w-0 flex-1">{online ? "Online content is loaded: this page can reach the internet, and its sender may learn it was opened."
-              : "Offline view: images, fonts and scripts from the internet are blocked."}</span>
+            <span className="min-w-0 flex-1">{online ? "Scripts and internet content are on: this page can reach the internet, and its sender may learn it was opened."
+              : android ? "Scripts and internet content are off in this view."
+              : "Offline view: scripts and internet content are off. Load online content to run them."}</span>
             {!android && !online && <Button className="min-h-9" disabled={current.phase !== "ready"} onClick={() => reopen(true)}>Load online content</Button>}
           </div>
           {offer && <div role="status" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline px-3 py-1.5 text-[13px]" data-html-link-offer>

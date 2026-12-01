@@ -18,10 +18,15 @@ import (
 // The shell's policy always carries sandbox without allow-same-origin, so it
 // is an opaque origin even when opened as a top-level page: it never reaches
 // the app's cookies, storage, service worker or native bridges. Offline
-// (HTMLViewPath) allows only inline code and data:/blob: URLs. Online
+// (HTMLViewPath) runs none of the file's scripts: script-src allows only the
+// shell's own bootstrap, by hash, so the file's inline scripts, event
+// handler attributes and javascript: URLs are refused, and so are nested
+// srcdoc, data: and blob: frames, which inherit the policy. Inline styles and
+// data:/blob: URLs still render. Without scripts nothing can signal out:
+// WebRTC, which no policy governs, needs a script. Online
 // (HTMLViewOnlinePath), opened only by the person's explicit "Load online
-// content", also allows https: subresources and wss: sockets. Neither
-// allows https: frames.
+// content", runs the file's scripts and also allows https: subresources and
+// wss: sockets. Neither allows https: frames.
 //
 // The frame document exists for one reason: the engine checks a frame's own
 // navigations (location=, meta refresh, form submission) against its parent's
@@ -47,18 +52,19 @@ const (
 	HTMLViewOnlinePath  = "/html-view-online"
 )
 
-// The shell's script-src needs 'unsafe-inline' for the file's own inline
-// code; a hash or nonce in the same script-src would switch 'unsafe-inline'
-// off, so the shell's bootstrap is allowed by it too.
+// allow-scripts is for the shell's bootstrap; offline, script-src lets
+// nothing else run. Online, script-src needs 'unsafe-inline' for the file's
+// own inline code; a hash or nonce in the same script-src would switch
+// 'unsafe-inline' off, so the bootstrap is allowed by it too.
 const htmlViewSandbox = "sandbox allow-scripts allow-forms"
 
 func htmlViewPolicy(online bool) string {
-	src, connect, form := "data: blob:", "data: blob:", "'none'"
+	script, src, connect, form := "'sha256-"+htmlViewBootHash+"'", "data: blob:", "data: blob:", "'none'"
 	if online {
 		// https: does not cover secure sockets (CSP scheme matching).
-		src, connect, form = "data: blob: https:", "data: blob: https: wss:", "https:"
+		script, src, connect, form = "'unsafe-inline' 'unsafe-eval' data: blob: https:", "data: blob: https:", "data: blob: https: wss:", "https:"
 	}
-	return htmlViewSandbox + "; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' " + src + "; style-src 'unsafe-inline' " + src +
+	return htmlViewSandbox + "; default-src 'none'; script-src " + script + "; style-src 'unsafe-inline' " + src +
 		"; img-src " + src + "; font-src " + src + "; media-src " + src + "; connect-src " + connect + "; child-src data: blob:" +
 		"; form-action " + form + "; frame-ancestors 'self'"
 }
@@ -93,6 +99,8 @@ const take=e=>{
 };
 addEventListener("message",take);
 })();`
+
+var htmlViewBootHash = func() string { s := sha256.Sum256([]byte(htmlViewBoot)); return base64.StdEncoding.EncodeToString(s[:]) }()
 
 const htmlViewShell = `<!doctype html><html><head><meta charset="utf-8"><title>File</title><script>` + htmlViewBoot + `</script></head><body></body></html>`
 

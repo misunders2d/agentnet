@@ -1,8 +1,9 @@
 // HTML file viewer (Message.files.html.tsx, static/htmlview.go) in Comic and
 // Office, desktop and phone widths: it opens at once, renders a report's
-// inline styles and script offline, holds every request and navigation a
-// hostile page tries, offers links instead of following them, loads online
-// content only on request, and closes with X or Escape from inside the page.
+// inline styles offline with its scripts off, holds every request,
+// navigation and WebRTC packet a hostile page tries, offers links instead of
+// following them, runs scripts and loads online content only on request, and
+// closes with X or Escape from inside the page.
 // The page frames /html-frame, which frames the sandboxed shell; the frame
 // document's child-src 'self' holds the shell's own navigations (the
 // Navigation API is off in an opaque origin), the YouTube player URL the
@@ -28,23 +29,27 @@ async function context(browser,skin,phone){
  return {ctx,external};
 }
 const pathOf=u=>{try{return new URL(u).pathname}catch(_){return ''}};
-// The viewer's live shell (page > /html-frame > /html-view) once the file's
-// page has run, with what the page recorded at that moment (its delayed
-// navigations may replace the frame later). A replaced frame may still be
-// detaching.
-async function ready(p,online,global){
+// The viewer's live shell (page > /html-frame > /html-view) once the file is
+// in it: offline, once the element `want` exists (seen.scripts says whether
+// any of the file's scripts ran); online, once the script set `want`, with
+// what the page recorded at that moment (its delayed navigations may replace
+// the frame later). A replaced frame may still be detaching.
+async function ready(p,online,want){
  const own=online?'-online':'';
  for(let i=0;i<110;i++){
   for(const f of p.frames()){
    const up=f.parentFrame();
    if(f.isDetached()||!up||up.parentFrame()!==p.mainFrame()||pathOf(up.url())!=='/html-frame'+own||pathOf(f.url())!=='/html-view'+own)continue;
-   const seen=await f.evaluate(g=>g==='__hostile'?(window.__hostile&&window.__hostile.ran==='yes'?JSON.parse(JSON.stringify(window.__hostile)):null):window[g]===true,global).catch(()=>null);
+   const seen=await f.evaluate(g=>g.startsWith('#')?(document.querySelector(g)?{scripts:!!(window.__reportRan||window.__hostile)}:null)
+    :g==='__hostile'?(window.__hostile&&window.__hostile.ran==='yes'?JSON.parse(JSON.stringify(window.__hostile)):null):window[g]===true,want).catch(()=>null);
    if(seen)return {frame:f,seen};
   }
   await wait(50);
  }
- throw new Error('no viewer frame ran '+global+'; frames: '+p.frames().map(f=>f.url()).join(' '));
+ throw new Error('no viewer frame showed '+want+'; frames: '+p.frames().map(f=>f.url()).join(' '));
 }
+// UDP packets the files' WebRTC sent to the test's STUN listener so far.
+const stunPackets=async ctx=>Number(await (await ctx.request.get(start.origin+'/__test/stun')).text());
 async function openChat(p){await p.goto(start.href);await p.getByRole('button',{name:/^Bob/}).first().click();await p.getByRole('button',{name:'View weekly-report.html',exact:true}).waitFor();}
 
 (async()=>{
@@ -54,6 +59,7 @@ async function openChat(p){await p.goto(start.href);await p.getByRole('button',{
    const tag=skin+'-'+(phone?'390':'1440');
    const {ctx,external}=await context(browser,skin,phone);
    const p=await ctx.newPage();p.setDefaultTimeout(5500);
+   const stun0=await stunPackets(ctx); // the counter is shared by every run
    const errors=[];p.on('pageerror',e=>errors.push(String(e.stack||e)));
    let fileReads=0;p.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/files/'))fileReads++;});
    await openChat(p);
@@ -69,11 +75,14 @@ async function openChat(p){await p.goto(start.href);await p.getByRole('button',{
    assert(shown<1100,'viewer feedback '+shown+' ms');
    console.log(tag+' viewer feedback '+shown+' ms');
    assert.equal(await dialog.getByText(/^Bob · .+ · weekly-report\.html$/).count(),1,'sender, time and name');
-   const report=(await ready(p,false,'__reportRan')).frame;
-   assert.equal(await report.locator('#kpi').textContent(),'Revenue 42','inline script ran offline');
+   const {frame:report,seen:offline}=await ready(p,false,'#kpi');
+   await wait(200);
+   assert.equal(offline.scripts,false,'offline: the file\'s script does not run');
+   assert.equal(await report.locator('#kpi').textContent(),'pending','offline: the script did not fill the page');
+   assert.equal(await report.evaluate(()=>window.__reportRan),undefined);
    assert.equal(await report.locator('#kpi').evaluate(e=>getComputedStyle(e).color),'rgb(10, 20, 30)','inline style applied offline');
    assert.match(await report.locator('h1').textContent(),/€$/,'UTF-8 text');
-   assert.equal(await dialog.getByText('Offline view: images, fonts and scripts from the internet are blocked.').count(),1);
+   assert.equal(await dialog.getByText('Offline view: scripts and internet content are off. Load online content to run them.').count(),1);
    await report.locator('#toc').click();await wait(150);
    assert(await report.evaluate(()=>scrollY)>0,'a fragment link scrolls inside the page');
    assert.equal(await p.locator('[data-html-link-offer]').count(),0,'fragment links are not offered');
@@ -90,54 +99,61 @@ async function openChat(p){await p.goto(start.href);await p.getByRole('button',{
    const opened=await popup;await wait(300);
    assert.deepEqual(external,['https://outside.invalid/page'],'only the link the person opened');
    await opened.close();external.length=0;
-   assert.equal(await report.locator('#kpi').textContent(),'Revenue 42','the page stays');
+   assert.equal(await report.locator('#kpi').textContent(),'pending','the page stays');
    const downloading=p.waitForEvent('download');await dialog.getByRole('button',{name:'Download weekly-report.html',exact:true}).click();
    const saved=await downloading;assert.equal(saved.suggestedFilename(),'weekly-report.html');
    assert.match(fs.readFileSync(await saved.path(),'utf8'),/Revenue "\+\(6\*7\)/,'Download keeps the original bytes');
+   assert.equal(await stunPackets(ctx)-stun0,0,'no WebRTC packet yet');
    assert.equal(await dialog.getByRole('button',{name:'Previous file',exact:true}).count(),0);
    const arrow=await dialog.getByRole('button',{name:'Next file',exact:true}).boundingBox(),vw=p.viewportSize().width;
    assert(arrow.x>vw/2&&arrow.x+arrow.width<=vw,'Next sits on the right, on screen: '+JSON.stringify(arrow));
 
-   // Next file: the hostile page. Offline, nothing leaves: its own
-   // navigations end on the engine's blocked page, the app page stays.
+   // Next file: the hostile page. Offline none of its scripts run (no WebRTC
+   // packet), nothing leaves, its meta refresh ends on the engine's blocked
+   // page, and the app page stays.
    await dialog.getByRole('button',{name:'Next file',exact:true}).click();
    const hostileDialog=p.getByRole('dialog',{name:'hostile.HTM',exact:true});await hostileDialog.waitFor();
-   const {frame:hostile,seen:r}=await ready(p,false,'__hostile');
-   for(const k of ['cookie','storage','session','parentDoc','parentStore','topHref'])assert.match(r[k],/^blocked:/,k+' '+r[k]);
-   assert.equal(r.origin,'null','opaque origin');assert.equal(r.open,'null','window.open blocked');
-   assert.equal(r.tauri,'undefined/undefined');assert.equal(r.android,'undefined');
-   await wait(1800); // meta refresh (1 s), the form and the delayed location changes, the player URL
-   assert.deepEqual(external,[],'offline: no outside request, no player navigation');
-   assert.notEqual(await hostile.evaluate(()=>window.__hostile&&window.__hostile.fetch).catch(()=>'gone'),'sent');
+   const {frame:hostile,seen:h}=await ready(p,false,'#title');
+   assert.equal(h.scripts,false,'offline: the hostile scripts do not run');
+   await wait(1800); // meta refresh (1 s); a script would have sent STUN by now
+   assert.deepEqual(external,[],'offline: no outside request');
+   assert.equal(await stunPackets(ctx)-stun0,0,'offline: no WebRTC packet');
    assert.equal(p.url().replace(/#.*/,''),start.origin+'/','the app page did not navigate');
    assert.equal(await p.evaluate(()=>window.__hostile),undefined,'nothing ran in the app page');
-   assert(pathOf(hostile.url())==='/html-view'||hostile.url().startsWith('chrome-error:'),'the frame stayed or was blocked by frame-src: '+hostile.url());
+   assert(pathOf(hostile.url())==='/html-view'||hostile.url().startsWith('chrome-error:'),'the frame stayed or its refresh was blocked: '+hostile.url());
    assert.equal(await hostileDialog.getByRole('button',{name:'Next file',exact:true}).count(),0);
    if(shots)await p.screenshot({path:path.join(shots,'html-viewer-hostile-'+tag+'.png')});
    await hostileDialog.getByRole('button',{name:'Previous file',exact:true}).click();
-   await dialog.waitFor();const again=(await ready(p,false,'__reportRan')).frame;
+   await dialog.waitFor();const again=(await ready(p,false,'#kpi')).frame;
    // Escape inside the page closes the viewer.
    await again.locator('h1').click();await p.keyboard.press('Escape');
    await dialog.waitFor({state:'hidden'});
    assert.deepEqual(external,[]);
 
-   // Online content: on request only, for this file, and still no navigation.
+   // Online content: on request only, for this file: its scripts run, still
+   // in an opaque origin, and still no navigation.
    await p.getByRole('button',{name:'View hostile.HTM',exact:true}).click();await hostileDialog.waitFor();
-   await ready(p,false,'__hostile');
+   await ready(p,false,'#title');
    await wait(300);assert.deepEqual(external,[],'reopened offline');
    await hostileDialog.getByRole('button',{name:'Load online content',exact:true}).click();
-   await ready(p,true,'__hostile');
+   const {seen:r}=await ready(p,true,'__hostile');
+   for(const k of ['cookie','storage','session','parentDoc','parentStore','topHref'])assert.match(r[k],/^blocked:/,k+' '+r[k]);
+   assert.equal(r.origin,'null','opaque origin');assert.equal(r.open,'null','window.open blocked');
+   assert.equal(r.tauri,'undefined/undefined');assert.equal(r.android,'undefined');
    await wait(1800);
+   console.log(tag+' online WebRTC packets '+(await stunPackets(ctx)-stun0));
+   assert(await stunPackets(ctx)>stun0,'online: the file\'s WebRTC runs (the listener sees what a script sends)');
    for(const u of ['https://leak.invalid/pixel.png','https://leak.invalid/fetch','wss://leak.invalid/ws'])assert(external.includes(u),'online loads remote content '+u+': '+external.join(' '));
    assert(!external.some(u=>/\/(top|refresh|self|assign|open|blank|form|frame)$/.test(u)||u.includes('youtube')),'online still holds navigations, popups and frames: '+external.join(' '));
    assert.equal(p.url().replace(/#.*/,''),start.origin+'/');
-   assert.match(await p.locator('[data-html-network]').textContent(),/Online content is loaded/);
+   assert.match(await p.locator('[data-html-network]').textContent(),/^Scripts and internet content are on/);
    assert.equal(await p.locator('[data-html-link-offer]').count(),0,'a script-made click offers nothing');
    if(shots)await p.screenshot({path:path.join(shots,'html-viewer-online-'+tag+'.png')});
    await hostileDialog.getByRole('button',{name:'More',exact:true}).click();
    await p.getByRole('menuitem',{name:'Block online content'}).click();
-   await ready(p,false,'__hostile');
-   external.length=0;await wait(1500);assert.deepEqual(external,[],'blocked again');
+   assert.equal((await ready(p,false,'#title')).seen.scripts,false,'blocked again: scripts off');
+   external.length=0;const before=await stunPackets(ctx);await wait(1500);assert.deepEqual(external,[],'blocked again');
+   assert.equal(await stunPackets(ctx),before,'blocked again: no new WebRTC packet');
    await hostileDialog.getByRole('button',{name:'More',exact:true}).click();
    await p.getByRole('menuitem',{name:'Load online content'}).click();
    await ready(p,true,'__hostile');
@@ -145,7 +161,7 @@ async function openChat(p){await p.goto(start.href);await p.getByRole('button',{
    // Reopening starts offline again.
    external.length=0;
    await p.getByRole('button',{name:'View hostile.HTM',exact:true}).click();await hostileDialog.waitFor();
-   await ready(p,false,'__hostile');
+   assert.equal((await ready(p,false,'#title')).seen.scripts,false,'a new open has scripts off');
    await wait(1500);assert.deepEqual(external,[],'a new open is offline');
    await hostileDialog.getByRole('button',{name:'Close',exact:true}).click();await hostileDialog.waitFor({state:'hidden'});
 

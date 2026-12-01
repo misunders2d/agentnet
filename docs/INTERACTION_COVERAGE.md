@@ -10,6 +10,10 @@ arrow moves to the next file, and X or Esc closes it. Owner decision (Sergey,
 2026-12-01): HTML files open inside the app like this. The page is offline by
 default. "Load online content" reopens that one file with internet access,
 and while blocked the sender must not learn that the file was opened.
+Follow-up owner decision (Sergey, 2026-12-01, "Scripts off until button"):
+offline, the file's scripts are off too, because WebRTC, which no policy
+governs, lets a script signal out. "Load online content" turns on both the
+file's scripts and internet access, for that file only.
 
 Reused: the existing full-screen viewer (`ui/ImageViewer.tsx`: base-ui
 Dialog in the skin's portal, `useModal`, focus return to the opener, header
@@ -31,22 +35,24 @@ outside URLs in the system browser. The frame document's `child-src 'self'`
 holds every such navigation. Clicked links come back as an offer, which opens only from a real
 "Open in browser" link. Next/Previous step through the same message's HTML
 files only. Android shows no online option, because its WebView refuses
-every outside request (`WebPolicy.kt`).
+every outside request (`WebPolicy.kt`), so on Android a file's scripts never
+run: it shows the file's text, tables, layout, inline styles and `data:`
+images only.
 
 | Control or state | Required local behavior | Evidence |
 |---|---|---|
-| `file.html.view` | View opens the overlay at once with "Loading page…", before the bytes are fetched and decrypted | `TestHTMLViewerRendered` holds the file for 600 ms. Click to visible dialog: 146/76 ms (Comic 1440/390), 122/137 ms (Office 1440/390) |
-| `file.html.render-offline` | The file's inline styles and script render offline, with UTF-8 text intact | Same test: "Revenue 42", `rgb(10, 20, 30)` and "€" inside the frame |
-| `file.html.hostile-offline` | Remote img/script/CSS `@import`/font/fetch/XHR/beacon/worker/video, nested `srcdoc` and remote frames, `window.open`, a scripted `_blank` click, form submit, meta refresh, `top.location`, `location=`/`assign` and parent access: zero requests reach the network. The app page does not navigate. Cookie, local/session storage and the parent document are unreachable (opaque origin `null`) | Same test counts route-level requests for the whole context, popups included (CDP also lists policy-blocked loads, which never leave), plus engine WebSocket creation. The frame's own navigations, the YouTube player URL included, end on Chromium's blocked page (`chrome-error:`), held by the frame document's `child-src 'self'` |
+| `file.html.view` | View opens the overlay at once with "Loading page…", before the bytes are fetched and decrypted | `TestHTMLViewerRendered` holds the file for 600 ms. Click to visible dialog: 86/80 ms (Comic 1440/390), 55/49 ms (Office 1440/390) |
+| `file.html.render-offline` | Offline, the file's text, layout and inline styles render with UTF-8 intact, and its scripts do not run. The notice reads "Offline view: scripts and internet content are off. Load online content to run them." | Same test: `rgb(10, 20, 30)` and "€" inside the frame; the report's script left "pending" and set nothing. With offline `script-src 'unsafe-inline'` swapped in, the test fails |
+| `file.html.hostile-offline` | None of the hostile page's scripts run: inline, event handler attributes or a nested `srcdoc` frame's. Its remote img/CSS `@import`/font/video/prefetch, nested remote frame and meta refresh: zero requests reach the network, and zero WebRTC packets leave. The app page does not navigate | Same test counts route-level requests for the whole context, popups included (CDP also lists policy-blocked loads, which never leave), engine WebSocket creation, and UDP packets at a local STUN listener the page's WebRTC (inline, handler and `srcdoc`) aims at: 0 offline. The meta refresh ends on Chromium's blocked page (`chrome-error:`), held by the frame document's `child-src 'self'` |
 | `file.html.fragment-link` | `#anchor` links scroll inside the page and are not offered | Same test: `scrollY > 0`, no offer |
 | `file.html.link-offer` | A clicked outside link shows "This page links to …" and opens nothing. A link clicked by the file's own script offers nothing | Same test: zero requests until Open, and a scripted click shows no offer |
 | `file.html.link-open` | "Open in browser" opens exactly that link | Same test: one popup request, `https://outside.invalid/page` |
 | `file.html.link-dismiss` | Dismiss removes the offer | Same test |
 | `file.html.download` | Download saves the original bytes under the file's name | Same test compares the saved file |
 | `file.html.next` / `file.html.previous` | Arrows step through the message's HTML files. Next sits at the right edge, on screen | Same test checks position, title and the newly loaded page |
-| `file.html.load-online` | The notice button and the More menu item reopen this file with `https:` subresources and `wss:` sockets allowed. Navigations, popups and outside frames stay held | Same test: the pixel, fetch and `wss://` socket reach the network; `top`/`self`/`refresh`/`form`/`open`/`blank`/`frame` do not. Online, the form post is held first and replaces the frame, so the player URL held online is shown by the WebKitGTK probe only |
-| `file.html.block-online` | More → Block online content reopens the file offline | Same test: no request after reopening |
-| `file.html.reopen-offline` | Closing and opening again starts offline | Same test |
+| `file.html.load-online` | The notice button and the More menu item reopen this file with its scripts on and `https:` subresources and `wss:` sockets allowed, still as an opaque origin. The notice reads "Scripts and internet content are on: this page can reach the internet, and its sender may learn it was opened." Navigations, popups and outside frames stay held | Same test: the scripts run with cookie, storage, parent and `top` unreachable, origin `null`, no `window.open`, no Tauri or Android bridge. The pixel, fetch, `wss://` socket and 4 STUN packets reach the network; `top`/`self`/`refresh`/`form`/`open`/`blank`/`frame` do not. Online, the form post is held first and replaces the frame, so the player URL held online is shown by the WebKitGTK probe only. |
+| `file.html.block-online` | More → Block online content reopens the file offline, scripts off | Same test: no request and no new WebRTC packet after reopening |
+| `file.html.reopen-offline` | Closing and opening again starts offline, scripts off | Same test |
 | `file.html.close` / `file.html.escape` | X closes. Esc closes, including while focus is inside the page (the shell forwards Escape) | Same test presses Escape after clicking inside the frame |
 | `file.html.shell-top-level` | Opening `/html-view` or `/html-view-online` directly is still sandboxed: origin `null`, no cookie, no storage, empty body. Opening `/html-frame` directly frames nothing | Same test. `TestDaemonHTMLViewShell` checks the shell needs no session and keeps the Host check. `TestRelayHTMLViewShell` checks the exact policy through the Google and workspace CSP wrappers, and that only the exact paths can be framed |
 
@@ -56,27 +62,28 @@ desktop and 390 px touch. Screenshots were inspected at both widths.
 WebKitGTK 2.54.1 engine probe (python `gi` WebKit2 4.1 under a private
 broadwayd, ephemeral context; the real frame document, shell bytes and
 policies behind a parent page with the daemon's frame policy; not the Tauri
-app). The report rendered offline, with origin `null` and cookie, storage
-and the parent unreachable. The hostile page's offline run started zero
-`leak.invalid` loads. Before the frame document existed, a file navigating
+app). Offline, the file was written into the shell (its meta refresh to a
+same-origin path loaded) while none of its scripts ran: inline, event
+handler or nested `srcdoc`. Online, the inline and `srcdoc` scripts ran and
+the report's script saw origin `null` with cookie, storage and the parent
+unreachable. The hostile page's offline run started zero `leak.invalid`
+loads. Before the frame document existed, a file navigating
 to the YouTube player URL passed the page's `frame-src`, fired
 `decide-policy` and loaded. With it, `decide-policy` fired for no outside
 URL (player URL, self navigation, form, meta refresh, top, popup), offline
 or online, so the desktop's `allow_navigation` never sees them and cannot
 hand them to the system browser. Online, only the subresources loaded.
 
-Owner requirement not met, for an owner decision: WebRTC. A file's script
-can create an `RTCPeerConnection` and send STUN packets to a server it
-names; no CSP governs that. In Chromium, four UDP packets from the offline
-viewer reached a local listener, so an offline file can tell its sender it
-was opened. Measured in Chromium only; WebKitGTK, WebView2 and Android are
-unmeasured. Removing the constructor in the shell does not close it: a
-`srcdoc` frame, which no `child-src` blocks, runs its own script with a
-fresh `RTCPeerConnection` (Chromium probe). Options: accept and say so in
-the offline notice, or keep scripts off in offline mode (most reports would
-then render without their script). The online notice already says the
-sender may learn the file was opened; the offline notice says only that
-images, fonts and scripts from the internet are blocked.
+WebRTC, and why scripts are off offline: a file's script can create an
+`RTCPeerConnection` and send STUN packets to a server it names; no CSP
+governs that. With scripts on, four UDP packets from the offline viewer
+reached a local listener in Chromium. Removing the constructor in the shell
+did not close it: a `srcdoc` frame, which no `child-src` blocks, runs its
+own script with a fresh `RTCPeerConnection`. So the offline shell's
+`script-src` allows only its own bootstrap, by hash; nested `srcdoc`,
+`data:` and `blob:` frames inherit that policy. STUN packets were counted
+in Chromium only; in WebKitGTK the probe shows that no script runs offline,
+which WebRTC needs.
 
 Not verified:
 - the Tauri app itself and Android, on a device or emulator;

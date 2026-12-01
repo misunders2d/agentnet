@@ -1299,10 +1299,13 @@ on the relay alike, with no session:
 - `/html-view` and `/html-view-online`: the shell that runs the file. Its
   response carries `sandbox allow-scripts allow-forms` without
   `allow-same-origin`, so the file runs as an opaque origin with no cookies,
-  storage or bridges, even when the shell is opened as a page. Offline it
-  allows the file's inline code and `data:`/`blob:` URLs only. Online, only
-  after the person asks for online content, it also allows `https:`
-  subresources and `wss:` sockets. Neither allows outside frames.
+  storage or bridges, even when the shell is opened as a page. Offline none
+  of the file's scripts run (`script-src` allows only the shell's own
+  bootstrap, by hash; nested `srcdoc`, `data:` and `blob:` frames inherit
+  it): its text, layout, inline styles and `data:`/`blob:` images render.
+  Online, only after the person asks for online content, the file's scripts
+  run and it may also load `https:` subresources and open `wss:` sockets.
+  Neither allows outside frames.
 
 The page's CSP allows these frames (`frame-src` includes `'self'`); every
 other host path still refuses framing. To show a file:
@@ -1321,9 +1324,12 @@ other host path still refuses framing. To show a file:
    clicked: offer it, and open it only from a real link the person presses.
    `{ agentnetHtmlView: "close" }` is Escape pressed inside the page.
 
-No policy here governs WebRTC: a file's script can send STUN packets to a
-server it names, even offline. Android's WebView refuses every outside
-request, so offer online content only off Android. Comic and Office do this
+Scripts are off offline because no policy governs WebRTC: a script could
+send STUN packets to a server it names and so tell the sender the file was
+opened. Say so plainly, as Comic does: "Offline view: scripts and internet
+content are off. Load online content to run them." Android's WebView refuses
+every outside request, so offer online content only off Android; there
+files stay script-free. Comic and Office do this
 in `Message.files.html.tsx`. The routes and policies are in
 `internal/ui/static/htmlview.go`. Added after v0.11.16. The change only adds
 to the contract, and the skins gate still applies at release.

@@ -69,6 +69,14 @@ func checkHTMLViewHeaders(t *testing.T, path string, h http.Header, online bool)
 	if strings.Contains(csp, "https:") != online || strings.Contains(csp, "wss:") != online || strings.Contains(csp, "http:") || strings.Contains(csp, "ws:") || strings.Contains(csp, "*") {
 		t.Fatalf("%s: network sources: %s", path, csp)
 	}
+	sum := sha256.Sum256([]byte(htmlViewBoot))
+	boot := "script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "';"
+	if strings.Contains(csp, boot) == online || strings.Contains(csp, "'unsafe-inline' 'unsafe-eval'") != online {
+		t.Fatalf("%s: offline runs only the shell's bootstrap, online the file's scripts too: %s", path, csp)
+	}
+	if !strings.Contains(string(HTMLViewShell()), "<script>"+htmlViewBoot+"</script>") {
+		t.Fatalf("%s: the hashed bootstrap is not the served one", path)
+	}
 	if !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "form-action "+map[bool]string{false: "'none'", true: "https:"}[online]) {
 		t.Fatalf("%s: defaults: %s", path, csp)
 	}
