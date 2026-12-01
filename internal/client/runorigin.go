@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
 // Run origins (opt-in, `agentnet daemon --run-origin`, Linux only): a local
@@ -19,6 +21,11 @@ import (
 // socket"). Heimdall uses it to let the person's own AgentNet request manage
 // schedules. Nothing a run is given (its environment, files) carries this:
 // the answer is about the live process, asked again before every use.
+//
+// A version 2 request also gets private_to_person: whether every current
+// reader of the run's reply is the requester's own person, checked from this
+// daemon's store at each ask (runOriginPrivate). Version 1 answers are
+// unchanged: existing strict consumers (Heimdall) never see the field.
 
 const (
 	runOriginFile    = "run-origin.sock"
@@ -34,7 +41,7 @@ const (
 // it starts, so the answer never changes while it runs.
 type runOrigin struct {
 	start               uint64 // /proc/PID/stat field 22 of the run's process
-	job                 job    // only the request's identity fields
+	job                 job    // only the request's identity and audience fields
 	attempt             int64
 	run, person, author string
 }
@@ -57,7 +64,9 @@ type runOriginAnswer struct {
 	Run    string `json:"run,omitempty"`
 	Person string `json:"person,omitempty"`
 	Author string `json:"author,omitempty"`
-	Error  string `json:"error,omitempty"`
+	// Version 2 only, always present when vouched there.
+	PrivateToPerson *bool  `json:"private_to_person,omitempty"`
+	Error           string `json:"error,omitempty"`
 }
 
 func runOriginRefusal(why string) runOriginAnswer { return runOriginAnswer{V: 1, Error: why} }
@@ -78,7 +87,7 @@ func (a *Agent) vouchRun(j job, pid int) func() {
 	if !alive {
 		return func() {}
 	}
-	who := job{ID: j.ID, From: j.From, Key: j.Key, Kind: j.Kind, Local: j.Local, Receiver: j.Receiver}
+	who := job{ID: j.ID, From: j.From, Key: j.Key, Kind: j.Kind, Local: j.Local, Receiver: j.Receiver, Conv: j.Conv, PID: j.PID}
 	person, author, err := a.runOriginIdentity(who)
 	if err != nil || person == "" {
 		if err != nil {
@@ -169,7 +178,86 @@ func (a *Agent) answerRunOrigin(o *runOrigins, req runOriginRequest, live func(i
 			return runOriginRefusal("that run cannot be described")
 		}
 	}
+	if req.V == 2 {
+		private := runOriginPrivate(a.store.db, e.job, e.person)
+		ans.PrivateToPerson = &private
+	}
 	return ans
+}
+
+// runOriginPrivate reports whether only person can read j's reply, from this
+// store now: a plain direct request goes back to its requester alone; in a
+// conversation every member and every participation not ended (agents,
+// guests, external hosts, pending or held invitations, in any topic) must be
+// person's, with no other person invited. A continuation or a reply being
+// processed has another audience. Anything unresolved is false. The
+// request's stored conversation must be the one recorded for the run.
+func runOriginPrivate(q dbq, j job, person string) bool {
+	if j.Receiver != nil || j.followUp() || person == "" {
+		return false
+	}
+	var conv string
+	if err := q.QueryRow(`SELECT coalesce(conv,'') FROM inbox WHERE id=?`, j.ID).Scan(&conv); err != nil || conv != j.Conv {
+		return false
+	}
+	return conv == "" || convPrivateTo(q, conv, person)
+}
+
+// convPrivateTo: every current reader of conv is person (runOriginPrivate).
+func convPrivateTo(q dbq, conv, person string) bool {
+	aliases, err := logicalPersons(q)
+	if err != nil {
+		return false
+	}
+	canon := func(p string) string {
+		if c := aliases[p]; c != "" {
+			return c
+		}
+		return p
+	}
+	person = canon(person)
+	mine := func(p string) bool { return p != "" && canon(p) == person }
+	m, err := membersIn(q, conv)
+	if err != nil || len(m.persons) == 0 {
+		return false
+	}
+	for id, p := range m.persons {
+		if !mine(id) || !mine(p.info.Person) {
+			return false
+		}
+	}
+	events, err := historyContributionEvents(q, conv)
+	if err != nil || m.loadHosts(q, events) != nil {
+		return false
+	}
+	byPID := map[string][]protocol.ParticipationEvent{}
+	for _, e := range events {
+		byPID[e.PID] = append(byPID[e.PID], e)
+	}
+	for pid, selected := range byPID {
+		p, err := closedParticipation(q, conv, pid, selected, m, resolve(conv, pid, selected, m))
+		if err != nil {
+			return false
+		}
+		if p.State == PartDismissed || p.State == PartDeclined {
+			continue
+		}
+		if !mine(p.Host.Person) {
+			return false
+		}
+	}
+	rows, err := q.Query(`SELECT peer_person FROM group_invitations WHERE conv=? AND state IN ('pending','accepted')`, conv)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var invited string
+		if rows.Scan(&invited) != nil || !mine(invited) {
+			return false
+		}
+	}
+	return rows.Err() == nil
 }
 
 // runOriginText: non-empty, at most 128 bytes, no control characters.
@@ -203,7 +291,7 @@ func readRunOriginRequest(r io.Reader) (runOriginRequest, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return runOriginRequest{}, errors.New("trailing data")
 	}
-	if req.V != 1 || req.PID <= 0 || req.Start == 0 {
+	if req.V != 1 && req.V != 2 || req.PID <= 0 || req.Start == 0 {
 		return runOriginRequest{}, errors.New("invalid request")
 	}
 	return req, nil
@@ -216,6 +304,7 @@ func (a *Agent) serveRunOriginConn(o *runOrigins, c io.ReadWriteCloser, live fun
 	ans := runOriginRefusal("invalid request")
 	if req, err := readRunOriginRequest(c); err == nil {
 		ans = a.answerRunOrigin(o, req, live)
+		ans.V = req.V
 	}
 	data, err := json.Marshal(ans)
 	if err != nil {
