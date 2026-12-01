@@ -1,8 +1,10 @@
 // Preview only bounded UTF-8 text. The caller renders the returned string
 // as text or through the existing safe Markdown renderer, never raw HTML.
-// HTML/SVG and binary formats keep Download only.
+// Other formats have their own viewers: SVG shows as a picture
+// (Message.files.svg.ts), CSV as a table and PDF as pages (Message.files.preview.tsx).
+// HTML, Office documents and other binary formats keep Download only.
 export const TEXT_PREVIEW_LIMIT = 256 * 1024;
-export const textPreviewName = (name: string): boolean => /\.(txt|md|csv|json|log|yaml|yml|toml|ini|go|rs|py|js|ts|tsx|jsx|css|sh)$/i.test(name);
+export const textPreviewName = (name: string): boolean => /\.(txt|md|json|log|yaml|yml|toml|ini|go|rs|py|js|ts|tsx|jsx|css|sh)$/i.test(name);
 
 export function previewText(name: string, bytes: Uint8Array): string {
   if (!textPreviewName(name)) throw new Error("This file does not support text preview. Use Download.");

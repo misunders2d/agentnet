@@ -1,5 +1,94 @@
 # Next-release interaction coverage and responsiveness
 
+## SVG, CSV and PDF attachments open in the app (owner decision, 2026-12-01)
+
+Sergey: SVG, CSV and PDF open inside the app, like Slack's file viewer;
+Office files (docx/xlsx/pptx) stay Download only. Slack's viewer is closed
+source; the counterpart is the owner's description of it: a file opens in a
+viewer over the conversation with its contents and Download, a PDF as pages
+that scroll and zoom. The running Slack client was not inspected for this
+change, so page-count placement, zoom steps and the CSV header row are
+AgentNet's own and unverified against Slack. AgentNet reuses its own existing flows rather
+than a new architecture: SVG joins the existing picture path (`Picture`,
+album tile, `ImageViewer` with Download and Copy image), and CSV and PDF reuse
+the chip's existing **Preview** button and the `Sheet` the text preview
+uses, with the existing Download (`save`) and `host.file` bytes.
+
+- SVG shows only as a PNG drawn from it (`Message.files.svg.ts`): the SVG is
+  decoded as an image (no scripts, no external loads), drawn onto a canvas at
+  twice its size (at least 2048 px, at most 4096 px on its long side, 16 M
+  pixels), and its own object URL is revoked at once. No SVG URL is ever kept:
+  an `image/svg+xml` Blob opened on its own (open image in a new tab, a pasted
+  `blob:` address) is a document of the app's origin and ran its script in
+  Chromium. The first design (an `<img>` of the SVG Blob) failed exactly that
+  check, so the picture is a PNG; zooming in the viewer is therefore not
+  vector-sharp beyond that drawing. Never inlined, never framed. It must be
+  UTF-8 SVG text up to 1 MiB; an engine that refuses to draw it (an SVG with a
+  `foreignObject` in Chromium and WebKitGTK) leaves the file row with "can’t
+  be drawn here". Otherwise the file row says why and keeps Download, which
+  saves the original SVG. **Open in app** is not offered (the native opener
+  takes raster pictures only).
+- CSV is a table (RFC 4180 parser, `Message.files.csvparse.ts`: quotes,
+  doubled quotes, CRLF, line breaks inside quotes), the first row as its
+  header, the first 500 rows and 50 columns with a note when cut, cells as
+  text. Up to 8 MiB. Text that breaks the format shows raw (first 256 KiB)
+  with the reason. Not UTF-8 or binary fails with a message; Download stays.
+- PDF pages are drawn onto canvases by pdf.js (pdfjs-dist 6.5.438, newer than
+  the CVE-2024-4367 fix in 4.2.67), loaded lazily as
+  `m/chunks/Message.files.pdfjs-*.mjs` with its worker and the JavaScript
+  JPEG 2000/JBIG2 decoders in `m/pdf/`. No scripting, forms, XFA or annotation
+  layer; no WebAssembly. pdf.js 6 has no eval path any more (the
+  `isEvalSupported` option is gone); the page and worker CSPs allow no eval.
+  Web links (http, https, mailto) are plain links over the page that open
+  only on click, in a new window. Up to 16 MiB, as inline video. A page is
+  drawn while within 800 px of the viewer's visible area and its canvas is
+  released once further away, so a long PDF holds only a few canvases.
+
+| Control or state | Immediate local feedback | Confirmed / failed | Rendered check |
+| --- | --- | --- | --- |
+| SVG picture tile / single picture (click or tap) | The existing viewer opens on input with the picture (a PNG drawn from the SVG; an SVG sized only by its viewBox keeps its shape) | Download saves the original SVG bytes; a script, `onload` or outside image in the SVG never runs or loads, also with the picture opened in a tab of its own; no `image/svg+xml` object URL stays | `TestFileViewersRendered` |
+| SVG file row (invalid, over 1 MiB, or not drawable) | The row shows "not an SVG picture" / "too large to show" / "can’t be drawn here", no fetch for an oversized one | Download saves the original bytes | `TestFileViewersRendered` |
+| CSV **Preview** | The viewer opens on input with "Opening…" | Table with row count, or the raw text with its reason, or an alert (binary, not UTF-8, over 8 MiB, never fetched) | `TestFileViewersRendered` |
+| PDF **Preview** | The viewer opens on input with "Opening…", before pdf.js loads | Pages drawn with the page count; alert for not a PDF, damaged or over 16 MiB (never fetched). The password-protected alert exists but has no fixture (untested) | `TestFileViewersRendered` |
+| PDF scrolling (40 pages) | Pages near the visible area draw; the rest wait | Pages far away release their canvases and draw again when scrolled back | `TestFileViewersRendered` |
+| PDF **Zoom in** / **Zoom out** / **Fit width** | Pages resize on input (125 %, 75 %, 100 %); the old drawing stays until the sharper one is ready | Redrawn at the new scale | `TestFileViewersRendered` |
+| PDF link over a page | Nothing opens until clicked | A click opens the address in a new window (`target=_blank`, `noopener noreferrer`) | `TestFileViewersRendered` |
+| Viewer **Download** (CSV, PDF) | Download starts on input with the bytes already here, or the chip's own download when none are | The original bytes are saved, also after a failed preview | `TestFileViewersRendered` |
+| Viewer **Close** / Escape | The sheet closes; an open PDF's worker ends | — | `TestFileViewersRendered` |
+
+`TestFileViewersRendered` (Chromium, Comic and Office at 1440 px and 390 px
+in a person DM, plus both skins at 1440 px in a group chat; normal history)
+passed in six consecutive runs. Input to visible viewer: SVG 47–79 ms, CSV
+38–70 ms, PDF sheet 35–65 ms; zoom 12–46 ms (bound 1100 ms). It checks that pdf.js and its
+worker are not requested before a PDF opens and are requested once when it
+does, that a real worker runs (not pdf.js's main-thread fallback), that no
+CSP refusal is logged, that the PDF's JavaScript OpenAction never runs, that
+Close ends the PDF worker, that a 40-page PDF keeps 4–6 canvases and releases
+far ones, that the SVG's markup never enters the page, that the shown picture
+is `image/png`, and that opening it in a tab of its own runs nothing. `TestFileViewersCheck` covers the
+parser, its caps and the SVG check. `TestBuiltinSkinServedBytesMatchBuild` serves every
+new package file from the daemon and the relay.
+
+WebKitGTK 2.54 (the Linux app's engine), headless with an offscreen
+WebKit2GTK 4.1 view (compositing and DMA-BUF renderer off) against the same
+fixture: the SVG showed as a 2048×1024 PNG, the viewBox-only SVG at its 4:1
+shape, the `foreignObject` SVG as "can’t be drawn here", no `image/svg+xml`
+object URL stayed, the CSV table matched, the PDF's two pages drew (feedback
+55–68 ms, pages drawn in 705–732 ms) with a real worker, its link kept
+`_blank`, and no CSP violation was reported. This is the engine only, not the
+installed app. Both page CSPs needed no change: neither
+`guard()` nor `relayCSP` was edited (the daemon page's worker falls back to
+`script-src 'self'`; the relay already has `worker-src 'self'`). That run
+used the Office skin only. Not run: Windows WebView2, Android WebView, the
+browser device page served by a relay (its CSP already has
+`worker-src 'self'`; only its headers and files are checked), a physical
+phone, clicking a PDF link inside the packaged desktop app, and a
+password-protected PDF. Agent chats,
+topics and replies render attachments through the same `MessageFiles`, but
+were not exercised separately. The standalone gallery skins (Classic,
+Holonet, Zoom in agentnet-skins) draw attachments themselves and do not get
+these viewers from this change; overlay skins (Office, Pulp) do.
+
 ## MEL-867 reply to an agent in a DM or group
 
 Telegram routes a group reply to the addressed bot under Privacy Mode, even

@@ -9,8 +9,10 @@
     "entry.mjs",
     "style.css",
     "document.css",
-    "m/chunks/Composer.video-AAKLROU5.mjs",
-    "m/chunks/chunk-QSFGMLXL.mjs",
+    "m/chunks/Composer.video-SCFKF553.mjs",
+    "m/chunks/Message.files.pdfjs-J7XV2HGZ.mjs",
+    "m/chunks/chunk-N5ZXRHZ5.mjs",
+    "m/chunks/chunk-QQWQR7LL.mjs",
     "m/emoji/en/data.json",
     "m/emoji/en/messages.json",
     "m/fonts/onest-cyrillic-ext-wght-normal.woff2",
@@ -21,6 +23,9 @@
     "m/fonts/rubik-cyrillic-wght-normal.woff2",
     "m/fonts/rubik-latin-ext-wght-normal.woff2",
     "m/fonts/rubik-latin-wght-normal.woff2",
-    "m/fonts/twemoji.woff2"
+    "m/fonts/twemoji.woff2",
+    "m/pdf/jbig2_nowasm_fallback.js",
+    "m/pdf/openjpeg_nowasm_fallback.js",
+    "m/pdf/pdf.worker.min.mjs"
   ]
 }
