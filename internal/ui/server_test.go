@@ -207,7 +207,14 @@ func TestNativeManifestAbsentAndIconsRequireSession(t *testing.T) {
 // web/src). The bundle may name innerHTML exactly as often as React DOM
 // does, so a newly bundled library that writes HTML fails here.
 func TestPageInsertsTextOnly(t *testing.T) {
-	sinks := regexp.MustCompile(`innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function`)
+	// "new Function" as a whole word: pdf.js's worker constructs a class named
+	// FunctionBasedShading (a PDF shading type), which is not dynamic code.
+	sinks := regexp.MustCompile(`innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function\b`)
+	for in, want := range map[string]bool{"new Function(": true, "new Function (": true, "new Function": true, "new FunctionBasedShading(": false} {
+		if sinks.MatchString(in) != want {
+			t.Fatalf("sink pattern on %q: got %v, want %v", in, !want, want)
+		}
+	}
 	const reactDOMInnerHTML = 5
 	err := fs.WalkDir(static.Files, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
