@@ -190,14 +190,21 @@ func (a *Agent) answerRunOrigin(o *runOrigins, req runOriginRequest, live func(i
 // conversation every member and every participation not ended (agents,
 // guests, external hosts, pending or held invitations, in any topic) must be
 // person's, with no other person invited. A continuation or a reply being
-// processed has another audience. Anything unresolved is false.
+// processed has another audience. Anything unresolved is false. The
+// request's stored conversation must be the one recorded for the run.
 func runOriginPrivate(q dbq, j job, person string) bool {
 	if j.Receiver != nil || j.followUp() || person == "" {
 		return false
 	}
-	if j.Conv == "" {
-		return true
+	var conv string
+	if err := q.QueryRow(`SELECT coalesce(conv,'') FROM inbox WHERE id=?`, j.ID).Scan(&conv); err != nil || conv != j.Conv {
+		return false
 	}
+	return conv == "" || convPrivateTo(q, conv, person)
+}
+
+// convPrivateTo: every current reader of conv is person (runOriginPrivate).
+func convPrivateTo(q dbq, conv, person string) bool {
 	aliases, err := logicalPersons(q)
 	if err != nil {
 		return false
@@ -210,7 +217,7 @@ func runOriginPrivate(q dbq, j job, person string) bool {
 	}
 	person = canon(person)
 	mine := func(p string) bool { return p != "" && canon(p) == person }
-	m, err := membersIn(q, j.Conv)
+	m, err := membersIn(q, conv)
 	if err != nil || len(m.persons) == 0 {
 		return false
 	}
@@ -219,7 +226,7 @@ func runOriginPrivate(q dbq, j job, person string) bool {
 			return false
 		}
 	}
-	events, err := historyContributionEvents(q, j.Conv)
+	events, err := historyContributionEvents(q, conv)
 	if err != nil || m.loadHosts(q, events) != nil {
 		return false
 	}
@@ -228,7 +235,7 @@ func runOriginPrivate(q dbq, j job, person string) bool {
 		byPID[e.PID] = append(byPID[e.PID], e)
 	}
 	for pid, selected := range byPID {
-		p, err := closedParticipation(q, j.Conv, pid, selected, m, resolve(j.Conv, pid, selected, m))
+		p, err := closedParticipation(q, conv, pid, selected, m, resolve(conv, pid, selected, m))
 		if err != nil {
 			return false
 		}
@@ -239,7 +246,7 @@ func runOriginPrivate(q dbq, j job, person string) bool {
 			return false
 		}
 	}
-	rows, err := q.Query(`SELECT peer_person FROM group_invitations WHERE conv=? AND state IN ('pending','accepted')`, j.Conv)
+	rows, err := q.Query(`SELECT peer_person FROM group_invitations WHERE conv=? AND state IN ('pending','accepted')`, conv)
 	if err != nil {
 		return false
 	}

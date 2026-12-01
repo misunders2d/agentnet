@@ -244,6 +244,14 @@ func TestRunOriginPrivateToPerson(t *testing.T) {
 	}
 	id := ownPendingTask(t, a, phone, "post the update to Slack")
 	setRunning(t, a, id)
+	// Stored as a request in the room (the fixture's task arrived directly).
+	if _, err = a.store.db.Exec(`UPDATE inbox SET conv=?, lid=id WHERE id=?`, room, id); err != nil {
+		t.Fatal(err)
+	}
+	// A run recorded without the request's conversation is never private.
+	if runOriginPrivate(a.store.db, job{ID: id, Kind: envelope.KindTask}, person) {
+		t.Fatal("conversation request recorded as direct is private")
+	}
 	child := startSleeper(t)
 	pid := child.Process.Pid
 	defer a.vouchRun(job{ID: id, From: phone.Address, Key: phone.Self().Fingerprint(), Kind: envelope.KindTask, Conv: room, nativeAttempt: 1}, pid)()
@@ -257,7 +265,7 @@ func TestRunOriginPrivateToPerson(t *testing.T) {
 	if raw, want := askRunOrigin(t, a, line(2)), `{"v":2,"run":"`+id+`/1","person":"`+person+`","author":"human","private_to_person":true}`+"\n"; raw != want {
 		t.Fatalf("own agents room:\n got %q\nwant %q", raw, want)
 	}
-	if runOriginPrivate(a.store.db, job{Kind: envelope.KindTask, Conv: room}, w.bob.Self().Fingerprint()) {
+	if convPrivateTo(a.store.db, room, w.bob.Self().Fingerprint()) {
 		t.Fatal("private to another person")
 	}
 	// Membership changes while the run runs: the next ask sees it.
@@ -267,7 +275,7 @@ func TestRunOriginPrivateToPerson(t *testing.T) {
 	if raw := askRunOrigin(t, a, line(2)); !strings.HasSuffix(raw, `"private_to_person":false}`+"\n") {
 		t.Fatalf("another person's agent invited, still private: %q", raw)
 	}
-	if runOriginPrivate(a.store.db, job{Kind: envelope.KindTask, Conv: "unknown"}, person) {
+	if convPrivateTo(a.store.db, "unknown", person) {
 		t.Fatal("an unknown conversation is private")
 	}
 }
@@ -278,7 +286,7 @@ func TestRunOriginNotPrivateInGroupWithAnotherPerson(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runOriginPrivate(w.alice.store.db, job{Kind: envelope.KindTask, Conv: packet.State.Conv}, self.info.Person) {
+	if convPrivateTo(w.alice.store.db, packet.State.Conv, self.info.Person) {
 		t.Fatal("a group with other people is private to one person")
 	}
 }
