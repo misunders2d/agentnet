@@ -1926,6 +1926,57 @@ collapsed/expanded pairs were inspected. The fixture uses a synthetic host.
 Native engines, live invite delivery and full release qualification were
 outside this run.
 
+## In this chat as a compact members list — December 1, 2026
+
+Owner: "sidebar is also horrible ux" and "I have 13 agents here, why do I
+have to scroll for a minute to see them all?" (the "My agents" chat).
+
+Counterparts: Telegram Desktop at [`5ff61571`](https://github.com/telegramdesktop/tdesktop/blob/5ff61571/Telegram/SourceFiles/boxes/peers/edit_participants_box.cpp)
+lists group members as one row each (photo, name, one status line). Row
+actions such as Remove live behind the row
+(`ParticipantsBoxController::rowContextMenu`), not on the row. Slack's
+channel member list (closed source; observed, not inspected) works the
+same way: avatar, name and status, with actions on the member's profile.
+AgentNet keeps its own room component and replaces each tall card with such
+a row (`RoomPanel.rows.tsx`). Comic and Office share it in the desktop panel
+and the phone sheet.
+
+Duplicates: one agent in several topics has one participation per topic
+(`participationtopic.go`: a different scope is a distinct, signed record).
+Main's grouping (`RoomPanel.model.ts` `byAgent`, keyed on host address and
+agent id) shows it once and lists its topics. The header counts distinct
+agents. No record is merged in data. Each topic keeps its own What it saw
+and Remove. "My agents" had 13 active participations for 4 agents because
+`agentnet ask --from-agent` opens a topic per native session. The timeline
+repeated every topic's invite and join records in Main flow because event
+rows never carried a topic. They now carry the participation's signed topic
+(`livedm.go` `scopedEventTopics`), so a topic agent's records show in that
+topic and Main keeps only Main's.
+
+| Control | Immediate local feedback | Result and recovery | Rendered case |
+|---|---|---|---|
+| Agent or guest row | Opens or closes the row in place (chevron turns) | A closed row shows avatar, name, device and one line: offline or working, "Runs outside this group", who invited a group member agent (when it was not you), its topics and since when. A record that needs attention shows its warning in red instead. | `TestRoomMembersRendered` opens the 6-topic Pi row. `TestP6GroupAgentsRendered` reads the inviters, device, offline queue and outside-host flag. |
+| Open row: state text | Shown once per row | The agent's state text (for example "Member of this group…" or the outside-host disclosure, "that device receives every new message and file here until the agent is removed"). Never repeated per topic. | `TestP6GroupAgentsRendered` (healthy state not red; outside disclosure), `TestOwnInviteBrowserHostJourney` (active member row). |
+| What it saw, per topic (eye) | Opens that participation's What it saw sheet | Read only. | `TestRoomMembersRendered` opens "What Your Pi saw in Task from Claude". |
+| Remove agent / Dismiss, per topic (hand) | Its button turns "Removing…"/"Dismissing…" (disabled) at once; other rows stay usable | Ends only that topic's participation. A refusal restores the button with its reason. | `TestRoomMembersRendered` (write for pid `pibezos-1` only), `TestAgentDismissalsRendered` (three in a row, refusal, late refusal). |
+| Remove from all topics / Dismiss from all topics | Same pending state on each topic | Ends every participation of that agent in this chat. | `TestPastAgentsRendered` ("one Dismiss ends every topic invitation of that agent"). |
+| Leave (a guest's own row) | Disabled while the room is busy | Unchanged behaviour. | Existing guest checks. |
+| About agents and guests here | Opens or closes the note | The explanations each card used to repeat, said once. | `TestRoomMembersRendered` checks the text appears once. |
+
+Executed on Linux Chromium with a synthetic host. "My agents" has 13 active
+participations (Claude in 6 topics, Pi·Bezos in 6, Codex in 1, Pi in Main)
+plus a dismissed one. "Ten agents" has 10 agents in 2 topics each. Comic and
+Office ran at 1366 × 768 and 390 × 844, and all four cases passed. Results:
+4 rows and header "Agents 4"; the 6-topic line; one row ≤ 52 px; all ten
+rows of "Ten agents" visible without scrolling at 1366 × 768; no sideways
+overflow. Opening a row took 40–45 ms. A Remove reached the daemon write in
+40–45 ms (both under 1100 ms). The updated dismissal, past-agents, P6 group,
+own-invite, group-parity and related room checks (20 rendered tests) pass.
+Images inspected: closed, open and ten-agent views in both skins at both
+widths, and the outside-member view at 390.
+Not covered: native WebKitGTK/WebView2/Android webviews; real hosts; full
+release partitions (left to Zenbook).
+
 ## Big received files wait for a tap — unreleased, November 1
 
 Owner: "large video files (>10Mb) should be offered for download instead of
@@ -5161,3 +5212,83 @@ the chat update deletes one message and removes the other. The open sheet
 loses both navigation buttons and the topic menu drops its pending entry.
 The four fixtures cover group and direct-agent views at 390 and 1280 px
 on Linux Chromium.
+
+## Message rail beside the conversation (owner, 2026-11-27 and 2026-12-01)
+
+Sergey asked for "the sidebar scroller, like in T3": a slim rail of ticks at
+the conversation's left edge. Reused from T3 Code's timeline minimap at
+[`03e9365d`](https://github.com/pingdotgg/t3code/tree/03e9365d37f4ca3bf90e73046b50dc63bc589345)
+(MIT): `apps/web/src/components/chat/TimelineMinimap.tsx` (one button over
+the rail; the pointer's height picks the item; ArrowUp/ArrowDown/Home/End move
+a roving item; Enter/Space select; a display-only card beside the strip),
+`timelineMinimapItems.ts` (bounded plain-text previews, built only for the
+active item) and `MessagesTimeline.logic.ts` (8 px natural spacing, strips
+closer than 5 px merge, pointer-to-item and item-to-strip math, in-view
+state written straight to each strip's data attribute without a render).
+The code was reimplemented, not copied.
+
+AgentNet adaptations (`features/Conversation.rail.tsx`, mounted by
+`Conversation.timeline.tsx`, so DMs, groups and agent chats in the current
+topic all get it):
+- **Ticks and card.** One tick per message row; service events are skipped.
+  The card shows the author, the message's first line, and up to three lines
+  of the next message by someone else (the reply). With no reply, it shows the
+  message's later lines. Text goes through the preview projection
+  (`previewText(plain(maskSpoilers(shownText(m))))`). Spoilers are masked over
+  the whole text before the 1,500-character cut. Raw HTML stays literal text.
+  A deleted message is titled "Deleted message"; an attachment-only message
+  is titled by its file names.
+- **Rows cover all loaded history.** Ticks cover every message held for the
+  chat, mounted or not. The rail's jump reuses the timeline's quote-link jump,
+  keyed to the store's `open.focus`/`focusSeq` navigation context. A tick
+  outside the mounted rows first replaces them with a page around its message,
+  as Latest does, so a jump across 6,400 messages mounts 24 rows. Earlier and
+  Later messages remain the way to load more.
+- **Deviation from the brief: no `store.open`.** On the already open chat,
+  `store.open` restarts the unread landing, dismisses the message landing and
+  refetches the chat. A rail click needs none of these.
+- **No layout reads on scroll.** One IntersectionObserver over mounted rows
+  and a child-list MutationObserver feed a frame-coalesced write of
+  `data-in-view`. Lit strips are longer and darker, changing only transform
+  and opacity. A hovered or focused strip is longest.
+- **Placement.** The rail sits in the gutter when at least 44 px is free.
+  Office's column fills a laptop pane, so there the column gets a 40 px left
+  inset (`data-rail="pad"`) and the rail never covers avatars or bubbles.
+- **Touch and narrow screens: hidden.** The rail shows only with a fine
+  pointer at 640 px and wider (T3 also hides it without a fine pointer). A
+  390 px phone has no gutter, and a rail would take width from every message.
+  Touch already has momentum scrolling, Latest and the Earlier/Later controls.
+- **Keyboard.** The rail is one tab stop with the global `:focus-visible`
+  outline. Focus shows the card for the first message in view. Arrows, Home
+  and End move it, Escape hides it, and Enter or Space jumps while focus stays
+  on the rail. A wheel over the rail scrolls the messages.
+
+| Control | Immediate local feedback | Confirmed / failed | Rendered check |
+| --- | --- | --- | --- |
+| Rail hover (pointer, Comic and Office) | Card with author, first line and reply; the hovered strip lengthens | Local only | `TestMessageRailRendered` |
+| Rail click | Target message scrolled into view and flashed; its strip lit | Local only; a far tick mounts one page | `TestMessageRailRendered` |
+| Rail keyboard: focus, arrows, Home/End, Escape, Enter, Space | Focus ring; card follows the roving tick; Enter/Space jump with focus kept | Local only | `TestMessageRailRendered` |
+
+`TestMessageRailRendered` (Linux Chromium, DPR 2, packaged skins) runs Comic
+and Office at 1440 and 390 CSS px. It uses a people-only DM with 640 (normal)
+and 6,400 (10x) messages, a three-person group and a local agent chat. Input
+to visible feedback, including up to one polling frame:
+
+| Skin, history | Hover → card | Click → target in view | Enter | Space | Rows after far jump | Scroll frame p50 / max |
+| --- | --- | --- | --- | --- | --- | --- |
+| Comic, normal | 5 ms | 59 ms | 8 ms | 18 ms | 24 | 17 / 31 ms |
+| Comic, 10x | 39 ms | 140 ms | 54 ms | 54 ms | 24 | 17 / 38 ms |
+| Office, normal | 15 ms | 176 ms | 61 ms | 101 ms | 24 | 17 / 72 ms |
+| Office, 10x | 35 ms | 151 ms | 127 ms | 121 ms | 24 | 17 / 42 ms |
+
+At 390 px the rail is hidden, no inset is added and the page does not
+overflow. The check also covers: the rail stays clear of every bubble; strips
+never exceed the rail (85 in Comic, 92 in Office at 900 px); the latest
+message's strip is lit at the bottom and the first one's after the jump; a
+spoiler stays hidden; `<img onerror>` stays literal and never runs; the
+deleted and attachment-only titles; the group and agent-chat cards; no page
+errors.
+
+Not run: WebKitGTK, WebView2 and Android WebView. A cold first view and a
+concurrent sync during the jump were not measured separately; the rail uses
+the timeline's existing jump.
