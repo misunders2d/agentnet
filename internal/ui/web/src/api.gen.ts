@@ -909,6 +909,7 @@ export interface Overview {
   threads: ThreadSummary[] | null;
   topics?: PeerTopics[];
   topic_list: boolean;
+  message_search?: boolean;
   review: ReviewItem[] | null;
   quarantine: QuarantineItem[] | null;
   release?: string;
@@ -1304,6 +1305,28 @@ export interface ScheduledSend {
   audience: ScheduledAudience;
   files: ScheduledFile[] | null;
   detail?: string;
+}
+
+export interface SearchHit {
+  kind: string;
+  conv?: string;
+  topic?: string;
+  topic_title?: string;
+  thread?: string;
+  thread_title?: string;
+  peer?: string;
+  id: string;
+  dir: string;
+  from: string;
+  at: string;
+  text: string;
+  links?: string[];
+  files?: string[];
+}
+
+export interface SearchPage {
+  hits: SearchHit[] | null;
+  next?: string;
 }
 
 export interface Sent {

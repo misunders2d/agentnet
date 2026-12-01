@@ -541,6 +541,13 @@ types are the Go structs in `internal/ui/*.go`, generated into
   on durable changes, reject stale responses and preserve pointer/focus order.
   Optional literal `topic_title` supplies the resolved name even before the
   topic was opened; `label` remains the author. Empty chat topic means Main.
+- Message search: when `overview.message_search` is true, optional
+  `GET /api/search?q=&filter=&before=&limit=` finds messages, links
+  (`filter=links`) and files (`filter=files`, by name) in what this device
+  stores, newest first. Show each hit's chat (and topic), sender, date and
+  `text` with the query marked as plain text, never HTML; open it with the
+  hit's `{kind, id, focus}` as HOST_API_ROUTES.md says. Comic and Office list
+  them under the matching chats in the chat list's search.
 - Native notification privacy: when `overview.notify.preview_default` is
   present, offer Default, Full, Sender and Hidden through the optional
   `/api/notify/preview` route. Empty `preview` uses the returned host default;
