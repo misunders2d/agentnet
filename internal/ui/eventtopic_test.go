@@ -133,3 +133,19 @@ func TestScopedParticipationRecordsShowInTheirTopic(t *testing.T) {
 		t.Fatalf("records kept: %v (each participation keeps its records)", records)
 	}
 }
+
+// A topic whose opening message still waits in the send queue (offline, or a
+// slow machine: Windows CI, 2026-12-01) is known: its scoped agent's records
+// join it, as its queued message already shows there. An unknown topic keeps
+// its records in Main flow.
+func TestScopedEventTopicsCountQueuedTopics(t *testing.T) {
+	queuedTopic, unknown := "queued-topic", "unknown-topic"
+	infos := []client.ParticipationInfo{{PID: "p1", Topic: &queuedTopic}, {PID: "p2", Topic: &unknown}}
+	got := scopedEventTopics(infos, nil, []client.ScheduledSend{{Topic: queuedTopic}})
+	if got["p1"] != queuedTopic {
+		t.Fatalf("records of an agent in a queued topic: %q, want %q", got["p1"], queuedTopic)
+	}
+	if got["p2"] != "" {
+		t.Fatalf("records of an agent in an unlisted topic moved to %q, want Main flow", got["p2"])
+	}
+}

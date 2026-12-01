@@ -765,7 +765,7 @@ func (l *Live) dmPage(id string, page DMPage, fresh bool) (DMThread, error) {
 			return DMThread{}, err
 		}
 		people := l.conversationPeopleForParticipations(c, infos)
-		eventTopics := scopedEventTopics(infos, topics)
+		eventTopics := scopedEventTopics(infos, topics, queued)
 		words := l.a.PeerWords() // sentences name a person and device, never the address
 		t.Guests = guestViewsFor(infos, guestMemberOf(c), guestEndsForMessages(msgs, infos))
 		for _, guest := range t.Guests {
@@ -1089,11 +1089,18 @@ func (l *Live) refreshDM(id string) (Presence, bool, error) {
 // scopedEventTopics places a topic-scoped participation's records (invited,
 // joined, left) in that topic, as Slack shows "joined" in the channel joined:
 // Main flow keeps only whole-chat and Main participations' records. A topic
-// this chat does not list keeps its records in Main flow, never hidden.
-func scopedEventTopics(infos []client.ParticipationInfo, topics []client.ThreadSummary) map[string]string {
-	known := make(map[string]bool, len(topics))
+// this chat does not list keeps its records in Main flow, never hidden. A topic
+// whose opening message still waits to be sent (offline is normal) is known:
+// its message already shows in it, so its agents' records join it there.
+func scopedEventTopics(infos []client.ParticipationInfo, topics []client.ThreadSummary, queued []client.ScheduledSend) map[string]string {
+	known := make(map[string]bool, len(topics)+len(queued))
 	for _, topic := range topics {
 		known[topic.ID] = true
+	}
+	for _, s := range queued {
+		if s.Topic != "" {
+			known[s.Topic] = true
+		}
 	}
 	out := map[string]string{}
 	for _, info := range infos {
