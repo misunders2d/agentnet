@@ -687,6 +687,29 @@ const parseUnreadCursor = value => {
 // Topic tunables: the Go client's (topics.go), the one place to change them
 // there; the same values here, pinned by internal/ui topics_browser_test.go.
 // Times are seconds.
+// Message search (ui livesearch.go, client search.go): the same bounds,
+// matching, links and snippet as the daemon.
+export const SEARCH = Object.freeze({ min: 2, pageDefault: 20, pageMax: 50, snippet: 160 });
+const searchLinkRE=/\b(?:https?:\/\/|www\.)[^\s<>()\[\]"']+/gi;
+export function searchLinks(text){return String(text||"").match(searchLinkRE)||[];}
+function searchMatches(text,words){if(!words.length)return false;const t=String(text||"").toLowerCase();return words.every(w=>t.includes(w));}
+export function searchFits(e,words,filter){
+  const names=e.names.join("\n");
+  if(filter==="links")return e.links.length>0&&searchMatches(e.body,words);
+  if(filter==="files")return e.names.length>0&&searchMatches(names,words);
+  return searchMatches(e.body,words)||e.names.length>0&&searchMatches(names,words);
+}
+export function searchSnippet(text,words){
+  const one=String(text||"").split(/\s+/).filter(Boolean).join(" "),r=[...one];
+  if(r.length<=SEARCH.snippet)return one;
+  const lower=[...one.toLowerCase()];
+  let at=-1;
+  for(const w of words){const i=lower.join("").indexOf(w);if(i>=0){const n=[...lower.join("").slice(0,i)].length;if(at<0||n<at)at=n;}}
+  if(lower.length!==r.length||at<0)at=0;
+  let start=Math.max(0,at-Math.floor(SEARCH.snippet/3));const end=Math.min(r.length,start+SEARCH.snippet);start=Math.max(0,end-SEARCH.snippet);
+  return (start>0?"…":"")+r.slice(start,end).join("")+(end<r.length?"…":"");
+}
+
 export const TOPICS = Object.freeze({
   archiveAfter: 7 * 24 * 3600, // quiet this long with nothing pending: archived (TopicArchiveAfter)
   pageDefault: 50,             // topics in one page of the All topics list (TopicPageDefault)
@@ -5224,6 +5247,60 @@ export class Engine {
     const from = start < 0 ? matched.length : start, page = matched.slice(from, from + (limit || TOPICS.pageDefault));
     const end = from + page.length;
     return { topics: page, ...(end < matched.length && page.length ? { next: topicCursor(page[page.length - 1]) } : {}), matched: matched.length };
+  }
+
+  // searchMessages is GET /api/search (ui livesearch.go, client search.go):
+  // messages, links and files in what this device holds, newest first.
+  // Each chat and device thread is read through its own view, so a
+  // deleted message or chat, or an edit's old text, is never found. The
+  // texts are kept until anything changes (this.seq).
+  async searchMessages(q) {
+    const text=(q.get("q")||"").trim(),filter=q.get("filter")||"",raw=q.get("limit"),before=q.get("before")||"";
+    const limit=raw===null||raw===""?SEARCH.pageDefault:/^\d+$/.test(raw)?Number(raw):NaN;
+    if(!(limit>=1&&limit<=SEARCH.pageMax)||!["","links","files"].includes(filter))throw Error("That search is not valid.");
+    if([...text].length<SEARCH.min)throw Error("Type at least "+SEARCH.min+" characters to search messages.");
+    let after=null;
+    if(before){const m=/^(-?\d+)\/([^/]*)\/(.+)$/.exec(before);if(!m)throw Error("That search is not valid.");after={ms:Number(m[1]),scope:m[2],id:m[3]};}
+    const words=text.toLowerCase().split(/\s+/).filter(Boolean);
+    const corpus=await this.searchCorpus();
+    const hits=[];let next="";
+    for(const e of corpus){
+      if(after&&!(e.ms<after.ms||e.ms===after.ms&&(e.scope>after.scope||e.scope===after.scope&&e.id>after.id)))continue;
+      if(!searchFits(e,words,filter))continue;
+      if(hits.length===limit){next=hits.at(-1).cursor;break;}
+      hits.push(e);
+    }
+    return {hits:hits.map(({ms,scope,cursor,body,names,...h})=>({...h,text:searchSnippet(body,words),...(h.links.length?{}:{links:undefined}),...(names.length?{files:names}:{})})),...(next?{next}:{})};
+  }
+  async searchCorpus() {
+    const seq=this.seq;
+    if(this.searchKept?.seq===seq)return this.searchKept.corpus;
+    const out=[],o=await this.overview(false);
+    for(const d of o.dms||[]){
+      let v;
+      try{const read=await this.readView(d.id);v=await this.decorateChatTopics(await this.dm(d.id,read),read);}catch{continue;}
+      const titles=new Map((v.topics||[]).map(t=>[t.id,t.title]));
+      for(const m of v.messages||[]){
+        if(m.event||m.deleted||m.sub||m.topic_event||(m.dir!=="in"&&m.dir!=="out"))continue;
+        const body=m.edited?m.text||"":m.body||"",ms=Date.parse(m.at)||0,scope="c:"+v.id;
+        out.push({kind:"chat",conv:v.id,...(m.topic?{topic:m.topic,topic_title:titles.get(m.topic)||""}:{}),id:m.id,dir:m.dir,from:m.dir==="out"?this.address:m.from,at:m.at,
+          body,names:(m.attachments||[]).map(f=>f.name),links:searchLinks(body),ms,scope,cursor:ms+"/"+scope+"/"+m.id});
+      }
+    }
+    for(const t of await this.threadSummaries()){
+      if(t.notice_only)continue;
+      let v;
+      try{v=await this.thread(t.id);}catch{continue;}
+      for(const m of v.messages||[]){
+        if(m.deleted)continue;
+        const body=m.edited?m.text||"":m.body||"",ms=Date.parse(m.at)||0,scope="t:"+t.peer;
+        out.push({kind:"thread",thread:t.id,thread_title:t.title,peer:t.peer,id:m.id,dir:m.dir,from:m.dir==="out"?this.address:m.from,at:m.at,
+          body,names:(m.files||[]).map(f=>f.name),links:searchLinks(body),ms,scope,cursor:ms+"/"+scope+"/"+m.id});
+      }
+    }
+    out.sort((a,b)=>b.ms-a.ms||(a.scope<b.scope?-1:a.scope>b.scope?1:0)||(a.id<b.id?-1:a.id>b.id?1:0));
+    this.searchKept={seq,corpus:out};
+    return out;
   }
 
   // changeTopic is POST /api/topic/{rename,done,reopen} (ui livetopics.go, client setTopic).
@@ -10934,7 +11011,7 @@ export class Engine {
       me: { address: this.address, fingerprint: this.fp, responder: "", responder_dir: "", browser: true, agent: false }, // a browser runs no agent
       workspace: { name: this.workspaceName, server: this.relayHost() }, agent_devices: [...this.agentDevices], ...await this.removedDevicesView(persons), model_reports: await this.modelReports(),
       device: { online: this.connected, revoked: this.revoked, persisted: this.storage ? this.storage.persisted : null }, receive_status: await this.receiveStatus(),
-      threads, topics, topic_list: true, schedules: true, remind:true, reminders:(await this.reminders()).map(({state,fact,...r})=>r), block:true, blocked:await this.blockedPersons(), review: [...await this.activeReportItems(inbox, outbox, words), ...await this.deviceAdminReview()], needs_you: needsYou, held: heldTurns, quarantine: held.map(h => ({ ...quarantineItem(h), reason: holdText(h.reason, words(h.from)) })),
+      threads, topics, topic_list: true, message_search: true, schedules: true, remind:true, reminders:(await this.reminders()).map(({state,fact,...r})=>r), block:true, blocked:await this.blockedPersons(), review: [...await this.activeReportItems(inbox, outbox, words), ...await this.deviceAdminReview()], needs_you: needsYou, held: heldTurns, quarantine: held.map(h => ({ ...quarantineItem(h), reason: holdText(h.reason, words(h.from)) })),
       directory: { status: this.members.listed, current: this.members.current, at: this.members.at ? iso(this.members.at) : undefined,
         truncated: this.members.truncated, members: this.members.list.filter((m) => m.address !== this.address)
           .map((m) => ({ address: m.address, presence: this.members.current ? m.presence : "", joined: iso((m.joined || 0) * 1000), ...(m.admin === true ? { admin: true } : {}) })) },
@@ -13724,6 +13801,7 @@ export class Engine {
     case "/api/dm/resources": if(body===undefined)throw Error("Resources mutation requires POST.");return this.setConversationResources(body);
     case "/api/conversation/delete": return this.deleteConversation(body);
     case "/api/topics": return this.topicList(u.searchParams);
+    case "/api/search": return this.searchMessages(u.searchParams);
     case "/api/topic/organization/preview": return this.previewTopicOrganization(body);
     case "/api/topic/organization/apply": return this.applyTopicOrganization(body);
     case "/api/topic/organization/undo":return this.undoTopicOrganization(body);

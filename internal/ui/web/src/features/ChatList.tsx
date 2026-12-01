@@ -6,7 +6,7 @@ import { IconChevronRight, IconRobot, IconSearch, IconX } from "@tabler/icons-re
 import { useAgentNames, useApp, useWide } from "../context";
 import { useStore, type Open } from "../store";
 import type { T } from "../api";
-import { Reason, askerWords, convTitle, currentAgentTarget, decidable, firstLine, personOf, senderOf, type ChatItem } from "../model";
+import { Reason, TOPICS, askerWords, convTitle, currentAgentTarget, decidable, firstLine, personOf, senderOf, type ChatItem } from "../model";
 import { useNeedsYou } from "./Approvals";
 import { ChatRow } from "./ChatList.row";
 import { chatItems, personAt } from "./ChatList.words";
@@ -14,6 +14,7 @@ import { GroupInvitations } from "./ChatList.invites";
 import { GroupChanges } from "./GroupAdmin";
 import { warmPictures } from "./Message.files";
 import { TopicResults } from "./ChatList.topics";
+import { MessageResults, searchScopes, type SearchScope } from "./ChatList.messages";
 import { CandidateRow, NewChatButton, StartingChat, candidates, matches, useStartChat } from "./NewChat";
 import { WorkspacePill } from "./WorkspaceSwitcher";
 import { AgentAvatar, PersonAvatar } from "../ui/Avatar";
@@ -79,8 +80,11 @@ export function ChatList() {
   const [collapsed, setCollapsed] = useState<Partial<Record<ChatItem["kind"], boolean>>>({});
   const [searching, setSearching] = useState(false);
   const [topicHits, setTopicHits] = useState(0); // topics the search found (ChatList.topics.tsx)
+  const [scope, setScope] = useState<SearchScope>("all"); // the search's All, Links or Files (ChatList.messages.tsx)
+  const [found, setFound] = useState({ count: 0, done: true }); // messages the search found
   const search = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLUListElement>(null);
+  const messages = useRef<HTMLDivElement>(null);
 
   const items = useMemo(() => chatItems(overview, agentNames), [overview, agentNames]);
   const threads = useMemo(() => new Map((overview?.threads || []).map((t) => [t.id, t])), [overview]);
@@ -95,6 +99,9 @@ export function ChatList() {
   const unread = items.reduce((n, i) => n + i.unread, 0);
   const savedAgentHistory=overview?.threads?.some(t=>t.agent_legacy||!!t.agent_id&&agentNames[(t.agent_host||t.peer)+"#catalog"]==="current"&&!currentAgentTarget(t.agent_id,t.agent_host||t.peer,t.agent_key,agentNames));
   const showSearch = wide || searching || !!q;
+  const messageSearch = !!overview?.message_search && [...q].length >= TOPICS.searchMin;
+  const chatsShown = scope === "all" || !messageSearch; // Links and Files list messages only
+  const hits = () => [...(messages.current?.querySelectorAll<HTMLButtonElement>('[data-part="message-hit"]') || [])];
 
   // Ctrl K (⌘K) finds a chat from anywhere on this screen.
   useEffect(() => {
@@ -109,7 +116,7 @@ export function ChatList() {
     return () => window.removeEventListener("keydown", on);
   }, []);
 
-  const closeSearch = () => { setQuery(""); setSearching(false); };
+  const closeSearch = () => { setQuery(""); setSearching(false); setScope("all"); };
   const title = <h1 className={"font-display text-[34px] font-extrabold leading-none tracking-[-.03em] lg:text-[24px] " + stripe} data-part="list-title">{words.chats}</h1>;
   const chooseMode = (next: typeof mode) => {
     setMode(next);
@@ -153,19 +160,30 @@ export function ChatList() {
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return;
                 if (e.key === "Escape") { if (query) setQuery(""); else if (!wide) closeSearch(); }
-                else if (q && e.key === "Enter" && shown[0]) { e.preventDefault(); void store.openChat(shown[0].open); }
+                else if (q && e.key === "Enter" && chatsShown && shown[0]) { e.preventDefault(); void store.openChat(shown[0].open); }
+                else if (q && e.key === "Enter" && hits()[0]) { e.preventDefault(); hits()[0].click(); } // the newest message found
                 else if (q && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-                  const rows = results.current?.querySelectorAll<HTMLButtonElement>('[data-part="chat-row"]');
-                  const row = e.key === "ArrowDown" ? rows?.[0] : rows?.[rows.length - 1];
+                  const rows = [...(chatsShown && results.current?.querySelectorAll<HTMLButtonElement>('[data-part="chat-row"]') || []), ...hits()];
+                  const row = e.key === "ArrowDown" ? rows[0] : rows[rows.length - 1];
                   if (row) { e.preventDefault(); row.focus(); }
                 }
               }}
-              placeholder="Search people, agents, groups" autoComplete="off"
+              placeholder={overview?.message_search ? "Search chats and messages" : "Search people, agents, groups"} autoComplete="off"
               className="min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-muted focus-visible:outline-none lg:text-[15px] [&::-webkit-search-cancel-button]:hidden" />
             {query ? <IconButton label="Clear search" onClick={() => { setQuery(""); search.current?.focus(); }} className="shrink-0"><IconX size={18} /></IconButton>
               : wide && <kbd className="mr-2.5 shrink-0 rounded-md @max-[22rem]:hidden border border-hairline px-1.5 py-0.5 font-sans text-[12px] font-bold text-text-2">{isMac ? "⌘ K" : "Ctrl K"}</kbd>}
           </label>
           {!wide && <button type="button" onClick={closeSearch} className="min-h-11 shrink-0 rounded-full px-3 font-semibold text-text-2 hover:bg-sunken">Cancel</button>}
+        </div>
+      )}
+      {messageSearch && (
+        <div role="group" aria-label="Search in" className="flex gap-2 overflow-x-auto px-4 pt-3 [scrollbar-width:none] lg:px-3 lg:pt-2">
+          {searchScopes.map((f) => (
+            <button key={f.id} type="button" aria-pressed={scope === f.id} onClick={() => setScope(f.id)} className="group min-w-11 shrink-0 py-1 lg:py-0.5">
+              <span className={"flex h-8 min-w-11 items-center justify-center rounded-full px-3 text-[13px] font-extrabold stroke transition-colors duration-200 ease-out-soft "
+                + (scope === f.id ? "bg-ink text-canvas" : "bg-surface text-ink group-hover:bg-sunken")}>{f.label}</span>
+            </button>
+          ))}
         </div>
       )}
 
@@ -187,7 +205,7 @@ export function ChatList() {
               ))}
             </div>
           )}
-          {shownFilters.length > 0 && !(wide && mode === "grouped") && (
+          {shownFilters.length > 0 && !(wide && mode === "grouped") && chatsShown && (
             <div role="group" aria-label="Show" className="flex gap-2 overflow-x-auto px-4 pt-4 [scrollbar-width:none] lg:px-3 lg:pt-2.5">
               {shownFilters.map((f) => (
                 <button key={f.id} type="button" aria-pressed={active === f.id} onClick={() => setFilter(f.id)} className="group min-w-11 shrink-0 py-1 lg:py-1.5">
@@ -199,7 +217,7 @@ export function ChatList() {
               ))}
             </div>
           )}
-          {shown.length > 0 && (
+          {chatsShown && shown.length > 0 && (
             <ul ref={results} className={"pt-2 " + (wide ? "flex flex-col gap-0.5 px-1.5" : "")} aria-label={q ? "Matching chats" : "Chats"}
               onKeyDown={e => {
                 if (!q || e.defaultPrevented || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
@@ -208,7 +226,7 @@ export function ChatList() {
                 if (index < 0) return;
                 e.preventDefault();
                 const next = index + (e.key === "ArrowDown" ? 1 : -1);
-                if (next < 0) search.current?.focus(); else rows[Math.min(next, rows.length - 1)]?.focus();
+                if (next < 0) search.current?.focus(); else if (next >= rows.length && hits()[0]) hits()[0].focus(); else rows[Math.min(next, rows.length - 1)]?.focus();
               }}>
               {grouped ? sections.map(({ kind, label }) => {
                 const chats = shown.filter((i) => i.kind === kind);
@@ -231,8 +249,18 @@ export function ChatList() {
             </ul>
           )}
           {!q && !items.length && overview.person && <NoChats />}
-          {q && overview.topic_list && <TopicResults query={q} onCount={setTopicHits} />}
-          {q && <SearchExtras query={q} overview={overview} none={!shown.length && !topicHits} />}
+          {q && chatsShown && overview.topic_list && <TopicResults query={q} onCount={setTopicHits} />}
+          {q && chatsShown && <SearchExtras query={q} overview={overview} none={!shown.length && !topicHits && found.done && !found.count} />}
+          {q && (
+            <div ref={messages} onKeyDown={(e) => {
+              if (e.defaultPrevented || e.key !== "ArrowUp" || hits()[0] !== e.target) return;
+              e.preventDefault(); // above the first message: the last chat found, or the search box
+              const rows = chatsShown ? results.current?.querySelectorAll<HTMLButtonElement>('[data-part="chat-row"]') : undefined;
+              (rows?.[rows.length - 1] || search.current)?.focus();
+            }}>
+              <MessageResults query={q} scope={scope} onState={setFound} />
+            </div>
+          )}
         </>
       )}
     </section>
