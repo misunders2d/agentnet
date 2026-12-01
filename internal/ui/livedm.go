@@ -765,6 +765,7 @@ func (l *Live) dmPage(id string, page DMPage, fresh bool) (DMThread, error) {
 			return DMThread{}, err
 		}
 		people := l.conversationPeopleForParticipations(c, infos)
+		eventTopics := scopedEventTopics(infos, topics)
 		words := l.a.PeerWords() // sentences name a person and device, never the address
 		t.Guests = guestViewsFor(infos, guestMemberOf(c), guestEndsForMessages(msgs, infos))
 		for _, guest := range t.Guests {
@@ -912,6 +913,9 @@ func (l *Live) dmPage(id string, page DMPage, fresh bool) (DMThread, error) {
 			if m.Sub == envelope.SubEvent {
 				dm.Event, dm.Body, dm.StateText = eventText(m.Body, people), "", ""
 				dm.EventType, _, dm.EventBy = eventFields(m.Body, people)
+				if dm.Topic == "" {
+					dm.Topic = eventTopics[m.PID]
+				}
 			}
 			if dm.Continuation != nil {
 				dm.Actions = append(dm.Actions, DoContinue)
@@ -1080,4 +1084,22 @@ func (l *Live) refreshDM(id string) (Presence, bool, error) {
 	p := l.presence(ctx, c.Peer.Address)
 	asked.Wait()
 	return p, true, nil
+}
+
+// scopedEventTopics places a topic-scoped participation's records (invited,
+// joined, left) in that topic, as Slack shows "joined" in the channel joined:
+// Main flow keeps only whole-chat and Main participations' records. A topic
+// this chat does not list keeps its records in Main flow, never hidden.
+func scopedEventTopics(infos []client.ParticipationInfo, topics []client.ThreadSummary) map[string]string {
+	known := make(map[string]bool, len(topics))
+	for _, topic := range topics {
+		known[topic.ID] = true
+	}
+	out := map[string]string{}
+	for _, info := range infos {
+		if info.Topic != nil && *info.Topic != "" && known[*info.Topic] {
+			out[info.PID] = *info.Topic
+		}
+	}
+	return out
 }
