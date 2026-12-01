@@ -1835,6 +1835,57 @@ collapsed/expanded pairs were inspected. The fixture uses a synthetic host.
 Native engines, live invite delivery and full release qualification were
 outside this run.
 
+## In this chat as a compact members list — December 1, 2026
+
+Owner: "sidebar is also horrible ux" and "I have 13 agents here, why do I
+have to scroll for a minute to see them all?" (the "My agents" chat).
+
+Counterparts: Telegram Desktop at [`5ff61571`](https://github.com/telegramdesktop/tdesktop/blob/5ff61571/Telegram/SourceFiles/boxes/peers/edit_participants_box.cpp)
+lists group members as one row each (photo, name, one status line). Row
+actions such as Remove live behind the row
+(`ParticipantsBoxController::rowContextMenu`), not on the row. Slack's
+channel member list (closed source; observed, not inspected) works the
+same way: avatar, name and status, with actions on the member's profile.
+AgentNet keeps its own room component and replaces each tall card with such
+a row (`RoomPanel.rows.tsx`). Comic and Office share it in the desktop panel
+and the phone sheet.
+
+Duplicates: one agent in several topics has one participation per topic
+(`participationtopic.go`: a different scope is a distinct, signed record).
+Main's grouping (`RoomPanel.model.ts` `byAgent`, keyed on host address and
+agent id) shows it once and lists its topics. The header counts distinct
+agents. No record is merged in data. Each topic keeps its own What it saw
+and Remove. "My agents" had 13 active participations for 4 agents because
+`agentnet ask --from-agent` opens a topic per native session. The timeline
+repeated every topic's invite and join records in Main flow because event
+rows never carried a topic. They now carry the participation's signed topic
+(`livedm.go` `scopedEventTopics`), so a topic agent's records show in that
+topic and Main keeps only Main's.
+
+| Control | Immediate local feedback | Result and recovery | Rendered case |
+|---|---|---|---|
+| Agent or guest row | Opens or closes the row in place (chevron turns) | A closed row shows avatar, name, device and one line: offline or working, "Runs outside this group", who invited a group member agent (when it was not you), its topics and since when. A record that needs attention shows its warning in red instead. | `TestRoomMembersRendered` opens the 6-topic Pi row. `TestP6GroupAgentsRendered` reads the inviters, device, offline queue and outside-host flag. |
+| Open row: state text | Shown once per row | The agent's state text (for example "Member of this group…" or the outside-host disclosure, "that device receives every new message and file here until the agent is removed"). Never repeated per topic. | `TestP6GroupAgentsRendered` (healthy state not red; outside disclosure), `TestOwnInviteBrowserHostJourney` (active member row). |
+| What it saw, per topic (eye) | Opens that participation's What it saw sheet | Read only. | `TestRoomMembersRendered` opens "What Your Pi saw in Task from Claude". |
+| Remove agent / Dismiss, per topic (hand) | Its button turns "Removing…"/"Dismissing…" (disabled) at once; other rows stay usable | Ends only that topic's participation. A refusal restores the button with its reason. | `TestRoomMembersRendered` (write for pid `pibezos-1` only), `TestAgentDismissalsRendered` (three in a row, refusal, late refusal). |
+| Remove from all topics / Dismiss from all topics | Same pending state on each topic | Ends every participation of that agent in this chat. | `TestPastAgentsRendered` ("one Dismiss ends every topic invitation of that agent"). |
+| Leave (a guest's own row) | Disabled while the room is busy | Unchanged behaviour. | Existing guest checks. |
+| About agents and guests here | Opens or closes the note | The explanations each card used to repeat, said once. | `TestRoomMembersRendered` checks the text appears once. |
+
+Executed on Linux Chromium with a synthetic host. "My agents" has 13 active
+participations (Claude in 6 topics, Pi·Bezos in 6, Codex in 1, Pi in Main)
+plus a dismissed one. "Ten agents" has 10 agents in 2 topics each. Comic and
+Office ran at 1366 × 768 and 390 × 844, and all four cases passed. Results:
+4 rows and header "Agents 4"; the 6-topic line; one row ≤ 52 px; all ten
+rows of "Ten agents" visible without scrolling at 1366 × 768; no sideways
+overflow. Opening a row took 40–45 ms. A Remove reached the daemon write in
+40–45 ms (both under 1100 ms). The updated dismissal, past-agents, P6 group,
+own-invite, group-parity and related room checks (20 rendered tests) pass.
+Images inspected: closed, open and ten-agent views in both skins at both
+widths, and the outside-member view at 390.
+Not covered: native WebKitGTK/WebView2/Android webviews; real hosts; full
+release partitions (left to Zenbook).
+
 ## Big received files wait for a tap — unreleased, November 1
 
 Owner: "large video files (>10Mb) should be offered for download instead of
