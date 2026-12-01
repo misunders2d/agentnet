@@ -189,10 +189,17 @@ const screenshots = process.env.AGENTNET_SCREENSHOTS;
       await card.waitFor();
       assert.equal(await card.getAttribute('target'), platform === 'android' ? '_self' : '_blank');
       assert.deepEqual(requests, []);
+      // The message's own link reaches the shell too: nothing in the bubble
+      // may swallow the click (owner's report, December 1, 2026).
+      const textLink = page.locator(original).locator('a[href="' + short + '"]');
+      assert.equal(await textLink.getAttribute('target'), '_blank');
+      const linked = context.waitForEvent('request', request => request.url() === short);
+      await textLink.click();
+      assert((await linked).isNavigationRequest());
       const external = context.waitForEvent('request', request => request.url() === watch);
       await card.click();
       assert((await external).isNavigationRequest());
-      assert.deepEqual(requests, [watch]);
+      assert.deepEqual(requests, [short, watch]);
       assert.equal(await page.locator('iframe').count(), 0);
       console.log(JSON.stringify({ platform, playback: 'external via simulated shell marker' }));
       await context.close();

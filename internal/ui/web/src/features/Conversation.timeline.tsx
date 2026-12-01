@@ -18,6 +18,7 @@ import { StopOwnRequest } from "./RequestResolution";
 import { useOwned } from "../owned";
 import { focusComposer } from "./Composer.focus";
 import { MessageView } from "./Message";
+import { MessageRail } from "./Conversation.rail";
 import { agentLabel, agentOf, ev, isRequest, isThreadMsg, threadAgentName, whoWrote, working, terminalStopLabel, type AnyMsg, type Ctx } from "./Message.model";
 
 type Item =
@@ -335,11 +336,31 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     const { focus, focusSeq, readVisit } = navigation.current;
     setRequested({ id, focus, seq: focusSeq, visit: readVisit });
   }, []);
+  // The rail's ticks are every message of this timeline; a tick outside the
+  // mounted rows replaces them with a page around its message (as Latest
+  // does) rather than mounting every row in between, so a jump across a
+  // long history stays one page of rows. Then the quote links' jump.
+  const railItems = useMemo(() => groups.filter(it => !ev(it.m)).map(it => it.m), [groups]);
+  const mounted = useRef({ groups, from, to });
+  mounted.current = { groups, from, to };
+  const railJump = useCallback((id: string) => {
+    const { groups, from, to } = mounted.current;
+    const i = groups.findIndex(it => it.m.id === id);
+    if (i >= 0 && (i < from || i >= to)) {
+      releaseEntry();
+      const start = Math.max(0, i - 4);
+      setFirst(groups[start].key);
+      setThrough(start + INITIAL_PAGE < groups.length ? groups[start + INITIAL_PAGE - 1].key : undefined);
+      setGaps([]);
+    }
+    jump(id);
+  }, [jump]);
 
   return (
     <div className="relative min-h-0 flex-1">
+      <MessageRail items={railItems} ctx={ctx} box={box} log={inner} onSelect={railJump} />
       <div ref={box} onWheel={releaseEntry} onTouchMove={releaseEntry} onPointerDown={releaseEntry} onKeyDown={releaseEntry} onScroll={onScroll} className="dots h-full overflow-y-auto overscroll-contain">
-        <div ref={inner} role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages" data-part="timeline" onKeyDownCapture={keyboard} className="mx-auto flex min-h-full w-full max-w-[var(--an-timeline-max,800px)] flex-col justify-end pb-6 pt-3 [&>[data-mid]]:[contain:layout_style] [&>[data-send-group]]:[contain:layout_style]"
+        <div ref={inner} role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages" data-part="timeline" onKeyDownCapture={keyboard} className="mx-auto flex min-h-full w-full max-w-[var(--an-timeline-max,800px)] flex-col justify-end pb-6 pt-3 data-[rail=pad]:pl-10 [&>[data-mid]]:[contain:layout_style] [&>[data-send-group]]:[contain:layout_style]"
           style={reserve || hasLater ? { paddingBottom: reserve + (hasLater ? 80 : 24) } : undefined}>
           {items.length === 0 && empty}
           {from > 0 ? <button type="button" onClick={earlier} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Earlier messages</button> : items.length > 0 && start}

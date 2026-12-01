@@ -6,6 +6,9 @@
 @property --tw-translate-x{syntax:"*";inherits:false;initial-value:0}
 @property --tw-translate-y{syntax:"*";inherits:false;initial-value:0}
 @property --tw-translate-z{syntax:"*";inherits:false;initial-value:0}
+@property --tw-scale-x{syntax:"*";inherits:false;initial-value:1}
+@property --tw-scale-y{syntax:"*";inherits:false;initial-value:1}
+@property --tw-scale-z{syntax:"*";inherits:false;initial-value:1}
 @property --tw-rotate-x{syntax:"*";inherits:false}
 @property --tw-rotate-y{syntax:"*";inherits:false}
 @property --tw-rotate-z{syntax:"*";inherits:false}
@@ -56,7 +59,4 @@
 @property --tw-drop-shadow-size{syntax:"*";inherits:false}
 @property --tw-duration{syntax:"*";inherits:false}
 @property --tw-ease{syntax:"*";inherits:false}
-@property --tw-scale-x{syntax:"*";inherits:false;initial-value:1}
-@property --tw-scale-y{syntax:"*";inherits:false;initial-value:1}
-@property --tw-scale-z{syntax:"*";inherits:false;initial-value:1}
 @property --tw-content{syntax:"*";inherits:false;initial-value:""}
