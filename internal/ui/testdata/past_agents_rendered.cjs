@@ -28,11 +28,13 @@ const message = (id, day) => ({
 const group = {
   seq: 1, id: conv, kind: 'group', title: 'Studio', role: 'member', peer: { label: 'Studio' }, members: [owner, member],
   created: at(1), guests: [],
+  topics: [{ id: 'topic-a', title: 'Launch' }, { id: 'topic-b', title: 'Pricing' }],
   agents: [
     agent('pi-older', 'Pi', 'dismissed', 13, 2),
     agent('pi-latest', 'Pi', 'dismissed', 17, 4),
     agent('claude-past', 'Claude', 'dismissed', 16),
-    agent('codex-now', 'Codex', 'active', 20),
+    { ...agent('codex-now', 'Codex', 'active', 20), topic: 'topic-a' },
+    { ...agent('codex-again', 'Codex', 'active', 20), topic: 'topic-b' },
     agent('analyst-invite', 'Analyst', 'invited', 20),
   ],
   messages: [
@@ -153,7 +155,10 @@ async function check(browser, skin, width, olderCount) {
     };
     const panel = page.getByRole(width === 390 ? 'dialog' : 'complementary', { name: 'In this chat', exact: true });
     await openPanel();
-    await panel.getByRole('article', { name: 'Your Codex, guest' }).waitFor();
+    const codexRow = panel.getByRole('listitem', { name: 'Your Codex, guest', exact: true });
+    await codexRow.waitFor();
+    assert.equal(await codexRow.count(), 1, 'one row per agent, not per topic invitation');
+    await codexRow.getByText(/2 topics: Launch, Pricing/).waitFor();
     await panel.getByRole('article', { name: 'Your Analyst, invited' }).waitFor();
     const past = panel.getByRole('button', { name: 'Past agents (2)', exact: true });
     const latest = panel.getByRole('list', { name: 'Past agents', exact: true });
@@ -169,7 +174,7 @@ async function check(browser, skin, width, olderCount) {
     assert.equal(await past.getAttribute('aria-expanded'), 'true');
     const rows = latest.getByRole('listitem');
     assert.equal(await rows.count(), 2);
-    assert.match(await rows.nth(0).innerText(), /Your Pi\n.+ · saw 4 · dismissed by you/);
+    assert.match(await rows.nth(0).innerText(), /Your Pi\nthis computer · .+ · saw 4 · dismissed by you/);
     assert.match(await rows.nth(1).innerText(), /Your Claude\n.+ · invite cancelled by you/);
     assert.equal(await earlierButton.getAttribute('aria-expanded'), 'false');
     assert.equal(await earlier.count(), 0);
@@ -264,13 +269,17 @@ async function check(browser, skin, width, olderCount) {
     await finish(false);
     await dialog.waitFor({ state: 'hidden' });
     await page.locator('[data-status-popup]').getByText('Already in this chat', { exact: true }).waitFor();
-    await latest.getByText('Already in this chat', { exact: true }).waitFor();
+    await panel.getByRole('button', { name: 'Past agents (1)', exact: true }).waitFor();
     assert.equal(await bring.count(), 0, 'a concurrent rejoin removes the stale action');
+    assert.equal(await latest.getByText('Your Pi', { exact: true }).count(), 0, 'an agent here now is not also past');
+    assert.equal(await panel.getByRole('button', { name: 'Show earlier', exact: true }).count(), 0, 'nor its earlier visits');
 
-    await panel.getByRole('article', { name: 'Your Codex, guest' }).getByRole('button', { name: 'Dismiss', exact: true }).click();
+    const codexAgain = panel.getByRole('listitem', { name: 'Your Codex, guest', exact: true });
+    if (await codexAgain.locator(':scope > button').getAttribute('aria-expanded') === 'false') await codexAgain.locator(':scope > button').click();
+    await codexAgain.getByRole('button', { name: 'Dismiss from all topics', exact: true }).click();
     const snack = panel.getByRole('status').filter({ hasText: 'left · dismissed by you' });
     await snack.getByRole('button', { name: 'Bring back', exact: true }).waitFor();
-    assert.deepEqual(await page.evaluate(() => window.fixture.writes), [{ route: '/api/dm/agent/dismiss', body: { pid: 'codex-now' } }]);
+    assert.deepEqual((await page.evaluate(() => window.fixture.writes)).map(w => w.body.pid).sort(), ['codex-again', 'codex-now'], 'one Dismiss ends every topic invitation of that agent');
     assert.deepEqual(errors, []);
     console.log(`PASS ${skin} ${width}px +${olderCount} history: local ${measurements.join('/')} ms, released refresh to picker ${confirmMs} ms`);
   } catch (error) {

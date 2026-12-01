@@ -165,7 +165,9 @@ class MainActivity : Activity() {
                 val url = request.url.toString()
                 if (guard.internal(url)) return false
                 if (request.isForMainFrame && request.hasGesture() && guard.external(url)) {
+                    // Log a failed hand-off (no browser, blocked intent) without the link: it can carry private tokens.
                     runCatching { startActivity(Intent(Intent.ACTION_VIEW, request.url).addCategory(Intent.CATEGORY_BROWSABLE)) }
+                        .onFailure { android.util.Log.w("AgentNet", "could not open ${request.url.scheme}://${request.url.host} in the browser: ${it.javaClass.simpleName}") }
                 }
                 return true
             }

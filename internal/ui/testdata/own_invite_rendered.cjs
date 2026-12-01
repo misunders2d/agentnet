@@ -76,7 +76,7 @@ const server=http.createServer((req,res)=>{
     await page.evaluate(()=>hostDevice('connected'));await page.getByText(/Joining on /).and(page.locator(':visible')).first().waitFor();await verify();
     await page.evaluate(()=>transition('delayed'));await page.getByText(text).and(page.locator(':visible')).first().waitFor();await verify();}
    await page.evaluate(()=>transition('active'));
-   await page.getByText(/Member of this group/).and(page.locator(':visible')).first().waitFor();
+   await page.getByRole('listitem',{name:/, member$/}).and(page.locator(':visible')).first().waitFor(); // active: a member row, not the pending card
    await verify();
    assert(!await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),'no document overflow');
    await context.close();
