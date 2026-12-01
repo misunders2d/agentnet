@@ -66,7 +66,7 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
    const inner={v:2,id:wire.newID(),from:alicePub.address,to:address,ts:1700000000,kind:'message',conv,root:wire.rootJSON(root),lid:wire.newID(),sub,body:wire.groupCarrierJSON({v:1,seq,hash,to_key:e.fp}),attachments:[file.attachment],...fields};
    return {envelope:await wire.seal(inner,aliceKeys,pub),blob:file.attachment.blob.id};
   };
-  return {get e(){return e;},st,name,receive,make,blobs,profiles,receipts,mode:x=>mode=x,extraChains,
+  return {get e(){return e;},st,name,receive,make,blobs,profiles,receipts,mode:x=>mode=x,extraChains,drain,
    async reload(){await drain();st.close();st=realIDB?await openIDB(name):st;e=new Engine({store:st,base:'http://127.0.0.1:1',fetch});track(e);await e.load();e.realm=root.realm;this.st=st;},
    async close(){await drain();st.close();if(realIDB)await new Promise((res,rej)=>{const r=indexedDB.deleteDatabase(name);r.onsuccess=res;r.onerror=()=>rej(r.error);/* close is pending until active read transactions finish; onsuccess proves deletion. */});}};
  };
@@ -175,9 +175,24 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
     const committed=wire.parseGroupCommit(saved.record),removed=wire.parseGroupContext(saved.context),remoteState=await wire.signGroupState(ownPhoneKeys,{...removed.state,seq:3,prev:await wire.groupStateHash(removed.state),title:'Remote newer verified state',actor:roster.person,actor_roster:await wire.rosterHash(ownNext),by:ownPhoneFP});
     const remoteFile=await wire.encryptFile(new TextEncoder().encode(wire.groupContextJSON({root:initial.root,state:remoteState,withdrawals:[]})),'remote-current.json',pub),remoteCommit=await wire.signGroupCommit(ownPhoneKeys,{...committed,seq:3,prev:remoteState.prev,hash:await wire.groupStateHash(remoteState),admins:wire.groupAdmins(remoteState),writer:ownPhone.address,actor:roster.person,actor_roster:await wire.rosterHash(ownNext),ciphertext:remoteFile.ct});
     const receiveRemote=async(sub,value)=>{const file=await wire.encryptFile(new TextEncoder().encode(value),sub+'.json',pub);w.blobs.set(file.attachment.blob.id,file.ct);const inner={v:2,id:wire.newID(),lid:wire.newID(),from:ownPhone.address,to:address,ts:1700000002,kind:'message',conv:created,root:wire.rootJSON(initial.root),sub,body:wire.groupCarrierJSON({v:1,seq:3,hash:remoteCommit.hash,to_key:w.e.fp}),attachments:[file.attachment]};await w.receive({envelope:await wire.seal(inner,ownPhoneKeys,pub)});};
-    await receiveRemote(wire.SubGroupProof,wire.groupJournalJSON({records:[committed,remoteCommit],more:false}));await receiveRemote(wire.SubGroupContext,wire.groupContextJSON({root:initial.root,state:remoteState,withdrawals:[]}));
-    check((await w.e.groupCurrent(created)).state.seq===3,'actual remote newer current context arrives after committed terminal interruption');
-    await w.e.recoverGroupIntents();check(!(await w.st.get('kv',pendingKey)).published&&!(await w.st.all('outbox')).some(r=>r.group_terminal),'remote newer context cannot complete the older remaining-member fanout');
+    // Proof receipt wakes recovery before the matching context has been verified.
+    // Hold the old custody response until that context is installed.
+    let releaseCustody;
+    const custodyGate=new Promise(resolve=>{releaseCustody=resolve;});
+    w.e.call=async(method,path,body,options)=>{
+     const response=await capture(method,path,body,options);
+     if(body?.commit?.seq===committed.seq)await custodyGate;
+     return response;
+    };
+    try {
+     await receiveRemote(wire.SubGroupProof,wire.groupJournalJSON({records:[committed,remoteCommit],more:false}));
+     await receiveRemote(wire.SubGroupContext,wire.groupContextJSON({root:initial.root,state:remoteState,withdrawals:[]}));
+     check((await w.e.groupCurrent(created)).state.seq===3,'actual remote newer current context arrives after committed terminal interruption');
+    }finally{releaseCustody();}
+    await w.e.recoverGroupIntents();await w.drain();
+    const blocked=await w.st.get('kv',pendingKey);
+    check(!blocked.published&&!(await w.st.all('outbox')).some(r=>r.group_terminal),'remote newer context cannot complete the older remaining-member fanout');
+    check(blocked.last_error?.includes('A remote newer context alone'),'terminal recovery records the reason the old fanout remains pending');
     await w.e.manageGroup({conv:created,action:'rename',title:'Own newer atomically published context'});await w.e.recoverGroupIntents();
     const copies=(await w.st.all('outbox')).filter(r=>r.group_terminal),exact=JSON.stringify(copies);check(copies.length===2&&(await w.st.get('kv',pendingKey)).published,'terminal publication recovery atomically stores separate original proof/context copies');
     check(wire.groupCommitJSON(wire.parseGroupCommit(requests.at(-1)))===saved.record&&(await w.e.groupCurrent(created)).state.seq===4,'own newer published batch permits terminal-only recovery with exact original ciphertext and no rollback');
