@@ -5200,3 +5200,83 @@ the chat update deletes one message and removes the other. The open sheet
 loses both navigation buttons and the topic menu drops its pending entry.
 The four fixtures cover group and direct-agent views at 390 and 1280 px
 on Linux Chromium.
+
+## Message rail beside the conversation (owner, 2026-11-27 and 2026-12-01)
+
+Sergey asked for "the sidebar scroller, like in T3": a slim rail of ticks at
+the conversation's left edge. Reused from T3 Code's timeline minimap at
+[`03e9365d`](https://github.com/pingdotgg/t3code/tree/03e9365d37f4ca3bf90e73046b50dc63bc589345)
+(MIT): `apps/web/src/components/chat/TimelineMinimap.tsx` (one button over
+the rail; the pointer's height picks the item; ArrowUp/ArrowDown/Home/End move
+a roving item; Enter/Space select; a display-only card beside the strip),
+`timelineMinimapItems.ts` (bounded plain-text previews, built only for the
+active item) and `MessagesTimeline.logic.ts` (8 px natural spacing, strips
+closer than 5 px merge, pointer-to-item and item-to-strip math, in-view
+state written straight to each strip's data attribute without a render).
+The code was reimplemented, not copied.
+
+AgentNet adaptations (`features/Conversation.rail.tsx`, mounted by
+`Conversation.timeline.tsx`, so DMs, groups and agent chats in the current
+topic all get it):
+- **Ticks and card.** One tick per message row; service events are skipped.
+  The card shows the author, the message's first line, and up to three lines
+  of the next message by someone else (the reply). With no reply, it shows the
+  message's later lines. Text goes through the preview projection
+  (`previewText(plain(maskSpoilers(shownText(m))))`). Spoilers are masked over
+  the whole text before the 1,500-character cut. Raw HTML stays literal text.
+  A deleted message is titled "Deleted message"; an attachment-only message
+  is titled by its file names.
+- **Rows cover all loaded history.** Ticks cover every message held for the
+  chat, mounted or not. The rail's jump reuses the timeline's quote-link jump,
+  keyed to the store's `open.focus`/`focusSeq` navigation context. A tick
+  outside the mounted rows first replaces them with a page around its message,
+  as Latest does, so a jump across 6,400 messages mounts 24 rows. Earlier and
+  Later messages remain the way to load more.
+- **Deviation from the brief: no `store.open`.** On the already open chat,
+  `store.open` restarts the unread landing, dismisses the message landing and
+  refetches the chat. A rail click needs none of these.
+- **No layout reads on scroll.** One IntersectionObserver over mounted rows
+  and a child-list MutationObserver feed a frame-coalesced write of
+  `data-in-view`. Lit strips are longer and darker, changing only transform
+  and opacity. A hovered or focused strip is longest.
+- **Placement.** The rail sits in the gutter when at least 44 px is free.
+  Office's column fills a laptop pane, so there the column gets a 40 px left
+  inset (`data-rail="pad"`) and the rail never covers avatars or bubbles.
+- **Touch and narrow screens: hidden.** The rail shows only with a fine
+  pointer at 640 px and wider (T3 also hides it without a fine pointer). A
+  390 px phone has no gutter, and a rail would take width from every message.
+  Touch already has momentum scrolling, Latest and the Earlier/Later controls.
+- **Keyboard.** The rail is one tab stop with the global `:focus-visible`
+  outline. Focus shows the card for the first message in view. Arrows, Home
+  and End move it, Escape hides it, and Enter or Space jumps while focus stays
+  on the rail. A wheel over the rail scrolls the messages.
+
+| Control | Immediate local feedback | Confirmed / failed | Rendered check |
+| --- | --- | --- | --- |
+| Rail hover (pointer, Comic and Office) | Card with author, first line and reply; the hovered strip lengthens | Local only | `TestMessageRailRendered` |
+| Rail click | Target message scrolled into view and flashed; its strip lit | Local only; a far tick mounts one page | `TestMessageRailRendered` |
+| Rail keyboard: focus, arrows, Home/End, Escape, Enter, Space | Focus ring; card follows the roving tick; Enter/Space jump with focus kept | Local only | `TestMessageRailRendered` |
+
+`TestMessageRailRendered` (Linux Chromium, DPR 2, packaged skins) runs Comic
+and Office at 1440 and 390 CSS px. It uses a people-only DM with 640 (normal)
+and 6,400 (10x) messages, a three-person group and a local agent chat. Input
+to visible feedback, including up to one polling frame:
+
+| Skin, history | Hover → card | Click → target in view | Enter | Space | Rows after far jump | Scroll frame p50 / max |
+| --- | --- | --- | --- | --- | --- | --- |
+| Comic, normal | 5 ms | 59 ms | 8 ms | 18 ms | 24 | 17 / 31 ms |
+| Comic, 10x | 39 ms | 140 ms | 54 ms | 54 ms | 24 | 17 / 38 ms |
+| Office, normal | 15 ms | 176 ms | 61 ms | 101 ms | 24 | 17 / 72 ms |
+| Office, 10x | 35 ms | 151 ms | 127 ms | 121 ms | 24 | 17 / 42 ms |
+
+At 390 px the rail is hidden, no inset is added and the page does not
+overflow. The check also covers: the rail stays clear of every bubble; strips
+never exceed the rail (85 in Comic, 92 in Office at 900 px); the latest
+message's strip is lit at the bottom and the first one's after the jump; a
+spoiler stays hidden; `<img onerror>` stays literal and never runs; the
+deleted and attachment-only titles; the group and agent-chat cards; no page
+errors.
+
+Not run: WebKitGTK, WebView2 and Android WebView. A cold first view and a
+concurrent sync during the jump were not measured separately; the rail uses
+the timeline's existing jump.
