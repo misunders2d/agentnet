@@ -1,0 +1,166 @@
+// Paste a YouTube link and press Enter at once (MEL-866 follow-up). The
+// message shows pending immediately, the composer clears, and the send still
+// carries the preview, in a person DM, a group and to an agent. A slow,
+// failing or blocked lookup goes without it by the bound; order holds.
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
+
+const id = 'M7lc1UVf-VE';
+const link = 'https://youtu.be/' + id;
+const title = 'Ocean waves & cliffs';
+const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
+
+(async () => {
+  const start = new URL(process.argv[2]);
+  const browser = await chromium.launch({
+    executablePath: process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium',
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  });
+  const measurements = {};
+  try {
+    const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: start.origin });
+    const jpeg = await (await context.request.get(new URL('/fixture-youtube/thumbnail', start).href)).body();
+    const page = await context.newPage();
+    page.setDefaultTimeout(5500);
+    const errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    let behavior = 'slow', lookups = 0, unblock = () => {};
+    await context.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.origin === start.origin) return route.continue();
+      const cors = { 'access-control-allow-origin': start.origin };
+      if (url.origin + url.pathname === 'https://www.youtube.com/oembed') {
+        lookups++;
+        if (behavior === 'failure') return route.fulfill({ status: 503, headers: cors, body: 'Unavailable' });
+        if (behavior === 'blocked') {
+          await new Promise(resolve => { unblock = resolve; });
+          return route.abort().catch(() => {});
+        }
+        // A real lookup takes a few hundred milliseconds (oEmbed ~180 ms
+        // and thumbnail ~110 ms measured from this machine).
+        await new Promise(resolve => setTimeout(resolve, 400));
+        return route.fulfill({ json: { title, thumbnail_url: thumbnail }, headers: cors });
+      }
+      if (url.href === thumbnail) return route.fulfill({ body: jpeg, contentType: 'image/jpeg', headers: cors });
+      return route.abort();
+    });
+    await page.goto(start.href);
+    const field = page.locator('[data-part="composer-field"] textarea:visible');
+    const sends = async () => (await (await context.request.get(new URL('/fixture-youtube/sends', start).href)).json()) || [];
+
+    async function open(name) {
+      await page.getByRole('button', { name }).first().click();
+      await field.waitFor();
+      await field.click();
+    }
+    async function paste(text) {
+      await page.evaluate(text => navigator.clipboard.writeText(text), text);
+      await page.keyboard.press('Control+V');
+    }
+    // Enter immediately after the paste; measure Enter to the pending row.
+    async function enterNow(name, body) {
+      await page.evaluate(() => document.addEventListener('keydown', () => { window.sentAt = performance.now(); }, { capture: true, once: true }));
+      await page.keyboard.press('Enter');
+      const pending = page.locator('[data-mid]', { has: page.locator('[data-local-send="waiting"]') }).filter({ hasText: body.split('\n')[0] }).last();
+      await pending.waitFor();
+      const ms = await pending.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(performance.now() - window.sentAt))));
+      assert(ms >= 0 && ms < 1100, name + ': pending row after ' + ms + ' ms');
+      assert.equal(await field.inputValue(), '', name + ': the composer clears at once');
+      measurements[name] = Math.round(ms);
+    }
+    async function delivered(count) {
+      let list = [];
+      for (let i = 0; i < 100 && list.length < count; i++) {
+        await page.waitForTimeout(50);
+        list = await sends();
+      }
+      assert.equal(list.length, count, 'sends recorded: ' + JSON.stringify(list));
+      return list;
+    }
+
+    // 1. Person DM: text, newline, pasted link, Enter at 0 ms.
+    await open(/^Bob/);
+    await field.pressSequentially('just checking');
+    await page.keyboard.press('Shift+Enter');
+    await paste(link);
+    await enterNow('dmImmediate', 'just checking');
+    let list = await delivered(1);
+    assert.deepEqual([list[0].route, list[0].body, list[0].preview], ['dm', 'just checking\n' + link, true], 'DM send carries the preview');
+
+    // 1b. A reply in the same DM.
+    const parent = page.locator('[data-mid="picture-message"]');
+    await parent.hover();
+    await parent.getByRole('button', { name: 'Reply', exact: true }).click();
+    await field.click();
+    await field.pressSequentially('reply with video ');
+    await paste(link);
+    await enterNow('replyImmediate', 'reply with video');
+    list = await delivered(2);
+    assert.deepEqual([list[1].route, list[1].reply_to, list[1].preview], ['dm', 'picture-message', true], 'reply carries the preview');
+
+    // 2. Group "My agents": the bare link, Enter at 0 ms.
+    await open(/^My agents/);
+    await paste(link);
+    await enterNow('groupImmediate', link);
+    list = await delivered(3);
+    assert.deepEqual([list[2].route, list[2].preview], ['dm', true], 'group send carries the preview');
+
+    // 3. To an agent: tag it, then the link, Enter at 0 ms.
+    await field.pressSequentially('@');
+    const option = page.locator('[role="option"]').filter({ hasNotText: /everyone/i }).first();
+    await option.waitFor();
+    await option.click();
+    await field.pressSequentially('look ');
+    await paste(link);
+    await enterNow('agentImmediate', 'look');
+    list = await delivered(4);
+    assert.deepEqual([list[3].route, list[3].preview], ['ask', true], 'agent ask carries the preview: ' + JSON.stringify(list[3]));
+    assert(!/everyone/.test(list[3].body), 'tagged the agent itself: ' + list[3].body);
+
+    // 4. A failing lookup sends at once without the preview.
+    behavior = 'failure';
+    await paste(link.replace(id, 'aaaaaaaaaa1'));
+    const failedAt = Date.now();
+    await enterNow('failureImmediate', link.replace(id, 'aaaaaaaaaa1'));
+    list = await delivered(5);
+    assert.equal(list[4].preview, false);
+    assert(list[4].at - failedAt < 1500, 'a failed lookup does not hold the send: ' + (list[4].at - failedAt) + ' ms');
+
+    // 5. A blocked lookup goes without the preview by the bound, and a
+    // message sent right after it keeps its place behind it.
+    behavior = 'blocked';
+    await paste(link.replace(id, 'bbbbbbbbbb2'));
+    const blockedAt = Date.now();
+    await enterNow('blockedImmediate', link.replace(id, 'bbbbbbbbbb2'));
+    await field.pressSequentially('after the video');
+    await enterNow('afterBlocked', 'after the video');
+    list = await delivered(7);
+    assert.deepEqual(list.slice(5).map(x => [x.body, x.preview]), [[link.replace(id, 'bbbbbbbbbb2'), false], ['after the video', false]], 'order kept');
+    const waited = list[5].at - blockedAt;
+    assert(waited >= 2500 && waited < 4500, 'blocked lookup bounded at about 3 s: ' + waited + ' ms');
+    unblock();
+
+    // 6. A new topic in the group.
+    behavior = 'slow';
+    await page.getByRole('button', { name: /New topic/ }).first().click();
+    await field.click();
+    await field.pressSequentially('topic video ');
+    await paste(link);
+    await enterNow('topicImmediate', 'topic video');
+    list = await delivered(8);
+    assert.equal(list[7].route, 'dm');
+    assert(list[7].topic, 'starts a topic: ' + JSON.stringify(list[7]));
+    assert.equal(list[7].preview, true, 'new topic carries the preview');
+
+    assert(lookups >= 7, 'each pasted link was looked up: ' + lookups);
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify({ measurements, blockedWait: waited }));
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+})().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

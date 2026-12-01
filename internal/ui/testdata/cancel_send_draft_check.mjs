@@ -82,7 +82,7 @@ async function world(draft={text:' Original E\n'},platform='android',holdAdmissi
   const store=new Store(host);await store.start();await store.open({kind:'dm',id:conv});store.setDraft(conv,draft);
   const env={store,conv,dm:view(conv),thread:undefined,ready:true,overview:store.get().overview,names:{},words:{},
     target:{kind:'conversation'},latest:()=>store.draft(conv),androidPreparing:{current:new Set()},EMPTY:{text:''},visible:{current:conv},
-    decode,encode,agentTargets,guestAuthor,selectedTargetFollowup:()=>undefined,selectedPIDs:[],youtubeDraft:undefined,youtube:{take:()=>undefined},youtubeLinks:()=>new Set(),messageOf:()=>({id:reply}),
+    decode,encode,agentTargets,guestAuthor,selectedTargetFollowup:()=>undefined,selectedPIDs:[],takePreview:()=>undefined,youtubeDraft:undefined,youtube:{take:()=>undefined,takeShown:()=>undefined},youtubeLinks:()=>new Set(),messageOf:()=>({id:reply}),
     sendID:()=> (++serial).toString(16).padStart(32,'0'),localStorage,savedStorage:()=>localStorage,URL,
     ...journal,setBusy:()=>{},setNotice:v=>notices.push(v),typing:{stop(){}},announce:()=>{},errorText:e=>e.message};
   for(const name of ['clearSent','keepStaged','forgetStaged'])env[name]=runInNewContext('('+action(name)+')',env);

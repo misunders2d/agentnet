@@ -1107,6 +1107,53 @@ received card and player screenshots were inspected in both skins and widths.
 YouTube content and shell markers are stubbed. Real media playback, physical
 devices and native webview playback were outside this run.
 
+### Send before the preview is ready — December 1, 2026
+
+Sergey sent "just checking", a new line and a pasted `youtu.be` link from the
+Linux app (v0.11.16, WebKitGTK) in his "My agents" group and pressed Send at
+once; it went as a bare link. The bare link alone, sent later, got its card.
+Reproduced with real YouTube requests against the real UI and CSP (fixture
+host, no relay) in Chromium and in the system WebKitGTK 2.54 WebView driven
+through GObject introspection (not the Tauri app itself): Send at 0 ms sent no
+`preview_file` and made no YouTube request at all, because clearing the draft
+cancelled the 250 ms debounce and the lookup; Send after 2 s attached it
+(oEmbed 178 ms, thumbnail 113 ms). A second cause: the draft lookup and both
+send paths ran only for `target.kind === "conversation"`, so a message tagging
+or replying to an agent never got a preview, however long one waited.
+
+Owner rule (2026-12-01): "I shouldn't be waiting for the preview to come up
+BEFORE I send a message", and previews belong to every chat and every send.
+Send now shows the pending message and clears the composer at once; the send
+takes the card's preview, or adopts (or starts) the lookup and waits for it at
+most 3 s from Send, then goes with or without it. A late preview is discarded,
+never attached afterwards; a retry reuses the preview bytes it settled on.
+Later sends keep their order behind it (`sends.ready`). Agent questions
+(`/api/dm/agent/ask`) and follow-ups (`/api/request/followup`) take the
+optional `preview_file` like `/api/dm/send`, on the daemon and the browser
+engine. Answers still take no files, so no preview.
+
+Counterpart: Signal Android at the revision above returns only an already
+loaded preview from
+[`LinkPreviewViewModelV2.onSend`](https://github.com/signalapp/Signal-Android/blob/2dd57038758b7630c028dcfd5eaf4e27acc0b11a/app/src/main/java/org/thoughtcrime/securesms/linkpreview/LinkPreviewViewModelV2.kt#L67-L74)
+and disposes the lookup still running
+([`onUserCancel`](https://github.com/signalapp/Signal-Android/blob/2dd57038758b7630c028dcfd5eaf4e27acc0b11a/app/src/main/java/org/thoughtcrime/securesms/linkpreview/LinkPreviewViewModelV2.kt#L133-L139)),
+which is what AgentNet did. The owner's bounded wait after Send deliberately
+differs from it. WhatsApp's sender-side behavior is closed source and was not
+observed for this change.
+
+| Control or state | Required local behavior | Evidence |
+|---|---|---|
+| `youtube.send-before-preview` | Enter right after pasting shows the pending message and clears the composer at once; the send still carries the preview in a person DM, a reply, a group, a new topic and a question to a tagged agent | `TestYouTubePreviewSendRendered` (Chromium, Comic, oEmbed delayed 400 ms): pending row 35–138 ms after Enter in each case, each recorded send has its preview. On the previous build the same journey failed on the DM case, and a tagged agent got none even after 2 s |
+| `youtube.send-preview-bounded` | A failing lookup sends at once without a preview; a blocked one sends without it about 3 s after Send; a message sent right after keeps its place | Same journey: failure recorded immediately, blocked send recorded after 3.3 s (3 s bound plus the fixture's 300 ms admission hold), the next message after it |
+| `youtube.followup-preview` | A follow-up waits for its in-flight preview, then sends it as `preview_file`; its row shows first | `composer_pending_send_check.mjs` (`TestComposerHeldFollowupSerializesOrdinarySend`) |
+
+`TestLiveAgentsInDMs` checks a question with a staged preview arrives with the
+attachment through a real relay and that a consumed stage still sends. Android
+journals each request before its row shows, so it sends a preview only when
+the card is already shown; its race remains open. The browser engine's ask and
+follow-up preview paths share the `sendDM` check but have no journey of their
+own.
+
 ## MEL-750 video posters — unreleased, November 9, 2026
 
 Owner: "video upload should show a preview or something." A video was a

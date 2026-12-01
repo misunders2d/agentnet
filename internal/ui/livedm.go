@@ -942,13 +942,8 @@ func (l *Live) SendDM(d DMDraft) (Sent, error) {
 		return Sent{}, err
 	}
 	defer cleanup() // SendConv encrypted them into the spool, or refused: either way the staged copies go
-	if d.PreviewFile != "" {
-		preview, discard := l.takeYouTubePreview(d.PreviewFile)
-		defer discard()
-		if len(files) < envelope.MaxAttachments {
-			files = append(files, preview...)
-		}
-	}
+	files, discard := l.withYouTubePreview(files, d.PreviewFile)
+	defer discard()
 	if receiver == nil {
 		if sent, done, e := l.queueDM(d, body, files); done {
 			return sent, e

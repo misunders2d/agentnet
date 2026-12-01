@@ -24,6 +24,7 @@ export interface AgentAsk {
   kind: string;
   body: string;
   files?: string[];
+  preview_file?: string;
 }
 
 export interface AgentCatalogChange {

@@ -889,7 +889,8 @@ type AgentAsk struct {
 	PID           string                  `json:"pid"`
 	Kind          string                  `json:"kind"`
 	Body          string                  `json:"body"`
-	Files         []string                `json:"files,omitempty"` // staged-file IDs owned by this provider; no task authority
+	Files         []string                `json:"files,omitempty"`        // staged-file IDs owned by this provider; no task authority
+	PreviewFile   string                  `json:"preview_file,omitempty"` // optional local stage, dropped if unavailable
 }
 
 // AgentView is an agent invited into a DM, as the page shows it: whose

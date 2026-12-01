@@ -748,6 +748,8 @@ func (l *Live) AskAgent(d AgentAsk) (Sent, error) {
 		return Sent{}, err
 	}
 	defer cleanup()
+	files, discard := l.withYouTubePreview(files, d.PreviewFile)
+	defer discard()
 	ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
 	defer cancel()
 	// Sent now, or kept as this exact ask until another device's signed scope

@@ -154,7 +154,7 @@ async function ordinaryGroupSend(platform,c,{tagged=true,reply=true,newTopic=fal
   sends:{begin:(_c,_m,r)=>{retry=r;},ready:async()=>{},finish:()=>{},remove:()=>{},has:()=>true,fail:()=>{},move:()=>{}}};
  const derived=composerTarget(dm,draft,c.overview);
  if(tagged&&!foreign)assert.equal(derived.replyAgent,undefined,'an explicit tag is never replaced by Reply ancestry');
- const env={store,dm,thread:undefined,conv:dm.id,ready:true,youtubeDraft:undefined,youtube:{take:() => undefined},youtubeLinks:() => new Set(),latest:()=>draft,target:tagged?{kind:'agent',pid:fixture.pid}:derived.target,overview:c.overview,names:{},words:{},visible:{current:dm.id},EMPTY:{text:''},
+ const env={store,dm,thread:undefined,conv:dm.id,ready:true,takePreview:()=>undefined,youtubeDraft:undefined,youtube:{take:()=>undefined,takeShown:()=>undefined},youtubeLinks:() => new Set(),latest:()=>draft,target:tagged?{kind:'agent',pid:fixture.pid}:derived.target,overview:c.overview,names:{},words:{},visible:{current:dm.id},EMPTY:{text:''},
   followupContext:ctx,currentDirectComposerFollowup:directModule.currentDirectComposerFollowup,
   selectedPIDs:derived.selectedPIDs,
   selectedFollowup:(pid,d)=>d.newTopic||derived.replyTag?undefined:currentComposerFollowup(dm,pid,d.topic||'',ctx,d.replyTo),
@@ -226,7 +226,7 @@ async function directSend(platform,{named=false,fail=false,newTopic=false,ended=
  const store={captureOriginalDraft:()=>undefined,host:{platform,workspace:{id:platform},api},get:()=>state,isActive:()=>true,draft:()=>state.drafts[thread.id],setDraft:(_,d)=>state.drafts[thread.id]=d,
  api:{thread:async()=>{refreshes++;assert.equal(cleared,0,'refresh precedes draft clearing');if(refreshFails)throw Error('offline while refreshing exact work');return refreshState?{...thread,messages:[{...message,exec:{...message.exec,state:refreshState,stale:false,attempt:2}}]}:thread;},stage:async()=>{stages++;return 'staged-terms';},send:request=>api('/api/send',request),discard:async()=>{}},toast:()=>{},refetch:async()=>{},open:async()=>{},
  sends:{begin:(_,m,r)=>{previews.push(m);retry=r;},ready:async()=>{},finish:()=>{},remove:()=>{},move:()=>{},has:()=>true,fail:()=>{}}};
- const env={store,thread,dm:undefined,conv:thread.id,ready:true,youtubeDraft:undefined,youtube:{take:() => undefined},youtubeLinks:() => new Set(),latest:()=>draft,target,overview,names:{},words:{},visible:{current:thread.id},EMPTY:{text:''},
+ const env={store,thread,dm:undefined,conv:thread.id,ready:true,takePreview:()=>undefined,youtubeDraft:undefined,youtube:{take:()=>undefined,takeShown:()=>undefined},youtubeLinks:() => new Set(),latest:()=>draft,target,overview,names:{},words:{},visible:{current:thread.id},EMPTY:{text:''},
  followupContext:{...directContext(thread),overview},currentDirectComposerFollowup:directModule.currentDirectComposerFollowup,selectedFollowup:()=>{throw Error('invited selector used for direct chat');},
  setNotice:n=>{if(n)notices.push(n.text);},setBusy:()=>{},clearSent:()=>{cleared++;state.drafts[thread.id]={text:''};},typing:{stop:()=>{}},
  sendID:()=> (++serial).toString(16).padStart(32,'0'),decode:text=>({text,spans:[]}),encode:text=>text,
