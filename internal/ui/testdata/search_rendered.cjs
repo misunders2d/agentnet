@@ -2,8 +2,8 @@
 // type, see the message hits, narrow to Links, open the chat at the link.
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
-const url = process.env.SEARCH_URL, link = process.env.SEARCH_LINK, plain = process.env.SEARCH_PLAIN;
-assert(url && link && plain, 'SEARCH_URL, SEARCH_LINK and SEARCH_PLAIN');
+const url = process.env.SEARCH_URL, link = process.env.SEARCH_LINK, plain = process.env.SEARCH_PLAIN, topic = process.env.SEARCH_TOPIC;
+assert(url && link && plain && topic, 'SEARCH_URL, SEARCH_LINK, SEARCH_PLAIN and SEARCH_TOPIC');
 
 const visible = (page, id) => page.evaluate((id) => {
   const sr = document.getElementById('skin')?.shadowRoot || document;
@@ -69,6 +69,16 @@ const visible = (page, id) => page.evaluate((id) => {
         await page.getByRole('button', { name: 'Show more messages', exact: true }).click();
         await hits.nth(39).waitFor();
         assert.match(await hits.nth(39).innerText(), /Shipment note 20:/, tag + ': the next page continues, newest first');
+        // A failed page says so and Try again repeats it.
+        await page.route('**/api/search?*', (r) => r.fulfill({ status: 500, contentType: 'text/plain', body: 'test failure' }));
+        await box.fill('clip from');
+        const failed = page.getByRole('alert').filter({ hasText: 'Messages couldn’t be searched' });
+        await failed.waitFor();
+        assert.equal(await hits.count(), 0, tag + ': no hits from a failed page');
+        await page.unroute('**/api/search?*');
+        await failed.getByRole('button', { name: 'Try again', exact: true }).click();
+        await hits.first().waitFor();
+        assert.match(await hits.first().innerText(), /clip from yesterday/, tag + ': Try again found it');
         await box.fill('youtube');
         await hits.nth(1).waitFor();
       }
@@ -84,8 +94,23 @@ const visible = (page, id) => page.evaluate((id) => {
       let seen = false;
       for (let i = 0; i < 40 && !seen; i++) { seen = await visible(page, link); if (!seen) await page.waitForTimeout(50); }
       assert(seen, tag + ': the chat opens at the link');
+      if (how === 'click') {
+        // A hit in a named topic names the topic and opens it at the message.
+        await page.goto(url);
+        await page.waitForFunction(() => document.getElementById('skin')?.shadowRoot?.querySelector('[data-part=chat-row]'), null, { timeout: 15000 });
+        if (!(await box.isVisible())) await page.getByRole('button', { name: 'Search chats', exact: true }).click();
+        await box.fill('dock recap');
+        await hits.first().waitFor();
+        assert.equal(await hits.count(), 1, tag + ': one topic hit');
+        assert.match(await hits.first().innerText(), / · Friday recap/, tag + ': the hit names its topic');
+        await hits.first().click();
+        seen = false;
+        for (let i = 0; i < 60 && !seen; i++) { seen = await visible(page, topic); if (!seen) await page.waitForTimeout(50); }
+        assert(seen, tag + ': the topic opens at its message');
+        assert.equal(await visible(page, link), false, tag + ': the Main flow link is not shown in the topic');
+      }
       assert.deepEqual(errors, [], tag + ': page errors');
-      lines.push(tag + ': hits shown ' + shown + ' ms after typing; Links narrowed to 1; opened at the link' + (how === 'enter' ? '; arrows, Files and Show more checked' : ''));
+      lines.push(tag + ': hits shown ' + shown + ' ms after typing; Links narrowed to 1; opened at the link' + (how === 'enter' ? '; arrows, Files, Show more and Try again checked' : '; topic hit opened its topic'));
       await ctx.close();
     }
   } finally { await browser.close(); }

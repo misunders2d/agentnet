@@ -43,9 +43,9 @@ chat's and thread's own view the same way (`static/engine.mjs`).
 
 Tests:
 
-- `TestLiveSearchMessages`: real store and relay. Covers a YouTube URL, part of a URL, the Links filter, an edit's new and old text, a deleted message, a file name (and that its contents are not searched), received Cyrillic text, a device-thread hit, newest-first order, paging one at a time, a deleted group chat, and refused queries.
+- `TestLiveSearchMessages`: real store and relay. Covers a YouTube URL, part of a URL, the Links filter, an edit's new and old text, a deleted message, a file name (and that its contents are not searched), received Cyrillic text, a device-thread hit, newest-first order, paging one at a time, a deleted group chat, and refused queries. Every scope is covered: a group, a named topic (the hit carries `topic` and `topic_title`), a reply, a question to the peer's agent and the answer received, and a device thread.
 - `TestBrowserEngineSearch`: the same cases in the browser engine against a real relay.
-- `TestSearchMessagesRendered`: real daemon, Chromium, Comic and Office at 1280 px and 390 px. It types "youtube" and sees two hits with the newer one first and the query marked, then chooses **Links** and sees one hit. It then opens the link by click and by Enter, and the chat shows the link 60 messages above the newest. The Enter cases also walk ArrowDown from the box through the matching chat row into the hits and ArrowUp back, choose **Files** ("No files match “youtube”."), and page "pallets" from 20 to 40 hits with **Show more messages**. All eight cases passed in each of two runs. Hits appeared 49–123 ms after typing. **Try again** has no rendered case: the live world has no way to fail one page.
+- `TestSearchMessagesRendered`: real daemon, Chromium, Comic and Office at 1280 px and 390 px. It types "youtube" and sees two hits with the newer one first and the query marked, then chooses **Links** and sees one hit. It then opens the link by click and by Enter, and the chat shows the link 60 messages above the newest. The Enter cases also walk ArrowDown from the box through the matching chat row into the hits and ArrowUp back, choose **Files** ("No files match “youtube”."), and page "pallets" from 20 to 40 hits with **Show more messages**. They also fail one search page (a routed 500), see the alert and recover with **Try again**. The click cases also open a hit in a named topic: the hit names the topic, and the topic opens at that message. All eight cases passed. Across the runs, hits appeared 49–123 ms after typing.
 - A mutation check passed: removing `focus` from the hit's open made the rendered test fail.
 
 Measured on the native path (`TestSearchMeasure`, opt-in with
@@ -61,12 +61,19 @@ test seeds 6,000 turns and 60,000 carriers; 10x seeds ten times that.
 | 10x | cold | 2.6 s | 4.2 s | — |
 | 10x | warm | 0.38–0.51 s | 0.61 s | 0.53 s |
 
-Local feedback (chat rows and "Searching messages…") is immediate at both
-sizes. The message hits arrive within 1100 ms except the first search over
-10x history, where 2.6–4.2 s go to building two 30,000-turn chat views
-for the first time. The scan itself takes 0.03 s at normal size and about
-0.5 s at 10x, so a full-text index would not remove that cost and was not
-added.
+Local feedback (chat rows and "Searching messages…") is shown before the
+host answers. It was measured rendered only with the 62-message chat above;
+at 10x only the provider was timed. The message hits meet the 1100 ms budget
+at normal size, cold and warm, and at 10x once warm. **The first search over
+10x history misses it: 2.6–4.2 s**, spent building two 30,000-turn chat
+views for the first time. The scan itself takes 0.03 s at normal size and
+about 0.5 s at 10x, so a full-text index would not remove that cost and was
+not added. That build holds no lock: the view cache's mutex guards only its
+map, and SQLite reads do not block writes, so overview, open and send are not
+held behind it. The server keeps 16 chat views. A search with hits in more
+chats than that rebuilds some views every time. A page confirms at most 400
+candidates once it has a hit, and never returns an empty page with more
+after it.
 
 Not verified here: a real Android device and WebKitGTK/WebView2. A browser
 or phone engine searches only the history it holds, which may be a recent

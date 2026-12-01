@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/misunders2d/agentnet/internal/client"
+	"github.com/misunders2d/agentnet/internal/envelope"
+	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
 // Message search over the real store (livesearch.go, client search.go):
@@ -22,9 +24,10 @@ func TestLiveSearchMessages(t *testing.T) {
 	group := liveTwoMemberGroup(t, alice, bob)
 	live := NewLive(alice)
 	ctx := context.Background()
-	send := func(conv, body string, files ...client.OutgoingFile) string {
+	lids := map[string]string{}
+	sendAs := func(conv string, out client.ConvOutgoing) string {
 		t.Helper()
-		sent, err := alice.SendConv(ctx, conv, client.ConvOutgoing{Body: body, Files: files})
+		sent, err := alice.SendConv(ctx, conv, out)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -34,11 +37,16 @@ func TestLiveSearchMessages(t *testing.T) {
 		}
 		for _, m := range v.Messages {
 			if m.LID == sent.LID {
+				lids[m.ID] = m.LID
 				return m.ID
 			}
 		}
 		t.Fatal("sent message not shown")
 		return ""
+	}
+	send := func(conv, body string, files ...client.OutgoingFile) string {
+		t.Helper()
+		return sendAs(conv, client.ConvOutgoing{Body: body, Files: files})
 	}
 	search := func(q, filter string) SearchPage {
 		t.Helper()
@@ -75,6 +83,42 @@ func TestLiveSearchMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually("bob's message at alice", func() bool { return len(search("привет канал", "").Hits) == 1 })
+	// Every scope (AGENTS.md: a feature applies across all of AgentNet): a
+	// named topic, a reply, a question to the peer's agent and its answer.
+	topic := protocol.NewID()
+	inTopic := sendAs(dm, client.ConvOutgoing{Body: "Topic note: the youtube recap for Friday", Topic: topic})
+	reply := sendAs(dm, client.ConvOutgoing{Body: "reply: that youtube clip again", ReplyTo: lids[video]})
+	question := sendAs(dm, client.ConvOutgoing{Kind: envelope.KindQuestion, Body: "can your agent find the youtube playlist?"})
+	var asked string
+	eventually("the question at bob", func() bool {
+		msgs, _ := bob.ConversationMessages(dm)
+		for _, m := range msgs {
+			if m.Body == "can your agent find the youtube playlist?" {
+				asked = m.LID
+			}
+		}
+		return asked != ""
+	})
+	if _, err := bob.SendConv(ctx, dm, client.ConvOutgoing{Kind: envelope.KindAnswer, Body: "the youtube playlist is in the shared folder", ReplyTo: asked}); err != nil {
+		t.Fatal(err)
+	}
+	eventually("bob's answer at alice", func() bool { return len(search("playlist shared folder", "").Hits) == 1 })
+	answer := search("playlist shared folder", "").Hits[0]
+	if answer.Kind != "chat" || answer.Conv != dm || answer.Dir != "in" || answer.From != bob.Address {
+		t.Fatalf("answer hit %+v", answer)
+	}
+	for _, c := range []struct{ q, id string }{{"recap friday", inTopic}, {"clip again", reply}, {"agent playlist", question}} {
+		p := search(c.q, "")
+		if len(p.Hits) != 1 || p.Hits[0].ID != c.id || p.Hits[0].Conv != dm {
+			t.Fatalf("%q: %+v", c.q, p.Hits)
+		}
+		if c.id == inTopic && (p.Hits[0].Topic != topic || p.Hits[0].TopicTitle == "") {
+			t.Fatalf("topic hit %+v", p.Hits[0])
+		}
+		if c.id != inTopic && p.Hits[0].Topic != "" {
+			t.Fatalf("main-flow hit in a topic %+v", p.Hits[0])
+		}
+	}
 
 	if _, err := live.DeleteMessage(ControlAction{Conv: dm, ID: secret, Dir: "out"}); err != nil {
 		t.Fatal(err)

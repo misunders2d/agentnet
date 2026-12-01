@@ -46,7 +46,7 @@ const (
 	SearchPageDefault = 20
 	SearchPageMax     = 50
 	searchSnippet     = 160 // characters of text around the first match
-	searchExamined    = 400 // candidates one page confirms at most
+	searchExamined    = 400 // candidates one page confirms at most once it has a hit
 )
 
 // SearchHit is one message that matches, where it is, and how to open it.
@@ -306,7 +306,7 @@ func (l *Live) Search(q SearchQuery) (SearchPage, error) {
 		if after != nil && !after.before(c) {
 			continue
 		}
-		if len(page.Hits) == limit || examined == searchExamined {
+		if len(page.Hits) == limit || examined >= searchExamined && len(page.Hits) > 0 { // never an empty page with more after it
 			page.Next = last.String()
 			break
 		}
