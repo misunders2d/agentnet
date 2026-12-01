@@ -643,6 +643,7 @@ const server=http.createServer((req,res)=>{
    await list().getByRole('button',{name:/Other historical flow/}).click();await shown('Other historical flow').waitFor();
    await edit('Other root draft stays');await choose(/Invoice review/);
    await shown('Invoice message').waitFor();
+   {const open=page.getByRole('button',{name:/Invoice review.*open topic, menu/});await open.waitFor();const w=await open.evaluate(e=>e.getBoundingClientRect().width);if(width>=1024)assert(w<=16*16+0.5,'wide open topic chip keeps the 16rem cap: '+w);}
    {await page.getByRole('button',{name:/Invoice review.*open topic, menu/}).click();await page.getByRole('menuitem',{name:'Mark done',exact:true}).click();}
    await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/topic/done'));
    assert.deepEqual(await page.evaluate(()=>{const {conv,id}=fixture.requests.find(r=>r.path==='/api/topic/done').body;return{conv,id};}),{conv:'a'.repeat(64),id:'3'.repeat(32)},'native action keeps its original root');
