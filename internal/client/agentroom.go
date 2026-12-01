@@ -42,6 +42,20 @@ func SessionHarness(getenv func(string) string) (harness, session string) {
 	return "", ""
 }
 
+// HarnessSession is harness's own native session id from its session
+// environment, "" when that harness names none. A terminal inside another
+// harness's (Codex run by Claude Code) carries both variables; once the
+// speaking agent is known, its own harness's variable names the session.
+func HarnessSession(harness string, getenv func(string) string) string {
+	switch harness {
+	case "claude":
+		return getenv(ClaudeSessionEnv)
+	case "codex":
+		return getenv(CodexThreadEnv)
+	}
+	return ""
+}
+
 // SessionAgent resolves the agent hosted here that a terminal speaks as: the
 // exact agentID when given, otherwise the one agent of harness.
 func (a *Agent) SessionAgent(harness, agentID string) (LocalAgentInfo, error) {

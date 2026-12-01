@@ -72,6 +72,15 @@ func roomAskFrom(a *client.Agent, target, fromAgent string) (roomAsk, bool, erro
 	if r.from, err = a.SessionAgent(harness, fromAgent); err != nil {
 		return r, true, err
 	}
+	// Both Claude Code's and Codex's variables (one runs inside the other)
+	// name no harness, so the session would be empty and every ask would
+	// open a new topic with a new pair of invitations (owner's "My agents"
+	// room, 2026-12-01). The named agent's own harness picks its session.
+	if session == "" && r.from.Responder != nil {
+		if s := client.HarnessSession(r.from.Responder.Harness, os.Getenv); s != "" {
+			harness, session = r.from.Responder.Harness, s
+		}
+	}
 	if session != "" {
 		r.session = harness + "/" + session
 	}
