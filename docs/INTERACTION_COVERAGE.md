@@ -44,7 +44,7 @@ every outside request (`WebPolicy.kt`).
 | `file.html.link-dismiss` | Dismiss removes the offer | Same test |
 | `file.html.download` | Download saves the original bytes under the file's name | Same test compares the saved file |
 | `file.html.next` / `file.html.previous` | Arrows step through the message's HTML files. Next sits at the right edge, on screen | Same test checks position, title and the newly loaded page |
-| `file.html.load-online` | The notice button and the More menu item reopen this file with `https:` subresources and `wss:` sockets allowed. Navigations, popups and outside frames stay held | Same test: the pixel, fetch and `wss://` socket reach the network; `top`/`self`/`refresh`/`form`/`open`/`blank`/`frame` and the player URL do not |
+| `file.html.load-online` | The notice button and the More menu item reopen this file with `https:` subresources and `wss:` sockets allowed. Navigations, popups and outside frames stay held | Same test: the pixel, fetch and `wss://` socket reach the network; `top`/`self`/`refresh`/`form`/`open`/`blank`/`frame` do not. Online, the form post is held first and replaces the frame, so the player URL held online is shown by the WebKitGTK probe only |
 | `file.html.block-online` | More → Block online content reopens the file offline | Same test: no request after reopening |
 | `file.html.reopen-offline` | Closing and opening again starts offline | Same test |
 | `file.html.close` / `file.html.escape` | X closes. Esc closes, including while focus is inside the page (the shell forwards Escape) | Same test presses Escape after clicking inside the frame |
@@ -65,11 +65,15 @@ URL (player URL, self navigation, form, meta refresh, top, popup), offline
 or online, so the desktop's `allow_navigation` never sees them and cannot
 hand them to the system browser. Online, only the subresources loaded.
 
-Known gap, for an owner decision: WebRTC. A file's script can create an
-`RTCPeerConnection` and send STUN packets to a server it names; no CSP
-governs that. In Chromium, four UDP packets from the offline viewer reached
-a local listener. So an offline file can tell its sender it was opened.
-Options: accept, or keep scripts off in offline mode (most reports would
+Owner requirement not met, for an owner decision: WebRTC. A file's script
+can create an `RTCPeerConnection` and send STUN packets to a server it
+names; no CSP governs that. In Chromium, four UDP packets from the offline
+viewer reached a local listener, so an offline file can tell its sender it
+was opened. Measured in Chromium only; WebKitGTK, WebView2 and Android are
+unmeasured. Removing the constructor in the shell does not close it: a
+`srcdoc` frame, which no `child-src` blocks, runs its own script with a
+fresh `RTCPeerConnection` (Chromium probe). Options: accept and say so in
+the offline notice, or keep scripts off in offline mode (most reports would
 then render without their script). The online notice already says the
 sender may learn the file was opened; the offline notice says only that
 images, fonts and scripts from the internet are blocked.
