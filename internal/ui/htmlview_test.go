@@ -27,6 +27,13 @@ func TestDaemonHTMLViewShell(t *testing.T) {
 			t.Fatalf("%s: wrong host: %d", path, r.StatusCode)
 		}
 	}
+	for _, path := range []string{static.HTMLFramePath, static.HTMLFrameOnlinePath} {
+		r := do(t, ts, "GET", path, "", nil)
+		body, _ := io.ReadAll(r.Body)
+		if r.StatusCode != http.StatusOK || string(body) != string(static.HTMLFrame()) || r.Header.Get("Content-Security-Policy") != static.HTMLFramePolicy() || r.Header.Get("X-Frame-Options") != "" {
+			t.Fatalf("%s: %d %v", path, r.StatusCode, r.Header)
+		}
+	}
 	if r := do(t, ts, "GET", static.HTMLViewPath+"/x", "", nil); r.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("only the exact shell paths skip the session: %d", r.StatusCode)
 	}

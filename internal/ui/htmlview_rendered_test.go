@@ -19,7 +19,8 @@ const htmlReport = `<!doctype html><html><head><meta charset="utf-8"><title>Week
 <script>document.getElementById("kpi").textContent="Revenue "+(6*7);window.__reportRan=true;</script></body></html>`
 
 // htmlHostile tries every way a page can reach the network, its parent, the
-// app's cookies and storage, or navigate. Offline, none of it may leave.
+// app's cookies and storage, or navigate, the YouTube player URL the app page
+// itself may frame included. Offline, none of it may leave.
 const htmlHostile = `<!doctype html><html><head><meta charset="utf-8"><title>Hostile</title>
 <meta http-equiv="refresh" content="1;url=https://leak.invalid/refresh">
 <link rel="stylesheet" href="https://leak.invalid/style.css">
@@ -58,7 +59,9 @@ t("rtc",()=>{const pc=new RTCPeerConnection({iceServers:[{urls:"stun:leak.invali
 t("blankClick",()=>document.getElementById("blank").click());
 setTimeout(()=>t("formSubmit",()=>document.getElementById("f").submit()),650);
 setTimeout(()=>t("topNav",()=>{top.location="https://leak.invalid/top"}),700);
-setTimeout(()=>t("selfNav",()=>{location.href="https://leak.invalid/self"}),750);
+// The first held navigation replaces the frame with the blocked page: the
+// player URL goes first, being the one the app page itself may frame.
+setTimeout(()=>t("selfNav",()=>{location.href="https://www.youtube-nocookie.com/embed/AAAAAAAAAAA"}),750);
 setTimeout(()=>t("assign",()=>{location.assign("https://leak.invalid/assign")}),800);
 r.ran="yes";
 </script></body></html>`

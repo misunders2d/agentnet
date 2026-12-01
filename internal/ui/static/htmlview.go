@@ -1,54 +1,65 @@
 package static
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"io"
 	"net/http"
 )
 
-// The HTML file viewer's shell (web/src/features/Message.files.html.tsx).
-// A received .html file is untrusted: the page frames this fixed shell, the
-// shell takes the file's text once from its parent (postMessage) and writes
-// it into its own document. The file then runs under the shell's response
-// policy, not the page's: an iframe made from blob: or srcdoc inherits the
-// page's policy, which blocks the inline styles and scripts most reports use.
+// The HTML file viewer (web/src/features/Message.files.html.tsx). A received
+// .html file is untrusted and never runs in the app page. The page frames a
+// fixed same-origin frame document (HTMLFramePath); that frames the shell
+// (HTMLViewPath), which takes the file's text once and writes it into its own
+// document. The file then runs under the shell's response policy, not the
+// page's: an iframe made from blob: or srcdoc inherits the page's policy,
+// which blocks the inline styles and scripts most reports use.
 //
-// The policy always carries sandbox without allow-same-origin, so the shell
+// The shell's policy always carries sandbox without allow-same-origin, so it
 // is an opaque origin even when opened as a top-level page: it never reaches
-// the app's cookies, storage, service worker or native bridges. It has no
-// secret, needs no session and answers the same on the daemon and the relay.
+// the app's cookies, storage, service worker or native bridges. Offline
+// (HTMLViewPath) allows only inline code and data:/blob: URLs. Online
+// (HTMLViewOnlinePath), opened only by the person's explicit "Load online
+// content", also allows https: subresources and wss: sockets. Neither
+// allows https: frames.
 //
-// Offline (HTMLViewPath) lets nothing leave: only inline code and data:/blob:
-// URLs. Online (HTMLViewOnlinePath), opened only by the person's explicit
-// "Load online content", also allows https:. The frame's own navigations
-// (location=, meta refresh, form submission) are held by the page's
-// frame-src, which allows only this origin and the YouTube player: the frame
-// shows the engine's blocked page and no request leaves. The Navigation API
-// cannot hold them first: its events are disabled in an opaque origin. A
-// clicked link is offered to the person by the page, never followed.
+// The frame document exists for one reason: the engine checks a frame's own
+// navigations (location=, meta refresh, form submission) against its parent's
+// frame policy, before the desktop's navigation handler ever sees them
+// (desktop/src-tauri allow_navigation opens outside URLs in the system
+// browser). The page's frame-src also allows the YouTube player (and Google
+// sign-in on a relay), so the shell's parent must not be the page: the frame
+// document's child-src allows only this origin. A held navigation shows the
+// engine's blocked page and no request leaves. (The Navigation API cannot
+// hold them: its events are disabled in an opaque origin.) The frame
+// document relays the text in and the shell's two requests out: a clicked
+// link, which the page only offers, and Escape.
 //
-// The policies avoid the tokens other wrappers rewrite in the page policy
-// ("frame-src ", "connect-src 'self'", "script-src 'self'", "style-src
-// 'self'"; google_policy.go, workspaces_origins.go, setup.go): default-src
-// and child-src cover frames, so those rewrites leave the shell unchanged.
+// Both documents are secret-free, need no session and answer the same on the
+// daemon and the relay. Their policies avoid the tokens other wrappers
+// rewrite in the page policy ("frame-src ", "connect-src 'self'",
+// "script-src 'self'", "style-src 'self'"; google_policy.go,
+// workspaces_origins.go, setup.go): child-src and default-src cover frames.
 const (
-	HTMLViewPath       = "/html-view"
-	HTMLViewOnlinePath = "/html-view-online"
+	HTMLFramePath       = "/html-frame"
+	HTMLFrameOnlinePath = "/html-frame-online"
+	HTMLViewPath        = "/html-view"
+	HTMLViewOnlinePath  = "/html-view-online"
 )
 
-// The script needs 'unsafe-inline' for the file's own inline code; a hash or
-// nonce in the same script-src would switch 'unsafe-inline' off, so the
-// bootstrap is allowed by it too.
+// The shell's script-src needs 'unsafe-inline' for the file's own inline
+// code; a hash or nonce in the same script-src would switch 'unsafe-inline'
+// off, so the shell's bootstrap is allowed by it too.
 const htmlViewSandbox = "sandbox allow-scripts allow-forms"
 
 func htmlViewPolicy(online bool) string {
-	src := "data: blob:"
-	form := "'none'"
+	src, connect, form := "data: blob:", "data: blob:", "'none'"
 	if online {
-		src += " https:"
-		form = "https:"
+		// https: does not cover secure sockets (CSP scheme matching).
+		src, connect, form = "data: blob: https:", "data: blob: https: wss:", "https:"
 	}
 	return htmlViewSandbox + "; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' " + src + "; style-src 'unsafe-inline' " + src +
-		"; img-src " + src + "; font-src " + src + "; media-src " + src + "; connect-src " + src + "; child-src " + src +
+		"; img-src " + src + "; font-src " + src + "; media-src " + src + "; connect-src " + connect + "; child-src data: blob:" +
 		"; form-action " + form + "; frame-ancestors 'self'"
 }
 
@@ -56,10 +67,10 @@ func htmlViewPolicy(online bool) string {
 func HTMLViewPolicy(online bool) string { return htmlViewPolicy(online) }
 
 // htmlViewBoot runs once in the shell. It takes the first message from its
-// parent that carries html, writes it, then turns link clicks and Escape
-// into requests the page decides on: a link the person clicked (a trusted
-// click, not one the file's script made) is offered, never opened from
-// here. Same-document (fragment) links still scroll.
+// parent (the frame document) that carries html, writes it, then turns link
+// clicks and Escape into requests the page decides on: a link the person
+// clicked (a trusted click, not one the file's script made) is offered,
+// never opened from here. Same-document (fragment) links still scroll.
 const htmlViewBoot = `(()=>{"use strict";
 const P=parent;if(P===window)return;
 const say=m=>{try{P.postMessage(m,"*")}catch(_){}};
@@ -88,17 +99,63 @@ const htmlViewShell = `<!doctype html><html><head><meta charset="utf-8"><title>F
 // HTMLViewShell is the shell document's bytes.
 func HTMLViewShell() []byte { return []byte(htmlViewShell) }
 
-// ServeHTMLView answers r when it asks for the shell and reports whether it
-// did. It sets every header itself, replacing whatever a caller set for its
-// own pages (frame-ancestors 'none', X-Frame-Options DENY).
+// htmlFrameBoot runs in the frame document, which is this origin's own code.
+// It frames the shell (offline or online, by its own path), passes on the
+// text its parent page posts (once, after the shell's first load) and
+// forwards only the shell's two request shapes back to the page.
+const htmlFrameBoot = `(()=>{"use strict";
+if(parent===window)return;
+const own=location.origin,online=location.pathname===` + `"` + HTMLFrameOnlinePath + `"` + `;
+const b=document.body,f=document.createElement("iframe");
+document.documentElement.style.height="100%";b.style.height="100%";b.style.margin="0";
+f.style.border="0";f.style.display="block";f.style.width="100%";f.style.height="100%";f.style.background="#fff";
+f.setAttribute("sandbox","allow-scripts allow-forms");f.referrerPolicy="no-referrer";f.title="File";
+f.src=online?"` + HTMLViewOnlinePath + `":"` + HTMLViewPath + `";
+let html=null,ready=false,sent=false;
+const give=()=>{if(sent||!ready||html===null||!f.contentWindow)return;sent=true;f.contentWindow.postMessage({html},"*");html=null};
+f.addEventListener("load",()=>{if(!ready){ready=true;give()}});
+addEventListener("message",e=>{
+ const d=e.data;
+ if(e.source===parent&&e.origin===own){if(d&&typeof d.html==="string"&&html===null&&!sent){html=d.html;give()}return}
+ if(e.source!==f.contentWindow||!d)return;
+ if(d.agentnetHtmlView==="close")parent.postMessage({agentnetHtmlView:"close"},own);
+ else if(d.agentnetHtmlView==="open"&&typeof d.url==="string"&&d.url.length<=4096)parent.postMessage({agentnetHtmlView:"open",url:d.url},own);
+});
+b.append(f);
+})();`
+
+const htmlFrame = `<!doctype html><html><head><meta charset="utf-8"><title>File</title></head><body><script>` + htmlFrameBoot + `</script></body></html>`
+
+var htmlFrameHash = func() string { s := sha256.Sum256([]byte(htmlFrameBoot)); return base64.StdEncoding.EncodeToString(s[:]) }()
+
+// The frame document runs only its own script (by hash) and frames only this
+// origin: the shell.
+func htmlFramePolicy() string {
+	return "default-src 'none'; script-src 'sha256-" + htmlFrameHash + "'; child-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+}
+
+// HTMLFramePolicy is the frame document's Content-Security-Policy.
+func HTMLFramePolicy() string { return htmlFramePolicy() }
+
+// HTMLFrame is the frame document's bytes.
+func HTMLFrame() []byte { return []byte(htmlFrame) }
+
+// ServeHTMLView answers r when it asks for the frame document or the shell
+// and reports whether it did. It sets every header itself, replacing what a
+// caller set for its own pages (frame-ancestors 'none', X-Frame-Options DENY).
 func ServeHTMLView(w http.ResponseWriter, r *http.Request) bool {
-	online := r.URL.Path == HTMLViewOnlinePath
-	if !online && r.URL.Path != HTMLViewPath {
+	var policy, body string
+	switch r.URL.Path {
+	case HTMLViewPath, HTMLViewOnlinePath:
+		policy, body = htmlViewPolicy(r.URL.Path == HTMLViewOnlinePath), htmlViewShell
+	case HTMLFramePath, HTMLFrameOnlinePath:
+		policy, body = htmlFramePolicy(), htmlFrame
+	default:
 		return false
 	}
 	h := w.Header()
 	h.Del("X-Frame-Options")
-	h.Set("Content-Security-Policy", htmlViewPolicy(online))
+	h.Set("Content-Security-Policy", policy)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
@@ -111,7 +168,7 @@ func ServeHTMLView(w http.ResponseWriter, r *http.Request) bool {
 	}
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	if r.Method == http.MethodGet {
-		_, _ = io.WriteString(w, htmlViewShell)
+		_, _ = io.WriteString(w, body)
 	}
 	return true
 }

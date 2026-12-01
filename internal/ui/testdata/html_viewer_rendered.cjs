@@ -3,8 +3,10 @@
 // inline styles and script offline, holds every request and navigation a
 // hostile page tries, offers links instead of following them, loads online
 // content only on request, and closes with X or Escape from inside the page.
-// The page's frame-src holds the frame's own navigations (the Navigation API
-// is off in an opaque origin): they end on the engine's blocked page.
+// The page frames /html-frame, which frames the sandboxed shell; the frame
+// document's child-src 'self' holds the shell's own navigations (the
+// Navigation API is off in an opaque origin), the YouTube player URL the
+// page itself may frame included: they end on the engine's blocked page.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
 const start=new URL(process.argv[2]),shots=process.argv[3]||process.env.AGENTNET_SCREENSHOTS||'';
@@ -26,12 +28,18 @@ async function context(browser,skin,phone){
  return {ctx,external};
 }
 const pathOf=u=>{try{return new URL(u).pathname}catch(_){return ''}};
-// The viewer's live frame once the file's page has run (a replaced frame may still be detaching).
+// The viewer's live shell (page > /html-frame > /html-view) once the file's
+// page has run, with what the page recorded at that moment (its delayed
+// navigations may replace the frame later). A replaced frame may still be
+// detaching.
 async function ready(p,online,global){
+ const own=online?'-online':'';
  for(let i=0;i<110;i++){
   for(const f of p.frames()){
-   if(f===p.mainFrame()||f.isDetached()||f.parentFrame()!==p.mainFrame()||pathOf(f.url())!==(online?'/html-view-online':'/html-view'))continue;
-   if(await f.evaluate(g=>g==='__hostile'?!!(window.__hostile&&window.__hostile.ran==='yes'):window[g]===true,global).catch(()=>false))return f;
+   const up=f.parentFrame();
+   if(f.isDetached()||!up||up.parentFrame()!==p.mainFrame()||pathOf(up.url())!=='/html-frame'+own||pathOf(f.url())!=='/html-view'+own)continue;
+   const seen=await f.evaluate(g=>g==='__hostile'?(window.__hostile&&window.__hostile.ran==='yes'?JSON.parse(JSON.stringify(window.__hostile)):null):window[g]===true,global).catch(()=>null);
+   if(seen)return {frame:f,seen};
   }
   await wait(50);
  }
@@ -61,11 +69,11 @@ async function openChat(p){await p.goto(start.href);await p.getByRole('button',{
    assert(shown<1100,'viewer feedback '+shown+' ms');
    console.log(tag+' viewer feedback '+shown+' ms');
    assert.equal(await dialog.getByText(/^Bob · .+ · weekly-report\.html$/).count(),1,'sender, time and name');
-   const report=await ready(p,false,'__reportRan');
+   const report=(await ready(p,false,'__reportRan')).frame;
    assert.equal(await report.locator('#kpi').textContent(),'Revenue 42','inline script ran offline');
    assert.equal(await report.locator('#kpi').evaluate(e=>getComputedStyle(e).color),'rgb(10, 20, 30)','inline style applied offline');
    assert.match(await report.locator('h1').textContent(),/€$/,'UTF-8 text');
-   assert.equal(await dialog.getByText('Offline view: nothing on this page reaches the internet.').count(),1);
+   assert.equal(await dialog.getByText('Offline view: images, fonts and scripts from the internet are blocked.').count(),1);
    await report.locator('#toc').click();await wait(150);
    assert(await report.evaluate(()=>scrollY)>0,'a fragment link scrolls inside the page');
    assert.equal(await p.locator('[data-html-link-offer]').count(),0,'fragment links are not offered');
@@ -94,13 +102,12 @@ async function openChat(p){await p.goto(start.href);await p.getByRole('button',{
    // navigations end on the engine's blocked page, the app page stays.
    await dialog.getByRole('button',{name:'Next file',exact:true}).click();
    const hostileDialog=p.getByRole('dialog',{name:'hostile.HTM',exact:true});await hostileDialog.waitFor();
-   const hostile=await ready(p,false,'__hostile');
-   const r=await hostile.evaluate(()=>window.__hostile);
+   const {frame:hostile,seen:r}=await ready(p,false,'__hostile');
    for(const k of ['cookie','storage','session','parentDoc','parentStore','topHref'])assert.match(r[k],/^blocked:/,k+' '+r[k]);
    assert.equal(r.origin,'null','opaque origin');assert.equal(r.open,'null','window.open blocked');
    assert.equal(r.tauri,'undefined/undefined');assert.equal(r.android,'undefined');
-   await wait(1800); // meta refresh (1 s), the form and the delayed location changes
-   assert.deepEqual(external,[],'offline: no outside request');
+   await wait(1800); // meta refresh (1 s), the form and the delayed location changes, the player URL
+   assert.deepEqual(external,[],'offline: no outside request, no player navigation');
    assert.notEqual(await hostile.evaluate(()=>window.__hostile&&window.__hostile.fetch).catch(()=>'gone'),'sent');
    assert.equal(p.url().replace(/#.*/,''),start.origin+'/','the app page did not navigate');
    assert.equal(await p.evaluate(()=>window.__hostile),undefined,'nothing ran in the app page');
@@ -108,7 +115,7 @@ async function openChat(p){await p.goto(start.href);await p.getByRole('button',{
    assert.equal(await hostileDialog.getByRole('button',{name:'Next file',exact:true}).count(),0);
    if(shots)await p.screenshot({path:path.join(shots,'html-viewer-hostile-'+tag+'.png')});
    await hostileDialog.getByRole('button',{name:'Previous file',exact:true}).click();
-   await dialog.waitFor();const again=await ready(p,false,'__reportRan');
+   await dialog.waitFor();const again=(await ready(p,false,'__reportRan')).frame;
    // Escape inside the page closes the viewer.
    await again.locator('h1').click();await p.keyboard.press('Escape');
    await dialog.waitFor({state:'hidden'});
@@ -121,8 +128,8 @@ async function openChat(p){await p.goto(start.href);await p.getByRole('button',{
    await hostileDialog.getByRole('button',{name:'Load online content',exact:true}).click();
    await ready(p,true,'__hostile');
    await wait(1800);
-   assert(external.includes('https://leak.invalid/pixel.png')&&external.includes('https://leak.invalid/fetch'),'online loads remote content: '+external.join(' '));
-   assert(!external.some(u=>/\/(top|refresh|self|assign|open|blank|form)$/.test(u)),'online still holds navigations and popups: '+external.join(' '));
+   for(const u of ['https://leak.invalid/pixel.png','https://leak.invalid/fetch','wss://leak.invalid/ws'])assert(external.includes(u),'online loads remote content '+u+': '+external.join(' '));
+   assert(!external.some(u=>/\/(top|refresh|self|assign|open|blank|form|frame)$/.test(u)||u.includes('youtube')),'online still holds navigations, popups and frames: '+external.join(' '));
    assert.equal(p.url().replace(/#.*/,''),start.origin+'/');
    assert.match(await p.locator('[data-html-network]').textContent(),/Online content is loaded/);
    assert.equal(await p.locator('[data-html-link-offer]').count(),0,'a script-made click offers nothing');
@@ -148,6 +155,12 @@ async function openChat(p){await p.goto(start.href);await p.getByRole('button',{
     const seen=await top.evaluate(()=>{const t=f=>{try{return String(f())}catch(e){return 'blocked:'+e.name}};
      return {origin:self.origin,cookie:t(()=>document.cookie),storage:t(()=>localStorage.length),body:document.body.innerHTML}});
     assert.deepEqual(seen,{origin:'null',cookie:'blocked:SecurityError',storage:'blocked:SecurityError',body:''},shell);
+    await top.close();
+   }
+   // The frame document opened as a top-level page frames nothing.
+   for(const frame of ['/html-frame','/html-frame-online']){
+    const top=await ctx.newPage();await top.goto(start.origin+frame);await wait(100);
+    assert.equal(await top.locator('iframe').count(),0,frame);
     await top.close();
    }
    assert.deepEqual(errors.filter(e=>e.includes('/assets/')),[],'app errors');
