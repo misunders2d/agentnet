@@ -41,10 +41,12 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
   await page.goto('http://127.0.0.1:'+server.address().port);
   const dismiss=()=>page.getByRole('button',{name:'Dismiss',exact:true}),waiting=()=>page.getByRole('button',{name:'Dismissing…',exact:true});
   const writes=()=>page.evaluate(()=>fixture.writes.map(w=>w.b.pid));
+  // Each row opens to its own actions (compact members list, 2026-12-01).
+  await page.locator('[data-room-row]').nth(2).waitFor();const closed=page.locator('[data-room-row] > button[aria-expanded="false"]');while(await closed.count())await closed.first().click();
   await dismiss().first().waitFor();assert.equal(await dismiss().count(),3);
   // Three clicks in a row, each answered on screen at once, none waiting for the previous request.
   const timings=[];
-  for(let i=0;i<3;i++){await dismiss().first().click({trial:true});const start=Date.now();await dismiss().first().click();await page.waitForFunction(n=>document.querySelectorAll('button').length&&[...document.querySelectorAll('button')].filter(b=>b.textContent==='Dismissing…').length===n,i+1,{timeout:1000});timings.push(Date.now()-start);}
+  for(let i=0;i<3;i++){await dismiss().first().click({trial:true});const start=Date.now();await dismiss().first().click();await page.waitForFunction(n=>document.querySelectorAll('button').length&&[...document.querySelectorAll('button')].filter(b=>(b.getAttribute('aria-label')||b.textContent)==='Dismissing…').length===n,i+1,{timeout:1000});timings.push(Date.now()-start);}
   assert(timings.every(ms=>ms<1000),'each dismissal shows at once: '+timings);assert.deepEqual(await writes(),['agent-one','agent-two','agent-three'],'every dismissal is sent without waiting for the one before');
   assert.equal(await dismiss().count(),0);assert(await waiting().first().isDisabled(),'a dismissal in flight cannot be clicked again');
   assert.equal(await page.evaluate(()=>{const a=fixture.store.api.dismissAgent('agent-one'),b=fixture.store.api.dismissAgent('agent-one');a.catch(()=>{});b.catch(()=>{});return a===b}),true);assert.equal((await writes()).length,3,'duplicate input sends one dismissal');

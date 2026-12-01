@@ -178,7 +178,8 @@ export function room(t: T.DMThread, o: T.Overview | null, names: Record<string, 
   const holders = t.members?.length ? t.members : [me, t.peer].filter((p): p is T.PersonView => !!p);
   const members: Member[] = holders.map((p) => {
     const self = !!me && !!p.person && p.person === me.person;
-    const agents = (t.agents || []).filter((a) => LIVE.has(a.state) && a.host.person && a.host.person === p.person).flatMap((a) => (a.agent_id && names[a.agent_id] ? [names[a.agent_id]] : []));
+    // Each agent once, however many topics it takes part in.
+    const agents = [...new Set((t.agents || []).filter((a) => LIVE.has(a.state) && a.host.person && a.host.person === p.person).flatMap((a) => (a.agent_id && names[a.agent_id] ? [names[a.agent_id]] : [])))];
     const admin = "admin" in p && !!(p as T.GroupMemberView).admin;
     return {
       key: p.person || p.address, person: p.person, email: p.email, name: personName(p), seed: p.person || p.address, me: self, admin,

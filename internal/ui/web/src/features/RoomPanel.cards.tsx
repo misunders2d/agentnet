@@ -2,16 +2,16 @@
 // waits for someone, a request waiting for an owner's OK, a past guest, and
 // the read-only sheet of what a guest was shown.
 import { useState } from "react";
-import { IconArrowBackUp, IconDoorExit, IconEye, IconHandStop } from "@tabler/icons-react";
+import { IconArrowBackUp, IconEye } from "@tabler/icons-react";
 import type { T } from "../api";
 import { useAgentNames, useApp } from "../context";
-import { plain, timeOf, when } from "../model";
+import { plain, when } from "../model";
 import { useStore } from "../store";
 import { AgentAvatar, PersonAvatar, type Mood } from "../ui/Avatar";
 import { Button, IconButton } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { Tag } from "../ui/Tag";
-import { callName, exposure, guestUpdateDraft, guestUpdatePeople, lineOf, plural, shortName, speaker, type Guest, type Waiting } from "./RoomPanel.model";
+import { callName, guestUpdateDraft, guestUpdatePeople, lineOf, plural, speaker, type Guest, type Waiting } from "./RoomPanel.model";
 
 export type Act = (g: Guest, what: "accept" | "decline" | "dismiss" | "cancel" | "leave") => void;
 
@@ -23,56 +23,6 @@ function GuestAvatar({ g, size, mood, past }: { g: Guest; size: 32 | 40; mood?: 
 
 // The agent's own dismissal, while it runs; other cards stay usable.
 const useDismissing = (g: Guest) => useStore(useApp(), s => g.kind === "agent" && !!s.agentDismissals?.[g.pid]);
-
-export function GuestCard({ g, t, busy, onAct }: { g: Guest; t: T.DMThread; busy: boolean; onAct: Act }) {
-  const [seeing, setSeeing] = useState(false);
-  const dismissing = useDismissing(g);
-  const x = exposure(t, g, timeOf);
-  const asleep = g.kind === "agent" && g.online === false;
-  const line = [asleep ? g.line.replace(/ · ([^·]+)$/, " · asleep · $1 offline") : g.line, g.sinceAt && "since " + timeOf(g.sinceAt)].filter(Boolean).join(" · ");
-  return (
-    <article aria-label={g.name + (g.member ? ", member" : ", guest")} className="pop-in rounded-2xl stroke bg-guest-bg p-3 shadow-pop-sm">
-      <div className="flex items-center gap-3">
-        <GuestAvatar g={g} size={40} />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5"><b className="truncate text-[15.5px] font-bold">{g.name}{g.kind === "person" && g.hostHere && " (you)"}</b>{!g.member && <Tag tone="guest">Guest</Tag>}</div>
-          <div className={"truncate text-[13px] font-semibold " + (g.kind === "agent" ? "text-agent-ink" : "text-text-2")}>{line}</div>
-        </div>
-      </div>
-      {g.scope && <p className="mt-2 text-sm font-semibold">Only in topic: {g.scope}</p>}
-      {g.scopes && <p className="mt-2 text-sm font-semibold">Topics: {g.scopes.join(", ")}</p>}
-      {g.kind === "agent" && g.member && <p className="mt-2 text-[13px] text-text-2">{g.online === false ? g.where + " is offline — requests wait" : "Runs on " + g.where}</p>}
-      {(g.kind === "agent" || g.state === "conflict") && <p className={"mt-2 text-[13px] " + (g.state === "conflict" || /Some of its records do not count|no responder|not ready|runs no agent/.test(g.stateText) ? "font-semibold text-danger" : "text-text-2")}>{g.stateText}</p>}
-      <div className="mt-2.5 rounded-xl border border-outline/20 bg-surface px-2.5 py-2">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[13px] font-bold">{x.label}{!x.cells.length && x.range && <span className="whitespace-nowrap text-[12px] font-semibold text-muted tnum">{x.range}</span>}</div>
-        {x.cells.length > 0 && (
-          <>
-            <div className="mt-1.5 flex gap-[3px]" aria-hidden="true">
-              {x.cells.map((on, i) => <i key={i} className={"block h-3 max-w-5 flex-1 rounded-[3px] " + (on ? "bg-guest shadow-[inset_0_0_0_1.5px_var(--an-outline)]" : "bg-hairline")} />)}
-            </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] font-semibold text-muted">
-              <span aria-hidden="true" className="flex items-center gap-1 whitespace-nowrap"><i className="block size-2.5 rounded-[2px] bg-guest" />Shared</span>
-              <span aria-hidden="true" className="flex items-center gap-1 whitespace-nowrap"><i className="block size-2.5 rounded-[2px] bg-hairline" />Earlier: private</span>
-              <span className="ml-auto whitespace-nowrap text-[12px] tnum">{x.range}</span>
-            </div>
-          </>
-        )}
-      </div>
-      <div className="mt-2.5 flex flex-wrap gap-2">
-        <Button size="sm" icon={<IconEye size={18} />} onClick={() => setSeeing(true)}>{g.hostHere && g.kind === "person" ? "What you saw" : "What " + shortName(g) + " saw"}</Button>
-        {(g.can.dismiss || g.can.end) && <Button size="sm" disabled={busy || dismissing} icon={<IconHandStop size={18} />} onClick={() => onAct(g, "dismiss")}>{dismissing ? (g.member ? "Removing…" : "Dismissing…") : g.member ? "Remove agent" : "Dismiss"}</Button>}
-        {g.can.leave && <Button size="sm" disabled={busy} icon={<IconDoorExit size={18} />} onClick={() => onAct(g, "leave")}>Leave</Button>}
-      </div>
-      {(g.can.dismiss || g.can.end) && (
-        <p className="mt-2 text-[13px] leading-snug text-text-2">
-          {g.kind === "agent" ? "Can be asked while here. Removing it stops new requests; what was already shared stays with it." : "Stops new messages. What was already shared stays with them."}
-        </p>
-      )}
-      {g.can.leave && <p className="mt-2 text-[13px] leading-snug text-text-2">You stop getting new messages. What you saw stays with you.</p>}
-      <WhatTheySaw t={t} g={g} open={seeing} onOpenChange={setSeeing} />
-    </article>
-  );
-}
 
 /** PendingCard: an invitation that waits for its host (or for the invited person). */
 export function PendingCard({ g, t, busy, onAct }: { g: Guest; t: T.DMThread; busy: boolean; onAct: Act }) {

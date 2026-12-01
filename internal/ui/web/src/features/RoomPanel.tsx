@@ -11,7 +11,8 @@ import { PersonAvatar } from "../ui/Avatar";
 import { Button, IconButton } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { Tag } from "../ui/Tag";
-import { GuestCard, PastRow, PendingCard, WaitingRow, type Act } from "./RoomPanel.cards";
+import { PastRow, PendingCard, WaitingRow, type Act } from "./RoomPanel.cards";
+import { AboutAgents, GuestRow } from "./RoomPanel.rows";
 import { agentRejoinState, callName, canBringIn, room, shareable, type Guest, type GroupInvite } from "./RoomPanel.model";
 import { BringBackSnack, type Snack } from "./RoomPanel.snack";
 import { GroupChanges, GroupFooter, MemberMenu, groupRights, useGroupChange } from "./GroupAdmin";
@@ -269,10 +270,10 @@ function RoomBody({ t, onDismissed }: { t: T.DMThread; onDismissed: (s: Snack) =
       {rights.member && (!pendingChange || pendingChange.error) && <GroupFooter admin={rights.admin} builtIn={rights.builtIn} noAdmin={!!t.no_admin} onPick={(a) => change.pick(a)} />}
       {change.sheet}
 
-      {r.guests.some(g => g.member) && <><Label n={r.guests.filter(g => g.member).length}>Agents</Label><div className="flex flex-col gap-2.5">{r.guests.filter(g => g.member).map(g => <GuestCard key={g.key} g={g} t={t} busy={busy === g.key} onAct={act} />)}</div></>}
+      {r.guests.some(g => g.member) && <><Label n={r.guests.filter(g => g.member).length}>Agents</Label><ul aria-label="Agents" className="flex flex-col">{r.guests.filter(g => g.member).map(g => <GuestRow key={g.key} g={g} t={t} busy={busy} onAct={act} />)}</ul></>}
       <Label n={r.guests.filter(g => !g.member).length}>Guests</Label>
       {r.guests.length > 0 ? (
-        <div className="flex flex-col gap-2.5">{r.guests.filter(g => !g.member).map((g) => <GuestCard key={g.key} g={g} t={t} busy={busy === g.key} onAct={act} />)}</div>
+        <ul aria-label="Guests" className="flex flex-col">{r.guests.filter(g => !g.member).map((g) => <GuestRow key={g.key} g={g} t={t} busy={busy} onAct={act} />)}</ul>
       ) : (
         <div className="rounded-2xl border-2 border-dashed border-hairline px-4 py-3.5 text-[14px] text-text-2">
           No one is helping here right now.{invitable && " Bring in a person or an agent — they see only what you share."}
@@ -307,6 +308,7 @@ function RoomBody({ t, onDismissed }: { t: T.DMThread; onDismissed: (s: Snack) =
         <IconLock size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
         Guests see only what was shared with them. Once dismissed, the chat carries on privately.
       </p>
+      <AboutAgents />
       {unresolved.length > 0 && <Button size="sm" variant="ghost" className="mt-2 self-start" onClick={() => setDiagnostics(true)}>Troubleshooting</Button>}
       <Sheet open={diagnostics} onOpenChange={setDiagnostics} title="Chat diagnostics">
         <p className="text-sm text-muted">Stored participation records awaiting verification. These are diagnostic details, not permission requests.</p>
@@ -349,7 +351,7 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function Label({ n, children }: { n?: number; children: string }) {
   return (
-    <h3 className="mb-2 mt-5 flex items-center gap-2 text-[13px] font-extrabold uppercase tracking-wide text-text-2">
+    <h3 className="mb-1 mt-4 flex items-center gap-2 text-[13px] font-extrabold uppercase tracking-wide text-text-2">
       {children}
       {n != null && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-sunken px-1.5 text-[12px] tracking-normal text-ink tnum">{n}</span>}
     </h3>

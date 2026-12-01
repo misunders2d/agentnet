@@ -155,9 +155,10 @@ async function check(browser, skin, width, olderCount) {
     };
     const panel = page.getByRole(width === 390 ? 'dialog' : 'complementary', { name: 'In this chat', exact: true });
     await openPanel();
-    await panel.getByRole('article', { name: 'Your Codex, guest' }).waitFor();
-    assert.equal(await panel.getByRole('article', { name: 'Your Codex, guest' }).count(), 1, 'one row per agent, not per topic invitation');
-    await panel.getByRole('article', { name: 'Your Codex, guest' }).getByText('Topics: Launch, Pricing', { exact: true }).waitFor();
+    const codexRow = panel.getByRole('listitem', { name: 'Your Codex, guest', exact: true });
+    await codexRow.waitFor();
+    assert.equal(await codexRow.count(), 1, 'one row per agent, not per topic invitation');
+    await codexRow.getByText(/2 topics: Launch, Pricing/).waitFor();
     await panel.getByRole('article', { name: 'Your Analyst, invited' }).waitFor();
     const past = panel.getByRole('button', { name: 'Past agents (2)', exact: true });
     const latest = panel.getByRole('list', { name: 'Past agents', exact: true });
@@ -273,7 +274,9 @@ async function check(browser, skin, width, olderCount) {
     assert.equal(await latest.getByText('Your Pi', { exact: true }).count(), 0, 'an agent here now is not also past');
     assert.equal(await panel.getByRole('button', { name: 'Show earlier', exact: true }).count(), 0, 'nor its earlier visits');
 
-    await panel.getByRole('article', { name: 'Your Codex, guest' }).getByRole('button', { name: 'Dismiss', exact: true }).click();
+    const codexAgain = panel.getByRole('listitem', { name: 'Your Codex, guest', exact: true });
+    if (await codexAgain.locator(':scope > button').getAttribute('aria-expanded') === 'false') await codexAgain.locator(':scope > button').click();
+    await codexAgain.getByRole('button', { name: 'Dismiss from all topics', exact: true }).click();
     const snack = panel.getByRole('status').filter({ hasText: 'left · dismissed by you' });
     await snack.getByRole('button', { name: 'Bring back', exact: true }).waitFor();
     assert.deepEqual((await page.evaluate(() => window.fixture.writes)).map(w => w.body.pid).sort(), ['codex-again', 'codex-now'], 'one Dismiss ends every topic invitation of that agent');
