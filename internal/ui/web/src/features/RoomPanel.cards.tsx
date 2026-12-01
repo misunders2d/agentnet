@@ -40,6 +40,7 @@ export function GuestCard({ g, t, busy, onAct }: { g: Guest; t: T.DMThread; busy
         </div>
       </div>
       {g.scope && <p className="mt-2 text-sm font-semibold">Only in topic: {g.scope}</p>}
+      {g.scopes && <p className="mt-2 text-sm font-semibold">Topics: {g.scopes.join(", ")}</p>}
       {g.kind === "agent" && g.member && <p className="mt-2 text-[13px] text-text-2">{g.online === false ? g.where + " is offline — requests wait" : "Runs on " + g.where}</p>}
       {(g.kind === "agent" || g.state === "conflict") && <p className={"mt-2 text-[13px] " + (g.state === "conflict" || /Some of its records do not count|no responder|not ready|runs no agent/.test(g.stateText) ? "font-semibold text-danger" : "text-text-2")}>{g.stateText}</p>}
       <div className="mt-2.5 rounded-xl border border-outline/20 bg-surface px-2.5 py-2">
@@ -90,6 +91,7 @@ export function PendingCard({ g, t, busy, onAct }: { g: Guest; t: T.DMThread; bu
         </div>
       </div>
       {g.scope && <p className="mt-2 text-sm font-semibold">Only in topic: {g.scope}. Other topics are outside this invitation.</p>}
+      {g.scopes && <p className="mt-2 text-sm font-semibold">Topics: {g.scopes.join(", ")}. Other topics are outside these invitations.</p>}
       {g.state === "pending" && <p className="mt-2 text-[13px] text-muted">{g.stateText}</p>}
       {mine && g.kind === "agent" && g.invitedBy !== "you" && (
         <p className="mt-2 text-[14px] leading-snug text-text-2">
@@ -138,7 +140,7 @@ export function PastRow({ g, onBringBack, returnState }: { g: Guest; onBringBack
       <span className="grayscale-[.5]"><GuestAvatar g={g} size={32} mood="asleep" past /></span>
       <div className="min-w-0 flex-1">
         <b className="block truncate text-[14px] font-bold text-text-2">{g.name}</b>
-        <span className="block text-[13px] leading-snug text-muted">{[at && when(at), ...what].filter(Boolean).join(" · ")}</span>
+        <span className="block text-[13px] leading-snug text-muted">{[g.kind === "agent" && g.where, at && when(at), ...what].filter(Boolean).join(" · ")}</span>
       </div>
       {returnState && <span className="text-[13px] text-muted">{returnState}</span>}
       {onBringBack && (g.kind === "agent"

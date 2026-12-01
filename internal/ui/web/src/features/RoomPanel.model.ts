@@ -88,6 +88,9 @@ export interface Guest {
   name: string;
   seed: string;
   agentIdentity?: string;      // signed host and configured agent, across visits
+  groupKey?: string;           // one row per agent: host device and configured agent, across topics
+  parts?: Guest[];             // this agent's participations (one per topic invitation) shown as this row
+  scopes?: string[];           // the topics of those participations, when there are several
   who: string;                 // the invite sheet's key for this same person or agent ("Bring back")
   line: string;                // "Your agent · Laptop" / "Invited by you"
   device?: DeviceKind;
@@ -190,6 +193,7 @@ export function room(t: T.DMThread, o: T.Overview | null, names: Record<string, 
       topic: a.topic, scope: a.topic !== undefined ? a.topic ? t.topics?.find(x => x.id === a.topic)?.title || "Selected topic" : "Main flow" : undefined,
       key: "a:" + a.pid, pid: a.pid, kind: "agent", name, seed: a.agent_id || a.host.address,
       agentIdentity: JSON.stringify([a.host.address, a.host.fingerprint, a.agent_id || ""]),
+      groupKey: JSON.stringify([a.host.address, a.agent_id || name]),
       who: "a:" + a.host.address + "#" + (a.agent_id || ""),
       member: a.member,
       line: a.member ? "Invited by " + (a.inviters?.length ? a.inviters : [a.inviter]).map(inviterWord).join(" and ") : agentWhere(a.host, a.host.address, me), device: a.member ? undefined : deviceKind(a.host.address),
@@ -217,15 +221,19 @@ export function room(t: T.DMThread, o: T.Overview | null, names: Record<string, 
     };
   });
   const all = [...people, ...agents];
+  const guests = byAgent(all.filter((g) => LIVE.has(g.state)));
+  const invited = byAgent(all.filter((g) => g.state === "invited"));
   const byTime = (a: Guest, b: Guest) => (b.endedAt || b.invitedAt || "").localeCompare(a.endedAt || a.invitedAt || "");
-  const seen = new Set<string>();
+  // Past lists agents not here now, once each; an agent present now is
+  // never also "past" (owner, 2026-12-01: no duplicate Pi rows).
+  const seen = new Set<string>([...guests, ...invited].flatMap(g => g.groupKey ? [g.groupKey] : []));
   const past: Guest[] = [], earlierAgents: Guest[] = [];
   for (const g of all.filter(g => ENDED.has(g.state)).sort(byTime)) {
-    const identity = g.agentIdentity || g.who;
+    const identity = g.groupKey || g.agentIdentity || g.who;
     if (!seen.has(identity)) {
       seen.add(identity);
       past.push(g);
-    } else if (g.kind === "agent") {
+    } else if (g.kind === "agent" && !guests.some(x => x.groupKey === identity) && !invited.some(x => x.groupKey === identity)) {
       earlierAgents.push(g);
     }
   }
@@ -245,13 +253,50 @@ export function room(t: T.DMThread, o: T.Overview | null, names: Record<string, 
 
   return {
     members,
-    guests: all.filter((g) => LIVE.has(g.state)),
+    guests,
     groupInvites: pendingGroupInvites(t, o),
-    invited: all.filter((g) => g.state === "invited"),
+    invited,
     waiting,
     past,
     earlierAgents,
   };
+}
+
+/** byAgent: one row per agent. Each topic invitation is its own participation,
+ *  but people see one Pi on one device; the row lists its topics and acts on
+ *  all of them (owner, 2026-12-01: "how can this show two Pi's from bezos?"). */
+function byAgent(list: Guest[]): Guest[] {
+  const groups = new Map<string, Guest[]>();
+  const order: (Guest | string)[] = [];
+  for (const g of list) {
+    if (!g.groupKey) { order.push(g); continue; }
+    const parts = groups.get(g.groupKey);
+    if (parts) parts.push(g);
+    else { groups.set(g.groupKey, [g]); order.push(g.groupKey); }
+  }
+  return order.map((x) => {
+    if (typeof x !== "string") return x;
+    const parts = groups.get(x)!;
+    if (parts.length === 1) return parts[0];
+    const start = (g: Guest) => g.sinceAt || g.invitedAt || "";
+    const rep = [...parts].sort((a, b) => start(b).localeCompare(start(a)))[0];
+    const topics = parts.some((g) => g.scope === undefined) ? [] : [...new Set(parts.map((g) => g.scope!))];
+    const ids = new Set<string>();
+    return {
+      ...rep, parts,
+      scope: topics.length === 1 ? topics[0] : undefined,
+      scopes: topics.length > 1 ? topics : undefined,
+      state: parts.some((g) => g.state === "conflict") ? "conflict" : rep.state,
+      shared: parts.flatMap((g) => g.shared).filter((m) => !ids.has(m.id) && !!ids.add(m.id)),
+      missing: parts.reduce((n, g) => n + g.missing, 0),
+      sinceAt: parts.map((g) => g.sinceAt).filter(Boolean).sort()[0] || rep.sinceAt,
+      working: parts.some((g) => g.working),
+      can: {
+        decide: parts.some((g) => g.can.decide), dismiss: parts.some((g) => g.can.dismiss),
+        end: parts.some((g) => g.can.end), leave: parts.some((g) => g.can.leave),
+      },
+    };
+  });
 }
 
 /** canBringIn: whether this person may invite anyone into t at all. */

@@ -167,7 +167,9 @@ function useRoomAction(conv: string, onDismissed?: (s: Snack) => void) {
     // kickParticipant. Its notice still waits for the refreshed room.
     if (g.kind === "agent" && (what === "dismiss" || what === "cancel")) {
       const current = () => store.isActive() && store.get().open === selected && !store.get().pending;
-      const ok = await store.run(() => store.api.dismissAgent(g.pid), what === "cancel" ? "Invitation cancelled" : undefined);
+      // One row may stand for several topic invitations of the same agent: end them all.
+      const parts = (g.parts || [g]).filter((p) => p.can.dismiss);
+      const ok = await store.run(() => Promise.all((parts.length ? parts : [g]).map((p) => store.api.dismissAgent(p.pid))), what === "cancel" ? "Invitation cancelled" : undefined);
       if (ok === undefined || !current() || !await store.refreshOpen()) return;
       if (what === "dismiss" && current()) onDismissed?.({ name: g.name, kind: g.kind, who: g.who, pid: g.pid, id: Date.now() });
       return;
@@ -180,10 +182,13 @@ function useRoomAction(conv: string, onDismissed?: (s: Snack) => void) {
     const name = callName(g.name);
     // Your own agent on another of your devices: the decision is sent there (MEL-864).
     const remote = g.kind === "agent" && !g.hostHere;
+    const decide = (yes: boolean) => g.kind === "agent"
+      ? Promise.all(((g.parts || [g]).filter((p) => p.can.decide).length ? (g.parts || [g]).filter((p) => p.can.decide) : [g]).map((p) => api.decideAgent(p.pid, yes)))
+      : api.decideGuest(g.pid, yes);
     try {
       const ok = await store.run<unknown>(
-        () => what === "accept" ? (g.kind === "agent" ? api.decideAgent(g.pid, true) : api.decideGuest(g.pid, true))
-          : what === "decline" ? (g.kind === "agent" ? api.decideAgent(g.pid, false) : api.decideGuest(g.pid, false))
+        () => what === "accept" ? decide(true)
+          : what === "decline" ? decide(false)
           : g.kind === "agent" ? api.dismissAgent(g.pid) : api.endGuest(g.pid),
         what === "accept" ? (g.kind === "agent" ? (remote ? "Sent to your other device. " + cap(name) + " joins once that device confirms" : cap(name) + " joined — it sees only what was shared with it") : "You joined — you’ll see new messages while you’re here")
           : what === "decline" ? (remote ? "Sent to your other device. It declines there" : "Declined. Nothing was shared.") : what === "cancel" ? "Invitation cancelled" : what === "leave" ? "You left. What you saw stays with you." : undefined,
