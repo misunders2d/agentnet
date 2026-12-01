@@ -1,5 +1,76 @@
 # Next-release interaction coverage and responsiveness
 
+## HTML file viewer — unreleased, December 1, 2026
+
+Counterpart (closed source; seen in Sergey's screenshot of December 1, 2026,
+otherwise unverified): Slack's file viewer is a large overlay over the
+channel. Its header shows the sender's avatar and name, "7 minutes ago ·
+filename", Download and a "…" menu. The rendered file fills the body, an
+arrow moves to the next file, and X or Esc closes it. Owner decision (Sergey,
+2026-12-01): HTML files open inside the app like this. The page is offline by
+default. "Load online content" reopens that one file with internet access,
+and while blocked the sender must not learn that the file was opened.
+
+Reused: the existing full-screen viewer (`ui/ImageViewer.tsx`: base-ui
+Dialog in the skin's portal, `useModal`, focus return to the opener, header
+layout, Previous/Next with the arrow keys). Also reused: the conversation
+header's More menu (`Conversation.header.tsx`), the message's
+`AgentAvatar`/`PersonAvatar` and `whoWrote` sender, the file chip's Download
+link, and the chat's own external-link path. Links use `target="_blank"`
+(Tauri `on_new_window`, then the system browser), and `_self` on Android
+(`shouldOverrideUrlLoading` with a gesture, then `ACTION_VIEW`), as
+`YouTubePreview.tsx` does.
+
+AgentNet adaptation: the file never runs in the app page. The viewer frames
+the host's sandboxed shell (`static/htmlview.go`) and posts the decoded text
+once. Clicked links come back as an offer, which opens only from a real
+"Open in browser" link. Next/Previous step through the same message's HTML
+files only. Android shows no online option, because its WebView refuses
+every outside request (`WebPolicy.kt`).
+
+| Control or state | Required local behavior | Evidence |
+|---|---|---|
+| `file.html.view` | View opens the overlay at once with "Loading page…", before the bytes are fetched and decrypted | `TestHTMLViewerRendered` holds the file for 600 ms. Click to visible dialog: 146/76 ms (Comic 1440/390), 122/137 ms (Office 1440/390) |
+| `file.html.render-offline` | The file's inline styles and script render offline, with UTF-8 text intact | Same test: "Revenue 42", `rgb(10, 20, 30)` and "€" inside the frame |
+| `file.html.hostile-offline` | Remote img/script/CSS `@import`/font/fetch/XHR/beacon/worker/video, nested `srcdoc` and remote frames, `window.open`, a scripted `_blank` click, form submit, meta refresh, `top.location`, `location=`/`assign` and parent access: zero requests reach the network. The app page does not navigate. Cookie, local/session storage and the parent document are unreachable (opaque origin `null`) | Same test counts route-level requests for the whole context, popups included (CDP also lists policy-blocked loads, which never leave), plus engine WebSocket creation. The frame's own navigations end on Chromium's blocked page (`chrome-error:`), held by the page's `frame-src` |
+| `file.html.fragment-link` | `#anchor` links scroll inside the page and are not offered | Same test: `scrollY > 0`, no offer |
+| `file.html.link-offer` | A clicked outside link shows "This page links to …" and opens nothing. A link clicked by the file's own script offers nothing | Same test: zero requests until Open, and a scripted click shows no offer |
+| `file.html.link-open` | "Open in browser" opens exactly that link | Same test: one popup request, `https://outside.invalid/page` |
+| `file.html.link-dismiss` | Dismiss removes the offer | Same test |
+| `file.html.download` | Download saves the original bytes under the file's name | Same test compares the saved file |
+| `file.html.next` / `file.html.previous` | Arrows step through the message's HTML files. Next sits at the right edge, on screen | Same test checks position, title and the newly loaded page |
+| `file.html.load-online` | The notice button and the More menu item reopen this file with `https:` allowed. Navigations and popups stay held | Same test: the pixel and fetch reach the network; `top`/`self`/`refresh`/`form`/`open`/`blank` do not |
+| `file.html.block-online` | More → Block online content reopens the file offline | Same test: no request after reopening |
+| `file.html.reopen-offline` | Closing and opening again starts offline | Same test |
+| `file.html.close` / `file.html.escape` | X closes. Esc closes, including while focus is inside the page (the shell forwards Escape) | Same test presses Escape after clicking inside the frame |
+| `file.html.shell-top-level` | Opening `/html-view` or `/html-view-online` directly is still sandboxed: origin `null`, no cookie, no storage, empty body | Same test. `TestDaemonHTMLViewShell` checks the shell needs no session and keeps the Host check. `TestRelayHTMLViewShell` checks the exact policy through the Google and workspace CSP wrappers, and that only the exact paths can be framed |
+
+Rendered evidence: Chromium (`/usr/bin/chromium`), Comic and Office, 1440 px
+desktop and 390 px touch. Screenshots were inspected at both widths.
+
+WebKitGTK 2.54.1 engine probe (python `gi` WebKit2 4.1 under a private
+broadwayd, ephemeral context; the real shell bytes and policies behind an
+app-like parent policy; not the Tauri app). The report rendered offline,
+with origin `null` and cookie, storage and the parent unreachable. The
+hostile page's offline run started zero `leak.invalid` loads. `decide-policy`
+never fired for an outside URL (self navigation, form, meta refresh, top,
+popup), so the desktop's `allow_navigation` never sees them and cannot hand
+them to the system browser. Online, only the subresources loaded.
+
+Not verified:
+- the Tauri app itself and Android, on a device or emulator;
+- Windows WebView2: wry injects Tauri's invoke script into every frame
+  there, so it is unverified whether the frame could reach IPC. The custom
+  protocol (`http://ipc.localhost`) is blocked by both shell policies; the
+  `postMessage` fallback from an iframe is unverified;
+- WebRTC STUN and DNS prefetch/preconnect, which no CSP here governs in
+  Chromium, so request counting cannot see them;
+- a trusted link click in WebKitGTK.
+
+In WebKitGTK the frame can post to a registered
+`window.webkit.messageHandlers.ipc`. Tauri rejects a call without its invoke
+key, and on Linux that key exists only in main-frame scripts.
+
 ## MEL-867 reply to an agent in a DM or group
 
 Telegram routes a group reply to the addressed bot under Privacy Mode, even

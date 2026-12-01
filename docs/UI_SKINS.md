@@ -1285,6 +1285,36 @@ licenses and take them from the AgentNet release named in `agentnet`.
 `internal/ui/static/drivespace*.mjs` and `assistant-setup.mjs` are the
 host's own modules: never copy them into a skin.
 
+### HTML file viewer frame
+
+A received or sent `.html` file must never run in the skin's page. The host
+serves a sandboxed viewer shell on the page's own origin, on the daemon and
+on the relay alike: `/html-view` (offline: the file's inline code and
+`data:`/`blob:` URLs only, nothing reaches the network) and
+`/html-view-online` (also `https:`, only after the person asks for online
+content). The page's CSP allows these frames (`frame-src` includes
+`'self'`; every other host path still refuses framing). Each response
+carries `sandbox allow-scripts allow-forms` without `allow-same-origin`, so
+the file runs as an opaque origin with no cookies, storage or bridges, even
+when the shell is opened as a page. To show a file:
+
+1. Fetch and decode its bytes (`host.file`), then create
+   `<iframe src="/html-view" sandbox="allow-scripts allow-forms">`.
+2. On the frame's **first** `load`, post `{ html: text }` to its
+   `contentWindow` with target `"*"` (an opaque origin has no name). Post
+   once: the file's own `document.close()` fires `load` again.
+3. Treat every message whose `source` is that frame as untrusted.
+   `{ agentnetHtmlView: "open", url }` is a link the person clicked: offer
+   it, and open it only from a real link the person presses.
+   `{ agentnetHtmlView: "close" }` is Escape pressed inside the page.
+
+The frame's own navigations (`location=`, meta refresh, form posts) are held
+by the page's `frame-src` and end on the engine's blocked page. Android's
+WebView refuses every outside request, so offer online content only off
+Android. Comic and Office do this in `Message.files.html.tsx`. The routes and
+policies are in `internal/ui/static/htmlview.go`. Added after v0.11.16. The
+change only adds to the contract, and the skins gate still applies at release.
+
 ## Build your own skin
 
 There are three ways to make a skin, from the least work to the most:
