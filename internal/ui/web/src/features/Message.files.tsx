@@ -884,12 +884,13 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
     finally { if (store.isActive()) setBusy(false); }
   };
 
-  const row = (
-    <div className={"flex min-w-0 items-center gap-2.5 py-1.5 pl-2.5 pr-1 text-ink " + (bare ? "" : "rounded-xl border border-outline/25 bg-surface/80")}>
+  const previewable = st === "open" && !waits && (!!viewer || (textPreviewName(f.name) && f.size <= TEXT_PREVIEW_LIMIT));
+  // A previewable row keeps its size on one line (the row is the button).
+  const about = <>
       <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-sunken text-text-2" aria-hidden="true"><Icon size={20} stroke={1.7} /></span>
       <span className="min-w-0 flex-1">
         <span className={"block text-[14px] font-semibold " + (wrapName ? "[overflow-wrap:anywhere]" : "truncate")} title={f.name}>{f.name}</span>
-        <span className="block text-[12px] text-muted tnum">
+        <span className={"block text-[12px] text-muted tnum" + (previewable ? " truncate" : "")}>
           {bytes(f.size)}
           {st === "requested" && " · asked " + from + " for it"}
           {st === "gone" && " · not available here"}
@@ -898,13 +899,21 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
           {st === "open" && svgNote && " · " + svgNote}
         </span>
       </span>
+  </>;
+  const row = (
+    <div className={"flex min-w-0 items-center gap-2.5 py-1.5 pl-2.5 pr-1 text-ink " + (bare ? "" : "rounded-xl border border-outline/25 bg-surface/80")}>
+      {previewable ? (
+        // The whole row opens the viewer, as in Slack. On a phone the row is
+        // the only Preview control, so the name and size keep the width.
+        <button type="button" disabled={busy} aria-label={"Preview " + f.name} onClick={() => { if (viewer) setViewing(true); else void showText(); }}
+          className="-my-1 flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1 text-left hover:bg-sunken/60 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50">
+          {about}
+          <span aria-hidden="true" className="inline-flex min-h-11 shrink-0 items-center rounded-full bg-surface px-4 text-[15px] font-semibold text-ink stroke shadow-pop-sm max-sm:hidden">Preview</span>
+        </button>
+      ) : about}
       {st === "open" && !waits && (
-        <>
-        {(viewer || (textPreviewName(f.name) && f.size <= TEXT_PREVIEW_LIMIT)) && <Button disabled={busy} aria-label={"Preview " + f.name}
-          onClick={() => { if (viewer) setViewing(true); else void showText(); }}>Preview</Button>}
         <button type="button" onClick={open} disabled={busy} aria-label={"Download " + f.name}
           className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken disabled:opacity-50"><IconDownload size={20} /></button>
-        </>
       )}
       <Sheet open={preview !== null} onOpenChange={(open) => { if (!open) setPreview(null); }} title={f.name} description={bytes(f.size)} wide
         footer={<Button variant="act" disabled={!preview} onClick={() => preview && save(preview.url, f.name, portal)}>Download</Button>}>

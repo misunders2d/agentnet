@@ -48,6 +48,7 @@ uses, with the existing Download (`save`) and `host.file` bytes.
 | --- | --- | --- | --- |
 | SVG picture tile / single picture (click or tap) | The existing viewer opens on input with the picture (a PNG drawn from the SVG; an SVG sized only by its viewBox keeps its shape) | Download saves the original SVG bytes; a script, `onload` or outside image in the SVG never runs or loads, also with the picture opened in a tab of its own; no `image/svg+xml` object URL stays | `TestFileViewersRendered` |
 | SVG file row (invalid, over 1 MiB, or not drawable) | The row shows "not an SVG picture" / "too large to show" / "can’t be drawn here", no fetch for an oversized one | Download saves the original bytes | `TestFileViewersRendered` |
+| File row of a text, CSV or PDF file (click, tap, Enter or Space) | The whole row is one button ("Preview <name>"), as Slack's file rows: it opens the viewer on input. Below 640 px the row is the only Preview control (no label), so the name shows in full and the size stays on one line at 390 px; wider, the row also shows a **Preview** label. Download stays its own button | — | `TestFileViewersRendered` |
 | CSV **Preview** | The viewer opens on input with "Opening…" | Table with row count, or the raw text with its reason, or an alert (binary, not UTF-8, over 8 MiB, never fetched) | `TestFileViewersRendered` |
 | PDF **Preview** | The viewer opens on input with "Opening…", before pdf.js loads | Pages drawn with the page count; alert for not a PDF, damaged or over 16 MiB (never fetched). The password-protected alert exists but has no fixture (untested) | `TestFileViewersRendered` |
 | PDF scrolling (40 pages) | Pages near the visible area draw; the rest wait | Pages far away release their canvases and draw again when scrolled back | `TestFileViewersRendered` |
@@ -87,7 +88,8 @@ password-protected PDF. Agent chats,
 topics and replies render attachments through the same `MessageFiles`, but
 were not exercised separately. The standalone gallery skins (Classic,
 Holonet, Zoom in agentnet-skins) draw attachments themselves and do not get
-these viewers from this change; overlay skins (Office, Pulp) do.
+these viewers from this change; overlay skins (Office, Pulp) do. The gallery
+skins are covered by the release skins gate (supervisor, 2026-12-01).
 
 ## MEL-867 reply to an agent in a DM or group
 

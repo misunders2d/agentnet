@@ -126,8 +126,23 @@ async function check(browser, skin, phone, expected, times) {
       assert.ok(bytes.length > 0);
     }
 
-    // CSV: a table, at once on Preview.
-    times.csv.push(await timed(p, () => p.getByRole('button', { name: 'Preview orders.csv', exact: true }).click(), p.getByRole('dialog', { name: 'orders.csv', exact: true })));
+    // The whole file row opens the viewer (as in Slack); on a phone it is the
+    // only Preview control, so names and sizes keep the width.
+    for (const name of ['orders.csv', 'brochure.pdf', 'damaged.pdf', 'long.pdf']) {
+      const row = p.getByRole('button', { name: 'Preview ' + name, exact: true });
+      await row.scrollIntoViewIfNeeded();
+      const got = await row.evaluate(el => {
+        const [label, size] = el.querySelectorAll('span.min-w-0 > span');
+        return { cut: label.scrollWidth > label.clientWidth + 1, sizeLines: Math.round(size.getBoundingClientRect().height / parseFloat(getComputedStyle(size).lineHeight)), label: el.innerText.includes('Preview'), height: el.getBoundingClientRect().height };
+      });
+      assert.equal(got.cut, false, name + ' is shown in full: ' + JSON.stringify(got));
+      assert.equal(got.sizeLines, 1, name + ' size stays on one line: ' + JSON.stringify(got));
+      assert.equal(got.label, !phone, 'the Preview label shows only on wide screens');
+      assert.ok(got.height >= 44, 'row target is at least 44 px: ' + got.height);
+    }
+    await shot(p, 'file-rows');
+    // CSV: a table, at once on a tap of the row (on its icon, away from any label).
+    times.csv.push(await timed(p, () => p.getByRole('button', { name: 'Preview orders.csv', exact: true }).click({ position: { x: 16, y: 20 } }), p.getByRole('dialog', { name: 'orders.csv', exact: true })));
     const csv = p.getByRole('dialog', { name: 'orders.csv', exact: true });
     const table = csv.locator('table[data-csv-table]');
     await table.waitFor();
@@ -140,7 +155,9 @@ async function check(browser, skin, phone, expected, times) {
     assert.equal((await saved(p, () => csv.getByRole('button', { name: 'Download', exact: true }).click(), 'orders.csv')).toString('utf8'), expected.csv);
     await csv.getByRole('button', { name: 'Close', exact: true }).click();
     await csv.waitFor({ state: 'hidden' });
-    await p.getByRole('button', { name: 'Preview broken.csv', exact: true }).click();
+    // Keyboard: the row is a button (Enter opens it).
+    await p.getByRole('button', { name: 'Preview broken.csv', exact: true }).focus();
+    await p.keyboard.press('Enter');
     const broken = p.getByRole('dialog', { name: 'broken.csv', exact: true });
     await broken.getByRole('status').filter({ hasText: 'Couldn’t read this file as a table. A quoted field is not closed' }).waitFor();
     assert.equal(await broken.locator('pre[data-csv-raw]').textContent(), 'a,"open quote\nb,c\n');
