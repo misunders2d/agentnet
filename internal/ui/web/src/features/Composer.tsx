@@ -499,7 +499,6 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       const pids = selectedPIDs;
       if (pids.length > 1) {
         const topic = captured.newTopic ? sendID() : captured.topic, group = sendID();
-        const previewWait = takePreview(decode(captured.text).text, captured.files || []);
         // Each target owns a stable request ID, preview, staged files and retry.
         let plans;
         try { plans = pids.map((pid, index) => {
@@ -507,10 +506,11 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
           const p = participants(dm, overview, names).find(x => x.pid === pid);
           const to: Target = {kind:"agent",pid,name:p?.name || "Unavailable agent",seed:p?.seed || pid,canAsk:!!a?.can_ask && scopeMatches(a, captured.newTopic ? "__new__" : captured.topic || ""),why:a?.state_text};
           const d = {...captured, agent:pid, topic, newTopic:false, files:(captured.files || []).map(f => ({...f,staged:index === 0 ? f.staged : undefined,url:undefined}))};
-          // One lookup; each request stages its own copy of the preview.
-          const preview = previewWait?.then(p => p && (index === 0 ? p : { file: p.file }));
-          return {id:sendID(),c:conv,d,to,here:dm,fanout:true,group,followup:selectedFollowup(pid,captured),previewWait:preview};
+          return {id:sendID(),c:conv,d,to,here:dm,fanout:true,group,followup:selectedFollowup(pid,captured)} as NonNullable<Parameters<typeof send>[0]>;
         }); } catch(e) { setNotice({conv,text:errorText(e)}); return; }
+        // One lookup, taken once the plans stand; each request stages its own copy.
+        const previewWait = takePreview(decode(captured.text).text, captured.files || []);
+        plans.forEach((plan, index) => { plan.previewWait = previewWait?.then(p => p && (index === 0 ? p : { file: p.file })); });
         clearSent(conv, captured, captured.files || []);
         if (captured.newTopic) store.setDraft(conv, { ...store.draft(conv), newTopic: false, topic });
         await Promise.all(plans.map(plan => send(plan)));

@@ -16,9 +16,12 @@ const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
     executablePath: process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium',
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
   });
-  const measurements = {};
+  const measurements = {}, waits = {};
   try {
+    for (const skin of ['comic', 'office']) {
     const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+    await context.addInitScript(skin => { if (location.protocol === 'http:') localStorage.setItem('agentnet.skin', skin); }, skin);
+    assert((await context.request.post(new URL('/fixture-youtube/reset', start).href)).ok());
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: start.origin });
     const jpeg = await (await context.request.get(new URL('/fixture-youtube/thumbnail', start).href)).body();
     const page = await context.newPage();
@@ -45,6 +48,7 @@ const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
       if (url.href === thumbnail) return route.fulfill({ body: jpeg, contentType: 'image/jpeg', headers: cors });
       return route.abort();
     });
+    start.searchParams.set('skin', skin);
     await page.goto(start.href);
     const field = page.locator('[data-part="composer-field"] textarea:visible');
     const sends = async () => (await (await context.request.get(new URL('/fixture-youtube/sends', start).href)).json()) || [];
@@ -56,22 +60,24 @@ const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
     }
     async function paste(text) {
       await page.evaluate(text => navigator.clipboard.writeText(text), text);
-      await page.keyboard.press('Control+V');
+      await page.keyboard.press('ControlOrMeta+V');
     }
     // Enter immediately after the paste; measure Enter to the pending row.
-    async function enterNow(name, body) {
+    // A send to several agents shows its row with per-agent status instead.
+    async function enterNow(name, body, several = false) {
       await page.evaluate(() => document.addEventListener('keydown', () => { window.sentAt = performance.now(); }, { capture: true, once: true }));
       await page.keyboard.press('Enter');
-      const pending = page.locator('[data-mid]', { has: page.locator('[data-local-send="waiting"]') }).filter({ hasText: body.split('\n')[0] }).last();
+      const rows = several ? page.locator('[data-mid]') : page.locator('[data-mid]', { has: page.locator('[data-local-send="waiting"]') });
+      const pending = rows.filter({ hasText: body.split('\n')[0] }).last();
       await pending.waitFor();
       const ms = await pending.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(performance.now() - window.sentAt))));
       assert(ms >= 0 && ms < 1100, name + ': pending row after ' + ms + ' ms');
       assert.equal(await field.inputValue(), '', name + ': the composer clears at once');
-      measurements[name] = Math.round(ms);
+      measurements[skin + '.' + name] = Math.round(ms);
     }
     async function delivered(count) {
       let list = [];
-      for (let i = 0; i < 100 && list.length < count; i++) {
+      for (let i = 0; i < 200 && list.length < count; i++) {
         await page.waitForTimeout(50);
         list = await sends();
       }
@@ -118,14 +124,30 @@ const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
     assert.deepEqual([list[3].route, list[3].preview], ['ask', true], 'agent ask carries the preview: ' + JSON.stringify(list[3]));
     assert(!/everyone/.test(list[3].body), 'tagged the agent itself: ' + list[3].body);
 
+    // 3b. Two tagged agents: one lookup, each request carries its own copy.
+    for (const n of [0, 1]) {
+      await field.pressSequentially('@');
+      const pick = page.locator('[role="option"]').filter({ hasNotText: /everyone/i }).nth(n);
+      await pick.waitFor();
+      await pick.click();
+    }
+    await field.pressSequentially('both ');
+    await paste(link);
+    const before = lookups;
+    await enterNow('fanoutImmediate', 'both', true);
+    list = await delivered(6);
+    assert.deepEqual(list.slice(4).map(x => [x.route, x.preview]), [['ask', true], ['ask', true]], 'each agent ask carries the preview: ' + JSON.stringify(list.slice(4)));
+    assert.notEqual(list[4].pid, list[5].pid, 'two different agents');
+    assert(lookups - before <= 1, 'one lookup for both: ' + (lookups - before));
+
     // 4. A failing lookup sends at once without the preview.
     behavior = 'failure';
     await paste(link.replace(id, 'aaaaaaaaaa1'));
     const failedAt = Date.now();
     await enterNow('failureImmediate', link.replace(id, 'aaaaaaaaaa1'));
-    list = await delivered(5);
-    assert.equal(list[4].preview, false);
-    assert(list[4].at - failedAt < 1500, 'a failed lookup does not hold the send: ' + (list[4].at - failedAt) + ' ms');
+    list = await delivered(7);
+    assert.equal(list[6].preview, false);
+    assert(list[6].at - failedAt < 1500, 'a failed lookup does not hold the send: ' + (list[6].at - failedAt) + ' ms');
 
     // 5. A blocked lookup goes without the preview by the bound, and a
     // message sent right after it keeps its place behind it.
@@ -135,10 +157,11 @@ const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
     await enterNow('blockedImmediate', link.replace(id, 'bbbbbbbbbb2'));
     await field.pressSequentially('after the video');
     await enterNow('afterBlocked', 'after the video');
-    list = await delivered(7);
-    assert.deepEqual(list.slice(5).map(x => [x.body, x.preview]), [[link.replace(id, 'bbbbbbbbbb2'), false], ['after the video', false]], 'order kept');
-    const waited = list[5].at - blockedAt;
+    list = await delivered(9);
+    assert.deepEqual(list.slice(7).map(x => [x.body, x.preview]), [[link.replace(id, 'bbbbbbbbbb2'), false], ['after the video', false]], 'order kept');
+    const waited = list[7].at - blockedAt;
     assert(waited >= 2500 && waited < 4500, 'blocked lookup bounded at about 3 s: ' + waited + ' ms');
+    waits[skin] = waited;
     unblock();
 
     // 6. A new topic in the group.
@@ -148,15 +171,16 @@ const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
     await field.pressSequentially('topic video ');
     await paste(link);
     await enterNow('topicImmediate', 'topic video');
-    list = await delivered(8);
-    assert.equal(list[7].route, 'dm');
-    assert(list[7].topic, 'starts a topic: ' + JSON.stringify(list[7]));
-    assert.equal(list[7].preview, true, 'new topic carries the preview');
+    list = await delivered(10);
+    assert.equal(list[9].route, 'dm');
+    assert(list[9].topic, 'starts a topic: ' + JSON.stringify(list[9]));
+    assert.equal(list[9].preview, true, 'new topic carries the preview');
 
     assert(lookups >= 7, 'each pasted link was looked up: ' + lookups);
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ measurements, blockedWait: waited }));
     await context.close();
+    }
+    console.log(JSON.stringify({ measurements, blockedWait: waits }));
   } finally {
     await browser.close();
   }
