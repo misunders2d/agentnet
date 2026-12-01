@@ -113,6 +113,22 @@ func TestScopedParticipationRecordsShowInTheirTopic(t *testing.T) {
 			}
 		}
 	}
+	if t.Failed() {
+		// Say which input was missing: the guest's topic, or the topic list.
+		for _, tp := range th.Topics {
+			t.Logf("listed topic %q (count %d, state %s)", tp.ID, tp.Count, tp.State)
+		}
+		for _, g := range th.Guests {
+			gt := "<nil>"
+			if g.Topic != nil {
+				gt = *g.Topic
+			}
+			t.Logf("guest pid %s state %s topic %q", g.PID, g.State, gt)
+		}
+		for _, m := range th.Messages {
+			t.Logf("message lid %s pid %s event %q topic %q", m.LID, m.PID, m.EventType, m.Topic)
+		}
+	}
 	if records[scoped.PID] == 0 || records[inMain.PID] == 0 {
 		t.Fatalf("records kept: %v (each participation keeps its records)", records)
 	}
