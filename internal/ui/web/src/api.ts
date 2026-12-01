@@ -131,6 +131,9 @@ export function api(host: Host) {
     // list, and the person's own changes, which follow their linked devices.
     topics: (p: { agent_host?:string;agent_key?:string;agent_id?:string;conv?: string; peer?: string; state?: string; q?: string; before?: string; limit?: number }) =>
       get<T.TopicPage>(q("/api/topics", Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])))),
+    // Messages, links and files in what this device holds (GET /api/search).
+    search: (p: { q: string; filter?: string; before?: string; limit?: number }) =>
+      get<T.SearchPage>(q("/api/search", Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])))),
     changeTopic: (what: "create" | "archive" | "delete" | "rename" | "done" | "reopen", c: T.TopicChange) => post<{ note: string }>("/api/topic/" + what, c),
     previewTopicOrganization: (d: TopicOrganizationRequest) => post<TopicOrganizationReview>("/api/topic/organization/preview", d),
     applyTopicOrganization: async (d: TopicOrganizationReview) => {const v=await post<T.Sent & {ID?:string;LID?:string;State?:string}>("/api/topic/organization/apply", d);return {...v,id:v.id||v.ID||"",lid:v.lid||v.LID,state:v.state||v.State||""};},

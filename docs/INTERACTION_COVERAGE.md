@@ -91,6 +91,85 @@ Holonet, Zoom in agentnet-skins) draw attachments themselves and do not get
 these viewers from this change; overlay skins (Office, Pulp) do. The gallery
 skins are covered by the release skins gate (supervisor, 2026-12-01).
 
+## Search messages, links and files — unreleased, December 1, 2026
+
+Owner request (December 1, 2026): "I want to be able to search for
+everything, not just people/agents/groups. Like right now I want to find a
+youtube link that I posted yesterday."
+
+Counterpart: Telegram Desktop global search, tdesktop `dev` at
+`fe59d02db2e887905de550eb8df3a013efc6db70` (November 30, 2026).
+`dialogs_inner_widget.cpp` lists matching chats (`_filterResults`), then
+global chats (`_peerSearchResults`), then "Found N messages"
+(`_searchResults`), newest first. `computeChosenRow` returns the chat key
+with `message.fullId`, and choosing a row opens the chat at that message.
+`dialogs_message_view.cpp` highlights the query in the snippet with
+`FindSearchQueryHighlight`. The Links and Files narrowing follows Telegram
+Android `master` at `378037ad3c81fe838d8e16fbf3af0b4b58e9f0df`:
+`FiltersView.java` offers Links (`inputMessagesFilterUrl`) and Files
+(`inputMessagesFilterDocument`) beside Media, Music and Voice. Telegram
+searches on its server (`messages.searchGlobal`); AgentNet's relay holds
+only ciphertext, so each device searches what it stores and nothing goes
+to the relay.
+
+Reused: the chat list's existing search box, its 120 ms debounce and
+two-character minimum, `usePagedChoices` paging, and `store.open` with
+`focus`, which already scrolls to and flashes a message. Office inherits
+Comic's chat list. No schema step: a bounded scan of the stored turns
+(`internal/client/search.go`) proposes candidates, and each one is
+confirmed through the chat's own view (`internal/ui/livesearch.go`), so
+only what the chat shows now is found. The browser engine searches each
+chat's and thread's own view the same way (`static/engine.mjs`).
+
+| Control or state | Expected local feedback and result |
+| --- | --- |
+| Typing two or more characters in **Search chats and messages** | Matching chats appear at once; a **Messages** section follows with "Searching messages…", then hits newest first: avatar, chat (and topic) title, date, "Sender: text" with every query word marked. Every word must match, case-insensitive, Cyrillic too; part of a URL finds its link. |
+| **All** / **Links** / **Files** chips (`aria-pressed`) | Narrow at once: Links lists messages with a web link that match; Files matches file names (not file contents). Links and Files hide chat rows; an empty narrow says "No links match …" or "No files match …". Closing search resets to All. |
+| Click a message hit | Opens its chat (or agent topic) at that message, scrolled into view and flashed, even far above the newest messages. |
+| **Enter** in the search box | Opens the first chat when chats are listed, otherwise the first message hit. |
+| **ArrowDown** / **ArrowUp** | Move from the box through the chat rows into the message hits and back. |
+| **Show more messages/links/files** | Loads the next 20 hits after the current last one. |
+| **Try again** | Repeats a failed page. |
+| Deleted message, deleted chat, edit's old text | Not found; an edited message matches its current text. |
+
+Tests:
+
+- `TestLiveSearchMessages`: real store and relay. Covers a YouTube URL, part of a URL, the Links filter, an edit's new and old text, a deleted message, a file name (and that its contents are not searched), received Cyrillic text, a device-thread hit, newest-first order, paging one at a time, a deleted group chat, and refused queries. Every scope is covered: a group, a named topic (the hit carries `topic` and `topic_title`), a reply, a question to the peer's agent and the answer received, and a device thread.
+- `TestBrowserEngineSearch`: the same cases in the browser engine against a real relay.
+- `TestSearchMessagesRendered`: real daemon, Chromium, Comic and Office at 1280 px and 390 px. It types "youtube" and sees two hits with the newer one first and the query marked, then chooses **Links** and sees one hit. It then opens the link by click and by Enter, and the chat shows the link 60 messages above the newest. The Enter cases also walk ArrowDown from the box through the matching chat row into the hits and ArrowUp back, choose **Files** ("No files match “youtube”."), and page "pallets" from 20 to 40 hits with **Show more messages**. They also fail one search page (a routed 500), see the alert and recover with **Try again**. The click cases also open a hit in a named topic: the hit names the topic, and the topic opens at that message. All eight cases passed. Across the runs, hits appeared 49–123 ms after typing.
+- A mutation check passed: removing `focus` from the hit's open made the rendered test fail.
+
+Measured on the native path (`TestSearchMeasure`, opt-in with
+`AGENTNET_SEARCH_MEASURE=1`). Each run is one search with no HTTP or
+rendering. "Normal" means a store the size of the real ThinkPad one:
+about 12,000 chat turns among 75,000 rows, mostly history carriers. The
+test seeds 6,000 turns and 60,000 carriers; 10x seeds ten times that.
+
+| History | Run | "youtube" (6 hits) | "pallets dock" (20 hits, more) | no match |
+| --- | --- | --- | --- | --- |
+| Normal | cold | 0.20 s | 0.28 s | 0.03 s |
+| Normal | warm | 0.03 s | 0.04–0.05 s | — |
+| 10x | cold | 2.6 s | 4.2 s | — |
+| 10x | warm | 0.38–0.51 s | 0.61 s | 0.53 s |
+
+Local feedback (chat rows and "Searching messages…") is shown before the
+host answers. It was measured rendered only with the 62-message chat above;
+at 10x only the provider was timed. The message hits meet the 1100 ms budget
+at normal size, cold and warm, and at 10x once warm. **The first search over
+10x history misses it: 2.6–4.2 s**, spent building two 30,000-turn chat
+views for the first time. The scan itself takes 0.03 s at normal size and
+about 0.5 s at 10x, so a full-text index would not remove that cost and was
+not added. That build holds no lock: the view cache's mutex guards only its
+map, and SQLite reads do not block writes, so overview, open and send are not
+held behind it. The server keeps 16 chat views. A search with hits in more
+chats than that rebuilds some views every time. A page confirms at most 400
+candidates once it has a hit, and never returns an empty page with more
+after it.
+
+Not verified here: a real Android device and WebKitGTK/WebView2. A browser
+or phone engine searches only the history it holds, which may be a recent
+window. The demo has no message search.
+
 ## HTML file viewer — unreleased, December 1, 2026
 
 Counterpart (closed source; seen in Sergey's screenshot of December 1, 2026,
