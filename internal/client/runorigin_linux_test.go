@@ -114,8 +114,17 @@ func TestRunOriginVouchesOnlyLiveRuns(t *testing.T) {
 	if a := askRunOriginPID(t, w.alice, os.Getpid(), liveStart(t, os.Getpid())); a.Error == "" {
 		t.Fatalf("unregistered process vouched: %+v", a)
 	}
+	// Version 2 adds only private_to_person: a direct request answers its
+	// requester alone.
+	raw = askRunOrigin(t, w.alice, `{"v":2,"pid":`+strconv.Itoa(pid)+`,"start":`+strconv.FormatUint(start, 10)+`}`)
+	if want := `{"v":2,"run":"` + humanID + `/1","person":"` + person + `","author":"human","private_to_person":true}` + "\n"; raw != want {
+		t.Fatalf("own human run, version 2:\n got %q\nwant %q", raw, want)
+	}
+	if raw := askRunOrigin(t, w.alice, `{"v":2,"pid":`+strconv.Itoa(os.Getpid())+`,"start":`+strconv.FormatUint(liveStart(t, os.Getpid()), 10)+`}`); !strings.HasPrefix(raw, `{"v":2,"error":`) {
+		t.Fatalf("version 2 refusal: %q", raw)
+	}
 	for _, line := range []string{`{"v":1,"pid":` + strconv.Itoa(pid) + `,"start":` + strconv.FormatUint(start, 10) + `,"person":"x"}`,
-		`{"v":2,"pid":` + strconv.Itoa(pid) + `,"start":` + strconv.FormatUint(start, 10) + `}`, `not json`} {
+		`{"v":3,"pid":` + strconv.Itoa(pid) + `,"start":` + strconv.FormatUint(start, 10) + `}`, `not json`} {
 		if raw := askRunOrigin(t, w.alice, line); raw != `{"v":1,"error":"invalid request"}`+"\n" {
 			t.Fatalf("%s -> %q", line, raw)
 		}
@@ -142,6 +151,10 @@ func TestRunOriginVouchesOnlyLiveRuns(t *testing.T) {
 	} {
 		if p, author, err := w.alice.runOriginIdentity(j); err != nil || p != person || author != runOriginAgent {
 			t.Fatalf("%s: %q %q %v", name, p, author, err)
+		}
+		// Their output goes to another audience than the requester.
+		if name != "local" && runOriginPrivate(w.alice.store.db, j, person) {
+			t.Fatalf("%s: private to the person", name)
 		}
 	}
 	if p, _, err := w.alice.runOriginIdentity(job{From: phone.Address, Key: w.bob.Self().Fingerprint(), Kind: envelope.KindTask}); err != nil || p != "" {
@@ -194,6 +207,79 @@ func TestRunOriginVouchesOnlyLiveRuns(t *testing.T) {
 	defer w.alice.vouchRun(phoneJob, grand)()
 	if a := askRunOriginPID(t, w.alice, grand, liveStart(t, grand)); a.Error == "" {
 		t.Fatalf("grandchild vouched: %+v", a)
+	}
+}
+
+// private_to_person (version 2) is checked from the store at every ask: the
+// person's "My agents" room with only their own devices and agents is
+// private; another person's agent invited there makes the same vouched run
+// not private on its next ask; a group with another person never is. A
+// version 1 ask about the room run keeps exactly its four fields.
+func TestRunOriginPrivateToPerson(t *testing.T) {
+	w := newWorld(t, "")
+	persons(t, w.alice, w.bob)
+	runAgent(t, w.alice)
+	runAgent(t, w.bob)
+	phone := linked(t, w.alice)
+	for _, d := range []*Agent{w.alice, phone, w.bob} {
+		publishGroupFixtureCaps(t, d, true)
+	}
+	a := w.alice
+	stop, err := a.listenRunOrigin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	self, _, err := a.store.selfPerson(a.Address)
+	if err != nil || self.info.Person == "" {
+		t.Fatal(self, err)
+	}
+	person := self.info.Person
+	room, err := a.MyAgentsRoom(tctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.InviteAgent(tctx(t), room, phone.Address, nil, nil, "own agent"); err != nil {
+		t.Fatal(err)
+	}
+	id := ownPendingTask(t, a, phone, "post the update to Slack")
+	setRunning(t, a, id)
+	child := startSleeper(t)
+	pid := child.Process.Pid
+	defer a.vouchRun(job{ID: id, From: phone.Address, Key: phone.Self().Fingerprint(), Kind: envelope.KindTask, Conv: room, nativeAttempt: 1}, pid)()
+	start := liveStart(t, pid)
+	line := func(v int) string {
+		return `{"v":` + strconv.Itoa(v) + `,"pid":` + strconv.Itoa(pid) + `,"start":` + strconv.FormatUint(start, 10) + `}`
+	}
+	if raw, want := askRunOrigin(t, a, line(1)), `{"v":1,"run":"`+id+`/1","person":"`+person+`","author":"human"}`+"\n"; raw != want {
+		t.Fatalf("version 1 room run:\n got %q\nwant %q", raw, want)
+	}
+	if raw, want := askRunOrigin(t, a, line(2)), `{"v":2,"run":"`+id+`/1","person":"`+person+`","author":"human","private_to_person":true}`+"\n"; raw != want {
+		t.Fatalf("own agents room:\n got %q\nwant %q", raw, want)
+	}
+	if runOriginPrivate(a.store.db, job{Kind: envelope.KindTask, Conv: room}, w.bob.Self().Fingerprint()) {
+		t.Fatal("private to another person")
+	}
+	// Membership changes while the run runs: the next ask sees it.
+	if _, err = a.InviteAgent(tctx(t), room, w.bob.Address, nil, nil, "visitor"); err != nil {
+		t.Fatal(err)
+	}
+	if raw := askRunOrigin(t, a, line(2)); !strings.HasSuffix(raw, `"private_to_person":false}`+"\n") {
+		t.Fatalf("another person's agent invited, still private: %q", raw)
+	}
+	if runOriginPrivate(a.store.db, job{Kind: envelope.KindTask, Conv: "unknown"}, person) {
+		t.Fatal("an unknown conversation is private")
+	}
+}
+
+func TestRunOriginNotPrivateInGroupWithAnotherPerson(t *testing.T) {
+	w, _, packet, _ := groupTurnsFixture(t)
+	self, _, err := w.alice.store.selfPerson(w.alice.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runOriginPrivate(w.alice.store.db, job{Kind: envelope.KindTask, Conv: packet.State.Conv}, self.info.Person) {
+		t.Fatal("a group with other people is private to one person")
 	}
 }
 
