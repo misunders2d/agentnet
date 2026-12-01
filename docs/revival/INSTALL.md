@@ -305,6 +305,19 @@ unaffected.
   `/proc/N/stat`. Answer, one JSON line, then close:
   `{"v":1,"run":"REQUEST/ATTEMPT","person":"PERSON-ID","author":"human"|"agent"}`
   or `{"v":1,"error":"..."}`.
+- Version 2: `{"v":2,"pid":N,"start":T}` gets the same answer with `"v":2`
+  and one more field, `"private_to_person":true|false`. It is `true` only
+  when every current reader of the run's reply is that `person`: a direct
+  request (answered to its requester alone), or a conversation whose members,
+  and every participation not dismissed or declined (agents, guests, external
+  hosts, pending invitations, in any topic), are all that person's, with no
+  other person invited. Continuations, replies being processed, and anything
+  this daemon cannot resolve are `false`. It is computed from the daemon's
+  store at each question, so a membership change while the run runs shows on
+  the next question; someone added after the question still receives the
+  reply. Version 1 answers are unchanged (no new field), so strict version 1
+  consumers keep working; daemons before this field refuse `v:2` as an
+  invalid request.
 - It vouches only for a process this daemon process started as a background
   run (the harness it launched, not its descendants; Heimdall walks the
   ancestry), still its direct child with the same start time, while that
