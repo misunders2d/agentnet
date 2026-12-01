@@ -2,7 +2,8 @@
 // view, and only when their bytes are a picture), everything else as a chip
 // with name, size and Download. Files come checked and decrypted from
 // host.file; a download is a link the browser saves where it saves things,
-// so nothing here claims where the file went. HTML and SVG never render.
+// so nothing here claims where the file went. HTML opens only in the
+// sandboxed viewer (Message.files.html.tsx), never in this page.
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { IconDownload, IconFile, IconFileText, IconFileZip, IconPhoto, IconCloudDownload, IconMovie, IconPlayerPlayFilled, IconLoader2, IconMusic } from "@tabler/icons-react";
 import { errorText, type Api, type FileProgress } from "../api";
@@ -25,6 +26,8 @@ import { capturePoster } from "./video-poster";
 import { ALBUM_WIDTH, groupRanges, layoutMediaGroup, validRatio, type GroupKind } from "./Message.groups";
 import { youtubeLinks, youtubePreviewID, youtubeTitle } from "../youtube";
 import { YouTubeMessageCard } from "./YouTubePreview";
+import { HtmlSender, HtmlViewButton } from "./Message.files.html";
+import type { Who } from "./Message.model";
 
 interface FileItem { index: number; name: string; size: number; openable: boolean; availability?: string; note?: string; fetch?: string }
 
@@ -89,7 +92,7 @@ function kindOf(m: AnyMsg, f: FileItem, broken: Set<string>): GroupKind {
 
 type Viewer = { index: number; opener: HTMLButtonElement };
 
-export function MessageFiles({ m, className = "mt-1.5" }: { m: AnyMsg; className?: string }) {
+export function MessageFiles({ m, className = "mt-1.5", who = null }: { m: AnyMsg; className?: string; who?: Who | null }) {
   const [viewer, setViewer] = useState<Viewer | null>(null);
   const [, rerender] = useState(0);
   // Each tile's width:height once known (a picture's decoded size, a
@@ -122,6 +125,7 @@ export function MessageFiles({ m, className = "mt-1.5" }: { m: AnyMsg; className
   // fetch or decode failed, which is tried again on the next open.
   const failed = (key: string, notPicture: boolean) => { (notPicture ? notPictures : broken).add(key); rerender(n => n + 1); };
   return (
+    <HtmlSender.Provider value={who}>
     <div className={"flex min-w-0 flex-col gap-1.5 " + className}>
       {preview && standing(m, preview) === "open" && <YouTubeAttachment key={pictureKey(m, preview)} m={m} f={preview} id={youtubePreviewID(preview.name)!} />}
       {groups.map(g => {
@@ -155,6 +159,7 @@ export function MessageFiles({ m, className = "mt-1.5" }: { m: AnyMsg; className
           }),
         } : undefined} />}
     </div>
+    </HtmlSender.Provider>
   );
 }
 
@@ -862,6 +867,7 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
       </span>
       {st === "open" && !waits && (
         <>
+        <HtmlViewButton m={m} f={f} />
         {textPreviewName(f.name) && f.size <= TEXT_PREVIEW_LIMIT && <Button disabled={busy} aria-label={"Preview " + f.name} onClick={() => void showText()}>Preview</Button>}
         <button type="button" onClick={open} disabled={busy} aria-label={"Download " + f.name}
           className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken disabled:opacity-50"><IconDownload size={20} /></button>

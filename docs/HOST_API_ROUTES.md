@@ -7,7 +7,9 @@ otherwise. Put query parameters in `path`. For an action without fields, pass
 `{}`, because the daemon refuses an empty body. Comic is the baseline skin: its
 typed calls are in `internal/ui/web/src/api.ts`, and the view types in
 `internal/ui/web/src/api.gen.ts` are generated from the Go structs in
-`internal/ui/*.go`. **Platform codes**:
+`internal/ui/*.go`. `/html-frame`, `/html-frame-online`, `/html-view` and
+`/html-view-online` are not `host.api` routes: they are the HTML file
+viewer's frame documents (UI_SKINS.md, "HTML file viewer frame"). **Platform codes**:
 
 - `D`: this computer's program. That is the desktop app, `agentnet ui` and the
   Android app, which all run the same Go server (`internal/ui/server.go`).

@@ -169,7 +169,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
       {!grouped && !m.deleted && !isThreadMsg(m) && isRequest(m) && m.pid && <p className="mb-1 text-[13px]" data-agent-recipient title={m.pid}>To {mention("agent", m.pid, agentOf(ctx, m.pid) ? agentLabel(agentOf(ctx, m.pid)!, ctx) : "agent")}</p>}
       {!m.deleted && approved && <p className="mb-1 text-[13px] text-muted" data-proposal-provenance>{m.proposal?.edited ? (who.mine ? "You edited and sent this task" : "Edited and sent this task") : (who.mine ? "You approved this task" : "Approved this task")} · suggested by {!isThreadMsg(m) && agentOf(ctx, m.pid) ? agentLabel(agentOf(ctx, m.pid)!, ctx) : "the agent"}</p>}
       {!compact && quote && <ReplyQuote parent={parent} ctx={ctx} onJump={onJump} />}
-      {filesFirst && <MessageFiles m={m} className="" />}
+      {filesFirst && <MessageFiles m={m} who={who} className="" />}
       {editing ? <EditBox m={m} ctx={ctx} wide={wide} onDone={() => setEditing(false)} />
         : m.deleted ? <p className="flow-root italic text-muted">{m._change?.status === "pending" ? "Deleting message…" : "Message deleted"}{time}</p>
           : approved ? <>
@@ -182,7 +182,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
             <div className="flow-root">{time}</div>
           </> : !compact && text ? <Markdown text={text} mention={mention} tail={time} spoilers="reveal" className={filesFirst ? "mt-1.5" : undefined} />
             : null}
-      {!filesFirst && !m.deleted && !editing && <MessageFiles m={m} />}
+      {!filesFirst && !m.deleted && !editing && <MessageFiles m={m} who={who} />}
       {m._change && <p role="status" className="mt-1 text-xs text-muted" data-message-change={m._change.status}>
         {m._change.status === "failed" ? <>{m._change.action === "edit" ? "Edit" : "Deletion"} couldn’t be confirmed. {m._change.error}
           {m._change.action === "edit" && can.edit && <button type="button" className="ml-2 min-h-11 underline" onClick={() => setEditing(true)}>Edit again</button>}
