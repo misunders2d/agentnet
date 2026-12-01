@@ -169,7 +169,8 @@ function useRoomAction(conv: string, onDismissed?: (s: Snack) => void) {
     if (g.kind === "agent" && (what === "dismiss" || what === "cancel")) {
       const current = () => store.isActive() && store.get().open === selected && !store.get().pending;
       // One row may stand for several topic invitations of the same agent: end them all.
-      const parts = (g.parts || [g]).filter((p) => p.can.dismiss);
+      // Filter only grouped rows: a plain Guest may carry no `can` (action refresh fixture).
+      const parts = g.parts ? g.parts.filter((p) => p.can.dismiss) : [g];
       const ok = await store.run(() => Promise.all((parts.length ? parts : [g]).map((p) => store.api.dismissAgent(p.pid))), what === "cancel" ? "Invitation cancelled" : undefined);
       if (ok === undefined || !current() || !await store.refreshOpen()) return;
       if (what === "dismiss" && current()) onDismissed?.({ name: g.name, kind: g.kind, who: g.who, pid: g.pid, id: Date.now() });
@@ -183,8 +184,9 @@ function useRoomAction(conv: string, onDismissed?: (s: Snack) => void) {
     const name = callName(g.name);
     // Your own agent on another of your devices: the decision is sent there (MEL-864).
     const remote = g.kind === "agent" && !g.hostHere;
+    const deciding = g.parts ? g.parts.filter((p) => p.can.decide) : [g];
     const decide = (yes: boolean) => g.kind === "agent"
-      ? Promise.all(((g.parts || [g]).filter((p) => p.can.decide).length ? (g.parts || [g]).filter((p) => p.can.decide) : [g]).map((p) => api.decideAgent(p.pid, yes)))
+      ? Promise.all((deciding.length ? deciding : [g]).map((p) => api.decideAgent(p.pid, yes)))
       : api.decideGuest(g.pid, yes);
     try {
       const ok = await store.run<unknown>(
