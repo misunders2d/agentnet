@@ -30,7 +30,7 @@ import { capturePoster } from "./video-poster";
 import { ALBUM_WIDTH, groupRanges, layoutMediaGroup, validRatio, type GroupKind } from "./Message.groups";
 import { youtubeLinks, youtubePreviewID, youtubeTitle } from "../youtube";
 import { YouTubeMessageCard } from "./YouTubePreview";
-import { HtmlSender, HtmlViewButton } from "./Message.files.html";
+import { HTML_VIEW_LIMIT, HtmlSender, HtmlViewButton, htmlViewName } from "./Message.files.html";
 import type { Who } from "./Message.model";
 
 interface FileItem { index: number; name: string; size: number; openable: boolean; availability?: string; note?: string; fetch?: string }
@@ -850,6 +850,11 @@ function VideoFile({ m, f, inViewer = false }: { m: AnyMsg; f: FileItem; inViewe
   );
 }
 
+// A file row that opens a viewer is one button (as Slack's file rows); its
+// label shows only on wider screens.
+const rowButton = "-my-1 flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1 text-left hover:bg-sunken/60 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
+const rowLabel = (text: string) => <span aria-hidden="true" className="inline-flex min-h-11 shrink-0 items-center rounded-full bg-surface px-4 text-[15px] font-semibold text-ink stroke shadow-pop-sm max-sm:hidden">{text}</span>;
+
 function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: AnyMsg; f: FileItem; wrapName?: boolean; bare?: boolean; music?: boolean }) {
   const store = useApp();
   const hasPerson = useStore(store, s => s.overview?.person?.state === "self");
@@ -890,12 +895,14 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
   };
 
   const previewable = st === "open" && !waits && (!!viewer || (textPreviewName(f.name) && f.size <= TEXT_PREVIEW_LIMIT));
+  // An HTML file's row opens the sandboxed viewer (Message.files.html.tsx).
+  const htmlRow = !previewable && st === "open" && !waits && htmlViewName(f.name) && f.size <= HTML_VIEW_LIMIT;
   // A previewable row keeps its size on one line (the row is the button).
   const about = <>
       <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-sunken text-text-2" aria-hidden="true"><Icon size={20} stroke={1.7} /></span>
       <span className="min-w-0 flex-1">
         <span className={"block text-[14px] font-semibold " + (wrapName ? "[overflow-wrap:anywhere]" : "truncate")} title={f.name}>{f.name}</span>
-        <span className={"block text-[12px] text-muted tnum" + (previewable ? " truncate" : "")}>
+        <span className={"block text-[12px] text-muted tnum" + (previewable || htmlRow ? " truncate" : "")}>
           {bytes(f.size)}
           {st === "requested" && " · asked " + from + " for it"}
           {st === "gone" && " · not available here"}
@@ -910,18 +917,15 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
       {previewable ? (
         // The whole row opens the viewer, as in Slack. On a phone the row is
         // the only Preview control, so the name and size keep the width.
-        <button type="button" disabled={busy} aria-label={"Preview " + f.name} onClick={() => { if (viewer) setViewing(true); else void showText(); }}
-          className="-my-1 flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1 text-left hover:bg-sunken/60 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50">
-          {about}
-          <span aria-hidden="true" className="inline-flex min-h-11 shrink-0 items-center rounded-full bg-surface px-4 text-[15px] font-semibold text-ink stroke shadow-pop-sm max-sm:hidden">Preview</span>
+        <button type="button" disabled={busy} aria-label={"Preview " + f.name} onClick={() => { if (viewer) setViewing(true); else void showText(); }} className={rowButton}>
+          {about}{rowLabel("Preview")}
         </button>
+      ) : htmlRow ? (
+        <HtmlViewButton m={m} f={f} className={rowButton}>{about}{rowLabel("View")}</HtmlViewButton>
       ) : about}
       {st === "open" && !waits && (
-        <>
-        <HtmlViewButton m={m} f={f} />
         <button type="button" onClick={open} disabled={busy} aria-label={"Download " + f.name}
           className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken disabled:opacity-50"><IconDownload size={20} /></button>
-        </>
       )}
       <Sheet open={preview !== null} onOpenChange={(open) => { if (!open) setPreview(null); }} title={f.name} description={bytes(f.size)} wide
         footer={<Button variant="act" disabled={!preview} onClick={() => preview && save(preview.url, f.name, portal)}>Download</Button>}>
