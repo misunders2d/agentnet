@@ -11,6 +11,13 @@ program, `agentnet`, that is both the laptop client and the Hub.
 
 ## Product rules that code must keep
 
+- **A feature applies across all of AgentNet by default** (owner rule,
+  2026-12-01: "when I ask for a feature it applies across all agentnet by
+  default"). Every requested feature works in person DMs, groups and agent
+  chats, in topics and replies, for every send target (including messages
+  tagging an agent), on desktop, Android and browser, in every skin. Only
+  real limits narrow it (file limits, no-write states, security boundaries);
+  any other narrowing needs Sergey's explicit OK. Tests cover each scope.
 - **Agents are kept warm** (owner rule, 2026-11-30): a session's native
   process stays alive between turns for at least 15 minutes idle (currently
   60); files never force a cold start; every cold start or eviction is logged
