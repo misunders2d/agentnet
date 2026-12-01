@@ -234,3 +234,40 @@ func TestSendToExactAgentOnOwnDevice(t *testing.T) {
 		t.Fatal("explicit send reused a dismissed participation")
 	}
 }
+
+// A Codex terminal run inside Claude Code carries both session variables,
+// so no harness is named and the agent is named with --from-agent. Its ask
+// must still keep one topic per session: with an empty session key every
+// ask opened a new topic and a new invite/join pair in the owner's "My
+// agents" room (2026-12-01, two such topics among that day's five).
+func TestRoomAskFromNamedAgentKeepsItsSession(t *testing.T) {
+	for _, k := range []string{"AGENTNET_BACKGROUND", "AGENTNET_REPLY_BINDING", client.AgentRequestEnv, client.RoomRequestEnv, client.ProgressRequestEnv, "AGENTNET_REPLY_SESSION", "AGENTNET_REPLY_SESSION_HOME"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv(client.ClaudeSessionEnv, "outer-claude-session")
+	t.Setenv(client.CodexThreadEnv, "inner-codex-thread")
+	a, _ := diagnosticAgent(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := a.CreatePerson(ctx, "Owner"); err != nil {
+		t.Fatal(err)
+	}
+	codex, err := a.CreateLocalAgent("Codex", client.Responder{Harness: "codex", Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, s := client.SessionHarness(os.Getenv); h != "" || s != "" {
+		t.Fatalf("both variables name no harness by themselves: %q %q", h, s)
+	}
+	via, room, err := roomAskFrom(a, a.Address, codex.ID)
+	if !room || err != nil {
+		t.Fatalf("named agent: room=%v %v", room, err)
+	}
+	if via.session != "codex/inner-codex-thread" {
+		t.Fatalf("session key %q, want the named Codex agent's own thread", via.session)
+	}
+	again, _, err := roomAskFrom(a, a.Address, codex.ID)
+	if err != nil || again.session != via.session {
+		t.Fatalf("a second ask from the same session: %q %v", again.session, err)
+	}
+}
