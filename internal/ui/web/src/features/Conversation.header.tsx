@@ -51,10 +51,21 @@ export function helpers(ctx: Ctx, run: <R>(fn: (a: Api) => Promise<R>) => Promis
   if (!t) return [];
   const joined = (pid: string) => (t.messages || []).find((m) => m.pid === pid && m.event && eventKind(m)?.kind === "joined")?.at;
   const out: Helper[] = [];
+  // One entry per agent: its topic invitations are one Pi, not several
+  // (owner, 2026-12-01). The entry acts on every participation it stands for.
+  const seen = new Map<string, Helper>();
   for (const a of t.agents || []) {
     if (a.state !== "active" && a.state !== "invited") continue;
     const since = joined(a.pid) || a.invited;
     const note = a.state === "invited" && !a.host_here ? hostNote(ctx.overview, a.host.address) : "";
+    const key = JSON.stringify([a.host.address, a.agent_id || agentLabel(a, ctx), a.state]);
+    const prior = seen.get(key);
+    if (prior) {
+      const before = prior.dismiss;
+      if (a.can_dismiss) prior.dismiss = () => Promise.all([before?.(), run((x) => x.dismissAgent(a.pid))]);
+      prior.review ||= a.can_decide;
+      continue;
+    }
     out.push({
       pid: a.pid, who: "a:" + a.host.address + "#" + (a.agent_id || ""), name: agentLabel(a, ctx), agent: true, member:!!a.member, seed: a.agent_id || a.host.address, device: a.member ? undefined : deviceKind(a.host.address), active: a.state === "active",
       // Only the host's actual acceptance makes it active. An owner's signed
@@ -62,6 +73,7 @@ export function helpers(ctx: Ctx, run: <R>(fn: (a: Api) => Promise<R>) => Promis
       sub: a.state === "active" ? "since " + timeOf(since) : note || (a.owner_invited ? a.state_text : a.host_here ? "Waiting for your OK" : "Waiting for " + personName(a.host) + "’s OK"),
       dismiss: a.can_dismiss ? () => run((x) => x.dismissAgent(a.pid)) : undefined, review: a.can_decide,
     });
+    seen.set(key, out[out.length - 1]);
   }
   for (const g of t.guests || []) {
     if (g.state !== "active" && g.state !== "invited") continue;
