@@ -226,9 +226,14 @@ const GalleryConnectSources = "https://api.github.com/repos/misunders2d/agentnet
 const YouTubeConnectSources = "https://www.youtube.com/oembed https://i.ytimg.com/vi/"
 const YouTubeFrameSource = "https://www.youtube-nocookie.com/embed/"
 
+// PageFrameSources are the frames a page may hold: the YouTube player and
+// this origin, for the HTML file viewer's sandboxed shell (htmlview.go).
+// They also bound where those frames may navigate.
+const PageFrameSources = YouTubeFrameSource + " 'self'"
+
 // relayCSP lets the page run only its own origin's files and talk only to
 // its own origin and the skin gallery's fixed sources.
-const relayCSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; media-src blob:; connect-src 'self' " + GalleryConnectSources + " " + YouTubeConnectSources + "; frame-src " + YouTubeFrameSource + "; manifest-src 'self'; worker-src 'self'; " +
+const relayCSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; media-src blob:; connect-src 'self' " + GalleryConnectSources + " " + YouTubeConnectSources + "; frame-src " + PageFrameSources + "; manifest-src 'self'; worker-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // Relay serves the browser page and its files on a relay's origin, for GET
@@ -266,6 +271,9 @@ func RelayBuild(build string, skinsDirectory ...string) http.Handler {
 		etags[p] = `"` + hex.EncodeToString(sum[:16]) + `"`
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ServeHTMLView(w, r) { // its own headers: framed by this origin's page, sandboxed
+			return
+		}
 		h := w.Header()
 		h.Set("Content-Security-Policy", relayCSP)
 		h.Set("X-Content-Type-Options", "nosniff")
