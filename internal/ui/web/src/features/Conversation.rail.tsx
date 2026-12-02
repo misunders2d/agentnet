@@ -1,7 +1,10 @@
 // The message rail: a slim column of ticks at the conversation's left edge,
 // one per message of the open chat or topic (owner, 2026-11-27 and
-// 2026-12-01: "the sidebar scroller, like in T3"). Ticks of the messages in
-// view are lit; hovering or focusing a tick shows that message's first line
+// 2026-12-01: "the sidebar scroller, like in T3"). At rest it is one faint
+// thin line whose darker segment marks the messages in view; hovering or
+// focusing it opens the ladder of ticks, like Notion's page outline (owner,
+// 2026-12-02: "a thin line that expands to ladder when hovered"). Ticks of
+// the messages in view are lit; hovering or focusing a tick shows that message's first line
 // and a few lines of the reply after it, as plain text, with when it was
 // sent ("Yesterday, 4:42 PM", owner 2026-12-02); a click, Enter or
 // Space jumps there.
@@ -74,6 +77,7 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
   const rail = useRef<HTMLDivElement>(null);
   const hit = useRef<HTMLButtonElement>(null);
   const strips = useRef<(HTMLSpanElement | null)[]>([]);
+  const segment = useRef<HTMLSpanElement>(null);
   const [active, setActive] = useState<number | null>(null);
   const [height, setHeight] = useState(0);
   const current = useRef<number | null>(null);
@@ -121,8 +125,14 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
       frame = undefined;
       const count = strips.current.length, lit = new Set<number>();
       let first: number | null = null;
-      for (const i of visible) { lit.add(railMarkOf(i, n, count)); if (first === null || i < first) first = i; }
+      let lo = Infinity, hi = -Infinity;
+      for (const i of visible) { const j = railMarkOf(i, n, count); lit.add(j); lo = Math.min(lo, j); hi = Math.max(hi, j); if (first === null || i < first) first = i; }
       current.current = first;
+      const seg = segment.current;
+      if (seg) {
+        const top = lit.size ? percent(lo, count) : 0, h = lit.size ? percent(hi, count) - top : 0;
+        seg.style.top = top + "%"; seg.style.height = `calc(${h}% + 4px)`; seg.hidden = !lit.size;
+      }
       strips.current.forEach((s, j) => { if (!s) return; const v = lit.has(j) ? "true" : "false"; if (s.dataset.inView !== v) s.dataset.inView = v; });
     };
     paint.current = () => { if (frame === undefined) frame = requestAnimationFrame(draw); };
@@ -171,6 +181,7 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
   // The rail does not scroll; a wheel over it scrolls the messages.
   const wheel = (e: WheelEvent) => { const el = box.current; if (el) el.scrollTop += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * el.clientHeight : e.deltaY; };
   const activeMark = at === null ? null : railMarkOf(at, n, marks);
+  const open = at !== null;
   const groups: AnyMsg[][] = Array.from({ length: marks }, () => []);
   for (let i = 0; i < n; i++) groups[railMarkOf(i, n, marks)].push(items[i]);
   strips.current.length = marks;
@@ -188,7 +199,12 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
           onFocus={() => setActive(a => a ?? current.current ?? n - 1)}
           onBlur={() => setActive(null)}
           onKeyDown={key}>
-          <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 inset-y-2">
+          {/* At rest: one thin line, its darker segment over the messages in view. */}
+          <span aria-hidden="true" data-part="message-rail-line" data-open={open ? "true" : undefined}
+            className={"pointer-events-none absolute left-1 inset-y-2 w-0.5 rounded-full bg-muted/30 transition-opacity duration-150 motion-reduce:transition-none " + (open ? "opacity-0" : "opacity-100")}>
+            <span ref={segment} className="absolute inset-x-0 -translate-y-0.5 rounded-full bg-ink/70" />
+          </span>
+          <span aria-hidden="true" className={"pointer-events-none absolute inset-x-0 inset-y-2 transition-opacity duration-150 motion-reduce:transition-none " + (open ? "opacity-100" : "opacity-0")}>
             {groups.map((g, j) => {
               const d = activeMark === null ? null : Math.abs(j - activeMark);
               return (

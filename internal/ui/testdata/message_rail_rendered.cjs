@@ -123,11 +123,18 @@ async function since(page,type,act,cond,arg){
    assert(geo.ticks>=2&&geo.ticks<=Math.floor(geo.height/5)+2,'ticks never overflow the rail: '+JSON.stringify(geo));
    assert.equal(await page.locator('[data-rail-tick][data-in-view=true]').last().getAttribute('data-rail-tick').then(t=>t.split(' ').includes(hex(count))),true,'latest message tick lit at the bottom');
    Object.assign(row,{ticks:geo.ticks,pad:geo.pad||'gutter'});
-   // Hover: the card appears with the message's first line and the reply.
+   // At rest the rail is one thin line with a lit segment; the ladder is hidden.
+   const line=page.locator('[data-part=message-rail-line]');
+   const rest=await page.evaluate(()=>{const s=document.querySelector('#skin').shadowRoot,l=s.querySelector('[data-part=message-rail-line]'),seg=l.firstElementChild,ladder=s.querySelector('[data-rail-tick]').parentElement;
+    return {line:getComputedStyle(l).opacity,width:l.getBoundingClientRect().width,seg:!seg.hidden&&seg.getBoundingClientRect().height>0,ladder:getComputedStyle(ladder).opacity};});
+   assert(rest.line==='1'&&rest.width<=3&&rest.seg&&rest.ladder==='0','rest shows a thin line with a lit segment, ladder hidden: '+JSON.stringify(rest));
+   if(evidence&&history==='normal')await page.screenshot({path:path.join(evidence,'rail-'+skin+'-'+width+'-rest.png')});
+   // Hover: the ladder opens and the card appears with the message's first line and the reply.
    const box=await ticks.boundingBox();
    row.hoverMs=await since(page,'mousemove',()=>page.mouse.move(box.x+box.width/2,box.y+box.height-2),()=>!!document.querySelector('#skin').shadowRoot.querySelector('[data-part=message-rail-card]'));
    const card=page.locator('[data-part=message-rail-card]');
    assert.match(await card.innerText(),/#\d+/,'card names the hovered message');
+   assert.equal(await line.getAttribute('data-open'),'true','hover opens the ladder');
    assert.match(await card.locator('[data-part=message-rail-time]').innerText(),/\d:\d\d/,'card says when the message was sent');
    if(evidence&&history==='normal')await page.screenshot({path:path.join(evidence,'rail-'+skin+'-'+width+'-hover.png')});
    await page.mouse.move(box.x+box.width+300,box.y);await card.waitFor({state:'detached'});
