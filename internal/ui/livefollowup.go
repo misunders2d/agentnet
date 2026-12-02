@@ -15,6 +15,8 @@ type RequestFollowupDraft struct {
 	ID      string       `json:"id"`
 	Body    string       `json:"body"`
 	Files   []string     `json:"files,omitempty"`
+	// PreviewFile is an optional staged YouTube thumbnail, dropped if unavailable.
+	PreviewFile string `json:"preview_file,omitempty"`
 }
 
 func (l *Live) RequestFollowup(d RequestFollowupDraft) (string, error) {
@@ -23,6 +25,8 @@ func (l *Live) RequestFollowup(d RequestFollowupDraft) (string, error) {
 		return "", err
 	}
 	defer cleanup()
+	files, discard := l.withYouTubePreview(files, d.PreviewFile)
+	defer discard()
 	ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
 	defer cancel()
 	note, err := l.a.QueueRequestFollowup(ctx, client.RequestFollowup{Attempt: d.Attempt, Conv: d.Conv, Ref: d.Ref, ID: d.ID, Body: d.Body, Files: files})

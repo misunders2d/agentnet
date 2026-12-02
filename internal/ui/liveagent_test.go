@@ -182,6 +182,31 @@ func TestLiveAgentsInDMs(t *testing.T) {
 		}
 	}
 
+	// A question with a YouTube link carries its staged preview (MEL-866:
+	// every send, agents too); a consumed preview stage never refuses it.
+	preview := youtubeFixtureJPEG(t, true)
+	previewID, err := pb.StageFile(youtubeFixtureName, bytes.NewReader(preview))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int{1, 0} {
+		sent, err := pb.AskAgent(AgentAsk{PID: inv.PID, Body: youtubeFixtureLink, PreviewFile: previewID})
+		if err != nil {
+			t.Fatalf("ask with preview (want %d attachments): %v", want, err)
+		}
+		eventually("the video question at alice", func() bool {
+			for _, m := range dm(pa, conv).Messages {
+				if m.ID == sent.ID {
+					if m.Body != youtubeFixtureLink || len(m.Attachments) != want || want == 1 && m.Attachments[0].Name != youtubeFixtureName {
+						t.Fatalf("video question = %+v, want %d preview attachments", m, want)
+					}
+					return true
+				}
+			}
+			return false
+		})
+	}
+
 	// Alice dismisses it; neither page can ask it anything more.
 	if v, err := pa.DismissAgent(seen.PID); err != nil || v.State != "dismissed" || v.CanAsk || v.CanDismiss {
 		t.Fatalf("dismiss: %+v %v", v, err)

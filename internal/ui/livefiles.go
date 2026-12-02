@@ -56,6 +56,20 @@ func (l *Live) takeYouTubePreview(id string) ([]client.OutgoingFile, func()) {
 	return files, cleanup
 }
 
+// withYouTubePreview adds the optional staged YouTube preview to a send's
+// files when one slot is left. An unavailable preview is dropped, never a
+// reason to refuse the message; discard removes its staged copy.
+func (l *Live) withYouTubePreview(files []client.OutgoingFile, id string) ([]client.OutgoingFile, func()) {
+	if id == "" {
+		return files, func() {}
+	}
+	preview, discard := l.takeYouTubePreview(id)
+	if len(files) < envelope.MaxAttachments {
+		files = append(files, preview...)
+	}
+	return files, discard
+}
+
 func (l *Live) fileLimits() *FileLimits {
 	return &FileLimits{MaxFile: client.MaxFileSize, MaxCount: envelope.MaxAttachments}
 }

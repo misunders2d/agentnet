@@ -214,9 +214,14 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   const ready = !closed && !sending && !files.some(f => f.preparing || f.nativeReading || f.nativeError) && !gone && !needsAgent && !handled && !missingReply && !missingTopic && !limit && (!!text.trim() || (files.length > 0 && target.kind !== "answer"));
   const youtubeID = useMemo(() => edited?.conv === conv && edited.text === draft.text
     ? youtubeLinks(text).values().next().value : undefined, [conv, draft.text, edited, text]);
-  const youtube = useYouTubeDraft(conv, filesAllowed && dm && target.kind === "conversation" &&
-    lim && files.length < lim.max_count ? youtubeID : undefined);
+  // Every send that can carry files can carry a link's preview (owner,
+  // 2026-12-01): person DMs, groups, agents, replies and topics alike.
+  const youtube = useYouTubeDraft(conv, filesAllowed && dm && lim && files.length < lim.max_count ? youtubeID : undefined);
   const youtubeDraft = youtube.visible && !overLimit([...files, youtube.visible.file], lim) ? youtube.visible : undefined;
+  // The preview for a send pressed now: Send never waits for it, the send
+  // takes it if it is ready within sendPreviewBound (useYouTubeDraft.take).
+  const takePreview = (text: string, sent: StagedFile[]) => filesAllowed
+    ? youtube.take(youtubeLinks(text).values().next().value, file => !overLimit([...sent, file], lim)) : undefined;
 
   const typingScope = dm && !closed && !visitor && !(dm.kind === "group" && target.kind === "agent") ? { conv: dm.id } : null;
   const typing = useTypingSignal(store.api, typingScope, typingView);
@@ -485,7 +490,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   };
 
   // ---- sending
-  async function send(retry?: { id: string; c: string; d: Draft; to: Target; here?: T.DMThread; device?: T.Thread; fanout?: boolean; group?: string; at?: string; followup?: ComposerFollowup; preview?: SendPreview }) {
+  async function send(retry?: { id: string; c: string; d: Draft; to: Target; here?: T.DMThread; device?: T.Thread; fanout?: boolean; group?: string; at?: string; followup?: ComposerFollowup; preview?: SendPreview; previewWait?: Promise<SendPreview | undefined> }) {
     if (!retry && target.kind === "readonly") { setNotice({ conv, text: target.note }); return; }
     if (store.host.platform === "android") { if (!retry) await sendAndroid(); return; }
     if (!retry && (!ready || (!dm && !thread))) return;
@@ -501,8 +506,11 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
           const p = participants(dm, overview, names).find(x => x.pid === pid);
           const to: Target = {kind:"agent",pid,name:p?.name || "Unavailable agent",seed:p?.seed || pid,canAsk:!!a?.can_ask && scopeMatches(a, captured.newTopic ? "__new__" : captured.topic || ""),why:a?.state_text};
           const d = {...captured, agent:pid, topic, newTopic:false, files:(captured.files || []).map(f => ({...f,staged:index === 0 ? f.staged : undefined,url:undefined}))};
-          return {id:sendID(),c:conv,d,to,here:dm,fanout:true,group,followup:selectedFollowup(pid,captured)};
+          return {id:sendID(),c:conv,d,to,here:dm,fanout:true,group,followup:selectedFollowup(pid,captured)} as NonNullable<Parameters<typeof send>[0]>;
         }); } catch(e) { setNotice({conv,text:errorText(e)}); return; }
+        // One lookup, taken once the plans stand; each request stages its own copy.
+        const previewWait = takePreview(decode(captured.text).text, captured.files || []);
+        plans.forEach((plan, index) => { plan.previewWait = previewWait?.then(p => p && (index === 0 ? p : { file: p.file })); });
         clearSent(conv, captured, captured.files || []);
         if (captured.newTopic) store.setDraft(conv, { ...store.draft(conv), newTopic: false, topic });
         await Promise.all(plans.map(plan => send(plan)));
@@ -541,8 +549,10 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         if (d.newTopic && !retry) store.setDraft(c, { ...store.draft(c), newTopic: false, ...(here ? { topic: d.topic } : {}) },false,true);
       }
     } catch(e){setNotice({conv:c,text:errorText(e)});return;}
-    const stage = !retry && retain && youtubeDraft && youtubeLinks(body).has(youtubeDraft.id) ? youtube.take() : undefined;
-    const preview = retry?.preview || (stage && youtubeDraft ? { file: youtubeDraft.file, stage } : undefined);
+    // Taken now, so the bound counts from Send; the retry below keeps what
+    // this send settled on (the same preview bytes, or none).
+    const previewWait = retry ? retry.previewWait : here && to.kind !== "answer" ? takePreview(body, sent) : undefined;
+    let preview = retry?.preview;
     store.sends.begin(c, { id, ...(here ? { lid: id, origin: "ui", send_group: group, send_group_author: store.get().overview?.me.fingerprint, pid: to.kind === "agent" ? to.pid : "" } : { author: { label: "You", about: "" }, to: device?.peer }),
       _topic: !!d.newTopic, topic: d.topic, dir: "out", from: store.get().overview?.me.address || "", kind: followup?.kind || (to.kind === "answer" ? "answer" : here && to.kind !== "agent" || to.kind === "device" && !to.ask ? "message" : "question"), body, at,
       reply_to: d.replyTo, quote: d.replyTo, attachments: sent.map(f => ({ name: f.name, size: f.size, openable: false })), files: sent.map(f => ({ name: f.name, size: f.size, openable: false })) },
@@ -552,6 +562,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     typing.stop();
     try {
       await store.sends.ready(id); // previous turn reaches durable storage before this one is prepared
+      if (previewWait) preview = await previewWait; // never rejects; bounded from Send
       // Each file is handed to this computer's AgentNet once; a retry after a
       // failure hands over only the rest. (In a browser device the engine
       // takes the file itself in place of an id.)
@@ -579,14 +590,16 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       if (d.replyTo && !messageOf(d.replyTo, words, here, device)) throw Error("The message you were replying to is unavailable. Choose another message or cancel the reply.");
       const reply = d.replyTo;
       let r: T.Sent | undefined;
+      const previewStage = preview?.stage as string | undefined;
+      if (preview) preview.stage = undefined; // a send consumes the local stage
       try {
         if (to.kind === "answer") announce((await store.api.act({ do: "reply", id: to.id, send_id: id, body })).note || "Answer sent.");
         else if (followup) {
-          const result = await store.host.api<{note:string}>("/api/request/followup", {id,conv:here ? c : "",ref:followup.ref,attempt:followup.attempt,body,files:fileIds});
+          const result = await store.host.api<{note:string}>("/api/request/followup", {id,conv:here ? c : "",ref:followup.ref,attempt:followup.attempt,body,files:fileIds,preview_file:previewStage});
           announce(result.note);
           r = {id,lid:id,state:"queued"};
         }
-        else if (to.kind === "agent") r = await store.api.askAgent({ id, send_group: group, pid: to.pid, kind: "question", body, topic:d.topic, reply_to: reply, files: fileIds });
+        else if (to.kind === "agent") r = await store.api.askAgent({ id, send_group: group, pid: to.pid, kind: "question", body, topic:d.topic, reply_to: reply, files: fileIds, preview_file: previewStage });
         else if (device) {
           const last = (device.messages || []).at(-1);
           // A new topic starts a separate conversation with this agent; otherwise the thread continues.
@@ -597,10 +610,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
           else if ((last as (T.Message & { _topic?: boolean }) | undefined)?._topic) store.sends.move(id, last!.id);
           if (d.newTopic && r && store.isActive()) { store.setDraft(c, { ...(store.get().drafts[c] ?? EMPTY), newTopic: false }); void store.open({ kind: "thread", id: r.id }); }
         } else {
-          const previewStage = preview?.stage;
-          if (preview) preview.stage = undefined; // a send consumes the local stage
           r = await store.api.sendDM({ id, conv: c, topic:d.topic,body, reply_to: reply, quote:reply, files: fileIds,
-            preview_file: previewStage as string | undefined, ...(here && guestAuthor(here, d.topic || "") ? { pid: guestAuthor(here, d.topic || "")!.pid } : {}) });
+            preview_file: previewStage, ...(here && guestAuthor(here, d.topic || "") ? { pid: guestAuthor(here, d.topic || "")!.pid } : {}) });
         }
       } finally {
         for (const f of sent) f.staged = undefined;
@@ -653,7 +664,9 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         canAsk:!!a?.can_ask && scopeMatches(a, captured.newTopic ? "__new__" : captured.topic || ""),why:a?.state_text};
     }) : [target];
     if (destinations.every(to => to.kind === "none" || to.kind === "readonly")) return;
-    const previewStage = here && target.kind === "conversation" && youtubeDraft && youtubeLinks(body).has(youtubeDraft.id) ? youtube.take() : undefined;
+    // Android journals the exact request before the row shows, so only a
+    // preview already shown goes with it (a lookup still running does not).
+    const previewStage = here && target.kind !== "answer" && youtubeDraft && youtubeLinks(body).has(youtubeDraft.id) ? youtube.takeShown(youtubeDraft.id) : undefined;
     const sent = captured.files || [];
     const plans: {entry: JournalEntry; to: Target; followup?: ComposerFollowup}[] = [];
     androidPreparing.current.add(c);
@@ -681,8 +694,10 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         const reply = captured.replyTo;
         let endpoint: JournalEntry["endpoint"], request: Record<string,unknown>;
         if (to.kind === "answer") {endpoint="/api/act";request={do:"reply",id:to.id,send_id:id,body};}
-        else if (followup) {endpoint="/api/request/followup";request={id,conv:here ? c : "",ref:followup.ref,attempt:followup.attempt,body,files};}
-        else if (to.kind === "agent") {endpoint="/api/dm/agent/ask";request={id,send_group:group,pid:to.pid,kind:"question",body,topic,reply_to:reply,files};}
+        else if (followup) {endpoint="/api/request/followup";request={id,conv:here ? c : "",ref:followup.ref,attempt:followup.attempt,body,files,
+          preview_file:index === 0 && typeof previewStage === "string" ? previewStage : undefined};}
+        else if (to.kind === "agent") {endpoint="/api/dm/agent/ask";request={id,send_group:group,pid:to.pid,kind:"question",body,topic,reply_to:reply,files,
+          preview_file:index === 0 && typeof previewStage === "string" ? previewStage : undefined};}
         else if (device) {const last=(device.messages || []).at(-1);endpoint="/api/send";request={id,to:threadAgentHost(device),
           agent_id:to.kind === "device" && to.ask ? threadAgentID(device) : undefined,
           kind:to.kind === "device" && !to.ask ? "message" : "question",body,

@@ -570,6 +570,18 @@ const noticeSettled = (m) => { const v = noticeReport(m); return !!v && v.items.
 const isoClaim = (sec) => (Number.isSafeInteger(sec) && sec > 0 && sec < 253370764800 ? iso(sec * 1000) : "");
 
 // checkFiles refuses files beyond what this browser sends.
+// withYouTubePreview adds a staged YouTube preview while the message has
+// room for it. An unusable preview is left out, never a reason to refuse.
+function withYouTubePreview(files, preview) {
+  if (preview && /^AgentNet YouTube preview [A-Za-z0-9_-]{11}\.jpg$/.test(preview.name) &&
+      Number.isSafeInteger(preview.size) && preview.size > 0 && preview.size <= (100 << 10) &&
+      typeof preview.arrayBuffer === "function" && files.length < 8 &&
+      files.reduce((size, file) => size + file.size, preview.size) <= wire.BrowserMaxMessage) {
+    return [...files, preview];
+  }
+  return files;
+}
+
 function checkFiles(files) {
   if (files.length > 8) throw new Error("A message takes at most 8 files.");
   let total = 0;
@@ -4141,12 +4153,7 @@ export class Engine {
     body = String(body || "").trim();
     if (wire.blank(body) && !files.length && !wire.topicRename(topic_event) && !wire.conversationResources(topic_event)) throw new Error("Write a message or add a file first.");
     checkFiles(files);
-    if (!topic_event && preview_file && /^AgentNet YouTube preview [A-Za-z0-9_-]{11}\.jpg$/.test(preview_file.name) &&
-        Number.isSafeInteger(preview_file.size) && preview_file.size > 0 && preview_file.size <= (100 << 10) &&
-        typeof preview_file.arrayBuffer === "function" && files.length < 8 &&
-        files.reduce((size, file) => size + file.size, preview_file.size) <= wire.BrowserMaxMessage) {
-      files = [...files, preview_file];
-    }
+    if (!topic_event) files = withYouTubePreview(files, preview_file);
     const c = (await this.store.get("convs", conv)) || await this.groupRecord(conv);
     if (!c) throw new Error("No conversation " + conv + " here.");
     if(wire.conversationResources(topic_event)){
@@ -4333,10 +4340,10 @@ export class Engine {
     const pin=await this.groupRead(checks,"pins",r.to);if(!pin||pin.pending||pin.fingerprint!==r.key)throw Error("The original target key changed.");
   }
 
-  async queueRequestFollowup({conv="",ref,id,body,attempt=0,files=[]}) {
+  async queueRequestFollowup({conv="",ref,id,body,attempt=0,files=[],preview_file}) {
     if(!Number.isSafeInteger(attempt)||attempt<0)throw Error("A correction needs a safe current attempt.");
     if(!wire.validID(id)||!String(body||"").trim())throw Error("Write a correction and retain its send ID.");
-    ref=wire.parseFollowup(ref);checkFiles(files);
+    ref=wire.parseFollowup(ref);checkFiles(files);files=withYouTubePreview(files,preview_file);
     const checks=[];let r=await this.followupOriginal(conv,ref,checks);
     const replyTo=conv?r.item.lid:r.item.id;
     for(let depth=0;r.item.followup;depth++){if(depth>=16)throw Error("Select the original request: follow-up chain is too deep.");ref=wire.parseFollowup(r.item.followup);r=await this.followupOriginal(conv,ref,checks);}
@@ -12980,11 +12987,12 @@ export class Engine {
 
   // askAgent sends a question or task to an active participation's agent,
   // on the other person's computer: its one target.
-  async askAgent({ id: sendID = "", pid, kind = "question", body, topic="",send_group="",followup=null,reply_to="",files = [], reply_receiver = null }) {
+  async askAgent({ id: sendID = "", pid, kind = "question", body, topic="",send_group="",followup=null,reply_to="",files = [], preview_file, reply_receiver = null }) {
     if(send_group&&!wire.validID(send_group))throw Error("Invalid send group ID.");
     body = String(body || "").trim();
     if (wire.blank(body) && !files.length) throw new Error("Write what to ask or add a file first.");
     checkFiles(files);
+    files = withYouTubePreview(files, preview_file);
     if (kind !== "question" && kind !== "task") throw new Error("An agent is asked a question or given a task.");
     const { c, info } = await this.agentConv(pid);
     if (info.role === "human") throw new Error("Human participants receive ordinary chat, never agent requests.");

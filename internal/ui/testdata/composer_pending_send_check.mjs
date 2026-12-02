@@ -69,7 +69,7 @@ const env = {store, conv, dm, thread:undefined, ready:true, overview, names:{}, 
   decode, encode, agentTargets, guestAuthor,
   clearSent:id => state.drafts[id] = {text:''}, setNotice:n => {if (n) notices.push(n);}, setBusy:() => {}, typing:{stop:() => {}},
   releaseFiles:() => {}, forgetStaged:() => {}, announce:() => {}, errorText:e => e.message,
-  youtubeDraft:undefined, youtube:{take:() => undefined}, youtubeLinks:() => new Set(),
+  takePreview:()=>undefined, youtubeDraft:undefined, youtube:{take:()=>undefined,takeShown:()=>undefined}, youtubeLinks:() => new Set(),
 };
 runInNewContext(stripTypeScriptTypes(groupSelectSource) + '\n' + stripTypeScriptTypes(selectSource) + '\nglobalThis.choose = selectedTargetFollowup;', env);
 env.selectedTargetFollowup = env.choose;
@@ -120,3 +120,21 @@ console.log('PASS actual Composer followup -> ordinary same-chat ordering: held 
 // incident had durable outbox rows, so this is not evidence of its cause.
 assert.deepEqual(before.map(m => m.text), ['Sending…', 'Sending…']);
 console.log('CHARACTERIZED: both previews say Sending before the second POST starts; this does not explain an incident with durable outbox rows');
+
+// A follow-up pressed before its YouTube preview is ready shows at once and
+// waits for the preview (bounded in useYouTubeDraft.take), then carries it.
+let settle;
+env.takePreview = () => new Promise(resolve => { settle = resolve; });
+env.target = {kind:'agent', pid, name:'Fixture agent'};
+env.selectedPIDs = [pid];
+state.drafts[conv] = {text:'Synthetic correction https://youtu.be/M7lc1UVf-VE', agent:pid};
+calls.length = 0;
+const third = send();
+await turn();
+const previewRows = store.sends.merge(conv, []);
+assert.equal(previewRows.length, 1, 'the follow-up shows before its preview is ready');
+assert.equal(calls.length, 0, 'the POST waits for the preview, not the row');
+settle({file:{name:'AgentNet YouTube preview M7lc1UVf-VE.jpg', size:10}, stage:'staged-preview'});
+await third;
+assert.deepEqual(calls.map(c => [c.path, c.body.preview_file]), [['/api/request/followup', 'staged-preview']]);
+console.log('PASS follow-up waits for an in-flight YouTube preview and sends it as preview_file');
