@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -615,5 +616,18 @@ func TestUpdateStatusIsHistory(t *testing.T) {
 	client.RequestUpdateSwitch(home, client.UpdateRequest{ID: "y", Exe: "/x/agentnet", To: "v9.9.10"})
 	if out := status(); !strings.Contains(out, "no daemon is running for this home now, so it completes when the daemon starts") {
 		t.Fatalf("pending without a daemon: %s", out)
+	}
+}
+
+// A Windows scanner holding a fresh .exe surfaces as a sharing violation or
+// access denied inside the rename's LinkError; both are waited out, other
+// errors are not.
+func TestWindowsFileBusy(t *testing.T) {
+	busy := func(n syscall.Errno) error { return &os.LinkError{Op: "rename", Old: "a", New: "b", Err: n} }
+	if !windowsFileBusy(busy(32)) || !windowsFileBusy(busy(5)) {
+		t.Fatal("sharing violation or access denied not treated as busy")
+	}
+	if windowsFileBusy(busy(2)) || windowsFileBusy(os.ErrNotExist) {
+		t.Fatal("a missing file treated as busy")
 	}
 }

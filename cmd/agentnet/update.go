@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/client"
@@ -629,16 +630,38 @@ func replaceExecutable(exe, staged string) error {
 		}
 		// No hard links here (some filesystems): fall back to renames.
 	}
-	if err := os.Rename(exe, old); err != nil {
+	if err := renameWaitingOutScan(exe, old); err != nil {
 		return fmt.Errorf("cannot move the current program aside: %w", err)
 	}
-	if err := os.Rename(staged, exe); err != nil {
-		if rerr := os.Rename(old, exe); rerr != nil {
+	if err := renameWaitingOutScan(staged, exe); err != nil {
+		if rerr := renameWaitingOutScan(old, exe); rerr != nil {
 			return fmt.Errorf("installing failed (%v) and restoring failed (%v): the previous program is at %s", err, rerr, old)
 		}
 		return fmt.Errorf("installing failed, the previous program is back in place: %w", err)
 	}
 	return nil
+}
+
+// renameWaitingOutScan renames from to to. On Windows a scanner (Defender)
+// briefly opens a freshly written or started .exe without delete sharing,
+// so the rename fails with a sharing violation or access denied; it is
+// retried for up to 3 s, then the last error is returned.
+func renameWaitingOutScan(from, to string) error {
+	err := os.Rename(from, to)
+	if runtime.GOOS != "windows" {
+		return err
+	}
+	for deadline := time.Now().Add(3 * time.Second); err != nil && windowsFileBusy(err) && time.Now().Before(deadline); {
+		time.Sleep(100 * time.Millisecond)
+		err = os.Rename(from, to)
+	}
+	return err
+}
+
+// windowsFileBusy reports ERROR_ACCESS_DENIED (5) or ERROR_SHARING_VIOLATION (32).
+func windowsFileBusy(err error) bool {
+	var errno syscall.Errno
+	return errors.As(err, &errno) && (errno == 5 || errno == 32)
 }
 
 // reportRunning says what still runs the previous program. It stops
