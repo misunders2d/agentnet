@@ -73,6 +73,7 @@ a contract: AgentNet keeps them on the same elements, and
 | `message-rail` | The rail of message ticks at the log's left edge (fine pointer, 640px and wider) |
 | `message-rail-ticks` | Its one button: pointer height or arrow keys choose a tick (`data-rail-tick`, lit with `data-in-view`), click/Enter/Space jump |
 | `message-rail-card` | The hovered or focused tick's card: first line, then the reply after it, plain text |
+| `message-rail-time` | The card's sent date and time (`<time datetime>`) beside the sender |
 | `message` | One message (`data-from`: me, person, agent) |
 | `bubble` | Its bubble |
 | `youtube-preview` | A YouTube link's preview in a message: title, thumbnail, Play |

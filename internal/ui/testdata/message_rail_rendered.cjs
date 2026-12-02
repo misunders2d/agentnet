@@ -128,6 +128,7 @@ async function since(page,type,act,cond,arg){
    row.hoverMs=await since(page,'mousemove',()=>page.mouse.move(box.x+box.width/2,box.y+box.height-2),()=>!!document.querySelector('#skin').shadowRoot.querySelector('[data-part=message-rail-card]'));
    const card=page.locator('[data-part=message-rail-card]');
    assert.match(await card.innerText(),/#\d+/,'card names the hovered message');
+   assert.match(await card.locator('[data-part=message-rail-time]').innerText(),/\d:\d\d/,'card says when the message was sent');
    if(evidence&&history==='normal')await page.screenshot({path:path.join(evidence,'rail-'+skin+'-'+width+'-hover.png')});
    await page.mouse.move(box.x+box.width+300,box.y);await card.waitFor({state:'detached'});
    // Click the top tick: the first message comes into view, in a bounded number of rows.
