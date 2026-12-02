@@ -66,9 +66,19 @@ async function openChat(p){await p.goto(start.href);await p.getByRole('button',{
    assert.equal(await p.getByRole('button',{name:'View hostile.HTM',exact:true}).count(),1,'.HTM is a page too');
    assert.equal(await p.getByRole('button',{name:'View notes.txt',exact:true}).count(),0,'only HTML files get View');
    assert.equal(fileReads,0,'nothing is fetched before View');
+   // The whole file row is the View button (as Slack's file rows): at 390 px
+   // the name shows in full and the size stays on one line.
+   for(const name of ['weekly-report.html','hostile.HTM']){
+    const row=p.getByRole('button',{name:'View '+name,exact:true});await row.scrollIntoViewIfNeeded();
+    const got=await row.evaluate(el=>{const [label,size]=el.querySelectorAll('span.min-w-0 > span');return {cut:label.scrollWidth>label.clientWidth+1,lines:Math.round(size.getBoundingClientRect().height/parseFloat(getComputedStyle(size).lineHeight)),label:el.innerText.includes('View'),height:el.getBoundingClientRect().height};});
+    assert.equal(got.cut,false,name+' is shown in full: '+JSON.stringify(got));
+    assert.equal(got.lines,1,name+' size stays on one line: '+JSON.stringify(got));
+    assert.equal(got.label,!phone,'the View label shows only on wide screens');
+    assert(got.height>=44,'row target is at least 44 px: '+got.height);
+   }
 
    // View opens the overlay at once; the bytes arrive 600 ms later.
-   const t0=Date.now();await p.getByRole('button',{name:'View weekly-report.html',exact:true}).click();
+   const t0=Date.now();await p.getByRole('button',{name:'View weekly-report.html',exact:true}).click({position:{x:16,y:20}});
    const dialog=p.getByRole('dialog',{name:'weekly-report.html',exact:true});await dialog.waitFor();
    const shown=Date.now()-t0;
    assert.equal(await dialog.getByRole('status').filter({hasText:'Loading page'}).count(),1,'loading shows before the bytes');
@@ -132,7 +142,7 @@ async function openChat(p){await p.goto(start.href);await p.getByRole('button',{
 
    // Online content: on request only, for this file: its scripts run, still
    // in an opaque origin, and still no navigation.
-   await p.getByRole('button',{name:'View hostile.HTM',exact:true}).click();await hostileDialog.waitFor();
+   await p.getByRole('button',{name:'View hostile.HTM',exact:true}).focus();await p.keyboard.press('Enter');await hostileDialog.waitFor(); // the row is a button: Enter opens it
    await ready(p,false,'#title');
    await wait(300);assert.deepEqual(external,[],'reopened offline');
    await hostileDialog.getByRole('button',{name:'Load online content',exact:true}).click();
