@@ -439,6 +439,10 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
    w.e.groupSupport=async()=>true;w.e.post=async()=>{};
    const sent=await w.e.sendDM({conv,body:'GROUP_ALERT_NATIVE_CHANNEL'}),copies=(await w.st.all('outbox')).filter(x=>x.lid===sent.lid);
    check(copies.length>0&&copies.every(x=>wire.parseEnvelope(x.envelope).attn&&wire.parseEnvelope(x.envelope).chan),'group ordinary sends retain signed push hints');
+   // A receive committed between the send's reads and its write is a store
+   // conflict: the turn is rebuilt and sent, as a person-guest turn is.
+   {const write=w.st.write;let conflicts=0;w.st.write=async function(ops,checks){if(!conflicts&&ops.some(o=>o.s==='outbox')){conflicts++;let err;try{await write.call(this,[],[{s:'kv',k:'group-send-conflict-probe',v:1}]);}catch(e){err=e;}throw err;}return write.call(this,ops,checks);};
+    try{const again=await w.e.sendDM({conv,body:'GROUP_SEND_AFTER_CONFLICT'}),kept=(await w.st.all('outbox')).filter(x=>x.lid===again.lid);check(conflicts===1&&kept.length>0,'group send retries a local store conflict');}finally{w.st.write=write;}}
   }
   await w.close();
   // Receiving a delayed turn cannot turn the current roster into proof

@@ -6547,7 +6547,15 @@ export class Engine {
     return rows[0].lid || rows[0].id;
   }
 
-  async sendGroupTurn(c,{id:sendID="",queued=false,beforeStore=null,body,topic="",topic_event=null,quote="",reply_to="",files=[],receiver=null,organization_review=null,contribution_review=null,organization_batch=null}) {
+  // sendGroupTurn retries a local store conflict (a receive committed
+  // between its reads and its write) like sendHumanTurn: nothing was stored,
+  // so the turn is rebuilt from current state, at most three more times.
+  async sendGroupTurn(c,fields,attempt=0) {
+    try { return await this.sendGroupTurnOnce(c,fields); }
+    catch (e) { if (e instanceof StoreConflict && !fields.organization_batch && attempt < 3) return this.sendGroupTurn(c,fields,attempt+1); throw e; }
+  }
+
+  async sendGroupTurnOnce(c,{id:sendID="",queued=false,beforeStore=null,body,topic="",topic_event=null,quote="",reply_to="",files=[],receiver=null,organization_review=null,contribution_review=null,organization_batch=null}) {
     checkFiles(files);
     if(wire.topicOrganization(topic_event)){wire.checkTopic({v:wire.Version2,kind:"message",topic,topic_event,attachments:files,receiver_route:receiver});await this.topicOrganizationAuthor(c);}
     const consentChecks=[], consentEvents=await this.convEvents(c.id,consentChecks), consentMembers=await this.dmMembers(c,consentEvents,consentChecks), human=wire.topicOrganization(topic_event)||wire.conversationResources(topic_event)?null:await this.roomPlan(c,consentEvents,consentMembers,topic);
