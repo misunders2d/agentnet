@@ -165,7 +165,26 @@ func TestOverviewKeptSummariesMatchAFreshRead(t *testing.T) {
 	if _, err = alice.SendConv(ctx, group, client.ConvOutgoing{Body: "group opening"}); err != nil {
 		t.Fatal(err)
 	}
-	w.see("the group", func(o Overview) bool { return w.chat(o, group).Last == "group opening" })
+	// The group settles before any count is taken: its setup records
+	// (group-proof, group-context) can still be acknowledged after the opening
+	// message shows, and that write re-reads the group for its own change,
+	// which the next step would charge to the DM (windows-latest flake,
+	// 2026-12-02; reproduced under load).
+	w.see("the group and its setup receipts", func(o Overview) bool {
+		if w.chat(o, group).Last != "group opening" {
+			return false
+		}
+		var settled bool
+		err := side.QueryRowContext(ctx, `
+			SELECT count(DISTINCT CASE
+				WHEN sub IN ('group-proof', 'group-context') THEN sub
+			END) = 2 AND min(acked) = 1
+			FROM inbox WHERE conv = ?`, group).Scan(&settled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return settled
+	})
 
 	// An inbound message reads again only its own chat.
 	dmBefore, groupBefore := chatBuildCount(conv), chatBuildCount(group)
