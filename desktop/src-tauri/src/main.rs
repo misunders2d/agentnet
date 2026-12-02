@@ -12,6 +12,7 @@ mod droppedfiles;
 mod skinfolder;
 mod download;
 mod appcontrols;
+mod external;
 #[cfg(target_os = "linux")]
 mod linux;
 mod navigation;
@@ -36,7 +37,6 @@ use tauri_plugin_autostart::MacosLauncher;
 #[cfg(not(windows))]
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_deep_link::DeepLinkExt;
-use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_dialog::DialogExt;
 
 const AUTOSTART_ARG: &str = "--autostart";
@@ -312,7 +312,7 @@ fn open_outside(app: &AppHandle, url: &Url) {
         return;
     }
     if url.scheme() == "http" || url.scheme() == "https" || url.scheme() == "mailto" {
-        let _ = app.opener().open_url(url.as_str(), None::<&str>);
+        external::open(app, url, &log_path(app));
     }
 }
 

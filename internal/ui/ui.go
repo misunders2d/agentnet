@@ -75,15 +75,18 @@ type Overview struct {
 	// and listed through GET /api/topics (TopicList says that route is
 	// served here). Without the flag every thread is listed, archived
 	// topics too, as a page that knows nothing of topics needs.
-	Threads    []ThreadSummary  `json:"threads"`
-	Topics     []PeerTopics     `json:"topics,omitempty"`
-	TopicList  bool             `json:"topic_list"`
-	Review     []ReviewItem     `json:"review"`
-	Quarantine []QuarantineItem `json:"quarantine"`
-	Release    string           `json:"release,omitempty"` // a recommended build other than this one
-	Seq        uint64           `json:"seq"`
-	Version    string           `json:"version"` // the program serving the page (an update changes it)
-	Directory  Directory        `json:"directory"`
+	Threads   []ThreadSummary `json:"threads"`
+	Topics    []PeerTopics    `json:"topics,omitempty"`
+	TopicList bool            `json:"topic_list"`
+	// MessageSearch: GET /api/search finds messages, links and files in
+	// what this device stores (livesearch.go).
+	MessageSearch bool             `json:"message_search,omitempty"`
+	Review        []ReviewItem     `json:"review"`
+	Quarantine    []QuarantineItem `json:"quarantine"`
+	Release       string           `json:"release,omitempty"` // a recommended build other than this one
+	Seq           uint64           `json:"seq"`
+	Version       string           `json:"version"` // the program serving the page (an update changes it)
+	Directory     Directory        `json:"directory"`
 	// NeedsYou are the conversation items waiting for the person's decision
 	// (requests to the agent here, invitations for it); Held are the person
 	// turns held in conversations, answered there. Neither is in Review,

@@ -53,6 +53,9 @@ a contract: AgentNet keeps them on the same elements, and
 | `rail` | The desktop navigation rail |
 | `tabs` | The phone tab bar |
 | `list` | The chat list section |
+| `message-results` | Message search results under the chat list search |
+| `message-hit` | One found message (opens it in its chat or topic) |
+| `message-hit-text` | That found message's text excerpt |
 | `list-panel` | The desktop list column (`data-hidden` while its rail item hides it; width from `--an-list-width`) |
 | `list-resize` | Its separator: drag, arrow keys (Shift for bigger steps), Home/End, double-click to reset |
 | `list-title` | Its heading (`words.chats`) |
@@ -67,6 +70,9 @@ a contract: AgentNet keeps them on the same elements, and
 | `agent-runtime` | The selected own agent's reported model and reasoning, below the header or above the composer |
 | `topic-bar` | Its topics bar |
 | `timeline` | The message log |
+| `message-rail` | The rail of message ticks at the log's left edge (fine pointer, 640px and wider) |
+| `message-rail-ticks` | Its one button: pointer height or arrow keys choose a tick (`data-rail-tick`, lit with `data-in-view`), click/Enter/Space jump |
+| `message-rail-card` | The hovered or focused tick's card: first line, then the reply after it, plain text |
 | `message` | One message (`data-from`: me, person, agent) |
 | `bubble` | Its bubble |
 | `youtube-preview` | A YouTube link's preview in a message: title, thumbnail, Play |

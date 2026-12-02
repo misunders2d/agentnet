@@ -123,6 +123,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/message/{what}", s.control)
 	mux.HandleFunc("POST /api/conversation/delete", s.deleteConversation) // livedelete.go
 	mux.HandleFunc("GET /api/topics", s.topics)                           // livetopics.go: one page of topics
+	mux.HandleFunc("GET /api/search", s.search)                           // livesearch.go: messages, links and files on this device
 	mux.HandleFunc("GET /api/unread", s.unread)                           // display-only effective unread page
 	mux.HandleFunc("POST /api/topic/{what}", s.changeTopic)               // rename, done, reopen (this device only)
 	mux.HandleFunc("POST /api/operator/decide", s.decide)
@@ -191,12 +192,17 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		// native bridges still verify the page and Blob origin before handover.
 		connect := "connect-src 'self' " + static.GalleryConnectSources + " " + static.YouTubeConnectSources + " blob:"
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "+
-			"img-src 'self' blob:; media-src blob:; "+connect+"; frame-src "+static.YouTubeFrameSource+"; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+			"img-src 'self' blob:; media-src blob:; "+connect+"; frame-src "+static.PageFrameSources+"; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
 		if r.Host != s.host {
 			http.Error(w, "wrong host", http.StatusMisdirectedRequest)
+			return
+		}
+		// The HTML file viewer's shell: secret-free and sandboxed, framed by
+		// this page as an opaque origin that carries no session.
+		if static.ServeHTMLView(w, r) {
 			return
 		}
 		if !s.authed(r) {
@@ -324,6 +330,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	_, o.ReplyReceivers = s.p.(ReplyReceivers)
 	_, o.ReplySessions = s.p.(ReplySessionCatalogProvider)
 	_, o.TopicList = s.p.(Topics)
+	_, o.MessageSearch = s.p.(Searcher)
 	_, o.Schedules = s.p.(Schedules)
 	writeJSON(w, o)
 }

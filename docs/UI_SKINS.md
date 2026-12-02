@@ -543,6 +543,13 @@ types are the Go structs in `internal/ui/*.go`, generated into
   on durable changes, reject stale responses and preserve pointer/focus order.
   Optional literal `topic_title` supplies the resolved name even before the
   topic was opened; `label` remains the author. Empty chat topic means Main.
+- Message search: when `overview.message_search` is true, optional
+  `GET /api/search?q=&filter=&before=&limit=` finds messages, links
+  (`filter=links`) and files (`filter=files`, by name) in what this device
+  stores, newest first. Show each hit's chat (and topic), sender, date and
+  `text` with the query marked as plain text, never HTML; open it with the
+  hit's `{kind, id, focus}` as HOST_API_ROUTES.md says. Comic and Office list
+  them under the matching chats in the chat list's search.
 - Native notification privacy: when `overview.notify.preview_default` is
   present, offer Default, Full, Sender and Hidden through the optional
   `/api/notify/preview` route. Empty `preview` uses the returned host default;
@@ -1286,6 +1293,55 @@ panel and QR encoder.) Keep their
 licenses and take them from the AgentNet release named in `agentnet`.
 `internal/ui/static/drivespace*.mjs` and `assistant-setup.mjs` are the
 host's own modules: never copy them into a skin.
+
+### HTML file viewer frame
+
+A received or sent `.html` file must never run in the skin's page. The host
+serves two fixed frame documents on the page's own origin, on the daemon and
+on the relay alike, with no session:
+
+- `/html-frame` (offline) and `/html-frame-online`: a same-origin frame
+  document that runs only its own hashed script. Its `child-src 'self'`
+  frames only the shell below, so the file's own navigations (`location=`,
+  meta refresh, form posts) are held by the engine and end on its blocked
+  page, even toward the YouTube player URL the page itself may frame.
+- `/html-view` and `/html-view-online`: the shell that runs the file. Its
+  response carries `sandbox allow-scripts allow-forms` without
+  `allow-same-origin`, so the file runs as an opaque origin with no cookies,
+  storage or bridges, even when the shell is opened as a page. Offline none
+  of the file's scripts run (`script-src` allows only the shell's own
+  bootstrap, by hash; nested `srcdoc`, `data:` and `blob:` frames inherit
+  it): its text, layout, inline styles and `data:`/`blob:` images render.
+  Online, only after the person asks for online content, the file's scripts
+  run and it may also load `https:` subresources and open `wss:` sockets.
+  Neither allows outside frames.
+
+The page's CSP allows these frames (`frame-src` includes `'self'`); every
+other host path still refuses framing. To show a file:
+
+1. Fetch and decode its bytes (`host.file`), then create
+   `<iframe src="/html-frame">` (or `/html-frame-online`). Give it no
+   `sandbox` attribute: the frame document needs its own origin to check
+   who posts to it, and the shell inside it is sandboxed.
+2. On the frame's first `load`, post `{ html: text }` to its
+   `contentWindow` with target `location.origin`. The frame document
+   accepts only the first such message, only from its parent, and passes it
+   to the shell.
+3. Accept a message only when its `source` is that frame's `contentWindow`
+   and its `origin` is `location.origin`, and still treat its content as
+   untrusted. `{ agentnetHtmlView: "open", url }` is a link the person
+   clicked: offer it, and open it only from a real link the person presses.
+   `{ agentnetHtmlView: "close" }` is Escape pressed inside the page.
+
+Scripts are off offline because no policy governs WebRTC: a script could
+send STUN packets to a server it names and so tell the sender the file was
+opened. Say so plainly, as Comic does: "Offline view: scripts and internet
+content are off. Load online content to run them." Android's WebView refuses
+every outside request, so offer online content only off Android; there
+files stay script-free. Comic and Office do this
+in `Message.files.html.tsx`. The routes and policies are in
+`internal/ui/static/htmlview.go`. Added after v0.11.16. The change only adds
+to the contract, and the skins gate still applies at release.
 
 ## Build your own skin
 

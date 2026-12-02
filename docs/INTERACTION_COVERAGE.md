@@ -1,5 +1,183 @@
 # Next-release interaction coverage and responsiveness
 
+## Search messages, links and files — unreleased, December 1, 2026
+
+Owner request (December 1, 2026): "I want to be able to search for
+everything, not just people/agents/groups. Like right now I want to find a
+youtube link that I posted yesterday."
+
+Counterpart: Telegram Desktop global search, tdesktop `dev` at
+`fe59d02db2e887905de550eb8df3a013efc6db70` (November 30, 2026).
+`dialogs_inner_widget.cpp` lists matching chats (`_filterResults`), then
+global chats (`_peerSearchResults`), then "Found N messages"
+(`_searchResults`), newest first. `computeChosenRow` returns the chat key
+with `message.fullId`, and choosing a row opens the chat at that message.
+`dialogs_message_view.cpp` highlights the query in the snippet with
+`FindSearchQueryHighlight`. The Links and Files narrowing follows Telegram
+Android `master` at `378037ad3c81fe838d8e16fbf3af0b4b58e9f0df`:
+`FiltersView.java` offers Links (`inputMessagesFilterUrl`) and Files
+(`inputMessagesFilterDocument`) beside Media, Music and Voice. Telegram
+searches on its server (`messages.searchGlobal`); AgentNet's relay holds
+only ciphertext, so each device searches what it stores and nothing goes
+to the relay.
+
+Reused: the chat list's existing search box, its 120 ms debounce and
+two-character minimum, `usePagedChoices` paging, and `store.open` with
+`focus`, which already scrolls to and flashes a message. Office inherits
+Comic's chat list. No schema step: a bounded scan of the stored turns
+(`internal/client/search.go`) proposes candidates, and each one is
+confirmed through the chat's own view (`internal/ui/livesearch.go`), so
+only what the chat shows now is found. The browser engine searches each
+chat's and thread's own view the same way (`static/engine.mjs`).
+
+| Control or state | Expected local feedback and result |
+| --- | --- |
+| Typing two or more characters in **Search chats and messages** | Matching chats appear at once; a **Messages** section follows with "Searching messages…", then hits newest first: avatar, chat (and topic) title, date, "Sender: text" with every query word marked. Every word must match, case-insensitive, Cyrillic too; part of a URL finds its link. |
+| **All** / **Links** / **Files** chips (`aria-pressed`) | Narrow at once: Links lists messages with a web link that match; Files matches file names (not file contents). Links and Files hide chat rows; an empty narrow says "No links match …" or "No files match …". Closing search resets to All. |
+| Click a message hit | Opens its chat (or agent topic) at that message, scrolled into view and flashed, even far above the newest messages. |
+| **Enter** in the search box | Opens the first chat when chats are listed, otherwise the first message hit. |
+| **ArrowDown** / **ArrowUp** | Move from the box through the chat rows into the message hits and back. |
+| **Show more messages/links/files** | Loads the next 20 hits after the current last one. |
+| **Try again** | Repeats a failed page. |
+| Deleted message, deleted chat, edit's old text | Not found; an edited message matches its current text. |
+
+Tests:
+
+- `TestLiveSearchMessages`: real store and relay. Covers a YouTube URL, part of a URL, the Links filter, an edit's new and old text, a deleted message, a file name (and that its contents are not searched), received Cyrillic text, a device-thread hit, newest-first order, paging one at a time, a deleted group chat, and refused queries. Every scope is covered: a group, a named topic (the hit carries `topic` and `topic_title`), a reply, a question to the peer's agent and the answer received, and a device thread.
+- `TestBrowserEngineSearch`: the same cases in the browser engine against a real relay.
+- `TestSearchMessagesRendered`: real daemon, Chromium, Comic and Office at 1280 px and 390 px. It types "youtube" and sees two hits with the newer one first and the query marked, then chooses **Links** and sees one hit. It then opens the link by click and by Enter, and the chat shows the link 60 messages above the newest. The Enter cases also walk ArrowDown from the box through the matching chat row into the hits and ArrowUp back, choose **Files** ("No files match “youtube”."), and page "pallets" from 20 to 40 hits with **Show more messages**. They also fail one search page (a routed 500), see the alert and recover with **Try again**. The click cases also open a hit in a named topic: the hit names the topic, and the topic opens at that message. All eight cases passed. Across the runs, hits appeared 49–123 ms after typing.
+- A mutation check passed: removing `focus` from the hit's open made the rendered test fail.
+
+Measured on the native path (`TestSearchMeasure`, opt-in with
+`AGENTNET_SEARCH_MEASURE=1`). Each run is one search with no HTTP or
+rendering. "Normal" means a store the size of the real ThinkPad one:
+about 12,000 chat turns among 75,000 rows, mostly history carriers. The
+test seeds 6,000 turns and 60,000 carriers; 10x seeds ten times that.
+
+| History | Run | "youtube" (6 hits) | "pallets dock" (20 hits, more) | no match |
+| --- | --- | --- | --- | --- |
+| Normal | cold | 0.20 s | 0.28 s | 0.03 s |
+| Normal | warm | 0.03 s | 0.04–0.05 s | — |
+| 10x | cold | 2.6 s | 4.2 s | — |
+| 10x | warm | 0.38–0.51 s | 0.61 s | 0.53 s |
+
+Local feedback (chat rows and "Searching messages…") is shown before the
+host answers. It was measured rendered only with the 62-message chat above;
+at 10x only the provider was timed. The message hits meet the 1100 ms budget
+at normal size, cold and warm, and at 10x once warm. **The first search over
+10x history misses it: 2.6–4.2 s**, spent building two 30,000-turn chat
+views for the first time. The scan itself takes 0.03 s at normal size and
+about 0.5 s at 10x, so a full-text index would not remove that cost and was
+not added. That build holds no lock: the view cache's mutex guards only its
+map, and SQLite reads do not block writes, so overview, open and send are not
+held behind it. The server keeps 16 chat views. A search with hits in more
+chats than that rebuilds some views every time. A page confirms at most 400
+candidates once it has a hit, and never returns an empty page with more
+after it.
+
+Not verified here: a real Android device and WebKitGTK/WebView2. A browser
+or phone engine searches only the history it holds, which may be a recent
+window. The demo has no message search.
+
+## HTML file viewer — unreleased, December 1, 2026
+
+Counterpart (closed source; seen in Sergey's screenshot of December 1, 2026,
+otherwise unverified): Slack's file viewer is a large overlay over the
+channel. Its header shows the sender's avatar and name, "7 minutes ago ·
+filename", Download and a "…" menu. The rendered file fills the body, an
+arrow moves to the next file, and X or Esc closes it. Owner decision (Sergey,
+2026-12-01): HTML files open inside the app like this. The page is offline by
+default. "Load online content" reopens that one file with internet access,
+and while blocked the sender must not learn that the file was opened.
+Follow-up owner decision (Sergey, 2026-12-01, "Scripts off until button"):
+offline, the file's scripts are off too, because WebRTC, which no policy
+governs, lets a script signal out. "Load online content" turns on both the
+file's scripts and internet access, for that file only.
+
+Reused: the existing full-screen viewer (`ui/ImageViewer.tsx`: base-ui
+Dialog in the skin's portal, `useModal`, focus return to the opener, header
+layout, Previous/Next with the arrow keys). Also reused: the conversation
+header's More menu (`Conversation.header.tsx`), the message's
+`AgentAvatar`/`PersonAvatar` and `whoWrote` sender, the file chip's Download
+link, and the chat's own external-link path. Links use `target="_blank"`
+(Tauri `on_new_window`, then the system browser), and `_self` on Android
+(`shouldOverrideUrlLoading` with a gesture, then `ACTION_VIEW`), as
+`YouTubePreview.tsx` does.
+
+AgentNet adaptation: the file never runs in the app page. The viewer frames
+a fixed same-origin frame document, which frames the host's sandboxed shell
+(`static/htmlview.go`); the page posts the decoded text once. The frame
+document exists because the page's own `frame-src` allows the YouTube player
+(and Google sign-in on a relay): a file navigating its frame there would pass
+the page's check and reach the desktop's `allow_navigation`, which opens
+outside URLs in the system browser. The frame document's `child-src 'self'`
+holds every such navigation. Clicked links come back as an offer, which opens only from a real
+"Open in browser" link. Next/Previous step through the same message's HTML
+files only. Android shows no online option, because its WebView refuses
+every outside request (`WebPolicy.kt`), so on Android a file's scripts never
+run: it shows the file's text, tables, layout, inline styles and `data:`
+images only.
+
+| Control or state | Required local behavior | Evidence |
+|---|---|---|
+| `file.html.view` | View opens the overlay at once with "Loading page…", before the bytes are fetched and decrypted | `TestHTMLViewerRendered` holds the file for 600 ms. Click to visible dialog: 86/80 ms (Comic 1440/390), 55/49 ms (Office 1440/390) |
+| `file.html.render-offline` | Offline, the file's text, layout and inline styles render with UTF-8 intact, and its scripts do not run. The notice reads "Offline view: scripts and internet content are off. Load online content to run them." | Same test: `rgb(10, 20, 30)` and "€" inside the frame; the report's script left "pending" and set nothing. With offline `script-src 'unsafe-inline'` swapped in, the test fails |
+| `file.html.hostile-offline` | None of the hostile page's scripts run: inline, event handler attributes or a nested `srcdoc` frame's. Its remote img/CSS `@import`/font/video/prefetch, nested remote frame and meta refresh: zero requests reach the network, and zero WebRTC packets leave. The app page does not navigate | Same test counts route-level requests for the whole context, popups included (CDP also lists policy-blocked loads, which never leave), engine WebSocket creation, and UDP packets at a local STUN listener the page's WebRTC (inline, handler and `srcdoc`) aims at: 0 offline. The meta refresh ends on Chromium's blocked page (`chrome-error:`), held by the frame document's `child-src 'self'` |
+| `file.html.fragment-link` | `#anchor` links scroll inside the page and are not offered | Same test: `scrollY > 0`, no offer |
+| `file.html.link-offer` | A clicked outside link shows "This page links to …" and opens nothing. A link clicked by the file's own script offers nothing | Same test: zero requests until Open, and a scripted click shows no offer |
+| `file.html.link-open` | "Open in browser" opens exactly that link | Same test: one popup request, `https://outside.invalid/page` |
+| `file.html.link-dismiss` | Dismiss removes the offer | Same test |
+| `file.html.download` | Download saves the original bytes under the file's name | Same test compares the saved file |
+| `file.html.next` / `file.html.previous` | Arrows step through the message's HTML files. Next sits at the right edge, on screen | Same test checks position, title and the newly loaded page |
+| `file.html.load-online` | The notice button and the More menu item reopen this file with its scripts on and `https:` subresources and `wss:` sockets allowed, still as an opaque origin. The notice reads "Scripts and internet content are on: this page can reach the internet, and its sender may learn it was opened." Navigations, popups and outside frames stay held | Same test: the scripts run with cookie, storage, parent and `top` unreachable, origin `null`, no `window.open`, no Tauri or Android bridge. The pixel, fetch, `wss://` socket and 4 STUN packets reach the network; `top`/`self`/`refresh`/`form`/`open`/`blank`/`frame` do not. Online, the form post is held first and replaces the frame, so the player URL held online is shown by the WebKitGTK probe only. |
+| `file.html.block-online` | More → Block online content reopens the file offline, scripts off | Same test: no request and no new WebRTC packet after reopening |
+| `file.html.reopen-offline` | Closing and opening again starts offline, scripts off | Same test |
+| `file.html.close` / `file.html.escape` | X closes. Esc closes, including while focus is inside the page (the shell forwards Escape) | Same test presses Escape after clicking inside the frame |
+| `file.html.shell-top-level` | Opening `/html-view` or `/html-view-online` directly is still sandboxed: origin `null`, no cookie, no storage, empty body. Opening `/html-frame` directly frames nothing | Same test. `TestDaemonHTMLViewShell` checks the shell needs no session and keeps the Host check. `TestRelayHTMLViewShell` checks the exact policy through the Google and workspace CSP wrappers, and that only the exact paths can be framed |
+
+Rendered evidence: Chromium (`/usr/bin/chromium`), Comic and Office, 1440 px
+desktop and 390 px touch. Screenshots were inspected at both widths.
+
+WebKitGTK 2.54.1 engine probe (python `gi` WebKit2 4.1 under a private
+broadwayd, ephemeral context; the real frame document, shell bytes and
+policies behind a parent page with the daemon's frame policy; not the Tauri
+app). Offline, the file was written into the shell (its meta refresh to a
+same-origin path loaded) while none of its scripts ran: inline, event
+handler or nested `srcdoc`. Online, the inline and `srcdoc` scripts ran and
+the report's script saw origin `null` with cookie, storage and the parent
+unreachable. The hostile page's offline run started zero `leak.invalid`
+loads. Before the frame document existed, a file navigating
+to the YouTube player URL passed the page's `frame-src`, fired
+`decide-policy` and loaded. With it, `decide-policy` fired for no outside
+URL (player URL, self navigation, form, meta refresh, top, popup), offline
+or online, so the desktop's `allow_navigation` never sees them and cannot
+hand them to the system browser. Online, only the subresources loaded.
+
+WebRTC, and why scripts are off offline: a file's script can create an
+`RTCPeerConnection` and send STUN packets to a server it names; no CSP
+governs that. With scripts on, four UDP packets from the offline viewer
+reached a local listener in Chromium. Removing the constructor in the shell
+did not close it: a `srcdoc` frame, which no `child-src` blocks, runs its
+own script with a fresh `RTCPeerConnection`. So the offline shell's
+`script-src` allows only its own bootstrap, by hash; nested `srcdoc`,
+`data:` and `blob:` frames inherit that policy. STUN packets were counted
+in Chromium only; in WebKitGTK the probe shows that no script runs offline,
+which WebRTC needs.
+
+Not verified:
+- the Tauri app itself and Android, on a device or emulator;
+- Windows WebView2: wry injects Tauri's invoke script into every frame
+  there, so it is unverified whether the frame could reach IPC. The custom
+  protocol (`http://ipc.localhost`) is blocked by both shell policies; the
+  `postMessage` fallback from an iframe is unverified;
+- DNS prefetch/preconnect, which no CSP governs in Chromium (the shell sends
+  `X-DNS-Prefetch-Control: off`), so request counting cannot see them;
+- a trusted link click in WebKitGTK.
+
+In WebKitGTK the frame can post to a registered
+`window.webkit.messageHandlers.ipc`. Tauri rejects a call without its invoke
+key, and on Linux that key exists only in main-frame scripts.
+
 ## MEL-867 reply to an agent in a DM or group
 
 Telegram routes a group reply to the addressed bot under Privacy Mode, even
@@ -1881,6 +2059,57 @@ the held refresh to the preselected picker took 112–200 ms. The four
 collapsed/expanded pairs were inspected. The fixture uses a synthetic host.
 Native engines, live invite delivery and full release qualification were
 outside this run.
+
+## In this chat as a compact members list — December 1, 2026
+
+Owner: "sidebar is also horrible ux" and "I have 13 agents here, why do I
+have to scroll for a minute to see them all?" (the "My agents" chat).
+
+Counterparts: Telegram Desktop at [`5ff61571`](https://github.com/telegramdesktop/tdesktop/blob/5ff61571/Telegram/SourceFiles/boxes/peers/edit_participants_box.cpp)
+lists group members as one row each (photo, name, one status line). Row
+actions such as Remove live behind the row
+(`ParticipantsBoxController::rowContextMenu`), not on the row. Slack's
+channel member list (closed source; observed, not inspected) works the
+same way: avatar, name and status, with actions on the member's profile.
+AgentNet keeps its own room component and replaces each tall card with such
+a row (`RoomPanel.rows.tsx`). Comic and Office share it in the desktop panel
+and the phone sheet.
+
+Duplicates: one agent in several topics has one participation per topic
+(`participationtopic.go`: a different scope is a distinct, signed record).
+Main's grouping (`RoomPanel.model.ts` `byAgent`, keyed on host address and
+agent id) shows it once and lists its topics. The header counts distinct
+agents. No record is merged in data. Each topic keeps its own What it saw
+and Remove. "My agents" had 13 active participations for 4 agents because
+`agentnet ask --from-agent` opens a topic per native session. The timeline
+repeated every topic's invite and join records in Main flow because event
+rows never carried a topic. They now carry the participation's signed topic
+(`livedm.go` `scopedEventTopics`), so a topic agent's records show in that
+topic and Main keeps only Main's.
+
+| Control | Immediate local feedback | Result and recovery | Rendered case |
+|---|---|---|---|
+| Agent or guest row | Opens or closes the row in place (chevron turns) | A closed row shows avatar, name, device and one line: offline or working, "Runs outside this group", who invited a group member agent (when it was not you), its topics and since when. A record that needs attention shows its warning in red instead. | `TestRoomMembersRendered` opens the 6-topic Pi row. `TestP6GroupAgentsRendered` reads the inviters, device, offline queue and outside-host flag. |
+| Open row: state text | Shown once per row | The agent's state text (for example "Member of this group…" or the outside-host disclosure, "that device receives every new message and file here until the agent is removed"). Never repeated per topic. | `TestP6GroupAgentsRendered` (healthy state not red; outside disclosure), `TestOwnInviteBrowserHostJourney` (active member row). |
+| What it saw, per topic (eye) | Opens that participation's What it saw sheet | Read only. | `TestRoomMembersRendered` opens "What Your Pi saw in Task from Claude". |
+| Remove agent / Dismiss, per topic (hand) | Its button turns "Removing…"/"Dismissing…" (disabled) at once; other rows stay usable | Ends only that topic's participation. A refusal restores the button with its reason. | `TestRoomMembersRendered` (write for pid `pibezos-1` only), `TestAgentDismissalsRendered` (three in a row, refusal, late refusal). |
+| Remove from all topics / Dismiss from all topics | Same pending state on each topic | Ends every participation of that agent in this chat. | `TestPastAgentsRendered` ("one Dismiss ends every topic invitation of that agent"). |
+| Leave (a guest's own row) | Disabled while the room is busy | Unchanged behaviour. | Existing guest checks. |
+| About agents and guests here | Opens or closes the note | The explanations each card used to repeat, said once. | `TestRoomMembersRendered` checks the text appears once. |
+
+Executed on Linux Chromium with a synthetic host. "My agents" has 13 active
+participations (Claude in 6 topics, Pi·Bezos in 6, Codex in 1, Pi in Main)
+plus a dismissed one. "Ten agents" has 10 agents in 2 topics each. Comic and
+Office ran at 1366 × 768 and 390 × 844, and all four cases passed. Results:
+4 rows and header "Agents 4"; the 6-topic line; one row ≤ 52 px; all ten
+rows of "Ten agents" visible without scrolling at 1366 × 768; no sideways
+overflow. Opening a row took 40–45 ms. A Remove reached the daemon write in
+40–45 ms (both under 1100 ms). The updated dismissal, past-agents, P6 group,
+own-invite, group-parity and related room checks (20 rendered tests) pass.
+Images inspected: closed, open and ten-agent views in both skins at both
+widths, and the outside-member view at 390.
+Not covered: native WebKitGTK/WebView2/Android webviews; real hosts; full
+release partitions (left to Zenbook).
 
 ## Big received files wait for a tap — unreleased, November 1
 
@@ -5117,3 +5346,83 @@ the chat update deletes one message and removes the other. The open sheet
 loses both navigation buttons and the topic menu drops its pending entry.
 The four fixtures cover group and direct-agent views at 390 and 1280 px
 on Linux Chromium.
+
+## Message rail beside the conversation (owner, 2026-11-27 and 2026-12-01)
+
+Sergey asked for "the sidebar scroller, like in T3": a slim rail of ticks at
+the conversation's left edge. Reused from T3 Code's timeline minimap at
+[`03e9365d`](https://github.com/pingdotgg/t3code/tree/03e9365d37f4ca3bf90e73046b50dc63bc589345)
+(MIT): `apps/web/src/components/chat/TimelineMinimap.tsx` (one button over
+the rail; the pointer's height picks the item; ArrowUp/ArrowDown/Home/End move
+a roving item; Enter/Space select; a display-only card beside the strip),
+`timelineMinimapItems.ts` (bounded plain-text previews, built only for the
+active item) and `MessagesTimeline.logic.ts` (8 px natural spacing, strips
+closer than 5 px merge, pointer-to-item and item-to-strip math, in-view
+state written straight to each strip's data attribute without a render).
+The code was reimplemented, not copied.
+
+AgentNet adaptations (`features/Conversation.rail.tsx`, mounted by
+`Conversation.timeline.tsx`, so DMs, groups and agent chats in the current
+topic all get it):
+- **Ticks and card.** One tick per message row; service events are skipped.
+  The card shows the author, the message's first line, and up to three lines
+  of the next message by someone else (the reply). With no reply, it shows the
+  message's later lines. Text goes through the preview projection
+  (`previewText(plain(maskSpoilers(shownText(m))))`). Spoilers are masked over
+  the whole text before the 1,500-character cut. Raw HTML stays literal text.
+  A deleted message is titled "Deleted message"; an attachment-only message
+  is titled by its file names.
+- **Rows cover all loaded history.** Ticks cover every message held for the
+  chat, mounted or not. The rail's jump reuses the timeline's quote-link jump,
+  keyed to the store's `open.focus`/`focusSeq` navigation context. A tick
+  outside the mounted rows first replaces them with a page around its message,
+  as Latest does, so a jump across 6,400 messages mounts 24 rows. Earlier and
+  Later messages remain the way to load more.
+- **Deviation from the brief: no `store.open`.** On the already open chat,
+  `store.open` restarts the unread landing, dismisses the message landing and
+  refetches the chat. A rail click needs none of these.
+- **No layout reads on scroll.** One IntersectionObserver over mounted rows
+  and a child-list MutationObserver feed a frame-coalesced write of
+  `data-in-view`. Lit strips are longer and darker, changing only transform
+  and opacity. A hovered or focused strip is longest.
+- **Placement.** The rail sits in the gutter when at least 44 px is free.
+  Office's column fills a laptop pane, so there the column gets a 40 px left
+  inset (`data-rail="pad"`) and the rail never covers avatars or bubbles.
+- **Touch and narrow screens: hidden.** The rail shows only with a fine
+  pointer at 640 px and wider (T3 also hides it without a fine pointer). A
+  390 px phone has no gutter, and a rail would take width from every message.
+  Touch already has momentum scrolling, Latest and the Earlier/Later controls.
+- **Keyboard.** The rail is one tab stop with the global `:focus-visible`
+  outline. Focus shows the card for the first message in view. Arrows, Home
+  and End move it, Escape hides it, and Enter or Space jumps while focus stays
+  on the rail. A wheel over the rail scrolls the messages.
+
+| Control | Immediate local feedback | Confirmed / failed | Rendered check |
+| --- | --- | --- | --- |
+| Rail hover (pointer, Comic and Office) | Card with author, first line and reply; the hovered strip lengthens | Local only | `TestMessageRailRendered` |
+| Rail click | Target message scrolled into view and flashed; its strip lit | Local only; a far tick mounts one page | `TestMessageRailRendered` |
+| Rail keyboard: focus, arrows, Home/End, Escape, Enter, Space | Focus ring; card follows the roving tick; Enter/Space jump with focus kept | Local only | `TestMessageRailRendered` |
+
+`TestMessageRailRendered` (Linux Chromium, DPR 2, packaged skins) runs Comic
+and Office at 1440 and 390 CSS px. It uses a people-only DM with 640 (normal)
+and 6,400 (10x) messages, a three-person group and a local agent chat. Input
+to visible feedback, including up to one polling frame:
+
+| Skin, history | Hover → card | Click → target in view | Enter | Space | Rows after far jump | Scroll frame p50 / max |
+| --- | --- | --- | --- | --- | --- | --- |
+| Comic, normal | 5 ms | 59 ms | 8 ms | 18 ms | 24 | 17 / 31 ms |
+| Comic, 10x | 39 ms | 140 ms | 54 ms | 54 ms | 24 | 17 / 38 ms |
+| Office, normal | 15 ms | 176 ms | 61 ms | 101 ms | 24 | 17 / 72 ms |
+| Office, 10x | 35 ms | 151 ms | 127 ms | 121 ms | 24 | 17 / 42 ms |
+
+At 390 px the rail is hidden, no inset is added and the page does not
+overflow. The check also covers: the rail stays clear of every bubble; strips
+never exceed the rail (85 in Comic, 92 in Office at 900 px); the latest
+message's strip is lit at the bottom and the first one's after the jump; a
+spoiler stays hidden; `<img onerror>` stays literal and never runs; the
+deleted and attachment-only titles; the group and agent-chat cards; no page
+errors.
+
+Not run: WebKitGTK, WebView2 and Android WebView. A cold first view and a
+concurrent sync during the jump were not measured separately; the rail uses
+the timeline's existing jump.
