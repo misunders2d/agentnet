@@ -4,7 +4,7 @@ const bytes = text => new TextEncoder().encode(text);
 assert.equal(previewText('report.txt', bytes('Exact text\n<script>window.attacked=true</script>')), 'Exact text\n<script>window.attacked=true</script>');
 assert.equal(previewText('notes.md', bytes('Привет 👋')), 'Привет 👋');
 assert.equal(previewText('empty.txt', new Uint8Array()), '');
-for (const name of ['page.html', 'picture.svg', 'archive.zip', 'report.pdf']) {
+for (const name of ['page.html', 'picture.svg', 'archive.zip', 'report.pdf', 'table.csv']) {
   assert.equal(textPreviewName(name), false);
   assert.throws(() => previewText(name, bytes('text')), /does not support/);
 }

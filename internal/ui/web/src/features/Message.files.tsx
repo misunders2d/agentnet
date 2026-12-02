@@ -2,10 +2,12 @@
 // view, and only when their bytes are a picture), everything else as a chip
 // with name, size and Download. Files come checked and decrypted from
 // host.file; a download is a link the browser saves where it saves things,
-// so nothing here claims where the file went. HTML opens only in the
+// so nothing here claims where the file went. SVG shows only as a picture
+// (a PNG drawn from it, never the SVG itself: Message.files.svg.ts); CSV and PDF open
+// in a viewer from Preview (Message.files.preview.tsx); HTML opens only in the
 // sandboxed viewer (Message.files.html.tsx), never in this page.
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { IconDownload, IconFile, IconFileText, IconFileZip, IconPhoto, IconCloudDownload, IconMovie, IconPlayerPlayFilled, IconLoader2, IconMusic } from "@tabler/icons-react";
+import { IconDownload, IconFile, IconFileText, IconFileZip, IconFileTypePdf, IconFileTypeCsv, IconFileTypeSvg, IconPhoto, IconCloudDownload, IconMovie, IconPlayerPlayFilled, IconLoader2, IconMusic } from "@tabler/icons-react";
 import { errorText, type Api, type FileProgress } from "../api";
 import { useStore } from "../store";
 import { useApp } from "../context";
@@ -20,23 +22,29 @@ import { openPictureEditor, sniffVideo } from "../pictures.mjs";
 import { isThreadMsg, shownText, type AnyMsg } from "./Message.model";
 import { SaveToDrive } from "./Drive";
 import { previewText, textPreviewName, TEXT_PREVIEW_LIMIT } from "./Message.files.text";
+import { SVG_PICTURE_LIMIT, svgName, svgPicture, svgProblem } from "./Message.files.svg";
+import { FilePreview, viewerKind } from "./Message.files.preview";
 import { Markdown } from "./Markdown";
 import { interleaveMp4 } from "./video-interleave";
 import { capturePoster } from "./video-poster";
 import { ALBUM_WIDTH, groupRanges, layoutMediaGroup, validRatio, type GroupKind } from "./Message.groups";
 import { youtubeLinks, youtubePreviewID, youtubeTitle } from "../youtube";
 import { YouTubeMessageCard } from "./YouTubePreview";
-import { HtmlSender, HtmlViewButton } from "./Message.files.html";
+import { HTML_VIEW_LIMIT, HtmlSender, HtmlViewButton, htmlViewName } from "./Message.files.html";
 import type { Who } from "./Message.model";
 
 interface FileItem { index: number; name: string; size: number; openable: boolean; availability?: string; note?: string; fetch?: string }
 
-const pictureName = /\.(png|jpe?g|gif|webp)$/i;
+const pictureName = /\.(png|jpe?g|gif|webp|svg)$/i;
+// An SVG over its limit is a file row from the start: it is never fetched to show.
+const isPicture = (f: FileItem) => pictureName.test(f.name) && !(svgName.test(f.name) && f.size > SVG_PICTURE_LIMIT);
 const videoName = /\.(mp4|m4v|mov|webm|ogv|ogg)$/i;
 const INLINE_VIDEO_LIMIT = 16 * 1024 * 1024;
 // The Linux app's webview (and GNOME Web): WebKitGTK, not Chromium or Android.
 const webkitGTK = typeof navigator !== "undefined" && /\bLinux\b/.test(navigator.userAgent) && /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Android/.test(navigator.userAgent);
 
+// sniff names the picture type of raster bytes; SVG is checked by name and
+// text (pictureBlob), never sniffed from bytes.
 function sniff(b: Uint8Array): string {
   const at = (i: number, s: string) => [...s].every((c, j) => b[i + j] === c.charCodeAt(0));
   if (b.length >= 8 && b[0] === 0x89 && at(1, "PNG\r\n\x1a\n")) return "image/png";
@@ -45,6 +53,24 @@ function sniff(b: Uint8Array): string {
   if (b.length >= 12 && at(0, "RIFF") && at(8, "WEBP")) return "image/webp";
   return "";
 }
+
+// svgProblems: why an SVG did not show as a picture, by pictureKey (its file
+// row says so). Cleared with the pictures.
+const svgProblems = new Map<string, string>();
+// pictureBlob is what a file shows as a picture, or undefined when it is not
+// one: the bytes as sent, typed by their own signature, or for an SVG a PNG
+// drawn from it (never the SVG: Message.files.svg.ts).
+async function pictureBlob(m: AnyMsg, f: FileItem, b: Uint8Array): Promise<Blob | undefined> {
+  if (!svgName.test(f.name)) {
+    const type = sniff(b);
+    return type ? new Blob([b as BlobPart], { type }) : undefined;
+  }
+  const problem = svgProblem(b);
+  const drawn = problem ? { problem } : await svgPicture(b);
+  if ("problem" in drawn) { svgProblems.set(pictureKey(m, f), drawn.problem); return undefined; }
+  return drawn.png;
+}
+const asSent = (b: Uint8Array) => URL.createObjectURL(new Blob([b as BlobPart], { type: "application/octet-stream" }));
 
 function filesOf(m: AnyMsg): FileItem[] {
   if (isThreadMsg(m)) return (m.files || []).map((f, i) => ({ index: f.index ?? i, name: f.name, size: f.size, openable: f.openable, availability: f.availability, note: f.note, fetch: f.fetch }));
@@ -85,7 +111,7 @@ function kindOf(m: AnyMsg, f: FileItem, broken: Set<string>): GroupKind {
   const shown = st === "open" || (!!m._local && st === "sent");
   const key = pictureKey(m, f);
   if (shown && videoName.test(f.name)) return "media";
-  if (shown && pictureName.test(f.name) && !notPictures.has(key) && !broken.has(key)) return "media";
+  if (shown && isPicture(f) && !notPictures.has(key) && !broken.has(key)) return "media";
   if (audioName.test(f.name)) return "music";
   return "file";
 }
@@ -114,7 +140,7 @@ export function MessageFiles({ m, className = "mt-1.5", who = null }: { m: AnyMs
   const kinds = files.map(f => kindOf(m, f, broken));
   const groups = groupRanges(kinds).map(g => ({ ...g, files: files.slice(g.from, g.till) }));
   const album = viewer ? groups.find(g => g.album && g.kind === "media" && g.files.some(f => f.index === viewer.index)) : undefined;
-  const lone = viewer && !album ? files.find(f => f.index === viewer.index && pictureName.test(f.name) && standing(m, f) === "open" && !notPictures.has(pictureKey(m, f)) && !broken.has(pictureKey(m, f))) : undefined;
+  const lone = viewer && !album ? files.find(f => f.index === viewer.index && isPicture(f) && standing(m, f) === "open" && !notPictures.has(pictureKey(m, f)) && !broken.has(pictureKey(m, f))) : undefined;
   const shown = album?.files || (lone ? [lone] : []);
   const selected = viewer ? shown.findIndex(f => f.index === viewer.index) : -1;
   // A removed or no longer openable attachment closes its viewer.
@@ -137,7 +163,7 @@ export function MessageFiles({ m, className = "mt-1.5", who = null }: { m: AnyMs
         return g.files.map(f => {
           const fileKey = pictureKey(m, f);
           const open = standing(m, f) === "open";
-          const picture = open && pictureName.test(f.name) && !notPictures.has(fileKey) && !broken.has(fileKey);
+          const picture = open && isPicture(f) && !notPictures.has(fileKey) && !broken.has(fileKey);
           return <Fragment key={fileKey}>
             {picture ? <Picture m={m} f={f} onFailed={notPicture => failed(fileKey, notPicture)} onOpen={opener => setViewer({ index: f.index, opener })} /> :
               <div className="min-w-0 space-y-1">
@@ -314,17 +340,21 @@ function FileColumn({ m, files, music }: { m: AnyMsg; files: FileItem[]; music: 
   );
 }
 
-// useFileBytes fetches one file into an object URL, freed when the message goes.
+// useFileBytes fetches one file into object URLs, freed when the message
+// goes: url holds the bytes as sent (to save), picture what it shows as a
+// picture ("" when it is not one; for an SVG, a PNG drawn from it).
 function useFileBytes() {
   const store = useApp();
   const urls = useRef<string[]>([]);
   useEffect(() => () => { urls.current.forEach((u) => URL.revokeObjectURL(u)); }, []);
   return async (m: AnyMsg, f: FileItem) => {
     const { bytes: b } = await store.api.file(m.id, f.index, m.dir);
-    const type = sniff(b);
-    const url = URL.createObjectURL(new Blob([b as BlobPart], { type: type || "application/octet-stream" }));
+    const shown = await pictureBlob(m, f, b);
+    const url = shown && !svgName.test(f.name) ? URL.createObjectURL(shown) : asSent(b);
+    const picture = !shown ? "" : svgName.test(f.name) ? URL.createObjectURL(shown) : url;
     urls.current.push(url);
-    return { url, picture: !!type, bytes: b };
+    if (picture && picture !== url) urls.current.push(picture);
+    return { url, picture, bytes: b };
   };
 }
 
@@ -348,7 +378,8 @@ function save(url: string, name: string, into: HTMLElement) {
 // Picture uses it. clearPictures frees them all (unmount). warmPictures
 // fetches the newest pictures of a conversation about to open.
 const PICTURES_KEPT = 48;
-type Pic = { url: string; blob?: Blob; picture: boolean; ratio?: number; youtube?: string };
+// url is what shows; download, when set, the bytes as sent (an SVG's).
+type Pic = { url: string; download?: string; blob?: Blob; picture: boolean; ratio?: number; youtube?: string };
 const pictures = new Map<string, Pic>();
 const fetchingPics = new Map<string, Promise<Pic>>();
 const inUse = new Map<string, number>(); // mounted Pictures per key
@@ -356,7 +387,8 @@ const pictureKey = (m: AnyMsg, f: FileItem) => m.id + "\n" + f.index + "\n" + m.
 
 export function clearPictures() {
   notPictures.clear();
-  for (const p of pictures.values()) URL.revokeObjectURL(p.url);
+  svgProblems.clear();
+  for (const p of pictures.values()) { URL.revokeObjectURL(p.url); if (p.download) URL.revokeObjectURL(p.download); }
   pictures.clear();
   fetchingPics.clear();
   for (const p of posters.values()) if (p.url) URL.revokeObjectURL(p.url);
@@ -364,13 +396,14 @@ export function clearPictures() {
   fetchingPosters.clear();
 }
 
-function keep<T extends { url: string }>(map: Map<string, T>, key: string, p: T) {
+function keep<T extends { url: string; download?: string }>(map: Map<string, T>, key: string, p: T) {
   map.set(key, p);
   for (const [k, old] of map) {
     if (map.size <= PICTURES_KEPT) break;
     if (inUse.get(k)) continue; // on screen: kept until it is not
     map.delete(k);
     if (old.url) URL.revokeObjectURL(old.url);
+    if (old.download) URL.revokeObjectURL(old.download);
   }
 }
 const rememberPicture = (key: string, p: Pic) => keep(pictures, key, p);
@@ -422,11 +455,11 @@ function fetchPicture(api: Api, m: AnyMsg, f: FileItem): Promise<Pic> {
   if (have) return Promise.resolve(have);
   let p = fetchingPics.get(key);
   if (!p) {
-    p = api.file(m.id, f.index, m.dir).then(({ bytes: b }) => {
-      const type = sniff(b);
-      const blob = new Blob([b as BlobPart], { type: type || "application/octet-stream" });
-      const pic = { url: URL.createObjectURL(blob), blob: type ? blob : undefined, picture: !!type,
-        youtube: type === "image/jpeg" && youtubePreviewID(f.name) ? youtubeTitle(b) : undefined };
+    p = api.file(m.id, f.index, m.dir).then(async ({ bytes: b }) => {
+      const blob = await pictureBlob(m, f, b);
+      const svg = !!blob && svgName.test(f.name);
+      const pic: Pic = { url: blob ? URL.createObjectURL(blob) : asSent(b), download: svg ? asSent(b) : undefined, blob, picture: !!blob,
+        youtube: blob?.type === "image/jpeg" && youtubePreviewID(f.name) ? youtubeTitle(b) : undefined };
       if (fetchingPics.get(key) === p) rememberPicture(key, pic);
       return pic;
     }).finally(() => fetchingPics.delete(key));
@@ -456,7 +489,7 @@ function YouTubeAttachment({ m, f, id }: { m: AnyMsg; f: FileItem; id: string })
 export function warmPictures(api: Api, messages: AnyMsg[] | null | undefined, n = 4) {
   const want: [AnyMsg, FileItem][] = [];
   for (const m of [...(messages || [])].reverse()) {
-    for (const f of filesOf(m)) if (want.length < n && standing(m, f) === "open" && pictureName.test(f.name)) want.push([m, f]);
+    for (const f of filesOf(m)) if (want.length < n && standing(m, f) === "open" && isPicture(f)) want.push([m, f]);
     if (want.length >= n) break;
   }
   for (const [m, f] of want) fetchPicture(api, m, f).catch(() => {});
@@ -493,8 +526,8 @@ function MediaGallery({ m, f, inAlbum, opener, onClose, navigation }: {
   const src = result?.picture ? result.url : undefined;
   return <ImageViewer src={src} blob={result?.blob} nativeCopy={store.host.android?.copyImage} name={f.name} imageKey={key} loadFailed={result !== undefined && !src}
     onClose={onClose} opener={opener} navigation={navigation}
-    openInApp={src && store.api.host.platform === "daemon" ? () => store.api.openImage(m.id, f.index, m.dir) : undefined}
-    actions={src && <><Button icon={<IconDownload size={20} />} onClick={() => save(src, f.name, portal)}>Download</Button>
+    openInApp={src && store.api.host.platform === "daemon" && !svgName.test(f.name) ? () => store.api.openImage(m.id, f.index, m.dir) : undefined}
+    actions={src && <><Button icon={<IconDownload size={20} />} onClick={() => save(result?.download || src, f.name, portal)}>Download</Button>
       {hasPerson && <Button onClick={async () => {
         if (await openPictureEditor({ into: portal, src, save: png => store.api.setPersonPicture(png) })) await store.refetch();
       }}>Use as my picture</Button>}
@@ -817,6 +850,11 @@ function VideoFile({ m, f, inViewer = false }: { m: AnyMsg; f: FileItem; inViewe
   );
 }
 
+// A file row that opens a viewer is one button (as Slack's file rows); its
+// label shows only on wider screens.
+const rowButton = "-my-1 flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1 text-left hover:bg-sunken/60 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
+const rowLabel = (text: string) => <span aria-hidden="true" className="inline-flex min-h-11 shrink-0 items-center rounded-full bg-surface px-4 text-[15px] font-semibold text-ink stroke shadow-pop-sm max-sm:hidden">{text}</span>;
+
 function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: AnyMsg; f: FileItem; wrapName?: boolean; bare?: boolean; music?: boolean }) {
   const store = useApp();
   const hasPerson = useStore(store, s => s.overview?.person?.state === "self");
@@ -825,15 +863,19 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
   const [busy, setBusy] = useState(false);
   const [pictureURL, setPictureURL] = useState("");
   const [preview, setPreview] = useState<{ text: string; url: string } | null>(null);
+  const viewer = viewerKind(f.name);
+  const [viewing, setViewing] = useState(false);
   const st = standing(m, f);
   const download = useDownload(m, f);
   const waits = st === "open" && download.phase !== "here";
   const from = m.synced_from ? "your " + niceDevice(m.synced_from) : "the device it came from";
-  const Icon = music ? IconMusic : /\.(zip|tar|gz|tgz|7z|rar)$/i.test(f.name) ? IconFileZip : /\.(txt|md|csv|json|log|pdf|docx?)$/i.test(f.name) ? IconFileText : IconFile;
+  const Icon = music ? IconMusic : /\.(zip|tar|gz|tgz|7z|rar)$/i.test(f.name) ? IconFileZip : viewer === "pdf" ? IconFileTypePdf : viewer === "csv" ? IconFileTypeCsv
+    : svgName.test(f.name) ? IconFileTypeSvg : /\.(txt|md|json|log|docx?)$/i.test(f.name) ? IconFileText : IconFile;
+  const svgNote = svgName.test(f.name) && (f.size > SVG_PICTURE_LIMIT ? "too large to show (over 1 MiB)" : svgProblems.get(pictureKey(m, f)));
 
   const open = async () => {
     setBusy(true);
-    try { const opened = await load(m, f); if (opened.picture) setPictureURL(opened.url); save(opened.url, f.name, portal); }
+    try { const opened = await load(m, f); if (opened.picture) setPictureURL(opened.picture); save(opened.url, f.name, portal); }
     catch (e) { store.toast("Couldn’t open " + f.name + ": " + errorText(e), "error"); }
     setBusy(false);
   };
@@ -852,26 +894,38 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
     finally { if (store.isActive()) setBusy(false); }
   };
 
-  const row = (
-    <div className={"flex min-w-0 items-center gap-2.5 py-1.5 pl-2.5 pr-1 text-ink " + (bare ? "" : "rounded-xl border border-outline/25 bg-surface/80")}>
+  const previewable = st === "open" && !waits && (!!viewer || (textPreviewName(f.name) && f.size <= TEXT_PREVIEW_LIMIT));
+  // An HTML file's row opens the sandboxed viewer (Message.files.html.tsx).
+  const htmlRow = !previewable && st === "open" && !waits && htmlViewName(f.name) && f.size <= HTML_VIEW_LIMIT;
+  // A previewable row keeps its size on one line (the row is the button).
+  const about = <>
       <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-sunken text-text-2" aria-hidden="true"><Icon size={20} stroke={1.7} /></span>
       <span className="min-w-0 flex-1">
         <span className={"block text-[14px] font-semibold " + (wrapName ? "[overflow-wrap:anywhere]" : "truncate")} title={f.name}>{f.name}</span>
-        <span className="block text-[12px] text-muted tnum">
+        <span className={"block text-[12px] text-muted tnum" + (previewable || htmlRow ? " truncate" : "")}>
           {bytes(f.size)}
           {st === "requested" && " · asked " + from + " for it"}
           {st === "gone" && " · not available here"}
           {st === "sent" && " · sent, not kept here"}
           {f.note && " · " + f.note}
+          {st === "open" && svgNote && " · " + svgNote}
         </span>
       </span>
+  </>;
+  const row = (
+    <div className={"flex min-w-0 items-center gap-2.5 py-1.5 pl-2.5 pr-1 text-ink " + (bare ? "" : "rounded-xl border border-outline/25 bg-surface/80")}>
+      {previewable ? (
+        // The whole row opens the viewer, as in Slack. On a phone the row is
+        // the only Preview control, so the name and size keep the width.
+        <button type="button" disabled={busy} aria-label={"Preview " + f.name} onClick={() => { if (viewer) setViewing(true); else void showText(); }} className={rowButton}>
+          {about}{rowLabel("Preview")}
+        </button>
+      ) : htmlRow ? (
+        <HtmlViewButton m={m} f={f} className={rowButton}>{about}{rowLabel("View")}</HtmlViewButton>
+      ) : about}
       {st === "open" && !waits && (
-        <>
-        <HtmlViewButton m={m} f={f} />
-        {textPreviewName(f.name) && f.size <= TEXT_PREVIEW_LIMIT && <Button disabled={busy} aria-label={"Preview " + f.name} onClick={() => void showText()}>Preview</Button>}
         <button type="button" onClick={open} disabled={busy} aria-label={"Download " + f.name}
           className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken disabled:opacity-50"><IconDownload size={20} /></button>
-        </>
       )}
       <Sheet open={preview !== null} onOpenChange={(open) => { if (!open) setPreview(null); }} title={f.name} description={bytes(f.size)} wide
         footer={<Button variant="act" disabled={!preview} onClick={() => preview && save(preview.url, f.name, portal)}>Download</Button>}>
@@ -879,6 +933,8 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
           ? <Markdown spoilers="literal" text={preview?.text || ""} className="text-[14px] leading-relaxed" />
           : <pre className="whitespace-pre-wrap break-words text-[14px] [overflow-wrap:anywhere]">{preview?.text}</pre>}
       </Sheet>
+      {viewing && viewer && <FilePreview kind={viewer} name={f.name} size={f.size} load={() => load(m, f)}
+        onDownload={url => { if (url) save(url, f.name, portal); else void open(); }} onClose={() => setViewing(false)} />}
       {hasPerson && pictureURL && <Button onClick={async () => { if (await openPictureEditor({ into: portal, src: pictureURL, save: png => store.api.setPersonPicture(png) })) await store.refetch(); }}>Use as my picture</Button>}
       {st === "request" && (
         <button type="button" onClick={ask} disabled={busy} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold hover:bg-sunken disabled:opacity-50">

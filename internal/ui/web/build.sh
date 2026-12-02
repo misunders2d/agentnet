@@ -7,7 +7,8 @@
 #   style.css     Tailwind, compiled to one static file (in the skin's shadow tree)
 #   document.css  the rules that only work at document level: the fonts'
 #                 @font-face and Tailwind's @property registrations
-#   m/            fonts (OFL; Twemoji art CC-BY-4.0), emoji data and lazy media modules
+#   m/            fonts (OFL; Twemoji art CC-BY-4.0), emoji data and lazy media modules;
+#                 m/pdf/ the PDF viewer's pdf.js worker and image decoders (pdfjs-dist)
 # from src/ and the exact package graph in package-lock.json. Also writes
 # LICENSES.txt (every bundled package's license) and SHA256SUMS (exactly the
 # package's files, checked by the Go tests).
@@ -95,6 +96,12 @@ fi
 # emoji look the same on every device.
 cp "$here/fonts/twemoji.woff2" "$out/m/fonts/"
 cp node_modules/emojibase-data/en/data.json node_modules/emojibase-data/en/messages.json "$out/m/emoji/en/"
+# The PDF viewer's worker (Message.files.pdfjs.ts) and the JavaScript forms of
+# its JPEG 2000 and JBIG2 decoders: no WebAssembly, which the page's CSP and
+# the package's file types do not allow. Loaded only when a PDF is opened.
+mkdir -p "$out/m/pdf"
+cp node_modules/pdfjs-dist/build/pdf.worker.min.mjs node_modules/pdfjs-dist/wasm/openjpeg_nowasm_fallback.js \
+	node_modules/pdfjs-dist/wasm/jbig2_nowasm_fallback.js "$out/m/pdf/"
 # style.css, document.css and skin.json (package.mjs).
 node package.mjs "$work/tailwind.css" src/skin/document.css "$out" "$manifest"
 # The license of every bundled (non-dev) package, from the installed files.
@@ -103,11 +110,16 @@ const fs = require("fs"), path = require("path");
 const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
 let text = "Licenses of the packages bundled into the " + process.env.SKIN_NAME + " skin package (entry.mjs, style.css, document.css and m/), from package-lock.json." + (process.env.SKIN_ID === "comic" ? "" : " Built on AgentNet Comic (Apache-2.0); fonts in m/fonts come from the skin layer and carry their own licenses there.") + "\n";
 for (const [dir, p] of Object.entries(lock.packages)) {
-  if (!dir || p.dev || p.devOptional || !fs.existsSync(dir)) continue; // bundled packages only (optional ones absent here are not bundled)
+  // Bundled packages only. Optional ones (platform binaries, such as the
+  // @napi-rs/canvas pdfjs-dist uses in Node) are never bundled, installed or not.
+  if (!dir || p.dev || p.devOptional || p.optional || !fs.existsSync(dir)) continue;
   const name = dir.slice(dir.lastIndexOf("node_modules/") + "node_modules/".length);
   const lic = fs.readdirSync(dir).find((f) => /^licen[cs]e/i.test(f));
   text += "\n==== " + name + " " + p.version + " (" + p.license + ")\n\n" + (lic ? fs.readFileSync(path.join(dir, lic), "utf8").trim() : "(no license file shipped; see the package metadata)") + "\n";
   if (name === "mediabunny") text += "\nUnmodified Mediabunny source, including src/ and its MPL-2.0 license: " + p.resolved + "\n";
+  if (name === "pdfjs-dist") for (const [file, what] of [["LICENSE_PDFJS_OPENJPEG", "m/pdf/openjpeg_nowasm_fallback.js (pdf.js wrapper)"], ["LICENSE_OPENJPEG", "m/pdf/openjpeg_nowasm_fallback.js (OpenJPEG)"],
+    ["LICENSE_PDFJS_JBIG2", "m/pdf/jbig2_nowasm_fallback.js (pdf.js wrapper)"], ["LICENSE_JBIG2", "m/pdf/jbig2_nowasm_fallback.js (PDFium JBIG2)"]])
+    text += "\n---- " + what + ", " + file + "\n\n" + fs.readFileSync(path.join(dir, "wasm", file), "utf8").trim() + "\n";
 }
 text += "\n==== AgentNet Twemoji 15.0.3, m/fonts/twemoji.woff2 (OFL-1.1 font; CC-BY-4.0 Twemoji art), from twemoji-colr-font 15.0.3, see fonts/twemoji-patch.py\n\n" + fs.readFileSync(process.argv[2], "utf8").trim() + "\n";
 fs.writeFileSync(process.argv[1], text);

@@ -20,7 +20,7 @@
 // stay script-free.
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { IconChevronLeft, IconChevronRight, IconDotsVertical, IconDownload, IconExternalLink, IconFileTypeHtml, IconWorld, IconWorldOff, IconX } from "@tabler/icons-react";
 import { errorText } from "../api";
 import { useApp } from "../context";
@@ -79,13 +79,17 @@ function save(url: string, name: string, into: HTMLElement) {
   into.append(a); a.click(); a.remove();
 }
 
-/** View: the file chip's button that opens the viewer at once, before the bytes arrive. */
-export function HtmlViewButton({ m, f }: { m: AnyMsg; f: { index: number; name: string; size: number } }) {
+/** View: the file chip's button that opens the viewer at once, before the
+ * bytes arrive. With children it is the whole file row (Message.files.tsx),
+ * as Slack's file rows; the label stays "View <name>". */
+export function HtmlViewButton({ m, f, className, children }: { m: AnyMsg; f: { index: number; name: string; size: number }; className?: string; children?: ReactNode }) {
   const who = useContext(HtmlSender);
   const [opener, setOpener] = useState<HTMLButtonElement | null>(null);
   if (!htmlViewName(f.name) || f.size > HTML_VIEW_LIMIT) return null;
   return <>
-    <Button aria-label={"View " + f.name} onClick={e => setOpener(e.currentTarget)}>View</Button>
+    {children
+      ? <button type="button" aria-label={"View " + f.name} className={className} onClick={e => setOpener(e.currentTarget)}>{children}</button>
+      : <Button aria-label={"View " + f.name} onClick={e => setOpener(e.currentTarget)}>View</Button>}
     {opener && <HtmlViewer m={m} start={f.index} who={who} opener={opener} onClose={() => setOpener(null)} />}
   </>;
 }
