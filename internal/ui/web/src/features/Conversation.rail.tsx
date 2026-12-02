@@ -1,8 +1,12 @@
 // The message rail: a slim column of ticks at the conversation's left edge,
 // one per message of the open chat or topic (owner, 2026-11-27 and
-// 2026-12-01: "the sidebar scroller, like in T3"). Ticks of the messages in
-// view are lit; hovering or focusing a tick shows that message's first line
-// and a few lines of the reply after it, as plain text; a click, Enter or
+// 2026-12-01: "the sidebar scroller, like in T3"). At rest it is one faint
+// thin line whose darker segment marks the messages in view; hovering or
+// focusing it opens the ladder of ticks, like Notion's page outline (owner,
+// 2026-12-02: "a thin line that expands to ladder when hovered"). Ticks of
+// the messages in view are lit; hovering or focusing a tick shows that message's first line
+// and a few lines of the reply after it, as plain text, with when it was
+// sent ("Yesterday, 4:42 PM", owner 2026-12-02); a click, Enter or
 // Space jumps there.
 //
 // Reused from T3 Code's TimelineMinimap (github.com/pingdotgg/t3code at
@@ -21,7 +25,7 @@
 // 640px wide, and makes room left of a column that fills the pane.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject, type WheelEvent } from "react";
 import { maskSpoilers, previewText } from "../linkText";
-import { plain } from "../model";
+import { dayLabel, plain, timeOf } from "../model";
 import { shownText, whoWrote, type AnyMsg, type Ctx } from "./Message.model";
 
 const SPACING = 8;     // px between ticks while every tick fits
@@ -52,15 +56,16 @@ function card(items: AnyMsg[], i: number, ctx: Ctx) {
   const text = preview(m);
   const lines = text.split("\n").map(l => l.trim()).filter(Boolean);
   const files = ("attachments" in m && m.attachments) || [];
+  const at = m.at || "", sent = at && Number.isFinite(new Date(at).getTime()) ? dayLabel(at) + ", " + timeOf(at) : "";
   const title = m.deleted ? "Deleted message" : lines[0] || (files.length ? files.map(f => f.name).join(", ") : "Message");
   for (let j = i + 1; j < items.length; j++) {
     const r = whoWrote(items[j], ctx);
     if (r.key === who.key || items[j].deleted) continue;
     const reply = preview(items[j]).replace(/\s*\n\s*/g, " ");
-    if (reply) return { who: who.name, title, by: r.name, snippet: reply };
+    if (reply) return { who: who.name, at, sent, title, by: r.name, snippet: reply };
     break;
   }
-  return { who: who.name, title, by: "", snippet: lines.slice(1).join(" ") };
+  return { who: who.name, at, sent, title, by: "", snippet: lines.slice(1).join(" ") };
 }
 
 export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onSelect }: {
@@ -72,6 +77,7 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
   const rail = useRef<HTMLDivElement>(null);
   const hit = useRef<HTMLButtonElement>(null);
   const strips = useRef<(HTMLSpanElement | null)[]>([]);
+  const segment = useRef<HTMLSpanElement>(null);
   const [active, setActive] = useState<number | null>(null);
   const [height, setHeight] = useState(0);
   const current = useRef<number | null>(null);
@@ -119,8 +125,14 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
       frame = undefined;
       const count = strips.current.length, lit = new Set<number>();
       let first: number | null = null;
-      for (const i of visible) { lit.add(railMarkOf(i, n, count)); if (first === null || i < first) first = i; }
+      let lo = Infinity, hi = -Infinity;
+      for (const i of visible) { const j = railMarkOf(i, n, count); lit.add(j); lo = Math.min(lo, j); hi = Math.max(hi, j); if (first === null || i < first) first = i; }
       current.current = first;
+      const seg = segment.current;
+      if (seg) {
+        const top = lit.size ? percent(lo, count) : 0, h = lit.size ? percent(hi, count) - top : 0;
+        seg.style.top = top + "%"; seg.style.height = `calc(${h}% + 4px)`; seg.hidden = !lit.size;
+      }
       strips.current.forEach((s, j) => { if (!s) return; const v = lit.has(j) ? "true" : "false"; if (s.dataset.inView !== v) s.dataset.inView = v; });
     };
     paint.current = () => { if (frame === undefined) frame = requestAnimationFrame(draw); };
@@ -169,6 +181,7 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
   // The rail does not scroll; a wheel over it scrolls the messages.
   const wheel = (e: WheelEvent) => { const el = box.current; if (el) el.scrollTop += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * el.clientHeight : e.deltaY; };
   const activeMark = at === null ? null : railMarkOf(at, n, marks);
+  const open = at !== null;
   const groups: AnyMsg[][] = Array.from({ length: marks }, () => []);
   for (let i = 0; i < n; i++) groups[railMarkOf(i, n, marks)].push(items[i]);
   strips.current.length = marks;
@@ -186,7 +199,12 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
           onFocus={() => setActive(a => a ?? current.current ?? n - 1)}
           onBlur={() => setActive(null)}
           onKeyDown={key}>
-          <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 inset-y-2">
+          {/* At rest: one thin line, its darker segment over the messages in view. */}
+          <span aria-hidden="true" data-part="message-rail-line" data-open={open ? "true" : undefined}
+            className={"pointer-events-none absolute left-1 inset-y-2 w-0.5 rounded-full bg-muted/30 transition-opacity duration-150 motion-reduce:transition-none " + (open ? "opacity-0" : "opacity-100")}>
+            <span ref={segment} className="absolute inset-x-0 -translate-y-0.5 rounded-full bg-ink/70" />
+          </span>
+          <span aria-hidden="true" className={"pointer-events-none absolute inset-x-0 inset-y-2 transition-opacity duration-150 motion-reduce:transition-none " + (open ? "opacity-100" : "opacity-0")}>
             {groups.map((g, j) => {
               const d = activeMark === null ? null : Math.abs(j - activeMark);
               return (
@@ -204,7 +222,10 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
           // Display only: the strip keeps tracking the pointer under it.
           <div role="tooltip" data-part="message-rail-card" className="pointer-events-none absolute left-9 w-[min(20rem,calc(100vw-7rem))] -translate-y-1/2 rounded-xl border border-outline/25 bg-surface p-3 text-left shadow-pop-sm"
             style={{ top: percent(at, n) + "%" }}>
-            <span className="block truncate text-[12px] font-semibold text-muted">{shown.who}</span>
+            <span className="flex items-baseline gap-2 text-[12px] font-semibold text-muted">
+              <span className="min-w-0 truncate">{shown.who}</span>
+              {shown.sent && <time dateTime={shown.at} data-part="message-rail-time" className="ml-auto shrink-0 font-normal tnum">{shown.sent}</time>}
+            </span>
             <span className="block truncate text-[14px] font-semibold leading-5 text-ink">{shown.title}</span>
             {shown.snippet && (
               <span className="mt-1 block text-[13px] leading-5 text-text-2 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:3] overflow-hidden [overflow-wrap:anywhere]">
