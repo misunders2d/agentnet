@@ -368,15 +368,15 @@ assert.deepEqual((await a.overview()).removed_devices, [{ address: tablet.addres
   await ga.deleteConversation({ conv: room });
   check(await ga.createGroup('My agents') === room && (await rooms()).length === 1, 'creating "My agents" while it is deleted returns the same room');
   // Two rooms from before the guard (overview hidden from createGroup):
-  // the oldest listed one wins over an older deleted one; when all are
-  // deleted, the oldest.
+  // the oldest by signed creation time wins, deleted here or not, so
+  // deleting or restoring a duplicate never moves it (MEL-848).
   const overview = ga.overview, now = ga.now;
   ga.overview = async (...args) => { const o = await overview.apply(ga, args); delete o.my_agents; return o; };
   ga.now = () => now() + 60_000;
   const second = await ga.createGroup('My agents');
   ga.overview = overview; ga.now = now;
   check(second !== room && (await rooms()).length === 2, 'the fixture has a second, newer My agents');
-  check((await ga.overview()).my_agents === second, 'a listed newer room wins over the older deleted one');
+  check((await ga.overview()).my_agents === room, 'the older deleted room still wins over a listed newer one');
   await ga.deleteConversation({ conv: second });
   check((await ga.overview()).my_agents === room, 'with both deleted, the oldest wins');
   await ga.sendDM({ conv: room, body: 'BACK' });
@@ -394,6 +394,14 @@ assert.deepEqual((await a.overview()).removed_devices, [{ address: tablet.addres
   check((await ga.overview()).my_agents === room && await ga.builtInGroup(room), 'a person added keeps My agents built in');
   await refuses(() => ga.manageGroup({ action: 'rename', conv: room, title: 'Renamed' }), /built-in group/);
   await refuses(() => ga.manageGroup({ action: 'leave', conv: room }), /built-in group/);
+  // A verified head ahead of its decryptable context is a wait: the room
+  // stays the room, as in client groupturns (ErrGroupContextPending).
+  const current = ga.groupCurrentState;
+  ga.groupCurrentState = async (c, ...rest) => c === room ? Promise.reject(Object.assign(Error('context pending'), { reason: 'proof_pending' })) : current.apply(ga, [c, ...rest]);
+  ga.changed?.();
+  const waiting = await ga.overview();
+  check((await ga.groupThread(room)).frozen && waiting.my_agents === room, 'a room waiting for its context stays My agents');
+  ga.groupCurrentState = current; ga.changed?.();
 }
 
 // Owner decision B (2026-11-30): a deleted chat comes back only for a turn

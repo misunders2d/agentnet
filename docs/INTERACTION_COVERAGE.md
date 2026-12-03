@@ -360,7 +360,7 @@ list, membership hash unchanged, others keep it, a repeat refuses, a turn
 brings it back); `TestDeletedMyAgentsRoomIsReused` (client: My agents
 deleted with a message and empty is still the room the next ask gets, still
 the built-in group, and a turn brings it back; creating "My agents" while
-it is deleted returns the same room and no second one); `TestMyAgentsRoomInPrefersListed`
+it is deleted returns the same room and no second one); `TestMyAgentsRoomInByCreationOnly`
 (client: of two rooms, the listed one over an older deleted one; the oldest
 when all are listed or all deleted); `TestDeletedEmptyChatsOnOwnDevices`
 (client: an empty group and My agents deleted on the laptop leave the list on
@@ -403,13 +403,17 @@ the room built in (rename and leave still refused), and renaming another group
 "My agents" does not move it. Evidence: `TestMyAgentsRoomCannotBeRenamedOrLeft`
 (client: older group renamed, person added, a device linked afterwards finds
 the same room) and `TestBrowserConversationDeletionMatchesGo` (browser engine:
-renamed older group, person added); both fail on the old rule. Not handled: a
-person whose current room is a group renamed "My agents" or whose original
-room already had a person added is moved to the root-chosen room (or a new
-one), and a room renamed away before v0.11.13 becomes the room again under
-its other name; owner question in the PR. Known gap: the web `myAgentsRoomId`
-fallback (used only when the host names no room) still uses the old title
-rule; bundles not rebuilt.
+renamed older group, person added, a room waiting for its context); both fail
+on the old rule. The oldest room by signed creation time (then ID) wins,
+deleted here or not, so deleting or restoring a duplicate never moves it
+(`TestMyAgentsRoomInByCreationOnly`); this replaces the listed-over-deleted
+preference above. A room whose verified head is ahead of its decryptable
+context stays the room on both hosts. The web `myAgentsRoomId` is just
+`overview.my_agents`. Owner decision (2026-12-03): the original room stays
+the agents' room forever, also after a person is added (they see agent talk
+from then on); people moved by the new rule (a renamed look-alike, a room
+with a person added, a room renamed away before v0.11.13) are accepted. No
+synced pin or adopt-once migration.
 
 ## MEL-856 grouped photos, videos and files — unreleased, November 27, 2026
 

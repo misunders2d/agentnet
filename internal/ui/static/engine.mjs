@@ -10950,7 +10950,7 @@ export class Engine {
         ...(last ? { last_event: last } : {}) });
     }
     dms.sort((a, b) => b.last_at.localeCompare(a.last_at));
-    let myAgents=null,myAgentsDeleted=null; // the person's "My agents" room, also while deleted here (client.MyAgentsRoomIn): by its signed root, never its current title or members (MEL-848); the oldest listed, else the oldest deleted
+    let myAgents=null; // the person's "My agents" room, also while deleted here (client.MyAgentsRoomIn): by its signed root, never its current title or members; the oldest by signed creation time, then ID (MEL-848)
     for(const g of (read.groups).filter(v=>v?.root&&v?.context&&Array.isArray(v.records))) {
       const packet=wire.parseGroupContext(g.context), conv=packet.state.conv, msgs=(await this.convMessages(conv,inbox,outbox,read));
       const view=await this.groupThread(conv,read), shown=new Set(view.messages.map(m=>m.id)),visible=msgs.filter(m=>shown.has(m.id));
@@ -10964,9 +10964,9 @@ export class Engine {
       const parts=await this.participationsOf({id:conv,kind:"group",root:g.root},read).catch(()=>[]),last=visible.length?this.lastEvent(visible.at(-1),view.members):undefined;
       this.needsYouOf(conv,parts,visible,inbox.filter(r=>r.control&&r.conv===conv),needsYou,heldTurns,words,privateReports,read);
       const hiddenHere=this.erasedConv(conv)&&!visible.some(m=>!m.sub);
-      if(packet.root.title==="My agents"&&(aliases.get(packet.root.creator?.person)||packet.root.creator?.person)===this.me?.person&&!view.frozen&&view.members?.some(m=>m.person===this.me.person)){
-        const best=hiddenHere?myAgentsDeleted:myAgents;
-        if(!best||packet.root.created<best.created||packet.root.created===best.created&&conv<best.id){if(hiddenHere)myAgentsDeleted={id:conv,created:packet.root.created};else myAgents={id:conv,created:packet.root.created};}
+      // A verified head ahead of its decryptable context is a wait, not a freeze (client groupturns ErrGroupContextPending): still the room.
+      if(packet.root.title==="My agents"&&(aliases.get(packet.root.creator?.person)||packet.root.creator?.person)===this.me?.person&&view.members?.some(m=>m.person===this.me.person)&&(!view.frozen||await this.groupCurrentState(conv).then(()=>false,e=>e?.reason==="proof_pending"))){
+        if(!myAgents||packet.root.created<myAgents.created||packet.root.created===myAgents.created&&conv<myAgents.id)myAgents={id:conv,created:packet.root.created};
       }
       if(hiddenHere)continue; // deleted here, and no later turn
       const latestView = view.messages.at(-1);
@@ -11034,7 +11034,7 @@ export class Engine {
       files: { max_file: wire.BrowserMaxFile, max_message: wire.BrowserMaxMessage, max_count: 8 },
       persons: true, agents: true, // agents on the other person's computer: invited, asked and dismissed here, never run here
       groups:true, group_invitations:await this.groupInvitations(),
-      person: this.personView(this.me, this.me ? { published: !!this.me.published } : undefined) || undefined, people, dms, ...((myAgents||myAgentsDeleted) ? { my_agents: (myAgents||myAgentsDeleted).id } : {}),
+      person: this.personView(this.me, this.me ? { published: !!this.me.published } : undefined) || undefined, people, dms, ...(myAgents ? { my_agents: myAgents.id } : {}),
       // A browser is always a person's device (never a service).
       role: this.me ? "person" : "unset", link, links: asks.length ? asks : undefined, group_admin_asks: this.groupAdminAsks?.length ? await Promise.all(this.groupAdminAsks.map(r => this.groupAdminRequestView(r))) : undefined, history: history.length ? history : undefined,
     };
