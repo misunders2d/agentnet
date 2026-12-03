@@ -77,7 +77,7 @@ const linkTTL = 9 * 60;
 // too far from its clock, or a link expiry past its limit (MEL-885; the Go
 // client's ErrClockOff, and liveidentity.go clockOffWords).
 const clockOffWords = "Your device's clock is off. Turn on automatic date & time, then try again.";
-const clockOff = e => e instanceof HubError && (e.code === "clock_ahead" || e.status === 401 && e.message === "request time outside allowed clock skew");
+const clockOff = e => e instanceof HubError && (e.reason === "clock_ahead" || e.status === 401 && e.message === "request time outside allowed clock skew");
 // A phone opened after hours closed catches up on hundreds of messages
 // (MEL-546). receiptWidth bounds the receipts sent at once; arrivals tell
 // the page at once when they start, then at gaps from burstFirst doubling
@@ -364,10 +364,11 @@ export async function probeStore(st) {
 // ---- errors ------------------------------------------------------------------------------------
 
 export class HubError extends Error {
-  constructor(status, code, message) {
+  constructor(status, code, message, reason = "") {
     super(message);
     this.status = status; // 0: the server could not be reached
     this.code = code;
+    this.reason = reason; // refines code (protocol.ReasonClockAhead)
   }
 }
 const storageSendDetail = e => {
@@ -1137,7 +1138,7 @@ export class Engine {
           this.outdate({ latest: j.latest, url: j.url, refused: true });
           throw new HubError(426, "update_required", this.outdatedText());
         }
-        const err = new HubError(r.status, j.code || "", j.error || r.statusText || "server error");
+        const err = new HubError(r.status, j.code || "", j.error || r.statusText || "server error", j.reason || "");
         if (err.code === "revoked") await this.setRevoked();
         throw err;
       }
@@ -1315,7 +1316,7 @@ export class Engine {
     try {
       await this.call("POST", "/v1/google/join", await wire.googleRequest(keys, token, pub, first, link), { signed: false });
     } catch (e) {
-      if (["roster_stale", "too_many_devices", "bad_step", "clock_ahead"].includes(e.code)) await put(this.store, "kv", "google_joining", { keys });
+      if (["roster_stale", "too_many_devices", "bad_step"].includes(e.code)) await put(this.store, "kv", "google_joining", { keys });
       throw clockOff(e) ? new Error(clockOffWords) : e;
     }
     const fingerprint = await wire.fingerprint(pub);

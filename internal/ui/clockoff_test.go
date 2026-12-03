@@ -21,7 +21,7 @@ import (
 // 30 s fast works, and a Google retry on a right clock makes a fresh expiry
 // (MEL-885). linkWords says the same for desktop and Android.
 func TestClockOffWords(t *testing.T) {
-	if got := linkWords(&client.HubError{Status: 400, Code: protocol.CodeClockAhead}); got != ClockOffWords {
+	if got := linkWords(&client.HubError{Status: 400, Reason: protocol.ReasonClockAhead}); got != ClockOffWords {
 		t.Fatalf("linkWords: %q", got)
 	}
 	if got := linkWords(&client.HubError{Status: 400, Msg: "a device invite needs an offer id and an expiry within 10 minutes"}); got == ClockOffWords {
@@ -60,6 +60,22 @@ func TestClockOffWords(t *testing.T) {
 	}
 	w.ok(map[string]any{"op": "skew", "s": 30})
 	w.api("/api/device/link", map[string]any{})
+
+	// A clock fault while publishing the person, before the invite.
+	fresh := startEngineNode(t, relay.Dir)
+	fresh.ok(map[string]any{"op": "init", "base": inv.Hub})
+	joinCode, err := admin.Invite(ctx, "dana", time.Hour, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh.ok(map[string]any{"op": "join", "code": browserCode(t, joinCode), "name": "phone"})
+	fresh.ok(map[string]any{"op": "staleTime", "on": true})
+	fresh.api("/api/person", map[string]any{"label": "Dana"})
+	if v := fresh.call(map[string]any{"op": "api", "path": "/api/device/link", "body": map[string]any{}}); v["error"] != ClockOffWords {
+		t.Fatalf("device link while publishing on a stale clock: %v", v)
+	}
+	fresh.ok(map[string]any{"op": "staleTime", "on": false})
+	fresh.api("/api/device/link", map[string]any{})
 
 	other := startEngineNode(t, relay.Dir)
 	other.ok(map[string]any{"op": "init", "base": inv.Hub})

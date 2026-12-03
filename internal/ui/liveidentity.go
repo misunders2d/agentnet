@@ -121,7 +121,10 @@ func (l *Live) NewDeviceLink() (DeviceLink, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
 	defer cancel()
 	offer, err := l.a.NewDeviceLink(ctx)
-	if err != nil {
+	var he *client.HubError
+	if errors.As(err, &he) && !errors.Is(err, client.ErrClockOff) {
+		return DeviceLink{}, err // an unexpected server answer: the page says it generically
+	} else if err != nil {
 		return DeviceLink{}, Refuse(linkWords(err))
 	}
 	return DeviceLink{URL: linkURL(offer.Code), Expires: offer.Expires, AppURL: protocol.AppOpenURL(offer.Code)}, nil

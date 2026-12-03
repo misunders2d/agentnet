@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/client"
+	"github.com/misunders2d/agentnet/internal/ui"
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
@@ -114,7 +115,9 @@ func runPerson(ctx context.Context, a *client.Agent, args []string, stdout io.Wr
 		return nil
 	case args[0] == "link" && len(args) == 1:
 		o, err := a.NewDeviceLink(ctx)
-		if err != nil {
+		if errors.Is(err, client.ErrClockOff) {
+			return errors.New(ui.ClockOffWords)
+		} else if err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "Device link code (one use, until %s; show it only to yourself):\n%s\n", o.Expires.Format("15:04"), o.Code)

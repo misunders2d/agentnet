@@ -301,6 +301,9 @@ func NormalizeHubURL(raw string) (string, error) {
 type Error struct {
 	Code  string `json:"code"`
 	Error string `json:"error"`
+	// Reason refines a refusal for updated clients without changing Code,
+	// which older clients act on (ReasonClockAhead).
+	Reason string `json:"reason,omitempty"`
 }
 
 // Error codes clients act on.

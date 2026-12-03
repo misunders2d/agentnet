@@ -29,6 +29,7 @@ type HubError struct {
 	Status int
 	Code   string
 	Msg    string
+	Reason string // refines Code (protocol.ReasonClockAhead)
 	// Latest and URL are an update_required refusal's (HTTP 426): the
 	// release this device must run before the Hub serves it again, and the
 	// release page the Hub names (shown to people, never downloaded).
@@ -51,7 +52,7 @@ func (e *HubError) Is(target error) bool {
 	case ErrUpdateRequired:
 		return e.Code == codeUpdateRequired
 	case ErrClockOff:
-		return e.Code == protocol.CodeClockAhead || e.Status == http.StatusUnauthorized && e.Msg == protocol.ErrClockSkew.Error()
+		return e.Reason == protocol.ReasonClockAhead || e.Status == http.StatusUnauthorized && e.Msg == protocol.ErrClockSkew.Error()
 	}
 	return false
 }
@@ -289,6 +290,7 @@ func checkStatus(resp *http.Response) error {
 	var e struct { // protocol.Error, and what an update_required refusal adds
 		Code   string `json:"code"`
 		Error  string `json:"error"`
+		Reason string `json:"reason"`
 		Latest string `json:"latest"`
 		URL    string `json:"url"`
 	}
@@ -299,7 +301,7 @@ func checkStatus(resp *http.Response) error {
 	if e.Error == "" {
 		e.Error = resp.Status
 	}
-	return &HubError{Status: resp.StatusCode, Code: e.Code, Msg: e.Error}
+	return &HubError{Status: resp.StatusCode, Code: e.Code, Msg: e.Error, Reason: e.Reason}
 }
 
 func decodeStrict(data []byte, v any) error {

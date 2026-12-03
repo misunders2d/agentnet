@@ -322,7 +322,7 @@ func (h *Hub) handleDeviceInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Expires > now+protocol.MaxLinkTTL {
-		writeError(w, http.StatusBadRequest, protocol.CodeClockAhead, "a device invite needs an offer id and an expiry within 10 minutes")
+		writeJSON(w, http.StatusBadRequest, protocol.Error{Error: "a device invite needs an offer id and an expiry within 10 minutes", Reason: protocol.ReasonClockAhead})
 		return
 	}
 	secret := protocol.NewID() + protocol.NewID()

@@ -157,7 +157,7 @@ func JoinGoogle(ctx context.Context, home string, o GoogleOptions, token, name s
 	req.Sign(id.Sign)
 	if err = c.do(ctx, "POST", "/v1/google/join", req, nil); err != nil {
 		var he *HubError
-		if errors.As(err, &he) && (he.Code == protocol.CodeRosterStale || he.Code == protocol.CodeTooManyDevices || he.Code == protocol.CodeBadStep || he.Code == protocol.CodeClockAhead) {
+		if errors.As(err, &he) && (he.Code == protocol.CodeRosterStale || he.Code == protocol.CodeTooManyDevices || he.Code == protocol.CodeBadStep) {
 			if e := st.deleteConfig("google_intent"); e != nil {
 				return nil, e
 			}

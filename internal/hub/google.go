@@ -197,7 +197,7 @@ func googleError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errBadStep):
 		writeError(w, 400, protocol.CodeBadStep, "invalid Google person or device consent")
 	case errors.Is(err, errClockAhead):
-		writeError(w, 400, protocol.CodeClockAhead, errClockAhead.Error())
+		writeJSON(w, 400, protocol.Error{Code: protocol.CodeBadStep, Error: errClockAhead.Error(), Reason: protocol.ReasonClockAhead})
 	default:
 		writeError(w, 500, "", "storage error")
 	}

@@ -81,8 +81,11 @@ const json = (v, status = 200) => new Response(JSON.stringify(v), { status, head
 // (validly signed) record at a step already pinned, served as that
 // person's chain and in its device's profile. An honest Hub never does.
 const forged = new Map(); // person id -> { record, address }
+let staleTime = false;
 async function fetchImpl(url, opts = {}) {
   const u = new URL(url);
+  if (staleTime && (opts.method || "GET") === "PUT" && u.pathname === "/v1/person") // a clock far off when signing (MEL-885)
+    opts = { ...opts, headers: { ...opts.headers, "X-Agentnet-Time": String(Math.floor(Date.now() / 1000) - 600) } };
   const shape = (opts.method || "GET") + " " + u.pathname.replace(/[0-9a-f]{32,}/g, ":id");
   stats.req[shape] = (stats.req[shape] || 0) + 1;
   if (shape.endsWith("/ack") && shape.startsWith("POST /v1/messages/")) { // receipts sent at once, at most
@@ -269,6 +272,8 @@ async function handle(req) {
   }
   case "googleJoin":
     return { address: await engine.joinGoogle(req.token, req.name) };
+  case "staleTime": // publishing the person is signed at a time far off
+    staleTime = !!req.on; return {};
   case "skew": // this engine's clock runs req.s seconds fast (MEL-885)
     engine.now = () => Date.now() + req.s * 1000; return {};
   case "joinLink": // a device link from another device of the person (its QR's text)

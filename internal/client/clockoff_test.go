@@ -2,6 +2,9 @@ package client
 
 import (
 	"errors"
+	"net/http"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,5 +33,35 @@ func TestDeviceLinkSurvivesFastClock(t *testing.T) {
 	var he *HubError
 	if err := w.alice.hub.do(tctx(t), "POST", "/v1/person/device-invite", bad, nil); !errors.As(err, &he) || he.Status != 400 || errors.Is(err, ErrClockOff) {
 		t.Fatalf("a malformed invite: %v", err)
+	}
+}
+
+// A clock fault while publishing the person, before the invite, still says
+// the clock is off, not that the person is not published yet (MEL-885).
+// The Hub really refuses: the request reaches it with a stale signed time.
+func TestDeviceLinkClockSkewWhilePublishing(t *testing.T) {
+	var stale atomic.Bool
+	old := wrapTransport
+	wrapTransport = func(base http.RoundTripper) http.RoundTripper {
+		return roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if stale.Load() && r.Method == "PUT" && r.URL.Path == "/v1/person" {
+				r = r.Clone(r.Context())
+				r.Header.Set(protocol.HeaderTime, strconv.FormatInt(time.Now().Add(-protocol.ClockSkew-time.Minute).Unix(), 10))
+			}
+			return base.RoundTrip(r)
+		})
+	}
+	t.Cleanup(func() { wrapTransport = old })
+	w := newWorld(t, "")
+	stale.Store(true)
+	if _, err := w.alice.CreatePerson(tctx(t), "Alice"); !errors.Is(err, ErrNotPublished) {
+		t.Fatalf("publishing on a stale clock: %v", err)
+	}
+	if _, err := w.alice.NewDeviceLink(tctx(t)); !errors.Is(err, ErrClockOff) {
+		t.Fatalf("a device link while the clock is off: %v, want ErrClockOff", err)
+	}
+	stale.Store(false)
+	if _, err := w.alice.NewDeviceLink(tctx(t)); err != nil {
+		t.Fatalf("a device link once the clock is right: %v", err)
 	}
 }
