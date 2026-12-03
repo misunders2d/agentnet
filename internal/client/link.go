@@ -40,6 +40,9 @@ var (
 	ErrLinkCrossPerson = errors.New("this device already belongs to a person (or the code is for another person)")
 	ErrLinkRefused     = errors.New("the device link was refused on the other device")
 	ErrRosterStale     = errors.New("your person's devices changed meanwhile: try again")
+	// ErrClockOff matches the Hub refusing this device's time: a request
+	// signed too far from its clock, or a link expiry past its limit.
+	ErrClockOff = errors.New("this device's clock is off")
 	// ErrLinkWaiting refuses setting this device up otherwise (a person of
 	// its own, or a service) while it waits to be linked to its person.
 	ErrLinkWaiting = errors.New("this device waits for approval on its person's other device: approve it there; it gets its person from that approval")
@@ -62,6 +65,11 @@ type DeviceLinkOffer struct {
 	Expires time.Time `json:"expires"`
 }
 
+// linkTTL is how long a device link this device makes lives: a minute under
+// the Hub's limit (protocol.MaxLinkTTL), so a clock a little fast still
+// passes (MEL-885; engine.mjs linkTTL is the same).
+const linkTTL = protocol.MaxLinkTTL - 60
+
 // NewDeviceLink makes a one-use code that lets a new device join this Hub
 // as a device of this installation's person, once the person approves it
 // here. The code carries a secret: show it only to the person.
@@ -81,7 +89,7 @@ func (a *Agent) NewDeviceLink(ctx context.Context) (DeviceLinkOffer, error) {
 			return DeviceLinkOffer{}, fmt.Errorf("%w: %v", ErrNotPublished, err)
 		}
 	}
-	offer, expires := protocol.NewID(), time.Now().Add(protocol.MaxLinkTTL*time.Second).Unix()
+	offer, expires := protocol.NewID(), time.Now().Unix()+linkTTL
 	var inv protocol.DeviceInvite
 	if err := a.hub.do(ctx, "POST", "/v1/person/device-invite", protocol.DeviceInviteRequest{Offer: offer, Expires: expires}, &inv); err != nil {
 		return DeviceLinkOffer{}, err

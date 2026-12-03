@@ -73,6 +73,11 @@ const historyPage = 50;
 // linkTTL is how long a device link lives: a minute under the server's
 // limit (protocol.MaxLinkTTL), for this browser's clock.
 const linkTTL = 9 * 60;
+// clockOff matches the server refusing this device's time: a request signed
+// too far from its clock, or a link expiry past its limit (MEL-885; the Go
+// client's ErrClockOff, and liveidentity.go clockOffWords).
+export const clockOffWords = "Your device's clock is off. Turn on automatic date & time, then try again.";
+export const clockOff = e => e instanceof HubError && (e.status === 401 && e.message === "request time outside allowed clock skew" || e.status === 400 && e.message.includes("an expiry within"));
 // A phone opened after hours closed catches up on hundreds of messages
 // (MEL-546). receiptWidth bounds the receipts sent at once; arrivals tell
 // the page at once when they start, then at gaps from burstFirst doubling
@@ -1649,7 +1654,7 @@ export class Engine {
       }
     }
     const offer = wire.newID(), expires = Math.floor(this.now() / 1000) + linkTTL;
-    const inv = await this.call("POST", "/v1/person/device-invite", { offer, expires });
+    const inv = await this.call("POST", "/v1/person/device-invite", { offer, expires }).catch(e => { throw clockOff(e) ? new Error(clockOffWords) : e; });
     const o = { v: 2, invite: inv.code, offer, expires, person: this.me.person, seq: this.me.seq, roster: this.me.hash,
       approver: { address: this.address, fingerprint: this.fp }, secret: globalThis.crypto.getRandomValues(new Uint8Array(32)) };
     const code = wire.encodeOffer(o);

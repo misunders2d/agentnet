@@ -363,6 +363,10 @@ type SignedRequest struct {
 	Body  []byte
 }
 
+// ErrClockSkew refuses a request whose signed time is more than ClockSkew
+// from the Hub's clock; clients match its text to say the clock is off.
+var ErrClockSkew = errors.New("request time outside allowed clock skew")
+
 // ReadSignedRequest reads the bounded body and checks the signature with the
 // key looked up for the claimed agent. Nonce replay is the caller's job.
 func ReadSignedRequest(r *http.Request, keyFor func(agent string) (ed25519.PublicKey, error)) (SignedRequest, error) {
@@ -375,7 +379,7 @@ func ReadSignedRequest(r *http.Request, keyFor func(agent string) (ed25519.Publi
 	}
 	sr.Time = time.Unix(ts, 0)
 	if d := time.Since(sr.Time); d > ClockSkew || d < -ClockSkew {
-		return sr, errors.New("request time outside allowed clock skew")
+		return sr, ErrClockSkew
 	}
 	sig, err := base64.StdEncoding.DecodeString(r.Header.Get(HeaderSig))
 	if err != nil {
