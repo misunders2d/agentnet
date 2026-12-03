@@ -84,8 +84,9 @@ CREATE TABLE topic_state(
 // messages and topic marks, and for deriving topic states: time.Now.
 // Two test-only seams move it: a build with the agentnet_testclock tag
 // replaces storeClock at start (testclock.go: a disposable world's old
-// history), and this package's own tests set testShift (seconds). Neither
-// is ever set in a released program.
+// history), and this package's own tests set testShift (seconds), which
+// also runs device link expiries fast (MEL-885). Neither is ever set in a
+// released program.
 func storeNow() time.Time {
 	return storeClock().Add(time.Duration(testShift.Load()) * time.Second)
 }

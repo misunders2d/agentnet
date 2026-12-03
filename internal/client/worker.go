@@ -1452,6 +1452,7 @@ const outFilePrefix = "answer-"
 func (a *Agent) reviewAttention(ctx context.Context) {
 	a.withReviewPass(func() {
 		a.notifyDeviceAdminNotices()
+		a.notifyRelayStorageAlert()
 		a.notifyReview()
 		a.sendReviewNoticeInPass(ctx)
 	})

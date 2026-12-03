@@ -16,6 +16,15 @@ export function sniffVideo(b) {
   if (brands.some(i => at(i,"qt  "))) return "video/quicktime";
   return brands.some(i => ["isom","iso2","mp41","mp42","avc1","M4V "].some(s => at(i,s))) ? "video/mp4" : "";
 }
+// MEL-845: WAV, or MP3 by ID3 tag or a valid MPEG layer III frame header
+// (WHATWG mimesniff "mp3 without ID3": no reserved version, bitrate or rate).
+export function sniffAudio(b) {
+  if (!(b instanceof Uint8Array)) return "";
+  const at = (i,s) => [...s].every((c,j) => b[i+j] === c.charCodeAt(0));
+  if (b.length >= 12 && at(0,"RIFF") && at(8,"WAVE")) return "audio/wav";
+  if (b.length >= 3 && at(0,"ID3")) return "audio/mpeg";
+  return b.length >= 4 && b[0] === 0xff && (b[1] & 0xe6) === 0xe2 && (b[1] & 0x18) !== 0x08 && b[2] >> 4 !== 15 && (b[2] & 0x0c) !== 0x0c ? "audio/mpeg" : "";
+}
 const pictureChunks = ["IHDR","PLTE","IDAT","IEND","tRNS","sRGB","gAMA","cHRM","pHYs"];
 // WebKit canvas adds color-profile chunks. Keep the server's PNG contract,
 // removing ancillary metadata without changing pixels or weakening validation.

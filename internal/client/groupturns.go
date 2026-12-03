@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -21,6 +22,11 @@ const groupTurnRecipientSchema = `ALTER TABLE outbox ADD COLUMN recipient_fp TEX
 // errGroupRosterMoved: a member's roster changed between a group send's
 // checks and its store. Nothing was stored; sending reads again (conv.go).
 var errGroupRosterMoved = fmt.Errorf("%w: a member's roster changed during the send", ErrGroupContextPending)
+
+// errGroupHeadMoved: the group context changed (a member joined) between a
+// group send's checks and its store. Nothing was stored; sending reads
+// again once, under the same send ID (conv.go, MEL-849).
+var errGroupHeadMoved = fmt.Errorf("%w: the group changed during the send", ErrGroupContextPending)
 
 func groupTurnPacketIn(q dbq, conv string) (GroupContext, error) {
 	var packet GroupContext
@@ -55,6 +61,10 @@ func (a *Agent) projectGroupConversations(rows []ConversationInfo, only ...strin
 	if err != nil {
 		return nil, err
 	}
+	aliases, err := logicalPersons(a.store.db) // a recovered person's rooms stay theirs
+	if err != nil {
+		return nil, err
+	}
 	for _, conv := range ids {
 		if len(only) > 0 && !slices.Contains(only, conv) {
 			continue
@@ -63,7 +73,8 @@ func (a *Agent) projectGroupConversations(rows []ConversationInfo, only ...strin
 		if err != nil {
 			return nil, err
 		}
-		view := ConversationInfo{ID: conv, Kind: protocol.ConvKindGroup, Title: packet.State.Title, Created: packet.Root.Created, Creator: packet.Root.Creator.Address}
+		view := ConversationInfo{ID: conv, Kind: protocol.ConvKindGroup, Title: packet.State.Title, Created: packet.Root.Created, Creator: packet.Root.Creator.Address,
+			rootTitle: packet.Root.Title, rootPerson: cmp.Or(aliases[packet.Root.Creator.Person], packet.Root.Creator.Person)}
 		withdrawals, err := a.groupWithdrawals(conv)
 		if err != nil {
 			return nil, err
@@ -470,7 +481,7 @@ func (a *Agent) sendGroupTurn(ctx context.Context, conv string, m ConvOutgoing, 
 			return e
 		}
 		if current.State.Hash() != packet.State.Hash() {
-			return ErrGroupContextPending
+			return errGroupHeadMoved
 		}
 		if e = groupTurnCheck(tx, current, a.Address, a.Self().Fingerprint()); e != nil {
 			return e

@@ -301,6 +301,9 @@ func NormalizeHubURL(raw string) (string, error) {
 type Error struct {
 	Code  string `json:"code"`
 	Error string `json:"error"`
+	// Reason refines a refusal for updated clients without changing Code,
+	// which older clients act on (ReasonClockAhead).
+	Reason string `json:"reason,omitempty"`
 }
 
 // Error codes clients act on.
@@ -346,7 +349,12 @@ func requestMessage(agent, method, target string, ts int64, nonce string, body [
 
 // SignRequest authenticates r as agent. body must be the exact request body.
 func SignRequest(r *http.Request, agent string, key ed25519.PrivateKey, body []byte) {
-	ts := time.Now().Unix()
+	SignRequestAt(r, agent, key, body, time.Now().Unix())
+}
+
+// SignRequestAt is SignRequest at unix time ts; tests sign on a clock that
+// is off (MEL-885).
+func SignRequestAt(r *http.Request, agent string, key ed25519.PrivateKey, body []byte, ts int64) {
 	nonce := NewID()
 	sig := ed25519.Sign(key, requestMessage(agent, r.Method, r.URL.RequestURI(), ts, nonce, body))
 	r.Header.Set(HeaderAgent, agent)
@@ -363,6 +371,10 @@ type SignedRequest struct {
 	Body  []byte
 }
 
+// ErrClockSkew refuses a request whose signed time is more than ClockSkew
+// from the Hub's clock; clients match its text to say the clock is off.
+var ErrClockSkew = errors.New("request time outside allowed clock skew")
+
 // ReadSignedRequest reads the bounded body and checks the signature with the
 // key looked up for the claimed agent. Nonce replay is the caller's job.
 func ReadSignedRequest(r *http.Request, keyFor func(agent string) (ed25519.PublicKey, error)) (SignedRequest, error) {
@@ -375,7 +387,7 @@ func ReadSignedRequest(r *http.Request, keyFor func(agent string) (ed25519.Publi
 	}
 	sr.Time = time.Unix(ts, 0)
 	if d := time.Since(sr.Time); d > ClockSkew || d < -ClockSkew {
-		return sr, errors.New("request time outside allowed clock skew")
+		return sr, ErrClockSkew
 	}
 	sig, err := base64.StdEncoding.DecodeString(r.Header.Get(HeaderSig))
 	if err != nil {

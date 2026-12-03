@@ -35,6 +35,7 @@ const cases = [
           fixture.calls.push({ name, args });
           if (name === 'agentnet_download_blob') return new Promise((_resolve, reject) => { fixture.rejectDownload = reject; });
           if (name === 'agentnet_cancel_download') { fixture.rejectDownload('Download cancelled.'); return Promise.resolve(); }
+          if (name === 'agentnet_reveal_download') return args.url.endsWith('/gone') ? Promise.reject('The folder this file was saved to no longer exists.') : new Promise(resolve => { fixture.resolveReveal = resolve; });
           throw Error('Unexpected native IPC: ' + name);
         } };
       }, config.theme);
@@ -86,10 +87,34 @@ const cases = [
       assert.equal(await cancel.count(), 0, 'terminal cancellation removes Cancel');
       assert(await dismiss.isEnabled(), 'terminal cancellation enables Dismiss');
       assert.deepEqual(await page.evaluate(() => fixture.calls.map(call => call.name)), ['agentnet_download_blob', 'agentnet_cancel_download']);
+      assert.equal(await tray.getByRole('button', { name: 'Open folder' }).count(), 0, 'cancelled downloads offer no Open folder');
       await dismiss.focus(); await page.keyboard.press('Enter');
       assert.equal(await tray.count(), 0, 'keyboard Dismiss removes the finished tray');
+      // Open folder asks the native shell by download URL only; the shell picks the path it saved.
+      await page.evaluate(() => window.__agentnetDownloadProgress({ url: 'blob:fixture/nowhere', name: 'nowhere.txt', state: 'saved', reveal: false }));
+      assert.equal(await tray.getByRole('button', { name: 'Open folder' }).count(), 0, 'no registered path, no Open folder');
+      await tray.getByRole('button', { name: 'Dismiss', exact: true }).click();
+      await page.evaluate(() => window.__agentnetDownloadProgress({ url: 'blob:fixture/gone', name: 'gone.txt', state: 'saved', reveal: true }));
+      // Measured in the page (input event to visible text), not Playwright's wall clock on a loaded host.
+      await page.evaluate(() => { const node = document.getElementById('agentnet-native-downloads');
+        node.addEventListener('click', () => { fixture.clicked = performance.now(); }, true);
+        new MutationObserver(() => { if (!fixture.shown && node.textContent.includes('no longer exists')) fixture.shown = performance.now(); }).observe(node, { subtree: true, childList: true, characterData: true }); });
+      await tray.getByRole('button', { name: 'Open folder', exact: true }).click();
+      await tray.getByText('The folder this file was saved to no longer exists.', { exact: true }).waitFor();
+      assert(await page.evaluate(() => fixture.shown - fixture.clicked) < 1100, 'missing folder feedback is local and prompt');
+      assert.deepEqual(await page.evaluate(() => fixture.calls.at(-1)), { name: 'agentnet_reveal_download', args: { url: 'blob:fixture/gone' } });
+      await tray.getByRole('button', { name: 'Dismiss', exact: true }).click();
       for (const state of ['saved', 'failed']) {
-        await page.evaluate(state => window.__agentnetDownloadProgress({ url: 'blob:fixture/' + state, name: state + '.txt', state }), state);
+        await page.evaluate(state => window.__agentnetDownloadProgress({ url: 'blob:fixture/' + state, name: state + '.txt', state, reveal: true }), state);
+        assert.equal(await tray.getByRole('button', { name: 'Open folder', exact: true }).count(), state === 'saved' ? 1 : 0, `${state} Open folder`);
+        if (state === 'saved') {
+          const open = tray.getByRole('button', { name: 'Open folder', exact: true });
+          await open.click(); await tray.getByText('Opening folder…', { exact: true }).waitFor({ timeout: 1100 });
+          assert(await open.isDisabled(), 'Open folder waits for the current request: an older result never overwrites a newer one');
+          await page.evaluate(() => fixture.resolveReveal());
+          await tray.getByText('Saved to Downloads.', { exact: true }).waitFor({ timeout: 1100 });
+          assert(await open.isEnabled(), 'Open folder is available again once the request settles');
+        }
         assert(await tray.getByRole('button', { name: 'Dismiss', exact: true }).isEnabled());
         await tray.getByRole('button', { name: 'Dismiss', exact: true }).click();
         assert.equal(await tray.count(), 0, `${state} Dismiss removes the terminal row`);

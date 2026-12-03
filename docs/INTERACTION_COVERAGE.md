@@ -56,6 +56,7 @@ uses, with the existing Download (`save`) and `host.file` bytes.
 | PDF link over a page | Nothing opens until clicked | A click opens the address in a new window (`target=_blank`, `noopener noreferrer`) | `TestFileViewersRendered` |
 | Viewer **Download** (CSV, PDF) | Download starts on input with the bytes already here, or the chip's own download when none are | The original bytes are saved, also after a failed preview | `TestFileViewersRendered` |
 | Viewer **Close** / Escape | The sheet closes; an open PDF's worker ends | — | `TestFileViewersRendered` |
+| Save notice **Open folder** (desktop app, MEL-877) | "Opening folder…" on input | Reuses the opener plugin's reveal (Telegram Desktop's "Show in folder"): Explorer `/select`, Finder reveal, FileManager1 ShowItems else the folder. Only a file the shell saved, looked up by its download; a moved file or missing folder says so. Android shows a native "Saved <name>." with Open for that saved document (its picker chose the folder; untested on a device). The browser has no control | `scripts/test-desktop-download-controls.cjs`, Rust `reveal_shows_only_files_this_app_saved` |
 
 `TestFileViewersRendered` (Chromium, Comic and Office at 1440 px and 390 px
 in a person DM, plus both skins at 1440 px in a group chat; normal history)
@@ -360,7 +361,7 @@ list, membership hash unchanged, others keep it, a repeat refuses, a turn
 brings it back); `TestDeletedMyAgentsRoomIsReused` (client: My agents
 deleted with a message and empty is still the room the next ask gets, still
 the built-in group, and a turn brings it back; creating "My agents" while
-it is deleted returns the same room and no second one); `TestMyAgentsRoomInPrefersListed`
+it is deleted returns the same room and no second one); `TestMyAgentsRoomInByCreationOnly`
 (client: of two rooms, the listed one over an older deleted one; the oldest
 when all are listed or all deleted); `TestDeletedEmptyChatsOnOwnDevices`
 (client: an empty group and My agents deleted on the laptop leave the list on
@@ -392,6 +393,28 @@ skins gate (agentnet-skins `npm test` against the candidate) must be rerun
 before release for the new overview field.
 Not rerun: the rendered latency suite (web code unchanged this round); not
 checked on the real installed app or Android.
+
+MEL-848 (follow-up to MEL-842): the room keeps one ID, as Telegram's Saved
+Messages and Slack's self-DM keep theirs. Go `MyAgentsRoomIn` and the engine's
+overview read the group's signed root (created by this person as "My agents")
+and that they still belong, not its current title or members (a recovered
+person's earlier ID counts as theirs, as members already do). The root is the
+same on every own device and agent host, so no new sync: adding a person keeps
+the room built in (rename and leave still refused), and renaming another group
+"My agents" does not move it. Evidence: `TestMyAgentsRoomCannotBeRenamedOrLeft`
+(client: older group renamed, person added, a device linked afterwards finds
+the same room) and `TestBrowserConversationDeletionMatchesGo` (browser engine:
+renamed older group, person added, a room waiting for its context); both fail
+on the old rule. The oldest room by signed creation time (then ID) wins,
+deleted here or not, so deleting or restoring a duplicate never moves it
+(`TestMyAgentsRoomInByCreationOnly`); this replaces the listed-over-deleted
+preference above. A room whose verified head is ahead of its decryptable
+context stays the room on both hosts. The web `myAgentsRoomId` is just
+`overview.my_agents`. Owner decision (2026-12-03): the original room stays
+the agents' room forever, also after a person is added (they see agent talk
+from then on); people moved by the new rule (a renamed look-alike, a room
+with a person added, a room renamed away before v0.11.13) are accepted. No
+synced pin or adopt-once migration.
 
 ## MEL-856 grouped photos, videos and files — unreleased, November 27, 2026
 
@@ -520,6 +543,67 @@ built Office): viewer open at most 246 ms, a step at most 288 ms, close at
 most 290 ms; a pending album appears at most 153 ms after Send. After the
 fling fix: 10 runs from source, 5 of packaged Office and 2 of packaged
 Comic, 57 of 57 cases each.
+
+## MEL-887 Phone chat controls: fit, large text, no jump on focus — unreleased, December 3, 2026
+
+Reported on a OnePlus 9R (Android app): Invite clipped at the right edge,
+oversized header/agent strip/topic row/composer, and the topic row changing
+as the message field takes focus. Reproduced in `TestPhoneFitRendered`
+(`testdata/phone_fit_rendered.cjs`): a group with an agent, four topics and
+group links, plus a person chat, in Comic and Office. The committed test
+runs the corners: 320 and 412 px, portrait and landscape, at 1× and 2×
+system text. The before/after measurements also covered 360 and 393 px and
+1.3×. The text scale is simulated by multiplying every font size of the
+skin, as Android WebView's font scale does.
+
+Reference reused: Telegram Android `3de37c8c`, `ui/ActionBar/ActionBar.java`.
+Lines 1914–1920 (`getCurrentActionBarHeight()`) give 56dp portrait and 48dp
+landscape. Line 270 gives a 54×54dp back button. That header actions are
+icons with the rest in an overflow menu is observed behaviour; it was not
+checked in the source. Adaptation: the phone header is at least 56px and grows with
+system text. Back, Links, Bring someone in and More are 44px icons and keep
+their names. The title gives way and truncates. Topic chips are drawn at
+36px, with a 44px tap target from `::before`. In a person chat the All and
+New topic buttons are a real 44×44px (the row has no vertical padding). The
+test checks every topic-row control's tap target both ways, by hit-testing
+across it vertically and horizontally. Office uses `system-ui`, which is DejaVu Sans on
+Ubuntu CI and wider than a phone's Roboto. With that font the agent strip
+wrapped at 320px (85px tall), so the name keeps 80px (`min-w-20`) before
+the button wraps. A person chat's open-topic chip keeps 44px, and below
+360px its All button is an icon, as in the group topic bar. Both were
+checked locally with DejaVu Sans forced as `system-ui`.
+
+| Measured (320 px portrait, 1× text) | Before | After |
+|---|---|---|
+| Header overflow (Invite / More off screen) | 84 px (29 px at 412, 158 px at 320 2×) | 0 at every cell |
+| Header / agent strip / topics / composer | 64 / 52 / 57 / 110 px = 42% of 672 | 56 / 49 / 45 / 94 px = 36% |
+| Text spilling out of a row at 2× | header 13 px, agent strip 7 px | 0 (rows grow; the strip's button wraps) |
+| Topic chips moved on field focus (≥2 chips, landscape) | yes, every width | no |
+
+One focus-time jump was found and fixed. It needs at least two topic chips,
+which in the fixture means landscape. The portrait jump as reported was not
+reproduced in Chromium and needs the device. Cause: tapping a topic chip
+leaves focus on it (and re-focuses the open topic's menu). `useSteadyChoices` held the chip order
+while the bar had focus, so a newer order (the read topic losing its unread
+count) was applied only when focus moved to the message field. Now only
+keyboard (`:focus-visible`) focus holds it, re-checked on every focus
+change, so an earlier keyboard hold does not survive a later tap. A pointer
+still holds it while over the bar. The rule is opt-in (`keyboardOnly`) and
+used only by the conversation topic bar; the chat list's topics, Review and
+All topics keep holding on any focus. `TestPhoneFitRendered` runs in the
+default CI rendered list. The test asserts unchanged header, strip, topic row and tools
+geometry on field focus. Draft, focus and the composer above an
+adjustResize keyboard (portrait) are kept.
+
+Gaps: no physical OnePlus 9R check. The Android emulator
+(`agentnet_api35`) opened, but a System UI "isn't responding" dialog blocked
+all input, so the emulator was not checked. In landscape with the keyboard
+up, about 150 px remain, which is less than the header and bars above the
+field; this was already the case before this change. The installed app's
+WebView text scale is simulated, not measured. The model row under the
+header (own agent on the open topic, `agent-runtime`) is not in the fixture.
+Timeline scroll position on focus is not asserted. The visible "Chats" /
+"Review" word beside the phone back arrow is gone; the button keeps its name.
 
 ## MEL-834 Office light theme: open chat, short topic tab, header — unreleased, December 3, 2026
 
@@ -5554,3 +5638,60 @@ errors.
 Not run: WebKitGTK, WebView2 and Android WebView. A cold first view and a
 concurrent sync during the jump were not measured separately; the rail uses
 the timeline's existing jump.
+
+## Messages shared from another chat look like forwards (MEL-838)
+
+Reused flow: Telegram's forwarded message
+([messageFwdHeader](https://core.telegram.org/constructor/messageFwdHeader)):
+"Forwarded from" above the original sender, time and text; the header opens the original.
+
+| Control | Immediate local feedback | Confirmed / failed | Rendered check |
+| --- | --- | --- | --- |
+| Original's time ("Open original, <time>") | Opens the source chat on the exact original | Message landing: original flashed, or its error | `TestHistoryContributionComicRendered` (Comic; DM and group; 1280 and 390 px) |
+
+Gaps: Office has no rendered check here (this journey runs Comic only);
+standalone skins in agentnet-skins; chat-list previews and
+notifications still show the snapshot's first line.
+
+## MEL-845 MP3 and WAV play in the chat — unreleased, December 3, 2026
+
+Reuses the MEL-615 inline video player (`VideoFile`) unchanged: Play is the
+only read, the 16 MiB limit, bytes typed by signature (`sniffAudio`: WAV, ID3,
+or one valid MP3 frame header — a single-header heuristic; WHATWG mimesniff
+also checks a second header), one owned Blob revoked on
+Close or leave, `media-src blob:`, and Android's play-after-download. Only the
+element is `<audio controls>`, so play/pause, scrubber and length are native.
+`.m4a`, `.aac`, `.flac` and `.opus` stay Download-only.
+
+| Control / state | Immediate local change | Completion | Failure | Evidence |
+|---|---|---|---|---|
+| Play audio NAME (alone or in an audio column) | spinner, "Loading audio…", Close audio | native player plays the typed Blob | can't-play note; Download stays | `TestImageViewerRendered` |
+| Native play/pause, scrubber | engine's own | — | — | same: pause, seek to 1.5 s, length 3 s |
+| Close audio | player gone, Play back | Blob revoked | — | same |
+| Play on Android, file waiting | download progress | opens paused until Play | existing download retry | `TestAndroidDeferredVideoRendered` |
+
+Chromium, local run December 3, default skin (Office, Comic's build): Play
+feedback 49–666 ms over two runs at 1440 and 390 for tone.mp3, tone.wav and
+grouped second.mp3; one read per open, none before Play. Unchecked: Comic
+skin, Firefox/WebKit, Linux app WebKitGTK (needs gst-plugins-good or
+gst-libav for WAV/MP3; this host has neither), WebView2, Android WebView,
+physical devices.
+
+## MEL-837: relay Google Drive needs an admin
+
+Reused flow: Slack's workspace-admin alert for a disconnected integration (an
+admin-only notice that names the fix and goes away once reconnected), on
+AgentNet's existing paths: the push stream sends the relay's current alert
+(`reconnect`, `full`, `paused` or none) to admin devices on connect and on
+change, like `release`; Review shows one row with the fix button (Settings →
+Storage) and counts it; the desktop/Android daemon notifies once per problem;
+closed browsers get opted-in Web Push like `device_admin`. Temporary provider
+outages that retry by themselves do not alert. Each problem is one incident
+id saved on the relay: a relay restart re-pushes nothing for the same
+outage, devices notify once per incident, and a device that missed the
+clear still hears a new outage of the same kind. The stream event is authenticated by the
+stream's TLS and device signature like `device_admin`; it carries no
+per-event signature. Tests: `TestRelayAttachmentDriveAlertReachesAdminsOnly`,
+`TestRelayAttachmentDriveAlertPushesOptedInAdmins`,
+`TestRelayStorageAlertNotifiesOnceAndStaysCleared`,
+`TestBrowserDeviceAdminNotice` (engine part). Not rendered-tested per skin.

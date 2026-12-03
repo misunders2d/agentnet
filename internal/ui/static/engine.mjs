@@ -73,6 +73,11 @@ const historyPage = 50;
 // linkTTL is how long a device link lives: a minute under the server's
 // limit (protocol.MaxLinkTTL), for this browser's clock.
 const linkTTL = 9 * 60;
+// clockOff matches the server refusing this device's time: a request signed
+// too far from its clock, or a link expiry past its limit (MEL-885; the Go
+// client's ErrClockOff, and liveidentity.go clockOffWords).
+const clockOffWords = "Your device's clock is off. Turn on automatic date & time, then try again.";
+const clockOff = e => e instanceof HubError && (e.reason === "clock_ahead" || e.status === 401 && e.message === "request time outside allowed clock skew");
 // A phone opened after hours closed catches up on hundreds of messages
 // (MEL-546). receiptWidth bounds the receipts sent at once; arrivals tell
 // the page at once when they start, then at gaps from burstFirst doubling
@@ -359,10 +364,11 @@ export async function probeStore(st) {
 // ---- errors ------------------------------------------------------------------------------------
 
 export class HubError extends Error {
-  constructor(status, code, message) {
+  constructor(status, code, message, reason = "") {
     super(message);
     this.status = status; // 0: the server could not be reached
     this.code = code;
+    this.reason = reason; // refines code (protocol.ReasonClockAhead)
   }
 }
 const storageSendDetail = e => {
@@ -1132,7 +1138,7 @@ export class Engine {
           this.outdate({ latest: j.latest, url: j.url, refused: true });
           throw new HubError(426, "update_required", this.outdatedText());
         }
-        const err = new HubError(r.status, j.code || "", j.error || r.statusText || "server error");
+        const err = new HubError(r.status, j.code || "", j.error || r.statusText || "server error", j.reason || "");
         if (err.code === "revoked") await this.setRevoked();
         throw err;
       }
@@ -1311,7 +1317,7 @@ export class Engine {
       await this.call("POST", "/v1/google/join", await wire.googleRequest(keys, token, pub, first, link), { signed: false });
     } catch (e) {
       if (["roster_stale", "too_many_devices", "bad_step"].includes(e.code)) await put(this.store, "kv", "google_joining", { keys });
-      throw e;
+      throw clockOff(e) ? new Error(clockOffWords) : e;
     }
     const fingerprint = await wire.fingerprint(pub);
     const ownLink = link && { google: true, state: "pending", person: link.person, approver: link.approver.address, approver_key: link.approver.fingerprint, expires: link.expires, seq: link.seq + 1 };
@@ -1639,17 +1645,22 @@ export class Engine {
   // with: a device invite from the server bound to this offer, and a secret
   // only the link carries (the server never sees it). It opens this page.
   async newDeviceLink() {
-    if (!this.me) throw new Error("Set up your person first.");
-    if(!await wire.rosterHuman(await wire.parseRoster(this.me.json),this.fp))throw Error("Only your own human devices may link another device; agent hosts cannot.");
+    // Its refusals are 409s, as the daemon's are: the Add a device sheet
+    // shows only those (MEL-885).
+    const refuse = m => Object.assign(new Error(m), { status: 409 });
+    if (!this.me) throw refuse("Set up your person first.");
+    if(!await wire.rosterHuman(await wire.parseRoster(this.me.json),this.fp))throw refuse("Only your own human devices may link another device; agent hosts cannot.");
     if (!this.me.published) {
       try {
         await this.publishPerson();
       } catch (e) {
-        throw new Error("Your person is not on your server yet: this page publishes it when it connects. Try again in a moment.");
+        if (clockOff(e)) throw refuse(clockOffWords);
+        if (!(e instanceof HubError && e.status >= 400 && e.status < 500)) throw e; // not the relay refusing it: generic
+        throw refuse("Your person is not on your server yet: this page publishes it when it connects. Try again in a moment.");
       }
     }
     const offer = wire.newID(), expires = Math.floor(this.now() / 1000) + linkTTL;
-    const inv = await this.call("POST", "/v1/person/device-invite", { offer, expires });
+    const inv = await this.call("POST", "/v1/person/device-invite", { offer, expires }).catch(e => { throw clockOff(e) ? refuse(clockOffWords) : e; });
     const o = { v: 2, invite: inv.code, offer, expires, person: this.me.person, seq: this.me.seq, roster: this.me.hash,
       approver: { address: this.address, fingerprint: this.fp }, secret: globalThis.crypto.getRandomValues(new Uint8Array(32)) };
     const code = wire.encodeOffer(o);
@@ -6140,7 +6151,7 @@ export class Engine {
   }
 
   // builtInGroup: conv is the person's "My agents" room, chosen as
-  // client.MyAgentsRoom chooses it (the oldest solo group of theirs by that title).
+  // client.MyAgentsRoom chooses it (by its signed root: the oldest group they created as "My agents").
   async builtInGroup(conv) {
     const o=await this.overview();
     return !!o.my_agents&&o.my_agents===conv; // also while deleted here
@@ -6522,9 +6533,9 @@ export class Engine {
     this.syncInvitations().catch(()=>{});
   }
 
-  async groupTurnEvidence(conv, checks=[], captured=false, frozen=null) {
+  async groupTurnEvidence(conv, checks=[], captured=false, frozen=null, current=null) {
     const g=await this.groupRead(checks,"kv","group/"+conv), head=await this.groupRead(checks,"kv","group-head/"+conv);
-    const packet=await (captured?this.groupCurrentState(conv):this.groupCurrent(conv));
+    const packet=current||await (captured?this.groupCurrentState(conv):this.groupCurrent(conv));
     if(!g?.context || g.context!==wire.groupContextJSON({...packet,withdrawals:wire.parseGroupContext(g.context).withdrawals})) throw new StoreConflict();
     const members=await this.groupPeople(packet,checks,frozen), identity=await this.groupRead(checks,"kv","identity");
     if(!identity || identity.revoked || identity.address!==this.address || identity.fingerprint!==this.fp) throw Error("Local group identity changed.");
@@ -6628,7 +6639,16 @@ export class Engine {
       } // the group participation path does not read it (client admitConv; ROOM_V1 P3/P4)
       return this.admitGroupParticipation(n,env,pin,base, admission);
     }
-    const root=wire.parseGroupRoot(n.root), checks=[], {packet,members}=await this.groupTurnEvidence(n.conv,checks,!!n.human);
+    // An ordinary turn is refused for good, before anything (a pending
+    // roster, a lagging context) can hold it, when this reader was removed,
+    // withdrew or left, or when its sender's person is not listed (client
+    // admitGroupTurn, MEL-841/MEL-847). Its evidence then skips the reader.
+    const root=wire.parseGroupRoot(n.root), checks=[], cur=!n.human&&!n.sub?await this.groupCurrentState(n.conv,checks,async c=>{
+      const me=this.me.person,listed=wire.groupMember(c.state,me);
+      if(listed?await wire.groupWithdrawn(c.state,listed,c.withdrawals):c.state.actor===me||await this.groupTerminalNotice(c))throw new Hold("invalid","Group turn written while this reader was removed.");
+    }):null;
+    if(cur){const sp=await this.personOf(env.from,pin,admission);if(!await this.logicalGroupMember(cur,sp.person))throw new Hold("invalid","Sender is not a current group device.");}
+    const {packet,members}=await this.groupTurnEvidence(n.conv,checks,!!n.human||!n.sub,null,cur);
     const currentPin=await this.groupRead(checks,"pins",env.from);
     if(!currentPin || currentPin.pending || currentPin.fingerprint!==pin.fingerprint)throw new StoreConflict();
     if(wire.rootJSON(root)!==wire.rootJSON(packet.root))throw new Hold("invalid","Group root differs from current verified context.");
@@ -6642,6 +6662,13 @@ export class Engine {
       if(!sender)sender=await this.personOf(env.from,pin, admission);
     }
     if(!sender)throw new Hold("invalid","Sender is not a current group device.");
+    // Only then this reader: one its context does not list yet (a new
+    // member's first turn before the context that admits it) waits for that
+    // context (client groupReaderBehind).
+    if(!n.human)try{await this.groupTarget(packet.state,packet.withdrawals,checks);}catch(e){
+      if(!(e instanceof Hold)||!this.me.devices?.some(d=>d.address===this.address&&d.fingerprint===this.fp)||wire.groupMember(packet.state,this.me.person))throw e;
+      throw new Hold("proof_pending","This device's group context is behind the sender's.");
+    }
     if(wire.conversationResources(n.topic_event)){
       await this.resourceMembers(n.conv,checks);
       base={...base,read:true};
@@ -7240,13 +7267,16 @@ export class Engine {
     return me;
   }
 
-  async groupCurrentState(conv, checks = []) {
+  // installed, when given, sees the installed context before its freshness
+  // against the latest head is checked (admitGroupTurn's refusals).
+  async groupCurrentState(conv, checks = [], installed = null) {
     const g = await this.groupRead(checks, "kv", "group/" + conv);
     if (!g?.context) throw new Hold("proof_pending", "group current context missing");
     if (wire.parseGroupRoot(g.root).realm !== this.realm) throw new Hold("invalid", "group belongs to another realm");
-    const p = wire.parseGroupContext(g.context), head = await this.groupRead(checks, "kv", "group-head/" + conv);
+    const p = wire.parseGroupContext(g.context), withdrawals = [...g.withdrawals, ...g.pending].map(wire.parseGroupWithdrawal);
+    if (installed) await installed({ ...p, withdrawals });
+    const head = await this.groupRead(checks, "kv", "group-head/" + conv);
     if (g.records.length - 1 !== p.state.seq || head && (head.conflict || head.seq > p.state.seq || head.seq === p.state.seq && head.hash !== await wire.groupStateHash(p.state))) throw new Hold("proof_pending", "group current context is behind latest head");
-    const withdrawals = [...g.withdrawals, ...g.pending].map(wire.parseGroupWithdrawal);
     for (const m of p.state.members) if (m.admin && await wire.groupWithdrawn(p.state, m, withdrawals)) throw new Hold("invalid", "group pending withdrawal conflicts with admin admission");
     return { ...p, withdrawals };
   }
@@ -9057,6 +9087,12 @@ export class Engine {
     }
     if (event === "device_admin") {
       await this.onDeviceAdminNotice(data);
+    } else if (event === "relay_storage") { // the relay's current attachment storage alert, admins only; "" clears it
+      let a; try { a = JSON.parse(data)?.alert; } catch { return; }
+      const old = await this.store.get("kv", "relay-storage");
+      if (typeof a !== "string" || (a !== "" && !/^(reconnect|full|paused):[A-Za-z0-9_-]{1,64}$/.test(a)) || old?.alert === a) return;
+      await this.store.write([{s:"kv",k:"relay-storage",v:{alert:a,at:Date.now()}}],[{s:"kv",k:"relay-storage",v:old}]);
+      this.changed();
     } else if (event === "receipt") {
       let r;try{r=JSON.parse(data);}catch{return;}
       if(!r||Object.keys(r).some(k=>!["id","state","seq"].includes(k))||!wire.validID(r.id)||!Number.isSafeInteger(r.seq)||r.seq<=0||!["delivered","quarantined","expired"].includes(r.state))return;
@@ -9145,6 +9181,14 @@ export class Engine {
   async deviceAdminReview() {
     const notices=(await this.store.prefix("kv","device-admin/")).filter(n=>n?.device_admin_notice && !n.dismissed && n.person===this.me?.person);
     return notices.map(n=>({id:n.id,peer:n.by,kind:"message",why:"Your "+deviceWords(n.device)+(n.admin?" can now":" can no longer")+" change company settings — "+(n.admin?"granted":"withdrawn")+" from "+deviceWords(n.by)+" at "+new Date(n.at*1000).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",hour12:false})+".",excerpt:"",at:iso(n.at*1000),notice:true,reason:"device_admin"}));
+  }
+
+  async relayStorageReview() { // words as client.RelayStorageAlert
+    const a = await this.store.get("kv", "relay-storage"), words = {
+      reconnect: ["The relay lost its Google Drive connection. New attachments are piling up on the relay until an admin reconnects Google Drive.", "Reconnect Google Drive"],
+      full: ["The relay's Google Drive is full. New attachments are piling up on the relay; free Drive space, then choose Move existing.", "Open Storage"],
+      paused: ["Attachment transfers to the relay's Google Drive are paused (a file could not be stored or checked). Check Drive, then choose Move existing.", "Open Storage"]}[a?.alert?.split(":")[0]];
+    return words ? [{id:"relay-storage",peer:"",kind:"message",why:words[0],excerpt:words[1],at:iso(a.at),notice:true,reason:"relay_storage"}] : [];
   }
 
   async dismissDeviceAdminNotice(id) {
@@ -10950,7 +10994,7 @@ export class Engine {
         ...(last ? { last_event: last } : {}) });
     }
     dms.sort((a, b) => b.last_at.localeCompare(a.last_at));
-    let myAgents=null,myAgentsDeleted=null; // the person's "My agents" room, also while deleted here (client.MyAgentsRoomIn): the oldest listed, else the oldest deleted
+    let myAgents=null; // the person's "My agents" room, also while deleted here (client.MyAgentsRoomIn): by its signed root, never its current title or members; the oldest by signed creation time, then ID (MEL-848)
     for(const g of (read.groups).filter(v=>v?.root&&v?.context&&Array.isArray(v.records))) {
       const packet=wire.parseGroupContext(g.context), conv=packet.state.conv, msgs=(await this.convMessages(conv,inbox,outbox,read));
       const view=await this.groupThread(conv,read), shown=new Set(view.messages.map(m=>m.id)),visible=msgs.filter(m=>shown.has(m.id));
@@ -10964,9 +11008,9 @@ export class Engine {
       const parts=await this.participationsOf({id:conv,kind:"group",root:g.root},read).catch(()=>[]),last=visible.length?this.lastEvent(visible.at(-1),view.members):undefined;
       this.needsYouOf(conv,parts,visible,inbox.filter(r=>r.control&&r.conv===conv),needsYou,heldTurns,words,privateReports,read);
       const hiddenHere=this.erasedConv(conv)&&!visible.some(m=>!m.sub);
-      if(packet.state.title==="My agents"&&!view.frozen&&view.members?.length===1&&view.members[0].person===this.me?.person){
-        const best=hiddenHere?myAgentsDeleted:myAgents;
-        if(!best||packet.root.created<best.created||packet.root.created===best.created&&conv<best.id){if(hiddenHere)myAgentsDeleted={id:conv,created:packet.root.created};else myAgents={id:conv,created:packet.root.created};}
+      // By the signed root and the person's own admission only: a pending context or another member's display proof never moves it; a removal does.
+      if(packet.root.title==="My agents"&&this.me&&(aliases.get(packet.root.creator?.person)||packet.root.creator?.person)===(aliases.get(this.me.person)||this.me.person)&&view.role!=="former_member"&&await this.logicalGroupMember(packet,this.me.person)){
+        if(!myAgents||packet.root.created<myAgents.created||packet.root.created===myAgents.created&&conv<myAgents.id)myAgents={id:conv,created:packet.root.created};
       }
       if(hiddenHere)continue; // deleted here, and no later turn
       const latestView = view.messages.at(-1);
@@ -11026,7 +11070,7 @@ export class Engine {
       me: { address: this.address, fingerprint: this.fp, responder: "", responder_dir: "", browser: true, agent: false }, // a browser runs no agent
       workspace: { name: this.workspaceName, server: this.relayHost() }, agent_devices: [...this.agentDevices], ...await this.removedDevicesView(persons), model_reports: await this.modelReports(),
       device: { online: this.connected, revoked: this.revoked, persisted: this.storage ? this.storage.persisted : null }, receive_status: await this.receiveStatus(),
-      threads, topics, topic_list: true, message_search: true, schedules: true, remind:true, reminders:(await this.reminders()).map(({state,fact,...r})=>r), block:true, blocked:await this.blockedPersons(), review: [...await this.activeReportItems(inbox, outbox, words), ...await this.deviceAdminReview()], needs_you: needsYou, held: heldTurns, quarantine: held.map(h => ({ ...quarantineItem(h), reason: holdText(h.reason, words(h.from)) })),
+      threads, topics, topic_list: true, message_search: true, schedules: true, remind:true, reminders:(await this.reminders()).map(({state,fact,...r})=>r), block:true, blocked:await this.blockedPersons(), review: [...await this.activeReportItems(inbox, outbox, words), ...await this.deviceAdminReview(), ...await this.relayStorageReview()], needs_you: needsYou, held: heldTurns, quarantine: held.map(h => ({ ...quarantineItem(h), reason: holdText(h.reason, words(h.from)) })),
       directory: { status: this.members.listed, current: this.members.current, at: this.members.at ? iso(this.members.at) : undefined,
         truncated: this.members.truncated, members: this.members.list.filter((m) => m.address !== this.address)
           .map((m) => ({ address: m.address, presence: this.members.current ? m.presence : "", joined: iso((m.joined || 0) * 1000), ...(m.admin === true ? { admin: true } : {}) })) },
@@ -11034,7 +11078,7 @@ export class Engine {
       files: { max_file: wire.BrowserMaxFile, max_message: wire.BrowserMaxMessage, max_count: 8 },
       persons: true, agents: true, // agents on the other person's computer: invited, asked and dismissed here, never run here
       groups:true, group_invitations:await this.groupInvitations(),
-      person: this.personView(this.me, this.me ? { published: !!this.me.published } : undefined) || undefined, people, dms, ...((myAgents||myAgentsDeleted) ? { my_agents: (myAgents||myAgentsDeleted).id } : {}),
+      person: this.personView(this.me, this.me ? { published: !!this.me.published } : undefined) || undefined, people, dms, ...(myAgents ? { my_agents: myAgents.id } : {}),
       // A browser is always a person's device (never a service).
       role: this.me ? "person" : "unset", link, links: asks.length ? asks : undefined, group_admin_asks: this.groupAdminAsks?.length ? await Promise.all(this.groupAdminAsks.map(r => this.groupAdminRequestView(r))) : undefined, history: history.length ? history : undefined,
     };

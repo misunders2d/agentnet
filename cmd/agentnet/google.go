@@ -209,6 +209,9 @@ func (s *appSetup) SetupGoogleCancel() error {
 }
 
 func googleJoinWords(err error) string {
+	if errors.Is(err, client.ErrClockOff) {
+		return ui.ClockOffWords
+	}
 	if errors.Is(err, googleauth.ErrCredential) {
 		return "Google sign-in was cancelled or timed out. Try again."
 	}

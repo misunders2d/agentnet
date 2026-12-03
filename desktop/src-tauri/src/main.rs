@@ -56,6 +56,7 @@ struct Shell {
     app_call_id: std::sync::atomic::AtomicU64,
     downloads: Mutex<std::collections::HashMap<String, OsString>>,
     download_destinations: Mutex<std::collections::HashMap<String, PathBuf>>,
+    saved_downloads: Mutex<Vec<(String, PathBuf)>>, // files this app saved; only these may be revealed
     page: Mutex<Option<Url>>,       // the page the program announced last (with its token)
     splash: Mutex<Option<Url>>,     // the window's own starting page
     pending: Mutex<Option<String>>, // a link's fragment that came before the page
@@ -79,7 +80,7 @@ fn main() {
         .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![clipboard::agentnet_clipboard_image, clipboard::agentnet_clipboard_text, droppedfiles::agentnet_dropped_file, skinfolder::agentnet_skin_folder, download::agentnet_download_blob, download::agentnet_cancel_download, appcontrols::agentnet_app_controls])
+        .invoke_handler(tauri::generate_handler![clipboard::agentnet_clipboard_image, clipboard::agentnet_clipboard_text, droppedfiles::agentnet_dropped_file, skinfolder::agentnet_skin_folder, download::agentnet_download_blob, download::agentnet_cancel_download, download::agentnet_reveal_download, appcontrols::agentnet_app_controls])
         .manage(Shell::default())
         .setup(move |app| {
             #[cfg(target_os = "linux")]
@@ -148,7 +149,12 @@ fn main() {
                             }
                         } else if let DownloadEvent::Finished { url, success, .. } = event {
                             h.state::<Shell>().downloads.lock().unwrap().remove(url.as_str());
-                            h.state::<Shell>().download_destinations.lock().unwrap().remove(url.as_str());
+                            // Wry's Linux success flag is shared by all downloads: AgentNet's
+                            // own per-download callback settles those (it may run before or after this).
+                            if !download::native_owned(url.as_str()) {
+                                let saved = h.state::<Shell>().download_destinations.lock().unwrap().remove(url.as_str());
+                                if let (true, false, Some(path)) = (success, cfg!(target_os = "linux"), saved) { download::remember(&h.state::<Shell>(), url.as_str(), path); }
+                            }
                             if let Some(window) = h.get_webview_window("main") {
                                 download::notice(&window, url.as_str(), "", if success { "saved" } else { "failed" }, None);
                             }

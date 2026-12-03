@@ -45,7 +45,8 @@ const reviewAsks = (o: T.Overview) => (o.review || []).filter((r) => !r.notice &
 export function needsYouCount(o: T.Overview | null, local = false): number {
   if (!o) return 0;
   const native = (o.review || []).filter(r => r.notice).reduce((count,r) => count + (r.report?.items || []).filter(x => x.native && !x.result && (x.native.expires === 0 || x.native.expires > Date.now())).length,0);
-  return native + decidable(o).length + reviewAsks(o).length + groupInvites(o).length + deviceAsks(o).length + groupAdminAsks(o).length + heldDecisionPeers(o, local).size;
+  const storage = (o.review || []).filter(r => r.reason === "relay_storage").length;
+  return native + storage + decidable(o).length + reviewAsks(o).length + groupInvites(o).length + deviceAsks(o).length + groupAdminAsks(o).length + heldDecisionPeers(o, local).size;
 }
 
 /** useNeedsYou: the one count of what waits for you, for the Review badge, the
@@ -125,6 +126,7 @@ export function OksView() {
       else if (c.decide_on) elsewhere.push(c); // decided on another device: listed apart, not counted
       else items.push({ key: "n:" + c.conv + ":" + (c.id || c.pid), at: c.at, node: <ConvRow c={c} o={o} /> });
     }
+    for (const r of (o.review || []).filter((r) => r.reason === "relay_storage")) items.push({ key: "rs:" + r.id, at: r.at, node: <RelayStorageRow r={r} /> });
     for (const g of groupInvites(o)) items.push({ key: "g:" + g.id, at: "", node: <GroupRow g={g} o={o} /> });
     for (const l of deviceAsks(o)) items.push({ key: "d:" + l.id, at: l.requested_at, node: <DeviceRow l={l} /> });
     for (const a of groupAdminAsks(o)) items.push({ key: "a:" + a.conv + ":" + a.person.person, at: a.created, node: <GroupAdminRow a={a} /> });
@@ -138,7 +140,7 @@ export function OksView() {
   const security = (o?.review || []).filter((r) => r.reason === "device_admin").sort(newestFirst);
   // A report listing only agents' needs_human results duplicates their chat messages.
   const onlyAgentMessages = (r: T.ReviewItem) => !!r.report?.items?.length && r.report.items.every(x => !x.native && x.state === "needs_human");
-  const notices = (o?.review || []).filter((r) => r.notice && !isSelfConsent(r) && r.reason !== "device_admin" && !onlyAgentMessages(r));
+  const notices = (o?.review || []).filter((r) => r.notice && !isSelfConsent(r) && r.reason !== "device_admin" && r.reason !== "relay_storage" && !onlyAgentMessages(r));
   const keys = [...items.map((i) => i.key), ...working.map((c) => "w:" + c.conv + ":" + c.id), ...workingReviews.map((r) => "w:r:" + r.id), ...held.map((c) => "h:" + c.conv + ":" + c.id), ...elsewhere.map((c) => "e:" + c.conv + ":" + (c.id || c.pid)), ...unreported.map((c) => "u:" + c.conv + ":" + c.id), ...joined.map((r) => "s:" + r.id), ...security.map((r) => "a:" + r.id)];
   const { root, title, land } = useLanding(keys.join("\n"));
 
@@ -225,6 +227,16 @@ function DeviceAdminRow({ r }: { r: T.ReviewItem }) {
         await store.run(api => api.act({ do: "resolve", id: r.id }), "Notice hidden on this device. Company settings access is unchanged.");
         setBusy(false); land();
       }}>Hide notice</Button>
+    </Body>
+  </article>;
+}
+
+// The relay's attachment storage alert (admins only): it leaves by itself once fixed.
+function RelayStorageRow({ r }: { r: T.ReviewItem }) {
+  const store = useApp();
+  return <article data-relay-storage className="rounded-2xl border-[1.5px] border-ink/15 bg-sunken p-3.5">
+    <Body at={r.at} title={r.why}>
+      <Button size="sm" onClick={() => store.showTab("settings", "storage")}>{r.excerpt || "Open Storage"}</Button>
     </Body>
   </article>;
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -116,4 +117,69 @@ func TestDeviceAdminNoticeUsesSharedPreviewMaskOnce(t *testing.T) {
 			t.Fatal("system names bypassed mask", mode, got)
 		}
 	}
+}
+
+// MEL-837: the relay's attachment storage alert notifies once, clears when
+// the relay says it is fixed, and neither a restart nor the relay sending
+// the same state again on reconnect brings it back.
+func TestRelayStorageAlertNotifiesOnceAndStaysCleared(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.db")
+	st, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alerts := []string{}
+	a := &Agent{store: st, Address: "owner/laptop", changes: newChangeFeed(), Logf: t.Logf, wakeWorker: func() {}, notify: func(title, body string, _ []string, _ func()) error { alerts = append(alerts, body); return nil }}
+	send := func(alert string) {
+		t.Helper()
+		if err := a.dispatch(context.Background(), "relay_storage", `{"alert":"`+alert+`"}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restart := func() {
+		t.Helper()
+		st.db.Close()
+		if st, err = openStore(path); err != nil {
+			t.Fatal(err)
+		}
+		a.store = st
+	}
+	before, _ := a.ViewChanges()
+	_, mark, err := a.ViewDirtySince(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send("reconnect:A")
+	send("reconnect:A") // catch-up after a reconnect
+	if after, _ := a.ViewChanges(); after.Content == before.Content {
+		t.Fatal("the cached overview is not refreshed")
+	}
+	if keys, _, err := a.ViewDirtySince(mark); err != nil || !slices.Contains(keys, "*") {
+		t.Fatalf("other processes' overviews are not refreshed: %v %v", keys, err)
+	}
+	text, action, _, ok := a.RelayStorageAlert()
+	if !ok || action != "Reconnect Google Drive" || !strings.Contains(text, "Google Drive") {
+		t.Fatalf("alert: %q %q %v", text, action, ok)
+	}
+	a.notifyRelayStorageAlert()
+	restart()
+	a.notifyRelayStorageAlert()
+	if len(alerts) != 1 || alerts[0] != text {
+		t.Fatalf("alerts: %+v", alerts)
+	}
+	send("")
+	restart()
+	send("")
+	a.notifyRelayStorageAlert()
+	if _, _, _, ok := a.RelayStorageAlert(); ok || len(alerts) != 1 {
+		t.Fatalf("cleared alert came back: %v %+v", ok, alerts)
+	}
+	send("full:B") // a new problem is told again
+	a.notifyRelayStorageAlert()
+	send("full:C") // a new outage of the same kind, its clear missed while offline
+	a.notifyRelayStorageAlert()
+	if len(alerts) != 3 {
+		t.Fatalf("new incidents not told: %+v", alerts)
+	}
+	st.db.Close()
 }
