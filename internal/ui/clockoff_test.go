@@ -52,7 +52,6 @@ func TestClockOffWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer bob.Close()
 	if _, err = bob.CreatePerson(ctx, "Bob"); err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +60,12 @@ func TestClockOffWords(t *testing.T) {
 	}
 	if _, err = NewLive(bob).NewDeviceLink(); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a revoked device's link: %v, want a refusal", err)
+	}
+	// A local failure (here its database is gone) is no refusal: it passes
+	// unchanged to the logged 500, never as words.
+	bob.Close()
+	if _, err = NewLive(bob).NewDeviceLink(); err == nil || errors.Is(err, ErrRefused) {
+		t.Fatalf("a device link whose database failed: %v, want an unexpected error", err)
 	}
 	googleJoin := func(w *engineNode, name string) map[string]any {
 		var pub identity.Public
@@ -103,6 +108,10 @@ func TestClockOffWords(t *testing.T) {
 		t.Fatalf("device link while publishing meets a relay failure: %v", v)
 	}
 	fresh.ok(map[string]any{"op": "failPublish", "on": false})
+	fresh.ok(map[string]any{"op": "failPersonWrite"})
+	if v := fresh.call(map[string]any{"op": "api", "path": "/api/device/link", "body": map[string]any{}}); v["error"] != "Invented storage failure" || v["status"] != nil {
+		t.Fatalf("device link whose publication marker fails to save: %v", v)
+	}
 	fresh.api("/api/device/link", map[string]any{})
 
 	other := startEngineNode(t, relay.Dir)

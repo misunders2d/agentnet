@@ -40,6 +40,9 @@ var (
 	ErrLinkCrossPerson = errors.New("this device already belongs to a person (or the code is for another person)")
 	ErrLinkRefused     = errors.New("the device link was refused on the other device")
 	ErrRosterStale     = errors.New("your person's devices changed meanwhile: try again")
+	// ErrNoOwnPerson and ErrNotHumanDevice refuse a device link here.
+	ErrNoOwnPerson    = errors.New("set up your person first (agentnet person create NAME)")
+	ErrNotHumanDevice = errors.New("only your own human devices may link another device; agent hosts cannot")
 	// ErrClockOff matches the Hub refusing this device's time: a request
 	// signed too far from its clock, or a link expiry past its limit.
 	ErrClockOff = errors.New("this device's clock is off")
@@ -79,16 +82,16 @@ func (a *Agent) NewDeviceLink(ctx context.Context) (DeviceLinkOffer, error) {
 		return DeviceLinkOffer{}, err
 	}
 	if !ok {
-		return DeviceLinkOffer{}, errors.New("set up your person first (agentnet person create NAME)")
+		return DeviceLinkOffer{}, ErrNoOwnPerson
 	}
 	if !me.roster.Human(a.Self().Fingerprint()) {
-		return DeviceLinkOffer{}, errors.New("only your own human devices may link another device; agent hosts cannot")
+		return DeviceLinkOffer{}, ErrNotHumanDevice
 	}
 	if !a.PersonPublished() {
 		// Only the relay refusing it (4xx) is "not published"; a clock
 		// fault, a server failure or a lost connection keeps its cause.
 		var he *HubError
-		if err := a.publishPerson(ctx); errors.As(err, &he) && he.Status < 500 && !errors.Is(err, ErrClockOff) {
+		if err := a.publishPerson(ctx); errors.As(err, &he) && he.Status >= 400 && he.Status < 500 && !errors.Is(err, ErrClockOff) {
 			return DeviceLinkOffer{}, fmt.Errorf("%w: %v", ErrNotPublished, err)
 		} else if err != nil {
 			return DeviceLinkOffer{}, err

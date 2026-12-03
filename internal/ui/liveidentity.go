@@ -3,7 +3,6 @@ package ui
 import (
 	"context"
 	"errors"
-	"net"
 	"strings"
 	"time"
 
@@ -122,12 +121,15 @@ func (l *Live) NewDeviceLink() (DeviceLink, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
 	defer cancel()
 	offer, err := l.a.NewDeviceLink(ctx)
+	// Only a known refusal (the relay's 4xx, the clock among them, or this
+	// device's own) is a refusal in words; anything else passes unchanged
+	// and the page says it generically (MEL-885).
 	var he *client.HubError
-	var ne net.Error
-	if errors.As(err, &he) && he.Status >= 500 || errors.As(err, &ne) || errors.Is(err, context.DeadlineExceeded) {
-		return DeviceLink{}, err // the server failed or was not reached: the page says it generically
-	} else if err != nil {
+	if errors.As(err, &he) && he.Status >= 400 && he.Status < 500 || errors.Is(err, client.ErrNoOwnPerson) ||
+		errors.Is(err, client.ErrNotHumanDevice) || errors.Is(err, client.ErrNotPublished) {
 		return DeviceLink{}, Refuse(linkWords(err))
+	} else if err != nil {
+		return DeviceLink{}, err
 	}
 	return DeviceLink{URL: linkURL(offer.Code), Expires: offer.Expires, AppURL: protocol.AppOpenURL(offer.Code)}, nil
 }

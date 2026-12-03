@@ -281,6 +281,11 @@ async function handle(req) {
     staleTime = !!req.on; return {};
   case "failPublish": // publishing the person meets a relay failure (500)
     failPublish = !!req.on; return {};
+  case "failPersonWrite": { // the next write of this device's person fails here
+    const write = store.write;
+    store.write = async (ops, ...rest) => { if (ops.some(o => o.k === "person")) { store.write = write; throw Error("Invented storage failure"); } return write(ops, ...rest); };
+    return {};
+  }
   case "skew": // this engine's clock runs req.s seconds fast (MEL-885)
     engine.now = () => Date.now() + req.s * 1000; return {};
   case "joinLink": // a device link from another device of the person (its QR's text)
