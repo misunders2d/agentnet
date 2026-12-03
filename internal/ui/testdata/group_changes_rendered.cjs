@@ -10,7 +10,7 @@ const root=document.getElementById('root'),app=document.getElementById('app'),po
 const action=new URL(location.href).searchParams.get('action'),self={person:'self',label:'Fixture owner',address:'self/laptop',state:'self',admin:true},other={person:'peer',label:'Fixture peer',address:'peer/laptop',state:'pinned',admin:action==='demote'};
 const builtin=action==='builtin'||action==='lookalike',group={seq:1,id:'group-one',kind:'group',title:builtin?'My agents':'Fixture group',role:'member',members:builtin?[self]:[self,other],peer:other,created:'2026-01-01T00:00:00Z',messages:[],agents:[],guests:[]};
 const second={...group,id:'group-two',title:'Other group',members:structuredClone(group.members)};
-const overview={seq:1,version:'fixture',role:'person',groups:true,me:{address:self.address},person:{...self,devices:[]},people:[other],dms:[group,second,...(action==='lookalike'?[{...group,id:'group-zero',created:'2025-12-01T00:00:00Z'}]:[])],threads:[],needs_you:[]};
+const overview={seq:1,version:'fixture',role:'person',groups:true,me:{address:self.address},person:{...self,devices:[]},people:[other],...(builtin?{my_agents:action==='lookalike'?'group-zero':'group-one'}:{}),dms:[group,second,...(action==='lookalike'?[{...group,id:'group-zero',created:'2025-12-01T00:00:00Z'}]:[])],threads:[],needs_you:[]};
 const f=window.fixture={writes:[],reads:0,group,overview};
 const host={platform:'daemon',workspace:{id:'group-changes',state:'enrolled'},listen(){return()=>{}},async api(p,b){
  if(p.startsWith('/api/overview'))return structuredClone(overview);
