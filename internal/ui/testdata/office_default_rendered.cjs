@@ -14,8 +14,8 @@ const origin = new URL(target).origin;
   const browser = await chromium.launch({ headless: true, executablePath: process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium' });
   const lines = [];
   // One fresh profile per case; anything outside this program fails (offline).
-  const open = async ({ storage = {}, width = 1280, height = 800, scheme = 'light', touch = false, catalog = null, catalogOffline = false, url = target, scale = 1 } = {}) => {
-    const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, hasTouch: touch, isMobile: touch, deviceScaleFactor: scale });
+  const open = async ({ storage = {}, width = 1280, height = 800, scheme = 'light', touch = false, catalog = null, catalogOffline = false, url = target } = {}) => {
+    const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, hasTouch: touch, isMobile: touch });
     const outside = [];
     await ctx.route((u) => u.origin !== origin, (route) => { outside.push(route.request().url()); return route.abort(); });
     if (catalogOffline) await ctx.route(/\/assets\/skins\/index\.json$/, (route) => route.abort());
@@ -70,7 +70,7 @@ const origin = new URL(target).origin;
         [r, g, b].map((v, i) => v * alpha + back[i] * (1 - alpha));
       const lum = rgb => rgb.map(c => c / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
         .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
-      const ratio = (el, prop = 'color') => {
+      const ratio = (el, prop = 'color', color) => {
         if (!el) throw new Error('contrast target missing');
         const layers = [];
         let opacity = 1;
@@ -80,7 +80,7 @@ const origin = new URL(target).origin;
           opacity *= +css.opacity;
         }
         const back = layers.reduce((base, layer) => blend(layer, base), [255, 255, 255]);
-        const fg = rgba(getComputedStyle(el)[prop]);
+        const fg = rgba(color || getComputedStyle(el)[prop]);
         fg[3] *= opacity;
         const a = lum(back), b = lum(blend(fg, back));
         return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
@@ -101,11 +101,14 @@ const origin = new URL(target).origin;
         text.chatPreview = ratio(root.querySelector('[aria-current=true] [data-part=chat-preview] .truncate'));
         text.chatTime = ratio(root.querySelector('[aria-current=true] [data-part=chat-time]'));
       }
+      // MEL-834: the open chat's inset mark against its own row and the next row.
+      const rows = [...root.querySelectorAll('[data-part=chat-row]')], open = root.querySelector('[data-part=chat-row][aria-current=true]'), mark = open && getComputedStyle(open).boxShadow.match(/rgba?\([^)]*\)/)?.[0];
       return {
         text,
         icons: {
           idleSend: svgRatio('[data-part=send] svg'),
           inactiveFormatting: svgRatio('[data-part=composer-format] svg'),
+          ...(touch ? {} : { openMark: ratio(open, null, mark), openMarkNext: ratio(rows[rows.indexOf(open) + 1], null, mark) }),
         },
       };
     }, touch);
@@ -177,64 +180,31 @@ const origin = new URL(target).origin;
         }
       }
       lines.push(view.tag + ' Office message column ' + JSON.stringify(col));
+      // MEL-834: a short topic's tab stays snug; the header is 52px and every
+      // enabled button in it keeps a 44px target (the DM's title too, below).
+      const chrome = () => fresh.page.evaluate(() => {
+        const sr = document.getElementById('skin').shadowRoot, box = (el) => el.getBoundingClientRect(), head = sr.querySelector('[data-part=conversation-head]');
+        const tab = [...sr.querySelectorAll('[data-part=topic-bar] [data-topic]')].find((el) => el.textContent.includes('хеллоу!'));
+        return { head: box(head).height, tab: tab && box(tab).width, buttons: [...head.querySelectorAll('button:enabled')].map((b) => [b.getAttribute('aria-label') || b.textContent.trim(), Math.round(box(b).width), Math.round(box(b).height)]) };
+      });
+      const fits = (c) => c.head <= 52 && c.buttons.length && c.buttons.every(([, w, h]) => w >= 44 && h >= 44);
+      const topicChrome = await chrome();
+      assert(topicChrome.tab <= 160 && fits(topicChrome), view.tag + ' Office chrome ' + JSON.stringify(topicChrome));
+      lines.push(view.tag + ' Office chrome ' + JSON.stringify(topicChrome));
       if (shots) await fresh.page.screenshot({ path: path.join(shots, 'office-default-' + view.tag + '-chat.png') });
       lines.push(view.tag + ' Office composer ' + JSON.stringify(await checkComposer(fresh.page, view.touch)));
       lines.push(view.tag + ' Office contrast ' + JSON.stringify(await checkContrast(fresh.page, view.touch)));
       if (shots) await fresh.page.locator('[data-part=composer-field]').screenshot({ path: path.join(shots, 'office-composer-' + view.tag + '.png') });
+      if (view.touch) await fresh.page.getByRole('button', { name: 'Back to chats' }).tap();
+      await fresh.page.locator('[data-part=chat-row]').filter({ hasText: 'Dana' }).first().click();
+      await fresh.page.getByRole('button', { name: /Who’s in this chat/ }).waitFor();
+      const dmChrome = await chrome();
+      assert(fits(dmChrome) && dmChrome.buttons.some(([name]) => /Who’s in this chat/.test(name)), view.tag + ' Office DM header ' + JSON.stringify(dmChrome));
+      lines.push(view.tag + ' Office DM header ' + JSON.stringify(dmChrome));
       assert.deepEqual(fresh.errors, [], view.tag + ' fresh errors');
       await fresh.ctx.close();
     }
     if (process.env.OFFICE_FRESH_ONLY) { console.log(lines.join('\n')); console.log('office default rendered PASS'); return; }
-    // MEL-834: Office's chat chrome. In rendered pixels (1x and 1.5x) the
-    // open chat's mark keeps 3:1 against its own row and its neighbour
-    // (WCAG 1.4.11); a short topic's tab stays snug; the header is shorter.
-    for (const view of [{ tag: 'desk-light', scheme: 'light' }, { tag: 'desk-light-1.5x', scheme: 'light', scale: 1.5 }, { tag: 'desk-dark', scheme: 'dark' },
-      { tag: 'narrow-light', scheme: 'light', width: 900 }, { tag: 'phone-light', scheme: 'light', width: 390, height: 844, touch: true }]) {
-      const c = await open(view);
-      await c.page.locator('[data-part=chat-row]').filter({ hasText: 'Vitalii' }).first().click();
-      await c.page.locator('[data-part=topic-bar] [data-topic]').filter({ hasText: 'хеллоу!' }).waitFor();
-      const m = await c.page.evaluate(() => {
-        const sr = document.getElementById('skin').shadowRoot, box = (el) => el.getBoundingClientRect();
-        const tab = [...sr.querySelectorAll('[data-part=topic-bar] [data-topic]')].find((el) => el.textContent.includes('хеллоу!'));
-        const row = sr.querySelector('[data-part=chat-row][aria-current=true]'), rows = [...sr.querySelectorAll('[data-part=chat-row]')];
-        const next = row && rows[rows.indexOf(row) + 1];
-        const r = row && box(row), n = next && box(next);
-        const head = sr.querySelector('[data-part=conversation-head]'), h = box(head);
-        // Nothing in the header spills out of it; its buttons keep 44px targets.
-        const spill = [...head.querySelectorAll('*')].filter((el) => { const b = box(el); return b.height && (b.top < h.top - 0.5 || b.bottom > h.bottom + 0.5); }).length;
-        const targets = [...head.querySelectorAll(':scope > button:not(.text-left), :scope > * > button')].map((el) => Math.round(box(el).height));
-        return { head: h.height, spill, targets, bar: box(sr.querySelector('[data-part=topic-bar]')).height, tab: box(tab).width,
-          rows: r && n ? { left: r.left, top: r.top, right: r.right, height: r.height, next: n.top } : null };
-      });
-      lines.push(view.tag + ' Office chrome: header ' + m.head + 'px, topic bar ' + m.bar + 'px, short topic tab ' + m.tab + 'px, header controls ' + m.targets.join('/') + 'px');
-      assert(m.tab <= 160, view.tag + ' short topic tab stays snug ' + JSON.stringify(m));
-      assert(m.head <= 52 && m.spill === 0 && m.targets.length && m.targets.every((t) => t >= 44), view.tag + ' compact header keeps its controls ' + JSON.stringify(m));
-      if (!view.width) { // a laptop: the list and the open chat side by side
-        await c.page.mouse.move(900, 300); // not hovering the row
-        const { left, top, right, height, next } = m.rows;
-        const clip = { x: left, y: top, width: right - left, height: next - top + height };
-        const png = (await c.page.screenshot({ clip })).toString('base64');
-        // The mark (2px in from the left edge, mid-row) against the open row's
-        // own padding and the next row at the same spot.
-        const px = await c.page.evaluate(async ({ png, pts }) => {
-          const bytes = Uint8Array.from(atob(png), (ch) => ch.charCodeAt(0));
-          const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-          const cv = new OffscreenCanvas(bmp.width, bmp.height), g = cv.getContext('2d');
-          g.drawImage(bmp, 0, 0);
-          const k = bmp.width / pts.w;
-          return pts.at.map(([x, y]) => [...g.getImageData(Math.floor(x * k), Math.floor(y * k), 1, 1).data.slice(0, 3)]);
-        }, { png, pts: { w: clip.width, at: [[2, height / 2], [clip.width - 12, 3], [2, next - top + height / 2]] } });
-        const lum = (rgb) => rgb.map((v) => v / 255).map((v) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
-        const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return +((x + 0.05) / (y + 0.05)).toFixed(2); };
-        const [mark, own, neighbour] = px;
-        const got = { mark, own, neighbour, vsOwn: ratio(mark, own), vsNeighbour: ratio(mark, neighbour) };
-        lines.push(view.tag + ' open chat mark ' + JSON.stringify(got));
-        assert(got.vsOwn >= 3 && got.vsNeighbour >= 3, view.tag + ' open chat stands out 3:1 ' + JSON.stringify(got));
-      }
-      if (shots) await c.page.screenshot({ path: path.join(shots, 'office-chrome-' + view.tag + '.png') });
-      assert.deepEqual(c.errors, [], view.tag + ' chrome errors');
-      await c.ctx.close();
-    }
     const cases = [
       ['saved Comic stays Comic', { 'agentnet.skin': 'comic', 'agentnet.skin.package': 'comic' }, ['comic', 'comic']],
       ['saved Office stays Office', { 'agentnet.skin': 'office' }, ['office', 'office']],

@@ -523,19 +523,12 @@ Comic, 57 of 57 cases each.
 
 ## MEL-834 Office light theme: open chat, short topic tab, header — unreleased, December 3, 2026
 
-Styling only; no new interaction. Reused flow: the existing chat list
-selection, topic bar and header controls, unchanged (Slack's sidebar marks
-the open channel with a solid fill; Office keeps its tint and adds a 3px
-`--office-edge-work` mark). Open chat: the mark measures 6.0:1 against its
-own row and 7.0:1 against the next row in rendered pixels at 1x and 1.5x
-(light; was 1.05:1 tint only), 6.4:1 and 8.9:1 dark. Short topic tab: topic
-chips no longer grow (`flex-1 basis-0` removed in the agent/DM topic bar and
-the person topic bar, every skin); "хеллоу!" went from 256px to 104px (its
-minimum) at 1280. Header: Office 52px everywhere (was 60 desktop, 64 phone),
-desktop avatar drawn at 40px; every header button stays in place at 44px and
-nothing spills out. `TestOfficeDefaultRendered` checks these at 1280 light
-(1x, 1.5x), 1280 dark, 900 and 390 light. Unverified: real Windows/macOS
-installed app, Android device.
+Reused, unchanged: chat list selection, topic bars, header controls. Measured
+(Chromium, Office): open-chat mark 6.0:1 to its row, 7.0:1 to the next row
+light, 6.4:1 / 8.9:1 dark (was 1.05:1 light); "хеллоу!" tab 256 → 104px at
+1280; header 60/64 → 52px desktop/phone, every enabled header button incl.
+the chat title ≥44×44px; at 390 All and New stay on one line beside a long
+person topic. Gaps: installed app on Windows/macOS, Android device.
 
 ## Next release after v0.11.10 — MEL-825 and MEL-826
 
