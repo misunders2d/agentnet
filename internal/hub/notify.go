@@ -560,11 +560,18 @@ func (n *notifier) allowed(address string, a alert, now time.Time) (bool, error)
 		err = st.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM notify_prefs p JOIN device_admin_notices n ON n.recipient=p.address WHERE p.address=? AND p.enabled=1 AND n.id=? AND n.person=? AND n.fingerprint=?)`, address, a.lastMsg, device.Person, device.Public.Fingerprint()).Scan(&allowed)
 		return allowed, err
 	}
-	if a.sender == relayStoragePushSender { // still an admin, still the alert
-		kind, _ := n.h.attachmentDriveAlert()
-		var allowed bool
-		err := st.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM notify_prefs p JOIN agents g ON g.address=p.address WHERE p.address=? AND p.enabled=1 AND g.admin=1 AND g.revoked_at IS NULL)`, address).Scan(&allowed)
-		return allowed && kind != "" && kind == a.lastMsg, err
+	if a.sender == relayStoragePushSender { // still an admin, still the same incident
+		alert, _ := n.h.attachmentDriveAlert()
+		g, err := st.agent(address)
+		if errors.Is(err, errNotFound) {
+			return false, nil
+		}
+		if err != nil || !g.Admin || g.Revoked || g.Pending || alert == "" || alert != a.lastMsg {
+			return false, err
+		}
+		var enabled bool
+		err = st.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM notify_prefs WHERE address=? AND enabled=1)`, address).Scan(&enabled)
+		return enabled, err
 	}
 	var enabled bool
 	var fp string

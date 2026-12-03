@@ -9059,7 +9059,7 @@ export class Engine {
       await this.onDeviceAdminNotice(data);
     } else if (event === "relay_storage") { // the relay's current attachment storage alert, admins only; "" clears it
       let a; try { a = JSON.parse(data)?.alert; } catch { return; }
-      if (!["", "reconnect", "full", "paused"].includes(a) || (await this.store.get("kv", "relay-storage"))?.alert === a) return;
+      if (typeof a !== "string" || (a !== "" && !/^(reconnect|full|paused):[A-Za-z0-9_-]{1,64}$/.test(a)) || (await this.store.get("kv", "relay-storage"))?.alert === a) return;
       const old = await this.store.get("kv", "relay-storage");
       await this.store.write([{s:"kv",k:"relay-storage",v:{alert:a,at:Date.now()}}],[{s:"kv",k:"relay-storage",v:old}]);
       this.changed();
@@ -9157,7 +9157,7 @@ export class Engine {
     const a = await this.store.get("kv", "relay-storage"), words = {
       reconnect: ["The relay lost its Google Drive connection. New attachments are piling up on the relay until an admin reconnects Google Drive.", "Reconnect Google Drive"],
       full: ["The relay's Google Drive is full. New attachments are piling up on the relay; free Drive space, then choose Move existing.", "Open Storage"],
-      paused: ["Attachment transfers to the relay's Google Drive are paused (a file could not be stored or checked). Check Drive, then choose Move existing.", "Open Storage"]}[a?.alert];
+      paused: ["Attachment transfers to the relay's Google Drive are paused (a file could not be stored or checked). Check Drive, then choose Move existing.", "Open Storage"]}[a?.alert?.split(":")[0]];
     return words ? [{id:"relay-storage",peer:"",kind:"message",why:words[0],excerpt:words[1],at:iso(a.at),notice:true,reason:"relay_storage"}] : [];
   }
 

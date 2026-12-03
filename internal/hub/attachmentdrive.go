@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -59,11 +60,7 @@ type relayDrive struct {
 	consent       *relayDriveConsent
 	state, notice string
 	storageFull   bool
-	// alert is what every admin device is told (stream.go, notify.go):
-	// "reconnect", "full", "paused" or "" once a run succeeds. Unknown
-	// until the first run after a start, so a restart clears nothing.
-	alert      string
-	alertKnown bool
+	alert         string // admins' saved alert, "reconnect|full|paused:incident" or "" (setDriveAlert)
 	progress      drivecontract.RelayMigration
 	wake          chan struct{}
 	cancel        context.CancelFunc
@@ -191,6 +188,9 @@ func (h *Hub) initAttachmentDrive() error {
 		return err
 	}
 	d := &relayDrive{oauth: oauth, configured: configured, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	if err = h.store.db.QueryRow(`SELECT alert FROM relay_attachment_drive WHERE id=1`).Scan(&d.alert); err != nil {
+		return err
+	}
 	d.client = &gdrive.Client{HTTP: h.cfg.AttachmentDriveHTTP, Token: func(ctx context.Context) (string, error) { return h.attachmentAccess(ctx) }}
 	// A stopped transfer retains its stable provider ID and local ciphertext.
 	if _, err = h.store.db.Exec(`UPDATE relay_drive_blobs SET state='pending' WHERE state IN ('failed','retry')`); err != nil {
@@ -545,15 +545,23 @@ func (h *Hub) disconnectAttachmentDrive(ctx context.Context) error {
 // their streams; a new problem also queues opted-in Web Push for them.
 func (h *Hub) setDriveAlert(kind string) {
 	d := h.attachmentDrive
-	if d.alertKnown && d.alert == kind {
+	if was, _, _ := strings.Cut(d.alert, ":"); was == kind {
+		return // the same incident: no new push
+	}
+	alert := ""
+	if kind != "" {
+		alert = kind + ":" + protocol.NewID()
+	}
+	if _, err := h.store.db.Exec(`UPDATE relay_attachment_drive SET alert=? WHERE id=1`, alert); err != nil {
+		h.cfg.Logf("attachment storage alert: %v", err)
 		return
 	}
-	d.alert, d.alertKnown = kind, true
+	d.alert = alert
 	if kind != "" {
 		now := time.Now()
 		if _, err := h.store.db.Exec(`INSERT INTO notify_pending(address,channel,sender,gen,count,last_msg,due_ms,expires_ms)
  SELECT a.address, '', ?, 1, 1, ?, ?, ? FROM agents a WHERE a.admin=1 AND a.revoked_at IS NULL AND a.pending_person IS NULL AND EXISTS(SELECT 1 FROM notify_prefs p WHERE p.address=a.address AND p.enabled=1) AND EXISTS(SELECT 1 FROM push_subs s WHERE s.address=a.address)
- ON CONFLICT(address,channel,sender) DO UPDATE SET gen=gen+1,count=count+1,last_msg=excluded.last_msg,expires_ms=excluded.expires_ms`, relayStoragePushSender, kind, now.Add(notifyGrace).UnixMilli(), now.Add(notifyLifetime).UnixMilli()); err != nil {
+ ON CONFLICT(address,channel,sender) DO UPDATE SET gen=gen+1,count=count+1,last_msg=excluded.last_msg,expires_ms=excluded.expires_ms`, relayStoragePushSender, alert, now.Add(notifyGrace).UnixMilli(), now.Add(notifyLifetime).UnixMilli()); err != nil {
 			h.cfg.Logf("attachment storage alert push: %v", err)
 		}
 		h.notifier.wake()
@@ -561,7 +569,7 @@ func (h *Hub) setDriveAlert(kind string) {
 	h.streams.notifyAll()
 }
 
-// attachmentDriveAlert is the current alert and whether it is known yet.
+// attachmentDriveAlert is the current alert; relays without Drive send none.
 func (h *Hub) attachmentDriveAlert() (string, bool) {
 	d := h.attachmentDrive
 	if d == nil {
@@ -569,7 +577,7 @@ func (h *Hub) attachmentDriveAlert() (string, bool) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.alert, d.alertKnown
+	return d.alert, d.configured
 }
 
 func (h *Hub) storeCompleteAttachment(id string) error {
@@ -672,22 +680,21 @@ func (h *Hub) runAttachmentDrive(ctx context.Context) {
 			} else if errors.Is(err, gdrive.ErrChecksumUnavailable) || errors.Is(err, gdrive.ErrCiphertext) || errors.Is(err, gdrive.ErrMissing) {
 				d.notice = "Drive attachment metadata or SHA-256 checksum is missing or does not match. Local ciphertext is retained; check Drive, then confirm Move existing to retry."
 			}
+			if d.state == "needs_reconnect" {
+				h.setDriveAlert("reconnect")
+			} else if d.storageFull {
+				h.setDriveAlert("full")
+			} else if !errors.Is(err, gdrive.ErrOffline) && ctx.Err() == nil {
+				h.setDriveAlert("paused") // automatic retries keep the current alert
+			}
 		} else if failed > 0 {
 			d.state = "offline"
 			if d.notice == "" {
 				d.notice = "Some attachment transfers remain paused. Local ciphertext is retained; check Drive, then confirm Move existing to retry."
 			}
+			h.setDriveAlert("paused")
 		} else {
 			d.state, d.notice = "connected", ""
-		}
-		switch { // a temporary provider failure retries by itself: no alert
-		case d.state == "needs_reconnect":
-			h.setDriveAlert("reconnect")
-		case d.storageFull:
-			h.setDriveAlert("full")
-		case err == nil && failed > 0, errors.Is(err, gdrive.ErrChecksumUnavailable) || errors.Is(err, gdrive.ErrCiphertext) || errors.Is(err, gdrive.ErrMissing):
-			h.setDriveAlert("paused")
-		case err == nil:
 			h.setDriveAlert("")
 		}
 		d.mu.Unlock()

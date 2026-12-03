@@ -149,8 +149,8 @@ func TestRelayStorageAlertNotifiesOnceAndStaysCleared(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	send("reconnect")
-	send("reconnect") // catch-up after a reconnect
+	send("reconnect:A")
+	send("reconnect:A") // catch-up after a reconnect
 	if after, _ := a.ViewChanges(); after.Content == before.Content {
 		t.Fatal("the cached overview is not refreshed")
 	}
@@ -174,10 +174,12 @@ func TestRelayStorageAlertNotifiesOnceAndStaysCleared(t *testing.T) {
 	if _, _, _, ok := a.RelayStorageAlert(); ok || len(alerts) != 1 {
 		t.Fatalf("cleared alert came back: %v %+v", ok, alerts)
 	}
-	send("full") // a new problem is told again
+	send("full:B") // a new problem is told again
 	a.notifyRelayStorageAlert()
-	if len(alerts) != 2 {
-		t.Fatalf("new problem not told: %+v", alerts)
+	send("full:C") // a new outage of the same kind, its clear missed while offline
+	a.notifyRelayStorageAlert()
+	if len(alerts) != 3 {
+		t.Fatalf("new incidents not told: %+v", alerts)
 	}
 	st.db.Close()
 }

@@ -870,7 +870,10 @@ func TestRelayAttachmentDriveAlertReachesAdminsOnly(t *testing.T) {
 	}
 	id := a.upload(t, h, b.addr, []byte("encrypted before consent loss"))
 	awaitAttachmentState(t, h, id, "failed")
-	if got := alertOf(a, adminEvents); got != "reconnect" {
+	if got := alertOf(a, adminEvents); got != "" { // the saved state, sent on connect
+		t.Fatalf("admin alert before the outage %q", got)
+	}
+	if got := alertOf(a, adminEvents); !strings.HasPrefix(got, "reconnect:") {
 		t.Fatalf("admin alert %q", got)
 	}
 	if got := alertOf(b, memberEvents); got != "" {
@@ -924,6 +927,18 @@ func TestRelayAttachmentDriveAlertPushesOptedInAdmins(t *testing.T) {
 	}
 	if calls := push.calls(); len(calls) != 1 || calls[0].payload.Notice != "relay_storage" {
 		t.Fatalf("admin push: %+v", calls)
+	}
+	// A restart loads the saved incident: the same outage is not pushed again.
+	d.mu.Lock()
+	d.alert = ""
+	if err := h.store.db.QueryRow(`SELECT alert FROM relay_attachment_drive WHERE id=1`).Scan(&d.alert); err != nil || !strings.HasPrefix(d.alert, "reconnect:") {
+		t.Fatalf("saved alert %q %v", d.alert, err)
+	}
+	h.setDriveAlert("reconnect")
+	d.mu.Unlock()
+	var pending int
+	if err := h.store.db.QueryRow(`SELECT count(*) FROM notify_pending WHERE sender=?`, relayStoragePushSender).Scan(&pending); err != nil || pending != 0 {
+		t.Fatalf("restart pushed the same outage again: %d %v", pending, err)
 	}
 	d.mu.Lock()
 	h.setDriveAlert("full")

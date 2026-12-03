@@ -21,7 +21,7 @@ assert.match((await again.deviceAdminReview())[0].why,/can no longer change comp
 assert.equal((await store.all("inbox")).length,0);assert.equal((await store.all("outbox")).length,0);
 console.log("device admin notice persistence, privacy, naming, dismissal PASS");
 // MEL-837: the relay's attachment storage alert shows until fixed; a restart or catch-up does not bring it back.
-await e.dispatch("relay_storage",JSON.stringify({alert:"reconnect"}));
+await e.dispatch("relay_storage",JSON.stringify({alert:"reconnect:A1"}));
 let rs=await e.relayStorageReview();assert.equal(rs.length,1);assert.equal(rs[0].reason,"relay_storage");assert.equal(rs[0].excerpt,"Reconnect Google Drive");
 await e.dispatch("relay_storage",JSON.stringify({alert:"bogus"}));assert.equal((await e.relayStorageReview()).length,1,"invalid alert ignored");
 await e.dispatch("relay_storage",JSON.stringify({alert:""}));

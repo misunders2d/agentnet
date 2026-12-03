@@ -5528,11 +5528,10 @@ AgentNet's existing paths: the push stream sends the relay's current alert
 change, like `release`; Review shows one row with the fix button (Settings →
 Storage) and counts it; the desktop/Android daemon notifies once per problem;
 closed browsers get opted-in Web Push like `device_admin`. Temporary provider
-outages that retry by themselves do not alert. The relay sends nothing until
-its first transfer run after a start, so a relay restart does not clear the
-item, and devices that already notified do not notify again; a relay restart
-with Drive still broken does queue browser Web Push once more (the alert is
-not persisted on the relay). The stream event is authenticated by the
+outages that retry by themselves do not alert. Each problem is one incident
+id saved on the relay: a relay restart re-pushes nothing for the same
+outage, devices notify once per incident, and a device that missed the
+clear still hears a new outage of the same kind. The stream event is authenticated by the
 stream's TLS and device signature like `device_admin`; it carries no
 per-event signature. Tests: `TestRelayAttachmentDriveAlertReachesAdminsOnly`,
 `TestRelayAttachmentDriveAlertPushesOptedInAdmins`,

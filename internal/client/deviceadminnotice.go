@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/protocol"
@@ -128,7 +129,8 @@ func (a *Agent) notifyDeviceAdminNotices() {
 // admin devices only (hub attachmentdrive.go): what happened and the one
 // action that fixes it, in Settings → Storage. ok is false when all is well.
 func (a *Agent) RelayStorageAlert() (text, action string, since time.Time, ok bool) {
-	kind, _ := a.store.config("relay-storage-alert")
+	alert, _ := a.store.config("relay-storage-alert") // "kind:incident"
+	kind, _, _ := strings.Cut(alert, ":")
 	at, _ := a.store.config("relay-storage-at")
 	unix, _ := strconv.ParseInt(at, 10, 64)
 	since = time.Unix(unix, 0)
@@ -174,7 +176,7 @@ func (a *Agent) onRelayStorageAlert(data []byte) error {
 	return nil
 }
 
-// notifyRelayStorageAlert shows the alert once per problem; the shown kind
+// notifyRelayStorageAlert shows the alert once per incident; the shown one
 // is stored, so a restart or catch-up never shows it again.
 func (a *Agent) notifyRelayStorageAlert() {
 	kind, _ := a.store.config("relay-storage-alert")
