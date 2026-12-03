@@ -23,6 +23,11 @@ const groupTurnRecipientSchema = `ALTER TABLE outbox ADD COLUMN recipient_fp TEX
 // checks and its store. Nothing was stored; sending reads again (conv.go).
 var errGroupRosterMoved = fmt.Errorf("%w: a member's roster changed during the send", ErrGroupContextPending)
 
+// errGroupHeadMoved: the group context changed (a member joined) between a
+// group send's checks and its store. Nothing was stored; sending reads
+// again once, under the same send ID (conv.go, MEL-849).
+var errGroupHeadMoved = fmt.Errorf("%w: the group changed during the send", ErrGroupContextPending)
+
 func groupTurnPacketIn(q dbq, conv string) (GroupContext, error) {
 	var packet GroupContext
 	var raw []byte
@@ -476,7 +481,7 @@ func (a *Agent) sendGroupTurn(ctx context.Context, conv string, m ConvOutgoing, 
 			return e
 		}
 		if current.State.Hash() != packet.State.Hash() {
-			return ErrGroupContextPending
+			return errGroupHeadMoved
 		}
 		if e = groupTurnCheck(tx, current, a.Address, a.Self().Fingerprint()); e != nil {
 			return e

@@ -6522,9 +6522,9 @@ export class Engine {
     this.syncInvitations().catch(()=>{});
   }
 
-  async groupTurnEvidence(conv, checks=[], captured=false, frozen=null) {
+  async groupTurnEvidence(conv, checks=[], captured=false, frozen=null, current=null) {
     const g=await this.groupRead(checks,"kv","group/"+conv), head=await this.groupRead(checks,"kv","group-head/"+conv);
-    const packet=await (captured?this.groupCurrentState(conv):this.groupCurrent(conv));
+    const packet=current||await (captured?this.groupCurrentState(conv):this.groupCurrent(conv));
     if(!g?.context || g.context!==wire.groupContextJSON({...packet,withdrawals:wire.parseGroupContext(g.context).withdrawals})) throw new StoreConflict();
     const members=await this.groupPeople(packet,checks,frozen), identity=await this.groupRead(checks,"kv","identity");
     if(!identity || identity.revoked || identity.address!==this.address || identity.fingerprint!==this.fp) throw Error("Local group identity changed.");
@@ -6628,7 +6628,16 @@ export class Engine {
       } // the group participation path does not read it (client admitConv; ROOM_V1 P3/P4)
       return this.admitGroupParticipation(n,env,pin,base, admission);
     }
-    const root=wire.parseGroupRoot(n.root), checks=[], {packet,members}=await this.groupTurnEvidence(n.conv,checks,!!n.human);
+    // An ordinary turn is refused for good, before anything (a pending
+    // roster, a lagging context) can hold it, when this reader was removed,
+    // withdrew or left, or when its sender's person is not listed (client
+    // admitGroupTurn, MEL-841/MEL-847). Its evidence then skips the reader.
+    const root=wire.parseGroupRoot(n.root), checks=[], cur=!n.human&&!n.sub?await this.groupCurrentState(n.conv,checks,async c=>{
+      const me=this.me.person,listed=wire.groupMember(c.state,me);
+      if(listed?await wire.groupWithdrawn(c.state,listed,c.withdrawals):c.state.actor===me||await this.groupTerminalNotice(c))throw new Hold("invalid","Group turn written while this reader was removed.");
+    }):null;
+    if(cur){const sp=await this.personOf(env.from,pin,admission);if(!await this.logicalGroupMember(cur,sp.person))throw new Hold("invalid","Sender is not a current group device.");}
+    const {packet,members}=await this.groupTurnEvidence(n.conv,checks,!!n.human||!n.sub,null,cur);
     const currentPin=await this.groupRead(checks,"pins",env.from);
     if(!currentPin || currentPin.pending || currentPin.fingerprint!==pin.fingerprint)throw new StoreConflict();
     if(wire.rootJSON(root)!==wire.rootJSON(packet.root))throw new Hold("invalid","Group root differs from current verified context.");
@@ -6642,6 +6651,13 @@ export class Engine {
       if(!sender)sender=await this.personOf(env.from,pin, admission);
     }
     if(!sender)throw new Hold("invalid","Sender is not a current group device.");
+    // Only then this reader: one its context does not list yet (a new
+    // member's first turn before the context that admits it) waits for that
+    // context (client groupReaderBehind).
+    if(!n.human)try{await this.groupTarget(packet.state,packet.withdrawals,checks);}catch(e){
+      if(!(e instanceof Hold)||!this.me.devices?.some(d=>d.address===this.address&&d.fingerprint===this.fp)||wire.groupMember(packet.state,this.me.person))throw e;
+      throw new Hold("proof_pending","This device's group context is behind the sender's.");
+    }
     if(wire.conversationResources(n.topic_event)){
       await this.resourceMembers(n.conv,checks);
       base={...base,read:true};
@@ -7240,13 +7256,16 @@ export class Engine {
     return me;
   }
 
-  async groupCurrentState(conv, checks = []) {
+  // installed, when given, sees the installed context before its freshness
+  // against the latest head is checked (admitGroupTurn's refusals).
+  async groupCurrentState(conv, checks = [], installed = null) {
     const g = await this.groupRead(checks, "kv", "group/" + conv);
     if (!g?.context) throw new Hold("proof_pending", "group current context missing");
     if (wire.parseGroupRoot(g.root).realm !== this.realm) throw new Hold("invalid", "group belongs to another realm");
-    const p = wire.parseGroupContext(g.context), head = await this.groupRead(checks, "kv", "group-head/" + conv);
+    const p = wire.parseGroupContext(g.context), withdrawals = [...g.withdrawals, ...g.pending].map(wire.parseGroupWithdrawal);
+    if (installed) await installed({ ...p, withdrawals });
+    const head = await this.groupRead(checks, "kv", "group-head/" + conv);
     if (g.records.length - 1 !== p.state.seq || head && (head.conflict || head.seq > p.state.seq || head.seq === p.state.seq && head.hash !== await wire.groupStateHash(p.state))) throw new Hold("proof_pending", "group current context is behind latest head");
-    const withdrawals = [...g.withdrawals, ...g.pending].map(wire.parseGroupWithdrawal);
     for (const m of p.state.members) if (m.admin && await wire.groupWithdrawn(p.state, m, withdrawals)) throw new Hold("invalid", "group pending withdrawal conflicts with admin admission");
     return { ...p, withdrawals };
   }

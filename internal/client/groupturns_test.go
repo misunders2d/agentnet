@@ -1160,3 +1160,41 @@ func TestGroupTurnsMigrationPreservesUnboundLegacyRows(t *testing.T) {
 		t.Fatal("migration rewrote/inferred old record")
 	}
 }
+
+// MEL-849: a member joins between a plain send's checks and its store. The
+// send is built again once, under the same send ID, and goes out; a group
+// that changes again fails, unstored.
+func TestGroupTurnRebuildsOnceWhenGroupMovesMidSend(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		t.Run(map[bool]string{false: "once", true: "again"}[again], func(t *testing.T) {
+			w, _, p, _ := groupTurnsFixture(t)
+			attempts := 0
+			t.Cleanup(func() { beforeOutbox = func() {} })
+			beforeOutbox = func() {
+				if attempts++; attempts == 1 || again {
+					p = addScheduledMember(t, w, p, proofReader(t, w, fmt.Sprintf("joiner-%d", attempts)), true)
+				}
+			}
+			id := protocol.NewID()
+			sent, err := w.alice.SendConv(WithQueuedSend(tctx(t), id), p.State.Conv, ConvOutgoing{Body: "racing a join"})
+			var stored int
+			w.alice.store.db.QueryRow(`SELECT count(*) FROM outbox WHERE lid=?`, id).Scan(&stored)
+			if attempts != 2 {
+				t.Fatalf("%d attempts, want one rebuild", attempts)
+			}
+			if again {
+				if !errors.Is(err, ErrGroupContextPending) || stored != 0 {
+					t.Fatalf("send while the group kept moving: %d stored: %v", stored, err)
+				}
+				return
+			}
+			if err != nil || sent.LID != id || stored == 0 {
+				t.Fatalf("send while a member joined: lid %s (want %s), %d stored: %v", sent.LID, id, stored, err)
+			}
+			eventually(t, "bob to see it", func() bool {
+				_, n := convMsg(t, w.bob, p.State.Conv, func(m ConvMessage) bool { return m.LID == id })
+				return n == 1
+			})
+		})
+	}
+}
