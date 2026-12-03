@@ -533,11 +533,12 @@ func (h *Hub) disconnectAttachmentDrive(ctx context.Context) error {
 			return err
 		}
 	}
-	if err = h.store.saveRelayDriveConnection(ctx, relayDriveConnection{}); err != nil {
-		return err
+	empty, _ := json.Marshal(relayDriveConnection{})
+	if _, err = h.store.db.ExecContext(ctx, `UPDATE relay_attachment_drive SET connection=?,alert='' WHERE id=1`, string(empty)); err != nil {
+		return err // the connection and its alert clear together
 	}
-	d.consent, d.state, d.notice = nil, "local", ""
-	h.setDriveAlert("")
+	d.consent, d.state, d.notice, d.alert = nil, "local", "", ""
+	h.streams.notifyAll()
 	return nil
 }
 

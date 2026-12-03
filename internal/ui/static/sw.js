@@ -38,12 +38,12 @@ self.addEventListener("push", (event) => {
   let chan = "", security = false, storage = false;
   try {
     const p = event.data ? event.data.json() : null;
-    if (p && p.v === 1) { chan = channelOf(p.chan); security = p.notice === "device_admin"; storage = p.notice === "relay_storage"; }
+    if (p && p.v === 1) { chan = channelOf(p.chan); security = p.notice === "device_admin" || p.notice === "admin_notices"; storage = p.notice === "relay_storage" || p.notice === "admin_notices"; }
   } catch (e) { /* unreadable: shown as a summary */ }
   // Every push is shown (a browser may require it), and says nothing of
   // the message: the page reads it after decrypting it.
   event.waitUntil(self.registration.showNotification("AgentNet", {
-    body: security ? "Company settings access changed. Open AgentNet to read the notice." : storage ? "The relay's Google Drive needs an admin. Open AgentNet → Review." : "New activity", tag: security ? "device-admin" : storage ? "relay-storage" : chan || "summary", renotify: true, icon: "/assets/icon-192.png", data: { chan },
+    body: security && storage ? "Company settings access changed, and the relay's Google Drive needs an admin. Open AgentNet → Review." : security ? "Company settings access changed. Open AgentNet to read the notice." : storage ? "The relay's Google Drive needs an admin. Open AgentNet → Review." : "New activity", tag: security ? "device-admin" : storage ? "relay-storage" : chan || "summary", renotify: true, icon: "/assets/icon-192.png", data: { chan },
   }));
 });
 

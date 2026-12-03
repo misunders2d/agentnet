@@ -503,11 +503,12 @@ func (n *notifier) dispatch(ctx context.Context, address string, now time.Time) 
 	// One push for all of it: the one conversation, or a summary.
 	payload := protocol.PushPayload{V: 1}
 	for _, a := range send {
-		if a.sender == deviceAdminPushSender {
-			payload.Notice = "device_admin"
+		notice := map[string]string{deviceAdminPushSender: "device_admin", relayStoragePushSender: "relay_storage"}[a.sender]
+		if notice != "" && payload.Notice != "" && payload.Notice != notice {
+			notice = "admin_notices" // both due: one combined notification
 		}
-		if a.sender == relayStoragePushSender {
-			payload.Notice = "relay_storage"
+		if notice != "" {
+			payload.Notice = notice
 		}
 	}
 	topic := "summary"

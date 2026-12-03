@@ -879,6 +879,9 @@ func TestRelayAttachmentDriveAlertReachesAdminsOnly(t *testing.T) {
 	if got := alertOf(b, memberEvents); got != "" {
 		t.Fatalf("a member heard the admin alert: %q", got)
 	}
+	if got := alertOf(b, pushStream(t, h, b)); got != "" { // connecting during the outage
+		t.Fatalf("a member's new stream heard the admin alert: %q", got)
+	}
 	p.mu.Lock()
 	p.denyUpload = false
 	p.mu.Unlock()
@@ -949,5 +952,31 @@ func TestRelayAttachmentDriveAlertPushesOptedInAdmins(t *testing.T) {
 	}
 	if calls := push.calls(); len(calls) != 1 {
 		t.Fatalf("fixed problem pushed: %+v", calls)
+	}
+}
+
+// MEL-837: a company-settings notice and a storage alert due together are
+// one combined push, not one hiding the other.
+func TestRelayStorageAndDeviceAdminPushCombine(t *testing.T) {
+	h, _, _ := testHub(t)
+	boss := enrollAdmin(t, h, "boss")
+	r := personOf(t, h, boss)
+	phone := adminLinkedDevice(t, h, boss, &r, "boss/phone")
+	w := &notifyWorld{h: h}
+	w.subscribe(t, phone, "https://fcm.googleapis.com/fcm/send/combined-phone")
+	w.prefs(t, phone, protocol.NotifyPrefs{Enabled: true})
+	push := &fakePush{status: http.StatusCreated}
+	h.notifier.send = push.send
+	if err := h.store.setDeviceAdmin(boss.addr, phone.addr, true); err != nil {
+		t.Fatal(err)
+	}
+	h.attachmentDrive.mu.Lock()
+	h.setDriveAlert("reconnect")
+	h.attachmentDrive.mu.Unlock()
+	if err := h.notifier.dispatch(t.Context(), phone.addr, time.Now().Add(2*notifyGrace)); err != nil {
+		t.Fatal(err)
+	}
+	if calls := push.calls(); len(calls) != 1 || calls[0].payload.Notice != "admin_notices" {
+		t.Fatalf("combined push: %+v", calls)
 	}
 }

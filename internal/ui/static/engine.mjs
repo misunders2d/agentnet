@@ -9059,8 +9059,8 @@ export class Engine {
       await this.onDeviceAdminNotice(data);
     } else if (event === "relay_storage") { // the relay's current attachment storage alert, admins only; "" clears it
       let a; try { a = JSON.parse(data)?.alert; } catch { return; }
-      if (typeof a !== "string" || (a !== "" && !/^(reconnect|full|paused):[A-Za-z0-9_-]{1,64}$/.test(a)) || (await this.store.get("kv", "relay-storage"))?.alert === a) return;
       const old = await this.store.get("kv", "relay-storage");
+      if (typeof a !== "string" || (a !== "" && !/^(reconnect|full|paused):[A-Za-z0-9_-]{1,64}$/.test(a)) || old?.alert === a) return;
       await this.store.write([{s:"kv",k:"relay-storage",v:{alert:a,at:Date.now()}}],[{s:"kv",k:"relay-storage",v:old}]);
       this.changed();
     } else if (event === "receipt") {
