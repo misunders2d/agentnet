@@ -12,6 +12,7 @@ import { sendID } from "../optimistic.mjs";
 import { localRunningDetail } from "../runningDetail";
 import { maskSpoilers } from "../linkText";
 import { requestResultText } from "../requestResult";
+import { forwardName, parseForward, type ForwardItem } from "../forwarded.mjs";
 import {
   IconArrowBackUp, IconBolt, IconMessageQuestion, IconCheck, IconChecks, IconClock, IconAlertTriangle, IconEye, IconCircleCheckFilled, IconCircle,
 } from "@tabler/icons-react";
@@ -127,6 +128,8 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const mention = useMemo(() => mentionFor(ctx), [ctx.overview?.person, ctx.dm?.guests, ctx.dm?.agents, ctx.dm?.peer, ctx.dm?.members, ctx.names]);
 
   const text = useMemo(() => grouped ? shownText(m) : askChip(shownText(m), m, ctx), [m, ctx, grouped]);
+  // A message shared from another chat shows like a Telegram forward (MEL-838).
+  const forward = useMemo(() => parseForward(text), [text]);
   const answer = answerTo(m, all, ctx);
   const time = useMemo(() => <Meta m={m} who={who} shared={grouped} answered={!!answer} formatTime={formatTime} />, [m, who.mine, who.agent, grouped, !!answer, formatTime]);
   const parent = referenceParent(all,m.quote);
@@ -180,7 +183,8 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
               {m.edited && <><p className="mt-2 text-[13px] text-muted">Edited message</p><Markdown text={shownText(m)} mention={mention} spoilers="reveal" /></>}
             </details>
             <div className="flow-root">{time}</div>
-          </> : !compact && text ? <Markdown text={text} mention={mention} tail={time} spoilers="reveal" className={filesFirst ? "mt-1.5" : undefined} />
+          </> : !compact && forward ? <Forwarded items={forward} ctx={ctx} mention={mention} tail={time} formatTime={formatTime} />
+          : !compact && text ? <Markdown text={text} mention={mention} tail={time} spoilers="reveal" className={filesFirst ? "mt-1.5" : undefined} />
             : null}
       {!filesFirst && !m.deleted && !editing && <MessageFiles m={m} who={who} />}
       {m._change && <p role="status" className="mt-1 text-xs text-muted" data-message-change={m._change.status}>
@@ -543,6 +547,25 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** askChip: a question or task names its agent as "@Name" in plain text (the
  *  ask itself goes by participation id). Shown, that name becomes the agent's
  *  chip, by the id the request was sent to; the stored text stays as sent. */
+// Telegram's forward header (messageFwdHeader): "Forwarded from" its source,
+// then each original's sender and time; tapping the time opens the original.
+function Forwarded({ items, ctx, mention, tail, formatTime }: { items: ForwardItem[]; ctx: Ctx; mention: RenderMention; tail: ReactNode; formatTime: (at: string) => string }) {
+  const store = useApp();
+  const nameOf = (address: string) => { const p = (ctx.overview?.people || []).find(p => p.address === address || (p.devices || []).some(d => d.address === address)); return p ? personName(p) : ""; };
+  const chat = items[0].conv ? (ctx.overview?.dms || []).find(d => d.id === items[0].conv) : undefined;
+  const names = [...new Set(items.map(i => forwardName(i.label, nameOf)))];
+  return <div data-forwarded>
+    <p className="text-[13px] font-semibold text-muted">Forwarded from {chat ? chat.title || personName(chat.peer) : names.length === 1 ? names[0] : "another chat"}</p>
+    {items.map(i => <div key={i.id} data-forwarded-item className="mt-1.5 border-l-2 border-hairline pl-2.5">
+      <p className="text-[13px] font-semibold">{forwardName(i.label, nameOf)} <button type="button" className="font-normal text-muted hover:underline" title={fullStamp(i.at) + " · open original"}
+        aria-label={"Open original, " + formatTime(i.at)} onClick={() => { void store.openMessage(i.id, { conv: i.conv || undefined }); }}>{formatTime(i.at)}</button></p>
+      <Markdown text={i.body} mention={mention} spoilers="reveal" />
+      {i.notes.map(n => <p key={n} className="text-xs text-muted">{n}</p>)}
+    </div>)}
+    <div className="flow-root">{tail}</div>
+  </div>;
+}
+
 function askChip(text: string, m: AnyMsg, ctx: Ctx): string {
   if (!text || isThreadMsg(m) || !isRequest(m) || !m.pid) return text;
   const a = agentOf(ctx, m.pid);
