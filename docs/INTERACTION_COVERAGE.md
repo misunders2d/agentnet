@@ -530,6 +530,27 @@ light, 6.4:1 / 8.9:1 dark (was 1.05:1 light); "хеллоу!" tab 256 → 104px 
 the chat title ≥44×44px; at 390 All and New stay on one line beside a long
 person topic. Gaps: installed app on Windows/macOS, Android device.
 
+## MEL-889 Chats rail item shows unread — unreleased, December 3, 2026
+
+Counterpart: Telegram Desktop's folder sidebar (`Window::FiltersMenu`), whose
+folder icons carry the folder's unread badge so it stays visible with the
+chat list out of view. AgentNet reuses what it already has: the Review and
+Outbox rail badges (same shape, always shown, spoken in the item's name) and
+the overview's `alert_total`/`unread_total`, the totals behind the app badge
+that local reads and other devices' reads already move. No new count or
+store. The Chats item (desktop rail and phone tab, one `App.tsx`, so every
+skin) shows `alert_total` (99+ above 99); when only muted chats are unread,
+a small dot; nothing when both totals are zero or unknown.
+
+`TestChatsBadgeRendered` (`chatsbadge_rendered.cjs`, Chromium, Comic and
+Office at 1280 with the list collapsed and at 390): count 3 and "Chats, 3
+unread"; opening the chat clears the count, measured in the page from pointer
+down to the frame without it, 191–487 ms; muted-only unread leaves the dot
+("Chats, unread in muted chats"); a read posted to the daemon outside the
+page (as another device's read arrives) removes the dot. It failed on the
+previous bundle (no badge). Gaps: installed app on Windows/macOS, Android
+device, a read on a real second device over the Hub.
+
 ## Next release after v0.11.10 — MEL-825 and MEL-826
 
 MEL-825 keeps a revision on the original message. The first claim reads the
