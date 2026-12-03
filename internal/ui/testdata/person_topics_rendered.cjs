@@ -644,6 +644,12 @@ const server=http.createServer((req,res)=>{
    await edit('Other root draft stays');await choose(/Invoice review/);
    await shown('Invoice message').waitFor();
    {const open=page.getByRole('button',{name:/Invoice review.*open topic, menu/});await open.waitFor();const w=await open.evaluate(e=>e.getBoundingClientRect().width);if(width>=1024)assert(w<=16*16+0.5,'wide open topic chip keeps the 16rem cap: '+w);}
+   if(width<1024){// MEL-834: a long topic name shrinks its own chip; All and New keep one line.
+    await page.evaluate(()=>{fixture.views[fixture.ids.main].topics.find(t=>t.id==='3'.repeat(32)).title='Invoice review for the whole quarter';fixture.tick();});
+    await page.getByRole('button',{name:/Invoice review for the whole quarter.*open topic, menu/}).waitFor();
+    const lines=await page.getByRole('navigation',{name:'Topics',exact:true}).evaluate(nav=>[...nav.querySelectorAll(':scope > button')].slice(-2).map(b=>{const r=document.createRange();r.selectNodeContents(b);return [b.textContent,new Set([...r.getClientRects()].map(x=>Math.round(x.top))).size];}));
+    assert(lines.length===2&&/^All/.test(lines[0][0])&&lines.every(([,n])=>n===1),'390 All and New stay on one line beside a long topic: '+JSON.stringify(lines));
+   }
    {await page.getByRole('button',{name:/Invoice review.*open topic, menu/}).click();await page.getByRole('menuitem',{name:'Mark done',exact:true}).click();}
    await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/topic/done'));
    assert.deepEqual(await page.evaluate(()=>{const {conv,id}=fixture.requests.find(r=>r.path==='/api/topic/done').body;return{conv,id};}),{conv:'a'.repeat(64),id:'3'.repeat(32)},'native action keeps its original root');
