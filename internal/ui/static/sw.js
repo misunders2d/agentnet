@@ -35,15 +35,21 @@ const channelPattern = /^[A-Za-z0-9_-]{22}$/;
 const channelOf = (v) => (typeof v === "string" && channelPattern.test(v) ? v : "");
 
 self.addEventListener("push", (event) => {
-  let chan = "", security = false, storage = false;
+  let chan = "", notice = "";
   try {
     const p = event.data ? event.data.json() : null;
-    if (p && p.v === 1) { chan = channelOf(p.chan); security = p.notice === "device_admin" || p.notice === "admin_notices"; storage = p.notice === "relay_storage" || p.notice === "admin_notices"; }
+    if (p && p.v === 1) { chan = channelOf(p.chan); notice = p.notice; }
   } catch (e) { /* unreadable: shown as a summary */ }
   // Every push is shown (a browser may require it), and says nothing of
   // the message: the page reads it after decrypting it.
+  let body = "New activity", tag = chan || "summary";
+  switch (notice) { // each fixed notice has its own tag, so one never replaces another
+    case "device_admin": body = "Company settings access changed. Open AgentNet to read the notice."; tag = "device-admin"; break;
+    case "relay_storage": body = "The relay's Google Drive needs an admin. Open AgentNet → Review."; tag = "relay-storage"; break;
+    case "admin_notices": body = "Company settings access changed, and the relay's Google Drive needs an admin. Open AgentNet → Review."; tag = "admin-notices"; break;
+  }
   event.waitUntil(self.registration.showNotification("AgentNet", {
-    body: security && storage ? "Company settings access changed, and the relay's Google Drive needs an admin. Open AgentNet → Review." : security ? "Company settings access changed. Open AgentNet to read the notice." : storage ? "The relay's Google Drive needs an admin. Open AgentNet → Review." : "New activity", tag: security ? "device-admin" : storage ? "relay-storage" : chan || "summary", renotify: true, icon: "/assets/icon-192.png", data: { chan },
+    body, tag, renotify: true, icon: "/assets/icon-192.png", data: { chan },
   }));
 });
 

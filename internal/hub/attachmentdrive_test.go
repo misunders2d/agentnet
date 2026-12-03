@@ -933,10 +933,11 @@ func TestRelayAttachmentDriveAlertPushesOptedInAdmins(t *testing.T) {
 	}
 	// A restart loads the saved incident: the same outage is not pushed again.
 	d.mu.Lock()
-	d.alert = ""
-	if err := h.store.db.QueryRow(`SELECT alert FROM relay_attachment_drive WHERE id=1`).Scan(&d.alert); err != nil || !strings.HasPrefix(d.alert, "reconnect:") {
-		t.Fatalf("saved alert %q %v", d.alert, err)
+	var saved string
+	if err := h.store.db.QueryRow(`SELECT alert FROM relay_attachment_drive WHERE id=1`).Scan(&saved); err != nil || !strings.HasPrefix(saved, "reconnect:") {
+		t.Fatalf("saved alert %q %v", saved, err)
 	}
+	d.alert.Store(saved)
 	h.setDriveAlert("reconnect")
 	d.mu.Unlock()
 	var pending int
@@ -979,4 +980,43 @@ func TestRelayStorageAndDeviceAdminPushCombine(t *testing.T) {
 	if calls := push.calls(); len(calls) != 1 || calls[0].payload.Notice != "admin_notices" {
 		t.Fatalf("combined push: %+v", calls)
 	}
+}
+
+// MEL-837: streams read the alert without the Drive lock, so a slow Google
+// revocation during Disconnect never holds up message delivery.
+func TestRelayAttachmentDriveSlowRevokeDoesNotBlockStreams(t *testing.T) {
+	p := newRelayDriveProvider(t)
+	h, a, b, closeHub := attachmentDriveHub(t, p, true)
+	events := pushStream(t, h, b)
+	for e := nextEvent(t, h, b, "", events); e.name != "groups"; e = nextEvent(t, h, b, "", events) { // the frames sent on connect
+	}
+	p.mu.Lock()
+	p.blockPath, p.blocked, p.release = "/revoke", make(chan struct{}, 1), make(chan struct{})
+	p.mu.Unlock()
+	var once sync.Once
+	release := func() { once.Do(func() { close(p.release) }) }
+	t.Cleanup(release) // a failure must not leave Google's request held
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.call(t, h, "POST", "/v1/admin/storage/attachments", []byte(`{"action":"disconnect","confirm":true}`))
+	}()
+	select {
+	case <-p.blocked: // Disconnect now holds the Drive lock, waiting on Google
+	case <-done:
+		t.Fatal("disconnect never reached Google's revocation")
+	}
+	id := sendMessage(t, h, a, b)
+	deadline := time.After(2 * time.Second) // Google's request is still held
+	for delivered := false; !delivered; {
+		select {
+		case e := <-events:
+			delivered = e.name == "message" && envelopeID(t, e.data) == id
+		case <-deadline:
+			t.Fatal("a slow Google revocation held up message delivery")
+		}
+	}
+	release()
+	<-done
+	closeHub()
 }

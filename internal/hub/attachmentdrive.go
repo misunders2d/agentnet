@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/blobfile"
@@ -60,7 +61,7 @@ type relayDrive struct {
 	consent       *relayDriveConsent
 	state, notice string
 	storageFull   bool
-	alert         string // admins' saved alert, "reconnect|full|paused:incident" or "" (setDriveAlert)
+	alert         atomic.Value // string: admins' saved alert, "reconnect|full|paused:incident" or ""; streams read it without mu
 	progress      drivecontract.RelayMigration
 	wake          chan struct{}
 	cancel        context.CancelFunc
@@ -188,9 +189,11 @@ func (h *Hub) initAttachmentDrive() error {
 		return err
 	}
 	d := &relayDrive{oauth: oauth, configured: configured, wake: make(chan struct{}, 1), done: make(chan struct{})}
-	if err = h.store.db.QueryRow(`SELECT alert FROM relay_attachment_drive WHERE id=1`).Scan(&d.alert); err != nil {
+	var alert string
+	if err = h.store.db.QueryRow(`SELECT alert FROM relay_attachment_drive WHERE id=1`).Scan(&alert); err != nil {
 		return err
 	}
+	d.alert.Store(alert)
 	d.client = &gdrive.Client{HTTP: h.cfg.AttachmentDriveHTTP, Token: func(ctx context.Context) (string, error) { return h.attachmentAccess(ctx) }}
 	// A stopped transfer retains its stable provider ID and local ciphertext.
 	if _, err = h.store.db.Exec(`UPDATE relay_drive_blobs SET state='pending' WHERE state IN ('failed','retry')`); err != nil {
@@ -537,7 +540,8 @@ func (h *Hub) disconnectAttachmentDrive(ctx context.Context) error {
 	if _, err = h.store.db.ExecContext(ctx, `UPDATE relay_attachment_drive SET connection=?,alert='' WHERE id=1`, string(empty)); err != nil {
 		return err // the connection and its alert clear together
 	}
-	d.consent, d.state, d.notice, d.alert = nil, "local", "", ""
+	d.consent, d.state, d.notice = nil, "local", ""
+	d.alert.Store("")
 	h.streams.notifyAll()
 	return nil
 }
@@ -546,7 +550,7 @@ func (h *Hub) disconnectAttachmentDrive(ctx context.Context) error {
 // their streams; a new problem also queues opted-in Web Push for them.
 func (h *Hub) setDriveAlert(kind string) {
 	d := h.attachmentDrive
-	if was, _, _ := strings.Cut(d.alert, ":"); was == kind {
+	if was, _, _ := strings.Cut(d.alert.Load().(string), ":"); was == kind {
 		return // the same incident: no new push
 	}
 	alert := ""
@@ -571,7 +575,7 @@ func (h *Hub) setDriveAlert(kind string) {
 		h.cfg.Logf("attachment storage alert: %v", err)
 		return
 	}
-	d.alert = alert
+	d.alert.Store(alert)
 	h.notifier.wake()
 	h.streams.notifyAll()
 }
@@ -582,9 +586,7 @@ func (h *Hub) attachmentDriveAlert() (string, bool) {
 	if d == nil {
 		return "", false
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.alert, d.configured
+	return d.alert.Load().(string), d.configured // no mu: Drive I/O never holds up streams
 }
 
 func (h *Hub) storeCompleteAttachment(id string) error {
