@@ -521,6 +521,15 @@ most 290 ms; a pending album appears at most 153 ms after Send. After the
 fling fix: 10 runs from source, 5 of packaged Office and 2 of packaged
 Comic, 57 of 57 cases each.
 
+## MEL-834 Office light theme: open chat, short topic tab, header — unreleased, December 3, 2026
+
+Reused, unchanged: chat list selection, topic bars, header controls. Measured
+(Chromium, Office): open-chat mark 6.0:1 to its row, 7.0:1 to the next row
+light, 6.4:1 / 8.9:1 dark (was 1.05:1 light); "хеллоу!" tab 256 → 104px at
+1280; header 60/64 → 52px desktop/phone, every enabled header button incl.
+the chat title ≥44×44px; at 390 All and New stay on one line beside a long
+person topic. Gaps: installed app on Windows/macOS, Android device.
+
 ## Next release after v0.11.10 — MEL-825 and MEL-826
 
 MEL-825 keeps a revision on the original message. The first claim reads the

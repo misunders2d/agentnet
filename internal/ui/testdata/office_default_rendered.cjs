@@ -70,7 +70,7 @@ const origin = new URL(target).origin;
         [r, g, b].map((v, i) => v * alpha + back[i] * (1 - alpha));
       const lum = rgb => rgb.map(c => c / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
         .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
-      const ratio = (el, prop = 'color') => {
+      const ratio = (el, prop = 'color', color) => {
         if (!el) throw new Error('contrast target missing');
         const layers = [];
         let opacity = 1;
@@ -80,7 +80,7 @@ const origin = new URL(target).origin;
           opacity *= +css.opacity;
         }
         const back = layers.reduce((base, layer) => blend(layer, base), [255, 255, 255]);
-        const fg = rgba(getComputedStyle(el)[prop]);
+        const fg = rgba(color || getComputedStyle(el)[prop]);
         fg[3] *= opacity;
         const a = lum(back), b = lum(blend(fg, back));
         return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
@@ -101,11 +101,14 @@ const origin = new URL(target).origin;
         text.chatPreview = ratio(root.querySelector('[aria-current=true] [data-part=chat-preview] .truncate'));
         text.chatTime = ratio(root.querySelector('[aria-current=true] [data-part=chat-time]'));
       }
+      // MEL-834: the open chat's inset mark against its own row and the next row.
+      const rows = [...root.querySelectorAll('[data-part=chat-row]')], open = root.querySelector('[data-part=chat-row][aria-current=true]'), mark = open && getComputedStyle(open).boxShadow.match(/rgba?\([^)]*\)/)?.[0];
       return {
         text,
         icons: {
           idleSend: svgRatio('[data-part=send] svg'),
           inactiveFormatting: svgRatio('[data-part=composer-format] svg'),
+          ...(touch ? {} : { openMark: ratio(open, null, mark), openMarkNext: ratio(rows[rows.indexOf(open) + 1], null, mark) }),
         },
       };
     }, touch);
@@ -177,10 +180,27 @@ const origin = new URL(target).origin;
         }
       }
       lines.push(view.tag + ' Office message column ' + JSON.stringify(col));
+      // MEL-834: a short topic's tab stays snug; the header is 52px and every
+      // enabled button in it keeps a 44px target (the DM's title too, below).
+      const chrome = () => fresh.page.evaluate(() => {
+        const sr = document.getElementById('skin').shadowRoot, box = (el) => el.getBoundingClientRect(), head = sr.querySelector('[data-part=conversation-head]');
+        const tab = [...sr.querySelectorAll('[data-part=topic-bar] [data-topic]')].find((el) => el.textContent.includes('хеллоу!'));
+        return { head: box(head).height, tab: tab && box(tab).width, buttons: [...head.querySelectorAll('button:enabled')].map((b) => [b.getAttribute('aria-label') || b.textContent.trim(), Math.round(box(b).width), Math.round(box(b).height)]) };
+      });
+      const fits = (c) => c.head <= 52 && c.buttons.length && c.buttons.every(([, w, h]) => w >= 44 && h >= 44);
+      const topicChrome = await chrome();
+      assert(topicChrome.tab <= 160 && fits(topicChrome), view.tag + ' Office chrome ' + JSON.stringify(topicChrome));
+      lines.push(view.tag + ' Office chrome ' + JSON.stringify(topicChrome));
       if (shots) await fresh.page.screenshot({ path: path.join(shots, 'office-default-' + view.tag + '-chat.png') });
       lines.push(view.tag + ' Office composer ' + JSON.stringify(await checkComposer(fresh.page, view.touch)));
       lines.push(view.tag + ' Office contrast ' + JSON.stringify(await checkContrast(fresh.page, view.touch)));
       if (shots) await fresh.page.locator('[data-part=composer-field]').screenshot({ path: path.join(shots, 'office-composer-' + view.tag + '.png') });
+      if (view.touch) await fresh.page.getByRole('button', { name: 'Back to chats' }).tap();
+      await fresh.page.locator('[data-part=chat-row]').filter({ hasText: 'Dana' }).first().click();
+      await fresh.page.getByRole('button', { name: /Who’s in this chat/ }).waitFor();
+      const dmChrome = await chrome();
+      assert(fits(dmChrome) && dmChrome.buttons.some(([name]) => /Who’s in this chat/.test(name)), view.tag + ' Office DM header ' + JSON.stringify(dmChrome));
+      lines.push(view.tag + ' Office DM header ' + JSON.stringify(dmChrome));
       assert.deepEqual(fresh.errors, [], view.tag + ' fresh errors');
       await fresh.ctx.close();
     }
