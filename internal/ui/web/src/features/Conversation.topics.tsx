@@ -170,7 +170,7 @@ export function TopicBar({ thread,dm }: { thread?: T.Thread;dm?:T.DMThread }) {
   const [menuHeld,setMenuHeld]=useState(false);
   // Explicit navigation changes the current menu even when the old bar
   // retains focus. Ordinary pushes still keep the other chips in place.
-  const choices=useSteadyChoices(ranked,t=>t.id,JSON.stringify([dm?.id||thread?.peer||"",open?.id||""]),menuHeld);
+  const choices=useSteadyChoices(ranked,t=>t.id,JSON.stringify([dm?.id||thread?.peer||"",open?.id||""]),menuHeld,true);
   const compact = room === 0 && open && !fresh && listed && menuFits;
   const pick=compact&&open?[open]:choices.choices.slice(0,room).map(c=>c.row),present=new Set(topics.map(t=>t.id));
   if(open)present.add(open.id);

@@ -540,7 +540,10 @@ icons with the rest in an overflow menu is observed behaviour; it was not
 checked in the source. Adaptation: the phone header is at least 56px and grows with
 system text. Back, Links, Bring someone in and More are 44px icons and keep
 their names. The title gives way and truncates. Topic chips are drawn at
-36px, with a 44px tap target from `::before`.
+36px, with a 44px tap target from `::before`. In a person chat the All and
+New topic buttons are a real 44×44px (the row has no vertical padding). The
+test checks every topic-row control's tap target both ways, by hit-testing
+across it vertically and horizontally.
 
 | Measured (320 px portrait, 1× text) | Before | After |
 |---|---|---|
@@ -555,9 +558,12 @@ reproduced in Chromium and needs the device. Cause: tapping a topic chip
 leaves focus on it (and re-focuses the open topic's menu). `useSteadyChoices` held the chip order
 while the bar had focus, so a newer order (the read topic losing its unread
 count) was applied only when focus moved to the message field. Now only
-keyboard (`:focus-visible`) focus holds it. A pointer still holds it while
-over the bar. The hook is shared: the chat list's topics, Review and All
-topics get the same rule. The test asserts unchanged header, strip, topic row and tools
+keyboard (`:focus-visible`) focus holds it, re-checked on every focus
+change, so an earlier keyboard hold does not survive a later tap. A pointer
+still holds it while over the bar. The rule is opt-in (`keyboardOnly`) and
+used only by the conversation topic bar; the chat list's topics, Review and
+All topics keep holding on any focus. `TestPhoneFitRendered` runs in the
+default CI rendered list. The test asserts unchanged header, strip, topic row and tools
 geometry on field focus. Draft, focus and the composer above an
 adjustResize keyboard (portrait) are kept.
 

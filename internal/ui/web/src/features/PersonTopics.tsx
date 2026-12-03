@@ -72,11 +72,11 @@ export function PersonTopics({ dm, main, onMain }: { dm: T.DMThread; main: strin
  const mainUnread=mainView?.main_topic?.unread||0;
  // On a phone only the width clips, so the chip's 44px tap area (phoneChip) is not cut off.
  const chip=(wide?"min-h-11 truncate ":phoneChip+"overflow-x-clip text-ellipsis whitespace-nowrap ")+"min-w-0 rounded-full px-3 text-[14px] font-semibold stroke ";
- const phoneButton=wide?"":phoneChip+"min-h-9! ";
+ const phoneButton=wide?"":"min-h-11 min-w-11 ";
  // Same width rule as the agent topic bar: a wide screen caps the open topic's chip.
  const width={maxWidth:wide?TOPICS.chipMaxWidth:undefined};
  return <>
-  <nav aria-label="Topics" data-part="topic-bar" className={"flex min-w-0 items-center gap-2 border-b border-hairline bg-canvas "+(wide?"px-4 py-2":"px-3 py-1")}>
+  <nav aria-label="Topics" data-part="topic-bar" className={"flex min-w-0 items-center gap-2 border-b border-hairline bg-canvas "+(wide?"px-4 py-2":"px-3")}>
    <button type="button" aria-pressed={selectedMain} aria-label={"Main"+(mainUnread?", "+mainUnread+" unread":"")} onClick={onMain} className={chip+"inline-flex shrink-0 items-center gap-1.5 "+(selectedMain?"bg-ink text-canvas":"bg-surface")}>Main{mainUnread>0&&<span aria-hidden="true" className="grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[11px] font-bold text-white tnum">{mainUnread}</span>}</button>
    {selectedTopic ? <TopicMenu topic={selectedTopic} onAll={()=>setOpen(true)} trigger={<Menu.Trigger style={width} className={chip+"inline-flex items-center gap-1.5 bg-ink text-canvas"} aria-label={topicLabel(selectedTopic)+", open topic, menu"}><span className="min-w-0 truncate">{firstLine(selectedTopic.title,30,selectedTopic.renamed)}</span>{selectedTopic.unread>0&&<span aria-hidden="true" className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-danger px-1 text-[11px] font-bold text-white tnum">{selectedTopic.unread}</span>}</Menu.Trigger>}/> : current&&<button type="button" aria-current="true" onClick={()=>setOpen(true)} style={width} className={chip+"bg-ink text-canvas"}>{firstLine(current.title,30)}</button>}
    <span aria-hidden="true" className="ml-auto" />
