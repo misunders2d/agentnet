@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -549,6 +550,48 @@ func TestScheduledSendAudienceGrowth(t *testing.T) {
 		})
 	}
 }
+
+// MEL-849: a member joins while an ordinary message is on its way (the
+// desktop's queued send). The drain builds it again once, under its id, and
+// the new member gets it too; a second join stops it for review.
+func TestQueuedSendRebuildsOnceForAJoin(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		t.Run(map[bool]string{false: "once", true: "again"}[again], func(t *testing.T) {
+			w, _, p, _ := groupTurnsFixture(t)
+			joiners := []*Agent{proofReader(t, w, "joiner-0"), proofReader(t, w, "joiner-1")}
+			var mu sync.Mutex
+			joins := 0
+			t.Cleanup(func() { beforeOutbox = func() {} })
+			beforeOutbox = func() {
+				mu.Lock()
+				defer mu.Unlock()
+				if joins == 0 || again && joins == 1 {
+					p = addScheduledMember(t, w, p, joiners[joins], true)
+					joins++
+				}
+			}
+			id := protocol.NewID()
+			if _, err := w.alice.QueueSend(ScheduledSendInput{ID: id, Conv: p.State.Conv, Body: "racing a join"}, "", 0); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the message sent or stopped", func() bool {
+				var n int
+				w.alice.store.db.QueryRow(`SELECT count(*) FROM outbox WHERE lid=? AND recipient=?`, id, joiners[0].Address).Scan(&n)
+				s, _, _ := w.alice.ScheduledSend(id)
+				return n == 1 || s.State == ScheduledNeedsReview
+			})
+			var stored int
+			w.alice.store.db.QueryRow(`SELECT count(*) FROM outbox WHERE lid=?`, id).Scan(&stored)
+			s, _, _ := w.alice.ScheduledSend(id)
+			mu.Lock()
+			defer mu.Unlock()
+			if again != (s.State == ScheduledNeedsReview) || again != (stored == 0) {
+				t.Fatalf("after %d joins: state %q, %d copies", joins, s.State, stored)
+			}
+		})
+	}
+}
+
 func TestScheduledSendNewApprovedDevice(t *testing.T) {
 	w, conv := scheduledWorld(t)
 	a := w.alice

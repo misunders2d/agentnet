@@ -1363,8 +1363,11 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
   // groupReaderBehind); a sender its context does not list stays refused.
   check((await w.st.get('held',outside.ordinary.inner.id))?.reason==='proof_pending','a member turn before this browser\'s member context waits for it');
   {const oroot=wire.parseGroupRoot(JSON.stringify(outside.root)),ostate=wire.parseGroupState(JSON.stringify(outside.state)),orecord=wire.parseGroupCommit(JSON.stringify(outside.commit)),ohash=await wire.groupStateHash(ostate),fields={conv:outsideConv,root:wire.rootJSON(oroot)};
+   // Even with an unrelated member's roster pending here.
+   const other=ostate.members.find(m=>m.person!==ostate.actor).person,kept=await w.st.get('persons',other);await w.st.write([{s:'persons',k:other,v:{...kept,state:'conflict'}}]);
    const unlisted=wire.newID();await w.receive({envelope:await wire.seal({v:2,id:unlisted,from:address,to:address,ts:1700000101,kind:'message',body:'unlisted sender',conv:outsideConv,lid:unlisted,root:wire.rootJSON(oroot),origin:'ui'},keys,pub)});
-   check((await w.st.get('held',unlisted))?.reason==='invalid','a sender this browser\'s context does not list stays refused');
+   check((await w.st.get('held',unlisted))?.reason==='invalid','a sender this browser\'s context does not list stays refused, even with another roster pending');
+   await w.st.write([{s:'persons',k:other,v:kept}]);
    const admission=await wire.signGroupAdmission(keys,{conv:outsideConv,realm:oroot.realm,person:roster.person,roster:await wire.rosterHash(roster),seq:1,prev:ohash,history:null,by:await wire.fingerprint(pub)});
    const joined=await wire.signGroupState(aliceKeys,{...ostate,seq:1,prev:ohash,members:[...ostate.members,{person:roster.person,roster:await wire.rosterHash(roster),admin:false,admission}].sort((a,b)=>a.person.localeCompare(b.person))});
    const packet={root:oroot,state:joined,withdrawals:[]},sealed=await wire.encryptFile(new TextEncoder().encode(wire.groupContextJSON(packet)),'joined.json',alicePub),commit=await wire.signGroupCommit(aliceKeys,{...orecord,seq:1,prev:ohash,hash:await wire.groupStateHash(joined),admins:wire.groupAdmins(joined),ciphertext:sealed.ct});

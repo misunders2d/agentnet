@@ -51,6 +51,8 @@ type ScheduledAudience struct {
 	Persons   []string `json:"persons"`
 	PIDs      []string `json:"pids"`
 	AuthorPID string   `json:"author_pid,omitempty"`
+	// Rebuilt: an immediate send already went to a grown audience once (MEL-849).
+	Rebuilt bool `json:"rebuilt,omitempty"`
 }
 
 // ScheduledAsk is a queued question or task for one exact participation's
@@ -744,7 +746,7 @@ func (a *Agent) dispatchScheduledLocked(ctx context.Context, id string, stored *
 		return fail(ScheduledNeedsReview, "This chat or topic is no longer available. Review the schedule.", err)
 	}
 	if !scheduledWithin(current, s.Audience) {
-		return fail(ScheduledNeedsReview, "The chat audience changed. Review the schedule.", ErrScheduledAudience)
+		return a.settleDispatch(s, ErrScheduledAudience)
 	}
 	dir := filepath.Join(a.home, "opened")
 	if err = secfile.EnsureDir(dir); err != nil {
@@ -818,6 +820,16 @@ func (a *Agent) settleDispatch(s ScheduledSend, err error) (ScheduledSend, error
 		// neutral guard runs. Growth still requires explicit audience review.
 		latest, _, audienceErr := a.scheduledAudience(a.store.db, s.Conv, s.Topic)
 		if audienceErr == nil && !scheduledWithin(latest, s.Audience) {
+			// An ordinary message just sent (MEL-849): someone joined on its
+			// way. The next drain builds it again once, under its id, for
+			// the chat as it is now; a schedule or a second change is reviewed.
+			if s.Immediate && s.Ask == nil && !s.Audience.Rebuilt && latest.AuthorPID == s.Audience.AuthorPID {
+				latest.Rebuilt = true
+				if _, e := a.store.db.Exec(`UPDATE scheduled_sends SET audience=? WHERE id=? AND rev=? AND state='dispatching'`, scheduledAudienceColumn(latest, nil), s.ID, s.Rev); e != nil {
+					return s, e
+				}
+				return a.dispatchFail(s, ScheduledPending, "", err)
+			}
 			return a.dispatchFail(s, ScheduledNeedsReview, "The chat audience changed. Review the schedule.", ErrScheduledAudience)
 		}
 		if scheduledWait(err) {

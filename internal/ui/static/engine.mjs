@@ -6628,8 +6628,16 @@ export class Engine {
       } // the group participation path does not read it (client admitConv; ROOM_V1 P3/P4)
       return this.admitGroupParticipation(n,env,pin,base, admission);
     }
-    // An ordinary turn checks its sender before this reader (client
-    // admitGroupTurn, MEL-847), so its evidence skips the reader's target.
+    // An ordinary turn is refused for good, before anything (a pending
+    // roster, a lagging context) can hold it, when this reader was removed,
+    // withdrew or left, or when its sender's person is not listed (client
+    // admitGroupTurn, MEL-841/MEL-847). Its evidence then skips the reader.
+    if(!n.human&&!n.sub){
+      const cur=await this.groupCurrentState(n.conv),me=this.me.person,listed=wire.groupMember(cur.state,me);
+      if(listed?await wire.groupWithdrawn(cur.state,listed,cur.withdrawals):cur.state.actor===me||await this.groupTerminalNotice(cur))throw new Hold("invalid","Group turn written while this reader was removed.");
+      const senders=[this.me,...await this.store.all("persons")].filter(p=>p?.devices?.some(d=>d.address===env.from&&d.fingerprint===pin.fingerprint));
+      if(!senders.some(p=>wire.groupMember(cur.state,p.person)))throw new Hold("invalid","Sender is not a current group device.");
+    }
     const root=wire.parseGroupRoot(n.root), checks=[], {packet,members}=await this.groupTurnEvidence(n.conv,checks,!!n.human||!n.sub);
     const currentPin=await this.groupRead(checks,"pins",env.from);
     if(!currentPin || currentPin.pending || currentPin.fingerprint!==pin.fingerprint)throw new StoreConflict();
@@ -6646,9 +6654,9 @@ export class Engine {
     if(!sender)throw new Hold("invalid","Sender is not a current group device.");
     // Only then this reader: one its context does not list yet (a new
     // member's first turn before the context that admits it) waits for that
-    // context; one removed, withdrawn or that left stays refused.
+    // context (client groupReaderBehind).
     if(!n.human)try{await this.groupTarget(packet.state,packet.withdrawals,checks);}catch(e){
-      if(!(e instanceof Hold)||!this.me.devices?.some(d=>d.address===this.address&&d.fingerprint===this.fp)||wire.groupMember(packet.state,this.me.person)||packet.state.actor===this.me.person||await this.groupTerminalNotice(packet))throw e;
+      if(!(e instanceof Hold)||!this.me.devices?.some(d=>d.address===this.address&&d.fingerprint===this.fp)||wire.groupMember(packet.state,this.me.person))throw e;
       throw new Hold("proof_pending","This device's group context is behind the sender's.");
     }
     if(wire.conversationResources(n.topic_event)){
