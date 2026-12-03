@@ -1,14 +1,15 @@
 import { useState } from "react";
 import { IconLink } from "@tabler/icons-react";
 import { errorText, type T } from "../api";
-import { useApp } from "../context";
-import { Button } from "../ui/Button";
+import { useApp, useWide } from "../context";
+import { Button, IconButton } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 
 // The optional projection is also the read capability: guests and agent hosts
 // never receive it. Drafts and their CAS revision stay local across pushes.
 export function ConversationLinks({ thread }: { thread: T.DMThread }) {
   const store = useApp();
+  const wide = useWide();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<{ base: T.ConversationResources; links: T.ResourceLink[] } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -61,7 +62,9 @@ export function ConversationLinks({ thread }: { thread: T.DMThread }) {
   };
   const field = "min-h-12 w-full min-w-0 rounded-xl stroke bg-surface px-3.5 text-[16px] text-ink outline-none focus-visible:outline-3 focus-visible:outline-agent-ink";
   return <>
-    <Button variant="ghost" size="sm" className="shrink-0" icon={<IconLink size={19} />} onClick={() => setOpen(true)}>Links</Button>
+    {/* A phone header has room for icons only (MEL-887); the name stays "Links". */}
+    {wide ? <Button variant="ghost" size="sm" className="shrink-0" icon={<IconLink size={19} />} onClick={() => setOpen(true)}>Links</Button>
+      : <IconButton label="Links" className="shrink-0" onClick={() => setOpen(true)}><IconLink size={21} /></IconButton>}
     <Sheet open={open} onOpenChange={close} title="Group links" description="Named links shared with group members. Guests don’t receive them."
       footer={<div className="flex flex-col gap-2">
         {error && <p role="alert" className="text-[14px] font-semibold text-danger">{error}</p>}

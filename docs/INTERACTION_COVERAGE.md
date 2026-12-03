@@ -521,6 +521,56 @@ most 290 ms; a pending album appears at most 153 ms after Send. After the
 fling fix: 10 runs from source, 5 of packaged Office and 2 of packaged
 Comic, 57 of 57 cases each.
 
+## MEL-887 Phone chat controls: fit, large text, no jump on focus — unreleased, December 3, 2026
+
+Reported on a OnePlus 9R (Android app): Invite clipped at the right edge,
+oversized header/agent strip/topic row/composer, and the topic row changing
+as the message field takes focus. Reproduced in `TestPhoneFitRendered`
+(`testdata/phone_fit_rendered.cjs`): a group with an agent, four topics and
+group links, plus a person chat, in Comic and Office. The committed test
+runs the corners: 320 and 412 px, portrait and landscape, at 1× and 2×
+system text. The before/after measurements also covered 360 and 393 px and
+1.3×. The text scale is simulated by multiplying every font size of the
+skin, as Android WebView's font scale does.
+
+Reference reused: Telegram Android `3de37c8c`, `ui/ActionBar/ActionBar.java`.
+Lines 1914–1920 (`getCurrentActionBarHeight()`) give 56dp portrait and 48dp
+landscape. Line 270 gives a 54×54dp back button. That header actions are
+icons with the rest in an overflow menu is observed behaviour; it was not
+checked in the source. Adaptation: the phone header is at least 56px and grows with
+system text. Back, Links, Bring someone in and More are 44px icons and keep
+their names. The title gives way and truncates. Topic chips are drawn at
+36px, with a 44px tap target from `::before`.
+
+| Measured (320 px portrait, 1× text) | Before | After |
+|---|---|---|
+| Header overflow (Invite / More off screen) | 84 px (29 px at 412, 158 px at 320 2×) | 0 at every cell |
+| Header / agent strip / topics / composer | 64 / 52 / 57 / 110 px = 42% of 672 | 56 / 49 / 45 / 94 px = 36% |
+| Text spilling out of a row at 2× | header 13 px, agent strip 7 px | 0 (rows grow; the strip's button wraps) |
+| Topic chips moved on field focus (≥2 chips, landscape) | yes, every width | no |
+
+One focus-time jump was found and fixed. It needs at least two topic chips,
+which in the fixture means landscape. The portrait jump as reported was not
+reproduced in Chromium and needs the device. Cause: tapping a topic chip
+leaves focus on it (and re-focuses the open topic's menu). `useSteadyChoices` held the chip order
+while the bar had focus, so a newer order (the read topic losing its unread
+count) was applied only when focus moved to the message field. Now only
+keyboard (`:focus-visible`) focus holds it. A pointer still holds it while
+over the bar. The hook is shared: the chat list's topics, Review and All
+topics get the same rule. The test asserts unchanged header, strip, topic row and tools
+geometry on field focus. Draft, focus and the composer above an
+adjustResize keyboard (portrait) are kept.
+
+Gaps: no physical OnePlus 9R check. The Android emulator
+(`agentnet_api35`) opened, but a System UI "isn't responding" dialog blocked
+all input, so the emulator was not checked. In landscape with the keyboard
+up, about 150 px remain, which is less than the header and bars above the
+field; this was already the case before this change. The installed app's
+WebView text scale is simulated, not measured. The model row under the
+header (own agent on the open topic, `agent-runtime`) is not in the fixture.
+Timeline scroll position on focus is not asserted. The visible "Chats" /
+"Review" word beside the phone back arrow is gone; the button keeps its name.
+
 ## MEL-834 Office light theme: open chat, short topic tab, header — unreleased, December 3, 2026
 
 Reused, unchanged: chat list selection, topic bars, header controls. Measured

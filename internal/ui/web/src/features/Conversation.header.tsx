@@ -173,7 +173,7 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
     sub = n + (n === 1 ? " member" : " members") + (labels.length ? " · " + labels.join(", ") : "");
     const pending = pendingGroupInvites(t, overview).length;
     if (pending) sub += " · " + pending + " invited";
-    avatar = <GroupAvatar names={others.length ? others : [title]} seed={t.id} size={wide ? 48 : 40} />;
+    avatar = <GroupAvatar names={others.length ? others : [title]} seed={t.id} size={wide ? 48 : 36} />;
   } else if (t && (t.role === "human_guest" || t.role === "visitor")) {
     title = roomTitle(t);
     const mine = (t.guests || []).find((g) => g.host_here);
@@ -181,13 +181,13 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
     sub = t.role === "visitor" ? (visitorAgent?agentLabel(visitorAgent,ctx):"Shared agent")+" view · only what was shared"
       : mine?.state === "active" ? "You’re a guest here" : mine?.state === "invited" ? "You’re invited as a guest" : "You were a guest here";
     const names = (t.members || []).map((p) => personName(p));
-    avatar = <GroupAvatar names={names.length ? names : [title]} seed={t.id} size={wide ? 48 : 40} />;
+    avatar = <GroupAvatar names={names.length ? names : [title]} seed={t.id} size={wide ? 48 : 36} />;
   } else if (t) {
     title = personName(t.peer);
     const p = presence([t.peer.address, ...(t.peer.devices || []).map((d) => d.address)], overview);
     online = p.online;
     sub = p.text;
-    avatar = <PersonAvatar name={title} seed={t.peer.person || t.peer.address} size={wide ? 48 : 40} online={online} />;
+    avatar = <PersonAvatar name={title} seed={t.peer.person || t.peer.address} size={wide ? 48 : 36} online={online} />;
   } else if (th) {
     // An agent only where one runs (model.threadRow): your phone is you, Vitalii's phone is Vitalii.
     const row = threadRow(th.peer, overview, ctx.names,th.topic);
@@ -196,8 +196,8 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
     online = p.online;
     sub = [row.subtitle, p.text.replace(/ · .*$/, "")].filter(Boolean).join(" · ");
     avatar = row.kind === "agent"
-      ? <AgentAvatar seed={row.seed} size={wide ? 48 : 40} device={deviceKind(row.local ? overview?.me.address : th.peer)} mood={online === false && !row.local ? "asleep" : "neutral"} />
-      : <PersonAvatar name={row.title} seed={row.seed} size={wide ? 48 : 40} online={online} />;
+      ? <AgentAvatar seed={row.seed} size={wide ? 48 : 36} device={deviceKind(row.local ? overview?.me.address : th.peer)} mood={online === false && !row.local ? "asleep" : "neutral"} />
+      : <PersonAvatar name={row.title} seed={row.seed} size={wide ? 48 : 36} online={online} />;
   }
 
   const notify = overview?.notify;
@@ -222,16 +222,18 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
     }catch(e){store.toast(e instanceof Error?e.message:'Could not create this link');}
   };
   return (
-    <><header data-part="conversation-head" className={"flex shrink-0 items-center gap-2 border-b-[1.5px] border-outline bg-surface " + (wide ? "h-[76px] px-5" : "h-16 pl-1 pr-1.5")}>
+    <><header data-part="conversation-head" className={"flex shrink-0 items-center border-b-[1.5px] border-outline bg-surface " + (wide ? "h-[76px] gap-2 px-5" : "min-h-14 gap-1 px-1")}>
+      {/* A phone's app bar (Telegram Android: 56dp, an arrow back, icon
+          actions, the rest in the overflow menu) never pushes an action off
+          screen: the title gives way and truncates. */}
       {!wide && (
-        <button type="button" onClick={() => store.close()} aria-label={store.returningToReview ? "Back to Review" : "Back to chats"}
-          className="flex h-11 shrink-0 items-center rounded-full pl-1 pr-1.5 hover:bg-sunken">
+        <button type="button" onClick={() => store.close()} aria-label={store.returningToReview ? "Back to Review" : "Back to chats"} title={store.returningToReview ? "Back to Review" : "Back to chats"}
+          className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken">
           <IconChevronLeft size={26} stroke={2.2} />
-          <span className="text-[13px] font-semibold">{store.returningToReview ? "Review" : "Chats"}</span>
         </button>
       )}
       <button type="button" onClick={t ? () => store.setPanel(true) : undefined} disabled={!t}
-        className="flex min-w-[min(220px,40%)] flex-1 items-center gap-3 rounded-2xl py-1 pr-2 text-left enabled:hover:bg-sunken/60 disabled:cursor-default"
+        className={"flex flex-1 items-center rounded-2xl py-1 pr-2 text-left " + (wide ? "min-w-[min(220px,40%)] gap-3" : "min-w-0 gap-2.5") + " enabled:hover:bg-sunken/60 disabled:cursor-default"}
         aria-label={t ? title + ". Who’s in this chat" : undefined}>
         {avatar}
         <span className="min-w-0">
@@ -355,12 +357,12 @@ export function GuestBar({ thread, helpers: hs, onDismissed }: { thread: T.DMThr
   if (!hs.length) return null;
   if (hs.length > 1) {
     return (
-      <div className="flex h-[52px] shrink-0 items-center gap-2.5 border-b-[1.5px] border-outline bg-guest-bg pl-3 pr-2">
+      <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-2.5 border-b-[1.5px] border-outline bg-guest-bg py-0.5 pl-3 pr-2">
         <span className="flex shrink-0 -space-x-2" aria-hidden="true">
           {hs.slice(0, 3).map((h) => <span key={h.pid} className="rounded-full ring-2 ring-guest-bg">{h.agent ? <AgentAvatar seed={h.seed} size={28} /> : <PersonAvatar name={h.name} seed={h.seed} size={28} />}</span>)}
         </span>
-        <p className="min-w-0 flex-1 truncate text-[14px]"><b className="font-bold">{headcount(hs)}</b><span className="text-text-2"> · {hs.map((h) => h.name).join(", ")}</span></p>
-        <Button size="sm" variant="outline" onClick={() => store.setPanel(true)}>Manage</Button>
+        <p className="min-w-24 flex-1 truncate text-[14px]"><b className="font-bold">{headcount(hs)}</b><span className="text-text-2"> · {hs.map((h) => h.name).join(", ")}</span></p>
+        <Button size="sm" variant="outline" className="ml-auto" onClick={() => store.setPanel(true)}>Manage</Button>
       </div>
     );
   }
@@ -375,15 +377,16 @@ export function GuestBar({ thread, helpers: hs, onDismissed }: { thread: T.DMThr
     else if (store.get().open === selected) await store.refreshOpen();
   };
   return (
-    <div className="flex h-[52px] shrink-0 items-center gap-2.5 border-b-[1.5px] border-outline bg-guest-bg pl-3 pr-2">
-      {h.agent ? <AgentAvatar seed={h.seed} size={32} guest={!h.member} device={h.device} mood={h.active ? "neutral" : "waiting"} /> : <PersonAvatar name={h.name} seed={h.seed} size={32} guest />}
-      <span className="min-w-0 flex-1 leading-tight">
+    <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-2.5 border-b-[1.5px] border-outline bg-guest-bg py-0.5 pl-3 pr-2">
+      {h.agent ? <AgentAvatar seed={h.seed} size={28} guest={!h.member} device={h.device} mood={h.active ? "neutral" : "waiting"} /> : <PersonAvatar name={h.name} seed={h.seed} size={28} guest />}
+      {/* Large system text: the name keeps room and the button wraps under it. */}
+      <span className="min-w-24 flex-1 leading-tight">
         <span className="flex items-center gap-1.5"><b className="truncate text-[14px] font-bold">{h.name}</b><HelperTag h={h} /></span>
         <span className={"block truncate text-[13px] " + (!h.active && h.review ? "font-semibold text-approval-ink" : "text-text-2")}>{h.sub}</span>
       </span>
-      {h.review ? <Button size="sm" variant="act" onClick={() => store.setPanel(true)}>Review</Button>
+      {h.review ? <Button size="sm" variant="act" className="ml-auto" onClick={() => store.setPanel(true)}>Review</Button>
         : h.dismiss && (
-          <Button size="sm" variant="outline" icon={<IconHandStop size={18} />} disabled={!!pending} onClick={dismiss}
+          <Button size="sm" variant="outline" className="ml-auto" icon={<IconHandStop size={18} />} disabled={!!pending} onClick={dismiss}
             title="Stops new messages. What was already shared stays with them.">{pending ? "Dismissing…" : h.member ? "Remove agent" : "Dismiss"}</Button>
         )}
     </div>

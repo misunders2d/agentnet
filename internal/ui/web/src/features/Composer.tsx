@@ -924,7 +924,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
 
   return (
     <><form ref={form} onSubmit={(e: FormEvent) => { e.preventDefault(); void send(); }} {...watch} aria-label="Write a message" data-conv={conv} data-part="composer"
-      className="relative bg-canvas px-3 pt-2 pb-[max(10px,env(safe-area-inset-bottom))] lg:px-6 lg:pt-3 lg:pb-4">
+      className="relative bg-canvas px-3 pt-1.5 pb-[max(6px,env(safe-area-inset-bottom))] lg:px-6 lg:pt-3 lg:pb-4">
       {open && <MentionList id={listId} items={offered} active={active} query={trig?.query || ""} onPick={pick} onHover={setActive} />}
       <p className="sr-only" aria-live="polite">{said}</p>
       {/* What this message carries (reply, files, who it asks, recipients, status). In a short
@@ -983,7 +983,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
           onBlur={() => { setCaret(null); setMentionRange(null); typing.stop(); }}
           onScroll={(e) => { if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop; }}
           onKeyDown={keys} onPaste={paste} onFocus={() => setEmojiWarm(true)} />, { disabled: sending, menu: false })}
-        <div ref={row} data-part="composer-tools" className="flex min-w-0 items-center gap-0.5 px-1 pb-1 lg:px-1.5 lg:pb-1.5">
+        <div ref={row} data-part="composer-tools" className="flex min-w-0 items-center gap-0.5 px-1 pb-0.5 lg:px-1.5 lg:pb-1.5">
           <button type="button" aria-label="Formatting" title="Formatting" aria-expanded={formatOpen} aria-controls={formatOpen ? formatId : undefined}
             onMouseDown={keep} onClick={toggleFormat} className={toolButton}>
             <span aria-hidden="true" className="text-[15px] font-bold leading-none">Aa</span>

@@ -135,7 +135,8 @@ export const Field = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTML
 }>(function Field({ text, spans, wide, mirror, placeholder, className = "", ...rest }, ref) {
   // 16px draft text on every width with a 1.5 line height (24px).
   const metrics: CSSProperties = { fontFamily: "var(--font-sans)", fontSize: 16, lineHeight: "24px", fontWeight: 400, letterSpacing: "normal" };
-  const box = "pt-3 pb-1.5 px-3.5 whitespace-pre-wrap break-words";
+  // A phone's field is snug (MEL-887): the tools row sits right under the draft.
+  const box = (wide ? "pt-3 pb-1.5" : "pt-2 pb-0.5") + " px-3.5 whitespace-pre-wrap break-words";
   const parts: ReactNode[] = [];
   let last = 0;
   for (const s of [...spans].sort((a, b) => a.start - b.start)) {

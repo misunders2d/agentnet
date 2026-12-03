@@ -135,7 +135,7 @@
 
   /* The conversation: a shorter header, flat messages with small corners. */
   [data-part=conversation-head] h1, [data-part=conversation-head] h2 { font-weight: 600; letter-spacing: 0; }
-  [data-part=conversation-head] { height: 52px; }
+  [data-part=conversation-head] { height: auto; min-height: 52px; } /* grows with the system text size (MEL-887) */
   [data-part=conversation-head] > button.text-left { padding-block: 0; min-height: 44px; }
   @media (min-width: 1024px) { [data-part=conversation-head] > button.text-left > :first-child { zoom: calc(40 / 48); } } /* the wide 48px avatar drawn at 40 */
   [data-part=bubble] { border-color: transparent; border-radius: 8px; box-shadow: none; }

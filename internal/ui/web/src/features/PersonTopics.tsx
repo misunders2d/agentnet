@@ -10,7 +10,7 @@ import { personRoots, personTopicEntries, type PersonTopicEntry } from "../perso
 import { firstLine, personName, topicOf, TOPICS, type Topic } from "../model";
 import { Button } from "../ui/Button";
 import { AllTopics } from "./Conversation.alltopics";
-import { TopicMenu, topicLabel } from "./Conversation.topics";
+import { TopicMenu, phoneChip, topicLabel } from "./Conversation.topics";
 
 export function PersonTopics({ dm, main, onMain }: { dm: T.DMThread; main: string; onMain: () => void }) {
  const store=useApp();
@@ -70,16 +70,18 @@ export function PersonTopics({ dm, main, onMain }: { dm: T.DMThread; main: strin
  const knownCount=!loading&&!failed;
  const mainView=main===dm.id?dm:views[main]||store.get().views[main] as T.DMThread|undefined;
  const mainUnread=mainView?.main_topic?.unread||0;
- const chip="min-h-11 min-w-0 truncate rounded-full px-3 text-[14px] font-semibold stroke ";
+ // On a phone only the width clips, so the chip's 44px tap area (phoneChip) is not cut off.
+ const chip=(wide?"min-h-11 truncate ":phoneChip+"overflow-x-clip text-ellipsis whitespace-nowrap ")+"min-w-0 rounded-full px-3 text-[14px] font-semibold stroke ";
+ const phoneButton=wide?"":phoneChip+"min-h-9! ";
  // Same width rule as the agent topic bar: a wide screen caps the open topic's chip.
  const width={maxWidth:wide?TOPICS.chipMaxWidth:undefined};
  return <>
-  <nav aria-label="Topics" data-part="topic-bar" className="flex min-w-0 items-center gap-2 border-b border-hairline bg-canvas px-4 py-2">
+  <nav aria-label="Topics" data-part="topic-bar" className={"flex min-w-0 items-center gap-2 border-b border-hairline bg-canvas "+(wide?"px-4 py-2":"px-3 py-1")}>
    <button type="button" aria-pressed={selectedMain} aria-label={"Main"+(mainUnread?", "+mainUnread+" unread":"")} onClick={onMain} className={chip+"inline-flex shrink-0 items-center gap-1.5 "+(selectedMain?"bg-ink text-canvas":"bg-surface")}>Main{mainUnread>0&&<span aria-hidden="true" className="grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[11px] font-bold text-white tnum">{mainUnread}</span>}</button>
    {selectedTopic ? <TopicMenu topic={selectedTopic} onAll={()=>setOpen(true)} trigger={<Menu.Trigger style={width} className={chip+"inline-flex items-center gap-1.5 bg-ink text-canvas"} aria-label={topicLabel(selectedTopic)+", open topic, menu"}><span className="min-w-0 truncate">{firstLine(selectedTopic.title,30,selectedTopic.renamed)}</span>{selectedTopic.unread>0&&<span aria-hidden="true" className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-danger px-1 text-[11px] font-bold text-white tnum">{selectedTopic.unread}</span>}</Menu.Trigger>}/> : current&&<button type="button" aria-current="true" onClick={()=>setOpen(true)} style={width} className={chip+"bg-ink text-canvas"}>{firstLine(current.title,30)}</button>}
    <span aria-hidden="true" className="ml-auto" />
-   <Button size="sm" variant="outline" className="shrink-0" onClick={()=>setOpen(true)} aria-label={"All topics"+(knownCount?" ("+entries.length+")":"")}>{wide?"All topics"+(knownCount?" ("+entries.length+")":""):"All"+(knownCount?" "+entries.length:"")}</Button>
-   <Button size="sm" variant="ghost" className="shrink-0" aria-label="New topic" aria-pressed={!!draft?.newTopic} onClick={()=>store.setDraft(dm.id,{...store.draft(dm.id),topic:undefined,newTopic:!draft?.newTopic,replyTo:undefined})}>{wide?"New topic":"+"}</Button>
+   <Button size="sm" variant="outline" className={phoneButton+"shrink-0"} onClick={()=>setOpen(true)} aria-label={"All topics"+(knownCount?" ("+entries.length+")":"")}>{wide?"All topics"+(knownCount?" ("+entries.length+")":""):"All"+(knownCount?" "+entries.length:"")}</Button>
+   <Button size="sm" variant="ghost" className={phoneButton+"shrink-0"} aria-label="New topic" aria-pressed={!!draft?.newTopic} onClick={()=>store.setDraft(dm.id,{...store.draft(dm.id),topic:undefined,newTopic:!draft?.newTopic,replyTo:undefined})}>{wide?"New topic":"+"}</Button>
   </nav>
   <AllTopics open={open} onOpenChange={setOpen} peer="" conv={dm.id} agent={personName(dm.peer)} current={current?.key} flat={{topics:flatTopics,loading,failed,canSelect:id=>!!entries.find(e=>e.key===id&&(e.native||e.main)),detail:id=>{const e=entries.find(e=>e.key===id)!;return e.count+" "+(e.count===1?"message":"messages")+(e.guests?" · "+e.guests+(e.guests===1?" guest":" guests"):"");},choose:id=>{const e=entries.find(e=>e.key===id);if(e)choose(e);},change}}/>
 

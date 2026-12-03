@@ -98,6 +98,11 @@ export function TopicMark({ t, compact, onInk }: { t: Topic; compact?: boolean; 
 export const topicLabel = (t: Topic) =>
   [t.title || "Untitled topic", topicMark(t)?.word, t.unread ? t.unread + " unread" : ""].filter(Boolean).join(", ");
 
+/** phoneChip: a phone's topic chip is drawn 36px tall (Telegram/Material
+ *  chips) and grows with the system text size; its tap target stays 44px,
+ *  the extra above and below (inside any 1.5px stroke) taken from the bar's padding (MEL-887). */
+export const phoneChip = "relative min-h-9 before:absolute before:inset-x-0 before:-inset-y-1.5 ";
+
 export function TopicBar({ thread,dm }: { thread?: T.Thread;dm?:T.DMThread }) {
   const store = useApp();
   const wide = useWide();
@@ -175,10 +180,10 @@ export function TopicBar({ thread,dm }: { thread?: T.Thread;dm?:T.DMThread }) {
     : hidden.reduce((n,t) => n + t.unread, 0) + ((overview?.topics || []).find(c => c.peer === thread?.peer)?.archived_unread || 0);
   const hiddenNeeds = hidden.filter((t) => t.needsYou > 0).length; // never archived: what needs you is pending
   const leaveNew = () => { if (fresh) store.setDraft(dm?.id||thread!.id, { ...store.draft(dm?.id||thread!.id), newTopic: false }); };
-  const chip = "inline-flex h-11 min-w-0 items-center gap-1.5 rounded-full px-3.5 text-[14px] font-semibold ";
+  const chip = "inline-flex " + (wide ? "h-11 " : phoneChip) + "min-w-0 items-center gap-1.5 rounded-full px-3.5 text-[14px] font-semibold ";
 
   return (
-    <nav {...choices.bind} ref={nav} aria-label={"Topics with " + agent} data-part="topic-bar" className="flex shrink-0 items-center gap-2 overflow-hidden border-b border-hairline bg-canvas px-3 py-1.5 lg:px-5">
+    <nav {...choices.bind} ref={nav} aria-label={"Topics with " + agent} data-part="topic-bar" className="flex shrink-0 items-center gap-2 overflow-hidden border-b border-hairline bg-canvas px-3 py-1 lg:px-5 lg:py-1.5">
       {dm && <button ref={mainRef} type="button" aria-pressed={!topic&&!fresh} aria-label={(wide?"Main flow":"Main")+(dm.main_topic?.unread?", "+dm.main_topic.unread+" unread":"")} className={chip+"shrink-0 "+(!topic&&!fresh?"bg-ink text-canvas":"bg-surface stroke")} onClick={()=>void store.openUnread({kind:"dm",id:dm.id})}>{wide?"Main flow":"Main"}{!!dm.main_topic?.unread && <span aria-hidden="true" className="grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[11px] font-bold text-white tnum">{dm.main_topic.unread}</span>}</button>}
       {pick.map((t) => {
         const current = !!open && t.id === open.id && !fresh;
