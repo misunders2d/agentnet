@@ -698,7 +698,7 @@ func TestDeletedMyAgentsRoomIsReused(t *testing.T) {
 func TestMyAgentsRoomInPrefersListed(t *testing.T) {
 	me := PersonInfo{Person: "p"}
 	room := func(id string, created int64, deleted bool) ConversationInfo {
-		return ConversationInfo{ID: id, Kind: protocol.ConvKindGroup, Title: MyAgentsRoomTitle, Members: []PersonInfo{me}, Created: created, Deleted: deleted}
+		return ConversationInfo{ID: id, Kind: protocol.ConvKindGroup, Title: MyAgentsRoomTitle, Members: []PersonInfo{me}, Created: created, Deleted: deleted, rootTitle: MyAgentsRoomTitle, rootPerson: "p"}
 	}
 	a, b := room("a", 1, true), room("b", 2, false)
 	if got := MyAgentsRoomIn([]ConversationInfo{b, a}, "p"); got != "b" {

@@ -381,6 +381,19 @@ assert.deepEqual((await a.overview()).removed_devices, [{ address: tablet.addres
   check((await ga.overview()).my_agents === room, 'with both deleted, the oldest wins');
   await ga.sendDM({ conv: room, body: 'BACK' });
   check((await ga.overview()).my_agents === room, 'with both listed, the oldest wins');
+  // MEL-848: the room is its signed root's. An older group renamed
+  // "My agents" does not move it; a person added keeps it built in.
+  await ga.manageGroup({ action: 'rename', conv: group, title: 'My agents' });
+  check((await ga.overview()).my_agents === room && !(await ga.builtInGroup(group)), 'an older group renamed My agents does not move the room');
+  for (const e of gw.users) await gw.caps(e, [...defaults, wire.CapGroup, wire.CapConvClear, wire.CapGroupInvitationControl]);
+  const gb = gw.bob, invite = await ga.inviteGroup({ conv: room, person: gb.me.person });
+  await gw.drain(gb); await gb.retryHeld(); await gb.decideGroup({ id: invite.id, accept: true }); await gw.drain(ga);
+  if (ga.recoveringGroups) await ga.recoveringGroups; await ga.recoverGroupIntents(); await gw.drain(gb);
+  const joined = (await ga.overview()).dms.find((d) => d.id === room);
+  check(joined?.members?.length === 2, 'the person joined My agents: ' + JSON.stringify(joined?.members?.map((m) => m.label)));
+  check((await ga.overview()).my_agents === room && await ga.builtInGroup(room), 'a person added keeps My agents built in');
+  await refuses(() => ga.manageGroup({ action: 'rename', conv: room, title: 'Renamed' }), /built-in group/);
+  await refuses(() => ga.manageGroup({ action: 'leave', conv: room }), /built-in group/);
 }
 
 // Owner decision B (2026-11-30): a deleted chat comes back only for a turn

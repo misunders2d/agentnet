@@ -6140,7 +6140,7 @@ export class Engine {
   }
 
   // builtInGroup: conv is the person's "My agents" room, chosen as
-  // client.MyAgentsRoom chooses it (the oldest solo group of theirs by that title).
+  // client.MyAgentsRoom chooses it (by its signed root: the oldest group they created as "My agents").
   async builtInGroup(conv) {
     const o=await this.overview();
     return !!o.my_agents&&o.my_agents===conv; // also while deleted here
@@ -10950,7 +10950,7 @@ export class Engine {
         ...(last ? { last_event: last } : {}) });
     }
     dms.sort((a, b) => b.last_at.localeCompare(a.last_at));
-    let myAgents=null,myAgentsDeleted=null; // the person's "My agents" room, also while deleted here (client.MyAgentsRoomIn): the oldest listed, else the oldest deleted
+    let myAgents=null,myAgentsDeleted=null; // the person's "My agents" room, also while deleted here (client.MyAgentsRoomIn): by its signed root, never its current title or members (MEL-848); the oldest listed, else the oldest deleted
     for(const g of (read.groups).filter(v=>v?.root&&v?.context&&Array.isArray(v.records))) {
       const packet=wire.parseGroupContext(g.context), conv=packet.state.conv, msgs=(await this.convMessages(conv,inbox,outbox,read));
       const view=await this.groupThread(conv,read), shown=new Set(view.messages.map(m=>m.id)),visible=msgs.filter(m=>shown.has(m.id));
@@ -10964,7 +10964,7 @@ export class Engine {
       const parts=await this.participationsOf({id:conv,kind:"group",root:g.root},read).catch(()=>[]),last=visible.length?this.lastEvent(visible.at(-1),view.members):undefined;
       this.needsYouOf(conv,parts,visible,inbox.filter(r=>r.control&&r.conv===conv),needsYou,heldTurns,words,privateReports,read);
       const hiddenHere=this.erasedConv(conv)&&!visible.some(m=>!m.sub);
-      if(packet.state.title==="My agents"&&!view.frozen&&view.members?.length===1&&view.members[0].person===this.me?.person){
+      if(packet.root.title==="My agents"&&packet.root.creator?.person===this.me?.person&&!view.frozen&&view.members?.some(m=>m.person===this.me.person)){
         const best=hiddenHere?myAgentsDeleted:myAgents;
         if(!best||packet.root.created<best.created||packet.root.created===best.created&&conv<best.id){if(hiddenHere)myAgentsDeleted={id:conv,created:packet.root.created};else myAgents={id:conv,created:packet.root.created};}
       }
