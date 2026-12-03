@@ -1160,3 +1160,65 @@ func TestGroupTurnsMigrationPreservesUnboundLegacyRows(t *testing.T) {
 		t.Fatal("migration rewrote/inferred old record")
 	}
 }
+
+// MEL-849: the group changes (a join, here a new title) between a plain
+// send's checks and its store. The send is built again once, under the
+// same send ID, and goes out; a group that moves again fails, unstored.
+func TestGroupTurnRebuildsOnceWhenGroupMovesMidSend(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		t.Run(map[bool]string{false: "once", true: "again"}[again], func(t *testing.T) {
+			w, _, p, _ := groupTurnsFixture(t)
+			conv := p.State.Conv
+			attempts := 0
+			t.Cleanup(func() { beforeOutbox = func() {} })
+			var hook func()
+			hook = func() {
+				if attempts++; attempts > 1 && !again {
+					return
+				}
+				beforeOutbox = func() {} // the publish below stores copies too
+				defer func() { beforeOutbox = hook }()
+				current, err := w.alice.GroupContext(conv)
+				if err != nil {
+					t.Fatal(err)
+				}
+				next := current
+				next.Proof = nil
+				next.State.Seq++
+				next.State.Prev = current.State.Hash()
+				next.State.Title = fmt.Sprintf("Moved %d", attempts)
+				if next, err = w.alice.SignGroupState(tctx(t), next); err != nil {
+					t.Fatal(err)
+				}
+				commit, err := w.alice.BuildGroupCommit(tctx(t), next)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = w.alice.PublishGroup(tctx(t), commit, next); err != nil {
+					t.Fatal(err)
+				}
+			}
+			beforeOutbox = hook
+			id := protocol.NewID()
+			sent, err := w.alice.SendConv(WithQueuedSend(tctx(t), id), conv, ConvOutgoing{Body: "racing a join"})
+			var stored int
+			w.alice.store.db.QueryRow(`SELECT count(*) FROM outbox WHERE lid=?`, id).Scan(&stored)
+			if attempts != 2 {
+				t.Fatalf("%d attempts, want one rebuild", attempts)
+			}
+			if again {
+				if !errors.Is(err, ErrGroupContextPending) || stored != 0 {
+					t.Fatalf("send while the group kept moving: %d stored: %v", stored, err)
+				}
+				return
+			}
+			if err != nil || sent.LID != id || stored == 0 {
+				t.Fatalf("send while the group moved once: lid %s (want %s), %d stored: %v", sent.LID, id, stored, err)
+			}
+			eventually(t, "bob to see it", func() bool {
+				_, n := convMsg(t, w.bob, conv, func(m ConvMessage) bool { return m.LID == id })
+				return n == 1
+			})
+		})
+	}
+}

@@ -6628,7 +6628,9 @@ export class Engine {
       } // the group participation path does not read it (client admitConv; ROOM_V1 P3/P4)
       return this.admitGroupParticipation(n,env,pin,base, admission);
     }
-    const root=wire.parseGroupRoot(n.root), checks=[], {packet,members}=await this.groupTurnEvidence(n.conv,checks,!!n.human);
+    // An ordinary turn checks its sender before this reader (client
+    // admitGroupTurn, MEL-847), so its evidence skips the reader's target.
+    const root=wire.parseGroupRoot(n.root), checks=[], {packet,members}=await this.groupTurnEvidence(n.conv,checks,!!n.human||!n.sub);
     const currentPin=await this.groupRead(checks,"pins",env.from);
     if(!currentPin || currentPin.pending || currentPin.fingerprint!==pin.fingerprint)throw new StoreConflict();
     if(wire.rootJSON(root)!==wire.rootJSON(packet.root))throw new Hold("invalid","Group root differs from current verified context.");
@@ -6642,6 +6644,13 @@ export class Engine {
       if(!sender)sender=await this.personOf(env.from,pin, admission);
     }
     if(!sender)throw new Hold("invalid","Sender is not a current group device.");
+    // Only then this reader: one its context does not list yet (a new
+    // member's first turn before the context that admits it) waits for that
+    // context; one removed, withdrawn or that left stays refused.
+    if(!n.human)try{await this.groupTarget(packet.state,packet.withdrawals,checks);}catch(e){
+      if(!(e instanceof Hold)||!this.me.devices?.some(d=>d.address===this.address&&d.fingerprint===this.fp)||wire.groupMember(packet.state,this.me.person)||packet.state.actor===this.me.person||await this.groupTerminalNotice(packet))throw e;
+      throw new Hold("proof_pending","This device's group context is behind the sender's.");
+    }
     if(wire.conversationResources(n.topic_event)){
       await this.resourceMembers(n.conv,checks);
       base={...base,read:true};

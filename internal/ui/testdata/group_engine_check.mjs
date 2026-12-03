@@ -442,7 +442,7 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
    // A receive committed between the send's reads and its write is a store
    // conflict: the turn is rebuilt and sent, as a person-guest turn is.
    {const write=w.st.write;let conflicts=0;w.st.write=async function(ops,checks){if(!conflicts&&ops.some(o=>o.s==='outbox')){conflicts++;let err;try{await write.call(this,[],[{s:'kv',k:'group-send-conflict-probe',v:1}]);}catch(e){err=e;}throw err;}return write.call(this,ops,checks);};
-    try{const again=await w.e.sendDM({conv,body:'GROUP_SEND_AFTER_CONFLICT'}),kept=(await w.st.all('outbox')).filter(x=>x.lid===again.lid);check(conflicts===1&&kept.length>0,'group send retries a local store conflict');}finally{w.st.write=write;}}
+    try{const id=wire.newID(),again=await w.e.sendDM({id,conv,body:'GROUP_SEND_AFTER_CONFLICT'}),kept=(await w.st.all('outbox')).filter(x=>x.lid===again.lid);check(conflicts===1&&again.lid===id&&kept.length>0,'group send retries a local store conflict under the same send ID (MEL-849)');}finally{w.st.write=write;}}
   }
   await w.close();
   // Receiving a delayed turn cannot turn the current roster into proof
@@ -1357,7 +1357,21 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
   check(!visitor.agents[0]?.can_ask&&!visitor.agents[0]?.can_dismiss&&visitor.messages.every(m=>!m.can.length),'outside browser visitor has no ordinary member actions or executor');
   await w.receive(outside.ordinary);check(!await w.st.get('inbox',outside.ordinary.inner.id),'outside browser visitor cannot admit ordinary room plaintext');
   let visitorSendRefused=false;try{await w.e.sendDM({conv:outsideConv,body:'visitor cannot send'});}catch(e){visitorSendRefused=true;}check(visitorSendRefused&&(await w.st.all('outbox')).length===0,'outside browser visitor cannot send ordinary group turn or stage fallback');
-  await w.reload();check((await w.e.groupThread(outsideConv)).role==='visitor','outside browser visitor role survives actual store reload');await w.close();
+  await w.reload();check((await w.e.groupThread(outsideConv)).role==='visitor','outside browser visitor role survives actual store reload');
+  // MEL-847: a member's turn that comes before the context admitting this
+  // visitor as a member waits for that context, then shows (client
+  // groupReaderBehind); a sender its context does not list stays refused.
+  check((await w.st.get('held',outside.ordinary.inner.id))?.reason==='proof_pending','a member turn before this browser\'s member context waits for it');
+  {const oroot=wire.parseGroupRoot(JSON.stringify(outside.root)),ostate=wire.parseGroupState(JSON.stringify(outside.state)),orecord=wire.parseGroupCommit(JSON.stringify(outside.commit)),ohash=await wire.groupStateHash(ostate),fields={conv:outsideConv,root:wire.rootJSON(oroot)};
+   const unlisted=wire.newID();await w.receive({envelope:await wire.seal({v:2,id:unlisted,from:address,to:address,ts:1700000101,kind:'message',body:'unlisted sender',conv:outsideConv,lid:unlisted,root:wire.rootJSON(oroot),origin:'ui'},keys,pub)});
+   check((await w.st.get('held',unlisted))?.reason==='invalid','a sender this browser\'s context does not list stays refused');
+   const admission=await wire.signGroupAdmission(keys,{conv:outsideConv,realm:oroot.realm,person:roster.person,roster:await wire.rosterHash(roster),seq:1,prev:ohash,history:null,by:await wire.fingerprint(pub)});
+   const joined=await wire.signGroupState(aliceKeys,{...ostate,seq:1,prev:ohash,members:[...ostate.members,{person:roster.person,roster:await wire.rosterHash(roster),admin:false,admission}].sort((a,b)=>a.person.localeCompare(b.person))});
+   const packet={root:oroot,state:joined,withdrawals:[]},sealed=await wire.encryptFile(new TextEncoder().encode(wire.groupContextJSON(packet)),'joined.json',alicePub),commit=await wire.signGroupCommit(aliceKeys,{...orecord,seq:1,prev:ohash,hash:await wire.groupStateHash(joined),admins:wire.groupAdmins(joined),ciphertext:sealed.ct});
+   await w.receive(await w.make(wire.SubGroupProof,JSON.parse(wire.groupJournalJSON({records:[commit],more:false})),1,commit.hash,fields));
+   await w.receive(await w.make(wire.SubGroupContext,JSON.parse(wire.groupContextJSON(packet)),1,commit.hash,fields));
+   check((await w.st.get('inbox',outside.ordinary.inner.id))?.conv===outsideConv,'that member turn shows once its context arrives '+JSON.stringify(await w.st.get('held',outside.ordinary.inner.id)));}
+  await w.close();
   // MEL-841: the inviter's exact cancellation counts before the cancelled
   // invitation is shown actionable, in either order and with no proof retry
   // in between; the second, live invitation stays decidable; a dismissal that
