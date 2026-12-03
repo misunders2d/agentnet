@@ -84,8 +84,12 @@ const forged = new Map(); // person id -> { record, address }
 let staleTime = false;
 async function fetchImpl(url, opts = {}) {
   const u = new URL(url);
-  if (staleTime && (opts.method || "GET") === "PUT" && u.pathname === "/v1/person") // a clock far off when signing (MEL-885)
-    opts = { ...opts, headers: { ...opts.headers, "X-Agentnet-Time": String(Math.floor(Date.now() / 1000) - 600) } };
+  if (staleTime && (opts.method || "GET") === "PUT" && u.pathname === "/v1/person") { // signed on a clock 10 min off (MEL-885)
+    const clock = Date.now; let signed;
+    try { Date.now = () => clock() - 600_000; signed = await wire.signRequest(engine.keys, engine.address, "PUT", u.pathname + u.search, opts.body); }
+    finally { Date.now = clock; }
+    opts = { ...opts, headers: { ...opts.headers, ...signed } };
+  }
   const shape = (opts.method || "GET") + " " + u.pathname.replace(/[0-9a-f]{32,}/g, ":id");
   stats.req[shape] = (stats.req[shape] || 0) + 1;
   if (shape.endsWith("/ack") && shape.startsWith("POST /v1/messages/")) { // receipts sent at once, at most

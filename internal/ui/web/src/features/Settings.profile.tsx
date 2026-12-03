@@ -4,7 +4,7 @@
 // approve it here.
 import { IconCheck, IconCopy, IconDeviceLaptop, IconDeviceMobile, IconLink, IconPlus, IconServer, IconTrash } from "@tabler/icons-react";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { requestFailed, type T } from "../api";
+import type { T } from "../api";
 import { useApp } from "../context";
 import { deviceKind, niceDevice, timeOf } from "../model";
 import { useStore } from "../store";
@@ -334,15 +334,15 @@ function AddDevice() {
     working.current = true;
     setLink(null); setError("");
     setBusy(true);
-    // A refusal in plain words (the daemon's 409, the browser engine's own
-    // Error) shows in this sheet, not in a toast behind it; any other
+    // A refusal in plain words (a 409, from the daemon or the browser
+    // engine) shows in this sheet, not in a toast behind it; any other
     // failure reads generically (MEL-885).
     try {
       setLink(await store.api.deviceLink());
       void store.refetch();
     } catch (e) {
       const status = (e as { status?: number })?.status;
-      setError(e instanceof Error && !requestFailed(e) && e.message && (status === 409 || status === undefined) ? e.message : "Could not make a link. Try again.");
+      setError(e instanceof Error && e.message && status === 409 ? e.message : "Could not make a link. Try again.");
     } finally { working.current = false; setBusy(false); }
   };
   const close = () => {

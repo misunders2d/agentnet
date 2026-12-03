@@ -122,8 +122,8 @@ func (l *Live) NewDeviceLink() (DeviceLink, error) {
 	defer cancel()
 	offer, err := l.a.NewDeviceLink(ctx)
 	var he *client.HubError
-	if errors.As(err, &he) && !errors.Is(err, client.ErrClockOff) {
-		return DeviceLink{}, err // an unexpected server answer: the page says it generically
+	if errors.As(err, &he) && he.Status >= 500 {
+		return DeviceLink{}, err // the server failed: the page says it generically
 	} else if err != nil {
 		return DeviceLink{}, Refuse(linkWords(err))
 	}

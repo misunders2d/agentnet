@@ -1,7 +1,12 @@
 package client
 
 import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"sync/atomic"
@@ -38,21 +43,33 @@ func TestDeviceLinkSurvivesFastClock(t *testing.T) {
 
 // A clock fault while publishing the person, before the invite, still says
 // the clock is off, not that the person is not published yet (MEL-885).
-// The Hub really refuses: the request reaches it with a stale signed time.
+// The Hub really refuses: the request is validly signed at a stale time.
 func TestDeviceLinkClockSkewWhilePublishing(t *testing.T) {
 	var stale atomic.Bool
+	var a *Agent
 	old := wrapTransport
 	wrapTransport = func(base http.RoundTripper) http.RoundTripper {
 		return roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			if stale.Load() && r.Method == "PUT" && r.URL.Path == "/v1/person" {
+				body, err := r.GetBody()
+				if err != nil {
+					return nil, err
+				}
+				raw, _ := io.ReadAll(body)
+				// protocol.SignRequest's message, at a time ten minutes off.
+				ts, nonce, sum := time.Now().Add(-10*time.Minute).Unix(), protocol.NewID(), sha256.Sum256(raw)
+				msg := fmt.Appendf(nil, "agentnet-request-v1\n%s\n%s\n%s\n%d\n%s\n%x", a.Address, r.Method, r.URL.RequestURI(), ts, nonce, sum)
 				r = r.Clone(r.Context())
-				r.Header.Set(protocol.HeaderTime, strconv.FormatInt(time.Now().Add(-protocol.ClockSkew-time.Minute).Unix(), 10))
+				r.Header.Set(protocol.HeaderTime, strconv.FormatInt(ts, 10))
+				r.Header.Set(protocol.HeaderNonce, nonce)
+				r.Header.Set(protocol.HeaderSig, base64.StdEncoding.EncodeToString(ed25519.Sign(a.id.Sign, msg)))
 			}
 			return base.RoundTrip(r)
 		})
 	}
 	t.Cleanup(func() { wrapTransport = old })
 	w := newWorld(t, "")
+	a = w.alice
 	stale.Store(true)
 	if _, err := w.alice.CreatePerson(tctx(t), "Alice"); !errors.Is(err, ErrNotPublished) {
 		t.Fatalf("publishing on a stale clock: %v", err)

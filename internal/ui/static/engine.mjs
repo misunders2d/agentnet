@@ -1645,18 +1645,21 @@ export class Engine {
   // with: a device invite from the server bound to this offer, and a secret
   // only the link carries (the server never sees it). It opens this page.
   async newDeviceLink() {
-    if (!this.me) throw new Error("Set up your person first.");
-    if(!await wire.rosterHuman(await wire.parseRoster(this.me.json),this.fp))throw Error("Only your own human devices may link another device; agent hosts cannot.");
+    // Its refusals are 409s, as the daemon's are: the Add a device sheet
+    // shows only those (MEL-885).
+    const refuse = m => Object.assign(new Error(m), { status: 409 });
+    if (!this.me) throw refuse("Set up your person first.");
+    if(!await wire.rosterHuman(await wire.parseRoster(this.me.json),this.fp))throw refuse("Only your own human devices may link another device; agent hosts cannot.");
     if (!this.me.published) {
       try {
         await this.publishPerson();
       } catch (e) {
-        if (clockOff(e)) throw new Error(clockOffWords);
-        throw new Error("Your person is not on your server yet: this page publishes it when it connects. Try again in a moment.");
+        if (clockOff(e)) throw refuse(clockOffWords);
+        throw refuse("Your person is not on your server yet: this page publishes it when it connects. Try again in a moment.");
       }
     }
     const offer = wire.newID(), expires = Math.floor(this.now() / 1000) + linkTTL;
-    const inv = await this.call("POST", "/v1/person/device-invite", { offer, expires }).catch(e => { throw clockOff(e) ? new Error(clockOffWords) : e; });
+    const inv = await this.call("POST", "/v1/person/device-invite", { offer, expires }).catch(e => { throw clockOff(e) ? refuse(clockOffWords) : e; });
     const o = { v: 2, invite: inv.code, offer, expires, person: this.me.person, seq: this.me.seq, roster: this.me.hash,
       approver: { address: this.address, fingerprint: this.fp }, secret: globalThis.crypto.getRandomValues(new Uint8Array(32)) };
     const code = wire.encodeOffer(o);

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -40,6 +41,26 @@ func TestClockOffWords(t *testing.T) {
 	defer admin.Close()
 	if err = admin.ChangeGoogleAccess(ctx, protocol.GoogleAccessChange{Email: "person@example.com"}); err != nil {
 		t.Fatal(err)
+	}
+	// A relay refusal stays a refusal in its own words on desktop and
+	// Android (409); only a server failure takes the generic 500.
+	bobCode, err := admin.Invite(ctx, "bob", time.Hour, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := client.Join(ctx, filepath.Join(t.TempDir(), "bob"), bobCode, "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bob.Close()
+	if _, err = bob.CreatePerson(ctx, "Bob"); err != nil {
+		t.Fatal(err)
+	}
+	if err = admin.Revoke(ctx, bob.Address); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = NewLive(bob).NewDeviceLink(); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a revoked device's link: %v, want a refusal", err)
 	}
 	googleJoin := func(w *engineNode, name string) map[string]any {
 		var pub identity.Public
