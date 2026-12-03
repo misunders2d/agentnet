@@ -87,7 +87,7 @@ const measure = () => {
   // centre land on it (a 36 px chip extends its target with ::before).
   const hit = b => { const r = b.getBoundingClientRect(), x = r.left + r.width / 2; let n = 0; for (let y = Math.floor(r.top) - 8; y <= r.bottom + 8; y++) { const e = root.elementFromPoint(x, y); if (e && b.contains(e)) n++; } return n; };
   const hitX = b => { const r = b.getBoundingClientRect(), y = r.top + r.height / 2; let n = 0; for (let x = Math.floor(r.left) - 8; x <= r.right + 8; x++) { const e = root.elementFromPoint(x, y); if (e && b.contains(e)) n++; } return n; };
-  const barControls = [...bar.querySelectorAll('button')].map(b => ({ name: b.getAttribute('aria-label') || b.textContent.trim(), ...box(b), hit: hit(b), hitX: hitX(b) }));
+  const barControls = [...bar.querySelectorAll('button')].map(b => ({ name: b.getAttribute('aria-label') || b.textContent.trim(), ...box(b), hit: hit(b), hitX: hitX(b), rw: b.getBoundingClientRect().width, rh: b.getBoundingClientRect().height }));
   const timeline = root.querySelector('[data-part="conversation"]');
   return { vw, vh: innerHeight, pageScroll: document.documentElement.scrollWidth - vw, head: box(head), headScroll: head.scrollWidth - head.clientWidth,
     guest: box(head.parentElement.querySelector('.bg-guest-bg')), bar: box(bar), barScroll: bar.scrollWidth - bar.clientWidth, composer: box(composer), tools: box(tools),
@@ -166,6 +166,8 @@ const measure = () => {
         for (const name of ['Back to chats', 'Bring someone in', 'More', ...(kind === 'group' ? ['Links'] : [])]) assert.ok(before.controls.some(c => c.name === name), tag + ': ' + name + ' missing');
         for (let i = 1; i < before.controls.length; i++) assert.ok(before.controls[i].x >= before.controls[i - 1].r - 1, tag + ': header controls overlap: ' + before.controls[i - 1].name + ' / ' + before.controls[i].name);
         for (const c of before.barControls) assert.ok(c.x >= 0 && c.r <= vw && c.hit >= 44 && c.hitX >= 44, tag + ': topic control "' + c.name + '" ' + JSON.stringify(c));
+        // The person chat's New topic button itself is 44x44: no pseudo-element extension.
+        if (kind === 'dm') { const n = before.barControls.find(c => c.name === 'New topic'); assert.ok(n && n.rw >= 44 && n.rh >= 44, tag + ': New topic box ' + JSON.stringify(n)); }
         assert.deepEqual(before.vclip, before.vclip.map(() => 0), tag + ': text spills out of its row (enlarged text)');
         // Focus changes nothing above or around the field.
         assert.deepEqual(geometry(focused), geometry(before), tag + ': layout changed on message field focus');
