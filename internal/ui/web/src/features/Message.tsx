@@ -554,7 +554,7 @@ function Forwarded({ items, ctx, mention, tail, formatTime }: { items: ForwardIt
   const nameOf = (address: string) => { const p = (ctx.overview?.people || []).find(p => p.address === address || (p.devices || []).some(d => d.address === address)); return p ? personName(p) : ""; };
   const chat = items[0].conv ? (ctx.overview?.dms || []).find(d => d.id === items[0].conv) : undefined;
   return <div data-forwarded>
-    <p className="text-[13px] font-semibold text-muted">Forwarded from {chat?.title || "another chat"}</p>
+    <p className="text-[13px] font-semibold text-muted">Forwarded from {!chat ? "another chat" : chat.kind === "group" ? chat.title || "Group" : personName(chat.peer)}</p>
     {items.map(i => <div key={i.id} data-forwarded-item className="mt-1.5 border-l-2 border-hairline pl-2.5">
       <p className="text-[13px] font-semibold">{forwardName(i.label, nameOf)} <button type="button" className="font-normal text-muted hover:underline" title={fullStamp(i.at) + " · open original"}
         aria-label={"Open original, " + formatTime(i.at)} onClick={() => { void store.openMessage(i.id, { conv: i.conv || undefined }); }}>{formatTime(i.at)}</button></p>

@@ -18,7 +18,8 @@ test("browser history contribution reads back as forwarded items", () => {
 });
 
 test("native history contribution (Go builder, shared earlier)", () => {
-  const text = "Shared by admin/linux-laptop at 2026-11-26T18:00:00Z · quoted context from another chat.\n\n" + disclaimer + "\n" +
+  // Go writes the share time with time.RFC3339Nano (trailing zeros trimmed) and item times with time.RFC3339.
+  const text = "Shared by admin/linux-laptop at 2026-11-26T18:00:00.123456789Z · quoted context from another chat.\n\n" + disclaimer + "\n" +
     "\n1. Sergey — 2026-11-26T17:28:41Z\n\n> hello\n> > nested\n\n[Open source message](agentnet:message/" + id + "?conv=" + conv + ")\n" +
     "\nReply outside the selected history; parent not shared.\n" +
     "\n2. Agent 0123456789ab, answer; host person: Sergey — 2026-11-26T17:30:00Z\n\n> done\n\n[Open source message](agentnet:message/" + id2 + "?conv=" + conv + ")\n";
@@ -30,7 +31,7 @@ test("native history contribution (Go builder, shared earlier)", () => {
 });
 
 test("topic transfer, native and browser wording, with and without a source chat", () => {
-  const go = "Shared by admin/zenbook at 2026-11-26T18:00:00Z · quoted topic snapshot from another chat.\n\n" + disclaimer +
+  const go = "Shared by admin/zenbook at 2026-11-26T18:00:00.5Z · quoted topic snapshot from another chat.\n\n" + disclaimer +
     " Mention links in quoted text are inert. Later posts and running work remain there.\n" +
     "\nbob/desk — 2026-11-26T17:28:41Z\n\n> see [Ann](agentnet&#58;person/ann)\n\n[Open source message](agentnet:message/" + id + ")\n" +
     "\nOriginal reply relationship retained in the source chat.\n\nAttached source file: x.png (10 bytes).\n";
@@ -70,5 +71,11 @@ test("look-alike plain text is left alone", () => {
     ok.replace("\n1. ", "\n").replace("?conv=" + conv, ""),           // unnumbered history item without its source chat
     ok.replace("2026-11-26T17:28:41", "2026-13-26T17:28:41"),         // invalid month
     ok.replace("\n1. ", "\n2. "),                                     // numbering out of order
+    ok.replace("\n1. ", "\n01. "),                                    // numbering not exactly 1..n
+  ]) assert.equal(parseForward(text), null, JSON.stringify(text));
+  const two = contributionText([{ id, from: "bob/desk", sent_at: "2026-11-26T17:28:41.000Z", body: "x", files: [] }, { id: id2, from: "bob/desk", sent_at: "2026-11-26T17:28:42.000Z", body: "y", files: [] }], "bob/desk", "2026-11-26T18:00:00.000Z", conv);
+  assert.ok(parseForward(two));
+  for (const text of [
+    two.replace(id2 + "?conv=" + conv, id2 + "?conv=" + "d".repeat(64)),  // items from different source chats
   ]) assert.equal(parseForward(text), null, JSON.stringify(text));
 });

@@ -3,7 +3,7 @@
 // can show like a Telegram forward. Anything that is not exactly that text
 // returns null and shows as written. Builders: client/historycontribution.go,
 // client/topictransfer.go, static/historycontribution.mjs, static/topictransfer.mjs.
-const iso = "(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z)";
+const iso = "(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?Z)";
 const head = new RegExp("^Shared by \\S+ at " + iso + " · quoted (context|topic snapshot) from another chat\\.\n\n" +
   "Original speakers and times below are attributed by the person sharing this snapshot\\. Source tasks and permissions stay in the source chat\\." +
   "( Mention links in quoted text are inert\\. Later posts and running work remain there\\.| Quoted mention links are inert\\. Later messages and running work remain there\\.)?\n");
@@ -28,7 +28,7 @@ export function parseForward(text) {
   for (;;) {
     item.lastIndex = at;
     const m = item.exec(text);
-    if (!m || !real(m[3]) || m[1] && +m[1] !== items.length + 1) break;
+    if (!m || !real(m[3]) || m[1] && m[1] !== String(items.length + 1) || items.length && (m[6] || "") !== items[0].conv) break;
     at = item.lastIndex;
     const notes = [];
     for (;;) {
