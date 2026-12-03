@@ -41,7 +41,7 @@
   --an-rail: #1F2024;
   --an-rail-ink: #FFFFFF;
   /* Office's own */
-  --office-selected: #E8F0FB; /* the open chat in the list */
+  --office-selected: #DCE6F7; /* the open chat in the list, with an --office-edge-work mark */
   --office-edge-act: #D97706; /* a request's edge: amber waits for you */
   --office-edge-work: #3449B5;
   --office-edge-quiet: #C4C7CC;
@@ -127,7 +127,7 @@
   [data-part=list-title] { font-size: 17px; font-weight: 600; letter-spacing: 0; line-height: 1.3; }
   [data-part=list-title]::after { display: none; }
   [data-part=chat-row] { border-radius: 6px; box-shadow: none; }
-  [data-part=chat-row][aria-current=true] { background: var(--office-selected); border-color: transparent; box-shadow: none; }
+  [data-part=chat-row][aria-current=true] { background: var(--office-selected); border-color: transparent; box-shadow: inset 3px 0 0 var(--office-edge-work); }
   [data-part=chat-title] { font-weight: 600; font-size: 15px; letter-spacing: 0; }
   [data-part=chat-row][data-unread] [data-part=chat-title] { font-weight: 700; }
   [data-part=chat-preview] { font-size: 13.5px; }
@@ -135,7 +135,9 @@
 
   /* The conversation: a shorter header, flat messages with small corners. */
   [data-part=conversation-head] h1, [data-part=conversation-head] h2 { font-weight: 600; letter-spacing: 0; }
-  @media (min-width: 1024px) { [data-part=conversation-head] { height: 60px; } }
+  [data-part=conversation-head] { height: 52px; }
+  [data-part=conversation-head] > button.text-left { padding-block: 0; }
+  @media (min-width: 1024px) { [data-part=conversation-head] > button.text-left > :first-child { zoom: calc(40 / 48); } } /* the wide 48px avatar drawn at 40 */
   [data-part=bubble] { border-color: transparent; border-radius: 8px; box-shadow: none; }
   [data-part=message][data-from=agent] [data-part=bubble] { border-color: var(--an-hairline); }
   [data-part=composer-field] { border-radius: 8px; background: var(--an-surface); border-color: var(--an-outline); }

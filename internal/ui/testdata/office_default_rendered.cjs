@@ -14,8 +14,8 @@ const origin = new URL(target).origin;
   const browser = await chromium.launch({ headless: true, executablePath: process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium' });
   const lines = [];
   // One fresh profile per case; anything outside this program fails (offline).
-  const open = async ({ storage = {}, width = 1280, height = 800, scheme = 'light', touch = false, catalog = null, catalogOffline = false, url = target } = {}) => {
-    const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, hasTouch: touch, isMobile: touch });
+  const open = async ({ storage = {}, width = 1280, height = 800, scheme = 'light', touch = false, catalog = null, catalogOffline = false, url = target, scale = 1 } = {}) => {
+    const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, hasTouch: touch, isMobile: touch, deviceScaleFactor: scale });
     const outside = [];
     await ctx.route((u) => u.origin !== origin, (route) => { outside.push(route.request().url()); return route.abort(); });
     if (catalogOffline) await ctx.route(/\/assets\/skins\/index\.json$/, (route) => route.abort());
@@ -185,6 +185,56 @@ const origin = new URL(target).origin;
       await fresh.ctx.close();
     }
     if (process.env.OFFICE_FRESH_ONLY) { console.log(lines.join('\n')); console.log('office default rendered PASS'); return; }
+    // MEL-834: Office's chat chrome. In rendered pixels (1x and 1.5x) the
+    // open chat's mark keeps 3:1 against its own row and its neighbour
+    // (WCAG 1.4.11); a short topic's tab stays snug; the header is shorter.
+    for (const view of [{ tag: 'desk-light', scheme: 'light' }, { tag: 'desk-light-1.5x', scheme: 'light', scale: 1.5 }, { tag: 'desk-dark', scheme: 'dark' },
+      { tag: 'narrow-light', scheme: 'light', width: 900 }, { tag: 'phone-light', scheme: 'light', width: 390, height: 844, touch: true }]) {
+      const c = await open(view);
+      await c.page.locator('[data-part=chat-row]').filter({ hasText: 'Vitalii' }).first().click();
+      await c.page.locator('[data-part=topic-bar] [data-topic]').filter({ hasText: 'хеллоу!' }).waitFor();
+      const m = await c.page.evaluate(() => {
+        const sr = document.getElementById('skin').shadowRoot, box = (el) => el.getBoundingClientRect();
+        const tab = [...sr.querySelectorAll('[data-part=topic-bar] [data-topic]')].find((el) => el.textContent.includes('хеллоу!'));
+        const row = sr.querySelector('[data-part=chat-row][aria-current=true]'), rows = [...sr.querySelectorAll('[data-part=chat-row]')];
+        const next = row && rows[rows.indexOf(row) + 1];
+        const r = row && box(row), n = next && box(next);
+        const head = sr.querySelector('[data-part=conversation-head]'), h = box(head);
+        // Nothing in the header spills out of it; its buttons keep 44px targets.
+        const spill = [...head.querySelectorAll('*')].filter((el) => { const b = box(el); return b.height && (b.top < h.top - 0.5 || b.bottom > h.bottom + 0.5); }).length;
+        const targets = [...head.querySelectorAll(':scope > button:not(.text-left), :scope > * > button')].map((el) => Math.round(box(el).height));
+        return { head: h.height, spill, targets, bar: box(sr.querySelector('[data-part=topic-bar]')).height, tab: box(tab).width,
+          rows: r && n ? { left: r.left, top: r.top, right: r.right, height: r.height, next: n.top } : null };
+      });
+      lines.push(view.tag + ' Office chrome: header ' + m.head + 'px, topic bar ' + m.bar + 'px, short topic tab ' + m.tab + 'px, header controls ' + m.targets.join('/') + 'px');
+      assert(m.tab <= 160, view.tag + ' short topic tab stays snug ' + JSON.stringify(m));
+      assert(m.head <= 52 && m.spill === 0 && m.targets.length && m.targets.every((t) => t >= 44), view.tag + ' compact header keeps its controls ' + JSON.stringify(m));
+      if (!view.width) { // a laptop: the list and the open chat side by side
+        await c.page.mouse.move(900, 300); // not hovering the row
+        const { left, top, right, height, next } = m.rows;
+        const clip = { x: left, y: top, width: right - left, height: next - top + height };
+        const png = (await c.page.screenshot({ clip })).toString('base64');
+        // The mark (2px in from the left edge, mid-row) against the open row's
+        // own padding and the next row at the same spot.
+        const px = await c.page.evaluate(async ({ png, pts }) => {
+          const bytes = Uint8Array.from(atob(png), (ch) => ch.charCodeAt(0));
+          const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+          const cv = new OffscreenCanvas(bmp.width, bmp.height), g = cv.getContext('2d');
+          g.drawImage(bmp, 0, 0);
+          const k = bmp.width / pts.w;
+          return pts.at.map(([x, y]) => [...g.getImageData(Math.floor(x * k), Math.floor(y * k), 1, 1).data.slice(0, 3)]);
+        }, { png, pts: { w: clip.width, at: [[2, height / 2], [clip.width - 12, 3], [2, next - top + height / 2]] } });
+        const lum = (rgb) => rgb.map((v) => v / 255).map((v) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+        const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return +((x + 0.05) / (y + 0.05)).toFixed(2); };
+        const [mark, own, neighbour] = px;
+        const got = { mark, own, neighbour, vsOwn: ratio(mark, own), vsNeighbour: ratio(mark, neighbour) };
+        lines.push(view.tag + ' open chat mark ' + JSON.stringify(got));
+        assert(got.vsOwn >= 3 && got.vsNeighbour >= 3, view.tag + ' open chat stands out 3:1 ' + JSON.stringify(got));
+      }
+      if (shots) await c.page.screenshot({ path: path.join(shots, 'office-chrome-' + view.tag + '.png') });
+      assert.deepEqual(c.errors, [], view.tag + ' chrome errors');
+      await c.ctx.close();
+    }
     const cases = [
       ['saved Comic stays Comic', { 'agentnet.skin': 'comic', 'agentnet.skin.package': 'comic' }, ['comic', 'comic']],
       ['saved Office stays Office', { 'agentnet.skin': 'office' }, ['office', 'office']],

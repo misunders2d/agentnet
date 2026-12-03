@@ -64,6 +64,8 @@ func officeFixture() *Fixture {
 				f.add(thread, &Message{Dir: direction, Kind: KindMessage, At: f.now(), Body: strings.Repeat("Это длинное сообщение для проверки ширины переписки. ", 7)})
 			}
 			f.add(thread, &Message{Dir: "out", Kind: KindMessage, At: f.now(), Body: "Got it."})
+			// MEL-834: a second topic with a short title, for the compact tab check.
+			f.add(f.thread("vitalii/phone"), &Message{Dir: "in", Kind: KindMessage, At: f.now().Add(-3 * time.Hour), Body: "хеллоу!"})
 			break
 		}
 	}
