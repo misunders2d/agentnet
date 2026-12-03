@@ -16,7 +16,7 @@ export function steadyChoices<R>(previous: R[], latest: R[], key: (row:R)=>strin
  const seen=new Set(previous.map(key));
  return [...previous.map(row=>({row:by.get(key(row))||row,present:by.has(key(row))})),...latest.filter(r=>!seen.has(key(r))).map(row=>({row,present:true}))];
 }
-export function useSteadyChoices<R>(rows:R[],key:(row:R)=>string,scope:string,selected=false){
+export function useSteadyChoices<R>(rows:R[],key:(row:R)=>string,scope:string,selected=false,keyboardOnly=false){
  const [,changed]=useState(0),interaction=useRef({pointer:false,focus:false});
  const previous=useRef<{scope:string;rows:R[]}>({scope,rows:[]});
  const held=interaction.current.pointer||interaction.current.focus||selected;
@@ -26,7 +26,15 @@ export function useSteadyChoices<R>(rows:R[],key:(row:R)=>string,scope:string,se
  // continuous pointer update. State alone can lose the prior displayed IDs.
  const hold=(kind:"pointer"|"focus",value:boolean)=>{if(interaction.current[kind]!==value){interaction.current[kind]=value;changed(n=>n+1);}};
  const release=()=>{hold("pointer",false);hold("focus",false);};
- return {choices,release,bind:{onPointerEnter:()=>hold("pointer",true),onPointerOver:()=>hold("pointer",true),onPointerMove:()=>hold("pointer",true),onPointerLeave:()=>hold("pointer",false),onFocusCapture:()=>hold("focus",true),onBlurCapture:(e:FocusEvent<HTMLElement>)=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))hold("focus",false);}}};
+ return {choices,release,bind:{onPointerEnter:()=>hold("pointer",true),onPointerOver:()=>hold("pointer",true),onPointerMove:()=>hold("pointer",true),onPointerLeave:()=>hold("pointer",false),onFocusCapture:(e?:FocusEvent<HTMLElement>)=>{
+  // keyboardOnly (conversation topic bar): only keyboard focus holds the
+  // order, re-checked on every focus change. A tapped chip keeps focus (and
+  // is refocused as the open topic's menu); holding for it deferred the
+  // reorder to the next tap elsewhere, so the bar jumped as the message
+  // field took focus and the keyboard opened (MEL-887).
+  const target=e?.target as Element|undefined;
+  hold("focus",!keyboardOnly||!target?.matches||target.matches(":focus-visible"));
+ },onBlurCapture:(e:FocusEvent<HTMLElement>)=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))hold("focus",false);}}};
 }
 
 export interface ChoiceSnapshot<R>{scope:string;rows:R[];total:number;next:string;loading:boolean;error:string;loaded:boolean;seq?:number}
