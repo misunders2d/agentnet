@@ -10,6 +10,9 @@ import (
 // preserves the operator's configured quota until an admin explicitly changes it.
 const storageQuotaSchema = `ALTER TABLE relay_attachment_drive ADD COLUMN quota_bytes INTEGER NOT NULL DEFAULT 0;`
 
+// The admins' attachment storage alert, "kind:incident" (attachmentdrive.go).
+const attachmentAlertSchema = `ALTER TABLE relay_attachment_drive ADD COLUMN alert TEXT NOT NULL DEFAULT '';`
+
 func (h *Hub) loadStorageQuota() error {
 	var quota int64
 	if err := h.store.db.QueryRow(`SELECT quota_bytes FROM relay_attachment_drive WHERE id=1`).Scan(&quota); err != nil {

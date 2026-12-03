@@ -5588,3 +5588,22 @@ grouped second.mp3; one read per open, none before Play. Unchecked: Comic
 skin, Firefox/WebKit, Linux app WebKitGTK (needs gst-plugins-good or
 gst-libav for WAV/MP3; this host has neither), WebView2, Android WebView,
 physical devices.
+
+## MEL-837: relay Google Drive needs an admin
+
+Reused flow: Slack's workspace-admin alert for a disconnected integration (an
+admin-only notice that names the fix and goes away once reconnected), on
+AgentNet's existing paths: the push stream sends the relay's current alert
+(`reconnect`, `full`, `paused` or none) to admin devices on connect and on
+change, like `release`; Review shows one row with the fix button (Settings →
+Storage) and counts it; the desktop/Android daemon notifies once per problem;
+closed browsers get opted-in Web Push like `device_admin`. Temporary provider
+outages that retry by themselves do not alert. Each problem is one incident
+id saved on the relay: a relay restart re-pushes nothing for the same
+outage, devices notify once per incident, and a device that missed the
+clear still hears a new outage of the same kind. The stream event is authenticated by the
+stream's TLS and device signature like `device_admin`; it carries no
+per-event signature. Tests: `TestRelayAttachmentDriveAlertReachesAdminsOnly`,
+`TestRelayAttachmentDriveAlertPushesOptedInAdmins`,
+`TestRelayStorageAlertNotifiesOnceAndStaysCleared`,
+`TestBrowserDeviceAdminNotice` (engine part). Not rendered-tested per skin.

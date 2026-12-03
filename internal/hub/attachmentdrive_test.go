@@ -848,3 +848,175 @@ func TestRelayAttachmentDriveDeniedConsentPausesUntilReconnect(t *testing.T) {
 	awaitAttachmentState(t, h, id, "remote")
 	awaitAttachmentState(t, h, id2, "remote")
 }
+
+// MEL-837: admins hear on their stream that the relay's Drive needs
+// reconnecting, and that it is fixed; other members never hear of it.
+func TestRelayAttachmentDriveAlertReachesAdminsOnly(t *testing.T) {
+	p := newRelayDriveProvider(t)
+	p.denyUpload = true
+	h, a, b, closeHub := attachmentDriveHub(t, p, true)
+	adminEvents, memberEvents := pushStream(t, h, a), pushStream(t, h, b)
+	alertOf := func(m member, events <-chan pushEvent) string {
+		t.Helper()
+		for {
+			if e := nextEvent(t, h, m, "", events); e.name == "relay_storage" {
+				var v struct{ Alert string }
+				if err := json.Unmarshal([]byte(e.data), &v); err != nil {
+					t.Fatal(err)
+				}
+				return v.Alert
+			}
+		}
+	}
+	if got := alertOf(a, adminEvents); got != "" { // the saved state, sent on connect
+		t.Fatalf("admin alert before the outage %q", got)
+	}
+	id := a.upload(t, h, b.addr, []byte("encrypted before consent loss"))
+	awaitAttachmentState(t, h, id, "failed")
+	if got := alertOf(a, adminEvents); !strings.HasPrefix(got, "reconnect:") {
+		t.Fatalf("admin alert %q", got)
+	}
+	if got := alertOf(b, memberEvents); got != "" {
+		t.Fatalf("a member heard the admin alert: %q", got)
+	}
+	if got := alertOf(b, pushStream(t, h, b)); got != "" { // connecting during the outage
+		t.Fatalf("a member's new stream heard the admin alert: %q", got)
+	}
+	p.mu.Lock()
+	p.denyUpload = false
+	p.mu.Unlock()
+	code, body := a.call(t, h, "POST", "/v1/admin/storage/attachments", []byte(`{"action":"connect"}`))
+	if code != 200 {
+		t.Fatal(code, string(body))
+	}
+	var status drivecontract.RelayStorageStatus
+	if err := json.Unmarshal(body, &status); err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(status.ConsentURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := serve(h, httptest.NewRequest("GET", attachmentDriveCallback+"?state="+url.QueryEscape(u.Query().Get("state"))+"&code=fixture-code", nil)); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if got := alertOf(a, adminEvents); got != "" {
+		t.Fatalf("fixed Drive still alerts: %q", got)
+	}
+	closeHub() // ends the streams now, not at their next heartbeat
+}
+
+// MEL-837: an opted-in admin's closed browser gets one Web Push for a Drive
+// problem; a member gets none, and a fixed problem is not pushed.
+func TestRelayAttachmentDriveAlertPushesOptedInAdmins(t *testing.T) {
+	p := newRelayDriveProvider(t)
+	h, a, b, _ := attachmentDriveHub(t, p, true)
+	w := &notifyWorld{h: h}
+	for _, m := range []member{a, b} {
+		w.subscribe(t, m, "https://fcm.googleapis.com/fcm/send/"+strings.ReplaceAll(m.addr, "/", "-"))
+		w.prefs(t, m, protocol.NotifyPrefs{Enabled: true})
+	}
+	push := &fakePush{status: http.StatusCreated}
+	h.notifier.send = push.send
+	d := h.attachmentDrive
+	d.mu.Lock()
+	h.setDriveAlert("reconnect")
+	d.mu.Unlock()
+	now := time.Now().Add(2 * notifyGrace)
+	for _, m := range []member{a, b} {
+		if err := h.notifier.dispatch(t.Context(), m.addr, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls := push.calls(); len(calls) != 1 || calls[0].payload.Notice != "relay_storage" || calls[0].topic != "" {
+		t.Fatalf("admin push (no Topic, so nothing replaces it offline): %+v", calls)
+	}
+	// A restart loads the saved incident: the same outage is not pushed again.
+	d.mu.Lock()
+	var saved string
+	if err := h.store.db.QueryRow(`SELECT alert FROM relay_attachment_drive WHERE id=1`).Scan(&saved); err != nil || !strings.HasPrefix(saved, "reconnect:") {
+		t.Fatalf("saved alert %q %v", saved, err)
+	}
+	d.alert.Store(saved)
+	h.setDriveAlert("reconnect")
+	d.mu.Unlock()
+	var pending int
+	if err := h.store.db.QueryRow(`SELECT count(*) FROM notify_pending WHERE sender=?`, relayStoragePushSender).Scan(&pending); err != nil || pending != 0 {
+		t.Fatalf("restart pushed the same outage again: %d %v", pending, err)
+	}
+	d.mu.Lock()
+	h.setDriveAlert("full")
+	h.setDriveAlert("") // fixed before it was due
+	d.mu.Unlock()
+	if err := h.notifier.dispatch(t.Context(), a.addr, now.Add(2*notifyGrace)); err != nil {
+		t.Fatal(err)
+	}
+	if calls := push.calls(); len(calls) != 1 {
+		t.Fatalf("fixed problem pushed: %+v", calls)
+	}
+}
+
+// MEL-837: a company-settings notice and a storage alert due together are
+// one combined push, not one hiding the other.
+func TestRelayStorageAndDeviceAdminPushCombine(t *testing.T) {
+	h, _, _ := testHub(t)
+	boss := enrollAdmin(t, h, "boss")
+	r := personOf(t, h, boss)
+	phone := adminLinkedDevice(t, h, boss, &r, "boss/phone")
+	w := &notifyWorld{h: h}
+	w.subscribe(t, phone, "https://fcm.googleapis.com/fcm/send/combined-phone")
+	w.prefs(t, phone, protocol.NotifyPrefs{Enabled: true})
+	push := &fakePush{status: http.StatusCreated}
+	h.notifier.send = push.send
+	if err := h.store.setDeviceAdmin(boss.addr, phone.addr, true); err != nil {
+		t.Fatal(err)
+	}
+	h.attachmentDrive.mu.Lock()
+	h.setDriveAlert("reconnect")
+	h.attachmentDrive.mu.Unlock()
+	if err := h.notifier.dispatch(t.Context(), phone.addr, time.Now().Add(2*notifyGrace)); err != nil {
+		t.Fatal(err)
+	}
+	if calls := push.calls(); len(calls) != 1 || calls[0].payload.Notice != "admin_notices" {
+		t.Fatalf("combined push: %+v", calls)
+	}
+}
+
+// MEL-837: streams read the alert without the Drive lock, so a slow Google
+// revocation during Disconnect never holds up message delivery.
+func TestRelayAttachmentDriveSlowRevokeDoesNotBlockStreams(t *testing.T) {
+	p := newRelayDriveProvider(t)
+	h, a, b, closeHub := attachmentDriveHub(t, p, true)
+	events := pushStream(t, h, b)
+	for e := nextEvent(t, h, b, "", events); e.name != "groups"; e = nextEvent(t, h, b, "", events) { // the frames sent on connect
+	}
+	p.mu.Lock()
+	p.blockPath, p.blocked, p.release = "/revoke", make(chan struct{}, 1), make(chan struct{})
+	p.mu.Unlock()
+	var once sync.Once
+	release := func() { once.Do(func() { close(p.release) }) }
+	t.Cleanup(release) // a failure must not leave Google's request held
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.call(t, h, "POST", "/v1/admin/storage/attachments", []byte(`{"action":"disconnect","confirm":true}`))
+	}()
+	select {
+	case <-p.blocked: // Disconnect now holds the Drive lock, waiting on Google
+	case <-done:
+		t.Fatal("disconnect never reached Google's revocation")
+	}
+	id := sendMessage(t, h, a, b)
+	deadline := time.After(2 * time.Second) // Google's request is still held
+	for delivered := false; !delivered; {
+		select {
+		case e := <-events:
+			delivered = e.name == "message" && envelopeID(t, e.data) == id
+		case <-deadline:
+			t.Fatal("a slow Google revocation held up message delivery")
+		}
+	}
+	release()
+	<-done
+	closeHub()
+}

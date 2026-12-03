@@ -9057,6 +9057,12 @@ export class Engine {
     }
     if (event === "device_admin") {
       await this.onDeviceAdminNotice(data);
+    } else if (event === "relay_storage") { // the relay's current attachment storage alert, admins only; "" clears it
+      let a; try { a = JSON.parse(data)?.alert; } catch { return; }
+      const old = await this.store.get("kv", "relay-storage");
+      if (typeof a !== "string" || (a !== "" && !/^(reconnect|full|paused):[A-Za-z0-9_-]{1,64}$/.test(a)) || old?.alert === a) return;
+      await this.store.write([{s:"kv",k:"relay-storage",v:{alert:a,at:Date.now()}}],[{s:"kv",k:"relay-storage",v:old}]);
+      this.changed();
     } else if (event === "receipt") {
       let r;try{r=JSON.parse(data);}catch{return;}
       if(!r||Object.keys(r).some(k=>!["id","state","seq"].includes(k))||!wire.validID(r.id)||!Number.isSafeInteger(r.seq)||r.seq<=0||!["delivered","quarantined","expired"].includes(r.state))return;
@@ -9145,6 +9151,14 @@ export class Engine {
   async deviceAdminReview() {
     const notices=(await this.store.prefix("kv","device-admin/")).filter(n=>n?.device_admin_notice && !n.dismissed && n.person===this.me?.person);
     return notices.map(n=>({id:n.id,peer:n.by,kind:"message",why:"Your "+deviceWords(n.device)+(n.admin?" can now":" can no longer")+" change company settings — "+(n.admin?"granted":"withdrawn")+" from "+deviceWords(n.by)+" at "+new Date(n.at*1000).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",hour12:false})+".",excerpt:"",at:iso(n.at*1000),notice:true,reason:"device_admin"}));
+  }
+
+  async relayStorageReview() { // words as client.RelayStorageAlert
+    const a = await this.store.get("kv", "relay-storage"), words = {
+      reconnect: ["The relay lost its Google Drive connection. New attachments are piling up on the relay until an admin reconnects Google Drive.", "Reconnect Google Drive"],
+      full: ["The relay's Google Drive is full. New attachments are piling up on the relay; free Drive space, then choose Move existing.", "Open Storage"],
+      paused: ["Attachment transfers to the relay's Google Drive are paused (a file could not be stored or checked). Check Drive, then choose Move existing.", "Open Storage"]}[a?.alert?.split(":")[0]];
+    return words ? [{id:"relay-storage",peer:"",kind:"message",why:words[0],excerpt:words[1],at:iso(a.at),notice:true,reason:"relay_storage"}] : [];
   }
 
   async dismissDeviceAdminNotice(id) {
@@ -11026,7 +11040,7 @@ export class Engine {
       me: { address: this.address, fingerprint: this.fp, responder: "", responder_dir: "", browser: true, agent: false }, // a browser runs no agent
       workspace: { name: this.workspaceName, server: this.relayHost() }, agent_devices: [...this.agentDevices], ...await this.removedDevicesView(persons), model_reports: await this.modelReports(),
       device: { online: this.connected, revoked: this.revoked, persisted: this.storage ? this.storage.persisted : null }, receive_status: await this.receiveStatus(),
-      threads, topics, topic_list: true, message_search: true, schedules: true, remind:true, reminders:(await this.reminders()).map(({state,fact,...r})=>r), block:true, blocked:await this.blockedPersons(), review: [...await this.activeReportItems(inbox, outbox, words), ...await this.deviceAdminReview()], needs_you: needsYou, held: heldTurns, quarantine: held.map(h => ({ ...quarantineItem(h), reason: holdText(h.reason, words(h.from)) })),
+      threads, topics, topic_list: true, message_search: true, schedules: true, remind:true, reminders:(await this.reminders()).map(({state,fact,...r})=>r), block:true, blocked:await this.blockedPersons(), review: [...await this.activeReportItems(inbox, outbox, words), ...await this.deviceAdminReview(), ...await this.relayStorageReview()], needs_you: needsYou, held: heldTurns, quarantine: held.map(h => ({ ...quarantineItem(h), reason: holdText(h.reason, words(h.from)) })),
       directory: { status: this.members.listed, current: this.members.current, at: this.members.at ? iso(this.members.at) : undefined,
         truncated: this.members.truncated, members: this.members.list.filter((m) => m.address !== this.address)
           .map((m) => ({ address: m.address, presence: this.members.current ? m.presence : "", joined: iso((m.joined || 0) * 1000), ...(m.admin === true ? { admin: true } : {}) })) },

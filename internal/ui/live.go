@@ -355,6 +355,9 @@ func (l *Live) buildOverview(listArchived bool, unread *[]UnreadRow) (Overview, 
 	for _, n := range notices {
 		o.Review = append(o.Review, ReviewItem{ID: n.ID, Peer: n.By, Kind: KindMessage, Why: client.DeviceAdminNoticeText(n), At: time.Unix(n.At, 0), Notice: true, Reason: ReasonDeviceAdmin})
 	}
+	if text, action, since, ok := l.a.RelayStorageAlert(); ok { // admins only: the relay sends it to them alone
+		o.Review = append(o.Review, ReviewItem{ID: "relay-storage", Kind: KindMessage, Why: text, Excerpt: action, At: since, Notice: true, Reason: ReasonRelayStorage})
+	}
 	q, err := l.a.Quarantine()
 	if err != nil {
 		return o, err
