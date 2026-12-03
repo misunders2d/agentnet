@@ -566,7 +566,12 @@ their names. The title gives way and truncates. Topic chips are drawn at
 36px, with a 44px tap target from `::before`. In a person chat the All and
 New topic buttons are a real 44×44px (the row has no vertical padding). The
 test checks every topic-row control's tap target both ways, by hit-testing
-across it vertically and horizontally.
+across it vertically and horizontally. Office uses `system-ui`, which is DejaVu Sans on
+Ubuntu CI and wider than a phone's Roboto. With that font the agent strip
+wrapped at 320px (85px tall), so the name keeps 80px (`min-w-20`) before
+the button wraps. A person chat's open-topic chip keeps 44px, and below
+360px its All button is an icon, as in the group topic bar. Both were
+checked locally with DejaVu Sans forced as `system-ui`.
 
 | Measured (320 px portrait, 1× text) | Before | After |
 |---|---|---|

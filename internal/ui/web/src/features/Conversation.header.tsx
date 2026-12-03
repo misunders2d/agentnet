@@ -361,7 +361,7 @@ export function GuestBar({ thread, helpers: hs, onDismissed }: { thread: T.DMThr
         <span className="flex shrink-0 -space-x-2" aria-hidden="true">
           {hs.slice(0, 3).map((h) => <span key={h.pid} className="rounded-full ring-2 ring-guest-bg">{h.agent ? <AgentAvatar seed={h.seed} size={28} /> : <PersonAvatar name={h.name} seed={h.seed} size={28} />}</span>)}
         </span>
-        <p className="min-w-24 flex-1 truncate text-[14px]"><b className="font-bold">{headcount(hs)}</b><span className="text-text-2"> · {hs.map((h) => h.name).join(", ")}</span></p>
+        <p className="min-w-20 flex-1 truncate text-[14px]"><b className="font-bold">{headcount(hs)}</b><span className="text-text-2"> · {hs.map((h) => h.name).join(", ")}</span></p>
         <Button size="sm" variant="outline" className="ml-auto" onClick={() => store.setPanel(true)}>Manage</Button>
       </div>
     );
@@ -380,7 +380,7 @@ export function GuestBar({ thread, helpers: hs, onDismissed }: { thread: T.DMThr
     <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-2.5 border-b-[1.5px] border-outline bg-guest-bg py-0.5 pl-3 pr-2">
       {h.agent ? <AgentAvatar seed={h.seed} size={28} guest={!h.member} device={h.device} mood={h.active ? "neutral" : "waiting"} /> : <PersonAvatar name={h.name} seed={h.seed} size={28} guest />}
       {/* Large system text: the name keeps room and the button wraps under it. */}
-      <span className="min-w-24 flex-1 leading-tight">
+      <span className="min-w-20 flex-1 leading-tight">
         <span className="flex items-center gap-1.5"><b className="truncate text-[14px] font-bold">{h.name}</b><HelperTag h={h} /></span>
         <span className={"block truncate text-[13px] " + (!h.active && h.review ? "font-semibold text-approval-ink" : "text-text-2")}>{h.sub}</span>
       </span>
