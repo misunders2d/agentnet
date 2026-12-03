@@ -92,6 +92,14 @@ function standing(m: AnyMsg, f: FileItem): "open" | "request" | "requested" | "g
 export const hasFiles = (m: AnyMsg) => filesOf(m).length > 0;
 
 const audioName = /\.(mp3|m4a|aac|flac|wav|opus|oga|weba)$/i;
+// MEL-845: MP3 and WAV play inline on the video path (VideoFile), typed by their bytes.
+const playableAudio = /\.(mp3|wav)$/i;
+function sniffAudio(b: Uint8Array): string {
+  const at = (i: number, s: string) => [...s].every((c, j) => b[i + j] === c.charCodeAt(0));
+  if (b.length >= 12 && at(0, "RIFF") && at(8, "WAVE")) return "audio/wav";
+  if ((b.length >= 3 && at(0, "ID3")) || (b.length >= 2 && b[0] === 0xff && (b[1] & 0xe6) === 0xe2)) return "audio/mpeg"; // ID3 tag, or an MPEG layer III frame
+  return "";
+}
 // Pictures whose bytes are not a picture (sniff): they leave the album and
 // show as files, as before. A fetch or decode that failed instead shows the
 // file row only while that MessageFiles is mounted, and is tried again on
@@ -167,7 +175,7 @@ export function MessageFiles({ m, className = "mt-1.5", who = null }: { m: AnyMs
           return <Fragment key={fileKey}>
             {picture ? <Picture m={m} f={f} onFailed={notPicture => failed(fileKey, notPicture)} onOpen={opener => setViewer({ index: f.index, opener })} /> :
               <div className="min-w-0 space-y-1">
-                {g.kind === "media" && open && videoName.test(f.name) ? <VideoFile m={m} f={f} /> : <FileChip m={m} f={f} music={g.kind === "music"} />}
+                {open && (g.kind === "media" && videoName.test(f.name) || playableAudio.test(f.name)) ? <VideoFile m={m} f={f} /> : <FileChip m={m} f={f} music={g.kind === "music"} />}
                 {open && !isThreadMsg(m) && <SaveToDrive m={m} index={f.index} />}
               </div>}
           </Fragment>;
@@ -332,7 +340,7 @@ function FileColumn({ m, files, music }: { m: AnyMsg; files: FileItem[]; music: 
       {files.map(f => {
         const open = standing(m, f) === "open";
         return <div key={pictureKey(m, f)} className="min-w-0 space-y-1 py-0.5">
-          <FileChip m={m} f={f} bare music={music} />
+          {open && playableAudio.test(f.name) ? <div className="px-2.5"><VideoFile m={m} f={f} /></div> : <FileChip m={m} f={f} bare music={music} />}
           {open && !isThreadMsg(m) && <div className="px-2.5 pb-1"><SaveToDrive m={m} index={f.index} /></div>}
         </div>;
       })}
@@ -668,10 +676,12 @@ function VideoFile({ m, f, inViewer = false }: { m: AnyMsg; f: FileItem; inViewe
   const leaving = useLeaving();
   const leavingRef = useRef(leaving);
   leavingRef.current = leaving;
-  const media = useRef<HTMLVideoElement>(null);
+  const audio = playableAudio.test(f.name);
+  const noun = audio ? "audio" : "video";
+  const media = useRef<HTMLMediaElement>(null);
   // Keep the element through React's ref detach so unmount cleanup can pause
   // and unload it before revoking the Blob, even after removal from the DOM.
-  const bindMedia = useCallback((node: HTMLVideoElement | null) => { if (node) media.current = node; }, []);
+  const bindMedia = useCallback((node: HTMLMediaElement | null) => { if (node) media.current = node; }, []);
   const owned = useRef("");
   const generation = useRef(0);
   const mounted = useRef(true);
@@ -694,7 +704,7 @@ function VideoFile({ m, f, inViewer = false }: { m: AnyMsg; f: FileItem; inViewe
   // here; nothing else waits for it.
   useEffect(() => {
     const el = frame.current;
-    if (!el || !here || !inline || poster || opening) return;
+    if (!el || audio || !here || !inline || poster || opening) return;
     let alive = true;
     const io = new IntersectionObserver((seen) => {
       if (!seen.some((s) => s.isIntersecting)) return;
@@ -760,20 +770,20 @@ function VideoFile({ m, f, inViewer = false }: { m: AnyMsg; f: FileItem; inViewe
     // transient activation. Keep controls for a second native Play tap.
     void media.current.play().catch((e: unknown) => {
       if (!mounted.current || generation.current !== visit) return;
-      if (e instanceof DOMException && e.name === "NotAllowedError") setNote("Tap Play in the video controls to start.");
-      else failed("This video can’t be played here. Download to play it.");
+      if (e instanceof DOMException && e.name === "NotAllowedError") setNote("Tap Play in the " + noun + " controls to start.");
+      else failed("This " + noun + " can’t be played here. Download to play it.");
     });
   }, [url]);
   async function open(paused = false) {
     if (!inline || leavingRef.current || pending.current || owned.current || document.hidden || store.api.host.android?.visible() === false) return;
     const visit = ++generation.current;
-    pending.current = true; setPhase("loading"); setNote("Loading video…");
+    pending.current = true; setPhase("loading"); setNote("Loading " + noun + "…");
     try {
       let b = (await store.api.file(m.id, f.index, m.dir)).bytes;
       if (!mounted.current || leavingRef.current || generation.current !== visit || !store.isActive()) return;
-      if (b.byteLength > INLINE_VIDEO_LIMIT || b.byteLength !== f.size) throw Error("Video size differs from its attachment details. Download to play it.");
-      let type = sniffVideo(b);
-      if (!type) throw Error("This video can’t be played here. Download to play it.");
+      if (b.byteLength > INLINE_VIDEO_LIMIT || b.byteLength !== f.size) throw Error((audio ? "Audio" : "Video") + " size differs from its attachment details. Download to play it.");
+      let type = audio ? sniffAudio(b) : sniffVideo(b);
+      if (!type) throw Error("This " + noun + " can’t be played here. Download to play it.");
       // WebKitGTK's player reads the wrong bytes in files whose sound and
       // picture lie far apart (video-interleave.ts): play the same packets in
       // time order. If that fails, the file as sent.
@@ -784,7 +794,7 @@ function VideoFile({ m, f, inViewer = false }: { m: AnyMsg; f: FileItem; inViewe
       b = new Uint8Array(0);
       owned.current = URL.createObjectURL(blob);
       startPaused.current = paused;
-      setURL(owned.current); setPhase("ready"); setNote(paused ? "Tap Play in the video controls to start." : "");
+      setURL(owned.current); setPhase("ready"); setNote(paused ? "Tap Play in the " + noun + " controls to start." : "");
     } catch (e) {
       if (mounted.current && !leavingRef.current && generation.current === visit) failed(errorText(e));
     } finally { if (generation.current === visit) pending.current = false; }
@@ -822,17 +832,31 @@ function VideoFile({ m, f, inViewer = false }: { m: AnyMsg; f: FileItem; inViewe
     {!playable && <span className="absolute inset-0 grid place-items-center text-white/70"><IconMovie size={32} stroke={1.5} /></span>}
   </>;
   const posterState = still ? "ready" : preparing ? "loading" : here && inline ? "none" : "waiting";
+  const playLabel = "Play " + noun + " " + f.name;
+  const playButton = (
+    <span className="grid size-14 place-items-center rounded-full bg-black/60 shadow-lg transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none">
+      {opening ? <IconLoader2 size={26} className="animate-spin motion-reduce:animate-none" /> : <IconPlayerPlayFilled size={26} className="translate-x-px" />}
+    </span>);
+  if (audio) return (
+    <div role="group" aria-label={"Audio " + f.name} className="w-full min-w-0 max-w-[480px] space-y-1.5">
+      <div className="flex min-w-0 items-center gap-2">
+        {!url && playable && <button type="button" aria-label={playLabel} title={"Play " + f.name} aria-busy={opening || undefined} onClick={play}
+          className="group shrink-0 text-white">{playButton}</button>}
+        <div className="min-w-0 flex-1"><FileChip m={m} f={f} music /></div>
+      </div>
+      {url && <audio ref={bindMedia} src={url} controls preload="auto" aria-label={f.name} className="block w-full"
+        onError={() => { if (owned.current) failed("This audio can’t be played here. Download to play it."); }} />}
+      {inline ? (opening || phase === "ready") && <Button className="min-h-11" aria-label={"Close audio " + f.name} onClick={() => release()}>Close audio</Button>
+        : here && <p className="text-[12px] text-muted">{f.size > INLINE_VIDEO_LIMIT ? "Audio files up to 16 MiB can play here." : "This audio file’s size is unknown."} Download to play this file.</p>}
+      {note && <p role="status" className="text-[13px] text-text-2">{note}</p>}
+    </div>);
   return (
     <div role="group" aria-label={"Video " + f.name} className={"w-full min-w-0 space-y-1.5 " + (inViewer ? "max-w-[min(100%,960px)]" : "max-w-[480px]")}>
       {url ? null : playable
-        ? <button ref={(el) => { frame.current = el; }} type="button" aria-label={"Play video " + f.name} title={"Play " + f.name} aria-busy={opening || undefined}
+        ? <button ref={(el) => { frame.current = el; }} type="button" aria-label={playLabel} title={"Play " + f.name} aria-busy={opening || undefined}
             data-poster={posterState} onClick={play} className={frameClass + " group"} style={frameStyle}>
             {face}
-            <span className="absolute inset-0 grid place-items-center">
-              <span className="grid size-14 place-items-center rounded-full bg-black/60 shadow-lg transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none">
-                {opening ? <IconLoader2 size={26} className="animate-spin motion-reduce:animate-none" /> : <IconPlayerPlayFilled size={26} className="translate-x-px" />}
-              </span>
-            </span>
+            <span className="absolute inset-0 grid place-items-center">{playButton}</span>
           </button>
         : <div ref={(el) => { frame.current = el; }} aria-hidden="true" data-poster={posterState} className={frameClass} style={frameStyle}>{face}</div>}
       {/* preload="auto": the bytes are in memory; "none" froze a few seconds in on the Linux app (October 29, 2026). */}
