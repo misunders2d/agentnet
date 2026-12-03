@@ -162,7 +162,7 @@ pub async fn agentnet_reveal_download(window: WebviewWindow, url: String) -> Res
     #[cfg(target_os = "linux")]
     if let Some(folder) = path.parent().and_then(|dir| Url::from_directory_path(dir).ok()) {
         let appdir = std::env::var("APPDIR").ok();
-        let gio = crate::external::launchers(folder.as_str(), std::env::vars_os().collect(), appdir.as_deref()).pop();
+        let gio = crate::external::launchers(folder.as_str(), std::env::vars_os().collect(), appdir.as_deref()).into_iter().find(|cmd| cmd.get_program() == "gio");
         if gio.is_some_and(|mut cmd| cmd.status().is_ok_and(|status| status.success())) { return Ok(()); }
         return Err("Couldn’t open this folder in your file manager.".into());
     }
