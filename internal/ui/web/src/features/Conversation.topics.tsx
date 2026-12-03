@@ -195,7 +195,7 @@ export function TopicBar({ thread,dm }: { thread?: T.Thread;dm?:T.DMThread }) {
           return (
             <TopicMenu key={t.id} topic={t} onHeldChange={setMenuHeld} onAll={() => setAll(true)} onDirectMerge={thread?ids=>setDirectMerge({thread,source:t.id,ids}):undefined}
               trigger={<Menu.Trigger data-topic={t.id} aria-current="true" aria-label={topicLabel(t) + ", open topic, menu"} title={t.title}
-                style={width} className={chip + "flex-1 basis-0 " + (lit ? "bg-ink text-canvas" : "bg-surface stroke text-ink") + " data-[popup-open]:ring-2 data-[popup-open]:ring-act"}>
+                style={width} className={chip + (lit ? "bg-ink text-canvas" : "bg-surface stroke text-ink") + " data-[popup-open]:ring-2 data-[popup-open]:ring-act"}>
                 {body}<IconChevronDown size={16} stroke={2.4} aria-hidden="true" className="shrink-0" />
               </Menu.Trigger>} />
           );
@@ -203,7 +203,7 @@ export function TopicBar({ thread,dm }: { thread?: T.Thread;dm?:T.DMThread }) {
         return (
           <button key={t.id} data-topic={t.id} type="button" aria-disabled={!present.has(t.id)} aria-current={current ? "true" : undefined} aria-label={topicLabel(t)} title={t.title + " · " + dayLabel(t.lastAt) + " " + timeOf(t.lastAt)}
             onClick={() => { if(!present.has(t.id))return;choices.release();leaveNew(); refocus.current = t.id; if (!open || t.id !== open.id) void store.openUnread(dm ? {kind:"dm",id:dm.id} : {kind:"thread",id:t.id,peer:thread!.peer}, dm ? t.id : ""); }}
-            style={width} className={chip + "flex-1 basis-0 " + (lit ? "bg-ink text-canvas" : "bg-surface stroke text-ink hover:bg-sunken")}>
+            style={width} className={chip + (lit ? "bg-ink text-canvas" : "bg-surface stroke text-ink hover:bg-sunken")}>
             {body}
           </button>
         );

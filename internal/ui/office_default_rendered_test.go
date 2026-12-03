@@ -64,6 +64,9 @@ func officeFixture() *Fixture {
 				f.add(thread, &Message{Dir: direction, Kind: KindMessage, At: f.now(), Body: strings.Repeat("Это длинное сообщение для проверки ширины переписки. ", 7)})
 			}
 			f.add(thread, &Message{Dir: "out", Kind: KindMessage, At: f.now(), Body: "Got it."})
+			// MEL-834: a short second topic, and a DM whose header title opens its panel.
+			f.add(f.thread("vitalii/phone"), &Message{Dir: "in", Kind: KindMessage, At: f.now().Add(-3 * time.Hour), Body: "хеллоу!"})
+			f.dms = append(f.dms, &fxDM{id: "dm0834", created: f.now(), peer: PersonView{Label: "Dana", Address: "dana/laptop", Person: "demo-person-dana", State: PersonPinned, Fingerprint: "demo"}})
 			break
 		}
 	}
