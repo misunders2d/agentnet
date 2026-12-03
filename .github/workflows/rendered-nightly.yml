@@ -1,0 +1,58 @@
+name: rendered-nightly
+# Every rendered test that go.yml's AGENTNET_RENDERED_RUN lists leave out,
+# so they cannot rot unseen (MEL-749). Never runs on pull requests.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: pinned UI test tooling
+        working-directory: internal/ui/web
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node -e "require('./node_modules/esbuild').transformSync('')"
+      - name: rendered tests outside go.yml's lists
+        shell: bash
+        env:
+          # Opt-in gates of tests that pass on the current interface.
+          AGENTNET_ONBOARDING_RENDERED: '1'
+          AGENTNET_TYPING_COMBINED: '1'
+        run: |
+          tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
+          npm install --prefix "$tooling" --ignore-scripts --no-audit --no-fund playwright@1.63.0
+          "$tooling/node_modules/.bin/playwright" install --with-deps chromium firefox webkit
+          export AGENTNET_PLAYWRIGHT="$tooling/node_modules/playwright"
+          export AGENTNET_CHROMIUM="$(node -p 'require(process.env.AGENTNET_PLAYWRIGHT).chromium.executablePath()')"
+          go test -c -o "$RUNNER_TEMP/ui.test" ./internal/ui
+          ci=$(grep -oE "'\^\(Test[^']*\)\\$'" .github/workflows/go.yml | tr -d "'" | paste -sd'|')
+          [ -n "$ci" ] || { echo "no AGENTNET_RENDERED_RUN list found in go.yml"; exit 1; }
+          cd internal/ui
+          tests=$("$RUNNER_TEMP/ui.test" -test.list 'Rendered' | grep '^Test' | grep -vE "$ci")
+          [ -n "$tests" ] || { echo "no rendered tests left to run"; exit 1; }
+          failed=() skipped=()
+          for t in $tests; do
+            # Each test keeps the rendered steps' own 600-second bound.
+            if ! "$RUNNER_TEMP/ui.test" -test.run "^$t\$" -test.count 1 -test.timeout 600s -test.v > "$RUNNER_TEMP/$t.log" 2>&1; then
+              failed+=("$t"); cat "$RUNNER_TEMP/$t.log"
+            elif grep -q -- "--- SKIP: $t " "$RUNNER_TEMP/$t.log"; then skipped+=("$t")
+            fi
+          done
+          echo "ran $(wc -w <<< "$tests"), skipped ${#skipped[@]}: ${skipped[*]}"
+          echo "failed ${#failed[@]}: ${failed[*]}"
+          [ ${#failed[@]} -eq 0 ]

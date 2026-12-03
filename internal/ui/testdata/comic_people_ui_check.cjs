@@ -12,6 +12,18 @@ async function run(browser, w, h) {
   const p = await ctx.newPage();
   const errors = [];
   p.on('pageerror', (e) => errors.push(String(e)));
+  // The phone's questions went to this computer's current agent (9133893b keeps
+  // only such bound threads as rows): bind the fixture's Pixel thread to it.
+  const aid = '0123456789abcdef0123456789abcdef';
+  let me;
+  await ctx.route(/\/api\/overview/, async (route) => {
+    const r = await route.fetch(), o = await r.json();
+    me = o.me;
+    for (const t of o.threads || []) if (t.peer === 'alice/pixel') Object.assign(t, { agent_id: aid, agent_host: me.address, agent_key: me.fingerprint });
+    await route.fulfill({ response: r, json: o });
+  });
+  await ctx.route(/\/api\/agents/, (route) => route.fulfill({ json: { host: me.address, local: true, agents: [
+    { record: { id: aid, label: 'Claude', harness: 'claude', host: me.address, host_key: me.fingerprint }, enabled: true, responder: { harness: 'claude', ready: true } }] } }));
   await p.goto(url);
   await p.waitForSelector('section[aria-label="Chats"]', { timeout: 20000 });
   const shot = async (what) => { if (shots) await p.screenshot({ path: path.join(shots, 'people-' + what + '-' + name + '.png') }); };
@@ -19,10 +31,18 @@ async function run(browser, w, h) {
   await shot('list');
   const text = await list.innerText();
   assert.ok(!/on Pixel/.test(text), name + ': no "on Pixel" agent row:\n' + text);
-  // An unbound historical agent thread has no list row since 9133893b (model.ts,
-  // currentAgentTarget), so the laptop-Pixel and Zenbook threads are no longer reachable from here.
-  assert.ok(!/asked from your Pixel/.test(text), name + ': a retired agent thread has no row:\n' + text);
   assert.ok(/Vitalii/.test(text) && /from Phone/.test(text), name + ': Vitalii\'s phone is Vitalii:\n' + text);
+
+  // The laptop↔Pixel thread: typed on the phone is yours, the answer is the agent's.
+  await p.getByRole('button', { name: /Claude/ }).first().click();
+  const asked = p.locator('[role="log"] [data-mid]', { hasText: 'Did the nightly backup finish?' }).first();
+  await asked.waitFor({ timeout: 10000 });
+  await p.waitForTimeout(700); // the pane settles
+  await shot('pixel-thread');
+  assert.ok(await p.getByText('You · from Pixel').count() >= 2, name + ': "You · from Pixel" on what was typed on the phone');
+  assert.equal(await asked.getAttribute('data-from'), 'me', name + ': the phone\'s question is on your side');
+  if (w < 600) await p.getByRole('button', { name: /^Back to chats/ }).first().click();
+  await p.waitForSelector('section[aria-label="Chats"]', { timeout: 10000 });
 
   // Vitalii's phone: a plain message only.
   await p.getByRole('button', { name: /from Phone/ }).first().click();
