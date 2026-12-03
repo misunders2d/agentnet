@@ -5522,8 +5522,9 @@ the timeline's existing jump.
 ## MEL-845 MP3 and WAV play in the chat — unreleased, December 3, 2026
 
 Reuses the MEL-615 inline video player (`VideoFile`) unchanged: Play is the
-only read, the 16 MiB limit, bytes typed by signature (`sniffAudio`: WAV, ID3
-or a valid MP3 frame header per WHATWG mimesniff), one owned Blob revoked on
+only read, the 16 MiB limit, bytes typed by signature (`sniffAudio`: WAV, ID3,
+or one valid MP3 frame header — a single-header heuristic; WHATWG mimesniff
+also checks a second header), one owned Blob revoked on
 Close or leave, `media-src blob:`, and Android's play-after-download. Only the
 element is `<audio controls>`, so play/pause, scrubber and length are native.
 `.m4a`, `.aac`, `.flac` and `.opus` stay Download-only.

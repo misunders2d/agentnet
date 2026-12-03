@@ -44,6 +44,8 @@ const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
       await complete;
       await route.fulfill({ json: { have: size, total: size, done: true } });
     });
+    let audioFetches = 0; // MEL-845: the waiting MP3's fetch, counted from load
+    await page.route('**/api/files/audio-wait/0/fetch?dir=in', route => { assert.equal(route.request().method(), 'POST'); audioFetches++; return route.fulfill({ json: { have: 1, total: 1, done: true } }); });
     await page.goto(process.argv[2]);
     await page.getByRole('button', { name: /^Bob/ }).first().click();
     await download.waitFor();
@@ -113,10 +115,11 @@ const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
     await page.waitForFunction(v => v.readyState >= 2 && v.videoWidth === 160, await sentVideo.elementHandle());
 
     // MEL-845: a waiting MP3 downloads on Play, then opens paused until Play.
-    await page.route('**/api/files/audio-wait/0/fetch?dir=in', route => route.fulfill({ json: { have: 1, total: 1, done: true } }));
+    assert.equal(audioFetches, 0, 'waiting audio never fetches before Play');
     const track = page.getByRole('group', { name: 'Audio waiting.mp3', exact: true });
     await track.getByRole('button', { name: 'Play audio waiting.mp3', exact: true }).tap();
     await track.getByText('Tap Play in the audio controls to start.').waitFor();
+    assert.equal(audioFetches, 1, 'Play fetches the waiting audio once');
     const audio = track.locator('audio');
     await page.waitForFunction(a => a.readyState >= 1, await audio.elementHandle());
     await page.waitForTimeout(300);

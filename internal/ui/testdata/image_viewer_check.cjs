@@ -81,8 +81,7 @@ async function checkVideos(p, ctx, phone, base, errors, reads, probes) {
   assert(await p.evaluate(src => window.videoResources.revoked.includes(src),src),'Close revokes owned media URL');
 
   // MEL-845: MP3/WAV, alone and in a column, on the same player path.
-  const audioReads = [], onAudio = r => { const m = new URL(r.url()).pathname.match(/\/api\/files\/audio-.*/); if (m) audioReads.push(m[0]); };
-  p.on('request', onAudio);
+  const audioReads = probes.audio; // counted from page load
   const audio = {};
   for (const [name, type, ref] of [['tone.mp3','audio/mpeg','/api/files/audio-one/0'],['tone.wav','audio/wav','/api/files/audio-two/0'],['second.mp3','audio/mpeg','/api/files/audio-two/1']]) {
     const box = p.getByRole('group', { name: 'Audio ' + name, exact: true }), shut = box.getByRole('button', { name: 'Close audio ' + name, exact: true });
@@ -108,7 +107,6 @@ async function checkVideos(p, ctx, phone, base, errors, reads, probes) {
     await play.waitFor();
     audio[name] = feedbackMs;
   }
-  p.off('request', onAudio);
 
   // The Linux app turns WebKit fullscreen off (it aborted the app); Expand
   // shows the same video at window size and carries position and play state
@@ -339,13 +337,14 @@ async function checkVideos(p, ctx, phone, base, errors, reads, probes) {
         window.__agentnetAndroid={visible:()=>visible,onVisibility:fn=>{listeners.add(fn);return()=>listeners.delete(fn);},legacyDrafts:async()=>({drafts:[]}),acknowledgeLegacyDraft:async()=>({removed:true})};
         window.videoAndroidVisibility=value=>{visible=value;for(const fn of listeners)fn(value);};
       });
-      const p = await ctx.newPage(), errors = [], reads = [], probes={urls:new Set(),errors:[]};
+      const p = await ctx.newPage(), errors = [], reads = [], probes={urls:new Set(),errors:[],audio:[]};
       activePage=p;activeWidth=phone?390:1440;
       const assetBodies=[];
       p.on('response',r=>{
         const name=new URL(r.url()).pathname.match(/^\/assets\/skins\/comic\/(entry\.mjs|style\.css|document\.css)$/)?.[1];
         if(name)assetBodies.push(r.body().then(b=>({name,url:r.url(),sha256:createHash('sha256').update(b).digest('hex')})));
       });
+      p.on('request', r => { const a = new URL(r.url()).pathname.match(/\/api\/files\/audio-.*/); if (a) probes.audio.push(a[0]); });
       p.on('request', r => { const m = r.url().match(/\/api\/files\/(?:picture-message|video-\d+)\/(\d+)\?dir=(in|out)$/); if (m && +m[1] >= 8) {reads.push([+m[1],m[2]]);if(+m[1]===15)probes.urls.add(r.url());} });
       p.setDefaultTimeout(10000);
       p.on('pageerror', e => errors.push(String(e)));
