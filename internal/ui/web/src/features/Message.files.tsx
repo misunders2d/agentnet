@@ -18,7 +18,7 @@ import { ImageViewer, type ImageNavigation } from "../ui/ImageViewer";
 import { VideoViewer, type VideoPlace } from "../ui/VideoViewer";
 import { Button } from "../ui/Button";
 import { useLeaving } from "../ui/Motion";
-import { openPictureEditor, sniffVideo } from "../pictures.mjs";
+import { openPictureEditor, sniffAudio, sniffVideo } from "../pictures.mjs";
 import { isThreadMsg, shownText, type AnyMsg } from "./Message.model";
 import { SaveToDrive } from "./Drive";
 import { previewText, textPreviewName, TEXT_PREVIEW_LIMIT } from "./Message.files.text";
@@ -94,12 +94,6 @@ export const hasFiles = (m: AnyMsg) => filesOf(m).length > 0;
 const audioName = /\.(mp3|m4a|aac|flac|wav|opus|oga|weba)$/i;
 // MEL-845: MP3 and WAV play inline on the video path (VideoFile), typed by their bytes.
 const playableAudio = /\.(mp3|wav)$/i;
-function sniffAudio(b: Uint8Array): string {
-  const at = (i: number, s: string) => [...s].every((c, j) => b[i + j] === c.charCodeAt(0));
-  if (b.length >= 12 && at(0, "RIFF") && at(8, "WAVE")) return "audio/wav";
-  if ((b.length >= 3 && at(0, "ID3")) || (b.length >= 2 && b[0] === 0xff && (b[1] & 0xe6) === 0xe2)) return "audio/mpeg"; // ID3 tag, or an MPEG layer III frame
-  return "";
-}
 // Pictures whose bytes are not a picture (sniff): they leave the album and
 // show as files, as before. A fetch or decode that failed instead shows the
 // file row only while that MessageFiles is mounted, and is tried again on
@@ -340,7 +334,7 @@ function FileColumn({ m, files, music }: { m: AnyMsg; files: FileItem[]; music: 
       {files.map(f => {
         const open = standing(m, f) === "open";
         return <div key={pictureKey(m, f)} className="min-w-0 space-y-1 py-0.5">
-          {open && playableAudio.test(f.name) ? <div className="px-2.5"><VideoFile m={m} f={f} /></div> : <FileChip m={m} f={f} bare music={music} />}
+          {open && playableAudio.test(f.name) ? <div className="px-2.5"><VideoFile m={m} f={f} bare /></div> : <FileChip m={m} f={f} bare music={music} />}
           {open && !isThreadMsg(m) && <div className="px-2.5 pb-1"><SaveToDrive m={m} index={f.index} /></div>}
         </div>;
       })}
@@ -671,7 +665,7 @@ function DownloadState({ f, d }: { f: FileItem; d: ReturnType<typeof useDownload
 
 // Each open owns one Blob. Closing or leaving invalidates a pending read;
 // host.file has no AbortSignal, so its late bytes are discarded, not cached.
-function VideoFile({ m, f, inViewer = false }: { m: AnyMsg; f: FileItem; inViewer?: boolean }) {
+function VideoFile({ m, f, inViewer = false, bare = false }: { m: AnyMsg; f: FileItem; inViewer?: boolean; bare?: boolean }) {
   const store = useApp();
   const leaving = useLeaving();
   const leavingRef = useRef(leaving);
@@ -837,22 +831,15 @@ function VideoFile({ m, f, inViewer = false }: { m: AnyMsg; f: FileItem; inViewe
     <span className="grid size-14 place-items-center rounded-full bg-black/60 shadow-lg transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none">
       {opening ? <IconLoader2 size={26} className="animate-spin motion-reduce:animate-none" /> : <IconPlayerPlayFilled size={26} className="translate-x-px" />}
     </span>);
-  if (audio) return (
-    <div role="group" aria-label={"Audio " + f.name} className="w-full min-w-0 max-w-[480px] space-y-1.5">
-      <div className="flex min-w-0 items-center gap-2">
-        {!url && playable && <button type="button" aria-label={playLabel} title={"Play " + f.name} aria-busy={opening || undefined} onClick={play}
-          className="group shrink-0 text-white">{playButton}</button>}
-        <div className="min-w-0 flex-1"><FileChip m={m} f={f} music /></div>
-      </div>
-      {url && <audio ref={bindMedia} src={url} controls preload="auto" aria-label={f.name} className="block w-full"
-        onError={() => { if (owned.current) failed("This audio can’t be played here. Download to play it."); }} />}
-      {inline ? (opening || phase === "ready") && <Button className="min-h-11" aria-label={"Close audio " + f.name} onClick={() => release()}>Close audio</Button>
-        : here && <p className="text-[12px] text-muted">{f.size > INLINE_VIDEO_LIMIT ? "Audio files up to 16 MiB can play here." : "This audio file’s size is unknown."} Download to play this file.</p>}
-      {note && <p role="status" className="text-[13px] text-text-2">{note}</p>}
-    </div>);
+  const failedPlay = () => { if (owned.current) failed("This " + noun + " can’t be played here. Download to play it."); };
   return (
-    <div role="group" aria-label={"Video " + f.name} className={"w-full min-w-0 space-y-1.5 " + (inViewer ? "max-w-[min(100%,960px)]" : "max-w-[480px]")}>
-      {url ? null : playable
+    <div role="group" aria-label={(audio ? "Audio " : "Video ") + f.name} className={"w-full min-w-0 space-y-1.5 " + (inViewer ? "max-w-[min(100%,960px)]" : "max-w-[480px]")}>
+      {audio ? <div className="flex min-w-0 items-center gap-2">
+          {!url && playable && <button type="button" aria-label={playLabel} title={"Play " + f.name} aria-busy={opening || undefined} onClick={play}
+            className="group shrink-0 text-white">{playButton}</button>}
+          <div className="min-w-0 flex-1"><FileChip m={m} f={f} music bare={bare} /></div>
+        </div>
+      : url ? null : playable
         ? <button ref={(el) => { frame.current = el; }} type="button" aria-label={playLabel} title={"Play " + f.name} aria-busy={opening || undefined}
             data-poster={posterState} onClick={play} className={frameClass + " group"} style={frameStyle}>
             {face}
@@ -860,14 +847,14 @@ function VideoFile({ m, f, inViewer = false }: { m: AnyMsg; f: FileItem; inViewe
           </button>
         : <div ref={(el) => { frame.current = el; }} aria-hidden="true" data-poster={posterState} className={frameClass} style={frameStyle}>{face}</div>}
       {/* preload="auto": the bytes are in memory; "none" froze a few seconds in on the Linux app (October 29, 2026). */}
-      {url && <video ref={bindMedia} src={url} controls playsInline preload="auto" aria-label={f.name}
-        className={"block w-full rounded-xl bg-black object-contain " + (inViewer ? "max-h-[65dvh]" : "max-h-[min(60dvh,480px)]")}
-        onError={() => { if (owned.current) failed("This video can’t be played here. Download to play it."); }} />}
-      <FileChip m={m} f={f} />
+      {url && (audio ? <audio ref={bindMedia} src={url} controls preload="auto" aria-label={f.name} className="block w-full" onError={failedPlay} />
+        : <video ref={bindMedia} src={url} controls playsInline preload="auto" aria-label={f.name}
+        className={"block w-full rounded-xl bg-black object-contain " + (inViewer ? "max-h-[65dvh]" : "max-h-[min(60dvh,480px)]")} onError={failedPlay} />)}
+      {!audio && <FileChip m={m} f={f} />}
       {inline ? (opening || phase === "ready") && <div className="flex flex-wrap items-center gap-2">
-        <Button className="min-h-11" aria-label={"Close video " + f.name} onClick={() => release()}>Close video</Button>
-        {phase === "ready" && !inViewer && !document.fullscreenEnabled && <Button className="min-h-11" aria-label={"Expand video " + f.name} onClick={expand}>Expand</Button>}
-      </div> : here && <p className="text-[12px] text-muted">{f.size > INLINE_VIDEO_LIMIT ? "Videos up to 16 MiB can play here." : "This video’s size is unknown."} Download to play this file.</p>}
+        <Button className="min-h-11" aria-label={"Close " + noun + " " + f.name} onClick={() => release()}>Close {noun}</Button>
+        {!audio && phase === "ready" && !inViewer && !document.fullscreenEnabled && <Button className="min-h-11" aria-label={"Expand video " + f.name} onClick={expand}>Expand</Button>}
+      </div> : here && <p className="text-[12px] text-muted">{f.size > INLINE_VIDEO_LIMIT ? (audio ? "Audio files" : "Videos") + " up to 16 MiB can play here." : "This " + noun + "’s size is unknown."} Download to play this file.</p>}
       {note && <p role="status" className="text-[13px] text-text-2">{note}</p>}
       {url && expanded && <VideoViewer src={url} name={f.name} from={expanded} onClose={collapse} />}
     </div>

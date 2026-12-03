@@ -111,8 +111,20 @@ const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
     await sent.getByRole('button', { name: 'Play video sent.mp4', exact: true }).tap();
     const sentVideo = sent.locator('video');
     await page.waitForFunction(v => v.readyState >= 2 && v.videoWidth === 160, await sentVideo.elementHandle());
+
+    // MEL-845: a waiting MP3 downloads on Play, then opens paused until Play.
+    await page.route('**/api/files/audio-wait/0/fetch?dir=in', route => route.fulfill({ json: { have: 1, total: 1, done: true } }));
+    const track = page.getByRole('group', { name: 'Audio waiting.mp3', exact: true });
+    await track.getByRole('button', { name: 'Play audio waiting.mp3', exact: true }).tap();
+    await track.getByText('Tap Play in the audio controls to start.').waitFor();
+    const audio = track.locator('audio');
+    await page.waitForFunction(a => a.readyState >= 1, await audio.elementHandle());
+    await page.waitForTimeout(300);
+    assert.deepEqual(await audio.evaluate(a => [a.paused, a.currentTime, a.controls]), [true, 0, true], 'waiting audio opens paused');
+    await audio.evaluate(a => a.play());
+    await page.waitForFunction(a => !a.paused && a.currentTime > .1, await audio.elementHandle());
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ feedbackMs, attempts, receivedMP4: 'paused start, played, paused, sought', sentMP4: 'decoded', back: 'draft and scroll retained' }));
+    console.log(JSON.stringify({ feedbackMs, attempts, receivedMP4: 'paused start, played, paused, sought', sentMP4: 'decoded', back: 'draft and scroll retained', waitingMP3: 'downloaded on Play, opened paused, played' }));
   } finally {
     await browser.close();
   }

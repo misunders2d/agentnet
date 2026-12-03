@@ -5521,36 +5521,23 @@ the timeline's existing jump.
 
 ## MEL-845 MP3 and WAV play in the chat — unreleased, December 3, 2026
 
-Owner: "playing .wav/.mp3 files in agentnet". An audio file was only a file
-row with Download.
-
-**Reused.** The inline video player (MEL-615, `VideoFile` in
-`Message.files.tsx`) with its whole path: Play is the only thing that reads
-the file; the 16 MiB limit is checked before and after the read; the bytes
-are typed from their own signature (RIFF/WAVE → `audio/wav`, ID3 or an MPEG
-layer III frame → `audio/mpeg`), never from the name; one Blob URL is owned
-and revoked on Close, leaving, page hide and Android background; the CSP
-stays `media-src blob:`; Android's deferred download plays after it arrives
-(MEL-751). Only the element changes: an `<audio controls preload="auto">`,
-so play/pause, the scrubber and the length are the engine's own controls, as
-the video's are. Layout follows Telegram's audio row (Play beside the name,
-the track below once open), as observed in Telegram Desktop; its source was
-not re-inspected for this change. Video wording and behaviour are unchanged.
-`.ogg` already plays as video; `.m4a`, `.aac`, `.flac`, `.opus` stay
-Download-only rows.
+Reuses the MEL-615 inline video player (`VideoFile`) unchanged: Play is the
+only read, the 16 MiB limit, bytes typed by signature (`sniffAudio`: WAV, ID3
+or a valid MP3 frame header per WHATWG mimesniff), one owned Blob revoked on
+Close or leave, `media-src blob:`, and Android's play-after-download. Only the
+element is `<audio controls>`, so play/pause, scrubber and length are native.
+`.m4a`, `.aac`, `.flac` and `.opus` stay Download-only.
 
 | Control / state | Immediate local change | Completion | Failure | Evidence |
 |---|---|---|---|---|
-| Play audio NAME (alone, or in an audio column) | spinner, "Loading audio…", Close audio | native player plays the typed blob | "This audio can’t be played here. Download to play it."; Download stays | `TestInlineAudioRendered` |
-| Native play/pause, scrubber | engine's own | — | — | same (pause checked, length 3.00 s) |
+| Play audio NAME (alone or in an audio column) | spinner, "Loading audio…", Close audio | native player plays the typed Blob | can't-play note; Download stays | `TestImageViewerRendered` |
+| Native play/pause, scrubber | engine's own | — | — | same: pause, seek to 1.5 s, length 3 s |
 | Close audio | player gone, Play back | Blob revoked | — | same |
+| Play on Android, file waiting | download progress | opens paused until Play | existing download retry | `TestAndroidDeferredVideoRendered` |
 
-`TestInlineAudioRendered`, Chromium 1440×900, Comic and Office (asserted
-active), local run December 3: Play to visible feedback 81–512 ms, playback
-advancing, length 3.00 s for a 3 s MP3 and WAV, no page errors. Not run:
-Firefox/WebKit, WebView2, Android WebView, physical devices. **Linux app
-(WebKitGTK):** playback needs GStreamer's `wavparse` and an MP3 decoder
-(`mpg123audiodec` from gst-plugins-good or `avdec_mp3` from gst-libav). On
-the Zenbook running this check neither is installed (webkit2gtk-4.1
-2.54.1 lists gst-plugins-good and gst-libav as optional), so there the
-player shows the can't-play note and Download; not verified in the app.
+Chromium, local run December 3, default skin (Office, Comic's build): Play
+feedback 49–666 ms over two runs at 1440 and 390 for tone.mp3, tone.wav and
+grouped second.mp3; one read per open, none before Play. Unchecked: Comic
+skin, Firefox/WebKit, Linux app WebKitGTK (needs gst-plugins-good or
+gst-libav for WAV/MP3; this host has neither), WebView2, Android WebView,
+physical devices.

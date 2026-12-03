@@ -29,8 +29,7 @@ type imageViewerFixture struct {
 	images [][]byte
 	video  []byte
 	mp4    []byte
-	// MEL-845: set only by TestInlineAudioRendered.
-	mp3, wav []byte
+	mp3, wav []byte // MEL-845
 }
 
 // Empty ancillary providers keep fixture startup free of expected 404s, so
@@ -104,12 +103,15 @@ func (f *imageViewerFixture) DM(id string) (DMThread, error) {
 		dm.Messages = append(dm.Messages, DMMessage{ID: "sent-mp4-message", LID: "sent-mp4-message", Dir: "out", From: "alice/desk", Kind: "message", Body: "Sent mp4", At: f.now(), State: "delivered",
 			Attachments: []FileView{{Index: 1, Name: "sent.mp4", Size: int64(len(f.mp4)), Openable: true}}})
 	}
-	if len(f.mp3) > 0 { // one audio file alone, and two in a column
-		dm.Messages = append(dm.Messages,
-			DMMessage{ID: "audio-one", LID: "audio-one", Dir: "in", From: "bob/desk", Kind: "message", Body: "Voice note", At: f.now(), State: "received",
-				Attachments: []FileView{{Index: 0, Name: "tone.mp3", Size: int64(len(f.mp3)), Openable: true}}},
-			DMMessage{ID: "audio-two", LID: "audio-two", Dir: "in", From: "bob/desk", Kind: "message", Body: "Two tracks", At: f.now(), State: "received",
-				Attachments: []FileView{{Index: 0, Name: "tone.wav", Size: int64(len(f.wav)), Openable: true}, {Index: 1, Name: "second.mp3", Size: int64(len(f.mp3)), Openable: true}}})
+	// MEL-845: one audio file alone, two in a column, one waiting (Android).
+	dm.Messages = append(dm.Messages,
+		DMMessage{ID: "audio-one", LID: "audio-one", Dir: "in", From: "bob/desk", Kind: "message", Body: "Voice note", At: f.now(), State: "received",
+			Attachments: []FileView{{Index: 0, Name: "tone.mp3", Size: int64(len(f.mp3)), Openable: true}}},
+		DMMessage{ID: "audio-two", LID: "audio-two", Dir: "in", From: "bob/desk", Kind: "message", Body: "Two tracks", At: f.now(), State: "received",
+			Attachments: []FileView{{Index: 0, Name: "tone.wav", Size: int64(len(f.wav)), Openable: true}, {Index: 1, Name: "second.mp3", Size: int64(len(f.mp3)), Openable: true}}})
+	if len(f.mp4) > 0 {
+		dm.Messages = append(dm.Messages, DMMessage{ID: "audio-wait", LID: "audio-wait", Dir: "in", From: "bob/desk", Kind: "message", Body: "Waiting track", At: f.now(), State: "received",
+			Attachments: []FileView{{Index: 0, Name: "waiting.mp3", Size: int64(len(f.mp3)), Openable: true, Fetch: "wait"}}})
 	}
 	dm.Messages = append(dm.Messages, DMMessage{ID: "topic-video-message", LID: "topic-video-message", Dir: "in", From: "bob/desk", Kind: "message", Body: "Another topic", At: f.now(), State: "received", Topic: topic})
 	return dm, err
@@ -122,10 +124,10 @@ func (f *imageViewerFixture) OpenFile(_ context.Context, dir, id string, index i
 	if dir == "out" && id == "sent-mp4-message" && index == 1 && len(f.mp4) > 0 {
 		return io.NopCloser(bytes.NewReader(f.mp4)), "sent.mp4", nil
 	}
-	if dir == "in" && len(f.mp3) > 0 && (id == "audio-one" || id == "audio-two" && index == 1) {
+	if dir == "in" && (id == "audio-one" || id == "audio-wait" || id == "audio-two" && index == 1) {
 		return io.NopCloser(bytes.NewReader(f.mp3)), "tone.mp3", nil
 	}
-	if dir == "in" && len(f.wav) > 0 && id == "audio-two" && index == 0 {
+	if dir == "in" && id == "audio-two" && index == 0 {
 		return io.NopCloser(bytes.NewReader(f.wav)), "tone.wav", nil
 	}
 	if dir != "in" || id != "picture-message" && id != fmt.Sprintf("video-%d", index) || id == "picture-message" && index > 6 {
@@ -214,41 +216,6 @@ func TestAndroidDeferredVideoRendered(t *testing.T) {
 	t.Log(browserCheck(t, "testdata/android_deferred_video_check.cjs", url))
 }
 
-// MEL-845: a received MP3 or WAV plays inline in Comic and Office, alone and
-// in a column of audio files: Play, then native play/pause, scrubber and length.
-func TestInlineAudioRendered(t *testing.T) {
-	if os.Getenv("AGENTNET_PLAYWRIGHT") == "" {
-		t.Skip("opt-in: set AGENTNET_PLAYWRIGHT to installed Playwright")
-	}
-	mp3 := filepath.Join(t.TempDir(), "tone.mp3")
-	encode := exec.CommandContext(t.Context(), "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", "3", "-c:a", "libmp3lame", "-b:a", "64k", mp3)
-	if out, err := encode.CombinedOutput(); err != nil {
-		t.Fatalf("local MP3 fixture: %v\n%s", err, out)
-	}
-	// 3 s of 8 kHz mono 16-bit PCM silence behind a 44-byte RIFF/WAVE header.
-	pcm := 3 * 8000 * 2
-	wav := make([]byte, 44+pcm)
-	copy(wav, "RIFF")
-	binary.LittleEndian.PutUint32(wav[4:], uint32(36+pcm))
-	copy(wav[8:], "WAVEfmt ")
-	binary.LittleEndian.PutUint32(wav[16:], 16)
-	binary.LittleEndian.PutUint16(wav[20:], 1)
-	binary.LittleEndian.PutUint16(wav[22:], 1)
-	binary.LittleEndian.PutUint32(wav[24:], 8000)
-	binary.LittleEndian.PutUint32(wav[28:], 16000)
-	binary.LittleEndian.PutUint16(wav[32:], 2)
-	binary.LittleEndian.PutUint16(wav[34:], 16)
-	copy(wav[36:], "data")
-	binary.LittleEndian.PutUint32(wav[40:], uint32(pcm))
-	f, url := startImageViewer(t, nil)
-	var err error
-	if f.mp3, err = os.ReadFile(mp3); err != nil {
-		t.Fatal(err)
-	}
-	f.wav = wav
-	t.Log(browserCheck(t, "testdata/inline_audio_rendered.cjs", url))
-}
-
 func startImageViewer(t *testing.T, mp4 []byte) (*imageViewerFixture, string) {
 	t.Helper()
 	f := &imageViewerFixture{imageOpenFixture: &imageOpenFixture{pictureFixture: newPictureFixture()}, mp4: mp4}
@@ -268,6 +235,16 @@ func startImageViewer(t *testing.T, mp4 []byte) (*imageViewerFixture, string) {
 		t.Fatal(err)
 	}
 	t.Logf("locally encoded VP8/Vorbis sample: %d bytes SHA256 %x", len(f.video), sha256.Sum256(f.video))
+	for name, out := range map[string]*[]byte{"tone.mp3": &f.mp3, "tone.wav": &f.wav} { // MEL-845: codec from the name
+		name = filepath.Join(t.TempDir(), name)
+		encode := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=8000", "-t", "3", "-y", name)
+		if out, err := encode.CombinedOutput(); err != nil {
+			t.Fatalf("local deterministic audio prerequisite: %v\n%s", err, out)
+		}
+		if *out, err = os.ReadFile(name); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for i, rect := range []image.Rectangle{image.Rect(0, 0, 2400, 1600), image.Rect(0, 0, 1000, 2000)} {
 		img := image.NewNRGBA(rect)
 		for y := 0; y < rect.Dy(); y++ {
@@ -285,7 +262,7 @@ func startImageViewer(t *testing.T, mp4 []byte) (*imageViewerFixture, string) {
 	s := New(f, ts.Listener.Addr().String(), testToken)
 	set := NewWorkspaceProviders()
 	memberships := []client.Workspace{{ID: "default", Name: "Video fixture", State: "enrolled"}, {ID: strings.Repeat("d", 32), Name: "Second fixture", State: "enrolled"}}
-	other := &imageViewerFixture{imageOpenFixture: &imageOpenFixture{pictureFixture: newPictureFixture()}, images: f.images, video: f.video, mp4: f.mp4}
+	other := &imageViewerFixture{imageOpenFixture: &imageOpenFixture{pictureFixture: newPictureFixture()}, images: f.images, video: f.video, mp4: f.mp4, mp3: f.mp3, wav: f.wav}
 	for i, provider := range []Provider{f, other} {
 		if _, err := set.Bind(memberships[i], provider); err != nil {
 			t.Fatal(err)

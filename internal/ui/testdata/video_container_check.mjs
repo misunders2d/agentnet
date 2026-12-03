@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { sniffVideo } from "../static/pictures.mjs";
+import { sniffAudio, sniffVideo } from "../static/pictures.mjs";
 const enc = s => new TextEncoder().encode(s);
 const box = (brand, compatible="") => {
   const b = new Uint8Array(16+compatible.length);
@@ -14,4 +14,9 @@ assert.equal(sniffVideo(enc("OggS")),"video/ogg");
 for(const b of [new Uint8Array(),enc("<html>.mp4</html>"),enc("ftypisom"),box("zzzz"),box("isom").subarray(0,15),Uint8Array.of(0x1a,0x45,0xdf)]) assert.equal(sniffVideo(b),"");
 const huge = new Uint8Array(4096);huge.set(box("isom"));new DataView(huge.buffer).setUint32(0,4096);assert.equal(sniffVideo(huge),"");
 const offset = new Uint8Array(40);offset.set(box("isom"),7);assert.equal(sniffVideo(offset.subarray(7,23)),"video/mp4");
+assert.equal(sniffAudio(enc("RIFF\0\0\0\0WAVEfmt ")),"audio/wav");
+assert.equal(sniffAudio(enc("ID3\x04")),"audio/mpeg");
+assert.equal(sniffAudio(Uint8Array.of(0xff,0xfb,0x90,0x64)),"audio/mpeg");
+for(const b of [Uint8Array.of(0xff,0xea),Uint8Array.of(0xff,0xfb,0xfc,0),Uint8Array.of(0xff,0xeb,0x90,0),Uint8Array.of(0xff,0xfb,0x9c,0),Uint8Array.of(0xff,0xf9,0x90,0),enc("RIFF\0\0\0\0AVI ")]) assert.equal(sniffAudio(b),"");
+console.log("audio classifier PASS: WAV, tagged and untagged MP3, reserved/short headers");
 console.log("video container classifier PASS: known brands, bounded box, truncated/spoof, byte offsets");
