@@ -5521,26 +5521,14 @@ the timeline's existing jump.
 
 ## Messages shared from another chat look like forwards (MEL-838)
 
-Owner (2026-11-26): "why messages transfer to a group chat looks this weird?"
-Reused flow: Telegram's forwarded message (`messageFwdHeader`,
-https://core.telegram.org/constructor/messageFwdHeader: `from_name`/`from_id`,
-`date`, `saved_from_peer`/`saved_from_msg_id`). Telegram shows a small
-"Forwarded from <name>" line above the original text, keeps the original
-sender and time, and the header opens the original. AgentNet keeps the shared
-text unchanged on the wire and in storage (agents and old devices still read
-it); the interface reads it back strictly (`web/src/forwarded.mjs`) and shows
-"Forwarded from <source chat>" (or the single sender, or "another chat"),
-each original's sender name and local time, and the body. Device addresses,
-ISO times, the disclaimer and the per-item "Open source message" links are not
-shown. Shares made before this change look the same. Text that is not exactly
-a snapshot shows as written.
+Reused flow: Telegram's forwarded message
+([messageFwdHeader](https://core.telegram.org/constructor/messageFwdHeader)):
+"Forwarded from" above the original sender, time and text; the header opens the original.
 
 | Control | Immediate local feedback | Confirmed / failed | Rendered check |
 | --- | --- | --- | --- |
-| Original's time (button "Open original, <time>") | Opens the original message, as the old link did | Message landing: original or its error | `TestForwardedRendered` (Comic, Office; 1280 and 390 px) |
+| Original's time ("Open original, <time>") | Opens the source chat on the exact original | Message landing: original flashed, or its error | `TestHistoryContributionComicRendered` (Comic; DM and group; 1280 and 390 px) |
 
-Parser cases (both native and browser builders, old shares, look-alike text
-left alone): `web/src/forwarded.test.mjs`, run by `TestNodeModuleChecks`.
-Follow-up: standalone skins in agentnet-skins (classic, holonet, zoom, pulp)
-need the same reading; chat-list previews and notifications still show the
-snapshot's first line.
+Gaps: Office has no rendered check here (this journey runs Comic only);
+standalone skins in agentnet-skins; chat-list previews and
+notifications still show the snapshot's first line.

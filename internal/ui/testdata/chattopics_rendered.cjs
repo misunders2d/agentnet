@@ -88,7 +88,9 @@ const host={version:1,platform:'daemon',workspace:{id:'default',name:'P11 local 
  if(importMode&&p==='/api/history/contribution/preview'){
   const operation=String(++fixture.previews+5).repeat(32),selected=new Set((body.files||[]).map(f=>f.id+':'+f.index));
   const items=body.ids.map(id=>{const m=thread.messages.find(m=>m.id===id);return {id:m.id,lid:m.lid,author:'11111111-22222222-33333333-44444444',hash:'8'.repeat(64),from:m.from,sent_at:at,body:m.body,files:(m.attachments||[]).map((f,i)=>({index:i,name:f.name,size:f.size,sha256:'9'.repeat(64),available:!!f.openable,selected:selected.has(m.id+':'+i)}))};});
-  return {...body,operation,token:'7'.repeat(64),imported_at:at,body:['History from '+(kind==='dm'?'Vitalii chat':'Team launch'),'Vitalii: Quick main flow message','Vitalii: Topic 1 message'].join(String.fromCharCode(10,10)),items,audience:[{person:me.person,address:me.address,fingerprint:me.fingerprint,label:'Sergey',role:'member'},{person:peer.person,address:peer.address,fingerprint:peer.fingerprint,label:'Vitalii',role:'member'},{person:peer.person,address:peer.address,fingerprint:peer.fingerprint,label:'Vitalii’s Analyst',role:'agent',agent_id:'1'.repeat(32),pid:'a'.repeat(32)},{person:peer.person,address:peer.address,fingerprint:peer.fingerprint,label:'Vitalii’s Reviewer',role:'agent',agent_id:'2'.repeat(32),pid:'b'.repeat(32)}]};
+  const NL=String.fromCharCode(10);
+  // The exact text client/historycontribution.go writes; the destination shows it as a forward (MEL-838).
+  return {...body,operation,token:'7'.repeat(64),imported_at:at,body:'Shared by '+me.address+' at '+at+' · quoted context from another chat.'+NL+NL+'Original speakers and times below are attributed by the person sharing this snapshot. Source tasks and permissions stay in the source chat.'+NL+items.map((m,i)=>NL+(i+1)+'. '+peer.label+' ('+m.from+') — 2020-01-02T03:04:05Z'+NL+NL+'> '+m.body+' <b>not bold</b>'+NL+NL+'[Open source message](agentnet:message/'+m.id+'?conv='+conv+')'+NL).join(''),items,audience:[{person:me.person,address:me.address,fingerprint:me.fingerprint,label:'Sergey',role:'member'},{person:peer.person,address:peer.address,fingerprint:peer.fingerprint,label:'Vitalii',role:'member'},{person:peer.person,address:peer.address,fingerprint:peer.fingerprint,label:'Vitalii’s Analyst',role:'agent',agent_id:'1'.repeat(32),pid:'a'.repeat(32)},{person:peer.person,address:peer.address,fingerprint:peer.fingerprint,label:'Vitalii’s Reviewer',role:'agent',agent_id:'2'.repeat(32),pid:'b'.repeat(32)}]};
  }
  if(importMode&&p==='/api/history/contribution/apply'){
   if(fixture.rejectStale){fixture.rejectStale=false;throw Error('The selected history or destination audience changed; review the contribution again.');}
@@ -148,7 +150,7 @@ const server = http.createServer((req, res) => {
     const rapid=!!process.env.P11_RAPID_ASK_ONLY;
     for (const skin of (process.env.P11_SKINS||'comic').split(',')) for (const kind of (rapid?['group']:process.env.DIRECT_AGENT_ORGANIZE_ONLY?['agent']:(process.env.P11_ORGANIZE_ONLY||process.env.P11_HISTORY_IMPORT_ONLY||process.env.P11_DRAFTS_ONLY||process.env.P11_MENTIONS_ONLY)?['dm','group']:(process.env.P11_PENDING_ONLY||process.env.P11_STOP_ONLY)?['group','agent']:['dm', 'group', 'agent'])) for (const width of [1280, 390]) for (const rows of (rapid?[100,1000]:[0])) {
       const tag = skin + '-' + kind + '-' + width;
-      const ctx = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 500, reducedMotion: 'reduce' });
+      const ctx = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 500, reducedMotion: 'reduce', ...(process.env.P11_HISTORY_IMPORT_ONLY ? { timezoneId: 'UTC', locale: 'en-US' } : {}) });
       await ctx.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
       const page = await ctx.newPage(); page.setDefaultTimeout(10000);
       page.on('pageerror', e => errors.push(tag + ': ' + e.stack));if(process.env.AGENTNET_ALL_STATUS_SEARCH==='1'){page.on('console',m=>{if(m.type()==='error')errors.push(tag+': '+m.text());});page.on('response',r=>{if(r.status()>=400)errors.push(tag+': HTTP '+r.status()+' '+r.url());});}
@@ -388,6 +390,19 @@ const server = http.createServer((req, res) => {
           assert.deepEqual(sent[1].body.ids,['a'.repeat(32),'1'.repeat(32)]);assert.equal(sent[1].body.source,'c'.repeat(64));assert.equal(sent[1].body.destination,'d'.repeat(64));assert.equal(sent[1].body.topic,'5'.repeat(32));assert.deepEqual(sent[0].body.files,[]);assert.deepEqual(sent[1].body.files,[{id:'a'.repeat(32),index:0}]);
           assert.equal(await page.evaluate(()=>JSON.stringify(fixture.thread.messages)),original,'Original tasks/messages/files remain unchanged');assert.deepEqual(await page.evaluate(()=>Object.values(fixture.shares)),[1],'Lost response creates one attributed context message');
           assert.equal(await page.evaluate(()=>fixture.destination.messages[0].kind),'message','Old task contributes context, never executable work');assert.equal(await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/dm/send'||r.path==='/api/send'||r.path==='/api/act'&&r.body?.do!=='read').length),0,'No old task is sent, accepted or rerun');
+          // The shared message reads as a Telegram-style forward; its time opens the exact original.
+          await page.evaluate(()=>openOther());await page.locator('form[data-conv="'+'d'.repeat(64)+'"]').waitFor();
+          const fwd=page.locator('[data-forwarded]');await fwd.waitFor();const shown=await fwd.innerText();
+          assert.ok(shown.startsWith('Forwarded from '+(kind==='group'?'Team launch':'another chat')),tag+': '+shown);
+          assert.equal(await fwd.locator('[data-forwarded-item]').count(),2);assert.equal(shown.split('Vitalii Jan 2, 2020, 3:04 AM').length,3,tag+': name and exact local time');
+          assert.equal(shown.split('<b>not bold</b>').length,3,tag+': literal HTML stays text');assert.equal(await fwd.locator('b').count(),0);
+          for(const gone of [/\d{4}-\d\d-\d\dT/,/vitalii\/desktop/,/attributed by the person/,/Open source message/,/Shared by/])assert.doesNotMatch(shown,gone,tag);
+          await shot('history-forward');
+          await page.evaluate(()=>{window.landed=[];const animate=Element.prototype.animate;Element.prototype.animate=function(...a){if(this.dataset.mid)landed.push(this.dataset.mid);return animate.apply(this,a);};});
+          await fwd.getByRole('button',{name:'Open original, Jan 2, 2020, 3:04 AM',exact:true}).first().click();
+          await page.locator('form[data-conv="'+'c'.repeat(64)+'"]').waitFor();
+          try{await page.waitForFunction(()=>landed.length>0);}catch(e){throw Error(tag+': no landing; status '+await page.locator('[data-status-popup]').allInnerTexts()+' rows '+await page.locator('[data-mid]').evaluateAll(r=>r.map(x=>x.dataset.mid)));}
+          assert.deepEqual(await page.evaluate(()=>landed),['a'.repeat(32)],tag+': lands on the exact original');
           assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,tag+': reviewed sharing fits narrow view');combinations++;console.log('HISTORY IMPORT PASS '+tag);await ctx.close();continue;
         }
 

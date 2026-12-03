@@ -48,6 +48,10 @@ test("names never show device addresses", () => {
   assert.equal(forwardName("bob/desk"), "bob");
   assert.equal(forwardName("bob/desk", a => a === "bob/desk" ? "Bob" : ""), "Bob");
   assert.equal(forwardName("Ann (as shared by bob/desk, not verified here)"), "Ann (unverified)");
+  // client/agentjob.go contextSpeaker for a claimed speaker, as historycontribution.go labels it, with and without a device suffix.
+  assert.equal(forwardName("Bob (as shared by anna/phone, not verified here) (bob/laptop)"), "Bob (unverified)");
+  assert.equal(forwardName("bob/laptop (as shared by anna/phone, not verified here)", a => a === "bob/laptop" ? "Bob" : ""), "Bob (unverified)");
+  assert.equal(forwardName("Agent 0123, answer; host person: Bob (as shared by anna/phone, not verified here)"), "Agent 0123 · Bob (unverified)");
   assert.equal(forwardName("Claimed agent 0123, message; host: admin/zenbook"), "Unverified agent 0123 · admin");
 });
 
@@ -62,5 +66,9 @@ test("look-alike plain text is left alone", () => {
     ok.replace("[Open source message]", "[Open message]"),            // link changed
     ok.replace("\n> x\n", "\nx\n"),                                   // body not quoted
     ok.split("\n").slice(0, 4).join("\n") + "\n",                     // header without items
+    ok.replace("quoted context", "quoted topic snapshot"),            // topic header without its topic disclaimer
+    ok.replace("\n1. ", "\n").replace("?conv=" + conv, ""),           // unnumbered history item without its source chat
+    ok.replace("2026-11-26T17:28:41", "2026-13-26T17:28:41"),         // invalid month
+    ok.replace("\n1. ", "\n2. "),                                     // numbering out of order
   ]) assert.equal(parseForward(text), null, JSON.stringify(text));
 });
