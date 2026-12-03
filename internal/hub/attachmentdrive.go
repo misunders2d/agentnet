@@ -552,20 +552,26 @@ func (h *Hub) setDriveAlert(kind string) {
 	if kind != "" {
 		alert = kind + ":" + protocol.NewID()
 	}
-	if _, err := h.store.db.Exec(`UPDATE relay_attachment_drive SET alert=? WHERE id=1`, alert); err != nil {
+	now := time.Now()
+	tx, err := h.store.db.Begin() // the incident and its push, together
+	if err == nil {
+		defer tx.Rollback()
+		_, err = tx.Exec(`UPDATE relay_attachment_drive SET alert=? WHERE id=1`, alert)
+	}
+	if err == nil && kind != "" {
+		_, err = tx.Exec(`INSERT INTO notify_pending(address,channel,sender,gen,count,last_msg,due_ms,expires_ms)
+ SELECT a.address, '', ?, 1, 1, ?, ?, ? FROM agents a WHERE a.admin=1 AND a.revoked_at IS NULL AND a.pending_person IS NULL AND EXISTS(SELECT 1 FROM notify_prefs p WHERE p.address=a.address AND p.enabled=1) AND EXISTS(SELECT 1 FROM push_subs s WHERE s.address=a.address)
+ ON CONFLICT(address,channel,sender) DO UPDATE SET gen=gen+1,count=count+1,last_msg=excluded.last_msg,expires_ms=excluded.expires_ms`, relayStoragePushSender, alert, now.Add(notifyGrace).UnixMilli(), now.Add(notifyLifetime).UnixMilli())
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
 		h.cfg.Logf("attachment storage alert: %v", err)
 		return
 	}
 	d.alert = alert
-	if kind != "" {
-		now := time.Now()
-		if _, err := h.store.db.Exec(`INSERT INTO notify_pending(address,channel,sender,gen,count,last_msg,due_ms,expires_ms)
- SELECT a.address, '', ?, 1, 1, ?, ?, ? FROM agents a WHERE a.admin=1 AND a.revoked_at IS NULL AND a.pending_person IS NULL AND EXISTS(SELECT 1 FROM notify_prefs p WHERE p.address=a.address AND p.enabled=1) AND EXISTS(SELECT 1 FROM push_subs s WHERE s.address=a.address)
- ON CONFLICT(address,channel,sender) DO UPDATE SET gen=gen+1,count=count+1,last_msg=excluded.last_msg,expires_ms=excluded.expires_ms`, relayStoragePushSender, alert, now.Add(notifyGrace).UnixMilli(), now.Add(notifyLifetime).UnixMilli()); err != nil {
-			h.cfg.Logf("attachment storage alert push: %v", err)
-		}
-		h.notifier.wake()
-	}
+	h.notifier.wake()
 	h.streams.notifyAll()
 }
 
@@ -672,20 +678,18 @@ func (h *Hub) runAttachmentDrive(ctx context.Context) {
 			d.state = "offline"
 			if errors.Is(err, gdrive.ErrConsent) || errors.Is(err, gdrive.ErrDenied) {
 				d.state = "needs_reconnect"
+				h.setDriveAlert("reconnect")
 			}
 			d.notice = "Attachment transfer paused; local ciphertext is retained. Temporary provider failures retry automatically; reconnect the same account if consent is needed."
 			if errors.Is(err, gdrive.ErrStorageFull) {
 				d.storageFull = true
 				d.notice = "Google Drive storage is full. Local ciphertext is retained; free Drive space, then confirm Move existing to retry."
+				h.setDriveAlert("full")
 			} else if errors.Is(err, gdrive.ErrChecksumUnavailable) || errors.Is(err, gdrive.ErrCiphertext) || errors.Is(err, gdrive.ErrMissing) {
 				d.notice = "Drive attachment metadata or SHA-256 checksum is missing or does not match. Local ciphertext is retained; check Drive, then confirm Move existing to retry."
-			}
-			if d.state == "needs_reconnect" {
-				h.setDriveAlert("reconnect")
-			} else if d.storageFull {
-				h.setDriveAlert("full")
-			} else if !errors.Is(err, gdrive.ErrOffline) && ctx.Err() == nil {
-				h.setDriveAlert("paused") // automatic retries keep the current alert
+				h.setDriveAlert("paused")
+			} else if d.state == "offline" && !errors.Is(err, gdrive.ErrOffline) && ctx.Err() == nil {
+				h.setDriveAlert("paused") // automatic retries keep the current incident
 			}
 		} else if failed > 0 {
 			d.state = "offline"

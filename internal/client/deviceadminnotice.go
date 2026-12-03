@@ -130,19 +130,22 @@ func (a *Agent) notifyDeviceAdminNotices() {
 // action that fixes it, in Settings → Storage. ok is false when all is well.
 func (a *Agent) RelayStorageAlert() (text, action string, since time.Time, ok bool) {
 	alert, _ := a.store.config("relay-storage-alert") // "kind:incident"
-	kind, _, _ := strings.Cut(alert, ":")
 	at, _ := a.store.config("relay-storage-at")
 	unix, _ := strconv.ParseInt(at, 10, 64)
-	since = time.Unix(unix, 0)
-	switch kind {
+	text, action, ok = relayStorageWords(alert)
+	return text, action, time.Unix(unix, 0), ok
+}
+
+func relayStorageWords(alert string) (text, action string, ok bool) {
+	switch kind, _, _ := strings.Cut(alert, ":"); kind {
 	case "reconnect":
-		return "The relay lost its Google Drive connection. New attachments are piling up on the relay until an admin reconnects Google Drive.", "Reconnect Google Drive", since, true
+		return "The relay lost its Google Drive connection. New attachments are piling up on the relay until an admin reconnects Google Drive.", "Reconnect Google Drive", true
 	case "full":
-		return "The relay's Google Drive is full. New attachments are piling up on the relay; free Drive space, then choose Move existing.", "Open Storage", since, true
+		return "The relay's Google Drive is full. New attachments are piling up on the relay; free Drive space, then choose Move existing.", "Open Storage", true
 	case "paused":
-		return "Attachment transfers to the relay's Google Drive are paused (a file could not be stored or checked). Check Drive, then choose Move existing.", "Open Storage", since, true
+		return "Attachment transfers to the relay's Google Drive are paused (a file could not be stored or checked). Check Drive, then choose Move existing.", "Open Storage", true
 	}
-	return "", "", since, false
+	return "", "", false
 }
 
 // The relay sends its current alert on connect and on change; "" clears it.
@@ -179,18 +182,18 @@ func (a *Agent) onRelayStorageAlert(data []byte) error {
 // notifyRelayStorageAlert shows the alert once per incident; the shown one
 // is stored, so a restart or catch-up never shows it again.
 func (a *Agent) notifyRelayStorageAlert() {
-	kind, _ := a.store.config("relay-storage-alert")
-	if shown, _ := a.store.config("relay-storage-notified"); shown == kind {
+	alert, _ := a.store.config("relay-storage-alert") // one snapshot: shown and marked alike
+	if shown, _ := a.store.config("relay-storage-notified"); shown == alert {
 		return
 	}
-	if text, _, _, ok := a.RelayStorageAlert(); ok {
+	if text, _, ok := relayStorageWords(alert); ok {
 		argv, onClick := a.convClick("")
 		display := a.maskNativeNotification(NativeNotification{Title: "AgentNet — attachment storage", Body: text}, "")
 		if err := a.notify(display.Title, display.Body, argv, onClick); err != nil {
 			a.Logf("attachment storage notification not shown (%v); it remains in Review", err)
 		}
 	}
-	if err := a.store.setConfig(map[string]string{"relay-storage-notified": kind}); err != nil {
+	if err := a.store.setConfig(map[string]string{"relay-storage-notified": alert}); err != nil {
 		a.Logf("attachment storage notification state: %v", err)
 	}
 }

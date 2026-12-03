@@ -301,7 +301,7 @@ func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
 		if kind, ok := h.attachmentDriveAlert(); ok && (kind != sentDriveKind || h.membersGen.Load() != sentDriveGen) {
 			gen, show := h.membersGen.Load(), kind
 			if show != "" {
-				if a, err := h.store.agent(caller); err != nil || !a.Admin {
+				if a, err := h.store.agent(caller); err != nil || !a.Admin || a.Revoked || a.Pending { // as Web Push (notify.go)
 					show = ""
 				}
 			}

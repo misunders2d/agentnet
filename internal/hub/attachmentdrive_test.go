@@ -868,11 +868,11 @@ func TestRelayAttachmentDriveAlertReachesAdminsOnly(t *testing.T) {
 			}
 		}
 	}
-	id := a.upload(t, h, b.addr, []byte("encrypted before consent loss"))
-	awaitAttachmentState(t, h, id, "failed")
 	if got := alertOf(a, adminEvents); got != "" { // the saved state, sent on connect
 		t.Fatalf("admin alert before the outage %q", got)
 	}
+	id := a.upload(t, h, b.addr, []byte("encrypted before consent loss"))
+	awaitAttachmentState(t, h, id, "failed")
 	if got := alertOf(a, adminEvents); !strings.HasPrefix(got, "reconnect:") {
 		t.Fatalf("admin alert %q", got)
 	}
