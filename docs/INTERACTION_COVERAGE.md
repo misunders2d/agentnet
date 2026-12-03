@@ -396,7 +396,8 @@ checked on the real installed app or Android.
 MEL-848 (follow-up to MEL-842): the room keeps one ID, as Telegram's Saved
 Messages and Slack's self-DM keep theirs. Go `MyAgentsRoomIn` and the engine's
 overview read the group's signed root (created by this person as "My agents")
-and that they still belong, not its current title or members. The root is the
+and that they still belong, not its current title or members (a recovered
+person's earlier ID counts as theirs, as members already do). The root is the
 same on every own device and agent host, so no new sync: adding a person keeps
 the room built in (rename and leave still refused), and renaming another group
 "My agents" does not move it. Evidence: `TestMyAgentsRoomCannotBeRenamedOrLeft`
@@ -405,7 +406,10 @@ the same room) and `TestBrowserConversationDeletionMatchesGo` (browser engine:
 renamed older group, person added); both fail on the old rule. Not handled: a
 person whose current room is a group renamed "My agents" or whose original
 room already had a person added is moved to the root-chosen room (or a new
-one); owner question in the PR.
+one), and a room renamed away before v0.11.13 becomes the room again under
+its other name; owner question in the PR. Known gap: the web `myAgentsRoomId`
+fallback (used only when the host names no room) still uses the old title
+rule; bundles not rebuilt.
 
 ## MEL-856 grouped photos, videos and files — unreleased, November 27, 2026
 

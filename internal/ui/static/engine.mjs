@@ -10964,7 +10964,7 @@ export class Engine {
       const parts=await this.participationsOf({id:conv,kind:"group",root:g.root},read).catch(()=>[]),last=visible.length?this.lastEvent(visible.at(-1),view.members):undefined;
       this.needsYouOf(conv,parts,visible,inbox.filter(r=>r.control&&r.conv===conv),needsYou,heldTurns,words,privateReports,read);
       const hiddenHere=this.erasedConv(conv)&&!visible.some(m=>!m.sub);
-      if(packet.root.title==="My agents"&&packet.root.creator?.person===this.me?.person&&!view.frozen&&view.members?.some(m=>m.person===this.me.person)){
+      if(packet.root.title==="My agents"&&(aliases.get(packet.root.creator?.person)||packet.root.creator?.person)===this.me?.person&&!view.frozen&&view.members?.some(m=>m.person===this.me.person)){
         const best=hiddenHere?myAgentsDeleted:myAgents;
         if(!best||packet.root.created<best.created||packet.root.created===best.created&&conv<best.id){if(hiddenHere)myAgentsDeleted={id:conv,created:packet.root.created};else myAgents={id:conv,created:packet.root.created};}
       }

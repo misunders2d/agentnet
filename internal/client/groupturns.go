@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -55,6 +56,10 @@ func (a *Agent) projectGroupConversations(rows []ConversationInfo, only ...strin
 	if err != nil {
 		return nil, err
 	}
+	aliases, err := logicalPersons(a.store.db) // a recovered person's rooms stay theirs
+	if err != nil {
+		return nil, err
+	}
 	for _, conv := range ids {
 		if len(only) > 0 && !slices.Contains(only, conv) {
 			continue
@@ -64,7 +69,7 @@ func (a *Agent) projectGroupConversations(rows []ConversationInfo, only ...strin
 			return nil, err
 		}
 		view := ConversationInfo{ID: conv, Kind: protocol.ConvKindGroup, Title: packet.State.Title, Created: packet.Root.Created, Creator: packet.Root.Creator.Address,
-			rootTitle: packet.Root.Title, rootPerson: packet.Root.Creator.Person}
+			rootTitle: packet.Root.Title, rootPerson: cmp.Or(aliases[packet.Root.Creator.Person], packet.Root.Creator.Person)}
 		withdrawals, err := a.groupWithdrawals(conv)
 		if err != nil {
 			return nil, err

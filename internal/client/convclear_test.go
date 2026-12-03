@@ -712,6 +712,14 @@ func TestMyAgentsRoomInPrefersListed(t *testing.T) {
 	if got := MyAgentsRoomIn([]ConversationInfo{b, a}, "p"); got != "a" {
 		t.Fatalf("both listed: %s", got)
 	}
+	// MEL-848: the signed root decides. An older group renamed "My agents"
+	// is not the room; a room with a person added still is.
+	renamed := room("0", 0, false)
+	renamed.rootTitle = "Other"
+	a.Members = append(a.Members, PersonInfo{Person: "q"})
+	if got := MyAgentsRoomIn([]ConversationInfo{renamed, b, a}, "p"); got != "a" {
+		t.Fatalf("renamed look-alike or added person moved the room: %s", got)
+	}
 }
 
 // Empty chats deleted on the laptop stay deleted on own devices: one linked
