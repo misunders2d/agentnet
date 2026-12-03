@@ -10965,7 +10965,7 @@ export class Engine {
       this.needsYouOf(conv,parts,visible,inbox.filter(r=>r.control&&r.conv===conv),needsYou,heldTurns,words,privateReports,read);
       const hiddenHere=this.erasedConv(conv)&&!visible.some(m=>!m.sub);
       // By the signed root and the person's own admission only: a pending context or another member's display proof never moves it; a removal does.
-      if(packet.root.title==="My agents"&&(aliases.get(packet.root.creator?.person)||packet.root.creator?.person)===this.me?.person&&view.role!=="former_member"&&(await this.logicalGroupMembers(packet)).some(m=>m.person===this.me.person)){
+      if(packet.root.title==="My agents"&&this.me&&(aliases.get(packet.root.creator?.person)||packet.root.creator?.person)===(aliases.get(this.me.person)||this.me.person)&&view.role!=="former_member"&&await this.logicalGroupMember(packet,this.me.person)){
         if(!myAgents||packet.root.created<myAgents.created||packet.root.created===myAgents.created&&conv<myAgents.id)myAgents={id:conv,created:packet.root.created};
       }
       if(hiddenHere)continue; // deleted here, and no later turn

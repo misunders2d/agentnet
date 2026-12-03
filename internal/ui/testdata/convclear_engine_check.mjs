@@ -410,6 +410,16 @@ assert.deepEqual((await a.overview()).removed_devices, [{ address: tablet.addres
   const before = (await rooms()).length;
   check(await ga.createGroup('My agents') === room && (await rooms()).length === before, 'no duplicate My agents with a conflicted member');
   await ga.store.write([{ s: 'persons', k: gb.me.person, v: pinned }]); ga.changed?.();
+  // A recovered owner (a new person ID, continuity to the old one): still
+  // the room, and creating "My agents" returns it (no new room).
+  const me = ga.me, persons = ga.logicalPersons, recovered = wire.newID();
+  ga.me = { ...me, person: recovered };
+  ga.logicalPersons = async () => new Map([...await persons.call(ga), [me.person, recovered], [recovered, recovered]]);
+  ga.changed?.();
+  const kept = (await rooms()).length;
+  check((await ga.overview()).my_agents === room, 'a recovered owner keeps My agents');
+  check(await ga.createGroup('My agents') === room && (await rooms()).length === kept, 'no new My agents for a recovered owner');
+  ga.me = me; ga.logicalPersons = persons; ga.changed?.();
 }
 
 // Owner decision B (2026-11-30): a deleted chat comes back only for a turn
