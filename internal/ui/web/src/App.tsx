@@ -31,12 +31,13 @@ const tabs: { id: Tab; label: string; icon: typeof IconMessageCircle }[] = [
 
 /** chatsUnread: the Chats item's badge (MEL-889), from the totals behind the
  *  app badge: the count of unread in chats that are not muted, else a dot
- *  when only muted chats are unread; nothing while the totals are unknown. */
+ *  when only muted chats are unread; nothing while the totals are unknown.
+ *  Spoken as the item's description, so its name stays "Chats". */
 function chatsUnread(o: T.Overview | null): { count: number; dot: boolean; label?: string } {
   const alert = o?.alert_total, all = o?.unread_total;
   if (typeof alert !== "number" || typeof all !== "number") return { count: 0, dot: false };
-  if (alert > 0) return { count: alert, dot: false, label: "Chats, " + alert + " unread" };
-  return all > 0 ? { count: 0, dot: true, label: "Chats, unread in muted chats" } : { count: 0, dot: false };
+  if (alert > 0) return { count: alert, dot: false, label: alert + " unread" };
+  return all > 0 ? { count: 0, dot: true, label: "Unread in muted chats" } : { count: 0, dot: false };
 }
 
 /** ChatsBadge: the Review badge's shape with the count, or a small dot. */
@@ -144,7 +145,8 @@ function PhoneTabs({ tab, oks, overview, store, main, scroll }: { tab: Tab; oks:
         <nav aria-label="Main" data-part="tabs" className="grid grid-cols-5 border-t-[1.5px] border-outline bg-surface pb-[env(safe-area-inset-bottom)]">
           {tabs.map((t) => (
             <button key={t.id} type="button" onClick={() => store.showTab(t.id)} aria-current={tab === t.id ? "page" : undefined}
-              aria-label={t.id === "outbox" && due ? "Outbox, "+due+" "+(due === 1 ? "reminder" : "reminders")+" due" : t.id === "chats" ? unread.label : undefined}
+              aria-label={t.id === "outbox" && due ? "Outbox, "+due+" "+(due === 1 ? "reminder" : "reminders")+" due" : undefined}
+              aria-description={t.id === "chats" ? unread.label : undefined}
               className={"relative flex min-h-14 flex-col items-center justify-center gap-0.5 text-[12px] font-semibold " + (tab === t.id ? "text-ink" : "text-muted")}>
               <span className={"grid h-7 w-12 place-items-center rounded-full " + (tab === t.id ? "bg-act text-act-ink stroke" : "")}><t.icon size={20} stroke={2} /></span>
               {t.label}
@@ -220,7 +222,8 @@ function Desktop({ tab, oks, overview, store, main }: { tab: Tab; oks: number; o
         <WorkspaceCoin />
         {tabs.map((t) => (
           <button key={t.id} type="button" onClick={() => choose(t.id)} aria-current={tab === t.id ? "page" : undefined} {...toggleProps(t.id)}
-            aria-label={t.id === "outbox" && due ? "Outbox, "+due+" "+(due === 1 ? "reminder" : "reminders")+" due" : t.id === "chats" ? unread.label : undefined}
+            aria-label={t.id === "outbox" && due ? "Outbox, "+due+" "+(due === 1 ? "reminder" : "reminders")+" due" : undefined}
+            aria-description={t.id === "chats" ? unread.label : undefined}
             className={"relative flex w-[58px] flex-col items-center gap-0.5 rounded-2xl py-1.5 text-[12px] font-semibold " + (tab === t.id ? "bg-act text-act-ink" : "text-white/80 hover:bg-white/10")}>
             <t.icon size={22} stroke={2} />{t.label}
             {t.id === "chats" && <ChatsBadge u={unread} at="right-0.5 top-0.5" />}

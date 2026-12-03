@@ -23,7 +23,7 @@ const act = (page, what, ids) => page.evaluate(async ([what, ids]) => (await fet
       await page.goto(target);
       assert.equal(await act(page, 'unread', [...bob, ...carol]), 200, 'start: Bob 3 and muted Carol 2 unread');
       const nav = page.getByRole('navigation', { name: 'Main' });
-      const chats = nav.getByRole('button', { name: /^Chats\b/ });
+      const chats = nav.getByRole('button', { name: 'Chats', exact: true });
       const badge = chats.locator('[data-part=chats-unread]');
       const rows = page.locator('[data-part=chat-row]');
       await rows.filter({ hasText: 'Bob' }).first().waitFor({ timeout: 15000 });
@@ -34,7 +34,7 @@ const act = (page, what, ids) => page.evaluate(async ([what, ids]) => (await fet
       if (shots) await page.screenshot({ path: path.join(shots, 'chatsbadge-' + skin + '-' + width + '-count.png') });
       await badge.waitFor({ timeout: 5000 });
       assert.equal((await badge.innerText()).trim(), '3', tag + ': count of unmuted unread');
-      assert.equal(await chats.getAttribute('aria-label'), 'Chats, 3 unread', tag + ': spoken count');
+      assert.equal(await chats.getAttribute('aria-description'), '3 unread', tag + ': spoken count, name still Chats');
       if (!phone) await chats.click(); // show the list again to open Bob
       // Input to the count leaving, measured in the page frame by frame.
       await page.evaluate(() => {
@@ -51,12 +51,12 @@ const act = (page, what, ids) => page.evaluate(async ([what, ids]) => (await fet
       else await chats.click();
       await badge.waitFor();
       assert.equal(await badge.getAttribute('data-muted'), '', tag + ': muted-only unread is a dot');
-      assert.equal(await chats.getAttribute('aria-label'), 'Chats, unread in muted chats', tag + ': spoken dot');
+      assert.equal(await chats.getAttribute('aria-description'), 'Unread in muted chats', tag + ': spoken dot');
       if (shots) await page.screenshot({ path: path.join(shots, 'chatsbadge-' + skin + '-' + width + '-dot.png') });
       // Another device reads Carol: only the server changes.
       assert.equal(await act(page, 'read', carol), 200, tag + ': remote read');
       await badge.waitFor({ state: 'detached', timeout: 5000 });
-      assert.equal(await chats.getAttribute('aria-label'), null, tag + ': plain name when nothing is unread');
+      assert.equal(await chats.getAttribute('aria-description'), null, tag + ': no description when nothing is unread');
       if (shots) await page.screenshot({ path: path.join(shots, 'chatsbadge-' + skin + '-' + width + '-clear.png') });
       assert.deepEqual(errors, [], tag + ': page errors');
       await ctx.close();

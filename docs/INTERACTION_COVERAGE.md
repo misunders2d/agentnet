@@ -532,22 +532,25 @@ person topic. Gaps: installed app on Windows/macOS, Android device.
 
 ## MEL-889 Chats rail item shows unread — unreleased, December 3, 2026
 
-Counterpart: Telegram Desktop's folder sidebar (`Window::FiltersMenu`), whose
-folder icons carry the folder's unread badge so it stays visible with the
-chat list out of view. AgentNet reuses what it already has: the Review and
-Outbox rail badges (same shape, always shown, spoken in the item's name) and
+Counterpart: the owner's description of Telegram's folder icons, which carry
+the folder's unread badge so it stays visible with the chat list out of view
+(Telegram source not checked for this change). AgentNet reuses what it already has: the Review and
+Outbox rail badges (same shape, always shown) and
 the overview's `alert_total`/`unread_total`, the totals behind the app badge
 that local reads and other devices' reads already move. No new count or
 store. The Chats item (desktop rail and phone tab, one `App.tsx`, so every
 skin) shows `alert_total` (99+ above 99); when only muted chats are unread,
-a small dot; nothing when both totals are zero or unknown.
+a small dot; nothing when both totals are zero or unknown. The count is
+spoken as the item's `aria-description` ("3 unread"), so its accessible
+name stays "Chats" for every script and skin that finds it by name.
 
 `TestChatsBadgeRendered` (`chatsbadge_rendered.cjs`, Chromium, Comic and
-Office at 1280 with the list collapsed and at 390): count 3 and "Chats, 3
-unread"; opening the chat clears the count, measured in the page from pointer
+Office at 1280 with the list collapsed and at 390): count 3 and the description
+"3 unread"; opening the chat clears the count, measured in the page from pointer
 down to the frame without it, 191–487 ms; muted-only unread leaves the dot
-("Chats, unread in muted chats"); a read posted to the daemon outside the
-page (as another device's read arrives) removes the dot. It failed on the
+("Unread in muted chats"); a read posted to the daemon by a plain
+`fetch`, bypassing the app's store (so the page only hears the change, as
+with another device's read), removes the dot. It failed on the
 previous bundle (no badge). Gaps: installed app on Windows/macOS, Android
 device, a read on a real second device over the Hub.
 
