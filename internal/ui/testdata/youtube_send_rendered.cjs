@@ -180,6 +180,117 @@ const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
     assert.deepEqual(errors, []);
     await context.close();
     }
+    // Android (MEL-879): the same scopes through the phone's journaled send.
+    // Android sends a preview only once its card shows, so each case waits
+    // for the card, then presses Enter. This is the shared page with the
+    // Android host marker in Chromium, not the installed app.
+    {
+      const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+      await context.addInitScript(() => {
+        window.__agentnetPlatform = 'android';
+        window.__agentnetAndroid = { visible: () => true, onVisibility: () => () => {}, legacyDrafts: async () => ({ drafts: [] }), acknowledgeLegacyDraft: async () => ({ removed: true }) };
+      });
+      assert((await context.request.post(new URL('/fixture-youtube/reset', start).href)).ok());
+      await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: start.origin });
+      const jpeg = await (await context.request.get(new URL('/fixture-youtube/thumbnail', start).href)).body();
+      const page = await context.newPage();
+      page.setDefaultTimeout(5500);
+      const errors = [];
+      page.on('pageerror', error => errors.push(String(error)));
+      await context.route('**/*', route => {
+        const url = new URL(route.request().url());
+        if (url.origin === start.origin) return route.continue();
+        const cors = { 'access-control-allow-origin': start.origin };
+        if (url.origin + url.pathname === 'https://www.youtube.com/oembed') return route.fulfill({ json: { title, thumbnail_url: thumbnail }, headers: cors });
+        if (url.href === thumbnail) return route.fulfill({ body: jpeg, contentType: 'image/jpeg', headers: cors });
+        return route.abort();
+      });
+      start.searchParams.set('skin', 'comic');
+      await page.goto(start.href);
+      const field = page.locator('[data-part="composer-field"] textarea:visible');
+      const sends = async () => (await (await context.request.get(new URL('/fixture-youtube/sends', start).href)).json()) || [];
+      async function delivered(count) {
+        let list = [];
+        for (let i = 0; i < 200 && list.length < count; i++) {
+          await page.waitForTimeout(50);
+          list = await sends();
+        }
+        assert.equal(list.length, count, 'android sends recorded: ' + JSON.stringify(list));
+        return list;
+      }
+      async function open(name) {
+        await page.getByRole('button', { name }).first().click();
+        await field.waitFor();
+        await field.click();
+      }
+      async function paste(text) {
+        await page.evaluate(text => navigator.clipboard.writeText(text), text);
+        await page.keyboard.press('ControlOrMeta+V');
+      }
+      async function sendWithCard() {
+        await page.locator('[data-part="youtube-draft-preview"]').waitFor();
+        await page.locator('[data-part="send"]:visible').click();
+        for (let i = 0; i < 100 && await field.inputValue() !== ''; i++) await page.waitForTimeout(20);
+        assert.equal(await field.inputValue(), '', 'android: the composer clears');
+      }
+      async function tag(n) {
+        await field.pressSequentially('@');
+        const pick = page.locator('[role="option"]').filter({ hasNotText: /everyone/i }).nth(n);
+        await pick.waitFor();
+        await pick.click();
+      }
+
+      await open(/^Bob/);
+      await field.pressSequentially('android dm ');
+      await paste(link);
+      await sendWithCard();
+      let list = await delivered(1);
+      assert.deepEqual([list[0].route, list[0].preview], ['dm', true], 'android DM carries the preview');
+
+      const parent = page.locator('[data-mid="picture-message"]');
+      await parent.hover();
+      await parent.getByRole('button', { name: 'Reply', exact: true }).click();
+      await field.click();
+      await field.pressSequentially('android reply ');
+      await paste(link);
+      await sendWithCard();
+      list = await delivered(2);
+      assert.deepEqual([list[1].route, list[1].reply_to, list[1].preview], ['dm', 'picture-message', true], 'android reply carries the preview');
+
+      await open(/^My agents/);
+      await paste(link);
+      await sendWithCard();
+      list = await delivered(3);
+      assert.deepEqual([list[2].route, list[2].preview], ['dm', true], 'android group send carries the preview');
+
+      await tag(0);
+      await field.pressSequentially('android agent ');
+      await paste(link);
+      await sendWithCard();
+      list = await delivered(4);
+      assert.deepEqual([list[3].route, list[3].preview], ['ask', true], 'android agent ask carries the preview');
+
+      await tag(0);
+      await tag(1);
+      await field.pressSequentially('android both ');
+      await paste(link);
+      await sendWithCard();
+      list = await delivered(6);
+      assert.deepEqual(list.slice(4).map(x => [x.route, x.preview]), [['ask', true], ['ask', true]], 'android: each agent ask carries the preview: ' + JSON.stringify(list.slice(4)));
+      assert.notEqual(list[4].pid, list[5].pid, 'two different agents');
+
+      await page.getByRole('button', { name: /New topic/ }).first().click();
+      await field.click();
+      await field.pressSequentially('android topic ');
+      await paste(link);
+      await sendWithCard();
+      list = await delivered(7);
+      assert(list[6].topic, 'android starts a topic: ' + JSON.stringify(list[6]));
+      assert.deepEqual([list[6].route, list[6].preview], ['dm', true], 'android new topic carries the preview');
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
     console.log(JSON.stringify({ measurements, blockedWait: waits }));
   } finally {
     await browser.close();
