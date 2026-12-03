@@ -1379,7 +1379,13 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
    const packet={root:oroot,state:joined,withdrawals:[]},sealed=await wire.encryptFile(new TextEncoder().encode(wire.groupContextJSON(packet)),'joined.json',alicePub),commit=await wire.signGroupCommit(aliceKeys,{...orecord,seq:1,prev:ohash,hash:await wire.groupStateHash(joined),admins:wire.groupAdmins(joined),ciphertext:sealed.ct});
    await w.receive(await w.make(wire.SubGroupProof,JSON.parse(wire.groupJournalJSON({records:[commit],more:false})),1,commit.hash,fields));
    await w.receive(await w.make(wire.SubGroupContext,JSON.parse(wire.groupContextJSON(packet)),1,commit.hash,fields));
-   check((await w.st.get('inbox',outside.ordinary.inner.id))?.conv===outsideConv,'that member turn shows once its context arrives '+JSON.stringify(await w.st.get('held',outside.ordinary.inner.id)));}
+   check((await w.st.get('inbox',outside.ordinary.inner.id))?.conv===outsideConv,'that member turn shows once its context arrives '+JSON.stringify(await w.st.get('held',outside.ordinary.inner.id)));
+   // This reader's own signed withdrawal refuses a turn for good, even with
+   // a newer head known (removal is checked before freshness).
+   const g=await w.st.get('kv','group/'+outsideConv),left=await wire.signGroupWithdrawal(keys,{conv:outsideConv,realm:oroot.realm,person:roster.person,admission:await wire.groupAdmissionHash(admission),roster:await wire.rosterHash(roster),by:await wire.fingerprint(pub)});
+   await w.st.write([{s:'kv',k:'group/'+outsideConv,v:{...g,pending:[...g.pending,wire.groupWithdrawalJSON(left)]}},{s:'kv',k:'group-head/'+outsideConv,v:{seq:2,hash:'f'.repeat(64)}}]);
+   const late=wire.newID();await w.receive({envelope:await wire.seal({v:2,id:late,from:alicePub.address,to:address,ts:1700000103,kind:'message',body:'after withdrawal',conv:outsideConv,lid:late,root:wire.rootJSON(oroot),origin:'ui'},aliceKeys,pub)});
+   check((await w.st.get('held',late))?.reason==='invalid','a withdrawn reader refuses a turn even behind a newer head '+JSON.stringify(await w.st.get('held',late)));}
   await w.close();
   // MEL-841: the inviter's exact cancellation counts before the cancelled
   // invitation is shown actionable, in either order and with no proof retry
