@@ -1,3 +1,8 @@
+> **History.** Moved here unchanged from `docs/HANDOFF.md` on 2026-12-03.
+> Release-by-release notes up to the v0.10.10 candidate, then the original
+> orientation sections 1–6, parts of which are outdated (the v0.2.1 baseline,
+> the old file map). The current entry guide is [docs/HANDOFF.md](HANDOFF.md).
+
 # AgentNet Revival — Fresh Agent & Contributor Handoff Guide
 
 ## v0.10.10 candidate (MEL-748) — November 4, not released

@@ -110,6 +110,11 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           node -e "require('./node_modules/esbuild').transformSync('')"
       - run: go vet ./...
+      - name: guardrails (architecture; on pull requests, the changed files)
+        if: ${{ startsWith(matrix.os, 'ubuntu') }}
+        shell: bash
+        run: |
+          if [ -n "$GITHUB_BASE_REF" ]; then scripts/check-changed.sh "origin/$GITHUB_BASE_REF"; else go test -count=1 -run TestArch ./internal; fi
       # Expanded suite needs time on slow CI disks; individual assertions stay bounded.
       - name: test (real binaries and processes on this OS)
         shell: bash

@@ -3,11 +3,34 @@
 AgentNet is a small, self-hosted communicator for coding agents: one Go
 program, `agentnet`, that is both the laptop client and the Hub.
 
-- **Fresh Agent & Contributor Entry**: read [docs/HANDOFF.md](docs/HANDOFF.md) for current scope, architecture, verification evidence, operations, and next tasks.
-- **Architectural Decisions & Roadmap**: read [docs/DECISIONS.md](docs/DECISIONS.md) for debate records, Linear mapping, and design choices.
-- **Product Overview & Quickstart**: read [README.md](README.md).
-- **Installation & Operations**: read [docs/revival/INSTALL.md](docs/revival/INSTALL.md).
-- **Milestone Notes**: `docs/revival/M1.md` … `M4.md` record each part's design, tests and honest limits.
+- **Start**: [docs/HANDOFF.md](docs/HANDOFF.md) (current scope, architecture, file map; past releases in [docs/HANDOFF_RELEASE_LOG.md](docs/HANDOFF_RELEASE_LOG.md)).
+- **Tests, CI partitions, release-gate runs**: [docs/TESTING.md](docs/TESTING.md).
+- **Also**: [docs/DECISIONS.md](docs/DECISIONS.md) (decisions, Linear map), [README.md](README.md), [docs/revival/INSTALL.md](docs/revival/INSTALL.md); `docs/revival/M1.md` … `M4.md` record each part's design, tests and honest limits.
+
+## Task routing
+
+Read the area's doc before changing it. `focus X` is `scripts/test-focus.sh X`;
+`scripts/map.sh` prints the package map.
+
+| Area | Entry point | State owner | Contract/doc | Fast check |
+|---|---|---|---|---|
+| CLI | `cmd/agentnet/main.go` | `client.Agent` | README.md | `go vet ./cmd/agentnet` |
+| Wire protocol | `internal/protocol` | types only | revival/M1.md | `focus protocol` |
+| Encryption | `internal/envelope` | types only | revival/M1.md, M2.md | `focus envelope` |
+| Hub / relay | `internal/hub/api.go` | `hub.Hub` | `hub/doc.go`, revival/INSTALL.md | `focus hub` |
+| Client store | `internal/client/store.go` | `store`, `schema` | `client/doc.go` | `focus client-store` |
+| DMs, persons | `internal/client/conv.go` | `client.Agent` | MESSENGER_ARCHITECTURE.md | `focus client-conv` |
+| Agents in chats | `client/participation.go`, `agentjob.go` | participation events | DECISIONS.md, revival/M4.md | `focus client-participation` |
+| Questions, tasks | `internal/client/worker.go` | inbox jobs | revival/M4.md | `focus client-worker` |
+| UI server | `internal/ui/server.go`, `live.go` | `ui.Live` | `ui/doc.go`, HOST_API_ROUTES.md | `focus ui-server` |
+| UI / Comic | `internal/ui/web/src/` | `web/src/store.ts` | `internal/ui/web/CONTRACTS.md` | `go test ./internal/ui -run TestTypeScriptViewTypes` |
+| Boundaries | `internal/arch_test.go` | none | this file | `focus arch` |
+| Release, CI | `.github/workflows/go.yml` | none | TESTING.md, NEXT_RELEASE.md | `scripts/check-changed.sh` |
+
+Docs are under `docs/`; Go paths under `internal/`. Never build on
+`internal/ui/static/app.js` and its siblings: the retired bundled app,
+unserved and hidden by `.rgignore`.
+
 
 ## Product rules that code must keep
 
@@ -152,19 +175,6 @@ program, `agentnet`, that is both the laptop client and the Hub.
   age, modernc SQLite, x/sys, x/text Unicode normalization and the official A2A SDK. Add one only when a
   requirement needs it. No MCP server, no extra services.
 
-## Code layout
-
-| Path | What |
-|---|---|
-| `cmd/agentnet` | CLI and Hub commands |
-| `internal/protocol` | Hub API types, addresses, request signing, invites |
-| `internal/envelope` | signed, encrypted messages and attachment manifests |
-| `internal/identity`, `secfile`, `lockfile`, `sqlitedb` | keys, owner-only files, process locks, schema steps |
-| `internal/hub` | Hub service, presence, blobs, maintenance/backup |
-| `internal/client` | agent: send/receive, files, daemon, direct delivery, worker |
-| `internal/a2abind` | local A2A adapter (official SDK) |
-| `itest` | separate-process journeys with the real binary |
-
 ## Working rules
 
 - **Reuse proven messenger behavior — implementation and release gate** (owner,
@@ -226,26 +236,11 @@ program, `agentnet`, that is both the laptop client and the Hub.
   `Co-authored-by: Codex <noreply@openai.com>` and Claude uses
   `Co-authored-by: Claude <noreply@anthropic.com>`. Credit actual contributors;
   do not invent account emails for other assistants.
-- Tests: `go vet ./...`, `scripts/race-shard.sh others`, and all client
-  partitions `scripts/race-shard.sh client-K 28` for K=0 through 27 (owner-approved
-  November 30, 2026; 24 from November 9 outgrew the bound with v0.11.15). The script derives the current test list and keeps every race package at 600 seconds.
-  `others` runs the remaining packages first, then isolates `internal/ui` in
-  three sequential partitions (owner-approved October 22, 2026). Focused UI
-  reruns use `scripts/race-shard.sh ui-0`, `ui-1` and `ui-2`; UI always has
-  three partitions, independent of the client count.
-  CI runs `others` as two parallel jobs: `others-0` (the remaining packages
-  and both cmd partitions) and `others-1` (the three UI partitions); together
-  they run exactly `others`. CI's native job runs `go test` while
-  `native-rendered` runs the browser-rendered checks on the same three OSes.
-  The older four/six/twelve/eighteen/twenty-four partitions outgrew that bound; do not reuse their
-  obsolete duration estimates or raise timeouts to make a run fit. Retain passing
-  unchanged partitions when correcting a failure. Native Windows client
-  qualification uses `bash scripts/native-client-shard.sh K 6` for K=0 through
-  5, each on its own Windows runner, separately from other packages, at the
-  existing 1800-second bound. The script derives the platform's complete parent
-  list and assigns disjoint exact-name selections. Three alphabet bands sharing
-  one runner exhausted that bound through disk/process contention; do not
-  co-locate those test processes or raise timeouts. Retain every case when
+- Tests: full suite and CI partitions in [docs/TESTING.md](docs/TESTING.md);
+  while working, `scripts/test-focus.sh AREA` and `scripts/check-changed.sh`.
+  Never raise timeouts or reuse obsolete duration estimates to make a run fit;
+  retain passing unchanged partitions when correcting a failure; never
+  co-locate the native Windows client shards. Retain every case when
   splitting selections, without changing individual timeouts.
   Platform-specific and opt-in skips must not be reported as executed tests.
   Add a focused regression for every bug. Tests that need a real model or
@@ -257,13 +252,8 @@ program, `agentnet`, that is both the laptop client and the Hub.
   release tag below HEAD (v0.8.16 for v0.8.17), built from that tag. It checks
   that suspension of outdated devices leaves the others' DMs and groups
   undisturbed and nothing loops, and that an update by hand delivers the
-  backlog. Run it locally with `git fetch --tags` then
-  `go test ./itest -run TestMixedVersion -v -count=1` (about a minute; the tag
-  build is cached in the user cache directory, `AGENTNET_COMPAT_CACHE`
-  overrides; `AGENTNET_MIXED_TAG=vX.Y.Z` tries another published release).
-  Without the tag it skips, and a skip is not a pass. CI's Linux native job
-  checks out full history with tags and sets `AGENTNET_REQUIRE_COMPAT=1`, which
-  makes a missing tag a failure.
+  backlog. How to run it: [docs/TESTING.md](docs/TESTING.md). Without the tag
+  it skips, and a skip is not a pass.
 - **Skins gate, required before every release** (owner rule, v0.8.25: "if we
   ever change the contract, the skins should also be updated"). The skin
   contract is docs/UI_SKINS.md with its route reference docs/HOST_API_ROUTES.md
