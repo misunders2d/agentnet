@@ -14,6 +14,7 @@ func TestExternalAgentUIRendered(t *testing.T) {
 	if os.Getenv("AGENTNET_EXTERNAL_UI_RENDERED") != "1" {
 		t.Skip("opt-in existing Playwright installation")
 	}
+	privateScreenshots(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)
