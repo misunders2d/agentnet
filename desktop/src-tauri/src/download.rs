@@ -97,8 +97,11 @@ pub async fn agentnet_download_blob(window: WebviewWindow, url: String, name: St
             });
             download.connect_finished(move |_| {
                 ACTIVE.with(|downloads| downloads.borrow_mut().remove(&uri));
-                native_window.state::<crate::Shell>().downloads.lock().unwrap().remove(&uri);
-                let _ = done.send(match failed.borrow_mut().take() { Some(error) => Err(error), None => Ok(()) });
+                let shell = native_window.state::<crate::Shell>();
+                shell.downloads.lock().unwrap().remove(&uri);
+                // This download's own failure signal, not Wry's flag shared by all downloads.
+                let outcome = finish(&mut shell.download_destinations.lock().unwrap(), &mut shell.saved_downloads.lock().unwrap(), &uri, failed.borrow_mut().take());
+                let _ = done.send(outcome);
             });
         }).is_err() {
             window.state::<crate::Shell>().downloads.lock().unwrap().remove(&url);
@@ -114,9 +117,30 @@ pub async fn agentnet_download_blob(window: WebviewWindow, url: String, name: St
 
 /// Records a file the native downloader finished saving; nothing else is revealable.
 pub fn remember(shell: &crate::Shell, url: &str, path: std::path::PathBuf) {
-    let mut saved = shell.saved_downloads.lock().unwrap();
+    record(&mut shell.saved_downloads.lock().unwrap(), url, path);
+}
+
+fn record(saved: &mut Vec<(String, std::path::PathBuf)>, url: &str, path: std::path::PathBuf) {
     if saved.len() >= 32 { saved.remove(0); }
     saved.push((url.into(), path));
+}
+
+/// Settles one AgentNet-owned Linux download: releases its destination and
+/// makes it revealable only when this download itself succeeded.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn finish(destinations: &mut std::collections::HashMap<String, std::path::PathBuf>, saved: &mut Vec<(String, std::path::PathBuf)>, url: &str, failure: Option<String>) -> Result<(), String> {
+    let path = destinations.remove(url);
+    if let Some(error) = failure { return Err(error); }
+    if let Some(path) = path { record(saved, url, path); }
+    Ok(())
+}
+
+/// Whether AgentNet's own per-download callback settles this download.
+pub fn native_owned(url: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    { ACTIVE.with(|downloads| downloads.borrow().contains_key(url)) }
+    #[cfg(not(target_os = "linux"))]
+    { let _ = url; false }
 }
 
 /// The saved file for this download, or a clear reason it cannot be shown.
@@ -124,7 +148,8 @@ fn reveal_target(saved: &[(String, std::path::PathBuf)], url: &str) -> Result<st
     let path = saved.iter().rev().find(|(u, _)| u == url).map(|(_, p)| p.clone())
         .ok_or("AgentNet can only show files it saved since it started.")?;
     if !path.parent().is_some_and(|dir| dir.is_dir()) { return Err("The folder this file was saved to no longer exists.".into()); }
-    if !path.is_file() { return Err("This file was moved or deleted.".into()); }
+    // A file replaced by a symlink would reveal the link's target instead.
+    if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file()) { return Err("This file was moved or deleted.".into()); }
     Ok(path)
 }
 
@@ -137,7 +162,15 @@ pub async fn agentnet_reveal_download(window: WebviewWindow, url: String) -> Res
         return Err("Download is unavailable on this page.".into());
     }
     let path = reveal_target(&shell.saved_downloads.lock().unwrap(), &url)?;
-    tauri_plugin_opener::reveal_item_in_dir(path).map_err(|_| "Couldn’t open your file manager.".to_string())
+    let Err(_) = tauri_plugin_opener::reveal_item_in_dir(&path) else { return Ok(()) };
+    // The plugin's Linux fallback asks a portal for a URI where it needs a
+    // file descriptor: open the validated folder with the AppImage-safe launcher.
+    #[cfg(target_os = "linux")]
+    if let Some(folder) = path.parent().and_then(|dir| Url::from_directory_path(dir).ok()) {
+        crate::external::open(window.app_handle(), &folder, &crate::log_path(window.app_handle()));
+        return Ok(());
+    }
+    Err("Couldn’t open your file manager.".into())
 }
 
 #[cfg(test)]
@@ -160,6 +193,28 @@ mod tests {
         assert!(reveal_target(&saved, "blob:host/gone").unwrap_err().contains("no longer exists"));
         std::fs::remove_file(&file).unwrap();
         assert_eq!(reveal_target(&saved, "blob:host/a"), Err("This file was moved or deleted.".into()));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc", &file).unwrap();
+            assert_eq!(reveal_target(&saved, "blob:host/a"), Err("This file was moved or deleted.".into()), "a symlink never reveals its target");
+            std::fs::remove_file(&file).unwrap();
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn cancelled_download_never_makes_a_later_save_unrevealable_or_wrong() {
+        let dir = std::env::temp_dir().join(format!("agentnet-cancel-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut destinations, mut saved) = (std::collections::HashMap::new(), Vec::new());
+        destinations.insert("blob:host/cancel".to_string(), dir.join("cancel.txt"));
+        assert_eq!(finish(&mut destinations, &mut saved, "blob:host/cancel", Some("Download cancelled.".into())), Err("Download cancelled.".into()));
+        assert!(destinations.is_empty() && saved.is_empty(), "a cancelled download releases its name and is never revealable");
+        let file = dir.join("save.txt");
+        std::fs::write(&file, b"x").unwrap();
+        destinations.insert("blob:host/save".to_string(), file.clone());
+        assert_eq!(finish(&mut destinations, &mut saved, "blob:host/save", None), Ok(()));
+        assert_eq!(reveal_target(&saved, "blob:host/save"), Ok(file));
+        assert!(reveal_target(&saved, "blob:host/cancel").is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

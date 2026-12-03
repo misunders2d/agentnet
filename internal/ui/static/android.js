@@ -31,7 +31,7 @@
         for (const byte of bytes) raw += String.fromCharCode(byte);
         await request(operation + ':chunk', { transfer, data: btoa(raw) });
       }
-      return await request(operation + ':finish', { transfer });
+      await request(operation + ':finish', { transfer });
     } catch (error) {
       await request(operation + ':cancel', { transfer }).catch(() => {});
       throw error;
@@ -96,9 +96,7 @@
       const response = await fetch(link.href);
       if (!response.ok) throw new Error('Could not read this attachment. Try Download again.');
       const blob = await response.blob();
-      const saved = await stage('export', blob, { name: link.download || 'attachment', mime: blob.type || 'application/octet-stream' });
-      // Android's picker chose the folder; opening the saved file is what Android allows.
-      if (saved?.saved && window.confirm('Saved ' + (link.download || 'attachment') + '. Open it?')) await request('export:open');
+      await stage('export', blob, { name: link.download || 'attachment', mime: blob.type || 'application/octet-stream' });
     })().catch(error => {
       window.alert(error.message || 'Could not save this attachment.');
     }).finally(() => { exporting = false; });

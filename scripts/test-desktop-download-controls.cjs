@@ -87,9 +87,9 @@ const cases = [
       assert.equal(await cancel.count(), 0, 'terminal cancellation removes Cancel');
       assert(await dismiss.isEnabled(), 'terminal cancellation enables Dismiss');
       assert.deepEqual(await page.evaluate(() => fixture.calls.map(call => call.name)), ['agentnet_download_blob', 'agentnet_cancel_download']);
+      assert.equal(await tray.getByRole('button', { name: 'Open folder' }).count(), 0, 'cancelled downloads offer no Open folder');
       await dismiss.focus(); await page.keyboard.press('Enter');
       assert.equal(await tray.count(), 0, 'keyboard Dismiss removes the finished tray');
-      assert.equal(await tray.getByRole('button', { name: 'Open folder' }).count(), 0, 'cancelled downloads offer no Open folder');
       // Open folder asks the native shell by download URL only; the shell picks the path it saved.
       await page.evaluate(() => window.__agentnetDownloadProgress({ url: 'blob:fixture/gone', name: 'gone.txt', state: 'saved' }));
       const started = Date.now();
