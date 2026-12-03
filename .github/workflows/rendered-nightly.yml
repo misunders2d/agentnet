@@ -13,8 +13,6 @@ jobs:
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -34,25 +32,36 @@ jobs:
           AGENTNET_ONBOARDING_RENDERED: '1'
           AGENTNET_TYPING_COMBINED: '1'
         run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update && sudo apt-get install -y ffmpeg; } # TestMediaSenderRendered
           tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
           npm install --prefix "$tooling" --ignore-scripts --no-audit --no-fund playwright@1.63.0
           "$tooling/node_modules/.bin/playwright" install --with-deps chromium firefox webkit
           export AGENTNET_PLAYWRIGHT="$tooling/node_modules/playwright"
           export AGENTNET_CHROMIUM="$(node -p 'require(process.env.AGENTNET_PLAYWRIGHT).chromium.executablePath()')"
           go test -c -o "$RUNNER_TEMP/ui.test" ./internal/ui
-          ci=$(grep -oE "'\^\(Test[^']*\)\\$'" .github/workflows/go.yml | tr -d "'" | paste -sd'|')
+          # Only go.yml's AGENTNET_RENDERED_RUN lists are excluded.
+          ci=$(grep 'AGENTNET_RENDERED_RUN:' .github/workflows/go.yml | grep -oE "'\^\(Test[^']*\)\\$'" | tr -d "'" | paste -sd'|')
           [ -n "$ci" ] || { echo "no AGENTNET_RENDERED_RUN list found in go.yml"; exit 1; }
           cd internal/ui
-          tests=$("$RUNNER_TEMP/ui.test" -test.list 'Rendered' | grep '^Test' | grep -vE "$ci")
+          # TestBrowserBackRendered already runs in go.yml's own Linux step.
+          tests=$("$RUNNER_TEMP/ui.test" -test.list 'Rendered' | grep '^Test' | grep -vE "$ci" | grep -vx TestBrowserBackRendered)
           [ -n "$tests" ] || { echo "no rendered tests left to run"; exit 1; }
-          failed=() skipped=()
+          passed=() skipped=() failed=()
           for t in $tests; do
             # Each test keeps the rendered steps' own 600-second bound.
             if ! "$RUNNER_TEMP/ui.test" -test.run "^$t\$" -test.count 1 -test.timeout 600s -test.v > "$RUNNER_TEMP/$t.log" 2>&1; then
               failed+=("$t"); cat "$RUNNER_TEMP/$t.log"
-            elif grep -q -- "--- SKIP: $t " "$RUNNER_TEMP/$t.log"; then skipped+=("$t")
+            elif grep -q -- "--- SKIP: $t " "$RUNNER_TEMP/$t.log"; then
+              case "$t" in
+                # These drive the retired bundled app (default.html/app.js), which no interface serves.
+                TestGroupReplyReceiverRendered) skipped+=("$t") ;; # old-app reply receiver at #receiver-summary
+                TestRemoteReplyReceiverRendered) skipped+=("$t") ;; # old-app remote reply receiver at #receiver-summary
+                TestExternalAgentUIRendered) skipped+=("$t") ;; # old-app external agent UI (app.js, lenses.js)
+                *) failed+=("$t"); echo "unexpected skip: $t"; cat "$RUNNER_TEMP/$t.log" ;;
+              esac
+            else passed+=("$t")
             fi
           done
-          echo "ran $(wc -w <<< "$tests"), skipped ${#skipped[@]}: ${skipped[*]}"
+          echo "passed ${#passed[@]}, skipped ${#skipped[@]}: ${skipped[*]}"
           echo "failed ${#failed[@]}: ${failed[*]}"
           [ ${#failed[@]} -eq 0 ]

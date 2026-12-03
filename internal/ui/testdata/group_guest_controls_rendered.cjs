@@ -340,7 +340,7 @@ if(variant==='agent-child'){
 
 
 // Bounded v32 qualification uses the actual current-source Comic module.
-if(variant==='v32-attention'||variant==='v32-landing'||variant==='v32-readonly'){
+if(variant==='v32-attention'){
  fixture.thread.guests=[];fixture.overview.group_invitations=[];
  fixture.thread.topics=[{id:'9'.repeat(32),title:'Sibling topic',state:'active',count:1,last_at:seed.thread.messages[0].at}];
  fixture.thread.messages=Array.from({length:180},(_,i)=>({id:(i+1).toString(16).padStart(32,'0'),lid:(i+1).toString(16).padStart(32,'0'),from:i%2?'aster/laptop':'brin/desktop',dir:i%2?'out':'in',kind:'message',body:i===179?'Selected warehouse context':'History turn '+i,at:new Date(Date.parse('2026-10-05T10:00:00Z')+i*1000).toISOString(),unread:false}));
@@ -349,17 +349,6 @@ if(variant==='v32-attention'||variant==='v32-landing'||variant==='v32-readonly')
  fixture.thread.messages.push({id:'9'.repeat(32),lid:'9'.repeat(32),kind:'message',dir:'in',from:'brin/desktop',topic:'9'.repeat(32),body:'Sibling stays unread',at:'2026-10-05T10:03:00Z',unread:true,attention:{rev:8,writer:'bbbbbbbb-bbbbbbbb-bbbbbbbb-bbbbbbbb'}});
  fixture.overview.dms[0].count=181;fixture.overview.dms[0].unread=1;
  fixture.attentionRevs={};
- if(variant==='v32-readonly')fixture.thread.guests=[{...${JSON.stringify(guest)},missing:0,shared:[fixture.thread.messages[177].lid]}];
-}
-if(variant.startsWith('v32-direct-')){
- const id='1'.repeat(32),peer='brin/desktop',key='bbbbbbbb-bbbbbbbb-bbbbbbbb-bbbbbbbb',author='eeeeeeee-eeeeeeee-eeeeeeee-eeeeeeee';
- fixture.overview.group_invitations=[];fixture.overview.dms=[];fixture.overview.agent_devices=[peer];
- fixture.overview.person.devices.push({address:'aster/other-laptop',fingerprint:author});
- const summary={id,peer,title:'Current direct work',last:'Direct running request',count:1,unread:0,state:'active'};
- const named=variant.includes('named'),target=named?{address:peer,fingerprint:key,agent_id:'a'.repeat(32)}:undefined;
- fixture.overview.threads=[summary];
- fixture.deviceThread={id,peer,key:{pinned:key},approved:true,topic:summary,messages:[{id,from:'aster/other-laptop',from_key:author,to:peer,dir:'out',kind:'question',body:'Direct running request',at:'2026-10-05T10:00:00Z',author:{label:'You',about:''},target,exec:{state:'running',host:peer,attempt:3},state:'delivered',actions:[]}]};
- fixture.followupStages=[];
 }
 
 let open;
@@ -375,15 +364,7 @@ if(variant==='gui-invite-labels'&&p==='/api/dm/agent/invite'){
  fixture.thread.agents.push(agent);return structuredClone(agent);
 }
 
-if(variant.startsWith('v32-direct-')&&p.startsWith('/api/thread?'))return structuredClone(fixture.deviceThread);
-if(variant.startsWith('v32-direct-')&&p==='/api/request/followup'){
- if(variant.endsWith('-android')&&!fixture.directFailed){fixture.directFailed=true;throw Error('Synthetic uncertain direct steering');}
- return {note:'Steering sent. Waiting for native acceptance.'};
-}
-if((variant==='v32-attention'||variant==='v32-landing')&&p.startsWith('/api/dm?')&&fixture.holdNextDM){
- fixture.holdNextDM=false;const snapshot=structuredClone(fixture.thread);return new Promise(resolve=>{window.finishV32DM=()=>resolve(snapshot);});
-}
-if((variant==='v32-attention'||variant==='v32-landing')&&p==='/api/act'){
+if(variant==='v32-attention'&&p==='/api/act'){
  if(!['read','unread'].includes(body.do))throw Error('Unexpected attention action');
  for(const m of fixture.thread.messages)if(body.ids.includes(m.id)){
   if(body.do==='unread'){const rev=(fixture.attentionRevs[m.id]||0)+1;fixture.attentionRevs[m.id]=rev;m.unread=true;m.attention={rev,writer:'aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa'};}
@@ -525,7 +506,7 @@ const manifest=await(await fetch(base+'skin.json')).json();
 if(manifest.document){const css=new CSSStyleSheet();css.replaceSync((await(await fetch(base+manifest.document)).text()).replaceAll('url(m/','url('+base+'m/'));document.adoptedStyleSheets=[css];}
 const shadow=document.querySelector('#skin').attachShadow({mode:'open'}),css=new CSSStyleSheet();css.replaceSync(await(await fetch(base+manifest.style)).text());shadow.adoptedStyleSheets=[css];
 const skinRoot=document.createElement('div');skinRoot.className='skin-root';shadow.append(skinRoot);const module=await import(base+manifest.entry);await module.mount(skinRoot,host);
-window.openGroup=()=>open(variant.startsWith('guest-events-')?fixture.thread.id:seed.thread.id,'conversation');window.v32Open=(id,kind,context)=>open(id,kind,context);window.v32Close=()=>open('');window.openFixtureMessage=id=>open(id,'message');window.reloadFixture=()=>changed?.({type:'change',seq:++fixture.overview.seq});
+window.openGroup=()=>open(variant.startsWith('guest-events-')?fixture.thread.id:seed.thread.id,'conversation');window.openFixtureMessage=id=>open(id,'message');window.reloadFixture=()=>changed?.({type:'change',seq:++fixture.overview.seq});
 window.disableInvite=()=>{Object.assign(fixture.overview.group_invitations[0],{can_cancel:false,can_refresh:false});changed?.({type:'change',seq:++fixture.overview.seq});};window.ready=true;
 if(new URL(location.href).searchParams.get('native')==='1'){
  const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))),sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -797,6 +778,24 @@ if(process.env.AGENTNET_ATTENTION_LABELS==='1'){
   assert.equal(await page.evaluate(()=>fixture.requests.some(r=>['/api/act','/api/dm/send','/api/dm/agent/ask','/api/operator/decide'].includes(r.path))),false,'viewing wording never resolves, approves, retries or sends');
   assert.deepEqual(await page.evaluate(()=>fixture.thread.messages.filter(m=>['held-question','needs-person'].includes(m.id)).map(m=>({id:m.id,state:m.state,actions:m.actions}))),[{id:'held-question',state:'held',actions:['accept','decline','approve']},{id:'needs-person',state:'needs_human',actions:['resolve','accept','reply']}],'request states and actual actions stay exact');
  }finally{await context.close();}
+ // Kept from the retired v32 journey: Mark unread by keyboard returns focus to
+ // its exact trigger, and Earlier messages keeps focus while history prepends.
+ {const {page,context}=await openCase('v32-attention');
+ try{
+  const id=(180).toString(16).padStart(32,'0'),row=page.locator('[data-mid="'+id+'"]');await row.scrollIntoViewIfNeeded();let menu;
+  if(width===390){const b=row.getByRole('button',{name:'Message actions',exact:true});await b.focus();await b.press('Enter');menu=page.getByRole('dialog');}
+  else{await row.hover();const b=row.getByRole('button',{name:'More actions',exact:true});await b.focus();await b.press('Enter');menu=page.getByRole('menu');}
+  const item=menu.getByRole(width===390?'button':'menuitem',{name:'Mark unread',exact:true});await item.focus();await item.press('Enter');await menu.waitFor({state:'hidden'});await settle(page);
+  const focused=await page.locator('#skin').evaluate(e=>{const a=e.shadowRoot.activeElement;return a?{tag:a.tagName,text:a.textContent,label:a.getAttribute('aria-label')}:null;});
+  assert(focused&&focused.tag==='BUTTON'&&(width===390?focused.text==='Message actions':focused.label==='More actions'),'closing keyboard Mark unread returns to its exact trigger');
+  const earlier=page.getByRole('button',{name:'Earlier messages',exact:true});await earlier.focus();await settle(page);
+  assert(await earlier.evaluate(e=>e===e.getRootNode().activeElement),'Earlier retains focus while more history remains');
+  const retained=page.locator('[data-mid]').first(),retainedID=await retained.getAttribute('data-mid'),beforeY=(await retained.boundingBox()).y;
+  await earlier.press('Enter');await settle(page);assert.equal(await earlier.count(),0);
+  const after=await page.locator('#skin').evaluate(e=>{const a=e.shadowRoot.activeElement;return a&&{tag:a.tagName,html:a.outerHTML};});
+  assert(after&&after.tag==='DIV'&&after.html.includes('data-mid="'+retainedID+'"'),'final Earlier activation focuses its retained visible row');
+  assert(Math.abs((await page.locator('[data-mid="'+retainedID+'"]').boundingBox()).y-beforeY)<=2,'final reveal retains scroll position');
+ }finally{await context.close();}}
  continue;
 }
 if(process.env.AGENTNET_GUEST_INLINE==='1'){
