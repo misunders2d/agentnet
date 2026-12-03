@@ -157,14 +157,13 @@ pub async fn agentnet_reveal_download(window: WebviewWindow, url: String) -> Res
     let Err(_) = tauri_plugin_opener::reveal_item_in_dir(&path) else { return Ok(()) };
     // The plugin's Linux fallback asks a portal for a URI where it needs a
     // file descriptor: open the validated folder with the AppImage-safe
-    // launchers (xdg-open, then gio open). Each returns once it hands off to
-    // the file manager; this async command waits off the UI thread.
+    // `gio open` (xdg-open can wait until the file manager closes). It
+    // returns once handed off; this async command waits off the UI thread.
     #[cfg(target_os = "linux")]
     if let Some(folder) = path.parent().and_then(|dir| Url::from_directory_path(dir).ok()) {
         let appdir = std::env::var("APPDIR").ok();
-        for mut cmd in crate::external::launchers(folder.as_str(), std::env::vars_os().collect(), appdir.as_deref()) {
-            if cmd.status().is_ok_and(|status| status.success()) { return Ok(()); }
-        }
+        let gio = crate::external::launchers(folder.as_str(), std::env::vars_os().collect(), appdir.as_deref()).pop();
+        if gio.is_some_and(|mut cmd| cmd.status().is_ok_and(|status| status.success())) { return Ok(()); }
         return Err("Couldn’t open this folder in your file manager.".into());
     }
     Err("Couldn’t open your file manager.".into())

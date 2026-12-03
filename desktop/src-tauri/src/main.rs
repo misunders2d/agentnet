@@ -150,11 +150,10 @@ fn main() {
                         } else if let DownloadEvent::Finished { url, success, .. } = event {
                             h.state::<Shell>().downloads.lock().unwrap().remove(url.as_str());
                             // Wry's Linux success flag is shared by all downloads: AgentNet's
-                            // own per-download callback settles those (download::finish).
-                            if !download::native_owned(url.as_str()) {
-                                let saved = h.state::<Shell>().download_destinations.lock().unwrap().remove(url.as_str());
-                                if let (true, false, Some(path)) = (success, cfg!(target_os = "linux"), saved) { download::remember(&h.state::<Shell>(), url.as_str(), path); }
-                            }
+                            // own per-download callback cleans up and reports those.
+                            if download::native_owned(url.as_str()) { return true; }
+                            let saved = h.state::<Shell>().download_destinations.lock().unwrap().remove(url.as_str());
+                            if let (true, false, Some(path)) = (success, cfg!(target_os = "linux"), saved) { download::remember(&h.state::<Shell>(), url.as_str(), path); }
                             if let Some(window) = h.get_webview_window("main") {
                                 download::notice(&window, url.as_str(), "", if success { "saved" } else { "failed" }, None);
                             }

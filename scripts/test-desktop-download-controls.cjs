@@ -35,7 +35,7 @@ const cases = [
           fixture.calls.push({ name, args });
           if (name === 'agentnet_download_blob') return new Promise((_resolve, reject) => { fixture.rejectDownload = reject; });
           if (name === 'agentnet_cancel_download') { fixture.rejectDownload('Download cancelled.'); return Promise.resolve(); }
-          if (name === 'agentnet_reveal_download') return args.url.endsWith('/gone') ? Promise.reject('The folder this file was saved to no longer exists.') : Promise.resolve();
+          if (name === 'agentnet_reveal_download') return args.url.endsWith('/gone') ? Promise.reject('The folder this file was saved to no longer exists.') : new Promise(resolve => { fixture.resolveReveal = resolve; });
           throw Error('Unexpected native IPC: ' + name);
         } };
       }, config.theme);
@@ -104,7 +104,14 @@ const cases = [
       for (const state of ['saved', 'failed']) {
         await page.evaluate(state => window.__agentnetDownloadProgress({ url: 'blob:fixture/' + state, name: state + '.txt', state, reveal: true }), state);
         assert.equal(await tray.getByRole('button', { name: 'Open folder', exact: true }).count(), state === 'saved' ? 1 : 0, `${state} Open folder`);
-        if (state === 'saved') { await tray.getByRole('button', { name: 'Open folder', exact: true }).click(); await tray.getByText('Saved to Downloads.', { exact: true }).waitFor({ timeout: 1100 }); }
+        if (state === 'saved') {
+          const open = tray.getByRole('button', { name: 'Open folder', exact: true });
+          await open.click(); await tray.getByText('Opening folder…', { exact: true }).waitFor({ timeout: 1100 });
+          assert(await open.isDisabled(), 'Open folder waits for the current request: an older result never overwrites a newer one');
+          await page.evaluate(() => fixture.resolveReveal());
+          await tray.getByText('Saved to Downloads.', { exact: true }).waitFor({ timeout: 1100 });
+          assert(await open.isEnabled(), 'Open folder is available again once the request settles');
+        }
         assert(await tray.getByRole('button', { name: 'Dismiss', exact: true }).isEnabled());
         await tray.getByRole('button', { name: 'Dismiss', exact: true }).click();
         assert.equal(await tray.count(), 0, `${state} Dismiss removes the terminal row`);

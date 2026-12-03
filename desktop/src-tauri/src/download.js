@@ -49,8 +49,8 @@
         // Only the native shell knows where it saved; it reveals no other path.
         const reveal = document.createElement('button'); reveal.textContent = 'Open folder'; item.node.insertBefore(reveal, item.close);
         reveal.onclick = () => {
-          item.status.textContent = 'Opening folder…';
-          void invoke('agentnet_reveal_download', { url }).then(() => { item.status.textContent = 'Saved to Downloads.'; }, error => { item.status.textContent = String(error || 'Couldn’t open the folder.'); });
+          reveal.disabled = true; item.status.textContent = 'Opening folder…'; // one request at a time: an older result never overwrites a newer one
+          void invoke('agentnet_reveal_download', { url }).then(() => { item.status.textContent = 'Saved to Downloads.'; }, error => { item.status.textContent = String(error || 'Couldn’t open the folder.'); }).finally(() => { reveal.disabled = false; });
         };
       }
       if (item.lease) { revoke(item.lease); item.lease = null; }
