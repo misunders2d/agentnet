@@ -35,34 +35,44 @@ const act = (page, what, ids) => page.evaluate(async ([what, ids]) => (await fet
       await badge.waitFor({ timeout: 5000 });
       assert.equal((await badge.innerText()).trim(), '3', tag + ': count of unmuted unread');
       assert.equal(await chats.getAttribute('aria-description'), '3 unread', tag + ': spoken count, name still Chats');
-      if (!phone) await chats.click(); // show the list again to open Bob
-      // Input to the count leaving, measured in the page frame by frame.
-      await page.evaluate(() => {
-        const w = window.__mel889 = {};
-        addEventListener('pointerdown', () => { w.t0 = performance.now(); }, { capture: true, once: true });
-        const tick = () => { const b = document.getElementById('skin')?.shadowRoot?.querySelector('[data-part=chats-unread]'); if (w.t0 && (!b || b.textContent.trim() === '')) w.ms = performance.now() - w.t0; else requestAnimationFrame(tick); };
-        requestAnimationFrame(tick);
-      });
-      await rows.filter({ hasText: 'Bob' }).first().click();
-      const ms = await page.waitForFunction(() => window.__mel889.ms, null, { timeout: 3000 }).then((h) => h.jsonValue());
-      assert.ok(ms < 1100, tag + ': reading cleared the count in ' + ms + ' ms');
-      timings.push(tag + ' read-clears-count ' + ms.toFixed(0) + 'ms');
-      if (phone) await page.goBack().catch(() => {});
-      else await chats.click();
-      await badge.waitFor();
+      if (!phone) {
+        await chats.click(); // show the list again to open Bob
+        // Desktop keeps the rail in view: input to the count becoming the
+        // muted dot, measured in the page frame by frame.
+        await page.evaluate(() => {
+          const w = window.__mel889 = {}, root = () => document.getElementById('skin')?.shadowRoot;
+          addEventListener('pointerdown', () => { w.t0 = performance.now(); }, { capture: true, once: true });
+          const tick = () => { const b = root()?.querySelector('[data-part=chats-unread]'); if (w.t0 && b && b.hasAttribute('data-muted') && b.getBoundingClientRect().width > 0) w.ms = performance.now() - w.t0; else requestAnimationFrame(tick); };
+          requestAnimationFrame(tick);
+        });
+        await rows.filter({ hasText: 'Bob' }).first().click();
+        const ms = await page.waitForFunction(() => window.__mel889.ms, null, { timeout: 3000 }).then((h) => h.jsonValue());
+        assert.ok(ms < 1100, tag + ': reading turned the count into the dot in ' + ms + ' ms');
+        timings.push(tag + ' read-count-to-dot ' + ms.toFixed(0) + 'ms');
+        await chats.click(); // collapse again
+      } else {
+        // The phone's open chat covers the tabs: read Bob, go Back to chats,
+        // and check the tab once the card has left.
+        await rows.filter({ hasText: 'Bob' }).first().tap();
+        await page.getByRole('button', { name: 'Back to chats', exact: true }).tap();
+        await page.waitForFunction(() => !document.getElementById('skin')?.shadowRoot?.querySelector('[data-card]'), null, { timeout: 3000 });
+      }
+      await badge.waitFor({ state: 'visible' });
       assert.equal(await badge.getAttribute('data-muted'), '', tag + ': muted-only unread is a dot');
+      assert.ok(await badge.isVisible(), tag + ': dot visible');
       assert.equal(await chats.getAttribute('aria-description'), 'Unread in muted chats', tag + ': spoken dot');
       if (shots) await page.screenshot({ path: path.join(shots, 'chatsbadge-' + skin + '-' + width + '-dot.png') });
       // Another device reads Carol: only the server changes.
       assert.equal(await act(page, 'read', carol), 200, tag + ': remote read');
       await badge.waitFor({ state: 'detached', timeout: 5000 });
+      assert.ok(await chats.isVisible(), tag + ': Chats item in view, without a badge');
       assert.equal(await chats.getAttribute('aria-description'), null, tag + ': no description when nothing is unread');
       if (shots) await page.screenshot({ path: path.join(shots, 'chatsbadge-' + skin + '-' + width + '-clear.png') });
       assert.deepEqual(errors, [], tag + ': page errors');
       await ctx.close();
     }
     console.log(timings.join('\n'));
-    console.log('chats badge rendered PASS: Comic and Office at 1280 (collapsed list) and 390 — count, cleared by reading, muted-only dot, cleared by a read elsewhere');
+    console.log('chats badge rendered PASS: Comic and Office at 1280 (collapsed list) and 390 (after Back to chats) — count, reading leaves the muted-only dot, a read elsewhere clears it');
   } finally {
     await browser.close();
   }

@@ -538,17 +538,20 @@ the folder's unread badge so it stays visible with the chat list out of view
 Outbox rail badges (same shape, always shown) and
 the overview's `alert_total`/`unread_total`, the totals behind the app badge
 that local reads and other devices' reads already move. No new count or
-store. The Chats item (desktop rail and phone tab, one `App.tsx`, so every
-skin) shows `alert_total` (99+ above 99); when only muted chats are unread,
+store. The Chats item (desktop rail and phone tab, one `App.tsx`, so the
+built-in skins Comic and Office and overlay skins; standalone skins draw their
+own rail and get it through a separate agentnet-skins change) shows `alert_total` (99+ above 99); when only muted chats are unread,
 a small dot; nothing when both totals are zero or unknown. The count is
 spoken as the item's `aria-description` ("3 unread"), so its accessible
-name stays "Chats" for every script and skin that finds it by name.
+name stays "Chats" for scripts and skins that find it by name.
 
 `TestChatsBadgeRendered` (`chatsbadge_rendered.cjs`, Chromium, Comic and
 Office at 1280 with the list collapsed and at 390): count 3 and the description
-"3 unread"; opening the chat clears the count, measured in the page from pointer
-down to the frame without it, 191–487 ms; muted-only unread leaves the dot
-("Unread in muted chats"); a read posted to the daemon by a plain
+"3 unread"; at 1280 opening the chat turns the count into the muted-only dot
+in view, measured in the page from pointer down to the frame with the dot,
+621–644 ms; at 390 the open chat covers the tabs, so the check taps Back to
+chats, waits for the card to leave and finds the dot visible with its
+description ("Unread in muted chats"); a read posted to the daemon by a plain
 `fetch`, bypassing the app's store (so the page only hears the change, as
 with another device's read), removes the dot. It failed on the
 previous bundle (no badge). Gaps: installed app on Windows/macOS, Android
