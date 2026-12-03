@@ -8,6 +8,7 @@ export interface JournalEntry {
 }
 export function readPending(storage: Pick<Storage,"getItem">, workspace: string): JournalEntry[];
 export function saveBatch(storage: Pick<Storage,"getItem"|"setItem">, workspace: string, entries: JournalEntry[]): string[];
+export function attachPreviews(storage: Pick<Storage,"getItem"|"setItem">, workspace: string, stages: Record<string,string>): void;
 export function acknowledge(storage: Pick<Storage,"getItem"|"setItem">, workspace: string, id: string): void;
 export function recordFailure(storage: Pick<Storage,"getItem"|"setItem">, workspace: string, id: string, error: string): void;
 export function onJournalChange(fn: () => void): () => void;

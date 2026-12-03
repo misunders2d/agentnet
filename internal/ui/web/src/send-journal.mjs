@@ -38,6 +38,20 @@ export function saveBatch(storage, workspace, entries) {
   write(storage, workspace, pending);
   return added; // only these new records belong to an aborted preparation
 }
+// A link preview found after Send joins its batch's requests in one write,
+// before any of them is submitted, so each submit still matches its record.
+// Answers and device sends take no preview; a request that already failed or
+// already carries one is never changed.
+const previewEndpoints = new Set(["/api/dm/send", "/api/dm/agent/ask", "/api/request/followup"]);
+export function attachPreviews(storage, workspace, stages) {
+  const pending = readPending(storage, workspace), ids = Object.keys(stages);
+  for (const id of ids) {
+    const e = pending.find(x => x.id === id);
+    if (!e || e.error !== undefined || e.request.preview_file !== undefined || !previewEndpoints.has(e.endpoint) || typeof stages[id] !== "string" || !stages[id])
+      throw new Error("Cannot add a preview to this saved send.");
+  }
+  write(storage, workspace, pending.map(e => ids.includes(e.id) ? { ...e, request: { ...e.request, preview_file: stages[e.id] } } : e));
+}
 export function acknowledge(storage, workspace, id) {
   write(storage, workspace, readPending(storage, workspace).filter(e => e.id !== id));
 }
