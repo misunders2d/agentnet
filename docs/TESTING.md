@@ -1,0 +1,77 @@
+# Testing AgentNet
+
+[AGENTS.md](../AGENTS.md) (working rules) states the test and release-gate
+rules in short. This file holds the mechanics, and the original full wording
+moved here from AGENTS.md: quick checks while working, the full race suite and
+its partitions, CI, and how to run the release gates.
+
+## While working
+
+- `scripts/test-focus.sh --list` lists areas; `scripts/test-focus.sh AREA`
+  runs one area's focused tests in seconds, without the race detector. Extra
+  arguments go to `go test` (for example `-v`). Areas name test files, so a
+  new test in those files joins its area.
+- `scripts/check-changed.sh [BASE]` checks what changed since the merge base
+  of BASE (default `origin/main`, else `HEAD~1`), working tree included:
+  `gofmt -l` and `go vet` on the changed Go, `staticcheck` when installed,
+  `go test ./internal -run TestArch`, then `scripts/check-god-files.sh`.
+  CI's Linux native job runs it against the pull request's base branch, and
+  only the architecture test on other runs.
+- `scripts/check-god-files.sh [BASE]` fails when one of the largest files
+  (listed in the script) gains lines: put new code in a focused file beside it.
+  `ALLOW_GOD_FILE_GROWTH=1` reports growth without failing; use it only for a
+  growth the change's description justifies.
+- `internal/arch_test.go` keeps the package boundaries: protocol, envelope and
+  identity import none of client, hub and ui; hub imports neither client nor
+  ui (internal/ui/static, the page bundle it serves, is allowed); no
+  production Go names the retired `app.js`.
+
+## Full suite and partitions
+
+These are the full-suite mechanics moved from AGENTS.md, unchanged:
+
+- Tests: `go vet ./...`, `scripts/race-shard.sh others`, and all client
+  partitions `scripts/race-shard.sh client-K 28` for K=0 through 27 (owner-approved
+  November 30, 2026; 24 from November 9 outgrew the bound with v0.11.15). The script derives the current test list and keeps every race package at 600 seconds.
+  `others` runs the remaining packages first, then isolates `internal/ui` in
+  three sequential partitions (owner-approved October 22, 2026). Focused UI
+  reruns use `scripts/race-shard.sh ui-0`, `ui-1` and `ui-2`; UI always has
+  three partitions, independent of the client count.
+  CI runs `others` as two parallel jobs: `others-0` (the remaining packages
+  and both cmd partitions) and `others-1` (the three UI partitions); together
+  they run exactly `others`. CI's native job runs `go test` while
+  `native-rendered` runs the browser-rendered checks on the same three OSes.
+  The older four/six/twelve/eighteen/twenty-four partitions outgrew that bound; do not reuse their
+  obsolete duration estimates or raise timeouts to make a run fit. Retain passing
+  unchanged partitions when correcting a failure. Native Windows client
+  qualification uses `bash scripts/native-client-shard.sh K 6` for K=0 through
+  5, each on its own Windows runner, separately from other packages, at the
+  existing 1800-second bound. The script derives the platform's complete parent
+  list and assigns disjoint exact-name selections. Three alphabet bands sharing
+  one runner exhausted that bound through disk/process contention; do not
+  co-locate those test processes or raise timeouts. Retain every case when
+  splitting selections, without changing individual timeouts.
+  Platform-specific and opt-in skips must not be reported as executed tests.
+  Add a focused regression for every bug. Tests that need a real model or
+  infrastructure are opt-in (`AGENTNET_LIVE=claude`, `scripts/hub-container-test.sh`).
+
+## Release gates: how to run them
+
+The rules are in AGENTS.md. The mixed-version gate in full, unchanged:
+
+- **Mixed-version gate, required before every release** ("older apps must not
+  impede others"): `TestMixedVersion` (itest/mixedversion_test.go) runs real
+  programs: a relay built from this source as the next release (latest-only
+  policy on), devices on this source, and devices on the newest published
+  release tag below HEAD (v0.8.16 for v0.8.17), built from that tag. It checks
+  that suspension of outdated devices leaves the others' DMs and groups
+  undisturbed and nothing loops, and that an update by hand delivers the
+  backlog. Run it locally with `git fetch --tags` then
+  `go test ./itest -run TestMixedVersion -v -count=1` (about a minute; the tag
+  build is cached in the user cache directory, `AGENTNET_COMPAT_CACHE`
+  overrides; `AGENTNET_MIXED_TAG=vX.Y.Z` tries another published release).
+  Without the tag it skips, and a skip is not a pass. CI's Linux native job
+  checks out full history with tags and sets `AGENTNET_REQUIRE_COMPAT=1`, which
+  makes a missing tag a failure.
+
+The skins gate's steps are in AGENTS.md ("Skins gate").

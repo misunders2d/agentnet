@@ -1,13 +1,3 @@
-// Package ui serves the local messenger: a conversation-first web page on a
-// loopback address, backed by a Provider.
-//
-// The daemon hosts it over the installation's real data (`agentnet daemon
-// --ui`, live.go): threads, sends and decisions go through the client's
-// existing operations and rules. `agentnet ui --demo` serves the same page
-// over invented data (fixture.go) for trying it out and for tests.
-//
-// The page gets changes pushed over one server-sent event stream that carries
-// only a change counter; it never polls and events never carry content.
 package ui
 
 import (

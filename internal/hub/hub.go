@@ -1,5 +1,3 @@
-// Package hub is the AgentNet Hub service: enrollment, directory, and an
-// end-to-end-encrypted store-and-forward mailbox with push delivery.
 package hub
 
 import (

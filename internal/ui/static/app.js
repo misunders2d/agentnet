@@ -1,3 +1,4 @@
+// RETIRED: not served (see internal/ui/server_test.go); do not copy or add production refs.
 // AgentNet messenger page. Text from anyone is inserted as text nodes only.
 // Every change goes through the server's actions, which use the same client
 // operations and rules as the command line; the page decides nothing itself.

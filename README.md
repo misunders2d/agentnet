@@ -428,7 +428,7 @@ agentnet ask --reply-receiver session:HANDLE bob/desk "Check the report."
 ```
 
 Use IDs returned by the actual catalogs. See the
-[handoff's contracts](docs/HANDOFF.md#2-core-invariants--product-contracts),
+[product rules](AGENTS.md#product-rules-that-code-must-keep),
 [question/task execution rules](docs/revival/M4.md), and
 [installation guide](docs/revival/INSTALL.md) for exact per-harness setup.
 The harness's own permissions still govern every run. AgentNet workers do
