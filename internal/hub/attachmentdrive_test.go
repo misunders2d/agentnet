@@ -928,8 +928,8 @@ func TestRelayAttachmentDriveAlertPushesOptedInAdmins(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if calls := push.calls(); len(calls) != 1 || calls[0].payload.Notice != "relay_storage" {
-		t.Fatalf("admin push: %+v", calls)
+	if calls := push.calls(); len(calls) != 1 || calls[0].payload.Notice != "relay_storage" || calls[0].topic != "" {
+		t.Fatalf("admin push (no Topic, so nothing replaces it offline): %+v", calls)
 	}
 	// A restart loads the saved incident: the same outage is not pushed again.
 	d.mu.Lock()

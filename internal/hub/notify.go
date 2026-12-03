@@ -515,6 +515,9 @@ func (n *notifier) dispatch(ctx context.Context, address string, now time.Time) 
 	if channels := distinctChannels(send); len(channels) == 1 && channels[0] != "" {
 		payload.Channel, topic = channels[0], channels[0]
 	}
+	if payload.Notice == "relay_storage" || payload.Notice == "admin_notices" {
+		topic = "" // no Topic header: a later push must not replace a Drive warning waiting at the push service
+	}
 	body, _ := json.Marshal(payload)
 	sendCtx, cancel := context.WithTimeout(ctx, pushTimeout)
 	status, retryAfter, err := n.send(sendCtx, sub, body, topic)
@@ -561,17 +564,16 @@ func (n *notifier) allowed(address string, a alert, now time.Time) (bool, error)
 		err = st.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM notify_prefs p JOIN device_admin_notices n ON n.recipient=p.address WHERE p.address=? AND p.enabled=1 AND n.id=? AND n.person=? AND n.fingerprint=?)`, address, a.lastMsg, device.Person, device.Public.Fingerprint()).Scan(&allowed)
 		return allowed, err
 	}
-	if a.sender == relayStoragePushSender { // still an admin, still the same incident
-		alert, _ := n.h.attachmentDriveAlert()
+	if a.sender == relayStoragePushSender { // still an admin, still the saved incident
 		g, err := st.agent(address)
 		if errors.Is(err, errNotFound) {
 			return false, nil
 		}
-		if err != nil || !g.Admin || g.Revoked || g.Pending || alert == "" || alert != a.lastMsg {
+		if err != nil || !g.Admin || g.Revoked || g.Pending {
 			return false, err
 		}
 		var enabled bool
-		err = st.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM notify_prefs WHERE address=? AND enabled=1)`, address).Scan(&enabled)
+		err = st.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM notify_prefs WHERE address=? AND enabled=1) AND EXISTS(SELECT 1 FROM relay_attachment_drive WHERE id=1 AND alert=? AND alert!='')`, address, a.lastMsg).Scan(&enabled)
 		return enabled, err
 	}
 	var enabled bool
