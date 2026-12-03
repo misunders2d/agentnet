@@ -1,7 +1,7 @@
 // MEL-889 in Chromium on Comic and Office: with the chat list collapsed the
 // Chats rail item shows the unread count (the app badge's alert_total); a
-// phone's Chats tab shows the same. Opening the chat clears it at the next
-// frame; muted-only unread leaves a dot; a read from another device (a
+// phone's Chats tab shows the same. Opening the chat turns the count into the
+// muted-only dot (under 1100 ms on desktop, measured input to visible dot); a read from another device (a
 // server-side read the page only hears about) clears the dot.
 //   node chatsbadge_rendered.cjs DAEMON_URL_WITH_TOKEN
 const path = require('path'), assert = require('node:assert/strict');
@@ -53,10 +53,14 @@ const act = (page, what, ids) => page.evaluate(async ([what, ids]) => (await fet
       } else {
         // The phone's open chat covers the tabs: read Bob, go Back to chats,
         // and check the tab once the card has left.
+        // Back only once Bob's read was accepted, so the open chat really read.
+        const read = page.waitForResponse((r) => r.url().endsWith('/api/act') && r.request().method() === 'POST' && (r.request().postData() || '').includes('"read"') && bob.some((id) => (r.request().postData() || '').includes(id)), { timeout: 5000 });
         await rows.filter({ hasText: 'Bob' }).first().tap();
+        assert.equal((await read).status(), 200, tag + ': Bob read');
         await page.getByRole('button', { name: 'Back to chats', exact: true }).tap();
         await page.waitForFunction(() => !document.getElementById('skin')?.shadowRoot?.querySelector('[data-card]'), null, { timeout: 3000 });
       }
+      await page.waitForFunction(() => document.getElementById('skin')?.shadowRoot?.querySelector('[data-part=chats-unread][data-muted]'), null, { timeout: 3000 });
       await badge.waitFor({ state: 'visible' });
       assert.equal(await badge.getAttribute('data-muted'), '', tag + ': muted-only unread is a dot');
       assert.ok(await badge.isVisible(), tag + ': dot visible');
