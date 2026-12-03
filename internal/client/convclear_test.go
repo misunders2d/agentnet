@@ -692,25 +692,32 @@ func TestDeletedMyAgentsRoomIsReused(t *testing.T) {
 	}
 }
 
-// Where older code made a second "My agents" room after a deletion, the
-// oldest listed room is the room; the oldest deleted one only when every
-// room is deleted.
-func TestMyAgentsRoomInPrefersListed(t *testing.T) {
+// Where older code made a second "My agents" room, the oldest by signed
+// creation time (then ID) is the room, deleted here or not, so deleting or
+// restoring a duplicate never moves it (MEL-848). The signed root decides:
+// an older group renamed "My agents" is not the room; a room with a person
+// added still is.
+func TestMyAgentsRoomInByCreationOnly(t *testing.T) {
 	me := PersonInfo{Person: "p"}
 	room := func(id string, created int64, deleted bool) ConversationInfo {
-		return ConversationInfo{ID: id, Kind: protocol.ConvKindGroup, Title: MyAgentsRoomTitle, Members: []PersonInfo{me}, Created: created, Deleted: deleted}
+		return ConversationInfo{ID: id, Kind: protocol.ConvKindGroup, Title: MyAgentsRoomTitle, Members: []PersonInfo{me}, Created: created, Deleted: deleted, rootTitle: MyAgentsRoomTitle, rootPerson: "p"}
 	}
 	a, b := room("a", 1, true), room("b", 2, false)
-	if got := MyAgentsRoomIn([]ConversationInfo{b, a}, "p"); got != "b" {
-		t.Fatalf("an older deleted room against a listed one: %s", got)
+	for _, deleted := range [][2]bool{{true, false}, {false, true}, {true, true}, {false, false}} {
+		a.Deleted, b.Deleted = deleted[0], deleted[1]
+		if got := MyAgentsRoomIn([]ConversationInfo{b, a}, "p"); got != "a" {
+			t.Fatalf("deleted %v: %s", deleted, got)
+		}
 	}
-	b.Deleted = true
-	if got := MyAgentsRoomIn([]ConversationInfo{b, a}, "p"); got != "a" {
-		t.Fatalf("every room deleted: %s", got)
+	tie := room("0", 1, false)
+	if got := MyAgentsRoomIn([]ConversationInfo{a, tie}, "p"); got != "0" {
+		t.Fatalf("same second, lower ID: %s", got)
 	}
-	a.Deleted, b.Deleted = false, false
-	if got := MyAgentsRoomIn([]ConversationInfo{b, a}, "p"); got != "a" {
-		t.Fatalf("both listed: %s", got)
+	renamed := room("00", 0, false)
+	renamed.rootTitle = "Other"
+	a.Members = append(a.Members, PersonInfo{Person: "q"})
+	if got := MyAgentsRoomIn([]ConversationInfo{renamed, b, a}, "p"); got != "a" {
+		t.Fatalf("renamed look-alike or added person moved the room: %s", got)
 	}
 }
 

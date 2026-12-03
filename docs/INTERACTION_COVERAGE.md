@@ -361,7 +361,7 @@ list, membership hash unchanged, others keep it, a repeat refuses, a turn
 brings it back); `TestDeletedMyAgentsRoomIsReused` (client: My agents
 deleted with a message and empty is still the room the next ask gets, still
 the built-in group, and a turn brings it back; creating "My agents" while
-it is deleted returns the same room and no second one); `TestMyAgentsRoomInPrefersListed`
+it is deleted returns the same room and no second one); `TestMyAgentsRoomInByCreationOnly`
 (client: of two rooms, the listed one over an older deleted one; the oldest
 when all are listed or all deleted); `TestDeletedEmptyChatsOnOwnDevices`
 (client: an empty group and My agents deleted on the laptop leave the list on
@@ -393,6 +393,28 @@ skins gate (agentnet-skins `npm test` against the candidate) must be rerun
 before release for the new overview field.
 Not rerun: the rendered latency suite (web code unchanged this round); not
 checked on the real installed app or Android.
+
+MEL-848 (follow-up to MEL-842): the room keeps one ID, as Telegram's Saved
+Messages and Slack's self-DM keep theirs. Go `MyAgentsRoomIn` and the engine's
+overview read the group's signed root (created by this person as "My agents")
+and that they still belong, not its current title or members (a recovered
+person's earlier ID counts as theirs, as members already do). The root is the
+same on every own device and agent host, so no new sync: adding a person keeps
+the room built in (rename and leave still refused), and renaming another group
+"My agents" does not move it. Evidence: `TestMyAgentsRoomCannotBeRenamedOrLeft`
+(client: older group renamed, person added, a device linked afterwards finds
+the same room) and `TestBrowserConversationDeletionMatchesGo` (browser engine:
+renamed older group, person added, a room waiting for its context); both fail
+on the old rule. The oldest room by signed creation time (then ID) wins,
+deleted here or not, so deleting or restoring a duplicate never moves it
+(`TestMyAgentsRoomInByCreationOnly`); this replaces the listed-over-deleted
+preference above. A room whose verified head is ahead of its decryptable
+context stays the room on both hosts. The web `myAgentsRoomId` is just
+`overview.my_agents`. Owner decision (2026-12-03): the original room stays
+the agents' room forever, also after a person is added (they see agent talk
+from then on); people moved by the new rule (a renamed look-alike, a room
+with a person added, a room renamed away before v0.11.13) are accepted. No
+synced pin or adopt-once migration.
 
 ## MEL-856 grouped photos, videos and files — unreleased, November 27, 2026
 
