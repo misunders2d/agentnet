@@ -1141,6 +1141,10 @@ const ReasonSelfConsented = "self_consented"
 // local notice, never a request or permission. Resolve dismisses it here.
 const ReasonDeviceAdmin = "device_admin"
 
+// ReasonRelayStorage is the relay's attachment storage alert, shown to
+// admins until it is fixed: Why says what happened, Excerpt names the fix.
+const ReasonRelayStorage = "relay_storage"
+
 // ConvItem is a conversation item waiting for the person
 // (client.ConvReview); Reason is one of client.ReviewAwaiting,
 // ReviewNeedsHuman, ReviewInterrupted, ReviewInvite or ReviewHeldTurn, and Conv is the

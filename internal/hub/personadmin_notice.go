@@ -26,6 +26,9 @@ CREATE INDEX device_admin_notice_recipient ON device_admin_notices(recipient, se
 `
 const deviceAdminPushSender = "@device-admin"
 
+// relayStoragePushSender queues the attachment storage alert (attachmentdrive.go).
+const relayStoragePushSender = "@relay-storage"
+
 // One durable notice per current device, in the role-change transaction.
 // Push uses the existing subscription/scheduler and global opt-in; this
 // security notice is independent of DM sender permissions and chat mutes.

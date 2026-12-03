@@ -59,6 +59,11 @@ type relayDrive struct {
 	consent       *relayDriveConsent
 	state, notice string
 	storageFull   bool
+	// alert is what every admin device is told (stream.go, notify.go):
+	// "reconnect", "full", "paused" or "" once a run succeeds. Unknown
+	// until the first run after a start, so a restart clears nothing.
+	alert      string
+	alertKnown bool
 	progress      drivecontract.RelayMigration
 	wake          chan struct{}
 	cancel        context.CancelFunc
@@ -532,7 +537,39 @@ func (h *Hub) disconnectAttachmentDrive(ctx context.Context) error {
 		return err
 	}
 	d.consent, d.state, d.notice = nil, "local", ""
+	h.setDriveAlert("")
 	return nil
+}
+
+// setDriveAlert records what admins are told, with d.mu held, and wakes
+// their streams; a new problem also queues opted-in Web Push for them.
+func (h *Hub) setDriveAlert(kind string) {
+	d := h.attachmentDrive
+	if d.alertKnown && d.alert == kind {
+		return
+	}
+	d.alert, d.alertKnown = kind, true
+	if kind != "" {
+		now := time.Now()
+		if _, err := h.store.db.Exec(`INSERT INTO notify_pending(address,channel,sender,gen,count,last_msg,due_ms,expires_ms)
+ SELECT a.address, '', ?, 1, 1, ?, ?, ? FROM agents a WHERE a.admin=1 AND a.revoked_at IS NULL AND a.pending_person IS NULL AND EXISTS(SELECT 1 FROM notify_prefs p WHERE p.address=a.address AND p.enabled=1) AND EXISTS(SELECT 1 FROM push_subs s WHERE s.address=a.address)
+ ON CONFLICT(address,channel,sender) DO UPDATE SET gen=gen+1,count=count+1,last_msg=excluded.last_msg,expires_ms=excluded.expires_ms`, relayStoragePushSender, kind, now.Add(notifyGrace).UnixMilli(), now.Add(notifyLifetime).UnixMilli()); err != nil {
+			h.cfg.Logf("attachment storage alert push: %v", err)
+		}
+		h.notifier.wake()
+	}
+	h.streams.notifyAll()
+}
+
+// attachmentDriveAlert is the current alert and whether it is known yet.
+func (h *Hub) attachmentDriveAlert() (string, bool) {
+	d := h.attachmentDrive
+	if d == nil {
+		return "", false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.alert, d.alertKnown || !d.configured
 }
 
 func (h *Hub) storeCompleteAttachment(id string) error {
@@ -642,6 +679,16 @@ func (h *Hub) runAttachmentDrive(ctx context.Context) {
 			}
 		} else {
 			d.state, d.notice = "connected", ""
+		}
+		switch { // a temporary provider failure retries by itself: no alert
+		case d.state == "needs_reconnect":
+			h.setDriveAlert("reconnect")
+		case d.storageFull:
+			h.setDriveAlert("full")
+		case err == nil && failed > 0, errors.Is(err, gdrive.ErrChecksumUnavailable) || errors.Is(err, gdrive.ErrCiphertext) || errors.Is(err, gdrive.ErrMissing):
+			h.setDriveAlert("paused")
+		case err == nil:
+			h.setDriveAlert("")
 		}
 		d.mu.Unlock()
 		if errors.Is(err, gdrive.ErrOffline) && ctx.Err() == nil {

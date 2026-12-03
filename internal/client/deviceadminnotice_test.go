@@ -117,3 +117,55 @@ func TestDeviceAdminNoticeUsesSharedPreviewMaskOnce(t *testing.T) {
 		}
 	}
 }
+
+// MEL-837: the relay's attachment storage alert notifies once, clears when
+// the relay says it is fixed, and neither a restart nor the relay sending
+// the same state again on reconnect brings it back.
+func TestRelayStorageAlertNotifiesOnceAndStaysCleared(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.db")
+	st, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alerts := []string{}
+	a := &Agent{store: st, Address: "owner/laptop", changes: newChangeFeed(), Logf: t.Logf, wakeWorker: func() {}, notify: func(title, body string, _ []string, _ func()) error { alerts = append(alerts, body); return nil }}
+	send := func(alert string) {
+		t.Helper()
+		if err := a.dispatch(context.Background(), "relay_storage", `{"alert":"`+alert+`"}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restart := func() {
+		t.Helper()
+		st.db.Close()
+		if st, err = openStore(path); err != nil {
+			t.Fatal(err)
+		}
+		a.store = st
+	}
+	send("reconnect")
+	send("reconnect") // catch-up after a reconnect
+	text, action, _, ok := a.RelayStorageAlert()
+	if !ok || action != "Reconnect Google Drive" || !strings.Contains(text, "Google Drive") {
+		t.Fatalf("alert: %q %q %v", text, action, ok)
+	}
+	a.notifyRelayStorageAlert()
+	restart()
+	a.notifyRelayStorageAlert()
+	if len(alerts) != 1 || alerts[0] != text {
+		t.Fatalf("alerts: %+v", alerts)
+	}
+	send("")
+	restart()
+	send("")
+	a.notifyRelayStorageAlert()
+	if _, _, _, ok := a.RelayStorageAlert(); ok || len(alerts) != 1 {
+		t.Fatalf("cleared alert came back: %v %+v", ok, alerts)
+	}
+	send("full") // a new problem is told again
+	a.notifyRelayStorageAlert()
+	if len(alerts) != 2 {
+		t.Fatalf("new problem not told: %+v", alerts)
+	}
+	st.db.Close()
+}

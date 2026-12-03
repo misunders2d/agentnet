@@ -506,6 +506,9 @@ func (n *notifier) dispatch(ctx context.Context, address string, now time.Time) 
 		if a.sender == deviceAdminPushSender {
 			payload.Notice = "device_admin"
 		}
+		if a.sender == relayStoragePushSender {
+			payload.Notice = "relay_storage"
+		}
 	}
 	topic := "summary"
 	if channels := distinctChannels(send); len(channels) == 1 && channels[0] != "" {
@@ -556,6 +559,12 @@ func (n *notifier) allowed(address string, a alert, now time.Time) (bool, error)
 		var allowed bool
 		err = st.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM notify_prefs p JOIN device_admin_notices n ON n.recipient=p.address WHERE p.address=? AND p.enabled=1 AND n.id=? AND n.person=? AND n.fingerprint=?)`, address, a.lastMsg, device.Person, device.Public.Fingerprint()).Scan(&allowed)
 		return allowed, err
+	}
+	if a.sender == relayStoragePushSender { // still an admin, still the alert
+		kind, _ := n.h.attachmentDriveAlert()
+		var allowed bool
+		err := st.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM notify_prefs p JOIN agents g ON g.address=p.address WHERE p.address=? AND p.enabled=1 AND g.admin=1 AND g.revoked_at IS NULL)`, address).Scan(&allowed)
+		return allowed && kind != "" && kind == a.lastMsg, err
 	}
 	var enabled bool
 	var fp string

@@ -277,6 +277,7 @@ func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
 	var liveSeq, adminNoticeCursor int64
 	var syncInFlight [syncStreamWindow]string
 	sentRelease := int64(-1) // the release is sent on connect and when it changes
+	sentDrive, sentDriveKind, sentDriveGen := "\x00", "\x00", int64(-1)
 	sentMembers := int64(-1) // so is the member list
 	sentAgain := int64(-1)   // as of this look-again generation
 	var sentMembersSum, sentTeamsSum [sha256.Size]byte
@@ -287,6 +288,20 @@ func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
 		if _, required := h.updateRequired(version); required { // on connect, or its grace ended meanwhile
 			h.holdSuspended(ctx, sub, version, ping, lease, write)
 			return
+		}
+		// Admins hear the relay's attachment storage alert on connect and
+		// when it changes (attachmentdrive.go); a role change re-checks.
+		if kind, ok := h.attachmentDriveAlert(); ok && (kind != sentDriveKind || h.membersGen.Load() != sentDriveGen) {
+			gen, show := h.membersGen.Load(), kind
+			if show != "" {
+				if a, err := h.store.agent(caller); err != nil || !a.Admin {
+					show = ""
+				}
+			}
+			if show != sentDrive && !write("event: relay_storage\ndata: {\"alert\":%q}\n\n", show) {
+				return
+			}
+			sentDrive, sentDriveKind, sentDriveGen = show, kind, gen
 		}
 		if rel, gen := h.currentRelease(); gen != sentRelease {
 			data, _ := json.Marshal(rel)

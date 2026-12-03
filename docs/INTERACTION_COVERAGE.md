@@ -5518,3 +5518,18 @@ errors.
 Not run: WebKitGTK, WebView2 and Android WebView. A cold first view and a
 concurrent sync during the jump were not measured separately; the rail uses
 the timeline's existing jump.
+
+## MEL-837: relay Google Drive needs an admin
+
+Reused flow: Slack's workspace-admin alert for a disconnected integration (an
+admin-only notice that names the fix and goes away once reconnected), on
+AgentNet's existing paths: the push stream sends the relay's current alert
+(`reconnect`, `full`, `paused` or none) to admin devices on connect and on
+change, like `release`; Review shows one row with the fix button (Settings →
+Storage) and counts it; the desktop/Android daemon notifies once per problem;
+closed browsers get opted-in Web Push like `device_admin`. Temporary provider
+outages that retry by themselves do not alert. The relay sends nothing until
+its first transfer run after a start, so a restart never clears or repeats
+it. Tests: `TestRelayAttachmentDriveAlertReachesAdminsOnly`,
+`TestRelayStorageAlertNotifiesOnceAndStaysCleared`,
+`TestBrowserDeviceAdminNotice` (engine part). Not rendered-tested per skin.

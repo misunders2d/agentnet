@@ -3,6 +3,7 @@ package client
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/protocol"
@@ -120,5 +121,63 @@ func (a *Agent) notifyDeviceAdminNotices() {
 		if _, err := a.store.db.Exec(`UPDATE device_admin_notices SET notified=1 WHERE id=?`, n.ID); err != nil {
 			a.Logf("device admin notification state: %v", err)
 		}
+	}
+}
+
+// RelayStorageAlert is the relay's attachment storage problem, pushed to
+// admin devices only (hub attachmentdrive.go): what happened and the one
+// action that fixes it, in Settings → Storage. ok is false when all is well.
+func (a *Agent) RelayStorageAlert() (text, action string, since time.Time, ok bool) {
+	kind, _ := a.store.config("relay-storage-alert")
+	at, _ := a.store.config("relay-storage-at")
+	unix, _ := strconv.ParseInt(at, 10, 64)
+	since = time.Unix(unix, 0)
+	switch kind {
+	case "reconnect":
+		return "The relay lost its Google Drive connection. New attachments are piling up on the relay until an admin reconnects Google Drive.", "Reconnect Google Drive", since, true
+	case "full":
+		return "The relay's Google Drive is full. New attachments are piling up on the relay; free Drive space, then choose Move existing.", "Open Storage", since, true
+	case "paused":
+		return "Attachment transfers to the relay's Google Drive are paused (a file failed its checksum check). Check Drive, then choose Move existing.", "Open Storage", since, true
+	}
+	return "", "", since, false
+}
+
+// The relay sends its current alert on connect and on change; "" clears it.
+func (a *Agent) onRelayStorageAlert(data []byte) error {
+	var ev struct {
+		Alert string `json:"alert"`
+	}
+	if err := decodeStrict(data, &ev); err != nil {
+		return nil
+	}
+	if old, _ := a.store.config("relay-storage-alert"); old == ev.Alert {
+		return nil
+	}
+	if err := a.store.setConfig(map[string]string{"relay-storage-alert": ev.Alert, "relay-storage-at": strconv.FormatInt(time.Now().Unix(), 10)}); err != nil {
+		return err
+	}
+	a.NoteChange()
+	a.wakeWorker()
+	return nil
+}
+
+// notifyRelayStorageAlert shows the alert once per problem; the shown kind
+// is stored, so a restart or catch-up never shows it again.
+func (a *Agent) notifyRelayStorageAlert() {
+	kind, _ := a.store.config("relay-storage-alert")
+	if shown, _ := a.store.config("relay-storage-notified"); shown == kind {
+		return
+	}
+	if text, _, _, ok := a.RelayStorageAlert(); ok {
+		argv, onClick := a.convClick("")
+		display := a.maskNativeNotification(NativeNotification{Title: "AgentNet — attachment storage", Body: text}, "")
+		if err := a.notify(display.Title, display.Body, argv, onClick); err != nil {
+			a.Logf("attachment storage notification not shown (%v); it remains in Review", err)
+			return
+		}
+	}
+	if err := a.store.setConfig(map[string]string{"relay-storage-notified": kind}); err != nil {
+		a.Logf("attachment storage notification state: %v", err)
 	}
 }

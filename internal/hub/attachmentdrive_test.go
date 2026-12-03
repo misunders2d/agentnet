@@ -848,3 +848,53 @@ func TestRelayAttachmentDriveDeniedConsentPausesUntilReconnect(t *testing.T) {
 	awaitAttachmentState(t, h, id, "remote")
 	awaitAttachmentState(t, h, id2, "remote")
 }
+
+// MEL-837: admins hear on their stream that the relay's Drive needs
+// reconnecting, and that it is fixed; other members never hear of it.
+func TestRelayAttachmentDriveAlertReachesAdminsOnly(t *testing.T) {
+	p := newRelayDriveProvider(t)
+	p.denyUpload = true
+	h, a, b, _ := attachmentDriveHub(t, p, true)
+	adminEvents, memberEvents := pushStream(t, h, a), pushStream(t, h, b)
+	alertOf := func(m member, events <-chan pushEvent) string {
+		t.Helper()
+		for {
+			if e := nextEvent(t, h, m, "", events); e.name == "relay_storage" {
+				var v struct{ Alert string }
+				if err := json.Unmarshal([]byte(e.data), &v); err != nil {
+					t.Fatal(err)
+				}
+				return v.Alert
+			}
+		}
+	}
+	id := a.upload(t, h, b.addr, []byte("encrypted before consent loss"))
+	awaitAttachmentState(t, h, id, "failed")
+	if got := alertOf(a, adminEvents); got != "reconnect" {
+		t.Fatalf("admin alert %q", got)
+	}
+	if got := alertOf(b, memberEvents); got != "" {
+		t.Fatalf("a member heard the admin alert: %q", got)
+	}
+	p.mu.Lock()
+	p.denyUpload = false
+	p.mu.Unlock()
+	code, body := a.call(t, h, "POST", "/v1/admin/storage/attachments", []byte(`{"action":"connect"}`))
+	if code != 200 {
+		t.Fatal(code, string(body))
+	}
+	var status drivecontract.RelayStorageStatus
+	if err := json.Unmarshal(body, &status); err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(status.ConsentURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := serve(h, httptest.NewRequest("GET", attachmentDriveCallback+"?state="+url.QueryEscape(u.Query().Get("state"))+"&code=fixture-code", nil)); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if got := alertOf(a, adminEvents); got != "" {
+		t.Fatalf("fixed Drive still alerts: %q", got)
+	}
+}
