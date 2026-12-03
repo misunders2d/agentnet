@@ -197,6 +197,15 @@ jobs:
             "$tooling/node_modules/.bin/playwright" install --with-deps firefox
             AGENTNET_INTERACTION_ENGINE=firefox go test -count=1 -timeout 300s -v ./internal/ui -run '^TestBrowserBackRendered$'
           fi
+      - name: inline video and audio on Linux Chromium
+        if: ${{ runner.os == 'Linux' && !inputs.test_run && (!inputs.test_packages || contains(inputs.test_packages, './...') || contains(inputs.test_packages, 'internal/ui')) }}
+        shell: bash
+        run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
+          tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
+          export AGENTNET_PLAYWRIGHT="$tooling/node_modules/playwright"
+          export AGENTNET_CHROMIUM="$(node -p 'require(process.env.AGENTNET_PLAYWRIGHT).chromium.executablePath()')"
+          go test -count=1 -timeout 300s -v ./internal/ui -run '^(TestImageViewerRendered|TestAndroidDeferredVideoRendered)$'
       - name: message controls on macOS WebKit
         if: ${{ runner.os == 'macOS' && (!inputs.test_packages || contains(inputs.test_packages, './...') || contains(inputs.test_packages, 'internal/ui')) }}
         shell: bash

@@ -80,6 +80,34 @@ async function checkVideos(p, ctx, phone, base, errors, reads, probes) {
   assert.deepEqual(await handle.evaluate(v => [v.paused,v.hasAttribute('src')]),[true,false]);
   assert(await p.evaluate(src => window.videoResources.revoked.includes(src),src),'Close revokes owned media URL');
 
+  // MEL-845: MP3/WAV, alone and in a column, on the same player path.
+  const audioReads = probes.audio; // counted from page load
+  const audio = {};
+  for (const [name, type, ref] of [['tone.mp3','audio/mpeg','/api/files/audio-one/0'],['tone.wav','audio/wav','/api/files/audio-two/0'],['second.mp3','audio/mpeg','/api/files/audio-two/1']]) {
+    const box = p.getByRole('group', { name: 'Audio ' + name, exact: true }), shut = box.getByRole('button', { name: 'Close audio ' + name, exact: true });
+    const play = box.getByRole('button', { name: 'Play audio ' + name, exact: true });
+    await play.scrollIntoViewIfNeeded();
+    assert.equal(await box.locator('audio').count() + audioReads.filter(u => u === ref).length, 0, name + ': nothing read or mounted before Play');
+    const started = Date.now();
+    await play.click();
+    await shut.waitFor();
+    const feedbackMs = Date.now() - started;
+    assert(feedbackMs < 1100, name + ' Play feedback ' + feedbackMs + ' ms');
+    const el = box.locator('audio');
+    await p.waitForFunction(a => !a.paused && a.currentTime > .1, await el.elementHandle());
+    assert.deepEqual(audioReads.filter(u => u === ref), [ref], name + ': one read per open');
+    const asrc = await el.getAttribute('src');
+    assert.deepEqual(await el.evaluate(a => [a.controls, a.autoplay, Math.round(a.duration)]), [true, false, 3], name + ' native controls and length');
+    assert.equal(await p.evaluate(u => window.videoResources.created.find(x => x.url === u)?.type, asrc), type, name + ' typed Blob');
+    await el.evaluate(a => { a.pause(); a.currentTime = 1.5; });
+    await p.waitForFunction(a => a.paused && !a.seeking && Math.abs(a.currentTime - 1.5) < .15, await el.elementHandle());
+    await shut.click();
+    await el.waitFor({ state: 'detached' });
+    assert(await p.evaluate(u => window.videoResources.revoked.includes(u), asrc), name + ': Close revokes its Blob');
+    await play.waitFor();
+    audio[name] = feedbackMs;
+  }
+
   // The Linux app turns WebKit fullscreen off (it aborted the app); Expand
   // shows the same video at window size and carries position and play state
   // in and back.
@@ -285,7 +313,7 @@ async function checkVideos(p, ctx, phone, base, errors, reads, probes) {
     workspace=await cleanupAtPhase(workspaceNode,workspaceStart,'workspace',await phaseGate(workspaceNode,workspaceStart,'workspace'));
     workspace.url=await releasedURL(workspaceURL);await p.waitForFunction(v=>!v.isConnected,workspaceNode);
   }else await close('received.webm').click();
-  console.log(JSON.stringify({video:phone?'390':'1440',policy,reads,decodedAudio,fullscreenEnabled,expandMs,denied,geometry,navigation,late,topic,workspace,expectedResourceErrors:probes.errors}));
+  console.log(JSON.stringify({video:phone?'390':'1440',audio,policy,reads,decodedAudio,fullscreenEnabled,expandMs,denied,geometry,navigation,late,topic,workspace,expectedResourceErrors:probes.errors}));
 }
 
 (async () => {
@@ -309,13 +337,14 @@ async function checkVideos(p, ctx, phone, base, errors, reads, probes) {
         window.__agentnetAndroid={visible:()=>visible,onVisibility:fn=>{listeners.add(fn);return()=>listeners.delete(fn);},legacyDrafts:async()=>({drafts:[]}),acknowledgeLegacyDraft:async()=>({removed:true})};
         window.videoAndroidVisibility=value=>{visible=value;for(const fn of listeners)fn(value);};
       });
-      const p = await ctx.newPage(), errors = [], reads = [], probes={urls:new Set(),errors:[]};
+      const p = await ctx.newPage(), errors = [], reads = [], probes={urls:new Set(),errors:[],audio:[]};
       activePage=p;activeWidth=phone?390:1440;
       const assetBodies=[];
       p.on('response',r=>{
         const name=new URL(r.url()).pathname.match(/^\/assets\/skins\/comic\/(entry\.mjs|style\.css|document\.css)$/)?.[1];
         if(name)assetBodies.push(r.body().then(b=>({name,url:r.url(),sha256:createHash('sha256').update(b).digest('hex')})));
       });
+      p.on('request', r => { const a = new URL(r.url()).pathname.match(/\/api\/files\/audio-.*/); if (a) probes.audio.push(a[0]); });
       p.on('request', r => { const m = r.url().match(/\/api\/files\/(?:picture-message|video-\d+)\/(\d+)\?dir=(in|out)$/); if (m && +m[1] >= 8) {reads.push([+m[1],m[2]]);if(+m[1]===15)probes.urls.add(r.url());} });
       p.setDefaultTimeout(10000);
       p.on('pageerror', e => errors.push(String(e)));

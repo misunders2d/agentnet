@@ -5542,3 +5542,27 @@ Reused flow: Telegram's forwarded message
 Gaps: Office has no rendered check here (this journey runs Comic only);
 standalone skins in agentnet-skins; chat-list previews and
 notifications still show the snapshot's first line.
+
+## MEL-845 MP3 and WAV play in the chat — unreleased, December 3, 2026
+
+Reuses the MEL-615 inline video player (`VideoFile`) unchanged: Play is the
+only read, the 16 MiB limit, bytes typed by signature (`sniffAudio`: WAV, ID3,
+or one valid MP3 frame header — a single-header heuristic; WHATWG mimesniff
+also checks a second header), one owned Blob revoked on
+Close or leave, `media-src blob:`, and Android's play-after-download. Only the
+element is `<audio controls>`, so play/pause, scrubber and length are native.
+`.m4a`, `.aac`, `.flac` and `.opus` stay Download-only.
+
+| Control / state | Immediate local change | Completion | Failure | Evidence |
+|---|---|---|---|---|
+| Play audio NAME (alone or in an audio column) | spinner, "Loading audio…", Close audio | native player plays the typed Blob | can't-play note; Download stays | `TestImageViewerRendered` |
+| Native play/pause, scrubber | engine's own | — | — | same: pause, seek to 1.5 s, length 3 s |
+| Close audio | player gone, Play back | Blob revoked | — | same |
+| Play on Android, file waiting | download progress | opens paused until Play | existing download retry | `TestAndroidDeferredVideoRendered` |
+
+Chromium, local run December 3, default skin (Office, Comic's build): Play
+feedback 49–666 ms over two runs at 1440 and 390 for tone.mp3, tone.wav and
+grouped second.mp3; one read per open, none before Play. Unchecked: Comic
+skin, Firefox/WebKit, Linux app WebKitGTK (needs gst-plugins-good or
+gst-libav for WAV/MP3; this host has neither), WebView2, Android WebView,
+physical devices.
