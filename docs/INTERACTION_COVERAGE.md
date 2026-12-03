@@ -5528,3 +5528,17 @@ errors.
 Not run: WebKitGTK, WebView2 and Android WebView. A cold first view and a
 concurrent sync during the jump were not measured separately; the rail uses
 the timeline's existing jump.
+
+## Messages shared from another chat look like forwards (MEL-838)
+
+Reused flow: Telegram's forwarded message
+([messageFwdHeader](https://core.telegram.org/constructor/messageFwdHeader)):
+"Forwarded from" above the original sender, time and text; the header opens the original.
+
+| Control | Immediate local feedback | Confirmed / failed | Rendered check |
+| --- | --- | --- | --- |
+| Original's time ("Open original, <time>") | Opens the source chat on the exact original | Message landing: original flashed, or its error | `TestHistoryContributionComicRendered` (Comic; DM and group; 1280 and 390 px) |
+
+Gaps: Office has no rendered check here (this journey runs Comic only);
+standalone skins in agentnet-skins; chat-list previews and
+notifications still show the snapshot's first line.
