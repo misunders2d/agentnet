@@ -29,6 +29,23 @@ const tabs: { id: Tab; label: string; icon: typeof IconMessageCircle }[] = [
   { id: "outbox", label: "Outbox", icon: IconInbox },
 ];
 
+/** chatsUnread: the Chats item's badge (MEL-889), from the totals behind the
+ *  app badge: the count of unread in chats that are not muted, else a dot
+ *  when only muted chats are unread; nothing while the totals are unknown.
+ *  Spoken as the item's description, so its name stays "Chats". */
+function chatsUnread(o: T.Overview | null): { count: number; dot: boolean; label?: string } {
+  const alert = o?.alert_total, all = o?.unread_total;
+  if (typeof alert !== "number" || typeof all !== "number") return { count: 0, dot: false };
+  if (alert > 0) return { count: alert, dot: false, label: alert + " unread" };
+  return all > 0 ? { count: 0, dot: true, label: "Unread in muted chats" } : { count: 0, dot: false };
+}
+
+/** ChatsBadge: the Review badge's shape with the count, or a small dot. */
+function ChatsBadge({ u, at }: { u: ReturnType<typeof chatsUnread>; at: string }) {
+  if (u.count > 0) return <span data-part="chats-unread" aria-hidden="true" className={"absolute " + at + " min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-white text-[11px] font-bold tnum"}>{u.count > 99 ? "99+" : u.count}</span>;
+  return u.dot ? <span data-part="chats-unread" data-muted="" aria-hidden="true" className={"absolute " + at + " mr-1.5 mt-1.5 size-2.5 rounded-full bg-current opacity-70"} /> : null;
+}
+
 export function App() {
   const store = useApp();
   const wide = useWide();
@@ -113,6 +130,7 @@ function usePages(tab: Tab): { enter: string; leave: string } {
 
 function PhoneTabs({ tab, oks, overview, store, main, scroll }: { tab: Tab; oks: number; overview: T.Overview | null; store: Store; main: ReactNode; scroll: RefObject<number> }) {
   const due = outboxAttention(overview).total;
+  const unread = chatsUnread(overview);
   // The tab's own scroll position comes back with it (it was unmounted under the open conversation).
   const box = useRef<HTMLDivElement>(null);
   const pages = usePages(tab);
@@ -128,9 +146,11 @@ function PhoneTabs({ tab, oks, overview, store, main, scroll }: { tab: Tab; oks:
           {tabs.map((t) => (
             <button key={t.id} type="button" onClick={() => store.showTab(t.id)} aria-current={tab === t.id ? "page" : undefined}
               aria-label={t.id === "outbox" && due ? "Outbox, "+due+" "+(due === 1 ? "reminder" : "reminders")+" due" : undefined}
+              aria-description={t.id === "chats" ? unread.label : undefined}
               className={"relative flex min-h-14 flex-col items-center justify-center gap-0.5 text-[12px] font-semibold " + (tab === t.id ? "text-ink" : "text-muted")}>
               <span className={"grid h-7 w-12 place-items-center rounded-full " + (tab === t.id ? "bg-act text-act-ink stroke" : "")}><t.icon size={20} stroke={2} /></span>
               {t.label}
+              {t.id === "chats" && <ChatsBadge u={unread} at="right-[22%] top-1" />}
               {t.id === "oks" && oks > 0 && <span className="absolute right-[22%] top-1 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-white text-[11px] font-bold tnum">{oks}</span>}
               {t.id === "outbox" && due > 0 && <span aria-hidden="true" className="absolute right-[22%] top-1 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-white text-[11px] font-bold tnum">{due}</span>}
             </button>
@@ -165,6 +185,7 @@ const listTabs: Tab[] = ["chats", "settings"];
 
 function Desktop({ tab, oks, overview, store, main }: { tab: Tab; oks: number; overview: T.Overview | null; store: Store; main: ReactNode }) {
   const due = outboxAttention(overview).total;
+  const unread = chatsUnread(overview);
   const open = useStore(store, (s) => s.open);
   const views = useStore(store, (s) => s.views);
   const settings = tab === "settings";
@@ -202,8 +223,10 @@ function Desktop({ tab, oks, overview, store, main }: { tab: Tab; oks: number; o
         {tabs.map((t) => (
           <button key={t.id} type="button" onClick={() => choose(t.id)} aria-current={tab === t.id ? "page" : undefined} {...toggleProps(t.id)}
             aria-label={t.id === "outbox" && due ? "Outbox, "+due+" "+(due === 1 ? "reminder" : "reminders")+" due" : undefined}
+            aria-description={t.id === "chats" ? unread.label : undefined}
             className={"relative flex w-[58px] flex-col items-center gap-0.5 rounded-2xl py-1.5 text-[12px] font-semibold " + (tab === t.id ? "bg-act text-act-ink" : "text-white/80 hover:bg-white/10")}>
             <t.icon size={22} stroke={2} />{t.label}
+            {t.id === "chats" && <ChatsBadge u={unread} at="right-0.5 top-0.5" />}
             {t.id === "oks" && oks > 0 && <span className="absolute right-0.5 top-0.5 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-white text-[11px] font-bold tnum">{oks}</span>}
             {t.id === "outbox" && due > 0 && <span aria-hidden="true" className="absolute right-0.5 top-0.5 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-white text-[11px] font-bold tnum">{due}</span>}
           </button>

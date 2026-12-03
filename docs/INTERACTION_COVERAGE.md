@@ -614,6 +614,39 @@ light, 6.4:1 / 8.9:1 dark (was 1.05:1 light); "хеллоу!" tab 256 → 104px 
 the chat title ≥44×44px; at 390 All and New stay on one line beside a long
 person topic. Gaps: installed app on Windows/macOS, Android device.
 
+## MEL-889 Chats rail item shows unread — unreleased, December 3, 2026
+
+Counterpart (owner's pattern: Telegram's folder icons keep an unread badge in
+view with the chat list hidden), inspected for the badge flow in
+docs/HANDOFF.md (app badge, MEL-731): Telegram Desktop 5ff61571 keeps each
+chat's `UnreadState`, the list adds `now − was` (`dialogs_main_list.cpp`
+`unreadStateChanged`) and the badge reads that in-memory sum
+(`data_session.cpp` `unreadBadge`, `main_domain.cpp` `updateUnreadBadge`);
+TDLib 4c6377aa pushes the list totals (`updateUnreadMessageCount`). The
+folder sidebar's own drawing was not inspected; the muted-only dot is
+AgentNet's adaptation. AgentNet reuses what it already has: the Review and
+Outbox rail badges (same shape, always shown) and
+the overview's `alert_total`/`unread_total`, the totals behind the app badge
+that local reads and other devices' reads already move. No new count or
+store. The Chats item (desktop rail and phone tab, one `App.tsx`, so the
+built-in skins Comic and Office and overlay skins; standalone skins draw their
+own rail and get it through a separate agentnet-skins change) shows `alert_total` (99+ above 99); when only muted chats are unread,
+a small dot; nothing when both totals are zero or unknown. The count is
+spoken as the item's `aria-description` ("3 unread"), so its accessible
+name stays "Chats" for scripts and skins that find it by name.
+
+`TestChatsBadgeRendered` (`chatsbadge_rendered.cjs`, Chromium, Comic and
+Office at 1280 with the list collapsed and at 390): count 3 and the description
+"3 unread"; at 1280 opening the chat turns the count into the muted-only dot
+in view, measured in the page from pointer down to the frame with the dot,
+98–644 ms across runs; at 390 the open chat covers the tabs, so the check taps Back to
+chats, waits for the card to leave and finds the dot visible with its
+description ("Unread in muted chats"); a read posted to the daemon by a plain
+`fetch`, bypassing the app's store (so the page only hears the change, as
+with another device's read), removes the dot. It failed on the
+previous bundle (no badge). Gaps: installed app on Windows/macOS, Android
+device, a read on a real second device over the Hub.
+
 ## Next release after v0.11.10 — MEL-825 and MEL-826
 
 MEL-825 keeps a revision on the original message. The first claim reads the
