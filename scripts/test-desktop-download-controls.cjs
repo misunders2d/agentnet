@@ -95,10 +95,13 @@ const cases = [
       assert.equal(await tray.getByRole('button', { name: 'Open folder' }).count(), 0, 'no registered path, no Open folder');
       await tray.getByRole('button', { name: 'Dismiss', exact: true }).click();
       await page.evaluate(() => window.__agentnetDownloadProgress({ url: 'blob:fixture/gone', name: 'gone.txt', state: 'saved', reveal: true }));
-      const started = Date.now();
+      // Measured in the page (input event to visible text), not Playwright's wall clock on a loaded host.
+      await page.evaluate(() => { const node = document.getElementById('agentnet-native-downloads');
+        node.addEventListener('click', () => { fixture.clicked = performance.now(); }, true);
+        new MutationObserver(() => { if (!fixture.shown && node.textContent.includes('no longer exists')) fixture.shown = performance.now(); }).observe(node, { subtree: true, childList: true, characterData: true }); });
       await tray.getByRole('button', { name: 'Open folder', exact: true }).click();
-      await tray.getByText('The folder this file was saved to no longer exists.', { exact: true }).waitFor({ timeout: 1100 });
-      assert(Date.now() - started < 1100, 'missing folder feedback is local and prompt');
+      await tray.getByText('The folder this file was saved to no longer exists.', { exact: true }).waitFor();
+      assert(await page.evaluate(() => fixture.shown - fixture.clicked) < 1100, 'missing folder feedback is local and prompt');
       assert.deepEqual(await page.evaluate(() => fixture.calls.at(-1)), { name: 'agentnet_reveal_download', args: { url: 'blob:fixture/gone' } });
       await tray.getByRole('button', { name: 'Dismiss', exact: true }).click();
       for (const state of ['saved', 'failed']) {
