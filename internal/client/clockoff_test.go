@@ -1,14 +1,10 @@
 package client
 
 import (
-	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
-	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -45,7 +41,7 @@ func TestDeviceLinkSurvivesFastClock(t *testing.T) {
 // the clock is off, not that the person is not published yet (MEL-885).
 // The Hub really refuses: the request is validly signed at a stale time.
 func TestDeviceLinkClockSkewWhilePublishing(t *testing.T) {
-	var stale atomic.Bool
+	var stale, failPublish atomic.Bool
 	var a *Agent
 	old := wrapTransport
 	wrapTransport = func(base http.RoundTripper) http.RoundTripper {
@@ -56,13 +52,11 @@ func TestDeviceLinkClockSkewWhilePublishing(t *testing.T) {
 					return nil, err
 				}
 				raw, _ := io.ReadAll(body)
-				// protocol.SignRequest's message, at a time ten minutes off.
-				ts, nonce, sum := time.Now().Add(-10*time.Minute).Unix(), protocol.NewID(), sha256.Sum256(raw)
-				msg := fmt.Appendf(nil, "agentnet-request-v1\n%s\n%s\n%s\n%d\n%s\n%x", a.Address, r.Method, r.URL.RequestURI(), ts, nonce, sum)
 				r = r.Clone(r.Context())
-				r.Header.Set(protocol.HeaderTime, strconv.FormatInt(ts, 10))
-				r.Header.Set(protocol.HeaderNonce, nonce)
-				r.Header.Set(protocol.HeaderSig, base64.StdEncoding.EncodeToString(ed25519.Sign(a.id.Sign, msg)))
+				protocol.SignRequestAt(r, a.Address, a.id.Sign, raw, time.Now().Add(-10*time.Minute).Unix())
+			}
+			if failPublish.Load() && r.Method == "PUT" && r.URL.Path == "/v1/person" {
+				return &http.Response{StatusCode: 500, Body: io.NopCloser(strings.NewReader(`{"error":"storage error"}`)), Header: http.Header{}, Request: r}, nil
 			}
 			return base.RoundTrip(r)
 		})
@@ -78,6 +72,14 @@ func TestDeviceLinkClockSkewWhilePublishing(t *testing.T) {
 		t.Fatalf("a device link while the clock is off: %v, want ErrClockOff", err)
 	}
 	stale.Store(false)
+	// A relay failure while publishing keeps its cause: no "not published"
+	// refusal, so the page says it generically.
+	failPublish.Store(true)
+	var he *HubError
+	if _, err := w.alice.NewDeviceLink(tctx(t)); !errors.As(err, &he) || he.Status != 500 || errors.Is(err, ErrNotPublished) {
+		t.Fatalf("a relay failure while publishing: %v", err)
+	}
+	failPublish.Store(false)
 	if _, err := w.alice.NewDeviceLink(tctx(t)); err != nil {
 		t.Fatalf("a device link once the clock is right: %v", err)
 	}

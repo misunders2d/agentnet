@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"time"
 
@@ -122,8 +123,9 @@ func (l *Live) NewDeviceLink() (DeviceLink, error) {
 	defer cancel()
 	offer, err := l.a.NewDeviceLink(ctx)
 	var he *client.HubError
-	if errors.As(err, &he) && he.Status >= 500 {
-		return DeviceLink{}, err // the server failed: the page says it generically
+	var ne net.Error
+	if errors.As(err, &he) && he.Status >= 500 || errors.As(err, &ne) || errors.Is(err, context.DeadlineExceeded) {
+		return DeviceLink{}, err // the server failed or was not reached: the page says it generically
 	} else if err != nil {
 		return DeviceLink{}, Refuse(linkWords(err))
 	}

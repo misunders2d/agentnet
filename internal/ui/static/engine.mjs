@@ -1655,6 +1655,7 @@ export class Engine {
         await this.publishPerson();
       } catch (e) {
         if (clockOff(e)) throw refuse(clockOffWords);
+        if (e instanceof HubError && (e.status === 0 || e.status >= 500)) throw e; // a server failure or no connection: generic
         throw refuse("Your person is not on your server yet: this page publishes it when it connects. Try again in a moment.");
       }
     }

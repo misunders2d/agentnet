@@ -349,7 +349,12 @@ func requestMessage(agent, method, target string, ts int64, nonce string, body [
 
 // SignRequest authenticates r as agent. body must be the exact request body.
 func SignRequest(r *http.Request, agent string, key ed25519.PrivateKey, body []byte) {
-	ts := time.Now().Unix()
+	SignRequestAt(r, agent, key, body, time.Now().Unix())
+}
+
+// SignRequestAt is SignRequest at unix time ts; tests sign on a clock that
+// is off (MEL-885).
+func SignRequestAt(r *http.Request, agent string, key ed25519.PrivateKey, body []byte, ts int64) {
 	nonce := NewID()
 	sig := ed25519.Sign(key, requestMessage(agent, r.Method, r.URL.RequestURI(), ts, nonce, body))
 	r.Header.Set(HeaderAgent, agent)

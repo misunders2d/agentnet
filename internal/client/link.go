@@ -85,10 +85,13 @@ func (a *Agent) NewDeviceLink(ctx context.Context) (DeviceLinkOffer, error) {
 		return DeviceLinkOffer{}, errors.New("only your own human devices may link another device; agent hosts cannot")
 	}
 	if !a.PersonPublished() {
-		if err := a.publishPerson(ctx); errors.Is(err, ErrClockOff) {
-			return DeviceLinkOffer{}, err
-		} else if err != nil {
+		// Only the relay refusing it (4xx) is "not published"; a clock
+		// fault, a server failure or a lost connection keeps its cause.
+		var he *HubError
+		if err := a.publishPerson(ctx); errors.As(err, &he) && he.Status < 500 && !errors.Is(err, ErrClockOff) {
 			return DeviceLinkOffer{}, fmt.Errorf("%w: %v", ErrNotPublished, err)
+		} else if err != nil {
+			return DeviceLinkOffer{}, err
 		}
 	}
 	offer, expires := protocol.NewID(), time.Now().Unix()+testShift.Load()+linkTTL

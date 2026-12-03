@@ -92,10 +92,17 @@ func TestClockOffWords(t *testing.T) {
 	fresh.ok(map[string]any{"op": "join", "code": browserCode(t, joinCode), "name": "phone"})
 	fresh.ok(map[string]any{"op": "staleTime", "on": true})
 	fresh.api("/api/person", map[string]any{"label": "Dana"})
-	if v := fresh.call(map[string]any{"op": "api", "path": "/api/device/link", "body": map[string]any{}}); v["error"] != ClockOffWords {
+	if v := fresh.call(map[string]any{"op": "api", "path": "/api/device/link", "body": map[string]any{}}); v["error"] != ClockOffWords || v["status"] != float64(409) {
 		t.Fatalf("device link while publishing on a stale clock: %v", v)
 	}
 	fresh.ok(map[string]any{"op": "staleTime", "on": false})
+	// A relay failure while publishing keeps its cause (no 409 refusal), so
+	// the Add a device sheet says it generically.
+	fresh.ok(map[string]any{"op": "failPublish", "on": true})
+	if v := fresh.call(map[string]any{"op": "api", "path": "/api/device/link", "body": map[string]any{}}); v["status"] != float64(500) {
+		t.Fatalf("device link while publishing meets a relay failure: %v", v)
+	}
+	fresh.ok(map[string]any{"op": "failPublish", "on": false})
 	fresh.api("/api/device/link", map[string]any{})
 
 	other := startEngineNode(t, relay.Dir)
