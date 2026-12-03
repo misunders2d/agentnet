@@ -1368,6 +1368,12 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
    const unlisted=wire.newID();await w.receive({envelope:await wire.seal({v:2,id:unlisted,from:address,to:address,ts:1700000101,kind:'message',body:'unlisted sender',conv:outsideConv,lid:unlisted,root:wire.rootJSON(oroot),origin:'ui'},keys,pub)});
    check((await w.st.get('held',unlisted))?.reason==='invalid','a sender this browser\'s context does not list stays refused, even with another roster pending');
    await w.st.write([{s:'persons',k:other,v:kept}]);
+   // A recovered sender whose predecessor the group still lists is that
+   // member (continuity): its turn waits for this browser's context too.
+   {const k2=await wire.newKeys(),a2='bob/recovered',r2=await wire.newRoster(k2,a2,'Bob');await wire.verifyFirst(r2);const p2={...await w.e.personRecord([r2],'pinned',null),email:'bob@example.test'};
+    await w.st.write([{s:'persons',k:other,v:{...kept,email:'bob@example.test'}},{s:'persons',k:p2.person,v:p2},{s:'kv',k:'continuity-head/'+other,v:{person:other,hash:kept.hash}},...kept.devices.map(d=>({s:'kv',k:'revoked-device/'+d.address+'/'+d.fingerprint,v:{address:d.address,fingerprint:d.fingerprint}}))]);await w.e.pinDevices(p2);
+    const rid=wire.newID();await w.receive({envelope:await wire.seal({v:2,id:rid,from:a2,to:address,ts:1700000102,kind:'message',body:'recovered sender',conv:outsideConv,lid:rid,root:wire.rootJSON(oroot),origin:'ui'},k2,pub)});
+    check((await w.st.get('held',rid))?.reason==='proof_pending','a recovered sender the group lists by its predecessor waits like that member '+JSON.stringify(await w.st.get('held',rid)));}
    const admission=await wire.signGroupAdmission(keys,{conv:outsideConv,realm:oroot.realm,person:roster.person,roster:await wire.rosterHash(roster),seq:1,prev:ohash,history:null,by:await wire.fingerprint(pub)});
    const joined=await wire.signGroupState(aliceKeys,{...ostate,seq:1,prev:ohash,members:[...ostate.members,{person:roster.person,roster:await wire.rosterHash(roster),admin:false,admission}].sort((a,b)=>a.person.localeCompare(b.person))});
    const packet={root:oroot,state:joined,withdrawals:[]},sealed=await wire.encryptFile(new TextEncoder().encode(wire.groupContextJSON(packet)),'joined.json',alicePub),commit=await wire.signGroupCommit(aliceKeys,{...orecord,seq:1,prev:ohash,hash:await wire.groupStateHash(joined),admins:wire.groupAdmins(joined),ciphertext:sealed.ct});

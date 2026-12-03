@@ -6632,13 +6632,14 @@ export class Engine {
     // roster, a lagging context) can hold it, when this reader was removed,
     // withdrew or left, or when its sender's person is not listed (client
     // admitGroupTurn, MEL-841/MEL-847). Its evidence then skips the reader.
-    if(!n.human&&!n.sub){
-      const cur=await this.groupCurrentState(n.conv),me=this.me.person,listed=wire.groupMember(cur.state,me);
+    const root=wire.parseGroupRoot(n.root), checks=[], cur=!n.human&&!n.sub?await this.groupCurrentState(n.conv,checks):null;
+    if(cur){
+      const me=this.me.person,listed=wire.groupMember(cur.state,me),sp=await this.personByDevice(env.from,pin.fingerprint);
       if(listed?await wire.groupWithdrawn(cur.state,listed,cur.withdrawals):cur.state.actor===me||await this.groupTerminalNotice(cur))throw new Hold("invalid","Group turn written while this reader was removed.");
-      const senders=[this.me,...await this.store.all("persons")].filter(p=>p?.devices?.some(d=>d.address===env.from&&d.fingerprint===pin.fingerprint));
-      if(!senders.some(p=>wire.groupMember(cur.state,p.person)))throw new Hold("invalid","Sender is not a current group device.");
+      if(!sp||!await this.logicalGroupMember(cur,sp.person))throw new Hold("invalid","Sender is not a current group device.");
     }
-    const root=wire.parseGroupRoot(n.root), checks=[], {packet,members}=await this.groupTurnEvidence(n.conv,checks,!!n.human||!n.sub);
+    const {packet,members}=await this.groupTurnEvidence(n.conv,checks,!!n.human||!n.sub);
+    if(cur&&wire.groupContextJSON(cur)!==wire.groupContextJSON(packet))throw new StoreConflict(); // one snapshot decides
     const currentPin=await this.groupRead(checks,"pins",env.from);
     if(!currentPin || currentPin.pending || currentPin.fingerprint!==pin.fingerprint)throw new StoreConflict();
     if(wire.rootJSON(root)!==wire.rootJSON(packet.root))throw new Hold("invalid","Group root differs from current verified context.");

@@ -590,6 +590,33 @@ func TestQueuedSendRebuildsOnceForAJoin(t *testing.T) {
 			}
 		})
 	}
+	// A helper added on its way is not a member join: it is reviewed.
+	t.Run("helper", func(t *testing.T) {
+		w, guest, conv, _, _ := humanWorld(t)
+		a := w.alice
+		p, e := a.InviteHumanInScope(tctx(t), conv, guest.Address, nil, "", nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		eventually(t, "guest invitation", func() bool { return pollState(t, guest, p.PID).State == PartInvited })
+		if _, e = guest.AcceptParticipation(tctx(t), p.PID); e != nil {
+			t.Fatal(e)
+		}
+		eventually(t, "guest acceptance", func() bool { return stateAt(t, a, p.PID).HumanActive() })
+		before, e := a.ScheduleAudience(conv, "")
+		if e != nil || !slices.Contains(before.PIDs, p.PID) {
+			t.Fatal(before, e)
+		}
+		before.PIDs = slices.DeleteFunc(before.PIDs, func(x string) bool { return x == p.PID })
+		id, now := protocol.NewID(), time.Now().UnixNano()
+		if _, e = a.store.db.Exec(`INSERT INTO scheduled_sends(id,conv,topic,body,reply_to,quote,due_at,timezone,rev,state,audience,files,created_at,updated_at,immediate) VALUES(?,?,'','helper joined','','',?,'',1,'dispatching',?,'[]',?,?,1)`, id, conv, now, scheduledAudienceColumn(before, nil), now, now); e != nil {
+			t.Fatal(e)
+		}
+		s, _, _ := a.ScheduledSend(id)
+		if got, _ := a.settleDispatch(s, ErrScheduledAudience); got.State != ScheduledNeedsReview {
+			t.Fatalf("a helper added on its way: state %q", got.State)
+		}
+	})
 }
 
 func TestScheduledSendNewApprovedDevice(t *testing.T) {

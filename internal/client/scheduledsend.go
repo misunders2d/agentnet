@@ -818,12 +818,12 @@ func (a *Agent) settleDispatch(s ScheduledSend, err error) (ScheduledSend, error
 	if err != nil {
 		// An ordinary authority guard may reject a changed group before our
 		// neutral guard runs. Growth still requires explicit audience review.
-		latest, _, audienceErr := a.scheduledAudience(a.store.db, s.Conv, s.Topic)
+		latest, m, audienceErr := a.scheduledAudience(a.store.db, s.Conv, s.Topic)
 		if audienceErr == nil && !scheduledWithin(latest, s.Audience) {
-			// An ordinary message just sent (MEL-849): someone joined on its
-			// way. The next drain builds it again once, under its id, for
-			// the chat as it is now; a schedule or a second change is reviewed.
-			if s.Immediate && s.Ask == nil && !s.Audience.Rebuilt && latest.AuthorPID == s.Audience.AuthorPID {
+			// An ordinary message just sent (MEL-849): only members joined the
+			// group on its way, no new helper. The next drain builds it again
+			// once, under its id; a schedule, an ask or another change is reviewed.
+			if s.Immediate && s.Ask == nil && !s.Audience.Rebuilt && m.group != nil && scheduledWithin(ScheduledAudience{AuthorPID: latest.AuthorPID, PIDs: latest.PIDs}, s.Audience) {
 				latest.Rebuilt = true
 				if _, e := a.store.db.Exec(`UPDATE scheduled_sends SET audience=? WHERE id=? AND rev=? AND state='dispatching'`, scheduledAudienceColumn(latest, nil), s.ID, s.Rev); e != nil {
 					return s, e
