@@ -628,8 +628,9 @@ function useDownload(m: AnyMsg, f: FileItem) {
   const known = useSyncExternalStore(subscribe, () => downloads.get(key));
   const waiting = f.fetch === "wait" || f.fetch === "fetching";
   useEffect(() => { // a download started earlier, maybe elsewhere: follow it again
-    if (f.fetch === "fetching" && !known && !following.has(key))
-      void store.api.fileProgress(m.id, f.index, m.dir, -1).then((p) => follow(store.api, key, m, f, p)).catch(() => {});
+    if (f.fetch !== "fetching" || known || following.has(key)) return;
+    following.add(key); // held through the first request, so the file's other card asks once
+    void store.api.fileProgress(m.id, f.index, m.dir, -1).then((p) => { following.delete(key); return follow(store.api, key, m, f, p); }).catch(() => { following.delete(key); });
   }, [key, f.fetch]);
   const d: Download = !waiting ? { phase: "here", have: f.size, total: f.size } : known || { phase: f.fetch === "fetching" ? "fetching" : "wait", have: 0, total: f.size };
   const start = () => {
