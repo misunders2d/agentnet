@@ -539,12 +539,6 @@ const server=http.createServer((req,res)=>{if(req.url==='/native-result'&&req.me
   }
   browser=await chromium.launch({headless:true,executablePath:process.env.AGENTNET_CHROMIUM||undefined,args:process.env.AGENTNET_CPU_ONLY==='1'?['--disable-gpu']:undefined});
 
-  if(process.env.AGENTNET_V32_ASSET_PROBE==='1'){
-   const context=await browser.newContext({viewport:{width:1280,height:900}}),page=await context.newPage(),requests=[],consoleErrors=[];
-   page.on('response',r=>{if(r.status()>=400)requests.push({url:r.url(),status:r.status()});});page.on('requestfailed',r=>requests.push({url:r.url(),failure:r.failure()}));page.on('console',m=>{if(m.type()==='error')consoleErrors.push(m.text());});
-   try{await page.goto(origin+'/?skin=comic&case=v32-attention');await page.waitForFunction(()=>window.ready);await page.evaluate(()=>openGroup());await settle(page);fs.writeFileSync(path.join(evidence,'asset-probe.json'),JSON.stringify({requests,consoleErrors},null,2));console.log(JSON.stringify({requests,consoleErrors}));}finally{await context.close();}return;
-  }
-
   for(const skin of (process.env.AGENTNET_TEST_SKINS||'comic').split(','))for(const width of (process.env.AGENTNET_GUEST_INLINE==='1'?[1024,1279,390]:[1280,390])){
   const openCase=async (variant,platform)=>{const phone=width===390;const context=await browser.newContext({viewport:{width,height:900},isMobile:phone,hasTouch:phone,reducedMotion:process.env.AGENTNET_GUI_INVITE_LABELS==='1'?'no-preference':'reduce'});await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());if(platform)await context.addInitScript(p=>Object.defineProperty(navigator,'platform',{get:()=>p}),platform);const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(skin+': '+e.stack));if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1')page.on('console',m=>{if(m.type()==='error')errors.push(skin+': '+m.text());});if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1'){page.on('response',r=>{if(r.status()>=400)errors.push(skin+': HTTP '+r.status()+' '+r.url());});page.on('requestfailed',r=>errors.push(skin+': '+r.url()+' '+r.failure()?.errorText));}await page.goto(origin+'/?skin='+skin+'&case='+variant);try{await page.waitForFunction(()=>window.ready);}catch(e){console.error(JSON.stringify({skin,width,variant,errors,text:await page.locator('body').innerText()}));throw e;}if(variant.startsWith('v32-direct-')||variant==='completion'||variant==='direct-files'||variant==='device-oks'||variant.startsWith('delivery-')||variant.startsWith('decline-invite-'))return {page,context};await page.evaluate(()=>openGroup());if(variant.startsWith('guest-events-')){await page.getByRole('log',{name:'Messages',exact:true}).waitFor();return {page,context};}try{await page.getByText(variant==='oks'?'Main flow conversation':'Selected warehouse context',{exact:false}).first().waitFor();}catch(e){console.error(JSON.stringify({errors,text:await page.locator('#skin').evaluate(e=>e.shadowRoot.innerText||e.shadowRoot.textContent)}));throw e;}return {page,context};};
 
@@ -782,16 +776,16 @@ if(process.env.AGENTNET_ATTENTION_LABELS==='1'){
  // its exact trigger, and Earlier messages keeps focus while history prepends.
  {const {page,context}=await openCase('v32-attention');
  try{
-  const id=(180).toString(16).padStart(32,'0'),row=page.locator('[data-mid="'+id+'"]');await row.scrollIntoViewIfNeeded();let menu;
-  if(width===390){const b=row.getByRole('button',{name:'Message actions',exact:true});await b.focus();await b.press('Enter');menu=page.getByRole('dialog');}
-  else{await row.hover();const b=row.getByRole('button',{name:'More actions',exact:true});await b.focus();await b.press('Enter');menu=page.getByRole('menu');}
+  const id=(180).toString(16).padStart(32,'0'),row=page.locator('[data-mid="'+id+'"]');await row.scrollIntoViewIfNeeded();let menu;const b=row.getByRole('button',{name:width===390?'Message actions':'More actions',exact:true});
+  if(width===390){await b.focus();await b.press('Enter');menu=page.getByRole('dialog');}
+  else{await row.hover();await b.focus();await b.press('Enter');menu=page.getByRole('menu');}
   const item=menu.getByRole(width===390?'button':'menuitem',{name:'Mark unread',exact:true});await item.focus();await item.press('Enter');await menu.waitFor({state:'hidden'});await settle(page);
-  const focused=await page.locator('#skin').evaluate(e=>{const a=e.shadowRoot.activeElement;return a?{tag:a.tagName,text:a.textContent,label:a.getAttribute('aria-label')}:null;});
-  assert(focused&&focused.tag==='BUTTON'&&(width===390?focused.text==='Message actions':focused.label==='More actions'),'closing keyboard Mark unread returns to its exact trigger');
-  const earlier=page.getByRole('button',{name:'Earlier messages',exact:true});await earlier.focus();await settle(page);
+  assert(await b.evaluate(e=>e===e.getRootNode().activeElement),'closing keyboard Mark unread returns to its exact trigger');
+  const first=()=>page.locator('[data-mid]').first().getAttribute('data-mid'),changedFrom=id=>page.waitForFunction(id=>document.querySelector('#skin').shadowRoot.querySelector('[data-mid]')?.getAttribute('data-mid')!==id,id);
+  const earlier=page.getByRole('button',{name:'Earlier messages',exact:true}),top=await first();await earlier.focus();await changedFrom(top);await settle(page);
   assert(await earlier.evaluate(e=>e===e.getRootNode().activeElement),'Earlier retains focus while more history remains');
   const retained=page.locator('[data-mid]').first(),retainedID=await retained.getAttribute('data-mid'),beforeY=(await retained.boundingBox()).y;
-  await earlier.press('Enter');await settle(page);assert.equal(await earlier.count(),0);
+  await earlier.press('Enter');await changedFrom(retainedID);await settle(page);assert.equal(await earlier.count(),0);
   const after=await page.locator('#skin').evaluate(e=>{const a=e.shadowRoot.activeElement;return a&&{tag:a.tagName,html:a.outerHTML};});
   assert(after&&after.tag==='DIV'&&after.html.includes('data-mid="'+retainedID+'"'),'final Earlier activation focuses its retained visible row');
   assert(Math.abs((await page.locator('[data-mid="'+retainedID+'"]').boundingBox()).y-beforeY)<=2,'final reveal retains scroll position');
@@ -1492,6 +1486,15 @@ if(process.env.AGENTNET_COMPOSER_FOLLOWUP_REGRESSION==='1'){
    await page.waitForFunction(()=>fixture.requests.filter(r=>r.path==='/api/request/followup').length===2);
    const calls=await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/request/followup'));assert.deepEqual(calls[0].body,calls[1].body,'Android journal retains exact ID/ref/attempt/stageIDs');assert.equal(await page.evaluate(()=>fixture.followupStages.length),1);
    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('agentnet.android.send-journal.v1.default')).length===0);await dialog.waitFor({state:'hidden'});assert.equal(await field.inputValue(),'New Android draft remains');
+   // A named direct-chat steer saved before device chats became read only
+   // (MEL-713) replays exactly: empty conv, the same ref and attempt.
+   const direct={id:'d'.repeat(32),conv:'',ref:{id:'1'.repeat(32),fingerprint:'eeeeeeee-eeeeeeee-eeeeeeee-eeeeeeee'},attempt:1,body:'Named direct steering',files:[]};
+   await page.evaluate(request=>localStorage.setItem('agentnet.android.send-journal.v1.default',JSON.stringify([{id:request.id,conversation:'',endpoint:'/api/request/followup',request}])),direct);
+   await page.reload();await page.waitForFunction(()=>window.ready);await page.evaluate(()=>{fixture.followupFailed=false;});
+   for(let n=1;n<=2;n++){await page.getByRole('button',{name:/Saved messages.*Review/}).first().click();await page.getByRole('dialog',{name:'Saved messages',exact:true}).getByRole('button',{name:'Retry saved send',exact:true}).click();
+    await page.waitForFunction(n=>fixture.requests.filter(r=>r.path==='/api/request/followup').length===n,n);if(n===1)await page.keyboard.press('Escape');}
+   for(const call of await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/request/followup').map(r=>r.body)))assert.deepEqual(call,direct,'named direct retry replays the saved payload');
+   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('agentnet.android.send-journal.v1.default')).length===0);
   }finally{await context.close();}
  }
  // Each selected agent captures its own current run. The same next send

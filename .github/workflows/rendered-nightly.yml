@@ -31,6 +31,7 @@ jobs:
           # Opt-in gates of tests that pass on the current interface.
           AGENTNET_ONBOARDING_RENDERED: '1'
           AGENTNET_TYPING_COMBINED: '1'
+          AGENTNET_EXTERNAL_UI_RENDERED: '1'
         run: |
           command -v ffmpeg >/dev/null || { sudo apt-get update && sudo apt-get install -y ffmpeg; } # TestMediaSenderRendered
           tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
@@ -56,7 +57,6 @@ jobs:
                 # These drive the retired bundled app (default.html/app.js), which no interface serves.
                 TestGroupReplyReceiverRendered) skipped+=("$t") ;; # old-app reply receiver at #receiver-summary
                 TestRemoteReplyReceiverRendered) skipped+=("$t") ;; # old-app remote reply receiver at #receiver-summary
-                TestExternalAgentUIRendered) skipped+=("$t") ;; # old-app external agent UI (app.js, lenses.js)
                 *) failed+=("$t"); echo "unexpected skip: $t"; cat "$RUNNER_TEMP/$t.log" ;;
               esac
             else passed+=("$t")
