@@ -666,7 +666,18 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     if (destinations.every(to => to.kind === "none" || to.kind === "readonly")) return;
     // Android journals the exact request before the row shows, so only a
     // preview already shown goes with it (a lookup still running does not).
-    const previewStage = here && target.kind !== "answer" && youtubeDraft && youtubeLinks(body).has(youtubeDraft.id) ? youtube.takeShown(youtubeDraft.id) : undefined;
+    const shownPreview = here && target.kind !== "answer" && youtubeDraft && youtubeLinks(body).has(youtubeDraft.id) ? youtube.takeShown(youtubeDraft.id) : undefined;
+    // Each target owns its own staged copy of the preview, as on desktop; every
+    // copy is staged before the journal freezes, so each entry stays exact.
+    const previewStages: string[] = typeof shownPreview?.stage === "string" ? [shownPreview.stage] : [];
+    const previewFor = async (index: number) => {
+      if (!shownPreview || !previewStages.length) return undefined;
+      if (index === 0) return previewStages[0];
+      const staged = await store.api.stage(shownPreview.file);
+      if (typeof staged !== "string") return undefined;
+      previewStages.push(staged);
+      return staged;
+    };
     const sent = captured.files || [];
     const plans: {entry: JournalEntry; to: Target; followup?: ComposerFollowup}[] = [];
     androidPreparing.current.add(c);
@@ -695,21 +706,21 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         let endpoint: JournalEntry["endpoint"], request: Record<string,unknown>;
         if (to.kind === "answer") {endpoint="/api/act";request={do:"reply",id:to.id,send_id:id,body};}
         else if (followup) {endpoint="/api/request/followup";request={id,conv:here ? c : "",ref:followup.ref,attempt:followup.attempt,body,files,
-          preview_file:index === 0 && typeof previewStage === "string" ? previewStage : undefined};}
+          preview_file:await previewFor(index)};}
         else if (to.kind === "agent") {endpoint="/api/dm/agent/ask";request={id,send_group:group,pid:to.pid,kind:"question",body,topic,reply_to:reply,files,
-          preview_file:index === 0 && typeof previewStage === "string" ? previewStage : undefined};}
+          preview_file:await previewFor(index)};}
         else if (device) {const last=(device.messages || []).at(-1);endpoint="/api/send";request={id,to:threadAgentHost(device),
           agent_id:to.kind === "device" && to.ask ? threadAgentID(device) : undefined,
           kind:to.kind === "device" && !to.ask ? "message" : "question",body,
           reply_to:captured.newTopic ? undefined : last?.id,quote:reply,files};}
         else {endpoint="/api/dm/send";request={id,conv:c,topic,body,reply_to:reply,quote:reply,files,
-          preview_file:typeof previewStage === "string" ? previewStage : undefined,
+          preview_file:await previewFor(index),
           ...(here && guestAuthor(here, topic || "") ? {pid:guestAuthor(here, topic || "")!.pid} : {})};}
         // JSON removes optional undefined fields and captures no File objects.
         plans.push({to,followup,entry:{id,conversation:c,endpoint,request:JSON.parse(JSON.stringify(request)),createdAt:new Date().toISOString()}});
       }
       if (plans.some(p => p.followup) && (!store.isActive() || store.get().open !== selectedView || store.get().pending)) {
-        const unused = plans.flatMap(p => p.entry.request.files as string[] || []);
+        const unused = [...plans.flatMap(p => p.entry.request.files as string[] || []), ...previewStages];
         if (unused.length) await store.api.discard(unused).catch(() => {});
         for (const f of sent) f.staged = undefined;
         forgetStaged(c, sent);
@@ -725,7 +736,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       // No submit call has started. Roll back only these unsubmitted records;
       // if storage refuses that too, the exact records and active draft remain.
       for(const id of journaled){try{acknowledge(savedStorage(),workspace,id);}catch{/* never hide or replace the retained request */}}
-      if (!journaled.length && typeof previewStage === "string") void store.api.discard([previewStage]).catch(() => {});
+      if (!journaled.length && previewStages.length) void store.api.discard(previewStages).catch(() => {});
       setNotice({conv:c,text:"Send was not submitted. Your draft is kept: "+errorText(e),refresh:(e as Error).name==="ComposerRecovery"});
       setBusy(({[c]:_,...rest})=>rest);androidPreparing.current.delete(c);return;
     }

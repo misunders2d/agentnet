@@ -87,7 +87,7 @@ export function useYouTubeDraft(conv: string, id: string | undefined) {
   return {
     visible,
     remove() { if (id) setDismissed({ conv, id }); },
-    takeShown: (link: string) => shown(link)?.stage,
+    takeShown: shown,
     // take hands the preview for link to a send pressed now: the one shown,
     // else the lookup under way (or a new one), for at most sendPreviewBound.
     // It never rejects; fits drops a preview the message has no room for.
