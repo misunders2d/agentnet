@@ -112,6 +112,34 @@ pub async fn agentnet_download_blob(window: WebviewWindow, url: String, name: St
     { window.state::<crate::Shell>().downloads.lock().unwrap().remove(&url); Err("Use this platform's normal download link.".into()) }
 }
 
+/// Records a file the native downloader finished saving; nothing else is revealable.
+pub fn remember(shell: &crate::Shell, url: &str, path: std::path::PathBuf) {
+    let mut saved = shell.saved_downloads.lock().unwrap();
+    if saved.len() >= 32 { saved.remove(0); }
+    saved.push((url.into(), path));
+}
+
+/// The saved file for this download, or a clear reason it cannot be shown.
+fn reveal_target(saved: &[(String, std::path::PathBuf)], url: &str) -> Result<std::path::PathBuf, String> {
+    let path = saved.iter().rev().find(|(u, _)| u == url).map(|(_, p)| p.clone())
+        .ok_or("AgentNet can only show files it saved since it started.")?;
+    if !path.parent().is_some_and(|dir| dir.is_dir()) { return Err("The folder this file was saved to no longer exists.".into()); }
+    if !path.is_file() { return Err("This file was moved or deleted.".into()); }
+    Ok(path)
+}
+
+/// Shows a file this app saved in the system file manager, selected where supported.
+#[tauri::command]
+pub async fn agentnet_reveal_download(window: WebviewWindow, url: String) -> Result<(), String> {
+    let actual = window.url().map_err(|_| "Download is unavailable.")?;
+    let shell = window.state::<crate::Shell>();
+    if window.label() != "main" || !shell.page.lock().unwrap().as_ref().is_some_and(|p| crate::same_origin(p, &actual)) {
+        return Err("Download is unavailable on this page.".into());
+    }
+    let path = reveal_target(&shell.saved_downloads.lock().unwrap(), &url)?;
+    tauri_plugin_opener::reveal_item_in_dir(path).map_err(|_| "Couldn’t open your file manager.".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,5 +147,19 @@ mod tests {
     fn download_names_cannot_choose_a_path() {
         for n in ["agent-result.txt", "unsafe.html", "picture.svg"] { assert!(filename(n)); }
         for n in ["", ".", "..", "../secret", "/tmp/secret", "C:\\secret", "x\0y", "x\ny"] { assert!(!filename(n)); }
+    }
+    #[test]
+    fn reveal_shows_only_files_this_app_saved() {
+        let dir = std::env::temp_dir().join(format!("agentnet-reveal-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("saved.txt");
+        std::fs::write(&file, b"x").unwrap();
+        let saved = vec![("blob:host/a".to_string(), file.clone()), ("blob:host/gone".to_string(), dir.join("missing").join("f.txt"))];
+        assert_eq!(reveal_target(&saved, "blob:host/a"), Ok(file.clone()));
+        assert!(reveal_target(&saved, "/etc/passwd").unwrap_err().contains("only show files it saved"));
+        assert!(reveal_target(&saved, "blob:host/gone").unwrap_err().contains("no longer exists"));
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(reveal_target(&saved, "blob:host/a"), Err("This file was moved or deleted.".into()));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

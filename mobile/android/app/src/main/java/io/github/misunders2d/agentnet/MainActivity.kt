@@ -75,6 +75,7 @@ class MainActivity : Activity() {
     private var permissionReply: ((Boolean) -> Unit)? = null
     private var saving: ExportTransfer.Ready? = null
     private var saveReply: ((Boolean, String?) -> Unit)? = null
+    @Volatile private var lastSaved: Pair<Uri, String>? = null // only the document this app just saved may be opened
     private var destination = ""
     private val observer: (HostState) -> Unit = { showHost(it) }
 
@@ -404,6 +405,13 @@ class MainActivity : Activity() {
                         reply(JSONObject().put("removed", removed))
                     } catch (_: Exception) { reply(error = "Invalid draft acknowledgement.") }
                 }
+                "export:open" -> {
+                    val (uri, mime) = lastSaved ?: run { reply(error = "Save the file again to open it."); return }
+                    try { contentResolver.openFileDescriptor(uri, "r")?.close() ?: throw IllegalStateException() }
+                    catch (_: Exception) { reply(error = "This file was moved or deleted."); return }
+                    try { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); reply() }
+                    catch (_: Exception) { reply(error = "No app on this device can open this file.") }
+                }
                 "clipboard:write" -> {
                     require(resumed)
                     val text = request.getString("text")
@@ -591,6 +599,7 @@ class MainActivity : Activity() {
                 try { contentResolver.openOutputStream(uri, "wt")?.use { out -> ready.file.inputStream().use { it.copyTo(out) } } ?: throw IllegalStateException() }
                 catch (_: Exception) { error = "Android could not save this download. Try another destination." }
                 finally { exports.close() }
+                if (error == null) lastSaved = uri to ready.mime
                 runOnUiThread { callback?.invoke(error == null, error) }
             }
         }

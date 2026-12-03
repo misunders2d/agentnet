@@ -91,4 +91,16 @@ for (let i=0;i<3;i++) {
 await tick();assert.equal(received,'x'.repeat(66000));assert.equal(sent[next].type,'export:finish');
 bridge.onmessage({data:JSON.stringify({id:sent[next].id,ok:true,saved:false})});
 await tick();assert.deepEqual(errors,[],'cancelled Android save is not an error');
+assert.equal(sent.length,next+1,'cancelled save offers no Open');
+// A completed save offers to open exactly the file this app saved; a missing file says so.
+const confirms=[];window.confirm=text=>(confirms.push(text),true);
+const save=async()=>{const at=sent.length;events.get('click')({composedPath:()=>[new Anchor('blob:http://127.0.0.1:40000/file')],preventDefault:()=>{}});
+ await tick();bridge.onmessage({data:JSON.stringify({id:sent[at].id,ok:true,transfer:'two'})});
+ for (let i=1;i<=3;i++){await tick();bridge.onmessage({data:JSON.stringify({id:sent[at+i].id,ok:true})});}
+ await tick();bridge.onmessage({data:JSON.stringify({id:sent[at+4].id,ok:true,saved:true})});
+ await tick();assert.deepEqual(Object.keys(sent[at+5]).sort(),['id','type'],'page never names a path to open');assert.equal(sent[at+5].type,'export:open');return sent[at+5];};
+let open=await save();bridge.onmessage({data:JSON.stringify({id:open.id,ok:true})});await tick();
+assert.deepEqual(confirms,['Saved report.md. Open it?']);assert.deepEqual(errors,[]);
+open=await save();bridge.onmessage({data:JSON.stringify({id:open.id,ok:false,error:'This file was moved or deleted.'})});await tick();
+assert.deepEqual(errors,['This file was moved or deleted.'],'missing file is a clear error, not silence');
 console.log('Android shared-host bridge: correlation, Back, origin and bounded export passed');

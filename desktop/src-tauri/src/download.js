@@ -45,6 +45,14 @@
       item.done = true; item.progress.hidden = true; item.close.disabled = false;
       item.status.textContent = state === 'saved' ? 'Saved to Downloads.' : state === 'cancelled' ? 'Download cancelled.' : 'Download failed. Retry from its message.';
       item.cancel?.remove();
+      if (state === 'saved') {
+        // Only the native shell knows where it saved; it reveals no other path.
+        const reveal = document.createElement('button'); reveal.textContent = 'Open folder'; item.node.insertBefore(reveal, item.close);
+        reveal.onclick = () => {
+          item.status.textContent = 'Opening folder…';
+          void invoke('agentnet_reveal_download', { url }).then(() => { item.status.textContent = 'Saved to Downloads.'; }, error => { item.status.textContent = String(error || 'Couldn’t open the folder.'); });
+        };
+      }
       if (item.lease) { revoke(item.lease); item.lease = null; }
     } else {
       item.status.textContent = state === 'saving' ? 'Saving…' : 'Starting download…';
