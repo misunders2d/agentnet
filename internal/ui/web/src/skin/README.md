@@ -52,6 +52,7 @@ a contract: AgentNet keeps them on the same elements, and
 |---|---|
 | `rail` | The desktop navigation rail |
 | `tabs` | The phone tab bar |
+| `chats-unread` | The Chats item's unread badge in the rail and tabs: the unmuted count, or a dot (`data-muted`) when only muted chats are unread |
 | `list` | The chat list section |
 | `message-results` | Message search results under the chat list search |
 | `message-hit` | One found message (opens it in its chat or topic) |
