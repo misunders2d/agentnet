@@ -854,7 +854,7 @@ func TestRelayAttachmentDriveDeniedConsentPausesUntilReconnect(t *testing.T) {
 func TestRelayAttachmentDriveAlertReachesAdminsOnly(t *testing.T) {
 	p := newRelayDriveProvider(t)
 	p.denyUpload = true
-	h, a, b, _ := attachmentDriveHub(t, p, true)
+	h, a, b, closeHub := attachmentDriveHub(t, p, true)
 	adminEvents, memberEvents := pushStream(t, h, a), pushStream(t, h, b)
 	alertOf := func(m member, events <-chan pushEvent) string {
 		t.Helper()
@@ -896,5 +896,43 @@ func TestRelayAttachmentDriveAlertReachesAdminsOnly(t *testing.T) {
 	}
 	if got := alertOf(a, adminEvents); got != "" {
 		t.Fatalf("fixed Drive still alerts: %q", got)
+	}
+	closeHub() // ends the streams now, not at their next heartbeat
+}
+
+// MEL-837: an opted-in admin's closed browser gets one Web Push for a Drive
+// problem; a member gets none, and a fixed problem is not pushed.
+func TestRelayAttachmentDriveAlertPushesOptedInAdmins(t *testing.T) {
+	p := newRelayDriveProvider(t)
+	h, a, b, _ := attachmentDriveHub(t, p, true)
+	w := &notifyWorld{h: h}
+	for _, m := range []member{a, b} {
+		w.subscribe(t, m, "https://fcm.googleapis.com/fcm/send/"+strings.ReplaceAll(m.addr, "/", "-"))
+		w.prefs(t, m, protocol.NotifyPrefs{Enabled: true})
+	}
+	push := &fakePush{status: http.StatusCreated}
+	h.notifier.send = push.send
+	d := h.attachmentDrive
+	d.mu.Lock()
+	h.setDriveAlert("reconnect")
+	d.mu.Unlock()
+	now := time.Now().Add(2 * notifyGrace)
+	for _, m := range []member{a, b} {
+		if err := h.notifier.dispatch(t.Context(), m.addr, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls := push.calls(); len(calls) != 1 || calls[0].payload.Notice != "relay_storage" {
+		t.Fatalf("admin push: %+v", calls)
+	}
+	d.mu.Lock()
+	h.setDriveAlert("full")
+	h.setDriveAlert("") // fixed before it was due
+	d.mu.Unlock()
+	if err := h.notifier.dispatch(t.Context(), a.addr, now.Add(2*notifyGrace)); err != nil {
+		t.Fatal(err)
+	}
+	if calls := push.calls(); len(calls) != 1 {
+		t.Fatalf("fixed problem pushed: %+v", calls)
 	}
 }

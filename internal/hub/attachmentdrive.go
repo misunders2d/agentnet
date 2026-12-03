@@ -569,7 +569,7 @@ func (h *Hub) attachmentDriveAlert() (string, bool) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.alert, d.alertKnown || !d.configured
+	return d.alert, d.alertKnown
 }
 
 func (h *Hub) storeCompleteAttachment(id string) error {

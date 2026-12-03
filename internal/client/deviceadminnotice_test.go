@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -143,8 +144,19 @@ func TestRelayStorageAlertNotifiesOnceAndStaysCleared(t *testing.T) {
 		}
 		a.store = st
 	}
+	before, _ := a.ViewChanges()
+	_, mark, err := a.ViewDirtySince(0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	send("reconnect")
 	send("reconnect") // catch-up after a reconnect
+	if after, _ := a.ViewChanges(); after.Content == before.Content {
+		t.Fatal("the cached overview is not refreshed")
+	}
+	if keys, _, err := a.ViewDirtySince(mark); err != nil || !slices.Contains(keys, "*") {
+		t.Fatalf("other processes' overviews are not refreshed: %v %v", keys, err)
+	}
 	text, action, _, ok := a.RelayStorageAlert()
 	if !ok || action != "Reconnect Google Drive" || !strings.Contains(text, "Google Drive") {
 		t.Fatalf("alert: %q %q %v", text, action, ok)

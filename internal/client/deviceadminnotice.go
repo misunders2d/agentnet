@@ -138,7 +138,7 @@ func (a *Agent) RelayStorageAlert() (text, action string, since time.Time, ok bo
 	case "full":
 		return "The relay's Google Drive is full. New attachments are piling up on the relay; free Drive space, then choose Move existing.", "Open Storage", since, true
 	case "paused":
-		return "Attachment transfers to the relay's Google Drive are paused (a file failed its checksum check). Check Drive, then choose Move existing.", "Open Storage", since, true
+		return "Attachment transfers to the relay's Google Drive are paused (a file could not be stored or checked). Check Drive, then choose Move existing.", "Open Storage", since, true
 	}
 	return "", "", since, false
 }
@@ -154,7 +154,19 @@ func (a *Agent) onRelayStorageAlert(data []byte) error {
 	if old, _ := a.store.config("relay-storage-alert"); old == ev.Alert {
 		return nil
 	}
-	if err := a.store.setConfig(map[string]string{"relay-storage-alert": ev.Alert, "relay-storage-at": strconv.FormatInt(time.Now().Unix(), 10)}); err != nil {
+	// The overview is cached by view_dirty (viewdirty.go); this write names it.
+	tx, err := a.store.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`INSERT OR REPLACE INTO config(k,v) VALUES('relay-storage-alert',?),('relay-storage-at',?)`, ev.Alert, strconv.FormatInt(time.Now().Unix(), 10)); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT INTO view_dirty SELECT '*',(SELECT max(seq)+1 FROM view_dirty) WHERE 1 ON CONFLICT DO UPDATE SET seq=excluded.seq`); err != nil {
+		return err
+	}
+	if err = a.store.done(tx.Commit()); err != nil {
 		return err
 	}
 	a.NoteChange()
@@ -174,7 +186,6 @@ func (a *Agent) notifyRelayStorageAlert() {
 		display := a.maskNativeNotification(NativeNotification{Title: "AgentNet — attachment storage", Body: text}, "")
 		if err := a.notify(display.Title, display.Body, argv, onClick); err != nil {
 			a.Logf("attachment storage notification not shown (%v); it remains in Review", err)
-			return
 		}
 	}
 	if err := a.store.setConfig(map[string]string{"relay-storage-notified": kind}); err != nil {

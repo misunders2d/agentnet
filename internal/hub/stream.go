@@ -289,6 +289,13 @@ func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
 			h.holdSuspended(ctx, sub, version, ping, lease, write)
 			return
 		}
+		if rel, gen := h.currentRelease(); gen != sentRelease {
+			data, _ := json.Marshal(rel)
+			if !write("event: release\ndata: %s\n\n", data) {
+				return
+			}
+			sentRelease = gen
+		}
 		// Admins hear the relay's attachment storage alert on connect and
 		// when it changes (attachmentdrive.go); a role change re-checks.
 		if kind, ok := h.attachmentDriveAlert(); ok && (kind != sentDriveKind || h.membersGen.Load() != sentDriveGen) {
@@ -302,13 +309,6 @@ func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			sentDrive, sentDriveKind, sentDriveGen = show, kind, gen
-		}
-		if rel, gen := h.currentRelease(); gen != sentRelease {
-			data, _ := json.Marshal(rel)
-			if !write("event: release\ndata: %s\n\n", data) {
-				return
-			}
-			sentRelease = gen
 		}
 		// The generation is read before the list is built: a change made
 		// meanwhile moves it on, so the next pass sends the list again. A
