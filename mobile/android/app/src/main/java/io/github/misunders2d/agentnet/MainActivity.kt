@@ -596,9 +596,8 @@ class MainActivity : Activity() {
                     // Android's picker chose the folder; opening the saved document is what Android allows.
                     if (error == null && !destroyed) AlertDialog.Builder(this).setMessage("Saved ${ready.name}.").setNegativeButton("Dismiss", null)
                         .setPositiveButton("Open") { _, _ ->
-                            val problem = try { contentResolver.openFileDescriptor(uri, "r")?.close() ?: throw java.io.FileNotFoundException(); startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, ready.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); null }
-                                catch (_: java.io.FileNotFoundException) { "This file was moved or deleted." } catch (_: Exception) { "No app on this device can open this file." }
-                            if (problem != null) AlertDialog.Builder(this).setMessage(problem).setPositiveButton("OK", null).show()
+                            try { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, ready.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+                            catch (e: Exception) { AlertDialog.Builder(this).setMessage(if (e is android.content.ActivityNotFoundException) "No app on this device can open this file." else "Android could not open this file.").setPositiveButton("OK", null).show() }
                         }.show()
                 }
             }

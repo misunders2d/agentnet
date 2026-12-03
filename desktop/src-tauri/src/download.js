@@ -37,7 +37,7 @@
     rows.set(url, item);
     return item;
   }
-  window.__agentnetDownloadProgress = ({ url, name, state, progress, terminal }) => {
+  window.__agentnetDownloadProgress = ({ url, name, state, progress, terminal, reveal }) => {
     const item = row(url, name);
     if (name) item.title.textContent = name;
     if (item.done || item.nativeOwned && !terminal && (state === 'saved' || state === 'failed')) return;
@@ -45,7 +45,7 @@
       item.done = true; item.progress.hidden = true; item.close.disabled = false;
       item.status.textContent = state === 'saved' ? 'Saved to Downloads.' : state === 'cancelled' ? 'Download cancelled.' : 'Download failed. Retry from its message.';
       item.cancel?.remove();
-      if (state === 'saved') {
+      if (state === 'saved' && reveal) {
         // Only the native shell knows where it saved; it reveals no other path.
         const reveal = document.createElement('button'); reveal.textContent = 'Open folder'; item.node.insertBefore(reveal, item.close);
         reveal.onclick = () => {
@@ -101,8 +101,8 @@
       await response.body?.cancel();
       if (cancelled) throw new Error('Cancelled.');
       native = true; cancel.disabled = true; // enabled by actual native data
-      await invoke('agentnet_download_blob', { url, name });
-      window.__agentnetDownloadProgress({ url, state: 'saved', terminal: true });
+      const reveal = await invoke('agentnet_download_blob', { url, name });
+      window.__agentnetDownloadProgress({ url, state: 'saved', terminal: true, reveal: reveal === true });
     })().catch(error => window.__agentnetDownloadProgress({ url, state: !native && cancelled || String(error) === 'Download cancelled.' ? 'cancelled' : 'failed', terminal: true }))
       .finally(() => { revoke(url); }); // native failed/finished, never IPC start
   }, true);
