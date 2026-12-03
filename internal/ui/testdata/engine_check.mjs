@@ -269,6 +269,8 @@ async function handle(req) {
   }
   case "googleJoin":
     return { address: await engine.joinGoogle(req.token, req.name) };
+  case "skew": // this engine's clock runs req.s seconds fast (MEL-885)
+    engine.now = () => Date.now() + req.s * 1000; return {};
   case "joinLink": // a device link from another device of the person (its QR's text)
     return { address: await engine.joinAndLink(req.code, req.name) };
   case "joinAuto": // under an automatic name: base, base-2 … while taken

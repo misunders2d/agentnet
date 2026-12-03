@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -52,8 +51,7 @@ func (e *HubError) Is(target error) bool {
 	case ErrUpdateRequired:
 		return e.Code == codeUpdateRequired
 	case ErrClockOff:
-		return e.Status == http.StatusUnauthorized && e.Msg == protocol.ErrClockSkew.Error() ||
-			e.Status == http.StatusBadRequest && strings.Contains(e.Msg, "an expiry within")
+		return e.Code == protocol.CodeClockAhead || e.Status == http.StatusUnauthorized && e.Msg == protocol.ErrClockSkew.Error()
 	}
 	return false
 }

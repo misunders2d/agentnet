@@ -172,9 +172,9 @@ func (l *Live) RemoveDevice(address string) (string, error) {
 	return address + " is no longer one of your devices.", nil
 }
 
-// clockOffWords tell the person their device's clock is off (MEL-885;
-// engine.mjs clockOffWords is the same).
-const clockOffWords = "Your device's clock is off. Turn on automatic date & time, then try again."
+// ClockOffWords tell the person their device's clock is off (MEL-885;
+// engine.mjs clockOffWords and Google sign-in say the same).
+const ClockOffWords = "Your device's clock is off. Turn on automatic date & time, then try again."
 
 // linkWords says a person or link refusal plainly.
 func linkWords(err error) string {
@@ -196,7 +196,7 @@ func linkWords(err error) string {
 	case errors.Is(err, client.ErrNoPerson):
 		return "Set up your person first."
 	case errors.Is(err, client.ErrClockOff):
-		return clockOffWords
+		return ClockOffWords
 	case errors.Is(err, client.ErrNotPublished):
 		return "Your person is not on your server yet: AgentNet publishes it when it connects. Try again in a moment."
 	}

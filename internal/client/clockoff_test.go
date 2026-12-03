@@ -9,27 +9,26 @@ import (
 )
 
 // A device whose clock runs a little fast still makes a device link
-// (MEL-885): its expiry stays a minute under the Hub's limit, so 30 s of
-// skew passes; a full MaxLinkTTL from that clock is refused as a clock fault.
-// The skew is simulated by adding it to the expiry the device would send.
+// (MEL-885): its expiry stays a minute under the Hub's limit, so 30 s fast
+// passes; 90 s fast is refused as a clock fault, and a malformed invite
+// keeps its own refusal.
 func TestDeviceLinkSurvivesFastClock(t *testing.T) {
 	w := newWorld(t, "")
 	runAgent(t, w.alice)
 	persons(t, w.alice)
-	o, err := w.alice.NewDeviceLink(tctx(t))
-	if err != nil {
-		t.Fatal(err)
+	t.Cleanup(func() { testShift.Store(0) })
+	testShift.Store(30)
+	if _, err := w.alice.NewDeviceLink(tctx(t)); err != nil {
+		t.Fatalf("a clock 30 s fast: %v", err)
 	}
-	if left := time.Until(o.Expires); left > linkTTL*time.Second {
-		t.Fatalf("link lives %v, want at most %ds", left, linkTTL)
+	testShift.Store(90)
+	if _, err := w.alice.NewDeviceLink(tctx(t)); !errors.Is(err, ErrClockOff) {
+		t.Fatalf("a clock 90 s fast: %v, want ErrClockOff", err)
 	}
-	const fast = 30
-	ok := protocol.DeviceInviteRequest{Offer: protocol.NewID(), Expires: time.Now().Unix() + fast + linkTTL}
-	if err := w.alice.hub.do(tctx(t), "POST", "/v1/person/device-invite", ok, nil); err != nil {
-		t.Fatalf("a clock %ds fast was refused: %v", fast, err)
-	}
-	old := protocol.DeviceInviteRequest{Offer: protocol.NewID(), Expires: time.Now().Unix() + fast + protocol.MaxLinkTTL}
-	if err := w.alice.hub.do(tctx(t), "POST", "/v1/person/device-invite", old, nil); !errors.Is(err, ErrClockOff) {
-		t.Fatalf("the full limit from a fast clock: %v, want ErrClockOff", err)
+	testShift.Store(0)
+	bad := protocol.DeviceInviteRequest{Offer: "not an id", Expires: time.Now().Unix() + linkTTL}
+	var he *HubError
+	if err := w.alice.hub.do(tctx(t), "POST", "/v1/person/device-invite", bad, nil); !errors.As(err, &he) || he.Status != 400 || errors.Is(err, ErrClockOff) {
+		t.Fatalf("a malformed invite: %v", err)
 	}
 }

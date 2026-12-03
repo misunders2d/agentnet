@@ -223,6 +223,8 @@ func googleJoinWords(err error) string {
 			return "This device name is taken. Try signing in again."
 		case protocol.CodeBadStep:
 			return "This sign-in request expired or changed. Try signing in again."
+		case protocol.CodeClockAhead:
+			return ui.ClockOffWords
 		}
 		if he.Status == 403 {
 			return "This Google email is not invited here. Ask your workspace admin."

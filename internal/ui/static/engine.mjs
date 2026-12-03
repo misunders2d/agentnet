@@ -76,8 +76,8 @@ const linkTTL = 9 * 60;
 // clockOff matches the server refusing this device's time: a request signed
 // too far from its clock, or a link expiry past its limit (MEL-885; the Go
 // client's ErrClockOff, and liveidentity.go clockOffWords).
-export const clockOffWords = "Your device's clock is off. Turn on automatic date & time, then try again.";
-export const clockOff = e => e instanceof HubError && (e.status === 401 && e.message === "request time outside allowed clock skew" || e.status === 400 && e.message.includes("an expiry within"));
+const clockOffWords = "Your device's clock is off. Turn on automatic date & time, then try again.";
+const clockOff = e => e instanceof HubError && (e.code === "clock_ahead" || e.status === 401 && e.message === "request time outside allowed clock skew");
 // A phone opened after hours closed catches up on hundreds of messages
 // (MEL-546). receiptWidth bounds the receipts sent at once; arrivals tell
 // the page at once when they start, then at gaps from burstFirst doubling
@@ -1315,8 +1315,8 @@ export class Engine {
     try {
       await this.call("POST", "/v1/google/join", await wire.googleRequest(keys, token, pub, first, link), { signed: false });
     } catch (e) {
-      if (["roster_stale", "too_many_devices", "bad_step"].includes(e.code)) await put(this.store, "kv", "google_joining", { keys });
-      throw e;
+      if (["roster_stale", "too_many_devices", "bad_step", "clock_ahead"].includes(e.code)) await put(this.store, "kv", "google_joining", { keys });
+      throw clockOff(e) ? new Error(clockOffWords) : e;
     }
     const fingerprint = await wire.fingerprint(pub);
     const ownLink = link && { google: true, state: "pending", person: link.person, approver: link.approver.address, approver_key: link.approver.fingerprint, expires: link.expires, seq: link.seq + 1 };
@@ -1650,6 +1650,7 @@ export class Engine {
       try {
         await this.publishPerson();
       } catch (e) {
+        if (clockOff(e)) throw new Error(clockOffWords);
         throw new Error("Your person is not on your server yet: this page publishes it when it connects. Try again in a moment.");
       }
     }

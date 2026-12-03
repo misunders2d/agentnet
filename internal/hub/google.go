@@ -196,6 +196,8 @@ func googleError(w http.ResponseWriter, err error) {
 		writeError(w, 409, protocol.CodeAddressTaken, "device name is taken; sign in again")
 	case errors.Is(err, errBadStep):
 		writeError(w, 400, protocol.CodeBadStep, "invalid Google person or device consent")
+	case errors.Is(err, errClockAhead):
+		writeError(w, 400, protocol.CodeClockAhead, errClockAhead.Error())
 	default:
 		writeError(w, 500, "", "storage error")
 	}
@@ -307,9 +309,12 @@ func (s *store) enrollGoogle(c googleauth.Claims, req protocol.GoogleRequest) (s
 		return "", false, err
 	}
 	approver, has := r.Device(l.Approver.Fingerprint)
-	if !has || approver.Address != l.Approver.Address || !protocol.ValidID(l.Offer) || l.Expires <= now || l.Expires > now+protocol.MaxLinkTTL ||
+	if !has || approver.Address != l.Approver.Address || !protocol.ValidID(l.Offer) || l.Expires <= now ||
 		!ed25519.Verify(req.Public.SignKey, protocol.JoinBytes(person, head.seq+1, head.hash, req.Public), l.Join) {
 		return "", false, errBadStep
+	}
+	if l.Expires > now+protocol.MaxLinkTTL {
+		return "", false, errClockAhead
 	}
 	a, err := agentIn(tx, approver.Address)
 	if err != nil || a.Revoked || a.Pending || a.Person != person {

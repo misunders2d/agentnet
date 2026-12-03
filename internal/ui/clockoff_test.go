@@ -1,50 +1,74 @@
 package ui
 
 import (
-	"net/http"
-	"net/http/httptest"
-	"os/exec"
+	"context"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/client"
+	"github.com/misunders2d/agentnet/internal/hub"
+	"github.com/misunders2d/agentnet/internal/identity"
 	"github.com/misunders2d/agentnet/internal/protocol"
+	"github.com/misunders2d/agentnet/internal/testgoogle"
+	"github.com/misunders2d/agentnet/internal/testhub"
+
+	"encoding/json"
 )
 
-// The Hub refusing a device's time reads as plain words on desktop and
-// Android (linkWords) and in the browser (engine.mjs), never a raw HTTP
-// error (MEL-885).
+// The browser engine, on a clock 90 s fast, says the clock is off for a
+// device link and a Google sign-in on the real Hub, never a raw HTTP error;
+// 30 s fast works, and a Google retry on a right clock makes a fresh expiry
+// (MEL-885). linkWords says the same for desktop and Android.
 func TestClockOffWords(t *testing.T) {
-	r := httptest.NewRequest("POST", "/v1/person/device-invite", nil)
-	r.Header.Set(protocol.HeaderTime, strconv.FormatInt(time.Now().Add(-protocol.ClockSkew-time.Minute).Unix(), 10))
-	r.Header.Set(protocol.HeaderNonce, strings.Repeat("n", 32))
-	_, skew := protocol.ReadSignedRequest(r, nil)
-	if skew == nil {
-		t.Fatal("a stale request time was accepted")
+	if got := linkWords(&client.HubError{Status: 400, Code: protocol.CodeClockAhead}); got != ClockOffWords {
+		t.Fatalf("linkWords: %q", got)
 	}
-	expiry := "a device invite needs an offer id and an expiry within 10 minutes" // hub/persons.go
-	for _, he := range []*client.HubError{{Status: http.StatusUnauthorized, Msg: skew.Error()}, {Status: http.StatusBadRequest, Msg: expiry}} {
-		if got := linkWords(he); got != clockOffWords {
-			t.Fatalf("linkWords(%v) = %q", he, got)
-		}
+	if got := linkWords(&client.HubError{Status: 400, Msg: "a device invite needs an offer id and an expiry within 10 minutes"}); got == ClockOffWords {
+		t.Fatal("a malformed invite reads as a clock fault")
 	}
-	if got := linkWords(&client.HubError{Status: http.StatusBadRequest, Msg: "something else"}); got == clockOffWords {
-		t.Fatal("an unrelated refusal reads as a clock fault")
-	}
-	node, err := exec.LookPath("node")
+	i := testgoogle.New(t)
+	relay := testhub.StartConfig(t, hub.Config{DataDir: filepath.Join(t.TempDir(), "hub"), GoogleWebClientID: testgoogle.ClientID, GoogleHTTP: i.Client}, "127.0.0.1:0")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	code := testhub.BootstrapCode(t, relay.Dir)
+	inv, _ := protocol.DecodeInvite(code)
+	admin, err := client.Join(ctx, filepath.Join(t.TempDir(), "admin"), code, "admin")
 	if err != nil {
-		t.Skip("node is not installed")
+		t.Fatal(err)
 	}
-	engine, _ := filepath.Abs(filepath.Join("static", "engine.mjs"))
-	script := `import assert from 'node:assert/strict';const e=await import(` + marshal(t, "file://"+engine) + `);` +
-		`assert.equal(e.clockOffWords,` + marshal(t, clockOffWords) + `);` +
-		`assert.ok(e.clockOff(new e.HubError(401,"",` + marshal(t, skew.Error()) + `)));` +
-		`assert.ok(e.clockOff(new e.HubError(400,"",` + marshal(t, expiry) + `)));` +
-		`assert.ok(!e.clockOff(new e.HubError(400,"","something else")));`
-	if out, err := exec.Command(node, "--input-type=module", "-e", script).CombinedOutput(); err != nil {
-		t.Fatalf("engine.mjs: %v\n%s", err, out)
+	defer admin.Close()
+	if err = admin.ChangeGoogleAccess(ctx, protocol.GoogleAccessChange{Email: "person@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	googleJoin := func(w *engineNode, name string) map[string]any {
+		var pub identity.Public
+		if err := json.Unmarshal([]byte(w.ok(map[string]any{"op": "googleKeys", "name": name})["public"].(string)), &pub); err != nil {
+			t.Fatal(err)
+		}
+		return w.call(map[string]any{"op": "googleJoin", "name": name, "token": i.IDToken(t, pub, "person@example.com", nil)})
+	}
+	w := startEngineNode(t, relay.Dir)
+	w.ok(map[string]any{"op": "init", "base": inv.Hub})
+	if v := googleJoin(w, "browser"); v["error"] != nil {
+		t.Fatal(v["error"])
+	}
+	w.ok(map[string]any{"op": "start"})
+	w.ok(map[string]any{"op": "skew", "s": 90})
+	if v := w.call(map[string]any{"op": "api", "path": "/api/device/link", "body": map[string]any{}}); v["error"] != ClockOffWords {
+		t.Fatalf("device link on a fast clock: %v", v)
+	}
+	w.ok(map[string]any{"op": "skew", "s": 30})
+	w.api("/api/device/link", map[string]any{})
+
+	other := startEngineNode(t, relay.Dir)
+	other.ok(map[string]any{"op": "init", "base": inv.Hub})
+	other.ok(map[string]any{"op": "skew", "s": 90})
+	if v := googleJoin(other, "tablet"); v["error"] != ClockOffWords {
+		t.Fatalf("Google sign-in on a fast clock: %v", v)
+	}
+	other.ok(map[string]any{"op": "skew", "s": 0})
+	if v := googleJoin(other, "tablet"); v["error"] != nil {
+		t.Fatalf("Google retry on a right clock: %v", v["error"])
 	}
 }

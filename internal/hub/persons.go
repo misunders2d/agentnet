@@ -36,6 +36,7 @@ var (
 	errHasPerson      = errors.New("this device already speaks for a person")
 	errNotPersonal    = errors.New("only a device of a person can link devices to it")
 	errBadStep        = errors.New("roster step refused")
+	errClockAhead     = errors.New("the link expires too far ahead: the device's clock runs fast")
 )
 
 // personHead is the newest step of a person's chain the Hub holds.
@@ -316,8 +317,12 @@ func (h *Hub) handleDeviceInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	var req protocol.DeviceInviteRequest
 	now := time.Now().Unix()
-	if err := decodeStrict(body, &req); err != nil || !protocol.ValidID(req.Offer) || req.Expires <= now || req.Expires > now+protocol.MaxLinkTTL {
+	if err := decodeStrict(body, &req); err != nil || !protocol.ValidID(req.Offer) || req.Expires <= now {
 		writeError(w, http.StatusBadRequest, "", "a device invite needs an offer id and an expiry within 10 minutes")
+		return
+	}
+	if req.Expires > now+protocol.MaxLinkTTL {
+		writeError(w, http.StatusBadRequest, protocol.CodeClockAhead, "a device invite needs an offer id and an expiry within 10 minutes")
 		return
 	}
 	secret := protocol.NewID() + protocol.NewID()

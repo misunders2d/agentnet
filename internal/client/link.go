@@ -85,11 +85,13 @@ func (a *Agent) NewDeviceLink(ctx context.Context) (DeviceLinkOffer, error) {
 		return DeviceLinkOffer{}, errors.New("only your own human devices may link another device; agent hosts cannot")
 	}
 	if !a.PersonPublished() {
-		if err := a.publishPerson(ctx); err != nil {
+		if err := a.publishPerson(ctx); errors.Is(err, ErrClockOff) {
+			return DeviceLinkOffer{}, err
+		} else if err != nil {
 			return DeviceLinkOffer{}, fmt.Errorf("%w: %v", ErrNotPublished, err)
 		}
 	}
-	offer, expires := protocol.NewID(), time.Now().Unix()+linkTTL
+	offer, expires := protocol.NewID(), time.Now().Unix()+testShift.Load()+linkTTL
 	var inv protocol.DeviceInvite
 	if err := a.hub.do(ctx, "POST", "/v1/person/device-invite", protocol.DeviceInviteRequest{Offer: offer, Expires: expires}, &inv); err != nil {
 		return DeviceLinkOffer{}, err

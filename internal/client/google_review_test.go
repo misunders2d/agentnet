@@ -171,7 +171,7 @@ func saveGoogleReviewIntent(t *testing.T, home string, req protocol.GoogleReques
 	}
 }
 func TestGoogleReviewIntentRetry(t *testing.T) {
-	for _, scenario := range []string{"first-race", "expired-link", "device-limit"} {
+	for _, scenario := range []string{"first-race", "expired-link", "device-limit", "fast-clock"} {
 		t.Run(scenario, func(t *testing.T) {
 			w := newGoogleReviewWorld(t)
 			first := w.join(t, "laptop")
@@ -190,6 +190,18 @@ func TestGoogleReviewIntentRetry(t *testing.T) {
 					a.Close()
 					t.Fatal("stale first unexpectedly joined")
 				}
+			} else if scenario == "fast-clock" {
+				// MEL-885: a clock 90 s fast puts the link past the Hub's
+				// limit; the retry on a right clock makes a fresh expiry.
+				t.Cleanup(func() { testShift.Store(0) })
+				testShift.Store(90)
+				if a, err := JoinGoogle(w.ctx, home, w.opts, token, "retry"); !errors.Is(err, ErrClockOff) {
+					if a != nil {
+						a.Close()
+					}
+					t.Fatalf("fast clock: %v, want ErrClockOff", err)
+				}
+				testShift.Store(0)
 			} else if scenario == "expired-link" {
 				l := protocol.GoogleLink{Email: me.roster.Email, Person: me.info.Person, Seq: me.info.Seq, Roster: me.info.Roster, Approver: protocol.LinkApprover{Address: first.Address, Fingerprint: first.Self().Fingerprint()}, Expires: time.Now().Unix() - 1, Offer: protocol.NewID(), Join: ed25519.Sign(id.Sign, protocol.JoinBytes(me.info.Person, me.info.Seq+1, me.info.Roster, pub))}
 				saveGoogleReviewIntent(t, home, protocol.GoogleRequest{Public: pub, Link: &l})
