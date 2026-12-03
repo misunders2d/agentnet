@@ -590,19 +590,25 @@ func TestQueuedSendRebuildsOnceForAJoin(t *testing.T) {
 			}
 		})
 	}
-	// A helper added on its way is not a member join: it is reviewed.
+	// A guest added to the group on its way is not a member join: reviewed.
 	t.Run("helper", func(t *testing.T) {
-		w, guest, conv, _, _ := humanWorld(t)
-		a := w.alice
-		p, e := a.InviteHumanInScope(tctx(t), conv, guest.Address, nil, "", nil)
+		w, _, packet, _ := groupTurnsFixture(t)
+		a, conv := w.alice, packet.State.Conv
+		guest := proofReader(t, w, "helper-guest")
+		runAgent(t, guest)
+		publishGroupFixtureCaps(t, guest, true)
+		for _, x := range []*Agent{w.alice, guest} {
+			roomReader(t, x)
+		}
+		p, e := a.InviteHuman(tctx(t), conv, guest.Address, nil, "")
 		if e != nil {
 			t.Fatal(e)
 		}
-		eventually(t, "guest invitation", func() bool { return pollState(t, guest, p.PID).State == PartInvited })
+		eventually(t, "guest invited", func() bool { x, e := guest.Participation(p.PID); return e == nil && x.State == PartInvited })
 		if _, e = guest.AcceptParticipation(tctx(t), p.PID); e != nil {
 			t.Fatal(e)
 		}
-		eventually(t, "guest acceptance", func() bool { return stateAt(t, a, p.PID).HumanActive() })
+		eventually(t, "guest following", func() bool { x, e := a.Participation(p.PID); return e == nil && x.HumanActive() })
 		before, e := a.ScheduleAudience(conv, "")
 		if e != nil || !slices.Contains(before.PIDs, p.PID) {
 			t.Fatal(before, e)
