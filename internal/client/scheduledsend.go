@@ -51,8 +51,6 @@ type ScheduledAudience struct {
 	Persons   []string `json:"persons"`
 	PIDs      []string `json:"pids"`
 	AuthorPID string   `json:"author_pid,omitempty"`
-	// Rebuilt: an immediate send already went to a grown audience once (MEL-849).
-	Rebuilt bool `json:"rebuilt,omitempty"`
 }
 
 // ScheduledAsk is a queued question or task for one exact participation's
@@ -75,10 +73,12 @@ type ScheduledAsk struct {
 type scheduledAudienceRecord struct {
 	ScheduledAudience
 	Ask *ScheduledAsk `json:"ask,omitempty"`
+	// Rebuilt: an immediate send already went to a grown audience once (MEL-849).
+	Rebuilt bool `json:"rebuilt,omitempty"`
 }
 
 func scheduledAudienceColumn(audience ScheduledAudience, ask *ScheduledAsk) string {
-	b, _ := json.Marshal(scheduledAudienceRecord{audience, ask})
+	b, _ := json.Marshal(scheduledAudienceRecord{ScheduledAudience: audience, Ask: ask})
 	return string(b)
 }
 
@@ -120,6 +120,7 @@ type ScheduledSend struct {
 	Immediate  bool      `json:"-"`
 	Diagnostic string    `json:"-"`
 	Created    time.Time `json:"-"`
+	rebuilt    bool      // went to a grown audience once (scheduledAudienceRecord)
 }
 
 // Files are consumed while saving, never saved as filesystem paths. On edit,
@@ -153,7 +154,7 @@ func scanScheduled(row interface{ Scan(...any) error }) (ScheduledSend, error) {
 	s.Created = time.Unix(0, created).UTC()
 	var stored scheduledAudienceRecord
 	if err = json.Unmarshal([]byte(audience), &stored); err == nil {
-		s.Audience, s.Ask = stored.ScheduledAudience, stored.Ask
+		s.Audience, s.Ask, s.rebuilt = stored.ScheduledAudience, stored.Ask, stored.Rebuilt
 		err = json.Unmarshal([]byte(files), &s.Files)
 	}
 	return s, err
@@ -823,9 +824,9 @@ func (a *Agent) settleDispatch(s ScheduledSend, err error) (ScheduledSend, error
 			// An ordinary message just sent (MEL-849): only members joined the
 			// group on its way, no new helper. The next drain builds it again
 			// once, under its id; a schedule, an ask or another change is reviewed.
-			if s.Immediate && s.Ask == nil && !s.Audience.Rebuilt && m.group != nil && scheduledWithin(ScheduledAudience{AuthorPID: latest.AuthorPID, PIDs: latest.PIDs}, s.Audience) {
-				latest.Rebuilt = true
-				if _, e := a.store.db.Exec(`UPDATE scheduled_sends SET audience=? WHERE id=? AND rev=? AND state='dispatching'`, scheduledAudienceColumn(latest, nil), s.ID, s.Rev); e != nil {
+			if s.Immediate && s.Ask == nil && !s.rebuilt && m.group != nil && scheduledWithin(ScheduledAudience{AuthorPID: latest.AuthorPID, PIDs: latest.PIDs}, s.Audience) {
+				rebuilt, _ := json.Marshal(scheduledAudienceRecord{ScheduledAudience: latest, Rebuilt: true})
+				if _, e := a.store.db.Exec(`UPDATE scheduled_sends SET audience=? WHERE id=? AND rev=? AND state='dispatching'`, string(rebuilt), s.ID, s.Rev); e != nil {
 					return s, e
 				}
 				return a.dispatchFail(s, ScheduledPending, "", err)
