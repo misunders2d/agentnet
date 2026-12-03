@@ -325,18 +325,24 @@ function DeviceRequest({ link }: { link: T.LinkRequest }) {
 function AddDevice() {
   const store = useApp();
   const [link, setLink] = useState<T.DeviceLink | null>(null);
-  const [open, setOpen] = useState(false), [error, setError] = useState(false);
+  const [open, setOpen] = useState(false), [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const working = useRef(false);
   const make = async () => {
     setOpen(true);
     if (working.current || (link && Date.parse(link.expires) > Date.now())) return;
     working.current = true;
-    setLink(null); setError(false);
+    setLink(null); setError("");
     setBusy(true);
+    // A refusal in plain words (a 409, from the daemon or the browser
+    // engine) shows in this sheet, not in a toast behind it; any other
+    // failure reads generically (MEL-885).
     try {
-      const l = await store.run((a) => a.deviceLink());
-      if (l) setLink(l); else setError(true);
+      setLink(await store.api.deviceLink());
+      void store.refetch();
+    } catch (e) {
+      const status = (e as { status?: number })?.status;
+      setError(e instanceof Error && e.message && status === 409 ? e.message : "Could not make a link. Try again.");
     } finally { working.current = false; setBusy(false); }
   };
   const close = () => {
@@ -354,7 +360,7 @@ function AddDevice() {
 }
 
 function LinkSheet({ open, link, error, onRetry, onClose }: {
-  open: boolean; link: T.DeviceLink | null; error: boolean; onRetry: () => void; onClose: () => void;
+  open: boolean; link: T.DeviceLink | null; error: string; onRetry: () => void; onClose: () => void;
 }) {
   const store = useApp();
   const [copyState, setCopyState] = useState<"idle" | "copying" | "copied" | "failed">("idle");
@@ -381,7 +387,7 @@ function LinkSheet({ open, link, error, onRetry, onClose }: {
     <Sheet open={open} onOpenChange={(open) => { if (!open) onClose(); }} title="Add a device"
       description="It joins as you only after you approve it here."
       footer={<div className="flex gap-2">{link && <Button variant="act" className="flex-1" disabled={copyState === "copying"} icon={copyState === "copied" ? <IconCheck size={18} /> : <IconCopy size={18} />} onClick={copy}>{copyState === "copied" ? "Copied" : copyState === "copying" ? "Copying…" : page ? "Copy link" : "Copy code"}</Button>}{!link && error && <Button variant="act" onClick={onRetry}>Try again</Button>}<Button variant="outline" onClick={onClose}>Done</Button></div>}>
-      {!link && <p role={error ? "alert" : "status"}>{error ? "Could not make a link. Try again." : "Making a one-use link…"}</p>}
+      {!link && <p role={error ? "alert" : "status"}>{error || "Making a one-use link…"}</p>}
       {link && (
         <div className="space-y-4">
           {copyState === "failed" && <p role="alert">Copy didn’t work here. Select the link and copy it by hand.</p>}

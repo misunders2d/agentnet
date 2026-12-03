@@ -179,6 +179,10 @@ const (
 	MaxChainPageBytes = 256 << 10 // and bytes
 )
 
+// ReasonClockAhead (Error.Reason) marks a link expiry past MaxLinkTTL: the
+// device's clock runs fast (MEL-885).
+const ReasonClockAhead = "clock_ahead"
+
 // Codes for link refusals the Hub reports (Error.Code).
 const (
 	CodeLinkPending = "link_pending" // the device waits for its person's approval

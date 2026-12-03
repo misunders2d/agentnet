@@ -73,6 +73,11 @@ const historyPage = 50;
 // linkTTL is how long a device link lives: a minute under the server's
 // limit (protocol.MaxLinkTTL), for this browser's clock.
 const linkTTL = 9 * 60;
+// clockOff matches the server refusing this device's time: a request signed
+// too far from its clock, or a link expiry past its limit (MEL-885; the Go
+// client's ErrClockOff, and liveidentity.go clockOffWords).
+const clockOffWords = "Your device's clock is off. Turn on automatic date & time, then try again.";
+const clockOff = e => e instanceof HubError && (e.reason === "clock_ahead" || e.status === 401 && e.message === "request time outside allowed clock skew");
 // A phone opened after hours closed catches up on hundreds of messages
 // (MEL-546). receiptWidth bounds the receipts sent at once; arrivals tell
 // the page at once when they start, then at gaps from burstFirst doubling
@@ -359,10 +364,11 @@ export async function probeStore(st) {
 // ---- errors ------------------------------------------------------------------------------------
 
 export class HubError extends Error {
-  constructor(status, code, message) {
+  constructor(status, code, message, reason = "") {
     super(message);
     this.status = status; // 0: the server could not be reached
     this.code = code;
+    this.reason = reason; // refines code (protocol.ReasonClockAhead)
   }
 }
 const storageSendDetail = e => {
@@ -1132,7 +1138,7 @@ export class Engine {
           this.outdate({ latest: j.latest, url: j.url, refused: true });
           throw new HubError(426, "update_required", this.outdatedText());
         }
-        const err = new HubError(r.status, j.code || "", j.error || r.statusText || "server error");
+        const err = new HubError(r.status, j.code || "", j.error || r.statusText || "server error", j.reason || "");
         if (err.code === "revoked") await this.setRevoked();
         throw err;
       }
@@ -1311,7 +1317,7 @@ export class Engine {
       await this.call("POST", "/v1/google/join", await wire.googleRequest(keys, token, pub, first, link), { signed: false });
     } catch (e) {
       if (["roster_stale", "too_many_devices", "bad_step"].includes(e.code)) await put(this.store, "kv", "google_joining", { keys });
-      throw e;
+      throw clockOff(e) ? new Error(clockOffWords) : e;
     }
     const fingerprint = await wire.fingerprint(pub);
     const ownLink = link && { google: true, state: "pending", person: link.person, approver: link.approver.address, approver_key: link.approver.fingerprint, expires: link.expires, seq: link.seq + 1 };
@@ -1639,17 +1645,22 @@ export class Engine {
   // with: a device invite from the server bound to this offer, and a secret
   // only the link carries (the server never sees it). It opens this page.
   async newDeviceLink() {
-    if (!this.me) throw new Error("Set up your person first.");
-    if(!await wire.rosterHuman(await wire.parseRoster(this.me.json),this.fp))throw Error("Only your own human devices may link another device; agent hosts cannot.");
+    // Its refusals are 409s, as the daemon's are: the Add a device sheet
+    // shows only those (MEL-885).
+    const refuse = m => Object.assign(new Error(m), { status: 409 });
+    if (!this.me) throw refuse("Set up your person first.");
+    if(!await wire.rosterHuman(await wire.parseRoster(this.me.json),this.fp))throw refuse("Only your own human devices may link another device; agent hosts cannot.");
     if (!this.me.published) {
       try {
         await this.publishPerson();
       } catch (e) {
-        throw new Error("Your person is not on your server yet: this page publishes it when it connects. Try again in a moment.");
+        if (clockOff(e)) throw refuse(clockOffWords);
+        if (!(e instanceof HubError && e.status >= 400 && e.status < 500)) throw e; // not the relay refusing it: generic
+        throw refuse("Your person is not on your server yet: this page publishes it when it connects. Try again in a moment.");
       }
     }
     const offer = wire.newID(), expires = Math.floor(this.now() / 1000) + linkTTL;
-    const inv = await this.call("POST", "/v1/person/device-invite", { offer, expires });
+    const inv = await this.call("POST", "/v1/person/device-invite", { offer, expires }).catch(e => { throw clockOff(e) ? refuse(clockOffWords) : e; });
     const o = { v: 2, invite: inv.code, offer, expires, person: this.me.person, seq: this.me.seq, roster: this.me.hash,
       approver: { address: this.address, fingerprint: this.fp }, secret: globalThis.crypto.getRandomValues(new Uint8Array(32)) };
     const code = wire.encodeOffer(o);
