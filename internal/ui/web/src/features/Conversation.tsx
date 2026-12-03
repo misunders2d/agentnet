@@ -166,7 +166,7 @@ function Loading({ o }: { o: NonNullable<Open> }) {
   useEffect(() => { const x = setTimeout(() => setSlow(true), 6000); return () => clearTimeout(x); }, []);
   // Its header is the chat list's: who it is with, where the real header puts it.
   const item = useMemo(() => chatList(overview, names).find((i) => (o.kind === "dm" ? i.open.kind === "dm" && i.open.id === o.id : i.open.kind === "thread" && i.peer === o.peer)), [overview, names, o]);
-  const size = wide ? 48 : 40;
+  const size = wide ? 48 : 36;
   const face = !item ? <span className="shrink-0 rounded-full bg-hairline" style={{ width: size, height: size }} />
     : item.kind === "agent" ? <AgentAvatar seed={item.avatarSeed} size={size} device={deviceKind(item.avatarSeed)} />
     : item.kind === "group" ? <GroupAvatar names={item.members?.length ? item.members : [item.title]} seed={item.avatarSeed} size={size} />
@@ -175,13 +175,13 @@ function Loading({ o }: { o: NonNullable<Open> }) {
   const rows = [["w-40", false], ["w-56", true], ["w-32", false], ["w-64", false], ["w-44", true]] as const;
   return (
     <section aria-busy="true" aria-label={item ? "Opening " + item.title : "Opening conversation"} className="flex min-h-0 flex-1 flex-col bg-canvas">
-      <header className={"flex shrink-0 items-center gap-2 border-b-[1.5px] border-outline bg-surface " + (wide ? "h-[76px] px-5" : "h-16 pl-1 pr-1.5")}>
+      <header className={"flex shrink-0 items-center border-b-[1.5px] border-outline bg-surface " + (wide ? "h-[76px] gap-2 px-5" : "min-h-14 gap-1 px-1")}>
         {!wide && (
-          <button type="button" onClick={() => store.close()} aria-label={store.returningToReview ? "Back to Review" : "Back to chats"} className="flex h-11 shrink-0 items-center rounded-full pl-1 pr-1.5 hover:bg-sunken">
+          <button type="button" onClick={() => store.close()} aria-label={store.returningToReview ? "Back to Review" : "Back to chats"} className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken">
             <IconChevronLeft size={26} stroke={2.2} />
           </button>
         )}
-        <span className="flex min-w-0 flex-1 items-center gap-3 py-1 pr-2">
+        <span className={"flex min-w-0 flex-1 items-center py-1 pr-2 " + (wide ? "gap-3" : "gap-2.5")}>
           {face}
           <span className="min-w-0">
             {item ? <span className={"block truncate font-display font-bold leading-tight " + (wide ? "text-[22px]" : "text-[18px]")}>{item.title}</span>

@@ -33,6 +33,16 @@ assert.deepEqual([...choice.steadyChoices([row('a'),row('b')],[row('b',0),row('c
 let latest=[row('a'),row('b')],selection=false;
 h.start(()=>choice.useSteadyChoices(latest,r=>r.id,'scope',selection));h.get().bind.onPointerEnter();await drain();latest=[row('b',0),row('c')];h.render();assert.deepEqual(Array.from(h.get().choices,c=>c.row.id),['a','b','c']);assert.equal(h.get().choices[0].present,false);assert.equal(h.get().choices[1].row.unread,0);
 h.get().bind.onPointerLeave();await drain();assert.deepEqual(Array.from(h.get().choices,c=>c.row.id),['b','c']);h.get().bind.onFocusCapture();await drain();latest=[row('c'),row('b')];h.render();assert.equal(h.get().choices[0].row.id,'b');h.get().bind.onBlurCapture({currentTarget:{contains:()=>false},relatedTarget:null});await drain();assert.equal(h.get().choices[0].row.id,'c');h.stop();
+// Conversation bar (keyboardOnly): a keyboard hold ends when focus moves to a
+// control inside the bar without :focus-visible (a tap), so the new order shows (MEL-887).
+{
+ const k=hooks(),kc=load('features/Conversation.choices.ts',k.react),focus=visible=>({target:{matches:q=>q===':focus-visible'&&visible}});
+ let rows=[row('a'),row('b')];
+ k.start(()=>kc.useSteadyChoices(rows,r=>r.id,'bar',false,true));k.get().bind.onFocusCapture(focus(true));await drain();
+ rows=[row('b'),row('a')];k.render();assert.deepEqual(Array.from(k.get().choices,c=>c.row.id),['a','b'],'keyboard focus holds');
+ k.get().bind.onFocusCapture(focus(false));await drain();k.render();
+ assert.deepEqual(Array.from(k.get().choices,c=>c.row.id),['b','a'],'pointer focus inside the bar releases the keyboard hold');k.stop();
+}
 // A synchronous Store render may precede React's continuous-event state commit.
 // Keep state updates deferred here: the event must hold identity immediately.
 {

@@ -49,6 +49,8 @@ type ConversationInfo struct {
 	Members []PersonInfo `json:"members,omitempty"` // current group persons; never root membership substitution
 	Frozen  string       `json:"frozen,omitempty"`  // current group eligibility prevents sending
 	Deleted bool         `json:"deleted,omitempty"` // deleted here, nothing later to show (convclear.go): left out of lists
+
+	rootTitle, rootPerson string // a group's signed creation title and creating person (MyAgentsRoomIn)
 }
 
 func (s *store) conversation(id string) (protocol.ConvRoot, []byte, bool, error) {

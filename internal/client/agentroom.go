@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,9 +89,9 @@ func (a *Agent) SessionAgent(harness, agentID string) (LocalAgentInfo, error) {
 	return match[0], nil
 }
 
-// MyAgentsRoom returns this person's "My agents" room: the oldest current
-// group of theirs, with no other person, by that title, so every own device
-// converges on one room; created here when none has reached this device.
+// MyAgentsRoom returns this person's "My agents" room (MyAgentsRoomIn), so
+// every own device converges on one room; created here when none has
+// reached this device.
 func (a *Agent) MyAgentsRoom(ctx context.Context) (string, error) {
 	me, found, err := a.Person()
 	if err != nil {
@@ -134,37 +135,28 @@ func (a *Agent) myAgentsRoomID(person string) (string, error) {
 }
 
 // MyAgentsRoomIn is person's "My agents" room among convs, or "": the oldest
-// current group of theirs, with no other person, by that title. A room
-// deleted here (left out of the list until a turn) is still the room, so
-// its agents and the person's next ask reuse it and bring it back, never a
-// second one (owner, 2026-11-27). Where older code made a second room after
-// a deletion, the oldest listed one wins; the oldest deleted one only when
-// every room is deleted.
+// (signed creation time, then ID) current group they created as "My agents"
+// (its signed root, never its current title or members) and still belong to.
+// So the room keeps one ID on every own device: adding a person keeps it,
+// renaming another group "My agents" does not move it, and deleting or
+// restoring a duplicate does not either (MEL-848). A room deleted here is
+// still the room, so its agents and the person's next ask reuse it and bring
+// it back, never a second one (owner, 2026-11-27).
 func MyAgentsRoomIn(convs []ConversationInfo, person string) string {
-	var listed, deleted *ConversationInfo
-	older := func(c, than *ConversationInfo) bool {
-		return than == nil || c.Created < than.Created || c.Created == than.Created && c.ID < than.ID
-	}
+	var best *ConversationInfo
 	for i, c := range convs {
-		if c.Kind != protocol.ConvKindGroup || c.Title != MyAgentsRoomTitle || c.Frozen != "" ||
-			len(c.Members) != 1 || c.Members[0].Person != person {
+		if c.Kind != protocol.ConvKindGroup || c.rootTitle != MyAgentsRoomTitle || c.rootPerson != person || c.Frozen != "" ||
+			!slices.ContainsFunc(c.Members, func(m PersonInfo) bool { return m.Person == person }) {
 			continue
 		}
-		if c.Deleted {
-			if older(&convs[i], deleted) {
-				deleted = &convs[i]
-			}
-		} else if older(&convs[i], listed) {
-			listed = &convs[i]
+		if best == nil || c.Created < best.Created || c.Created == best.Created && c.ID < best.ID {
+			best = &convs[i]
 		}
 	}
-	switch {
-	case listed != nil:
-		return listed.ID
-	case deleted != nil:
-		return deleted.ID
+	if best == nil {
+		return ""
 	}
-	return ""
+	return best.ID
 }
 
 // agentRoomTopic is the job's topic: the replied-to message's topic, else

@@ -81,8 +81,16 @@ const json = (v, status = 200) => new Response(JSON.stringify(v), { status, head
 // (validly signed) record at a step already pinned, served as that
 // person's chain and in its device's profile. An honest Hub never does.
 const forged = new Map(); // person id -> { record, address }
+let staleTime = false, failPublish = false;
 async function fetchImpl(url, opts = {}) {
   const u = new URL(url);
+  if (failPublish && (opts.method || "GET") === "PUT" && u.pathname === "/v1/person") return new Response(JSON.stringify({ error: "storage error" }), { status: 500 });
+  if (staleTime && (opts.method || "GET") === "PUT" && u.pathname === "/v1/person") { // signed on a clock 10 min off (MEL-885)
+    const clock = Date.now; let signed;
+    try { Date.now = () => clock() - 600_000; signed = await wire.signRequest(engine.keys, engine.address, "PUT", u.pathname + u.search, opts.body); }
+    finally { Date.now = clock; }
+    opts = { ...opts, headers: { ...opts.headers, ...signed } };
+  }
   const shape = (opts.method || "GET") + " " + u.pathname.replace(/[0-9a-f]{32,}/g, ":id");
   stats.req[shape] = (stats.req[shape] || 0) + 1;
   if (shape.endsWith("/ack") && shape.startsWith("POST /v1/messages/")) { // receipts sent at once, at most
@@ -269,6 +277,17 @@ async function handle(req) {
   }
   case "googleJoin":
     return { address: await engine.joinGoogle(req.token, req.name) };
+  case "staleTime": // publishing the person is signed at a time far off
+    staleTime = !!req.on; return {};
+  case "failPublish": // publishing the person meets a relay failure (500)
+    failPublish = !!req.on; return {};
+  case "failPersonWrite": { // the next write of this device's person fails here
+    const write = store.write;
+    store.write = async (ops, ...rest) => { if (ops.some(o => o.k === "person")) { store.write = write; throw Error("Invented storage failure"); } return write(ops, ...rest); };
+    return {};
+  }
+  case "skew": // this engine's clock runs req.s seconds fast (MEL-885)
+    engine.now = () => Date.now() + req.s * 1000; return {};
   case "joinLink": // a device link from another device of the person (its QR's text)
     return { address: await engine.joinAndLink(req.code, req.name) };
   case "joinAuto": // under an automatic name: base, base-2 … while taken
@@ -529,7 +548,7 @@ for await (const line of rl) {
   try {
     out = await handle(JSON.parse(line));
   } catch (e) {
-    out = { error: e.message };
+    out = { error: e.message, status: e.status };
   }
   process.stdout.write(JSON.stringify(out) + "\n");
 }

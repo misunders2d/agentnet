@@ -44,6 +44,8 @@ const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
       await complete;
       await route.fulfill({ json: { have: size, total: size, done: true } });
     });
+    let audioFetches = 0; // MEL-845: the waiting MP3's fetch, counted from load
+    await page.route('**/api/files/audio-wait/0/fetch?dir=in', route => { assert.equal(route.request().method(), 'POST'); audioFetches++; return route.fulfill({ json: { have: 1, total: 1, done: true } }); });
     await page.goto(process.argv[2]);
     await page.getByRole('button', { name: /^Bob/ }).first().click();
     await download.waitFor();
@@ -111,8 +113,21 @@ const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
     await sent.getByRole('button', { name: 'Play video sent.mp4', exact: true }).tap();
     const sentVideo = sent.locator('video');
     await page.waitForFunction(v => v.readyState >= 2 && v.videoWidth === 160, await sentVideo.elementHandle());
+
+    // MEL-845: a waiting MP3 downloads on Play, then opens paused until Play.
+    assert.equal(audioFetches, 0, 'waiting audio never fetches before Play');
+    const track = page.getByRole('group', { name: 'Audio waiting.mp3', exact: true });
+    await track.getByRole('button', { name: 'Play audio waiting.mp3', exact: true }).tap();
+    await track.getByText('Tap Play in the audio controls to start.').waitFor();
+    assert.equal(audioFetches, 1, 'Play fetches the waiting audio once');
+    const audio = track.locator('audio');
+    await page.waitForFunction(a => a.readyState >= 1, await audio.elementHandle());
+    await page.waitForTimeout(300);
+    assert.deepEqual(await audio.evaluate(a => [a.paused, a.currentTime, a.controls]), [true, 0, true], 'waiting audio opens paused');
+    await audio.evaluate(a => a.play());
+    await page.waitForFunction(a => !a.paused && a.currentTime > .1, await audio.elementHandle());
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ feedbackMs, attempts, receivedMP4: 'paused start, played, paused, sought', sentMP4: 'decoded', back: 'draft and scroll retained' }));
+    console.log(JSON.stringify({ feedbackMs, attempts, receivedMP4: 'paused start, played, paused, sought', sentMP4: 'decoded', back: 'draft and scroll retained', waitingMP3: 'downloaded on Play, opened paused, played' }));
   } finally {
     await browser.close();
   }

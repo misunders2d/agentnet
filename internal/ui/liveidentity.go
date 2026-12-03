@@ -121,8 +121,15 @@ func (l *Live) NewDeviceLink() (DeviceLink, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
 	defer cancel()
 	offer, err := l.a.NewDeviceLink(ctx)
-	if err != nil {
+	// Only a known refusal (the relay's 4xx, the clock among them, or this
+	// device's own) is a refusal in words; anything else passes unchanged
+	// and the page says it generically (MEL-885).
+	var he *client.HubError
+	if errors.As(err, &he) && he.Status >= 400 && he.Status < 500 || errors.Is(err, client.ErrNoOwnPerson) ||
+		errors.Is(err, client.ErrNotHumanDevice) || errors.Is(err, client.ErrNotPublished) {
 		return DeviceLink{}, Refuse(linkWords(err))
+	} else if err != nil {
+		return DeviceLink{}, err
 	}
 	return DeviceLink{URL: linkURL(offer.Code), Expires: offer.Expires, AppURL: protocol.AppOpenURL(offer.Code)}, nil
 }
@@ -172,6 +179,10 @@ func (l *Live) RemoveDevice(address string) (string, error) {
 	return address + " is no longer one of your devices.", nil
 }
 
+// ClockOffWords tell the person their device's clock is off (MEL-885;
+// engine.mjs clockOffWords and Google sign-in say the same).
+const ClockOffWords = "Your device's clock is off. Turn on automatic date & time, then try again."
+
 // linkWords says a person or link refusal plainly.
 func linkWords(err error) string {
 	switch {
@@ -191,6 +202,8 @@ func linkWords(err error) string {
 		return "This computer is a service: it has no person."
 	case errors.Is(err, client.ErrNoPerson):
 		return "Set up your person first."
+	case errors.Is(err, client.ErrClockOff):
+		return ClockOffWords
 	case errors.Is(err, client.ErrNotPublished):
 		return "Your person is not on your server yet: AgentNet publishes it when it connects. Try again in a moment."
 	}

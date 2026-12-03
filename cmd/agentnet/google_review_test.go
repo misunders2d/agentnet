@@ -80,7 +80,7 @@ func TestGoogleReviewErrorReasons(t *testing.T) {
 	}{
 		{googleauth.ErrCredential, "cancelled"}, {&client.HubError{Status: 403}, "not invited"}, {&client.HubError{Status: 409}, "can approve"},
 		{&client.HubError{Status: 409, Code: protocol.CodeRosterStale}, "devices changed"}, {&client.HubError{Status: 409, Code: protocol.CodeTooManyDevices}, "too many"},
-		{&client.HubError{Status: 0}, "connection"}, {errors.New("this computer already joined"), "Open AgentNet"},
+		{&client.HubError{Status: 400, Code: protocol.CodeBadStep, Reason: protocol.ReasonClockAhead}, "clock is off"}, {&client.HubError{Status: 0}, "connection"}, {errors.New("this computer already joined"), "Open AgentNet"},
 	} {
 		if got := googleJoinWords(tc.err); !strings.Contains(got, tc.words) {
 			t.Fatalf("%v: %q", tc.err, got)

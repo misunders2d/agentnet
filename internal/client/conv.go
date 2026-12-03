@@ -883,11 +883,12 @@ func (a *Agent) SendConv(ctx context.Context, conv string, m ConvOutgoing) (Conv
 		}
 	}
 	if root.Kind == protocol.ConvKindGroup {
-		// A person change landing mid-send: read again, at most twice. A
-		// queued batch's row goes back to its worker instead (queuedsend.go).
+		// A person change landing mid-send: read again, at most twice; a
+		// changed group (a join), once. A queued batch's row goes back to its
+		// worker instead (queuedsend.go).
 		again := func(send func() (ConvSent, error)) (ConvSent, error) {
 			sent, err := send()
-			for i := 0; i < 2 && errors.Is(err, errGroupRosterMoved) && stagingBatch(ctx) == nil && len(m.Files) == 0 && binding == nil; i++ {
+			for i := 0; i < 2 && (errors.Is(err, errGroupRosterMoved) || i == 0 && errors.Is(err, errGroupHeadMoved)) && stagingBatch(ctx) == nil && len(m.Files) == 0 && binding == nil; i++ {
 				sent, err = send()
 			}
 			return sent, err

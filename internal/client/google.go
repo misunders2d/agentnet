@@ -143,7 +143,7 @@ func JoinGoogle(ctx context.Context, home string, o GoogleOptions, token, name s
 			if h.Email != prepared.Email || h.Validate() != nil || ap == nil || !h.Has(ap.Address, ap.Fingerprint()) {
 				return nil, errors.New("invalid existing Google person")
 			}
-			req.Link = &protocol.GoogleLink{Email: prepared.Email, Person: h.Person, Seq: h.Seq, Roster: h.Hash(), Approver: protocol.LinkApprover{Address: ap.Address, Fingerprint: ap.Fingerprint()}, Expires: time.Now().Unix() + protocol.MaxLinkTTL, Offer: protocol.NewID(), Join: ed25519.Sign(id.Sign, protocol.JoinBytes(h.Person, h.Seq+1, h.Hash(), req.Public))}
+			req.Link = &protocol.GoogleLink{Email: prepared.Email, Person: h.Person, Seq: h.Seq, Roster: h.Hash(), Approver: protocol.LinkApprover{Address: ap.Address, Fingerprint: ap.Fingerprint()}, Expires: time.Now().Unix() + testShift.Load() + linkTTL, Offer: protocol.NewID(), Join: ed25519.Sign(id.Sign, protocol.JoinBytes(h.Person, h.Seq+1, h.Hash(), req.Public))}
 		}
 	}
 	// Never marshal a token or an authorization signature into local storage.

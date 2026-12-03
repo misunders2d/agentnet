@@ -124,8 +124,7 @@ const T = { timeout: 15000 }, shots = process.env.AGENTNET_SCREENSHOTS || '';
           await p.evaluate(()=>{__p24.nativeUnsupported();window.dispatchEvent(new Event('focus'));});
           await setup.getByText(/Unsupported: Synthetic/).waitFor({state:'attached',...T});
           assert.equal(await setup.getByRole('checkbox',{name:'Set up Codex',exact:true}).isEnabled(),true);
-          assert.equal(await setup.getByRole('combobox').count(),0,'sole exact agent needs no selector');
-          await setup.getByText('Agent: Fictional helper',{exact:true}).waitFor(T);
+          assert.equal(await setup.getByRole('combobox').count(),0,'sole exact agent needs no selector'); // its own line was removed in 9133893b
           await setup.getByRole('button',{name:'Review changes',exact:true}).click();await setup.getByRole('button',{name:'Confirm setup',exact:true}).click();await setup.getByText('Ready',{exact:true}).waitFor(T);
           assert.ok(await p.evaluate(()=>__p24.calls.filter(c=>c.path==='/api/assistant-setup').every(c=>c.body===undefined)));
           assert.equal(await p.locator('#responder').isVisible(),false,'default answers remain subordinate');await snap('hook-unsupported-ready-agent');

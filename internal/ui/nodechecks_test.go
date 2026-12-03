@@ -17,6 +17,7 @@ func TestNodeModuleChecks(t *testing.T) {
 	for _, check := range [][]string{
 		{"static/android_host_test.mjs"},
 		{"--test", "web/src/send-journal.test.mjs"},
+		{"--test", "web/src/forwarded.test.mjs"},
 	} {
 		out, err := exec.Command(node, check...).CombinedOutput()
 		if err != nil {
