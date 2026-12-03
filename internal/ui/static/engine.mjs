@@ -10964,8 +10964,8 @@ export class Engine {
       const parts=await this.participationsOf({id:conv,kind:"group",root:g.root},read).catch(()=>[]),last=visible.length?this.lastEvent(visible.at(-1),view.members):undefined;
       this.needsYouOf(conv,parts,visible,inbox.filter(r=>r.control&&r.conv===conv),needsYou,heldTurns,words,privateReports,read);
       const hiddenHere=this.erasedConv(conv)&&!visible.some(m=>!m.sub);
-      // A verified head ahead of its decryptable context is a wait, not a freeze (client groupturns ErrGroupContextPending): still the room.
-      if(packet.root.title==="My agents"&&(aliases.get(packet.root.creator?.person)||packet.root.creator?.person)===this.me?.person&&view.members?.some(m=>m.person===this.me.person)&&(!view.frozen||await this.groupCurrentState(conv).then(()=>false,e=>e?.reason==="proof_pending"))){
+      // By the signed root and the person's own admission only: a pending context or another member's display proof never moves it; a removal does.
+      if(packet.root.title==="My agents"&&(aliases.get(packet.root.creator?.person)||packet.root.creator?.person)===this.me?.person&&view.role!=="former_member"&&(await this.logicalGroupMembers(packet)).some(m=>m.person===this.me.person)){
         if(!myAgents||packet.root.created<myAgents.created||packet.root.created===myAgents.created&&conv<myAgents.id)myAgents={id:conv,created:packet.root.created};
       }
       if(hiddenHere)continue; // deleted here, and no later turn

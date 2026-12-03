@@ -380,7 +380,7 @@ assert.deepEqual((await a.overview()).removed_devices, [{ address: tablet.addres
   await ga.deleteConversation({ conv: second });
   check((await ga.overview()).my_agents === room, 'with both deleted, the oldest wins');
   await ga.sendDM({ conv: room, body: 'BACK' });
-  check((await ga.overview()).my_agents === room, 'with both listed, the oldest wins');
+  check((await ga.overview()).my_agents === room, 'with the older one back and the newer deleted, the oldest wins');
   // MEL-848: the room is its signed root's. An older group renamed
   // "My agents" does not move it; a person added keeps it built in.
   await ga.manageGroup({ action: 'rename', conv: group, title: 'My agents' });
@@ -402,6 +402,14 @@ assert.deepEqual((await a.overview()).removed_devices, [{ address: tablet.addres
   const waiting = await ga.overview();
   check((await ga.groupThread(room)).frozen && waiting.my_agents === room, 'a room waiting for its context stays My agents');
   ga.groupCurrentState = current; ga.changed?.();
+  // The added person's identity proof conflicted here: still the room, and
+  // creating "My agents" returns it (no duplicate).
+  const pinned = await ga.store.get('persons', gb.me.person);
+  await ga.store.write([{ s: 'persons', k: gb.me.person, v: { ...pinned, state: 'conflict' } }]); ga.changed?.();
+  check((await ga.groupThread(room)).frozen && (await ga.overview()).my_agents === room, 'a conflicted member keeps My agents');
+  const before = (await rooms()).length;
+  check(await ga.createGroup('My agents') === room && (await rooms()).length === before, 'no duplicate My agents with a conflicted member');
+  await ga.store.write([{ s: 'persons', k: gb.me.person, v: pinned }]); ga.changed?.();
 }
 
 // Owner decision B (2026-11-30): a deleted chat comes back only for a turn
