@@ -1,5 +1,5 @@
 import { Button } from "../ui/Button";
-import { saveBatch, acknowledge, recordFailure, type JournalEntry } from "../send-journal.mjs";
+import { saveBatch, attachPreviews, acknowledge, recordFailure, type JournalEntry } from "../send-journal.mjs";
 import { savedStorage, savedReadOnly, readOnlyTitle, readOnlyDetail } from "../saved-storage";
 import { sendID } from "../optimistic.mjs";
 import { pastePictures, pasteTable } from "../pictures.mjs";
@@ -664,20 +664,10 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         canAsk:!!a?.can_ask && scopeMatches(a, captured.newTopic ? "__new__" : captured.topic || ""),why:a?.state_text};
     }) : [target];
     if (destinations.every(to => to.kind === "none" || to.kind === "readonly")) return;
-    // Android journals the exact request before the row shows, so only a
-    // preview already shown goes with it (a lookup still running does not).
-    const shownPreview = here && target.kind !== "answer" && youtubeDraft && youtubeLinks(body).has(youtubeDraft.id) ? youtube.takeShown(youtubeDraft.id) : undefined;
-    // Each target owns its own staged copy of the preview, as on desktop; every
-    // copy is staged before the journal freezes, so each entry stays exact.
-    const previewStages: string[] = typeof shownPreview?.stage === "string" ? [shownPreview.stage] : [];
-    const previewFor = async (index: number) => {
-      if (!shownPreview || !previewStages.length) return undefined;
-      if (index === 0) return previewStages[0];
-      const staged = await store.api.stage(shownPreview.file);
-      if (typeof staged !== "string") return undefined;
-      previewStages.push(staged);
-      return staged;
-    };
+    // A link's preview never holds the send (as on desktop): taken now, before
+    // the draft clears, it joins the journaled requests once ready (at most
+    // sendPreviewBound after Send) and before any of them is submitted.
+    const previewWait = here && target.kind !== "answer" ? takePreview(body, captured.files || []) : undefined;
     const sent = captured.files || [];
     const plans: {entry: JournalEntry; to: Target; followup?: ComposerFollowup}[] = [];
     androidPreparing.current.add(c);
@@ -705,22 +695,19 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         const reply = captured.replyTo;
         let endpoint: JournalEntry["endpoint"], request: Record<string,unknown>;
         if (to.kind === "answer") {endpoint="/api/act";request={do:"reply",id:to.id,send_id:id,body};}
-        else if (followup) {endpoint="/api/request/followup";request={id,conv:here ? c : "",ref:followup.ref,attempt:followup.attempt,body,files,
-          preview_file:await previewFor(index)};}
-        else if (to.kind === "agent") {endpoint="/api/dm/agent/ask";request={id,send_group:group,pid:to.pid,kind:"question",body,topic,reply_to:reply,files,
-          preview_file:await previewFor(index)};}
+        else if (followup) {endpoint="/api/request/followup";request={id,conv:here ? c : "",ref:followup.ref,attempt:followup.attempt,body,files};}
+        else if (to.kind === "agent") {endpoint="/api/dm/agent/ask";request={id,send_group:group,pid:to.pid,kind:"question",body,topic,reply_to:reply,files};}
         else if (device) {const last=(device.messages || []).at(-1);endpoint="/api/send";request={id,to:threadAgentHost(device),
           agent_id:to.kind === "device" && to.ask ? threadAgentID(device) : undefined,
           kind:to.kind === "device" && !to.ask ? "message" : "question",body,
           reply_to:captured.newTopic ? undefined : last?.id,quote:reply,files};}
         else {endpoint="/api/dm/send";request={id,conv:c,topic,body,reply_to:reply,quote:reply,files,
-          preview_file:await previewFor(index),
           ...(here && guestAuthor(here, topic || "") ? {pid:guestAuthor(here, topic || "")!.pid} : {})};}
         // JSON removes optional undefined fields and captures no File objects.
         plans.push({to,followup,entry:{id,conversation:c,endpoint,request:JSON.parse(JSON.stringify(request)),createdAt:new Date().toISOString()}});
       }
       if (plans.some(p => p.followup) && (!store.isActive() || store.get().open !== selectedView || store.get().pending)) {
-        const unused = [...plans.flatMap(p => p.entry.request.files as string[] || []), ...previewStages];
+        const unused = plans.flatMap(p => p.entry.request.files as string[] || []);
         if (unused.length) await store.api.discard(unused).catch(() => {});
         for (const f of sent) f.staged = undefined;
         forgetStaged(c, sent);
@@ -736,7 +723,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       // No submit call has started. Roll back only these unsubmitted records;
       // if storage refuses that too, the exact records and active draft remain.
       for(const id of journaled){try{acknowledge(savedStorage(),workspace,id);}catch{/* never hide or replace the retained request */}}
-      if (!journaled.length && previewStages.length) void store.api.discard(previewStages).catch(() => {});
+      void previewWait?.then(p => { if (typeof p?.stage === "string") void store.api.discard([p.stage]).catch(() => {}); });
       setNotice({conv:c,text:"Send was not submitted. Your draft is kept: "+errorText(e),refresh:(e as Error).name==="ComposerRecovery"});
       setBusy(({[c]:_,...rest})=>rest);androidPreparing.current.delete(c);return;
     }
@@ -785,6 +772,26 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     // _local Sending… row before waiting for native admission, just as the
     // other composers do; only the native result finishes its delivery state.
     if (store.isActive()) for (const plan of plans) preview(plan.entry, plan.to);
+    const found = previewWait ? await previewWait : undefined;
+    if (found) {
+      // Each target gets its own staged copy. If any copy or the journal write
+      // fails, the requests go as journaled, without the preview.
+      const carriers = plans.filter(p => p.entry.endpoint !== "/api/act" && p.entry.endpoint !== "/api/send");
+      const made: string[] = typeof found.stage === "string" ? [found.stage] : [];
+      try {
+        const stages: Record<string,string> = {};
+        for (const [index, p] of carriers.entries()) {
+          const staged = index === 0 && made.length ? made[0] : await store.api.stage(found.file);
+          if (typeof staged !== "string") throw Error("The native file stage is unavailable.");
+          if (!made.includes(staged)) made.push(staged);
+          stages[p.entry.id] = staged;
+        }
+        if (carriers.length) attachPreviews(savedStorage(), workspace, stages);
+        for (const p of carriers) p.entry.request.preview_file = stages[p.entry.id];
+        made.splice(0, made.length, ...made.filter(stage => !Object.values(stages).includes(stage)));
+      } catch { /* sent as journaled */ }
+      if (made.length) void store.api.discard(made).catch(() => {});
+    }
     await Promise.all(plans.map(p=>submit(p.entry)));
     // Each request retains its original stage IDs even after failure. A missing
     // stage is a visible retry refusal, never a newly staged replacement intent.

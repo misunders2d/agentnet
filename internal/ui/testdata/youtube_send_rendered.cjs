@@ -180,10 +180,11 @@ const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
     assert.deepEqual(errors, []);
     await context.close();
     }
-    // Android (MEL-879): the same scopes through the phone's journaled send.
-    // Android sends a preview only once its card shows, so each case waits
-    // for the card, then presses Enter. This is the shared page with the
-    // Android host marker in Chromium, not the installed app.
+    // Android (MEL-879): the same scopes through the phone's journaled send,
+    // Send pressed right after the paste. The message shows and the composer
+    // clears at once; the preview joins the saved request when it is ready, at
+    // most about 3 s later. The shared page with the Android host marker in
+    // Chromium, not the installed app.
     {
       const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
       await context.addInitScript(() => {
@@ -197,11 +198,20 @@ const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
       page.setDefaultTimeout(5500);
       const errors = [];
       page.on('pageerror', error => errors.push(String(error)));
-      await context.route('**/*', route => {
+      let behavior = 'slow', unblock = () => {};
+      await context.route('**/*', async route => {
         const url = new URL(route.request().url());
         if (url.origin === start.origin) return route.continue();
         const cors = { 'access-control-allow-origin': start.origin };
-        if (url.origin + url.pathname === 'https://www.youtube.com/oembed') return route.fulfill({ json: { title, thumbnail_url: thumbnail }, headers: cors });
+        if (url.origin + url.pathname === 'https://www.youtube.com/oembed') {
+          if (behavior === 'failure') return route.fulfill({ status: 503, headers: cors, body: 'Unavailable' });
+          if (behavior === 'blocked') {
+            await new Promise(resolve => { unblock = resolve; });
+            return route.abort().catch(() => {});
+          }
+          await new Promise(resolve => setTimeout(resolve, 400));
+          return route.fulfill({ json: { title, thumbnail_url: thumbnail }, headers: cors });
+        }
         if (url.href === thumbnail) return route.fulfill({ body: jpeg, contentType: 'image/jpeg', headers: cors });
         return route.abort();
       });
@@ -227,11 +237,16 @@ const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
         await page.evaluate(text => navigator.clipboard.writeText(text), text);
         await page.keyboard.press('ControlOrMeta+V');
       }
-      async function sendWithCard() {
-        await page.locator('[data-part="youtube-draft-preview"]').waitFor();
+      // Send right after the paste: the row shows and the composer clears at once.
+      async function sendNow(name, body) {
+        await page.evaluate(() => document.addEventListener('pointerdown', () => { window.sentAt = performance.now(); }, { capture: true, once: true }));
         await page.locator('[data-part="send"]:visible').click();
-        for (let i = 0; i < 100 && await field.inputValue() !== ''; i++) await page.waitForTimeout(20);
-        assert.equal(await field.inputValue(), '', 'android: the composer clears');
+        const row = page.locator('[data-mid]').filter({ hasText: body.split('\n')[0] }).last();
+        await row.waitFor();
+        const ms = await row.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(performance.now() - window.sentAt))));
+        assert(ms >= 0 && ms < 1100, 'android ' + name + ': row after ' + ms + ' ms');
+        assert.equal(await field.inputValue(), '', 'android ' + name + ': the composer clears at once');
+        measurements['android.' + name] = Math.round(ms);
       }
       async function tag(n) {
         await field.pressSequentially('@');
@@ -243,7 +258,7 @@ const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
       await open(/^Bob/);
       await field.pressSequentially('android dm ');
       await paste(link);
-      await sendWithCard();
+      await sendNow('dm', 'android dm');
       let list = await delivered(1);
       assert.deepEqual([list[0].route, list[0].preview], ['dm', true], 'android DM carries the preview');
 
@@ -253,20 +268,21 @@ const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
       await field.click();
       await field.pressSequentially('android reply ');
       await paste(link);
-      await sendWithCard();
+      await sendNow('reply', 'android reply');
       list = await delivered(2);
       assert.deepEqual([list[1].route, list[1].reply_to, list[1].preview], ['dm', 'picture-message', true], 'android reply carries the preview');
 
       await open(/^My agents/);
+      await field.pressSequentially('android group ');
       await paste(link);
-      await sendWithCard();
+      await sendNow('group', 'android group');
       list = await delivered(3);
       assert.deepEqual([list[2].route, list[2].preview], ['dm', true], 'android group send carries the preview');
 
       await tag(0);
       await field.pressSequentially('android agent ');
       await paste(link);
-      await sendWithCard();
+      await sendNow('agent', 'android agent');
       list = await delivered(4);
       assert.deepEqual([list[3].route, list[3].preview], ['ask', true], 'android agent ask carries the preview');
 
@@ -274,19 +290,71 @@ const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
       await tag(1);
       await field.pressSequentially('android both ');
       await paste(link);
-      await sendWithCard();
+      await sendNow('fanout', 'android both');
       list = await delivered(6);
       assert.deepEqual(list.slice(4).map(x => [x.route, x.preview]), [['ask', true], ['ask', true]], 'android: each agent ask carries the preview: ' + JSON.stringify(list.slice(4)));
       assert.notEqual(list[4].pid, list[5].pid, 'two different agents');
 
+      // A failing lookup sends at once without the preview.
+      behavior = 'failure';
+      await field.pressSequentially('android failed ');
+      await paste(link.replace(id, 'aaaaaaaaaa1'));
+      const failedAt = Date.now();
+      await sendNow('failure', 'android failed');
+      list = await delivered(7);
+      assert.equal(list[6].preview, false);
+      assert(list[6].at - failedAt < 1500, 'android: a failed lookup does not hold the send: ' + (list[6].at - failedAt) + ' ms');
+
+      // A blocked lookup goes without the preview by the bound; typing stays open meanwhile.
+      behavior = 'blocked';
+      await field.pressSequentially('android blocked ');
+      await paste(link.replace(id, 'bbbbbbbbbb2'));
+      const blockedAt = Date.now();
+      await sendNow('blocked', 'android blocked');
+      await field.pressSequentially('typed while waiting');
+      assert.equal(await field.inputValue(), 'typed while waiting', 'android: typing stays open while the preview settles');
+      list = await delivered(8);
+      assert.equal(list[7].preview, false);
+      const waited = list[7].at - blockedAt;
+      assert(waited >= 2500 && waited < 4500, 'android: blocked lookup bounded at about 3 s: ' + waited + ' ms');
+      waits.android = waited;
+      unblock();
+      await field.fill('');
+
+      // Reload while the preview is still pending: the saved send has no
+      // preview, nothing goes by itself, and one retry sends it once.
+      behavior = 'blocked';
+      await field.pressSequentially('android reload ');
+      await paste(link.replace(id, 'cccccccccc3'));
+      await sendNow('reload', 'android reload');
+      await page.waitForTimeout(300);
+      const journal = await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('agentnet.android.send-journal.v1.')).flatMap(k => JSON.parse(localStorage.getItem(k) || '[]')));
+      assert.equal(journal.length, 1, 'android: the send is saved before the preview: ' + JSON.stringify(journal));
+      assert.equal(journal[0].request.preview_file, undefined);
+      await page.reload();
+      unblock();
+      behavior = 'slow';
+      await page.waitForTimeout(500);
+      assert.equal((await sends()).length, 8, 'android: nothing is sent by itself after a reload');
+      await page.getByRole('button', { name: /Saved messages.*Review/ }).click();
+      await page.getByRole('dialog', { name: 'Saved messages', exact: true }).getByRole('button', { name: 'Retry saved send', exact: true }).click();
+      list = await delivered(9);
+      assert.deepEqual([list[8].body.startsWith('android reload'), list[8].preview], [true, false], 'android: one retry, without the preview');
+      await page.waitForTimeout(500);
+      assert.equal((await sends()).length, 9, 'android: sent once');
+      const saved = page.getByRole('dialog', { name: 'Saved messages', exact: true });
+      if (await saved.isVisible()) { await page.keyboard.press('Escape'); await saved.waitFor({ state: 'hidden' }); }
+
+      // A new topic in the group (last: the fixture keeps no topics).
+      await open(/^My agents/);
       await page.getByRole('button', { name: /New topic/ }).first().click();
       await field.click();
       await field.pressSequentially('android topic ');
       await paste(link);
-      await sendWithCard();
-      list = await delivered(7);
-      assert(list[6].topic, 'android starts a topic: ' + JSON.stringify(list[6]));
-      assert.deepEqual([list[6].route, list[6].preview], ['dm', true], 'android new topic carries the preview');
+      await sendNow('topic', 'android topic');
+      list = await delivered(10);
+      assert(list[9].topic, 'android starts a topic: ' + JSON.stringify(list[9]));
+      assert.deepEqual([list[9].route, list[9].preview], ['dm', true], 'android new topic carries the preview');
 
       assert.deepEqual(errors, []);
       await context.close();

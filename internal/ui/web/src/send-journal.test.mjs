@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readPending, saveBatch, acknowledge, recordFailure, onJournalChange, savedSendDrafts } from "./send-journal.mjs";
+import { readPending, saveBatch, attachPreviews, acknowledge, recordFailure, onJournalChange, savedSendDrafts } from "./send-journal.mjs";
 const storage = () => { const data = new Map(); return { getItem:k=>data.get(k) ?? null,setItem:(k,v)=>data.set(k,v) }; };
 const entry = (id="a".repeat(32), pid="agent-one") => ({id,conversation:"chat",endpoint:"/api/dm/agent/ask",request:{id,pid,body:"same text",kind:"question",topic:"topic",files:["stage-exact"]},createdAt:"2026-10-10T12:00:00Z"});
 test("crash after gesture retains exact request and staged IDs without replay",()=>{const s=storage(),original=entry();saveBatch(s,"one",[original]);original.request.files[0]="changed";const recovered=readPending(s,"one");assert.equal(recovered[0].request.files[0],"stage-exact");assert.deepEqual(readPending(s,"two"),[]);recordFailure(s,"one",original.id,"Missing staged file");assert.equal(readPending(s,"one")[0].request.body,"same text");assert.equal(readPending(s,"one")[0].error,"Missing staged file");});
@@ -17,6 +17,21 @@ test("bound follow-up journal preserves exact original and send identity after a
  assert.throws(()=>saveBatch(s,"one",[a]));assert.equal(readPending(s,"one")[0].request.files[0],"saved-stage");
 });
 
+
+test("a preview found after Send joins its batch once, before submit, and never a failed or answered request",()=>{
+ const s=storage(),a=entry(),b=entry("b".repeat(32),"agent-two"),answer={id:"c".repeat(32),conversation:"chat",endpoint:"/api/act",request:{do:"reply",id:"x",send_id:"c".repeat(32),body:"ok"},createdAt:"fixture"};
+ saveBatch(s,"one",[a,b,answer]);
+ attachPreviews(s,"one",{[a.id]:"preview-a",[b.id]:"preview-b"});
+ assert.deepEqual(readPending(s,"one").map(e=>e.request.preview_file),["preview-a","preview-b",undefined]);
+ assert.equal(readPending(s,"one")[0].request.files[0],"stage-exact","the rest of the request is unchanged");
+ assert.throws(()=>attachPreviews(s,"one",{[a.id]:"other"}),/preview/,"a preview is never replaced");
+ assert.throws(()=>attachPreviews(s,"one",{[answer.id]:"p"}),/preview/,"answers take no preview");
+ assert.throws(()=>attachPreviews(s,"one",{["d".repeat(32)]:"p"}),/preview/,"only saved requests");
+ const t=storage(),c=entry();saveBatch(t,"one",[c]);recordFailure(t,"one",c.id,"lost");
+ assert.throws(()=>attachPreviews(t,"one",{[c.id]:"p"}),/preview/,"a failed request stays exactly as it was tried");
+ const u=storage(),d=entry(),e=entry("e".repeat(32),"agent-two");saveBatch(u,"one",[d,e]);
+ assert.throws(()=>attachPreviews(u,"one",{[d.id]:"p",[e.id]:""}));assert.equal(readPending(u,"one")[0].request.preview_file,undefined,"all or nothing");
+});
 
 const originalDraft={text:"  **Original** [@Alice](agentnet:person/abc)\n",replyTo:"parent",topic:"topic",agent:"",newTopic:false,plainReply:true,mediaMode:"original"};
 const owner={workspace:"one",handle:"mount-a",endpoint:"https://fixture.invalid",realm:"fixture",address:"fixture/phone",fingerprint:"synthetic-public-key"};
