@@ -8,14 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 )
 
-// MEL-894: a short request after ≥400 KB of earlier text files. Every
-// prompt starts with the request, gives each file as a reference (name,
-// size, SHA-256, path) and pastes none of its content. All harnesses get
-// the same prompt text; their adapters are covered by their own tests.
+// MEL-894: a short request after ≥400 KB of earlier text files. The prompt
+// the harness receives starts at byte zero with the request, gives each file
+// as a reference (name, size, SHA-256, path) and pastes none of its content.
+// All harnesses get the same prompt text; their adapters have their own tests.
 
 // mel894Files writes the incident's file sizes (85, 97, 147 and 24 KB, plus
 // one more to pass 400 KB), each made of a unique sentinel line.
@@ -35,13 +36,10 @@ func mel894Files(t *testing.T) (paths, sentinels []string) {
 	return paths, sentinels
 }
 
-// requestFirst fails unless prompt (after the worker's optional session
-// note) starts with the request heading and body, and pastes no sentinel.
+// requestFirst fails unless prompt starts at byte zero with the request
+// heading and body, and pastes no sentinel.
 func requestFirst(t *testing.T, label, prompt, heading, body string, sentinels []string) {
 	t.Helper()
-	if strings.HasPrefix(prompt, "(New background session: ") {
-		prompt = prompt[strings.Index(prompt, "\n\n")+2:]
-	}
 	if first, rest, _ := strings.Cut(prompt, "\n"); !strings.HasPrefix(first, heading) || !strings.HasPrefix(rest, body+"\n") {
 		t.Fatalf("%s: prompt does not start with the request:\n%.600s", label, prompt)
 	}
@@ -52,27 +50,19 @@ func requestFirst(t *testing.T, label, prompt, heading, body string, sentinels [
 	}
 }
 
+// fileRef is a file's reference line as prompts give it.
+func fileRef(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("%q (%d bytes, SHA256 %x)", filepath.Base(path), len(data), sha256.Sum256(data))
+}
+
 func TestMEL894ConversationPromptRequestFirstFilesByReference(t *testing.T) {
 	paths, sentinels := mel894Files(t)
 	const body = "Summarize the reports in two lines."
-	refs := func(label, prompt string, j job) {
-		t.Helper()
-		requestFirst(t, label, prompt, "## Question from ", body, sentinels)
-		for _, p := range paths {
-			data, _ := os.ReadFile(p)
-			want := fmt.Sprintf("%q (%d bytes, SHA256 %x)", filepath.Base(p), len(data), sha256.Sum256(data))
-			if !strings.Contains(prompt, want) {
-				t.Fatalf("%s: missing file reference %s", label, want)
-			}
-		}
-		if files, history := strings.Index(prompt, "Selected file "), strings.Index(prompt, "## Conversation shared with you"); files < 0 || files > history {
-			t.Fatalf("%s: file references must come before the conversation", label)
-		}
-		if strings.Contains(prompt, "This is a retry") {
-			t.Fatalf("%s: first attempt worded as a retry", label)
-		}
-		_ = j.run.remove()
-	}
 	// sendFiles posts each file as its own turn in one new topic.
 	sendFiles := func(w *world, conv string) (lids []string, topic string) {
 		t.Helper()
@@ -94,52 +84,61 @@ func TestMEL894ConversationPromptRequestFirstFilesByReference(t *testing.T) {
 		}
 		return lids, topic
 	}
-	promptOf := func(a *Agent, id string) (string, job) {
+	// sent is the prompt bob's worker handed the harness for request q.
+	sent := func(label string, w *world, st *agentStub, conv, id string) string {
 		t.Helper()
-		j := claimFileRun(t, a, id)
-		j.run = a.newRun(j, false)
-		prompt, err := a.agentPrompt(j, &Responder{}, "", tctx(t))
-		if err != nil {
-			t.Fatal(err)
+		replyAt(t, w.alice, conv, id)
+		prompt := st.last()
+		requestFirst(t, label, prompt, "## Question from ", body, sentinels)
+		for _, p := range paths {
+			if !strings.Contains(prompt, fileRef(t, p)) {
+				t.Fatalf("%s: missing file reference %s", label, fileRef(t, p))
+			}
 		}
-		return prompt, j
+		if files, history := strings.Index(prompt, "Selected file "), strings.Index(prompt, "## Conversation shared with you"); files < 0 || files > history {
+			t.Fatalf("%s: file references must come before the conversation", label)
+		}
+		if strings.Contains(prompt, "This is a retry") {
+			t.Fatalf("%s: first attempt worded as a retry", label)
+		}
+		return prompt
 	}
 
-	t.Run("dm topic and reply", func(t *testing.T) {
-		w, conv, _, stopBob := agentWorld(t)
+	t.Run("dm topic reply", func(t *testing.T) {
+		st := installAgentStub(t)
+		w, conv, _, _ := agentWorld(t)
+		setResponder(t, w.bob, "agentstub", st.dir, time.Minute)
 		lids, topic := sendFiles(w, conv)
 		pid := participate(t, w, conv, lids, nil)
 		q, err := w.alice.askAgentInTopic(tctx(t), pid, envelope.KindQuestion, body, topic, lids[len(lids)-1], nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var id string
-		eventually(t, "request ready", func() bool {
-			return w.bob.store.db.QueryRow(`SELECT id FROM inbox WHERE conv=? AND lid=? AND state=?`, conv, q.LID, stateAgentWaiting).Scan(&id) == nil
-		})
-		stopBob()
-		prompt, j := promptOf(w.bob, id)
-		refs("dm topic reply", prompt, j)
+		sent("dm topic reply", w, st, conv, q.ID)
 
-		// A bare explicit retry (attempt 2, no continuation or helper
-		// wake) says so in one line right under the request.
+		// Only a bare explicit retry (attempt 2 with no continuation, helper
+		// wake or queued correction framing) gets the one retry line.
+		var id string
+		if err := w.bob.store.db.QueryRow(`SELECT id FROM inbox WHERE conv=? AND lid=?`, conv, q.LID).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := w.bob.store.db.Exec(`UPDATE inbox SET attempts=2 WHERE id=?`, id); err != nil {
 			t.Fatal(err)
 		}
-		j.run = w.bob.newRun(j, false)
-		defer j.run.remove()
-		retry, err := w.bob.agentPrompt(j, &Responder{}, "", tctx(t))
-		if err != nil {
-			t.Fatal(err)
+		const line = "This is a retry of a request that already ran: check what was already done and finish only what is left.\n"
+		if lead := w.bob.requestLead(job{ID: id}, "", "", false); lead != line {
+			t.Fatalf("bare retry lead %q", lead)
 		}
-		if !strings.HasPrefix(retry, "## Question from ") || !strings.Contains(retry, "\n"+body+"\nThis is a retry of a request that already ran: check what was already done and finish only what is left.\n") {
-			t.Fatalf("retry line missing under the request:\n%.600s", retry)
+		if lead := w.bob.requestLead(job{ID: id}, "\n## Explicit queued follow-up\n", "", false); strings.Contains(lead, "This is a retry") {
+			t.Fatal("a queued correction's framing must cover the retry", lead)
 		}
 	})
 
 	t.Run("group topic", func(t *testing.T) {
-		w, _, group, stops := groupTurnsFixture(t)
+		st := installAgentStub(t)
+		w, _, group, _ := groupTurnsFixture(t)
 		conv := group.State.Conv
+		setResponder(t, w.bob, "agentstub", st.dir, time.Minute)
 		if err := w.bob.Approve(w.alice.Address); err != nil {
 			t.Fatal(err)
 		}
@@ -149,31 +148,43 @@ func TestMEL894ConversationPromptRequestFirstFilesByReference(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var id string
-		eventually(t, "group request ready", func() bool {
-			return w.bob.store.db.QueryRow(`SELECT id FROM inbox WHERE conv=? AND lid=? AND state=?`, conv, q.LID, stateAgentWaiting).Scan(&id) == nil
-		})
-		stops[w.bob]()
-		prompt, j := promptOf(w.bob, id)
-		refs("group topic", prompt, j)
+		sent("group topic", w, st, conv, q.ID)
 	})
 }
 
-// A direct device request starts with the request too, before the bounded
-// thread and any configured context file.
+// A stored direct device question with a real attachment, replying to a
+// long earlier turn: the request and the file's usable path come before the
+// reply chain's full bodies, so a harness that keeps only a prefix keeps
+// both. The file's bytes are never pasted.
 func TestMEL894DevicePromptRequestFirst(t *testing.T) {
+	st := installStub(t, "")
 	w := newWorld(t, "")
-	paths, _ := mel894Files(t)
-	const body = "Summarize the reports in two lines."
-	fp := w.alice.Self().Fingerprint()
-	prompt, err := w.bob.promptWith(tctx(t), job{ID: "q1", From: w.alice.Address, Key: fp, Kind: envelope.KindTask, Body: body}, &Responder{Context: paths[3:4]}, "")
+	setResponder(t, w.bob, "stub", st.dir, time.Minute)
+	if err := w.bob.Approve(w.alice.Address); err != nil {
+		t.Fatal(err)
+	}
+	runAgent(t, w.bob)
+	runAgent(t, w.alice)
+	paths, sentinels := mel894Files(t)
+	long := strings.Repeat("LONG_PRIOR_TURN ", 200<<10/16)
+	prior, err := w.alice.SendMessage(tctx(t), Outgoing{To: w.bob.Address, Body: long})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The locally configured context file stays (capped by maxContext);
-	// it is the owner's own setting, not a shared chat file.
-	requestFirst(t, "device task", prompt, "## Task from ", body, nil)
-	if strings.Index(prompt, "## Context: ") < strings.Index(prompt, body) {
-		t.Fatal("configured context came before the request")
+	eventually(t, "prior turn delivered", func() bool { return inboxCount(t, w.bob, `id=?`, prior.ID) == 1 })
+	const body = "Summarize the report in two lines."
+	q, err := w.alice.SendMessage(tctx(t), Outgoing{To: w.bob.Address, Kind: envelope.KindQuestion, Body: body, ReplyTo: prior.ID, Files: []string{paths[2]}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, w.bob, q.ID, stateAnswered)
+	prompt := st.prompt()
+	requestFirst(t, "device question", prompt, "## Question from ", body, sentinels)
+	if !strings.Contains(prompt, "LONG_PRIOR_TURN") {
+		t.Fatal("fixture: the long prior turn is not in the reply chain")
+	}
+	cut := prompt[:strings.Index(prompt, "LONG_PRIOR_TURN")]
+	if ref := fileRef(t, paths[2]) + `: "`; !strings.Contains(cut, ref) || !strings.Contains(cut[strings.Index(cut, ref):], "/in/") {
+		t.Fatalf("request and usable file path must precede the reply chain:\n%s", cut)
 	}
 }

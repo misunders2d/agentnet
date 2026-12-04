@@ -110,7 +110,7 @@ func TestAgentHandoverIncludesLateAuthorizedEvidence(t *testing.T) {
 	}
 	parent.run = a.newRun(parent, false)
 	defer parent.run.remove()
-	prompt, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", tctx(t))
+	prompt, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", "", tctx(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestNativeFollowupFreshEvidenceFilesAndCursor(t *testing.T) {
 	}
 	parent.run = a.newRun(parent, false)
 	defer parent.run.remove()
-	if _, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", tctx(t)); err != nil {
+	if _, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", "", tctx(t)); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "canonical-baseline.md")
@@ -340,7 +340,7 @@ func TestNativeCursorReceivesVerifiedEditAndDeletion(t *testing.T) {
 	a, parent, ref := nativeFollowupFixture(t)
 	parent.run = a.newRun(parent, false)
 	defer parent.run.remove()
-	if _, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", tctx(t)); err != nil {
+	if _, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", "", tctx(t)); err != nil {
 		t.Fatal(err)
 	}
 	baseline, err := a.SendConv(tctx(t), parent.Conv, ConvOutgoing{Body: "LIVE_BASELINE_OLD"})
@@ -380,7 +380,7 @@ func TestNativeCursorRetriesUnavailableFile(t *testing.T) {
 			parent.run = a.newRun(parent, false)
 			defer parent.run.remove()
 			if !startup {
-				if _, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", tctx(t)); err != nil {
+				if _, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", "", tctx(t)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -401,7 +401,7 @@ func TestNativeCursorRetriesUnavailableFile(t *testing.T) {
 				t.Fatal(err)
 			}
 			if startup {
-				text, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", tctx(t))
+				text, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", "", tctx(t))
 				if err != nil || !strings.Contains(text, "LIVE_FILE_BASELINE") || !strings.Contains(text, "bytes unavailable here") {
 					t.Fatal("startup fixture did not supply text while bytes unavailable", err, text)
 				}
@@ -467,7 +467,7 @@ func TestNativeCursorSuppliesDeferredParentAttachments(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			initial, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", tctx(t))
+			initial, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", "", tctx(t))
 			why := "bytes unavailable here"
 			if mode.omitted {
 				why = "not given to this run"

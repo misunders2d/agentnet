@@ -71,6 +71,7 @@ type refusedFollowup struct {
 
 func (b refusedFollowup) followupReady() <-chan struct{}               { return b.ready }
 func (b refusedFollowup) steer(context.Context, string, string) string { return b.outcome }
+
 // MEL-745: a steer the run did not take (queued or unsupported) stays queued
 // as the person's next turn, never a needs_human dead end; one whose native
 // acceptance is unknown may have been consumed and is never replayed.
@@ -112,6 +113,12 @@ func TestStrictSteerRefusalQueuesNextTurn(t *testing.T) {
 			}
 			if steeringOf(t, a, id) != "" {
 				t.Fatal("the follow-up was claimed as its own turn still marked steered")
+			}
+			// MEL-894: its queued framing, not the bare-retry line, says
+			// what already ran, whatever its attempt count.
+			followup, err := a.requestFollowupPrompt(next)
+			if lead := a.requestLead(next, followup, "", false); err != nil || !strings.Contains(lead, "## Explicit queued follow-up") || strings.Contains(lead, "This is a retry") {
+				t.Fatal("refused handover lead", lead, err)
 			}
 		})
 	}

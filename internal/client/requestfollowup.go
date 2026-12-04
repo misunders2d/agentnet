@@ -288,9 +288,6 @@ func (a *Agent) QueueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 // A copied original can provide sender UI context but never a local run claim.
 func (a *Agent) requestFollowupPrompt(j job) (string, error) {
 	ref, err := executionFollowup(a.store.db, j.ID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil // not a stored request, so not a queued follow-up
-	}
 	if err != nil || ref == nil {
 		return "", err
 	}

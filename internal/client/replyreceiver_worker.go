@@ -394,11 +394,7 @@ func (a *Agent) receiverPrompt(ctx context.Context, j job, r *Responder) (string
 			fmt.Fprintf(&b, "\nVerified attachment %q (%d bytes, SHA256 %s) is at %q; read only under your normal permissions.\n", f.Name, f.Size, f.SHA256, stage.Name())
 		}
 	}
-	followup, err := a.requestFollowupPrompt(j)
-	if err != nil {
-		return "", err
-	}
-	return b.String() + followup + a.requestFollowupFiles(ctx, j), nil
+	return b.String(), nil
 }
 
 func (s *store) receiverSessionAncestor(binding, current string) (ref sessionRef, state, at string, err error) {

@@ -585,7 +585,7 @@ func (a *Agent) agentStop(j job) string {
 // agentPrompt frames a request to this device's agent: who it works for,
 // the conversation shared with it (bounded, omissions stated), the
 // recipient's context files, then the request once.
-func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, contexts ...context.Context) (string, error) {
+func (a *Agent) agentPrompt(j job, r *Responder, lookupText, lead string, contexts ...context.Context) (string, error) {
 	info, err := a.requestContextParticipation(j)
 	if err != nil {
 		return "", err
@@ -628,16 +628,11 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, contexts ...
 		}
 		also = fmt.Sprintf(" It also reaches the guests present now, outside people invited only temporarily: %s.", strings.Join(names, ", "))
 	}
-	lead, continuation, results, err := a.requestLead(j)
-	if err != nil {
-		return "", err
-	}
 	heading := "Question"
 	if j.Kind == envelope.KindTask {
 		heading = "Task"
 	}
-	// MEL-894: the request first, the unbounded conversation last.
-	var b strings.Builder
+	var b strings.Builder // MEL-894: the request first, the conversation last
 	fmt.Fprintf(&b, "## %s from %s\n%s\n%s\n", heading, asker, j.Body, lead)
 	if m.group != nil {
 		fmt.Fprintf(&b, "You are the agent of %s, running on their device %s. Your owner accepted bounded participation in this group. Replies stay within its current authorized audience.%s Use selected earlier grants and new messages within your invited chat or topic while participating, including other agents' verified replies; never other assistants' native sessions.\n", host, hostAt, also)
@@ -723,7 +718,15 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, contexts ...
 		b.WriteString(lookupText)
 	}
 	b.WriteString(requestIntentPromptText)
+	continuation, err := a.continuationPrompt(j.ID)
+	if err != nil {
+		return "", err
+	}
 	b.WriteString(continuation)
+	results, err := a.helperResultsPrompt(j.ID)
+	if err != nil {
+		return "", err
+	}
 	b.WriteString(results)
 	if a.agentAsked(j.ID) {
 		b.WriteString(reactionConvAgentPromptText)
@@ -764,9 +767,7 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, contexts ...
 	for _, m := range c.Messages {
 		delivered.noteText(m)
 	}
-	// Files are references (name, size, SHA-256, path), never pasted content.
-	b.WriteString(a.agentSharedFiles(fileCtx, j, c, boundRoom, &delivered))
-	b.WriteString(a.requestFollowupFiles(fileCtx, j))
+	b.WriteString(a.agentSharedFiles(fileCtx, j, c, boundRoom, &delivered) + a.requestFollowupFiles(fileCtx, j))
 	if data, _ := json.Marshal(delivered); len(data) > maxContext {
 		return "", errors.New("the owned run's bounded evidence cursor is full; review the exact work before continuing")
 	}

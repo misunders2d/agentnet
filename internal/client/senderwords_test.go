@@ -109,7 +109,7 @@ func TestSenderWordsPersons(t *testing.T) {
 		t.Fatal("the asker's person was not pinned through its verified chain")
 	}
 	// With no person of its own, the device has no owner to name.
-	prompt, err := w.bob.promptWith(ctx, job{ID: "q1", From: w.alice.Address, Key: fp, Kind: envelope.KindQuestion, Body: "hi"}, &Responder{}, "")
+	prompt, err := w.bob.promptWith(ctx, job{ID: "q1", From: w.alice.Address, Key: fp, Kind: envelope.KindQuestion, Body: "hi"}, &Responder{}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
