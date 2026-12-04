@@ -7,33 +7,14 @@ import (
 )
 
 // requestLead (MEL-894) is what the worker puts right under a request,
-// ahead of every unbounded section: a bare retry's one line, a queued
-// follow-up's framing, a new session's note and the model-report request.
-func (a *Agent) requestLead(j job, followup, note string, report bool) string {
-	lead := followup
-	if followup == "" {
-		// A queued correction (also one a refused handover requeued) is
-		// framed by followup; only a bare retry needs this line.
-		lead = a.retryLine(j.ID)
-	}
-	lead += sessionNote(note, "")
+// ahead of every unbounded section: a queued follow-up's framing, a new
+// session's note and the model-report request.
+func requestLead(j job, followup, note string, report bool) string {
+	lead := followup + sessionNote(note, "")
 	if report && j.Executor != nil {
 		lead += modelReportPrompt
 	}
 	return lead
-}
-
-// retryLine is one line for a request run again by a bare explicit Accept:
-// its earlier attempt may have had effects. A clarification continuation or
-// helper wake for this attempt already says what to do.
-func (a *Agent) retryLine(id string) string {
-	var attempts int64
-	var resumed bool
-	if a.store.db.QueryRow(`SELECT attempts, EXISTS(SELECT 1 FROM request_continuations c WHERE c.request=inbox.id AND c.attempt=inbox.attempts-1)
-		OR EXISTS(SELECT 1 FROM request_waits w WHERE w.request=inbox.id AND w.woke=inbox.attempts-1) FROM inbox WHERE id=?`, id).Scan(&attempts, &resumed) != nil || attempts < 2 || resumed {
-		return ""
-	}
-	return "This is a retry of a request that already ran: check what was already done and finish only what is left.\n"
 }
 
 // deviceRequest is a direct device request's "## Kind (status) from who"

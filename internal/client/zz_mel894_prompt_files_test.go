@@ -98,9 +98,6 @@ func TestMEL894ConversationPromptRequestFirstFilesByReference(t *testing.T) {
 		if files, history := strings.Index(prompt, "Selected file "), strings.Index(prompt, "## Conversation shared with you"); files < 0 || files > history {
 			t.Fatalf("%s: file references must come before the conversation", label)
 		}
-		if strings.Contains(prompt, "This is a retry") {
-			t.Fatalf("%s: first attempt worded as a retry", label)
-		}
 		return prompt
 	}
 
@@ -115,23 +112,6 @@ func TestMEL894ConversationPromptRequestFirstFilesByReference(t *testing.T) {
 			t.Fatal(err)
 		}
 		sent("dm topic reply", w, st, conv, q.ID)
-
-		// Only a bare explicit retry (attempt 2 with no continuation, helper
-		// wake or queued correction framing) gets the one retry line.
-		var id string
-		if err := w.bob.store.db.QueryRow(`SELECT id FROM inbox WHERE conv=? AND lid=?`, conv, q.LID).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := w.bob.store.db.Exec(`UPDATE inbox SET attempts=2 WHERE id=?`, id); err != nil {
-			t.Fatal(err)
-		}
-		const line = "This is a retry of a request that already ran: check what was already done and finish only what is left.\n"
-		if lead := w.bob.requestLead(job{ID: id}, "", "", false); lead != line {
-			t.Fatalf("bare retry lead %q", lead)
-		}
-		if lead := w.bob.requestLead(job{ID: id}, "\n## Explicit queued follow-up\n", "", false); strings.Contains(lead, "This is a retry") {
-			t.Fatal("a queued correction's framing must cover the retry", lead)
-		}
 	})
 
 	t.Run("group topic", func(t *testing.T) {

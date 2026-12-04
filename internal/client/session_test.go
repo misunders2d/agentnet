@@ -231,6 +231,14 @@ func TestSessionAfterInterruption(t *testing.T) {
 	if runs := st.runs(); strings.Contains(runs[len(runs)-1], "--resume") {
 		t.Fatalf("rerun resumed: %s", runs[len(runs)-1])
 	}
+	// MEL-894: the dispatched prompt starts with the request; the new
+	// session's note and the model-report request precede the history.
+	p := st.prompt()
+	history := strings.Index(p, "## Earlier messages")
+	note, report := strings.Index(p, "(New background session: "), strings.Index(p, modelReportPrompt)
+	if !strings.HasPrefix(p, "## Question from ") || !strings.Contains(p, "\nslow\n") || history < 0 || note < 0 || report < 0 || note > history || report > history {
+		t.Fatalf("rerun prompt order (note %d, report %d, history %d):\n%.1500s", note, report, history, p)
+	}
 }
 
 // Codex saves the native thread ID, then resumes only the exact owned thread.

@@ -386,10 +386,10 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 			return
 		}
 		lookup = a.questionSetup(j, r.Harness)
-		prompt, err = a.agentPrompt(j, r, lookup.text, a.requestLead(j, followup, plan.note, !chat), ctx)
+		prompt, err = a.agentPrompt(j, r, lookup.text, requestLead(j, followup, plan.note, !chat), ctx)
 	} else {
 		lookup = a.questionSetup(j, r.Harness)
-		prompt, err = a.promptWith(ctx, j, r, lookup.text, a.requestLead(j, followup, plan.note, !chat))
+		prompt, err = a.promptWith(ctx, j, r, lookup.text, requestLead(j, followup, plan.note, !chat))
 	}
 	if err == nil {
 		if err = j.run.seal(); err != nil {
@@ -1657,7 +1657,7 @@ func (a *Agent) promptWith(ctx context.Context, j job, r *Responder, lookupText,
 		if s.NoSelf {
 			heading = "Follow-up instructions from " + owner
 		}
-		fmt.Fprintf(&b, "\n## %s\n%s\n", heading, instructions)
+		fmt.Fprintf(&b, "\n## %s\n%s\n%s", heading, instructions, lead)
 	case j.Kind == envelope.KindTask:
 		fmt.Fprintf(&b, "You are running a task sent to you by %s. It passed the local user's task policy for this sender.\n", s.Words())
 		if p, err := a.ProposalOf(j.ID); err == nil && p != nil {

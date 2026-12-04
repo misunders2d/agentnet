@@ -114,12 +114,6 @@ func TestStrictSteerRefusalQueuesNextTurn(t *testing.T) {
 			if steeringOf(t, a, id) != "" {
 				t.Fatal("the follow-up was claimed as its own turn still marked steered")
 			}
-			// MEL-894: its queued framing, not the bare-retry line, says
-			// what already ran, whatever its attempt count.
-			followup, err := a.requestFollowupPrompt(next)
-			if lead := a.requestLead(next, followup, "", false); err != nil || !strings.Contains(lead, "## Explicit queued follow-up") || strings.Contains(lead, "This is a retry") {
-				t.Fatal("refused handover lead", lead, err)
-			}
 		})
 	}
 }
