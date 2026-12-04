@@ -18,10 +18,10 @@ CREATE INDEX inbox_steering_result ON inbox(result_id) WHERE result_id IS NOT NU
 `
 
 func settleSteeringIn(tx *sql.Tx, parent string) error {
-	var state, result, kind, conv, lid, responder, key, pid, agent string
+	var state, result, kind, conv, lid, responder, key, pid, agent, parentDetail string
 	var attempt, started int64
-	err := tx.QueryRow(`SELECT state,coalesce(result_id,''),kind,coalesce(conv,''),coalesce(lid,id),attempts,coalesce(last_attempt_at,0),coalesce(responder,''),coalesce(verified_by,''),coalesce(pid,''),coalesce(agent_id,'') FROM inbox WHERE id=? AND replica=0`, parent).
-		Scan(&state, &result, &kind, &conv, &lid, &attempt, &started, &responder, &key, &pid, &agent)
+	err := tx.QueryRow(`SELECT state,coalesce(result_id,''),kind,coalesce(conv,''),coalesce(lid,id),attempts,coalesce(last_attempt_at,0),coalesce(responder,''),coalesce(verified_by,''),coalesce(pid,''),coalesce(agent_id,''),coalesce(detail,'') FROM inbox WHERE id=? AND replica=0`, parent).
+		Scan(&state, &result, &kind, &conv, &lid, &attempt, &started, &responder, &key, &pid, &agent, &parentDetail)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -60,8 +60,12 @@ func settleSteeringIn(tx *sql.Tx, parent string) error {
 	if result != "" {
 		detail += "; result " + result
 	}
-	_, err = tx.Exec(`UPDATE inbox SET state=?,detail=?,result_id=nullif(?,''),status_due=status_due+1,notified=0,review_sent=0 WHERE steering_parent=? AND steering_attempt=? AND state=? AND replica=0`,
-		state, detail, result, parent, attempt, stateSteered)
+	// A helper-wake pause (MEL-894) did not end the attempt's work: an edit
+	// carried into its prompt stays pending, and the continuation carries it.
+	paused := parentState == stateNeedHuman && parentDetail == editPausedDetail
+	_, err = tx.Exec(`UPDATE inbox SET state=?,detail=?,result_id=nullif(?,''),status_due=status_due+1,notified=0,review_sent=0 WHERE steering_parent=? AND steering_attempt=? AND state=? AND replica=0
+		AND NOT (? AND coalesce(detail,'') LIKE ?||'%')`,
+		state, detail, result, parent, attempt, stateSteered, paused, editCarriedDetail)
 	return err
 }
 

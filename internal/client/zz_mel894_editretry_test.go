@@ -442,3 +442,48 @@ func TestMEL894RetryCarriesQueuedEditClosedBySweep(t *testing.T) {
 	}
 	m.noClaim()
 }
+
+// Edit A is carried into attempt 2; newer edit B is handed to that run without
+// confirmation, so the helper wake pauses. A daemon restart then must not
+// settle A as if attempt 2 had ended: A is still pending in the request.
+func TestMEL894RestartDuringPauseKeepsCarriedEdit(t *testing.T) {
+	m := newMel894(t)
+	m.claim(1, "Original instructions")
+	m.park()
+	m.edit(1, "Edit A")
+	a := m.editJob()
+	m.a.wakeParkedRequests()
+	m.claim(2, "Edit A")
+	m.edit(2, "Edit B")
+	var b string
+	if err := m.a.store.db.QueryRow(`SELECT id FROM inbox WHERE sub=? AND reply_to=? AND id<>?`, requestEditJob, m.orig.ID, a).Scan(&b); err != nil {
+		t.Fatal(err)
+	}
+	m.exec(`UPDATE inbox SET state=?,detail=?,steering_parent=?,steering_attempt=2,attempts=attempts+1 WHERE id=?`,
+		stateNeedHuman, editUnknownDetail, m.orig.ID, b)
+	m.park()
+	m.a.wakeParkedRequests()
+	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND detail=?`, m.orig.ID, stateNeedHuman, editPausedDetail); got != 1 {
+		t.Fatal("not paused")
+	}
+	if err := m.a.reconcileSteeringAfterStop(); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND steering_attempt=2 AND detail LIKE ?||'%'`, a, stateSteered, editCarriedDetail); got != 1 {
+		var state, detail string
+		_ = m.a.store.db.QueryRow(`SELECT state,coalesce(detail,'') FROM inbox WHERE id=?`, a).Scan(&state, &detail)
+		t.Fatalf("restart during the pause settled carried edit A: %s %q", state, detail)
+	}
+	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND detail=?`, b, stateNeedHuman, editUnknownDetail); got != 1 {
+		t.Fatal("edit B's unconfirmed record changed")
+	}
+	m.noClaim()
+	if err := m.a.Accept(m.orig.ID); err != nil {
+		t.Fatal(err)
+	}
+	m.claim(3, "Edit B")
+	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND steering_attempt=3`, b, stateSteered); got != 1 {
+		t.Fatal("edit B was not carried into the continuation")
+	}
+	m.noClaim()
+}
