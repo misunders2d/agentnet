@@ -40,6 +40,7 @@
 //     already answered or run is repeated.
 //   - Schema changes are new steps appended to schema; shipped steps never
 //     change.
-//   - internal/hub and the leaf packages (protocol, envelope, identity)
-//     never import this package (internal/arch_test.go).
+//   - internal/hub and the leaf packages (protocol, envelope, identity,
+//     walltimer: the reminder loop's wall-clock timer) never import this
+//     package (internal/arch_test.go).
 package client

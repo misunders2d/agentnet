@@ -1,4 +1,4 @@
-package client
+package walltimer
 
 import (
 	"errors"
@@ -21,7 +21,7 @@ type fdWallTimer struct {
 	done chan struct{}
 }
 
-func platformWallTimer() wallTimer {
+func platformWallTimer() Timer {
 	fd, err := unix.TimerfdCreate(unix.CLOCK_REALTIME, unix.TFD_CLOEXEC|unix.TFD_NONBLOCK)
 	if err != nil {
 		return newGoWallTimer()
