@@ -814,6 +814,31 @@ func agyACPEditSteersRunningRequest(t *testing.T) {
 					t.Fatalf("a lost process left the request %q", state)
 				}
 				noReply(t, w.alice, packet.State.Conv, id)
+				// MEL-894: told as unconfirmed; an explicit retry carries the edit.
+				if p := mel894Phase(t, a, packet.State.Conv, w.alice.Address); p != "unconfirmed" {
+					t.Fatalf("the lost correction is told as %q", p)
+				}
+				if err := a.SetResponder(&Responder{Harness: "agy", Dir: dir}); err != nil { // Accept needs a runner here
+					t.Fatal(err)
+				}
+				if err := a.Accept(id); err != nil {
+					t.Fatal(err)
+				}
+				var retry job
+				eventually(t, "the explicit retry claimed", func() bool { // the lost process may still hold its executor
+					j, found, _, _, err := a.store.claimAgentPage("agy", a.Address, a.Self().Fingerprint(), 0, agentPage)
+					if err != nil {
+						t.Fatal(err)
+					}
+					retry = j
+					return found
+				})
+				if retry.ID != id || strings.Count(retry.Body, "Moscow") != 1 {
+					t.Fatalf("the explicit retry did not carry the edit: %+v", retry)
+				}
+				if p := mel894Phase(t, a, packet.State.Conv, w.alice.Address); p != "running" {
+					t.Fatalf("the carried correction is told as %q", p)
+				}
 				return
 			}
 			if mode == "steer-race" {

@@ -386,7 +386,7 @@ func (a *Agent) watchNativeFollowups(ctx context.Context, parent job, bridge nat
 				}
 				return
 			default:
-				_ = a.endJob(correction.ID, stateNeedHuman, "Native correction acceptance is unknown. Check the original work before explicitly continuing; no automatic replay", correction.nativeAttempt)
+				_ = a.endJob(correction.ID, stateNeedHuman, editUnknownDetail, correction.nativeAttempt)
 				return
 			}
 		}

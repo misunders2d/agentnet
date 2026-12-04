@@ -1,0 +1,353 @@
+package client
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/misunders2d/agentnet/internal/envelope"
+	"github.com/misunders2d/agentnet/internal/protocol"
+)
+
+// MEL-894 part B: an edit survives a rerun or continuation of its request,
+// an unconfirmed handover is never replayed automatically, and the
+// requester's edit status says what is known.
+
+type mel894 struct {
+	t    *testing.T
+	a    *Agent
+	from string
+	key  string
+	orig envelope.Inner
+}
+
+func newMel894(t *testing.T) *mel894 {
+	t.Helper()
+	w := newWorld(t, "")
+	if err := w.bob.Approve(w.alice.Address); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.bob.SetResponder(&Responder{Harness: "claude", Dir: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	m := &mel894{t: t, a: w.bob, from: w.alice.Address, key: w.alice.Self().Fingerprint()}
+	m.orig = envelope.Inner{V: envelope.Version, ID: protocol.NewID(), From: m.from, To: w.bob.Address,
+		TS: time.Now().Unix(), Kind: envelope.KindQuestion, Body: "Original instructions"}
+	if err := m.a.store.addInbox(m.orig, m.key); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func (m *mel894) claim(wantAttempt int64, wantBody string) {
+	m.t.Helper()
+	j, found, err := m.a.store.claimJob("stub")
+	if err != nil || !found || j.ID != m.orig.ID || j.Body != wantBody {
+		m.t.Fatalf("claim: %+v %t %v (want body %q)", j, found, err, wantBody)
+	}
+	if got := m.int(`SELECT attempts FROM inbox WHERE id=?`, m.orig.ID); got != wantAttempt {
+		m.t.Fatalf("attempt %d, want %d", got, wantAttempt)
+	}
+}
+
+func (m *mel894) noClaim() {
+	m.t.Helper()
+	if j, found, err := m.a.store.claimJob("stub"); err != nil || found {
+		m.t.Fatalf("an extra run was claimed: %+v %t %v", j, found, err)
+	}
+}
+
+func (m *mel894) edit(rev int64, text string) {
+	m.t.Helper()
+	body, _ := json.Marshal(envelope.Revision{Rev: rev, Text: text})
+	in := envelope.Inner{V: envelope.Version3, ID: protocol.NewID(), From: m.from, To: m.orig.To, TS: m.orig.TS,
+		Kind: envelope.KindMessage, Sub: envelope.SubRevision, Body: string(body), Ref: &envelope.Ref{ID: m.orig.ID, Fingerprint: m.key}}
+	if err := m.a.store.addControlInbox(in, m.key, false); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+func (m *mel894) int(q string, args ...any) int64 {
+	m.t.Helper()
+	var n int64
+	if err := m.a.store.db.QueryRow(q, args...).Scan(&n); err != nil {
+		m.t.Fatal(err)
+	}
+	return n
+}
+
+func (m *mel894) exec(q string, args ...any) {
+	m.t.Helper()
+	if _, err := m.a.store.db.Exec(q, args...); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+func (m *mel894) editJob() string {
+	m.t.Helper()
+	var id string
+	if err := m.a.store.db.QueryRow(`SELECT id FROM inbox WHERE sub=? AND reply_to=?`, requestEditJob, m.orig.ID).Scan(&id); err != nil {
+		m.t.Fatalf("no edit job: %v", err)
+	}
+	return id
+}
+
+// The phase the requester's devices are told for the one edit job.
+func (m *mel894) phase() string { m.t.Helper(); return mel894Phase(m.t, m.a, "", m.from) }
+
+func mel894Phase(t *testing.T, a *Agent, conv, peer string) string {
+	t.Helper()
+	rows, err := a.store.projectLocalEditStatuses(nil, conv, peer)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("edit statuses: %d %v", len(rows), err)
+	}
+	var st envelope.Status
+	if err := json.Unmarshal([]byte(rows[0].body), &st); err != nil {
+		t.Fatal(err)
+	}
+	_, phase := parseEditStatus(st.Detail)
+	return phase
+}
+
+// The live handover was written, then the run died before agy confirmed it
+// (requestfollowupnative.go's unknown outcome).
+func (m *mel894) unconfirmedHandover(attempt int64) string {
+	m.t.Helper()
+	id := m.editJob()
+	m.exec(`UPDATE inbox SET state=?,detail=?,steering_parent=?,steering_attempt=?,attempts=attempts+1 WHERE id=?`,
+		stateNeedHuman, editUnknownDetail, m.orig.ID, attempt, id)
+	return id
+}
+
+func TestMEL894RetryCarriesUnconfirmedEdit(t *testing.T) {
+	m := newMel894(t)
+	m.claim(1, "Original instructions")
+	m.edit(1, "Edited instructions")
+	job := m.unconfirmedHandover(1)
+	if p := m.phase(); p != "unconfirmed" {
+		t.Fatalf("unknown delivery told as %q", p)
+	}
+	if err := m.a.store.finishJob(m.orig.ID, stateJobFailed, "the run died", 1); err != nil {
+		t.Fatal(err)
+	}
+	m.noClaim() // nothing reruns by itself
+	if err := m.a.Accept(m.orig.ID); err != nil {
+		t.Fatal(err)
+	}
+	m.claim(2, "Edited instructions")
+	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND steering_parent=? AND steering_attempt=2`, job, stateSteered, m.orig.ID); got != 1 {
+		t.Fatal("the unconfirmed edit was not carried into attempt 2")
+	}
+	if p := m.phase(); p != "running" { // in the prompt; not yet proven received
+		t.Fatalf("carried edit told as %q", p)
+	}
+	m.noClaim() // the edit never also runs as its own follow-up
+	if err := m.a.store.finishJob(m.orig.ID, stateJobFailed, "failed again", 2); err != nil {
+		t.Fatal(err)
+	}
+	if p := m.phase(); p != "failed" {
+		t.Fatalf("after the carrying attempt failed the edit is %q", p)
+	}
+	m.noClaim()
+	if err := m.a.Accept(m.orig.ID); err != nil { // a second explicit retry
+		t.Fatal(err)
+	}
+	m.claim(3, "Edited instructions")
+	if p := m.phase(); p != "running" {
+		t.Fatalf("second retry: carried edit told as %q", p)
+	}
+
+	var original string
+	if err := m.a.store.db.QueryRow(`SELECT body FROM inbox WHERE id=?`, m.orig.ID).Scan(&original); err != nil || original != m.orig.Body {
+		t.Fatalf("the admitted message changed: %q %v", original, err)
+	}
+}
+
+func TestMEL894RetryCarriesEditMadeAfterFailure(t *testing.T) {
+	m := newMel894(t)
+	m.claim(1, "Original instructions")
+	if err := m.a.store.finishJob(m.orig.ID, stateJobFailed, "the run died", 1); err != nil {
+		t.Fatal(err)
+	}
+	m.edit(1, "Edited while failed")
+	if err := m.a.Accept(m.orig.ID); err != nil {
+		t.Fatal(err)
+	}
+	m.claim(2, "Edited while failed")
+}
+
+func TestMEL894SupersededEditJobUntouched(t *testing.T) {
+	m := newMel894(t)
+	m.claim(1, "Original instructions")
+	m.edit(1, "First edit")
+	first := m.unconfirmedHandover(1)
+	m.edit(2, "Second edit")
+	if err := m.a.store.finishJob(m.orig.ID, stateJobFailed, "the run died", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.a.Accept(m.orig.ID); err != nil {
+		t.Fatal(err)
+	}
+	m.claim(2, "Second edit")
+	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND steering_attempt=1`, first, stateNeedHuman); got != 1 {
+		t.Fatal("an edit job of an older revision was folded")
+	}
+	if got := m.int(`SELECT count(*) FROM inbox WHERE sub=? AND reply_to=? AND state=? AND steering_attempt=2`, requestEditJob, m.orig.ID, stateSteered); got != 1 {
+		t.Fatal("the selected revision's queued job was not carried")
+	}
+}
+
+// park ends attempt 1 waiting for one helper ask that has finished.
+func (m *mel894) park() {
+	m.t.Helper()
+	m.exec(`UPDATE inbox SET state=? WHERE id=?`, stateHelpersWaiting, m.orig.ID)
+	m.exec(`INSERT INTO request_waits(request,child,attempt) VALUES(?,?,1)`, m.orig.ID, protocol.NewID())
+}
+
+func TestMEL894HelperWakePausesOnUnconfirmedEdit(t *testing.T) {
+	m := newMel894(t)
+	m.claim(1, "Original instructions")
+	m.edit(1, "Edited instructions")
+	m.unconfirmedHandover(1)
+	// The device's own person, whose attention a needs_human raises.
+	m.exec(`INSERT INTO persons(person,label,seq,hash,record,state,pinned_at) VALUES('me','me',1,'h','{}',?,0)`, personSelf)
+	m.park()
+	m.a.wakeParkedRequests()
+	var state, detail string
+	if err := m.a.store.db.QueryRow(`SELECT state,coalesce(detail,'') FROM inbox WHERE id=?`, m.orig.ID).Scan(&state, &detail); err != nil || state != stateNeedHuman || detail != editPausedDetail {
+		t.Fatalf("automatic continuation after an unconfirmed edit: %s %q %v", state, detail, err)
+	}
+	if got := m.int(`SELECT count(*) FROM request_waits WHERE request=? AND woke=1 AND outcome IS NOT NULL`, m.orig.ID); got != 1 {
+		t.Fatal("the helpers' outcomes were not kept while paused")
+	}
+	if got := m.int(`SELECT count(*) FROM attention_marks WHERE lid=? AND state='unread'`, m.orig.ID); got != 1 {
+		t.Fatal("the paused continuation raised no attention for its person")
+	}
+	m.noClaim()
+	if err := m.a.Accept(m.orig.ID); err != nil {
+		t.Fatal(err)
+	}
+	m.claim(2, "Edited instructions")
+	prompt, err := m.a.helperResultsPrompt(m.orig.ID)
+	if err != nil || !strings.Contains(prompt, "no answer will come") {
+		t.Fatalf("explicit continuation lost the helpers' outcomes: %q %v", prompt, err)
+	}
+	if p := m.phase(); p != "running" {
+		t.Fatalf("carried edit told as %q", p)
+	}
+}
+
+func TestMEL894HelperWakeCarriesUnsentEdit(t *testing.T) {
+	m := newMel894(t)
+	m.claim(1, "Original instructions")
+	m.park()
+	m.edit(1, "Edited while parked") // queued for attempt 1; never sent
+	job := m.editJob()
+	if p := m.phase(); p != "queued" {
+		t.Fatalf("queued edit told as %q", p)
+	}
+	m.noClaim() // waits for its parent
+	m.a.wakeParkedRequests()
+	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=?`, m.orig.ID, stateAccepted); got != 1 {
+		t.Fatal("an unsent edit paused the automatic continuation")
+	}
+	m.claim(2, "Edited while parked")
+	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND steering_attempt=2`, job, stateSteered); got != 1 {
+		t.Fatal("the unsent edit was orphaned on attempt 2")
+	}
+	m.noClaim()
+}
+
+func TestMEL894EditPhaseParsing(t *testing.T) {
+	id := protocol.NewID()
+	if got, phase := parseEditStatus(editStatusDetail(id, "unconfirmed")); got != id || phase != "unconfirmed" {
+		t.Fatalf("unconfirmed: %q %q", got, phase)
+	}
+	// A later phase is still an edit's status, never read as the request's.
+	if got, phase := parseEditStatus(editStatusDetail(id, "someday")); got != id || phase != "" {
+		t.Fatalf("future phase: %q %q", got, phase)
+	}
+	if editStateWord(stateNeedHuman, true, false) != "failed" || editStateWord(stateNeedHuman, true, true) != "unconfirmed" || editStateWord(stateInterrupt, true, false) != "failed" {
+		t.Fatal("edit phase mapping")
+	}
+}
+
+// The incident's path: an agent request in a conversation topic, claimed by
+// claimAgentPage. Edit, unconfirmed handover, the run dies, explicit retry.
+func TestMEL894TopicRetryCarriesUnconfirmedEdit(t *testing.T) {
+	stub := installAgentStub(t)
+	w, _, packet, _ := groupTurnsFixture(t)
+	a := w.bob
+	p := p6Member(t, w.alice, a, packet.State.Conv)
+	if err := a.Approve(w.alice.Address); err != nil {
+		t.Fatal(err)
+	}
+	id := protocol.NewID()
+	if _, _, err := w.alice.AskAgentInTopicQueued(tctx(t), id, p.PID, envelope.KindQuestion, "Compare the two colors", "", nil, protocol.NewID(), 0); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, a, id, stateAgentWaiting)
+	claim := func(want string) {
+		t.Helper()
+		j, found, _, _, err := a.store.claimAgentPage("agentstub", a.Address, a.Self().Fingerprint(), 0, agentPage)
+		if err != nil || !found || j.ID != id || j.Body != want {
+			t.Fatalf("claim: %+v %t %v (want %q)", j, found, err, want)
+		}
+	}
+	claim("Compare the two colors")
+	ref := ControlRef{Conv: packet.State.Conv, ID: id, Fingerprint: w.alice.Self().Fingerprint()}
+	if _, err := w.alice.Revise(tctx(t), ref, "Write the comparison in English"); err != nil {
+		t.Fatal(err)
+	}
+	var edit string
+	eventually(t, "edit queued for the running request", func() bool {
+		return a.store.db.QueryRow(`SELECT id FROM inbox WHERE sub=? AND reply_to=?`, requestEditJob, id).Scan(&edit) == nil
+	})
+	if _, err := a.store.db.Exec(`UPDATE inbox SET state=?,detail=?,steering_parent=?,steering_attempt=1,attempts=attempts+1 WHERE id=?`, stateNeedHuman, editUnknownDetail, id, edit); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.endJob(id, stateJobFailed, "the run died", 1); err != nil {
+		t.Fatal(err)
+	}
+	// Accept needs a local runner, as on a real device.
+	if err := a.SetResponder(&Responder{Harness: "agentstub", Dir: stub.dir}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Accept(id); err != nil {
+		t.Fatal(err)
+	}
+	claim("Write the comparison in English")
+	var state string
+	var attempt int64
+	if err := a.store.db.QueryRow(`SELECT state,steering_attempt FROM inbox WHERE id=?`, edit).Scan(&state, &attempt); err != nil || state != stateSteered || attempt != 2 {
+		t.Fatalf("edit job after the retry: %s %d %v", state, attempt, err)
+	}
+}
+
+// A queued (never sent) edit whose run then dies: the worker's sweep closes
+// it before the owner retries. The retry carries it, and says so.
+func TestMEL894RetryCarriesQueuedEditClosedBySweep(t *testing.T) {
+	m := newMel894(t)
+	m.claim(1, "Original instructions")
+	m.edit(1, "Edited instructions")
+	job := m.editJob()
+	if err := m.a.store.finishJob(m.orig.ID, stateJobFailed, "the run died", 1); err != nil {
+		t.Fatal(err)
+	}
+	m.noClaim()
+	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=?`, job, stateNotRun); got != 1 {
+		t.Fatal("precondition: the sweep did not close the orphaned edit job")
+	}
+	if p := m.phase(); p != "failed" {
+		t.Fatalf("closed edit told as %q", p)
+	}
+	if err := m.a.Accept(m.orig.ID); err != nil {
+		t.Fatal(err)
+	}
+	m.claim(2, "Edited instructions")
+	if p := m.phase(); p != "running" {
+		t.Fatalf("carried edit told as %q", p)
+	}
+	m.noClaim()
+}
