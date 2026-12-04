@@ -87,8 +87,8 @@ func TestNativeRequestFollowupAcceptanceOrderFilesAndNoReplay(t *testing.T) {
 		if !strings.Contains(text, []string{"Use English instead", "Put the result in Linear"}[i]) {
 			t.Fatal(text)
 		}
-		if i == 0 && !strings.Contains(text, "terms.md") {
-			t.Fatal("missing staged correction file", text)
+		if i == 0 {
+			pathAt(t, "staged correction file", text, file)
 		}
 		// A duplicate claim is impossible while acceptance is pending.
 		if next, found, err := a.claimNativeFollowup(parent); err != nil || found {
@@ -906,8 +906,8 @@ func TestDirectNativeFollowupOrderFilesAndRetry(t *testing.T) {
 			t.Fatal("direct correction reordered", params)
 		}
 		text := params["input"].([]any)[0].(map[string]any)["text"].(string)
-		if i == 1 && !strings.Contains(text, "terms.md") {
-			t.Fatal("direct file missing", text)
+		if i == 1 {
+			pathAt(t, "direct file", text, file)
 		}
 		if i == 1 {
 			entries, e := os.ReadDir(filepath.Join(a.home, "runs", id, "in"))
@@ -1036,7 +1036,7 @@ func TestBackToBackRemoteAsksReachOneNativeRun(t *testing.T) {
 			if _, found, _, _, err := a.store.claimAgentPage(harness, a.Address, a.Self().Fingerprint(), 0, agentPage); err != nil || found {
 				t.Fatal("second ordinary ask was independently claimable", found, err)
 			}
-			initial, err := a.agentPrompt(parent, &Responder{Harness: harness}, "")
+			initial, err := a.agentPrompt(parent, &Responder{Harness: harness}, "", promptLead{})
 			if err != nil || strings.Contains(initial, "Use English instead") {
 				t.Fatal("correction entered the initial prompt before native handover", err)
 			}

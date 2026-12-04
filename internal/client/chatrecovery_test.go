@@ -369,7 +369,7 @@ func TestReactionOnlyAnswerToAgentAsker(t *testing.T) {
 	if !host.agentAsked(j.ID) {
 		t.Fatal("the same-host room ask is not seen as asked by an agent")
 	}
-	prompt, err := host.agentPrompt(j, &Responder{Harness: "reactpeer"}, "")
+	prompt, err := host.agentPrompt(j, &Responder{Harness: "reactpeer"}, "", promptLead{})
 	if err != nil {
 		t.Fatal(err)
 	}
