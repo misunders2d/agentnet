@@ -301,7 +301,7 @@ func TestConversationResourcesMemberAgentContext(t *testing.T) {
 	if _, err = w.bob.store.db.Exec(`UPDATE inbox SET human=? WHERE id=?`, humanJSON(human), request.ID); err != nil {
 		t.Fatal(err)
 	}
-	prompt, err := w.bob.agentPrompt(request, &Responder{Dir: stub.dir}, "", tctx(t))
+	prompt, err := w.bob.agentPrompt(request, &Responder{Dir: stub.dir}, "", promptLead{}, tctx(t))
 	if err != nil {
 		t.Fatal(err)
 	}

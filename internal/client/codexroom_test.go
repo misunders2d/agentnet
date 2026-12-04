@@ -203,7 +203,7 @@ func TestCodexRoomToolQuestionAndCancellation(t *testing.T) {
 	if !w.alice.codexRoomEligible(j, &Responder{Harness: "codex"}, sessionPlan{}) {
 		t.Fatal("active Codex room question not selected")
 	}
-	prompt, e := w.alice.agentPrompt(j, &Responder{Harness: "codex"}, "")
+	prompt, e := w.alice.agentPrompt(j, &Responder{Harness: "codex"}, "", promptLead{})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -216,7 +216,7 @@ func TestCodexRoomToolQuestionAndCancellation(t *testing.T) {
 			t.Errorf("group prompt lacks %q", want)
 		}
 	}
-	desktop, e := w.alice.agentPrompt(j, &Responder{Harness: CodexChatHarness, CodexChat: &CodexChat{}}, "")
+	desktop, e := w.alice.agentPrompt(j, &Responder{Harness: CodexChatHarness, CodexChat: &CodexChat{}}, "", promptLead{})
 	if e != nil {
 		t.Fatal(e)
 	}

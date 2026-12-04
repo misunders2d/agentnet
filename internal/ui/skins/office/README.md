@@ -3,9 +3,8 @@
 Office is AgentNet's default skin on a new profile: Comic's interface with
 its own skin layer (`overlay/`, the slots in `web/src/skin/README.md`). It
 is plain and quiet like a workplace messenger: white pages, thin grey
-hairlines, a dark neutral rail. Text is Segoe UI on Windows and Comic's
-Onest everywhere else (owner, 2026-12-04: Linux's system-ui fell back to an
-Arial clone); Office uses Comic's embedded font files, so it adds no font
+hairlines, a dark neutral rail. Text is Comic's Onest on every device
+(owner, 2026-12-04: Office looks the same everywhere); Office uses Comic's embedded font files, so it adds no font
 bytes.
 
 `overlay/` is the one maintained source. It came from the agentnet-skins

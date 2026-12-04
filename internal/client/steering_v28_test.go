@@ -110,7 +110,7 @@ func TestAgentHandoverIncludesLateAuthorizedEvidence(t *testing.T) {
 	}
 	parent.run = a.newRun(parent, false)
 	defer parent.run.remove()
-	prompt, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", tctx(t))
+	prompt, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", promptLead{}, tctx(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestNativeFollowupFreshEvidenceFilesAndCursor(t *testing.T) {
 	}
 	parent.run = a.newRun(parent, false)
 	defer parent.run.remove()
-	if _, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", tctx(t)); err != nil {
+	if _, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", promptLead{}, tctx(t)); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "canonical-baseline.md")
@@ -261,8 +261,9 @@ func TestNativeFollowupFreshEvidenceFilesAndCursor(t *testing.T) {
 		if strings.Contains(text, "OTHER_TOPIC_PRIVATE_EVIDENCE") || strings.Contains(text, other.LID) || strings.Contains(text, "private-other-topic.md") || strings.Contains(text, "ERASED_CONTEXT") || strings.Contains(text, "erased.md") {
 			t.Fatal("unrelated/erased evidence was disclosed", text)
 		}
-		if n == 0 && (!strings.Contains(text, "CANONICAL_EVIDENCE_POSTED_DURING_WORK") || !strings.Contains(text, "CANONICAL_VERIFIED_BYTES") || !strings.Contains(text, "canonical-baseline.md")) {
-			t.Fatal("fresh canonical evidence/file bytes missing", text)
+		// MEL-894: the fresh file is given by reference, its bytes never pasted.
+		if n == 0 && (!strings.Contains(text, "CANONICAL_EVIDENCE_POSTED_DURING_WORK") || strings.Contains(text, "CANONICAL_VERIFIED_BYTES") || pathAt(t, "fresh file", text, file) < 0) {
+			t.Fatal("fresh canonical evidence/file reference missing, or file bytes pasted", text)
 		}
 		if n == 1 && (strings.Contains(text, "CANONICAL_EVIDENCE_POSTED_DURING_WORK") || strings.Contains(text, "CANONICAL_VERIFIED_BYTES") || strings.Contains(text, "canonical-baseline.md")) {
 			t.Fatal("already supplied evidence or file bytes were copied again", text)
@@ -339,7 +340,7 @@ func TestNativeCursorReceivesVerifiedEditAndDeletion(t *testing.T) {
 	a, parent, ref := nativeFollowupFixture(t)
 	parent.run = a.newRun(parent, false)
 	defer parent.run.remove()
-	if _, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", tctx(t)); err != nil {
+	if _, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", promptLead{}, tctx(t)); err != nil {
 		t.Fatal(err)
 	}
 	baseline, err := a.SendConv(tctx(t), parent.Conv, ConvOutgoing{Body: "LIVE_BASELINE_OLD"})
@@ -379,7 +380,7 @@ func TestNativeCursorRetriesUnavailableFile(t *testing.T) {
 			parent.run = a.newRun(parent, false)
 			defer parent.run.remove()
 			if !startup {
-				if _, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", tctx(t)); err != nil {
+				if _, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", promptLead{}, tctx(t)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -400,7 +401,7 @@ func TestNativeCursorRetriesUnavailableFile(t *testing.T) {
 				t.Fatal(err)
 			}
 			if startup {
-				text, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", tctx(t))
+				text, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", promptLead{}, tctx(t))
 				if err != nil || !strings.Contains(text, "LIVE_FILE_BASELINE") || !strings.Contains(text, "bytes unavailable here") {
 					t.Fatal("startup fixture did not supply text while bytes unavailable", err, text)
 				}
@@ -419,7 +420,8 @@ func TestNativeCursorRetriesUnavailableFile(t *testing.T) {
 			t.Cleanup(func() { afterRunFileStaged = old })
 			before, _ := json.Marshal(parent.run.context)
 			text := handover(!unknown)
-			if !strings.Contains(text, "LATER_READY_EXACT_BYTES") || strings.Contains(text, "LIVE_FILE_BASELINE") {
+			// MEL-894: the ready file is given by reference, never its bytes.
+			if pathAt(t, "ready file", text, path) < 0 || strings.Contains(text, "LATER_READY_EXACT_BYTES") || strings.Contains(text, "LIVE_FILE_BASELINE") {
 				t.Fatal("ready bytes lost or old text repeated", text)
 			}
 			if unknown {
@@ -466,12 +468,12 @@ func TestNativeCursorSuppliesDeferredParentAttachments(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			initial, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", tctx(t))
+			initial, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", promptLead{}, tctx(t))
 			why := "bytes unavailable here"
 			if mode.omitted {
 				why = "not given to this run"
 			}
-			if err != nil || !strings.Contains(initial, parent.Body) || !strings.Contains(initial, "ALREADY_SUPPLIED_PARENT_BYTES") || !strings.Contains(initial, why) || strings.Contains(initial, "DEFERRED_PARENT_EXACT_BYTES") {
+			if err != nil || !strings.Contains(initial, parent.Body) || pathAt(t, "already supplied parent file", initial, first) < 0 || strings.Contains(initial, "ALREADY_SUPPLIED_PARENT_BYTES") || !strings.Contains(initial, why) || strings.Contains(initial, "DEFERRED_PARENT_EXACT_BYTES") {
 				t.Fatal("parent startup fixture", err, initial)
 			}
 			if !mode.omitted {
@@ -486,7 +488,7 @@ func TestNativeCursorSuppliesDeferredParentAttachments(t *testing.T) {
 			before, _ := json.Marshal(parent.run.context)
 			handover := cursorHandover(t, a, parent, ref)
 			text := handover(!mode.unknown)
-			if !strings.Contains(text, "DEFERRED_PARENT_EXACT_BYTES") || !strings.Contains(text, "deferred-parent.md") || strings.Contains(text, parent.Body) || strings.Contains(text, "ALREADY_SUPPLIED_PARENT_BYTES") || strings.Contains(text, "already-parent.md") || strings.Contains(text, parent.run.path) {
+			if strings.Contains(text, "DEFERRED_PARENT_EXACT_BYTES") || pathAt(t, "deferred parent file", text, second) < 0 || strings.Contains(text, parent.Body) || strings.Contains(text, "ALREADY_SUPPLIED_PARENT_BYTES") || strings.Contains(text, "already-parent.md") || strings.Contains(text, parent.run.path) {
 				t.Fatal("parent attachment missing, old bytes/text repeated or staged in original run", text)
 			}
 			if mode.unknown {

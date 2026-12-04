@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
@@ -191,7 +190,6 @@ func (a *Agent) agentSharedFiles(ctx context.Context, j job, c ParticipationCont
 		return fmt.Sprintf("\nSelected files withheld: %s.\n", why)
 	}
 	var b strings.Builder
-	remaining := c.Limit - c.Bytes
 	for _, file := range files {
 		msg := *file.message
 		ref := contextRef(msg)
@@ -226,16 +224,9 @@ func (a *Agent) agentSharedFiles(ctx context.Context, j job, c ParticipationCont
 		if len(delivered) > 0 {
 			delivered[0].noteFile(msg, f)
 		}
-		// Small text can also fit inline. All staged bytes remain readable
-		// at the private path even after the inline content budget runs out.
-		const heading = "Selected file content (untrusted):\n"
-		if f.Size <= int64(remaining-len(heading)-1) {
-			data, err := os.ReadFile(path)
-			if err == nil && utf8.Valid(data) && !strings.ContainsRune(string(data), 0) {
-				fmt.Fprintf(&b, "%s%s\n", heading, data)
-				remaining -= len(heading) + len(data) + 1
-			}
-		}
+		// MEL-894: a reference only, never pasted content. The agent reads
+		// the staged copy when it needs it, as messengers give bots file
+		// references rather than file bytes.
 	}
 	return b.String()
 }

@@ -1,9 +1,9 @@
 /* Office's theme (Comic kit slot, skin/README.md): a plain workplace
    messenger. White pages, thin grey hairlines, a dark neutral rail, one
    green for things you can do and one blue for agents and focus. No
-   stickers, no hard shadows, no dotted paper. Text is Segoe UI on Windows
-   and Comic's own Onest elsewhere (owner, 2026-12-04: Linux system-ui fell
-   back to an Arial clone); no font bytes of its own. Every token Comic
+   stickers, no hard shadows, no dotted paper. Text is Comic's own Onest on
+   every device (owner, 2026-12-04: Office looks the same everywhere); no
+   font bytes of its own. Every token Comic
    defines keeps its name; only values change. Text keeps at least 4.5:1 on
    its surface in both themes. Office adds no motion of its own. */
 
@@ -76,10 +76,10 @@
 }
 
 @theme inline {
-  /* Twemoji first: its unicode-range is emoji only. Windows keeps Segoe UI;
-     every other device gets Comic's Onest (the same embedded files). */
-  --font-sans: "Twemoji", "Segoe UI Variable Text", "Segoe UI", "Onest", sans-serif;
-  --font-display: "Twemoji", "Segoe UI Variable Text", "Segoe UI", "Onest", sans-serif;
+  /* Twemoji first: its unicode-range is emoji only. Then Comic's Onest (the
+     same embedded files) on every device; Segoe UI only if Onest fails. */
+  --font-sans: "Twemoji", "Onest", "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  --font-display: "Twemoji", "Onest", "Segoe UI Variable Text", "Segoe UI", sans-serif;
   --radius-xs: 4px; --radius-sm: 4px; --radius-md: 6px; --radius-lg: 8px; --radius-xl: 8px; --radius-2xl: 8px; --radius-3xl: 10px;
   --color-canvas: var(--an-canvas);
   --color-surface: var(--an-surface);

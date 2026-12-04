@@ -71,6 +71,7 @@ type refusedFollowup struct {
 
 func (b refusedFollowup) followupReady() <-chan struct{}               { return b.ready }
 func (b refusedFollowup) steer(context.Context, string, string) string { return b.outcome }
+
 // MEL-745: a steer the run did not take (queued or unsupported) stays queued
 // as the person's next turn, never a needs_human dead end; one whose native
 // acceptance is unknown may have been consumed and is never replayed.

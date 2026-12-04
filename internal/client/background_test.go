@@ -117,6 +117,15 @@ func TestFollowUpJourney(t *testing.T) {
 			t.Fatalf("follow-up prompt lacks %q:\n%s", want, stdin)
 		}
 	}
+	// MEL-894: the local instructions come first; the model-report request
+	// follows them and precedes the reply-chain history.
+	if !strings.HasPrefix(string(stdin), "## ") || strings.Index(string(stdin), "tell me whether the port changed") > strings.Index(string(stdin), "You are the agent") {
+		t.Fatalf("follow-up prompt must start with the local instructions:\n%.600s", stdin)
+	}
+	instr, report, history := strings.Index(string(stdin), "tell me whether the port changed"), strings.Index(string(stdin), modelReportPrompt), strings.Index(string(stdin), "## Earlier messages")
+	if report < 0 || report < instr || history < 0 || report > history {
+		t.Fatalf("model report at %d, instructions %d, history %d:\n%s", report, instr, history, stdin)
+	}
 	time.Sleep(300 * time.Millisecond)
 	if _, ok := findReply(w.bob, ans.ID); ok {
 		t.Fatal("the follow-up sent something back")

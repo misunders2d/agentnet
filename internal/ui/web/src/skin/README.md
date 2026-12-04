@@ -182,7 +182,9 @@ them out keeps working; an overlay's `theme.css` sets its own values
 own tokens inside `[data-theme-preview=light]` and `[data-theme-preview=dark]`.
 Write the light block as `.an-root, .an-root [data-theme-preview=light]` and
 the dark block as `.an-root[data-theme=dark], .an-root [data-theme-preview=dark]`;
-a theme that doesn't shows both previews in the current theme's colours.
+a theme that doesn't gets the kit's fixed Light and Dark swatches (Comic's
+original colours, in `styles.css` `@layer base`; a skin's own unlayered
+selectors override them), so the two previews always differ.
 
 ## Type and targets
 

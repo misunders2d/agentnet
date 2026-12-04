@@ -1,5 +1,5 @@
-/* Office bundles no fonts of its own. Text is Segoe UI on Windows and
-   Comic's Onest elsewhere (theme.css): these faces name the same files as
+/* Office bundles no fonts of its own. Text is Comic's Onest on every
+   device (theme.css): these faces name the same files as
    Comic's (m/fonts/onest-*.woff2), which the program embeds once. Emoji
    come from Comic's Twemoji (m/fonts/twemoji.woff2), so they look the same
    on every device. Digits, #, *, ©, ®, ™ and the black-glyph marks
