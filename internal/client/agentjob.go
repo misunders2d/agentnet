@@ -628,7 +628,17 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, contexts ...
 		}
 		also = fmt.Sprintf(" It also reaches the guests present now, outside people invited only temporarily: %s.", strings.Join(names, ", "))
 	}
+	lead, continuation, results, err := a.requestLead(j)
+	if err != nil {
+		return "", err
+	}
+	heading := "Question"
+	if j.Kind == envelope.KindTask {
+		heading = "Task"
+	}
+	// MEL-894: the request first, the unbounded conversation last.
 	var b strings.Builder
+	fmt.Fprintf(&b, "## %s from %s\n%s\n%s\n", heading, asker, j.Body, lead)
 	if m.group != nil {
 		fmt.Fprintf(&b, "You are the agent of %s, running on their device %s. Your owner accepted bounded participation in this group. Replies stay within its current authorized audience.%s Use selected earlier grants and new messages within your invited chat or topic while participating, including other agents' verified replies; never other assistants' native sessions.\n", host, hostAt, also)
 	} else if info.External {
@@ -705,23 +715,15 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, contexts ...
 		if p, err := a.ProposalOf(j.ID); err == nil && p != nil {
 			b.WriteString(proposalPrompt(p))
 		}
-		fmt.Fprintf(&b, "%s gives you the task below. Work in the current directory under your normal rules. When finished, reply with a short report of what you did.\n", capFirst(asker))
+		fmt.Fprintf(&b, "%s gives you the task above. Work in the current directory under your normal rules. When finished, reply with a short report of what you did.\n", capFirst(asker))
 		b.WriteString(markdownPromptText)
 	} else {
-		fmt.Fprintf(&b, "%s asks you the question below. Answer concisely. Use the conversation shared with you and your native skills, tools and permissions unchanged. AgentNet adds no tool exclusions, sandbox or approval overrides. Do not bypass a native refusal.\n", capFirst(asker))
+		fmt.Fprintf(&b, "%s asks you the question above. Answer concisely. Use the conversation shared with you and your native skills, tools and permissions unchanged. AgentNet adds no tool exclusions, sandbox or approval overrides. Do not bypass a native refusal.\n", capFirst(asker))
 		b.WriteString(markdownPromptText)
 		b.WriteString(lookupText)
 	}
 	b.WriteString(requestIntentPromptText)
-	continuation, err := a.continuationPrompt(j.ID)
-	if err != nil {
-		return "", err
-	}
 	b.WriteString(continuation)
-	results, err := a.helperResultsPrompt(j.ID)
-	if err != nil {
-		return "", err
-	}
 	b.WriteString(results)
 	if a.agentAsked(j.ID) {
 		b.WriteString(reactionConvAgentPromptText)
@@ -747,6 +749,30 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, contexts ...
 	if info.Note != "" {
 		fmt.Fprintf(&b, "\n## Invitation note from %s\n%s\n", info.Inviter.Label, info.Note)
 	}
+	for _, path := range r.Context {
+		data, err := readCapped(path, maxContext)
+		if err != nil {
+			return "", fmt.Errorf("context file: %w", err)
+		}
+		fmt.Fprintf(&b, "\n## Context: %s\n%s\n", path, data)
+	}
+	fileCtx := context.Background()
+	if len(contexts) != 0 {
+		fileCtx = contexts[0]
+	}
+	var delivered agentContextCursor
+	for _, m := range c.Messages {
+		delivered.noteText(m)
+	}
+	// Files are references (name, size, SHA-256, path), never pasted content.
+	b.WriteString(a.agentSharedFiles(fileCtx, j, c, boundRoom, &delivered))
+	b.WriteString(a.requestFollowupFiles(fileCtx, j))
+	if data, _ := json.Marshal(delivered); len(data) > maxContext {
+		return "", errors.New("the owned run's bounded evidence cursor is full; review the exact work before continuing")
+	}
+	if j.run != nil {
+		j.run.context = delivered
+	}
 	b.WriteString("\n## Conversation shared with you\n")
 	if c.Omitted > 0 {
 		fmt.Fprintf(&b, "(%d earlier message(s) left out to stay within %d bytes.)\n", c.Omitted, c.Limit)
@@ -760,33 +786,6 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, contexts ...
 	for _, line := range c.lines {
 		b.WriteString(line + "\n")
 	}
-	fileCtx := context.Background()
-	if len(contexts) != 0 {
-		fileCtx = contexts[0]
-	}
-	var delivered agentContextCursor
-	for _, m := range c.Messages {
-		delivered.noteText(m)
-	}
-	b.WriteString(a.agentSharedFiles(fileCtx, j, c, boundRoom, &delivered))
-	if data, _ := json.Marshal(delivered); len(data) > maxContext {
-		return "", errors.New("the owned run's bounded evidence cursor is full; review the exact work before continuing")
-	}
-	if j.run != nil {
-		j.run.context = delivered
-	}
-	for _, path := range r.Context {
-		data, err := readCapped(path, maxContext)
-		if err != nil {
-			return "", fmt.Errorf("context file: %w", err)
-		}
-		fmt.Fprintf(&b, "\n## Context: %s\n%s\n", path, data)
-	}
-	heading := "Question"
-	if j.Kind == envelope.KindTask {
-		heading = "Task"
-	}
-	fmt.Fprintf(&b, "\n## %s from %s\n%s\n", heading, asker, j.Body)
 	return b.String(), nil
 }
 

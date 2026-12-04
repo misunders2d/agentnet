@@ -93,7 +93,7 @@ func TestSoloOwnAgentGroupAnswersAndRejoins(t *testing.T) {
 	if r := replyAt(t, w.alice, conv, ask.ID); !strings.Contains(r.Body, "the deploy failed at step 3") {
 		t.Fatalf("own agent's answer: %+v", r)
 	}
-	if !strings.Contains(stub.last(), "hello") || !strings.Contains(stub.last(), "solo notes") {
+	if !strings.Contains(stub.last(), "hello") || !strings.Contains(stub.last(), `"notes.txt"`) || strings.Contains(stub.last(), "solo notes") {
 		t.Fatalf("the local agent was not asked: %q", stub.last())
 	}
 	if m, n := convMsg(t, w.alice, conv, func(m ConvMessage) bool { return m.LID == ask.LID && m.Kind == envelope.KindQuestion }); n != 1 || len(m.Attachments) != 1 || m.Attachments[0].Name != "notes.txt" {

@@ -332,8 +332,8 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		a.endJob(j.ID, stateNotRun, "Edit follow-up could not reach the original agent", j.nativeAttempt)
 		return
 	}
-	followupContext, followupErr := a.requestFollowupPrompt(j)
-	if followupErr != nil {
+	// Each prompt builder places a queued follow-up's framing itself.
+	if _, followupErr := a.requestFollowupPrompt(j); followupErr != nil {
 		a.endJob(j.ID, stateNeedHuman, followupErr.Error(), j.nativeAttempt)
 		return
 	}
@@ -391,7 +391,6 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		prompt, err = a.promptWith(ctx, j, r, lookup.text)
 	}
 	if err == nil {
-		prompt += followupContext + a.requestFollowupFiles(ctx, j)
 		if j.Executor != nil && j.Receiver == nil && !chat {
 			prompt += modelReportPrompt
 		}
@@ -1643,6 +1642,14 @@ func (a *Agent) promptWith(ctx context.Context, j job, r *Responder, lookupText 
 	if s.NoSelf {
 		owners = "those of " + owner
 	}
+	lead, continuation, results, err := a.requestLead(j)
+	if err != nil {
+		return "", err
+	}
+	request := deviceRequest(j, s.Words())
+	if !j.followUp() {
+		b.WriteString(request + lead + "\n") // MEL-894: the request first
+	}
 	b.WriteString(a.selfIntro() + "\n")
 	switch {
 	case j.followUp():
@@ -1680,15 +1687,7 @@ func (a *Agent) promptWith(ctx context.Context, j job, r *Responder, lookupText 
 	if !j.followUp() {
 		b.WriteString(requestIntentPromptText)
 	}
-	continuation, err := a.continuationPrompt(j.ID)
-	if err != nil {
-		return "", err
-	}
 	b.WriteString(continuation)
-	results, err := a.helperResultsPrompt(j.ID)
-	if err != nil {
-		return "", err
-	}
 	b.WriteString(results)
 	if j.progressEligible() {
 		b.WriteString(reactionPromptText)
@@ -1740,11 +1739,11 @@ func (a *Agent) promptWith(ctx context.Context, j job, r *Responder, lookupText 
 	if j.Attachments > 0 {
 		b.WriteString(a.requestFiles(ctx, j))
 	}
-	heading := strings.ToUpper(j.Kind[:1]) + j.Kind[1:]
-	if j.Status != "" {
-		heading += " (" + j.Status + ")"
+	if j.followUp() { // the reply followed up stays after the owner's instructions
+		b.WriteString("\n" + request)
+	} else {
+		b.WriteString(a.requestFollowupFiles(ctx, j))
 	}
-	fmt.Fprintf(&b, "\n## %s from %s\n%s\n", heading, s.Words(), j.Body)
 	return b.String(), nil
 }
 

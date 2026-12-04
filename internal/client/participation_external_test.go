@@ -113,12 +113,13 @@ func TestExternalAgentEncryptedLifecycle(t *testing.T) {
 			t.Fatalf("outside reply attribution %+v", answer)
 		}
 	}
-	for _, text := range []string{"deploy failed at step 3", "logs are in the ticket", "AUTHORIZED_FILE_BYTES_496", "CURRENT_REQUEST_FILE_BYTES_489", "between", "external agent"} {
+	for _, text := range []string{"deploy failed at step 3", "logs are in the ticket", `"selected.txt"`, `"current.txt"`, "between", "external agent"} {
 		if !strings.Contains(stub.last(), text) {
 			t.Fatalf("missing %q in harness prompt %s", text, stub.last())
 		}
 	}
-	for _, text := range []string{"lunch", "SECRET_UNGRANTED_FILE_BYTES", "hidden room file"} {
+	// MEL-894: files are given by reference; no file bytes are pasted.
+	for _, text := range []string{"lunch", "SECRET_UNGRANTED_FILE_BYTES", "hidden room file", "AUTHORIZED_FILE_BYTES_496", "CURRENT_REQUEST_FILE_BYTES_489"} {
 		if strings.Contains(stub.last(), text) {
 			t.Fatalf("leaked %q", text)
 		}
@@ -186,7 +187,7 @@ func TestExternalAgentEncryptedLifecycle(t *testing.T) {
 	if a2.AgentID != records[1].ID || a2.PID != newInvite.PID || stub.runs() != 3 {
 		t.Fatalf("distinct identity %+v runs %d", a2, stub.runs())
 	}
-	if strings.Contains(stub.last(), "AUTHORIZED_FILE_BYTES_496") || strings.Contains(stub.last(), "member follow-up without reinvite") {
+	if strings.Contains(stub.last(), `"selected.txt"`) || strings.Contains(stub.last(), "member follow-up without reinvite") {
 		t.Fatal("other PID context leaked")
 	}
 	if _, err = host.DismissParticipation(tctx(t), newInvite.PID); err == nil {

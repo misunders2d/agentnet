@@ -222,7 +222,7 @@ func TestAgentAnswersInTheConversation(t *testing.T) {
 	}
 	prompt = st.last()
 	if !strings.Contains(prompt, "what failed?") || strings.Count(prompt, "and the fix?") != 1 ||
-		!strings.Contains(prompt, "You (the agent), answer: the deploy failed") || !strings.Contains(prompt, "Your owner, \"Person of "+w.bob.Address+"\", on this device asks you the question below") {
+		!strings.Contains(prompt, "You (the agent), answer: the deploy failed") || !strings.Contains(prompt, "Your owner, \"Person of "+w.bob.Address+"\", on this device asks you the question above") {
 		t.Fatalf("follow-up prompt:\n%s", prompt)
 	}
 

@@ -261,8 +261,9 @@ func TestNativeFollowupFreshEvidenceFilesAndCursor(t *testing.T) {
 		if strings.Contains(text, "OTHER_TOPIC_PRIVATE_EVIDENCE") || strings.Contains(text, other.LID) || strings.Contains(text, "private-other-topic.md") || strings.Contains(text, "ERASED_CONTEXT") || strings.Contains(text, "erased.md") {
 			t.Fatal("unrelated/erased evidence was disclosed", text)
 		}
-		if n == 0 && (!strings.Contains(text, "CANONICAL_EVIDENCE_POSTED_DURING_WORK") || !strings.Contains(text, "CANONICAL_VERIFIED_BYTES") || !strings.Contains(text, "canonical-baseline.md")) {
-			t.Fatal("fresh canonical evidence/file bytes missing", text)
+		// MEL-894: the fresh file is given by reference, its bytes never pasted.
+		if n == 0 && (!strings.Contains(text, "CANONICAL_EVIDENCE_POSTED_DURING_WORK") || strings.Contains(text, "CANONICAL_VERIFIED_BYTES") || !strings.Contains(text, "canonical-baseline.md")) {
+			t.Fatal("fresh canonical evidence/file reference missing, or file bytes pasted", text)
 		}
 		if n == 1 && (strings.Contains(text, "CANONICAL_EVIDENCE_POSTED_DURING_WORK") || strings.Contains(text, "CANONICAL_VERIFIED_BYTES") || strings.Contains(text, "canonical-baseline.md")) {
 			t.Fatal("already supplied evidence or file bytes were copied again", text)

@@ -142,7 +142,14 @@ func TestRetainedContextNativePromptAndRefresh(t *testing.T) {
 		t.Fatal("retained initial native prompt scope", prompt)
 	}
 	secondReply := askPeer("PROVEN_REFRESH_PEER_REQUEST")
-	if _, err = w.bob.SendConv(tctx(t), conv, ConvOutgoing{Body: "PROVEN_REFRESH_LOCAL_CONTEXT"}); err != nil {
+	// MEL-894: a ≥400 KB newly shared file is given by reference, before
+	// the refreshed transcript, and never pasted.
+	bigFiles, sentinels := mel894Files(t)
+	var shared []OutgoingFile
+	for _, p := range bigFiles {
+		shared = append(shared, OutgoingFile{Path: p})
+	}
+	if _, err = w.bob.SendConv(tctx(t), conv, ConvOutgoing{Body: "PROVEN_REFRESH_LOCAL_CONTEXT", Files: shared}); err != nil {
 		t.Fatal(err)
 	}
 	stopBob()
@@ -195,6 +202,15 @@ func TestRetainedContextNativePromptAndRefresh(t *testing.T) {
 		return text
 	}
 	text := handover()
+	if !strings.HasPrefix(text, "Explicit correction ") || !strings.Contains(text, `"report-2.html" (`) ||
+		strings.Index(text, `"report-2.html" (`) > strings.Index(text, "PROVEN_REFRESH_LOCAL_CONTEXT") {
+		t.Fatal("refresh must start with the correction and list files before the transcript", text)
+	}
+	for _, s := range sentinels {
+		if strings.Contains(text, s) {
+			t.Fatal("refresh pasted file content", s)
+		}
+	}
 	if !strings.Contains(text, secondReply.LID) || !strings.Contains(text, "PROVEN_REFRESH_LOCAL_CONTEXT") || strings.Contains(text, firstReply.LID) || strings.Contains(text, "PROVEN_INITIAL_LOCAL_CONTEXT") || strings.Contains(text, oldReply.LID) {
 		t.Fatal("retained explicit native refresh scope/dedup", text)
 	}
