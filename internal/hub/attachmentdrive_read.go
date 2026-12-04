@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -71,6 +72,9 @@ func (r *attachmentRangeReader) Read(p []byte) (int, error) {
 	n, err := r.body.Read(p)
 	r.position += int64(n)
 	r.remaining -= int64(n)
+	if err != nil && r.remaining > 0 && r.failed != nil {
+		r.failed(fmt.Errorf("Google Drive stream ended %d bytes early", r.remaining)) // raw read errors may name hosts
+	}
 	if r.remaining == 0 {
 		r.body.Close()
 		r.body = nil

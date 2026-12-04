@@ -84,6 +84,16 @@ func TestSDKRefreshRotationAndProviderRedaction(t *testing.T) {
 			t.Fatalf("token endpoint %d: %v, want %v", status, e, want)
 		}
 	}
+	truncated := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(503)
+		io.WriteString(w, `{"error"`) // the connection closes before the declared body
+	}))
+	_, e = (OAuthConfig{ClientID: "fixture", TokenURL: truncated.URL}).Refresh(context.Background(), Token{Refresh: "old"})
+	truncated.Close()
+	if e != ErrOffline {
+		t.Fatalf("truncated 503: %v, want %v", e, ErrOffline)
+	}
 }
 
 func TestSDKMutationsSingleAttemptAndNoDebugBodies(t *testing.T) {
@@ -185,14 +195,17 @@ func TestSDKAcceptedResponseLostNeverRepeats(t *testing.T) {
 		t.Fatalf("ambiguous permission retried %d %v", posts, e)
 	}
 }
-func TestSDKMalformedTokenStillConsentError(t *testing.T) {
+
+// A malformed answer is Google misbehaving, not a refused grant: retry, and
+// never echo its body.
+func TestSDKMalformedTokenIsOfflineAndRedacted(t *testing.T) {
 	p := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, "invalid SECRET payload")
 	}))
 	defer p.Close()
 	_, e := (OAuthConfig{ClientID: "fixture", TokenURL: p.URL}).Refresh(context.Background(), Token{Refresh: "old"})
-	if !errors.Is(e, ErrConsent) || strings.Contains(e.Error(), "SECRET") {
+	if e != ErrOffline || strings.Contains(e.Error(), "SECRET") {
 		t.Fatalf("malformed token semantics %v", e)
 	}
 }

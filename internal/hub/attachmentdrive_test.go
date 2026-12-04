@@ -960,6 +960,18 @@ func TestRelayAttachmentDriveDownloadConsentIsLogged(t *testing.T) {
 	}
 }
 
+// A Drive stream that ends early is logged too, without its raw read error.
+func TestAttachmentRangeReaderLogsShortStream(t *testing.T) {
+	var logged []error
+	r := &attachmentRangeReader{size: 10, remaining: 10, body: io.NopCloser(strings.NewReader("abc")), failed: func(err error) { logged = append(logged, err) }}
+	if got, _ := io.ReadAll(r); string(got) != "abc" {
+		t.Fatalf("read %q", got)
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0].Error(), "7 bytes early") {
+		t.Fatalf("short stream logged %v", logged)
+	}
+}
+
 // MEL-837: an opted-in admin's closed browser gets one Web Push for a Drive
 // problem; a member gets none, and a fixed problem is not pushed.
 func TestRelayAttachmentDriveAlertPushesOptedInAdmins(t *testing.T) {
