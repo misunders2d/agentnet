@@ -700,6 +700,8 @@ func (h *Hub) runAttachmentDrive(ctx context.Context) {
 				d.notice = "Some attachment transfers remain paused. Local ciphertext is retained; check Drive, then confirm Move existing to retry."
 			}
 			h.setDriveAlert("paused")
+		} else if d.progress.TotalFiles == 0 && strings.HasPrefix(d.alert.Load().(string), "reconnect:") {
+			d.state = "needs_reconnect" // an empty pass never used Drive: consent is unproven
 		} else {
 			d.state, d.notice = "connected", ""
 			h.setDriveAlert("")

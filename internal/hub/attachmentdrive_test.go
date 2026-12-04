@@ -957,6 +957,30 @@ func TestRelayAttachmentDriveDownloadConsentRaisesReconnect(t *testing.T) {
 	if got, _ := h.attachmentDriveAlert(); !strings.HasPrefix(got, "reconnect:") {
 		t.Fatalf("admin alert %q, want reconnect", got)
 	}
+	d := h.attachmentDrive
+	d.mu.Lock()
+	state := d.state
+	d.state = "" // as after a restart: the worker runs a pass with nothing to move
+	d.mu.Unlock()
+	if state != "needs_reconnect" {
+		t.Fatalf("drive state %q, want needs_reconnect", state)
+	}
+	d.signal()
+	for deadline, state := time.Now().Add(5*time.Second), ""; state == ""; {
+		if time.Now().After(deadline) {
+			t.Fatal("offload pass did not finish")
+		}
+		time.Sleep(5 * time.Millisecond)
+		d.mu.Lock()
+		state = d.state
+		d.mu.Unlock()
+	}
+	d.mu.Lock()
+	state = d.state
+	d.mu.Unlock()
+	if got, _ := h.attachmentDriveAlert(); state != "needs_reconnect" || !strings.HasPrefix(got, "reconnect:") {
+		t.Fatalf("empty offload pass cleared reconnect: state %q alert %q", state, got)
+	}
 	p.mu.Lock()
 	logs := strings.Join(p.logs, "\n")
 	p.mu.Unlock()

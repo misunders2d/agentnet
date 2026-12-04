@@ -161,6 +161,9 @@ func (o OAuthConfig) exchange(ctx context.Context, q url.Values) (Token, error) 
 	if err != nil {
 		var provider *oauth2.RetrieveError
 		if errors.As(err, &provider) {
+			if r := provider.Response; r != nil && (r.StatusCode == http.StatusTooManyRequests || r.StatusCode >= 500) {
+				return Token{}, ErrOffline // Google is down or busy; consent may be fine
+			}
 			return Token{}, ErrConsent
 		}
 		var network net.Error

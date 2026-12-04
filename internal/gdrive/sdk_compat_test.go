@@ -67,7 +67,8 @@ func TestSDKRefreshRotationAndProviderRedaction(t *testing.T) {
 	if e != nil || next.Refresh != "rotated" || !next.Has(FullScope) {
 		t.Fatalf("rotation %+v %v", next, e)
 	}
-	for _, status := range []int{400, 401, 500} {
+	// Only a refused grant means consent is gone; Google down or busy does not.
+	for _, status := range []int{400, 401, 429, 500, 503} {
 		p := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(status)
@@ -75,8 +76,12 @@ func TestSDKRefreshRotationAndProviderRedaction(t *testing.T) {
 		}))
 		_, e := (OAuthConfig{ClientID: "fixture", TokenURL: p.URL}).Refresh(context.Background(), Token{Refresh: "old"})
 		p.Close()
-		if !errors.Is(e, ErrConsent) || strings.Contains(e.Error(), "SECRET") {
-			t.Fatalf("provider leak %v", e)
+		want := ErrConsent
+		if status == 429 || status >= 500 {
+			want = ErrOffline
+		}
+		if e != want || strings.Contains(e.Error(), "SECRET") {
+			t.Fatalf("token endpoint %d: %v, want %v", status, e, want)
 		}
 	}
 }

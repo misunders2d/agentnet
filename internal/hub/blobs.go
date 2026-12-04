@@ -258,6 +258,7 @@ func (h *Hub) handleBlobData(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, gdrive.ErrConsent) {
 			// The offload worker may be idle; tell admins from here too.
 			h.attachmentDrive.mu.Lock()
+			h.attachmentDrive.state = "needs_reconnect"
 			h.setDriveAlert("reconnect")
 			h.attachmentDrive.mu.Unlock()
 		}
