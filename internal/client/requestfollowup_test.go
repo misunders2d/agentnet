@@ -127,8 +127,9 @@ func TestRequestFollowupWorkerQueue(t *testing.T) {
 	if framing, intro := strings.Index(string(prompt), "## Explicit queued follow-up"), strings.Index(string(prompt), "You are the agent"); framing < 0 || framing > intro {
 		t.Fatalf("queued follow-up framing must precede the agent's instructions:\n%s", prompt)
 	}
-	// The quoted original comes after the file paths, not in the framing.
-	if path, quoted := strings.Index(string(prompt), `"terms.md" (`), strings.Index(string(prompt), "Original request (local state:"); path < 0 || quoted < path {
+	// The quoted original and any history come after the file's usable path.
+	path, quoted, history := pathAt(t, "queued follow-up", string(prompt), file), strings.Index(string(prompt), "Original request (local state:"), strings.Index(string(prompt), "## Earlier messages")
+	if quoted < path || history >= 0 && history < path {
 		t.Fatalf("quoted original must follow the file paths:\n%s", prompt)
 	}
 }

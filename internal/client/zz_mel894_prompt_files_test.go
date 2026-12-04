@@ -50,6 +50,21 @@ func requestFirst(t *testing.T, label, prompt, heading, body string, sentinels [
 	}
 }
 
+// pathAt is where prompt gives src's usable path: its reference followed by
+// the staged copy's absolute path. An omitted or withheld file has the same
+// reference but no path, and fails.
+func pathAt(t *testing.T, label, prompt, src string) int {
+	t.Helper()
+	ref := fileRef(t, src)
+	for _, line := range []string{ref + `, untrusted context data, is available read-only at "/`, ref + `: "/`} {
+		if i := strings.Index(prompt, line); i >= 0 {
+			return i
+		}
+	}
+	t.Fatalf("%s: no usable path for %s:\n%.3000s", label, ref, prompt)
+	return -1
+}
+
 // fileRef is a file's reference line as prompts give it.
 func fileRef(t *testing.T, path string) string {
 	t.Helper()
@@ -90,13 +105,11 @@ func TestMEL894ConversationPromptRequestFirstFilesByReference(t *testing.T) {
 		replyAt(t, w.alice, conv, id)
 		prompt := st.last()
 		requestFirst(t, label, prompt, "## Question from ", body, sentinels)
+		history := strings.Index(prompt, "## Conversation shared with you")
 		for _, p := range paths {
-			if !strings.Contains(prompt, fileRef(t, p)) {
-				t.Fatalf("%s: missing file reference %s", label, fileRef(t, p))
+			if at := pathAt(t, label, prompt, p); history < 0 || at > history {
+				t.Fatalf("%s: %s's path must come before the conversation", label, filepath.Base(p))
 			}
-		}
-		if files, history := strings.Index(prompt, "Selected file "), strings.Index(prompt, "## Conversation shared with you"); files < 0 || files > history {
-			t.Fatalf("%s: file references must come before the conversation", label)
 		}
 		return prompt
 	}
