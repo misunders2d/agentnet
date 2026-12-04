@@ -446,6 +446,11 @@ func (a *Agent) tellStatus(ctx context.Context, id string) bool {
 		ref = ControlRef{Conv: conv.String, ID: lid.String, Fingerprint: key}
 	}
 	if editOf != "" {
+		wire, send := editWireDetail(editID, state, handover, unconfirmed, superseded)
+		if !send {
+			told()
+			return true
+		}
 		var parentState string
 		if e := a.store.db.QueryRow(`SELECT coalesce(lid,id),state,attempts FROM inbox WHERE id=? AND verified_by=? AND replica=0`, editOf, key).
 			Scan(&ref.ID, &parentState, &attempt); e != nil {
@@ -459,7 +464,7 @@ func (a *Agent) tellStatus(ctx context.Context, id string) bool {
 		} else {
 			public = "not_run"
 		}
-		detail = editStatusDetail(editID, editStateWord(state, handover, unconfirmed, superseded))
+		detail = wire
 	}
 	n, err := a.store.nextCounter(ref, envelope.SubStatus, "")
 	if err != nil {

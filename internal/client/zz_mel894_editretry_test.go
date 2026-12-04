@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -589,5 +590,63 @@ func TestMEL894SupersededPhaseClearsEditOutcome(t *testing.T) {
 	}
 	if got := view(revision, status(1, "failed"), status(2, "someday")); got != "failed" {
 		t.Fatalf("an unknown phase replaced the earlier one: %q", got)
+	}
+}
+
+// v0118ParseEditStatus is parseEditStatus as released in v0.11.18
+// (git show v0.11.18:internal/client/requestedit.go), verbatim. Its headless
+// projection takes a status whose id is "" as the request's own status.
+func v0118ParseEditStatus(detail string) (id, phase string) {
+	const prefix = "request-edit "
+	if !strings.HasPrefix(detail, prefix) {
+		return "", ""
+	}
+	id, phase, ok := strings.Cut(detail[len(prefix):], " ")
+	if !ok || !protocol.ValidID(id) {
+		return "", ""
+	}
+	switch phase {
+	case "queued", "running", "followup", "steered", "answered", "failed":
+		return id, phase
+	}
+	return "", ""
+}
+
+// v0118BrowserEditStatus is engine.mjs requestEditStatus as released in
+// v0.11.18 (git show v0.11.18:internal/ui/static/engine.mjs), verbatim; a
+// status it does not match is the request's own (execOn).
+var v0118BrowserEditStatus = regexp.MustCompile(`^request-edit ([0-9a-f]{32}) (queued|running|followup|steered|answered|failed)$`)
+
+// Every edit status this build tells is one a v0.11.18 reader routes to the
+// edit, never in place of the request's status; a superseded edit is not
+// told. The exact phase stays in the executing host's own view.
+func TestMEL894EditStatusOnWireReadableByV0118(t *testing.T) {
+	id := protocol.NewID()
+	states := []string{stateAgentWaiting, statePending, stateAccepted, stateHeld, stateAwaiting, stateRunning, stateHelpersWaiting, stateCancelReq,
+		stateSteered, stateAnswered, stateNeedHuman, stateNotRun, stateJobFailed, stateCancelled, stateInterrupt, stateResolved, stateDeclined, stateNotDelivered, stateManual}
+	for _, state := range states {
+		for _, handover := range []bool{false, true} {
+			for _, unconfirmed := range []bool{false, true} {
+				for _, superseded := range []bool{false, true} {
+					detail, send := editWireDetail(id, state, handover, unconfirmed, superseded)
+					if superseded {
+						if send {
+							t.Fatalf("superseded edit told: %q", detail)
+						}
+						continue
+					}
+					if got, _ := v0118ParseEditStatus(detail); !send || got != id {
+						t.Fatalf("%s handover=%t unconfirmed=%t: v0.11.18 reads %q (send %t) as the request's status", state, handover, unconfirmed, detail, send)
+					}
+					if m := v0118BrowserEditStatus.FindStringSubmatch(detail); m == nil || m[1] != id {
+						t.Fatalf("%s handover=%t unconfirmed=%t: a v0.11.18 browser reads %q as the request's status", state, handover, unconfirmed, detail)
+					}
+				}
+			}
+		}
+	}
+	// The host's own view keeps the exact phase.
+	if editStateWord(stateNeedHuman, true, true, false) != "unconfirmed" {
+		t.Fatal("local view lost the unconfirmed phase")
 	}
 }

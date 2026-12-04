@@ -300,6 +300,24 @@ func editStateWord(state string, handover, unconfirmed, superseded bool) string 
 
 func editStatusDetail(id, phase string) string { return "request-edit " + id + " " + phase }
 
+// editWireDetail is the edit status told to the requester's devices. Released
+// readers (v0.11.18 and older) route only the six phases they know to the
+// edit; any other phase becomes the request's own status, replacing its
+// detail. So the wire carries those six alone: an unconfirmed handover is
+// told as "failed", as those releases did, and its exact wording stays in
+// this device's own view (projectLocalEditStatuses). A superseded edit is
+// told nothing: a newer revision replaces it on every device.
+func editWireDetail(id, state string, handover, unconfirmed, superseded bool) (detail string, send bool) {
+	if superseded {
+		return "", false
+	}
+	phase := editStateWord(state, handover, unconfirmed, false)
+	if phase == "unconfirmed" {
+		phase = "failed"
+	}
+	return editStatusDetail(id, phase), true
+}
+
 // parseEditStatus reads an edit's status. known is false for a phase newer
 // than this build: still an edit's status, never the request's, but ignored.
 // The empty phase is known: a superseded edit, whose earlier phase it clears.
