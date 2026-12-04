@@ -193,13 +193,13 @@ function HtmlViewer({ m, start, who, opener, onClose }: { m: AnyMsg; start: numb
             </Menu.Root>}
             <Dialog.Close aria-label="Close" className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken"><IconX size={20} /></Dialog.Close>
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-hairline bg-surface px-3 py-1.5 text-[13px] text-text-2" data-html-network={online ? "online" : "offline"}>
+          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-hairline bg-surface px-3 py-1.5 text-[14px] text-text-2" data-html-network={online ? "online" : "offline"}>
             <span className="min-w-0 flex-1">{online ? "Scripts and internet content are on: this page can reach the internet, and its sender may learn it was opened."
               : android ? "Scripts and internet content are off in this view."
               : "Offline view: scripts and internet content are off. Load online content to run them."}</span>
             {!android && !online && <Button className="min-h-9" disabled={current.phase !== "ready"} onClick={() => reopen(true)}>Load online content</Button>}
           </div>
-          {offer && <div role="status" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline px-3 py-1.5 text-[13px]" data-html-link-offer>
+          {offer && <div role="status" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline px-3 py-1.5 text-[14px]" data-html-link-offer>
             <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">This page links to <span className="font-semibold">{offer}</span></span>
             <a href={offer} target={android ? "_self" : "_blank"} rel="noopener noreferrer" onClick={() => setOffer("")}
               className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-act px-3 font-semibold text-act-ink"><IconExternalLink size={16} />Open in browser</a>

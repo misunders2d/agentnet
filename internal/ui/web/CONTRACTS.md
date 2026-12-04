@@ -121,8 +121,14 @@ that person.
   link with frozen exact references; shared team names use the same form.
   Display stays compact. Only the local explicit composer selection addresses
   existing agent participations; received text and tag names grant nothing.
-- **Access:** every target at least 44px; visible focus; labels on icon
-  buttons; `role="log"` for the timeline; works at 390px and 1440px, light
+- **Access:** targets at least 44×44px on a touch screen or coarse pointer
+  (phones included, and hybrids with any touch input); only where every
+  pointer is fine (`fine-only:`) at least 32px, 40px for the
+  composer's tools and Send, never under 24px (owner, 2026-12-04). Text: body
+  16px at every width; readable secondary text (previews, status lines,
+  reply excerpts, settings hints, labels) at least 14px; 13px only for
+  timestamps and count badges, with tabular figures and the full time in a
+  title. Visible focus; labels on icon buttons; `role="log"` for the timeline; works at 390px and 1440px, light
   and dark; reduced motion turns loops and slides into short fades.
 - **Phone keyboard:** the frame is sized from the root (`h-full`, never
   `h-dvh`), bottom sheets and other fixed bottom popups (the phone emoji

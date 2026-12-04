@@ -33,7 +33,7 @@ export function BrowserAppSetup() {
     {link && <div className="space-y-2">
       {link.app_url && <a className={style} href={link.app_url}>Open this link in AgentNet</a>}
       <p className="text-[14px] text-text-2">Return here to approve the new computer in Settings → Your devices. Your chats stay with the same person. This one-use link expires at {new Date(link.expires).toLocaleTimeString()}.</p>
-      <details><summary className="cursor-pointer font-semibold">App opened without the link?</summary><p>Copy this link and paste it into the installed app:</p><code className="block select-all break-all text-[13px]">{link.url}</code></details>
+      <details><summary className="cursor-pointer font-semibold">App opened without the link?</summary><p>Copy this link and paste it into the installed app:</p><code className="block select-all break-all text-[14px]">{link.url}</code></details>
     </div>}
     {error && <p role="alert" className="text-danger">{error} Try again by reopening Your agent.</p>}
   </section>;

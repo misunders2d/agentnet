@@ -118,7 +118,7 @@ export function AllTopics({ open, onOpenChange, peer,conv, binding, agent, curre
             {!wide && <Dialog.Close aria-label="Back to the conversation" className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken"><IconChevronLeft size={26} stroke={2.2} /></Dialog.Close>}
             <div className="min-w-0 flex-1">
               <Dialog.Title className="truncate font-display text-[22px] font-extrabold leading-tight">All topics</Dialog.Title>
-              <Dialog.Description className="truncate text-[13px] text-text-2">With {agent} · each topic keeps its participants and history</Dialog.Description>
+              <Dialog.Description className="truncate text-[14px] text-text-2">With {agent} · each topic keeps its participants and history</Dialog.Description>
             </div>
             {wide && <Dialog.Close aria-label="Close" className="grid size-11 shrink-0 place-items-center rounded-full stroke bg-surface hover:bg-sunken"><IconX size={20} /></Dialog.Close>}
           </div>
@@ -153,7 +153,7 @@ export function AllTopics({ open, onOpenChange, peer,conv, binding, agent, curre
                 <div className="mt-2 flex gap-2" aria-live="polite"><Button ref={confirm} size="sm" variant="act" disabled={busy} onClick={commit}>{busy?`${action==="done"?"Marking":"Archiving"} ${selected.length}…`:"Confirm"}</Button><Button size="sm" disabled={busy} onClick={cancel}>Cancel</Button></div></>}
           </div>}
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3 pt-2 lg:px-3" aria-busy={loading}>
-            <p role="status" className={q && !loading && !failed && items.length ? "px-3 pb-1 text-[13px] font-semibold text-text-2" : "sr-only"}>
+            <p role="status" className={q && !loading && !failed && items.length ? "px-3 pb-1 text-[14px] font-semibold text-text-2" : "sr-only"}>
               {q && !loading && !failed ? (matchedCount === 1 ? "1 topic matches across all statuses" : matchedCount + " topics match across all statuses") : ""}
             </p>
             {failed && (
@@ -175,14 +175,14 @@ export function AllTopics({ open, onOpenChange, peer,conv, binding, agent, curre
                         + (t.id === current ? "border-outline bg-surface shadow-pop-sm" : "border-transparent hover:bg-sunken")}>
                       <span className="flex min-w-0 items-center gap-2">
                         <span className={"min-w-0 flex-1 truncate text-[15.5px] " + (t.unread ? "font-extrabold" : "font-bold")}>{firstLine(t.title, TOPICS.listTitle, t.renamed) || "Untitled"}</span>
-                        <time dateTime={t.lastAt} className="shrink-0 text-[12px] font-semibold text-muted tnum">{when(t.lastAt)}</time>
+                        <time dateTime={t.lastAt} className="shrink-0 text-[13px] font-semibold text-muted tnum">{when(t.lastAt)}</time>
                       </span>
                       <span className="flex min-w-0 items-center gap-2">
-                        <TopicMark t={t} />{flat&&<span className="shrink-0 text-[12px] text-text-2">{present.has(topicIdentity(t))?flat.detail(t.id):"No longer available"}</span>}
-                        <span className="min-w-0 flex-1 truncate text-[13.5px] text-text-2">
+                        <TopicMark t={t} />{flat&&<span className="shrink-0 text-[14px] text-text-2">{present.has(topicIdentity(t))?flat.detail(t.id):"No longer available"}</span>}
+                        <span className="min-w-0 flex-1 truncate text-[14px] text-text-2">
                           {!present.has(topicIdentity(t))?"No longer available":t.conclusion ? <><b className="font-bold text-agent-ink">{t.doneBy === "you" ? "You:" : t.concludedBy && t.concludedBy === overview?.me.address ? "Your agent:" : "Agent:"}</b> {t.conclusion}</> : t.last}
                         </span>
-                        {t.unread > 0 && <span aria-hidden="true" className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-danger px-1 text-[11px] font-bold text-white tnum">{t.unread}</span>}
+                        {t.unread > 0 && <span aria-hidden="true" className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-danger px-1 text-[13px] font-bold text-on-danger tnum">{t.unread}</span>}
                       </span>
                     </button>
                   </li>
@@ -196,7 +196,7 @@ export function AllTopics({ open, onOpenChange, peer,conv, binding, agent, curre
             )}
             {loading && items.length === 0 && <p className="px-4 py-6 text-center text-[14px] text-text-2" role="status">Loading topics…</p>}
           </div>
-          <p className="shrink-0 border-t border-hairline px-5 py-2.5 pb-[max(10px,env(safe-area-inset-bottom))] text-[12.5px] text-muted">
+          <p className="shrink-0 border-t border-hairline px-5 py-2.5 pb-[max(10px,env(safe-area-inset-bottom))] text-[14px] text-muted">
             {conv?"Names and Archive sync across your linked devices. Done and Reopen are shared with everyone.":"Names, Done and Archive sync across your linked devices."}
           </p>
         </Dialog.Popup>

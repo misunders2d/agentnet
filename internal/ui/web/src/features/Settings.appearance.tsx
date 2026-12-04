@@ -51,21 +51,21 @@ function setTheme(t: Theme) {
 
 export const themeWords: Record<Theme, string> = { system: "Automatic", light: "Light", dark: "Dark" };
 
-// The theme previews are little drawings of a chat in each palette.
-const swatch = {
-  light: { canvas: "#FFF8EC", theirs: "#FFFFFF", mine: "#FFF0B8", agent: "#EEEAFF", line: "#1B1530" },
-  dark: { canvas: "#15111E", theirs: "#241E33", mine: "#3B3317", agent: "#2B2452", line: "#5A5075" },
-};
-
+// The theme previews are little drawings of a chat in each palette: the
+// skin's own tokens, scoped to light or dark (data-theme-preview, see the
+// skin README). A skin without those selectors gets the kit's fixed
+// swatches (styles.css, @layer base), so Light and Dark always differ.
 function Preview({ t }: { t: "light" | "dark" }) {
-  const c = swatch[t];
+  const c = { canvas: "var(--an-canvas)", theirs: "var(--an-theirs)", mine: "var(--an-mine)", agent: "var(--an-agent)", line: "var(--an-outline)" };
   return (
-    <svg viewBox="0 0 120 72" className="block h-full w-full" aria-hidden="true">
-      <rect width="120" height="72" fill={c.canvas} />
-      <rect x="10" y="10" width="62" height="14" rx="7" fill={c.theirs} stroke={c.line} strokeWidth="1.5" />
-      <rect x="50" y="30" width="60" height="14" rx="7" fill={c.mine} stroke={c.line} strokeWidth="1.5" />
-      <rect x="10" y="50" width="70" height="14" rx="4" fill={c.agent} stroke={c.line} strokeWidth="1.5" />
-    </svg>
+    <span data-theme-preview={t} className="block h-full w-full">
+      <svg viewBox="0 0 120 72" className="block h-full w-full" aria-hidden="true">
+        <rect width="120" height="72" style={{ fill: c.canvas }} />
+        <rect x="10" y="10" width="62" height="14" rx="7" style={{ fill: c.theirs, stroke: c.line }} strokeWidth="1.5" />
+        <rect x="50" y="30" width="60" height="14" rx="7" style={{ fill: c.mine, stroke: c.line }} strokeWidth="1.5" />
+        <rect x="10" y="50" width="70" height="14" rx="4" style={{ fill: c.agent, stroke: c.line }} strokeWidth="1.5" />
+      </svg>
+    </span>
   );
 }
 
@@ -96,7 +96,7 @@ export function AppearanceSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadi
           <GroupLabel id="appearance-theme">Theme</GroupLabel>
           <RadioGroup value={theme} onValueChange={(v) => setTheme(v as Theme)} aria-labelledby="appearance-theme" className="grid grid-cols-3 gap-2.5">
             {(["system", "light", "dark"] as Theme[]).map((t) => (
-              <label key={t} className={"press group flex cursor-pointer flex-col overflow-hidden rounded-2xl stroke " + (theme === t ? "bg-agent-fill text-ink shadow-pop-sm" : "bg-surface hover:bg-sunken")}>
+              <label key={t} className={"press group flex cursor-pointer flex-col overflow-hidden rounded-2xl stroke " + (theme === t ? "bg-agent-fill text-on-agent-fill shadow-pop-sm" : "bg-surface hover:bg-sunken")}>
                 <span className="relative block aspect-[5/3] border-b-[1.5px] border-outline lg:border-b">
                   {t === "system"
                     ? <span className="absolute inset-0 grid grid-cols-2"><span className="overflow-hidden"><span className="block h-full w-[200%]"><Preview t="light" /></span></span><span className="overflow-hidden"><span className="-ml-[100%] block h-full w-[200%]"><Preview t="dark" /></span></span></span>
@@ -104,7 +104,7 @@ export function AppearanceSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadi
                 </span>
                 <span className="flex min-h-11 items-center justify-between gap-1 px-2.5 py-1.5">
                   <span className="text-[15px] font-semibold">{themeWords[t]}</span>
-                  <Radio.Root value={t} className={"grid size-6 shrink-0 place-items-center rounded-full stroke " + (theme === t ? "bg-on-fill text-act" : "bg-surface")}>
+                  <Radio.Root value={t} className={"grid size-6 shrink-0 place-items-center rounded-full stroke " + (theme === t ? "bg-on-agent-fill text-agent-fill" : "bg-surface")}>
                     <Radio.Indicator><IconCheck size={14} stroke={3} aria-hidden="true" /></Radio.Indicator>
                   </Radio.Root>
                 </span>
@@ -154,12 +154,12 @@ function ImportSkins({ host }: { host: Host }) {
   }, [host]);
   return (
     <Card className="mt-3 p-4">
-      <div ref={ref} className={"space-y-2 text-[15px] [&_h3]:font-semibold [&_h3]:text-ink [&_p]:text-text-2 [&_p]:text-[13px] [&_[role=status]]:font-semibold [&_[role=status]]:text-ink "
+      <div ref={ref} className={"space-y-2 text-[15px] [&_h3]:font-semibold [&_h3]:text-ink [&_p]:text-text-2 [&_p]:text-[14px] [&_[role=status]]:font-semibold [&_[role=status]]:text-ink "
         + "[&_.pickers]:flex [&_.pickers]:flex-wrap [&_.pickers]:gap-2 "
         + "[&_label]:flex [&_label]:min-h-11 [&_label]:w-fit [&_label]:cursor-pointer [&_label]:items-center [&_label]:gap-2 [&_label]:rounded-full [&_label]:stroke [&_label]:bg-surface [&_label]:px-4 [&_label]:font-semibold [&_label]:shadow-pop-sm [&_label]:hover:bg-sunken "
         + "[&_input[type=file]]:sr-only [&_label:has(:focus-visible)]:[outline:3px_solid_var(--an-agent-ink)] [&_label:has(:focus-visible)]:outline-offset-2 "
         + "[&_.item]:flex [&_.item]:flex-wrap [&_.item]:items-center [&_.item]:gap-x-2 [&_.item]:rounded-xl [&_.item]:bg-sunken [&_.item]:px-3 [&_.item]:py-1 "
-        + "[&_.item_strong]:text-ink [&_.item_span]:text-muted [&_.item_span]:text-[13px] "
+        + "[&_.item_strong]:text-ink [&_.item_span]:text-muted [&_.item_span]:text-[14px] "
         + "[&_button]:ml-auto [&_button]:min-h-11 [&_button]:rounded-full [&_button]:px-3 [&_button]:font-semibold [&_button]:text-danger [&_button]:hover:bg-danger-bg"} />
     </Card>
   );

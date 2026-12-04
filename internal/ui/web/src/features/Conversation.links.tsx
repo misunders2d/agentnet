@@ -86,7 +86,7 @@ export function ConversationLinks({ thread }: { thread: T.DMThread }) {
         {!draft.links.length && <p className="text-text-2">No links. Save to clear the group’s links, or add one.</p>}
         <Button variant="outline" disabled={busy || !editable} onClick={() => setDraft(current => current && ({ ...current, links: [...current.links, { name: "", url: "" }] }))}>Add link</Button>
       </div> : currentLinks.length ? <ul className="flex flex-col gap-2">
-        {currentLinks.map((link, index) => <li key={index} className="min-w-0"><a href={link.url} target="_blank" rel="noopener noreferrer" className="block min-h-11 rounded-xl px-2 py-2 font-bold underline [overflow-wrap:anywhere] hover:bg-sunken">{link.name}<span className="mt-0.5 block text-[13px] font-normal text-text-2">{link.url}</span></a></li>)}
+        {currentLinks.map((link, index) => <li key={index} className="min-w-0"><a href={link.url} target="_blank" rel="noopener noreferrer" className="block min-h-11 rounded-xl px-2 py-2 font-bold underline [overflow-wrap:anywhere] hover:bg-sunken">{link.name}<span className="mt-0.5 block text-[14px] font-normal text-text-2">{link.url}</span></a></li>)}
       </ul> : <p className="text-text-2">No links yet.</p>}
     </Sheet>
   </>;

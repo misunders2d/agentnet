@@ -40,6 +40,10 @@ const soft = (variant, name, ok, detail) => { results.assertions.push({variant, 
 // mutation (selector + pattern, through open shadow roots), the frame after it (two
 // animation frames) with its rendered visibility and hit-test, and the Playwright click
 // call; the Playwright call log (DEBUG=pw:api, stderr) carries the actionability wait.
+// Touch on a page that otherwise uses a mouse: interaction_rendered's CDP long-press, and a tap.
+const touch = async (page) => { const cdp = await page.context().newCDPSession(page); await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
+  const at = async (target, ms) => { const b = await target.boundingBox(), point = {x: Math.round(b.x + Math.min(b.width / 2, 40)), y: Math.round(b.y + b.height / 2)}; await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [point]}); await page.waitForTimeout(ms); await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []}); };
+  return {longPress: t => at(t, 650), tap: t => at(t, 50), off: async () => { await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: false}); await cdp.detach(); }}; };
 const timedClick = async (page, label, target, selector, pattern, seen, opts = {}) => {
   await page.evaluate(({label, selector, pattern}) => {
     const now = () => performance.timeOrigin + performance.now(), m = (window.__timing ||= {})[label] = {}, re = new RegExp(pattern);
@@ -57,7 +61,7 @@ const timedClick = async (page, label, target, selector, pattern, seen, opts = {
   let traced = false; if (opts.trace && out) { try { await browserRef.startTracing(page, {path: out + '/trace-' + label + '.json', screenshots: false,
     categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.frame', 'toplevel', 'blink.user_timing', 'renderer.scheduler']}); traced = true; } catch (e) { results.trace_errors = [...(results.trace_errors || []), label + ': ' + String(e).slice(0, 120)]; } }
   const c0 = Date.now(); console.error('[timed-click start] ' + label + ' ' + new Date(c0).toISOString());
-  await target.click(); const c1 = Date.now(); console.error('[timed-click end] ' + label + ' ' + new Date(c1).toISOString());
+  await (opts.tap ? opts.tap(target) : target.click()); const c1 = Date.now(); console.error('[timed-click end] ' + label + ' ' + new Date(c1).toISOString());
   let seenOk = true; try { await seen.waitFor(); } catch { seenOk = false; } const c2 = Date.now();
   await page.waitForFunction(l => window.__timing[l].frame, label, {timeout: 3000}).catch(() => {});
   const m = await page.evaluate(l => window.__timing[l], label), d = (a, b) => (a && b ? Math.round(b - a) : null);
@@ -333,9 +337,11 @@ let current = null; // the page under check, for a failure screenshot
       if (out) await first.screenshot({path: out + '/native-readonly-android-stop-390.png'});
       step('stop-kept-390');
       const r0snap = await snapshot(first);
-      await first.locator('[data-mid="' + 'b'.repeat(32) + '"]').getByRole('button', {name: /^(More actions|Message actions)$/}).click(); // prerequisite: the action sheet
+      // Prerequisite: the action sheet. A phone width draws no "•••" (owner, 2026-12-04): long-press the message, then tap Reply.
+      const fingers = await touch(first); await fingers.longPress(first.locator('[data-mid="' + 'b'.repeat(32) + '"] [data-message-bubble]'));
+      await first.getByRole('dialog').getByRole('button', {name: 'Reply', exact: true}).waitFor();
       const refusal = 'Drafts are read-only in this window: this change wasn’t saved.';
-      const tReply = await timedClick(first, 'android390-reply', first.getByRole('dialog').getByRole('button', {name: 'Reply', exact: true}), '*', 'this change wasn’t saved', first.getByText(refusal).first(), {pages: [['first', first], ['second', second]], trace: true, front: true});
+      const tReply = await timedClick(first, 'android390-reply', first.getByRole('dialog').getByRole('button', {name: 'Reply', exact: true}), '*', 'this change wasn’t saved', first.getByText(refusal).first(), {pages: [['first', first], ['second', second]], trace: true, front: true, tap: fingers.tap}); await fingers.off();
       soft(v, 'reply: truthful refusal shown and rendered', tReply.playwright_saw_it && tReply.rendered_visible === true, tReply);
       soft(v, 'reply: no draft written', await snapshot(first) === r0snap);
       soft(v, 'reply: no keep-open advice', await first.getByText(/Keep this window open/).count() === 0);

@@ -26,7 +26,7 @@ export function FolderField({ label, value, onChange, disabled, hint }: {
         <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-xl bg-sunken text-ink"><IconFolder size={20} /></span>
         <span className="min-w-0 flex-1">
           {value
-            ? <><span className="block font-semibold [overflow-wrap:anywhere]">{folderName(value)}</span><span className="block font-mono text-[12.5px] text-muted [overflow-wrap:anywhere]">{value}</span></>
+            ? <><span className="block font-semibold [overflow-wrap:anywhere]">{folderName(value)}</span><span className="block font-mono text-[14px] text-muted [overflow-wrap:anywhere]">{value}</span></>
             : <span className="block text-[15px] text-muted">No folder chosen yet</span>}
         </span>
         <Button size="sm" variant={value ? "outline" : "act"} disabled={disabled} onClick={() => setOpen(true)} aria-label={(value ? "Change" : "Choose") + " folder: " + label}>
@@ -88,7 +88,7 @@ export function FolderSheet({ open, onOpenChange, start, title, onPick }: {
       ) : (
         <div className="space-y-3">
           <div className="rounded-2xl bg-sunken px-3.5 py-2.5">
-            <p className="text-[13px] font-semibold text-muted">In</p>
+            <p className="text-[14px] font-semibold text-muted">In</p>
             <p className="font-mono text-[14px] text-ink [overflow-wrap:anywhere]">{shown.path}</p>
           </div>
           <div className="flex flex-wrap gap-2">

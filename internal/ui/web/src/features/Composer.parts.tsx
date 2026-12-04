@@ -47,7 +47,7 @@ export function PlusMenu({ actions, disabled, onOpenChange, onClosed, finalFocus
                 <span aria-hidden="true" className={"grid size-9 shrink-0 place-items-center rounded-xl " + a.tone}>{a.icon}</span>
                 <span className="min-w-0">
                   <span className="block font-semibold leading-tight">{a.label}</span>
-                  {a.sub && <span className="mt-0.5 block text-[13px] leading-tight text-muted">{a.sub}</span>}
+                  {a.sub && <span className="mt-0.5 block text-[14px] leading-tight text-muted">{a.sub}</span>}
                 </span>
               </Menu.Item>
             ))}
@@ -70,9 +70,9 @@ export function ReplyChip({ title, text, note, cancel, onCancel }: { title: stri
     <div className="mb-2 flex items-center gap-2 rounded-2xl bg-canvas py-1 pl-3 stroke fade-in">
       <IconCornerUpLeft size={18} stroke={2.2} className="shrink-0 text-muted" aria-hidden="true" />
       <div className={"min-w-0 flex-1 border-l-[3px] pl-2.5 " + (note ? "border-act py-1" : "border-agent-fill")}>
-        <p className="text-[13px] font-bold leading-snug">{title}</p>
-        {text && <p className="truncate text-[13px] leading-snug text-text-2">{text}</p>}
-        {note && <p className="pt-0.5 text-[13px] leading-snug text-text-2">{note}</p>}
+        <p className="text-[14px] font-bold leading-snug">{title}</p>
+        {text && <p className="truncate text-[14px] leading-snug text-text-2">{text}</p>}
+        {note && <p className="pt-0.5 text-[14px] leading-snug text-text-2">{note}</p>}
       </div>
       <button type="button" onMouseDown={keep} onClick={onCancel} aria-label={cancel} title={cancel} className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken">
         <IconX size={18} stroke={2.4} className="text-text-2" />
@@ -86,11 +86,11 @@ export function IntentRow({ name, seed, onStop, note }: {
  name: string; seed: string; onStop?: () => void; note?: string;
 }) {
  return <div className="mb-1 fade-in">
-  <div className="flex items-center gap-1.5 text-[13px] font-bold text-text-2">
+  <div className="flex items-center gap-1.5 text-[14px] font-bold text-text-2">
    <AgentAvatar seed={seed} size={24}/><span className="min-w-0 [overflow-wrap:anywhere]">Asking {name}</span>
    {onStop && <button type="button" onMouseDown={keep} onClick={onStop} aria-label={"Don’t ask " + name} className="grid size-11 place-items-center rounded-full hover:bg-sunken"><IconX size={18}/></button>}
   </div>
-  {note && <p className="pb-1.5 text-[13px] leading-snug text-text-2">{note}</p>}
+  {note && <p className="pb-1.5 text-[14px] leading-snug text-text-2">{note}</p>}
  </div>;
 }
 

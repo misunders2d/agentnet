@@ -89,6 +89,11 @@ a contract: AgentNet keeps them on the same elements, and
 | `youtube-draft-preview` | The removable YouTube preview above the draft, sent with the message |
 | `request` | A request card (`data-tone`: act, work, quiet) |
 | `relay-attachment-storage` | Relay-wide attachment storage status and admin controls |
+| `screen-title` | The Review and Agents screens' heading (its stripe is `--an-title-stripe`) |
+| `attention-banner` | The "needs attention" card at the top of Chats (opens Review) |
+| `attention-count` | Its count label ("2 need attention") |
+| `settings-tile` | A Settings section's coloured icon tile (its colour is the `--tile` property) |
+| `card-chevron` | The round chevron that ends an openable Review card |
 
 The shared sender supports photo/video preparation and exact-original files.
 Video codecs are loaded from the package's lazy `m/chunks/*.mjs` files only when
@@ -110,9 +115,10 @@ out keeps Comic's look:
 - `--an-timeline-max` (default `800px`): the widest the message column
   grows before it is centred with space on both sides.
 - `--an-bubble-max` (default `70%`, from `lg`): the widest a message is, as
-  a share of that column. Keep a readable line (about 80 characters): Office
-  uses `min(70%, 34rem)` with a 1040px column, so a laptop's conversation has
-  no empty side gutters.
+  a share of that column. Keep a readable line (about 68 characters at
+  16px): Office caps it at `34rem` with a 1040px column, so a laptop's
+  conversation has no empty side gutters.
+
 
 The list column's width (`--an-list-width`) belongs to the person: they drag
 or key the `list-resize` separator, and AgentNet keeps it between 240 and
@@ -157,3 +163,42 @@ The package is complete (`skin.json`, `entry.mjs`, `style.css`,
 `document.css`, `m/`) and installs like any other. The build is
 deterministic: the same overlay on the same AgentNet commit gives the same
 bytes. The agentnet-skins collection runs this for every overlay skin.
+
+## Kit roles
+
+Comic's `styles.css` gives these roles a default on `.an-root` (inside
+`@layer base`) and maps them to Tailwind names, so an overlay that leaves
+them out keeps working; an overlay's `theme.css` sets its own values
+(unlayered, so they win):
+
+| Token | Tailwind | Default | What it is |
+|---|---|---|---|
+| `--an-on-danger` | `text-on-danger` | light `#FFFFFF`, dark `var(--an-on-fill)` | Text on a `bg-danger` fill (count badges). At least 4.5:1 in both themes. |
+| `--an-on-agent-fill` | `text-on-agent-fill`, `bg-on-agent-fill` | `var(--an-ink)` | Text on the selected Appearance card (`bg-agent-fill`); its check is drawn `agent-fill` on this colour. |
+| `--an-title-stripe` | `bg-title-stripe` | light `var(--an-act)`, dark the same at 35% | Comic's highlighter under the Chats, Review and Agents titles. `transparent` removes it (Office). |
+| `--an-ok-ink` | `text-ok-ink` | (a theme token) | Also the delivered tick, which sits inside `[data-part=bubble]`: a skin whose own bubble needs another tick colour sets `--an-ok-ink` on `[data-part=message][data-from=me] [data-part=bubble]`. |
+
+**Theme previews.** Settings → Appearance draws each theme with the skin's
+own tokens inside `[data-theme-preview=light]` and `[data-theme-preview=dark]`.
+Write the light block as `.an-root, .an-root [data-theme-preview=light]` and
+the dark block as `.an-root[data-theme=dark], .an-root [data-theme-preview=dark]`;
+a theme that doesn't gets the kit's fixed Light and Dark swatches (Comic's
+original colours, in `styles.css` `@layer base`; a skin's own unlayered
+selectors override them), so the two previews always differ.
+
+## Type and targets
+
+These hold in every overlay (an overlay changes faces and colours, not the
+floors):
+
+- Body text 16px on every width; message text never smaller.
+- Readable secondary text at least **14px**: previews, status lines, reply
+  excerpts, settings hints, labels and tags.
+- **13px only for timestamps and count badges**, with tabular figures
+  (`tnum`), and a timestamp's full date and time in its `title`.
+- Two families: a text face and a display face. A third needs a documented
+  reason in the skin's README (Pulp's typed message slips).
+- Targets: at least 44×44px on a touch screen or coarse pointer (phones
+  included, and hybrids with any touch input); only where every pointer is
+  fine (the `fine-only:` variant) at least 32px, and 40px for the composer's
+  tools row and Send; never under 24px.

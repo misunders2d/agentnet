@@ -70,14 +70,14 @@ export function FilesTray({ files, lim, onRemove, onMedia, busy }: { files: Stag
             {kind === "photo" && <span className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">{f.name}</span>}
           </div>
           {kind === "video" && <p className="mt-1 truncate text-sm font-semibold">{f.name}</p>}
-          <p className={"mt-1 text-[13px] tnum " + (tooBig ? "font-semibold text-danger" : "text-muted")}>
+          <p className={"mt-1 text-[14px] tnum " + (tooBig ? "font-semibold text-danger" : "text-muted")}>
             {f.original && f.size !== f.original.size ? bytes(f.original.size) + " → " : ""}{bytes(f.size)}{tooBig ? " · too big" : ""}
           </p>
           <div className="mt-1 flex flex-wrap gap-1">
-            <button type="button" disabled={busy || f.preparing} aria-pressed={f.mediaMode === "smaller"} onClick={() => onMedia(f.key, "smaller")} className="min-h-11 rounded-lg px-2 text-[13px] font-semibold hover:bg-sunken aria-pressed:bg-agent aria-pressed:text-agent-ink disabled:opacity-40">Smaller {kind}</button>
-            <button type="button" disabled={busy} aria-pressed={f.mediaMode !== "smaller"} onClick={() => onMedia(f.key, "original")} className="min-h-11 rounded-lg px-2 text-[13px] font-semibold hover:bg-sunken aria-pressed:bg-agent aria-pressed:text-agent-ink disabled:opacity-40">{f.preparing ? "Cancel preparation" : "Original file"}</button>
+            <button type="button" disabled={busy || f.preparing} aria-pressed={f.mediaMode === "smaller"} onClick={() => onMedia(f.key, "smaller")} className="min-h-11 rounded-lg px-2 text-[14px] font-semibold hover:bg-sunken aria-pressed:bg-agent aria-pressed:text-agent-ink disabled:opacity-40">Smaller {kind}</button>
+            <button type="button" disabled={busy} aria-pressed={f.mediaMode !== "smaller"} onClick={() => onMedia(f.key, "original")} className="min-h-11 rounded-lg px-2 text-[14px] font-semibold hover:bg-sunken aria-pressed:bg-agent aria-pressed:text-agent-ink disabled:opacity-40">{f.preparing ? "Cancel preparation" : "Original file"}</button>
           </div>
-          <p className="text-[12px] text-muted [overflow-wrap:anywhere]" role="status">{f.preparing ? "Preparing on this device…" + (f.mediaProgress ? " " + f.mediaProgress + "%" : "") : f.mediaNote || "Original bytes. Choose a smaller version before sending."}</p>
+          <p className="text-[14px] text-muted [overflow-wrap:anywhere]" role="status">{f.preparing ? "Preparing on this device…" + (f.mediaProgress ? " " + f.mediaProgress + "%" : "") : f.mediaNote || "Original bytes. Choose a smaller version before sending."}</p>
           {remove}
         </li>;
         return f.url ? (
@@ -87,10 +87,10 @@ export function FilesTray({ files, lim, onRemove, onMedia, busy }: { files: Stag
           </li>
         ) : (
           <li key={f.key} className={"relative flex h-16 max-w-56 shrink-0 items-center gap-2.5 rounded-xl bg-canvas pl-2 pr-4 stroke pop-in " + (tooBig ? "outline-2 outline-danger" : "")}>
-            <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-lg bg-agent text-[11px] font-bold tracking-wide text-agent-ink">{ext(f.name)}</span>
+            <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-lg bg-agent text-[14px] font-bold tracking-wide text-agent-ink">{ext(f.name)}</span>
             <span className="min-w-0">
               <span className="block truncate text-sm font-semibold">{f.name}</span>
-              <span className={"block text-[13px] tnum " + (tooBig || f.nativeError ? "font-semibold text-danger" : "text-muted")}>{f.nativeReading ? "Adding…" : f.nativeError ? "Couldn’t attach · remove and drop again" : bytes(f.size)}{tooBig ? " · too big" : ""}</span>
+              <span className={"block text-[14px] tnum " + (tooBig || f.nativeError ? "font-semibold text-danger" : "text-muted")}>{f.nativeReading ? "Adding…" : f.nativeError ? "Couldn’t attach · remove and drop again" : bytes(f.size)}{tooBig ? " · too big" : ""}</span>
             </span>
             {remove}
           </li>
@@ -178,7 +178,7 @@ export function DropTarget({ rect, lim }: { rect: DOMRect; lim?: T.FileLimits })
         <div className="flex flex-col items-center gap-3 text-center">
           <span className="grid size-16 place-items-center rounded-2xl bg-act text-act-ink stroke shadow-pop"><IconFileUpload size={30} stroke={2} /></span>
           <span className="font-display text-[22px] font-extrabold">Drop to attach</span>
-          <span className="text-[13px] text-text-2">They go with your next message{lim ? " · up to " + lim.max_count + " files, " + bytes(lim.max_file) + " each" : ""}.</span>
+          <span className="text-[14px] text-text-2">They go with your next message{lim ? " · up to " + lim.max_count + " files, " + bytes(lim.max_file) + " each" : ""}.</span>
         </div>
       </div>
     </div>

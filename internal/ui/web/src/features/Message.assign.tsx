@@ -127,7 +127,7 @@ function AssignmentForm({ m, ctx, onDone, onSending, targetKey, setTargetKey, in
     }
   };
   return <form onSubmit={submit} className="space-y-4">
-    <p className="text-[13px] text-muted">You send a new task in a new topic of your {MY_AGENTS} room. The selected agent replies there, using that computer’s usual permissions.</p>
+    <p className="text-[14px] text-muted">You send a new task in a new topic of your {MY_AGENTS} room. The selected agent replies there, using that computer’s usual permissions.</p>
     <details className="rounded-xl bg-surface p-3 stroke" open>
       <summary className="cursor-pointer font-semibold">Message from {whoWrote(m, ctx).name}</summary>
       <div className="mt-2 max-h-48 overflow-auto"><Markdown text={locked.current ? sourceText.current : shownText(m)} /></div>
@@ -139,11 +139,11 @@ function AssignmentForm({ m, ctx, onDone, onSending, targetKey, setTargetKey, in
           {targets?.map(t => <option key={targetID(t)} value={targetID(t)} disabled={!!t.unavailable}>{t.label} · {niceDevice(t.host)}{t.unavailable ? " · " + t.unavailable : ""}</option>)}
         </select>
       </label>
-      {problems.map((p, i) => <p key={i} className="text-[13px] text-muted">Agent list unavailable: {p}</p>)}
+      {problems.map((p, i) => <p key={i} className="text-[14px] text-muted">Agent list unavailable: {p}</p>)}
       <label className="block font-semibold">What should it do?
         <textarea rows={3} required value={instruction} onChange={e => setInstruction(e.target.value)} className="mt-1 block w-full rounded-xl bg-surface p-3 stroke" />
       </label>
-      {files.map(f => <label key={f.index} className="flex min-h-11 items-center gap-2 text-[13px]">
+      {files.map(f => <label key={f.index} className="flex min-h-11 items-center gap-2 text-[14px]">
         <input type="checkbox" disabled={!f.openable} checked={chosen.has(f.index)} onChange={e => setChosen(s => {const n = new Set(s); if (e.target.checked) n.add(f.index); else n.delete(f.index); return n;})} />
         {f.name}{!f.openable && " · unavailable on this device"}
       </label>)}

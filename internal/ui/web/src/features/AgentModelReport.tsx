@@ -7,7 +7,7 @@ export function AgentModelReport({ overview, host, agentId = "" }: { overview: T
   const report = overview.model_reports?.find(r => r.host === host && r.host_key === device.fingerprint && r.agent_id === agentId);
   const date = report ? new Date(report.at * 1000) : null;
   const knownTime = date !== null && Number.isFinite(date.getTime());
-  return <p className="pt-1 text-[13px] text-muted [overflow-wrap:anywhere]" data-agent-model={host + "#" + agentId}>
+  return <p className="pt-1 text-[14px] text-muted [overflow-wrap:anywhere]" data-agent-model={host + "#" + agentId}>
     {report ? <>
       <span className="block">Last reported model: {report.model} · Reasoning: {report.reasoning || "not reported"}</span>
       <span className="block"><time dateTime={knownTime ? date!.toISOString() : undefined}>{knownTime ? date!.toLocaleString() : "Timestamp unavailable"}</time> · Settings may have changed.</span>

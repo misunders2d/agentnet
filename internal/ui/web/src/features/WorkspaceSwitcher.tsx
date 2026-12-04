@@ -169,7 +169,7 @@ function WorkspaceControl({ variant }: { variant: "coin" | "pill" }) {
         <>
           <button type="button" onClick={() => setMenu(true)} aria-label={"Workspace: " + label + ". Switch or join another"}
             className="flex h-11 min-w-0 max-w-[60vw] items-center gap-2 rounded-xl bg-surface pl-1.5 pr-2.5 stroke shadow-pop-sm press">
-            <span aria-hidden="true" className="grid size-[30px] shrink-0 place-items-center rounded-[9px] bg-on-fill font-display text-[13px] font-extrabold text-[#FFD43B]">{letters}</span>
+            <span aria-hidden="true" className="grid size-[30px] shrink-0 place-items-center rounded-[9px] bg-on-fill font-display text-[14px] font-extrabold text-[#FFD43B]">{letters}</span>
             <span className="truncate text-[15px] font-extrabold">{label}</span>
             <IconChevronDown size={16} stroke={2.4} aria-hidden="true" className="shrink-0" />
           </button>
@@ -217,7 +217,7 @@ function WorkspaceMenu({ ws, revision, onChanged, onDone, onJoin, onRename, onLe
                 <span aria-hidden="true" className={"grid size-10 shrink-0 place-items-center rounded-xl font-display text-[15px] font-extrabold stroke " + (here ? "bg-act text-act-ink" : "bg-on-fill text-[#FFD43B]")}>{coinLetters(name)}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-bold">{name}</span>
-                  <span className={"block truncate text-[13px] " + (here ? "font-semibold text-ok-ink" : "text-muted")}>{line}</span>
+                  <span className={"block truncate text-[14px] " + (here ? "font-semibold text-ok-ink" : "text-muted")}>{line}</span>
                 </span>
                 {here && <IconCheck size={20} stroke={2.6} aria-hidden="true" className="mr-1 shrink-0 text-ok-ink" />}
               </button>
@@ -233,7 +233,7 @@ function WorkspaceMenu({ ws, revision, onChanged, onDone, onJoin, onRename, onLe
       </ul>
       {gone.list.length > 0 && (
         <div className="pt-3">
-          <h3 className="px-2 pb-1 text-[12px] font-extrabold uppercase tracking-[.08em] text-muted">Not connected</h3>
+          <h3 className="px-2 pb-1 text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">Not connected</h3>
           <ul className="flex flex-col gap-1">
             {gone.list.map((w) => {
               const name = workspaceLabel(w);
@@ -244,20 +244,20 @@ function WorkspaceMenu({ ws, revision, onChanged, onDone, onJoin, onRename, onLe
                     <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-xl border-[1.5px] border-dashed border-outline font-display text-[15px] font-extrabold text-muted">{coinLetters(name)}</span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-bold">{name}</span>
-                      <span className="block truncate text-[13px] text-muted">{"Not connected" + (server && server !== name ? " · " + server : "")}</span>
+                      <span className="block truncate text-[14px] text-muted">{"Not connected" + (server && server !== name ? " · " + server : "")}</span>
                     </span>
                     <Button ref={(b) => { if (b) buttons.current.set(w.id, b); else buttons.current.delete(w.id); }}
                       size="sm" variant="outline" icon={<IconPlugConnected size={18} aria-hidden="true" />} disabled={!!busy} onClick={() => reconnect(w)}
                       aria-label={"Reconnect " + name}>{busy === w.id ? "Reconnecting…" : "Reconnect"}</Button>
                   </div>
-                  {error?.id === w.id && <p role="alert" className="pt-1.5 pl-[52px] text-[13px] font-semibold text-danger">Couldn’t reconnect: {error.text}</p>}
+                  {error?.id === w.id && <p role="alert" className="pt-1.5 pl-[52px] text-[14px] font-semibold text-danger">Couldn’t reconnect: {error.text}</p>}
                 </li>
               );
             })}
           </ul>
         </div>
       )}
-      {gone.error && <p role="alert" className="px-2 pt-2 text-[13px] font-semibold text-danger">Couldn’t list the workspaces you left: {gone.error}</p>}
+      {gone.error && <p role="alert" className="px-2 pt-2 text-[14px] font-semibold text-danger">Couldn’t list the workspaces you left: {gone.error}</p>}
       {onJoin && (
         <button type="button" onClick={onJoin}
           className="mt-2 flex min-h-12 w-full items-center gap-3 rounded-2xl border-[1.5px] border-dashed border-outline px-2 py-2 text-left font-bold hover:bg-sunken lg:border">
@@ -344,7 +344,7 @@ export function JoinSheet({ open, onClose, onJoined, ws }: { open: boolean; onCl
           This device’s name there
           <input value={device} onChange={(e) => setDevice(e.target.value)} maxLength={32} required autoCapitalize="none" autoComplete="off" spellCheck={false}
             placeholder="laptop" className={field + " h-12"} />
-          <span className="mt-1 block text-[13px] font-normal text-muted">Others there see it next to your name.</span>
+          <span className="mt-1 block text-[14px] font-normal text-muted">Others there see it next to your name.</span>
         </label>
         {error && <p role="alert" className="rounded-xl bg-danger-bg px-3 py-2.5 text-[15px] font-semibold text-danger">{error}</p>}
       </form>
@@ -393,7 +393,7 @@ export function RenameSheet({ target, onClose, onRenamed, ws }: { target: Worksp
         <label className="block font-semibold">
           Your name for it
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} placeholder={fallback} className={field} />
-          <span className="mt-1 block text-[13px] font-normal text-muted">Leave it empty to use the workspace’s own name ({fallback}).</span>
+          <span className="mt-1 block text-[14px] font-normal text-muted">Leave it empty to use the workspace’s own name ({fallback}).</span>
         </label>
         {error && <p role="alert" className="rounded-xl bg-danger-bg px-3 py-2.5 text-[15px] font-semibold text-danger">{error}</p>}
       </form>

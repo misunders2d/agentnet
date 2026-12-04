@@ -137,8 +137,8 @@ function GroupInviteCard({ invite: i }: { invite: GroupInvite }) {
   return <li className="min-w-0 rounded-2xl stroke bg-sunken p-3">
     <div className="flex items-center gap-3"><PersonAvatar name={i.name} seed={i.target} size={36} />
       <div className="min-w-0 flex-1"><p className="break-words font-bold">{i.name}</p>
-        <p className="text-[13px] text-text-2">{i.state === "accepted" ? "Accepted · waiting to join" : i.state === "pending" ? "Invited as a member · waiting for them to accept" : "Invitation needs refreshing"}</p>
-        {i.state === "accepted" && i.error && <p className="text-[13px] text-approval-ink [overflow-wrap:anywhere]" data-publish-error>Not added yet: {i.error} It is tried again.</p>}
+        <p className="text-[14px] text-text-2">{i.state === "accepted" ? "Accepted · waiting to join" : i.state === "pending" ? "Invited as a member · waiting for them to accept" : "Invitation needs refreshing"}</p>
+        {i.state === "accepted" && i.error && <p className="text-[14px] text-approval-ink [overflow-wrap:anywhere]" data-publish-error>Not added yet: {i.error} It is tried again.</p>}
       </div>
     </div>
     {(i.canCancel || i.canRefresh) && <div className="mt-2 flex flex-wrap gap-2">
@@ -261,14 +261,14 @@ function RoomBody({ t, onDismissed }: { t: T.DMThread; onDismissed: (s: Snack) =
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5"><b className="truncate text-[15px] font-bold">{m.name}{m.me && " (you)"}</b>{pendingMember && pendingMember.person === m.person && ["promote", "demote"].includes(pendingMember.action) ? <Tag>{pendingMember.action === "promote" ? "Admin pending" : "Member role pending"}</Tag> : m.admin && <Tag>Admin</Tag>}</div>
               {m.email && <div className="truncate text-sm text-muted">{m.email} · verified by this workspace</div>}
-              {(m.note || m.online != null) && <div className="truncate text-[13px] font-semibold text-text-2">{m.note || (m.online ? "Online" : "Offline")}</div>}
+              {(m.note || m.online != null) && <div className="truncate text-[14px] font-semibold text-text-2">{m.note || (m.online ? "Online" : "Offline")}</div>}
             </div>
             {rights.admin && (!pendingChange || pendingChange.error) && memberOf(m.person) && <MemberMenu t={t} member={memberOf(m.person)!} me={m.me} onPick={change.pick} />}
             </>}
           </li>
         ))}
       </ul>
-      {t.kind === "group" && t.frozen && <p className="mt-1 text-[13px] text-muted">The last members this computer could confirm.</p>}
+      {t.kind === "group" && t.frozen && <p className="mt-1 text-[14px] text-muted">The last members this computer could confirm.</p>}
       {rights.member && (!pendingChange || pendingChange.error) && <GroupFooter admin={rights.admin} builtIn={rights.builtIn} noAdmin={!!t.no_admin} onPick={(a) => change.pick(a)} />}
       {change.sheet}
 
@@ -306,7 +306,7 @@ function RoomBody({ t, onDismissed }: { t: T.DMThread; onDismissed: (s: Snack) =
       </>}
       {pastAgents.length > 0 && <PastAgents latest={pastAgents} earlier={r.earlierAgents} renderRow={pastRow} />}
 
-      <p className="mt-5 flex gap-2 border-t-2 border-dashed border-hairline pt-3 text-[13px] font-semibold leading-snug text-text-2">
+      <p className="mt-5 flex gap-2 border-t-2 border-dashed border-hairline pt-3 text-[14px] font-semibold leading-snug text-text-2">
         <IconLock size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
         Guests see only what was shared with them. Once dismissed, the chat carries on privately.
       </p>
@@ -353,9 +353,9 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function Label({ n, children }: { n?: number; children: string }) {
   return (
-    <h3 className="mb-1 mt-4 flex items-center gap-2 text-[13px] font-extrabold uppercase tracking-wide text-text-2">
+    <h3 className="mb-1 mt-4 flex items-center gap-2 text-[14px] font-extrabold uppercase tracking-wide text-text-2">
       {children}
-      {n != null && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-sunken px-1.5 text-[12px] tracking-normal text-ink tnum">{n}</span>}
+      {n != null && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-sunken px-1.5 text-[13px] tracking-normal text-ink tnum">{n}</span>}
     </h3>
   );
 }

@@ -112,7 +112,7 @@ export function DefaultAgentPanel({ view, error, disabled, onSaved }: { view: T.
     <section aria-label="Default agent" className="space-y-1.5 rounded-2xl stroke bg-surface p-3">
       <p className="flex flex-wrap items-center gap-2"><span className="font-semibold">Default agent</span>{view && <Tag tone={s.tone}>{s.word}</Tag>}</p>
       {view ? <>
-        <p className="text-[15px]">{set ? <><span className="font-semibold">{s.line}</span><span className="text-text-2"> works in </span><span className="font-mono text-[13px] [overflow-wrap:anywhere]">{view.dir}</span></> : s.line}</p>
+        <p className="text-[15px]">{set ? <><span className="font-semibold">{s.line}</span><span className="text-text-2"> works in </span><span className="font-mono text-[14px] [overflow-wrap:anywhere]">{view.dir}</span></> : s.line}</p>
         {set && !view.ready && <p className="text-[14px] text-danger">{view.problem || "It can’t start on this computer."}</p>}
       </> : <p className="text-[14px] text-text-2">{error ? "It couldn’t be read: " + error : "Checking…"}</p>}
       <p className="text-[14px] text-text-2">Used when a request to this computer doesn’t name an agent. Setting up the agents below leaves it as it is.</p>
@@ -136,7 +136,7 @@ function Choice({ value, selected, disabled, avatar, title, sub }: { value: stri
       {avatar}
       <span className="min-w-0 flex-1">
         <span className="block font-semibold">{title}</span>
-        <span className={"block text-[13px] " + (selected ? "text-ink/80" : "text-muted")}>{sub}</span>
+        <span className={"block text-[14px] " + (selected ? "text-ink/80" : "text-muted")}>{sub}</span>
       </span>
       <Radio.Root value={value} disabled={disabled} className={"grid size-7 shrink-0 place-items-center rounded-full stroke " + (selected ? "bg-on-fill text-act" : "bg-surface")}>
         <Radio.Indicator><IconCheck size={16} stroke={3} aria-hidden="true" /></Radio.Indicator>

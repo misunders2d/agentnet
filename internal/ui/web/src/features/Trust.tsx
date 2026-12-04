@@ -59,7 +59,7 @@ export function TrustSheet({ open, onOpenChange, thread }: { open: boolean; onOp
         <span aria-hidden="true" className={"grid size-[22px] shrink-0 place-items-center rounded-md border-[1.5px] border-outline " + (same ? "bg-act text-act-ink" : "bg-surface")}>{same && <IconCheck size={15} stroke={3} />}</span>
         <span className="text-[15px] font-semibold">The new code matches what they told me</span>
       </label>
-      <p className="mt-3 text-[13px] text-muted">Until you trust it, nothing is sent to {who} and what it sent waits here, unread and unrun.</p>
+      <p className="mt-3 text-[14px] text-muted">Until you trust it, nothing is sent to {who} and what it sent waits here, unread and unrun.</p>
     </Sheet>
   );
 }
@@ -69,7 +69,7 @@ export function TrustSheet({ open, onOpenChange, thread }: { open: boolean; onOp
 function Code({ label, value, muted }: { label: string; value: string; muted?: boolean }) {
   return (
     <div className={"rounded-2xl px-3.5 py-2.5 " + (muted ? "bg-sunken" : "bg-surface stroke")}>
-      <dt className="text-[12px] font-extrabold uppercase tracking-[0.05em] text-muted">{label}</dt>
+      <dt className="text-[14px] font-extrabold uppercase tracking-[0.05em] text-muted">{label}</dt>
       <dd className={"font-mono text-[17px] tracking-wide [overflow-wrap:anywhere] " + (muted ? "text-text-2" : "font-bold text-ink")}>{value}</dd>
     </div>
   );
@@ -86,7 +86,7 @@ export function TrustNotice({ thread }: { thread: T.Thread }) {
       <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-act text-act-ink stroke"><IconShieldExclamation size={20} aria-hidden="true" /></span>
       <div className="min-w-0 flex-1 py-0.5">
         <p className="font-semibold">Sending is paused</p>
-        <p className="text-[13px] text-text-2">
+        <p className="text-[14px] text-text-2">
           {browser ? "This agent’s identity changed. Trust it in AgentNet on your computer, after checking it with its owner."
             : "This agent’s identity changed. Check it with its owner before writing again."}
         </p>

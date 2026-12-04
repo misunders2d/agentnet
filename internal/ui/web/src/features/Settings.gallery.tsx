@@ -63,7 +63,7 @@ function GalleryCard({ gallery, skin, onInstalled, onUse }: { gallery: Gallery; 
           {skin.state === "installed" && <Tag tone="ok">In this browser</Tag>}{skin.state === "update" && <Tag tone="act">Update available</Tag>}</p>
         {skin.description && <Hint>{skin.description}</Hint>}
         {skin.state === "incompatible" && <Hint>Update AgentNet to use this skin.</Hint>}
-        {error && <p role="alert" className="text-[13px] font-semibold text-danger">{error}</p>}
+        {error && <p role="alert" className="text-[14px] font-semibold text-danger">{error}</p>}
         <div className="mt-auto flex justify-end pt-1">{action}</div>
       </div>
     </Card>
@@ -91,7 +91,7 @@ function Previews({ gallery, skin }: { gallery: Gallery; skin: GallerySkin }) {
   return (
     <div className="relative aspect-[16/10] overflow-hidden border-b-[1.5px] border-outline bg-sunken lg:border-b">
       {url ? <img src={url} alt={skin.alts[index] || skin.name + ", picture " + (index + 1)} className="block h-full w-full object-cover object-top" />
-        : failed ? <p className="grid h-full place-items-center p-4 text-center text-[13px] text-muted">This picture could not be shown.</p>
+        : failed ? <p className="grid h-full place-items-center p-4 text-center text-[14px] text-muted">This picture could not be shown.</p>
         : <div aria-hidden="true" className="h-full w-full animate-pulse bg-sunken motion-reduce:animate-none" />}
       {count > 1 && (
         <div className="absolute inset-x-2 bottom-2 flex items-center justify-between">

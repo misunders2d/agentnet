@@ -145,7 +145,7 @@ const origin = new URL(target).origin;
     if (touch) {
       assert.deepEqual([m.formatTarget, m.toolTarget, m.send, m.tools], [44, 44, 44, before], 'phone Aa keeps targets and row height');
     } else {
-      assert.deepEqual([m.formatting, m.tools, m.formatTarget, m.toolTarget, m.send, m.icon], [37, 36, 32, 32, 32, 18], 'compact desktop composer ' + JSON.stringify(m));
+      assert.deepEqual([m.formatting, m.tools, m.formatTarget, m.toolTarget, m.send, m.icon], [37, 44, 32, 40, 40, 18], 'compact desktop composer (tools and Send 40px, owner 2026-12-04) ' + JSON.stringify(m));
       assert.equal(m.divider, '0px', 'composer outline is the only divider');
       assert.equal(m.sendText, '', 'plain Send uses the icon');
       await toggle.click();
@@ -168,9 +168,10 @@ const origin = new URL(target).origin;
       s = await state(fresh.page);
       assert.deepEqual([s.skin, s.saved], ['office', null], view.tag + ' fresh reload');
       // MEL-823: no empty side gutters on a laptop; the phone is unchanged.
+      // Long bubbles stop at 34rem, about 68 characters at 16px (design fixes 2026-12-04).
       const col = await column(fresh.page);
       assert.equal(col.timeline, col.pane, view.tag + ' Office message column fills its pane ' + JSON.stringify(col));
-      assertBubbleWidths(col, view.touch ? 245 : 600, view.touch ? 318 : 608, view.tag);
+      assertBubbleWidths(col, view.touch ? 245 : 536, view.touch ? 318 : 544, view.tag);
       if (!view.touch) {
         for (const bubble of await fresh.page.locator('[data-part=bubble]').filter({ hasText: 'Это длинное сообщение' }).all()) {
           await bubble.hover();
@@ -226,7 +227,7 @@ const origin = new URL(target).origin;
       const big = await open({ width: 1920, height: 1080, scheme: "dark" });
       const col = await column(big.page);
       assert.deepEqual([col.timeline, col.left], [1040, Math.round((col.pane - 1040) / 2)], 'Office on 1920 ' + JSON.stringify(col));
-      assertBubbleWidths(col, 600, 608, 'Office 1920');
+      assertBubbleWidths(col, 536, 544, 'Office 1920');
       await checkComposer(big.page, false);
       lines.push('desk-dark Office contrast ' + JSON.stringify(await checkContrast(big.page, false)));
       if (shots) await big.page.locator('[data-part=composer-field]').screenshot({ path: path.join(shots, 'office-composer-desk-dark.png') });

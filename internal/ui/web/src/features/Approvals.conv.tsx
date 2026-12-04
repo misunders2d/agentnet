@@ -190,7 +190,7 @@ function InviteRow({ c, o }: Props) {
     <OpenCard onOpen={() => go("dm", c.conv)} current={isOpen(c.conv)} label={title + ". Open the chat."}
       face={<AgentAvatar seed={o.me.address} size={40} mood="waiting" />} actions={actions}>
       <Body tag={<Tag tone={a?.owner_invited || c.decide_on ? "muted" : "act"}>{a?.owner_invited ? "Joining" : "Needs your OK"}</Tag>} at={c.at} title={title} quote={c.excerpt ? firstLine(c.excerpt, 160) : undefined} meta={meta}>
-        {tasks.length > 0 && <p className="pt-1 text-[13px] font-semibold text-approval-ink">{tasks.join(" and ")} could give it tasks without asking you.</p>}
+        {tasks.length > 0 && <p className="pt-1 text-[14px] font-semibold text-approval-ink">{tasks.join(" and ")} could give it tasks without asking you.</p>}
       </Body>
     </OpenCard>
   );

@@ -322,7 +322,7 @@ function AgentLine({ h, catalog, pick }: { h: T.AssistantSetupHarness; catalog: 
   return (
     <>
       <p className="text-[14px]"><span className="font-semibold">{pick.id ? "Existing setup: " : "New setup: "}</span>{pick.label.trim()}</p>
-      <p className="text-[14px]"><span className="font-semibold">Works in: </span><span className="font-mono text-[13px] [overflow-wrap:anywhere]">{pick.dir}</span></p>
+      <p className="text-[14px]"><span className="font-semibold">Works in: </span><span className="font-mono text-[14px] [overflow-wrap:anywhere]">{pick.dir}</span></p>
     </>
   );
 }

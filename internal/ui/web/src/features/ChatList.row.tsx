@@ -54,26 +54,26 @@ export function ChatRow({ item, summary, overview, selected, wide, onOpen }: {
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2" data-part="chat-title-line">
           <span data-part="chat-title" className={"truncate text-[16.5px] leading-tight tracking-[-.01em] lg:text-[16px] " + (item.frozen ? "font-bold text-text-2" : "font-extrabold")}>{item.title}</span>
-          {item.guests > 0 && <span className="shrink-0 text-[13px] font-bold text-guest-ink">+{item.guests} {item.guests === 1 ? "guest" : "guests"}</span>}
-          <time dateTime={item.lastAt} data-part="chat-time" className={"ml-auto shrink-0 text-[12px] tnum " + (unread ? "font-extrabold text-ink" : "font-semibold text-muted")}>{when(item.lastAt)}</time>
+          {item.guests > 0 && <span className="shrink-0 text-[14px] font-bold text-guest-ink">+{item.guests} {item.guests === 1 ? "guest" : "guests"}</span>}
+          <time dateTime={item.lastAt} data-part="chat-time" className={"ml-auto shrink-0 text-[13px] tnum " + (unread ? "font-extrabold text-ink" : "font-semibold text-muted")}>{when(item.lastAt)}</time>
         </span>
         {(subtitle || item.note || item.needsYou > 0 || item.held > 0 || item.keyChanged) && (
           <span className="mt-1 flex min-w-0 items-center gap-2">
             {item.keyChanged && (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-danger-bg px-2 py-px text-[12px] font-extrabold leading-[18px] text-danger stroke">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-danger-bg px-2 py-px text-[14px] font-extrabold leading-[18px] text-danger stroke">
                 <IconShieldExclamation size={13} stroke={2.4} aria-hidden="true" />Identity changed
               </span>
             )}
             {item.needsYou > 0 && (
-              <span className="shrink-0 rounded-full bg-act px-2 py-px text-[12px] font-extrabold leading-[18px] text-act-ink stroke">
+              <span className="shrink-0 rounded-full bg-act px-2 py-px text-[14px] font-extrabold leading-[18px] text-act-ink stroke">
                 {item.needsYou > 1 ? item.needsYou + " need attention" : "Needs attention"}
               </span>
             )}
             {/* A question or task held for you to answer: not an OK, so quiet and uncounted. */}
             {item.held > 0 && (
-              <span className="shrink-0 rounded-full border border-hairline bg-sunken px-2 py-px text-[12px] font-bold leading-[18px] text-text-2">Asked you</span>
+              <span className="shrink-0 rounded-full border border-hairline bg-sunken px-2 py-px text-[14px] font-bold leading-[18px] text-text-2">Asked you</span>
             )}
-            <span className="min-w-0 truncate text-[13px]">
+            <span className="min-w-0 truncate text-[14px]">
               {subtitle && <span className={"font-bold " + (guestHere ? "text-guest-ink" : "text-agent-ink")}>{subtitle}</span>}
               {item.note && <span className="font-semibold text-muted">{subtitle ? " · " : ""}{item.note}</span>}
             </span>
@@ -88,7 +88,7 @@ export function ChatRow({ item, summary, overview, selected, wide, onOpen }: {
             </span>
           )}
           {unread && (
-            <span data-part="unread" className="grid h-[22px] min-w-[22px] shrink-0 place-items-center rounded-full bg-ink px-1.5 text-[12px] font-extrabold text-canvas tnum">
+            <span data-part="unread" className="grid h-[22px] min-w-[22px] shrink-0 place-items-center rounded-full bg-ink px-1.5 text-[13px] font-extrabold text-canvas tnum">
               {item.unread > 99 ? "99+" : item.unread}<span className="sr-only"> unread</span>
             </span>
           )}

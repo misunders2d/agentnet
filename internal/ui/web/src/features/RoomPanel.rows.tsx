@@ -54,17 +54,17 @@ export function GuestRow({ g, t, busy, onAct }: { g: Guest; t: T.DMThread; busy:
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
             <b className="truncate text-[14.5px] font-bold">{name}</b>
-            {device && <span className="shrink-0 truncate text-[13px] text-text-2">· {device === "this computer" ? "This computer" : device}</span>}
+            {device && <span className="shrink-0 truncate text-[14px] text-text-2">· {device === "this computer" ? "This computer" : device}</span>}
             {!g.member && <Tag tone="guest">Guest</Tag>}
           </span>
-          <span className={"block truncate text-[12.5px] leading-tight " + (bad ? "font-semibold text-danger" : "text-muted")}>{bad ? bad.stateText : rowLine(g)}</span>
+          <span className={"block truncate text-[14px] leading-tight " + (bad ? "font-semibold text-danger" : "text-muted")}>{bad ? bad.stateText : rowLine(g)}</span>
         </span>
         <IconChevronDown size={16} aria-hidden="true" className={"shrink-0 text-text-2 " + (open ? "rotate-180" : "")} />
       </button>
       <div id={id} hidden={!open}>
         {open && <ul aria-label={"Where " + g.name + " takes part"} className="mb-1.5 ml-[46px] flex flex-col gap-1">
           {[...new Set(parts.filter(p => p.stateText && !trouble(p)).map(p => p.stateText))].map(text =>
-            <li key={text} className="px-1 text-[13px] leading-snug text-text-2">{text}</li>)}
+            <li key={text} className="px-1 text-[14px] leading-snug text-text-2">{text}</li>)}
           {parts.map(p => <ScopeRow key={p.key} g={p} t={t} busy={busy === p.key} onAct={onAct} many={parts.length > 1} />)}
           {parts.length > 1 && (g.can.dismiss || g.can.end) && <li>
             <Button size="sm" variant="ghost" disabled={busy === g.key} icon={<IconHandStop size={16} />} onClick={() => onAct(g, "dismiss")}>
@@ -88,7 +88,7 @@ function ScopeRow({ g, t, busy, onAct, many }: { g: Guest; t: T.DMThread; busy: 
   const saw = (g.hostHere && g.kind === "person" ? "What you saw" : "What " + shortName(g) + " saw") + (many && scope ? " in " + scope : "");
   return (
     <li data-scope className="flex items-center gap-1 rounded-xl bg-sunken py-0.5 pl-2.5 pr-0.5">
-      <p className="min-w-0 flex-1 text-[13px] leading-snug">
+      <p className="min-w-0 flex-1 text-[14px] leading-snug">
         {scope && <b className="font-bold">{scope}</b>}{scope && " · "}
         {dismissing ? <span className="font-semibold text-text-2">{g.member ? "Removing…" : "Dismissing…"}</span>
           : <span className="text-text-2">{x.label}{x.range && " · " + x.range}</span>}
@@ -105,7 +105,7 @@ function ScopeRow({ g, t, busy, onAct, many }: { g: Guest; t: T.DMThread; busy: 
 /** AboutAgents: the explanations every card used to repeat, said once. */
 export function AboutAgents() {
   return (
-    <details className="mt-3 text-[13px] leading-snug text-text-2">
+    <details className="mt-3 text-[14px] leading-snug text-text-2">
       <summary className="flex min-h-11 cursor-pointer items-center font-semibold">About agents and guests here</summary>
       <p className="mb-1.5">An agent invited into a topic takes part only in that topic; its owner decides what runs. It can be asked while here.</p>
       <p>Removing an agent or dismissing a guest stops new requests and messages; what was already shared stays with them.</p>

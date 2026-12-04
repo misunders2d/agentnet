@@ -52,7 +52,7 @@ export function AgentSheet({ open, onOpenChange, harnesses, agent, onSave }: {
             <label key={h.name} className={"flex min-h-12 items-center gap-3 rounded-2xl px-3.5 stroke " + (h.found ? "cursor-pointer bg-surface has-[:checked]:bg-agent" : "bg-sunken opacity-60")}>
               <input type="radio" name="agent-harness" value={h.name} checked={harness === h.name} disabled={!h.found} onChange={() => setHarness(h.name)} className="size-5 accent-[var(--an-agent-ink)]" />
               <span className="flex-1 font-semibold capitalize">{h.name}</span>
-              <span className="text-[13px] text-muted">{h.found ? "Installed here" : "Not installed here"}</span>
+              <span className="text-[14px] text-muted">{h.found ? "Installed here" : "Not installed here"}</span>
             </label>
           ))}
         </div>

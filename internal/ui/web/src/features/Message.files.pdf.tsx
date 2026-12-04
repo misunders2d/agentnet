@@ -78,11 +78,11 @@ export function PdfView({ bytes, name }: { bytes: Uint8Array; name: string }) {
   return (
     <div className="space-y-2" data-pdf-pages={pages}>
       <div role="toolbar" aria-label="PDF view" className="sticky top-0 z-10 flex flex-wrap items-center gap-1.5 bg-canvas py-1">
-        <span className="mr-auto text-[13px] text-muted tnum">{pages === 1 ? "1 page" : pages + " pages"}</span>
+        <span className="mr-auto text-[14px] text-muted tnum">{pages === 1 ? "1 page" : pages + " pages"}</span>
         <IconButton label="Zoom out" disabled={at <= 0} onClick={() => setZoom(ZOOMS[Math.max(0, at - 1)])}><IconZoomOut size={20} /></IconButton>
         <Button size="sm" aria-pressed={zoom === 1} onClick={() => setZoom(1)} icon={<IconArrowsHorizontal size={18} />}>Fit width</Button>
         <IconButton label="Zoom in" disabled={at >= ZOOMS.length - 1} onClick={() => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, at + 1)])}><IconZoomIn size={20} /></IconButton>
-        <span className="w-12 text-right text-[13px] text-muted tnum" aria-live="polite">{Math.round(zoom * 100)}%</span>
+        <span className="w-12 text-right text-[14px] text-muted tnum" aria-live="polite">{Math.round(zoom * 100)}%</span>
       </div>
       <div ref={box} className="overflow-x-auto">
         <div className="flex w-max min-w-full flex-col items-center gap-3">
@@ -162,7 +162,7 @@ function PdfPage({ pdf, number, guess, width, zoom }: { pdf: PDFDocumentProxy; n
       className="relative shrink-0 overflow-hidden bg-white shadow-sm ring-1 ring-outline/25" style={{ width: w, height: h }}>
       <canvas ref={canvas} className="block size-full" />
       {!drawn && !failed && <span className="absolute inset-0 grid place-items-center text-muted"><IconLoader2 size={22} className="animate-spin motion-reduce:animate-none" /></span>}
-      {failed && <span className="absolute inset-0 grid place-items-center p-3 text-center text-[13px] text-text-2">Page {number} can’t be shown.</span>}
+      {failed && <span className="absolute inset-0 grid place-items-center p-3 text-center text-[14px] text-text-2">Page {number} can’t be shown.</span>}
       {links.map((l, i) => <a key={i} href={l.url} target="_blank" rel="noopener noreferrer" title={l.url} aria-label={"Link: " + l.url}
         className="absolute rounded-sm hover:bg-accent/15 focus-visible:outline-2 focus-visible:outline-accent"
         style={{ left: l.x * scale, top: l.y * scale, width: l.w * scale, height: l.h * scale }} />)}

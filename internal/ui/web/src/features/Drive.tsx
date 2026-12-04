@@ -81,7 +81,7 @@ export function SaveToDrive({ m, index }: { m: AnyMsg; index: number }) {
   // unconfigured Drive shows nothing under the file rather than a dead link.
   if (!dm?.peer.person || !ready) return null;
   return <>
-    <button type="button" className="min-h-11 rounded-lg px-2 text-left text-[13px] text-text-2 underline hover:bg-sunken" onClick={() => setOpen(true)}>Save a readable copy to Google Drive</button>
+    <button type="button" className="min-h-11 rounded-lg px-2 text-left text-[14px] text-text-2 underline hover:bg-sunken" onClick={() => setOpen(true)}>Save a readable copy to Google Drive</button>
     <Confirm open={open && ready} onOpenChange={setOpen} title="Save to Google Drive?" ok="Save to Google Drive" danger={false}
       onOk={() => store.run(async () => {
         const provider = store.host.drive;

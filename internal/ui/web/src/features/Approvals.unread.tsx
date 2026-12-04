@@ -30,7 +30,7 @@ export function UnreadReview(){
   return (title||"Chat")+" · "+(r.topic?r.topic_title||"Topic":"Main flow");
  };
  return <section className="px-4 pt-6" aria-labelledby="review-unread-title">
-  <h2 id="review-unread-title" className="text-[12px] font-extrabold uppercase tracking-[.08em] text-muted">Unread{supported?" · "+(page.loaded?page.total:overview!.unread_total):""}</h2>
+  <h2 id="review-unread-title" className="text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">Unread{supported?" · "+(page.loaded?page.total:overview!.unread_total):""}</h2>
   {!supported?<p className="pt-2 text-[14px] text-text-2">Unread messages are not available from this connection.</p>:<>
    <p className="pt-1 text-[14px] text-text-2">Open a message in its chat. Decisions waiting for you stay separate.</p>
    {page.error&&<div role="alert" className="pt-2 text-[14px] text-danger">Unread messages couldn’t load: {page.error} <Button size="sm" variant="outline" onClick={page.retry}>Try again</Button></div>}
@@ -40,8 +40,8 @@ export function UnreadReview(){
     {stable.choices.map(({row:r,present})=><li key={r.key} data-unread-key={r.key}>
      <button type="button" aria-disabled={!present} onClick={()=>{if(present){stable.release();void store.openUnreadRow(r);}}} aria-label={scope(r)+", "+r.label+", "+r.preview+(present?". Open message.":". No longer unread.")}
       className={"flex min-h-11 w-full flex-col gap-1 rounded-2xl px-3 py-3 text-left "+(present?"bg-surface hover:bg-sunken":"bg-sunken text-muted")}>
-      <span className="flex min-w-0 items-center gap-2"><span className="min-w-0 flex-1 truncate text-[14px] font-bold">{scope(r)}</span><time dateTime={r.at} className="shrink-0 text-[12px] text-muted tnum">{when(r.at)}</time></span>
-      <span className="text-[13px] font-semibold text-text-2">{r.dir==="out"?"You":r.label}</span>
+      <span className="flex min-w-0 items-center gap-2"><span className="min-w-0 flex-1 truncate text-[14px] font-bold">{scope(r)}</span><time dateTime={r.at} className="shrink-0 text-[13px] text-muted tnum">{when(r.at)}</time></span>
+      <span className="text-[14px] font-semibold text-text-2">{r.dir==="out"?"You":r.label}</span>
       <span className="text-[14px] [overflow-wrap:anywhere]">{present?r.preview||"Attachment": "No longer unread"}</span>
      </button>
     </li>)}

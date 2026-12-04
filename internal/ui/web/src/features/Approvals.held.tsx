@@ -74,12 +74,12 @@ export function HeldBack({ o, diagnostics = false }: { o: T.Overview; diagnostic
   const copies = backgrounds.reduce((n, [, rows]) => n + heldCopies(rows), 0);
   return (
     <section className={diagnostics ? "min-w-0 pt-3" : "px-4 pt-6"} aria-labelledby={diagnostics ? "sync-diagnostics" : "oks-heldback"}>
-      <h2 id={diagnostics ? "sync-diagnostics" : "oks-heldback"} className="text-[12px] font-extrabold uppercase tracking-[.08em] text-muted">{diagnostics ? "Sync diagnostics" : "Held back"}</h2>
+      <h2 id={diagnostics ? "sync-diagnostics" : "oks-heldback"} className="text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">{diagnostics ? "Sync diagnostics" : "Held back"}</h2>
       {decisions.length > 0 && <ul className="flex flex-col gap-3 pt-3">{decisions.slice(0, visible).map(([key, rows]) => rows.length === 1 ? <HeldRow key={key} q={rows[0]} o={o} /> : <HeldGroup key={key} rows={rows} o={o} busy={busy} onArchive={archive} />)}</ul>}
       {backgrounds.length > 0 && <details className="mt-3 rounded-2xl bg-surface p-3.5 stroke">
         <summary className="cursor-pointer font-bold">Retained sync records <span className="font-normal text-text-2">· {plural(backgrounds.length, "group", "groups")}</span></summary>
         <p className="pt-1 text-[14px] text-text-2">{plural(copies, "copy", "copies")} waiting for verification or blocked by a recorded check. These are diagnostic records, not approval requests. They stay retained; nothing in them runs.</p>
-        {archiveable.length > 0 && <><Button size="sm" variant="outline" className="mt-2" disabled={busy} onClick={() => void archive(archiveable)}>{busy ? "Archiving…" : archiveable.length === 1 ? "Archive 1 notice" : "Archive all " + archiveable.length + " notices"}</Button><p className="mt-1 text-[13px] text-muted">Hides these notices here; it repairs nothing. Checks continue for pending context; nothing is accepted or run. New or changed notices remain visible.</p></>}
+        {archiveable.length > 0 && <><Button size="sm" variant="outline" className="mt-2" disabled={busy} onClick={() => void archive(archiveable)}>{busy ? "Archiving…" : archiveable.length === 1 ? "Archive 1 notice" : "Archive all " + archiveable.length + " notices"}</Button><p className="mt-1 text-[14px] text-muted">Hides these notices here; it repairs nothing. Checks continue for pending context; nothing is accepted or run. New or changed notices remain visible.</p></>}
         <ul className="flex flex-col gap-3 pt-3">{backgrounds.slice(0, visible).map(([key, rows]) => <HeldGroup key={key} rows={rows} o={o} busy={busy} onArchive={archive} />)}</ul>
       </details>}
       {Math.max(backgrounds.length, decisions.length) > visible && <Button className="mt-3" size="sm" variant="ghost" onClick={() => setVisible(n => n + 12)}>Show more problems</Button>}
@@ -101,10 +101,10 @@ function HeldGroup({ rows, o, busy, onArchive }: { rows: T.QuarantineItem[]; o: 
   return <li className="rounded-2xl bg-surface p-3.5 stroke">
     <p className="font-bold">{heldStatus(rows, o)}<span className="font-normal text-text-2"> · last {when(heldLast(rows))}{action ? " · " + action : ""}</span></p>
     <p className="mt-1 text-[14px] text-text-2">{first.detail || holdSentence(first.code, nameOf(first.peer, o), true)}</p>
-    {first.recovery && <p className="mt-1 text-[13px] text-muted">{first.recovery}</p>}
+    {first.recovery && <p className="mt-1 text-[14px] text-muted">{first.recovery}</p>}
     <details className="mt-2" onToggle={e => setOpen(e.currentTarget.open)}>
-      <summary className="cursor-pointer text-[13px] font-bold text-text-2">Show {noun} ({heldCopies(rows)})</summary>
-      {open && <><ul className="mt-2 flex flex-col gap-2">{rows.slice(0, visible).map(q => quiet ? <li key={q.id} className="min-w-0 text-[13px] text-muted"><time dateTime={q.at}>{when(q.at)}</time>{q.size ? " · " + size(q.size) : ""}{q.logical ? " · record " + q.logical.slice(0, 8) : ""}{q.copies ? " · re-sent " + plural(q.copies, "more time", "more times") + (q.last_at ? ", last " + when(q.last_at) : "") : ""}<span className="block break-all font-mono">{q.id}</span>{q.can_archive && onArchive && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void onArchive([q])}>Archive notice</Button>}</li> : <HeldRow key={q.id} q={q} o={o} />)}</ul>{rows.length > visible && <Button className="mt-2" size="sm" variant="ghost" onClick={() => setVisible(n => n + 20)}>Show more {noun} ({rows.length - visible})</Button>}</>}
+      <summary className="cursor-pointer text-[14px] font-bold text-text-2">Show {noun} ({heldCopies(rows)})</summary>
+      {open && <><ul className="mt-2 flex flex-col gap-2">{rows.slice(0, visible).map(q => quiet ? <li key={q.id} className="min-w-0 text-[14px] text-muted"><time dateTime={q.at}>{when(q.at)}</time>{q.size ? " · " + size(q.size) : ""}{q.logical ? " · record " + q.logical.slice(0, 8) : ""}{q.copies ? " · re-sent " + plural(q.copies, "more time", "more times") + (q.last_at ? ", last " + when(q.last_at) : "") : ""}<span className="block break-all font-mono">{q.id}</span>{q.can_archive && onArchive && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void onArchive([q])}>Archive notice</Button>}</li> : <HeldRow key={q.id} q={q} o={o} />)}</ul>{rows.length > visible && <Button className="mt-2" size="sm" variant="ghost" onClick={() => setVisible(n => n + 20)}>Show more {noun} ({rows.length - visible})</Button>}</>}
     </details>
     {onArchive && archiveable.length > 0 && <Button size="sm" variant="ghost" className="mt-2" disabled={busy} onClick={() => void onArchive(archiveable)}>{archiveable.length === 1 ? "Archive this notice" : "Archive these " + archiveable.length + " notices"}</Button>}
   </li>;
@@ -150,7 +150,7 @@ function HeldRow({ q, o }: { q: T.QuarantineItem; o: T.Overview }) {
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-baseline gap-x-2">
           <b className="font-bold">{verified ? name : q.code === "invalid" ? "A message that couldn’t be accepted" : "A message that couldn’t be verified"}</b>
-          <span className="text-[13px] text-muted">{p ? "on " + niceDevice(q.peer) + " · " : ""}<time dateTime={q.at}>{when(q.at)}</time></span>
+          <span className="text-[14px] text-muted">{p ? "on " + niceDevice(q.peer) + " · " : ""}<time dateTime={q.at}>{when(q.at)}</time></span>
         </p>
         <p className="mt-0.5 text-[14px] text-text-2">{q.detail || holdSentence(q.code || "", name, browser)}</p>
         {q.recovery && <p className="mt-1 text-[14px] text-text-2">{q.recovery}</p>}

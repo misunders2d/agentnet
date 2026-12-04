@@ -96,7 +96,7 @@ export function AgentsView() {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mt-5 px-4" aria-label={title}>
-      <h2 className="pb-2 text-[12px] font-extrabold uppercase tracking-[0.07em] text-muted">{title}</h2>
+      <h2 className="pb-2 text-[14px] font-extrabold uppercase tracking-[0.07em] text-muted">{title}</h2>
       <div className="flex min-w-0 flex-col gap-2">{children}</div>
     </section>
   );
@@ -109,7 +109,7 @@ function MyAgent({ o, r, onSaved }: { o: T.Overview; r: Load<T.ResponderView>; o
   return <div className="space-y-2 rounded-xl bg-surface p-3 stroke">
     <p className="font-semibold">Default for requests without an agent</p>
     <p className="text-[14px] text-text-2">{v?.harness&&!v.manual?capital(v.harness)+" · "+niceDevice(o.me.address):"Questions and tasks wait for you."}</p>
-    {v?.problem&&<p className="text-[13px] text-muted">{v.problem}</p>}
+    {v?.problem&&<p className="text-[14px] text-muted">{v.problem}</p>}
     {r.error&&<p role="alert">{r.error}</p>}
     {v&&!editing&&<Button size="sm" variant="outline" onClick={()=>setEditing(true)}>Change default setting</Button>}
     {v&&editing&&<DefaultAgentChoice view={v} inline saved={value=>{onSaved(value);setEditing(false);}} onCancel={()=>setEditing(false)}/>}
@@ -193,7 +193,7 @@ function NamedAgent({ a, label, o, onToggle }: { a: T.CatalogAgent; label:string
         <AgentAvatar seed={a.record.id} size={40} mood={a.enabled && r?.ready ? "neutral" : "asleep"} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2"><p title={label} className="min-w-0 truncate text-[16px] font-bold leading-tight">{label}</p>{a.default&&<Tag className="shrink-0">Default</Tag>}</div>
-          <p className="pt-1 flex items-start gap-1.5 text-[13px] text-text-2"><span className="shrink-0 pt-1"><Dot tone={!a.enabled ? "off" : r?.ready ? "ok" : "bad"} /></span><span className="min-w-0 [overflow-wrap:anywhere]">{status} · {niceDevice(a.record.host)}</span></p>
+          <p className="pt-1 flex items-start gap-1.5 text-[14px] text-text-2"><span className="shrink-0 pt-1"><Dot tone={!a.enabled ? "off" : r?.ready ? "ok" : "bad"} /></span><span className="min-w-0 [overflow-wrap:anywhere]">{status} · {niceDevice(a.record.host)}</span></p>
         </div>
         <label className="flex min-h-11 shrink-0 cursor-pointer items-center gap-2 pl-2">
           <span className="sr-only">{a.record.label} is {a.enabled ? "on" : "off"}</span>
@@ -291,7 +291,7 @@ function Others({ o }: { o: T.Overview }) {
         return (
           <li key={r.key}>
             <LinkRow onOpen={r.open} seed={r.seed} device={deviceKind(r.address)} title={name} sub={sub}
-              extra={r.where && <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-muted">{r.state !== "active" && tag && <span className="shrink-0 whitespace-nowrap"><Tag tone="muted">{tag}</Tag></span>}<span className="min-w-0">{r.where}</span></span>} />
+              extra={r.where && <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[14px] text-muted">{r.state !== "active" && tag && <span className="shrink-0 whitespace-nowrap"><Tag tone="muted">{tag}</Tag></span>}<span className="min-w-0">{r.where}</span></span>} />
           </li>
         );
       })}
@@ -337,7 +337,7 @@ function LinkRow({ onOpen, seed, device, title, sub, extra }: { onOpen: () => vo
       <AgentAvatar seed={seed} size={40} device={device} />
       <span className="min-w-0 flex-1">
         <span className="block truncate font-bold leading-tight">{title}</span>
-        <span className="block truncate text-[13px] font-semibold text-agent-ink">{sub}</span>
+        <span className="block truncate text-[14px] font-semibold text-agent-ink">{sub}</span>
         {extra}
       </span>
       <IconChevronRight size={20} className="shrink-0 text-muted" aria-hidden="true" />
@@ -349,7 +349,7 @@ function Chats({ o, dms }: { o: T.Overview; dms: T.AgentInDM[] }) {
   const store = useApp();
   return (
     <div className="mt-3">
-      <p className="text-[13px] font-bold text-muted">Helping in</p>
+      <p className="text-[14px] font-bold text-muted">Helping in</p>
       <div className="mt-1 flex flex-wrap gap-2">
         {dms.map((d) => {
           const s = (o.dms || []).find((x) => x.id === d.conv);

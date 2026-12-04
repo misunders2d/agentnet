@@ -518,7 +518,7 @@ function flash(box: HTMLElement, id: string, smooth: boolean) {
 function DayChip({ label }: { label: string }) {
   return (
     <div className="my-3 flex justify-center" role="separator" aria-label={label}>
-      <span className="rounded-full bg-surface px-3 py-1 text-[12px] font-bold text-text-2 stroke">{label}</span>
+      <span className="rounded-full bg-surface px-3 py-1 text-[14px] font-bold text-text-2 stroke">{label}</span>
     </div>
   );
 }
@@ -527,7 +527,7 @@ function NewLine() {
   return (
     <div className="my-2 flex items-center gap-2 px-4" role="separator" aria-label="Unread messages">
       <span className="h-px flex-1 bg-danger/50" />
-      <span className="text-[12px] font-bold uppercase tracking-wide text-danger">Unread</span>
+      <span className="text-[14px] font-bold uppercase tracking-wide text-danger">Unread</span>
       <span className="h-px flex-1 bg-danger/50" />
     </div>
   );
@@ -579,14 +579,14 @@ function Activity({ ctx, messages }: { ctx: Ctx; messages: AnyMsg[] }) {
           <AgentAvatar seed={b.seed} size={32} mood={b.terminal ? "neutral" : "working"} />
           <div className="min-w-0 leading-tight">
             <span className="flex items-center gap-2 text-[14px] font-bold text-agent-ink">{b.name} {b.terminal ? "— " + b.terminal : b.stop?.result?.refused ? "reported a changed request" : b.stop?.pending ? "— Stop queued" : b.stop?.result ? "is stopping" : b.stale ? "last reported working" : "is working"}{!b.terminal && <Dots />}</span>
-            {b.terminal && b.stop?.result?.refused && <p className="text-[12px] text-text-2 [overflow-wrap:anywhere]">{b.stop.result.refused}</p>}
-            {b.activity ? <NativeActivity detail={b.activity} className="text-[13px] text-text-2 [overflow-wrap:anywhere]" /> : (b.what || b.since) ? <span className="block truncate text-[13px] text-text-2">{b.what || "since " + timeOf(new Date(b.since! < 1e11 ? b.since! * 1000 : b.since!).toISOString())}</span> : null}
+            {b.terminal && b.stop?.result?.refused && <p className="text-[14px] text-text-2 [overflow-wrap:anywhere]">{b.stop.result.refused}</p>}
+            {b.activity ? <NativeActivity detail={b.activity} className="text-[14px] text-text-2 [overflow-wrap:anywhere]" /> : (b.what || b.since) ? <span className="block truncate text-[14px] text-text-2">{b.what || "since " + timeOf(new Date(b.since! < 1e11 ? b.since! * 1000 : b.since!).toISOString())}</span> : null}
           </div>
           {b.stop && !b.terminal && <StopOwnRequest request={b.stop} />}
         </div>
       ))}
       {entries.length > 0 && (
-        <div role="status" data-part="typing" className="fade-in flex items-center gap-2 text-[13px] font-semibold text-text-2">
+        <div role="status" data-part="typing" className="fade-in flex items-center gap-2 text-[14px] font-semibold text-text-2">
           <span className="ml-0.5 flex -space-x-1.5">{entries.slice(0, 3).map((e) => <PersonAvatar key={e.address} name={e.label || "?"} seed={e.person || e.address} size={24} />)}</span>
           {names.length === 1 ? names[0] + " is typing" : names.length === 2 ? names[0] + " and " + names[1] + " are typing" : names.length + " people are typing"}
           <Dots />

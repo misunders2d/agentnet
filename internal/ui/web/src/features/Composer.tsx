@@ -916,7 +916,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-sunken text-muted"><IconLock size={20} aria-hidden="true" /></span>
       <div className="min-w-0 py-0.5">
         <p className="font-semibold">{closed.title}</p>
-        {closed.detail && <p className="text-[13px] text-text-2">{closed.detail}</p>}
+        {closed.detail && <p className="text-[14px] text-text-2">{closed.detail}</p>}
       </div>
       {!dm?.frozen && !savedReadOnly() && <PlusMenu actions={actions.filter(a=>a.label === "Schedule…")} finalFocus={()=>!schedulePane} />}
     </div>{!dm?.frozen && !savedReadOnly() && scheduleDialogs}</>
@@ -953,15 +953,15 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
             : undefined} />
       )}
       {dm && overview && audience.length > 0 && !handled && <details data-composer-audience open={audienceOpen} onToggle={event => setAudienceOpen(event.currentTarget.open)}>
-        <summary className="min-h-11 cursor-pointer py-2.5 text-[13px] font-semibold text-text-2" onMouseDown={event => event.preventDefault()}>Recipients and details ({audience.length})</summary>
+        <summary className="min-h-11 cursor-pointer py-2.5 text-[14px] font-semibold text-text-2" onMouseDown={event => event.preventDefault()}>Recipients and details ({audience.length})</summary>
         {audienceOpen && <div className="absolute inset-x-3 bottom-full z-30 mb-2 max-h-[min(12rem,20dvh)] overflow-y-auto overscroll-contain rounded-xl bg-surface px-3 py-2 stroke shadow-pop" data-composer-recipient-list>
           {audience.map(ref => {
             const a = ref.kind === "agent" ? dm.agents?.find(a => a.pid === ref.id) : undefined;
             const candidate = people.find(person => person.kind === ref.kind && person.id === ref.id);
             const own = overview.person?.state === "self" && overview.person.devices?.some(d => d.address === a?.host.address && d.fingerprint === a.host.fingerprint);
             return <div key={ref.kind + ":" + ref.id} className="py-1" data-recipient={ref.id} title={ref.kind + " " + ref.id}>
-              <p className="text-[13px] font-semibold">{a ? agentName(a.agent_id, names, a.host, overview.person) : candidate?.name || "Unavailable " + ref.kind}</p>
-              <p className="text-xs text-text-2">{a ? niceDevice(a.host.address) : candidate?.sub || "No longer available in this chat"}</p>
+              <p className="text-[14px] font-semibold">{a ? agentName(a.agent_id, names, a.host, overview.person) : candidate?.name || "Unavailable " + ref.kind}</p>
+              <p className="text-[14px] text-text-2">{a ? niceDevice(a.host.address) : candidate?.sub || "No longer available in this chat"}</p>
               {a && own && <div data-part="agent-runtime"><AgentModelReport overview={overview} host={a.host.address} agentId={a.agent_id} /></div>}
             </div>;
           })}
@@ -1045,7 +1045,7 @@ function StatusLine({ status }: { status: Status }) {
     : <span className="flex gap-0.5 text-[10px] leading-none"><span className="working-dot">●</span><span className="working-dot">●</span><span className="working-dot">●</span></span>;
   return (
     <p role={status.kind === "error" ? "alert" : "status"}
-      className={"mb-2 flex items-start gap-1.5 px-1 text-[13px] leading-snug fade-in " + (status.kind === "error" ? "font-semibold text-danger" : "text-text-2")}>
+      className={"mb-2 flex items-start gap-1.5 px-1 text-[14px] leading-snug fade-in " + (status.kind === "error" ? "font-semibold text-danger" : "text-text-2")}>
       <span aria-hidden="true" className="mt-px grid h-4 shrink-0 place-items-center">{icon}</span>
       <span className="min-w-0 [overflow-wrap:anywhere]">{status.text}</span>
     </p>

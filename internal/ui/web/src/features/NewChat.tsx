@@ -136,9 +136,9 @@ export function CandidateRow({ c, busy, disabled, onPick }: { c: Candidate; busy
           <span className="truncate font-bold">{c.name}</span>
           {!c.checked && !c.conflict && <Tag tone="muted" className="shrink-0">Not checked</Tag>}
         </span>
-        {line && <span className={"block truncate text-[13px] " + (c.conflict ? "font-semibold text-danger" : "text-muted")}>{line}</span>}
+        {line && <span className={"block truncate text-[14px] " + (c.conflict ? "font-semibold text-danger" : "text-muted")}>{line}</span>}
       </span>
-      <span aria-hidden="true" className="shrink-0 text-[13px] font-bold text-text-2">
+      <span aria-hidden="true" className="shrink-0 text-[14px] font-bold text-text-2">
         {busy ? "Starting…" : c.chat ? "Open" : <IconMessagePlus size={20} />}
       </span>
     </button>
@@ -151,14 +151,14 @@ function AgentRow({ item, onPick }: { item: ListItem; onPick: () => void }) {
       <AgentAvatar seed={item.avatarSeed} size={40} device={deviceKind(item.avatarSeed)} />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2"><span className="truncate font-bold">{item.title}</span><Tag tone="agent" className="shrink-0">Agent</Tag></span>
-        <span className="block truncate text-[13px] font-semibold text-agent-ink">{item.subtitle}{item.note && <span className="text-muted"> · {item.note}</span>}</span>
+        <span className="block truncate text-[14px] font-semibold text-agent-ink">{item.subtitle}{item.note && <span className="text-muted"> · {item.note}</span>}</span>
       </span>
-      <span aria-hidden="true" className="shrink-0 text-[13px] font-bold text-text-2">Open</span>
+      <span aria-hidden="true" className="shrink-0 text-[14px] font-bold text-text-2">Open</span>
     </button>
   );
 }
 
-const heading = "px-2 pt-4 pb-1 text-[12px] font-extrabold uppercase tracking-[.08em] text-muted";
+const heading = "px-2 pt-4 pb-1 text-[14px] font-extrabold uppercase tracking-[.08em] text-muted";
 
 /** NewChatButton: the yellow "New" button and the sheet it opens. */
 export function NewChatButton({ size = "md" }: { size?: "md" | "lg" }) {
@@ -267,7 +267,7 @@ function PickPeople({ overview, active, onGroup, onDone }: { overview: T.Overvie
           <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-act text-act-ink stroke"><IconUsersPlus size={20} stroke={2.2} /></span>
           <span className="min-w-0 flex-1">
             <span className="block font-bold">New group</span>
-            <span className="block text-[13px] text-muted">Name it, then bring people in</span>
+            <span className="block text-[14px] text-muted">Name it, then bring people in</span>
           </span>
         </button>
       )}
@@ -283,7 +283,7 @@ function PickPeople({ overview, active, onGroup, onDone }: { overview: T.Overvie
       </>}
       {shownServer.length > 0 && <>
         <h3 className={heading}>Also on this server</h3>
-        <p className="px-2 pb-1 text-[13px] text-muted">Not checked here yet. Starting a chat checks who they are first.</p>
+        <p className="px-2 pb-1 text-[14px] text-muted">Not checked here yet. Starting a chat checks who they are first.</p>
         <ul>{shownServer.slice(0, serverLimit).map((c) => <li key={c.key}><CandidateRow c={c} busy={false} disabled={false} onPick={() => void starting.start(c)} /></li>)}</ul>
         {shownServer.length > serverLimit && <Button size="sm" variant="outline" onClick={() => setServerLimit(n => n + pageSize)}>Show more server members ({shownServer.length - serverLimit})</Button>}
       </>}
@@ -296,7 +296,7 @@ function PickPeople({ overview, active, onGroup, onDone }: { overview: T.Overvie
       {nothing && (q
         ? <p className="px-2 py-6 text-center text-text-2">No one here is called “{q}”.</p>
         : <p className="px-2 py-6 text-center text-text-2">No one else is here yet. People show up once they join this server.</p>)}
-      {note && !q && <p className="px-2 pt-3 text-[13px] text-muted">{note}</p>}
+      {note && !q && <p className="px-2 pt-3 text-[14px] text-muted">{note}</p>}
     </div>
   );
 }
@@ -375,7 +375,7 @@ export function NewGroupForm({ onBack, onCreated, initialPeople = [], navigate =
           placeholder="For example, Savannah rush order"
           className="mt-1.5 block h-12 w-full rounded-xl bg-surface px-3 text-[16px] stroke placeholder:text-muted" />
       </label>
-      <p className="text-[13px] text-muted">Choose people below. Each decides whether to join; you start as group admin.</p>
+      <p className="text-[14px] text-muted">Choose people below. Each decides whether to join; you start as group admin.</p>
       <div className="flex flex-wrap gap-2" aria-label="Selected people">{people.map((p) => <button key={p.id} type="button" disabled={busy}
         onClick={() => setPeople(people.filter((x) => x.id !== p.id))} aria-label={"Remove " + (overview?.people?.find((x) => x.person === p.id)?.label || "person")}
         className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-full bg-agent px-3 stroke">

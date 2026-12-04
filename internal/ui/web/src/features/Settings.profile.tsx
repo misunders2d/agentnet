@@ -121,7 +121,7 @@ function Rename({ person }: { person: T.PersonView }) {
 		  {person.email && <p className="mt-1 break-all text-sm text-muted">{person.email} · verified by this workspace</p>}
           <p className="mt-1 flex flex-wrap justify-center gap-1.5">
             {devices.map((d) => (
-              <span key={d.address} className="inline-flex items-center gap-1 rounded-full stroke bg-surface px-2.5 py-0.5 text-[13px] font-semibold">
+              <span key={d.address} className="inline-flex items-center gap-1 rounded-full stroke bg-surface px-2.5 py-0.5 text-[14px] font-semibold">
                 <DeviceGlyph name={d.name} size={14} />{niceDevice(d.name)}{d.this && <span className="font-normal text-muted">· this one</span>}
               </span>
             ))}
@@ -240,7 +240,7 @@ export function DevicesSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingE
                   <Tile color={d.this ? "#B5E3C4" : "#A8D8FF"} size={44}><DeviceGlyph name={d.name} size={24} /></Tile>
                   <div className="min-w-0 flex-1">
                     <p className="flex flex-wrap items-center gap-2 font-semibold">{niceDevice(d.name)} {d.this && <Tag tone="ok">This one</Tag>}</p>
-                    <p className="text-[13px] text-muted">{d.this ? "You’re using it now" : "One of your devices"}</p>
+                    <p className="text-[14px] text-muted">{d.this ? "You’re using it now" : "One of your devices"}</p>
                   </div>
                 </div>
                 <div className="mt-1 flex flex-wrap items-start justify-between gap-x-3">
@@ -256,7 +256,7 @@ export function DevicesSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingE
                   </Details>
                   {canRemove && (
                     <button type="button" onClick={() => setRemoving(d)} aria-label={"Remove " + niceDevice(d.name)}
-                      className="-mr-2 inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold text-danger hover:bg-danger-bg">
+                      className="-mr-2 inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-[14px] font-semibold text-danger hover:bg-danger-bg">
                       <IconTrash size={16} aria-hidden="true" />Remove
                     </button>
                   )}
@@ -299,8 +299,8 @@ function DeviceRequest({ link }: { link: T.LinkRequest }) {
   return (
     <section aria-label={"New device " + link.name} className="overflow-hidden rounded-2xl stroke bg-surface shadow-pop">
       <div className="flex items-center justify-between gap-3 border-b-[1.5px] border-outline bg-act px-4 py-2 text-act-ink lg:border-b">
-        <span className="rounded-md bg-surface px-2 py-0.5 text-[12px] font-bold uppercase tracking-[0.08em] text-ink stroke">Needs your OK</span>
-        <span className="text-[13px] font-semibold tnum">asked {timeOf(link.requested_at)}</span>
+        <span className="rounded-md bg-surface px-2 py-0.5 text-[14px] font-bold uppercase tracking-[0.08em] text-ink stroke">Needs your OK</span>
+        <span className="text-[14px] font-semibold tnum">asked {timeOf(link.requested_at)}</span>
       </div>
       <div className="p-4">
         <div className="flex items-center gap-3">
@@ -398,7 +398,7 @@ function LinkSheet({ open, link, error, onRetry, onClose }: {
           {page && <div className="flex justify-center"><QrCode text={link.url} label="QR code of the link for your new device" /></div>}
           <div className="flex items-start gap-3 rounded-2xl stroke bg-surface p-3">
             <IconLink size={20} className="mt-0.5 shrink-0 text-muted" aria-hidden="true" />
-            <code className="line-clamp-3 min-w-0 flex-1 select-all break-all font-mono text-[13px] leading-5" aria-label={page ? "Link" : "Code"}>{link.url}</code>
+            <code className="line-clamp-3 min-w-0 flex-1 select-all break-all font-mono text-[14px] leading-5" aria-label={page ? "Link" : "Code"}>{link.url}</code>
           </div>
           <Hint>Works once, until {timeOf(link.expires)}. Anyone with it can ask to be you, so give it only to your own device. You still approve it here.</Hint>
         </div>

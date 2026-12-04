@@ -69,7 +69,7 @@ function block(t: Tokens.Generic, mention?: RenderMention, tail?: ReactNode): Re
     case "heading": return <p className="flow-root font-display text-[1.05em] font-bold leading-snug">{inline(t.tokens || [], mention)}{tail}</p>;
     case "hr": return <hr className="border-0 border-t-[1.5px] border-current opacity-20" />;
     case "code": return (
-      <pre className="max-h-80 overflow-auto rounded-xl bg-ink/[.06] px-3 py-2 font-mono text-[13px] leading-relaxed [overflow-wrap:normal]">
+      <pre className="max-h-80 overflow-auto rounded-xl bg-ink/[.06] px-3 py-2 font-mono text-[14px] leading-relaxed [overflow-wrap:normal]">
         <code>{spoilerFallback((t as Tokens.Code).text)}</code>
       </pre>
     );

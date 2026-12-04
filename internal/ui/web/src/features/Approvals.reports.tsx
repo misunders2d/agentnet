@@ -149,8 +149,8 @@ function ReportRow({ x, host, report, o }: { x: Item; host: string; report: T.Re
       <p className="text-[15px] leading-snug"><b>{from}</b> {x.kind === "task" ? "gave it a task" : x.kind === "question" ? "asked it something" : "sent a " + kindWord(x.kind)} · {stateWords[state] || state}</p>
       <p className="pt-0.5 line-clamp-2 text-[14px] text-text-2 [overflow-wrap:anywhere]">{x.excerpt ? "“" + x.excerpt + "”" : "Its text isn’t shared with this device."}</p>
       {x.state === "needs_human" && x.excerpt && <details className="mt-2"><summary className="cursor-pointer font-semibold">{decided ? "Earlier blocker" : "Read all available detail"}</summary><p className="pt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{x.excerpt}</p></details>}
-      {state === "needs_human" && !decided && !x.actionable && !ownResolution && <p className="pt-1 text-[13px]">Open it on {deviceWords(host, o)}.</p>}
-      {x.state === "running" && !decided && <p role="status" className="pt-1 text-[13px] text-text-2">{x.blocker === "seems_stuck" ? "Seems stuck · " : "Running · "}since {new Date(typeof x.since === "number" ? x.since * 1000 : x.since).toLocaleString()}</p>}
+      {state === "needs_human" && !decided && !x.actionable && !ownResolution && <p className="pt-1 text-[14px]">Open it on {deviceWords(host, o)}.</p>}
+      {x.state === "running" && !decided && <p role="status" className="pt-1 text-[14px] text-text-2">{x.blocker === "seems_stuck" ? "Seems stuck · " : "Running · "}since {new Date(typeof x.since === "number" ? x.since * 1000 : x.since).toLocaleString()}</p>}
       {x.proposal && <details className="mt-2 text-[14px] [overflow-wrap:anywhere]">
         <summary>How this task was chosen</summary>
         <p>{deviceWords(x.proposal.asker, o)} asked: {x.proposal.question}</p>
@@ -158,7 +158,7 @@ function ReportRow({ x, host, report, o }: { x: Item; host: string; report: T.Re
         <p>{deviceWords(x.proposal.confirmed_by, o)} {x.proposal.edited ? "edited and sent this task." : "chose Do it."} This uses only their usual task approval.</p>
       </details>}
       {x.result && (
-        <p className={"mt-1 text-[13px] font-semibold " + (x.result.refused ? "text-danger" : "text-ok-ink")}>
+        <p className={"mt-1 text-[14px] font-semibold " + (x.result.refused ? "text-danger" : "text-ok-ink")}>
           {x.result.refused ? "Not applied: " + x.result.refused : "Sent from here. Now it " + (stateWords[x.result.state] || "is " + x.result.state) + " there."}
         </p>
       )}
@@ -166,7 +166,7 @@ function ReportRow({ x, host, report, o }: { x: Item; host: string; report: T.Re
         <div className="mt-2 flex flex-wrap gap-2">
           {acts.map((d, i) => <Button key={d} size="sm" variant={i === 0 ? "act" : "outline"} onClick={() => { if(d === "reply") setReplyChoice({target:replyTarget,version:replyVersion}); setPick(d); }}>{label(d, again)}</Button>)}
         </div>
-      ) : ownResolution ? <ResolveOwnRequest request={ownResolution} /> : !decided && <p className="pt-1 text-[13px] text-muted">{x.actionable ? "Nothing to decide on it right now." : "This device can’t decide it."}</p>}
+      ) : ownResolution ? <ResolveOwnRequest request={ownResolution} /> : !decided && <p className="pt-1 text-[14px] text-muted">{x.actionable ? "Nothing to decide on it right now." : "This device can’t decide it."}</p>}
       <OperatorSheet open={!!pick} decision={pick} x={x} where={deviceWords(host, o)} again={again}
         draftKey={JSON.stringify(["operator", host, report.id, x.id, x.key, x.attempt, x.state, pick])}
         onOpenChange={(v) => { if (!v) setPick(null); }}

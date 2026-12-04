@@ -31,7 +31,7 @@ export function TopicResults({ query, onCount }: { query: string; onCount: (n: n
   for (const t of hits.topics) if (!agents.has(t.peer) && removedDevice(t.peer, overview)) agents.set(t.peer, threadRow(t.peer, overview, names).title); // history, not listed
   return (
     <div className="px-2 pt-4 lg:px-1">
-      <h2 className="px-4 pb-1 text-[12px] font-extrabold uppercase tracking-[.08em] text-muted lg:px-3">
+      <h2 className="px-4 pb-1 text-[14px] font-extrabold uppercase tracking-[.08em] text-muted lg:px-3">
         Topics{hits && hits.matched > hits.topics.length ? " · " + hits.topics.length + " of " + hits.matched : ""}
       </h2>
       {failed && <p role="alert" className="px-4 text-[14px] text-danger lg:px-3">Topics couldn’t be searched: {failed} <Button size="sm" onClick={page.retry}>Try again</Button></p>}
@@ -44,11 +44,11 @@ export function TopicResults({ query, onCount }: { query: string; onCount: (n: n
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
                   <span className="min-w-0 flex-1 truncate text-[15px] font-bold">{firstLine(t.title, TOPICS.listTitle, t.renamed) || "Untitled"}</span>
-                  <time dateTime={t.lastAt} className="shrink-0 text-[12px] font-semibold text-muted tnum">{when(t.lastAt)}</time>
+                  <time dateTime={t.lastAt} className="shrink-0 text-[13px] font-semibold text-muted tnum">{when(t.lastAt)}</time>
                 </span>
                 <span className="mt-0.5 flex items-center gap-2">
                   <TopicMark t={t} />
-                  <span className="min-w-0 truncate text-[13px] text-text-2">{agents.get(t.peer) || t.peer}</span>
+                  <span className="min-w-0 truncate text-[14px] text-text-2">{agents.get(t.peer) || t.peer}</span>
                 </span>
               </span>
             </button>

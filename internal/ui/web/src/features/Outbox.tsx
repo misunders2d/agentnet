@@ -29,7 +29,7 @@ export function Outbox() {
         aria-label={attention[s] ? `${titles[s]}, ${attention[s]} ${attention[s] === 1 ? "reminder" : "reminders"} due` : undefined}
         onClick={() => store.showTab("outbox", s)}>
         {titles[s]}
-        {attention[s] > 0 && <span data-outbox-attention={s} aria-hidden="true" className="whitespace-nowrap rounded-full bg-act px-2 py-px text-[11px] text-act-ink stroke tnum">{attention[s]} due</span>}
+        {attention[s] > 0 && <span data-outbox-attention={s} aria-hidden="true" className="whitespace-nowrap rounded-full bg-act px-2 py-px text-[13px] text-act-ink stroke tnum">{attention[s]} due</span>}
       </Button>)}
     </nav>
     {current === "scheduled" ? overview?.schedules

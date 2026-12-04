@@ -4,6 +4,19 @@
 /* The skin layer: tokens, theme and part styles (skin/README.md). */
 @import "./skin/theme.css";
 
+/* Compact targets only where every pointer is fine: a hybrid with any touch
+   input keeps 44px (CONTRACTS.md, Access). */
+@custom-variant fine-only (@media (pointer: fine) and (not (any-pointer: coarse)));
+
+/* Kit roles with defaults (skin/README.md, "Kit roles"): an overlay's
+   theme.css may set them (unlayered, so its values win over these layered
+   defaults); one that leaves them out keeps working. */
+@theme inline {
+  --color-on-danger: var(--an-on-danger);
+  --color-on-agent-fill: var(--an-on-agent-fill);
+  --color-title-stripe: var(--an-title-stripe);
+}
+
 /* Existing Drive widgets inherit Comic's theme and fit narrow sheets. */
 .drive-space .drive-error { color: var(--an-danger); }
 .drive-space pre { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -14,8 +27,24 @@
      vh/dvh for the frame, and the app between root and frame fills it. */
   .an-root { height: 100%; background: var(--an-canvas); color: var(--an-ink); font-family: --theme(--font-sans); font-size: 16px; line-height: 1.45;
     -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; -webkit-text-size-adjust: 100%; }
+  /* Theme previews (skin README, "Theme previews"): fixed swatches for a skin
+     whose theme.css has no [data-theme-preview] selectors; a skin's own
+     (unlayered) selectors override these. */
+  .an-root [data-theme-preview=light] { --an-canvas: #FFF8EC; --an-theirs: #FFFFFF; --an-mine: #FFF0B8; --an-agent: #EEEAFF; --an-outline: #1B1530; }
+  .an-root [data-theme-preview=dark] { --an-canvas: #15111E; --an-theirs: #241E33; --an-mine: #3B3317; --an-agent: #2B2452; --an-outline: #5A5075; }
+  .an-root {
+    --an-on-danger: #FFFFFF;                 /* text on a danger fill (count badges) */
+    --an-on-agent-fill: var(--an-ink);       /* text on a selected agent-fill card */
+    --an-title-stripe: var(--an-act);        /* the highlighter under screen titles */
+  }
+  .an-root[data-theme=dark] {
+    --an-on-danger: var(--an-on-fill);
+    --an-title-stripe: color-mix(in srgb, var(--an-act) 35%, transparent);
+  }
   .an-app { height: 100%; }
-  @media (min-width: 1024px) { .an-root { font-size: 15px; } }
+  /* Short headings balance their lines; prose avoids a lone last word. */
+  :where(h1, h2, h3) { text-wrap: balance; }
+  :where(p, [data-part=bubble]) { text-wrap: pretty; }
   :focus-visible { outline: 3px solid var(--an-agent-ink); outline-offset: 2px; border-radius: 6px; }
   ::selection { background: var(--an-act); color: var(--an-act-ink); }
   button, [role=button] { cursor: pointer; }

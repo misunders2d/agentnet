@@ -32,7 +32,7 @@ export function ApprovalCard({ message, dm, thread, compact, content }: { messag
   const o = useStore(store, (s) => s.overview);
   const dismiss = useStore(store, () => store.pendingDismiss(message, dm || thread));
   const names = useAgentNames();
-  if (dismiss) return <p role="status" data-dismiss-pending className="mx-auto py-2 text-center text-[13px] text-muted">
+  if (dismiss) return <p role="status" data-dismiss-pending className="mx-auto py-2 text-center text-[14px] text-muted">
     {dismiss.saved ? "Marked as handled. No reply was sent." : "Marking as handled…"}
   </p>;
   if ((message.actions || []).includes("do_it")) return <ProposalConfirmation m={message}/>;
@@ -48,8 +48,8 @@ export function ApprovalCard({ message, dm, thread, compact, content }: { messag
         className="w-full rounded-xl border border-outline/20 bg-surface">
         <summary className="min-h-11 cursor-pointer px-3 py-2.5 text-[14px]">
           <span className="font-semibold">{agent.name} · {label}</span>
-          <span className="ml-2 text-[13px] text-muted">Show details</span>
-          <span className="block truncate text-[13px] text-text-2">{firstLine(requestText(message), 100)}</span>
+          <span className="ml-2 text-[14px] text-muted">Show details</span>
+          <span className="block truncate text-[14px] text-text-2">{firstLine(requestText(message), 100)}</span>
         </summary>
         <div className="p-2">{content}{card}</div>
       </details>;
@@ -61,7 +61,7 @@ export function ApprovalCard({ message, dm, thread, compact, content }: { messag
   if (outcome === "resolved" && result) return (
     <details data-request-result className="w-full rounded-xl border border-outline/20 bg-surface">
       <summary className="min-h-11 cursor-pointer px-3 py-2.5 text-[14px] font-semibold">{myAgent(message, names, o, dm).name} · Request closed · Original result</summary>
-      <div className="border-t border-outline/20 p-4"><p className="mb-2 text-[13px] font-semibold">{firstLine(requestText(message), 140)}</p><Markdown text={requestResultText(result)} /></div>
+      <div className="border-t border-outline/20 p-4"><p className="mb-2 text-[14px] font-semibold">{firstLine(requestText(message), 140)}</p><Markdown text={requestResultText(result)} /></div>
     </details>
   );
   if (waitsElsewhere(message)) return <WaitingLine m={message} o={o} />;
@@ -89,7 +89,7 @@ function ProposalConfirmation({m}: {m: Req}) {
  return <>
  <div className="rounded-2xl bg-agent px-4 py-3 text-agent-ink stroke" data-proposal-confirm>
   <p className="font-semibold">Suggested task</p>
-  <p className="pt-1 text-[13px]">Send this exact suggestion to the same agent, or change it first. Its owner’s task permissions apply.</p>
+  <p className="pt-1 text-[14px]">Send this exact suggestion to the same agent, or change it first. Its owner’s task permissions apply.</p>
   <div className="mt-3 flex flex-wrap gap-2">
    <Button variant="act" disabled={busy} onClick={()=>void confirm()}>{busy ? "Sending…" : "Do it"}</Button>
    <Button variant="ghost" disabled={busy} onClick={()=>{setError("");setEdit({id:m.id,original:m.body,body:m.body});}}>Change…</Button>
@@ -100,7 +100,7 @@ function ProposalConfirmation({m}: {m: Req}) {
   {error && <p role="alert" className="mb-3 text-danger">{error}</p>}
   <label className="mt-3 block font-semibold" htmlFor={"proposal-edit-"+m.id}>Task to send</label>
   <textarea id={"proposal-edit-"+m.id} autoFocus rows={10} className="mt-2 w-full resize-y rounded-xl border border-hairline bg-surface p-3 text-ink" value={choice?.body||""} disabled={busy} onChange={e=>setEdit(old=>old?{...old,body:e.target.value}:old)} />
-  <p className="mt-2 text-[13px] text-muted">Revised tasks use the agent’s normal task permissions and may need approval.</p>
+  <p className="mt-2 text-[14px] text-muted">Revised tasks use the agent’s normal task permissions and may need approval.</p>
   <details className="mt-3"><summary className="cursor-pointer py-2 underline">Original suggestion</summary><p className="whitespace-pre-wrap break-words">{choice?.original}</p></details>
  </Sheet>
  </>;
@@ -118,7 +118,7 @@ function WaitingLine({ m, o }: { m: Req; o: T.Overview | null }) {
       <span className="grid size-9 shrink-0 place-items-center rounded-full bg-act/25 text-approval-ink" aria-hidden="true"><IconClock size={20} stroke={2} /></span>
       <div className="min-w-0">
         <p className="font-semibold leading-snug">Waiting for {who}</p>
-        <p className="tnum text-[13px] text-muted">{[delivered, since].filter(Boolean).join(" · ")}</p>
+        <p className="tnum text-[14px] text-muted">{[delivered, since].filter(Boolean).join(" · ")}</p>
       </div>
     </div>
   );
@@ -195,7 +195,7 @@ function OwnerCard({ m, dm, thread, o, names, phase }: Props) {
   return (
     <section className="mx-auto flex w-full max-w-[560px] flex-col items-center gap-2" aria-labelledby={"appr-" + m.id}>
       {phase === "decide" && (
-        <p className="inline-flex max-w-full items-center gap-1.5 rounded-full border-[1.5px] border-ink/20 bg-surface px-3 py-1.5 text-[13px] font-semibold text-text-2">
+        <p className="inline-flex max-w-full items-center gap-1.5 rounded-full border-[1.5px] border-ink/20 bg-surface px-3 py-1.5 text-[14px] font-semibold text-text-2">
           <IconBolt size={15} className="shrink-0 fill-act text-approval-ink" aria-hidden="true" />
           <span className="truncate">{named ? agent + " is your agent, so this waits for you" : "This is for your agent, so it waits for you"}</span>
         </p>
@@ -221,7 +221,7 @@ function OwnerCard({ m, dm, thread, o, names, phase }: Props) {
 
         {phase === "stopped" && said ? (
           <div role="region" aria-label="Your agent says" tabIndex={-1} className="mx-4 mt-3 rounded-xl bg-agent px-3.5 py-2.5 text-agent-ink">
-            <p className="text-[13px] font-bold">{capital(agent) + " says"}</p>
+            <p className="text-[14px] font-bold">{capital(agent) + " says"}</p>
             <Markdown className="pt-0.5 text-ink" text={said} />
           </div>
         ) : null}
@@ -251,7 +251,7 @@ function OwnerCard({ m, dm, thread, o, names, phase }: Props) {
             {can("reply") && replyHere && <TextButton onClick={reply} icon={<IconArrowBackUp size={18} />}>Answer it yourself</TextButton>}
             {can("accept_always") && <TextButton onClick={() => setSheet("always")} disabled={!!busy}>{named ? "Always allow " + asker.name + " → " + agent + "…" : "Always allow tasks from " + asker.name + "…"}</TextButton>}
             {can("approve") && <TextButton onClick={() => setSheet("approve")} disabled={!!busy}>Approve {permissionName}…</TextButton>}
-            {!can("decline") && <p className="px-1 pt-1 text-[13px] text-muted">If you don’t allow it, nothing runs.</p>}
+            {!can("decline") && <p className="px-1 pt-1 text-[14px] text-muted">If you don’t allow it, nothing runs.</p>}
           </>}
           {phase === "stopped" && <>
             {can("accept") && <Button variant="act" size="lg" icon={<IconRefresh size={20} />} disabled={!!busy} onClick={allow}>{busy === "accept" ? "Starting…" : "Run it again"}</Button>}
@@ -264,7 +264,7 @@ function OwnerCard({ m, dm, thread, o, names, phase }: Props) {
         </div>
 
         {phase === "decide" && (
-          <p className="flex items-center gap-2 border-t-[1.5px] border-ink/10 px-4 py-2.5 text-[13px] font-medium text-text-2">
+          <p className="flex items-center gap-2 border-t-[1.5px] border-ink/10 px-4 py-2.5 text-[14px] font-medium text-text-2">
             <IconLock size={16} className="shrink-0 text-ink" aria-hidden="true" />Only you can approve this. Typing in chat can’t approve it.
           </p>
         )}
@@ -327,7 +327,7 @@ function Face({ name, sub, agent, children }: { name: string; sub: string; agent
     <div className="flex min-w-0 flex-col items-center text-center">
       {children}
       <p className="pt-1.5 text-[15px] font-bold leading-tight text-balance [overflow-wrap:anywhere]">{name}</p>
-      {sub && <p className={"text-[13px] font-semibold leading-snug " + (agent ? "text-agent-ink" : "text-muted")}>{sub}</p>}
+      {sub && <p className={"text-[14px] font-semibold leading-snug " + (agent ? "text-agent-ink" : "text-muted")}>{sub}</p>}
     </div>
   );
 }
@@ -362,7 +362,7 @@ function Fact({ icon, k, children }: { icon: ReactNode; k: string; children: Rea
   return (
     <div className="grid grid-cols-[20px_64px_minmax(0,1fr)] items-start gap-x-2 border-b-2 border-dashed border-ink/15 py-2">
       <span className="mt-0.5 text-text-2" aria-hidden="true">{icon}</span>
-      <dt className="pt-0.5 text-[12px] font-extrabold uppercase tracking-[0.05em] text-muted">{k}</dt>
+      <dt className="pt-0.5 text-[14px] font-extrabold uppercase tracking-[0.05em] text-muted">{k}</dt>
       <dd className="text-[15px] font-medium leading-snug [overflow-wrap:anywhere]">{children}</dd>
     </div>
   );
@@ -375,7 +375,7 @@ function FullText({ text, long, files }: { text: string; long: boolean; files: n
   return (
     <>
       <span className={"whitespace-pre-wrap " + (all ? "" : "line-clamp-4")}>{text}</span>
-      {fileWords && <span className="mt-1 block text-[13px] text-muted">{fileWords}</span>}
+      {fileWords && <span className="mt-1 block text-[14px] text-muted">{fileWords}</span>}
       <button type="button" onClick={() => setAll(!all)} className="-ml-1 mt-0.5 min-h-11 rounded-lg px-1 text-[14px] font-bold text-agent-ink underline underline-offset-2">
         {all ? "Show less" : "Show all of it"}
       </button>

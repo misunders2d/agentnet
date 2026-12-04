@@ -136,7 +136,7 @@ function List({ selected, onPick, rows, title, desktop }: { selected?: Id; onPic
           className="press mb-4 flex w-full items-center gap-3 rounded-2xl stroke bg-act p-3 text-left text-act-ink shadow-pop">
           <Tile color="#FFFFFF" size={44}><DeviceGlyph name={requests[0].name} size={24} /></Tile>
           <span className="min-w-0 flex-1">
-            <span className="block text-[12px] font-bold uppercase tracking-[0.08em]">Needs your OK</span>
+            <span className="block text-[14px] font-bold uppercase tracking-[0.08em]">Needs your OK</span>
             <span className="line-clamp-2 block font-semibold leading-snug">{requests.length === 1 ? "“" + requests[0].name + "” asks to join as you" : requests.length + " devices ask to join as you"}</span>
           </span>
           <span className="grid size-10 shrink-0 place-items-center rounded-full bg-on-fill text-white"><IconChevronRight size={20} aria-hidden="true" /></span>
@@ -168,7 +168,7 @@ function ProfileRow({ o, selected, onPick, rowRef, desktop }: { o: T.Overview | 
       <PersonAvatar name={p?.label || "You"} seed={p?.person || o?.me.address || "me"} size={desktop ? 40 : 48} />
       <span className="min-w-0 flex-1">
         <span className={"block truncate font-display font-bold leading-tight " + (desktop ? "text-[18px]" : "text-[20px]")}>{p ? p.label : "You"}</span>
-        <span className={"block truncate text-[13px] " + (p || !o ? "text-muted" : "font-semibold text-agent-ink")}>{sub}</span>
+        <span className={"block truncate text-[14px] " + (p || !o ? "text-muted" : "font-semibold text-agent-ink")}>{sub}</span>
       </span>
       <IconChevronRight size={20} className="shrink-0 text-muted" aria-hidden="true" />
     </button>
@@ -181,14 +181,14 @@ function summary(id: RowId, o: T.Overview | null, workspace: string, theme: Them
     case "devices": {
       const n = o.person ? devicesOf(o.person).length : 0;
       const asks = pendingLinks(o).length;
-      if (asks) return <span className="rounded-full bg-act px-2 py-0.5 text-[12px] font-bold text-act-ink stroke tnum">{asks} new</span>;
+      if (asks) return <span className="rounded-full bg-act px-2 py-0.5 text-[13px] font-bold text-act-ink stroke tnum">{asks} new</span>;
       return n ? String(n) : null;
     }
     case "assistant": return o.me.responder ? harnessName(o.me.responder) : "You answer";
     case "notifications": return <NotificationSummary n={o.notify} />;
     case "appearance": return themeWords[theme];
     case "workspaces": return workspace;
-    case "about": return o.release ? <span className="rounded-full bg-agent px-2 py-0.5 text-[12px] font-bold text-agent-ink">Update</span> : o.version;
+    case "about": return o.release ? <span className="rounded-full bg-agent px-2 py-0.5 text-[14px] font-bold text-agent-ink">Update</span> : o.version;
     default: return null;
   }
 }
@@ -207,7 +207,7 @@ function Row({ id, o, selected, desktop, first, onPick, rowRef }: { id: RowId; o
       className={"flex w-full items-center gap-3 px-3 text-left " + (desktop ? "min-h-12 py-1.5 " : "min-h-14 py-2 ") + look}>
       <Tile color={s.color}>{s.icon}</Tile>
       <span className="min-w-0 flex-1 truncate font-semibold">{s.label}</span>
-      {value != null && <span className="max-w-[45%] shrink-0 truncate text-[13px] text-muted tnum">{value}</span>}
+      {value != null && <span className="max-w-[45%] shrink-0 truncate text-[14px] text-muted tnum">{value}</span>}
       <IconChevronRight size={18} className="shrink-0 text-muted" aria-hidden="true" />
     </button>
   );

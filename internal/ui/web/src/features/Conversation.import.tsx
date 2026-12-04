@@ -85,18 +85,18 @@ export function ContributeHistory({ dm, ids, names, onClose, onDone }: {
         : <Button variant="act" disabled={busy || !target || !ids.length || !!problem || topic === "new" && !title.trim()} onClick={() => void prepare()}>{busy ? "Checking…" : "Review history and audience"}</Button>}
     </div>}>
     {creating ? <NewGroupForm navigate={false} onBack={() => setCreating(false)} onCreated={id => { setCreating(false); void selectGroup(id); }} /> : <div className="space-y-4">
-      <p className="text-[13px] text-muted">Share a copy attributed to its original speakers. The original chat stays intact. Old questions and tasks are shared as context and do not run.</p>
+      <p className="text-[14px] text-muted">Share a copy attributed to its original speakers. The original chat stays intact. Old questions and tasks are shared as context and do not run.</p>
       {review ? <>
         <p className="font-semibold">Share with “{target?.title || "Selected group"}”</p>
         <section aria-label="Reviewed audience" className="rounded-xl bg-surface p-3 stroke">
           <p className="font-semibold">Who can receive this history</p>
-          <ul className="mt-2 max-h-40 overflow-auto space-y-1 text-[13px]">{audience.map((a, i) => <li key={i}>{audienceLabel(a)} · {a.role}{a.topic ? " · selected topic" : ""}</li>)}</ul>
-          <p className="mt-2 text-[13px] text-muted">Pending invitees are not included. Later access follows the group’s normal invitations.</p>
+          <ul className="mt-2 max-h-40 overflow-auto space-y-1 text-[14px]">{audience.map((a, i) => <li key={i}>{audienceLabel(a)} · {a.role}{a.topic ? " · selected topic" : ""}</li>)}</ul>
+          <p className="mt-2 text-[14px] text-muted">Pending invitees are not included. Later access follows the group’s normal invitations.</p>
         </section>
         <details open className="rounded-xl bg-surface p-3 stroke"><summary className="cursor-pointer font-semibold">History to share ({review.items.length})</summary>
           <div className="mt-2 max-h-64 overflow-auto"><Markdown text={review.body} /></div>
         </details>
-        {review.items.flatMap(item => (item.files || []).filter(f => f.selected).map(f => <p key={item.id + ":" + f.index} className="text-[13px]">{f.name} · {f.available ? "included" : "unavailable"}</p>))}
+        {review.items.flatMap(item => (item.files || []).filter(f => f.selected).map(f => <p key={item.id + ":" + f.index} className="text-[14px]">{f.name} · {f.available ? "included" : "unavailable"}</p>))}
         {!locked && <Button variant="ghost" disabled={busy} onClick={() => setReview(null)}>Change selection or destination</Button>}
       </> : <fieldset disabled={busy} className="space-y-3">
         <label className="block font-semibold">Destination group<select value={destination} onChange={e => void selectGroup(e.target.value)} className="mt-1 h-12 w-full rounded-xl bg-surface px-3 stroke">
@@ -109,7 +109,7 @@ export function ContributeHistory({ dm, ids, names, onClose, onDone }: {
           <option value="">Main flow</option><option value="new">A new topic</option>{(target.topics || []).filter(t => t.state === "active").map(t => <option key={t.id} value={t.id}>{t.title || "Untitled topic"}</option>)}
         </select></label>}
         {topic === "new" && <label className="block font-semibold">New topic name<input value={title} onChange={e => setTitle(e.target.value)} maxLength={TOPICS.titleMax} className="mt-1 h-12 w-full rounded-xl bg-surface px-3 stroke" /></label>}
-        {files.map(f => <label key={f.key} className="flex min-h-11 items-center gap-2 text-[13px]"><input type="checkbox" disabled={!f.openable} checked={chosen.has(f.key)} onChange={e => {const checked = e.target.checked; setChosen(s => {const next = new Set(s); if (checked) next.add(f.key); else next.delete(f.key); return next;});}} />{f.name}{!f.openable && " · unavailable; not shared"}</label>)}
+        {files.map(f => <label key={f.key} className="flex min-h-11 items-center gap-2 text-[14px]"><input type="checkbox" disabled={!f.openable} checked={chosen.has(f.key)} onChange={e => {const checked = e.target.checked; setChosen(s => {const next = new Set(s); if (checked) next.add(f.key); else next.delete(f.key); return next;});}} />{f.name}{!f.openable && " · unavailable; not shared"}</label>)}
       </fieldset>}
       {(error || problem) && <p role="alert" className="text-danger">{error || problem}</p>}
     </div>}

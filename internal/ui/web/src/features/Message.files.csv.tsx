@@ -17,13 +17,13 @@ export function CsvView({ preview }: { preview: CsvPreview }) {
   const [head, ...body] = rows;
   return (
     <div className="space-y-2">
-      <p role="status" className="text-[13px] text-muted tnum">
+      <p role="status" className="text-[14px] text-muted tnum">
         {moreRows ? "Showing the first " + body.length + " rows." : body.length === 1 ? "1 row." : body.length + " rows."}
         {moreColumns && " Showing the first " + CSV_COLUMNS + " columns."}
         {(moreRows || moreColumns) && " Download for the whole file."}
       </p>
       <div className="max-h-[60dvh] overflow-auto rounded-xl border border-outline/25">
-        <table data-csv-table="" className="min-w-full border-collapse text-left text-[13px]">
+        <table data-csv-table="" className="min-w-full border-collapse text-left text-[14px]">
           <thead className="sticky top-0 bg-sunken">
             <tr>{cells(head).map((c, i) => <th key={i} scope="col" className="whitespace-pre border-b border-outline/25 px-2.5 py-1.5 font-semibold">{c}</th>)}</tr>
           </thead>

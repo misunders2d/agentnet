@@ -45,8 +45,8 @@ export function NativeRequest({ n, report, result }: { n: T.NativeRequest; repor
   return <section aria-label="Codex native request" className="space-y-3 rounded-xl border border-approval-ink/30 bg-surface p-3">
     <p className="font-bold">Codex native request</p>
     <p className="text-[14px] text-text-2">Your Codex setup asks for this permission or input. Your response continues this same pending operation, with your native settings unchanged.</p>
-    {n.cwd && <p className="text-[13px] [overflow-wrap:anywhere]">Working folder: {n.cwd}</p>}
-    {n.operation && <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-sunken p-2 text-[13px] [overflow-wrap:anywhere]">{n.operation}</pre>}
+    {n.cwd && <p className="text-[14px] [overflow-wrap:anywhere]">Working folder: {n.cwd}</p>}
+    {n.operation && <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-sunken p-2 text-[14px] [overflow-wrap:anywhere]">{n.operation}</pre>}
     {n.reason && <p className="whitespace-pre-wrap text-[14px] [overflow-wrap:anywhere]">{n.reason}</p>}
     {n.unsupported && <p role="status" className="text-[14px] [overflow-wrap:anywhere]">{n.unsupported}</p>}
     {(n.questions || []).map(q => <label key={q.id} className="block space-y-1 text-[14px]">
@@ -66,7 +66,7 @@ export function NativeRequest({ n, report, result }: { n: T.NativeRequest; repor
     <div className="flex flex-wrap gap-2">{(n.choices || []).map(choice => <Button key={choice} size="sm" variant={choice === "allow" || choice === "submit" ? "act" : "outline"} disabled={disabled || !!prepared.current && prepared.current.choice !== choice || choice === "submit" && !formReady} onClick={() => void submit(choice)}>
       {busy ? "Sending…" : prepared.current?.choice === choice && !sent ? "Retry response" : ({ allow: "Allow this action", deny: "Deny this action", cancel: "Cancel", submit: "Send native answer" } as Record<string, string>)[choice] || choice}
     </Button>)}</div>
-    {(expired || sent || decided) && <p role="status" className="text-[13px]">{expired ? "This native request has expired. No response can be applied to it." : "Response saved. The host will report the native result; saved does not mean completed."}</p>}
-    {result?.refused && <p role="alert" className="text-[13px] text-danger">Not applied: {result.refused}</p>}
+    {(expired || sent || decided) && <p role="status" className="text-[14px]">{expired ? "This native request has expired. No response can be applied to it." : "Response saved. The host will report the native result; saved does not mean completed."}</p>}
+    {result?.refused && <p role="alert" className="text-[14px] text-danger">Not applied: {result.refused}</p>}
   </section>;
 }

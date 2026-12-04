@@ -18,7 +18,7 @@ export function RequestFrame({ tone, label, at, children, labelledBy }: { tone: 
   return (
     <article aria-labelledby={labelledBy} data-part="request" data-tone={tone} className={"fade-in w-full overflow-hidden rounded-2xl bg-surface stroke " + (tone === "quiet" ? "" : "shadow-pop")}>
       <header className={"flex items-center justify-between gap-3 border-b-[1.5px] border-outline px-3.5 py-2 " + bands[tone]}>
-        <span className={"inline-flex h-6 -rotate-2 items-center gap-1.5 rounded-md stroke px-2 text-[11px] font-extrabold uppercase tracking-[0.07em] " + (tone === "act" ? "bg-surface text-ink" : "bg-surface")}>
+        <span className={"inline-flex h-6 -rotate-2 items-center gap-1.5 rounded-md stroke px-2 text-[14px] font-extrabold uppercase tracking-[0.07em] " + (tone === "act" ? "bg-surface text-ink" : "bg-surface")}>
           {tone === "work" && <span className="flex gap-0.5" aria-hidden="true"><i className="working-dot size-1 rounded-full bg-current" /><i className="working-dot size-1 rounded-full bg-current" /><i className="working-dot size-1 rounded-full bg-current" /></span>}
           {label}
         </span>

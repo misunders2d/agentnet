@@ -73,6 +73,9 @@ export const MessageView = memo(function MessageView(p: MessageProps) {
 function Bubble({ m, ctx, all, first = true, last = true, status, compact, grouped, targets, selectedIds, outcomeOnly, readOnly, onJump, selecting, selected, onSelect, tabStop, onEntryFocus, formatTime = stampOf }: MessageProps) {
   const store = useApp();
   const wide = useWide();
+  // A phone width never draws the bordered "•••" beside each message (owner,
+  // 2026-12-04; CSS below sm): long-press, right-click and the focusable
+  // hidden button stay.
   const hoverPointer = useHoverPointer();
   const who = whoWrote(m, ctx);
   // Sheets and menus mount on first use: a long conversation keeps none of them around unopened.
@@ -85,6 +88,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   // leaving or a redraw while it opens (macOS WKWebView) must not unmount or close it.
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
+  const gutter = hoverPointer && !editing && !wide; // room for the "•••" from sm up
   const [remind, setRemind] = useState<boolean | null>(null);
   const [assign, setAssign] = useState<boolean | null>(null);
   const [report, setReport] = useState<boolean | null>(null);
@@ -167,27 +171,27 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           {who.agent ? <AgentAvatar seed={who.seed} size={32} guest={who.guest} device={who.device} /> : <PersonAvatar name={who.name} seed={who.seed} size={32} guest={who.guest} />}
         </span>
       )}
-      {link && <button type="button" className="mb-1 block max-w-full truncate text-left text-[13px] text-muted" onClick={()=>onJump?.(request!.id)}>↳ {m.kind==="message"?"update on":"answer to"} {plain(maskSpoilers(shownText(request!))).split("\n")[0]}</button>}
-      {!grouped && m._local && <div className="text-xs text-muted" role="status" data-local-send={m._failed ? "stopped" : "waiting"}>{sendFailure(m.state_text, ctx.overview?.role === "admin")?.reason || m.state_text}<LocalSendActions m={m} /></div>}
-      {!grouped && !m.deleted && !isThreadMsg(m) && isRequest(m) && m.pid && <p className="mb-1 text-[13px]" data-agent-recipient title={m.pid}>To {mention("agent", m.pid, agentOf(ctx, m.pid) ? agentLabel(agentOf(ctx, m.pid)!, ctx) : "agent")}</p>}
-      {!m.deleted && approved && <p className="mb-1 text-[13px] text-muted" data-proposal-provenance>{m.proposal?.edited ? (who.mine ? "You edited and sent this task" : "Edited and sent this task") : (who.mine ? "You approved this task" : "Approved this task")} · suggested by {!isThreadMsg(m) && agentOf(ctx, m.pid) ? agentLabel(agentOf(ctx, m.pid)!, ctx) : "the agent"}</p>}
+      {link && <button type="button" className="mb-1 block max-w-full truncate text-left text-[14px] text-muted" onClick={()=>onJump?.(request!.id)}>↳ {m.kind==="message"?"update on":"answer to"} {plain(maskSpoilers(shownText(request!))).split("\n")[0]}</button>}
+      {!grouped && m._local && <div className="text-[14px] text-muted" role="status" data-local-send={m._failed ? "stopped" : "waiting"}>{sendFailure(m.state_text, ctx.overview?.role === "admin")?.reason || m.state_text}<LocalSendActions m={m} /></div>}
+      {!grouped && !m.deleted && !isThreadMsg(m) && isRequest(m) && m.pid && <p className="mb-1 text-[14px]" data-agent-recipient title={m.pid}>To {mention("agent", m.pid, agentOf(ctx, m.pid) ? agentLabel(agentOf(ctx, m.pid)!, ctx) : "agent")}</p>}
+      {!m.deleted && approved && <p className="mb-1 text-[14px] text-muted" data-proposal-provenance>{m.proposal?.edited ? (who.mine ? "You edited and sent this task" : "Edited and sent this task") : (who.mine ? "You approved this task" : "Approved this task")} · suggested by {!isThreadMsg(m) && agentOf(ctx, m.pid) ? agentLabel(agentOf(ctx, m.pid)!, ctx) : "the agent"}</p>}
       {!compact && quote && <ReplyQuote parent={parent} ctx={ctx} onJump={onJump} />}
       {filesFirst && <MessageFiles m={m} who={who} className="" />}
       {editing ? <EditBox m={m} ctx={ctx} wide={wide} onDone={() => setEditing(false)} />
         : m.deleted ? <p className="flow-root italic text-muted">{m._change?.status === "pending" ? "Deleting message…" : "Message deleted"}{time}</p>
           : approved ? <>
-            {proposal && !proposal.deleted && onJump && <button type="button" className="block min-h-11 text-left text-[13px] underline" onClick={() => onJump(proposal.id)}>View proposal</button>}
+            {proposal && !proposal.deleted && onJump && <button type="button" className="block min-h-11 text-left text-[14px] underline" onClick={() => onJump(proposal.id)}>View proposal</button>}
             <details data-approved-task-text>
-              <summary className="min-h-11 cursor-pointer py-2.5 text-[13px] underline">Approved task text</summary>
+              <summary className="min-h-11 cursor-pointer py-2.5 text-[14px] underline">Approved task text</summary>
               <Markdown text={m.body} mention={mention} spoilers="reveal" />
-              {m.edited && <><p className="mt-2 text-[13px] text-muted">Edited message</p><Markdown text={shownText(m)} mention={mention} spoilers="reveal" /></>}
+              {m.edited && <><p className="mt-2 text-[14px] text-muted">Edited message</p><Markdown text={shownText(m)} mention={mention} spoilers="reveal" /></>}
             </details>
             <div className="flow-root">{time}</div>
           </> : !compact && forward ? <Forwarded items={forward} ctx={ctx} mention={mention} tail={time} formatTime={formatTime} />
           : !compact && text ? <Markdown text={text} mention={mention} tail={time} spoilers="reveal" className={filesFirst ? "mt-1.5" : undefined} />
             : null}
       {!filesFirst && !m.deleted && !editing && <MessageFiles m={m} who={who} />}
-      {m._change && <p role="status" className="mt-1 text-xs text-muted" data-message-change={m._change.status}>
+      {m._change && <p role="status" className="mt-1 text-[14px] text-muted" data-message-change={m._change.status}>
         {m._change.status === "failed" ? <>{m._change.action === "edit" ? "Edit" : "Deletion"} couldn’t be confirmed. {m._change.error}
           {m._change.action === "edit" && can.edit && <button type="button" className="ml-2 min-h-11 underline" onClick={() => setEditing(true)}>Edit again</button>}
           {m._change.action === "edit" && <button type="button" className="ml-2 min-h-11 underline" onClick={() => discardEditDraft(store, m, ctx)}>Discard edit</button>}</>
@@ -220,29 +224,28 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           <span className="absolute left-4 top-1/2 grid size-9 -translate-y-1/2 place-items-center rounded-full bg-surface stroke" aria-hidden="true"
             style={{ opacity: Math.min(1, touch.dx / 64) }}><IconArrowBackUp size={18} /></span>
         )}
-        <div className={"flex min-w-0 flex-col " + (who.mine ? "items-end " : "ml-10 items-start ") + (editing ? "w-full" : who.mine ? "max-w-[85%] lg:max-w-[var(--an-bubble-max,70%)]" : "max-w-[calc(100%-3rem)] sm:max-w-[80%] lg:max-w-[var(--an-bubble-max,70%)]")}
-          style={{ ...(touch.dx ? { transform: "translateX(" + touch.dx + "px)" } : {}),
-            ...(!editing && !wide && hoverPointer ? { maxWidth: "calc(100% - " + (who.mine ? "3rem" : "5.5rem") + ")" } : {}) }}>
+        <div className={"flex min-w-0 flex-col " + (who.mine ? "items-end " : "ml-10 items-start ") + (editing ? "w-full" : who.mine ? "max-w-[85%] " + (gutter ? "sm:max-w-[calc(100%-3rem)] " : "") + "lg:max-w-[var(--an-bubble-max,70%)]" : "max-w-[calc(100%-3rem)] " + (gutter ? "sm:max-w-[calc(100%-5.5rem)] " : "sm:max-w-[80%] ") + "lg:max-w-[var(--an-bubble-max,70%)]")}
+          style={touch.dx ? { transform: "translateX(" + touch.dx + "px)" } : undefined}>
           {first && !who.mine && <NameLine m={m} who={who} />}
-          {first && who.mine && excerpt(m) && <span className="mb-1 text-[13px] text-muted">From before you joined</span>}
-          {first && who.mine && !excerpt(m) && who.sub && <span className="mb-1 pr-1 text-[13px] text-muted">You · {who.sub}</span>}
+          {first && who.mine && excerpt(m) && <span className="mb-1 text-[14px] text-muted">From before you joined</span>}
+          {first && who.mine && !excerpt(m) && who.sub && <span className="mb-1 pr-1 text-[14px] text-muted">You · {who.sub}</span>}
           {!compact && !terminal && body}
-          {grouped && !targets && m._local && <div className="mt-1 text-[13px] text-muted" role="status" data-local-send={m._failed ? "stopped" : "waiting"}>
+          {grouped && !targets && m._local && <div className="mt-1 text-[14px] text-muted" role="status" data-local-send={m._failed ? "stopped" : "waiting"}>
             {requestLabel(m, ctx)} · {sendFailure(m.state_text, ctx.overview?.role === "admin")?.reason || m.state_text}
             <LocalSendActions m={m} />
           </div>}
           {!outcomeOnly && <Reactions m={m} ctx={ctx} can={can.react} wide={wide} />}
           {!targets && !m._local && <Under m={m} ctx={ctx} all={all} who={who} status={!!status} answer={answer} onDetails={acts.details} onJump={onJump} />}
-          {compact && live && !selecting && <button type="button" className="min-h-11 px-1 text-[13px] underline"
+          {compact && live && !selecting && <button type="button" className="min-h-11 px-1 text-[14px] underline"
             aria-label={"Actions for " + requestLabel(m, ctx)} onClick={() => setSheet(true)}>Actions</button>}
           {reminder && !selecting && <ReminderLine r={reminder} m={remindable} />}
           {live && !selecting && <ReminderChangeStatus message={m.id} />}
         </div>
         {!outcomeOnly && !wide && (live || attention) && !selecting && (
           <button type="button" aria-label={hoverPointer ? "More actions" : "Message actions"} onClick={() => setSheet(true)} className={hoverPointer
-            ? "ml-1 inline-flex min-h-11 shrink-0 self-end items-center rounded-full bg-surface px-2 stroke"
+            ? "ml-1 inline-flex min-h-11 shrink-0 self-end items-center rounded-full bg-surface px-2 stroke max-sm:sr-only max-sm:min-h-0 max-sm:focus:not-sr-only max-sm:focus:absolute max-sm:focus:right-2 max-sm:focus:top-0 max-sm:focus:min-h-11 max-sm:focus:px-3 max-sm:focus:stroke"
             : "sr-only focus:not-sr-only focus:absolute focus:right-2 focus:top-0 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-full focus:bg-surface focus:px-3 focus:stroke"}>
-            {hoverPointer ? "•••" : "Message actions"}
+            {hoverPointer ? <><span aria-hidden="true" className="max-sm:hidden">•••</span><span className="sm:hidden">More actions</span></> : "Message actions"}
           </button>
         )}
         {sheet !== null && <ActionSheet open={sheet} onOpenChange={setSheet} m={m} ctx={ctx} can={can} acts={acts} who={who.name} onMoreEmoji={() => setEmoji(true)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} />}
@@ -257,14 +260,14 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           message: shownText(m) }} />}
       </div>
       {targets && <details data-agent-outcomes open={outcomesOpen} className="mx-3 mt-1 rounded-xl bg-surface/60 px-3 sm:mx-4" onToggle={event => setOutcomesOpen(event.currentTarget.open)}>
-        <summary className="min-h-11 cursor-pointer py-2.5 text-[13px] font-semibold text-text-2">{targets.length} agent outcomes{targets.some(target => target._failed || phaseOf(target) === "decide") ? " · needs attention" : ""}</summary>
+        <summary className="min-h-11 cursor-pointer py-2.5 text-[14px] font-semibold text-text-2">{targets.length} agent outcomes{targets.some(target => target._failed || phaseOf(target) === "decide") ? " · needs attention" : ""}</summary>
         {outcomesOpen && <div className="max-h-64 overflow-y-auto overscroll-contain pb-2">{targets.map(target => <MessageView key={target.id} m={target} ctx={ctx} all={all} compact grouped outcomeOnly readOnly={readOnly} onJump={onJump} selecting={selecting} selected={selectedIds?.includes(target.id)} onSelect={onSelect} formatTime={formatTime} />)}</div>}
       </details>}
       {!targets && !readOnly && needsHumanDetail && <AgentNeedsHumanTurn m={m} ctx={ctx} detail={needsHumanDetail} />}
       {/* The approval card is a system card across the timeline, never part of the bubble. */}
       {!targets && !readOnly && (isRequest(m) || (m.actions || []).length > 0) && (
         <div className="mx-auto mt-2.5 w-full max-w-[600px] px-3 empty:hidden sm:px-4">
-          <ApprovalCard message={m} dm={ctx.dm} thread={ctx.thread} compact={grouped} content={terminal ? <div className="mb-3">{body}{live && <button className="min-h-11 text-[13px] underline" type="button" onClick={()=>setSheet(true)}>Message actions</button>}</div> : undefined} />
+          <ApprovalCard message={m} dm={ctx.dm} thread={ctx.thread} compact={grouped} content={terminal ? <div className="mb-3">{body}{live && <button className="min-h-11 text-[14px] underline" type="button" onClick={()=>setSheet(true)}>Message actions</button>}</div> : undefined} />
         </div>
       )}
     </div>
@@ -296,13 +299,13 @@ export function AgentNeedsHumanTurn({m, ctx, detail}: {m:AnyMsg; ctx:Ctx; detail
   const [answer, setAnswer] = useState(false);
   return <div data-agent-needs-you data-from="agent" className="mt-2 flex justify-start px-3 sm:px-4">
     <div className="relative ml-10 flex min-w-0 max-w-[calc(100%-3rem)] flex-col items-start sm:max-w-[80%] lg:max-w-[var(--an-bubble-max,70%)]">
-      <div className="mb-1 pl-1 text-[13px] font-bold leading-tight text-agent-ink">{name}</div>
+      <div className="mb-1 pl-1 text-[14px] font-bold leading-tight text-agent-ink">{name}</div>
       <div role="group" aria-label={name + " says"} className="relative min-w-0 max-w-full rounded-xl bg-agent px-3.5 py-2 text-ink stroke">
         <span className="absolute -left-10 bottom-0"><AgentAvatar seed={target?.agent_id || host || "agent"} size={32} /></span>
         <Markdown text={"**@" + requester + "** " + requestResultText(detail)} />
       </div>
       {pending && target_ && <div className="mt-1"><AttentionReplyStatus pending={pending} onRetry={() => store.retryAttentionReply(target_, version)} /></div>}
-      {(target_ || reply && asker.mine) && !pending && <button type="button" className="mt-1 inline-flex min-h-11 items-center gap-1 px-1 text-[13px] underline" onClick={() => {
+      {(target_ || reply && asker.mine) && !pending && <button type="button" className="mt-1 inline-flex min-h-11 items-center gap-1 px-1 text-[14px] underline" onClick={() => {
         if (target_) { setAnswer(true); return; }
         store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id });
         focusComposer(root, ctx.conv);
@@ -321,7 +324,7 @@ function adjacent(all: AnyMsg[], a: AnyMsg, b: AnyMsg) {
 
 function NameLine({ m, who }: { m: AnyMsg; who: Who }) {
   return (
-    <div className="mb-1 flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-1 text-[13px] leading-tight">
+    <div className="mb-1 flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-1 text-[14px] leading-tight">
       <span className={"font-bold " + (who.agent ? "text-agent-ink" : "text-ink")}>{who.name}</span>
       {who.guest && <Tag tone="guest">Guest</Tag>}
       {who.sub && <span className="text-muted">{who.sub}</span>}
@@ -341,9 +344,9 @@ function Meta({ m, who, shared, answered, formatTime }: { m: AnyMsg; who: Who; s
           : (s === "queued" || s === "waiting") && !answered ? <IconClock size={14} />
             : null;
   return (
-    <span className="float-right ml-2.5 mt-[0.5em] inline-flex items-center gap-1 text-[12px] leading-none text-muted tnum">
+    <span className="float-right ml-2.5 mt-[0.5em] inline-flex items-center gap-1 text-[14px] leading-none text-muted">
       {m.edited && !m.deleted && <span>edited</span>}
-      <time dateTime={m.sent_at || m.at} title={fullStamp(m.sent_at || m.at)}>{formatTime(m.sent_at || m.at)}</time>
+      <time className="text-[13px] tnum" dateTime={m.sent_at || m.at} title={fullStamp(m.sent_at || m.at)}>{formatTime(m.sent_at || m.at)}</time>
       {tick && <span aria-hidden="true" className="-mr-0.5">{tick}</span>}
       {tick && <span className="sr-only">{m.delivery_uncertain ? "Delivery unconfirmed" : deliveryWord(s)}</span>}
     </span>
@@ -351,12 +354,12 @@ function Meta({ m, who, shared, answered, formatTime }: { m: AnyMsg; who: Who; s
 }
 
 function ReplyQuote({ parent, ctx, onJump }: { parent?: AnyMsg; ctx: Ctx; onJump?: (id: string) => void }) {
-  if (!parent) return <p className="mb-1.5 rounded-lg border-l-[3px] border-outline/30 bg-ink/[.05] px-2 py-1 text-[13px] text-muted">Reply to a message not shown here</p>;
+  if (!parent) return <p className="mb-1.5 rounded-lg border-l-[3px] border-outline/30 bg-ink/[.05] px-2 py-1 text-[14px] text-muted">Reply to a message not shown here</p>;
   const who = whoWrote(parent, ctx);
   const line = parent.deleted ? "Message deleted" : plain(maskSpoilers(shownText(parent))).split("\n")[0] || "Files";
   return (
     <button type="button" onClick={(e) => { e.stopPropagation(); onJump?.(parent.id); }}
-      className="mb-1.5 block w-full min-w-0 rounded-lg border-l-[3px] border-agent-ink/60 bg-ink/[.05] px-2 py-1 text-left text-[13px] leading-snug hover:bg-ink/[.08]">
+      className="mb-1.5 block w-full min-w-0 rounded-lg border-l-[3px] border-agent-ink/60 bg-ink/[.05] px-2 py-1 text-left text-[14px] leading-snug hover:bg-ink/[.08]">
       <span className="block font-bold text-agent-ink">{who.name}</span>
       <span className="line-clamp-2 text-text-2 [overflow-wrap:anywhere]">{line}</span>
     </button>
@@ -376,15 +379,17 @@ function Under({ m, ctx, all, who, status, answer, onDetails, onJump }: { m: Any
     const st = requestState(m, all, ctx);
     const tone = st.tone === "ok" ? "text-ok-ink" : st.tone === "work" ? "text-agent-ink" : st.tone === "wait" ? "text-approval-ink" : st.tone === "bad" ? "text-danger" : "text-muted";
     return (
-      <div className={"mt-1 flex max-w-full flex-col px-1 text-[13px] " + (who.mine ? "items-end text-right" : "items-start")}>
-        {label && <button type="button" onClick={onDetails} className="relative inline-flex items-center gap-1.5 font-semibold text-text-2 before:absolute before:inset-x-0 before:top-1/2 before:h-11 before:-translate-y-1/2 before:content-['']">
-          {m.kind === "task" ? <IconBolt size={14} className="text-agent-ink" /> : <IconMessageQuestion size={14} className="text-agent-ink" />}
-          <span>{label}</span>
-          {st.text && <><span aria-hidden="true" className="text-muted">·</span><span className={tone}>{st.text}</span></>}
-        </button>}
+      <div className={"mt-1 flex max-w-full flex-col px-1 text-[14px] " + (who.mine ? "items-end text-right" : "items-start")}>
+        {(label || answer && onJump) && <div className={"flex max-w-full flex-wrap items-center gap-x-3 " + (who.mine ? "justify-end" : "")}>
+          {label && <button type="button" onClick={onDetails} className="inline-flex min-h-11 items-center gap-1.5 font-semibold text-text-2 fine-only:min-h-8">
+            {m.kind === "task" ? <IconBolt size={14} className="text-agent-ink" /> : <IconMessageQuestion size={14} className="text-agent-ink" />}
+            <span>{label}</span>
+            {st.text && <><span aria-hidden="true" className="text-muted">·</span><span className={tone}>{st.text}</span></>}
+          </button>}
+          {answer && onJump && <button type="button" className="inline-flex min-h-11 items-center font-semibold text-agent-ink hover:underline fine-only:min-h-8" onClick={() => onJump(answer.id)}>View reply</button>}
+        </div>}
         {detail && !(m.actions || []).length && <span className="mt-0.5 text-muted [overflow-wrap:anywhere]">{firstLine(requestResultText(detail), 140)}</span>}
         {edit && <span className="mt-0.5 text-muted" role="status">{edit}</span>}
-        {answer && onJump && <button type="button" className="min-h-11 underline" onClick={() => onJump(answer.id)}>View reply</button>}
       </div>
     );
   }
@@ -399,7 +404,7 @@ function Under({ m, ctx, all, who, status, answer, onDetails, onJump }: { m: Any
   const pausedText = !paused.length ? "" : " · " + (paused.length > 1 ? paused.length + " devices are" : (paused[0].person || "Someone") + "’s " + deviceName(paused[0].to) + " is") + " suspended until " + (paused.length > 1 ? "they update" : "it updates") + " AgentNet";
   return (
     <button type="button" onClick={onDetails}
-      className={"relative mt-1 px-1 text-[12px] font-semibold before:absolute before:inset-x-0 before:top-1/2 before:h-11 before:-translate-y-1/2 before:content-[''] " + (bad ? "text-danger" : "text-muted")}>
+      className={"relative mt-1 px-1 text-[14px] font-semibold before:absolute before:inset-x-0 before:top-1/2 before:h-11 before:-translate-y-1/2 before:content-[''] " + (bad ? "text-danger" : "text-muted")}>
       {word}{bad && m.state_text ? " · " + m.state_text : ""}{pausedText}
     </button>
   );
@@ -452,7 +457,7 @@ function SendFailure({m,ctx,failure,onDetails}: {m:AnyMsg;ctx:Ctx;failure:NonNul
       if (result) store.toast(result.retried ? "Retry queued. Delivery is not yet confirmed." : "This stored message cannot be retried safely. Check its delivery details.", result.retried ? "ok" : "error");
     } finally { inFlight.current = false; setBusy(false); }
   };
-  return <div className="mt-1 max-w-sm px-1 text-[13px] text-danger" role="status" data-send-error={failure.code}>
+  return <div className="mt-1 max-w-sm px-1 text-[14px] text-danger" role="status" data-send-error={failure.code}>
     <p className="font-semibold">{failure.reason}</p><p className="text-text-2">{failure.action}</p>
     <div className="flex flex-wrap gap-3">
       {failure.storage && <button type="button" className="min-h-11 underline" onClick={() => store.showTab("settings", "storage")}>Open Storage</button>}
@@ -469,7 +474,7 @@ function SendFailure({m,ctx,failure,onDetails}: {m:AnyMsg;ctx:Ctx;failure:NonNul
 function UndoTopicMove({m,conv}:{m:T.DMMessage;conv:string}){
 	const store=useApp(),id=useRef(sendID()),running=useRef(false),[busy,setBusy]=useState(false),[done,setDone]=useState(false);
 	const undo=async()=>{if(running.current||done)return;running.current=true;setBusy(true);try{const result=await store.run(a=>a.undoTopicOrganization({conv,lid:m.lid||m.id,author:m.send_group_author||m.claimed_key||"",id:id.current}));if(result){setDone(true);store.toast("Restored selected messages","ok");}}finally{running.current=false;setBusy(false);}};
-	return <button type="button" className="mt-2 min-h-11 rounded-lg px-2 text-[13px] underline" disabled={busy||done} onClick={()=>{void undo();}}>{done?"Topic move undone":busy?"Restoring…":"Undo topic move"}</button>;
+	return <button type="button" className="mt-2 min-h-11 rounded-lg px-2 text-[14px] underline" disabled={busy||done} onClick={()=>{void undo();}}>{done?"Topic move undone":busy?"Restoring…":"Undo topic move"}</button>;
 }
 
 function EventDivider({ m, ctx, all }: { m: T.DMMessage; ctx: Ctx; all: AnyMsg[] }) {
@@ -515,7 +520,7 @@ function EventDivider({ m, ctx, all }: { m: T.DMMessage; ctx: Ctx; all: AnyMsg[]
   const sawText = "saw " + seen + (seen === 1 ? " message" : " messages");
   return (<>
     <p data-mid={m.id} role="note" data-event={divider ? k!.kind : undefined}
-      className={(joined && seen > 0 ? "my-2" : "my-1") + " mx-auto max-w-[min(94%,680px)] px-4 text-center text-[13px] leading-snug text-muted [overflow-wrap:anywhere]"}>
+      className={(joined && seen > 0 ? "my-2" : "my-1") + " mx-auto max-w-[min(94%,680px)] px-4 text-center text-[14px] leading-snug text-muted [overflow-wrap:anywhere]"}>
       {line}{sub && <span> · {sub}</span>}<span className="whitespace-nowrap"> · {stampOf(m.at)}</span>
       {joined && seen > 0 && <>{" · "}
         <button type="button" data-event-action onClick={() => setSaw(true)} aria-label={name + " " + sawText + ", show them"}
@@ -555,12 +560,12 @@ function Forwarded({ items, ctx, mention, tail, formatTime }: { items: ForwardIt
   const nameOf = (address: string) => { const p = (ctx.overview?.people || []).find(p => p.address === address || (p.devices || []).some(d => d.address === address)); return p ? personName(p) : ""; };
   const chat = items[0].conv ? (ctx.overview?.dms || []).find(d => d.id === items[0].conv) : undefined;
   return <div data-forwarded>
-    <p className="text-[13px] font-semibold text-muted">Forwarded from {!chat ? "another chat" : chat.kind === "group" ? chat.title || "Group" : personName(chat.peer)}</p>
+    <p className="text-[14px] font-semibold text-muted">Forwarded from {!chat ? "another chat" : chat.kind === "group" ? chat.title || "Group" : personName(chat.peer)}</p>
     {items.map(i => <div key={i.id} data-forwarded-item className="mt-1.5 border-l-2 border-hairline pl-2.5">
-      <p className="text-[13px] font-semibold">{forwardName(i.label, nameOf)} <button type="button" className="font-normal text-muted hover:underline" title={fullStamp(i.at) + " · open original"}
+      <p className="text-[14px] font-semibold">{forwardName(i.label, nameOf)} <button type="button" className="font-normal text-muted hover:underline" title={fullStamp(i.at) + " · open original"}
         aria-label={"Open original, " + formatTime(i.at)} onClick={() => { void store.openMessage(i.id, { conv: i.conv || undefined }); }}>{formatTime(i.at)}</button></p>
       <Markdown text={i.body} mention={mention} spoilers="reveal" />
-      {i.notes.map(n => <p key={n} className="text-xs text-muted">{n}</p>)}
+      {i.notes.map(n => <p key={n} className="text-[14px] text-muted">{n}</p>)}
     </div>)}
     <div className="flow-root">{tail}</div>
   </div>;
@@ -620,7 +625,7 @@ function CollectiveMention({ href, name, ctx }: { href: string; name: string; ct
             const guest = ref.kind === "guest" ? ctx.dm?.guests?.find(g => g.pid === ref.id) : undefined;
             const person = ref.kind === "person" ? [ctx.overview?.person, ctx.dm?.peer, ...(ctx.dm?.members || [])].find(p => p?.person === ref.id) : undefined;
             const label = agent ? agentLabel(agent, ctx) : guest ? personName(guest.host) : person ? personName(person) : "Unavailable " + ref.kind;
-            return <li key={ref.kind + ":" + ref.id} className="py-1 text-[13px]" title={ref.kind + " " + ref.id} data-recipient={ref.id}><span className="font-semibold">{label}</span><span className="block text-xs text-text-2">{agent ? deviceWords(agent.host.address, ctx.overview) : guest ? "Guest" : person ? "Person" : "No longer available in this chat"}</span></li>;
+            return <li key={ref.kind + ":" + ref.id} className="py-1 text-[14px]" title={ref.kind + " " + ref.id} data-recipient={ref.id}><span className="font-semibold">{label}</span><span className="block text-[14px] text-text-2">{agent ? deviceWords(agent.host.address, ctx.overview) : guest ? "Guest" : person ? "Person" : "No longer available in this chat"}</span></li>;
           })}</ul>}
         </Popover.Popup>
       </Popover.Positioner>

@@ -320,7 +320,7 @@ function VideoTile({ m, f, onKnown, onOpen }: { m: AnyMsg; f: FileItem; onKnown:
           {here && inline ? <IconPlayerPlayFilled size={22} className="translate-x-px" /> : download.phase !== "here" && !m._local ? <IconDownload size={20} /> : <IconMovie size={22} stroke={1.6} />}
         </span>
       </span>
-      {(!here || !inline) && <span className="absolute bottom-1.5 left-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[11px] tnum">{bytes(f.size)}</span>}
+      {(!here || !inline) && <span className="absolute bottom-1.5 left-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[14px] tnum">{bytes(f.size)}</span>}
     </button>
   );
 }
@@ -650,14 +650,14 @@ function DownloadState({ f, d }: { f: FileItem; d: ReturnType<typeof useDownload
         className="h-1.5 w-full overflow-hidden rounded-full bg-sunken">
         <div className="h-full rounded-full bg-accent transition-[width] duration-200 motion-reduce:transition-none" style={{ width: pct + "%" }} />
       </div>
-      <p className="text-[12px] text-muted tnum">Downloading {pct}% · {bytes(Math.round(f.size * pct / 100))} of {bytes(f.size)}</p>
+      <p className="text-[14px] text-muted tnum">Downloading {pct}% · {bytes(Math.round(f.size * pct / 100))} of {bytes(f.size)}</p>
     </div>);
   if (d.phase === "failed") return (
     <div className="flex flex-wrap items-center gap-2" data-download="failed">
-      <p role="status" className="text-[13px] text-text-2">Couldn’t download: {d.error}</p>
+      <p role="status" className="text-[14px] text-text-2">Couldn’t download: {d.error}</p>
       <Button className="min-h-11" aria-label={"Retry download " + f.name} onClick={d.start}>Retry</Button>
     </div>);
-  if (d.phase === "gone") return <p role="status" className="text-[13px] text-text-2" data-download="gone">This file is no longer on the relay.</p>;
+  if (d.phase === "gone") return <p role="status" className="text-[14px] text-text-2" data-download="gone">This file is no longer on the relay.</p>;
   return (
     <Button className="min-h-11" icon={<IconDownload size={18} />} aria-label={"Download " + f.name + ", " + bytes(f.size)} data-download="wait" onClick={d.start}>
       Download · {bytes(f.size)}
@@ -855,8 +855,8 @@ function VideoFile({ m, f, inViewer = false, bare = false }: { m: AnyMsg; f: Fil
       {inline ? (opening || phase === "ready") && <div className="flex flex-wrap items-center gap-2">
         <Button className="min-h-11" aria-label={"Close " + noun + " " + f.name} onClick={() => release()}>Close {noun}</Button>
         {!audio && phase === "ready" && !inViewer && !document.fullscreenEnabled && <Button className="min-h-11" aria-label={"Expand video " + f.name} onClick={expand}>Expand</Button>}
-      </div> : here && <p className="text-[12px] text-muted">{f.size > INLINE_VIDEO_LIMIT ? (audio ? "Audio files" : "Videos") + " up to 16 MiB can play here." : "This " + noun + "’s size is unknown."} Download to play this file.</p>}
-      {note && <p role="status" className="text-[13px] text-text-2">{note}</p>}
+      </div> : here && <p className="text-[14px] text-muted">{f.size > INLINE_VIDEO_LIMIT ? (audio ? "Audio files" : "Videos") + " up to 16 MiB can play here." : "This " + noun + "’s size is unknown."} Download to play this file.</p>}
+      {note && <p role="status" className="text-[14px] text-text-2">{note}</p>}
       {url && expanded && <VideoViewer src={url} name={f.name} from={expanded} onClose={collapse} />}
     </div>
   );
@@ -914,7 +914,7 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
       <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-sunken text-text-2" aria-hidden="true"><Icon size={20} stroke={1.7} /></span>
       <span className="min-w-0 flex-1">
         <span className={"block text-[14px] font-semibold " + (wrapName ? "[overflow-wrap:anywhere]" : "truncate")} title={f.name}>{f.name}</span>
-        <span className={"block text-[12px] text-muted tnum" + (previewable || htmlRow ? " truncate" : "")}>
+        <span className={"block text-[14px] text-muted tnum" + (previewable || htmlRow ? " truncate" : "")}>
           {bytes(f.size)}
           {st === "requested" && " · asked " + from + " for it"}
           {st === "gone" && " · not available here"}
@@ -949,7 +949,7 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
         onDownload={url => { if (url) save(url, f.name, portal); else void open(); }} onClose={() => setViewing(false)} />}
       {hasPerson && pictureURL && <Button onClick={async () => { if (await openPictureEditor({ into: portal, src: pictureURL, save: png => store.api.setPersonPicture(png) })) await store.refetch(); }}>Use as my picture</Button>}
       {st === "request" && (
-        <button type="button" onClick={ask} disabled={busy} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold hover:bg-sunken disabled:opacity-50">
+        <button type="button" onClick={ask} disabled={busy} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-[14px] font-semibold hover:bg-sunken disabled:opacity-50">
           <IconCloudDownload size={18} />Get it
         </button>
       )}

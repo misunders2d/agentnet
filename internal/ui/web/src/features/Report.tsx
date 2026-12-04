@@ -87,11 +87,11 @@ export function ReportSheet({ subject, open, onOpenChange }: { subject: ReportSu
   return <Sheet open={open} onOpenChange={value => { if (!value) setError(""); onOpenChange(value); }} title={"Report " + subject.name}>
     <form onSubmit={submit} className="space-y-4">
       {admins.length
-        ? <p className="text-[13px] text-muted">Goes to this workspace’s admins: {names}. They see only what you send here, and can remove people who break the rules.</p>
+        ? <p className="text-[14px] text-muted">Goes to this workspace’s admins: {names}. They see only what you send here, and can remove people who break the rules.</p>
         : <p role="alert" className="text-danger">This workspace has no other admin to send a report to. Contact the person who runs it.</p>}
       {subject.message !== undefined && <label className="flex min-h-11 items-start gap-2">
         <input type="checkbox" className="mt-1" checked={withMessage} onChange={e => setWithMessage(e.target.checked)} />
-        <span><span className="font-semibold">Include the message</span><span className="mt-1 line-clamp-3 block text-[13px] text-muted">{subject.message}</span></span>
+        <span><span className="font-semibold">Include the message</span><span className="mt-1 line-clamp-3 block text-[14px] text-muted">{subject.message}</span></span>
       </label>}
       <label className="block font-semibold">What’s wrong? (optional)
         <textarea rows={3} value={note} maxLength={2000} onChange={e => setNote(e.target.value)} className="mt-1 block w-full rounded-xl bg-surface p-3 font-normal stroke" />

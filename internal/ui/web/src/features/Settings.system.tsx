@@ -55,7 +55,7 @@ export function StorageSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingE
                     <p className="font-semibold">{a.label}</p>
                     <div className="mt-0.5"><Tag tone={a.kind === "plaintext" ? "muted" : "ok"}>{a.kind === "plaintext" ? "Readable files" : "Encrypted"}</Tag></div>
                   </div>
-                  <p className="shrink-0 text-right text-[15px] font-semibold tnum">{a.usage ? bytes(a.usage.bytes) : "Unknown"}{a.usage && <span className="block text-[13px] font-normal text-muted">{files(a.usage.files)}</span>}</p>
+                  <p className="shrink-0 text-right text-[15px] font-semibold tnum">{a.usage ? bytes(a.usage.bytes) : "Unknown"}{a.usage && <span className="block text-[14px] font-normal text-muted">{files(a.usage.files)}</span>}</p>
                 </div>
                 {a.reason && <Hint className="mt-1">{a.reason}</Hint>}
               </div>
@@ -88,9 +88,9 @@ export function StorageSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingE
 function Total({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
     <Card className="p-4">
-      <p className="text-[13px] font-semibold text-muted">{label}</p>
+      <p className="text-[14px] font-semibold text-muted">{label}</p>
       <p className="font-display text-[28px] font-extrabold leading-tight tnum @md:text-[34px]">{value}</p>
-      <p className="text-[13px] text-text-2 tnum">{sub}</p>
+      <p className="text-[14px] text-text-2 tnum">{sub}</p>
     </Card>
   );
 }

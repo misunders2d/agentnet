@@ -239,7 +239,7 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
         <span className="min-w-0">
           <span className={"block truncate font-display font-bold leading-tight " + (wide ? "text-[22px]" : "text-[18px]")}>{title || " "}</span>
           {sub && (
-            <span className="flex items-center gap-1.5 truncate text-[13px] text-text-2" title={online != null ? presenceTitle : undefined}>
+            <span className="flex items-center gap-1.5 truncate text-[14px] text-text-2" title={online != null ? presenceTitle : undefined}>
               {online != null && <span aria-hidden="true" className={"size-2 shrink-0 rounded-full " + (online ? "bg-online" : "[box-shadow:inset_0_0_0_1.5px_var(--an-muted)]")} />}
               <span className="truncate">{sub}</span>
             </span>
@@ -331,7 +331,7 @@ function GuestChips({ helpers: hs }: { helpers: Helper[] }) {
   return (
     <button type="button" onClick={() => store.setPanel(true)} title={hs.map((h) => h.name + (h.active ? "" : " (invited)")).join(", ") + " · open “In this chat”"}
       className="flex h-11 min-w-0 shrink items-center rounded-full px-1 hover:bg-sunken [body:has(aside[aria-label='In_this_chat'])_&]:hidden">
-      <span className="inline-flex h-9 min-w-0 items-center gap-1.5 rounded-full border-[1.5px] border-dashed border-guest bg-guest-bg pl-1 pr-2 text-[13px] font-bold text-ink">
+      <span className="inline-flex h-9 min-w-0 items-center gap-1.5 rounded-full border-[1.5px] border-dashed border-guest bg-guest-bg pl-1 pr-2 text-[14px] font-bold text-ink">
         <span className="flex shrink-0 -space-x-1.5">
           {hs.slice(0, 3).map((h) => <span key={h.pid} className="rounded-full ring-2 ring-guest-bg">{h.agent ? <AgentAvatar seed={h.seed} size={24} /> : <PersonAvatar name={h.name} seed={h.seed} size={24} />}</span>)}
         </span>
@@ -382,7 +382,7 @@ export function GuestBar({ thread, helpers: hs, onDismissed }: { thread: T.DMThr
       {/* Large system text: the name keeps room and the button wraps under it. */}
       <span className="min-w-20 flex-1 leading-tight">
         <span className="flex items-center gap-1.5"><b className="truncate text-[14px] font-bold">{h.name}</b><HelperTag h={h} /></span>
-        <span className={"block truncate text-[13px] " + (!h.active && h.review ? "font-semibold text-approval-ink" : "text-text-2")}>{h.sub}</span>
+        <span className={"block truncate text-[14px] " + (!h.active && h.review ? "font-semibold text-approval-ink" : "text-text-2")}>{h.sub}</span>
       </span>
       {h.review ? <Button size="sm" variant="act" className="ml-auto" onClick={() => store.setPanel(true)}>Review</Button>
         : h.dismiss && (

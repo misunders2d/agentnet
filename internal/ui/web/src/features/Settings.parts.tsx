@@ -20,13 +20,13 @@ export function Card({ children, className = "", tone = "surface" }: { children:
 
 /** GroupLabel: the small capitals over a group ("MEMBERS" in the room panel). */
 export function GroupLabel({ children, id }: { children: ReactNode; id?: string }) {
-  return <h3 id={id} className="mb-2 px-1 text-[12px] font-bold uppercase tracking-[0.08em] text-muted">{children}</h3>;
+  return <h3 id={id} className="mb-2 px-1 text-[14px] font-bold uppercase tracking-[0.06em] text-muted">{children}</h3>;
 }
 
 /** Tile: a section's coloured sticker icon. Pastels with ink, in both themes (like avatars). */
 export function Tile({ color, children, size = 36 }: { color: string; children: ReactNode; size?: 36 | 44 }) {
   return (
-    <span aria-hidden="true" className="grid shrink-0 place-items-center rounded-xl stroke text-on-fill" style={{ width: size, height: size, background: color }}>
+    <span aria-hidden="true" data-part="settings-tile" className="grid shrink-0 place-items-center rounded-xl stroke bg-[var(--tile)] text-on-fill" style={{ width: size, height: size, ["--tile" as string]: color }}>
       {children}
     </span>
   );
@@ -42,16 +42,16 @@ export function PageHead({ title, lead, titleRef }: { title: string; lead?: Reac
   );
 }
 
-/** Hint: secondary sentences, never smaller than 13px. */
+/** Hint: secondary sentences, never smaller than 14px, max-w 52ch ≈ 70–75 characters a full line. */
 export function Hint({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <p className={"text-[13px] leading-snug text-muted " + className}>{children}</p>;
+  return <p className={"max-w-[52ch] text-[14px] leading-snug text-muted " + className}>{children}</p>;
 }
 
 /** Toggle: a switch that also says On or Off, so the state never rests on colour. */
 export function Toggle({ checked, onChange, disabled, label }: { checked: boolean; onChange: (on: boolean) => void; disabled?: boolean; label: string }) {
   return (
     <span className="inline-flex shrink-0 items-center gap-2">
-      <span aria-hidden="true" className={"w-7 text-right text-[13px] font-bold " + (checked ? "text-ok-ink" : "text-muted")}>{checked ? "On" : "Off"}</span>
+      <span aria-hidden="true" className={"w-7 text-right text-[14px] font-bold " + (checked ? "text-ok-ink" : "text-muted")}>{checked ? "On" : "Off"}</span>
       <Switch.Root checked={checked} onCheckedChange={(on) => onChange(on)} disabled={disabled} aria-label={label}
         className="group relative inline-flex h-8 w-[52px] shrink-0 items-center rounded-full stroke bg-sunken p-[3px] transition-colors duration-200 ease-out-soft data-[checked]:bg-online disabled:opacity-50 before:absolute before:-inset-x-1 before:-inset-y-1.5 before:content-['']">
         <Switch.Thumb className="block size-6 rounded-full bg-muted transition-transform duration-200 ease-out-soft data-[checked]:translate-x-5 data-[checked]:bg-white data-[checked]:stroke motion-reduce:transition-none" />
@@ -64,11 +64,11 @@ export function Toggle({ checked, onChange, disabled, label }: { checked: boolea
 export function Details({ label = "Details", children, className = "", onOpen }: { label?: string; children: ReactNode; className?: string; onOpen?: () => void }) {
   return (
     <Collapsible.Root className={className} onOpenChange={(open) => { if (open) onOpen?.(); }}>
-      <Collapsible.Trigger className="group -mx-2 inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-[13px] font-semibold text-muted hover:text-ink">
+      <Collapsible.Trigger className="group -mx-2 inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-[14px] font-semibold text-muted hover:text-ink">
         {label}
         <IconChevronDown size={16} className="transition-transform duration-200 group-data-[panel-open]:rotate-180 motion-reduce:transition-none" />
       </Collapsible.Trigger>
-      <Collapsible.Panel className="mt-1 space-y-1.5 text-[13px] text-text-2">{children}</Collapsible.Panel>
+      <Collapsible.Panel className="mt-1 space-y-1.5 text-[14px] text-text-2">{children}</Collapsible.Panel>
     </Collapsible.Root>
   );
 }
@@ -78,7 +78,7 @@ export function Fact({ name, children }: { name: string; children: ReactNode }) 
   return (
     <div className="grid grid-cols-[minmax(84px,auto)_1fr] gap-x-3">
       <span className="font-semibold text-muted">{name}</span>
-      <span className="min-w-0 select-text break-all font-mono text-[12.5px] leading-5 text-ink">{children}</span>
+      <span className="min-w-0 select-text break-all font-mono text-[14px] leading-5 text-ink">{children}</span>
     </div>
   );
 }
@@ -99,8 +99,8 @@ export function Command({ cmd, what, onCopied }: { cmd: string; what: string; on
   return (
     <div className="flex items-center gap-2 rounded-xl bg-sunken py-1 pl-3 pr-1">
       <div className="min-w-0 flex-1">
-        <code className="block select-text break-all font-mono text-[13px] text-ink">{cmd}</code>
-        <span className="text-[13px] text-muted">{what}</span>
+        <code className="block select-text break-all font-mono text-[14px] text-ink">{cmd}</code>
+        <span className="text-[14px] text-muted">{what}</span>
       </div>
       <button type="button" aria-label={"Copy " + cmd} title="Copy" onClick={async () => onCopied(await copyText(cmd, android))}
         className="grid size-11 shrink-0 place-items-center rounded-full text-ink hover:bg-surface"><IconCopy size={18} /></button>
