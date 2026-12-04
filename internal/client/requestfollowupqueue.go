@@ -81,10 +81,11 @@ const queuedFollowupEarlier = `NOT EXISTS(SELECT 1 FROM inbox earlier WHERE earl
 func queuedFollowupReadyIn(q dbq, id string) (bool, error) {
 	var ready bool
 	// A continuation paused on an unconfirmed edit (MEL-894) carries the
-	// newest edit when its person continues it: no edit runs on its own first.
+	// newest edit when its person continues it: no edit job runs on its own
+	// first. Ordinary queued follow-ups proceed as before.
 	err := q.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM inbox parent WHERE parent.id=inbox.queued_followup_parent
 		AND (parent.state IN ('part_waiting','accepted','awaiting','running','cancel_requested','helpers_waiting')
-		OR parent.state='`+stateNeedHuman+`' AND parent.detail='`+editPausedDetail+`'))
+		OR inbox.sub='`+requestEditJob+`' AND parent.state='`+stateNeedHuman+`' AND parent.detail='`+editPausedDetail+`'))
 		AND `+queuedFollowupEarlier+` FROM inbox WHERE id=?`, id).Scan(&ready)
 	return ready, err
 }

@@ -170,6 +170,17 @@ func (a *Agent) reconcileSteeringAfterStopOne(id string) error {
 			return err
 		}
 	}
+	// An edit carried into an attempt that parked (waiting for helpers, or
+	// woken and not yet claimed) is still pending in that request; its next
+	// attempt carries it again (MEL-894). Nothing native was lost.
+	var parked bool
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM inbox c JOIN inbox p ON p.id=c.steering_parent WHERE c.id=? AND c.detail LIKE ?||'%'
+		AND p.attempts=c.steering_attempt AND p.state IN (?,?,?))`, id, editCarriedDetail, stateHelpersWaiting, stateAccepted, stateNeedHuman).Scan(&parked); err != nil {
+		return err
+	}
+	if parked {
+		return tx.Commit()
+	}
 	// Survivors were joined before this recovery pass. Missing/ambiguous
 	// result provenance is an interruption, not evidence of success.
 	if _, err = tx.Exec(`UPDATE inbox SET state=?,detail='The accepted native correction no longer has an owned active run; its exact outcome is unproven. No automatic replay; review the original work before replying or resolving.',status_due=status_due+1,notified=0,review_sent=0 WHERE id=? AND state=? AND replica=0`, stateInterrupt, id, stateSteered); err != nil {

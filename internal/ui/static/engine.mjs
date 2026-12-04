@@ -738,9 +738,9 @@ export const TOPICS = Object.freeze({
 // a connected host's word is old news (client ExecRunningMaxAge, pinned by
 // internal/ui topics_browser_test.go).
 export const EXEC_RUNNING_MAX_AGE = 3600;
-// Any phase word is an edit's status, never the request's (client
-// parseEditStatus); only known phases are shown.
-const requestEditStatus = (detail) => /^request-edit ([0-9a-f]{32}) ([a-z]+)$/.exec(detail || "");
+// Any phase is an edit's status, never the request's (client
+// parseEditStatus: prefix, exact ID, then anything); only known phases show.
+const requestEditStatus = (detail) => /^request-edit ([0-9a-f]{32}) ([\s\S]*)$/.exec(detail || "");
 const requestEditPhases = new Set(["queued", "running", "followup", "steered", "answered", "failed", "unconfirmed"]);
 const topicOpenIn = new Set(["held", "awaiting", "needs_human", "pending", "accepted", "running", "cancel_requested", "part_waiting", "helpers_waiting"]);
 const topicUndelivered = new Set(["failed", "expired", "quarantined", "not_delivered"]);

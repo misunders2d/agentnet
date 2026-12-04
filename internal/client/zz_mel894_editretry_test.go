@@ -347,7 +347,24 @@ func TestMEL894HelperPauseHoldsNewerQueuedEdit(t *testing.T) {
 	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=?`, m.orig.ID, stateNeedHuman); got != 1 {
 		t.Fatal("not paused")
 	}
-	m.noClaim() // edit B waits for the continuation
+	if ready, err := queuedFollowupReadyIn(m.a.store.db, b); err != nil || ready {
+		t.Fatalf("edit B is claimable on its own during the pause: %t %v", ready, err)
+	}
+	// An ordinary follow-up queued behind the same request is not an edit: it
+	// proceeds while the request waits for its person, as before.
+	ordinary := envelope.Inner{V: envelope.Version, ID: protocol.NewID(), From: m.from, To: m.orig.To,
+		TS: time.Now().Unix(), Kind: envelope.KindQuestion, Body: "An unrelated next question"}
+	if err := m.a.store.addInbox(ordinary, m.key); err != nil {
+		t.Fatal(err)
+	}
+	m.exec(`UPDATE inbox SET queued_followup_parent=?,queued_followup_attempt=1 WHERE id=?`, m.orig.ID, ordinary.ID)
+	if ready, err := queuedFollowupReadyIn(m.a.store.db, ordinary.ID); err != nil || !ready {
+		t.Fatalf("the pause blocked an ordinary queued follow-up: %t %v", ready, err)
+	}
+	if j, found, err := m.a.store.claimJob("stub"); err != nil || !found || j.ID != ordinary.ID {
+		t.Fatalf("the ordinary follow-up did not run during the pause: %+v %t %v", j, found, err)
+	}
+	m.noClaim() // edit B still waits for the continuation
 	if err := m.a.Accept(m.orig.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +389,21 @@ func TestMEL894CarriedEditSurvivesSecondHelperRound(t *testing.T) {
 	m.a.wakeParkedRequests()
 	m.claim(2, "Edited while parked")
 	m.park()
+	// A daemon restart while attempt 2 waits for helpers, and again once it
+	// is woken: the carried edit is still pending in the request.
+	if err := m.a.reconcileSteeringAfterStop(); err != nil {
+		t.Fatal(err)
+	}
+	if p := m.phase(); p != "running" {
+		t.Fatalf("restart while parked told the carried edit as %q", p)
+	}
 	m.a.wakeParkedRequests()
+	if err := m.a.reconcileSteeringAfterStop(); err != nil {
+		t.Fatal(err)
+	}
+	if p := m.phase(); p != "running" {
+		t.Fatalf("restart after the wake told the carried edit as %q", p)
+	}
 	m.claim(3, "Edited while parked")
 	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND steering_attempt=3`, job, stateSteered); got != 1 {
 		t.Fatal("the carried edit was not rebound to attempt 3")

@@ -720,5 +720,16 @@ async function makeWorld() {
   check(unknown.reason === "proof_pending" && heldDiagnosticCode(unknown.message) === "control_target_unknown_key", "an unknown key waits, with its code: " + unknown.reason + " " + unknown.message);
 }
 
+// MEL-894: any request-edit phase, known or newer, is an edit's status and
+// never replaces the request's own execution state (client parseEditStatus).
+{
+  const { e } = await fresh();
+  const st = (id, n, state, detail) => ({ id, sub: wire.SubStatus, body: JSON.stringify({ state, n, at: 1700000000, detail }) });
+  for (const phase of ["unconfirmed", "awaiting-receipt", "later phase"]) {
+    const x = e.execOn([st(ID, 1, "running", ""), st(ID2, 2, "not_run", "request-edit " + ID + " " + phase)], "bob/desk", false);
+    check(x && x.state === "running" && x.detail === "", "edit phase " + phase + " left the request's status: " + JSON.stringify(x));
+  }
+}
+
 if (failed) process.exit(1);
 console.log("controls ok");
