@@ -197,5 +197,6 @@ floors):
 - Two families: a text face and a display face. A third needs a documented
   reason in the skin's README (Pulp's typed message slips).
 - Targets: at least 44×44px on a touch screen or coarse pointer (phones
-  included); with a fine pointer at least 32px, and 40px for the composer's
+  included, and hybrids with any touch input); only where every pointer is
+  fine (the `fine-only:` variant) at least 32px, and 40px for the composer's
   tools row and Send; never under 24px.

@@ -40,6 +40,10 @@ const soft = (variant, name, ok, detail) => { results.assertions.push({variant, 
 // mutation (selector + pattern, through open shadow roots), the frame after it (two
 // animation frames) with its rendered visibility and hit-test, and the Playwright click
 // call; the Playwright call log (DEBUG=pw:api, stderr) carries the actionability wait.
+// The touch long-press (interaction_rendered's CDP gesture), on a page that otherwise uses a mouse.
+const longPress = async (page, target) => { const b = await target.boundingBox(), cdp = await page.context().newCDPSession(page); await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
+  const point = {x: Math.round(b.x + Math.min(b.width / 2, 40)), y: Math.round(b.y + b.height / 2)}; await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [point]}); await page.waitForTimeout(650);
+  await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []}); await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: false}); await cdp.detach(); };
 const timedClick = async (page, label, target, selector, pattern, seen, opts = {}) => {
   await page.evaluate(({label, selector, pattern}) => {
     const now = () => performance.timeOrigin + performance.now(), m = (window.__timing ||= {})[label] = {}, re = new RegExp(pattern);
@@ -333,8 +337,8 @@ let current = null; // the page under check, for a failure screenshot
       if (out) await first.screenshot({path: out + '/native-readonly-android-stop-390.png'});
       step('stop-kept-390');
       const r0snap = await snapshot(first);
-      // Prerequisite: the action sheet. A phone width draws no "•••" (owner, 2026-12-04): open it by keyboard.
-      await first.locator('[data-mid="' + 'b'.repeat(32) + '"]').getByRole('button', {name: /^(More actions|Message actions)$/}).focus(); await first.keyboard.press('Enter');
+      // Prerequisite: the action sheet. A phone width draws no "•••" (owner, 2026-12-04): long-press the message.
+      await longPress(first, first.locator('[data-mid="' + 'b'.repeat(32) + '"] [data-message-bubble]'));
       const refusal = 'Drafts are read-only in this window: this change wasn’t saved.';
       const tReply = await timedClick(first, 'android390-reply', first.getByRole('dialog').getByRole('button', {name: 'Reply', exact: true}), '*', 'this change wasn’t saved', first.getByText(refusal).first(), {pages: [['first', first], ['second', second]], trace: true, front: true});
       soft(v, 'reply: truthful refusal shown and rendered', tReply.playwright_saw_it && tReply.rendered_visible === true, tReply);

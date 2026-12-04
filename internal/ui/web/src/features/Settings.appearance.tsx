@@ -6,7 +6,7 @@
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { IconBrush, IconCheck } from "@tabler/icons-react";
-import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { errorText } from "../api";
 import { useApp } from "../context";
 import type { Host, SkinEntry } from "../host";
@@ -53,9 +53,28 @@ export const themeWords: Record<Theme, string> = { system: "Automatic", light: "
 
 // The theme previews are little drawings of a chat in each palette: the
 // skin's own tokens, scoped to light or dark (data-theme-preview, see the
-// skin README), so every skin previews its own colours.
-function Preview({ t }: { t: "light" | "dark" }) {
-  const c = { canvas: "var(--an-canvas)", theirs: "var(--an-theirs)", mine: "var(--an-mine)", agent: "var(--an-agent)", line: "var(--an-outline)" };
+// skin README), when the skin supplies both palettes; otherwise (an overlay
+// without those selectors) these fixed swatches, so Light and Dark differ.
+const swatch = {
+  light: { canvas: "#FFF8EC", theirs: "#FFFFFF", mine: "#FFF0B8", agent: "#EEEAFF", line: "#1B1530" },
+  dark: { canvas: "#15111E", theirs: "#241E33", mine: "#3B3317", agent: "#2B2452", line: "#5A5075" },
+};
+const skinColours = { canvas: "var(--an-canvas)", theirs: "var(--an-theirs)", mine: "var(--an-mine)", agent: "var(--an-agent)", line: "var(--an-outline)" };
+
+/** True once the skin paints the light and dark previews differently. */
+function useOwnPreviews(theme: Theme) {
+  const ref = useRef<HTMLElement>(null);
+  const [own, setOwn] = useState(false);
+  useLayoutEffect(() => {
+    const read = (t: string) => { const el = ref.current?.querySelector("[data-theme-preview=" + t + "]"); return el ? getComputedStyle(el).getPropertyValue("--an-canvas").trim() : ""; };
+    const light = read("light"), dark = read("dark");
+    setOwn(!!light && !!dark && light !== dark);
+  }, [theme]);
+  return [ref, own] as const;
+}
+
+function Preview({ t, own }: { t: "light" | "dark"; own: boolean }) {
+  const c = own ? skinColours : swatch[t];
   return (
     <span data-theme-preview={t} className="block h-full w-full">
       <svg viewBox="0 0 120 72" className="block h-full w-full" aria-hidden="true">
@@ -79,6 +98,7 @@ export function AppearanceSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadi
   const store = useApp();
   const host = store.host;
   const theme = useTheme();
+  const [previews, own] = useOwnPreviews(theme);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const [target, setTarget] = useState<SkinEntry | null>(null);
   // The host refreshes its catalog in place when a package is imported or removed.
@@ -91,15 +111,15 @@ export function AppearanceSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadi
     <>
       <PageHead title="Appearance" titleRef={titleRef} lead="How AgentNet looks here. Only this browser remembers it." />
       <div className="space-y-6">
-        <section aria-labelledby="appearance-theme">
+        <section ref={previews} aria-labelledby="appearance-theme">
           <GroupLabel id="appearance-theme">Theme</GroupLabel>
           <RadioGroup value={theme} onValueChange={(v) => setTheme(v as Theme)} aria-labelledby="appearance-theme" className="grid grid-cols-3 gap-2.5">
             {(["system", "light", "dark"] as Theme[]).map((t) => (
               <label key={t} className={"press group flex cursor-pointer flex-col overflow-hidden rounded-2xl stroke " + (theme === t ? "bg-agent-fill text-on-agent-fill shadow-pop-sm" : "bg-surface hover:bg-sunken")}>
                 <span className="relative block aspect-[5/3] border-b-[1.5px] border-outline lg:border-b">
                   {t === "system"
-                    ? <span className="absolute inset-0 grid grid-cols-2"><span className="overflow-hidden"><span className="block h-full w-[200%]"><Preview t="light" /></span></span><span className="overflow-hidden"><span className="-ml-[100%] block h-full w-[200%]"><Preview t="dark" /></span></span></span>
-                    : <Preview t={t} />}
+                    ? <span className="absolute inset-0 grid grid-cols-2"><span className="overflow-hidden"><span className="block h-full w-[200%]"><Preview t="light" own={own} /></span></span><span className="overflow-hidden"><span className="-ml-[100%] block h-full w-[200%]"><Preview t="dark" own={own} /></span></span></span>
+                    : <Preview t={t} own={own} />}
                 </span>
                 <span className="flex min-h-11 items-center justify-between gap-1 px-2.5 py-1.5">
                   <span className="text-[15px] font-semibold">{themeWords[t]}</span>

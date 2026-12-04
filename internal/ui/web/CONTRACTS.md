@@ -122,7 +122,8 @@ that person.
   Display stays compact. Only the local explicit composer selection addresses
   existing agent participations; received text and tag names grant nothing.
 - **Access:** targets at least 44×44px on a touch screen or coarse pointer
-  (phones included); with a fine pointer at least 32px, 40px for the
+  (phones included, and hybrids with any touch input); only where every
+  pointer is fine (`fine-only:`) at least 32px, 40px for the
   composer's tools and Send, never under 24px (owner, 2026-12-04). Text: body
   16px at every width; readable secondary text (previews, status lines,
   reply excerpts, settings hints, labels) at least 14px; 13px only for

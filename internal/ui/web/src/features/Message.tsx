@@ -17,7 +17,7 @@ import {
   IconArrowBackUp, IconBolt, IconMessageQuestion, IconCheck, IconChecks, IconClock, IconAlertTriangle, IconEye, IconCircleCheckFilled, IconCircle,
 } from "@tabler/icons-react";
 import { errorText, type T } from "../api";
-import { useApp, useHoverPointer, usePhoneWidth, useWide } from "../context";
+import { useApp, useHoverPointer, useWide } from "../context";
 import { agentName, deliveryWord, deviceName, firstLine, fullStamp, owner, personName, plain, reminderOf, stampOf } from "../model";
 import { AgentAvatar, PersonAvatar } from "../ui/Avatar";
 import { Tag } from "../ui/Tag";
@@ -73,9 +73,10 @@ export const MessageView = memo(function MessageView(p: MessageProps) {
 function Bubble({ m, ctx, all, first = true, last = true, status, compact, grouped, targets, selectedIds, outcomeOnly, readOnly, onJump, selecting, selected, onSelect, tabStop, onEntryFocus, formatTime = stampOf }: MessageProps) {
   const store = useApp();
   const wide = useWide();
-  // A phone never draws the bordered "•••" beside each message (owner,
-  // 2026-12-04): long-press, right-click and the focusable hidden button stay.
-  const hoverPointer = useHoverPointer(), phone = usePhoneWidth(), moreButton = hoverPointer && !phone;
+  // A phone width never draws the bordered "•••" beside each message (owner,
+  // 2026-12-04; CSS below sm): long-press, right-click and the focusable
+  // hidden button stay.
+  const hoverPointer = useHoverPointer();
   const who = whoWrote(m, ctx);
   // Sheets and menus mount on first use: a long conversation keeps none of them around unopened.
   const [sheet, setSheet] = useState<boolean | null>(null);
@@ -87,6 +88,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   // leaving or a redraw while it opens (macOS WKWebView) must not unmount or close it.
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
+  const gutter = hoverPointer && !editing && !wide; // room for the "•••" from sm up
   const [remind, setRemind] = useState<boolean | null>(null);
   const [assign, setAssign] = useState<boolean | null>(null);
   const [report, setReport] = useState<boolean | null>(null);
@@ -222,9 +224,8 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           <span className="absolute left-4 top-1/2 grid size-9 -translate-y-1/2 place-items-center rounded-full bg-surface stroke" aria-hidden="true"
             style={{ opacity: Math.min(1, touch.dx / 64) }}><IconArrowBackUp size={18} /></span>
         )}
-        <div className={"flex min-w-0 flex-col " + (who.mine ? "items-end " : "ml-10 items-start ") + (editing ? "w-full" : who.mine ? "max-w-[85%] lg:max-w-[var(--an-bubble-max,70%)]" : "max-w-[calc(100%-3rem)] sm:max-w-[80%] lg:max-w-[var(--an-bubble-max,70%)]")}
-          style={{ ...(touch.dx ? { transform: "translateX(" + touch.dx + "px)" } : {}),
-            ...(!editing && !wide && moreButton ? { maxWidth: "calc(100% - " + (who.mine ? "3rem" : "5.5rem") + ")" } : {}) }}>
+        <div className={"flex min-w-0 flex-col " + (who.mine ? "items-end " : "ml-10 items-start ") + (editing ? "w-full" : who.mine ? "max-w-[85%] " + (gutter ? "sm:max-w-[calc(100%-3rem)] " : "") + "lg:max-w-[var(--an-bubble-max,70%)]" : "max-w-[calc(100%-3rem)] " + (gutter ? "sm:max-w-[calc(100%-5.5rem)] " : "sm:max-w-[80%] ") + "lg:max-w-[var(--an-bubble-max,70%)]")}
+          style={touch.dx ? { transform: "translateX(" + touch.dx + "px)" } : undefined}>
           {first && !who.mine && <NameLine m={m} who={who} />}
           {first && who.mine && excerpt(m) && <span className="mb-1 text-[14px] text-muted">From before you joined</span>}
           {first && who.mine && !excerpt(m) && who.sub && <span className="mb-1 pr-1 text-[14px] text-muted">You · {who.sub}</span>}
@@ -241,10 +242,10 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           {live && !selecting && <ReminderChangeStatus message={m.id} />}
         </div>
         {!outcomeOnly && !wide && (live || attention) && !selecting && (
-          <button type="button" aria-label={hoverPointer ? "More actions" : "Message actions"} onClick={() => setSheet(true)} className={moreButton
-            ? "ml-1 inline-flex min-h-11 shrink-0 self-end items-center rounded-full bg-surface px-2 stroke"
+          <button type="button" aria-label={hoverPointer ? "More actions" : "Message actions"} onClick={() => setSheet(true)} className={hoverPointer
+            ? "ml-1 inline-flex min-h-11 shrink-0 self-end items-center rounded-full bg-surface px-2 stroke max-sm:sr-only max-sm:min-h-0 max-sm:focus:not-sr-only max-sm:focus:absolute max-sm:focus:right-2 max-sm:focus:top-0 max-sm:focus:min-h-11 max-sm:focus:px-3 max-sm:focus:stroke"
             : "sr-only focus:not-sr-only focus:absolute focus:right-2 focus:top-0 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-full focus:bg-surface focus:px-3 focus:stroke"}>
-            {moreButton ? "•••" : hoverPointer ? "More actions" : "Message actions"}
+            {hoverPointer ? <><span aria-hidden="true" className="max-sm:hidden">•••</span><span className="sm:hidden">More actions</span></> : "Message actions"}
           </button>
         )}
         {sheet !== null && <ActionSheet open={sheet} onOpenChange={setSheet} m={m} ctx={ctx} can={can} acts={acts} who={who.name} onMoreEmoji={() => setEmoji(true)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} />}
@@ -343,9 +344,9 @@ function Meta({ m, who, shared, answered, formatTime }: { m: AnyMsg; who: Who; s
           : (s === "queued" || s === "waiting") && !answered ? <IconClock size={14} />
             : null;
   return (
-    <span className="float-right ml-2.5 mt-[0.5em] inline-flex items-center gap-1 text-[13px] leading-none text-muted tnum">
+    <span className="float-right ml-2.5 mt-[0.5em] inline-flex items-center gap-1 text-[14px] leading-none text-muted">
       {m.edited && !m.deleted && <span>edited</span>}
-      <time dateTime={m.sent_at || m.at} title={fullStamp(m.sent_at || m.at)}>{formatTime(m.sent_at || m.at)}</time>
+      <time className="text-[13px] tnum" dateTime={m.sent_at || m.at} title={fullStamp(m.sent_at || m.at)}>{formatTime(m.sent_at || m.at)}</time>
       {tick && <span aria-hidden="true" className="-mr-0.5">{tick}</span>}
       {tick && <span className="sr-only">{m.delivery_uncertain ? "Delivery unconfirmed" : deliveryWord(s)}</span>}
     </span>
@@ -380,12 +381,12 @@ function Under({ m, ctx, all, who, status, answer, onDetails, onJump }: { m: Any
     return (
       <div className={"mt-1 flex max-w-full flex-col px-1 text-[14px] " + (who.mine ? "items-end text-right" : "items-start")}>
         {(label || answer && onJump) && <div className={"flex max-w-full flex-wrap items-center gap-x-3 " + (who.mine ? "justify-end" : "")}>
-          {label && <button type="button" onClick={onDetails} className="inline-flex min-h-11 items-center gap-1.5 font-semibold text-text-2 pointer-fine:min-h-8">
+          {label && <button type="button" onClick={onDetails} className="inline-flex min-h-11 items-center gap-1.5 font-semibold text-text-2 fine-only:min-h-8">
             {m.kind === "task" ? <IconBolt size={14} className="text-agent-ink" /> : <IconMessageQuestion size={14} className="text-agent-ink" />}
             <span>{label}</span>
             {st.text && <><span aria-hidden="true" className="text-muted">·</span><span className={tone}>{st.text}</span></>}
           </button>}
-          {answer && onJump && <button type="button" className="inline-flex min-h-11 items-center font-semibold text-agent-ink hover:underline pointer-fine:min-h-8" onClick={() => onJump(answer.id)}>View reply</button>}
+          {answer && onJump && <button type="button" className="inline-flex min-h-11 items-center font-semibold text-agent-ink hover:underline fine-only:min-h-8" onClick={() => onJump(answer.id)}>View reply</button>}
         </div>}
         {detail && !(m.actions || []).length && <span className="mt-0.5 text-muted [overflow-wrap:anywhere]">{firstLine(requestResultText(detail), 140)}</span>}
         {edit && <span className="mt-0.5 text-muted" role="status">{edit}</span>}

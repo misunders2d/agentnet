@@ -4,6 +4,10 @@
 /* The skin layer: tokens, theme and part styles (skin/README.md). */
 @import "./skin/theme.css";
 
+/* Compact targets only where every pointer is fine: a hybrid with any touch
+   input keeps 44px (CONTRACTS.md, Access). */
+@custom-variant fine-only (@media (pointer: fine) and (not (any-pointer: coarse)));
+
 /* Kit roles with defaults (skin/README.md, "Kit roles"): an overlay's
    theme.css may set them (unlayered, so its values win over these layered
    defaults); one that leaves them out keeps working. */

@@ -178,7 +178,7 @@ export function ChatList() {
       {messageSearch && (
         <div role="group" aria-label="Search in" className="flex gap-2 overflow-x-auto px-4 pt-3 [scrollbar-width:none] lg:px-3 lg:pt-2">
           {searchScopes.map((f) => (
-            <button key={f.id} type="button" aria-pressed={scope === f.id} onClick={() => setScope(f.id)} className="group min-w-11 shrink-0 py-1 lg:py-0.5">
+            <button key={f.id} type="button" aria-pressed={scope === f.id} onClick={() => setScope(f.id)} className="group flex min-h-11 min-w-11 shrink-0 items-center fine-only:min-h-9">
               <span className={"flex h-8 min-w-11 items-center justify-center rounded-full px-3 text-[14px] font-extrabold stroke transition-colors duration-200 ease-out-soft "
                 + (scope === f.id ? "bg-ink text-canvas" : "bg-surface text-ink group-hover:bg-sunken")}>{f.label}</span>
             </button>

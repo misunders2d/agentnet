@@ -248,9 +248,10 @@ const server=http.createServer((req,res)=>{
     await request.getByRole('button',{name:'View reply',exact:true}).scrollIntoViewIfNeeded();
     const seam=await request.evaluate(el=>{const buttons=[...el.querySelectorAll('button')],vr=buttons.find(b=>b.textContent.trim()==='View reply'),ask=buttons.find(b=>/^Asked /.test(b.textContent.trim())),root=el.getRootNode();
      const hit=(b,dy)=>{const r=b.getBoundingClientRect(),e=root.elementFromPoint(r.left+Math.min(r.width/2,12),dy<0?r.bottom+dy:r.top+dy);return !!e&&e.closest('button')===b;};
-     return {viewTop:hit(vr,2),viewBottom:hit(vr,-2),askTop:hit(ask,2),askBottom:hit(ask,-2),viewH:Math.round(vr.getBoundingClientRect().height),askH:Math.round(ask.getBoundingClientRect().height)};});
+     return {viewTop:hit(vr,2),viewBottom:hit(vr,-2),askTop:hit(ask,2),askBottom:hit(ask,-2),viewH:Math.round(vr.getBoundingClientRect().height),askH:Math.round(ask.getBoundingClientRect().height),viewW:Math.round(vr.getBoundingClientRect().width),askW:Math.round(ask.getBoundingClientRect().width)};});
     assert(seam.viewTop&&seam.viewBottom&&seam.askTop&&seam.askBottom,'View reply and the request status each own their whole box '+JSON.stringify(seam));
-    assert(seam.viewH>=32&&seam.askH>=32,'request status targets at least 32px '+JSON.stringify(seam));
+    // 44px wherever touch is available (390 runs with hasTouch); 32px only with fine pointers alone.
+    {const min=width===390?44:32;assert(Math.min(seam.viewH,seam.askH,seam.viewW,seam.askW)>=min,'request status targets at least '+min+'px both ways '+JSON.stringify(seam));}
     const replyMs=await measure(request.getByRole('button',{name:'View reply',exact:true}),'[data-mid="'+'9'.repeat(32)+'"]','jump');
     await shown('Which dock should I check?').waitFor();
     await chip.click();await openPending().click();await row.waitFor();

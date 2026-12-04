@@ -52,17 +52,13 @@ export function useWide(): boolean {
 }
 
 /** A mouse/trackpad remains usable in a narrow window; width chooses layout. */
-export function useHoverPointer(): boolean { return useMatch("(any-hover: hover) and (any-pointer: fine)"); }
-
-/** A phone's width (below Tailwind's sm, 640px), whatever the pointer. */
-export function usePhoneWidth(): boolean { return useMatch("(max-width: 639.98px)"); }
-
-function useMatch(q: string): boolean {
+export function useHoverPointer(): boolean {
+  const q = "(any-hover: hover) and (any-pointer: fine)";
   const [hover, setHover] = useState(() => matchMedia(q).matches);
   useEffect(() => {
     const m = matchMedia(q), on = () => setHover(m.matches);
     m.addEventListener("change", on);
     return () => m.removeEventListener("change", on);
-  }, [q]);
+  }, []);
   return hover;
 }
