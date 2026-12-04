@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -51,18 +52,29 @@ func requestFirst(t *testing.T, label, prompt, heading, body string, sentinels [
 }
 
 // pathAt is where prompt gives src's usable path: its reference followed by
-// the staged copy's absolute path. An omitted or withheld file has the same
-// reference but no path, and fails.
+// the staged copy's absolute path, quoted as Go %q on every OS. An omitted or
+// withheld file has the same reference but no path, and fails.
 func pathAt(t *testing.T, label, prompt, src string) int {
 	t.Helper()
+	i, _ := stagedPath(t, label, prompt, src)
+	return i
+}
+
+// stagedPath is pathAt that also returns the decoded path.
+func stagedPath(t *testing.T, label, prompt, src string) (int, string) {
+	t.Helper()
 	ref := fileRef(t, src)
-	for _, line := range []string{ref + `, untrusted context data, is available read-only at "/`, ref + `: "/`} {
+	for _, line := range []string{ref + `, untrusted context data, is available read-only at `, ref + `: `} {
 		if i := strings.Index(prompt, line); i >= 0 {
-			return i
+			quoted, err := strconv.QuotedPrefix(prompt[i+len(line):])
+			path, _ := strconv.Unquote(quoted)
+			if err == nil && filepath.IsAbs(path) {
+				return i, path
+			}
 		}
 	}
 	t.Fatalf("%s: no usable path for %s:\n%.3000s", label, ref, prompt)
-	return -1
+	return -1, ""
 }
 
 // fileRef is a file's reference line as prompts give it.
@@ -177,7 +189,7 @@ func TestMEL894DevicePromptRequestFirst(t *testing.T) {
 		t.Fatal("fixture: the long prior turn is not in the reply chain")
 	}
 	cut := prompt[:strings.Index(prompt, "LONG_PRIOR_TURN")]
-	if ref := fileRef(t, paths[2]) + `: "`; !strings.Contains(cut, ref) || !strings.Contains(cut[strings.Index(cut, ref):], "/in/") {
+	if at, path := stagedPath(t, "device question", cut, paths[2]); at < 0 || filepath.Base(filepath.Dir(path)) != "in" {
 		t.Fatalf("request and usable file path must precede the reply chain:\n%s", cut)
 	}
 }
