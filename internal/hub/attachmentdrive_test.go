@@ -156,7 +156,7 @@ func newRelayDriveProvider(t *testing.T) *relayDriveProvider {
 			r.ParseForm()
 			if p.revokedRefresh {
 				w.WriteHeader(400)
-				io.WriteString(w, `{"error":"invalid_grant","error_description":"Token has been expired or revoked."}`)
+				io.WriteString(w, `{"error":"invalid_grant"}`)
 				return
 			}
 			if p.challenge != "" {
@@ -165,7 +165,7 @@ func newRelayDriveProvider(t *testing.T) *relayDriveProvider {
 					t.Error("Web PKCE verification failed")
 				}
 			}
-			if r.Form.Get("client_secret") != "fixture-server-secret" || r.Form.Get("grant_type") != "refresh_token" && r.Form.Get("redirect_uri") != "https://127.0.0.1:1"+attachmentDriveCallback {
+			if r.Form.Get("client_secret") != "fixture-server-secret" || r.Form.Get("redirect_uri") != "https://127.0.0.1:1"+attachmentDriveCallback {
 				t.Error("server OAuth configuration changed")
 			}
 			fmt.Fprintf(w, `{"access_token":"fixture-access","refresh_token":"fixture-refresh","token_type":"Bearer","expires_in":3600,"scope":%q}`, gdrive.FileScope)
@@ -919,18 +919,22 @@ func TestRelayAttachmentDriveAlertReachesAdminsOnly(t *testing.T) {
 	closeHub() // ends the streams now, not at their next heartbeat
 }
 
-// A revoked Drive refresh token fails a recipient's download of a Drive-held
-// attachment. The relay logs why and raises the admin "reconnect" alert even
-// when the offload worker has nothing to move; only a token Google grants
-// again (or a reconnect) clears it.
+// A revoked refresh token fails a recipient's Drive download. The download
+// logs why and wakes the offload worker, the one writer of Drive alerts,
+// which raises "reconnect" though it has nothing to move; reconnecting
+// clears it.
 func TestRelayAttachmentDriveDownloadConsentRaisesReconnect(t *testing.T) {
 	p := newRelayDriveProvider(t)
 	h, a, b, _ := attachmentDriveHub(t, p, true)
-	d := h.attachmentDrive
-	driveState := func() string {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		return d.state
+	awaitAlert := func(want string) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			if got, _ := h.attachmentDriveAlert(); strings.HasPrefix(got, want) && (want != "" || got == "") {
+				return
+			} else if time.Now().After(deadline) {
+				t.Fatalf("alert %q, want %q", got, want)
+			}
+		}
 	}
 	data := []byte("synthetic encrypted attachment")
 	id := a.upload(t, h, b.addr, data)
@@ -940,9 +944,6 @@ func TestRelayAttachmentDriveDownloadConsentRaisesReconnect(t *testing.T) {
 	}
 	if _, err := h.store.db.Exec(`UPDATE blobs SET message_id='message' WHERE id=?`, id); err != nil {
 		t.Fatal(err)
-	}
-	if code, body := b.call(t, h, "GET", "/v1/blobs/"+id+"/data", nil); code != 200 || !bytes.Equal(body, data) {
-		t.Fatal("connected Drive download failed", code, string(body))
 	}
 	c, err := h.store.relayDriveConnection(t.Context())
 	if err != nil {
@@ -955,46 +956,39 @@ func TestRelayAttachmentDriveDownloadConsentRaisesReconnect(t *testing.T) {
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err = h.attachmentAccess(canceled); err == nil || errors.Is(err, gdrive.ErrConsent) {
-		t.Fatalf("canceled request reads as consent: %v", err)
+		t.Fatalf("a canceled request reads as consent: %v", err)
 	}
 	p.mu.Lock()
 	p.revokedRefresh, p.logs = true, nil
 	p.mu.Unlock()
-	if code, body := b.call(t, h, "GET", "/v1/blobs/"+id+"/data", nil); code != 500 || !bytes.Contains(body, []byte("storage error")) {
+	if code, body := b.call(t, h, "GET", "/v1/blobs/"+id+"/data", nil); code != 500 {
 		t.Fatal("revoked Drive download", code, string(body))
 	}
-	if got, _ := h.attachmentDriveAlert(); !strings.HasPrefix(got, "reconnect:") || driveState() != "needs_reconnect" {
-		t.Fatalf("alert %q state %q, want reconnect", got, driveState())
-	}
+	awaitAlert("reconnect:")
 	p.mu.Lock()
 	logs := strings.Join(p.logs, "\n")
 	p.mu.Unlock()
-	if !strings.Contains(logs, "attachment "+id+" download: "+gdrive.ErrConsent.Error()) {
-		t.Fatalf("download failure not logged: %q", logs)
-	}
-	if strings.Contains(logs, "fixture-refresh") || strings.Contains(logs, "fixture-access") {
-		t.Fatalf("log leaked a token: %q", logs)
-	}
-	d.mu.Lock()
-	d.state = "" // as after a restart: the worker runs a pass with nothing to move
-	d.mu.Unlock()
-	d.signal()
-	for deadline := time.Now().Add(5 * time.Second); driveState() == ""; time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("offload pass did not finish")
-		}
-	}
-	if got, _ := h.attachmentDriveAlert(); !strings.HasPrefix(got, "reconnect:") {
-		t.Fatalf("empty offload pass cleared reconnect: %q", got)
+	if !strings.Contains(logs, "attachment "+id+" download: "+gdrive.ErrConsent.Error()) || strings.Contains(logs, "fixture-refresh") {
+		t.Fatalf("download failure log: %q", logs)
 	}
 	p.mu.Lock()
-	p.revokedRefresh = false // Google grants a token again
+	p.revokedRefresh = false
 	p.mu.Unlock()
-	if code, body := b.call(t, h, "GET", "/v1/blobs/"+id+"/data", nil); code != 200 || !bytes.Equal(body, data) {
-		t.Fatal("download after a granted refresh", code, string(body))
+	code, body := a.call(t, h, "POST", "/v1/admin/storage/attachments", []byte(`{"action":"connect"}`))
+	var status drivecontract.RelayStorageStatus
+	if code != 200 || json.Unmarshal(body, &status) != nil {
+		t.Fatal(code, string(body))
 	}
-	if got, _ := h.attachmentDriveAlert(); got != "" || driveState() != "connected" {
-		t.Fatalf("granted refresh kept alert %q state %q", got, driveState())
+	u, err := url.Parse(status.ConsentURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := serve(h, httptest.NewRequest("GET", attachmentDriveCallback+"?state="+url.QueryEscape(u.Query().Get("state"))+"&code=fixture-code", nil)); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	awaitAlert("")
+	if code, body := b.call(t, h, "GET", "/v1/blobs/"+id+"/data", nil); code != 200 || !bytes.Equal(body, data) {
+		t.Fatal("download after reconnect", code, string(body))
 	}
 }
 

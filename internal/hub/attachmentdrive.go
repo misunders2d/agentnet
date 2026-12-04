@@ -239,13 +239,6 @@ func (h *Hub) attachmentAccess(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	d.mu.Lock() // order: tokenMu, then mu
-	if strings.HasPrefix(d.alert.Load().(string), "reconnect:") {
-		d.state, d.notice = "connected", "" // Google just granted a token: consent works
-		h.setDriveAlert("")
-		d.signal()
-	}
-	d.mu.Unlock()
 	return c.Token.Access, nil
 }
 
@@ -479,9 +472,6 @@ func (h *Hub) finishAttachmentConsent(ctx context.Context, pending *relayDriveCo
 	defer d.mu.Unlock()
 	d.state, d.notice = "connected", ""
 	d.storageFull = false
-	if strings.HasPrefix(d.alert.Load().(string), "reconnect:") {
-		h.setDriveAlert("") // fresh consent; other alerts wait for the next pass
-	}
 	_, err = h.store.db.ExecContext(ctx, `UPDATE relay_drive_blobs SET state='pending' WHERE state IN ('failed','retry')`)
 	if err == nil {
 		d.signal()
@@ -682,6 +672,9 @@ func (h *Hub) runAttachmentDrive(ctx context.Context) {
 		err = h.store.db.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(b.size),0) FROM relay_drive_blobs d JOIN blobs b ON b.id=d.blob_id WHERE d.state='pending' OR (d.state='remote' AND d.local_present=1)`).Scan(&d.progress.TotalFiles, &d.progress.TotalBytes)
 		d.mu.Unlock()
 		if err == nil {
+			_, err = h.attachmentAccess(ctx) // proves or disproves consent, even with nothing to move
+		}
+		if err == nil {
 			err = h.copyAttachmentQueue(ctx)
 		}
 		var failed int
@@ -715,9 +708,7 @@ func (h *Hub) runAttachmentDrive(ctx context.Context) {
 			h.setDriveAlert("paused")
 		} else {
 			d.state, d.notice = "connected", ""
-			if !strings.HasPrefix(d.alert.Load().(string), "reconnect:") {
-				h.setDriveAlert("") // only a fresh token or reconnect clears "reconnect"
-			}
+			h.setDriveAlert("")
 		}
 		d.mu.Unlock()
 		if errors.Is(err, gdrive.ErrOffline) && ctx.Err() == nil {
@@ -1019,5 +1010,15 @@ func (h *Hub) openAttachmentCiphertext(r *http.Request, id string, b blobRow) (i
 		return nil, nil, err
 	}
 	reader := newAttachmentRangeReader(r, download, b.Size)
+	reader.failed = func(err error) { h.attachmentReadFailed(id, err) }
 	return reader, func() { reader.Close() }, nil
+}
+
+// attachmentReadFailed logs a failed recipient download. The offload worker
+// alone owns Drive state and alerts: a consent failure only wakes it to check.
+func (h *Hub) attachmentReadFailed(id string, err error) {
+	h.cfg.Logf("attachment %s download: %v", id, err)
+	if errors.Is(err, gdrive.ErrConsent) {
+		h.attachmentDrive.signal()
+	}
 }

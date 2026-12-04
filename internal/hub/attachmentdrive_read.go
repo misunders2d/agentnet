@@ -24,6 +24,7 @@ type attachmentRangeReader struct {
 	next                      int
 	body                      io.ReadCloser
 	closed                    bool
+	failed                    func(error) // logs a provider read failure
 }
 type attachmentByteRange struct{ start, length int64 }
 
@@ -57,6 +58,9 @@ func (r *attachmentRangeReader) Read(p []byte) (int, error) {
 		}
 		body, err := r.download.Range(r.ctx, r.position, end)
 		if err != nil {
+			if r.failed != nil {
+				r.failed(err)
+			}
 			return 0, err
 		}
 		r.body, r.remaining = body, end-r.position+1
