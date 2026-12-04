@@ -1,4 +1,4 @@
-package client
+package walltimer
 
 import (
 	"runtime"
@@ -11,9 +11,9 @@ import (
 // also fire after a physical suspend (the Linux timerfd on CLOCK_REALTIME)
 // is not shown by this test: only a native suspend and resume can show it.
 func TestWallTimers(t *testing.T) {
-	for name, make := range map[string]func() wallTimer{
+	for name, make := range map[string]func() Timer{
 		"platform (" + runtime.GOOS + ")": platformWallTimer,
-		"go":                              func() wallTimer { return newGoWallTimer() },
+		"go":                              func() Timer { return newGoWallTimer() },
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := make()

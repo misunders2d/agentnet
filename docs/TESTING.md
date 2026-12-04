@@ -21,10 +21,10 @@ its partitions, CI, and how to run the release gates.
   (listed in the script) gains lines: put new code in a focused file beside it.
   `ALLOW_GOD_FILE_GROWTH=1` reports growth without failing; use it only for a
   growth the change's description justifies.
-- `internal/arch_test.go` keeps the package boundaries: protocol, envelope and
-  identity import none of client, hub and ui; hub imports neither client nor
-  ui (internal/ui/static, the page bundle it serves, is allowed); no
-  production Go names the retired `app.js`.
+- `internal/arch_test.go` keeps the package boundaries: protocol, envelope,
+  identity and walltimer import none of client, hub and ui; hub imports
+  neither client nor ui (internal/ui/static, the page bundle it serves, is
+  allowed); no production Go names the retired `app.js`.
 
 ## Full suite and partitions
 

@@ -66,8 +66,9 @@ servers use the command line.
   `go doc ./internal/ui`.
 - **Apps**: `desktop/` is the desktop app shell (Tauri, `desktop/src-tauri`);
   `mobile/core` binds the Go client for `mobile/android`.
-- **Boundaries** (`internal/arch_test.go`): protocol, envelope and identity
-  import none of client, hub and ui; the hub imports neither client nor ui.
+- **Boundaries** (`internal/arch_test.go`): protocol, envelope, identity and
+  walltimer import none of client, hub and ui; the hub imports neither client
+  nor ui.
 
 ## File map
 
@@ -88,6 +89,7 @@ package list with file counts and summaries.
 | `internal/ui/static` | embedded page bundle and built-in skins (`skins/comic`, `skins/office`) |
 | `internal/ui/web` | Comic source (React, `src/`), `build.sh`, `CONTRACTS.md` |
 | `internal/notify` | desktop notifications (Linux, macOS, Windows) |
+| `internal/walltimer` | wall-clock timer for reminders: suspend-aware on Linux (timerfd), Go-timer fallback elsewhere may fire late after sleep (leaf, split from client) |
 | `internal/blobfile`, `gdrive`, `googleauth`, `drivecontract` | resumable ciphertext files, Google Drive storage and sign-in |
 | `internal/tlscert`, `testhub`, `testgoogle` | pinned certificates; Hub and Google fixtures for tests |
 | `desktop`, `mobile` | desktop app shell; Android app and its Go binding |

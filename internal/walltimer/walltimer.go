@@ -1,26 +1,25 @@
-package client
+package walltimer
 
 import (
 	"sync"
 	"time"
 )
 
-// wallTimer fires once at a wall-clock time. A reminder is "at 15:00": it
+// Timer fires once at a wall-clock time. A reminder is "at 15:00": it
 // must come due when the clock says so, also after the computer slept past
 // it, without waiting for a network event to wake the daemon.
-type wallTimer interface {
+type Timer interface {
 	C() <-chan struct{}     // receives when the armed time came (or the system clock was set)
 	Arm(at time.Time) error // replaces any earlier time; the zero time disarms
 	Stop()
 }
 
-// newWallTimer makes the platform's wall timer: on Linux a timerfd on
+// New makes the platform's wall timer: on Linux a timerfd on
 // CLOCK_REALTIME with an absolute time, which the kernel fires on resume
 // when that time passed during a suspend (walltimer_linux.go); elsewhere,
 // or if that fails, a Go timer, which runs on the monotonic clock: a sleep
-// can delay it until the daemon next wakes for another reason. Tests may
-// replace it.
-var newWallTimer = platformWallTimer
+// can delay it until the daemon next wakes for another reason.
+func New() Timer { return platformWallTimer() }
 
 // goWallTimer is the portable wall timer.
 type goWallTimer struct {

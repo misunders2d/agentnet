@@ -60,7 +60,7 @@ func TestArchImports(t *testing.T) {
 	rules := []struct {
 		pkgs, forbidden []string
 	}{
-		{[]string{"protocol", "envelope", "identity"}, []string{"client", "hub", "ui"}},
+		{[]string{"protocol", "envelope", "identity", "walltimer"}, []string{"client", "hub", "ui"}},
 		{[]string{"hub"}, []string{"client", "ui"}},
 	}
 	for _, r := range rules {

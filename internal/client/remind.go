@@ -9,6 +9,7 @@ import (
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
+	"github.com/misunders2d/agentnet/internal/walltimer"
 )
 
 // "Remind me later" (S-R; docs/MESSENGER_ARCHITECTURE.md §16): a personal,
@@ -253,7 +254,7 @@ const alertedDueReminderSQL = `SELECT EXISTS(SELECT 1 FROM reminders WHERE state
 // one wall timer on the earliest reminder not yet alerted, re-armed after
 // every local change.
 func (a *Agent) remindLoop(ctx context.Context) {
-	timer := newWallTimer()
+	timer := walltimer.New()
 	defer timer.Stop()
 	var last time.Time
 	for {
