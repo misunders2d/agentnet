@@ -487,3 +487,47 @@ func TestMEL894RestartDuringPauseKeepsCarriedEdit(t *testing.T) {
 	}
 	m.noClaim()
 }
+
+// Edit A is carried into attempt 2, which parks again; newer edit B arrives
+// and attempt 3 carries it. A is superseded at that claim: once attempt 3
+// ends, a restart must not report A as an interrupted correction for review.
+func TestMEL894ClaimSupersedesOlderCarriedEdit(t *testing.T) {
+	m := newMel894(t)
+	m.claim(1, "Original instructions")
+	m.park()
+	m.edit(1, "Edit A")
+	a := m.editJob()
+	m.a.wakeParkedRequests()
+	m.claim(2, "Edit A")
+	m.park()
+	m.edit(2, "Edit B")
+	var b string
+	if err := m.a.store.db.QueryRow(`SELECT id FROM inbox WHERE sub=? AND reply_to=? AND id<>?`, requestEditJob, m.orig.ID, a).Scan(&b); err != nil {
+		t.Fatal(err)
+	}
+	m.a.wakeParkedRequests()
+	m.claim(3, "Edit B")
+	if err := m.a.store.finishJob(m.orig.ID, stateJobFailed, "the run died", 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.a.reconcileSteeringAfterStop(); err != nil {
+		t.Fatal(err)
+	}
+	var state, detail string
+	if err := m.a.store.db.QueryRow(`SELECT state,coalesce(detail,'') FROM inbox WHERE id=?`, a).Scan(&state, &detail); err != nil || state != stateNotRun || detail != editSupersededDetail {
+		t.Fatalf("superseded carried edit A: %s %q %v", state, detail, err)
+	}
+	page, err := m.a.InspectInbox(InboxPageOptions{Review: true, Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range page.Items {
+		if it.ID == a {
+			t.Fatalf("superseded edit A is in review: %+v", it)
+		}
+	}
+	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND steering_attempt=3`, b, stateJobFailed); got != 1 {
+		_ = m.a.store.db.QueryRow(`SELECT state,coalesce(detail,'') FROM inbox WHERE id=?`, b).Scan(&state, &detail)
+		t.Fatalf("edit B lost attempt 3's outcome: %s %q", state, detail)
+	}
+}

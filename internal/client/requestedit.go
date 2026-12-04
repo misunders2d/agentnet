@@ -60,6 +60,16 @@ func requestEditAtClaim(tx *sql.Tx, j job) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// An older revision carried into an earlier attempt that never settled
+	// (it parked) is replaced by this one: its run ends with no outcome of its
+	// own. Acknowledged and unconfirmed handovers keep their recorded outcome.
+	if _, err = tx.Exec(`UPDATE inbox SET state=?,detail=?,status_due=inbox.status_due+1
+		FROM (SELECT id,attempts FROM inbox WHERE id=?) p
+		WHERE inbox.sub=? AND inbox.reply_to=p.id AND inbox.ref_id<>? AND inbox.replica=0
+		AND inbox.state=? AND inbox.detail LIKE ?||'%' AND inbox.steering_attempt<p.attempts`,
+		stateNotRun, editSupersededDetail, j.ID, requestEditJob, edit, stateSteered, editCarriedDetail); err != nil {
+		return "", err
+	}
 	_, err = tx.Exec(`UPDATE inbox SET state=?,steering_parent=p.id,steering_attempt=p.attempts,
 		detail=?||p.attempts,status_due=inbox.status_due+1
 		FROM (SELECT id,attempts FROM inbox WHERE id=?) p
@@ -74,6 +84,9 @@ func requestEditAtClaim(tx *sql.Tx, j job) (string, error) {
 // A folded edit job is in its attempt's prompt, not yet proven received:
 // it reads as being sent until the steering settlement gives it that
 // attempt's outcome.
+// editSupersededDetail closes an edit job a newer revision replaced before it ran.
+const editSupersededDetail = "Superseded by a newer edit"
+
 const editCarriedDetail = "Edit carried into the prompt of request attempt "
 
 func editShownState(t string) string {
@@ -161,7 +174,7 @@ func queueRunningRequestEdit(tx *sql.Tx, in envelope.Inner, key string) error {
 	}
 	// A newer edit replaces a correction still waiting for input. A running
 	// handover has an independent native receipt and is never replayed.
-	if _, err = tx.Exec(`UPDATE inbox SET state=?,detail='Superseded by a newer edit',status_due=0
+	if _, err = tx.Exec(`UPDATE inbox SET state=?,detail='`+editSupersededDetail+`',status_due=0
 		WHERE sub=? AND reply_to=? AND state IN ('pending','part_waiting','accepted','awaiting','held')`,
 		stateNotRun, requestEditJob, parent); err != nil {
 		return err
