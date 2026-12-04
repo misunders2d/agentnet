@@ -67,7 +67,7 @@ func requestEditAtClaim(tx *sql.Tx, j job) (string, error) {
 		FROM (SELECT id,attempts FROM inbox WHERE id=?) p
 		WHERE inbox.sub=? AND inbox.reply_to=p.id AND inbox.ref_id<>? AND inbox.replica=0
 		AND inbox.state=? AND inbox.detail LIKE ?||'%' AND inbox.steering_attempt<p.attempts`,
-		stateNotRun, editSupersededDetail, j.ID, requestEditJob, edit, stateSteered, editCarriedDetail); err != nil {
+		stateNotRun, editRetiredDetail, j.ID, requestEditJob, edit, stateSteered, editCarriedDetail); err != nil {
 		return "", err
 	}
 	_, err = tx.Exec(`UPDATE inbox SET state=?,steering_parent=p.id,steering_attempt=p.attempts,
@@ -81,12 +81,19 @@ func requestEditAtClaim(tx *sql.Tx, j job) (string, error) {
 	return text, err
 }
 
+// editSupersededDetail closes an edit job a newer revision replaced before it
+// ran, as releases did: told to nobody.
+const editSupersededDetail = "Superseded by a newer edit"
+
+// editRetiredDetail closes an edit carried into an attempt that parked
+// unsettled, which a newer revision then replaced. Its devices were told it
+// was being sent, so they are told its end: "failed", as an edit with no
+// confirmed outcome (MEL-894).
+const editRetiredDetail = "Superseded by a newer edit; the attempt that carried it ended without an outcome for it"
+
 // A folded edit job is in its attempt's prompt, not yet proven received:
 // it reads as being sent until the steering settlement gives it that
 // attempt's outcome.
-// editSupersededDetail closes an edit job a newer revision replaced before it ran.
-const editSupersededDetail = "Superseded by a newer edit"
-
 const editCarriedDetail = "Edit carried into the prompt of request attempt "
 
 func editShownState(t string) string {
@@ -100,8 +107,14 @@ const editUnknownDetail = "Native correction acceptance is unknown. Check the or
 // editPausedDetail holds a helper-wake continuation after such an edit.
 const editPausedDetail = "Its asks to other agents finished, but delivery of an edit to the earlier run could not be confirmed. Check the work, then continue it explicitly: the continuation uses the newest edit"
 
-// editSuperseded is an edit job a newer revision replaced before it ran.
+// editSuperseded is an edit job a newer revision replaced: this device's own
+// view shows nothing for it.
 func editSuperseded(t string) string {
+	return t + ".state='" + stateNotRun + "' AND " + t + ".detail IN ('" + editSupersededDetail + "','" + editRetiredDetail + "')"
+}
+
+// editSilent is one replaced before anything about it was told running.
+func editSilent(t string) string {
 	return t + ".state='" + stateNotRun + "' AND " + t + ".detail='" + editSupersededDetail + "'"
 }
 
@@ -305,10 +318,11 @@ func editStatusDetail(id, phase string) string { return "request-edit " + id + "
 // edit; any other phase becomes the request's own status, replacing its
 // detail. So the wire carries those six alone: an unconfirmed handover is
 // told as "failed", as those releases did, and its exact wording stays in
-// this device's own view (projectLocalEditStatuses). A superseded edit is
-// told nothing: a newer revision replaces it on every device.
-func editWireDetail(id, state string, handover, unconfirmed, superseded bool) (detail string, send bool) {
-	if superseded {
+// this device's own view (projectLocalEditStatuses). An edit superseded
+// while queued (silent) is told nothing, as releases did; one retired after
+// it was told as being sent is told "failed" (its state is not_run).
+func editWireDetail(id, state string, handover, unconfirmed, silent bool) (detail string, send bool) {
+	if silent {
 		return "", false
 	}
 	phase := editStateWord(state, handover, unconfirmed, false)

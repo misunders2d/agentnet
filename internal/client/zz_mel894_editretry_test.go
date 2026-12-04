@@ -199,6 +199,28 @@ func TestMEL894SupersededEditJobUntouched(t *testing.T) {
 	}
 }
 
+// wireOf is the phase tellStatus (headless.go) sends for an edit job, read
+// through the same predicates, as a v0.11.18 reader parses it; due says a
+// status is still to be told.
+func (m *mel894) wireOf(job string) (phase string, send, due bool) {
+	m.t.Helper()
+	var state, rev string
+	var handover, unconfirmed, silent bool
+	if err := m.a.store.db.QueryRow(`SELECT `+editShownState("inbox")+`,ref_id,steering_parent IS NOT NULL,coalesce(`+editUnconfirmed("inbox")+`,0),coalesce(`+editSilent("inbox")+`,0),status_due>0 FROM inbox WHERE id=?`, job).
+		Scan(&state, &rev, &handover, &unconfirmed, &silent, &due); err != nil {
+		m.t.Fatal(err)
+	}
+	detail, send := editWireDetail(rev, state, handover, unconfirmed, silent)
+	if !send {
+		return "", false, due
+	}
+	id, phase := v0118ParseEditStatus(detail)
+	if id != rev {
+		m.t.Fatalf("v0.11.18 reads %q as the request's status", detail)
+	}
+	return phase, true, due
+}
+
 // park ends attempt 1 waiting for one helper ask that has finished.
 func (m *mel894) park() {
 	m.t.Helper()
@@ -505,6 +527,9 @@ func TestMEL894ClaimSupersedesOlderCarriedEdit(t *testing.T) {
 	a := m.editJob()
 	m.a.wakeParkedRequests()
 	m.claim(2, "Edit A")
+	if w, send, _ := m.wireOf(a); !send || w != "running" {
+		t.Fatalf("carried edit A told as %q (%t)", w, send)
+	}
 	m.park()
 	m.edit(2, "Edit B")
 	var b string
@@ -513,6 +538,11 @@ func TestMEL894ClaimSupersedesOlderCarriedEdit(t *testing.T) {
 	}
 	m.a.wakeParkedRequests()
 	m.claim(3, "Edit B")
+	// A's devices were told it was being sent: they are told its end, in a
+	// phase v0.11.18 routes to the edit, even if revision B never reaches them.
+	if w, send, due := m.wireOf(a); !send || w != "failed" || !due {
+		t.Fatalf("retired carried edit A told as %q (send %t, due %t)", w, send, due)
+	}
 	if err := m.a.store.finishJob(m.orig.ID, stateJobFailed, "the run died", 3); err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +550,7 @@ func TestMEL894ClaimSupersedesOlderCarriedEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	var state, detail string
-	if err := m.a.store.db.QueryRow(`SELECT state,coalesce(detail,'') FROM inbox WHERE id=?`, a).Scan(&state, &detail); err != nil || state != stateNotRun || detail != editSupersededDetail {
+	if err := m.a.store.db.QueryRow(`SELECT state,coalesce(detail,'') FROM inbox WHERE id=?`, a).Scan(&state, &detail); err != nil || state != stateNotRun || detail != editRetiredDetail {
 		t.Fatalf("superseded carried edit A: %s %q %v", state, detail, err)
 	}
 	page, err := m.a.InspectInbox(InboxPageOptions{Review: true, Limit: 100})
