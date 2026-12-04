@@ -262,7 +262,7 @@ func TestNativeFollowupFreshEvidenceFilesAndCursor(t *testing.T) {
 			t.Fatal("unrelated/erased evidence was disclosed", text)
 		}
 		// MEL-894: the fresh file is given by reference, its bytes never pasted.
-		if n == 0 && (!strings.Contains(text, "CANONICAL_EVIDENCE_POSTED_DURING_WORK") || strings.Contains(text, "CANONICAL_VERIFIED_BYTES") || !strings.Contains(text, "canonical-baseline.md")) {
+		if n == 0 && (!strings.Contains(text, "CANONICAL_EVIDENCE_POSTED_DURING_WORK") || strings.Contains(text, "CANONICAL_VERIFIED_BYTES") || pathAt(t, "fresh file", text, file) < 0) {
 			t.Fatal("fresh canonical evidence/file reference missing, or file bytes pasted", text)
 		}
 		if n == 1 && (strings.Contains(text, "CANONICAL_EVIDENCE_POSTED_DURING_WORK") || strings.Contains(text, "CANONICAL_VERIFIED_BYTES") || strings.Contains(text, "canonical-baseline.md")) {
@@ -421,7 +421,7 @@ func TestNativeCursorRetriesUnavailableFile(t *testing.T) {
 			before, _ := json.Marshal(parent.run.context)
 			text := handover(!unknown)
 			// MEL-894: the ready file is given by reference, never its bytes.
-			if !strings.Contains(text, `"ready-later.md" (`) || strings.Contains(text, "LATER_READY_EXACT_BYTES") || strings.Contains(text, "LIVE_FILE_BASELINE") {
+			if pathAt(t, "ready file", text, path) < 0 || strings.Contains(text, "LATER_READY_EXACT_BYTES") || strings.Contains(text, "LIVE_FILE_BASELINE") {
 				t.Fatal("ready bytes lost or old text repeated", text)
 			}
 			if unknown {
@@ -473,7 +473,7 @@ func TestNativeCursorSuppliesDeferredParentAttachments(t *testing.T) {
 			if mode.omitted {
 				why = "not given to this run"
 			}
-			if err != nil || !strings.Contains(initial, parent.Body) || !strings.Contains(initial, `"already-parent.md" (`) || strings.Contains(initial, "ALREADY_SUPPLIED_PARENT_BYTES") || !strings.Contains(initial, why) || strings.Contains(initial, "DEFERRED_PARENT_EXACT_BYTES") {
+			if err != nil || !strings.Contains(initial, parent.Body) || pathAt(t, "already supplied parent file", initial, first) < 0 || strings.Contains(initial, "ALREADY_SUPPLIED_PARENT_BYTES") || !strings.Contains(initial, why) || strings.Contains(initial, "DEFERRED_PARENT_EXACT_BYTES") {
 				t.Fatal("parent startup fixture", err, initial)
 			}
 			if !mode.omitted {
@@ -488,7 +488,7 @@ func TestNativeCursorSuppliesDeferredParentAttachments(t *testing.T) {
 			before, _ := json.Marshal(parent.run.context)
 			handover := cursorHandover(t, a, parent, ref)
 			text := handover(!mode.unknown)
-			if strings.Contains(text, "DEFERRED_PARENT_EXACT_BYTES") || !strings.Contains(text, `"deferred-parent.md" (`) || strings.Contains(text, parent.Body) || strings.Contains(text, "ALREADY_SUPPLIED_PARENT_BYTES") || strings.Contains(text, "already-parent.md") || strings.Contains(text, parent.run.path) {
+			if strings.Contains(text, "DEFERRED_PARENT_EXACT_BYTES") || pathAt(t, "deferred parent file", text, second) < 0 || strings.Contains(text, parent.Body) || strings.Contains(text, "ALREADY_SUPPLIED_PARENT_BYTES") || strings.Contains(text, "already-parent.md") || strings.Contains(text, parent.run.path) {
 				t.Fatal("parent attachment missing, old bytes/text repeated or staged in original run", text)
 			}
 			if mode.unknown {

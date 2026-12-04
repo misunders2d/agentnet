@@ -78,8 +78,8 @@ func fileRef(t *testing.T, path string) string {
 func TestMEL894ConversationPromptRequestFirstFilesByReference(t *testing.T) {
 	paths, sentinels := mel894Files(t)
 	const body = "Summarize the reports in two lines."
-	// sendFiles posts each file as its own turn in one new topic.
-	sendFiles := func(w *world, conv string) (lids []string, topic string) {
+	// sendFiles (with the subtest's t) posts each file as its own turn in one new topic.
+	sendFiles := func(t *testing.T, w *world, conv string) (lids []string, topic string) {
 		t.Helper()
 		for i, p := range paths {
 			name := topic
@@ -100,7 +100,7 @@ func TestMEL894ConversationPromptRequestFirstFilesByReference(t *testing.T) {
 		return lids, topic
 	}
 	// sent is the prompt bob's worker handed the harness for request q.
-	sent := func(label string, w *world, st *agentStub, conv, id string) string {
+	sent := func(t *testing.T, label string, w *world, st *agentStub, conv, id string) string {
 		t.Helper()
 		replyAt(t, w.alice, conv, id)
 		prompt := st.last()
@@ -118,13 +118,13 @@ func TestMEL894ConversationPromptRequestFirstFilesByReference(t *testing.T) {
 		st := installAgentStub(t)
 		w, conv, _, _ := agentWorld(t)
 		setResponder(t, w.bob, "agentstub", st.dir, time.Minute)
-		lids, topic := sendFiles(w, conv)
+		lids, topic := sendFiles(t, w, conv)
 		pid := participate(t, w, conv, lids, nil)
 		q, err := w.alice.askAgentInTopic(tctx(t), pid, envelope.KindQuestion, body, topic, lids[len(lids)-1], nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sent("dm topic reply", w, st, conv, q.ID)
+		sent(t, "dm topic reply", w, st, conv, q.ID)
 	})
 
 	t.Run("group topic", func(t *testing.T) {
@@ -135,13 +135,13 @@ func TestMEL894ConversationPromptRequestFirstFilesByReference(t *testing.T) {
 		if err := w.bob.Approve(w.alice.Address); err != nil {
 			t.Fatal(err)
 		}
-		lids, topic := sendFiles(w, conv)
+		lids, topic := sendFiles(t, w, conv)
 		pid := participate(t, w, conv, lids, nil)
 		q, err := w.alice.AskAgentInTopic(tctx(t), pid, envelope.KindQuestion, body, topic, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sent("group topic", w, st, conv, q.ID)
+		sent(t, "group topic", w, st, conv, q.ID)
 	})
 }
 

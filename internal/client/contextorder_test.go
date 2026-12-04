@@ -202,8 +202,7 @@ func TestRetainedContextNativePromptAndRefresh(t *testing.T) {
 		return text
 	}
 	text := handover()
-	if !strings.HasPrefix(text, "Explicit correction ") || !strings.Contains(text, `"report-2.html" (`) ||
-		strings.Index(text, `"report-2.html" (`) > strings.Index(text, "PROVEN_REFRESH_LOCAL_CONTEXT") {
+	if !strings.HasPrefix(text, "Explicit correction ") || pathAt(t, "refresh", text, bigFiles[2]) > strings.Index(text, "PROVEN_REFRESH_LOCAL_CONTEXT") {
 		t.Fatal("refresh must start with the correction and list files before the transcript", text)
 	}
 	for _, s := range sentinels {

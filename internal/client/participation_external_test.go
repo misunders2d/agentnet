@@ -113,7 +113,9 @@ func TestExternalAgentEncryptedLifecycle(t *testing.T) {
 			t.Fatalf("outside reply attribution %+v", answer)
 		}
 	}
-	for _, text := range []string{"deploy failed at step 3", "logs are in the ticket", `"selected.txt"`, `"current.txt"`, "between", "external agent"} {
+	pathAt(t, "selected file", stub.last(), selected)
+	pathAt(t, "current file", stub.last(), current)
+	for _, text := range []string{"deploy failed at step 3", "logs are in the ticket", "between", "external agent"} {
 		if !strings.Contains(stub.last(), text) {
 			t.Fatalf("missing %q in harness prompt %s", text, stub.last())
 		}

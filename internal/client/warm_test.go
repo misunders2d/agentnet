@@ -126,14 +126,12 @@ func TestWarmWorkerContinuesSameSession(t *testing.T) {
 			if r2 := sessionOf(t, w.bob, q2); r2 == nil || r2.ID != ref.ID {
 				t.Fatalf("second turn's session %+v, want %s", r2, ref.ID)
 			}
-			if name != "codex" && !strings.Contains(st.prompt(), "Selected file \"second.bin\"") {
-				t.Fatalf("the live process did not get the second turn: %q", st.prompt())
+			if name != "codex" {
+				pathAt(t, "the live process's second turn", st.prompt(), path)
 			}
 			if name == "codex" {
 				raw, _ := os.ReadFile(st.log + ".prompt")
-				if !strings.Contains(string(raw), "second.bin") {
-					t.Fatalf("the live app-server did not get the second turn: %q", raw)
-				}
+				pathAt(t, "the live app-server's second turn", string(raw), path)
 				rpc, _ := os.ReadFile(st.log + ".rpc")
 				if strings.Count(string(rpc), "thread/") != 1 {
 					t.Fatalf("the warm turn opened its thread again: %s", rpc)
