@@ -378,8 +378,8 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 			a.endJob(j.ID, stateNotRun, why, j.nativeAttempt)
 			return
 		}
-		prompt, err = a.receiverPrompt(ctx, j, r)
-		prompt = sessionNote(plan.note, "\n") + prompt + followup + a.requestFollowupFiles(ctx, j) + quoted
+		prompt, err = a.receiverPrompt(ctx, j, r, plan.note)
+		prompt += followup + a.requestFollowupFiles(ctx, j) + quoted
 	} else if j.PID != "" {
 		if why := a.agentStop(j); why != "" {
 			a.endJob(j.ID, stateNotRun, "not run: "+why, j.nativeAttempt)

@@ -303,9 +303,9 @@ func (a *Agent) finishReplyReceiver(j job, status, body string) {
 	a.store.changed()
 }
 
-func (a *Agent) receiverPrompt(ctx context.Context, j job, r *Responder) (string, error) {
-	var b strings.Builder // MEL-894: the local instructions first
-	fmt.Fprintf(&b, "## Original LOCAL continuation instructions (authority)\n%s\n\n", j.Receiver.Receiver.Instructions)
+func (a *Agent) receiverPrompt(ctx context.Context, j job, r *Responder, note string) (string, error) {
+	var b strings.Builder // MEL-894: the local instructions first, then a new session's note
+	fmt.Fprintf(&b, "## Original LOCAL continuation instructions (authority)\n%s\n%s\n", j.Receiver.Receiver.Instructions, sessionNote(note, ""))
 	fmt.Fprintf(&b, "You are the local user's explicitly selected managed agent %s. Continue their original authorized work above, in %s mode under your own normal native settings, skills, tools and permissions.\n", j.AgentID, j.Kind)
 	if j.Kind == envelope.KindQuestion {
 		b.WriteString("This question uses your native tools and permissions unchanged; the exact delegated instructions and reply binding remain the scope.\n")

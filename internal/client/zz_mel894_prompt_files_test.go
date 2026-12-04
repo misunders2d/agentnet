@@ -168,3 +168,17 @@ func TestMEL894DevicePromptRequestFirst(t *testing.T) {
 		t.Fatalf("request and usable file path must precede the reply chain:\n%s", cut)
 	}
 }
+
+// A managed continuation run in a new session opens with the local
+// instructions; the session note follows them.
+func TestMEL894ReceiverPromptInstructionsFirst(t *testing.T) {
+	w := newWorld(t, "")
+	j := job{ID: "mel894-receiver", Kind: envelope.KindQuestion, AgentID: "agent-mel894", Receiver: &ReplyReceiverBinding{ID: "mel894-binding", Receiver: ReplyReceiver{Instructions: "MEL894_LOCAL_INSTRUCTIONS"}}}
+	p, err := w.bob.receiverPrompt(tctx(t), j, &Responder{}, "this job is being run again")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "## Original LOCAL continuation instructions (authority)\nMEL894_LOCAL_INSTRUCTIONS\n(New background session: this job is being run again.)\n"; !strings.HasPrefix(p, want) {
+		t.Fatalf("receiver prompt must open with the local instructions, then the note:\n%.400s", p)
+	}
+}
