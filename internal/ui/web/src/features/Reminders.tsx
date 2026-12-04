@@ -83,7 +83,7 @@ export function RemindSheet({ open, onOpenChange, m, r }: { open: boolean; onOpe
       </span>
       <span className="min-w-0 flex-1">
         <span className="block font-semibold">{label}</span>
-        {sub && <span className="block text-[13px] text-text-2 tnum">{sub}</span>}
+        {sub && <span className="block text-[14px] text-text-2 tnum">{sub}</span>}
       </span>
     </label>
   );
@@ -99,21 +99,21 @@ export function RemindSheet({ open, onOpenChange, m, r }: { open: boolean; onOpe
       }>
       {r && <p className="mb-2 text-[14px] text-text-2">Now {r.overdue ? "due since " : "set for "}{dueText(r.due)}.</p>}
       <fieldset className="flex flex-col gap-1">
-        <legend className="mb-1 text-[13px] font-extrabold uppercase tracking-wide text-muted">When</legend>
+        <legend className="mb-1 text-[14px] font-extrabold uppercase tracking-wide text-muted">When</legend>
         {times.map((t, i) => choice(i, t.label, dueText(t.at)))}
         {choice("custom", "At a time I choose")}
         <div className="ml-9 mt-1 flex max-w-sm flex-col gap-3 sm:flex-row">
           <div className="min-w-0 flex-1">
             <label className="block">
-            <span className="mb-1 block text-[13px] font-semibold text-text-2">Date</span>
+            <span className="mb-1 block text-[14px] font-semibold text-text-2">Date</span>
             <input ref={dateField} aria-describedby={dateHint} type="text" value={at.split("T")[0]} placeholder="YYYY-MM-DD" autoComplete="off" spellCheck={false}
               onChange={(e) => { setAt(e.target.value + "T" + (at.split("T")[1] || "")); setPick("custom"); setError(""); }} onFocus={() => setPick("custom")}
               className="min-h-12 min-w-0 w-full rounded-xl stroke bg-surface px-3 text-[16px] text-ink outline-none focus-visible:outline-3 focus-visible:outline-agent-ink lg:text-[15px]" />
             </label>
-            <span id={dateHint} className="mt-1 block text-[12px] text-text-2">Year-month-day · YYYY-MM-DD</span>
+            <span id={dateHint} className="mt-1 block text-[14px] text-text-2">Year-month-day · YYYY-MM-DD</span>
           </div>
           <label className="block min-w-0 flex-1">
-            <span className="mb-1 block text-[13px] font-semibold text-text-2">Time</span>
+            <span className="mb-1 block text-[14px] font-semibold text-text-2">Time</span>
             <input type="time" defaultValue={at.split("T")[1] || ""}
               onChange={(e) => { setAt((at.split("T")[0] || "") + "T" + e.target.value); setPick("custom"); setError(""); }} onFocus={() => setPick("custom")}
               className="min-h-12 min-w-0 w-full rounded-xl stroke bg-surface px-3 text-[16px] text-ink outline-none focus-visible:outline-3 focus-visible:outline-agent-ink lg:text-[15px]" />
@@ -130,7 +130,7 @@ export function RemindSheet({ open, onOpenChange, m, r }: { open: boolean; onOpe
             className={showCalendar ? "min-h-12 max-w-full rounded-xl stroke bg-surface px-3 text-[16px] text-ink" : "sr-only"} />
         </div>
       </fieldset>
-      <p className="mt-3 text-[13px] leading-snug text-muted">
+      <p className="mt-3 text-[14px] leading-snug text-muted">
         Times are this computer’s{zone ? " (" + zone + ")" : ""}. When it’s due, this computer shows a notification, even with this window closed, while AgentNet runs here.
         Only you are reminded: nothing is sent and the message stays as it is. It ends when you reply to it or mark it done.
       </p>
@@ -148,7 +148,7 @@ export function ReminderLine({ r, m, right }: { r: T.ReminderView; m: Remindable
   const [move, setMove] = useState<boolean | null>(null);
   const link = "relative font-bold underline decoration-current/30 underline-offset-2 before:absolute before:-inset-x-1 before:top-1/2 before:h-11 before:-translate-y-1/2 before:content-[''] hover:decoration-current";
   return (
-    <div className={"mt-1 flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 px-1 text-[13px] " + (right ? "justify-end " : "") + (r.overdue ? "font-semibold text-approval-ink" : "text-text-2")}>
+    <div className={"mt-1 flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 px-1 text-[14px] " + (right ? "justify-end " : "") + (r.overdue ? "font-semibold text-approval-ink" : "text-text-2")}>
       {r.overdue ? <IconAlarmSnooze size={15} aria-hidden="true" /> : <IconAlarm size={15} aria-hidden="true" />}
       <span>{r.overdue ? "Reminder due since " : "Reminder "}{dueText(r.due)}</span>
       <span aria-hidden="true" className="text-muted">·</span>
@@ -185,7 +185,7 @@ export function Reminders() {
     <section aria-labelledby="outbox-reminders">
       <h2 id="outbox-reminders" className="flex items-center gap-1.5 pb-2 text-sm font-bold">
         <IconAlarm size={15} aria-hidden="true" />Reminders
-        {due > 0 && <span className="rounded-full bg-act px-2 py-px text-[11px] tracking-normal text-act-ink stroke tnum">{due} due</span>}
+        {due > 0 && <span className="rounded-full bg-act px-2 py-px text-[13px] tracking-normal text-act-ink stroke tnum">{due} due</span>}
       </h2>
       <p className="mb-3 text-sm text-text-2">Only you are reminded. Nothing is sent. Open a reminder to see its original message.</p>
       {Object.keys(changes).map(message => <ReminderChangeStatus key={message} message={message} />)}
@@ -217,7 +217,7 @@ function ReminderRow({ r, o, names, onChange }: { r: T.ReminderView; o: T.Overvi
         <span className="min-w-0 flex-1">
           <span className="block truncate font-bold">{firstLine(r.title, REMIND.titleMax) || "A message"}</span>
           {/* When first: it is what the list is for; who sent it may be cut short. */}
-          <span className={"flex min-w-0 gap-1 text-[13px] " + (r.overdue ? "font-semibold" : "text-text-2")}>
+          <span className={"flex min-w-0 gap-1 text-[14px] " + (r.overdue ? "font-semibold" : "text-text-2")}>
             <span className="shrink-0 tnum">{r.overdue ? "Due " + dueText(r.due) : cap(dueText(r.due))}</span>
             <span className="min-w-0 truncate">· From {from}</span>
           </span>

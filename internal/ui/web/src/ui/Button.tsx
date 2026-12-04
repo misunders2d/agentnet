@@ -13,7 +13,7 @@ const variants: Record<Variant, string> = {
 };
 const sizes: Record<BtnSize, string> = {
   sm: "min-h-11 px-3 text-sm gap-1.5 rounded-full",        // 44px: never smaller
-  md: "min-h-11 px-4 text-[15px] gap-2 rounded-full",
+  md: "min-h-11 px-4 text-base gap-2 rounded-full",
   lg: "min-h-13 px-5 text-base gap-2 rounded-2xl w-full",
 };
 
@@ -34,7 +34,7 @@ export const IconButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTM
       <button ref={ref} type={type} aria-label={label} title={label} {...rest}
         className={"relative inline-grid place-items-center size-11 rounded-full text-ink hover:bg-sunken disabled:opacity-40 " + className}>
         {children}
-        {!!badge && <span className="absolute -top-0.5 -right-0.5 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-white text-[11px] font-bold tnum">{badge > 99 ? "99+" : badge}</span>}
+        {!!badge && <span className="absolute -top-0.5 -right-0.5 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-on-danger text-[13px] font-bold tnum">{badge > 99 ? "99+" : badge}</span>}
       </button>
     );
   });

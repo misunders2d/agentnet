@@ -167,7 +167,7 @@ export function OksView() {
       ) : !dismissing && !deviceDecisions && !groupDecisions && !held.length && !elsewhere.length && !unreported.length && !working.length && !workingReviews.length && <AllClear />}
       {(working.length > 0 || workingReviews.length > 0) && (
         <section className="px-4 pt-6" aria-labelledby="oks-working">
-          <h2 id="oks-working" className="text-[12px] font-extrabold uppercase tracking-[.08em] text-muted">Working</h2>
+          <h2 id="oks-working" className="text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">Working</h2>
           <p className="pt-1 text-[14px] text-text-2">These requests are already running. Stop them here if needed.</p>
           <ul className="flex flex-col gap-3 pt-3" aria-label="Working">
             {working.map((c) => { const k = "w:" + c.conv + ":" + c.id; return <Listed key={k} k={k} land={land}><ConvRow c={c} o={o} /></Listed>; })}
@@ -177,7 +177,7 @@ export function OksView() {
       )}
       {held.length > 0 && (
         <section className="px-4 pt-6" aria-labelledby="oks-held">
-          <h2 id="oks-held" className="text-[12px] font-extrabold uppercase tracking-[.08em] text-muted">Asked of you</h2>
+          <h2 id="oks-held" className="text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">Asked of you</h2>
           <p className="pt-1 text-[14px] text-text-2">Answer them in the chat if you want to. Nothing runs them.</p>
           <ul className="flex flex-col gap-3 pt-3">
             {held.map((c) => { const k = "h:" + c.conv + ":" + c.id; return <Listed key={k} k={k} land={land}><ConvRow c={c} o={o} /></Listed>; })}
@@ -186,7 +186,7 @@ export function OksView() {
       )}
       {elsewhere.length > 0 && (
         <section className="px-4 pt-6" aria-labelledby="oks-elsewhere">
-          <h2 id="oks-elsewhere" className="text-[12px] font-extrabold uppercase tracking-[.08em] text-muted">Decided on your other devices</h2>
+          <h2 id="oks-elsewhere" className="text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">Decided on your other devices</h2>
           <p className="pt-1 text-[14px] text-text-2">Your agent runs on another of your devices, so you decide these there.</p>
           <ul className="flex flex-col gap-3 pt-3">
             {elsewhere.map((c) => { const k = "e:" + c.conv + ":" + (c.id || c.pid); return <Listed key={k} k={k} land={land}><ConvRow c={c} o={o} /></Listed>; })}
@@ -195,7 +195,7 @@ export function OksView() {
       )}
       {unreported.length > 0 && (
         <section className="px-4 pt-6" aria-labelledby="oks-unreported">
-          <h2 id="oks-unreported" className="text-[12px] font-extrabold uppercase tracking-[.08em] text-muted">No result reported</h2>
+          <h2 id="oks-unreported" className="text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">No result reported</h2>
           <p className="pt-1 text-[14px] text-text-2">The device of yours that runs these has reported nothing current about them. Nothing is decided or run again from here.</p>
           <ul className="flex flex-col gap-3 pt-3">
             {unreported.map((c) => { const k = "u:" + c.conv + ":" + c.id; return <Listed key={k} k={k} land={land}><ConvRow c={c} o={o} /></Listed>; })}
@@ -204,7 +204,7 @@ export function OksView() {
       )}
       {(joined.length > 0 || security.length > 0) && (
         <section className="px-4 pt-6" aria-labelledby="oks-notices">
-          <h2 id="oks-notices" className="text-[12px] font-extrabold uppercase tracking-[.08em] text-muted">Just so you know</h2>
+          <h2 id="oks-notices" className="text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">Just so you know</h2>
           <ul className="flex flex-col gap-3 pt-3">
             {security.map((r) => <Listed key={"a:" + r.id} k={"a:" + r.id} land={land}><DeviceAdminRow r={r} /></Listed>)}
             {joined.map((r) => <Listed key={"s:" + r.id} k={"s:" + r.id} land={land}><SelfConsentRow r={r} o={o} names={names} /></Listed>)}
@@ -272,7 +272,7 @@ function ReviewRow({ r, o, names }: { r: T.ReviewItem; o: T.Overview; names: Rec
     } finally { pending.current = false; setBusy(false); land(); }
   };
   return (
-    <OpenCard onOpen={() => go("thread", r.id, r.id)} current={isOpen(r.id)} label={title + (working ? ". Open running request." : ". Review it.")} face={asker.agent ? <AgentAvatar seed={r.peer} size={40} mood={working ? "working" : "waiting"} /> : <PersonAvatar name={asker.you ? "Me" : from} seed={r.peer} size={40} me={asker.you} />} actions={r.reason === "held" && r.kind === "question" ? <Button variant="act" disabled={busy} onClick={() => void allow()}>{busy ? "Checking…" : "Allow once"}</Button> : undefined} detail={<details><summary className="cursor-pointer font-semibold">Read the whole message</summary><p className="pt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{whyWords(r.why, r.peer, o)}</p></details>}>
+    <OpenCard onOpen={() => go("thread", r.id, r.id)} current={isOpen(r.id)} label={title + (working ? ". Open running request." : ". Review it.")} face={asker.agent ? <AgentAvatar seed={r.peer} size={40} mood={working ? "working" : "waiting"} /> : <PersonAvatar name={asker.you ? "Me" : from} seed={r.peer} size={40} me={asker.you} />} actions={r.reason === "held" && r.kind === "question" ? <Button variant="act" disabled={busy} onClick={() => void allow()}>{busy ? "Checking…" : "Allow once"}</Button> : undefined} detail={<details><summary className="inline-flex min-h-11 cursor-pointer items-center font-semibold">Read the whole message</summary><p className="pt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{whyWords(r.why, r.peer, o)}</p></details>}>
       <Body tag={working ? <Tag tone="agent">Working</Tag> : kindTag(r.kind)} at={r.at} title={title} quote={firstLine(r.excerpt, 160)} meta={working ? "Already running" : undefined}>
         {working && <NativeActivity detail={r.why} className="pt-1 text-[14px] text-text-2 [overflow-wrap:anywhere]" />}
       </Body>

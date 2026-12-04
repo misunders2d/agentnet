@@ -10,7 +10,7 @@ import { Tag } from "../ui/Tag";
 
 const ring = " ring-2 ring-agent-ink ring-offset-2 ring-offset-canvas";
 const chevron = (
-  <span className="grid size-9 shrink-0 self-center place-items-center rounded-full bg-ink text-canvas" aria-hidden="true"><IconChevronRight size={20} stroke={2.5} /></span>
+  <span data-part="card-chevron" className="grid size-9 shrink-0 self-center place-items-center rounded-full bg-ink text-canvas" aria-hidden="true"><IconChevronRight size={20} stroke={2.5} /></span>
 );
 
 /** Card: a row that either opens (onOpen: the whole row is one button) or
@@ -38,7 +38,7 @@ export function OpenCard({ face, children, onOpen, label, current, actions, deta
         className={"group press flex w-full gap-3 rounded-2xl p-3.5 text-left" + (actions ? " pb-2" : "")}>
         {face}
         {children}
-        <span className="grid size-9 shrink-0 self-center place-items-center rounded-full bg-ink text-canvas transition-transform duration-200 group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0" aria-hidden="true"><IconChevronRight size={20} stroke={2.5} /></span>
+        <span data-part="card-chevron" className="grid size-9 shrink-0 self-center place-items-center rounded-full bg-ink text-canvas transition-transform duration-200 group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0" aria-hidden="true"><IconChevronRight size={20} stroke={2.5} /></span>
       </button>
       {detail && <div className="px-3.5 pb-3.5 sm:pl-[66px]">{detail}</div>}
       {actions && <div className="flex flex-wrap items-center gap-2 px-3.5 pb-3.5 sm:pl-[66px]">{actions}</div>}
@@ -52,12 +52,12 @@ export function Body({ tag, at, title, quote, meta, children }: { tag?: ReactNod
       {(tag || at) && (
         <div className="mb-1 flex items-center gap-2">
           {tag}
-          {at && <time dateTime={at} className="tnum ml-auto text-[12px] font-semibold text-muted">{when(at)}</time>}
+          {at && <time dateTime={at} className="tnum ml-auto text-[13px] font-semibold text-muted">{when(at)}</time>}
         </div>
       )}
       <p className="text-[16px] font-bold leading-snug [overflow-wrap:anywhere]">{title}</p>
       {quote && <p className="pt-1 line-clamp-2 text-[15px] leading-snug text-text-2 [overflow-wrap:anywhere]">“{quote}”</p>}
-      {meta && <p className="pt-1.5 text-[13px] font-medium text-muted">{meta}</p>}
+      {meta && <p className="pt-1.5 text-[14px] font-medium text-muted">{meta}</p>}
       {children}
     </div>
   );

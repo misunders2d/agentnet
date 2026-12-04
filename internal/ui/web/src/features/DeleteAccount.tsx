@@ -27,7 +27,7 @@ export function DeleteAccount({ person }: { person: T.PersonView }) {
     <Card className="mt-4 p-4">
       <p className="font-semibold">Delete your account</p>
       <Hint className="mt-1">Erases you from this workspace’s server, on all your devices. It can’t be undone.</Hint>
-      <Button variant="outline" className="mt-3 text-danger" onClick={() => setOpen(true)} disabled={phase.state === "deleted"}>{phase.state === "deleted" ? "Account deleted" : "Delete account…"}</Button>
+      <Button variant="danger" className="mt-3" onClick={() => setOpen(true)} disabled={phase.state === "deleted"}>{phase.state === "deleted" ? "Account deleted" : "Delete account…"}</Button>
     </Card>
     <Sheet open={open} onOpenChange={close} title={phase.state === "deleted" ? "Your account was deleted" : "Delete your account?"}>
       {phase.state === "deleted" ? <div role="status" className="space-y-2">

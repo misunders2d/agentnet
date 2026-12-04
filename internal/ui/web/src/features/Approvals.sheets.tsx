@@ -86,7 +86,7 @@ export function Details({ children, label = "Details" }: { children: ReactNode; 
 export function Row({ k, children }: { k: string; children: ReactNode }) {
   return (
     <div className="py-1">
-      <dt className="text-[12px] font-extrabold uppercase tracking-[0.05em] text-muted">{k}</dt>
+      <dt className="text-[14px] font-extrabold uppercase tracking-[0.05em] text-muted">{k}</dt>
       <dd className="text-[15px] [overflow-wrap:anywhere]">{children}</dd>
     </div>
   );
@@ -95,7 +95,7 @@ export function Row({ k, children }: { k: string; children: ReactNode }) {
 export function AttentionReplyStatus({ pending, onRetry }: {pending: AttentionReply; onRetry: () => unknown}) {
   return <div className="rounded-xl bg-sunken px-3 py-2.5" data-attention-reply={pending.status}>
     <p className="whitespace-pre-wrap text-[15px] [overflow-wrap:anywhere]">{pending.request.text}</p>
-    <p role={pending.status === "failed" ? "alert" : "status"} className="mt-1 text-[13px] font-semibold">
+    <p role={pending.status === "failed" ? "alert" : "status"} className="mt-1 text-[14px] font-semibold">
       {pending.status === "failed" ? pending.error : pending.status === "submitted" ? "Answer submitted. Waiting for the updated request." : "Sending answer… Not yet confirmed."}
     </p>
     {pending.status === "failed" && <Button size="sm" variant="outline" onClick={() => void onRetry()}>Retry exact answer</Button>}

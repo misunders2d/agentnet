@@ -184,7 +184,7 @@ export function TopicBar({ thread,dm }: { thread?: T.Thread;dm?:T.DMThread }) {
 
   return (
     <nav {...choices.bind} ref={nav} aria-label={"Topics with " + agent} data-part="topic-bar" className="flex shrink-0 items-center gap-2 overflow-hidden border-b border-hairline bg-canvas px-3 py-1 lg:px-5 lg:py-1.5">
-      {dm && <button ref={mainRef} type="button" aria-pressed={!topic&&!fresh} aria-label={(wide?"Main flow":"Main")+(dm.main_topic?.unread?", "+dm.main_topic.unread+" unread":"")} className={chip+"shrink-0 "+(!topic&&!fresh?"bg-ink text-canvas":"bg-surface stroke")} onClick={()=>void store.openUnread({kind:"dm",id:dm.id})}>{wide?"Main flow":"Main"}{!!dm.main_topic?.unread && <span aria-hidden="true" className="grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[11px] font-bold text-white tnum">{dm.main_topic.unread}</span>}</button>}
+      {dm && <button ref={mainRef} type="button" aria-pressed={!topic&&!fresh} aria-label={(wide?"Main flow":"Main")+(dm.main_topic?.unread?", "+dm.main_topic.unread+" unread":"")} className={chip+"shrink-0 "+(!topic&&!fresh?"bg-ink text-canvas":"bg-surface stroke")} onClick={()=>void store.openUnread({kind:"dm",id:dm.id})}>{wide?"Main flow":"Main"}{!!dm.main_topic?.unread && <span aria-hidden="true" className="grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[13px] font-bold text-on-danger tnum">{dm.main_topic.unread}</span>}</button>}
       {pick.map((t) => {
         const current = !!open && t.id === open.id && !fresh;
         const lit = going ? t.id === going : current;
@@ -192,7 +192,7 @@ export function TopicBar({ thread,dm }: { thread?: T.Thread;dm?:T.DMThread }) {
           <>
             <TopicMark t={t} compact onInk={lit} />
             <span className="min-w-0 truncate">{firstLine(t.title, TOPICS.barTitle, t.renamed) || "Untitled"}</span>
-            {t.unread > 0 && <span aria-hidden="true" className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-danger px-1 text-[11px] font-bold text-white tnum">{t.unread}</span>}
+            {t.unread > 0 && <span aria-hidden="true" className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-danger px-1 text-[13px] font-bold text-on-danger tnum">{t.unread}</span>}
           </>
         );
         const width = { minWidth: compact ? 44 : TOPICS.chipMinWidth, maxWidth: wide ? TOPICS.chipMaxWidth : undefined };
@@ -220,14 +220,14 @@ export function TopicBar({ thread,dm }: { thread?: T.Thread;dm?:T.DMThread }) {
             + (hiddenUnread ? ", " + hiddenUnread + " unread in other topics" : "")}
           className={chip + "shrink-0 bg-surface stroke text-ink hover:bg-sunken " + (wide ? "" : "gap-1 px-3")}>
           {hiddenNeeds > 0
-            ? <span aria-hidden="true" className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-act px-1 text-[11px] font-bold text-act-ink tnum">
+            ? <span aria-hidden="true" className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-act px-1 text-[13px] font-bold text-act-ink tnum">
                 {wide ? (hiddenNeeds > 99 ? "99+" : hiddenNeeds) : <IconAlertCircle size={14} stroke={2.6} />}
               </span>
             : <IconListSearch size={18} stroke={2.2} aria-hidden="true" className="shrink-0" />}
           {/* A phone keeps the words short: its one topic chip keeps room for its name. */}
           <span className="tnum max-[359px]:hidden">{wide ? "All topics (" + total + ")" : "All " + total}</span>
           {hiddenUnread > 0 && (wide
-            ? <span aria-hidden="true" className="grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[11px] font-bold text-white tnum">{hiddenUnread > 99 ? "99+" : hiddenUnread}</span>
+            ? <span aria-hidden="true" className="grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[13px] font-bold text-on-danger tnum">{hiddenUnread > 99 ? "99+" : hiddenUnread}</span>
             : <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full bg-danger" />)}
         </button>
       )}
@@ -324,9 +324,9 @@ function PendingTopic({ open, onOpenChange, topic, messages, history }: { open: 
           if (!topic.conv) void store.open({ kind: "thread", id: topic.id, peer: topic.peer, focus: m.id });
           else void store.openMessage(m.id, { conv: topic.conv });
         }}>
-          <span><span className="block text-[12px] text-text-2">Open pending {m.kind === "task" ? "task" : m.kind === "question" ? "question" : "item"} {i + 1}</span>
+          <span><span className="block text-[14px] text-text-2">Open pending {m.kind === "task" ? "task" : m.kind === "question" ? "question" : "item"} {i + 1}</span>
             <span>{firstLine(shownText(m)) || "Message without text"}</span>
-            <span className="block pt-1 text-[12px] text-text-2">{pendingLine(m, history, overview)}</span>
+            <span className="block pt-1 text-[14px] text-text-2">{pendingLine(m, history, overview)}</span>
           </span>
         </Button>
       )}
@@ -371,7 +371,7 @@ function RenameTopic({ open, onOpenChange, topic }: { open: boolean; onOpenChang
         <label className="block text-[14px] font-semibold text-text-2" htmlFor="rename-topic-name">Name</label>
         <input id="rename-topic-name" value={title} maxLength={TOPICS.titleMax} autoFocus onChange={(e) => setTitle(e.target.value)} autoComplete="off"
           className="mt-1.5 h-12 w-full rounded-xl bg-surface px-3 text-[16px] stroke outline-none focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-agent-ink" />
-        {topic.renamed && topic.autoTitle && <p className="mt-2 text-[13px] text-text-2">Its first message: “{topic.autoTitle}”</p>}
+        {topic.renamed && topic.autoTitle && <p className="mt-2 text-[14px] text-text-2">Its first message: “{topic.autoTitle}”</p>}
       </form>
     </Sheet>
   );
@@ -410,7 +410,7 @@ export function TopicEnd({ ctx }: { ctx: Ctx }) {
   const t = current?topicOf(current):ctx.thread?.topic ? topicOf(ctx.thread.topic) : null;
   const busy = useStore(store, s => t ? s.topicBusy[topicChangeKey(t)] : undefined);
   if (!t || !ctx.overview?.topic_list) return null;
-  if (t.state === "active" && !t.redirect) return busy ? <p role="status" className="mx-3 mt-4 text-[13px] text-text-2 lg:mx-5">Saving change…</p> : null;
+  if (t.state === "active" && !t.redirect) return busy ? <p role="status" className="mx-3 mt-4 text-[14px] text-text-2 lg:mx-5">Saving change…</p> : null;
   if (t.redirect && ctx.dm) return <section aria-label="Merged topic" className="mx-3 mt-4 rounded-2xl bg-surface p-4 stroke lg:mx-5">
     <p className="text-[14px]">Selected messages moved to another topic. Later posts stay here.</p>
     <Button className="mt-2" onClick={() => store.setDraft(ctx.conv, { ...store.draft(ctx.conv), topic: t.redirect, newTopic: false, replyTo: undefined }, true)}>Open {ctx.dm.topics?.find(x => x.id === t.redirect)?.title || "destination topic"}</Button>
@@ -421,10 +421,10 @@ export function TopicEnd({ ctx }: { ctx: Ctx }) {
     <section aria-label="Topic state" className="mx-3 mt-4 rounded-2xl bg-surface p-4 stroke lg:mx-5">
       <div className="flex flex-wrap items-center gap-2">
         {archived ? <Tag tone="muted"><IconArchive size={12} stroke={2.6} aria-hidden="true" />Archived</Tag> : <Tag tone="ok"><IconCircleCheck size={12} stroke={2.6} aria-hidden="true" />Done</Tag>}
-        {busy && <span role="status" className="text-[13px] text-text-2">Saving change…</span>}
-        {t.doneBy === "you" && !t.conclusion && <span className="text-[13px] text-text-2">You marked it done.</span>}
-        {t.doneBy === "person" && <span className="text-[13px] text-text-2">{t.concludedBy===ctx.overview?.me.address?"You":ctx.overview?.people?.find(p=>p.address===t.concludedBy||p.devices?.some(d=>d.address===t.concludedBy))?.label||"A participant"} marked this done for everyone.</span>}
-        {t.doneBy === "agent" && !archived && <span className="text-[13px] text-text-2">{agent} closed this topic.</span>}
+        {busy && <span role="status" className="text-[14px] text-text-2">Saving change…</span>}
+        {t.doneBy === "you" && !t.conclusion && <span className="text-[14px] text-text-2">You marked it done.</span>}
+        {t.doneBy === "person" && <span className="text-[14px] text-text-2">{t.concludedBy===ctx.overview?.me.address?"You":ctx.overview?.people?.find(p=>p.address===t.concludedBy||p.devices?.some(d=>d.address===t.concludedBy))?.label||"A participant"} marked this done for everyone.</span>}
+        {t.doneBy === "agent" && !archived && <span className="text-[14px] text-text-2">{agent} closed this topic.</span>}
       </div>
       {t.conclusion && (
         <p className="mt-2 text-[15px]"><span className="font-bold">{agent + "’s conclusion:"}</span> <span className="text-text-2">{t.conclusion}</span></p>

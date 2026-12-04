@@ -146,7 +146,7 @@ export function RelayAttachmentStorage({ host, isActive = active }: { host: Host
           <Amount name="Local relay copies" amount={status.local} />
           <Amount name="In Google Drive" amount={status.remote} />
         </dl>
-        <p className="text-[13px] text-muted">Local and Drive totals can overlap while local copies remain. This device’s files have separate storage totals.</p></>}
+        <p className="text-[14px] text-muted">Local and Drive totals can overlap while local copies remain. This device’s files have separate storage totals.</p></>}
         {status.can_admin && status.account && <p className="text-[14px] text-text-2">Connected account: <strong>{status.account.email || status.account.name}</strong>{status.folder?.name && <> · Folder: {status.folder.name}</>}</p>}
         {status.can_admin && !!pending?.files && <p className="text-[15px] text-text-2">Not yet in Drive: <strong className="tnum">{storageFiles(pending.files)} · {storageBytes(pending.bytes)}</strong>.</p>}
         {status.can_admin && (status.migration.running || status.migration.total_files > 0) && <div className="space-y-1.5 rounded-xl bg-sunken p-3">
@@ -154,7 +154,7 @@ export function RelayAttachmentStorage({ host, isActive = active }: { host: Host
           <progress aria-label="Existing attachment migration" className="block h-3 w-full accent-agent-ink" max={status.migration.total_bytes || status.migration.total_files || 1}
             value={Math.min(status.migration.total_bytes ? status.migration.bytes : status.migration.files, status.migration.total_bytes || status.migration.total_files || 1)} />
           <p className="text-[14px] tnum">{storageFiles(status.migration.files)} of {storageFiles(status.migration.total_files)} verified · {storageBytes(status.migration.bytes)} of {storageBytes(status.migration.total_bytes)}</p>
-          <p className="text-[13px] text-muted">A local copy is removed only after its Drive copy is verified and recorded. Interrupted work can resume.</p>
+          <p className="text-[14px] text-muted">A local copy is removed only after its Drive copy is verified and recorded. Interrupted work can resume.</p>
         </div>}
         {status.can_admin && status.notice && <p className="text-[14px] text-text-2">{status.notice}</p>}
         {consent && status.can_admin && <div className="space-y-2 rounded-xl bg-sunken p-3">
@@ -172,7 +172,7 @@ export function RelayAttachmentStorage({ host, isActive = active }: { host: Host
             <Button variant="ghost" disabled={locked || disconnectBlocked} aria-describedby={disconnectBlocked ? "relay-disconnect-reason" : undefined} onClick={() => setConfirm("disconnect")}>Disconnect Drive…</Button>
           </>}
         </div>}
-        {status.can_admin && disconnectBlocked && <p id="relay-disconnect-reason" className="text-[13px] text-muted">{migrationBusy
+        {status.can_admin && disconnectBlocked && <p id="relay-disconnect-reason" className="text-[14px] text-muted">{migrationBusy
           ? "Disconnect is unavailable while attachments are being moved."
           : status.remote_only_files > 0
             ? `Disconnect is unavailable: ${storageFiles(status.remote_only_files)} ${status.remote_only_files === 1 ? "has its" : "have their"} only relay copy in Drive. Keep the account connected so ${status.remote_only_files === 1 ? "it stays" : "they stay"} accessible.`
@@ -198,5 +198,5 @@ export function RelayAttachmentStorage({ host, isActive = active }: { host: Host
 }
 
 function Amount({ name, amount }: { name: string; amount: { files: number; bytes: number } }) {
-  return <div className="min-w-0"><dt className="text-[13px] font-semibold text-text-2">{name}</dt><dd className="mt-1 font-semibold tnum">{storageBytes(amount.bytes)}<span className="block text-[13px] font-normal text-muted">{storageFiles(amount.files)}</span></dd></div>;
+  return <div className="min-w-0"><dt className="text-[14px] font-semibold text-text-2">{name}</dt><dd className="mt-1 font-semibold tnum">{storageBytes(amount.bytes)}<span className="block text-[14px] font-normal text-muted">{storageFiles(amount.files)}</span></dd></div>;
 }

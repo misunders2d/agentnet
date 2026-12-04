@@ -65,9 +65,9 @@ function InvitationCard({ invitation: i, from }: { invitation: T.GroupInvitation
       <div className="flex items-start gap-3">
         <span aria-hidden="true" className="grid size-11 shrink-0 -rotate-3 place-items-center rounded-2xl bg-sunken text-ink stroke"><IconUsersGroup size={22} stroke={2} /></span>
         <div className="min-w-0 flex-1">
-          <p className="text-[13px] font-semibold text-text-2">{from} invited you to a group</p>
+          <p className="text-[14px] font-semibold text-text-2">{from} invited you to a group</p>
           <h3 className="truncate font-display text-[18px] font-bold leading-tight">{i.title || "Untitled group"}</h3>
-          <p className="mt-0.5 text-[13px] text-muted">
+          <p className="mt-0.5 text-[14px] text-muted">
             {i.status === "stale" ? "Group details changed. Ask for a new invitation to join." : shared ? (shared === 1 ? "You’ll see 1 earlier message." : "You’ll see " + shared + " earlier messages.") : "You’ll see what’s said after you join."}
           </p>
         </div>

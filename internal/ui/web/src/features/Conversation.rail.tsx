@@ -211,7 +211,7 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
                 // Only transform and opacity change: lit strips flip on every scroll.
                 <span key={g[0]?.id ?? j} data-rail-tick={g.map(m => m.id).join(" ")} data-active={d === 0 ? "true" : undefined}
                   ref={el => { strips.current[j] = el; }}
-                  className={"absolute left-1 h-0.5 w-5 origin-left -translate-y-1/2 rounded-full bg-muted/45 transition-transform duration-150 after:absolute after:inset-0 after:rounded-full after:bg-ink after:opacity-0 after:transition-opacity after:duration-150 data-[in-view=true]:after:opacity-80 data-[active=true]:after:opacity-100 " +
+                  className={"absolute left-1 h-0.5 w-5 origin-left -translate-y-1/2 rounded-full bg-muted/45 transition-transform duration-150 motion-reduce:transition-none after:absolute after:inset-0 after:rounded-full after:bg-ink after:opacity-0 after:transition-opacity after:duration-150 after:motion-reduce:transition-none data-[in-view=true]:after:opacity-80 data-[active=true]:after:opacity-100 " +
                     (d === 0 ? "scale-x-100" : d === 1 ? "scale-x-[0.75]" : "scale-x-[0.5] [&[data-in-view=true]]:scale-x-[0.8]")}
                   style={{ top: percent(j, marks) + "%" }} />
               );
@@ -222,13 +222,13 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
           // Display only: the strip keeps tracking the pointer under it.
           <div role="tooltip" data-part="message-rail-card" className="pointer-events-none absolute left-9 w-[min(20rem,calc(100vw-7rem))] -translate-y-1/2 rounded-xl border border-outline/25 bg-surface p-3 text-left shadow-pop-sm"
             style={{ top: percent(at, n) + "%" }}>
-            <span className="flex items-baseline gap-2 text-[12px] font-semibold text-muted">
+            <span className="flex items-baseline gap-2 text-[14px] font-semibold text-muted">
               <span className="min-w-0 truncate">{shown.who}</span>
               {shown.sent && <time dateTime={shown.at} data-part="message-rail-time" className="ml-auto shrink-0 font-normal tnum">{shown.sent}</time>}
             </span>
             <span className="block truncate text-[14px] font-semibold leading-5 text-ink">{shown.title}</span>
             {shown.snippet && (
-              <span className="mt-1 block text-[13px] leading-5 text-text-2 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:3] overflow-hidden [overflow-wrap:anywhere]">
+              <span className="mt-1 block text-[14px] leading-5 text-text-2 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:3] overflow-hidden [overflow-wrap:anywhere]">
                 {shown.by && <span className="font-semibold">{shown.by}: </span>}{shown.snippet}
               </span>
             )}

@@ -333,7 +333,8 @@ let current = null; // the page under check, for a failure screenshot
       if (out) await first.screenshot({path: out + '/native-readonly-android-stop-390.png'});
       step('stop-kept-390');
       const r0snap = await snapshot(first);
-      await first.locator('[data-mid="' + 'b'.repeat(32) + '"]').getByRole('button', {name: /^(More actions|Message actions)$/}).click(); // prerequisite: the action sheet
+      // Prerequisite: the action sheet. A phone width draws no "•••" (owner, 2026-12-04): open it by keyboard.
+      await first.locator('[data-mid="' + 'b'.repeat(32) + '"]').getByRole('button', {name: /^(More actions|Message actions)$/}).focus(); await first.keyboard.press('Enter');
       const refusal = 'Drafts are read-only in this window: this change wasn’t saved.';
       const tReply = await timedClick(first, 'android390-reply', first.getByRole('dialog').getByRole('button', {name: 'Reply', exact: true}), '*', 'this change wasn’t saved', first.getByText(refusal).first(), {pages: [['first', first], ['second', second]], trace: true, front: true});
       soft(v, 'reply: truthful refusal shown and rendered', tReply.playwright_saw_it && tReply.rendered_visible === true, tReply);

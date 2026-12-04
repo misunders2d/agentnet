@@ -18,7 +18,7 @@ export function BringBackSnack({ snack, onBringBack, onClose }: { snack: Snack; 
     <div role="status" className="pop-in sticky bottom-3 z-20 mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-2xl stroke bg-ink py-2 pl-4 pr-2 text-canvas shadow-pop-sm">
       <p className="min-w-48 flex-1 py-0.5 text-[14px] leading-snug">
         <b className="font-bold">{snack.name} left</b> · dismissed by you
-        <span className="block text-[13px] opacity-80">What was already shared stays with {them(snack.kind)}.</span>
+        <span className="block text-[14px] opacity-80">What was already shared stays with {them(snack.kind)}.</span>
       </p>
       {onBringBack && <Button size="sm" variant="act" onClick={onBringBack} className="ml-auto">Bring back</Button>}
     </div>

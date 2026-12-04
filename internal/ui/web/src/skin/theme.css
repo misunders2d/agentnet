@@ -12,7 +12,9 @@
 
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
-.an-root {
+/* [data-theme-preview] scopes one theme's tokens to Settings' little
+   theme drawings (skin/README.md), whatever theme the root shows. */
+.an-root, .an-root [data-theme-preview=light] {
   --an-canvas: #FFF8EC;
   --an-surface: #FFFFFF;
   --an-sunken: #FBF1DE;
@@ -46,8 +48,8 @@
   --an-rail-ink: #FFFFFF;
   color-scheme: light;
 }
-.an-root[data-theme=dark] {
-  --an-canvas: #15111E; --an-surface: #1F1A2B; --an-sunken: #191422; --an-ink: #F5F0FF; --an-outline: #5A5075; --an-hairline: #2E2740;
+.an-root[data-theme=dark], .an-root [data-theme-preview=dark] {
+  --an-canvas: #15111E; --an-surface: #1F1A2B; --an-sunken: #191422; --an-ink: #F5F0FF; --an-outline: #7A6E99; --an-hairline: #2E2740;
   --an-text-2: #CFC6E3; --an-muted: #A69DBD; --an-mine: #3B3317; --an-mine-ink: #FFF4CF; --an-theirs: #241E33; --an-agent: #2B2452;
   --an-agent-ink: #B8A8FF; --an-agent-fill: #5B47C9; --an-act: #FFD43B; --an-act-ink: #1B1530; --an-approval-ink: #FFD86B;
   --an-guest: #FF8A65; --an-guest-ink: #FFB49C; --an-guest-bg: #3A2019; --an-ok-ink: #6FD9A3; --an-ok-bg: #11301F; --an-online: #34C77B;

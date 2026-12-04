@@ -35,10 +35,9 @@ function readListMode() {
   catch { return "grouped"; }
 }
 
-// The title's highlighter stripe: saturated yellow in light; in dark the same
-// yellow at about a third, so the light letters stay readable where they cross it.
-const stripe = "relative z-0 after:absolute after:-left-1 after:-right-1.5 after:bottom-0.5 after:-z-10 after:h-[38%] after:-rotate-[1.5deg] after:rounded after:bg-act after:content-[''] "
-  + "dark:after:bg-act/35";
+// The title's highlighter stripe (--an-title-stripe): Comic's yellow in light; in
+// dark the same yellow at about a third, so the light letters stay readable.
+const stripe = "relative z-0 after:absolute after:-left-1 after:-right-1.5 after:bottom-0.5 after:-z-10 after:h-[38%] after:-rotate-[1.5deg] after:rounded after:bg-title-stripe after:content-['']";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
@@ -146,7 +145,7 @@ export function ChatList() {
           </div>
           <div className="flex items-end justify-between px-4 pt-5">
             {title}
-            {unread > 0 && <span className="pb-1 text-[13.5px] font-bold text-text-2 tnum">{unread} unread</span>}
+            {unread > 0 && <span className="pb-1 text-[14px] font-bold text-text-2 tnum">{unread} unread</span>}
           </div>
         </>
       )}
@@ -171,7 +170,7 @@ export function ChatList() {
               placeholder={overview?.message_search ? "Search chats and messages" : "Search people, agents, groups"} autoComplete="off"
               className="min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-muted focus-visible:outline-none lg:text-[15px] [&::-webkit-search-cancel-button]:hidden" />
             {query ? <IconButton label="Clear search" onClick={() => { setQuery(""); search.current?.focus(); }} className="shrink-0"><IconX size={18} /></IconButton>
-              : wide && <kbd className="mr-2.5 shrink-0 rounded-md @max-[22rem]:hidden border border-hairline px-1.5 py-0.5 font-sans text-[12px] font-bold text-text-2">{isMac ? "⌘ K" : "Ctrl K"}</kbd>}
+              : wide && <kbd className="mr-2.5 shrink-0 rounded-md @max-[22rem]:hidden border border-hairline px-1.5 py-0.5 font-sans text-[14px] font-bold text-text-2">{isMac ? "⌘ K" : "Ctrl K"}</kbd>}
           </label>
           {!wide && <button type="button" onClick={closeSearch} className="min-h-11 shrink-0 rounded-full px-3 font-semibold text-text-2 hover:bg-sunken">Cancel</button>}
         </div>
@@ -180,7 +179,7 @@ export function ChatList() {
         <div role="group" aria-label="Search in" className="flex gap-2 overflow-x-auto px-4 pt-3 [scrollbar-width:none] lg:px-3 lg:pt-2">
           {searchScopes.map((f) => (
             <button key={f.id} type="button" aria-pressed={scope === f.id} onClick={() => setScope(f.id)} className="group min-w-11 shrink-0 py-1 lg:py-0.5">
-              <span className={"flex h-8 min-w-11 items-center justify-center rounded-full px-3 text-[13px] font-extrabold stroke transition-colors duration-200 ease-out-soft "
+              <span className={"flex h-8 min-w-11 items-center justify-center rounded-full px-3 text-[14px] font-extrabold stroke transition-colors duration-200 ease-out-soft "
                 + (scope === f.id ? "bg-ink text-canvas" : "bg-surface text-ink group-hover:bg-sunken")}>{f.label}</span>
             </button>
           ))}
@@ -192,7 +191,7 @@ export function ChatList() {
           {!q && <NeedsYouBanner overview={overview} agentNames={agentNames} />}
           {!q && <GroupInvitations />}
           {!q && <GroupChanges />}
-          {!q&&savedAgentHistory&&<p className="px-4 pt-3 text-[13px] text-muted">Saved agent history is available in Search chats.</p>}
+          {!q&&savedAgentHistory&&<p className="px-4 pt-3 text-[14px] text-muted">Saved agent history is available in Search chats.</p>}
           {overview.persons && !overview.person && <NoName />}
           {wide && !q && kinds.size > 1 && (
             <div role="group" aria-label="Chat list layout" className="mx-3 mt-2.5 flex gap-1 rounded-lg bg-sunken p-0.5">
@@ -209,7 +208,7 @@ export function ChatList() {
             <div role="group" aria-label="Show" className="flex gap-2 overflow-x-auto px-4 pt-4 [scrollbar-width:none] lg:px-3 lg:pt-2.5">
               {shownFilters.map((f) => (
                 <button key={f.id} type="button" aria-pressed={active === f.id} onClick={() => setFilter(f.id)} className="group min-w-11 shrink-0 py-1 lg:py-1.5">
-                  <span className={"flex h-9 min-w-11 items-center justify-center gap-1.5 rounded-full px-3.5 text-[14px] font-extrabold stroke transition-colors duration-200 ease-out-soft lg:h-8 lg:px-3 lg:text-[13px] "
+                  <span className={"flex h-9 min-w-11 items-center justify-center gap-1.5 rounded-full px-3.5 text-[14px] font-extrabold stroke transition-colors duration-200 ease-out-soft lg:h-8 lg:px-3 lg:text-[14px] "
                     + (active === f.id ? "bg-ink text-canvas" : "bg-surface text-ink group-hover:bg-sunken")}>
                     {f.id === "agent" && <IconRobot size={16} stroke={2.2} aria-hidden="true" />}{f.label}
                   </span>
@@ -314,15 +313,15 @@ function NeedsYouBanner({ overview: o, agentNames }: { overview: T.Overview; age
   if (!named) return null; // only group invitations: their cards are right below
   return (
     <div className="px-4 pt-6 lg:px-3">
-      <button type="button" onClick={named.go}
+      <button type="button" onClick={named.go} data-part="attention-banner"
         className="relative flex w-full items-center gap-3 rounded-[18px] bg-act py-3 pl-3 pr-2.5 text-left text-act-ink stroke shadow-pop press">
-        <span className="absolute -top-3 left-3.5 -rotate-3 rounded-md bg-white px-2 py-[3px] text-[11px] font-extrabold uppercase leading-none tracking-[.07em] text-on-fill stroke tnum">
+        <span data-part="attention-count" className="absolute -top-3 left-3.5 -rotate-3 rounded-md bg-white px-2 py-[3px] text-[13px] font-extrabold uppercase leading-none tracking-[.06em] text-on-fill stroke tnum">
           {count === 1 ? "1 needs attention" : count + " need attention"}
         </span>
         <span className="pt-1">{named.face}</span>
         <span className="min-w-0 flex-1 pt-1 text-act-ink">
-          <span className="line-clamp-2 font-display text-[16px] font-bold leading-[1.2]">{named.headline}</span>
-          <span className="mt-0.5 block truncate text-[13.5px] font-semibold">{named.line}</span>
+          <span className="line-clamp-2 font-display text-[16px] font-bold leading-snug">{named.headline}</span>
+          <span className="mt-0.5 block truncate text-[14px] font-semibold">{named.line}</span>
         </span>
         <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-on-fill text-white"><IconChevronRight size={22} stroke={2.6} /></span>
         <span className="sr-only">Review</span>
@@ -345,7 +344,7 @@ function SearchExtras({ query, overview, none }: { query: string; overview: T.Ov
   ) : null;
   return (
     <div className="px-2 pt-4 lg:px-1">
-      <h2 className="px-4 pb-1 text-[12px] font-extrabold uppercase tracking-[.08em] text-muted lg:px-3">Start a new chat</h2>
+      <h2 className="px-4 pb-1 text-[14px] font-extrabold uppercase tracking-[.08em] text-muted lg:px-3">Start a new chat</h2>
       <ul className="px-2">
         {fresh.map((c) => (
           <li key={c.key}><CandidateRow c={c} busy={false} disabled={false}

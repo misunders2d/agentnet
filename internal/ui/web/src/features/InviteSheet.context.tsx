@@ -83,14 +83,14 @@ export function ContextChoice({ mode, onMode, recent, max, onRecent, picked, lab
           <output aria-live="polite" className="min-w-9 text-center font-display text-[22px] font-extrabold leading-none tnum">{recent}</output>
           <StepButton label="More messages" disabled={recent >= max} onClick={() => { onMode("recent"); onRecent(step(recent, max, 1)); }}><IconPlus size={18} stroke={2.5} /></StepButton>
         </div>
-        <span className="mt-1 block text-[13px] font-semibold text-text-2">{available === 0 ? "Nothing here yet" : recent >= available ? "All of them" : "of " + available}</span>
+        <span className="mt-1 block text-[14px] font-semibold text-text-2">{available === 0 ? "Nothing here yet" : recent >= available ? "All of them" : "of " + available}</span>
       </Option>
       <Option on={mode === "selected"} onSelect={() => onMode("selected")} label="Selected messages">
-        <span className="mt-1.5 block text-[13px] font-semibold leading-snug text-text-2">{picked ? (label ? label + " · " + plural(picked, "message") : plural(picked, "message") + " picked") : "Pick exactly which"}</span>
+        <span className="mt-1.5 block text-[14px] font-semibold leading-snug text-text-2">{picked ? (label ? label + " · " + plural(picked, "message") : plural(picked, "message") + " picked") : "Pick exactly which"}</span>
       </Option>
       <Option on={mode === "since"} onSelect={() => onMode("since")} label="Share messages since" wide>
         <SinceFields since={since} onSince={(v) => { onSince(v); onMode("since"); }} onFocus={() => onMode("since")} />
-        <span className={"mt-1.5 block text-[13px] tnum text-text-2 " + (sinceProblem ? "font-extrabold" : "font-semibold")}>
+        <span className={"mt-1.5 block text-[14px] tnum text-text-2 " + (sinceProblem ? "font-extrabold" : "font-semibold")}>
           {sinceProblem ? sinceProblem + " Nothing is shared until it’s fixed." : sinceCount === 0 ? "Nothing since then" : sinceCount > cap ? "The newest " + cap + " of " + sinceCount : plural(sinceCount, "message")}
         </span>
       </Option>
@@ -111,17 +111,17 @@ function SinceFields({ since, onSince, onFocus }: { since: string; onSince: (v: 
     <div className="mt-1.5" onClick={(e) => e.stopPropagation()}>
       <div className="grid grid-cols-2 gap-2">
         <label className="block min-w-0">
-          <span className="mb-1 block text-[13px] font-semibold">Date</span>
+          <span className="mb-1 block text-[14px] font-semibold">Date</span>
           <input type="text" inputMode="numeric" value={day} placeholder="YYYY-MM-DD" autoComplete="off" spellCheck={false} aria-describedby="invite-since-zone"
             onChange={(e) => onSince(e.target.value + "T" + time)} onFocus={onFocus} className={field} />
         </label>
         <label className="block min-w-0">
-          <span className="mb-1 block text-[13px] font-semibold">Time</span>
+          <span className="mb-1 block text-[14px] font-semibold">Time</span>
           <input type="time" value={time} aria-describedby="invite-since-zone"
             onChange={(e) => onSince(day + "T" + e.target.value)} onFocus={onFocus} className={field} />
         </label>
       </div>
-      <p id="invite-since-zone" className="mt-1 text-[13px] text-text-2">Your time zone: {zoneLabel()}</p>
+      <p id="invite-since-zone" className="mt-1 text-[14px] text-text-2">Your time zone: {zoneLabel()}</p>
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
         {sinceShortcuts().map((q, i) => (
           <button key={q.label} type="button" aria-pressed={since === q.value} onClick={() => { setShowCalendar(false); onSince(sinceShortcuts()[i].value); }}
@@ -170,15 +170,15 @@ export function Checklist({ list, t, o, names, selected, onToggle, onClear }: {
 }) {
   const [shown, setShown] = useState(20);
   const rows = list.slice(Math.max(0, list.length - shown));
-  if (!list.length) return <p className="mt-3 text-[13px] text-muted">There are no messages here to share yet.</p>;
+  if (!list.length) return <p className="mt-3 text-[14px] text-muted">There are no messages here to share yet.</p>;
   return (
     <div className="fade-in mt-3 rounded-2xl border-[1.5px] border-hairline bg-surface p-1.5">
       <div className="flex items-center justify-between px-2 pb-1 pt-0.5">
-        <span className="text-[13px] font-extrabold uppercase tracking-wide text-muted">Pick messages</span>
-        {selected.size > 0 && <button type="button" onClick={onClear} className="min-h-11 rounded-full px-3 text-[13px] font-bold text-text-2 hover:bg-sunken">Clear</button>}
+        <span className="text-[14px] font-extrabold uppercase tracking-wide text-muted">Pick messages</span>
+        {selected.size > 0 && <button type="button" onClick={onClear} className="min-h-11 rounded-full px-3 text-[14px] font-bold text-text-2 hover:bg-sunken">Clear</button>}
       </div>
       {list.length > rows.length && (
-        <button type="button" onClick={() => setShown((n) => n + 20)} className="mb-1 min-h-11 w-full rounded-xl text-[13px] font-bold text-text-2 hover:bg-sunken">
+        <button type="button" onClick={() => setShown((n) => n + 20)} className="mb-1 min-h-11 w-full rounded-xl text-[14px] font-bold text-text-2 hover:bg-sunken">
           Show {Math.min(20, list.length - rows.length)} earlier
         </button>
       )}
@@ -194,7 +194,7 @@ export function Checklist({ list, t, o, names, selected, onToggle, onClear }: {
                   {on && <IconCheck size={15} stroke={3} />}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-[14px]"><b className="font-bold">{who.name}</b> <span className="text-text-2">{lineOf(m)}</span></span>
-                <time className="shrink-0 text-[12px] text-muted tnum">{when(m.at)}</time>
+                <time className="shrink-0 text-[13px] text-muted tnum">{when(m.at)}</time>
               </label>
             </li>
           );
@@ -215,12 +215,12 @@ export function Preview({ who, shared, after, t, o, names, gapless, limit }: {
   return (
     <section aria-label={who + " will see"} className="mt-3 rounded-2xl border-2 border-dashed border-outline/35 bg-surface/70 px-3 py-2.5">
       <div className="mb-1.5 flex items-baseline justify-between gap-3">
-        <h4 className="truncate text-[13px] font-extrabold uppercase tracking-wide text-text-2">{who} will see</h4>
-        {range && <span className="shrink-0 text-[12px] font-bold text-muted tnum">{range}</span>}
+        <h4 className="truncate text-[14px] font-extrabold uppercase tracking-wide text-text-2">{who} will see</h4>
+        {range && <span className="shrink-0 text-[13px] font-bold text-muted tnum">{range}</span>}
       </div>
-      {limit && <p className="mb-1.5 text-[13px] font-semibold text-approval-ink">{limit}</p>}
+      {limit && <p className="mb-1.5 text-[14px] font-semibold text-approval-ink">{limit}</p>}
       {shared.length > rows.length && (
-        <button type="button" onClick={() => setAll(true)} className="-ml-1.5 flex min-h-11 items-center px-1.5 text-[13px] font-bold text-text-2 hover:text-ink">
+        <button type="button" onClick={() => setAll(true)} className="-ml-1.5 flex min-h-11 items-center px-1.5 text-[14px] font-bold text-text-2 hover:text-ink">
           <span className="rounded-full border-[1.5px] border-hairline bg-surface px-2.5 py-0.5">+{shared.length - rows.length} more</span>
         </button>
       )}
@@ -236,7 +236,7 @@ export function Preview({ who, shared, after, t, o, names, gapless, limit }: {
           );
         })}
       </ul>
-      <p className="mt-2 flex items-start gap-1.5 border-t border-dashed border-hairline pt-2 text-[13px] font-semibold text-muted">
+      <p className="mt-2 flex items-start gap-1.5 border-t border-dashed border-hairline pt-2 text-[14px] font-semibold text-muted">
         <IconLock size={15} className="mt-0.5 shrink-0" />
         <span>{shared.length ? (gapless ? "Nothing earlier." : "Nothing else from before.") : "Nothing from before they join."} {after}</span>
       </p>

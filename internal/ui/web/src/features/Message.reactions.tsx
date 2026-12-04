@@ -95,7 +95,7 @@ export function Reactions({ m, ctx, can, wide }: { m: AnyMsg; ctx: Ctx; can: boo
           ))),
         ];
       })}
-      {projected.pending.length > 0 && <span role="status" className="text-xs text-text-2">Updating your reaction…</span>}
+      {projected.pending.length > 0 && <span role="status" className="text-[14px] text-text-2">Updating your reaction…</span>}
       {can && <AddReaction m={m} ctx={ctx} wide={wide} />}
     </div>
   );
@@ -105,13 +105,13 @@ function AgentReactionChip({ emoji, agents, ctx }: { emoji: string; agents: T.Re
   const portal = usePortal();
   return <Popover.Root>
     <Popover.Trigger data-agent-reaction className="inline-flex h-11 items-center" aria-label={emoji + " from " + agents.length + " agents. Show authors"}>
-      <span className="inline-flex h-8 items-center gap-1 rounded-full border-[1.5px] border-agent-ink/40 bg-agent px-2.5 text-[13px] font-bold text-agent-ink"><span className="text-[17px] leading-none">{emoji}</span>{agents.length} agents</span>
+      <span className="inline-flex h-8 items-center gap-1 rounded-full border-[1.5px] border-agent-ink/40 bg-agent px-2.5 text-[14px] font-bold text-agent-ink"><span className="text-[17px] leading-none">{emoji}</span>{agents.length} agents</span>
     </Popover.Trigger>
     <Popover.Portal container={portal}>
       <Popover.Positioner side="top" sideOffset={6} collisionPadding={12} className="z-50">
         <Popover.Popup className="w-64 max-w-[calc(100vw-24px)] rounded-xl bg-surface p-3 text-ink outline-none stroke shadow-pop">
           <Popover.Title className="font-bold">{emoji} · {agents.length} agents</Popover.Title>
-          <ul className="mt-2 max-h-56 overflow-y-auto overscroll-contain" aria-label="Agent reaction authors">{agents.map(by => <li key={by.pid || by.id} className="py-1 text-[13px]" data-reactor={by.id} title={by.agent_id || by.id}><span className="font-semibold">{reactor(by, ctx)}</span><span className="block text-xs text-text-2">{deviceWords(by.host || "", ctx.overview)}</span></li>)}</ul>
+          <ul className="mt-2 max-h-56 overflow-y-auto overscroll-contain" aria-label="Agent reaction authors">{agents.map(by => <li key={by.pid || by.id} className="py-1 text-[14px]" data-reactor={by.id} title={by.agent_id || by.id}><span className="font-semibold">{reactor(by, ctx)}</span><span className="block text-[14px] text-text-2">{deviceWords(by.host || "", ctx.overview)}</span></li>)}</ul>
         </Popover.Popup>
       </Popover.Positioner>
     </Popover.Portal>
@@ -120,7 +120,7 @@ function AgentReactionChip({ emoji, agents, ctx }: { emoji: string; agents: T.Re
 
 // Chip: a 32px sticker inside a 44px-tall target.
 function Chip({ children, mine, agent, disabled, label, onClick }: { children: ReactNode; mine?: boolean; agent?: boolean; disabled?: boolean; label: string; onClick?: () => void }) {
-  const face = "inline-flex h-8 items-center gap-1 rounded-full border-[1.5px] px-2.5 text-[13px] font-bold transition-transform duration-200 ease-out-soft "
+  const face = "inline-flex h-8 items-center gap-1 rounded-full border-[1.5px] px-2.5 text-[14px] font-bold transition-transform duration-200 ease-out-soft "
     + (mine ? "border-outline bg-act text-act-ink" : agent ? "border-agent-ink/40 bg-agent text-agent-ink" : "border-outline/70 bg-surface text-ink");
   if (disabled) return <span data-agent-reaction={agent ? "" : undefined} className="inline-flex h-11 items-center" title={label} aria-label={label} role="img"><span className={face}>{children}</span></span>;
   return (

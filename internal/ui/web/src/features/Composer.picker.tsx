@@ -18,7 +18,7 @@ export function MentionList({ id, items, active, query, onPick, onHover }: {
   }, [active]);
   return (
     <div className="absolute inset-x-2 bottom-full z-20 mb-2 overflow-hidden rounded-2xl bg-surface stroke shadow-pop fade-in lg:inset-x-6 lg:max-w-md">
-      <p className="px-4 pt-3 pb-1 text-[13px] font-semibold text-muted" id={id + "-label"}>
+      <p className="px-4 pt-3 pb-1 text-[14px] font-semibold text-muted" id={id + "-label"}>
         {items.length ? "Mention someone here" : query ? "No one here matches “" + query + "”" : "No one else is here yet"}
       </p>
       {items.length > 0 && (
@@ -33,9 +33,9 @@ export function MentionList({ id, items, active, query, onPick, onHover }: {
                   <span className="truncate font-semibold">{c.name}</span>
                   {c.kind === "guest" && <Tag tone="guest">Guest</Tag>}
                 </span>
-                <span className="block truncate text-[13px] text-muted">{c.sub}</span>
+                <span className="block truncate text-[14px] text-muted">{c.sub}</span>
               </span>
-              {c.kind === "agent" && <span className="shrink-0 rounded-full bg-agent px-2.5 py-1 text-[13px] font-semibold text-agent-ink">Ask</span>}
+              {c.kind === "agent" && <span className="shrink-0 rounded-full bg-agent px-2.5 py-1 text-[14px] font-semibold text-agent-ink">Ask</span>}
             </li>
           ))}
         </ul>

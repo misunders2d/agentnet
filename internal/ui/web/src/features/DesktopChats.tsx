@@ -54,9 +54,9 @@ export function DesktopChats() {
               <div key={k} className="flex flex-wrap items-center gap-3 p-3" data-desktop-chat={k}>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[15px] font-bold">{c.name || folderName(c.dir)}</p>
-                  <p className="truncate text-[13px] text-muted">{kindName(c)} · {c.dir} · {c.id.slice(0, 8)}</p>
+                  <p className="truncate text-[14px] text-muted">{kindName(c)} · {c.dir} · {c.id.slice(0, 8)}</p>
                   {s.note && <Hint className="mt-1">{s.note}</Hint>}
-                  {s.error && <p role="alert" className="mt-1 text-[13px] font-semibold text-danger">{s.error}</p>}
+                  {s.error && <p role="alert" className="mt-1 text-[14px] font-semibold text-danger">{s.error}</p>}
                   {!connectedAs && !c.ready && <Hint className="mt-1">This chat can’t receive requests yet. Open it in Claude and try again.</Hint>}
                 </div>
                 {connectedAs ? <Tag tone="ok">Connected as {connectedAs}</Tag>

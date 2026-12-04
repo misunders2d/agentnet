@@ -83,7 +83,7 @@ export function MessageResults({ query, scope, onState }: {
   if (scope === "all" && settled && !page.error && !page.rows.length) return null; // the list says "Nothing matches" when nothing does
   return (
     <div className="px-2 pt-4 lg:px-1" data-part="message-results">
-      <h2 className="px-4 pb-1 text-[12px] font-extrabold uppercase tracking-[.08em] text-muted lg:px-3">{heading}</h2>
+      <h2 className="px-4 pb-1 text-[14px] font-extrabold uppercase tracking-[.08em] text-muted lg:px-3">{heading}</h2>
       {page.error && <p role="alert" className="px-4 text-[14px] text-danger lg:px-3">Messages couldn’t be searched: {page.error} <Button size="sm" onClick={page.retry}>Try again</Button></p>}
       {!page.error && page.loading && !page.rows.length && <p role="status" className="px-4 py-2 text-[14px] text-text-2 lg:px-3">Searching messages…</p>}
       {!page.error && settled && !page.rows.length && (
@@ -114,9 +114,9 @@ export function MessageResults({ query, scope, onState }: {
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2">
                       <span className="min-w-0 flex-1 truncate text-[15px] font-bold">{place}{topic ? <span className="font-semibold text-text-2"> · {topic}</span> : null}</span>
-                      <time dateTime={h.at} className="shrink-0 text-[12px] font-semibold text-muted tnum">{when(h.at)}</time>
+                      <time dateTime={h.at} className="shrink-0 text-[13px] font-semibold text-muted tnum">{when(h.at)}</time>
                     </span>
-                    <span className="mt-0.5 line-clamp-2 text-[13.5px] text-text-2 [overflow-wrap:anywhere]" data-part="message-hit-text">
+                    <span className="mt-0.5 line-clamp-2 text-[14px] text-text-2 [overflow-wrap:anywhere]" data-part="message-hit-text">
                       <span className="font-semibold text-ink">{s.label}: </span>
                       {scope === "files" && h.files?.length ? <Highlighted text={h.files.join(", ")} words={words} /> : <Highlighted text={h.text} words={words} />}
                     </span>

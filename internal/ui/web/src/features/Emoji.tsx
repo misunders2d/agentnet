@@ -148,7 +148,7 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
 
       {!search && !choosingTone && frequent.length > 0 && (
         <div role="group" aria-label="Frequently used emoji" className="max-h-[30%] min-h-0 overflow-y-auto border-b border-hairline px-2 pb-1">
-          <div className="px-1 pt-1 text-[13px] font-semibold text-muted">Frequently used</div>
+          <div className="px-1 pt-1 text-[14px] font-semibold text-muted">Frequently used</div>
           <div className="grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
             {frequent.map((e) => <button key={e} type="button" aria-label={"Choose " + e} onClick={() => onPick(e)}
               className="grid size-11 shrink-0 place-items-center rounded-xl text-[26px] hover:bg-sunken">{e}</button>)}
@@ -160,15 +160,15 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
           short space (the taller composer leaves less above a message) still
           shows a complete emoji; Frequently used gives up its room first. */}
       <Picker.Viewport ref={viewport} onScroll={scrolled} className="relative min-h-[4.75rem] flex-1 outline-none">
-        <Picker.Loading className="absolute inset-0 grid place-items-center text-[13px] text-muted">
+        <Picker.Loading className="absolute inset-0 grid place-items-center text-[14px] text-muted">
           <span className="an-late flex items-center gap-1.5">Loading emoji<span className="working-dot">.</span><span className="working-dot">.</span><span className="working-dot">.</span></span>
         </Picker.Loading>
-        <Picker.Empty className="absolute inset-0 grid place-items-center px-6 text-center text-[13px] text-muted">
+        <Picker.Empty className="absolute inset-0 grid place-items-center px-6 text-center text-[14px] text-muted">
           {({ search }) => failed ? "Emoji couldn’t be loaded here. You can still type them with your keyboard." : <>No emoji for “{search}”.</>}
         </Picker.Empty>
         <Picker.List className="select-none pb-2" components={{
           CategoryHeader: ({ category, ...props }) => (
-            <div {...props} className="bg-surface/95 px-3 pt-2.5 pb-1 text-[13px] font-semibold text-muted">{category.label}</div>
+            <div {...props} className="bg-surface/95 px-3 pt-2.5 pb-1 text-[14px] font-semibold text-muted">{category.label}</div>
           ),
           Row: ({ children, ...props }) => <div {...props} className="px-2">{children}</div>,
           Emoji: ({ emoji, ...props }) => (
@@ -182,8 +182,8 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
       <div className="flex h-12 shrink-0 items-center gap-2.5 border-t border-hairline px-3.5 [@media(max-height:480px)]:hidden" aria-hidden="true">
         <Picker.ActiveEmoji>
           {({ emoji }) => emoji
-            ? <><span className="text-[26px] leading-none">{emoji.emoji}</span><span className="truncate text-[13px] font-semibold text-text-2 first-letter:uppercase">{emoji.label}</span></>
-            : <span className="text-[13px] text-muted">Pick one, or search by name</span>}
+            ? <><span className="text-[26px] leading-none">{emoji.emoji}</span><span className="truncate text-[14px] font-semibold text-text-2 first-letter:uppercase">{emoji.label}</span></>
+            : <span className="text-[14px] text-muted">Pick one, or search by name</span>}
         </Picker.ActiveEmoji>
       </div>
     </Picker.Root>
@@ -270,7 +270,7 @@ function ToneRow({ tone, onChoose }: { tone: SkinTone; onChoose: (t: SkinTone) =
   const [, , variations] = useSkinTone("✋");
   return (
     <div role="radiogroup" aria-label="Skin tone" className="flex shrink-0 items-center gap-1 border-b border-hairline px-2 pb-1 fade-in">
-      <span className="mr-auto pl-1.5 text-[13px] font-semibold text-muted">Skin tone</span>
+      <span className="mr-auto pl-1.5 text-[14px] font-semibold text-muted">Skin tone</span>
       {variations.map((v) => (
         <button key={v.skinTone} type="button" role="radio" aria-checked={v.skinTone === tone} aria-label={v.skinTone === "none" ? "Default" : v.skinTone.replace("-", " ")}
           onClick={() => onChoose(v.skinTone)}

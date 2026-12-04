@@ -544,6 +544,42 @@ most 290 ms; a pending album appears at most 153 ms after Send. After the
 fling fix: 10 runs from source, 5 of packaged Office and 2 of packaged
 Comic, 57 of 57 cases each.
 
+## Skins design fixes: phone "•••", request status row — unreleased, December 4, 2026
+
+Owner decision (2026-12-04, after the three-reviewer skins design review):
+phones drop the bordered "•••" button beside every message, in every skin.
+In Comic, Office and Pulp (the kit's `Message.tsx`) it was drawn only with a
+mouse or trackpad in a window narrower than the desktop layout; true touch
+already had the hidden focus button. Now a width under 640px never draws it,
+whatever the pointer, and the bubble gets back the gutter it reserved
+(278 → 313px at 390). Unchanged ways in: long-press (touch), right-click
+(mouse), and the same button, still in the tab order and named "More
+actions" / "Message actions", which shows itself as a 44px pill when
+focused (keyboard, screen reader). No tap-to-open was added. 640–1023px with
+a mouse keeps the visible button (`halfWidthControls` at 800px). Counterpart:
+Telegram and WhatsApp mobile, whose message menu opens by long-press with no
+per-message button (observed behaviour, not source-checked); the existing
+`useTouchGestures` long-press and its 470 ms guard are reused unchanged.
+The standalone skins (Classic, Holonet, Zoom) are changed separately in
+agentnet-skins.
+
+The request status under a message ("Asked Claude · Answered") and "View
+reply" are now one row of two independent targets (44px on touch, 32px with
+a fine pointer). Before, the status's 44px pseudo hit area covered the top
+8–13px of "View reply" below it, so a tap there opened the request's
+details instead of the reply. "View reply" is no longer underlined.
+
+Local feedback is unchanged (no new state, no new request): each control
+opens the same sheet or jump as before. Evidence:
+`TestMessageInteractionRendered` (`interaction_rendered.cjs`: at 390px with
+a mouse, the button is 1px wide until focused, then ≥44px, and Enter opens
+the actions sheet); `TestPersonTopicsAllSkinsRendered`
+(`person_topics_rendered.cjs`: hit-testing 2px inside the top and bottom of
+both "View reply" and the status returns that same button, each ≥32px).
+Screenshots and measurements: `~/tmp/design-fixes/agentnet/index.md` (not in
+the repository). Gaps: no physical phone; screen-reader announcement not
+checked beyond the accessible name.
+
 ## MEL-887 Phone chat controls: fit, large text, no jump on focus — unreleased, December 3, 2026
 
 Reported on a OnePlus 9R (Android app): Invite clipped at the right edge,

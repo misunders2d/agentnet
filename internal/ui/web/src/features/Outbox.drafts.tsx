@@ -71,9 +71,9 @@ export function DraftsView() {
           }} className="flex w-full min-w-0 items-center gap-3 rounded-xl px-2 py-3 text-left hover:bg-sunken focus-visible:outline-3 focus-visible:outline-agent-ink">
             <span className="min-w-0 flex-1">
               <span className="block truncate font-semibold">{row.title}</span>
-              {row.scope && <span className="mt-0.5 block truncate text-[12px] text-text-2">{row.scope}</span>}
+              {row.scope && <span className="mt-0.5 block truncate text-[14px] text-text-2">{row.scope}</span>}
               <span className="mt-1 block truncate text-[14px] text-text-2">{firstLine(row.draft.text, 160) || (row.files.length ? "Attachments only" : "Draft text")}</span>
-              {!!row.files.length && <span className="mt-1 flex min-w-0 items-center gap-1 text-[12px] text-muted">
+              {!!row.files.length && <span className="mt-1 flex min-w-0 items-center gap-1 text-[14px] text-muted">
                 <IconPaperclip size={14} className="shrink-0" aria-hidden="true" />
                 <span className="truncate">{row.files.length} {row.files.length === 1 ? "file" : "files"} · {row.files.map(file => file.name).join(", ")}</span>
               </span>}

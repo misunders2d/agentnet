@@ -200,7 +200,7 @@ function NotifyBody({ n }: { n: T.NotifyView }) {
 export function NotificationPreviewControl({ n, busy, onChange }: {
   n: T.NotifyView; busy: boolean; onChange: (value: "" | "full" | "sender" | "hidden") => void;
 }) {
-  if (!n.native) return <p className="px-1 text-[13px] text-muted">Browser notifications while the page is closed always hide message content.</p>;
+  if (!n.native) return <p className="px-1 text-[14px] text-muted">Browser notifications while the page is closed always hide message content.</p>;
   const names: Record<string, string> = { full: "Full message preview", sender: "Sender only", hidden: "Hidden" };
   if (!n.preview_default || !names[n.preview_default]) return null;
   return <section className="rounded-xl border border-hairline p-4">
@@ -212,8 +212,8 @@ export function NotificationPreviewControl({ n, busy, onChange }: {
       <option value="sender">Sender only</option>
       <option value="hidden">Hidden</option>
     </select>
-    <p className="mt-2 text-[13px] text-muted">Full shows the sender and current message text. Sender hides the text. Hidden omits names and message text, while keeping fixed activity, reminder, decision or security notices. This choice stays on this device in this workspace and does not turn notifications on.</p>
-    <p className="mt-2 text-[13px] text-muted">Previews may appear on a lock screen or remain in notification history. Your operating system controls that visibility. On macOS, clicking the current native banner does not open AgentNet.</p>
+    <p className="mt-2 text-[14px] text-muted">Full shows the sender and current message text. Sender hides the text. Hidden omits names and message text, while keeping fixed activity, reminder, decision or security notices. This choice stays on this device in this workspace and does not turn notifications on.</p>
+    <p className="mt-2 text-[14px] text-muted">Previews may appear on a lock screen or remain in notification history. Your operating system controls that visibility. On macOS, clicking the current native banner does not open AgentNet.</p>
   </section>;
 }
 

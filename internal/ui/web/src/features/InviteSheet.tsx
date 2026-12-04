@@ -257,7 +257,7 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
           {c.broadAccess && <p className="mt-3 rounded-xl bg-sunken p-3 text-sm">{c.name} already has a whole-chat invitation. This separate topic invitation does not remove that access; remove the earlier invitation from “In this chat” to narrow it.</p>}
           <h3 className="mt-5 font-display text-[18px] font-bold leading-tight">{c.alreadyHere ? "Share more messages with " : "What can "}{shownName}{c.alreadyHere ? "" : " see?"}</h3>
           {route === "group" && (
-            <p className="mt-1.5 flex gap-2 rounded-xl bg-sunken px-3 py-2 text-[13px] font-semibold text-text-2">
+            <p className="mt-1.5 flex gap-2 rounded-xl bg-sunken px-3 py-2 text-[14px] font-semibold text-text-2">
               <IconInfoCircle size={17} className="mt-px shrink-0" aria-hidden="true" />
               You chose permanent membership. Once they accept, they receive new group messages until they leave or an admin removes them.
             </p>
@@ -277,9 +277,9 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
             <Checklist list={list} t={t} o={o} names={names} selected={selected} onClear={() => { setSelected(new Set()); setSelection(""); }}
               onToggle={(id) => { setSelection(""); setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; }); }} />
           )}
-          {tooMany && <p role="alert" className="mt-2 text-[13px] font-semibold text-danger">Pick at most {cap} messages here.</p>}
+          {tooMany && <p role="alert" className="mt-2 text-[14px] font-semibold text-danger">Pick at most {cap} messages here.</p>}
           {mode === "selected" && selected.size > picked.length && (
-            <p className="mt-2 text-[13px] text-muted">{plural(selected.size - picked.length, "picked message")} can’t be shared this way and will stay private.</p>
+            <p className="mt-2 text-[14px] text-muted">{plural(selected.size - picked.length, "picked message")} can’t be shared this way and will stay private.</p>
           )}
           {!tooMany && list.length > 0 && <Preview key={mode + count + picked.length + (mode === "since" ? since : "")} who={Who} shared={shared} after={after} t={t} o={o} names={names} gapless={gapless}
             limit={mode === "since" && sinceSel.over ? "Only the newest " + cap + " since " + dueText(since) + " are shared: that’s the most one invitation carries." : undefined} />}
@@ -296,7 +296,7 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
           )}
           {route !== "group" && !c.alreadyHere && (
             <label className="mt-3 flex h-12 items-center gap-2 rounded-2xl stroke bg-surface px-3.5 has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-agent-ink">
-              <span className="shrink-0 text-[13px] font-extrabold text-text-2">Why?</span>
+              <span className="shrink-0 text-[14px] font-extrabold text-text-2">Why?</span>
               <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} autoComplete="off" placeholder={"A note for " + (route === "agent" ? "it" : "them") + " (optional)"}
                 className="min-w-0 flex-1 bg-transparent text-[16px] text-ink outline-none placeholder:text-muted lg:text-[15px]" />
             </label>
@@ -319,9 +319,9 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
       )}
       {route === "guest" && <p role="status" className="text-sm text-muted">{checkError || (groupGuestBlocked ? "Update the guest’s app and all group members’ devices before inviting a guest. Nothing has been sent." : guestCheck?.text) || (!guestCheck ? "Checking their app…" : "")}</p>}
       {error && <p role="alert" className="mb-2 rounded-xl bg-danger-bg px-3 py-2 text-[14px] font-semibold text-danger">{error}</p>}
-      {offline && <p role="status" className="mb-2 text-[13px] font-semibold text-guest-ink">You’re offline. Invitations go out once you’re connected again.</p>}
+      {offline && <p role="status" className="mb-2 text-[14px] font-semibold text-guest-ink">You’re offline. Invitations go out once you’re connected again.</p>}
       {c && route && list.length > 0 && <SharedSummary shared={shared} total={mode === "since" ? sinceSel.total : shared.length} problem={sinceBlocks ? sinceSel.problem : undefined} />}
-      {needFiles && !offline && <p role="status" className="mb-2 text-[13px] font-semibold text-text-2">These messages carry {plural(files, "file")}: tick “Also share” above, or pick messages without files.</p>}
+      {needFiles && !offline && <p role="status" className="mb-2 text-[14px] font-semibold text-text-2">These messages carry {plural(files, "file")}: tick “Also share” above, or pick messages without files.</p>}
       {!c && sent.length > 0 ? (
         <Button variant="outline" size="lg" onClick={() => store.closeInvite()} className="min-h-14 text-[17px]">Done</Button>
       ) : (
@@ -330,7 +330,7 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
           {!c ? "Choose who to bring in" : busy ? (c.alreadyHere ? "Sharing more messages…" : "Bringing " + shownName + " in…") : c.alreadyHere ? "Share more messages with " + shownName : route === "guest" && guestCheck?.needs_update?.some(p => p.role === "guest") ? "Invite " + shownName + " — waits for update" : route === "guest" ? "Invite " + shownName + " as a guest" : route === "group" ? "Invite " + shownName + " as a member" : "Bring " + shownName + " in" + (now ? " now" : "")}
         </Button>
       )}
-      {c && route && <p className="mt-2.5 pb-1 text-center text-[13px] font-semibold leading-snug text-muted">{consentText(c, route)}</p>}
+      {c && route && <p className="mt-2.5 pb-1 text-center text-[14px] font-semibold leading-snug text-muted">{consentText(c, route)}</p>}
     </div>
   ) : undefined;
 
@@ -386,7 +386,7 @@ function TaskChoice({ people, chosen, onToggle, mine, owner, keys }: {
   return (
     <fieldset className="mt-4">
       <legend className="font-display text-[16px] font-bold leading-tight">Who can give it tasks without asking</legend>
-      <p className="mt-1 text-[13px] text-text-2">
+      <p className="mt-1 text-[14px] text-text-2">
         Their tasks run without waiting for an OK. Everyone else’s wait for {mine ? "yours" : owner + "’s"}.{mine ? "" : " " + owner + " sees this before saying yes."}
       </p>
       <div className="mt-2 flex flex-col gap-1">
@@ -400,7 +400,7 @@ function TaskChoice({ people, chosen, onToggle, mine, owner, keys }: {
               <PersonAvatar name={p.face} seed={p.seed} size={28} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold">{p.name}</span>
-                <span className="block truncate text-[13px] text-text-2">
+                <span className="block truncate text-[14px] text-text-2">
                   {none ? "Their devices aren’t checked here yet" : p.me ? (mine ? "Your own agent: on by default" : "From your devices") : mine && on ? "They can give your agent tasks without asking you" : "From their devices"}
                 </span>
               </span>
@@ -409,8 +409,8 @@ function TaskChoice({ people, chosen, onToggle, mine, owner, keys }: {
         })}
       </div>
       {keys > TASK_KEYS_MAX
-        ? <p role="alert" className="mt-1.5 text-[13px] font-semibold text-danger">One invitation can name at most {TASK_KEYS_MAX} devices, and these people have {keys}. Untick someone.</p>
-        : <p className="mt-1.5 text-[13px] text-muted">It covers the devices they have now. A device they add later waits for an OK.</p>}
+        ? <p role="alert" className="mt-1.5 text-[14px] font-semibold text-danger">One invitation can name at most {TASK_KEYS_MAX} devices, and these people have {keys}. Untick someone.</p>
+        : <p className="mt-1.5 text-[14px] text-muted">It covers the devices they have now. A device they add later waits for an OK.</p>}
     </fieldset>
   );
 }
@@ -433,7 +433,7 @@ function Candidates({ list, chosen, onChoose, note, loading, query, total }: {
   const both = people.length > 0 && agents.length > 0;
   return (
     <div role="radiogroup" aria-label="Who to bring in" className="mt-3 flex flex-col gap-1">
-      {note && <p className="mb-1 flex gap-2 px-1 text-[13px] font-semibold text-text-2"><IconInfoCircle size={17} className="mt-px shrink-0" aria-hidden="true" />{note}</p>}
+      {note && <p className="mb-1 flex gap-2 px-1 text-[14px] font-semibold text-text-2"><IconInfoCircle size={17} className="mt-px shrink-0" aria-hidden="true" />{note}</p>}
       {both && <Section>People</Section>}
       {shownPeople.map((c) => <Row key={c.key} c={c} on={c.key === chosen} onChoose={onChoose} />)}
       {people.length > shownPeople.length && <Button variant="ghost" onClick={() => setLimit(v => ({ ...v, people: v.people + 40 }))}>Show more people ({people.length - shownPeople.length} more)</Button>}
@@ -441,7 +441,7 @@ function Candidates({ list, chosen, onChoose, note, loading, query, total }: {
       {shownAgents.map((c) => <Row key={c.key} c={c} on={c.key === chosen} onChoose={onChoose} />)}
       {agents.length > shownAgents.length && <Button variant="ghost" onClick={() => setLimit(v => ({ ...v, agents: v.agents + 40 }))}>Show more agents ({agents.length - shownAgents.length} more)</Button>}
       {loading && (
-        <p className="flex items-center gap-2 px-2 py-2 text-[13px] font-semibold text-muted" role="status">
+        <p className="flex items-center gap-2 px-2 py-2 text-[14px] font-semibold text-muted" role="status">
           <span className="flex gap-0.5" aria-hidden="true"><i className="working-dot size-1.5 rounded-full bg-muted" /><i className="working-dot size-1.5 rounded-full bg-muted" /><i className="working-dot size-1.5 rounded-full bg-muted" /></span>
           Looking for agents…
         </p>
@@ -455,7 +455,7 @@ function Candidates({ list, chosen, onChoose, note, loading, query, total }: {
   );
 }
 
-const Section = ({ children }: { children: string }) => <h4 className="mt-2 px-1 text-[13px] font-extrabold uppercase tracking-wide text-muted first:mt-0">{children}</h4>;
+const Section = ({ children }: { children: string }) => <h4 className="mt-2 px-1 text-[14px] font-extrabold uppercase tracking-wide text-muted first:mt-0">{children}</h4>;
 
 function Row({ c, on, onChoose }: { c: Candidate; on: boolean; onChoose: (key: string) => void }) {
   const off = !!c.unavailable;
@@ -467,8 +467,8 @@ function Row({ c, on, onChoose }: { c: Candidate; on: boolean; onChoose: (key: s
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[15.5px] font-bold leading-tight">{c.name}</span>
         {c.person?.email && <span className="block truncate text-sm text-muted">{c.person.email} · verified by this workspace</span>}
-        <span className={"block truncate text-[13px] font-semibold " + (c.kind === "agent" ? "text-agent-ink" : "text-text-2")}>{c.unavailable || c.subtitle}</span>
-        {c.reason && <span className="mt-0.5 flex items-center gap-1 text-[13px] font-semibold text-approval-ink"><IconAt size={14} stroke={2.4} aria-hidden="true" />{c.reason}</span>}
+        <span className={"block truncate text-[14px] font-semibold " + (c.kind === "agent" ? "text-agent-ink" : "text-text-2")}>{c.unavailable || c.subtitle}</span>
+        {c.reason && <span className="mt-0.5 flex items-center gap-1 text-[14px] font-semibold text-approval-ink"><IconAt size={14} stroke={2.4} aria-hidden="true" />{c.reason}</span>}
       </span>
       <span aria-hidden="true" className={"grid size-[26px] shrink-0 place-items-center rounded-full border-[1.5px] border-outline transition-colors duration-200 " + (on ? "bg-act text-act-ink" : "bg-surface")}>
         {on && <IconCheck size={16} stroke={3} className="pop-in" />}

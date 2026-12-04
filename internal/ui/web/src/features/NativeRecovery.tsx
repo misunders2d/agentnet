@@ -38,7 +38,7 @@ export function NativeRecovery() {
   const ro = savedReadOnly();
   // Once its last item settles the sheet closes, so a later saved item never opens it by itself.
   useEffect(() => { if (empty) setOpen(false); }, [empty]);
-  const roNote = ro && <p role="status" className="w-full shrink-0 border-b border-hairline bg-surface px-4 py-2 text-[13px]"><span className="font-semibold">{readOnlyTitle}.</span> {readOnlyDetail}</p>;
+  const roNote = ro && <p role="status" className="w-full shrink-0 border-b border-hairline bg-surface px-4 py-2 text-[14px]"><span className="font-semibold">{readOnlyTitle}.</span> {readOnlyDetail}</p>;
   if (empty) return roNote || null;
   const here = native ? "phone" : "device";
   const run = async (key:string, work:()=>Promise<void>) => {
@@ -66,7 +66,7 @@ export function NativeRecovery() {
     setLegacy(v=>v.filter(x=>x.key!==record.key));
   };
   return <>{roNote}
-    <button className="w-full shrink-0 border-b border-hairline bg-surface px-4 py-2 text-left text-[13px] font-semibold" onClick={()=>setOpen(true)}>
+    <button className="w-full shrink-0 border-b border-hairline bg-surface px-4 py-2 text-left text-[14px] font-semibold" onClick={()=>setOpen(true)}>
       {problem ? "Saved messages need attention" : `Saved messages (${legacy.length+pending.length+kept.length})`} · Review
     </button>
     <Sheet open={open} onOpenChange={setOpen} title="Saved messages" description={ro ? `These messages are saved on this ${here}. This window only shows them: copy the text, or use AgentNet’s other window.` : `These messages are saved on this ${here}, but sending is not confirmed. Retry keeps the original message; you don’t need to type it again.`}>
@@ -76,7 +76,7 @@ export function NativeRecovery() {
         return <section key={record.key} className="mb-3 rounded-2xl border border-hairline bg-surface p-4">
           <p className="font-semibold">{d?.request?"Unconfirmed send from the earlier preview":"Draft from the earlier preview"}</p>
           <p className="my-2 whitespace-pre-wrap break-words">{maskSpoilers(d?.body || "") || "This saved record could not be read. The original remains on this phone."}</p>
-          {d?.request && <p className="mb-2 text-[13px] text-muted">Retry uses the same message ID and recipient. A message already in the outbox is not sent again.</p>}
+          {d?.request && <p className="mb-2 text-[14px] text-muted">Retry uses the same message ID and recipient. A message already in the outbox is not sent again.</p>}
           {d && !ro && <Button size="sm" variant="outline" disabled={!!busy} onClick={()=>void run(record.key,()=>restore(record))}>{busy===record.key?"Restoring…":d.request?"Retry saved send":"Restore draft"}</Button>}
           {errors[record.key] && <p role="alert" className="mt-2 text-danger [overflow-wrap:anywhere]">{errors[record.key]}</p>}
         </section>;
@@ -84,23 +84,23 @@ export function NativeRecovery() {
       {pending.map(entry=><section key={entry.id} className="mb-3 rounded-2xl border border-hairline bg-surface p-4">
         <p className="font-semibold">Send not yet confirmed</p>
         <p className="my-2 whitespace-pre-wrap break-words">{maskSpoilers(String(entry.request.body || "Message with attachments"))}</p>
-        <p className="mb-2 text-[13px] text-muted">Retry keeps the same recipient and message ID. It does not repeat work already accepted.</p>
+        <p className="mb-2 text-[14px] text-muted">Retry keeps the same recipient and message ID. It does not repeat work already accepted.</p>
         <div className="flex flex-wrap gap-2">{!ro && <Button size="sm" variant="outline" disabled={!!busy} onClick={()=>void run(entry.id,async()=>{
           try {const state=await submit(entry);acknowledge(savedStorage(),workspace,entry.id);store.toast(savedSendReceipt(state),"ok");}
           catch(e){recordFailure(savedStorage(),workspace,entry.id,errorText(e));throw e;}
         })}>{busy===entry.id?"Retrying…":"Retry saved send"}</Button>}
         <Button size="sm" variant="ghost" onClick={()=>void copyText(maskSpoilers(String(entry.request.body||"")), store.host.android).then(ok=>store.toast(ok?"Copied":"Couldn’t copy here",ok?"ok":"error"))}>Copy text</Button></div>
-        {(errors[entry.id]||entry.error) && <details className="mt-2 min-w-0 text-[13px] text-muted">
+        {(errors[entry.id]||entry.error) && <details className="mt-2 min-w-0 text-[14px] text-muted">
           <summary className="min-h-11 cursor-pointer py-3">Why sending wasn’t confirmed</summary>
           <p role="alert" className="[overflow-wrap:anywhere]">{errors[entry.id]||entry.error}</p>
         </details>}
       </section>)}
       {kept.map(k=><section key={k.id} className="mb-3 rounded-2xl border border-hairline bg-surface p-4">
         <p className="font-semibold">{k.replaced ? "Draft replaced by an older AgentNet version" : "Text kept from a message that wasn’t sent"}</p>
-        {k.replaced && <p className="mb-2 text-[13px] text-muted">AgentNet open in an older version changed this chat’s draft. This is the text it replaced.</p>}
+        {k.replaced && <p className="mb-2 text-[14px] text-muted">AgentNet open in an older version changed this chat’s draft. This is the text it replaced.</p>}
         <p className="my-2 whitespace-pre-wrap break-words">{k.draft.text || "(no text)"}</p>
-        {k.hadFiles && <p className="mb-2 text-[13px] text-muted">Its attachments weren’t kept after the app restarted. Add them again.</p>}
-        {k.state==="check" && <p className="mb-2 text-[13px] text-muted">{k.replaced ? "Open the chat first to put it back." : "Open the chat first, so AgentNet can check this message wasn’t sent."}</p>}
+        {k.hadFiles && <p className="mb-2 text-[14px] text-muted">Its attachments weren’t kept after the app restarted. Add them again.</p>}
+        {k.state==="check" && <p className="mb-2 text-[14px] text-muted">{k.replaced ? "Open the chat first to put it back." : "Open the chat first, so AgentNet can check this message wasn’t sent."}</p>}
         <div className="flex flex-wrap gap-2">
           {ro && k.state==="offer" ? null : k.state==="offer"
             ? <Button size="sm" variant="outline" disabled={!!busy} onClick={()=>void run(k.id,async()=>{store.putBackKept(k.id,k.conversation);setTick(t=>t+1);store.toast("Text is back in the draft.","ok");})}>Put back in draft</Button>

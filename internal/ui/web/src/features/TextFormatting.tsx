@@ -94,7 +94,7 @@ export function useTextFormatting(
       return <Menu.Item key={format.id} className={item} onClick={() => run(format.id)}
         title={alternate ? primary + " / " + alternate : undefined}>
         {format.label}
-        {!touch && <span className="text-[11px] text-muted" aria-hidden="true">{browser && alternate ? alternate : primary}</span>}
+        {!touch && <span className="text-[14px] text-muted" aria-hidden="true">{browser && alternate ? alternate : primary}</span>}
       </Menu.Item>;
     });
   }

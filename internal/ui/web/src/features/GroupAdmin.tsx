@@ -180,7 +180,7 @@ export function GroupFooter({ admin, builtIn = false, noAdmin = false, onPick }:
         <Button size="sm" variant="outline" icon={<IconUserQuestion size={18} />} onClick={() => onPick("ask-admin")}>Ask relay admin…</Button>
       </div>}
       {admin && !builtIn && <Button size="sm" variant="outline" icon={<IconPencil size={18} />} onClick={() => onPick("rename")}>Rename group…</Button>}
-      {builtIn ? <p className="w-full text-[13px] text-muted" data-built-in-group>{BUILT_IN_NOTE}</p>
+      {builtIn ? <p className="w-full text-[14px] text-muted" data-built-in-group>{BUILT_IN_NOTE}</p>
         : <Button size="sm" variant="danger" icon={<IconDoorExit size={18} />} onClick={() => onPick("leave")}>Leave group…</Button>}
     </div>
   );

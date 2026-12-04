@@ -37,12 +37,12 @@ export function PendingCard({ g, t, busy, onAct }: { g: Guest; t: T.DMThread; bu
         <GuestAvatar g={g} size={32} mood="waiting" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5"><b className="truncate text-[15px] font-bold">{g.name}{g.kind === "person" && g.hostHere && " (you)"}</b><Tag tone={mine ? "act" : "muted"}>Invited</Tag></div>
-          <div className={"text-[13px] font-semibold " + (mine ? "text-approval-ink" : "text-text-2")}>{waitFor}</div>
+          <div className={"text-[14px] font-semibold " + (mine ? "text-approval-ink" : "text-text-2")}>{waitFor}</div>
         </div>
       </div>
       {g.scope && <p className="mt-2 text-sm font-semibold">Only in topic: {g.scope}. Other topics are outside this invitation.</p>}
       {g.scopes && <p className="mt-2 text-sm font-semibold">Topics: {g.scopes.join(", ")}. Other topics are outside these invitations.</p>}
-      {g.state === "pending" && <p className="mt-2 text-[13px] text-muted">{g.stateText}</p>}
+      {g.state === "pending" && <p className="mt-2 text-[14px] text-muted">{g.stateText}</p>}
       {mine && g.kind === "agent" && g.invitedBy !== "you" && (
         <p className="mt-2 text-[14px] leading-snug text-text-2">
           <b className="font-bold text-ink">{g.invitedBy}</b> invited it{g.note ? ":" : "."}
@@ -73,8 +73,8 @@ export function WaitingRow({ w, onShow }: { w: Waiting; onShow: () => void }) {
     <div className="flex items-center gap-3 rounded-2xl border-2 border-dashed border-outline/40 py-2 pl-3 pr-1.5">
       <div className="min-w-0 flex-1">
         <b className="block truncate text-[14px] font-bold">{w.asker} → {w.agent}</b>
-        <span className="block truncate text-[13px] text-text-2">{w.text}</span>
-        <span className={"block text-[13px] font-semibold " + (w.mine ? "text-approval-ink" : "text-text-2")}>{w.mine ? "Waiting for your OK" : "Only " + w.decider + " can OK this"}</span>
+        <span className="block truncate text-[14px] text-text-2">{w.text}</span>
+        <span className={"block text-[14px] font-semibold " + (w.mine ? "text-approval-ink" : "text-text-2")}>{w.mine ? "Waiting for your OK" : "Only " + w.decider + " can OK this"}</span>
       </div>
       <Button size="sm" variant={w.mine ? "act" : "ghost"} onClick={onShow}>{w.mine ? "Review" : "Show"}</Button>
     </div>
@@ -90,9 +90,9 @@ export function PastRow({ g, onBringBack, returnState }: { g: Guest; onBringBack
       <span className="grayscale-[.5]"><GuestAvatar g={g} size={32} mood="asleep" past /></span>
       <div className="min-w-0 flex-1">
         <b className="block truncate text-[14px] font-bold text-text-2">{g.name}</b>
-        <span className="block text-[13px] leading-snug text-muted">{[g.kind === "agent" && g.where, at && when(at), ...what].filter(Boolean).join(" · ")}</span>
+        <span className="block text-[14px] leading-snug text-muted">{[g.kind === "agent" && g.where, at && when(at), ...what].filter(Boolean).join(" · ")}</span>
       </div>
-      {returnState && <span className="text-[13px] text-muted">{returnState}</span>}
+      {returnState && <span className="text-[14px] text-muted">{returnState}</span>}
       {onBringBack && (g.kind === "agent"
         ? <IconButton label={action + ": " + g.name} className="shrink-0" onClick={onBringBack}><IconArrowBackUp size={18} aria-hidden="true" /></IconButton>
         : <Button size="sm" variant="ghost" icon={<IconArrowBackUp size={18} />} onClick={onBringBack}>{action}</Button>)}
@@ -115,7 +115,7 @@ export function WhatTheySaw({ t, g, open, onOpenChange, pending }: { t: T.DMThre
     <Sheet open={open} onOpenChange={onOpenChange} title={title.charAt(0).toUpperCase() + title.slice(1)}
       description={(g.shared.length + g.missing ? "Exactly " + plural(g.shared.length + g.missing, "message") + ", nothing earlier. " : "Nothing from before. ") + then}>
       {g.missing > 0 && (
-        <p className="mb-3 rounded-xl bg-sunken px-3 py-2 text-[13px] font-semibold text-text-2">
+        <p className="mb-3 rounded-xl bg-sunken px-3 py-2 text-[14px] font-semibold text-text-2">
           {pending && g.hostHere ? plural(g.missing, "message") + " arrive once you join." : plural(g.missing, "shared message") + (g.missing === 1 ? " isn’t" : " aren’t") + " on this computer, so " + (g.missing === 1 ? "it" : "they") + " can’t be shown."}
         </p>
       )}
@@ -137,7 +137,7 @@ function SawList({ t, shared }: { t: T.DMThread; shared: T.DMMessage[] }) {
           <li key={m.id} className="flex gap-2.5">
             {s.agent ? <AgentAvatar seed={s.seed} size={28} /> : <PersonAvatar name={s.me ? o?.person?.label || "You" : s.name} seed={s.seed} size={28} />}
             <div className="min-w-0 flex-1 rounded-2xl stroke bg-surface px-3 py-2">
-              <div className="flex items-baseline justify-between gap-2"><b className="text-[14px] font-bold">{s.name}</b><time className="text-[12px] text-muted tnum">{when(m.at)}</time></div>
+              <div className="flex items-baseline justify-between gap-2"><b className="text-[14px] font-bold">{s.name}</b><time className="text-[13px] text-muted tnum">{when(m.at)}</time></div>
               <p className="whitespace-pre-wrap break-words text-[15px] leading-snug">{plain(m.text ?? m.body) || lineOf(m)}</p>
             </div>
           </li>

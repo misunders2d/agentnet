@@ -52,7 +52,8 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,'http://fixture');i
  const page=await browser.newPage({viewport:{width:1440,height:960}});page.setDefaultTimeout(5000);const errors=[];page.on('pageerror',e=>errors.push(String(e)));
  await page.goto('http://127.0.0.1:'+server.address().port+'/?kind=dm');await page.waitForFunction(()=>window.ready&&!!document.querySelector('[data-part="chat-row"]'));
  await page.locator('[data-part="chat-row"]').first().click();await page.locator('[data-mid]').waitFor();
- const edit=async()=>{const row=page.locator('[data-mid]').first();await row.hover();await row.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Edit',exact:true}).or(page.getByRole('button',{name:'Edit',exact:true})).click();await page.getByRole('textbox',{name:'New text',exact:true}).waitFor();};
+ const edit=async()=>{const row=page.locator('[data-mid]').first();await row.hover();const more=row.getByRole('button',{name:'More actions',exact:true});// A phone width draws no "•••" (owner, 2026-12-04): reach it by keyboard there.
+  if(page.viewportSize().width<640){await more.focus();await page.keyboard.press('Enter');}else await more.click();await page.getByRole('menuitem',{name:'Edit',exact:true}).or(page.getByRole('button',{name:'Edit',exact:true})).click();await page.getByRole('textbox',{name:'New text',exact:true}).waitFor();};
  await edit();await page.getByRole('textbox',{name:'New text',exact:true}).fill('Retain this exact typed draft');
  const values=[{width:1440,value:await page.getByRole('textbox',{name:'New text',exact:true}).inputValue()}];
  for(const width of [390,1440]){await page.setViewportSize({width,height:960});await page.waitForFunction(()=>!document.querySelector('[aria-label="New text"]'));await edit();values.push({width,value:await page.getByRole('textbox',{name:'New text',exact:true}).inputValue()});}

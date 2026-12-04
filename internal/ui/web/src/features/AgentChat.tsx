@@ -131,7 +131,7 @@ export function AgentHistoryRecovery({thread,overview}:{thread:T.Thread;overview
   const host=threadAgentHost(thread),own=host===overview.me.address||overview.person?.devices?.some(d=>d.address===host);
   const targets:AgentChatTarget[]=own?Object.keys(names).filter(id=>/^[a-f0-9]{32}$/.test(id)&&names[id+"#current"]==="true"&&names[id+"#host"]===host&&names[id+"#host_key"]===ownKey(overview,host)).map(id=>({host,agentId:id,hostKey:names[id+"#host_key"],harness:names[id+"#harness"],label:concreteAgentName(id,names),local:host===overview.me.address})).filter(t=>!t.local||store.host.platform==="daemon"):[];
   return <section aria-label="Agent history" className="shrink-0 border-b border-outline bg-surface px-4 py-3">
-    <p className="text-[13px] text-muted">This is saved agent history. Its messages, draft and files stay here. For new work, choose a configured agent below.</p>
+    <p className="text-[14px] text-muted">This is saved agent history. Its messages, draft and files stay here. For new work, choose a configured agent below.</p>
     <div className="mt-2 flex flex-wrap gap-2">{targets.length?targets.map(target=><AgentChatButton key={target.agentId} target={target}/>):<Button size="sm" variant="outline" onClick={()=>store.showTab("agents")}>Open Agents</Button>}</div>
   </section>;
 }
@@ -168,7 +168,7 @@ function AgentChatForm({target, onStarted}: {target: AgentChatTarget; onStarted:
     void store.openUnread({ kind: "dm", id: room }, t);
   };
   return <form onSubmit={submit} className="space-y-3">
-    <p className="text-[13px] text-muted">Ask this agent in a new topic of your {MY_AGENTS} room. It uses that computer’s normal setup and permissions.</p>
+    <p className="text-[14px] text-muted">Ask this agent in a new topic of your {MY_AGENTS} room. It uses that computer’s normal setup and permissions.</p>
     <label className="block font-semibold">Your message
       <textarea rows={4} value={text} disabled={busy} onChange={e => setText(e.target.value)}
         className="mt-1 block w-full rounded-xl bg-surface p-3 stroke" placeholder={"Ask " + target.label} />
@@ -186,14 +186,14 @@ export function OwnAgentChats({overview:o, includeLocal = true, query = "", onSt
     ownAgentChatTargets(store.api, o, includeLocal && store.host.platform === "daemon").then(v => {if (alive) setData(v);});
     return () => {alive = false;};
   }, [store, o.seq, includeLocal]);
-  if (!data) return <p className="text-[13px] text-muted">Reading your agents…</p>;
+  if (!data) return <p className="text-[14px] text-muted">Reading your agents…</p>;
   const targets = data.targets.filter(t => !query || (t.label + " " + niceDevice(t.host)).toLowerCase().includes(query.toLowerCase()));
   return <div className="space-y-2">
     {targets.map(t => <div key={t.host + "#" + (t.agentId || "")} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface p-3 stroke">
-      <div className="min-w-0 flex-1 basis-40"><p className="font-semibold">{t.label}</p><p className="text-[13px] text-muted">On {niceDevice(t.host)}{t.unavailable ? " · " + t.unavailable : ""}</p></div>
+      <div className="min-w-0 flex-1 basis-40"><p className="font-semibold">{t.label}</p><p className="text-[14px] text-muted">On {niceDevice(t.host)}{t.unavailable ? " · " + t.unavailable : ""}</p></div>
       <AgentChatButton target={t} onStarted={onStarted} />
       <div className="w-full"><AgentModelReport overview={o} host={t.host} agentId={t.agentId} /></div>
     </div>)}
-    {data.problems.map((p,i) => <p key={i} className="text-[13px] text-muted">Agent list unavailable: {p}</p>)}
+    {data.problems.map((p,i) => <p key={i} className="text-[14px] text-muted">Agent list unavailable: {p}</p>)}
   </div>;
 }

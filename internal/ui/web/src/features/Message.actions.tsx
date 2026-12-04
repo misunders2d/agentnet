@@ -346,7 +346,7 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
         }}
         className={"w-full resize-none overflow-y-auto rounded-xl bg-surface px-3 py-2 text-ink outline-none stroke focus-visible:outline-none " +
           (wide ? "max-h-[min(240px,45dvh)]" : "max-h-[min(140px,45dvh)]")} />, {floating: false})}
-      {isRequest(m) && <p className="text-[13px] text-text-2">The agent keeps what it already got; nothing runs again.</p>}
+      {isRequest(m) && <p className="text-[14px] text-text-2">The agent keeps what it already got; nothing runs again.</p>}
       <div className="flex justify-end gap-2">
         <Button size="sm" variant="ghost" onClick={cancel}>Cancel</Button>
         <Button size="sm" variant="act" onClick={() => void save()} disabled={!text.trim()}>Save</Button>
@@ -392,33 +392,33 @@ export function DetailsSheet({ open, onOpenChange, m, ctx, who }: { open: boolea
       <div className="flex flex-col gap-4 pb-2">
         {m.dir === "out" && copies.length > 0 && (
           <section>
-            <h3 className="mb-1.5 text-[13px] font-bold uppercase tracking-wide text-muted">Where it is</h3>
+            <h3 className="mb-1.5 text-[14px] font-bold uppercase tracking-wide text-muted">Where it is</h3>
             <ul className="divide-y divide-hairline rounded-2xl bg-surface stroke">
               {copies.map((c) => (
                 <li key={c.to} className="flex items-center gap-3 px-3.5 py-2.5">
                   <span aria-hidden="true">{copyIcon(c.state)}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block font-semibold">{capital(c.own?"your "+deviceName(c.to):(c.person||"Someone")+"’s "+deviceName(c.to))}</span>
-                    <span className="block text-[13px] text-text-2">{c.delivery_uncertain ? "Delivery unconfirmed" : copyText(c.state)}</span>
-                    {c.suspended && c.state !== "delivered" && <span className="block text-[13px] text-approval-ink" data-suspended>{capital(c.own ? "your " + deviceName(c.to) : (c.person || "Someone") + "’s " + deviceName(c.to))} is suspended until it updates AgentNet</span>}
-                    {c.detail && <span className="block text-[13px] text-muted [overflow-wrap:anywhere]">{c.detail}</span>}
+                    <span className="block text-[14px] text-text-2">{c.delivery_uncertain ? "Delivery unconfirmed" : copyText(c.state)}</span>
+                    {c.suspended && c.state !== "delivered" && <span className="block text-[14px] text-approval-ink" data-suspended>{capital(c.own ? "your " + deviceName(c.to) : (c.person || "Someone") + "’s " + deviceName(c.to))} is suspended until it updates AgentNet</span>}
+                    {c.detail && <span className="block text-[14px] text-muted [overflow-wrap:anywhere]">{c.detail}</span>}
                   </span>
                 </li>
               ))}
             </ul>
-            <p className="mt-1.5 text-[13px] text-muted">Delivered means their AgentNet stored it. It doesn’t mean anyone read it.</p>
+            <p className="mt-1.5 text-[14px] text-muted">Delivered means their AgentNet stored it. It doesn’t mean anyone read it.</p>
           </section>
         )}
         {m.dir === "in" && <p className="text-[15px]">From {who}, as their AgentNet says.</p>}
         {m.edited && !m.deleted && (
           <section>
-            <h3 className="mb-1.5 text-[13px] font-bold uppercase tracking-wide text-muted">Before it was edited</h3>
+            <h3 className="mb-1.5 text-[14px] font-bold uppercase tracking-wide text-muted">Before it was edited</h3>
             <p className="whitespace-pre-wrap rounded-2xl bg-surface px-3.5 py-2.5 stroke [overflow-wrap:anywhere]">{plain(m.body)}</p>
           </section>
         )}
         {m.deleted && isRequest(m) && m.body && (
           <section>
-            <h3 className="mb-1.5 text-[13px] font-bold uppercase tracking-wide text-muted">What was sent to the agent</h3>
+            <h3 className="mb-1.5 text-[14px] font-bold uppercase tracking-wide text-muted">What was sent to the agent</h3>
             <p className="whitespace-pre-wrap rounded-2xl bg-surface px-3.5 py-2.5 stroke [overflow-wrap:anywhere]">{plain(m.body)}</p>
           </section>
         )}
@@ -426,10 +426,10 @@ export function DetailsSheet({ open, onOpenChange, m, ctx, who }: { open: boolea
           <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between font-semibold [&::-webkit-details-marker]:hidden">
             Technical details <IconChevronDown size={18} className="transition-transform motion-reduce:transition-none group-open:rotate-180" />
           </summary>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 pb-2 text-[13px]">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 pb-2 text-[14px]">
             {rows.map(([k, v]) => [
               <dt key={k + "k"} className="text-muted">{k}</dt>,
-              <dd key={k + "v"} className="min-w-0 break-all font-mono text-[12px] text-text-2">{v}</dd>,
+              <dd key={k + "v"} className="min-w-0 break-all font-mono text-[14px] text-text-2">{v}</dd>,
             ])}
           </dl>
         </details>

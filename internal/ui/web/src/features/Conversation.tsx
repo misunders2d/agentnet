@@ -187,7 +187,7 @@ function Loading({ o }: { o: NonNullable<Open> }) {
             {item ? <span className={"block truncate font-display font-bold leading-tight " + (wide ? "text-[22px]" : "text-[18px]")}>{item.title}</span>
               : <span data-skeleton className="block h-4 w-36 rounded-full bg-hairline" />}
             {/* The real header's second line (presence, members, device): its words, or a sketch of them in their place. */}
-            {item?.subtitle ? <span className="block truncate text-[13px] text-text-2">{item.subtitle}</span>
+            {item?.subtitle ? <span className="block truncate text-[14px] text-text-2">{item.subtitle}</span>
               : <span className="flex h-[19px] items-center"><span className="block h-2.5 w-24 rounded-full bg-hairline" /></span>}
           </span>
         </span>
