@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
+import * as readVisit from '../web/src/read-visit.ts';
 import { api, errorText } from '../web/src/api.ts';
 import model from './comic_model.mjs';
 import { pendingSends } from '../static/optimistic.mjs';
@@ -42,7 +43,7 @@ function fixture(workspace = 'default') {
       if (path.startsWith('/api/typing') || path === '/api/refresh') return {};
       throw Error('Unexpected route: ' + path);
     } };
-  const Store = runInNewContext(savedPrelude+scheduleSource + '\n' + source + '\nStore', { ...env, api, errorText, pendingSends, share, messageTarget: model.messageTarget, currentCatalogAgents: model.currentCatalogAgents, directChatKey: model.directChatKey,
+  const Store = runInNewContext(savedPrelude+scheduleSource + '\n' + source + '\nStore', {...readVisit, ...env, api, errorText, pendingSends, share, messageTarget: model.messageTarget, currentCatalogAgents: model.currentCatalogAgents, directChatKey: model.directChatKey,
     mainPreferences, personRoots,savedSendDrafts,readPending,savedReadOnly,readOnlyTitle, brand: { storage: 'agentnet.messenger' } });
   f.store = new Store(host); f.host = host; f.env = env;
   f.change = async () => { for (const fn of listeners) fn({ type: 'change', seq: 1 }); await tick(); await tick(); };

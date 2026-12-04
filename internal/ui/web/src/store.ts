@@ -20,16 +20,13 @@ import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.s
 import { messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, type MessageChange } from "./message-changes";
 import { presentTopic, topicVersion, type TopicPreview } from "./topic-changes";
 import { invitationResult, type InvitationSend, type InvitationTarget } from "./invitation-sends";
+import { readKey, readScope, topicRows, newVisit, armEntry, enterScope, clearScope, shownVisit, reportVisible, readable, type ReadVisit, type ReadVisitState } from "./read-visit";
 
 export type Conn = "loading" | "live" | "lost" | "updating" | "gone";
 // A thread names its agent's device (peer) whenever that is known: an
 // agent's topics are one conversation on screen, and what is on screen must
 // not change identity when the messages arrive (store.open fills it in).
 export type Open = null | { kind: "dm"; id: string; focus?: string; preview?: string; focusSeq?: number; unread?: boolean } | { kind: "thread"; id: string; focus?: string; focusSeq?: number; unread?: boolean; peer?: string };
-
-// One ephemeral entry, never a second unread source. Its identity fences late
-// viewport callbacks; the first unread is frozen before any acknowledgement.
-export interface ReadVisit { readonly scope: string; readonly firstUnread?: string }
 
 export interface Draft {
   text: string;
@@ -364,7 +361,7 @@ export class Store {
   private localUnreads = new Map<string, { kind: "dm" | "thread"; requests: Set<string[]> }>();
   private readState?: { source: State; value: State };
   private readIdentity(m: T.DMMessage | T.Message): string {
-    return JSON.stringify([this.readKey(m), m.dir, (m as T.DMMessage).lid || m.id,
+    return JSON.stringify([readKey(m), m.dir, (m as T.DMMessage).lid || m.id,
       (m as T.DMMessage).topic || "", (m as T.DMMessage).send_group_author || (m as T.DMMessage).claimed_key || (m as T.Message).from_key]);
   }
   private publishReads() {
@@ -2076,8 +2073,7 @@ export class Store {
       // Only this entry's first committed fresh load arms deliberate reads.
       // Cached display and routine acknowledgement calls cannot consume it.
       if (this.readAcknowledged === visit && visit.entering === o && (first || this.state.open === o) && v.id === o.id) {
-        visit.entry = new Map((v.messages || []).map(m => [m.id, this.readKey(m)]));
-        visit.entering = null;
+        armEntry(visit, v.messages);
       }
       this.set({ ...(first ? { open: o, pending: null } : {}),
         ...(this.state.groupContextPending === o.id && this.latestFetch.get(o.id) === ahead ? {groupContextPending: ""} : {}),
@@ -2108,43 +2104,26 @@ export class Store {
   // Reading one topic does not read the other topics returned by the same
   // conversation endpoint. Match Conversation's visible-message selection.
   private reading = new Set<string>();
-  private readAcknowledged = { id: "", ids: new Set<string>(), entry: new Map<string, string>(), entering: null as Open,
-    visit: null as ReadVisit | null, visible: new Map<string, string>(), explicit: false };
-  private readKey(m: T.DMMessage | T.Message): string {
-    return m.attention ? JSON.stringify([m.id, m.attention.rev, m.attention.writer]) : m.id;
-  }
+  // The visit's transitions live in read-visit.ts; host calls stay here.
+  private readAcknowledged: ReadVisitState<Open> = newVisit<Open>();
   private beginReadVisit(view?: View, entering: Open = null) {
     // A superseded entry's request must not become a later entry's baseline.
     if (this.readAcknowledged.entering) this.fetching.delete(this.readAcknowledged.entering.id);
-    this.readAcknowledged = { id: "", ids: new Set<string>(), entering, explicit: !!view || !!entering, visit: null, visible: new Map<string, string>(),
-      entry: new Map((view?.messages || []).map(m => [m.id, this.readKey(m)])) };
+    this.readAcknowledged = newVisit(view, entering);
   }
 
-  private readScope(o: NonNullable<Open>, topic: string, fresh: boolean) { return JSON.stringify([o.kind, o.id, topic, fresh]); }
+  private readScope(o: NonNullable<Open>, draft?: Draft) { return readScope(o.kind, o.id, o.kind === "dm" ? draft?.topic || "" : "", o.kind === "dm" && !!draft?.newTopic); }
   private prepareReadScope(o: NonNullable<Open>, view: View, draft: Draft): ReadVisit | null {
-    const scope = this.readScope(o, o.kind === "dm" ? draft.topic || "" : "", o.kind === "dm" && !!draft.newTopic);
-    const visit = this.readAcknowledged;
-    if (visit.id !== scope) {
-      if (visit.id !== "") visit.entry = new Map<string, string>();
-      visit.id = scope; visit.ids = new Set<string>(); visit.visible.clear(); visit.visit = null;
-    }
-    if (!visit.visit && !visit.entering) {
-      const rows = o.kind === "dm" ? (view.messages || []).filter(m => ("topic" in m && m.topic || "") === (draft.newTopic ? "" : draft.topic || "")) : view.messages || [];
-      visit.visit = { scope, firstUnread: rows.find(m => m.unread && this.canMarkUnread(m))?.id };
-    }
-    return visit.visit;
+    const rows = (): (T.DMMessage | T.Message)[] => o.kind === "dm" ? topicRows((view as T.DMThread).messages || [], draft.topic || "", !!draft.newTopic) : view.messages || [];
+    return enterScope(this.readAcknowledged, this.readScope(o, draft), rows, m => this.canMarkUnread(m));
   }
 
   readVisit(o: NonNullable<Open>, topic = "", fresh = false): ReadVisit | null {
-    const v = this.state.readVisit;
-    return this.state.open?.kind === o.kind && this.state.open.id === o.id && v === this.readAcknowledged.visit &&
-      v?.scope === this.readScope(o, topic, fresh) ? v : null;
+    return this.state.open?.kind === o.kind && this.state.open.id === o.id ? shownVisit(this.readAcknowledged, this.state.readVisit, readScope(o.kind, o.id, topic, fresh)) : null;
   }
 
   reportVisible(visit: ReadVisit, rows: readonly (T.DMMessage | T.Message)[]) {
-    if (visit !== this.state.readVisit || visit !== this.readAcknowledged.visit) return;
-    this.readAcknowledged.visible = new Map(rows.map(m => [m.id, this.readKey(m)]));
-    this.markOpenRead();
+    if (reportVisible(this.readAcknowledged, this.state.readVisit, visit, rows)) this.markOpenRead();
   }
 
   canMarkUnread(m: T.DMMessage | T.Message): boolean {
@@ -2158,7 +2137,7 @@ export class Store {
     const o = this.state.open, view = o && this.state.views[o.id];
     if (!o || !view) return;
     const draft = this.draft(o.id);
-    const messages = o.kind === "dm" ? ((view as T.DMThread).messages || []).filter(m => draft.newTopic ? !m.topic : (m.topic || "") === (draft.topic || "")) : view.messages || [];
+    const messages: (T.DMMessage | T.Message)[] = o.kind === "dm" ? topicRows((view as T.DMThread).messages || [], draft.topic || "", !!draft.newTopic) : view.messages || [];
     const anchor = messages.findIndex(m => m.id === id && this.canMarkUnread(m));
     if (anchor < 0) { this.toast("That message is no longer available here.", "error"); return; }
     const ids = [...new Set((fromHere ? messages.slice(anchor) : [messages[anchor]]).filter(m => this.canMarkUnread(m)).map(m => m.id))];
@@ -2185,23 +2164,15 @@ export class Store {
     const v = this.state.views[o.id];
     if (!v) return;
     const draft = this.state.drafts[o.id];
-    const messages = o.kind === "dm"
-      ? ((v as T.DMThread).messages || []).filter(m => draft?.newTopic ? !m.topic : (m.topic || "") === (draft?.topic || ""))
-      : v.messages;
-    const scope = this.readScope(o, o.kind === "dm" ? draft?.topic || "" : "", o.kind === "dm" && !!draft?.newTopic);
-    if (!this.state.readVisit || this.state.readVisit !== this.readAcknowledged.visit || this.state.readVisit.scope !== scope || this.readAcknowledged.entering) return;
+    const messages: (T.DMMessage | T.Message)[] = o.kind === "dm" ? topicRows((v as T.DMThread).messages || [], draft?.topic || "", !!draft?.newTopic) : v.messages || [];
+    if (!shownVisit(this.readAcknowledged, this.state.readVisit, this.readScope(o, draft)) || this.readAcknowledged.entering) return;
     const acknowledged = this.readAcknowledged.ids;
-    const visible = new Set((messages || []).flatMap(m => [m.id, this.readKey(m)]));
-    for (const id of acknowledged) if (!visible.has(id)) acknowledged.delete(id);
     // A catch-up row absent at entry is readable as soon as it is visible.
     // A newer deliberate mark on an already-present row keeps its own generation.
-    const pending = (messages || []).filter(m => this.canMarkUnread(m) && (m.unread || o.kind === "thread" && m.dir === "out") &&
-      this.readAcknowledged.visible.get(m.id) === this.readKey(m) &&
-      (!m.attention || this.readAcknowledged.explicit && !this.readAcknowledged.entry.has(m.id) || this.readAcknowledged.entry.get(m.id) === this.readKey(m)) &&
-      !this.reading.has(this.readKey(m)) && !acknowledged.has(this.readKey(m)));
+    const pending = readable(this.readAcknowledged, messages, o.kind === "thread", this.reading, m => this.canMarkUnread(m));
     const ids = pending.map(m => m.id);
     if (!ids.length) return;
-    const keys = pending.map(m => this.readKey(m));
+    const keys = pending.map(m => readKey(m));
     const attention = Object.fromEntries(pending.filter(m => m.attention).map(m => [m.id, m.attention!]));
     keys.forEach(key => this.reading.add(key));
     const overlays = this.localReads.get(o.id) || new Map<string, { kind: "dm" | "thread"; id: string; saved: boolean; accepted?: number }>();
@@ -2222,8 +2193,8 @@ export class Store {
       if (!this.alive || !pending.some(m => m.unread)) return;
       // Reuse a completed committed push; an older in-flight view cannot
       // hold this read behind it. The exact fresh view proves a CAS result.
-      const unread = new Set(pending.filter(m => m.unread).map(m => this.readKey(m)));
-      const stale = () => this.state.views[o.id]?.messages?.some(m => unread.has(this.readKey(m)) && m.unread);
+      const unread = new Set(pending.filter(m => m.unread).map(m => readKey(m)));
+      const stale = () => this.state.views[o.id]?.messages?.some(m => unread.has(readKey(m)) && m.unread);
       if (this.state.open?.id === o.id && stale()) {
         const refreshed = await this.loadOpen(this.state.open, true);
         if (refreshed && stale()) {
@@ -2254,7 +2225,7 @@ export class Store {
       const identity = (m: T.DMMessage | T.Message) => JSON.stringify([m.id, m.dir,
         (m as T.DMMessage).lid || m.id, (m as T.DMMessage).topic || "",
         o.kind === "dm" ? (m as T.DMMessage).send_group_author || (m as T.DMMessage).claimed_key : (m as T.Message).from_key,
-        this.readKey(m)]);
+        readKey(m)]);
       const failed = new Set(pending.filter(m => m.unread).map(identity));
       if (!this.state.views[o.id]?.messages?.some(m => m.unread && failed.has(identity(m)))) return;
       const text = "Read status not confirmed. Reopen this chat to retry.";
@@ -2560,14 +2531,8 @@ export class Store {
     if (selected) {
       if ((prior?.topic || "") !== (d.topic || "") || !!prior?.newTopic !== !!d.newTopic) {
         const entering = this.readAcknowledged.entering;
-        if (entering) {
-          // The pending full-conversation load also contains the new topic.
-          this.readAcknowledged.id = "";
-          this.readAcknowledged.ids.clear();
-          this.readAcknowledged.entry.clear();
-          this.readAcknowledged.visit = null;
-          this.readAcknowledged.visible.clear();
-        } else this.beginReadVisit(this.state.views[conv]);
+        if (entering) clearScope(this.readAcknowledged); // the pending load also holds the new topic
+        else this.beginReadVisit(this.state.views[conv]);
       }
       this.topicFocusSeq = this.state.open!.focusSeq || 0;
     }

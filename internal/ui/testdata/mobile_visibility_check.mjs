@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
+import * as readVisit from '../web/src/read-visit.ts';
 import { api, errorText } from '../web/src/api.ts';
 import model from './comic_model.mjs';
 import { pendingSends } from '../static/optimistic.mjs';
@@ -69,7 +70,7 @@ async function storeJourney(platform) {
     },
   };
   const { native, ...globals } = env;
-  const Store = runInNewContext(savedPrelude+scheduleSource + '\n' + storeSource + '\nStore', { ...globals, api, errorText, pendingSends, share, messageTarget, currentCatalogAgents, mainPreferences, personRoots,savedSendDrafts,readPending,savedReadOnly,readOnlyTitle, brand: { storage: 'agentnet.messenger' } });
+  const Store = runInNewContext(savedPrelude+scheduleSource + '\n' + storeSource + '\nStore', {...readVisit, ...globals, api, errorText, pendingSends, share, messageTarget, currentCatalogAgents, mainPreferences, personRoots,savedSendDrafts,readPending,savedReadOnly,readOnlyTitle, brand: { storage: 'agentnet.messenger' } });
   const store = new Store(host);
   // Model the one presented row; page/native visibility remains a Store guard.
   const present=()=>{const o=store.get().open;if(!o)return;const visit=store.readVisit(o);if(visit)store.reportVisible(visit,store.get().views[o.id]?.messages||[]);};
