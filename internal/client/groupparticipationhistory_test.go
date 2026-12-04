@@ -77,7 +77,7 @@ func testGroupParticipationHistoryLinkedRestartReorder(t *testing.T, dismissed, 
 	eventually(t, "native working status before link", func() bool {
 		return inboxCount(t, producer, `conv=? AND sub=?`, packet.State.Conv, envelope.SubStatus) > 0
 	})
-	if stub.runs() != 1 || !strings.Contains(stub.last(), "PID_HISTORY_SELECTED_FILE") {
+	if stub.runs() != 1 || !strings.Contains(stub.last(), fileRef(t, path)) {
 		t.Fatalf("original execution %d", stub.runs())
 	}
 	var proactive ConvSent

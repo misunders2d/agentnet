@@ -997,7 +997,7 @@ func TestGroupInteractionNamedMemberAndVisitor(t *testing.T) {
 			t.Fatalf("visitor output attribution %+v", answer)
 		}
 	}
-	if !strings.Contains(stub.last(), "GROUP_SELECTED_BYTES") || !strings.Contains(stub.last(), "GROUP_FUTURE_CONTEXT") || strings.Contains(stub.last(), "GROUP_UNSELECTED_SECRET") || strings.Contains(stub.last(), "member question") || strings.Contains(stub.last(), memberLink) {
+	if !strings.Contains(stub.last(), fileRef(t, selected)) || !strings.Contains(stub.last(), "GROUP_FUTURE_CONTEXT") || strings.Contains(stub.last(), "GROUP_UNSELECTED_SECRET") || strings.Contains(stub.last(), "member question") || strings.Contains(stub.last(), memberLink) {
 		t.Fatalf("visitor grant isolation %s", stub.last())
 	}
 	if stub.runs() != 3 {
