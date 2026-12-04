@@ -741,8 +741,7 @@ export const EXEC_RUNNING_MAX_AGE = 3600;
 // Any phase is an edit's status, never the request's (client
 // parseEditStatus: prefix, exact ID, then anything); only known phases show.
 const requestEditStatus = (detail) => /^request-edit ([0-9a-f]{32}) ([\s\S]*)$/.exec(detail || "");
-// "" is a superseded edit's: it clears that edit's earlier phase (client parseEditStatus).
-const requestEditPhases = new Set(["", "queued", "running", "followup", "steered", "answered", "failed", "unconfirmed"]);
+const requestEditPhases = new Set(["queued", "running", "followup", "steered", "answered", "failed", "unconfirmed"]);
 const topicOpenIn = new Set(["held", "awaiting", "needs_human", "pending", "accepted", "running", "cancel_requested", "part_waiting", "helpers_waiting"]);
 const topicUndelivered = new Set(["failed", "expired", "quarantined", "not_delivered"]);
 // replyCloses: an answer or result is its request's last word unless it says
@@ -10712,7 +10711,7 @@ export class Engine {
     if (rev) {
       out.edited = true; out.revision = rev.rev; out.text = rev.text;
       const edit = edits.get(rev.id);
-      if (edit && edit.phase) out.edit_execution = edit.phase;
+      if (edit) out.edit_execution = edit.phase;
     }
     if (deleted) out.deleted = true;
     return out;

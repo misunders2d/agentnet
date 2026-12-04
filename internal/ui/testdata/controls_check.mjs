@@ -731,24 +731,5 @@ async function makeWorld() {
   }
 }
 
-// MEL-894: a superseded edit is told with the empty phase. It clears that
-// edit's earlier phase (a linked device can see A's "failed" before revision
-// B arrives), in either order; an unknown newer phase is still ignored
-// (client TestMEL894SupersededPhaseClearsEditOutcome).
-{
-  const { e } = await fresh();
-  const T = "7".repeat(32), A = "a".repeat(32);
-  const row = (lid, sub, pay, person) => ({ id: lid, lid, v: 3, control: true, conv: "c".repeat(64), from: person === "P" ? "peer/desk" : "host/box", fp: PEER, person, kind: "message", sub, body: JSON.stringify(pay), ref: { id: T, fingerprint: PEER }, at: 1 });
-  const revA = row(A, wire.SubRevision, { rev: 1, text: "Edit A" }, "P");
-  const st = (lid, n, phase) => row(lid, wire.SubStatus, { state: "running", n, at: 1700000000, detail: "request-edit " + A + " " + phase }, "H");
-  const view = (...rows) => e.controlsOn(rows, "P", (x) => x.person || "", () => "", () => false);
-  check(view(revA, st("1".repeat(32), 1, "failed")).edit_execution === "failed", "fixture: A's failed phase shows");
-  for (const rows of [[revA, st("1".repeat(32), 1, "failed"), st("2".repeat(32), 2, "")], [st("2".repeat(32), 2, ""), st("1".repeat(32), 1, "failed"), revA]]) {
-    const v = view(...rows);
-    check(v.edited && !v.edit_execution, "a superseded edit shows no outcome, in any order: " + JSON.stringify(v));
-  }
-  check(view(revA, st("1".repeat(32), 1, "failed"), st("2".repeat(32), 2, "someday")).edit_execution === "failed", "an unknown phase does not replace the earlier one");
-}
-
 if (failed) process.exit(1);
 console.log("controls ok");
