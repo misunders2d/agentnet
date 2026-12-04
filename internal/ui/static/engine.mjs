@@ -738,7 +738,10 @@ export const TOPICS = Object.freeze({
 // a connected host's word is old news (client ExecRunningMaxAge, pinned by
 // internal/ui topics_browser_test.go).
 export const EXEC_RUNNING_MAX_AGE = 3600;
-const requestEditStatus = (detail) => /^request-edit ([0-9a-f]{32}) (queued|running|followup|steered|answered|failed)$/.exec(detail || "");
+// Any phase is an edit's status, never the request's (client
+// parseEditStatus: prefix, exact ID, then anything); only known phases show.
+const requestEditStatus = (detail) => /^request-edit ([0-9a-f]{32}) ([\s\S]*)$/.exec(detail || "");
+const requestEditPhases = new Set(["queued", "running", "followup", "steered", "answered", "failed", "unconfirmed"]);
 const topicOpenIn = new Set(["held", "awaiting", "needs_human", "pending", "accepted", "running", "cancel_requested", "part_waiting", "helpers_waiting"]);
 const topicUndelivered = new Set(["failed", "expired", "quarantined", "not_delivered"]);
 // replyCloses: an answer or result is its request's last word unless it says
@@ -10685,7 +10688,7 @@ export class Engine {
         if (!cur || pay.n > cur.n || (pay.n === cur.n && id > cur.id)) byAuthorEmoji.set(k, { n: pay.n, id, op: pay.op, a, emoji: pay.emoji });
       } else if (c.sub === wire.SubStatus) {
         const edit = !pay.decision && requestEditStatus(pay.detail);
-        if (edit) {
+        if (edit && requestEditPhases.has(edit[2])) {
           const prev = edits.get(edit[1]);
           if (!prev || pay.n > prev.n || pay.n === prev.n && id > prev.id) edits.set(edit[1], { phase: edit[2], n: pay.n, id });
         }

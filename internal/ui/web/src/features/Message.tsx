@@ -413,6 +413,7 @@ function editOutcome(state?: string) {
     case "followup": return "Agent answering the edit as a follow-up";
     case "steered": return "Edit reached the running agent";
     case "answered": return "Agent replied to the edit as a follow-up";
+    case "unconfirmed": return "Couldn’t confirm whether the agent received the edit";
     case "failed": return "Edit could not be applied to the agent’s work";
     default: return "";
   }

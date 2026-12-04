@@ -163,12 +163,32 @@ func (a *Agent) wakeParked(id string, attempt int64) error {
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE inbox SET state=?, detail=? WHERE id=? AND state=? AND attempts=?`, stateAccepted, "queued: its asks to other agents finished", id, stateHelpersWaiting, attempt)
+	// An edit handed to the parked attempt without confirmation is never
+	// replayed, nor silently dropped by running the old text (MEL-894): the
+	// continuation waits for its person, with the helpers' outcomes kept.
+	var unconfirmed bool
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM inbox c WHERE c.reply_to=? AND c.steering_parent=? AND c.steering_attempt=? AND `+editUnconfirmed("c")+`)`, id, id, attempt).Scan(&unconfirmed); err != nil {
+		return err
+	}
+	state, detail := stateAccepted, "queued: its asks to other agents finished"
+	if unconfirmed {
+		state, detail = stateNeedHuman, editPausedDetail
+	}
+	res, err := tx.Exec(`UPDATE inbox SET state=?, detail=?, notified=notified*?, review_sent=review_sent*? WHERE id=? AND state=? AND attempts=?`,
+		state, detail, !unconfirmed, !unconfirmed, id, stateHelpersWaiting, attempt)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
 		return nil // cancelled or woken meanwhile
+	}
+	if unconfirmed {
+		if _, err = tx.Exec(`DELETE FROM reported WHERE item=?`, id); err != nil {
+			return err
+		}
+		if err = needsHumanUnread(tx, id, a.Self().Fingerprint()); err != nil {
+			return err
+		}
 	}
 	for i, c := range children {
 		if _, err = tx.Exec(`UPDATE request_waits SET outcome=?, woke=? WHERE request=? AND child=? AND woke IS NULL`, outcomes[i], attempt, id, c); err != nil {
@@ -178,7 +198,11 @@ func (a *Agent) wakeParked(id string, attempt int64) error {
 	if err = a.store.done(tx.Commit()); err != nil {
 		return err
 	}
-	a.Logf("request %s: its asks to other agents finished; running it again", id)
+	if unconfirmed {
+		a.Logf("request %s: its asks to other agents finished; waiting for its person: an edit's delivery is unconfirmed", id)
+	} else {
+		a.Logf("request %s: its asks to other agents finished; running it again", id)
+	}
 	a.NoteChange()
 	a.noteStatus(id)
 	return nil

@@ -814,6 +814,27 @@ func agyACPEditSteersRunningRequest(t *testing.T) {
 					t.Fatalf("a lost process left the request %q", state)
 				}
 				noReply(t, w.alice, packet.State.Conv, id)
+				// MEL-894: told as unconfirmed; an explicit retry carries the edit.
+				if p := mel894Phase(t, a, packet.State.Conv, w.alice.Address); p != "unconfirmed" {
+					t.Fatalf("the lost correction is told as %q", p)
+				}
+				// The owner retries; bob's daemon claims it and starts a fresh agy
+				// that answers normally this time.
+				t.Setenv("AGENTNET_TEST_AGYACP_MODE", "retry")
+				if err := a.SetResponder(&Responder{Harness: "agy", Dir: dir}); err != nil {
+					t.Fatal(err)
+				}
+				if err := a.Accept(id); err != nil {
+					t.Fatal(err)
+				}
+				reply := replyAt(t, w.alice, packet.State.Conv, id) // the requester's receipt after the native result
+				prompts = log.prompts(t)
+				if len(prompts) != 3 || strings.Count(prompts[2], "Moscow") != 1 || strings.Contains(prompts[2], "Kyiv") || log.count(t, "process", "") != 2 {
+					t.Fatalf("one native retry prompt carrying the edit wanted: %q", prompts)
+				}
+				if !strings.Contains(reply.Body, "Moscow") {
+					t.Fatalf("the retry's answer: %q", reply.Body)
+				}
 				return
 			}
 			if mode == "steer-race" {

@@ -41,25 +41,94 @@ func (a *Agent) editExecutorCurrent(j job, harness string) (bool, error) {
 const executionLocal = `CASE WHEN sub='` + requestEditJob + `' THEN
 	coalesce((SELECT p.local FROM inbox p WHERE p.id=inbox.reply_to),0) ELSE local END`
 
-// requestEditAtClaim reads exact, directly verified revisions from the same
-// transaction that owns the first attempt. The admitted message stays intact.
-// An edit of imported history or work already run cannot change this snapshot.
+// requestEditAtClaim reads the newest exact, directly verified revision in the
+// transaction that claims an attempt (MEL-894): a first run, an explicit
+// rerun or continuation, and a helper-wake continuation alike. The admitted
+// message stays intact. The selected revision's edit job, unless it is in
+// flight or has an answer of its own (queued, unconfirmed, or ended without
+// one), is folded into this attempt: its prompt carries the edit, and the
+// existing steering settlement reports that attempt's outcome. Edit jobs of
+// older revisions are left as they are.
 func requestEditAtClaim(tx *sql.Tx, j job) (string, error) {
 	if j.Receiver != nil || j.Kind != envelope.KindQuestion && j.Kind != envelope.KindTask {
 		return j.Body, nil
 	}
-	_, text, err := currentRequestEdit(tx, j.ID, true)
+	edit, text, err := currentRequestEdit(tx, j.ID)
 	if err == sql.ErrNoRows {
 		return j.Body, nil
 	}
+	if err != nil {
+		return "", err
+	}
+	// An older revision carried into an earlier attempt that never settled
+	// (it parked) is replaced by this one: its run ends with no outcome of its
+	// own. Acknowledged and unconfirmed handovers keep their recorded outcome.
+	if _, err = tx.Exec(`UPDATE inbox SET state=?,detail=?,status_due=inbox.status_due+1
+		FROM (SELECT id,attempts FROM inbox WHERE id=?) p
+		WHERE inbox.sub=? AND inbox.reply_to=p.id AND inbox.ref_id<>? AND inbox.replica=0
+		AND inbox.state=? AND inbox.detail LIKE ?||'%' AND inbox.steering_attempt<p.attempts`,
+		stateNotRun, editRetiredDetail, j.ID, requestEditJob, edit, stateSteered, editCarriedDetail); err != nil {
+		return "", err
+	}
+	_, err = tx.Exec(`UPDATE inbox SET state=?,steering_parent=p.id,steering_attempt=p.attempts,
+		detail=?||p.attempts,status_due=inbox.status_due+1
+		FROM (SELECT id,attempts FROM inbox WHERE id=?) p
+		WHERE inbox.sub=? AND inbox.reply_to=p.id AND inbox.ref_id=? AND inbox.replica=0
+		AND (inbox.state IN (?,?,?,?,?,?,?,?,?,?) OR inbox.state=? AND inbox.detail LIKE ?||'%')`,
+		stateSteered, editCarriedDetail, j.ID, requestEditJob, edit, stateAgentWaiting, statePending, stateAccepted, stateHeld, stateAwaiting,
+		stateNeedHuman, stateNotRun, stateJobFailed, stateCancelled, stateInterrupt,
+		stateSteered, editCarriedDetail) // carried into an earlier attempt that parked unsettled: rebound
 	return text, err
 }
 
-func currentRequestEdit(q dbq, request string, firstClaim bool) (id, text string, err error) {
+// editSupersededDetail closes an edit job a newer revision replaced before it
+// ran, as releases did: told to nobody.
+const editSupersededDetail = "Superseded by a newer edit"
+
+// editRetiredDetail closes an edit carried into an attempt that parked
+// unsettled, which a newer revision then replaced. Its devices were told it
+// was being sent, so they are told its end: "failed", as an edit with no
+// confirmed outcome (MEL-894).
+const editRetiredDetail = "Superseded by a newer edit; the attempt that carried it ended without an outcome for it"
+
+// A folded edit job is in its attempt's prompt, not yet proven received:
+// it reads as being sent until the steering settlement gives it that
+// attempt's outcome.
+const editCarriedDetail = "Edit carried into the prompt of request attempt "
+
+func editShownState(t string) string {
+	return "CASE WHEN " + t + ".state='" + stateSteered + "' AND " + t + ".detail LIKE '" + editCarriedDetail + "%' THEN '" + stateRunning + "' ELSE " + t + ".state END"
+}
+
+// editUnknownDetail marks a correction whose native handover may or may not
+// have reached the run. It is never replayed automatically.
+const editUnknownDetail = "Native correction acceptance is unknown. Check the original work before explicitly continuing; no automatic replay"
+
+// editPausedDetail holds a helper-wake continuation after such an edit.
+const editPausedDetail = "Its asks to other agents finished, but delivery of an edit to the earlier run could not be confirmed. Check the work, then continue it explicitly: the continuation uses the newest edit"
+
+// editSuperseded is an edit job a newer revision replaced: this device's own
+// view shows nothing for it.
+func editSuperseded(t string) string {
+	return t + ".state='" + stateNotRun + "' AND " + t + ".detail IN ('" + editSupersededDetail + "','" + editRetiredDetail + "')"
+}
+
+// editSilent is one replaced before anything about it was told running.
+func editSilent(t string) string {
+	return t + ".state='" + stateNotRun + "' AND " + t + ".detail='" + editSupersededDetail + "'"
+}
+
+// editUnconfirmed is an edit job whose live handover was written but never
+// confirmed. An interrupted one had been acknowledged first: not unconfirmed.
+func editUnconfirmed(t string) string {
+	return t + ".sub='" + requestEditJob + "' AND " + t + ".steering_parent IS NOT NULL AND " + t + ".state='" + stateNeedHuman + "' AND " + t + ".detail='" + editUnknownDetail + "'"
+}
+
+func currentRequestEdit(q dbq, request string) (id, text string, err error) {
 	err = q.QueryRow(`
 		WITH original AS (
 			SELECT i.id,i.conv,coalesce(i.lid,i.id) AS logical,i.sender,i.verified_by,i.local
-			FROM inbox i WHERE i.id=? AND (NOT ? OR i.attempts=1) AND i.replica=0 AND i.ref_id IS NULL
+			FROM inbox i WHERE i.id=? AND i.replica=0 AND i.ref_id IS NULL
 			AND i.receiver_route IS NULL AND coalesce(i.origin,'') NOT LIKE 'agent:%'
 			AND NOT EXISTS (SELECT 1 FROM json_each(i.human,'$.proof') s
 				WHERE json_extract(s.value,'$.pid')=json_extract(i.human,'$.author_pid')
@@ -78,7 +147,7 @@ func currentRequestEdit(q dbq, request string, firstClaim bool) (id, text string
 		SELECT id,json_extract(body,'$.text') FROM revisions WHERE json_valid(body)
 		AND json_type(body,'$.rev')='integer' AND json_extract(body,'$.rev')>0
 		AND json_type(body,'$.text')='text' AND length(trim(json_extract(body,'$.text')))>0
-		ORDER BY json_extract(body,'$.rev') DESC,id DESC LIMIT 1`, request, firstClaim).Scan(&id, &text)
+		ORDER BY json_extract(body,'$.rev') DESC,id DESC LIMIT 1`, request).Scan(&id, &text)
 	return id, text, err
 }
 
@@ -109,7 +178,7 @@ func queueRunningRequestEdit(tx *sql.Tx, in envelope.Inner, key string) error {
 	if editID == "" {
 		editID = in.ID
 	}
-	newest, _, err := currentRequestEdit(tx, parent, false)
+	newest, _, err := currentRequestEdit(tx, parent)
 	if err == sql.ErrNoRows || err == nil && newest != editID {
 		return nil
 	}
@@ -123,7 +192,7 @@ func queueRunningRequestEdit(tx *sql.Tx, in envelope.Inner, key string) error {
 	}
 	// A newer edit replaces a correction still waiting for input. A running
 	// handover has an independent native receipt and is never replayed.
-	if _, err = tx.Exec(`UPDATE inbox SET state=?,detail='Superseded by a newer edit',status_due=0
+	if _, err = tx.Exec(`UPDATE inbox SET state=?,detail='`+editSupersededDetail+`',status_due=0
 		WHERE sub=? AND reply_to=? AND state IN ('pending','part_waiting','accepted','awaiting','held')`,
 		stateNotRun, requestEditJob, parent); err != nil {
 		return err
@@ -181,7 +250,7 @@ func editJobText(q dbq, j job, live bool) (string, bool, error) {
 	default:
 		return "", false, nil
 	}
-	current, text, err := currentRequestEdit(q, j.editOf, false)
+	current, text, err := currentRequestEdit(q, j.editOf)
 	if err == sql.ErrNoRows {
 		return "", false, nil
 	}
@@ -214,9 +283,12 @@ func (a *Agent) queueEditAfterCompletion(c nativeFollowupClaim) bool {
 // editStateWord is the requester's view of an edit job (MEL-825): queued as
 // a follow-up, being handed to the live run (handover: it was claimed for
 // the running request), taken by that run, running or answered as its own
-// follow-up turn, or not applied. A correction the live run took stays
-// "steered" once that run answers.
-func editStateWord(state string, handover bool) string {
+// follow-up turn, handed over without confirmation, or not applied. A
+// correction the live run took stays "steered" once that run answers.
+func editStateWord(state string, handover, unconfirmed, superseded bool) string {
+	if superseded {
+		return "" // replaced before it ran: clears any earlier phase, shows nothing
+	}
 	switch state {
 	case stateAgentWaiting, statePending, stateAccepted:
 		return "queued"
@@ -232,33 +304,57 @@ func editStateWord(state string, handover bool) string {
 			return "steered"
 		}
 		return "answered"
-	default:
-		return "failed"
 	}
+	if unconfirmed {
+		return "unconfirmed"
+	}
+	return "failed"
 }
 
 func editStatusDetail(id, phase string) string { return "request-edit " + id + " " + phase }
 
-func parseEditStatus(detail string) (id, phase string) {
+// editWireDetail is the edit status told to the requester's devices. Released
+// readers (v0.11.18 and older) route only the six phases they know to the
+// edit; any other phase becomes the request's own status, replacing its
+// detail. So the wire carries those six alone: an unconfirmed handover is
+// told as "failed", as those releases did, and its exact wording stays in
+// this device's own view (projectLocalEditStatuses). An edit superseded
+// while queued (silent) is told nothing, as releases did; one retired after
+// it was told as being sent is told "failed" (its state is not_run).
+func editWireDetail(id, state string, handover, unconfirmed, silent bool) (detail string, send bool) {
+	if silent {
+		return "", false
+	}
+	phase := editStateWord(state, handover, unconfirmed, false)
+	if phase == "unconfirmed" {
+		phase = "failed"
+	}
+	return editStatusDetail(id, phase), true
+}
+
+// parseEditStatus reads an edit's status. known is false for a phase newer
+// than this build: still an edit's status, never the request's, but ignored.
+// The empty phase is known: a superseded edit, whose earlier phase it clears.
+func parseEditStatus(detail string) (id, phase string, known bool) {
 	const prefix = "request-edit "
 	if !strings.HasPrefix(detail, prefix) {
-		return "", ""
+		return "", "", false
 	}
 	id, phase, ok := strings.Cut(detail[len(prefix):], " ")
 	if !ok || !protocol.ValidID(id) {
-		return "", ""
+		return "", "", false
 	}
 	switch phase {
-	case "queued", "running", "followup", "steered", "answered", "failed":
-		return id, phase
+	case "", "queued", "running", "followup", "steered", "answered", "failed", "unconfirmed":
+		return id, phase, true
 	}
-	return "", ""
+	return id, "", false
 }
 
 // projectLocalEditStatuses supplies the same view at the executing host,
 // including an own-agent run whose status never needs a relay round trip.
 func (s *store) projectLocalEditStatuses(rows []controlRow, conv, peer string) ([]controlRow, error) {
-	jobs, err := s.db.Query(`SELECT c.id,coalesce(p.lid,p.id),p.verified_by,c.ref_id,c.state,c.steering_parent IS NOT NULL
+	jobs, err := s.db.Query(`SELECT c.id,coalesce(p.lid,p.id),p.verified_by,c.ref_id,`+editShownState("c")+`,c.steering_parent IS NOT NULL,coalesce(`+editUnconfirmed("c")+`,0),coalesce(`+editSuperseded("c")+`,0)
 		FROM inbox c JOIN inbox p ON p.id=c.reply_to
 		WHERE c.conv IS nullif(?,'') AND (?='' OR c.sender=?) AND c.sub='`+requestEditJob+`'`, conv, peer, peer)
 	if err != nil {
@@ -268,11 +364,11 @@ func (s *store) projectLocalEditStatuses(rows []controlRow, conv, peer string) (
 	for jobs.Next() {
 		var row controlRow
 		var edit, state string
-		var handover bool
-		if err := jobs.Scan(&row.id, &row.refID, &row.refFP, &edit, &state, &handover); err != nil {
+		var handover, unconfirmed, superseded bool
+		if err := jobs.Scan(&row.id, &row.refID, &row.refFP, &edit, &state, &handover, &unconfirmed, &superseded); err != nil {
 			return nil, err
 		}
-		body, _ := json.Marshal(envelope.Status{N: 1 << 62, Detail: editStatusDetail(edit, editStateWord(state, handover))})
+		body, _ := json.Marshal(envelope.Status{N: 1 << 62, Detail: editStatusDetail(edit, editStateWord(state, handover, unconfirmed, superseded))})
 		row.sub, row.body = envelope.SubStatus, string(body)
 		rows = append(rows, row)
 	}
