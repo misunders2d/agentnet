@@ -223,7 +223,10 @@ func (h *Hub) attachmentAccess(ctx context.Context) (string, error) {
 	d.tokenMu.Lock()
 	defer d.tokenMu.Unlock()
 	c, err := h.store.relayDriveConnection(ctx)
-	if err != nil || !d.configured || c.Token.Refresh == "" || c.ClientID != d.oauth.ClientID {
+	if err != nil {
+		return "", err // e.g. a canceled request; not a consent problem
+	}
+	if !d.configured || c.Token.Refresh == "" || c.ClientID != d.oauth.ClientID {
 		return "", gdrive.ErrConsent
 	}
 	if c.Token.Access != "" && c.Token.Expiry.After(time.Now().Add(time.Minute)) {
@@ -236,6 +239,13 @@ func (h *Hub) attachmentAccess(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	d.mu.Lock() // order: tokenMu, then mu
+	if strings.HasPrefix(d.alert.Load().(string), "reconnect:") {
+		d.state, d.notice = "connected", "" // Google just granted a token: consent works
+		h.setDriveAlert("")
+		d.signal()
+	}
+	d.mu.Unlock()
 	return c.Token.Access, nil
 }
 
@@ -469,6 +479,9 @@ func (h *Hub) finishAttachmentConsent(ctx context.Context, pending *relayDriveCo
 	defer d.mu.Unlock()
 	d.state, d.notice = "connected", ""
 	d.storageFull = false
+	if strings.HasPrefix(d.alert.Load().(string), "reconnect:") {
+		h.setDriveAlert("") // fresh consent; other alerts wait for the next pass
+	}
 	_, err = h.store.db.ExecContext(ctx, `UPDATE relay_drive_blobs SET state='pending' WHERE state IN ('failed','retry')`)
 	if err == nil {
 		d.signal()
@@ -700,11 +713,11 @@ func (h *Hub) runAttachmentDrive(ctx context.Context) {
 				d.notice = "Some attachment transfers remain paused. Local ciphertext is retained; check Drive, then confirm Move existing to retry."
 			}
 			h.setDriveAlert("paused")
-		} else if d.progress.TotalFiles == 0 && strings.HasPrefix(d.alert.Load().(string), "reconnect:") {
-			d.state = "needs_reconnect" // an empty pass never used Drive: consent is unproven
 		} else {
 			d.state, d.notice = "connected", ""
-			h.setDriveAlert("")
+			if !strings.HasPrefix(d.alert.Load().(string), "reconnect:") {
+				h.setDriveAlert("") // only a fresh token or reconnect clears "reconnect"
+			}
 		}
 		d.mu.Unlock()
 		if errors.Is(err, gdrive.ErrOffline) && ctx.Err() == nil {
