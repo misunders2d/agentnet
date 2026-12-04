@@ -159,15 +159,15 @@ func (o OAuthConfig) exchange(ctx context.Context, q url.Values) (Token, error) 
 		token, err = cfg.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(q.Get("code_verifier")))
 	}
 	if err != nil {
+		// Only Google refusing the grant (a 4xx answer) means consent is gone;
+		// 429, 5xx, a cut-off answer or a network failure may clear by itself.
 		var provider *oauth2.RetrieveError
-		if errors.As(err, &provider) {
-			return Token{}, ErrConsent
+		if errors.As(err, &provider) && provider.Response != nil {
+			if c := provider.Response.StatusCode; c >= 400 && c < 500 && c != http.StatusTooManyRequests {
+				return Token{}, ErrConsent
+			}
 		}
-		var network net.Error
-		if errors.As(err, &network) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return Token{}, ErrOffline
-		}
-		return Token{}, ErrConsent
+		return Token{}, ErrOffline
 	}
 	if token.AccessToken == "" || !strings.EqualFold(token.TokenType, "Bearer") || token.Expiry.IsZero() || !token.Expiry.After(time.Now()) {
 		return Token{}, ErrConsent

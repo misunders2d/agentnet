@@ -253,6 +253,7 @@ func (h *Hub) handleBlobData(w http.ResponseWriter, r *http.Request) {
 	}
 	f, cleanup, err := h.openAttachmentCiphertext(r, id, b)
 	if err != nil {
+		h.attachmentReadFailed(id, err)
 		writeError(w, http.StatusInternalServerError, "", "storage error")
 		return
 	}

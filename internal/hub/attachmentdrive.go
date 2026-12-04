@@ -223,7 +223,10 @@ func (h *Hub) attachmentAccess(ctx context.Context) (string, error) {
 	d.tokenMu.Lock()
 	defer d.tokenMu.Unlock()
 	c, err := h.store.relayDriveConnection(ctx)
-	if err != nil || !d.configured || c.Token.Refresh == "" || c.ClientID != d.oauth.ClientID {
+	if err != nil {
+		return "", err // e.g. a canceled request; not a consent problem
+	}
+	if !d.configured || c.Token.Refresh == "" || c.ClientID != d.oauth.ClientID {
 		return "", gdrive.ErrConsent
 	}
 	if c.Token.Access != "" && c.Token.Expiry.After(time.Now().Add(time.Minute)) {
@@ -1004,5 +1007,12 @@ func (h *Hub) openAttachmentCiphertext(r *http.Request, id string, b blobRow) (i
 		return nil, nil, err
 	}
 	reader := newAttachmentRangeReader(r, download, b.Size)
+	reader.failed = func(err error) { h.attachmentReadFailed(id, err) }
 	return reader, func() { reader.Close() }, nil
+}
+
+// attachmentReadFailed logs why a recipient download failed; gdrive errors
+// carry no tokens or URLs.
+func (h *Hub) attachmentReadFailed(id string, err error) {
+	h.cfg.Logf("attachment %s download: %v", id, err)
 }

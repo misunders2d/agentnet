@@ -55,6 +55,8 @@ type relayDriveProvider struct {
 	deleteFailures                      map[string]bool
 	metadataFailures                    map[string]bool
 	metadataRateLimits                  map[string]int // remaining 429 replies to a file's metadata check
+	revokedRefresh                      bool           // the token endpoint answers invalid_grant
+	logs                                []string
 }
 
 func TestRelayAttachmentDriveOAuthConfiguration(t *testing.T) {
@@ -152,6 +154,11 @@ func newRelayDriveProvider(t *testing.T) *relayDriveProvider {
 		case path == "/token":
 			p.tokenCalls++
 			r.ParseForm()
+			if p.revokedRefresh {
+				w.WriteHeader(400)
+				io.WriteString(w, `{"error":"invalid_grant"}`)
+				return
+			}
 			if p.challenge != "" {
 				s := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
 				if base64.RawURLEncoding.EncodeToString(s[:]) != p.challenge {
@@ -300,7 +307,13 @@ func attachmentDriveHub(t *testing.T, p *relayDriveProvider, connected bool) (*H
 	if err := secfile.Write(filepath.Join(dir, AttachmentDriveOAuthFile), []byte(`{"client_id":"fixture-web-client","client_secret":"fixture-server-secret"}`)); err != nil {
 		t.Fatal(err)
 	}
-	h, err := Open(Config{DataDir: dir, PublicURL: "https://127.0.0.1:1", Logf: t.Logf, AttachmentDriveHTTP: p.http()})
+	logf := func(format string, args ...any) {
+		p.mu.Lock()
+		p.logs = append(p.logs, fmt.Sprintf(format, args...))
+		p.mu.Unlock()
+		t.Logf(format, args...)
+	}
+	h, err := Open(Config{DataDir: dir, PublicURL: "https://127.0.0.1:1", Logf: logf, AttachmentDriveHTTP: p.http()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -904,6 +917,59 @@ func TestRelayAttachmentDriveAlertReachesAdminsOnly(t *testing.T) {
 		t.Fatalf("fixed Drive still alerts: %q", got)
 	}
 	closeHub() // ends the streams now, not at their next heartbeat
+}
+
+// A revoked refresh token fails a recipient's Drive download with a logged
+// reason (and no token); a canceled request is not read as lost consent.
+func TestRelayAttachmentDriveDownloadConsentIsLogged(t *testing.T) {
+	p := newRelayDriveProvider(t)
+	h, a, b, _ := attachmentDriveHub(t, p, true)
+	data := []byte("synthetic encrypted attachment")
+	id := a.upload(t, h, b.addr, data)
+	awaitAttachmentState(t, h, id, "remote")
+	if _, err := h.store.db.Exec(`INSERT INTO messages(id,sender,recipient,envelope,state,created_at) VALUES(?,?,?,?,?,?)`, "message", a.addr, b.addr, []byte("ciphertext"), protocol.StateCustody, time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.db.Exec(`UPDATE blobs SET message_id='message' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	c, err := h.store.relayDriveConnection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Token.Expiry = time.Now().Add(-time.Hour)
+	if err = h.store.saveRelayDriveConnection(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err = h.attachmentAccess(canceled); err == nil || errors.Is(err, gdrive.ErrConsent) {
+		t.Fatalf("a canceled request reads as consent: %v", err)
+	}
+	p.mu.Lock()
+	p.revokedRefresh, p.logs = true, nil
+	p.mu.Unlock()
+	if code, body := b.call(t, h, "GET", "/v1/blobs/"+id+"/data", nil); code != 500 {
+		t.Fatal("revoked Drive download", code, string(body))
+	}
+	p.mu.Lock()
+	logs := strings.Join(p.logs, "\n")
+	p.mu.Unlock()
+	if !strings.Contains(logs, "attachment "+id+" download: "+gdrive.ErrConsent.Error()) || strings.Contains(logs, "fixture-refresh") {
+		t.Fatalf("download failure log: %q", logs)
+	}
+}
+
+// A Drive stream that ends early is logged too, without its raw read error.
+func TestAttachmentRangeReaderLogsShortStream(t *testing.T) {
+	var logged []error
+	r := &attachmentRangeReader{size: 10, remaining: 10, body: io.NopCloser(strings.NewReader("abc")), failed: func(err error) { logged = append(logged, err) }}
+	if got, _ := io.ReadAll(r); string(got) != "abc" {
+		t.Fatalf("read %q", got)
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0].Error(), "7 bytes early") {
+		t.Fatalf("short stream logged %v", logged)
+	}
 }
 
 // MEL-837: an opted-in admin's closed browser gets one Web Push for a Drive
