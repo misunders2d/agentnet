@@ -202,7 +202,7 @@ func TestMEL894SupersededEditJobUntouched(t *testing.T) {
 func (m *mel894) park() {
 	m.t.Helper()
 	m.exec(`UPDATE inbox SET state=? WHERE id=?`, stateHelpersWaiting, m.orig.ID)
-	m.exec(`INSERT INTO request_waits(request,child,attempt) VALUES(?,?,1)`, m.orig.ID, protocol.NewID())
+	m.exec(`INSERT INTO request_waits(request,child,attempt) SELECT id,?,attempts FROM inbox WHERE id=?`, protocol.NewID(), m.orig.ID)
 }
 
 func TestMEL894HelperWakePausesOnUnconfirmedEdit(t *testing.T) {
@@ -310,18 +310,78 @@ func TestMEL894TopicRetryCarriesUnconfirmedEdit(t *testing.T) {
 	if err := a.endJob(id, stateJobFailed, "the run died", 1); err != nil {
 		t.Fatal(err)
 	}
-	// Accept needs a local runner, as on a real device.
+	// The owner sets a runner and retries; bob's daemon owns the claim.
 	if err := a.SetResponder(&Responder{Harness: "agentstub", Dir: stub.dir}); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Accept(id); err != nil {
 		t.Fatal(err)
 	}
-	claim("Write the comparison in English")
-	var state string
+	m := replyAt(t, w.alice, packet.State.Conv, id) // the requester's receipt
+	if stub.runs() != 1 || !strings.Contains(stub.last(), "Write the comparison in English") || strings.Contains(stub.last(), "Compare the two colors") {
+		t.Fatalf("one native run with the edit wanted: %d runs, prompt %q", stub.runs(), stub.last())
+	}
+	if !strings.Contains(m.Body, "the deploy failed at step 3") {
+		t.Fatalf("reply: %q", m.Body)
+	}
 	var attempt int64
-	if err := a.store.db.QueryRow(`SELECT state,steering_attempt FROM inbox WHERE id=?`, edit).Scan(&state, &attempt); err != nil || state != stateSteered || attempt != 2 {
-		t.Fatalf("edit job after the retry: %s %d %v", state, attempt, err)
+	if err := a.store.db.QueryRow(`SELECT steering_attempt FROM inbox WHERE id=?`, edit).Scan(&attempt); err != nil || attempt != 2 {
+		t.Fatalf("edit job after the retry: attempt %d %v", attempt, err)
+	}
+}
+
+// Edit A's handover is unconfirmed, edit B is still queued; helpers finish.
+// The paused continuation lets neither run on its own; Continue carries B once.
+func TestMEL894HelperPauseHoldsNewerQueuedEdit(t *testing.T) {
+	m := newMel894(t)
+	m.claim(1, "Original instructions")
+	m.edit(1, "Edit A")
+	a := m.unconfirmedHandover(1)
+	m.edit(2, "Edit B")
+	var b string
+	if err := m.a.store.db.QueryRow(`SELECT id FROM inbox WHERE sub=? AND reply_to=? AND id<>?`, requestEditJob, m.orig.ID, a).Scan(&b); err != nil {
+		t.Fatal(err)
+	}
+	m.park()
+	m.a.wakeParkedRequests()
+	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=?`, m.orig.ID, stateNeedHuman); got != 1 {
+		t.Fatal("not paused")
+	}
+	m.noClaim() // edit B waits for the continuation
+	if err := m.a.Accept(m.orig.ID); err != nil {
+		t.Fatal(err)
+	}
+	m.claim(2, "Edit B")
+	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND steering_attempt=2`, b, stateSteered); got != 1 {
+		t.Fatal("edit B was not carried into the continuation")
+	}
+	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND steering_attempt=1`, a, stateNeedHuman); got != 1 {
+		t.Fatal("edit A's own unconfirmed record changed")
+	}
+	m.noClaim()
+}
+
+// A carried edit whose attempt parks again is rebound to the next attempt,
+// so that attempt's outcome settles it.
+func TestMEL894CarriedEditSurvivesSecondHelperRound(t *testing.T) {
+	m := newMel894(t)
+	m.claim(1, "Original instructions")
+	m.park()
+	m.edit(1, "Edited while parked")
+	job := m.editJob()
+	m.a.wakeParkedRequests()
+	m.claim(2, "Edited while parked")
+	m.park()
+	m.a.wakeParkedRequests()
+	m.claim(3, "Edited while parked")
+	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND steering_attempt=3`, job, stateSteered); got != 1 {
+		t.Fatal("the carried edit was not rebound to attempt 3")
+	}
+	if err := m.a.store.finishJob(m.orig.ID, stateJobFailed, "the run died", 3); err != nil {
+		t.Fatal(err)
+	}
+	if p := m.phase(); p != "failed" {
+		t.Fatalf("after attempt 3 ended the edit is %q", p)
 	}
 }
 

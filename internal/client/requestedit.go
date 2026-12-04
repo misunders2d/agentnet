@@ -64,9 +64,10 @@ func requestEditAtClaim(tx *sql.Tx, j job) (string, error) {
 		detail=?||p.attempts,status_due=inbox.status_due+1
 		FROM (SELECT id,attempts FROM inbox WHERE id=?) p
 		WHERE inbox.sub=? AND inbox.reply_to=p.id AND inbox.ref_id=? AND inbox.replica=0
-		AND inbox.state IN (?,?,?,?,?,?,?,?,?,?)`,
+		AND (inbox.state IN (?,?,?,?,?,?,?,?,?,?) OR inbox.state=? AND inbox.detail LIKE ?||'%')`,
 		stateSteered, editCarriedDetail, j.ID, requestEditJob, edit, stateAgentWaiting, statePending, stateAccepted, stateHeld, stateAwaiting,
-		stateNeedHuman, stateNotRun, stateJobFailed, stateCancelled, stateInterrupt)
+		stateNeedHuman, stateNotRun, stateJobFailed, stateCancelled, stateInterrupt,
+		stateSteered, editCarriedDetail) // carried into an earlier attempt that parked unsettled: rebound
 	return text, err
 }
 
@@ -84,7 +85,7 @@ func editShownState(t string) string {
 const editUnknownDetail = "Native correction acceptance is unknown. Check the original work before explicitly continuing; no automatic replay"
 
 // editPausedDetail holds a helper-wake continuation after such an edit.
-const editPausedDetail = "Its asks to other agents finished, but delivery of an edit to the earlier run couldn't be confirmed. Check the work, then continue it explicitly: the continuation uses the newest edit"
+const editPausedDetail = "Its asks to other agents finished, but delivery of an edit to the earlier run could not be confirmed. Check the work, then continue it explicitly: the continuation uses the newest edit"
 
 // editUnconfirmed is an edit job whose live handover was written but never
 // confirmed. An interrupted one had been acknowledged first: not unconfirmed.

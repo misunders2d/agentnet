@@ -818,26 +818,22 @@ func agyACPEditSteersRunningRequest(t *testing.T) {
 				if p := mel894Phase(t, a, packet.State.Conv, w.alice.Address); p != "unconfirmed" {
 					t.Fatalf("the lost correction is told as %q", p)
 				}
-				if err := a.SetResponder(&Responder{Harness: "agy", Dir: dir}); err != nil { // Accept needs a runner here
+				// The owner retries; bob's daemon claims it and starts a fresh agy
+				// that answers normally this time.
+				t.Setenv("AGENTNET_TEST_AGYACP_MODE", "retry")
+				if err := a.SetResponder(&Responder{Harness: "agy", Dir: dir}); err != nil {
 					t.Fatal(err)
 				}
 				if err := a.Accept(id); err != nil {
 					t.Fatal(err)
 				}
-				var retry job
-				eventually(t, "the explicit retry claimed", func() bool { // the lost process may still hold its executor
-					j, found, _, _, err := a.store.claimAgentPage("agy", a.Address, a.Self().Fingerprint(), 0, agentPage)
-					if err != nil {
-						t.Fatal(err)
-					}
-					retry = j
-					return found
-				})
-				if retry.ID != id || strings.Count(retry.Body, "Moscow") != 1 {
-					t.Fatalf("the explicit retry did not carry the edit: %+v", retry)
+				reply := replyAt(t, w.alice, packet.State.Conv, id) // the requester's receipt after the native result
+				prompts = log.prompts(t)
+				if len(prompts) != 3 || strings.Count(prompts[2], "Moscow") != 1 || strings.Contains(prompts[2], "Kyiv") || log.count(t, "process", "") != 2 {
+					t.Fatalf("one native retry prompt carrying the edit wanted: %q", prompts)
 				}
-				if p := mel894Phase(t, a, packet.State.Conv, w.alice.Address); p != "running" {
-					t.Fatalf("the carried correction is told as %q", p)
+				if !strings.Contains(reply.Body, "Moscow") {
+					t.Fatalf("the retry's answer: %q", reply.Body)
 				}
 				return
 			}
