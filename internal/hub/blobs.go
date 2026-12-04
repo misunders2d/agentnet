@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/blobfile"
+	"github.com/misunders2d/agentnet/internal/gdrive"
 	"github.com/misunders2d/agentnet/internal/protocol"
 	"github.com/misunders2d/agentnet/internal/secfile"
 )
@@ -253,6 +254,13 @@ func (h *Hub) handleBlobData(w http.ResponseWriter, r *http.Request) {
 	}
 	f, cleanup, err := h.openAttachmentCiphertext(r, id, b)
 	if err != nil {
+		h.cfg.Logf("attachment %s download: %v", id, err)
+		if errors.Is(err, gdrive.ErrConsent) {
+			// The offload worker may be idle; tell admins from here too.
+			h.attachmentDrive.mu.Lock()
+			h.setDriveAlert("reconnect")
+			h.attachmentDrive.mu.Unlock()
+		}
 		writeError(w, http.StatusInternalServerError, "", "storage error")
 		return
 	}

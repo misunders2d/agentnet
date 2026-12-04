@@ -55,6 +55,8 @@ type relayDriveProvider struct {
 	deleteFailures                      map[string]bool
 	metadataFailures                    map[string]bool
 	metadataRateLimits                  map[string]int // remaining 429 replies to a file's metadata check
+	revokedRefresh                      bool           // the token endpoint answers invalid_grant
+	logs                                []string
 }
 
 func TestRelayAttachmentDriveOAuthConfiguration(t *testing.T) {
@@ -152,6 +154,11 @@ func newRelayDriveProvider(t *testing.T) *relayDriveProvider {
 		case path == "/token":
 			p.tokenCalls++
 			r.ParseForm()
+			if p.revokedRefresh {
+				w.WriteHeader(400)
+				io.WriteString(w, `{"error":"invalid_grant","error_description":"Token has been expired or revoked."}`)
+				return
+			}
 			if p.challenge != "" {
 				s := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
 				if base64.RawURLEncoding.EncodeToString(s[:]) != p.challenge {
@@ -300,7 +307,13 @@ func attachmentDriveHub(t *testing.T, p *relayDriveProvider, connected bool) (*H
 	if err := secfile.Write(filepath.Join(dir, AttachmentDriveOAuthFile), []byte(`{"client_id":"fixture-web-client","client_secret":"fixture-server-secret"}`)); err != nil {
 		t.Fatal(err)
 	}
-	h, err := Open(Config{DataDir: dir, PublicURL: "https://127.0.0.1:1", Logf: t.Logf, AttachmentDriveHTTP: p.http()})
+	logf := func(format string, args ...any) {
+		p.mu.Lock()
+		p.logs = append(p.logs, fmt.Sprintf(format, args...))
+		p.mu.Unlock()
+		t.Logf(format, args...)
+	}
+	h, err := Open(Config{DataDir: dir, PublicURL: "https://127.0.0.1:1", Logf: logf, AttachmentDriveHTTP: p.http()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -904,6 +917,55 @@ func TestRelayAttachmentDriveAlertReachesAdminsOnly(t *testing.T) {
 		t.Fatalf("fixed Drive still alerts: %q", got)
 	}
 	closeHub() // ends the streams now, not at their next heartbeat
+}
+
+// A revoked Drive refresh token fails a recipient's download of a Drive-held
+// attachment. The relay logs why and raises the admin "reconnect" alert even
+// when the offload worker has nothing to move.
+func TestRelayAttachmentDriveDownloadConsentRaisesReconnect(t *testing.T) {
+	p := newRelayDriveProvider(t)
+	h, a, b, _ := attachmentDriveHub(t, p, true)
+	data := []byte("synthetic encrypted attachment")
+	id := a.upload(t, h, b.addr, data)
+	awaitAttachmentState(t, h, id, "remote")
+	if _, err := h.store.db.Exec(`INSERT INTO messages(id,sender,recipient,envelope,state,created_at) VALUES(?,?,?,?,?,?)`, "message", a.addr, b.addr, []byte("ciphertext"), protocol.StateCustody, time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.db.Exec(`UPDATE blobs SET message_id='message' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := b.call(t, h, "GET", "/v1/blobs/"+id+"/data", nil); code != 200 || !bytes.Equal(body, data) {
+		t.Fatal("connected Drive download failed", code, string(body))
+	}
+	if got, _ := h.attachmentDriveAlert(); got != "" {
+		t.Fatalf("healthy Drive alerts: %q", got)
+	}
+	c, err := h.store.relayDriveConnection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Token.Expiry = time.Now().Add(-time.Hour)
+	if err = h.store.saveRelayDriveConnection(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	p.revokedRefresh, p.logs = true, nil
+	p.mu.Unlock()
+	if code, body := b.call(t, h, "GET", "/v1/blobs/"+id+"/data", nil); code != 500 || !bytes.Contains(body, []byte("storage error")) {
+		t.Fatal("revoked Drive download", code, string(body))
+	}
+	if got, _ := h.attachmentDriveAlert(); !strings.HasPrefix(got, "reconnect:") {
+		t.Fatalf("admin alert %q, want reconnect", got)
+	}
+	p.mu.Lock()
+	logs := strings.Join(p.logs, "\n")
+	p.mu.Unlock()
+	if !strings.Contains(logs, "attachment "+id+" download: "+gdrive.ErrConsent.Error()) {
+		t.Fatalf("download failure not logged: %q", logs)
+	}
+	if strings.Contains(logs, "fixture-refresh") || strings.Contains(logs, "fixture-access") {
+		t.Fatalf("log leaked a token: %q", logs)
+	}
 }
 
 // MEL-837: an opted-in admin's closed browser gets one Web Push for a Drive
