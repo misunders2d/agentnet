@@ -106,7 +106,7 @@ func mel894Phase(t *testing.T, a *Agent, conv, peer string) string {
 	if err := json.Unmarshal([]byte(rows[0].body), &st); err != nil {
 		t.Fatal(err)
 	}
-	_, phase := parseEditStatus(st.Detail)
+	_, phase, _ := parseEditStatus(st.Detail)
 	return phase
 }
 
@@ -261,14 +261,19 @@ func TestMEL894HelperWakeCarriesUnsentEdit(t *testing.T) {
 
 func TestMEL894EditPhaseParsing(t *testing.T) {
 	id := protocol.NewID()
-	if got, phase := parseEditStatus(editStatusDetail(id, "unconfirmed")); got != id || phase != "unconfirmed" {
+	if got, phase, known := parseEditStatus(editStatusDetail(id, "unconfirmed")); got != id || phase != "unconfirmed" || !known {
 		t.Fatalf("unconfirmed: %q %q", got, phase)
 	}
 	// A later phase is still an edit's status, never read as the request's.
-	if got, phase := parseEditStatus(editStatusDetail(id, "someday")); got != id || phase != "" {
+	if got, phase, known := parseEditStatus(editStatusDetail(id, "someday")); got != id || phase != "" || known {
 		t.Fatalf("future phase: %q %q", got, phase)
 	}
-	if editStateWord(stateNeedHuman, true, false) != "failed" || editStateWord(stateNeedHuman, true, true) != "unconfirmed" || editStateWord(stateInterrupt, true, false) != "failed" {
+	// The empty phase is a superseded edit's, which clears its earlier phase.
+	if got, phase, known := parseEditStatus(editStatusDetail(id, "")); got != id || phase != "" || !known {
+		t.Fatalf("superseded phase: %q %q %t", got, phase, known)
+	}
+	if editStateWord(stateNeedHuman, true, false, false) != "failed" || editStateWord(stateNeedHuman, true, true, false) != "unconfirmed" || editStateWord(stateInterrupt, true, false, false) != "failed" ||
+		editStateWord(stateNotRun, true, false, true) != "" {
 		t.Fatal("edit phase mapping")
 	}
 }
@@ -529,5 +534,60 @@ func TestMEL894ClaimSupersedesOlderCarriedEdit(t *testing.T) {
 	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND steering_attempt=3`, b, stateJobFailed); got != 1 {
 		_ = m.a.store.db.QueryRow(`SELECT state,coalesce(detail,'') FROM inbox WHERE id=?`, b).Scan(&state, &detail)
 		t.Fatalf("edit B lost attempt 3's outcome: %s %q", state, detail)
+	}
+	// A is told with the empty phase (superseded), never as failed.
+	rows, err := m.a.store.projectLocalEditStatuses(nil, "", m.from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var revA string
+	if err := m.a.store.db.QueryRow(`SELECT ref_id FROM inbox WHERE id=?`, a).Scan(&revA); err != nil {
+		t.Fatal(err)
+	}
+	told := false
+	for _, r := range rows {
+		var st envelope.Status
+		if json.Unmarshal([]byte(r.body), &st) != nil {
+			continue
+		}
+		if id, phase, known := parseEditStatus(st.Detail); id == revA {
+			told = true
+			if phase != "" || !known || st.Detail != editStatusDetail(revA, "") {
+				t.Fatalf("superseded edit A told as %q", st.Detail)
+			}
+		}
+	}
+	if !told {
+		t.Fatal("superseded edit A has no status")
+	}
+}
+
+// A linked device can see edit A's earlier failed status before revision B
+// arrives. A's superseded status (the empty phase) clears it: A shows no
+// edit outcome, and an unknown newer phase still leaves the earlier one.
+func TestMEL894SupersededPhaseClearsEditOutcome(t *testing.T) {
+	ref := ControlRef{ID: protocol.NewID(), Fingerprint: "fp"}
+	revA := protocol.NewID()
+	rev, _ := json.Marshal(envelope.Revision{Rev: 1, Text: "Edit A"})
+	status := func(n int64, phase string) controlRow {
+		body, _ := json.Marshal(envelope.Status{State: "running", N: n, Detail: editStatusDetail(revA, phase)})
+		return controlRow{id: protocol.NewID(), sub: envelope.SubStatus, author: "bob/laptop", authorFP: "host", refID: ref.ID, refFP: ref.Fingerprint, body: string(body)}
+	}
+	auth := func(controlRow, ControlRef) (string, string, bool, bool, bool) {
+		return "alice", "alice", false, true, true
+	}
+	revision := controlRow{id: revA, sub: envelope.SubRevision, author: "alice", authorFP: "fp", refID: ref.ID, refFP: ref.Fingerprint, body: string(rev)}
+	view := func(rows ...controlRow) string { return resolveControls(rows, auth)[ref].EditExecution }
+	if got := view(revision, status(1, "failed")); got != "failed" {
+		t.Fatalf("fixture: %q", got)
+	}
+	if got := view(revision, status(1, "failed"), status(2, "")); got != "" {
+		t.Fatalf("superseded edit A still shows %q", got)
+	}
+	if got := view(status(2, ""), revision); got != "" {
+		t.Fatalf("status before revision shows %q", got)
+	}
+	if got := view(revision, status(1, "failed"), status(2, "someday")); got != "failed" {
+		t.Fatalf("an unknown phase replaced the earlier one: %q", got)
 	}
 }

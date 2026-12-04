@@ -396,12 +396,12 @@ func (a *Agent) tellStatus(ctx context.Context, id string) bool {
 	var conv, lid sql.NullString
 	var local, replica, selected, ownTarget bool
 	var editOf, editID string
-	var handover, unconfirmed bool
+	var handover, unconfirmed, superseded bool
 	err = a.store.db.QueryRow(`SELECT status_due, sender, coalesce(verified_by, ''), kind, `+editShownState("inbox")+`, conv, lid, `+executionLocal+`, replica, attempts,
 		EXISTS (SELECT 1 FROM reply_receiver_inputs WHERE inbox_id = inbox.id),
 		coalesce(json_extract(target,'$.address')=? AND json_extract(target,'$.fingerprint')=?,0),
-		`+editJobParent+`,coalesce(ref_id,''),steering_parent IS NOT NULL,coalesce(`+editUnconfirmed("inbox")+`,0) FROM inbox WHERE id = ?`, a.Address, a.Self().Fingerprint(), id).
-		Scan(&due, &sender, &key, &kind, &state, &conv, &lid, &local, &replica, &attempt, &selected, &ownTarget, &editOf, &editID, &handover, &unconfirmed)
+		`+editJobParent+`,coalesce(ref_id,''),steering_parent IS NOT NULL,coalesce(`+editUnconfirmed("inbox")+`,0),coalesce(`+editSuperseded("inbox")+`,0) FROM inbox WHERE id = ?`, a.Address, a.Self().Fingerprint(), id).
+		Scan(&due, &sender, &key, &kind, &state, &conv, &lid, &local, &replica, &attempt, &selected, &ownTarget, &editOf, &editID, &handover, &unconfirmed, &superseded)
 	if err != nil || due == 0 {
 		return true
 	}
@@ -459,7 +459,7 @@ func (a *Agent) tellStatus(ctx context.Context, id string) bool {
 		} else {
 			public = "not_run"
 		}
-		detail = editStatusDetail(editID, editStateWord(state, handover, unconfirmed))
+		detail = editStatusDetail(editID, editStateWord(state, handover, unconfirmed, superseded))
 	}
 	n, err := a.store.nextCounter(ref, envelope.SubStatus, "")
 	if err != nil {
@@ -1095,7 +1095,7 @@ func execViews(rows []controlRow) map[ControlRef]ExecView {
 		if json.Unmarshal([]byte(c.body), &st) != nil || st.Decision != "" {
 			continue
 		}
-		if id, _ := parseEditStatus(st.Detail); id != "" {
+		if id, _, _ := parseEditStatus(st.Detail); id != "" {
 			continue
 		}
 		ref := ControlRef{ID: c.refID, Fingerprint: c.refFP}

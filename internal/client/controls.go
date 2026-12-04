@@ -1642,7 +1642,7 @@ func resolveControls(rows []controlRow, auth authority) map[ControlRef]Controls 
 			if json.Unmarshal([]byte(c.body), &status) != nil || status.Decision != "" {
 				continue
 			}
-			if id, phase := parseEditStatus(status.Detail); phase != "" {
+			if id, phase, known := parseEditStatus(status.Detail); known {
 				if t.edit == nil {
 					t.edit = map[string]mark{}
 				}

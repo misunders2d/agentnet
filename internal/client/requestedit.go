@@ -100,6 +100,11 @@ const editUnknownDetail = "Native correction acceptance is unknown. Check the or
 // editPausedDetail holds a helper-wake continuation after such an edit.
 const editPausedDetail = "Its asks to other agents finished, but delivery of an edit to the earlier run could not be confirmed. Check the work, then continue it explicitly: the continuation uses the newest edit"
 
+// editSuperseded is an edit job a newer revision replaced before it ran.
+func editSuperseded(t string) string {
+	return t + ".state='" + stateNotRun + "' AND " + t + ".detail='" + editSupersededDetail + "'"
+}
+
 // editUnconfirmed is an edit job whose live handover was written but never
 // confirmed. An interrupted one had been acknowledged first: not unconfirmed.
 func editUnconfirmed(t string) string {
@@ -267,7 +272,10 @@ func (a *Agent) queueEditAfterCompletion(c nativeFollowupClaim) bool {
 // the running request), taken by that run, running or answered as its own
 // follow-up turn, handed over without confirmation, or not applied. A
 // correction the live run took stays "steered" once that run answers.
-func editStateWord(state string, handover, unconfirmed bool) string {
+func editStateWord(state string, handover, unconfirmed, superseded bool) string {
+	if superseded {
+		return "" // replaced before it ran: clears any earlier phase, shows nothing
+	}
 	switch state {
 	case stateAgentWaiting, statePending, stateAccepted:
 		return "queued"
@@ -292,26 +300,29 @@ func editStateWord(state string, handover, unconfirmed bool) string {
 
 func editStatusDetail(id, phase string) string { return "request-edit " + id + " " + phase }
 
-func parseEditStatus(detail string) (id, phase string) {
+// parseEditStatus reads an edit's status. known is false for a phase newer
+// than this build: still an edit's status, never the request's, but ignored.
+// The empty phase is known: a superseded edit, whose earlier phase it clears.
+func parseEditStatus(detail string) (id, phase string, known bool) {
 	const prefix = "request-edit "
 	if !strings.HasPrefix(detail, prefix) {
-		return "", ""
+		return "", "", false
 	}
 	id, phase, ok := strings.Cut(detail[len(prefix):], " ")
 	if !ok || !protocol.ValidID(id) {
-		return "", ""
+		return "", "", false
 	}
 	switch phase {
-	case "queued", "running", "followup", "steered", "answered", "failed", "unconfirmed":
-		return id, phase
+	case "", "queued", "running", "followup", "steered", "answered", "failed", "unconfirmed":
+		return id, phase, true
 	}
-	return id, "" // a newer phase: still an edit's status, never the request's
+	return id, "", false
 }
 
 // projectLocalEditStatuses supplies the same view at the executing host,
 // including an own-agent run whose status never needs a relay round trip.
 func (s *store) projectLocalEditStatuses(rows []controlRow, conv, peer string) ([]controlRow, error) {
-	jobs, err := s.db.Query(`SELECT c.id,coalesce(p.lid,p.id),p.verified_by,c.ref_id,`+editShownState("c")+`,c.steering_parent IS NOT NULL,coalesce(`+editUnconfirmed("c")+`,0)
+	jobs, err := s.db.Query(`SELECT c.id,coalesce(p.lid,p.id),p.verified_by,c.ref_id,`+editShownState("c")+`,c.steering_parent IS NOT NULL,coalesce(`+editUnconfirmed("c")+`,0),coalesce(`+editSuperseded("c")+`,0)
 		FROM inbox c JOIN inbox p ON p.id=c.reply_to
 		WHERE c.conv IS nullif(?,'') AND (?='' OR c.sender=?) AND c.sub='`+requestEditJob+`'`, conv, peer, peer)
 	if err != nil {
@@ -321,11 +332,11 @@ func (s *store) projectLocalEditStatuses(rows []controlRow, conv, peer string) (
 	for jobs.Next() {
 		var row controlRow
 		var edit, state string
-		var handover, unconfirmed bool
-		if err := jobs.Scan(&row.id, &row.refID, &row.refFP, &edit, &state, &handover, &unconfirmed); err != nil {
+		var handover, unconfirmed, superseded bool
+		if err := jobs.Scan(&row.id, &row.refID, &row.refFP, &edit, &state, &handover, &unconfirmed, &superseded); err != nil {
 			return nil, err
 		}
-		body, _ := json.Marshal(envelope.Status{N: 1 << 62, Detail: editStatusDetail(edit, editStateWord(state, handover, unconfirmed))})
+		body, _ := json.Marshal(envelope.Status{N: 1 << 62, Detail: editStatusDetail(edit, editStateWord(state, handover, unconfirmed, superseded))})
 		row.sub, row.body = envelope.SubStatus, string(body)
 		rows = append(rows, row)
 	}
