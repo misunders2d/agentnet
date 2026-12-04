@@ -672,9 +672,6 @@ func (h *Hub) runAttachmentDrive(ctx context.Context) {
 		err = h.store.db.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(b.size),0) FROM relay_drive_blobs d JOIN blobs b ON b.id=d.blob_id WHERE d.state='pending' OR (d.state='remote' AND d.local_present=1)`).Scan(&d.progress.TotalFiles, &d.progress.TotalBytes)
 		d.mu.Unlock()
 		if err == nil {
-			_, err = h.attachmentAccess(ctx) // proves or disproves consent, even with nothing to move
-		}
-		if err == nil {
 			err = h.copyAttachmentQueue(ctx)
 		}
 		var failed int
@@ -1014,11 +1011,8 @@ func (h *Hub) openAttachmentCiphertext(r *http.Request, id string, b blobRow) (i
 	return reader, func() { reader.Close() }, nil
 }
 
-// attachmentReadFailed logs a failed recipient download. The offload worker
-// alone owns Drive state and alerts: a consent failure only wakes it to check.
+// attachmentReadFailed logs why a recipient download failed; gdrive errors
+// carry no tokens or URLs.
 func (h *Hub) attachmentReadFailed(id string, err error) {
 	h.cfg.Logf("attachment %s download: %v", id, err)
-	if errors.Is(err, gdrive.ErrConsent) {
-		h.attachmentDrive.signal()
-	}
 }

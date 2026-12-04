@@ -919,23 +919,11 @@ func TestRelayAttachmentDriveAlertReachesAdminsOnly(t *testing.T) {
 	closeHub() // ends the streams now, not at their next heartbeat
 }
 
-// A revoked refresh token fails a recipient's Drive download. The download
-// logs why and wakes the offload worker, the one writer of Drive alerts,
-// which raises "reconnect" though it has nothing to move; reconnecting
-// clears it.
-func TestRelayAttachmentDriveDownloadConsentRaisesReconnect(t *testing.T) {
+// A revoked refresh token fails a recipient's Drive download with a logged
+// reason (and no token); a canceled request is not read as lost consent.
+func TestRelayAttachmentDriveDownloadConsentIsLogged(t *testing.T) {
 	p := newRelayDriveProvider(t)
 	h, a, b, _ := attachmentDriveHub(t, p, true)
-	awaitAlert := func(want string) {
-		t.Helper()
-		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-			if got, _ := h.attachmentDriveAlert(); strings.HasPrefix(got, want) && (want != "" || got == "") {
-				return
-			} else if time.Now().After(deadline) {
-				t.Fatalf("alert %q, want %q", got, want)
-			}
-		}
-	}
 	data := []byte("synthetic encrypted attachment")
 	id := a.upload(t, h, b.addr, data)
 	awaitAttachmentState(t, h, id, "remote")
@@ -964,31 +952,11 @@ func TestRelayAttachmentDriveDownloadConsentRaisesReconnect(t *testing.T) {
 	if code, body := b.call(t, h, "GET", "/v1/blobs/"+id+"/data", nil); code != 500 {
 		t.Fatal("revoked Drive download", code, string(body))
 	}
-	awaitAlert("reconnect:")
 	p.mu.Lock()
 	logs := strings.Join(p.logs, "\n")
 	p.mu.Unlock()
 	if !strings.Contains(logs, "attachment "+id+" download: "+gdrive.ErrConsent.Error()) || strings.Contains(logs, "fixture-refresh") {
 		t.Fatalf("download failure log: %q", logs)
-	}
-	p.mu.Lock()
-	p.revokedRefresh = false
-	p.mu.Unlock()
-	code, body := a.call(t, h, "POST", "/v1/admin/storage/attachments", []byte(`{"action":"connect"}`))
-	var status drivecontract.RelayStorageStatus
-	if code != 200 || json.Unmarshal(body, &status) != nil {
-		t.Fatal(code, string(body))
-	}
-	u, err := url.Parse(status.ConsentURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if w := serve(h, httptest.NewRequest("GET", attachmentDriveCallback+"?state="+url.QueryEscape(u.Query().Get("state"))+"&code=fixture-code", nil)); w.Code != 200 {
-		t.Fatal(w.Code, w.Body.String())
-	}
-	awaitAlert("")
-	if code, body := b.call(t, h, "GET", "/v1/blobs/"+id+"/data", nil); code != 200 || !bytes.Equal(body, data) {
-		t.Fatal("download after reconnect", code, string(body))
 	}
 }
 
