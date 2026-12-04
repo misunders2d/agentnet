@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {stripTypeScriptTypes} from 'node:module';
 import {runInNewContext} from 'node:vm';
+import * as readVisit from '../web/src/read-visit.ts';
 import {api,errorText} from '../web/src/api.ts';
 import model from './comic_model.mjs';
 import {pendingSends} from '../static/optimistic.mjs';
@@ -43,7 +44,7 @@ function fixture(kind='dm') {
   }
   if(path.startsWith('/api/agents'))return {agents:[]};return {};
  }};
- const Store=runInNewContext(savedPrelude+scheduleSource+'\n'+source+'\nStore',{...env,api,errorText,pendingSends,share,messageTarget:model.messageTarget,currentCatalogAgents:model.currentCatalogAgents,directChatKey:model.directChatKey,mainPreferences,personRoots,savedSendDrafts,readPending,savedReadOnly,readOnlyTitle,brand:{storage:'test'}});
+ const Store=runInNewContext(savedPrelude+scheduleSource+'\n'+source+'\nStore',{...readVisit,...env,api,errorText,pendingSends,share,messageTarget:model.messageTarget,currentCatalogAgents:model.currentCatalogAgents,directChatKey:model.directChatKey,mainPreferences,personRoots,savedSendDrafts,readPending,savedReadOnly,readOnlyTitle,brand:{storage:'test'}});
  const store=new Store(host);
  let queued=false;store.subscribe(()=>{if(!queued){queued=true;queueMicrotask(()=>{queued=false;const o=store.get().open;if(!o)return;const draft=store.draft(o.id),visit=store.readVisit(o,o.kind==='dm'?draft.topic||'':'',o.kind==='dm'&&!!draft.newTopic);if(visit)store.reportVisible(visit,(store.get().views[o.id]?.messages||[]).filter(m=>m.id==='seen'));});}});
  return {store,calls,rows,env,view,overview,now:()=>now,

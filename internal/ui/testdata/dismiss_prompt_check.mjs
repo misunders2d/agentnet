@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {stripTypeScriptTypes} from 'node:module';
 import {runInNewContext} from 'node:vm';
+import * as readVisit from '../web/src/read-visit.ts';
 import {api,errorText} from '../web/src/api.ts';
 import model from './comic_model.mjs';
 import {pendingSends} from '../static/optimistic.mjs';
@@ -34,7 +35,7 @@ function fixture(kind='dm') {
   if(path==='/api/act'){assert.equal(body.do,'resolve');assert.equal(body.id,id);actCount++;await actHold.promise;message={...message,state:'resolved',actions:[]};seq++;if(loseResponse)throw Error('Response lost after commit');return {note:'Closed. No reply was sent.'};}
   if(path==='/api/typing')return {entries:[]};if(path.startsWith('/api/agents'))return {agents:[]};return {};
  }};
- const Store=runInNewContext(savedPrelude+schedule+'\n'+source+'\nStore',{api,errorText,pendingSends,share,messageTarget:model.messageTarget,currentCatalogAgents:model.currentCatalogAgents,directChatKey:model.directChatKey,mainPreferences,personRoots,savedSendDrafts,readPending,savedReadOnly,readOnlyTitle,brand:{storage:'test'},document:{visibilityState:'visible',hasFocus:()=>false},localStorage:{getItem:()=>null,setItem:()=>{}},setTimeout:(fn,ms)=>{const id=++timer;timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id)});
+ const Store=runInNewContext(savedPrelude+schedule+'\n'+source+'\nStore',{...readVisit,api,errorText,pendingSends,share,messageTarget:model.messageTarget,currentCatalogAgents:model.currentCatalogAgents,directChatKey:model.directChatKey,mainPreferences,personRoots,savedSendDrafts,readPending,savedReadOnly,readOnlyTitle,brand:{storage:'test'},document:{visibilityState:'visible',hasFocus:()=>false},localStorage:{getItem:()=>null,setItem:()=>{}},setTimeout:(fn,ms)=>{const id=++timer;timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id)});
  const store=new Store(host);
  return {store,start:async()=>{await store.start();await store.open({kind,id:conv});await drain();},act:()=>store.run(a=>a.act({do:'resolve',id})),release:()=>actHold.resolve(),fail:()=>actHold.reject(Error('Owned dismissal failure')),count:()=>kind==='dm'?store.get().overview.needs_you.filter(x=>x.id===id).length:store.get().overview.review.filter(x=>x.id===id).length,calls:()=>actCount,reads:()=>readCount,
   holdOverview:()=>overviewHold=barrier(),holdView:()=>viewHold=barrier(),
