@@ -416,7 +416,7 @@ if name=='default':
  raise AssertionError('default must never receive selected input')
 assert '--permission-mode' not in sys.argv, 'explicit local task mode lost'
 assert os.getenv('AGENTNET_REPLY_BINDING')
-assert 'Original LOCAL continuation instructions (authority)' in p
+assert p.startswith('## Original LOCAL continuation instructions (authority)\n'), 'local instructions must come first (MEL-894)'
 if name=='selectedB':
  assert 'CREATE_REPORT_B' in p and 'CREATE_REPORT_A' not in p
  (d/'final').write_text('authorized B result'); print('B local work complete');sys.exit(0)

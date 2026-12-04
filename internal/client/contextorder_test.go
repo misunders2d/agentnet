@@ -134,7 +134,7 @@ func TestRetainedContextNativePromptAndRefresh(t *testing.T) {
 	prepare()
 	parent.run = w.bob.newRun(parent, false)
 	defer parent.run.remove()
-	prompt, err := w.bob.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", "", tctx(t))
+	prompt, err := w.bob.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", promptLead{}, tctx(t))
 	if err != nil {
 		t.Fatal(err)
 	}

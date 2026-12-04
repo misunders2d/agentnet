@@ -1036,7 +1036,7 @@ func TestBackToBackRemoteAsksReachOneNativeRun(t *testing.T) {
 			if _, found, _, _, err := a.store.claimAgentPage(harness, a.Address, a.Self().Fingerprint(), 0, agentPage); err != nil || found {
 				t.Fatal("second ordinary ask was independently claimable", found, err)
 			}
-			initial, err := a.agentPrompt(parent, &Responder{Harness: harness}, "", "")
+			initial, err := a.agentPrompt(parent, &Responder{Harness: harness}, "", promptLead{})
 			if err != nil || strings.Contains(initial, "Use English instead") {
 				t.Fatal("correction entered the initial prompt before native handover", err)
 			}

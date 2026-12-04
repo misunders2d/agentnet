@@ -6,13 +6,17 @@ import (
 	"strings"
 )
 
-// requestLead (MEL-894) is what the worker puts right under a request,
-// ahead of every unbounded section: a queued follow-up's framing, a new
-// session's note and the model-report request.
-func requestLead(j job, followup, note string, report bool) string {
-	lead := followup + sessionNote(note, "")
+// promptLead (MEL-894) is the worker's text for a request's prompt. Head
+// goes right under the request, ahead of every unbounded section: a queued
+// follow-up's short framing, a new session's note and the model-report
+// request. Quoted (a queued follow-up's quoted original and earlier
+// corrections) goes after the file paths, before any history.
+type promptLead struct{ Head, Quoted string }
+
+func requestLead(j job, followup, quoted, note string, report bool) promptLead {
+	lead := promptLead{followup + sessionNote(note, ""), quoted}
 	if report && j.Executor != nil {
-		lead += modelReportPrompt
+		lead.Head += modelReportPrompt
 	}
 	return lead
 }

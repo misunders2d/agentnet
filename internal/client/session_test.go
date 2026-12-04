@@ -236,7 +236,9 @@ func TestSessionAfterInterruption(t *testing.T) {
 	p := st.prompt()
 	history := strings.Index(p, "## Earlier messages")
 	note, report := strings.Index(p, "(New background session: "), strings.Index(p, modelReportPrompt)
-	if !strings.HasPrefix(p, "## Question from ") || !strings.Contains(p, "\nslow\n") || history < 0 || note < 0 || report < 0 || note > history || report > history {
+	// Attempt 2 proves no earlier effects: no "already ran" retry claim.
+	if !strings.HasPrefix(p, "## Question from ") || !strings.Contains(p, "\nslow\n") || history < 0 || note < 0 || report < 0 || note > history || report > history ||
+		strings.Contains(p, "This is a retry") {
 		t.Fatalf("rerun prompt order (note %d, report %d, history %d):\n%.1500s", note, report, history, p)
 	}
 }

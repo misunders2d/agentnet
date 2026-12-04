@@ -585,7 +585,7 @@ func (a *Agent) agentStop(j job) string {
 // agentPrompt frames a request to this device's agent: who it works for,
 // the conversation shared with it (bounded, omissions stated), the
 // recipient's context files, then the request once.
-func (a *Agent) agentPrompt(j job, r *Responder, lookupText, lead string, contexts ...context.Context) (string, error) {
+func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, lead promptLead, contexts ...context.Context) (string, error) {
 	info, err := a.requestContextParticipation(j)
 	if err != nil {
 		return "", err
@@ -633,7 +633,7 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText, lead string, contex
 		heading = "Task"
 	}
 	var b strings.Builder // MEL-894: the request first, the conversation last
-	fmt.Fprintf(&b, "## %s from %s\n%s\n%s\n", heading, asker, j.Body, lead)
+	fmt.Fprintf(&b, "## %s from %s\n%s\n%s\n", heading, asker, j.Body, lead.Head)
 	if m.group != nil {
 		fmt.Fprintf(&b, "You are the agent of %s, running on their device %s. Your owner accepted bounded participation in this group. Replies stay within its current authorized audience.%s Use selected earlier grants and new messages within your invited chat or topic while participating, including other agents' verified replies; never other assistants' native sessions.\n", host, hostAt, also)
 	} else if info.External {
@@ -767,7 +767,7 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText, lead string, contex
 	for _, m := range c.Messages {
 		delivered.noteText(m)
 	}
-	b.WriteString(a.agentSharedFiles(fileCtx, j, c, boundRoom, &delivered) + a.requestFollowupFiles(fileCtx, j))
+	b.WriteString(a.agentSharedFiles(fileCtx, j, c, boundRoom, &delivered) + a.requestFollowupFiles(fileCtx, j) + lead.Quoted)
 	if data, _ := json.Marshal(delivered); len(data) > maxContext {
 		return "", errors.New("the owned run's bounded evidence cursor is full; review the exact work before continuing")
 	}

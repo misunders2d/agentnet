@@ -51,7 +51,7 @@ func TestRunFileBudgetKeepsSmallGrantAndOffersExactFetch(t *testing.T) {
 	j := claimFileRun(t, w.bob, q.ID)
 	j.run = w.bob.newRun(j, false)
 	t.Cleanup(func() { _ = j.run.remove() })
-	prompt, err := w.bob.agentPrompt(j, &Responder{}, "", "", tctx(t))
+	prompt, err := w.bob.agentPrompt(j, &Responder{}, "", promptLead{}, tctx(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestRunFileBudgetKeepsSmallGrantAndOffersExactFetch(t *testing.T) {
 	}
 	desktopJob := j
 	desktopJob.run = nil
-	desktop, err := w.bob.agentPrompt(desktopJob, &Responder{Harness: ClaudeChatHarness, Chat: &ClaudeChat{}}, "", "", tctx(t))
+	desktop, err := w.bob.agentPrompt(desktopJob, &Responder{Harness: ClaudeChatHarness, Chat: &ClaudeChat{}}, "", promptLead{}, tctx(t))
 	if err != nil {
 		t.Fatal(err)
 	}
