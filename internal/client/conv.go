@@ -58,13 +58,13 @@ const (
 const proofPage = 50
 
 type convWork struct {
-	bits            atomic.Uint32
-	mu              sync.Mutex
-	look            heldLook // the look at held messages under way (mu)
-	lookLoaded      bool     // look was read from the store (mu)
-	historyDeferred map[string]historyDeferredScan
-	recipients      recipientDiscovery
-	retried         atomic.Int64 // unix time the last full look at held messages began
+	bits               atomic.Uint32
+	mu                 sync.Mutex
+	look               heldLook // the look at held messages under way (mu)
+	lookLoaded         bool     // look was read from the store (mu)
+	historyCatchupWork          // deferred sweeps, held conflicts (historycatchup.go)
+	recipients         recipientDiscovery
+	retried            atomic.Int64 // unix time the last full look at held messages began
 	// readerWait: own-device history produced nothing for a device that
 	// cannot read it now (or is suspended); the next member list, which
 	// says when that device reconnects or updates, looks again.
@@ -2190,12 +2190,11 @@ func (a *Agent) ownDevices() map[string]bool {
 // last one worked. Real sends and the page wait for the same lock and database
 // connection; "the next page follows at once" froze the app on 2026-11-04.
 const (
-	historyPageBudget   = 250 * time.Millisecond
-	historyPageStart    = 4 // cost is unknown after a start: grows while it stays cheap
-	historyRestMax      = 2 * time.Second
-	historyRestFloor    = 20 * time.Millisecond // cheaper turns follow at once
-	deferredSweepFactor = 10                    // a deferred restart costs at most a tenth of the time
-	deferredSweepMax    = time.Minute
+	historyPageBudget = 250 * time.Millisecond
+	historyPageStart  = 4 // cost is unknown after a start: grows while it stays cheap
+	historyRestMax    = 2 * time.Second
+	historyRestFloor  = 20 * time.Millisecond // cheaper turns follow at once
+	deferredSweepWait = time.Minute           // broad evidence restarts deferred sweeps at most this often
 )
 
 func (w *convWork) historyPageLimit() int {
@@ -2290,20 +2289,19 @@ func (a *Agent) paceFired(serial uint64) {
 }
 
 // restartDeferredHistory forgets where the deferred sweeps are, so they run
-// again, unless the last turn's cost says it is too soon. Then the evidence
-// stays noted and the restart happens when the wait ends: nothing is dropped.
+// again, at most once a minute: evidence is broad (any held message freed).
+// Inside the wait it stays noted and the restart happens when the wait ends.
 func (a *Agent) restartDeferredHistory(now time.Time) bool {
 	w := &a.convWork
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	wait := min(deferredSweepFactor*time.Duration(w.historyCost.Load()), deferredSweepMax)
-	if left := wait - now.Sub(w.sweepRestarted); a.pacedSync() && left > 0 {
+	if left := deferredSweepWait - now.Sub(w.sweepRestarted); a.pacedSync() && left > 0 {
 		w.sweepPending = true
 		w.due(convHistory)
 		a.kickAfter(left)
 		return false
 	}
-	w.historyDeferred = nil
+	w.restartSweeps()
 	w.sweepPending = false
 	w.sweepRestarted = now
 	return true

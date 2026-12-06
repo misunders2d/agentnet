@@ -697,6 +697,8 @@ func (a *Agent) historyStep(ctx context.Context) (more bool) {
 	}
 	rows, err := a.store.db.Query(`SELECT device, fingerprint, pos, state FROM history_jobs WHERE state IN ('running', 'done')`)
 	if err != nil {
+		a.Logf("own-device history: %v", err)
+		a.convWork.due(convHistory)
 		return false
 	}
 	type job struct {
@@ -707,11 +709,20 @@ func (a *Agent) historyStep(ctx context.Context) (more bool) {
 	for rows.Next() {
 		var j job
 		var pos string
-		if rows.Scan(&j.device, &j.fp, &pos, &j.state) == nil && json.Unmarshal([]byte(pos), &j.pos) == nil {
+		if err = rows.Scan(&j.device, &j.fp, &pos, &j.state); err != nil {
+			break
+		}
+		if json.Unmarshal([]byte(pos), &j.pos) == nil {
 			jobs = append(jobs, j)
 		}
 	}
+	err = errors.Join(err, rows.Err())
 	rows.Close()
+	if err != nil {
+		a.Logf("own-device history: %v", err)
+		a.convWork.due(convHistory)
+		return false
+	}
 	me, ok, err := a.store.selfPerson(a.Address)
 	if err != nil || !ok {
 		return false
@@ -720,7 +731,10 @@ func (a *Agent) historyStep(ctx context.Context) (more bool) {
 	for _, j := range jobs {
 		dev, ok := me.device(j.device)
 		if !ok || dev.Fingerprint() != j.fp {
-			a.store.db.Exec(`UPDATE history_jobs SET state = 'ended', updated_at = ? WHERE device = ?`, time.Now().Unix(), j.device)
+			if _, err := a.store.db.Exec(`UPDATE history_jobs SET state = 'ended', updated_at = ? WHERE device = ?`, time.Now().Unix(), j.device); err != nil {
+				a.Logf("ending history for %s: %v", j.device, err)
+				a.convWork.due(convHistory)
+			}
 			continue // no longer a device of this person
 		}
 		if !a.ownSyncReader(ctx, dev, "", checked) {

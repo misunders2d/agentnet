@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -253,6 +254,90 @@ func TestReadSyncBoundedBatchRecovery(t *testing.T) {
 	}
 	if refs != protocol.MaxReadRefs+1 {
 		t.Fatalf("batch lost exact references %d", refs)
+	}
+	// Every turn probes each mark's carrier by the state index alone, never
+	// its inline envelope, and so does the history seed.
+	for name, q := range map[string]string{"read marks": readMarksPending, "history seed": historySeedDeferred} {
+		args := []any{me.info.Person, false, phone.Self().Fingerprint(), me.info.Person, phone.Self().Fingerprint(), protocol.MaxReadRefs}
+		if name == "history seed" {
+			args = []any{phone.Self().Fingerprint()}
+		}
+		plan, err := w.alice.store.db.Query("EXPLAIN QUERY PLAN "+q, args...)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		var details []string
+		for plan.Next() {
+			var id, parent, unused int
+			var detail string
+			if err = plan.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			details = append(details, detail)
+		}
+		plan.Close()
+		all := strings.Join(details, "; ")
+		if strings.Contains(all, "SCAN o") || strings.Contains(all, "USING INDEX sqlite_autoindex_outbox_1") || !strings.Contains(all, "COVERING INDEX outbox_carrier_state") {
+			t.Fatalf("%s reads carrier rows: %s", name, all)
+		}
+	}
+	// Unchanged turns queue nothing more.
+	for i := 0; i < 2; i++ {
+		if more, err := w.alice.syncReadMarks(); err != nil || more {
+			t.Fatalf("unchanged turn %d: %v %v", i, more, err)
+		}
+	}
+	if n := count(t, w.alice, "outbox WHERE sub='read-sync'"); n != 2 {
+		t.Fatalf("unchanged turns queued carriers: %d", n)
+	}
+	// An expired carrier's marks come back, and only those.
+	var expired string
+	if err = w.alice.store.db.QueryRow(`SELECT id FROM outbox WHERE sub='read-sync' ORDER BY rowid LIMIT 1`).Scan(&expired); err != nil {
+		t.Fatal(err)
+	}
+	var lost int
+	if err = w.alice.store.db.QueryRow(`SELECT count(*) FROM read_mark_copies WHERE carrier=?`, expired).Scan(&lost); err != nil || lost == 0 {
+		t.Fatal(lost, err)
+	}
+	if _, err = w.alice.store.db.Exec(`UPDATE outbox SET state='expired' WHERE id=?`, expired); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.alice.syncReadMarks(); err != nil {
+		t.Fatal(err)
+	}
+	var resent string
+	if err = w.alice.store.db.QueryRow(`SELECT body FROM outbox WHERE sub='read-sync' ORDER BY rowid DESC LIMIT 1`).Scan(&resent); err != nil {
+		t.Fatal(err)
+	}
+	if r, e := protocol.ParseReadSync([]byte(resent)); e != nil || len(r.Refs) != lost {
+		t.Fatalf("expired carrier: resent %d of %d marks (%v)", len(r.Refs), lost, e)
+	}
+	// A newly linked reader gets every mark, though the first reader has them.
+	stop = runAgent(t, w.alice)
+	tablet, awaited, _ := linkPhone(t, w.alice, "read-tablet")
+	request := pendingLink(t, w.alice)
+	stop()
+	if err = w.alice.DecideLink(tctx(t), request.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if out := <-awaited; out.err != nil {
+		t.Fatal(out.err)
+	}
+	for i := 0; i < 4; i++ {
+		if _, err = w.alice.syncReadMarks(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var tabletRefs int
+	if err = w.alice.store.db.QueryRow(`SELECT count(*) FROM read_mark_copies WHERE recipient_fp=?`, tablet.Self().Fingerprint()).Scan(&tabletRefs); err != nil {
+		t.Fatal(err)
+	}
+	var marks int
+	if err = w.alice.store.db.QueryRow(`SELECT count(*) FROM read_marks WHERE owner=?`, me.info.Person).Scan(&marks); err != nil {
+		t.Fatal(err)
+	}
+	if tabletRefs != marks {
+		t.Fatalf("newly linked reader got %d of %d marks", tabletRefs, marks)
 	}
 }
 

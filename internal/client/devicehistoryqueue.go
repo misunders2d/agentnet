@@ -61,12 +61,68 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 		return false, err
 	}
 	defer release()
+	return a.deviceHistoryPageLocked(dev, archive)
+}
+
+// deviceHistorySeal is one copy sealed ahead of its page.
+type deviceHistorySeal struct {
+	in  envelope.Inner
+	env envelope.Envelope
+}
+
+// deviceHistoryPrepared, set only by tests, runs after a page's copies are
+// sealed on the reader and before its writer transaction begins.
+var deviceHistoryPrepared func()
+
+// deviceHistoryCommitted, set only by tests, reports how many of a committed
+// page's copies were sealed ahead and how many inside its transaction.
+var deviceHistoryCommitted func(reused, inline int)
+
+// deviceHistoryPageLocked runs one page under the spool lock. Sealing needs
+// no writer, so a first pass on the reader seals the copies the page will
+// probably queue. The page itself then
+// selects, projects and writes in one writer transaction as before, and takes
+// a sealed copy only for the exact payload it builds there for the same
+// device and key; it seals anything else itself.
+func (a *Agent) deviceHistoryPageLocked(dev identity.Public, archive bool) (bool, error) {
+	seals := map[string]deviceHistorySeal{}
+	a.deviceHistoryPass(a.store.db, nil, nil, dev, archive, seals) // only its seals are used
+	if deviceHistoryPrepared != nil {
+		deviceHistoryPrepared()
+	}
+	// Prepared before the transaction: the writer is one connection.
+	hot := map[string]*sql.Stmt{}
+	for _, q := range []string{deviceHistoryMetadataUpsert, deviceHistoryLedgerUpsert, deviceHistoryPendingAdd, deviceHistoryPendingDrop} {
+		hot[q] = a.store.db.hot(q)
+	}
 	tx, err := a.store.db.Begin()
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	if err = historyRecoveryCurrent(tx, a.Self(), dev); err != nil {
+	return a.deviceHistoryPass(tx, tx, hot, dev, archive, seals)
+}
+
+// A page's repeated writes, prepared once on the writer (storeDB.hot).
+const (
+	deviceHistoryLedgerUpsert = `INSERT INTO device_history_copies VALUES(?,?,?,?,?) ON CONFLICT(recipient_fp,author,id) DO UPDATE SET carrier=excluded.carrier`
+	deviceHistoryPendingAdd   = `INSERT OR IGNORE INTO device_history_pending VALUES(?,?,?)`
+	deviceHistoryPendingDrop  = `DELETE FROM device_history_pending WHERE recipient_fp=? AND storage=? AND id=?`
+)
+
+// deviceHistoryPass reads through tx and writes through w. Without w it is
+// the sealing pass: it writes nothing and only adds what it seals to seals.
+func (a *Agent) deviceHistoryPass(tx dbq, w *sql.Tx, hot map[string]*sql.Stmt, dev identity.Public, archive bool, seals map[string]deviceHistorySeal) (bool, error) {
+	write := func(query string, args ...any) error {
+		if w == nil {
+			return nil
+		}
+		_, e := execHot(w, hot[query], query, args...)
+		return e
+	}
+	var reused, inline int
+	err := historyRecoveryCurrent(tx, a.Self(), dev)
+	if err != nil {
 		return false, err
 	}
 	if err = currentDeliveryRecipient(tx, dev.Address, dev.Fingerprint()); err != nil {
@@ -87,7 +143,7 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 	err = tx.QueryRow(`SELECT older,tail FROM device_history_jobs WHERE device=? AND fingerprint=?`, dev.Address, dev.Fingerprint()).Scan(&older, &tail)
 	if errors.Is(err, sql.ErrNoRows) {
 		older, tail = ceiling+1, ceiling
-		if _, err = tx.Exec(`INSERT INTO device_history_jobs VALUES(?,?,?,?)`, dev.Address, dev.Fingerprint(), older, tail); err != nil {
+		if err = write(`INSERT INTO device_history_jobs VALUES(?,?,?,?)`, dev.Address, dev.Fingerprint(), older, tail); err != nil {
 			return false, err
 		}
 	} else if err != nil {
@@ -216,8 +272,10 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 		if e = a.deviceHistoryBinding(tx, r); e != nil {
 			return e
 		}
-		if e = storeDeviceHistoryMetadata(tx, r); e != nil {
-			return e
+		if w != nil {
+			if e = storeDeviceHistoryMetadata(w, r, hot[deviceHistoryMetadataUpsert]); e != nil {
+				return e
+			}
 		}
 		hash := deviceHistoryHash(r)
 		var prevHash, carrier, state string
@@ -270,20 +328,33 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 		if _, e = protocol.ParseDeviceHistory(body); e != nil {
 			return errors.Join(errDeviceHistoryBlocked, e)
 		}
-		in := envelope.Inner{V: envelope.Version2, ID: protocol.NewID(), From: a.Address, To: dev.Address, TS: time.Now().Unix(), Kind: envelope.KindMessage, Sub: envelope.SubDeviceHistory, Replica: true, Body: string(body)}
-		recipient, e := dev.Recipient()
-		if e != nil {
+		// A copy sealed ahead is taken once, and only for this exact payload
+		// to this exact device key.
+		sealKey := dev.Address + "\x00" + dev.Fingerprint() + "\x00" + string(body)
+		sealed, ok := seals[sealKey]
+		if ok && w != nil {
+			delete(seals, sealKey)
+			reused++
+		} else {
+			sealed.in = envelope.Inner{V: envelope.Version2, ID: protocol.NewID(), From: a.Address, To: dev.Address, TS: time.Now().Unix(), Kind: envelope.KindMessage, Sub: envelope.SubDeviceHistory, Replica: true, Body: string(body)}
+			recipient, e := dev.Recipient()
+			if e != nil {
+				return e
+			}
+			if sealed.env, e = envelope.Seal(sealed.in, a.id.Sign, recipient); e != nil {
+				return e
+			}
+			if w == nil {
+				seals[sealKey] = sealed
+			} else {
+				inline++
+			}
+		}
+		copies = append(copies, outCopy{env: sealed.env, in: sealed.in, state: stateQueued, required: protocol.CapDeviceHistory, recipientFP: dev.Fingerprint()})
+		if e = write(deviceHistoryLedgerUpsert, dev.Fingerprint(), r.item.FromKey, r.id, hash, sealed.env.ID); e != nil {
 			return e
 		}
-		env, e := envelope.Seal(in, a.id.Sign, recipient)
-		if e != nil {
-			return e
-		}
-		copies = append(copies, outCopy{env: env, in: in, state: stateQueued, required: protocol.CapDeviceHistory, recipientFP: dev.Fingerprint()})
-		if _, e = tx.Exec(`INSERT INTO device_history_copies VALUES(?,?,?,?,?) ON CONFLICT(recipient_fp,author,id) DO UPDATE SET carrier=excluded.carrier`, dev.Fingerprint(), r.item.FromKey, r.id, hash, env.ID); e != nil {
-			return e
-		}
-		if _, e = tx.Exec(`DELETE FROM device_history_pending WHERE recipient_fp=? AND storage=? AND id=?`, dev.Fingerprint(), ref.storage, ref.id); e != nil {
+		if e = write(deviceHistoryPendingDrop, dev.Fingerprint(), ref.storage, ref.id); e != nil {
 			return e
 		}
 		done[key] = true
@@ -297,7 +368,7 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 				return false, err
 			}
 			if full && !live {
-				if _, err = tx.Exec(`INSERT OR IGNORE INTO device_history_pending VALUES(?,?,?)`, dev.Fingerprint(), ref.storage, ref.id); err != nil {
+				if err = write(deviceHistoryPendingAdd, dev.Fingerprint(), ref.storage, ref.id); err != nil {
 					return false, err
 				}
 				continue
@@ -308,10 +379,10 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 			if !errors.Is(e, errDeviceHistoryBlocked) && !errors.Is(e, ErrGroupContextPending) {
 				return false, e
 			}
-			if _, err = tx.Exec(`INSERT OR IGNORE INTO device_history_pending VALUES(?,?,?)`, dev.Fingerprint(), ref.storage, ref.id); err != nil {
+			if err = write(deviceHistoryPendingAdd, dev.Fingerprint(), ref.storage, ref.id); err != nil {
 				return false, err
 			}
-		} else if _, err = tx.Exec(`DELETE FROM device_history_pending WHERE recipient_fp=? AND storage=? AND id=?`, dev.Fingerprint(), ref.storage, ref.id); err != nil {
+		} else if err = write(deviceHistoryPendingDrop, dev.Fingerprint(), ref.storage, ref.id); err != nil {
 			return false, err
 		}
 		if live {
@@ -319,6 +390,9 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 				copies[i].live = true
 			}
 		}
+	}
+	if w == nil {
+		return false, nil
 	}
 	if err = historyRecoveryCurrent(tx, a.Self(), dev); err != nil {
 		return false, err
@@ -330,18 +404,21 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 			}
 		}
 	}
-	if err = insertCopies(tx, copies); err != nil {
+	if err = insertCopies(w, copies); err != nil {
 		return false, err
 	}
-	if _, err = tx.Exec(`UPDATE device_history_jobs SET older=?,tail=? WHERE device=? AND fingerprint=?`, older, tail, dev.Address, dev.Fingerprint()); err != nil {
+	if err = write(`UPDATE device_history_jobs SET older=?,tail=? WHERE device=? AND fingerprint=?`, older, tail, dev.Address, dev.Fingerprint()); err != nil {
 		return false, err
 	}
-	if err = a.store.done(tx.Commit()); err != nil {
+	if err = a.store.done(w.Commit()); err != nil {
 		return false, err
 	}
 	a.convWork.mu.Lock()
 	a.convWork.historyDeferred["direct/"+dev.Fingerprint()] = sweep
 	a.convWork.mu.Unlock()
+	if deviceHistoryCommitted != nil {
+		deviceHistoryCommitted(reused, inline)
+	}
 	return tail < ceiling || !full && (older != 0 || !sweep.done), nil
 }
 

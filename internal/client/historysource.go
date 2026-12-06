@@ -121,9 +121,11 @@ func (a *Agent) historySourceRowsMode(q dbq, own bool, filter, order string, lim
 		params = append(params, a.Self().Fingerprint())
 	}
 	params = append(append(params, args...), limit, limit)
+	// Query and scan failures here are store failures (storeRead), also when
+	// a dependency's rows are read: they abort a catch-up page, never defer.
 	picked, err := q.Query(narrow, params...)
 	if err != nil {
-		return nil, err
+		return nil, storeRead(err)
 	}
 	type key struct{ dir, id string }
 	rank := map[key]int{}
@@ -132,7 +134,7 @@ func (a *Agent) historySourceRowsMode(q dbq, own bool, filter, order string, lim
 		var k key
 		if err = picked.Scan(&k.dir, &k.id); err != nil {
 			picked.Close()
-			return nil, err
+			return nil, storeRead(err)
 		}
 		if _, seen := rank[k]; !seen {
 			rank[k] = len(rank)
@@ -140,7 +142,7 @@ func (a *Agent) historySourceRowsMode(q dbq, own bool, filter, order string, lim
 		}
 	}
 	if err = errors.Join(picked.Err(), picked.Close()); err != nil || len(ids) == 0 {
-		return nil, err
+		return nil, storeRead(err)
 	}
 	betweenHistoryPickAndRead()
 	in := "?" + strings.Repeat(",?", len(ids)-1)
@@ -159,7 +161,7 @@ func (a *Agent) historySourceRowsMode(q dbq, own bool, filter, order string, lim
 	params = append(params, ids...)
 	rows, err := q.Query(query, params...)
 	if err != nil {
-		return nil, err
+		return nil, storeRead(err)
 	}
 	defer rows.Close()
 	var items []historySourceRow
@@ -168,7 +170,7 @@ func (a *Agent) historySourceRowsMode(q dbq, own bool, filter, order string, lim
 		var target, refID, refFP, topicEvent string
 		in := &it.in
 		if err := rows.Scan(&it.conv, &it.pos.Ms, &in.ID, &it.dir, &in.From, &it.key, &in.TS, &in.Kind, &in.Body, &in.ReplyTo, &in.Status, &in.Sub, &in.Origin, &in.Emotion, &target, &in.PID, &in.LID, &refID, &refFP, &in.AgentID, &in.Quote, &in.Topic, &topicEvent, &in.TopicDone, &it.arrival, &it.outseq); err != nil {
-			return nil, err
+			return nil, storeRead(err)
 		}
 		if topicEvent != "" {
 			if err := json.Unmarshal([]byte(topicEvent), &in.TopicEvent); err != nil {
@@ -191,7 +193,7 @@ func (a *Agent) historySourceRowsMode(q dbq, own bool, filter, order string, lim
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, storeRead(err)
 	}
 	// A caller's own transaction may change rows between the two statements;
 	// a short page would end a snapshot early, so fail and let it retry.
@@ -231,7 +233,7 @@ func historyVia(q dbq, it historySourceRow) (string, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return via, err
+	return via, storeRead(err)
 }
 
 func (a *Agent) prepareHistorySource(dev identity.Public, it historySourceRow) (*outCopy, error) {
@@ -400,7 +402,7 @@ func (a *Agent) historySourceItem(q dbq, it historySourceRow) (HistoryItem, erro
 	}
 	var topicEvent string
 	if err := q.QueryRow("SELECT coalesce(quote,''),coalesce(topic,''),coalesce(topic_event,''),topic_done FROM "+messages+" WHERE id=?", it.in.ID).Scan(&it.in.Quote, &it.in.Topic, &topicEvent, &it.in.TopicDone); err != nil {
-		return HistoryItem{}, err
+		return HistoryItem{}, storeRead(err)
 	}
 	it.in.TopicEvent = nil
 	if topicEvent != "" {
@@ -410,20 +412,20 @@ func (a *Agent) historySourceItem(q dbq, it historySourceRow) (HistoryItem, erro
 	}
 	rows, err := q.Query("SELECT name,size,sha256 FROM "+table+" WHERE message_id=? ORDER BY rowid", it.in.ID)
 	if err != nil {
-		return HistoryItem{}, err
+		return HistoryItem{}, storeRead(err)
 	}
 	for rows.Next() {
 		var att envelope.Attachment
 		if err = rows.Scan(&att.Name, &att.Size, &att.SHA256); err != nil {
 			rows.Close()
-			return HistoryItem{}, err
+			return HistoryItem{}, storeRead(err)
 		}
 		it.in.Attachments = append(it.in.Attachments, att)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return HistoryItem{}, err
+		return HistoryItem{}, storeRead(err)
 	}
 	it.in.Followup, err = storedRequestFollowup(q, it.dir, it.in.ID)
 	if err != nil {

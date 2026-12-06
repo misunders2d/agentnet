@@ -97,6 +97,14 @@ func ownSyncAuthority(q dbq, r protocol.ReadSync, from, fromFP, to, toFP string,
 	return nil
 }
 
+// readMarksPending is one reader's next batch of marks with no usable
+// carrier. It runs per reader on every sync turn, so each carrier probe reads
+// the state index only, never the carrier's envelope (outbox_carrier_state).
+// An expired carrier or a newly linked reader has no usable carrier, so its
+// marks come back here without any extra bookkeeping.
+const readMarksPending = `SELECT m.conv AS conv,m.fingerprint AS fingerprint,m.lid AS lid,m.state,m.revision,m.writer,0 AS priority FROM attention_marks m WHERE m.owner=? AND NOT ? AND NOT EXISTS(SELECT 1 FROM attention_mark_copies c JOIN outbox o INDEXED BY outbox_carrier_state ON o.id=c.carrier WHERE c.owner=m.owner AND c.recipient_fp=? AND c.conv=m.conv AND c.fingerprint=m.fingerprint AND c.lid=m.lid AND c.revision=m.revision AND c.writer=m.writer AND o.state IN ('queued','waiting','custody','delivered','quarantined'))
+ UNION ALL SELECT r.conv,r.fingerprint,r.lid,'',0,'',1 FROM read_marks r WHERE r.owner=? AND NOT EXISTS(SELECT 1 FROM read_mark_copies c JOIN outbox o INDEXED BY outbox_carrier_state ON o.id=c.carrier WHERE c.owner=r.owner AND c.recipient_fp=? AND c.conv=r.conv AND c.fingerprint=r.fingerprint AND c.lid=r.lid AND o.state IN ('queued','waiting','custody','delivered','quarantined')) ORDER BY priority,conv,fingerprint,lid LIMIT ?`
+
 func (a *Agent) syncReadMarks() (bool, error) {
 	release, err := lockfile.Wait(a.spoolLockPath())
 	if err != nil {
@@ -137,8 +145,7 @@ func (a *Agent) syncReadMarks() (bool, error) {
 		// are the reconciliation marker. Quarantine retains that exact encrypted
 		// carrier for receiver recovery; resealing the same full batch would
 		// make convSync immediately schedule it forever.
-		rows, e := a.store.db.Query(`SELECT m.conv AS conv,m.fingerprint AS fingerprint,m.lid AS lid,m.state,m.revision,m.writer,0 AS priority FROM attention_marks m WHERE m.owner=? AND NOT ? AND NOT EXISTS(SELECT 1 FROM attention_mark_copies c JOIN outbox o ON o.id=c.carrier WHERE c.owner=m.owner AND c.recipient_fp=? AND c.conv=m.conv AND c.fingerprint=m.fingerprint AND c.lid=m.lid AND c.revision=m.revision AND c.writer=m.writer AND o.state IN ('queued','waiting','custody','delivered','quarantined'))
- UNION ALL SELECT r.conv,r.fingerprint,r.lid,'',0,'',1 FROM read_marks r WHERE r.owner=? AND NOT EXISTS(SELECT 1 FROM read_mark_copies c JOIN outbox o ON o.id=c.carrier WHERE c.owner=r.owner AND c.recipient_fp=? AND c.conv=r.conv AND c.fingerprint=r.fingerprint AND c.lid=r.lid AND o.state IN ('queued','waiting','custody','delivered','quarantined')) ORDER BY priority,conv,fingerprint,lid LIMIT ?`, me.info.Person, attentionPending, dev.Fingerprint(), me.info.Person, dev.Fingerprint(), protocol.MaxReadRefs)
+		rows, e := a.store.db.Query(readMarksPending, me.info.Person, attentionPending, dev.Fingerprint(), me.info.Person, dev.Fingerprint(), protocol.MaxReadRefs)
 		if e != nil {
 			return false, e
 		}
