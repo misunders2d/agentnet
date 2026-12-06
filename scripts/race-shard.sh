@@ -27,8 +27,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 shard=${1:-}
 count=${2:-28}
-if ! [[ "$count" =~ ^[1-9][0-9]*$ ]] ||
-   ! [[ "$shard" =~ ^(pkgs|others)$ || "$shard" =~ ^(client|cmd|ui)-(0|[1-9][0-9]*)$ ]]; then
+# At most four digits each, so the arithmetic below cannot overflow.
+if ! [[ "$count" =~ ^[1-9][0-9]{0,3}$ ]] ||
+   ! [[ "$shard" =~ ^(pkgs|others)$ || "$shard" =~ ^(client|cmd|ui)-(0|[1-9][0-9]{0,3})$ ]]; then
 	echo 'usage: race-shard.sh pkgs|others|client-K|cmd-0|cmd-1|ui-0|ui-1|ui-2 [positive client COUNT]' >&2
 	exit 2
 fi
@@ -68,24 +69,34 @@ run_pkgs() {
 }
 
 run_client() {
-	local k=$1 n=$2 bin=${AGENTNET_RACE_CLIENT_BIN:-} pkg list assignment problems tests pattern watchdog
-	if [ -z "$bin" ]; then
-		build_dir=$(mktemp -d)
-		trap 'rm -rf -- "$build_dir"' EXIT
-		bin=$build_dir/client.test
-		go test -race -c -o "$bin" ./internal/client
+	local k=$1 n=$2 bin=${AGENTNET_RACE_CLIENT_BIN:-} pkg list assignment problems tests pattern watchdog direct=1
+	# The prebuilt binary needs an outer watchdog (GNU timeout). Where there is
+	# none (stock macOS), go test lists and runs instead, with its own deadline.
+	if ! command -v timeout >/dev/null; then
+		direct=0
+		echo "race client: no timeout command; running through go test" >&2
 	fi
-	[[ $bin = /* ]] || bin=$PWD/$bin
-	test -x "$bin" || { echo "race client binary $bin is not executable" >&2; exit 1; }
-	pkg=$(go list ./internal/client)
-	# What go test gives the binary: $GOROOT/bin first on PATH, and an outer
-	# deadline of the 600-second bound plus one minute (SIGQUIT, then kill
-	# five seconds later). Listing gets the same deadline, so a hang in test
-	# discovery cannot outlive it.
-	PATH="$(go env GOROOT)/bin:$PATH"
-	export PATH
-	watchdog=(timeout -s QUIT -k 5s 660s)
-	list=$(cd internal/client && "${watchdog[@]}" "$bin" -test.list '.*' </dev/null)
+	if (( direct )); then
+		if [ -z "$bin" ]; then
+			build_dir=$(mktemp -d)
+			trap 'rm -rf -- "$build_dir"' EXIT
+			bin=$build_dir/client.test
+			go test -race -c -o "$bin" ./internal/client
+		fi
+		[[ $bin = /* ]] || bin=$PWD/$bin
+		test -x "$bin" || { echo "race client binary $bin is not executable" >&2; exit 1; }
+		pkg=$(go list ./internal/client)
+		# What go test gives the binary: $GOROOT/bin first on PATH, and an outer
+		# deadline of the 600-second bound plus one minute (SIGQUIT, then kill
+		# five seconds later). Listing gets the same deadline, so a hang in test
+		# discovery cannot outlive it.
+		PATH="$(go env GOROOT)/bin:$PATH"
+		export PATH
+		watchdog=(timeout -s QUIT -k 5s 660s)
+		list=$(cd internal/client && "${watchdog[@]}" "$bin" -test.list '.*' </dev/null)
+	else
+		list=$(go test -race -timeout 600s -list '.*' ./internal/client)
+	fi
 	list=$(grep -E '^(Test|Example|Fuzz)' <<<"$list" || true)
 	# Each name becomes part of a -test.run regexp: only whole Go identifiers.
 	problems=$(grep -vE '^(Test|Example|Fuzz)[A-Za-z0-9_]*$' <<<"$list" || true)
@@ -133,8 +144,12 @@ run_client() {
 	# package directory, stdin empty, $GOROOT/bin on PATH, under the outer
 	# deadline, with test2json's events. Client stores start from a
 	# copy of the fresh schema and say how many (internal/client/freshschema_test.go).
-	(cd internal/client && AGENTNET_TEST_SCHEMA_IMAGE=1 go tool test2json -t -p "$pkg" \
-		"${watchdog[@]}" "$bin" -test.v=test2json -test.paniconexit0 -test.count=1 -test.timeout=600s -test.run "$pattern" </dev/null)
+	if (( direct )); then
+		(cd internal/client && AGENTNET_TEST_SCHEMA_IMAGE=1 go tool test2json -t -p "$pkg" \
+			"${watchdog[@]}" "$bin" -test.v=test2json -test.paniconexit0 -test.count=1 -test.timeout=600s -test.run "$pattern" </dev/null)
+	else
+		AGENTNET_TEST_SCHEMA_IMAGE=1 go test -race -json -count=1 -timeout 600s -run "$pattern" ./internal/client
+	fi
 }
 
 case $shard in

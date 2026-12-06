@@ -127,7 +127,12 @@ func buildTagCLI(t *testing.T, tag string) string {
 	}
 	// Archives have no VCS metadata; the resolved tag commit identifies the source.
 	flags := []string{"-buildvcs=false", "-trimpath", "-ldflags", stampFlags(tag)}
-	flagsSum := sha256.Sum256([]byte(strings.Join(append(flags, "GOFLAGS="+os.Getenv("GOFLAGS")), "\x00")))
+	// Effective GOFLAGS, including any set with go env -w.
+	goflags, err := exec.Command("go", "env", "GOFLAGS").Output()
+	if err != nil {
+		t.Fatalf("go env GOFLAGS: %v", err)
+	}
+	flagsSum := sha256.Sum256([]byte(strings.Join(append(flags, "GOFLAGS="+strings.TrimSpace(string(goflags))), "\x00")))
 	key := fmt.Sprintf("%s-%s-%s-%s-%s-%x", tag, commit[:12], runtime.Version(), runtime.GOOS, runtime.GOARCH, flagsSum[:6])
 	bin := filepath.Join(cache, key, name)
 	if _, err := os.Stat(bin); err == nil {
