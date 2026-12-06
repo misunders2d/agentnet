@@ -162,8 +162,19 @@ jobs:
               export AGENTNET_LATENCY_EVIDENCE="$evidence/browser-$mode-$suites.png"
               export AGENTNET_LATENCY_ENGINES=chromium,firefox,webkit
               export AGENTNET_LATENCY_VIEWPORTS=1440x960,390x844
-              if ! go test ./internal/ui -run '^TestUIResponsivenessRendered$' -count=1 -timeout 600s -v 2>&1 | tee "$evidence/browser-$mode-$suites.log"; then failed=1; fi
+              # The held-write pass runs once per mode below, not once per group.
+              if ! AGENTNET_LATENCY_HELD=separate go test ./internal/ui -run '^TestUIResponsivenessRendered$' -count=1 -timeout 600s -v 2>&1 | tee "$evidence/browser-$mode-$suites.log"; then failed=1; fi
             done
+            # Required once per OS and mode, also for focused workloads: every
+            # write held 1100 ms (suites actions,outbox), same engines and viewports.
+            held_log="$evidence/browser-$mode-held-writes.log"
+            if ! AGENTNET_LATENCY_HELD=only AGENTNET_LATENCY_ENGINES=chromium,firefox,webkit AGENTNET_LATENCY_VIEWPORTS=1440x960,390x844 \
+              go test ./internal/ui -run '^TestUIResponsivenessRendered$' -count=1 -timeout 600s -v 2>&1 | tee "$held_log"; then failed=1; fi
+            # A skip or "no tests to run" also exits 0: only its PASS line counts.
+            if ! grep -q -- '--- PASS: TestUIResponsivenessRendered/held-writes ' "$held_log"; then
+              echo "held-write pass did not pass in mode $mode" >&2
+              failed=1
+            fi
           done
           exit "$failed"
       - name: retain interaction timings and screenshots

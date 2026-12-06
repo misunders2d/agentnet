@@ -2,7 +2,6 @@ package client
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -498,12 +497,7 @@ func TestP6FixOutsideAdmissionAndRemovalRights(t *testing.T) {
 }
 
 func TestP6FixLocalAndNestedHarnessUseRealCLI(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "agentnet")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", bin, "./cmd/agentnet")
-	build.Dir = "../.."
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("CLI build: %v %s", err, out)
-	}
+	bin := agentnetCLI(t)
 	stub := installAgentStub(t)
 	w, _, packet, _ := groupTurnsFixture(t)
 	conv := packet.State.Conv
