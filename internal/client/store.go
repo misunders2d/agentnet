@@ -1451,7 +1451,6 @@ type job struct {
 	AgentID  string
 	Executor *ExecutorStamp
 	Receiver *ReplyReceiverBinding // explicit local continuation, separate from wire author
-	asBuilt  bool                  // its last preparation: handed over as built (promptcheck.go)
 
 	// A request to this device's agent in a DM (agentjob.go).
 	OwnHumanRequest  bool   // implicit current own-human approval, captured only for this run

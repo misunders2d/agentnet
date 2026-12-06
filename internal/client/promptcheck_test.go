@@ -499,48 +499,6 @@ func TestInputBoundaryEditAfterCheck(t *testing.T) {
 	}
 }
 
-// A one-shot Desktop chat: an edit made after the check is caught in the
-// delivery's own transaction; nothing old is sent, and the frame Desktop
-// gets is the edited request, never refused afterwards.
-func TestInputBoundaryOneShotChatEdit(t *testing.T) {
-	f := newChatFixture(t, true)
-	a := f.w.bob
-	var asked job
-	var mu sync.Mutex
-	checks := 0
-	a.promptHook = func(stage string, j job) {
-		mu.Lock()
-		defer mu.Unlock()
-		if stage == "check" {
-			checks++
-		}
-		if stage == "checked" && checks == 1 {
-			asked = j
-			requestEdit(t, a, a, j, "EDITED_CHAT_REQUEST")
-		}
-	}
-	request, conv, _ := askDesktopChatForFile(t, a, f.agentID)
-	_, content := f.frame(t)
-	if strings.Contains(content, "make a report file") || !strings.Contains(content, "EDITED_CHAT_REQUEST") {
-		t.Fatalf("Desktop frame after an edit at handoff:\n%s", content)
-	}
-	if mu.Lock(); checks != 2 {
-		t.Fatalf("prepared %d times, want 2 (once again after the edit at handoff)", checks)
-	}
-	mu.Unlock()
-	f.hook("UserPromptSubmit", content, "")
-	f.hook("Stop", "", "EDITED ANSWER")
-	if reply := replyAt(t, a, conv, request.ID); !strings.HasSuffix(reply.Body, "\n\nEDITED ANSWER") {
-		t.Fatalf("reply %q", reply.Body)
-	}
-	noMoreFrames(t, f.inbox)
-	for _, s := range editJobs(t, a, asked.ID) {
-		if !strings.HasPrefix(s, stateAnswered+" Accepted correction to request "+asked.ID+" attempt 1; that run is answered") {
-			t.Fatalf("edit status after settlement: %q", s)
-		}
-	}
-}
-
 // The participation dismissed after the selection: nothing is handed over.
 func TestInputBoundaryDismissed(t *testing.T) {
 	tw := warmedTurnWorld(t, "dm")

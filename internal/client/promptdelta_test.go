@@ -1,12 +1,16 @@
 package client
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
 // Fix 5 of the #121 review: for each change since a warm session's last
@@ -216,4 +220,63 @@ func TestWarmDeltaOwnDeviceHelperFollowsLiveTurns(t *testing.T) {
 		}
 	}
 	assertWithinFull(t, server, asked, p)
+}
+
+// A row given in an earlier turn whose author verification is cleared in
+// place no longer counts as supplied to the warm session: moving it is
+// refused, as for a cold build, while a row still eligible stays supplied.
+func TestWarmCarriedRefsRevalidated(t *testing.T) {
+	tw := warmedTurnWorld(t, "dm", "GIVEN_THEN_UNVERIFIED", "GIVEN_STILL_VERIFIED")
+	for _, a := range []*Agent{tw.host, tw.asker} {
+		addCapSuccessor(t, a, protocol.CapAgentOrganization)
+	}
+	flipped := hostLID(t, tw.host, tw.conv, "GIVEN_THEN_UNVERIFIED")
+	kept := hostLID(t, tw.host, tw.conv, "GIVEN_STILL_VERIFIED")
+	var keptFP string
+	if err := tw.host.store.db.QueryRow(`SELECT verified_by FROM inbox WHERE conv=? AND lid=?`, tw.conv, kept).Scan(&keptFP); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.host.store.db.Exec(`UPDATE inbox SET claimed_fp=verified_by, verified_by=NULL WHERE conv=? AND lid=?`, tw.conv, flipped); err != nil {
+		t.Fatal(err)
+	}
+	tw.say(t, "LINE_AFTER_FLIP", "")
+	var mu sync.Mutex
+	var moveErr error
+	var asked job
+	tw.host.promptHook = func(stage string, j job) {
+		if stage != "checked" || !strings.Contains(j.Body, "SECOND_TURN") {
+			return
+		}
+		var attempt int
+		if err := tw.host.store.db.QueryRow(`SELECT attempts FROM inbox WHERE id=?`, j.ID).Scan(&attempt); err != nil {
+			t.Error(err)
+			return
+		}
+		_, err := tw.host.OrganizeAgentTopic(tctx(t), j.ID, attempt, TopicOrganizationRequest{IDs: []string{flipped}, New: true, Title: "Moved"})
+		mu.Lock()
+		moveErr, asked = err, j
+		mu.Unlock()
+	}
+	convAsk(t, tw.asker, tw.conv, tw.pid, "SECOND_TURN")
+	mu.Lock()
+	defer mu.Unlock()
+	if asked.ID == "" {
+		t.Fatal("the turn was never checked")
+	}
+	// The scope check (agentOrganizationRefScope) refuses it too; the
+	// supplied refs must also no longer list it, as a cold build would not.
+	if moveErr == nil {
+		t.Fatal("a row no longer eligible was moved")
+	}
+	var raw string
+	var captured admittedAgentContext
+	if err := tw.host.store.db.QueryRow(`SELECT agent_context FROM inbox WHERE id=?`, asked.ID).Scan(&raw); err != nil || json.Unmarshal([]byte(raw), &captured) != nil {
+		t.Fatalf("agent context: %v", err)
+	}
+	if slices.ContainsFunc(captured.Refs, func(r protocol.GrantRef) bool { return r.LID == flipped }) {
+		t.Fatalf("a row no longer eligible is still supplied: %+v", captured.Refs)
+	}
+	if !slices.Contains(captured.Refs, protocol.GrantRef{LID: kept, Fingerprint: keptFP}) {
+		t.Fatalf("an eligible earlier row dropped from the supplied refs: %+v", captured.Refs)
+	}
 }

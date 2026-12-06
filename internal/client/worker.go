@@ -379,7 +379,6 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 		return &promptRetry{plan: plan, cold: cold, body: body, n: retry.count() + 1}
 	}
 	final := retry.count() >= promptRebuilds // handed over as built
-	j.asBuilt = final
 	if retry != nil {
 		plan = retry.plan // the first preparation's plan (runJobOnce)
 	} else {
@@ -520,8 +519,12 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 			cancel()
 			<-watchDone
 			_, text, _ := currentRequestEdit(a.store.db, j.ID)
-			a.Logf("%s %s: prompt prepared again before handoff (%d of %d): %s", j.Kind, j.ID, retry.count()+1, promptRebuilds, chatEdited)
-			return again(false, text) // nothing was sent: prepared again from the edit
+			next := again(false, text) // nothing was sent: prepared again from the edit
+			if final {
+				next.n-- // a person's edit, paced by them: Desktop never gets the old body
+			}
+			a.Logf("%s %s: prompt prepared again before handoff (%d of %d): %s", j.Kind, j.ID, next.n, promptRebuilds, chatEdited)
+			return next
 		}
 		if out.answer != "" {
 			first() // Only the correlated answer is exposed by Desktop.

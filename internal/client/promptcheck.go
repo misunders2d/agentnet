@@ -27,7 +27,9 @@ import (
 // Anything changed prepares the turn again (runJob), at most promptRebuilds
 // times; the last preparation is the full prompt, handed over as built (a
 // turn is never failed by this bookkeeping). The request edit the prompt
-// gives is marked carried only when the check passes.
+// gives is marked carried only when the check passes. A one-shot chat checks
+// for a newer edit again in its delivery transaction, the last preparation
+// included, and prepares again from it: Desktop never gets an old body.
 //
 // Known limit: a row that was not selected and becomes eligible later, by
 // an update in place, can be left out of a warm turn that a full build
@@ -290,7 +292,7 @@ const chatEdited = "the request was edited while it was being handed over"
 // editedSince reports, in the transaction that hands j over, whether its
 // request has a newer revision than the prompt gives.
 func editedSince(q dbq, j job) bool {
-	if !editable(j) || j.asBuilt {
+	if !editable(j) {
 		return false
 	}
 	_, text, err := currentRequestEdit(q, j.ID)
