@@ -364,13 +364,62 @@ func TestCodexChatRerunAfterSupersededSettlesDeliveredEdit(t *testing.T) {
 	}
 }
 
-// Codex round 8: a delivery made before the upgrade (its row records no
-// edit) whose rerun takes over the chat's answer settles the edit an
-// earlier attempt carried, as releases did, unless a newer revision
-// arrived since.
+// legacyUpgrade leaves request's delivery row as the upgrade's schema step
+// does (no edit recorded). With claimNewer (revision 2 arrived after the
+// delivery), a pre-upgrade rerun (attempt 2) carries revision 2 at its claim
+// and the daemon stops before it sends anything, as releases before the
+// handoff carry did.
+func legacyUpgrade(t *testing.T, host *Agent, table, request string, claimNewer bool) {
+	t.Helper()
+	if _, err := host.store.db.Exec(`UPDATE `+table+` SET edit=NULL WHERE request=?`, request); err != nil {
+		t.Fatal(err)
+	}
+	if !claimNewer {
+		return
+	}
+	tx, err := host.store.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	edit, _, err := currentRequestEdit(tx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`UPDATE inbox SET attempts=2,state=? WHERE id=?`, stateRunning, request); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := carryEditIn(tx, request, edit, 2); err != nil || n != 1 {
+		t.Fatalf("pre-upgrade claim carry: %d %v", n, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.endJob(request, stateInterrupt, "the daemon stopped while this was running", 2); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// noEditAnswered fails if any of request's edit jobs ended answered.
+func noEditAnswered(t *testing.T, a *Agent, request string) {
+	t.Helper()
+	var n int64
+	if err := a.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE sub=? AND reply_to=? AND state=?`, requestEditJob, request, stateAnswered).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("an edit settled from a legacy delivery: %q", editJobs(t, a, request))
+	}
+}
+
+// Codex rounds 8–9: a Claude chat delivery made before the upgrade (its row
+// records no edit) is taken over by the rerun, which settles no revision:
+// which one that chat got is unknown. In Codex's case Desktop got revision
+// 1 and a pre-upgrade rerun carried revision 2 at its claim; revision 1's
+// reply must not mark revision 2 answered.
 func TestClaudeChatRerunOfLegacyDelivery(t *testing.T) {
-	for _, newer := range []bool{false, true} {
-		t.Run(fmt.Sprintf("newer=%t", newer), func(t *testing.T) {
+	for _, claimNewer := range []bool{false, true} {
+		t.Run(fmt.Sprintf("claimNewer=%t", claimNewer), func(t *testing.T) {
 			f := newChatFixture(t)
 			editAtFirstCheck(t, f.w.bob, f.w.alice)
 			request := f.ask(t, "PROBE-U")
@@ -381,15 +430,12 @@ func TestClaudeChatRerunOfLegacyDelivery(t *testing.T) {
 				row, ok, _ := chatRowIn(f.w.bob.store.db, request)
 				return ok && row.State == chatWritten
 			})
-			stop()
-			waitDone(t, done)
-			// The row as the upgrade's schema step leaves it.
-			if _, err := f.w.bob.store.db.Exec(`UPDATE claude_chat_deliveries SET edit=NULL WHERE request=?`, request); err != nil {
-				t.Fatal(err)
-			}
-			if newer {
+			if claimNewer {
 				hostEdit(t, f.w.bob, f.w.alice, request, 2, "EDITED_AFTER_DELIVERY")
 			}
+			stop()
+			waitDone(t, done)
+			legacyUpgrade(t, f.w.bob, "claude_chat_deliveries", request, claimNewer)
 			f.hook("UserPromptSubmit", content, "")
 			f.hook("Stop", "", "CHAT-ANSWER while down")
 			if err := f.w.bob.Accept(request); err != nil {
@@ -399,9 +445,45 @@ func TestClaudeChatRerunOfLegacyDelivery(t *testing.T) {
 			if s, _ := f.w.bob.store.jobState(request); s != stateAnswered {
 				t.Fatalf("rerun state %s", s)
 			}
-			if got := editTakenOver(t, f.w.bob, request, 2); got == newer {
-				t.Fatalf("settled %t with a newer revision %t: %q", got, newer, editJobs(t, f.w.bob, request))
+			noEditAnswered(t, f.w.bob, request)
+		})
+	}
+}
+
+// The same for a Codex chat whose queued prompt Desktop started before the
+// upgrade.
+func TestCodexChatRerunOfLegacyDelivery(t *testing.T) {
+	for _, claimNewer := range []bool{false, true} {
+		t.Run(fmt.Sprintf("claimNewer=%t", claimNewer), func(t *testing.T) {
+			f := newCodexChatFixture(t)
+			editAtFirstCheck(t, f.w.bob, f.w.alice)
+			request := f.ask(t, "PROBE-U")
+			ctx, stop := context.WithCancel(tctx(t))
+			done := f.run(ctx)
+			eventually(t, "queued", func() bool {
+				row, _, _ := codexChatRowIn(f.w.bob.store.db, request)
+				return row.State == codexQueued
+			})
+			_, turn := f.dispatch(t)
+			eventually(t, "started", func() bool {
+				row, _, _ := codexChatRowIn(f.w.bob.store.db, request)
+				return row.State == chatStarted
+			})
+			if claimNewer {
+				hostEdit(t, f.w.bob, f.w.alice, request, 2, "EDITED_AFTER_DELIVERY")
 			}
+			stop()
+			waitDone(t, done)
+			legacyUpgrade(t, f.w.bob, "codex_chat_deliveries", request, claimNewer)
+			f.event(t, map[string]any{"type": "task_complete", "turn_id": turn, "last_agent_message": "CHAT-ANSWER while down"})
+			if err := f.w.bob.Accept(request); err != nil {
+				t.Fatal(err)
+			}
+			waitDone(t, f.run(tctx(t)))
+			if s, _ := f.w.bob.store.jobState(request); s != stateAnswered {
+				t.Fatalf("rerun state %s", s)
+			}
+			noEditAnswered(t, f.w.bob, request)
 		})
 	}
 }

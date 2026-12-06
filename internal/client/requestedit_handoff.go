@@ -43,7 +43,7 @@ func (a *Agent) logEditAtClaim(j job) {
 // chatDeliveryEditSchema: a one-shot chat's delivery row keeps the request
 // edit its prompt gave (empty for none), so a rerun that takes over that
 // delivery's answer carries exactly that edit (carryRecorded). A row from
-// before this step has none recorded (NULL).
+// before this step has none recorded (NULL) and carries nothing.
 const chatDeliveryEditSchema = `
 ALTER TABLE claude_chat_deliveries ADD COLUMN edit TEXT;
 ALTER TABLE codex_chat_deliveries ADD COLUMN edit TEXT;
@@ -51,23 +51,12 @@ ALTER TABLE codex_chat_deliveries ADD COLUMN edit TEXT;
 
 // carryRecorded carries the edit a proven chat delivery gave into j's
 // attempt, which takes over that delivery's answer. A delivery recorded
-// before its row kept the edit (edit NULL) was made by a release that
-// carried the newest revision at the claim: the request's current revision
-// is carried when an earlier attempt of it carried that revision, and
-// nothing otherwise (a newer revision arrived since).
+// before its row kept the edit (edit NULL) carries nothing: which revision
+// that chat got is not known, so its edit stays interrupted rather than
+// being marked answered by a reply to another revision.
 func (a *Agent) carryRecorded(j job, edit sql.NullString) {
 	if edit.Valid {
 		a.carryDelivered(j, edit.String)
-		return
-	}
-	current, _, err := currentRequestEdit(a.store.db, j.ID)
-	if err != nil {
-		return
-	}
-	var carried bool
-	if a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM inbox WHERE sub=? AND reply_to=? AND ref_id=? AND steering_parent=? AND steering_attempt<? AND replica=0)`,
-		requestEditJob, j.ID, current, j.ID, j.nativeAttempt).Scan(&carried) == nil && carried {
-		a.carryDelivered(j, current)
 	}
 }
 
