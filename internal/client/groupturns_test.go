@@ -144,6 +144,7 @@ func groupFixtureSnapshot(t *testing.T, logf func(string, ...any), conv string, 
 		var profile protocol.Profile
 		profileErr := a.hub.do(tctx(t), "GET", "/v1/agents/"+label+"/"+name+"/profile", nil, &profile)
 		logf("context failure profile device=%s live=%t sessions=%v signed_identity=%t signed_group=%t error=%v", a.Address, profile.Live, profile.Sessions, profile.Supports(a.Address, a.Self().SignKey, protocol.CapAgentIdentity), profile.Supports(a.Address, a.Self().SignKey, protocol.CapGroup), profileErr)
+		groupFixtureHeld(logf, a)
 		rows, err := a.store.db.Query(`SELECT recipient, coalesce(sub,''), state, count(*) FROM outbox WHERE conv=? GROUP BY recipient, sub, state`, conv)
 		if err != nil {
 			logf("%s outbox diagnostic: %v", a.Address, err)
@@ -190,6 +191,7 @@ func groupFixtureSnapshot(t *testing.T, logf func(string, ...any), conv string, 
 			logf("%s queued %s -> %s seq=%d age=%s gate=%v error=%q", a.Address, r.sub, r.to, d.Seq, time.Since(time.Unix(r.created, 0)).Round(time.Millisecond), gate, r.why)
 		}
 	}
+	groupFixtureWorkers(logf)
 }
 
 func groupTurns(t *testing.T, a *Agent, conv string) []ConvMessage {
