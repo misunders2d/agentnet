@@ -1,8 +1,26 @@
 # internal/client tests for CI's Linux native job (scripts/native-linux-client.sh).
-# The Linux race shards run every client test; this native run keeps only what
-# needs a Linux build without the race detector. TestNativeLinuxClientSelection
-# (internal/client/nativelinux_selection_test.go) derives this set from the test
-# files and fails unless this list equals it: sorted, one name per line.
+# The Linux race shards run every client test; this native run keeps the tests
+# whose Linux run differs without the race detector, or that reach a Linux-only
+# gate. One name per line, grouped by why; TestNativeLinuxClientSelection checks
+# every name against the compiled test list and that every test in a file built
+# only on Linux, or only without race, is here.
+#
+# How the runtime groups were found (2026-12-06, ac1a7713): every production
+# Linux gate in internal/client -- runtime.GOOS == / != "linux" (codexnative.go
+# verifyAs and captureCodexRoute, claudenative.go verifyAs and captureClaudeRoute),
+# clickOS == "linux" (reviewopen.go), /proc readers (codexnative.go codexProcess,
+# claudenative.go, codexchat_linux.go, proc_linux.go, runorigin_linux.go) and the
+# Linux-only files (claudechat_linux.go, codexchat_linux.go, proc_linux.go,
+# runorigin_linux.go) -- was instrumented in a copy, the whole package run
+# natively, and each hit traced to its test (-parallel 1 for overlaps). There
+# is no raceOn in production code. Deliberately not listed: proc_linux.go's
+# procStart and procStat, which ~295 worker tests reach through ordinary
+# process-group bookkeeping; that path is the same with race, and the race
+# shards run it. Re-check this way when adding a Linux or race gate.
+
+# Files built only on Linux (claudechat_test.go, codexchat_test.go,
+# runorigin_linux_test.go, runproc_linux_test.go; the two *_live tests are opt-in
+# and skip unless asked, here as under race: not executed tests).
 TestClaudeChatAnswersOnlyItsExactTurn
 TestClaudeChatAttachesFinalFileInTopic
 TestClaudeChatDeniedPermissionEndsTheWait
@@ -13,7 +31,48 @@ TestClaudeChatRefusedStatusEndsWithoutResend
 TestClaudeChatRefusesAnAgentAskingForAnotherPerson
 TestClaudeChatRefusesAnotherProcessOnTheSocket
 TestClaudeChatTakesOnlyTheOwnersDevices
+TestWatchProcessExitWakesOnKill
+TestCodexChatAnswersOnlyItsExactTurn
+TestCodexChatAttachesFinalFileAndLongAnswerInTopic
+TestCodexChatChangedOrJoinedTurnIsNotAnAnswer
+TestCodexChatConnectOnlyDesktopThreads
+TestCodexChatDeleteCrossingAStartIsNotRemoved
+TestCodexChatEntryGoneByOtherHandsIsNeverQueuedAgain
+TestCodexChatKeepsWithdrawingWhatItCouldNotRemove
+TestCodexChatNeverQueuesTwice
+TestCodexChatRefusedAddIsNotSent
+TestCodexChatRefusesAnAgentAskingForAnotherPerson
+TestCodexChatReplacedTurnIsNotAnAnswer
+TestCodexChatSteeredIntoARunningTurnIsNotAnAnswer
+TestCodexChatTakesOnlyTheOwnersDevices
+TestCodexChatUnstartedRequestLeavesTheQueue
+TestCodexChatWithdrawRetriesWhileTheDaemonRuns
+TestWatchFileWritesWakesOnAppend
+TestRunOriginNotPrivateInGroupWithAnotherPerson
+TestRunOriginOffByDefault
+TestRunOriginPeerAllowed
+TestRunOriginPrivateToPerson
+TestRunOriginVouchesOnlyLiveRuns
+TestRunOriginWorkerRun
+TestHarnessDiesWithItsDaemon
+TestStartStopsSurvivingHarness
 TestClaudeDesktopApprovalLive
+TestCodexDesktopLive
+
+# Sized or skipped by raceOn (race_on_test.go / race_off_test.go): the
+# 10,000-source archive is skipped under race; drain and backlog run 1000
+# messages here, 200 under race.
+TestHistoryArchiveTenThousandSourcesBoundedNewestFirst
+TestQueuedBurstDrainsInBatches
+TestReceiveBacklogInPages
+
+# Init-time: freshschema_test.go's init starts client stores from the schema
+# image only when AGENTNET_TEST_SCHEMA_IMAGE=1 (the race shards); here every
+# store runs the real steps, and this test proves image == steps.
+TestFreshSchemaImageMatchesEveryStep
+
+# Linux process provenance: reach codexnative.go / claudenative.go's
+# runtime.GOOS != "linux" gates and /proc reads (process, cwd, exe, boot id).
 TestClaudeHookReadsBinaryOnceWithoutWriteLock
 TestClaudeNativeRouteProcessAndFile
 TestClaudeNewClosedReceiverRefusedBeforeSend
@@ -32,46 +91,28 @@ TestClaudeReplySharedTakeExactReceiptAndGeneration
 TestClaudeRouteCaptureAnyBuildOwnDigest
 TestClaudeRouteCaptureNeedsDocumentedContract
 TestClaudeSessionEndReleasesInputs
-TestCodexChatAnswersOnlyItsExactTurn
-TestCodexChatAttachesFinalFileAndLongAnswerInTopic
-TestCodexChatChangedOrJoinedTurnIsNotAnAnswer
-TestCodexChatConnectOnlyDesktopThreads
-TestCodexChatDeleteCrossingAStartIsNotRemoved
-TestCodexChatEntryGoneByOtherHandsIsNeverQueuedAgain
-TestCodexChatKeepsWithdrawingWhatItCouldNotRemove
-TestCodexChatNeverQueuesTwice
-TestCodexChatRefusedAddIsNotSent
-TestCodexChatRefusesAnAgentAskingForAnotherPerson
-TestCodexChatReplacedTurnIsNotAnAnswer
-TestCodexChatSteeredIntoARunningTurnIsNotAnAnswer
-TestCodexChatTakesOnlyTheOwnersDevices
-TestCodexChatUnstartedRequestLeavesTheQueue
-TestCodexChatWithdrawRetriesWhileTheDaemonRuns
 TestCodexDaemonVersionReport
-TestCodexDesktopLive
-TestCodexReplyDrainOnlyPendingInput
-TestFreshSchemaImageMatchesEveryStep
-TestHarnessDiesWithItsDaemon
-TestHistoryArchiveTenThousandSourcesBoundedNewestFirst
-TestNativeLinuxClientSelection
+TestCodexUnqualifiedEndCannotRecordShutdown
 TestNativeOriginClaudeExactSession
+TestNativeOriginCodexExactThread
 TestNativeOriginNamesOnly
-TestOwnEndpointMetadataArrivesAtProductionPace
-TestPacedWakeReachesOnlyTheCurrentRun
-TestQueuedBurstDrainsInBatches
-TestReceiveBacklogInPages
-TestRememberedPersonsAreNeverSharedBetweenCopiedStores
+
+# Drain: Codex reply drain through the Linux native route.
+TestCodexReplyDrainOnlyPendingInput
+
+# Notification routing: reviewopen.go's clickOS == "linux" launcher route.
 TestReviewClickDirectFailureLogged
+TestReviewClickNeedsLauncher
 TestReviewClickOpensMessengerWhenServed
 TestReviewClickOpensReview
 TestReviewClickUnderSystemd
+TestReviewClickWithUIFallsBackToExactHome
 TestReviewReportClickOpensActivityReadOnly
-TestRunOriginNotPrivateInGroupWithAnotherPerson
-TestRunOriginOffByDefault
-TestRunOriginPeerAllowed
-TestRunOriginPrivateToPerson
-TestRunOriginVouchesOnlyLiveRuns
-TestRunOriginWorkerRun
-TestStartStopsSurvivingHarness
-TestWatchFileWritesWakesOnAppend
-TestWatchProcessExitWakesOnKill
+
+# Production-pace liveness (zz_mel748_fixture_test.go).
+TestOwnEndpointMetadataArrivesAtProductionPace
+TestPacedWakeReachesOnlyTheCurrentRun
+TestRememberedPersonsAreNeverSharedBetweenCopiedStores
+
+# This list's own check.
+TestNativeLinuxClientSelection

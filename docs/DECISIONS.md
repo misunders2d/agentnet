@@ -1388,17 +1388,24 @@ every removed run is a duplicate that still runs elsewhere.
 
 - **R4. Native Linux runs only the client tests that need a Linux build without
   race.** The Linux race shards (client-0 … client-27) run every internal/client
-  test, so the `native (ubuntu-latest)` job's full client run repeated 1732 of
-  1804 tests under the same OS. It now runs the 72 in
+  test, so the `native (ubuntu-latest)` job's full client run repeated 1728 of
+  1804 tests under the same OS. It now runs the 76 in
   `scripts/native-linux-client-tests.txt`, beside the other packages: tests in
-  Linux-only files, tests reaching `raceOn` (the 10,000-source archive, skipped
-  under race; the 1000-message drain and backlog, 200 under race), Linux-gated
-  provenance, drain and notification-routing tests, freshschema_test.go (real
-  schema steps) and zz_mel748_fixture_test.go (production-pace liveness).
-  `TestNativeLinuxClientSelection` derives the list from the test files, so it
-  cannot go stale silently. The 1732 still run with -race on Linux and natively
-  on macOS (two partitions) and Windows (six). 28 of them skip both under race
-  and natively on Linux (opt-in live journeys and helper processes); they were
+  Linux-only files, tests sized or skipped by `raceOn` (the 10,000-source
+  archive, skipped under race; the 1000-message drain and backlog, 200 under
+  race), freshschema_test.go (real schema steps), Linux process provenance,
+  drain and notification-routing tests, and zz_mel748_fixture_test.go
+  (production-pace liveness). The list is explicit; the runtime groups come
+  from instrumenting every production Linux, `/proc` and `clickOS` gate and
+  tracing each hit to its test (Codex's review found
+  TestNativeOriginCodexExactThread missing from a first, inferred list). Only
+  proc_linux.go's process-group bookkeeping (procStart, procStat), reached by
+  about 295 worker tests, is left to race: that path does not change with it.
+  `TestNativeLinuxClientSelection` checks the names against the compiled test
+  list and that every test in a Linux-only or race-excluded file is listed.
+  The 1728 still run with -race on Linux and natively on macOS (two
+  partitions) and Windows (six). 28 of them skip both under race and natively
+  on Linux (opt-in live journeys and helper processes); they were
   never executed there. Every non-client package, go vet, check-changed,
   the required compat tests and the update-switch test stay in that job; macOS,
   Windows and focused dispatch are unchanged.

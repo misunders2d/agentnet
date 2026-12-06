@@ -74,13 +74,17 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
   in its own run. Native Linux (`ubuntu-latest`, full qualification) runs only
   the internal/client tests listed in `scripts/native-linux-client-tests.txt`,
   through `scripts/native-linux-client.sh` beside the other packages: the
-  Linux race shards run every client test, so the native copy keeps what needs
-  a Linux build without race (tests in Linux-only files, tests that reach
-  `raceOn`, a `runtime.GOOS`/`clickOS` comparison with "linux" or a
-  declaration replaced in other builds, freshschema_test.go and
-  zz_mel748_fixture_test.go). `TestNativeLinuxClientSelection` derives that set
-  from the test files and fails unless the list equals it; the runner fails on
-  a listed name that is not a test of the build. Focused dispatch
+  Linux race shards run every client test, so the native copy keeps the tests
+  whose Linux run differs without race or that reach a Linux-only gate. The
+  list is explicit and grouped by reason (Linux-only test files, `raceOn`
+  sizing, the schema image's init, Linux process provenance, drain,
+  `clickOS` routing, zz_mel748's production pace); its header records how the
+  runtime groups were found (each production Linux, `/proc` and `clickOS` gate
+  instrumented and traced to its tests). `TestNativeLinuxClientSelection`
+  checks each name against the compiled test list, that every test in a file
+  built only on Linux or only without race is listed (go/build, every release
+  architecture, cgo on and off), and that no such file has an initializer;
+  the runner refuses a count below 1 and a name that is not a test. Focused dispatch
   (`test_packages`, `test_run`) still runs the whole package there. The script
   derives the platform's complete parent list and assigns disjoint exact-name
   selections. Three alphabet bands sharing one runner exhausted that bound

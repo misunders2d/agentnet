@@ -6,6 +6,12 @@
 # Never raise the 1800s bound.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+count=${AGENTNET_TEST_COUNT:-1}
+# -count=0 would run nothing and pass.
+if ! [[ "$count" =~ ^[1-9][0-9]{0,3}$ ]]; then
+	echo "AGENTNET_TEST_COUNT must be a positive integer, not '$count'" >&2
+	exit 2
+fi
 list=$(grep -vE '^[[:space:]]*(#|$)' scripts/native-linux-client-tests.txt || true)
 if [ -z "$list" ] || grep -qvE '^Test[A-Za-z0-9_]*$' <<<"$list"; then
 	echo "scripts/native-linux-client-tests.txt: no tests, or a line that is not a test name" >&2
@@ -19,4 +25,4 @@ if [ -n "$missing" ]; then
 	exit 1
 fi
 echo "Linux native internal/client: $(wc -l <<<"$list") of $(wc -l <<<"$listed") tests (the race shards run all)"
-go test -count="${AGENTNET_TEST_COUNT:-1}" -timeout 1800s -run "^($(paste -sd'|' - <<<"$list"))\$" ./internal/client
+go test -count="$count" -timeout 1800s -run "^($(paste -sd'|' - <<<"$list"))\$" ./internal/client
