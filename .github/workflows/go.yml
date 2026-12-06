@@ -116,9 +116,10 @@ jobs:
         run: |
           if [ -n "$GITHUB_BASE_REF" ]; then scripts/check-changed.sh "origin/$GITHUB_BASE_REF"; else go test -count=1 -run TestArch ./internal; fi
       # The mixed-version tests build old releases from their tags once per
-      # tag commit, Go version and platform (itest/mixedversion_test.go
-      # buildTagCLI); keep those builds between runs. The key names the
-      # newest release below HEAD; v0.9.5 (topicstate_compat_test.go) is fixed.
+      # tag commit, Go version, platform and build flags
+      # (itest/mixedversion_test.go buildTagCLI); keep those builds between
+      # runs. The key names the newest release below HEAD, the commit of the
+      # fixed v0.9.5 (topicstate_compat_test.go) and buildTagCLI's source.
       - name: release build cache key
         id: compat
         shell: bash
@@ -130,7 +131,10 @@ jobs:
             commit=$(git rev-parse --verify --quiet "$tag^{commit}") || continue
             if [ "$commit" != "$head" ]; then below=$tag-$commit; break; fi
           done
-          echo "key=agentnet-compat-$RUNNER_OS-$RUNNER_ARCH-$(go env GOVERSION)-$below" >> "$GITHUB_OUTPUT"
+          fixed=$(git rev-parse --verify --quiet 'v0.9.5^{commit}') || fixed=none
+          echo "key=agentnet-compat-$RUNNER_OS-$RUNNER_ARCH-$(go env GOVERSION)-$below-v0.9.5-$fixed-$BUILD_SOURCE" >> "$GITHUB_OUTPUT"
+        env:
+          BUILD_SOURCE: ${{ hashFiles('itest/mixedversion_test.go') }}
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/agentnet-compat
@@ -145,9 +149,12 @@ jobs:
           AGENTNET_FULL_NATIVE: ${{ !inputs.test_packages && !inputs.test_run }}
           AGENTNET_REQUIRE_COMPAT: ${{ startsWith(matrix.os, 'ubuntu') && '1' || '' }}
           AGENTNET_COMPAT_CACHE: ${{ runner.temp }}/agentnet-compat
+          # windows-client and macos-client start only for these exact labels;
+          # any other runner (a pinned macos-15, say) keeps internal/client here.
+          AGENTNET_CLIENT_SHARDED: ${{ matrix.os == 'windows-latest' || matrix.os == 'macos-latest' }}
         run: |
           read -r -a packages <<< "$AGENTNET_TEST_PACKAGES"
-          if [[ ( "$RUNNER_OS" == Windows || "$RUNNER_OS" == macOS ) && "$AGENTNET_FULL_NATIVE" == true ]]; then
+          if [[ "$AGENTNET_CLIENT_SHARDED" == true && "$AGENTNET_FULL_NATIVE" == true ]]; then
             # The windows-client and macos-client matrices own this package in full qualification.
             packages=($(go list ./... | awk '!/\/internal\/client$/'))
           fi
@@ -359,7 +366,9 @@ jobs:
           name: race-client-test
           path: client.test
           if-no-files-found: error
-          retention-days: 1
+          # GitHub's rerun window: a failed race-client job rerun within it
+          # still finds the binary.
+          retention-days: 30
           overwrite: true
   race-client:
     needs: race-build
@@ -389,12 +398,33 @@ jobs:
         run: |
           chmod +x "$AGENTNET_RACE_CLIENT_BIN"
           scripts/race-shard.sh "$AGENTNET_RACE_SHARD" 28
-  race:
+  # The race job's shards as distinct leaves: the alias "others" becomes pkgs,
+  # cmd-0, cmd-1, ui-0, ui-1 and ui-2, and repeats are dropped, so
+  # ["others"] still reaches ui-1's IndexedDB step and ["others","ui-1"] runs
+  # ui-1 once.
+  race-plan:
     if: ${{ !inputs.windows_task_probe && !inputs.platform_only && !inputs.windows_client_partitions && (inputs.race_shards || (!inputs.test_packages && !inputs.test_run)) }}
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - id: plan
+        env:
+          RACE_SHARDS: ${{ inputs.race_shards || '["others"]' }}
+        run: |
+          shards=$(jq -c '
+            if type != "array" or length == 0 or any(.[]; type != "string")
+            then error("race_shards must be a non-empty JSON array of shard names") else . end
+            | [.[] | if . == "others" then "pkgs", "cmd-0", "cmd-1", "ui-0", "ui-1", "ui-2" else . end]
+            | reduce .[] as $s ([]; if any(.[]; . == $s) then . else . + [$s] end)' <<<"$RACE_SHARDS")
+          echo "race shards: $shards"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+  race:
+    needs: race-plan
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.race_shards || '["pkgs","cmd-0","cmd-1","ui-0","ui-1","ui-2"]') }}
+        shard: ${{ fromJSON(needs.race-plan.outputs.shards) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

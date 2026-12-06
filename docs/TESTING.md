@@ -49,12 +49,14 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
   measured weights in `scripts/race-client-weights.tsv` (refresh them from
   recent main runs when a shard nears the bound). Every shard derives the
   whole assignment and fails unless each listed test has exactly one shard.
-  CI's race-build job compiles that binary once for the 28 race-client jobs;
-  the race job runs `pkgs`, `cmd-0`, `cmd-1`, `ui-0`, `ui-1` and `ui-2` as
-  parallel jobs, together exactly `others`, and ui-1 alone also runs
-  TestDeviceStoreInChrome in headless Chrome. Focused dispatch
-  (`race_shards`) runs the named shards in the race job, each client shard
-  compiling its own binary. CI's native job runs `go test` while
+  CI's race-build job compiles that binary once for the 28 race-client jobs
+  (kept 30 days, so a failed shard can be rerun); the race job runs `pkgs`,
+  `cmd-0`, `cmd-1`, `ui-0`, `ui-1` and `ui-2` as parallel jobs, together
+  exactly `others`, and ui-1 alone also runs TestDeviceStoreInChrome in
+  headless Chrome. Focused dispatch (`race_shards`) runs the named shards in
+  the race job, each client shard compiling its own binary; `others` there
+  stands for those six leaves and a repeated shard runs once, so `["others"]`
+  still includes ui-1's Chrome check and `["others","ui-1"]` runs ui-1 once. CI's native job runs `go test` while
   `native-rendered` runs the browser-rendered checks on the same three OSes.
   The older four/six/twelve/eighteen/twenty-four partitions outgrew that bound; do not reuse their
   obsolete duration estimates or raise timeouts to make a run fit. Retain passing
@@ -62,7 +64,10 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
   qualification uses `bash scripts/native-client-shard.sh K 6` for K=0 through
   5, each on its own Windows runner, separately from other packages, at the
   existing 1800-second bound; native macOS uses `bash
-  scripts/native-client-shard.sh K 2` for K=0 and 1 the same way. The script
+  scripts/native-client-shard.sh K 2` for K=0 and 1 the same way. Those
+  matrices start only for the `windows-latest` and `macos-latest` labels; a
+  native job on any other label (a pinned `macos-15`) keeps internal/client
+  in its own run. The script
   derives the platform's complete parent list and assigns disjoint exact-name
   selections. Three alphabet bands sharing one runner exhausted that bound
   through disk/process contention; do not co-locate those test processes or
@@ -90,7 +95,9 @@ The rules are in AGENTS.md. The mixed-version gate in full, unchanged:
   Without the tag it skips, and a skip is not a pass. CI's Linux native job
   checks out full history with tags and sets `AGENTNET_REQUIRE_COMPAT=1`, which
   makes a missing tag a failure. CI's native jobs keep `AGENTNET_COMPAT_CACHE`
-  between runs, keyed by the newest release below HEAD (its commit), the Go
-  version and the OS/architecture.
+  between runs, keyed by the newest release below HEAD (its commit), the
+  fixed v0.9.5 commit, the Go version, the OS/architecture and buildTagCLI's
+  source; inside it each binary's key also carries its build flags'
+  fingerprint.
 
 The skins gate's steps are in AGENTS.md ("Skins gate").

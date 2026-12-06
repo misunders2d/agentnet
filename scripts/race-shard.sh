@@ -68,7 +68,7 @@ run_pkgs() {
 }
 
 run_client() {
-	local k=$1 n=$2 bin=${AGENTNET_RACE_CLIENT_BIN:-} pkg list assignment problems tests pattern
+	local k=$1 n=$2 bin=${AGENTNET_RACE_CLIENT_BIN:-} pkg list assignment problems tests pattern watchdog
 	if [ -z "$bin" ]; then
 		build_dir=$(mktemp -d)
 		trap 'rm -rf -- "$build_dir"' EXIT
@@ -78,7 +78,22 @@ run_client() {
 	[[ $bin = /* ]] || bin=$PWD/$bin
 	test -x "$bin" || { echo "race client binary $bin is not executable" >&2; exit 1; }
 	pkg=$(go list ./internal/client)
-	list=$(cd internal/client && "$bin" -test.list '.*' | grep -E '^(Test|Example|Fuzz)')
+	# What go test gives the binary: $GOROOT/bin first on PATH, and an outer
+	# deadline of the 600-second bound plus one minute (SIGQUIT, then kill
+	# five seconds later). Listing gets the same deadline, so a hang in test
+	# discovery cannot outlive it.
+	PATH="$(go env GOROOT)/bin:$PATH"
+	export PATH
+	watchdog=(timeout -s QUIT -k 5s 660s)
+	list=$(cd internal/client && "${watchdog[@]}" "$bin" -test.list '.*' </dev/null)
+	list=$(grep -E '^(Test|Example|Fuzz)' <<<"$list" || true)
+	# Each name becomes part of a -test.run regexp: only whole Go identifiers.
+	problems=$(grep -vE '^(Test|Example|Fuzz)[A-Za-z0-9_]*$' <<<"$list" || true)
+	if [ -z "$list" ] || [ -n "$problems" ]; then
+		echo "race client binary listed no tests, or names that are not identifiers:" >&2
+		echo "${problems:-(no tests)}" >&2
+		exit 1
+	fi
 	# LPT: heaviest first (ties by name), each to the least-loaded shard (ties
 	# to the lowest index). Integer milliseconds and LC_ALL=C keep every
 	# shard's copy of the assignment identical.
@@ -92,15 +107,19 @@ run_client() {
 			load[best]+=$1
 			print best "\t" $2
 		}')
-	problems=$(LC_ALL=C join -t$'\t' -a1 -e MISSING -o 0,2.2 \
-		<(LC_ALL=C sort -u <<<"$list") \
-		<(awk -F'\t' '{print $2 "\t" $1}' <<<"$assignment" | LC_ALL=C sort) |
-		awk -F'\t' -v n="$n" '
-			{ seen[$1]++; if ($2=="MISSING" || $2 !~ /^[0-9]+$/ || $2+0 >= n) print "unassigned: " $1 }
-			END { for (t in seen) if (seen[t] != 1) print "assigned " seen[t] " times: " t }')
-	if [ -n "$problems" ] || [ "$(wc -l <<<"$assignment")" -ne "$(wc -l <<<"$list")" ]; then
+	# Exactly one shard per listed test: no name listed or assigned twice,
+	# the assigned names are the listed names, every shard index in range.
+	problems=$(
+		LC_ALL=C sort <<<"$list" | uniq -d | sed 's/^/listed twice: /'
+		cut -f2 <<<"$assignment" | LC_ALL=C sort | uniq -d | sed 's/^/assigned twice: /'
+		awk -F'\t' -v n="$n" '$1 !~ /^[0-9]+$/ || $1+0 >= n { print "shard out of range: " $0 }' <<<"$assignment"
+		if [ "$(cut -f2 <<<"$assignment" | LC_ALL=C sort)" != "$(LC_ALL=C sort <<<"$list")" ]; then
+			echo "assigned names differ from listed names"
+		fi
+	)
+	if [ -n "$problems" ]; then
 		echo "client assignment over $n shards is not exactly one shard per listed test:" >&2
-		echo "${problems:-assignment and list lengths differ}" >&2
+		echo "$problems" >&2
 		exit 1
 	fi
 	tests=$(awk -F'\t' -v k="$k" '$1==k {print $2}' <<<"$assignment")
@@ -111,10 +130,11 @@ run_client() {
 	echo "shard client-$k of $n: $(wc -l <<<"$tests") of $(wc -l <<<"$list") tests, $(awk -F'\t' 'NR==FNR { if ($0 !~ /^#/ && NF==2) w[$1]=$2; next } { s += ($0 in w) ? w[$0] : 10000 } END { printf "%d", s/1000 }' scripts/race-client-weights.tsv - <<<"$tests") s by weight"
 	pattern="^($(paste -sd'|' - <<<"$tests"))\$"
 	# As go test -race -json -count=1 -timeout 600s would run it: in the
-	# package directory, stdin empty, with test2json's events. Client stores start from a
+	# package directory, stdin empty, $GOROOT/bin on PATH, under the outer
+	# deadline, with test2json's events. Client stores start from a
 	# copy of the fresh schema and say how many (internal/client/freshschema_test.go).
 	(cd internal/client && AGENTNET_TEST_SCHEMA_IMAGE=1 go tool test2json -t -p "$pkg" \
-		"$bin" -test.v=test2json -test.paniconexit0 -test.count=1 -test.timeout=600s -test.run "$pattern" </dev/null)
+		"${watchdog[@]}" "$bin" -test.v=test2json -test.paniconexit0 -test.count=1 -test.timeout=600s -test.run "$pattern" </dev/null)
 }
 
 case $shard in

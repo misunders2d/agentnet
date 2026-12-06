@@ -3,6 +3,7 @@ package itest
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
@@ -99,10 +100,12 @@ func stampFlags(version string) string {
 
 // buildTagCLI builds the release tag from the local repository
 // (compatRepo), reporting itself as that release, and returns the binary.
-// It is kept in a cache keyed by the tag's commit, the Go version and the
-// platform (AGENTNET_COMPAT_CACHE, default agentnet-itest in the user's
-// cache directory), so each tag is compiled once per machine. A tag the
-// repository does not have fails the test.
+// It is kept in a cache keyed by the tag's commit, the Go version, the
+// platform and a fingerprint of the build flags and GOFLAGS
+// (AGENTNET_COMPAT_CACHE, default agentnet-itest in the user's cache
+// directory), so each tag is compiled once per machine and a flag change
+// never reuses an older build. A tag the repository does not have fails the
+// test.
 func buildTagCLI(t *testing.T, tag string) string {
 	t.Helper()
 	repo := compatRepo()
@@ -122,7 +125,10 @@ func buildTagCLI(t *testing.T, tag string) string {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	key := fmt.Sprintf("%s-%s-%s-%s-%s", tag, commit[:12], runtime.Version(), runtime.GOOS, runtime.GOARCH)
+	// Archives have no VCS metadata; the resolved tag commit identifies the source.
+	flags := []string{"-buildvcs=false", "-trimpath", "-ldflags", stampFlags(tag)}
+	flagsSum := sha256.Sum256([]byte(strings.Join(append(flags, "GOFLAGS="+os.Getenv("GOFLAGS")), "\x00")))
+	key := fmt.Sprintf("%s-%s-%s-%s-%s-%x", tag, commit[:12], runtime.Version(), runtime.GOOS, runtime.GOARCH, flagsSum[:6])
 	bin := filepath.Join(cache, key, name)
 	if _, err := os.Stat(bin); err == nil {
 		return bin
@@ -151,8 +157,7 @@ func buildTagCLI(t *testing.T, tag string) string {
 	// Built beside the cached file and renamed into place: a concurrent
 	// run never sees half a binary.
 	tmp := filepath.Join(filepath.Dir(bin), fmt.Sprintf(".build-%d-%s", os.Getpid(), name))
-	// Archives have no VCS metadata; the resolved tag commit above identifies the source.
-	build := exec.Command("go", "build", "-buildvcs=false", "-trimpath", "-ldflags", stampFlags(tag), "-o", tmp, "./cmd/agentnet")
+	build := exec.Command("go", append(append([]string{"build"}, flags...), "-o", tmp, "./cmd/agentnet")...)
 	build.Dir = src
 	if out, err := build.CombinedOutput(); err != nil {
 		os.Remove(tmp)
