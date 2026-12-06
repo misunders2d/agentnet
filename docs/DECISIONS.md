@@ -1417,8 +1417,8 @@ every removed run is a duplicate that still runs elsewhere.
   included) start from the image. Their native runs on all three systems keep
   every schema step, as internal/hub's tests do.
 
-Measured on CI, job start to finish (queue waits excluded; they reached 57
-minutes that day): main run 47641690450 (3bf944c1) before, PR run 47654817960
+Measured on CI, job start to finish (queue waits excluded; the longest was 67 min
+2 s, for native-rendered (ubuntu-latest)): main run 47641690450 (3bf944c1) before, PR run 47654817960
 (fff9e3da) after.
 
 | Job | Before | After |
@@ -1430,8 +1430,10 @@ minutes that day): main run 47641690450 (3bf944c1) before, PR run 47654817960
 | race-build | 49 s | 70 s |
 
 Those jobs save about 17 runner-minutes together. All 56 jobs: 427.8 → 400.8
-runner-minutes (456 → 428 billed, each job rounded up to a minute); the
-unchanged jobs move by up to ±170 s each between runs, both ways. The critical
+runner-minutes (456 → 428 rounded runner-minutes, each job rounded up to a minute;
+standard runners are free for this public repository); the
+unchanged jobs move between runs by −203 s to +164 s each
+(windows-client (3): 666 → 463 s). The critical
 path is unchanged: the longest job in both runs is `native-rendered
 (macos-latest)`, 1061 s → 1039 s, which these cuts do not touch; the Linux
 native job (1016 s) was the second longest before. Each run had flaky failures
