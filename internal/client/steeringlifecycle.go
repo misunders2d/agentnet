@@ -180,10 +180,13 @@ func (a *Agent) reconcileSteeringAfterStopOne(id string) error {
 	}
 	// An edit carried into an attempt that parked (waiting for helpers, or
 	// woken and not yet claimed) is still pending in that request; its next
-	// attempt carries it again (MEL-894). Nothing native was lost.
+	// attempt carries it again (MEL-894). Nothing native was lost. Only that
+	// attempt's own park proves it: an interrupted attempt accepted again
+	// before this pass is not parked.
 	var parked bool
 	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM inbox c JOIN inbox p ON p.id=c.steering_parent WHERE c.id=? AND c.detail LIKE ?||'%'
-		AND p.attempts=c.steering_attempt AND p.state IN (?,?,?))`, id, editCarriedDetail, stateHelpersWaiting, stateAccepted, stateNeedHuman).Scan(&parked); err != nil {
+		AND p.attempts=c.steering_attempt AND p.state IN (?,?,?)
+		AND EXISTS(SELECT 1 FROM request_parks r WHERE r.request=p.id AND r.attempt=c.steering_attempt))`, id, editCarriedDetail, stateHelpersWaiting, stateAccepted, stateNeedHuman).Scan(&parked); err != nil {
 		return err
 	}
 	if parked {

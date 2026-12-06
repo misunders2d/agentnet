@@ -227,11 +227,13 @@ func (m *mel894) wireOf(job string) (phase string, send, due bool) {
 	return phase, true, due
 }
 
-// park ends attempt 1 waiting for one helper ask that has finished.
+// park ends the current attempt waiting for one helper ask that has
+// finished, recording its park as parkForHelpers does.
 func (m *mel894) park() {
 	m.t.Helper()
 	m.exec(`UPDATE inbox SET state=? WHERE id=?`, stateHelpersWaiting, m.orig.ID)
 	m.exec(`INSERT INTO request_waits(request,child,attempt) SELECT id,?,attempts FROM inbox WHERE id=?`, protocol.NewID(), m.orig.ID)
+	m.exec(`INSERT OR REPLACE INTO request_parks(request,attempt,note) SELECT id,attempts,'' FROM inbox WHERE id=?`, m.orig.ID)
 }
 
 func TestMEL894HelperWakePausesOnUnconfirmedEdit(t *testing.T) {
