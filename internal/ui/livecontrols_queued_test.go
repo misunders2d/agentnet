@@ -26,7 +26,7 @@ func TestLiveHTTPControlsCommitBeforeDelivery(t *testing.T) {
 	type barrier struct {
 		sender                     string
 		entered, release, finished chan struct{}
-		once                       sync.Once
+		once, finishOnce           sync.Once
 	}
 	var held atomic.Pointer[barrier]
 	dir, _, alice := platformHub(t, ctx, func(next http.Handler) http.Handler {
@@ -38,7 +38,7 @@ func TestLiveHTTPControlsCommitBeforeDelivery(t *testing.T) {
 				case <-r.Context().Done():
 					return
 				}
-				defer close(b.finished)
+				defer b.finishOnce.Do(func() { close(b.finished) })
 			}
 			next.ServeHTTP(w, r)
 		})
@@ -74,6 +74,7 @@ func TestLiveHTTPControlsCommitBeforeDelivery(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			b := &barrier{sender: alice.Address, entered: make(chan struct{}), release: make(chan struct{}), finished: make(chan struct{})}
 			held.Store(b)
+			defer held.Store(nil)
 			var releaseOnce sync.Once
 			release := func() { releaseOnce.Do(func() { close(b.release) }) }
 			defer release()
@@ -89,6 +90,10 @@ func TestLiveHTTPControlsCommitBeforeDelivery(t *testing.T) {
 			req.Header.Set("Cookie", cookieName+"="+testToken)
 			done := make(chan *httptest.ResponseRecorder, 1)
 			go func() { w := httptest.NewRecorder(); handler.ServeHTTP(w, req); done <- w }()
+			// Delivery stays held until release, which only follows the
+			// response: a control that waited for remote delivery never
+			// answers. Wait for the response itself, not a fixed second
+			// (local commit took over a second on loaded Windows runners).
 			select {
 			case w := <-done:
 				if w.Code != 200 {
@@ -97,14 +102,19 @@ func TestLiveHTTPControlsCommitBeforeDelivery(t *testing.T) {
 				if action == "delete" && !strings.Contains(w.Body.String(), "Deletion queued for other devices") {
 					t.Fatalf("unproven remote deletion note: %s", w.Body)
 				}
-			case <-time.After(time.Second):
+			case <-ctx.Done():
 				release()
 				<-done
 				t.Fatal("Live HTTP control waited for remote delivery")
 			}
 			select {
+			case <-b.finished:
+				t.Fatal("remote delivery finished before the control answered")
+			default:
+			}
+			select {
 			case <-b.entered:
-			case <-time.After(time.Second):
+			case <-ctx.Done():
 				t.Fatal("queued control did not reach delivery barrier")
 			}
 			thread, e := live.Thread(original.ID)
@@ -133,13 +143,12 @@ func TestLiveHTTPControlsCommitBeforeDelivery(t *testing.T) {
 			release()
 			select {
 			case <-b.finished:
-			case <-time.After(time.Second):
+			case <-ctx.Done():
 				t.Fatal("held delivery did not finish")
 			}
 			if e = alice.FlushOutbox(ctx); e != nil {
 				t.Fatal(e)
 			}
-			held.Store(nil)
 		})
 	}
 }
