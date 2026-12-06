@@ -3,8 +3,12 @@ package client
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
@@ -43,13 +47,65 @@ func (l *hostLog) has(part string) bool {
 // atBoundary runs change once, at stage ("check": after the selection,
 // before the input boundary's check; "checked": after it), on the turn
 // asking body.
-func atBoundary(a *Agent, stage, body string, change func(j job)) {
+// It returns the names of the files each preparation staged, in order.
+func atBoundary(a *Agent, stage, body string, change func(j job)) *stagedFiles {
 	var once sync.Once
+	staged := &stagedFiles{}
 	a.promptHook = func(s string, j job) {
+		if s == "check" && strings.Contains(j.Body, body) && j.run != nil {
+			var names []string
+			for _, path := range j.run.in {
+				names = append(names, filepath.Base(path))
+			}
+			staged.mu.Lock()
+			staged.preps = append(staged.preps, names)
+			staged.mu.Unlock()
+		}
 		if s == stage && strings.Contains(j.Body, body) {
 			once.Do(func() { change(j) })
 		}
 	}
+	return staged
+}
+
+// hasFile reports whether a staged name (a "NN-xxxxxxxx-" prefix, then the
+// file's name) is name.
+func hasFile(staged []string, name string) bool {
+	return slices.ContainsFunc(staged, func(s string) bool { return strings.HasSuffix(s, "-"+name) })
+}
+
+type stagedFiles struct {
+	mu    sync.Mutex
+	preps [][]string
+}
+
+// at is what preparation i staged (-1: the last).
+func (s *stagedFiles) at(t *testing.T, i int) []string {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i < 0 {
+		i += len(s.preps)
+	}
+	if i < 0 || i >= len(s.preps) {
+		t.Fatalf("no preparation %d of %d", i, len(s.preps))
+	}
+	return s.preps[i]
+}
+
+// sendFile has from say body with a file name in conv, stored at host.
+func sendFile(t *testing.T, from, host *Agent, conv, body, name string) ConvSent {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(body+" bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := from.SendConv(tctx(t), conv, ConvOutgoing{Body: body, Files: []OutgoingFile{{Path: path}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, body+" at the host", func() bool { return inboxCount(t, host, `conv=? AND lid=?`, conv, sent.LID) > 0 })
+	return sent
 }
 
 // warmedTurnWorld is tw after one cold turn, its worker kept warm.
@@ -77,11 +133,11 @@ const rebuilt = "prompt prepared again before handoff (1 of 3)"
 func TestInputBoundaryDeletedAfterSelection(t *testing.T) {
 	tw := warmedTurnWorld(t, "dm")
 	keep := tw.say(t, "KEPT_LINE_SINCE", "")
-	gone := tw.say(t, "DELETED_AFTER_SELECTION", "")
+	gone := sendFile(t, tw.peer, tw.host, tw.conv, "DELETED_AFTER_SELECTION", "deleted-file.txt")
 	_ = keep
 	log := watchLog(tw.host)
 	ref := ControlRef{Conv: tw.conv, ID: gone.LID, Fingerprint: tw.peer.Self().Fingerprint()}
-	atBoundary(tw.host, "check", "SECOND_TURN", func(job) {
+	staged := atBoundary(tw.host, "check", "SECOND_TURN", func(job) {
 		if _, err := tw.peer.Retract(tctx(t), ref, ""); err != nil {
 			t.Error(err)
 		}
@@ -95,8 +151,11 @@ func TestInputBoundaryDeletedAfterSelection(t *testing.T) {
 	if !log.has(rebuilt + ": a topic changed, the conversation was cleared, or a selected message was edited or deleted") {
 		t.Fatalf("no rebuild logged:\n%s", strings.Join(log.lines, "\n"))
 	}
-	if strings.Contains(p, "DELETED_AFTER_SELECTION") || !strings.Contains(p, "KEPT_LINE_SINCE") || !strings.Contains(p, "SECOND_TURN") {
+	if strings.Contains(p, "DELETED_AFTER_SELECTION") || strings.Contains(p, "deleted-file.txt") || !strings.Contains(p, "KEPT_LINE_SINCE") || !strings.Contains(p, "SECOND_TURN") {
 		t.Fatalf("native input after a deletion at the boundary:\n%s", p)
+	}
+	if first, last := staged.at(t, 0), staged.at(t, -1); !hasFile(first, "deleted-file.txt") || hasFile(last, "deleted-file.txt") {
+		t.Fatalf("staged files: first preparation %q, handed over %q", first, last)
 	}
 }
 
@@ -144,15 +203,9 @@ func TestInputBoundaryHistoryShare(t *testing.T) {
 	w, carol, packet, _ := groupTurnsFixture(t)
 	conv := packet.State.Conv
 	_ = carol
-	older, err := w.alice.SendConv(tctx(t), conv, ConvOutgoing{Body: "OLDER_SHARED_LATER"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "older line at the host", func() bool {
-		var n int
-		w.bob.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE conv=? AND lid=?`, conv, older.LID).Scan(&n)
-		return n > 0
-	})
+	// Alice's own line: the host verifies a share only for a line whose
+	// recorded readers include the sharer (participation_external.go).
+	older := sendFile(t, w.alice, w.bob, conv, "OLDER_SHARED_LATER", "older-shared.txt")
 	st := installWarmHarness(t, "claude", "0")
 	setResponder(t, w.bob, "claude", st.dir, 60e9)
 	reader := p6Member(t, w.alice, w.bob, conv)
@@ -166,7 +219,7 @@ func TestInputBoundaryHistoryShare(t *testing.T) {
 	pool := warmPoolOf(t, w.bob)
 	eventually(t, "kept warm", func() bool { return pool.idleCount() == 1 })
 	log := watchLog(w.bob)
-	atBoundary(w.bob, "check", "SECOND_TURN", func(job) {
+	staged := atBoundary(w.bob, "check", "SECOND_TURN", func(job) {
 		if _, err := w.alice.InviteAgent(tctx(t), conv, w.bob.Address, []string{older.LID}, nil, ""); err != nil {
 			t.Error(err)
 		}
@@ -180,8 +233,11 @@ func TestInputBoundaryHistoryShare(t *testing.T) {
 	if !log.has(rebuilt + ": the participation, its grants or topic, or the members changed") {
 		t.Fatalf("no rebuild logged:\n%s", strings.Join(log.lines, "\n"))
 	}
-	if !strings.Contains(p, "OLDER_SHARED_LATER") || !strings.Contains(p, "SECOND_TURN") {
+	if !strings.Contains(p, "OLDER_SHARED_LATER") || !strings.Contains(p, "older-shared.txt") || !strings.Contains(p, "SECOND_TURN") {
 		t.Fatalf("history shared at the boundary is not in the native input:\n%s", p)
+	}
+	if first, last := staged.at(t, 0), staged.at(t, -1); hasFile(first, "older-shared.txt") || !hasFile(last, "older-shared.txt") {
+		t.Fatalf("staged files: first preparation %q, handed over %q", first, last)
 	}
 }
 
@@ -410,9 +466,9 @@ func TestInputBoundaryEditBeforeCheck(t *testing.T) {
 func TestInputBoundaryEditAfterCheck(t *testing.T) {
 	tw := warmedTurnWorld(t, "dm")
 	log := watchLog(tw.host)
-	var asked job
+	var asked atomic.Value // job: set by the worker's hook
 	atBoundary(tw.host, "checked", "ORIGINAL_SECOND_TURN", func(j job) {
-		asked = j
+		asked.Store(j)
 		requestEdit(t, tw.host, tw.asker, j, "EDITED_SECOND_TURN")
 	})
 	// The edit's own answer replies to the same request: two replies.
@@ -420,7 +476,11 @@ func TestInputBoundaryEditAfterCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "the edit settled", func() bool {
-		jobs := editJobs(t, tw.host, asked.ID)
+		j, ok := asked.Load().(job)
+		if !ok {
+			return false
+		}
+		jobs := editJobs(t, tw.host, j.ID)
 		return len(jobs) == 1 && strings.HasPrefix(jobs[0], stateAnswered+" ")
 	})
 	if log.has(rebuilt) {
@@ -432,7 +492,7 @@ func TestInputBoundaryEditAfterCheck(t *testing.T) {
 	if !strings.Contains(tw.st.prompt(), "ORIGINAL_SECOND_TURN") {
 		t.Fatalf("checked text not handed over:\n%s", tw.st.prompt())
 	}
-	for _, s := range editJobs(t, tw.host, asked.ID) {
+	for _, s := range editJobs(t, tw.host, asked.Load().(job).ID) {
 		if strings.Contains(s, editCarriedDetail) {
 			t.Fatalf("an edit made after the check marked carried: %q", s)
 		}
@@ -478,5 +538,36 @@ func TestInputBoundaryOneShotChatEdit(t *testing.T) {
 		if !strings.HasPrefix(s, stateAnswered+" Accepted correction to request "+asked.ID+" attempt 1; that run is answered") {
 			t.Fatalf("edit status after settlement: %q", s)
 		}
+	}
+}
+
+// The participation dismissed after the selection: nothing is handed over.
+func TestInputBoundaryDismissed(t *testing.T) {
+	tw := warmedTurnWorld(t, "dm")
+	log := watchLog(tw.host)
+	var asked atomic.Value // job: set by the worker's hook
+	atBoundary(tw.host, "check", "SECOND_TURN", func(j job) {
+		asked.Store(j)
+		if _, err := tw.asker.DismissParticipation(tctx(t), tw.pid); err != nil {
+			t.Error(err)
+		}
+		eventually(t, "dismissal at the host", func() bool { return !stateAt(t, tw.host, tw.pid).Claimable() })
+	})
+	if _, err := tw.asker.AskAgent(tctx(t), tw.pid, envelope.KindQuestion, "SECOND_TURN"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the turn ended", func() bool {
+		j, ok := asked.Load().(job)
+		if !ok {
+			return false
+		}
+		s := jobState(t, tw.host, j.ID)
+		return s != stateRunning && s != stateAgentWaiting && s != statePending
+	})
+	if !log.has(rebuilt+": the participation ended") && !log.has(rebuilt+": the participation, its grants or topic, or the members changed") {
+		t.Fatalf("no rebuild logged:\n%s", strings.Join(log.lines, "\n"))
+	}
+	if p := tw.st.prompt(); strings.Contains(p, "SECOND_TURN") {
+		t.Fatalf("a dismissed helper got the turn:\n%s", p)
 	}
 }

@@ -113,6 +113,9 @@ func TestWarmDeltaWithinFull(t *testing.T) {
 					t.Fatalf("warm turn gives %q:\n%s", never, p)
 				}
 			}
+			if !strings.Contains(p, "## New in the conversation since your last turn") {
+				t.Fatalf("not a warm delta, so nothing is compared:\n%s", p)
+			}
 			if len(promptContextLines(p)) == 0 {
 				t.Fatalf("no conversation lines to compare:\n%s", p)
 			}
@@ -122,7 +125,9 @@ func TestWarmDeltaWithinFull(t *testing.T) {
 }
 
 // An older message with a file, shared with the helper after its last turn:
-// the next turn gives it and its file, as the full build does.
+// the next turn gives it and its file, as the full build does. A share
+// changes the participation's grants, so this turn is the full prompt
+// (warmBinding), not a delta.
 func TestWarmDeltaOlderFileShared(t *testing.T) {
 	w, carol, packet, _ := groupTurnsFixture(t)
 	conv := packet.State.Conv
