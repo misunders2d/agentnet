@@ -133,6 +133,7 @@ func groupTurnsFixture(t *testing.T, beforeRun ...func(*Agent)) (*world, *Agent,
 // groupFixtureSnapshot logs each device's group context, outbox and held
 // copies for a failed fixture test, evaluating queued copies' gates read only.
 func groupFixtureSnapshot(t *testing.T, logf func(string, ...any), conv string, agents ...*Agent) {
+	groupFixtureWorkers(logf) // first: the Hub reads below can let a waiting request finish
 	for _, a := range agents {
 		current, contextErr := a.GroupContext(conv)
 		var proofHead sql.NullInt64
@@ -144,6 +145,7 @@ func groupFixtureSnapshot(t *testing.T, logf func(string, ...any), conv string, 
 		var profile protocol.Profile
 		profileErr := a.hub.do(tctx(t), "GET", "/v1/agents/"+label+"/"+name+"/profile", nil, &profile)
 		logf("context failure profile device=%s live=%t sessions=%v signed_identity=%t signed_group=%t error=%v", a.Address, profile.Live, profile.Sessions, profile.Supports(a.Address, a.Self().SignKey, protocol.CapAgentIdentity), profile.Supports(a.Address, a.Self().SignKey, protocol.CapGroup), profileErr)
+		groupFixtureHeld(logf, a)
 		rows, err := a.store.db.Query(`SELECT recipient, coalesce(sub,''), state, count(*) FROM outbox WHERE conv=? GROUP BY recipient, sub, state`, conv)
 		if err != nil {
 			logf("%s outbox diagnostic: %v", a.Address, err)

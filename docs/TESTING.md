@@ -43,6 +43,10 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
   `TestTopicStateActualOldWriterBacklog`): the native jobs run them on all
   three OSes and Linux requires them; their child programs are normal builds
   either way.
+  Race fixture stores start from sqlitedb's fresh schema image in internal/ui
+  (always), internal/client (race shards set `AGENTNET_TEST_SCHEMA_IMAGE=1`),
+  and mobile/core and cmd/agentnet (`freshschema_race_test.go`, race builds
+  only); the native runs there, and internal/hub's tests, run every step.
   Client shards run one `go test -race -c ./internal/client` binary
   (`AGENTNET_RACE_CLIENT_BIN`, else the script compiles it), list the tests
   from it, and assign them longest-first to the least-loaded shard by the
@@ -67,8 +71,33 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
   scripts/native-client-shard.sh K 2` for K=0 and 1 the same way. Those
   matrices start only for the `windows-latest` and `macos-latest` labels; a
   native job on any other label (a pinned `macos-15`) keeps internal/client
-  in its own run. The script
-  derives the platform's complete parent list and assigns disjoint exact-name
+  in its own run. Native Linux (`ubuntu-latest`, full qualification) runs only
+  the internal/client tests listed in `scripts/native-linux-client-tests.txt`,
+  through `scripts/native-linux-client.sh` beside the other packages: the
+  Linux race shards run every client test, so the native copy keeps the tests
+  whose Linux run differs without race or that reach a Linux-only gate. The
+  list is explicit and grouped by reason (Linux-only test files, `raceOn`
+  sizing, the schema image's init, Linux process provenance, drain,
+  `clickOS` routing, zz_mel748's production pace); its header records how the
+  runtime groups were found (each production Linux, `/proc` and `clickOS` gate
+  instrumented and traced to its tests). Before running, the script checks the
+  list against the real builds: every name is a test of the native Linux
+  binary; every test in that binary but not in the race one (`go test -list`
+  with and without `-race`) is listed; every test in a file the Linux build
+  compiles but neither the macOS (arm64) nor the Windows (amd64) one does is
+  listed; no file in only one of those builds declares `init()` or `TestMain`,
+  or is a test file with helpers and no test. Files come from `go list` (Go,
+  cgo, test and external test files), each file's functions from Go's parser
+  (`scripts/nativelinuxdecls`), and which of them are tests from the binaries'
+  own `go test -list`. It refuses a
+  count below 1; `--check` stops after the checks. Focused dispatch
+  (`test_packages`, `test_run`) still runs the whole package there. Measured
+  job time (start to finish, not queue): native Linux 1016 s → 437 s, race
+  cmd-0 519 → 301 s, cmd-1 410 → 196 s with the schema image, pkgs 332 →
+  281 s; all jobs 427.8 → 400.8 runner-minutes; the longest job stays
+  `native-rendered (macos-latest)` at about 1050 s (docs/DECISIONS.md,
+  December 6, 2026).
+  `native-client-shard.sh` derives the platform's complete parent list and assigns disjoint exact-name
   selections. Three alphabet bands sharing one runner exhausted that bound
   through disk/process contention; do not co-locate those test processes or
   raise timeouts. Retain every case when splitting selections, without
@@ -82,8 +111,8 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
 - `TestUIResponsivenessRendered` runs its held-write pass (every write held
   1100 ms, suites `actions,outbox`) after the normal pass unless
   `AGENTNET_LATENCY_HELD` says otherwise. desktop.yml runs the normal pass per
-  workload group with `separate`, then the held-write pass once per OS and
-  mode with `only`, and fails unless that run's
+  workload group with `separate`, then the held-write pass once per OS with
+  `only` (once per paint mode on a `paint_diagnostic` run), and fails unless that run's
   `--- PASS: TestUIResponsivenessRendered/held-writes` line is present. `off`
   is a diagnostic normal-only run, reported as a skip. Unknown values fail.
 - The Back guard's traversal model (`testdata/browserback_traversal.cjs`, Node

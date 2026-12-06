@@ -1379,3 +1379,65 @@ working…" with a live italic line such as "Running shell…".
   were clean.
 
 The October 17 acceptance of a generic fallback for Codex/Claude is superseded.
+
+## December 6, 2026 — CI test cuts, batch 2: Linux native client run and race schema image
+
+The owner delegated test-cut decisions; Claude, Codex and agy agreed these two
+(PR #122, after #118 and #119). No timeout changed and no test case was dropped:
+every removed run is a duplicate that still runs elsewhere.
+
+- **R4. Native Linux runs only the client tests that need a Linux build without
+  race.** The Linux race shards (client-0 … client-27) run every internal/client
+  test, so the `native (ubuntu-latest)` job's full client run repeated 1744 of
+  1819 tests under the same OS (counts at the merge of #123). It now runs the 75 in
+  `scripts/native-linux-client-tests.txt`, beside the other packages: tests in
+  Linux-only files, tests sized or skipped by `raceOn` (the 10,000-source
+  archive, skipped under race; the 1000-message drain and backlog, 200 under
+  race), freshschema_test.go (real schema steps), Linux process provenance,
+  drain and notification-routing tests, and zz_mel748_fixture_test.go
+  (production-pace liveness). The list is explicit; the runtime groups come
+  from instrumenting every production Linux, `/proc` and `clickOS` gate and
+  tracing each hit to its test (Codex's review found
+  TestNativeOriginCodexExactThread missing from a first, inferred list). Only
+  proc_linux.go's process-group bookkeeping (procStart, procStat), reached by
+  about 295 worker tests, is left to race: that path does not change with it.
+  The runner checks the list against the real builds before running: every
+  name is a native Linux test, and every test in the native binary but not the
+  race one, or in a file only the Linux build compiles, is listed (Codex's
+  second review replaced an in-package checker that modelled the builds).
+  The 1744 still run with -race on Linux and natively on macOS (two
+  partitions) and Windows (six). The opt-in ones among them (live journeys,
+  helper processes, measurements) skip both under race and natively on Linux;
+  they were never executed there. Every non-client package, go vet, check-changed,
+  the required compat tests and the update-switch test stay in that job; macOS,
+  Windows and focused dispatch are unchanged.
+- **R5. The schema image in the race builds of mobile/core and cmd/agentnet.**
+  `freshschema_race_test.go` (`//go:build race`) calls `schematest.Use()`, as
+  internal/ui does; new fixture stores in those race processes (in-process Hubs'
+  included) start from the image. Their native runs on all three systems keep
+  every schema step, as internal/hub's tests do.
+
+Measured on CI, job start to finish (queue waits excluded; the longest was 67 min
+2 s, for native-rendered (ubuntu-latest)): main run 47641690450 (3bf944c1) before, PR run 47654817960
+(fff9e3da) after.
+
+| Job | Before | After |
+|---|---|---|
+| native (ubuntu-latest) | 1016 s (test step 969 s) | 437 s (380 s) |
+| race (cmd-0) | 519 s | 301 s |
+| race (cmd-1) | 410 s | 196 s |
+| race (pkgs) | 332 s | 281 s |
+| race-build | 49 s | 70 s |
+
+Those jobs save about 17 runner-minutes together. All 56 jobs: 427.8 → 400.8
+runner-minutes (456 → 428 rounded runner-minutes, each job rounded up to a minute;
+standard runners are free for this public repository); the
+unchanged jobs move between runs by −203 s to +164 s each
+(windows-client (3): 666 → 463 s). The critical
+path is unchanged: the longest job in both runs is `native-rendered
+(macos-latest)`, 1061 s → 1039 s, which these cuts do not touch; the Linux
+native job (1016 s) was the second longest before. Each run had flaky failures
+unrelated to these cuts: windows-client (5) before; after,
+TestOwnEndpointMetadataArrivesAtProductionPace (native Linux) and hub's
+TestGraceEndSuspendsOpenStream (race pkgs), both fixed in #124.
+
