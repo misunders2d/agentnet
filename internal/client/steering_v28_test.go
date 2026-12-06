@@ -304,12 +304,25 @@ func cursorHandover(t *testing.T, a *Agent, parent job, ref envelope.Ref) func(b
 		if _, err := a.QueueRequestFollowup(tctx(t), RequestFollowup{Conv: parent.Conv, Ref: ref, ID: id, Body: "Review the current authorized evidence"}); err != nil {
 			t.Fatal(err)
 		}
+		// Wait for the handover itself, or for the outcome that rules it out:
+		// the watcher ended, or the correction left the states that precede
+		// a handover. Staging its files (a claimed correction stays running)
+		// may take seconds on a slow disk; that is no failure.
 		var m map[string]any
-		select {
-		case m = <-messages:
-		case <-time.After(3 * time.Second):
-			state, err := a.store.jobState(id)
-			t.Fatalf("no owned native handover: context=%v correction=%s read=%v", ctx.Err(), state, err)
+		for m == nil {
+			_, changed := a.Changed()
+			if state, err := a.store.jobState(id); err != nil || state != statePending && state != stateQueued && state != stateRunning {
+				t.Fatalf("no owned native handover: context=%v correction=%s read=%v", ctx.Err(), state, err)
+			}
+			select {
+			case m = <-messages:
+			case <-done:
+				state, err := a.store.jobState(id)
+				t.Fatalf("no owned native handover: watcher ended, correction=%s read=%v", state, err)
+			case <-changed:
+			case <-ctx.Done():
+				t.Fatalf("no owned native handover: context=%v", ctx.Err())
+			}
 		}
 		params := m["params"].(map[string]any)
 		if params["clientUserMessageId"] != id {
