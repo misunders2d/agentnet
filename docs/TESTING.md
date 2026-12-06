@@ -91,7 +91,12 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
   (`scripts/nativelinuxdecls`), and which of them are tests from the binaries'
   own `go test -list`. It refuses a
   count below 1; `--check` stops after the checks. Focused dispatch
-  (`test_packages`, `test_run`) still runs the whole package there.
+  (`test_packages`, `test_run`) still runs the whole package there. Measured
+  job time (start to finish, not queue): native Linux 1016 s → 437 s, race
+  cmd-0 519 → 301 s, cmd-1 410 → 196 s with the schema image, pkgs 332 →
+  281 s; all jobs 427.8 → 400.8 runner-minutes; the longest job stays
+  `native-rendered (macos-latest)` at about 1050 s (docs/DECISIONS.md,
+  December 6, 2026).
   `native-client-shard.sh` derives the platform's complete parent list and assigns disjoint exact-name
   selections. Three alphabet bands sharing one runner exhausted that bound
   through disk/process contention; do not co-locate those test processes or

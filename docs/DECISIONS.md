@@ -1388,8 +1388,8 @@ every removed run is a duplicate that still runs elsewhere.
 
 - **R4. Native Linux runs only the client tests that need a Linux build without
   race.** The Linux race shards (client-0 … client-27) run every internal/client
-  test, so the `native (ubuntu-latest)` job's full client run repeated 1728 of
-  1803 tests under the same OS. It now runs the 75 in
+  test, so the `native (ubuntu-latest)` job's full client run repeated 1744 of
+  1819 tests under the same OS (counts at the merge of #123). It now runs the 75 in
   `scripts/native-linux-client-tests.txt`, beside the other packages: tests in
   Linux-only files, tests sized or skipped by `raceOn` (the 10,000-source
   archive, skipped under race; the 1000-message drain and backlog, 200 under
@@ -1405,10 +1405,10 @@ every removed run is a duplicate that still runs elsewhere.
   name is a native Linux test, and every test in the native binary but not the
   race one, or in a file only the Linux build compiles, is listed (Codex's
   second review replaced an in-package checker that modelled the builds).
-  The 1728 still run with -race on Linux and natively on macOS (two
-  partitions) and Windows (six). 28 of them skip both under race and natively
-  on Linux (opt-in live journeys and helper processes); they were
-  never executed there. Every non-client package, go vet, check-changed,
+  The 1744 still run with -race on Linux and natively on macOS (two
+  partitions) and Windows (six). The opt-in ones among them (live journeys,
+  helper processes, measurements) skip both under race and natively on Linux;
+  they were never executed there. Every non-client package, go vet, check-changed,
   the required compat tests and the update-switch test stay in that job; macOS,
   Windows and focused dispatch are unchanged.
 - **R5. The schema image in the race builds of mobile/core and cmd/agentnet.**
@@ -1416,4 +1416,26 @@ every removed run is a duplicate that still runs elsewhere.
   internal/ui does; new fixture stores in those race processes (in-process Hubs'
   included) start from the image. Their native runs on all three systems keep
   every schema step, as internal/hub's tests do.
+
+Measured on CI, job start to finish (queue waits excluded; they reached 57
+minutes that day): main run 47641690450 (3bf944c1) before, PR run 47654817960
+(fff9e3da) after.
+
+| Job | Before | After |
+|---|---|---|
+| native (ubuntu-latest) | 1016 s (test step 969 s) | 437 s (380 s) |
+| race (cmd-0) | 519 s | 301 s |
+| race (cmd-1) | 410 s | 196 s |
+| race (pkgs) | 332 s | 281 s |
+| race-build | 49 s | 70 s |
+
+Those jobs save about 17 runner-minutes together. All 56 jobs: 427.8 → 400.8
+runner-minutes (456 → 428 billed, each job rounded up to a minute); the
+unchanged jobs move by up to ±170 s each between runs, both ways. The critical
+path is unchanged: the longest job in both runs is `native-rendered
+(macos-latest)`, 1061 s → 1039 s, which these cuts do not touch; the Linux
+native job (1016 s) was the second longest before. Each run had flaky failures
+unrelated to these cuts: windows-client (5) before; after,
+TestOwnEndpointMetadataArrivesAtProductionPace (native Linux) and hub's
+TestGraceEndSuspendsOpenStream (race pkgs), both fixed in #124.
 
