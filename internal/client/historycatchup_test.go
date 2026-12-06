@@ -877,3 +877,67 @@ func TestHistoryCatchupHeldDependentsShareOneCheck(t *testing.T) {
 		t.Fatalf("held refs lost their durable refs: %d", n)
 	}
 }
+
+// The retry of a repaired held source and the sweep restart that reaches it
+// are kept together: a page that fails to write leaves neither recorded, and
+// the next healthy pages detect the repair again and release the source.
+func TestHistoryCatchupHeldRetrySurvivesFailedPage(t *testing.T) {
+	w, phone, conv, ids := historyCatchupFixture(t, 1)
+	a := w.alice
+	if _, err := a.pageByHand(tctx(t), phone.Self()); err != nil {
+		t.Fatal(err)
+	}
+	fp := phone.Self().Fingerprint()
+	var carrier string
+	if err := a.store.db.QueryRow(`SELECT carrier FROM history_copies WHERE recipient_fp=?`, fp).Scan(&carrier); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.db.Exec(`UPDATE outbox SET state='expired' WHERE id=?`, carrier); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.db.Exec(`UPDATE inbox SET body='conflicting source bytes' WHERE id=?`, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	a.convWork.historyDeferred = nil
+	if _, err := a.pageByHand(tctx(t), phone.Self()); err != nil {
+		t.Fatal(err)
+	}
+	if a.convWork.historyHeld[fp]["in/"+ids[0]] == nil {
+		t.Fatal("conflict not held")
+	}
+	// The repair lands with a new message whose copy the page must write,
+	// and that one write fails.
+	if _, err := a.store.db.Exec(`UPDATE inbox SET body='row-000' WHERE id=?`, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	_, root := rootOf(t, w.bob, conv)
+	in := envelope.Inner{Kind: envelope.KindMessage, Body: "lands with the repair", Conv: conv, Root: root, LID: protocol.NewID(), Origin: envelope.OriginUI}
+	if err := a.verifyAndStore(tctx(t), craft(t, w.bob, a, in)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.db.Exec(`CREATE TRIGGER test_history_write_fails BEFORE INSERT ON outbox WHEN NEW.sub='history' BEGIN SELECT RAISE(ABORT,'synthetic history write failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.pageByHand(tctx(t), phone.Self()); err == nil || !strings.Contains(err.Error(), "synthetic history write failure") {
+		t.Fatalf("injected write failure: %v", err)
+	}
+	if _, err := a.store.db.Exec(`DROP TRIGGER test_history_write_fails`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := a.pageByHand(tctx(t), phone.Self()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if held := a.convWork.historyHeld[fp]; held != nil {
+		t.Fatalf("repaired source stranded after a failed page: %+v", held)
+	}
+	items := historyCopiedItems(t, a, phone)
+	bodies := map[string]bool{}
+	for _, it := range items {
+		bodies[it.Body] = true
+	}
+	if len(items) != 3 || !bodies["lands with the repair"] || !bodies["row-000"] {
+		t.Fatalf("after the failed page: %+v", items)
+	}
+}

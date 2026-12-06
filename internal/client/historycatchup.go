@@ -512,7 +512,8 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 	}
 	// An exact change to a held source row or ledger entry is retried: the
 	// retry is recorded on the hold once and the deferred sweep restarts
-	// once (no reseed), then keeps its progress until it reaches the ref.
+	// once (no reseed), both on commit, then keeps its progress until it
+	// reaches the ref.
 	// Dependents sharing a conflicting source and ledger entry check it once.
 	checked := map[string]bool{}
 	for ref, c := range held {
@@ -530,11 +531,14 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			checked[watch] = changed
 		}
 		if changed {
+			// Recorded on this page's copy of the hold: it is published with
+			// the sweep restart only when the page commits, so a failed page
+			// leaves both as they were and the next page detects it again.
+			retry := *c
+			retry.retry = true
+			held[ref] = &retry
 			retryHeld[ref] = true
 			sweep = historyDeferredScan{}
-			a.convWork.mu.Lock()
-			c.retry = true
-			a.convWork.mu.Unlock()
 		}
 	}
 
