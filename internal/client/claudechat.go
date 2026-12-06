@@ -273,7 +273,10 @@ func (a *Agent) ConnectClaudeChat(sid, label string) (string, error) {
 
 // chatOutcome is how a chat run ends: state "" with the answer, or an end
 // state with its reason.
-type chatOutcome struct{ state, detail, answer string }
+type chatOutcome struct {
+	state, detail, answer string
+	edited                bool // nothing sent: the request was edited at handoff (editedSince)
+}
 
 func chatEnd(state, detail string) chatOutcome { return chatOutcome{state: state, detail: detail} }
 
@@ -316,7 +319,9 @@ func (a *Agent) runClaudeChat(runCtx context.Context, j job, r *Responder, promp
 		}
 		defer listener.close()
 		var why string
-		if row, why = a.deliverClaudeChat(j, *c, prompt, listener.address); why != "" {
+		if row, why = a.deliverClaudeChat(j, *c, prompt, listener.address); why == chatEdited {
+			return chatOutcome{edited: true}
+		} else if why != "" {
 			return chatEnd(stateJobFailed, "not sent to the Claude chat: "+why)
 		}
 		if row.State == chatWritten {
@@ -373,6 +378,9 @@ func (a *Agent) deliverClaudeChat(j job, c ClaudeChat, prompt, sender string) (c
 	var running int
 	if err = tx.QueryRow(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND attempts=?`, j.ID, stateRunning, j.nativeAttempt).Scan(&running); err != nil || running != 1 {
 		return chatRow{}, "this attempt is no longer current"
+	}
+	if editedSince(tx, j) {
+		return chatRow{}, chatEdited
 	}
 	if _, err = tx.Exec(`INSERT INTO claude_chat_deliveries(request,handle,session,pid,ticks,msg_id,sender,content_sha,writer_pid,offset,state) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 		j.ID, row.Handle, row.Session, row.PID, row.Ticks, row.MsgID, row.Sender, row.ContentSHA, row.WriterPID, row.Offset, row.State); err != nil {

@@ -190,7 +190,9 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, lead promptL
 	}
 	if j.run != nil {
 		j.run.context = delivered
-		j.run.kept = &warmContext{conv: j.Conv, pid: j.PID, topic: *info.Topic, binding: warmBinding(info, m), marks: marks, pending: warmPending(c.Messages, delivered)}
+		binding := warmBinding(info, m)
+		j.run.kept = &warmContext{conv: j.Conv, pid: j.PID, topic: *info.Topic, binding: binding, marks: marks, pending: warmPending(c.Messages, delivered)}
+		j.run.check = newPromptCheck(info, binding, marks, c.Messages)
 	}
 	b.WriteString("\n## Conversation shared with you\n")
 	if c.Omitted > 0 {

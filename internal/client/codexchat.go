@@ -721,6 +721,9 @@ func (a *Agent) deliverCodexChat(runCtx context.Context, j job, c CodexChat, pro
 	if err = tx.QueryRow(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND attempts=?`, j.ID, stateRunning, j.nativeAttempt).Scan(&running); err != nil || running != 1 {
 		return fail(stateJobFailed, "not sent to the Codex chat: this attempt is no longer current")
 	}
+	if editedSince(tx, j) {
+		return codexChatRow{}, &chatOutcome{edited: true}
+	}
 	if _, err = tx.Exec(`INSERT INTO codex_chat_deliveries(request,thread,file,home,client_id,engine_pid,engine_ticks,engine_exe,offset,content_sha,env,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
 		j.ID, row.Thread, row.File, row.Home, row.ClientID, row.EnginePID, row.EngineTicks, row.EngineExe, row.Offset, row.ContentSHA, row.Env, row.State); err != nil {
 		return fail(stateJobFailed, "not sent to the Codex chat: already sent once: "+err.Error())

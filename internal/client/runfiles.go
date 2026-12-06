@@ -65,6 +65,7 @@ type runDir struct {
 	sent    string             // result copies outside a warm process's grant
 	context agentContextCursor // this owned run's acknowledged text and staged bytes
 	kept    *warmContext       // a conversation turn's marks, kept with its warm session (promptwarm.go)
+	check   *promptCheck       // what its prompt's selection relied on (promptcheck.go)
 	warm    *warmFileRoot      // pins a live process's root through answer handling
 }
 

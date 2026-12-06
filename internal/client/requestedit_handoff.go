@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"strconv"
-	"strings"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 )
@@ -14,10 +13,14 @@ import (
 //
 //   - while the request waits: the claim reads the newest revision
 //     (requestEditAtClaim) and the prompt is built from it;
-//   - after the claim, while the prompt is prepared: foldEditBeforeHandoff
-//     puts the newest revision into the prompt just before it is handed to
-//     the native harness, and marks that edit's queued job carried, exactly
-//     as a claim does, so it is not steered in a second time;
+//   - after the claim, while the prompt is prepared: the input boundary
+//     (inputBoundary) reads the newest revision just before the prompt is
+//     handed to the native harness; a newer one prepares the prompt again
+//     from it, and the edit the handed-over prompt gives is marked carried
+//     (carryEditIntoAttempt), exactly as a claim does, so it is not steered
+//     in a second time;
+//   - one-shot chats check again in the delivery's own transaction
+//     (editedSince) and prepare again rather than send an old body;
 //   - after handoff: the edit job takes the existing steering path
 //     (watchNativeFollowups).
 //
@@ -32,41 +35,6 @@ func (a *Agent) logEditAtClaim(j job) {
 	if a.store.db.QueryRow(`SELECT body FROM inbox WHERE id=?`, j.ID).Scan(&stored) == nil && stored != j.Body {
 		a.Logf("%s %s: request edit carried into the prompt at claim", j.Kind, j.ID)
 	}
-}
-
-// foldEditBeforeHandoff returns prompt with the request text replaced by the
-// newest revision made after the claim, when there is one. Both prompt
-// builders (agentPrompt, promptWith) give the request text right after the
-// first heading line; any other layout leaves the edit to the steering path.
-func (a *Agent) foldEditBeforeHandoff(j *job, prompt string) string {
-	if j.Receiver != nil || j.editOf != "" || j.Kind != envelope.KindQuestion && j.Kind != envelope.KindTask {
-		return prompt
-	}
-	edit, text, err := currentRequestEdit(a.store.db, j.ID)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && text == j.Body {
-		return prompt // none, or the one the claim already carried
-	}
-	if err != nil {
-		a.Logf("%s %s: request edit not read before handoff, left to steering: %v", j.Kind, j.ID, err)
-		return prompt
-	}
-	nl := strings.IndexByte(prompt, '\n')
-	if nl < 0 || !strings.HasPrefix(prompt[nl+1:], j.Body+"\n") {
-		a.Logf("%s %s: request edit %s left to steering: prompt layout has no request text to replace", j.Kind, j.ID, edit)
-		return prompt
-	}
-	carried, err := a.carryEditIntoAttempt(*j, edit)
-	if err != nil {
-		a.Logf("%s %s: request edit %s left to steering: %v", j.Kind, j.ID, edit, err)
-		return prompt
-	}
-	if !carried {
-		return prompt // the attempt is no longer current: nothing is handed over
-	}
-	a.Logf("%s %s: request edit %s made after selection carried into the prompt before handoff", j.Kind, j.ID, edit)
-	prompt = prompt[:nl+1] + text + prompt[nl+1+len(j.Body):]
-	j.Body = text
-	return prompt
 }
 
 // carryEditIntoAttempt binds edit's queued job, if any, to j's current

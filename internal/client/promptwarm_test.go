@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
@@ -32,9 +33,11 @@ func watchRoomScans(a *Agent) *roomScans {
 			"FROM inbox i WHERE conv = ? AND local = 0",           // convMessages
 			"WHERE conv = ? AND ref_id IS NOT NULL AND local = 0", // convControls
 			"FROM skipped_copies WHERE (?1 = '' OR conv = ?1) AND (?2 = '' OR lid",
-			"JOIN inbox i ON i.id = a.message_id WHERE i.conv = ?", // convFiles
+			"JOIN inbox i ON i.id = a.message_id WHERE i.conv = ?",         // convFiles
+			"FROM inbox c JOIN inbox p ON p.id=c.reply_to WHERE c.conv IS", // every edit status (projectLocalEditStatuses)
+			"FROM room_context WHERE conv=? AND pid=?",                     // every admitted ref, unless by candidate
 		} {
-			if strings.Contains(flat, full) {
+			if strings.Contains(flat, full) && !strings.Contains(flat, "AND lid IN (SELECT value FROM json_each(?))") {
 				s.mu.Lock()
 				s.found = append(s.found, flat[:min(len(flat), 120)])
 				s.mu.Unlock()
@@ -254,5 +257,47 @@ func TestWarmTurnRefusedAtTakeRetriesCold(t *testing.T) {
 	}
 	if run := lastRun(tw.st); !strings.Contains(run, ref.ID) {
 		t.Fatalf("the cold retry did not resume session %s: %s", ref.ID, run)
+	}
+}
+
+// A device conversation's warm follow-up (no participation: an agent-only
+// chat) gives the request and who asks, not the reply chain the session
+// already holds; a request outside that chain gets the full prompt.
+func TestWarmDeviceTurnSendsOnlyTheRequest(t *testing.T) {
+	st := installWarmHarness(t, "claude", "0")
+	w := newWorld(t, "")
+	setResponder(t, w.bob, "claude", st.dir, time.Minute)
+	w.bob.Approve(w.alice.Address)
+	runWith(t, w, w.bob, RunOptions{})
+	runWith(t, w, w.alice, RunOptions{})
+	pool := warmPoolOf(t, w.bob)
+	ask := func(body, replyTo string) (string, string) {
+		t.Helper()
+		r, err := w.alice.SendMessage(tctx(t), Outgoing{To: w.bob.Address, Body: body, Kind: envelope.KindQuestion, ReplyTo: replyTo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ans Message
+		eventually(t, "answer to "+r.ID, func() bool { var ok bool; ans, ok = findReply(w.alice, r.ID); return ok })
+		return r.ID, ans.ID
+	}
+	_, a1 := ask("FIRST_DEVICE_TURN", "")
+	first := st.prompt()
+	eventually(t, "kept warm", func() bool { return pool.idleCount() == 1 })
+	_, a2 := ask("SECOND_DEVICE_TURN", a1)
+	second := st.prompt()
+	if pool.spawns.Load() != 1 {
+		t.Fatal("the follow-up did not continue the warm worker")
+	}
+	if !strings.Contains(second, "SECOND_DEVICE_TURN") || !strings.Contains(second, "This continues your session with them") || strings.Contains(second, "## Earlier messages") || strings.Contains(second, "FIRST_DEVICE_TURN") {
+		t.Fatalf("warm device turn:\n%s", second)
+	}
+	if len(second) >= len(first) {
+		t.Fatalf("warm device turn is not shorter (%d >= %d bytes)", len(second), len(first))
+	}
+	// A third turn continues too.
+	ask("THIRD_DEVICE_TURN", a2)
+	if third := st.prompt(); !strings.Contains(third, "This continues your session with them") || strings.Contains(third, "SECOND_DEVICE_TURN") {
+		t.Fatalf("third warm device turn:\n%s", third)
 	}
 }

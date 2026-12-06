@@ -26,8 +26,8 @@ func (s *store) convControls(conv, self, selfFP string, targets ...[]string) ([]
 		return nil, err
 	}
 	controls, err := scanControls(rows)
-	if err != nil {
-		return nil, err
+	if err != nil || len(targets) > 0 && targets[0] != nil {
+		return controls, err // a prompt's candidates: edit statuses are display only
 	}
 	return s.projectLocalEditStatuses(controls, conv, "")
 }

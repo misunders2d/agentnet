@@ -140,7 +140,7 @@ func (a *Agent) warmCandidates(conv string, from warmMarks, grants []protocol.Gr
 			}
 			switch {
 			case topicEvent:
-				return fmt.Errorf("%w: a topic changed since", errWarmStale)
+				return fmt.Errorf("%w: a topic changed or the conversation was cleared since", errWarmStale)
 			case refID != "":
 				targets = append(targets, protocol.GrantRef{LID: refID, Fingerprint: refFP})
 			case received:
@@ -151,10 +151,10 @@ func (a *Agent) warmCandidates(conv string, from warmMarks, grants []protocol.Gr
 		}
 		return rows.Err()
 	}
-	if err := read(`SELECT id,coalesce(lid,id),coalesce(ref_id,''),coalesce(ref_fp,''),topic_event IS NOT NULL FROM inbox WHERE arrival>? AND +conv=?`, from.in, true); err != nil {
+	if err := read(`SELECT id,coalesce(lid,id),coalesce(ref_id,''),coalesce(ref_fp,''),topic_event IS NOT NULL OR coalesce(sub,'')='`+envelope.SubClear+`' FROM inbox WHERE arrival>? AND +conv=?`, from.in, true); err != nil {
 		return only, from, err
 	}
-	if err := read(`SELECT id,coalesce(lid,id),coalesce(ref_id,''),coalesce(ref_fp,''),topic_event IS NOT NULL FROM outbox WHERE rowid>? AND +conv=?`, from.out, false); err != nil {
+	if err := read(`SELECT id,coalesce(lid,id),coalesce(ref_id,''),coalesce(ref_fp,''),topic_event IS NOT NULL OR coalesce(sub,'')='`+envelope.SubClear+`' FROM outbox WHERE rowid>? AND +conv=?`, from.out, false); err != nil {
 		return only, from, err
 	}
 	for _, ref := range append(targets, grants...) {
@@ -330,9 +330,10 @@ func (a *Agent) agentWarmPrompt(ctx context.Context, j job, r *Responder, lookup
 	}
 	b.WriteString(a.agentSharedFiles(ctx, j, c, boundRoom, &delivered) + a.requestFollowupFiles(ctx, j) + lead.Quoted)
 	if data, _ := json.Marshal(delivered); len(data) > maxContext {
-		return "", errors.New("the owned run's bounded evidence cursor is full; review the exact work before continuing")
+		return "", fmt.Errorf("%w: the session's delivered cursor is full", errWarmStale)
 	}
-	j.run.context, j.run.kept = delivered, &warmContext{conv: j.Conv, pid: j.PID, topic: *info.Topic, binding: w.binding, marks: marks, pending: mergeOnly(w.pending, warmPending(c.Messages, delivered)), asked: w.asked}
+	j.run.context, j.run.kept = delivered, &warmContext{conv: j.Conv, pid: j.PID, topic: *info.Topic, binding: w.binding, marks: marks, pending: warmPendingAfter(w.pending, c.Messages, delivered), asked: w.asked}
+	j.run.check = newPromptCheck(info, w.binding, marks, c.Messages)
 	b.WriteString("\n## New in the conversation since your last turn\n")
 	if len(lines) == 0 {
 		b.WriteString("(nothing new)\n")
@@ -343,6 +344,32 @@ func (a *Agent) agentWarmPrompt(ctx context.Context, j job, r *Responder, lookup
 	return b.String(), nil
 }
 
+// warmPendingAfter is what stays pending after a turn gave msgs: the
+// earlier entries not among them, and those of msgs whose files are still
+// not all given.
+func warmPendingAfter(prev contextOnly, msgs []ConvMessage, delivered agentContextCursor) contextOnly {
+	given := map[string]bool{}
+	for _, m := range msgs {
+		if m.Dir == "out" && m.Via == "" {
+			given["out/"+m.LID] = true
+		} else {
+			given["in/"+m.ID] = true
+		}
+	}
+	var keep contextOnly
+	for _, id := range prev.In {
+		if !given["in/"+id] {
+			keep.In = append(keep.In, id)
+		}
+	}
+	for _, lid := range prev.Out {
+		if !given["out/"+lid] {
+			keep.Out = append(keep.Out, lid)
+		}
+	}
+	return mergeOnly(keep, warmPending(msgs, delivered))
+}
+
 func mergeOnly(a, b contextOnly) contextOnly {
 	in := slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(a.In), b.In...))))
 	out := slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(a.Out), b.Out...))))
@@ -350,12 +377,12 @@ func mergeOnly(a, b contextOnly) contextOnly {
 }
 
 // warmTurnContext is the kept context of the idle warm worker this turn
-// would take, when its prompt may continue that session: a conversation
-// turn of a resumed session on a stdin transport (the prompt is written
-// after the worker is taken, never put in the arguments first).
+// would take, when its prompt may continue that session: a conversation or
+// device turn of a resumed session on a stdin transport (the prompt is
+// written after the worker is taken, never put in the arguments first).
 func (a *Agent) warmTurnContext(j job, r *Responder, h harness, plan sessionPlan, cold bool) (*warmProc, *warmContext) {
 	pool := a.warm.Load()
-	if cold || pool == nil || j.PID == "" || j.Receiver != nil || r.isChat() || plan.ref == nil || !plan.resume || !warmHarness(r.Harness) || !h.stdin {
+	if cold || pool == nil || j.PID == "" && j.followUp() || j.Receiver != nil || r.isChat() || plan.ref == nil || !plan.resume || !warmHarness(r.Harness) || !h.stdin {
 		return nil, nil
 	}
 	return pool.peek(warmKeyOf(plan, r, j), r.Timeout)
@@ -381,6 +408,9 @@ func (a *Agent) keepWarmContext(j job) *warmContext {
 	kept.cursor = slices.Clone(j.run.context)
 	request := a.jobContextRef(j)
 	kept.asked = append(slices.Clone(kept.asked), j.ID, request.LID)
+	if kept.pid == "" {
+		return &kept // a device conversation's turn admits no room refs
+	}
 	var raw string
 	var captured admittedAgentContext
 	if a.store.db.QueryRow(`SELECT coalesce(agent_context,'') FROM inbox WHERE id=?`, j.ID).Scan(&raw) != nil || json.Unmarshal([]byte(raw), &captured) != nil {
@@ -388,4 +418,31 @@ func (a *Agent) keepWarmContext(j job) *warmContext {
 	}
 	kept.refs = captured.Refs
 	return &kept
+}
+
+// turnPrompt is the prompt of conversation or device turn j: the warm
+// continuation of kept when proc may continue it (proc returned), otherwise
+// the full prompt (nil).
+func (a *Agent) turnPrompt(ctx context.Context, j job, r *Responder, lookupText string, lead promptLead, proc *warmProc, kept *warmContext) (string, *warmProc, error) {
+	if proc != nil {
+		var prompt string
+		var err error
+		if j.PID != "" {
+			prompt, err = a.agentWarmPrompt(ctx, j, r, lookupText, lead, kept)
+		} else {
+			prompt, err = a.deviceWarmPrompt(ctx, j, r, lookupText, lead, kept)
+		}
+		if !errors.Is(err, errWarmStale) {
+			return prompt, proc, err
+		}
+		a.Logf("%s %s: full prompt: %v", j.Kind, j.ID, err)
+	}
+	var prompt string
+	var err error
+	if j.PID != "" {
+		prompt, err = a.agentPrompt(j, r, lookupText, lead, ctx)
+	} else {
+		prompt, err = a.promptWith(ctx, j, r, lookupText, lead)
+	}
+	return prompt, nil, err
 }

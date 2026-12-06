@@ -838,6 +838,7 @@ func (s *store) releaseWaiting(id string) error {
 // it, sent or received.
 type ConvMessage struct {
 	humanRaw          string                        // selected physical copy; decoded after logical-copy selection
+	scanned           checkedRow                    // its row's columns as read, for the input boundary (promptcheck.go)
 	Unread            bool                          `json:"unread,omitempty"`
 	Attention         *protocol.AttentionGeneration `json:"attention,omitempty"`
 	SendGroup         string                        `json:"send_group,omitempty"`
@@ -1033,6 +1034,7 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 			&m.Emotion, &target, &m.State, &m.Detail, &m.At, &ms, &m.PID, &m.Job, &m.JobDetail, &m.JobAttempt, &to, &m.Claimed, &m.AgentID, &m.status, &m.Quote, &m.Sent, &person, &m.Topic, &topicEvent, &m.TopicDone, &m.SendStopped, &m.DeliveryUncertain, &m.SendGroup, &m.Unread, &m.humanRaw, &m.liveContext); err != nil {
 			return nil, err
 		}
+		m.scanned = scannedRow(m)
 		m.AtMS = ms
 		if m.AtMS == 0 {
 			m.AtMS = m.At * 1000

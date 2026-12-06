@@ -674,17 +674,7 @@ func (a *Agent) requestContextParticipation(j job) (ParticipationInfo, error) {
 	if err != nil {
 		return info, err
 	}
-	if info.Topic == nil {
-		topic, err := topicReference(a.store.db, j.Conv, editReplyTo(j), "")
-		if errors.Is(err, errParticipationTopicPending) {
-			err = a.store.db.QueryRow(`SELECT coalesce(topic,'') FROM inbox WHERE id=?`, j.ID).Scan(&topic)
-		}
-		if err != nil {
-			return info, err
-		}
-		info.Topic = &topic
-	}
-	return info, nil
+	return requestTopicIn(a.store.db, j, info)
 }
 
 func (a *Agent) jobContextRef(j job) protocol.GrantRef {
@@ -1377,7 +1367,16 @@ func (a *Agent) selectAgentContextIn(info ParticipationInfo, only *contextOnly, 
 	}
 	roomRefs := map[protocol.GrantRef]bool{}
 	if info.Claimable() {
-		rows, err := a.store.db.Query(`SELECT lid,fingerprint FROM room_context WHERE conv=? AND pid=?`, info.Conv, info.PID)
+		query, args := `SELECT lid,fingerprint FROM room_context WHERE conv=? AND pid=?`, []any{info.Conv, info.PID}
+		if only != nil { // a warm turn's candidates: by primary key, never the whole room
+			lids := make([]string, 0, len(msgs))
+			for _, m := range msgs {
+				lids = append(lids, m.LID)
+			}
+			raw, _ := json.Marshal(lids)
+			query, args = query+` AND lid IN (SELECT value FROM json_each(?))`, append(args, string(raw))
+		}
+		rows, err := a.store.db.Query(query, args...)
 		if err != nil {
 			return ParticipationContext{}, err
 		}

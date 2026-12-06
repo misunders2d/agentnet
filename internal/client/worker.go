@@ -297,17 +297,19 @@ func (a *Agent) runRoomChildren(stop, ctx context.Context, parent job) {
 }
 
 func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan struct{}) {
-	if plan := a.runJobOnce(ctx, j, r, wake, nil); plan != nil {
-		a.runJobOnce(ctx, j, r, wake, plan) // its warm session could not be continued: cold
+	for retry := a.runJobOnce(ctx, j, r, wake, nil); retry != nil; retry = a.runJobOnce(ctx, j, r, wake, retry) {
+		if retry.body != "" {
+			j.Body = retry.body // the newest revision, carried when handed over
+		}
 	}
 }
 
-// runJobOnce is one preparation of j's run. A turn built to continue a warm
-// session that it then cannot take stops before launch, returning its
-// session plan, and is prepared again with the full prompt in that plan
-// (cold): planning again would take its own recorded attempt for an
+// runJobOnce is one preparation of j's run. One that stops before its
+// input is handed over (a warm worker it cannot take, a stale selection:
+// promptcheck.go) returns why, and the turn is prepared again in the same
+// session plan: planning again would take its own recorded attempt for an
 // earlier run.
-func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan struct{}, cold *sessionPlan) (retryCold *sessionPlan) {
+func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan struct{}, retry *promptRetry) (prepareAgain *promptRetry) {
 	selectedAt := j.claimedAt
 	if selectedAt.IsZero() {
 		selectedAt = time.Now()
@@ -343,7 +345,9 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 		a.endJob(j.ID, stateNotRun, "Edit follow-up could not reach the original agent", j.nativeAttempt)
 		return
 	}
-	a.logEditAtClaim(j)
+	if retry == nil { // a later preparation's body is the boundary's (inputBoundary)
+		a.logEditAtClaim(j)
+	}
 	followup, quoted, followupErr := a.requestFollowupParts(j)
 	if followupErr != nil {
 		a.endJob(j.ID, stateNeedHuman, followupErr.Error(), j.nativeAttempt)
@@ -371,8 +375,13 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 	// prompt names one, depends on it (runfiles.go). A planning error ends
 	// the job below, after the checks that come first.
 	plan, planErr := sessionPlan{}, error(nil)
-	if cold != nil {
-		plan = *cold // the first preparation's plan (runJobOnce)
+	again := func(cold bool, body string) *promptRetry {
+		return &promptRetry{plan: plan, cold: cold, body: body, n: retry.count() + 1}
+	}
+	final := retry.count() >= promptRebuilds // handed over as built
+	j.asBuilt = final
+	if retry != nil {
+		plan = retry.plan // the first preparation's plan (runJobOnce)
 	} else {
 		plan, planErr = a.planSession(j, r, h)
 	}
@@ -399,25 +408,16 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 		}
 		prompt, err = a.receiverPrompt(ctx, j, r, plan.note)
 		prompt += followup + a.requestFollowupFiles(ctx, j) + quoted
-	} else if j.PID != "" {
-		if why := a.agentStop(j); why != "" {
-			a.endJob(j.ID, stateNotRun, "not run: "+why, j.nativeAttempt)
-			return
-		}
-		lookup = a.questionSetup(j, r.Harness)
-		lead := requestLead(j, followup, quoted, plan.note, !chat)
-		if keptProc, kept = a.warmTurnContext(j, r, h, plan, cold != nil || planErr != nil); keptProc != nil {
-			if prompt, err = a.agentWarmPrompt(ctx, j, r, lookup.text, lead, kept); errors.Is(err, errWarmStale) {
-				a.Logf("%s %s: full prompt: %v", j.Kind, j.ID, err)
-				keptProc, err = nil, nil
+	} else {
+		if j.PID != "" {
+			if why := a.agentStop(j); why != "" {
+				a.endJob(j.ID, stateNotRun, "not run: "+why, j.nativeAttempt)
+				return
 			}
 		}
-		if keptProc == nil && err == nil {
-			prompt, err = a.agentPrompt(j, r, lookup.text, lead, ctx)
-		}
-	} else {
 		lookup = a.questionSetup(j, r.Harness)
-		prompt, err = a.promptWith(ctx, j, r, lookup.text, requestLead(j, followup, quoted, plan.note, !chat))
+		keptProc, kept = a.warmTurnContext(j, r, h, plan, retry != nil && retry.cold || final || planErr != nil)
+		prompt, keptProc, err = a.turnPrompt(ctx, j, r, lookup.text, requestLead(j, followup, quoted, plan.note, !chat), keptProc, kept)
 	}
 	if err == nil {
 		if err = j.run.seal(); err != nil {
@@ -435,7 +435,6 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 	if plan.note != "" {
 		a.Logf("%s %s: new session: %s", j.Kind, j.ID, plan.note)
 	}
-	prompt = a.foldEditBeforeHandoff(&j, prompt)
 	a.Logf("%s %s: context ready: worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
 	if plan.ref != nil && plan.ref.ID != "" {
 		// Known before the run (claude, or any resume): record it first.
@@ -500,6 +499,14 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 		})
 	}()
 
+	if why, body, stop := a.inputBoundary(j, retry, final); stop || why != "" {
+		cancel()
+		<-watchDone
+		if stop {
+			return nil
+		}
+		return again(false, body)
+	}
 	if chat {
 		a.Logf("%s %s: warm miss: desktop chat uses an existing native session; worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
 		name := r.chatName()
@@ -508,6 +515,13 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 			out = a.runCodexChat(runCtx, j, r, prompt, activity)
 		} else {
 			out = a.runClaudeChat(runCtx, j, r, prompt, activity)
+		}
+		if out.edited {
+			cancel()
+			<-watchDone
+			_, text, _ := currentRequestEdit(a.store.db, j.ID)
+			a.Logf("%s %s: prompt prepared again before handoff (%d of %d): %s", j.Kind, j.ID, retry.count()+1, promptRebuilds, chatEdited)
+			return again(false, text) // nothing was sent: prepared again from the edit
 		}
 		if out.answer != "" {
 			first() // Only the correlated answer is exposed by Desktop.
@@ -643,7 +657,7 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 		key = warmKeyOf(plan, r, j)
 	}
 	if keptProc != nil && !warmOK {
-		return &plan // the prompt continues a session this turn cannot take
+		return again(true, "") // the prompt continues a session this turn cannot take
 	}
 	handle := ""
 	var spawnErr error
@@ -695,12 +709,12 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 				warmWhy = plan.note
 			}
 		}
-		if keptProc != nil && wp != keptProc {
+		if keptProc != nil && (wp != keptProc || wp.context != kept) {
 			if wp != nil {
 				wp.discard("another turn's context was built for its session")
 			}
 			a.Logf("%s %s: warm worker not taken (%s): preparing the full prompt", j.Kind, j.ID, warmWhy)
-			return &plan
+			return again(true, "")
 		}
 		if !reused && warmFiles {
 			var err error

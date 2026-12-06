@@ -57,6 +57,7 @@ type Agent struct {
 	runOrigin     atomic.Pointer[runOrigins]      // this run's vouched runs, with --run-origin (runorigin.go)
 	warm          atomic.Pointer[warmPool]        // this daemon run's warm native workers (warm.go)
 	warmLimits    warmLimits                      // their bounds; zero values are the defaults
+	promptHook    func(stage string, j job)       // tests: "check" and "checked", around the input boundary's check (promptcheck.go)
 	readerAway    sync.WaitGroup                  // that work, waited for when the run ends
 	eraseSweeps   atomic.Int64                    // sweeps of erased turns started (convclear.go)
 
