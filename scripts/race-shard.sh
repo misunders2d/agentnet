@@ -111,10 +111,10 @@ run_client() {
 	echo "shard client-$k of $n: $(wc -l <<<"$tests") of $(wc -l <<<"$list") tests, $(awk -F'\t' 'NR==FNR { if ($0 !~ /^#/ && NF==2) w[$1]=$2; next } { s += ($0 in w) ? w[$0] : 10000 } END { printf "%d", s/1000 }' scripts/race-client-weights.tsv - <<<"$tests") s by weight"
 	pattern="^($(paste -sd'|' - <<<"$tests"))\$"
 	# As go test -race -json -count=1 -timeout 600s would run it: in the
-	# package directory, with test2json's events. Client stores start from a
+	# package directory, stdin empty, with test2json's events. Client stores start from a
 	# copy of the fresh schema and say how many (internal/client/freshschema_test.go).
 	(cd internal/client && AGENTNET_TEST_SCHEMA_IMAGE=1 go tool test2json -t -p "$pkg" \
-		"$bin" -test.v=test2json -test.paniconexit0 -test.count=1 -test.timeout=600s -test.run "$pattern")
+		"$bin" -test.v=test2json -test.paniconexit0 -test.count=1 -test.timeout=600s -test.run "$pattern" </dev/null)
 }
 
 case $shard in
