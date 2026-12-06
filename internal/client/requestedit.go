@@ -124,6 +124,10 @@ func editUnconfirmed(t string) string {
 	return t + ".sub='" + requestEditJob + "' AND " + t + ".steering_parent IS NOT NULL AND " + t + ".state='" + stateNeedHuman + "' AND " + t + ".detail='" + editUnknownDetail + "'"
 }
 
+// currentRequestEdit is the newest revision signed by the request's exact
+// author key. An own-device replica of that revision counts (the author's
+// copy to another of their devices, this host); a history copy forwarded by
+// another device (via) never does.
 func currentRequestEdit(q dbq, request string) (id, text string, err error) {
 	err = q.QueryRow(`
 		WITH original AS (
@@ -138,7 +142,7 @@ func currentRequestEdit(q dbq, request string) (id, text string, err error) {
 		), revisions AS (
 			SELECT coalesce(e.lid,e.id) AS id, e.body FROM original p JOIN inbox e
 			ON e.conv IS p.conv AND e.ref_id=p.logical AND e.ref_fp=p.verified_by
-			WHERE e.sub='revision' AND e.sender=p.sender AND e.verified_by=p.verified_by AND e.replica=0
+			WHERE e.sub='revision' AND e.sender=p.sender AND e.verified_by=p.verified_by AND coalesce(e.via,'')=''
 			UNION ALL
 			SELECT coalesce(e.lid,e.id), e.body FROM original p JOIN outbox e
 			ON e.conv IS p.conv AND e.ref_id=p.logical AND e.ref_fp=p.verified_by
@@ -154,8 +158,13 @@ func currentRequestEdit(q dbq, request string) (id, text string, err error) {
 // queueRunningRequestEdit runs inside the transaction that commits the
 // authenticated edit. That transaction and the first claim are serialized:
 // a revision is either read by the first claim or bound to the existing run.
+//
+// The revision may be an own-device replica: the request's author edited it
+// from the device that sent it, and the copy to this host (another device of
+// the same person) is marked replica. Its authority is the original request's
+// exact author key, checked below, not the copy's replica flag.
 func queueRunningRequestEdit(tx *sql.Tx, in envelope.Inner, key string) error {
-	if in.Sub != envelope.SubRevision || in.Ref == nil || in.Replica || key == "" || key != in.Ref.Fingerprint {
+	if in.Sub != envelope.SubRevision || in.Ref == nil || key == "" || key != in.Ref.Fingerprint {
 		return nil
 	}
 	var parent string

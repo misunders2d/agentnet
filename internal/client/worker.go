@@ -332,6 +332,7 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		a.endJob(j.ID, stateNotRun, "Edit follow-up could not reach the original agent", j.nativeAttempt)
 		return
 	}
+	a.logEditAtClaim(j)
 	followup, quoted, followupErr := a.requestFollowupParts(j)
 	if followupErr != nil {
 		a.endJob(j.ID, stateNeedHuman, followupErr.Error(), j.nativeAttempt)
@@ -407,6 +408,7 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 	if plan.note != "" {
 		a.Logf("%s %s: new session: %s", j.Kind, j.ID, plan.note)
 	}
+	prompt = a.foldEditBeforeHandoff(&j, prompt)
 	a.Logf("%s %s: context ready: worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
 	if plan.ref != nil && plan.ref.ID != "" {
 		// Known before the run (claude, or any resume): record it first.
