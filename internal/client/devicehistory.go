@@ -264,7 +264,10 @@ func (a *Agent) deviceHistoryProjection(q dbq, r *deviceHistoryRow, person strin
 	return nil
 }
 
-func storeDeviceHistoryMetadata(q *sql.Tx, r deviceHistoryRow) error {
+const deviceHistoryMetadataUpsert = `INSERT INTO device_history_rows(storage,id,recipient,recipient_fp,peer,direction,author_fp,hash,reply_to,at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(storage,id) DO UPDATE SET peer=excluded.peer,direction=excluded.direction`
+
+// st, when not nil, is deviceHistoryMetadataUpsert prepared (storeDB.hot).
+func storeDeviceHistoryMetadata(q *sql.Tx, r deviceHistoryRow, st *sql.Stmt) error {
 	// A local original keeps its transport peer. History projects a different
 	// device's view only for imported replicas; it never redirects native replies.
 	if r.storage == "out" {
@@ -272,7 +275,7 @@ func storeDeviceHistoryMetadata(q *sql.Tx, r deviceHistoryRow) error {
 	} else if !r.replica {
 		r.peer, r.dir = r.item.From, "in"
 	}
-	_, err := q.Exec(`INSERT INTO device_history_rows(storage,id,recipient,recipient_fp,peer,direction,author_fp,hash,reply_to,at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(storage,id) DO UPDATE SET peer=excluded.peer,direction=excluded.direction`, r.storage, r.id, r.to, r.toKey, r.peer, r.dir, r.item.FromKey, deviceHistoryHash(r), r.item.ReplyTo, r.item.At/1000)
+	_, err := execHot(q, st, deviceHistoryMetadataUpsert, r.storage, r.id, r.to, r.toKey, r.peer, r.dir, r.item.FromKey, deviceHistoryHash(r), r.item.ReplyTo, r.item.At/1000)
 	return err
 }
 
@@ -370,7 +373,7 @@ func (a *Agent) admitDeviceHistory(ctx context.Context, env envelope.Envelope, i
 			return hold(reasonConflict, "device history differs from a stored original")
 		}
 		old.peer, old.dir = r.peer, r.dir
-		if err = storeDeviceHistoryMetadata(tx, old); err != nil {
+		if err = storeDeviceHistoryMetadata(tx, old, nil); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(`INSERT OR IGNORE INTO history_receipts(id) VALUES(?)`, env.ID); err != nil {
@@ -397,7 +400,7 @@ func (a *Agent) admitDeviceHistory(ctx context.Context, env envelope.Envelope, i
 	if err = storeRequestFollowup(tx, "inbox", h.ID, h.Followup); err != nil {
 		return err
 	}
-	if err = storeDeviceHistoryMetadata(tx, r); err != nil {
+	if err = storeDeviceHistoryMetadata(tx, r, nil); err != nil {
 		return err
 	}
 	for i, f := range h.Attachments {
