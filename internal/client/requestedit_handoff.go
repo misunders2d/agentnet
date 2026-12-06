@@ -15,15 +15,16 @@ import (
 //   - after the claim, while the prompt is prepared: the input boundary
 //     (inputBoundary) reads the newest revision just before the prompt is
 //     handed to the native harness; a newer one prepares the prompt again
-//     from it, and the edit the handed-over prompt gives is marked carried
-//     (carryEditIntoAttempt) at the handoff, after every step that can
-//     prepare it again (taking the worker, publishing its files), so it is
-//     not steered in a second time;
+//     from it (at most promptRebuilds times), and the edit the handed-over
+//     prompt gives is marked carried (carryEditIntoAttempt) at the handoff,
+//     after every step that can prepare it again (taking the worker,
+//     publishing its files), so it is not steered in a second time;
 //   - one-shot chats check again in the delivery's own transaction
 //     (handOverEdit), prepare again rather than send an old body, and mark
 //     the edit carried in that transaction, with the delivery it is in;
-//   - after handoff: the edit job takes the existing steering path
-//     (watchNativeFollowups).
+//   - after handoff, or after the last preparation: the edit job takes the
+//     existing post-start path (watchNativeFollowups; a Desktop chat ends
+//     it as not run, as on main).
 //
 // Each path is logged; an edit is never dropped silently.
 
@@ -39,9 +40,10 @@ func (a *Agent) logEditAtClaim(j job) {
 }
 
 // carryEditIntoAttempt binds edit's queued job, if any, to j's current
-// attempt as carried (carryEditIn), in one transaction that
-// also checks the attempt is still the running one.
-func (a *Agent) carryEditIntoAttempt(j job, edit string) (bool, error) {
+// attempt as carried (carryEditIn), in one transaction that also checks
+// the attempt is still the running one and, unless newerOK, that edit is
+// still the newest revision.
+func (a *Agent) carryEditIntoAttempt(j job, edit string, newerOK bool) (bool, error) {
 	tx, err := a.store.db.Begin()
 	if err != nil {
 		return false, err
@@ -54,7 +56,7 @@ func (a *Agent) carryEditIntoAttempt(j job, edit string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if current, _, e := currentRequestEdit(tx, j.ID); e != nil || current != edit {
+	if current, _, e := currentRequestEdit(tx, j.ID); e != nil || current != edit && !newerOK {
 		return false, errors.Join(e, errors.New("a newer edit arrived"))
 	}
 	if _, err = carryEditIn(tx, j.ID, edit, attempts); err != nil {

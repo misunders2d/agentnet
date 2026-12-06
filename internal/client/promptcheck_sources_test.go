@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
@@ -93,20 +92,20 @@ func TestInputBoundaryDeviceBindingChange(t *testing.T) {
 	}
 }
 
-// A selection still changing after the last counted preparation is not
-// handed over: nothing is sent, the request goes back to the queue it was
-// claimed from with a retry time and says so, and is claimed again; the
-// native input is the newest revision.
-func TestInputBoundaryRequeuedAfterLastRebuild(t *testing.T) {
-	old, rebuilds := promptWait, promptRebuilds
-	promptWait, promptRebuilds = 50*time.Millisecond, 1 // two edits suffice: cheaper under -race
-	t.Cleanup(func() { promptWait, promptRebuilds = old, rebuilds })
+// An edit that lands after the last counted preparation: the run starts
+// with the revision that preparation gave, which alone is carried, and the
+// newer edit takes the post-start path (steered into the run, or here, the
+// stub's turn having ended, its queued follow-up): delivered and answered.
+func TestInputBoundaryEditAfterLastRebuildSteered(t *testing.T) {
+	rebuilds := promptRebuilds
+	promptRebuilds = 1 // two edits suffice: cheaper under -race
+	t.Cleanup(func() { promptRebuilds = rebuilds })
 	tw := warmedTurnWorld(t, "dm")
 	log := watchLog(tw.host)
 	var mu sync.Mutex
 	checks := 0
-	var state, detail string
-	var retryAt int64
+	var asked job
+	edits := map[int]string{}
 	tw.host.promptHook = func(stage string, j job) {
 		if stage != "check" || j.editOf != "" || !strings.HasPrefix(j.Body, "SECOND_TURN") {
 			return
@@ -115,32 +114,35 @@ func TestInputBoundaryRequeuedAfterLastRebuild(t *testing.T) {
 		defer mu.Unlock()
 		checks++
 		if checks <= promptRebuilds+1 {
+			asked = j
 			requestEdit(t, tw.host, tw.asker, j, fmt.Sprintf("SECOND_TURN_EDIT_%d", checks))
+			edits[checks], _, _ = currentRequestEdit(tw.host.store.db, j.ID)
 		}
 	}
-	logf := tw.host.Logf
-	tw.host.Logf = func(format string, args ...any) {
-		if strings.Contains(format, "nothing sent; queued again") { // committed before the log
-			mu.Lock()
-			_ = tw.host.store.db.QueryRow(`SELECT state,coalesce(detail,''),coalesce(retry_at,0) FROM inbox WHERE id=?`, args[1]).Scan(&state, &detail, &retryAt)
-			mu.Unlock()
-		}
-		logf(format, args...)
+	// The steered edit's answer replies to the same request: two replies.
+	if _, err := tw.asker.AskAgent(tctx(t), tw.pid, envelope.KindQuestion, "SECOND_TURN"); err != nil {
+		t.Fatal(err)
 	}
-	convAsk(t, tw.asker, tw.conv, tw.pid, "SECOND_TURN")
-	p := tw.st.prompt()
+	eventually(t, "both edits settled", func() bool {
+		mu.Lock()
+		id := asked.ID
+		mu.Unlock()
+		if id == "" {
+			return false
+		}
+		jobs := editJobs(t, tw.host, id)
+		return len(jobs) == 2 && strings.HasPrefix(jobs[0], stateAnswered+" ") && strings.HasPrefix(jobs[1], stateAnswered+" ")
+	})
+	if p := tw.st.prompt(); strings.Count(p, "SECOND_TURN_EDIT_2") != 1 {
+		t.Fatalf("the newer edit's native input:\n%s", p)
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !strings.Contains(p, "SECOND_TURN_EDIT_2") || strings.Contains(p, "SECOND_TURN_EDIT_1") {
-		t.Fatalf("native input after the requeue:\n%s", p)
+	if checks != promptRebuilds+1 || !log.has("prompt handed over after 2 preparations although the request was edited") {
+		t.Fatalf("preparations %d:\n%s", checks, strings.Join(log.lines, "\n"))
 	}
-	if checks != promptRebuilds+2 || state != stateAgentWaiting || retryAt == 0 || !strings.HasPrefix(detail, "Waiting to prepare the prompt again (the request was edited") {
-		t.Fatalf("preparations %d; queued as %q, retry at %d, status %q", checks, state, retryAt, detail)
-	}
-	for _, want := range []string{"prompt not handed over after 2 preparations: the request was edited", "nothing sent; queued again, retried in 50ms: the request was edited"} {
-		if !log.has(want) {
-			t.Fatalf("no %q logged:\n%s", want, strings.Join(log.lines, "\n"))
-		}
+	if !log.has("request edit "+edits[1]+" handed over in the prompt") || log.has("request edit "+edits[2]+" handed over in the prompt") {
+		t.Fatalf("carried at the handoff: want %s only:\n%s", edits[1], strings.Join(log.lines, "\n"))
 	}
 }
 

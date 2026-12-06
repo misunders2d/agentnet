@@ -88,6 +88,10 @@ func (a *Agent) promptWith(ctx context.Context, j job, r *Responder, lookupText 
 	if j.run != nil {
 		j.run.check = &promptCheck{device: true, binding: deviceBinding(j, s)}
 	}
+	edits, err := deviceThreadEdits(a.store.db, j) // read before the chain it marks
+	if err != nil {
+		return "", err
+	}
 	b.WriteString(a.deviceFiles(ctx, j) + lead.Quoted)           // MEL-894: paths before the reply chain
 	thread, err := a.deviceThreadContext(j, threadSize, s.Ref()) // the original address stays on every line
 	if err != nil {
@@ -111,7 +115,7 @@ func (a *Agent) promptWith(ctx context.Context, j job, r *Responder, lookupText 
 	if j.followUp() { // the reply followed up stays after the owner's instructions
 		b.WriteString("\n" + request)
 	} else if j.run != nil {
-		j.run.kept = &warmContext{conv: j.Conv, binding: deviceBinding(j, s)}
+		j.run.kept = &warmContext{conv: j.Conv, binding: deviceBinding(j, s), edits: edits}
 	}
 	return b.String(), nil
 }
@@ -152,6 +156,17 @@ func deviceQuoteIn(q dbq, j job) string {
 	return fmt.Sprintf("\nThe person is replying to this earlier message of this conversation (%s):\n%s\n", j.Quote, body[:min(len(body), 1024)])
 }
 
+// deviceThreadEdits counts the edits and deletions in j's thread with its
+// asker, and the erasures of its conversation: a warm device turn continues
+// its session only while the count is the one read before its last turn.
+func deviceThreadEdits(q dbq, j job) (int64, error) {
+	var n int64
+	err := q.QueryRow(`SELECT (SELECT count(*) FROM inbox WHERE sender=? AND coalesce(conv,'')=? AND ref_id IS NOT NULL AND sub IN ('revision','retraction'))
+		+ (SELECT count(*) FROM outbox WHERE recipient=? AND coalesce(conv,'')=? AND ref_id IS NOT NULL AND sub IN ('revision','retraction'))
+		+ (SELECT count(*) FROM conv_erased WHERE conv=?)`, j.From, j.Conv, j.From, j.Conv, j.Conv).Scan(&n)
+	return n, err
+}
+
 // deviceBinding names who a device session's turns are given for: the
 // asking device and key, as proven now.
 func deviceBinding(j job, s Sender) string {
@@ -183,6 +198,15 @@ func (a *Agent) deviceWarmPrompt(ctx context.Context, j job, r *Responder, looku
 	}
 	if !held {
 		return "", fmt.Errorf("%w: the reply chain does not continue this session's last turn", errWarmStale)
+	}
+	// An earlier line of the chain edited or deleted since the session's last
+	// turn: the session holds its old text, so the full selector gives it.
+	edits, err := deviceThreadEdits(a.store.db, j)
+	if err != nil {
+		return "", err
+	}
+	if edits != w.edits {
+		return "", fmt.Errorf("%w: an earlier message was edited or deleted since the session's last turn", errWarmStale)
 	}
 	owners := "your owner's"
 	if s.NoSelf {
@@ -220,6 +244,6 @@ func (a *Agent) deviceWarmPrompt(ctx context.Context, j job, r *Responder, looku
 	j.run.check = &promptCheck{device: true, binding: binding}
 	b.WriteString(a.deviceFiles(ctx, j) + lead.Quoted)
 	b.WriteString(a.deviceQuote(j))
-	j.run.kept = &warmContext{conv: j.Conv, binding: binding, asked: w.asked}
+	j.run.kept = &warmContext{conv: j.Conv, binding: binding, asked: w.asked, edits: edits}
 	return b.String(), nil
 }

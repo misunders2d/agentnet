@@ -108,7 +108,6 @@ func (a *Agent) worker(ctx context.Context, wake <-chan struct{}) {
 			return
 		}
 		_, changed := a.Changed() // capture before claiming: no lost local wake
-		retry := a.nextRetry()    // likewise: a row due during the look is claimed by it
 		for a.runNextWith(ctx, wake, dispatch) {
 			a.reviewAttention(ctx)
 		}
@@ -128,8 +127,6 @@ func (a *Agent) worker(ctx context.Context, wake <-chan struct{}) {
 			return
 		case <-wake:
 		case <-changed:
-		case <-retry: // a request queued again is due (promptcheck.go)
-			a.NoteChange() // an idle look is skipped while nothing changed (claimAgentJob)
 		}
 	}
 }
@@ -302,11 +299,7 @@ func (a *Agent) runRoomChildren(stop, ctx context.Context, parent job) {
 func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan struct{}) {
 	for retry := a.runJobOnce(ctx, j, r, wake, nil); retry != nil; retry = a.runJobOnce(ctx, j, r, wake, retry) {
 		if retry.body != "" {
-			j.Body = retry.body // the newest revision, carried when handed over
-		}
-		if retry.n > promptRebuilds {
-			a.requeueUnsent(j, retry) // nothing was sent: back in its queue
-			return
+			j.Body, j.bodyEdit = retry.body, retry.edit // the newest revision, carried when handed over
 		}
 	}
 }
@@ -381,10 +374,11 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 	// prompt names one, depends on it (runfiles.go). A planning error ends
 	// the job below, after the checks that come first.
 	plan, planErr := sessionPlan{}, error(nil)
-	again := func(cold bool, body string) *promptRetry {
-		return &promptRetry{cold: cold, body: body, n: retry.count() + 1, attempt: j.nativeAttempt}
+	again := func(cold bool, body, edit string) *promptRetry {
+		return &promptRetry{cold: cold, body: body, edit: edit, n: retry.count() + 1}
 	}
-	final := retry.count() >= promptRebuilds // the last preparation before it is queued again
+	final := retry.count() >= promptRebuilds // handed over even if stale (promptcheck.go)
+	j.lastPrep = final
 	plan, planErr = a.planSession(j, r, h)
 	var keptProc *warmProc // the warm worker this turn's prompt continues
 	var kept *warmContext
@@ -508,7 +502,7 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 	// The input boundary (promptcheck.go): a chat's before its delivery, any
 	// other run's once its warm worker is taken, before files or input go.
 	boundary := func() (*promptRetry, string, bool) {
-		why, body, edit, stop := a.inputBoundary(j, retry, final)
+		why, body, edit, stop := a.inputBoundary(j, retry)
 		if !stop && why == "" {
 			return nil, edit, false
 		}
@@ -517,9 +511,7 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 		if stop {
 			return nil, "", true
 		}
-		next := again(false, body)
-		next.why = why
-		return next, "", true
+		return again(false, body, edit), "", true
 	}
 	if chat {
 		if next, _, stopped := boundary(); stopped {
@@ -541,14 +533,9 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 		if out.edited {
 			cancel()
 			<-watchDone
-			_, text, _ := currentRequestEdit(a.store.db, j.ID)
-			next := again(false, text) // nothing was sent: prepared again from the edit
-			next.why = chatEdited
-			if next.n > promptRebuilds { // queued again next (requeueUnsent)
-				a.Logf("%s %s: prompt not handed over after %d preparations: %s", j.Kind, j.ID, next.n, chatEdited)
-			} else {
-				a.Logf("%s %s: prompt prepared again before handoff (%d of %d): %s", j.Kind, j.ID, next.n, promptRebuilds, chatEdited)
-			}
+			edit, text, _ := currentRequestEdit(a.store.db, j.ID)
+			next := again(false, text, edit) // nothing was sent: prepared again from the edit
+			a.Logf("%s %s: prompt prepared again before handoff (%d of %d): %s", j.Kind, j.ID, next.n, promptRebuilds, chatEdited)
 			return next
 		}
 		if out.answer != "" {
@@ -685,7 +672,7 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 		key = warmKeyOf(plan, r, j)
 	}
 	if keptProc != nil && !warmOK {
-		return again(true, "") // the prompt continues a session this turn cannot take
+		return again(true, "", "") // the prompt continues a session this turn cannot take
 	}
 	handle := ""
 	var spawnErr error
@@ -733,7 +720,7 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 				wp.discard("another turn's context was built for its session")
 			}
 			a.Logf("%s %s: warm worker not taken (%s): preparing the full prompt", j.Kind, j.ID, warmWhy)
-			return again(true, "")
+			return again(true, "", "")
 		}
 	}
 	next, edit, stopped := boundary()
@@ -751,7 +738,7 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 				a.Logf("%s %s: %s: %v", j.Kind, j.ID, warmWhy, err)
 				wp.discard(warmWhy) // exited before this session starts again
 				if keptProc != nil {
-					return again(true, "") // the prompt continues the session just ended
+					return again(true, "", "") // the prompt continues the session just ended
 				}
 				wp, reused = nil, false
 			}
@@ -784,9 +771,7 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 		if why == "" {
 			return nil
 		}
-		next = again(false, "")
-		next.why = why
-		return next
+		return again(false, "", "")
 	}
 	if warmOK {
 		// The context stops a turn. Only the pool stops a retained process.

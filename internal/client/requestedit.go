@@ -48,15 +48,15 @@ const executionLocal = `CASE WHEN sub='` + requestEditJob + `' THEN
 // job is folded into the attempt only with the handoff that gives it
 // (carryEditIn): an attempt prepared again or queued again never settles an
 // edit it did not hand over.
-func requestEditAtClaim(tx *sql.Tx, j job) (string, error) {
+func requestEditAtClaim(tx *sql.Tx, j job) (text, edit string, err error) {
 	if j.Receiver != nil || j.Kind != envelope.KindQuestion && j.Kind != envelope.KindTask {
-		return j.Body, nil
+		return j.Body, "", nil
 	}
-	_, text, err := currentRequestEdit(tx, j.ID)
+	edit, text, err = currentRequestEdit(tx, j.ID)
 	if err == sql.ErrNoRows {
-		return j.Body, nil
+		return j.Body, "", nil
 	}
-	return text, err
+	return text, edit, err
 }
 
 // carryEditIn folds edit, request id's newest revision, into attempt in tx,

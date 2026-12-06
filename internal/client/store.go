@@ -331,7 +331,7 @@ CREATE TABLE reported(
 CREATE INDEX outbox_conv_lid ON outbox(conv, lid);
 `, historyReceiptSchema, deviceHistorySchema, proposalChoiceSchema, receiptGenerationSchema, requestFollowupSchema, answeredConversationStatusSchema, modelReportSchema, heldCopySchema, retainedConversationStatusSchema, heldLogicalSchema, waitingConversationStatusSchema, topicMarkSyncSchema, skippedCopySchema, historyArchiveSchema, `
 ALTER TABLE quarantine ADD COLUMN relay_ingress INTEGER NOT NULL DEFAULT 0;
-`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema, carrierStateSchema, promptRetrySchema}
+`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema, carrierStateSchema}
 
 // unsentReceipts runs on every wake. Without these it read all three tables
 // whole (about 96 ms on 200k rows, 0.02 ms with them).
@@ -1463,7 +1463,8 @@ type job struct {
 	nativeAttempt int64     // immutable attempt of this owned native process
 	editOf        string    // private queue projection of an edit of this request
 	run           *runDir   // its run folder while it runs (runfiles.go)
-	queued        string    // the state it was claimed from (requeueUnsent)
+	bodyEdit      string    // the request edit Body is, "" for the original (requestedit.go)
+	lastPrep      bool      // its last preparation: handed over even if stale (promptcheck.go)
 }
 
 // followUp reports whether j processes a reply to one of our requests,
@@ -1497,7 +1498,7 @@ func (s *store) claimJob(responder string, resolve ...func(dbq, job) (*ExecutorS
 	// Idle wakes need no approval/grant query unless a non-replica direct
 	// candidate exists. Keep this probe and the exact claim in one snapshot.
 	var candidate bool
-	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM inbox WHERE conv IS NULL AND replica=0 AND `+retryDue+` AND (state IN (?,?) OR (attempts=0 AND ((state=? AND kind='question') OR (state=? AND kind='task')) AND `+ownTaskHolds+` )) LIMIT 1)`, stateAccepted, statePending, stateHeld, stateAwaiting).Scan(&candidate); err != nil {
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM inbox WHERE conv IS NULL AND replica=0 AND (state IN (?,?) OR (attempts=0 AND ((state=? AND kind='question') OR (state=? AND kind='task')) AND `+ownTaskHolds+` )) LIMIT 1)`, stateAccepted, statePending, stateHeld, stateAwaiting).Scan(&candidate); err != nil {
 		return job{}, false, err
 	}
 	if !candidate {
@@ -1516,7 +1517,7 @@ func (s *store) claimJob(responder string, resolve ...func(dbq, job) (*ExecutorS
 		var receivedAt int64
 		var followup sql.NullString
 		err = tx.QueryRow(`SELECT id,sender,kind,body,coalesce(reply_to,''),coalesce(status,''),coalesce(target,''),coalesce(quote,''),coalesce(verified_by,''),state,received_at,request_followup,`+editJobParent+`
-   FROM inbox WHERE conv IS NULL AND replica = 0 AND `+retryDue+` AND (receiver_route IS NULL OR json_extract(receiver_route,'$.op')='request') AND NOT EXISTS (SELECT 1 FROM reply_receiver_inputs x WHERE x.inbox_id=inbox.id) AND (state = ?
+   FROM inbox WHERE conv IS NULL AND replica = 0 AND (receiver_route IS NULL OR json_extract(receiver_route,'$.op')='request') AND NOT EXISTS (SELECT 1 FROM reply_receiver_inputs x WHERE x.inbox_id=inbox.id) AND (state = ?
     OR (attempts=0 AND ((state = ? AND kind='question') OR (state = ? AND kind='task')) AND `+ownTaskHolds+`)
     OR (state = ? AND (sub='`+requestEditJob+`' OR kind NOT IN (?, ?) OR (kind = ? AND `+questionApprovalHolds+`)
      OR (kind = ? AND (`+taskGrantHolds+` OR `+ownTaskHolds+` OR `+ownProposalHolds+`)))))
@@ -1669,7 +1670,7 @@ func (s *store) claimJob(responder string, resolve ...func(dbq, job) (*ExecutorS
 		if err = tx.QueryRow(`SELECT count(*) FROM attachments WHERE message_id=?`, j.ID).Scan(&j.Attachments); err != nil {
 			return job{}, false, err
 		}
-		if j.Body, err = requestEditAtClaim(tx, j); err != nil {
+		if j.Body, j.bodyEdit, err = requestEditAtClaim(tx, j); err != nil {
 			return job{}, false, err
 		}
 		if err = settleRequestFollowupIn(tx, j); err != nil {
@@ -1678,7 +1679,7 @@ func (s *store) claimJob(responder string, resolve ...func(dbq, job) (*ExecutorS
 		if err = tx.Commit(); err != nil {
 			return job{}, false, err
 		}
-		j.claimedAt, j.queued = time.Now(), previousState
+		j.claimedAt = time.Now()
 		s.changed()
 		return j, true, nil
 	}

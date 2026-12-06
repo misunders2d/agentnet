@@ -1,7 +1,6 @@
 package client
 
 import (
-	"database/sql"
 	"os"
 	"strings"
 	"sync"
@@ -10,96 +9,9 @@ import (
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
-	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
-// requeueAfterOneStale makes a turn's first stale check final: nothing is
-// sent and the request is queued again, retried after wait.
-func requeueAfterOneStale(t *testing.T, wait time.Duration) {
-	t.Helper()
-	old, oldMax, rebuilds := promptWait, promptWaitMax, promptRebuilds
-	promptWait, promptWaitMax, promptRebuilds = wait, wait, 0
-	t.Cleanup(func() { promptWait, promptWaitMax, promptRebuilds = old, oldMax, rebuilds })
-}
-
-// editOnceAtCheck edits the request asking body once, at its first check.
-func editOnceAtCheck(t *testing.T, host, asker *Agent, body, edited string) {
-	var once sync.Once
-	host.promptHook = func(stage string, j job) {
-		if stage == "check" && j.editOf == "" && strings.Contains(j.Body, body) {
-			once.Do(func() { requestEdit(t, host, asker, j, edited) })
-		}
-	}
-}
-
-// A request queued again with nothing sent frees its agent's lane: another
-// request in the conversation runs during the retry delay, while the first
-// waits.
-func TestRequeuedRequestFreesItsLane(t *testing.T) {
-	requeueAfterOneStale(t, time.Minute)
-	tw := warmedTurnWorld(t, "dm")
-	log := watchLog(tw.host)
-	editOnceAtCheck(t, tw.host, tw.asker, "WAITING_TURN", "WAITING_TURN_EDITED")
-	q, err := tw.asker.AskAgent(tctx(t), tw.pid, envelope.KindQuestion, "WAITING_TURN")
-	if err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "queued again", func() bool { return log.has("nothing sent; queued again") })
-	// Another topic: not a follow-up queued behind it (bindQueuedFollowup),
-	// on the same agent in the same conversation.
-	other, err := tw.asker.AskAgentInTopic(tctx(t), tw.pid, envelope.KindQuestion, "OTHER_TURN", "new", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replyAt(t, tw.asker, tw.conv, other.ID)
-	var state string
-	var retryAt, now int64
-	if err := tw.host.store.db.QueryRow(`SELECT state,coalesce(retry_at,0),CAST(unixepoch('subsec')*1000 AS INTEGER) FROM inbox WHERE id=?`, q.ID).Scan(&state, &retryAt, &now); err != nil {
-		t.Fatal(err)
-	}
-	if state != stateAgentWaiting || retryAt <= now {
-		t.Fatalf("the waiting request: %s, retry at %d (now %d)", state, retryAt, now)
-	}
-	if strings.Contains(tw.st.prompt(), "WAITING_TURN") {
-		t.Fatalf("the waiting request was sent:\n%s", tw.st.prompt())
-	}
-}
-
-// A restart while a request waits to be retried keeps it queued, not
-// interrupted, and it runs once due.
-func TestRequeuedRequestResumesAfterRestart(t *testing.T) {
-	requeueAfterOneStale(t, 2*time.Second)
-	st := installWarmHarness(t, "claude", "0")
-	w, conv, lids, stopBob := agentWorld(t)
-	setResponder(t, w.bob, "claude", st.dir, time.Minute)
-	pid := participate(t, w, conv, lids[:1], nil)
-	log := watchLog(w.bob)
-	editOnceAtCheck(t, w.bob, w.alice, "RESTARTED_TURN", "RESTARTED_TURN_EDITED")
-	q, err := w.alice.AskAgent(tctx(t), pid, envelope.KindQuestion, "RESTARTED_TURN")
-	if err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "queued again", func() bool { return log.has("nothing sent; queued again") })
-	stopBob()
-	if err := w.bob.Close(); err != nil {
-		t.Fatal(err)
-	}
-	b, err := Open(w.bob.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fakeNotify(b)
-	if s := jobState(t, b, q.ID); s != stateAgentWaiting {
-		t.Fatalf("after the restart: %s", s)
-	}
-	runAgent(t, b)
-	replyAt(t, w.alice, conv, q.ID)
-	if p := st.prompt(); !strings.Contains(p, "RESTARTED_TURN_EDITED") {
-		t.Fatalf("native input after the restart:\n%s", p)
-	}
-}
-
-// A request queued again after its edit was queued as a job: the next
+// A request claimed again (a rerun) after its edit was queued as a job: the
 // claim reads the edit for the prompt but does not mark it carried; only the
 // handoff that gives it does.
 func TestEditNotCarriedAtClaim(t *testing.T) {
@@ -117,7 +29,7 @@ func TestEditNotCarriedAtClaim(t *testing.T) {
 	requestEdit(t, w.bob, w.alice, job{ID: q.ID, Conv: conv}, "EDITED_ASK")
 	eventually(t, "the edit queued as a job", func() bool { return len(editJobs(t, w.bob, q.ID)) == 1 })
 	stopBob()
-	// Nothing was sent: queued again (requeueUnsent), then claimed again.
+	// Nothing was sent: queued again (a rerun), then claimed again.
 	if _, err := w.bob.store.db.Exec(`UPDATE inbox SET state=? WHERE id=?`, stateAgentWaiting, q.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +44,7 @@ func TestEditNotCarriedAtClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := w.bob.carryEditIntoAttempt(j, edit); !ok || err != nil {
+	if ok, err := w.bob.carryEditIntoAttempt(j, edit, false); !ok || err != nil {
 		t.Fatalf("carry at the handoff: %v, %v", ok, err)
 	}
 	if jobs := editJobs(t, w.bob, q.ID); len(jobs) != 1 || !strings.HasPrefix(jobs[0], stateSteered+" "+editCarriedDetail+"2") {
@@ -238,42 +150,5 @@ func TestInputBoundaryMemberJoinsStartsFreshSession(t *testing.T) {
 	convAsk(t, w.alice, conv, reader.PID, "SECOND_TURN")
 	if !joined.Load() || !log.has("more people see the answers now than when it ran") {
 		t.Fatalf("no fresh session after a member joined:\n%s", strings.Join(log.lines, "\n"))
-	}
-}
-
-// A request queued again keeps the state it was claimed from (its approval);
-// a device parent queued again keeps its queued follow-ups behind it.
-func TestRequeueKeepsClaimedState(t *testing.T) {
-	w := newWorld(t, "")
-	db := w.bob.store.db
-	insert := func(state string) string {
-		id := protocol.NewID()
-		if _, err := db.Exec(`INSERT INTO inbox(id,sender,ts,kind,body,received_at,state,attempts) VALUES(?,?,0,?,'ask',unixepoch(),?,1)`, id, w.alice.Address, envelope.KindQuestion, state); err != nil {
-			t.Fatal(err)
-		}
-		return id
-	}
-	var parent string
-	for _, from := range []string{stateAccepted, statePending} {
-		parent = insert(stateRunning)
-		w.bob.requeueUnsent(job{ID: parent, Kind: envelope.KindQuestion, queued: from}, &promptRetry{attempt: 1, why: "test"})
-		var state string
-		var retryAt sql.NullInt64
-		if err := db.QueryRow(`SELECT state,retry_at FROM inbox WHERE id=?`, parent).Scan(&state, &retryAt); err != nil || state != from || !retryAt.Valid {
-			t.Fatalf("claimed from %s, queued again as %s (retry at %v): %v", from, state, retryAt, err)
-		}
-	}
-	child := insert(statePending)
-	if _, err := db.Exec(`UPDATE inbox SET queued_followup_parent=?,queued_followup_attempt=2 WHERE id=?`, parent, child); err != nil {
-		t.Fatal(err)
-	}
-	if ready, err := queuedFollowupReadyIn(db, child); err != nil || ready {
-		t.Fatalf("a follow-up of a parent queued again: ready %v, %v", ready, err)
-	}
-	if _, err := db.Exec(`UPDATE inbox SET retry_at=NULL WHERE id=?`, parent); err != nil {
-		t.Fatal(err)
-	}
-	if ready, err := queuedFollowupReadyIn(db, child); err != nil || !ready {
-		t.Fatalf("a follow-up of a pending parent never queued again: ready %v, %v", ready, err)
 	}
 }

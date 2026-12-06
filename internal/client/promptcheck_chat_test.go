@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 // Desktop chat fixtures are Linux-only (claudechat_test.go).
@@ -54,13 +53,11 @@ func TestInputBoundaryOneShotChatEdit(t *testing.T) {
 }
 
 // A one-shot Desktop chat whose request is edited at every check: after the
-// last counted preparation, a fourth edit racing the handoff is still caught
-// in the delivery transaction; it counts like any other, so nothing is sent
-// and the request is queued again, and the frame Desktop gets is that edit.
+// last counted preparation, a fourth edit racing the handoff is not caught:
+// Desktop gets the third edit, which alone is carried. A Desktop chat has no
+// post-start path for the fourth (as on main): its edit job ends as not run,
+// told, never dropped or settled as answered.
 func TestInputBoundaryOneShotChatEditAfterLastRebuild(t *testing.T) {
-	old := promptWait
-	promptWait = 50 * time.Millisecond
-	t.Cleanup(func() { promptWait = old })
 	f := newChatFixture(t, true)
 	a := f.w.bob
 	var mu sync.Mutex
@@ -73,7 +70,7 @@ func TestInputBoundaryOneShotChatEditAfterLastRebuild(t *testing.T) {
 			checks++
 		}
 		// Edits 1-3 at the check: each is a counted rebuild. Edit 4 after
-		// the final preparation's check: only the delivery sees it.
+		// the final preparation's check.
 		if stage == "check" && checks <= promptRebuilds || stage == "checked" && checks == promptRebuilds+1 {
 			edits++
 			asked = j
@@ -82,25 +79,33 @@ func TestInputBoundaryOneShotChatEditAfterLastRebuild(t *testing.T) {
 	}
 	request, conv, _ := askDesktopChatForFile(t, a, f.agentID)
 	_, content := f.frame(t)
-	if !strings.Contains(content, "CHAT_EDIT_4") || strings.Contains(content, "make a report file") || strings.Contains(content, "CHAT_EDIT_3") {
+	if !strings.Contains(content, "CHAT_EDIT_3") || strings.Contains(content, "make a report file") || strings.Contains(content, "CHAT_EDIT_4") {
 		t.Fatalf("Desktop frame after an edit at the last handoff:\n%s", content)
 	}
 	mu.Lock()
-	if edits != 4 || checks != promptRebuilds+2 {
-		t.Fatalf("edits %d, preparations %d: want 4 edits, %d preparations", edits, checks, promptRebuilds+2)
-	}
-	var attempts int
-	if err := a.store.db.QueryRow(`SELECT attempts FROM inbox WHERE id=?`, asked.ID).Scan(&attempts); err != nil || attempts != 2 {
-		t.Fatalf("attempts %d (%v): the edit caught at delivery must queue the request again, claimed anew", attempts, err)
+	if edits != 4 || checks != promptRebuilds+1 {
+		t.Fatalf("edits %d, preparations %d: want 4 edits, %d preparations", edits, checks, promptRebuilds+1)
 	}
 	id := asked.ID
 	mu.Unlock()
 	f.hook("UserPromptSubmit", content, "")
-	f.hook("Stop", "", "FOURTH EDIT ANSWER")
-	if reply := replyAt(t, a, conv, request.ID); !strings.HasSuffix(reply.Body, "\n\nFOURTH EDIT ANSWER") {
+	f.hook("Stop", "", "THIRD EDIT ANSWER")
+	if reply := replyAt(t, a, conv, request.ID); !strings.HasSuffix(reply.Body, "\n\nTHIRD EDIT ANSWER") {
 		t.Fatalf("reply %q", reply.Body)
 	}
 	noMoreFrames(t, f.inbox)
+	eventually(t, "the third edit answered, the fourth not run", func() bool {
+		answered, notRun := 0, 0
+		for _, s := range editJobs(t, a, id) {
+			switch {
+			case strings.HasPrefix(s, stateAnswered+" "):
+				answered++
+			case strings.HasPrefix(s, stateNotRun+" Edit follow-up did not run: the "):
+				notRun++
+			}
+		}
+		return answered == 1 && notRun == 1
+	})
 	for _, s := range editJobs(t, a, id) {
 		if strings.Contains(s, "refus") || strings.HasPrefix(s, stateNeedHuman) {
 			t.Fatalf("an edit refused after the frame: %q", s)

@@ -301,3 +301,47 @@ func TestWarmDeviceTurnSendsOnlyTheRequest(t *testing.T) {
 		t.Fatalf("third warm device turn:\n%s", third)
 	}
 }
+
+// Codex #6: an earlier note of a device conversation's reply chain (not a
+// request), edited after the session's last turn, then a reply to the
+// agent's last answer that does not quote it: the session holds the old
+// text, so the turn gets the full prompt, with the edit.
+func TestWarmDeviceTurnAfterEarlierEditIsFull(t *testing.T) {
+	st := installWarmHarness(t, "claude", "0")
+	w := newWorld(t, "")
+	setResponder(t, w.bob, "claude", st.dir, time.Minute)
+	w.bob.Approve(w.alice.Address)
+	runWith(t, w, w.bob, RunOptions{})
+	runWith(t, w, w.alice, RunOptions{})
+	pool := warmPoolOf(t, w.bob)
+	send := func(kind, body, replyTo string) string {
+		t.Helper()
+		r, err := w.alice.SendMessage(tctx(t), Outgoing{To: w.bob.Address, Body: body, Kind: kind, ReplyTo: replyTo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.ID
+	}
+	ask := func(body, replyTo string) string {
+		t.Helper()
+		id := send(envelope.KindQuestion, body, replyTo)
+		var ans Message
+		eventually(t, "answer to "+id, func() bool { var ok bool; ans, ok = findReply(w.alice, id); return ok })
+		return ans.ID
+	}
+	note := send(envelope.KindMessage, "EARLIER_DEVICE_NOTE", "")
+	eventually(t, "the note at the host", func() bool { return inboxCount(t, w.bob, `id=?`, note) == 1 })
+	a1 := ask("FIRST_DEVICE_TURN", note)
+	if p := st.prompt(); !strings.Contains(p, "EARLIER_DEVICE_NOTE") {
+		t.Fatalf("the first turn's chain:\n%s", p)
+	}
+	eventually(t, "kept warm", func() bool { return pool.idleCount() == 1 })
+	if _, err := w.alice.Revise(tctx(t), ControlRef{ID: note, Fingerprint: w.alice.Self().Fingerprint()}, "EARLIER_NOTE_EDITED"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the edit at the host", func() bool { return w.bob.store.legacyDisplay(note, w.alice.Address).Text == "EARLIER_NOTE_EDITED" })
+	ask("SECOND_DEVICE_TURN", a1)
+	if p := st.prompt(); strings.Contains(p, "This continues your session with them") || !strings.Contains(p, "EARLIER_NOTE_EDITED") {
+		t.Fatalf("a warm turn after an earlier note was edited:\n%s", p)
+	}
+}
