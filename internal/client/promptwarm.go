@@ -48,7 +48,6 @@ type warmContext struct {
 	refs             []protocol.GrantRef
 	pending          contextOnly // given messages with files not yet given
 	asked            []string    // the requests its turns ran (ids and logical ids): held natively
-	edits            int64       // a device thread's edits and deletions before its last turn (deviceThreadEdits)
 }
 
 var errWarmStale = errors.New("warm context cannot be continued")

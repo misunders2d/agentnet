@@ -721,7 +721,7 @@ func (a *Agent) deliverCodexChat(runCtx context.Context, j job, c CodexChat, pro
 	if err = tx.QueryRow(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND attempts=?`, j.ID, stateRunning, j.nativeAttempt).Scan(&running); err != nil || running != 1 {
 		return fail(stateJobFailed, "not sent to the Codex chat: this attempt is no longer current")
 	}
-	edited, carried, err := handOverEdit(tx, j)
+	edited, edit, err := handOverEdit(tx, j)
 	if err != nil {
 		return fail(stateJobFailed, err.Error())
 	} else if edited {
@@ -734,12 +734,12 @@ func (a *Agent) deliverCodexChat(runCtx context.Context, j job, c CodexChat, pro
 	if err = tx.Commit(); err != nil {
 		return fail(stateJobFailed, err.Error())
 	}
-	a.noteCarried(j, carried)
 	id, err := codexQueueAdd(runCtx, row.server(), c.Thread, row.ClientID, prompt)
 	if err == nil {
 		noteNativeInputSent(runCtx)
 		a.setCodexChat(j.ID, chatSending, codexQueued, "", "queue_id", id)
 		row.State, row.QueueID = codexQueued, id
+		a.carryDelivered(j, edit)
 		return row, nil
 	}
 	var refused *codexQueueRefusal
@@ -752,6 +752,7 @@ func (a *Agent) deliverCodexChat(runCtx context.Context, j job, c CodexChat, pro
 	if out := a.reconcileCodexChat(j, &row); out != nil {
 		return codexChatRow{}, out
 	}
+	a.carryDelivered(j, edit) // reconciled: queued or started
 	return row, nil
 }
 

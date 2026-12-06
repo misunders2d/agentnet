@@ -21,7 +21,8 @@ import (
 //     publishing its files), so it is not steered in a second time;
 //   - one-shot chats check again in the delivery's own transaction
 //     (handOverEdit), prepare again rather than send an old body, and mark
-//     the edit carried in that transaction, with the delivery it is in;
+//     the edit carried once the chat proved it has the input: its inbox
+//     written or its queue accepted (carryDelivered);
 //   - after handoff, or after the last preparation: the edit job takes the
 //     existing post-start path (watchNativeFollowups; a Desktop chat ends
 //     it as not run, as on main).
@@ -38,6 +39,10 @@ func (a *Agent) logEditAtClaim(j job) {
 		a.Logf("%s %s: request edit read at claim for the prompt", j.Kind, j.ID)
 	}
 }
+
+// errNothingToCarry: the request has no revision any more (it was deleted
+// meanwhile); the admitted attempt goes on, as on main, carrying nothing.
+var errNothingToCarry = errors.New("the request has no current revision to carry")
 
 // carryEditIntoAttempt binds edit's queued job, if any, to j's current
 // attempt as carried (carryEditIn), in one transaction that also checks
@@ -56,8 +61,13 @@ func (a *Agent) carryEditIntoAttempt(j job, edit string, newerOK bool) (bool, er
 	if err != nil {
 		return false, err
 	}
-	if current, _, e := currentRequestEdit(tx, j.ID); e != nil || current != edit && !newerOK {
-		return false, errors.Join(e, errors.New("a newer edit arrived"))
+	switch current, _, e := currentRequestEdit(tx, j.ID); {
+	case errors.Is(e, sql.ErrNoRows):
+		return true, errNothingToCarry
+	case e != nil:
+		return false, e
+	case current != edit && !newerOK:
+		return false, errors.New("a newer edit arrived")
 	}
 	if _, err = carryEditIn(tx, j.ID, edit, attempts); err != nil {
 		return false, err

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -261,8 +262,9 @@ func TestWarmTurnRefusedAtTakeRetriesCold(t *testing.T) {
 }
 
 // A device conversation's warm follow-up (no participation: an agent-only
-// chat) gives the request and who asks, not the reply chain the session
-// already holds; a request outside that chain gets the full prompt.
+// chat) gives the request, who asks and its bounded reply chain as it reads
+// now, not the full instructions; a request outside that chain gets the
+// full prompt.
 func TestWarmDeviceTurnSendsOnlyTheRequest(t *testing.T) {
 	st := installWarmHarness(t, "claude", "0")
 	w := newWorld(t, "")
@@ -289,7 +291,7 @@ func TestWarmDeviceTurnSendsOnlyTheRequest(t *testing.T) {
 	if pool.spawns.Load() != 1 {
 		t.Fatal("the follow-up did not continue the warm worker")
 	}
-	if !strings.Contains(second, "SECOND_DEVICE_TURN") || !strings.Contains(second, "This continues your session with them") || strings.Contains(second, "## Earlier messages") || strings.Contains(second, "FIRST_DEVICE_TURN") {
+	if !strings.Contains(second, "SECOND_DEVICE_TURN") || !strings.Contains(second, "This continues your session with them") || !strings.Contains(second, "## Earlier messages") {
 		t.Fatalf("warm device turn:\n%s", second)
 	}
 	if len(second) >= len(first) {
@@ -297,7 +299,7 @@ func TestWarmDeviceTurnSendsOnlyTheRequest(t *testing.T) {
 	}
 	// A third turn continues too.
 	ask("THIRD_DEVICE_TURN", a2)
-	if third := st.prompt(); !strings.Contains(third, "This continues your session with them") || strings.Contains(third, "SECOND_DEVICE_TURN") {
+	if third := st.prompt(); !strings.Contains(third, "This continues your session with them") || !strings.Contains(third, "THIRD_DEVICE_TURN") {
 		t.Fatalf("third warm device turn:\n%s", third)
 	}
 }
@@ -305,8 +307,8 @@ func TestWarmDeviceTurnSendsOnlyTheRequest(t *testing.T) {
 // Codex #6: an earlier note of a device conversation's reply chain (not a
 // request), edited after the session's last turn, then a reply to the
 // agent's last answer that does not quote it: the session holds the old
-// text, so the turn gets the full prompt, with the edit.
-func TestWarmDeviceTurnAfterEarlierEditIsFull(t *testing.T) {
+// text, so the warm turn gives the chain as it reads now, with the edit.
+func TestWarmDeviceTurnAfterEarlierEdit(t *testing.T) {
 	st := installWarmHarness(t, "claude", "0")
 	w := newWorld(t, "")
 	setResponder(t, w.bob, "claude", st.dir, time.Minute)
@@ -341,7 +343,51 @@ func TestWarmDeviceTurnAfterEarlierEditIsFull(t *testing.T) {
 	}
 	eventually(t, "the edit at the host", func() bool { return w.bob.store.legacyDisplay(note, w.alice.Address).Text == "EARLIER_NOTE_EDITED" })
 	ask("SECOND_DEVICE_TURN", a1)
-	if p := st.prompt(); strings.Contains(p, "This continues your session with them") || !strings.Contains(p, "EARLIER_NOTE_EDITED") {
+	if p := st.prompt(); !strings.Contains(p, "This continues your session with them") || !strings.Contains(p, "EARLIER_NOTE_EDITED") {
 		t.Fatalf("a warm turn after an earlier note was edited:\n%s", p)
+	}
+}
+
+// Codex round 5: the note in a phone's reply chain was written and later
+// edited on the person's laptop. The phone's warm turn, a reply to the
+// agent's answer, gives the chain as it reads now: the laptop's edit.
+func TestWarmDeviceTurnAfterLinkedDeviceEdit(t *testing.T) {
+	w, phone, _, _ := historyCatchupFixture(t, 0)
+	a := w.bob
+	store := func(env envelope.Envelope) {
+		t.Helper()
+		if err := a.verifyAndStore(tctx(t), env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	note := sealTo(t, w.alice, a, envelope.Inner{Kind: envelope.KindMessage, Body: "LAPTOP_NOTE"})
+	store(note)
+	q1 := sealTo(t, phone, a, envelope.Inner{Kind: envelope.KindQuestion, Body: "PHONE_FIRST_TURN", ReplyTo: note.ID})
+	store(q1)
+	answer := sealTo(t, a, phone, envelope.Inner{Kind: envelope.KindAnswer, Status: envelope.StatusDone, ReplyTo: q1.ID, Body: "FIRST_ANSWER"})
+	in, err := envelope.Open(answer, phone.id, phone.Address, a.Self())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.store.addOutbox(answer, in, "", nil, boundOutgoing{fingerprint: phone.Self().Fingerprint()}); err != nil {
+		t.Fatal(err)
+	}
+	j := job{ID: protocol.NewID(), From: phone.Address, Key: phone.Self().Fingerprint(), Kind: envelope.KindQuestion, Body: "PHONE_SECOND_TURN", ReplyTo: answer.ID}
+	kept := &warmContext{asked: []string{q1.ID}, binding: deviceBinding(j, a.sender(tctx(t), j.From, j.Key, false))}
+	j.run = &runDir{}
+	prompt, err := a.deviceWarmPrompt(tctx(t), j, &Responder{}, "", promptLead{}, kept)
+	if err != nil || !strings.Contains(prompt, "LAPTOP_NOTE") {
+		t.Fatalf("the warm turn before the edit (%v):\n%s", err, prompt)
+	}
+	rev, _ := json.Marshal(envelope.Revision{Rev: 1, Text: "LAPTOP_NOTE_EDITED"})
+	store(sealTo(t, w.alice, a, envelope.Inner{V: envelope.Version3, Kind: envelope.KindMessage, Sub: envelope.SubRevision, Body: string(rev),
+		Ref: &envelope.Ref{ID: note.ID, Fingerprint: w.alice.Self().Fingerprint()}}))
+	if d := a.store.legacyDisplay(note.ID, w.alice.Address); d.Text != "LAPTOP_NOTE_EDITED" {
+		t.Fatalf("the laptop's edit at the host: %+v", d)
+	}
+	j.run = &runDir{}
+	prompt, err = a.deviceWarmPrompt(tctx(t), j, &Responder{}, "", promptLead{}, kept)
+	if err != nil || !strings.Contains(prompt, "This continues your session with them") || !strings.Contains(prompt, "LAPTOP_NOTE_EDITED") {
+		t.Fatalf("the warm turn after the laptop's edit (%v):\n%s", err, prompt)
 	}
 }

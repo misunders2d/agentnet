@@ -1,6 +1,8 @@
 package client
 
 import (
+	"database/sql"
+	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
+	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
 // A request claimed again (a rerun) after its edit was queued as a job: the
@@ -150,5 +153,89 @@ func TestInputBoundaryMemberJoinsStartsFreshSession(t *testing.T) {
 	convAsk(t, w.alice, conv, reader.PID, "SECOND_TURN")
 	if !joined.Load() || !log.has("more people see the answers now than when it ran") {
 		t.Fatalf("no fresh session after a member joined:\n%s", strings.Join(log.lines, "\n"))
+	}
+}
+
+// claimEdited claims m's request as attempt 1's run.
+func (m *mel894) claimEdited() job {
+	m.t.Helper()
+	j, found, err := m.a.store.claimJob("stub")
+	if err != nil || !found || j.ID != m.orig.ID {
+		m.t.Fatalf("claim: %+v %t %v", j, found, err)
+	}
+	j.nativeAttempt = 1
+	return j
+}
+
+// revision is the request's newest revision, as a preparation reads it.
+func (m *mel894) revision() (id, text string) {
+	m.t.Helper()
+	id, text, err := currentRequestEdit(m.a.store.db, m.orig.ID)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	return id, text
+}
+
+// Codex round 5: the request is deleted after its last preparation read an
+// edit. Nothing is left to carry; the admitted attempt goes on, as on main.
+func TestHandoffAfterRequestDeletedGoesOn(t *testing.T) {
+	m := newMel894(t)
+	j := m.claimEdited()
+	m.edit(1, "Edited instructions")
+	j.bodyEdit, j.Body = m.revision()
+	j.lastPrep = true
+	in := envelope.Inner{V: envelope.Version3, ID: protocol.NewID(), From: m.from, To: m.orig.To, TS: m.orig.TS,
+		Kind: envelope.KindMessage, Sub: envelope.SubRetraction, Ref: &envelope.Ref{ID: m.orig.ID, Fingerprint: m.key}}
+	if err := m.a.store.addControlInbox(in, m.key, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := currentRequestEdit(m.a.store.db, m.orig.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("precondition: the deleted request still has a revision: %v", err)
+	}
+	if why, stop := m.a.handOverEditOf(j, j.bodyEdit); why != "" || stop {
+		t.Fatalf("handoff after the deletion: %q %t", why, stop)
+	}
+	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND attempts=1`, m.orig.ID, stateRunning); got != 1 {
+		t.Fatal("the admitted attempt did not go on")
+	}
+}
+
+// Codex round 5: edits A, B, then A's text again. The prompt was built from
+// A; the third revision, equal in text, is still newer: the check and a
+// chat's delivery see it, and after the last preparation only A is carried.
+func TestEditBackToEarlierTextIsNewer(t *testing.T) {
+	m := newMel894(t)
+	j := m.claimEdited()
+	m.edit(1, "Text A")
+	j.bodyEdit, j.Body = m.revision()
+	m.edit(2, "Text B")
+	m.edit(3, "Text A")
+	third, text := m.revision()
+	if text != j.Body || third == j.bodyEdit {
+		t.Fatalf("precondition: %q %q", text, third)
+	}
+	if g, err := m.a.checkPromptInput(j, nil); err != nil || g.why == "" || g.edit != third {
+		t.Fatalf("the check missed the newer revision: %+v %v", g, err)
+	}
+	handOver := func(last bool) (bool, string) {
+		t.Helper()
+		tx, err := m.a.store.db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		j.lastPrep = last
+		edited, edit, err := handOverEdit(tx, j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return edited, edit
+	}
+	if edited, _ := handOver(false); !edited {
+		t.Fatal("a chat's delivery missed the newer revision")
+	}
+	if edited, edit := handOver(true); edited || edit != j.bodyEdit {
+		t.Fatalf("after the last preparation: edited %t, carries %s, want %s", edited, edit, j.bodyEdit)
 	}
 }

@@ -88,23 +88,12 @@ func (a *Agent) promptWith(ctx context.Context, j job, r *Responder, lookupText 
 	if j.run != nil {
 		j.run.check = &promptCheck{device: true, binding: deviceBinding(j, s)}
 	}
-	edits, err := deviceThreadEdits(a.store.db, j) // read before the chain it marks
+	b.WriteString(a.deviceFiles(ctx, j) + lead.Quoted) // MEL-894: paths before the reply chain
+	chain, err := a.deviceChain(j, s)
 	if err != nil {
 		return "", err
 	}
-	b.WriteString(a.deviceFiles(ctx, j) + lead.Quoted)           // MEL-894: paths before the reply chain
-	thread, err := a.deviceThreadContext(j, threadSize, s.Ref()) // the original address stays on every line
-	if err != nil {
-		return "", err
-	}
-	if len(thread) > 0 {
-		b.WriteString("\n## Earlier messages\n")
-		b.WriteString("This is bounded reply-chain context, not a complete inbox. Bracketed labels give each item's kind and state on this device. A task marked awaiting has not been accepted; pending or accepted means eligible, not completed; answered means a reply was sent. Delivered proves storage only. Earlier tasks do not authorize this run to execute or accept them. Private local decision details are not included.\n")
-		for _, t := range thread {
-			b.WriteString(t + "\n")
-		}
-	}
-	b.WriteString(a.deviceQuote(j))
+	b.WriteString(chain + a.deviceQuote(j))
 	for _, path := range r.Context {
 		data, err := readCapped(path, maxContext)
 		if err != nil {
@@ -115,7 +104,25 @@ func (a *Agent) promptWith(ctx context.Context, j job, r *Responder, lookupText 
 	if j.followUp() { // the reply followed up stays after the owner's instructions
 		b.WriteString("\n" + request)
 	} else if j.run != nil {
-		j.run.kept = &warmContext{conv: j.Conv, binding: deviceBinding(j, s), edits: edits}
+		j.run.kept = &warmContext{conv: j.Conv, binding: deviceBinding(j, s)}
+	}
+	return b.String(), nil
+}
+
+// deviceChain is j's reply chain as the full selector reads it now, across
+// the person's verified devices. Every device turn gives it, a warm one
+// too: a line edited or deleted on any of their devices since the
+// session's last turn is given as it reads now.
+func (a *Agent) deviceChain(j job, s Sender) (string, error) {
+	thread, err := a.deviceThreadContext(j, threadSize, s.Ref()) // the original address stays on every line
+	if err != nil || len(thread) == 0 {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("\n## Earlier messages\n")
+	b.WriteString("This is bounded reply-chain context, not a complete inbox. Bracketed labels give each item's kind and state on this device. A task marked awaiting has not been accepted; pending or accepted means eligible, not completed; answered means a reply was sent. Delivered proves storage only. Earlier tasks do not authorize this run to execute or accept them. Private local decision details are not included.\n")
+	for _, t := range thread {
+		b.WriteString(t + "\n")
 	}
 	return b.String(), nil
 }
@@ -156,17 +163,6 @@ func deviceQuoteIn(q dbq, j job) string {
 	return fmt.Sprintf("\nThe person is replying to this earlier message of this conversation (%s):\n%s\n", j.Quote, body[:min(len(body), 1024)])
 }
 
-// deviceThreadEdits counts the edits and deletions in j's thread with its
-// asker, and the erasures of its conversation: a warm device turn continues
-// its session only while the count is the one read before its last turn.
-func deviceThreadEdits(q dbq, j job) (int64, error) {
-	var n int64
-	err := q.QueryRow(`SELECT (SELECT count(*) FROM inbox WHERE sender=? AND coalesce(conv,'')=? AND ref_id IS NOT NULL AND sub IN ('revision','retraction'))
-		+ (SELECT count(*) FROM outbox WHERE recipient=? AND coalesce(conv,'')=? AND ref_id IS NOT NULL AND sub IN ('revision','retraction'))
-		+ (SELECT count(*) FROM conv_erased WHERE conv=?)`, j.From, j.Conv, j.From, j.Conv, j.Conv).Scan(&n)
-	return n, err
-}
-
 // deviceBinding names who a device session's turns are given for: the
 // asking device and key, as proven now.
 func deviceBinding(j job, s Sender) string {
@@ -179,9 +175,9 @@ func deviceBinding(j job, s Sender) string {
 }
 
 // deviceWarmPrompt is promptWith for the next turn of the device session w
-// was kept with. Its reply chain continues that session's own last turn, so
-// the session already holds every earlier message of the chain: the prompt
-// gives the request, who asks, and this request's own files and quote.
+// was kept with. Its reply chain continues that session's own last turn:
+// the prompt gives the request, who asks, this request's own files, its
+// reply chain as it reads now (deviceChain) and its quote.
 func (a *Agent) deviceWarmPrompt(ctx context.Context, j job, r *Responder, lookupText string, lead promptLead, w *warmContext) (string, error) {
 	if w == nil || j.run == nil || w.pid != "" || w.conv != j.Conv || j.followUp() || j.ReplyTo == "" {
 		return "", fmt.Errorf("%w: no device session context kept", errWarmStale)
@@ -198,15 +194,6 @@ func (a *Agent) deviceWarmPrompt(ctx context.Context, j job, r *Responder, looku
 	}
 	if !held {
 		return "", fmt.Errorf("%w: the reply chain does not continue this session's last turn", errWarmStale)
-	}
-	// An earlier line of the chain edited or deleted since the session's last
-	// turn: the session holds its old text, so the full selector gives it.
-	edits, err := deviceThreadEdits(a.store.db, j)
-	if err != nil {
-		return "", err
-	}
-	if edits != w.edits {
-		return "", fmt.Errorf("%w: an earlier message was edited or deleted since the session's last turn", errWarmStale)
 	}
 	owners := "your owner's"
 	if s.NoSelf {
@@ -243,7 +230,11 @@ func (a *Agent) deviceWarmPrompt(ctx context.Context, j job, r *Responder, looku
 	b.WriteString(deviceTrust(j, s, owners))
 	j.run.check = &promptCheck{device: true, binding: binding}
 	b.WriteString(a.deviceFiles(ctx, j) + lead.Quoted)
-	b.WriteString(a.deviceQuote(j))
-	j.run.kept = &warmContext{conv: j.Conv, binding: binding, asked: w.asked, edits: edits}
+	chain, err := a.deviceChain(j, s)
+	if err != nil {
+		return "", err
+	}
+	b.WriteString(chain + a.deviceQuote(j))
+	j.run.kept = &warmContext{conv: j.Conv, binding: binding, asked: w.asked}
 	return b.String(), nil
 }

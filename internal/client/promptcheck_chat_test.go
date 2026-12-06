@@ -3,9 +3,17 @@
 package client
 
 import (
+	"encoding/json"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/misunders2d/agentnet/internal/envelope"
+	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
 // Desktop chat fixtures are Linux-only (claudechat_test.go).
@@ -165,5 +173,77 @@ func TestInputBoundaryOneShotChatCarriesOnlyHandedEdit(t *testing.T) {
 	var s string
 	if err := a.store.db.QueryRow(`SELECT state||' '||coalesce(detail,'') FROM inbox WHERE sub=? AND reply_to=? AND ref_id=?`, requestEditJob, id, editA).Scan(&s); err != nil || strings.HasPrefix(s, stateAnswered) || strings.HasPrefix(s, stateSteered) {
 		t.Fatalf("edit A, never handed over: %q, %v", s, err)
+	}
+}
+
+// hostEdit stores asker's revision of request at its host, as received.
+func hostEdit(t *testing.T, host, asker *Agent, request string, rev int64, text string) {
+	t.Helper()
+	body, _ := json.Marshal(envelope.Revision{Rev: rev, Text: text})
+	in := envelope.Inner{V: envelope.Version3, ID: protocol.NewID(), From: asker.Address, To: host.Address, TS: time.Now().Unix(),
+		Kind: envelope.KindMessage, Sub: envelope.SubRevision, Body: string(body), Ref: &envelope.Ref{ID: request, Fingerprint: asker.Self().Fingerprint()}}
+	if err := host.store.addControlInbox(in, asker.Self().Fingerprint(), false); err != nil {
+		t.Error(err)
+	}
+}
+
+// editAtFirstCheck edits the request at its first input check: the edited
+// prompt is prepared again and goes to delivery.
+func editAtFirstCheck(t *testing.T, host, asker *Agent) {
+	var once sync.Once
+	host.promptHook = func(stage string, j job) {
+		if stage == "check" {
+			once.Do(func() { hostEdit(t, host, asker, j.ID, 1, "EDITED_BEFORE_DELIVERY") })
+		}
+	}
+}
+
+// carriedEdits counts request's edit jobs, and those marked carried.
+func carriedEdits(t *testing.T, a *Agent, request string) (jobs, carried int64) {
+	t.Helper()
+	if err := a.store.db.QueryRow(`SELECT count(*),count(steering_parent) FROM inbox WHERE sub=? AND reply_to=?`, requestEditJob, request).Scan(&jobs, &carried); err != nil {
+		t.Fatal(err)
+	}
+	return jobs, carried
+}
+
+// Codex round 5: the Claude chat's inbox socket is there, but nothing
+// answers on it. The edit the prompt gives never reached the chat, so it is
+// not marked carried.
+func TestClaudeChatEditNotCarriedWhenInboxDoesNotAnswer(t *testing.T) {
+	f := newChatFixture(t)
+	if err := os.Remove(f.inbox.path); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", f.inbox.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.(*net.UnixListener).SetUnlinkOnClose(false)
+	l.Close()
+	editAtFirstCheck(t, f.w.bob, f.w.alice)
+	request := f.ask(t, "PROBE-E")
+	waitDone(t, f.run(tctx(t)))
+	if r := inboxRow(t, f.w.bob, request); r.State != stateJobFailed || !strings.Contains(r.Detail, "did not answer") {
+		t.Fatalf("undelivered %+v", r)
+	}
+	if jobs, carried := carriedEdits(t, f.w.bob, request); jobs != 1 || carried != 0 {
+		t.Fatalf("edit jobs %d, carried %d: want 1 job, none carried", jobs, carried)
+	}
+}
+
+// Codex round 5: the Codex chat's queue refuses the request. The edit the
+// prompt gives never reached the chat, so it is not marked carried.
+func TestCodexChatEditNotCarriedWhenQueueRefuses(t *testing.T) {
+	f := newCodexChatFixture(t)
+	os.WriteFile(filepath.Join(f.home, "refuse"), nil, 0600)
+	editAtFirstCheck(t, f.w.bob, f.w.alice)
+	request := f.ask(t, "PROBE-E")
+	waitDone(t, f.run(tctx(t)))
+	if r := inboxRow(t, f.w.bob, request); r.State != stateJobFailed || !strings.Contains(r.Detail, "Codex refused") {
+		t.Fatalf("refused add %+v", r)
+	}
+	if jobs, carried := carriedEdits(t, f.w.bob, request); jobs != 1 || carried != 0 {
+		t.Fatalf("edit jobs %d, carried %d: want 1 job, none carried", jobs, carried)
 	}
 }

@@ -382,7 +382,7 @@ func (a *Agent) deliverClaudeChat(j job, c ClaudeChat, prompt, sender string) (c
 	if err = tx.QueryRow(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND attempts=?`, j.ID, stateRunning, j.nativeAttempt).Scan(&running); err != nil || running != 1 {
 		return chatRow{}, "this attempt is no longer current"
 	}
-	edited, carried, err := handOverEdit(tx, j)
+	edited, edit, err := handOverEdit(tx, j)
 	if err != nil {
 		return chatRow{}, err.Error()
 	} else if edited {
@@ -395,7 +395,6 @@ func (a *Agent) deliverClaudeChat(j job, c ClaudeChat, prompt, sender string) (c
 	if err = tx.Commit(); err != nil {
 		return chatRow{}, err.Error()
 	}
-	a.noteCarried(j, carried)
 	conn, err := net.DialTimeout("unix", reg.ClaudeInbox, 5*time.Second)
 	if err != nil {
 		a.setChatState(j.ID, chatSending, chatUnsent, err.Error())
@@ -415,6 +414,7 @@ func (a *Agent) deliverClaudeChat(j job, c ClaudeChat, prompt, sender string) (c
 	}
 	a.setChatState(j.ID, chatSending, chatWritten, "")
 	row.State = chatWritten
+	a.carryDelivered(j, edit)
 	return row, ""
 }
 

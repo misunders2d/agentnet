@@ -36,8 +36,10 @@ import (
 // request edit the prompt gives (j.bodyEdit) is marked carried only with
 // the handoff that gives it, after every step that can prepare it again: a
 // warm or spawned run's just before its input goes (handOverEditOf), a
-// one-shot chat's in its delivery transaction, which also checks for a
-// newer edit before the last preparation.
+// one-shot chat's once the chat proved it has the input (carryDelivered);
+// its delivery transaction checks for a newer edit before the last
+// preparation (handOverEdit). Revisions are compared by id: an edit back
+// to earlier text is still newer.
 //
 // Known limit: a row that was not selected and becomes eligible later, by
 // an update in place, can be left out of a warm turn that a full build
@@ -136,7 +138,7 @@ func (a *Agent) checkPromptInput(j job, chk *promptCheck) (inputGate, error) {
 		case errors.Is(err, sql.ErrNoRows):
 		case err != nil:
 			return g, err
-		case text != j.Body:
+		case edit != j.bodyEdit: // by revision: an edit back to earlier text is still newer
 			return inputGate{why: "the request was edited (" + edit + ")", body: text, edit: edit}, nil
 		default:
 			g.edit = edit
@@ -264,7 +266,7 @@ func (r *promptRetry) count() int {
 // inputBoundary checks j's prepared prompt just before it is handed over:
 // why to prepare it again (body and edit: the newest revision, when that is
 // why), or stop when the turn ended here. Otherwise edit is the request edit
-// the prompt gives, carried with its handoff (handOverEditOf, handOverEdit);
+// the prompt gives, carried with its handoff (handOverEditOf, carryDelivered);
 // a later edit takes the steering path (watchNativeFollowups). The last
 // preparation (j.lastPrep) is handed over even if stale.
 func (a *Agent) inputBoundary(j job, retry *promptRetry) (why, body, edit string, stop bool) {
@@ -305,6 +307,9 @@ func (a *Agent) handOverEditOf(j job, edit string) (why string, stop bool) {
 	}
 	carried, err := a.carryEditIntoAttempt(j, edit, j.lastPrep)
 	switch {
+	case errors.Is(err, errNothingToCarry):
+		a.Logf("%s %s: request edit %s not carried: %v", j.Kind, j.ID, edit, err)
+		return "", false
 	case err != nil && j.lastPrep:
 		a.endJob(j.ID, stateJobFailed, "the request edit could not be carried, so nothing was run: "+err.Error(), j.nativeAttempt)
 		return "", true
@@ -325,36 +330,34 @@ const chatEdited = "the request was edited while it was being handed over"
 
 // handOverEdit, in the transaction that hands j over (its attempt checked
 // there), reports whether its request has a newer revision than the prompt
-// gives (before its last preparation); otherwise it marks the edit the
-// prompt gives carried into this attempt in that same transaction
-// (carried): an edit is carried only with the handoff that gives it.
-func handOverEdit(tx *sql.Tx, j job) (edited, carried bool, err error) {
+// gives (before its last preparation); otherwise the edit the prompt gives,
+// which the chat carries once its delivery is proven (carryDelivered).
+func handOverEdit(tx *sql.Tx, j job) (edited bool, edit string, err error) {
 	if !editable(j) {
-		return false, false, nil
+		return false, "", nil
 	}
-	edit, text, err := currentRequestEdit(tx, j.ID)
+	current, _, err := currentRequestEdit(tx, j.ID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return false, false, nil
+		return false, "", nil
 	case err != nil:
-		return false, false, err
-	case text != j.Body && !j.lastPrep:
-		return true, false, nil
-	case text != j.Body:
-		edit = j.bodyEdit // the newer edit takes the post-start path
+		return false, "", err
+	case current != j.bodyEdit && !j.lastPrep:
+		return true, "", nil
 	}
-	if edit == "" {
-		return false, false, nil
-	}
-	n, err := carryEditIn(tx, j.ID, edit, j.nativeAttempt)
-	return false, n > 0, err
+	return false, j.bodyEdit, nil // after the last preparation a newer edit takes the post-start path
 }
 
-// noteCarried says a one-shot chat's delivery carried the request's edit.
-func (a *Agent) noteCarried(j job, carried bool) {
-	if carried {
-		a.Logf("%s %s: request edit handed over in the prompt", j.Kind, j.ID)
-		a.store.changed()
-		a.wakeStatus()
+// carryDelivered carries edit, the one a one-shot chat's prompt gives, into
+// its attempt once the chat proved it has the input: its inbox was
+// written, or its queue accepted it. A chat that never got it carries none.
+func (a *Agent) carryDelivered(j job, edit string) {
+	if edit == "" {
+		return
 	}
+	if carried, err := a.carryEditIntoAttempt(j, edit, true); err != nil || !carried {
+		a.Logf("%s %s: request edit %s delivered but not marked carried (%t, %v)", j.Kind, j.ID, edit, carried, err)
+		return
+	}
+	a.Logf("%s %s: request edit %s handed over in the prompt", j.Kind, j.ID, edit)
 }
