@@ -97,9 +97,9 @@ func TestInputBoundaryDeviceBindingChange(t *testing.T) {
 // handed over: the turn waits in the same attempt, says so, and is
 // prepared again; the native input is the newest revision.
 func TestInputBoundaryWaitsAfterLastRebuild(t *testing.T) {
-	old := promptWait
-	promptWait = 50 * time.Millisecond
-	t.Cleanup(func() { promptWait = old })
+	old, rebuilds := promptWait, promptRebuilds
+	promptWait, promptRebuilds = 50*time.Millisecond, 1 // two edits suffice: cheaper under -race
+	t.Cleanup(func() { promptWait, promptRebuilds = old, rebuilds })
 	tw := warmedTurnWorld(t, "dm")
 	log := watchLog(tw.host)
 	var mu sync.Mutex
@@ -130,13 +130,13 @@ func TestInputBoundaryWaitsAfterLastRebuild(t *testing.T) {
 	p := tw.st.prompt()
 	mu.Lock()
 	defer mu.Unlock()
-	if !strings.Contains(p, "SECOND_TURN_EDIT_4") || strings.Contains(p, "SECOND_TURN_EDIT_3") {
+	if !strings.Contains(p, "SECOND_TURN_EDIT_2") || strings.Contains(p, "SECOND_TURN_EDIT_1") {
 		t.Fatalf("native input after a wait:\n%s", p)
 	}
 	if checks != promptRebuilds+2 || !strings.HasPrefix(detail, "Waiting to prepare the prompt again (the request was edited") {
 		t.Fatalf("preparations %d, status while waiting %q", checks, detail)
 	}
-	for _, want := range []string{"prompt not handed over after 4 preparations: the request was edited", "prompt preparation waits 50ms: the request was edited"} {
+	for _, want := range []string{"prompt not handed over after 2 preparations: the request was edited", "prompt preparation waits 50ms: the request was edited"} {
 		if !log.has(want) {
 			t.Fatalf("no %q logged:\n%s", want, strings.Join(log.lines, "\n"))
 		}

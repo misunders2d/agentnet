@@ -39,7 +39,7 @@ import (
 // an update in place, can be left out of a warm turn that a full build
 // would include. That is an omission, never a disclosure.
 
-const promptRebuilds = 3
+var promptRebuilds = 3 // a var for tests
 
 // promptWait is the first wait before a turn whose selection kept changing
 // is prepared again; each later wait doubles, up to promptWaitMax.
@@ -114,10 +114,15 @@ func editable(j job) bool {
 
 func (a *Agent) checkPromptInput(j job, chk *promptCheck) (inputGate, error) {
 	var g inputGate
-	if chk != nil && chk.device && deviceBinding(j, a.sender(context.Background(), j.From, j.Key, false)) != chk.binding {
+	if chk != nil && chk.device {
 		// Read before the transaction: sender reads through the store's one
 		// reader, and may ask the Hub, as the prompt's build did.
-		return inputGate{why: "who asks changed"}, nil
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		binding := deviceBinding(j, a.sender(ctx, j.From, j.Key, false))
+		cancel()
+		if binding != chk.binding {
+			return inputGate{why: "who asks changed"}, nil
+		}
 	}
 	tx, err := a.store.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -310,14 +315,18 @@ func (a *Agent) inputBoundary(j job, retry *promptRetry, final, carry bool) (why
 
 // waitToPrepare waits before turn j, whose selection kept changing through
 // promptRebuilds preparations, is prepared again: in the same attempt, its
-// status saying so. It reports false when the daemon stops meanwhile (the
-// attempt is then reconciled as any running one). A stop or cancel ends the
-// wait at once: the next preparation finds the attempt no longer running.
+// status saying so. It reports false when the daemon stops meanwhile: the
+// next start marks the attempt interrupted (interruptRunning), as any run
+// left running; it is not retried then. A stop or cancel ends the wait at
+// once: the next preparation finds the attempt no longer running. The run
+// keeps its lane while it waits.
 func (a *Agent) waitToPrepare(ctx context.Context, j job, retry *promptRetry) bool {
 	retry.waits++
 	d := min(promptWait<<min(retry.waits-1, 8), promptWaitMax)
 	detail := "Waiting to prepare the prompt again (" + retry.why + "). Nothing was sent; it is prepared again automatically."
 	if _, err := a.store.db.Exec(`UPDATE inbox SET detail=? WHERE id=? AND state=? AND attempts=?`, detail, j.ID, stateRunning, retry.attempt); err != nil {
+		a.Logf("%s %s: wait status: %v", j.Kind, j.ID, err)
+	} else if _, err = a.store.db.Exec(`UPDATE reported SET sent_at=0 WHERE item=?`, j.ID); err != nil { // as markRunVisibility
 		a.Logf("%s %s: wait status: %v", j.Kind, j.ID, err)
 	}
 	a.NoteChange()

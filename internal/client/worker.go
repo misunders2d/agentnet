@@ -742,6 +742,9 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 				warmWhy = "the retained file directory cannot serve this turn"
 				a.Logf("%s %s: %s: %v", j.Kind, j.ID, warmWhy, err)
 				wp.discard(warmWhy) // exited before this session starts again
+				if keptProc != nil {
+					return again(true, "") // the prompt continues the session just ended
+				}
 				wp, reused = nil, false
 			}
 		}
