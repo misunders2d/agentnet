@@ -97,10 +97,10 @@ const (
 type codexChatRow struct {
 	Thread, File, Home, ClientID, QueueID, EngineExe, Turn, State, Answer, Detail string
 	ContentSHA, Env                                                               string
-	Edit                                                                          string // the request edit the prompt gives (chatDeliveryEditSchema)
 	EnginePID                                                                     int
 	EngineTicks                                                                   uint64
 	Offset                                                                        int64
+	Edit                                                                          sql.NullString // the request edit the prompt gives (chatDeliveryEditSchema)
 }
 
 func codexChatRowIn(q dbq, request string) (codexChatRow, bool, error) {
@@ -688,7 +688,7 @@ func (a *Agent) runCodexChat(runCtx context.Context, j job, r *Responder, prompt
 		}
 	}
 	if exists && chatDelivered(row.State) {
-		a.carryDelivered(j, row.Edit) // this attempt takes over the delivery's answer
+		a.carryRecorded(j, row.Edit) // this attempt takes over the delivery's answer
 	}
 	return a.waitCodexChat(runCtx, j, row, r.Timeout, activity)
 }
@@ -731,7 +731,7 @@ func (a *Agent) deliverCodexChat(runCtx context.Context, j job, c CodexChat, pro
 	} else if edited {
 		return codexChatRow{}, &chatOutcome{edited: true}
 	}
-	row.Edit = edit
+	row.Edit = sql.NullString{String: edit, Valid: true}
 	if _, err = tx.Exec(`INSERT INTO codex_chat_deliveries(request,thread,file,home,client_id,engine_pid,engine_ticks,engine_exe,offset,content_sha,env,state,edit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		j.ID, row.Thread, row.File, row.Home, row.ClientID, row.EnginePID, row.EngineTicks, row.EngineExe, row.Offset, row.ContentSHA, row.Env, row.State, row.Edit); err != nil {
 		return fail(stateJobFailed, "not sent to the Codex chat: already sent once: "+err.Error())
@@ -1057,6 +1057,9 @@ func (a *Agent) waitCodexChat(runCtx context.Context, j job, row codexChatRow, l
 			a.setCodexChat(j.ID, chatStarted, chatSuperseded, p.why)
 			return chatEnd(stateNeedHuman, p.why)
 		case p.done:
+			if row.State == chatSuperseded { // a rerun: Desktop started it after AgentNet stopped
+				a.carryRecorded(j, row.Edit)
+			}
 			a.setCodexChat(j.ID, chatStarted, chatAnswered, "", "answer", p.answer)
 			return chatOutcome{answer: p.answer}
 		case p.started && !reported:

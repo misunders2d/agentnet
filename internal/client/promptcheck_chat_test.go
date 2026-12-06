@@ -5,6 +5,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -323,5 +324,84 @@ func TestCodexChatRerunSettlesDeliveredEdit(t *testing.T) {
 	}
 	if !editTakenOver(t, f.w.bob, request, 2) {
 		t.Fatalf("the delivered edit after the rerun: %q", editJobs(t, f.w.bob, request))
+	}
+}
+
+// Codex round 8: the queue kept the edited prompt when AgentNet stopped
+// (its removal failed), Desktop then started and answered it, and the
+// rerun's queue cleanup records it as superseded. The rollout still gives
+// its exact answer: the edit that prompt gave settles with it.
+func TestCodexChatRerunAfterSupersededSettlesDeliveredEdit(t *testing.T) {
+	f := newCodexChatFixture(t)
+	editAtFirstCheck(t, f.w.bob, f.w.alice)
+	fails := filepath.Join(f.home, "delete-fails")
+	os.WriteFile(fails, nil, 0600)
+	request := f.ask(t, "PROBE-S")
+	ctx, stop := context.WithCancel(tctx(t))
+	done := f.run(ctx)
+	eventually(t, "queued", func() bool {
+		row, _, _ := codexChatRowIn(f.w.bob.store.db, request)
+		return row.State == codexQueued
+	})
+	stop()
+	waitDone(t, done)
+	os.Remove(fails)
+	_, turn := f.dispatch(t) // Desktop starts it after AgentNet stopped
+	f.event(t, map[string]any{"type": "task_complete", "turn_id": turn, "last_agent_message": "CHAT-ANSWER while down"})
+	f.w.bob.withdrawCodexChats(tctx(t)) // the daemon's queue cleanup, between the runs
+	if row, _, _ := codexChatRowIn(f.w.bob.store.db, request); row.State != chatSuperseded {
+		t.Fatalf("precondition: ledger %+v", row)
+	}
+	if err := f.w.bob.Accept(request); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, f.run(tctx(t)))
+	if s, _ := f.w.bob.store.jobState(request); s != stateAnswered {
+		t.Fatalf("rerun state %s", s)
+	}
+	if !editTakenOver(t, f.w.bob, request, 2) {
+		t.Fatalf("the delivered edit after the rerun: %q", editJobs(t, f.w.bob, request))
+	}
+}
+
+// Codex round 8: a delivery made before the upgrade (its row records no
+// edit) whose rerun takes over the chat's answer settles the edit an
+// earlier attempt carried, as releases did, unless a newer revision
+// arrived since.
+func TestClaudeChatRerunOfLegacyDelivery(t *testing.T) {
+	for _, newer := range []bool{false, true} {
+		t.Run(fmt.Sprintf("newer=%t", newer), func(t *testing.T) {
+			f := newChatFixture(t)
+			editAtFirstCheck(t, f.w.bob, f.w.alice)
+			request := f.ask(t, "PROBE-U")
+			ctx, stop := context.WithCancel(tctx(t))
+			done := f.run(ctx)
+			_, content := f.frame(t)
+			eventually(t, "delivery recorded", func() bool {
+				row, ok, _ := chatRowIn(f.w.bob.store.db, request)
+				return ok && row.State == chatWritten
+			})
+			stop()
+			waitDone(t, done)
+			// The row as the upgrade's schema step leaves it.
+			if _, err := f.w.bob.store.db.Exec(`UPDATE claude_chat_deliveries SET edit=NULL WHERE request=?`, request); err != nil {
+				t.Fatal(err)
+			}
+			if newer {
+				hostEdit(t, f.w.bob, f.w.alice, request, 2, "EDITED_AFTER_DELIVERY")
+			}
+			f.hook("UserPromptSubmit", content, "")
+			f.hook("Stop", "", "CHAT-ANSWER while down")
+			if err := f.w.bob.Accept(request); err != nil {
+				t.Fatal(err)
+			}
+			waitDone(t, f.run(tctx(t)))
+			if s, _ := f.w.bob.store.jobState(request); s != stateAnswered {
+				t.Fatalf("rerun state %s", s)
+			}
+			if got := editTakenOver(t, f.w.bob, request, 2); got == newer {
+				t.Fatalf("settled %t with a newer revision %t: %q", got, newer, editJobs(t, f.w.bob, request))
+			}
+		})
 	}
 }

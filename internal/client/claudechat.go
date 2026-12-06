@@ -93,10 +93,10 @@ const (
 
 type chatRow struct {
 	Handle, Session, MsgID, Sender, ContentSHA, State, Answer, Detail string
-	Edit                                                              string // the request edit the frame gives (chatDeliveryEditSchema)
 	PID, WriterPID                                                    int
 	Ticks                                                             uint64
 	Offset                                                            int64
+	Edit                                                              sql.NullString // the request edit the frame gives (chatDeliveryEditSchema)
 }
 
 func chatRowIn(q dbq, request string) (chatRow, bool, error) {
@@ -344,7 +344,7 @@ func (a *Agent) runClaudeChat(runCtx context.Context, j job, r *Responder, promp
 		}
 	}
 	if exists && chatDelivered(row.State) {
-		a.carryDelivered(j, row.Edit) // this attempt takes over the delivery's answer
+		a.carryRecorded(j, row.Edit) // this attempt takes over the delivery's answer
 	}
 	return a.waitClaudeChat(runCtx, j, *c, r.Timeout, listener, activity)
 }
@@ -392,7 +392,7 @@ func (a *Agent) deliverClaudeChat(j job, c ClaudeChat, prompt, sender string) (c
 	} else if edited {
 		return chatRow{}, chatEdited
 	}
-	row.Edit = edit
+	row.Edit = sql.NullString{String: edit, Valid: true}
 	if _, err = tx.Exec(`INSERT INTO claude_chat_deliveries(request,handle,session,pid,ticks,msg_id,sender,content_sha,writer_pid,offset,state,edit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
 		j.ID, row.Handle, row.Session, row.PID, row.Ticks, row.MsgID, row.Sender, row.ContentSHA, row.WriterPID, row.Offset, row.State, row.Edit); err != nil {
 		return chatRow{}, "already sent once: " + err.Error()
