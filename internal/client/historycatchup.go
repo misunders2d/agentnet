@@ -9,12 +9,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/identity"
 	"github.com/misunders2d/agentnet/internal/lockfile"
 	"github.com/misunders2d/agentnet/internal/protocol"
+	"github.com/misunders2d/agentnet/internal/sqlitedb"
 )
 
 // Appended independently of the original snapshot position. Existing completed
@@ -47,7 +49,90 @@ type historyDeferredScan struct {
 	done    bool
 }
 
+// historyCatchupWork is convWork's own-device catch-up state (under its mu).
+type historyCatchupWork struct {
+	historyDeferred map[string]historyDeferredScan
+	// historyHeld: a device's catch-up stopped at a retained-ledger
+	// conflict, by device fingerprint. Its page is not tried again until that
+	// exact source row or ledger entry changes; other evidence wakes, which
+	// reset historyDeferred, leave it held. historySeeds counts seeds.
+	historyHeld  map[string]*historyLedgerConflict
+	historySeeds atomic.Int64
+}
+
 var errHistoryCatchupConflict = errors.New("history logical source differs from its queued copy")
+
+// historyLedgerConflict is a retained-ledger conflict: the ledger already
+// holds another hash for this logical copy, so the source's current bytes are
+// never copied under it. Bound to the exact source row that met it (dir, id,
+// and a digest of that row as read), the device's catch-up holds there, with
+// ledger and cursor unchanged, until that row or that ledger entry changes.
+// Unbound (met while committing), it is a race and retried like one.
+type historyLedgerConflict struct {
+	conv, author, lid string
+	ledger, source    string // the retained and the current copy hash
+	dir, id, row      string
+}
+
+func (c *historyLedgerConflict) Error() string {
+	return fmt.Sprintf("%v: retained ledger (source %s/%s, %s/%s)", errHistoryCatchupConflict, c.dir, c.id, c.conv, c.lid)
+}
+
+func (c *historyLedgerConflict) Unwrap() error { return errHistoryCatchupConflict }
+
+// historySourceDigest names a source row exactly as read: its key and every
+// field the transaction recheck compares.
+func historySourceDigest(it historySourceRow) string {
+	raw, _ := json.Marshal(it.in)
+	sum := sha256.Sum256(append([]byte(it.key+"\x00"), raw...))
+	return hex.EncodeToString(sum[:])
+}
+
+// bindHistoryConflict binds an unbound ledger conflict to the source row
+// whose copy met it. The innermost row (a dependency) binds first.
+func bindHistoryConflict(err error, it historySourceRow) {
+	var c *historyLedgerConflict
+	if errors.As(err, &c) && c.id == "" {
+		c.dir, c.id, c.row = it.dir, it.in.ID, historySourceDigest(it)
+	}
+}
+
+// heldHistoryConflict returns the bound ledger conflict err carries, if any.
+func heldHistoryConflict(err error) *historyLedgerConflict {
+	var c *historyLedgerConflict
+	if errors.As(err, &c) && c.id != "" {
+		return c
+	}
+	return nil
+}
+
+// historyConflictChanged reports whether the held source row or its ledger
+// entry differs from what the conflict saw: the only evidence that can end it.
+// A missing row or entry is a change.
+func (a *Agent) historyConflictChanged(dev identity.Public, c *historyLedgerConflict) (bool, error) {
+	current, err := a.ownHistorySourceRows(a.store.db, dev, "dir=? AND id=?", "conv,ms,id", 1, c.dir, c.id)
+	if err != nil {
+		return false, err
+	}
+	if len(current) != 1 || historySourceDigest(current[0]) != c.row {
+		return true, nil
+	}
+	var ledger string
+	err = a.store.db.QueryRow(`SELECT hash FROM history_copies WHERE recipient_fp=? AND conv=? AND author=? AND lid=?`, dev.Fingerprint(), c.conv, c.author, c.lid).Scan(&ledger)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return ledger != c.ledger, nil
+}
+
+// historyStoreFailure is a store error, not missing evidence: it propagates,
+// where a proof gap defers its source and verified-invalid input skips it.
+func historyStoreFailure(err error) bool {
+	return sqlitedb.Failure(err) || errors.Is(err, sql.ErrConnDone) || errors.Is(err, sql.ErrTxDone)
+}
 
 func (a *Agent) historyCatchupState(dev identity.Public) (historyCatchupProgress, error) {
 	var p historyCatchupProgress
@@ -131,7 +216,7 @@ func historyCopyPresentHash(q dbq, dev identity.Public, c outCopy, item HistoryI
 		return false, err
 	}
 	if hash != prior {
-		return false, fmt.Errorf("%w: retained ledger", errHistoryCatchupConflict)
+		return false, &historyLedgerConflict{conv: c.in.Conv, author: item.FromKey, lid: item.LID, ledger: prior, source: hash}
 	}
 	if fp != dev.Fingerprint() || conv != c.in.Conv || sub != envelope.SubHistory {
 		return false, nil
@@ -360,27 +445,54 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		return false, err
 	}
 	defer func() { more = more || err == nil && repairMore }()
-	before := p
 	a.convWork.mu.Lock()
 	if a.convWork.historyDeferred == nil {
 		a.convWork.historyDeferred = map[string]historyDeferredScan{}
 	}
+	if a.convWork.historyHeld == nil {
+		a.convWork.historyHeld = map[string]*historyLedgerConflict{}
+	}
 	sweep, knownWake := a.convWork.historyDeferred[dev.Fingerprint()]
+	held := a.convWork.historyHeld[dev.Fingerprint()]
 	a.convWork.mu.Unlock()
 	if repairSeeded {
 		sweep, knownWake = historyDeferredScan{}, false
+	}
+	if held != nil && !repairSeeded {
+		// Held at a retained-ledger conflict: nothing is reseeded, staged or
+		// copied until its source row or ledger entry changes.
+		changed, e := a.historyConflictChanged(dev, held)
+		if e != nil {
+			return false, e
+		}
+		if !changed {
+			return false, nil
+		}
+	}
+	if held != nil {
+		a.convWork.mu.Lock()
+		delete(a.convWork.historyHeld, dev.Fingerprint())
+		a.convWork.mu.Unlock()
 	}
 
 	if !knownWake && !full {
 		// Failed/expired copies remain eligible on the next existing wake.
 		// This schedules exact source refs only; their authority is checked
-		// again before any replacement ciphertext is committed.
-		if _, e := a.store.db.Exec(`INSERT OR IGNORE INTO history_deferred(recipient_fp,dir,id) SELECT h.recipient_fp,h.source_dir,h.source_id FROM history_copies h LEFT JOIN outbox o ON o.id=h.carrier WHERE h.recipient_fp=? AND coalesce(o.state,'') NOT IN ('queued','waiting','custody','delivered','quarantined','archive_staged','archive_accepted')`, dev.Fingerprint()); e != nil {
-			return false, e
+		// again before any replacement ciphertext is committed. The seed and
+		// the context walk's restart commit together and are remembered apart
+		// from page progress, so a page that then fails never reseeds.
+		if err = a.seedHistoryDeferred(dev, &p); err != nil {
+			return false, err
 		}
-		p.context = ""
-		p.contextDone = false
+		sweep = historyDeferredScan{}
+		a.convWork.mu.Lock()
+		if a.convWork.historyDeferred == nil {
+			a.convWork.historyDeferred = map[string]historyDeferredScan{}
+		}
+		a.convWork.historyDeferred[dev.Fingerprint()] = sweep
+		a.convWork.mu.Unlock()
 	}
+	before := p
 	var items []historySourceRow
 	var contextConvs []string
 	if !p.contextDone && !full {
@@ -520,6 +632,9 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			continue
 		}
 		batch, e := a.prepareGroupHistoryCarriers(ctx, dev, conv)
+		if historyStoreFailure(e) {
+			return false, e
+		}
 		if e != nil {
 			deferredContexts = append(deferredContexts, conv)
 			continue
@@ -558,7 +673,8 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		return stamp, err
 	}
 	var queue func(historySourceRow) error
-	queue = func(it historySourceRow) error {
+	queue = func(it historySourceRow) (err error) {
+		defer func() { bindHistoryConflict(err, it) }()
 		id := it.dir + "/" + it.in.ID
 		if done[id] {
 			return nil
@@ -632,15 +748,21 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 						continue
 					}
 					key, keyErr := keyFor(row)
+					if historyStoreFailure(keyErr) {
+						return keyErr
+					}
 					if keyErr != nil || key != signed {
 						continue
 					}
 					canonical, prepareErr := a.prepareHistorySource(dev, row)
+					if historyStoreFailure(prepareErr) {
+						return prepareErr
+					}
 					if prepareErr != nil || canonical == nil {
 						continue
 					}
 					if queueErr := queue(row); queueErr != nil {
-						if errors.Is(queueErr, errHistoryCatchupConflict) {
+						if errors.Is(queueErr, errHistoryCatchupConflict) || historyStoreFailure(queueErr) {
 							return queueErr
 						}
 						continue
@@ -797,10 +919,18 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		}
 		start := len(copies)
 		if e := queue(it); e != nil {
-			if errors.Is(e, errHistoryCatchupConflict) {
+			if c := heldHistoryConflict(e); c != nil {
+				// Hold this device's page at the exact source: the ledger,
+				// cursor and deferred refs stay as they are (historyStep logs it).
+				a.convWork.mu.Lock()
+				a.convWork.historyHeld[dev.Fingerprint()] = c
+				a.convWork.mu.Unlock()
 				return false, e
 			}
-			deferred = append(deferred, it)
+			if errors.Is(e, errHistoryCatchupConflict) || historyStoreFailure(e) {
+				return false, e // a commit race retries; a store error propagates
+			}
+			deferred = append(deferred, it) // a proof gap waits for evidence
 		}
 		if live {
 			liveConvs[it.conv] = true
@@ -1035,6 +1165,36 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		a.kickNow()
 	}
 	return more, nil
+}
+
+// historySeedDeferred probes each retained copy's carrier by the state index
+// alone (outbox_carrier_state), never reading its envelope.
+const historySeedDeferred = `INSERT OR IGNORE INTO history_deferred(recipient_fp,dir,id) SELECT h.recipient_fp,h.source_dir,h.source_id FROM history_copies h WHERE h.recipient_fp=? AND NOT EXISTS(SELECT 1 FROM outbox o INDEXED BY outbox_carrier_state WHERE o.id=h.carrier AND o.state IN ('queued','waiting','custody','delivered','quarantined','archive_staged','archive_accepted'))`
+
+// seedHistoryDeferred schedules every source whose retained copy no longer
+// has a usable carrier, and restarts the context walk, in one transaction.
+func (a *Agent) seedHistoryDeferred(dev identity.Public, p *historyCatchupProgress) error {
+	tx, err := a.store.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(historySeedDeferred, dev.Fingerprint()); err != nil {
+		return err
+	}
+	res, err := tx.Exec(`UPDATE history_catchup SET context_pos='',context_done=0 WHERE device=? AND fingerprint=? AND context_pos=? AND context_done=?`, dev.Address, dev.Fingerprint(), p.context, p.contextDone)
+	if err != nil {
+		return err
+	}
+	if n, e := res.RowsAffected(); e != nil || n != 1 {
+		return errors.Join(e, fmt.Errorf("history catch-up position changed"))
+	}
+	if err = a.store.done(tx.Commit()); err != nil {
+		return err
+	}
+	a.convWork.historySeeds.Add(1)
+	p.context, p.contextDone = "", false
+	return nil
 }
 
 // A replica's new local arrival ordinal is import progress, not a fresh

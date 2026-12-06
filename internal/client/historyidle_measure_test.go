@@ -134,6 +134,15 @@ SELECT owner, ?, conv, fingerprint, lid, 'syn-'||(5*((abs(random()) % ?)/2*2+?))
 	a.convWork.historyDeferred = nil // evidence wake: deferred sweep restarts
 	turn("idle, first turn after evidence", 1)
 	turn("idle, steady", 3)
+	for i := 0; i < 2; i++ {
+		b0, c0 := procRead(t)
+		started := time.Now()
+		if _, err := a.syncReadMarks(); err != nil {
+			t.Fatal(err)
+		}
+		b1, c1 := procRead(t)
+		t.Logf("%-34s #%d: read %7.1f MB in %6d calls, %6.1f ms", "  of which syncReadMarks", i+1, float64(b1-b0)/1e6, c1-c0, float64(time.Since(started).Microseconds())/1e3)
+	}
 
 	// The owner's stuck case: a copied source whose bytes now differ from
 	// its retained ledger hash, with its carrier expired.

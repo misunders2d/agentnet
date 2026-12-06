@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
@@ -234,6 +235,140 @@ func TestHistoryCatchupExpiredCopyAndConflictingSource(t *testing.T) {
 	}
 	if got := len(historyCopiedItems(t, a, phone)); got != 2 {
 		t.Fatalf("conflict queued another copy: %d", got)
+	}
+	// The conflict holds at its exact source; unchanged wakes, an evidence
+	// wake among them, neither reseed the deferred refs, nor copy, nor mark
+	// history due again, and ledger, cursor and deferred refs stay put.
+	held := a.convWork.historyHeld[phone.Self().Fingerprint()]
+	if held == nil || held.dir != "in" || held.id != ids[0] {
+		t.Fatalf("conflict not held at its exact source: %+v", held)
+	}
+	state := func() string {
+		t.Helper()
+		var out string
+		if err := a.store.db.QueryRow(`SELECT (SELECT group_concat(conv||author||lid||hash||carrier,',') FROM history_copies WHERE recipient_fp=?1)||'|'||(SELECT phase||pos||tail||context_pos||context_done FROM history_catchup WHERE fingerprint=?1)||'|'||(SELECT group_concat(dir||id,',') FROM history_deferred WHERE recipient_fp=?1)`, phone.Self().Fingerprint()).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	kept, seeds := state(), a.convWork.historySeeds.Load()
+	for i, evidence := range []bool{false, true, false} {
+		if evidence {
+			a.convWork.historyDeferred = nil
+		}
+		a.convWork.take()
+		if more := a.stepByHand(tctx(t)); more {
+			t.Fatalf("wake %d: held conflict reported more work", i)
+		}
+		if a.convWork.bits.Load()&convHistory != 0 {
+			t.Fatalf("wake %d: held conflict marked history due again", i)
+		}
+		if got := a.convWork.historySeeds.Load(); got != seeds {
+			t.Fatalf("wake %d: held conflict reseeded deferred refs: %d -> %d", i, seeds, got)
+		}
+		if got := state(); got != kept {
+			t.Fatalf("wake %d: held conflict changed ledger, cursor or deferred refs:\n%s\n%s", i, kept, got)
+		}
+	}
+	if got := len(historyCopiedItems(t, a, phone)); got != 2 {
+		t.Fatalf("held conflict queued another copy: %d", got)
+	}
+	// Relevant evidence: the source row changes back to the retained bytes.
+	// The held page runs again and replaces the expired copy.
+	var conflicted string
+	if err := a.store.db.QueryRow(`SELECT body FROM inbox WHERE id=?`, ids[0]).Scan(&conflicted); err != nil || conflicted != "conflicting source bytes" {
+		t.Fatal(conflicted, err)
+	}
+	if _, err := a.store.db.Exec(`UPDATE inbox SET body='row-000' WHERE id=?`, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.pageByHand(tctx(t), phone.Self()); err != nil {
+		t.Fatalf("restored source still held: %v", err)
+	}
+	if a.convWork.historyHeld[phone.Self().Fingerprint()] != nil {
+		t.Fatal("restored source left the device held")
+	}
+	if got := len(historyCopiedItems(t, a, phone)); got != 3 {
+		t.Fatalf("restored source not copied again: %d", got)
+	}
+}
+
+// A held conflict for one device never stops another device's catch-up, and
+// a store error inside a source's preparation propagates instead of
+// deferring the source as if its proof were missing.
+func TestHistoryCatchupHeldConflictOtherDeviceAndStoreError(t *testing.T) {
+	w, phone, conv, ids := historyCatchupFixture(t, 1)
+	a := w.alice
+	if _, err := a.pageByHand(tctx(t), phone.Self()); err != nil {
+		t.Fatal(err)
+	}
+	stop := runAgent(t, a)
+	tablet, awaited, _ := linkPhone(t, a, "held-tablet")
+	request := pendingLink(t, a)
+	stop()
+	if err := a.DecideLink(tctx(t), request.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if result := <-awaited; result.err != nil {
+		t.Fatal(result.err)
+	}
+	for i := 0; i < 20 && a.stepByHand(tctx(t)); i++ {
+	}
+	if got := len(historyCopiedItems(t, a, tablet)); got != 1 {
+		t.Fatalf("tablet catch-up: %d", got)
+	}
+	var carrier string
+	if err := a.store.db.QueryRow(`SELECT carrier FROM history_copies WHERE recipient_fp=?`, phone.Self().Fingerprint()).Scan(&carrier); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.db.Exec(`UPDATE outbox SET state='expired' WHERE id=?`, carrier); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.db.Exec(`UPDATE inbox SET body='conflicting source bytes' WHERE id=?`, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	a.convWork.historyDeferred = nil
+	a.stepByHand(tctx(t))
+	if a.convWork.historyHeld[phone.Self().Fingerprint()] == nil {
+		t.Fatal("phone conflict not held")
+	}
+	// A new message still reaches the tablet while the phone is held.
+	_, root := rootOf(t, w.bob, conv)
+	in := envelope.Inner{Kind: envelope.KindMessage, Body: "after the conflict", Conv: conv, Root: root, LID: protocol.NewID(), Origin: envelope.OriginUI}
+	if err := a.verifyAndStore(tctx(t), craft(t, w.bob, a, in)); err != nil {
+		t.Fatal(err)
+	}
+	phoneBefore := len(historyCopiedItems(t, a, phone))
+	for i := 0; i < 20 && a.stepByHand(tctx(t)); i++ {
+	}
+	items := historyCopiedItems(t, a, tablet)
+	if len(items) != 2 || items[1].Body != "after the conflict" {
+		t.Fatalf("held phone stopped the tablet: %+v", items)
+	}
+	if got := len(historyCopiedItems(t, a, phone)); got != phoneBefore {
+		t.Fatalf("held phone copied around its conflict: %d -> %d", phoneBefore, got)
+	}
+
+	// Store error: the tablet is seeded and its lifecycle repair is done, so
+	// the next read of the ledger happens while preparing the new source.
+	var repair string
+	if err := a.store.db.QueryRow(`SELECT v FROM config WHERE k=?`, "history-lifecycle-author-repair/"+tablet.Self().Fingerprint()).Scan(&repair); err != nil || !strings.Contains(repair, `"Done":true`) {
+		t.Fatalf("lifecycle repair not done: %q %v", repair, err)
+	}
+	in = envelope.Inner{Kind: envelope.KindMessage, Body: "store fails here", Conv: conv, Root: root, LID: protocol.NewID(), Origin: envelope.OriginUI}
+	if err := a.verifyAndStore(tctx(t), craft(t, w.bob, a, in)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.db.Exec(`ALTER TABLE history_copies RENAME TO history_copies_unavailable`); err != nil {
+		t.Fatal(err)
+	}
+	_, err := a.pageByHand(tctx(t), tablet.Self())
+	if err == nil || !strings.Contains(err.Error(), "no such table") {
+		t.Fatalf("store error deferred as missing proof: %v", err)
+	}
+	var deferred int
+	if e := a.store.db.QueryRow(`SELECT count(*) FROM history_deferred WHERE recipient_fp=?`, tablet.Self().Fingerprint()).Scan(&deferred); e != nil || deferred != 0 {
+		t.Fatalf("store error left a deferred ref: %d %v", deferred, e)
 	}
 }
 

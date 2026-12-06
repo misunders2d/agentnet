@@ -58,13 +58,13 @@ const (
 const proofPage = 50
 
 type convWork struct {
-	bits            atomic.Uint32
-	mu              sync.Mutex
-	look            heldLook // the look at held messages under way (mu)
-	lookLoaded      bool     // look was read from the store (mu)
-	historyDeferred map[string]historyDeferredScan
-	recipients      recipientDiscovery
-	retried         atomic.Int64 // unix time the last full look at held messages began
+	bits               atomic.Uint32
+	mu                 sync.Mutex
+	look               heldLook // the look at held messages under way (mu)
+	lookLoaded         bool     // look was read from the store (mu)
+	historyCatchupWork          // deferred sweeps, held conflicts (historycatchup.go)
+	recipients         recipientDiscovery
+	retried            atomic.Int64 // unix time the last full look at held messages began
 	// readerWait: own-device history produced nothing for a device that
 	// cannot read it now (or is suspended); the next member list, which
 	// says when that device reconnects or updates, looks again.
