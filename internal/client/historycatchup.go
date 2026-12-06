@@ -52,11 +52,11 @@ type historyDeferredScan struct {
 // historyCatchupWork is convWork's own-device catch-up state (under its mu).
 type historyCatchupWork struct {
 	historyDeferred map[string]historyDeferredScan
-	// historyHeld: a device's catch-up stopped at a retained-ledger
-	// conflict, by device fingerprint. Its page is not tried again until that
-	// exact source row or ledger entry changes; other evidence wakes, which
-	// reset historyDeferred, leave it held. historySeeds counts seeds.
-	historyHeld  map[string]*historyLedgerConflict
+	// historyHeld: deferred refs held at a retained-ledger conflict, by
+	// device fingerprint, then "dir/id". The deferred sweep passes over one
+	// until its source row or ledger entry changes, or an evidence restart
+	// (restartSweeps) asks for one more try. historySeeds counts seeds.
+	historyHeld  map[string]map[string]*historyLedgerConflict
 	historySeeds atomic.Int64
 }
 
@@ -64,8 +64,10 @@ type historyCatchupWork struct {
 // conflict for one more try: new evidence may end it beyond its two rows.
 func (w *historyCatchupWork) restartSweeps() {
 	w.historyDeferred = nil
-	for _, held := range w.historyHeld {
-		held.retry = true
+	for _, refs := range w.historyHeld {
+		for _, held := range refs {
+			held.retry = true
+		}
 	}
 }
 
@@ -74,8 +76,9 @@ var errHistoryCatchupConflict = errors.New("history logical source differs from 
 // historyLedgerConflict is a retained-ledger conflict: the ledger already
 // holds another hash for this logical copy, so the source's current bytes are
 // never copied under it. Bound to the exact source row that met it (dir, id,
-// and a digest of that row as read), the device's catch-up holds there, with
-// ledger and cursor unchanged, until that row or that ledger entry changes.
+// and a digest of that row as read), it defers only the page item that needed
+// that source (the source itself or a dependent) as a held ref; the ledger
+// entry stays as it is and the rest of the page commits with its cursor.
 // Unbound (met while committing), it is a race and retried like one.
 type historyLedgerConflict struct {
 	conv, author, lid string
@@ -149,7 +152,25 @@ func (a *Agent) historyConflictChanged(dev identity.Public, c *historyLedgerConf
 // historyStoreFailure is a store error, not missing evidence: it propagates,
 // where a proof gap defers its source and verified-invalid input skips it.
 func historyStoreFailure(err error) bool {
-	return sqlitedb.Failure(err) || errors.Is(err, sql.ErrConnDone) || errors.Is(err, sql.ErrTxDone)
+	var read historyStoreRead
+	return errors.As(err, &read) || sqlitedb.Failure(err) || errors.Is(err, sql.ErrConnDone) || errors.Is(err, sql.ErrTxDone)
+}
+
+// historyStoreRead is a failed read of stored rows where it ran: a query, or
+// a Scan that could not convert a stored value (no SQLite code), so a
+// malformed row fails the page instead of deferring as missing proof.
+type historyStoreRead struct{ err error }
+
+func (e historyStoreRead) Error() string { return e.err.Error() }
+func (e historyStoreRead) Unwrap() error { return e.err }
+
+// storeRead marks err, from a query or scan of stored rows, as a store
+// failure. A missing row (sql.ErrNoRows) stays what it is.
+func storeRead(err error) error {
+	if err == nil || errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return historyStoreRead{err}
 }
 
 func (a *Agent) historyCatchupState(dev identity.Public) (historyCatchupProgress, error) {
@@ -468,31 +489,34 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		a.convWork.historyDeferred = map[string]historyDeferredScan{}
 	}
 	if a.convWork.historyHeld == nil {
-		a.convWork.historyHeld = map[string]*historyLedgerConflict{}
+		a.convWork.historyHeld = map[string]map[string]*historyLedgerConflict{}
 	}
 	sweep, knownWake := a.convWork.historyDeferred[dev.Fingerprint()]
-	held := a.convWork.historyHeld[dev.Fingerprint()]
-	retry := held != nil && held.retry
+	held := map[string]*historyLedgerConflict{} // this page's copy; stored on commit
+	retryHeld := map[string]bool{}
+	for ref, c := range a.convWork.historyHeld[dev.Fingerprint()] {
+		held[ref] = c
+		retryHeld[ref] = c.retry
+	}
 	a.convWork.mu.Unlock()
 	if repairSeeded {
 		sweep, knownWake = historyDeferredScan{}, false
 	}
-	if held != nil && !repairSeeded && !retry {
-		// Held at a retained-ledger conflict: nothing is reseeded, staged or
-		// copied until its source row or ledger entry changes, or an evidence
-		// restart asks for one more try.
-		changed, e := a.historyConflictChanged(dev, held)
+	for ref, c := range held {
+		if retryHeld[ref] || repairSeeded {
+			retryHeld[ref] = true
+			continue
+		}
+		// An exact change to its source row or ledger entry is retried on
+		// this wake: the deferred sweep restarts (no reseed) to reach it.
+		changed, e := a.historyConflictChanged(dev, c)
 		if e != nil {
 			return false, e
 		}
-		if !changed {
-			return false, nil
+		if changed {
+			retryHeld[ref] = true
+			sweep = historyDeferredScan{}
 		}
-	}
-	if held != nil {
-		a.convWork.mu.Lock()
-		delete(a.convWork.historyHeld, dev.Fingerprint())
-		a.convWork.mu.Unlock()
 	}
 
 	if !knownWake && !full {
@@ -627,6 +651,10 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			if ref.dir == "context" {
 				contextConvs = append(contextConvs, ref.id)
 				sweep = ref
+				continue
+			}
+			if key := ref.dir + "/" + ref.id; held[key] != nil && !retryHeld[key] {
+				sweep = ref // held unchanged: not prepared, staged or copied
 				continue
 			}
 			source, e := a.ownHistorySourceRows(a.store.db, dev, "dir=? AND id=?", "conv,ms,id", 1, ref.dir, ref.id)
@@ -938,20 +966,26 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			}
 		}
 		start := len(copies)
+		key := it.dir + "/" + it.in.ID
 		if e := queue(it); e != nil {
 			if c := heldHistoryConflict(e); c != nil {
-				// Hold this device's page at the exact source: the ledger,
-				// cursor and deferred refs stay as they are (historyStep logs it).
-				c.repeat = c.same(held)
-				a.convWork.mu.Lock()
-				a.convWork.historyHeld[dev.Fingerprint()] = c
-				a.convWork.mu.Unlock()
-				return false, e
+				// Defer only this item, held at its exact conflicting source;
+				// the retained ledger entry stays and the rest of the page,
+				// with its cursor, commits.
+				c.repeat = c.same(held[key])
+				if !c.repeat {
+					a.Logf("history for %s: %s held: %v; retried when that source or its retained copy changes", dev.Address, key, c)
+				}
+				held[key] = c
+				deferred = append(deferred, it)
+				continue
 			}
 			if errors.Is(e, errHistoryCatchupConflict) || historyStoreFailure(e) {
 				return false, e // a commit race retries; a store error propagates
 			}
 			deferred = append(deferred, it) // a proof gap waits for evidence
+		} else {
+			delete(held, key)
 		}
 		if live {
 			liveConvs[it.conv] = true
@@ -961,9 +995,7 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		}
 	}
 	if len(aliases) == 0 && len(copies) == 0 && len(prepared) == 0 && len(deferred) == 0 && len(deferredContexts) == 0 && before == p && (sweep.done || full) {
-		a.convWork.mu.Lock()
-		a.convWork.historyDeferred[dev.Fingerprint()] = sweep
-		a.convWork.mu.Unlock()
+		a.noteHistorySweep(dev, sweep, held)
 		return more, nil
 	}
 	tx, err := a.store.db.Begin()
@@ -1168,9 +1200,7 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 	if err = a.store.done(tx.Commit()); err != nil {
 		return false, err
 	}
-	a.convWork.mu.Lock()
-	a.convWork.historyDeferred[dev.Fingerprint()] = sweep
-	a.convWork.mu.Unlock()
+	a.noteHistorySweep(dev, sweep, held)
 	committed := map[string]bool{}
 	for _, c := range carriers {
 		committed[c.in.ID] = true
@@ -1191,6 +1221,24 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 // historySeedDeferred probes each retained copy's carrier by the state index
 // alone (outbox_carrier_state), never reading its envelope.
 const historySeedDeferred = `INSERT OR IGNORE INTO history_deferred(recipient_fp,dir,id) SELECT h.recipient_fp,h.source_dir,h.source_id FROM history_copies h WHERE h.recipient_fp=? AND NOT EXISTS(SELECT 1 FROM outbox o INDEXED BY outbox_carrier_state WHERE o.id=h.carrier AND o.state IN ('queued','waiting','custody','delivered','quarantined','archive_staged','archive_accepted'))`
+
+// noteHistorySweep remembers a committed page's sweep place and held refs.
+func (a *Agent) noteHistorySweep(dev identity.Public, sweep historyDeferredScan, held map[string]*historyLedgerConflict) {
+	a.convWork.mu.Lock()
+	defer a.convWork.mu.Unlock()
+	if a.convWork.historyDeferred == nil {
+		a.convWork.historyDeferred = map[string]historyDeferredScan{}
+	}
+	a.convWork.historyDeferred[dev.Fingerprint()] = sweep
+	if a.convWork.historyHeld == nil {
+		a.convWork.historyHeld = map[string]map[string]*historyLedgerConflict{}
+	}
+	if len(held) == 0 {
+		delete(a.convWork.historyHeld, dev.Fingerprint())
+	} else {
+		a.convWork.historyHeld[dev.Fingerprint()] = held
+	}
+}
 
 // seedHistoryDeferred schedules every source whose retained copy no longer
 // has a usable carrier, and restarts the context walk, in one transaction.

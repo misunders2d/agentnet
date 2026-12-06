@@ -231,7 +231,7 @@ func historyVia(q dbq, it historySourceRow) (string, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return via, err
+	return via, storeRead(err)
 }
 
 func (a *Agent) prepareHistorySource(dev identity.Public, it historySourceRow) (*outCopy, error) {
@@ -400,7 +400,7 @@ func (a *Agent) historySourceItem(q dbq, it historySourceRow) (HistoryItem, erro
 	}
 	var topicEvent string
 	if err := q.QueryRow("SELECT coalesce(quote,''),coalesce(topic,''),coalesce(topic_event,''),topic_done FROM "+messages+" WHERE id=?", it.in.ID).Scan(&it.in.Quote, &it.in.Topic, &topicEvent, &it.in.TopicDone); err != nil {
-		return HistoryItem{}, err
+		return HistoryItem{}, storeRead(err)
 	}
 	it.in.TopicEvent = nil
 	if topicEvent != "" {
@@ -410,20 +410,20 @@ func (a *Agent) historySourceItem(q dbq, it historySourceRow) (HistoryItem, erro
 	}
 	rows, err := q.Query("SELECT name,size,sha256 FROM "+table+" WHERE message_id=? ORDER BY rowid", it.in.ID)
 	if err != nil {
-		return HistoryItem{}, err
+		return HistoryItem{}, storeRead(err)
 	}
 	for rows.Next() {
 		var att envelope.Attachment
 		if err = rows.Scan(&att.Name, &att.Size, &att.SHA256); err != nil {
 			rows.Close()
-			return HistoryItem{}, err
+			return HistoryItem{}, storeRead(err)
 		}
 		it.in.Attachments = append(it.in.Attachments, att)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return HistoryItem{}, err
+		return HistoryItem{}, storeRead(err)
 	}
 	it.in.Followup, err = storedRequestFollowup(q, it.dir, it.in.ID)
 	if err != nil {

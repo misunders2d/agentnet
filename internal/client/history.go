@@ -749,14 +749,6 @@ func (a *Agent) historyStep(ctx context.Context) (more bool) {
 			m, err = a.historyPage(ctx, dev, j.pos, j.state == "done")
 		}
 
-		if c := heldHistoryConflict(err); c != nil {
-			// Held, not retried on this wake: a change to that source row or
-			// its ledger entry, or an evidence restart, tries it again.
-			if !c.repeat {
-				a.Logf("history for %s: held: %v; resumes when that source or its retained copy changes", j.device, c)
-			}
-			continue
-		}
 		if err != nil {
 			a.Logf("history for %s: %v", j.device, err)
 			a.convWork.due(convHistory) // retry on the next existing wake/push, without a timer or immediate error loop
