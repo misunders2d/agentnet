@@ -1,7 +1,7 @@
 #!/bin/bash
-# One disjoint native client partition, on its own Windows CI runner. Derive
-# the platform's runnable parent names, just as race-shard.sh does; selecting
-# an exact parent also runs all of its subtests. Never raise the 1800s bound.
+# One disjoint native client partition, on its own CI runner (Windows: 6,
+# macOS: 2). Derive the platform's runnable parent names; selecting an exact
+# parent also runs all of its subtests. Never raise the 1800s bound.
 # Usage: bash scripts/native-client-shard.sh PARTITION [COUNT]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,4 +26,10 @@ if [ -z "$tests" ]; then
 fi
 echo "native client partition $partition of $count: $(echo "$tests" | wc -l) parents"
 printf '%s\n' "$tests"
-go test -json -count="${AGENTNET_TEST_COUNT:-1}" -timeout 1800s -run "^($(echo "$tests" | paste -sd'|'))\$" ./internal/client
+# BSD paste (macOS) needs the explicit - operand.
+names=$(printf '%s\n' "$tests" | paste -sd'|' -)
+if [ -z "$names" ]; then
+	echo "native client partition $partition of $count: empty selection" >&2
+	exit 1
+fi
+go test -json -count="${AGENTNET_TEST_COUNT:-1}" -timeout 1800s -run "^($names)\$" ./internal/client
