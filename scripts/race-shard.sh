@@ -79,7 +79,7 @@ run_pkgs() {
 run_client() {
 	local k=$1 n=$2 bin=${AGENTNET_RACE_CLIENT_BIN:-} pkg list assignment halves problems tests pattern watchdog direct=1 h failed=0
 	local -a pids=() statuses=(0 0) counts=() reaped=()
-	local alive
+	local alive tries
 	# The prebuilt binary needs an outer watchdog (GNU timeout). Where there is
 	# none (stock macOS), go test lists and runs instead, with its own deadline.
 	if ! command -v timeout >/dev/null; then
@@ -199,24 +199,25 @@ run_client() {
 		pids[h]=$!
 	done
 	# Wait for both, whatever the first one did; then both logs in full. A
-	# trapped signal ends a wait early (status above 128): then TERM both
-	# watchdog groups until neither half nor group is left, and reap both.
+	# trapped signal, pending or ending a wait early (status above 128), stops
+	# both: TERM each half's watchdog group while its launcher runs, for about
+	# ten seconds, then KILL the groups still running once. A half's log is
+	# complete when its launcher has exited; one still running is not waited for.
 	for h in 0 1; do
-		statuses[h]=0
+		[ -z "$race_client_signal" ] || break
 		[ -n "${pids[h]:-}" ] || continue
 		wait "${pids[h]}" || statuses[h]=$?
 		[ -z "$race_client_signal" ] || break
 		reaped[h]=1
 	done
 	if [ -n "$race_client_signal" ]; then
-		while :; do
+		for (( tries = 0; tries <= 60; tries++ )); do
 			alive=0
 			for h in 0 1; do
-				[ -n "${pids[h]:-}" ] || continue
-				if kill -0 "${pids[h]}" 2>/dev/null; then alive=1; fi
-				if [ -s "$race_client_work/process-$h.pid" ] &&
-					kill -TERM -- "-$(cat "$race_client_work/process-$h.pid")" 2>/dev/null; then
-					alive=1
+				[ -n "${pids[h]:-}" ] && [ -z "${reaped[h]:-}" ] && kill -0 "${pids[h]}" 2>/dev/null || continue
+				alive=1
+				if (( tries <= 50 )) && [ -s "$race_client_work/process-$h.pid" ]; then
+					kill -s "$( (( tries < 50 )) && echo TERM || echo KILL)" -- "-$(cat "$race_client_work/process-$h.pid")" 2>/dev/null || true
 				fi
 			done
 			(( alive )) || break
@@ -224,6 +225,11 @@ run_client() {
 		done
 		for h in 0 1; do
 			[ -n "${pids[h]:-}" ] && [ -z "${reaped[h]:-}" ] || continue
+			if kill -0 "${pids[h]}" 2>/dev/null; then
+				statuses[h]=137
+				echo "client-$k process $((h + 1)) of 2 still running after KILL; its log may be partial" >&2
+				continue
+			fi
 			statuses[h]=0
 			wait "${pids[h]}" 2>/dev/null || statuses[h]=$?
 		done
