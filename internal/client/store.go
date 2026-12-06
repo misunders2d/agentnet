@@ -410,6 +410,20 @@ type storeDB struct {
 
 	hotMu sync.Mutex
 	hots  map[string]*sql.Stmt
+
+	// trace, when set (tests), sees every plain statement on this handle.
+	trace atomic.Pointer[func(query string)]
+}
+
+func (d *storeDB) traced(query string) {
+	if f := d.trace.Load(); f != nil {
+		(*f)(query)
+	}
+}
+
+func (d *storeDB) Exec(query string, args ...any) (sql.Result, error) {
+	d.traced(query)
+	return d.DB.Exec(query, args...)
 }
 
 // readsOn is a store on one handle for both, as a read-only snapshot opens it.
@@ -446,18 +460,22 @@ func execHot(tx *sql.Tx, st *sql.Stmt, query string, args ...any) (sql.Result, e
 }
 
 func (d *storeDB) Query(query string, args ...any) (*sql.Rows, error) {
+	d.traced(query)
 	return d.reads.Query(query, args...)
 }
 
 func (d *storeDB) QueryRow(query string, args ...any) *sql.Row {
+	d.traced(query)
 	return d.reads.QueryRow(query, args...)
 }
 
 func (d *storeDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	d.traced(query)
 	return d.reads.QueryContext(ctx, query, args...)
 }
 
 func (d *storeDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	d.traced(query)
 	return d.reads.QueryRowContext(ctx, query, args...)
 }
 
