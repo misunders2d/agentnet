@@ -199,30 +199,6 @@ func (a *Agent) warmCandidates(conv string, from warmMarks, grants []protocol.Gr
 // warmAskedMax is how many request ids (two a turn) a kept session lists.
 const warmAskedMax = 64
 
-// warmLineBound bounds what a stored message's line adds to its body in the
-// full prompt's conversation (speaker, refs, labels): inColdWindow.
-const warmLineBound = 1024
-
-// inColdWindow reports whether msg's line, line bytes long, is surely
-// within the full prompt's newest-first window: the rows stored after it,
-// each counted as its body plus warmLineBound, and the line fit within
-// agentContextBytes. A row stored at the same moment counts as after it.
-func (a *Agent) inColdWindow(conv string, msg ConvMessage, line int) (bool, error) {
-	if agentContextBytes >= defaultContextBytes {
-		return true, nil // no window
-	}
-	at := msg.AtMS
-	if at == msg.At*1000 {
-		at = 0 // its stored precision may be zero, which sorts first: count every row
-	}
-	var after int64
-	err := a.store.db.QueryRow(`SELECT coalesce(sum(length(CAST(body AS BLOB))+?),0) FROM (
-		SELECT body FROM inbox WHERE +conv=? AND coalesce(received_ms,0)>=? AND id<>?
-		UNION ALL SELECT body FROM outbox WHERE +conv=? AND coalesce(created_ms,0)>=? AND coalesce(lid,id)<>?)`,
-		warmLineBound, conv, at, msg.ID, conv, at, msg.LID).Scan(&after)
-	return err == nil && after+int64(line)+1 <= int64(agentContextBytes), err
-}
-
 // warmPending lists the given messages whose files are not all given yet.
 func warmPending(msgs []ConvMessage, delivered agentContextCursor) contextOnly {
 	var p contextOnly
@@ -350,6 +326,25 @@ func (a *Agent) agentWarmPrompt(ctx context.Context, j job, r *Responder, lookup
 		own := msg.VerifiedAgent && msg.PID == info.PID && msg.From == info.Host.Address && msg.Key == info.Host.Fingerprint
 		return slices.Contains(w.asked, msg.LID) || slices.Contains(w.asked, msg.ID) || own && slices.Contains(w.asked, msg.ReplyTo)
 	}
+	// An earlier message shown again (edited, say): with a finite window the
+	// full selector decides whether the full prompt would show its line.
+	var full map[string]bool
+	inFull := func(line string) (bool, error) {
+		if agentContextBytes >= defaultContextBytes {
+			return true, nil // no window
+		}
+		if full == nil {
+			fc, err := a.agentContextForRun(info, "", agentContextBytes, nil, nil, &j, []protocol.GrantRef{a.jobContextRef(j)})
+			if err != nil {
+				return false, err
+			}
+			full = map[string]bool{}
+			for _, l := range fc.lines {
+				full[l] = true
+			}
+		}
+		return full[line], nil
+	}
 	lines := c.lines[:0:0]
 	for i, msg := range c.Messages {
 		if native(msg) {
@@ -360,9 +355,7 @@ func (a *Agent) agentWarmPrompt(ctx context.Context, j job, r *Responder, lookup
 			key = "out/" + msg.LID
 		}
 		if c.lines[i] != "" && !fresh[key] {
-			// An earlier message shown again (edited, say): the full prompt
-			// shows it only inside its newest-first byte window.
-			if in, err := a.inColdWindow(j.Conv, msg, len(c.lines[i])); err != nil {
+			if in, err := inFull(c.lines[i]); err != nil {
 				return "", err
 			} else if !in {
 				return "", fmt.Errorf("%w: an earlier message changed and may lie outside the full prompt's window", errWarmStale)

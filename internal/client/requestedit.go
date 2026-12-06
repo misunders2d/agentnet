@@ -44,41 +44,49 @@ const executionLocal = `CASE WHEN sub='` + requestEditJob + `' THEN
 // requestEditAtClaim reads the newest exact, directly verified revision in the
 // transaction that claims an attempt (MEL-894): a first run, an explicit
 // rerun or continuation, and a helper-wake continuation alike. The admitted
-// message stays intact. The selected revision's edit job, unless it is in
-// flight or has an answer of its own (queued, unconfirmed, or ended without
-// one), is folded into this attempt: its prompt carries the edit, and the
-// existing steering settlement reports that attempt's outcome. Edit jobs of
-// older revisions are left as they are.
+// message stays intact, and the prompt is built from the revision. Its edit
+// job is folded into the attempt only with the handoff that gives it
+// (carryEditIn): an attempt prepared again or queued again never settles an
+// edit it did not hand over.
 func requestEditAtClaim(tx *sql.Tx, j job) (string, error) {
 	if j.Receiver != nil || j.Kind != envelope.KindQuestion && j.Kind != envelope.KindTask {
 		return j.Body, nil
 	}
-	edit, text, err := currentRequestEdit(tx, j.ID)
+	_, text, err := currentRequestEdit(tx, j.ID)
 	if err == sql.ErrNoRows {
 		return j.Body, nil
 	}
-	if err != nil {
-		return "", err
-	}
+	return text, err
+}
+
+// carryEditIn folds edit, request id's newest revision, into attempt in tx,
+// the transaction that hands the attempt over (its attempt checked there).
+// The selected revision's edit job, unless it is in flight or has an answer
+// of its own (queued, unconfirmed, or ended without one), is carried: the
+// existing steering settlement reports that attempt's outcome. Edit jobs of
+// older revisions are left as they are.
+func carryEditIn(tx *sql.Tx, id, edit string, attempt int64) (int64, error) {
 	// An older revision carried into an earlier attempt that never settled
 	// (it parked) is replaced by this one: its run ends with no outcome of its
 	// own. Acknowledged and unconfirmed handovers keep their recorded outcome.
-	if _, err = tx.Exec(`UPDATE inbox SET state=?,detail=?,status_due=inbox.status_due+1
-		FROM (SELECT id,attempts FROM inbox WHERE id=?) p
-		WHERE inbox.sub=? AND inbox.reply_to=p.id AND inbox.ref_id<>? AND inbox.replica=0
-		AND inbox.state=? AND inbox.detail LIKE ?||'%' AND inbox.steering_attempt<p.attempts`,
-		stateNotRun, editRetiredDetail, j.ID, requestEditJob, edit, stateSteered, editCarriedDetail); err != nil {
-		return "", err
+	if _, err := tx.Exec(`UPDATE inbox SET state=?,detail=?,status_due=inbox.status_due+1
+		WHERE inbox.sub=? AND inbox.reply_to=? AND inbox.ref_id<>? AND inbox.replica=0
+		AND inbox.state=? AND inbox.detail LIKE ?||'%' AND inbox.steering_attempt<?`,
+		stateNotRun, editRetiredDetail, requestEditJob, id, edit, stateSteered, editCarriedDetail, attempt); err != nil {
+		return 0, err
 	}
-	_, err = tx.Exec(`UPDATE inbox SET state=?,steering_parent=p.id,steering_attempt=p.attempts,
-		detail=?||p.attempts,status_due=inbox.status_due+1
-		FROM (SELECT id,attempts FROM inbox WHERE id=?) p
-		WHERE inbox.sub=? AND inbox.reply_to=p.id AND inbox.ref_id=? AND inbox.replica=0
+	res, err := tx.Exec(`UPDATE inbox SET state=?,steering_parent=?,steering_attempt=?,
+		detail=?||?,status_due=inbox.status_due+1
+		WHERE inbox.sub=? AND inbox.reply_to=? AND inbox.ref_id=? AND inbox.replica=0
 		AND (inbox.state IN (?,?,?,?,?,?,?,?,?,?) OR inbox.state=? AND inbox.detail LIKE ?||'%')`,
-		stateSteered, editCarriedDetail, j.ID, requestEditJob, edit, stateAgentWaiting, statePending, stateAccepted, stateHeld, stateAwaiting,
+		stateSteered, id, attempt, editCarriedDetail, attempt, requestEditJob, id, edit,
+		stateAgentWaiting, statePending, stateAccepted, stateHeld, stateAwaiting,
 		stateNeedHuman, stateNotRun, stateJobFailed, stateCancelled, stateInterrupt,
 		stateSteered, editCarriedDetail) // carried into an earlier attempt that parked unsettled: rebound
-	return text, err
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // editSupersededDetail closes an edit job a newer revision replaced before it

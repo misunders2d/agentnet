@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Desktop chat fixtures are Linux-only (claudechat_test.go).
@@ -54,8 +55,12 @@ func TestInputBoundaryOneShotChatEdit(t *testing.T) {
 
 // A one-shot Desktop chat whose request is edited at every check: after the
 // last counted preparation, a fourth edit racing the handoff is still caught
-// in the delivery transaction and the frame Desktop gets is that edit.
+// in the delivery transaction; it counts like any other, so nothing is sent
+// and the request is queued again, and the frame Desktop gets is that edit.
 func TestInputBoundaryOneShotChatEditAfterLastRebuild(t *testing.T) {
+	old := promptWait
+	promptWait = 50 * time.Millisecond
+	t.Cleanup(func() { promptWait = old })
 	f := newChatFixture(t, true)
 	a := f.w.bob
 	var mu sync.Mutex
@@ -83,6 +88,10 @@ func TestInputBoundaryOneShotChatEditAfterLastRebuild(t *testing.T) {
 	mu.Lock()
 	if edits != 4 || checks != promptRebuilds+2 {
 		t.Fatalf("edits %d, preparations %d: want 4 edits, %d preparations", edits, checks, promptRebuilds+2)
+	}
+	var attempts int
+	if err := a.store.db.QueryRow(`SELECT attempts FROM inbox WHERE id=?`, asked.ID).Scan(&attempts); err != nil || attempts != 2 {
+		t.Fatalf("attempts %d (%v): the edit caught at delivery must queue the request again, claimed anew", attempts, err)
 	}
 	id := asked.ID
 	mu.Unlock()

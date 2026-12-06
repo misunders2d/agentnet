@@ -317,7 +317,7 @@ func (s *store) claimAgentPageForCause(responder, self, selfFP string, pos int64
 	}
 	rows, err := tx.Query(`SELECT id, sender, coalesce(verified_by, ''), kind, body, coalesce(reply_to, ''), coalesce(status, ''),
 		conv, pid, coalesce(target, ''), state, `+executionLocal+`, arrival, request_followup, queued_followup_parent IS NOT NULL,`+editJobParent+`
-		FROM inbox WHERE pid IS NOT NULL AND state IN ('`+stateAgentWaiting+`', '`+stateAccepted+`') AND replica = 0 AND arrival > ?
+		FROM inbox WHERE pid IS NOT NULL AND state IN ('`+stateAgentWaiting+`', '`+stateAccepted+`') AND replica = 0 AND arrival > ? AND `+retryDue+`
 		  AND (? = '' OR (conv = ? AND json_extract(human,'$.author_pid') IS NOT NULL))
 		  AND NOT EXISTS (SELECT 1 FROM reply_receiver_inputs x WHERE x.inbox_id=inbox.id)
 		  AND EXISTS (SELECT 1 FROM participation_events e WHERE e.conv = inbox.conv AND e.pid = inbox.pid)
@@ -469,6 +469,7 @@ func (s *store) claimAgentPageForCause(responder, self, selfFP string, pos int64
 					_, err = tx.Exec(`UPDATE inbox SET executor=?,agent_id=?,responder=? WHERE id=? AND state=?`, string(raw), stamp.AgentID, stamp.Responder.Harness, r.j.ID, stateRunning)
 					r.j.Executor = stamp
 				}
+				r.j.queued = r.state
 			}
 		case verdictAsk:
 			if r.j.editOf != "" {

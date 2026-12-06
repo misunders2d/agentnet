@@ -108,6 +108,7 @@ func (a *Agent) worker(ctx context.Context, wake <-chan struct{}) {
 			return
 		}
 		_, changed := a.Changed() // capture before claiming: no lost local wake
+		retry := a.nextRetry()    // likewise: a row due during the look is claimed by it
 		for a.runNextWith(ctx, wake, dispatch) {
 			a.reviewAttention(ctx)
 		}
@@ -127,6 +128,8 @@ func (a *Agent) worker(ctx context.Context, wake <-chan struct{}) {
 			return
 		case <-wake:
 		case <-changed:
+		case <-retry: // a request queued again is due (promptcheck.go)
+			a.NoteChange() // an idle look is skipped while nothing changed (claimAgentJob)
 		}
 	}
 }
@@ -301,7 +304,8 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		if retry.body != "" {
 			j.Body = retry.body // the newest revision, carried when handed over
 		}
-		if retry.n > promptRebuilds && !a.waitToPrepare(ctx, j, retry) {
+		if retry.n > promptRebuilds {
+			a.requeueUnsent(j, retry) // nothing was sent: back in its queue
 			return
 		}
 	}
@@ -309,9 +313,8 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 
 // runJobOnce is one preparation of j's run. One that stops before its
 // input is handed over (a warm worker it cannot take, a stale selection:
-// promptcheck.go) returns why, and the turn is prepared again in the same
-// session plan: planning again would take its own recorded attempt for an
-// earlier run.
+// promptcheck.go) returns why, and the turn is prepared again, its session
+// planned again: nothing of the attempt is recorded before its handoff.
 func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan struct{}, retry *promptRetry) (prepareAgain *promptRetry) {
 	selectedAt := j.claimedAt
 	if selectedAt.IsZero() {
@@ -379,18 +382,10 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 	// the job below, after the checks that come first.
 	plan, planErr := sessionPlan{}, error(nil)
 	again := func(cold bool, body string) *promptRetry {
-		next := &promptRetry{plan: plan, cold: cold, body: body, n: retry.count() + 1, attempt: j.nativeAttempt}
-		if retry != nil {
-			next.waits = retry.waits
-		}
-		return next
+		return &promptRetry{cold: cold, body: body, n: retry.count() + 1, attempt: j.nativeAttempt}
 	}
-	final := retry.count() >= promptRebuilds // handed over as built
-	if retry != nil {
-		plan = retry.plan // the first preparation's plan (runJobOnce)
-	} else {
-		plan, planErr = a.planSession(j, r, h)
-	}
+	final := retry.count() >= promptRebuilds // the last preparation before it is queued again
+	plan, planErr = a.planSession(j, r, h)
 	var keptProc *warmProc // the warm worker this turn's prompt continues
 	var kept *warmContext
 	folder := j.ID
@@ -442,12 +437,17 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 		a.Logf("%s %s: new session: %s", j.Kind, j.ID, plan.note)
 	}
 	a.Logf("%s %s: context ready: worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
-	if plan.ref != nil && plan.ref.ID != "" {
-		// Known before the run (claude, or any resume): record it first.
+	// Known before the run (claude, or any resume): recorded just before its
+	// input goes, once nothing can prepare it again.
+	recordSession := func() bool {
+		if plan.ref == nil || plan.ref.ID == "" {
+			return true
+		}
 		if err := a.store.setSessionRef(j.ID, *plan.ref); err != nil {
 			a.endJob(j.ID, stateJobFailed, "background session not recorded, so nothing was run: "+err.Error(), j.nativeAttempt)
-			return
+			return false
 		}
+		return true
 	}
 	runArgs := j.run.args(h)
 	args := append(plan.args, lookup.args...)
@@ -507,23 +507,28 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 
 	// The input boundary (promptcheck.go): a chat's before its delivery, any
 	// other run's once its warm worker is taken, before files or input go.
-	boundary := func(carry bool) (*promptRetry, bool) {
-		why, body, stop := a.inputBoundary(j, retry, final, carry)
+	boundary := func() (*promptRetry, string, bool) {
+		why, body, edit, stop := a.inputBoundary(j, retry, final)
 		if !stop && why == "" {
-			return nil, false
+			return nil, edit, false
 		}
 		cancel()
 		<-watchDone
 		if stop {
-			return nil, true
+			return nil, "", true
 		}
 		next := again(false, body)
 		next.why = why
-		return next, true
+		return next, "", true
 	}
 	if chat {
-		if next, stopped := boundary(false); stopped {
+		if next, _, stopped := boundary(); stopped {
 			return next
+		}
+		if !recordSession() {
+			cancel()
+			<-watchDone
+			return nil
 		}
 		a.Logf("%s %s: warm miss: desktop chat uses an existing native session; worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
 		name := r.chatName()
@@ -538,10 +543,12 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 			<-watchDone
 			_, text, _ := currentRequestEdit(a.store.db, j.ID)
 			next := again(false, text) // nothing was sent: prepared again from the edit
-			if final {
-				next.n-- // a person's edit, paced by them: Desktop never gets the old body
+			next.why = chatEdited
+			if next.n > promptRebuilds { // queued again next (requeueUnsent)
+				a.Logf("%s %s: prompt not handed over after %d preparations: %s", j.Kind, j.ID, next.n, chatEdited)
+			} else {
+				a.Logf("%s %s: prompt prepared again before handoff (%d of %d): %s", j.Kind, j.ID, next.n, promptRebuilds, chatEdited)
 			}
-			a.Logf("%s %s: prompt prepared again before handoff (%d of %d): %s", j.Kind, j.ID, next.n, promptRebuilds, chatEdited)
 			return next
 		}
 		if out.answer != "" {
@@ -729,7 +736,8 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 			return again(true, "")
 		}
 	}
-	if next, stopped := boundary(true); stopped {
+	next, edit, stopped := boundary()
+	if stopped {
 		if reused && !pool.release(wp, key) {
 			a.Logf("%s %s: warm worker not kept after the input check", j.Kind, j.ID)
 		}
@@ -761,6 +769,24 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 				a.Logf("%s %s: %s: %v", j.Kind, j.ID, warmWhy, err)
 			}
 		}
+	}
+	// The handoff: the edit carried, the session recorded, nothing after can
+	// prepare the prompt again.
+	why, stop := a.handOverEditOf(j, edit)
+	if stop || why != "" || !recordSession() {
+		if reused && !pool.release(wp, key) {
+			a.Logf("%s %s: warm worker not kept after the handoff", j.Kind, j.ID)
+		} else if !reused && warmOK && files != nil {
+			_ = files.end()
+		}
+		cancel()
+		<-watchDone
+		if why == "" {
+			return nil
+		}
+		next = again(false, "")
+		next.why = why
+		return next
 	}
 	if warmOK {
 		// The context stops a turn. Only the pool stops a retained process.

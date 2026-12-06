@@ -94,9 +94,10 @@ func TestInputBoundaryDeviceBindingChange(t *testing.T) {
 }
 
 // A selection still changing after the last counted preparation is not
-// handed over: the turn waits in the same attempt, says so, and is
-// prepared again; the native input is the newest revision.
-func TestInputBoundaryWaitsAfterLastRebuild(t *testing.T) {
+// handed over: nothing is sent, the request goes back to the queue it was
+// claimed from with a retry time and says so, and is claimed again; the
+// native input is the newest revision.
+func TestInputBoundaryRequeuedAfterLastRebuild(t *testing.T) {
 	old, rebuilds := promptWait, promptRebuilds
 	promptWait, promptRebuilds = 50*time.Millisecond, 1 // two edits suffice: cheaper under -race
 	t.Cleanup(func() { promptWait, promptRebuilds = old, rebuilds })
@@ -104,7 +105,8 @@ func TestInputBoundaryWaitsAfterLastRebuild(t *testing.T) {
 	log := watchLog(tw.host)
 	var mu sync.Mutex
 	checks := 0
-	var detail string
+	var state, detail string
+	var retryAt int64
 	tw.host.promptHook = func(stage string, j job) {
 		if stage != "check" || j.editOf != "" || !strings.HasPrefix(j.Body, "SECOND_TURN") {
 			return
@@ -112,16 +114,15 @@ func TestInputBoundaryWaitsAfterLastRebuild(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		checks++
-		switch {
-		case checks <= promptRebuilds+1:
+		if checks <= promptRebuilds+1 {
 			requestEdit(t, tw.host, tw.asker, j, fmt.Sprintf("SECOND_TURN_EDIT_%d", checks))
 		}
 	}
 	logf := tw.host.Logf
 	tw.host.Logf = func(format string, args ...any) {
-		if strings.Contains(format, "prompt preparation waits") { // its status is written first
+		if strings.Contains(format, "nothing sent; queued again") { // committed before the log
 			mu.Lock()
-			_ = tw.host.store.db.QueryRow(`SELECT coalesce(detail,'') FROM inbox WHERE id=?`, args[1]).Scan(&detail)
+			_ = tw.host.store.db.QueryRow(`SELECT state,coalesce(detail,''),coalesce(retry_at,0) FROM inbox WHERE id=?`, args[1]).Scan(&state, &detail, &retryAt)
 			mu.Unlock()
 		}
 		logf(format, args...)
@@ -131,12 +132,12 @@ func TestInputBoundaryWaitsAfterLastRebuild(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if !strings.Contains(p, "SECOND_TURN_EDIT_2") || strings.Contains(p, "SECOND_TURN_EDIT_1") {
-		t.Fatalf("native input after a wait:\n%s", p)
+		t.Fatalf("native input after the requeue:\n%s", p)
 	}
-	if checks != promptRebuilds+2 || !strings.HasPrefix(detail, "Waiting to prepare the prompt again (the request was edited") {
-		t.Fatalf("preparations %d, status while waiting %q", checks, detail)
+	if checks != promptRebuilds+2 || state != stateAgentWaiting || retryAt == 0 || !strings.HasPrefix(detail, "Waiting to prepare the prompt again (the request was edited") {
+		t.Fatalf("preparations %d; queued as %q, retry at %d, status %q", checks, state, retryAt, detail)
 	}
-	for _, want := range []string{"prompt not handed over after 2 preparations: the request was edited", "prompt preparation waits 50ms: the request was edited"} {
+	for _, want := range []string{"prompt not handed over after 2 preparations: the request was edited", "nothing sent; queued again, retried in 50ms: the request was edited"} {
 		if !log.has(want) {
 			t.Fatalf("no %q logged:\n%s", want, strings.Join(log.lines, "\n"))
 		}
