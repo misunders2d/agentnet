@@ -55,9 +55,11 @@ type historyCatchupWork struct {
 	// historyHeld: deferred refs held at a retained-ledger conflict, by
 	// device fingerprint, then "dir/id". The deferred sweep passes over one
 	// until its source row or ledger entry changes, or an evidence restart
-	// (restartSweeps) asks for one more try. historySeeds counts seeds.
-	historyHeld  map[string]map[string]*historyLedgerConflict
-	historySeeds atomic.Int64
+	// (restartSweeps) asks for one more try. historySeeds counts seeds and
+	// historyChecks the held source/ledger checks.
+	historyHeld   map[string]map[string]*historyLedgerConflict
+	historySeeds  atomic.Int64
+	historyChecks atomic.Int64
 }
 
 // restartSweeps forgets every deferred sweep's place and asks each held
@@ -89,6 +91,11 @@ type historyLedgerConflict struct {
 	// convWork.mu). repeat: that try met the very same conflict again, so it
 	// is held again without another log line.
 	retry, repeat bool
+}
+
+// watchKey names the source row and ledger entry a hold watches.
+func (c *historyLedgerConflict) watchKey() string {
+	return c.dir + "\x00" + c.id + "\x00" + c.row + "\x00" + c.conv + "\x00" + c.author + "\x00" + c.lid + "\x00" + c.ledger
 }
 
 func (c *historyLedgerConflict) same(o *historyLedgerConflict) bool {
@@ -131,6 +138,7 @@ func heldHistoryConflict(err error) *historyLedgerConflict {
 // entry differs from what the conflict saw: the only evidence that can end it.
 // A missing row or entry is a change.
 func (a *Agent) historyConflictChanged(dev identity.Public, c *historyLedgerConflict) (bool, error) {
+	a.convWork.historyChecks.Add(1)
 	current, err := a.ownHistorySourceRows(a.store.db, dev, "dir=? AND id=?", "conv,ms,id", 1, c.dir, c.id)
 	if err != nil {
 		return false, err
@@ -502,20 +510,31 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 	if repairSeeded {
 		sweep, knownWake = historyDeferredScan{}, false
 	}
+	// An exact change to a held source row or ledger entry is retried: the
+	// retry is recorded on the hold once and the deferred sweep restarts
+	// once (no reseed), then keeps its progress until it reaches the ref.
+	// Dependents sharing a conflicting source and ledger entry check it once.
+	checked := map[string]bool{}
 	for ref, c := range held {
 		if retryHeld[ref] || repairSeeded {
 			retryHeld[ref] = true
 			continue
 		}
-		// An exact change to its source row or ledger entry is retried on
-		// this wake: the deferred sweep restarts (no reseed) to reach it.
-		changed, e := a.historyConflictChanged(dev, c)
-		if e != nil {
-			return false, e
+		watch := c.watchKey()
+		changed, seen := checked[watch]
+		if !seen {
+			var e error
+			if changed, e = a.historyConflictChanged(dev, c); e != nil {
+				return false, e
+			}
+			checked[watch] = changed
 		}
 		if changed {
 			retryHeld[ref] = true
 			sweep = historyDeferredScan{}
+			a.convWork.mu.Lock()
+			c.retry = true
+			a.convWork.mu.Unlock()
 		}
 	}
 

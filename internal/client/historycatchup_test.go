@@ -740,3 +740,140 @@ func TestHistoryCatchupNewestReplyIncludesOlderDependency(t *testing.T) {
 		t.Fatalf("mismatched carrier counted as durable: %v %v", present, err)
 	}
 }
+
+// A held source whose row is repaired is released even behind more than one
+// page of unresolved deferred refs: the retry is recorded once and the sweep
+// keeps its progress until it reaches the ref.
+func TestHistoryCatchupHeldSourceBehindUnresolvedRefs(t *testing.T) {
+	w, phone, _, ids := historyCatchupFixture(t, 1)
+	a := w.alice
+	if _, err := a.pageByHand(tctx(t), phone.Self()); err != nil {
+		t.Fatal(err)
+	}
+	var carrier string
+	if err := a.store.db.QueryRow(`SELECT carrier FROM history_copies WHERE recipient_fp=?`, phone.Self().Fingerprint()).Scan(&carrier); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.db.Exec(`UPDATE outbox SET state='expired' WHERE id=?`, carrier); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.db.Exec(`UPDATE inbox SET body='conflicting source bytes' WHERE id=?`, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	a.convWork.historyDeferred = nil
+	if _, err := a.pageByHand(tctx(t), phone.Self()); err != nil {
+		t.Fatal(err)
+	}
+	if a.convWork.historyHeld[phone.Self().Fingerprint()]["in/"+ids[0]] == nil {
+		t.Fatal("conflict not held")
+	}
+	// More than two pages of refs whose sources are not here sort first.
+	for i := 0; i < 2*historyPage+1; i++ {
+		if _, err := a.store.db.Exec(`INSERT INTO history_deferred(recipient_fp,dir,id) VALUES(?,'in',?)`, phone.Self().Fingerprint(), fmt.Sprintf("!unresolved-%03d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.store.db.Exec(`UPDATE inbox SET body='row-000' WHERE id=?`, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10 && a.convWork.historyHeld[phone.Self().Fingerprint()] != nil; i++ {
+		if _, err := a.pageByHand(tctx(t), phone.Self()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if held := a.convWork.historyHeld[phone.Self().Fingerprint()]; held != nil {
+		t.Fatalf("repaired source still held behind unresolved refs: %+v", held)
+	}
+	if got := len(historyCopiedItems(t, a, phone)); got != 2 {
+		t.Fatalf("repaired source not copied again: %d", got)
+	}
+}
+
+// A dependency read that fails to scan (a malformed parent received_ms) is
+// a store failure: the reply's page fails and the tail cursor stays put.
+func TestHistoryCatchupMalformedDependencyKeepsCursor(t *testing.T) {
+	w, phone, conv, ids := historyCatchupFixture(t, 1)
+	a := w.alice
+	for i := 0; i < 10; i++ {
+		more, err := a.pageByHand(tctx(t), phone.Self())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !more {
+			break
+		}
+	}
+	_, root := rootOf(t, w.bob, conv)
+	in := envelope.Inner{Kind: envelope.KindMessage, Body: "reply to a malformed parent", Conv: conv, Root: root, LID: protocol.NewID(), Origin: envelope.OriginUI, ReplyTo: ids[0]}
+	if err := a.verifyAndStore(tctx(t), craft(t, w.bob, a, in)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.db.Exec(`UPDATE inbox SET received_ms='not-ms' WHERE id=?`, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	cursor := func() string {
+		t.Helper()
+		var out string
+		if err := a.store.db.QueryRow(`SELECT phase||pos||tail||context_pos||context_done FROM history_catchup WHERE fingerprint=?`, phone.Self().Fingerprint()).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	before := cursor()
+	if _, err := a.pageByHand(tctx(t), phone.Self()); err == nil || !historyStoreFailure(err) {
+		t.Fatalf("malformed parent row deferred as missing proof: %v", err)
+	}
+	if got := cursor(); got != before {
+		t.Fatalf("malformed parent row moved the cursor: %s -> %s", before, got)
+	}
+	if n := count(t, a, fmt.Sprintf("history_deferred WHERE recipient_fp='%s'", phone.Self().Fingerprint())); n != 0 {
+		t.Fatalf("malformed parent row left %d deferred refs", n)
+	}
+}
+
+// Held dependents sharing one conflicting source and ledger entry check that
+// source and entry once per page, and each keeps its own durable ref.
+func TestHistoryCatchupHeldDependentsShareOneCheck(t *testing.T) {
+	w, phone, _, ids := historyCatchupFixture(t, 1)
+	a := w.alice
+	if _, err := a.pageByHand(tctx(t), phone.Self()); err != nil {
+		t.Fatal(err)
+	}
+	var carrier string
+	if err := a.store.db.QueryRow(`SELECT carrier FROM history_copies WHERE recipient_fp=?`, phone.Self().Fingerprint()).Scan(&carrier); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.db.Exec(`UPDATE outbox SET state='expired' WHERE id=?`, carrier); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.db.Exec(`UPDATE inbox SET body='conflicting source bytes' WHERE id=?`, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	a.convWork.historyDeferred = nil
+	if _, err := a.pageByHand(tctx(t), phone.Self()); err != nil {
+		t.Fatal(err)
+	}
+	fp := phone.Self().Fingerprint()
+	source := a.convWork.historyHeld[fp]["in/"+ids[0]]
+	if source == nil {
+		t.Fatal("conflict not held")
+	}
+	// Two dependents held on the very same source and ledger entry.
+	for _, id := range []string{"!dependent-a", "!dependent-b"} {
+		dependent := *source
+		a.convWork.historyHeld[fp]["in/"+id] = &dependent
+		if _, err := a.store.db.Exec(`INSERT INTO history_deferred(recipient_fp,dir,id) VALUES(?,'in',?)`, fp, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checks := a.convWork.historyChecks.Load()
+	if _, err := a.pageByHand(tctx(t), phone.Self()); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.convWork.historyChecks.Load() - checks; got != 1 {
+		t.Fatalf("three holds on one source and ledger entry checked %d times", got)
+	}
+	if n := count(t, a, fmt.Sprintf("history_deferred WHERE recipient_fp='%s'", fp)); n != 3 {
+		t.Fatalf("held refs lost their durable refs: %d", n)
+	}
+}
