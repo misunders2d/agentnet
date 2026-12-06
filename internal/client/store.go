@@ -331,7 +331,7 @@ CREATE TABLE reported(
 CREATE INDEX outbox_conv_lid ON outbox(conv, lid);
 `, historyReceiptSchema, deviceHistorySchema, proposalChoiceSchema, receiptGenerationSchema, requestFollowupSchema, answeredConversationStatusSchema, modelReportSchema, heldCopySchema, retainedConversationStatusSchema, heldLogicalSchema, waitingConversationStatusSchema, topicMarkSyncSchema, skippedCopySchema, historyArchiveSchema, `
 ALTER TABLE quarantine ADD COLUMN relay_ingress INTEGER NOT NULL DEFAULT 0;
-`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema, carrierStateSchema}
+`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema, carrierStateSchema, chatDeliveryEditSchema}
 
 // unsentReceipts runs on every wake. Without these it read all three tables
 // whole (about 96 ms on 200k rows, 0.02 ms with them).
@@ -417,6 +417,20 @@ type storeDB struct {
 
 	hotMu sync.Mutex
 	hots  map[string]*sql.Stmt
+
+	// trace, when set (tests), sees every plain statement on this handle.
+	trace atomic.Pointer[func(query string)]
+}
+
+func (d *storeDB) traced(query string) {
+	if f := d.trace.Load(); f != nil {
+		(*f)(query)
+	}
+}
+
+func (d *storeDB) Exec(query string, args ...any) (sql.Result, error) {
+	d.traced(query)
+	return d.DB.Exec(query, args...)
 }
 
 // readsOn is a store on one handle for both, as a read-only snapshot opens it.
@@ -453,18 +467,22 @@ func execHot(tx *sql.Tx, st *sql.Stmt, query string, args ...any) (sql.Result, e
 }
 
 func (d *storeDB) Query(query string, args ...any) (*sql.Rows, error) {
+	d.traced(query)
 	return d.reads.Query(query, args...)
 }
 
 func (d *storeDB) QueryRow(query string, args ...any) *sql.Row {
+	d.traced(query)
 	return d.reads.QueryRow(query, args...)
 }
 
 func (d *storeDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	d.traced(query)
 	return d.reads.QueryContext(ctx, query, args...)
 }
 
 func (d *storeDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	d.traced(query)
 	return d.reads.QueryRowContext(ctx, query, args...)
 }
 
@@ -1445,6 +1463,8 @@ type job struct {
 	nativeAttempt int64     // immutable attempt of this owned native process
 	editOf        string    // private queue projection of an edit of this request
 	run           *runDir   // its run folder while it runs (runfiles.go)
+	bodyEdit      string    // the request edit Body is, "" for the original (requestedit.go)
+	lastPrep      bool      // its last preparation: handed over even if stale (promptcheck.go)
 }
 
 // followUp reports whether j processes a reply to one of our requests,
@@ -1650,7 +1670,7 @@ func (s *store) claimJob(responder string, resolve ...func(dbq, job) (*ExecutorS
 		if err = tx.QueryRow(`SELECT count(*) FROM attachments WHERE message_id=?`, j.ID).Scan(&j.Attachments); err != nil {
 			return job{}, false, err
 		}
-		if j.Body, err = requestEditAtClaim(tx, j); err != nil {
+		if j.Body, j.bodyEdit, err = requestEditAtClaim(tx, j); err != nil {
 			return job{}, false, err
 		}
 		if err = settleRequestFollowupIn(tx, j); err != nil {

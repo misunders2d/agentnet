@@ -41,11 +41,17 @@ func newMel894(t *testing.T) *mel894 {
 	return m
 }
 
+// claim claims the request's run and hands its prompt over, as runJobOnce does:
+// the edit the prompt gives is carried at the handoff (handOverEditOf).
 func (m *mel894) claim(wantAttempt int64, wantBody string) {
 	m.t.Helper()
 	j, found, err := m.a.store.claimJob("stub")
 	if err != nil || !found || j.ID != m.orig.ID || j.Body != wantBody {
 		m.t.Fatalf("claim: %+v %t %v (want body %q)", j, found, err, wantBody)
+	}
+	j.nativeAttempt = wantAttempt // as runJobOnce reads it
+	if why, stop := m.a.handOverEditOf(j, j.bodyEdit); why != "" || stop {
+		m.t.Fatalf("handoff: %q %t", why, stop)
 	}
 	if got := m.int(`SELECT attempts FROM inbox WHERE id=?`, m.orig.ID); got != wantAttempt {
 		m.t.Fatalf("attempt %d, want %d", got, wantAttempt)
@@ -221,11 +227,13 @@ func (m *mel894) wireOf(job string) (phase string, send, due bool) {
 	return phase, true, due
 }
 
-// park ends attempt 1 waiting for one helper ask that has finished.
+// park ends the current attempt waiting for one helper ask that has
+// finished, recording its park as parkForHelpers does.
 func (m *mel894) park() {
 	m.t.Helper()
 	m.exec(`UPDATE inbox SET state=? WHERE id=?`, stateHelpersWaiting, m.orig.ID)
 	m.exec(`INSERT INTO request_waits(request,child,attempt) SELECT id,?,attempts FROM inbox WHERE id=?`, protocol.NewID(), m.orig.ID)
+	m.exec(`INSERT OR REPLACE INTO request_parks(request,attempt,note) SELECT id,attempts,'' FROM inbox WHERE id=?`, m.orig.ID)
 }
 
 func TestMEL894HelperWakePausesOnUnconfirmedEdit(t *testing.T) {

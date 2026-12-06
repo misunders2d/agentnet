@@ -838,6 +838,7 @@ func (s *store) releaseWaiting(id string) error {
 // it, sent or received.
 type ConvMessage struct {
 	humanRaw          string                        // selected physical copy; decoded after logical-copy selection
+	scanned           checkedRow                    // its row's columns as read, for the input boundary (promptcheck.go)
 	Unread            bool                          `json:"unread,omitempty"`
 	Attention         *protocol.AttentionGeneration `json:"attention,omitempty"`
 	SendGroup         string                        `json:"send_group,omitempty"`
@@ -925,7 +926,14 @@ type contextMessageSelection struct {
 	Invite   string
 	Decision string
 	After    int64 // earliest original native outbox acceptance; no cross-table comparison
+	// Only, when set, narrows the rows read to a warm turn's candidates
+	// (promptwarm.go); authority is still checked per row.
+	Only *contextOnly
 }
+
+// contextOnly names candidate rows by index: received rows by physical id,
+// sent messages by logical id (every copy).
+type contextOnly struct{ In, Out []string }
 
 func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, selection ...*contextMessageSelection) ([]ConvMessage, error) {
 	// Scope narrows candidate bodies, but never excludes a previously supplied
@@ -966,6 +974,17 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 		cursorOut = ` AND (` + liveOut + ` OR o.pid=? OR EXISTS(SELECT 1 FROM room_context r WHERE r.conv=o.conv AND r.pid=? AND r.lid=o.lid AND r.fingerprint=?)
 		 OR EXISTS(SELECT 1 FROM json_each(?) x WHERE json_extract(x.value,'$.lid')=coalesce(o.lid,o.id) AND json_extract(x.value,'$.fingerprint')=?))`
 	}
+	onlyIn, onlyOut := "", ""
+	convIn := "conv = ?"
+	var onlyInIDs, onlyOutIDs []byte
+	if scoped && selection[0].Only != nil {
+		// Probes of the primary key and outbox_lid, never a conversation scan.
+		onlyInIDs, _ = json.Marshal(append([]string{}, selection[0].Only.In...))
+		onlyOutIDs, _ = json.Marshal(append([]string{}, selection[0].Only.Out...))
+		onlyIn, onlyOut = ` AND i.id IN (SELECT value FROM json_each(?))`, ` AND o.lid IN (SELECT value FROM json_each(?))`
+		convIn = "+conv = ?" // the conversation index would scan the room
+		args = append(args, string(onlyInIDs))
+	}
 	args = append(args, self, selfFP)
 	if scoped {
 		args = append(args, selfFP) // liveOut in SELECT
@@ -975,6 +994,9 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 		selected := selection[0]
 		granted, _ := json.Marshal(selected.Grant)
 		args = append(args, selfFP, selected.PID, selected.PID, selfFP, string(granted), selfFP)
+	}
+	if onlyOut != "" {
+		args = append(args, string(onlyOutIDs))
 	}
 	persons, err := s.devicePersons()
 	if err != nil {
@@ -989,14 +1011,14 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 		       CASE WHEN pid IS NOT NULL AND state != '' THEN state ELSE '' END, CASE WHEN pid IS NOT NULL AND state != '' THEN coalesce(detail, '') ELSE '' END, CASE WHEN pid IS NOT NULL AND state != '' THEN attempts ELSE 0 END, coalesce(via, ''),
 		       CASE WHEN verified_by IS NULL THEN coalesce(claimed_fp, '') ELSE '' END,
 		       CASE WHEN kind IN ('question', 'task') THEN '' ELSE coalesce(agent_id, '') END, coalesce(status, ''), coalesce(quote,''), ts, '', coalesce(topic,''),coalesce(topic_event,''),topic_done,0,0,send_group,i.read_at IS NULL,coalesce(i.human,''),`+liveIn+`
-		  FROM inbox i`+join+` WHERE conv = ? AND local = 0 AND ref_id IS NULL AND coalesce(sub, '') NOT IN `+recordSubs+`
-		   AND NOT `+erasedIn+cursorIn+`
+		  FROM inbox i`+join+` WHERE `+convIn+` AND local = 0 AND ref_id IS NULL AND coalesce(sub, '') NOT IN `+recordSubs+`
+		   AND NOT `+erasedIn+cursorIn+onlyIn+`
 		UNION ALL
 		SELECT o.id, o.lid, 'out', ?, ?, o.kind, o.body, coalesce(o.reply_to, ''), coalesce(o.sub, ''), 0, coalesce(o.origin, ''),
 		       coalesce(o.emotion, ''), coalesce(o.target, ''), o.state, coalesce(o.error, ''), o.created_at, o.created_ms, coalesce(o.pid, ''),
 		       coalesce(j.state, ''), coalesce(j.detail, ''), coalesce(j.attempts, 0), o.recipient, '', coalesce(o.agent_id, ''), coalesce(o.status, ''),coalesce(o.quote,''),json_extract(o.envelope,'$.ts'),coalesce(o.recipient_person,''),coalesce(o.topic,''),coalesce(o.topic_event,''),o.topic_done,o.send_stopped,o.send_stopped=1 AND o.state IN ('not_delivered','failed') AND NOT (o.handover_proven=1 AND coalesce(o.handover_started,1)=0),o.send_group,0,coalesce(o.human,''),`+liveOut+`
 		  FROM outbox o LEFT JOIN inbox j ON j.id = o.id AND j.local = 1`+join+` WHERE o.conv = ? AND coalesce(o.sub, '') NOT IN ('read-sync', 'root-sync', 'history', 'file', 'drive-space', 'group-proof', 'group-context','group-invite','group-consent','group-withdrawal') AND o.ref_id IS NULL
-		   AND NOT `+erasedOut+cursorOut+`
+		   AND NOT `+erasedOut+cursorOut+onlyOut+`
 		ORDER BY ms, 1`, args...)
 	if err != nil {
 		return nil, err
@@ -1012,6 +1034,7 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 			&m.Emotion, &target, &m.State, &m.Detail, &m.At, &ms, &m.PID, &m.Job, &m.JobDetail, &m.JobAttempt, &to, &m.Claimed, &m.AgentID, &m.status, &m.Quote, &m.Sent, &person, &m.Topic, &topicEvent, &m.TopicDone, &m.SendStopped, &m.DeliveryUncertain, &m.SendGroup, &m.Unread, &m.humanRaw, &m.liveContext); err != nil {
 			return nil, err
 		}
+		m.scanned = scannedRow(m)
 		m.AtMS = ms
 		if m.AtMS == 0 {
 			m.AtMS = m.At * 1000
@@ -1073,7 +1096,13 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 	rows.Close()
 	// The devices a message sent here was not sealed for at all: listed
 	// with it, and the first of another person's names its state.
-	skipped, err := s.skippedCopies(conv, "")
+	// A warm turn's candidates (Only) skip the room-wide reads: undelivered
+	// copies are display only, and files are read per candidate.
+	only := scoped && selection[0].Only != nil
+	skipped := map[string][]ConvCopy{}
+	if !only {
+		skipped, err = s.skippedCopies(conv, "")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1092,7 +1121,7 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 		out[i].State, out[i].Detail = notSentFirst(out[i].State, out[i].Detail, out[i].Copies)
 	}
 	var files map[string][]FileInfo
-	if !partial {
+	if !partial && !only {
 		files, err = s.convFiles(conv)
 		if err != nil {
 			return nil, err
@@ -1109,7 +1138,7 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 			}
 			out[i].humanRaw = ""
 		}
-		if partial {
+		if partial || only {
 			if out[i].Dir == "out" && out[i].Via == "" {
 				out[i].Attachments, err = s.sentAttachments(out[i].ID)
 			} else {

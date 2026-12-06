@@ -62,10 +62,14 @@ func settleSteeringIn(tx *sql.Tx, parent string) error {
 	}
 	// A helper-wake pause (MEL-894) did not end the attempt's work: an edit
 	// carried into its prompt stays pending, and the continuation carries it.
+	// An edit carried into an earlier attempt that parked, and not carried
+	// again (the next attempt ended before its handoff), ends with the
+	// request too.
 	paused := parentState == stateNeedHuman && parentDetail == editPausedDetail
-	_, err = tx.Exec(`UPDATE inbox SET state=?,detail=?,result_id=nullif(?,''),status_due=status_due+1,notified=0,review_sent=0 WHERE steering_parent=? AND steering_attempt=? AND state=? AND replica=0
+	_, err = tx.Exec(`UPDATE inbox SET state=?,detail=?,result_id=nullif(?,''),status_due=status_due+1,notified=0,review_sent=0 WHERE steering_parent=? AND state=? AND replica=0
+		AND (steering_attempt=? OR steering_attempt<? AND coalesce(detail,'') LIKE ?||'%')
 		AND NOT (? AND coalesce(detail,'') LIKE ?||'%')`,
-		state, detail, result, parent, attempt, stateSteered, paused, editCarriedDetail)
+		state, detail, result, parent, stateSteered, attempt, attempt, editCarriedDetail, paused, editCarriedDetail)
 	return err
 }
 
@@ -176,10 +180,13 @@ func (a *Agent) reconcileSteeringAfterStopOne(id string) error {
 	}
 	// An edit carried into an attempt that parked (waiting for helpers, or
 	// woken and not yet claimed) is still pending in that request; its next
-	// attempt carries it again (MEL-894). Nothing native was lost.
+	// attempt carries it again (MEL-894). Nothing native was lost. Only that
+	// attempt's own park proves it: an interrupted attempt accepted again
+	// before this pass is not parked.
 	var parked bool
 	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM inbox c JOIN inbox p ON p.id=c.steering_parent WHERE c.id=? AND c.detail LIKE ?||'%'
-		AND p.attempts=c.steering_attempt AND p.state IN (?,?,?))`, id, editCarriedDetail, stateHelpersWaiting, stateAccepted, stateNeedHuman).Scan(&parked); err != nil {
+		AND p.attempts=c.steering_attempt AND p.state IN (?,?,?)
+		AND EXISTS(SELECT 1 FROM request_parks r WHERE r.request=p.id AND r.attempt=c.steering_attempt))`, id, editCarriedDetail, stateHelpersWaiting, stateAccepted, stateNeedHuman).Scan(&parked); err != nil {
 		return err
 	}
 	if parked {

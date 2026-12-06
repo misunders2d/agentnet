@@ -24,6 +24,13 @@ type admittedAgentContext struct {
 }
 
 func (a *Agent) captureAgentContext(j job, c ParticipationContext) error {
+	return a.captureAgentContextRefs(j, c, nil)
+}
+
+// captureAgentContextRefs admits c's messages after base, the refs a warm
+// session's earlier turns admitted (promptwarm.go): a message deleted since
+// leaves them, as it would be left out of a cold turn.
+func (a *Agent) captureAgentContextRefs(j job, c ParticipationContext, base []protocol.GrantRef) error {
 	if j.editOf != "" {
 		return nil // the correction has no independently signed request to attest
 	}
@@ -35,13 +42,26 @@ func (a *Agent) captureAgentContext(j job, c ParticipationContext) error {
 	if err != nil {
 		return err
 	}
+	captured.Refs = slices.Clone(base)
+	if base != nil {
+		// A warm turn carries its session's earlier refs: keep only those
+		// whose row is still eligible as it is now, as a cold build would
+		// list it (one query; the list is bounded with the session's
+		// delivered cursor).
+		if captured.Refs, err = stillEligibleRefs(a.store.db, j.Conv, base); err != nil {
+			return err
+		}
+	}
 	for _, m := range c.Messages {
 		key := m.Key
 		if m.ExcerptPID != "" {
 			key = m.Claimed
 		}
-		if m.Sub == "" && m.TopicEvent == nil && !m.Deleted && protocol.ValidID(m.LID) && protocol.ValidFingerprint(key) {
-			captured.Refs = append(captured.Refs, protocol.GrantRef{LID: m.LID, Fingerprint: key})
+		ref := protocol.GrantRef{LID: m.LID, Fingerprint: key}
+		if m.Deleted {
+			captured.Refs = slices.DeleteFunc(captured.Refs, func(r protocol.GrantRef) bool { return r == ref })
+		} else if m.Sub == "" && m.TopicEvent == nil && protocol.ValidID(m.LID) && protocol.ValidFingerprint(key) && (base == nil || !slices.Contains(captured.Refs, ref)) {
+			captured.Refs = append(captured.Refs, ref)
 		}
 	}
 	raw, err := json.Marshal(captured)
@@ -50,6 +70,34 @@ func (a *Agent) captureAgentContext(j job, c ParticipationContext) error {
 	}
 	_, err = a.store.db.Exec(`UPDATE inbox SET agent_context=? WHERE id=? AND state=? AND attempts=? AND replica=0`, string(raw), j.ID, stateRunning, captured.Attempt)
 	return err
+}
+
+// stillEligibleRefs is the refs of conv whose message is still stored and
+// not erased: a received copy verified by the ref's key, or this device's
+// own sent message.
+func stillEligibleRefs(q dbq, conv string, refs []protocol.GrantRef) ([]protocol.GrantRef, error) {
+	raw, err := json.Marshal(refs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(`SELECT json_extract(r.value,'$.lid'),json_extract(r.value,'$.fingerprint') FROM json_each(?) r
+		WHERE EXISTS (SELECT 1 FROM inbox i WHERE i.conv=? AND (i.lid=json_extract(r.value,'$.lid') OR i.lid IS NULL AND i.id=json_extract(r.value,'$.lid'))
+			AND i.verified_by=json_extract(r.value,'$.fingerprint') AND i.body<>'')
+		OR EXISTS (SELECT 1 FROM outbox o WHERE o.conv=? AND o.lid=json_extract(r.value,'$.lid') AND o.body<>'')
+		ORDER BY r.key`, string(raw), conv, conv)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	kept := []protocol.GrantRef{}
+	for rows.Next() {
+		var ref protocol.GrantRef
+		if err := rows.Scan(&ref.LID, &ref.Fingerprint); err != nil {
+			return nil, err
+		}
+		kept = append(kept, ref)
+	}
+	return kept, rows.Err()
 }
 
 type agentOrganizationRun struct {

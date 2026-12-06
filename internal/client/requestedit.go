@@ -44,41 +44,49 @@ const executionLocal = `CASE WHEN sub='` + requestEditJob + `' THEN
 // requestEditAtClaim reads the newest exact, directly verified revision in the
 // transaction that claims an attempt (MEL-894): a first run, an explicit
 // rerun or continuation, and a helper-wake continuation alike. The admitted
-// message stays intact. The selected revision's edit job, unless it is in
-// flight or has an answer of its own (queued, unconfirmed, or ended without
-// one), is folded into this attempt: its prompt carries the edit, and the
+// message stays intact, and the prompt is built from the revision. Its edit
+// job is folded into the attempt only with the handoff that gives it
+// (carryEditIn): an attempt prepared again or queued again never settles an
+// edit it did not hand over.
+func requestEditAtClaim(tx *sql.Tx, j job) (text, edit string, err error) {
+	if j.Receiver != nil || j.Kind != envelope.KindQuestion && j.Kind != envelope.KindTask {
+		return j.Body, "", nil
+	}
+	edit, text, err = currentRequestEdit(tx, j.ID)
+	if err == sql.ErrNoRows {
+		return j.Body, "", nil
+	}
+	return text, edit, err
+}
+
+// carryEditIn folds edit, request id's newest revision, into attempt in tx,
+// the transaction that hands the attempt over (its attempt checked there).
+// The selected revision's edit job, unless it is in flight or has an answer
+// of its own (queued, unconfirmed, or ended without one), is carried: the
 // existing steering settlement reports that attempt's outcome. Edit jobs of
 // older revisions are left as they are.
-func requestEditAtClaim(tx *sql.Tx, j job) (string, error) {
-	if j.Receiver != nil || j.Kind != envelope.KindQuestion && j.Kind != envelope.KindTask {
-		return j.Body, nil
-	}
-	edit, text, err := currentRequestEdit(tx, j.ID)
-	if err == sql.ErrNoRows {
-		return j.Body, nil
-	}
-	if err != nil {
-		return "", err
-	}
+func carryEditIn(tx *sql.Tx, id, edit string, attempt int64) (int64, error) {
 	// An older revision carried into an earlier attempt that never settled
 	// (it parked) is replaced by this one: its run ends with no outcome of its
 	// own. Acknowledged and unconfirmed handovers keep their recorded outcome.
-	if _, err = tx.Exec(`UPDATE inbox SET state=?,detail=?,status_due=inbox.status_due+1
-		FROM (SELECT id,attempts FROM inbox WHERE id=?) p
-		WHERE inbox.sub=? AND inbox.reply_to=p.id AND inbox.ref_id<>? AND inbox.replica=0
-		AND inbox.state=? AND inbox.detail LIKE ?||'%' AND inbox.steering_attempt<p.attempts`,
-		stateNotRun, editRetiredDetail, j.ID, requestEditJob, edit, stateSteered, editCarriedDetail); err != nil {
-		return "", err
+	if _, err := tx.Exec(`UPDATE inbox SET state=?,detail=?,status_due=inbox.status_due+1
+		WHERE inbox.sub=? AND inbox.reply_to=? AND inbox.ref_id<>? AND inbox.replica=0
+		AND inbox.state=? AND inbox.detail LIKE ?||'%' AND inbox.steering_attempt<?`,
+		stateNotRun, editRetiredDetail, requestEditJob, id, edit, stateSteered, editCarriedDetail, attempt); err != nil {
+		return 0, err
 	}
-	_, err = tx.Exec(`UPDATE inbox SET state=?,steering_parent=p.id,steering_attempt=p.attempts,
-		detail=?||p.attempts,status_due=inbox.status_due+1
-		FROM (SELECT id,attempts FROM inbox WHERE id=?) p
-		WHERE inbox.sub=? AND inbox.reply_to=p.id AND inbox.ref_id=? AND inbox.replica=0
+	res, err := tx.Exec(`UPDATE inbox SET state=?,steering_parent=?,steering_attempt=?,
+		detail=?||?,status_due=inbox.status_due+1
+		WHERE inbox.sub=? AND inbox.reply_to=? AND inbox.ref_id=? AND inbox.replica=0
 		AND (inbox.state IN (?,?,?,?,?,?,?,?,?,?) OR inbox.state=? AND inbox.detail LIKE ?||'%')`,
-		stateSteered, editCarriedDetail, j.ID, requestEditJob, edit, stateAgentWaiting, statePending, stateAccepted, stateHeld, stateAwaiting,
+		stateSteered, id, attempt, editCarriedDetail, attempt, requestEditJob, id, edit,
+		stateAgentWaiting, statePending, stateAccepted, stateHeld, stateAwaiting,
 		stateNeedHuman, stateNotRun, stateJobFailed, stateCancelled, stateInterrupt,
 		stateSteered, editCarriedDetail) // carried into an earlier attempt that parked unsettled: rebound
-	return text, err
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // editSupersededDetail closes an edit job a newer revision replaced before it
@@ -124,6 +132,10 @@ func editUnconfirmed(t string) string {
 	return t + ".sub='" + requestEditJob + "' AND " + t + ".steering_parent IS NOT NULL AND " + t + ".state='" + stateNeedHuman + "' AND " + t + ".detail='" + editUnknownDetail + "'"
 }
 
+// currentRequestEdit is the newest revision signed by the request's exact
+// author key. An own-device replica of that revision counts (the author's
+// copy to another of their devices, this host); a history copy forwarded by
+// another device (via) never does.
 func currentRequestEdit(q dbq, request string) (id, text string, err error) {
 	err = q.QueryRow(`
 		WITH original AS (
@@ -138,7 +150,7 @@ func currentRequestEdit(q dbq, request string) (id, text string, err error) {
 		), revisions AS (
 			SELECT coalesce(e.lid,e.id) AS id, e.body FROM original p JOIN inbox e
 			ON e.conv IS p.conv AND e.ref_id=p.logical AND e.ref_fp=p.verified_by
-			WHERE e.sub='revision' AND e.sender=p.sender AND e.verified_by=p.verified_by AND e.replica=0
+			WHERE e.sub='revision' AND e.sender=p.sender AND e.verified_by=p.verified_by AND coalesce(e.via,'')=''
 			UNION ALL
 			SELECT coalesce(e.lid,e.id), e.body FROM original p JOIN outbox e
 			ON e.conv IS p.conv AND e.ref_id=p.logical AND e.ref_fp=p.verified_by
@@ -154,8 +166,13 @@ func currentRequestEdit(q dbq, request string) (id, text string, err error) {
 // queueRunningRequestEdit runs inside the transaction that commits the
 // authenticated edit. That transaction and the first claim are serialized:
 // a revision is either read by the first claim or bound to the existing run.
+//
+// The revision may be an own-device replica: the request's author edited it
+// from the device that sent it, and the copy to this host (another device of
+// the same person) is marked replica. Its authority is the original request's
+// exact author key, checked below, not the copy's replica flag.
 func queueRunningRequestEdit(tx *sql.Tx, in envelope.Inner, key string) error {
-	if in.Sub != envelope.SubRevision || in.Ref == nil || in.Replica || key == "" || key != in.Ref.Fingerprint {
+	if in.Sub != envelope.SubRevision || in.Ref == nil || key == "" || key != in.Ref.Fingerprint {
 		return nil
 	}
 	var parent string

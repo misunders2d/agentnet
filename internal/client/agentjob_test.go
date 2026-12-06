@@ -24,6 +24,7 @@ import (
 const agentScript = `#!/bin/sh
 cat > "$AGENT_LOG.last"
 { echo "=== run $*"; cat "$AGENT_LOG.last"; } >> "$AGENT_LOG"
+if [ -n "$AGENT_PROMPT_DUMP" ]; then { echo "=== run $*"; cat "$AGENT_LOG.last"; } >> "$AGENT_PROMPT_DUMP"; fi
 mode=$(cat "$AGENT_LOG.mode" 2>/dev/null || echo emotion)
 case "$mode" in
 emotion) printf 'the deploy failed at step 3\n\nemotion: concerned\n' ;;

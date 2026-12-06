@@ -644,7 +644,7 @@ func (a *Agent) conversationMessages(conv, reply string, selection ...*contextMe
 		// from another device of this person (Via) is a received copy.
 		a.markOpenable(msgs[i].Attachments, msgs[i].Dir == "out" && msgs[i].Via == "")
 	}
-	if err := a.decorateConv(conv, msgs); err != nil {
+	if err := a.decorateConvIn(conv, msgs, len(selection) > 0 && selection[0] != nil && selection[0].Only != nil); err != nil {
 		return nil, err
 	}
 	return msgs, a.privateNeedsYou(msgs)

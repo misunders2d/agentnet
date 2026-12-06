@@ -100,12 +100,13 @@ type codexChatRow struct {
 	EnginePID                                                                     int
 	EngineTicks                                                                   uint64
 	Offset                                                                        int64
+	Edit                                                                          sql.NullString // the request edit the prompt gives (chatDeliveryEditSchema)
 }
 
 func codexChatRowIn(q dbq, request string) (codexChatRow, bool, error) {
 	var r codexChatRow
-	err := q.QueryRow(`SELECT thread,file,home,client_id,queue_id,engine_pid,engine_ticks,engine_exe,offset,content_sha,env,turn,state,answer,detail FROM codex_chat_deliveries WHERE request=?`, request).
-		Scan(&r.Thread, &r.File, &r.Home, &r.ClientID, &r.QueueID, &r.EnginePID, &r.EngineTicks, &r.EngineExe, &r.Offset, &r.ContentSHA, &r.Env, &r.Turn, &r.State, &r.Answer, &r.Detail)
+	err := q.QueryRow(`SELECT thread,file,home,client_id,queue_id,engine_pid,engine_ticks,engine_exe,offset,content_sha,env,turn,state,answer,detail,edit FROM codex_chat_deliveries WHERE request=?`, request).
+		Scan(&r.Thread, &r.File, &r.Home, &r.ClientID, &r.QueueID, &r.EnginePID, &r.EngineTicks, &r.EngineExe, &r.Offset, &r.ContentSHA, &r.Env, &r.Turn, &r.State, &r.Answer, &r.Detail, &r.Edit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, false, nil
 	}
@@ -686,6 +687,9 @@ func (a *Agent) runCodexChat(runCtx context.Context, j job, r *Responder, prompt
 			return *out
 		}
 	}
+	if exists && chatDelivered(row.State) {
+		a.carryRecorded(j, row.Edit) // this attempt takes over the delivery's answer
+	}
 	return a.waitCodexChat(runCtx, j, row, r.Timeout, activity)
 }
 
@@ -721,8 +725,15 @@ func (a *Agent) deliverCodexChat(runCtx context.Context, j job, c CodexChat, pro
 	if err = tx.QueryRow(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND attempts=?`, j.ID, stateRunning, j.nativeAttempt).Scan(&running); err != nil || running != 1 {
 		return fail(stateJobFailed, "not sent to the Codex chat: this attempt is no longer current")
 	}
-	if _, err = tx.Exec(`INSERT INTO codex_chat_deliveries(request,thread,file,home,client_id,engine_pid,engine_ticks,engine_exe,offset,content_sha,env,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-		j.ID, row.Thread, row.File, row.Home, row.ClientID, row.EnginePID, row.EngineTicks, row.EngineExe, row.Offset, row.ContentSHA, row.Env, row.State); err != nil {
+	edited, edit, err := handOverEdit(tx, j)
+	if err != nil {
+		return fail(stateJobFailed, err.Error())
+	} else if edited {
+		return codexChatRow{}, &chatOutcome{edited: true}
+	}
+	row.Edit = sql.NullString{String: edit, Valid: true}
+	if _, err = tx.Exec(`INSERT INTO codex_chat_deliveries(request,thread,file,home,client_id,engine_pid,engine_ticks,engine_exe,offset,content_sha,env,state,edit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		j.ID, row.Thread, row.File, row.Home, row.ClientID, row.EnginePID, row.EngineTicks, row.EngineExe, row.Offset, row.ContentSHA, row.Env, row.State, row.Edit); err != nil {
 		return fail(stateJobFailed, "not sent to the Codex chat: already sent once: "+err.Error())
 	}
 	if err = tx.Commit(); err != nil {
@@ -733,6 +744,7 @@ func (a *Agent) deliverCodexChat(runCtx context.Context, j job, c CodexChat, pro
 		noteNativeInputSent(runCtx)
 		a.setCodexChat(j.ID, chatSending, codexQueued, "", "queue_id", id)
 		row.State, row.QueueID = codexQueued, id
+		a.carryDelivered(j, edit)
 		return row, nil
 	}
 	var refused *codexQueueRefusal
@@ -745,6 +757,7 @@ func (a *Agent) deliverCodexChat(runCtx context.Context, j job, c CodexChat, pro
 	if out := a.reconcileCodexChat(j, &row); out != nil {
 		return codexChatRow{}, out
 	}
+	a.carryDelivered(j, edit) // reconciled: queued or started
 	return row, nil
 }
 
@@ -1044,6 +1057,9 @@ func (a *Agent) waitCodexChat(runCtx context.Context, j job, row codexChatRow, l
 			a.setCodexChat(j.ID, chatStarted, chatSuperseded, p.why)
 			return chatEnd(stateNeedHuman, p.why)
 		case p.done:
+			if row.State == chatSuperseded { // a rerun: Desktop started it after AgentNet stopped
+				a.carryRecorded(j, row.Edit)
+			}
 			a.setCodexChat(j.ID, chatStarted, chatAnswered, "", "answer", p.answer)
 			return chatOutcome{answer: p.answer}
 		case p.started && !reported:

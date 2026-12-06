@@ -115,6 +115,10 @@ type warmProc struct {
 	thread string
 	model  modelObservation
 
+	// What its session's last conversation turn was given (promptwarm.go),
+	// set while a turn holds it, read while it is idle (under pool.mu).
+	context *warmContext
+
 	// under pool.mu
 	key       warmKey
 	idleAt    time.Time
@@ -234,6 +238,20 @@ func (p *warmPool) take(k warmKey) (*warmProc, string) {
 	}
 	p.mu.Unlock()
 	return w, ""
+}
+
+// peek returns key's idle worker and its kept context without taking it:
+// a turn builds its prompt before it takes the worker (take).
+func (p *warmPool) peek(k warmKey, timeout time.Duration) (*warmProc, *warmContext) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w := p.idle[k]
+	// fits without the launch fingerprint, which take checks: a worker it
+	// would refuse gets a cold turn from the start.
+	if w == nil || !w.alive() || w.harness == "agy" && w.out.stray.Load() || time.Since(w.idleAt) >= p.limits.idle || time.Since(w.born)+timeout >= p.limits.lifetime {
+		return nil, nil
+	}
+	return w, w.context
 }
 
 // fits reports whether w may serve a turn that may run for timeout: alive,
