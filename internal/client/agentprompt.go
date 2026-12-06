@@ -192,7 +192,7 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, lead promptL
 		j.run.context = delivered
 		binding := warmBinding(info, m)
 		j.run.kept = &warmContext{conv: j.Conv, pid: j.PID, topic: *info.Topic, binding: binding, marks: marks, pending: warmPending(c.Messages, delivered)}
-		j.run.check = newPromptCheck(info, binding, marks, c.Messages)
+		j.run.check = newPromptCheck(info, binding, marks, slices.Concat(c.Messages, c.olderGrantedFiles)) // every staged source (agentSharedFiles)
 	}
 	b.WriteString("\n## Conversation shared with you\n")
 	if c.Omitted > 0 {

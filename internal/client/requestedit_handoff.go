@@ -17,10 +17,11 @@ import (
 //     (inputBoundary) reads the newest revision just before the prompt is
 //     handed to the native harness; a newer one prepares the prompt again
 //     from it, and the edit the handed-over prompt gives is marked carried
-//     (carryEditIntoAttempt), exactly as a claim does, so it is not steered
-//     in a second time;
+//     (carryEditIntoAttempt) once its worker is taken, exactly as a claim
+//     does, so it is not steered in a second time;
 //   - one-shot chats check again in the delivery's own transaction
-//     (editedSince) and prepare again rather than send an old body;
+//     (handOverEdit), prepare again rather than send an old body, and mark
+//     the edit carried in that transaction, with the delivery it is in;
 //   - after handoff: the edit job takes the existing steering path
 //     (watchNativeFollowups).
 //
@@ -56,10 +57,7 @@ func (a *Agent) carryEditIntoAttempt(j job, edit string) (bool, error) {
 	if current, _, e := currentRequestEdit(tx, j.ID); e != nil || current != edit {
 		return false, errors.Join(e, errors.New("a newer edit arrived"))
 	}
-	if _, err = tx.Exec(`UPDATE inbox SET state=?,steering_parent=?,steering_attempt=?,detail=?,status_due=status_due+1
-		WHERE sub=? AND reply_to=? AND ref_id=? AND replica=0 AND steering_parent IS NULL AND state IN (?,?,?)`,
-		stateSteered, j.ID, attempts, editCarriedDetail+strconv.FormatInt(attempts, 10),
-		requestEditJob, j.ID, edit, stateAgentWaiting, statePending, stateAccepted); err != nil {
+	if _, err = carryEditIn(tx, j.ID, edit, attempts); err != nil {
 		return false, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -68,4 +66,17 @@ func (a *Agent) carryEditIntoAttempt(j job, edit string) (bool, error) {
 	a.store.changed()
 	a.wakeStatus()
 	return true, nil
+}
+
+// carryEditIn binds edit's queued job of request id, if any, to attempt as
+// carried, in tx; the caller has checked attempt is the running one.
+func carryEditIn(tx *sql.Tx, id, edit string, attempt int64) (int64, error) {
+	res, err := tx.Exec(`UPDATE inbox SET state=?,steering_parent=?,steering_attempt=?,detail=?,status_due=status_due+1
+		WHERE sub=? AND reply_to=? AND ref_id=? AND replica=0 AND steering_parent IS NULL AND state IN (?,?,?)`,
+		stateSteered, id, attempt, editCarriedDetail+strconv.FormatInt(attempt, 10),
+		requestEditJob, id, edit, stateAgentWaiting, statePending, stateAccepted)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }

@@ -85,6 +85,9 @@ func (a *Agent) promptWith(ctx context.Context, j job, r *Responder, lookupText 
 	}
 	b.WriteString(clarificationPrompt(owner))
 	b.WriteString(deviceTrust(j, s, owners))
+	if j.run != nil {
+		j.run.check = &promptCheck{device: true, binding: deviceBinding(j, s)}
+	}
 	b.WriteString(a.deviceFiles(ctx, j) + lead.Quoted)           // MEL-894: paths before the reply chain
 	thread, err := a.deviceThreadContext(j, threadSize, s.Ref()) // the original address stays on every line
 	if err != nil {
@@ -129,11 +132,21 @@ func deviceTrust(j job, s Sender, owners string) string {
 // deviceQuote is the earlier message of the conversation a device request
 // replies to, when it quotes one.
 func (a *Agent) deviceQuote(j job) string {
+	quote := deviceQuoteIn(a.store.db, j)
+	if j.run != nil && j.run.check != nil {
+		j.run.check.quote = quote
+	}
+	return quote
+}
+
+// deviceQuoteIn is deviceQuote read from q (the input boundary's
+// transaction too: promptCheck).
+func deviceQuoteIn(q dbq, j job) string {
 	if j.Quote == "" {
 		return ""
 	}
 	var body string
-	if a.store.db.QueryRow(`SELECT body FROM inbox WHERE (id=? OR lid=?) AND sender=? AND coalesce(conv,'')=? UNION ALL SELECT body FROM outbox WHERE (id=? OR lid=?) AND recipient=? AND coalesce(conv,'')=? LIMIT 1`, j.Quote, j.Quote, j.From, j.Conv, j.Quote, j.Quote, j.From, j.Conv).Scan(&body) != nil {
+	if q.QueryRow(`SELECT body FROM inbox WHERE (id=? OR lid=?) AND sender=? AND coalesce(conv,'')=? UNION ALL SELECT body FROM outbox WHERE (id=? OR lid=?) AND recipient=? AND coalesce(conv,'')=? LIMIT 1`, j.Quote, j.Quote, j.From, j.Conv, j.Quote, j.Quote, j.From, j.Conv).Scan(&body) != nil {
 		return ""
 	}
 	return fmt.Sprintf("\nThe person is replying to this earlier message of this conversation (%s):\n%s\n", j.Quote, body[:min(len(body), 1024)])
@@ -204,6 +217,7 @@ func (a *Agent) deviceWarmPrompt(ctx context.Context, j job, r *Responder, looku
 	}
 	b.WriteString(results)
 	b.WriteString(deviceTrust(j, s, owners))
+	j.run.check = &promptCheck{device: true, binding: binding}
 	b.WriteString(a.deviceFiles(ctx, j) + lead.Quoted)
 	b.WriteString(a.deviceQuote(j))
 	j.run.kept = &warmContext{conv: j.Conv, binding: binding, asked: w.asked}

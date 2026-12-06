@@ -275,7 +275,7 @@ func (a *Agent) ConnectClaudeChat(sid, label string) (string, error) {
 // state with its reason.
 type chatOutcome struct {
 	state, detail, answer string
-	edited                bool // nothing sent: the request was edited at handoff (editedSince)
+	edited                bool // nothing sent: the request was edited at handoff (handOverEdit)
 }
 
 func chatEnd(state, detail string) chatOutcome { return chatOutcome{state: state, detail: detail} }
@@ -370,6 +370,9 @@ func (a *Agent) deliverClaudeChat(j job, c ClaudeChat, prompt, sender string) (c
 	content := claudeChatContent(sender, token, prompt)
 	row := chatRow{Handle: c.Handle, Session: c.SessionID, PID: c.PID, Ticks: c.Ticks, MsgID: chatUUID(), Sender: sender,
 		ContentSHA: chatSHA(content), WriterPID: os.Getpid(), Offset: offset, State: chatSending}
+	if a.promptHook != nil {
+		a.promptHook("handoff", j)
+	}
 	tx, err := a.store.db.Begin()
 	if err != nil {
 		return chatRow{}, err.Error()
@@ -379,7 +382,10 @@ func (a *Agent) deliverClaudeChat(j job, c ClaudeChat, prompt, sender string) (c
 	if err = tx.QueryRow(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND attempts=?`, j.ID, stateRunning, j.nativeAttempt).Scan(&running); err != nil || running != 1 {
 		return chatRow{}, "this attempt is no longer current"
 	}
-	if editedSince(tx, j) {
+	edited, carried, err := handOverEdit(tx, j)
+	if err != nil {
+		return chatRow{}, err.Error()
+	} else if edited {
 		return chatRow{}, chatEdited
 	}
 	if _, err = tx.Exec(`INSERT INTO claude_chat_deliveries(request,handle,session,pid,ticks,msg_id,sender,content_sha,writer_pid,offset,state) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
@@ -389,6 +395,7 @@ func (a *Agent) deliverClaudeChat(j job, c ClaudeChat, prompt, sender string) (c
 	if err = tx.Commit(); err != nil {
 		return chatRow{}, err.Error()
 	}
+	a.noteCarried(j, carried)
 	conn, err := net.DialTimeout("unix", reg.ClaudeInbox, 5*time.Second)
 	if err != nil {
 		a.setChatState(j.ID, chatSending, chatUnsent, err.Error())

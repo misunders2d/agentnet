@@ -301,6 +301,9 @@ func (a *Agent) runJob(ctx context.Context, j job, r *Responder, wake <-chan str
 		if retry.body != "" {
 			j.Body = retry.body // the newest revision, carried when handed over
 		}
+		if retry.n > promptRebuilds && !a.waitToPrepare(ctx, j, retry) {
+			return
+		}
 	}
 }
 
@@ -376,7 +379,11 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 	// the job below, after the checks that come first.
 	plan, planErr := sessionPlan{}, error(nil)
 	again := func(cold bool, body string) *promptRetry {
-		return &promptRetry{plan: plan, cold: cold, body: body, n: retry.count() + 1}
+		next := &promptRetry{plan: plan, cold: cold, body: body, n: retry.count() + 1, attempt: j.nativeAttempt}
+		if retry != nil {
+			next.waits = retry.waits
+		}
+		return next
 	}
 	final := retry.count() >= promptRebuilds // handed over as built
 	if retry != nil {
@@ -498,15 +505,26 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 		})
 	}()
 
-	if why, body, stop := a.inputBoundary(j, retry, final); stop || why != "" {
+	// The input boundary (promptcheck.go): a chat's before its delivery, any
+	// other run's once its warm worker is taken, before files or input go.
+	boundary := func(carry bool) (*promptRetry, bool) {
+		why, body, stop := a.inputBoundary(j, retry, final, carry)
+		if !stop && why == "" {
+			return nil, false
+		}
 		cancel()
 		<-watchDone
 		if stop {
-			return nil
+			return nil, true
 		}
-		return again(false, body)
+		next := again(false, body)
+		next.why = why
+		return next, true
 	}
 	if chat {
+		if next, stopped := boundary(false); stopped {
+			return next
+		}
 		a.Logf("%s %s: warm miss: desktop chat uses an existing native session; worker_elapsed_ms=%d", j.Kind, j.ID, time.Since(selectedAt).Milliseconds())
 		name := r.chatName()
 		var out chatOutcome
@@ -687,17 +705,8 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 			old, warmWhy = pool.take(key)
 			if old != nil {
 				ok, why := pool.fits(old, fingerprint(old.files), r.Timeout)
-				if ok && warmFiles {
-					switch {
-					case old.files == nil:
-						ok, why = false, "the retained process has no session file directory"
-					default:
-						var err error
-						if prompt, err = old.files.publish(j.run, prompt); err != nil {
-							ok, why = false, "the retained file directory cannot serve this turn"
-							a.Logf("%s %s: %s: %v", j.Kind, j.ID, why, err)
-						}
-					}
+				if ok && warmFiles && old.files == nil {
+					ok, why = false, "the retained process has no session file directory"
 				}
 				if ok {
 					wp, reused = old, true
@@ -718,6 +727,23 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 			}
 			a.Logf("%s %s: warm worker not taken (%s): preparing the full prompt", j.Kind, j.ID, warmWhy)
 			return again(true, "")
+		}
+	}
+	if next, stopped := boundary(true); stopped {
+		if reused && !pool.release(wp, key) {
+			a.Logf("%s %s: warm worker not kept after the input check", j.Kind, j.ID)
+		}
+		return next
+	}
+	if warmOK {
+		if reused && warmFiles {
+			var err error
+			if prompt, err = wp.files.publish(j.run, prompt); err != nil {
+				warmWhy = "the retained file directory cannot serve this turn"
+				a.Logf("%s %s: %s: %v", j.Kind, j.ID, warmWhy, err)
+				wp.discard(warmWhy) // exited before this session starts again
+				wp, reused = nil, false
+			}
 		}
 		if !reused && warmFiles {
 			var err error

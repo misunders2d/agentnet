@@ -86,23 +86,24 @@ func warmBinding(info ParticipationInfo, m dmMembers) string {
 // warmCandidates reads, in one short read transaction, the rows of conv new
 // since from and resolves them, the edits' and deletions' targets, the
 // grants and the pending files to physical inbox ids and outbox logical ids.
-func (a *Agent) warmCandidates(conv string, from warmMarks, grants []protocol.GrantRef, pending contextOnly) (contextOnly, warmMarks, error) {
-	only := contextOnly{In: []string{}, Out: []string{}}
+// fresh are the rows new since from ("in/"+id, "out/"+logical id).
+func (a *Agent) warmCandidates(conv string, from warmMarks, grants []protocol.GrantRef, pending contextOnly) (only contextOnly, fresh map[string]bool, _ warmMarks, _ error) {
+	only, fresh = contextOnly{In: []string{}, Out: []string{}}, map[string]bool{}
 	tx, err := a.store.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return only, from, err
+		return only, fresh, from, err
 	}
 	defer tx.Rollback()
 	next, err := readWarmMarks(tx)
 	if err != nil {
-		return only, from, err
+		return only, fresh, from, err
 	}
 	if from.out > 0 {
 		var id string
 		if err := tx.QueryRow(`SELECT id FROM outbox WHERE rowid=?`, from.out).Scan(&id); errors.Is(err, sql.ErrNoRows) || err == nil && id != from.outID {
-			return only, from, fmt.Errorf("%w: outbox row %d was reused", errWarmStale, from.out)
+			return only, fresh, from, fmt.Errorf("%w: outbox row %d was reused", errWarmStale, from.out)
 		} else if err != nil {
-			return only, from, err
+			return only, fresh, from, err
 		}
 	}
 	in, out := map[string]bool{}, map[string]bool{}
@@ -110,7 +111,7 @@ func (a *Agent) warmCandidates(conv string, from warmMarks, grants []protocol.Gr
 	// Live context admitted since (room.go): each names its message.
 	shared, err := tx.Query(`SELECT lid,fingerprint FROM room_context WHERE rowid>? AND +conv=?`, from.roomCtx, conv)
 	if err != nil {
-		return only, from, err
+		return only, fresh, from, err
 	}
 	for shared.Next() {
 		var ref protocol.GrantRef
@@ -124,7 +125,7 @@ func (a *Agent) warmCandidates(conv string, from warmMarks, grants []protocol.Gr
 	}
 	shared.Close()
 	if err != nil {
-		return only, from, err
+		return only, fresh, from, err
 	}
 	read := func(query string, arg int64, received bool) error {
 		rows, err := tx.Query(query, arg, conv)
@@ -144,24 +145,24 @@ func (a *Agent) warmCandidates(conv string, from warmMarks, grants []protocol.Gr
 			case refID != "":
 				targets = append(targets, protocol.GrantRef{LID: refID, Fingerprint: refFP})
 			case received:
-				in[id] = true
+				in[id], fresh["in/"+id] = true, true
 			default:
-				out[lid] = true
+				out[lid], fresh["out/"+lid] = true, true
 			}
 		}
 		return rows.Err()
 	}
 	if err := read(`SELECT id,coalesce(lid,id),coalesce(ref_id,''),coalesce(ref_fp,''),topic_event IS NOT NULL OR coalesce(sub,'')='`+envelope.SubClear+`' FROM inbox WHERE arrival>? AND +conv=?`, from.in, true); err != nil {
-		return only, from, err
+		return only, fresh, from, err
 	}
 	if err := read(`SELECT id,coalesce(lid,id),coalesce(ref_id,''),coalesce(ref_fp,''),topic_event IS NOT NULL OR coalesce(sub,'')='`+envelope.SubClear+`' FROM outbox WHERE rowid>? AND +conv=?`, from.out, false); err != nil {
-		return only, from, err
+		return only, fresh, from, err
 	}
 	for _, ref := range append(targets, grants...) {
 		out[ref.LID] = true // a sent message's copies, by outbox_lid
 		rows, err := tx.Query(`SELECT id FROM inbox WHERE coalesce(verified_by,claimed_fp)=? AND lid=? AND +conv=? UNION ALL SELECT id FROM inbox WHERE id=? AND lid IS NULL AND +conv=?`, ref.Fingerprint, ref.LID, conv, ref.LID, conv)
 		if err != nil {
-			return only, from, err
+			return only, fresh, from, err
 		}
 		for rows.Next() {
 			var id string
@@ -175,7 +176,7 @@ func (a *Agent) warmCandidates(conv string, from warmMarks, grants []protocol.Gr
 		}
 		rows.Close()
 		if err != nil {
-			return only, from, err
+			return only, fresh, from, err
 		}
 	}
 	for _, id := range pending.In {
@@ -192,7 +193,34 @@ func (a *Agent) warmCandidates(conv string, from warmMarks, grants []protocol.Gr
 	}
 	sort.Strings(only.In)
 	sort.Strings(only.Out)
-	return only, next, nil
+	return only, fresh, next, nil
+}
+
+// warmAskedMax is how many request ids (two a turn) a kept session lists.
+const warmAskedMax = 64
+
+// warmLineBound bounds what a stored message's line adds to its body in the
+// full prompt's conversation (speaker, refs, labels): inColdWindow.
+const warmLineBound = 1024
+
+// inColdWindow reports whether msg's line, line bytes long, is surely
+// within the full prompt's newest-first window: the rows stored after it,
+// each counted as its body plus warmLineBound, and the line fit within
+// agentContextBytes. A row stored at the same moment counts as after it.
+func (a *Agent) inColdWindow(conv string, msg ConvMessage, line int) (bool, error) {
+	if agentContextBytes >= defaultContextBytes {
+		return true, nil // no window
+	}
+	at := msg.AtMS
+	if at == msg.At*1000 {
+		at = 0 // its stored precision may be zero, which sorts first: count every row
+	}
+	var after int64
+	err := a.store.db.QueryRow(`SELECT coalesce(sum(length(CAST(body AS BLOB))+?),0) FROM (
+		SELECT body FROM inbox WHERE +conv=? AND coalesce(received_ms,0)>=? AND id<>?
+		UNION ALL SELECT body FROM outbox WHERE +conv=? AND coalesce(created_ms,0)>=? AND coalesce(lid,id)<>?)`,
+		warmLineBound, conv, at, msg.ID, conv, at, msg.LID).Scan(&after)
+	return err == nil && after+int64(line)+1 <= int64(agentContextBytes), err
 }
 
 // warmPending lists the given messages whose files are not all given yet.
@@ -232,7 +260,7 @@ func (a *Agent) agentWarmPrompt(ctx context.Context, j job, r *Responder, lookup
 	case w.binding != warmBinding(info, m):
 		return "", fmt.Errorf("%w: the participation or its members changed", errWarmStale)
 	}
-	only, marks, err := a.warmCandidates(j.Conv, w.marks, info.Grant, w.pending)
+	only, fresh, marks, err := a.warmCandidates(j.Conv, w.marks, info.Grant, w.pending)
 	if err != nil {
 		return "", err
 	}
@@ -324,16 +352,30 @@ func (a *Agent) agentWarmPrompt(ctx context.Context, j job, r *Responder, lookup
 	}
 	lines := c.lines[:0:0]
 	for i, msg := range c.Messages {
-		if !native(msg) {
-			lines = append(lines, c.lines[i])
+		if native(msg) {
+			continue
 		}
+		key := "in/" + msg.ID
+		if msg.Dir == "out" {
+			key = "out/" + msg.LID
+		}
+		if c.lines[i] != "" && !fresh[key] {
+			// An earlier message shown again (edited, say): the full prompt
+			// shows it only inside its newest-first byte window.
+			if in, err := a.inColdWindow(j.Conv, msg, len(c.lines[i])); err != nil {
+				return "", err
+			} else if !in {
+				return "", fmt.Errorf("%w: an earlier message changed and may lie outside the full prompt's window", errWarmStale)
+			}
+		}
+		lines = append(lines, c.lines[i])
 	}
 	b.WriteString(a.agentSharedFiles(ctx, j, c, boundRoom, &delivered) + a.requestFollowupFiles(ctx, j) + lead.Quoted)
 	if data, _ := json.Marshal(delivered); len(data) > maxContext {
 		return "", fmt.Errorf("%w: the session's delivered cursor is full", errWarmStale)
 	}
 	j.run.context, j.run.kept = delivered, &warmContext{conv: j.Conv, pid: j.PID, topic: *info.Topic, binding: w.binding, marks: marks, pending: warmPendingAfter(w.pending, c.Messages, delivered), asked: w.asked}
-	j.run.check = newPromptCheck(info, w.binding, marks, c.Messages)
+	j.run.check = newPromptCheck(info, w.binding, marks, slices.Concat(c.Messages, c.olderGrantedFiles))
 	b.WriteString("\n## New in the conversation since your last turn\n")
 	if len(lines) == 0 {
 		b.WriteString("(nothing new)\n")
@@ -408,6 +450,9 @@ func (a *Agent) keepWarmContext(j job) *warmContext {
 	kept.cursor = slices.Clone(j.run.context)
 	request := a.jobContextRef(j)
 	kept.asked = append(slices.Clone(kept.asked), j.ID, request.LID)
+	// Bounded: a reply to an older turn of the session gets the full prompt
+	// (deviceWarmPrompt), and an older own line is given again (native).
+	kept.asked = kept.asked[max(0, len(kept.asked)-warmAskedMax):]
 	if kept.pid == "" {
 		return &kept // a device conversation's turn admits no room refs
 	}

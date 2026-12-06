@@ -280,3 +280,26 @@ func TestWarmCarriedRefsRevalidated(t *testing.T) {
 		t.Fatalf("an eligible earlier row dropped from the supplied refs: %+v", captured.Refs)
 	}
 }
+
+// An earlier message outside the full prompt's byte window, edited after
+// the last turn: the warm turn does not give it where the full build would
+// not; it gets the full prompt instead.
+func TestWarmDeltaEditOutsideWindow(t *testing.T) {
+	old := agentContextBytes
+	agentContextBytes = 1500
+	t.Cleanup(func() { agentContextBytes = old })
+	tw := warmedTurnWorld(t, "dm", "OLD_LINE_EDITED_LATER", "FILLER_ONE "+strings.Repeat("x", 600), "FILLER_TWO "+strings.Repeat("y", 600))
+	ref := ControlRef{Conv: tw.conv, ID: hostLID(t, tw.host, tw.conv, "OLD_LINE_EDITED_LATER"), Fingerprint: tw.peer.Self().Fingerprint()}
+	if _, err := tw.peer.Revise(tctx(t), ref, "OLD_EDIT_OUTSIDE_WINDOW"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "edit at the host", func() bool {
+		c, err := tw.host.controlsOf(ref)
+		return err == nil && c.Edited
+	})
+	asked, p := secondTurn(t, tw, "SECOND_TURN")
+	if strings.Contains(p, "OLD_EDIT_OUTSIDE_WINDOW") {
+		t.Fatalf("an edit outside the full window was given:\n%s", p)
+	}
+	assertWithinFull(t, tw.host, asked, p)
+}

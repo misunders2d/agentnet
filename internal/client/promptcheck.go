@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 )
@@ -25,17 +26,24 @@ import (
 //   - the selected rows' eligibility columns are as they were read.
 //
 // Anything changed prepares the turn again (runJob), at most promptRebuilds
-// times; the last preparation is the full prompt, handed over as built (a
-// turn is never failed by this bookkeeping). The request edit the prompt
-// gives is marked carried only when the check passes. A one-shot chat checks
-// for a newer edit again in its delivery transaction, the last preparation
-// included, and prepares again from it: Desktop never gets an old body.
+// times. A selection still changing after that is not handed over: the turn
+// waits a short, growing delay in the same attempt, its status says so, and
+// it is prepared again (waitToPrepare). It never fails by this bookkeeping.
+// The request edit the prompt gives is marked carried only with the handoff
+// that gives it: a warm or spawned run's once the check passes after its
+// worker is taken, a one-shot chat's in its delivery transaction, which also
+// checks for a newer edit, the last preparation included, and prepares
+// again from it: Desktop never gets an old body.
 //
 // Known limit: a row that was not selected and becomes eligible later, by
 // an update in place, can be left out of a warm turn that a full build
 // would include. That is an omission, never a disclosure.
 
 const promptRebuilds = 3
+
+// promptWait is the first wait before a turn whose selection kept changing
+// is prepared again; each later wait doubles, up to promptWaitMax.
+var promptWait, promptWaitMax = 2 * time.Second, 30 * time.Second
 
 // promptRetry is why runJobOnce stopped before handing its prompt over, so
 // that the turn is prepared again.
@@ -44,6 +52,10 @@ type promptRetry struct {
 	cold bool        // the full prompt (the warm worker could not be taken)
 	body string      // the newest request revision, when that is why
 	n    int         // preparations so far
+	why  string      // why the last one was not handed over
+	// attempt is the running attempt; waits, how often it waited (waitToPrepare).
+	attempt int64
+	waits   int
 }
 
 // promptCheck is what a prompt's selection relied on.
@@ -52,6 +64,8 @@ type promptCheck struct {
 	marks              warmMarks // read before the selection
 	refs               []string  // the selected messages' logical ids
 	rows               []checkedRow
+	device             bool   // a device request's: binding is deviceBinding
+	quote              string // a device request's quoted message, as given
 }
 
 // checkedRow is a stored row's eligibility columns as the selection read
@@ -100,6 +114,11 @@ func editable(j job) bool {
 
 func (a *Agent) checkPromptInput(j job, chk *promptCheck) (inputGate, error) {
 	var g inputGate
+	if chk != nil && chk.device && deviceBinding(j, a.sender(context.Background(), j.From, j.Key, false)) != chk.binding {
+		// Read before the transaction: sender reads through the store's one
+		// reader, and may ask the Hub, as the prompt's build did.
+		return inputGate{why: "who asks changed"}, nil
+	}
 	tx, err := a.store.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return g, err
@@ -131,6 +150,12 @@ func (a *Agent) checkPromptInput(j job, chk *promptCheck) (inputGate, error) {
 
 // stale is why what the selection relied on changed, read from q.
 func (c *promptCheck) stale(q dbq, j job, self string) (string, error) {
+	if c.device {
+		if deviceQuoteIn(q, j) != c.quote {
+			return "the quoted message changed", nil
+		}
+		return "", nil
+	}
 	if c.pid != "" {
 		m, err := membersIn(q, c.conv)
 		if err != nil {
@@ -238,10 +263,11 @@ func (r *promptRetry) count() int {
 
 // inputBoundary checks j's prepared prompt just before it is handed over:
 // why to prepare it again (body: the newest revision, when that is why), or
-// stop when the turn ended here. A passing check carries the request edit
-// the prompt gives into the attempt (carryEditIntoAttempt); a later edit
-// takes the steering path (watchNativeFollowups).
-func (a *Agent) inputBoundary(j job, retry *promptRetry, final bool) (why, body string, stop bool) {
+// stop when the turn ended here. With carry, a passing check carries the
+// request edit the prompt gives into the attempt (carryEditIntoAttempt); a
+// one-shot chat carries it in its delivery transaction (handOverEdit). A
+// later edit takes the steering path (watchNativeFollowups).
+func (a *Agent) inputBoundary(j job, retry *promptRetry, final, carry bool) (why, body string, stop bool) {
 	var chk *promptCheck
 	if j.run != nil {
 		chk = j.run.check
@@ -264,37 +290,89 @@ func (a *Agent) inputBoundary(j job, retry *promptRetry, final bool) (why, body 
 		a.Logf("%s %s: prompt prepared again before handoff (%d of %d): %s", j.Kind, j.ID, retry.count()+1, promptRebuilds, g.why)
 		return g.why, g.body, false
 	case g.why != "":
-		a.Logf("%s %s: prompt handed over as built after %d preparations although %s; a newer request edit takes the steering path", j.Kind, j.ID, retry.count()+1, g.why)
-		return "", "", false
-	case g.edit == "":
+		a.Logf("%s %s: prompt not handed over after %d preparations: %s", j.Kind, j.ID, retry.count()+1, g.why)
+		return g.why, g.body, false
+	case g.edit == "" || !carry:
 		return "", "", false
 	}
 	carried, err := a.carryEditIntoAttempt(j, g.edit)
 	switch {
-	case err != nil && !final:
+	case err != nil:
 		a.Logf("%s %s: request edit %s not carried (%v): preparing the prompt again", j.Kind, j.ID, g.edit, err)
 		return err.Error(), "", false
-	case err != nil:
-		a.Logf("%s %s: request edit %s left to steering: %v", j.Kind, j.ID, g.edit, err)
 	case !carried:
 		a.endJob(j.ID, stateNotRun, "the selected attempt is no longer current", j.nativeAttempt)
 		return "", "", true
-	default:
-		a.Logf("%s %s: request edit %s handed over in the prompt", j.Kind, j.ID, g.edit)
 	}
+	a.Logf("%s %s: request edit %s handed over in the prompt", j.Kind, j.ID, g.edit)
 	return "", "", false
+}
+
+// waitToPrepare waits before turn j, whose selection kept changing through
+// promptRebuilds preparations, is prepared again: in the same attempt, its
+// status saying so. It reports false when the daemon stops meanwhile (the
+// attempt is then reconciled as any running one). A stop or cancel ends the
+// wait at once: the next preparation finds the attempt no longer running.
+func (a *Agent) waitToPrepare(ctx context.Context, j job, retry *promptRetry) bool {
+	retry.waits++
+	d := min(promptWait<<min(retry.waits-1, 8), promptWaitMax)
+	detail := "Waiting to prepare the prompt again (" + retry.why + "). Nothing was sent; it is prepared again automatically."
+	if _, err := a.store.db.Exec(`UPDATE inbox SET detail=? WHERE id=? AND state=? AND attempts=?`, detail, j.ID, stateRunning, retry.attempt); err != nil {
+		a.Logf("%s %s: wait status: %v", j.Kind, j.ID, err)
+	}
+	a.NoteChange()
+	a.noteStatus(j.ID)
+	a.Logf("%s %s: prompt preparation waits %s: %s", j.Kind, j.ID, d, retry.why)
+	t := time.NewTimer(d)
+	defer t.Stop()
+	_, kicked := a.workerWakeFeed.current()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-kicked:
+			_, kicked = a.workerWakeFeed.current()
+			if s, err := a.store.jobState(j.ID); err == nil && s == stateRunning {
+				continue
+			}
+		case <-t.C:
+		}
+		retry.n, retry.cold = 0, false
+		return true
+	}
 }
 
 // chatEdited is a one-shot chat delivery's refusal: the request was
 // edited after its prompt was checked, in the delivery's own transaction.
 const chatEdited = "the request was edited while it was being handed over"
 
-// editedSince reports, in the transaction that hands j over, whether its
-// request has a newer revision than the prompt gives.
-func editedSince(q dbq, j job) bool {
+// handOverEdit, in the transaction that hands j over (its attempt checked
+// there), reports whether its request has a newer revision than the prompt
+// gives; otherwise it marks the edit the prompt gives carried into this
+// attempt in that same transaction (carried): an edit is carried only with
+// the handoff that gives it.
+func handOverEdit(tx *sql.Tx, j job) (edited, carried bool, err error) {
 	if !editable(j) {
-		return false
+		return false, false, nil
 	}
-	_, text, err := currentRequestEdit(q, j.ID)
-	return err == nil && text != j.Body
+	edit, text, err := currentRequestEdit(tx, j.ID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, false, nil
+	case err != nil:
+		return false, false, err
+	case text != j.Body:
+		return true, false, nil
+	}
+	n, err := carryEditIn(tx, j.ID, edit, j.nativeAttempt)
+	return false, n > 0, err
+}
+
+// noteCarried says a one-shot chat's delivery carried the request's edit.
+func (a *Agent) noteCarried(j job, carried bool) {
+	if carried {
+		a.Logf("%s %s: request edit handed over in the prompt", j.Kind, j.ID)
+		a.store.changed()
+		a.wakeStatus()
+	}
 }

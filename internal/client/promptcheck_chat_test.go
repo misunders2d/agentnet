@@ -98,3 +98,58 @@ func TestInputBoundaryOneShotChatEditAfterLastRebuild(t *testing.T) {
 		}
 	}
 }
+
+// A one-shot Desktop chat: edit A is in the checked preparation, edit B
+// arrives before its delivery. Only B, handed over, is carried; A is never
+// settled as answered by B's run.
+func TestInputBoundaryOneShotChatCarriesOnlyHandedEdit(t *testing.T) {
+	f := newChatFixture(t, true)
+	a := f.w.bob
+	var mu sync.Mutex
+	var asked job
+	var editA, editB string
+	checks, handoffs := 0, 0
+	a.promptHook = func(stage string, j job) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case stage == "check":
+			checks++
+			if checks == 1 {
+				asked = j
+				requestEdit(t, a, a, j, "CHAT_EDIT_A")
+				editA, _, _ = currentRequestEdit(a.store.db, j.ID)
+			}
+		case stage == "handoff":
+			handoffs++
+			if handoffs == 1 {
+				requestEdit(t, a, a, j, "CHAT_EDIT_B")
+				editB, _, _ = currentRequestEdit(a.store.db, j.ID)
+			}
+		}
+	}
+	request, conv, _ := askDesktopChatForFile(t, a, f.agentID)
+	_, content := f.frame(t)
+	if !strings.Contains(content, "CHAT_EDIT_B") || strings.Contains(content, "CHAT_EDIT_A") {
+		t.Fatalf("Desktop frame:\n%s", content)
+	}
+	f.hook("UserPromptSubmit", content, "")
+	f.hook("Stop", "", "B ANSWER")
+	if reply := replyAt(t, a, conv, request.ID); !strings.HasSuffix(reply.Body, "\n\nB ANSWER") {
+		t.Fatalf("reply %q", reply.Body)
+	}
+	noMoreFrames(t, f.inbox)
+	mu.Lock()
+	id := asked.ID
+	mu.Unlock()
+	answered := stateAnswered + " Accepted correction to request " + id
+	eventually(t, "B settled", func() bool {
+		var s string
+		_ = a.store.db.QueryRow(`SELECT state||' '||coalesce(detail,'') FROM inbox WHERE sub=? AND reply_to=? AND ref_id=?`, requestEditJob, id, editB).Scan(&s)
+		return strings.HasPrefix(s, answered)
+	})
+	var s string
+	if err := a.store.db.QueryRow(`SELECT state||' '||coalesce(detail,'') FROM inbox WHERE sub=? AND reply_to=? AND ref_id=?`, requestEditJob, id, editA).Scan(&s); err != nil || strings.HasPrefix(s, stateAnswered) || strings.HasPrefix(s, stateSteered) {
+		t.Fatalf("edit A, never handed over: %q, %v", s, err)
+	}
+}

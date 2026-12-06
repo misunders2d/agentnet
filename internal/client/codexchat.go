@@ -721,7 +721,10 @@ func (a *Agent) deliverCodexChat(runCtx context.Context, j job, c CodexChat, pro
 	if err = tx.QueryRow(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND attempts=?`, j.ID, stateRunning, j.nativeAttempt).Scan(&running); err != nil || running != 1 {
 		return fail(stateJobFailed, "not sent to the Codex chat: this attempt is no longer current")
 	}
-	if editedSince(tx, j) {
+	edited, carried, err := handOverEdit(tx, j)
+	if err != nil {
+		return fail(stateJobFailed, err.Error())
+	} else if edited {
 		return codexChatRow{}, &chatOutcome{edited: true}
 	}
 	if _, err = tx.Exec(`INSERT INTO codex_chat_deliveries(request,thread,file,home,client_id,engine_pid,engine_ticks,engine_exe,offset,content_sha,env,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -731,6 +734,7 @@ func (a *Agent) deliverCodexChat(runCtx context.Context, j job, c CodexChat, pro
 	if err = tx.Commit(); err != nil {
 		return fail(stateJobFailed, err.Error())
 	}
+	a.noteCarried(j, carried)
 	id, err := codexQueueAdd(runCtx, row.server(), c.Thread, row.ClientID, prompt)
 	if err == nil {
 		noteNativeInputSent(runCtx)
