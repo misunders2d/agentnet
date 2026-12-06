@@ -115,6 +115,26 @@ jobs:
         shell: bash
         run: |
           if [ -n "$GITHUB_BASE_REF" ]; then scripts/check-changed.sh "origin/$GITHUB_BASE_REF"; else go test -count=1 -run TestArch ./internal; fi
+      # The mixed-version tests build old releases from their tags once per
+      # tag commit, Go version and platform (itest/mixedversion_test.go
+      # buildTagCLI); keep those builds between runs. The key names the
+      # newest release below HEAD; v0.9.5 (topicstate_compat_test.go) is fixed.
+      - name: release build cache key
+        id: compat
+        shell: bash
+        run: |
+          head=$(git rev-parse HEAD)
+          below=none
+          for tag in $(git tag --merged HEAD --sort=-v:refname --list 'v*.*.*'); do
+            [[ $tag =~ ^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]] || continue
+            commit=$(git rev-parse --verify --quiet "$tag^{commit}") || continue
+            if [ "$commit" != "$head" ]; then below=$tag-$commit; break; fi
+          done
+          echo "key=agentnet-compat-$RUNNER_OS-$RUNNER_ARCH-$(go env GOVERSION)-$below" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/agentnet-compat
+          key: ${{ steps.compat.outputs.key }}
       # Expanded suite needs time on slow CI disks; individual assertions stay bounded.
       - name: test (real binaries and processes on this OS)
         shell: bash
@@ -124,12 +144,12 @@ jobs:
           AGENTNET_TEST_COUNT: ${{ inputs.test_count || '1' }}
           AGENTNET_FULL_NATIVE: ${{ !inputs.test_packages && !inputs.test_run }}
           AGENTNET_REQUIRE_COMPAT: ${{ startsWith(matrix.os, 'ubuntu') && '1' || '' }}
+          AGENTNET_COMPAT_CACHE: ${{ runner.temp }}/agentnet-compat
         run: |
           read -r -a packages <<< "$AGENTNET_TEST_PACKAGES"
-          if [[ "$RUNNER_OS" == Windows && "$AGENTNET_FULL_NATIVE" == true ]]; then
-            # The windows-client matrix owns this package in full qualification.
-            other_packages=$(go list ./... | awk '!/\/internal\/client$/')
-            mapfile -t packages <<< "$other_packages"
+          if [[ ( "$RUNNER_OS" == Windows || "$RUNNER_OS" == macOS ) && "$AGENTNET_FULL_NATIVE" == true ]]; then
+            # The windows-client and macos-client matrices own this package in full qualification.
+            packages=($(go list ./... | awk '!/\/internal\/client$/'))
           fi
           go test -count="$AGENTNET_TEST_COUNT" -timeout 1800s -run "$AGENTNET_TEST_RUN" "${packages[@]}"
   # Browser-rendered checks on each OS, in parallel with the native test step
@@ -141,6 +161,8 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.native_os || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
+    env:
+      PLAYWRIGHT_VERSION: 1.63.0
     steps:
       # Native checks use published source too: the Linux mixed-version
       # gate builds a release tag, and browser wire compatibility executes
@@ -164,6 +186,23 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           node -e "require('./node_modules/esbuild').transformSync('')"
+      # Playwright's browser downloads, per OS, architecture and version (its
+      # default directory on each OS). OS dependencies are not in the cache:
+      # every install below still runs with its usual flags.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.os == 'Linux' && '~/.cache/ms-playwright' || runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~\AppData\Local\ms-playwright' }}
+          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
+      # One Playwright install for every rendered step of this job. --with-deps
+      # stays on Windows too: TestNotificationChangesRendered (step 1 of 2)
+      # sets WAV notification sounds (testdata/notification_changes_rendered.cjs),
+      # and Windows' dependency step installs Media Foundation.
+      - name: Playwright and Chromium
+        shell: bash
+        run: |
+          tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
+          npm install --prefix "$tooling" --ignore-scripts --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
+          "$tooling/node_modules/.bin/playwright" install --with-deps chromium
       - name: rendered interaction recovery (1 of 2)
         if: ${{ (!inputs.test_run || contains(inputs.test_run, 'Rendered')) && (!inputs.test_packages || contains(inputs.test_packages, './...') || contains(inputs.test_packages, 'internal/ui')) }}
         shell: bash
@@ -172,8 +211,6 @@ jobs:
           AGENTNET_RENDERED_COUNT: ${{ inputs.test_count || '1' }}
         run: |
           tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
-          npm install --prefix "$tooling" --ignore-scripts --no-audit --no-fund playwright@1.63.0
-          "$tooling/node_modules/.bin/playwright" install --with-deps chromium
           export AGENTNET_PLAYWRIGHT="$tooling/node_modules/playwright"
           export AGENTNET_CHROMIUM="$(node -p 'require(process.env.AGENTNET_PLAYWRIGHT).chromium.executablePath()')"
           go test -count="$AGENTNET_RENDERED_COUNT" -timeout 600s -v ./internal/ui -run "$AGENTNET_RENDERED_RUN"
@@ -185,8 +222,6 @@ jobs:
           AGENTNET_RENDERED_COUNT: ${{ inputs.test_count || '1' }}
         run: |
           tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
-          npm install --prefix "$tooling" --ignore-scripts --no-audit --no-fund playwright@1.63.0
-          "$tooling/node_modules/.bin/playwright" install --with-deps chromium
           export AGENTNET_PLAYWRIGHT="$tooling/node_modules/playwright"
           export AGENTNET_CHROMIUM="$(node -p 'require(process.env.AGENTNET_PLAYWRIGHT).chromium.executablePath()')"
           go test -count="$AGENTNET_RENDERED_COUNT" -timeout 600s -v ./internal/ui -run "$AGENTNET_RENDERED_RUN"
@@ -215,9 +250,9 @@ jobs:
         if: ${{ runner.os == 'macOS' && (!inputs.test_packages || contains(inputs.test_packages, './...') || contains(inputs.test_packages, 'internal/ui')) }}
         shell: bash
         run: |
-          npm install --prefix "$RUNNER_TEMP/agentnet-webkit" --ignore-scripts --no-audit --no-fund playwright@1.63.0
-          "$RUNNER_TEMP/agentnet-webkit/node_modules/.bin/playwright" install webkit
-          export AGENTNET_PLAYWRIGHT="$RUNNER_TEMP/agentnet-webkit/node_modules/playwright"
+          tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
+          "$tooling/node_modules/.bin/playwright" install webkit
+          export AGENTNET_PLAYWRIGHT="$tooling/node_modules/playwright"
           export AGENTNET_INTERACTION_ENGINE=webkit
           export AGENTNET_INTERACTION_HEADED=1
           export INTERACTION_EVIDENCE="$RUNNER_TEMP/agentnet-macos-controls.png"
@@ -227,14 +262,14 @@ jobs:
         shell: bash
         run: |
           command -v ffmpeg >/dev/null || brew install ffmpeg
-          export AGENTNET_PLAYWRIGHT="$RUNNER_TEMP/agentnet-webkit/node_modules/playwright"
+          export AGENTNET_PLAYWRIGHT="$RUNNER_TEMP/agentnet-interaction-regressions/node_modules/playwright"
           export AGENTNET_VIDEO_ENGINES=webkit
           go test -count=1 -timeout 300s -run '^TestVideoPosterRendered$' -v ./internal/ui
       - name: browser Back on macOS WebKit
         if: ${{ runner.os == 'macOS' && !inputs.test_run && (!inputs.test_packages || contains(inputs.test_packages, './...') || contains(inputs.test_packages, 'internal/ui')) }}
         shell: bash
         run: |
-          export AGENTNET_PLAYWRIGHT="$RUNNER_TEMP/agentnet-webkit/node_modules/playwright"
+          export AGENTNET_PLAYWRIGHT="$RUNNER_TEMP/agentnet-interaction-regressions/node_modules/playwright"
           export AGENTNET_INTERACTION_ENGINE=webkit
           export AGENTNET_INTERACTION_HEADED=1
           go test -count=1 -timeout 300s -run '^TestBrowserBackRendered$' -v ./internal/ui
@@ -269,22 +304,20 @@ jobs:
           AGENTNET_TEST_COUNT: ${{ inputs.test_count || '1' }}
           AGENTNET_NATIVE_PARTITION: ${{ matrix.partition }}
         run: bash scripts/native-client-shard.sh "$AGENTNET_NATIVE_PARTITION" 6
-  # The race suite on Linux, split over parallel runners: internal/client's
-  # tests in bounded client shards; every other package in others-0 (with the
-  # cmd partitions) and others-1 (the UI partitions), together exactly "others". Focused
-  # dispatch retains passing evidence when only some shards need a rerun.
-  race:
-    if: ${{ !inputs.windows_task_probe && !inputs.platform_only && !inputs.windows_client_partitions && (inputs.race_shards || (!inputs.test_packages && !inputs.test_run)) }}
+  # macOS internal/client in two disjoint partitions, each on its own runner
+  # (the package alone took about 22 minutes of the macOS native job).
+  macos-client:
+    if: ${{ !inputs.windows_task_probe && !inputs.platform_only && !inputs.race_shards && !inputs.windows_client_partitions && !inputs.test_packages && !inputs.test_run && (!inputs.native_os || contains(fromJSON(inputs.native_os), 'macos-latest')) }}
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.race_shards || '["client-0","client-1","client-2","client-3","client-4","client-5","client-6","client-7","client-8","client-9","client-10","client-11","client-12","client-13","client-14","client-15","client-16","client-17","client-18","client-19","client-20","client-21","client-22","client-23","client-24","client-25","client-26","client-27","others-0","others-1"]') }}
-    runs-on: ubuntu-latest
+        partition: [0, 1]
+    runs-on: macos-latest
     steps:
+      # The same setup as the macOS native job that ran this package.
       - uses: actions/checkout@v4
         with:
-          # UI wire compatibility runs the actual published browser parser.
-          fetch-depth: ${{ (startsWith(matrix.shard, 'others') || startsWith(matrix.shard, 'cmd-') || startsWith(matrix.shard, 'ui-')) && '0' || '1' }}
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -293,7 +326,90 @@ jobs:
           node-version: '26'
           package-manager-cache: false
       - name: pinned UI test tooling
-        if: startsWith(matrix.shard, 'others') || startsWith(matrix.shard, 'cmd-') || startsWith(matrix.shard, 'ui-')
+        working-directory: internal/ui/web
+        shell: bash
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node -e "require('./node_modules/esbuild').transformSync('')"
+      - name: client (native macOS partition ${{ matrix.partition }} of 2)
+        shell: bash
+        env:
+          AGENTNET_TEST_COUNT: ${{ inputs.test_count || '1' }}
+          AGENTNET_NATIVE_PARTITION: ${{ matrix.partition }}
+        run: bash scripts/native-client-shard.sh "$AGENTNET_NATIVE_PARTITION" 2
+  # The race suite on Linux, split over parallel runners. race-build compiles
+  # internal/client's race test binary once; race-client runs it in 28
+  # shards (scripts/race-shard.sh assigns tests by measured weight). race runs
+  # every other package as pkgs, cmd-0, cmd-1, ui-0, ui-1 and ui-2, together
+  # exactly "others". Focused dispatch (race_shards) runs only the named
+  # shards, all in race, each client shard compiling its own binary, and
+  # retains passing evidence of the rest.
+  race-build:
+    if: ${{ !inputs.windows_task_probe && !inputs.platform_only && !inputs.windows_client_partitions && !inputs.race_shards && !inputs.test_packages && !inputs.test_run }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: compile the internal/client race test binary
+        run: go test -race -c -o client.test ./internal/client
+      - uses: actions/upload-artifact@v4
+        with:
+          name: race-client-test
+          path: client.test
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+  race-client:
+    needs: race-build
+    name: race (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [client-0, client-1, client-2, client-3, client-4, client-5, client-6, client-7, client-8, client-9, client-10, client-11, client-12, client-13, client-14, client-15, client-16, client-17, client-18, client-19, client-20, client-21, client-22, client-23, client-24, client-25, client-26, client-27]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: race-client-test
+          path: ${{ runner.temp }}/race-client
+      - name: race (${{ matrix.shard }})
+        env:
+          AGENTNET_RACE_SHARD: ${{ matrix.shard }}
+          AGENTNET_RACE_CLIENT_BIN: ${{ runner.temp }}/race-client/client.test
+        run: |
+          chmod +x "$AGENTNET_RACE_CLIENT_BIN"
+          scripts/race-shard.sh "$AGENTNET_RACE_SHARD" 28
+  race:
+    if: ${{ !inputs.windows_task_probe && !inputs.platform_only && !inputs.windows_client_partitions && (inputs.race_shards || (!inputs.test_packages && !inputs.test_run)) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.race_shards || '["pkgs","cmd-0","cmd-1","ui-0","ui-1","ui-2"]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # UI wire compatibility runs the actual published browser parser.
+          fetch-depth: ${{ !startsWith(matrix.shard, 'client-') && '0' || '1' }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: pinned UI test tooling
+        if: ${{ !startsWith(matrix.shard, 'client-') }}
         working-directory: internal/ui/web
         shell: bash
         run: |
@@ -303,8 +419,9 @@ jobs:
         env:
           AGENTNET_RACE_SHARD: ${{ matrix.shard }}
         run: scripts/race-shard.sh "$AGENTNET_RACE_SHARD" 28
+      # Exactly one owner: ui-1.
       - name: browser storage (real IndexedDB, headless)
-        if: matrix.shard == 'others' || matrix.shard == 'others-0' || matrix.shard == 'ui-1'
+        if: matrix.shard == 'ui-1'
         shell: bash
         run: |
           export AGENTNET_CHROME="$(command -v google-chrome-stable || command -v google-chrome || command -v chromium)"
