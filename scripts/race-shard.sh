@@ -17,6 +17,13 @@
 # assigned longest-first to the least-loaded shard (LPT) by the weights in
 # scripts/race-client-weights.tsv. Every shard derives the whole assignment and
 # fails unless each listed test is assigned exactly once.
+# Each shard then runs its tests as two concurrent processes of that one
+# binary: the shard's tests split longest-first into two halves by the same
+# weights (equal weights alternate), each process with its own outer deadline,
+# 600-second bound and log. The guard also proves the halves of every shard are
+# disjoint and together exactly that shard's tests. Both processes are waited
+# for; either failing fails the shard, and both logs are printed in full.
+# Without GNU timeout (stock macOS) a shard runs serially through go test.
 #
 # The mixed-version tests (TestMixedVersion, TestTopicStateActualOldWriterBacklog)
 # do not run under race: the native jobs run them on all three OSes and Linux
@@ -69,7 +76,8 @@ run_pkgs() {
 }
 
 run_client() {
-	local k=$1 n=$2 bin=${AGENTNET_RACE_CLIENT_BIN:-} pkg list assignment problems tests pattern watchdog direct=1
+	local k=$1 n=$2 bin=${AGENTNET_RACE_CLIENT_BIN:-} pkg list assignment halves problems tests pattern watchdog direct=1 h failed=0
+	local -a pids=() statuses=() counts=()
 	# The prebuilt binary needs an outer watchdog (GNU timeout). Where there is
 	# none (stock macOS), go test lists and runs instead, with its own deadline.
 	if ! command -v timeout >/dev/null; then
@@ -77,10 +85,12 @@ run_client() {
 		echo "race client: no timeout command; running through go test" >&2
 	fi
 	if (( direct )); then
+		# One scratch directory (global, for the EXIT trap): the binary when
+		# none is given, and the two processes' logs.
+		race_client_work=$(mktemp -d)
+		trap 'rm -rf -- "$race_client_work"' EXIT
 		if [ -z "$bin" ]; then
-			build_dir=$(mktemp -d)
-			trap 'rm -rf -- "$build_dir"' EXIT
-			bin=$build_dir/client.test
+			bin=$race_client_work/client.test
 			go test -race -c -o "$bin" ./internal/client
 		fi
 		[[ $bin = /* ]] || bin=$PWD/$bin
@@ -118,8 +128,21 @@ run_client() {
 			load[best]+=$1
 			print best "\t" $2
 		}')
+	# Each shard's tests in two halves (shard, half, name): heaviest first to
+	# the lighter half of its shard, ties to half 0, so equal weights alternate.
+	halves=$(awk -F'\t' '
+		NR==FNR { if ($0 !~ /^#/ && NF==2) w[$1]=$2; next }
+		{ print (($2 in w) ? w[$2] : 10000) "\t" $1 "\t" $2 }' scripts/race-client-weights.tsv - <<<"$assignment" |
+		LC_ALL=C sort -t$'\t' -k1,1nr -k3,3 |
+		awk -F'\t' '{
+			h = (load[$2, 1]+0 < load[$2, 0]+0) ? 1 : 0
+			load[$2, h] += $1
+			print $2 "\t" h "\t" $3
+		}')
 	# Exactly one shard per listed test: no name listed or assigned twice,
 	# the assigned names are the listed names, every shard index in range.
+	# Exactly one half per assigned test: no name halved twice, every half 0
+	# or 1, and the halves of each shard are exactly that shard's tests.
 	problems=$(
 		LC_ALL=C sort <<<"$list" | uniq -d | sed 's/^/listed twice: /'
 		cut -f2 <<<"$assignment" | LC_ALL=C sort | uniq -d | sed 's/^/assigned twice: /'
@@ -127,9 +150,14 @@ run_client() {
 		if [ "$(cut -f2 <<<"$assignment" | LC_ALL=C sort)" != "$(LC_ALL=C sort <<<"$list")" ]; then
 			echo "assigned names differ from listed names"
 		fi
+		cut -f3 <<<"$halves" | LC_ALL=C sort | uniq -d | sed 's/^/halved twice: /'
+		awk -F'\t' '$2 !~ /^[01]$/ { print "half out of range: " $0 }' <<<"$halves"
+		if [ "$(cut -f1,3 <<<"$halves" | LC_ALL=C sort)" != "$(LC_ALL=C sort <<<"$assignment")" ]; then
+			echo "halves differ from the shard assignment"
+		fi
 	)
 	if [ -n "$problems" ]; then
-		echo "client assignment over $n shards is not exactly one shard per listed test:" >&2
+		echo "client assignment over $n shards is not exactly one shard and one half per listed test:" >&2
 		echo "$problems" >&2
 		exit 1
 	fi
@@ -139,16 +167,44 @@ run_client() {
 		return
 	fi
 	echo "shard client-$k of $n: $(wc -l <<<"$tests") of $(wc -l <<<"$list") tests, $(awk -F'\t' 'NR==FNR { if ($0 !~ /^#/ && NF==2) w[$1]=$2; next } { s += ($0 in w) ? w[$0] : 10000 } END { printf "%d", s/1000 }' scripts/race-client-weights.tsv - <<<"$tests") s by weight"
-	pattern="^($(paste -sd'|' - <<<"$tests"))\$"
 	# As go test -race -json -count=1 -timeout 600s would run it: in the
 	# package directory, stdin empty, $GOROOT/bin on PATH, under the outer
 	# deadline, with test2json's events. Client stores start from a
 	# copy of the fresh schema and say how many (internal/client/freshschema_test.go).
-	if (( direct )); then
-		(cd internal/client && AGENTNET_TEST_SCHEMA_IMAGE=1 go tool test2json -t -p "$pkg" \
-			"${watchdog[@]}" "$bin" -test.v=test2json -test.paniconexit0 -test.count=1 -test.timeout=600s -test.run "$pattern" </dev/null)
-	else
+	if (( ! direct )); then
+		pattern="^($(paste -sd'|' - <<<"$tests"))\$"
 		AGENTNET_TEST_SCHEMA_IMAGE=1 go test -race -json -count=1 -timeout 600s -run "$pattern" ./internal/client
+		return
+	fi
+	# Two concurrent processes, one per half, each with its own outer deadline,
+	# 600-second bound and log; an empty half (a one-test shard) does not run.
+	for h in 0 1; do
+		tests=$(awk -F'\t' -v k="$k" -v h="$h" '$1==k && $2==h {print $3}' <<<"$halves")
+		counts[h]=0
+		[ -n "$tests" ] || continue
+		counts[h]=$(wc -l <<<"$tests")
+		echo "client-$k process $((h + 1)) of 2: ${counts[h]} tests, $(awk -F'\t' 'NR==FNR { if ($0 !~ /^#/ && NF==2) w[$1]=$2; next } { s += ($0 in w) ? w[$0] : 10000 } END { printf "%d", s/1000 }' scripts/race-client-weights.tsv - <<<"$tests") s by weight"
+		pattern="^($(paste -sd'|' - <<<"$tests"))\$"
+		(cd internal/client && AGENTNET_TEST_SCHEMA_IMAGE=1 go tool test2json -t -p "$pkg" \
+			"${watchdog[@]}" "$bin" -test.v=test2json -test.paniconexit0 -test.count=1 -test.timeout=600s -test.run "$pattern" \
+			</dev/null >"$race_client_work/process-$h.log" 2>&1) &
+		pids[h]=$!
+	done
+	# Wait for both, whatever the first one did; then both logs in full.
+	for h in 0 1; do
+		statuses[h]=0
+		[ -n "${pids[h]:-}" ] || continue
+		wait "${pids[h]}" || statuses[h]=$?
+	done
+	for h in 0 1; do
+		[ -n "${pids[h]:-}" ] || continue
+		echo "=== client-$k process $((h + 1)) of 2: ${counts[h]} tests, exit status ${statuses[h]} ==="
+		cat "$race_client_work/process-$h.log"
+		(( statuses[h] == 0 )) || failed=${statuses[h]}
+	done
+	if (( failed )); then
+		echo "client-$k of $n failed: process 1 exit status ${statuses[0]}, process 2 exit status ${statuses[1]}" >&2
+		exit "$failed"
 	fi
 }
 

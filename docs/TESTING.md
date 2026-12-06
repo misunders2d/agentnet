@@ -53,6 +53,13 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
   measured weights in `scripts/race-client-weights.tsv` (refresh them from
   recent main runs when a shard nears the bound). Every shard derives the
   whole assignment and fails unless each listed test has exactly one shard.
+  Each shard then runs as two concurrent processes of that binary (trial,
+  December 6, 2026): its tests split longest-first into two halves by the same
+  weights, each process with its own 600-second bound, outer deadline and
+  log. The same guard fails unless the halves of every shard are disjoint and
+  together exactly that shard's tests. Both processes are waited for, either
+  failing fails the shard, and both logs print in full afterwards. Without
+  GNU `timeout` (stock macOS) a shard runs serially through `go test`.
   CI's race-build job compiles that binary once for the 28 race-client jobs
   (kept 30 days, so a failed shard can be rerun); the race job runs `pkgs`,
   `cmd-0`, `cmd-1`, `ui-0`, `ui-1` and `ui-2` as parallel jobs, together

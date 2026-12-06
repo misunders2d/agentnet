@@ -364,7 +364,8 @@ jobs:
         run: bash scripts/native-client-shard.sh "$AGENTNET_NATIVE_PARTITION" 2
   # The race suite on Linux, split over parallel runners. race-build compiles
   # internal/client's race test binary once; race-client runs it in 28
-  # shards (scripts/race-shard.sh assigns tests by measured weight). race runs
+  # shards (scripts/race-shard.sh assigns tests by measured weight), each as
+  # two concurrent processes over disjoint halves of the shard. race runs
   # every other package as pkgs, cmd-0, cmd-1, ui-0, ui-1 and ui-2, together
   # exactly "others". Focused dispatch (race_shards) runs only the named
   # shards, all in race, each client shard compiling its own binary, and
