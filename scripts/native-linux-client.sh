@@ -72,7 +72,8 @@ problems=$(
 		elif [[ $name == TestMain ]]; then
 			tests[$f]=1
 			echo "$f: TestMain in a file built only on Linux or in one Linux build changes every test; decide it separately"
-		elif grep -qxF "$name" <<<"$inventory"; then
+		elif [[ $f == *_test.go ]] && grep -qxF "$name" <<<"$inventory"; then
+			# Only test files declare tests; a production function may share a test's name.
 			tests[$f]=1
 			if grep -qxF "$f" <<<"$linux_only" && ! grep -qxF "$name" <<<"$list"; then
 				echo "in $f, built only on Linux, and not listed: $name"
