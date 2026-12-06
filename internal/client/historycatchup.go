@@ -60,6 +60,15 @@ type historyCatchupWork struct {
 	historySeeds atomic.Int64
 }
 
+// restartSweeps forgets every deferred sweep's place and asks each held
+// conflict for one more try: new evidence may end it beyond its two rows.
+func (w *historyCatchupWork) restartSweeps() {
+	w.historyDeferred = nil
+	for _, held := range w.historyHeld {
+		held.retry = true
+	}
+}
+
 var errHistoryCatchupConflict = errors.New("history logical source differs from its queued copy")
 
 // historyLedgerConflict is a retained-ledger conflict: the ledger already
@@ -72,6 +81,15 @@ type historyLedgerConflict struct {
 	conv, author, lid string
 	ledger, source    string // the retained and the current copy hash
 	dir, id, row      string
+	// retry: an evidence restart (restartDeferredHistory) asks for one more
+	// try, since a copy's hash can depend on rows besides its source (under
+	// convWork.mu). repeat: that try met the very same conflict again, so it
+	// is held again without another log line.
+	retry, repeat bool
+}
+
+func (c *historyLedgerConflict) same(o *historyLedgerConflict) bool {
+	return o != nil && c.dir == o.dir && c.id == o.id && c.row == o.row && c.conv == o.conv && c.author == o.author && c.lid == o.lid && c.ledger == o.ledger && c.source == o.source
 }
 
 func (c *historyLedgerConflict) Error() string {
@@ -454,13 +472,15 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 	}
 	sweep, knownWake := a.convWork.historyDeferred[dev.Fingerprint()]
 	held := a.convWork.historyHeld[dev.Fingerprint()]
+	retry := held != nil && held.retry
 	a.convWork.mu.Unlock()
 	if repairSeeded {
 		sweep, knownWake = historyDeferredScan{}, false
 	}
-	if held != nil && !repairSeeded {
+	if held != nil && !repairSeeded && !retry {
 		// Held at a retained-ledger conflict: nothing is reseeded, staged or
-		// copied until its source row or ledger entry changes.
+		// copied until its source row or ledger entry changes, or an evidence
+		// restart asks for one more try.
 		changed, e := a.historyConflictChanged(dev, held)
 		if e != nil {
 			return false, e
@@ -922,6 +942,7 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			if c := heldHistoryConflict(e); c != nil {
 				// Hold this device's page at the exact source: the ledger,
 				// cursor and deferred refs stay as they are (historyStep logs it).
+				c.repeat = c.same(held)
 				a.convWork.mu.Lock()
 				a.convWork.historyHeld[dev.Fingerprint()] = c
 				a.convWork.mu.Unlock()

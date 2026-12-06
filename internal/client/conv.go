@@ -2303,7 +2303,7 @@ func (a *Agent) restartDeferredHistory(now time.Time) bool {
 		a.kickAfter(left)
 		return false
 	}
-	w.historyDeferred = nil
+	w.restartSweeps()
 	w.sweepPending = false
 	w.sweepRestarted = now
 	return true

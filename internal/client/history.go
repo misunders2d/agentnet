@@ -750,9 +750,11 @@ func (a *Agent) historyStep(ctx context.Context) (more bool) {
 		}
 
 		if c := heldHistoryConflict(err); c != nil {
-			// Held, not retried: only a change to that source row or its
-			// ledger entry, checked first on later turns, resumes this device.
-			a.Logf("history for %s: held: %v; resumes when that source or its retained copy changes", j.device, c)
+			// Held, not retried on this wake: a change to that source row or
+			// its ledger entry, or an evidence restart, tries it again.
+			if !c.repeat {
+				a.Logf("history for %s: held: %v; resumes when that source or its retained copy changes", j.device, c)
+			}
 			continue
 		}
 		if err != nil {

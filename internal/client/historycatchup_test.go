@@ -236,9 +236,10 @@ func TestHistoryCatchupExpiredCopyAndConflictingSource(t *testing.T) {
 	if got := len(historyCopiedItems(t, a, phone)); got != 2 {
 		t.Fatalf("conflict queued another copy: %d", got)
 	}
-	// The conflict holds at its exact source; unchanged wakes, an evidence
-	// wake among them, neither reseed the deferred refs, nor copy, nor mark
-	// history due again, and ledger, cursor and deferred refs stay put.
+	// The conflict holds at its exact source; unchanged wakes neither reseed
+	// the deferred refs, nor copy, nor mark history due again, and ledger,
+	// cursor and deferred refs stay put. An evidence restart tries once more
+	// (one reseed), meets the same conflict and holds again, quietly.
 	held := a.convWork.historyHeld[phone.Self().Fingerprint()]
 	if held == nil || held.dir != "in" || held.id != ids[0] {
 		t.Fatalf("conflict not held at its exact source: %+v", held)
@@ -252,9 +253,12 @@ func TestHistoryCatchupExpiredCopyAndConflictingSource(t *testing.T) {
 		return out
 	}
 	kept, seeds := state(), a.convWork.historySeeds.Load()
-	for i, evidence := range []bool{false, true, false} {
+	for i, evidence := range []bool{false, true, false, false} {
 		if evidence {
-			a.convWork.historyDeferred = nil
+			a.convWork.mu.Lock()
+			a.convWork.restartSweeps()
+			a.convWork.mu.Unlock()
+			seeds++
 		}
 		a.convWork.take()
 		if more := a.stepByHand(tctx(t)); more {
@@ -268,6 +272,10 @@ func TestHistoryCatchupExpiredCopyAndConflictingSource(t *testing.T) {
 		}
 		if got := state(); got != kept {
 			t.Fatalf("wake %d: held conflict changed ledger, cursor or deferred refs:\n%s\n%s", i, kept, got)
+		}
+		again := a.convWork.historyHeld[phone.Self().Fingerprint()]
+		if again == nil || again.retry || evidence && !again.repeat {
+			t.Fatalf("wake %d: not held again quietly: %+v", i, again)
 		}
 	}
 	if got := len(historyCopiedItems(t, a, phone)); got != 2 {
