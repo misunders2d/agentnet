@@ -178,6 +178,14 @@ func TestAppUnreadCoalescingReplacementReentryAndClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	// The values below are set by hand. OpenApp started the Session lane's
+	// own unread refresh, which on a loaded runner can land later and write
+	// the real total over them. Retire that hook: a refresh started for its
+	// generation is then discarded, and the lane starts no other.
+	a.session.mu.Lock()
+	a.session.contentGeneration++
+	a.session.content = func(uint64, uint64) {}
+	a.session.mu.Unlock()
 	entered, release := make(chan struct{}), make(chan struct{})
 	var oldCalls atomic.Int32
 	a.SetUnreadSink(unreadFunc(func(int64, bool) {
