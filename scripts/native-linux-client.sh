@@ -8,7 +8,10 @@
 #   - every test in a file the native Linux build compiles but the macOS and
 #     Windows builds do not is listed;
 #   - no file in only one of the two Linux builds, or in Linux's alone,
-#     declares init() (it would change every test, not some).
+#     declares init() or TestMain (either changes every test, not some), and no such
+#     _test.go file declares helpers without a test.
+# Files come from go list (all of the package's file kinds), declarations from
+# Go's parser (scripts/nativelinuxdecls); the test binaries stay the inventory.
 # --check stops after the checks. Never raise the 1800s bound.
 # Usage: bash scripts/native-linux-client.sh [--check]
 set -euo pipefail
@@ -32,27 +35,41 @@ list=$(sorted <<<"$list")
 tests_of() { go test "$@" -list '.*' ./internal/client | grep -E '^Test' | sorted; }
 native=$(tests_of)
 race=$(tests_of -race)
-files_of() { go list "$@" -f '{{range .GoFiles}}{{println .}}{{end}}{{range .TestGoFiles}}{{println .}}{{end}}' ./internal/client | sorted; }
+# Every file go test compiles for the package: its own, cgo, in-package and
+# external (client_test) test files.
+files_of() {
+	go list "$@" -f '{{range .GoFiles}}{{println .}}{{end}}{{range .CgoFiles}}{{println .}}{{end}}{{range .TestGoFiles}}{{println .}}{{end}}{{range .XTestGoFiles}}{{println .}}{{end}}' ./internal/client | sorted
+}
 native_files=$(files_of)
 race_files=$(files_of -race)
-darwin_files=$(GOOS=darwin CGO_ENABLED=1 files_of)
-windows_files=$(GOOS=windows CGO_ENABLED=1 files_of)
+# The other systems as their CI runners build them: macos-latest is arm64,
+# windows-latest amd64; both have a C compiler, so cgo is on.
+darwin_files=$(GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 files_of)
+windows_files=$(GOOS=windows GOARCH=amd64 CGO_ENABLED=1 files_of)
+linux_only=$(LC_ALL=C comm -23 <(cat <<<"$native_files") <(sorted <<<"$darwin_files"$'\n'"$windows_files"))
+one_build=$(LC_ALL=C comm -3 <(cat <<<"$native_files") <(cat <<<"$race_files") | tr -d '\t')
+varying=$(sorted <<<"$linux_only"$'\n'"$one_build" | sed '/^$/d')
+# Declarations in those files, from Go's parser (scripts/nativelinuxdecls).
+decls=""
+if [ -n "$varying" ]; then
+	decls=$(go run ./scripts/nativelinuxdecls $(sed 's|^|internal/client/|' <<<"$varying"))
+fi
 
 problems=$(
 	LC_ALL=C comm -23 <(cat <<<"$list") <(cat <<<"$native") | sed 's/^/not a test of the native Linux binary: /'
 	LC_ALL=C comm -23 <(cat <<<"$native") <(cat <<<"$race") | LC_ALL=C comm -23 - <(cat <<<"$list") | sed 's/^/in the native Linux binary, not the race one, and not listed: /'
-	linux_only=$(LC_ALL=C comm -23 <(cat <<<"$native_files") <(sorted <<<"$darwin_files"$'\n'"$windows_files"))
-	one_build=$(LC_ALL=C comm -3 <(cat <<<"$native_files") <(cat <<<"$race_files") | tr -d '\t')
-	for f in $linux_only; do
-		[[ $f == *_test.go ]] || continue
-		grep -oE '^func Test[A-Za-z0-9_]*\(' "internal/client/$f" | sed 's/^func //; s/($//' |
-			LC_ALL=C comm -23 <(sorted) <(cat <<<"$list") | sed "s|^|in $f, built only on Linux, and not listed: |"
-	done
-	for f in $(sorted <<<"$linux_only"$'\n'"$one_build"); do
-		if grep -qE '^func init\(\)' "internal/client/$f"; then
-			echo "$f: init() in a file built only on Linux or in one Linux build changes every test; decide it separately"
-		fi
-	done
+	while read -r kind path name; do
+		f=${path#internal/client/}
+		case $kind in
+		test)
+			if grep -qxF "$f" <<<"$linux_only" && ! grep -qxF "$name" <<<"$list"; then
+				echo "in $f, built only on Linux, and not listed: $name"
+			fi ;;
+		init) echo "$f: init() in a file built only on Linux or in one Linux build changes every test; decide it separately" ;;
+		main) echo "$f: TestMain in a file built only on Linux or in one Linux build changes every test; decide it separately" ;;
+		helpers) echo "$f: test helpers built only on Linux or in one Linux build, and no test; their callers need a decision" ;;
+		esac
+	done <<<"$decls"
 )
 if [ -n "$problems" ]; then
 	echo "scripts/native-linux-client-tests.txt does not match the builds:" >&2

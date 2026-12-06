@@ -84,8 +84,11 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
   list against the real builds: every name is a test of the native Linux
   binary; every test in that binary but not in the race one (`go test -list`
   with and without `-race`) is listed; every test in a file the Linux build
-  compiles but neither the macOS nor the Windows one does (`go list`) is
-  listed; no file in only one of those builds declares `init()`. It refuses a
+  compiles but neither the macOS (arm64) nor the Windows (amd64) one does is
+  listed; no file in only one of those builds declares `init()` or `TestMain`,
+  or is a test file with helpers and no test. Files come from `go list` (Go,
+  cgo, test and external test files), declarations from Go's parser
+  (`scripts/nativelinuxdecls`). It refuses a
   count below 1; `--check` stops after the checks. Focused dispatch
   (`test_packages`, `test_run`) still runs the whole package there.
   `native-client-shard.sh` derives the platform's complete parent list and assigns disjoint exact-name
