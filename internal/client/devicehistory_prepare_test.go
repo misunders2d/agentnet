@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/identity"
+	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
 // deviceHistoryState is the logical outcome of history pages for one device:
@@ -45,9 +48,10 @@ func deviceHistoryState(t *testing.T, a *Agent, dev identity.Public) string {
 	return b.String()
 }
 
-// deviceHistoryInjected runs one page with change applied between its
-// prepare and its commit, and reports whether the commit had to redo it.
-func deviceHistoryInjected(t *testing.T, a *Agent, dev identity.Public, change func()) (redone bool, err error) {
+// deviceHistoryInjected runs one page with change applied after its copies
+// were sealed on the reader and before its writer transaction, and reports
+// how many copies its commit took sealed ahead and how many it sealed itself.
+func deviceHistoryInjected(t *testing.T, a *Agent, dev identity.Public, change func()) (reused, inline int, err error) {
 	t.Helper()
 	fired := 0
 	deviceHistoryPrepared = func() {
@@ -55,14 +59,14 @@ func deviceHistoryInjected(t *testing.T, a *Agent, dev identity.Public, change f
 			change()
 		}
 	}
-	deviceHistoryCommitted = func(r bool) { redone = r } // ours commits last
+	deviceHistoryCommitted = func(r, i int) { reused, inline = r, i } // ours commits last
 	t.Cleanup(func() { deviceHistoryPrepared, deviceHistoryCommitted = nil, nil })
 	_, err = a.deviceHistoryPage(dev)
 	deviceHistoryPrepared, deviceHistoryCommitted = nil, nil
 	if fired == 0 {
 		t.Fatal("page never reached its commit")
 	}
-	return redone, err
+	return reused, inline, err
 }
 
 func TestDeviceHistoryPrepareRevocation(t *testing.T) {
@@ -71,7 +75,7 @@ func TestDeviceHistoryPrepareRevocation(t *testing.T) {
 			w, phone, _ := deviceHistoryHoldFixture(t, 6)
 			a := w.alice
 			before := deviceHistoryState(t, a, phone.Self())
-			_, err := deviceHistoryInjected(t, a, phone.Self(), func() {
+			_, _, err := deviceHistoryInjected(t, a, phone.Self(), func() {
 				var e error
 				if mode == "revoked" {
 					_, e = a.store.db.Exec(`INSERT INTO config(k,v) VALUES(?,?)`, revokedDevicePrefix+phone.Address+"/"+phone.Self().Fingerprint(), phone.Address)
@@ -97,7 +101,7 @@ func TestDeviceHistoryPrepareErasure(t *testing.T) {
 	w, phone, ids := deviceHistoryHoldFixture(t, 6)
 	a := w.alice
 	erased := map[string]bool{ids[2]: true, ids[3]: true} // one sent, one received
-	redone, err := deviceHistoryInjected(t, a, phone.Self(), func() {
+	_, _, err := deviceHistoryInjected(t, a, phone.Self(), func() {
 		tx, e := a.store.db.Begin()
 		if e != nil {
 			t.Error(e)
@@ -118,8 +122,8 @@ func TestDeviceHistoryPrepareErasure(t *testing.T) {
 			t.Error(e)
 		}
 	})
-	if err != nil || !redone {
-		t.Fatalf("erasure before commit: redone=%v %v", redone, err)
+	if err != nil {
+		t.Fatalf("erasure before commit: %v", err)
 	}
 	got := deviceHistoryState(t, a, phone.Self())
 	for _, id := range ids {
@@ -139,7 +143,7 @@ func TestDeviceHistoryPrepareCursorMoved(t *testing.T) {
 			a := w.alice
 			dev := phone.Self()
 			var reference string
-			redone, err := deviceHistoryInjected(t, a, dev, func() {
+			_, inline, err := deviceHistoryInjected(t, a, dev, func() {
 				if mode == "duplicate-page" {
 					// Another producer's whole page commits in between.
 					if _, e := a.deviceHistoryPageLocked(dev, false); e != nil {
@@ -159,8 +163,8 @@ func TestDeviceHistoryPrepareCursorMoved(t *testing.T) {
 				}
 				reference = deviceHistoryState(t, a, dev)
 			})
-			if err != nil || !redone {
-				t.Fatalf("%s before commit: redone=%v %v", mode, redone, err)
+			if err != nil || inline != 0 {
+				t.Fatalf("%s before commit: %d sealed in the writer, %v", mode, inline, err)
 			}
 			got := deviceHistoryState(t, a, dev)
 			if got != reference {
@@ -177,47 +181,47 @@ func TestDeviceHistoryPrepareCursorMoved(t *testing.T) {
 	}
 }
 
-// Without a change in between, the page commits what it prepared.
+// Without a change in between, the page queues every copy sealed ahead.
 func TestDeviceHistoryPrepareUnchanged(t *testing.T) {
 	w, phone, ids := deviceHistoryHoldFixture(t, 6)
 	a := w.alice
-	redone, err := deviceHistoryInjected(t, a, phone.Self(), func() {})
-	if err != nil || redone {
-		t.Fatalf("unchanged page: redone=%v %v", redone, err)
+	reused, inline, err := deviceHistoryInjected(t, a, phone.Self(), func() {})
+	if err != nil || reused != len(ids) || inline != 0 {
+		t.Fatalf("unchanged page: %d reused, %d sealed in the writer, %v", reused, inline, err)
 	}
 	if got := deviceHistoryState(t, a, phone.Self()); !strings.Contains(got, fmt.Sprintf("carriers [%d]", len(ids))) {
 		t.Fatalf("unchanged page:\n%s", got)
 	}
 }
 
-// Any change of the own person or a revocation, even of another device,
-// redoes the page in the writer; the result is the unchanged page's.
+// A change of the own person or a revocation of another device leaves the
+// page's result the unchanged page's.
 func TestDeviceHistoryPrepareContinuityChanged(t *testing.T) {
 	w, phone, ids := deviceHistoryHoldFixture(t, 6)
 	a := w.alice
-	redone, err := deviceHistoryInjected(t, a, phone.Self(), func() {
+	_, _, err := deviceHistoryInjected(t, a, phone.Self(), func() {
 		if _, e := a.store.db.Exec(`INSERT INTO config(k,v) VALUES(?,?)`, revokedDevicePrefix+"admin/elsewhere/"+w.bob.Self().Fingerprint(), "admin/elsewhere"); e != nil {
 			t.Error(e)
 		}
 	})
-	if err != nil || !redone {
-		t.Fatalf("continuity change before commit: redone=%v %v", redone, err)
+	if err != nil {
+		t.Fatalf("continuity change before commit: %v", err)
 	}
 	if got := deviceHistoryState(t, a, phone.Self()); !strings.Contains(got, fmt.Sprintf("carriers [%d]", len(ids))) {
 		t.Fatalf("after continuity change:\n%s", got)
 	}
 }
 
-// Each half of an erasure alone redoes the page: the tombstone with its
+// Each half of an erasure alone decides the page: the tombstone with its
 // text kept for unfinished work copies nothing, and blanked text is never
-// sent as it read before.
+// sent as it was sealed ahead.
 func TestDeviceHistoryPrepareErasureParts(t *testing.T) {
 	for _, mode := range []string{"tombstone", "blanked"} {
 		t.Run(mode, func(t *testing.T) {
 			w, phone, ids := deviceHistoryHoldFixture(t, 6)
 			a := w.alice
 			id := ids[2] // sent
-			redone, err := deviceHistoryInjected(t, a, phone.Self(), func() {
+			_, inline, err := deviceHistoryInjected(t, a, phone.Self(), func() {
 				var e error
 				if mode == "tombstone" {
 					_, e = a.store.db.Exec(`INSERT INTO conv_erased(conv,key,lid,deletion,shared) VALUES('',?,?,'test-deletion',0)`, a.Self().Fingerprint(), id)
@@ -228,8 +232,8 @@ func TestDeviceHistoryPrepareErasureParts(t *testing.T) {
 					t.Error(e)
 				}
 			})
-			if err != nil || !redone {
-				t.Fatalf("%s before commit: redone=%v %v", mode, redone, err)
+			if err != nil {
+				t.Fatalf("%s before commit: %v", mode, err)
 			}
 			got := deviceHistoryState(t, a, phone.Self())
 			var hash string
@@ -248,9 +252,89 @@ func TestDeviceHistoryPrepareErasureParts(t *testing.T) {
 				}
 			case se != nil:
 				t.Fatal(se)
-			case e != nil || hash != deviceHistoryHash(src):
-				t.Fatalf("copy of blanked original differs from it now (%v):\n%s", e, got)
+			case e != nil || hash != deviceHistoryHash(src) || inline != 1:
+				t.Fatalf("copy of blanked original differs from it now (%v, %d sealed in the writer):\n%s", e, inline, got)
 			}
 		})
+	}
+}
+
+// The original's own direct recipient missed it while the page ran: its
+// send state turned expired before the commit. The page copies it and
+// clears its pending row, as one transaction does.
+func TestDeviceHistoryPrepareRecipientExpired(t *testing.T) {
+	w, phone, _ := deviceHistoryHoldFixture(t, 0)
+	a := w.alice
+	sent, err := a.SendMessage(tctx(t), Outgoing{To: phone.Address, Kind: envelope.KindQuestion, Body: "to the phone itself"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.store.db.Exec(`UPDATE outbox SET state=? WHERE id=?`, protocol.StateCustody, sent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = deviceHistoryInjected(t, a, phone.Self(), func() {
+		if _, e := a.store.db.Exec(`UPDATE outbox SET state=? WHERE id=?`, protocol.StateExpired, sent.ID); e != nil {
+			t.Error(e)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := deviceHistoryState(t, a, phone.Self())
+	if !strings.Contains(got, "carriers [1]") || strings.Contains(got, "pending") {
+		t.Fatalf("expired original after its page:\n%s", got)
+	}
+}
+
+// A reply's original arrives while the page runs: the page copies the
+// original first and then the reply, as one transaction does.
+func TestDeviceHistoryPrepareLateParent(t *testing.T) {
+	w, phone, _ := deviceHistoryHoldFixture(t, 0)
+	a := w.alice
+	key, err := w.bob.sendKey(tctx(t), a.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipient, err := key.Recipient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct := func(body, replyTo string) envelope.Envelope {
+		in := envelope.Inner{ID: protocol.NewID(), From: w.bob.Address, To: a.Address, TS: time.Now().Unix(), Kind: envelope.KindMessage, Body: body, ReplyTo: replyTo}
+		env, err := envelope.Seal(in, w.bob.id.Sign, recipient)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return env
+	}
+	parent := direct("the original", "")
+	child := direct("its reply", parent.ID)
+	if err := a.verifyAndStore(tctx(t), child); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = deviceHistoryInjected(t, a, phone.Self(), func() {
+		if e := a.verifyAndStore(tctx(t), parent); e != nil {
+			t.Error(e)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := a.store.db.Query(`SELECT c.id FROM device_history_copies c JOIN outbox o ON o.id=c.carrier WHERE c.recipient_fp=? ORDER BY o.rowid`, phone.Self().Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var order []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		order = append(order, id)
+	}
+	if err = rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(order) != 2 || order[0] != parent.ID || order[1] != child.ID {
+		t.Fatalf("copies %v, want the original %s then its reply %s:\n%s", order, parent.ID, child.ID, deviceHistoryState(t, a, phone.Self()))
 	}
 }

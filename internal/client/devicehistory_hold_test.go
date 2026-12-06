@@ -73,12 +73,8 @@ func TestDeviceHistoryWriterHoldTiming(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	}()
-	redone := 0
-	deviceHistoryCommitted = func(r bool) {
-		if r {
-			redone++
-		}
-	}
+	inline := 0
+	deviceHistoryCommitted = func(_, sealed int) { inline += sealed }
 	t.Cleanup(func() { deviceHistoryCommitted = nil })
 	var pages []time.Duration
 	var waits []time.Duration
@@ -114,8 +110,8 @@ func TestDeviceHistoryWriterHoldTiming(t *testing.T) {
 	if copied != len(ids) {
 		t.Fatalf("copied %d of %d originals", copied, len(ids))
 	}
-	if redone != 0 {
-		t.Fatalf("%d of %d pages were prepared again in the writer: not the measured path", redone, len(pages))
+	if inline != 0 {
+		t.Fatalf("%d copies were sealed in the writer: not the measured path", inline)
 	}
 	var sumPage, sumWait, maxPage, maxWait time.Duration
 	for i := range pages {

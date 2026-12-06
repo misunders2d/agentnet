@@ -215,9 +215,7 @@ func deviceHistoryRequestDirection(from, to, peer string) string {
 	return "out"
 }
 
-// views holds the metadata a history page wrote earlier but has not stored
-// yet (storage/id: peer, direction); admission passes nil.
-func (a *Agent) deviceHistoryProjection(q dbq, r *deviceHistoryRow, person string, views map[string][2]string) error {
+func (a *Agent) deviceHistoryProjection(q dbq, r *deviceHistoryRow, person string) error {
 	fromOwn, err := deviceHistoryHuman(q, person, r.item.From, r.item.FromKey)
 	if err != nil {
 		return err
@@ -246,11 +244,7 @@ func (a *Agent) deviceHistoryProjection(q dbq, r *deviceHistoryRow, person strin
 			return e
 		}
 		var peer, dir string
-		if v, ok := views[parent.storage+"/"+ref]; ok {
-			peer, dir, err = v[0], v[1], nil
-		} else {
-			err = q.QueryRow(`SELECT peer,direction FROM device_history_rows WHERE id=? AND storage=?`, ref, parent.storage).Scan(&peer, &dir)
-		}
+		err = q.QueryRow(`SELECT peer,direction FROM device_history_rows WHERE id=? AND storage=?`, ref, parent.storage).Scan(&peer, &dir)
 		if err == nil {
 			r.peer = peer
 			if r.item.Kind == envelope.KindQuestion || r.item.Kind == envelope.KindTask {
@@ -270,25 +264,17 @@ func (a *Agent) deviceHistoryProjection(q dbq, r *deviceHistoryRow, person strin
 	return nil
 }
 
-// deviceHistoryStoredView is the peer and direction storeDeviceHistoryMetadata
-// stores for r. A local original keeps its transport peer. History projects a
-// different device's view only for imported replicas; it never redirects
-// native replies.
-func deviceHistoryStoredView(r deviceHistoryRow) [2]string {
-	if r.storage == "out" {
-		return [2]string{r.to, "out"}
-	} else if !r.replica {
-		return [2]string{r.item.From, "in"}
-	}
-	return [2]string{r.peer, r.dir}
-}
-
 const deviceHistoryMetadataUpsert = `INSERT INTO device_history_rows(storage,id,recipient,recipient_fp,peer,direction,author_fp,hash,reply_to,at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(storage,id) DO UPDATE SET peer=excluded.peer,direction=excluded.direction`
 
 // st, when not nil, is deviceHistoryMetadataUpsert prepared (storeDB.hot).
 func storeDeviceHistoryMetadata(q *sql.Tx, r deviceHistoryRow, st *sql.Stmt) error {
-	v := deviceHistoryStoredView(r)
-	r.peer, r.dir = v[0], v[1]
+	// A local original keeps its transport peer. History projects a different
+	// device's view only for imported replicas; it never redirects native replies.
+	if r.storage == "out" {
+		r.peer, r.dir = r.to, "out"
+	} else if !r.replica {
+		r.peer, r.dir = r.item.From, "in"
+	}
 	_, err := execHot(q, st, deviceHistoryMetadataUpsert, r.storage, r.id, r.to, r.toKey, r.peer, r.dir, r.item.FromKey, deviceHistoryHash(r), r.item.ReplyTo, r.item.At/1000)
 	return err
 }
@@ -359,7 +345,7 @@ func (a *Agent) admitDeviceHistory(ctx context.Context, env envelope.Envelope, i
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if err = a.deviceHistoryProjection(tx, &r, w.Person, nil); err != nil {
+	if err = a.deviceHistoryProjection(tx, &r, w.Person); err != nil {
 		tx.Rollback()
 		if errors.Is(err, ErrGroupContextPending) {
 			return hold(reasonProof, "device history awaits its exact original request")
