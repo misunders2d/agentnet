@@ -368,8 +368,16 @@ func TestGraceEndSuspendsOpenStream(t *testing.T) {
 		// policy is covered there by TestOutdatedClientSuspendedAfterGrace.
 		t.Skip("grace-end timing on an open stream is qualified on Linux and macOS relays")
 	}
+	// Signed requests and the grace step read and write storage. Slow CI
+	// storage can outlast the 200ms left of the grace, so its timer would
+	// see an end already past, or a ping's lease would run out unacknowledged.
+	// Time advances only while this in-process Hub and its clients are idle.
+	synctest.Test(t, testGraceEndSuspendsOpenStream)
+}
+
+func testGraceEndSuspendsOpenStream(t *testing.T) {
 	h := releaseHub(t, filepath.Join(t.TempDir(), "hub"), "v1.2.0", time.Hour, 500*time.Millisecond)
-	defer h.Close()
+	t.Cleanup(func() { h.Close() }) // after the acknowledgements stop
 	alice, bob := enroll(t, h, "alice"), enroll(t, h, "bob")
 	// Pings come every 500 ms with a 1 s lease, on both streams: acknowledge
 	// each as it arrives, not only while the test reads that stream.

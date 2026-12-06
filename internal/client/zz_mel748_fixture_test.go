@@ -21,6 +21,9 @@ import (
 func TestOwnEndpointMetadataArrivesAtProductionPace(t *testing.T) {
 	w := newWorld(t, "")
 	a := w.alice
+	// Set before the daemon starts, so no wake reads the hook while it is written.
+	var fires atomic.Int32
+	a.paceClaimed = func() { fires.Add(1) }
 	stop := runAgent(t, a)
 	persons(t, a)
 	phone := linked(t, a)
@@ -99,10 +102,6 @@ func TestOwnEndpointMetadataArrivesAtProductionPace(t *testing.T) {
 	// never fired. The count, not the set wake, is observed: the sync that wake starts may
 	// set the next one (restartDeferredHistory) before any look at whether one is set.
 	// Whether that wake then reaches the sync: TestPacedWakeReachesOnlyTheCurrentRun.
-	var fires atomic.Int32
-	a.sendRetry.Lock() // paceFired reads the hook after taking this lock
-	a.paceClaimed = func() { fires.Add(1) }
-	a.sendRetry.Unlock()
 	wakeFires := func(what string, after int32) {
 		t.Helper()
 		for limit := time.Now().Add(20 * time.Second); fires.Load() <= after; time.Sleep(time.Millisecond) {

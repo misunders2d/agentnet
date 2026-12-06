@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -305,25 +304,12 @@ func cursorHandover(t *testing.T, a *Agent, parent job, ref envelope.Ref) func(b
 		if _, err := a.QueueRequestFollowup(tctx(t), RequestFollowup{Conv: parent.Conv, Ref: ref, ID: id, Body: "Review the current authorized evidence"}); err != nil {
 			t.Fatal(err)
 		}
-		// Wait for the handover itself, or for an outcome that rules it out:
-		// the watcher ended, or the correction settled without one. Staging
-		// its files (a claimed correction stays running) may take seconds on
-		// a slow disk; that is no failure.
 		var m map[string]any
-		for m == nil {
-			_, changed := a.Changed()
-			if state, err := a.store.jobState(id); err != nil || slices.Contains([]string{stateSteered, stateNeedHuman, stateAnswered, stateJobFailed, stateCancelled, stateNotRun}, state) {
-				t.Fatalf("no owned native handover: context=%v correction=%s read=%v", ctx.Err(), state, err)
-			}
-			select {
-			case m = <-messages:
-			case <-done:
-				state, err := a.store.jobState(id)
-				t.Fatalf("no owned native handover: watcher ended, correction=%s read=%v", state, err)
-			case <-changed:
-			case <-ctx.Done():
-				t.Fatalf("no owned native handover: context=%v", ctx.Err())
-			}
+		select {
+		case m = <-messages:
+		case <-time.After(3 * time.Second):
+			state, err := a.store.jobState(id)
+			t.Fatalf("no owned native handover: context=%v correction=%s read=%v", ctx.Err(), state, err)
 		}
 		params := m["params"].(map[string]any)
 		if params["clientUserMessageId"] != id {

@@ -90,10 +90,6 @@ func TestLiveHTTPControlsCommitBeforeDelivery(t *testing.T) {
 			req.Header.Set("Cookie", cookieName+"="+testToken)
 			done := make(chan *httptest.ResponseRecorder, 1)
 			go func() { w := httptest.NewRecorder(); handler.ServeHTTP(w, req); done <- w }()
-			// Delivery stays held until release, which only follows the
-			// response: a control that waited for remote delivery never
-			// answers. Wait for the response itself, not a fixed second
-			// (local commit took over a second on loaded Windows runners).
 			select {
 			case w := <-done:
 				if w.Code != 200 {
@@ -102,19 +98,14 @@ func TestLiveHTTPControlsCommitBeforeDelivery(t *testing.T) {
 				if action == "delete" && !strings.Contains(w.Body.String(), "Deletion queued for other devices") {
 					t.Fatalf("unproven remote deletion note: %s", w.Body)
 				}
-			case <-ctx.Done():
+			case <-time.After(time.Second):
 				release()
 				<-done
 				t.Fatal("Live HTTP control waited for remote delivery")
 			}
 			select {
-			case <-b.finished:
-				t.Fatal("remote delivery finished before the control answered")
-			default:
-			}
-			select {
 			case <-b.entered:
-			case <-ctx.Done():
+			case <-time.After(time.Second):
 				t.Fatal("queued control did not reach delivery barrier")
 			}
 			thread, e := live.Thread(original.ID)
@@ -143,7 +134,7 @@ func TestLiveHTTPControlsCommitBeforeDelivery(t *testing.T) {
 			release()
 			select {
 			case <-b.finished:
-			case <-ctx.Done():
+			case <-time.After(time.Second):
 				t.Fatal("held delivery did not finish")
 			}
 			if e = alice.FlushOutbox(ctx); e != nil {

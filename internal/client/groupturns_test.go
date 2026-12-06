@@ -133,6 +133,7 @@ func groupTurnsFixture(t *testing.T, beforeRun ...func(*Agent)) (*world, *Agent,
 // groupFixtureSnapshot logs each device's group context, outbox and held
 // copies for a failed fixture test, evaluating queued copies' gates read only.
 func groupFixtureSnapshot(t *testing.T, logf func(string, ...any), conv string, agents ...*Agent) {
+	groupFixtureWorkers(logf) // first: the Hub reads below can let a waiting request finish
 	for _, a := range agents {
 		current, contextErr := a.GroupContext(conv)
 		var proofHead sql.NullInt64
@@ -191,7 +192,6 @@ func groupFixtureSnapshot(t *testing.T, logf func(string, ...any), conv string, 
 			logf("%s queued %s -> %s seq=%d age=%s gate=%v error=%q", a.Address, r.sub, r.to, d.Seq, time.Since(time.Unix(r.created, 0)).Round(time.Millisecond), gate, r.why)
 		}
 	}
-	groupFixtureWorkers(logf)
 }
 
 func groupTurns(t *testing.T, a *Agent, conv string) []ConvMessage {
