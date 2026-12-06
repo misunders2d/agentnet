@@ -58,7 +58,8 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
   weights, each process with its own 600-second bound, outer deadline and
   log. The same guard fails unless the halves of every shard are disjoint and
   together exactly that shard's tests. Both processes are waited for, either
-  failing fails the shard, and both logs print in full afterwards. Without
+  failing fails the shard, and both logs print in full afterwards; an INT or
+  TERM to the shard stops both processes first. Without
   GNU `timeout` (stock macOS) a shard runs serially through `go test`.
   CI's race-build job compiles that binary once for the 28 race-client jobs
   (kept 30 days, so a failed shard can be rerun); the race job runs `pkgs`,

@@ -22,7 +22,8 @@
 # weights (equal weights alternate), each process with its own outer deadline,
 # 600-second bound and log. The guard also proves the halves of every shard are
 # disjoint and together exactly that shard's tests. Both processes are waited
-# for; either failing fails the shard, and both logs are printed in full.
+# for; either failing fails the shard, and both logs are printed in full. An
+# INT or TERM to the shard stops both processes, then prints both logs.
 # Without GNU timeout (stock macOS) a shard runs serially through go test.
 #
 # The mixed-version tests (TestMixedVersion, TestTopicStateActualOldWriterBacklog)
@@ -77,7 +78,8 @@ run_pkgs() {
 
 run_client() {
 	local k=$1 n=$2 bin=${AGENTNET_RACE_CLIENT_BIN:-} pkg list assignment halves problems tests pattern watchdog direct=1 h failed=0
-	local -a pids=() statuses=() counts=()
+	local -a pids=() statuses=(0 0) counts=() reaped=()
+	local alive
 	# The prebuilt binary needs an outer watchdog (GNU timeout). Where there is
 	# none (stock macOS), go test lists and runs instead, with its own deadline.
 	if ! command -v timeout >/dev/null; then
@@ -130,10 +132,10 @@ run_client() {
 		}')
 	# Each shard's tests in two halves (shard, half, name): heaviest first to
 	# the lighter half of its shard, ties to half 0, so equal weights alternate.
+	# The assignment is already in that order (weight, then name).
 	halves=$(awk -F'\t' '
 		NR==FNR { if ($0 !~ /^#/ && NF==2) w[$1]=$2; next }
 		{ print (($2 in w) ? w[$2] : 10000) "\t" $1 "\t" $2 }' scripts/race-client-weights.tsv - <<<"$assignment" |
-		LC_ALL=C sort -t$'\t' -k1,1nr -k3,3 |
 		awk -F'\t' '{
 			h = (load[$2, 1]+0 < load[$2, 0]+0) ? 1 : 0
 			load[$2, h] += $1
@@ -178,6 +180,11 @@ run_client() {
 	fi
 	# Two concurrent processes, one per half, each with its own outer deadline,
 	# 600-second bound and log; an empty half (a one-test shard) does not run.
+	# GNU timeout leads its own process group and records its PID, so an INT or
+	# TERM to this shard stops both halves' groups before the logs print.
+	race_client_signal=
+	trap 'race_client_signal=INT' INT
+	trap 'race_client_signal=TERM' TERM
 	for h in 0 1; do
 		tests=$(awk -F'\t' -v k="$k" -v h="$h" '$1==k && $2==h {print $3}' <<<"$halves")
 		counts[h]=0
@@ -186,22 +193,51 @@ run_client() {
 		echo "client-$k process $((h + 1)) of 2: ${counts[h]} tests, $(awk -F'\t' 'NR==FNR { if ($0 !~ /^#/ && NF==2) w[$1]=$2; next } { s += ($0 in w) ? w[$0] : 10000 } END { printf "%d", s/1000 }' scripts/race-client-weights.tsv - <<<"$tests") s by weight"
 		pattern="^($(paste -sd'|' - <<<"$tests"))\$"
 		(cd internal/client && AGENTNET_TEST_SCHEMA_IMAGE=1 go tool test2json -t -p "$pkg" \
+			bash -c 'echo $$ >"$0" && exec "$@"' "$race_client_work/process-$h.pid" \
 			"${watchdog[@]}" "$bin" -test.v=test2json -test.paniconexit0 -test.count=1 -test.timeout=600s -test.run "$pattern" \
 			</dev/null >"$race_client_work/process-$h.log" 2>&1) &
 		pids[h]=$!
 	done
-	# Wait for both, whatever the first one did; then both logs in full.
+	# Wait for both, whatever the first one did; then both logs in full. A
+	# trapped signal ends a wait early (status above 128): then TERM both
+	# watchdog groups until neither half nor group is left, and reap both.
 	for h in 0 1; do
 		statuses[h]=0
 		[ -n "${pids[h]:-}" ] || continue
 		wait "${pids[h]}" || statuses[h]=$?
+		[ -z "$race_client_signal" ] || break
+		reaped[h]=1
 	done
+	if [ -n "$race_client_signal" ]; then
+		while :; do
+			alive=0
+			for h in 0 1; do
+				[ -n "${pids[h]:-}" ] || continue
+				if kill -0 "${pids[h]}" 2>/dev/null; then alive=1; fi
+				if [ -s "$race_client_work/process-$h.pid" ] &&
+					kill -TERM -- "-$(cat "$race_client_work/process-$h.pid")" 2>/dev/null; then
+					alive=1
+				fi
+			done
+			(( alive )) || break
+			sleep 0.2
+		done
+		for h in 0 1; do
+			[ -n "${pids[h]:-}" ] && [ -z "${reaped[h]:-}" ] || continue
+			statuses[h]=0
+			wait "${pids[h]}" 2>/dev/null || statuses[h]=$?
+		done
+	fi
 	for h in 0 1; do
 		[ -n "${pids[h]:-}" ] || continue
 		echo "=== client-$k process $((h + 1)) of 2: ${counts[h]} tests, exit status ${statuses[h]} ==="
 		cat "$race_client_work/process-$h.log"
 		(( statuses[h] == 0 )) || failed=${statuses[h]}
 	done
+	if [ -n "$race_client_signal" ]; then
+		echo "client-$k of $n stopped by SIG$race_client_signal" >&2
+		exit $(( 128 + $(kill -l "$race_client_signal") ))
+	fi
 	if (( failed )); then
 		echo "client-$k of $n failed: process 1 exit status ${statuses[0]}, process 2 exit status ${statuses[1]}" >&2
 		exit "$failed"
