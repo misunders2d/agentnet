@@ -26,7 +26,7 @@ func TestLiveHTTPControlsCommitBeforeDelivery(t *testing.T) {
 	type barrier struct {
 		sender                     string
 		entered, release, finished chan struct{}
-		once                       sync.Once
+		once, finishOnce           sync.Once
 	}
 	var held atomic.Pointer[barrier]
 	dir, _, alice := platformHub(t, ctx, func(next http.Handler) http.Handler {
@@ -38,7 +38,7 @@ func TestLiveHTTPControlsCommitBeforeDelivery(t *testing.T) {
 				case <-r.Context().Done():
 					return
 				}
-				defer close(b.finished)
+				defer b.finishOnce.Do(func() { close(b.finished) })
 			}
 			next.ServeHTTP(w, r)
 		})
@@ -74,6 +74,7 @@ func TestLiveHTTPControlsCommitBeforeDelivery(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			b := &barrier{sender: alice.Address, entered: make(chan struct{}), release: make(chan struct{}), finished: make(chan struct{})}
 			held.Store(b)
+			defer held.Store(nil)
 			var releaseOnce sync.Once
 			release := func() { releaseOnce.Do(func() { close(b.release) }) }
 			defer release()
@@ -139,7 +140,6 @@ func TestLiveHTTPControlsCommitBeforeDelivery(t *testing.T) {
 			if e = alice.FlushOutbox(ctx); e != nil {
 				t.Fatal(e)
 			}
-			held.Store(nil)
 		})
 	}
 }

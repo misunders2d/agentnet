@@ -94,12 +94,22 @@ func TestOwnDeviceTaskWaitsAgainWhenNoLongerOwn(t *testing.T) {
 	laptop := linkedVia(t, w.alice, "laptop", w.alice.ApproveNativeLink)
 
 	removed := ownPendingTask(t, w.alice, desk, "rotate the logs")
+	// The Hub also revokes a link-admitted device that leaves its person.
+	// Alice's daemon learns that from the directory and then ends the task as
+	// from a permanently removed sender (endRevokedRequests). Hold that read
+	// until the roster step's own outcome is checked, then require the end.
+	releaseDesk := holdDirectoryRead(t, w, w.alice, desk.Address)
 	if err := w.alice.RemoveDevice(tctx(t), desk.Address); err != nil {
 		t.Fatal(err)
 	}
 	if m := inboxRow(t, w.alice, removed); m.State != stateAwaiting || !strings.Contains(m.Detail, "no longer one of yours") {
 		t.Fatalf("after the roster removal %+v", m)
 	}
+	releaseDesk()
+	eventually(t, "the revoked desk's task ends", func() bool {
+		m := inboxRow(t, w.alice, removed)
+		return m.State == stateNotRun && strings.Contains(m.Detail, "permanently removed")
+	})
 
 	left := ownPendingTask(t, w.alice, laptop, "update the notes")
 	// The next independent removal must be based on the verified roster

@@ -199,28 +199,32 @@ type nativeProgressFaultEvent struct {
 }
 
 func testNativeProgressAfterStepError(t *testing.T) {
+	// The optional store deadline runs on the bubble's clock, as in
+	// testNativeProgressRetry: disk scheduling must not add an unknown outcome.
 	t.Run("explicit-outcome", func(t *testing.T) {
-		a, j, _, _ := activityDeliveryFixture(t)
-		f := nativeProgressFaultStore(t, a, true)
-		before := nativeProgressFaultSnapshot(t, a, j)
-		p := nativeProgress{kind: activityReading, at: time.Now()}
-		changed, err := a.store.markNativeProgressOutcome(t.Context(), j, p)
-		if changed || err == nil {
-			t.Fatal("after-step error was not an unknown outcome")
-		}
-		persisted := nativeProgressFaultSnapshot(t, a, j)
-		if persisted.due-before.due != 1 || persisted.authority != before.authority || persisted.detail != p.label()+"\nReported at "+p.at.UTC().Format(time.RFC3339) {
-			t.Fatal("unknown applied outcome lost exact persistence")
-		}
-		changed, err = a.store.markNativeProgressOutcome(t.Context(), j, p)
-		if changed || err != nil || nativeProgressFaultSnapshot(t, a, j) != persisted {
-			t.Fatal("identical retry was promoted to accepted or mutated the row")
-		}
-		attempts, delegated, rows := f.counts()
-		if attempts != 2 || delegated != 2 || rows != 1 {
-			t.Fatal("identical retry applied again")
-		}
-		t.Log("after-step metadata: accepted=0 unknown=1 persisted=1 identical_retry=unchanged")
+		synctest.Test(t, func(t *testing.T) {
+			a, j, _, _ := activityDeliveryFixture(t)
+			f := nativeProgressFaultStore(t, a, true)
+			before := nativeProgressFaultSnapshot(t, a, j)
+			p := nativeProgress{kind: activityReading, at: time.Now()}
+			changed, err := a.store.markNativeProgressOutcome(t.Context(), j, p)
+			if changed || err == nil {
+				t.Fatal("after-step error was not an unknown outcome")
+			}
+			persisted := nativeProgressFaultSnapshot(t, a, j)
+			if persisted.due-before.due != 1 || persisted.authority != before.authority || persisted.detail != p.label()+"\nReported at "+p.at.UTC().Format(time.RFC3339) {
+				t.Fatal("unknown applied outcome lost exact persistence")
+			}
+			changed, err = a.store.markNativeProgressOutcome(t.Context(), j, p)
+			if changed || err != nil || nativeProgressFaultSnapshot(t, a, j) != persisted {
+				t.Fatal("identical retry was promoted to accepted or mutated the row")
+			}
+			attempts, delegated, rows := f.counts()
+			if attempts != 2 || delegated != 2 || rows != 1 {
+				t.Fatal("identical retry applied again")
+			}
+			t.Log("after-step metadata: accepted=0 unknown=1 persisted=1 identical_retry=unchanged")
+		})
 	})
 	testNativeProgressRetry(t, true, 1, false, false)
 }
