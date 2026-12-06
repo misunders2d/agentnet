@@ -122,9 +122,11 @@ func (a *Agent) deviceHistoryPageLocked(dev identity.Public, archive bool) (bool
 	}
 	sweep := a.convWork.historyDeferred["direct/"+dev.Fingerprint()]
 	a.convWork.mu.Unlock()
+	// Reads on the reader may straddle a commit. Whatever went wrong there,
+	// including a page with nothing to do, is decided again in the transaction.
 	p, err := a.prepareDeviceHistoryPage(a.store.db, dev, sweep, true)
-	if err != nil || p == nil {
-		return false, err
+	if err != nil {
+		p = nil
 	}
 	if deviceHistoryPrepared != nil {
 		deviceHistoryPrepared()
@@ -143,9 +145,13 @@ func (a *Agent) deviceHistoryPageLocked(dev identity.Public, archive bool) (bool
 	if err = currentDeliveryRecipient(tx, dev.Address, dev.Fingerprint()); err != nil {
 		return false, err
 	}
-	if ok, e := p.current(tx, a.Self(), dev, hot[0]); e != nil {
-		return false, e
-	} else if !ok {
+	ok := p != nil
+	if ok {
+		if ok, err = p.current(tx, a.Self(), dev, hot[0]); err != nil {
+			return false, err
+		}
+	}
+	if !ok {
 		if p, err = a.prepareDeviceHistoryPage(tx, dev, sweep, false); err != nil || p == nil {
 			return false, err
 		}

@@ -189,3 +189,68 @@ func TestDeviceHistoryPrepareUnchanged(t *testing.T) {
 		t.Fatalf("unchanged page:\n%s", got)
 	}
 }
+
+// Any change of the own person or a revocation, even of another device,
+// redoes the page in the writer; the result is the unchanged page's.
+func TestDeviceHistoryPrepareContinuityChanged(t *testing.T) {
+	w, phone, ids := deviceHistoryHoldFixture(t, 6)
+	a := w.alice
+	redone, err := deviceHistoryInjected(t, a, phone.Self(), func() {
+		if _, e := a.store.db.Exec(`INSERT INTO config(k,v) VALUES(?,?)`, revokedDevicePrefix+"admin/elsewhere/"+w.bob.Self().Fingerprint(), "admin/elsewhere"); e != nil {
+			t.Error(e)
+		}
+	})
+	if err != nil || !redone {
+		t.Fatalf("continuity change before commit: redone=%v %v", redone, err)
+	}
+	if got := deviceHistoryState(t, a, phone.Self()); !strings.Contains(got, fmt.Sprintf("carriers [%d]", len(ids))) {
+		t.Fatalf("after continuity change:\n%s", got)
+	}
+}
+
+// Each half of an erasure alone redoes the page: the tombstone with its
+// text kept for unfinished work copies nothing, and blanked text is never
+// sent as it read before.
+func TestDeviceHistoryPrepareErasureParts(t *testing.T) {
+	for _, mode := range []string{"tombstone", "blanked"} {
+		t.Run(mode, func(t *testing.T) {
+			w, phone, ids := deviceHistoryHoldFixture(t, 6)
+			a := w.alice
+			id := ids[2] // sent
+			redone, err := deviceHistoryInjected(t, a, phone.Self(), func() {
+				var e error
+				if mode == "tombstone" {
+					_, e = a.store.db.Exec(`INSERT INTO conv_erased(conv,key,lid,deletion,shared) VALUES('',?,?,'test-deletion',0)`, a.Self().Fingerprint(), id)
+				} else {
+					_, e = a.store.db.Exec(`UPDATE outbox SET body='' WHERE id=?`, id)
+				}
+				if e != nil {
+					t.Error(e)
+				}
+			})
+			if err != nil || !redone {
+				t.Fatalf("%s before commit: redone=%v %v", mode, redone, err)
+			}
+			got := deviceHistoryState(t, a, phone.Self())
+			var hash string
+			e := a.store.db.QueryRow(`SELECT hash FROM device_history_copies WHERE recipient_fp=? AND id=?`, phone.Self().Fingerprint(), id).Scan(&hash)
+			if mode == "tombstone" {
+				if e == nil || strings.Contains(got, id) {
+					t.Fatalf("erased original copied:\n%s", got)
+				}
+				return
+			}
+			src, se := a.deviceHistorySource(a.store.db, "out", id)
+			switch {
+			case errors.Is(se, errDeviceHistoryBlocked):
+				if !strings.Contains(got, "pending [out "+id+"]") {
+					t.Fatalf("blocked blanked original not pending:\n%s", got)
+				}
+			case se != nil:
+				t.Fatal(se)
+			case e != nil || hash != deviceHistoryHash(src):
+				t.Fatalf("copy of blanked original differs from it now (%v):\n%s", e, got)
+			}
+		})
+	}
+}

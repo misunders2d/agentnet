@@ -2,12 +2,15 @@ package client
 
 import (
 	"fmt"
+	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
+	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
 // deviceHistoryHoldFixture is an own phone and n direct originals on the
@@ -41,8 +44,13 @@ func deviceHistoryHoldFixture(t *testing.T, n int) (*world, *Agent, []string) {
 // A claim or handoff write waits for whatever holds the one writer. This
 // measures that wait directly: a probe writes a config row every
 // millisecond while history pages run and records its longest wait.
+//
+// AGENTNET_HOLD_ROWS sets the history size (default 150: three full pages).
 func TestDeviceHistoryWriterHoldTiming(t *testing.T) {
-	const n = 500
+	n := 150
+	if v, err := strconv.Atoi(os.Getenv("AGENTNET_HOLD_ROWS")); err == nil && v > 0 {
+		n = v
+	}
 	w, phone, ids := deviceHistoryHoldFixture(t, n)
 	a := w.alice
 	var stop atomic.Bool
@@ -65,6 +73,13 @@ func TestDeviceHistoryWriterHoldTiming(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	}()
+	redone := 0
+	deviceHistoryCommitted = func(r bool) {
+		if r {
+			redone++
+		}
+	}
+	t.Cleanup(func() { deviceHistoryCommitted = nil })
 	var pages []time.Duration
 	var waits []time.Duration
 	for more := true; more; {
@@ -81,6 +96,11 @@ func TestDeviceHistoryWriterHoldTiming(t *testing.T) {
 		mu.Lock()
 		waits = append(waits, worst)
 		mu.Unlock()
+		// The phone takes every copy: the sync window never fills, whether
+		// or not this run stages archives.
+		if _, err = a.store.db.Exec(`UPDATE outbox SET state=? WHERE sub='device-history' AND recipient_fp=?`, protocol.StateDelivered, phone.Self().Fingerprint()); err != nil {
+			t.Fatal(err)
+		}
 		if len(pages) > 4*n {
 			t.Fatal("history pages never finished")
 		}
@@ -93,6 +113,9 @@ func TestDeviceHistoryWriterHoldTiming(t *testing.T) {
 	}
 	if copied != len(ids) {
 		t.Fatalf("copied %d of %d originals", copied, len(ids))
+	}
+	if redone != 0 {
+		t.Fatalf("%d of %d pages were prepared again in the writer: not the measured path", redone, len(pages))
 	}
 	var sumPage, sumWait, maxPage, maxWait time.Duration
 	for i := range pages {
