@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,9 +30,11 @@ import (
 // The store is synthetic: real rows of this conversation cloned with new ids
 // (Bezos's room shape: 1,025 inbox and 2,557 outbox rows, 249 controls, some
 // files), plus padded outbox/inbox filler in other conversations up to the
-// target size. The history stand-in is not historyTurn: one goroutine scans
-// the whole outbox on the reader in a loop, another holds the writer for a
-// full outbox scan about once a second.
+// target size. The history stand-in is not historyTurn: one goroutine pages
+// through the whole outbox on the reader back to back (500 rows a read),
+// another holds the writer for a 2,000-row scan about once a second. (A
+// whole-outbox scan per read made a 400 MB turn outlast three minutes before
+// and after: it measures the scan, not the prompt.)
 func TestPromptReadyBenchmark(t *testing.T) {
 	if os.Getenv("AGENTNET_PROMPT_BENCH") == "" {
 		t.Skip("opt-in: AGENTNET_PROMPT_BENCH=1")
@@ -174,6 +177,7 @@ func TestPromptReadyBenchmark(t *testing.T) {
 			_, ms, _ := strings.Cut(got[0], " ")
 			n, _ := strconv.Atoi(ms)
 			out = append(out, time.Duration(n)*time.Millisecond)
+			t.Logf("TURN %s %d %dms", mode, i, n)
 		}
 		return out
 	}
@@ -350,8 +354,8 @@ func benchSynthesize(t *testing.T, a *Agent, conv string, targetMB int) {
 	}
 }
 
-// benchHistoryLoad is the stand-in for history work: the reader scans the
-// whole outbox in a loop; the writer is held for a full scan once a second.
+// benchHistoryLoad is the stand-in for history work: paged reads keep the
+// reader busy; the writer is held for a short scan once a second.
 func benchHistoryLoad(t *testing.T, a *Agent) (stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -360,10 +364,17 @@ func benchHistoryLoad(t *testing.T, a *Agent) (stop func()) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
+		// A paged history pass, as history work reads: one page per read,
+		// cycling through the whole outbox, back to back on the reader.
+		var after int64
 		for ctx.Err() == nil {
-			var n, b int64
-			if a.store.db.QueryRowContext(ctx, `SELECT count(*),sum(length(envelope)) FROM outbox`).Scan(&n, &b) == nil {
+			var n, b, last int64
+			if a.store.db.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(length(envelope)),0),coalesce(max(rowid),0) FROM (SELECT rowid,envelope FROM outbox WHERE rowid>? ORDER BY rowid LIMIT 500)`, after).Scan(&n, &b, &last) == nil {
 				readerScans.Add(1)
+				after = last
+				if n < 500 {
+					after = math.MinInt64
+				}
 			}
 		}
 	}()
@@ -382,7 +393,7 @@ func benchHistoryLoad(t *testing.T, a *Agent) (stop func()) {
 				continue
 			}
 			var n int64
-			if tx.QueryRow(`SELECT count(*) FROM outbox WHERE envelope LIKE '%zz-never%'`).Scan(&n) == nil {
+			if tx.QueryRow(`SELECT count(*) FROM (SELECT envelope FROM outbox ORDER BY rowid DESC LIMIT 2000) WHERE envelope LIKE '%zz-never%'`).Scan(&n) == nil {
 				writerScans.Add(1)
 			}
 			tx.Rollback()

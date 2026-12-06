@@ -83,8 +83,12 @@ func topicReference(q dbq, conv, ref, author string) (string, error) {
 			return "", errParticipationTopicPending
 		}
 		seen[ref] = true
-		rows, err := q.Query(`SELECT id,coalesce(lid,id),coalesce(verified_by,claimed_fp,''),coalesce(topic,''),coalesce(reply_to,'') FROM inbox WHERE conv=? AND (id=? OR lid=?) AND coalesce(sub,'')='' AND (verified_by IS NOT NULL OR claimed_fp IS NOT NULL)
-UNION ALL SELECT o.id,coalesce(o.lid,o.id),coalesce(d.fingerprint,''),coalesce(o.topic,''),coalesce(o.reply_to,'') FROM outbox o LEFT JOIN person_devices d ON d.address=json_extract(o.envelope,'$.from') WHERE o.conv=? AND (o.id=? OR o.lid=?) AND coalesce(o.sub,'')=''`, conv, ref, ref, conv, ref, ref)
+		// Separate id and lid probes (primary keys, inbox_lid, outbox_lid):
+		// an OR made SQLite scan the conversation for every turn checked.
+		rows, err := q.Query(`SELECT id,coalesce(lid,id),coalesce(verified_by,claimed_fp,''),coalesce(topic,''),coalesce(reply_to,'') FROM inbox WHERE +conv=?1 AND id=?2 AND coalesce(sub,'')='' AND (verified_by IS NOT NULL OR claimed_fp IS NOT NULL)
+UNION ALL SELECT id,coalesce(lid,id),coalesce(verified_by,claimed_fp,''),coalesce(topic,''),coalesce(reply_to,'') FROM inbox WHERE +conv=?1 AND lid=?2 AND id<>?2 AND coalesce(sub,'')='' AND (verified_by IS NOT NULL OR claimed_fp IS NOT NULL)
+UNION ALL SELECT o.id,coalesce(o.lid,o.id),coalesce(d.fingerprint,''),coalesce(o.topic,''),coalesce(o.reply_to,'') FROM outbox o LEFT JOIN person_devices d ON d.address=json_extract(o.envelope,'$.from') WHERE +o.conv=?1 AND o.id=?2 AND coalesce(o.sub,'')=''
+UNION ALL SELECT o.id,coalesce(o.lid,o.id),coalesce(d.fingerprint,''),coalesce(o.topic,''),coalesce(o.reply_to,'') FROM outbox o LEFT JOIN person_devices d ON d.address=json_extract(o.envelope,'$.from') WHERE +o.conv=?1 AND o.lid=?2 AND o.id<>?2 AND coalesce(o.sub,'')=''`, conv, ref)
 		if err != nil {
 			return "", err
 		}
@@ -131,7 +135,7 @@ UNION ALL SELECT o.id,coalesce(o.lid,o.id),coalesce(d.fingerprint,''),coalesce(o
 			return chosen.topic, nil
 		}
 		var promoted int
-		err = q.QueryRow(`SELECT count(*) FROM (SELECT id FROM inbox WHERE conv=? AND topic=? AND json_valid(topic_event) AND json_extract(topic_event,'$.action')='create' UNION ALL SELECT id FROM outbox WHERE conv=? AND topic=? AND json_valid(topic_event) AND json_extract(topic_event,'$.action')='create')`, conv, chosen.lid, conv, chosen.lid).Scan(&promoted)
+		err = q.QueryRow(`SELECT count(*) FROM (SELECT id FROM inbox INDEXED BY inbox_conv_topic WHERE conv=? AND topic=? AND json_valid(topic_event) AND json_extract(topic_event,'$.action')='create' UNION ALL SELECT id FROM outbox INDEXED BY outbox_conv_topic WHERE conv=? AND topic=? AND json_valid(topic_event) AND json_extract(topic_event,'$.action')='create')`, conv, chosen.lid, conv, chosen.lid).Scan(&promoted)
 		if err != nil {
 			return "", err
 		}

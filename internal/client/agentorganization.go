@@ -24,6 +24,13 @@ type admittedAgentContext struct {
 }
 
 func (a *Agent) captureAgentContext(j job, c ParticipationContext) error {
+	return a.captureAgentContextRefs(j, c, nil)
+}
+
+// captureAgentContextRefs admits c's messages after base, the refs a warm
+// session's earlier turns admitted (promptwarm.go): a message deleted since
+// leaves them, as it would be left out of a cold turn.
+func (a *Agent) captureAgentContextRefs(j job, c ParticipationContext, base []protocol.GrantRef) error {
 	if j.editOf != "" {
 		return nil // the correction has no independently signed request to attest
 	}
@@ -35,13 +42,17 @@ func (a *Agent) captureAgentContext(j job, c ParticipationContext) error {
 	if err != nil {
 		return err
 	}
+	captured.Refs = slices.Clone(base)
 	for _, m := range c.Messages {
 		key := m.Key
 		if m.ExcerptPID != "" {
 			key = m.Claimed
 		}
-		if m.Sub == "" && m.TopicEvent == nil && !m.Deleted && protocol.ValidID(m.LID) && protocol.ValidFingerprint(key) {
-			captured.Refs = append(captured.Refs, protocol.GrantRef{LID: m.LID, Fingerprint: key})
+		ref := protocol.GrantRef{LID: m.LID, Fingerprint: key}
+		if m.Deleted {
+			captured.Refs = slices.DeleteFunc(captured.Refs, func(r protocol.GrantRef) bool { return r == ref })
+		} else if m.Sub == "" && m.TopicEvent == nil && protocol.ValidID(m.LID) && protocol.ValidFingerprint(key) && (base == nil || !slices.Contains(captured.Refs, ref)) {
+			captured.Refs = append(captured.Refs, ref)
 		}
 	}
 	raw, err := json.Marshal(captured)

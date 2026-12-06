@@ -1,0 +1,258 @@
+package client
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/misunders2d/agentnet/internal/protocol"
+)
+
+// roomScans counts the statements a host runs that read a whole room
+// (convMessages, convFiles, convControls and skippedCopies unscoped) while
+// on: a warm turn's prompt must not need one.
+type roomScans struct {
+	want  atomic.Bool // set by the test around a turn
+	armed atomic.Bool // within that turn's preparation
+	mu    sync.Mutex
+	found []string
+}
+
+func watchRoomScans(a *Agent) *roomScans {
+	s := &roomScans{}
+	f := func(q string) {
+		if !s.armed.Load() {
+			return
+		}
+		flat := strings.Join(strings.Fields(q), " ")
+		for _, full := range []string{
+			"FROM inbox i WHERE conv = ? AND local = 0",           // convMessages
+			"WHERE conv = ? AND ref_id IS NOT NULL AND local = 0", // convControls
+			"FROM skipped_copies WHERE (?1 = '' OR conv = ?1) AND (?2 = '' OR lid",
+			"JOIN inbox i ON i.id = a.message_id WHERE i.conv = ?", // convFiles
+		} {
+			if strings.Contains(flat, full) {
+				s.mu.Lock()
+				s.found = append(s.found, flat[:min(len(flat), 120)])
+				s.mu.Unlock()
+			}
+		}
+	}
+	a.store.db.trace.Store(&f)
+	// Only a prompt's preparation: from the worker's selection to its
+	// context being ready.
+	logf := a.Logf
+	a.Logf = func(format string, args ...any) {
+		line := fmt.Sprintf(format, args...)
+		switch {
+		case strings.Contains(line, ": worker selected:"):
+			s.armed.Store(s.want.Load())
+		case strings.Contains(line, ": context ready:"):
+			s.armed.Store(false)
+		}
+		logf(format, args...)
+	}
+	return s
+}
+
+func (s *roomScans) take() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.found
+	s.found = nil
+	return out
+}
+
+// warmTurnWorld is a conversation where asker asks host's warm agent (pid).
+type warmTurnWorld struct {
+	st                *stub
+	host, asker, peer *Agent
+	conv, pid         string
+	topic             string // a topic-scoped participation's topic ("" Main)
+}
+
+func warmTurnWorlds(t *testing.T, kind string) warmTurnWorld {
+	t.Helper()
+	st := installWarmHarness(t, "claude", "0")
+	switch kind {
+	case "dm", "dm_topic":
+		w, conv, lids, _ := agentWorld(t)
+		setResponder(t, w.bob, "claude", st.dir, time.Minute)
+		if kind == "dm" {
+			return warmTurnWorld{st: st, host: w.bob, asker: w.alice, peer: w.alice, conv: conv, pid: participate(t, w, conv, lids[:1], nil)}
+		}
+		main := ""
+		p, err := w.alice.InviteAgentInScope(tctx(t), conv, w.bob.Address, "", lids[:1], nil, "topic warm", &main)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "topic invitation", func() bool { return pollState(t, w.bob, p.PID).State == PartInvited })
+		if _, err = w.bob.AcceptParticipation(tctx(t), p.PID); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "topic helper accepted", func() bool { return stateAt(t, w.alice, p.PID).Claimable() })
+		return warmTurnWorld{st: st, host: w.bob, asker: w.alice, peer: w.alice, conv: conv, pid: p.PID}
+	default: // group
+		w, carol, packet, _ := groupTurnsFixture(t)
+		conv := packet.State.Conv
+		setResponder(t, w.bob, "claude", st.dir, time.Minute)
+		reader := p6Member(t, w.alice, w.bob, conv)
+		eventually(t, "third member knows helper", func() bool { return stateAt(t, carol, reader.PID).Claimable() })
+		if err := w.bob.Approve(w.alice.Address); err != nil {
+			t.Fatal(err)
+		}
+		return warmTurnWorld{st: st, host: w.bob, asker: w.alice, peer: carol, conv: conv, pid: reader.PID}
+	}
+}
+
+func (tw warmTurnWorld) say(t *testing.T, body string, topic string) ConvSent {
+	t.Helper()
+	sent, err := tw.peer.SendConv(tctx(t), tw.conv, ConvOutgoing{Body: body, Topic: topic})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "message at the host", func() bool {
+		var n int
+		tw.host.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE conv=? AND lid=?`, tw.conv, sent.LID).Scan(&n)
+		return n > 0
+	})
+	return sent
+}
+
+// A warm turn's prompt gives only what is new since the session's last turn,
+// an edit of a message it was given as an edit, and reads no whole room.
+func TestWarmTurnSendsOnlyNewContext(t *testing.T) {
+	for _, kind := range []string{"dm", "dm_topic", "group"} {
+		t.Run(kind, func(t *testing.T) {
+			tw := warmTurnWorlds(t, kind)
+			old := tw.say(t, "OLD_LINE_GIVEN_ONCE", "")
+			stays := tw.say(t, "UNCHANGED_LINE_GIVEN_ONCE", "")
+			scans := watchRoomScans(tw.host)
+			scans.want.Store(true)
+			convAsk(t, tw.asker, tw.conv, tw.pid, "FIRST_TURN")
+			scans.want.Store(false)
+			first := tw.st.prompt()
+			if !strings.Contains(first, "OLD_LINE_GIVEN_ONCE") || !strings.Contains(first, "## Conversation shared with you") {
+				t.Fatalf("cold first turn:\n%s", first)
+			}
+			if len(scans.take()) == 0 {
+				t.Fatal("the room-scan detector saw no cold read: it detects nothing")
+			}
+			pool := warmPoolOf(t, tw.host)
+			eventually(t, "kept warm", func() bool { return pool.idleCount() == 1 })
+
+			tw.say(t, "NEW_LINE_SINCE", "")
+			if kind == "dm_topic" {
+				tw.say(t, "OTHER_TOPIC_LINE", protocol.NewID())
+			}
+			ref := ControlRef{Conv: tw.conv, ID: old.LID, Fingerprint: tw.peer.Self().Fingerprint()}
+			if _, err := tw.peer.Revise(tctx(t), ref, "OLD_LINE_EDITED_SINCE"); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "edit at the host", func() bool {
+				c, err := tw.host.controlsOf(ref)
+				return err == nil && c.Edited
+			})
+			spawns := pool.spawns.Load()
+			scans.want.Store(true)
+			convAsk(t, tw.asker, tw.conv, tw.pid, "SECOND_TURN")
+			scans.want.Store(false)
+			second := tw.st.prompt()
+			if got := scans.take(); len(got) != 0 {
+				t.Fatalf("warm turn read the whole room:\n%s", strings.Join(got, "\n"))
+			}
+			if pool.spawns.Load() != spawns {
+				t.Fatal("the second turn did not continue the warm worker")
+			}
+			for _, want := range []string{"SECOND_TURN", "## New in the conversation since your last turn", "NEW_LINE_SINCE", "OLD_LINE_EDITED_SINCE (edited)", "You are the agent of"} {
+				if !strings.Contains(second, want) {
+					t.Fatalf("warm turn lacks %q:\n%s", want, second)
+				}
+			}
+			for _, never := range []string{"UNCHANGED_LINE_GIVEN_ONCE", "## Conversation shared with you", "OTHER_TOPIC_LINE", "FIRST_TURN\n"} {
+				if strings.Contains(second, never) {
+					t.Fatalf("warm turn repeats %q:\n%s", never, second)
+				}
+			}
+			_ = stays
+
+			// A third turn with nothing new gives nothing but the request.
+			convAsk(t, tw.asker, tw.conv, tw.pid, "THIRD_TURN")
+			third := tw.st.prompt()
+			if strings.Contains(third, "NEW_LINE_SINCE") || strings.Contains(third, "OLD_LINE_EDITED_SINCE") {
+				t.Fatalf("third warm turn repeats the second's context:\n%s", third)
+			}
+		})
+	}
+}
+
+// A warm worker whose session context is not kept (here: dropped) gets the
+// full prompt, never a delta it cannot place.
+func TestWarmTurnWithoutContextIsCold(t *testing.T) {
+	tw := warmTurnWorlds(t, "dm")
+	tw.say(t, "OLD_LINE_GIVEN_ONCE", "")
+	convAsk(t, tw.asker, tw.conv, tw.pid, "FIRST_TURN")
+	pool := warmPoolOf(t, tw.host)
+	eventually(t, "kept warm", func() bool { return pool.idleCount() == 1 })
+	pool.mu.Lock()
+	for _, w := range pool.idle {
+		w.context = nil
+	}
+	pool.mu.Unlock()
+	convAsk(t, tw.asker, tw.conv, tw.pid, "SECOND_TURN")
+	if p := tw.st.prompt(); !strings.Contains(p, "## Conversation shared with you") || !strings.Contains(p, "OLD_LINE_GIVEN_ONCE") {
+		t.Fatalf("no kept context, yet not the full prompt:\n%s", p)
+	}
+}
+
+// A message moved into another topic since the last turn makes the next
+// turn cold: the marks cannot prove what the agent may now see.
+func TestWarmTurnAfterTopicMoveIsCold(t *testing.T) {
+	tw := warmTurnWorlds(t, "dm")
+	moved := tw.say(t, "LINE_TO_MOVE", "")
+	convAsk(t, tw.asker, tw.conv, tw.pid, "FIRST_TURN")
+	pool := warmPoolOf(t, tw.host)
+	eventually(t, "kept warm", func() bool { return pool.idleCount() == 1 })
+	if _, err := tw.peer.ChangeChatTopic(tctx(t), tw.conv, moved.LID, "create", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "topic change at the host", func() bool {
+		var n int
+		tw.host.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE conv=? AND topic_event IS NOT NULL`, tw.conv).Scan(&n)
+		return n > 0
+	})
+	convAsk(t, tw.asker, tw.conv, tw.pid, "SECOND_TURN")
+	if p := tw.st.prompt(); !strings.Contains(p, "## Conversation shared with you") {
+		t.Fatalf("a topic change since, yet a warm delta:\n%s", p)
+	}
+}
+
+// A warm worker refused only when taken (its launch changed) after its
+// turn's delta was built: the turn is prepared again with the full prompt
+// and still resumes the same native session.
+func TestWarmTurnRefusedAtTakeRetriesCold(t *testing.T) {
+	tw := warmTurnWorlds(t, "dm")
+	tw.say(t, "OLD_LINE_GIVEN_ONCE", "")
+	q1 := convAsk(t, tw.asker, tw.conv, tw.pid, "FIRST_TURN")
+	ref := sessionOf(t, tw.host, q1)
+	if ref == nil || ref.ID == "" {
+		t.Fatalf("no saved session: %+v", ref)
+	}
+	pool := warmPoolOf(t, tw.host)
+	eventually(t, "kept warm", func() bool { return pool.idleCount() == 1 })
+	pool.mu.Lock()
+	for _, w := range pool.idle {
+		w.fp = "a launch since changed"
+	}
+	pool.mu.Unlock()
+	convAsk(t, tw.asker, tw.conv, tw.pid, "SECOND_TURN")
+	if p := tw.st.prompt(); !strings.Contains(p, "## Conversation shared with you") || !strings.Contains(p, "OLD_LINE_GIVEN_ONCE") || !strings.Contains(p, "SECOND_TURN") {
+		t.Fatalf("refused warm worker, yet not the full prompt:\n%s", p)
+	}
+	if run := lastRun(tw.st); !strings.Contains(run, ref.ID) {
+		t.Fatalf("the cold retry did not resume session %s: %s", ref.ID, run)
+	}
+}

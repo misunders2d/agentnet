@@ -1547,37 +1547,6 @@ func (s *store) legacyControls(peer, self, selfFP string) ([]controlRow, error) 
 	return s.projectLocalEditStatuses(controls, "", peer)
 }
 
-// convControls loads the controls of conversation conv, once per logical
-// id for copies this device sent, each under its logical id.
-func (s *store) convControls(conv, self, selfFP string) ([]controlRow, error) {
-	rows, err := s.db.Query(`SELECT coalesce(lid, id), sub, sender, coalesce(verified_by, claimed_fp, ''), ref_id, ref_fp, body, coalesce(received_ms, received_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
-		  FROM inbox WHERE conv = ? AND ref_id IS NOT NULL AND local = 0
-		UNION ALL SELECT coalesce(o.lid, o.id), o.sub, ?, ?, o.ref_id, o.ref_fp, o.body, coalesce(o.created_ms, o.created_at * 1000), coalesce(o.pid, ''), coalesce(o.agent_id, ''), coalesce(o.origin, ''), coalesce(o.human,'')
-		  FROM outbox o WHERE o.conv = ? AND o.ref_id IS NOT NULL AND o.rowid = (SELECT min(rowid) FROM outbox f WHERE f.conv = o.conv AND f.lid = o.lid)`,
-		conv, self, selfFP, conv)
-	if err != nil {
-		return nil, err
-	}
-	controls, err := scanControls(rows)
-	if err != nil {
-		return nil, err
-	}
-	return s.projectLocalEditStatuses(controls, conv, "")
-}
-
-func scanControls(rows *sql.Rows) ([]controlRow, error) {
-	defer rows.Close()
-	var out []controlRow
-	for rows.Next() {
-		var r controlRow
-		if err := rows.Scan(&r.id, &r.sub, &r.author, &r.authorFP, &r.refID, &r.refFP, &r.body, &r.ms, &r.pid, &r.agentID, &r.origin, &r.human); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
 // authority decides, for one control, who its author is for the record
 // (label) and for merging (who: one value per person, or per device in a
 // device thread), and whether the author may edit or delete the target.
@@ -1954,11 +1923,23 @@ func (a *Agent) convAuthority(conv string, m dmMembers, me personRow) (auth auth
 
 // decorateConv fills Controls and Can on the turns of conversation conv.
 func (a *Agent) decorateConv(conv string, msgs []ConvMessage) error {
+	return a.decorateConvIn(conv, msgs, false)
+}
+
+// decorateConvIn with scoped reads only the controls of msgs themselves.
+func (a *Agent) decorateConvIn(conv string, msgs []ConvMessage, scoped bool) error {
 	if _, _, found, err := a.store.conversation(conv); err != nil || !found {
 		return err // not held here (yet): nothing to resolve against
 	}
 	self, selfFP := a.Address, a.Self().Fingerprint()
-	rows, err := a.store.convControls(conv, self, selfFP)
+	var targets []string
+	if scoped {
+		targets = []string{}
+		for _, msg := range msgs {
+			targets = append(targets, msg.LID)
+		}
+	}
+	rows, err := a.store.convControls(conv, self, selfFP, targets)
 	if err != nil {
 		return err
 	}
