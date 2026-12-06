@@ -415,7 +415,7 @@ jobs:
           # Exactly one non-empty array, each name a shard race-shard.sh runs.
           shards=$(jq -sc '
             if length != 1 or (.[0] | type) != "array" or (.[0] | length) == 0
-              or any(.[0][]; type != "string" or (test("^(pkgs|others|cmd-[01]|ui-[0-2]|client-([0-9]|1[0-9]|2[0-7]))$") | not))
+              or any(.[0][]; type != "string" or (test("\\A(pkgs|others|cmd-[01]|ui-[0-2]|client-([0-9]|1[0-9]|2[0-7]))\\z") | not))
             then error("race_shards must be one non-empty JSON array of: pkgs, others, cmd-0, cmd-1, ui-0, ui-1, ui-2, client-0 … client-27") else .[0] end
             | [.[] | if . == "others" then "pkgs", "cmd-0", "cmd-1", "ui-0", "ui-1", "ui-2" else . end]
             | reduce .[] as $s ([]; if any(.[]; . == $s) then . else . + [$s] end)' <<<"$RACE_SHARDS")
