@@ -11,7 +11,8 @@
 #     declares init() or TestMain (either changes every test, not some), and no such
 #     _test.go file declares helpers without a test.
 # Files come from go list (all of the package's file kinds), declarations from
-# Go's parser (scripts/nativelinuxdecls); the test binaries stay the inventory.
+# Go's parser (scripts/nativelinuxdecls), which functions are tests from the
+# test binaries' own lists.
 # --check stops after the checks. Never raise the 1800s bound.
 # Usage: bash scripts/native-linux-client.sh [--check]
 set -euo pipefail
@@ -58,18 +59,31 @@ fi
 problems=$(
 	LC_ALL=C comm -23 <(cat <<<"$list") <(cat <<<"$native") | sed 's/^/not a test of the native Linux binary: /'
 	LC_ALL=C comm -23 <(cat <<<"$native") <(cat <<<"$race") | LC_ALL=C comm -23 - <(cat <<<"$list") | sed 's/^/in the native Linux binary, not the race one, and not listed: /'
+	# Which functions are tests is go test's answer for these builds, never ours.
+	inventory=$(sorted <<<"$native"$'\n'"$race")
+	declare -A funcs=() tests=()
 	while read -r kind path name; do
+		[ -n "$kind" ] || continue
 		f=${path#internal/client/}
-		case $kind in
-		test)
+		funcs[$f]=1
+		[[ $kind == func ]] || continue
+		if [[ $name == init ]]; then
+			echo "$f: init() in a file built only on Linux or in one Linux build changes every test; decide it separately"
+		elif [[ $name == TestMain ]]; then
+			tests[$f]=1
+			echo "$f: TestMain in a file built only on Linux or in one Linux build changes every test; decide it separately"
+		elif grep -qxF "$name" <<<"$inventory"; then
+			tests[$f]=1
 			if grep -qxF "$f" <<<"$linux_only" && ! grep -qxF "$name" <<<"$list"; then
 				echo "in $f, built only on Linux, and not listed: $name"
-			fi ;;
-		init) echo "$f: init() in a file built only on Linux or in one Linux build changes every test; decide it separately" ;;
-		main) echo "$f: TestMain in a file built only on Linux or in one Linux build changes every test; decide it separately" ;;
-		helpers) echo "$f: test helpers built only on Linux or in one Linux build, and no test; their callers need a decision" ;;
-		esac
+			fi
+		fi
 	done <<<"$decls"
+	for f in "${!funcs[@]}"; do
+		if [[ $f == *_test.go && -z ${tests[$f]:-} ]]; then
+			echo "$f: test helpers built only on Linux or in one Linux build, and no test; their callers need a decision"
+		fi
+	done
 )
 if [ -n "$problems" ]; then
 	echo "scripts/native-linux-client-tests.txt does not match the builds:" >&2

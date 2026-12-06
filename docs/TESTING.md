@@ -87,8 +87,9 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
   compiles but neither the macOS (arm64) nor the Windows (amd64) one does is
   listed; no file in only one of those builds declares `init()` or `TestMain`,
   or is a test file with helpers and no test. Files come from `go list` (Go,
-  cgo, test and external test files), declarations from Go's parser
-  (`scripts/nativelinuxdecls`). It refuses a
+  cgo, test and external test files), each file's functions from Go's parser
+  (`scripts/nativelinuxdecls`), and which of them are tests from the binaries'
+  own `go test -list`. It refuses a
   count below 1; `--check` stops after the checks. Focused dispatch
   (`test_packages`, `test_run`) still runs the whole package there.
   `native-client-shard.sh` derives the platform's complete parent list and assigns disjoint exact-name
