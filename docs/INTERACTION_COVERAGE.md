@@ -1882,8 +1882,11 @@ logged, so that second cause is consistent with the result, not proven.
 
 **With every write held.** `AGENTNET_LATENCY_WRITE_DELAY` holds each write in the
 rendered harness and records each control's first change on screen.
-`TestUIResponsivenessRendered` now also runs `actions` and `outbox` this way, so
-this runs in CI. Before `b5a81f26`, Outbox Cancel, Send now and Save showed only a
+`TestUIResponsivenessRendered` also runs `actions` and `outbox` this way, so this
+runs in CI: desktop.yml runs that held-write pass once per OS (once per paint mode
+on a diagnostic run), after the normal per-group passes, also for focused workloads,
+and fails without its `--- PASS: TestUIResponsivenessRendered/held-writes` line
+(PR #119; before it, every workload group repeated the held pass). Before `b5a81f26`, Outbox Cancel, Send now and Save showed only a
 disabled button until the server answered, and chat delete showed nothing. After
 it, across all 16 suites at 1100 ms: 104 write controls, 0 silent. Of those, 34
 change at once but their check passes only when the mock server answers, so whether

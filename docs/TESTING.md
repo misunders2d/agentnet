@@ -43,6 +43,10 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
   `TestTopicStateActualOldWriterBacklog`): the native jobs run them on all
   three OSes and Linux requires them; their child programs are normal builds
   either way.
+  Race fixture stores start from sqlitedb's fresh schema image in internal/ui
+  (always), internal/client (race shards set `AGENTNET_TEST_SCHEMA_IMAGE=1`),
+  and mobile/core and cmd/agentnet (`freshschema_race_test.go`, race builds
+  only); the native runs there, and internal/hub's tests, run every step.
   Client shards run one `go test -race -c ./internal/client` binary
   (`AGENTNET_RACE_CLIENT_BIN`, else the script compiles it), list the tests
   from it, and assign them longest-first to the least-loaded shard by the
@@ -67,7 +71,17 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
   scripts/native-client-shard.sh K 2` for K=0 and 1 the same way. Those
   matrices start only for the `windows-latest` and `macos-latest` labels; a
   native job on any other label (a pinned `macos-15`) keeps internal/client
-  in its own run. The script
+  in its own run. Native Linux (`ubuntu-latest`, full qualification) runs only
+  the internal/client tests listed in `scripts/native-linux-client-tests.txt`,
+  through `scripts/native-linux-client.sh` beside the other packages: the
+  Linux race shards run every client test, so the native copy keeps what needs
+  a Linux build without race (tests in Linux-only files, tests that reach
+  `raceOn`, a `runtime.GOOS`/`clickOS` comparison with "linux" or a
+  declaration replaced in other builds, freshschema_test.go and
+  zz_mel748_fixture_test.go). `TestNativeLinuxClientSelection` derives that set
+  from the test files and fails unless the list equals it; the runner fails on
+  a listed name that is not a test of the build. Focused dispatch
+  (`test_packages`, `test_run`) still runs the whole package there. The script
   derives the platform's complete parent list and assigns disjoint exact-name
   selections. Three alphabet bands sharing one runner exhausted that bound
   through disk/process contention; do not co-locate those test processes or
@@ -82,8 +96,8 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
 - `TestUIResponsivenessRendered` runs its held-write pass (every write held
   1100 ms, suites `actions,outbox`) after the normal pass unless
   `AGENTNET_LATENCY_HELD` says otherwise. desktop.yml runs the normal pass per
-  workload group with `separate`, then the held-write pass once per OS and
-  mode with `only`, and fails unless that run's
+  workload group with `separate`, then the held-write pass once per OS with
+  `only` (once per paint mode on a `paint_diagnostic` run), and fails unless that run's
   `--- PASS: TestUIResponsivenessRendered/held-writes` line is present. `off`
   is a diagnostic normal-only run, reported as a skip. Unknown values fail.
 - The Back guard's traversal model (`testdata/browserback_traversal.cjs`, Node
