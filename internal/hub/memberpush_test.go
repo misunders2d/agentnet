@@ -109,7 +109,9 @@ func TestSessionStartAndEndSendMembersAgain(t *testing.T) {
 	}
 	t.Cleanup(func() { h.Close() })
 	alice, bob := enroll(t, h, "alice"), enroll(t, h, "bob")
-	events := pushStream(t, h, bob)
+	// Pings come every 300 ms with a 600 ms lease: acknowledge them as they
+	// arrive, not only while the test waits for its next event.
+	events := ackingPings(t, h, bob, "", pushStream(t, h, bob))
 	next := func() pushEvent {
 		t.Helper()
 		return nextEvent(t, h, bob, "", events)
