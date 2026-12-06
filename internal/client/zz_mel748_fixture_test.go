@@ -94,12 +94,18 @@ func TestOwnEndpointMetadataArrivesAtProductionPace(t *testing.T) {
 		restIsHeld()
 		return release
 	}
-	// Only a firing timer clears a set wake (paceFired). Stream events wake a sync too and
-	// finish the copying (members.go), so the outcome cannot show a wake that never fired.
+	// Each set wake that fires is counted where it is claimed (paceFired). Stream events wake
+	// a sync too and finish the copying (members.go), so the outcome cannot show a wake that
+	// never fired. The count, not the set wake, is observed: the sync that wake starts may
+	// set the next one (restartDeferredHistory) before any look at whether one is set.
 	// Whether that wake then reaches the sync: TestPacedWakeReachesOnlyTheCurrentRun.
-	wakeFires := func(what string) {
+	var fires atomic.Int32
+	a.sendRetry.Lock() // paceFired reads the hook after taking this lock
+	a.paceClaimed = func() { fires.Add(1) }
+	a.sendRetry.Unlock()
+	wakeFires := func(what string, after int32) {
 		t.Helper()
-		for limit := time.Now().Add(20 * time.Second); paceArmed(a); time.Sleep(time.Millisecond) {
+		for limit := time.Now().Add(20 * time.Second); fires.Load() <= after; time.Sleep(time.Millisecond) {
 			if time.Now().After(limit) {
 				t.Fatalf("a paced wake never fired %s", what)
 			}
@@ -130,8 +136,9 @@ func TestOwnEndpointMetadataArrivesAtProductionPace(t *testing.T) {
 	if !a.pacedSync() {
 		t.Fatal("not at the production pace")
 	}
+	fired := fires.Load()
 	release()
-	wakeFires("after a rest")
+	wakeFires("after a rest", fired)
 	finishes("after a rest", ids...)
 
 	release = holdRest()
