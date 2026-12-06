@@ -1,24 +1,36 @@
 #!/bin/bash
-# One shard of the race suite, for CI's parallel race jobs. "others" runs all
-# non-client packages, splitting cmd/agentnet in two and internal/ui in three
-# sequential partitions so each invocation keeps the existing 600-second bound.
-# "ui-0"/"ui-1"/"ui-2" rerun those UI partitions. CI runs "others" as two
-# parallel jobs: "others-0" (the other packages and both cmd partitions) and
-# "others-1" (the three UI partitions); together they are exactly "others". "client-K" is every COUNT-th
-# client test starting at K (0-based). cmd-0/cmd-1 select CLI partitions.
-# UI always uses three partitions and cmd always two; COUNT is
-# client-only. The full others and client shards run every test once, with each
-# race invocation bounded at 600 seconds per package.
+# One shard of the race suite, for CI's parallel race jobs. Every race
+# invocation keeps the existing 600-second bound per package.
+#   pkgs       every package except internal/client, internal/ui and cmd/agentnet
+#   cmd-0/1    cmd/agentnet in two partitions
+#   ui-0/1/2   internal/ui in three partitions (owner-approved October 22, 2026)
+#   others     pkgs, cmd-0, cmd-1, ui-0, ui-1 and ui-2 in sequence; CI runs
+#              those six as parallel jobs, together exactly "others"
+#   client-K   shard K of COUNT of internal/client (0-based)
+# UI always uses three partitions and cmd always two; COUNT is client-only.
 # CI runs client-0 … client-27 with COUNT 28 (owner-approved November 30, 2026;
 # 24 from November 9 outgrew the 600-second bound with v0.11.15).
-# Usage: scripts/race-shard.sh others|others-0|others-1|client-K|cmd-0|cmd-1|ui-0|ui-1|ui-2 [COUNT]
+#
+# Client shards run one race test binary: AGENTNET_RACE_CLIENT_BIN names a
+# prebuilt `go test -race -c ./internal/client` (CI's race-build job); without
+# it the script compiles one. The tests are listed from that same binary and
+# assigned longest-first to the least-loaded shard (LPT) by the weights in
+# scripts/race-client-weights.tsv. Every shard derives the whole assignment and
+# fails unless each listed test is assigned exactly once.
+#
+# The mixed-version tests (TestMixedVersion, TestTopicStateActualOldWriterBacklog)
+# do not run under race: the native jobs run them on all three OSes and Linux
+# requires them. Their child programs are normal builds either way, so the race
+# copy asserted nothing the native runs do not.
+# Usage: scripts/race-shard.sh pkgs|others|client-K|cmd-0|cmd-1|ui-0|ui-1|ui-2 [COUNT]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 shard=${1:-}
 count=${2:-28}
-if ! [[ "$count" =~ ^[1-9][0-9]*$ ]] ||
-   ! [[ "$shard" =~ ^others(-[01])?$ || "$shard" =~ ^(client|cmd|ui)-[0-9]+$ ]]; then
-	echo 'usage: race-shard.sh others|others-0|others-1|client-K|cmd-0|cmd-1|ui-0|ui-1|ui-2 [positive client COUNT]' >&2
+# At most four digits each, so the arithmetic below cannot overflow.
+if ! [[ "$count" =~ ^[1-9][0-9]{0,3}$ ]] ||
+   ! [[ "$shard" =~ ^(pkgs|others)$ || "$shard" =~ ^(client|cmd|ui)-(0|[1-9][0-9]{0,3})$ ]]; then
+	echo 'usage: race-shard.sh pkgs|others|client-K|cmd-0|cmd-1|ui-0|ui-1|ui-2 [positive client COUNT]' >&2
 	exit 2
 fi
 
@@ -26,82 +38,9 @@ run_partition() {
 	local package=$1 k=$2 n=$3 label=$4 tests
 	# Balance measured parent costs with literal fixture moves.
 	# Keep every test and the 600-second bound for the selected count.
-	tests=$(go test -list '.*' "$package" | awk -v k="$k" -v n="$n" -v client="$([[ $package = ./internal/client ]] && echo 1 || echo 0)" -v ui="$([[ $package = ./internal/ui ]] && echo 1 || echo 0)" '
+	tests=$(go test -list '.*' "$package" | awk -v k="$k" -v n="$n" -v ui="$([[ $package = ./internal/ui ]] && echo 1 || echo 0)" '
 		/^Test/ {
 			part=i++%n
-			if (client && n==24) {
-				if ($0=="TestTopicTransferWholeSnapshotCapacityAndRetry") part=0
-				if ($0=="TestGroupHistoryWitnessGuestDerivedParent") part=12
-				if ($0=="TestGroupInteractionVisitorLargeCurrentContext") part=16
-				if ($0=="TestTopicGuestInvitesOwnAgent") part=20
-				if ($0=="TestDMLiveAgentContext") part=3
-				if ($0=="TestNativeCursorRetriesUnavailableFile") part=22
-				if ($0=="TestP6AgentQuestionTaskCorrelationAndOrigin") part=21
-				if ($0=="TestGroupHistoryWitnessMissingOriginalCiphertext") part=5
-				if ($0=="TestWorkerStartupTimingAndLaunchFailure") part=23
-				if ($0=="TestNativeCursorSuppliesDeferredParentAttachments") part=2
-				if ($0=="TestRoomReciprocalRootQuestions") part=19
-				if ($0=="TestRoomBusyAncestorCallback") part=7
-				if ($0=="TestGroupParticipationHistoryInvalidUpgradeRecovery") part=21
-				if ($0=="TestOwnPersonTasksDirectAndGroup") part=11
-				if ($0=="TestConversationResourcesDoNotConsumeSelectedHistorySlots") part=13
-				if ($0=="TestGroupParticipationHistoryLinkedRestartReorder") part=1
-				if ($0=="TestHistoryWindowOfflineReceiptRestartAndCompletion") part=18
-				if ($0=="TestReadSyncOlderReaderRestartAndKeyFence") part=3
-				if ($0=="TestProactiveAgentMessageAdmission") part=8
-				if ($0=="TestSharedTopicExactGuestLiveAndHistorical") part=9
-				if ($0=="TestGroupGuestPublicJourney") part=5
-				if ($0=="TestP6FixLocalAndNestedHarnessUseRealCLI") part=16
-				if ($0=="TestProposalRefusesAgentHostAndRemovedPhone") part=4
-				if ($0=="TestGroupParticipationHistoryDismissedLinkedRestartReorder") part=9
-				if ($0=="TestEachHarnessResumesInAgentConversation") part=14
-				if ($0=="TestQueuedBurstDrainsInBatches") part=17
-				if ($0=="TestP6FixAnswerAudienceAndStoredReply") part=17
-				if ($0=="TestReceiveBacklogInPages") part=16
-				if ($0=="TestStrictSteerRefusalQueuesNextTurn") part=4
-				if ($0=="TestConversationResourcesNewMember") part=6
-				if ($0=="TestReceiverRemoteGroupNamedNativeMemberVisitor") part=22
-				if ($0=="TestHistoryArchiveImportedTailRemainsBounded") part=10
-			}
-			if (client && n==28) {
-				if ($0=="TestOwnPersonTasksDirectAndGroup") part=0
-				if ($0=="TestTopicTransferThousandRowsUsesBoundedApply") part=25
-				if ($0=="TestGroupHistoryWitnessGuestDerivedParent") part=24
-				if ($0=="TestGroupReplyReceiverMemberAndVisitorPIDNative") part=17
-				if ($0=="TestTopicGuestInvitesOwnAgent") part=12
-				if ($0=="TestReceiverRemoteGroupNamedNativeMemberVisitor") part=21
-				if ($0=="TestBackToBackRemoteAsksReachOneNativeRun") part=13
-				if ($0=="TestNativeCursorRetriesUnavailableFile") part=17
-				if ($0=="TestProactiveAgentMessageAdmission") part=12
-			}
-			if (client && n==12) {
-				if ($0=="TestGroupInteractionNamedMemberAndVisitor") part=1
-				if ($0=="TestGroupParticipationHistoryAfterHostReadmission") part=8
-				if ($0=="TestGroupReplyReceiverMemberAndVisitorPIDNative") part=11
-				if ($0=="TestOwnPersonTasksDirectAndGroup") part=4
-				if ($0=="TestGroupParticipationFilesLateLinkedRequestAndNamedOutput") part=0
-				if ($0=="TestGroupHistoryWitnessRetiredTaskDevice") part=4
-				if ($0=="TestRoomReciprocalRootQuestions") part=11
-				if ($0=="TestHistoryArchiveImportedTailRemainsBounded") part=8
-				if ($0=="TestHistoryBacklogLateInteractiveTurn") part=8
-				if ($0=="TestP6AgentQuestionTaskCorrelationAndOrigin") part=3
-				if ($0=="TestRoomBusyAncestorCallback") part=4
-				if ($0=="TestReceiverRemoteGroupNamedNativeMemberVisitor") part=7
-				if ($0=="TestParticipationTopicMovedHistoryInvite") part=2
-				if ($0=="TestProactiveAgentMessageAdmission") part=2
-				if ($0=="TestDMLiveAgentContext") part=0
-				if ($0=="TestGroupParticipationHistoryDismissedLinkedRestartReorder") part=10
-				if ($0=="TestGroupGuestPublicJourney") part=3
-				if ($0=="TestGroupHistoryWitnessGuestDerivedParent") part=0
-				if ($0=="TestNativeCursorRetriesUnavailableFile") part=10
-				if ($0=="TestNativeActivityWatcherCoalescesLatestWithoutOutputWrites") part=9
-				if ($0=="TestHistoryCatchupGroupParticipation") part=5
-				if ($0=="TestAssistantReactionGuestAudience") part=7
-				if ($0=="TestAssistantReactionGroupLinkedHistory") part=4
-				if ($0=="TestP6FixOutsideAdmissionAndRemovalRights") part=9
-				if ($0=="TestSharedTopicCurrentAuthorityFences") part=11
-				if ($0=="TestHistoryCatchupDuplicateForeignDismissal") part=8
-			}
 			if (ui && n==3) {
 				if ($0=="TestMEL736OneBrowserParity") part=0
 				if ($0=="TestMEL736OneRendered") part=0
@@ -119,38 +58,125 @@ run_partition() {
 		return
 	fi
 	echo "shard $label of $n: $(echo "$tests" | wc -l) tests"
-	# Client partitions start new stores from a copy of the fresh schema, and say how many
-	# (internal/client/freshschema_test.go). Every other run of that package runs every step.
-	AGENTNET_TEST_SCHEMA_IMAGE=$([[ $package = ./internal/client ]] && echo 1) \
-		go test -race -json -count=1 -timeout 600s -run "^($(echo "$tests" | paste -sd'|'))\$" "$package"
+	go test -race -json -count=1 -timeout 600s -run "^($(echo "$tests" | paste -sd'|' -))\$" "$package"
 }
 
-if [[ "$shard" = others || "$shard" = others-0 ]]; then
+run_pkgs() {
+	local packages
 	packages=$(go list ./... | awk '!/\/internal\/(client|ui)$/ && !/\/cmd\/agentnet$/')
-	go test -race -count=1 -timeout 600s $packages
+	echo "race pkgs: skipping TestMixedVersion and TestTopicStateActualOldWriterBacklog (the native jobs run them)"
+	go test -race -count=1 -timeout 600s -skip '^(TestMixedVersion|TestTopicStateActualOldWriterBacklog)$' $packages
+}
+
+run_client() {
+	local k=$1 n=$2 bin=${AGENTNET_RACE_CLIENT_BIN:-} pkg list assignment problems tests pattern watchdog direct=1
+	# The prebuilt binary needs an outer watchdog (GNU timeout). Where there is
+	# none (stock macOS), go test lists and runs instead, with its own deadline.
+	if ! command -v timeout >/dev/null; then
+		direct=0
+		echo "race client: no timeout command; running through go test" >&2
+	fi
+	if (( direct )); then
+		if [ -z "$bin" ]; then
+			build_dir=$(mktemp -d)
+			trap 'rm -rf -- "$build_dir"' EXIT
+			bin=$build_dir/client.test
+			go test -race -c -o "$bin" ./internal/client
+		fi
+		[[ $bin = /* ]] || bin=$PWD/$bin
+		test -x "$bin" || { echo "race client binary $bin is not executable" >&2; exit 1; }
+		pkg=$(go list ./internal/client)
+		# What go test gives the binary: $GOROOT/bin first on PATH, and an outer
+		# deadline of the 600-second bound plus one minute (SIGQUIT, then kill
+		# five seconds later). Listing gets the same deadline, so a hang in test
+		# discovery cannot outlive it.
+		PATH="$(go env GOROOT)/bin:$PATH"
+		export PATH
+		watchdog=(timeout -s QUIT -k 5s 660s)
+		list=$(cd internal/client && "${watchdog[@]}" "$bin" -test.list '.*' </dev/null)
+	else
+		list=$(go test -race -timeout 600s -list '.*' ./internal/client)
+	fi
+	list=$(grep -E '^(Test|Example|Fuzz)' <<<"$list" || true)
+	# Each name becomes part of a -test.run regexp: only whole Go identifiers.
+	problems=$(grep -vE '^(Test|Example|Fuzz)[A-Za-z0-9_]*$' <<<"$list" || true)
+	if [ -z "$list" ] || [ -n "$problems" ]; then
+		echo "race client binary listed no tests, or names that are not identifiers:" >&2
+		echo "${problems:-(no tests)}" >&2
+		exit 1
+	fi
+	# LPT: heaviest first (ties by name), each to the least-loaded shard (ties
+	# to the lowest index). Integer milliseconds and LC_ALL=C keep every
+	# shard's copy of the assignment identical.
+	assignment=$(awk -F'\t' '
+		NR==FNR { if ($0 !~ /^#/ && NF==2) w[$1]=$2; next }
+		{ print (($0 in w) ? w[$0] : 10000) "\t" $0 }' scripts/race-client-weights.tsv - <<<"$list" |
+		LC_ALL=C sort -t$'\t' -k1,1nr -k2,2 |
+		awk -F'\t' -v n="$n" '{
+			best=0
+			for (j=1; j<n; j++) if (load[j]+0 < load[best]+0) best=j
+			load[best]+=$1
+			print best "\t" $2
+		}')
+	# Exactly one shard per listed test: no name listed or assigned twice,
+	# the assigned names are the listed names, every shard index in range.
+	problems=$(
+		LC_ALL=C sort <<<"$list" | uniq -d | sed 's/^/listed twice: /'
+		cut -f2 <<<"$assignment" | LC_ALL=C sort | uniq -d | sed 's/^/assigned twice: /'
+		awk -F'\t' -v n="$n" '$1 !~ /^[0-9]+$/ || $1+0 >= n { print "shard out of range: " $0 }' <<<"$assignment"
+		if [ "$(cut -f2 <<<"$assignment" | LC_ALL=C sort)" != "$(LC_ALL=C sort <<<"$list")" ]; then
+			echo "assigned names differ from listed names"
+		fi
+	)
+	if [ -n "$problems" ]; then
+		echo "client assignment over $n shards is not exactly one shard per listed test:" >&2
+		echo "$problems" >&2
+		exit 1
+	fi
+	tests=$(awk -F'\t' -v k="$k" '$1==k {print $2}' <<<"$assignment")
+	if [ -z "$tests" ]; then
+		echo "shard client-$k of $n has no tests"
+		return
+	fi
+	echo "shard client-$k of $n: $(wc -l <<<"$tests") of $(wc -l <<<"$list") tests, $(awk -F'\t' 'NR==FNR { if ($0 !~ /^#/ && NF==2) w[$1]=$2; next } { s += ($0 in w) ? w[$0] : 10000 } END { printf "%d", s/1000 }' scripts/race-client-weights.tsv - <<<"$tests") s by weight"
+	pattern="^($(paste -sd'|' - <<<"$tests"))\$"
+	# As go test -race -json -count=1 -timeout 600s would run it: in the
+	# package directory, stdin empty, $GOROOT/bin on PATH, under the outer
+	# deadline, with test2json's events. Client stores start from a
+	# copy of the fresh schema and say how many (internal/client/freshschema_test.go).
+	if (( direct )); then
+		(cd internal/client && AGENTNET_TEST_SCHEMA_IMAGE=1 go tool test2json -t -p "$pkg" \
+			"${watchdog[@]}" "$bin" -test.v=test2json -test.paniconexit0 -test.count=1 -test.timeout=600s -test.run "$pattern" </dev/null)
+	else
+		AGENTNET_TEST_SCHEMA_IMAGE=1 go test -race -json -count=1 -timeout 600s -run "$pattern" ./internal/client
+	fi
+}
+
+case $shard in
+pkgs) run_pkgs ;;
+others)
+	run_pkgs
 	run_partition ./cmd/agentnet 0 2 cmd-0
 	run_partition ./cmd/agentnet 1 2 cmd-1
-fi
-if [[ "$shard" = others || "$shard" = others-1 ]]; then
 	run_partition ./internal/ui 0 3 ui-0
 	run_partition ./internal/ui 1 3 ui-1
 	run_partition ./internal/ui 2 3 ui-2
-fi
-if [[ "$shard" = others* ]]; then
-	exit
-fi
-k=${shard#*-}
-package=./internal/client
-partitions=$count
-if [[ "$shard" = cmd-* ]]; then
-	package=./cmd/agentnet
-	partitions=2
-elif [[ "$shard" = ui-* ]]; then
-	package=./internal/ui
-	partitions=3
-fi
-if (( k >= partitions )); then
-	echo "shard $shard is outside count $partitions" >&2
-	exit 2
-fi
-run_partition "$package" "$k" "$partitions" "$shard"
+	;;
+*)
+	k=${shard#*-}
+	case $shard in
+	cmd-*) partitions=2 package=./cmd/agentnet ;;
+	ui-*) partitions=3 package=./internal/ui ;;
+	*) partitions=$count package=./internal/client ;;
+	esac
+	if (( k >= partitions )); then
+		echo "shard $shard is outside count $partitions" >&2
+		exit 2
+	fi
+	if [[ $package = ./internal/client ]]; then
+		run_client "$k" "$partitions"
+	else
+		run_partition "$package" "$k" "$partitions" "$shard"
+	fi
+	;;
+esac

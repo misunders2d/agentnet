@@ -33,27 +33,70 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
 - Tests: `go vet ./...`, `scripts/race-shard.sh others`, and all client
   partitions `scripts/race-shard.sh client-K 28` for K=0 through 27 (owner-approved
   November 30, 2026; 24 from November 9 outgrew the bound with v0.11.15). The script derives the current test list and keeps every race package at 600 seconds.
-  `others` runs the remaining packages first, then isolates `internal/ui` in
-  three sequential partitions (owner-approved October 22, 2026). Focused UI
-  reruns use `scripts/race-shard.sh ui-0`, `ui-1` and `ui-2`; UI always has
-  three partitions, independent of the client count.
-  CI runs `others` as two parallel jobs: `others-0` (the remaining packages
-  and both cmd partitions) and `others-1` (the three UI partitions); together
-  they run exactly `others`. CI's native job runs `go test` while
+  `others` runs `pkgs` (every package except internal/client, internal/ui
+  and cmd/agentnet), then cmd/agentnet in two partitions (`cmd-0`, `cmd-1`),
+  then isolates `internal/ui` in three sequential partitions (owner-approved
+  October 22, 2026). Focused reruns use `scripts/race-shard.sh pkgs`, `cmd-0`,
+  `cmd-1`, `ui-0`, `ui-1` and `ui-2`; UI always has three partitions,
+  independent of the client count. The race suite does not run the
+  mixed-version tests (`TestMixedVersion`,
+  `TestTopicStateActualOldWriterBacklog`): the native jobs run them on all
+  three OSes and Linux requires them; their child programs are normal builds
+  either way.
+  Client shards run one `go test -race -c ./internal/client` binary
+  (`AGENTNET_RACE_CLIENT_BIN`, else the script compiles it), list the tests
+  from it, and assign them longest-first to the least-loaded shard by the
+  measured weights in `scripts/race-client-weights.tsv` (refresh them from
+  recent main runs when a shard nears the bound). Every shard derives the
+  whole assignment and fails unless each listed test has exactly one shard.
+  CI's race-build job compiles that binary once for the 28 race-client jobs
+  (kept 30 days, so a failed shard can be rerun); the race job runs `pkgs`,
+  `cmd-0`, `cmd-1`, `ui-0`, `ui-1` and `ui-2` as parallel jobs, together
+  exactly `others`, and ui-1 alone also runs TestDeviceStoreInChrome in
+  headless Chrome. Focused dispatch (`race_shards`) runs the named shards in
+  the race job, each client shard compiling its own binary; `others` there
+  stands for those six leaves and a repeated shard runs once, so `["others"]`
+  still includes ui-1's Chrome check and `["others","ui-1"]` runs ui-1 once. CI's native job runs `go test` while
   `native-rendered` runs the browser-rendered checks on the same three OSes.
   The older four/six/twelve/eighteen/twenty-four partitions outgrew that bound; do not reuse their
   obsolete duration estimates or raise timeouts to make a run fit. Retain passing
   unchanged partitions when correcting a failure. Native Windows client
   qualification uses `bash scripts/native-client-shard.sh K 6` for K=0 through
   5, each on its own Windows runner, separately from other packages, at the
-  existing 1800-second bound. The script derives the platform's complete parent
-  list and assigns disjoint exact-name selections. Three alphabet bands sharing
-  one runner exhausted that bound through disk/process contention; do not
-  co-locate those test processes or raise timeouts. Retain every case when
-  splitting selections, without changing individual timeouts.
+  existing 1800-second bound; native macOS uses `bash
+  scripts/native-client-shard.sh K 2` for K=0 and 1 the same way. Those
+  matrices start only for the `windows-latest` and `macos-latest` labels; a
+  native job on any other label (a pinned `macos-15`) keeps internal/client
+  in its own run. The script
+  derives the platform's complete parent list and assigns disjoint exact-name
+  selections. Three alphabet bands sharing one runner exhausted that bound
+  through disk/process contention; do not co-locate those test processes or
+  raise timeouts. Retain every case when splitting selections, without
+  changing individual timeouts.
   Platform-specific and opt-in skips must not be reported as executed tests.
   Add a focused regression for every bug. Tests that need a real model or
   infrastructure are opt-in (`AGENTNET_LIVE=claude`, `scripts/hub-container-test.sh`).
+
+## Work done once per run
+
+- `TestUIResponsivenessRendered` runs its held-write pass (every write held
+  1100 ms, suites `actions,outbox`) after the normal pass unless
+  `AGENTNET_LATENCY_HELD` says otherwise. desktop.yml runs the normal pass per
+  workload group with `separate`, then the held-write pass once per OS and
+  mode with `only`, and fails unless that run's
+  `--- PASS: TestUIResponsivenessRendered/held-writes` line is present. `off`
+  is a diagnostic normal-only run, reported as a skip. Unknown values fail.
+- The Back guard's traversal model (`testdata/browserback_traversal.cjs`, Node
+  with a modelled browser) is `TestBrowserBackTraversalModel`: no browser, so
+  it runs in every plain `./internal/ui` test run and not once per engine; it
+  fails without node. `TestBrowserBackRendered` keeps every real-browser Back
+  and history-limit case.
+- itest and the four `internal/client` room tests that call the real CLI build
+  `./cmd/agentnet` once per test process, on first use. The binary must stay
+  unchanged: TestMain fails the run if it changed or its directory gained
+  files. Tests that replace the program or depend on its path (the
+  update-switch tests) use a private copy (`privateCLI`). Stamped and
+  historical builds stay separate.
 
 ## Release gates: how to run them
 
@@ -72,6 +115,10 @@ The rules are in AGENTS.md. The mixed-version gate in full, unchanged:
   overrides; `AGENTNET_MIXED_TAG=vX.Y.Z` tries another published release).
   Without the tag it skips, and a skip is not a pass. CI's Linux native job
   checks out full history with tags and sets `AGENTNET_REQUIRE_COMPAT=1`, which
-  makes a missing tag a failure.
+  makes a missing tag a failure. CI's native jobs keep `AGENTNET_COMPAT_CACHE`
+  between runs, keyed by the newest release below HEAD (its commit), the
+  fixed v0.9.5 commit, the Go version, the OS/architecture and buildTagCLI's
+  source; inside it each binary's key also carries its build flags'
+  fingerprint.
 
 The skins gate's steps are in AGENTS.md ("Skins gate").

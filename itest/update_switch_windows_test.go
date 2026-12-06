@@ -35,7 +35,7 @@ func TestWindowsUpdateSwitchThroughTask(t *testing.T) {
 	if _, err := winSchtasks("/query", "/tn", `\agentnet`); err == nil {
 		t.Skip("a scheduled task named agentnet exists here; this test would replace it")
 	}
-	c := buildCLI(t)
+	c := privateCLI(t)
 	c.env = []string{"AGENTNET_NOTIFY=off"}
 	c.setup(t, "hub") // Hub and joins run from the test build, not the installed file
 	root, err := os.MkdirTemp("", "anu")

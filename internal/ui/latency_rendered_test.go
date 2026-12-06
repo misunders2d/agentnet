@@ -18,7 +18,23 @@ import (
 
 // The same self-driving fixture runs in Chromium and in the installed native
 // shell's WebKitGTK. All data and actions belong to an invented local host.
+//
+// AGENTNET_LATENCY_HELD chooses the browser passes. Unset: the normal pass,
+// then the held-write pass. "only": the held-write pass alone; CI runs it once
+// per OS and mode as its own required invocation and requires its PASS line.
+// "separate": the normal pass alone, for CI's group runs beside that
+// invocation. "off": diagnostic normal-only run, reported as a skip.
 func TestUIResponsivenessRendered(t *testing.T) {
+	held := os.Getenv("AGENTNET_LATENCY_HELD")
+	switch held {
+	case "", "off", "separate":
+	case "only":
+		if os.Getenv("AGENTNET_PLAYWRIGHT") == "" || os.Getenv("AGENTNET_NATIVE_SHELL") != "" {
+			t.Fatal("AGENTNET_LATENCY_HELD=only needs AGENTNET_PLAYWRIGHT and no AGENTNET_NATIVE_SHELL: the held-write pass runs only in browsers")
+		}
+	default:
+		t.Fatalf("AGENTNET_LATENCY_HELD=%q: want unset, only, separate or off", held)
+	}
 	if os.Getenv("AGENTNET_PLAYWRIGHT") == "" && os.Getenv("AGENTNET_NATIVE_SHELL") == "" && os.Getenv("AGENTNET_LATENCY_EXPORT") == "" {
 		t.Skip("opt-in rendered/native latency fixture")
 	}
@@ -118,7 +134,7 @@ func TestUIResponsivenessRendered(t *testing.T) {
 	t.Cleanup(ts.Close)
 	server = New(f, ts.Listener.Addr().String(), testToken)
 	ts.Start()
-	if os.Getenv("AGENTNET_PLAYWRIGHT") != "" {
+	if os.Getenv("AGENTNET_PLAYWRIGHT") != "" && held != "only" {
 		cmd := exec.CommandContext(t.Context(), "node", "testdata/latency_rendered_check.cjs")
 		evidence := os.Getenv("AGENTNET_LATENCY_EVIDENCE")
 		if evidence == "" {
@@ -141,22 +157,29 @@ func TestUIResponsivenessRendered(t *testing.T) {
 			return
 		}
 		// Diagnostic-only switch: a normal-only run never counts as the complete test.
-		if os.Getenv("AGENTNET_LATENCY_HELD") == "off" {
+		if held == "off" {
 			t.Skip("DIAGNOSTIC normal-only (AGENTNET_LATENCY_HELD=off): held-write pass NOT RUN; this is not a pass of TestUIResponsivenessRendered")
 		}
+		if held == "separate" {
+			t.Log("held-write pass NOT RUN here: it runs in its own required invocation (AGENTNET_LATENCY_HELD=only)")
+		}
+	}
+	if os.Getenv("AGENTNET_PLAYWRIGHT") != "" && (held == "" || held == "only") {
 		// Again with every write held, for controls that write: each must change
 		// on screen before the server answers, not only when it answers quickly.
-		slow := exec.CommandContext(t.Context(), "node", "testdata/latency_rendered_check.cjs")
-		suites := os.Getenv("AGENTNET_LATENCY_WRITE_SUITES")
-		if suites == "" {
-			suites = "actions,outbox"
-		}
-		slow.Env = append(os.Environ(), "LATENCY_URL="+ts.URL+"/latency?run=chromium-slow-writes", "LATENCY_TOKEN="+testToken, "AGENTNET_LATENCY_WRITE_DELAY=1100", "AGENTNET_LATENCY_SUITES="+suites)
-		if out, err := slow.CombinedOutput(); err != nil {
-			t.Fatalf("with writes held: %v\n%s", err, out)
-		} else if os.Getenv("AGENTNET_LATENCY_LOG_SLOW") == "1" {
-			t.Log(string(out))
-		}
+		t.Run("held-writes", func(t *testing.T) {
+			slow := exec.CommandContext(t.Context(), "node", "testdata/latency_rendered_check.cjs")
+			suites := os.Getenv("AGENTNET_LATENCY_WRITE_SUITES")
+			if suites == "" {
+				suites = "actions,outbox"
+			}
+			slow.Env = append(os.Environ(), "LATENCY_URL="+ts.URL+"/latency?run=chromium-slow-writes", "LATENCY_TOKEN="+testToken, "AGENTNET_LATENCY_WRITE_DELAY=1100", "AGENTNET_LATENCY_SUITES="+suites)
+			if out, err := slow.CombinedOutput(); err != nil {
+				t.Fatalf("with writes held: %v\n%s", err, out)
+			} else if os.Getenv("AGENTNET_LATENCY_LOG_SLOW") == "1" {
+				t.Log(string(out))
+			}
+		})
 	}
 	if shell := os.Getenv("AGENTNET_NATIVE_SHELL"); shell != "" {
 		suffix := ""

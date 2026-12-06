@@ -45,24 +45,29 @@ func TestHistoryRestFollowsTheTurnsCost(t *testing.T) {
 }
 
 // Evidence during the wait stays noted: the restart is delayed, never lost.
-func TestDeferredHistoryRestartWaitsForItsCost(t *testing.T) {
+// Broad evidence restarts deferred sweeps at most once a minute, however
+// cheap the last turn was.
+func TestDeferredHistoryRestartWaitsAMinute(t *testing.T) {
 	a := &Agent{}
 	now := time.Now()
 	a.convWork.historyDeferred = map[string]historyDeferredScan{"d": {done: true}}
-	a.convWork.historyCost.Store(int64(time.Second))
+	a.convWork.historyCost.Store(int64(100 * time.Millisecond))
 	if !a.restartDeferredHistory(now) || a.convWork.historyDeferred != nil {
 		t.Fatal("without a stream every restart happens at once, as before")
 	}
 	a.kick = func() {}
 	a.convWork.historyDeferred = map[string]historyDeferredScan{"d": {done: true}}
-	if !a.restartDeferredHistory(now.Add(11 * time.Second)) {
+	if a.restartDeferredHistory(now.Add(time.Second)) || !a.convWork.sweepPending {
+		t.Fatal("a cheap turn let broad evidence restart within the minute")
+	}
+	if !a.restartDeferredHistory(now.Add(61 * time.Second)) {
 		t.Fatal("the first restart after the wait did not run")
 	}
 	a.convWork.historyDeferred = map[string]historyDeferredScan{"d": {done: true}}
-	if a.restartDeferredHistory(now.Add(12*time.Second)) || a.convWork.historyDeferred == nil || !a.convWork.sweepPending || a.convWork.bits.Load()&convHistory == 0 {
+	if a.restartDeferredHistory(now.Add(62*time.Second)) || a.convWork.historyDeferred == nil || !a.convWork.sweepPending || a.convWork.bits.Load()&convHistory == 0 {
 		t.Fatalf("a restart inside the wait: pending=%v bits=%d", a.convWork.sweepPending, a.convWork.bits.Load())
 	}
-	if !a.restartDeferredHistory(now.Add(22*time.Second)) || a.convWork.historyDeferred != nil || a.convWork.sweepPending {
+	if !a.restartDeferredHistory(now.Add(122*time.Second)) || a.convWork.historyDeferred != nil || a.convWork.sweepPending {
 		t.Fatal("the noted evidence was lost")
 	}
 }
