@@ -1,9 +1,10 @@
 # internal/client tests for CI's Linux native job (scripts/native-linux-client.sh).
 # The Linux race shards run every client test; this native run keeps the tests
 # whose Linux run differs without the race detector, or that reach a Linux-only
-# gate. One name per line, grouped by why; TestNativeLinuxClientSelection checks
-# every name against the compiled test list and that every test in a file built
-# only on Linux, or only without race, is here.
+# gate. One name per line, grouped by why. scripts/native-linux-client.sh checks
+# it against the real builds before running (see there): every name is a test
+# of the native Linux binary, and every test in the native binary but not the
+# race one, or in a file only the Linux build compiles, is here.
 #
 # How the runtime groups were found (2026-12-06, ac1a7713): every production
 # Linux gate in internal/client -- runtime.GOOS == / != "linux" (codexnative.go
@@ -113,6 +114,3 @@ TestReviewReportClickOpensActivityReadOnly
 TestOwnEndpointMetadataArrivesAtProductionPace
 TestPacedWakeReachesOnlyTheCurrentRun
 TestRememberedPersonsAreNeverSharedBetweenCopiedStores
-
-# This list's own check.
-TestNativeLinuxClientSelection

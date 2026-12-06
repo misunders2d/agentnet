@@ -80,13 +80,15 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
   sizing, the schema image's init, Linux process provenance, drain,
   `clickOS` routing, zz_mel748's production pace); its header records how the
   runtime groups were found (each production Linux, `/proc` and `clickOS` gate
-  instrumented and traced to its tests). `TestNativeLinuxClientSelection`
-  checks each name against the compiled test list, that every test in a file
-  built only on Linux or only without race is listed (go/build, every release
-  architecture, cgo on and off), and that no such file has an initializer;
-  the runner refuses a count below 1 and a name that is not a test. Focused dispatch
-  (`test_packages`, `test_run`) still runs the whole package there. The script
-  derives the platform's complete parent list and assigns disjoint exact-name
+  instrumented and traced to its tests). Before running, the script checks the
+  list against the real builds: every name is a test of the native Linux
+  binary; every test in that binary but not in the race one (`go test -list`
+  with and without `-race`) is listed; every test in a file the Linux build
+  compiles but neither the macOS nor the Windows one does (`go list`) is
+  listed; no file in only one of those builds declares `init()`. It refuses a
+  count below 1; `--check` stops after the checks. Focused dispatch
+  (`test_packages`, `test_run`) still runs the whole package there.
+  `native-client-shard.sh` derives the platform's complete parent list and assigns disjoint exact-name
   selections. Three alphabet bands sharing one runner exhausted that bound
   through disk/process contention; do not co-locate those test processes or
   raise timeouts. Retain every case when splitting selections, without

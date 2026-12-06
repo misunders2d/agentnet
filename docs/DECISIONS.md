@@ -1388,8 +1388,8 @@ every removed run is a duplicate that still runs elsewhere.
 
 - **R4. Native Linux runs only the client tests that need a Linux build without
   race.** The Linux race shards (client-0 … client-27) run every internal/client
-  test, so the `native (ubuntu-latest)` job's full client run repeated 1728 of
-  1804 tests under the same OS. It now runs the 76 in
+  test, so the `native (ubuntu-latest)` job's full client run repeated 1729 of
+  1804 tests under the same OS. It now runs the 75 in
   `scripts/native-linux-client-tests.txt`, beside the other packages: tests in
   Linux-only files, tests sized or skipped by `raceOn` (the 10,000-source
   archive, skipped under race; the 1000-message drain and backlog, 200 under
@@ -1401,9 +1401,11 @@ every removed run is a duplicate that still runs elsewhere.
   TestNativeOriginCodexExactThread missing from a first, inferred list). Only
   proc_linux.go's process-group bookkeeping (procStart, procStat), reached by
   about 295 worker tests, is left to race: that path does not change with it.
-  `TestNativeLinuxClientSelection` checks the names against the compiled test
-  list and that every test in a Linux-only or race-excluded file is listed.
-  The 1728 still run with -race on Linux and natively on macOS (two
+  The runner checks the list against the real builds before running: every
+  name is a native Linux test, and every test in the native binary but not the
+  race one, or in a file only the Linux build compiles, is listed (Codex's
+  second review replaced an in-package checker that modelled the builds).
+  The 1729 still run with -race on Linux and natively on macOS (two
   partitions) and Windows (six). 28 of them skip both under race and natively
   on Linux (opt-in live journeys and helper processes); they were
   never executed there. Every non-client package, go vet, check-changed,
