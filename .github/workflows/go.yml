@@ -152,13 +152,31 @@ jobs:
           # windows-client and macos-client start only for these exact labels;
           # any other runner (a pinned macos-15, say) keeps internal/client here.
           AGENTNET_CLIENT_SHARDED: ${{ matrix.os == 'windows-latest' || matrix.os == 'macos-latest' }}
+          # Full qualification on ubuntu-latest: the race-client shards run every
+          # internal/client test on Linux, so this job runs only the client tests
+          # that need a Linux build without race (scripts/native-linux-client-tests.txt),
+          # beside the other packages. Focused dispatch keeps the whole package.
+          AGENTNET_CLIENT_NARROWED: ${{ matrix.os == 'ubuntu-latest' }}
         run: |
           read -r -a packages <<< "$AGENTNET_TEST_PACKAGES"
-          if [[ "$AGENTNET_CLIENT_SHARDED" == true && "$AGENTNET_FULL_NATIVE" == true ]]; then
+          narrowed=false
+          if [[ "$AGENTNET_FULL_NATIVE" == true && ( "$AGENTNET_CLIENT_SHARDED" == true || "$AGENTNET_CLIENT_NARROWED" == true ) ]]; then
             # The windows-client and macos-client matrices own this package in full qualification.
             packages=($(go list ./... | awk '!/\/internal\/client$/'))
+            [[ "$AGENTNET_CLIENT_NARROWED" == true ]] && narrowed=true
           fi
-          go test -count="$AGENTNET_TEST_COUNT" -timeout 1800s -run "$AGENTNET_TEST_RUN" "${packages[@]}"
+          if [[ "$narrowed" == true ]]; then
+            client_log="$RUNNER_TEMP/native-linux-client.log"
+            bash scripts/native-linux-client.sh > "$client_log" 2>&1 &
+            client=$!
+          fi
+          status=0
+          go test -count="$AGENTNET_TEST_COUNT" -timeout 1800s -run "$AGENTNET_TEST_RUN" "${packages[@]}" || status=$?
+          if [[ "$narrowed" == true ]]; then
+            wait "$client" || status=$?
+            cat "$client_log"
+          fi
+          exit "$status"
   # Browser-rendered checks on each OS, in parallel with the native test step
   # (each half took about 15-20 minutes in one job).
   native-rendered:
