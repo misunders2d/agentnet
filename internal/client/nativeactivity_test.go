@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
@@ -269,139 +270,144 @@ func TestNativeThinkingSnapshotDedupFallbackTimeAndConcurrentIntake(t *testing.T
 // snapshot before a complete line or the adapter's explicit block end.
 func TestNativeThinkingCompleteLinesAndTokenPrefixes(t *testing.T) {
 	for _, adapter := range []string{"pi", "omp", "codex", "claude"} {
+		// The store bounds optional telemetry writes at 100 ms. Keep that bound
+		// on the bubble's clock: disk scheduling on a loaded runner must not
+		// turn this assertion's writes into unknown outcomes.
 		t.Run(adapter, func(t *testing.T) {
-			activity := newRunActivity()
-			store := securityStore(t)
-			j := job{ID: "current", From: "sender/device", Key: "verified-key", nativeAttempt: 1}
-			if _, err := store.db.Exec(`INSERT INTO inbox(id,sender,ts,kind,body,received_at,state,verified_by,attempts) VALUES(?,?,1,'task','synthetic',1,'running',?,1)`, j.ID, j.From, j.Key); err != nil {
-				t.Fatal(err)
-			}
-			publish := func(summary string) {
-				activity.reportThinking(summary)
-				p := *activity.native.Load()
-				if _, err := store.markNativeProgressOutcome(t.Context(), j, p); err != nil {
-					// The store bounds optional telemetry writes. Retry an unknown
-					// outcome once, retaining the same snapshot, for this assertion.
-					t.Logf("retrying the fixture's native progress write: %v", err)
-					if _, err = store.markNativeProgressOutcome(t.Context(), j, p); err != nil {
-						t.Fatal(err)
-					}
-				}
-			}
-			stored := func() string {
-				var detail string
-				if err := store.db.QueryRow(`SELECT coalesce(detail,'') FROM inbox WHERE id=?`, j.ID).Scan(&detail); err != nil {
+			synctest.Test(t, func(t *testing.T) {
+				activity := newRunActivity()
+				store := securityStore(t)
+				j := job{ID: "current", From: "sender/device", Key: "verified-key", nativeAttempt: 1}
+				if _, err := store.db.Exec(`INSERT INTO inbox(id,sender,ts,kind,body,received_at,state,verified_by,attempts) VALUES(?,?,1,'task','synthetic',1,'running',?,1)`, j.ID, j.From, j.Key); err != nil {
 					t.Fatal(err)
 				}
-				return detail
-			}
-			var start func()
-			var delta func(string)
-			var end func()
-			switch adapter {
-			case "pi", "omp":
-				b, _, _ := piBridgeFixture(t)
-				b.omp = adapter == "omp"
-				b.onThinking, b.onActivity = publish, activity.report
-				piEvent(b, map[string]any{"type": "message_start", "messageId": "current", "message": map[string]string{"role": "assistant"}})
-				send := func(kind, text string) {
-					piEvent(b, map[string]any{"type": "message_update", "messageId": "current", "assistantMessageEvent": map[string]any{"type": kind, "contentIndex": 0, "delta": text, "content": text}})
-				}
-				var full string
-				start = func() { full = ""; send("thinking_start", "") }
-				delta = func(text string) { full += text; send("thinking_delta", text) }
-				end = func() { send("thinking_end", full) }
-			case "codex":
-				in, out := io.Pipe()
-				defer in.Close()
-				defer out.Close()
-				b := &codexRoomBridge{ctx: t.Context(), input: out, output: io.Discard, thread: "owned", turn: "attempt", onThinking: publish, onActivity: activity.report}
-				send := func(method string, params map[string]any) {
-					raw, _ := json.Marshal(map[string]any{"method": method, "params": params})
-					b.event(raw)
-				}
-				item := map[string]string{"id": "reasoning", "type": "reasoning"}
-				start = func() { send("item/started", map[string]any{"threadId": "owned", "turnId": "attempt", "item": item}) }
-				delta = func(text string) {
-					send("item/reasoning/summaryTextDelta", map[string]any{"threadId": "owned", "turnId": "attempt", "itemId": "reasoning", "summaryIndex": 0, "delta": text})
-				}
-				end = func() { send("item/completed", map[string]any{"threadId": "owned", "turnId": "attempt", "item": item}) }
-			case "claude":
-				b, _, _ := claudeAdapterFixture(t)
-				b.onThinking, b.onActivity = publish, activity.report
-				send := func(value any) {
-					claudeAdapterEvent(b, map[string]any{"type": "stream_event", "session_id": "owned", "event": value})
-				}
-				start = func() {
-					send(map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]string{"type": "thinking", "thinking": ""}})
-				}
-				delta = func(text string) {
-					send(map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]string{"type": "thinking_delta", "thinking": text}})
-				}
-				end = func() { send(map[string]any{"type": "content_block_stop", "index": 0}) }
-			}
-			summary := func() string {
-				if p := activity.native.Load(); p != nil {
-					return p.summary
-				}
-				return ""
-			}
-			for _, unsafe := range []string{"Using key AKIA1234567890ABCD12", "Checking 0123456789abcdef0123456789abcdef01234567"} {
-				start()
-				for _, r := range unsafe + "\n" {
-					delta(string(r))
-					if got := summary(); got != "" {
-						t.Fatalf("streamed secret prefix published: %q", got)
+				publish := func(summary string) {
+					activity.reportThinking(summary)
+					p := *activity.native.Load()
+					if _, err := store.markNativeProgressOutcome(t.Context(), j, p); err != nil {
+						// The store bounds optional telemetry writes. Retry an unknown
+						// outcome once, retaining the same snapshot, for this assertion.
+						t.Logf("retrying the fixture's native progress write: %v", err)
+						if _, err = store.markNativeProgressOutcome(t.Context(), j, p); err != nil {
+							t.Fatal(err)
+						}
 					}
 				}
-				if strings.Contains(stored(), "Thinking: ") {
-					t.Fatal("streamed prefix reached store", stored())
+				stored := func() string {
+					var detail string
+					if err := store.db.QueryRow(`SELECT coalesce(detail,'') FROM inbox WHERE id=?`, j.ID).Scan(&detail); err != nil {
+						t.Fatal(err)
+					}
+					return detail
 				}
-			}
-			start()
-			delta("Checking current behavior")
-			if summary() != "" {
-				t.Fatal("unterminated line published", summary())
-			}
-			delta("\n")
-			if summary() != "Checking current behavior" {
-				t.Fatal("first complete line missing", summary())
-			}
-			delta("Reviewing latest results\u2028")
-			if summary() != "Reviewing latest results" {
-				t.Fatal("second complete line missing", summary())
-			}
-			delta("Verifying final behavior")
-			if summary() != "Reviewing latest results" {
-				t.Fatal("pending tail replaced complete line", summary())
-			}
-			end()
-			if summary() != "Verifying final behavior" {
-				t.Fatal("explicit block end lost final line", summary())
-			}
-			if !strings.HasPrefix(stored(), "Thinking: Verifying final behavior\nReported at ") {
-				t.Fatal("completed block did not reach store", stored())
-			}
-			start()
-			delta("Checking " + strings.Repeat("x", thinkingBufferMax+1) + " safe ending")
-			end()
-			if summary() != "" {
-				t.Fatal("oversized final block fabricated a safe suffix", summary())
-			}
-			start()
-			delta(strings.Repeat("x", thinkingBufferMax+1))
-			delta("Checking fabricated safe suffix\n")
-			if summary() != "" {
-				t.Fatal("truncated line fabricated a safe suffix", summary())
-			}
-			delta("Checking safe recovery\u2029")
-			if summary() != "Checking safe recovery" {
-				t.Fatal("complete line after overflow missing", summary())
-			}
-			delta("Checking /private/data\n")
-			if summary() != "" {
-				t.Fatal("unsafe complete line retained prior detail", summary())
-			}
+				var start func()
+				var delta func(string)
+				var end func()
+				switch adapter {
+				case "pi", "omp":
+					b, _, _ := piBridgeFixture(t)
+					b.omp = adapter == "omp"
+					b.onThinking, b.onActivity = publish, activity.report
+					piEvent(b, map[string]any{"type": "message_start", "messageId": "current", "message": map[string]string{"role": "assistant"}})
+					send := func(kind, text string) {
+						piEvent(b, map[string]any{"type": "message_update", "messageId": "current", "assistantMessageEvent": map[string]any{"type": kind, "contentIndex": 0, "delta": text, "content": text}})
+					}
+					var full string
+					start = func() { full = ""; send("thinking_start", "") }
+					delta = func(text string) { full += text; send("thinking_delta", text) }
+					end = func() { send("thinking_end", full) }
+				case "codex":
+					in, out := io.Pipe()
+					defer in.Close()
+					defer out.Close()
+					b := &codexRoomBridge{ctx: t.Context(), input: out, output: io.Discard, thread: "owned", turn: "attempt", onThinking: publish, onActivity: activity.report}
+					send := func(method string, params map[string]any) {
+						raw, _ := json.Marshal(map[string]any{"method": method, "params": params})
+						b.event(raw)
+					}
+					item := map[string]string{"id": "reasoning", "type": "reasoning"}
+					start = func() { send("item/started", map[string]any{"threadId": "owned", "turnId": "attempt", "item": item}) }
+					delta = func(text string) {
+						send("item/reasoning/summaryTextDelta", map[string]any{"threadId": "owned", "turnId": "attempt", "itemId": "reasoning", "summaryIndex": 0, "delta": text})
+					}
+					end = func() { send("item/completed", map[string]any{"threadId": "owned", "turnId": "attempt", "item": item}) }
+				case "claude":
+					b, _, _ := claudeAdapterFixture(t)
+					b.onThinking, b.onActivity = publish, activity.report
+					send := func(value any) {
+						claudeAdapterEvent(b, map[string]any{"type": "stream_event", "session_id": "owned", "event": value})
+					}
+					start = func() {
+						send(map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]string{"type": "thinking", "thinking": ""}})
+					}
+					delta = func(text string) {
+						send(map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]string{"type": "thinking_delta", "thinking": text}})
+					}
+					end = func() { send(map[string]any{"type": "content_block_stop", "index": 0}) }
+				}
+				summary := func() string {
+					if p := activity.native.Load(); p != nil {
+						return p.summary
+					}
+					return ""
+				}
+				for _, unsafe := range []string{"Using key AKIA1234567890ABCD12", "Checking 0123456789abcdef0123456789abcdef01234567"} {
+					start()
+					for _, r := range unsafe + "\n" {
+						delta(string(r))
+						if got := summary(); got != "" {
+							t.Fatalf("streamed secret prefix published: %q", got)
+						}
+					}
+					if strings.Contains(stored(), "Thinking: ") {
+						t.Fatal("streamed prefix reached store", stored())
+					}
+				}
+				start()
+				delta("Checking current behavior")
+				if summary() != "" {
+					t.Fatal("unterminated line published", summary())
+				}
+				delta("\n")
+				if summary() != "Checking current behavior" {
+					t.Fatal("first complete line missing", summary())
+				}
+				delta("Reviewing latest results\u2028")
+				if summary() != "Reviewing latest results" {
+					t.Fatal("second complete line missing", summary())
+				}
+				delta("Verifying final behavior")
+				if summary() != "Reviewing latest results" {
+					t.Fatal("pending tail replaced complete line", summary())
+				}
+				end()
+				if summary() != "Verifying final behavior" {
+					t.Fatal("explicit block end lost final line", summary())
+				}
+				if !strings.HasPrefix(stored(), "Thinking: Verifying final behavior\nReported at ") {
+					t.Fatal("completed block did not reach store", stored())
+				}
+				start()
+				delta("Checking " + strings.Repeat("x", thinkingBufferMax+1) + " safe ending")
+				end()
+				if summary() != "" {
+					t.Fatal("oversized final block fabricated a safe suffix", summary())
+				}
+				start()
+				delta(strings.Repeat("x", thinkingBufferMax+1))
+				delta("Checking fabricated safe suffix\n")
+				if summary() != "" {
+					t.Fatal("truncated line fabricated a safe suffix", summary())
+				}
+				delta("Checking safe recovery\u2029")
+				if summary() != "Checking safe recovery" {
+					t.Fatal("complete line after overflow missing", summary())
+				}
+				delta("Checking /private/data\n")
+				if summary() != "" {
+					t.Fatal("unsafe complete line retained prior detail", summary())
+				}
+			})
 		})
 	}
 }
@@ -867,51 +873,56 @@ func TestNativeActivityBoundedStoreFailureAndRawOutput(t *testing.T) {
 }
 
 func TestNativeActivityRequestClassesAndNativeWait(t *testing.T) {
-	a := enrolledAt(t, "https://isolated.invalid", "")
-	t.Cleanup(func() { a.Close() })
 	for _, class := range []string{"device", "owner-dm", "remote-dm", "owner-group", "remote-group", "selected-local-continuation"} {
+		// The 100 ms telemetry bounds run on the bubble's clock (see
+		// TestNativeThinkingCompleteLinesAndTokenPrefixes); each class has its
+		// own store inside its bubble.
 		t.Run(class, func(t *testing.T) {
-			j := job{ID: class, From: "sender/device", Key: "key", nativeAttempt: 1}
-			local := strings.HasPrefix(class, "owner-")
-			if strings.Contains(class, "dm") || strings.Contains(class, "group") {
-				j.Conv, j.PID = "permitted-conversation", "exact-agent"
-			}
-			if class == "selected-local-continuation" {
-				j.Receiver = &ReplyReceiverBinding{ID: "local-binding"}
-			}
-			if _, err := a.store.db.Exec(`INSERT INTO inbox(id,sender,ts,kind,body,received_at,state,verified_by,attempts,conv,pid,local)
+			synctest.Test(t, func(t *testing.T) {
+				a := enrolledAt(t, "https://isolated.invalid", "")
+				t.Cleanup(func() { a.Close() })
+				j := job{ID: class, From: "sender/device", Key: "key", nativeAttempt: 1}
+				local := strings.HasPrefix(class, "owner-")
+				if strings.Contains(class, "dm") || strings.Contains(class, "group") {
+					j.Conv, j.PID = "permitted-conversation", "exact-agent"
+				}
+				if class == "selected-local-continuation" {
+					j.Receiver = &ReplyReceiverBinding{ID: "local-binding"}
+				}
+				if _, err := a.store.db.Exec(`INSERT INTO inbox(id,sender,ts,kind,body,received_at,state,verified_by,attempts,conv,pid,local)
 			 VALUES(?,?,1,'task','synthetic request',1,'running',?,1,nullif(?,''),nullif(?,''),?)`, j.ID, j.From, j.Key, j.Conv, j.PID, local); err != nil {
-				t.Fatal(err)
-			}
-			if !a.store.markNativeActivity(t.Context(), j, activityReading) {
-				t.Fatal("activity excluded request class")
-			}
-			var due int
-			if err := a.store.db.QueryRow(`SELECT status_due FROM inbox WHERE id=?`, j.ID).Scan(&due); err != nil || due != map[bool]int{true: 0, false: 1}[j.Receiver != nil] {
-				t.Fatal("wrong status audience for request class", due, err)
-			}
-			if j.Receiver != nil {
-				return // this continuation has no remote native-callback authority
-			}
-			if _, err := a.store.db.Exec(`INSERT INTO native_requests(token,request,attempt,deadline,rpc,method,params,job,view,state)
+					t.Fatal(err)
+				}
+				if !a.store.markNativeActivity(t.Context(), j, activityReading) {
+					t.Fatal("activity excluded request class")
+				}
+				var due int
+				if err := a.store.db.QueryRow(`SELECT status_due FROM inbox WHERE id=?`, j.ID).Scan(&due); err != nil || due != map[bool]int{true: 0, false: 1}[j.Receiver != nil] {
+					t.Fatal("wrong status audience for request class", due, err)
+				}
+				if j.Receiver != nil {
+					return // this continuation has no remote native-callback authority
+				}
+				if _, err := a.store.db.Exec(`INSERT INTO native_requests(token,request,attempt,deadline,rpc,method,params,job,view,state)
 			 VALUES(?,?,1,0,'native-call','approval','PRIVATE arguments','{}','PRIVATE approval','pending')`, class+"-token", j.ID); err != nil {
-				t.Fatal(err)
-			}
-			a.noteNativeWait(j.ID)
-			if a.store.markNativeActivity(t.Context(), j, activityEditing) {
-				t.Fatal("activity overwrote pending native input")
-			}
-			var detail string
-			if err := a.store.db.QueryRow(`SELECT coalesce(detail,'') FROM inbox WHERE id=?`, j.ID).Scan(&detail); err != nil || detail != nativeInputDetail {
-				t.Fatal("native wait missing or private data disclosed", detail, err)
-			}
-			if _, err := a.store.db.Exec(`UPDATE native_requests SET state='ended' WHERE request=?`, j.ID); err != nil {
-				t.Fatal(err)
-			}
-			a.noteNativeWait(j.ID)
-			if err := a.store.db.QueryRow(`SELECT coalesce(detail,'') FROM inbox WHERE id=?`, j.ID).Scan(&detail); err != nil || detail != "" {
-				t.Fatal("native input wait stayed stale", detail, err)
-			}
+					t.Fatal(err)
+				}
+				a.noteNativeWait(j.ID)
+				if a.store.markNativeActivity(t.Context(), j, activityEditing) {
+					t.Fatal("activity overwrote pending native input")
+				}
+				var detail string
+				if err := a.store.db.QueryRow(`SELECT coalesce(detail,'') FROM inbox WHERE id=?`, j.ID).Scan(&detail); err != nil || detail != nativeInputDetail {
+					t.Fatal("native wait missing or private data disclosed", detail, err)
+				}
+				if _, err := a.store.db.Exec(`UPDATE native_requests SET state='ended' WHERE request=?`, j.ID); err != nil {
+					t.Fatal(err)
+				}
+				a.noteNativeWait(j.ID)
+				if err := a.store.db.QueryRow(`SELECT coalesce(detail,'') FROM inbox WHERE id=?`, j.ID).Scan(&detail); err != nil || detail != "" {
+					t.Fatal("native input wait stayed stale", detail, err)
+				}
+			})
 		})
 	}
 }
