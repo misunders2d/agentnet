@@ -61,40 +61,49 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 		return false, err
 	}
 	defer release()
-	tx, err := a.store.db.Begin()
-	if err != nil {
-		return false, err
+	return a.deviceHistoryPageLocked(dev, archive)
+}
+
+// prepareDeviceHistoryPage builds one page's copies and writes without
+// writing. On the reader (check) it also records what its commit revalidates;
+// inside the writer transaction it is the page exactly as one transaction.
+func (a *Agent) prepareDeviceHistoryPage(q dbq, dev identity.Public, sweep historyDeferredScan, check bool) (*deviceHistoryPlan, error) {
+	p := &deviceHistoryPlan{stamps: map[string]string{}}
+	if err := historyRecoveryCurrent(q, a.Self(), dev); err != nil {
+		return nil, err
 	}
-	defer tx.Rollback()
-	if err = historyRecoveryCurrent(tx, a.Self(), dev); err != nil {
-		return false, err
+	if err := currentDeliveryRecipient(q, dev.Address, dev.Fingerprint()); err != nil {
+		return nil, err
 	}
-	if err = currentDeliveryRecipient(tx, dev.Address, dev.Fingerprint()); err != nil {
-		return false, err
+	if check {
+		// Read before what it guards: a change after this read redoes the page.
+		if err := q.QueryRow(`SELECT token FROM continuity_generation`).Scan(&p.token); err != nil {
+			return nil, err
+		}
 	}
-	full, e := syncWindowFull(tx, dev)
+	full, e := syncWindowFull(q, dev)
 	if e != nil {
-		return false, e
+		return nil, e
 	}
-	own, ok, err := scanPersonIn(tx, "state = ?", personSelf)
+	p.full = full
+	own, ok, err := scanPersonIn(q, "state = ?", personSelf)
 	if err != nil || !ok {
-		return false, err
+		return nil, err
 	}
 	var ceiling, older, tail int64
-	if err = tx.QueryRow(`SELECT coalesce(max(seq),0) FROM device_history_sources`).Scan(&ceiling); err != nil {
-		return false, err
+	if err = q.QueryRow(`SELECT coalesce(max(seq),0) FROM device_history_sources`).Scan(&ceiling); err != nil {
+		return nil, err
 	}
-	err = tx.QueryRow(`SELECT older,tail FROM device_history_jobs WHERE device=? AND fingerprint=?`, dev.Address, dev.Fingerprint()).Scan(&older, &tail)
+	p.job, err = deviceHistoryCursor(q, dev)
 	if errors.Is(err, sql.ErrNoRows) {
-		older, tail = ceiling+1, ceiling
-		if _, err = tx.Exec(`INSERT INTO device_history_jobs VALUES(?,?,?,?)`, dev.Address, dev.Fingerprint(), older, tail); err != nil {
-			return false, err
-		}
+		p.job = [2]int64{ceiling + 1, ceiling}
+		p.newJob = true
 	} else if err != nil {
-		return false, err
+		return nil, err
 	}
+	older, tail = p.job[0], p.job[1]
 	read := func(filter string, args ...any) ([]deviceHistoryRef, error) {
-		rows, e := tx.Query(`SELECT seq,storage,id FROM device_history_sources WHERE `+filter, args...)
+		rows, e := q.Query(`SELECT seq,storage,id FROM device_history_sources WHERE `+filter, args...)
 		if e != nil {
 			return nil, e
 		}
@@ -111,13 +120,13 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 	}
 	newer, err := read("seq>? AND seq<=? ORDER BY seq LIMIT ?", tail, ceiling, historyPage)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	var old []deviceHistoryRef
 	if !full {
 		old, err = read("seq<? ORDER BY seq DESC LIMIT ?", older, historyPage)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 	}
 	if len(newer) > 0 {
@@ -132,28 +141,20 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 		older = 0
 	}
 	refs := append(newer, old...)
-	// Reuse the existing external-evidence sweep. One bounded page per turn;
-	// unchanged pending rows do not wake another completed sweep.
-	a.convWork.mu.Lock()
-	if a.convWork.historyDeferred == nil {
-		a.convWork.historyDeferred = map[string]historyDeferredScan{}
-	}
-	sweep := a.convWork.historyDeferred["direct/"+dev.Fingerprint()]
-	a.convWork.mu.Unlock()
 	if len(newer) > 0 {
 		sweep = historyDeferredScan{}
 	}
 	if !sweep.done && !full {
-		rows, e := tx.Query(`SELECT storage,id FROM device_history_pending WHERE recipient_fp=? AND (storage,id)>(?,?) ORDER BY storage,id LIMIT ?`, dev.Fingerprint(), sweep.dir, sweep.id, historyPage)
+		rows, e := q.Query(`SELECT storage,id FROM device_history_pending WHERE recipient_fp=? AND (storage,id)>(?,?) ORDER BY storage,id LIMIT ?`, dev.Fingerprint(), sweep.dir, sweep.id, historyPage)
 		if e != nil {
-			return false, e
+			return nil, e
 		}
 		n := 0
 		for rows.Next() {
 			var r deviceHistoryRef
 			if e = rows.Scan(&r.storage, &r.id); e != nil {
 				rows.Close()
-				return false, e
+				return nil, e
 			}
 			refs = append(refs, r)
 			sweep.dir, sweep.id = r.storage, r.id
@@ -162,10 +163,12 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 		err = rows.Err()
 		rows.Close()
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		sweep.done = n < historyPage
 	}
+	// What this page wrote earlier, as later reads in the same page see it.
+	views, ledger := map[string][2]string{}, map[string]string{}
 	done, visiting := map[string]bool{}, map[string]bool{}
 	var copies []outCopy
 	var queue func(deviceHistoryRef) error
@@ -179,7 +182,14 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 		}
 		visiting[key] = true
 		defer delete(visiting, key)
-		r, e := a.deviceHistorySource(tx, ref.storage, ref.id)
+		if _, seen := p.stamps[ref.id]; check && !seen {
+			stamp, e := deviceHistoryStamp(q, a.Self(), dev, ref.id)
+			if e != nil {
+				return e
+			}
+			p.stamps[ref.id] = stamp
+		}
+		r, e := a.deviceHistorySource(q, ref.storage, ref.id)
 		if errors.Is(e, sql.ErrNoRows) {
 			done[key] = true
 			return nil
@@ -188,7 +198,7 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 			return e
 		}
 		var erased int
-		if e = tx.QueryRow(`SELECT count(*) FROM conv_erased WHERE conv='' AND key=? AND lid=?`, r.item.FromKey, r.item.ID).Scan(&erased); e != nil {
+		if e = q.QueryRow(`SELECT count(*) FROM conv_erased WHERE conv='' AND key=? AND lid=?`, r.item.FromKey, r.item.ID).Scan(&erased); e != nil {
 			return e
 		}
 		if erased != 0 {
@@ -200,28 +210,31 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 			parent = r.item.Ref.ID
 		}
 		if parent != "" && parent != r.id {
-			p, pe := a.deviceHistoryOriginal(tx, parent)
+			pr, pe := a.deviceHistoryOriginal(q, parent)
 			if pe != nil && !errors.Is(pe, sql.ErrNoRows) {
 				return pe
 			}
 			if pe == nil {
-				if e = queue(deviceHistoryRef{storage: p.storage, id: parent}); e != nil {
+				if e = queue(deviceHistoryRef{storage: pr.storage, id: parent}); e != nil {
 					return e
 				}
 			}
 		}
-		if e = a.deviceHistoryProjection(tx, &r, own.info.Person); e != nil {
+		if e = a.deviceHistoryProjection(q, &r, own.info.Person, views); e != nil {
 			return e
 		}
-		if e = a.deviceHistoryBinding(tx, r); e != nil {
+		if e = a.deviceHistoryBinding(q, r); e != nil {
 			return e
 		}
-		if e = storeDeviceHistoryMetadata(tx, r); e != nil {
-			return e
-		}
+		p.ops = append(p.ops, deviceHistoryOp{row: &r})
+		views[r.storage+"/"+r.id] = deviceHistoryStoredView(r)
 		hash := deviceHistoryHash(r)
 		var prevHash, carrier, state string
-		e = tx.QueryRow(`SELECT c.hash,c.carrier,coalesce(o.state,'') FROM device_history_copies c LEFT JOIN outbox o ON o.id=c.carrier WHERE c.recipient_fp=? AND c.author=? AND c.id=?`, dev.Fingerprint(), r.item.FromKey, r.id).Scan(&prevHash, &carrier, &state)
+		if h, ok := ledger[r.item.FromKey+"/"+r.id]; ok {
+			prevHash, e = h, nil // its carrier is not in the outbox yet
+		} else {
+			e = q.QueryRow(`SELECT c.hash,c.carrier,coalesce(o.state,'') FROM device_history_copies c LEFT JOIN outbox o ON o.id=c.carrier WHERE c.recipient_fp=? AND c.author=? AND c.id=?`, dev.Fingerprint(), r.item.FromKey, r.id).Scan(&prevHash, &carrier, &state)
+		}
 		if e == nil {
 			// A held copy stays held even if its original changed since
 			// (deleted here later): that change follows as its own copy.
@@ -242,7 +255,7 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 			return nil
 		}
 		// Nor does the device that forwarded it here: it holds it already.
-		if via, e := historyVia(tx, historySourceRow{dir: ref.storage, in: envelope.Inner{ID: r.id}}); e != nil {
+		if via, e := historyVia(q, historySourceRow{dir: ref.storage, in: envelope.Inner{ID: r.id}}); e != nil {
 			return e
 		} else if via == dev.Address {
 			done[key] = true
@@ -251,7 +264,7 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 		// Its exact direct recipient gets the original itself. Copy only an
 		// original that device missed; one still in transit waits pending.
 		if r.to == dev.Address && r.toKey == dev.Fingerprint() {
-			if e = deviceHistoryRecipientMissed(tx, ref.storage, r); e != nil {
+			if e = deviceHistoryRecipientMissed(q, ref.storage, r); e != nil {
 				if errors.Is(e, errDeviceHistoryRecipientHas) {
 					done[key] = true
 					return nil
@@ -280,39 +293,31 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 			return e
 		}
 		copies = append(copies, outCopy{env: env, in: in, state: stateQueued, required: protocol.CapDeviceHistory, recipientFP: dev.Fingerprint()})
-		if _, e = tx.Exec(`INSERT INTO device_history_copies VALUES(?,?,?,?,?) ON CONFLICT(recipient_fp,author,id) DO UPDATE SET carrier=excluded.carrier`, dev.Fingerprint(), r.item.FromKey, r.id, hash, env.ID); e != nil {
-			return e
-		}
-		if _, e = tx.Exec(`DELETE FROM device_history_pending WHERE recipient_fp=? AND storage=? AND id=?`, dev.Fingerprint(), ref.storage, ref.id); e != nil {
-			return e
-		}
+		p.ops = append(p.ops, deviceHistoryOp{author: r.item.FromKey, id: r.id, hash: hash, carrier: env.ID}, deviceHistoryOp{pending: -1, storage: ref.storage, id: ref.id})
+		ledger[r.item.FromKey+"/"+r.id] = hash
 		done[key] = true
 		return nil
 	}
 	for refIndex, ref := range refs {
 		live := false
 		if refIndex < len(newer) {
-			live, err = historyOriginalArrival(tx, ref.storage, ref.id)
+			live, err = historyOriginalArrival(q, ref.storage, ref.id)
 			if err != nil {
-				return false, err
+				return nil, err
 			}
 			if full && !live {
-				if _, err = tx.Exec(`INSERT OR IGNORE INTO device_history_pending VALUES(?,?,?)`, dev.Fingerprint(), ref.storage, ref.id); err != nil {
-					return false, err
-				}
+				p.ops = append(p.ops, deviceHistoryOp{pending: 1, storage: ref.storage, id: ref.id})
 				continue
 			}
 		}
 		start := len(copies)
 		if e := queue(ref); e != nil {
 			if !errors.Is(e, errDeviceHistoryBlocked) && !errors.Is(e, ErrGroupContextPending) {
-				return false, e
+				return nil, e
 			}
-			if _, err = tx.Exec(`INSERT OR IGNORE INTO device_history_pending VALUES(?,?,?)`, dev.Fingerprint(), ref.storage, ref.id); err != nil {
-				return false, err
-			}
-		} else if _, err = tx.Exec(`DELETE FROM device_history_pending WHERE recipient_fp=? AND storage=? AND id=?`, dev.Fingerprint(), ref.storage, ref.id); err != nil {
-			return false, err
+			p.ops = append(p.ops, deviceHistoryOp{pending: 1, storage: ref.storage, id: ref.id})
+		} else {
+			p.ops = append(p.ops, deviceHistoryOp{pending: -1, storage: ref.storage, id: ref.id})
 		}
 		if live {
 			for i := start; i < len(copies); i++ {
@@ -320,29 +325,9 @@ func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {
 			}
 		}
 	}
-	if err = historyRecoveryCurrent(tx, a.Self(), dev); err != nil {
-		return false, err
-	}
-	if archive {
-		for i := range copies {
-			if !copies[i].live {
-				copies[i].state = archiveStaged
-			}
-		}
-	}
-	if err = insertCopies(tx, copies); err != nil {
-		return false, err
-	}
-	if _, err = tx.Exec(`UPDATE device_history_jobs SET older=?,tail=? WHERE device=? AND fingerprint=?`, older, tail, dev.Address, dev.Fingerprint()); err != nil {
-		return false, err
-	}
-	if err = a.store.done(tx.Commit()); err != nil {
-		return false, err
-	}
-	a.convWork.mu.Lock()
-	a.convWork.historyDeferred["direct/"+dev.Fingerprint()] = sweep
-	a.convWork.mu.Unlock()
-	return tail < ceiling || !full && (older != 0 || !sweep.done), nil
+	p.copies, p.older, p.tail, p.sweep = copies, older, tail, sweep
+	p.more = tail < ceiling || !full && (older != 0 || !sweep.done)
+	return p, nil
 }
 
 var errDeviceHistoryRecipientHas = errors.New("device history: the direct recipient holds the original")
