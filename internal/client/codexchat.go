@@ -97,6 +97,7 @@ const (
 type codexChatRow struct {
 	Thread, File, Home, ClientID, QueueID, EngineExe, Turn, State, Answer, Detail string
 	ContentSHA, Env                                                               string
+	Edit                                                                          string // the request edit the prompt gives (chatDeliveryEditSchema)
 	EnginePID                                                                     int
 	EngineTicks                                                                   uint64
 	Offset                                                                        int64
@@ -104,8 +105,8 @@ type codexChatRow struct {
 
 func codexChatRowIn(q dbq, request string) (codexChatRow, bool, error) {
 	var r codexChatRow
-	err := q.QueryRow(`SELECT thread,file,home,client_id,queue_id,engine_pid,engine_ticks,engine_exe,offset,content_sha,env,turn,state,answer,detail FROM codex_chat_deliveries WHERE request=?`, request).
-		Scan(&r.Thread, &r.File, &r.Home, &r.ClientID, &r.QueueID, &r.EnginePID, &r.EngineTicks, &r.EngineExe, &r.Offset, &r.ContentSHA, &r.Env, &r.Turn, &r.State, &r.Answer, &r.Detail)
+	err := q.QueryRow(`SELECT thread,file,home,client_id,queue_id,engine_pid,engine_ticks,engine_exe,offset,content_sha,env,turn,state,answer,detail,edit FROM codex_chat_deliveries WHERE request=?`, request).
+		Scan(&r.Thread, &r.File, &r.Home, &r.ClientID, &r.QueueID, &r.EnginePID, &r.EngineTicks, &r.EngineExe, &r.Offset, &r.ContentSHA, &r.Env, &r.Turn, &r.State, &r.Answer, &r.Detail, &r.Edit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, false, nil
 	}
@@ -686,6 +687,9 @@ func (a *Agent) runCodexChat(runCtx context.Context, j job, r *Responder, prompt
 			return *out
 		}
 	}
+	if exists && chatDelivered(row.State) {
+		a.carryDelivered(j, row.Edit) // this attempt takes over the delivery's answer
+	}
 	return a.waitCodexChat(runCtx, j, row, r.Timeout, activity)
 }
 
@@ -727,8 +731,9 @@ func (a *Agent) deliverCodexChat(runCtx context.Context, j job, c CodexChat, pro
 	} else if edited {
 		return codexChatRow{}, &chatOutcome{edited: true}
 	}
-	if _, err = tx.Exec(`INSERT INTO codex_chat_deliveries(request,thread,file,home,client_id,engine_pid,engine_ticks,engine_exe,offset,content_sha,env,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-		j.ID, row.Thread, row.File, row.Home, row.ClientID, row.EnginePID, row.EngineTicks, row.EngineExe, row.Offset, row.ContentSHA, row.Env, row.State); err != nil {
+	row.Edit = edit
+	if _, err = tx.Exec(`INSERT INTO codex_chat_deliveries(request,thread,file,home,client_id,engine_pid,engine_ticks,engine_exe,offset,content_sha,env,state,edit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		j.ID, row.Thread, row.File, row.Home, row.ClientID, row.EnginePID, row.EngineTicks, row.EngineExe, row.Offset, row.ContentSHA, row.Env, row.State, row.Edit); err != nil {
 		return fail(stateJobFailed, "not sent to the Codex chat: already sent once: "+err.Error())
 	}
 	if err = tx.Commit(); err != nil {

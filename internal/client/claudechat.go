@@ -93,6 +93,7 @@ const (
 
 type chatRow struct {
 	Handle, Session, MsgID, Sender, ContentSHA, State, Answer, Detail string
+	Edit                                                              string // the request edit the frame gives (chatDeliveryEditSchema)
 	PID, WriterPID                                                    int
 	Ticks                                                             uint64
 	Offset                                                            int64
@@ -100,8 +101,8 @@ type chatRow struct {
 
 func chatRowIn(q dbq, request string) (chatRow, bool, error) {
 	var r chatRow
-	err := q.QueryRow(`SELECT handle,session,pid,ticks,msg_id,sender,content_sha,writer_pid,offset,state,answer,detail FROM claude_chat_deliveries WHERE request=?`, request).
-		Scan(&r.Handle, &r.Session, &r.PID, &r.Ticks, &r.MsgID, &r.Sender, &r.ContentSHA, &r.WriterPID, &r.Offset, &r.State, &r.Answer, &r.Detail)
+	err := q.QueryRow(`SELECT handle,session,pid,ticks,msg_id,sender,content_sha,writer_pid,offset,state,answer,detail,edit FROM claude_chat_deliveries WHERE request=?`, request).
+		Scan(&r.Handle, &r.Session, &r.PID, &r.Ticks, &r.MsgID, &r.Sender, &r.ContentSHA, &r.WriterPID, &r.Offset, &r.State, &r.Answer, &r.Detail, &r.Edit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, false, nil
 	}
@@ -342,6 +343,9 @@ func (a *Agent) runClaudeChat(runCtx context.Context, j job, r *Responder, promp
 			return chatEnd(stateNeedHuman, why)
 		}
 	}
+	if exists && chatDelivered(row.State) {
+		a.carryDelivered(j, row.Edit) // this attempt takes over the delivery's answer
+	}
 	return a.waitClaudeChat(runCtx, j, *c, r.Timeout, listener, activity)
 }
 
@@ -388,8 +392,9 @@ func (a *Agent) deliverClaudeChat(j job, c ClaudeChat, prompt, sender string) (c
 	} else if edited {
 		return chatRow{}, chatEdited
 	}
-	if _, err = tx.Exec(`INSERT INTO claude_chat_deliveries(request,handle,session,pid,ticks,msg_id,sender,content_sha,writer_pid,offset,state) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-		j.ID, row.Handle, row.Session, row.PID, row.Ticks, row.MsgID, row.Sender, row.ContentSHA, row.WriterPID, row.Offset, row.State); err != nil {
+	row.Edit = edit
+	if _, err = tx.Exec(`INSERT INTO claude_chat_deliveries(request,handle,session,pid,ticks,msg_id,sender,content_sha,writer_pid,offset,state,edit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		j.ID, row.Handle, row.Session, row.PID, row.Ticks, row.MsgID, row.Sender, row.ContentSHA, row.WriterPID, row.Offset, row.State, row.Edit); err != nil {
 		return chatRow{}, "already sent once: " + err.Error()
 	}
 	if err = tx.Commit(); err != nil {

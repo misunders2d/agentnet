@@ -62,10 +62,14 @@ func settleSteeringIn(tx *sql.Tx, parent string) error {
 	}
 	// A helper-wake pause (MEL-894) did not end the attempt's work: an edit
 	// carried into its prompt stays pending, and the continuation carries it.
+	// An edit carried into an earlier attempt that parked, and not carried
+	// again (the next attempt ended before its handoff), ends with the
+	// request too.
 	paused := parentState == stateNeedHuman && parentDetail == editPausedDetail
-	_, err = tx.Exec(`UPDATE inbox SET state=?,detail=?,result_id=nullif(?,''),status_due=status_due+1,notified=0,review_sent=0 WHERE steering_parent=? AND steering_attempt=? AND state=? AND replica=0
+	_, err = tx.Exec(`UPDATE inbox SET state=?,detail=?,result_id=nullif(?,''),status_due=status_due+1,notified=0,review_sent=0 WHERE steering_parent=? AND state=? AND replica=0
+		AND (steering_attempt=? OR steering_attempt<? AND coalesce(detail,'') LIKE ?||'%')
 		AND NOT (? AND coalesce(detail,'') LIKE ?||'%')`,
-		state, detail, result, parent, attempt, stateSteered, paused, editCarriedDetail)
+		state, detail, result, parent, stateSteered, attempt, attempt, editCarriedDetail, paused, editCarriedDetail)
 	return err
 }
 

@@ -3,6 +3,7 @@
 package client
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"os"
@@ -245,5 +246,82 @@ func TestCodexChatEditNotCarriedWhenQueueRefuses(t *testing.T) {
 	}
 	if jobs, carried := carriedEdits(t, f.w.bob, request); jobs != 1 || carried != 0 {
 		t.Fatalf("edit jobs %d, carried %d: want 1 job, none carried", jobs, carried)
+	}
+}
+
+// editTakenOver says whether request's one edit job ended answered with
+// attempt, the rerun that took over the delivery's answer.
+func editTakenOver(t *testing.T, a *Agent, request string, attempt int64) bool {
+	t.Helper()
+	var n int64
+	if err := a.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE sub=? AND reply_to=? AND state=? AND steering_attempt=?`, requestEditJob, request, stateAnswered, attempt).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n == 1
+}
+
+// Codex delta review of 749d63ab: the Claude chat got the edited frame,
+// AgentNet stopped, and the rerun takes over the chat's answer: the edit
+// that frame gave settles with it, never left interrupted.
+func TestClaudeChatRerunSettlesDeliveredEdit(t *testing.T) {
+	f := newChatFixture(t)
+	editAtFirstCheck(t, f.w.bob, f.w.alice)
+	request := f.ask(t, "PROBE-R")
+	ctx, stop := context.WithCancel(tctx(t))
+	done := f.run(ctx)
+	_, content := f.frame(t)
+	if !strings.Contains(content, "EDITED_BEFORE_DELIVERY") {
+		t.Fatalf("frame without the edit:\n%s", content)
+	}
+	eventually(t, "delivery recorded", func() bool {
+		row, ok, _ := chatRowIn(f.w.bob.store.db, request)
+		return ok && row.State == chatWritten
+	})
+	stop()
+	waitDone(t, done)
+	f.hook("UserPromptSubmit", content, "")
+	f.hook("Stop", "", "CHAT-ANSWER while down")
+	if err := f.w.bob.Accept(request); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, f.run(tctx(t)))
+	if s, _ := f.w.bob.store.jobState(request); s != stateAnswered {
+		t.Fatalf("rerun state %s", s)
+	}
+	if !editTakenOver(t, f.w.bob, request, 2) {
+		t.Fatalf("the delivered edit after the rerun: %q", editJobs(t, f.w.bob, request))
+	}
+	noMoreFrames(t, f.inbox)
+}
+
+// The same for a Codex chat: the queue accepted the edited prompt, Desktop
+// started it, AgentNet stopped, and the rerun reads the answer.
+func TestCodexChatRerunSettlesDeliveredEdit(t *testing.T) {
+	f := newCodexChatFixture(t)
+	editAtFirstCheck(t, f.w.bob, f.w.alice)
+	request := f.ask(t, "PROBE-R")
+	ctx, stop := context.WithCancel(tctx(t))
+	done := f.run(ctx)
+	eventually(t, "queued", func() bool {
+		row, _, _ := codexChatRowIn(f.w.bob.store.db, request)
+		return row.State == codexQueued
+	})
+	_, turn := f.dispatch(t)
+	eventually(t, "started", func() bool {
+		row, _, _ := codexChatRowIn(f.w.bob.store.db, request)
+		return row.State == chatStarted
+	})
+	stop()
+	waitDone(t, done)
+	f.event(t, map[string]any{"type": "task_complete", "turn_id": turn, "last_agent_message": "CHAT-ANSWER while down"})
+	if err := f.w.bob.Accept(request); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, f.run(tctx(t)))
+	if s, _ := f.w.bob.store.jobState(request); s != stateAnswered {
+		t.Fatalf("rerun state %s", s)
+	}
+	if !editTakenOver(t, f.w.bob, request, 2) {
+		t.Fatalf("the delivered edit after the rerun: %q", editJobs(t, f.w.bob, request))
 	}
 }

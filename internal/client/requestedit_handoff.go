@@ -40,6 +40,24 @@ func (a *Agent) logEditAtClaim(j job) {
 	}
 }
 
+// chatDeliveryEditSchema: a one-shot chat's delivery row keeps the request
+// edit its prompt gave, so a rerun that takes over that delivery's answer
+// carries exactly that edit (carryDelivered).
+const chatDeliveryEditSchema = `
+ALTER TABLE claude_chat_deliveries ADD COLUMN edit TEXT NOT NULL DEFAULT '';
+ALTER TABLE codex_chat_deliveries ADD COLUMN edit TEXT NOT NULL DEFAULT '';
+`
+
+// chatDelivered reports whether a chat delivery row's state proves the chat
+// has the input.
+func chatDelivered(state string) bool {
+	switch state {
+	case chatWritten, chatStarted, chatAnswered, chatFolded, codexQueued:
+		return true
+	}
+	return false
+}
+
 // errNothingToCarry: the request has no revision any more (it was deleted
 // meanwhile); the admitted attempt goes on, as on main, carrying nothing.
 var errNothingToCarry = errors.New("the request has no current revision to carry")

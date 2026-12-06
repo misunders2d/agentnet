@@ -351,6 +351,8 @@ func handOverEdit(tx *sql.Tx, j job) (edited bool, edit string, err error) {
 // carryDelivered carries edit, the one a one-shot chat's prompt gives, into
 // its attempt once the chat proved it has the input: its inbox was
 // written, or its queue accepted it. A chat that never got it carries none.
+// A rerun that takes over an earlier delivery's answer carries the edit
+// that delivery gave (its ledger row's edit), into the rerun's attempt.
 func (a *Agent) carryDelivered(j job, edit string) {
 	if edit == "" {
 		return

@@ -239,3 +239,28 @@ func TestEditBackToEarlierTextIsNewer(t *testing.T) {
 		t.Fatalf("after the last preparation: edited %t, carries %s, want %s", edited, edit, j.bodyEdit)
 	}
 }
+
+// Codex delta review of 749d63ab: an edit carried into a helper
+// continuation that parks again, then the next attempt ends before its
+// handoff (so the edit is never carried into it): the edit ends with the
+// request, never left running on the earlier attempt.
+func TestCarriedEditEndsWhenNextAttemptFailsBeforeHandoff(t *testing.T) {
+	m := newMel894(t)
+	m.claim(1, "Original instructions")
+	m.park()
+	m.edit(1, "Edited while parked")
+	job := m.editJob()
+	m.a.wakeParkedRequests()
+	m.claim(2, "Edited while parked")
+	m.park()
+	m.a.wakeParkedRequests()
+	if j, found, err := m.a.store.claimJob("stub"); err != nil || !found || j.ID != m.orig.ID {
+		t.Fatalf("claim of attempt 3: %+v %t %v", j, found, err)
+	}
+	if err := m.a.store.finishJob(m.orig.ID, stateJobFailed, "failed before its handoff", 3); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.int(`SELECT count(*) FROM inbox WHERE id=? AND state=?`, job, stateJobFailed); got != 1 {
+		t.Fatalf("the carried edit after the request failed is told as %q", m.phase())
+	}
+}
