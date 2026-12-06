@@ -146,7 +146,12 @@ func TestReceivedRequestRetractionRetiresUnstartedWork(t *testing.T) {
 
 func TestStoredRequestRetractionRepairsOnUpgrade(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent.db")
-	old, err := sqlitedb.Open(path, schema[:len(schema)-1])
+	// The store as it was just before the retraction step, whatever is appended later.
+	step := slices.Index(schema, requestRetractionSchema)
+	if step < 0 {
+		t.Fatal("retraction schema step not found")
+	}
+	old, err := sqlitedb.Open(path, schema[:step])
 	if err != nil {
 		t.Fatal(err)
 	}

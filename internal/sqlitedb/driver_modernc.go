@@ -19,6 +19,9 @@ func Busy(err error) bool {
 // Full reports whether SQLite refused a write for lack of storage capacity.
 func Full(err error) bool { return primaryCode(err) == sqlite3.SQLITE_FULL }
 
+// Failure reports whether err is any SQLite engine error.
+func Failure(err error) bool { return primaryCode(err) != 0 }
+
 func primaryCode(err error) int {
 	var e *sqlite.Error
 	if !errors.As(err, &e) {
