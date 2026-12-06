@@ -71,6 +71,19 @@ func backdate(t *testing.T, h *Hub, d time.Duration) {
 	}
 }
 
+// graceEndsIn moves the first run of the served release so its grace period
+// ends d from now, however long the test took to get here since Open.
+func graceEndsIn(t *testing.T, h *Hub, d time.Duration) {
+	t.Helper()
+	since := time.Now().Add(d - h.cfg.UpdateGrace).UnixMilli()
+	if _, err := h.store.db.Exec(`UPDATE releases_served SET since_ms = ?`, since); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.serveRelease(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func memberOf(t *testing.T, ms protocol.Members, addr string) protocol.Member {
 	t.Helper()
 	for _, m := range ms.Members {
@@ -358,8 +371,10 @@ func TestGraceEndSuspendsOpenStream(t *testing.T) {
 	h := releaseHub(t, filepath.Join(t.TempDir(), "hub"), "v1.2.0", time.Hour, 500*time.Millisecond)
 	defer h.Close()
 	alice, bob := enroll(t, h, "alice"), enroll(t, h, "bob")
-	watch := pushStream(t, h, alice, "v1.2.0")
-	old := pushStream(t, h, bob, "v1.1.0")
+	// Pings come every 500 ms with a 1 s lease, on both streams: acknowledge
+	// each as it arrives, not only while the test reads that stream.
+	watch := ackingPings(t, h, alice, "v1.2.0", pushStream(t, h, alice, "v1.2.0"))
+	old := ackingPings(t, h, bob, "v1.1.0", pushStream(t, h, bob, "v1.1.0"))
 	bobIn := func(data string) protocol.Member {
 		var ms protocol.Members
 		json.Unmarshal([]byte(data), &ms)
@@ -384,7 +399,7 @@ func TestGraceEndSuspendsOpenStream(t *testing.T) {
 			t.Fatal("asked to update within the grace period")
 		}
 	}
-	backdate(t, h, time.Hour-200*time.Millisecond) // the grace period ends in 200ms
+	graceEndsIn(t, h, 200*time.Millisecond)
 	for e := nextEvent(t, h, alice, "v1.2.0", watch); e.name != "members" || !bobIn(e.data).Suspended; e = nextEvent(t, h, alice, "v1.2.0", watch) {
 	}
 	for e := nextEvent(t, h, bob, "v1.1.0", old); e.name != "update_required"; e = nextEvent(t, h, bob, "v1.1.0", old) {
