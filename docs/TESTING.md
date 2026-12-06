@@ -55,6 +55,27 @@ These are the full-suite mechanics moved from AGENTS.md, unchanged:
   Add a focused regression for every bug. Tests that need a real model or
   infrastructure are opt-in (`AGENTNET_LIVE=claude`, `scripts/hub-container-test.sh`).
 
+## Work done once per run
+
+- `TestUIResponsivenessRendered` runs its held-write pass (every write held
+  1100 ms, suites `actions,outbox`) after the normal pass unless
+  `AGENTNET_LATENCY_HELD` says otherwise. desktop.yml runs the normal pass per
+  workload group with `separate`, then the held-write pass once per OS and
+  mode with `only`, and fails unless that run's
+  `--- PASS: TestUIResponsivenessRendered/held-writes` line is present. `off`
+  is a diagnostic normal-only run, reported as a skip. Unknown values fail.
+- The Back guard's traversal model (`testdata/browserback_traversal.cjs`, Node
+  with a modelled browser) is `TestBrowserBackTraversalModel`: no browser, so
+  it runs in every plain `./internal/ui` test run and not once per engine; it
+  fails without node. `TestBrowserBackRendered` keeps every real-browser Back
+  and history-limit case.
+- itest and the four `internal/client` room tests that call the real CLI build
+  `./cmd/agentnet` once per test process, on first use. The binary must stay
+  unchanged: TestMain fails the run if it changed or its directory gained
+  files. Tests that replace the program or depend on its path (the
+  update-switch tests) use a private copy (`privateCLI`). Stamped and
+  historical builds stay separate.
+
 ## Release gates: how to run them
 
 The rules are in AGENTS.md. The mixed-version gate in full, unchanged:

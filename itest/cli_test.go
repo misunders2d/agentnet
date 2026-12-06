@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,17 +28,82 @@ type cli struct {
 	env []string // extra environment for every process
 }
 
+// cliBuild is the one agentnet binary of this test process: built on first
+// use and never changed. Tests that replace the program or depend on its path
+// take a private copy (privateCLI). Stamped builds (buildVersion) stay separate.
+var cliBuild struct {
+	once     sync.Once
+	env      []string // TestMain's: the first caller varies by selection and may change its own
+	dir, bin string
+	sum      [sha256.Size]byte
+	err      error
+}
+
+func sharedCLIBin(t *testing.T) string {
+	t.Helper()
+	b := &cliBuild
+	b.once.Do(func() {
+		if b.dir, b.err = os.MkdirTemp("", "agentnet-itest-cli-"); b.err != nil {
+			return
+		}
+		b.bin = filepath.Join(b.dir, "agentnet")
+		if runtime.GOOS == "windows" {
+			b.bin += ".exe"
+		}
+		cmd := exec.Command("go", "build", "-o", b.bin, "../cmd/agentnet")
+		cmd.Env = b.env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			b.err = fmt.Errorf("build: %v\n%s", err, out)
+			return
+		}
+		b.sum, b.err = fileSum(b.bin)
+	})
+	if b.err != nil {
+		t.Fatal(b.err)
+	}
+	return b.bin
+}
+
+func fileSum(path string) ([sha256.Size]byte, error) {
+	data, err := os.ReadFile(path)
+	return sha256.Sum256(data), err
+}
+
+// finishSharedCLI (TestMain, after the tests) fails the run when the shared
+// binary changed or its directory gained files, then removes it.
+func finishSharedCLI() error {
+	b := &cliBuild
+	if b.dir == "" {
+		return nil
+	}
+	defer os.RemoveAll(b.dir)
+	entries, err := os.ReadDir(b.dir)
+	if err != nil {
+		return err
+	}
+	if len(entries) != 1 || entries[0].Name() != filepath.Base(b.bin) {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		return fmt.Errorf("shared agentnet directory changed: %v; such a test needs privateCLI", names)
+	}
+	if b.err == nil {
+		sum, err := fileSum(b.bin)
+		if err != nil {
+			return err
+		}
+		if sum != b.sum {
+			return errors.New("shared agentnet binary changed; such a test needs privateCLI")
+		}
+	}
+	return nil
+}
+
 func buildCLI(t *testing.T) *cli {
 	t.Helper()
+	bin := sharedCLIBin(t)
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "agentnet")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
-	cmd := exec.Command("go", "build", "-o", bin, "../cmd/agentnet")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
 	c := &cli{t: t, bin: bin, dir: dir}
 	t.Cleanup(func() { // registered first, so it runs after the processes stop
 		if t.Failed() {
@@ -45,6 +114,22 @@ func buildCLI(t *testing.T) *cli {
 			}
 		}
 	})
+	return c
+}
+
+// privateCLI is buildCLI with its own copy of the binary in the test's
+// directory, for a test that replaces it or depends on its path.
+func privateCLI(t *testing.T) *cli {
+	t.Helper()
+	c := buildCLI(t)
+	data, err := os.ReadFile(c.bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.bin = filepath.Join(c.dir, filepath.Base(c.bin))
+	if err := os.WriteFile(c.bin, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	return c
 }
 

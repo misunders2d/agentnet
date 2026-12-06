@@ -1,13 +1,18 @@
 package client
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,16 +20,83 @@ import (
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
+// cliBuild is the one real agentnet CLI of this test process, built on first
+// use for the tests whose harnesses call it, and never changed.
+var cliBuild struct {
+	once     sync.Once
+	env      []string // TestMain's: the first caller varies and may change its own
+	dir, bin string
+	sum      [sha256.Size]byte
+	err      error
+}
+
+func agentnetCLI(t *testing.T) string {
+	t.Helper()
+	b := &cliBuild
+	b.once.Do(func() {
+		if b.dir, b.err = os.MkdirTemp("", "agentnet-client-cli-"); b.err != nil {
+			return
+		}
+		b.bin = filepath.Join(b.dir, "agentnet")
+		if runtime.GOOS == "windows" {
+			b.bin += ".exe"
+		}
+		build := exec.Command("go", "build", "-buildvcs=false", "-o", b.bin, "./cmd/agentnet")
+		build.Dir = "../.."
+		build.Env = b.env
+		if out, err := build.CombinedOutput(); err != nil {
+			b.err = fmt.Errorf("CLI build: %v\n%s", err, out)
+			return
+		}
+		b.sum, b.err = cliSum(b.bin)
+	})
+	if b.err != nil {
+		t.Fatal(b.err)
+	}
+	return b.bin
+}
+
+func cliSum(path string) ([sha256.Size]byte, error) {
+	data, err := os.ReadFile(path)
+	return sha256.Sum256(data), err
+}
+
+// finishAgentnetCLI (TestMain, after the tests) fails the run when the shared
+// CLI changed or its directory gained files, then removes it.
+func finishAgentnetCLI() error {
+	b := &cliBuild
+	if b.dir == "" {
+		return nil
+	}
+	defer os.RemoveAll(b.dir)
+	entries, err := os.ReadDir(b.dir)
+	if err != nil {
+		return err
+	}
+	if len(entries) != 1 || entries[0].Name() != filepath.Base(b.bin) {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		return fmt.Errorf("shared agentnet CLI directory changed: %v", names)
+	}
+	if b.err == nil {
+		sum, err := cliSum(b.bin)
+		if err != nil {
+			return err
+		}
+		if sum != b.sum {
+			return errors.New("shared agentnet CLI changed")
+		}
+	}
+	return nil
+}
+
 func TestRoomTopicsAndFileSendFromBoundGroupRequest(t *testing.T) {
 	stub := installAgentStub(t)
 	stub.mode("gate")
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "agentnet")
-	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", bin, "./cmd/agentnet")
-	build.Dir = "../.."
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("CLI build: %v\n%s", err, out)
-	}
+	bin := agentnetCLI(t)
 	w, _, packet, _ := groupTurnsFixture(t)
 	host, conv := w.bob, packet.State.Conv
 	setResponder(t, host, "agentstub", stub.dir, time.Minute)

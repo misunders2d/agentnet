@@ -3,7 +3,6 @@ package client
 import (
 	"database/sql"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -19,12 +18,7 @@ func TestRoomBusyAncestorCallback(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell callback harness")
 	}
-	bin := filepath.Join(t.TempDir(), "agentnet")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", bin, "./cmd/agentnet")
-	build.Dir = "../.."
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("CLI build: %v %s", err, out)
-	}
+	bin := agentnetCLI(t)
 	t.Setenv("CALLBACK_CLI", bin)
 	for _, mode := range []string{"simple", "named_hop", "cancel"} {
 		t.Run(mode, func(t *testing.T) { testRoomBusyAncestorCallback(t, mode) })

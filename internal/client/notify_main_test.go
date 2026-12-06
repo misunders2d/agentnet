@@ -57,7 +57,12 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("AGENTNET_NOTIFY", "off")
 	terminalLauncher = ""
+	cliBuild.env = os.Environ()
 	code := m.Run()
+	if err := finishAgentnetCLI(); err != nil {
+		fmt.Fprintln(os.Stderr, "FAIL:", err)
+		code = max(code, 1)
+	}
 	fmt.Fprintf(os.Stderr, "schema image: %d fixture stores started from a copy, not schema proof\n", schematest.Copies())
 	os.Exit(code)
 }

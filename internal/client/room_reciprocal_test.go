@@ -3,7 +3,6 @@ package client
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -18,13 +17,7 @@ func TestRoomReciprocalRootQuestions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell reciprocal harness")
 	}
-	dir := t.TempDir()
-	cli := filepath.Join(dir, "agentnet")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", cli, "./cmd/agentnet")
-	build.Dir = "../.."
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("CLI build: %v %s", err, out)
-	}
+	cli := agentnetCLI(t)
 	t.Setenv("RECIP_CLI", cli)
 	for _, mode := range []string{"complete", "cancel"} {
 		t.Run(mode, func(t *testing.T) { testRoomReciprocalRoots(t, mode) })

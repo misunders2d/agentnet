@@ -125,7 +125,7 @@ func TestUpdateSwitchesTheRunningDaemon(t *testing.T) {
 	rel := &releases{bins: map[string][]byte{}, bad: map[string]bool{}}
 	srv := httptest.NewTLSServer(http.HandlerFunc(rel.serve))
 	defer srv.Close()
-	c := buildCLI(t)
+	c := privateCLI(t)
 	certFile := filepath.Join(c.dir, "release-ca.pem")
 	os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600)
 	base := srv.URL + "/releases"

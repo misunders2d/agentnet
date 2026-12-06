@@ -1,6 +1,7 @@
 package itest
 
 import (
+	"fmt"
 	"os"
 	"testing"
 )
@@ -18,5 +19,11 @@ func TestMain(m *testing.M) {
 	os.Unsetenv("CLAUDE_CODE_SESSION_ID")
 	os.Unsetenv("CODEX_THREAD_ID")
 	os.Unsetenv("AGENTNET_BACKGROUND")
-	os.Exit(m.Run())
+	cliBuild.env = os.Environ()
+	code := m.Run()
+	if err := finishSharedCLI(); err != nil {
+		fmt.Fprintln(os.Stderr, "FAIL:", err)
+		code = max(code, 1)
+	}
+	os.Exit(code)
 }
