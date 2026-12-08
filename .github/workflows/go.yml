@@ -214,10 +214,19 @@ jobs:
       # Playwright's browser downloads, per OS, architecture and version (its
       # default directory on each OS). OS dependencies are not in the cache:
       # every install below still runs with its usual flags.
+      # WebKit builds for different macOS versions can share a revision
+      # directory. Use the actual OS major, including for macos-latest.
+      - name: macOS browser cache version
+        id: playwright-cache-os
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          version=$(sw_vers -productVersion)
+          printf 'suffix=-macos-%s\n' "${version%%.*}" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
           path: ${{ runner.os == 'Linux' && '~/.cache/ms-playwright' || runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~\AppData\Local\ms-playwright' }}
-          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
+          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}${{ steps.playwright-cache-os.outputs.suffix }}
       # One Playwright install for every rendered step of this job. --with-deps
       # stays on Windows too: TestNotificationChangesRendered (step 1 of 2)
       # sets WAV notification sounds (testdata/notification_changes_rendered.cjs),
