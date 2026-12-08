@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
@@ -69,7 +70,7 @@ type promptCheck struct {
 	rows               []checkedRow
 	device             bool   // a device request's: binding is deviceBinding
 	quote              string // a device request's quoted message, as given
-	chain              string // a device request's reply chain, as given
+	chain              string // a device request's reply chain, as given (chainLines)
 	files              string // the request's and its original's files (requestFilesIn), read before staging
 }
 
@@ -133,7 +134,7 @@ func (a *Agent) checkPromptInput(j job, chk *promptCheck) (inputGate, error) {
 		if err != nil {
 			return g, err
 		}
-		if chain != chk.chain {
+		if chainLines(chain) != chk.chain {
 			return inputGate{why: "a message of the reply chain changed"}, nil
 		}
 	}
@@ -258,6 +259,22 @@ func (c *promptCheck) stale(q dbq, j job, self string) (string, error) {
 		return "a selected message is no longer stored", nil
 	}
 	return "", nil
+}
+
+// chainLines is a device reply chain's lines without their bracketed
+// state labels: who and the text, as given. A delivery state that moves on
+// (queued, custody, delivered) changes no line's meaning, so it never makes
+// the turn prepared again; an edit or deletion of a line does.
+func chainLines(chain string) string {
+	lines := strings.Split(chain, "\n")
+	for i, line := range lines {
+		if at := strings.Index(line, " ["); at >= 0 {
+			if end := strings.Index(line[at:], "]: "); end >= 0 {
+				lines[i] = line[:at] + line[at+end+1:]
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // requestFilesIn names, from q, the file rows a prompt gives for j beside

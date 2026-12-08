@@ -98,7 +98,7 @@ func (a *Agent) promptWith(ctx context.Context, j job, r *Responder, lookupText 
 		return "", err
 	}
 	if j.run != nil {
-		j.run.check.chain = chain
+		j.run.check.chain = chainLines(chain)
 	}
 	b.WriteString(chain + a.deviceQuote(j))
 	for _, path := range r.Context {
@@ -245,7 +245,7 @@ func (a *Agent) deviceWarmPrompt(ctx context.Context, j job, r *Responder, looku
 	if err != nil {
 		return "", err
 	}
-	j.run.check.chain = chain
+	j.run.check.chain = chainLines(chain)
 	b.WriteString(chain + a.deviceQuote(j))
 	j.run.kept = &warmContext{conv: j.Conv, binding: binding, asked: w.asked}
 	return b.String(), nil
