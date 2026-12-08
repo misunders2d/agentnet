@@ -11,7 +11,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import {
   IconArrowBackUp, IconCopy, IconDots, IconPencil, IconTrash, IconInfoCircle, IconMoodSmile, IconSquareCheck,
-  IconChecks, IconCheck, IconClock, IconAlertTriangle, IconChevronDown, IconAlarm, IconFlag,
+  IconChecks, IconCheck, IconClock, IconAlertTriangle, IconChevronDown, IconAlarm, IconFlag, IconArrowsMove,
 } from "@tabler/icons-react";
 import { useApp } from "../context";
 import { discardRetainedText, useRetainedText } from "../retained-text";
@@ -40,7 +40,7 @@ export interface Acts {
   unread?: () => void;
   unreadFrom?: () => void;
   reminded?: boolean;         // it has a pending reminder
-  topic?:()=>void;
+  move?: () => void;          // "Move to topic…": the bulk move review with exactly this message (MEL-910)
   assign?: () => void;
   report?: () => void;        // "Report…": someone else's message, to the workspace's admins
 }
@@ -94,7 +94,7 @@ function Items({ can, acts, m, render }: { can: Can; acts: Acts; m: AnyMsg; rend
       {acts.unread && render(<IconClock size={20} />, "Mark unread", acts.unread)}
       {acts.unreadFrom && render(<IconClock size={20} />, "Mark unread from here", acts.unreadFrom)}
       {acts.assign && render(<IconSquareCheck size={20} />, "Assign to your agent…", acts.assign)}
-      {acts.topic && render(<IconSquareCheck size={20}/>,"Make a topic",acts.topic)}
+      {can.select && acts.move && render(<IconArrowsMove size={20} />, "Move to topic…", acts.move)}
       {can.select && acts.select && render(<IconSquareCheck size={20} />, "Select", acts.select)}
       {can.remind && acts.remind && render(<IconAlarm size={20} />, acts.reminded ? "Change reminder…" : "Remind me…", acts.remind)}
       {can.edit && render(<IconPencil size={20} />, "Edit", acts.edit)}
@@ -129,7 +129,7 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
       )}
       <div className="flex flex-col">
         {can.reply && <SheetItem icon={<IconArrowBackUp size={22} />} label="Reply" onClick={reply} />}
-        <Items can={can} acts={{ ...acts, copy: close(acts.copy), unread: acts.unread && close(acts.unread), unreadFrom: acts.unreadFrom && close(acts.unreadFrom), edit: close(acts.edit), del: close(acts.del), details: close(acts.details), select: acts.select && close(acts.select), remind: acts.remind && close(acts.remind), topic: acts.topic && close(acts.topic), assign: acts.assign && close(acts.assign) }} m={m}
+        <Items can={can} acts={{ ...acts, copy: close(acts.copy), unread: acts.unread && close(acts.unread), unreadFrom: acts.unreadFrom && close(acts.unreadFrom), edit: close(acts.edit), del: close(acts.del), details: close(acts.details), select: acts.select && close(acts.select), remind: acts.remind && close(acts.remind), move: acts.move && close(acts.move), assign: acts.assign && close(acts.assign) }} m={m}
           render={(icon, label, onClick, danger) => <SheetItem key={label} icon={icon} label={label} onClick={onClick} danger={danger} />} />
       </div>
     </Sheet>

@@ -62,6 +62,9 @@ function OpenView({ open }: { open: NonNullable<Open> }) {
   const names = useAgentNames();
   const [selected, setSelected] = useState<string[] | null>(null);
   const [organize, setOrganize] = useState(false);
+  // One message's "Move to topic…" (MEL-910): the same review as a selection's
+  // move, with exactly that message; the selection itself is left alone.
+  const [moveOne, setMoveOne] = useState<string | null>(null);
   const [contribute, setContribute] = useState(false);
   const [continueTopic, setContinueTopic] = useState(false);
   const [left, setLeft] = useState<Helper | null>(null);
@@ -87,6 +90,8 @@ function OpenView({ open }: { open: NonNullable<Open> }) {
   const readVisit = useStore(store, () => store.readVisit(open, open.kind === "dm" ? topic || "" : "", open.kind === "dm" && !!newTopic));
   const personMain=t&&store.personMain(t);
   const messages: AnyMsg[] = useMemo(() => (t ? (t.messages||[]).filter(m => newTopic ? !m.topic : (m.topic||"") === (topic||"")) : th?.messages) || [], [t?.messages, th?.messages, topic, newTopic]);
+  const canMove = canInvite || !!th && !th.key?.pending;
+  const moveMessage = useCallback((id: string) => setMoveOne(id), []);
   const toggle = useCallback((id: string) => setSelected(s => s ? (s.includes(id) ? s.filter(x => x !== id) : [...s, id]) : [id]), []);
 
   useEffect(() => {
@@ -98,7 +103,7 @@ function OpenView({ open }: { open: NonNullable<Open> }) {
   useEffect(() => { if (!left) return; const x = setTimeout(() => setLeft(null), 9000); return () => clearTimeout(x); }, [left]);
   // Selection belongs to this conversation. Browsing another topic must retain
   // the exact originals for reviewed cross-topic moves and history sharing.
-  useEffect(() => setSelected(null), [open.id]);
+  useEffect(() => { setSelected(null); setMoveOne(null); }, [open.id]);
   useEffect(() => setContinueTopic(false), [open.id, topic, newTopic]);
 
   if (!t && !th) return <Loading o={open} />;
@@ -116,7 +121,7 @@ function OpenView({ open }: { open: NonNullable<Open> }) {
       <TopicContinuation dm={t ?? undefined} thread={th ?? undefined} topic={topic || ""} fresh={!!newTopic} open={continueTopic} onClose={() => setContinueTopic(false)} />
       {/* Another topic swaps only the messages: header, topic bar and composer stay. */}
       <Swap id={open.id} className="flex min-h-0 flex-1 flex-col" side="flex min-h-0 flex-1 flex-col" enter="an-topic-in" leave="an-topic-out" ms={MOTION.topic} label="timeline">
-      <Timeline key={open.id + ":" + (newTopic ? "new" : topic || "main")} ctx={msgCtx} messages={messages} focus={open.focus} focusSeq={open.focusSeq} unread={open.unread} readVisit={readVisit} selected={selected} onSelect={toggle} start={<TopicStart ctx={ctx} messages={messages} />} end={<TopicEnd ctx={ctx} />}
+      <Timeline key={open.id + ":" + (newTopic ? "new" : topic || "main")} ctx={msgCtx} messages={messages} focus={open.focus} focusSeq={open.focusSeq} unread={open.unread} readVisit={readVisit} selected={selected} onSelect={toggle} onMove={canMove ? moveMessage : undefined} start={<TopicStart ctx={ctx} messages={messages} />} end={<TopicEnd ctx={ctx} />}
         footer={left && (
           // The room panel's words; the timeline keeps its last lines clear of it.
           <div role="status" className="pop-in flex items-center gap-3 rounded-2xl stroke bg-ink py-2 pl-4 pr-2 text-canvas shadow-pop">
@@ -131,7 +136,7 @@ function OpenView({ open }: { open: NonNullable<Open> }) {
           to={t?.role === "former_member" ? "This group is read only here." : t ? "What you write here goes to " + (t.kind === "group" ? "the members of " + title : title) + " only." : "Messages with " + title + " show up here."} />} />
       </Swap>
       {selected
-        ? <SelectBar count={selected.length} onCancel={() => setSelected(null)} onMove={canInvite || th && !th.key?.pending ? () => setOrganize(true) : undefined}
+        ? <SelectBar count={selected.length} onCancel={() => setSelected(null)} onMove={canMove ? () => setOrganize(true) : undefined}
             onContribute={canInvite ? () => setContribute(true) : undefined}
             onBringIn={() => { store.openInvite(ctx.conv, selected); setSelected(null); }} />
         : blocked && blockedPeer ? <BlockedBar person={blockedPeer.person!} name={personName(blockedPeer)} />
@@ -139,6 +144,7 @@ function OpenView({ open }: { open: NonNullable<Open> }) {
       {!wide && !leaving && <RoomSheet />}
       {!leaving && <InviteSheet />}
       {organize && (t || th) && selected && <OrganizeMessages dm={t ?? undefined} thread={th ?? undefined} ids={selected} onClose={() => setOrganize(false)} onDone={() => { setOrganize(false); setSelected(null); }} />}
+      {moveOne && (t || th) && <OrganizeMessages key={moveOne} dm={t ?? undefined} thread={th ?? undefined} ids={[moveOne]} onClose={() => setMoveOne(null)} onDone={() => setMoveOne(null)} />}
       {contribute && t && selected && <ContributeHistory dm={t} ids={selected} names={names} onClose={() => setContribute(false)} onDone={() => { setContribute(false); setSelected(null); }} />}
     </section>
   );

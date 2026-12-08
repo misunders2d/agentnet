@@ -5740,3 +5740,39 @@ per-event signature. Tests: `TestRelayAttachmentDriveAlertReachesAdminsOnly`,
 `TestRelayAttachmentDriveAlertPushesOptedInAdmins`,
 `TestRelayStorageAlertNotifiesOnceAndStaysCleared`,
 `TestBrowserDeviceAdminNotice` (engine part). Not rendered-tested per skin.
+
+## One message's "Move to topic…" (MEL-910) — unreleased, December 8, 2026
+
+Reused flow: Zulip's message actions menu, `zulip/zulip@fa5ef2afcc6d`
+(`web/templates/popovers/message_actions_popover.hbs` "Move messages",
+gated by `can_move_message` in `web/src/popover_menus_data.ts`;
+`web/src/message_actions_popover.ts` opens the same move dialog the topic
+uses, `stream_popover.build_move_topic_to_stream_popover`, for that message,
+where a new or an existing topic is chosen). AgentNet adaptation: the menu
+item replaces "Make a topic" and opens the existing selection move review
+(`OrganizeMessages`, "A new topic" or an existing topic) with exactly this
+message's ID (`m.id`, as Select passes it). Shown where the selection's
+"Move to topic" is (`can.select`, and a member of a direct chat or group, or
+an agent chat whose key is not pending). Selection mode is not entered; Select
+stays for bulk moves. The desktop overflow menu and the message sheet (opened
+by long-press or right-click) both list it (`Message.actions.tsx` `Items`), in
+the skins built from this source (Comic, Office).
+
+| Control | Immediate local feedback | Confirmed / failed | Rendered check |
+| --- | --- | --- | --- |
+| Overflow menu **Move to topic…** (DM) | Move review opens, "1 message selected", the exact text; no selection bar | Cancel closes without a request | `TestUIResponsivenessRendered` actions suite `message.move-one-open`, `message.move-one-cancel` (Chromium 1440; normal and held-write passes) |
+| Message sheet (right-click) **Move to topic…** in an agent chat, then Review, Move | Sheet opens with one message; Review busy; "Moving…" | Refused apply: error shown, "Retry this move", every message keeps its topic; retry moves only that ID; Undo returns it | topics suite `topics.direct-move-one-*` (Chromium 1440, 360, 320) |
+| Overflow/sheet **Move to topic…** into a new topic (DM, manual flow) | Review with one message | Apply carries exactly one ID | `P11_FLOW_ONLY=1 P11_SKINS=comic` `TestChatTopicsAllSkinsRendered` passes this step; the flow then fails at its later "Brand new topic message" send, identically on the base commit |
+
+Evidence, December 8, 2026 (Zenbook, local Chromium, Playwright):
+`AGENTNET_LATENCY_SUITES=topics,actions AGENTNET_LATENCY_HELD=separate`
+PASS; `AGENTNET_LATENCY_WRITE_SUITES=actions AGENTNET_LATENCY_HELD=only`
+PASS (`held-writes`); `TestInteractionInventory` PASS. One earlier
+diagnostic run had 20 s fixture timeouts at steps outside this change; the
+unchanged base commit showed the same kind on this machine, and later runs
+passed. Gaps: the touch long-press gesture itself is not driven (the same
+sheet is opened by right-click; gesture owned by MEL-900). The "more compact
+menu" item of MEL-910 is not done here (item sizes unchanged: 44 px desktop,
+52 px sheet; needs an owner decision). WebKit, Firefox, Android and the
+standalone agentnet-skins skins (Classic, Holonet, Zoom, Pulp still say "Make a
+topic") are not run or updated.

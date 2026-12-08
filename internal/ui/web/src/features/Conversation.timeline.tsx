@@ -33,8 +33,9 @@ const INITIAL_PAGE = 24; // a few screens; explicit history reveals retain the 8
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 type ReadingAnchor = { row: HTMLElement; offset: number; scrollTop: number };
 
-export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, selected, onSelect, empty, footer, start, end }: {
+export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, selected, onSelect, onMove, empty, footer, start, end }: {
   ctx: Ctx; messages: AnyMsg[]; focus?: string; focusSeq?: number; selected: string[] | null; onSelect: (id: string) => void; empty: ReactNode;
+  onMove?: (id: string) => void; // one message's "Move to topic…"; absent where moving is not allowed
   unread?: boolean; readVisit: ReadVisit | null;
   footer?: ReactNode;      // a snackbar over the timeline's end (Bring back): the last lines stay clear of it
   start?: ReactNode;       // before the first message (the skin's topic intro, skin/TopicIntro.tsx)
@@ -372,10 +373,10 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
                 : it.targets ? <div key={it.key} data-send-group={isThreadMsg(it.m) ? undefined : it.m.send_group} className="mt-3 rounded-2xl border border-outline/20 py-2">
                     <MessageView m={it.m} targets={it.targets} ctx={ctx} all={messages}
                       first={it.first} last={it.last} grouped onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
-                      selecting={!!selected} selected={!!selected?.includes(it.m.id)} selectedIds={selected || undefined} onSelect={onSelect} />
+                      selecting={!!selected} selected={!!selected?.includes(it.m.id)} selectedIds={selected || undefined} onSelect={onSelect} onMove={onMove} />
                   </div>
                 : <MessageView key={it.key} m={it.m} ctx={ctx} all={messages} first={it.first} last={it.last} status={it.status} compact={it.compact} onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
-                    selecting={!!selected} selected={!!selected?.includes(it.m.id)} onSelect={onSelect} />)}
+                    selecting={!!selected} selected={!!selected?.includes(it.m.id)} onSelect={onSelect} onMove={onMove} />)}
           {hasLater && <button type="button" onClick={later} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Later messages</button>}
           {items.length > 0 && !hasLater && end}
           <Activity ctx={ctx} messages={messages} />

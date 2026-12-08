@@ -43,7 +43,7 @@ async function main(){
   const actual=await jsxSourceNodes(real);
   for(const [file,expected] of [
    ['Conversation.tsx',[
-    ['<Timeline key={open.id','Timeline',['onSelect']],
+    ['<Timeline key={open.id','Timeline',['onSelect','onMove']],
     ['<Button size="sm" variant="act" onClick={() => {','Button',['onClick']],
    ]],
    ['Conversation.topics.tsx',[
