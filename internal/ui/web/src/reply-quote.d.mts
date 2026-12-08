@@ -1,4 +1,4 @@
-export type QuoteLeafLike = { text: string; kind: "text" | "mention" | "spoiler" | "break"; marks?: string[] };
+export type QuoteLeafLike = { text: string; kind: "text" | "mention" | "spoiler" | "break" | "gap"; marks?: string[] };
 export type ReplyQuote = { to: string; at: number; len: number; text: string };
 export const quoteMax: number;
 export function sliceQuote(leaves: QuoteLeafLike[], start: number, end: number): { at: number; len: number; text: string } | null;

@@ -8,7 +8,7 @@ import { parseCollective } from "./collective-mentions.mjs";
 import { hiddenText, markdownText, markdownTokens, spoilerFallback } from "./linkText";
 import { parseQuote } from "./reply-quote.mjs";
 
-export type QuoteLeaf = { text: string; kind: "text" | "mention" | "spoiler" | "break"; marks?: string[] };
+export type QuoteLeaf = { text: string; kind: "text" | "mention" | "spoiler" | "break" | "gap"; marks?: string[] };
 
 const mentionHref = /^agentnet:(person|guest|agent)\/([A-Za-z0-9_-]{1,64})$/;
 
@@ -50,7 +50,7 @@ export function quoteLeaves(body: string): QuoteLeaf[] {
       case "list": for (const it of (t as Tokens.List).items) { for (const c of it.tokens) block(c as Tokens.Generic); brk(); } break;
       case "table": {
         const tb = t as Tokens.Table;
-        for (const row of [tb.header, ...tb.rows]) { for (const [i, c] of row.entries()) { if (i) leaf(" ", []); inline(c.tokens, []); } brk(); }
+        for (const row of [tb.header, ...tb.rows]) { for (const [i, c] of row.entries()) { if (i) leaf(" ", [], "gap"); inline(c.tokens, []); } brk(); }
         break;
       }
       default: if (t.tokens) inline(t.tokens, []); else leaf(spoilerFallback(t.raw), []);

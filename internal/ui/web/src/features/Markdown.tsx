@@ -85,7 +85,7 @@ function block(t: Tokens.Generic, mention?: RenderMention, tail?: ReactNode): Re
 function list(t: Tokens.List, mention?: RenderMention) {
   const items = t.items.map((it, i) => (
     <li key={i} className="pl-1 marker:text-muted [&>p]:inline [&>p+*]:mt-1">
-      {it.task && <span aria-hidden="true" className="mr-1.5 inline-block">{it.checked ? "☑" : "☐"}</span>}
+      {it.task && <span data-quote-skip aria-hidden="true" className="mr-1.5 inline-block">{it.checked ? "☑" : "☐"}</span>}
       {it.tokens.map((c, j) => <Fragment key={j}>{block(c as Tokens.Generic, mention)}</Fragment>)}
     </li>
   ));
@@ -130,7 +130,7 @@ function span(t: Tokens.Generic, mention?: RenderMention): ReactNode {
     case "codespan": return <code className="rounded-md bg-ink/[.07] px-1 py-px font-mono text-[0.9em]">{spoilerFallback(t.text)}</code>;
     case "br": return <br />;
     case "html": return spoilerFallback(t.text);
-    case "checkbox": return <span aria-hidden="true">{t.checked ? "☑ " : "☐ "}</span>;
+    case "checkbox": return <span data-quote-skip aria-hidden="true">{t.checked ? "☑ " : "☐ "}</span>;
     case "link": {
       const l = t as Tokens.Link;
       if (hasSpoilerPlaceholder(l.href) || hasSpoilerPlaceholder(l.title || "")) return inline(l.tokens, mention);

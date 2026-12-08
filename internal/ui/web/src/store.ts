@@ -292,14 +292,10 @@ export class Store {
   private mobileVisible = () => {
     if (!this.alive) return;
     if (this.mobileHidden()) { this.hiddenChange = true; return; }
-    // A load admitted before Android paused may already have finished. Retry
-    // its unread acknowledgement even when no push arrived while hidden.
+    // A pending read acknowledgement may have paused while Android was hidden.
     if (!this.hiddenChange) { this.markOpenRead(); void this.retryMessageLanding(); return; }
     this.hiddenChange = false;
-    if (this.state.conn === "lost" || this.state.conn === "updating") {
-      if (this.recovering) void this.refetch(true);
-      else void this.recover([0, ...recovery.missed]);
-    }
+    if (!this.recovering && (this.state.conn === "lost" || this.state.conn === "updating")) void this.recover([0, ...recovery.missed]);
     else void this.refetch(true);
   };
 
@@ -1980,10 +1976,7 @@ export class Store {
         throw new Error("The notified message is not available in this chat. Try again after reconnecting.");
       }
     } else if (!view) {
-      // A route without conv names a device-thread message (its stored row has
-      // no conversation). The local server resolves that exact id in one read,
-      // so try it before waiting for the overview or reading every chat.
-      // The chat scan below stays for legacy taps of conversation messages.
+      // Read an exact local device thread ahead of the overview or legacy chat scan.
       try { const v = await this.api.thread(id); if (v.id === id && contains(v)) { view = v; kind = "thread"; } }
       catch { /* A conversation message or legacy tap: search chats below. */ }
       if (!current()) return;
@@ -1992,8 +1985,7 @@ export class Store {
       if (!this.state.overview) await (this.refresh || this.load(true));
       if (!current()) return;
       if (!this.state.overview) throw new Error("Your chats have not loaded. Try again after reconnecting.");
-      // A known device thread never falls back to unrelated DMs; its exact
-      // read above already answered.
+      // The exact read above already answered for a known device thread.
       if (!(this.state.overview.threads || []).some(t => t.id === id)) {
         for (const d of this.state.overview.dms || []) {
           if (!current()) return;

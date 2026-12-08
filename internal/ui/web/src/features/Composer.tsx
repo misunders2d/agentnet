@@ -568,13 +568,15 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     const at = retry?.at || new Date().toISOString(); // a retry keeps the place the message took
     // The draft this send left: a refusal restores its draft only over that
     // exact draft, never over anything chosen since (a newer reply or quote
-    // selection, even with no text yet). Text typed and erased leaves it equal.
-    let cleared: string | undefined;
+    // selection, even if the later quote was canceled).
+    const quoted = !!draftQuote(d);
+    let cleared: string | undefined, clearedRevision: string | undefined;
     try {
       if (store.isActive()) {
         recovery=clearSent(c, d, sent, retain ? {id,original} : undefined);
         if (d.newTopic && !retry) store.setDraft(c, { ...store.draft(c), newTopic: false, ...(here ? { topic: d.topic } : {}) },false,true);
-        cleared = draftShape(store.get().drafts[c] ?? EMPTY);
+        cleared = draftShape(store.draft(c));
+        if (quoted) clearedRevision = store.captureOriginalDraft(c, store.draft(c))?.revision;
       }
     } catch(e){setNotice({conv:c,text:errorText(e)});return;}
     // Taken now, so the bound counts from Send; the retry below keeps what
@@ -661,7 +663,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       const definite = typeof status === "number" && status < 500;
       if (!store.isActive()) { store.sends.fail(id, errorText(e), !definite); return; }
       const current = store.get().drafts[c] ?? EMPTY;
-      const restored = definite && !followup && !retry?.fanout && !current.text && !(current.files || []).length && cleared !== undefined && draftShape(current) === cleared;
+      const restored = definite && !followup && !retry?.fanout && !current.text && !(current.files || []).length && cleared !== undefined && draftShape(current) === cleared &&
+        (!quoted || clearedRevision !== undefined && store.captureOriginalDraft(c, current)?.revision === clearedRevision);
       if (restored) { store.setDraft(c, { ...d, files: sent }); store.sends.remove(id); }
       else store.sends.fail(id, errorText(e), !definite);
       const why = errorText(e).replace(/\.?$/, ".");

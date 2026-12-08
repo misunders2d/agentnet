@@ -67,7 +67,7 @@ function wrap(text, marks) {
 
 /**
  * sliceQuote: the quote for canonical offsets [start, end) of a message's
- * leaves ({text, kind: "text"|"mention"|"spoiler"|"break", marks?}), or null.
+ * leaves ({text, kind: "text"|"mention"|"spoiler"|"break"|"gap", marks?}), or null.
  * Whitespace at both ends is dropped, a partly selected mention is taken
  * whole, and any overlap with a spoiler (masked or revealed) refuses it.
  * Returns {at, len, text} where text is the fragment's Markdown, formatting

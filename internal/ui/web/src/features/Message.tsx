@@ -417,7 +417,7 @@ function selectedQuote(bubble: HTMLElement | null, m: AnyMsg, rendered: string):
   // binding, and a selection touching it or anything after it is refused:
   // never matched to the same-looking words elsewhere (integration finding).
   let cursor = 0, lost = false, start = Infinity, end = -Infinity;
-  const next = () => { let i = cursor; while (i < view.length && view[i].kind === "break") i++; return i; };
+  const next = () => { let i = cursor; while (i < view.length && (view[i].kind === "break" || view[i].kind === "gap")) i++; return i; };
   const takeMention = () => { const i = next(); if (i < view.length && view[i].kind === "mention") { cursor = i + 1; return i; } return -1; };
   const takeText = (data: string) => {
     const i = next();
@@ -439,7 +439,7 @@ function selectedQuote(bubble: HTMLElement | null, m: AnyMsg, rendered: string):
       if (seen.has(veil)) continue;
       seen.add(veil);
       const i = lost ? -1 : next();
-      if (i < view.length && view[i].kind === "spoiler") cursor = i + 1; else lost = true;
+      if (i >= 0 && i < view.length && view[i].kind === "spoiler") cursor = i + 1; else lost = true;
       continue;
     }
     // A shortened link shows a label the projection does not have: it binds by
@@ -462,13 +462,21 @@ function selectedQuote(bubble: HTMLElement | null, m: AnyMsg, rendered: string):
       if (range.intersectsNode(atom)) { start = Math.min(start, starts[i]); end = Math.max(end, starts[i] + view[i].text.length); }
       continue;
     }
-    const i = lost ? -1 : takeText(n.data);
+    // A fenced block's stored quote projection collapses blank lines and
+    // omits empty edges. Apply the same mapping to DOM offsets.
+    const code = !!el?.closest("pre > code");
+    const projected = (s: string) => code ? s.replace(/^\n+/, "").replace(/\n+/g, "\n") : s;
+    const data = code ? projected(n.data).replace(/\n$/, "") : n.data;
+    const i = lost ? -1 : takeText(data);
     if (i < 0 && !lost && !n.data.trim()) continue; // layout whitespace outside the projection carries no words
     if (i < 0) { lost = true; if (range.intersectsNode(n)) return null; continue; }
     if (!range.intersectsNode(n)) continue;
     const from = n === range.startContainer ? range.startOffset : 0;
     const to = n === range.endContainer ? range.endOffset : n.data.length;
-    if (from < to) { start = Math.min(start, starts[i] + from); end = Math.max(end, starts[i] + to); }
+    if (from < to) {
+      start = Math.min(start, starts[i] + Math.min(projected(n.data.slice(0, from)).length, data.length));
+      end = Math.max(end, starts[i] + Math.min(projected(n.data.slice(0, to)).length, data.length));
+    }
   }
   if (!(start < end)) return null;
   const q = sliceQuote(quoteLeaves(shownText(m)), start, end);
