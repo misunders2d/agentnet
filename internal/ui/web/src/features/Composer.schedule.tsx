@@ -111,20 +111,25 @@ export function ScheduleDialogs({pane,onPane,conv,dm,capture,reason,page=false,r
   }
   // A row's action shows at once and waits on that row alone, as tdlib applies
   // a change locally before the server answers. The refreshed list then decides.
-  async function action(id:string,text:string,patch:Partial<T.ScheduledSend>,done:Partial<T.ScheduledSend>,run:()=>Promise<unknown>) {
+  async function action(id:string,text:string,patch:Partial<T.ScheduledSend>,done:Partial<T.ScheduledSend>,run:()=>Promise<T.ScheduledSend | void>) {
     if(busyRef.current||actingRef.current.has(id))return;
     actingRef.current.add(id);setActing(all=>({...all,[id]:{text,patch}}));setNotice("");
     if(selected?.id===id){setSelected(null);setReview(null);setApproved(undefined);}
     let failed=false,unread=false;
-    try {await run();} catch {failed=true;}
+    let result:T.ScheduledSend | void = undefined;
+    try {result=await run();} catch {failed=true;}
     try {if(mounted.current&&store.isActive())await refresh();} catch {unread=true;}
     actingRef.current.delete(id);
     if(mounted.current&&store.isActive()){
       // It succeeded: an unread list must not bring the old row back.
-      if(unread&&!failed)setRows(list=>list.map(r=>r.id===id?{...r,...done}:r));
+      if(unread&&!failed)setRows(list=>list.map(r=>{
+        if(r.id!==id)return r;
+        if(result?.id===id)return r.rev<=result.rev?result:r;
+        return {...r,...done};
+      }));
       setActing(all=>{const {[id]:_done,...rest}=all;return rest;});
       if(failed)setNotice("The action was not confirmed or the revision changed. Review the refreshed list before trying again. No audience was changed automatically.");
-      else if(unread)setNotice("Done. This list could not refresh; it catches up with the next change.");
+      else if(unread)setNotice(result?.state==="needs_review"?"This message still needs review. The list could not refresh.":"Done. This list could not refresh; it catches up with the next change.");
     }
   }
   const previous = slot?.attempt;
@@ -148,24 +153,25 @@ export function ScheduleDialogs({pane,onPane,conv,dm,capture,reason,page=false,r
     // A push may replace the list row; an open edit keeps its captured revision.
     const act = acting[current.id];
     const row = expanded ? selected! : act ? {...current,...act.patch} : current;
-    return <article key={row.id} className="border-b border-hairline py-3" aria-label={"Scheduled message: "+(states[row.state] || "Unavailable")}>
+    const status = states[(act ? row : current).state] || "Unavailable";
+    return <article key={row.id} className="border-b border-hairline py-3" aria-label={"Scheduled message: "+status}>
     <div className="flex min-w-0 items-start gap-3">
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold">{chatTitle(row)}</p>
         <p className="mt-1 truncate text-sm">{maskSpoilers(row.body).slice(0,180) || (row.files?.length ? row.files.length+" attachment"+(row.files.length===1?"":"s") : "Message")}</p>
-        <p className="mt-1 flex flex-wrap gap-x-2 text-[14px] text-text-2"><time className="whitespace-nowrap" dateTime={row.due}>{new Date(row.due).toLocaleString([], {dateStyle:"medium",timeStyle:"short"})}</time><span className="whitespace-nowrap" role={act?"status":undefined}>{act?.text || states[row.state] || "Unavailable"}</span>{!!row.files?.length&&<span className="whitespace-nowrap">{row.files.length+" file"+(row.files.length===1?"":"s")}</span>}</p>
+        <p className="mt-1 flex flex-wrap gap-x-2 text-[14px] text-text-2"><time className="whitespace-nowrap" dateTime={row.due}>{new Date(row.due).toLocaleString([], {dateStyle:"medium",timeStyle:"short"})}</time><span className="whitespace-nowrap" role={act?"status":undefined}>{act?.text || status}</span>{!!row.files?.length&&<span className="whitespace-nowrap">{row.files.length+" file"+(row.files.length===1?"":"s")}</span>}</p>
         {row.state==="needs_review"&&!expanded&&!act&&<p className="mt-1 break-words text-sm text-text-2">{reviewReason(row)}</p>}
       </div>
       <Button size="sm" variant="ghost" disabled={busy||!!act} aria-expanded={expanded} onClick={()=>{if(expanded){retainedBody.discard();setSelected(null);}else edit(current);}}>{expanded?"Close details":mutable(row)?"Edit schedule":"View schedule"}</Button>
     </div>
     {expanded&&<div className="mt-3 rounded-xl bg-surface p-3 stroke">
     <p className="font-semibold"><time dateTime={row.due}>{new Date(row.due).toLocaleString([], {dateStyle:"medium",timeStyle:"short"})}</time></p>
-    <p className="mt-1 text-sm text-text-2">{states[row.state] || "Unavailable"}{row.topic && " · "+(selectedDM?.topics?.find(t=>t.id===row.topic)?.title || "Topic")}</p>
+    <p className="mt-1 text-sm text-text-2">{status}{row.topic && " · "+(selectedDM?.topics?.find(t=>t.id===row.topic)?.title || "Topic")}</p>
     <p className="mt-2 whitespace-pre-wrap break-words text-sm">{maskSpoilers(row.body)}</p>
     {row.files?.map((f,i)=><p key={i} className="mt-1 break-all text-sm text-text-2">{f.name}</p>)}
-    {row.state==="needs_review"&&<p className="mt-2 text-sm text-text-2">{reviewReason(row)}</p>}
-    {row.state==="dispatching"&&<p className="mt-2 text-sm text-text-2">Preparing to send. Delivery is confirmed separately.</p>}
-    {mutable(row)&&!act&&<div className="mt-3 flex flex-wrap gap-2"><Button size="sm" disabled={busy} onClick={()=>void action(row.id,states.dispatching!,{},{state:"dispatching"},()=>store.api.sendScheduleNow(row.id,row.rev))}>Send now</Button><Button size="sm" variant="ghost" disabled={busy} onClick={()=>void action(row.id,"Cancelling…",{},{state:"cancelled"},()=>store.api.cancelSchedule(row.id,row.rev))}>Cancel schedule</Button></div>}
+    {current.state==="needs_review"&&<p className="mt-2 text-sm text-text-2">{reviewReason(current)}</p>}
+    {current.state==="dispatching"&&<p className="mt-2 text-sm text-text-2">Preparing to send. Delivery is confirmed separately.</p>}
+    {mutable(row)&&mutable(current)&&!act&&<div className="mt-3 flex flex-wrap gap-2"><Button size="sm" disabled={busy} onClick={()=>void action(row.id,states.dispatching!,{},{state:"dispatching"},()=>store.api.sendScheduleNow(row.id,row.rev))}>Send now</Button><Button size="sm" variant="ghost" disabled={busy} onClick={()=>void action(row.id,"Cancelling…",{},{state:"cancelled"},()=>store.api.cancelSchedule(row.id,row.rev))}>Cancel schedule</Button></div>}
     <details className="mt-2 text-sm text-text-2">
       <summary className="min-h-11 cursor-pointer py-3 font-semibold">Recipients</summary>
       <p className="break-words">{audienceText(row.audience)}</p>

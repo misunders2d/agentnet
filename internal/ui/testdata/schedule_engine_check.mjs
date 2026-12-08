@@ -136,6 +136,17 @@ for(const mode of ['changed key','ended guest','gone topic'])await test(mode+' m
  if(mode==='gone topic')await a.changeChatTopic('delete',{conv:w.conv,id:topic});
  w.at(Date.parse(s.due));assert.equal((await sender.dispatchScheduledSend(s.id)).state,'needs_review');assert.equal((await copies(sender,s)).length,0);
 });
+for(const mode of ['guest DM','group'])await test(mode+' explains a changed recipient key without copying',async()=>{
+ const w=await setup(),a=w.alice,conv=mode==='group'?await group(w):w.conv;
+ if(mode==='guest DM')await guest(w,conv);
+ const s=await a.scheduleSend(input(w,conv)),pin=await a.store.get('pins',w.bob.address);
+ await a.store.write([{s:'pins',k:w.bob.address,v:{...pin,pending:{fingerprint:w.carol.fp}}}]);
+ w.at(Date.parse(s.due));
+ const stopped=await a.dispatchScheduledSend(s.id);
+ assert.equal(stopped.state,'needs_review');
+ assert.match(stopped.detail,/^A recipient's security key changed\./);
+ assert.equal((await copies(a,s)).length,0);
+});
 for(const mode of ['missing','tampered'])await test(mode+' scheduled file stays needs_review without outbox',async()=>{
  const w=await setup(),a=w.alice,bytes=new Uint8Array([1,2,3]),s=await a.scheduleSend(input(w,w.conv,{files:[{name:'tiny',size:3,bytes}]})),key='kept/'+s.files[0].sha256,old=await a.store.get('files',key);
  if(mode==='missing')await a.store.write([{s:'files',k:key}]);else {old.ct[old.ct.length-1]^=1;await a.store.write([{s:'files',k:key,v:old}]);}

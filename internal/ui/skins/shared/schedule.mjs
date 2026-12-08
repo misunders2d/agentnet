@@ -118,7 +118,14 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
   async function refresh(){
     if(!viewing()||pane!=='list')return;
     const version=epoch,request=++listRequest,chat=conv;loading=true;paint();
-    try{const result=await host.api('/api/schedules?'+new URLSearchParams({...(!inOutbox?{conv:chat}:{}),all:inOutbox?'0':'1'}));if(viewing(version)&&request===listRequest&&!selected)rows=result||[];}
+    try{const result=await host.api('/api/schedules?'+new URLSearchParams({...(!inOutbox?{conv:chat}:{}),all:inOutbox?'0':'1'}));if(viewing(version)&&request===listRequest){
+      if(!selected)rows=result||[];
+      else{
+        const status=content.querySelector('[data-schedule-current]');
+        const latest=(result||[]).find(row=>row.id===selected.id);
+        if(status)status.textContent=latest?(latest.state==='needs_review'?reviewReason(latest):states[latest.state]||'Unavailable'):'This schedule changed. Reopen Scheduled to see its status.';
+      }
+    }}
     catch{if(viewing(version)&&request===listRequest)notice='Scheduled messages could not be loaded. Close and reopen to try again.';}
     finally{if(viewing(version)&&request===listRequest){loading=false;if(!selected)paint();}}
   }
@@ -162,7 +169,13 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
   async function action(run){
     if(!viewing()||busy)return;
     const version=epoch;busy=true;notice='';paint();
-    try{await run();if(viewing(version)){selected=null;review=null;approved=undefined;await refresh();}}
+    try{
+      const returned=await run();
+      if(viewing(version)){
+        if(returned?.id&&returned.state==='needs_review')rows=rows.map(row=>row.id===returned.id&&row.rev<=returned.rev?returned:row);
+        selected=null;review=null;approved=undefined;await refresh();
+      }
+    }
     catch{if(viewing(version)){selected=null;review=null;approved=undefined;await refresh();notice='The action was not confirmed or the revision changed. Review the refreshed list before trying again. No audience was changed automatically.';}}
     finally{busy=false;if(viewing(version))paint();}
   }
@@ -250,13 +263,20 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
   function compactRow(row){
     const article=node('article','',{className:'an-outbox-row'}),open=button('',()=>{selected=row;editing=false;notice='';paint();},busy);
     open.className+=' an-outbox-summary';open.setAttribute('aria-label','View scheduled message: '+chatText(row.conv));open.setAttribute('data-schedule-id',row.id);
-    open.append(node('time',new Date(row.due).toLocaleString([], {dateStyle:'medium',timeStyle:'short'}),{className:'an-schedule-when',dateTime:row.due}),node('strong',chatText(row.conv),{className:'an-outbox-chat'}),node('span',row.body?.slice(0,140)||'Attachment message',{className:'an-outbox-preview'}),node('span',states[row.state]||'Unavailable',{className:'hint an-outbox-status'}));article.append(open);
+    open.append(node('time',new Date(row.due).toLocaleString([], {dateStyle:'medium',timeStyle:'short'}),{className:'an-schedule-when',dateTime:row.due}),node('strong',chatText(row.conv),{className:'an-outbox-chat'}),node('span',row.body?.slice(0,140)||'Attachment message',{className:'an-outbox-preview'}),node('span',states[row.state]||'Unavailable',{className:'hint an-outbox-status'}));
+    if(row.state==='needs_review'){
+      const reason=reviewReason(row);
+      open.setAttribute('aria-description',reason);
+      open.append(node('span',reason,{className:'hint an-outbox-reason'}));
+    }
+    article.append(open);
     if(selected?.id===row.id){
       const original=selected,detail=node('section','',{className:'an-schedule-detail'});detail.setAttribute('aria-label','Scheduled message details');
       detail.append(para(original.body||'Attachment message'),para(original.topic?topicText(original.topic,original.conv):'Main flow'),para(audienceText(original.audience||{},original.conv)));
       for(const file of original.files||[])detail.append(para(file.name));
       if(original.timezone&&original.timezone!==zone())detail.append(para('Saved timezone: '+original.timezone));
-      if(original.state==='needs_review')detail.append(para(reviewReason(original)));
+      const status=para(row.state==='needs_review'?reviewReason(row):states[row.state]||'Unavailable','status');
+      status.setAttribute('data-schedule-current','');detail.append(status);
       if(mutable(original)){
         if(editing)paintEdit(original,detail);
         else detail.append(button('Edit schedule',()=>{editing=true;editBody=original.body;editTime=localScheduleTime(new Date(original.due));removeFiles=false;review=null;approved=undefined;paint();},busy),button('Send now',()=>void action(()=>host.api('/api/schedule/send_now',{id:original.id,rev:original.rev})),busy),button('Cancel schedule',()=>void action(()=>host.api('/api/schedule/cancel',{id:original.id,rev:original.rev})),busy));

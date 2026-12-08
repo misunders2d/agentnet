@@ -5870,7 +5870,7 @@ export class Engine {
     try { pin=await this.pinned(device.address); }
     catch(e) { if(retryable(e) || !(e instanceof HubError))throw e; return {skip:{to:device.address,state:"not_delivered",detail:"not sent: "+device.address+" is not on your server ("+e.message+")."}}; }
     await this.groupRead(checks,"pins",device.address);
-    if(pin.pending||pin.fingerprint!==device.fingerprint)return {skip:{to:device.address,state:"not_delivered",detail:"not sent: "+device.address+"'s key changed: nothing is sent to it until the new key is trusted in AgentNet on a computer."}};
+    if(pin.pending||pin.fingerprint!==device.fingerprint)return {keyChanged:true,skip:{to:device.address,state:"not_delivered",detail:"not sent: "+device.address+"'s key changed: nothing is sent to it until the new key is trusted in AgentNet on a computer."}};
     return pin;
   }
 
@@ -6610,6 +6610,7 @@ export class Engine {
     replyKeys.sort((a,b)=>a.key.localeCompare(b.key));
     const prepared=await this.prepareReceiverRequest(receiver,{id:firstID,lid,conv:c.id,root:wire.rootJSON(packet.root),ts:Math.floor(at/1000),kind:"message",body,quote,reply_to:reply,origin:"ui",group_admission:stamp,group_replies:replyKeys},plain,checks);
     const skipped=[];
+    let audienceKeyChanged=false;
     for(const p of frozen)for(const device of p.devices || [])skipped.push({id:wire.newID(),to:device.address,state:"not_delivered",detail:"not sent: this person's record conflicts with the one kept here; it is frozen.",person:p.person});
     for(const member of members)for(const device of member.devices || []) {
       if(device.address===this.address)continue;
@@ -6617,7 +6618,11 @@ export class Engine {
       // key gets that device nothing until trusted; one that cannot read
       // this yet keeps its sealed copy waiting, as a DM's would.
       const pin=await this.groupDevicePin(device,checks);
-      if(pin.skip){skipped.push({id:wire.newID(),...pin.skip,person:member.person,...(member.person===me.person?{own:true}:{})});continue;}
+      if(pin.skip){
+        if(pin.keyChanged&&member.person!==me.person)audienceKeyChanged=true;
+        skipped.push({id:wire.newID(),...pin.skip,person:member.person,...(member.person===me.person?{own:true}:{})});
+        continue;
+      }
       const {notify,why}=await this.groupDeviceSupport(device.address,pin,async()=>{
         if(wire.conversationResources(topic_event)){const [ok,why]=await this.ctlSupport(device.address,pin,wire.CapConversationResources);if(!ok)throw Object.assign(Error(why),{code:"conversation_resources_unsupported"});}
         if(wire.topicOrganization(topic_event)){await this.requireTopicOrganizationSupport(device.address,pin);if(wire.organizationReaderExtension({topic,topic_event})){const [ok,why]=await this.ctlSupport(device.address,pin,wire.CapAgentOrganization);if(!ok)throw Object.assign(Error(why),{code:"topic_organization_unsupported"});}}
@@ -6647,7 +6652,7 @@ export class Engine {
       const envelope=await wire.seal({v:wire.Version2,id:firstID,from:this.address,to:this.address,ts:Math.floor(at/1000),kind:"message",body,topic,topic_event,quote,reply_to:reply,conv:c.id,lid,root:wire.rootJSON(packet.root),origin:"ui",replica:true,fan,attachments},this.keys,self);
       copies.push({id:firstID,lid,conv:c.id,kind:"message",body,topic,topic_event,quote,reply_to:reply,origin:"ui",from:this.address,to:this.address,person:me.person,own:true,replica:true,at,envelope,attachments,state:"delivered",required_cap:wire.CapGroup,recipient_fp:this.fp,group_admission:stamp,...(organization_review?{organization_review}:{}),...(contribution_review?{contribution_review}:{})});
     }
-    if(!copies.length||skipped.length&&members.some(m=>m.person!==me.person)&&!copies.some(r=>!r.replica))throw Error("Group has no other current device to receive a copy."+skipped.map(x=>" "+x.detail).join(""));
+    if(!copies.length||skipped.length&&members.some(m=>m.person!==me.person)&&!copies.some(r=>!r.replica))throw stopCause(Error("Group has no other current device to receive a copy."+skipped.map(x=>" "+x.detail).join("")),audienceKeyChanged?"key":"");
     if(skipped.length)for(const rec of copies)rec.skipped=skipped; // kept with the message: it lists them, and its delivery is never everyone's
     const roomOps=[...await this.roomStoredOps(c.id,checks,{lid},this.fp,null,null,packet),...keptOps];
     if(organization_batch){organization_batch.copies.push(...copies);organization_batch.checks.push(...checks);organization_batch.ops.push(...roomOps);const least=sentLeast(copies,skipped);return {id:copies[0].id,lid,state:least.state,detail:least.detail||"",copies:[...copies,...skipped].map(r=>({id:r.id,to:r.to,state:r.state,detail:r.detail||""}))};}
@@ -11714,7 +11719,7 @@ export class Engine {
       // a DM turn's does (client sendHumanTurn): never a turn only the guest
       // and this person's own devices get. A reader's host alone gets none.
       const pin = await this.groupRead(checks, "pins", d.address);
-      if (!pin || pin.pending || pin.fingerprint !== d.fingerprint) { if (readerHosts.has(d.address)) continue; throw new Error("Human audience device key changed."); }
+      if (!pin || pin.pending || pin.fingerprint !== d.fingerprint) { if (readerHosts.has(d.address)) continue; throw stopCause(Error("Human audience device key changed."), "key"); }
       const isHost = request && d.address === x.host.address && d.fingerprint === x.host.fingerprint;
       await this.humanTurnAuthorization({ ...n, ...turn, conv:c.id, human: h }, evidence, x, this.address, this.fp, d.address, d.fingerprint,false,checks);
       // A reader that cannot read this yet keeps its sealed copy waiting
