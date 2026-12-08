@@ -6043,12 +6043,14 @@ packages, the port mapping and the seeded test data were removed after
 each run.
 
 On the Pixel 6 with 2,000 stored synthetic messages and a local relay,
-the exact timeline row appeared at 557 and 520 ms on two warm notification
-taps. Launcher resume showed a new row in 120 and 172 ms. A fresh Activity
-in the running app process showed the notified row in 568 ms. These samples
-used the Android WebView and the notification's real intent. Both fixture
-packages, the port mapping and all seeded data were removed. Process-cold
-startup and the reported overnight delay remain unmeasured on this phone.
+the fixture observed the exact timeline row at 585 and 520 ms on two warm
+notification taps. It observed a new row at 120 and 172 ms on launcher
+resume. The first run lost its timing callback during the later fresh
+Activity phase. The repeat observed the notified row at 568 ms in a fresh
+Activity with the app process still running. These samples used the Android
+WebView and the notification's real intent. Both fixture packages, the port
+mapping and all seeded data were removed. Process-cold startup and the
+reported overnight delay remain unmeasured on this phone.
 
 At the launcher root, Back now delegates to Android after the current
 page declines it. On Android 12 and later the system backgrounds the task
