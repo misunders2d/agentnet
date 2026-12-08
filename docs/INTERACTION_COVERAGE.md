@@ -6058,3 +6058,60 @@ hold belongs to the anchor that a short tap would activate. Comic and
 Office passed the rendered checks at 1280 and 390 px. The trusted touch
 probe found one menu, zero navigation on release, and the exact inner
 address when choosing Open link.
+
+## MEL-908: a stopped scheduled message says why — unreleased, December 8, 2026
+
+Reused flow: TDLib's failed send state. Inspected `tdlib/td` at
+`d18edaa2992e9caf2968d44b5fb8bec52ebd1e66`, `td/generate/scheme/td_api.tl`:
+`messageSendingStateFailed` keeps the failure's `error` plus fixed retry
+flags (`can_retry`, `need_another_sender`, `need_drop_reply`, `retry_after`)
+on the message itself, and `resendMessages` is the person's retry. Only the
+schema was inspected; Telegram schedules on its server, AgentNet on the
+scheduling device, so the deadline path itself is not borrowed. AgentNet
+adaptation: the stopped schedule keeps a fixed, person-safe sentence per known
+cause in `detail` (key changed, frozen person record, no device of the other
+person, app needs update, audience changed, chat/attachment/agent unavailable)
+and its bounded technical cause privately in `diagnostic` (never in the Host
+API JSON). Unknown causes keep the generic sentence; their cause is now kept
+on the device. Rows stopped before this change have no cause recorded and
+stay unknown. The audience guard is unchanged.
+
+Reproduced on synthetic data: a scheduled DM whose recipient key changed
+stopped as `needs_review` with "The message could not be queued safely" and
+no cause (`TestScheduledDMRefusalSaysWhy`, before the fix). That is one
+proven cause of the generic refusal; the ThinkPad DM of December 8 has no
+recorded cause and remains unknown.
+
+| Interaction | Immediate local feedback | Confirmed result | Failure / recovery | Evidence |
+|---|---|---|---|---|
+| Outbox → Scheduled, stopped row (Comic, Office, shared skin panel) | collapsed row shows "Needs review" and the reason | — | Edit schedule / Send now; Send now while still unresolved stops again with the same reason (Go, `TestScheduledDMRefusalSaysWhy`); the refreshed row renders through the same row code (the UI send_now-throws path itself is not fixture-tested) | `TestComposerScheduleDialogs`, `TestComposerScheduleRendered` (Comic), `TestSharedScheduleDOM` (shared panel) |
+| Scheduled DM, recipient key changed | — | stays `needs_review`, 0 outbox copies | Send now while unresolved: stopped again, same words, 0 copies; after the change is resolved, Send now queues exactly once; replay adds none | `TestScheduledDMRefusalSaysWhy` |
+| Scheduled DM, other person's only device revoked | — | `needs_review`, 0 copies, safe words | — | `TestScheduledDMRefusalNoPeerDevice` |
+| Unknown refusal, then Edit | — | generic words, private cause kept | edit clears words and cause | `TestScheduledUnknownRefusalKeepsDiagnostic` |
+
+Zenbook, December 8, local Chromium (Playwright): `TestComposerScheduleRendered`
+(Comic, shows the stopped row's reason, still hides a dispatching row's
+detail), `TestScheduleLiveRendered`, `TestComicOutboxRendered`,
+`TestSavedSendRetryRendered`, `TestNativeWithoutLocksRendered` and
+`TestCancelRestoreRendered` (passed alone; failed once in a loaded batch run)
+passed; DOM checks `TestComposerScheduleDialogs`, `TestSharedScheduleDOM` passed. Person conflict is unit-tested through `scheduledRefusal` only, not
+through dispatch. Not run on Android or a physical device; no live send. Latency unchanged: the reason is rendered from the row
+the list already holds.
+
+Review fixes (December 8): the fixed words apply to schedules only; an
+accepted (immediate) message keeps its exact key recovery words
+(`TestQueuedSendKeyChangeKeepsExactRecovery`). The conflict sentence names no
+"other person". A schedule sent normally or recovered from the outbox clears
+its private cause (`TestScheduledSentClearsDiagnostic`). Browser scheduler
+(`engine.mjs`): a private cause tag on key, identity/roster (and missing
+membership only when that record is frozen), topic, no-device and
+recipient-update (`group_unsupported`, `human_unsupported`, `room_unsupported`)
+refusals gives the native `scheduledRefusal` words (the browser chat's
+`outText`/`holdText` words name people or addresses, so they are not reused);
+a member not yet known here and growth past the approved audience say the
+audience changed. Recipient-update is checked with a stubbed send only. The cause is kept in the
+stored row's `diagnostic`, stripped from every Host API schedule result, and
+cleared on sent, recover, cancel and Send now (`TestBrowserScheduledSendCore`,
+"stopped schedule says why: *"). Outbox page: Send now on a stopped row, refused
+(native) or returned stopped (browser), refreshes the compact row with the
+latest reason (`TestComposerScheduleDialogs`, DOM fixture; not rendered).

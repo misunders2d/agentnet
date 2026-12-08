@@ -3214,8 +3214,8 @@ export class Engine {
   // Local schedules are admitted only by the ordinary send path at their due time.
   scheduledKey(id) { if(!wire.validID(id))throw Error("Invalid scheduled message.");return "schedule/"+id; }
   scheduledError(code,message,cause="") { return stopCause(Object.assign(Error(message),{code}),cause); }
-  // A stopped schedule's cause: a tagged refusal, a frozen person record, or a recipient that needs an update.
-  scheduledStopCause(error) { return error?.[scheduledCause]||(error instanceof Hold&&error.reason==="identity_conflict"?"identity":typeof error?.code==="string"&&error.code.endsWith("_unsupported")?"update":""); }
+  // A stopped schedule's cause: a tagged refusal, a frozen person record, or a recipient device that needs an update (codes naming a recipient address).
+  scheduledStopCause(error) { return error?.[scheduledCause]||(error instanceof Hold&&error.reason==="identity_conflict"?"identity":["group_unsupported","human_unsupported","room_unsupported"].includes(error?.code)?"update":""); }
   // Host API rows never carry the private technical cause.
   scheduledShown(row) { if(!row||typeof row!=="object")return row;const {diagnostic:_private,...shown}=row;return shown; }
   scheduledDueTime(value) {
@@ -3235,7 +3235,9 @@ export class Engine {
     if(c.kind==="group")await this.groupRead(checks,"kv","group/"+conv);
     const events=await this.convEvents(conv,checks),members=await this.dmMembers(c,events,checks);
     const expected=members.group?await wire.effectiveGroupMembers(members.group.state,members.group.withdrawals):wire.parseRoot(c.root).members;
-    if(expected.some(p=>!members.has(p.person)))throw this.scheduledError("scheduled_audience","Current conversation membership is unavailable.","identity");
+    const missing=expected.filter(p=>!members.has(p.person));
+    // A frozen record is an identity conflict; a member not yet known here stays an audience question.
+    if(missing.length){let frozen=false;for(const p of missing)if((p.person===own.person?own:await this.store.get("persons",p.person))?.state==="conflict")frozen=true;throw this.scheduledError("scheduled_audience","Current conversation membership is unavailable.",frozen?"identity":"");}
     for(const p of [...members.values(),...members.hosts.values()]) {
       const current=await this.groupRead(checks,p.person===own.person?"kv":"persons",p.person===own.person?"person":p.person);
       if(!current||!["self","pinned"].includes(current.state)||current.hash!==p.hash)throw this.scheduledError("scheduled_audience","A participant's current roster changed.","identity");

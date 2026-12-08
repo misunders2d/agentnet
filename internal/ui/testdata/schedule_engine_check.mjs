@@ -151,15 +151,16 @@ for(const stage of ['before precheck','after precheck','after planner'])await te
 // MEL-908 review: a stopped schedule names its known cause in fixed words;
 // only growth past the approved audience says the audience changed. The
 // technical cause stays in the stored row and never reaches a Host API result.
-const stopWords={key:"A recipient's security key changed. Verify it with them and trust it, then review the schedule.",identity:"A participant's identity record changed or conflicts with the one kept here. Resolve it, then review the schedule.",no_device:"No device of the other person can receive this message now. Review the schedule.",update:"A recipient's app needs an update first. Review the schedule.",topic:"This chat or topic is no longer available. Review the schedule.",growth:'The audience changed. Review the scheduled message.',unknown:'The message could not be queued safely. Review its chat and attachments.'};
+const stopWords={key:"A recipient's security key changed. Verify it with them and trust it, then review the schedule.",identity:"A participant's identity record changed or conflicts with the one kept here. Resolve it, then review the schedule.",no_device:"No device of the other person can receive this message now. Review the schedule.",update:"A recipient's app needs an update first. Review the schedule.",topic:"This chat or topic is no longer available. Review the schedule.",growth:'The audience changed. Review the scheduled message.','unknown member':'The audience changed. Review the scheduled message.',unknown:'The message could not be queued safely. Review its chat and attachments.'};
 const shown=async(a,s)=>[await a.scheduleAPI(new URL('http://x/api/schedules?id='+s.id)),...await a.scheduleAPI(new URL('http://x/api/schedules'))];
-for(const mode of ['key','identity','no_device','update','topic','growth','unknown'])await test('stopped schedule says why: '+mode,async()=>{
+for(const mode of ['key','identity','no_device','update','topic','growth','unknown','unknown member'])await test('stopped schedule says why: '+mode,async()=>{
  const w=await setup(),a=w.alice,topic=id();
  if(mode==='topic')await a.sendDM({conv:w.conv,topic,body:'Scheduled topic source'});
  const s=await a.scheduleSend(input(w,w.conv,mode==='topic'?{topic}:{}));
  if(mode==='key'){const pin=await a.store.get('pins',w.bob.address);await a.store.write([{s:'pins',k:w.bob.address,v:{...pin,pending:{fingerprint:w.carol.fp}}}]);}
  if(mode==='identity'){const c=await a.store.get('convs',w.conv),p=await a.store.get('persons',c.peer);await a.store.write([{s:'persons',k:c.peer,v:{...p,state:'conflict'}}]);}
  if(mode==='no_device')await a.store.write([{s:'pins',k:w.bob.address}]);
+ if(mode==='unknown member'){const c=await a.store.get('convs',w.conv);await a.store.write([{s:'persons',k:c.peer}]);}
  if(mode==='update')a.sendDM=async()=>{throw Object.assign(Error('bob/laptop runs an older AgentNet'),{code:'human_unsupported'});};
  if(mode==='topic')await a.changeChatTopic('delete',{conv:w.conv,id:topic});
  if(mode==='growth')await guest(w,w.conv);
