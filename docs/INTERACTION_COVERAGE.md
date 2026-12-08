@@ -5981,7 +5981,14 @@ request waits. The attachment test checks both storage directions and the
 500-ID boundary for a legacy self-thread. The UI uses the same topic grouping
 for the selected messages, heading, and per-agent topic counts, instead of
 classifying the same peer's history twice. The fixture compares those results
-with the separate read paths and confirms a single grouping.
+with the separate read paths and confirms a single grouping for original and
+synthetic topic IDs, including imported history. Cold startup follows the
+[browser's guidance for independent resources](https://web.dev/learn/performance/optimize-resource-loading):
+the loader fetches the entry module and three stylesheets concurrently, then
+evaluates and mounts the skin after styles are ready. It inserts the base
+stylesheet first to preserve cascade order. The notification fixture holds
+the base stylesheet and checks that the skin stylesheet and module still
+start loading while the view waits to mount.
 
 On the same emulator, a temporary TLS relay posted signed replies to the
 isolated app after it went to the background. Android posted real notices; the

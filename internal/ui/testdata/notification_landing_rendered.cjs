@@ -88,7 +88,22 @@ async function visibleTarget(page,id){
   page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(['error','warning'].includes(m.type()))errors.push(m.type()+': '+m.text());});
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   // Cold hash entry uses the production host while its initial overview waits.
-  fixture.holdOverview=true;await page.goto(origin+'/#'+hash(target));await visibleTarget(page,target);
+  fixture.holdOverview=true;
+  if(width===390){
+   let releaseStyle;
+   const styleHeld=new Promise(resolve=>{releaseStyle=resolve;});
+   await page.route('**/assets/skin-base.css',async route=>{await styleHeld;await route.continue();});
+   const assetsRequested=Promise.all([
+    page.waitForRequest('**/assets/skins/comic/entry.mjs',{timeout:5000}),
+    page.waitForRequest('**/assets/skins/comic/style.css',{timeout:5000}),
+   ]);
+   try {
+    await page.goto(origin+'/#'+hash(target),{waitUntil:'commit'});
+    await assetsRequested;
+    assert(!fixture.requests.some(r=>r.api==='/api/dm'),'the skin mounts only after the base stylesheet loads');
+   } finally {releaseStyle();}
+  }else await page.goto(origin+'/#'+hash(target));
+  await visibleTarget(page,target);
   assert(fixture.holdOverview,'cold exact frame precedes unrelated overview completion');release();
   const field=()=>page.getByRole('textbox',{name:'Message Casey',exact:true});await field().fill('Draft survives notification');
   await page.locator('input[type=file]').setInputFiles({name:'unsent.txt',mimeType:'text/plain',buffer:Buffer.from('kept file')});

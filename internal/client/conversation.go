@@ -69,34 +69,36 @@ var ErrNoMessage = errors.New("no message with that id")
 // other conversations by naming their ids. It changes nothing (not even
 // read state). limit <= 0 means all.
 func (a *Agent) Conversation(id string, offset, limit int) (Conversation, error) {
-	return a.conversation(id, offset, limit, true, false, nil)
+	return a.conversation(id, offset, limit, true, nil)
 }
 
 func (a *Agent) DisplayConversation(id string, offset, limit int) (Conversation, error) {
-	return a.displayConversation(id, offset, limit, nil)
+	return a.displayConversation(id, offset, limit, &displayThreadView{})
 }
 
-type displayTopicDetails struct {
-	topic  ThreadSummary
-	counts PeerTopics
+type displayThreadView struct {
+	grouping directTopicGrouping
+	describe bool
+	topic    ThreadSummary
+	counts   PeerTopics
 }
 
 // DisplayThread reads the visible messages and topic details from one grouping.
 func (a *Agent) DisplayThread(id string) (Conversation, ThreadSummary, PeerTopics, error) {
-	var details displayTopicDetails
-	c, err := a.displayConversation(id, 0, 0, &details)
-	return c, details.topic, details.counts, err
+	view := displayThreadView{describe: true}
+	c, err := a.displayConversation(id, 0, 0, &view)
+	return c, view.topic, view.counts, err
 }
 
-func (a *Agent) displayConversation(id string, offset, limit int, details *displayTopicDetails) (Conversation, error) {
-	anchor, err := a.directTopicAnchor(id)
+func (a *Agent) displayConversation(id string, offset, limit int, view *displayThreadView) (Conversation, error) {
+	anchor, err := a.directTopicAnchor(id, &view.grouping)
 	if err != nil {
 		return Conversation{}, err
 	}
-	return a.conversation(anchor, offset, limit, true, true, details)
+	return a.conversation(anchor, offset, limit, true, view)
 }
 
-func (a *Agent) conversation(id string, offset, limit int, projectAttention, display bool, details *displayTopicDetails) (Conversation, error) {
+func (a *Agent) conversation(id string, offset, limit int, projectAttention bool, view *displayThreadView) (Conversation, error) {
 	peer, err := a.store.peerOf(id)
 	if err != nil {
 		return Conversation{}, err
@@ -137,13 +139,16 @@ func (a *Agent) conversation(id string, offset, limit int, projectAttention, dis
 			}
 		}
 	}
-	if display {
-		groups, rows, e := a.peerThreadGroups(peer)
-		if e != nil {
-			return Conversation{}, e
+	if view != nil {
+		grouping := view.grouping
+		if grouping.peer != peer {
+			grouping.groups, grouping.rows, err = a.peerThreadGroups(peer)
+			if err != nil {
+				return Conversation{}, err
+			}
 		}
 		order = nil
-		for _, g := range groups {
+		for _, g := range grouping.groups {
 			for _, m := range g {
 				if m == id {
 					order = g
@@ -154,8 +159,8 @@ func (a *Agent) conversation(id string, offset, limit int, projectAttention, dis
 		if len(order) == 0 {
 			return Conversation{}, ErrNoMessage
 		}
-		if details != nil {
-			details.topic, err = a.describeDirectTopic(peer, order, groups, rows, &details.counts)
+		if view.describe {
+			view.topic, err = a.describeDirectTopic(peer, order, grouping.groups, grouping.rows, &view.counts)
 			if err != nil {
 				return Conversation{}, err
 			}
@@ -211,7 +216,7 @@ func (a *Agent) conversation(id string, offset, limit int, projectAttention, dis
 		c.Messages = append(c.Messages, m)
 	}
 	var completionEvidence []ConversationMessage
-	if display {
+	if view != nil {
 		// A display move can separate a request from its retained result. That
 		// changes neither completion nor the executor's original state.
 		selected := map[string]bool{}

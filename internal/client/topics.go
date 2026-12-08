@@ -866,7 +866,8 @@ func topicMatches(t ThreadSummary, words []string) bool {
 // TopicOf is the topic that message id belongs to. Optional counts reuse the
 // same peer metadata for its exact original agent; only selected/latest text loads.
 func (a *Agent) TopicOf(id string, counts ...*PeerTopics) (ThreadSummary, error) {
-	anchor, err := a.directTopicAnchor(id)
+	var grouping directTopicGrouping
+	anchor, err := a.directTopicAnchor(id, &grouping)
 	if err != nil {
 		return ThreadSummary{}, err
 	}
@@ -875,18 +876,20 @@ func (a *Agent) TopicOf(id string, counts ...*PeerTopics) (ThreadSummary, error)
 	if err != nil {
 		return ThreadSummary{}, err
 	}
-	groups, rows, err := a.peerThreadGroups(peer)
-	if err != nil {
-		return ThreadSummary{}, err
+	if grouping.peer != peer {
+		grouping.groups, grouping.rows, err = a.peerThreadGroups(peer)
+		if err != nil {
+			return ThreadSummary{}, err
+		}
 	}
-	for _, g := range groups {
+	for _, g := range grouping.groups {
 		for _, m := range g {
 			if m == id {
 				var c *PeerTopics
 				if len(counts) > 0 {
 					c = counts[0]
 				}
-				return a.describeDirectTopic(peer, g, groups, rows, c)
+				return a.describeDirectTopic(peer, g, grouping.groups, grouping.rows, c)
 			}
 		}
 	}

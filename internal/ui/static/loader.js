@@ -518,6 +518,7 @@
     // Versions a gallery update replaced, except the one this page opens.
     if (localSkins) localSkins.prune(selected.local ? [selected.digest] : []).catch(() => { /* next open */ });
     let base = selected.local ? "/local-skins/" + selected.digest + "/" : "/assets/skins/" + selected.id + "/";
+    let documentReady;
     if (selected.document) {
       // A failure seen before the skin mounts stops it, as always; the rules
       // arriving after DOCUMENT_WAIT are adopted then, and a late failure
@@ -527,14 +528,28 @@
         if (selected === opening) useDocumentRules(sheet);
       });
       rules.catch(() => { /* seen by within, or the fallback fonts stay */ });
-      await within(rules, DOCUMENT_WAIT);
+      documentReady = within(rules, DOCUMENT_WAIT);
     }
     page.replaceChildren();
     surface = page.attachShadow({ mode: "open" });
-    // The host's base sheet (core.css, lowest layer), then the package's own.
-    await link("/assets/skin-base.css", surface);
-    let sheet = selected.style ? await link(base + selected.style, surface) : null;
-    let module = await import(base + selected.entry);
+    // Start independent downloads together. Insert the base sheet first for
+    // the cascade, and keep skin evaluation behind the stylesheet barrier.
+    const entry = base + selected.entry;
+    const preload = document.createElement("link");
+    preload.rel = "modulepreload";
+    preload.href = entry;
+    document.head.append(preload);
+    let sheet, module;
+    try {
+      [, sheet] = await Promise.all([
+        link("/assets/skin-base.css", surface),
+        selected.style ? link(base + selected.style, surface) : null,
+        documentReady,
+      ]);
+      module = await import(entry);
+    } finally {
+      preload.remove();
+    }
     if (typeof module.mount !== "function") throw new Error("This skin has no mount function");
 
     // mountSkin gives the skin a fresh root over the host of the workspace
