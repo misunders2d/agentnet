@@ -302,6 +302,46 @@ saved-send tests cover Android's captured payload and recovery matching.
 These are local checks with a small fixture. Native devices and
 next-release history and synchronization loads remain unmeasured here.
 
+## MEL-905 reply with a quote — unreleased, December 8, 2026
+
+Telegram's "Reply with quote": select part of a message, choose Quote, and the
+reply carries those words. Counterpart inspected: tdlib `td_api.tl`
+(`inputTextQuote {text, rich_texts, position}`, `textQuote … is_manual`,
+`message_reply_quote_length_max`) and `td/telegram/MessageQuote.cpp`
+(`search_quote`, length cap) at tdlib/td `d18edaa2992e9caf2968d44b5fb8bec52ebd1e66`.
+Telegram's server refuses a quote not found in the original (closed source;
+observed as `QUOTE_TEXT_INVALID`, unverified here).
+
+AgentNet reuses its existing Reply state (`draft.replyTo`), the message's
+`quote`/`reply_to` parent IDs, the reply header (`ReplyQuote`, jump on click)
+and the action sheet opened by right-click, long-press or the actions button.
+No wire, store or schema change: the fragment travels as the reply body's
+leading Markdown blockquote (`web/src/reply-quote.mjs`), which every release,
+history copy, archive and agent already reads. A device on an older release
+shows it as an ordinary blockquote under the usual reply header.
+
+| Control or state | Expected local feedback and send |
+| --- | --- |
+| Select words in a message, open its actions (right-click on the selection, long-press, or Message actions) | The sheet offers **Quote** above **Reply** only when the selection lies in this message's bubble and occurs in its shown text (whitespace-insensitive, spoilers masked). |
+| **Quote** | Composer opens a reply to that message, the chip shows the selected words. No send. |
+| Send | Body is `> fragment` + blank line + text; `reply_to`/`quote` name the parent as before. The pending copy already shows the fragment in its header. |
+| Reply header with a fragment | Shows the quoted words instead of the parent's first line; click jumps to the parent; the blockquote is not repeated in the body. |
+| Fragment no longer in the parent (edited) or parent deleted/unloaded | Header names the parent as before; the blockquote stays visible in the body. |
+| Spoiler | Masked text is not rendered, so it cannot be selected; a selection including revealed spoiler text is not offered as Quote. |
+| Cancel reply, Escape, ordinary **Reply**, another message's Reply | Drop the quote; ordinary replies send exactly the typed text. |
+
+Cap: 1024 UTF-16 units (Telegram's default), never splitting a surrogate pair.
+`TestReplyQuoteRendered` covers Comic and Office at 1280 px (right-click) and
+390 px touch (actions button), in DMs and groups: header rendering, stale
+quote, spoiler refusal, Quote → chip, exact sent body, pending header and a
+following ordinary reply. All eight Chromium cases passed; Quote-to-chip
+local feedback measured 139–631 ms on an idle machine (2,306 ms once while
+another browser suite ran concurrently; rerun alone passed). `reply-quote.test.mjs` (in `TestNodeModuleChecks`)
+covers selection validation, cap, body round-trip and unchanged ordinary
+bodies. Known limits: Android touch selection plus long-press is the same
+sheet path but was not run on a device; selections spanning a rendered
+mention label that differs from its source text are not offered.
+
 ## Delete an empty DM or group — unreleased, November 27, 2026
 
 Reported: a DM with a pinned person where nothing was ever said ("Nothing

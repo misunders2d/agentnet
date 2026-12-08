@@ -225,3 +225,15 @@ func TestAttentionLabelsRendered(t *testing.T) {
 	}
 	t.Logf("%s", out)
 }
+
+// MEL-905: select part of a message, Quote, and the reply carries and shows it.
+func TestReplyQuoteRendered(t *testing.T) {
+	privateScreenshots(t)
+	t.Setenv("AGENTNET_TEST_SKINS", "comic,office")
+	t.Setenv("AGENTNET_REPLY_QUOTE", "1")
+	out := browserCheck(t, "testdata/group_guest_controls_rendered.cjs")
+	if n := strings.Count(out, "reply quote rendered PASS"); n != 8 {
+		t.Fatalf("completed %d of 8 rendered cases:\n%s", n, out)
+	}
+	t.Log(out)
+}

@@ -22,6 +22,7 @@ func TestNodeModuleChecks(t *testing.T) {
 		{"--test", "web/src/send-journal.test.mjs"},
 		{"--test", "web/src/forwarded.test.mjs"},
 		{"--test", "web/src/read-visit.test.mjs"},
+		{"--test", "web/src/reply-quote.test.mjs"},
 	} {
 		out, err := exec.Command(node, check...).CombinedOutput()
 		if err != nil {
