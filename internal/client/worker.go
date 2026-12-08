@@ -356,16 +356,21 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 	chat := r.isChat()
 	if chat {
 		// An opted-in Claude or Codex Desktop chat takes plain messages: no
-		// incoming attachments. An edit made after the run started (MEL-901)
-		// is its own queued follow-up, run once the original ended
+		// incoming attachments, its own or a queued follow-up's original's
+		// (requestFilesIn). An edit made after the run started (MEL-901) is
+		// its own queued follow-up, run once the original ended
 		// (editJobText): one more delivery to the same chat, under its own
 		// ledger row, as a native run's queued follow-up is its next turn.
 		name := r.chatName()
+		files, filesErr := requestFilesIn(a.store.db, j)
 		switch {
 		case j.Receiver != nil:
 			a.endJob(j.ID, stateNotRun, "a "+name+" agent is not a reply receiver", j.nativeAttempt)
 			return
-		case j.Attachments > 0:
+		case filesErr != nil:
+			a.endJob(j.ID, stateJobFailed, "its files could not be listed, so nothing was sent: "+filesErr.Error(), j.nativeAttempt)
+			return
+		case j.Attachments > 0 || files != "":
 			a.endJob(j.ID, stateNeedHuman, "This request has files, which cannot be passed to a "+name+". Nothing was sent.", j.nativeAttempt)
 			return
 		}

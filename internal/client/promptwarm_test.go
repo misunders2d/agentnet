@@ -273,6 +273,7 @@ func TestWarmDeviceTurnSendsOnlyTheRequest(t *testing.T) {
 	runWith(t, w, w.bob, RunOptions{})
 	runWith(t, w, w.alice, RunOptions{})
 	pool := warmPoolOf(t, w.bob)
+	log := watchLog(w.bob)
 	ask := func(body, replyTo string) (string, string) {
 		t.Helper()
 		r, err := w.alice.SendMessage(tctx(t), Outgoing{To: w.bob.Address, Body: body, Kind: envelope.KindQuestion, ReplyTo: replyTo})
@@ -301,6 +302,11 @@ func TestWarmDeviceTurnSendsOnlyTheRequest(t *testing.T) {
 	ask("THIRD_DEVICE_TURN", a2)
 	if third := st.prompt(); !strings.Contains(third, "This continues your session with them") || !strings.Contains(third, "THIRD_DEVICE_TURN") {
 		t.Fatalf("third warm device turn:\n%s", third)
+	}
+	// MEL-901: replies to an answer still moving (queued, custody,
+	// delivered) never prepare the turn again for its state alone.
+	if log.has("prompt prepared again") {
+		t.Fatalf("prepared again with nothing changed:\n%s", strings.Join(log.lines, "\n"))
 	}
 }
 
