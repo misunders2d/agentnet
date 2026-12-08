@@ -320,7 +320,10 @@ func (a *Agent) runClaudeChat(runCtx context.Context, j job, r *Responder, promp
 		}
 		defer listener.close()
 		var why string
-		if row, why = a.deliverClaudeChat(j, *c, prompt, listener.address); why == chatEdited {
+		var refused *chatOutcome
+		if row, why, refused = a.deliverClaudeChat(j, *c, prompt, listener.address); refused != nil {
+			return *refused
+		} else if why == chatEdited {
 			return chatOutcome{edited: true}
 		} else if why != "" {
 			return chatEnd(stateJobFailed, "not sent to the Claude chat: "+why)
@@ -350,20 +353,22 @@ func (a *Agent) runClaudeChat(runCtx context.Context, j job, r *Responder, promp
 }
 
 // deliverClaudeChat verifies the exact chat process and writes one frame.
-func (a *Agent) deliverClaudeChat(j job, c ClaudeChat, prompt, sender string) (chatRow, string) {
+// refused is set only when the ledger transaction finds files the chat
+// cannot take (chatFilesRefusal): nothing was sent and no row was made.
+func (a *Agent) deliverClaudeChat(j job, c ClaudeChat, prompt, sender string) (_ chatRow, _ string, refused *chatOutcome) {
 	reg, err := a.claudeChatTarget(a.store.db, c)
 	if err != nil {
-		return chatRow{}, err.Error()
+		return chatRow{}, err.Error(), nil
 	}
 	if err = reg.Claude.verify(false); err != nil {
-		return chatRow{}, err.Error()
+		return chatRow{}, err.Error(), nil
 	}
 	if err = claudeInboxPath(reg.ClaudeInbox, c.PID); err != nil {
-		return chatRow{}, err.Error()
+		return chatRow{}, err.Error(), nil
 	}
 	exit, err := watchProcessExit(c.PID, c.Ticks)
 	if err != nil {
-		return chatRow{}, err.Error()
+		return chatRow{}, err.Error(), nil
 	}
 	exit.close() // the wait opens its own; this one proved the pid is that process now
 	var offset int64
@@ -379,48 +384,52 @@ func (a *Agent) deliverClaudeChat(j job, c ClaudeChat, prompt, sender string) (c
 	}
 	tx, err := a.store.db.Begin()
 	if err != nil {
-		return chatRow{}, err.Error()
+		return chatRow{}, err.Error(), nil
 	}
 	defer tx.Rollback()
 	var running int
 	if err = tx.QueryRow(`SELECT count(*) FROM inbox WHERE id=? AND state=? AND attempts=?`, j.ID, stateRunning, j.nativeAttempt).Scan(&running); err != nil || running != 1 {
-		return chatRow{}, "this attempt is no longer current"
+		return chatRow{}, "this attempt is no longer current", nil
 	}
 	edited, edit, err := handOverEdit(tx, j)
 	if err != nil {
-		return chatRow{}, err.Error()
+		return chatRow{}, err.Error(), nil
 	} else if edited {
-		return chatRow{}, chatEdited
+		return chatRow{}, chatEdited, nil
+	}
+	if state, why := chatFilesRefusal(tx, j, "Claude chat"); state != "" {
+		o := chatEnd(state, why)
+		return chatRow{}, "", &o
 	}
 	row.Edit = sql.NullString{String: edit, Valid: true}
 	if _, err = tx.Exec(`INSERT INTO claude_chat_deliveries(request,handle,session,pid,ticks,msg_id,sender,content_sha,writer_pid,offset,state,edit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
 		j.ID, row.Handle, row.Session, row.PID, row.Ticks, row.MsgID, row.Sender, row.ContentSHA, row.WriterPID, row.Offset, row.State, row.Edit); err != nil {
-		return chatRow{}, "already sent once: " + err.Error()
+		return chatRow{}, "already sent once: " + err.Error(), nil
 	}
 	if err = tx.Commit(); err != nil {
-		return chatRow{}, err.Error()
+		return chatRow{}, err.Error(), nil
 	}
 	conn, err := net.DialTimeout("unix", reg.ClaudeInbox, 5*time.Second)
 	if err != nil {
 		a.setChatState(j.ID, chatSending, chatUnsent, err.Error())
-		return chatRow{}, "the chat's inbox did not answer"
+		return chatRow{}, "the chat's inbox did not answer", nil
 	}
 	defer conn.Close()
 	if pid, err := peerPID(conn); err != nil || pid != c.PID {
 		a.setChatState(j.ID, chatSending, chatUnsent, "inbox socket owned by another process")
-		return chatRow{}, "the inbox socket belongs to another process"
+		return chatRow{}, "the inbox socket belongs to another process", nil
 	}
 	conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	if _, err = conn.Write(claudeChatFrame(row.MsgID, sender, c.SessionID, content)); err != nil {
 		// Some bytes may have left: the ledger stays "sending" and the
 		// transcript decides (claudeChatSeen); it is not written again.
 		a.Logf("%s %s: Claude chat write: %v", j.Kind, j.ID, err)
-		return row, ""
+		return row, "", nil
 	}
 	a.setChatState(j.ID, chatSending, chatWritten, "")
 	row.State = chatWritten
 	a.carryDelivered(j, edit)
-	return row, ""
+	return row, "", nil
 }
 
 func (a *Agent) setChatState(request, from, to, detail string) {

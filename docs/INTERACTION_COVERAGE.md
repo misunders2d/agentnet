@@ -24,7 +24,14 @@ A request or original with files is still refused for a chat.
 
 Tests: `TestInputBoundaryOneShotChatEditAfterLastRebuild` (Claude, edit after
 the last preparation: second frame, both edits answered),
-`TestCodexChatEditAfterAnswerDelivered`, `TestChatEditOfFileRequestNotSent`.
+`TestCodexChatEditAfterAnswerDelivered`, `TestChatEditOfFileRequestNotSent`,
+`TestChatFileAfterInputCheckNotSent` (Claude and Codex: a file stored after
+the input boundary is refused in the first delivery's ledger transaction, at
+the retry cap too). Codex review fixes for the prompt boundary:
+`TestInputBoundaryDeviceChainMultilineBracketEdit`,
+`TestInputBoundaryDeviceChainEarlierTaskDeclined`,
+`TestInputBoundaryDeviceChainAttemptDisplaced`,
+`TestNativeLateEditStagesLocalOriginalFile`.
 Live Desktop runs were not made.
 
 ## SVG, CSV and PDF attachments open in the app (owner decision, 2026-12-01)

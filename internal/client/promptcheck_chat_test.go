@@ -5,6 +5,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -589,5 +590,64 @@ func TestChatEditOfFileRequestNotSent(t *testing.T) {
 				t.Fatalf("the edit of a request with files: %q", jobs)
 			}
 		})
+	}
+}
+
+// MEL-901 review: a file stored on the original after the input boundary
+// passed, before the first delivery's ledger row. The ledger transaction
+// reads both manifests again and refuses: nothing reaches the chat, no
+// ledger row, the edit ends need-human; at the retry cap too.
+func TestChatFileAfterInputCheckNotSent(t *testing.T) {
+	for _, kind := range []string{"claude", "codex"} {
+		for _, final := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/final=%t", kind, final), func(t *testing.T) {
+				if final {
+					rebuilds := promptRebuilds
+					promptRebuilds = 0 // the first preparation is the last
+					t.Cleanup(func() { promptRebuilds = rebuilds })
+				}
+				var w *world
+				var ask func(*testing.T, string) string
+				var run func(context.Context) <-chan struct{}
+				var none func()
+				table := "claude_chat_deliveries"
+				if kind == "claude" {
+					f := newChatFixture(t)
+					w, ask, run, none = f.w, f.ask, f.run, func() { noMoreFrames(t, f.inbox) }
+				} else {
+					f := newCodexChatFixture(t)
+					table = "codex_chat_deliveries"
+					w, ask, run, none = f.w, f.ask, f.run, func() {
+						if q := f.queue(); len(q) != 0 {
+							t.Fatalf("queued: %+v", q)
+						}
+					}
+				}
+				a := w.bob
+				request := ask(t, "PROBE-LATE-FILE")
+				harness := map[string]string{"claude": ClaudeChatHarness, "codex": CodexChatHarness}[kind]
+				if _, err := a.store.db.Exec(`UPDATE inbox SET state=?,attempts=1,responder=? WHERE id=?`, stateAnswered, harness, request); err != nil {
+					t.Fatal(err)
+				}
+				hostEdit(t, a, w.alice, request, 1, "EDITED_LATE_FILE")
+				eventually(t, "the edit queued", func() bool { return len(editJobs(t, a, request)) == 1 })
+				a.promptHook = func(stage string, j job) {
+					if stage == "checked" && j.editOf == request {
+						if _, err := a.store.db.Exec(`INSERT INTO attachments(message_id,blob_id,name,size,sha256,ct_size,ct_sha256) VALUES(?,'b1','late.md',3,?,3,?)`, request, chatSHA("abc"), chatSHA("abc")); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+				waitDone(t, run(tctx(t)))
+				none()
+				if jobs := editJobs(t, a, request); len(jobs) != 1 || !strings.HasPrefix(jobs[0], stateNeedHuman+" This request has files") {
+					t.Fatalf("the edit after a file came: %q", jobs)
+				}
+				var rows int
+				if err := a.store.db.QueryRow(`SELECT count(*) FROM `+table+` WHERE request IN (SELECT id FROM inbox WHERE sub=? AND reply_to=?)`, requestEditJob, request).Scan(&rows); err != nil || rows != 0 {
+					t.Fatalf("ledger rows for the edit: %d, %v", rows, err)
+				}
+			})
+		}
 	}
 }

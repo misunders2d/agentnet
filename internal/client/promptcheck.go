@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
@@ -70,7 +69,7 @@ type promptCheck struct {
 	rows               []checkedRow
 	device             bool   // a device request's: binding is deviceBinding
 	quote              string // a device request's quoted message, as given
-	chain              string // a device request's reply chain, as given (chainLines)
+	chain              string // a device request's reply chain, as given (chainFresh)
 	files              string // the request's and its original's files (requestFilesIn), read before staging
 }
 
@@ -120,6 +119,12 @@ func editable(j job) bool {
 
 func (a *Agent) checkPromptInput(j job, chk *promptCheck) (inputGate, error) {
 	var g inputGate
+	// A device request's binding and chain read outside the transaction;
+	// their verdict waits until the attempt is known to be the running
+	// one, so a displaced attempt is never reported stale (and handed over
+	// at the last preparation) instead of gone, even when a read failed.
+	var deviceWhy string
+	var deviceErr error
 	if chk != nil && chk.device {
 		// Read before the transaction: sender reads through the store's one
 		// reader, and may ask the Hub, as the prompt's build did.
@@ -127,15 +132,11 @@ func (a *Agent) checkPromptInput(j job, chk *promptCheck) (inputGate, error) {
 		s := a.sender(ctx, j.From, j.Key, false)
 		cancel()
 		if deviceBinding(j, s) != chk.binding {
-			return inputGate{why: "who asks changed"}, nil
-		}
-		// The chain reads through the store's one reader too (deviceChain).
-		chain, err := a.deviceChain(j, s)
-		if err != nil {
-			return g, err
-		}
-		if chainLines(chain) != chk.chain {
-			return inputGate{why: "a message of the reply chain changed"}, nil
+			deviceWhy = "who asks changed"
+		} else if _, fresh, err := a.deviceChain(j, s); err != nil { // the store's one reader too
+			deviceErr = err
+		} else if fresh != chk.chain {
+			deviceWhy = "a message of the reply chain changed"
 		}
 	}
 	tx, err := a.store.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
@@ -148,6 +149,12 @@ func (a *Agent) checkPromptInput(j job, chk *promptCheck) (inputGate, error) {
 		return inputGate{gone: true}, nil
 	} else if err != nil {
 		return g, err
+	}
+	if deviceErr != nil {
+		return g, deviceErr
+	}
+	if deviceWhy != "" {
+		return inputGate{why: deviceWhy}, nil
 	}
 	if editable(j) {
 		edit, text, err := currentRequestEdit(tx, j.ID)
@@ -264,7 +271,7 @@ func (c *promptCheck) stale(q dbq, j job, self string) (string, error) {
 // chatRefusal is why an opted-in Claude or Codex Desktop chat (name) does
 // not take j (its end state and detail), or "". A chat takes plain
 // messages: no incoming attachments, its own or a queued follow-up's
-// original's (requestFilesIn). An edit made after the run started
+// original's (chatFilesRefusal). An edit made after the run started
 // (MEL-901) is its own queued follow-up, run once the original ended
 // (editJobText): one more delivery to the same chat, under its own ledger
 // row, as a native run's queued follow-up is its next turn.
@@ -272,7 +279,15 @@ func (a *Agent) chatRefusal(j job, name string) (state, why string) {
 	if j.Receiver != nil {
 		return stateNotRun, "a " + name + " agent is not a reply receiver"
 	}
-	files, err := requestFilesIn(a.store.db, j)
+	return chatFilesRefusal(a.store.db, j, name)
+}
+
+// chatFilesRefusal is why j has files a Desktop chat (name) cannot take,
+// read from q (requestFilesIn), or "". It is read again in the transaction
+// that creates the chat's first ledger row, so a file stored after the
+// input boundary is refused there, after the last preparation too.
+func chatFilesRefusal(q dbq, j job, name string) (state, why string) {
+	files, err := requestFilesIn(q, j)
 	switch {
 	case err != nil:
 		return stateJobFailed, "its files could not be listed, so nothing was sent: " + err.Error()
@@ -282,48 +297,22 @@ func (a *Agent) chatRefusal(j job, name string) (state, why string) {
 	return "", ""
 }
 
-// chainLines is a device reply chain's lines without their bracketed
-// state labels: who and the text, as given. A delivery state that moves on
-// (queued, custody, delivered) changes no line's meaning, so it never makes
-// the turn prepared again; an edit or deletion of a line does.
-func chainLines(chain string) string {
-	lines := strings.Split(chain, "\n")
-	for i, line := range lines {
-		if at := strings.Index(line, " ["); at >= 0 {
-			if end := strings.Index(line[at:], "]: "); end >= 0 {
-				lines[i] = line[:at] + line[at+end+1:]
-			}
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
 // requestFilesIn names, from q, the file rows a prompt gives for j beside
 // its context: the request's own (requestFiles, agentSharedFiles) and a
 // queued follow-up's original's (requestFollowupFiles), resolved as those
 // read them. Identity only, never bytes: "" when there are none.
 func requestFilesIn(q dbq, j job) (string, error) {
-	ids := []string{j.ID}
-	ref, err := executionFollowup(q, j.ID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	msgs := []job{{ID: j.ID, Local: j.Local}}
+	switch original, err := followupOriginalRow(q, j); {
+	case err != nil:
 		return "", err
-	}
-	if err == nil && ref != nil {
-		var original string
-		switch err := q.QueryRow(`SELECT id FROM inbox WHERE coalesce(conv,'')=? AND (id=? OR lid=?) AND verified_by=? AND replica=0`, j.Conv, ref.ID, ref.ID, ref.Fingerprint).Scan(&original); {
-		case err == nil:
-			ids = append(ids, original)
-		case !errors.Is(err, sql.ErrNoRows):
-			return "", err
-		}
-	}
-	table := "attachments"
-	if j.Local {
-		table = "sent_attachments"
+	case original.ID != "":
+		msgs = append(msgs, original)
 	}
 	h, n := sha256.New(), 0
-	for _, id := range ids {
-		rows, err := q.Query(`SELECT blob_id,name,size,sha256 FROM `+table+` WHERE message_id=? ORDER BY rowid`, id)
+	for _, m := range msgs {
+		id := m.ID
+		rows, err := q.Query(`SELECT blob_id,name,size,sha256 FROM `+attachmentTable(m.Local)+` WHERE message_id=? ORDER BY rowid`, id)
 		if err != nil {
 			return "", err
 		}
@@ -349,6 +338,34 @@ func requestFilesIn(q dbq, j job) (string, error) {
 		return "", nil
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+// followupOriginalRow is j's queued follow-up original as stored here: its
+// id and whether it was asked on this device (local: its files are sent
+// ones), or a zero job when j is not a queued follow-up or the original is
+// gone. requestFollowupFiles stages, and requestFilesIn names, from it.
+func followupOriginalRow(q dbq, j job) (job, error) {
+	var original job
+	ref, err := executionFollowup(q, j.ID)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && ref == nil {
+		return original, nil
+	} else if err != nil {
+		return original, err
+	}
+	err = q.QueryRow(`SELECT id,local FROM inbox WHERE coalesce(conv,'')=? AND (id=? OR lid=?) AND verified_by=? AND replica=0`, j.Conv, ref.ID, ref.ID, ref.Fingerprint).Scan(&original.ID, &original.Local)
+	if errors.Is(err, sql.ErrNoRows) {
+		return job{}, nil
+	}
+	return original, err
+}
+
+// attachmentTable is where a message's files are listed: a message asked
+// on this device keeps them as sent ones.
+func attachmentTable(local bool) string {
+	if local {
+		return "sent_attachments"
+	}
+	return "attachments"
 }
 
 // requestTopicIn gives info the exact request's topic when the

@@ -1853,7 +1853,13 @@ func (s *store) setRunGroup(id string, pgid int, start string) error {
 // naming their ids. Lines from peer are headed peerName (Sender.Name), this
 // device's own "this device".
 func (s *store) threadText(peer, replyTo string, max int, peerName string) ([]string, error) {
-	var out []string
+	entries, err := s.threadEntries(peer, replyTo, max, peerName)
+	return chainText(entries), err
+}
+
+// threadEntries is threadText's lines with their parts (chainEntry).
+func (s *store) threadEntries(peer, replyTo string, max int, peerName string) ([]chainEntry, error) {
+	var out []chainEntry
 	for id := replyTo; id != "" && len(out) < max; {
 		var who, body, next, kind, state, status string
 		err := s.db.QueryRow(`SELECT body, coalesce(reply_to, ''), kind, state, coalesce(status, '') FROM inbox WHERE id = ? AND sender = ?`, id, peer).Scan(&body, &next, &kind, &state, &status)
@@ -1873,12 +1879,14 @@ func (s *store) threadText(peer, replyTo string, max int, peerName string) ([]st
 		if status != "" {
 			label += "; outcome: " + status
 		}
+		e := chainEntry{Who: who, Kind: kind, State: state, Outcome: status, Out: who == "this device"}
 		if d := s.legacyDisplay(id, peer); d.Deleted {
 			body = "(deleted by its author)"
 		} else if d.Edited {
-			body, label = d.Text, label+"; edited"
+			body, label, e.Notes = d.Text, label+"; edited", "; edited"
 		}
-		out = append([]string{who + " [" + label + "]: " + body}, out...)
+		e.Body, e.line = body, who+" ["+label+"]: "+body
+		out = append([]chainEntry{e}, out...)
 		id = next
 	}
 	return out, nil
