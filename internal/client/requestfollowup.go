@@ -57,17 +57,84 @@ type followupAdmission struct {
 	Stages    []string     `json:"stages"`
 	Preview   string       `json:"preview,omitempty"`
 	Previewed bool         `json:"previewed,omitempty"`
+	// Restaged are the handle sets of byte-verified retries (the page handed
+	// the same files over again after a lost answer), so a lost answer to
+	// such a retry is recognized too. They never change Ref or Attempt: the
+	// identity stays the one admitted first.
+	Restaged []followupHandles `json:"restaged,omitempty"`
+}
+
+// followupHandles is one submitted set of stage handles and preview handle.
+type followupHandles struct {
+	Stages    []string `json:"stages"`
+	Preview   string   `json:"preview,omitempty"`
+	Previewed bool     `json:"previewed,omitempty"`
 }
 
 func admissionOf(x RequestFollowup) followupAdmission {
 	return followupAdmission{Ref: x.Ref, Attempt: x.Attempt, Quote: x.Quote, Stages: append([]string{}, x.Stages...), Preview: x.Preview, Previewed: x.Previewed}
 }
 
-// sameAdmission: a replay is the admitted request when its submitted request,
-// attempt, ordered stage handles and preview handle are all the same.
+// handleSets are the admitted handle set and each recorded restage.
+func (a followupAdmission) handleSets() []followupHandles {
+	return append([]followupHandles{{Stages: a.Stages, Preview: a.Preview, Previewed: a.Previewed}}, a.Restaged...)
+}
+
+// sameAdmission: a replay is the admitted request when its submitted request
+// and attempt are the admitted ones and its ordered stage handles and preview
+// handle are exactly one recorded set (never a mix of two).
 // Previewed is what admission found, never something a replay can name.
 func sameAdmission(a, b followupAdmission) bool {
-	return a.Ref == b.Ref && a.Attempt == b.Attempt && a.Quote == b.Quote && a.Preview == b.Preview && slices.Equal(a.Stages, b.Stages)
+	if a.Ref != b.Ref || a.Attempt != b.Attempt || a.Quote != b.Quote {
+		return false
+	}
+	for _, h := range a.handleSets() {
+		if h.Preview == b.Preview && slices.Equal(h.Stages, b.Stages) {
+			return true
+		}
+	}
+	return false
+}
+
+// tookPreview: preview is a handle a recorded set gave a preview with.
+func (a followupAdmission) tookPreview(preview string) bool {
+	for _, h := range a.handleSets() {
+		if h.Previewed && h.Preview == preview {
+			return true
+		}
+	}
+	return false
+}
+
+// recordRestage keeps a byte-verified retry's handles with the admission
+// already stored under id, so the lost answer to that retry can be replayed.
+func (a *Agent) recordRestage(id string, h followupHandles) error {
+	for range 3 {
+		var raw string
+		if err := a.store.db.QueryRow(`SELECT request FROM followup_admissions WHERE id=?`, id).Scan(&raw); err != nil {
+			return err
+		}
+		var f followupAdmission
+		if err := json.Unmarshal([]byte(raw), &f); err != nil {
+			return err
+		}
+		if sameAdmission(f, followupAdmission{Ref: f.Ref, Attempt: f.Attempt, Quote: f.Quote, Stages: h.Stages, Preview: h.Preview}) {
+			return nil
+		}
+		f.Restaged = append(f.Restaged, h)
+		next, err := json.Marshal(f)
+		if err != nil {
+			return err
+		}
+		res, err := a.store.db.Exec(`UPDATE followup_admissions SET request=? WHERE id=? AND request=?`, string(next), id, raw)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 1 {
+			return err
+		}
+	}
+	return errors.New("this reply could not be prepared: send it again")
 }
 
 func storedFollowupAdmission(q dbq, id string) (*followupAdmission, error) {
@@ -318,6 +385,10 @@ func (a *Agent) queueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 			}
 		} else if admitted != nil && (admitted.Ref != submitted.Ref || admitted.Attempt != submitted.Attempt || admitted.Quote != submitted.Quote) {
 			return "", errors.New("this reply was already sent with different words or to a different request")
+		} else if admitted == nil && late {
+			// Stored before admissions were kept, as the next turn: whether it
+			// was sent for this attempt is unknown, so it is not confirmed.
+			return "", errors.New("this reply was already sent, but not for a run this device can confirm: write it as a new reply")
 		}
 		if late {
 			x.Attempt = 0
@@ -352,8 +423,13 @@ func (a *Agent) queueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 		}
 		// A retry that no longer has the link preview it named matches the
 		// admitted reply whose recorded last file is that preview.
+		// Its bytes are gone, so only a preview handle this reply's admission
+		// (or a recorded retry of it) took identifies that preview.
 		want := len(x.Files)
 		if admitted != nil && admitted.Previewed && x.Preview != "" && !x.Previewed && len(saved) == want+1 {
+			if !admitted.tookPreview(x.Preview) {
+				return "", errors.New("this reply was already sent with different saved attachments")
+			}
 			saved = saved[:want]
 		}
 		if len(saved) != want {
@@ -370,6 +446,11 @@ func (a *Agent) queueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 			}
 			if name != saved[i].Name || size != saved[i].Size || sum != saved[i].SHA256 {
 				return "", errors.New("this reply was already sent with different saved attachments")
+			}
+		}
+		if admitted != nil && (x.Stages != nil || x.Preview != "") {
+			if e := a.recordRestage(x.ID, followupHandles{Stages: append([]string{}, x.Stages...), Preview: x.Preview, Previewed: x.Previewed}); e != nil {
+				return "", e
 			}
 		}
 		if x.Attempt > 0 {
@@ -420,7 +501,7 @@ func (a *Agent) queueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 			beforeStore: func(tx *sql.Tx, _ []outCopy, _ envelope.Inner) error {
 				raw, e := json.Marshal(submitted)
 				if e == nil {
-					_, e = tx.Exec(`INSERT OR REPLACE INTO followup_admissions(id,request) VALUES(?,?)`, x.ID, string(raw))
+					_, e = tx.Exec(`INSERT INTO followup_admissions(id,request) VALUES(?,?)`, x.ID, string(raw))
 				}
 				return e
 			}})

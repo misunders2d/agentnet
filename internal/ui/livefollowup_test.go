@@ -148,6 +148,39 @@ func TestLiveRequestFollowupFilesOnlyLostResponse(t *testing.T) {
 			t.Fatalf("replay with preview %q instead was acknowledged: %q %v", preview, note, err)
 		}
 	}
+	// Its required picture handed over again: the preview, whose bytes are
+	// gone, is identified only by the handle admission took. The lost answer
+	// to that restage then replays with the restage's own handles.
+	restage := withPreview
+	restage.Files, restage.PreviewFile = []string{stage()}, protocol.NewID()
+	if note, err := pb.RequestFollowup(restage); err == nil {
+		t.Fatal("a restage with an unknown preview handle was acknowledged:", note)
+	}
+	restage.Files, restage.PreviewFile = []string{stage()}, withPreview.PreviewFile
+	if note, err := pb.RequestFollowup(restage); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("a restage with the admitted preview handle:", note, err)
+	}
+	if note, err := pb.RequestFollowup(restage); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("the lost answer of a restage was not replayed:", note, err)
+	}
+	// Words and a preview only: a retry naming another preview handle is not
+	// this follow-up; the admitted handle is.
+	previewOnly, err := pb.StageFile(youtubeFixtureName, bytes.NewReader(youtubeFixtureJPEG(t, true)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	words := RequestFollowupDraft{Conv: conv, Ref: ref, ID: protocol.NewID(), Body: youtubeFixtureLink + " again", PreviewFile: previewOnly}
+	if _, err := pb.RequestFollowup(words); err != nil {
+		t.Fatal(err)
+	}
+	bogus := words
+	bogus.PreviewFile = protocol.NewID()
+	if note, err := pb.RequestFollowup(bogus); err == nil {
+		t.Fatal("a preview-only retry with an unknown preview handle was acknowledged:", note)
+	}
+	if note, err := pb.RequestFollowup(words); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("a preview-only retry with the admitted handle:", note, err)
+	}
 	// Concurrent exact replays while the first send holds its taken stages
 	// and has not stored the follow-up yet: each answer is the first one's,
 	// and one follow-up is stored.

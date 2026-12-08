@@ -179,6 +179,19 @@ async function world() {
     check(chainedCopies.length === 1 && chained?.followup?.id === request.lid && chained.body === 'Crop it tighter' && chained.pid === invite.pid, 'the chained reply is bound to the original request');
     check((await a.queueRequestFollowup({ conv: w.conv, ref: chainRef, id: chainID, body: 'Crop it tighter', files: [] })).includes('already queued'), 'a differently padded retry stays one follow-up');
     await w.drain(c);
+    // The submitted request and attempt are admitted with the outbox write:
+    // a retry naming the root instead of the replied-to follow-up is another
+    // request; a late attempt-4 steer is acknowledged only for attempt 4; two
+    // concurrent exact sends are one.
+    await refuses(() => a.queueRequestFollowup({ conv: w.conv, ref, id: chainID, body: 'Crop it tighter', files: [] }), /already sent with different words or to a different request/);
+    const lateID = id();
+    check((await a.queueRequestFollowup({ conv: w.conv, ref, id: lateID, body: 'Steer it', attempt: 4 })).includes('already finished'), 'a late steer in a chat goes as the next turn');
+    await refuses(() => a.queueRequestFollowup({ conv: w.conv, ref, id: lateID, body: 'Steer it', attempt: 5 }), /already sent with different words/);
+    await refuses(() => a.queueRequestFollowup({ conv: w.conv, ref, id: lateID, body: 'Steer it', attempt: 0 }), /already sent with different words/);
+    check((await a.queueRequestFollowup({ conv: w.conv, ref, id: lateID, body: 'Steer it', attempt: 4 })).includes('already queued'), 'the exact late steer retry in a chat is acknowledged');
+    const twin = id(), notes = await Promise.all([0, 1].map(() => a.queueRequestFollowup({ conv: w.conv, ref, id: twin, body: 'Only once', files: [] })));
+    await w.drain(c);
+    check(notes.every((n) => /queued/.test(n)) && (await hostOf(twin)).length === 1, 'two concurrent exact chat sends are one follow-up, neither refused');
     check((await hostOf(picID)).length === 1 && (await hostOf(chainID)).length === 1, 'retries reach the host once');
   }
   await refuses(() => a.askAgent({ pid: invite.pid, body: 'too many', files: Array(9).fill({ name: 'x', size: 0, bytes: new Uint8Array() }) }), /at most 8/);
