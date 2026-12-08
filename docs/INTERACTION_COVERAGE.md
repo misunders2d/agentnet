@@ -735,15 +735,24 @@ follow-up), `TestRequestFollowupReplayExact` (the follow-up's submitted
 request, attempt, ordered stage handles and preview handle are stored with it
 in one transaction, `followup_admissions`; only an exact replay is
 acknowledged, a late steer keeps its submitted attempt, a required file named
-like a preview is never dropped, and a row admitted before this binding
-accepts only the released byte-for-byte retry),
+like a preview is never dropped, a byte-verified retry's new handles are
+recorded so its own lost answer replays (never a mix of two handle sets), a
+retry whose preview bytes are gone, with words and a preview only or with its
+required files handed over again, matches only a preview handle admission
+took, and a row admitted before this binding accepts only the released
+byte-for-byte retry, except a late steer's, whose attempt is unknown),
+`TestRequestFollowupAdmissionRollback` (a failed admission keeps no outbox,
+inbox, file or admission row; the same send ID then sends once),
 `TestRequestFollowupFilesOriginalDirection` (the original's files are staged
 from its own row's direction, local or received, whichever device the
 correction came from; exact bytes),
 `TestRequestFollowupFilesOnlySelfHosted`, and the browser engine's DM
 (external agent check: file-only original, host decrypts the picture) and
-direct-history checks (sealed picture bytes, trimmed-once retry, chain)
-cover it. Failure words no longer name a send ID; the stopped bubble shows them as
+direct-history checks (sealed picture bytes, trimmed-once retry, chain; the
+submitted request and attempt kept in the outbox write's transaction: a late
+attempt-4 steer is acknowledged only for attempt 4, never 5 or 0, a legacy
+late row refuses, two concurrent exact sends are one, a refused admission
+keeps nothing) cover it. Failure words no longer name a send ID; the stopped bubble shows them as
 given and was not re-rendered for this change.
 Antigravity steers over ACP like Pi, Claude and Codex (docs/revival/M4.md);
 `TestAgyACP*` cover an edit reaching agy's running turn with one answer,

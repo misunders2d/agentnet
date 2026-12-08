@@ -298,6 +298,27 @@ const restarted=new Engine({store:a.store,base:a.base,fetch});Object.assign(rest
  check((await phone.queueRequestFollowup({ref,id,body:'Use English instead',files})).includes('already queued')&&(await phone.store.get('outbox',id)).envelope===saved.envelope,'identical retry retains one exact sealed correction');
  await assert.rejects(()=>phone.queueRequestFollowup({ref,id,body:'Do different work',files}),/already sent with different words/);checks++;
  await assert.rejects(()=>phone.queueRequestFollowup({ref,id,body:'Use English instead',files:[{name:'terms.md',size:1,bytes:new Uint8Array([1])}]}),/different saved attachments/);checks++;
+ // MEL-906: the submitted request and attempt are admitted with the first
+ // outbox write. A steer for attempt 4 that went as the next turn (attempt 0)
+ // is acknowledged only for attempt 4; a legacy row without the admission
+ // cannot show its attempt and refuses; two concurrent exact sends are one;
+ // a failed admission keeps nothing.
+ {const lateID=wire.newID();
+  check((await phone.queueRequestFollowup({ref,id:lateID,body:'Steer it',attempt:4})).includes('already finished'),'a late steer goes as the next turn');
+  check((await phone.store.get('outbox',lateID)).followup.attempt===undefined&&(await phone.store.get('kv','followup-admission/'+lateID)).attempt===4,'the admission keeps the submitted attempt with the stored next turn');
+  await assert.rejects(()=>phone.queueRequestFollowup({ref,id:lateID,body:'Steer it',attempt:5}),/already sent with different words/);checks++;
+  await assert.rejects(()=>phone.queueRequestFollowup({ref,id:lateID,body:'Steer it',attempt:0}),/already sent with different words/);checks++;
+  check((await phone.queueRequestFollowup({ref,id:lateID,body:'Steer it',attempt:4})).includes('already queued'),'the exact late steer retry is acknowledged');
+  await phone.store.write([{s:'kv',k:'followup-admission/'+lateID,v:undefined}]);
+  await assert.rejects(()=>phone.queueRequestFollowup({ref,id:lateID,body:'Steer it',attempt:4}),/not for a run this device can confirm/);checks++;
+  const twin=wire.newID(),notes=await Promise.all([0,1].map(()=>phone.queueRequestFollowup({ref,id:twin,body:'Only once',files})));
+  check(notes.every(n=>/queued/.test(n))&&(await phone.store.all('outbox')).filter(r=>r.id===twin).length===1,'two concurrent exact sends are one follow-up, neither refused');
+  const blocked=wire.newID();await phone.store.write([{s:'kv',k:'followup-admission/'+blocked,v:{ref,attempt:0}}]);
+  await assert.rejects(()=>phone.queueRequestFollowup({ref,id:blocked,body:'Atomic',files}),/send id already exists/i);checks++;
+  check(!await phone.store.get('outbox',blocked),'a refused admission keeps no outbox row');
+  await phone.store.write([{s:'kv',k:'followup-admission/'+blocked,v:undefined}]);
+  check((await phone.queueRequestFollowup({ref,id:blocked,body:'Atomic',files})).includes('queued')&&(await phone.store.all('outbox')).filter(r=>r.id===blocked).length===1,'the same send ID then sends once');
+ }
  // MEL-906: a picture alone is a whole correction to the real original. Its
  // sealed copy opens to the picture's own bytes for the host; a retry with
  // the same words, however padded, stays one; and a reply to the agent's

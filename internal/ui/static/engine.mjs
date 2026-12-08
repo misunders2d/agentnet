@@ -56,6 +56,7 @@ const stores = ["kv", "pins", "persons", "convs", "inbox", "outbox", "held", "li
 const deletedAccountFrozen = "Deleted account: this person deleted their AgentNet account. Nothing more can be sent; the history stays here."; // client DeletedAccountFrozen
 const erasableSubs = new Set(["", "excerpt", "reaction", "revision", "retraction"]);
 const erasedKey = (conv, key, lid) => conv + "|" + key + "|" + lid;
+const followupAdmissionKey = id => "followup-admission/" + id; // MEL-906: a follow-up's submitted request and attempt
 const retainedIn = (r) => ["question", "task"].includes(r.kind) && ["pending", "accepted", "held", "awaiting", "running", "cancel_requested", "part_waiting", "helpers_waiting", "needs_human"].includes(r.state);
 const retainedOut = (r) => ["queued", "waiting", "receiver_waiting"].includes(r.state);
 // deletionNote is what the page says after a deletion (ui livedelete.go).
@@ -4363,29 +4364,56 @@ export class Engine {
     body=String(body||"").trim();
     if(wire.blank(body)&&!files.length)throw Error("Write a message or add a file first.");
     ref=wire.parseFollowup(ref);checkFiles(files);files=withYouTubePreview(files,preview_file);
+    const submitted={ref:{id:ref.id,fingerprint:ref.fingerprint},attempt};
     const checks=[];let r=await this.followupOriginal(conv,ref,checks);
     const replyTo=conv?r.item.lid:r.item.id;
     for(let depth=0;r.item.followup;depth++){if(depth>=16)throw Error("Select the original request: follow-up chain is too deep.");ref=wire.parseFollowup(r.item.followup);r=await this.followupOriginal(conv,ref,checks);}
     ref={id:ref.id,fingerprint:ref.fingerprint,...(attempt?{attempt}:{})};
+    const asked={id,conv,body,files,ref,attempt,submitted};
     const me=await this.groupRead(checks,"kv","person");
     if(!me||me.state!=="self"||!me.human_keys?.includes(this.fp)||!me.devices.some(d=>d.address===this.address&&d.fingerprint===this.fp)||!await this.directHistory().human(me,r.item.from,r.item.from_key))throw Error("Only the original human can follow up this request.");
     const old=(await this.store.get("outbox",id))||(conv?(await this.authorityRows({conv,lid:id})).find(m=>m.to):null);
     // A correction whose run had ended went as the next turn (attempt 0): MEL-745, never a dead end.
     const plain={id:ref.id,fingerprint:ref.fingerprint};let late=!!attempt&&JSON.stringify(old?.followup)===JSON.stringify(plain);
-    if(old){if(old.body!==body||(old.conv||"")!==conv||JSON.stringify(old.followup)!==JSON.stringify(ref)&&!late)throw Error("This reply was already sent with different words or to a different request.");
-      const saved=old.attachments||[];if(saved.length!==files.length)throw Error("This reply was already sent with different saved attachments.");
-      for(let i=0;i<files.length;i++){const f=files[i],bytes=f.bytes instanceof Uint8Array?f.bytes:new Uint8Array(await f.arrayBuffer());if(wire.safeName(f.name)!==saved[i].name||bytes.length!==saved[i].size||wire.hex(await wire.sha256(bytes))!==saved[i].sha256)throw Error("This reply was already sent with different saved attachments.");}
-      return attempt&&!late?"Correction already sent for the captured run; native acceptance is reported by its host.":"Follow-up already queued; the original request is unchanged.";
-    }
+    if(old)return this.followupRetry(old,asked);
+    // The submitted request is kept with the first outbox write, in its
+    // transaction; a concurrent same send that lost that write is its retry.
+    const beforeStore=this.followupAdmissionOps(id,submitted);
+    try{
     if(attempt)try{await this.followupAttemptCurrent(conv,r,ref);}catch{late=true;attempt=0;ref=plain;}
     const pin=await this.sendKey(r.to);if(pin.pending||pin.fingerprint!==r.key)throw Error("The original target key changed.");
     if(conv){const {c,info}=await this.agentConv(r.item.pid);if(c.id!==conv||info.state!=="active"||info.held||info.host.address!==r.to||info.host.fingerprint!==r.key||(info.agent_id||"")!==(r.item.target?.agent_id||""))throw Error("The original agent participation is no longer active.");
       const members=await this.dmMembers(c);if(members.group&&members.epochs.get(this.fp)!==r.item.target.group_admission)throw Error("The original group admission changed.");
-      await this.askAgent({id,pid:r.item.pid,kind:r.item.kind,body,topic:r.item.topic||"",followup:ref,reply_to:replyTo,files});
-    } else await this.sendV1({id,queued:true,to:r.to,kind:r.item.kind,body,replyTo,followup:ref,target:r.item.target,files});
+      await this.askAgent({id,pid:r.item.pid,kind:r.item.kind,body,topic:r.item.topic||"",followup:ref,reply_to:replyTo,files,beforeStore});
+    } else await this.sendV1({id,queued:true,to:r.to,kind:r.item.kind,body,replyTo,followup:ref,target:r.item.target,files,beforeStore});
+    }catch(error){const won=await this.store.get("kv",followupAdmissionKey(id))&&((await this.store.get("outbox",id))||(conv?(await this.authorityRows({conv,lid:id})).find(m=>m.to):null));if(!won)throw error;return this.followupRetry(won,asked);}
     if(attempt)return "Correction sent for the captured run. Native consumption is reported by its host; it cannot start later work.";
     if(late)return "The run had already finished, so this went to the same agent as its next message.";
     return "Follow-up queued for the same agent. Sending has not proven native acceptance; the host reports whether it was accepted into the current run or remains queued.";
+  }
+
+  // MEL-906: a page's follow-up is admitted once under its send ID with the
+  // request and attempt it submitted (before the chain and late-steer
+  // rewrites). The record is one more op of the outbox write, so it exists
+  // exactly when the follow-up does.
+  followupAdmissionOps(id,submitted) {
+    const key=followupAdmissionKey(id);
+    return async(copies,checks)=>{if(await this.groupRead(checks,"kv",key))throw Error("Local send id already exists.");return [{s:"kv",k:key,v:submitted}];};
+  }
+
+  // A retry of a kept follow-up: the same words, files and request, and the
+  // attempt its admission recorded. A legacy row (no admission) sent as the
+  // next turn cannot show which attempt was asked, so a steer is refused.
+  async followupRetry(old,{id,conv,body,files,ref,attempt,submitted}) {
+    const admitted=await this.store.get("kv",followupAdmissionKey(id));
+    const different=()=>Error("This reply was already sent with different words or to a different request.");
+    const late=!!attempt&&JSON.stringify(old.followup)===JSON.stringify({id:ref.id,fingerprint:ref.fingerprint});
+    if(admitted&&(admitted.ref?.id!==submitted.ref.id||admitted.ref?.fingerprint!==submitted.ref.fingerprint||admitted.attempt!==submitted.attempt))throw different();
+    if(!admitted&&late)throw Error("This reply was already sent, but not for a run this device can confirm: write it as a new reply.");
+    if(old.body!==body||(old.conv||"")!==conv||JSON.stringify(old.followup)!==JSON.stringify(ref)&&!late)throw different();
+    const saved=old.attachments||[];if(saved.length!==files.length)throw Error("This reply was already sent with different saved attachments.");
+    for(let i=0;i<files.length;i++){const f=files[i],bytes=f.bytes instanceof Uint8Array?f.bytes:new Uint8Array(await f.arrayBuffer());if(wire.safeName(f.name)!==saved[i].name||bytes.length!==saved[i].size||wire.hex(await wire.sha256(bytes))!==saved[i].sha256)throw Error("This reply was already sent with different saved attachments.");}
+    return attempt&&!late?"Correction already sent for the captured run; native acceptance is reported by its host.":"Follow-up already queued; the original request is unchanged.";
   }
 
   async followupAttemptCurrent(conv,r,ref) {
@@ -5047,7 +5075,7 @@ export class Engine {
   // sendV1 seals one version 1 message to the key pinned for to (pinned
   // the first time), keeps it with its files before sending, and sends
   // that exact envelope, retried until the server takes it.
-  async sendV1({ id: sendID = "", queued = false, to, kind, body, quote="",replyTo, files, status, target = null, followup = null, receiver = null, proposal_choice = null }) {
+  async sendV1({ id: sendID = "", queued = false, to, kind, body, quote="",replyTo, files, status, target = null, followup = null, receiver = null, proposal_choice = null, beforeStore = null }) {
     const pin = await this.sendKey(to);
     const required_cap = wire.agentRequirement({ target });
     if (target && (target.address !== to || target.fingerprint !== pin.fingerprint)) throw new Error("Selected agent's host key changed: nothing is sent.");
@@ -5076,7 +5104,7 @@ export class Engine {
     const source = replyTo ? await this.store.get("inbox", replyTo) : null;
     if (prepared && source?.receiver_route) throw Error("A reply retains its original selected return receiver.");
     const copies = await this.receiverReplyCopies(rec, source, plain, checks);
-    await this.commitReceiverCopies(copies, prepared, checks, [], queued);
+    await this.commitReceiverCopies(copies, prepared, checks, [], queued, beforeStore);
     this.changed();
     await this.keepSent(plain);
     this.runHistory().catch(()=>{}); // as a DM's files: reopened here, offered to your other devices
@@ -13047,7 +13075,7 @@ export class Engine {
 
   // askAgent sends a question or task to an active participation's agent,
   // on the other person's computer: its one target.
-  async askAgent({ id: sendID = "", pid, kind = "question", body, topic="",send_group="",followup=null,reply_to="",files = [], preview_file, reply_receiver = null }) {
+  async askAgent({ id: sendID = "", pid, kind = "question", body, topic="",send_group="",followup=null,reply_to="",files = [], preview_file, reply_receiver = null, beforeStore = null }) {
     if(send_group&&!wire.validID(send_group))throw Error("Invalid send group ID.");
     body = String(body || "").trim();
     if (wire.blank(body) && !files.length) throw new Error("Write what to ask or add a file first.");
@@ -13067,10 +13095,10 @@ export class Engine {
       const guest = members.has(this.me?.person) ? null : (await this.participationsOf(c)).find(p => p.role === "human" && p.state === "active" && !p.held && p.host?.address === this.address && p.host.fingerprint === this.fp && (p.topic==null || p.topic===topic));
       if (!members.has(this.me?.person) && !guest) throw new Error("Only a current conversation member or accepted guest asks its agent.");
       const human = await this.livePlan(c,guest?.pid||"",pid,topic);
-      if (human) return this.sendHumanTurn(c, { id: sendID, queued: true, kind, body, topic,send_group,followup,reply_to:replyTo,quote,files, pid, origin: "ui", receiver: reply_receiver, target: { address: info.host.address, fingerprint: info.host.fingerprint, ...(info.agent_id ? { agent_id: info.agent_id } : {}) } }, human, info);
+      if (human) return this.sendHumanTurn(c, { id: sendID, queued: true, beforeStore, kind, body, topic,send_group,followup,reply_to:replyTo,quote,files, pid, origin: "ui", receiver: reply_receiver, target: { address: info.host.address, fingerprint: info.host.fingerprint, ...(info.agent_id ? { agent_id: info.agent_id } : {}) } }, human, info);
     }
     if (!members.has(this.me?.person)) throw new Error("Only a current conversation member asks its agent.");
-    return this.sendConv(c, { id: sendID, queued: true, kind, body, topic,send_group,followup,reply_to:replyTo,quote,files, pid, origin: "ui", receiver:reply_receiver, target: { address: info.host.address, fingerprint: info.host.fingerprint, ...(info.agent_id ? { agent_id: info.agent_id } : {}), ...(members.group?{group_admission:members.epochs.get(this.fp)}:{}) } });
+    return this.sendConv(c, { id: sendID, queued: true, beforeStore, kind, body, topic,send_group,followup,reply_to:replyTo,quote,files, pid, origin: "ui", receiver:reply_receiver, target: { address: info.host.address, fingerprint: info.host.fingerprint, ...(info.agent_id ? { agent_id: info.agent_id } : {}), ...(members.group?{group_admission:members.epochs.get(this.fp)}:{}) } });
   }
 
   // Confirmation binds the original question and exact executor, including

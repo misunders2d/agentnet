@@ -445,6 +445,17 @@ func TestRequestFollowupReplayExact(t *testing.T) {
 	if note, err := a.QueueRequestFollowup(tctx(t), retry); err != nil || !strings.Contains(note, "already queued") {
 		t.Fatal("same bytes re-handed:", note, err)
 	}
+	// The re-handed handles are recorded: the lost answer to that retry is
+	// replayed exactly, never with a mix of the two handle sets.
+	restaged := replay
+	restaged.Stages = retry.Stages
+	if note, err := a.QueueRequestFollowup(tctx(t), restaged); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("replay of a byte-verified retry:", note, err)
+	}
+	restaged.Stages = []string{retry.Stages[0], stages[1]}
+	if _, err := a.QueueRequestFollowup(tctx(t), restaged); !errors.Is(err, ErrFollowupNotAdmitted) {
+		t.Fatal("a mix of two handle sets was acknowledged:", err)
+	}
 	retry.Attempt = 5
 	if _, err := a.QueueRequestFollowup(tctx(t), retry); err == nil || !strings.Contains(err.Error(), "different") {
 		t.Fatal("a late steer retried for another attempt was acknowledged:", err)
@@ -469,27 +480,60 @@ func TestRequestFollowupReplayExact(t *testing.T) {
 	if note, err := a.QueueRequestFollowup(tctx(t), gone); err != nil || !strings.Contains(note, "already queued") {
 		t.Fatal("a retry whose preview expired:", note, err)
 	}
+	// Its lost answer replays with the retry's own handles.
+	if note, err := a.QueueRequestFollowup(tctx(t), RequestFollowup{Conv: y.Conv, Ref: y.Ref, ID: y.ID, Body: y.Body, Stages: gone.Stages, Preview: y.Preview, Replay: true}); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("replay of a retry whose preview expired:", note, err)
+	}
+	// Required bytes handed over again with a preview handle the reply never
+	// took: its preview is unidentified, so nothing is acknowledged.
+	unknown := gone
+	unknown.Stages, unknown.Preview = []string{protocol.NewID()}, protocol.NewID()
+	if _, err := a.QueueRequestFollowup(tctx(t), unknown); err == nil || !strings.Contains(err.Error(), "different saved attachments") {
+		t.Fatal("a restage with an unknown preview handle was acknowledged:", err)
+	}
 	gone.Files = []OutgoingFile{{Path: lookalike}}
 	if _, err := a.QueueRequestFollowup(tctx(t), gone); err == nil {
 		t.Fatal("a changed required file was acknowledged")
 	}
-	// A row admitted before the binding existed: no replay is acknowledged;
-	// the released retry with the same bytes still is.
-	if _, err := a.store.db.Exec(`DELETE FROM followup_admissions WHERE id=?`, x.ID); err != nil {
+	// Words and a preview only: a retry whose preview bytes are gone matches
+	// only the preview handle admission took.
+	z := RequestFollowup{Conv: parent.Conv, Ref: ref, ID: protocol.NewID(), Body: "https://youtu.be/BBBBBBBBBBB again",
+		Files: []OutgoingFile{{Path: preview}}, Stages: []string{}, Preview: protocol.NewID(), Previewed: true}
+	if _, err := a.QueueRequestFollowup(tctx(t), z); err != nil {
 		t.Fatal(err)
+	}
+	zr := z
+	zr.Files, zr.Previewed, zr.Preview = nil, false, protocol.NewID()
+	if _, err := a.QueueRequestFollowup(tctx(t), zr); err == nil || !strings.Contains(err.Error(), "different saved attachments") {
+		t.Fatal("a preview-only retry with an unknown preview handle was acknowledged:", err)
+	}
+	zr.Preview = z.Preview
+	if note, err := a.QueueRequestFollowup(tctx(t), zr); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("a preview-only retry with the admitted handle:", note, err)
+	}
+	// Rows admitted before the binding existed: no replay is acknowledged; the
+	// released retry with the same bytes still is, but a late steer's is not,
+	// since the attempt it was sent for is unknown.
+	for _, id := range []string{x.ID, y.ID} {
+		if _, err := a.store.db.Exec(`DELETE FROM followup_admissions WHERE id=?`, id); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := a.QueueRequestFollowup(tctx(t), replay); !errors.Is(err, ErrFollowupNotAdmitted) {
 		t.Fatal("a legacy row acknowledged a replay:", err)
 	}
-	if note, err := a.QueueRequestFollowup(tctx(t), x); err != nil || !strings.Contains(note, "already queued") {
+	if note, err := a.QueueRequestFollowup(tctx(t), y); err != nil || !strings.Contains(note, "already queued") {
 		t.Fatal("the released byte retry of a legacy row:", note, err)
+	}
+	if note, err := a.QueueRequestFollowup(tctx(t), x); err == nil || !strings.Contains(err.Error(), "not for a run this device can confirm") {
+		t.Fatal("an ambiguous legacy late steer was acknowledged:", note, err)
 	}
 	// A replay never sends: none was admitted under a new send ID.
 	if _, err := a.QueueRequestFollowup(tctx(t), RequestFollowup{Conv: x.Conv, Ref: x.Ref, ID: protocol.NewID(), Body: x.Body, Stages: stages, Replay: true}); !errors.Is(err, ErrFollowupNotAdmitted) {
 		t.Fatal("a replay with nothing admitted:", err)
 	}
 	var n int
-	if err := a.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE lid IN (?,?) AND replica=0`, x.ID, y.ID).Scan(&n); err != nil || n != 2 {
+	if err := a.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE lid IN (?,?,?) AND replica=0`, x.ID, y.ID, z.ID).Scan(&n); err != nil || n != 3 {
 		t.Fatal("follow-ups stored", n, err)
 	}
 }
@@ -554,6 +598,43 @@ func TestRequestFollowupFilesOriginalDirection(t *testing.T) {
 // Two callers admit the same follow-up at once: whichever stores it first,
 // the other is its retry (ErrSendAlreadyKept re-checks the stored row), and
 // one follow-up is stored.
+// The admission is written in the follow-up's own transaction: when it
+// fails, nothing is kept under the send ID, and the same ID then sends once.
+func TestRequestFollowupAdmissionRollback(t *testing.T) {
+	a, parent, ref := nativeFollowupFixture(t)
+	path := filepath.Join(t.TempDir(), "picture.png")
+	if err := os.WriteFile(path, []byte("\x89PNG\r\n\x1a\nrollback"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	x := RequestFollowup{Conv: parent.Conv, Ref: ref, ID: protocol.NewID(), Body: "Once", Files: []OutgoingFile{{Path: path}}, Stages: []string{protocol.NewID()}}
+	if _, err := a.store.db.Exec(`CREATE TRIGGER fail_admission BEFORE INSERT ON followup_admissions BEGIN SELECT RAISE(ABORT,'admission refused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.QueueRequestFollowup(tctx(t), x); err == nil || !strings.Contains(err.Error(), "admission refused") {
+		t.Fatal("the failed admission was not reported:", err)
+	}
+	count := func() (n int) {
+		t.Helper()
+		if err := a.store.db.QueryRow(`SELECT (SELECT count(*) FROM outbox WHERE id=? OR lid=?)+(SELECT count(*) FROM inbox WHERE id=? OR lid=?)+(SELECT count(*) FROM sent_attachments WHERE message_id IN (SELECT id FROM inbox WHERE lid=? UNION SELECT id FROM outbox WHERE lid=?))+(SELECT count(*) FROM followup_admissions WHERE id=?)`, x.ID, x.ID, x.ID, x.ID, x.ID, x.ID, x.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("%d rows kept after the admission failed", n)
+	}
+	if _, err := a.store.db.Exec(`DROP TRIGGER fail_admission`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.QueueRequestFollowup(tctx(t), x); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := a.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE lid=? AND replica=0`, x.ID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("%d follow-ups stored: %v", n, err)
+	}
+}
+
 func TestRequestFollowupConcurrentSameSend(t *testing.T) {
 	a, parent, ref := nativeFollowupFixture(t)
 	path := filepath.Join(t.TempDir(), "picture.png")
