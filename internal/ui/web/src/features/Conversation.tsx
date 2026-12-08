@@ -103,7 +103,8 @@ function OpenView({ open }: { open: NonNullable<Open> }) {
   useEffect(() => { if (!left) return; const x = setTimeout(() => setLeft(null), 9000); return () => clearTimeout(x); }, [left]);
   // Selection belongs to this conversation. Browsing another topic must retain
   // the exact originals for reviewed cross-topic moves and history sharing.
-  useEffect(() => { setSelected(null); setMoveOne(null); }, [open.id]);
+  useEffect(() => setSelected(null), [open.id]);
+  useEffect(() => setMoveOne(null), [open]);
   useEffect(() => setContinueTopic(false), [open.id, topic, newTopic]);
 
   if (!t && !th) return <Loading o={open} />;
