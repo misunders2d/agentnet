@@ -59,7 +59,7 @@ pub fn read(dir: &Path) -> Mode {
 pub fn write(dir: &Path, mode: Mode) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     let tmp = dir.join(format!("{FILE}.{}.tmp", std::process::id()));
-    let mut file = fs::File::create_new(&tmp)?;
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
     let written = writeln!(file, "{}", mode.word()).and_then(|()| file.sync_all());
     drop(file);
     let result = written.and_then(|()| fs::rename(&tmp, dir.join(FILE)));
