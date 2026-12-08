@@ -71,10 +71,10 @@ export function Toolbar({ m, ctx, can, acts, mine, menuOpen, onMenuOpen }: { m: 
         <Menu.Trigger aria-label="More actions" title="More actions" className={btn + " data-[popup-open]:bg-sunken"}><IconDots size={20} /></Menu.Trigger>
         <Menu.Portal container={portal}>
           <Menu.Positioner side="bottom" align={mine ? "end" : "start"} sideOffset={6} collisionPadding={12} className="z-50">
-            <Menu.Popup className="min-w-52 rounded-2xl bg-surface p-1.5 text-ink outline-none stroke shadow-pop transition-[opacity,scale] duration-150 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
+            <Menu.Popup className="min-w-52 rounded-2xl bg-surface p-1 text-ink outline-none stroke shadow-pop transition-[opacity,scale] duration-150 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
               <Items can={can} acts={acts} m={m} render={(icon, label, onClick, danger) => (
                 <Menu.Item key={label} onClick={onClick}
-                  className={"flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 text-[15px] font-medium outline-none data-[highlighted]:bg-sunken " + (danger ? "text-danger" : "")}>
+                  className={"flex min-h-11 fine-only:min-h-9 cursor-pointer items-center gap-3 rounded-xl px-3 text-[15px] font-medium outline-none data-[highlighted]:bg-sunken " + (danger ? "text-danger" : "")}>
                   {icon}{label}
                 </Menu.Item>
               )} />
@@ -139,7 +139,7 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
 function SheetItem({ icon, label, onClick, danger }: { icon: ReactNode; label: string; onClick: () => void; danger?: boolean }) {
   return (
     <button type="button" onClick={onClick}
-      className={"flex min-h-13 items-center gap-4 rounded-2xl px-3 text-left text-[16px] font-semibold hover:bg-sunken active:bg-sunken " + (danger ? "text-danger" : "text-ink")}>
+      className={"flex min-h-11 items-center gap-4 rounded-2xl px-3 text-left text-[16px] font-semibold hover:bg-sunken active:bg-sunken " + (danger ? "text-danger" : "text-ink")}>
       <span className="text-text-2 [&>svg]:shrink-0" aria-hidden="true">{icon}</span>{label}
     </button>
   );

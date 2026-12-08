@@ -5771,8 +5771,9 @@ PASS (`held-writes`); `TestInteractionInventory` PASS. One earlier
 diagnostic run had 20 s fixture timeouts at steps outside this change; the
 unchanged base commit showed the same kind on this machine, and later runs
 passed. Gaps: the touch long-press gesture itself is not driven (the same
-sheet is opened by right-click; gesture owned by MEL-900). The "more compact
-menu" item of MEL-910 is not done here (item sizes unchanged: 44 px desktop,
-52 px sheet; needs an owner decision). WebKit, Firefox, Android and the
+sheet is opened by right-click; gesture owned by MEL-900). The overflow
+uses 36 px rows for fine-only pointers and keeps 44 px for touch and hybrid
+devices. The action sheet uses 44 px rows. The same rendered checks assert
+these sizes. WebKit, Firefox, Android and the
 standalone agentnet-skins skins (Classic, Holonet, Zoom, Pulp still say "Make a
 topic") are not run or updated.

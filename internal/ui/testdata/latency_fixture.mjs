@@ -542,6 +542,10 @@ try {
   await measure('message.selection-stop',()=>item('Stop selecting').click(),()=>!item('Stop selecting')&&!!root.querySelector('[data-part="composer"]'),'selection exits to original composer');
   // MEL-910: the message menu's own "Move to topic…" replaces "Make a topic" and opens the same review with exactly this message, without selection mode.
   {await menu();assert(!item('Make a topic'),'Make a topic replaced by Move to topic…');const one=item('Move to topic…');assert(!!one===!!move,'direct move offered exactly where the selection move is');
+   if(one?.getAttribute('role')==='menuitem'){
+    const fine=matchMedia('(pointer: fine) and (not (any-pointer: coarse))').matches;
+    assert(parseFloat(getComputedStyle(one).minHeight)===(fine?36:44),'overflow menu uses compact rows only for fine pointers');
+   }
    if(one){await measure('message.move-one-open',()=>one.click(),()=>visibleText('Move selected messages')&&visibleText('1 message selected'),'single-message move review visible');await settled();assert(!item('Stop selecting'),'single-message move never enters selection mode');const sheetOne=[...scope().querySelectorAll('[role="dialog"]')].find(d=>d.textContent.includes('Move selected messages'));assert(sheetOne.textContent.includes('Edited exact action target'),'single move lost exact original');
     await measure('message.move-one-cancel',()=>[...sheetOne.querySelectorAll('button')].find(b=>label(b)==='Cancel').click(),()=>sheetOne.hasAttribute('data-ending-style')||!sheetOne.isConnected,'single move cancelled without applying',()=>!sheetOne.isConnected);await settled();}}
   // Timeline navigation (Conversation.timeline.tsx:279-306,312,436-442), all on the exact rows:
@@ -821,6 +825,7 @@ try {
      // a refused move keeps it in its topic, the retry moves only it, and undo returns it.
      await measure('topics.direct-move-one-actions',()=>root.querySelector('[data-mid="'+original+'"] [data-message-bubble]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})),()=>!!control('Move to topic…'),'direct original offers Move to topic…');
      assert(!control('Make a topic'),'Make a topic replaced by Move to topic…');
+     assert(parseFloat(getComputedStyle(control('Move to topic…')).minHeight)===44,'message sheet uses 44 px rows');
      await tap('topics.direct-move-one-open',control('Move to topic…'),()=>!!sheet('Move selected messages'),'single-message move sheet visible');await retire();
      assert(!control('Stop selecting')&&!control('Move to topic'),'single-message move leaves selection mode off');assert(d().textContent.includes('1 message selected'),'single move names exactly one message');
      select=d().querySelector('select');await fill('topics.direct-move-one-destination',select,'2'.repeat(32),()=>select.value==='2'.repeat(32),'same concrete agent destination selected');
