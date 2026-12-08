@@ -363,12 +363,17 @@ func (a *Agent) agentWarmPrompt(ctx context.Context, j job, r *Responder, lookup
 		}
 		lines = append(lines, c.lines[i])
 	}
+	files, err := requestFilesIn(a.store.db, j) // read before staging (promptCheck)
+	if err != nil {
+		return "", err
+	}
 	b.WriteString(a.agentSharedFiles(ctx, j, c, boundRoom, &delivered) + a.requestFollowupFiles(ctx, j) + lead.Quoted)
 	if data, _ := json.Marshal(delivered); len(data) > maxContext {
 		return "", fmt.Errorf("%w: the session's delivered cursor is full", errWarmStale)
 	}
 	j.run.context, j.run.kept = delivered, &warmContext{conv: j.Conv, pid: j.PID, topic: *info.Topic, binding: w.binding, marks: marks, pending: warmPendingAfter(w.pending, c.Messages, delivered), asked: w.asked}
 	j.run.check = newPromptCheck(info, w.binding, marks, slices.Concat(c.Messages, c.olderGrantedFiles))
+	j.run.check.files = files
 	b.WriteString("\n## New in the conversation since your last turn\n")
 	if len(lines) == 0 {
 		b.WriteString("(nothing new)\n")
