@@ -7,7 +7,7 @@
 // long-pressed link. Copying puts the exact address on the clipboard, never
 // the shortened label; opening is the link's own click, so every existing
 // rule for where and how a link opens stays as it is.
-import { createContext, useContext, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { IconCopy, IconExternalLink } from "@tabler/icons-react";
 import { StoreContext } from "../context";
@@ -78,6 +78,13 @@ export function Link({ href, title, label, portable, className, children }: {
     const box = event.currentTarget.getBoundingClientRect();
     setAt({ x: event.clientX || box.left, y: event.clientY || box.bottom });
   };
+  const keyboard = (event: KeyboardEvent<HTMLAnchorElement>) => {
+    if (event.target !== event.currentTarget || !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const box = event.currentTarget.getBoundingClientRect();
+    setAt({ x: box.left, y: box.bottom });
+  };
   const hold = {
     onPointerDown: (event: PointerEvent<HTMLAnchorElement>) => {
       if (event.pointerType !== "touch" || !event.isPrimary || (event.target as Element).closest("a") !== event.currentTarget) return;
@@ -91,7 +98,7 @@ export function Link({ href, title, label, portable, className, children }: {
   if (!interactive) return <>{children}</>;
   return <>
     <a ref={anchor} href={href} target={portable ? undefined : "_blank"} rel="noopener noreferrer" title={title} aria-label={label} data-message-link
-      className={className} {...(store && owned ? { onContextMenu: context, ...hold } : {})}>{children}</a>
+      className={className} {...(store && owned ? { onContextMenu: context, onKeyDown: keyboard, ...hold } : {})}>{children}</a>
     {at && store && owned && <Menu.Root open modal={false} onOpenChange={(open, details) => {
       // The finger lifting after a hold opened the menu is not a press outside it.
       if (!open && details.reason === "outside-press" && press.releasing()) { details.cancel(); return; }
