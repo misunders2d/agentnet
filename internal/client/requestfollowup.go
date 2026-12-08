@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
@@ -22,23 +23,66 @@ type RequestFollowup struct {
 	ID      string         `json:"id"`
 	Body    string         `json:"body"`
 	Files   []OutgoingFile `json:"-"`
-	// Retained is a retry after a lost answer whose page files were already
-	// handed over under this exact send ID (MEL-906; the Android send journal
-	// resubmits its consumed stage handles). It never sends: only an already
-	// admitted follow-up with the same words, request, attempt and that many
-	// saved files matches; anything else is refused with ErrFollowupNotAdmitted.
-	Retained int `json:"-"`
-	// PreviewNamed is a retry that named a link preview it no longer has; the
-	// admitted follow-up may then hold that preview as one more, last file.
-	PreviewNamed bool `json:"-"`
+	// Stages are the page's stage handles for Files, in order, and Preview
+	// the link preview handle it named; Previewed says the preview is
+	// Files' last entry. The admitted follow-up keeps them with its
+	// submitted request and attempt (followup_admissions) in the transaction
+	// that stores it, so a lost answer's exact replay can be recognized.
+	Stages    []string `json:"-"`
+	Preview   string   `json:"-"`
+	Previewed bool     `json:"-"`
+	// Replay is a retry after a lost answer whose staged files this send
+	// already took (MEL-906; the Android send journal resubmits its exact
+	// request). It never sends: only the follow-up admitted under this send
+	// ID with the same words, request, attempt, ordered stage handles and
+	// preview handle matches; anything else is ErrFollowupNotAdmitted.
+	Replay bool `json:"-"`
 }
 
-// ErrFollowupNotAdmitted is a Retained retry with no admitted follow-up under
-// its send ID: the page must hand its files over again.
+// ErrFollowupNotAdmitted is a Replay with no exactly matching admitted
+// follow-up under its send ID: the page must hand its files over again.
 var ErrFollowupNotAdmitted = errors.New("no follow-up was admitted under this send ID")
 
-// previewFilePrefix names the optional staged YouTube preview a send may add.
-const previewFilePrefix = "AgentNet YouTube preview "
+const followupAdmissionSchema = `CREATE TABLE followup_admissions(id TEXT PRIMARY KEY, request TEXT NOT NULL);`
+
+// followupAdmission is what a page submitted for a follow-up admitted under
+// one send ID: its request and attempt before the chain and late-steer
+// rewrites, its ordered stage handles, and its preview handle (Previewed:
+// stored as the last file). Rows admitted before it existed have none.
+type followupAdmission struct {
+	Ref       envelope.Ref `json:"ref"`
+	Attempt   int64        `json:"attempt"`
+	Stages    []string     `json:"stages"`
+	Preview   string       `json:"preview,omitempty"`
+	Previewed bool         `json:"previewed,omitempty"`
+}
+
+func admissionOf(x RequestFollowup) followupAdmission {
+	return followupAdmission{Ref: x.Ref, Attempt: x.Attempt, Stages: append([]string{}, x.Stages...), Preview: x.Preview, Previewed: x.Previewed}
+}
+
+// sameAdmission: a replay is the admitted request when its submitted request,
+// attempt, ordered stage handles and preview handle are all the same.
+// Previewed is what admission found, never something a replay can name.
+func sameAdmission(a, b followupAdmission) bool {
+	return a.Ref == b.Ref && a.Attempt == b.Attempt && a.Preview == b.Preview && slices.Equal(a.Stages, b.Stages)
+}
+
+func storedFollowupAdmission(q dbq, id string) (*followupAdmission, error) {
+	var raw string
+	err := q.QueryRow(`SELECT request FROM followup_admissions WHERE id=?`, id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var f followupAdmission
+	if err = json.Unmarshal([]byte(raw), &f); err != nil {
+		return nil, err
+	}
+	return &f, nil
+}
 
 type followupOriginal struct {
 	h       HistoryItem
@@ -91,8 +135,10 @@ func (a *Agent) followupOriginal(q dbq, conv string, ref envelope.Ref) (followup
 				return result, err
 			}
 			result.h = h
-			// A self-hosted job keeps its files as sent ones.
-			if len(result.h.Attachments) == 0 {
+			// This verified row was asked on this device (local=1): its files
+			// are the sent ones (attachmentTable).
+			result.h.Attachments = nil
+			{
 				rows, err := q.Query(`SELECT name,size,sha256 FROM sent_attachments WHERE message_id=? ORDER BY rowid`, in.ID)
 				if err != nil {
 					return result, err
@@ -182,12 +228,28 @@ func sameFollowupTarget(a, b *envelope.Target) bool {
 }
 
 func (a *Agent) QueueRequestFollowup(ctx context.Context, x RequestFollowup) (string, error) {
-	if x.Attempt < 0 || x.Attempt > 9007199254740991 || !protocol.ValidID(x.ID) || x.Retained < 0 || x.Retained > 0 && len(x.Files) > 0 {
+	note, err := a.queueRequestFollowup(ctx, x)
+	if errors.Is(err, ErrSendAlreadyKept) {
+		// Another caller stored this send ID first: this is its retry.
+		return a.queueRequestFollowup(ctx, x)
+	}
+	return note, err
+}
+
+func (a *Agent) queueRequestFollowup(ctx context.Context, x RequestFollowup) (string, error) {
+	previewed := 0
+	if x.Previewed {
+		previewed = 1
+	}
+	if x.Attempt < 0 || x.Attempt > 9007199254740991 || !protocol.ValidID(x.ID) || x.Previewed && x.Preview == "" ||
+		x.Replay && (len(x.Files) > 0 || len(x.Stages) == 0) || !x.Replay && x.Stages != nil && len(x.Stages)+previewed != len(x.Files) {
 		return "", errors.New("this reply could not be prepared: send it again")
 	}
+	// What the page submitted, before the chain and late-steer rewrites.
+	submitted := admissionOf(x)
 	// A picture or file on its own is a whole message, as in any other send
 	// to an agent (MEL-906): only no text and no files is refused.
-	if envelope.Blank(x.Body) && len(x.Files) == 0 && x.Retained == 0 {
+	if envelope.Blank(x.Body) && len(x.Files) == 0 && !x.Replay {
 		return "", errors.New("write a message or add a file first")
 	}
 	if x.Conv == "" {
@@ -230,8 +292,27 @@ func (a *Agent) QueueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 		if priorBody != x.Body || priorRef != requestFollowupJSON(bound) && !late || priorConv != x.Conv {
 			return "", errors.New("this reply was already sent with different words or to a different request")
 		}
+		admitted, e := storedFollowupAdmission(a.store.db, x.ID)
+		if e != nil {
+			return "", e
+		}
+		if x.Replay {
+			// Only the exact request this send admitted: nothing about its
+			// files can be checked now but the handles it took.
+			if admitted == nil || !sameAdmission(*admitted, submitted) {
+				return "", ErrFollowupNotAdmitted
+			}
+		} else if admitted != nil && (admitted.Ref != submitted.Ref || admitted.Attempt != submitted.Attempt) {
+			return "", errors.New("this reply was already sent with different words or to a different request")
+		}
 		if late {
 			x.Attempt = 0
+		}
+		if x.Replay {
+			if x.Attempt > 0 {
+				return "Steering already sent for the selected attempt; check native consumption status.", nil
+			}
+			return "Follow-up already queued; the original request is unchanged.", nil
 		}
 		table := "sent_attachments"
 		if priorDir == "in" {
@@ -256,9 +337,9 @@ func (a *Agent) QueueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 			return "", e
 		}
 		// A retry that no longer has the link preview it named matches the
-		// admitted reply with that preview as its last file.
-		want := len(x.Files) + x.Retained
-		if x.PreviewNamed && len(saved) == want+1 && strings.HasPrefix(saved[want].Name, previewFilePrefix) {
+		// admitted reply whose recorded last file is that preview.
+		want := len(x.Files)
+		if admitted != nil && admitted.Previewed && x.Preview != "" && !x.Previewed && len(saved) == want+1 {
 			saved = saved[:want]
 		}
 		if len(saved) != want {
@@ -285,7 +366,7 @@ func (a *Agent) QueueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	if x.Retained > 0 {
+	if x.Replay {
 		return "", ErrFollowupNotAdmitted
 	}
 	// A message to an agent never dead-ends because its run just ended
@@ -320,7 +401,15 @@ func (a *Agent) QueueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 		if !p.Claimable() || p.Conv != x.Conv || p.Host.Address != r.to || p.Host.Fingerprint != r.key || p.AgentID != r.h.Target.AgentID {
 			return "", errors.New("the original agent participation is no longer active")
 		}
-		_, err = a.SendConv(ctx, x.Conv, ConvOutgoing{Kind: r.h.Kind, Body: x.Body, ReplyTo: replyTo, Topic: r.h.Topic, PID: r.h.PID, Target: r.h.Target, Followup: bound, Files: x.Files, selfJob: p.HostHere})
+		_, err = a.SendConv(ctx, x.Conv, ConvOutgoing{Kind: r.h.Kind, Body: x.Body, ReplyTo: replyTo, Topic: r.h.Topic, PID: r.h.PID, Target: r.h.Target, Followup: bound, Files: x.Files, selfJob: p.HostHere,
+			// Stored with the follow-up, in its transaction (followup_admissions).
+			beforeStore: func(tx *sql.Tx, _ []outCopy, _ envelope.Inner) error {
+				raw, e := json.Marshal(submitted)
+				if e == nil {
+					_, e = tx.Exec(`INSERT OR REPLACE INTO followup_admissions(id,request) VALUES(?,?)`, x.ID, string(raw))
+				}
+				return e
+			}})
 	}
 	if err != nil {
 		return "", err
@@ -455,8 +544,9 @@ func (a *Agent) requestFollowupFiles(ctx context.Context, j job) string {
 	if a.store.db.QueryRow(`SELECT count(*) FROM `+attachmentTable(original.Local)+` WHERE message_id=?`, original.ID).Scan(&n) != nil || n == 0 {
 		return ""
 	}
-	// Staged from where requestFilesIn names them: a same-device original's
-	// are sent files (requestFiles reads j.Local).
+	// Staged from where the original's own row keeps them: a same-device
+	// original's are sent files (requestFiles reads j.Local), whichever
+	// device the correction came from.
 	j.ID, j.Local, j.Attachments = original.ID, original.Local, n
 	return "\nOriginal request's retained files (unavailable bytes must not be invented):\n" + a.requestFiles(ctx, j)
 }

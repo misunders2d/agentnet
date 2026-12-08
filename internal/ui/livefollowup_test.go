@@ -112,6 +112,22 @@ func TestLiveRequestFollowupFilesOnlyLostResponse(t *testing.T) {
 	if _, err := pb.RequestFollowup(RequestFollowupDraft{Conv: conv, Ref: ref, ID: protocol.NewID(), Body: "x", Files: []string{protocol.NewID()}}); err == nil || !strings.Contains(err.Error(), "no longer with AgentNet") {
 		t.Fatal("an unknown stage must still ask for the file again:", err)
 	}
+	// MEL-906 review: the same count of other handles (unknown, or consumed
+	// by another send) and an altered attempt are not this send's replay.
+	other := stage()
+	if _, err := pb.RequestFollowup(RequestFollowupDraft{Conv: conv, Ref: ref, ID: protocol.NewID(), Body: "other", Files: []string{other}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []RequestFollowupDraft{
+		{Conv: conv, Ref: ref, ID: d.ID, Body: d.Body, Files: []string{protocol.NewID()}},
+		{Conv: conv, Ref: ref, ID: d.ID, Body: d.Body, Files: []string{other}},
+		{Conv: conv, Ref: ref, ID: d.ID, Body: d.Body, Files: d.Files, Attempt: 2},
+		{Conv: conv, Ref: ref, ID: d.ID, Body: d.Body, Files: d.Files, PreviewFile: protocol.NewID()},
+	} {
+		if note, err := pb.RequestFollowup(bad); err == nil || !strings.Contains(err.Error(), "no longer with AgentNet") {
+			t.Fatalf("replay %+v was acknowledged: %q %v", bad, note, err)
+		}
+	}
 	// A follow-up that also carried a link preview: its lost-response retry
 	// names both consumed stages and matches the admitted one, preview last.
 	previewID, err := pb.StageFile(youtubeFixtureName, bytes.NewReader(youtubeFixtureJPEG(t, true)))
@@ -124,6 +140,62 @@ func TestLiveRequestFollowupFilesOnlyLostResponse(t *testing.T) {
 	}
 	if note, err := pb.RequestFollowup(withPreview); err != nil || !strings.Contains(note, "already queued") {
 		t.Fatal("lost-response retry with a consumed preview was not the same follow-up:", note, err)
+	}
+	for _, preview := range []string{"", protocol.NewID(), d.Files[0]} {
+		bad := withPreview
+		bad.PreviewFile = preview
+		if note, err := pb.RequestFollowup(bad); err == nil || !strings.Contains(err.Error(), "no longer with AgentNet") {
+			t.Fatalf("replay with preview %q instead was acknowledged: %q %v", preview, note, err)
+		}
+	}
+	// Concurrent exact replays while the first send holds its taken stages
+	// and has not stored the follow-up yet: each answer is the first one's,
+	// and one follow-up is stored.
+	gate, release := make(chan struct{}), make(chan struct{})
+	pb.followupTaken = func() { close(gate); <-release }
+	concurrent := RequestFollowupDraft{Conv: conv, Ref: ref, ID: protocol.NewID(), Body: "Concurrent", Files: []string{stage()}}
+	type answer struct {
+		note string
+		err  error
+	}
+	answers := make(chan answer, 3)
+	go func() { n, e := pb.RequestFollowup(concurrent); answers <- answer{n, e} }()
+	<-gate
+	pb.followupTaken = nil
+	for i := 0; i < 2; i++ {
+		go func() { n, e := pb.RequestFollowup(concurrent); answers <- answer{n, e} }()
+	}
+	waiting := func(id string, n int) func() bool {
+		return func() bool {
+			pb.followups.mu.Lock()
+			defer pb.followups.mu.Unlock()
+			return pb.followups.m[id] != nil && pb.followups.m[id].waiting == n
+		}
+	}
+	eventually("the replays waiting on the first send", waiting(concurrent.ID, 2))
+	close(release)
+	for i := 0; i < 3; i++ {
+		if a := <-answers; a.err != nil || !strings.Contains(a.note, "queued for the same agent") {
+			t.Fatalf("answer %d: %q %v", i, a.note, a.err)
+		}
+	}
+	if note, err := pb.RequestFollowup(concurrent); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("a later replay:", note, err)
+	}
+	// The first send fails while a replay waits: the replay reports that
+	// failure, never a false acknowledgement or a second send.
+	gate, release = make(chan struct{}), make(chan struct{})
+	pb.followupTaken = func() { close(gate); <-release }
+	failing := RequestFollowupDraft{Conv: conv, Ref: envelope.Ref{ID: protocol.NewID(), Fingerprint: ref.Fingerprint}, ID: protocol.NewID(), Body: "No such request", Files: []string{stage()}}
+	go func() { n, e := pb.RequestFollowup(failing); answers <- answer{n, e} }()
+	<-gate
+	pb.followupTaken = nil
+	go func() { n, e := pb.RequestFollowup(failing); answers <- answer{n, e} }()
+	eventually("the replay waiting on the failing send", waiting(failing.ID, 1))
+	close(release)
+	first, second := <-answers, <-answers
+	if first.err == nil || second.err == nil {
+		t.Fatalf("a failed follow-up was acknowledged: %+v %+v", first, second)
 	}
 	// A retry that hands the same bytes over again stays one follow-up too.
 	retry := d

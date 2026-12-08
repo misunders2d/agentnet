@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -359,15 +360,18 @@ func TestRequestFollowupFilesOnlySelfHosted(t *testing.T) {
 	if err := os.WriteFile(path, []byte("\x89PNG\r\n\x1a\nown screenshot"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	x := RequestFollowup{Conv: parent.Conv, Ref: ref, ID: protocol.NewID(), Files: []OutgoingFile{{Path: path}}}
+	x := RequestFollowup{Conv: parent.Conv, Ref: ref, ID: protocol.NewID(), Files: []OutgoingFile{{Path: path}}, Stages: []string{protocol.NewID()}}
 	if _, err := a.QueueRequestFollowup(tctx(t), x); err != nil {
 		t.Fatal("a self-hosted picture-only follow-up was refused:", err)
 	}
 	if note, err := a.QueueRequestFollowup(tctx(t), x); err != nil || !strings.Contains(note, "already queued") {
 		t.Fatal("self-hosted retry must be the same follow-up", note, err)
 	}
-	if note, err := a.QueueRequestFollowup(tctx(t), RequestFollowup{Conv: x.Conv, Ref: x.Ref, ID: x.ID, Retained: 1}); err != nil || !strings.Contains(note, "already queued") {
+	if note, err := a.QueueRequestFollowup(tctx(t), RequestFollowup{Conv: x.Conv, Ref: x.Ref, ID: x.ID, Stages: x.Stages, Replay: true}); err != nil || !strings.Contains(note, "already queued") {
 		t.Fatal("self-hosted lost-response retry must be the same follow-up", note, err)
+	}
+	if _, err := a.QueueRequestFollowup(tctx(t), RequestFollowup{Conv: x.Conv, Ref: x.Ref, ID: x.ID, Stages: []string{protocol.NewID()}, Replay: true}); !errors.Is(err, ErrFollowupNotAdmitted) {
+		t.Fatal("another stage handle is not this follow-up's", err)
 	}
 	chained := RequestFollowup{Conv: parent.Conv, Ref: envelope.Ref{ID: x.ID, Fingerprint: ref.Fingerprint}, ID: protocol.NewID(), Body: "Crop it tighter"}
 	if _, err := a.QueueRequestFollowup(tctx(t), chained); err != nil {
@@ -386,4 +390,163 @@ func TestRequestFollowupFilesOnlySelfHosted(t *testing.T) {
 	if _, err := a.QueueRequestFollowup(tctx(t), RequestFollowup{Conv: parent.Conv, Ref: chained.Ref, ID: protocol.NewID(), Body: "Again"}); err == nil || !strings.Contains(err.Error(), "unavailable") {
 		t.Fatal("a blank request without stored files must stay refused", err)
 	}
+}
+
+// MEL-906 review: a lost answer's replay names stage handles the send took.
+// Only the exact admitted request answers it: the same ordered handles, the
+// same preview handle and the same submitted request and attempt, even when a
+// late steer was stored as attempt 0. A required file whose name looks like a
+// preview is never dropped, and a row admitted before the binding existed
+// keeps only the released byte-for-byte retry.
+func TestRequestFollowupReplayExact(t *testing.T) {
+	a, parent, ref := nativeFollowupFixture(t)
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	picture := write("picture.png", "\x89PNG\r\n\x1a\nexact bytes")
+	lookalike := write("AgentNet YouTube preview AAAAAAAAAAA.jpg", "a required file, not a preview")
+	stages := []string{protocol.NewID(), protocol.NewID()}
+	// A steer for an attempt that is not running goes as the next turn
+	// (attempt 0), but the binding keeps the attempt the page submitted.
+	x := RequestFollowup{Conv: parent.Conv, Ref: ref, Attempt: 3, ID: protocol.NewID(), Body: "See both",
+		Files: []OutgoingFile{{Path: picture}, {Path: lookalike}}, Stages: stages, Preview: protocol.NewID()}
+	if note, err := a.QueueRequestFollowup(tctx(t), x); err != nil || !strings.Contains(note, "already finished") {
+		t.Fatal("late steer:", note, err)
+	}
+	replay := RequestFollowup{Conv: x.Conv, Ref: x.Ref, Attempt: x.Attempt, ID: x.ID, Body: x.Body, Stages: stages, Preview: x.Preview, Replay: true}
+	if note, err := a.QueueRequestFollowup(tctx(t), replay); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("the exact replay is the admitted follow-up:", note, err)
+	}
+	for name, bad := range map[string]func(*RequestFollowup){
+		"unknown same-count stages": func(r *RequestFollowup) { r.Stages = []string{protocol.NewID(), protocol.NewID()} },
+		"reordered stages":          func(r *RequestFollowup) { r.Stages = []string{stages[1], stages[0]} },
+		"one stage fewer":           func(r *RequestFollowup) { r.Stages = stages[:1] },
+		"replacement preview":       func(r *RequestFollowup) { r.Preview = protocol.NewID() },
+		"no preview":                func(r *RequestFollowup) { r.Preview = "" },
+		"altered late attempt":      func(r *RequestFollowup) { r.Attempt = 5 },
+		"attempt zero":              func(r *RequestFollowup) { r.Attempt = 0 },
+	} {
+		r := replay
+		r.Stages = append([]string{}, stages...)
+		bad(&r)
+		if note, err := a.QueueRequestFollowup(tctx(t), r); !errors.Is(err, ErrFollowupNotAdmitted) {
+			t.Fatalf("%s acknowledged: %q %v", name, note, err)
+		}
+	}
+	// Re-handed bytes (new handles) are checked file by file, and the
+	// submitted attempt still has to be the admitted one.
+	retry := x
+	retry.Stages = []string{protocol.NewID(), protocol.NewID()}
+	if note, err := a.QueueRequestFollowup(tctx(t), retry); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("same bytes re-handed:", note, err)
+	}
+	retry.Attempt = 5
+	if _, err := a.QueueRequestFollowup(tctx(t), retry); err == nil || !strings.Contains(err.Error(), "different") {
+		t.Fatal("a late steer retried for another attempt was acknowledged:", err)
+	}
+	// Dropping the required look-alike file (as if it were a preview) is a
+	// different follow-up.
+	short := x
+	short.Files, short.Stages = x.Files[:1], x.Stages[:1]
+	if _, err := a.QueueRequestFollowup(tctx(t), short); err == nil || !strings.Contains(err.Error(), "different saved attachments") {
+		t.Fatal("a required file named like a preview was treated as optional:", err)
+	}
+	// A follow-up that carried its preview as last file: a retry whose
+	// preview is gone matches it; one with a changed required file does not.
+	preview := write("AgentNet YouTube preview BBBBBBBBBBB.jpg", "\xff\xd8 thumbnail")
+	y := RequestFollowup{Conv: parent.Conv, Ref: ref, ID: protocol.NewID(), Body: "https://youtu.be/BBBBBBBBBBB",
+		Files: []OutgoingFile{{Path: picture}, {Path: preview}}, Stages: []string{protocol.NewID()}, Preview: protocol.NewID(), Previewed: true}
+	if _, err := a.QueueRequestFollowup(tctx(t), y); err != nil {
+		t.Fatal(err)
+	}
+	gone := y
+	gone.Files, gone.Previewed, gone.Stages = y.Files[:1], false, []string{protocol.NewID()}
+	if note, err := a.QueueRequestFollowup(tctx(t), gone); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("a retry whose preview expired:", note, err)
+	}
+	gone.Files = []OutgoingFile{{Path: lookalike}}
+	if _, err := a.QueueRequestFollowup(tctx(t), gone); err == nil {
+		t.Fatal("a changed required file was acknowledged")
+	}
+	// A row admitted before the binding existed: no replay is acknowledged;
+	// the released retry with the same bytes still is.
+	if _, err := a.store.db.Exec(`DELETE FROM followup_admissions WHERE id=?`, x.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.QueueRequestFollowup(tctx(t), replay); !errors.Is(err, ErrFollowupNotAdmitted) {
+		t.Fatal("a legacy row acknowledged a replay:", err)
+	}
+	if note, err := a.QueueRequestFollowup(tctx(t), x); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("the released byte retry of a legacy row:", note, err)
+	}
+	// A replay never sends: none was admitted under a new send ID.
+	if _, err := a.QueueRequestFollowup(tctx(t), RequestFollowup{Conv: x.Conv, Ref: x.Ref, ID: protocol.NewID(), Body: x.Body, Stages: stages, Replay: true}); !errors.Is(err, ErrFollowupNotAdmitted) {
+		t.Fatal("a replay with nothing admitted:", err)
+	}
+	var n int
+	if err := a.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE lid IN (?,?) AND replica=0`, x.ID, y.ID).Scan(&n); err != nil || n != 2 {
+		t.Fatal("follow-ups stored", n, err)
+	}
+}
+
+// A follow-up stages its original's files from where the original's own
+// verified row keeps them (inbox.local), never from the correction's
+// direction: a same-device original with a correction from another device,
+// and a received original with a correction made on this device.
+func TestRequestFollowupFilesOriginalDirection(t *testing.T) {
+	stagedBytes := func(t *testing.T, a *Agent, j job, src string) {
+		t.Helper()
+		j.run = a.newRun(j, false)
+		defer j.run.remove()
+		out := a.requestFollowupFiles(tctx(t), j)
+		_, path := stagedPath(t, "original's file", out, src)
+		got, err := os.ReadFile(path)
+		want, _ := os.ReadFile(src)
+		if err != nil || string(got) != string(want) {
+			t.Fatalf("staged %q, want the original's exact bytes: %v", got, err)
+		}
+	}
+	t.Run("local original, received correction", func(t *testing.T) {
+		src := filepath.Join(t.TempDir(), "own-sheet.csv")
+		if err := os.WriteFile(src, []byte("sku,margin\nA,0.31\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		a, parent, ref := nativeFollowupFixture(t, OutgoingFile{Path: src})
+		x := RequestFollowup{Conv: parent.Conv, Ref: ref, ID: protocol.NewID(), Body: "Use the sheet"}
+		if _, err := a.QueueRequestFollowup(tctx(t), x); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		if err := a.store.db.QueryRow(`SELECT id FROM inbox WHERE lid=? AND replica=0`, x.ID).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		stagedBytes(t, a, job{ID: id, Conv: parent.Conv, Kind: envelope.KindQuestion, Local: false}, src)
+	})
+	t.Run("received original, local correction", func(t *testing.T) {
+		w, conv, _, _ := agentWorld(t)
+		pid := participate(t, w, conv, nil, nil)
+		src := filepath.Join(t.TempDir(), "phone-sheet.csv")
+		if err := os.WriteFile(src, []byte("sku,margin\nB,0.27\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		q, err := w.alice.AskAgent(tctx(t), pid, envelope.KindQuestion, "Check the sheet", OutgoingFile{Path: src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := envelope.Ref{ID: q.LID, Fingerprint: w.alice.Self().Fingerprint()}
+		x := RequestFollowup{Conv: conv, Ref: ref, ID: protocol.NewID(), Body: "Only column B"}
+		if _, err = w.alice.QueueRequestFollowup(tctx(t), x); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		eventually(t, "the correction at the host", func() bool {
+			return w.bob.store.db.QueryRow(`SELECT id FROM inbox WHERE conv=? AND lid=? AND replica=0`, conv, x.ID).Scan(&id) == nil
+		})
+		stagedBytes(t, w.bob, job{ID: id, Conv: conv, Kind: envelope.KindQuestion, Local: true}, src)
+	})
 }
