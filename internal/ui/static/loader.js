@@ -518,7 +518,6 @@
     // Versions a gallery update replaced, except the one this page opens.
     if (localSkins) localSkins.prune(selected.local ? [selected.digest] : []).catch(() => { /* next open */ });
     let base = selected.local ? "/local-skins/" + selected.digest + "/" : "/assets/skins/" + selected.id + "/";
-    let documentReady;
     if (selected.document) {
       // A failure seen before the skin mounts stops it, as always; the rules
       // arriving after DOCUMENT_WAIT are adopted then, and a late failure
@@ -528,7 +527,7 @@
         if (selected === opening) useDocumentRules(sheet);
       });
       rules.catch(() => { /* seen by within, or the fallback fonts stay */ });
-      documentReady = within(rules, DOCUMENT_WAIT);
+      await within(rules, DOCUMENT_WAIT);
     }
     page.replaceChildren();
     surface = page.attachShadow({ mode: "open" });
@@ -544,7 +543,6 @@
       [, sheet] = await Promise.all([
         link("/assets/skin-base.css", surface),
         selected.style ? link(base + selected.style, surface) : null,
-        documentReady,
       ]);
       module = await import(entry);
     } finally {

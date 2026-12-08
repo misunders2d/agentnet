@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
-	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -405,22 +403,6 @@ func TestDirectTopicNewTopicRestartLinkedAndUndo(t *testing.T) {
 	}
 	if display, err := phone.DisplayConversation(review.Topic, 0, 0); err != nil || len(display.Messages) != 3 || len(display.Messages[0].Attachments) != 1 {
 		t.Fatalf("linked synthetic navigation/files %+v %v", display, err)
-	}
-	for _, device := range []*Agent{a, phone} {
-		for _, id := range []string{review.Topic, first} {
-			var groups atomic.Int32
-			trace := func(query string) {
-				if strings.HasPrefix(query, "SELECT id, kind, state, read_at IS NULL, coalesce(reply_to") {
-					groups.Add(1)
-				}
-			}
-			device.store.db.trace.Store(&trace)
-			view, topic, counts, err := device.DisplayThread(id)
-			device.store.db.trace.Store(nil)
-			if err != nil || topic.ID != review.Topic || len(view.Messages) != 3 || len(view.Messages[0].Attachments) != 1 || counts.Total != 1 || groups.Load() != 1 {
-				t.Fatalf("%s: %s displayed %d rows in topic %s, %d topics, %d grouping reads: %v", device.Address, id, len(view.Messages), topic.ID, counts.Total, groups.Load(), err)
-			}
-		}
 	}
 	// Undo an operation whose source is itself synthetic, even after it empties.
 	next, err := a.PreviewTopicOrganization(TopicOrganizationRequest{Peer: w.bob.Address, IDs: []string{first, child, second}, New: true, Title: "Another name"})

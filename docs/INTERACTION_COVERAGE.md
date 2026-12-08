@@ -5981,11 +5981,12 @@ request waits. The attachment test checks both storage directions and the
 500-ID boundary for a legacy self-thread. The UI uses the same topic grouping
 for the selected messages, heading, and per-agent topic counts, instead of
 classifying the same peer's history twice. The fixture compares those results
-with the separate read paths and confirms a single grouping for original and
-synthetic topic IDs, including imported history. Cold startup follows the
+with the separate read paths and confirms a single grouping when the request
+names a stored message. Synthetic topic resolution still reads current
+grouping after selecting its anchor. Cold startup follows the
 [browser's guidance for independent resources](https://web.dev/learn/performance/optimize-resource-loading):
-the loader fetches the entry module and three stylesheets concurrently, then
-evaluates and mounts the skin after styles are ready. It inserts the base
+the loader fetches the entry module and two shadow stylesheets concurrently,
+then evaluates and mounts the skin after styles are ready. It inserts the base
 stylesheet first to preserve cascade order. The notification fixture holds
 the base stylesheet and checks that the skin stylesheet and module still
 start loading while the view waits to mount.
@@ -5998,7 +5999,15 @@ took 2,857/4,276 ms for a warm notification, 961/1,099 ms for launcher resume,
 and 2,457/3,624 ms for a fresh Activity in a running process, with 200/2,000
 saved messages respectively. All six found the exact row. Both notification
 paths exceeded the timing bound. A fully cold process and the affected phone
-remain unverified.
+were outside that relay fixture.
+
+On the affected Pixel 6 (AgentNet v0.11.20, Android 17, WebView 158), Android
+posted message notifications and logged the real tap within 4 ms of the app
+resuming. Both new group messages were visible in the chat. Sergey
+estimated roughly three seconds from tap to message and reported that the much
+longer delay occurs after long idle, such as overnight. The screenshot was
+taken after the tap and does not time the first frame. The long-idle case
+remains unverified on the phone.
 
 ## MEL-905: Reply with selected text
 

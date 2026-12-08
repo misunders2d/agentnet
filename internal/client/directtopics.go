@@ -314,15 +314,9 @@ func (a *Agent) directSyntheticTopics(peer string) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-type directTopicGrouping struct {
-	peer   string
-	groups [][]string
-	rows   map[string]threadRow
-}
-
 // A synthetic topic has no message of its own. Resolve its earliest held
 // original for navigation only; the topic ID and original ancestry stay intact.
-func (a *Agent) directTopicAnchor(id string, grouping *directTopicGrouping) (string, error) {
+func (a *Agent) directTopicAnchor(id string) (string, error) {
 	if _, err := a.store.peerOf(id); err == nil {
 		return id, nil
 	} else if !errors.Is(err, ErrNoMessage) {
@@ -346,9 +340,6 @@ func (a *Agent) directTopicAnchor(id string, grouping *directTopicGrouping) (str
 	}
 	for _, g := range groups {
 		if directTopicID(g, rows) == id {
-			if grouping != nil {
-				*grouping = directTopicGrouping{peer, groups, rows}
-			}
 			return g[0], nil
 		}
 	}

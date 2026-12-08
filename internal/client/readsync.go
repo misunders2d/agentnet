@@ -567,7 +567,7 @@ func (a *Agent) attentionScope(anchor string) (map[string]protocol.ReadRef, erro
 	var conv string
 	err := a.store.db.QueryRow(`SELECT coalesce(conv,'') FROM inbox WHERE id=? UNION ALL SELECT coalesce(conv,'') FROM outbox WHERE id=? LIMIT 1`, anchor, anchor).Scan(&conv)
 	if errors.Is(err, sql.ErrNoRows) {
-		anchor, err = a.directTopicAnchor(anchor, nil)
+		anchor, err = a.directTopicAnchor(anchor)
 	}
 	if err != nil {
 		return nil, err
@@ -609,13 +609,12 @@ func (a *Agent) attentionScope(anchor string) (map[string]protocol.ReadRef, erro
 			}
 		}
 	} else {
-		viewRead := &displayThreadView{}
-		resolved, e := a.directTopicAnchor(anchor, &viewRead.grouping)
+		resolved, e := a.directTopicAnchor(anchor)
 		if e != nil {
 			return nil, e
 		}
 		anchor = resolved
-		view, e := a.conversation(anchor, 0, 0, false, viewRead)
+		view, e := a.conversation(anchor, 0, 0, false, true, nil)
 		if e != nil {
 			return nil, e
 		}
