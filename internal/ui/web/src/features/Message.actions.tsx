@@ -25,6 +25,7 @@ import { decode, encode, shift } from "./Composer.mentions";
 import { focusComposer } from "./Composer.focus";
 import { copyText, deviceWords, isRequest, isThreadMsg, shownText, type AnyMsg, type Ctx } from "./Message.model";
 import { useModal, useOwned, usePortal } from "../owned";
+import { replyText, withQuoteOf, type ReplyQuote } from "../reply-quote.mjs";
 
 export interface Can { react: boolean; reply: boolean; edit: boolean; del: boolean; select: boolean; remind: boolean }
 
@@ -109,7 +110,7 @@ function Items({ can, acts, m, render }: { can: Can; acts: Acts; m: AnyMsg; rend
 
 export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMoreEmoji, title, quote }: {
   open: boolean; onOpenChange: (o: boolean) => void; m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; who: string; onMoreEmoji: () => void; title?: string;
-  quote?: string; // text selected in this message, checked against its shown text (MEL-905)
+  quote?: ReplyQuote | null; // the selection in this message's text, mapped to its quote position (MEL-905)
 }) {
   const { root } = useOwned();
   const close = (fn: () => void) => () => { onOpenChange(false); fn(); };
@@ -121,13 +122,13 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
   const store = useApp();
   const quoteReply = () => {
     flushSync(() => onOpenChange(false));
-    store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote: { to: m.id, text: quote! } });
+    store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote: quote! });
     window.getSelection()?.removeAllRanges();
     focusComposer(root, ctx.conv);
   };
   const react = useReact(m, ctx);
   const mine = useReactionView(m, ctx).list.filter((r) => r.mine).map((r) => r.emoji);
-  const snippet = plain(maskSpoilers(shownText(m))).split("\n")[0];
+  const snippet = plain(maskSpoilers(replyText(shownText(m)))).split("\n")[0];
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={title || (who === "You" ? "Your message" : who + "’s message")}
       description={snippet ? <span className="line-clamp-2">{snippet}</span> : undefined}>
@@ -304,7 +305,7 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
   const store = useApp();
   // Shown as @Name; a mention left untouched keeps its exact reference when saved, an edited one becomes text.
   const attempted = m._change?.action === "edit" && m._change.status === "failed" ? m._change.control.text : undefined;
-  const [draft, setDraft, retained] = useRetainedText(editDraftKey(m, ctx), attempted ?? shownText(m));
+  const [draft, setDraft, retained] = useRetainedText(editDraftKey(m, ctx), replyText(attempted ?? shownText(m)));
   const { text, spans } = decode(draft);
   const cancel = () => { retained.discard(); store.discardFailedEdit(controlRef(m, ctx)); onDone(); };
   const area = useRef<HTMLTextAreaElement>(null);
@@ -337,8 +338,9 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
   }, [text]);
   const change = (v: string) => setDraft(encode(v, shift(spans, text, v).kept));
   const save = async () => {
-    const body = draft.trim();
-    if (!body) return;
+    // A quote reply keeps its quote; only what the person wrote is edited (MEL-905).
+    const body = withQuoteOf(shownText(m), draft.trim());
+    if (!draft.trim()) return;
     if (body === shownText(m)) { cancel(); return; }
     const confirmed = retained.capture();
     const work = store.run((a) => a.edit({ ...controlRef(m, ctx), text: body }), "Edited");

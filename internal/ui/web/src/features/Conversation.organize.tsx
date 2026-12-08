@@ -8,6 +8,7 @@ import { sendID } from "../optimistic.mjs";
 import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { shownText } from "./Message.model";
+import { shownWithoutMarker } from "../reply-quote.mjs";
 
 export function OrganizeMessages({ dm, thread, ids, merge, onClose, onDone }: {
   dm?: T.DMThread; thread?: T.Thread; ids: string[]; merge?: string; onClose: () => void; onDone: () => void;
@@ -70,7 +71,7 @@ export function OrganizeMessages({ dm, thread, ids, merge, onClose, onDone }: {
     <details className="mb-3"><summary className="min-h-11 cursor-pointer font-semibold">Selected messages ({count})</summary>
       <ol className="max-h-52 overflow-auto space-y-2">{ids.map(id => {
         const m = thread?.messages?.find(m=>m.id===id) || dm?.messages?.find(m => m.id === id || m.lid === id);
-        return <li key={id} className="border-b border-hairline py-2 text-[14px] whitespace-pre-wrap">{m ? maskSpoilers(shownText(m)) || "Message with files" : "Selected message no longer loaded"}</li>;
+        return <li key={id} className="border-b border-hairline py-2 text-[14px] whitespace-pre-wrap">{m ? maskSpoilers(shownWithoutMarker(shownText(m))) || "Message with files" : "Selected message no longer loaded"}</li>;
       })}</ol>
     </details>
     {merge && <p className="mb-3 text-[14px] text-text-2">Only these reviewed messages merge. Later posts remain in the source topic.</p>}

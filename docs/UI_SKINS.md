@@ -1122,6 +1122,14 @@ types are the Go structs in `internal/ui/*.go`, generated into
   `reply_to` (threading/session continuity). Only an explicit `quote` gets
   a quote card. Agent answers/results/progress have no quote card; a distant
   request gets a compact jump link, an adjacent request no reference.
+  Reply with a quote (MEL-905) adds no field: a selected fragment rides in
+  the body as a blockquote ending in `> [](agentnet:quote/v1/PARENT/AT/LEN)`
+  (PARENT the quoted message's logical id; AT/LEN its place in that
+  message's quote projection). Use `web/src/reply-quote.mjs` (codec, no
+  dependencies) with `web/src/quote-source.ts` (projection); never treat a
+  hand-typed blockquote as a quote, never show the marker line, and show the
+  fragment in the quote card only while `quoteMatches` holds. A skin that
+  does not adopt it shows an ordinary blockquote, which is correct.
 - Human guests: `POST /api/dm/guest/check` `{conv,host}` returns
   `{ready,needs_update:[{label,me,role}],offline:[],text}`. Check when the person
   is selected; an older app may still be invited and its stored invitation

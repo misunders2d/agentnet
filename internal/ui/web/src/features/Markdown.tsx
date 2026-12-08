@@ -29,7 +29,7 @@ function Spoiler({ text, mention }: { text: string; mention?: RenderMention }) {
   const [open, setOpen] = useState(false);
   const content = useMemo(() => open ? markdownInlineTokens(text) : [], [open, text]);
   const toggle = () => setOpen(value => !value);
-  return <span role="button" tabIndex={0} aria-pressed={open}
+  return <span role="button" tabIndex={0} aria-pressed={open} data-spoiler=""
     className={"cursor-pointer rounded-sm px-0.5 focus-visible:outline-2 focus-visible:outline-agent-ink " +
       (open ? "whitespace-pre-wrap bg-ink/[.05]" : "select-none bg-ink/15 font-medium")}
     onClick={event => {
@@ -45,12 +45,12 @@ function Spoiler({ text, mention }: { text: string; mention?: RenderMention }) {
 }
 
 /** Markdown renders text; tail (a message's time) sits at the end of its last line when that line is text. */
-export const Markdown = memo(function Markdown({ text, mention, tail, className = "", spoilers = "mask" }: { text: string; mention?: RenderMention; tail?: ReactNode; className?: string; spoilers?: "mask" | "reveal" | "literal" }) {
+export const Markdown = memo(function Markdown({ text, mention, tail, className = "", spoilers = "mask", quoteRoot }: { text: string; mention?: RenderMention; tail?: ReactNode; className?: string; spoilers?: "mask" | "reveal" | "literal"; quoteRoot?: boolean }) {
   const tokens = useMemo(() => markdownTokens(text, spoilers).filter((t) => t.type !== "space" && t.type !== "def"), [text, spoilers]);
   const end = tokens[tokens.length - 1];
   const inlineEnd = !!end && ["paragraph", "text", "heading", "html"].includes(end.type);
   return (
-    <div className={"min-w-0 break-words [overflow-wrap:anywhere] [&>*+*]:mt-2 " + className}>
+    <div data-quote-root={quoteRoot ? "" : undefined} className={"min-w-0 break-words [overflow-wrap:anywhere] [&>*+*]:mt-2 " + className}>
       {tokens.map((t, i) => <Fragment key={i}>{block(t as Tokens.Generic, mention, inlineEnd && i === tokens.length - 1 ? tail : undefined)}</Fragment>)}
       {tail && !inlineEnd && <div className="flow-root">{tail}</div>}
     </div>
@@ -134,9 +134,10 @@ function span(t: Tokens.Generic, mention?: RenderMention): ReactNode {
       const l = t as Tokens.Link;
       if (hasSpoilerPlaceholder(l.href) || hasSpoilerPlaceholder(l.title || "")) return inline(l.tokens, mention);
       const collective=parseCollective(l.href);
-      if(collective && !hasSpoilerPlaceholder(l.text) && l.text.startsWith('@'))return mention?mention('collective',l.href,l.text.slice(1)):<strong>{l.text}</strong>;
+      if(collective && !hasSpoilerPlaceholder(l.text) && l.text.startsWith('@'))return <span data-quote-atom="">{mention?mention('collective',l.href,l.text.slice(1)):<strong>{l.text}</strong>}</span>;
       const ref = mentionHref.exec(l.href);
-      if (ref && mention && !hasSpoilerPlaceholder(l.text) && l.text.startsWith("@")) return mention(ref[1] as MentionKind, ref[2], l.text.slice(1));
+      // A mention is one unit for a quote (MEL-905): its shown name may differ from the written one.
+      if (ref && mention && !hasSpoilerPlaceholder(l.text) && l.text.startsWith("@")) return <span data-quote-atom="">{mention(ref[1] as MentionKind, ref[2], l.text.slice(1))}</span>;
       const source = sourceHref.exec(l.href);
       if (source) return <SourceLink id={source[1]} conv={source[2]}>{inline(l.tokens, mention)}</SourceLink>;
       const portable = portableHref.test(l.href);
@@ -159,4 +160,28 @@ function span(t: Tokens.Generic, mention?: RenderMention): ReactNode {
     }
     default: return spoilerFallback(t.raw);
   }
+}
+
+/** QuoteFragment: a reply's quoted words with their formatting, inside the reply
+ *  header (a button), so nothing in it is a link or control (MEL-905). */
+export function QuoteFragment({ text }: { text: string }) {
+  const tokens = useMemo(() => markdownInlineTokens(text.replace(/\n/g, "  \n")), [text]);
+  return <>{flat(tokens)}</>;
+}
+
+function flat(tokens: Token[]): ReactNode[] {
+  return tokens.map((token, i) => {
+    const t = token as Tokens.Generic;
+    switch (t.type) {
+      case "strong": return <strong key={i} className="font-bold">{flat(t.tokens || [])}</strong>;
+      case "em": return <em key={i}>{flat(t.tokens || [])}</em>;
+      case "del": return <del key={i} className="opacity-70">{flat(t.tokens || [])}</del>;
+      case "underline": return <u key={i}>{flat(t.tokens || [])}</u>;
+      case "codespan": return <code key={i} className="rounded-md bg-ink/[.07] px-1 py-px font-mono text-[0.9em]">{t.text}</code>;
+      case "br": return <br key={i} />;
+      case "text": return <Fragment key={i}>{t.tokens ? flat(t.tokens) : markdownText(t.text)}</Fragment>;
+      case "escape": return <Fragment key={i}>{t.text}</Fragment>;
+      default: return <Fragment key={i}>{t.tokens ? flat(t.tokens) : t.text ?? t.raw}</Fragment>;
+    }
+  });
 }

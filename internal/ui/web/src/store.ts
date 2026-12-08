@@ -31,7 +31,7 @@ export type Open = null | { kind: "dm"; id: string; focus?: string; preview?: st
 export interface Draft {
   text: string;
   replyTo?: string;          // a message id in the open conversation
-  quote?: { to: string; text: string }; // selected words of replyTo (MEL-905); ignored once replyTo changes
+  quote?: { to: string; at: number; len: number; text: string }; // selected fragment of replyTo (MEL-905, reply-quote.mjs); ignored once replyTo changes
   agent?: string;            // legacy/single-button fallback; exact multi-target PIDs live in text mention references
   topic?: string;
   newTopic?: boolean;        // in an agent's conversation: start a separate one with the next send

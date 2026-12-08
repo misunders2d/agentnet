@@ -309,38 +309,76 @@ reply carries those words. Counterpart inspected: tdlib `td_api.tl`
 (`inputTextQuote {text, rich_texts, position}`, `textQuote … is_manual`,
 `message_reply_quote_length_max`) and `td/telegram/MessageQuote.cpp`
 (`search_quote`, length cap) at tdlib/td `d18edaa2992e9caf2968d44b5fb8bec52ebd1e66`.
-Telegram's server refuses a quote not found in the original (closed source;
-observed as `QUOTE_TEXT_INVALID`, unverified here).
+Reused from it: formatted fragment plus its position in the original, 1024
+UTF-16 unit cap. How Telegram's servers treat a quote not found in the
+original was not inspected and is not claimed here.
 
-AgentNet reuses its existing Reply state (`draft.replyTo`), the message's
-`quote`/`reply_to` parent IDs, the reply header (`ReplyQuote`, jump on click)
-and the action sheet opened by right-click, long-press or the actions button.
-No wire, store or schema change: the fragment travels as the reply body's
-leading Markdown blockquote (`web/src/reply-quote.mjs`), which every release,
-history copy, archive and agent already reads. A device on an older release
-shows it as an ordinary blockquote under the usual reply header.
+AgentNet reuses its Reply state (`draft.replyTo`), the message's
+`quote`/`reply_to` IDs, the reply header (`ReplyQuote`, jump on click) and the
+action sheet (right-click, long-press, actions button). No new wire, envelope
+or schema field: the fragment travels in the reply body as a Markdown
+blockquote whose last line is an explicit, versioned marker
+`> [](agentnet:quote/v1/PARENT/AT/LEN)` (`web/src/reply-quote.mjs`, codec;
+`web/src/quote-source.ts`, the parent's quote projection). Why no envelope
+field: `envelope.CheckQuote` refuses `Quote` on agent-origin, V3 and `Sub`
+messages, and `/api/request/followup` and `/api/dm/agent/ask` carry no quote, so
+a field would not reach follow-ups and questions; the body does. Older
+releases show an ordinary blockquote (the empty-label link renders nothing)
+under the usual reply header; agents read the Markdown. Only a blockquote
+ending in that exact marker is a quote: a hand-typed `> words\n\ntext`, even
+word for word the same, stays an ordinary blockquote (Codex review finding).
+
+PARENT is the quoted (display) message by its logical id (`lid`, which every
+member shares; the daemon also turns `quote` into it, `humanReplyParent`),
+separate from the execution reference:
+a linked follow-up's `quote`/`reply_to` name the request it continues while its
+header shows the quoted message. AT/LEN locate the fragment in the parent's
+projection (rendered text by written mention labels; spoilers one masked
+unit), captured from the actual selected Range, never a text search. Quoted
+mentions are inert `@Name` text, and quoted literal link syntax is escaped
+(`]\(`), so a quote tags no agent and raises no person attention
+(`agenttags.go`, `mentionreaction.go`, `readsync.go`, `BodyPreview`); the
+marker matches no mention grammar. The ask chip applies only to the reply's
+own text, after the quote is read from the signed body.
 
 | Control or state | Expected local feedback and send |
 | --- | --- |
-| Select words in a message, open its actions (right-click on the selection, long-press, or Message actions) | The sheet offers **Quote** above **Reply** only when the selection lies in this message's bubble and occurs in its shown text (whitespace-insensitive, spoilers masked). |
-| **Quote** | Composer opens a reply to that message, the chip shows the selected words. No send. |
-| Send | Body is `> fragment` + blank line + text; `reply_to`/`quote` name the parent as before. The pending copy already shows the fragment in its header. |
-| Reply header with a fragment | Shows the quoted words instead of the parent's first line; click jumps to the parent; the blockquote is not repeated in the body. |
-| Fragment no longer in the parent (edited) or parent deleted/unloaded | Header names the parent as before; the blockquote stays visible in the body. |
-| Spoiler | Masked text is not rendered, so it cannot be selected; a selection including revealed spoiler text is not offered as Quote. |
+| Select words in a message, open its actions (right-click on the selection, long-press, or Message actions) | **Quote** appears above **Reply** only when the Range lies in this message's text (not its header, time or files) and maps to its projection. |
+| Selection touching a spoiler, masked or revealed | No Quote, even when the same words also appear unhidden elsewhere; the same words selected outside the spoiler are offered. |
+| Selection into a renamed mention | The mention counts whole, by the name written in the message (the current shown name may differ). |
+| **Quote** | Composer opens a reply to that message; the chip shows the selected words. No send. |
+| Send (text, or files only) | Body is the formatted fragment, the marker, then the text (file-only: fragment and marker); `reply_to`/`quote` as before. The pending copy shows the fragment in its header. |
+| Reply header with a quote | Shows the formatted quoted words; click jumps to the quoted message; the blockquote is not repeated in the body. |
+| Parent edited, deleted, unloaded, or quote not at its position | Header names the parent as before; the fragment shows as an ordinary blockquote, never the raw marker. |
+| Edit a quote reply, or a scheduled one | Only the text is edited; the quote is kept. |
+| Copy, reply chip and header line, `↳` link, rail, topic list, reminders of a quote reply | Its own text without the quote. Schedule lists, reviews and the organize list show the quote as a blockquote, never the marker. |
+| Reload, failed send restore/Cancel, kept originals, schedule | The draft's quote (`{to, at, len, text}`) is saved with the draft (`send-journal.mjs`). |
+| Send or schedule finishes while a newer selection on the same message is in the composer | The newer reply and quote stay. |
 | Cancel reply, Escape, ordinary **Reply**, another message's Reply | Drop the quote; ordinary replies send exactly the typed text. |
 
-Cap: 1024 UTF-16 units (Telegram's default), never splitting a surrogate pair.
-`TestReplyQuoteRendered` covers Comic and Office at 1280 px (right-click) and
-390 px touch (actions button), in DMs and groups: header rendering, stale
-quote, spoiler refusal, Quote → chip, exact sent body, pending header and a
-following ordinary reply. All eight Chromium cases passed; Quote-to-chip
-local feedback measured 139–631 ms on an idle machine (2,306 ms once while
-another browser suite ran concurrently; rerun alone passed). `reply-quote.test.mjs` (in `TestNodeModuleChecks`)
-covers selection validation, cap, body round-trip and unchanged ordinary
-bodies. Known limits: Android touch selection plus long-press is the same
-sheet path but was not run on a device; selections spanning a rendered
-mention label that differs from its source text are not offered.
+Tests: `TestReplyQuoteRendered` (Comic and Office, 1280 px right-click and
+390 px touch actions button, group and DM): explicit header with formatting,
+hand-typed look-alike not promoted, stale quote without raw marker, follow-up
+and file-only headers, spoiler refusal with repeated words, renamed-mention
+selection, Quote → chip under 1100 ms (73–274 ms measured locally, Chromium
+158 via playwright-core 1.63), exact sent body with the parent's logical id
+(fixture `id ≠ lid`), pending header, a following ordinary reply. The same
+fixture against the f288e251 bundle (older client, ad-hoc probe, not a
+committed test) showed each quote reply as one ordinary blockquote and no
+marker text. `reply-quote.test.mjs` (codec: range, formatting,
+mention, spoiler, escaping, marker strictness, position match, file-only),
+`send-journal.test.mjs` (quote survives reload/recovery/restore; damaged
+quote refused), `shared_schedule_model_check.mjs` (schedule clear keeps a
+newer selection). Not exercised by a test: the composer's file-only send,
+`clearSent` keeping a newer same-parent quote, and edit/schedule-edit
+keeping the quote in a browser (the codec and schedule model are unit
+tested). Known limits: only Chromium ran (WebKitGTK's `getComposedRanges`
+path untested); the native notification and Go `BodyPreview` first line of a
+quote reply is the quoted line; Android touch selection plus long-press was
+not run on a device; links inside a quote keep their label text only; code
+holding link syntax is quoted as plain text; an older Comic tab open at the
+same time does not list saved originals that carry a quote; standalone skins
+(agentnet-skins) do not offer Quote until they adopt the codec.
 
 ## Delete an empty DM or group — unreleased, November 27, 2026
 
