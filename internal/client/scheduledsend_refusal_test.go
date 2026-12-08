@@ -61,10 +61,13 @@ func TestScheduledDMRefusalSaysWhy(t *testing.T) {
 	got := dueNow(t, a, s.ID)
 	assertSafeRefusal(t, a, got, "A recipient's security key changed. Verify it with them and trust it, then review the schedule.",
 		w.bob.Address, w.bob.Self().Fingerprint(), "agentnet trust")
-	// A repeat attempt changes nothing: still stopped, no copy.
-	if again := dueNow(t, a, s.ID); again.State != ScheduledNeedsReview || scheduleCopies(t, a, s) != 0 {
-		t.Fatalf("repeat %+v", again)
+	// Send now while the key is still unresolved: a real new attempt, stopped
+	// again with the same words and cause, still no copy.
+	again, err := a.SendScheduledNow(tctx(t), got.ID, got.Rev)
+	if err == nil || again.State != ScheduledNeedsReview || again.Detail != got.Detail || again.Diagnostic == "" || again.Rev <= got.Rev || scheduleCopies(t, a, s) != 0 {
+		t.Fatalf("send now while unresolved: %+v %v", again, err)
 	}
+	got = again
 	// The offered key turned out not to be bob's: the pending change is gone.
 	if _, err = a.store.db.Exec(`UPDATE peers SET pending=NULL WHERE address=?`, w.bob.Address); err != nil {
 		t.Fatal(err)
