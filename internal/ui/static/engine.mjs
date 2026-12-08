@@ -4341,7 +4341,7 @@ export class Engine {
         if(r&&await wire.groupHistoryContentHash(conv,r.item)!==await wire.groupHistoryContentHash(conv,item))throw Error("Original request is ambiguous.");
         r={item,to:item.target?.address,key:item.target?.fingerprint,row};}
     }
-    if(!r||r.item.from_key!==ref.fingerprint||!["question","task"].includes(r.item.kind)||r.item.sub||r.item.ref||String(r.item.origin||"").startsWith("agent:")||!r.item.body?.trim()||!wire.validFingerprint(r.key)||this.erasedRow(r.row))throw Error("The exact human request and original target are unavailable.");
+    if(!r||r.item.from_key!==ref.fingerprint||!["question","task"].includes(r.item.kind)||r.item.sub||r.item.ref||String(r.item.origin||"").startsWith("agent:")||wire.blank(r.item.body||"")&&!r.item.attachments?.length||!wire.validFingerprint(r.key)||this.erasedRow(r.row))throw Error("The exact human request and original target are unavailable.");
     return r;
   }
 
@@ -4356,9 +4356,12 @@ export class Engine {
 
   async queueRequestFollowup({conv="",ref,id,body,attempt=0,files=[],preview_file}) {
     if(!Number.isSafeInteger(attempt)||attempt<0)throw Error("A correction needs a safe current attempt.");
-    if(!wire.validID(id))throw Error("Write a correction and retain its send ID.");
-    // MEL-906: a picture or file on its own is a whole message, as askAgent allows.
-    if(wire.blank(String(body||""))&&!files.length)throw Error("Write a message or add a file first.");
+    if(!wire.validID(id))throw Error("This reply could not be prepared: send it again.");
+    // MEL-906: a picture or file on its own is a whole message, as askAgent
+    // allows. The words are trimmed once, as askAgent stores them, so a retry
+    // compares what was kept.
+    body=String(body||"").trim();
+    if(wire.blank(body)&&!files.length)throw Error("Write a message or add a file first.");
     ref=wire.parseFollowup(ref);checkFiles(files);files=withYouTubePreview(files,preview_file);
     const checks=[];let r=await this.followupOriginal(conv,ref,checks);
     const replyTo=conv?r.item.lid:r.item.id;
@@ -4369,9 +4372,9 @@ export class Engine {
     const old=(await this.store.get("outbox",id))||(conv?(await this.authorityRows({conv,lid:id})).find(m=>m.to):null);
     // A correction whose run had ended went as the next turn (attempt 0): MEL-745, never a dead end.
     const plain={id:ref.id,fingerprint:ref.fingerprint};let late=!!attempt&&JSON.stringify(old?.followup)===JSON.stringify(plain);
-    if(old){if(old.body!==body||(old.conv||"")!==conv||JSON.stringify(old.followup)!==JSON.stringify(ref)&&!late)throw Error("Send ID already names a different follow-up.");
-      const saved=old.attachments||[];if(saved.length!==files.length)throw Error("Send ID already has different saved attachments.");
-      for(let i=0;i<files.length;i++){const f=files[i],bytes=f.bytes instanceof Uint8Array?f.bytes:new Uint8Array(await f.arrayBuffer());if(wire.safeName(f.name)!==saved[i].name||bytes.length!==saved[i].size||wire.hex(await wire.sha256(bytes))!==saved[i].sha256)throw Error("Send ID already has different saved attachments.");}
+    if(old){if(old.body!==body||(old.conv||"")!==conv||JSON.stringify(old.followup)!==JSON.stringify(ref)&&!late)throw Error("This reply was already sent with different words or to a different request.");
+      const saved=old.attachments||[];if(saved.length!==files.length)throw Error("This reply was already sent with different saved attachments.");
+      for(let i=0;i<files.length;i++){const f=files[i],bytes=f.bytes instanceof Uint8Array?f.bytes:new Uint8Array(await f.arrayBuffer());if(wire.safeName(f.name)!==saved[i].name||bytes.length!==saved[i].size||wire.hex(await wire.sha256(bytes))!==saved[i].sha256)throw Error("This reply was already sent with different saved attachments.");}
       return attempt&&!late?"Correction already sent for the captured run; native acceptance is reported by its host.":"Follow-up already queued; the original request is unchanged.";
     }
     if(attempt)try{await this.followupAttemptCurrent(conv,r,ref);}catch{late=true;attempt=0;ref=plain;}

@@ -1,6 +1,10 @@
 package client
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -212,7 +216,9 @@ func TestRequestFollowupParticipation(t *testing.T) {
 
 // MEL-906: a reply to an agent's answer with only a picture is a whole
 // follow-up, as any other send to an agent; only no text and no files is
-// refused. Its retry under the same send ID stays one follow-up.
+// refused. The run gets the picture's own bytes at the path its prompt names,
+// a retry under the same send ID stays one job, and a reply to the answer of
+// that picture-only follow-up follows the chain to the original request.
 func TestRequestFollowupFilesOnly(t *testing.T) {
 	st := installAgentStub(t)
 	w, conv, _, _ := agentWorld(t)
@@ -231,17 +237,32 @@ func TestRequestFollowupFilesOnly(t *testing.T) {
 	if _, err = w.alice.QueueRequestFollowup(tctx(t), empty); err == nil || !strings.Contains(err.Error(), "add a file") {
 		t.Fatal("no text and no files must be refused in plain words", err)
 	}
+	picture := []byte("\x89PNG\r\n\x1a\nscreenshot bytes")
 	path := filepath.Join(t.TempDir(), "pasted-picture.png")
-	if err = os.WriteFile(path, []byte("\x89PNG\r\n\x1a\nscreenshot"), 0o600); err != nil {
+	if err = os.WriteFile(path, picture, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	x := RequestFollowup{Conv: conv, Ref: ref, ID: protocol.NewID(), Files: []OutgoingFile{{Path: path}}}
+	// The run waits at its start, so its staged copy can be read.
+	st.mode("gate")
+	x := RequestFollowup{Conv: conv, Ref: ref, ID: protocol.NewID(), Body: " \n", Files: []OutgoingFile{{Path: path}}}
 	if _, err = w.alice.QueueRequestFollowup(tctx(t), x); err != nil {
 		t.Fatal("a picture without text was refused:", err)
 	}
 	if note, err := w.alice.QueueRequestFollowup(tctx(t), x); err != nil || !strings.Contains(note, "already queued") {
 		t.Fatal("retry under the same send ID must not create a second follow-up", note, err)
 	}
+	eventually(t, "the follow-up run to start", func() bool { _, err := os.Stat(st.log + ".started"); return err == nil })
+	prompt := st.last()
+	_, staged := stagedPath(t, "picture-only follow-up", prompt, path)
+	if got, err := os.ReadFile(staged); err != nil || string(got) != string(picture) {
+		t.Fatalf("the run's file is not the picture: %q %v", got, err)
+	}
+	if !strings.Contains(prompt, "Explicit queued follow-up") || !strings.Contains(prompt, "Write the contribution margin document") {
+		t.Fatal("picture-only follow-up lost its original context", prompt)
+	}
+	os.Remove(st.log + ".started")
+	st.mode("emotion")
+	os.WriteFile(st.log+".go", nil, 0o600)
 	var jobID string
 	eventually(t, "files-only follow-up reaches the same participation", func() bool {
 		return w.bob.store.db.QueryRow(`SELECT id FROM inbox WHERE conv=? AND lid=? AND pid=? AND replica=0`, conv, x.ID, pid).Scan(&jobID) == nil
@@ -251,7 +272,79 @@ func TestRequestFollowupFilesOnly(t *testing.T) {
 	if err = w.bob.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE conv=? AND lid=? AND replica=0`, conv, x.ID).Scan(&copies); err != nil || copies != 1 {
 		t.Fatal("retry duplicated the follow-up", copies, err)
 	}
-	if st.runs() != 2 || !strings.Contains(st.last(), "Explicit queued follow-up") || !strings.Contains(st.last(), "Write the contribution margin document") || !strings.Contains(st.last(), "pasted-picture.png") {
-		t.Fatal("files-only follow-up lost its file or original context", st.runs(), st.last())
+	// A reply to the agent's answer to the picture names that follow-up; it
+	// continues the original request, quoting the picture-only turn as such.
+	y := RequestFollowup{Conv: conv, Ref: envelope.Ref{ID: x.ID, Fingerprint: ref.Fingerprint}, ID: protocol.NewID(), Body: "Crop it tighter"}
+	if _, err = w.alice.QueueRequestFollowup(tctx(t), y); err != nil {
+		t.Fatal("a reply to the answer of a picture-only follow-up was refused:", err)
+	}
+	if note, err := w.alice.QueueRequestFollowup(tctx(t), y); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("chained retry must stay one follow-up", note, err)
+	}
+	var chained string
+	eventually(t, "the chained follow-up at the host", func() bool {
+		return w.bob.store.db.QueryRow(`SELECT id FROM inbox WHERE conv=? AND lid=? AND pid=? AND replica=0`, conv, y.ID, pid).Scan(&chained) == nil
+	})
+	waitState(t, w.bob, chained, stateAnswered)
+	if marker, err := storedRequestFollowup(w.bob.store.db, "in", chained); err != nil || marker == nil || marker.Ref != ref {
+		t.Fatal("the chained follow-up is not bound to the original request", marker, err)
+	}
+	if st.runs() != 3 || !strings.Contains(st.last(), "Crop it tighter") || !strings.Contains(st.last(), "Write the contribution margin document") || !strings.Contains(st.last(), "(no text: files only)") {
+		t.Fatal("chained follow-up lost its context", st.runs(), st.last())
+	}
+}
+
+// MEL-906, live path: a picture-only correction to the running request goes
+// into the native run with a usable path to the picture's own bytes.
+func TestNativeRequestFollowupFilesOnly(t *testing.T) {
+	a, parent, ref := nativeFollowupFixture(t)
+	picture := []byte("\x89PNG\r\n\x1a\nlive screenshot")
+	path := filepath.Join(t.TempDir(), "pasted-picture.png")
+	if err := os.WriteFile(path, picture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id := protocol.NewID()
+	if _, err := a.QueueRequestFollowup(tctx(t), RequestFollowup{Conv: parent.Conv, Ref: ref, ID: id, Files: []OutgoingFile{{Path: path}}}); err != nil {
+		t.Fatal("a picture-only correction was refused:", err)
+	}
+	ctx, cancel := context.WithCancel(tctx(t))
+	defer cancel()
+	in, out := io.Pipe()
+	defer in.Close()
+	var output bytes.Buffer
+	ready := make(chan struct{})
+	close(ready)
+	bridge := &codexRoomBridge{ctx: ctx, input: out, output: &output, thread: "owned", turn: "active", calls: map[string]bool{}, ready: ready}
+	defer bridge.close()
+	messages := make(chan map[string]any, 4)
+	go func() {
+		dec := json.NewDecoder(in)
+		for {
+			var m map[string]any
+			if dec.Decode(&m) != nil {
+				return
+			}
+			messages <- m
+		}
+	}()
+	done := make(chan struct{})
+	go func() { defer close(done); a.watchNativeFollowups(ctx, parent, bridge, nil) }()
+	m := <-messages
+	params := m["params"].(map[string]any)
+	text := params["input"].([]any)[0].(map[string]any)["text"].(string)
+	if params["clientUserMessageId"] != id {
+		t.Fatalf("correction: %v", params)
+	}
+	_, staged := stagedPath(t, "live picture-only correction", text, path)
+	if got, err := os.ReadFile(staged); err != nil || !bytes.Equal(got, picture) {
+		t.Fatalf("the native run's file is not the picture: %q %v", got, err)
+	}
+	raw, _ := json.Marshal(map[string]any{"id": m["id"], "result": map[string]string{"turnId": "active"}})
+	bridge.event(raw)
+	waitState(t, a, id, stateSteered)
+	cancel()
+	<-done
+	if _, found, err := a.claimNativeFollowup(parent); err != nil || found {
+		t.Fatalf("accepted picture-only correction repeated: %v %v", found, err)
 	}
 }
