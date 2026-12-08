@@ -6404,7 +6404,8 @@ A retry after cleanup compares the committed message kind and the stored
 attachment names, sizes and hashes. A changed file is refused.
 `TestQueuedCommittedMessageRetryIdentity` also verifies that a received
 attachment sharing an outbound physical ID never counts as a sent file.
-The outbound transaction keeps the draft's selected reply parent, which
-can differ from the automatic topic head in the envelope. Retries still
-compare the topic, explicit reply parent and quote after queue cleanup.
-Older outbox rows keep their existing implicit topic continuation.
+The outbound transaction keeps the draft's selected reply parent and whether
+the draft opened a new topic. Retries still compare those choices, the
+destination topic and the display quote after queue cleanup. Older outbox
+rows keep their implicit topic continuation, including replies with a
+separate display quote.

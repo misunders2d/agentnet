@@ -43,6 +43,9 @@ func TestNewTopicFirstMessageIsQueuedAtOnce(t *testing.T) {
 	if again, err := live.SendDM(DMDraft{ID: id, Conv: conv, Topic: "new", Body: "opens a topic"}); err != nil || again.LID != id {
 		t.Fatalf("sent again: %+v %v", again, err)
 	}
+	if _, err := live.SendDM(DMDraft{ID: id, Conv: conv, Topic: row.Topic, Body: "opens a topic"}); err == nil {
+		t.Fatal("a queued new-topic draft accepted a different destination choice")
+	}
 	hub.SetHold(nil)
 	storedSend(t, live, conv, sent)
 	thread, err := live.DM(conv)

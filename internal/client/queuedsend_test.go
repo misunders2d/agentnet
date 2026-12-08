@@ -89,6 +89,11 @@ func TestQueuedCommittedMessageRetryIdentity(t *testing.T) {
 		changed.Files = []OutgoingFile{{Name: "received.txt", Path: path}}
 		t.Run("received manifest cannot prove a send", func(t *testing.T) { check(t, changed, false) })
 		t.Run("exact text-only send", func(t *testing.T) { check(t, draft, true) })
+		t.Run("main flow cannot become a new topic", func(t *testing.T) {
+			changed := draft
+			changed.Topic = "new"
+			check(t, changed, false)
+		})
 	})
 	t.Run("topic and parents", func(t *testing.T) {
 		topic := protocol.NewID()
@@ -129,10 +134,28 @@ func TestQueuedCommittedMessageRetryIdentity(t *testing.T) {
 			check(t, changed, false)
 		})
 		t.Run("older stored implicit continuation", func(t *testing.T) {
-			if _, err := a.store.db.Exec(`UPDATE outbox SET queued_reply_to=NULL WHERE lid=?`, implicit.ID); err != nil {
+			if _, err := a.store.db.Exec(`UPDATE outbox SET queued_reply_to=NULL,queued_new_topic=NULL WHERE lid=?`, implicit.ID); err != nil {
 				t.Fatal(err)
 			}
 			check(t, implicit, true)
+		})
+		t.Run("older implicit continuation with a display quote", func(t *testing.T) {
+			legacy := ScheduledSendInput{ID: protocol.NewID(), Conv: conv, Topic: topic, Body: "quote without a selected causal parent", Quote: first.LID}
+			commit(t, legacy)
+			if _, err := a.store.db.Exec(`UPDATE outbox SET queued_reply_to=NULL,queued_new_topic=NULL WHERE lid=?`, legacy.ID); err != nil {
+				t.Fatal(err)
+			}
+			check(t, legacy, true)
+		})
+		t.Run("new topic sentinel remains exact", func(t *testing.T) {
+			fresh := ScheduledSendInput{ID: protocol.NewID(), Conv: conv, Topic: "new", Body: "a fresh topic"}
+			sentID := commit(t, fresh)
+			check(t, fresh, true)
+			changed := fresh
+			if err := a.store.db.QueryRow(`SELECT topic FROM outbox WHERE id=?`, sentID).Scan(&changed.Topic); err != nil || !protocol.ValidID(changed.Topic) {
+				t.Fatalf("no specific topic saved: %q, %v", changed.Topic, err)
+			}
+			check(t, changed, false)
 		})
 	})
 }

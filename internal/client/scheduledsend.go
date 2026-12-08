@@ -73,12 +73,13 @@ type scheduledAudienceRecord struct {
 	ScheduledAudience
 	Ask         *ScheduledAsk `json:"ask,omitempty"`
 	ReceiveAsMe bool          `json:"receive_as_me,omitempty"`
+	NewTopic    *bool         `json:"new_topic,omitempty"`
 	// Rebuilt: an immediate send already went to a grown audience once (MEL-849).
 	Rebuilt bool `json:"rebuilt,omitempty"`
 }
 
 func scheduledAudienceColumn(audience ScheduledAudience, s ScheduledSend) string {
-	b, _ := json.Marshal(scheduledAudienceRecord{ScheduledAudience: audience, Ask: s.Ask, ReceiveAsMe: s.receiveAsMe, Rebuilt: s.rebuilt})
+	b, _ := json.Marshal(scheduledAudienceRecord{ScheduledAudience: audience, Ask: s.Ask, ReceiveAsMe: s.receiveAsMe, NewTopic: s.newTopic, Rebuilt: s.rebuilt})
 	return string(b)
 }
 
@@ -122,6 +123,7 @@ type ScheduledSend struct {
 	Created     time.Time `json:"-"`
 	rebuilt     bool      // went to a grown audience once (scheduledAudienceRecord)
 	receiveAsMe bool      // preserve the explicit local human reply binding
+	newTopic    *bool     // whether an immediate draft asked to open a topic
 }
 
 // Files are consumed while saving, never saved as filesystem paths. On edit,
@@ -158,7 +160,7 @@ func scanScheduled(row interface{ Scan(...any) error }) (ScheduledSend, error) {
 	var stored scheduledAudienceRecord
 	if err = json.Unmarshal([]byte(audience), &stored); err == nil {
 		s.Audience, s.Ask, s.rebuilt = stored.ScheduledAudience, stored.Ask, stored.Rebuilt
-		s.receiveAsMe = stored.ReceiveAsMe
+		s.receiveAsMe, s.newTopic = stored.ReceiveAsMe, stored.NewTopic
 		err = json.Unmarshal([]byte(files), &s.Files)
 	}
 	return s, err
@@ -387,7 +389,12 @@ func (a *Agent) prepareScheduled(in ScheduledSendInput, keep []ScheduledFile) (S
 			}
 		}
 	}
-	return ScheduledSend{ID: protocol.NewID(), Conv: in.Conv, Topic: topic, Body: in.Body, ReplyTo: reply, Quote: quote, Due: in.Due.UTC(), Timezone: in.Timezone, Rev: 1, State: ScheduledPending, Audience: audience, Files: files, Immediate: in.immediate, Ask: in.ask, Created: now.UTC(), receiveAsMe: in.ReceiveAsMe}, nil
+	s := ScheduledSend{ID: protocol.NewID(), Conv: in.Conv, Topic: topic, Body: in.Body, ReplyTo: reply, Quote: quote, Due: in.Due.UTC(), Timezone: in.Timezone, Rev: 1, State: ScheduledPending, Audience: audience, Files: files, Immediate: in.immediate, Ask: in.ask, Created: now.UTC(), receiveAsMe: in.ReceiveAsMe}
+	if in.immediate && in.ask == nil {
+		opener := in.Topic == "new"
+		s.newTopic = &opener
+	}
+	return s, nil
 }
 func (a *Agent) ScheduleSend(in ScheduledSendInput) (ScheduledSend, error) {
 	return a.saveScheduled("", 0, in)
@@ -404,6 +411,9 @@ func (a *Agent) sameScheduledCreate(old ScheduledSend, in ScheduledSendInput) (b
 		timezone = "UTC"
 	}
 	if old.Immediate != in.immediate || old.Conv != in.Conv || old.Body != in.Body || old.receiveAsMe != in.ReceiveAsMe || !old.Immediate && (!old.Due.Equal(in.Due) || old.Timezone != timezone) || !sameScheduledAsk(old.Ask, in.ask) {
+		return false, nil
+	}
+	if (in.Topic == "new" && old.Topic == "") || (old.newTopic != nil && *old.newTopic != (in.Topic == "new")) {
 		return false, nil
 	}
 	topic, err := old.Topic, error(nil) // a repeat of a send that opened a topic opens the same one

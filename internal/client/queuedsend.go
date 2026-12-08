@@ -34,6 +34,7 @@ CREATE INDEX scheduled_sends_immediate ON scheduled_sends(conv,created_at,id) WH
 // The original reply selection survives removal of the immediate queue row.
 // NULL represents a message stored without this admission metadata.
 const queuedReplyParentSchema = `ALTER TABLE outbox ADD COLUMN queued_reply_to TEXT;`
+const queuedNewTopicSchema = `ALTER TABLE outbox ADD COLUMN queued_new_topic INTEGER;`
 
 const (
 	queuedAttemptBudget = 20 * time.Second // a first attempt; the send itself has no deadline
@@ -211,18 +212,19 @@ func (a *Agent) queuedAlreadySent(in ScheduledSendInput) (ScheduledSend, error) 
 func (a *Agent) sameCommittedMessage(in ScheduledSendInput) (bool, error) {
 	var id, binding string
 	var admittedReply sql.NullString
+	var newTopic sql.NullBool
 	stored := ScheduledSend{Immediate: true, Conv: in.Conv, Body: in.Body, receiveAsMe: in.ReceiveAsMe}
 	err := a.store.db.QueryRow(`
 		SELECT id,coalesce((SELECT id FROM reply_receivers WHERE conv=? AND request_ref=?),''),
-		       coalesce(topic,''),coalesce(reply_to,''),coalesce(quote,''),queued_reply_to
+		       coalesce(topic,''),coalesce(reply_to,''),coalesce(quote,''),queued_reply_to,queued_new_topic
 		FROM (
-			SELECT 0 AS source,rowid,id,topic,reply_to,quote,queued_reply_to FROM outbox
+			SELECT 0 AS source,rowid,id,topic,reply_to,quote,queued_reply_to,queued_new_topic FROM outbox
 			WHERE conv=? AND lid=? AND body=? AND kind='message' AND ref_id IS NULL AND coalesce(sub,'')=''
 			UNION ALL
-			SELECT 1,rowid,id,topic,reply_to,quote,NULL FROM inbox
+			SELECT 1,rowid,id,topic,reply_to,quote,NULL,NULL FROM inbox
 			WHERE conv=? AND lid=? AND body=? AND kind='message' AND ref_id IS NULL AND coalesce(sub,'')='' AND sender=? AND local=1
 		) ORDER BY source,rowid LIMIT 1`, in.Conv, in.ID, in.Conv, in.ID, in.Body, in.Conv, in.ID, in.Body, a.Address).
-		Scan(&id, &binding, &stored.Topic, &stored.ReplyTo, &stored.Quote, &admittedReply)
+		Scan(&id, &binding, &stored.Topic, &stored.ReplyTo, &stored.Quote, &admittedReply, &newTopic)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -238,10 +240,13 @@ func (a *Agent) sameCommittedMessage(in ScheduledSendInput) (bool, error) {
 	}
 	if admittedReply.Valid {
 		stored.ReplyTo = admittedReply.String
-	} else if in.ReplyTo == "" && stored.Topic != "" && stored.Quote == "" {
+	} else if in.ReplyTo == "" && stored.Topic != "" {
 		// Older stored topic turns can carry the automatically chosen head
 		// without a record of whether the draft supplied its own parent.
 		stored.ReplyTo = ""
+	}
+	if newTopic.Valid {
+		stored.newTopic = &newTopic.Bool
 	}
 	files, err := a.store.sentAttachments(id)
 	if err != nil {
@@ -854,24 +859,31 @@ func (a *Agent) storeSendBatch(b *sendBatch) ([]queuedOutcome, bool) {
 	return out, row.State == ScheduledPending || row.State == ScheduledDispatching
 }
 
-// queuedSendAdmission is when the message with this id was accepted and which
-// reply parent its draft selected. The signed parent can be the topic's head.
+type queuedAdmission struct {
+	accepted time.Time
+	replyTo  sql.NullString
+	newTopic sql.NullBool
+}
+
+// queuedSendAdmission keeps the original reply and new-topic choices when the
+// wire fills in a topic head or a new topic ID.
 // The local record keeps the acceptance time, so the row does not jump
 // when it stops being pending. The wire copies carry their actual send time.
-func queuedSendAdmission(tx *sql.Tx, lid string) (time.Time, sql.NullString, error) {
-	var reply sql.NullString
+func queuedSendAdmission(tx *sql.Tx, lid string) (queuedAdmission, error) {
+	var admission queuedAdmission
 	if lid == "" {
-		return time.Time{}, reply, nil
+		return admission, nil
 	}
 	var at int64
-	err := tx.QueryRow(`SELECT created_at,reply_to FROM scheduled_sends WHERE id=? AND immediate=1`, lid).Scan(&at, &reply)
+	err := tx.QueryRow(`SELECT created_at,reply_to,json_extract(audience,'$.new_topic') FROM scheduled_sends WHERE id=? AND immediate=1`, lid).Scan(&at, &admission.replyTo, &admission.newTopic)
 	if errors.Is(err, sql.ErrNoRows) {
-		return time.Time{}, reply, nil
+		return admission, nil
 	}
 	if err != nil {
-		return time.Time{}, reply, err
+		return queuedAdmission{}, err
 	}
-	return time.Unix(0, at), reply, nil
+	admission.accepted = time.Unix(0, at)
+	return admission, nil
 }
 
 // TechnicalError reports a failure whose text is a diagnostic, not a sentence
