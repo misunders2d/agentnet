@@ -24,6 +24,7 @@ const special=[
  // MEL-891: a 25-line message and a 25-line reply keep the card about five lines tall.
  Array.from({length:25},(_,j)=>'Long harbor log line '+(j+1)+' with enough words to wrap inside the card').join('\n'),
  Array.from({length:25},(_,j)=>'Long reply line '+(j+1)+' with enough words to wrap inside the card').join('\n'),
+ '', // the next author's file-only message makes the long text above use its own remainder
 ];
 const words=['Harbor schedule','Dock inventory','Crane maintenance','Ferry timetable','Pier lighting','Cargo manifest','Tide report','Berth plan'];
 function dmMessages(count,people){
@@ -32,7 +33,7 @@ function dmMessages(count,people){
   const body=i<special.length?special[i]:words[i%words.length]+' #'+(i+1)+'\nDetails for step '+(i+1)+': check the '+words[(i+3)%words.length].toLowerCase()+' and reply with any change before noon.';
   return {id:hex(i+1),lid:hex(i+1),dir:out?'out':'in',from:out?me.address:from.address,kind:'message',body:body??'',deleted:body===null?true:undefined,
    at:new Date(base+i*120e3).toISOString(),state:out?'delivered':'',actions:[],reactions:[],
-   ...(i===3?{attachments:[{index:2,name:'berth-plan.pdf',size:2048,openable:true}]}:{})};
+   ...(i===3||i===6?{attachments:[{index:2,name:i===3?'berth-plan.pdf':'follow-up.pdf',size:2048,openable:true}]}:{})};
  });
 }
 function threadMessages(count){
@@ -170,7 +171,8 @@ async function since(page,type,act,cond,arg){
    assert(long.text.includes('Long reply line 25'),'reply text kept, only clipped visually: '+long.text.slice(-60));
    assert(long.clipped&&long.snippet<=long.lh*3+1&&long.lines<=5.5,'long reply card stays about 5 lines: '+JSON.stringify({...long,text:undefined}));
    await page.keyboard.press('ArrowDown');const longOwn=await size();
-   assert((await text()).includes('Long reply line 1')&&longOwn.lines<=5.5,'long message card stays about 5 lines: '+JSON.stringify({...longOwn,text:undefined}));
+   assert(longOwn.text.includes('Long reply line 20'),'the card falls back to the selected message body');
+   assert(longOwn.clipped&&longOwn.snippet<=longOwn.lh*3+1&&longOwn.lines<=5.5,'own-text fallback stays about 5 lines: '+JSON.stringify({...longOwn,text:undefined}));
    if(evidence&&history==='normal')await page.screenshot({path:path.join(evidence,'rail-'+skin+'-'+width+'-long.png')});
    Object.assign(row,{longCardLines:Math.round(long.lines*10)/10});
    await page.keyboard.press('Home');for(let k=0;k<3;k++)await page.keyboard.press('ArrowDown');
