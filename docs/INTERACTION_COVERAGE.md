@@ -5740,3 +5740,41 @@ per-event signature. Tests: `TestRelayAttachmentDriveAlertReachesAdminsOnly`,
 `TestRelayAttachmentDriveAlertPushesOptedInAdmins`,
 `TestRelayStorageAlertNotifiesOnceAndStaysCleared`,
 `TestBrowserDeviceAdminNotice` (engine part). Not rendered-tested per skin.
+
+## MEL-911: notification tap for a direct message
+
+Reused flow: Telegram Android `PushListenerController` at
+`7606ec2c479e52973bb7f6bee76ce30dfa925370` lines 1522–1528 handles a push by
+waking the affected account from its local state, and Telegram's documented
+update recovery fills only the gap it needs. AgentNet's phone already stores
+the message before it notifies: `showDueAlerts` commits, then the notice
+reads the stored row. A message with a stored conversation routes as
+`msg=…&conv=…&dir=` and lands with one read of that chat. A direct
+device-thread message has no conversation and routes as `msg=…&dir=` only.
+Before this change, its tap waited for the overview, read every chat in
+order, and only then read the exact thread. Now the tap reads the exact
+thread first, by the stored message id. The chat scan remains the fallback
+for older notices of conversation messages. A known device thread still
+never reads a chat. The target, its direction and deduplication are
+unchanged. No new route, fragment key or timer was added.
+
+Measured locally on December 8 with synthetic data:
+- Phone core with a real relay (`mobile/core`): after a notice, the exact
+  chat view contained the message in 70 ms idle, 402 ms during a
+  200-message backlog, and 8 ms after `NetworkChanged`.
+- Store page check, 50 chats at 200 ms per chat read: the tap took 10,045 ms
+  and 50 chat reads before the change. After it, the tap took 2 ms, with one
+  thread read and no chat read.
+- Regression: `F4-direct-thread-unlisted` in
+  `testdata/notification_landing_check.mjs` (`TestComicNotificationLanding`)
+  uses 40 chats with the overview blocked. It fails on the old Store with 40
+  chat reads and passes with the new one.
+- `TestComicNotificationLandingRendered` and `TestComicStatusPopupsRendered`
+  pass in Chromium at widths 1280/1440 and 390.
+
+Not covered: physical Android timings for notification display, app open,
+first visible message, cold launch and backlog. The page check also found
+two paths that were not changed. After a stream drop while hidden, recovery
+holds the open chat behind a full overview reload. If the page is unfocused
+when it becomes visible, the hidden-change refresh waits for focus or the
+next push. Neither has evidence from a device yet.

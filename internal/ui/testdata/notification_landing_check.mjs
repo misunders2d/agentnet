@@ -288,6 +288,26 @@ await cost('F3-known-thread',async f=>{
   assert.equal(counts.dm,0,'a known device thread never reads any DM');
   assert.equal(counts.thread,1);assert.equal(f.store.get().open.kind,'thread');assert.equal(f.store.get().open.focus,mid);
 });
+// MEL-911: a phone alert for a direct device-thread message routes without
+// conv. Its exact stored id resolves in one thread read: no wait for a slow
+// overview and no sequential read of every chat (Telegram resumes from local
+// state, PushListenerController 7606ec2c lines 1522-1528).
+await cost('F4-direct-thread-unlisted',async f=>{
+  const dms=Array.from({length:40},(_,i)=>i.toString(16).padStart(64,'0'));
+  f.overview.dms=dms.map(id=>({id}));for(const id of dms)f.views.set(id,{id,messages:[]});
+  await f.store.start();const before=gets(f);
+  f.threads.set(next,{id:next,peer:'peer/agent',messages:[{id:next,dir:'in'}]});
+  const gate=deferred();f.overviewGate=gate;const refreshing=f.store.load(false);await tick();
+  try {
+    await f.store.openMessage(next,{dir:'in'});const after=gets(f);
+    console.log(JSON.stringify({case:'F4-direct-thread-unlisted',before,after}));
+    assert.equal(after.dm,before.dm,'an exact thread target reads no chat');
+    assert.equal(after.thread,before.thread+1,'one exact thread read');
+    assert.equal(f.store.get().open.kind,'thread');assert.equal(f.store.get().open.id,next);
+    assert.equal(f.store.get().open.focus,next,'lands while the overview is still blocked');
+    assert.equal(f.store.get().messageLanding,null);
+  } finally { gate.resolve();await refreshing; }
+});
 await cost('bound-conv-late',async f=>{
   f.views.set(conv,{id:conv,messages:[]});await f.store.start();await f.store.openMessage(mid,{conv,dir:'in'});
   const before=gets(f);
