@@ -47,6 +47,7 @@ function fixture(workspace = 'default') {
     mainPreferences, personRoots,savedSendDrafts,readPending,savedReadOnly,readOnlyTitle, brand: { storage: 'agentnet.messenger' } });
   f.store = new Store(host); f.host = host; f.env = env;
   f.change = async () => { for (const fn of listeners) fn({ type: 'change', seq: 1 }); await tick(); await tick(); };
+  f.disconnect = () => { for (const fn of listeners) fn({ type: 'disconnect' }); };
   f.resume = async () => { for (const fn of visibility) fn(true); await tick(); await tick(); };
   return f;
 }
@@ -136,9 +137,28 @@ for (const bound of [false,true]) {
   const resumed=fixture(); await resumed.store.start(); resumed.views.set(conv,{id:conv,messages:[]});
   await resumed.store.openMessage(mid,{conv});
   resumed.views.set(conv,{id:conv,messages:[{id:mid,dir:'in'}]});
-  // Native visibility requires a focused page, just as the existing read gates do.
-  resumed.env.document.hasFocus=()=>true;
   await resumed.resume(); assert.equal(resumed.store.get().open?.focus,mid); resumed.store.stop();
+}
+
+// Returning from the launcher refreshes the open chat without a notification
+// tap, even before WebView focus. The workspace list can catch up separately.
+for (const disconnect of [false, true]) {
+  const f=fixture();
+  await f.store.start();
+  await f.store.openChat({kind:'dm',id:conv});
+  f.env.document.visibilityState='hidden';
+  await f.resume();
+  if (disconnect) f.disconnect();
+  f.views.set(conv,{...f.views.get(conv),messages:[...f.views.get(conv).messages,{id:next,dir:'in',topic}]});
+  f.overviewGate=deferred();
+  f.calls.length=0;
+  try {
+    f.env.document.visibilityState='visible';
+    await f.resume();
+    assert(f.store.get().dm?.messages.some(message=>message.id===next),
+      'foreground catch-up waits for neither WebView focus nor the overview (disconnect='+disconnect+')');
+    assert(f.calls.every(call=>!call.body),'unfocused refresh never acknowledges the message as read');
+  } finally { f.overviewGate.resolve(); await tick(); f.store.stop(); }
 }
 
 // A superseding tap need not wait for the old view; the old response cannot win.
@@ -273,7 +293,7 @@ await cost('F2-legacy-miss',async f=>{
   for(let i=0;i<3;i++)await f.change();const after=gets(f);
   console.log(JSON.stringify({case:'F2-legacy-miss',before,after}));
   assert.equal(after.dm,before.dm,'a definitive legacy miss never rescans DMs on routine changes');
-  assert.equal(after.thread,before.thread,'routine changes do not repeat the fallback thread GET');
+  assert.equal(after.thread,before.thread+3,'each coalesced content change retries only the exact thread');
   assert.equal(after.overview,before.overview+3,'only the three normal change overviews run');
   assert(f.store.get().messageLanding.error,'unresolved destination is retained truthfully');
   await f.store.retryMessageLanding();assert.equal(gets(f).dm,after.dm+2,'explicit retry may search again');
@@ -291,7 +311,7 @@ await cost('F3-known-thread',async f=>{
 // MEL-911: a phone alert for a direct device-thread message routes without
 // conv. Its exact stored id resolves in one thread read: no wait for a slow
 // overview and no sequential read of every chat (Telegram resumes from local
-// state, PushListenerController 7606ec2c lines 1522-1528).
+// state, PushListenerController 7606ec2c lines 1487–1488).
 await cost('F4-direct-thread-unlisted',async f=>{
   const dms=Array.from({length:40},(_,i)=>i.toString(16).padStart(64,'0'));
   f.overview.dms=dms.map(id=>({id}));for(const id of dms)f.views.set(id,{id,messages:[]});
@@ -307,6 +327,23 @@ await cost('F4-direct-thread-unlisted',async f=>{
     assert.equal(f.store.get().open.focus,next,'lands while the overview is still blocked');
     assert.equal(f.store.get().messageLanding,null);
   } finally { gate.resolve();await refreshing; }
+});
+await cost('F5-thread-arrives-during-legacy-search',async f=>{
+  f.views.set(conv,{id:conv,messages:[]});
+  await f.store.start();
+  const scanned=deferred();
+  f.dmGates.set(conv,scanned);
+  const pending=f.store.openMessage(next,{dir:'in'});
+  await tick();
+  assert.equal(gets(f).dm,1,'the legacy fallback is in flight');
+  f.threads.set(next,{id:next,peer:'peer/agent',messages:[{id:next,dir:'in'}]});
+  await f.change();
+  scanned.resolve();
+  await pending;
+  const after=gets(f);
+  assert.equal(after.dm,1,'the content change does not repeat the legacy scan');
+  assert.equal(after.thread,2,'the retained exact lookup gets another chance');
+  assert.equal(f.store.get().open?.focus,next);
 });
 await cost('bound-conv-late',async f=>{
   f.views.set(conv,{id:conv,messages:[]});await f.store.start();await f.store.openMessage(mid,{conv,dir:'in'});

@@ -74,7 +74,7 @@ export interface MessageLanding {
   target: { id: string; context?: OpenContext };
   busy: boolean;
   error: string;
-  legacyMiss?: boolean; // a completed unbound search waits for explicit retry/resume/reconnect
+  legacyMiss?: boolean; // automatic retries check only the exact thread or a cached conversation
 }
 
 export type Tab = "chats" | "agents" | "oks" | "outbox" | "settings";
@@ -279,7 +279,7 @@ export class Store {
   private toastSeq = 0;
   private focusSeq = 0;
   private topicFocusSeq = 0;
-  private messageRefresh: { target: MessageLanding["target"]; again: boolean; promise: Promise<void> } | null = null;
+  private messageRefresh: { target: MessageLanding["target"]; again: boolean; manual: boolean; promise: Promise<void> } | null = null;
   private alive = true;
   private unreadReturn: Open = null;
   private unreadLanding = 0;
@@ -289,12 +289,16 @@ export class Store {
     (document.visibilityState === "hidden" || this.host.android?.visible() === false);
   private offNativeVisibility?: () => void;
   private mobileVisible = () => {
-    if (!this.alive || this.mobileHidden() || !document.hasFocus()) return;
+    if (!this.alive) return;
+    if (this.mobileHidden()) { this.hiddenChange = true; return; }
     // A load admitted before Android paused may already have finished. Retry
     // its unread acknowledgement even when no push arrived while hidden.
     if (!this.hiddenChange) { this.markOpenRead(); void this.retryMessageLanding(); return; }
     this.hiddenChange = false;
-    if (this.state.conn === "lost" || this.state.conn === "updating") void this.recover(recovery.missed);
+    if (this.state.conn === "lost" || this.state.conn === "updating") {
+      if (this.recovering) void this.refetch(true);
+      else void this.recover([0, ...recovery.missed]);
+    }
     else void this.refetch(true);
   };
 
@@ -1387,8 +1391,10 @@ export class Store {
   // refetch loads what is shown once per burst of changes: changes that
   // arrive while it loads cause one more load, not one each.
   async refetch(retryLegacy = false): Promise<void> {
-    await Promise.all([this.load(false), this.refreshOpen()]);
+    const overview = this.load(false);
+    await this.refreshOpen();
     await this.retryMessageLanding(!retryLegacy);
+    await overview;
   }
 
   // A change that names its keys reads again only what they touch, as Telegram
@@ -1683,11 +1689,10 @@ export class Store {
     this.recovering = true;
     try {
       for (const wait of schedule) {
-        await pause(wait);
+        if (wait) await pause(wait);
         if (!this.alive) return;
         try {
-          await this.reload(false);
-          await this.refreshOpen();
+          await Promise.all([this.reload(false), this.refreshOpen()]);
           this.listen();
           await this.retryMessageLanding();
           return;
@@ -1917,22 +1922,21 @@ export class Store {
   retryMessageLanding(automatic = false): Promise<void> {
     const landing = this.state.messageLanding;
     if (!landing || !this.alive) return Promise.resolve();
-    if (automatic && landing.legacyMiss && !Object.values(this.state.views).some(view => {
-      const message = messageTarget((view.messages || []).filter(m => !landing.target.context?.dir || m.dir === landing.target.context.dir), landing.target.id);
-      return !(view as T.DMThread).frozen && !!message && !message.deleted;
-    })) return Promise.resolve();
     if (this.messageRefresh?.target === landing.target) {
-      if (!automatic || landing.target.context?.conv || !this.state.overview) this.messageRefresh.again = true;
+      this.messageRefresh.again = true;
+      this.messageRefresh.manual ||= !automatic;
       return this.messageRefresh.promise;
     }
-    const run = { target: landing.target, again: false, promise: Promise.resolve() };
+    const run = { target: landing.target, again: false, manual: !automatic, promise: Promise.resolve() };
     const current = () => this.alive && this.state.messageLanding?.target === run.target;
     run.promise = Promise.resolve().then(async () => {
       do {
         run.again = false;
         if (!current()) return;
+        const pendingAutomatic = !run.manual;
+        run.manual = false;
         this.set({ messageLanding: { ...this.state.messageLanding!, busy: true, error: "" } });
-        try { await this.resolveMessageLanding(run.target, current, automatic); }
+        try { await this.resolveMessageLanding(run.target, current, pendingAutomatic); }
         catch (e) {
           if (current()) this.set({ messageLanding: { ...this.state.messageLanding!, busy: false, error: errorText(e) } });
         }
@@ -1983,7 +1987,7 @@ export class Store {
       catch { /* A conversation message or legacy tap: search chats below. */ }
       if (!current()) return;
     }
-    if (!view && !context?.conv) {
+    if (!view && !context?.conv && !(automatic && this.state.messageLanding?.legacyMiss)) {
       if (!this.state.overview) await (this.refresh || this.load(true));
       if (!current()) return;
       if (!this.state.overview) throw new Error("Your chats have not loaded. Try again after reconnecting.");
