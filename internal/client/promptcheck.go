@@ -261,6 +261,27 @@ func (c *promptCheck) stale(q dbq, j job, self string) (string, error) {
 	return "", nil
 }
 
+// chatRefusal is why an opted-in Claude or Codex Desktop chat (name) does
+// not take j (its end state and detail), or "". A chat takes plain
+// messages: no incoming attachments, its own or a queued follow-up's
+// original's (requestFilesIn). An edit made after the run started
+// (MEL-901) is its own queued follow-up, run once the original ended
+// (editJobText): one more delivery to the same chat, under its own ledger
+// row, as a native run's queued follow-up is its next turn.
+func (a *Agent) chatRefusal(j job, name string) (state, why string) {
+	if j.Receiver != nil {
+		return stateNotRun, "a " + name + " agent is not a reply receiver"
+	}
+	files, err := requestFilesIn(a.store.db, j)
+	switch {
+	case err != nil:
+		return stateJobFailed, "its files could not be listed, so nothing was sent: " + err.Error()
+	case j.Attachments > 0 || files != "":
+		return stateNeedHuman, "This request has files, which cannot be passed to a " + name + ". Nothing was sent."
+	}
+	return "", ""
+}
+
 // chainLines is a device reply chain's lines without their bracketed
 // state labels: who and the text, as given. A delivery state that moves on
 // (queued, custody, delivered) changes no line's meaning, so it never makes
