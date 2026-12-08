@@ -5928,12 +5928,14 @@ immediately. The overview and the current chat load in parallel, as in the
 normal change path. Marking messages read still requires the visible focused
 view. This uses the existing native visibility callback and recovery backoff.
 
-For the first visible message, Telegram Android at
-`7606ec2c479e52973bb7f6bee76ce30dfa925370` takes the message ID from the
-notification in `LaunchActivity.java` (2985–2988, 3066–3085).
-`ChatActivity.java` (3313, 21937–21939) reads its window locally before
-fetching missing history. TDLib's `getMessageLocally` at `03220f6b`
-likewise reads an exact chat/message pair without the network. AgentNet
+Telegram Android at `4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7` opens the
+chat or topic from the ordinary notification intent (`NotificationsController.java`
+5584–5617). `ChatActivity.java` 3121–3145 loads a bounded local history
+window and accepts a message anchor when one was supplied by a link.
+Signal Android at `a9e65a59fbe7780966d2d3cf15623e9d2a0c2541` opens the
+conversation and reads local pages of 25 messages (`NotificationConversation.kt`
+138–143 and `ConversationRepository.kt` 149–167). TDLib's
+`getMessageLocally` at `03220f6b` reads an exact chat/message pair offline. AgentNet
 passes the validated IDs to the first Android WebView document and reads
 its existing exact notification projection while the skin loads. A
 separate chat read still owns navigation, actions and acknowledgements.
@@ -5952,6 +5954,27 @@ erased rows and a departed group member. The scoped guest fixture verifies
 its preview while accepted and refuses it after the same participation ends.
 The rendered check supersedes a cold tap while the stylesheet is held and
 switches away from a notification's workspace during a deferred skin unmount.
+
+An Android 15 lab build with the `dc93297a` notification changes traced
+2,000 legacy device-thread rows through a real relay. On a fresh
+Activity, WebView construction took 26 ms. Measured from the tap, Android
+called `loadUrl` at 65 ms, the loader started at 782 ms, the workspace
+load finished at 1,260 ms, and the exact preview appeared at 1,702 ms.
+The preview request took 388 ms, including 5 ms inside the Go handler.
+On the warm tap after forced Doze, the request started at 23 ms, took
+1,356 ms (321 ms in the handler), and the preview appeared at 1,386 ms.
+The real timeline row still missed the 1,100 ms bound in both cases.
+The test observed an already-stored message. It does not measure receipt
+of a new message while the device sleeps.
+
+A lab-only ablation held the WebView's overview request until the
+exact chat open settled, with the local handler and full timeline
+read intact. The warm preview was observed at 636 ms and the fresh
+preview at 1,470 ms. The warm Go handler took 1 ms, down from 321 ms
+in the first run. The real row still missed the bound. These are single
+runs with natural scheduler variation. The result supports testing a
+bounded first page without a concurrent overview before changing the
+reader pool or adding a native renderer.
 
 The Android 15 emulator built from `ca7c9cc6` still missed the latency
 bound. With 200 stored rows and a confirmed deep-idle transition after the
@@ -6251,6 +6274,12 @@ cleared on sent, recover, cancel and Send now (`TestBrowserScheduledSendCore`,
 "stopped schedule says why: *"). Outbox page: Send now on a stopped row, refused
 (native) or returned stopped (browser), refreshes the compact row with the
 latest reason (`TestComposerScheduleDialogs`, DOM fixture; not rendered).
+
+On the integrated `dc93297a` candidate, Colab passed the nine selected
+schedule and Outbox checks, including the rendered schedule and cancel
+journeys. The same two rendered checks and both dialog fixtures passed
+locally. GitHub passed all three UI race partitions on `2c5692ea`,
+which includes the same scheduling changes.
 
 
 ## Android exact notification startup in standalone skins (MEL-911)
