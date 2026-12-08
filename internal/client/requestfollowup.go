@@ -146,8 +146,13 @@ func sameFollowupTarget(a, b *envelope.Target) bool {
 }
 
 func (a *Agent) QueueRequestFollowup(ctx context.Context, x RequestFollowup) (string, error) {
-	if x.Attempt < 0 || x.Attempt > 9007199254740991 || !protocol.ValidID(x.ID) || strings.TrimSpace(x.Body) == "" {
+	if x.Attempt < 0 || x.Attempt > 9007199254740991 || !protocol.ValidID(x.ID) {
 		return "", errors.New("write a correction and retain its send ID")
+	}
+	// A picture or file on its own is a whole message, as in any other send
+	// to an agent (MEL-906): only no text and no files is refused.
+	if envelope.Blank(x.Body) && len(x.Files) == 0 {
+		return "", errors.New("write a message or add a file first")
 	}
 	if x.Conv == "" {
 		// A follow-up would be a new version 1 turn (MEL-713 step 1).

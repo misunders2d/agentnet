@@ -1195,6 +1195,15 @@ func TestBrowserEngineFiles(t *testing.T) {
 
 	// Browser to Go: a file-only message; nothing to send refused.
 	w.refuses("an empty message", w.call(map[string]any{"op": "sendFiles", "conv": conv, "files": []any{}}), "Write a message or add a file")
+	// MEL-906: a reply to an agent's answer with only a picture is a whole
+	// message; only no text and no files is refused, in plain words.
+	followup := func(files []any) map[string]any {
+		return w.call(map[string]any{"op": "requestFollowup", "conv": conv, "id": protocol.NewID(), "ref": map[string]any{"id": protocol.NewID(), "fingerprint": alice.Self().Fingerprint()}, "files": files})
+	}
+	w.refuses("an empty correction", followup(nil), "Write a message or add a file")
+	if e, _ := followup([]any{file("pasted-picture.png", []byte("png"))})["error"].(string); e == "" || strings.Contains(e, "add a file") || strings.Contains(e, "send ID") {
+		t.Fatalf("a picture-only correction must pass the empty check and meet the original-request check: %q", e)
+	}
 	notes := []byte("line one\nline two\n")
 	sent := w.ok(map[string]any{"op": "sendFiles", "conv": conv, "files": []any{file("notes.txt", notes)}})["v"].(map[string]any)
 	rec := w.ok(map[string]any{"op": "outbox", "id": sent["id"]})["rec"].(map[string]any)
