@@ -6024,6 +6024,16 @@ in a fresh Activity with 2,000 stored rows. The host script began at
 1,287 ms in that fresh run. The release bound remains open. No change
 was made to the affected Pixel.
 
+An emulator-only pair used the same fixture build to compare the
+existing token handoff with Android's CookieManager.
+The experiment set the same HttpOnly, SameSite=Strict cookie before
+opening the local page. The cookie was absent from `document.cookie`
+in both runs. The fresh document began at 1,381 ms with the existing
+handoff and 766 ms with the native cookie. The exact chat row was
+visible at 3,547 and 3,667 ms, respectively. One run per condition is
+insufficient for a latency comparison. The direct handoff remains a
+lab experiment. [Android CookieManager](https://developer.android.com/reference/android/webkit/CookieManager)
+
 The Android 15 emulator built from `ca7c9cc6` still missed the latency
 bound. With 200 stored rows and a confirmed deep-idle transition after the
 notice arrived, the preview was observed at 1,582 ms on resume. A fresh
