@@ -592,10 +592,13 @@ const server = http.createServer((req, res) => {
             await page.getByRole('button',{name:/^(Main|Main flow)$/}).click();
             await page.getByText('Quick main flow message',{exact:false}).first().waitFor();
             if(skin==='comic'){
-              if(width>600){await page.getByText('Quick main flow message',{exact:false}).first().hover();await page.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Make a topic',exact:true}).click();}
-              else{const actions=page.getByRole('button',{name:/^(Message actions|More actions)$/});await actions.focus();await actions.click();await page.getByRole('button',{name:'Make a topic',exact:true}).click();}
+              // MEL-910: "Move to topic…" replaces "Make a topic": the move review with exactly this message, into a new topic.
+              if(width>600){await page.getByText('Quick main flow message',{exact:false}).first().hover();await page.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Move to topic…',exact:true}).click();}
+              else{const actions=page.getByRole('button',{name:/^(Message actions|More actions)$/});await actions.focus();await actions.click();await page.getByRole('button',{name:'Move to topic…',exact:true}).click();}
+              const move=page.getByRole('dialog',{name:'Move selected messages',exact:true});await move.getByText('1 message selected').waitFor();
+              await move.getByLabel('New topic name').fill('Quick main flow message');await move.getByRole('button',{name:'Review move',exact:true}).click();await move.getByRole('button',{name:'Move 1 message',exact:true}).click();
             }
-            await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/topic/create'));
+            await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/topic/organization/apply'&&r.body.ids.length===1));
             await shot('promoted-flow');
             await page.getByRole('button',{name:/^(Main|Main flow)$/}).click();
             const mainRow=page.locator('[data-mid="'+ 'a'.repeat(32)+'"]').filter({hasText:'Quick main flow message'});

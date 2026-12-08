@@ -60,6 +60,7 @@ export interface MessageProps {
   selecting?: boolean;
   selected?: boolean;
   onSelect?: (id: string) => void;   // toggles in selection mode; starts it otherwise
+  onMove?: (id: string) => void;     // "Move to topic…" for exactly this message; absent where moving is not allowed
   tabStop?: boolean;         // the timeline's current keyboard entry
   onEntryFocus?: (id: string) => void;
   formatTime?: (at: string) => string;
@@ -70,7 +71,7 @@ export const MessageView = memo(function MessageView(p: MessageProps) {
   return <ReactionTargets.Provider value={p.targets}><Bubble {...p} /></ReactionTargets.Provider>;
 });
 
-function Bubble({ m, ctx, all, first = true, last = true, status, compact, grouped, targets, selectedIds, outcomeOnly, readOnly, onJump, selecting, selected, onSelect, tabStop, onEntryFocus, formatTime = stampOf }: MessageProps) {
+function Bubble({ m, ctx, all, first = true, last = true, status, compact, grouped, targets, selectedIds, outcomeOnly, readOnly, onJump, selecting, selected, onSelect, onMove, tabStop, onEntryFocus, formatTime = stampOf }: MessageProps) {
   const store = useApp();
   const wide = useWide();
   // A phone width never draws the bordered "•••" beside each message (owner,
@@ -113,7 +114,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
     unreadFrom: attention ? () => { void store.markUnread(m.id, true); } : undefined,
     assign: !targets && live && ctx.overview?.person?.state === "self" ? () => setAssign(true) : undefined,
     report: !targets && live && !who.mine && m.dir !== "out" ? () => setReport(true) : undefined,
-    topic:!targets&&live&&ctx.dm&&ctx.canReply&&!isThreadMsg(m)&&!m.topic&&!m.topic_event?()=>{void store.run(a=>a.changeTopic("create",{conv:ctx.dm!.id,peer:"",id:m.lid||m.id})).then(r=>{if(r)store.setDraft(ctx.conv,{...store.draft(ctx.conv),topic:m.lid||m.id,newTopic:false});});}:undefined,
+    move: onMove && (() => onMove(m.id)),
     reply: () => store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id }),
     copy: () => {
       void copyText(plain(maskSpoilers(shownText(m))), store.host.android).then(ok => store.toast(ok ? "Copied" : "Couldn’t copy here", ok ? "ok" : "error"));

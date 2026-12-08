@@ -1943,7 +1943,7 @@ if(process.env.AGENTNET_MULTI_AGENT_REGRESSION==='1'){
    await settle(page);assert.equal(await group.locator('[data-send-target]').count(),0,'Closed default message mounts no per-target runtime cards');
    await group.locator('[data-message-bubble]').click({button:'right'});
    const commonActions=page.getByRole('dialog',{name:'Your message',exact:true});await commonActions.waitFor();
-   for(const name of ['Reply','Edit','Delete…','Select','Mark unread','Mark unread from here','Make a topic','Assign to your agent…','Details'])assert.equal(await commonActions.getByRole('button',{name,exact:true}).count(),0,'Shared controls never silently apply '+name+' to the first child');
+   for(const name of ['Reply','Edit','Delete…','Select','Mark unread','Mark unread from here','Make a topic','Move to topic…','Assign to your agent…','Details'])assert.equal(await commonActions.getByRole('button',{name,exact:true}).count(),0,'Shared controls never silently apply '+name+' to the first child');
    await commonActions.getByRole('button',{name:'Agent outcomes',exact:true}).click();
    await group.locator('[data-send-target]').first().waitFor();
    await group.locator('[data-send-target]').first().getByRole('button',{name:/^Actions for /}).click();

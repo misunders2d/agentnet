@@ -124,7 +124,7 @@ try {
  }
  if(p1==='bulk')for(const [i,t]of view.topics.entries())Object.assign(t,{state:'active',title:'Portable bulk '+(i+1),renamed:true,count:1});
 
- let held,release,typing=false,seq=100,reactionFailure=false,unreadHold=null,unreadFailure=false;let chatDeleteHold=null,chatDeleteFailure=false,chatDeleteRefusals=0,chatDeleteWaiting=0;
+ let held,release,typing=false,seq=100,reactionFailure=false,unreadHold=null,unreadFailure=false;let organizationRefusal=false;let chatDeleteHold=null,chatDeleteFailure=false,chatDeleteRefusals=0,chatDeleteWaiting=0;
  let typingPreferences={send:false,show:true};
  const counts={overview:0,dm:0,typing:0,catalogs:0},listeners=new Set();
  const emit=hint=>{seq++;for(const fn of listeners)fn({type:'change',seq,...(hint?{hint}:{})});};
@@ -149,7 +149,7 @@ try {
      const review={...clone(body),operation:String(portable.ops.size+7).repeat(32),token:'7'.repeat(64),moves:body.ids.map(id=>{const m=rows.find(m=>m.id===id);assert(m,'review existing original');return{lid:m.lid,author:'11111111-22222222-33333333-44444444',hash:'8'.repeat(64),topic:p1==='direct'?m.placement:m.topic||''};})};portable.ops.set(review.operation,{review});return review;
     }
     if(['direct','personal'].includes(p1)&&p==='/api/topic/organization/apply'){
-     await pause(25);const op=portable.ops.get(body.operation);assert(op&&JSON.stringify(body)===JSON.stringify(op.review),'apply exact immutable review');const rows=p1==='direct'?directMessages:secondView.messages;
+     await pause(25);const op=portable.ops.get(body.operation);assert(op&&JSON.stringify(body)===JSON.stringify(op.review),'apply exact immutable review');if(organizationRefusal){portable.refusedApplies=(portable.refusedApplies||0)+1;throw Error('Synthetic move refused; nothing moved');}const rows=p1==='direct'?directMessages:secondView.messages;
      for(const id of body.ids){const m=rows.find(m=>m.id===id);if(p1==='direct')m.placement=body.topic;else m.topic=body.topic;}op.applied=true;
      if(p1==='direct')updateDirect();else for(const t of secondView.topics)t.count=rows.filter(m=>m.topic===t.id).length;
      emit();return{ID:body.operation,LID:body.operation,State:'stored'};
@@ -540,6 +540,10 @@ try {
   await menu();await measure('message.select',()=>item('Select').click(),()=>visibleText('1 message selected')&&!!item('Stop selecting'),'exact message selected with explicit exit');await settled();
   const move=item('Move to topic');if(move){await measure('message.organize-open',()=>move.click(),()=>visibleText('Move selected messages'),'organization review for selected original visible');await settled();const organize=[...scope().querySelectorAll('[role="dialog"]')].find(d=>d.textContent.includes('Move selected messages'));assert(organize.textContent.includes('Edited exact action target'),'organization lost exact original');await measure('message.organize-cancel',()=>[...organize.querySelectorAll('button')].find(b=>label(b)==='Cancel').click(),()=>organize.hasAttribute('data-ending-style')||!organize.isConnected,'organization cancelled without applying move',()=>!organize.isConnected);await settled();}
   await measure('message.selection-stop',()=>item('Stop selecting').click(),()=>!item('Stop selecting')&&!!root.querySelector('[data-part="composer"]'),'selection exits to original composer');
+  // MEL-910: the message menu's own "Move to topic…" replaces "Make a topic" and opens the same review with exactly this message, without selection mode.
+  {await menu();assert(!item('Make a topic'),'Make a topic replaced by Move to topic…');const one=item('Move to topic…');assert(!!one===!!move,'direct move offered exactly where the selection move is');
+   if(one){await measure('message.move-one-open',()=>one.click(),()=>visibleText('Move selected messages')&&visibleText('1 message selected'),'single-message move review visible');await settled();assert(!item('Stop selecting'),'single-message move never enters selection mode');const sheetOne=[...scope().querySelectorAll('[role="dialog"]')].find(d=>d.textContent.includes('Move selected messages'));assert(sheetOne.textContent.includes('Edited exact action target'),'single move lost exact original');
+    await measure('message.move-one-cancel',()=>[...sheetOne.querySelectorAll('button')].find(b=>label(b)==='Cancel').click(),()=>sheetOne.hasAttribute('data-ending-style')||!sheetOne.isConnected,'single move cancelled without applying',()=>!sheetOne.isConnected);await settled();}}
   // Timeline navigation (Conversation.timeline.tsx:279-306,312,436-442), all on the exact rows:
   // Earlier messages adds an older page; ReplyQuote (Message.tsx:293-303) jumps to and flashes the exact parent;
   // Latest returns the action target into view for the delete flow.
@@ -813,6 +817,21 @@ try {
      let apply=control('Move 1 message',d());await tap('topics.direct-apply',apply,()=>apply.disabled&&label(apply)==='Moving…','move submission visible',()=>!!control('Undo move',d()));
      const op=[...portable.ops.values()].find(o=>o.applied);assert(op&&op.review.peer===peer.address&&op.review.conv==='','direct apply route retained');
      let undo=control('Undo move',d());await tap('topics.direct-undo-complete',undo,()=>undo.disabled,'Undo submission visible',()=>!d()&&op.undone&&directMessages.find(m=>m.id===original).placement===original);await retire();
+     // MEL-910: "Move to topic…" in the message's own menu: the same review with exactly this message and no selection mode;
+     // a refused move keeps it in its topic, the retry moves only it, and undo returns it.
+     await measure('topics.direct-move-one-actions',()=>root.querySelector('[data-mid="'+original+'"] [data-message-bubble]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})),()=>!!control('Move to topic…'),'direct original offers Move to topic…');
+     assert(!control('Make a topic'),'Make a topic replaced by Move to topic…');
+     await tap('topics.direct-move-one-open',control('Move to topic…'),()=>!!sheet('Move selected messages'),'single-message move sheet visible');await retire();
+     assert(!control('Stop selecting')&&!control('Move to topic'),'single-message move leaves selection mode off');assert(d().textContent.includes('1 message selected'),'single move names exactly one message');
+     select=d().querySelector('select');await fill('topics.direct-move-one-destination',select,'2'.repeat(32),()=>select.value==='2'.repeat(32),'same concrete agent destination selected');
+     await tap('topics.direct-move-one-review',control('Review move',d()),()=>label(control(/Checking|Review move/,d())).includes('Checking'),'review request busy',()=>d().textContent.includes('Move 1 message to “Portable Pi 2”?'));
+     const placements=JSON.stringify(directMessages.map(m=>[m.id,m.placement]));organizationRefusal=true;
+     apply=control('Move 1 message',d());await tap('topics.direct-move-one-refused',apply,()=>apply.disabled&&label(apply)==='Moving…','move submission visible before the refusal',()=>visibleText('Synthetic move refused; nothing moved')&&!!control('Retry this move',d()));
+     assert(portable.refusedApplies===1&&JSON.stringify(directMessages.map(m=>[m.id,m.placement]))===placements,'refused move keeps every message in its original topic');
+     organizationRefusal=false;apply=control('Retry this move',d());await tap('topics.direct-move-one-apply',apply,()=>apply.disabled&&label(apply)==='Moving…','retry submission visible',()=>!!control('Undo move',d()));
+     const single=[...portable.ops.values()].filter(o=>o.applied).at(-1);assert(single!==op&&JSON.stringify(single.review.ids)===JSON.stringify([original])&&single.review.moves.length===1,'single move applies exactly this message');
+     assert(JSON.stringify(directMessages.map(m=>[m.id,m.id===original?original:m.placement]))===placements&&directMessages.find(m=>m.id===original).placement==='2'.repeat(32),'single move changes only this message');
+     undo=control('Undo move',d());await tap('topics.direct-move-one-undo',undo,()=>undo.disabled,'Undo submission visible',()=>!d()&&single.undone&&directMessages.find(m=>m.id===original).placement===original);await retire();
     }
     await tap('topics.'+p1+'-menu',control(new RegExp('^'+title+'.*open topic, menu')),()=>!!control('Merge into another topic…'),'merge action offered for exact source');
     await tap('topics.'+p1+'-merge-open',control('Merge into another topic…'),()=>!!sheet('Merge this topic'),'normal merge sheet visible');await retire();
