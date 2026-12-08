@@ -5936,3 +5936,118 @@ Measured locally on December 8 with synthetic data:
 
 Still unverified on the physical phone: the cause and reproduction of the
 reported 40–60 second delay, real Android launch and notification timing.
+
+## Desktop chat edit after the run started (MEL-901)
+
+A Claude or Codex Desktop chat request edited after its run started used to
+end that edit as not run ("the chat already has the original message").
+Now the edit takes the path a native run's edit takes once its turn ended:
+its own queued follow-up, run after the original ended, delivered once more
+to the same chat under its own ledger row. Its answer replies to the same
+request, so the person sees a second reply. The local edit feedback is
+unchanged (the existing optimistic edit and "running" state, MEL-825).
+
+Reuse evidence: the existing queued follow-up and edit-job lifecycle
+(`editJobText`, `requestFollowupParts`, MEL-825) and the existing one-shot
+chat delivery ledgers (`claude_chat_deliveries`, `codex_chat_deliveries`),
+no new state. Provider behaviour: Claude Code's cross-session messaging
+page (code.claude.com/docs/en/cross-session-messaging, read 2026-12-08,
+undated) says an idle session starts a new turn with the message and a busy
+one reads it between tool calls; AgentNet sends the edit only after the
+original turn ended, and a frame read into a turn it did not start still
+counts as "folded", never an answer. Codex Desktop's queue behaviour is the
+one recorded in `codexchat.go` (MEL-830); not rechecked live for this change.
+A request or original with files is still refused for a chat.
+
+Tests: `TestInputBoundaryOneShotChatEditAfterLastRebuild` (Claude, edit after
+the last preparation: second frame, both edits answered),
+`TestCodexChatEditAfterAnswerDelivered`, `TestChatEditOfFileRequestNotSent`,
+`TestChatFileAfterInputCheckNotSent` (Claude and Codex: a file stored after
+the input boundary is refused in the first delivery's ledger transaction, at
+the retry cap too). Codex review fixes for the prompt boundary:
+`TestInputBoundaryDeviceChainMultilineBracketEdit`,
+`TestInputBoundaryDeviceChainEarlierTaskDeclined`,
+`TestInputBoundaryDeviceChainAttemptDisplaced`,
+`TestNativeLateEditStagesLocalOriginalFile`.
+Live Desktop runs were not made.
+
+## MEL-895 — Copy link from a message (December 8, 2026)
+
+Counterparts: [Telegram Desktop at `a8de5f9`](https://github.com/telegramdesktop/tdesktop/blob/a8de5f928ba68197195e6e752293af39d4db8e6c/Telegram/SourceFiles/history/history_inner_widget.cpp#L3731-L3737)
+adds Copy Link to a right-clicked link's context menu and copies the
+handler's full url (`copyToClipboardText`, [click_handler_types.cpp](https://github.com/telegramdesktop/tdesktop/blob/a8de5f928ba68197195e6e752293af39d4db8e6c/Telegram/SourceFiles/core/click_handler_types.cpp#L455-L475)),
+not the shown label. [Telegram Android at `7606ec2`](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java#L45936)
+`didLongPressLink` shows a popup anchored at the pressed link with Open and
+Copy Link (`R.string.CopyLink`). Slack's right-click Copy link / Open link on
+a message link is the observed counterpart only; its source is closed and was
+not inspected.
+
+Reused: Comic's Base UI menu with a virtual anchor at the pointer (the
+`TextFormatting.tsx` context menu, Shift+right-click keeps the browser's
+menu), the message menu and sheet `Items`, `copyText` with the Android
+clipboard bridge and Copy text's "Copied" / "Couldn’t copy here" toast. The
+link menu sits on the rendered link itself (`Message.links.tsx`), so it
+applies wherever Markdown renders a message: DMs, groups, agent chats,
+topics, replies, agent replies, forwards and read-only rows. Open link is the
+link's own click, so the existing rules (`_blank`, `noopener noreferrer`, the
+host's guarded portable `agentnet://open` navigation) are unchanged. Links
+eligible for both routes are the anchors Markdown actually draws (web, mail,
+portable AgentNet links and safe image links): the actions read them from
+the message's rendered bubble when they open, visible ones only, each
+address once, with the anchor's own exact `href`. Code, mentions (a picture
+nested in a mention draws no link), message references, unrevealed
+spoilers and closed sections draw none, so they offer none; a destination
+with literal `||` markers is offered exactly as its anchor opens it, never
+re-parsed into a partial address. The actions list one Copy link, or each
+link by its shown label ("Copy link: Useful guide"), every choice with its
+exact full address under it. A touch hold on a link uses the message row's
+own hold (`Message.press.ts`: 200 ms deadline, 8 px movement and
+pointercancel end it, the release click is swallowed), so a held link opens
+its menu and never the link, a tap still opens it, and the browser's own
+long-press `contextmenu` neither reopens nor moves the menu. The hold lives
+on the link, so rows without their own gestures (selecting, read-only
+"what they saw") keep it.
+
+| Control | Immediate local feedback | Confirmed / failed | Rendered check |
+| --- | --- | --- | --- |
+| Right-click a message link (desktop, browser) | Open link / Copy link menu with the exact address | — | `TestLongLinkLabelsRendered` |
+| Long-press a message link (touch) | the same menu after 200 ms; release does not open the link; the message sheet does not open | — | `TestLongLinkLabelsRendered` (trusted CDP touch: 700 ms hold, tap, moved hold; normal and selecting rows) |
+| Tap a message link (touch) | the link opens normally; no menu | — | `TestLongLinkLabelsRendered` (trusted CDP touch) |
+| Context-menu key on a focused link | the same menu | — | `TestLongLinkLabelsRendered` |
+| Link menu Copy link | menu closes | "Copied" toast; clipboard holds the full address, not the shortened label; "Couldn’t copy here" on refusal | `TestLongLinkLabelsRendered` |
+| Link menu Open link | menu closes | the link's ordinary, unprevented click | `TestLongLinkLabelsRendered` |
+| Message "…" / sheet Copy link (one per shown link) | menu or sheet closes | "Copied"; exact address of the chosen link; a mention's nested picture and a spoiler-marker destination offer only what the bubble shows | `TestLongLinkLabelsRendered` |
+
+Measured on the committed bundle (synthetic Chromium, captured fixture,
+normal history, 1280 px mouse and 390 px touch): link menu visible 86–144 ms
+(Comic) and 100–121 ms (Office) after right-click or long-press (hold time
+excluded); 93–127 ms after a real Shift+F10 on the focused link (Chromium
+raised `contextmenu` without `shiftKey`, so the Shift bypass applies only to
+Shift+right-click). `TestLongLinkLabelsRendered` runs Comic; Office ran by
+hand with `AGENTNET_PLAYWRIGHT=<playwright-core> AGENTNET_SCREENSHOTS=<dir>
+AGENTNET_TEST_SKINS=office AGENTNET_LONG_LINK_REGRESSION=1 node
+internal/ui/testdata/group_guest_controls_rendered.cjs` (run from
+`internal/ui`). The same test against the previous bundle times out waiting
+for the link menu.
+
+Review fix (same day): before it, the sheet re-parsed the text with masked
+spoilers and offered `https://img.example/secret.png` (hidden in a mention)
+and a fabricated `https://edge.example/a[Hidden`, while the bubble showed
+only `https://edge.example/a||b||c`; a trusted 700 ms CDP touch hold opened
+no menu and opened the link on release (the synthetic `contextmenu` check
+was green). After: both match the drawn anchors, and the hold opens the menu
+with no link opened, in Comic and Office at 390 px.
+
+Not covered by a rendered test: forwards and approved-task text (their
+links are the same drawn anchors the actions read) and a real read-only
+"what they saw" row (the selecting row, which also has no row gestures,
+stands in). Mask-mode previews (Delete confirmation, assign, approvals)
+render text with spoilers masked: marked lexes the masked
+`[edge](https://edge.example/a||b||c)` into the partial autolink
+`https://edge.example/a[Hidden` (checked with marked 18.0.14, not rendered),
+as before this change; such a preview link now also has the link menu. Unverified: the real WebKitGTK and WebView2 desktop shells,
+Android WebView long-press on a device (whether it raises `contextmenu` and
+suppresses the following click), and iOS Safari (no `contextmenu` on
+long-press; its native link menu stays). Absent: the plain-text Classic and
+Zoom skins in agentnet-skins draw their own links and do not have this menu;
+adding it there is agentnet-skins work.
