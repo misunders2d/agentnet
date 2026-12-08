@@ -159,7 +159,7 @@ function OwnerCard({ m, dm, thread, o, names, phase }: Props) {
   };
   const allow = () => act({ do: "accept", id: m.id }, phase === "decide" ? "Allowed once." : "Running it again.");
   const reply = () => {
-    store.setDraft(conv, { ...store.draft(conv), replyTo: m.id });
+    store.setDraft(conv, { ...store.draft(conv), replyTo: m.id, quote: undefined });
     focusComposer(root, conv); // this conversation's field, within the tap; it shows the reply it now carries
   };
   const replyHere = !!conv && (isThreadMsg(m) ? can("reply") : !dm?.frozen);

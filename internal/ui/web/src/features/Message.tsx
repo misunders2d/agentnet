@@ -10,7 +10,8 @@ import { Popover } from "@base-ui/react/popover";
 import { parseCollective } from "../collective-mentions.mjs";
 import { sendID } from "../optimistic.mjs";
 import { localRunningDetail } from "../runningDetail";
-import { maskSpoilers } from "../linkText";
+import { maskSpoilers, previewText } from "../linkText";
+import { quoteOf, splitQuote } from "../reply-quote.mjs";
 import { requestResultText } from "../requestResult";
 import { forwardName, parseForward, type ForwardItem } from "../forwarded.mjs";
 import {
@@ -80,6 +81,10 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const who = whoWrote(m, ctx);
   // Sheets and menus mount on first use: a long conversation keeps none of them around unopened.
   const [sheet, setSheet] = useState<boolean | null>(null);
+  // Text selected in this message when its actions open: offered as Quote (MEL-905).
+  const [picked, setPicked] = useState("");
+  const bubble = useRef<HTMLDivElement>(null);
+  const openSheet = () => { setPicked(selectedQuote(bubble.current, m)); setSheet(true); };
   const [details, setDetails] = useState<boolean | null>(null);
   const [confirm, setConfirm] = useState<boolean | null>(null);
   const [emoji, setEmoji] = useState<boolean | null>(null);
@@ -114,7 +119,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
     assign: !targets && live && ctx.overview?.person?.state === "self" ? () => setAssign(true) : undefined,
     report: !targets && live && !who.mine && m.dir !== "out" ? () => setReport(true) : undefined,
     topic:!targets&&live&&ctx.dm&&ctx.canReply&&!isThreadMsg(m)&&!m.topic&&!m.topic_event?()=>{void store.run(a=>a.changeTopic("create",{conv:ctx.dm!.id,peer:"",id:m.lid||m.id})).then(r=>{if(r)store.setDraft(ctx.conv,{...store.draft(ctx.conv),topic:m.lid||m.id,newTopic:false});});}:undefined,
-    reply: () => store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id }),
+    reply: () => store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote: undefined }),
     copy: () => {
       void copyText(plain(maskSpoilers(shownText(m))), store.host.android).then(ok => store.toast(ok ? "Copied" : "Couldn’t copy here", ok ? "ok" : "error"));
     },
@@ -126,7 +131,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
     remind: () => setRemind(true),
     reminded: !!reminder,
   };
-  const touch = useTouchGestures(() => (readOnly ? undefined : setSheet(true)), can.reply ? acts.reply : null);
+  const touch = useTouchGestures(() => (readOnly ? undefined : openSheet()), can.reply ? acts.reply : null);
   // Rendering mentions depends on author/participant metadata, not unrelated
   // messages or the overview's change counter. Keep text subtrees reusable.
   const mention = useMemo(() => mentionFor(ctx), [ctx.overview?.person, ctx.dm?.guests, ctx.dm?.agents, ctx.dm?.peer, ctx.dm?.members, ctx.names]);
@@ -138,6 +143,8 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const time = useMemo(() => <Meta m={m} who={who} shared={grouped} answered={!!answer} formatTime={formatTime} />, [m, who.mine, who.agent, grouped, !!answer, formatTime]);
   const parent = referenceParent(all,m.quote);
   const quote=!!m.quote;
+  // A reply with a quote: its leading blockquote, while still in the parent, shows in the header.
+  const quoted = useMemo(() => quote && parent && !parent.deleted ? splitQuote(text, quoteSource(parent)) : null, [quote, parent, text]);
   const request=referenceParent(all,m.reply_to);
   const output=isReply(m)||(isThreadMsg(m)&&m.status==="progress")||(!isThreadMsg(m)&&m.verified_agent&&m.kind==="message");
   const link=output&&request&&!adjacent(all,request,m);
@@ -163,7 +170,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   // caption of the last group (send_files_box.cpp), so attachments come first.
   const filesFirst = !m.deleted && !editing && !approved && hasFiles(m);
   const body = (
-    <div data-message-bubble data-part="bubble" tabIndex={(wide || tabStop !== undefined) && (live || attention) && !selecting ? tabStop === false ? -1 : 0 : undefined} role={(wide || tabStop !== undefined) && (live || attention) ? "group" : undefined} aria-label={(wide || tabStop !== undefined) && (live || attention) ? who.name + ", " + formatTime(m.at) : undefined}
+    <div ref={bubble} data-message-bubble data-part="bubble" tabIndex={(wide || tabStop !== undefined) && (live || attention) && !selecting ? tabStop === false ? -1 : 0 : undefined} role={(wide || tabStop !== undefined) && (live || attention) ? "group" : undefined} aria-label={(wide || tabStop !== undefined) && (live || attention) ? who.name + ", " + formatTime(m.at) : undefined}
       className={"relative min-w-0 max-w-full stroke px-3.5 py-2 focus-visible:outline-offset-2 " + shape + editWidth + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
       {wide && (hot || menuOpen) && (live || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} mine={who.mine} menuOpen={menuOpen} onMenuOpen={setMenuOpen} />}
       {last && !who.mine && (
@@ -175,7 +182,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
       {!grouped && m._local && <div className="text-[14px] text-muted" role="status" data-local-send={m._failed ? "stopped" : "waiting"}>{sendFailure(m.state_text, ctx.overview?.role === "admin")?.reason || m.state_text}<LocalSendActions m={m} /></div>}
       {!grouped && !m.deleted && !isThreadMsg(m) && isRequest(m) && m.pid && <p className="mb-1 text-[14px]" data-agent-recipient title={m.pid}>To {mention("agent", m.pid, agentOf(ctx, m.pid) ? agentLabel(agentOf(ctx, m.pid)!, ctx) : "agent")}</p>}
       {!m.deleted && approved && <p className="mb-1 text-[14px] text-muted" data-proposal-provenance>{m.proposal?.edited ? (who.mine ? "You edited and sent this task" : "Edited and sent this task") : (who.mine ? "You approved this task" : "Approved this task")} · suggested by {!isThreadMsg(m) && agentOf(ctx, m.pid) ? agentLabel(agentOf(ctx, m.pid)!, ctx) : "the agent"}</p>}
-      {!compact && quote && <ReplyQuote parent={parent} ctx={ctx} onJump={onJump} />}
+      {!compact && quote && <ReplyQuote parent={parent} fragment={quoted?.quote} ctx={ctx} onJump={onJump} />}
       {filesFirst && <MessageFiles m={m} who={who} className="" />}
       {editing ? <EditBox m={m} ctx={ctx} wide={wide} onDone={() => setEditing(false)} />
         : m.deleted ? <p className="flow-root italic text-muted">{m._change?.status === "pending" ? "Deleting message…" : "Message deleted"}{time}</p>
@@ -188,7 +195,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
             </details>
             <div className="flow-root">{time}</div>
           </> : !compact && forward ? <Forwarded items={forward} ctx={ctx} mention={mention} tail={time} formatTime={formatTime} />
-          : !compact && text ? <Markdown text={text} mention={mention} tail={time} spoilers="reveal" className={filesFirst ? "mt-1.5" : undefined} />
+          : !compact && text ? <Markdown text={quoted ? quoted.rest : text} mention={mention} tail={time} spoilers="reveal" className={filesFirst ? "mt-1.5" : undefined} />
             : null}
       {!filesFirst && !m.deleted && !editing && <MessageFiles m={m} who={who} />}
       {m._change && <p role="status" className="mt-1 text-[14px] text-muted" data-message-change={m._change.status}>
@@ -213,7 +220,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
         onPointerMove={e => { if (wide && !hot) setHot(true); if (!readOnly && !selecting) touch.handlers.onPointerMove(e); }}
         onContextMenu={readOnly || selecting ? undefined : e => {
           if (!inside(e) || (e.target as Element).closest("a[href]")) return;
-          if (live || attention) { e.preventDefault(); setSheet(true); }
+          if (live || attention) { e.preventDefault(); openSheet(); }
         }}>
         {selecting && (
           <span className={"mr-2 grid size-11 shrink-0 place-items-center self-center " + (can.select ? "text-agent-ink" : "text-hairline")} aria-hidden="true">
@@ -237,18 +244,18 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           {!outcomeOnly && <Reactions m={m} ctx={ctx} can={can.react} wide={wide} />}
           {!targets && !m._local && <Under m={m} ctx={ctx} all={all} who={who} status={!!status} answer={answer} onDetails={acts.details} onJump={onJump} />}
           {compact && live && !selecting && <button type="button" className="min-h-11 px-1 text-[14px] underline"
-            aria-label={"Actions for " + requestLabel(m, ctx)} onClick={() => setSheet(true)}>Actions</button>}
+            aria-label={"Actions for " + requestLabel(m, ctx)} onClick={openSheet}>Actions</button>}
           {reminder && !selecting && <ReminderLine r={reminder} m={remindable} />}
           {live && !selecting && <ReminderChangeStatus message={m.id} />}
         </div>
         {!outcomeOnly && !wide && (live || attention) && !selecting && (
-          <button type="button" aria-label={hoverPointer ? "More actions" : "Message actions"} onClick={() => setSheet(true)} className={hoverPointer
+          <button type="button" aria-label={hoverPointer ? "More actions" : "Message actions"} onClick={openSheet} className={hoverPointer
             ? "ml-1 inline-flex min-h-11 shrink-0 self-end items-center rounded-full bg-surface px-2 stroke max-sm:sr-only max-sm:min-h-0 max-sm:focus:not-sr-only max-sm:focus:absolute max-sm:focus:right-2 max-sm:focus:top-0 max-sm:focus:min-h-11 max-sm:focus:px-3 max-sm:focus:stroke"
             : "sr-only focus:not-sr-only focus:absolute focus:right-2 focus:top-0 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-full focus:bg-surface focus:px-3 focus:stroke"}>
             {hoverPointer ? <><span aria-hidden="true" className="max-sm:hidden">•••</span><span className="sm:hidden">More actions</span></> : "Message actions"}
           </button>
         )}
-        {sheet !== null && <ActionSheet open={sheet} onOpenChange={setSheet} m={m} ctx={ctx} can={can} acts={acts} who={who.name} onMoreEmoji={() => setEmoji(true)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} />}
+        {sheet !== null && <ActionSheet open={sheet} onOpenChange={setSheet} m={m} ctx={ctx} can={can} acts={acts} who={who.name} onMoreEmoji={() => setEmoji(true)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} quote={can.reply ? picked : ""} />}
         {emoji !== null && <EmojiDialog open={emoji} onOpenChange={setEmoji} m={m} ctx={ctx} />}
         {details !== null && <DetailsSheet open={details} onOpenChange={setDetails} m={m} ctx={ctx} who={who.name} />}
         {confirm !== null && <DeleteMessage open={confirm} onOpenChange={setConfirm} m={m} ctx={ctx} />}
@@ -307,7 +314,7 @@ export function AgentNeedsHumanTurn({m, ctx, detail}: {m:AnyMsg; ctx:Ctx; detail
       {pending && target_ && <div className="mt-1"><AttentionReplyStatus pending={pending} onRetry={() => store.retryAttentionReply(target_, version)} /></div>}
       {(target_ || reply && asker.mine) && !pending && <button type="button" className="mt-1 inline-flex min-h-11 items-center gap-1 px-1 text-[14px] underline" onClick={() => {
         if (target_) { setAnswer(true); return; }
-        store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id });
+        store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote: undefined });
         focusComposer(root, ctx.conv);
       }}><IconArrowBackUp size={16} aria-hidden="true" />Reply</button>}
     </div>
@@ -353,15 +360,41 @@ function Meta({ m, who, shared, answered, formatTime }: { m: AnyMsg; who: Who; s
   );
 }
 
-function ReplyQuote({ parent, ctx, onJump }: { parent?: AnyMsg; ctx: Ctx; onJump?: (id: string) => void }) {
+// The text a quote must come from: what the message shows, spoilers masked.
+const quoteSource = (m: AnyMsg) => previewText(plain(shownText(m)));
+
+// selectedQuote: the selection made inside this message's bubble, when it is
+// part of the message's own shown text; "" otherwise.
+// The skin renders in a shadow root: Chromium reads its selection there
+// (ShadowRoot.getSelection); WebKit and Firefox expose it as composed ranges.
+function selectedQuote(bubble: HTMLElement | null, m: AnyMsg): string {
+  if (!bubble || m.deleted || typeof window === "undefined") return "";
+  const root = bubble.getRootNode() as (Node & { getSelection?: () => Selection | null });
+  const inside = (a: Node | null, b: Node | null) => !!a && !!b && bubble.contains(a) && bubble.contains(b);
+  for (const sel of [root.getSelection?.(), window.getSelection()]) {
+    if (!sel || sel.isCollapsed || !sel.rangeCount) continue;
+    if (inside(sel.anchorNode, sel.focusNode)) return quoteOf(sel.toString(), quoteSource(m));
+    const composed = (sel as Selection & { getComposedRanges?: (...a: unknown[]) => StaticRange[] }).getComposedRanges;
+    if (typeof composed !== "function" || !(root instanceof ShadowRoot)) continue;
+    let r: StaticRange | undefined;
+    try { r = composed.call(sel, { shadowRoots: [root] })[0]; } catch { try { r = composed.call(sel, root)[0]; } catch { r = undefined; } }
+    if (!r || r.collapsed || !inside(r.startContainer, r.endContainer)) continue;
+    const range = document.createRange();
+    range.setStart(r.startContainer, r.startOffset); range.setEnd(r.endContainer, r.endOffset);
+    return quoteOf(range.toString(), quoteSource(m));
+  }
+  return "";
+}
+
+function ReplyQuote({ parent, fragment, ctx, onJump }: { parent?: AnyMsg; fragment?: string; ctx: Ctx; onJump?: (id: string) => void }) {
   if (!parent) return <p className="mb-1.5 rounded-lg border-l-[3px] border-outline/30 bg-ink/[.05] px-2 py-1 text-[14px] text-muted">Reply to a message not shown here</p>;
   const who = whoWrote(parent, ctx);
   const line = parent.deleted ? "Message deleted" : plain(maskSpoilers(shownText(parent))).split("\n")[0] || "Files";
   return (
-    <button type="button" onClick={(e) => { e.stopPropagation(); onJump?.(parent.id); }}
+    <button type="button" data-reply-quote={fragment ? "fragment" : "message"} onClick={(e) => { e.stopPropagation(); onJump?.(parent.id); }}
       className="mb-1.5 block w-full min-w-0 rounded-lg border-l-[3px] border-agent-ink/60 bg-ink/[.05] px-2 py-1 text-left text-[14px] leading-snug hover:bg-ink/[.08]">
       <span className="block font-bold text-agent-ink">{who.name}</span>
-      <span className="line-clamp-2 text-text-2 [overflow-wrap:anywhere]">{line}</span>
+      <span className="line-clamp-2 whitespace-pre-line text-text-2 [overflow-wrap:anywhere]">{fragment || line}</span>
     </button>
   );
 }

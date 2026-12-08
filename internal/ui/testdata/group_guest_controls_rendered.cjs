@@ -107,6 +107,16 @@ if(variant.startsWith('composer-followup-q1')){
  fixture.followupFailed=true;
  if(variant.endsWith('-dm')){fixture.thread.kind='dm';fixture.thread.peer=fixture.thread.members[1];fixture.thread.members=[];Object.assign(fixture.overview.dms[0],{kind:'dm',peer:fixture.thread.peer});}
 }
+if(variant.startsWith('reply-quote-')){
+ // MEL-905: a reply quoting part of a message, a stale quote, and a source with a spoiler.
+ fixture.overview.group_invitations=[];fixture.thread.guests=[];
+ const src='9'.repeat(32),me=fixture.overview.me.address;
+ fixture.thread.messages.push(
+  {id:src,lid:src,from:'brin/desktop',dir:'in',kind:'message',body:'First we **drain the relay**, then restart it.\\n\\nCheck ||secret word|| after.',at:'2026-10-05T10:01:00Z',can:['react']},
+  {id:'quoted-reply',lid:'quoted-reply',from:me,dir:'out',kind:'message',body:'> drain the relay, then restart\\n\\nWhich relay?',reply_to:src,quote:src,at:'2026-10-05T10:02:00Z',state:'delivered'},
+  {id:'stale-quote',lid:'stale-quote',from:me,dir:'out',kind:'message',body:'> words the parent never had\\n\\nStill an ordinary blockquote',reply_to:src,quote:src,at:'2026-10-05T10:03:00Z',state:'delivered'});
+ if(variant.endsWith('-dm')){fixture.thread.kind='dm';fixture.thread.peer=fixture.thread.members[1];fixture.thread.members=[];Object.assign(fixture.overview.dms[0],{kind:'dm',peer:fixture.thread.peer});}
+}
 if(variant.startsWith('reply-agent-tag-')){
  const myKey='aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa',hostKey='bbbbbbbb-bbbbbbbb-bbbbbbbb-bbbbbbbb';
  const me=fixture.overview.me, host=fixture.thread.members[1], pid='reply-agent', agentID='a'.repeat(32);
@@ -542,6 +552,74 @@ const server=http.createServer((req,res)=>{if(req.url==='/native-result'&&req.me
   for(const skin of (process.env.AGENTNET_TEST_SKINS||'comic').split(','))for(const width of (process.env.AGENTNET_GUEST_INLINE==='1'?[1024,1279,390]:[1280,390])){
   const openCase=async (variant,platform)=>{const phone=width===390;const context=await browser.newContext({viewport:{width,height:900},isMobile:phone,hasTouch:phone,reducedMotion:process.env.AGENTNET_GUI_INVITE_LABELS==='1'?'no-preference':'reduce'});await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());if(platform)await context.addInitScript(p=>Object.defineProperty(navigator,'platform',{get:()=>p}),platform);const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(skin+': '+e.stack));if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1')page.on('console',m=>{if(m.type()==='error')errors.push(skin+': '+m.text());});if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1'){page.on('response',r=>{if(r.status()>=400)errors.push(skin+': HTTP '+r.status()+' '+r.url());});page.on('requestfailed',r=>errors.push(skin+': '+r.url()+' '+r.failure()?.errorText));}await page.goto(origin+'/?skin='+skin+'&case='+variant);try{await page.waitForFunction(()=>window.ready);}catch(e){console.error(JSON.stringify({skin,width,variant,errors,text:await page.locator('body').innerText()}));throw e;}if(variant.startsWith('v32-direct-')||variant==='completion'||variant==='direct-files'||variant==='device-oks'||variant.startsWith('delivery-')||variant.startsWith('decline-invite-'))return {page,context};await page.evaluate(()=>openGroup());if(variant.startsWith('guest-events-')){await page.getByRole('log',{name:'Messages',exact:true}).waitFor();return {page,context};}try{await page.getByText(variant==='oks'?'Main flow conversation':'Selected warehouse context',{exact:false}).first().waitFor();}catch(e){console.error(JSON.stringify({errors,text:await page.locator('#skin').evaluate(e=>e.shadowRoot.innerText||e.shadowRoot.textContent)}));throw e;}return {page,context};};
 
+if(process.env.AGENTNET_REPLY_QUOTE==='1'){
+ for(const room of ['group','dm']){
+  const {page,context}=await openCase('reply-quote-'+room);
+  try{
+   const src='9'.repeat(32),form=page.locator('[data-part=composer]'),field=form.locator('textarea'),send=form.locator('[data-part=send]');
+   const row=id=>page.locator('[data-mid="'+id+'"]');
+   // The sent reply shows the quoted words in its header, not the parent's first line.
+   const header=row('quoted-reply').locator('[data-reply-quote]');
+   assert.equal(await header.getAttribute('data-reply-quote'),'fragment');
+   assert.equal((await header.innerText()).includes('drain the relay, then restart'),true);
+   assert.equal(await row('quoted-reply').locator('blockquote').count(),0,'lifted quote is not repeated in the body');
+   // A quote no longer in the parent stays an ordinary blockquote; the header names the parent.
+   assert.equal(await row('stale-quote').locator('[data-reply-quote]').getAttribute('data-reply-quote'),'message');
+   assert.equal(await row('stale-quote').locator('blockquote').count(),1);
+   const select=async(text,to=text)=>{await page.evaluate(({src,text,to})=>{
+    const host=document.querySelector('#skin').shadowRoot,bubble=host.querySelector('[data-mid="'+src+'"] [data-message-bubble]');
+    const find=t=>{const walker=document.createTreeWalker(bubble,NodeFilter.SHOW_TEXT);let n;while((n=walker.nextNode())&&!n.data.includes(t)){}if(!n)throw Error('text not rendered: '+t);return n;};
+    const a=find(text),b=find(to);document.getSelection().setBaseAndExtent(a,a.data.indexOf(text),b,b.data.indexOf(to)+to.length);
+   },{src,text,to});};
+   const actions=async()=>{
+    if(width===390){const b=row(src).getByRole('button',{name:/^(Message|More) actions$/});await b.focus();await b.press('Enter');}
+    else{
+     // Right-click on the selected words, as a person does (a click outside a selection clears it).
+     const r=await page.evaluate(()=>{const b=document.getSelection().getRangeAt(0).getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};});
+     await page.mouse.click(r.x,r.y,{button:'right'});
+    }
+    return page.getByRole('dialog');
+   };
+   // Masked spoiler text is not even rendered; a revealed spoiler is never offered as a quote.
+   assert.equal(await row(src).getByText('secret word').count(),0);
+   await row(src).getByRole('button',{name:'[Hidden text]'}).click();
+   await row(src).getByText('secret word').waitFor();
+   await select('Check','after.');
+   let sheet=await actions();
+   await sheet.getByRole('button',{name:'Reply',exact:true}).waitFor();
+   assert.equal(await sheet.getByRole('button',{name:'Quote',exact:true}).count(),0);
+   await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});
+   // Select part of the message, open its actions, Quote.
+   await select('drain the relay');
+   sheet=await actions();
+   const chip=form.getByText('drain the relay',{exact:true});
+   const start=performance.now();
+   await sheet.getByRole('button',{name:'Quote',exact:true}).click();
+   await chip.waitFor({timeout:1100});
+   const feedback=Math.round(performance.now()-start);
+   assert(feedback<1100,'quote local feedback took '+feedback+' ms');
+   assert.equal(await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/dm/send').length),0,'choosing Quote never sends');
+   const shot=path.join(evidence,skin+'-reply-quote-'+room+'-'+width+'.png');await page.screenshot({path:shot});shots.push(shot);
+   await field.fill('Which relay?');
+   await send.click();
+   await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/dm/send'));
+   const sent=await page.evaluate(()=>fixture.requests.find(r=>r.path==='/api/dm/send').body);
+   assert.equal(sent.body,'> drain the relay\n\nWhich relay?');
+   assert.equal(sent.reply_to,src);assert.equal(sent.quote,src);
+   // The pending copy already shows the quote in its header.
+   await page.locator('[data-reply-quote=fragment]').filter({hasText:/^.*drain the relay$/s}).first().waitFor({timeout:1100});
+   // An ordinary Reply afterwards carries no quote.
+   await page.evaluate(()=>{fixture.requests.length=0;});
+   if(width===390){sheet=await actions();await sheet.getByRole('button',{name:'Reply',exact:true}).click();}
+   else{await row(src).hover();await row(src).getByRole('button',{name:'Reply',exact:true}).click();}
+   await field.fill('Plain reply');await send.click();
+   await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/dm/send'));
+   assert.equal(await page.evaluate(()=>fixture.requests.find(r=>r.path==='/api/dm/send').body.body),'Plain reply');
+   console.log('reply quote rendered PASS',skin,room,width,feedback);
+  }finally{await context.close();}
+ }
+ continue;
+}
 if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
  for(const room of ['group','dm']){
   const {page,context}=await openCase('reply-agent-tag-'+room);

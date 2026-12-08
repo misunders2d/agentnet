@@ -10,7 +10,7 @@ import { flushSync } from "react-dom";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import {
-  IconArrowBackUp, IconCopy, IconDots, IconPencil, IconTrash, IconInfoCircle, IconMoodSmile, IconSquareCheck,
+  IconArrowBackUp, IconCopy, IconQuote, IconDots, IconPencil, IconTrash, IconInfoCircle, IconMoodSmile, IconSquareCheck,
   IconChecks, IconCheck, IconClock, IconAlertTriangle, IconChevronDown, IconAlarm, IconFlag,
 } from "@tabler/icons-react";
 import { useApp } from "../context";
@@ -107,8 +107,9 @@ function Items({ can, acts, m, render }: { can: Can; acts: Acts; m: AnyMsg; rend
 
 // ---- phones: the long-press sheet ----------------------------------------------------
 
-export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMoreEmoji, title }: {
+export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMoreEmoji, title, quote }: {
   open: boolean; onOpenChange: (o: boolean) => void; m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; who: string; onMoreEmoji: () => void; title?: string;
+  quote?: string; // text selected in this message, checked against its shown text (MEL-905)
 }) {
   const { root } = useOwned();
   const close = (fn: () => void) => () => { onOpenChange(false); fn(); };
@@ -116,6 +117,14 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
   // its keyboard only for a focus() in the tap's own handler): the sheet
   // lets go of the app first, then the field takes the focus.
   const reply = () => { flushSync(() => onOpenChange(false)); acts.reply(); focusComposer(root, ctx.conv); };
+  // Quote: a reply to this message that carries the selected words, as Telegram's "Reply with quote".
+  const store = useApp();
+  const quoteReply = () => {
+    flushSync(() => onOpenChange(false));
+    store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote: { to: m.id, text: quote! } });
+    window.getSelection()?.removeAllRanges();
+    focusComposer(root, ctx.conv);
+  };
   const react = useReact(m, ctx);
   const mine = useReactionView(m, ctx).list.filter((r) => r.mine).map((r) => r.emoji);
   const snippet = plain(maskSpoilers(shownText(m))).split("\n")[0];
@@ -128,6 +137,7 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
         </div>
       )}
       <div className="flex flex-col">
+        {can.reply && quote && <SheetItem icon={<IconQuote size={22} />} label="Quote" onClick={quoteReply} />}
         {can.reply && <SheetItem icon={<IconArrowBackUp size={22} />} label="Reply" onClick={reply} />}
         <Items can={can} acts={{ ...acts, copy: close(acts.copy), unread: acts.unread && close(acts.unread), unreadFrom: acts.unreadFrom && close(acts.unreadFrom), edit: close(acts.edit), del: close(acts.del), details: close(acts.details), select: acts.select && close(acts.select), remind: acts.remind && close(acts.remind), topic: acts.topic && close(acts.topic), assign: acts.assign && close(acts.assign) }} m={m}
           render={(icon, label, onClick, danger) => <SheetItem key={label} icon={icon} label={label} onClick={onClick} danger={danger} />} />
