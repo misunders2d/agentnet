@@ -22,6 +22,8 @@ func TestReceiveBacklogInPages(t *testing.T) {
 		n = v
 	}
 	w := newWorld(t, "")
+	// Alice drives the outbox without a daemon in this fixture.
+	w.alice.Logf = t.Logf
 	persons(t, w.alice, w.bob)
 	stopBob := runAgent(t, w.bob)
 	conv := newDM(t, w.alice, w.bob)
@@ -52,6 +54,7 @@ func TestReceiveBacklogInPages(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
+			logBacklogSendState(t, w.alice, conv, w.bob.Address)
 			t.Fatalf("%d still not at the relay", waiting)
 		}
 		w.alice.postOutboxBackground()
@@ -95,9 +98,39 @@ func TestReceiveBacklogInPages(t *testing.T) {
 			t.Fatalf("order changed at %d", i)
 		}
 	}
+	lastUnacked := -1
 	eventually(t, "every copy acknowledged to the relay", func() bool {
 		var unacked int
 		w.bob.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE conv=? AND acked=0`, conv).Scan(&unacked)
+		if unacked != lastUnacked {
+			t.Logf("backlog acknowledgement after %s: %d pending", time.Since(started).Round(time.Millisecond), unacked)
+			lastUnacked = unacked
+		}
 		return unacked == 0
 	})
+}
+
+func logBacklogSendState(t *testing.T, a *Agent, conv, recipient string) {
+	t.Helper()
+	rows, err := a.store.db.Query(`SELECT 'schedule', state, count(*), coalesce(min(nullif(diagnostic,'')),'')
+		FROM scheduled_sends WHERE conv=? AND immediate=1 GROUP BY state
+		UNION ALL SELECT 'outbox', state, count(*), coalesce(min(nullif(error,'')),'')
+		FROM outbox WHERE recipient=? GROUP BY state`, conv, recipient)
+	if err != nil {
+		t.Logf("backlog state unavailable: %v", err)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kind, state, cause string
+		var n int
+		if err := rows.Scan(&kind, &state, &n, &cause); err != nil {
+			t.Logf("backlog state unavailable: %v", err)
+			return
+		}
+		t.Logf("backlog %s %s: %d, example error %q", kind, state, n, cause)
+	}
+	if err := rows.Err(); err != nil {
+		t.Logf("backlog state incomplete: %v", err)
+	}
 }
