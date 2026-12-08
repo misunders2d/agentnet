@@ -28,7 +28,7 @@ func TestAndroidRequestFollowupAttemptPublicEndpoint(t *testing.T) {
 		}
 		data, _ := io.ReadAll(r.Body)
 		r.Body.Close()
-		if r.StatusCode != 409 || !strings.Contains(string(data), "retain its send ID") {
+		if r.StatusCode != 409 || !strings.Contains(string(data), "could not be prepared") || strings.Contains(string(data), " ID") {
 			t.Fatal(r.StatusCode, string(data))
 		}
 	}

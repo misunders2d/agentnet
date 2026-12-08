@@ -296,8 +296,30 @@ const restarted=new Engine({store:a.store,base:a.base,fetch});Object.assign(rest
  await phone.post(saved);if(phone.outboxPass)await phone.outboxPass;check((await phone.store.get('outbox',id)).state==='waiting','unsupported receiver retains a queued waiting correction, never an ordinary request');
  await caps(host,[wire.CapEnv2,wire.CapPerson,wire.CapRoom,wire.CapRequestFollowup]);await phone.followupDeliveryGate(saved);checks++;
  check((await phone.queueRequestFollowup({ref,id,body:'Use English instead',files})).includes('already queued')&&(await phone.store.get('outbox',id)).envelope===saved.envelope,'identical retry retains one exact sealed correction');
- await assert.rejects(()=>phone.queueRequestFollowup({ref,id,body:'Do different work',files}),/different follow-up/);checks++;
+ await assert.rejects(()=>phone.queueRequestFollowup({ref,id,body:'Do different work',files}),/already sent with different words/);checks++;
  await assert.rejects(()=>phone.queueRequestFollowup({ref,id,body:'Use English instead',files:[{name:'terms.md',size:1,bytes:new Uint8Array([1])}]}),/different saved attachments/);checks++;
+ // MEL-906: a picture alone is a whole correction to the real original. Its
+ // sealed copy opens to the picture's own bytes for the host; a retry with
+ // the same words, however padded, stays one; and a reply to the agent's
+ // answer to it follows the chain back to the original request.
+ {const pic=new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,7,7,7]),picFiles=[{name:'pasted-picture.png',bytes:pic,size:pic.length}],picID=wire.newID();
+  await assert.rejects(()=>phone.queueRequestFollowup({ref,id:wire.newID(),body:' \n',files:[]}),/Write a message or add a file/);checks++;
+  const picNote=await phone.queueRequestFollowup({ref,id:picID,body:' \n',files:picFiles});
+  const picSaved=await phone.store.get('outbox',picID),picOpened=await wire.open(picSaved.envelope,host.keys,host.address,phone.pub);
+  check(picNote.includes('queued')&&picOpened.body===''&&picOpened.followup.id===oid&&picOpened.followup.fingerprint===owner.fp&&picOpened.to===host.address&&picOpened.reply_to===oid,'picture-only correction binds the real original request and host');
+  const got=await wire.decryptFile(picSaved.files[0].ct,picOpened.attachments[0],host.keys);
+  check(picOpened.attachments.length===1&&picOpened.attachments[0].name==='pasted-picture.png'&&picOpened.attachments[0].sha256===wire.hex(await wire.sha256(pic))&&wire.hex(new Uint8Array(got))===wire.hex(pic),'picture-only correction carries the picture\'s exact bytes to the host');
+  check((await phone.queueRequestFollowup({ref,id:picID,body:'',files:picFiles})).includes('already queued')&&(await phone.store.get('outbox',picID)).envelope===picSaved.envelope,'picture-only retry stays one sealed correction');
+  const chainRef={id:picID,fingerprint:phone.fp},chainID=wire.newID();
+  const chainNote=await phone.queueRequestFollowup({ref:chainRef,id:chainID,body:'  Crop it tighter  ',files:[]});
+  const chainSaved=await phone.store.get('outbox',chainID),chainOpened=await wire.open(chainSaved.envelope,host.keys,host.address,phone.pub);
+  check(chainNote.includes('queued')&&chainOpened.body==='Crop it tighter'&&chainOpened.followup.id===oid&&chainOpened.followup.fingerprint===owner.fp&&chainOpened.reply_to===picID,'a reply to the picture-only correction\'s answer follows the chain to the original');
+  check((await phone.queueRequestFollowup({ref:chainRef,id:chainID,body:'Crop it tighter\n',files:[]})).includes('already queued')&&(await phone.store.get('outbox',chainID)).envelope===chainSaved.envelope,'a retry with the same words, padded differently, stays one correction');
+  await assert.rejects(()=>phone.queueRequestFollowup({ref:chainRef,id:chainID,body:'Crop it wider',files:[]}),/already sent with different words/);checks++;
+  const erasedPic=wire.newID();await phone.queueRequestFollowup({ref,id:erasedPic,body:'',files:picFiles});
+  await phone.store.write([{s:'outbox',k:erasedPic,v:{...(await phone.store.get('outbox',erasedPic)),attachments:[]}}]);
+  await assert.rejects(()=>phone.queueRequestFollowup({ref:{id:erasedPic,fingerprint:phone.fp},id:wire.newID(),body:'Next',files:[]}),/exact human request and original target are unavailable/);checks++;
+ }
  await receive(saved.envelope,host);check((await host.store.get('inbox',id)).followup.id===oid,'signed received correction retains explicit intent');
  await drain(phone,owner);const history=(await copies(phone)).find(r=>wire.parseDeviceHistory(r.body).item.id===id);check(!!history,'new correction gets onward inert history');await receiveHistory(history.envelope,owner);
  check((await owner.store.get('inbox',id)).followup.id===oid&&(await owner.store.get('inbox',id)).replica,'onward copy retains provenance without executing work');
@@ -315,7 +337,7 @@ const restarted=new Engine({store:a.store,base:a.base,fetch});Object.assign(rest
  check((await phone.store.get('outbox',strictID)).state==='waiting'&&(await phone.store.get('outbox',strictID)).envelope===strictSaved.envelope,'flw1 reader keeps exact strict ciphertext waiting');
  await caps(host,[wire.CapEnv2,wire.CapPerson,wire.CapRoom,wire.CapRequestSteer]);await phone.followupDeliveryGate(strictSaved);
  check((await phone.api('/api/request/followup',{ref,id:strictID,body:strictBody,attempt:3,files})).note.includes('already sent')&&(await phone.store.get('outbox',strictID)).envelope===strictSaved.envelope,'strict uncertain retry retains ID/body/ref/attempt/ciphertext');
- await assert.rejects(()=>phone.api('/api/request/followup',{ref,id:strictID,body:strictBody,attempt:4,files:[]}),/different follow-up/);checks++;
+ await assert.rejects(()=>phone.api('/api/request/followup',{ref,id:strictID,body:strictBody,attempt:4,files:[]}),/already sent with different words/);checks++;
  {const lateID=wire.newID(),late=await phone.api('/api/request/followup',{ref,id:lateID,body:strictBody,attempt:4,files:[]});const saved=await phone.store.get('outbox',lateID);check(late.note.includes('next message')&&saved&&!saved.followup?.attempt,'a correction whose run ended goes as the next turn, never a dead end');check((await phone.api('/api/request/followup',{ref,id:lateID,body:strictBody,attempt:4,files:[]})).note.includes('already queued'),'late correction retry is idempotent');}
  await phone.post({...strictSaved,state:'queued'});if(phone.outboxPass)await phone.outboxPass;
  check((await phone.store.get('outbox',strictID)).envelope===strictSaved.envelope&&posts.some(raw=>wire.parseEnvelope(raw).id===strictID),'flw2 upgrade releases same signed ciphertext');

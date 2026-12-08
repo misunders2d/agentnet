@@ -111,6 +111,21 @@ func (l *Live) DiscardFiles(ids []string) {
 	}
 }
 
+// stagedGone is the refusal for a send naming a file no longer staged here.
+const stagedGone = "A file to send is no longer with AgentNet on this computer (it restarted, or an hour passed): send again to hand it over again."
+
+// noneStaged is true when no id names a file still waiting here.
+func (l *Live) noneStaged(ids []string) bool {
+	l.staged.mu.Lock()
+	defer l.staged.mu.Unlock()
+	for _, id := range ids {
+		if _, ok := l.staged.files[id]; ok {
+			return false
+		}
+	}
+	return true
+}
+
 // takeStaged hands over the staged files ids name, and the cleanup that
 // removes them (whatever the send did). A send takes every file it names,
 // even when one of them is gone: those found are removed with the refusal,
@@ -138,7 +153,7 @@ func (l *Live) takeStaged(ids []string) ([]client.OutgoingFile, func(), error) {
 	}
 	if missing {
 		cleanup()
-		return nil, nil, Refuse("A file to send is no longer with AgentNet on this computer (it restarted, or an hour passed): send again to hand it over again.")
+		return nil, nil, Refuse(stagedGone)
 	}
 	return out, cleanup, nil
 }

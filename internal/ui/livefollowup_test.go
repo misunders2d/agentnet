@@ -1,0 +1,150 @@
+package ui
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/misunders2d/agentnet/internal/client"
+	"github.com/misunders2d/agentnet/internal/envelope"
+	"github.com/misunders2d/agentnet/internal/protocol"
+	"github.com/misunders2d/agentnet/internal/testhub"
+)
+
+// MEL-906: a reply to an agent's request with only a pasted picture is a
+// whole follow-up on the page's (and Android's) own AgentNet. When the
+// answer to that send is lost, the Android send journal resubmits the exact
+// request with the stage handles the first send already took: it is the same
+// one follow-up, its words and request cannot change under the send ID, and
+// the host holds the picture's own bytes once.
+func TestLiveRequestFollowupFilesOnlyLostResponse(t *testing.T) {
+	t.Setenv("AGENTNET_NOTIFY", "off")
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	dir := filepath.Join(t.TempDir(), "hub")
+	testhub.Start(t, dir, "127.0.0.1:0", "")
+	alice, err := client.Join(ctx, filepath.Join(t.TempDir(), "alice"), testhub.BootstrapCode(t, dir), "laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { alice.Close() })
+	code, err := alice.Invite(ctx, "bob", time.Hour, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := client.Join(ctx, filepath.Join(t.TempDir(), "bob"), code, "phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { bob.Close() })
+	runDaemon(t, alice)
+	runDaemon(t, bob)
+	pa, pb := NewLive(alice), NewLive(bob)
+	eventually := func(what string, cond func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(20 * time.Second); !cond(); time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+		}
+	}
+	if _, _, err := pa.CreatePerson("Alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := pb.CreatePerson("Bob"); err != nil {
+		t.Fatal(err)
+	}
+	var conv string
+	eventually("bob's DM with alice", func() bool { conv, err = pb.NewDM(alice.Address); return err == nil })
+	inv, err := pb.InviteAgent(AgentInvite{Conv: conv, Host: alice.Address})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually("the invitation at alice", func() bool { d, e := pa.DM(conv); return e == nil && len(d.Agents) == 1 })
+	if _, err := pa.DecideAgent(inv.PID, true); err != nil {
+		t.Fatal(err)
+	}
+	eventually("active on bob's page", func() bool {
+		d, e := pb.DM(conv)
+		return e == nil && len(d.Agents) == 1 && d.Agents[0].State == "active" && d.Agents[0].CanAsk
+	})
+	asked, err := pb.AskAgent(AgentAsk{PID: inv.PID, Body: "Write the contribution margin document"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := envelope.Ref{ID: asked.LID, Fingerprint: bob.Self().Fingerprint()}
+	picture := []byte("\x89PNG\r\n\x1a\nphone screenshot")
+	stage := func() string {
+		t.Helper()
+		id, err := pb.StageFile("pasted-picture.png", bytes.NewReader(picture))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	d := RequestFollowupDraft{Conv: conv, Ref: ref, ID: protocol.NewID(), Body: " \n", Files: []string{stage()}}
+	if note, err := pb.RequestFollowup(d); err != nil || !strings.Contains(note, "queued") {
+		t.Fatal("a picture-only reply was refused:", note, err)
+	}
+	// The answer was lost: the journal resubmits the same request, whose
+	// stage handle the first send took, here and after a restart.
+	for _, l := range []*Live{pb, NewLive(bob)} {
+		if note, err := l.RequestFollowup(d); err != nil || !strings.Contains(note, "already queued") {
+			t.Fatal("lost-response retry was not the same follow-up:", note, err)
+		}
+	}
+	// Under that send ID, neither the words nor the file count can change,
+	// and a send ID nothing was admitted under still asks for the file again.
+	for _, bad := range []RequestFollowupDraft{
+		{Conv: conv, Ref: ref, ID: d.ID, Body: "Different words", Files: d.Files},
+		{Conv: conv, Ref: ref, ID: d.ID, Body: d.Body, Files: []string{d.Files[0], protocol.NewID()}},
+		{Conv: conv, Ref: ref, ID: protocol.NewID(), Body: d.Body, Files: d.Files},
+	} {
+		if _, err := pb.RequestFollowup(bad); !errors.Is(err, ErrRefused) {
+			t.Fatalf("retry %+v: %v", bad, err)
+		}
+	}
+	if _, err := pb.RequestFollowup(RequestFollowupDraft{Conv: conv, Ref: ref, ID: protocol.NewID(), Body: "x", Files: []string{protocol.NewID()}}); err == nil || !strings.Contains(err.Error(), "no longer with AgentNet") {
+		t.Fatal("an unknown stage must still ask for the file again:", err)
+	}
+	// A retry that hands the same bytes over again stays one follow-up too.
+	retry := d
+	retry.Files = []string{stage()}
+	if note, err := pb.RequestFollowup(retry); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("same bytes under a new stage were not the same follow-up:", note, err)
+	}
+	var got DMMessage
+	eventually("the follow-up at alice", func() bool {
+		v, e := pa.DM(conv)
+		if e != nil {
+			return false
+		}
+		n := 0
+		for _, m := range v.Messages {
+			if m.LID == d.ID {
+				got, n = m, n+1
+			}
+		}
+		if n > 1 {
+			t.Fatalf("the follow-up arrived %d times", n)
+		}
+		return n == 1
+	})
+	if got.Body != "" && strings.TrimSpace(got.Body) != "" || len(got.Attachments) != 1 || got.Attachments[0].Name != "pasted-picture.png" {
+		t.Fatalf("the follow-up as alice holds it: %+v", got)
+	}
+	r, _, err := pa.OpenFile(ctx, "in", got.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, _ := io.ReadAll(r)
+	r.Close()
+	if !bytes.Equal(held, picture) {
+		t.Fatalf("alice holds %q, not the picture", held)
+	}
+}

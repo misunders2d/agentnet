@@ -719,6 +719,17 @@ local named Codex revision during an active turn while a newly shared topic file
 would block staging. A text edit goes to the exact turn independently of a
 context refresh.
 `TestEditFollowsUpCompletedRequest` exercises the direct worker path.
+MEL-906: a reply to an agent's answer with only a picture or file is a whole
+follow-up, as in Telegram, where a photo needs no caption. `TestRequestFollowupFilesOnly`
+(queued run reads the picture's own bytes at its prompt path; a retry stays
+one job; a reply to that answer follows the chain to the original),
+`TestNativeRequestFollowupFilesOnly` (the same into a running native turn),
+`TestLiveRequestFollowupFilesOnlyLostResponse` (the Android journal's
+resubmission of consumed stage handles is the same one follow-up; words and
+file count cannot change under its send ID) and the browser engine's
+direct-history check (sealed picture bytes, trimmed-once retry, chain) cover
+it. Failure words no longer name a send ID; the stopped bubble shows them as
+given and was not re-rendered for this change.
 Antigravity steers over ACP like Pi, Claude and Codex (docs/revival/M4.md);
 `TestAgyACP*` cover an edit reaching agy's running turn with one answer,
 a correction refused while agy waits, a lost process, permission denial and

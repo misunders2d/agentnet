@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/misunders2d/agentnet/internal/client"
@@ -20,16 +21,38 @@ type RequestFollowupDraft struct {
 }
 
 func (l *Live) RequestFollowup(d RequestFollowupDraft) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
+	defer cancel()
+	x := client.RequestFollowup{Attempt: d.Attempt, Conv: d.Conv, Ref: d.Ref, ID: d.ID, Body: d.Body}
+	// A retry after a lost answer names stage handles this send already took
+	// (the Android send journal resubmits its exact request, MEL-906). Only
+	// the follow-up admitted under this send ID, with the same words, request
+	// and file count, answers it; nothing is sent again.
+	if len(d.Files) > 0 && l.noneStaged(d.Files) {
+		if d.PreviewFile != "" { // a preview staged for this lost send goes too
+			_, discard := l.takeYouTubePreview(d.PreviewFile)
+			discard()
+		}
+		x.Retained, x.PreviewNamed = len(d.Files), d.PreviewFile != ""
+		note, err := l.a.QueueRequestFollowup(ctx, x)
+		if errors.Is(err, client.ErrFollowupNotAdmitted) {
+			return "", Refuse(stagedGone)
+		}
+		if err != nil {
+			return "", Refuse(sentence(err))
+		}
+		return note, nil
+	}
 	files, cleanup, err := l.takeStaged(d.Files)
 	if err != nil {
 		return "", err
 	}
 	defer cleanup()
+	named := len(files)
 	files, discard := l.withYouTubePreview(files, d.PreviewFile)
 	defer discard()
-	ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
-	defer cancel()
-	note, err := l.a.QueueRequestFollowup(ctx, client.RequestFollowup{Attempt: d.Attempt, Conv: d.Conv, Ref: d.Ref, ID: d.ID, Body: d.Body, Files: files})
+	x.Files, x.PreviewNamed = files, d.PreviewFile != "" && len(files) == named
+	note, err := l.a.QueueRequestFollowup(ctx, x)
 	if err != nil {
 		return "", Refuse(sentence(err))
 	}
