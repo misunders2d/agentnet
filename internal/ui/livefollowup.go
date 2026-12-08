@@ -2,8 +2,10 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 
 	"github.com/misunders2d/agentnet/internal/client"
 	"github.com/misunders2d/agentnet/internal/envelope"
@@ -20,20 +22,63 @@ type RequestFollowupDraft struct {
 	PreviewFile string `json:"preview_file,omitempty"`
 }
 
+// followupFlights holds each follow-up send while it is admitted: a retry of
+// the same send ID (a lost answer resubmitted) waits for it instead of racing
+// it for the staged files it already took.
+type followupFlights struct {
+	mu sync.Mutex
+	m  map[string]*followupFlight
+}
+
+type followupFlight struct {
+	draft   string // the exact request, as submitted
+	done    chan struct{}
+	waiting int // retries waiting for it
+	note    string
+	err     error
+}
+
 func (l *Live) RequestFollowup(d RequestFollowupDraft) (string, error) {
+	raw, _ := json.Marshal(d)
+	for {
+		l.followups.mu.Lock()
+		f := l.followups.m[d.ID]
+		if f == nil {
+			if l.followups.m == nil {
+				l.followups.m = map[string]*followupFlight{}
+			}
+			f = &followupFlight{draft: string(raw), done: make(chan struct{})}
+			l.followups.m[d.ID] = f
+			l.followups.mu.Unlock()
+			f.note, f.err = l.requestFollowup(d)
+			l.followups.mu.Lock()
+			delete(l.followups.m, d.ID)
+			l.followups.mu.Unlock()
+			close(f.done)
+			return f.note, f.err
+		}
+		f.waiting++
+		l.followups.mu.Unlock()
+		<-f.done
+		if f.draft == string(raw) {
+			// The same request: its answer is the first one's, never a second
+			// send nor a refusal for files that send took.
+			return f.note, f.err
+		}
+	}
+}
+
+func (l *Live) requestFollowup(d RequestFollowupDraft) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
 	defer cancel()
-	x := client.RequestFollowup{Attempt: d.Attempt, Conv: d.Conv, Ref: d.Ref, ID: d.ID, Body: d.Body}
+	x := client.RequestFollowup{Attempt: d.Attempt, Conv: d.Conv, Ref: d.Ref, ID: d.ID, Body: d.Body, Stages: d.Files, Preview: d.PreviewFile}
 	// A retry after a lost answer names stage handles this send already took
 	// (the Android send journal resubmits its exact request, MEL-906). Only
-	// the follow-up admitted under this send ID, with the same words, request
-	// and file count, answers it; nothing is sent again.
-	if len(d.Files) > 0 && l.noneStaged(d.Files) {
-		if d.PreviewFile != "" { // a preview staged for this lost send goes too
-			_, discard := l.takeYouTubePreview(d.PreviewFile)
-			discard()
-		}
-		x.Retained, x.PreviewNamed = len(d.Files), d.PreviewFile != ""
+	// the follow-up admitted under this send ID with the same words, request,
+	// attempt, ordered stage handles and preview handle answers it; nothing
+	// is sent again. Its preview was taken at admission too.
+	if len(d.Files) > 0 && l.noneStaged(append([]string{d.PreviewFile}, d.Files...)) {
+		x.Replay = true
 		note, err := l.a.QueueRequestFollowup(ctx, x)
 		if errors.Is(err, client.ErrFollowupNotAdmitted) {
 			return "", Refuse(stagedGone)
@@ -51,7 +96,10 @@ func (l *Live) RequestFollowup(d RequestFollowupDraft) (string, error) {
 	named := len(files)
 	files, discard := l.withYouTubePreview(files, d.PreviewFile)
 	defer discard()
-	x.Files, x.PreviewNamed = files, d.PreviewFile != "" && len(files) == named
+	x.Files, x.Previewed = files, len(files) > named
+	if l.followupTaken != nil {
+		l.followupTaken()
+	}
 	note, err := l.a.QueueRequestFollowup(ctx, x)
 	if err != nil {
 		return "", Refuse(sentence(err))

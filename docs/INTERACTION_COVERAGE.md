@@ -727,8 +727,20 @@ one job; a reply to that answer follows the chain to the original),
 `TestNativeRequestFollowupFilesOnly` (the same into a running native turn),
 `TestLiveRequestFollowupFilesOnlyLostResponse` (the Android journal's
 resubmission of consumed stage handles, with or without a link preview, is
-the same one follow-up; words and file count cannot change under its send
-ID), `TestRequestFollowupFilesOnlySelfHosted`, and the browser engine's DM
+the same one follow-up; unknown or another send's handles of the same count,
+a replacement or missing preview handle and an altered attempt are refused
+with "send again"; concurrent exact replays while the first send holds its
+files answer with the first send's result, success or failure, and store one
+follow-up), `TestRequestFollowupReplayExact` (the follow-up's submitted
+request, attempt, ordered stage handles and preview handle are stored with it
+in one transaction, `followup_admissions`; only an exact replay is
+acknowledged, a late steer keeps its submitted attempt, a required file named
+like a preview is never dropped, and a row admitted before this binding
+accepts only the released byte-for-byte retry),
+`TestRequestFollowupFilesOriginalDirection` (the original's files are staged
+from its own row's direction, local or received, whichever device the
+correction came from; exact bytes),
+`TestRequestFollowupFilesOnlySelfHosted`, and the browser engine's DM
 (external agent check: file-only original, host decrypts the picture) and
 direct-history checks (sealed picture bytes, trimmed-once retry, chain)
 cover it. Failure words no longer name a send ID; the stopped bubble shows them as

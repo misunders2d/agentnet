@@ -27,8 +27,10 @@ type Live struct {
 	assistantSetup AssistantSetupFunc
 	// timeout bounds each network request an action makes.
 	timeout        time.Duration
-	staged         staged // files the page handed over, not sent yet
-	app            bool   // served by the AgentNet app (SetApp)
+	staged         staged          // files the page handed over, not sent yet
+	followups      followupFlights // follow-up sends still being admitted, by send ID
+	followupTaken  func()          // tests: runs after a follow-up took its staged files
+	app            bool            // served by the AgentNet app (SetApp)
 	overviewMu     sync.Mutex
 	overviews      map[bool]cachedOverview
 	chats          map[string]*chatEntry  // each chat's list row (overviewMu; livedm.go)
