@@ -615,7 +615,7 @@ func TestQueuedSendRebuildsOnceForAJoin(t *testing.T) {
 		}
 		before.PIDs = slices.DeleteFunc(before.PIDs, func(x string) bool { return x == p.PID })
 		id, now := protocol.NewID(), time.Now().UnixNano()
-		if _, e = a.store.db.Exec(`INSERT INTO scheduled_sends(id,conv,topic,body,reply_to,quote,due_at,timezone,rev,state,audience,files,created_at,updated_at,immediate) VALUES(?,?,'','helper joined','','',?,'',1,'dispatching',?,'[]',?,?,1)`, id, conv, now, scheduledAudienceColumn(before, nil), now, now); e != nil {
+		if _, e = a.store.db.Exec(`INSERT INTO scheduled_sends(id,conv,topic,body,reply_to,quote,due_at,timezone,rev,state,audience,files,created_at,updated_at,immediate) VALUES(?,?,'','helper joined','','',?,'',1,'dispatching',?,'[]',?,?,1)`, id, conv, now, scheduledAudienceColumn(before, ScheduledSend{}), now, now); e != nil {
 			t.Fatal(e)
 		}
 		s, _, _ := a.ScheduledSend(id)

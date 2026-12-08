@@ -948,8 +948,9 @@ func (l *Live) SendDM(d DMDraft) (Sent, error) {
 	defer cleanup() // SendConv encrypted them into the spool, or refused: either way the staged copies go
 	files, discard := l.withYouTubePreview(files, d.PreviewFile)
 	defer discard()
-	if receiver == nil {
-		if sent, done, e := l.queueDM(d, body, files); done {
+	receiveAsMe := receiver != nil && receiver.Kind == "human" && receiver.Host == nil
+	if receiver == nil || receiveAsMe {
+		if sent, done, e := l.queueDM(d, body, files, receiveAsMe); done {
 			return sent, e
 		}
 	}
@@ -969,13 +970,13 @@ func (l *Live) SendDM(d DMDraft) (Sent, error) {
 // here, a recovered person's chat not created yet, no author here): the
 // ordinary sender then decides, and its refusal stays authoritative. Each such
 // case is logged, so a send that waits on the network is never silent.
-func (l *Live) queueDM(d DMDraft, body string, files []client.OutgoingFile) (Sent, bool, error) {
+func (l *Live) queueDM(d DMDraft, body string, files []client.OutgoingFile, receiveAsMe bool) (Sent, bool, error) {
 	id := d.ID
 	if id == "" {
 		id = protocol.NewID()
 	}
-	res, err := l.a.QueueSend(client.ScheduledSendInput{ID: id, Conv: d.Conv, Topic: d.Topic, Body: body, ReplyTo: d.ReplyTo, Quote: d.Quote, Files: files}, d.PID, l.sendWait)
-	if errors.Is(err, client.ErrQueuedSendDiscarded) {
+	res, err := l.a.QueueSend(client.ScheduledSendInput{ID: id, Conv: d.Conv, Topic: d.Topic, Body: body, ReplyTo: d.ReplyTo, Quote: d.Quote, Files: files, ReceiveAsMe: receiveAsMe}, d.PID, l.sendWait)
+	if errors.Is(err, client.ErrQueuedSendDiscarded) || errors.Is(err, client.ErrScheduledIDConflict) {
 		return Sent{}, true, Refuse(sentence(err))
 	}
 	if err != nil {

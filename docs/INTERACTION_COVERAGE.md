@@ -6381,3 +6381,22 @@ At 390 px the exact stored preview appeared in 5–9 ms across the latest
 read acknowledgments waited for the fresh chat view. The foreground fixture
 also verifies that a stored arrival reaches the selected chat before focus,
 without waiting for the overview. Physical phone timing remains unverified.
+
+## File sends with an explicit local human reply receiver
+
+The gallery's disposable company reproduced file stage uploads in 8–46 ms
+followed by sends taking up to 12,037 ms. Its ordinary Send passed the
+local human reply receiver, which used the direct sender. During a 5,666 ms
+send the daemon was waiting on the shared file spool lock. The stored copy
+retained that human reply binding.
+
+The existing immediate send queue now keeps the file and receiver choice
+together before returning. The worker stores the same human reply binding
+when it hands the message to the outbox. This follows TDLib's persisted
+pending message and separate upload/send completion in
+[`MessagesManager.cpp` at `4c6377aa`](https://github.com/tdlib/td/blob/4c6377aa/td/telegram/MessagesManager.cpp#L21930-L22019).
+
+`TestLiveFileSendToHumanReceiverQueuesWhileSpoolBusy` fails on the previous
+sender with the spool held. It verifies local acceptance within 1,100 ms,
+the visible queued row, the exact saved attachment bytes and reply binding
+after release, and same-ID retry behavior.

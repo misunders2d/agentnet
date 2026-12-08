@@ -68,17 +68,17 @@ type ScheduledAsk struct {
 	Receiver        *ReplyReceiver `json:"receiver,omitempty"`
 }
 
-// scheduledAudienceRecord is the stored audience column. Rows without an ask
-// read and write exactly as before.
+// scheduledAudienceRecord stores the audience and the queued send's private intent.
 type scheduledAudienceRecord struct {
 	ScheduledAudience
-	Ask *ScheduledAsk `json:"ask,omitempty"`
+	Ask         *ScheduledAsk `json:"ask,omitempty"`
+	ReceiveAsMe bool          `json:"receive_as_me,omitempty"`
 	// Rebuilt: an immediate send already went to a grown audience once (MEL-849).
 	Rebuilt bool `json:"rebuilt,omitempty"`
 }
 
-func scheduledAudienceColumn(audience ScheduledAudience, ask *ScheduledAsk) string {
-	b, _ := json.Marshal(scheduledAudienceRecord{ScheduledAudience: audience, Ask: ask})
+func scheduledAudienceColumn(audience ScheduledAudience, s ScheduledSend) string {
+	b, _ := json.Marshal(scheduledAudienceRecord{ScheduledAudience: audience, Ask: s.Ask, ReceiveAsMe: s.receiveAsMe, Rebuilt: s.rebuilt})
 	return string(b)
 }
 
@@ -117,10 +117,11 @@ type ScheduledSend struct {
 	Ask      *ScheduledAsk     `json:"-"` // a queued ask's exact intent (queuedsend.go)
 	// An immediate row is one accepted ordinary send on its way (queuedsend.go):
 	// never listed as a schedule. Diagnostic is the technical cause behind Detail.
-	Immediate  bool      `json:"-"`
-	Diagnostic string    `json:"-"`
-	Created    time.Time `json:"-"`
-	rebuilt    bool      // went to a grown audience once (scheduledAudienceRecord)
+	Immediate   bool      `json:"-"`
+	Diagnostic  string    `json:"-"`
+	Created     time.Time `json:"-"`
+	rebuilt     bool      // went to a grown audience once (scheduledAudienceRecord)
+	receiveAsMe bool      // preserve the explicit local human reply binding
 }
 
 // Files are consumed while saving, never saved as filesystem paths. On edit,
@@ -133,6 +134,8 @@ type ScheduledSendInput struct {
 	// Optional exact preview the person approved. A stale preview is refused.
 	// An edit without it retains the saved audience in an unchanged scope.
 	Audience *ScheduledAudience
+	// ReceiveAsMe is the explicit local human receiver on an immediate message.
+	ReceiveAsMe bool
 	// QueueSend only: the author participation the caller named, and a queued
 	// ask's exact intent (AskAgentInTopicQueued).
 	immediate bool
@@ -155,6 +158,7 @@ func scanScheduled(row interface{ Scan(...any) error }) (ScheduledSend, error) {
 	var stored scheduledAudienceRecord
 	if err = json.Unmarshal([]byte(audience), &stored); err == nil {
 		s.Audience, s.Ask, s.rebuilt = stored.ScheduledAudience, stored.Ask, stored.Rebuilt
+		s.receiveAsMe = stored.ReceiveAsMe
 		err = json.Unmarshal([]byte(files), &s.Files)
 	}
 	return s, err
@@ -366,6 +370,9 @@ func (a *Agent) prepareScheduled(in ScheduledSendInput, keep []ScheduledFile) (S
 	if in.ask != nil && (!in.immediate || in.ReplyTo != in.Quote || in.ask.PID == "" || in.ask.PID == audience.AuthorPID) {
 		return ScheduledSend{}, errors.New("an agent request is queued only as itself")
 	}
+	if in.ReceiveAsMe && (!in.immediate || in.ask != nil) {
+		return ScheduledSend{}, errors.New("a local human receiver requires an immediate ordinary message")
+	}
 	// Resolve reply/quote with the existing local chat authority, never a remote hunt.
 	reply, quote := in.ReplyTo, in.Quote
 	for _, ref := range []*string{&reply, &quote} {
@@ -380,7 +387,7 @@ func (a *Agent) prepareScheduled(in ScheduledSendInput, keep []ScheduledFile) (S
 			}
 		}
 	}
-	return ScheduledSend{ID: protocol.NewID(), Conv: in.Conv, Topic: topic, Body: in.Body, ReplyTo: reply, Quote: quote, Due: in.Due.UTC(), Timezone: in.Timezone, Rev: 1, State: ScheduledPending, Audience: audience, Files: files, Immediate: in.immediate, Ask: in.ask, Created: now.UTC()}, nil
+	return ScheduledSend{ID: protocol.NewID(), Conv: in.Conv, Topic: topic, Body: in.Body, ReplyTo: reply, Quote: quote, Due: in.Due.UTC(), Timezone: in.Timezone, Rev: 1, State: ScheduledPending, Audience: audience, Files: files, Immediate: in.immediate, Ask: in.ask, Created: now.UTC(), receiveAsMe: in.ReceiveAsMe}, nil
 }
 func (a *Agent) ScheduleSend(in ScheduledSendInput) (ScheduledSend, error) {
 	return a.saveScheduled("", 0, in)
@@ -396,7 +403,7 @@ func (a *Agent) sameScheduledCreate(old ScheduledSend, in ScheduledSendInput) (b
 	if timezone == "" {
 		timezone = "UTC"
 	}
-	if old.Immediate != in.immediate || old.Conv != in.Conv || old.Body != in.Body || !old.Immediate && (!old.Due.Equal(in.Due) || old.Timezone != timezone) || !sameScheduledAsk(old.Ask, in.ask) {
+	if old.Immediate != in.immediate || old.Conv != in.Conv || old.Body != in.Body || old.receiveAsMe != in.ReceiveAsMe || !old.Immediate && (!old.Due.Equal(in.Due) || old.Timezone != timezone) || !sameScheduledAsk(old.Ask, in.ask) {
 		return false, nil
 	}
 	topic, err := old.Topic, error(nil) // a repeat of a send that opened a topic opens the same one
@@ -513,7 +520,7 @@ func (a *Agent) saveScheduled(id string, rev int64, in ScheduledSendInput) (Sche
 	if id == "" && in.ID != "" {
 		s.ID = in.ID
 	}
-	audience := scheduledAudienceColumn(s.Audience, s.Ask)
+	audience := scheduledAudienceColumn(s.Audience, s)
 	files, _ := json.Marshal(s.Files)
 	now := time.Now().UnixNano()
 	if id == "" {
@@ -768,6 +775,9 @@ func (a *Agent) dispatchScheduledLocked(ctx context.Context, id string, stored *
 	}
 	dispatchCtx := context.WithValue(WithQueuedSend(ctx, s.ID), scheduledDispatchKey{}, s.ID)
 	msg := ConvOutgoing{Kind: envelope.KindMessage, Origin: envelope.OriginUI, Body: s.Body, Topic: s.Topic, ReplyTo: s.ReplyTo, Quote: s.Quote, PID: s.Audience.AuthorPID, Files: files}
+	if s.receiveAsMe {
+		msg.ReplyReceiver = &ReplyReceiver{Kind: "human"}
+	}
 	if ask := s.Ask; ask != nil {
 		// Current authority decides each attempt; a changed host or agent is the
 		// person's to review, never a silent retarget.
@@ -825,8 +835,8 @@ func (a *Agent) settleDispatch(s ScheduledSend, err error) (ScheduledSend, error
 			// group on its way, no new helper. The next drain builds it again
 			// once, under its id; a schedule, an ask or another change is reviewed.
 			if s.Immediate && s.Ask == nil && !s.rebuilt && m.group != nil && scheduledWithin(ScheduledAudience{AuthorPID: latest.AuthorPID, PIDs: latest.PIDs}, s.Audience) {
-				rebuilt, _ := json.Marshal(scheduledAudienceRecord{ScheduledAudience: latest, Rebuilt: true})
-				if _, e := a.store.db.Exec(`UPDATE scheduled_sends SET audience=? WHERE id=? AND rev=? AND state='dispatching'`, string(rebuilt), s.ID, s.Rev); e != nil {
+				s.rebuilt = true
+				if _, e := a.store.db.Exec(`UPDATE scheduled_sends SET audience=? WHERE id=? AND rev=? AND state='dispatching'`, scheduledAudienceColumn(latest, s), s.ID, s.Rev); e != nil {
 					return s, e
 				}
 				return a.dispatchFail(s, ScheduledPending, "", err)

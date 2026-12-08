@@ -187,7 +187,7 @@ func (a *Agent) queuedConversation(conv string) (string, error) {
 
 func (a *Agent) queuedAlreadySent(in ScheduledSendInput) (ScheduledSend, error) {
 	var same bool
-	err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM outbox WHERE lid=? AND body=?) OR EXISTS(SELECT 1 FROM inbox WHERE lid=? AND local=1 AND body=?)`, in.ID, in.Body, in.ID, in.Body).Scan(&same)
+	err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM outbox WHERE lid=? AND body=? AND conv=?) OR EXISTS(SELECT 1 FROM inbox WHERE lid=? AND local=1 AND body=? AND conv=?)`, in.ID, in.Body, in.Conv, in.ID, in.Body, in.Conv).Scan(&same)
 	if err != nil {
 		return ScheduledSend{}, err
 	}
@@ -195,11 +195,21 @@ func (a *Agent) queuedAlreadySent(in ScheduledSendInput) (ScheduledSend, error) 
 		if same, err = a.sameCommittedAsk(in); err != nil {
 			return ScheduledSend{}, err
 		}
+	} else if same {
+		var binding string
+		if err := a.store.db.QueryRow(`SELECT coalesce((SELECT id FROM reply_receivers WHERE conv=? AND request_ref=?),'')`, in.Conv, in.ID).Scan(&binding); err != nil {
+			return ScheduledSend{}, err
+		}
+		var receiver *ReplyReceiver
+		if in.ReceiveAsMe {
+			receiver = &ReplyReceiver{Kind: "human"}
+		}
+		same = a.sameRequestReceiver(binding, receiver)
 	}
 	if !same {
 		return ScheduledSend{}, ErrScheduledIDConflict
 	}
-	return ScheduledSend{ID: in.ID, Conv: in.Conv, Topic: in.Topic, Body: in.Body, State: ScheduledSent, Immediate: true, Ask: in.ask}, nil
+	return ScheduledSend{ID: in.ID, Conv: in.Conv, Topic: in.Topic, Body: in.Body, State: ScheduledSent, Immediate: true, Ask: in.ask, receiveAsMe: in.ReceiveAsMe}, nil
 }
 
 // sameCommittedAsk: the request already stored under in.ID is this exact ask:
@@ -335,7 +345,7 @@ func (a *Agent) retryQueuedSend(id string, admission bool) (ScheduledSend, error
 		if e != nil {
 			return s, e
 		}
-		encoded := scheduledAudienceColumn(audience, s.Ask) // an ask stays exactly that ask
+		encoded := scheduledAudienceColumn(audience, s)
 		now := time.Now().UnixNano()
 		// An admission request (not the person's Retry) never resumes a message
 		// they held, even from a snapshot read before their hold: the same row

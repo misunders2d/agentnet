@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/client"
+	"github.com/misunders2d/agentnet/internal/lockfile"
 	"github.com/misunders2d/agentnet/internal/protocol"
 	"github.com/misunders2d/agentnet/internal/testhub"
 )
@@ -30,6 +32,86 @@ func queuedRowsOf(t *testing.T, l *Live, conv, lid string) (rows []DMMessage) {
 		}
 	}
 	return rows
+}
+
+func TestLiveFileSendToHumanReceiverQueuesWhileSpoolBusy(t *testing.T) {
+	bob, live, _, conv, db := queuedSendWorld(t)
+	var seq int
+	var schema, database string
+	if err := db.QueryRow("PRAGMA database_list").Scan(&seq, &schema, &database); err != nil || schema != "main" {
+		t.Fatalf("find fixture database: %s, %v", schema, err)
+	}
+	unlock, err := lockfile.Acquire(filepath.Join(filepath.Dir(database), "spool.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	const content = "an attachment kept before the spool becomes available"
+	stage := func() []string {
+		t.Helper()
+		file, err := live.StageFile("receipt.txt", strings.NewReader(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []string{file}
+	}
+	id := protocol.NewID()
+	draft := DMDraft{ID: id, Conv: conv, Body: "manual reply", Files: stage(), ReplyReceiver: &ReplyReceiverSelection{Kind: "human"}}
+	type result struct {
+		sent Sent
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		sent, err := live.SendDM(draft)
+		done <- result{sent, err}
+	}()
+	var sent Sent
+	select {
+	case r := <-done:
+		if r.err != nil || r.sent.LID != id || r.sent.State != "queued" {
+			t.Fatalf("file send was not queued: %+v, %v", r.sent, r.err)
+		}
+		sent = r.sent
+	case <-time.After(1100 * time.Millisecond):
+		unlock()
+		<-done
+		t.Fatal("a busy spool blocked local acceptance of the file")
+	}
+	if rows := queuedRowsOf(t, live, conv, id); len(rows) != 1 || rows[0].QueuedSend == nil {
+		t.Fatalf("accepted file is missing from the timeline: %+v", rows)
+	}
+	draft.Files = stage()
+	if again, err := live.SendDM(draft); err != nil || again.LID != id {
+		t.Fatalf("repeat of accepted send: %+v, %v", again, err)
+	}
+	conflict := draft
+	conflict.Files, conflict.ReplyReceiver = stage(), nil
+	if _, err := live.SendDM(conflict); err == nil {
+		t.Fatal("retry changed the reply receiver while the file was queued")
+	}
+	unlock()
+	sent = storedSend(t, live, conv, sent)
+	bindings, err := bob.ReplyReceiverBindings()
+	if err != nil || len(bindings) != 1 || bindings[0].RequestRef != id || bindings[0].Receiver.Kind != "human" {
+		t.Fatalf("exact local reply receiver was not saved: %+v, %v", bindings, err)
+	}
+	file, _, err := live.OpenFile(context.Background(), "out", sent.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if bytes, err := io.ReadAll(file); err != nil || string(bytes) != content {
+		t.Fatalf("saved attachment: %q, %v", bytes, err)
+	}
+	draft.Files = stage()
+	if again, err := live.SendDM(draft); err != nil || again.LID != id {
+		t.Fatalf("repeat of stored send: %+v, %v", again, err)
+	}
+	conflict.Files = stage()
+	if _, err := live.SendDM(conflict); err == nil {
+		t.Fatal("retry changed the reply receiver after the file was stored")
+	}
 }
 
 // The incident in MEL-748, end to end through the app's own calls: a chain
