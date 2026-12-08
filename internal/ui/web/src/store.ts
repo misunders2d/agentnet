@@ -1975,15 +1975,21 @@ export class Store {
         throw new Error("The notified message is not available in this chat. Try again after reconnecting.");
       }
     } else if (!view) {
+      // A route without conv names a device-thread message (its stored row has
+      // no conversation). The local server resolves that exact id in one read,
+      // so try it before waiting for the overview or reading every chat.
+      // The chat scan below stays for legacy taps of conversation messages.
+      try { const v = await this.api.thread(id); if (v.id === id && contains(v)) { view = v; kind = "thread"; } }
+      catch { /* A conversation message or legacy tap: search chats below. */ }
+      if (!current()) return;
+    }
+    if (!view && !context?.conv) {
       if (!this.state.overview) await (this.refresh || this.load(true));
       if (!current()) return;
       if (!this.state.overview) throw new Error("Your chats have not loaded. Try again after reconnecting.");
-      if ((this.state.overview.threads || []).some(t => t.id === id)) {
-        try {
-          const v = await this.api.thread(id);
-          if (v.id === id && contains(v)) { view = v; kind = "thread"; }
-        } catch { /* A known device thread never falls back to unrelated DMs. */ }
-      } else {
+      // A known device thread never falls back to unrelated DMs; its exact
+      // read above already answered.
+      if (!(this.state.overview.threads || []).some(t => t.id === id)) {
         for (const d of this.state.overview.dms || []) {
           if (!current()) return;
           try {
@@ -1991,15 +1997,11 @@ export class Store {
             if (v.id === d.id && !v.frozen && contains(v)) { view = v; break; }
           } catch { /* Legacy taps may belong to another admitted conversation. */ }
         }
-        if (!view && current()) {
-          try { const v = await this.api.thread(id); if (v.id === id && contains(v)) { view = v; kind = "thread"; } }
-          catch { /* Not an available device conversation. */ }
-        }
       }
-      if (!view) {
-        if (current()) this.set({ messageLanding: { ...this.state.messageLanding!, legacyMiss: true } });
-        throw new Error("The notified message is not available on this device. Try again after reconnecting.");
-      }
+    }
+    if (!view) { // only a route without conv reaches here: a bound miss threw above
+      if (current()) this.set({ messageLanding: { ...this.state.messageLanding!, legacyMiss: true } });
+      throw new Error("The notified message is not available on this device. Try again after reconnecting.");
     }
     if (!current()) return;
     const o: NonNullable<Open> = kind === "dm" ? { kind, id: view.id, focus: id, focusSeq: ++this.focusSeq }
