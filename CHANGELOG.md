@@ -15,6 +15,8 @@ This record starts with v0.8.1; earlier releases remain on the
 - Select part of a message to quote it in a reply. Message links have
   a Copy link action (MEL-905, MEL-895).
 - A picture alone can be a reply to an agent (MEL-906).
+- A text edit to a Claude or Codex Desktop request that has already
+  started queues a follow-up for when that run ends (MEL-901).
 - Incoming updates preserve a message you're holding. Long message-rail
   previews stay compact (MEL-900, MEL-891).
 - Windows: choose how AgentNet appears when it starts at login, from the

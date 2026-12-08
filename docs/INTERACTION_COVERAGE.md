@@ -6034,6 +6034,14 @@ visible at 3,547 and 3,667 ms, respectively. One run per condition is
 insufficient for a latency comparison. The direct handoff remains a
 lab experiment. [Android CookieManager](https://developer.android.com/reference/android/webkit/CookieManager)
 
+Two isolated Pixel fixture launches reached the Android Activity while the
+display was asleep. Android paused both launches before WebView creation.
+On the second launch, the Go 1.26.8 core opened in 294 ms and published its
+local host address 299 ms after entering startup. That measures the local
+core on the test fixture, with no notification-to-row timing. Both test
+packages, the port mapping and the seeded test data were removed after
+each run.
+
 The Android 15 emulator built from `ca7c9cc6` still missed the latency
 bound. With 200 stored rows and a confirmed deep-idle transition after the
 notice arrived, the preview was observed at 1,582 ms on resume. A fresh
