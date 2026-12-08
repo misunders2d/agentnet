@@ -2,11 +2,13 @@ package client
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/identity"
+	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
 // dueNow moves a saved schedule's deadline into the past and runs its attempt.
@@ -99,7 +101,7 @@ func TestScheduledDMRefusalNoPeerDevice(t *testing.T) {
 
 // A frozen person record stops the schedule with its own words.
 func TestScheduledDMRefusalPersonConflict(t *testing.T) {
-	if got := scheduledRefusal("generic", errPersonConflict); !strings.Contains(got, "identity record conflicts") {
+	if got := scheduledRefusal("generic", errPersonConflict); !strings.Contains(got, "conflicts with the one kept here") || strings.Contains(got, "other person") {
 		t.Fatal(got)
 	}
 	if got := scheduledRefusal("generic", nil); got != "generic" {
@@ -136,3 +138,57 @@ var errNoUnknownCause = &testRefusal{"refused by a rule this test does not name"
 type testRefusal struct{ s string }
 
 func (e *testRefusal) Error() string { return e.s }
+
+// An accepted (immediate) message keeps its own exact recovery words: the
+// fixed schedule sentences apply to schedules only (MEL-908 review).
+func TestQueuedSendKeyChangeKeepsExactRecovery(t *testing.T) {
+	w, conv := scheduledWorld(t)
+	a := w.alice
+	q := &a.queued
+	q.Lock()
+	q.closed = true
+	q.Unlock()
+	id := protocol.NewID()
+	if _, err := a.QueueSend(ScheduledSendInput{ID: id, Conv: conv, Body: "accepted, then the key moved"}, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := identity.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.store.setPending(replacement.Public(w.bob.Address)); err != nil {
+		t.Fatal(err)
+	}
+	row, err := a.dispatchScheduledLocked(tctx(t), id, nil)
+	var changed *KeyChangedError
+	if !errors.As(err, &changed) || row.State != ScheduledNeedsReview {
+		t.Fatalf("%s %v", row.State, err)
+	}
+	if want, _ := queuedSendWords(ScheduledNeedsReview, "The message could not be queued safely. Review the schedule.", err); row.Detail != want || !strings.Contains(row.Detail, "agentnet trust") {
+		t.Fatalf("immediate words %q, want exact recovery %q", row.Detail, want)
+	}
+}
+
+// A schedule that waited (its cause kept) and then went out, or was found
+// already stored, keeps no stale cause (MEL-908 review).
+func TestScheduledSentClearsDiagnostic(t *testing.T) {
+	w, conv := scheduledWorld(t)
+	a := w.alice
+	s, err := a.ScheduleSend(futureSchedule(conv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.store.db.Exec(`UPDATE scheduled_sends SET diagnostic='an earlier wait' WHERE id=?`, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := dueNow(t, a, s.ID); got.State != ScheduledSent || got.Diagnostic != "" || scheduleCopies(t, a, s) != 1 {
+		t.Fatalf("sent %s, diagnostic %q", got.State, got.Diagnostic)
+	}
+	// Already in the outbox (a crash after storing): recovered as sent.
+	if _, err = a.store.db.Exec(`UPDATE scheduled_sends SET state='pending',diagnostic='an earlier wait' WHERE id=?`, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := dueNow(t, a, s.ID); got.State != ScheduledSent || got.Diagnostic != "" || scheduleCopies(t, a, s) != 1 {
+		t.Fatalf("recovered %s, diagnostic %q", got.State, got.Diagnostic)
+	}
+}

@@ -431,6 +431,8 @@ person-safe sentence from the host saying why it waits or stopped (never
 addresses, keys or request text). Show it for a `needs_review` record; an
 empty `detail` means no cause was recorded. Accepted-message rows
 (`retry_send`, `discard_send`, `hold_send`) are not covered by this rule.
+No schedule result (list, lookup or action) carries the host's private
+technical cause.
 
 | Route | Platforms | Purpose | Request | Response |
 |---|---|---|---|---|

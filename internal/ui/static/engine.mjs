@@ -31,6 +31,19 @@ import * as getapp from "./getapp.mjs"; // where the AgentNet app is downloaded 
 
 const HEARTBEAT = 90_000;
 const scheduledDispatch = Symbol("scheduled dispatch");
+// Why a send or schedule stopped, as a fixed tag a scheduled message turns into
+// safe words. Private: never on the wire or in an error's code (MEL-908).
+const scheduledCause = Symbol("scheduled cause");
+const stopCause = (error, cause) => { if (cause) error[scheduledCause] = cause; return error; };
+// The native scheduledRefusal sentences (scheduledsend.go), one per known cause.
+const scheduledStopWords = Object.freeze({
+  key: "A recipient's security key changed. Verify it with them and trust it, then review the schedule.",
+  identity: "A participant's identity record changed or conflicts with the one kept here. Resolve it, then review the schedule.",
+  no_device: "No device of the other person can receive this message now. Review the schedule.",
+  update: "A recipient's app needs an update first. Review the schedule.",
+  topic: "This chat or topic is no longer available. Review the schedule.",
+});
+const scheduledDiagnosticMax = 512;
 // Tunables mirrored from Go, pinned by parity tests: device names tried
 // when one is taken (cmd/agentnet appNameTries), and the days an
 // invitation may work (ui.InviteDays).
@@ -3200,7 +3213,11 @@ export class Engine {
 
   // Local schedules are admitted only by the ordinary send path at their due time.
   scheduledKey(id) { if(!wire.validID(id))throw Error("Invalid scheduled message.");return "schedule/"+id; }
-  scheduledError(code,message) { return Object.assign(Error(message),{code}); }
+  scheduledError(code,message,cause="") { return stopCause(Object.assign(Error(message),{code}),cause); }
+  // A stopped schedule's cause: a tagged refusal, a frozen person record, or a recipient that needs an update.
+  scheduledStopCause(error) { return error?.[scheduledCause]||(error instanceof Hold&&error.reason==="identity_conflict"?"identity":typeof error?.code==="string"&&error.code.endsWith("_unsupported")?"update":""); }
+  // Host API rows never carry the private technical cause.
+  scheduledShown(row) { if(!row||typeof row!=="object")return row;const {diagnostic:_private,...shown}=row;return shown; }
   scheduledDueTime(value) {
     if(typeof value!=="string")throw Error("Choose an absolute RFC3339 time.");
     const m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
@@ -3213,26 +3230,26 @@ export class Engine {
   async scheduledSends(all=false) { return (await this.store.prefix("kv","schedule/")).filter(r=>all||["pending","dispatching","needs_review"].includes(r.state)).sort((a,b)=>Date.parse(a.due)-Date.parse(b.due)||a.id.localeCompare(b.id)); }
   async scheduledAudience(conv,topic,checks=[]) {
     const own=await this.groupRead(checks,"kv","person"),identity=await this.groupRead(checks,"kv","identity");
-    if(!own||own.state!=="self"||own.hash!==this.me?.hash||!own.human_keys?.includes(this.fp)||!own.devices.some(d=>d.address===this.address&&d.fingerprint===this.fp)||identity?.revoked||identity?.fingerprint!==this.fp)throw this.scheduledError("scheduled_audience","This sender's current human identity is unavailable.");
+    if(!own||own.state!=="self"||own.hash!==this.me?.hash||!own.human_keys?.includes(this.fp)||!own.devices.some(d=>d.address===this.address&&d.fingerprint===this.fp)||identity?.revoked||identity?.fingerprint!==this.fp)throw this.scheduledError("scheduled_audience","This sender's current human identity is unavailable.","identity");
     const c=await this.groupRead(checks,"convs",conv)||await this.groupRecord(conv);if(!c)throw Error("Conversation is unavailable.");
     if(c.kind==="group")await this.groupRead(checks,"kv","group/"+conv);
     const events=await this.convEvents(conv,checks),members=await this.dmMembers(c,events,checks);
     const expected=members.group?await wire.effectiveGroupMembers(members.group.state,members.group.withdrawals):wire.parseRoot(c.root).members;
-    if(expected.some(p=>!members.has(p.person)))throw this.scheduledError("scheduled_audience","Current conversation membership is unavailable.");
+    if(expected.some(p=>!members.has(p.person)))throw this.scheduledError("scheduled_audience","Current conversation membership is unavailable.","identity");
     for(const p of [...members.values(),...members.hosts.values()]) {
       const current=await this.groupRead(checks,p.person===own.person?"kv":"persons",p.person===own.person?"person":p.person);
-      if(!current||!["self","pinned"].includes(current.state)||current.hash!==p.hash)throw this.scheduledError("scheduled_audience","A participant's current roster changed.");
+      if(!current||!["self","pinned"].includes(current.state)||current.hash!==p.hash)throw this.scheduledError("scheduled_audience","A participant's current roster changed.","identity");
     }
     if(topic) {
       const rows=await this.authorityRows({conv},checks),msgs=await this.convMessages(conv,rows.filter(r=>!r.to),rows.filter(r=>r.to));
-      if(![...chatTopicAssignments(msgs).values()].includes(topic))throw this.scheduledError("scheduled_audience","This topic is no longer available.");
+      if(![...chatTopicAssignments(msgs).values()].includes(topic))throw this.scheduledError("scheduled_audience","This topic is no longer available.","topic");
     }
     const audience={persons:[...members.keys()].sort(),pids:[]},parts=[];
     for(const pid of [...new Set(events.map(x=>x.e.pid))].sort()) {
       const p=this.resolveAgent(pid,events,members);
       if(!follows(p)||p.state!=="active"||p.held||p.topic!=null&&p.topic!==topic)continue;
       const pin=await this.groupRead(checks,"pins",p.host.address);
-      if(!pin||pin.pending||pin.fingerprint!==p.host.fingerprint)throw this.scheduledError("scheduled_audience","A participant's exact key changed.");
+      if(!pin||pin.pending||pin.fingerprint!==p.host.fingerprint)throw this.scheduledError("scheduled_audience","A participant's exact key changed.","key");
       audience.pids.push(pid);parts.push(p);
       if(!members.has(own.person)&&p.role==="human"&&p.host.address===this.address&&p.host.fingerprint===this.fp)audience.author_pid=pid;
     }
@@ -3292,8 +3309,8 @@ export class Engine {
       if(u.pathname==="/api/schedules") {
         if(body!==undefined)bad(405,"The schedule list is read only.");query(["id","conv","all"]);
         const id=u.searchParams.get("id")||"",conv=u.searchParams.get("conv")||"",all=u.searchParams.get("all")||"";
-        if(id){if(!wire.validID(id)||conv||all)bad(409,"Choose an exact scheduled message.");const row=await this.scheduledSend(id);if(!row)bad(404,"That scheduled message is not on this device.");return row;}
-        if(conv&&!wire.validHash(conv)||!["","0","1"].includes(all))bad(409,"Invalid schedule query.");return (await this.scheduledSends(all==="1")).filter(r=>!conv||r.conv===conv);
+        if(id){if(!wire.validID(id)||conv||all)bad(409,"Choose an exact scheduled message.");const row=await this.scheduledSend(id);if(!row)bad(404,"That scheduled message is not on this device.");return this.scheduledShown(row);}
+        if(conv&&!wire.validHash(conv)||!["","0","1"].includes(all))bad(409,"Invalid schedule query.");return (await this.scheduledSends(all==="1")).filter(r=>!conv||r.conv===conv).map(r=>this.scheduledShown(r));
       }
       if(u.pathname==="/api/schedule/audience") {
         if(body!==undefined)bad(405,"The audience preview is read only.");query(["conv","topic"]);return await this.scheduleAudience(u.searchParams.get("conv")||"",u.searchParams.get("topic")||"");
@@ -3306,10 +3323,10 @@ export class Engine {
       if(["id","conv","topic","body","reply_to","quote","due","timezone"].some(k=>body[k]!=null&&typeof body[k]!=="string")||body.rev!=null&&(!Number.isSafeInteger(body.rev)||body.rev<0)||body.files!=null&&!Array.isArray(body.files))bad(400,"Invalid schedule request.");
       if(body.audience!=null){const a=body.audience;if(typeof a!=="object"||Array.isArray(a)||Object.keys(a).some(k=>!["persons","pids","author_pid"].includes(k))||!Array.isArray(a.persons)||!Array.isArray(a.pids)||![...a.persons,...a.pids].every(wire.validID)||a.author_pid!=null&&a.author_pid!==""&&!wire.validID(a.author_pid))bad(400,"Invalid scheduled audience.");}
       if(body.id&&!wire.validID(body.id)||what!=="create"&&(!wire.validID(body.id)||!Number.isSafeInteger(body.rev)||body.rev<1)||what==="create"&&(body.rev||0)!==0)bad(409,"Choose the exact scheduled message and current revision.");
-      if(what==="create")return await this.scheduleSend(body);
-      if(what==="edit")return await this.editScheduledSend(body.id,body.rev,body);
-      if(what==="cancel")return await this.cancelScheduledSend(body.id,body.rev);
-      return await this.sendScheduledNow(body.id,body.rev);
+      if(what==="create")return this.scheduledShown(await this.scheduleSend(body));
+      if(what==="edit")return this.scheduledShown(await this.editScheduledSend(body.id,body.rev,body));
+      if(what==="cancel")return this.scheduledShown(await this.cancelScheduledSend(body.id,body.rev));
+      return this.scheduledShown(await this.sendScheduledNow(body.id,body.rev));
     }catch(error){if(error instanceof HubError)throw error;throw new HubError(409,error.code||"schedule_refused","The scheduled message is unavailable or could not be saved. Check its chat, time and attachments.");}
   }
   async saveScheduledSend(id,rev,input,rechecked=false) {
@@ -3374,13 +3391,13 @@ export class Engine {
   async cancelScheduledSend(id,rev) {
     const checks=[],old=await this.groupRead(checks,"kv",this.scheduledKey(id));
     if(!old||old.rev!==rev||!["pending","needs_review"].includes(old.state))throw this.scheduledError("scheduled_stale","The scheduled message changed; review it again.");
-    const record={...old,rev:old.rev+1,state:"cancelled",detail:""};
+    const record={...old,rev:old.rev+1,state:"cancelled",detail:"",diagnostic:""};
     await this.store.write([...await this.scheduledReferenceOps(old.files,[],checks),{s:"kv",k:this.scheduledKey(id),v:record}],checks);this.changed();this.scheduledWake();return record;
   }
   async sendScheduledNow(id,rev) {
     const checks=[],old=await this.groupRead(checks,"kv",this.scheduledKey(id));
     if(!old||old.rev!==rev||!["pending","needs_review"].includes(old.state))throw this.scheduledError("scheduled_stale","The scheduled message changed; review it again.");
-    await this.store.write([{s:"kv",k:this.scheduledKey(id),v:{...old,rev:rev+1,state:"pending",due:new Date(this.now()).toISOString(),detail:""}}],checks);
+    await this.store.write([{s:"kv",k:this.scheduledKey(id),v:{...old,rev:rev+1,state:"pending",due:new Date(this.now()).toISOString(),detail:"",diagnostic:""}}],checks);
     this.changed();try{return await this.dispatchScheduledSend(id);}finally{this.scheduledWake();}
   }
   async dispatchScheduledSend(id,automaticEpoch=null) {
@@ -3396,7 +3413,7 @@ export class Engine {
       if(!rows.length)return false;
       const guard=[],current=await this.groupRead(guard,"kv",key);if(!current||!["pending","dispatching"].includes(current.state))return true;
       for(const row of rows){const kept=await this.groupRead(guard,"outbox",row.id);if(!kept||kept.conv!==record.conv||kept.topic!==record.topic||kept.kind!=="message"||kept.sub||kept.target||kept.topic_event)throw Error("Scheduled logical ID conflicts with an existing send.");}
-      record={...current,state:"sent",detail:""};await this.store.write([...await this.scheduledReferenceOps(current.files,[],guard),{s:"kv",k:key,v:record}],guard);this.changed();return true;
+      record={...current,state:"sent",detail:"",diagnostic:""};await this.store.write([...await this.scheduledReferenceOps(current.files,[],guard),{s:"kv",k:key,v:record}],guard);this.changed();return true;
     };
     if(await recover())return await this.scheduledSend(id);
     if(Date.parse(record.due)>this.now())return record;
@@ -3415,14 +3432,14 @@ export class Engine {
         for(const row of copies) {
           if(row.conv!==record.conv||row.topic!==record.topic||row.lid!==id||row.body!==record.body||(row.pid||"")!==(record.audience.author_pid||"")||wire.parseEnvelope(row.envelope).from!==this.address||row.kind!=="message"||row.sub||row.target||row.agent_id||row.topic_event||row.followup||row.origin&&row.origin!=="ui")throw this.scheduledError("scheduled_audience","Scheduled dispatch changed its ordinary message scope.");
           const pin=await this.groupRead(guard,"pins",row.to),fp=row.recipient_fp;
-          if(!fp||!pin||pin.pending||pin.fingerprint!==fp)throw this.scheduledError("scheduled_audience","A sealed recipient key changed.");
+          if(!fp||!pin||pin.pending||pin.fingerprint!==fp)throw this.scheduledError("scheduled_audience","A sealed recipient key changed.","key");
           const allowed=actual.audience.persons.some(p=>actual.members.get(p)?.devices.some(d=>d.address===row.to&&d.fingerprint===fp))||actual.parts.some(p=>record.audience.pids.includes(p.pid)&&p.host.address===row.to&&p.host.fingerprint===fp);
           if(!allowed)throw this.scheduledError("scheduled_audience","A sealed copy exceeds the approved audience.");
         }
         const refs=await this.scheduledReferenceOps(record.files,[],guard);
         if(!active())throw this.scheduledError("scheduled_stopped","The sending browser stopped.");
         if(this.now()<Date.parse(current.due))throw this.scheduledError("scheduled_early","The message is not due.");
-        return [...refs,{s:"kv",k:key,v:{...current,state:"sent",detail:""}}];
+        return [...refs,{s:"kv",k:key,v:{...current,state:"sent",detail:"",diagnostic:""}}];
       };
       beforeStore[scheduledDispatch] = id;
       await this.sendDM({id,conv:record.conv,topic:record.topic,body:record.body,reply_to:record.reply_to||"",quote:record.quote||"",files,pid:record.audience.author_pid||"",beforeStore});
@@ -3433,7 +3450,9 @@ export class Engine {
       if(!current||current.state!=="dispatching"||current.rev!==record.rev)return current;
       const waiting=retryable(error)||error instanceof Hold&&error.reason==="proof_pending";
       const state=waiting||["scheduled_early","scheduled_stopped"].includes(error.code)?"pending":"needs_review";
-      record={...current,state,detail:waiting?"Waiting for connectivity or current chat information.":state==="pending"?"":error.code==="scheduled_audience"?"The audience changed. Review the scheduled message.":"The message could not be queued safely. Review its chat and attachments."};
+      // Fixed words per known cause; only growth past the approved audience is audience drift (MEL-908).
+      const stopped=scheduledStopWords[this.scheduledStopCause(error)];
+      record={...current,state,detail:waiting?"Waiting for connectivity or current chat information.":state==="pending"?"":stopped||(error.code==="scheduled_audience"?"The audience changed. Review the scheduled message.":"The message could not be queued safely. Review its chat and attachments."),diagnostic:waiting||state==="needs_review"?String(error?.message||error).slice(0,scheduledDiagnosticMax):""};
       await this.store.write([{s:"kv",k:key,v:record}],guard);this.changed();return record;
     }
   }
@@ -4232,14 +4251,14 @@ export class Engine {
       if (info.external || members.group) return this.sendExternal(c, { id: sendID, queued, kind, body, topic,topic_event,quote,reply_to: replyTo, origin, sub, pid, send_group, followup, target, files, receiver, proposal_choice, ...(human?{human}:{}) }, info);
     }
     const required_cap = wire.agentRequirement({kind,body,sub,target,topic,topic_event});
-    const { why: stop } = await this.gate(c);
-    if (stop) throw new Error(stop);
+    const stop = await this.gate(c);
+    if (stop.why) throw stopCause(new Error(stop.why), stop.peer?.state === "conflict" ? "identity" : "");
     // Fresh evidence first: newer steps of both persons decide the devices.
     for (const p of [await this.store.get("persons", c.peer), this.me]) {
       try { await this.refreshPerson(p); } catch (e) { /* kept as pinned; its profile is read below */ }
     }
     const { why: again, peer } = await this.gate(c);
-    if (again) throw new Error(again);
+    if (again) throw stopCause(new Error(again), peer?.state === "conflict" ? "identity" : "");
     const me = this.me;
     // One copy for each device of the other person and each other device of
     // yours (a copy kept as yours there, never run there, unless it is the
@@ -4259,7 +4278,7 @@ export class Engine {
     for (const dev of devices) {
       const pin = await this.store.get("pins", dev.address);
       if(wire.topicOrganization(topic_event)&&(!pin||pin.pending))throw Error("Topic organization recipient key changed.");
-      if (turn && pin && (pin.pending || pin.fingerprint !== dev.fingerprint)) throw new Error(dev.address + "'s key changed: nothing is sent until the new key is trusted in AgentNet on a computer.");
+      if (turn && pin && (pin.pending || pin.fingerprint !== dev.fingerprint)) throw stopCause(new Error(dev.address + "'s key changed: nothing is sent until the new key is trusted in AgentNet on a computer."), "key");
       if (!pin || pin.fingerprint !== dev.fingerprint || pin.pending) continue; // a changed key is never used
       let ok = false, why = "", notify = false;
       try {
@@ -4292,10 +4311,10 @@ export class Engine {
       recs.push({ id, conv: c.id, lid, body, topic,topic_event,quote,reply_to: replyTo, kind, origin, sub, pid, ...(proposal_choice?{proposal_choice}:{}), ...(organization_review?{organization_review}:{}), send_group, followup, send_group_wire:!!copyGroup, target, ...(required_cap ? { required_cap } : {}), ...(prepared || wire.topicOrganization(topic_event) || wire.topicRename(topic_event) || beforeStore ? { ...(prepared?{receiver_route:prepared.route}:{}), recipient_fp:dev.fingerprint } : {}), at, to: dev.address, person:dev.own ? me.person : peer.person,own: dev.own, envelope,
         attachments: sealed.map((f) => f.attachment), files: sealed.length ? sealed : undefined, state: ok ? "queued" : "waiting", detail: why });
     }
-    if (turn && !recs.some((r) => !r.own)) throw new Error("Not sent: no device of the other person can get a copy now.");
+    if (turn && !recs.some((r) => !r.own)) throw stopCause(new Error("Not sent: no device of the other person can get a copy now."), "no_device");
     if (!recs.length) throw new Error("No device of this conversation can be sent a copy now.");
-    const final = (await this.gate(c)).why; // a profile just read may have frozen the person
-    if (final) throw new Error(final);
+    const final = await this.gate(c); // a profile just read may have frozen the person
+    if (final.why) throw stopCause(new Error(final.why), final.peer?.state === "conflict" ? "identity" : "");
     if(sub==="event"){const e=wire.parseEvent(body);await this.checkTopicGrants(c.id,e.topic,e.grant,checks,e.snapshots);}
     if(pid){const evs=await this.convEvents(c.id,checks),info=this.resolveAgent(pid,evs,await this.dmMembers(c,evs,checks));await this.checkParticipationTopic(info.topic,{conv:c.id,sub,topic,reply_to:replyTo},checks);}
     if(organization_batch){organization_batch.copies.push(...recs);organization_batch.checks.push(...checks);const least=copyOrder(recs);return {id:recs[0].id,lid,state:least.state,detail:least.detail,copies:recs.map(r=>({id:r.id,to:r.to,state:r.state,detail:r.detail}))};}

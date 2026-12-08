@@ -670,7 +670,7 @@ func (a *Agent) scheduledCommit(s ScheduledSend) beforeConvStore {
 				return ErrScheduledAudience
 			}
 		}
-		result, err := tx.Exec(`UPDATE scheduled_sends SET state='sent',detail='',updated_at=? WHERE id=? AND rev=? AND state='dispatching' AND conv=? AND topic=? AND due_at=? AND (immediate=1 OR due_at<=?)`, time.Now().UnixNano(), s.ID, s.Rev, s.Conv, s.Topic, s.Due.UnixNano(), time.Now().UnixNano())
+		result, err := tx.Exec(`UPDATE scheduled_sends SET state='sent',detail='',diagnostic='',updated_at=? WHERE id=? AND rev=? AND state='dispatching' AND conv=? AND topic=? AND due_at=? AND (immediate=1 OR due_at<=?)`, time.Now().UnixNano(), s.ID, s.Rev, s.Conv, s.Topic, s.Due.UnixNano(), time.Now().UnixNano())
 		if err != nil {
 			return err
 		}
@@ -717,7 +717,7 @@ func (a *Agent) dispatchScheduledLocked(ctx context.Context, id string, stored *
 		return s, err
 	}
 	if committed {
-		_, err = a.store.db.Exec(`UPDATE scheduled_sends SET state='sent',detail='',updated_at=? WHERE id=? AND state IN ('pending','dispatching')`, time.Now().UnixNano(), id)
+		_, err = a.store.db.Exec(`UPDATE scheduled_sends SET state='sent',detail='',diagnostic='',updated_at=? WHERE id=? AND state IN ('pending','dispatching')`, time.Now().UnixNano(), id)
 		if err == nil {
 			a.store.changed()
 		}
@@ -788,7 +788,7 @@ func (a *Agent) dispatchScheduledLocked(ctx context.Context, id string, stored *
 			if scheduledWait(e) {
 				return fail(ScheduledPending, "Waiting for current chat information or connectivity.", e)
 			}
-			return fail(ScheduledNeedsReview, scheduledRefusal("The request could not be queued safely.", e), e)
+			return fail(ScheduledNeedsReview, s.refusal("The request could not be queued safely.", e), e)
 		}
 		dispatchCtx = WithHumanSendGroup(dispatchCtx, ask.SendGroup)
 	}
@@ -836,7 +836,7 @@ func (a *Agent) settleDispatch(s ScheduledSend, err error) (ScheduledSend, error
 		if scheduledWait(err) {
 			return a.dispatchFail(s, ScheduledPending, "Waiting for current chat information or connectivity.", err)
 		}
-		return a.dispatchFail(s, ScheduledNeedsReview, scheduledRefusal("The message could not be queued safely. Review the schedule.", err), err)
+		return a.dispatchFail(s, ScheduledNeedsReview, s.refusal("The message could not be queued safely. Review the schedule.", err), err)
 	}
 	out, _, err := a.ScheduledSend(s.ID)
 	return out, err
@@ -882,13 +882,22 @@ func scheduledRefusal(generic string, cause error) string {
 	case errors.As(cause, &changed):
 		return "A recipient's security key changed. Verify it with them and trust it, then review the schedule."
 	case errors.Is(cause, errPersonConflict):
-		return "The other person's identity record conflicts with the one kept here. Resolve it, then review the schedule."
+		return "A participant's identity record changed or conflicts with the one kept here. Resolve it, then review the schedule."
 	case errors.Is(cause, errNoPeerDevice):
 		return "No device of the other person can receive this message now. Review the schedule."
 	case errors.As(cause, &update):
 		return "A recipient's app needs an update first. Review the schedule."
 	}
 	return generic
+}
+
+// refusal: a schedule's stop words. An accepted (immediate) message keeps
+// generic, which queuedSendWords turns into its exact recovery words.
+func (s ScheduledSend) refusal(generic string, cause error) string {
+	if s.Immediate {
+		return generic
+	}
+	return scheduledRefusal(generic, cause)
 }
 
 func scheduledWait(err error) bool {
