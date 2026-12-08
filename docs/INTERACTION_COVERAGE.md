@@ -5766,11 +5766,16 @@ recorded cause and remains unknown.
 
 | Interaction | Immediate local feedback | Confirmed result | Failure / recovery | Evidence |
 |---|---|---|---|---|
-| Outbox → Scheduled, stopped row (Comic, Office, shared skin panel) | collapsed row shows "Needs review" and the reason | — | Edit schedule / Send now; a repeat refusal shows the reason again after refresh | `TestComposerScheduleDialogs` (Comic), `TestSharedScheduleDOM` (shared panel) |
-| Scheduled DM, recipient key changed | — | stays `needs_review`, 0 outbox copies | after the change is resolved, Send now queues exactly once; replay adds none | `TestScheduledDMRefusalSaysWhy` |
+| Outbox → Scheduled, stopped row (Comic, Office, shared skin panel) | collapsed row shows "Needs review" and the reason | — | Edit schedule / Send now; Send now while still unresolved stops again with the same reason (Go, `TestScheduledDMRefusalSaysWhy`); the refreshed row renders through the same row code (the UI send_now-throws path itself is not fixture-tested) | `TestComposerScheduleDialogs`, `TestComposerScheduleRendered` (Comic), `TestSharedScheduleDOM` (shared panel) |
+| Scheduled DM, recipient key changed | — | stays `needs_review`, 0 outbox copies | Send now while unresolved: stopped again, same words, 0 copies; after the change is resolved, Send now queues exactly once; replay adds none | `TestScheduledDMRefusalSaysWhy` |
 | Scheduled DM, other person's only device revoked | — | `needs_review`, 0 copies, safe words | — | `TestScheduledDMRefusalNoPeerDevice` |
 | Unknown refusal, then Edit | — | generic words, private cause kept | edit clears words and cause | `TestScheduledUnknownRefusalKeepsDiagnostic` |
 
-DOM fixtures only (Node); not rendered in a browser, not run on Android or
-a physical device. Latency unchanged: the reason is rendered from the row
+Zenbook, December 8, local Chromium (Playwright): `TestComposerScheduleRendered`
+(Comic, shows the stopped row's reason, still hides a dispatching row's
+detail), `TestScheduleLiveRendered`, `TestComicOutboxRendered`,
+`TestSavedSendRetryRendered`, `TestNativeWithoutLocksRendered` and
+`TestCancelRestoreRendered` (passed alone; failed once in a loaded batch run)
+passed; DOM checks `TestComposerScheduleDialogs`, `TestSharedScheduleDOM` passed. Person conflict is unit-tested through `scheduledRefusal` only, not
+through dispatch. Not run on Android or a physical device; no live send. Latency unchanged: the reason is rendered from the row
 the list already holds.
