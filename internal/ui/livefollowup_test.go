@@ -112,6 +112,19 @@ func TestLiveRequestFollowupFilesOnlyLostResponse(t *testing.T) {
 	if _, err := pb.RequestFollowup(RequestFollowupDraft{Conv: conv, Ref: ref, ID: protocol.NewID(), Body: "x", Files: []string{protocol.NewID()}}); err == nil || !strings.Contains(err.Error(), "no longer with AgentNet") {
 		t.Fatal("an unknown stage must still ask for the file again:", err)
 	}
+	// A follow-up that also carried a link preview: its lost-response retry
+	// names both consumed stages and matches the admitted one, preview last.
+	previewID, err := pb.StageFile(youtubeFixtureName, bytes.NewReader(youtubeFixtureJPEG(t, true)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	withPreview := RequestFollowupDraft{Conv: conv, Ref: ref, ID: protocol.NewID(), Body: youtubeFixtureLink, Files: []string{stage()}, PreviewFile: previewID}
+	if _, err := pb.RequestFollowup(withPreview); err != nil {
+		t.Fatal(err)
+	}
+	if note, err := pb.RequestFollowup(withPreview); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("lost-response retry with a consumed preview was not the same follow-up:", note, err)
+	}
 	// A retry that hands the same bytes over again stays one follow-up too.
 	retry := d
 	retry.Files = []string{stage()}
