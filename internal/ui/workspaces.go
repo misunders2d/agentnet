@@ -483,8 +483,9 @@ func (s *Server) WorkspaceHandler(set *WorkspaceProviders) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		child := New(entry.provider, s.host, s.token)
-		child.restarting = s.restarting
+		// The workspace selects a provider. Static skins are snapshotted
+		// once by the host, including for requests scoped to a workspace.
+		child := &Server{p: entry.provider, host: s.host, token: s.token, restarting: s.restarting, skins: s.skins}
 		clone := r.Clone(r.Context())
 		u := *r.URL
 		u.Path = path

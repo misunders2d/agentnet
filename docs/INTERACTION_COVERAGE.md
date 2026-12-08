@@ -5967,6 +5967,17 @@ The real timeline row still missed the 1,100 ms bound in both cases.
 The test observed an already-stored message. It does not measure receipt
 of a new message while the device sleeps.
 
+A separate run sent a new signed message through the test relay while the
+emulator was already in forced deep idle with Keep connected enabled.
+The Android notice appeared after 5,103 and 5,071 ms across two runs,
+without a wake request. In the second run the relay had custody in 10 ms.
+AgentNet deliberately gives the local view five seconds to present a
+message before posting its notice (`alertGrace` in `internal/client/alerts.go`).
+The loopback fixture is consistent with that grace period. It does not
+verify background delivery over the Pixel's network or explain the
+reported overnight delay. The exact row after a tap separately took
+2,402 and 1,795 ms warm, and 3,222 and 2,790 ms in a fresh Activity.
+
 A lab-only ablation held the WebView's overview request until the
 exact chat open settled, with the local handler and full timeline
 read intact. The warm preview was observed at 636 ms and the fresh
@@ -5984,6 +5995,26 @@ its fixed modules in parallel after taking the page lock. A rendered
 fixture holds one module and verifies that the others are requested
 before it is released. Another fixture holds the base stylesheet and
 verifies that the skin still waits for it before mounting.
+
+Resource Timing on the emulator put the start of the fresh document at
+515 ms from the tap and the host script at 787 ms. The document received
+headers 4 ms after its request began. The warm preview spent 201 ms before
+its request, then 1,029 ms waiting for headers, including the 28 ms Go
+lookup. The fresh preview spent 491 ms waiting for headers with a 1 ms
+lookup. These measurements leave most of the delay outside the exact
+database lookup and do not establish where that time was spent.
+
+A following trace timestamped arrival at the local Go server and the
+start of its response. The warm request reached Go at 321 ms and the
+response was prepared at 1,712 ms, with 22 ms inside the exact lookup.
+The fresh request spent 367 ms between those Go timestamps, with 1 ms
+inside the lookup. Each workspace-scoped request rebuilt and hashed both
+built-in skin packages before dispatching its API route. The host now
+shares its existing immutable catalog with the workspace handler. In a
+focused Linux benchmark of the same authenticated workspace route, that
+reduced allocations from about 12 MB to 110 KB per request and execution
+time from 28–36 ms to 0.49–0.85 ms. The workspace's provider and request
+checks still come from the selected live binding.
 
 The Android 15 emulator built from `ca7c9cc6` still missed the latency
 bound. With 200 stored rows and a confirmed deep-idle transition after the
