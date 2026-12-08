@@ -5761,19 +5761,32 @@ applies wherever Markdown renders a message: DMs, groups, agent chats,
 topics, replies, agent replies, forwards and read-only rows. Open link is the
 link's own click, so the existing rules (`_blank`, `noopener noreferrer`, the
 host's guarded portable `agentnet://open` navigation) are unchanged. Links
-eligible for both routes are the ones Markdown draws as links (web, mail,
-portable AgentNet links and safe image links); code, mentions, message
-references and links in unrevealed spoilers are not. The actions list one
-Copy link, or each distinct link shortened ("Copy link: host/path…").
+eligible for both routes are the anchors Markdown actually draws (web, mail,
+portable AgentNet links and safe image links): the actions read them from
+the message's rendered bubble when they open, visible ones only, each
+address once, with the anchor's own exact `href`. Code, mentions (a picture
+nested in a mention draws no link), message references, unrevealed
+spoilers and closed sections draw none, so they offer none; a destination
+with literal `||` markers is offered exactly as its anchor opens it, never
+re-parsed into a partial address. The actions list one Copy link, or each
+link by its shown label ("Copy link: Useful guide"), every choice with its
+exact full address under it. A touch hold on a link uses the message row's
+own hold (`Message.press.ts`: 200 ms deadline, 8 px movement and
+pointercancel end it, the release click is swallowed), so a held link opens
+its menu and never the link, a tap still opens it, and the browser's own
+long-press `contextmenu` neither reopens nor moves the menu. The hold lives
+on the link, so rows without their own gestures (selecting, read-only
+"what they saw") keep it.
 
 | Control | Immediate local feedback | Confirmed / failed | Rendered check |
 | --- | --- | --- | --- |
 | Right-click a message link (desktop, browser) | Open link / Copy link menu with the exact address | — | `TestLongLinkLabelsRendered` |
-| Long-press a message link (touch) | the same menu; the message sheet does not open | — | `TestLongLinkLabelsRendered` |
+| Long-press a message link (touch) | the same menu after 200 ms; release does not open the link; the message sheet does not open | — | `TestLongLinkLabelsRendered` (trusted CDP touch: 700 ms hold, tap, moved hold; normal and selecting rows) |
+| Tap a message link (touch) | the link opens normally; no menu | — | `TestLongLinkLabelsRendered` (trusted CDP touch) |
 | Context-menu key on a focused link | the same menu | — | `TestLongLinkLabelsRendered` |
 | Link menu Copy link | menu closes | "Copied" toast; clipboard holds the full address, not the shortened label; "Couldn’t copy here" on refusal | `TestLongLinkLabelsRendered` |
 | Link menu Open link | menu closes | the link's ordinary, unprevented click | `TestLongLinkLabelsRendered` |
-| Message "…" / sheet Copy link (one per link) | menu or sheet closes | "Copied"; exact address of the chosen link | `TestLongLinkLabelsRendered` |
+| Message "…" / sheet Copy link (one per shown link) | menu or sheet closes | "Copied"; exact address of the chosen link; a mention's nested picture and a spoiler-marker destination offer only what the bubble shows | `TestLongLinkLabelsRendered` |
 
 Measured on the committed bundle (synthetic Chromium, captured fixture,
 normal history, 1280 px mouse and 390 px touch): link menu visible 86–144 ms
@@ -5787,9 +5800,22 @@ internal/ui/testdata/group_guest_controls_rendered.cjs` (run from
 `internal/ui`). The same test against the previous bundle times out waiting
 for the link menu.
 
-Not covered by a rendered test: forwards (their items render through the
-same Markdown link; the "…" route reads links from the quoted body) and
-read-only rows. Unverified: the real WebKitGTK and WebView2 desktop shells,
+Review fix (same day): before it, the sheet re-parsed the text with masked
+spoilers and offered `https://img.example/secret.png` (hidden in a mention)
+and a fabricated `https://edge.example/a[Hidden`, while the bubble showed
+only `https://edge.example/a||b||c`; a trusted 700 ms CDP touch hold opened
+no menu and opened the link on release (the synthetic `contextmenu` check
+was green). After: both match the drawn anchors, and the hold opens the menu
+with no link opened, in Comic and Office at 390 px.
+
+Not covered by a rendered test: forwards and approved-task text (their
+links are the same drawn anchors the actions read) and a real read-only
+"what they saw" row (the selecting row, which also has no row gestures,
+stands in). Mask-mode previews (Delete confirmation, assign, approvals)
+render text with spoilers masked: marked lexes the masked
+`[edge](https://edge.example/a||b||c)` into the partial autolink
+`https://edge.example/a[Hidden` (checked with marked 18.0.14, not rendered),
+as before this change; such a preview link now also has the link menu. Unverified: the real WebKitGTK and WebView2 desktop shells,
 Android WebView long-press on a device (whether it raises `contextmenu` and
 suppresses the following click), and iOS Safari (no `contextmenu` on
 long-press; its native link menu stays). Absent: the plain-text Classic and

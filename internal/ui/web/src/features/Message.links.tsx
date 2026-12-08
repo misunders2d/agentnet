@@ -7,16 +7,15 @@
 // long-pressed link. Copying puts the exact address on the clipboard, never
 // the shortened label; opening is the link's own click, so every existing
 // rule for where and how a link opens stays as it is.
-import { useContext, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useContext, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { IconCopy, IconExternalLink } from "@tabler/icons-react";
-import { type Token, type Tokens } from "marked";
-import { parseCollective } from "../collective-mentions.mjs";
 import { StoreContext } from "../context";
-import { hasSpoilerPlaceholder, markdownTokens } from "../linkText";
+import { hasSpoilerPlaceholder } from "../linkText";
 import { OwnedContext } from "../owned";
 import type { Store } from "../store";
 import { copyText } from "./Settings.parts";
+import { useLongPress } from "./Message.press";
 
 const safeHref = /^(https?:\/\/|mailto:)/i;
 export const portableHref = /^agentnet:\/\/open#realm=[0-9a-f]{32}&(?:conv=[0-9a-f]{64}&topic=(?:main|[0-9a-f]{32})|thread=[0-9a-f]{32})$/;
@@ -25,33 +24,20 @@ export const sourceHref = /^agentnet:message\/([0-9a-f]{32})(?:\?conv=([0-9a-f]{
 export const webLink = (href: string) => portableHref.test(href) || safeHref.test(href);
 export const imageLink = (href: string) => safeHref.test(href) && !hasSpoilerPlaceholder(href);
 
-/** messageLinks: the distinct addresses of the links Markdown shows for this
- *  text, in order. Same rules as its renderer; unrevealed spoilers, code,
- *  mentions and message references are not links. */
-export function messageLinks(text: string): string[] {
-  const found: string[] = [];
-  const add = (href: string) => { if (!found.includes(href)) found.push(href); };
-  const walk = (tokens: Token[]) => {
-    for (const token of tokens) {
-      const t = token as Tokens.Generic;
-      if (t.type === "link") {
-        const l = t as Tokens.Link;
-        if (hasSpoilerPlaceholder(l.href) || hasSpoilerPlaceholder(l.title || "")) { walk(l.tokens); continue; }
-        if (parseCollective(l.href) && !hasSpoilerPlaceholder(l.text) && l.text.startsWith("@")) continue;
-        if (sourceHref.test(l.href) || !webLink(l.href)) { walk(l.tokens); continue; }
-        add(l.href);
-      } else if (t.type === "image") {
-        if (imageLink(t.href)) add(t.href);
-      } else if (["code", "codespan", "html"].includes(t.type)) {
-        continue;
-      } else if (t.type === "list") walk((t as Tokens.List).items);
-      else if (t.type === "table") {
-        const table = t as Tokens.Table;
-        walk([table.header, ...table.rows].flatMap(row => row.flatMap(cell => cell.tokens)));
-      } else if (t.tokens) walk(t.tokens);
-    }
-  };
-  walk(markdownTokens(text, "mask"));
+export type ShownLink = { href: string; label: string };
+
+/** shownLinks: the links a message's bubble shows now, in order, each
+ *  address once: exactly the anchors Link drew there (the renderer's own
+ *  rules) that the person can see. A mention, code, a message reference, an
+ *  unrevealed spoiler or a closed section draws none, so it offers none; the
+ *  address is the anchor's own, never re-parsed (MEL-895 review). */
+export function shownLinks(bubble: Element | null): ShownLink[] {
+  const found: ShownLink[] = [];
+  for (const a of bubble ? Array.from(bubble.querySelectorAll<HTMLAnchorElement>("a[data-message-link]")) : []) {
+    const href = a.getAttribute("href") || "";
+    if (!href || !a.getClientRects().length || found.some(l => l.href === href)) continue;
+    found.push({ href, label: (a.textContent || "").trim() || href });
+  }
   return found;
 }
 
@@ -70,24 +56,44 @@ const item = "flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 te
 
 /** Link: an ordinary message link with its own Open link / Copy link menu.
  *  Shift+right-click keeps the browser's menu. Without the app (a preview
- *  outside it) the link keeps the platform's menu. */
+ *  outside it) the link keeps the platform's menu. A touch hold opens the
+ *  menu with the message row's hold (Message.press.ts): the release never
+ *  opens the link, a tap still does, and the browser's own long-press menu
+ *  neither reopens nor moves it. */
 export function Link({ href, title, label, portable, className, children }: {
   href: string; title?: string; label?: string; portable?: boolean; className: string; children: ReactNode;
 }) {
   const store = useContext(StoreContext), owned = useContext(OwnedContext);
   const anchor = useRef<HTMLAnchorElement>(null);
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const press = useLongPress(owned?.root ?? null);
   const context = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.shiftKey) return;
     event.preventDefault();
     event.stopPropagation();
+    // A touch's menu is the hold's own (pointer events below).
+    if (at || press.active() || (event.nativeEvent as globalThis.PointerEvent).pointerType === "touch") return;
     const box = event.currentTarget.getBoundingClientRect();
     setAt({ x: event.clientX || box.left, y: event.clientY || box.bottom });
   };
+  const hold = {
+    onPointerDown: (event: PointerEvent<HTMLAnchorElement>) => {
+      if (event.pointerType !== "touch" || !event.isPrimary) return;
+      const point = { x: event.clientX, y: event.clientY };
+      press.start(event, () => setAt(point));
+    },
+    onPointerMove: (event: PointerEvent<HTMLAnchorElement>) => { press.move(event); },
+    onPointerUp: () => { press.stop(); },
+    onPointerCancel: () => { press.stop(); },
+  };
   return <>
-    <a ref={anchor} href={href} target={portable ? undefined : "_blank"} rel="noopener noreferrer" title={title} aria-label={label}
-      className={className} onContextMenu={store && owned ? context : undefined}>{children}</a>
-    {at && store && owned && <Menu.Root open modal={false} onOpenChange={open => { if (!open) setAt(null); }}>
+    <a ref={anchor} href={href} target={portable ? undefined : "_blank"} rel="noopener noreferrer" title={title} aria-label={label} data-message-link
+      className={className} {...(store && owned ? { onContextMenu: context, ...hold } : {})}>{children}</a>
+    {at && store && owned && <Menu.Root open modal={false} onOpenChange={(open, details) => {
+      // The finger lifting after a hold opened the menu is not a press outside it.
+      if (!open && details.reason === "outside-press" && press.releasing()) { details.cancel(); return; }
+      if (!open) setAt(null);
+    }}>
       <Menu.Trigger hidden />
       <Menu.Portal container={owned.portals}>
         <Menu.Positioner anchor={{ getBoundingClientRect: () => new DOMRect(at.x, at.y, 0, 0) }} positionMethod="fixed" side="bottom" align="start"

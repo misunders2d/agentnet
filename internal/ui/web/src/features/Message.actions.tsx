@@ -6,6 +6,7 @@
 import { maskSpoilers } from "../linkText";
 import { useTextFormatting } from "./TextFormatting";
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { useLongPress } from "./Message.press";
 import { flushSync } from "react-dom";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
@@ -25,7 +26,7 @@ import { decode, encode, shift } from "./Composer.mentions";
 import { focusComposer } from "./Composer.focus";
 import { copyText, deviceWords, isRequest, isThreadMsg, shownText, type AnyMsg, type Ctx } from "./Message.model";
 import { useModal, useOwned, usePortal } from "../owned";
-import { linkLabel, messageLinks } from "./Message.links";
+import { linkLabel, type ShownLink } from "./Message.links";
 
 export interface Can { react: boolean; reply: boolean; edit: boolean; del: boolean; select: boolean; remind: boolean }
 
@@ -33,6 +34,7 @@ export interface Acts {
   reply: () => void;
   copy: () => void;
   copyLink?: (href: string) => void; // "Copy link": one link's exact address (MEL-895)
+  links?: () => ShownLink[];          // the links the message shows now (shownLinks)
   edit: () => void;
   del: () => void;
   details: () => void;
@@ -74,10 +76,10 @@ export function Toolbar({ m, ctx, can, acts, mine, menuOpen, onMenuOpen }: { m: 
         <Menu.Portal container={portal}>
           <Menu.Positioner side="bottom" align={mine ? "end" : "start"} sideOffset={6} collisionPadding={12} className="z-50">
             <Menu.Popup className="min-w-52 rounded-2xl bg-surface p-1.5 text-ink outline-none stroke shadow-pop transition-[opacity,scale] duration-150 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
-              <Items can={can} acts={acts} m={m} render={(icon, label, onClick, danger) => (
-                <Menu.Item key={label} onClick={onClick}
+              <Items can={can} acts={acts} m={m} render={(icon, label, onClick, danger, detail) => (
+                <Menu.Item key={detail ? "link " + detail : label} onClick={onClick}
                   className={"flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 text-[15px] font-medium outline-none data-[highlighted]:bg-sunken " + (danger ? "text-danger" : "")}>
-                  {icon}{label}
+                  {icon}{detail ? <LinkLabel label={label} href={detail} /> : label}
                 </Menu.Item>
               )} />
             </Menu.Popup>
@@ -88,21 +90,20 @@ export function Toolbar({ m, ctx, can, acts, mine, menuOpen, onMenuOpen }: { m: 
   );
 }
 
-function Items({ can, acts, m, render }: { can: Can; acts: Acts; m: AnyMsg; render: (icon: ReactNode, label: string, onClick: () => void, danger?: boolean) => ReactNode }) {
+/** LinkLabel: a Copy link choice by the link's shown label, with its exact full address under it. */
+function LinkLabel({ label, href }: { label: string; href: string }) {
+  return <span className="flex min-w-0 flex-col"><span>{label}</span><span className="break-all text-[13px] font-normal text-muted">{href}</span></span>;
+}
+
+function Items({ can, acts, m, render }: { can: Can; acts: Acts; m: AnyMsg; render: (icon: ReactNode, label: string, onClick: () => void, danger?: boolean, detail?: string) => ReactNode }) {
   const text = !m.deleted && !!shownText(m);
-  // Only mounted while the menu or sheet is open. Several links: each one, shortened.
-  const links = text && acts.copyLink ? messageLinks(shownText(m)) : [];
-  const labels: string[] = [];
-  for (const href of links) {
-    const base = links.length === 1 ? "Copy link" : "Copy link: " + linkLabel(href);
-    let label = base;
-    for (let n = 2; labels.includes(label); n++) label = base + " (" + n + ")";
-    labels.push(label);
-  }
+  // Only mounted while the menu or sheet is open: the links the bubble shows
+  // right now, each by its own label and exact address.
+  const links = text && acts.copyLink && acts.links ? acts.links() : [];
   return (
     <>
       {text && render(<IconCopy size={20} />, "Copy text", acts.copy)}
-      {links.map((href, i) => render(<IconLink size={20} />, labels[i], () => acts.copyLink!(href)))}
+      {links.map(l => render(<IconLink size={20} />, links.length === 1 ? "Copy link" : "Copy link: " + linkLabel(l.label), () => acts.copyLink!(l.href), false, l.href))}
       {acts.unread && render(<IconClock size={20} />, "Mark unread", acts.unread)}
       {acts.unreadFrom && render(<IconClock size={20} />, "Mark unread from here", acts.unreadFrom)}
       {acts.assign && render(<IconSquareCheck size={20} />, "Assign to your agent…", acts.assign)}
@@ -142,13 +143,13 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
       <div className="flex flex-col">
         {can.reply && <SheetItem icon={<IconArrowBackUp size={22} />} label="Reply" onClick={reply} />}
         <Items can={can} acts={{ ...acts, copy: close(acts.copy), copyLink: acts.copyLink && (href => { onOpenChange(false); acts.copyLink!(href); }), unread: acts.unread && close(acts.unread), unreadFrom: acts.unreadFrom && close(acts.unreadFrom), edit: close(acts.edit), del: close(acts.del), details: close(acts.details), select: acts.select && close(acts.select), remind: acts.remind && close(acts.remind), topic: acts.topic && close(acts.topic), assign: acts.assign && close(acts.assign) }} m={m}
-          render={(icon, label, onClick, danger) => <SheetItem key={label} icon={icon} label={label} onClick={onClick} danger={danger} />} />
+          render={(icon, label, onClick, danger, detail) => <SheetItem key={detail ? "link " + detail : label} icon={icon} label={detail ? <LinkLabel label={label} href={detail} /> : label} onClick={onClick} danger={danger} />} />
       </div>
     </Sheet>
   );
 }
 
-function SheetItem({ icon, label, onClick, danger }: { icon: ReactNode; label: string; onClick: () => void; danger?: boolean }) {
+function SheetItem({ icon, label, onClick, danger }: { icon: ReactNode; label: ReactNode; onClick: () => void; danger?: boolean }) {
   return (
     <button type="button" onClick={onClick}
       className={"flex min-h-13 items-center gap-4 rounded-2xl px-3 text-left text-[16px] font-semibold hover:bg-sunken active:bg-sunken " + (danger ? "text-danger" : "text-ink")}>
@@ -168,90 +169,31 @@ export const inside = (e: { currentTarget: Element; target: EventTarget }) => e.
 export function useTouchGestures(onLongPress: () => void, onSwipe: (() => void) | null) {
   const { root } = useOwned();
   const [dx, setDx] = useState(0);
-  const g = useRef<{ x: number; y: number; timer: number; frame: number; moved: boolean; id: number } | null>(null);
-  const releaseGuard = useRef<(() => void) | null>(null);
-  useEffect(() => () => { if (g.current) { clearTimeout(g.current.timer); cancelAnimationFrame(g.current.frame); } releaseGuard.current?.(); }, [root]);
-  const guardOpeningClick = (id: number) => {
-    releaseGuard.current?.();
-    let timer: number | undefined;
-    const clear = () => {
-      window.clearTimeout(timer);
-      root.removeEventListener("click", click, true);
-      root.removeEventListener("pointerdown", next, true);
-      window.removeEventListener("pointerup", up, true);
-      window.removeEventListener("pointercancel", cancel, true);
-      if (releaseGuard.current === clear) releaseGuard.current = null;
-    };
-    const click = (e: globalThis.MouseEvent) => {
-      const pointer = e as globalThis.PointerEvent;
-      if (e.detail === 0 || pointer.pointerType && (pointer.pointerType !== "touch" || pointer.pointerId !== id)) return;
-      e.preventDefault(); e.stopImmediatePropagation(); clear();
-    };
-    // A new primary press is an intentional gesture, even inside the short
-    // compatibility-click window. It must never be swallowed by this guard.
-    const next = (e: globalThis.PointerEvent) => { if (e.isPrimary) clear(); };
-    const up = (e: globalThis.PointerEvent) => { if (e.pointerId === id) timer = window.setTimeout(clear, 400); };
-    const cancel = (e: globalThis.PointerEvent) => { if (e.pointerId === id) clear(); };
-    root.addEventListener("click", click, true);
-    root.addEventListener("pointerdown", next, true);
-    // Only the initiating pointer's end is observed outside the owned root;
-    // the finger may leave it. Click interception stays in this skin's root.
-    window.addEventListener("pointerup", up, true);
-    window.addEventListener("pointercancel", cancel, true);
-    releaseGuard.current = clear;
-  };
+  const press = useLongPress(root);
   const end = () => {
-    const s = g.current;
-    if (!s) return;
-    clearTimeout(s.timer); cancelAnimationFrame(s.frame);
-    g.current = null;
+    if (!press.stop()) return;
     setDx((d) => { if (d > 64 && onSwipe) onSwipe(); return 0; });
   };
   return {
     dx,
     handlers: {
       onPointerDown: (e: PointerEvent) => {
+        // A link's own hold opens its menu (Message.links.tsx).
         if (e.pointerType !== "touch" || !inside(e) || (e.target as Element).closest("a[href]")) return;
-        if (g.current) { clearTimeout(g.current.timer); cancelAnimationFrame(g.current.frame); }
-        const gesture = { x: e.clientX, y: e.clientY, timer: 0, frame: 0, moved: false, id: e.pointerId };
-        // Match the inspected Telegram Web A message-context gesture. The
-        // former 450 ms hold left almost no room in the 500 ms feedback budget.
-        const delay = 200;
-        const deadline = performance.now() + delay;
-        const open = () => {
-          if (g.current !== gesture || gesture.moved) return;
-          clearTimeout(gesture.timer); cancelAnimationFrame(gesture.frame);
-          guardOpeningClick(gesture.id);
-          g.current = null;
-          navigator.vibrate?.(8);
-          flushSync(onLongPress);
-        };
-        // Browsers may defer timer tasks during touch handling. Use an available
-        // animation frame at the same deadline, retaining the timer when frames
-        // are held. Both paths recognize this one gesture and cancel each other.
-        const frame = () => {
-          if (g.current !== gesture || gesture.moved) return;
-          if (performance.now() >= deadline) open();
-          else gesture.frame = requestAnimationFrame(frame);
-        };
-        g.current = gesture;
-        gesture.timer = window.setTimeout(open, delay);
-        gesture.frame = requestAnimationFrame(frame);
+        press.start(e, onLongPress);
       },
       onPointerMove: (e: PointerEvent) => {
-        const s = g.current;
-        if (!s || e.pointerId !== s.id) return;
-        const x = e.clientX - s.x, y = e.clientY - s.y;
-        if (!s.moved && Math.hypot(x, y) > 8) { s.moved = true; clearTimeout(s.timer); cancelAnimationFrame(s.frame); }
-        if (onSwipe && s.moved && x > 0 && Math.abs(y) < 24) setDx(Math.min(x, 88));
-        else if (Math.abs(y) >= 24) setDx(0);
+        const s = press.move(e);
+        if (!s) return;
+        if (onSwipe && s.moved && s.x > 0 && Math.abs(s.y) < 24) setDx(Math.min(s.x, 88));
+        else if (Math.abs(s.y) >= 24) setDx(0);
       },
       onPointerUp: end,
-      onPointerCancel: () => { if (g.current) { clearTimeout(g.current.timer); cancelAnimationFrame(g.current.frame); } g.current = null; setDx(0); },
+      onPointerCancel: () => { press.stop(); setDx(0); },
       onContextMenu: (e: MouseEvent) => {
         // A link's own menu handles links (Message.links.tsx; Shift keeps the browser's).
         if ((e.target as Element).closest("a[href]")) return;
-        if ((e.nativeEvent as globalThis.PointerEvent).pointerType === "touch" || g.current) e.preventDefault();
+        if ((e.nativeEvent as globalThis.PointerEvent).pointerType === "touch" || press.active()) e.preventDefault();
       },
     },
   };
