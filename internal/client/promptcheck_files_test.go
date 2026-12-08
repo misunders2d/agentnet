@@ -103,7 +103,8 @@ func TestInputBoundaryOwnAndFollowupFilesChanged(t *testing.T) {
 }
 
 // MEL-901: a line of a device request's reply chain edited after the
-// prompt gave it (here on the person's laptop): the boundary sees it.
+// prompt gave it (here on the person's laptop): the boundary sees it. A
+// line's delivery state moving on alone does not.
 func TestInputBoundaryDeviceChainEdited(t *testing.T) {
 	w, phone, _, _ := historyCatchupFixture(t, 0)
 	a := w.bob
@@ -137,6 +138,13 @@ func TestInputBoundaryDeviceChainEdited(t *testing.T) {
 	}
 	if g, err := a.checkPromptInput(j, j.run.check); err != nil || g.why != "" || g.gone {
 		t.Fatalf("check before the edit: %+v, %v", g, err)
+	}
+	// The answer's delivery state moving on changes no line: not stale.
+	if _, err := a.store.db.Exec(`UPDATE outbox SET state='delivered' WHERE id=?`, answer.ID); err != nil {
+		t.Fatal(err)
+	}
+	if g, err := a.checkPromptInput(j, j.run.check); err != nil || g.why != "" || g.gone {
+		t.Fatalf("check after a delivery state change: %+v, %v", g, err)
 	}
 	rev, _ := json.Marshal(envelope.Revision{Rev: 1, Text: "LAPTOP_NOTE_EDITED"})
 	store(sealTo(t, w.alice, a, envelope.Inner{V: envelope.Version3, Kind: envelope.KindMessage, Sub: envelope.SubRevision, Body: string(rev),
