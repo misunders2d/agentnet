@@ -1152,7 +1152,7 @@ func (a *Agent) SendConv(ctx context.Context, conv string, m ConvOutgoing) (Conv
 		if peerErr == nil {
 			peerErr = errors.New("the other member has no current device")
 		}
-		return ConvSent{}, fmt.Errorf("not sent: no device of the other member can get a copy: %w", peerErr)
+		return ConvSent{}, fmt.Errorf("%w: %w", errNoPeerDevice, peerErr)
 	}
 	if len(copies) == 0 && !m.selfJob {
 		return ConvSent{}, errors.New("no device of the conversation can be sent a copy now")
