@@ -410,6 +410,11 @@ if(variant==='multi-agent'&&p==='/api/act'&&body.do==='read'){
  for(const message of fixture.thread.messages)if(body.ids.includes(message.id))message.unread=false;
  return {note:'Read state saved'};
 }
+if(variant==='multi-agent'&&p==='/api/topic/organization/preview'){
+ const m=fixture.thread.messages.find(m=>m.id===body.ids[0]);
+ if(body.conv!==fixture.thread.id||body.ids.length!==1||!m?.send_group)throw Error('Unexpected exact move target');
+ return {...body,operation:'fixture-move',token:'fixture-review',moves:[{lid:m.lid}]};
+}
 if(variant.startsWith('continuation-')&&['/api/act','/api/operator/decide'].includes(p)){
  const c=fixture.thread.messages.find(m=>m.id==='needs-answer-exact').continuation;
  if(variant==='continuation-resolve'&&body.check){
@@ -506,7 +511,7 @@ const manifest=await(await fetch(base+'skin.json')).json();
 if(manifest.document){const css=new CSSStyleSheet();css.replaceSync((await(await fetch(base+manifest.document)).text()).replaceAll('url(m/','url('+base+'m/'));document.adoptedStyleSheets=[css];}
 const shadow=document.querySelector('#skin').attachShadow({mode:'open'}),css=new CSSStyleSheet();css.replaceSync(await(await fetch(base+manifest.style)).text());shadow.adoptedStyleSheets=[css];
 const skinRoot=document.createElement('div');skinRoot.className='skin-root';shadow.append(skinRoot);const module=await import(base+manifest.entry);await module.mount(skinRoot,host);
-window.openGroup=()=>open(variant.startsWith('guest-events-')?fixture.thread.id:seed.thread.id,'conversation');window.openFixtureMessage=id=>open(id,'message');window.reloadFixture=()=>changed?.({type:'change',seq:++fixture.overview.seq});
+window.openGroup=()=>open(variant.startsWith('guest-events-')?fixture.thread.id:seed.thread.id,'conversation');window.openFixtureMessage=(id,context)=>open(id,'message',context);window.reloadFixture=()=>changed?.({type:'change',seq:++fixture.overview.seq});
 window.disableInvite=()=>{Object.assign(fixture.overview.group_invitations[0],{can_cancel:false,can_refresh:false});changed?.({type:'change',seq:++fixture.overview.seq});};window.ready=true;
 if(new URL(location.href).searchParams.get('native')==='1'){
  const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))),sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1949,7 +1954,18 @@ if(process.env.AGENTNET_MULTI_AGENT_REGRESSION==='1'){
    await group.locator('[data-send-target]').first().getByRole('button',{name:/^Actions for /}).click();
    const exactActions=page.getByRole('dialog',{name:/^Asked /});await exactActions.waitFor();
    assert.equal(await exactActions.getByRole('button',{name:'Edit',exact:true}).count(),1);assert.equal(await exactActions.getByRole('button',{name:'Delete…',exact:true}).count(),1,'Exact target controls preserve server-granted mutations');
-   await page.keyboard.press('Escape');await outcomes.locator('summary').click();
+   const selectedPID=await group.locator('[data-send-target]').first().getAttribute('data-send-target');
+   const exact=first.find(request=>request.pid===selectedPID);
+   await exactActions.getByRole('button',{name:'Move to topic…',exact:true}).click();
+   const move=page.getByRole('dialog',{name:'Move selected messages'});
+   await move.getByRole('textbox',{name:'New topic name'}).fill('Exact agent topic');
+   await move.getByRole('button',{name:'Review move'}).click();
+   await move.getByText('Move 1 message to “Exact agent topic”?',{exact:true}).waitFor();
+   const moved=await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/topic/organization/preview').at(-1).body);
+   assert.deepEqual(moved.ids,[exact.id],'the move binds only the opened agent outcome');
+   await page.evaluate(([id,conv])=>openFixtureMessage(id,{conv,dir:'out'}),[exact.id,conv]);
+   await move.waitFor({state:'hidden'});
+   if(await outcomes.getAttribute('open')!==null)await outcomes.locator('summary').click();
    await outcomes.locator('summary').click();await group.locator('[data-send-target]').first().waitFor();
    assert.equal(await group.locator('[data-send-target]').count(),2,'Disclosure retains each exact target state');
    assert.match(await group.innerText(),/Working/);assert.match(await group.innerText(),/Done/);

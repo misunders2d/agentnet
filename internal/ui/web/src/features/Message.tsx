@@ -262,7 +262,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
       </div>
       {targets && <details data-agent-outcomes open={outcomesOpen} className="mx-3 mt-1 rounded-xl bg-surface/60 px-3 sm:mx-4" onToggle={event => setOutcomesOpen(event.currentTarget.open)}>
         <summary className="min-h-11 cursor-pointer py-2.5 text-[14px] font-semibold text-text-2">{targets.length} agent outcomes{targets.some(target => target._failed || phaseOf(target) === "decide") ? " · needs attention" : ""}</summary>
-        {outcomesOpen && <div className="max-h-64 overflow-y-auto overscroll-contain pb-2">{targets.map(target => <MessageView key={target.id} m={target} ctx={ctx} all={all} compact grouped outcomeOnly readOnly={readOnly} onJump={onJump} selecting={selecting} selected={selectedIds?.includes(target.id)} onSelect={onSelect} formatTime={formatTime} />)}</div>}
+        {outcomesOpen && <div className="max-h-64 overflow-y-auto overscroll-contain pb-2">{targets.map(target => <MessageView key={target.id} m={target} ctx={ctx} all={all} compact grouped outcomeOnly readOnly={readOnly} onJump={onJump} selecting={selecting} selected={selectedIds?.includes(target.id)} onSelect={onSelect} onMove={onMove} formatTime={formatTime} />)}</div>}
       </details>}
       {!targets && !readOnly && needsHumanDetail && <AgentNeedsHumanTurn m={m} ctx={ctx} detail={needsHumanDetail} />}
       {/* The approval card is a system card across the timeline, never part of the bubble. */}

@@ -5777,3 +5777,7 @@ devices. The action sheet uses 44 px rows. The same rendered checks assert
 these sizes. WebKit, Firefox, Android and the
 standalone agentnet-skins skins (Classic, Holonet, Zoom, Pulp still say "Make a
 topic") are not run or updated.
+
+`TestMultiAgentComposerRendered` also opens a specific agent outcome's
+actions at 1280 and 390 px. Only that outcome's ID reaches the move review.
+Reopening the same chat through the exact message route closes the review.
