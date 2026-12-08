@@ -15,6 +15,8 @@ mod appcontrols;
 mod external;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(any(windows, test))]
+mod login_window;
 mod navigation;
 mod page_event;
 mod sidecar;
@@ -71,7 +73,7 @@ struct Shell {
 fn main() {
     #[cfg(target_os = "linux")]
     let installation = install_appimage();
-    let hidden = std::env::args().any(|a| a == AUTOSTART_ARG);
+    let autostart = std::env::args().any(|a| a == AUTOSTART_ARG);
     tauri::Builder::default()
         // First: a second start hands its link to this one and shows the window.
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| show(app)))
@@ -91,6 +93,14 @@ fn main() {
                 return Ok(());
             }
             let handle = app.handle().clone();
+            // A login start on Windows follows the person's choice (MEL-909);
+            // elsewhere it stays in the tray. An ordinary start opens the window.
+            #[cfg(windows)]
+            let shown = login_window::at_start(autostart, || app.path().app_config_dir().map(|d| login_window::read(&d)).unwrap_or(login_window::Mode::Tray));
+            #[cfg(windows)]
+            let (visible, minimized) = (shown == login_window::Mode::Window, shown == login_window::Mode::Taskbar);
+            #[cfg(not(windows))]
+            let (visible, minimized) = (!autostart, false);
             let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .initialization_script(clipboard::init_script())
                 .initialization_script(include_str!("contextmenu.js"))
@@ -104,7 +114,7 @@ fn main() {
                 .title("AgentNet")
                 .inner_size(1200.0, 800.0)
                 .min_inner_size(380.0, 600.0)
-                .visible(!hidden)
+                .visible(visible)
                 // Copy link / Copy invitation on Linux and Windows.
                 .enable_clipboard_access()
                 .on_navigation({
@@ -163,6 +173,16 @@ fn main() {
                     }
                 })
                 .build()?;
+            if minimized {
+                // Minimize while hidden, then show: ShowWindow(SW_SHOW) displays
+                // a window "in its current size and position", here minimized,
+                // so the taskbar button appears without the window flashing
+                // open. Unproven until the Windows probe runs: Windows may
+                // replace the first ShowWindow with the launcher's STARTUPINFO.
+                // If so, show() then minimize() (a brief flash) is the fallback.
+                let _ = window.minimize();
+                let _ = window.show();
+            }
             #[cfg(target_os = "linux")]
             droppedfiles::install(&window);
             // WebKitGTK 2.50.4 aborted the whole app when a video entered
@@ -639,7 +659,22 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     let at_login = autostart_enabled(app);
     let login = CheckMenuItem::with_id(app, "login", "Start when I log in", true, at_login, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit AgentNet", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &login, &PredefinedMenuItem::separator(app)?, &quit])?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    // Windows: how the window appears at login, one choice of three.
+    #[cfg(windows)]
+    let (shows, choices) = {
+        let saved = app.path().app_config_dir().map(|d| login_window::read(&d)).unwrap_or(login_window::Mode::Tray);
+        let mut choices = Vec::new();
+        for mode in login_window::Mode::ALL {
+            choices.push(CheckMenuItem::with_id(app, mode.id(), mode.label(), true, mode == saved, None::<&str>)?);
+        }
+        let items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = choices.iter().map(|c| c as &dyn tauri::menu::IsMenuItem<tauri::Wry>).collect();
+        (tauri::menu::Submenu::with_items(app, "At login, show AgentNet", true, &items)?, choices)
+    };
+    #[cfg(windows)]
+    let menu = Menu::with_items(app, &[&open, &login, &shows, &separator, &quit])?;
+    #[cfg(not(windows))]
+    let menu = Menu::with_items(app, &[&open, &login, &separator, &quit])?;
     let login_item = login.clone();
     let mut builder = TrayIconBuilder::with_id("agentnet")
         .tooltip("AgentNet")
@@ -653,6 +688,18 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
                     chose_autostart(app);
                 }
                 let _ = login_item.set_checked(autostart_enabled(app));
+            }
+            #[cfg(windows)]
+            id if login_window::Mode::from_id(id).is_some() => {
+                // Save the choice; every item then shows what was actually saved.
+                let Ok(dir) = app.path().app_config_dir() else { return };
+                if let Some(mode) = login_window::Mode::from_id(id) {
+                    let _ = login_window::write(&dir, mode);
+                }
+                let saved = login_window::read(&dir);
+                for (mode, item) in login_window::Mode::ALL.into_iter().zip(&choices) {
+                    let _ = item.set_checked(mode == saved);
+                }
             }
             "quit" => {
                 let h = app.clone();

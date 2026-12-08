@@ -5740,3 +5740,41 @@ per-event signature. Tests: `TestRelayAttachmentDriveAlertReachesAdminsOnly`,
 `TestRelayAttachmentDriveAlertPushesOptedInAdmins`,
 `TestRelayStorageAlertNotifiesOnceAndStaysCleared`,
 `TestBrowserDeviceAdminNotice` (engine part). Not rendered-tested per skin.
+
+## MEL-909 — Windows: how the window appears at login (December 8, 2026)
+
+Reused flow: Telegram Desktop's first show after an `-autostart` start
+(tdesktop `0dd1acb97c8657891ac95eaf5ca5797c1aec4629`,
+`Telegram/SourceFiles/mainwindow.cpp:117-140`, `core/launcher.cpp:600-654`):
+the login entry keeps its one start argument and a saved setting decides at
+first show between hiding to the tray and minimizing to the taskbar; an
+ordinary start opens the window. AgentNet keeps its `--autostart` Run entry
+unchanged and saves the choice as `login-window` beside `autostart-chosen`
+in the app config directory; no saved choice is the tray only, as before.
+Slack's taskbar behavior (Ruslan's expectation) is closed source: observed
+counterpart only, unverified. Windows/Tauri behavior: tao `tao-v0.37.1`
+(`37b7e8bc`) `platform_impl/windows/window_state.rs` minimizes with
+`ShowWindow(SW_MINIMIZE)` and hides while not visible; Microsoft
+`ShowWindow` (MicrosoftDocs/sdk-api `656e9656`,
+`nf-winuser-showwindow.md`): `SW_SHOW` "displays it in its current size and
+position", so the shell minimizes the hidden window, then shows it. That is
+a hypothesis: the same page says the first `ShowWindow` can be replaced by
+the launcher's `STARTUPINFO`, for exactly a window created hidden and later
+shown. If the probe reports `window` for a saved `taskbar`, the fallback is
+show then minimize, with a brief flash. Tauri
+`tauri-v2.12.1` (`30da1fd6`) `WebviewWindow::minimize`/`show`/`unminimize`.
+
+| Control (Windows tray menu) | Local feedback | Confirmed result | Failure | Evidence |
+|---|---|---|---|---|
+| At login, show AgentNet → Open the window | check moves at once | `login-window` = `window`; next login start shows the window | unwritable config: checks show the saved choice again | `login_window` unit tests; `scripts/test-windows-login-window.ps1` (desktop.yml, Windows) |
+| … → Minimized on the taskbar | same | login start: visible, minimized; taskbar restore opens it | same | same; restore via `WM_SYSCOMMAND SC_RESTORE` |
+| … → In the tray only | same | login start: hidden, tray icon opens it | same | same |
+| Ordinary start (Start menu, shortcut) | window opens | unchanged by the choice | — | same, two ordinary starts |
+
+Status: the probe has not yet run; pending the first Windows run of
+desktop.yml. Linux `cargo test` and a Linux `cargo check --target
+x86_64-pc-windows-gnu` type-check passed on December 8; neither is a Windows
+run. Native Windows evidence comes only from the desktop.yml Windows job (a
+process start with `--autostart`, not a sign-in). A real Windows sign-in in
+each mode and persistence across sign-ins remain a manual check on a Windows
+PC. Linux and macOS keep their login start in the tray; no menu there.
