@@ -9,6 +9,7 @@ function hooks(){let cells=[],cursor=0,pending=[],renderFn,out,queued=false,aliv
 const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));};
 (async()=>{
  const {maskSpoilers}=await import('../static/spoilers.mjs');
+ const quoteCodec=await import('../web/src/reply-quote.mjs');
  const model=load('features/Composer.schedule-model.ts',{}),h=hooks();let revision=1,pane='create',sequence=0,saved=[],calls=[],stages=0,lose=true,conflict=false,rows=[],audience={persons:['person'],pids:[]},captures=0;
  const file=new File(['actual'],'draft.txt');let draft={text:'Captured exact encoded body',files:[{key:'f1',file,name:file.name,size:file.size,type:''}]};
  const api={stage:async f=>{assert(f instanceof File);stages++;return 'handle-'+stages;},discard:async()=>{},scheduleAudience:async()=>{calls.push(['audience']);return structuredClone(audience);},
@@ -23,7 +24,7 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  ledger=holder.scheduleSaves(host,changed);
  const notices=[];const store={api,host,get:()=>({overview:{me:{address:'owner/device',fingerprint:'fixture-key'}}}),toast:(text,tone)=>notices.push({text,tone}),isActive:()=>true,beginScheduleSave:(c,a)=>ledger.begin(c,a),settleScheduleSave:(c,id,status,note)=>ledger.settle(c,id,status,note),forgetScheduleSave:(c,id)=>ledger.forget(c,id)};let props={pane,onPane:p=>{pane=p;props.pane=p;h.render();},conv:'a'.repeat(64),dm:{members:[],agents:[],guests:[],topics:[]},capture:()=>{captures++;return {draft:{...draft,files:[...draft.files]},body:draft.text};},reason:'',onSaved:a=>saved.push(a)};
  const retained=load('retained-text.ts',{...h.react,useApp:()=>store});
- const component=load('features/Composer.schedule.tsx',{...h.react,...model,...retained,maskSpoilers,dueText:d=>new Date(d).toISOString(),useApp:()=>store,useStore:(_s,select)=>select({scheduleSaves:slots,contentRevision:revision,overview:{person:{person:'person',label:'Verified Casey',state:'self'},people:[]}}),Button:'Button',Sheet:'Sheet',sendID:()=>String(++sequence).padStart(32,'0')});
+ const component=load('features/Composer.schedule.tsx',{...h.react,...model,...retained,...quoteCodec,maskSpoilers,dueText:d=>new Date(d).toISOString(),useApp:()=>store,useStore:(_s,select)=>select({scheduleSaves:slots,contentRevision:revision,overview:{person:{person:'person',label:'Verified Casey',state:'self'},people:[]}}),Button:'Button',Sheet:'Sheet',sendID:()=>String(++sequence).padStart(32,'0')});
  const find=(tag,label)=>{const n=nodes(h.get()).find(n=>n.tag===tag&&(n.props['aria-label']===label||words(n).trim()===label));assert(n,tag+' '+label+' not found');return n;};
  const click=async label=>{const b=find('Button',label);assert(!b.props.disabled,label+' disabled');b.props.onClick();await drain();};
  h.start(()=>component.ScheduleDialogs(props));await drain();assert.equal(calls.filter(c=>c[0]==='audience').length,1);assert.equal(calls.filter(c=>c[0]==='create').length,0);
@@ -84,7 +85,7 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  rows.push(...Array.from({length:200},(_,i)=>({...seed,id:'history-'+i,state:'cancelled',body:'Hidden history '+i})));
  let pageTab='outbox';const pageStore={...store,get:()=>({tab:pageTab})};
  const pageRetained=load('retained-text.ts',{...ph.react,useApp:()=>pageStore});
- const page=load('features/Composer.schedule.tsx',{...ph.react,...model,...pageRetained,maskSpoilers,useApp:()=>pageStore,useStore:(_s,select)=>select({tab:pageTab,scheduleSaves:slots,contentRevision:revision,overview:{dms:[{id:'a'.repeat(64),title:'Atlas team'},{id:'b'.repeat(64),title:'Second chat'}],people:[]},views:{}}),Button:'Button',Sheet:'Sheet',sendID:()=>{throw Error('listing allocates no send ID');}});
+ const page=load('features/Composer.schedule.tsx',{...ph.react,...model,...pageRetained,...quoteCodec,maskSpoilers,useApp:()=>pageStore,useStore:(_s,select)=>select({tab:pageTab,scheduleSaves:slots,contentRevision:revision,overview:{dms:[{id:'a'.repeat(64),title:'Atlas team'},{id:'b'.repeat(64),title:'Second chat'}],people:[]},views:{}}),Button:'Button',Sheet:'Sheet',sendID:()=>{throw Error('listing allocates no send ID');}});
  ph.start(()=>page.ScheduleDialogs({page:true,pane:'list',onPane:()=>{},conv:'',reason:'',capture:()=>{throw Error('page never captures a new draft');}}));await drain();
  const pn=()=>nodes(ph.get()),pf=(tag,label)=>{const n=pn().find(n=>n.tag===tag&&(n.props['aria-label']===label||words(n).trim()===label));assert(n,tag+' '+label+' not found on Outbox');return n;};
  assert.deepEqual(calls.filter(c=>c[0]==='list').at(-1),['list','',false]);assert.equal(pn().filter(n=>n.tag==='article').length,20);assert(!pn().some(n=>n.tag==='textarea'||n.tag==='details'||n.tag==='img'||n.tag==='Sheet'));assert(!words(ph.get()).includes('Hidden history'));assert(words(ph.get()).includes('Atlas team'));assert(!words(ph.get()).includes('long text '.repeat(30)),'full bodies are not repeated in compact rows');
@@ -123,7 +124,9 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  const composer=source('features/Composer.tsx'),fn=composer.match(/^  function clearSent\([\s\S]*?^  }/m)[0];
  let current={text:'new typing',topic:'old',replyTo:'new reply',files:[{key:'same',file},{key:'new',file:new File(['new'],'new.txt')}]};
  const capture=model.captureSchedule('a'.repeat(32),'conv','old',{text:'old',topic:'old',replyTo:'old reply',files:[current.files[0]]},new Date(Date.now()+3600000).toISOString(),'UTC',{persons:[],pids:[]});
- const clear=vm.runInNewContext('('+require('node:module').stripTypeScriptTypes(fn)+')',{EMPTY:{text:''},store:{get:()=>({drafts:{conv:current}}),setDraft:(_c,d)=>current=d}});
+ const readTypes=require('node:module').stripTypeScriptTypes;
+ const sameQuote=vm.runInNewContext(readTypes(composer.match(/^const draftQuote[^\n]+/m)[0]+'\n'+composer.match(/^const sameQuote[^\n]+/m)[0])+'\nsameQuote');
+ const clear=vm.runInNewContext('('+readTypes(fn)+')',{EMPTY:{text:''},sameQuote,store:{get:()=>({drafts:{conv:current}}),setDraft:(_c,d)=>current=d}});
  clear('conv',capture.draft,model.unchangedScheduledFiles(current,capture));assert.equal(current.text,'new typing');assert.equal(current.replyTo,'new reply');assert.equal(current.files.length,1);assert.equal(current.files[0].key,'new');
  console.log('PASS actual ScheduleDialogs: active/history separation and counted toggle, progressive recipients, explicit create navigation, preview, uncertain same-ID recovery, lookup never clears, retained changed draft, revisions, audience edit/explicit confirmation, safe unknown states, closed push fence and original clearSent guard');
 })().catch(e=>{console.error(e);process.exitCode=1;});

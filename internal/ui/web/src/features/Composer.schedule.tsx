@@ -161,7 +161,7 @@ export function ScheduleDialogs({pane,onPane,conv,dm,capture,reason,page=false,r
         <p className="truncate text-sm font-semibold">{chatTitle(row)}</p>
         <p className="mt-1 truncate text-sm">{maskSpoilers(shownWithoutMarker(row.body)).slice(0,180) || (row.files?.length ? row.files.length+" attachment"+(row.files.length===1?"":"s") : "Message")}</p>
         <p className="mt-1 flex flex-wrap gap-x-2 text-[14px] text-text-2"><time className="whitespace-nowrap" dateTime={row.due}>{new Date(row.due).toLocaleString([], {dateStyle:"medium",timeStyle:"short"})}</time><span className="whitespace-nowrap" role={act?"status":undefined}>{act?.text || status}</span>{!!row.files?.length&&<span className="whitespace-nowrap">{row.files.length+" file"+(row.files.length===1?"":"s")}</span>}</p>
-        {row.state==="needs_review"&&!expanded&&!act&&<p className="mt-1 break-words text-sm text-text-2">{reviewReason(row)}</p>}
+        {row.state==="needs_review"&&!expanded&&!act&&<p className="mt-1 line-clamp-2 break-words text-sm text-text-2">{reviewReason(row)}</p>}
       </div>
       <Button size="sm" variant="ghost" disabled={busy||!!act} aria-expanded={expanded} onClick={()=>{if(expanded){retainedBody.discard();setSelected(null);}else edit(current);}}>{expanded?"Close details":mutable(row)?"Edit schedule":"View schedule"}</Button>
     </div>

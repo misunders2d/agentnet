@@ -6146,13 +6146,13 @@ latest reason (`TestComposerScheduleDialogs`, DOM fixture; not rendered).
 
 Classic, Holonet and Zoom keep the existing startup catalog read and start
 the exact local notification lookup alongside it. The saved message text
-appears before the catalog resolves. The same view enters the chat once
-its context is ready. Switching to a second notification during startup
+appears before the catalog resolves. A fresh chat read checks membership
+and permissions before the chat enables actions. Switching to a second notification during startup
 does not reuse a first conversation's message even when both have the same ID.
 
 The Linux Chromium Android-host fixture held the overview response.
-At 390 px the exact stored preview appeared in 47–111 ms in each family
-with 100 and 1,000 rows. There was one view read per notification and
-no read acknowledgment before the chat opened. The foreground fixture
+At 390 px the exact stored preview appeared in 5–9 ms across the latest
+100- and 1,000-row fixture runs. Background controls stayed inactive and
+read acknowledgments waited for the fresh chat view. The foreground fixture
 also verifies that a stored arrival reaches the selected chat before focus,
 without waiting for the overview. Physical phone timing remains unverified.

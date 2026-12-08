@@ -117,7 +117,7 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
   }
   async function refresh(){
     if(!viewing()||pane!=='list')return;
-    const version=epoch,request=++listRequest,chat=conv;loading=true;paint();
+    const version=epoch,request=++listRequest,chat=conv;loading=true;if(!selected)paint();
     try{const result=await host.api('/api/schedules?'+new URLSearchParams({...(!inOutbox?{conv:chat}:{}),all:inOutbox?'0':'1'}));if(viewing(version)&&request===listRequest){
       if(!selected)rows=result||[];
       else{
@@ -333,6 +333,6 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
   // Freeze the open editor and its original revision. Repainting on a host
   // push replaces native inputs/focus and used to discard the entire edit.
   // Save still uses CAS; closing the editor explicitly reloads current state.
-  off=subscribe?.(()=>{if(viewing()&&pane==='list'&&!selected)void refresh();else if(viewing()&&pane!=='create'&&pane!=='list')paint();});changed();
+  off=subscribe?.(()=>{if(viewing()&&pane==='list')void refresh();else if(viewing()&&pane!=='create'&&pane!=='list')paint();});changed();
   return {openCreate,openList,openOutbox,close,update,get blocking(){return block();},destroy(){if(dead)return;close();dead=true;off?.();ledger.dispose();dialog.removeEventListener('cancel',cancel);menu.remove();}};
 }
