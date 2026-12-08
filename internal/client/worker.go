@@ -355,8 +355,11 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 	h := Harnesses[r.Harness]
 	chat := r.isChat()
 	if chat {
-		// An opted-in Claude or Codex Desktop chat takes one plain message:
-		// no incoming attachments or edits of a message it already has.
+		// An opted-in Claude or Codex Desktop chat takes plain messages: no
+		// incoming attachments. An edit made after the run started (MEL-901)
+		// is its own queued follow-up, run once the original ended
+		// (editJobText): one more delivery to the same chat, under its own
+		// ledger row, as a native run's queued follow-up is its next turn.
 		name := r.chatName()
 		switch {
 		case j.Receiver != nil:
@@ -364,9 +367,6 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 			return
 		case j.Attachments > 0:
 			a.endJob(j.ID, stateNeedHuman, "This request has files, which cannot be passed to a "+name+". Nothing was sent.", j.nativeAttempt)
-			return
-		case j.editOf != "":
-			a.endJob(j.ID, stateNotRun, "Edit follow-up did not run: the "+name+" already has the original message", j.nativeAttempt)
 			return
 		}
 	}

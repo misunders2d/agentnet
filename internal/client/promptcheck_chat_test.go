@@ -63,9 +63,10 @@ func TestInputBoundaryOneShotChatEdit(t *testing.T) {
 
 // A one-shot Desktop chat whose request is edited at every check: after the
 // last counted preparation, a fourth edit racing the handoff is not caught:
-// Desktop gets the third edit, which alone is carried. A Desktop chat has no
-// post-start path for the fourth (as on main): its edit job ends as not run,
-// told, never dropped or settled as answered.
+// Desktop gets the third edit, which alone is carried. The fourth takes the
+// post-start path (MEL-901): once the third is answered, it is its own queued
+// follow-up, one more delivery to the same chat, answered in reply to the
+// same request. Never dropped, refused or settled by the third's answer.
 func TestInputBoundaryOneShotChatEditAfterLastRebuild(t *testing.T) {
 	f := newChatFixture(t, true)
 	a := f.w.bob
@@ -102,22 +103,31 @@ func TestInputBoundaryOneShotChatEditAfterLastRebuild(t *testing.T) {
 	if reply := replyAt(t, a, conv, request.ID); !strings.HasSuffix(reply.Body, "\n\nTHIRD EDIT ANSWER") {
 		t.Fatalf("reply %q", reply.Body)
 	}
+	_, fourth := f.frame(t)
+	if !strings.Contains(fourth, "CHAT_EDIT_4") || !strings.Contains(fourth, "## Explicit queued follow-up") || strings.Contains(fourth, "CHAT_EDIT_3\n\n") {
+		t.Fatalf("Desktop frame of the edit made after the run started:\n%s", fourth)
+	}
+	f.hook("UserPromptSubmit", fourth, "")
+	f.hook("Stop", "", "FOURTH EDIT ANSWER")
+	eventually(t, "the fourth edit's answer, in reply to the request", func() bool {
+		_, n := convMsg(t, a, conv, func(m ConvMessage) bool {
+			return m.Kind == envelope.KindAnswer && m.ReplyTo == request.ID && strings.HasSuffix(m.Body, "\n\nFOURTH EDIT ANSWER")
+		})
+		return n == 1
+	})
 	noMoreFrames(t, f.inbox)
-	eventually(t, "the third edit answered, the fourth not run", func() bool {
-		answered, notRun := 0, 0
+	eventually(t, "the third and fourth edits answered", func() bool {
+		answered := 0
 		for _, s := range editJobs(t, a, id) {
-			switch {
-			case strings.HasPrefix(s, stateAnswered+" "):
+			if strings.HasPrefix(s, stateAnswered+" ") {
 				answered++
-			case strings.HasPrefix(s, stateNotRun+" Edit follow-up did not run: the "):
-				notRun++
 			}
 		}
-		return answered == 1 && notRun == 1
+		return answered == 2
 	})
 	for _, s := range editJobs(t, a, id) {
-		if strings.Contains(s, "refus") || strings.HasPrefix(s, stateNeedHuman) {
-			t.Fatalf("an edit refused after the frame: %q", s)
+		if strings.Contains(s, "refus") || strings.HasPrefix(s, stateNeedHuman) || strings.HasPrefix(s, stateNotRun+" Edit follow-up did not run") {
+			t.Fatalf("an edit refused or not run after the frame: %q", s)
 		}
 	}
 }
@@ -502,5 +512,41 @@ func TestCodexChatRerunOfLegacyDelivery(t *testing.T) {
 			}
 			noEditAnswered(t, f.w.bob, request)
 		})
+	}
+}
+
+// MEL-901: a Codex chat request edited after its turn was answered. The
+// edit is its own queued follow-up, one more prompt in the same chat's
+// queue under its own ledger row; its answer replies to the request.
+func TestCodexChatEditAfterAnswerDelivered(t *testing.T) {
+	f := newCodexChatFixture(t)
+	request := f.ask(t, "PROBE-AFTER")
+	done := f.run(tctx(t))
+	_, turn := f.dispatch(t)
+	f.event(t, map[string]any{"type": "task_complete", "turn_id": turn, "last_agent_message": "FIRST CHAT ANSWER"})
+	waitDone(t, done)
+	if s, _ := f.w.bob.store.jobState(request); s != stateAnswered {
+		t.Fatalf("first turn state %s", s)
+	}
+	hostEdit(t, f.w.bob, f.w.alice, request, 1, "EDITED_AFTER_ANSWER")
+	var edit string
+	eventually(t, "the edit queued", func() bool {
+		return f.w.bob.store.db.QueryRow(`SELECT id FROM inbox WHERE sub=? AND reply_to=?`, requestEditJob, request).Scan(&edit) == nil
+	})
+	done = f.run(tctx(t))
+	e, turn := f.dispatch(t)
+	if !strings.Contains(e.Text, "EDITED_AFTER_ANSWER") || !strings.Contains(e.Text, "## Explicit queued follow-up") {
+		t.Fatalf("the edit's prompt in the chat queue:\n%s", e.Text)
+	}
+	f.event(t, map[string]any{"type": "task_complete", "turn_id": turn, "last_agent_message": "EDIT CHAT ANSWER"})
+	waitDone(t, done)
+	if jobs := editJobs(t, f.w.bob, request); len(jobs) != 1 || !strings.HasPrefix(jobs[0], stateAnswered) {
+		t.Fatalf("edit jobs %q", jobs)
+	}
+	if row, ok, err := codexChatRowIn(f.w.bob.store.db, edit); err != nil || !ok || row.State != chatAnswered {
+		t.Fatalf("the edit's own ledger row %+v %t %v", row, ok, err)
+	}
+	if body := f.answer(t, edit); !strings.Contains(body, "EDIT CHAT ANSWER") {
+		t.Fatalf("the edit's answer %q", body)
 	}
 }
