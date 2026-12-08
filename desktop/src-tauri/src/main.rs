@@ -76,7 +76,13 @@ fn main() {
     let autostart = std::env::args().any(|a| a == AUTOSTART_ARG);
     tauri::Builder::default()
         // First: a second start hands its link to this one and shows the window.
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| show(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            #[cfg(windows)]
+            if matches!(_argv.as_slice(), [_, arg] if arg == AUTOSTART_ARG) {
+                return;
+            }
+            show(app);
+        }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_ARG])))
         .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
@@ -662,14 +668,14 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     let separator = PredefinedMenuItem::separator(app)?;
     // Windows: how the window appears at login, one choice of three.
     #[cfg(windows)]
-    let (shows, choices) = {
+    let (shows, choices, saved) = {
         let saved = app.path().app_config_dir().map(|d| login_window::read(&d)).unwrap_or(login_window::Mode::Tray);
         let mut choices = Vec::new();
         for mode in login_window::Mode::ALL {
             choices.push(CheckMenuItem::with_id(app, mode.id(), mode.label(), true, mode == saved, None::<&str>)?);
         }
         let items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = choices.iter().map(|c| c as &dyn tauri::menu::IsMenuItem<tauri::Wry>).collect();
-        (tauri::menu::Submenu::with_items(app, "At login, show AgentNet", true, &items)?, choices)
+        (tauri::menu::Submenu::with_items(app, "At login, show AgentNet", true, &items)?, choices, std::sync::Arc::new(Mutex::new(saved)))
     };
     #[cfg(windows)]
     let menu = Menu::with_items(app, &[&open, &login, &shows, &separator, &quit])?;
@@ -689,18 +695,6 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
                 }
                 let _ = login_item.set_checked(autostart_enabled(app));
             }
-            #[cfg(windows)]
-            id if login_window::Mode::from_id(id).is_some() => {
-                // Save the choice; every item then shows what was actually saved.
-                let Ok(dir) = app.path().app_config_dir() else { return };
-                if let Some(mode) = login_window::Mode::from_id(id) {
-                    let _ = login_window::write(&dir, mode);
-                }
-                let saved = login_window::read(&dir);
-                for (mode, item) in login_window::Mode::ALL.into_iter().zip(&choices) {
-                    let _ = item.set_checked(mode == saved);
-                }
-            }
             "quit" => {
                 let h = app.clone();
                 if let Some(w) = window(app) {
@@ -711,7 +705,28 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
                     h.exit(0);
                 });
             }
-            _ => {}
+            _ => {
+                #[cfg(windows)]
+                if let Some(mode) = login_window::Mode::from_id(event.id.as_ref()) {
+                    if !matches!(shows.is_enabled(), Ok(true)) || shows.set_enabled(false).is_err() {
+                        return;
+                    }
+                    check_login_window(&choices, mode);
+                    let (app, shows, choices, saved) = (app.clone(), shows.clone(), choices.clone(), saved.clone());
+                    std::thread::spawn(move || {
+                        let result = app.path().app_config_dir().ok().and_then(|dir| login_window::write(&dir, mode).ok());
+                        if result.is_some() {
+                            *saved.lock().unwrap() = mode;
+                        } else {
+                            let previous = *saved.lock().unwrap();
+                            check_login_window(&choices, previous);
+                            app.dialog().message("AgentNet could not save how its window appears at login. Your previous choice is still selected.")
+                                .title("Could not save login window preference").show(|_| {});
+                        }
+                        let _ = shows.set_enabled(true);
+                    });
+                }
+            }
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
@@ -723,6 +738,13 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     }
     builder.build(app)?;
     Ok(())
+}
+
+#[cfg(windows)]
+fn check_login_window(choices: &[CheckMenuItem<tauri::Wry>], selected: login_window::Mode) {
+    for (mode, item) in login_window::Mode::ALL.into_iter().zip(choices) {
+        let _ = item.set_checked(mode == selected);
+    }
 }
 
 fn chose_autostart(app: &AppHandle) {

@@ -5760,8 +5760,8 @@ counterpart only, unverified. Windows/Tauri behavior: tao `tao-v0.37.1`
 position", so the shell minimizes the hidden window, then shows it. That is
 a hypothesis: the same page says the first `ShowWindow` can be replaced by
 the launcher's `STARTUPINFO`, for exactly a window created hidden and later
-shown. If the probe reports `window` for a saved `taskbar`, the fallback is
-show then minimize, with a brief flash. Tauri
+shown. The first Windows CI probe observed the hidden-then-minimized sequence
+and restored the window with `SC_RESTORE` (run 48056315352). Tauri
 `tauri-v2.12.1` (`30da1fd6`) `WebviewWindow::minimize`/`show`/`unminimize`.
 
 | Control (Windows tray menu) | Local feedback | Confirmed result | Failure | Evidence |
@@ -5771,10 +5771,13 @@ show then minimize, with a brief flash. Tauri
 | … → In the tray only | same | login start: hidden, tray icon opens it | same | same |
 | Ordinary start (Start menu, shortcut) | window opens | unchanged by the choice | — | same, two ordinary starts |
 
-Status: the probe has not yet run; pending the first Windows run of
-desktop.yml. Linux `cargo test` and a Linux `cargo check --target
-x86_64-pc-windows-gnu` type-check passed on December 8; neither is a Windows
-run. Native Windows evidence comes only from the desktop.yml Windows job (a
-process start with `--autostart`, not a sign-in). A real Windows sign-in in
-each mode and persistence across sign-ins remain a manual check on a Windows
-PC. Linux and macOS keep their login start in the tray; no menu there.
+The check moves before saving. The Windows shell writes a temporary file
+next to the preference and replaces it with Rust `fs::rename`. A failed save
+restores the previous check and opens an error dialog. The extended Windows
+probe checks that a duplicate login launch keeps the first instance's startup
+state and that an ordinary second launch restores the tray window. Tauri's
+single-instance plugin forwards the second process's argument vector unchanged
+(single-instance-v2.5.2, `platform_impl/windows.rs:66–92`).
+
+The probe prewrites the preference. Windows tray selection, save-error
+feedback and real sign-in still need native desktop verification.
