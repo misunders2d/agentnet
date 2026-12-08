@@ -5968,8 +5968,12 @@ warm thread request took 1,808 ms with an overview read in flight. Two
 earlier runs had 3,925–4,333 ms warm landings and missed the resume row
 within the test's ten-second observation window. The Android timing gate
 remains open. This test used an offline fixture and Android's notification
-content intent. Relay arrival and a fully cold Android process were outside
-this measurement. The reported physical-phone delay remains unverified.
+content intent. With 2,000 stored messages, the warm row took 6,011 ms,
+including an overview request that took 4,084 ms and an exact thread request
+that took 1,769 ms. The later resume and fresh-Activity checks returned HTTP
+500 after the test inserted a row directly through Android SQLite. Those
+checks do not establish a product failure on a real arrival. Relay arrival,
+a fully cold Android process, and the physical-phone delay remain unverified.
 
 ## MEL-905: Reply with selected text
 

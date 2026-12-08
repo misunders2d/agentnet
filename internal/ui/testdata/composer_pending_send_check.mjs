@@ -139,3 +139,16 @@ settle({file:{name:'AgentNet YouTube preview M7lc1UVf-VE.jpg', size:10}, stage:'
 await third;
 assert.deepEqual(calls.map(c => [c.path, c.body.preview_file]), [['/api/request/followup', 'staged-preview']]);
 console.log('PASS follow-up waits for an in-flight YouTube preview and sends it as preview_file');
+
+// Retrying the failed row keeps the current editor, even when its words and
+// selected range match an independent draft with a new attachment.
+const previous = {text:'Same reply',replyTo:original,quote:{to:original,at:0,len:9,text:'Synthetic'},agent:pid};
+const newerFile=new File(['new bytes'],'newer.txt');
+const newer = {...previous,files:[{key:'new file',file:newerFile,name:newerFile.name,size:newerFile.size}]};
+state.drafts[conv]=newer;
+env.messageOf=id=>dm.messages.find(m=>m.id===id);
+const retryID='f'.repeat(32);
+await send({id:retryID,c:conv,d:previous,to:env.target,here:dm,followup:{kind:'question',ref:{id:original,fingerprint:author},attempt:1}});
+assert.equal(calls.at(-1).body.id,retryID);
+assert.equal(calls.at(-1).body.quote,original);
+assert.equal(state.drafts[conv],newer,'retry preserved the current editor');

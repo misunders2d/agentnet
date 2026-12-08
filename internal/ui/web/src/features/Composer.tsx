@@ -556,7 +556,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     // Allocate the optional topic before yielding so a second send keeps it.
     const d = here && captured.newTopic ? { ...captured, topic: captured.topic && retry ? captured.topic : sendID() } : captured;
     const id = retry?.id || sendID(), group = retry?.group, selectedView = store.get().open;
-    const retain = !!here && to.kind === "conversation" && !followup && !retry?.fanout;
+    const retain = !retry && !!here && to.kind === "conversation" && !followup;
     const original = retain ? store.captureOriginalDraft(c,captured) : undefined;
     let recovery = original;
     const was = decode(d.text);
@@ -572,11 +572,12 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     const quoted = !!draftQuote(d);
     let cleared: string | undefined, clearedRevision: string | undefined;
     try {
-      if (store.isActive()) {
+      if (store.isActive() && !retry) {
         recovery=clearSent(c, d, sent, retain ? {id,original} : undefined);
-        if (d.newTopic && !retry) store.setDraft(c, { ...store.draft(c), newTopic: false, ...(here ? { topic: d.topic } : {}) },false,true);
-        cleared = draftShape(store.draft(c));
-        if (quoted) clearedRevision = store.captureOriginalDraft(c, store.draft(c))?.revision;
+        if (d.newTopic) store.setDraft(c, { ...store.draft(c), newTopic: false, ...(here ? { topic: d.topic } : {}) },false,true);
+        const after = store.get().drafts[c] ?? EMPTY;
+        cleared = draftShape(after);
+        if (quoted) clearedRevision = store.captureOriginalDraft(c, after)?.revision;
       }
     } catch(e){setNotice({conv:c,text:errorText(e)});return;}
     // Taken now, so the bound counts from Send; the retry below keeps what
