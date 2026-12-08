@@ -550,3 +550,44 @@ func TestCodexChatEditAfterAnswerDelivered(t *testing.T) {
 		t.Fatalf("the edit's answer %q", body)
 	}
 }
+
+// MEL-901: an edit of a Desktop chat request that had files. The original
+// was not sent (a chat takes no files); its edit's queued follow-up would
+// give the original's files, so it is not sent either.
+func TestChatEditOfFileRequestNotSent(t *testing.T) {
+	for _, kind := range []string{"claude", "codex"} {
+		t.Run(kind, func(t *testing.T) {
+			var w *world
+			var ask func(*testing.T, string) string
+			var run func(context.Context) <-chan struct{}
+			var none func()
+			if kind == "claude" {
+				f := newChatFixture(t)
+				w, ask, run, none = f.w, f.ask, f.run, func() { noMoreFrames(t, f.inbox) }
+			} else {
+				f := newCodexChatFixture(t)
+				w, ask, run, none = f.w, f.ask, f.run, func() {
+					if q := f.queue(); len(q) != 0 {
+						t.Fatalf("queued: %+v", q)
+					}
+				}
+			}
+			request := ask(t, "PROBE-FILES")
+			if _, err := w.bob.store.db.Exec(`INSERT INTO attachments(message_id,blob_id,name,size,sha256,ct_size,ct_sha256) VALUES(?,'b1','request-file.md',3,?,3,?)`, request, chatSHA("abc"), chatSHA("abc")); err != nil {
+				t.Fatal(err)
+			}
+			// As the chat run ends it (worker.go): nothing was sent.
+			harness := map[string]string{"claude": ClaudeChatHarness, "codex": CodexChatHarness}[kind]
+			if _, err := w.bob.store.db.Exec(`UPDATE inbox SET state=?,attempts=1,responder=?,detail='This request has files, which cannot be passed to a chat. Nothing was sent.' WHERE id=?`, stateNeedHuman, harness, request); err != nil {
+				t.Fatal(err)
+			}
+			hostEdit(t, w.bob, w.alice, request, 1, "EDITED_FILE_REQUEST")
+			eventually(t, "the edit queued", func() bool { return len(editJobs(t, w.bob, request)) == 1 })
+			waitDone(t, run(tctx(t)))
+			none()
+			if jobs := editJobs(t, w.bob, request); len(jobs) != 1 || !strings.HasPrefix(jobs[0], stateNeedHuman+" This request has files") {
+				t.Fatalf("the edit of a request with files: %q", jobs)
+			}
+		})
+	}
+}

@@ -11,68 +11,86 @@ import (
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
-// MEL-901: the request's own files and a queued follow-up's original
-// files, on a warm turn: given (by path) in the incremental prompt.
-func TestWarmTurnGivesOwnAndFollowupFiles(t *testing.T) {
-	tw := warmedTurnWorld(t, "dm")
-	pool := warmPoolOf(t, tw.host)
-	spawns := pool.spawns.Load()
-	path := filepath.Join(t.TempDir(), "own-request.md")
-	if err := os.WriteFile(path, []byte("OWN_REQUEST_FILE bytes"), 0o600); err != nil {
+// askWithFile asks tw's agent body with one file, on the warm worker, and
+// returns the request's id at the host.
+func askWithFile(t *testing.T, tw warmTurnWorld, body, name string) (string, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(body+" bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	q, err := tw.asker.AskAgent(tctx(t), tw.pid, envelope.KindQuestion, "SECOND_TURN with a file", OutgoingFile{Path: path})
+	q, err := tw.asker.AskAgent(tctx(t), tw.pid, envelope.KindQuestion, body, OutgoingFile{Path: path})
 	if err != nil {
 		t.Fatal(err)
 	}
 	replyAt(t, tw.asker, tw.conv, q.ID)
-	second := tw.st.prompt()
-	if pool.spawns.Load() != spawns || !strings.Contains(second, "## New in the conversation since your last turn") {
-		t.Fatalf("the second turn was not warm:\n%s", second)
-	}
-	pathAt(t, "own file on a warm turn", second, path)
-
-	// An edit after the answer runs as the request's queued follow-up:
-	// its prompt gives the original's retained file.
 	var id string
 	if err := tw.host.store.db.QueryRow(`SELECT id FROM inbox WHERE conv=? AND lid=?`, tw.conv, q.LID).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	requestEdit(t, tw.host, tw.asker, job{ID: id, Conv: tw.conv}, "SECOND_TURN_EDITED")
+	return id, path
+}
+
+// editAnswered edits request id as tw's asker and waits for its queued
+// follow-up's answer.
+func editAnswered(t *testing.T, tw warmTurnWorld, id, text string) {
+	t.Helper()
+	requestEdit(t, tw.host, tw.asker, job{ID: id, Conv: tw.conv}, text)
 	eventually(t, "the edit answered", func() bool {
 		jobs := editJobs(t, tw.host, id)
 		return len(jobs) == 1 && strings.HasPrefix(jobs[0], stateAnswered+" ")
 	})
-	third := tw.st.prompt()
-	if !strings.Contains(third, "SECOND_TURN_EDITED") || !strings.Contains(third, "Original request's retained files") {
-		t.Fatalf("the edit's follow-up prompt:\n%s", third)
-	}
-	pathAt(t, "original's file on the edit's turn", third, path)
 }
 
-// MEL-901: the request's own file, then a queued follow-up's original
-// file, removed after the selection staged it and before the input is
-// handed over: the boundary prepares the turn again, without the file.
-func TestInputBoundaryOwnAndFollowupFilesChanged(t *testing.T) {
+const filesChanged = rebuilt + ": the request's files or its original's changed"
+
+// MEL-901: the request's own files and a queued follow-up's original
+// files, on a warm turn: given (by path) in the incremental prompt, with no
+// preparation again when nothing changed.
+func TestWarmTurnGivesOwnAndFollowupFiles(t *testing.T) {
+	for _, kind := range []string{"dm", "dm_topic", "group"} {
+		t.Run(kind, func(t *testing.T) {
+			tw := warmedTurnWorld(t, kind)
+			log := watchLog(tw.host)
+			pool := warmPoolOf(t, tw.host)
+			spawns := pool.spawns.Load()
+			id, path := askWithFile(t, tw, "SECOND_TURN with a file", "own-request.md")
+			second := tw.st.prompt()
+			if pool.spawns.Load() != spawns || !strings.Contains(second, "## New in the conversation since your last turn") {
+				t.Fatalf("the second turn was not warm:\n%s", second)
+			}
+			pathAt(t, "own file on a warm turn", second, path)
+			// An edit after the answer runs as the request's queued
+			// follow-up: its prompt gives the original's retained file.
+			editAnswered(t, tw, id, "SECOND_TURN_EDITED")
+			third := tw.st.prompt()
+			if !strings.Contains(third, "SECOND_TURN_EDITED") || !strings.Contains(third, "Original request's retained files") {
+				t.Fatalf("the edit's follow-up prompt:\n%s", third)
+			}
+			pathAt(t, "original's file on the edit's turn", third, path)
+			if log.has("prompt prepared again") {
+				t.Fatalf("prepared again with nothing changed:\n%s", strings.Join(log.lines, "\n"))
+			}
+		})
+	}
+}
+
+// dropFiles removes message id's file rows at a.
+func dropFiles(t *testing.T, a *Agent, id string) {
+	if _, err := a.store.db.Exec(`DELETE FROM attachments WHERE message_id=?`, id); err != nil {
+		t.Error(err)
+	}
+}
+
+// MEL-901: the request's own file removed after the selection staged it
+// and before the input is handed over: the boundary prepares the turn
+// again, without the file.
+func TestInputBoundaryOwnFileChanged(t *testing.T) {
 	tw := warmedTurnWorld(t, "dm")
 	log := watchLog(tw.host)
-	path := filepath.Join(t.TempDir(), "own-request.md")
-	if err := os.WriteFile(path, []byte("OWN_REQUEST_FILE bytes"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	drop := func(id string) {
-		if _, err := tw.host.store.db.Exec(`DELETE FROM attachments WHERE message_id=?`, id); err != nil {
-			t.Error(err)
-		}
-	}
-	var asked string
-	staged := atBoundary(tw.host, "check", "SECOND_TURN_FILE", func(j job) { asked = j.ID; drop(j.ID) })
-	q, err := tw.asker.AskAgent(tctx(t), tw.pid, envelope.KindQuestion, "SECOND_TURN_FILE", OutgoingFile{Path: path})
-	if err != nil {
-		t.Fatal(err)
-	}
-	replyAt(t, tw.asker, tw.conv, q.ID)
-	if !log.has(rebuilt + ": the request's files or its original's changed") {
+	staged := atBoundary(tw.host, "check", "SECOND_TURN_FILE", func(j job) { dropFiles(t, tw.host, j.ID) })
+	askWithFile(t, tw, "SECOND_TURN_FILE", "own-request.md")
+	if !log.has(filesChanged) {
 		t.Fatalf("no rebuild logged:\n%s", strings.Join(log.lines, "\n"))
 	}
 	if first, last := staged.at(t, 0), staged.at(t, -1); !hasFile(first, "own-request.md") || hasFile(last, "own-request.md") {
@@ -81,21 +99,21 @@ func TestInputBoundaryOwnAndFollowupFilesChanged(t *testing.T) {
 	if p := tw.st.prompt(); strings.Contains(p, "own-request.md") {
 		t.Fatalf("native input after the file was removed at the boundary:\n%s", p)
 	}
+}
 
-	// Its edit runs as a queued follow-up that gives the original's files;
-	// they are put back, then removed again at the follow-up's boundary.
-	if _, err := tw.host.store.db.Exec(`INSERT INTO attachments(message_id,blob_id,name,size,sha256,ct_size,ct_sha256) VALUES(?,'b1','original-file.md',3,?,3,?)`, asked, chatSHA("abc"), chatSHA("abc")); err != nil {
-		t.Fatal(err)
+// MEL-901: the same for a queued follow-up's original's file: the edit's
+// turn is prepared again without it.
+func TestInputBoundaryFollowupOriginalFileChanged(t *testing.T) {
+	tw := warmedTurnWorld(t, "dm")
+	id, _ := askWithFile(t, tw, "SECOND_TURN_FILE", "original-file.md")
+	log := watchLog(tw.host)
+	staged := atBoundary(tw.host, "check", "SECOND_TURN_EDITED", func(job) { dropFiles(t, tw.host, id) })
+	editAnswered(t, tw, id, "SECOND_TURN_EDITED")
+	if !log.has(filesChanged) {
+		t.Fatalf("no rebuild logged for the follow-up:\n%s", strings.Join(log.lines, "\n"))
 	}
-	log2 := watchLog(tw.host)
-	atBoundary(tw.host, "check", "SECOND_TURN_EDITED", func(job) { drop(asked) })
-	requestEdit(t, tw.host, tw.asker, job{ID: asked, Conv: tw.conv}, "SECOND_TURN_EDITED")
-	eventually(t, "the edit answered", func() bool {
-		jobs := editJobs(t, tw.host, asked)
-		return len(jobs) == 1 && strings.HasPrefix(jobs[0], stateAnswered+" ")
-	})
-	if !log2.has(rebuilt + ": the request's files or its original's changed") {
-		t.Fatalf("no rebuild logged for the follow-up:\n%s", strings.Join(log2.lines, "\n"))
+	if first, last := staged.at(t, 0), staged.at(t, -1); !hasFile(first, "original-file.md") || hasFile(last, "original-file.md") {
+		t.Fatalf("staged files: first preparation %q, handed over %q", first, last)
 	}
 	if p := tw.st.prompt(); !strings.Contains(p, "SECOND_TURN_EDITED") || strings.Contains(p, "original-file.md") {
 		t.Fatalf("the follow-up's native input after the original's file was removed:\n%s", p)

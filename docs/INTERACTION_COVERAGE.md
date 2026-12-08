@@ -1,5 +1,32 @@
 # Next-release interaction coverage and responsiveness
 
+## Desktop chat edit after the run started (MEL-901)
+
+A Claude or Codex Desktop chat request edited after its run started used to
+end that edit as not run ("the chat already has the original message").
+Now the edit takes the path a native run's edit takes once its turn ended:
+its own queued follow-up, run after the original ended, delivered once more
+to the same chat under its own ledger row. Its answer replies to the same
+request, so the person sees a second reply. The local edit feedback is
+unchanged (the existing optimistic edit and "running" state, MEL-825).
+
+Reuse evidence: the existing queued follow-up and edit-job lifecycle
+(`editJobText`, `requestFollowupParts`, MEL-825) and the existing one-shot
+chat delivery ledgers (`claude_chat_deliveries`, `codex_chat_deliveries`),
+no new state. Provider behaviour: Claude Code's cross-session messaging
+page (code.claude.com/docs/en/cross-session-messaging, read 2026-12-08,
+undated) says an idle session starts a new turn with the message and a busy
+one reads it between tool calls; AgentNet sends the edit only after the
+original turn ended, and a frame read into a turn it did not start still
+counts as "folded", never an answer. Codex Desktop's queue behaviour is the
+one recorded in `codexchat.go` (MEL-830); not rechecked live for this change.
+A request or original with files is still refused for a chat.
+
+Tests: `TestInputBoundaryOneShotChatEditAfterLastRebuild` (Claude, edit after
+the last preparation: second frame, both edits answered),
+`TestCodexChatEditAfterAnswerDelivered`, `TestChatEditOfFileRequestNotSent`.
+Live Desktop runs were not made.
+
 ## SVG, CSV and PDF attachments open in the app (owner decision, 2026-12-01)
 
 Sergey: SVG, CSV and PDF open inside the app, like Slack's file viewer;

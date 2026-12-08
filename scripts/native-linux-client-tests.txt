@@ -22,6 +22,7 @@
 # Files built only on Linux (claudechat_test.go, codexchat_test.go, promptcheck_chat_test.go,
 # runorigin_linux_test.go, runproc_linux_test.go; the two *_live tests are opt-in
 # and skip unless asked, here as under race: not executed tests).
+TestChatEditOfFileRequestNotSent
 TestClaudeChatAnswersOnlyItsExactTurn
 TestClaudeChatAttachesFinalFileInTopic
 TestClaudeChatDeniedPermissionEndsTheWait
