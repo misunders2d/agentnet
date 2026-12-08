@@ -41,7 +41,7 @@ func TestLiveFileSendToHumanReceiverQueuesWhileSpoolBusy(t *testing.T) {
 	if err := db.QueryRow("PRAGMA database_list").Scan(&seq, &schema, &database); err != nil || schema != "main" {
 		t.Fatalf("find fixture database: %s, %v", schema, err)
 	}
-	unlock, err := lockfile.Acquire(filepath.Join(filepath.Dir(database), "spool.lock"))
+	unlock, err := lockfile.Wait(filepath.Join(filepath.Dir(database), "spool.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}

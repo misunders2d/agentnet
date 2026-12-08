@@ -31,6 +31,10 @@ ALTER TABLE scheduled_sends ADD COLUMN diagnostic TEXT NOT NULL DEFAULT '';
 CREATE INDEX scheduled_sends_immediate ON scheduled_sends(conv,created_at,id) WHERE immediate=1;
 `
 
+// The original reply selection survives removal of the immediate queue row.
+// NULL represents a message stored without this admission metadata.
+const queuedReplyParentSchema = `ALTER TABLE outbox ADD COLUMN queued_reply_to TEXT;`
+
 const (
 	queuedAttemptBudget = 20 * time.Second // a first attempt; the send itself has no deadline
 	queuedAttemptMax    = 2 * time.Minute  // a slow link still finishes: each failed attempt doubles the next one's bound
@@ -206,15 +210,19 @@ func (a *Agent) queuedAlreadySent(in ScheduledSendInput) (ScheduledSend, error) 
 // manifest can prove that it kept the draft this retry supplied.
 func (a *Agent) sameCommittedMessage(in ScheduledSendInput) (bool, error) {
 	var id, binding string
+	var admittedReply sql.NullString
+	stored := ScheduledSend{Immediate: true, Conv: in.Conv, Body: in.Body, receiveAsMe: in.ReceiveAsMe}
 	err := a.store.db.QueryRow(`
-		SELECT id, coalesce((SELECT id FROM reply_receivers WHERE conv=? AND request_ref=?),'')
+		SELECT id,coalesce((SELECT id FROM reply_receivers WHERE conv=? AND request_ref=?),''),
+		       coalesce(topic,''),coalesce(reply_to,''),coalesce(quote,''),queued_reply_to
 		FROM (
-			SELECT 0 AS source,rowid,id FROM outbox
+			SELECT 0 AS source,rowid,id,topic,reply_to,quote,queued_reply_to FROM outbox
 			WHERE conv=? AND lid=? AND body=? AND kind='message' AND ref_id IS NULL AND coalesce(sub,'')=''
 			UNION ALL
-			SELECT 1,rowid,id FROM inbox
+			SELECT 1,rowid,id,topic,reply_to,quote,NULL FROM inbox
 			WHERE conv=? AND lid=? AND body=? AND kind='message' AND ref_id IS NULL AND coalesce(sub,'')='' AND sender=? AND local=1
-		) ORDER BY source,rowid LIMIT 1`, in.Conv, in.ID, in.Conv, in.ID, in.Body, in.Conv, in.ID, in.Body, a.Address).Scan(&id, &binding)
+		) ORDER BY source,rowid LIMIT 1`, in.Conv, in.ID, in.Conv, in.ID, in.Body, in.Conv, in.ID, in.Body, a.Address).
+		Scan(&id, &binding, &stored.Topic, &stored.ReplyTo, &stored.Quote, &admittedReply)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -228,11 +236,21 @@ func (a *Agent) sameCommittedMessage(in ScheduledSendInput) (bool, error) {
 	if !a.sameRequestReceiver(binding, receiver) {
 		return false, nil
 	}
-	files, err := a.committedScheduledFiles(id)
+	if admittedReply.Valid {
+		stored.ReplyTo = admittedReply.String
+	} else if in.ReplyTo == "" && stored.Topic != "" && stored.Quote == "" {
+		// Older stored topic turns can carry the automatically chosen head
+		// without a record of whether the draft supplied its own parent.
+		stored.ReplyTo = ""
+	}
+	files, err := a.store.sentAttachments(id)
 	if err != nil {
 		return false, err
 	}
-	return sameScheduledFiles(files, in.Files)
+	for _, file := range files {
+		stored.Files = append(stored.Files, ScheduledFile{SHA256: file.SHA256, Size: file.Size, Name: file.Name})
+	}
+	return a.sameScheduledCreate(stored, in)
 }
 
 // sameCommittedAsk: the request already stored under in.ID is this exact ask:
@@ -836,22 +854,24 @@ func (a *Agent) storeSendBatch(b *sendBatch) ([]queuedOutcome, bool) {
 	return out, row.State == ScheduledPending || row.State == ScheduledDispatching
 }
 
-// queuedSendAccepted is when the message with this id was accepted, zero when
-// it was not queued. The local record keeps that time, so the row does not jump
-// when it stops being pending; the copies sent still carry their real send time.
-func queuedSendAccepted(tx *sql.Tx, lid string) (time.Time, error) {
+// queuedSendAdmission is when the message with this id was accepted and which
+// reply parent its draft selected. The signed parent can be the topic's head.
+// The local record keeps the acceptance time, so the row does not jump
+// when it stops being pending. The wire copies carry their actual send time.
+func queuedSendAdmission(tx *sql.Tx, lid string) (time.Time, sql.NullString, error) {
+	var reply sql.NullString
 	if lid == "" {
-		return time.Time{}, nil
+		return time.Time{}, reply, nil
 	}
 	var at int64
-	err := tx.QueryRow(`SELECT created_at FROM scheduled_sends WHERE id=? AND immediate=1`, lid).Scan(&at)
+	err := tx.QueryRow(`SELECT created_at,reply_to FROM scheduled_sends WHERE id=? AND immediate=1`, lid).Scan(&at, &reply)
 	if errors.Is(err, sql.ErrNoRows) {
-		return time.Time{}, nil
+		return time.Time{}, reply, nil
 	}
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, reply, err
 	}
-	return time.Unix(0, at), nil
+	return time.Unix(0, at), reply, nil
 }
 
 // TechnicalError reports a failure whose text is a diagnostic, not a sentence

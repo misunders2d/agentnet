@@ -666,7 +666,8 @@ func addConvOutboxTx(tx *sql.Tx, copies []outCopy, local envelope.Inner, claim f
 	if lid == "" && len(copies) > 0 { // a group turn's copies each carry it
 		lid = copies[0].in.LID
 	}
-	if accepted, e := queuedSendAccepted(tx, lid); e != nil {
+	accepted, admittedReply, e := queuedSendAdmission(tx, lid)
+	if e != nil {
 		return e
 	} else if !accepted.IsZero() {
 		now = accepted
@@ -675,13 +676,17 @@ func addConvOutboxTx(tx *sql.Tx, copies []outCopy, local envelope.Inner, claim f
 		env, in := c.env, c.in
 		data, _ := json.Marshal(env)
 		refID, refFP := refCols(in.Ref)
+		var queuedReply sql.NullString
+		if in.Kind == envelope.KindMessage && in.Sub == "" && in.LID == lid {
+			queuedReply = admittedReply
+		}
 		// One statement per copy: each further update of the row ran the
 		// outbox triggers again.
-		if _, err := tx.Exec(`INSERT INTO outbox(id, recipient, body, envelope, state, error, created_at, reply_to, status, conv, lid, kind, origin, emotion, target, created_ms, pid, sub, ref_id, ref_fp, agent_id, required_cap, recipient_fp,group_admission,send_group,wire_send_group,topic,topic_event,quote,topic_done,recipient_person)
-			VALUES(?, ?, ?, ?, ?, nullif(?, ''), ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, nullif(?, ''), nullif(?, ''), ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''),nullif(?,''),?,?,nullif(?,''),nullif(?,''),nullif(?,''),?,(SELECT person FROM person_devices WHERE address=?))`,
+		if _, err := tx.Exec(`INSERT INTO outbox(id, recipient, body, envelope, state, error, created_at, reply_to, status, conv, lid, kind, origin, emotion, target, created_ms, pid, sub, ref_id, ref_fp, agent_id, required_cap, recipient_fp,group_admission,send_group,wire_send_group,topic,topic_event,quote,topic_done,recipient_person,queued_reply_to)
+			VALUES(?, ?, ?, ?, ?, nullif(?, ''), ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, nullif(?, ''), nullif(?, ''), ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''),nullif(?,''),?,?,nullif(?,''),nullif(?,''),nullif(?,''),?,(SELECT person FROM person_devices WHERE address=?),?)`,
 			env.ID, env.To, in.Body, string(data), c.state, c.why, now.Unix(), in.ReplyTo, in.Status, in.Conv, in.LID,
 			in.Kind, in.Origin, in.Emotion, targetJSON(in.Target), now.UnixMilli(), in.PID, in.Sub, refID, refFP, in.AgentID, copyRequirement(c), c.recipientFP, c.groupAdmission,
-			local.SendGroup, in.SendGroup != "", in.Topic, topicEventJSON(in.TopicEvent), in.Quote, in.TopicDone, env.To); err != nil {
+			local.SendGroup, in.SendGroup != "", in.Topic, topicEventJSON(in.TopicEvent), in.Quote, in.TopicDone, env.To, queuedReply); err != nil {
 			return err
 		}
 		if err := storeSharedTopicRequirement(tx, c); err != nil {

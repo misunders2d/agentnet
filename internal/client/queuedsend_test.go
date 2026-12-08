@@ -48,6 +48,95 @@ func queuedLIDCopies(t *testing.T, a *Agent, lid string) int {
 	return n
 }
 
+func TestQueuedCommittedMessageRetryIdentity(t *testing.T) {
+	w, conv, _ := dmFiles(t)
+	a := w.alice
+	commit := func(t *testing.T, draft ScheduledSendInput) string {
+		t.Helper()
+		if _, err := a.QueueSend(draft, "", 0); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		eventually(t, "queue row retired and outbound copy stored", func() bool {
+			_, found, err := a.ScheduledSend(draft.ID)
+			return err == nil && !found && a.store.db.QueryRow(`SELECT id FROM outbox WHERE lid=? ORDER BY rowid LIMIT 1`, draft.ID).Scan(&id) == nil
+		})
+		return id
+	}
+	check := func(t *testing.T, draft ScheduledSendInput, accepts bool) {
+		t.Helper()
+		result, err := a.QueueSend(draft, "", 0)
+		if accepts {
+			if err != nil || result.Row.State != ScheduledSent {
+				t.Fatalf("exact retry: %+v, %v", result.Row, err)
+			}
+		} else if !errors.Is(err, ErrScheduledIDConflict) {
+			t.Fatalf("changed retry: %+v, %v", result.Row, err)
+		}
+	}
+	t.Run("opposite direction file", func(t *testing.T) {
+		draft := ScheduledSendInput{ID: protocol.NewID(), Conv: conv, Body: "no attachment was sent"}
+		id := commit(t, draft)
+		data := []byte("a received attachment")
+		path := filepath.Join(t.TempDir(), "received.txt")
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.store.db.Exec(`INSERT INTO attachments(message_id,blob_id,name,size,sha256,ct_size,ct_sha256) VALUES(?,?,?,?,?,0,'')`, id, protocol.NewID(), "received.txt", len(data), sha(data)); err != nil {
+			t.Fatal(err)
+		}
+		changed := draft
+		changed.Files = []OutgoingFile{{Name: "received.txt", Path: path}}
+		t.Run("received manifest cannot prove a send", func(t *testing.T) { check(t, changed, false) })
+		t.Run("exact text-only send", func(t *testing.T) { check(t, draft, true) })
+	})
+	t.Run("topic and parents", func(t *testing.T) {
+		topic := protocol.NewID()
+		first, err := a.SendConv(tctx(t), conv, ConvOutgoing{Body: "first parent", Topic: topic})
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := a.SendConv(tctx(t), conv, ConvOutgoing{Body: "second parent", Topic: topic})
+		if err != nil {
+			t.Fatal(err)
+		}
+		draft := ScheduledSendInput{ID: protocol.NewID(), Conv: conv, Topic: topic, Body: "separate reply and quote", ReplyTo: first.LID, Quote: second.LID}
+		commit(t, draft)
+		t.Run("exact parents", func(t *testing.T) { check(t, draft, true) })
+		t.Run("other topic", func(t *testing.T) {
+			changed := draft
+			changed.Topic = protocol.NewID()
+			check(t, changed, false)
+		})
+		t.Run("other causal reply", func(t *testing.T) {
+			changed := draft
+			changed.ReplyTo = second.LID
+			check(t, changed, false)
+		})
+		t.Run("other display parent", func(t *testing.T) {
+			changed := draft
+			changed.Quote = first.LID
+			check(t, changed, false)
+		})
+		implicit := ScheduledSendInput{ID: protocol.NewID(), Conv: conv, Topic: topic, Body: "no selected parent"}
+		sentID := commit(t, implicit)
+		t.Run("implicit topic continuation", func(t *testing.T) { check(t, implicit, true) })
+		t.Run("explicit selection of the same parent", func(t *testing.T) {
+			changed := implicit
+			if err := a.store.db.QueryRow(`SELECT reply_to FROM outbox WHERE id=?`, sentID).Scan(&changed.ReplyTo); err != nil || changed.ReplyTo == "" {
+				t.Fatalf("no implicit continuation persisted: %q %v", changed.ReplyTo, err)
+			}
+			check(t, changed, false)
+		})
+		t.Run("older stored implicit continuation", func(t *testing.T) {
+			if _, err := a.store.db.Exec(`UPDATE outbox SET queued_reply_to=NULL WHERE lid=?`, implicit.ID); err != nil {
+				t.Fatal(err)
+			}
+			check(t, implicit, true)
+		})
+	})
+}
+
 func queuedRow(t *testing.T, a *Agent, id string) ScheduledSend {
 	t.Helper()
 	s, found, err := a.ScheduledSend(id)
