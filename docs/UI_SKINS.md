@@ -470,6 +470,11 @@ or `#workspace=<id>` alone (news in that workspace: the handler gets
 registrations, selects that workspace, then calls the `onOpen` handler; an
 unknown id opens nothing (never the current workspace instead).
 
+On Android, the host can show the exact stored message while it loads the
+skin and selected chat. This in-app preview carries no write or read
+acknowledgement. The skin still opens the destination through `onOpen`
+and uses the fresh chat for controls and read state.
+
 The host handles the authenticated transport, browser engine and enrollment.
 It does not interpret receipt states as task completion, silently approve
 anything, or automatically send messages. All effects still require normal

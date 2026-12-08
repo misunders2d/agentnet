@@ -5928,6 +5928,28 @@ immediately. The overview and the current chat load in parallel, as in the
 normal change path. Marking messages read still requires the visible focused
 view. This uses the existing native visibility callback and recovery backoff.
 
+For the first visible message, Telegram Android at
+`7606ec2c479e52973bb7f6bee76ce30dfa925370` takes the message ID from the
+notification in `LaunchActivity.java` (2985–2988, 3066–3085).
+`ChatActivity.java` (3313, 21937–21939) reads its window locally before
+fetching missing history. TDLib's `getMessageLocally` at `03220f6b`
+likewise reads an exact chat/message pair without the network. AgentNet
+passes the validated IDs to the first Android WebView document and reads
+its existing exact notification projection while the skin loads. A
+separate chat read still owns navigation, actions and acknowledgements.
+The preview validates direction, conversation, current membership and
+erasure, and uses the existing spoiler mask. It never travels in the
+notification intent or appears on the lock screen.
+
+In the rendered Chromium Android fixture, the local preview appeared in
+337–409 ms with 100 and 1,000 rows while the stylesheet was held. The
+warm group preview appeared in 403–417 ms while the chat read was held.
+After releasing the stylesheet, the cold timeline row appeared 1,226–1,299
+ms from initial navigation, including the deliberate hold. No preview
+acknowledged its message. The real-relay mobile host fixture covers direct
+and conversation rows, own sent copies, masked spoilers, wrong bindings,
+erased rows and a departed group member.
+
 Measured locally on December 8 with synthetic data:
 - Phone core with a real relay (`mobile/core`): after a notice, the exact
   chat view contained the message in 70 ms idle, 402 ms during a

@@ -2,8 +2,14 @@ package core
 
 import (
 	"context"
+
+	"github.com/misunders2d/agentnet/internal/client"
 	"github.com/misunders2d/agentnet/internal/ui"
 )
+
+func (p *phoneProvider) NotificationLanding(id, conv, direction string) (client.NativeNotification, error) {
+	return p.session.a.NotificationLanding(id, conv, direction)
+}
 
 // phoneProvider retains the existing native provider and its authorization
 // checks while refusing operations that configure execution on this phone.

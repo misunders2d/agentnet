@@ -394,6 +394,49 @@
   // ---- the host's own pages and parts
   const text = (tag, value, cls) => { const e = document.createElement(tag); e.textContent = value; if (cls) e.className = cls; return e; };
   const button = (label, fn, cls) => { const b = text("button", label, "btn" + (cls ? " " + cls : "")); b.type = "button"; b.onclick = fn; return b; };
+  // Read the exact local row in parallel with skin startup. This display is
+  // independent of the skin's refreshed view and never acknowledges a read.
+  let notificationPreview = null;
+  const clearNotificationPreview = (opening = notificationPreview) => {
+    if (opening && notificationPreview === opening) {
+      opening.panel?.remove();
+      notificationPreview = null;
+    }
+  };
+  const previewNotification = (hash) => {
+    if (window.__agentnetPlatform !== "android" || !hash.startsWith("#msg=")) return null;
+    if (notificationPreview?.hash === hash) return notificationPreview;
+    clearNotificationPreview();
+    const fields = new URLSearchParams(hash.slice(1));
+    const keys = [...fields.keys()];
+    const id = fields.get("msg"), conv = fields.get("conv") || "", dir = fields.get("dir");
+    const wid = fields.get("workspace") || shell?.active || "default";
+    if (!/^[0-9a-f]{32}$/.test(id || "") || conv && !/^[0-9a-f]{64}$/.test(conv) ||
+      dir !== "in" && dir !== "out" || new Set(keys).size !== keys.length ||
+      keys.some(key => !["msg", "conv", "dir", "workspace"].includes(key)) ||
+      (workspaces ? !workspaces.has(wid) || shell.active !== wid : wid !== "default")) return null;
+    const bound = shell ? shell.bind(wid) : single;
+    const binding = entryOf(wid);
+    const opening = { hash, wid, panel: null, delivered: false };
+    notificationPreview = opening;
+    const query = new URLSearchParams({ id, conv, dir });
+    void bound.api("/api/notify/message?" + query).then((message) => {
+      if (notificationPreview !== opening || !message?.body ||
+        (!opening.delivered && location.hash !== hash) ||
+        (shell && (!workspaces.has(wid) || shell.active !== wid || entryOf(wid) !== binding))) return;
+      const panel = text("section", "", "skin-message-landing");
+      panel.setAttribute("role", "status");
+      panel.dataset.notificationMessage = id;
+      panel.append(text("strong", message.title), text("p", message.body));
+      opening.panel = panel;
+      document.body.append(panel);
+    }).catch(() => {}); // the ordinary exact route reports unavailable messages
+    return opening;
+  };
+  previewNotification(location.hash);
+  window.addEventListener("pagehide", () => clearNotificationPreview());
+  document.addEventListener("pointerdown", () => clearNotificationPreview(), true);
+  if (shell) shell.onChange(({ id }) => { if (notificationPreview?.wid !== id) clearNotificationPreview(); });
   const link = (href, into) => new Promise((resolve, reject) => {
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = href;
     l.onload = () => resolve(l); l.onerror = () => reject(new Error("Could not load " + href));
@@ -738,8 +781,11 @@
         : "This computer has joined AgentNet already. To join " + (host ? "the server " + host : "another server") + " with that invitation, use Join a workspace in the workspace menu.");
       return true;
     };
+    let routeSequence = 0;
     const route = () => {
+      const sequence = ++routeSequence;
       const hash = location.hash || "";
+      if (notificationPreview?.hash !== hash) clearNotificationPreview();
       notice("");
       if (invitation()) return;
       const destinationFields=new URLSearchParams(hash.slice(1));
@@ -766,11 +812,19 @@
         return;
       }
       if (!openKinds.has(kind)) { // never consumed until the person opens it
+        clearNotificationPreview();
         notice(kind === "review" ? "Something is waiting for your decision." : "A notification is waiting for you.", "Open it in " + homeName);
         return;
       }
       clear();
-      const deliver = () => { if (openHandler && openKinds.has(kind)) openHandler(target, kind, context); };
+      const deliver = () => {
+        if (sequence !== routeSequence || !openHandler || !openKinds.has(kind)) return;
+        const preview = previewNotification(hash);
+        if (preview) preview.delivered = true;
+        Promise.resolve(openHandler(target, kind, context)).finally(() => {
+          if (preview) requestAnimationFrame(() => clearNotificationPreview(preview));
+        }).catch(() => {});
+      };
       if (wid !== null && wid !== shell.active) { const once = shell.onChange(() => { once(); mounting.then(deliver); }); switchTo(wid); return; }
       deliver();
     };
@@ -780,6 +834,7 @@
     // and a saved choice whose package is missing for now is kept.
     if (!fallback && choice.remember) try { localStorage.setItem("agentnet.skin", selected.id); localStorage.setItem("agentnet.skin.package", selected.id); } catch (_) {}
   } catch (e) {
+    clearNotificationPreview();
     bar?.reset(); controlsRoot = null;
     const box = text("div", "");
     box.className = "skin-root";

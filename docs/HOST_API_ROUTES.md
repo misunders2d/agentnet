@@ -363,6 +363,7 @@ operation grants conversation or task access.
 | `POST /api/notify/mute` | D B | Mute one conversation, or unmute it. | `{conv, muted}` | `{note}` |
 | `POST /api/notify/allow` | D B | Let one person's turns alert, or stop them. | `{person: <person id>, allowed}` | `{note}` |
 | `POST /api/notify/seen` | D B | Report the messages this page actually presented. | `{conv, ids:[id]}` | `{note}` |
+| `GET /api/notify/message` | D (Android) | Show the exact locally stored message during notification landing. Read-only, spoiler-masked and never cached. Android's host uses its registered workspace binding. A missing, erased, mismatched or inaccessible row returns 404. | `?id=&conv=&dir=` (empty conv for a device thread) | `{title,body}` |
 | `POST /api/notify/preview` | D | Optional local native notification content preference. Changes neither alert consent nor mute/sender scopes. Unsupported providers refuse it. | `{preview:""\|"full"\|"sender"\|"hidden"}`; empty means host default | `{note}` |
 | `GET /api/notify/sound` | D (Windows) | Read device-local sound settings when `overview.notify.sound` is true. | — | `{source, volume, respect_dnd, revision, file_name?}` |
 | `POST /api/notify/sound` | D (Windows) | Save notification sound settings on this device. A stale revision is refused. | `{source, volume, respect_dnd, revision, file_name?, file?}` | Current saved settings |

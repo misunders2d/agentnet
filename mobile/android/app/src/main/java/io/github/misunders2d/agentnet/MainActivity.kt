@@ -225,7 +225,12 @@ class MainActivity : Activity() {
             insets
         }
         setContentView(frame); frame.requestApplyInsets()
-        loaded = true; page.loadUrl(state.url) // authenticated URL stays in memory, never logs
+        // Make the exact notification available to the first document. Waiting
+        // for onPageFinished can put it behind skin and font loading.
+        val initialMessage = destination.takeIf { it.startsWith("msg=") }
+        if (initialMessage != null) destination = ""
+        loaded = true
+        page.loadUrl(state.url + initialMessage?.let { "#$it" }.orEmpty())
         focusPageIfUnowned()
     }
     private fun focusPageIfUnowned() {

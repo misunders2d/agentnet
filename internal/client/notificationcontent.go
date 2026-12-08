@@ -46,6 +46,33 @@ func (a *Agent) NativeNotificationRef(id, direction string) (protocol.ReadRef, e
 	return ref, err
 }
 
+// NotificationLanding reads the tapped row locally before loading its chat.
+// It is an in-app, read-only preview. Lock-screen display still uses the
+// independent native notification privacy setting.
+func (a *Agent) NotificationLanding(id, conv, direction string) (NativeNotification, error) {
+	if !protocol.ValidID(id) || conv != "" && !protocol.ValidHash(conv) || direction != "in" && direction != "out" {
+		return NativeNotification{}, ErrNoMessage
+	}
+	if conv != "" {
+		chat, found, err := a.MessagingConversation(conv)
+		if err != nil {
+			return NativeNotification{}, err
+		}
+		// Partial participation history needs the conversation's full reader
+		// projection. A frozen or removed conversation cannot supply a preview.
+		if !found || chat.ID != conv || chat.Deleted || chat.Frozen != "" || chat.Peer.State == "conflict" ||
+			chat.Role == "visitor" || chat.Role == "former_member" || chat.Kind == protocol.ConvKindGroup && chat.Role != "member" {
+			return NativeNotification{}, ErrNoMessage
+		}
+	}
+	n := NativeNotification{Title: "AgentNet"}
+	if _, found := a.notificationMessageDirection(&n, id, direction); !found || n.Body == "" || n.ReadRef.Conv != conv {
+		return NativeNotification{}, ErrNoMessage
+	}
+	n.Title = notificationText(n.Title, 100)
+	return n, nil
+}
+
 func (a *Agent) hasNativeNotifier() bool {
 	return a.nativeNotify != nil || a.nativeNotifyContent != nil
 }
@@ -184,9 +211,25 @@ func (a *Agent) maskNativeNotificationDefault(n NativeNotification, author strin
 // Read one exact stored target and its controls, not a conversation/overview.
 // Nothing in this display lookup fetches keys, history, files or network data.
 func (a *Agent) notificationMessage(n *NativeNotification, id string) (author string, found bool) {
-	m, err := a.store.inboxMessage(id)
-	if err != nil {
-		return
+	return a.notificationMessageDirection(n, id, "")
+}
+
+func (a *Agent) notificationMessageDirection(n *NativeNotification, id, wantDirection string) (author string, found bool) {
+	var m *Message
+	var err error
+	if wantDirection != "out" {
+		if wantDirection == "in" {
+			var rows []Message
+			rows, err = a.store.messages(` WHERE id=? AND local=0 AND ref_id IS NULL AND verified_by IS NOT NULL AND coalesce(sub,'')='' AND NOT `+erasedInFor("inbox"), id)
+			if len(rows) == 1 {
+				m = &rows[0]
+			}
+		} else {
+			m, err = a.store.inboxMessage(id)
+		}
+		if err != nil || m == nil && wantDirection == "in" {
+			return
+		}
 	}
 	var key, conv, lid, topic, origin, pid, human string
 	direction := "in"
@@ -195,13 +238,25 @@ func (a *Agent) notificationMessage(n *NativeNotification, id string) (author st
 		// sealed outer kind; never look through the conversation for a match.
 		var raw string
 		m = &Message{ID: id, From: a.Address}
-		err = a.store.db.QueryRow(`SELECT envelope,body,coalesce(conv,''),coalesce(lid,''),coalesce(topic,''),coalesce(origin,''),coalesce(pid,''),coalesce(human,''),coalesce(agent_id,''),coalesce(sub,''),coalesce(reply_to,''),coalesce(status,'') FROM outbox WHERE id=?`, id).Scan(&raw, &m.Body, &conv, &lid, &topic, &origin, &pid, &human, &m.AgentID, &m.Sub, &m.ReplyTo, &m.Status)
+		query := `SELECT envelope,body,coalesce(conv,''),coalesce(lid,''),coalesce(topic,''),coalesce(origin,''),coalesce(pid,''),coalesce(human,''),coalesce(agent_id,''),coalesce(sub,''),coalesce(reply_to,''),coalesce(status,'') FROM outbox o WHERE id=?`
+		args := []any{id}
+		if wantDirection == "out" {
+			query += ` AND o.ref_id IS NULL AND coalesce(o.sub,'')='' AND NOT ` + erasedOut
+			args = append(args, a.Self().Fingerprint())
+		}
+		err = a.store.db.QueryRow(query, args...).Scan(&raw, &m.Body, &conv, &lid, &topic, &origin, &pid, &human, &m.AgentID, &m.Sub, &m.ReplyTo, &m.Status)
 		var sealed envelope.Envelope
 		if err != nil || json.Unmarshal([]byte(raw), &sealed) != nil {
 			return
 		}
 		m.Kind, key = sealed.Kind, a.Self().Fingerprint()
 		direction = "out"
+		if wantDirection == "out" {
+			m.Attachments, err = a.store.sentAttachments(id)
+			if err != nil {
+				return
+			}
+		}
 	} else {
 		err = a.store.db.QueryRow(`SELECT coalesce(verified_by,''), coalesce(conv,''), coalesce(lid,''), coalesce(topic,''), coalesce(origin,''), coalesce(pid,''), coalesce(human,'') FROM inbox WHERE id=?`, id).Scan(&key, &conv, &lid, &topic, &origin, &pid, &human)
 	}

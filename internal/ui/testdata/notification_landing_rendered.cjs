@@ -41,6 +41,12 @@ const server=http.createServer(async(req,res)=>{
   fixture.requests.push({path:p,api,body,at:Date.now()});
   if(api==='/api/overview'){if(fixture.holdOverview)await new Promise(resolve=>fixture.held.push(resolve));json(res,fixture.overview);return;}
   if(api==='/api/dm'){if(fixture.holdDM)await new Promise(resolve=>fixture.held.push(resolve));json(res,fixture.views[url.searchParams.get('id')]);return;}
+  if(api==='/api/notify/message'){
+   const chat=url.searchParams.get('conv');
+   const message=(chat?fixture.views[chat]:fixture.thread)?.messages.find(m=>m.id===url.searchParams.get('id')&&m.dir===url.searchParams.get('dir'));
+   if(message&&!message.deleted){json(res,{title:'Casey',body:message.body});return;}
+   res.writeHead(404);res.end();return;
+  }
   if(api==='/api/thread'&&url.searchParams.get('id')===direct){json(res,fixture.thread);return;}
   if(api==='/api/message/edit'&&statusWorkload){
    const allowed=await new Promise(resolve=>{fixture.edit={body,resolve};});
@@ -153,13 +159,35 @@ async function visibleTarget(page,id){
   });
   await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   fixture.holdOverview=true;
+  let releaseStyle;
+  const styleHeld=new Promise(resolve=>{releaseStyle=resolve;});
+  await page.route('**/assets/skin-base.css',async route=>{await styleHeld;await route.continue();});
   const coldStart=Date.now();
-  await page.goto(origin+'/#msg='+direct+'&dir=in&workspace=default');
+  try {
+   await page.goto(origin+'/#msg='+direct+'&dir=in&workspace=default',{waitUntil:'commit'});
+   const preview=page.locator('[data-notification-message="'+direct+'"]');
+   await preview.getByText('Exact notified device thread',{exact:true}).waitFor();
+   assert(!fixture.requests.some(r=>['/api/overview','/api/thread','/api/act'].includes(r.api)),'message preview completes before the skin, without reading a thread or acknowledging the message');
+  } finally { releaseStyle(); }
+  const previewMs=Date.now()-coldStart;
+  assert(previewMs<1100,JSON.stringify({previewMs}));
   await visibleTarget(page,direct);
   const coldMs=Date.now()-coldStart;
   assert(fixture.holdOverview,'a cold Android direct alert does not wait for the overview');
   assert.equal(fixture.requests.filter(r=>r.api==='/api/dm').length,0,'the alert does not scan unrelated chats');
   release();
+  fixture.views[conv].kind='group';
+  fixture.holdDM=true;
+  const groupStart=Date.now();
+  await page.evaluate(value=>{location.hash=value;},hash(target));
+  const groupPreview=page.locator('[data-notification-message="'+target+'"]');
+  await groupPreview.getByText('Exact notified message',{exact:true}).waitFor();
+  const groupPreviewMs=Date.now()-groupStart;
+  assert(groupPreviewMs<1100,JSON.stringify({groupPreviewMs}));
+  assert(!fixture.requests.some(r=>r.api==='/api/act'&&r.body?.ids?.includes(target)),'group preview leaves the message unread while its chat read is held');
+  release();
+  await visibleTarget(page,target);
+  await groupPreview.waitFor({state:'hidden'});
   await page.getByRole('button',{name:'Back to chats',exact:true}).click();
   await page.locator('[data-part=chat-row]').filter({hasText:'Casey'}).first().click();
   await visibleTarget(page,'9'.repeat(32));
@@ -173,9 +201,10 @@ async function visibleTarget(page,id){
   const foregroundMs=Date.now()-foregroundStart;
   assert(fixture.holdOverview,'foreground chat becomes visible while the overview is held');
   assert(!fixture.requests.filter(r=>r.api==='/api/act').some(r=>r.body?.ids?.includes(missing)),'an unfocused catch-up does not mark the arrival read');
-  assert(coldMs<1100&&foregroundMs<1100,JSON.stringify({coldMs,foregroundMs}));
+  assert(coldMs-previewMs<1100&&foregroundMs<1100,JSON.stringify({previewMs,coldMs,foregroundMs}));
+  await page.locator('[data-notification-message]').waitFor({state:'hidden'});
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({flow:'Android host fixture: exact direct alert and launcher resume before focus',count,coldMs,foregroundMs,result:'PASS'}));
+  console.log(JSON.stringify({flow:'Android host fixture: exact direct and group previews and launcher resume before focus',count,previewMs,coldMs,groupPreviewMs,foregroundMs,result:'PASS'}));
   release();await page.close();for(const res of fixture.events)res.end();
  }
 }finally{release();fixture?.edit?.resolve(false);if(browser)await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}})().catch(error=>{console.error(error);process.exitCode=1;});

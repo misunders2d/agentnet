@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -327,6 +328,31 @@ func TestNativeNotificationExactMessagePreview(t *testing.T) {
 	w.alice.nativeNotification("msg="+latest+"&dir=out", latest, "Reminder", "A reminder is due")
 	if own.Fragment != "msg="+latest+"&conv="+conv+"&dir=out" || own.Body != "Exact new message with a second line" || !strings.HasPrefix(own.Title, "Reminder · ") {
 		t.Fatalf("own sent reminder target: %+v", own)
+	}
+}
+
+func TestNotificationLandingGroupMembership(t *testing.T) {
+	w, group := groupLifecycleFixture(t, true)
+	conv := group.State.Conv
+	invite := groupLifecycleInvite(t, w, group, nil)
+	awaitGroupInvitation(t, w.bob, invite.ID, "pending")
+	if err := w.bob.DecideGroupInvitation(tctx(t), invite.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "group membership reached recipient", func() bool {
+		chat, found, err := w.bob.MessagingConversation(conv)
+		return err == nil && found && chat.Role == "member"
+	})
+	id := sendAt(t, w.alice, w.bob, conv, ConvOutgoing{Body: "Exact group message"})
+	preview, err := w.bob.NotificationLanding(id, conv, "in")
+	if err != nil || preview.Body != "Exact group message" || !strings.Contains(preview.Title, group.State.Title) {
+		t.Fatalf("group preview: %+v, %v", preview, err)
+	}
+	if _, err := w.bob.LeaveGroup(tctx(t), conv); err != nil {
+		t.Fatal(err)
+	}
+	if preview, err := w.bob.NotificationLanding(id, conv, "in"); !errors.Is(err, ErrNoMessage) || preview.Body != "" {
+		t.Fatalf("left group returned a preview: %+v, %v", preview, err)
 	}
 }
 

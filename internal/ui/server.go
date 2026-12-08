@@ -105,6 +105,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/dm/guest/decide", s.changeHuman("decide"))
 	mux.HandleFunc("POST /api/dm/guest/end", s.changeHuman("end"))
 	mux.HandleFunc("POST /api/notify/{what}", s.notify)
+	mux.HandleFunc("GET /api/notify/message", s.notificationLanding)
 	mux.HandleFunc("GET /api/notify/sound", s.notificationSound)
 	mux.HandleFunc("POST /api/notify/sound", s.notificationSound)
 	mux.HandleFunc("POST /api/notify/sound-preview", s.notificationSound)
