@@ -36,7 +36,8 @@ import (
 // handed over even if it is stale, as every run was before this check
 // (j.lastPrep): an edit made since then is an edit made after the run
 // started, and takes the existing post-start path (watchNativeFollowups;
-// a Desktop chat ends it as not run). The session the attempt resumes or
+// a Desktop chat delivers it as its own queued follow-up once the original
+// ended, MEL-901). The session the attempt resumes or
 // starts is recorded only once it is handed over (recordSession). The
 // request edit the prompt gives (j.bodyEdit) is marked carried only with
 // the handoff that gives it, after every step that can prepare it again: a
