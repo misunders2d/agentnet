@@ -209,3 +209,49 @@ func TestRequestFollowupParticipation(t *testing.T) {
 		t.Fatal("dismissed original participation was silently reinvited")
 	}
 }
+
+// MEL-906: a reply to an agent's answer with only a picture is a whole
+// follow-up, as any other send to an agent; only no text and no files is
+// refused. Its retry under the same send ID stays one follow-up.
+func TestRequestFollowupFilesOnly(t *testing.T) {
+	st := installAgentStub(t)
+	w, conv, _, _ := agentWorld(t)
+	setResponder(t, w.bob, "agentstub", st.dir, time.Minute)
+	if err := w.bob.Approve(w.alice.Address); err != nil {
+		t.Fatal(err)
+	}
+	pid := participate(t, w, conv, nil, nil)
+	q, err := w.alice.AskAgent(tctx(t), pid, envelope.KindQuestion, "Write the contribution margin document")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, w.bob, q.ID, stateAnswered)
+	ref := envelope.Ref{ID: q.LID, Fingerprint: w.alice.Self().Fingerprint()}
+	empty := RequestFollowup{Conv: conv, Ref: ref, ID: protocol.NewID(), Body: " \n"}
+	if _, err = w.alice.QueueRequestFollowup(tctx(t), empty); err == nil || !strings.Contains(err.Error(), "add a file") {
+		t.Fatal("no text and no files must be refused in plain words", err)
+	}
+	path := filepath.Join(t.TempDir(), "pasted-picture.png")
+	if err = os.WriteFile(path, []byte("\x89PNG\r\n\x1a\nscreenshot"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	x := RequestFollowup{Conv: conv, Ref: ref, ID: protocol.NewID(), Files: []OutgoingFile{{Path: path}}}
+	if _, err = w.alice.QueueRequestFollowup(tctx(t), x); err != nil {
+		t.Fatal("a picture without text was refused:", err)
+	}
+	if note, err := w.alice.QueueRequestFollowup(tctx(t), x); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("retry under the same send ID must not create a second follow-up", note, err)
+	}
+	var jobID string
+	eventually(t, "files-only follow-up reaches the same participation", func() bool {
+		return w.bob.store.db.QueryRow(`SELECT id FROM inbox WHERE conv=? AND lid=? AND pid=? AND replica=0`, conv, x.ID, pid).Scan(&jobID) == nil
+	})
+	waitState(t, w.bob, jobID, stateAnswered)
+	var copies int
+	if err = w.bob.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE conv=? AND lid=? AND replica=0`, conv, x.ID).Scan(&copies); err != nil || copies != 1 {
+		t.Fatal("retry duplicated the follow-up", copies, err)
+	}
+	if st.runs() != 2 || !strings.Contains(st.last(), "Explicit queued follow-up") || !strings.Contains(st.last(), "Write the contribution margin document") || !strings.Contains(st.last(), "pasted-picture.png") {
+		t.Fatal("files-only follow-up lost its file or original context", st.runs(), st.last())
+	}
+}
