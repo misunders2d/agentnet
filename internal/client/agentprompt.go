@@ -184,6 +184,10 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, lead promptL
 	for _, m := range c.Messages {
 		delivered.noteText(m)
 	}
+	files, err := requestFilesIn(a.store.db, j) // read before staging (promptCheck)
+	if err != nil {
+		return "", err
+	}
 	b.WriteString(a.agentSharedFiles(fileCtx, j, c, boundRoom, &delivered) + a.requestFollowupFiles(fileCtx, j) + lead.Quoted)
 	if data, _ := json.Marshal(delivered); len(data) > maxContext {
 		return "", errors.New("the owned run's bounded evidence cursor is full; review the exact work before continuing")
@@ -193,6 +197,7 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, lead promptL
 		binding := warmBinding(info, m)
 		j.run.kept = &warmContext{conv: j.Conv, pid: j.PID, topic: *info.Topic, binding: binding, marks: marks, pending: warmPending(c.Messages, delivered)}
 		j.run.check = newPromptCheck(info, binding, marks, slices.Concat(c.Messages, c.olderGrantedFiles)) // every staged source (agentSharedFiles)
+		j.run.check.files = files
 	}
 	b.WriteString("\n## Conversation shared with you\n")
 	if c.Omitted > 0 {

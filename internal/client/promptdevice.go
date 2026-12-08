@@ -86,12 +86,19 @@ func (a *Agent) promptWith(ctx context.Context, j job, r *Responder, lookupText 
 	b.WriteString(clarificationPrompt(owner))
 	b.WriteString(deviceTrust(j, s, owners))
 	if j.run != nil {
-		j.run.check = &promptCheck{device: true, binding: deviceBinding(j, s)}
+		files, err := requestFilesIn(a.store.db, j) // read before staging
+		if err != nil {
+			return "", err
+		}
+		j.run.check = &promptCheck{device: true, binding: deviceBinding(j, s), files: files}
 	}
 	b.WriteString(a.deviceFiles(ctx, j) + lead.Quoted) // MEL-894: paths before the reply chain
 	chain, err := a.deviceChain(j, s)
 	if err != nil {
 		return "", err
+	}
+	if j.run != nil {
+		j.run.check.chain = chain
 	}
 	b.WriteString(chain + a.deviceQuote(j))
 	for _, path := range r.Context {
@@ -228,12 +235,17 @@ func (a *Agent) deviceWarmPrompt(ctx context.Context, j job, r *Responder, looku
 	}
 	b.WriteString(results)
 	b.WriteString(deviceTrust(j, s, owners))
-	j.run.check = &promptCheck{device: true, binding: binding}
+	files, err := requestFilesIn(a.store.db, j) // read before staging
+	if err != nil {
+		return "", err
+	}
+	j.run.check = &promptCheck{device: true, binding: binding, files: files}
 	b.WriteString(a.deviceFiles(ctx, j) + lead.Quoted)
 	chain, err := a.deviceChain(j, s)
 	if err != nil {
 		return "", err
 	}
+	j.run.check.chain = chain
 	b.WriteString(chain + a.deviceQuote(j))
 	j.run.kept = &warmContext{conv: j.Conv, binding: binding, asked: w.asked}
 	return b.String(), nil

@@ -2,9 +2,11 @@ package client
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
@@ -23,7 +25,10 @@ import (
 //     and keys are as selected (warmBinding);
 //   - no topic changed, no selected message was edited or deleted, and the
 //     conversation was not cleared since the marks read before selection;
-//   - the selected rows' eligibility columns are as they were read.
+//   - the selected rows' eligibility columns are as they were read;
+//   - the request's own files and a queued follow-up's original files are
+//     the rows given (requestFilesIn, MEL-901);
+//   - a device request's reply chain reads as given (deviceChain, MEL-901).
 //
 // Anything changed prepares the turn again (runJob), at most promptRebuilds
 // times, each with a fresh session plan: a member who joined meanwhile is
@@ -63,6 +68,8 @@ type promptCheck struct {
 	rows               []checkedRow
 	device             bool   // a device request's: binding is deviceBinding
 	quote              string // a device request's quoted message, as given
+	chain              string // a device request's reply chain, as given
+	files              string // the request's and its original's files (requestFilesIn), read before staging
 }
 
 // checkedRow is a stored row's eligibility columns as the selection read
@@ -115,10 +122,18 @@ func (a *Agent) checkPromptInput(j job, chk *promptCheck) (inputGate, error) {
 		// Read before the transaction: sender reads through the store's one
 		// reader, and may ask the Hub, as the prompt's build did.
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		binding := deviceBinding(j, a.sender(ctx, j.From, j.Key, false))
+		s := a.sender(ctx, j.From, j.Key, false)
 		cancel()
-		if binding != chk.binding {
+		if deviceBinding(j, s) != chk.binding {
 			return inputGate{why: "who asks changed"}, nil
+		}
+		// The chain reads through the store's one reader too (deviceChain).
+		chain, err := a.deviceChain(j, s)
+		if err != nil {
+			return g, err
+		}
+		if chain != chk.chain {
+			return inputGate{why: "a message of the reply chain changed"}, nil
 		}
 	}
 	tx, err := a.store.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
@@ -152,6 +167,11 @@ func (a *Agent) checkPromptInput(j job, chk *promptCheck) (inputGate, error) {
 
 // stale is why what the selection relied on changed, read from q.
 func (c *promptCheck) stale(q dbq, j job, self string) (string, error) {
+	if files, err := requestFilesIn(q, j); err != nil {
+		return "", err
+	} else if files != c.files {
+		return "the request's files or its original's changed", nil
+	}
 	if c.device {
 		if deviceQuoteIn(q, j) != c.quote {
 			return "the quoted message changed", nil
@@ -237,6 +257,59 @@ func (c *promptCheck) stale(q dbq, j job, self string) (string, error) {
 		return "a selected message is no longer stored", nil
 	}
 	return "", nil
+}
+
+// requestFilesIn names, from q, the file rows a prompt gives for j beside
+// its context: the request's own (requestFiles, agentSharedFiles) and a
+// queued follow-up's original's (requestFollowupFiles), resolved as those
+// read them. Identity only, never bytes: "" when there are none.
+func requestFilesIn(q dbq, j job) (string, error) {
+	ids := []string{j.ID}
+	ref, err := executionFollowup(q, j.ID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if err == nil && ref != nil {
+		var original string
+		switch err := q.QueryRow(`SELECT id FROM inbox WHERE coalesce(conv,'')=? AND (id=? OR lid=?) AND verified_by=? AND replica=0`, j.Conv, ref.ID, ref.ID, ref.Fingerprint).Scan(&original); {
+		case err == nil:
+			ids = append(ids, original)
+		case !errors.Is(err, sql.ErrNoRows):
+			return "", err
+		}
+	}
+	table := "attachments"
+	if j.Local {
+		table = "sent_attachments"
+	}
+	h, n := sha256.New(), 0
+	for _, id := range ids {
+		rows, err := q.Query(`SELECT blob_id,name,size,sha256 FROM `+table+` WHERE message_id=? ORDER BY rowid`, id)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "\x00%s", id)
+		for rows.Next() {
+			var blob, name, sum string
+			var size int64
+			if err = rows.Scan(&blob, &name, &size, &sum); err != nil {
+				break
+			}
+			fmt.Fprintf(h, "\x01%s\x02%s\x02%d\x02%s", blob, name, size, sum)
+			n++
+		}
+		if err == nil {
+			err = rows.Err()
+		}
+		rows.Close()
+		if err != nil {
+			return "", err
+		}
+	}
+	if n == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
 // requestTopicIn gives info the exact request's topic when the
