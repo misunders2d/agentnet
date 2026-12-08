@@ -15,6 +15,8 @@ export type SchedulePane = "create" | "list" | null;
 type Snapshot = {draft: Draft; body: string};
 const input = "mt-1 block min-h-11 w-full min-w-0 rounded-xl border border-outline bg-surface p-3 text-[16px] outline-none focus-visible:outline-3 focus-visible:outline-agent-ink";
 const states: Record<string,string> = {pending:"Pending",dispatching:"Preparing to send",sent:"Queued to send",cancelled:"Cancelled",needs_review:"Needs review"};
+// The device's own safe words for why it stopped (MEL-908); older rows have none.
+const reviewReason = (row: T.ScheduledSend) => row.detail || "The chat, audience or attachments need review before sending.";
 const mutable = (row: T.ScheduledSend) => row.state === "pending" || row.state === "needs_review";
 const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
@@ -152,6 +154,7 @@ export function ScheduleDialogs({pane,onPane,conv,dm,capture,reason,page=false,r
         <p className="truncate text-sm font-semibold">{chatTitle(row)}</p>
         <p className="mt-1 truncate text-sm">{maskSpoilers(row.body).slice(0,180) || (row.files?.length ? row.files.length+" attachment"+(row.files.length===1?"":"s") : "Message")}</p>
         <p className="mt-1 flex flex-wrap gap-x-2 text-[14px] text-text-2"><time className="whitespace-nowrap" dateTime={row.due}>{new Date(row.due).toLocaleString([], {dateStyle:"medium",timeStyle:"short"})}</time><span className="whitespace-nowrap" role={act?"status":undefined}>{act?.text || states[row.state] || "Unavailable"}</span>{!!row.files?.length&&<span className="whitespace-nowrap">{row.files.length+" file"+(row.files.length===1?"":"s")}</span>}</p>
+        {row.state==="needs_review"&&!expanded&&!act&&<p className="mt-1 break-words text-sm text-text-2">{reviewReason(row)}</p>}
       </div>
       <Button size="sm" variant="ghost" disabled={busy||!!act} aria-expanded={expanded} onClick={()=>{if(expanded){retainedBody.discard();setSelected(null);}else edit(current);}}>{expanded?"Close details":mutable(row)?"Edit schedule":"View schedule"}</Button>
     </div>
@@ -160,7 +163,7 @@ export function ScheduleDialogs({pane,onPane,conv,dm,capture,reason,page=false,r
     <p className="mt-1 text-sm text-text-2">{states[row.state] || "Unavailable"}{row.topic && " · "+(selectedDM?.topics?.find(t=>t.id===row.topic)?.title || "Topic")}</p>
     <p className="mt-2 whitespace-pre-wrap break-words text-sm">{maskSpoilers(row.body)}</p>
     {row.files?.map((f,i)=><p key={i} className="mt-1 break-all text-sm text-text-2">{f.name}</p>)}
-    {row.state==="needs_review"&&<p className="mt-2 text-sm text-text-2">The chat, audience or attachments need review before sending.</p>}
+    {row.state==="needs_review"&&<p className="mt-2 text-sm text-text-2">{reviewReason(row)}</p>}
     {row.state==="dispatching"&&<p className="mt-2 text-sm text-text-2">Preparing to send. Delivery is confirmed separately.</p>}
     {mutable(row)&&!act&&<div className="mt-3 flex flex-wrap gap-2"><Button size="sm" disabled={busy} onClick={()=>void action(row.id,states.dispatching!,{},{state:"dispatching"},()=>store.api.sendScheduleNow(row.id,row.rev))}>Send now</Button><Button size="sm" variant="ghost" disabled={busy} onClick={()=>void action(row.id,"Cancelling…",{},{state:"cancelled"},()=>store.api.cancelSchedule(row.id,row.rev))}>Cancel schedule</Button></div>}
     <details className="mt-2 text-sm text-text-2">
