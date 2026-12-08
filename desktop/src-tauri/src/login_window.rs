@@ -7,7 +7,7 @@
 //! `-autostart` start with "Launch minimized" either hides to the tray or
 //! minimizes to the taskbar (tdesktop 0dd1acb, mainwindow.cpp:117-140).
 
-use std::path::Path;
+use std::{fs, io::Write, path::Path};
 
 pub const FILE: &str = "login-window";
 
@@ -57,8 +57,16 @@ pub fn read(dir: &Path) -> Mode {
 }
 
 pub fn write(dir: &Path, mode: Mode) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    std::fs::write(dir.join(FILE), format!("{}\n", mode.word()))
+    fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!("{FILE}.{}.tmp", std::process::id()));
+    let mut file = fs::File::create_new(&tmp)?;
+    let written = writeln!(file, "{}", mode.word()).and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.and_then(|()| fs::rename(&tmp, dir.join(FILE)));
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
 }
 
 /// at_start is how this start shows the window: an ordinary start always
@@ -107,5 +115,16 @@ mod tests {
         }
         assert_eq!(Mode::from_id("login"), None);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn failed_write_preserves_the_saved_choice() {
+        let d = dir("write-failed");
+        write(&d, Mode::Window).unwrap();
+        let tmp = d.join(format!("{FILE}.{}.tmp", std::process::id()));
+        fs::create_dir(&tmp).unwrap();
+        assert!(write(&d, Mode::Taskbar).is_err());
+        assert_eq!(read(&d), Mode::Window);
+        fs::remove_dir_all(d).unwrap();
     }
 }

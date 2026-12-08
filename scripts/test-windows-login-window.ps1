@@ -46,6 +46,12 @@ function Stop-AgentNet {
     Start-Sleep -Seconds 2
 }
 
+function Window-State([IntPtr]$hwnd) {
+    if (-not [LoginWindowProbe]::IsWindowVisible($hwnd)) { return 'tray' }
+    if ([LoginWindowProbe]::IsIconic($hwnd)) { return 'taskbar' }
+    return 'window'
+}
+
 function Probe([string]$saved, [string[]]$arguments, [string]$expect) {
     Stop-AgentNet
     Set-Content -Path (Join-Path $config 'login-window') -Value $saved -Encoding ascii -NoNewline
@@ -54,15 +60,26 @@ function Probe([string]$saved, [string[]]$arguments, [string]$expect) {
     for ($i = 0; $i -lt 60 -and $hwnd -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 500; $hwnd = [LoginWindowProbe]::Find([uint32]$p.Id) }
     if ($hwnd -eq [IntPtr]::Zero) { throw "saved=$saved args=${arguments}: no AgentNet window" }
     Start-Sleep -Seconds 5 # let startup settle: the state must hold, not just pass by
-    $visible = [LoginWindowProbe]::IsWindowVisible($hwnd); $iconic = [LoginWindowProbe]::IsIconic($hwnd)
-    $state = if (-not $visible) { 'tray' } elseif ($iconic) { 'taskbar' } else { 'window' }
-    Write-Host "saved=$saved args=${arguments} -> $state (visible=$visible iconic=$iconic)"
+    $state = Window-State $hwnd
+    Write-Host "saved=$saved args=${arguments} -> $state"
     if ($state -ne $expect) { throw "saved=$saved args=${arguments}: expected $expect, got $state" }
+    if ($arguments.Count -and $state -ne 'window') {
+        $duplicate = Start-Process -FilePath $Shell -ArgumentList '--autostart' -PassThru
+        if (-not $duplicate.WaitForExit(10000)) { throw 'duplicate login process did not exit' }
+        if ((Window-State $hwnd) -ne $expect) { throw "duplicate login changed $expect window state" }
+        Write-Host "duplicate login -> $expect"
+    }
     if ($state -eq 'taskbar') {
         [void][LoginWindowProbe]::SendMessage($hwnd, 0x0112, [IntPtr]0xF120, [IntPtr]::Zero) # WM_SYSCOMMAND, SC_RESTORE
         Start-Sleep -Seconds 2
         if (-not [LoginWindowProbe]::IsWindowVisible($hwnd) -or [LoginWindowProbe]::IsIconic($hwnd)) { throw 'taskbar restore did not show the window' }
         Write-Host 'taskbar restore -> window'
+    }
+    if ($state -eq 'tray') {
+        $ordinary = Start-Process -FilePath $Shell -PassThru
+        if (-not $ordinary.WaitForExit(10000)) { throw 'ordinary second process did not exit' }
+        if ((Window-State $hwnd) -ne 'window') { throw 'ordinary second launch did not restore tray window' }
+        Write-Host 'ordinary second launch -> window'
     }
 }
 
