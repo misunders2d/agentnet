@@ -148,6 +148,39 @@ for(const stage of ['before precheck','after precheck','after planner'])await te
  if(stage==='after planner'){const commit=a.commitReceiverCopies.bind(a);a.commitReceiverCopies=async(...args)=>{if(args[0].some(r=>r.lid===s.id)&&!grew){grew=true;await guest(w,w.conv);}return commit(...args);};}
  w.at(Date.parse(s.due));const r=await a.dispatchScheduledSend(s.id);assert.equal(r.state,'needs_review',JSON.stringify(r));assert.equal((await copies(a,s)).length,0);assert.ok(grew);
 });
+// MEL-908 review: a stopped schedule names its known cause in fixed words;
+// only growth past the approved audience says the audience changed. The
+// technical cause stays in the stored row and never reaches a Host API result.
+const stopWords={key:"A recipient's security key changed. Verify it with them and trust it, then review the schedule.",identity:"A participant's identity record changed or conflicts with the one kept here. Resolve it, then review the schedule.",no_device:"No device of the other person can receive this message now. Review the schedule.",update:"A recipient's app needs an update first. Review the schedule.",topic:"This chat or topic is no longer available. Review the schedule.",growth:'The audience changed. Review the scheduled message.',unknown:'The message could not be queued safely. Review its chat and attachments.'};
+const shown=async(a,s)=>[await a.scheduleAPI(new URL('http://x/api/schedules?id='+s.id)),...await a.scheduleAPI(new URL('http://x/api/schedules'))];
+for(const mode of ['key','identity','no_device','update','topic','growth','unknown'])await test('stopped schedule says why: '+mode,async()=>{
+ const w=await setup(),a=w.alice,topic=id();
+ if(mode==='topic')await a.sendDM({conv:w.conv,topic,body:'Scheduled topic source'});
+ const s=await a.scheduleSend(input(w,w.conv,mode==='topic'?{topic}:{}));
+ if(mode==='key'){const pin=await a.store.get('pins',w.bob.address);await a.store.write([{s:'pins',k:w.bob.address,v:{...pin,pending:{fingerprint:w.carol.fp}}}]);}
+ if(mode==='identity'){const c=await a.store.get('convs',w.conv),p=await a.store.get('persons',c.peer);await a.store.write([{s:'persons',k:c.peer,v:{...p,state:'conflict'}}]);}
+ if(mode==='no_device')await a.store.write([{s:'pins',k:w.bob.address}]);
+ if(mode==='update')a.sendDM=async()=>{throw Object.assign(Error('bob/laptop runs an older AgentNet'),{code:'human_unsupported'});};
+ if(mode==='topic')await a.changeChatTopic('delete',{conv:w.conv,id:topic});
+ if(mode==='growth')await guest(w,w.conv);
+ if(mode==='unknown')a.sendDM=async()=>{throw Error('refused by '+w.bob.address+' rule');};
+ w.at(Date.parse(s.due));const r=await a.dispatchScheduledSend(s.id);
+ assert.equal(r.state,'needs_review',JSON.stringify(r));assert.equal(r.detail,stopWords[mode],'cause: '+(await a.store.get('kv','schedule/'+s.id)).diagnostic);assert.equal((await copies(a,s)).length,0);
+ const stored=await a.store.get('kv','schedule/'+s.id);assert.ok(stored.diagnostic,'the technical cause is kept on this device');
+ for(const row of await shown(a,s)){assert.ok(!('diagnostic' in row),'Host API never shows the private cause');assert.ok(!JSON.stringify(row).includes(stored.diagnostic));if(row.id===s.id)assert.equal(row.detail,stopWords[mode]);}
+ assert.ok(!r.detail.includes(w.bob.address));
+ // Send now through the Host API: a real attempt, still stopped, still private; Cancel clears the cause.
+ const again=await a.scheduleAPI(new URL('http://x/api/schedule/send_now'),{id:s.id,rev:r.rev});assert.equal(again.state,'needs_review');assert.equal(again.detail,stopWords[mode]);assert.ok(!('diagnostic' in again));
+ const cancelled=await a.scheduleAPI(new URL('http://x/api/schedule/cancel'),{id:s.id,rev:again.rev});assert.equal(cancelled.state,'cancelled');assert.equal((await a.store.get('kv','schedule/'+s.id)).diagnostic,'');
+});
+await test('a schedule that waited and then went out keeps no stale cause',async()=>{
+ const w=await setup(),a=w.alice,s=await a.scheduleSend(input(w)),send=a.sendDM.bind(a);let offline=true;
+ a.sendDM=async fields=>{if(offline)throw new HubError(0,'network','offline at '+w.bob.address);return send(fields);};w.at(Date.parse(s.due));
+ const waiting=await a.dispatchScheduledSend(s.id);assert.equal(waiting.state,'pending');assert.ok((await a.store.get('kv','schedule/'+s.id)).diagnostic);
+ offline=false;const sent=await a.dispatchScheduledSend(s.id);assert.equal(sent.state,'sent');assert.equal(sent.diagnostic,'');assert.equal((await copies(a,s)).length,1);
+ await a.store.write([{s:'kv',k:'schedule/'+s.id,v:{...sent,state:'pending',diagnostic:'an earlier wait'}}]);
+ const recovered=await a.dispatchScheduledSend(s.id);assert.equal(recovered.state,'sent');assert.equal(recovered.diagnostic,'');assert.equal((await copies(a,s)).length,1);
+});
 await test('text/time edits retain ceiling; explicit current preview required for reapproval/scope change',async()=>{
  const w=await setup(),a=w.alice,s=await a.scheduleSend(input(w)),ceiling=structuredClone(s.audience);await guest(w,w.conv);
  const edited=await a.editScheduledSend(s.id,s.rev,input(w,w.conv,{body:'Text-only edit after growth'}));assert.deepEqual(edited.audience,ceiling,'editing text never reapproves growth');

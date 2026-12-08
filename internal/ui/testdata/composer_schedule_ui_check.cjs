@@ -92,6 +92,22 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  rows[0].rev=9;rows[0].due=new Date(Date.parse(rows[0].due)+7200000).toISOString();revision++;ph.render();await drain();assert.equal(pf('textarea','Scheduled message text').props.value,'Exact edit kept across push');assert.equal(pf('input','Reschedule time').props.value,'14:45');assert.equal(pn().filter(n=>n.tag==='textarea').length,1);assert(nodes(pn().find(n=>n.tag==='article')).some(n=>n.tag==='textarea'&&n.props.value==='Exact edit kept across push'),'open editor does not move when saved due order changes');
  pf('Button','Save schedule changes').props.onClick();await drain();assert.equal(calls.filter(c=>c[0]==='edit').at(-1)[1].rev,1,'push cannot silently promote the captured revision');assert(words(ph.get()).includes('revision changed'));assert.equal(rows[0].rev,9);
  const search=pn().find(n=>n.tag==='input'&&n.props.type==='search');search.props.onChange({target:{value:'Second chat'}});await drain();assert.equal(pn().filter(n=>n.tag==='article').length,10);
+ // MEL-908 review: Send now on a stopped row. Native refuses (throws), a browser
+ // returns the stopped row; either way the actual compact Outbox row shows the
+ // latest safe reason from the refreshed list, never the earlier one.
+ const stopped=rows[1],stoppedArticle=()=>{const a=pn().filter(n=>n.tag==='article').find(n=>words(n).includes('Scheduled 1 long'));assert(a,'stopped row is listed');return a;};
+ const inArticle=label=>{const b=nodes(stoppedArticle()).find(n=>n.tag==='Button'&&words(n).trim()===label);assert(b,label+' in the stopped row');assert(!b.props.disabled,label+' disabled');return b;};
+ Object.assign(stopped,{state:'needs_review',rev:2,detail:'The chat audience changed. Review the schedule.'});revision++;ph.render();await drain();
+ assert(words(stoppedArticle()).includes('The chat audience changed. Review the schedule.'),'compact row shows the stored reason');
+ const keyWords="A recipient's security key changed. Verify it with them and trust it, then review the schedule.";
+ api.sendScheduleNow=async(id,rev)=>{calls.push(['now',{id,rev}]);const row=rows.find(r=>r.id===id);assert.equal(row.rev,rev);Object.assign(row,{rev:row.rev+1,detail:keyWords});throw Object.assign(Error('The scheduled message is unavailable or could not be saved.'),{code:'schedule_refused'});};
+ inArticle('Edit schedule').props.onClick();await drain();inArticle('Send now').props.onClick();await drain();
+ assert.equal(calls.filter(c=>c[0]==='now').at(-1)[1].id,stopped.id);assert(words(stoppedArticle()).includes(keyWords),'refused Send now refreshes the compact row with the latest reason');assert(!words(stoppedArticle()).includes('The chat audience changed'),'the earlier reason is gone');
+ assert(words(ph.get()).includes('The action was not confirmed'));assert(!nodes(stoppedArticle()).some(n=>n.tag==='details'),'the stopped row is compact again');
+ const noDevice='No device of the other person can receive this message now. Review the schedule.';
+ api.sendScheduleNow=async(id,rev)=>{calls.push(['now',{id,rev}]);const row=rows.find(r=>r.id===id);assert.equal(row.rev,rev);Object.assign(row,{rev:row.rev+2,detail:noDevice});return structuredClone(row);};
+ inArticle('Edit schedule').props.onClick();await drain();inArticle('Send now').props.onClick();await drain();
+ assert(words(stoppedArticle()).includes(noDevice),'a returned stopped row shows its latest reason');assert(!words(stoppedArticle()).includes(keyWords));
  const beforeLeave=calls.length;pageTab='chats';ph.render();await drain();revision++;ph.render();await drain();assert.equal(calls.length,beforeLeave,'leaving animation never fetches schedules after switching tabs');ph.stop();
  // Execute the original shared clearSent guard after the actual schedule scope/file guard.
  const composer=source('features/Composer.tsx'),fn=composer.match(/^  function clearSent\([\s\S]*?^  }/m)[0];

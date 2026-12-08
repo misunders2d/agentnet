@@ -5779,3 +5779,17 @@ detail), `TestScheduleLiveRendered`, `TestComicOutboxRendered`,
 passed; DOM checks `TestComposerScheduleDialogs`, `TestSharedScheduleDOM` passed. Person conflict is unit-tested through `scheduledRefusal` only, not
 through dispatch. Not run on Android or a physical device; no live send. Latency unchanged: the reason is rendered from the row
 the list already holds.
+
+Review fixes (December 8): the fixed words apply to schedules only; an
+accepted (immediate) message keeps its exact key recovery words
+(`TestQueuedSendKeyChangeKeepsExactRecovery`). The conflict sentence names no
+"other person". A schedule sent normally or recovered from the outbox clears
+its private cause (`TestScheduledSentClearsDiagnostic`). Browser scheduler
+(`engine.mjs`): a private cause tag on key, identity/roster/membership, topic,
+no-device and recipient-update refusals gives the same fixed words; only growth
+past the approved audience says the audience changed. The cause is kept in the
+stored row's `diagnostic`, stripped from every Host API schedule result, and
+cleared on sent, recover, cancel and Send now (`TestBrowserScheduledSendCore`,
+"stopped schedule says why: *"). Outbox page: Send now on a stopped row, refused
+(native) or returned stopped (browser), refreshes the compact row with the
+latest reason (`TestComposerScheduleDialogs`, DOM fixture; not rendered).
