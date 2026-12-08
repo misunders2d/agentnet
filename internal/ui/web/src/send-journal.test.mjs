@@ -467,3 +467,15 @@ test("B6 an older edit equal to this page's draft keeps nothing extra",()=>{
  const w=draftWorld();w.saved.write("x",{text:"same"});oldWriter(w.storage,{x:{text:"same"}});
  savedSendDrafts(w.storage,draftKey).write("z",{text:"z"});assert.deepEqual(keptText(w.storage),[]);
 });
+test("a reply's selected quote survives reload, send recovery and restore; a damaged one fails closed (MEL-905)",()=>{
+ const data=new Map(),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k),get length(){return data.size;},key:i=>[...data.keys()][i]??null};
+ const quote={to:"parent",at:9,len:15,text:"**drain** the relay"},draft={text:"Which relay?",replyTo:"parent",quote};
+ const saved=savedSendDrafts(storage,draftKey);
+ saved.write(conv,draft);
+ assert.deepEqual(savedSendDrafts(storage,draftKey).read(conv,owner).draft,draft,"reload keeps the exact quote");
+ const revision=saved.write(conv,{text:""});saved.prepare(send,conv,owner,{...draft,quote:{...quote,extra:"dropped"}},revision);
+ assert.deepEqual(saved.pending(send,conv,owner).draft,draft,"only the quote's own fields are kept");
+ assert.deepEqual(saved.restore(send,conv,owner).draft,draft,"Cancel/failure restores reply and quote together");
+ for(const bad of [{to:"parent",text:"x"},{to:1,at:0,len:1,text:"x"},{to:"p",at:-1,len:1,text:"x"},"text"])
+  assert.throws(()=>saved.write("other",{text:"t",replyTo:"p",quote:bad}),/incomplete|damaged/);
+});

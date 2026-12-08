@@ -11,7 +11,7 @@ import { flushSync } from "react-dom";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import {
-  IconArrowBackUp, IconCopy, IconDots, IconPencil, IconTrash, IconInfoCircle, IconMoodSmile, IconSquareCheck,
+  IconArrowBackUp, IconCopy, IconQuote, IconDots, IconPencil, IconTrash, IconInfoCircle, IconMoodSmile, IconSquareCheck,
   IconChecks, IconCheck, IconClock, IconAlertTriangle, IconChevronDown, IconAlarm, IconFlag, IconArrowsMove, IconLink,
 } from "@tabler/icons-react";
 import { useApp } from "../context";
@@ -27,6 +27,7 @@ import { focusComposer } from "./Composer.focus";
 import { copyText, deviceWords, isRequest, isThreadMsg, shownText, type AnyMsg, type Ctx } from "./Message.model";
 import { useModal, useOwned, usePortal } from "../owned";
 import { linkLabel, type ShownLink } from "./Message.links";
+import { replyText, withQuoteOf, type ReplyQuote } from "../reply-quote.mjs";
 
 export interface Can { react: boolean; reply: boolean; edit: boolean; del: boolean; select: boolean; remind: boolean }
 
@@ -120,8 +121,9 @@ function Items({ can, acts, m, render }: { can: Can; acts: Acts; m: AnyMsg; rend
 
 // ---- phones: the long-press sheet ----------------------------------------------------
 
-export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMoreEmoji, title }: {
+export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMoreEmoji, title, quote }: {
   open: boolean; onOpenChange: (o: boolean) => void; m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; who: string; onMoreEmoji: () => void; title?: string;
+  quote?: ReplyQuote | null; // the selection in this message's text, mapped to its quote position (MEL-905)
 }) {
   const { root } = useOwned();
   const close = (fn: () => void) => () => { onOpenChange(false); fn(); };
@@ -129,9 +131,17 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
   // its keyboard only for a focus() in the tap's own handler): the sheet
   // lets go of the app first, then the field takes the focus.
   const reply = () => { flushSync(() => onOpenChange(false)); acts.reply(); focusComposer(root, ctx.conv); };
+  // Quote: a reply to this message that carries the selected words, as Telegram's "Reply with quote".
+  const store = useApp();
+  const quoteReply = () => {
+    flushSync(() => onOpenChange(false));
+    store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote: quote! });
+    window.getSelection()?.removeAllRanges();
+    focusComposer(root, ctx.conv);
+  };
   const react = useReact(m, ctx);
   const mine = useReactionView(m, ctx).list.filter((r) => r.mine).map((r) => r.emoji);
-  const snippet = plain(maskSpoilers(shownText(m))).split("\n")[0];
+  const snippet = plain(maskSpoilers(replyText(shownText(m)))).split("\n")[0];
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={title || (who === "You" ? "Your message" : who + "’s message")}
       description={snippet ? <span className="line-clamp-2">{snippet}</span> : undefined}>
@@ -141,6 +151,7 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
         </div>
       )}
       <div className="flex flex-col">
+        {can.reply && quote && <SheetItem icon={<IconQuote size={22} />} label="Quote" onClick={quoteReply} />}
         {can.reply && <SheetItem icon={<IconArrowBackUp size={22} />} label="Reply" onClick={reply} />}
         <Items can={can} acts={{ ...acts, copy: close(acts.copy), copyLink: acts.copyLink && (href => { onOpenChange(false); acts.copyLink!(href); }), unread: acts.unread && close(acts.unread), unreadFrom: acts.unreadFrom && close(acts.unreadFrom), edit: close(acts.edit), del: close(acts.del), details: close(acts.details), select: acts.select && close(acts.select), remind: acts.remind && close(acts.remind), move: acts.move && close(acts.move), assign: acts.assign && close(acts.assign) }} m={m}
           render={(icon, label, onClick, danger, detail) => <SheetItem key={detail ? "link " + detail : label} icon={icon} label={detail ? <LinkLabel label={label} href={detail} /> : label} onClick={onClick} danger={danger} />} />
@@ -248,7 +259,7 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
   const store = useApp();
   // Shown as @Name; a mention left untouched keeps its exact reference when saved, an edited one becomes text.
   const attempted = m._change?.action === "edit" && m._change.status === "failed" ? m._change.control.text : undefined;
-  const [draft, setDraft, retained] = useRetainedText(editDraftKey(m, ctx), attempted ?? shownText(m));
+  const [draft, setDraft, retained] = useRetainedText(editDraftKey(m, ctx), replyText(attempted ?? shownText(m)));
   const { text, spans } = decode(draft);
   const cancel = () => { retained.discard(); store.discardFailedEdit(controlRef(m, ctx)); onDone(); };
   const area = useRef<HTMLTextAreaElement>(null);
@@ -281,8 +292,9 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
   }, [text]);
   const change = (v: string) => setDraft(encode(v, shift(spans, text, v).kept));
   const save = async () => {
-    const body = draft.trim();
-    if (!body) return;
+    // A quote reply keeps its quote; only what the person wrote is edited (MEL-905).
+    const body = withQuoteOf(shownText(m), draft.trim());
+    if (!draft.trim()) return;
     if (body === shownText(m)) { cancel(); return; }
     const confirmed = retained.capture();
     const work = store.run((a) => a.edit({ ...controlRef(m, ctx), text: body }), "Edited");

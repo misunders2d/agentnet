@@ -85,6 +85,7 @@ export function clearScheduledDraft(current       , attempt                 )   
   const keys=new Set(unchanged.map(f=>f.key));
   const next={...current,files:(current.files || []).filter(f=>!keys.has(f.key))};
   if(current.text===attempt.draft.text){next.text="";if(current.agent===attempt.draft.agent)next.agent=undefined;}
-  if(current.replyTo===attempt.draft.replyTo)next.replyTo=undefined;
+  // The same reply and quote (MEL-905); a newer selection on that message stays.
+  if(current.replyTo===attempt.draft.replyTo&&JSON.stringify(current.quote||null)===JSON.stringify(attempt.draft.quote||null)){next.replyTo=undefined;next.quote=undefined;}
   return next;
 }

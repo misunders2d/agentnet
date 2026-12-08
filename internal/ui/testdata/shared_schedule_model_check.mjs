@@ -37,6 +37,13 @@ const fixture=(id,state={})=>({workspace:{id,handle:'h'},workspaces:{state:()=>s
  const discarded=[];let count=0,posts=0;await assert.rejects(submitSchedule({stage:async()=>{if(++count===2)throw Error('stage failure');return 'one-use';},discard:async ids=>discarded.push(ids),createSchedule:async()=>{posts++;}},a),/stage failure/);assert.deepEqual(discarded,[['one-use']]);assert.equal(posts,0);
  const changed={...draft,text:'new typing',replyTo:'new reply',files:[{...draft.files[0],file:new File(['different'],'same.txt')}]};const cleared=clearScheduledDraft(changed,a);assert.equal(cleared.text,'new typing');assert.equal(cleared.replyTo,'new reply');assert.equal(cleared.files[0].file,changed.files[0].file);
 }
+// MEL-905: a scheduled quote reply clears its reply and quote; a newer selection on the same message stays.
+{
+ const q={to:'parent',at:0,len:5,text:'First'},d={text:'quoted',replyTo:'parent',quote:q,files:[]};
+ const a=captureSchedule('e'.repeat(32),conv,'> First\n> [](agentnet:quote/v1/parent/0/5)\n\nquoted',d,new Date(Date.now()+3600000).toISOString(),'UTC',{persons:[],pids:[]});
+ const same=clearScheduledDraft({...d},a);assert.equal(same.replyTo,undefined);assert.equal(same.quote,undefined);
+ const newer={...d,text:'',quote:{...q,at:6,len:3,text:'two'}};const kept=clearScheduledDraft(newer,a);assert.equal(kept.replyTo,'parent');assert.deepEqual(kept.quote,newer.quote);
+}
 // Exact token validators, including purpose-key parity and no hidden private payload.
 for(const bad of [{id:'bad'}, {body:'private'}, {files:[{name:'x',size:-1}]}, {files:[{name:'x',size:1,sha256:'not-a-token'}]}, {files:Array.from({length:9},()=>({name:'x',size:1}))}]){
  const id='e'.repeat(32),ws='invalid-'+serial++,key='agentnet.messenger.schedule-save.'+ws;

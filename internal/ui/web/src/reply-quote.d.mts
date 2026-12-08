@@ -1,0 +1,10 @@
+export type QuoteLeafLike = { text: string; kind: "text" | "mention" | "spoiler" | "break"; marks?: string[] };
+export type ReplyQuote = { to: string; at: number; len: number; text: string };
+export const quoteMax: number;
+export function sliceQuote(leaves: QuoteLeafLike[], start: number, end: number): { at: number; len: number; text: string } | null;
+export function quotedBody(q: ReplyQuote | undefined | null, body: string): string;
+export function parseQuote(body: string | undefined): (ReplyQuote & { quoted: string; rest: string }) | null;
+export function quoteMatches(q: ReplyQuote | null | undefined, leaves: QuoteLeafLike[]): boolean;
+export function replyText(body: string | undefined): string;
+export function withQuoteOf(original: string | undefined, text: string): string;
+export function shownWithoutMarker(body: string | undefined): string;

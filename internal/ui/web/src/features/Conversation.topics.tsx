@@ -22,6 +22,7 @@ import { useSteadyChoices, unreadTopicOrder } from "./Conversation.choices";
 import { AllTopics } from "./Conversation.alltopics";
 import { OrganizeMessages } from "./Conversation.organize";
 import { deviceWords, isThreadMsg, requestState, shownText, threadAgentName, type AnyMsg, type Ctx } from "./Message.model";
+import { replyText } from "../reply-quote.mjs";
 import { online } from "./RoomPanel.model";
 import { TopicIntro } from "../skin/TopicIntro";
 import { useRetainedText } from "../retained-text";
@@ -325,7 +326,7 @@ function PendingTopic({ open, onOpenChange, topic, messages, history }: { open: 
           else void store.openMessage(m.id, { conv: topic.conv });
         }}>
           <span><span className="block text-[14px] text-text-2">Open pending {m.kind === "task" ? "task" : m.kind === "question" ? "question" : "item"} {i + 1}</span>
-            <span>{firstLine(shownText(m)) || "Message without text"}</span>
+            <span>{firstLine(replyText(shownText(m))) || "Message without text"}</span>
             <span className="block pt-1 text-[14px] text-text-2">{pendingLine(m, history, overview)}</span>
           </span>
         </Button>

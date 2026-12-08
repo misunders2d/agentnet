@@ -27,6 +27,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type Keybo
 import { maskSpoilers, previewText } from "../linkText";
 import { dayLabel, plain, timeOf } from "../model";
 import { shownText, whoWrote, type AnyMsg, type Ctx } from "./Message.model";
+import { replyText } from "../reply-quote.mjs";
 
 const SPACING = 8;     // px between ticks while every tick fits
 const MIN_STRIP = 5;   // px: ticks any closer share one strip
@@ -45,7 +46,7 @@ const fromPointer = (n: number, top: number, height: number, y: number) =>
 // Plain text only: spoilers masked over the whole text before it is cut,
 // then the same projection chat previews use (literal HTML stays text).
 function preview(m: AnyMsg): string {
-  const text = shownText(m);
+  const text = replyText(shownText(m)); // a quote reply previews its own text (MEL-905)
   if (!text) return "";
   return previewText(plain(maskSpoilers(text).slice(0, PREVIEW))).replace(/[ \t]+/g, " ").trim();
 }

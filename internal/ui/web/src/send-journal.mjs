@@ -68,9 +68,12 @@ const revisionField = "__an_draft_revision";
 // restoration binds to that exact write, so rewriting the same revision and
 // content later never brings it back.
 const writeField = "__an_draft_write";
-const draftFields = ["text", "replyTo", "agent", "topic", "newTopic", "plainReply", "mediaMode"];
-const scalarDraft = draft => Object.fromEntries(draftFields.filter(k => draft[k] !== undefined).map(k => [k, draft[k]]));
-const validDraft = d => d && typeof d === "object" && !Array.isArray(d) && typeof d.text === "string" &&
+// quote (MEL-905) is the selected fragment of replyTo: {to, at, len, text}.
+const draftFields = ["text", "replyTo", "agent", "topic", "newTopic", "plainReply", "mediaMode", "quote"];
+const scalarDraft = draft => Object.fromEntries(draftFields.filter(k => draft[k] !== undefined && (k !== "quote" || !!draft.quote)).map(k => [k, k === "quote" ? {to: draft.quote.to, at: draft.quote.at, len: draft.quote.len, text: draft.quote.text} : draft[k]]));
+const count = n => Number.isInteger(n) && n >= 0;
+const validQuote = q => q === undefined || !!q && typeof q === "object" && !Array.isArray(q) && typeof q.to === "string" && typeof q.text === "string" && count(q.at) && count(q.len);
+const validDraft = d => d && typeof d === "object" && !Array.isArray(d) && typeof d.text === "string" && validQuote(d.quote) &&
   ["replyTo","agent","topic","mediaMode"].every(k => d[k] === undefined || typeof d[k] === "string") &&
   ["newTopic","plainReply"].every(k => d[k] === undefined || typeof d[k] === "boolean");
 const ownerFields = ["workspace","handle","endpoint","realm","address","fingerprint"];

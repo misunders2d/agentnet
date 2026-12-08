@@ -107,6 +107,23 @@ if(variant.startsWith('composer-followup-q1')){
  fixture.followupFailed=true;
  if(variant.endsWith('-dm')){fixture.thread.kind='dm';fixture.thread.peer=fixture.thread.members[1];fixture.thread.members=[];Object.assign(fixture.overview.dms[0],{kind:'dm',peer:fixture.thread.peer});}
 }
+if(variant.startsWith('reply-quote-')){
+ // MEL-905: an explicit quote reply, a hand-typed look-alike, a stale quote, and a
+ // source with formatting, a renamed mention and a spoiler whose words recur in plain text.
+ fixture.overview.group_invitations=[];fixture.thread.guests=[];
+ // The parent's stored copy id differs from its logical id: every member shares the logical one, so the marker names it.
+ const src='9'.repeat(32),lid='8'.repeat(32),me=fixture.overview.me.address,mark=(at,len)=>'> [](agentnet:quote/v1/'+lid+'/'+at+'/'+len+')';
+ fixture.thread.messages.push(
+  {id:src,lid,from:'brin/desktop',dir:'in',kind:'message',body:'First we **drain the relay**, then ask [@Brinny](agentnet:person/'+'b'.repeat(32)+') to restart it.\\n\\nCheck ||secret word|| after. The secret word is plain here.',at:'2026-10-05T10:01:00Z',can:['react']},
+  {id:'quoted-reply',lid:'quoted-reply',from:me,dir:'out',kind:'message',body:'> **drain the relay**, then ask\\n'+mark(9,25)+'\\n\\nWhich relay?',reply_to:src,quote:src,at:'2026-10-05T10:02:00Z',state:'delivered'},
+  {id:'typed-quote',lid:'typed-quote',from:me,dir:'out',kind:'message',body:'> drain the relay\\n\\nTyped by hand',reply_to:src,quote:src,at:'2026-10-05T10:02:30Z',state:'delivered'},
+  {id:'stale-quote',lid:'stale-quote',from:me,dir:'out',kind:'message',body:'> words the parent never had\\n'+mark(9,25)+'\\n\\nStill an ordinary blockquote',reply_to:src,quote:src,at:'2026-10-05T10:03:00Z',state:'delivered'},
+  // A linked follow-up: its quote/reply_to name the request it continues (execution), the marker the quoted message (display).
+  {id:'followup-quote',lid:'followup-quote',from:me,dir:'out',kind:'message',body:'> **drain the relay**, then ask\\n'+mark(9,25)+'\\n\\nFollow-up text',reply_to:'quoted-reply',quote:'quoted-reply',at:'2026-10-05T10:03:30Z',state:'delivered'},
+  // A quote sent with files and no text.
+  {id:'file-only-quote',lid:'file-only-quote',from:me,dir:'out',kind:'message',body:'> **drain the relay**, then ask\\n'+mark(9,25),reply_to:src,quote:src,at:'2026-10-05T10:04:00Z',state:'delivered'});
+ if(variant.endsWith('-dm')){fixture.thread.kind='dm';fixture.thread.peer=fixture.thread.members[1];fixture.thread.members=[];Object.assign(fixture.overview.dms[0],{kind:'dm',peer:fixture.thread.peer});}
+}
 if(variant.startsWith('reply-agent-tag-')){
  const myKey='aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa',hostKey='bbbbbbbb-bbbbbbbb-bbbbbbbb-bbbbbbbb';
  const me=fixture.overview.me, host=fixture.thread.members[1], pid='reply-agent', agentID='a'.repeat(32);
@@ -552,6 +569,101 @@ const server=http.createServer((req,res)=>{if(req.url==='/native-result'&&req.me
   for(const skin of (process.env.AGENTNET_TEST_SKINS||'comic').split(','))for(const width of (process.env.AGENTNET_GUEST_INLINE==='1'?[1024,1279,390]:[1280,390])){
   const openCase=async (variant,platform)=>{const phone=width===390;const context=await browser.newContext({viewport:{width,height:900},isMobile:phone,hasTouch:phone,reducedMotion:process.env.AGENTNET_GUI_INVITE_LABELS==='1'?'no-preference':'reduce'});await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());if(platform)await context.addInitScript(p=>Object.defineProperty(navigator,'platform',{get:()=>p}),platform);const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(skin+': '+e.stack));if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1')page.on('console',m=>{if(m.type()==='error')errors.push(skin+': '+m.text());});if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1'){page.on('response',r=>{if(r.status()>=400)errors.push(skin+': HTTP '+r.status()+' '+r.url());});page.on('requestfailed',r=>errors.push(skin+': '+r.url()+' '+r.failure()?.errorText));}await page.goto(origin+'/?skin='+skin+'&case='+variant);try{await page.waitForFunction(()=>window.ready);}catch(e){console.error(JSON.stringify({skin,width,variant,errors,text:await page.locator('body').innerText()}));throw e;}if(variant.startsWith('v32-direct-')||variant==='completion'||variant==='direct-files'||variant==='device-oks'||variant.startsWith('delivery-')||variant.startsWith('decline-invite-'))return {page,context};await page.evaluate(()=>openGroup());if(variant.startsWith('guest-events-')){await page.getByRole('log',{name:'Messages',exact:true}).waitFor();return {page,context};}try{await page.getByText(variant==='oks'?'Main flow conversation':'Selected warehouse context',{exact:false}).first().waitFor();}catch(e){console.error(JSON.stringify({errors,text:await page.locator('#skin').evaluate(e=>e.shadowRoot.innerText||e.shadowRoot.textContent)}));throw e;}return {page,context};};
 
+if(process.env.AGENTNET_REPLY_QUOTE==='1'){
+ for(const room of ['group','dm']){
+  const {page,context}=await openCase('reply-quote-'+room);
+  try{
+   const src='9'.repeat(32),form=page.locator('[data-part=composer]'),field=form.locator('textarea'),send=form.locator('[data-part=send]');
+   const row=id=>page.locator('[data-mid="'+id+'"]');
+   // An explicit quote shows its formatted words in the header, not the parent's first line, and not again in the body.
+   const header=row('quoted-reply').locator('[data-reply-quote]');
+   assert.equal(await header.getAttribute('data-reply-quote'),'fragment');
+   assert.equal((await header.innerText()).includes('drain the relay, then ask'),true);
+   assert.equal(await header.locator('strong').innerText(),'drain the relay');
+   assert.equal(await row('quoted-reply').locator('blockquote').count(),0,'lifted quote is not repeated in the body');
+   // A hand-typed blockquote with the same words is never promoted (Codex review).
+   assert.equal(await row('typed-quote').locator('[data-reply-quote]').getAttribute('data-reply-quote'),'message');
+   assert.equal(await row('typed-quote').locator('blockquote').count(),1);
+   // A quote no longer in the parent stays an ordinary blockquote; its marker is never shown.
+   assert.equal(await row('stale-quote').locator('[data-reply-quote]').getAttribute('data-reply-quote'),'message');
+   assert.equal(await row('stale-quote').locator('blockquote').count(),1);
+   assert.equal((await row('stale-quote').innerText()).includes('agentnet:quote'),false);
+   // A follow-up's header names the quoted message, not the request it continues; a file-only quote shows the same.
+   for(const id of ['followup-quote','file-only-quote']){
+    const h=row(id).locator('[data-reply-quote]');
+    assert.equal(await h.getAttribute('data-reply-quote'),'fragment',id);
+    assert.equal((await h.innerText()).startsWith('Brin'),true,id+' names the quoted author');
+    assert.equal(await row(id).locator('blockquote').count(),0,id);
+    assert.equal((await row(id).innerText()).includes('agentnet:quote'),false,id);
+   }
+   // The mention shows its current name, not the written one.
+   assert.equal(await row(src).getByText('@Brinny').count(),0);
+   const select=async(text,to=text,last=false)=>{await page.evaluate(({src,text,to,last})=>{
+    const host=document.querySelector('#skin').shadowRoot,bubble=host.querySelector('[data-mid="'+src+'"] [data-message-bubble]');
+    const find=t=>{const walker=document.createTreeWalker(bubble,NodeFilter.SHOW_TEXT);let n,hit;while((n=walker.nextNode())){if(n.data.includes(t)){hit=n;if(!last)break;}}if(!hit)throw Error('text not rendered: '+t);return hit;};
+    const a=find(text),b=find(to);document.getSelection().setBaseAndExtent(a,a.data.indexOf(text),b,b.data.indexOf(to)+to.length);
+   },{src,text,to,last});};
+   const actions=async()=>{
+    // Keep the selected words clear of the sticky conversation header before acting on them.
+    await row(src).evaluate(e=>e.scrollIntoView({block:'center'}));
+    if(width===390){const b=row(src).getByRole('button',{name:/^(Message|More) actions$/});await b.focus();await b.press('Enter');}
+    else{
+     // Right-click on the selected words, as a person does (a click outside a selection clears it).
+     // The first line box of the range: a selection wrapping two lines has unselected space at its box's centre.
+     const r=await page.evaluate(()=>{const b=[...document.getSelection().getRangeAt(0).getClientRects()].find(x=>x.width>4);return {x:b.x+b.width/2,y:b.y+b.height/2};});
+     await page.mouse.click(r.x,r.y,{button:'right'});
+    }
+    return page.getByRole('dialog');
+   };
+   const offered=async()=>{const sheet=await actions();await sheet.getByRole('button',{name:'Reply',exact:true}).waitFor();const n=await sheet.getByRole('button',{name:'Quote',exact:true}).count();await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});return n;};
+   // Masked spoiler text is not even rendered; a selection touching the revealed spoiler is never a quote,
+   // even though the same words also appear in plain text.
+   assert.equal(await row(src).getByText('secret word',{exact:true}).count(),0);
+   await row(src).getByRole('button',{name:'[Hidden text]'}).click();
+   await row(src).getByText('secret word',{exact:true}).waitFor();
+   await select('secret word');
+   assert.equal(await offered(),0,'revealed spoiler words');
+   await select('Check','after.');
+   assert.equal(await offered(),0,'range across a spoiler');
+   await select('secret word','secret word',true);
+   assert.equal(await offered(),1,'the same words outside the spoiler');
+   // Select from inside the bold run into the renamed mention, open its actions, Quote.
+   await page.evaluate(({src})=>{
+    const host=document.querySelector('#skin').shadowRoot,bubble=host.querySelector('[data-mid="'+src+'"] [data-message-bubble]');
+    // The renamed mention shows "@Brin" (its own nodes) for the written "@Brinny"; the selection ends inside it.
+    const mention=bubble.querySelector('[data-quote-atom]'),walker=document.createTreeWalker(bubble,NodeFilter.SHOW_TEXT);let n,a,b;while((n=walker.nextNode())){if(!a&&n.data==='drain the relay')a=n;if(!b&&mention.contains(n)&&n.data.includes('Brin'))b=n;}
+    if(!a||!b||mention.textContent!=='@Brin')throw Error('fixture text not rendered as expected');
+    document.getSelection().setBaseAndExtent(a,'drain the '.length,b,2);
+   },{src});
+   const sheet=await actions();
+   const chip=form.getByText('relay, then ask @Brinny',{exact:true});
+   const start=performance.now();
+   await sheet.getByRole('button',{name:'Quote',exact:true}).click();
+   await chip.waitFor({timeout:1100});
+   const feedback=Math.round(performance.now()-start);
+   assert(feedback<1100,'quote local feedback took '+feedback+' ms');
+   assert.equal(await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/dm/send').length),0,'choosing Quote never sends');
+   const shot=path.join(evidence,skin+'-reply-quote-'+room+'-'+width+'.png');await page.screenshot({path:shot});shots.push(shot);
+   await field.fill('Which relay?');
+   await send.click();
+   await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/dm/send'));
+   const sent=await page.evaluate(()=>fixture.requests.find(r=>r.path==='/api/dm/send').body);
+   assert.equal(sent.body,'> **relay**, then ask @Brinny\n> [](agentnet:quote/v1/'+'8'.repeat(32)+'/19/23)\n\nWhich relay?','the marker names the logical id');
+   assert.equal(sent.reply_to,src);assert.equal(sent.quote,src);
+   // The pending copy already shows the quote, formatted, in its header.
+   await page.locator('[data-reply-quote=fragment]').filter({hasText:/relay, then ask @Brinny$/}).first().waitFor({timeout:1100});
+   // An ordinary Reply afterwards carries no quote.
+   await page.evaluate(()=>{fixture.requests.length=0;});
+   if(width===390){const s2=await actions();await s2.getByRole('button',{name:'Reply',exact:true}).click();}
+   else{await row(src).hover();await row(src).getByRole('button',{name:'Reply',exact:true}).click();}
+   await field.fill('Plain reply');await send.click();
+   await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/dm/send'));
+   assert.equal(await page.evaluate(()=>fixture.requests.find(r=>r.path==='/api/dm/send').body.body),'Plain reply');
+   console.log('reply quote rendered PASS',skin,room,width,feedback);
+  }finally{await context.close();}
+ }
+ continue;
+}
 if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
  for(const room of ['group','dm']){
   const {page,context}=await openCase('reply-agent-tag-'+room);

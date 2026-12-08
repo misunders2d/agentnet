@@ -39,6 +39,23 @@ import { scheduleReason } from "./Composer.schedule-model";
 import { mediaKind, prepareMedia } from "./Composer.media";
 import { YouTubeDraftCard, useYouTubeDraft } from "./YouTubePreview";
 import { youtubeLinks } from "../youtube";
+import { quotedBody, replyText } from "../reply-quote.mjs";
+import { previewText } from "../linkText";
+
+// The quote a reply carries (MEL-905), only while it still replies to that
+// message. It rides with typed text or files (a file-only reply keeps it);
+// alone it sends nothing.
+const draftQuote = (d: Draft) => d.quote && d.quote.to === d.replyTo ? d.quote : undefined;
+// The body names the quoted message by the id every member shares: a
+// conversation copy's logical id (the daemon also turns quote into it).
+const withQuote = (d: Draft, typed: string, dm?: T.DMThread) => {
+  const q = draftQuote(d);
+  if (!q || !typed && !d.files?.length) return typed;
+  const parent = dm?.messages?.find(m => m.id === q.to);
+  return quotedBody({ ...q, to: parent?.lid || q.to }, typed);
+};
+// The same quote in the same reply: what a send or schedule may clear from a newer draft.
+const sameQuote = (a: Draft, b: Draft) => JSON.stringify(draftQuote(a) || null) === JSON.stringify(draftQuote(b) || null);
 
 const EMPTY: Draft = { text: "" };
 type SendPreview = { file: File; stage?: unknown };
@@ -537,7 +554,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     const original = retain ? store.captureOriginalDraft(c,captured) : undefined;
     let recovery = original;
     const was = decode(d.text);
-    const body = encode(was.text, was.spans, true).trim();
+    const body = withQuote(d, encode(was.text, was.spans, true).trim(), here);
     const sent = d.files || [];
     const progress = (s: string) => setBusy((b) => ({ ...b, [c]: s }));
     const title = here ? (here.kind === "group" ? here.title || "the group" : personName(here.peer)) : to.kind === "device" ? to.name : "that chat";
@@ -653,7 +670,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     let recovery: ReturnType<typeof store.captureOriginalDraft>, journaled:string[]=[];
     let device = thread;
     const host = store.host, workspace = host.workspace.id;
-    const decoded = decode(captured.text), body = encode(decoded.text, decoded.spans, true).trim();
+    const decoded = decode(captured.text), body = withQuote(captured, encode(decoded.text, decoded.spans, true).trim(), here);
     const pids = here ? selectedPIDs : [];
     const topic = here && captured.newTopic ? sendID() : captured.topic;
     const group = pids.length > 1 ? sendID() : undefined;
@@ -817,7 +834,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       next.text = "";
       if (cur.agent === d.agent) next.agent = undefined;
     }
-    if (cur.replyTo === d.replyTo) next.replyTo = undefined;
+    // A newer selection on the same message is a newer draft: it stays.
+    if (cur.replyTo === d.replyTo && sameQuote(cur, d)) { next.replyTo = undefined; next.quote = undefined; }
     if(retained)return store.clearSendDraft(c,retained.id,retained.original,next);
     store.setDraft(c, next);
 
@@ -847,7 +865,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     }
     if (e.key === "Escape" && (draft.replyTo || draft.newTopic)) {
       e.preventDefault(); e.stopPropagation();
-      store.setDraft(conv, { ...latest(), replyTo: undefined, newTopic: false });
+      store.setDraft(conv, { ...latest(), replyTo: undefined, quote: undefined, newTopic: false });
       return;
     }
     // Backspace right after a mention takes the whole mention away.
@@ -888,7 +906,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     fileReason:files.length && store.host.platform === "android" ? "File scheduling is unavailable in this mobile interface. Remove the files to schedule text." : limit});
   const showSchedule = (pane: SchedulePane) => { if (pane === "list") { setSchedulePane(null); store.showTab("outbox", "scheduled"); } else setSchedulePane(pane); };
   const scheduleDialogs = <ScheduleDialogs key={conv} pane={schedulePane} onPane={showSchedule} conv={conv} dm={dm} reason={scheduleWhy}
-    capture={() => {const current=latest(), decoded=decode(current.text);return {draft:{...current,files:[...(current.files || [])]},body:encode(decoded.text,decoded.spans,true).trim()};}} />;
+    capture={() => {const current=latest(), decoded=decode(current.text);return {draft:{...current,files:[...(current.files || [])]},body:withQuote(current,encode(decoded.text,decoded.spans,true).trim(),dm)};}} />;
   // Bring in lives in the conversation header; the paperclip attaches files
   // directly; Schedule is the phone's clock and the desktop Send menu.
   const fileWhy = filesAllowed ? "" : target.kind === "answer" ? "Files can’t go with an answer" : "Files can’t be sent here";
@@ -931,15 +949,15 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
           window it scrolls within a bounded height, so the draft and Send stay on screen. */}
       <div className="[@media(max-height:560px)]:max-h-[24dvh] [@media(max-height:560px)]:overflow-y-auto [@media(max-height:560px)]:overscroll-contain">
       {missingReply && <ReplyChip title="Reply unavailable" text="Your draft is kept. Choose another message or cancel this reply." cancel="Cancel unavailable reply"
-        onCancel={() => { write({ ...latest(), replyTo: undefined }); focusField(); }} />}
+        onCancel={() => { write({ ...latest(), replyTo: undefined, quote: undefined }); focusField(); }} />}
       {missingTopic && <ReplyChip title="Topic unavailable" text="Your draft is kept. Choose a topic above, or return to Main." cancel="Move draft to Main"
-        onCancel={() => { write({ ...latest(), topic: undefined, newTopic: false, replyTo: undefined }); focusField(); }} />}
+        onCancel={() => { write({ ...latest(), topic: undefined, newTopic: false, replyTo: undefined, quote: undefined }); focusField(); }} />}
       {replyMsg && (target.kind === "answer"
         ? <ReplyChip title={"Answering " + replyMsg.who} text={replyMsg.text} cancel="Don’t answer it here"
             note={target.task ? "You reply yourself; your agent won’t run this task." : "You answer this yourself; your agent won’t."}
-            onCancel={() => { write({ ...latest(), replyTo: undefined }); focusField(); }} />
-        : <ReplyChip title={"Replying to " + replyMsg.who} text={replyMsg.text} cancel="Cancel reply"
-            onCancel={() => { write({ ...latest(), replyTo: undefined }); focusField(); }} />)}
+            onCancel={() => { write({ ...latest(), replyTo: undefined, quote: undefined }); focusField(); }} />
+        : <ReplyChip title={"Replying to " + replyMsg.who} text={draftQuote(draft) ? previewText(draftQuote(draft)!.text).trim() : replyMsg.text} cancel="Cancel reply"
+            onCancel={() => { write({ ...latest(), replyTo: undefined, quote: undefined }); focusField(); }} />)}
       {(thread || dm) && draft.newTopic && !replyMsg && (
         <ReplyChip title={"New topic" + ("name" in target ? " with " + target.name : "")} text="Your next message starts a separate conversation." cancel="Keep this conversation"
           onCancel={() => { write({ ...latest(), newTopic: false }); focusField(); }} />
@@ -1091,12 +1109,12 @@ function messageOf(id: string, w: Words, dm?: T.DMThread, thread?: T.Thread): { 
       : agentWrote ? inSentence(agentName(m.agent_id, w.names, ownerOf(m.from, w.overview), me))
       : m.dir === "out" && !m.excerpt_pid ? "yourself"
       : guest ? personName(guest.host) : person ? personName(person) : niceDevice(m.from) || "someone";
-    return { who, text: m.deleted ? "Deleted message" : firstLine(m.text || m.body, 90) || ((m.attachments || []).length ? "Files" : "") };
+    return { who, text: m.deleted ? "Deleted message" : firstLine(replyText(m.text || m.body), 90) || ((m.attachments || []).length ? "Files" : "") };
   }
   const m = (thread?.messages || []).find((x) => x.id === id);
   if (!m || !thread) return undefined;
   // Who wrote it as model.threadAuthor says: your own phone is you, a person's device that person, an agent device its agent.
   const a = threadAuthor(m, w.overview, w.names, thread.peer, thread.messages || []);
   const who = a.mine ? "yourself" : a.agent ? inSentence(a.name) : a.name;
-  return { who, text: m.deleted ? "Deleted message" : firstLine(m.text || m.body, 90) || ((m.files || []).length ? "Files" : "") };
+  return { who, text: m.deleted ? "Deleted message" : firstLine(replyText(m.text || m.body), 90) || ((m.files || []).length ? "Files" : "") };
 }
