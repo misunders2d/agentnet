@@ -5769,8 +5769,16 @@ Measured locally on December 8 with synthetic data:
   `testdata/notification_landing_check.mjs` (`TestComicNotificationLanding`)
   uses 40 chats with the overview blocked. It fails on the old Store with 40
   chat reads and passes with the new one.
-- `TestComicNotificationLandingRendered` and `TestComicStatusPopupsRendered`
-  pass in Chromium at widths 1280/1440 and 390.
+- Over a real relay, `TestPhoneNotificationRouteResolvesExactThread`
+  (`mobile/core`) checks the server side. A direct notice routes as
+  `msg=…&dir=in`, and `/api/thread` for that exact id returns the message.
+  For a conversation message, `/api/thread` refuses, so the page falls back
+  to the chat lookup and never opens another destination.
+- These pass in Chromium: `TestComicNotificationLandingRendered` and
+  `TestComicStatusPopupsRendered`, at widths 1280/1440 and 390. Both use
+  routes with conv. `TestP7PersonApprovalsRendered` and
+  `TestRemoteNeedsHumanCardRendered` load routes without conv against real
+  local servers.
 
 Not covered: physical Android timings for notification display, app open,
 first visible message, cold launch and backlog. The page check also found
