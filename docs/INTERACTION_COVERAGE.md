@@ -5740,3 +5740,45 @@ per-event signature. Tests: `TestRelayAttachmentDriveAlertReachesAdminsOnly`,
 `TestRelayAttachmentDriveAlertPushesOptedInAdmins`,
 `TestRelayStorageAlertNotifiesOnceAndStaysCleared`,
 `TestBrowserDeviceAdminNotice` (engine part). Not rendered-tested per skin.
+
+## MEL-900: a pushed update during a long-press keeps the held message
+
+Owner report (skins CI, 2026-12-05 qa-orbit, 2026-12-06 Zoom on skins PR
+#21): a push (new message, typing, presence) arriving during a long-press
+redrew the open chat. The held message was replaced, so the press failed.
+
+Counterpart, Telegram Web A at `f67a40879a7d78c2683ec5a296cf55bc22417d56`:
+[`MessageListContent.tsx:419–430`](https://github.com/Ajaxy/telegram-tt/blob/f67a40879a7d78c2683ec5a296cf55bc22417d56/src/components/middle/MessageListContent.tsx#L419-L430)
+keys every `<Message>` by its original message id, so an update adds new
+rows and keeps unchanged ones.
+[`useContextMenuHandlers.ts:12, 146–169`](https://github.com/Ajaxy/telegram-tt/blob/f67a40879a7d78c2683ec5a296cf55bc22417d56/src/hooks/useContextMenuHandlers.ts#L146-L169)
+starts a 200 ms timer on that element's `touchstart`. `touchmove`,
+`touchend` and `touchcancel` clear it, and so does unmount, so a message
+that is really removed cancels the press.
+
+Where the defect is: not the AgentNet host. Comic (Office, Pulp) already
+works like the counterpart: `Conversation.timeline.tsx` keys `MessageView`
+by message id, and `useTouchGestures` (`Message.actions.tsx`, 200 ms)
+clears its timer on unmount. No product code changed here. The defect is in
+the standalone skins in agentnet-skins: Zoom's `Zoom.refresh()` runs
+`fill(surface, this.layer())`, and Holonet's (QA Orbit inherits it) and
+Classic's `fillTimeline` run `fill(timeline, …)`. Each push rebuilds every
+row. Their `holdGesture` finds the live menu again by message id, so the
+menu can still open, but the held node is replaced. The port belongs in
+agentnet-skins (reported to the parent task; not changed from this
+repository).
+
+| Control / state | Immediate local change | Completion | Failure / cancel | Evidence |
+|---|---|---|---|---|
+| Long-press a message while a new message and a typing change are pushed | held bubble and its row stay the same DOM nodes; the new row is added | actions sheet opens for the held message; "Mark unread from here" acts on that message id | opening release runs no action | `TestMessageReviewInteractionsRendered` (`mel900`) |
+| Long-press a message that is removed during the press | row leaves | — | no sheet, no action, before or after release | same |
+
+Regression: the push starts on the press's own `pointerdown`, with no
+driver round trip, so the redraw lands while the finger is down. Chromium,
+CDP touch, 390×844, local Zenbook, 2026-12-08, load average about 30–35:
+push to redraw 62–111 ms, before the 200 ms hold opened the sheet in each of
+3 passing runs. Negative control, a fixture keyed by id plus list length so
+every push remounts every row (the skins' behavior): failed with "MEL-900: a
+pushed redraw replaced the held message during the press"
+(`sameNode:false`). Unchecked: the skins (no skins change here), WebKit and
+Firefox, Android WebView, physical devices.
