@@ -34,8 +34,8 @@ func TestDisplayThreadReadsFilesOncePerPage(t *testing.T) {
 		prev = res.ID
 		eventually(t, "row "+res.ID+" on both sides", func() bool { return w.alice.InDeviceThread(res.ID) && w.bob.InDeviceThread(res.ID) })
 	}
-	// Daemons run only while sending: the trace counts every read on the
-	// store, and a daemon's own reads would be counted with the page's.
+	// Daemons run only while sending. Count manifest reads so unrelated
+	// store work cannot skew the thread's attachment cost.
 	stopBob, stopAlice := runAgent(t, w.bob), runAgent(t, w.alice)
 	send(0, first, second) // alice → bob, two files in order
 	send(1, third)         // bob → alice, one file
@@ -46,7 +46,11 @@ func TestDisplayThreadReadsFilesOncePerPage(t *testing.T) {
 	reads := func(a *Agent) (int64, Conversation) {
 		t.Helper()
 		var n atomic.Int64
-		f := func(string) { n.Add(1) }
+		f := func(query string) {
+			if strings.HasPrefix(query, "SELECT blob_id, name, size, sha256") || strings.HasPrefix(query, "SELECT message_id, blob_id, name, size, sha256") {
+				n.Add(1)
+			}
+		}
 		a.store.db.trace.Store(&f)
 		c, err := a.DisplayConversation(prev, 0, 0)
 		a.store.db.trace.Store(nil)
@@ -93,14 +97,15 @@ func TestDisplayThreadReadsFilesOncePerPage(t *testing.T) {
 			t.Fatalf("%s: %d messages with files; first %v, second %v", a.Address, withFiles, names(0), names(1))
 		}
 	}
-	short := map[*Agent]int64{}
 	for _, a := range []*Agent{w.alice, w.bob} {
 		n, c := reads(a)
 		if len(c.Messages) != 4 {
 			t.Fatalf("%s: %d messages", a.Address, len(c.Messages))
 		}
 		check(a, c)
-		short[a] = n
+		if n != 2 {
+			t.Fatalf("%s: %d manifest reads for 4 messages, want 2", a.Address, n)
+		}
 	}
 	stopBob, stopAlice = runAgent(t, w.bob), runAgent(t, w.alice)
 	for i := 4; i < 16; i++ {
@@ -114,9 +119,8 @@ func TestDisplayThreadReadsFilesOncePerPage(t *testing.T) {
 			t.Fatalf("%s: %d messages", a.Address, len(c.Messages))
 		}
 		check(a, c)
-		if n != short[a] {
-			t.Fatalf("%s: %d reads for 4 messages, %d for 16: a read per message is back", a.Address, short[a], n)
+		if n != 2 {
+			t.Fatalf("%s: %d manifest reads for 16 messages, want 2", a.Address, n)
 		}
-		t.Logf("%s: %d reads for 4 or 16 messages", strings.SplitN(a.Address, "/", 2)[0], n)
 	}
 }

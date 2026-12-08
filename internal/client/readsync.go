@@ -614,7 +614,7 @@ func (a *Agent) attentionScope(anchor string) (map[string]protocol.ReadRef, erro
 			return nil, e
 		}
 		anchor = resolved
-		view, e := a.conversation(anchor, 0, 0, false, true)
+		view, e := a.conversation(anchor, 0, 0, false, true, nil)
 		if e != nil {
 			return nil, e
 		}

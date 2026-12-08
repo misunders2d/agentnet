@@ -461,7 +461,7 @@ const notShownHere = "This message belongs to a conversation, which this page do
 
 // Thread implements Provider.
 func (l *Live) Thread(id string) (Thread, error) {
-	c, err := l.a.DisplayConversation(id, 0, 0)
+	c, topic, counts, err := l.a.DisplayThread(id)
 	if errors.Is(err, client.ErrNoMessage) {
 		return Thread{}, NotFound("no message with that id")
 	}
@@ -477,11 +477,6 @@ func (l *Live) Thread(id string) (Thread, error) {
 		return t, err
 	}
 	t.Key = PeerKey{Pinned: k.Pinned, Pending: k.Pending}
-	var counts client.PeerTopics
-	topic, err := l.a.TopicOf(id, &counts)
-	if err != nil {
-		return t, err
-	}
 	ts := threadSummary(topic, k.Pending != "")
 	t.Topic = &ts
 	if !topic.NoticeOnly && counts.Total > 0 {

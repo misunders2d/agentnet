@@ -3,6 +3,8 @@ package client
 import (
 	"fmt"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/misunders2d/agentnet/internal/identity"
@@ -57,5 +59,25 @@ func TestDisplayThreadKeepsFilesAtBatchBoundary(t *testing.T) {
 		if len(m.Attachments) != 1 {
 			t.Fatalf("want the sole manifest entry for each copy of %s, got %d files", last, len(m.Attachments))
 		}
+	}
+	var wantCounts PeerTopics
+	wantTopic, err := a.TopicOf(last, &wantCounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groupReads := 0
+	trace := func(query string) {
+		if strings.HasPrefix(query, "SELECT id, kind, state, read_at IS NULL, coalesce(reply_to") {
+			groupReads++
+		}
+	}
+	s.db.trace.Store(&trace)
+	gotView, gotTopic, counts, err := a.DisplayThread(last)
+	s.db.trace.Store(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if groupReads != 1 || !reflect.DeepEqual(gotView, view) || !reflect.DeepEqual(gotTopic, wantTopic) || !reflect.DeepEqual(counts, wantCounts) {
+		t.Fatalf("combined thread must match separate views with one grouping, got %d grouping reads", groupReads)
 	}
 }

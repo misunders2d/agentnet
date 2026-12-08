@@ -69,18 +69,34 @@ var ErrNoMessage = errors.New("no message with that id")
 // other conversations by naming their ids. It changes nothing (not even
 // read state). limit <= 0 means all.
 func (a *Agent) Conversation(id string, offset, limit int) (Conversation, error) {
-	return a.conversation(id, offset, limit, true)
+	return a.conversation(id, offset, limit, true, false, nil)
 }
 
 func (a *Agent) DisplayConversation(id string, offset, limit int) (Conversation, error) {
+	return a.displayConversation(id, offset, limit, nil)
+}
+
+type displayTopicDetails struct {
+	topic  ThreadSummary
+	counts PeerTopics
+}
+
+// DisplayThread reads the visible messages and topic details from one grouping.
+func (a *Agent) DisplayThread(id string) (Conversation, ThreadSummary, PeerTopics, error) {
+	var details displayTopicDetails
+	c, err := a.displayConversation(id, 0, 0, &details)
+	return c, details.topic, details.counts, err
+}
+
+func (a *Agent) displayConversation(id string, offset, limit int, details *displayTopicDetails) (Conversation, error) {
 	anchor, err := a.directTopicAnchor(id)
 	if err != nil {
 		return Conversation{}, err
 	}
-	return a.conversation(anchor, offset, limit, true, true)
+	return a.conversation(anchor, offset, limit, true, true, details)
 }
 
-func (a *Agent) conversation(id string, offset, limit int, projectAttention bool, display ...bool) (Conversation, error) {
+func (a *Agent) conversation(id string, offset, limit int, projectAttention, display bool, details *displayTopicDetails) (Conversation, error) {
 	peer, err := a.store.peerOf(id)
 	if err != nil {
 		return Conversation{}, err
@@ -121,8 +137,8 @@ func (a *Agent) conversation(id string, offset, limit int, projectAttention bool
 			}
 		}
 	}
-	if len(display) > 0 && display[0] {
-		groups, _, e := a.peerThreadGroups(peer)
+	if display {
+		groups, rows, e := a.peerThreadGroups(peer)
 		if e != nil {
 			return Conversation{}, e
 		}
@@ -137,6 +153,12 @@ func (a *Agent) conversation(id string, offset, limit int, projectAttention bool
 		}
 		if len(order) == 0 {
 			return Conversation{}, ErrNoMessage
+		}
+		if details != nil {
+			details.topic, err = a.describeDirectTopic(peer, order, groups, rows, &details.counts)
+			if err != nil {
+				return Conversation{}, err
+			}
 		}
 	}
 	sortThread(order, byID)
@@ -189,7 +211,7 @@ func (a *Agent) conversation(id string, offset, limit int, projectAttention bool
 		c.Messages = append(c.Messages, m)
 	}
 	var completionEvidence []ConversationMessage
-	if len(display) > 0 && display[0] {
+	if display {
 		// A display move can separate a request from its retained result. That
 		// changes neither completion nor the executor's original state.
 		selected := map[string]bool{}

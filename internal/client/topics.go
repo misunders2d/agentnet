@@ -881,36 +881,40 @@ func (a *Agent) TopicOf(id string, counts ...*PeerTopics) (ThreadSummary, error)
 	}
 	for _, g := range groups {
 		for _, m := range g {
-			if m != id {
-				continue
-			}
-			locals, err := a.store.topicLocals(peer)
-			if err != nil {
-				return ThreadSummary{}, err
-			}
-			l, _ := directTopicLocal(locals, g, rows)
-			now := storeNow().Unix()
-			t := summarize(a.Address, peer, g, rows, l, now)
-			text := []*ThreadSummary{&t}
-			var c *PeerTopics
-			if len(counts) > 0 && counts[0] != nil && !t.NoticeOnly {
-				c = counts[0]
-				*c = PeerTopics{Peer: peer, Latest: t}
-				for _, group := range groups {
-					local, _ := directTopicLocal(locals, group, rows)
-					other := summarize(a.Address, peer, group, rows, local, now)
-					if topicAgentKey(other) != topicAgentKey(t) {
-						continue
-					}
-					addPeerTopic(c, other)
+			if m == id {
+				var c *PeerTopics
+				if len(counts) > 0 {
+					c = counts[0]
 				}
-				text = append(text, &c.Latest)
+				return a.describeDirectTopic(peer, g, groups, rows, c)
 			}
-			err = a.topicText(peer, text)
-			return t, err
 		}
 	}
 	return ThreadSummary{}, ErrNoMessage
+}
+
+func (a *Agent) describeDirectTopic(peer string, selected []string, groups [][]string, rows map[string]threadRow, counts *PeerTopics) (ThreadSummary, error) {
+	locals, err := a.store.topicLocals(peer)
+	if err != nil {
+		return ThreadSummary{}, err
+	}
+	local, _ := directTopicLocal(locals, selected, rows)
+	now := storeNow().Unix()
+	t := summarize(a.Address, peer, selected, rows, local, now)
+	text := []*ThreadSummary{&t}
+	if counts != nil && !t.NoticeOnly {
+		*counts = PeerTopics{Peer: peer, Latest: t}
+		for _, group := range groups {
+			local, _ := directTopicLocal(locals, group, rows)
+			other := summarize(a.Address, peer, group, rows, local, now)
+			if topicAgentKey(other) == topicAgentKey(t) {
+				addPeerTopic(counts, other)
+			}
+		}
+		text = append(text, &counts.Latest)
+	}
+	err = a.topicText(peer, text)
+	return t, err
 }
 
 // ErrTopicTitle refuses a name too long for a topic.

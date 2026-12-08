@@ -5973,7 +5973,25 @@ including an overview request that took 4,084 ms and an exact thread request
 that took 1,769 ms. The later resume and fresh-Activity checks returned HTTP
 500 after the test inserted a row directly through Android SQLite. Those
 checks do not establish a product failure on a real arrival. Relay arrival,
-a fully cold Android process, and the physical-phone delay remain unverified.
+a fully cold Android process, and the physical-phone delay were outside that
+offline fixture.
+
+Device thread reads now batch attachment manifests, sender keys, and own
+request waits. The attachment test checks both storage directions and the
+500-ID boundary for a legacy self-thread. The UI uses the same topic grouping
+for the selected messages, heading, and per-agent topic counts, instead of
+classifying the same peer's history twice. The fixture compares those results
+with the separate read paths and confirms a single grouping.
+
+On the same emulator, a temporary TLS relay posted signed replies to the
+isolated app after it went to the background. Android posted real notices; the
+test used their content intents and the ordinary launcher intent. On the
+attachment-batching build before sharing the topic grouping, the exact row
+took 2,857/4,276 ms for a warm notification, 961/1,099 ms for launcher resume,
+and 2,457/3,624 ms for a fresh Activity in a running process, with 200/2,000
+saved messages respectively. All six found the exact row. Both notification
+paths exceeded the timing bound. A fully cold process and the affected phone
+remain unverified.
 
 ## MEL-905: Reply with selected text
 
