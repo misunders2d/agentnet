@@ -433,7 +433,15 @@
     }).catch(() => {}); // the ordinary exact route reports unavailable messages
     return opening;
   };
-  previewNotification(location.hash);
+  const previewCurrentNotification = () => {
+    const hash = location.hash;
+    if (notificationPreview?.hash !== hash) clearNotificationPreview();
+    previewNotification(hash);
+  };
+  if (window.__agentnetPlatform === "android") {
+    window.addEventListener("hashchange", previewCurrentNotification);
+    previewCurrentNotification();
+  }
   window.addEventListener("pagehide", () => clearNotificationPreview());
   document.addEventListener("pointerdown", () => clearNotificationPreview(), true);
   if (shell) shell.onChange(({ id }) => { if (notificationPreview?.wid !== id) clearNotificationPreview(); });
@@ -597,10 +605,10 @@
     // shown now. On a workspace switch (or a rebind) it is mounted again:
     // unmount first, and what it held for the old membership goes out with
     // its root; operations it started keep the host they started with.
-    let root = null, rootModule = null, mounting = Promise.resolve();
+    let root = null, rootModule = null, mountedHost = null, mounting = Promise.resolve();
     const mountSkin = async () => {
       bar?.reset(); controlsRoot = null;
-      openHandler = null; openKinds = new Set();
+      mountedHost = null; openHandler = null; openKinds = new Set();
       if (root) { if (rootModule && typeof rootModule.unmount === "function") { try { await rootModule.unmount(root); } catch (_) { /* replaced anyway */ } } root.remove(); }
       root = document.createElement("div");
       root.id = "skin";
@@ -608,8 +616,10 @@
       surface.append(root);
       controlsRoot = root;
       rootModule = module; // the package that draws this root, whose unmount it gets
-      await module.mount(root, window.agentnet);
+      const host = window.agentnet;
+      await module.mount(root, host);
       if (!openHandler) throw new Error("This skin must register notification handling with host.onOpen");
+      mountedHost = host;
     };
     const failed = (e) => {
       bar?.reset(); controlsRoot = null;
@@ -817,8 +827,12 @@
         return;
       }
       clear();
+      const workspace = wid ?? shell?.active ?? "default";
+      const binding = entryOf(workspace);
       const deliver = () => {
-        if (sequence !== routeSequence || !openHandler || !openKinds.has(kind)) return;
+        if (sequence !== routeSequence || mountedHost !== window.agentnet ||
+          mountedHost?.workspace.id !== workspace || entryOf(workspace) !== binding ||
+          !openHandler || !openKinds.has(kind)) return;
         const preview = previewNotification(hash);
         if (preview) preview.delivered = true;
         Promise.resolve(openHandler(target, kind, context)).finally(() => {

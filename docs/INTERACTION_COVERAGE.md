@@ -5948,7 +5948,20 @@ After releasing the stylesheet, the cold timeline row appeared 1,226–1,299
 ms from initial navigation, including the deliberate hold. No preview
 acknowledged its message. The real-relay mobile host fixture covers direct
 and conversation rows, own sent copies, masked spoilers, wrong bindings,
-erased rows and a departed group member.
+erased rows and a departed group member. The scoped guest fixture verifies
+its preview while accepted and refuses it after the same participation ends.
+The rendered check supersedes a cold tap while the stylesheet is held and
+switches away from a notification's workspace during a deferred skin unmount.
+
+The Android 15 emulator built from `ca7c9cc6` still missed the latency
+bound. With 200 stored rows and a confirmed deep-idle transition after the
+notice arrived, the preview was observed at 1,582 ms on resume. A fresh
+Activity in the running process took 3,425 ms, of which 2,449 ms passed
+before the preview request began. With 2,000 rows and no forced idle,
+observed previews took 1,601 and 3,044 ms. The full timeline remained
+slower. The fixture measured observed visibility through the WebView and
+records request start separately. It does not reproduce the physical
+Pixel's reported overnight delay.
 
 Measured locally on December 8 with synthetic data:
 - Phone core with a real relay (`mobile/core`): after a notice, the exact

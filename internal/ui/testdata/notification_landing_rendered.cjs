@@ -10,6 +10,7 @@ const at='2026-10-20T12:00:00Z',me={person:'1'.repeat(32),label:'Tester',address
 const statusWorkload=process.env.AGENTNET_STATUS_POPUPS==='1';
 const editable='1'.repeat(32);
 const direct='8'.repeat(32);
+const secondWorkspace='7'.repeat(32);
 let fixture,bundle,browser;
 function reset(count=120){
  const message=(id,body,extra={})=>({id,lid:id,dir:'in',from:peer.address,kind:'message',body,at,unread:true,actions:[],reactions:[],...extra});
@@ -30,9 +31,12 @@ const server=http.createServer(async(req,res)=>{
  if(p==='/favicon.ico'||/^\/assets\/icon-(192|512)\.png$/.test(p)){res.writeHead(204);res.end();return;}
  if(p==='/'){res.writeHead(200,{'Content-Type':'text/html'});res.end(fs.readFileSync(path.join(assets,'index.html')));return;}
  if(p==='/assets/skins/index.json'){json(res,[{...JSON.parse(fs.readFileSync(path.join(assets,'skins/comic/skin.json'))),digest:'0'.repeat(64)}]);return;}
- if(p==='/assets/skins/comic/entry.mjs'&&bundle){res.writeHead(200,{'Content-Type':'text/javascript'});res.end(bundle);return;}
+ if(p==='/assets/skins/comic/entry.mjs'&&(fixture.skinStub||bundle)){res.writeHead(200,{'Content-Type':'text/javascript'});res.end(fixture.skinStub||bundle);return;}
  if(p.startsWith('/assets/')){const file=path.resolve(assets,'.'+p.slice(7));if(file.startsWith(assets+path.sep)&&fs.existsSync(file)&&fs.statSync(file).isFile()){res.writeHead(200,{'Content-Type':/\.(mjs|js)$/.test(file)?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.json')?'application/json':'application/octet-stream'});res.end(fs.readFileSync(file));return;}}
- if(p==='/api/workspaces'){json(res,[{id:'default',handle,state:'enrolled',name:'Fictional workspace',address:me.address,realm:'3'.repeat(32),endpoint:'https://fixture.invalid'}]);return;}
+ if(p==='/api/workspaces'){
+  const first={id:'default',handle,state:'enrolled',name:'Fictional workspace',address:me.address,realm:'3'.repeat(32),endpoint:'https://fixture.invalid'};
+  json(res,fixture.skinStub?[first,{...first,id:secondWorkspace,handle:'6'.repeat(32)}]:[first]);return;
+ }
  if(p.endsWith('/events')){res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});res.write(': ready\n\n');fixture.events.add(res);req.on('close',()=>fixture.events.delete(res));return;}
  const api=p.replace(/^\/workspaces\/default\/[a-f0-9]{32}/,'');
  if(api.startsWith('/api/')){
@@ -163,13 +167,23 @@ async function visibleTarget(page,id){
   const styleHeld=new Promise(resolve=>{releaseStyle=resolve;});
   await page.route('**/assets/skin-base.css',async route=>{await styleHeld;await route.continue();});
   const coldStart=Date.now();
+  let previewMs;
   try {
    await page.goto(origin+'/#msg='+direct+'&dir=in&workspace=default',{waitUntil:'commit'});
    const preview=page.locator('[data-notification-message="'+direct+'"]');
    await preview.getByText('Exact notified device thread',{exact:true}).waitFor();
+   previewMs=Date.now()-coldStart;
    assert(!fixture.requests.some(r=>['/api/overview','/api/thread','/api/act'].includes(r.api)),'message preview completes before the skin, without reading a thread or acknowledging the message');
+   if(count===100){
+    await page.evaluate(value=>{location.hash=value;},hash(target));
+    await page.locator('[data-notification-message="'+target+'"]').waitFor();
+    await preview.waitFor({state:'hidden'});
+    await page.evaluate(value=>{location.hash=value;},'msg='+direct+'&dir=in&workspace=default');
+    await preview.waitFor();
+    await page.locator('[data-notification-message="'+target+'"]').waitFor({state:'hidden'});
+   }
   } finally { releaseStyle(); }
-  const previewMs=Date.now()-coldStart;
+  const releasedAt=Date.now();
   assert(previewMs<1100,JSON.stringify({previewMs}));
   await visibleTarget(page,direct);
   const coldMs=Date.now()-coldStart;
@@ -201,10 +215,31 @@ async function visibleTarget(page,id){
   const foregroundMs=Date.now()-foregroundStart;
   assert(fixture.holdOverview,'foreground chat becomes visible while the overview is held');
   assert(!fixture.requests.filter(r=>r.api==='/api/act').some(r=>r.body?.ids?.includes(missing)),'an unfocused catch-up does not mark the arrival read');
-  assert(coldMs-previewMs<1100&&foregroundMs<1100,JSON.stringify({previewMs,coldMs,foregroundMs}));
+  const chatAfterReleaseMs=coldMs-(releasedAt-coldStart);
+  assert(chatAfterReleaseMs<1100&&foregroundMs<1100,JSON.stringify({previewMs,chatAfterReleaseMs,foregroundMs}));
   await page.locator('[data-notification-message]').waitFor({state:'hidden'});
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({flow:'Android host fixture: exact direct and group previews and launcher resume before focus',count,previewMs,coldMs,groupPreviewMs,foregroundMs,result:'PASS'}));
   release();await page.close();for(const res of fixture.events)res.end();
  }
+ reset();
+ fixture.skinStub = `
+  export function mount(root,host) {
+   window.mounts=(window.mounts||0)+1;
+   host.onOpen((id, kind)=>window.delivered=[host.workspace.id,id,kind],['message']);
+  }
+  export function unmount() {
+   if(!window.heldUnmount)window.heldUnmount=new Promise(resolve=>{window.releaseUnmount=resolve;});
+   return window.heldUnmount;
+  }`;
+ const routePage=await browser.newPage();
+ await routePage.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+ await routePage.goto(origin+'/');
+ await routePage.waitForFunction(()=>window.mounts===1);
+ await routePage.evaluate(hash=>{location.hash=hash;},'msg='+target+'&conv='+conv+'&dir=in&workspace='+secondWorkspace);
+ await routePage.waitForFunction(()=>!!window.releaseUnmount);
+ await routePage.evaluate(()=>{window.agentnet.workspaces.select('default');window.releaseUnmount();});
+ await routePage.waitForFunction(()=>window.mounts===3);
+ assert(await routePage.evaluate(()=>window.delivered===undefined),'superseded workspace notification was not delivered to the active skin');
+ await routePage.close();
 }finally{release();fixture?.edit?.resolve(false);if(browser)await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}})().catch(error=>{console.error(error);process.exitCode=1;});

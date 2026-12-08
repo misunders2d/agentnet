@@ -237,6 +237,15 @@ func TestParticipationTopicScopeHumanGuestAndOldPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "same topic live guest copy", func() bool { return humanBodyCount(t, guest, conv, "LIVE_SAME_TOPIC") == 1 })
+	var guestMessage string
+	for _, copy := range inside.Copies {
+		if copy.To == guest.Address {
+			guestMessage = copy.ID
+		}
+	}
+	if preview, err := guest.NotificationLanding(guestMessage, conv, "in"); err != nil || preview.Body != "LIVE_SAME_TOPIC" {
+		t.Fatalf("accepted guest preview: %+v, %v", preview, err)
+	}
 	if _, err = guest.SendConv(tctx(t), conv, ConvOutgoing{Body: "guest right topic", Topic: topic, ReplyTo: inside.LID}); err != nil {
 		t.Fatal(err)
 	}
@@ -247,6 +256,9 @@ func TestParticipationTopicScopeHumanGuestAndOldPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "guest scope ended", func() bool { return pollState(t, guest, p.PID).State == PartDismissed })
+	if preview, err := guest.NotificationLanding(guestMessage, conv, "in"); err != ErrNoMessage || preview.Body != "" {
+		t.Fatalf("ended guest preview: %+v, %v", preview, err)
+	}
 	if _, err = guest.SendConv(tctx(t), conv, ConvOutgoing{Body: "after removal", Topic: topic, PID: p.PID}); err == nil {
 		t.Fatal("removed topic guest sent")
 	}

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -58,10 +59,21 @@ func (a *Agent) NotificationLanding(id, conv, direction string) (NativeNotificat
 		if err != nil {
 			return NativeNotification{}, err
 		}
-		// Partial participation history needs the conversation's full reader
-		// projection. A frozen or removed conversation cannot supply a preview.
 		if !found || chat.ID != conv || chat.Deleted || chat.Frozen != "" || chat.Peer.State == "conflict" ||
-			chat.Role == "visitor" || chat.Role == "former_member" || chat.Kind == protocol.ConvKindGroup && chat.Role != "member" {
+			chat.Role == "former_member" {
+			return NativeNotification{}, ErrNoMessage
+		}
+		if chat.Role == "visitor" {
+			// The chat reader also uses the current accepted human
+			// participation. Its stored copies already reflect the grant scope.
+			infos, err := a.MessagingParticipations(conv)
+			if err != nil {
+				return NativeNotification{}, err
+			}
+			if !slices.ContainsFunc(infos, func(p ParticipationInfo) bool { return p.HostHere && p.HumanActive() }) {
+				return NativeNotification{}, ErrNoMessage
+			}
+		} else if chat.Kind == protocol.ConvKindGroup && chat.Role != "member" {
 			return NativeNotification{}, ErrNoMessage
 		}
 	}
