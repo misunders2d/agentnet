@@ -311,7 +311,7 @@ func (a *Agent) queueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 		previewed = 1
 	}
 	if x.Attempt < 0 || x.Attempt > 9007199254740991 || !protocol.ValidID(x.ID) || x.Previewed && x.Preview == "" ||
-		x.Replay && (len(x.Files) > 0 || len(x.Stages) == 0) || !x.Replay && x.Stages != nil && len(x.Stages)+previewed != len(x.Files) {
+		x.Replay && (len(x.Files) > 0 || (len(x.Stages) == 0 && x.Preview == "")) || !x.Replay && x.Stages != nil && len(x.Stages)+previewed != len(x.Files) {
 		return "", errors.New("this reply could not be prepared: send it again")
 	}
 	// What the page submitted, before the chain and late-steer rewrites.
