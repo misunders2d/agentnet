@@ -8,14 +8,12 @@ import { parseCollective } from '../collective-mentions.mjs';
 import { type Token, type Tokens } from "marked";
 import { createContext, Fragment, memo, useContext, useMemo, useState, type ReactNode } from "react";
 import { hasSpoilerPlaceholder, hiddenText, markdownInlineTokens, markdownText, markdownTokens, shortLinkLabel, spoilerFallback } from "../linkText";
+import { imageLink, Link, portableHref, sourceHref, webLink } from "./Message.links";
 
 export type MentionKind = "person" | "guest" | "agent" | "collective";
 export type RenderMention = (kind: MentionKind, id: string, name: string) => ReactNode;
 
 const mentionHref = /^agentnet:(person|guest|agent)\/([A-Za-z0-9_-]{1,64})$/;
-const safeHref = /^(https?:\/\/|mailto:)/i;
-const portableHref = /^agentnet:\/\/open#realm=[0-9a-f]{32}&(?:conv=[0-9a-f]{64}&topic=(?:main|[0-9a-f]{32})|thread=[0-9a-f]{32})$/;
-const sourceHref = /^agentnet:message\/([0-9a-f]{32})(?:\?conv=([0-9a-f]{64}))?$/;
 export const MessageLinks = createContext<((id: string, conv?: string) => void) | null>(null);
 
 function SourceLink({id, conv, children}: {id: string; conv?: string; children: ReactNode}) {
@@ -139,22 +137,21 @@ function span(t: Tokens.Generic, mention?: RenderMention): ReactNode {
       if (ref && mention && !hasSpoilerPlaceholder(l.text) && l.text.startsWith("@")) return mention(ref[1] as MentionKind, ref[2], l.text.slice(1));
       const source = sourceHref.exec(l.href);
       if (source) return <SourceLink id={source[1]} conv={source[2]}>{inline(l.tokens, mention)}</SourceLink>;
-      const portable = portableHref.test(l.href);
-      if (!portable && !safeHref.test(l.href)) return inline(l.tokens, mention);
+      if (!webLink(l.href)) return inline(l.tokens, mention);
       const label = hasSpoilerPlaceholder(l.text) ? l.text : shortLinkLabel(l.text, l.href);
       const shortened = label !== l.text;
       return (
-        <a href={l.href} target={portable ? undefined : "_blank"} rel="noopener noreferrer" title={shortened ? l.href : l.title || undefined} aria-label={shortened ? l.href : undefined}
+        <Link href={l.href} portable={portableHref.test(l.href)} title={shortened ? l.href : l.title || undefined} label={shortened ? l.href : undefined}
           className="font-medium underline decoration-current/40 decoration-[1.5px] underline-offset-2 hover:decoration-current">
           {shortened ? label : l.autolink ? spoilerFallback(l.text) : inline(l.tokens, mention)}
-        </a>
+        </Link>
       );
     }
     case "image": {
       const img = t as Tokens.Image;
       const label = spoilerFallback(img.text || img.href);
-      return safeHref.test(img.href) && !hasSpoilerPlaceholder(img.href)
-        ? <a href={img.href} target="_blank" rel="noopener noreferrer" className="underline decoration-current/40 underline-offset-2">{label}</a>
+      return imageLink(img.href)
+        ? <Link href={img.href} className="underline decoration-current/40 underline-offset-2">{label}</Link>
         : label;
     }
     default: return spoilerFallback(t.raw);

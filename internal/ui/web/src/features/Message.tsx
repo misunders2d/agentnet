@@ -40,6 +40,7 @@ import { RemindSheet, ReminderLine, ReminderChangeStatus } from "./Reminders";
 import { WhatTheySaw } from "./RoomPanel.cards";
 import { room } from "./RoomPanel.model";
 import { copyText } from "./Settings.parts";
+import { copyLink } from "./Message.links";
 import { sendFailure } from "./Message.send-error";
 import { useOwned, usePortal } from "../owned";
 
@@ -119,6 +120,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
     copy: () => {
       void copyText(plain(maskSpoilers(shownText(m))), store.host.android).then(ok => store.toast(ok ? "Copied" : "Couldn’t copy here", ok ? "ok" : "error"));
     },
+    copyLink: href => copyLink(store, href),
     edit: () => setEditing(true),
     del: () => setConfirm(true),
     details: () => targets ? setOutcomesOpen(true) : setDetails(true),
