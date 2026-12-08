@@ -199,6 +199,10 @@ async function checkVideos(p, ctx, phone, base, errors, reads, probes) {
   }
   const navigate=async()=>{if(phone)await p.getByRole('button',{name:'Back to chats',exact:true}).first().click();else await p.getByRole('button',{name:/^Carol/}).first().click();};
   const back=async()=>{await p.getByRole('button',{name:/^Bob/}).first().click();await file('received.webm').waitFor();};
+  const record=(label,state)=>{
+    fs.writeFileSync(path.join(process.env.AGENTNET_SCREENSHOTS,`video-${phone?'390':'1440'}-${label}.json`),JSON.stringify(state,null,2));
+    return state;
+  };
   const measure=async(node,start,label)=>{
     const state=await node.evaluate((v,start)=>{
       const levels=[];
@@ -212,7 +216,7 @@ async function checkVideos(p, ctx, phone, base, errors, reads, probes) {
       const durationMs=leaving?Math.max(...leaving.duration.split(',').map(s=>parseFloat(s)*(s.trim().endsWith('ms')?1:1000))):null;
       return {captured:{tag:v.tagName,role:v.getAttribute('role'),label:v.getAttribute('aria-label')},connected:v.isConnected,phase:!v.isConnected?'unmounted':leaving?leaving.kind+'-leaving':'current',paused:media?media.paused:null,src:media?.getAttribute('src')??null,mediaCount:v.tagName==='VIDEO'?1:v.querySelectorAll('video').length,side:leaving?.side||null,level:leaving?.level||null,duration:leaving?.duration||null,durationMs,levels,elapsed:performance.now()-start};
     },start);
-    fs.writeFileSync(path.join(process.env.AGENTNET_SCREENSHOTS,`video-${phone?'390':'1440'}-${label}.json`),JSON.stringify(state,null,2));return state;
+    return record(label,state);
   };
   const phaseGate=async(node,start,label)=>{
     let failure;
@@ -224,11 +228,16 @@ async function checkVideos(p, ctx, phone, base, errors, reads, probes) {
   };
   const cleanupAtPhase=async(node,start,label,phase)=>{
     let failure;
+    // The first sample can already prove cleanup on the connected leaving row.
+    // A second browser round trip can land after the same animation ends.
+    const cleanInPhase=phase.paused===true&&phase.src===null;
     if(phase.phase!=='unmounted'){
       assert(phase.durationMs>0&&phase.durationMs<=240,'existing leave duration: '+JSON.stringify(phase));
-      try{await p.waitForFunction(v=>!v.isConnected||(v.paused&&!v.hasAttribute('src')),node,{timeout:Math.ceil(phase.durationMs)});}catch(e){failure=String(e);}
+      if(!cleanInPhase){
+        try{await p.waitForFunction(v=>!v.isConnected||(v.paused&&!v.hasAttribute('src')),node,{timeout:Math.ceil(phase.durationMs)});}catch(e){failure=String(e);}
+      }
     }
-    const cleanup=await measure(node,start,label+'-cleanup');
+    const cleanup=cleanInPhase?record(label+'-cleanup',phase):await measure(node,start,label+'-cleanup');
     assert(!failure,'cleanup within existing leave duration: '+JSON.stringify({failure,phase,cleanup}));
     if(phase.phase!=='unmounted')assert(cleanup.connected&&cleanup.side==='leaving','cleanup before unmount: '+JSON.stringify({phase,cleanup}));
     else assert.equal(cleanup.connected,false,'direct unmount remains separately classified');
