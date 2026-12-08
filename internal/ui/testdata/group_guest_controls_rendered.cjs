@@ -144,7 +144,8 @@ if(variant==='guest-active'||variant==='guest-invited'){
 }
 if(variant==='long-links'){
  fixture.url='https://example.test/folder/'+('long-segment/'.repeat(12))+'?q=a%2Fb&value=%E2%9C%93#section-2';
- fixture.linkBody='Read '+fixture.url+' then <'+fixture.url+'>.\\n[Useful guide]('+fixture.url+')\\n'+String.fromCharCode(96)+fixture.url+String.fromCharCode(96)+'\\n\\n~~~text\\n'+fixture.url+'\\n~~~';
+ fixture.url2='https://second.example/x?y=1';
+ fixture.linkBody='Read '+fixture.url+' then <'+fixture.url+'>.\\n[Useful guide]('+fixture.url+') and [another](' + fixture.url2 + ')\\n'+String.fromCharCode(96)+fixture.url+String.fromCharCode(96)+'\\n\\n~~~text\\n'+fixture.url+'\\n~~~';
  fixture.thread.messages.push({id:'long-links',lid:'long-links',from:'brin/desktop',dir:'in',kind:'message',body:fixture.linkBody,at:'2026-10-05T10:02:00Z'});
  fixture.overview.group_invitations=[];
 }
@@ -1150,8 +1151,40 @@ if(process.env.AGENTNET_LONG_LINK_REGRESSION==='1'){
   for(const link of await links.all()){
    assert.equal(await link.innerText(),'example.test/…');assert.equal(await link.getAttribute('href'),url);assert.equal(await link.getAttribute('title'),url);
    assert.equal(await link.evaluate(e=>e.href),url,'Native open/copy-link uses exact target');
-   if(width===390)assert(await link.evaluate(async e=>{e.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'touch',pointerId:9}));await new Promise(r=>setTimeout(r,500));const native=e.dispatchEvent(new PointerEvent('contextmenu',{bubbles:true,cancelable:true,pointerType:'touch',pointerId:9}));e.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerType:'touch',pointerId:9}));return native;}),'Long press keeps native full-target/copy-link menu');
   }
+  // MEL-895: a link's own menu (right-click / long press / context-menu key) and the message's actions copy the exact address.
+  await page.evaluate(()=>{window.copiedText=null;window.opened=[];window.plainClick=null;Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedText=text;}}});
+   window.addEventListener('click',e=>{const a=e.composedPath().find(n=>n.tagName==='A');if(!a)return;window.opened.push({href:a.getAttribute('href'),prevented:e.defaultPrevented});e.preventDefault();});});
+  const linkMenu=page.locator('[data-link-menu]'),first=links.first();
+  const report={};
+  const openLinkMenu=async how=>{const started=Date.now();
+   if(how==='touch')assert(!await first.evaluate(async e=>{e.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'touch',pointerId:9}));await new Promise(r=>setTimeout(r,500));const shown=e.dispatchEvent(new PointerEvent('contextmenu',{bubbles:true,cancelable:true,composed:true,pointerType:'touch',pointerId:9}));e.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerType:'touch',pointerId:9}));return shown;}),'Long press takes the link menu');
+   else if(how==='key'){await first.focus();await page.evaluate(()=>{window.keyMenu=null;window.addEventListener('contextmenu',e=>{window.keyMenu={shiftKey:e.shiftKey,button:e.button};},{capture:true,once:true});});await page.keyboard.press('Shift+F10');await page.waitForTimeout(50);report.keyEvent=await page.evaluate(()=>window.keyMenu);assert(report.keyEvent,'Shift+F10 raises contextmenu on the focused link');}
+   else await first.click({button:'right'});
+   await linkMenu.waitFor();const ms=Date.now()-started-(how==='touch'?500:0);assert(ms<1100,'link menu visible in '+ms+' ms');return ms;};
+  report.menuMs=await openLinkMenu(width===390?'touch':'mouse');
+  {const shot=path.join(evidence,skin+'-link-menu-'+width+'.png');await settle(page);await page.screenshot({path:shot});shots.push(shot);}
+  assert.equal(await linkMenu.getByRole('menuitem').count(),2,'Link menu offers Open link and Copy link');
+  assert((await linkMenu.innerText()).includes(url),'Link menu shows the exact address');
+  assert.equal(await page.getByRole('dialog').count(),0,'Long press on a link does not open the message sheet');
+  await linkMenu.getByRole('menuitem',{name:'Copy link',exact:true}).click();
+  await page.getByText('Copied',{exact:true}).first().waitFor();assert.equal(await page.evaluate(()=>window.copiedText),url,'Copy link copies the full address, not the shortened label');
+  await linkMenu.waitFor({state:'hidden'});
+  report.keyMs=await openLinkMenu('key');
+  await linkMenu.getByRole('menuitem',{name:'Open link',exact:true}).click();
+  await linkMenu.waitFor({state:'hidden'});
+  assert.deepEqual(await page.evaluate(()=>window.opened.at(-1)),{href:url,prevented:false},'Open link is the link\'s own ordinary click');
+  await first.click();
+  assert.deepEqual(await page.evaluate(()=>window.opened.at(-1)),{href:url,prevented:false},'A plain click still opens the link normally');
+  assert.equal(await linkMenu.count(),0,'A plain click opens no menu');
+  await page.evaluate(()=>{window.copiedText=null;});
+  const copyItems=async()=>{if(width===390){const actions=message.getByRole('button',{name:'Message actions',exact:true});await actions.focus();await actions.press('Enter');return page.getByRole('dialog').getByRole('button',{name:/^Copy link/});}
+   await message.hover();await message.getByRole('button',{name:'More actions',exact:true}).click();return page.getByRole('menuitem',{name:/^Copy link/});};
+  const items=await copyItems();await items.first().waitFor();
+  assert.deepEqual(await items.allInnerTexts(),['Copy link: '+url.slice(8,47)+'…','Copy link: second.example/x?y=1'],'Actions list each shown link once, shortened; code and code blocks add none');
+  await items.nth(1).click();
+  await page.getByText('Copied',{exact:true}).first().waitFor();assert.equal(await page.evaluate(()=>window.copiedText),await page.evaluate(()=>fixture.url2),'Actions copy the exact second address');
+  console.log(JSON.stringify({skin,width,mel895:report}));
   assert((await message.innerText()).includes('Useful guide'),'Descriptive label unchanged');
   assert((await message.innerText()).includes(url),'Code retains full URL');
   assert.equal(await page.evaluate(()=>fixture.thread.messages.find(m=>m.id==='long-links').body),body,'Stored/copy/edit source unchanged');

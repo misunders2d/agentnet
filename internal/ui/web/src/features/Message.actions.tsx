@@ -11,7 +11,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import {
   IconArrowBackUp, IconCopy, IconDots, IconPencil, IconTrash, IconInfoCircle, IconMoodSmile, IconSquareCheck,
-  IconChecks, IconCheck, IconClock, IconAlertTriangle, IconChevronDown, IconAlarm, IconFlag,
+  IconChecks, IconCheck, IconClock, IconAlertTriangle, IconChevronDown, IconAlarm, IconFlag, IconLink,
 } from "@tabler/icons-react";
 import { useApp } from "../context";
 import { discardRetainedText, useRetainedText } from "../retained-text";
@@ -25,12 +25,14 @@ import { decode, encode, shift } from "./Composer.mentions";
 import { focusComposer } from "./Composer.focus";
 import { copyText, deviceWords, isRequest, isThreadMsg, shownText, type AnyMsg, type Ctx } from "./Message.model";
 import { useModal, useOwned, usePortal } from "../owned";
+import { linkLabel, messageLinks } from "./Message.links";
 
 export interface Can { react: boolean; reply: boolean; edit: boolean; del: boolean; select: boolean; remind: boolean }
 
 export interface Acts {
   reply: () => void;
   copy: () => void;
+  copyLink?: (href: string) => void; // "Copy link": one link's exact address (MEL-895)
   edit: () => void;
   del: () => void;
   details: () => void;
@@ -88,9 +90,19 @@ export function Toolbar({ m, ctx, can, acts, mine, menuOpen, onMenuOpen }: { m: 
 
 function Items({ can, acts, m, render }: { can: Can; acts: Acts; m: AnyMsg; render: (icon: ReactNode, label: string, onClick: () => void, danger?: boolean) => ReactNode }) {
   const text = !m.deleted && !!shownText(m);
+  // Only mounted while the menu or sheet is open. Several links: each one, shortened.
+  const links = text && acts.copyLink ? messageLinks(shownText(m)) : [];
+  const labels: string[] = [];
+  for (const href of links) {
+    const base = links.length === 1 ? "Copy link" : "Copy link: " + linkLabel(href);
+    let label = base;
+    for (let n = 2; labels.includes(label); n++) label = base + " (" + n + ")";
+    labels.push(label);
+  }
   return (
     <>
       {text && render(<IconCopy size={20} />, "Copy text", acts.copy)}
+      {links.map((href, i) => render(<IconLink size={20} />, labels[i], () => acts.copyLink!(href)))}
       {acts.unread && render(<IconClock size={20} />, "Mark unread", acts.unread)}
       {acts.unreadFrom && render(<IconClock size={20} />, "Mark unread from here", acts.unreadFrom)}
       {acts.assign && render(<IconSquareCheck size={20} />, "Assign to your agent…", acts.assign)}
@@ -129,7 +141,7 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
       )}
       <div className="flex flex-col">
         {can.reply && <SheetItem icon={<IconArrowBackUp size={22} />} label="Reply" onClick={reply} />}
-        <Items can={can} acts={{ ...acts, copy: close(acts.copy), unread: acts.unread && close(acts.unread), unreadFrom: acts.unreadFrom && close(acts.unreadFrom), edit: close(acts.edit), del: close(acts.del), details: close(acts.details), select: acts.select && close(acts.select), remind: acts.remind && close(acts.remind), topic: acts.topic && close(acts.topic), assign: acts.assign && close(acts.assign) }} m={m}
+        <Items can={can} acts={{ ...acts, copy: close(acts.copy), copyLink: acts.copyLink && (href => { onOpenChange(false); acts.copyLink!(href); }), unread: acts.unread && close(acts.unread), unreadFrom: acts.unreadFrom && close(acts.unreadFrom), edit: close(acts.edit), del: close(acts.del), details: close(acts.details), select: acts.select && close(acts.select), remind: acts.remind && close(acts.remind), topic: acts.topic && close(acts.topic), assign: acts.assign && close(acts.assign) }} m={m}
           render={(icon, label, onClick, danger) => <SheetItem key={label} icon={icon} label={label} onClick={onClick} danger={danger} />} />
       </div>
     </Sheet>
@@ -237,7 +249,7 @@ export function useTouchGestures(onLongPress: () => void, onSwipe: (() => void) 
       onPointerUp: end,
       onPointerCancel: () => { if (g.current) { clearTimeout(g.current.timer); cancelAnimationFrame(g.current.frame); } g.current = null; setDx(0); },
       onContextMenu: (e: MouseEvent) => {
-        // Keep the browser's full-target inspection/copy menu on links.
+        // A link's own menu handles links (Message.links.tsx; Shift keeps the browser's).
         if ((e.target as Element).closest("a[href]")) return;
         if ((e.nativeEvent as globalThis.PointerEvent).pointerType === "touch" || g.current) e.preventDefault();
       },

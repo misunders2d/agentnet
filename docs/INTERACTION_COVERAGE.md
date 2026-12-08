@@ -5740,3 +5740,58 @@ per-event signature. Tests: `TestRelayAttachmentDriveAlertReachesAdminsOnly`,
 `TestRelayAttachmentDriveAlertPushesOptedInAdmins`,
 `TestRelayStorageAlertNotifiesOnceAndStaysCleared`,
 `TestBrowserDeviceAdminNotice` (engine part). Not rendered-tested per skin.
+
+## MEL-895 — Copy link from a message (December 8, 2026)
+
+Counterparts: [Telegram Desktop at `a8de5f9`](https://github.com/telegramdesktop/tdesktop/blob/a8de5f928ba68197195e6e752293af39d4db8e6c/Telegram/SourceFiles/history/history_inner_widget.cpp#L3731-L3737)
+adds Copy Link to a right-clicked link's context menu and copies the
+handler's full url (`copyToClipboardText`, [click_handler_types.cpp](https://github.com/telegramdesktop/tdesktop/blob/a8de5f928ba68197195e6e752293af39d4db8e6c/Telegram/SourceFiles/core/click_handler_types.cpp#L455-L475)),
+not the shown label. [Telegram Android at `7606ec2`](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java#L45936)
+`didLongPressLink` shows a popup anchored at the pressed link with Open and
+Copy Link (`R.string.CopyLink`). Slack's right-click Copy link / Open link on
+a message link is the observed counterpart only; its source is closed and was
+not inspected.
+
+Reused: Comic's Base UI menu with a virtual anchor at the pointer (the
+`TextFormatting.tsx` context menu, Shift+right-click keeps the browser's
+menu), the message menu and sheet `Items`, `copyText` with the Android
+clipboard bridge and Copy text's "Copied" / "Couldn’t copy here" toast. The
+link menu sits on the rendered link itself (`Message.links.tsx`), so it
+applies wherever Markdown renders a message: DMs, groups, agent chats,
+topics, replies, agent replies, forwards and read-only rows. Open link is the
+link's own click, so the existing rules (`_blank`, `noopener noreferrer`, the
+host's guarded portable `agentnet://open` navigation) are unchanged. Links
+eligible for both routes are the ones Markdown draws as links (web, mail,
+portable AgentNet links and safe image links); code, mentions, message
+references and links in unrevealed spoilers are not. The actions list one
+Copy link, or each distinct link shortened ("Copy link: host/path…").
+
+| Control | Immediate local feedback | Confirmed / failed | Rendered check |
+| --- | --- | --- | --- |
+| Right-click a message link (desktop, browser) | Open link / Copy link menu with the exact address | — | `TestLongLinkLabelsRendered` |
+| Long-press a message link (touch) | the same menu; the message sheet does not open | — | `TestLongLinkLabelsRendered` |
+| Context-menu key on a focused link | the same menu | — | `TestLongLinkLabelsRendered` |
+| Link menu Copy link | menu closes | "Copied" toast; clipboard holds the full address, not the shortened label; "Couldn’t copy here" on refusal | `TestLongLinkLabelsRendered` |
+| Link menu Open link | menu closes | the link's ordinary, unprevented click | `TestLongLinkLabelsRendered` |
+| Message "…" / sheet Copy link (one per link) | menu or sheet closes | "Copied"; exact address of the chosen link | `TestLongLinkLabelsRendered` |
+
+Measured on the committed bundle (synthetic Chromium, captured fixture,
+normal history, 1280 px mouse and 390 px touch): link menu visible 86–144 ms
+(Comic) and 100–121 ms (Office) after right-click or long-press (hold time
+excluded); 93–127 ms after a real Shift+F10 on the focused link (Chromium
+raised `contextmenu` without `shiftKey`, so the Shift bypass applies only to
+Shift+right-click). `TestLongLinkLabelsRendered` runs Comic; Office ran by
+hand with `AGENTNET_PLAYWRIGHT=<playwright-core> AGENTNET_SCREENSHOTS=<dir>
+AGENTNET_TEST_SKINS=office AGENTNET_LONG_LINK_REGRESSION=1 node
+internal/ui/testdata/group_guest_controls_rendered.cjs` (run from
+`internal/ui`). The same test against the previous bundle times out waiting
+for the link menu.
+
+Not covered by a rendered test: forwards (their items render through the
+same Markdown link; the "…" route reads links from the quoted body) and
+read-only rows. Unverified: the real WebKitGTK and WebView2 desktop shells,
+Android WebView long-press on a device (whether it raises `contextmenu` and
+suppresses the following click), and iOS Safari (no `contextmenu` on
+long-press; its native link menu stays). Absent: the plain-text Classic and
+Zoom skins in agentnet-skins draw their own links and do not have this menu;
+adding it there is agentnet-skins work.
