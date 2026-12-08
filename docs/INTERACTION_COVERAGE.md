@@ -5959,8 +5959,46 @@ Measured locally on December 8 with synthetic data:
 - The Store regression delivers a thread during the held legacy scan. One
   exact retry finds it without another scan.
 
-Still unverified on the physical phone: the cause and reproduction of the
-reported 40–60 second delay, real Android launch and notification timing.
+On Zenbook's Android 15 emulator, an isolated APK from `5e9b073c` with
+rebuilt skins read 200 synthetic saved messages through the real WebView.
+The exact visible row took 1,994 ms after a warm notification intent, 1,343 ms
+on launcher resume after a stored arrival, and 1,728 ms after an exact
+notification intent created a fresh Activity in the running process. The
+warm thread request took 1,808 ms with an overview read in flight. Two
+earlier runs had 3,925–4,333 ms warm landings and missed the resume row
+within the test's ten-second observation window. The Android timing gate
+remains open. This test used an offline fixture and Android's notification
+content intent. Relay arrival and a fully cold Android process were outside
+this measurement. The reported physical-phone delay remains unverified.
+
+## MEL-905: Reply with selected text
+
+TDLib `d18edaa2992e9caf2968d44b5fb8bec52ebd1e66`, `td_api.tl`
+(`inputTextQuote`) and `td/telegram/MessageQuote.cpp` (`search_quote`) use
+formatted text and its position. AgentNet reuses the existing Reply composer,
+action sheet, and signed display parent. `Quote` captures the rendered range
+in order, with a 1,024 UTF-16-unit cap. Spoilers and shortened link labels
+cannot be quoted. Renamed mentions quote the written name as inert text.
+
+The body carries a readable Markdown blockquote with the versioned
+`agentnet:quote/v1` marker. The marker can supply text for an existing signed
+parent when its full range matches. A pasted marker cannot create or redirect
+a reply header. A stale fragment remains readable, and the header retains its
+parent. An answer without a signed display parent uses an ordinary blockquote.
+An agent follow-up carries its display parent separately from the request and
+attempt it continues. Native and browser retries verify the same admitted
+parent. The earlier v0.11.20 bundle showed the plain blockquote in a local
+fixture. The encrypted envelope format and permission checks still apply.
+
+| Interaction | Fixture |
+| --- | --- |
+| Quote a selected range and see the reply chip before a send | `TestReplyQuoteRendered`, Comic and Office, DM and group, desktop right-click and phone actions button |
+| Short label with look-alike below, multiline code, repeated spoiler words, edited and mismatched parent | Exact range and signed-parent cases in `TestReplyQuoteRendered` |
+| Failed send with a newer selection, retry, draft reload, schedule clear | Held-409 rendered case plus `TestReplyAgentTagRendered` and Node draft-journal fixtures |
+| Distinct agent execution and display bindings, changed-parent retry, competing browser send | `TestRequestFollowupQuoteDisplayParent` and `TestBrowserNamedAgentEngine` |
+
+Opus measured 73–274 ms from Quote to the chip in the Chromium fixture.
+Physical Android text selection and native WebKit selection remain unverified.
 
 ## Desktop chat edit after the run started (MEL-901)
 
