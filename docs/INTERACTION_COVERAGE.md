@@ -752,7 +752,13 @@ direct-history checks (sealed picture bytes, trimmed-once retry, chain; the
 submitted request and attempt kept in the outbox write's transaction: a late
 attempt-4 steer is acknowledged only for attempt 4, never 5 or 0, a legacy
 late row refuses, two concurrent exact sends are one, a refused admission
-keeps nothing) cover it. Failure words no longer name a send ID; the stopped bubble shows them as
+keeps nothing; the external agent check repeats the late steer, concurrent
+pair and a retry naming the root instead of the replied-to follow-up in a
+DM, through sendExternal, which now keeps the commit guard out of stored
+rows) cover it. `TestLiveRequestFollowupFilesOnlyLostResponse` also covers a
+restage with an unknown or the admitted preview handle, the restage's own
+lost answer, and a words-and-preview-only retry. Real IndexedDB:
+`TestBrowserDeviceHistoryRealIndexedDB` with `AGENTNET_CHROME`. Failure words no longer name a send ID; the stopped bubble shows them as
 given and was not re-rendered for this change.
 Antigravity steers over ACP like Pi, Claude and Codex (docs/revival/M4.md);
 `TestAgyACP*` cover an edit reaching agy's running turn with one answer,

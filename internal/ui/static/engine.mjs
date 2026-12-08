@@ -4230,7 +4230,7 @@ export class Engine {
       const events = [...await this.convEvents(c.id), ...(ev ? [ev] : [])];
       const members = await this.dmMembers(c, events), info = this.resolveAgent(pid, events, members);
       await this.checkParticipationTopic(info.topic,{conv:c.id,sub,topic,reply_to:replyTo});
-      if (info.external || members.group) return this.sendExternal(c, { id: sendID, queued, kind, body, topic,topic_event,quote,reply_to: replyTo, origin, sub, pid, send_group, followup, target, files, receiver, proposal_choice, ...(human?{human}:{}) }, info);
+      if (info.external || members.group) return this.sendExternal(c, { id: sendID, queued, kind, body, topic,topic_event,quote,reply_to: replyTo, origin, sub, pid, send_group, followup, target, files, receiver, proposal_choice, ...(human?{human}:{}), ...(beforeStore?{beforeStore}:{}) }, info);
     }
     const required_cap = wire.agentRequirement({kind,body,sub,target,topic,topic_event});
     const { why: stop } = await this.gate(c);
@@ -12290,6 +12290,8 @@ export class Engine {
   }
 
   async sendExternal(c, n, info, excerptHostOnly = false, attempt = 0) {
+    // An atomic guard runs in the commit; it is never part of a stored row.
+    const beforeStore=n.beforeStore||null;if(beforeStore){n={...n};delete n.beforeStore;}
     if(c.kind!=="group"&&!n.sub&&!n.human&&!wire.agentTopicOrganization(n))n={...n,human:await this.livePlan(c,"",info.pid,n.topic||"")};
     let events = await this.convEvents(c.id);
     if (n.sub === "event") events.push(await this.eventRecord(n.body));
@@ -12384,12 +12386,12 @@ export class Engine {
       }
     }
     if(prepared && carriers.length)throw Error("Receiver setup does not belong on participation proof carriers.");
-    try { await this.commitReceiverCopies([...recs,...carriers],prepared,checks,members.group?await this.roomStoredOps(c.id,checks,n,this.fp,events,members):[],n.queued); }
+    try { await this.commitReceiverCopies([...recs,...carriers],prepared,checks,members.group?await this.roomStoredOps(c.id,checks,n,this.fp,events,members):[],n.queued,beforeStore); }
     catch (e) {
       // Receipt push can change an earlier outbox row in this captured scope.
       // Nothing is committed yet: recheck the same signed turn, never recreate
       // its invitation or retry a turn after any copy has been posted.
-      if (e instanceof StoreConflict && attempt < 3) return this.sendExternal(c, n, info, excerptHostOnly, attempt + 1);
+      if (e instanceof StoreConflict && attempt < 3) return this.sendExternal(c, beforeStore?{...n,beforeStore}:n, info, excerptHostOnly, attempt + 1);
       throw e;
     }
     await this.keepSent(plain); this.changed();
