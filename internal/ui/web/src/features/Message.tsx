@@ -40,7 +40,7 @@ import { RemindSheet, ReminderLine, ReminderChangeStatus } from "./Reminders";
 import { WhatTheySaw } from "./RoomPanel.cards";
 import { room } from "./RoomPanel.model";
 import { copyText } from "./Settings.parts";
-import { copyLink } from "./Message.links";
+import { copyLink, shownLinks } from "./Message.links";
 import { sendFailure } from "./Message.send-error";
 import { useOwned, usePortal } from "../owned";
 
@@ -80,6 +80,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   // hidden button stay.
   const hoverPointer = useHoverPointer();
   const who = whoWrote(m, ctx);
+  const bubbleRef = useRef<HTMLDivElement>(null);
   // Sheets and menus mount on first use: a long conversation keeps none of them around unopened.
   const [sheet, setSheet] = useState<boolean | null>(null);
   const [details, setDetails] = useState<boolean | null>(null);
@@ -121,6 +122,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
       void copyText(plain(maskSpoilers(shownText(m))), store.host.android).then(ok => store.toast(ok ? "Copied" : "Couldn’t copy here", ok ? "ok" : "error"));
     },
     copyLink: href => copyLink(store, href),
+    links: () => shownLinks(bubbleRef.current),
     edit: () => setEditing(true),
     del: () => setConfirm(true),
     details: () => targets ? setOutcomesOpen(true) : setDetails(true),
@@ -166,7 +168,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   // caption of the last group (send_files_box.cpp), so attachments come first.
   const filesFirst = !m.deleted && !editing && !approved && hasFiles(m);
   const body = (
-    <div data-message-bubble data-part="bubble" tabIndex={(wide || tabStop !== undefined) && (live || attention) && !selecting ? tabStop === false ? -1 : 0 : undefined} role={(wide || tabStop !== undefined) && (live || attention) ? "group" : undefined} aria-label={(wide || tabStop !== undefined) && (live || attention) ? who.name + ", " + formatTime(m.at) : undefined}
+    <div ref={bubbleRef} data-message-bubble data-part="bubble" tabIndex={(wide || tabStop !== undefined) && (live || attention) && !selecting ? tabStop === false ? -1 : 0 : undefined} role={(wide || tabStop !== undefined) && (live || attention) ? "group" : undefined} aria-label={(wide || tabStop !== undefined) && (live || attention) ? who.name + ", " + formatTime(m.at) : undefined}
       className={"relative min-w-0 max-w-full stroke px-3.5 py-2 focus-visible:outline-offset-2 " + shape + editWidth + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
       {wide && (hot || menuOpen) && (live || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} mine={who.mine} menuOpen={menuOpen} onMenuOpen={setMenuOpen} />}
       {last && !who.mine && (

@@ -147,6 +147,9 @@ if(variant==='long-links'){
  fixture.url2='https://second.example/x?y=1';
  fixture.linkBody='Read '+fixture.url+' then <'+fixture.url+'>.\\n[Useful guide]('+fixture.url+') and [another](' + fixture.url2 + ')\\n'+String.fromCharCode(96)+fixture.url+String.fromCharCode(96)+'\\n\\n~~~text\\n'+fixture.url+'\\n~~~';
  fixture.thread.messages.push({id:'long-links',lid:'long-links',from:'brin/desktop',dir:'in',kind:'message',body:fixture.linkBody,at:'2026-10-05T10:02:00Z'});
+ // MEL-895 review: a mention hides its nested picture link; a destination with literal spoiler markers.
+ fixture.edgeBody='[@Brin ![pic](https://img.example/secret.png)](agentnet:person/brin) see [edge](https://edge.example/a||b||c)';
+ fixture.thread.messages.push({id:'link-edge',lid:'link-edge',from:'brin/desktop',dir:'in',kind:'message',body:fixture.edgeBody,at:'2026-10-05T10:03:00Z'});
  fixture.overview.group_invitations=[];
 }
 if(variant==='reactions'){
@@ -1163,7 +1166,7 @@ if(process.env.AGENTNET_LONG_LINK_REGRESSION==='1'){
   const linkMenu=page.locator('[data-link-menu]'),first=links.first();
   const report={};
   const openLinkMenu=async how=>{const started=Date.now();
-   if(how==='touch')assert(!await first.evaluate(async e=>{e.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'touch',pointerId:9}));await new Promise(r=>setTimeout(r,500));const shown=e.dispatchEvent(new PointerEvent('contextmenu',{bubbles:true,cancelable:true,composed:true,pointerType:'touch',pointerId:9}));e.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerType:'touch',pointerId:9}));return shown;}),'Long press takes the link menu');
+   if(how==='touch')assert(!await first.evaluate(async e=>{e.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'touch',pointerId:9,isPrimary:true}));await new Promise(r=>setTimeout(r,500));const shown=e.dispatchEvent(new PointerEvent('contextmenu',{bubbles:true,cancelable:true,composed:true,pointerType:'touch',pointerId:9,isPrimary:true}));e.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerType:'touch',pointerId:9,isPrimary:true}));return shown;}),'Long press takes the link menu');
    else if(how==='key'){await first.focus();await page.evaluate(()=>{window.keyMenu=null;window.addEventListener('contextmenu',e=>{window.keyMenu={shiftKey:e.shiftKey,button:e.button};},{capture:true,once:true});});await page.keyboard.press('Shift+F10');await page.waitForTimeout(50);report.keyEvent=await page.evaluate(()=>window.keyMenu);assert(report.keyEvent,'Shift+F10 raises contextmenu on the focused link');}
    else await first.click({button:'right'});
    await linkMenu.waitFor();const ms=Date.now()-started-(how==='touch'?500:0);assert(ms<1100,'link menu visible in '+ms+' ms');return ms;};
@@ -1183,13 +1186,62 @@ if(process.env.AGENTNET_LONG_LINK_REGRESSION==='1'){
   assert.deepEqual(await page.evaluate(()=>window.opened.at(-1)),{href:url,prevented:false},'A plain click still opens the link normally');
   assert.equal(await linkMenu.count(),0,'A plain click opens no menu');
   await page.evaluate(()=>{window.copiedText=null;});
-  const copyItems=async()=>{if(width===390){const actions=message.getByRole('button',{name:'Message actions',exact:true});await actions.focus();await actions.press('Enter');return page.getByRole('dialog').getByRole('button',{name:/^Copy link/});}
-   await message.hover();await message.getByRole('button',{name:'More actions',exact:true}).click();return page.getByRole('menuitem',{name:/^Copy link/});};
+  const copyItems=async(row=message)=>{if(width===390){const actions=row.getByRole('button',{name:'Message actions',exact:true});await actions.focus();await actions.press('Enter');return page.getByRole('dialog').getByRole('button',{name:/^Copy link/});}
+   await row.hover();await row.getByRole('button',{name:'More actions',exact:true}).click();return page.getByRole('menuitem',{name:/^Copy link/});};
   const items=await copyItems();await items.first().waitFor();
-  assert.deepEqual(await items.allInnerTexts(),['Copy link: '+url.slice(8,47)+'…','Copy link: second.example/x?y=1'],'Actions list each shown link once, shortened; code and code blocks add none');
+  {const texts=await items.allInnerTexts(),url2=await page.evaluate(()=>fixture.url2);report.items=texts;
+   assert.equal(texts.length,2,'Actions list each shown link once; code and code blocks add none');
+   assert(texts[0].startsWith('Copy link: example.test/…')&&texts[0].includes(url),'First choice: its shown label and exact full address');
+   assert(texts[1].startsWith('Copy link: another')&&texts[1].includes(url2),'Second choice: its shown label and exact full address');}
   await items.nth(1).click();
   await page.getByText('Copied',{exact:true}).first().waitFor();assert.equal(await page.evaluate(()=>window.copiedText),await page.evaluate(()=>fixture.url2),'Actions copy the exact second address');
-  console.log(JSON.stringify({skin,width,mel895:report}));
+  // MEL-895 review: the actions offer exactly the links the bubble shows, each exact, never a hidden or fabricated one.
+  await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'}).catch(()=>{});
+  const edge=page.locator('[data-mid="link-edge"]');await edge.waitFor();
+  report.edgeAnchors=await edge.locator('[data-message-bubble] a[href]').evaluateAll(as=>[...new Set(as.map(a=>a.getAttribute('href')))]);
+  assert(!report.edgeAnchors.includes('https://img.example/secret.png'),'A mention renders no nested picture link');
+  report.edgeCopied=[];
+  for(let i=0;;i++){
+   await page.keyboard.press('Escape');await page.waitForTimeout(150);
+   const edgeItems=await copyItems(edge);await page.waitForTimeout(150);
+   const n=await edgeItems.count();if(i===0)report.edgeItems=await edgeItems.allInnerTexts();
+   if(i>=n)break;
+   await page.evaluate(()=>{window.copiedText=null;});await edgeItems.nth(i).click();
+   await page.waitForFunction(()=>window.copiedText!==null);report.edgeCopied.push(await page.evaluate(()=>window.copiedText));
+  }
+  await page.keyboard.press('Escape');await page.waitForTimeout(150);
+  assert.deepEqual(report.edgeCopied,report.edgeAnchors,'Actions copy exactly the shown links: no hidden picture, no partial address');
+  for(const href of report.edgeAnchors){
+   await edge.locator('[data-message-bubble] a[href="'+href+'"]').first().click({button:'right'});await linkMenu.waitFor();
+   assert((await linkMenu.innerText()).includes(href),'Direct menu shows the same exact address');await page.keyboard.press('Escape');await linkMenu.waitFor({state:'hidden'});
+  }
+  let selectingCheck=null;
+  // MEL-895 review: a real (trusted) touch hold on a link opens its menu and never the link; a short tap still opens it.
+  if(width===390){
+   const cdp=await context.newCDPSession(page);
+   await page.evaluate(()=>{window.menus=0;window.addEventListener('contextmenu',()=>{window.menus++;},{capture:true});});
+   const touch=async(el,{hold=0,move=0}={})=>{await el.scrollIntoViewIfNeeded();const b=await el.boundingBox();const x=b.x+Math.min(20,b.width/2),y=b.y+b.height/2;
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+    if(move){await page.waitForTimeout(40);await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+move,y}]});}
+    if(hold)await page.waitForTimeout(hold);
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});};
+   const opened=()=>page.evaluate(()=>window.opened.length);
+   const holdCheck=async(el,where)=>{const before=await opened();await touch(el,{hold:700});await page.waitForTimeout(500);
+    report[where+'HoldMenu']=await linkMenu.isVisible();report[where+'HoldOpened']=(await opened())-before;report[where+'HoldSheet']=await page.getByRole('dialog').count();report[where+'NativeMenus']=await page.evaluate(()=>window.menus);
+    assert(report[where+'HoldMenu'],where+': a real touch hold opens the link menu');
+    assert.equal(report[where+'HoldOpened'],0,where+': releasing a real touch hold does not open the link');
+    assert.equal(report[where+'HoldSheet'],0,where+': a hold on a link does not open the message sheet');
+    await page.keyboard.press('Escape');await linkMenu.waitFor({state:'hidden'});};
+   await holdCheck(first,'row');
+   {const before=await opened();await touch(first);await page.waitForTimeout(300);
+    assert.equal((await opened())-before,1,'A short real tap opens the link');assert.deepEqual(await page.evaluate(()=>window.opened.at(-1)),{href:url,prevented:false});assert.equal(await linkMenu.count(),0,'A tap opens no menu');}
+   {const before=await opened();await touch(first,{hold:700,move:30});await page.waitForTimeout(300);
+    report.movedMenu=await linkMenu.count();assert.equal(report.movedMenu,0,'A hold that moves opens no link menu');assert.equal((await opened())-before,0,'A moved hold opens nothing');}
+   // Rows without their own gestures (selecting, read-only "what they saw") keep the link's hold; checked last.
+   selectingCheck=async()=>{const actions=message.getByRole('button',{name:'Message actions',exact:true});await actions.focus();await actions.press('Enter');
+    await page.getByRole('dialog').getByRole('button',{name:'Select',exact:true}).click();await page.getByRole('dialog').waitFor({state:'hidden'});
+    await holdCheck(first,'selecting');};
+  }
   assert((await message.innerText()).includes('Useful guide'),'Descriptive label unchanged');
   assert((await message.innerText()).includes(url),'Code retains full URL');
   assert.equal(await page.evaluate(()=>fixture.thread.messages.find(m=>m.id==='long-links').body),body,'Stored/copy/edit source unchanged');
@@ -1201,6 +1253,8 @@ if(process.env.AGENTNET_LONG_LINK_REGRESSION==='1'){
   }
   await settle(page);const shot=path.join(evidence,skin+'-long-links-'+width+'.png');await page.screenshot({path:shot});shots.push(shot);
   assert(await message.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'Message stays within viewport');
+  if(selectingCheck)await selectingCheck();
+  console.log(JSON.stringify({skin,width,mel895:report}));
  }finally{await context.close();}
  continue;
 }
