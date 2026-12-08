@@ -187,29 +187,52 @@ func (a *Agent) queuedConversation(conv string) (string, error) {
 
 func (a *Agent) queuedAlreadySent(in ScheduledSendInput) (ScheduledSend, error) {
 	var same bool
-	err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM outbox WHERE lid=? AND body=? AND conv=?) OR EXISTS(SELECT 1 FROM inbox WHERE lid=? AND local=1 AND body=? AND conv=?)`, in.ID, in.Body, in.Conv, in.ID, in.Body, in.Conv).Scan(&same)
+	var err error
+	if in.ask != nil {
+		same, err = a.sameCommittedAsk(in)
+	} else {
+		same, err = a.sameCommittedMessage(in)
+	}
 	if err != nil {
 		return ScheduledSend{}, err
-	}
-	if same && in.ask != nil {
-		if same, err = a.sameCommittedAsk(in); err != nil {
-			return ScheduledSend{}, err
-		}
-	} else if same {
-		var binding string
-		if err := a.store.db.QueryRow(`SELECT coalesce((SELECT id FROM reply_receivers WHERE conv=? AND request_ref=?),'')`, in.Conv, in.ID).Scan(&binding); err != nil {
-			return ScheduledSend{}, err
-		}
-		var receiver *ReplyReceiver
-		if in.ReceiveAsMe {
-			receiver = &ReplyReceiver{Kind: "human"}
-		}
-		same = a.sameRequestReceiver(binding, receiver)
 	}
 	if !same {
 		return ScheduledSend{}, ErrScheduledIDConflict
 	}
 	return ScheduledSend{ID: in.ID, Conv: in.Conv, Topic: in.Topic, Body: in.Body, State: ScheduledSent, Immediate: true, Ask: in.ask, receiveAsMe: in.ReceiveAsMe}, nil
+}
+
+// Once dispatch removes the queue row, only the committed message and its
+// manifest can prove that it kept the draft this retry supplied.
+func (a *Agent) sameCommittedMessage(in ScheduledSendInput) (bool, error) {
+	var id, binding string
+	err := a.store.db.QueryRow(`
+		SELECT id, coalesce((SELECT id FROM reply_receivers WHERE conv=? AND request_ref=?),'')
+		FROM (
+			SELECT 0 AS source,rowid,id FROM outbox
+			WHERE conv=? AND lid=? AND body=? AND kind='message' AND ref_id IS NULL AND coalesce(sub,'')=''
+			UNION ALL
+			SELECT 1,rowid,id FROM inbox
+			WHERE conv=? AND lid=? AND body=? AND kind='message' AND ref_id IS NULL AND coalesce(sub,'')='' AND sender=? AND local=1
+		) ORDER BY source,rowid LIMIT 1`, in.Conv, in.ID, in.Conv, in.ID, in.Body, in.Conv, in.ID, in.Body, a.Address).Scan(&id, &binding)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var receiver *ReplyReceiver
+	if in.ReceiveAsMe {
+		receiver = &ReplyReceiver{Kind: "human"}
+	}
+	if !a.sameRequestReceiver(binding, receiver) {
+		return false, nil
+	}
+	files, err := a.committedScheduledFiles(id)
+	if err != nil {
+		return false, err
+	}
+	return sameScheduledFiles(files, in.Files)
 }
 
 // sameCommittedAsk: the request already stored under in.ID is this exact ask:
@@ -250,24 +273,29 @@ func (a *Agent) sameCommittedAsk(in ScheduledSendInput) (bool, error) {
 	if quote == "" {
 		reply = "" // a topic may supply its own implicit causal parent
 	}
-	rows, err := a.store.db.Query(`SELECT sha256,size,name FROM (SELECT 0 AS t,rowid AS r,sha256,size,name FROM sent_attachments WHERE message_id=? UNION ALL SELECT 1,rowid,sha256,size,name FROM attachments WHERE message_id=?) ORDER BY t,r`, r.Sent.ID, r.Sent.ID)
+	files, err := a.committedScheduledFiles(r.Sent.ID)
 	if err != nil {
 		return false, err
+	}
+	// Text, topic, references and files compare as for a kept queued row.
+	return a.sameScheduledCreate(ScheduledSend{Immediate: true, Conv: r.Conv, Body: r.body, Topic: topic, ReplyTo: reply, Quote: quote, Files: files, Ask: in.ask}, in)
+}
+
+func (a *Agent) committedScheduledFiles(id string) ([]ScheduledFile, error) {
+	rows, err := a.store.db.Query(`SELECT sha256,size,name FROM (SELECT 0 AS t,rowid AS r,sha256,size,name FROM sent_attachments WHERE message_id=? UNION ALL SELECT 1,rowid,sha256,size,name FROM attachments WHERE message_id=?) ORDER BY t,r`, id, id)
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
 	var files []ScheduledFile
 	for rows.Next() {
 		var f ScheduledFile
 		if err = rows.Scan(&f.SHA256, &f.Size, &f.Name); err != nil {
-			return false, err
+			return nil, err
 		}
 		files = append(files, f)
 	}
-	if err = rows.Err(); err != nil {
-		return false, err
-	}
-	// Text, topic, references and files compare as for a kept queued row.
-	return a.sameScheduledCreate(ScheduledSend{Immediate: true, Conv: r.Conv, Body: r.body, Topic: topic, ReplyTo: reply, Quote: quote, Files: files, Ask: in.ask}, in)
+	return files, rows.Err()
 }
 
 // AskAgentInTopicQueued is the person's ask from this device's UI. It is sent

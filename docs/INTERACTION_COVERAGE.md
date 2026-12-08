@@ -6399,4 +6399,6 @@ pending message and separate upload/send completion in
 `TestLiveFileSendToHumanReceiverQueuesWhileSpoolBusy` fails on the previous
 sender with the spool held. It verifies local acceptance within 1,100 ms,
 the visible queued row, the exact saved attachment bytes and reply binding
-after release, and same-ID retry behavior.
+after release, and same-ID retries both before and after queue cleanup.
+A retry after cleanup compares the committed message kind and the stored
+attachment names, sizes and hashes. A changed file is refused.

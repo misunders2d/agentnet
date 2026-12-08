@@ -47,16 +47,16 @@ func TestLiveFileSendToHumanReceiverQueuesWhileSpoolBusy(t *testing.T) {
 	}
 	defer unlock()
 	const content = "an attachment kept before the spool becomes available"
-	stage := func() []string {
+	stage := func(payload string) []string {
 		t.Helper()
-		file, err := live.StageFile("receipt.txt", strings.NewReader(content))
+		file, err := live.StageFile("receipt.txt", strings.NewReader(payload))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return []string{file}
 	}
 	id := protocol.NewID()
-	draft := DMDraft{ID: id, Conv: conv, Body: "manual reply", Files: stage(), ReplyReceiver: &ReplyReceiverSelection{Kind: "human"}}
+	draft := DMDraft{ID: id, Conv: conv, Body: "manual reply", Files: stage(content), ReplyReceiver: &ReplyReceiverSelection{Kind: "human"}}
 	type result struct {
 		sent Sent
 		err  error
@@ -81,12 +81,12 @@ func TestLiveFileSendToHumanReceiverQueuesWhileSpoolBusy(t *testing.T) {
 	if rows := queuedRowsOf(t, live, conv, id); len(rows) != 1 || rows[0].QueuedSend == nil {
 		t.Fatalf("accepted file is missing from the timeline: %+v", rows)
 	}
-	draft.Files = stage()
+	draft.Files = stage(content)
 	if again, err := live.SendDM(draft); err != nil || again.LID != id {
 		t.Fatalf("repeat of accepted send: %+v, %v", again, err)
 	}
 	conflict := draft
-	conflict.Files, conflict.ReplyReceiver = stage(), nil
+	conflict.Files, conflict.ReplyReceiver = stage(content), nil
 	if _, err := live.SendDM(conflict); err == nil {
 		t.Fatal("retry changed the reply receiver while the file was queued")
 	}
@@ -104,13 +104,30 @@ func TestLiveFileSendToHumanReceiverQueuesWhileSpoolBusy(t *testing.T) {
 	if bytes, err := io.ReadAll(file); err != nil || string(bytes) != content {
 		t.Fatalf("saved attachment: %q, %v", bytes, err)
 	}
-	draft.Files = stage()
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		_, found, err := bob.ScheduledSend(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !found {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the dispatched queue row was not retired")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	draft.Files = stage(content)
 	if again, err := live.SendDM(draft); err != nil || again.LID != id {
 		t.Fatalf("repeat of stored send: %+v, %v", again, err)
 	}
-	conflict.Files = stage()
+	conflict.Files = stage(content)
 	if _, err := live.SendDM(conflict); err == nil {
 		t.Fatal("retry changed the reply receiver after the file was stored")
+	}
+	draft.Files = stage("A" + content[1:])
+	if _, err := live.SendDM(draft); err == nil {
+		t.Fatal("retry acknowledged a different attachment after the file was stored")
 	}
 }
 

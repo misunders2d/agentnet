@@ -428,10 +428,17 @@ func (a *Agent) sameScheduledCreate(old ScheduledSend, in ScheduledSendInput) (b
 			}
 		}
 	}
-	if refs[0] != old.ReplyTo || refs[1] != old.Quote || len(in.Files) != len(old.Files) || len(in.Files) > envelope.MaxAttachments {
+	if refs[0] != old.ReplyTo || refs[1] != old.Quote {
 		return false, nil
 	}
-	for i, f := range in.Files {
+	return sameScheduledFiles(old.Files, in.Files)
+}
+
+func sameScheduledFiles(stored []ScheduledFile, files []OutgoingFile) (bool, error) {
+	if len(files) != len(stored) || len(files) > envelope.MaxAttachments {
+		return false, nil
+	}
+	for i, f := range files {
 		name := f.Name
 		if name == "" {
 			name = filepath.Base(f.Path)
@@ -449,7 +456,7 @@ func (a *Agent) sameScheduledCreate(old ScheduledSend, in ScheduledSendInput) (b
 		if e != nil || hash.n > MaxFileSize {
 			return false, errors.New("a retry attachment could not be verified")
 		}
-		if old.Files[i] != (ScheduledFile{SHA256: hash.hex(), Size: hash.n, Name: name}) {
+		if stored[i] != (ScheduledFile{SHA256: hash.hex(), Size: hash.n, Name: name}) {
 			return false, nil
 		}
 	}
