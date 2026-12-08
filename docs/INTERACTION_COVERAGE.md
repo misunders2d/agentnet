@@ -6016,6 +6016,14 @@ reduced allocations from about 12 MB to 110 KB per request and execution
 time from 28–36 ms to 0.49–0.85 ms. The workspace's provider and request
 checks still come from the selected live binding.
 
+After the fix, a lab repeat measured 24–35 ms from Go dispatch to the
+prepared preview response. The tap still took longer to show the timeline.
+With the candidate's ordinary overview and full thread restored, a
+WebView frame observer saw the exact row at 2,276 ms warm and 2,938 ms
+in a fresh Activity with 2,000 stored rows. The host script began at
+1,287 ms in that fresh run. The release bound remains open. No change
+was made to the affected Pixel.
+
 The Android 15 emulator built from `ca7c9cc6` still missed the latency
 bound. With 200 stored rows and a confirmed deep-idle transition after the
 notice arrived, the preview was observed at 1,582 ms on resume. A fresh

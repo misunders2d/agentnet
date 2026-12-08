@@ -238,6 +238,9 @@ jobs:
           tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
           export AGENTNET_PLAYWRIGHT="$tooling/node_modules/playwright"
           export AGENTNET_CHROMIUM="$(node -p 'require(process.env.AGENTNET_PLAYWRIGHT).chromium.executablePath()')"
+          if [[ "$RUNNER_OS" == Linux && "$AGENTNET_RENDERED_RUN" =~ (TestImageViewerRendered|TestAndroidDeferredVideoRendered) ]]; then
+            command -v ffmpeg >/dev/null || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
+          fi
           go test -count="$AGENTNET_RENDERED_COUNT" -timeout 600s -v ./internal/ui -run "$AGENTNET_RENDERED_RUN"
       - name: rendered interaction recovery (2 of 2)
         if: ${{ !inputs.test_run && (!inputs.test_packages || contains(inputs.test_packages, './...') || contains(inputs.test_packages, 'internal/ui')) }}
