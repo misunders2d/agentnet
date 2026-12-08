@@ -88,7 +88,8 @@ func injectFaults(a *Agent) *faults {
 
 func tctx(t *testing.T) context.Context {
 	c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	t.Cleanup(cancel)
+	settle := watchDeadline(t, c) // stalldump_test.go
+	t.Cleanup(func() { settle(); cancel() })
 	return c
 }
 
