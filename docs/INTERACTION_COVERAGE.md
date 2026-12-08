@@ -719,6 +719,31 @@ local named Codex revision during an active turn while a newly shared topic file
 would block staging. A text edit goes to the exact turn independently of a
 context refresh.
 `TestEditFollowsUpCompletedRequest` exercises the direct worker path.
+MEL-906: a reply to an agent's answer with only a picture or file is a whole
+follow-up. [TDLib photo and file inputs](https://github.com/tdlib/td/blob/d18edaa2992e9caf2968d44b5fb8bec52ebd1e66/td/generate/scheme/td_api.tl#L6198-L6215) accept empty captions. AgentNet reuses its ordinary send rule for file-only payloads. `TestRequestFollowupFilesOnly`
+(queued run reads the picture's own bytes at its prompt path; a retry stays
+one job; a reply to that answer follows the chain to the original),
+`TestNativeRequestFollowupFilesOnly` (the same into a running native turn),
+`TestLiveRequestFollowupFilesOnlyLostResponse` (the Android journal's
+resubmission of consumed stage handles, with or without a link preview, is
+the same one follow-up; unknown or another send's handles of the same count,
+a replacement or missing preview handle and an altered attempt are refused
+with "send again"; concurrent exact replays while the first send holds its
+files answer with the first send's result, success or failure, and store one
+follow-up), `TestRequestFollowupReplayExact` (the follow-up's submitted
+request, attempt, ordered stage handles and preview handle are stored with it
+in one transaction, `followup_admissions`; only an exact replay is
+acknowledged, a late steer keeps its submitted attempt, a required file named
+like a preview is never dropped, and a row admitted before this binding
+accepts only the released byte-for-byte retry),
+`TestRequestFollowupFilesOriginalDirection` (the original's files are staged
+from its own row's direction, local or received, whichever device the
+correction came from; exact bytes),
+`TestRequestFollowupFilesOnlySelfHosted`, and the browser engine's DM
+(external agent check: file-only original, host decrypts the picture) and
+direct-history checks (sealed picture bytes, trimmed-once retry, chain)
+cover it. Failure words no longer name a send ID; the stopped bubble shows them as
+given and was not re-rendered for this change.
 Antigravity steers over ACP like Pi, Claude and Codex (docs/revival/M4.md);
 `TestAgyACP*` cover an edit reaching agy's running turn with one answer,
 a correction refused while agy waits, a lost process, permission denial and
@@ -6115,3 +6140,19 @@ cleared on sent, recover, cancel and Send now (`TestBrowserScheduledSendCore`,
 "stopped schedule says why: *"). Outbox page: Send now on a stopped row, refused
 (native) or returned stopped (browser), refreshes the compact row with the
 latest reason (`TestComposerScheduleDialogs`, DOM fixture; not rendered).
+
+
+## Android exact notification startup in standalone skins (MEL-911)
+
+Classic, Holonet and Zoom keep the existing startup catalog read and start
+the exact local notification lookup alongside it. The saved message text
+appears before the catalog resolves. The same view enters the chat once
+its context is ready. Switching to a second notification during startup
+does not reuse a first conversation's message even when both have the same ID.
+
+The Linux Chromium Android-host fixture held the overview response.
+At 390 px the exact stored preview appeared in 47–111 ms in each family
+with 100 and 1,000 rows. There was one view read per notification and
+no read acknowledgment before the chat opened. The foreground fixture
+also verifies that a stored arrival reaches the selected chat before focus,
+without waiting for the overview. Physical phone timing remains unverified.
