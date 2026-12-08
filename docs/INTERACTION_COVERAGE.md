@@ -5684,6 +5684,21 @@ Not run: WebKitGTK, WebView2 and Android WebView. A cold first view and a
 concurrent sync during the jump were not measured separately; the rail uses
 the timeline's existing jump.
 
+**Card height (MEL-891, owner 2026-12-03: "4-5 lines maybe").** The card's
+reply/snippet was meant to stop at three lines, but its classes paired
+`block` with an arbitrary `[display:-webkit-box]`; Tailwind emits `.block`
+after it, so `display:block` won and the clamp never applied (a 20-line reply
+showed whole). Fix reuses the `line-clamp-3` utility already used at `f288e251` in
+`Report.tsx` and `Settings.profile.tsx` (Tailwind's line-clamp sets
+`display:-webkit-box` itself). The card is now sender, a one-line title and at
+most three snippet lines ending in "…"; spoiler masking and the plain-text
+projection are unchanged and the full text stays in the DOM. The rail check adds
+a 25-line message and a 25-line reply. Before the fix (old packaged Comic) the
+card measured 39.2 text lines with `display:block`; after it, 5.2 lines in Comic
+and Office, 1440 px, normal and 10x (Linux Chromium; Office 10x from a
+standalone `node testdata/message_rail_rendered.cjs` run). A short card is not
+clipped. Not run: WebKitGTK (desktop app).
+
 ## Messages shared from another chat look like forwards (MEL-838)
 
 Reused flow: Telegram's forwarded message
