@@ -5,6 +5,7 @@ package client
 // queued behind whatever else the page or a wake was reading.
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
@@ -56,6 +57,12 @@ func (s *store) receivedKeys(msgs []ConversationMessage) (map[string]string, err
 func (s *store) pageFiles(in, out []string) (map[string][]FileInfo, map[string][]FileInfo, error) {
 	inFiles, outFiles := map[string][]FileInfo{}, map[string][]FileInfo{}
 	read := func(ids []string, query string, sent bool, into map[string][]FileInfo) error {
+		// A legacy self-thread can show the same ID twice. IN deduplicates
+		// within a batch; keep each ID in only one batch as well.
+		if len(ids) > 500 {
+			slices.Sort(ids)
+			ids = slices.Compact(ids)
+		}
 		for len(ids) > 0 {
 			chunk := ids[:min(len(ids), 500)]
 			ids = ids[len(chunk):]
