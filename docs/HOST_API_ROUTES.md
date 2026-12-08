@@ -426,9 +426,11 @@ sender must be running. Pending work dispatches at or after its deadline when
 connectivity and current chat information permit. Mobile process limits can
 delay it. No relay-side timer or closed-page browser execution is promised.
 
-A schedule's `detail` is a fixed, person-safe sentence from the host saying why
-it waits or stopped (never addresses, keys or request text). Show it for a
-`needs_review` record; an empty `detail` means no cause was recorded.
+On a schedule listed by `GET /api/schedules`, `detail` is a fixed,
+person-safe sentence from the host saying why it waits or stopped (never
+addresses, keys or request text). Show it for a `needs_review` record; an
+empty `detail` means no cause was recorded. Accepted-message rows
+(`retry_send`, `discard_send`, `hold_send`) are not covered by this rule.
 
 | Route | Platforms | Purpose | Request | Response |
 |---|---|---|---|---|
