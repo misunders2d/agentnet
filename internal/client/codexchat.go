@@ -731,6 +731,9 @@ func (a *Agent) deliverCodexChat(runCtx context.Context, j job, c CodexChat, pro
 	} else if edited {
 		return codexChatRow{}, &chatOutcome{edited: true}
 	}
+	if state, why := chatFilesRefusal(tx, j, "Codex Desktop chat"); state != "" {
+		return fail(state, why)
+	}
 	row.Edit = sql.NullString{String: edit, Valid: true}
 	if _, err = tx.Exec(`INSERT INTO codex_chat_deliveries(request,thread,file,home,client_id,engine_pid,engine_ticks,engine_exe,offset,content_sha,env,state,edit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		j.ID, row.Thread, row.File, row.Home, row.ClientID, row.EnginePID, row.EngineTicks, row.EngineExe, row.Offset, row.ContentSHA, row.Env, row.State, row.Edit); err != nil {

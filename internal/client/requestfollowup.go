@@ -389,19 +389,17 @@ func (a *Agent) requestFollowupParts(j job) (framing, quoted string, err error) 
 }
 
 func (a *Agent) requestFollowupFiles(ctx context.Context, j job) string {
-	ref, err := executionFollowup(a.store.db, j.ID)
-	if err != nil || ref == nil {
-		return ""
-	}
-	var original string
-	if a.store.db.QueryRow(`SELECT id FROM inbox WHERE coalesce(conv,'')=? AND (id=? OR lid=?) AND verified_by=? AND replica=0`, j.Conv, ref.ID, ref.ID, ref.Fingerprint).Scan(&original) != nil {
+	original, err := followupOriginalRow(a.store.db, j)
+	if err != nil || original.ID == "" {
 		return ""
 	}
 	var n int
-	if a.store.db.QueryRow(`SELECT count(*) FROM attachments WHERE message_id=?`, original).Scan(&n) != nil || n == 0 {
+	if a.store.db.QueryRow(`SELECT count(*) FROM `+attachmentTable(original.Local)+` WHERE message_id=?`, original.ID).Scan(&n) != nil || n == 0 {
 		return ""
 	}
-	j.ID, j.Attachments = original, n
+	// Staged from where requestFilesIn names them: a same-device original's
+	// are sent files (requestFiles reads j.Local).
+	j.ID, j.Local, j.Attachments = original.ID, original.Local, n
 	return "\nOriginal request's retained files (unavailable bytes must not be invented):\n" + a.requestFiles(ctx, j)
 }
 

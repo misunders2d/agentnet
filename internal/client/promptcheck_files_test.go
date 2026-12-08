@@ -124,6 +124,38 @@ func TestInputBoundaryFollowupOriginalFileChanged(t *testing.T) {
 // prompt gave it (here on the person's laptop): the boundary sees it. A
 // line's delivery state moving on alone does not.
 func TestInputBoundaryDeviceChainEdited(t *testing.T) {
+	deviceChainChange(t, envelope.Inner{Kind: envelope.KindMessage, Body: "LAPTOP_NOTE"}, "LAPTOP_NOTE_EDITED", nil, "a message of the reply chain changed", false)
+}
+
+// MEL-901 review: an edit inside a multiline line whose text looks like a
+// label ("choice [A]: keep") is a changed line, not a label change.
+func TestInputBoundaryDeviceChainMultilineBracketEdit(t *testing.T) {
+	deviceChainChange(t, envelope.Inner{Kind: envelope.KindMessage, Body: "LAPTOP_NOTE\nchoice [A]: keep"}, "LAPTOP_NOTE\nchoice [B]: keep", nil, "a message of the reply chain changed", false)
+}
+
+// MEL-901 review: an earlier task of the chain declined here changes its
+// execution state, which the prompt gives: stale.
+func TestInputBoundaryDeviceChainEarlierTaskDeclined(t *testing.T) {
+	deviceChainChange(t, envelope.Inner{Kind: envelope.KindTask, Body: "LAPTOP_TASK"}, "", func(a *Agent, note string) {
+		if _, err := a.Decline(tctx(t), note, "declined"); err != nil {
+			t.Fatal(err)
+		}
+	}, "a message of the reply chain changed", false)
+}
+
+// MEL-901 review: an attempt displaced while its chain also changed is
+// gone, never stale (which the last preparation would hand over).
+func TestInputBoundaryDeviceChainAttemptDisplaced(t *testing.T) {
+	deviceChainChange(t, envelope.Inner{Kind: envelope.KindMessage, Body: "LAPTOP_NOTE"}, "LAPTOP_NOTE_EDITED", nil, "", true)
+}
+
+// deviceChainChange gives a phone request whose reply chain runs through
+// note (from the person's laptop) and this device's answer, checks that the
+// answer's delivery state moving on is not stale, then revises note to
+// revised (if any), runs change (if any), displaces the attempt when
+// displaced, and wants the boundary's why, or gone.
+func deviceChainChange(t *testing.T, first envelope.Inner, revised string, change func(a *Agent, note string), why string, displaced bool) {
+	t.Helper()
 	w, phone, _, _ := historyCatchupFixture(t, 0)
 	a := w.bob
 	store := func(env envelope.Envelope) {
@@ -132,7 +164,7 @@ func TestInputBoundaryDeviceChainEdited(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	note := sealTo(t, w.alice, a, envelope.Inner{Kind: envelope.KindMessage, Body: "LAPTOP_NOTE"})
+	note := sealTo(t, w.alice, a, first)
 	store(note)
 	q1 := sealTo(t, phone, a, envelope.Inner{Kind: envelope.KindQuestion, Body: "PHONE_FIRST_TURN", ReplyTo: note.ID})
 	store(q1)
@@ -151,11 +183,11 @@ func TestInputBoundaryDeviceChainEdited(t *testing.T) {
 	j.run = a.newRun(j, false)
 	t.Cleanup(func() { _ = j.run.remove() })
 	prompt, err := a.promptWith(tctx(t), j, &Responder{}, "", promptLead{})
-	if err != nil || !strings.Contains(prompt, "LAPTOP_NOTE") {
+	if err != nil || !strings.Contains(prompt, first.Body) {
 		t.Fatalf("the prompt's chain (%v):\n%s", err, prompt)
 	}
 	if g, err := a.checkPromptInput(j, j.run.check); err != nil || g.why != "" || g.gone {
-		t.Fatalf("check before the edit: %+v, %v", g, err)
+		t.Fatalf("check before the change: %+v, %v", g, err)
 	}
 	// The answer's delivery state moving on changes no line: not stale.
 	if _, err := a.store.db.Exec(`UPDATE outbox SET state='delivered' WHERE id=?`, answer.ID); err != nil {
@@ -164,10 +196,40 @@ func TestInputBoundaryDeviceChainEdited(t *testing.T) {
 	if g, err := a.checkPromptInput(j, j.run.check); err != nil || g.why != "" || g.gone {
 		t.Fatalf("check after a delivery state change: %+v, %v", g, err)
 	}
-	rev, _ := json.Marshal(envelope.Revision{Rev: 1, Text: "LAPTOP_NOTE_EDITED"})
-	store(sealTo(t, w.alice, a, envelope.Inner{V: envelope.Version3, Kind: envelope.KindMessage, Sub: envelope.SubRevision, Body: string(rev),
-		Ref: &envelope.Ref{ID: note.ID, Fingerprint: w.alice.Self().Fingerprint()}}))
-	if g, err := a.checkPromptInput(j, j.run.check); err != nil || g.why != "a message of the reply chain changed" {
-		t.Fatalf("check after the edit: %+v, %v", g, err)
+	if revised != "" {
+		rev, _ := json.Marshal(envelope.Revision{Rev: 1, Text: revised})
+		store(sealTo(t, w.alice, a, envelope.Inner{V: envelope.Version3, Kind: first.Kind, Sub: envelope.SubRevision, Body: string(rev),
+			Ref: &envelope.Ref{ID: note.ID, Fingerprint: w.alice.Self().Fingerprint()}}))
 	}
+	if change != nil {
+		change(a, note.ID)
+	}
+	if displaced {
+		if _, err := a.store.db.Exec(`UPDATE inbox SET attempts=2 WHERE id=?`, j.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if g, err := a.checkPromptInput(j, j.run.check); err != nil || g.why != why || g.gone != displaced {
+		t.Fatalf("check after the change: %+v, %v (want why %q, gone %t)", g, err, why, displaced)
+	}
+}
+
+// MEL-901 review: a same-device request's own file is a sent one. A late
+// edit's warm native turn stages it as the original's file, from
+// sent_attachments, as the prompt names it.
+func TestNativeLateEditStagesLocalOriginalFile(t *testing.T) {
+	tw := warmedTurnWorld(t, "dm")
+	tw.asker = tw.host
+	id, path := askWithFile(t, tw, "own local request", "local-original.md")
+	pathAt(t, "locally authored request on the host", tw.st.prompt(), path)
+	var n int
+	if err := tw.host.store.db.QueryRow(`SELECT count(*) FROM sent_attachments WHERE message_id=?`, id).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("local request's sent file rows = %d: %v", n, err)
+	}
+	editAnswered(t, tw, id, "late local edit")
+	prompt := tw.st.prompt()
+	if !strings.Contains(prompt, "late local edit") || !strings.Contains(prompt, "Original request's retained files") {
+		t.Fatalf("no original file in the late local edit's prompt:\n%s", prompt)
+	}
+	pathAt(t, "the late local edit's original file", prompt, path)
 }

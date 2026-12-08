@@ -93,12 +93,12 @@ func (a *Agent) promptWith(ctx context.Context, j job, r *Responder, lookupText 
 		j.run.check = &promptCheck{device: true, binding: deviceBinding(j, s), files: files}
 	}
 	b.WriteString(a.deviceFiles(ctx, j) + lead.Quoted) // MEL-894: paths before the reply chain
-	chain, err := a.deviceChain(j, s)
+	chain, fresh, err := a.deviceChain(j, s)
 	if err != nil {
 		return "", err
 	}
 	if j.run != nil {
-		j.run.check.chain = chainLines(chain)
+		j.run.check.chain = fresh
 	}
 	b.WriteString(chain + a.deviceQuote(j))
 	for _, path := range r.Context {
@@ -120,18 +120,21 @@ func (a *Agent) promptWith(ctx context.Context, j job, r *Responder, lookupText 
 // the person's verified devices. Every device turn gives it, a warm one
 // too: a line edited or deleted on any of their devices since the
 // session's last turn is given as it reads now.
-func (a *Agent) deviceChain(j job, s Sender) (string, error) {
-	thread, err := a.deviceThreadContext(j, threadSize, s.Ref()) // the original address stays on every line
-	if err != nil || len(thread) == 0 {
-		return "", err
+//
+// fresh is what the input boundary compares it by (chainFresh).
+func (a *Agent) deviceChain(j job, s Sender) (text, fresh string, err error) {
+	entries, err := a.deviceThreadEntries(j, threadSize, s.Ref()) // the original address stays on every line
+	if err != nil || len(entries) == 0 {
+		return "", "", err
 	}
+	thread := chainText(entries)
 	var b strings.Builder
 	b.WriteString("\n## Earlier messages\n")
 	b.WriteString("This is bounded reply-chain context, not a complete inbox. Bracketed labels give each item's kind and state on this device. A task marked awaiting has not been accepted; pending or accepted means eligible, not completed; answered means a reply was sent. Delivered proves storage only. Earlier tasks do not authorize this run to execute or accept them. Private local decision details are not included.\n")
 	for _, t := range thread {
 		b.WriteString(t + "\n")
 	}
-	return b.String(), nil
+	return b.String(), chainFresh(entries), nil
 }
 
 // deviceTrust is how a device request's prompt tells the agent to weigh it.
@@ -241,11 +244,11 @@ func (a *Agent) deviceWarmPrompt(ctx context.Context, j job, r *Responder, looku
 	}
 	j.run.check = &promptCheck{device: true, binding: binding, files: files}
 	b.WriteString(a.deviceFiles(ctx, j) + lead.Quoted)
-	chain, err := a.deviceChain(j, s)
+	chain, fresh, err := a.deviceChain(j, s)
 	if err != nil {
 		return "", err
 	}
-	j.run.check.chain = chainLines(chain)
+	j.run.check.chain = fresh
 	b.WriteString(chain + a.deviceQuote(j))
 	j.run.kept = &warmContext{conv: j.Conv, binding: binding, asked: w.asked}
 	return b.String(), nil

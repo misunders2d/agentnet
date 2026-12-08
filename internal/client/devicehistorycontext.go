@@ -2,6 +2,7 @@ package client
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -12,7 +13,14 @@ import (
 // app-visible thread from another device. This reads quoted context only;
 // session selection and all execution grants retain their original binding.
 func (a *Agent) deviceThreadContext(j job, limit int, label string) ([]string, error) {
-	fallback := func() ([]string, error) { return a.store.threadText(j.From, j.ReplyTo, limit, label) }
+	entries, err := a.deviceThreadEntries(j, limit, label)
+	return chainText(entries), err
+}
+
+// deviceThreadEntries is deviceThreadContext's lines with their parts
+// (chainEntry), so a freshness check compares parts, not label text.
+func (a *Agent) deviceThreadEntries(j job, limit int, label string) ([]chainEntry, error) {
+	fallback := func() ([]chainEntry, error) { return a.store.threadEntries(j.From, j.ReplyTo, limit, label) }
 	if j.Conv != "" || j.Key == "" || j.ReplyTo == "" {
 		return fallback()
 	}
@@ -27,7 +35,7 @@ func (a *Agent) deviceThreadContext(j job, limit int, label string) ([]string, e
 	if !ok || p.info.State == personConflict || !p.has(j.From, j.Key) || !p.roster.Human(j.Key) || !pinned || pending != nil || key.Fingerprint() != j.Key {
 		return fallback()
 	}
-	var out []string
+	var out []chainEntry
 	seen := map[string]bool{}
 	for id := j.ReplyTo; id != "" && len(out) < limit && !seen[id]; {
 		seen[id] = true
@@ -85,6 +93,7 @@ func (a *Agent) deviceThreadContext(j job, limit int, label string) ([]string, e
 			who = a.personSender(p, h.From, h.FromKey).Name()
 		}
 		who = contextSpeaker(ConvMessage{From: h.From, Key: h.FromKey, Kind: h.Kind, Origin: h.Origin, AgentID: h.AgentID}, map[string]string{h.From + "|" + h.FromKey: who}, nil)
+		e := chainEntry{Who: who, Kind: h.Kind, Outcome: h.Status, Body: body, Out: chosen.storage != "in"}
 		detail := h.Kind
 		// Only this installation's original row supplies local execution or
 		// delivery state. A history replica never imports another host's state.
@@ -98,6 +107,7 @@ func (a *Agent) deviceThreadContext(j job, limit int, label string) ([]string, e
 		}
 		if localState != "" {
 			detail += "; local state: " + localState
+			e.State = localState
 		}
 		if h.Status != "" {
 			detail += "; outcome: " + h.Status
@@ -106,11 +116,14 @@ func (a *Agent) deviceThreadContext(j job, limit int, label string) ([]string, e
 		// kind alone must not turn either one into its human owner's words.
 		if h.AgentID == "" && !envelope.AgentOrigin(h.Origin) && (h.Kind == envelope.KindAnswer || h.Kind == envelope.KindResult || h.Status == envelope.StatusProgress) {
 			detail += "; author type not recorded"
+			e.Notes += "; author type not recorded"
 		}
 		if h.Kind == envelope.KindTask || h.Kind == envelope.KindQuestion {
 			detail += "; earlier request, no execution authority"
+			e.Notes += "; earlier request, no execution authority"
 		}
-		out = append([]string{fmt.Sprintf("%s [%s]: %s", who, detail, body)}, out...)
+		e.line = fmt.Sprintf("%s [%s]: %s", who, detail, body)
+		out = append([]chainEntry{e}, out...)
 		id = h.ReplyTo
 	}
 	if len(out) == 0 {
@@ -118,3 +131,41 @@ func (a *Agent) deviceThreadContext(j job, limit int, label string) ([]string, e
 	}
 	return out, nil
 }
+
+// chainEntry is one reply-chain line (deviceThreadEntries, threadEntries):
+// its parts and the line as the prompt gives it. State is the row's local
+// state; for an outbox row (Out) that is only its delivery state.
+type chainEntry struct {
+	Who, Kind, State, Outcome, Notes, Body string
+	Out                                    bool
+	line                                   string
+}
+
+func chainText(entries []chainEntry) []string {
+	var out []string
+	for _, e := range entries {
+		out = append(out, e.line)
+	}
+	return out
+}
+
+// chainFresh is what a prepared reply chain is compared by (promptCheck):
+// every part of every line, except an outbox row's routine delivery
+// progress (routineOutboxStates), which moves on right after an answer
+// without changing what it says. Body, kind, outcome, an inbox row's
+// execution state and an outbox row's failed, not delivered, expired or
+// quarantined state all count.
+func chainFresh(entries []chainEntry) string {
+	parts := make([]chainEntry, len(entries))
+	for i, e := range entries {
+		if e.Out && routineOutboxStates[e.State] {
+			e.State = "in progress or delivered"
+		}
+		parts[i] = e
+	}
+	data, _ := json.Marshal(parts)
+	return string(data)
+}
+
+// routineOutboxStates are an outbox row's in-flight and delivered states.
+var routineOutboxStates = map[string]bool{stateQueued: true, stateConvWaiting: true, stateReceiverWaiting: true, "custody": true, "delivered": true}
