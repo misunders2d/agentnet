@@ -348,3 +348,42 @@ func TestNativeRequestFollowupFilesOnly(t *testing.T) {
 		t.Fatalf("accepted picture-only correction repeated: %v %v", found, err)
 	}
 }
+
+// MEL-906, self-hosted (the reported case: the owner replying to the agent
+// on his own computer): a picture-only follow-up's retry under the same
+// send ID is the same one, a reply to its answer follows the chain, and a
+// blank request with no stored files is still not a request.
+func TestRequestFollowupFilesOnlySelfHosted(t *testing.T) {
+	a, parent, ref := nativeFollowupFixture(t)
+	path := filepath.Join(t.TempDir(), "pasted-picture.png")
+	if err := os.WriteFile(path, []byte("\x89PNG\r\n\x1a\nown screenshot"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	x := RequestFollowup{Conv: parent.Conv, Ref: ref, ID: protocol.NewID(), Files: []OutgoingFile{{Path: path}}}
+	if _, err := a.QueueRequestFollowup(tctx(t), x); err != nil {
+		t.Fatal("a self-hosted picture-only follow-up was refused:", err)
+	}
+	if note, err := a.QueueRequestFollowup(tctx(t), x); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("self-hosted retry must be the same follow-up", note, err)
+	}
+	if note, err := a.QueueRequestFollowup(tctx(t), RequestFollowup{Conv: x.Conv, Ref: x.Ref, ID: x.ID, Retained: 1}); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("self-hosted lost-response retry must be the same follow-up", note, err)
+	}
+	chained := RequestFollowup{Conv: parent.Conv, Ref: envelope.Ref{ID: x.ID, Fingerprint: ref.Fingerprint}, ID: protocol.NewID(), Body: "Crop it tighter"}
+	if _, err := a.QueueRequestFollowup(tctx(t), chained); err != nil {
+		t.Fatal("a reply to the answer of a self-hosted picture-only follow-up was refused:", err)
+	}
+	if marker, err := storedRequestFollowup(a.store.db, "in", chained.ID); err != nil || marker == nil || marker.Ref != ref {
+		t.Fatal("the chained follow-up is not bound to the original request", marker, err)
+	}
+	// Without its stored files, the same blank follow-up is no request.
+	if _, err := a.store.db.Exec(`DELETE FROM sent_attachments WHERE message_id IN (SELECT id FROM outbox WHERE lid=? UNION SELECT id FROM inbox WHERE lid=?)`, x.ID, x.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.db.Exec(`DELETE FROM attachments WHERE message_id IN (SELECT id FROM inbox WHERE lid=?)`, x.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.QueueRequestFollowup(tctx(t), RequestFollowup{Conv: parent.Conv, Ref: chained.Ref, ID: protocol.NewID(), Body: "Again"}); err == nil || !strings.Contains(err.Error(), "unavailable") {
+		t.Fatal("a blank request without stored files must stay refused", err)
+	}
+}
