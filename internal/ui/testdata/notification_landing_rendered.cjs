@@ -9,6 +9,7 @@ const conv='a'.repeat(64),other='b'.repeat(64),target='c'.repeat(32),missing='d'
 const at='2026-10-20T12:00:00Z',me={person:'1'.repeat(32),label:'Tester',address:'tester/laptop',state:'self'},peer={person:'2'.repeat(32),label:'Casey',address:'casey/desktop',state:'pinned',devices:[]};
 const statusWorkload=process.env.AGENTNET_STATUS_POPUPS==='1';
 const editable='1'.repeat(32);
+const direct='8'.repeat(32);
 let fixture,bundle,browser;
 function reset(count=120){
  const message=(id,body,extra={})=>({id,lid:id,dir:'in',from:peer.address,kind:'message',body,at,unread:true,actions:[],reactions:[],...extra});
@@ -16,7 +17,9 @@ function reset(count=120){
  messages.splice(statusWorkload?messages.length:50,0,message(target,'Exact notified message',{topic}));
  if(statusWorkload)messages.push(message(editable,'Original editable message',{topic,dir:'out',from:me.address,unread:false,can:['edit'],revision:1}));
  const view=(id,messages)=>({id,created:at,kind:'dm',peer,mine:true,role:'member',members:[me,peer],agents:[],guests:[],frozen:'',messages,topics:id===conv?[{id:topic,conv,title:'Invoices',last:'Exact notified message',last_at:at,count:messages.length,unread:messages.length,state:'active',pending:false,review:0,running:0}]:[]});
- fixture={views:{[conv]:view(conv,messages),[other]:view(other,[message('9'.repeat(32),'Other chat context')])},requests:[],events:new Set(),held:[],holdOverview:false,holdDM:false,seq:1,uploads:0};
+ fixture={views:{[conv]:view(conv,messages),[other]:view(other,[message('9'.repeat(32),'Other chat context')])},
+  thread:{id:direct,peer:peer.address,key:{pinned:'fixture-peer-key'},messages:[message(direct,'Exact notified device thread')]},
+  requests:[],events:new Set(),held:[],holdOverview:false,holdDM:false,seq:1,uploads:0};
  fixture.overview={version:'fictional',seq:1,topic_list:true,me:{address:me.address,fingerprint:'own'},person:me,persons:true,agents:true,files:{max_count:8,max_file:1048576,max_message:2097152},controls:false,role:'person',people:[peer],review:[],links:[],reminders:[],threads:[],dms:[conv,other].map(id=>({id,created:at,peer,kind:'dm',role:'member',count:fixture.views[id].messages.length,title:id===conv?'Invoices':'Other chat',last:id===conv?'Exact notified message':'Other chat context',last_at:at,unread:1,held:0,waiting:0,guests:0})),directory:{current:true,members:[{address:me.address,presence:'connected'},{address:peer.address,presence:'connected'}]},quarantine:[],needs_you:[],held:[],agent_devices:[]};
 }
 const json=(res,value)=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
@@ -38,6 +41,7 @@ const server=http.createServer(async(req,res)=>{
   fixture.requests.push({path:p,api,body,at:Date.now()});
   if(api==='/api/overview'){if(fixture.holdOverview)await new Promise(resolve=>fixture.held.push(resolve));json(res,fixture.overview);return;}
   if(api==='/api/dm'){if(fixture.holdDM)await new Promise(resolve=>fixture.held.push(resolve));json(res,fixture.views[url.searchParams.get('id')]);return;}
+  if(api==='/api/thread'&&url.searchParams.get('id')===direct){json(res,fixture.thread);return;}
   if(api==='/api/message/edit'&&statusWorkload){
    const allowed=await new Promise(resolve=>{fixture.edit={body,resolve};});
    if(!allowed){res.writeHead(409,{'Content-Type':'text/plain'});res.end('Invented edit refusal');return;}
@@ -117,5 +121,46 @@ async function visibleTarget(page,id){
   if(evidence)await page.screenshot({path:path.join(evidence,'notification-landing-'+width+'.png')});
   console.log(JSON.stringify({flow:'production hash -> Comic exact cold/cached -> missing -> restart catch-up',width,cachedFrameMs:cachedMs,cachedBeforeRelease,source:!!bundle,pageTitle:await page.title(),pageErrors:errors,result:'PASS'}));
   await context.close();for(const res of fixture.events)res.end();
+ }
+ for(const count of [100,1000]){
+  reset(count);
+  fixture.overview.dms=fixture.overview.dms.filter(chat=>chat.id===other);
+  const history=fixture.views[conv].messages.filter(message=>message.id!==target);
+  fixture.views[other].messages.unshift(...history.map(({topic,...message})=>({...message,unread:false})));
+  fixture.thread.messages.unshift(...history.map(({topic,...message})=>({...message,unread:false})));
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:'reduce'});
+  const errors=[];page.on('pageerror',error=>errors.push(error.message));
+  await page.addInitScript(()=>{
+   let visible=true;const listeners=new Set();
+   window.__agentnetPlatform='android';
+   window.__agentnetAndroid={visible:()=>visible,onVisibility(fn){listeners.add(fn);return()=>listeners.delete(fn);},legacyDrafts:async()=>({drafts:[]})};
+   window.fixtureVisibility=value=>{visible=value;for(const fn of listeners)fn(value);};
+  });
+  await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  fixture.holdOverview=true;
+  const coldStart=Date.now();
+  await page.goto(origin+'/#msg='+direct+'&dir=in&workspace=default');
+  await visibleTarget(page,direct);
+  const coldMs=Date.now()-coldStart;
+  assert(fixture.holdOverview,'a cold Android direct alert does not wait for the overview');
+  assert.equal(fixture.requests.filter(r=>r.api==='/api/dm').length,0,'the alert does not scan unrelated chats');
+  release();
+  await page.getByRole('button',{name:'Back to chats',exact:true}).click();
+  await page.locator('[data-part=chat-row]').filter({hasText:'Casey'}).first().click();
+  await visibleTarget(page,'9'.repeat(32));
+  await page.evaluate(()=>{document.hasFocus=()=>false;window.fixtureVisibility(false);});
+  fixture.views[other].messages.push({id:missing,lid:missing,dir:'in',from:peer.address,kind:'message',body:'Arrived while Android was hidden',at,unread:true,actions:[],reactions:[]});
+  fixture.holdOverview=true;
+  push('restart');
+  const foregroundStart=Date.now();
+  await page.evaluate(()=>window.fixtureVisibility(true));
+  await visibleTarget(page,missing);
+  const foregroundMs=Date.now()-foregroundStart;
+  assert(fixture.holdOverview,'foreground chat becomes visible while the overview is held');
+  assert(!fixture.requests.filter(r=>r.api==='/api/act').some(r=>r.body?.ids?.includes(missing)),'an unfocused catch-up does not mark the arrival read');
+  assert(coldMs<1100&&foregroundMs<1100,JSON.stringify({coldMs,foregroundMs}));
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({flow:'Android host fixture: exact direct alert and launcher resume before focus',count,coldMs,foregroundMs,result:'PASS'}));
+  release();await page.close();for(const res of fixture.events)res.end();
  }
 }finally{release();fixture?.edit?.resolve(false);if(browser)await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -5741,10 +5741,10 @@ per-event signature. Tests: `TestRelayAttachmentDriveAlertReachesAdminsOnly`,
 `TestRelayStorageAlertNotifiesOnceAndStaysCleared`,
 `TestBrowserDeviceAdminNotice` (engine part). Not rendered-tested per skin.
 
-## MEL-911: notification tap for a direct message
+## MEL-911: Android notification and foreground catch-up
 
 Reused flow: Telegram Android `PushListenerController` at
-`7606ec2c479e52973bb7f6bee76ce30dfa925370` lines 1522–1528 handles a push by
+`7606ec2c479e52973bb7f6bee76ce30dfa925370` lines 1487–1488 handles a push by
 waking the affected account from its local state, and Telegram's documented
 update recovery fills only the gap it needs. AgentNet's phone already stores
 the message before it notifies: `showDueAlerts` commits, then the notice
@@ -5755,8 +5755,14 @@ Before this change, its tap waited for the overview, read every chat in
 order, and only then read the exact thread. Now the tap reads the exact
 thread first, by the stored message id. The chat scan remains the fallback
 for older notices of conversation messages. A known device thread still
-never reads a chat. The target, its direction and deduplication are
-unchanged. No new route, fragment key or timer was added.
+never reads a chat. If the thread arrives during that fallback, the next
+content change coalesces one more exact read without repeating the scan.
+
+Returning from the launcher refreshes the selected stored chat even before
+WebView focus arrives. After a stream drop, the first recovery read starts
+immediately. The overview and the current chat load in parallel, as in the
+normal change path. Marking messages read still requires the visible focused
+view. This uses the existing native visibility callback and recovery backoff.
 
 Measured locally on December 8 with synthetic data:
 - Phone core with a real relay (`mobile/core`): after a notice, the exact
@@ -5780,9 +5786,14 @@ Measured locally on December 8 with synthetic data:
   `TestRemoteNeedsHumanCardRendered` load routes without conv against real
   local servers.
 
-Not covered: physical Android timings for notification display, app open,
-first visible message, cold launch and backlog. The page check also found
-two paths that were not changed. After a stream drop while hidden, recovery
-holds the open chat behind a full overview reload. If the page is unfocused
-when it becomes visible, the hidden-change refresh waits for focus or the
-next push. Neither has evidence from a device yet.
+- The rendered Android host fixture in Chromium at 390 px uses histories
+  of 100 and 1,000 messages. With the overview held, the exact cold device
+  notification became visible at 508 and 540 ms. Returning after a stream
+  restart with delayed focus showed the new chat row at 25 and 39 ms. It
+  recorded no acknowledgement for the unfocused arrival. A parallel local
+  packaged run reached 1,158 ms on cold entry while foreground took 32 ms.
+- The Store regression delivers a thread during the held legacy scan. One
+  exact retry finds it without another scan.
+
+Still unverified on the physical phone: the cause and reproduction of the
+reported 40–60 second delay, real Android launch and notification timing.
