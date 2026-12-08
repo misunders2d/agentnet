@@ -37,7 +37,7 @@ class UpdaterInstrumentation : Instrumentation() {
         phase("on-start-before")
         val result = Bundle()
         try {
-            check(mode in setOf("install", "snapshot", "network", "cleanup", "interrupt", "notifications", "notifications-denied", "indicators-video", "latency")) { "Unknown fixture operation." }
+            check(mode in setOf("install", "snapshot", "network", "cleanup", "interrupt", "notifications", "notifications-back", "notifications-denied", "indicators-video", "latency")) { "Unknown fixture operation." }
             check((mode != "latency" && !mode.startsWith("notifications") && mode != "indicators-video") || ownedFixture) {
                 "This mode requires the explicitly owned disposable fixture runner."
             }
@@ -54,9 +54,7 @@ class UpdaterInstrumentation : Instrumentation() {
                 finish(Activity.RESULT_OK,result); return
             }
             phase("activity-start-before")
-            val launch = Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (mode == "notifications") launch.setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val activity = startActivitySync(launch) as MainActivity
+            val activity = startActivitySync(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
             phase("activity-start-after")
             phase("idle-before")
             waitForIdleSync()
@@ -184,6 +182,7 @@ class UpdaterInstrumentation : Instrumentation() {
     private fun checkNotifications(activity: MainActivity, denied: Boolean, result: Bundle) {
         val app = targetContext.applicationContext as AgentNetApp
         val host = app.host
+        val cycleScreen = mode != "notifications-back"
         // Disposable preferences exercise the actual consent implementation,
         // without changing an Android permission or starting a live service.
         val consentPreferences = targetContext.getSharedPreferences("notification-consent-fixture", 0)
@@ -293,7 +292,7 @@ class UpdaterInstrumentation : Instrumentation() {
             var retainedView: WebView? = null
             if (Build.VERSION.SDK_INT >= 31) {
                 var page: WebView? = null
-                waitFor("Launcher WebView did not finish loading") {
+                waitFor("Root activity WebView did not finish loading") {
                     runOnMainSync {
                         page = (webField.get(activity) as? WebView)?.takeIf {
                             it.progress == 100 && !it.url.isNullOrEmpty() && !it.url.orEmpty().contains("?t=")
@@ -308,17 +307,13 @@ class UpdaterInstrumentation : Instrumentation() {
                         window.agentnetNativeBack = () => { window.agentnetNativeBack = back; return false; };
                     })()
                 """.trimIndent())
-                runOnMainSync {
-                    check(activity.isTaskRoot) { "Back fixture must start at the launcher root" }
-                    @Suppress("DEPRECATION")
-                    activity.onBackPressed()
-                }
-                waitFor("Launcher root Back did not background the existing WebView") {
+                var root = false
+                runOnMainSync { root = activity.isTaskRoot }
+                check(root) { "Back fixture must start at the task root" }
+                sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                waitFor("Root Back did not background the existing WebView") {
                     var backgrounded = false
-                    runOnMainSync {
-                        check(!activity.isFinishing && !activity.isDestroyed) { "Launcher root Back finished the activity" }
-                        backgrounded = view.visibility == android.view.View.INVISIBLE
-                    }
+                    runOnMainSync { backgrounded = !activity.isFinishing && !activity.isDestroyed && view.visibility == android.view.View.INVISIBLE }
                     backgrounded
                 }
                 retainedView = view
@@ -327,9 +322,9 @@ class UpdaterInstrumentation : Instrumentation() {
             }
             emit(routes[1])
             waitFor("Background OK notification missing") { active().size == 2 && currentEmissions() }
-            uiAutomation.executeShellCommand("input keyevent 223").close()
+            if (cycleScreen) uiAutomation.executeShellCommand("input keyevent 223").close()
             emit(routes[2])
-            waitFor("Screen-off message/reminder route missing") { active().size == 3 && currentEmissions() }
+            waitFor("Background message/reminder route missing") { active().size == 3 && currentEmissions() }
             check(active().all { entry ->
                 val metadata = checkNotNull(entry.notification.extras.getString(NOTICE_METADATA_EXTRA))
                 !metadata.contains("Fixture sender") && !metadata.contains("preview") &&
@@ -340,7 +335,7 @@ class UpdaterInstrumentation : Instrumentation() {
             check(active().all { it.notification.publicVersion.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString() == "AgentNet" })
             check(active().all { !it.notification.publicVersion.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("fixture preview") })
             check(active().all { it.notification.visibility == android.app.Notification.VISIBILITY_PRIVATE })
-            uiAutomation.executeShellCommand("input keyevent 224").close()
+            if (cycleScreen) uiAutomation.executeShellCommand("input keyevent 224").close()
             val target = active().single { it.tag == WebPolicy.notificationDestination(workspace, routes[2]) }
             target.notification.contentIntent.send()
             waitFor("Notification tap lost exact destination") {
@@ -350,6 +345,11 @@ class UpdaterInstrumentation : Instrumentation() {
             }
             retainedView?.let { view ->
                 runOnMainSync { check(webField.get(activity) === view) { "Notification recreated the backgrounded WebView" } }
+            }
+            if (mode == "notifications-back") {
+                check(retainedView != null) { "The root Back fixture requires Android 12 or later" }
+                result.putString("stream", "PASS Android root Back and notification re-entry retained the WebView.\n")
+                return
             }
             dismissCurrent(routes[0])
             waitFor("Reading exact chat did not dismiss its notification") { active().none { it.tag == WebPolicy.notificationDestination(workspace, routes[0]) } }
@@ -475,7 +475,7 @@ class UpdaterInstrumentation : Instrumentation() {
             check(active().isEmpty()) { "Empty snapshot or badge projection reannounced fixture activity" }
             result.putString("stream", "PASS Android OS notification boundary: foreground/dedup, background OK, screen-off message/reminder route, private content, exact tap/read dismissal, positive pending-cancel/unread/second-cancel/new-arrival, settled same-total badges, retained metadata, stale/current exact-instance controls, fresh-memory startup snapshot and dismissed/empty no-reannouncement checks. Snapshot seam only; real-core reopen is tested separately. No physical-phone or relay delivery claim.\n")
         } finally {
-            uiAutomation.executeShellCommand("input keyevent 224").close()
+            if (cycleScreen) uiAutomation.executeShellCommand("input keyevent 224").close()
             runOnMainSync {
                 // Exact fixture cleanup is not conditional-cancel evidence.
                 tags.forEach { tag -> manager.cancel(tag, 0); pendingTags().remove(tag); latestInstances().remove(tag) }

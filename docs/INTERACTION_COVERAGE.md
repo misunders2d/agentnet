@@ -6052,12 +6052,14 @@ WebView and the notification's real intent. Both fixture packages, the port
 mapping and all seeded data were removed. Process-cold startup and the
 reported overnight delay remain unmeasured on this phone.
 
-At the launcher root, Back now delegates to Android after the current
-page declines it. On Android 12 and later the system backgrounds the task
-and keeps the existing WebView available for the next notification.
-The notification instrumentation exercises this Back path before opening
-another notification and checks that the same WebView resumes.
+After the current page declines Back, AgentNet asks Android 12 and later
+to background a root task, including one opened by a notification.
+Android's own Back fallback only backgrounds roots launched from Home.
+The notification instrumentation sends a Back key before opening another
+notification and checks that the same WebView resumes.
+The focused `notifications-back` mode passed on the Android 15 emulator.
 [Android 12 Back behavior](https://developer.android.com/about/versions/12/behavior-changes-all#back-press)
+[Android 15 root task check](https://android.googlesource.com/platform/frameworks/base/+/android-15.0.0_r1/services/core/java/com/android/server/wm/ActivityClientController.java#1748)
 
 The Android 15 emulator built from `ca7c9cc6` still missed the latency
 bound. With 200 stored rows and a confirmed deep-idle transition after the
