@@ -486,6 +486,10 @@ async function handle(req) {
     }
     return { v: await engine.api("/api/dm/send", { conv: req.conv, body: req.body || "", files, preview_file }) };
   }
+  case "requestFollowup": { // a reply to an agent's answer (a correction), with files as the page gives them
+    const files = (req.files || []).map((f) => { const bytes = new Uint8Array(Buffer.from(f.b64, "base64")); return { name: f.name, size: bytes.length, bytes }; });
+    return { v: await engine.api("/api/request/followup", { conv: req.conv, ref: req.ref, id: req.id, body: req.body || "", files }) };
+  }
   case "holdUploads": { // uploads wait for releaseUploads; the start of one is awaited by sendFilesLater
     const orig = engine.uploadBlob.bind(engine);
     held = {};
