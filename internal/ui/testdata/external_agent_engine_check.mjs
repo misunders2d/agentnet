@@ -158,6 +158,29 @@ async function world() {
   const wrongTarget = await w.receive(await w.from(c, a, output), a);
   check((await a.store.get('held', wrongTarget)).reason === 'invalid', 'matching request ID must still bind exact target host key');
   await a.store.write([{ s: 'outbox', k: request.id, v: ownRequest }]);
+  // MEL-906 in a DM: the original is itself a file-only task. A picture-only
+  // reply continues it with the picture's own bytes at the host; a padded
+  // retry stays one; a reply to that follow-up's answer follows the chain.
+  {
+    const pic = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 9]), ref = { id: request.lid, fingerprint: a.fp }, picID = id();
+    await w.caps(c, [wire.CapEnv2, wire.CapPerson, wire.CapAgentIdentity, wire.CapExternalParticipation, wire.CapRequestFollowup]);
+    await refuses(() => a.queueRequestFollowup({ conv: w.conv, ref, id: id(), body: ' ', files: [] }), /Write a message or add a file/);
+    const note = await a.queueRequestFollowup({ conv: w.conv, ref, id: picID, body: ' \n', files: [{ name: 'pasted-picture.png', size: pic.length, bytes: pic }] });
+    await w.drain(c);
+    const hostOf = async (lid) => (await c.store.all('inbox')).filter((r) => r.lid === lid), hostCopies = await hostOf(picID), hostCopy = hostCopies[0];
+    check(note.includes('queued') && hostCopies.length === 1 && hostCopy?.followup?.id === request.lid && hostCopy.followup.fingerprint === a.fp && hostCopy.body === '' && hostCopy.pid === invite.pid && hostCopy.kind === 'task', 'picture-only follow-up to a file-only task reaches the exact host bound to it');
+    check(wire.hex((await c.openFile(hostCopy.id, 0, 'in')).bytes) === wire.hex(pic), 'the host decrypts the picture\'s own bytes');
+    const sealed = (await a.store.get('outbox', picID))?.envelope;
+    check((await a.queueRequestFollowup({ conv: w.conv, ref, id: picID, body: '', files: [{ name: 'pasted-picture.png', size: pic.length, bytes: pic }] })).includes('already queued') && (await a.store.get('outbox', picID))?.envelope === sealed, 'picture-only retry stays one follow-up');
+    const chainID = id(), chainRef = { id: picID, fingerprint: a.fp };
+    check((await a.queueRequestFollowup({ conv: w.conv, ref: chainRef, id: chainID, body: '  Crop it tighter ', files: [] })).includes('queued'), 'a reply to the picture-only follow-up\'s answer is accepted');
+    await w.drain(c);
+    const chainedCopies = await hostOf(chainID), chained = chainedCopies[0];
+    check(chainedCopies.length === 1 && chained?.followup?.id === request.lid && chained.body === 'Crop it tighter' && chained.pid === invite.pid, 'the chained reply is bound to the original request');
+    check((await a.queueRequestFollowup({ conv: w.conv, ref: chainRef, id: chainID, body: 'Crop it tighter', files: [] })).includes('already queued'), 'a differently padded retry stays one follow-up');
+    await w.drain(c);
+    check((await hostOf(picID)).length === 1 && (await hostOf(chainID)).length === 1, 'retries reach the host once');
+  }
   await refuses(() => a.askAgent({ pid: invite.pid, body: 'too many', files: Array(9).fill({ name: 'x', size: 0, bytes: new Uint8Array() }) }), /at most 8/);
   await refuses(() => a.askAgent({ pid: invite.pid, body: 'false size', files: [{ name: 'oversize', size: 0, bytes: new Uint8Array(wire.BrowserMaxFile + 1) }] }), /larger than/);
   const follow = await b.askAgent({ pid: invite.pid, body: 'follow up' });
