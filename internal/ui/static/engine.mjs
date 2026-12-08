@@ -4356,7 +4356,9 @@ export class Engine {
 
   async queueRequestFollowup({conv="",ref,id,body,attempt=0,files=[],preview_file}) {
     if(!Number.isSafeInteger(attempt)||attempt<0)throw Error("A correction needs a safe current attempt.");
-    if(!wire.validID(id)||!String(body||"").trim())throw Error("Write a correction and retain its send ID.");
+    if(!wire.validID(id))throw Error("Write a correction and retain its send ID.");
+    // MEL-906: a picture or file on its own is a whole message, as askAgent allows.
+    if(wire.blank(String(body||""))&&!files.length)throw Error("Write a message or add a file first.");
     ref=wire.parseFollowup(ref);checkFiles(files);files=withYouTubePreview(files,preview_file);
     const checks=[];let r=await this.followupOriginal(conv,ref,checks);
     const replyTo=conv?r.item.lid:r.item.id;
