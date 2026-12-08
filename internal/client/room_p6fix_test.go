@@ -497,8 +497,8 @@ func TestP6FixOutsideAdmissionAndRemovalRights(t *testing.T) {
 }
 
 func TestP6FixLocalAndNestedHarnessUseRealCLI(t *testing.T) {
+	stub := installAgentStub(t) // skips on Windows before the CLI build below
 	bin := agentnetCLI(t)
-	stub := installAgentStub(t)
 	w, _, packet, _ := groupTurnsFixture(t)
 	conv := packet.State.Conv
 	rootScript := filepath.Join(t.TempDir(), "root.sh")
