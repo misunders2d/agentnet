@@ -426,6 +426,10 @@ sender must be running. Pending work dispatches at or after its deadline when
 connectivity and current chat information permit. Mobile process limits can
 delay it. No relay-side timer or closed-page browser execution is promised.
 
+A schedule's `detail` is a fixed, person-safe sentence from the host saying why
+it waits or stopped (never addresses, keys or request text). Show it for a
+`needs_review` record; an empty `detail` means no cause was recorded.
+
 | Route | Platforms | Purpose | Request | Response |
 |---|---|---|---|---|
 | `GET /api/schedules` | D B | List this device's schedules, optionally for one exact conversation. | Optional `conv`; `all=1` includes terminal records, absent/0 lists active records | `ScheduledSend[]` |

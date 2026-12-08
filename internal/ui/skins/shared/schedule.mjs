@@ -5,6 +5,8 @@ import {scheduleSaves} from './schedule-saves.mjs';
 
 const states=Object.freeze({pending:'Pending',dispatching:'Preparing to send',sent:'Queued to send',cancelled:'Cancelled',needs_review:'Needs review'});
 const mutable=row=>row.state==='pending'||row.state==='needs_review';
+// The host's own safe words for why it stopped (MEL-908); older rows have none.
+const reviewReason=row=>typeof row.detail==='string'&&row.detail?row.detail:'The chat, audience or attachments need review before sending.';
 const androidFiles='Scheduling attachments is unavailable on Android until its file bridge is qualified.';
 const zone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
 const freezeAudience=a=>Object.freeze({...a,persons:Object.freeze([...(a.persons||[])]),pids:Object.freeze([...(a.pids||[])])});
@@ -254,7 +256,7 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
       detail.append(para(original.body||'Attachment message'),para(original.topic?topicText(original.topic,original.conv):'Main flow'),para(audienceText(original.audience||{},original.conv)));
       for(const file of original.files||[])detail.append(para(file.name));
       if(original.timezone&&original.timezone!==zone())detail.append(para('Saved timezone: '+original.timezone));
-      if(original.state==='needs_review')detail.append(para('The chat, audience or attachments need review before sending.'));
+      if(original.state==='needs_review')detail.append(para(reviewReason(original)));
       if(mutable(original)){
         if(editing)paintEdit(original,detail);
         else detail.append(button('Edit schedule',()=>{editing=true;editBody=original.body;editTime=localScheduleTime(new Date(original.due));removeFiles=false;review=null;approved=undefined;paint();},busy),button('Send now',()=>void action(()=>host.api('/api/schedule/send_now',{id:original.id,rev:original.rev})),busy),button('Cancel schedule',()=>void action(()=>host.api('/api/schedule/cancel',{id:original.id,rev:original.rev})),busy));
@@ -285,7 +287,7 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
       const recipients=node('details','',{className:'an-schedule-recipients'});recipients.append(node('summary','Recipients'),para(audienceText(row.audience||{},conv)));
       if(row.timezone&&row.timezone!==zone())recipients.append(para('Saved timezone: '+row.timezone));
       article.append(recipients);
-      if(row.state==='needs_review')article.append(para('The chat, audience or attachments need review before sending.'));
+      if(row.state==='needs_review')article.append(para(reviewReason(row)));
       if(row.state==='dispatching')article.append(para('Preparing to send. Delivery is confirmed separately.'));
       if(mutable(row)){
         if(selected?.id===row.id)paintEdit(selected,article);

@@ -529,7 +529,7 @@ func (a *Agent) saveScheduled(id string, rev int64, in ScheduledSendInput) (Sche
 		s.ID = id
 		s.Rev = rev + 1
 		var result sql.Result
-		result, err = a.store.db.Exec(`UPDATE scheduled_sends SET conv=?,topic=?,body=?,reply_to=?,quote=?,due_at=?,timezone=?,rev=rev+1,state='pending',audience=?,files=?,detail='',updated_at=? WHERE id=? AND rev=? AND state IN ('pending','needs_review')`, s.Conv, s.Topic, s.Body, s.ReplyTo, s.Quote, s.Due.UnixNano(), s.Timezone, audience, string(files), now, id, rev)
+		result, err = a.store.db.Exec(`UPDATE scheduled_sends SET conv=?,topic=?,body=?,reply_to=?,quote=?,due_at=?,timezone=?,rev=rev+1,state='pending',audience=?,files=?,detail='',diagnostic='',updated_at=? WHERE id=? AND rev=? AND state IN ('pending','needs_review')`, s.Conv, s.Topic, s.Body, s.ReplyTo, s.Quote, s.Due.UnixNano(), s.Timezone, audience, string(files), now, id, rev)
 		if err == nil {
 			n, _ := result.RowsAffected()
 			if n != 1 {
@@ -544,7 +544,7 @@ func (a *Agent) saveScheduled(id string, rev int64, in ScheduledSendInput) (Sche
 	return s, nil
 }
 func (a *Agent) CancelScheduledSend(id string, rev int64) (ScheduledSend, error) {
-	result, err := a.store.db.Exec(`UPDATE scheduled_sends SET state='cancelled',rev=rev+1,detail='',updated_at=? WHERE id=? AND rev=? AND state IN ('pending','needs_review')`, time.Now().UnixNano(), id, rev)
+	result, err := a.store.db.Exec(`UPDATE scheduled_sends SET state='cancelled',rev=rev+1,detail='',diagnostic='',updated_at=? WHERE id=? AND rev=? AND state IN ('pending','needs_review')`, time.Now().UnixNano(), id, rev)
 	if err != nil {
 		return ScheduledSend{}, err
 	}
@@ -566,7 +566,7 @@ func (a *Agent) SendScheduledNow(ctx context.Context, id string, rev int64) (Sch
 		return ScheduledSend{}, err
 	}
 	defer release()
-	result, err := a.store.db.Exec(`UPDATE scheduled_sends SET state='pending',due_at=?,rev=rev+1,detail='',updated_at=? WHERE id=? AND rev=? AND state IN ('pending','needs_review')`, time.Now().UnixNano(), time.Now().UnixNano(), id, rev)
+	result, err := a.store.db.Exec(`UPDATE scheduled_sends SET state='pending',due_at=?,rev=rev+1,detail='',diagnostic='',updated_at=? WHERE id=? AND rev=? AND state IN ('pending','needs_review')`, time.Now().UnixNano(), time.Now().UnixNano(), id, rev)
 	if err != nil {
 		return ScheduledSend{}, err
 	}
@@ -788,7 +788,7 @@ func (a *Agent) dispatchScheduledLocked(ctx context.Context, id string, stored *
 			if scheduledWait(e) {
 				return fail(ScheduledPending, "Waiting for current chat information or connectivity.", e)
 			}
-			return fail(ScheduledNeedsReview, "The request could not be queued safely.", e)
+			return fail(ScheduledNeedsReview, scheduledRefusal("The request could not be queued safely.", e), e)
 		}
 		dispatchCtx = WithHumanSendGroup(dispatchCtx, ask.SendGroup)
 	}
@@ -836,7 +836,7 @@ func (a *Agent) settleDispatch(s ScheduledSend, err error) (ScheduledSend, error
 		if scheduledWait(err) {
 			return a.dispatchFail(s, ScheduledPending, "Waiting for current chat information or connectivity.", err)
 		}
-		return a.dispatchFail(s, ScheduledNeedsReview, "The message could not be queued safely. Review the schedule.", err)
+		return a.dispatchFail(s, ScheduledNeedsReview, scheduledRefusal("The message could not be queued safely. Review the schedule.", err), err)
 	}
 	out, _, err := a.ScheduledSend(s.ID)
 	return out, err
@@ -845,9 +845,11 @@ func (a *Agent) settleDispatch(s ScheduledSend, err error) (ScheduledSend, error
 // dispatchFail leaves s waiting or stopped with its words, unless another
 // change (a Discard, a Hold, a newer attempt) already moved it on.
 func (a *Agent) dispatchFail(s ScheduledSend, state, detail string, cause error) (ScheduledSend, error) {
-	diagnostic := ""
+	// Every row keeps its bounded technical cause privately (never in JSON),
+	// so a stopped schedule stays diagnosable on this device (MEL-908).
+	words, diagnostic := queuedSendWords(state, detail, cause)
 	if s.Immediate {
-		detail, diagnostic = queuedSendWords(state, detail, cause)
+		detail = words
 	}
 	result, e := a.store.db.Exec(`UPDATE scheduled_sends SET state=?,detail=?,diagnostic=?,updated_at=? WHERE id=? AND rev=? AND state='dispatching'`, state, detail, diagnostic, time.Now().UnixNano(), s.ID, s.Rev)
 	if e != nil {
@@ -862,6 +864,31 @@ func (a *Agent) dispatchFail(s ScheduledSend, state, detail string, cause error)
 		return out, e
 	}
 	return out, cause
+}
+
+// errNoPeerDevice: a DM turn none of the other member's devices can get
+// (SendConv); typed so a stopped schedule can say so.
+var errNoPeerDevice = errors.New("not sent: no device of the other member can get a copy")
+
+// scheduledRefusal names why a schedule stopped, in safe words a person can
+// act on: a fixed sentence per known cause, never addresses, fingerprints or
+// request text (those stay in the private diagnostic). Like TDLib's
+// messageSendingStateFailed, the stopped message carries its cause; generic
+// is what an unknown cause still says (MEL-908).
+func scheduledRefusal(generic string, cause error) string {
+	var changed *KeyChangedError
+	var update *NeedsUpdateError
+	switch {
+	case errors.As(cause, &changed):
+		return "A recipient's security key changed. Verify it with them and trust it, then review the schedule."
+	case errors.Is(cause, errPersonConflict):
+		return "The other person's identity record conflicts with the one kept here. Resolve it, then review the schedule."
+	case errors.Is(cause, errNoPeerDevice):
+		return "No device of the other person can receive this message now. Review the schedule."
+	case errors.As(cause, &update):
+		return "A recipient's app needs an update first. Review the schedule."
+	}
+	return generic
 }
 
 func scheduledWait(err error) bool {
