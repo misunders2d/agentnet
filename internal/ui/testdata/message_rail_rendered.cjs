@@ -21,6 +21,9 @@ const special=[
  '<img src=x onerror="window.railXss=1"> literal markup stays text',
  null, // deleted
  '', // attachment only
+ // MEL-891: a 25-line message and a 25-line reply keep the card about five lines tall.
+ Array.from({length:25},(_,j)=>'Long harbor log line '+(j+1)+' with enough words to wrap inside the card').join('\n'),
+ Array.from({length:25},(_,j)=>'Long reply line '+(j+1)+' with enough words to wrap inside the card').join('\n'),
 ];
 const words=['Harbor schedule','Dock inventory','Crane maintenance','Ferry timetable','Pier lighting','Cargo manifest','Tide report','Berth plan'];
 function dmMessages(count,people){
@@ -156,6 +159,21 @@ async function since(page,type,act,cond,arg){
    assert(second.includes('<img src=x onerror')&&await page.evaluate(()=>window.railXss===undefined),'markup is literal text: '+second);
    await page.keyboard.press('ArrowDown');assert((await text()).includes('Deleted message'),'deleted message titled');
    await page.keyboard.press('ArrowDown');assert((await text()).includes('berth-plan.pdf'),'attachment-only titled by its file');
+   // Card size: the snippet is clamped to 3 lines (title 1 line, sender 1 line), the full text stays in the DOM.
+   const size=()=>card.evaluate(c=>{const s=c.lastElementChild,lh=parseFloat(getComputedStyle(s).lineHeight),cs=getComputedStyle(c);
+    return {lh,snippet:s.getBoundingClientRect().height,clipped:s.scrollHeight>s.clientHeight+1,text:s.textContent,display:getComputedStyle(s).display,
+     lines:(c.clientHeight-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom))/lh};});
+   await page.keyboard.press('Home');const short=await size();
+   assert(!short.clipped&&short.snippet<=short.lh*3+1,'short card unclamped: '+JSON.stringify(short));
+   for(let k=0;k<4;k++)await page.keyboard.press('ArrowDown');
+   const long=await size();
+   assert(long.text.includes('Long reply line 25'),'reply text kept, only clipped visually: '+long.text.slice(-60));
+   assert(long.clipped&&long.snippet<=long.lh*3+1&&long.lines<=5.5,'long reply card stays about 5 lines: '+JSON.stringify({...long,text:undefined}));
+   await page.keyboard.press('ArrowDown');const longOwn=await size();
+   assert((await text()).includes('Long reply line 1')&&longOwn.lines<=5.5,'long message card stays about 5 lines: '+JSON.stringify({...longOwn,text:undefined}));
+   if(evidence&&history==='normal')await page.screenshot({path:path.join(evidence,'rail-'+skin+'-'+width+'-long.png')});
+   Object.assign(row,{longCardLines:Math.round(long.lines*10)/10});
+   await page.keyboard.press('Home');for(let k=0;k<3;k++)await page.keyboard.press('ArrowDown');
    await page.keyboard.press('Escape');await card.waitFor({state:'detached'});
    await page.keyboard.press('End');
    row.enterMs=await since(page,'keydown',()=>page.keyboard.press('Enter'),id=>{const s=document.querySelector('#skin').shadowRoot,el=s.querySelector('[data-mid="'+id+'"]');if(!el)return false;const b=s.querySelector('[data-part=timeline]').parentElement.getBoundingClientRect(),r=el.getBoundingClientRect();return r.bottom>b.top&&r.top<b.bottom;},hex(count));

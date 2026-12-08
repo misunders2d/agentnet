@@ -228,7 +228,8 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
             </span>
             <span className="block truncate text-[14px] font-semibold leading-5 text-ink">{shown.title}</span>
             {shown.snippet && (
-              <span className="mt-1 block text-[14px] leading-5 text-text-2 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:3] overflow-hidden [overflow-wrap:anywhere]">
+              // line-clamp-3 sets display:-webkit-box itself; a separate `block` class sorts after it and undoes the clamp (MEL-891).
+              <span className="mt-1 line-clamp-3 text-[14px] leading-5 text-text-2 [overflow-wrap:anywhere]">
                 {shown.by && <span className="font-semibold">{shown.by}: </span>}{shown.snippet}
               </span>
             )}
