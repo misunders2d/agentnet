@@ -130,7 +130,7 @@ function AssignmentForm({ m, ctx, onDone, onSending, targetKey, setTargetKey, in
     <p className="text-[14px] text-muted">You send a new task in a new topic of your {MY_AGENTS} room. The selected agent replies there, using that computer’s usual permissions.</p>
     <details className="rounded-xl bg-surface p-3 stroke" open>
       <summary className="cursor-pointer font-semibold">Message from {whoWrote(m, ctx).name}</summary>
-      <div className="mt-2 max-h-48 overflow-auto"><Markdown text={locked.current ? sourceText.current : shownText(m)} /></div>
+      <div className="mt-2 max-h-48 overflow-auto"><Markdown text={locked.current ? sourceText.current : shownText(m)} interactiveLinks={false} /></div>
     </details>
     <fieldset disabled={busy || locked.current} className="space-y-3">
       <label className="block font-semibold">Your agent

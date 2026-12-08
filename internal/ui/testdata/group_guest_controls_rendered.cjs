@@ -149,7 +149,8 @@ if(variant==='long-links'){
  fixture.thread.messages.push({id:'long-links',lid:'long-links',from:'brin/desktop',dir:'in',kind:'message',body:fixture.linkBody,at:'2026-10-05T10:02:00Z'});
  // MEL-895 review: a mention hides its nested picture link; a destination with literal spoiler markers.
  fixture.edgeBody='[@Brin ![pic](https://img.example/secret.png)](agentnet:person/brin) see [edge](https://edge.example/a||b||c)';
- fixture.thread.messages.push({id:'link-edge',lid:'link-edge',from:'brin/desktop',dir:'in',kind:'message',body:fixture.edgeBody,at:'2026-10-05T10:03:00Z'});
+ fixture.thread.messages.push({id:'link-edge',lid:'link-edge',from:fixture.overview.me.address,dir:'out',kind:'message',body:fixture.edgeBody,can:['delete'],at:'2026-10-05T10:03:00Z'});
+ fixture.thread.messages.push({id:'nested-link',lid:'nested-link',from:'brin/desktop',dir:'in',kind:'message',body:'[![inner](https://links.example/inner)](https://links.example/outer)',at:'2026-10-05T10:04:00Z'});
  fixture.overview.group_invitations=[];
 }
 if(variant==='reactions'){
@@ -1215,6 +1216,14 @@ if(process.env.AGENTNET_LONG_LINK_REGRESSION==='1'){
    await edge.locator('[data-message-bubble] a[href="'+href+'"]').first().click({button:'right'});await linkMenu.waitFor();
    assert((await linkMenu.innerText()).includes(href),'Direct menu shows the same exact address');await page.keyboard.press('Escape');await linkMenu.waitFor({state:'hidden'});
   }
+  await copyItems(edge);
+  const deleteAction=width===390?page.getByRole('dialog').getByRole('button',{name:'Delete…',exact:true}):page.getByRole('menuitem',{name:'Delete…',exact:true});
+  await deleteAction.click();
+  const confirmation=page.getByRole('alertdialog',{name:'Delete this message?'});
+  await confirmation.waitFor();
+  assert.equal(await confirmation.locator('a[href]').count(),0,'Confirmation text offers neither a hidden link nor a fabricated URL');
+  await page.keyboard.press('Escape');
+  await confirmation.waitFor({state:'hidden'});
   let selectingCheck=null;
   // MEL-895 review: a real (trusted) touch hold on a link opens its menu and never the link; a short tap still opens it.
   if(width===390){
@@ -1237,6 +1246,16 @@ if(process.env.AGENTNET_LONG_LINK_REGRESSION==='1'){
     assert.equal((await opened())-before,1,'A short real tap opens the link');assert.deepEqual(await page.evaluate(()=>window.opened.at(-1)),{href:url,prevented:false});assert.equal(await linkMenu.count(),0,'A tap opens no menu');}
    {const before=await opened();await touch(first,{hold:700,move:30});await page.waitForTimeout(300);
     report.movedMenu=await linkMenu.count();assert.equal(report.movedMenu,0,'A hold that moves opens no link menu');assert.equal((await opened())-before,0,'A moved hold opens nothing');}
+   const inner=page.locator('[data-mid="nested-link"] a[href="https://links.example/inner"]');
+   await touch(inner);
+   await page.waitForFunction(()=>window.opened.at(-1)?.href==='https://links.example/inner');
+   const nestedBefore=await opened();
+   await touch(inner,{hold:700});
+   await linkMenu.waitFor();
+   assert.equal(await linkMenu.count(),1,'Only the nearest link owns the hold');
+   assert.equal(await opened(),nestedBefore,'Releasing the hold does not navigate');
+   await linkMenu.getByRole('menuitem',{name:'Open link',exact:true}).click();
+   assert.equal(await page.evaluate(()=>window.opened.at(-1)?.href),'https://links.example/inner','Open link matches a short tap on the same target');
    // Rows without their own gestures (selecting, read-only "what they saw") keep the link's hold; checked last.
    selectingCheck=async()=>{const actions=message.getByRole('button',{name:'Message actions',exact:true});await actions.focus();await actions.press('Enter');
     await page.getByRole('dialog').getByRole('button',{name:'Select',exact:true}).click();await page.getByRole('dialog').waitFor({state:'hidden'});

@@ -7,7 +7,7 @@
 // long-pressed link. Copying puts the exact address on the clipboard, never
 // the shortened label; opening is the link's own click, so every existing
 // rule for where and how a link opens stays as it is.
-import { useContext, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { IconCopy, IconExternalLink } from "@tabler/icons-react";
 import { StoreContext } from "../context";
@@ -20,6 +20,7 @@ import { useLongPress } from "./Message.press";
 const safeHref = /^(https?:\/\/|mailto:)/i;
 export const portableHref = /^agentnet:\/\/open#realm=[0-9a-f]{32}&(?:conv=[0-9a-f]{64}&topic=(?:main|[0-9a-f]{32})|thread=[0-9a-f]{32})$/;
 export const sourceHref = /^agentnet:message\/([0-9a-f]{32})(?:\?conv=([0-9a-f]{64}))?$/;
+export const InteractiveMarkdownLinks = createContext(true);
 /** webLink: an address Markdown shows as an ordinary link (web, mail or a portable AgentNet link). */
 export const webLink = (href: string) => portableHref.test(href) || safeHref.test(href);
 export const imageLink = (href: string) => safeHref.test(href) && !hasSpoilerPlaceholder(href);
@@ -64,6 +65,7 @@ export function Link({ href, title, label, portable, className, children }: {
   href: string; title?: string; label?: string; portable?: boolean; className: string; children: ReactNode;
 }) {
   const store = useContext(StoreContext), owned = useContext(OwnedContext);
+  const interactive = useContext(InteractiveMarkdownLinks);
   const anchor = useRef<HTMLAnchorElement>(null);
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const press = useLongPress(owned?.root ?? null);
@@ -78,7 +80,7 @@ export function Link({ href, title, label, portable, className, children }: {
   };
   const hold = {
     onPointerDown: (event: PointerEvent<HTMLAnchorElement>) => {
-      if (event.pointerType !== "touch" || !event.isPrimary) return;
+      if (event.pointerType !== "touch" || !event.isPrimary || (event.target as Element).closest("a") !== event.currentTarget) return;
       const point = { x: event.clientX, y: event.clientY };
       press.start(event, () => setAt(point));
     },
@@ -86,6 +88,7 @@ export function Link({ href, title, label, portable, className, children }: {
     onPointerUp: () => { press.stop(); },
     onPointerCancel: () => { press.stop(); },
   };
+  if (!interactive) return <>{children}</>;
   return <>
     <a ref={anchor} href={href} target={portable ? undefined : "_blank"} rel="noopener noreferrer" title={title} aria-label={label} data-message-link
       className={className} {...(store && owned ? { onContextMenu: context, ...hold } : {})}>{children}</a>

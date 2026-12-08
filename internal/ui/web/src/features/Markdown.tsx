@@ -8,7 +8,7 @@ import { parseCollective } from '../collective-mentions.mjs';
 import { type Token, type Tokens } from "marked";
 import { createContext, Fragment, memo, useContext, useMemo, useState, type ReactNode } from "react";
 import { hasSpoilerPlaceholder, hiddenText, markdownInlineTokens, markdownText, markdownTokens, shortLinkLabel, spoilerFallback } from "../linkText";
-import { imageLink, Link, portableHref, sourceHref, webLink } from "./Message.links";
+import { imageLink, InteractiveMarkdownLinks, Link, portableHref, sourceHref, webLink } from "./Message.links";
 
 export type MentionKind = "person" | "guest" | "agent" | "collective";
 export type RenderMention = (kind: MentionKind, id: string, name: string) => ReactNode;
@@ -18,7 +18,8 @@ export const MessageLinks = createContext<((id: string, conv?: string) => void) 
 
 function SourceLink({id, conv, children}: {id: string; conv?: string; children: ReactNode}) {
   const open = useContext(MessageLinks);
-  return open ? <button type="button" className="font-medium underline underline-offset-2" onClick={() => open(id, conv)}>{children}</button> : children;
+  const interactive = useContext(InteractiveMarkdownLinks);
+  return open && interactive ? <button type="button" className="font-medium underline underline-offset-2" onClick={() => open(id, conv)}>{children}</button> : children;
 }
 
 const decode = (text: string) => markdownText(spoilerFallback(text));
@@ -43,15 +44,17 @@ function Spoiler({ text, mention }: { text: string; mention?: RenderMention }) {
 }
 
 /** Markdown renders text; tail (a message's time) sits at the end of its last line when that line is text. */
-export const Markdown = memo(function Markdown({ text, mention, tail, className = "", spoilers = "mask" }: { text: string; mention?: RenderMention; tail?: ReactNode; className?: string; spoilers?: "mask" | "reveal" | "literal" }) {
+export const Markdown = memo(function Markdown({ text, mention, tail, className = "", spoilers = "mask", interactiveLinks = true }: { text: string; mention?: RenderMention; tail?: ReactNode; className?: string; spoilers?: "mask" | "reveal" | "literal"; interactiveLinks?: boolean }) {
   const tokens = useMemo(() => markdownTokens(text, spoilers).filter((t) => t.type !== "space" && t.type !== "def"), [text, spoilers]);
   const end = tokens[tokens.length - 1];
   const inlineEnd = !!end && ["paragraph", "text", "heading", "html"].includes(end.type);
   return (
-    <div className={"min-w-0 break-words [overflow-wrap:anywhere] [&>*+*]:mt-2 " + className}>
-      {tokens.map((t, i) => <Fragment key={i}>{block(t as Tokens.Generic, mention, inlineEnd && i === tokens.length - 1 ? tail : undefined)}</Fragment>)}
-      {tail && !inlineEnd && <div className="flow-root">{tail}</div>}
-    </div>
+    <InteractiveMarkdownLinks.Provider value={interactiveLinks}>
+      <div className={"min-w-0 break-words [overflow-wrap:anywhere] [&>*+*]:mt-2 " + className}>
+        {tokens.map((t, i) => <Fragment key={i}>{block(t as Tokens.Generic, mention, inlineEnd && i === tokens.length - 1 ? tail : undefined)}</Fragment>)}
+        {tail && !inlineEnd && <div className="flow-root">{tail}</div>}
+      </div>
+    </InteractiveMarkdownLinks.Provider>
   );
 });
 

@@ -229,7 +229,7 @@ export function DeleteMessage({ open, onOpenChange, m, ctx }: { open: boolean; o
   return (
     <Confirm open={open} onOpenChange={onOpenChange} title="Delete this message?" ok="Delete"
       onOk={() => void store.run((a) => a.retract(controlRef(m, ctx)), "Message deleted")}>
-      <div className="line-clamp-4 rounded-xl bg-surface px-3 py-2 text-ink stroke">{shownText(m) ? <Markdown text={shownText(m)} /> : "(files only)"}</div>
+      <div className="line-clamp-4 rounded-xl bg-surface px-3 py-2 text-ink stroke">{shownText(m) ? <Markdown text={shownText(m)} interactiveLinks={false} /> : "(files only)"}</div>
       <p>It’s removed here and on devices that can read deletions. Anyone who already read it, saved its files or gave it to an agent keeps what they have.</p>
       {isRequest(m) && <p>What was sent to the agent stays on record under Details.</p>}
     </Confirm>

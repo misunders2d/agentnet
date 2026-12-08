@@ -6051,3 +6051,10 @@ suppresses the following click), and iOS Safari (no `contextmenu` on
 long-press; its native link menu stays). Absent: the plain-text Classic and
 Zoom skins in agentnet-skins draw their own links and do not have this menu;
 adding it there is agentnet-skins work.
+
+The final link check also covers masked confirmations and a nested link.
+Delete and assignment previews render the link labels as text. A touch
+hold belongs to the anchor that a short tap would activate. Comic and
+Office passed the rendered checks at 1280 and 390 px. The trusted touch
+probe found one menu, zero navigation on release, and the exact inner
+address when choosing Open link.
