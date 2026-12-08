@@ -182,6 +182,22 @@ func TestLiveRequestFollowupFilesOnlyLostResponse(t *testing.T) {
 	if note, err := pb.RequestFollowup(concurrent); err != nil || !strings.Contains(note, "already queued") {
 		t.Fatal("a later replay:", note, err)
 	}
+	eventually("the concurrent follow-up at alice, once", func() bool {
+		v, e := pa.DM(conv)
+		if e != nil {
+			return false
+		}
+		n := 0
+		for _, m := range v.Messages {
+			if m.LID == concurrent.ID {
+				n++
+			}
+		}
+		if n > 1 {
+			t.Fatalf("the concurrent follow-up arrived %d times", n)
+		}
+		return n == 1
+	})
 	// The first send fails while a replay waits: the replay reports that
 	// failure, never a false acknowledgement or a second send.
 	gate, release = make(chan struct{}), make(chan struct{})
@@ -194,8 +210,8 @@ func TestLiveRequestFollowupFilesOnlyLostResponse(t *testing.T) {
 	eventually("the replay waiting on the failing send", waiting(failing.ID, 1))
 	close(release)
 	first, second := <-answers, <-answers
-	if first.err == nil || second.err == nil {
-		t.Fatalf("a failed follow-up was acknowledged: %+v %+v", first, second)
+	if first.err == nil || second.err == nil || first.err.Error() != second.err.Error() || strings.Contains(second.err.Error(), "no longer with AgentNet") {
+		t.Fatalf("the waiting replay did not report the first send's failure: %+v %+v", first, second)
 	}
 	// A retry that hands the same bytes over again stays one follow-up too.
 	retry := d

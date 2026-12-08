@@ -550,3 +550,30 @@ func TestRequestFollowupFilesOriginalDirection(t *testing.T) {
 		stagedBytes(t, w.bob, job{ID: id, Conv: conv, Kind: envelope.KindQuestion, Local: true}, src)
 	})
 }
+
+// Two callers admit the same follow-up at once: whichever stores it first,
+// the other is its retry (ErrSendAlreadyKept re-checks the stored row), and
+// one follow-up is stored.
+func TestRequestFollowupConcurrentSameSend(t *testing.T) {
+	a, parent, ref := nativeFollowupFixture(t)
+	path := filepath.Join(t.TempDir(), "picture.png")
+	if err := os.WriteFile(path, []byte("\x89PNG\r\n\x1a\nsame bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for round := 0; round < 8; round++ {
+		x := RequestFollowup{Conv: parent.Conv, Ref: ref, ID: protocol.NewID(), Body: "Once", Files: []OutgoingFile{{Path: path}}, Stages: []string{protocol.NewID()}}
+		errs := make(chan error, 2)
+		for i := 0; i < 2; i++ {
+			go func() { _, err := a.QueueRequestFollowup(tctx(t), x); errs <- err }()
+		}
+		for i := 0; i < 2; i++ {
+			if err := <-errs; err != nil {
+				t.Fatalf("round %d: %v", round, err)
+			}
+		}
+		var n int
+		if err := a.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE lid=? AND replica=0`, x.ID).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("round %d: %d follow-ups stored: %v", round, n, err)
+		}
+	}
+}
