@@ -34,6 +34,8 @@ fixture.many=()=>{view={...view,messages:Array.from({length:400},(_,i)=>msg(i+1)
 fixture.editable=async()=>{Object.assign(view.messages.at(-1),{dir:'out',from:'alice/laptop',can:['react','edit','delete']});await store.refreshOpen();};
 fixture.clear=async()=>{view.messages=[];await store.refreshOpen();};
 fixture.snapshot=()=>structuredClone(view);
+// MEL-900: pushed changes during a press. append adds a new message; drop removes one; typing is a change with no new content.
+fixture.append=()=>{view.messages.push(msg(view.messages.length+1));fixture.emit();};fixture.drop=id=>{view.messages=view.messages.filter(m=>m.id!==id);fixture.emit();};
 function App(){const[topics,setTopics]=React.useState(false);const dm=useStore(store,s=>s.dm);const ctx={conv,dm,overview,canReply:true,names:{}};const toasts=useStore(store,s=>s.toasts);return <>{unreadContract||keyboardContract?<div className="flex h-full flex-col">{keyboardContract&&<button id="before-log">Before messages</button>}<Timeline ctx={ctx} messages={dm.messages} readVisit={contractVisit} selected={null} onSelect={()=>{}} empty={null}/>{keyboardContract&&<form data-conv={conv}><textarea aria-label="Fixture composer"/></form>}</div>:dm.messages.map(m=><MessageView key={m.id} m={m} ctx={ctx} all={dm.messages}/>)}<>{popupContract&&<><button onClick={()=>setTopics(true)}>Open all topics fixture</button><AllTopics open={topics} onOpenChange={setTopics} peer="bob/laptop" conv={conv} agent="Bob" flat={{topics:[],loading:false,failed:"",canSelect:()=>true,detail:()=>"",choose:()=>{},change:async()=>undefined}}/></>}</><div aria-live="polite">{toasts.map(t=><p key={t.id}>{t.text}</p>)}</div></>}
 createRoot(app).render(<OwnedContext.Provider value={{root,app,portals}}><StoreContext.Provider value={store}><App/></StoreContext.Provider></OwnedContext.Provider>);
 `;
@@ -134,6 +136,37 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
    const captures=async()=>{const result=await cdp.send('Runtime.evaluate',{expression:'document.getElementById("root")'});return(await cdp.send('DOMDebugger.getEventListeners',{objectId:result.result.objectId})).listeners.filter(l=>l.type==='click'&&l.useCapture).length;};
    const baseline=await captures();await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});await page.getByRole('dialog').waitFor();assert.equal(await captures(),baseline+1,'opening gesture guard missing');await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});assert.equal(await captures(),baseline,'cancel leaked click capture');await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).tap();await page.getByRole('dialog').waitFor({state:'detached'});
    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});await page.getByRole('dialog').waitFor();assert.equal(await captures(),baseline+1);await page.evaluate(()=>fixture.clear());await row.waitFor({state:'detached'});assert.equal(await captures(),baseline,'unmount leaked click capture');await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});assert.equal(await page.evaluate(()=>fixture.calls.filter(c=>c.b!==undefined).length),0);reports.push({cancelRemovesCapture:true,unmountRemovesCapture:true});await context.close();
+  }
+  if(!process.env.INTERACTION_BASELINE){
+   // MEL-900: a pushed change (a new message, a typing/presence change) during a long-press
+   // never replaces the held message: same node, its sheet opens, its action targets it.
+   // Genuine removal of the held message cancels the press; nothing opens and nothing runs.
+   const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,reducedMotion:'reduce'}),page=await context.newPage();page.on('pageerror',e=>errors.push(String(e)));await page.goto('http://127.0.0.1:'+server.address().port);
+   const cdp=await context.newCDPSession(page),rows=page.locator('[data-mid]');await rows.last().waitFor();
+   const press=async id=>{const bubble=page.locator('[data-mid="'+id+'"] [data-message-bubble]');await bubble.scrollIntoViewIfNeeded();const b=await bubble.boundingBox(),point={x:Math.round(b.x+20),y:Math.round(b.y+Math.min(20,b.height/2))};
+    await page.evaluate(id=>{fixture.heldNode=document.querySelector('[data-mid="'+id+'"] [data-message-bubble]');fixture.heldRow=fixture.heldNode.closest('[data-mid]');},id);
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});return point;};
+   const held=(await rows.nth(-2).getAttribute('data-mid')),before=await rows.count();
+   // The push starts on the press's own pointerdown, so it lands while the finger is down without a driver round trip.
+   await page.evaluate(()=>window.addEventListener('pointerdown',()=>{fixture.pushedAt=performance.now();fixture.append();fixture.emit();},{capture:true,once:true}));
+   await press(held);
+   await page.waitForFunction(n=>document.querySelectorAll('[data-mid]').length===n+1,before,{timeout:1000});
+   const during=await page.evaluate(({id})=>({ms:performance.now()-fixture.pushedAt,sameNode:fixture.heldNode.isConnected&&document.querySelector('[data-mid="'+id+'"] [data-message-bubble]')===fixture.heldNode,sameRow:fixture.heldRow.isConnected,openedBeforeRedraw:!!document.querySelector('[role=dialog]')}),{id:held});
+   assert(during.sameNode&&during.sameRow,'MEL-900: a pushed redraw replaced the held message during the press: '+JSON.stringify(during));
+   await page.getByRole('dialog').waitFor({timeout:1000});
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await page.waitForTimeout(30);
+   const afterRelease=await page.evaluate(id=>({sameNode:document.querySelector('[data-mid="'+id+'"] [data-message-bubble]')===fixture.heldNode,open:document.querySelectorAll('[role=dialog]').length,writes:fixture.calls.filter(c=>c.b!==undefined).length}),held);
+   assert(afterRelease.sameNode,'MEL-900: held message replaced by the time of release');assert.equal(afterRelease.open,1,'MEL-900: held press did not open its actions after a push');assert.equal(afterRelease.writes,0,'MEL-900: opening release invoked an action');
+   await page.waitForTimeout(450);await page.getByRole('dialog').getByRole('button',{name:'Mark unread from here',exact:true}).tap();await page.waitForFunction(()=>fixture.calls.some(c=>c.p==='/api/act'&&c.b?.do==='unread'));
+   const acted=await page.evaluate(()=>fixture.calls.find(c=>c.p==='/api/act'&&c.b?.do==='unread').b.id);assert.equal(acted,held,'MEL-900: the action after a pushed redraw targeted another message');
+   await page.getByRole('dialog').waitFor({state:'detached'}).catch(()=>{});
+   // Genuine removal: the held message itself is gone before the hold completes.
+   const gone=await rows.nth(-5).getAttribute('data-mid'),writesBefore=await page.evaluate(()=>fixture.calls.filter(c=>c.b!==undefined).length);
+   await press(gone);await page.evaluate(id=>fixture.drop(id),gone);await page.locator('[data-mid="'+gone+'"]').waitFor({state:'detached',timeout:1000});
+   await page.waitForTimeout(400);const removed={dialog:await page.getByRole('dialog').count(),writes:await page.evaluate(()=>fixture.calls.filter(c=>c.b!==undefined).length)-writesBefore};
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await page.waitForTimeout(30);removed.afterRelease=await page.getByRole('dialog').count();
+   assert.equal(removed.dialog,0,'MEL-900: a removed message still opened actions');assert.equal(removed.afterRelease,0);assert.equal(removed.writes,0,'MEL-900: removal during a press ran an action');
+   const evidence={mel900:{held,pushToRedrawMs:Math.round(during.ms),during,afterRelease,actedOn:acted,removed:{id:gone,...removed}}};reports.push(evidence);console.log(JSON.stringify(evidence));await context.close();
   }
   const editTimings=[];const page=await browser.newPage({viewport:{width:1440,height:900}});page.on('pageerror',e=>errors.push(String(e)));await page.goto('http://127.0.0.1:'+server.address().port);await page.evaluate(()=>fixture.editable());const row=page.locator('[data-mid]').last();
   const edit=async()=>{await row.scrollIntoViewIfNeeded();await row.hover();await row.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Edit',exact:true}).click();return row.getByRole('textbox',{name:'New text',exact:true});};
