@@ -145,7 +145,7 @@ function span(t: Tokens.Generic, mention?: RenderMention): ReactNode {
       const label = hasSpoilerPlaceholder(l.text) ? l.text : shortLinkLabel(l.text, l.href);
       const shortened = label !== l.text;
       return (
-        <Link href={l.href} portable={portableHref.test(l.href)} title={shortened ? l.href : l.title || undefined} label={shortened ? l.href : undefined}
+        <Link href={l.href} portable={portableHref.test(l.href)} title={shortened ? l.href : l.title || undefined} label={shortened ? l.href : undefined} quoteLabel={shortened ? l.text : undefined}
           className="font-medium underline decoration-current/40 decoration-[1.5px] underline-offset-2 hover:decoration-current">
           {shortened ? label : l.autolink ? spoilerFallback(l.text) : inline(l.tokens, mention)}
         </Link>

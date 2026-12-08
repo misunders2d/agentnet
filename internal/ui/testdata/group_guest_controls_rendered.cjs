@@ -128,6 +128,8 @@ if(variant.startsWith('reply-quote-')){
   {id:'agent-quote',lid:'agent-quote',from:'brin/desktop',dir:'in',kind:'message',origin:'agent:codex',body:'> **drain the relay**, then ask\\n'+mark(9,25)+'\\n\\nAgent text',at:'2026-10-05T10:03:50Z',state:'delivered'},
   // A range past the parent's end ("Plain words" is 11 units) with its real last word is refused, never clamped.
   {id:'7'.repeat(32),lid:'6'.repeat(32),from:'brin/desktop',dir:'in',kind:'message',body:'Plain words',at:'2026-10-05T10:03:52Z',can:['react']},
+  // Integration finding: a shortened link label recurs as plain text below it; a multi-line code block.
+  {id:'5'.repeat(32),lid:'4'.repeat(32),from:'brin/desktop',dir:'in',kind:'message',body:'Read https://example.test/'+'a'.repeat(70)+' first.\\n\\n**example.test/…** is plain text here.\\n\\n\\x60\\x60\\x60\\nline one\\nline two\\n\\x60\\x60\\x60',at:'2026-10-05T10:03:53Z',can:['react']},
   {id:'oob-quote',lid:'oob-quote',from:me,dir:'out',kind:'message',body:'> words\\n> [](agentnet:quote/v1/'+'6'.repeat(32)+'/6/50)\\n\\nPast the end',reply_to:'7'.repeat(32),quote:'7'.repeat(32),at:'2026-10-05T10:03:55Z',state:'delivered'},
   // A quote sent with files and no text.
   {id:'file-only-quote',lid:'file-only-quote',from:me,dir:'out',kind:'message',body:'> **drain the relay**, then ask\\n'+mark(9,25),reply_to:src,quote:src,at:'2026-10-05T10:04:00Z',state:'delivered'});
@@ -681,6 +683,47 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
    await field.fill('Plain reply');await send.click();
    await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/dm/send'));
    assert.equal(await page.evaluate(()=>fixture.requests.find(r=>r.path==='/api/dm/send').body.body),'Plain reply');
+   // Rendered nodes bind to the projection in order: the shortened link label is
+   // never matched to the same-looking plain words below it, and a selection
+   // across code lines maps to its exact place.
+   {
+    const lsrc='5'.repeat(32),llid='4'.repeat(32);
+    const pick=async(text,to,nth)=>{await page.evaluate(({lsrc,text,to,nth})=>{
+     const bubble=document.querySelector('#skin').shadowRoot.querySelector('[data-mid="'+lsrc+'"] [data-message-bubble]');
+     const hits=[],walker=document.createTreeWalker(bubble,NodeFilter.SHOW_TEXT);let n;while((n=walker.nextNode()))if(n.data.includes(text))hits.push(n);
+     const a=hits[nth];if(!a)throw Error('text not rendered: '+text);
+     document.getSelection().setBaseAndExtent(a,a.data.indexOf(text),a,a.data.indexOf(to)+to.length);
+    },{lsrc,text,to,nth});};
+    // Phone: the actions button. Desktop: the message's context menu, opened on
+    // its bubble (a right-click on a link is the browser's own menu).
+    const sheetFor=async()=>{
+     await row(lsrc).evaluate(e=>e.scrollIntoView({block:'center'}));
+     if(width===390){const b=row(lsrc).getByRole('button',{name:/^(Message|More) actions$/});await b.focus();await b.press('Enter');}
+     else await row(lsrc).locator('[data-message-bubble]').evaluate(e=>{const r=e.getBoundingClientRect();e.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,composed:true,cancelable:true,clientX:r.x+4,clientY:r.y+4,button:2}));});
+     const sheet=page.getByRole('dialog');await sheet.getByRole('button',{name:'Reply',exact:true}).waitFor();return sheet;
+    };
+    assert.equal(await row(lsrc).locator('a[data-quote-link]').innerText(),'example.test/…');
+    await pick('example.test/…','example.test/…',0);
+    let sheet=await sheetFor();
+    assert.equal(await sheet.getByRole('button',{name:'Quote',exact:true}).count(),0,'a shortened link label is never quoted');
+    await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});
+    const sendQuoted=async(text)=>{
+     sheet=await sheetFor();
+     await sheet.getByRole('button',{name:'Quote',exact:true}).click();
+     await page.evaluate(()=>{fixture.requests.length=0;});
+     await field.fill(text);await send.click();
+     await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/dm/send'));
+     return page.evaluate(()=>fixture.requests.find(r=>r.path==='/api/dm/send').body);
+    };
+    await pick('example.test/…','example.test/…',1);
+    let sent=await sendQuoted('Link words');
+    assert.equal(sent.body,'> **example.test/…**\n> [](agentnet:quote/v1/'+llid+'/104/14)\n\nLink words','the plain words below, at their own place');
+    assert.equal(sent.quote,lsrc);
+    await pick('line one','line two',0);
+    await page.evaluate(()=>{const s=document.getSelection(),r=s.getRangeAt(0),n=r.startContainer;s.setBaseAndExtent(n,n.data.indexOf('one'),n,n.data.indexOf('line two')+8);});
+    sent=await sendQuoted('Code words');
+    assert.equal(sent.body,'> `one`\n> `line two`\n> [](agentnet:quote/v1/'+llid+'/144/12)\n\nCode words','a selection across code lines');
+   }
    console.log('reply quote rendered PASS',skin,room,width,feedback);
   }finally{await context.close();}
  }

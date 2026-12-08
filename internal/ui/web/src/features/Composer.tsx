@@ -574,7 +574,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       if (store.isActive()) {
         recovery=clearSent(c, d, sent, retain ? {id,original} : undefined);
         if (d.newTopic && !retry) store.setDraft(c, { ...store.draft(c), newTopic: false, ...(here ? { topic: d.topic } : {}) },false,true);
-        cleared = draftShape(store.draft(c));
+        cleared = draftShape(store.get().drafts[c] ?? EMPTY);
       }
     } catch(e){setNotice({conv:c,text:errorText(e)});return;}
     // Taken now, so the bound counts from Send; the retry below keeps what

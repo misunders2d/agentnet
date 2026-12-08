@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
+import {replyText} from '../web/src/reply-quote.mjs';
 const source=await readFile(process.argv[2]||new URL('../web/src/features/Message.tsx',import.meta.url),'utf8');
 const expression=source.match(/^  const remindable = .*;$/m)?.[0];assert.ok(expression,'message reminder projection exists');
 let reads=0;
 const project=runInNewContext('(function(m,reminder,remind){'+expression+';return remindable;})',{
- shownText:m=>m.edited?m.text:m.body,
+ shownText:m=>m.edited?m.text:m.body,replyText,
  firstLine:(s,n)=>{reads++;return s.split('\n')[0].slice(0,n);},
 });
 const original={id:'message',body:'Retained original\nFull body'},edited={...original,edited:true,text:'Edited preview\nFull edited body'};

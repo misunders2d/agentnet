@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {registerHooks, stripTypeScriptTypes} from 'node:module';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {composerQuoteEnv} from './composer_quote_env.mjs';
 const root = new URL('../', import.meta.url);
 registerHooks({load(url, context, next) {
   if (url.includes('/web/src/') && url.endsWith('.ts')) return {format:'module', shortCircuit:true,
@@ -80,7 +81,7 @@ async function world(draft={text:' Original E\n'},platform='android',holdAdmissi
       return {};
     }};
   const store=new Store(host);await store.start();await store.open({kind:'dm',id:conv});store.setDraft(conv,draft);
-  const env={store,conv,dm:view(conv),thread:undefined,ready:true,overview:store.get().overview,names:{},words:{},
+  const env={...composerQuoteEnv(),store,conv,dm:view(conv),thread:undefined,ready:true,overview:store.get().overview,names:{},words:{},
     target:{kind:'conversation'},latest:()=>store.draft(conv),androidPreparing:{current:new Set()},EMPTY:{text:''},visible:{current:conv},
     decode,encode,agentTargets,guestAuthor,selectedTargetFollowup:()=>undefined,selectedPIDs:[],takePreview:()=>undefined,youtubeDraft:undefined,youtube:{take:()=>undefined,takeShown:()=>undefined},youtubeLinks:()=>new Set(),messageOf:()=>({id:reply}),
     sendID:()=> (++serial).toString(16).padStart(32,'0'),localStorage,savedStorage:()=>localStorage,URL,

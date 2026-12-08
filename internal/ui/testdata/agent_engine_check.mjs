@@ -424,6 +424,19 @@ for (const bad of ["edited","retracted","replica","history","other-key","other-a
  check(tasks.length===1 && tasks[0].conv===f.conv && tasks[0].pid===pid && tasks[0].topic===topic && tasks[0].body===body && tasks[0].reply_to===(await f.store.get("inbox",answer)).lid,"confirmation remains in exact conversation/participation/topic");
  await e.confirmProposal(answer);
  check((await f.store.all("outbox")).filter(r=>r.kind==="task").length===1,"conversation confirmation retry does not mint more copies");
+ // MEL-905: a follow-up may carry a display parent (the agent's answer); its
+ // request binding, reply_to and topic stay the original's.
+ const req=await f.store.get("outbox",asked.id),answerLID=(await f.store.get("inbox",answer)).lid,fid=id();
+ const qbody="> Restart exactly.\n> [](agentnet:quote/v1/"+answerLID+"/0/16)\n\nAnd log it";
+ await e.queueRequestFollowup({conv:f.conv,ref:{id:req.lid,fingerprint:e.fp},id:fid,body:qbody,quote:answer});
+ const sent=(await f.store.all("outbox")).find(r=>r.lid===fid||r.id===fid);
+ check(sent.quote===answerLID&&sent.reply_to===req.lid&&sent.followup?.id===req.lid&&sent.topic===topic&&sent.body===qbody,"follow-up signs its display parent beside the unchanged request binding");
+ check((await e.queueRequestFollowup({conv:f.conv,ref:{id:req.lid,fingerprint:e.fp},id:fid,body:qbody,quote:answer})).includes("already queued"),"exact follow-up retry with its quote is idempotent");
+ await refuses(()=>e.queueRequestFollowup({conv:f.conv,ref:{id:req.lid,fingerprint:e.fp},id:fid,body:qbody,quote:req.lid}),/already sent with different/);
+ await refuses(()=>e.queueRequestFollowup({conv:f.conv,ref:{id:req.lid,fingerprint:e.fp},id:id(),body:qbody,quote:id()}),/not kept here|another conversation/);
+ const racing={conv:f.conv,ref:{id:req.lid,fingerprint:e.fp},id:id(),body:qbody};
+ const competing=await Promise.allSettled([answer,req.lid].map(quote=>e.queueRequestFollowup({...racing,quote})));
+ check(competing.filter(r=>r.status==='fulfilled').length===1&&competing.some(r=>r.status==='rejected'&&/already sent with different/.test(r.reason?.message)),"concurrent retry cannot acknowledge the other display parent");
  e.stop();
 }
 // The confirmation surface itself belongs only to a current approved human

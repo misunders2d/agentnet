@@ -411,26 +411,61 @@ function selectedQuote(bubble: HTMLElement | null, m: AnyMsg, rendered: string):
   const view = quoteLeaves(rendered);
   const starts: number[] = [];
   view.reduce((at, l) => { starts.push(at); return at + l.text.length; }, 0);
-  let cursor = 0, start = Infinity, end = -Infinity;
-  const take = (kind: string, text?: string) => {
-    for (let i = cursor; i < view.length; i++) if (view[i].kind === kind && (text === undefined || view[i].text === text)) { cursor = i + 1; return i; }
-    return -1;
+  // Rendered nodes bind to the projection strictly in order: each one must be
+  // exactly the next leaves (a code block's node spans its lines and their
+  // breaks). A node that is not (a shortened link label, say) loses the
+  // binding, and a selection touching it or anything after it is refused:
+  // never matched to the same-looking words elsewhere (integration finding).
+  let cursor = 0, lost = false, start = Infinity, end = -Infinity;
+  const next = () => { let i = cursor; while (i < view.length && view[i].kind === "break") i++; return i; };
+  const takeMention = () => { const i = next(); if (i < view.length && view[i].kind === "mention") { cursor = i + 1; return i; } return -1; };
+  const takeText = (data: string) => {
+    const i = next();
+    let j = i, acc = "";
+    while (j < view.length && acc.length < data.length && (view[j].kind === "text" || view[j].kind === "break" && j > i)) acc += view[j++].text;
+    if (acc !== data) return -1;
+    cursor = j;
+    return i;
   };
   const seen = new Set<Element>();
   const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
     const el = n.parentElement;
     if (el?.closest("[data-quote-skip]")) continue;
+    // A spoiler, masked or revealed, is one masked leaf (a selection touching
+    // it was refused above).
+    const veil = el?.closest("[data-spoiler]");
+    if (veil && host.contains(veil)) {
+      if (seen.has(veil)) continue;
+      seen.add(veil);
+      const i = lost ? -1 : next();
+      if (i < view.length && view[i].kind === "spoiler") cursor = i + 1; else lost = true;
+      continue;
+    }
+    // A shortened link shows a label the projection does not have: it binds by
+    // its written text as one unit, and a selection touching it is no quote.
+    const link = el?.closest("[data-quote-link]");
+    if (link && host.contains(link)) {
+      if (seen.has(link)) continue;
+      seen.add(link);
+      const i = lost ? -1 : takeText(link.getAttribute("data-quote-link") || "");
+      if (i < 0) lost = true;
+      if (range.intersectsNode(link)) return null;
+      continue;
+    }
     const atom = el?.closest("[data-quote-atom]");
     if (atom && host.contains(atom)) {
       if (seen.has(atom)) continue;
       seen.add(atom);
-      const i = take("mention");
-      if (i >= 0 && range.intersectsNode(atom)) { start = Math.min(start, starts[i]); end = Math.max(end, starts[i] + view[i].text.length); }
+      const i = lost ? -1 : takeMention();
+      if (i < 0) { lost = true; if (range.intersectsNode(atom)) return null; continue; }
+      if (range.intersectsNode(atom)) { start = Math.min(start, starts[i]); end = Math.max(end, starts[i] + view[i].text.length); }
       continue;
     }
-    const i = take("text", n.data);
-    if (i < 0 || !range.intersectsNode(n)) continue;
+    const i = lost ? -1 : takeText(n.data);
+    if (i < 0 && !lost && !n.data.trim()) continue; // layout whitespace outside the projection carries no words
+    if (i < 0) { lost = true; if (range.intersectsNode(n)) return null; continue; }
+    if (!range.intersectsNode(n)) continue;
     const from = n === range.startContainer ? range.startOffset : 0;
     const to = n === range.endContainer ? range.endOffset : n.data.length;
     if (from < to) { start = Math.min(start, starts[i] + from); end = Math.max(end, starts[i] + to); }

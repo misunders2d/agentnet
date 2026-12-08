@@ -61,8 +61,8 @@ const item = "flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 te
  *  menu with the message row's hold (Message.press.ts): the release never
  *  opens the link, a tap still does, and the browser's own long-press menu
  *  neither reopens nor moves it. */
-export function Link({ href, title, label, portable, className, children }: {
-  href: string; title?: string; label?: string; portable?: boolean; className: string; children: ReactNode;
+export function Link({ href, title, label, quoteLabel, portable, className, children }: {
+  href: string; title?: string; label?: string; quoteLabel?: string; portable?: boolean; className: string; children: ReactNode;
 }) {
   const store = useContext(StoreContext), owned = useContext(OwnedContext);
   const interactive = useContext(InteractiveMarkdownLinks);
@@ -97,7 +97,7 @@ export function Link({ href, title, label, portable, className, children }: {
   };
   if (!interactive) return <>{children}</>;
   return <>
-    <a ref={anchor} href={href} target={portable ? undefined : "_blank"} rel="noopener noreferrer" title={title} aria-label={label} data-message-link
+    <a ref={anchor} href={href} target={portable ? undefined : "_blank"} rel="noopener noreferrer" title={title} aria-label={label} data-quote-link={quoteLabel} data-message-link
       className={className} {...(store && owned ? { onContextMenu: context, onKeyDown: keyboard, ...hold } : {})}>{children}</a>
     {at && store && owned && <Menu.Root open modal={false} onOpenChange={(open, details) => {
       // The finger lifting after a hold opened the menu is not a press outside it.

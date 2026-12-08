@@ -18,6 +18,14 @@ test("bound follow-up journal preserves exact original and send identity after a
 });
 
 
+test("a journaled follow-up keeps its display quote exactly; the same ID with another quote is refused (MEL-905)",()=>{
+ const s=storage(),a={...entry(),endpoint:"/api/request/followup",request:{id:"a".repeat(32),conv:"c".repeat(64),ref:{id:"b".repeat(32),fingerprint:"bbbbbbbb-bbbbbbbb-bbbbbbbb-bbbbbbbb"},body:"> words\n> [](agentnet:quote/v1/"+"e".repeat(32)+"/0/5)\n\nUse English",quote:"e".repeat(32)}};
+ saveBatch(s,"one",[a]);
+ assert.equal(readPending(s,"one")[0].request.quote,"e".repeat(32));
+ const b=structuredClone(a);b.request.quote="f".repeat(32);
+ assert.throws(()=>saveBatch(s,"one",[b]));assert.equal(readPending(s,"one")[0].request.quote,"e".repeat(32));
+});
+
 test("a preview found after Send joins its batch once, before submit, and never a failed or answered request",()=>{
  const s=storage(),a=entry(),b=entry("b".repeat(32),"agent-two"),answer={id:"c".repeat(32),conversation:"chat",endpoint:"/api/act",request:{do:"reply",id:"x",send_id:"c".repeat(32),body:"ok"},createdAt:"fixture"};
  saveBatch(s,"one",[a,b,answer]);

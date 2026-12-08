@@ -4376,7 +4376,7 @@ export class Engine {
     const pin=await this.groupRead(checks,"pins",r.to);if(!pin||pin.pending||pin.fingerprint!==r.key)throw Error("The original target key changed.");
   }
 
-  async queueRequestFollowup({conv="",ref,id,body,attempt=0,files=[],preview_file}) {
+  async queueRequestFollowup({conv="",ref,id,body,attempt=0,quote="",files=[],preview_file}) {
     if(!Number.isSafeInteger(attempt)||attempt<0)throw Error("A correction needs a safe current attempt.");
     if(!wire.validID(id))throw Error("This reply could not be prepared: send it again.");
     // MEL-906: a picture or file on its own is a whole message, as askAgent
@@ -4385,9 +4385,13 @@ export class Engine {
     body=String(body||"").trim();
     if(wire.blank(body)&&!files.length)throw Error("Write a message or add a file first.");
     ref=wire.parseFollowup(ref);checkFiles(files);files=withYouTubePreview(files,preview_file);
-    const submitted={ref:{id:ref.id,fingerprint:ref.fingerprint},attempt};
     const checks=[];let r=await this.followupOriginal(conv,ref,checks);
     const replyTo=conv?r.item.lid:r.item.id;
+    // Optional display parent (MEL-905), a message of this conversation; a
+    // device conversation takes no new follow-up quote.
+    if(quote&&!conv)throw Error("A quote stays within its conversation.");
+    const shown=conv?await this.logicalReply(conv,quote,true,"Conversation"):"";
+    const submitted={ref:{id:ref.id,fingerprint:ref.fingerprint},attempt,quote:shown};
     for(let depth=0;r.item.followup;depth++){if(depth>=16)throw Error("Select the original request: follow-up chain is too deep.");ref=wire.parseFollowup(r.item.followup);r=await this.followupOriginal(conv,ref,checks);}
     ref={id:ref.id,fingerprint:ref.fingerprint,...(attempt?{attempt}:{})};
     const asked={id,conv,body,files,ref,attempt,submitted};
@@ -4405,7 +4409,7 @@ export class Engine {
     const pin=await this.sendKey(r.to);if(pin.pending||pin.fingerprint!==r.key)throw Error("The original target key changed.");
     if(conv){const {c,info}=await this.agentConv(r.item.pid);if(c.id!==conv||info.state!=="active"||info.held||info.host.address!==r.to||info.host.fingerprint!==r.key||(info.agent_id||"")!==(r.item.target?.agent_id||""))throw Error("The original agent participation is no longer active.");
       const members=await this.dmMembers(c);if(members.group&&members.epochs.get(this.fp)!==r.item.target.group_admission)throw Error("The original group admission changed.");
-      await this.askAgent({id,pid:r.item.pid,kind:r.item.kind,body,topic:r.item.topic||"",followup:ref,reply_to:replyTo,files,beforeStore});
+      await this.askAgent({id,pid:r.item.pid,kind:r.item.kind,body,topic:r.item.topic||"",followup:ref,reply_to:replyTo,display:shown,files,beforeStore});
     } else await this.sendV1({id,queued:true,to:r.to,kind:r.item.kind,body,replyTo,followup:ref,target:r.item.target,files,beforeStore});
     }catch(error){const won=await this.store.get("kv",followupAdmissionKey(id))&&((await this.store.get("outbox",id))||(conv?(await this.authorityRows({conv,lid:id})).find(m=>m.to):null));if(!won)throw error;return this.followupRetry(won,asked);}
     if(attempt)return "Correction sent for the captured run. Native consumption is reported by its host; it cannot start later work.";
@@ -4429,9 +4433,9 @@ export class Engine {
     const admitted=await this.store.get("kv",followupAdmissionKey(id));
     const different=()=>Error("This reply was already sent with different words or to a different request.");
     const late=!!attempt&&JSON.stringify(old.followup)===JSON.stringify({id:ref.id,fingerprint:ref.fingerprint});
-    if(admitted&&(admitted.ref?.id!==submitted.ref.id||admitted.ref?.fingerprint!==submitted.ref.fingerprint||admitted.attempt!==submitted.attempt))throw different();
+    if(admitted&&(admitted.ref?.id!==submitted.ref.id||admitted.ref?.fingerprint!==submitted.ref.fingerprint||admitted.attempt!==submitted.attempt||(admitted.quote||"")!==submitted.quote))throw different();
     if(!admitted&&late)throw Error("This reply was already sent, but not for a run this device can confirm: write it as a new reply.");
-    if(old.body!==body||(old.conv||"")!==conv||JSON.stringify(old.followup)!==JSON.stringify(ref)&&!late)throw different();
+    if(old.body!==body||(old.conv||"")!==conv||(old.quote||"")!==submitted.quote||JSON.stringify(old.followup)!==JSON.stringify(ref)&&!late)throw different();
     const saved=old.attachments||[];if(saved.length!==files.length)throw Error("This reply was already sent with different saved attachments.");
     for(let i=0;i<files.length;i++){const f=files[i],bytes=f.bytes instanceof Uint8Array?f.bytes:new Uint8Array(await f.arrayBuffer());if(wire.safeName(f.name)!==saved[i].name||bytes.length!==saved[i].size||wire.hex(await wire.sha256(bytes))!==saved[i].sha256)throw Error("This reply was already sent with different saved attachments.");}
     return attempt&&!late?"Correction already sent for the captured run; native acceptance is reported by its host.":"Follow-up already queued; the original request is unchanged.";
@@ -13103,7 +13107,7 @@ export class Engine {
 
   // askAgent sends a question or task to an active participation's agent,
   // on the other person's computer: its one target.
-  async askAgent({ id: sendID = "", pid, kind = "question", body, topic="",send_group="",followup=null,reply_to="",files = [], preview_file, reply_receiver = null, beforeStore = null }) {
+  async askAgent({ id: sendID = "", pid, kind = "question", body, topic="",send_group="",followup=null,reply_to="",display="",files = [], preview_file, reply_receiver = null, beforeStore = null }) {
     if(send_group&&!wire.validID(send_group))throw Error("Invalid send group ID.");
     body = String(body || "").trim();
     if (wire.blank(body) && !files.length) throw new Error("Write what to ask or add a file first.");
@@ -13114,10 +13118,12 @@ export class Engine {
     if (info.role === "human") throw new Error("Human participants receive ordinary chat, never agent requests.");
     if (info.state !== "active" || info.held > 0) throw new Error("The agent's participation is " + info.state + ": not active.");
     if (info.host.address === this.address) throw new Error("This browser runs no agent.");
-    const quote = followup ? "" : await this.logicalReply(c.id, reply_to, true, "Conversation");
-    topic=await this.outgoingTopic(c.id,topic,quote);
+    // A follow-up's quote is only its display parent (MEL-905): it never
+    // chooses the topic or the request it continues (reply_to).
+    const quote = followup ? await this.logicalReply(c.id, display, true, "Conversation") : await this.logicalReply(c.id, reply_to, true, "Conversation");
+    topic=await this.outgoingTopic(c.id,topic,followup?"":quote);
     await this.checkParticipationTopic(info.topic,{conv:c.id,topic});
-    const replyTo=quote || reply_to || (topic?await this.chatTopicHead(c.id,topic):"");
+    const replyTo=(followup?"":quote) || reply_to || (topic?await this.chatTopicHead(c.id,topic):"");
     const members=await this.dmMembers(c);
     if (!members.group) { // with guests present the room sees addressed work too; a guest asks only as her exact accepted scope
       const guest = members.has(this.me?.person) ? null : (await this.participationsOf(c)).find(p => p.role === "human" && p.state === "active" && !p.held && p.host?.address === this.address && p.host.fingerprint === this.fp && (p.topic==null || p.topic===topic));

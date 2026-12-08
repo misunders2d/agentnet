@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {registerHooks, stripTypeScriptTypes} from 'node:module';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {composerQuoteEnv} from './composer_quote_env.mjs';
 import {pendingSends} from '../static/optimistic.mjs';
 
 const {errorText}=await import('../web/src/api.ts');
@@ -62,7 +63,7 @@ const store = {host, get:() => state, isActive:() => true,
   api:{sendDM:body => host.api('/api/dm/send', body)},
   sends:pendingSends(host), toast:() => {}, refetch:async () => {},
 };
-const env = {store, conv, dm, thread:undefined, ready:true, overview, names:{}, words:{}, visible:{current:conv}, EMPTY:{text:''},
+const env = {...composerQuoteEnv(), store, conv, dm, thread:undefined, ready:true, overview, names:{}, words:{}, visible:{current:conv}, EMPTY:{text:''},
   target:{kind:'agent', pid, name:'Fixture agent'}, selectedPIDs:[pid], replyTag:undefined, latest:() => state.drafts[conv],
   followupContext:{conv, dm, thread:null, overview, names:{}, canReply:true}, currentComposerFollowup,
   sendID:() => (++serial).toString(16).padStart(32, '0'),

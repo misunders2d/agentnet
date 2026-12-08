@@ -6,6 +6,17 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- On Android, notification taps look for the exact stored message first.
+  Returning to a chat refreshes it while the chat list loads (MEL-911).
+- Outbox shows why a scheduled message needs review when it can identify
+  the cause (MEL-908).
+- A shorter message menu has one “Move to topic” action. Choose a new or
+  existing topic for that message (MEL-910).
+- Select part of a message to quote it in a reply. Message links have
+  a Copy link action (MEL-905, MEL-895).
+- A picture alone can be a reply to an agent (MEL-906).
+- Incoming updates preserve a message you're holding. Long message-rail
+  previews stay compact (MEL-900, MEL-891).
 - Windows: choose how AgentNet appears when it starts at login, from the
   tray menu's "At login, show AgentNet": open the window, minimized on the
   taskbar (click its button to open it), or in the tray only. The choice is
