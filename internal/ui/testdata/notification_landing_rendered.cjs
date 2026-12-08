@@ -100,18 +100,26 @@ async function visibleTarget(page,id){
   // Cold hash entry uses the production host while its initial overview waits.
   fixture.holdOverview=true;
   if(width===390){
-   let releaseStyle;
+   let releaseStyle, releaseChoice;
    const styleHeld=new Promise(resolve=>{releaseStyle=resolve;});
+   const choiceHeld=new Promise(resolve=>{releaseChoice=resolve;});
    await page.route('**/assets/skin-base.css',async route=>{await styleHeld;await route.continue();});
+   await page.route('**/assets/skin-choice.mjs',async route=>{await choiceHeld;await route.continue();});
+   const independentHostModules=Promise.all([
+    page.waitForRequest('**/assets/browser-back.mjs',{timeout:5000}),
+    page.waitForRequest('**/assets/workspaces.mjs',{timeout:5000}),
+   ]);
    const assetsRequested=Promise.all([
     page.waitForRequest('**/assets/skins/comic/entry.mjs',{timeout:5000}),
     page.waitForRequest('**/assets/skins/comic/style.css',{timeout:5000}),
    ]);
    try {
     await page.goto(origin+'/#'+hash(target),{waitUntil:'commit'});
+    await independentHostModules;
+    releaseChoice();
     await assetsRequested;
     assert(!fixture.requests.some(r=>r.api==='/api/dm'),'the skin mounts only after the base stylesheet loads');
-   } finally {releaseStyle();}
+   } finally {releaseChoice();releaseStyle();}
   }else await page.goto(origin+'/#'+hash(target));
   await visibleTarget(page,target);
   assert(fixture.holdOverview,'cold exact frame precedes unrelated overview completion');release();

@@ -5976,6 +5976,15 @@ runs with natural scheduler variation. The result supports testing a
 bounded first page without a concurrent overview before changing the
 reader pool or adding a native renderer.
 
+A 50-row page around the legacy thread target reduced the warm thread
+request from 1,095 ms to 775 ms in the next lab run. The first scan
+with the actual row was at 1,198 ms in the WebView. Fresh startup varied
+more than the warm read and still missed the bound. The host now requests
+its fixed modules in parallel after taking the page lock. A rendered
+fixture holds one module and verifies that the others are requested
+before it is released. Another fixture holds the base stylesheet and
+verifies that the skin still waits for it before mounting.
+
 The Android 15 emulator built from `ca7c9cc6` still missed the latency
 bound. With 200 stored rows and a confirmed deep-idle transition after the
 notice arrived, the preview was observed at 1,582 ms on resume. A fresh

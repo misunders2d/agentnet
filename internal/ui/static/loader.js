@@ -113,8 +113,22 @@
   catalog.catch(() => { /* seen where it is used */ });
   // Which skin opens and whether it needs consent: built-in skins are
   // trusted by the host's fixed list, never by a manifest (skin-choice.mjs).
-  const { BUILT_IN, HOME, FRESH, mark, choose, trusted: isTrusted, takenName } = await import("/assets/skin-choice.mjs");
-  const { parseLink, linkTo, matchingWorkspace, checkTarget } = await import('/assets/conversation-links.mjs');
+  // These are the host's own fixed modules. Start their loads together
+  // after taking the page lock. Skin packages still wait for trust below.
+  const localSkinsModule = import("/assets/local-skins.mjs").catch(() => null);
+  const galleryModule = import("/assets/skin-gallery.mjs").catch(() => null);
+  const workspacesModule = import("/assets/workspaces.mjs").catch(() => null);
+  const [
+    { BUILT_IN, HOME, FRESH, mark, choose, trusted: isTrusted, takenName },
+    { parseLink, linkTo, matchingWorkspace, checkTarget },
+    { daemonDriveProvider, boundDriveProvider },
+    { browserBackNavigation },
+  ] = await Promise.all([
+    import("/assets/skin-choice.mjs"),
+    import("/assets/conversation-links.mjs"),
+    import("/assets/drivespace.mjs"),
+    import("/assets/browser-back.mjs"),
+  ]);
   // Leaving the page starts no API request and ends those it still waits
   // on. From beforeunload until the next document commits (pagehide), WebKit
   // refuses every load the page starts (CachedResource::load: the frame's
@@ -188,7 +202,6 @@
     },
   };
 
-  const { daemonDriveProvider, boundDriveProvider } = await import("/assets/drivespace.mjs");
   single.drive = boundDriveProvider(browser ? browser.driveService() : daemonDriveProvider(json, (path, init) => fetch(path, init)));
 
   // ---- what every host carries: notification routing, the catalog
@@ -224,7 +237,6 @@
       settle(); return r;
     } catch (e) { settle(); throw e; }
   };
-  const { browserBackNavigation } = await import("/assets/browser-back.mjs");
   const onBack = window.__agentnetPlatform === "android" ? window.__agentnetOnBack : !nativeAppJSON ? browserBackNavigation() : undefined;
   const common = {
     version: 1,
@@ -261,8 +273,7 @@
   };
   // The browser-local package manager (local-skins.mjs): the same consent
   // and storage rules wherever a skin draws it.
-  let localSkins = null;
-  try { localSkins = await import("/assets/local-skins.mjs"); } catch (_) { /* a program without it: hosted packages still work */ }
+  const localSkins = await localSkinsModule;
   let offered = [];
   const refreshSkins = async () => {
     const local = localSkins ? await localSkins.catalog().catch(() => []) : [];
@@ -277,8 +288,9 @@
   // The running version comes from the overviews this page has read. Once
   // this page knows it, every gallery skin stored here is updated to its
   // newest compatible version, keeping trust given to the version replaced.
-  try {
-    const { gallery, newer, updateInstalled } = await import("/assets/skin-gallery.mjs");
+  const galleryAPI = await galleryModule;
+  if (galleryAPI) try {
+    const { gallery, newer, updateInstalled } = galleryAPI;
     newerRelease = newer;
     const trust = {
       get: (id) => localStorage.getItem("agentnet.skin.trusted." + id),
@@ -305,9 +317,9 @@
   let shell = null;
   const memberships = window.agentnetWorkspaces || null;
   try {
-    const ws = await import("/assets/workspaces.mjs");
-    if (memberships) shell = memberships.shell;
-    else if (!browser) { shell = new ws.WorkspaceShell({ fetch: pageFetch }); await shell.load(); }
+    const ws = await workspacesModule;
+    if (ws && memberships) shell = memberships.shell;
+    else if (!browser && ws) { shell = new ws.WorkspaceShell({ fetch: pageFetch }); await shell.load(); }
   } catch (e) { shell = null; }
   if (shell && !shell.active) shell = null; // nothing enrolled: the single transport
   const entryOf = (id) => shell && shell.members.get(id);
