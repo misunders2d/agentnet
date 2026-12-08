@@ -5684,6 +5684,21 @@ Not run: WebKitGTK, WebView2 and Android WebView. A cold first view and a
 concurrent sync during the jump were not measured separately; the rail uses
 the timeline's existing jump.
 
+**Card height (MEL-891, owner 2026-12-03: "4-5 lines maybe").** The card's
+reply/snippet was meant to stop at three lines, but its classes paired
+`block` with an arbitrary `[display:-webkit-box]`; Tailwind emits `.block`
+after it, so `display:block` won and the clamp never applied (a 20-line reply
+showed whole). Fix reuses the `line-clamp-3` utility already used at `f288e251` in
+`Report.tsx` and `Settings.profile.tsx` (Tailwind's line-clamp sets
+`display:-webkit-box` itself). The card is now sender, a one-line title and at
+most three snippet lines ending in "…"; spoiler masking and the plain-text
+projection are unchanged and the full text stays in the DOM. The rail check adds
+a 25-line message and a 25-line reply. Before the fix (old packaged Comic) the
+card measured 39.2 text lines with `display:block`; after it, 5.2 lines in Comic
+and Office, 1440 px, normal and 10x (Linux Chromium; Office 10x from a
+standalone `node testdata/message_rail_rendered.cjs` run). A short card is not
+clipped. Not run: WebKitGTK (desktop app).
+
 ## Messages shared from another chat look like forwards (MEL-838)
 
 Reused flow: Telegram's forwarded message
@@ -5781,3 +5796,143 @@ single-instance plugin forwards the second process's argument vector unchanged
 
 The probe prewrites the preference. Windows tray selection, save-error
 feedback and real sign-in still need native desktop verification.
+
+## One message's "Move to topic…" (MEL-910) — unreleased, December 8, 2026
+
+Reused flow: Zulip's message actions menu, `zulip/zulip@fa5ef2afcc6d`
+(`web/templates/popovers/message_actions_popover.hbs` "Move messages",
+gated by `can_move_message` in `web/src/popover_menus_data.ts`;
+`web/src/message_actions_popover.ts` opens the same move dialog the topic
+uses, `stream_popover.build_move_topic_to_stream_popover`, for that message,
+where a new or an existing topic is chosen). AgentNet adaptation: the menu
+item replaces "Make a topic" and opens the existing selection move review
+(`OrganizeMessages`, "A new topic" or an existing topic) with exactly this
+message's ID (`m.id`, as Select passes it). Shown where the selection's
+"Move to topic" is (`can.select`, and a member of a direct chat or group, or
+an agent chat whose key is not pending). Selection mode is not entered; Select
+stays for bulk moves. The desktop overflow menu and the message sheet (opened
+by long-press or right-click) both list it (`Message.actions.tsx` `Items`), in
+the skins built from this source (Comic, Office).
+
+| Control | Immediate local feedback | Confirmed / failed | Rendered check |
+| --- | --- | --- | --- |
+| Overflow menu **Move to topic…** (DM) | Move review opens, "1 message selected", the exact text; no selection bar | Cancel closes without a request | `TestUIResponsivenessRendered` actions suite `message.move-one-open`, `message.move-one-cancel` (Chromium 1440; normal and held-write passes) |
+| Message sheet (right-click) **Move to topic…** in an agent chat, then Review, Move | Sheet opens with one message; Review busy; "Moving…" | Refused apply: error shown, "Retry this move", every message keeps its topic; retry moves only that ID; Undo returns it | topics suite `topics.direct-move-one-*` (Chromium 1440, 360, 320) |
+| Overflow/sheet **Move to topic…** into a new topic (DM, manual flow) | Review with one message | Apply carries exactly one ID | `P11_FLOW_ONLY=1 P11_SKINS=comic` `TestChatTopicsAllSkinsRendered` passes this step; the flow then fails at its later "Brand new topic message" send, identically on the base commit |
+
+Evidence, December 8, 2026 (Zenbook, local Chromium, Playwright):
+`AGENTNET_LATENCY_SUITES=topics,actions AGENTNET_LATENCY_HELD=separate`
+PASS; `AGENTNET_LATENCY_WRITE_SUITES=actions AGENTNET_LATENCY_HELD=only`
+PASS (`held-writes`); `TestInteractionInventory` PASS. One earlier
+diagnostic run had 20 s fixture timeouts at steps outside this change; the
+unchanged base commit showed the same kind on this machine, and later runs
+passed. Gaps: the touch long-press gesture itself is not driven (the same
+sheet is opened by right-click; gesture owned by MEL-900). The overflow
+uses 36 px rows for fine-only pointers and keeps 44 px for touch and hybrid
+devices. The action sheet uses 44 px rows. The same rendered checks assert
+these sizes. Standalone Classic, Holonet and Zoom cover the reviewed move
+and refused apply in their Chromium touch fixture. Native Android, Firefox
+and WebKit remain unverified here. Pulp rebuilds from the release candidate.
+
+`TestMultiAgentComposerRendered` also opens a specific agent outcome's
+actions at 1280 and 390 px. Only that outcome's ID reaches the move review.
+Reopening the same chat through the exact message route closes the review.
+
+## MEL-900: a pushed update during a long-press keeps the held message
+
+Owner report (skins CI, 2026-12-05 qa-orbit, 2026-12-06 Zoom on skins PR
+#21): a push (new message, typing, presence) arriving during a long-press
+redrew the open chat. The held message was replaced, so the press failed.
+
+Counterpart, Telegram Web A at `f67a40879a7d78c2683ec5a296cf55bc22417d56`:
+[`MessageListContent.tsx:419–430`](https://github.com/Ajaxy/telegram-tt/blob/f67a40879a7d78c2683ec5a296cf55bc22417d56/src/components/middle/MessageListContent.tsx#L419-L430)
+keys every `<Message>` by its original message id, so an update adds new
+rows and keeps unchanged ones.
+[`useContextMenuHandlers.ts:12, 146–169`](https://github.com/Ajaxy/telegram-tt/blob/f67a40879a7d78c2683ec5a296cf55bc22417d56/src/hooks/useContextMenuHandlers.ts#L146-L169)
+starts a 200 ms timer on that element's `touchstart`. `touchmove`,
+`touchend` and `touchcancel` clear it, and so does unmount, so a message
+that is really removed cancels the press.
+
+Where the defect is: not the AgentNet host. Comic (Office, Pulp) already
+works like the counterpart: `Conversation.timeline.tsx` keys `MessageView`
+by message id, and `useTouchGestures` (`Message.actions.tsx`, 200 ms)
+clears its timer on unmount. No product code changed here. The defect is in
+the standalone skins in agentnet-skins: Zoom's `Zoom.refresh()` runs
+`fill(surface, this.layer())`, and Holonet's (QA Orbit inherits it) and
+Classic's `fillTimeline` run `fill(timeline, …)`. Each push rebuilds every
+row. Their `holdGesture` finds the live menu again by message id, so the
+menu can still open, but the held node is replaced. The port belongs in
+agentnet-skins (reported to the parent task; not changed from this
+repository).
+
+| Control / state | Immediate local change | Completion | Failure / cancel | Evidence |
+|---|---|---|---|---|
+| Long-press a message while a new message and a typing change are pushed | held bubble and its row stay the same DOM nodes; the new row is added | actions sheet opens for the held message; "Mark unread from here" acts on that message id | opening release runs no action | `TestMessageReviewInteractionsRendered` (`mel900`) |
+| Long-press a message that is removed during the press | row leaves | — | no sheet, no action, before or after release | same |
+
+Regression: the push starts on the press's own `pointerdown`, with no
+driver round trip, so the redraw lands while the finger is down. Chromium,
+CDP touch, 390×844, local Zenbook, 2026-12-08, load average about 30–35:
+push to redraw 62–111 ms, before the 200 ms hold opened the sheet in each of
+3 passing runs. Negative control, a fixture keyed by id plus list length so
+every push remounts every row (the skins' behavior): failed with "MEL-900: a
+pushed redraw replaced the held message during the press"
+(`sameNode:false`). Unchecked: the skins (no skins change here), WebKit and
+Firefox, Android WebView, physical devices.
+
+## MEL-911: Android notification and foreground catch-up
+
+Reused flow: Telegram Android `PushListenerController` at
+`7606ec2c479e52973bb7f6bee76ce30dfa925370` lines 1487–1488 handles a push by
+waking the affected account from its local state, and Telegram's documented
+update recovery fills only the gap it needs. AgentNet's phone already stores
+the message before it notifies: `showDueAlerts` commits, then the notice
+reads the stored row. A message with a stored conversation routes as
+`msg=…&conv=…&dir=` and lands with one read of that chat. A direct
+device-thread message has no conversation and routes as `msg=…&dir=` only.
+Before this change, its tap waited for the overview, read every chat in
+order, and only then read the exact thread. Now the tap reads the exact
+thread first, by the stored message id. The chat scan remains the fallback
+for older notices of conversation messages. A known device thread still
+never reads a chat. If the thread arrives during that fallback, the next
+content change coalesces one more exact read without repeating the scan.
+
+Returning from the launcher refreshes the selected stored chat even before
+WebView focus arrives. After a stream drop, the first recovery read starts
+immediately. The overview and the current chat load in parallel, as in the
+normal change path. Marking messages read still requires the visible focused
+view. This uses the existing native visibility callback and recovery backoff.
+
+Measured locally on December 8 with synthetic data:
+- Phone core with a real relay (`mobile/core`): after a notice, the exact
+  chat view contained the message in 70 ms idle, 402 ms during a
+  200-message backlog, and 8 ms after `NetworkChanged`.
+- Store page check, 50 chats at 200 ms per chat read: the tap took 10,045 ms
+  and 50 chat reads before the change. After it, the tap took 2 ms, with one
+  thread read and no chat read.
+- Regression: `F4-direct-thread-unlisted` in
+  `testdata/notification_landing_check.mjs` (`TestComicNotificationLanding`)
+  uses 40 chats with the overview blocked. It fails on the old Store with 40
+  chat reads and passes with the new one.
+- Over a real relay, `TestPhoneNotificationRouteResolvesExactThread`
+  (`mobile/core`) checks the server side. A direct notice routes as
+  `msg=…&dir=in`, and `/api/thread` for that exact id returns the message.
+  For a conversation message, `/api/thread` refuses, so the page falls back
+  to the chat lookup and never opens another destination.
+- These pass in Chromium: `TestComicNotificationLandingRendered` and
+  `TestComicStatusPopupsRendered`, at widths 1280/1440 and 390. Both use
+  routes with conv. `TestP7PersonApprovalsRendered` and
+  `TestRemoteNeedsHumanCardRendered` load routes without conv against real
+  local servers.
+
+- The rendered Android host fixture in Chromium at 390 px uses histories
+  of 100 and 1,000 messages. With the overview held, the exact cold device
+  notification became visible at 508 and 540 ms. Returning after a stream
+  restart with delayed focus showed the new chat row at 25 and 39 ms. It
+  recorded no acknowledgement for the unfocused arrival. A parallel local
+  packaged run reached 1,158 ms on cold entry while foreground took 32 ms.
+- The Store regression delivers a thread during the held legacy scan. One
+  exact retry finds it without another scan.
+
+Still unverified on the physical phone: the cause and reproduction of the
+reported 40–60 second delay, real Android launch and notification timing.

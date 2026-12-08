@@ -30,6 +30,10 @@ its partitions, CI, and how to run the release gates.
 
 These are the full-suite mechanics moved from AGENTS.md, unchanged:
 
+For a confirmed runner failure, use GitHub's visible failed-job rerun on
+the same revision and retain the passing jobs. Record the original failure
+and fix reproducible failures. Every required test still gates publication.
+
 - Tests: `go vet ./...`, `scripts/race-shard.sh others`, and all client
   partitions `scripts/race-shard.sh client-K 28` for K=0 through 27 (owner-approved
   November 30, 2026; 24 from November 9 outgrew the bound with v0.11.15). The script derives the current test list and keeps every race package at 600 seconds.
