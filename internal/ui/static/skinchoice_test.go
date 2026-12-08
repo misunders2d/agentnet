@@ -64,7 +64,7 @@ func TestBrowserSkinIDsMatchProgram(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(loader), `await import("/assets/skin-choice.mjs")`) || regexp.MustCompile(`BUILT_IN\s*=|HOME\s*=\s*"`).Match(loader) {
+	if !strings.Contains(string(loader), `import("/assets/skin-choice.mjs")`) || regexp.MustCompile(`BUILT_IN\s*=|HOME\s*=\s*"`).Match(loader) {
 		t.Error("loader.js keeps its own copy of the skin ids instead of skin-choice.mjs")
 	}
 }
