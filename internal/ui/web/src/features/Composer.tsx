@@ -39,7 +39,7 @@ import { scheduleReason } from "./Composer.schedule-model";
 import { mediaKind, prepareMedia } from "./Composer.media";
 import { YouTubeDraftCard, useYouTubeDraft } from "./YouTubePreview";
 import { youtubeLinks } from "../youtube";
-import { quotedBody, replyText } from "../reply-quote.mjs";
+import { inlineQuote, quotedBody, replyText } from "../reply-quote.mjs";
 import { previewText } from "../linkText";
 
 // The quote a reply carries (MEL-905), only while it still replies to that
@@ -47,13 +47,19 @@ import { previewText } from "../linkText";
 // alone it sends nothing.
 const draftQuote = (d: Draft) => d.quote && d.quote.to === d.replyTo ? d.quote : undefined;
 // The body names the quoted message by the id every member shares: a
-// conversation copy's logical id (the daemon also turns quote into it).
-const withQuote = (d: Draft, typed: string, dm?: T.DMThread) => {
+// conversation copy's logical id (the daemon also turns quote into it). The
+// marker is only written where the send carries that same message as its
+// signed display parent (quote, or an ask's reply_to); an answer cannot
+// (envelope.CheckQuote), so it gets the plain blockquote and no header.
+const withQuote = (d: Draft, typed: string, dm?: T.DMThread, carries = true) => {
   const q = draftQuote(d);
   if (!q || !typed && !d.files?.length) return typed;
+  if (!carries) return inlineQuote(q, typed);
   const parent = dm?.messages?.find(m => m.id === q.to);
   return quotedBody({ ...q, to: parent?.lid || q.to }, typed);
 };
+// What a refused send compares before restoring over the composer (MEL-905).
+const draftShape = (d: Draft) => JSON.stringify([d.text || "", d.replyTo || "", d.quote || null, d.agent || "", d.topic || "", !!d.newTopic, d.mediaMode || "", (d.files || []).map(f => f.key)]);
 // The same quote in the same reply: what a send or schedule may clear from a newer draft.
 const sameQuote = (a: Draft, b: Draft) => JSON.stringify(draftQuote(a) || null) === JSON.stringify(draftQuote(b) || null);
 
@@ -554,16 +560,21 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     const original = retain ? store.captureOriginalDraft(c,captured) : undefined;
     let recovery = original;
     const was = decode(d.text);
-    const body = withQuote(d, encode(was.text, was.spans, true).trim(), here);
+    const body = withQuote(d, encode(was.text, was.spans, true).trim(), here, to.kind !== "answer");
     const sent = d.files || [];
     const progress = (s: string) => setBusy((b) => ({ ...b, [c]: s }));
     const title = here ? (here.kind === "group" ? here.title || "the group" : personName(here.peer)) : to.kind === "device" ? to.name : "that chat";
     if (to.kind === "none" || to.kind === "readonly") return;
     const at = retry?.at || new Date().toISOString(); // a retry keeps the place the message took
+    // The draft this send left: a refusal restores its draft only over that
+    // exact draft, never over anything chosen since (a newer reply or quote
+    // selection, even with no text yet). Text typed and erased leaves it equal.
+    let cleared: string | undefined;
     try {
       if (store.isActive()) {
         recovery=clearSent(c, d, sent, retain ? {id,original} : undefined);
         if (d.newTopic && !retry) store.setDraft(c, { ...store.draft(c), newTopic: false, ...(here ? { topic: d.topic } : {}) },false,true);
+        cleared = draftShape(store.draft(c));
       }
     } catch(e){setNotice({conv:c,text:errorText(e)});return;}
     // Taken now, so the bound counts from Send; the retry below keeps what
@@ -612,7 +623,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       try {
         if (to.kind === "answer") announce((await store.api.act({ do: "reply", id: to.id, send_id: id, body })).note || "Answer sent.");
         else if (followup) {
-          const result = await store.host.api<{note:string}>("/api/request/followup", {id,conv:here ? c : "",ref:followup.ref,attempt:followup.attempt,body,files:fileIds,preview_file:previewStage});
+          const result = await store.host.api<{note:string}>("/api/request/followup", {id,conv:here ? c : "",ref:followup.ref,attempt:followup.attempt,body,quote:draftQuote(d) ? d.replyTo : undefined,files:fileIds,preview_file:previewStage});
           announce(result.note);
           r = {id,lid:id,state:"queued"};
         }
@@ -650,7 +661,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       const definite = typeof status === "number" && status < 500;
       if (!store.isActive()) { store.sends.fail(id, errorText(e), !definite); return; }
       const current = store.get().drafts[c] ?? EMPTY;
-      const restored = definite && !followup && !retry?.fanout && !current.text && !(current.files || []).length;
+      const restored = definite && !followup && !retry?.fanout && !current.text && !(current.files || []).length && cleared !== undefined && draftShape(current) === cleared;
       if (restored) { store.setDraft(c, { ...d, files: sent }); store.sends.remove(id); }
       else store.sends.fail(id, errorText(e), !definite);
       const why = errorText(e).replace(/\.?$/, ".");
@@ -670,7 +681,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     let recovery: ReturnType<typeof store.captureOriginalDraft>, journaled:string[]=[];
     let device = thread;
     const host = store.host, workspace = host.workspace.id;
-    const decoded = decode(captured.text), body = withQuote(captured, encode(decoded.text, decoded.spans, true).trim(), here);
+    const decoded = decode(captured.text), body = withQuote(captured, encode(decoded.text, decoded.spans, true).trim(), here, target.kind !== "answer");
     const pids = here ? selectedPIDs : [];
     const topic = here && captured.newTopic ? sendID() : captured.topic;
     const group = pids.length > 1 ? sendID() : undefined;
@@ -712,7 +723,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         const reply = captured.replyTo;
         let endpoint: JournalEntry["endpoint"], request: Record<string,unknown>;
         if (to.kind === "answer") {endpoint="/api/act";request={do:"reply",id:to.id,send_id:id,body};}
-        else if (followup) {endpoint="/api/request/followup";request={id,conv:here ? c : "",ref:followup.ref,attempt:followup.attempt,body,files};}
+        else if (followup) {endpoint="/api/request/followup";request={id,conv:here ? c : "",ref:followup.ref,attempt:followup.attempt,body,quote:draftQuote(captured) ? captured.replyTo : undefined,files};}
         else if (to.kind === "agent") {endpoint="/api/dm/agent/ask";request={id,send_group:group,pid:to.pid,kind:"question",body,topic,reply_to:reply,files};}
         else if (device) {const last=(device.messages || []).at(-1);endpoint="/api/send";request={id,to:threadAgentHost(device),
           agent_id:to.kind === "device" && to.ask ? threadAgentID(device) : undefined,

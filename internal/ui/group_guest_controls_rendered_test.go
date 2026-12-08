@@ -235,5 +235,8 @@ func TestReplyQuoteRendered(t *testing.T) {
 	if n := strings.Count(out, "reply quote rendered PASS"); n != 8 {
 		t.Fatalf("completed %d of 8 rendered cases:\n%s", n, out)
 	}
+	if n := strings.Count(out, "reply quote agent rendered PASS"); n != 8 {
+		t.Fatalf("completed %d of 8 agent chat cases:\n%s", n, out)
+	}
 	t.Log(out)
 }

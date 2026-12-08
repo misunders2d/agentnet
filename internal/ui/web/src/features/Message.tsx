@@ -150,14 +150,15 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const forward = useMemo(() => parseForward(text), [text]);
   const answer = answerTo(m, all, ctx);
   const time = useMemo(() => <Meta m={m} who={who} shared={grouped} answered={!!answer} formatTime={formatTime} />, [m, who.mine, who.agent, grouped, !!answer, formatTime]);
-  // A reply with an explicit quote (MEL-905) names the quoted message itself:
-  // the display parent, kept apart from the execution reference (a linked
-  // follow-up's m.quote is its request). Shown in the header only while that
-  // message still has those words at that place; otherwise an ordinary blockquote.
-  const quotedParent = marked ? referenceParent(all, marked.to) : undefined;
-  const verified = useMemo(() => !!marked && !!quotedParent && !quotedParent.deleted && quoteMatches(marked, quoteLeaves(shownText(quotedParent))), [marked, quotedParent]);
-  const parent = verified ? quotedParent : referenceParent(all,m.quote);
-  const quote=!!m.quote || verified;
+  // The header's parent is only the signed, persisted display parent
+  // (m.quote; ReplyTo/Followup stay the execution binding). A body quote
+  // (MEL-905) never picks a parent: its fragment shows in that header only when
+  // its marker names that same message and the words are still at that place.
+  // Otherwise (no m.quote, another message, edited, deleted, unloaded) it is an
+  // ordinary blockquote and the header, if any, stays the same.
+  const parent = referenceParent(all,m.quote);
+  const verified = useMemo(() => !!marked && !!parent && !parent.deleted && (parent.id === marked.to || !isThreadMsg(parent) && parent.lid === marked.to) && quoteMatches(marked, quoteLeaves(shownText(parent))), [marked, parent]);
+  const quote=!!m.quote;
   const request=referenceParent(all,m.reply_to);
   const output=isReply(m)||(isThreadMsg(m)&&m.status==="progress")||(!isThreadMsg(m)&&m.verified_agent&&m.kind==="message");
   const link=output&&request&&!adjacent(all,request,m);

@@ -22,6 +22,7 @@ type RequestFollowup struct {
 	Ref     envelope.Ref   `json:"ref"`
 	ID      string         `json:"id"`
 	Body    string         `json:"body"`
+	Quote   string         `json:"quote,omitempty"` // display parent only (Inner.Quote); never the execution binding
 	Files   []OutgoingFile `json:"-"`
 	// Stages are the page's stage handles for Files, in order, and Preview
 	// the link preview handle it named; Previewed says the preview is
@@ -34,7 +35,7 @@ type RequestFollowup struct {
 	// Replay is a retry after a lost answer whose staged files this send
 	// already took (MEL-906; the Android send journal resubmits its exact
 	// request). It never sends: only the follow-up admitted under this send
-	// ID with the same words, request, attempt, ordered stage handles and
+	// ID with the same words, request, attempt, display parent, stage handles and
 	// preview handle matches; anything else is ErrFollowupNotAdmitted.
 	Replay bool `json:"-"`
 }
@@ -52,20 +53,21 @@ const followupAdmissionSchema = `CREATE TABLE followup_admissions(id TEXT PRIMAR
 type followupAdmission struct {
 	Ref       envelope.Ref `json:"ref"`
 	Attempt   int64        `json:"attempt"`
+	Quote     string       `json:"quote,omitempty"`
 	Stages    []string     `json:"stages"`
 	Preview   string       `json:"preview,omitempty"`
 	Previewed bool         `json:"previewed,omitempty"`
 }
 
 func admissionOf(x RequestFollowup) followupAdmission {
-	return followupAdmission{Ref: x.Ref, Attempt: x.Attempt, Stages: append([]string{}, x.Stages...), Preview: x.Preview, Previewed: x.Previewed}
+	return followupAdmission{Ref: x.Ref, Attempt: x.Attempt, Quote: x.Quote, Stages: append([]string{}, x.Stages...), Preview: x.Preview, Previewed: x.Previewed}
 }
 
 // sameAdmission: a replay is the admitted request when its submitted request,
 // attempt, ordered stage handles and preview handle are all the same.
 // Previewed is what admission found, never something a replay can name.
 func sameAdmission(a, b followupAdmission) bool {
-	return a.Ref == b.Ref && a.Attempt == b.Attempt && a.Preview == b.Preview && slices.Equal(a.Stages, b.Stages)
+	return a.Ref == b.Ref && a.Attempt == b.Attempt && a.Quote == b.Quote && a.Preview == b.Preview && slices.Equal(a.Stages, b.Stages)
 }
 
 func storedFollowupAdmission(q dbq, id string) (*followupAdmission, error) {
@@ -260,6 +262,18 @@ func (a *Agent) queueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 	if err != nil {
 		return "", err
 	}
+	if x.Quote != "" {
+		// The display parent is normalized as every human reply's: one
+		// logical message of this exact conversation (SendConv repeats it).
+		parent, known, e := humanReplyParent(a.store.db, x.Conv, x.Quote)
+		if e != nil {
+			return "", e
+		}
+		if !known {
+			return "", errors.New("quote stays within its conversation")
+		}
+		x.Quote, submitted.Quote = parent, parent
+	}
 	replyTo := r.h.ID
 	if x.Conv != "" {
 		replyTo = r.h.LID
@@ -284,12 +298,12 @@ func (a *Agent) queueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 	bound := &envelope.FollowupRef{Ref: x.Ref, Attempt: x.Attempt}
 	// Already queued retries compare the exact immutable request and files;
 	// no second request or claim is created after a lost UI response.
-	var priorBody, priorRef, priorConv, priorID, priorDir string
-	err = a.store.db.QueryRow(`SELECT body,coalesce(request_followup,''),coalesce(conv,''),id,'out' FROM outbox WHERE id=? OR lid=? UNION ALL SELECT body,coalesce(request_followup,''),coalesce(conv,''),id,'in' FROM inbox WHERE local=1 AND (id=? OR lid=?) LIMIT 1`, x.ID, x.ID, x.ID, x.ID).Scan(&priorBody, &priorRef, &priorConv, &priorID, &priorDir)
+	var priorBody, priorRef, priorConv, priorID, priorDir, priorQuote string
+	err = a.store.db.QueryRow(`SELECT body,coalesce(request_followup,''),coalesce(conv,''),id,'out',coalesce(quote,'') FROM outbox WHERE id=? OR lid=? UNION ALL SELECT body,coalesce(request_followup,''),coalesce(conv,''),id,'in',coalesce(quote,'') FROM inbox WHERE local=1 AND (id=? OR lid=?) LIMIT 1`, x.ID, x.ID, x.ID, x.ID).Scan(&priorBody, &priorRef, &priorConv, &priorID, &priorDir, &priorQuote)
 	if err == nil {
 		// A steer whose run had ended was sent as the next turn (attempt 0).
 		late := x.Attempt > 0 && priorRef == requestFollowupJSON(&envelope.FollowupRef{Ref: x.Ref})
-		if priorBody != x.Body || priorRef != requestFollowupJSON(bound) && !late || priorConv != x.Conv {
+		if priorBody != x.Body || priorRef != requestFollowupJSON(bound) && !late || priorConv != x.Conv || priorQuote != x.Quote {
 			return "", errors.New("this reply was already sent with different words or to a different request")
 		}
 		admitted, e := storedFollowupAdmission(a.store.db, x.ID)
@@ -302,7 +316,7 @@ func (a *Agent) queueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 			if admitted == nil || !sameAdmission(*admitted, submitted) {
 				return "", ErrFollowupNotAdmitted
 			}
-		} else if admitted != nil && (admitted.Ref != submitted.Ref || admitted.Attempt != submitted.Attempt) {
+		} else if admitted != nil && (admitted.Ref != submitted.Ref || admitted.Attempt != submitted.Attempt || admitted.Quote != submitted.Quote) {
 			return "", errors.New("this reply was already sent with different words or to a different request")
 		}
 		if late {
@@ -401,7 +415,7 @@ func (a *Agent) queueRequestFollowup(ctx context.Context, x RequestFollowup) (st
 		if !p.Claimable() || p.Conv != x.Conv || p.Host.Address != r.to || p.Host.Fingerprint != r.key || p.AgentID != r.h.Target.AgentID {
 			return "", errors.New("the original agent participation is no longer active")
 		}
-		_, err = a.SendConv(ctx, x.Conv, ConvOutgoing{Kind: r.h.Kind, Body: x.Body, ReplyTo: replyTo, Topic: r.h.Topic, PID: r.h.PID, Target: r.h.Target, Followup: bound, Files: x.Files, selfJob: p.HostHere,
+		_, err = a.SendConv(ctx, x.Conv, ConvOutgoing{Kind: r.h.Kind, Body: x.Body, ReplyTo: replyTo, Quote: x.Quote, Topic: r.h.Topic, PID: r.h.PID, Target: r.h.Target, Followup: bound, Files: x.Files, selfJob: p.HostHere,
 			// Stored with the follow-up, in its transaction (followup_admissions).
 			beforeStore: func(tx *sql.Tx, _ []outCopy, _ envelope.Inner) error {
 				raw, e := json.Marshal(submitted)

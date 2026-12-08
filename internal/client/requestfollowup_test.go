@@ -577,3 +577,60 @@ func TestRequestFollowupConcurrentSameSend(t *testing.T) {
 		}
 	}
 }
+
+// TestRequestFollowupQuoteDisplayParent (MEL-905): a follow-up may carry a
+// display parent (Inner.Quote), normalized to a logical message of the same
+// conversation, signed beside an unchanged ReplyTo/Followup binding; a
+// same-ID retry naming another parent is a different follow-up; a parent
+// outside the conversation is refused.
+func TestRequestFollowupQuoteDisplayParent(t *testing.T) {
+	st := installAgentStub(t)
+	w, conv, _, _ := agentWorld(t)
+	setResponder(t, w.bob, "agentstub", st.dir, time.Minute)
+	if err := w.bob.Approve(w.alice.Address); err != nil {
+		t.Fatal(err)
+	}
+	pid := participate(t, w, conv, nil, nil)
+	q, err := w.alice.AskAgent(tctx(t), pid, envelope.KindQuestion, "Write the contribution margin document")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, w.bob, q.ID, stateAnswered)
+	// The quoted message is the agent's answer (an agent-authored display
+	// parent); the execution binding stays the person's request.
+	var answer string
+	eventually(t, "answer reaches the asker", func() bool {
+		return w.alice.store.db.QueryRow(`SELECT id FROM inbox WHERE conv=? AND kind=? AND reply_to=? LIMIT 1`, conv, envelope.KindAnswer, q.LID).Scan(&answer) == nil
+	})
+	parent, known, err := humanReplyParent(w.alice.store.db, conv, answer)
+	if err != nil || !known {
+		t.Fatal(parent, known, err)
+	}
+	ref := envelope.Ref{ID: q.LID, Fingerprint: w.alice.Self().Fingerprint()}
+	if _, err = w.alice.QueueRequestFollowup(tctx(t), RequestFollowup{Conv: conv, Ref: ref, ID: protocol.NewID(), Body: "Elsewhere", Quote: protocol.NewID()}); err == nil {
+		t.Fatal("a quote outside the conversation was signed")
+	}
+	x := RequestFollowup{Conv: conv, Ref: ref, ID: protocol.NewID(), Body: "> words\n> [](agentnet:quote/v1/" + parent + "/0/5)\n\nUse English", Quote: answer}
+	if _, err = w.alice.QueueRequestFollowup(tctx(t), x); err != nil {
+		t.Fatal(err)
+	}
+	var jobID, gotQuote, gotReply, gotFollowup string
+	eventually(t, "follow-up arrives with its display parent", func() bool {
+		return w.bob.store.db.QueryRow(`SELECT id,coalesce(quote,''),coalesce(reply_to,''),coalesce(request_followup,'') FROM inbox WHERE conv=? AND lid=? AND pid=? AND replica=0`, conv, x.ID, pid).Scan(&jobID, &gotQuote, &gotReply, &gotFollowup) == nil
+	})
+	if gotQuote != parent || gotReply != q.LID || gotFollowup != requestFollowupJSON(&envelope.FollowupRef{Ref: ref}) {
+		t.Fatalf("quote %q (want %q), reply_to %q (want %q), followup %q", gotQuote, parent, gotReply, q.LID, gotFollowup)
+	}
+	waitState(t, w.bob, jobID, stateAnswered)
+	if !strings.Contains(st.last(), "Explicit queued follow-up") || !strings.Contains(st.last(), "Write the contribution margin document") {
+		t.Fatal("a quote changed the follow-up's execution context", st.last())
+	}
+	retry := x
+	retry.Quote = q.LID
+	if _, err = w.alice.QueueRequestFollowup(tctx(t), retry); err == nil || !strings.Contains(err.Error(), "already sent") {
+		t.Fatal("same send ID with another display parent was accepted", err)
+	}
+	if note, err := w.alice.QueueRequestFollowup(tctx(t), x); err != nil || !strings.Contains(note, "already queued") {
+		t.Fatal("exact retry was not idempotent", note, err)
+	}
+}

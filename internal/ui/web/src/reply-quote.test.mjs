@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseQuote, quoteMatches, quoteMax, quotedBody, replyText, sliceQuote, withQuoteOf } from "./reply-quote.mjs";
+import { inlineQuote, parseQuote, quoteMatches, quoteMax, quotedBody, replyText, sliceQuote, withQuoteOf } from "./reply-quote.mjs";
 
 // Leaves as quote-source.ts builds them for:
 //   "First we **drain the relay**, then restart [@Brin](agentnet:person/b).\n\nCheck ||secret|| after. drain the relay"
@@ -117,4 +117,27 @@ test("quoted link syntax, plain or code, never becomes a mention or agent tag in
   assert.equal(body.includes("](agentnet:person/"), false);
   assert.doesNotMatch(body, /\[@([^\[\]\r\n]{1,80})\]\((agentnet:[^\s()]+)\)/);
   assert.equal(parseQuote(body).text, q.text);
+});
+
+test("a range outside the projection is refused, never clamped (Codex recheck)", () => {
+  const end = canonical.length, last = at("drain the relay", at("after"));
+  // In bounds, ending exactly at the end: accepted.
+  assert.deepEqual(sliceQuote(leaves, last, end), { at: last, len: end - last, text: "drain the relay" });
+  // Same words, LEN past the end: the old clamp returned them with the claimed
+  // length, so a forged marker matched. Now no quote.
+  assert.equal(sliceQuote(leaves, last, end + 50), null);
+  assert.equal(sliceQuote(leaves, end + 1, end + 5), null);
+  assert.equal(sliceQuote(leaves, -1, 4), null);
+  assert.equal(sliceQuote(leaves, 1.5, 4), null);
+  const forged = { to: "p".repeat(32), at: last, len: end - last + 50, text: "drain the relay" };
+  assert.equal(quoteMatches(forged, leaves), false);
+  assert.equal(quoteMatches({ ...forged, len: end - last }, leaves), true);
+});
+
+test("inlineQuote is a plain blockquote: no marker, never parsed as a quote", () => {
+  const q = { to: "p".repeat(32), at: 0, len: 5, text: "**First**" };
+  const body = inlineQuote(q, "my answer");
+  assert.equal(body, "> **First**\n\nmy answer");
+  assert.equal(parseQuote(body), null);
+  assert.equal(inlineQuote(null, "x"), "x");
 });

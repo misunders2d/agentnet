@@ -118,8 +118,17 @@ if(variant.startsWith('reply-quote-')){
   {id:'quoted-reply',lid:'quoted-reply',from:me,dir:'out',kind:'message',body:'> **drain the relay**, then ask\\n'+mark(9,25)+'\\n\\nWhich relay?',reply_to:src,quote:src,at:'2026-10-05T10:02:00Z',state:'delivered'},
   {id:'typed-quote',lid:'typed-quote',from:me,dir:'out',kind:'message',body:'> drain the relay\\n\\nTyped by hand',reply_to:src,quote:src,at:'2026-10-05T10:02:30Z',state:'delivered'},
   {id:'stale-quote',lid:'stale-quote',from:me,dir:'out',kind:'message',body:'> words the parent never had\\n'+mark(9,25)+'\\n\\nStill an ordinary blockquote',reply_to:src,quote:src,at:'2026-10-05T10:03:00Z',state:'delivered'},
-  // A linked follow-up: its quote/reply_to name the request it continues (execution), the marker the quoted message (display).
-  {id:'followup-quote',lid:'followup-quote',from:me,dir:'out',kind:'message',body:'> **drain the relay**, then ask\\n'+mark(9,25)+'\\n\\nFollow-up text',reply_to:'quoted-reply',quote:'quoted-reply',at:'2026-10-05T10:03:30Z',state:'delivered'},
+  // A linked follow-up: reply_to names the request it continues (execution); its signed quote and marker name the quoted message (display).
+  {id:'followup-quote',lid:'followup-quote',from:me,dir:'out',kind:'question',body:'> **drain the relay**, then ask\\n'+mark(9,25)+'\\n\\nFollow-up text',reply_to:'quoted-reply',quote:src,at:'2026-10-05T10:03:30Z',state:'delivered'},
+  // Codex recheck: a marker never picks a parent. Signed quote names another message: that header, words inline.
+  {id:'mismatch-quote',lid:'mismatch-quote',from:me,dir:'out',kind:'message',body:'> **drain the relay**, then ask\\n'+mark(9,25)+'\\n\\nOther parent',reply_to:'typed-quote',quote:'typed-quote',at:'2026-10-05T10:03:40Z',state:'delivered'},
+  // No reply metadata at all: no header, words inline.
+  {id:'no-meta-quote',lid:'no-meta-quote',from:me,dir:'out',kind:'message',body:'> **drain the relay**, then ask\\n'+mark(9,25)+'\\n\\nNo parent named',at:'2026-10-05T10:03:45Z',state:'delivered'},
+  // An agent's turn carries no display parent (envelope.CheckQuote): its marker shows no header either.
+  {id:'agent-quote',lid:'agent-quote',from:'brin/desktop',dir:'in',kind:'message',origin:'agent:codex',body:'> **drain the relay**, then ask\\n'+mark(9,25)+'\\n\\nAgent text',at:'2026-10-05T10:03:50Z',state:'delivered'},
+  // A range past the parent's end ("Plain words" is 11 units) with its real last word is refused, never clamped.
+  {id:'7'.repeat(32),lid:'6'.repeat(32),from:'brin/desktop',dir:'in',kind:'message',body:'Plain words',at:'2026-10-05T10:03:52Z',can:['react']},
+  {id:'oob-quote',lid:'oob-quote',from:me,dir:'out',kind:'message',body:'> words\\n> [](agentnet:quote/v1/'+'6'.repeat(32)+'/6/50)\\n\\nPast the end',reply_to:'7'.repeat(32),quote:'7'.repeat(32),at:'2026-10-05T10:03:55Z',state:'delivered'},
   // A quote sent with files and no text.
   {id:'file-only-quote',lid:'file-only-quote',from:me,dir:'out',kind:'message',body:'> **drain the relay**, then ask\\n'+mark(9,25),reply_to:src,quote:src,at:'2026-10-05T10:04:00Z',state:'delivered'});
  if(variant.endsWith('-dm')){fixture.thread.kind='dm';fixture.thread.peer=fixture.thread.members[1];fixture.thread.members=[];Object.assign(fixture.overview.dms[0],{kind:'dm',peer:fixture.thread.peer});}
@@ -588,7 +597,7 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
    assert.equal(await row('stale-quote').locator('[data-reply-quote]').getAttribute('data-reply-quote'),'message');
    assert.equal(await row('stale-quote').locator('blockquote').count(),1);
    assert.equal((await row('stale-quote').innerText()).includes('agentnet:quote'),false);
-   // A follow-up's header names the quoted message, not the request it continues; a file-only quote shows the same.
+   // A follow-up's header names its signed display parent, not the request it continues; a file-only quote shows the same.
    for(const id of ['followup-quote','file-only-quote']){
     const h=row(id).locator('[data-reply-quote]');
     assert.equal(await h.getAttribute('data-reply-quote'),'fragment',id);
@@ -596,6 +605,19 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
     assert.equal(await row(id).locator('blockquote').count(),0,id);
     assert.equal((await row(id).innerText()).includes('agentnet:quote'),false,id);
    }
+   // Codex recheck: the header parent is only the signed quote; the marker never overrides or invents it.
+   {const h=row('mismatch-quote').locator('[data-reply-quote]');
+    assert.equal(await h.getAttribute('data-reply-quote'),'message','another signed parent keeps its own header');
+    assert.equal((await h.innerText()).includes('Brin'),false,'header names the signed parent (yours), not the marker\'s (Brin\'s)');
+    assert.equal(await row('mismatch-quote').locator('blockquote').count(),1);
+    assert.equal((await row('mismatch-quote').innerText()).includes('agentnet:quote'),false);}
+   for(const id of ['no-meta-quote','agent-quote']){
+    assert.equal(await row(id).locator('[data-reply-quote]').count(),0,id+' has no header');
+    assert.equal(await row(id).locator('blockquote').count(),1,id+' shows the words inline');
+    assert.equal((await row(id).innerText()).includes('agentnet:quote'),false,id);
+   }
+   assert.equal(await row('oob-quote').locator('[data-reply-quote]').getAttribute('data-reply-quote'),'message','out-of-range quote');
+   assert.equal(await row('oob-quote').locator('blockquote').count(),1);
    // The mention shows its current name, not the written one.
    assert.equal(await row(src).getByText('@Brinny').count(),0);
    const select=async(text,to=text,last=false)=>{await page.evaluate(({src,text,to,last})=>{
@@ -660,6 +682,55 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
    await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/dm/send'));
    assert.equal(await page.evaluate(()=>fixture.requests.find(r=>r.path==='/api/dm/send').body.body),'Plain reply');
    console.log('reply quote rendered PASS',skin,room,width,feedback);
+  }finally{await context.close();}
+ }
+ // Agent chat (MEL-905, Codex recheck): a quote on an agent's answer asks the
+ // agent with reply_to (the signed display parent); a held refusal never
+ // overwrites a newer quote selection; a follow-up carries `quote`.
+ for(const room of ['group','dm']){
+  const {page,context}=await openCase('reply-agent-tag-'+room);
+  try{
+   const form=page.locator('[data-part=composer]'),field=form.locator('textarea'),send=form.locator('[data-part=send]');
+   const row=id=>page.locator('[data-mid="'+id+'"]');
+   const calls=()=>page.evaluate(()=>fixture.requests.filter(r=>['/api/dm/agent/ask','/api/dm/send','/api/request/followup'].includes(r.path)));
+   const quoteIn=async(id,text)=>{
+    await row(id).evaluate(e=>e.scrollIntoView({block:'center'}));
+    await page.evaluate(({id,text})=>{
+     const bubble=document.querySelector('#skin').shadowRoot.querySelector('[data-mid="'+id+'"] [data-message-bubble]');
+     const walker=document.createTreeWalker(bubble,NodeFilter.SHOW_TEXT);let n;while((n=walker.nextNode())&&!n.data.includes(text));
+     if(!n)throw Error('text not rendered: '+text);
+     document.getSelection().setBaseAndExtent(n,n.data.indexOf(text),n,n.data.indexOf(text)+text.length);
+    },{id,text});
+    if(width===390){const b=row(id).getByRole('button',{name:/^(Message|More) actions$/});await b.focus();await b.press('Enter');}
+    else{const r=await page.evaluate(()=>{const b=[...document.getSelection().getRangeAt(0).getClientRects()].find(x=>x.width>4);return {x:b.x+b.width/2,y:b.y+b.height/2};});await page.mouse.click(r.x,r.y,{button:'right'});}
+    await page.getByRole('dialog').getByRole('button',{name:'Quote',exact:true}).click();
+    await form.getByText(text,{exact:true}).waitFor({timeout:1100});
+   };
+   await quoteIn('foreign-answer','someone else');
+   await field.fill('Who asked?');
+   await send.click();
+   await page.waitForFunction(()=>!!fixture.finishReplyTag);
+   const [asked]=await calls();
+   assert.equal(asked.path,'/api/dm/agent/ask');
+   assert.equal(asked.body.reply_to,'foreign-answer','the ask carries the display parent as reply_to');
+   assert.equal(asked.body.body,'> someone else\n> [](agentnet:quote/v1/foreign-answer/10/12)\n\nWho asked?');
+   // While the host holds the ask, a newer quote selection (no text yet) is the draft.
+   await quoteIn('own-answer','my question');
+   await page.evaluate(()=>fixture.finishReplyTag(true));
+   await form.getByText(/Fixture refused the question/).waitFor();
+   assert.equal(await form.getByText('my question',{exact:true}).count(),1,'the newer quote stays in the chip');
+   assert.equal(await field.inputValue(),'','the refused text did not overwrite the newer draft');
+   // That newer draft continues the answered request as a follow-up carrying quote.
+   await page.evaluate(()=>{fixture.finishReplyTag=undefined;});
+   await field.fill('Continue from here');
+   await send.click();
+   await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/request/followup'));
+   const next=(await calls()).at(-1);
+   assert.equal(next.path,'/api/request/followup');
+   assert.equal(next.body.body,'> my question\n> [](agentnet:quote/v1/own-answer/10/11)\n\nContinue from here');
+   assert.equal(next.body.quote,'own-answer','follow-up carries its display parent');
+   assert.deepEqual(next.body.ref,{id:'2'.repeat(32),fingerprint:'aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa'},'execution binding unchanged');
+   console.log('reply quote agent rendered PASS',skin,room,width,next.path);
   }finally{await context.close();}
  }
  continue;

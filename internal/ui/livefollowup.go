@@ -17,7 +17,11 @@ type RequestFollowupDraft struct {
 	Ref     envelope.Ref `json:"ref"`
 	ID      string       `json:"id"`
 	Body    string       `json:"body"`
-	Files   []string     `json:"files,omitempty"`
+	// Quote is the optional display parent (MEL-905 reply with a quote): a
+	// message of this conversation, signed as the follow-up's Inner.Quote.
+	// It never changes Ref, ReplyTo or the attempt the follow-up is bound to.
+	Quote string   `json:"quote,omitempty"`
+	Files []string `json:"files,omitempty"`
 	// PreviewFile is an optional staged YouTube thumbnail, dropped if unavailable.
 	PreviewFile string `json:"preview_file,omitempty"`
 }
@@ -71,7 +75,7 @@ func (l *Live) RequestFollowup(d RequestFollowupDraft) (string, error) {
 func (l *Live) requestFollowup(d RequestFollowupDraft) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
 	defer cancel()
-	x := client.RequestFollowup{Attempt: d.Attempt, Conv: d.Conv, Ref: d.Ref, ID: d.ID, Body: d.Body, Stages: d.Files, Preview: d.PreviewFile}
+	x := client.RequestFollowup{Attempt: d.Attempt, Conv: d.Conv, Ref: d.Ref, ID: d.ID, Body: d.Body, Quote: d.Quote, Stages: d.Files, Preview: d.PreviewFile}
 	// A retry after a lost answer names stage handles this send already took
 	// (the Android send journal resubmits its exact request, MEL-906). Only
 	// the follow-up admitted under this send ID with the same words, request,

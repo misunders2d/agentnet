@@ -1127,9 +1127,17 @@ types are the Go structs in `internal/ui/*.go`, generated into
   (PARENT the quoted message's logical id; AT/LEN its place in that
   message's quote projection). Use `web/src/reply-quote.mjs` (codec, no
   dependencies) with `web/src/quote-source.ts` (projection); never treat a
-  hand-typed blockquote as a quote, never show the marker line, and show the
-  fragment in the quote card only while `quoteMatches` holds. A skin that
-  does not adopt it shows an ordinary blockquote, which is correct.
+  hand-typed blockquote as a quote, never show the marker line. The quote
+  card's message is only the explicit `quote` (the signed display parent); the
+  marker never chooses or replaces it. Show the fragment in that card only
+  when PARENT names that same message (`id` or `lid`) and `quoteMatches`
+  holds; otherwise (no `quote`, another message, an agent's turn, an
+  out-of-range or stale position) show the blockquote in the body. Send the
+  marker only where the request carries that parent: `quote` on
+  `/api/dm/send`, `/api/send` and `/api/request/followup`, `reply_to` on
+  `/api/dm/agent/ask`; an answer (`/api/act` `reply`) cannot carry one, so it
+  sends the fragment as a plain blockquote (`inlineQuote`). A skin that does
+  not adopt it shows an ordinary blockquote, which is correct.
 - Human guests: `POST /api/dm/guest/check` `{conv,host}` returns
   `{ready,needs_update:[{label,me,role}],offline:[],text}`. Check when the person
   is selected; an older app may still be invited and its stored invitation

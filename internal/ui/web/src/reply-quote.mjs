@@ -4,8 +4,12 @@
 // original (tdlib td_api.tl inputTextQuote {text, position}, rev
 // d18edaa2992e9caf2968d44b5fb8bec52ebd1e66).
 //
-// AgentNet adds no wire field. The fragment rides in the reply body as a
-// Markdown blockquote whose last line is an explicit, versioned marker:
+// AgentNet adds no wire field. The reply's parent is the message's existing
+// signed, persisted display parent (envelope Inner.Quote, the UI's m.quote),
+// sent as `quote` (DM/group, device), via `reply_to` (ask; askOutgoing) or
+// `quote` (/api/request/followup); ReplyTo/Followup stay the execution binding.
+// The fragment rides in the reply body as a Markdown blockquote whose last line
+// is an explicit, versioned marker:
 //
 //   > fragment line
 //   > another line
@@ -13,14 +17,17 @@
 //
 //   reply text
 //
-// PARENT is the quoted (display) message id; AT and LEN are UTF-16 offsets in
-// that message's quote projection (quoteLeaves in quote-source.ts). Only a
+// PARENT must name that same display parent (its id or logical id); it never
+// selects a parent itself. AT and LEN are UTF-16 offsets in the parent's quote
+// projection (quoteLeaves in quote-source.ts), inside its bounds. Only a
 // blockquote ending in this exact marker is a quote; a hand-typed blockquote,
 // however similar, stays an ordinary blockquote. Older clients show the
 // blockquote and an empty link (nothing visible); agents read the Markdown.
 // The marker matches no mention grammar, and quoted mentions are plain text,
 // so a quote tags nobody. Presentation lifts the fragment into the reply
-// header only while the parent, recomputed at AT/LEN, gives the same text.
+// header only while the message has that display parent and the parent,
+// recomputed at AT/LEN, gives the same text. A send that cannot carry the
+// display parent (an answer) sends inlineQuote: a plain blockquote, no marker.
 //
 // Shared with skins: this file is dependency free. A skin builds leaves from
 // the parent's body (see quote-source.ts) and calls sliceQuote / quotedBody /
@@ -67,9 +74,11 @@ function wrap(text, marks) {
  * kept and mentions as inert "@Name" text.
  */
 export function sliceQuote(leaves, start, end) {
-  if (!Array.isArray(leaves) || !(start < end)) return null;
+  if (!Array.isArray(leaves) || !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || !(start < end)) return null;
   let at = 0;
   const spans = leaves.map((l) => { const s = { ...l, start: at, end: at + l.text.length }; at = s.end; return s; });
+  // A range past the projection's end names no words there: refused, never clamped.
+  if (end > at) return null;
   for (const l of spans) if (l.kind === "mention" && l.start < end && l.end > start) { start = Math.min(start, l.start); end = Math.max(end, l.end); }
   const canonical = spans.map((l) => l.text).join("");
   while (start < end && /\s/.test(canonical[start])) start++;
@@ -98,6 +107,17 @@ export function quotedBody(q, body) {
   if (!q || !q.text || !q.to || !(q.len > 0) || !(q.at >= 0)) return body;
   if (!marker.test(markerLine(q))) return body;
   const head = q.text.split("\n").map((l) => "> " + l).join("\n") + "\n" + markerLine(q);
+  return body ? head + "\n\n" + body : head;
+}
+
+/**
+ * inlineQuote: the readable fallback for a send that cannot carry the signed
+ * display parent (an answer: envelope.CheckQuote admits no quote on it): the
+ * fragment as an ordinary blockquote, no marker, so no header is ever claimed.
+ */
+export function inlineQuote(q, body) {
+  if (!q || !q.text) return body;
+  const head = q.text.split("\n").map((l) => "> " + l).join("\n");
   return body ? head + "\n\n" + body : head;
 }
 
