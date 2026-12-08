@@ -3,6 +3,7 @@ package io.github.misunders2d.agentnet
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Parcel
 import android.webkit.WebView
@@ -53,7 +54,9 @@ class UpdaterInstrumentation : Instrumentation() {
                 finish(Activity.RESULT_OK,result); return
             }
             phase("activity-start-before")
-            val activity = startActivitySync(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+            val launch = Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (mode == "notifications") launch.setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val activity = startActivitySync(launch) as MainActivity
             phase("activity-start-after")
             phase("idle-before")
             waitForIdleSync()
@@ -286,7 +289,42 @@ class UpdaterInstrumentation : Instrumentation() {
             // actual NotificationManager surface. Core event producers are tested in Go.
             emit(routes[0]); emit(routes[0])
             waitFor("Foreground notification/dedup failed") { active().size == 1 && currentEmissions() }
-            runOnMainSync { activity.moveTaskToBack(true) }
+            val webField = MainActivity::class.java.getDeclaredField("web").apply { isAccessible = true }
+            var retainedView: WebView? = null
+            if (Build.VERSION.SDK_INT >= 31) {
+                var page: WebView? = null
+                waitFor("Launcher WebView did not finish loading") {
+                    runOnMainSync {
+                        page = (webField.get(activity) as? WebView)?.takeIf {
+                            it.progress == 100 && !it.url.isNullOrEmpty() && !it.url.orEmpty().contains("?t=")
+                        }
+                    }
+                    page != null
+                }
+                val view = checkNotNull(page)
+                javascript(view, """
+                    (() => {
+                        const back = window.agentnetNativeBack;
+                        window.agentnetNativeBack = () => { window.agentnetNativeBack = back; return false; };
+                    })()
+                """.trimIndent())
+                runOnMainSync {
+                    check(activity.isTaskRoot) { "Back fixture must start at the launcher root" }
+                    @Suppress("DEPRECATION")
+                    activity.onBackPressed()
+                }
+                waitFor("Launcher root Back did not background the existing WebView") {
+                    var backgrounded = false
+                    runOnMainSync {
+                        check(!activity.isFinishing && !activity.isDestroyed) { "Launcher root Back finished the activity" }
+                        backgrounded = view.visibility == android.view.View.INVISIBLE
+                    }
+                    backgrounded
+                }
+                retainedView = view
+            } else {
+                runOnMainSync { activity.moveTaskToBack(true) }
+            }
             emit(routes[1])
             waitFor("Background OK notification missing") { active().size == 2 && currentEmissions() }
             uiAutomation.executeShellCommand("input keyevent 223").close()
@@ -309,6 +347,9 @@ class UpdaterInstrumentation : Instrumentation() {
                 var matches = false
                 runOnMainSync { matches = activity.intent.getStringExtra("workspace") == workspace && activity.intent.getStringExtra("destination") == routes[2] }
                 matches
+            }
+            retainedView?.let { view ->
+                runOnMainSync { check(webField.get(activity) === view) { "Notification recreated the backgrounded WebView" } }
             }
             dismissCurrent(routes[0])
             waitFor("Reading exact chat did not dismiss its notification") { active().none { it.tag == WebPolicy.notificationDestination(workspace, routes[0]) } }

@@ -6042,6 +6042,21 @@ core on the test fixture, with no notification-to-row timing. Both test
 packages, the port mapping and the seeded test data were removed after
 each run.
 
+On the Pixel 6 with 2,000 stored synthetic messages and a local relay,
+the exact timeline row appeared at 557 and 520 ms on two warm notification
+taps. Launcher resume showed a new row in 120 and 172 ms. A fresh Activity
+in the running app process showed the notified row in 568 ms. These samples
+used the Android WebView and the notification's real intent. Both fixture
+packages, the port mapping and all seeded data were removed. Process-cold
+startup and the reported overnight delay remain unmeasured on this phone.
+
+At the launcher root, Back now delegates to Android after the current
+page declines it. On Android 12 and later the system backgrounds the task
+and keeps the existing WebView available for the next notification.
+The notification instrumentation exercises this Back path before opening
+another notification and checks that the same WebView resumes.
+[Android 12 Back behavior](https://developer.android.com/about/versions/12/behavior-changes-all#back-press)
+
 The Android 15 emulator built from `ca7c9cc6` still missed the latency
 bound. With 200 stored rows and a confirmed deep-idle transition after the
 notice arrived, the preview was observed at 1,582 ms on resume. A fresh

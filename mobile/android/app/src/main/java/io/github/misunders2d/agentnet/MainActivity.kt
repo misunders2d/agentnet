@@ -258,15 +258,16 @@ class MainActivity : Activity() {
     }
     @Deprecated("Platform callback remains supported for minSdk26")
     override fun onBackPressed() { handleBack() }
+    @Suppress("DEPRECATION")
     private fun handleBack() {
         if (fullscreen != null) { hideCustomView(); return }
         if (backPending) return
         val page = web
-        if (page == null || policy?.internal(page.url.orEmpty()) != true) { finish(); return }
+        if (page == null || policy?.internal(page.url.orEmpty()) != true) { super.onBackPressed(); return }
         backPending = true
         page.evaluateJavascript("Boolean(window.agentnetNativeBack && window.agentnetNativeBack())") { consumed ->
             backPending = false
-            if (consumed != "true") finish()
+            if (consumed != "true") super.onBackPressed()
         }
     }
     @Suppress("DEPRECATION")
