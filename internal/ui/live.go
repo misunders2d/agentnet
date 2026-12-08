@@ -550,6 +550,18 @@ func (l *Live) Thread(id string) (Thread, error) {
 		}
 	}
 	peer := l.a.PeerWords()(c.Peer) // the sentences name a person and device, never the address
+	var sent []string
+	for _, m := range c.Messages {
+		if m.Dir != "in" {
+			sent = append(sent, m.ID)
+		}
+	}
+	// Asked of this device's own agent and now waiting for the person: one
+	// read for the thread's sent rows (MEL-911).
+	waits, err := l.a.OwnRequestWaits(sent)
+	if err != nil {
+		return t, err
+	}
 	for _, m := range c.Messages {
 		v := Message{ID: m.ID, AgentID: m.AgentID, Target: m.Target, Dir: m.Dir, From: m.From, To: m.To, Kind: m.Kind, Body: m.Body, ReplyTo: m.ReplyTo, Quote: m.Quote, At: m.At, SentAt: shownSent(m.SentAt, m.At),
 			State: m.State, Status: m.Status, Path: m.Path, Responder: m.Responder, Summary: m.Summary, Detail: m.Detail, SendStopped: m.SendStopped, DeliveryUncertain: m.DeliveryUncertain, Controls: m.Controls, Exec: m.Exec, History: m.History, SyncedFrom: m.SyncedFrom, FromKey: m.FromKey}
@@ -578,9 +590,7 @@ func (l *Live) Thread(id string) (Thread, error) {
 			v.Author = Author{Label: "This computer", About: "Sent from this installation: this page, the command line, or an agent session here. Which one is not recorded."}
 			// Asked of this device's own agent and now waiting for the person:
 			// the thread is read only (MEL-713), so it can be closed here.
-			if why, waits, e := l.a.OwnRequestWait(m.ID); e != nil {
-				return t, e
-			} else if waits && !m.History {
+			if why, waits := waits[m.ID]; waits && !m.History {
 				v.Actions, v.Detail = []string{DoResolve}, why
 			}
 		}

@@ -1711,6 +1711,7 @@ func (a *Agent) decorateLegacy(peer string, msgs []ConversationMessage, extra ..
 	if len(extra) > 0 && len(extra[0]) > 0 {
 		evidence = append(slices.Clone(msgs), extra[0]...)
 	}
+	keys, _ := a.store.receivedKeys(msgs) // unreadable: left undecorated, as per row before (MEL-911)
 	for i := range msgs {
 		m := &msgs[i]
 		fp := m.FromKey
@@ -1718,11 +1719,9 @@ func (a *Agent) decorateLegacy(peer string, msgs []ConversationMessage, extra ..
 			fp = selfFP
 		}
 		if m.storedIn {
-			var got string
-			if a.store.db.QueryRow(`SELECT coalesce(verified_by, claimed_fp, '') FROM inbox WHERE id = ?`, m.ID).Scan(&got) != nil || got == "" {
+			if fp = keys[m.ID]; fp == "" {
 				continue
 			}
-			fp = got
 		}
 		e, known := execs[ControlRef{ID: m.ID, Fingerprint: fp}]
 		if !known && m.Dir == "out" && (m.Kind == envelope.KindQuestion || m.Kind == envelope.KindTask) && len(extra) > 0 {

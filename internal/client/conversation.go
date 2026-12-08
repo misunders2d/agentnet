@@ -149,6 +149,20 @@ func (a *Agent) conversation(id string, offset, limit int, projectAttention bool
 	if err != nil {
 		return Conversation{}, err
 	}
+	var inIDs, outIDs []string
+	for _, id := range page {
+		if m, ok := full[id]; ok && m.storedIn {
+			inIDs = append(inIDs, id)
+		} else if ok {
+			outIDs = append(outIDs, id)
+		}
+	}
+	// One read per table for the page, not one per message (MEL-911): the
+	// store has one reader, and each per-message read queued behind others.
+	inFiles, outFiles, err := a.store.pageFiles(inIDs, outIDs)
+	if err != nil {
+		return Conversation{}, err
+	}
 	for _, id := range page {
 		m, ok := full[id]
 		if !ok {
@@ -158,12 +172,9 @@ func (a *Agent) conversation(id string, offset, limit int, projectAttention bool
 			if m.To == "" {
 				m.To = a.Address
 			}
-			m.Attachments, err = a.store.attachments(m.ID)
+			m.Attachments = inFiles[m.ID]
 		} else {
-			m.Attachments, err = a.store.sentAttachments(m.ID)
-		}
-		if err != nil {
-			return Conversation{}, err
+			m.Attachments = outFiles[m.ID]
 		}
 		a.markOpenable(m.Attachments, !m.storedIn)
 		for i, f := range m.Attachments {
