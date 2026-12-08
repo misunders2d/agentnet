@@ -191,3 +191,10 @@ jobs:
           path: desktop/out/AgentNet-*
           if-no-files-found: error
           retention-days: 7
+      # Last, after the installers are kept: it starts the real app on the
+      # disposable runner (login entry, config file, program home).
+      - name: Windows login window choices (MEL-909)
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: pwsh
+        run: scripts/test-windows-login-window.ps1 -Shell desktop/src-tauri/target/release/agentnet-app.exe

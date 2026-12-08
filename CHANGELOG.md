@@ -6,6 +6,10 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- Windows: choose how AgentNet appears when it starts at login, from the
+  tray menu's "At login, show AgentNet": open the window, minimized on the
+  taskbar (click its button to open it), or in the tray only. The choice is
+  kept; without one it stays in the tray as before (MEL-909).
 - Agents stay warm: an idle agent session stays ready
   for 60 minutes, and files sent with a question no longer force a cold
   start. Starting a turn no longer waits on extra lookups, so answers begin
