@@ -34,8 +34,9 @@ func TestMain(m *testing.M) {
 	// Tests do not run inside the developer's assistant session: a request
 	// made here must not try to return to it. Nor inside an agent run, whose
 	// guard would refuse the commands tested here (runguard.go).
-	os.Unsetenv("CLAUDE_CODE_SESSION_ID")
-	os.Unsetenv("CODEX_THREAD_ID")
+	for _, k := range client.SessionEnvNames() {
+		os.Unsetenv(k)
+	}
 	os.Unsetenv(client.BackgroundEnv)
 	if os.Getenv("AGENTNET_FAKE_BINARY") != "" && len(os.Args) > 1 {
 		switch os.Args[1] {

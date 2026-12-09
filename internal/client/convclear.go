@@ -138,6 +138,16 @@ func erasedInFor(t string) string {
 const erasedOut = `EXISTS (SELECT 1 FROM conv_erased e WHERE e.conv = coalesce(o.conv, '') AND e.key = ?
 	AND e.lid = CASE WHEN o.conv IS NULL THEN o.id ELSE o.lid END)`
 
+// inConv matches rows (alias t) of conv, "" for rows without one, as a term
+// an index on conv serves (coalescing conv first reads every row). It takes
+// conv as its one argument either way.
+func inConv(t, conv string) string {
+	if conv == "" {
+		return `(` + t + `.conv IS NULL OR ` + t + `.conv = ?)`
+	}
+	return t + `.conv = ?`
+}
+
 // retainedIn matches inbox rows (alias i) whose text unfinished work needs:
 // a request the worker may still run or a person may still accept, decline
 // or resolve, and a reply a selected receiver has not taken. A question or
@@ -431,17 +441,17 @@ func (a *Agent) eraseDeviceThreads(threads map[string]peerThreads) (Conversation
 // still say here, except what unfinished work needs (retainedIn/Out). Ids,
 // states and receipts stay: they stop duplicates and keep authority.
 func eraseCoveredIn(tx *sql.Tx, conv, selfFP string) error {
-	if _, err := tx.Exec(`UPDATE inbox SET body = '' WHERE id IN (SELECT i.id FROM inbox i WHERE coalesce(i.conv, '') = ? AND i.local = 0
+	if _, err := tx.Exec(`UPDATE inbox SET body = '' WHERE id IN (SELECT i.id FROM inbox i WHERE `+inConv("i", conv)+` AND i.local = 0
 		AND coalesce(i.sub, '') IN `+erasableSubs+` AND i.body <> '' AND `+erasedIn+` AND NOT `+retainedIn+`)`, conv); err != nil {
 		return err
 	}
 	// This device's own requests to its own agent (convstore: local rows, the
 	// job of a sent turn) follow the sent turn.
-	if _, err := tx.Exec(`UPDATE inbox SET body = '' WHERE id IN (SELECT i.id FROM inbox i JOIN outbox o ON o.id = i.id WHERE i.local = 1 AND coalesce(o.conv, '') = ?
+	if _, err := tx.Exec(`UPDATE inbox SET body = '' WHERE id IN (SELECT i.id FROM inbox i JOIN outbox o ON o.id = i.id WHERE i.local = 1 AND `+inConv("o", conv)+`
 		AND i.body <> '' AND `+erasedOut+` AND NOT `+retainedIn+`)`, conv, selfFP); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE outbox SET body = '' WHERE id IN (SELECT o.id FROM outbox o WHERE coalesce(o.conv, '') = ?
+	if _, err := tx.Exec(`UPDATE outbox SET body = '' WHERE id IN (SELECT o.id FROM outbox o WHERE `+inConv("o", conv)+`
 		AND coalesce(o.sub, '') IN `+erasableSubs+` AND o.body <> '' AND `+erasedOut+` AND NOT `+retainedOut+`)`, conv, selfFP); err != nil {
 		return err
 	}
@@ -477,8 +487,8 @@ var eraseArrival = `UPDATE inbox SET body = '' WHERE id IN (SELECT i.id FROM inb
 func residualCount(q querier, conv, selfFP string) (int, error) {
 	var n int
 	err := q.QueryRow(`SELECT
-		(SELECT count(*) FROM inbox i WHERE coalesce(i.conv, '') = ? AND i.local = 0 AND coalesce(i.sub, '') IN `+erasableSubs+` AND i.body <> '' AND `+erasedIn+` AND NOT `+retainedIn+`)
-		+ (SELECT count(*) FROM inbox i JOIN outbox o ON o.id = i.id WHERE i.local = 1 AND coalesce(o.conv, '') = ? AND i.body <> '' AND `+erasedOut+` AND NOT `+retainedIn+`)
+		(SELECT count(*) FROM inbox i WHERE `+inConv("i", conv)+` AND i.local = 0 AND coalesce(i.sub, '') IN `+erasableSubs+` AND i.body <> '' AND `+erasedIn+` AND NOT `+retainedIn+`)
+		+ (SELECT count(*) FROM inbox i JOIN outbox o ON o.id = i.id WHERE i.local = 1 AND `+inConv("o", conv)+` AND i.body <> '' AND `+erasedOut+` AND NOT `+retainedIn+`)
 		+ (SELECT count(*) FROM conv_erased e JOIN outbox o ON o.id = e.lid AND o.conv IS NULL
 		   WHERE e.conv = ? AND e.conv = '' AND e.key = ? AND coalesce(o.sub, '') IN `+erasableSubs+` AND o.body <> '' AND NOT `+retainedOut+`)
 		+ (SELECT count(*) FROM conv_erased e JOIN outbox o ON o.conv = e.conv AND o.lid = e.lid
@@ -492,10 +502,10 @@ func residualCount(q querier, conv, selfFP string) (int, error) {
 // retainedCount counts erased turns of conv kept for unfinished work.
 func retainedCount(q querier, conv, selfFP string) (int, error) {
 	var n, m int
-	if err := q.QueryRow(`SELECT count(*) FROM inbox i WHERE coalesce(i.conv, '') = ? AND i.local = 0 AND i.body <> '' AND `+erasedIn+` AND `+retainedIn, conv).Scan(&n); err != nil {
+	if err := q.QueryRow(`SELECT count(*) FROM inbox i WHERE `+inConv("i", conv)+` AND i.local = 0 AND i.body <> '' AND `+erasedIn+` AND `+retainedIn, conv).Scan(&n); err != nil {
 		return 0, err
 	}
-	if err := q.QueryRow(`SELECT count(DISTINCT CASE WHEN o.conv IS NULL THEN o.id ELSE o.lid END) FROM outbox o WHERE coalesce(o.conv, '') = ? AND coalesce(o.sub, '') IN `+erasableSubs+`
+	if err := q.QueryRow(`SELECT count(DISTINCT CASE WHEN o.conv IS NULL THEN o.id ELSE o.lid END) FROM outbox o WHERE `+inConv("o", conv)+` AND coalesce(o.sub, '') IN `+erasableSubs+`
 		AND o.body <> '' AND `+erasedOut+` AND `+retainedOut, conv, selfFP).Scan(&m); err != nil {
 		return 0, err
 	}
@@ -515,7 +525,7 @@ func (a *Agent) dropErasedFiles(conv string) (left bool) {
 	defer release()
 	selfFP := a.Self().Fingerprint()
 	if rows, err := a.store.db.Query(`SELECT a.blob_id FROM attachments a JOIN inbox i ON i.id = a.message_id
-		WHERE coalesce(i.conv, '') = ? AND i.local = 0 AND i.body = '' AND `+erasedIn+` AND NOT `+retainedIn, conv); err == nil {
+		WHERE `+inConv("i", conv)+` AND i.local = 0 AND i.body = '' AND `+erasedIn+` AND NOT `+retainedIn, conv); err == nil {
 		var blobs []string
 		for rows.Next() {
 			var blob string

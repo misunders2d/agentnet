@@ -48,14 +48,24 @@ func (f replyReceiverFlags) selected(a *client.Agent, request bool) (*client.Rep
 		// blocks it, unless --on-close-agent asks for that session's
 		// continuation.
 		origin := os.Getenv(client.BackgroundEnv) != "1" && (request || *f.onClose != "")
-		if origin && os.Getenv("AGENTNET_REPLY_SESSION") != "" {
+		harness, session, envErr := client.SessionHarness(os.Getenv)
+		switch {
+		case !origin:
+		case envErr != nil:
+			// Several or invalid session names: no route proves which asked.
+			if *f.onClose != "" {
+				return nil, envErr
+			}
+			fmt.Fprintln(originNotes, client.InboxNote(envErr.Error()))
+			return nil, nil
+		case harness == "" && os.Getenv(client.ReplySessionEnv) != "":
 			// Asked from a Pi or OMP session: the answer returns to it while
 			// its registration is current; otherwise to this computer's inbox
 			// (an explicit --on-close-agent still needs that exact session).
 			generation, e := strconv.ParseInt(os.Getenv("AGENTNET_REPLY_SESSION_GENERATION"), 10, 64)
 			var r *client.ReplyReceiver
 			if e == nil {
-				r, e = a.CurrentReplySession(os.Getenv("AGENTNET_REPLY_SESSION"), os.Getenv("AGENTNET_REPLY_SESSION_HOME"), generation)
+				r, e = a.CurrentReplySession(os.Getenv(client.ReplySessionEnv), os.Getenv("AGENTNET_REPLY_SESSION_HOME"), generation)
 			}
 			if e == nil {
 				return f.closedSelection(r)
@@ -65,12 +75,12 @@ func (f replyReceiverFlags) selected(a *client.Agent, request bool) (*client.Rep
 			}
 			fmt.Fprintln(originNotes, client.InboxNote("this session's registration is not current: "+e.Error()))
 			return nil, nil
-		}
-		if origin {
-			// Asked from a Claude Code or Codex session: the answer returns to
-			// that session when it is a live receiver, else to this computer's
-			// inbox, announced by every session's hooks. Never refused.
-			r, note := a.NativeOriginReceiver(os.Getenv(client.ClaudeSessionEnv), os.Getenv(client.CodexThreadEnv))
+		default:
+			// Asked from a Claude Code, Codex or Antigravity session: the
+			// answer returns to that session when it is a live receiver, else
+			// to this computer's inbox, announced by every session's hooks.
+			// Never refused.
+			r, note := a.NativeOriginReceiver(harness, session)
 			if r != nil {
 				return f.closedSelection(r)
 			}

@@ -52,7 +52,7 @@ func notesTo(t *testing.T) *bytes.Buffer {
 // note saying so. An explicit receiver or a background job decides alone,
 // and a plain command keeps the inbox without a note.
 func TestCLIOriginSelection(t *testing.T) {
-	for _, k := range []string{"AGENTNET_REPLY_SESSION", "AGENTNET_REPLY_BINDING", "AGENTNET_BACKGROUND", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"} {
+	for _, k := range []string{"AGENTNET_REPLY_SESSION", "AGENTNET_REPLY_BINDING", "AGENTNET_BACKGROUND", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", client.AgySessionEnv} {
 		t.Setenv(k, "")
 	}
 	notes := notesTo(t)
@@ -90,7 +90,7 @@ func TestCLIOriginSelection(t *testing.T) {
 // session on a computer with no Claude agent is refused with the fix, and
 // nothing is sent.
 func TestCLIOriginWithoutAgentIsRefused(t *testing.T) {
-	for _, k := range []string{"AGENTNET_REPLY_SESSION", "AGENTNET_BACKGROUND", "CODEX_THREAD_ID"} {
+	for _, k := range []string{"AGENTNET_REPLY_SESSION", "AGENTNET_BACKGROUND", "CODEX_THREAD_ID", client.AgySessionEnv} {
 		t.Setenv(k, "")
 	}
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "synthetic-claude-session")
@@ -128,7 +128,7 @@ func TestCLIOriginWithoutAgentIsRefused(t *testing.T) {
 // from the same session keeps origin return, an explicit receiver still binds,
 // and --on-close-agent still asks for the origin session.
 func TestCLIPlainMessageSkipsOrigin(t *testing.T) {
-	origins := []string{"AGENTNET_REPLY_SESSION", "AGENTNET_REPLY_SESSION_HOME", "AGENTNET_REPLY_SESSION_GENERATION", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"}
+	origins := []string{"AGENTNET_REPLY_SESSION", "AGENTNET_REPLY_SESSION_HOME", "AGENTNET_REPLY_SESSION_GENERATION", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", client.AgySessionEnv}
 	for _, k := range append([]string{"AGENTNET_REPLY_BINDING", "AGENTNET_BACKGROUND"}, origins...) {
 		t.Setenv(k, "")
 	}
@@ -144,6 +144,11 @@ func TestCLIPlainMessageSkipsOrigin(t *testing.T) {
 		{"Claude", map[string]string{"CLAUDE_CODE_SESSION_ID": "synthetic-claude-session"}, "not started by Claude Code"},
 		{"Codex", map[string]string{"CODEX_THREAD_ID": "synthetic-codex-thread"}, "no exact AgentNet registration"},
 		{"both", map[string]string{"CLAUDE_CODE_SESSION_ID": "synthetic-claude-session", "CODEX_THREAD_ID": "synthetic-codex-thread"}, "cannot tell which one asked"},
+		{"Antigravity", map[string]string{client.AgySessionEnv: "synthetic-agy-conversation"}, "agentnet dm wait ID"},
+		{"Claude and Pi", map[string]string{"CLAUDE_CODE_SESSION_ID": "synthetic-claude-session", "AGENTNET_REPLY_SESSION": "synthetic-pi-handle"}, "cannot tell which one asked"},
+		{"Codex and Pi", map[string]string{"CODEX_THREAD_ID": "synthetic-codex-thread", "AGENTNET_REPLY_SESSION": "synthetic-pi-handle"}, "cannot tell which one asked"},
+		{"Antigravity and Pi", map[string]string{client.AgySessionEnv: "synthetic-agy-conversation", "AGENTNET_REPLY_SESSION": "synthetic-pi-handle"}, "cannot tell which one asked"},
+		{"invalid", map[string]string{client.AgySessionEnv: "../escape"}, "not a session ID"},
 		{"Pi", map[string]string{"AGENTNET_REPLY_SESSION": "synthetic-pi-handle", "AGENTNET_REPLY_SESSION_HOME": t.TempDir(), "AGENTNET_REPLY_SESSION_GENERATION": "1"}, "another AgentNet home"},
 	} {
 		for _, k := range origins {
@@ -228,7 +233,7 @@ func TestReceiversHelpStatesOriginRules(t *testing.T) {
 // --question/--task) is sent too, its answer bound for this computer's inbox
 // (MEL-537); nothing binds a receiver.
 func TestCLIDMSendPlainFromHarnessSession(t *testing.T) {
-	for _, k := range []string{"AGENTNET_REPLY_SESSION", "AGENTNET_REPLY_BINDING", "AGENTNET_BACKGROUND", "CODEX_THREAD_ID", "CLAUDE_CONFIG_DIR"} {
+	for _, k := range []string{"AGENTNET_REPLY_SESSION", "AGENTNET_REPLY_BINDING", "AGENTNET_BACKGROUND", "CODEX_THREAD_ID", client.AgySessionEnv, "CLAUDE_CONFIG_DIR"} {
 		t.Setenv(k, "")
 	}
 	t.Setenv("AGENTNET_NOTIFY", "off")

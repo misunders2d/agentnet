@@ -191,9 +191,9 @@ func TestSessionAgentRefusesUnregisteredHarness(t *testing.T) {
 	if _, err := w.alice.SessionAgent("", ""); !errors.Is(err, ErrNoSessionAgent) {
 		t.Fatalf("unknown terminal must be refused: %v", err)
 	}
-	if h, s := SessionHarness(func(k string) string {
+	if h, s, err := SessionHarness(func(k string) string {
 		return map[string]string{ClaudeSessionEnv: "c1", "CODEX_THREAD_ID": "x1"}[k]
-	}); h != "" || s != "" {
+	}); h != "" || s != "" || !errors.Is(err, ErrAmbiguousSession) {
 		t.Fatalf("two named harnesses cannot prove which one asks: %s %s", h, s)
 	}
 }
@@ -316,6 +316,12 @@ func TestAgentRoomAskVisitsAnotherPersonsAgent(t *testing.T) {
 	pending, err := a.SendAgentRoomAsk(tctx(t), ask)
 	if err == nil || !strings.Contains(err.Error(), "has not joined") || pending.To == "" {
 		t.Fatalf("an unapproved visit must wait for its person: %+v %v", pending, err)
+	}
+	// The join timeout names the topic and both participations to look up.
+	for _, want := range []string{"topic " + pending.Topic, "from " + pending.From, "to " + pending.To} {
+		if pending.Topic == "" || pending.From == "" || !strings.Contains(err.Error(), want) {
+			t.Fatalf("join timeout does not name %q: %v", want, err)
+		}
 	}
 	eventually(t, "visit invitation at its host", func() bool {
 		p, e := b.Participation(pending.To)

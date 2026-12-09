@@ -25,7 +25,7 @@ func TestCLIQueuedNamedAgentJourney(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell native stand-ins")
 	}
-	for _, key := range []string{client.BackgroundEnv, client.ClaudeSessionEnv, client.CodexThreadEnv, "AGENTNET_REPLY_SESSION", "AGENTNET_REPLY_BINDING"} {
+	for _, key := range []string{client.BackgroundEnv, client.ClaudeSessionEnv, client.CodexThreadEnv, client.AgySessionEnv, "AGENTNET_REPLY_SESSION", "AGENTNET_REPLY_BINDING"} {
 		t.Setenv(key, "")
 	}
 	bin, work := t.TempDir(), t.TempDir()

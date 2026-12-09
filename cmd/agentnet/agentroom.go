@@ -31,11 +31,11 @@ type roomAsk struct {
 // roomAskFrom reports whether ask/task to target goes to the room.
 func roomAskFrom(a *client.Agent, target, fromAgent string) (roomAsk, bool, error) {
 	var r roomAsk
-	cause := ""
 	if inRun() {
 		if receiverRun() {
 			return r, false, nil
 		}
+		cause := ""
 		for _, k := range []string{client.AgentRequestEnv, client.RoomRequestEnv, client.ProgressRequestEnv} {
 			if cause = os.Getenv(k); cause != "" {
 				break
@@ -50,46 +50,71 @@ func roomAskFrom(a *client.Agent, target, fromAgent string) (roomAsk, bool, erro
 			}
 			cause = id
 		}
+		if _, _, err := protocol.SplitTarget(target); err != nil {
+			return r, false, err
+		}
+		r.cause = cause
+		return r, true, nil
 	}
-	harness, session := client.SessionHarness(os.Getenv)
-	if handle := os.Getenv("AGENTNET_REPLY_SESSION"); cause == "" && harness == "" && handle != "" {
+	handle, home := os.Getenv(client.ReplySessionEnv), os.Getenv("AGENTNET_REPLY_SESSION_HOME")
+	if fromAgent != "" {
+		// The named agent's own harness picks its session: another harness's
+		// variable (one harness runs inside another) neither blocks nor names
+		// it, so every ask stays in one topic (owner's "My agents" room,
+		// 2026-12-01).
+		if _, _, err := protocol.SplitTarget(target); err != nil {
+			return r, false, err
+		}
+		var err error
+		if r.from, err = a.SessionAgent("", fromAgent); err != nil || r.from.Responder == nil {
+			return r, true, err
+		}
+		h := r.from.Responder.Harness
+		s, err := client.HarnessSession(h, os.Getenv)
+		if err != nil {
+			return r, true, err // its own invalid session never falls back
+		}
+		if s == "" && handle != "" {
+			// A Pi or OMP session names itself by its registered reply session.
+			if rh, sid, err := a.ReplySessionHarness(handle, home); err == nil && rh == h {
+				s = sid
+			}
+		}
+		if s != "" {
+			r.session = h + "/" + s
+		}
+		return r, true, nil
+	}
+	harness, session, err := client.SessionHarness(os.Getenv)
+	if err != nil {
+		// An agent terminal never falls back to speaking as the person.
+		if errors.Is(err, client.ErrAmbiguousSession) {
+			err = fmt.Errorf("%w; name the agent to speak as with --from-agent ID", err)
+		}
+		return r, true, err
+	}
+	if harness == "" && handle != "" {
 		// A Pi or OMP session names itself by its registered reply session.
-		if h, sid, err := a.ReplySessionHarness(handle, os.Getenv("AGENTNET_REPLY_SESSION_HOME")); err == nil {
+		if h, sid, err := a.ReplySessionHarness(handle, home); err == nil {
 			harness, session = h, sid
 		}
 	}
-	if cause == "" && harness == "" && fromAgent == "" {
+	if harness == "" {
 		return r, false, nil
 	}
 	if _, _, err := protocol.SplitTarget(target); err != nil {
 		return r, false, err
 	}
-	if cause != "" {
-		r.cause = cause
-		return r, true, nil
-	}
-	var err error
-	if r.from, err = a.SessionAgent(harness, fromAgent); err != nil {
+	if r.from, err = a.SessionAgent(harness, ""); err != nil {
 		return r, true, err
 	}
-	// Both Claude Code's and Codex's variables (one runs inside the other)
-	// name no harness, so the session would be empty and every ask would
-	// open a new topic with a new pair of invitations (owner's "My agents"
-	// room, 2026-12-01). The named agent's own harness picks its session.
-	if session == "" && r.from.Responder != nil {
-		if s := client.HarnessSession(r.from.Responder.Harness, os.Getenv); s != "" {
-			harness, session = r.from.Responder.Harness, s
-		}
-	}
-	if session != "" {
-		r.session = harness + "/" + session
-	}
+	r.session = harness + "/" + session
 	return r, true, nil
 }
 
 // plainShellAsk is why a person's plain shell cannot ask or task an agent
 // directly: a terminal speaks as an agent, and a person asks in a chat.
-const plainShellAsk = "ask from your agent's session (Claude Code, Codex, Pi or OMP) or name the agent to speak as with --from-agent ID; as a person, ask in a chat: agentnet dm new ADDRESS, agentnet dm invite ID HOST, then agentnet dm ask-agent PID TEXT"
+const plainShellAsk = "ask from your agent's session (Claude Code, Codex, Antigravity, Pi or OMP) or name the agent to speak as with --from-agent ID; as a person, ask in a chat: agentnet dm new ADDRESS, agentnet dm invite ID HOST, then agentnet dm ask-agent PID TEXT"
 
 // sendPlain is `agentnet send` (not --progress): from an agent's session or
 // run it is a plain message in that job's topic of the "My agents" room, as

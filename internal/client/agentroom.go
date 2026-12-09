@@ -27,36 +27,6 @@ const myAgentsTopicPrefix = "my_agents_topic/"
 // so nothing here may post as it.
 var ErrNoSessionAgent = errors.New("this terminal's harness has no AgentNet agent on this computer")
 
-// SessionHarness names the native harness and session this process runs in,
-// from that harness's own session environment; "" when none is recognized
-// or when two harnesses are named (one runs inside the other).
-func SessionHarness(getenv func(string) string) (harness, session string) {
-	claude, codex := getenv(ClaudeSessionEnv), getenv("CODEX_THREAD_ID")
-	switch {
-	case claude != "" && codex != "":
-		return "", ""
-	case claude != "":
-		return "claude", claude
-	case codex != "":
-		return "codex", codex
-	}
-	return "", ""
-}
-
-// HarnessSession is harness's own native session id from its session
-// environment, "" when that harness names none. A terminal inside another
-// harness's (Codex run by Claude Code) carries both variables; once the
-// speaking agent is known, its own harness's variable names the session.
-func HarnessSession(harness string, getenv func(string) string) string {
-	switch harness {
-	case "claude":
-		return getenv(ClaudeSessionEnv)
-	case "codex":
-		return getenv(CodexThreadEnv)
-	}
-	return ""
-}
-
 // SessionAgent resolves the agent hosted here that a terminal speaks as: the
 // exact agentID when given, otherwise the one agent of harness.
 func (a *Agent) SessionAgent(harness, agentID string) (LocalAgentInfo, error) {
@@ -80,7 +50,7 @@ func (a *Agent) SessionAgent(harness, agentID string) (LocalAgentInfo, error) {
 	case agentID != "":
 		return LocalAgentInfo{}, ErrUnknownAgent
 	case harness == "":
-		return LocalAgentInfo{}, fmt.Errorf("%w: run this from a Claude Code or Codex session, or name the agent with --from-agent ID", ErrNoSessionAgent)
+		return LocalAgentInfo{}, fmt.Errorf("%w: run this from a Claude Code, Codex, Antigravity, Pi or OMP session, or name the agent with --from-agent ID", ErrNoSessionAgent)
 	case len(match) == 0:
 		return LocalAgentInfo{}, fmt.Errorf("%w: no %s agent here; add one in the AgentNet app under Agents", ErrNoSessionAgent, harness)
 	case len(match) > 1:
@@ -296,14 +266,16 @@ func (a *Agent) SendAgentRoomAsk(ctx context.Context, r AgentRoomAsk) (AgentRoom
 	}
 	jctx, cancel := context.WithTimeout(ctx, join)
 	defer cancel()
+	// A join that fails names the topic and both participations to look up.
+	where := fmt.Sprintf("topic %s, from %s, to %s", out.Topic, out.From, out.To)
 	if from, err = a.awaitClaimable(jctx, from.PID); err != nil {
-		return out, err
+		return out, fmt.Errorf("%s: %w", where, err)
 	}
 	if to, err = a.awaitClaimable(jctx, to.PID); err != nil {
 		if !own && to.State == PartInvited {
-			return out, fmt.Errorf("%s's agent has not joined the topic yet: its person accepts the invitation there unless they approved you; ask again after it joins (%w)", r.Host, err)
+			return out, fmt.Errorf("%s's agent has not joined the topic yet: its person accepts the invitation there unless they approved you; ask again after it joins (%s: %w)", r.Host, where, err)
 		}
-		return out, err
+		return out, fmt.Errorf("%s: %w", where, err)
 	}
 	if r.Kind == envelope.KindMessage {
 		out.ConvSent, err = a.SendAgentMessage(ctx, from.PID, out.Topic, r.Body, r.Files...)

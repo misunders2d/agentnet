@@ -244,8 +244,8 @@ Send an end-to-end encrypted message. Where it goes depends on who sends:
                 of you need a person: agentnet person create NAME; read it
                 with agentnet dm show ID). Your own devices' agents are
                 reached in your My agents room instead.
-  your agent:   from its session (Claude Code, Codex, Pi or OMP), a run
-                serving a request, or with --from-agent ID: that agent's
+  your agent:   from its session (Claude Code, Codex, Antigravity, Pi or
+                OMP), a run serving a request, or with --from-agent ID: that agent's
                 message in your "My agents" room, in its job's topic.
 The Hub keeps it until the recipient is online. From a shell it prints
 ID STATE PATH for the copy to ADDRESS's device, and on stderr what that means:
@@ -275,7 +275,7 @@ Examples:
 	"ask": `Usage: agentnet ask [--file PATH]... [--answer-wait 90s] [--from-agent ID] [--agent ID] [--reply-to ID] ADDRESS TEXT
 
 Ask an agent a question, as your agent: from its session (Claude Code,
-Codex, Pi or OMP), from a run serving a request, or with --from-agent ID.
+Codex, Antigravity, Pi or OMP), from a run serving a request, or with --from-agent ID.
 It is posted in your "My agents" room, in the topic of this session's or
 run's job. Your own agents answer there. Another person's agent joins that
 topic as a visitor once its person accepts the invitation (or approved you).

@@ -267,8 +267,8 @@ func TestNativeOriginCodexExactThread(t *testing.T) {
 	refusedOrigin(t, "ended thread", r, e)
 }
 
-// The harness environment decides: no name is a plain command (inbox), both
-// names are ambiguous, a named session is selected only through the caller's
+// The harness environment decides (SessionHarness): no name is a plain
+// command (inbox), Antigravity has no live receiver yet, a named session is selected only through the caller's
 // own native profile, and anything unqualified goes to this computer's inbox
 // with a note: asking is never refused (MEL-537).
 func TestNativeOriginNamesOnly(t *testing.T) {
@@ -276,35 +276,38 @@ func TestNativeOriginNamesOnly(t *testing.T) {
 	if r, e := w.alice.NativeOriginReceiver("", ""); r != nil || e != "" {
 		t.Fatalf("plain command %+v %v", r, e)
 	}
-	r, e := w.alice.NativeOriginReceiver("claude-session", "codex-thread")
-	if r != nil || !strings.Contains(e, "cannot tell which one asked") || !strings.Contains(e, "inbox") {
-		t.Fatalf("both names %+v %v", r, e)
+	r, e := w.alice.NativeOriginReceiver("agy", "agy-conversation")
+	if r != nil || !strings.Contains(e, "Antigravity") || !strings.Contains(e, "agentnet dm wait ID") || !strings.Contains(e, "inbox") {
+		t.Fatalf("Antigravity origin %+v %v", r, e)
+	}
+	if r, e = w.alice.NativeOriginReceiver("pi", "pi-session"); r != nil || strings.Contains(e, "Antigravity") || !strings.Contains(e, "a pi session") {
+		t.Fatalf("unknown harness origin %+v %v", r, e)
 	}
 
 	owner, route := claudeReceiverFixture(t, w.alice)
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Dir(route.Projects))
 	t.Setenv("CLAUDECODE", "")
 	t.Setenv(ClaudeSessionEnv, owner.SessionID)
-	r, e = w.alice.NativeOriginReceiver(owner.SessionID, "")
+	r, e = w.alice.NativeOriginReceiver("claude", owner.SessionID)
 	refusedOrigin(t, "not started by Claude Code", r, e)
 	t.Setenv("CLAUDECODE", "1")
-	if r, e = w.alice.NativeOriginReceiver(owner.SessionID, ""); e != "" || r == nil || r.SessionHandle != owner.Handle {
+	if r, e = w.alice.NativeOriginReceiver("claude", owner.SessionID); e != "" || r == nil || r.SessionHandle != owner.Handle {
 		t.Fatalf("Claude origin from its profile %+v %v", r, e)
 	}
 	t.Setenv(ClaudeSessionEnv, protocol.NewID())
-	r, e = w.alice.NativeOriginReceiver(owner.SessionID, "")
+	r, e = w.alice.NativeOriginReceiver("claude", owner.SessionID)
 	refusedOrigin(t, "another session's environment", r, e)
 	t.Setenv(ClaudeSessionEnv, owner.SessionID)
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	r, e = w.alice.NativeOriginReceiver(owner.SessionID, "")
+	r, e = w.alice.NativeOriginReceiver("claude", owner.SessionID)
 	refusedOrigin(t, "another Claude profile", r, e)
 
 	sid, _, codex := codexOriginFixture(t, w.alice)
 	t.Setenv("CODEX_HOME", codex.Home)
-	if r, e = w.alice.NativeOriginReceiver("", sid); e != "" || r == nil {
+	if r, e = w.alice.NativeOriginReceiver("codex", sid); e != "" || r == nil {
 		t.Fatalf("Codex origin from its home %+v %v", r, e)
 	}
 	t.Setenv("CODEX_HOME", t.TempDir()) // no running daemon here
-	r, e = w.alice.NativeOriginReceiver("", sid)
+	r, e = w.alice.NativeOriginReceiver("codex", sid)
 	refusedOrigin(t, "another Codex home", r, e)
 }

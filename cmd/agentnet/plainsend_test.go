@@ -15,7 +15,7 @@ import (
 // task is refused with the chat commands to use; a send to one of its own
 // devices names the room.
 func TestPlainSendGoesToTheDM(t *testing.T) {
-	for _, k := range []string{client.ClaudeSessionEnv, client.CodexThreadEnv, "AGENTNET_REPLY_SESSION", client.BackgroundEnv} {
+	for _, k := range []string{client.ClaudeSessionEnv, client.CodexThreadEnv, client.AgySessionEnv, "AGENTNET_REPLY_SESSION", client.BackgroundEnv} {
 		t.Setenv(k, "")
 	}
 	alice, bob, _, conv, eventually := dmWorld(t)
