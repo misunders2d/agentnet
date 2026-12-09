@@ -34,7 +34,7 @@ func TestRoomAskFromAgySession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, from := range []string{"", agy.ID, agy.ID} {
+	for _, from := range []string{"", agy.ID} {
 		via, room, err := roomAskFrom(a, a.Address, from)
 		if !room || err != nil || via.from.Record.ID != agy.ID || via.session != "agy/agy-conversation-1" {
 			t.Fatalf("agy terminal (--from-agent %q): %+v room=%v %v", from, via, room, err)
@@ -48,6 +48,17 @@ func TestRoomAskFromAgySession(t *testing.T) {
 			}
 		}
 	}
+	// Another harness's invalid variable never blocks --from-agent.
+	t.Setenv(client.AgySessionEnv, "agy-1")
+	t.Setenv(client.CodexThreadEnv, "bad value")
+	if via, _, err := roomAskFrom(a, a.Address, agy.ID); err != nil || via.session != "agy/agy-1" {
+		t.Fatalf("invalid codex + agy --from-agent agy: %q %v", via.session, err)
+	}
+	t.Setenv(client.AgySessionEnv, "bad value")
+	if _, room, err := roomAskFrom(a, a.Address, agy.ID); !room || !errors.Is(err, client.ErrInvalidSession) {
+		t.Fatalf("invalid agy --from-agent agy must fail closed: room=%v %v", room, err)
+	}
+	t.Setenv(client.CodexThreadEnv, "")
 	t.Setenv(client.AgySessionEnv, "agy-conversation-1")
 	t.Setenv(client.ClaudeSessionEnv, "outer-claude-session")
 	if _, room, err := roomAskFrom(a, a.Address, ""); !room || !errors.Is(err, client.ErrAmbiguousSession) {

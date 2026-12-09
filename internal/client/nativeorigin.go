@@ -80,17 +80,20 @@ func SessionHarness(getenv func(string) string) (harness, session string, err er
 }
 
 // HarnessSession is harness's own native session id from its session
-// variable, "" when that harness names none or no valid one. A terminal
-// inside another harness's (Codex run by Claude Code) carries both
-// variables; once the speaking agent is known, its own harness's variable
-// names the session.
-func HarnessSession(harness string, getenv func(string) string) string {
+// variable, "" when that harness names none; a value that is no session ID
+// is ErrInvalidSession. A terminal inside another harness's (Codex run by
+// Claude Code) carries both variables; once the speaking agent is known,
+// only its own harness's variable names the session.
+func HarnessSession(harness string, getenv func(string) string) (string, error) {
 	for _, e := range sessionEnvs {
-		if e.harness == harness && validSessionID(getenv(e.env)) {
-			return getenv(e.env)
+		if v := getenv(e.env); e.harness == harness && v != "" {
+			if !validSessionID(v) {
+				return "", fmt.Errorf("%w: %s", ErrInvalidSession, e.env)
+			}
+			return v, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // validSessionID: 1 to 128 of [A-Za-z0-9._-], never "..".
@@ -143,8 +146,10 @@ func (a *Agent) NativeOriginReceiver(harness, session string) (*ReplyReceiver, s
 			return nil, InboxNote("Codex's home cannot be read: " + e.Error())
 		}
 		return a.codexOrigin(session, home)
+	case "agy":
+		return nil, InboxNote("an Antigravity session cannot receive answers itself yet; `agentnet dm wait ID` waits for one")
 	}
-	return nil, InboxNote("an Antigravity session cannot receive answers itself yet; `agentnet dm wait ID` waits for one")
+	return nil, InboxNote(fmt.Sprintf("a %s session cannot receive answers itself yet; `agentnet dm wait ID` waits for one", harness))
 }
 
 // InboxNote says where an answer goes when no session receives it, and why.

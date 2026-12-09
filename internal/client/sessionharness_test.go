@@ -44,12 +44,15 @@ func TestSessionHarnessMatrix(t *testing.T) {
 	}
 	both := env(map[string]string{ClaudeSessionEnv: "c1", CodexThreadEnv: "x1", AgySessionEnv: "a1"})
 	for h, want := range map[string]string{"claude": "c1", "codex": "x1", "agy": "a1", "pi": ""} {
-		if got := HarnessSession(h, both); got != want {
-			t.Errorf("HarnessSession(%s) = %q, want %q", h, got, want)
+		if got, err := HarnessSession(h, both); got != want || err != nil {
+			t.Errorf("HarnessSession(%s) = %q %v, want %q", h, got, err, want)
 		}
 	}
-	if got := HarnessSession("agy", env(map[string]string{AgySessionEnv: "a b"})); got != "" {
-		t.Errorf("invalid agy session used: %q", got)
+	if got, err := HarnessSession("agy", env(map[string]string{AgySessionEnv: "a b"})); got != "" || !errors.Is(err, ErrInvalidSession) {
+		t.Errorf("invalid agy session used: %q %v", got, err)
+	}
+	if got, err := HarnessSession("agy", env(map[string]string{CodexThreadEnv: "a b", AgySessionEnv: "a1"})); got != "a1" || err != nil {
+		t.Errorf("another harness's invalid session blocked agy: %q %v", got, err)
 	}
 	if !strings.Contains(strings.Join(SessionEnvNames(), " "), AgySessionEnv) {
 		t.Error("SessionEnvNames lacks Antigravity")

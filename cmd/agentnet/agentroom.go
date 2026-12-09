@@ -31,11 +31,11 @@ type roomAsk struct {
 // roomAskFrom reports whether ask/task to target goes to the room.
 func roomAskFrom(a *client.Agent, target, fromAgent string) (roomAsk, bool, error) {
 	var r roomAsk
-	cause := ""
 	if inRun() {
 		if receiverRun() {
 			return r, false, nil
 		}
+		cause := ""
 		for _, k := range []string{client.AgentRequestEnv, client.RoomRequestEnv, client.ProgressRequestEnv} {
 			if cause = os.Getenv(k); cause != "" {
 				break
@@ -50,55 +50,65 @@ func roomAskFrom(a *client.Agent, target, fromAgent string) (roomAsk, bool, erro
 			}
 			cause = id
 		}
+		if _, _, err := protocol.SplitTarget(target); err != nil {
+			return r, false, err
+		}
+		r.cause = cause
+		return r, true, nil
+	}
+	handle, home := os.Getenv(client.ReplySessionEnv), os.Getenv("AGENTNET_REPLY_SESSION_HOME")
+	if fromAgent != "" {
+		// The named agent's own harness picks its session: another harness's
+		// variable (one harness runs inside another) neither blocks nor names
+		// it, so every ask stays in one topic (owner's "My agents" room,
+		// 2026-12-01).
+		if _, _, err := protocol.SplitTarget(target); err != nil {
+			return r, false, err
+		}
+		var err error
+		if r.from, err = a.SessionAgent("", fromAgent); err != nil || r.from.Responder == nil {
+			return r, true, err
+		}
+		h := r.from.Responder.Harness
+		s, err := client.HarnessSession(h, os.Getenv)
+		if err != nil {
+			return r, true, err // its own invalid session never falls back
+		}
+		if s == "" && handle != "" {
+			// A Pi or OMP session names itself by its registered reply session.
+			if rh, sid, err := a.ReplySessionHarness(handle, home); err == nil && rh == h {
+				s = sid
+			}
+		}
+		if s != "" {
+			r.session = h + "/" + s
+		}
+		return r, true, nil
 	}
 	harness, session, err := client.SessionHarness(os.Getenv)
-	handle := os.Getenv(client.ReplySessionEnv)
-	ambiguous := errors.Is(err, client.ErrAmbiguousSession)
-	if cause == "" && err != nil && (!ambiguous || fromAgent == "") {
+	if err != nil {
 		// An agent terminal never falls back to speaking as the person.
-		if ambiguous {
+		if errors.Is(err, client.ErrAmbiguousSession) {
 			err = fmt.Errorf("%w; name the agent to speak as with --from-agent ID", err)
 		}
 		return r, true, err
 	}
-	if cause == "" && harness == "" && handle != "" && !ambiguous {
+	if harness == "" && handle != "" {
 		// A Pi or OMP session names itself by its registered reply session.
-		if h, sid, err := a.ReplySessionHarness(handle, os.Getenv("AGENTNET_REPLY_SESSION_HOME")); err == nil {
+		if h, sid, err := a.ReplySessionHarness(handle, home); err == nil {
 			harness, session = h, sid
 		}
 	}
-	if cause == "" && harness == "" && fromAgent == "" {
+	if harness == "" {
 		return r, false, nil
 	}
 	if _, _, err := protocol.SplitTarget(target); err != nil {
 		return r, false, err
 	}
-	if cause != "" {
-		r.cause = cause
-		return r, true, nil
-	}
-	if r.from, err = a.SessionAgent(harness, fromAgent); err != nil {
+	if r.from, err = a.SessionAgent(harness, ""); err != nil {
 		return r, true, err
 	}
-	// Several sessions named (one harness runs inside another) name no
-	// harness, so the session would be empty and every ask would open a new
-	// topic with a new pair of invitations (owner's "My agents" room,
-	// 2026-12-01). The named agent's own harness picks its session.
-	if session == "" && r.from.Responder != nil {
-		h := r.from.Responder.Harness
-		s := client.HarnessSession(h, os.Getenv)
-		if s == "" && handle != "" {
-			if rh, sid, err := a.ReplySessionHarness(handle, os.Getenv("AGENTNET_REPLY_SESSION_HOME")); err == nil && rh == h {
-				s = sid
-			}
-		}
-		if s != "" {
-			harness, session = h, s
-		}
-	}
-	if session != "" {
-		r.session = harness + "/" + session
-	}
+	r.session = harness + "/" + session
 	return r, true, nil
 }
 

@@ -280,6 +280,9 @@ func TestNativeOriginNamesOnly(t *testing.T) {
 	if r != nil || !strings.Contains(e, "Antigravity") || !strings.Contains(e, "agentnet dm wait ID") || !strings.Contains(e, "inbox") {
 		t.Fatalf("Antigravity origin %+v %v", r, e)
 	}
+	if r, e = w.alice.NativeOriginReceiver("pi", "pi-session"); r != nil || strings.Contains(e, "Antigravity") || !strings.Contains(e, "a pi session") {
+		t.Fatalf("unknown harness origin %+v %v", r, e)
+	}
 
 	owner, route := claudeReceiverFixture(t, w.alice)
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Dir(route.Projects))
