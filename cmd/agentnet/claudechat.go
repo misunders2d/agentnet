@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -14,12 +15,12 @@ import (
 )
 
 // claudeChatPersonOnly refuses a connect that is not the person at a
-// terminal: from a Claude or Codex session, an AgentNet run, or a pipe.
+// terminal: from an agent session, an AgentNet run, or a pipe.
 func claudeChatPersonOnly() error { return chatPersonOnly("a Claude chat") }
 
 // chatPersonOnly is claudeChatPersonOnly for the chat named what.
 func chatPersonOnly(what string) error {
-	for _, name := range []string{"CLAUDECODE", client.ClaudeSessionEnv, client.CodexThreadEnv, "AGENTNET_REPLY_SESSION"} {
+	for _, name := range slices.Concat([]string{"CLAUDECODE"}, client.SessionEnvNames(), []string{client.ReplySessionEnv}) {
 		if os.Getenv(name) != "" {
 			return fmt.Errorf("connect %s from your own terminal, not from an agent session (%s is set)", what, name)
 		}

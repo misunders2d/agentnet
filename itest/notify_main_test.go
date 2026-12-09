@@ -18,6 +18,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("AGENTNET_NOTIFY", "off")
 	os.Unsetenv("CLAUDE_CODE_SESSION_ID")
 	os.Unsetenv("CODEX_THREAD_ID")
+	os.Unsetenv("ANTIGRAVITY_CONVERSATION_ID")
 	os.Unsetenv("AGENTNET_BACKGROUND")
 	cliBuild.env = os.Environ()
 	code := m.Run()

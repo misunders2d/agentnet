@@ -51,8 +51,17 @@ func roomAskFrom(a *client.Agent, target, fromAgent string) (roomAsk, bool, erro
 			cause = id
 		}
 	}
-	harness, session := client.SessionHarness(os.Getenv)
-	if handle := os.Getenv("AGENTNET_REPLY_SESSION"); cause == "" && harness == "" && handle != "" {
+	harness, session, err := client.SessionHarness(os.Getenv)
+	handle := os.Getenv(client.ReplySessionEnv)
+	ambiguous := errors.Is(err, client.ErrAmbiguousSession)
+	if cause == "" && err != nil && (!ambiguous || fromAgent == "") {
+		// An agent terminal never falls back to speaking as the person.
+		if ambiguous {
+			err = fmt.Errorf("%w; name the agent to speak as with --from-agent ID", err)
+		}
+		return r, true, err
+	}
+	if cause == "" && harness == "" && handle != "" && !ambiguous {
 		// A Pi or OMP session names itself by its registered reply session.
 		if h, sid, err := a.ReplySessionHarness(handle, os.Getenv("AGENTNET_REPLY_SESSION_HOME")); err == nil {
 			harness, session = h, sid
@@ -68,17 +77,23 @@ func roomAskFrom(a *client.Agent, target, fromAgent string) (roomAsk, bool, erro
 		r.cause = cause
 		return r, true, nil
 	}
-	var err error
 	if r.from, err = a.SessionAgent(harness, fromAgent); err != nil {
 		return r, true, err
 	}
-	// Both Claude Code's and Codex's variables (one runs inside the other)
-	// name no harness, so the session would be empty and every ask would
-	// open a new topic with a new pair of invitations (owner's "My agents"
-	// room, 2026-12-01). The named agent's own harness picks its session.
+	// Several sessions named (one harness runs inside another) name no
+	// harness, so the session would be empty and every ask would open a new
+	// topic with a new pair of invitations (owner's "My agents" room,
+	// 2026-12-01). The named agent's own harness picks its session.
 	if session == "" && r.from.Responder != nil {
-		if s := client.HarnessSession(r.from.Responder.Harness, os.Getenv); s != "" {
-			harness, session = r.from.Responder.Harness, s
+		h := r.from.Responder.Harness
+		s := client.HarnessSession(h, os.Getenv)
+		if s == "" && handle != "" {
+			if rh, sid, err := a.ReplySessionHarness(handle, os.Getenv("AGENTNET_REPLY_SESSION_HOME")); err == nil && rh == h {
+				s = sid
+			}
+		}
+		if s != "" {
+			harness, session = h, s
 		}
 	}
 	if session != "" {
@@ -89,7 +104,7 @@ func roomAskFrom(a *client.Agent, target, fromAgent string) (roomAsk, bool, erro
 
 // plainShellAsk is why a person's plain shell cannot ask or task an agent
 // directly: a terminal speaks as an agent, and a person asks in a chat.
-const plainShellAsk = "ask from your agent's session (Claude Code, Codex, Pi or OMP) or name the agent to speak as with --from-agent ID; as a person, ask in a chat: agentnet dm new ADDRESS, agentnet dm invite ID HOST, then agentnet dm ask-agent PID TEXT"
+const plainShellAsk = "ask from your agent's session (Claude Code, Codex, Antigravity, Pi or OMP) or name the agent to speak as with --from-agent ID; as a person, ask in a chat: agentnet dm new ADDRESS, agentnet dm invite ID HOST, then agentnet dm ask-agent PID TEXT"
 
 // sendPlain is `agentnet send` (not --progress): from an agent's session or
 // run it is a plain message in that job's topic of the "My agents" room, as

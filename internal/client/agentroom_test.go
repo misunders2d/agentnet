@@ -191,9 +191,9 @@ func TestSessionAgentRefusesUnregisteredHarness(t *testing.T) {
 	if _, err := w.alice.SessionAgent("", ""); !errors.Is(err, ErrNoSessionAgent) {
 		t.Fatalf("unknown terminal must be refused: %v", err)
 	}
-	if h, s := SessionHarness(func(k string) string {
+	if h, s, err := SessionHarness(func(k string) string {
 		return map[string]string{ClaudeSessionEnv: "c1", "CODEX_THREAD_ID": "x1"}[k]
-	}); h != "" || s != "" {
+	}); h != "" || s != "" || !errors.Is(err, ErrAmbiguousSession) {
 		t.Fatalf("two named harnesses cannot prove which one asks: %s %s", h, s)
 	}
 }

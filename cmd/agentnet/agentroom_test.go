@@ -20,7 +20,7 @@ import (
 // (TestPlainSendGoesToTheDM); an agent terminal with no registered agent is
 // refused, never shown as the person.
 func TestRoomAskFromChoosesAgentTerminals(t *testing.T) {
-	for _, k := range []string{"AGENTNET_BACKGROUND", "AGENTNET_REPLY_BINDING", client.ClaudeSessionEnv, "CODEX_THREAD_ID", client.AgentRequestEnv, client.RoomRequestEnv, client.ProgressRequestEnv, "AGENTNET_REPLY_SESSION", "AGENTNET_REPLY_SESSION_HOME"} {
+	for _, k := range []string{"AGENTNET_BACKGROUND", "AGENTNET_REPLY_BINDING", client.ClaudeSessionEnv, "CODEX_THREAD_ID", client.AgySessionEnv, client.AgentRequestEnv, client.RoomRequestEnv, client.ProgressRequestEnv, "AGENTNET_REPLY_SESSION", "AGENTNET_REPLY_SESSION_HOME"} {
 		t.Setenv(k, "")
 	}
 	a, home := diagnosticAgent(t)
@@ -90,7 +90,7 @@ func TestRoomAskFromChoosesAgentTerminals(t *testing.T) {
 }
 
 func TestSendToExactAgentOnOwnDevice(t *testing.T) {
-	for _, key := range []string{client.BackgroundEnv, client.CodexThreadEnv, "AGENTNET_REPLY_BINDING", "AGENTNET_REPLY_SESSION"} {
+	for _, key := range []string{client.BackgroundEnv, client.CodexThreadEnv, client.AgySessionEnv, "AGENTNET_REPLY_BINDING", "AGENTNET_REPLY_SESSION"} {
 		t.Setenv(key, "")
 	}
 	t.Setenv(client.ClaudeSessionEnv, "synthetic-claude-session")
@@ -241,7 +241,7 @@ func TestSendToExactAgentOnOwnDevice(t *testing.T) {
 // ask opened a new topic and a new invite/join pair in the owner's "My
 // agents" room (2026-12-01, two such topics among that day's five).
 func TestRoomAskFromNamedAgentKeepsItsSession(t *testing.T) {
-	for _, k := range []string{"AGENTNET_BACKGROUND", "AGENTNET_REPLY_BINDING", client.AgentRequestEnv, client.RoomRequestEnv, client.ProgressRequestEnv, "AGENTNET_REPLY_SESSION", "AGENTNET_REPLY_SESSION_HOME"} {
+	for _, k := range []string{"AGENTNET_BACKGROUND", "AGENTNET_REPLY_BINDING", client.AgySessionEnv, client.AgentRequestEnv, client.RoomRequestEnv, client.ProgressRequestEnv, "AGENTNET_REPLY_SESSION", "AGENTNET_REPLY_SESSION_HOME"} {
 		t.Setenv(k, "")
 	}
 	t.Setenv(client.ClaudeSessionEnv, "outer-claude-session")
@@ -256,8 +256,11 @@ func TestRoomAskFromNamedAgentKeepsItsSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h, s := client.SessionHarness(os.Getenv); h != "" || s != "" {
-		t.Fatalf("both variables name no harness by themselves: %q %q", h, s)
+	if h, s, err := client.SessionHarness(os.Getenv); h != "" || s != "" || !errors.Is(err, client.ErrAmbiguousSession) {
+		t.Fatalf("both variables name no harness by themselves: %q %q %v", h, s, err)
+	}
+	if _, room, err := roomAskFrom(a, a.Address, ""); !room || !errors.Is(err, client.ErrAmbiguousSession) || !strings.Contains(err.Error(), "--from-agent") {
+		t.Fatalf("ambiguous terminal must ask for --from-agent, never speak as the person: room=%v %v", room, err)
 	}
 	via, room, err := roomAskFrom(a, a.Address, codex.ID)
 	if !room || err != nil {

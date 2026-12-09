@@ -1512,7 +1512,7 @@ const (
 )
 
 // runEnvNames are the values a run gets only from its own job.
-var runEnvNames = []string{BackgroundEnv, "AGENTNET_HOME", ProgressRequestEnv, ProgressPeerEnv, RoomRequestEnv, AgentRequestEnv, AgentAttemptEnv, receiverBindingEnv}
+var runEnvNames = []string{BackgroundEnv, "AGENTNET_HOME", ProgressRequestEnv, ProgressPeerEnv, RoomRequestEnv, AgentRequestEnv, AgentAttemptEnv, receiverBindingEnv, ClaudeSessionEnv, CodexThreadEnv, AgySessionEnv}
 
 // progressEligible reports whether j's worker may send progress: a version 1
 // request (default responder or named executor) or a conversation

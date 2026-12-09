@@ -3,12 +3,15 @@ package client
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"strings"
 )
 
 // A request made from inside an assistant session returns to that session.
 // The harness names its own session to the commands it runs (Claude Code:
-// CLAUDE_CODE_SESSION_ID; Codex: CODEX_THREAD_ID), and that name counts only
+// CLAUDE_CODE_SESSION_ID; Codex: CODEX_THREAD_ID; Antigravity:
+// ANTIGRAVITY_CONVERSATION_ID), and that name counts only
 // as the exact, active registration its own hooks made in this home, for the
 // caller's own native profile, its session file path still that session's.
 // Nothing else names it: no root or parent session, label or default. Pi and
@@ -24,10 +27,88 @@ import (
 const (
 	ClaudeSessionEnv = "CLAUDE_CODE_SESSION_ID"
 	CodexThreadEnv   = "CODEX_THREAD_ID"
+	AgySessionEnv    = "ANTIGRAVITY_CONVERSATION_ID"
 )
 
-// NativeOriginReceiver is the reply receiver for a request made from the
-// assistant session named by the harness environment, and a plain note to
+// sessionEnvs is each native harness's own session variable, the one table
+// SessionHarness, HarnessSession and SessionEnvNames read.
+var sessionEnvs = []struct{ harness, env string }{{"claude", ClaudeSessionEnv}, {"codex", CodexThreadEnv}, {"agy", AgySessionEnv}}
+
+// SessionEnvNames are the native harnesses' session variables.
+func SessionEnvNames() []string {
+	names := make([]string, len(sessionEnvs))
+	for i, e := range sessionEnvs {
+		names[i] = e.env
+	}
+	return names
+}
+
+// ReplySessionEnv is the reply session handle a Pi or OMP session exports.
+const ReplySessionEnv = "AGENTNET_REPLY_SESSION"
+
+var (
+	// ErrAmbiguousSession: several sessions are named here (one harness runs
+	// inside another), so none of them can be taken as the one asking.
+	ErrAmbiguousSession = errors.New("several agent sessions are named here (one harness runs inside another), so AgentNet cannot tell which one asked")
+	// ErrInvalidSession: a harness session variable holds no session ID.
+	ErrInvalidSession = errors.New("a harness session variable is not a session ID")
+)
+
+// SessionHarness names the native harness and session this process runs in,
+// from that harness's own session variable. Nothing named is "" and no
+// error (a plain shell, or a Pi or OMP session by ReplySessionEnv). A value
+// that is no session ID is ErrInvalidSession; two harnesses named, or one
+// with ReplySessionEnv, is ErrAmbiguousSession. Neither is ever a plain
+// shell.
+func SessionHarness(getenv func(string) string) (harness, session string, err error) {
+	named := 0
+	for _, e := range sessionEnvs {
+		v := getenv(e.env)
+		if v == "" {
+			continue
+		}
+		if !validSessionID(v) {
+			return "", "", fmt.Errorf("%w: %s", ErrInvalidSession, e.env)
+		}
+		harness, session = e.harness, v
+		named++
+	}
+	if named > 1 || named == 1 && getenv(ReplySessionEnv) != "" {
+		return "", "", ErrAmbiguousSession
+	}
+	return harness, session, nil
+}
+
+// HarnessSession is harness's own native session id from its session
+// variable, "" when that harness names none or no valid one. A terminal
+// inside another harness's (Codex run by Claude Code) carries both
+// variables; once the speaking agent is known, its own harness's variable
+// names the session.
+func HarnessSession(harness string, getenv func(string) string) string {
+	for _, e := range sessionEnvs {
+		if e.harness == harness && validSessionID(getenv(e.env)) {
+			return getenv(e.env)
+		}
+	}
+	return ""
+}
+
+// validSessionID: 1 to 128 of [A-Za-z0-9._-], never "..".
+func validSessionID(s string) bool {
+	if len(s) == 0 || len(s) > 128 || strings.Contains(s, "..") {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// NativeOriginReceiver is the reply receiver for a request made from native
+// session of harness (SessionHarness), and a plain note to
 // show the person when the answer cannot go to that session itself. It never
 // refuses (MEL-537): a named session that is not a live receiver gets no
 // receiver, so its answer lands in this computer's plain inbox, where every
@@ -40,32 +121,30 @@ const (
 // ordinary hooks announce the answer instead. Codex is one when its
 // app-server registration still holds. Neither reads the session's file
 // here: selection only chooses where the answer goes; ownership is proven at
-// registration and at delivery.
-func (a *Agent) NativeOriginReceiver(claudeSID, codexThread string) (*ReplyReceiver, string) {
-	switch {
-	case claudeSID == "" && codexThread == "":
+// registration and at delivery. Antigravity registers no reply channel yet,
+// so its answers always go to the inbox, with a note.
+func (a *Agent) NativeOriginReceiver(harness, session string) (*ReplyReceiver, string) {
+	switch harness {
+	case "":
 		return nil, ""
-	case claudeSID != "" && codexThread != "":
-		// Both names may be inherited (one harness run inside the other); no
-		// route here proves which of them is the one asking.
-		return nil, InboxNote("both a Claude Code session and a Codex thread are named here, so AgentNet cannot tell which one asked")
-	case claudeSID != "":
+	case "claude":
 		// Claude Code marks what it starts and names that session's own ID.
-		if os.Getenv("CLAUDECODE") != "1" || os.Getenv(ClaudeSessionEnv) != claudeSID {
+		if os.Getenv("CLAUDECODE") != "1" || os.Getenv(ClaudeSessionEnv) != session {
 			return nil, InboxNote("this command was not started by Claude Code in that session")
 		}
 		projects, e := claudeProjectsDir()
 		if e != nil {
 			return nil, InboxNote("Claude Code's profile cannot be read: " + e.Error())
 		}
-		return a.claudeOrigin(claudeSID, projects)
-	default:
+		return a.claudeOrigin(session, projects)
+	case "codex":
 		home, e := codexHomeDir()
 		if e != nil {
 			return nil, InboxNote("Codex's home cannot be read: " + e.Error())
 		}
-		return a.codexOrigin(codexThread, home)
+		return a.codexOrigin(session, home)
 	}
+	return nil, InboxNote("an Antigravity session cannot receive answers itself yet; `agentnet dm wait ID` waits for one")
 }
 
 // InboxNote says where an answer goes when no session receives it, and why.
