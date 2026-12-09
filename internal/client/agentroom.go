@@ -296,14 +296,16 @@ func (a *Agent) SendAgentRoomAsk(ctx context.Context, r AgentRoomAsk) (AgentRoom
 	}
 	jctx, cancel := context.WithTimeout(ctx, join)
 	defer cancel()
+	// A join that fails names the topic and both participations to look up.
+	where := fmt.Sprintf("topic %s, from %s, to %s", out.Topic, out.From, out.To)
 	if from, err = a.awaitClaimable(jctx, from.PID); err != nil {
-		return out, err
+		return out, fmt.Errorf("%s: %w", where, err)
 	}
 	if to, err = a.awaitClaimable(jctx, to.PID); err != nil {
 		if !own && to.State == PartInvited {
-			return out, fmt.Errorf("%s's agent has not joined the topic yet: its person accepts the invitation there unless they approved you; ask again after it joins (%w)", r.Host, err)
+			return out, fmt.Errorf("%s's agent has not joined the topic yet: its person accepts the invitation there unless they approved you; ask again after it joins (%s: %w)", r.Host, where, err)
 		}
-		return out, err
+		return out, fmt.Errorf("%s: %w", where, err)
 	}
 	if r.Kind == envelope.KindMessage {
 		out.ConvSent, err = a.SendAgentMessage(ctx, from.PID, out.Topic, r.Body, r.Files...)

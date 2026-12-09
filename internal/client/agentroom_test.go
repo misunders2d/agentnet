@@ -317,6 +317,12 @@ func TestAgentRoomAskVisitsAnotherPersonsAgent(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "has not joined") || pending.To == "" {
 		t.Fatalf("an unapproved visit must wait for its person: %+v %v", pending, err)
 	}
+	// The join timeout names the topic and both participations to look up.
+	for _, want := range []string{"topic " + pending.Topic, "from " + pending.From, "to " + pending.To} {
+		if pending.Topic == "" || pending.From == "" || !strings.Contains(err.Error(), want) {
+			t.Fatalf("join timeout does not name %q: %v", want, err)
+		}
+	}
 	eventually(t, "visit invitation at its host", func() bool {
 		p, e := b.Participation(pending.To)
 		return e == nil && p.State == PartInvited
