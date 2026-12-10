@@ -94,7 +94,7 @@ func (a *Agent) parkForHelpers(j job, note string) (bool, error) {
 		return false, err
 	}
 	a.Logf("%s %s: waiting for %d other agent(s)' results", j.Kind, j.ID, out)
-	a.NoteChange()
+	a.noteStoredChange()
 	a.noteStatus(j.ID)
 	a.wakeWorker() // its asks may all have finished already
 	return true, nil
@@ -203,7 +203,7 @@ func (a *Agent) wakeParked(id string, attempt int64) error {
 	} else {
 		a.Logf("request %s: its asks to other agents finished; running it again", id)
 	}
-	a.NoteChange()
+	a.noteStoredChange()
 	a.noteStatus(id)
 	return nil
 }

@@ -91,7 +91,7 @@ func (a *Agent) RetryStorageSend(ctx context.Context, change StorageSendRetry) (
 		result.Retried += int(n)
 	}
 	if result.Retried > 0 {
-		a.NoteChange()
+		a.noteStoredChange()
 		a.postOutboxBackground()
 	}
 	return result, nil
