@@ -6312,7 +6312,7 @@ export class Engine {
     const hint=await this.groupRead(checks,"kv","group-head/"+proposal.state.conv);
     if(records.length-1!==proposal.state.seq)throw Error("Group advanced from state "+proposal.state.seq+" to "+(records.length-1)+"; inviter must refresh the invitation. Join the fresh proposal.");
     if(hint && (hint.conflict || hint.seq>proposal.state.seq || hint.seq===proposal.state.seq&&hint.hash!==await wire.groupStateHash(proposal.state)))throw Error("Latest group head differs from this proposal; inviter must refresh the invitation. Join the fresh proposal.");
-    const packet={root:proposal.root,state:proposal.state,withdrawals:proposal.withdrawals}, resolved=await this.groupResolver(proposal.root,[],packet,g,checks,[{person:proposal.target,roster:proposal.roster}], admission, new Set([proposal.target,owner,proposal.state.actor]));
+    const packet={root:proposal.root,state:proposal.state,withdrawals:proposal.withdrawals}, resolved=await this.groupResolver(proposal.root,[],packet,g,checks,[{person:proposal.target,roster:proposal.roster}], admission, new Set([proposal.target,owner]));
     const pins=await this.groupContextWithdrawals(packet,structuredClone(g),resolved.resolve,resolved.people,checks);
     await wire.verifyGroupCurrent(proposal.state,proposal.root,authority,resolved.resolve,seq=>records[seq],pins);
     const admin=wire.groupMember(proposal.state,owner), p=resolved.people.get(owner);
@@ -6484,9 +6484,7 @@ export class Engine {
     const pendingKey="group-publication/"+conv+"/"+packet.state.seq, pending=await this.groupRead(checks,"kv",pendingKey);
     terminal=pending?.terminal||terminal;
     if(pending?.published){if(pending.context!==wire.groupContextJSON(packet))throw Error("Completed publication differs.");return packet;}
-    const held=g.context ? wire.parseGroupContext(g.context) : null, must=new Set([packet.state.actor]);
-    // Whom this change is about: its author, its signer and each member it adds or changes.
-    if(packet.state.appointment)must.add(packet.state.appointment.by_person);
+    const held=g.context ? wire.parseGroupContext(g.context) : null, must=new Set(); // whom this change is about: each member it adds or changes
     for(const m of packet.state.members){const was=held&&wire.groupMember(held.state,m.person);if(!was||was.admin!==m.admin||wire.groupAdmissionJSON(was.admission)!==wire.groupAdmissionJSON(m.admission))must.add(m.person);}
     const resolved=await this.groupResolver(packet.root,[],packet,g,checks,[],null,must);
     const withdrawals=await this.groupContextWithdrawals(packet,g,resolved.resolve,resolved.people,checks);
@@ -7321,11 +7319,13 @@ export class Engine {
     return v;
   }
 
-  // must (a set): the persons whose frozen record refuses this; another
+  // must (a set): the persons whose frozen record refuses this, besides the
+  // group's authorities (its creator, an actor, an appointer); another
   // frozen member counts by the rosters verified and kept here before, and
   // has no device that anything is sealed to (owner rule 2026-11-30: one
   // person never stalls a group). Without it every frozen person refuses.
   async groupResolver(root, records, packet, old, checks, extraRefs = [], admission = null, must = null) {
+    const authority = must && new Set([...must, root.creator.person, ...[...records, ...(packet ? [packet.state] : [])].flatMap((c) => [c.actor, c.appointment?.by_person])]);
     const refs = [{ person: root.creator.person, roster: root.creator.roster }, ...records.map((c) => ({ person: c.actor, roster: c.actor_roster })), ...extraRefs];
     // A relay admin's appointment names its signer's roster (wire.verifyGroupAppointment).
     for (const c of records) if (c.appointment) refs.push({ person: c.appointment.by_person, roster: c.appointment.by_roster });
@@ -7341,7 +7341,7 @@ export class Engine {
     for (const person of persons) {
       const { p, e } = pinned?.get(person) || await pin(person);
       if (e) throw e;
-      const frozen = p?.state === "conflict" && !!must && !must.has(person);
+      const frozen = p?.state === "conflict" && !!authority && !authority.has(person);
       if (!p || p.state === "conflict" && !frozen) throw new Hold("identity_conflict", "group person is frozen");
       const stored = await this.groupRead(checks, p.state === "self" ? "kv" : "persons", p.state === "self" ? "person" : person);
       if (!stored || stored.hash !== p.hash || (stored.state === "conflict") !== frozen) throw new StoreConflict();

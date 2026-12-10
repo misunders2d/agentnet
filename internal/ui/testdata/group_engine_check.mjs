@@ -169,6 +169,7 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
     for(const action of ['promote','remove']){let why='';try{await w.e.manageGroup({conv:created,action,person:alice.person});}catch(e){why=e.message;}check(/frozen/.test(why),'a frozen '+action+' target stays fail closed');}
     const g=await w.st.get('kv','group/'+created),resolve=must=>w.e.groupResolver(renamed.root,[],renamed,g,[],[],null,must);
     for(const must of [null,new Set([alice.person])]){let why='';try{await resolve(must);}catch(e){why=e.message;}check(/frozen/.test(why),'a frozen authority stays fail closed');}
+    const authority={...renamed.root,creator:{...renamed.root.creator,person:alice.person,roster:aliceRoster}};let why='';try{await w.e.groupResolver(authority,[],renamed,g,[],[],null,new Set());}catch(e){why=e.message;}check(/frozen/.test(why),'a frozen creator stays fail closed');
     check(!(await resolve(new Set([w.e.me.person]))).people.get(alice.person).devices.length,'a tolerated frozen member has no device to seal to');
     check((await w.e.groupCurrent(created)).state.seq===2,'a refused change leaves the group as it was');
    }finally{await w.close();}
