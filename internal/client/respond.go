@@ -130,7 +130,7 @@ func (a *Agent) declineConv(id, reason string) (SendResult, error) {
 		}
 		return SendResult{}, errors.New("nothing to decline: only a request to your agent that waits for your accept can be declined")
 	}
-	a.NoteChange()
+	a.noteStoredChange()
 	a.noteStatus(id)
 	return SendResult{ID: id, State: stateDeclined}, nil
 }
@@ -167,7 +167,7 @@ func (a *Agent) Accept(id string) error {
 		if n, _ := res.RowsAffected(); n != 1 {
 			return ErrNotPending
 		}
-		a.NoteChange()
+		a.noteStoredChange()
 		notifyDaemon(a.home)
 		return nil
 	}
@@ -192,7 +192,7 @@ func (a *Agent) Accept(id string) error {
 	if n, _ := res.RowsAffected(); n != 1 {
 		return ErrNotPending
 	}
-	a.NoteChange() // a worker in this process looks again
+	a.noteStoredChange() // a worker in this process looks again
 	notifyDaemon(a.home)
 	a.noteStatus(id)
 	return nil
@@ -296,7 +296,7 @@ func (a *Agent) Resolve(id string) error {
 		if res, err := a.store.db.Exec(`UPDATE inbox SET state = ? WHERE id = ? AND state = ?`, stateResolved, id, stateConvHeld); err != nil {
 			return err
 		} else if n, _ := res.RowsAffected(); n == 1 {
-			a.NoteChange()
+			a.noteStoredChange()
 			return nil
 		}
 		if dismissed, err := a.dismissDeviceAdminNotice(id); err != nil || dismissed {
@@ -307,7 +307,7 @@ func (a *Agent) Resolve(id string) error {
 		}
 		return errors.New("nothing to resolve: not marked needs_human or interrupted, nor held for you in a conversation")
 	}
-	a.NoteChange() // same-process readers must see the handled item immediately
+	a.noteStoredChange() // same-process readers must see the handled item immediately
 	notifyDaemon(a.home)
 	a.noteStatus(id)
 	return nil
@@ -340,7 +340,7 @@ func (a *Agent) Cancel(id string) error {
 		if n, _ := res.RowsAffected(); n != 1 {
 			return errors.New("not running")
 		}
-		a.NoteChange()
+		a.noteStoredChange()
 		a.noteStatus(id)
 	}
 	notifyDaemon(a.home)

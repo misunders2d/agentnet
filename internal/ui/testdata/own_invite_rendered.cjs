@@ -10,7 +10,7 @@ const boot=`
 const views=${JSON.stringify(snapshots)};
 const mode=new URL(location.href).searchParams.get('mode');
 window.fixture={...structuredClone(views[mode+'-pending']),requests:[]};
-let open,changed,seq=fixture.overview.seq;
+let open,changed,seq=Math.max(fixture.overview.seq,fixture.thread.seq);
 const host={version:1,platform:fixture.platform,workspace:{id:'default',name:'Own invitation fixture',endpoint:location.origin,address:fixture.overview.me.address,realm:'',state:'enrolled'},workspaces:null,skins:[],onSkinsChange(){return()=>{}},onOpen(fn){open=fn},listen(fn){changed=fn;return()=>{}},stage:async()=>{throw Error('no files')},file:async()=>{throw Error('no files')},api:async(p,body)=>{
 fixture.requests.push({path:p,body});
 if(p.startsWith('/api/overview'))return structuredClone(fixture.overview);
@@ -32,7 +32,7 @@ const shadow=document.querySelector('#skin').attachShadow({mode:'open'}),css=new
 const node=document.createElement('div');node.className='skin-root';shadow.append(node);await(await import(base+manifest.entry)).mount(node,host);
 window.openGroup=()=>open(fixture.thread.id,'conversation');
 window.hostDevice=(presence,suspended)=>{const a=fixture.thread.agents.find(a=>a.state==='invited'&&!a.host_here);fixture.overview={...fixture.overview,directory:{status:'listed',current:true,truncated:false,members:[...(fixture.overview.directory?.members||[]).filter(m=>m.address!==a.host.address),{address:a.host.address,presence,joined:'2026-10-31T00:00:00Z',...suspended?{suspended}:{}}]}};changed?.({type:'change',seq:++seq});};
-window.transition=state=>{const next=structuredClone(views[mode+'-'+state]);fixture.overview=next.overview;fixture.thread=next.thread;changed?.({type:'change',seq:++seq});};window.ready=true;
+window.transition=state=>{const next=structuredClone(views[mode+'-'+state]);++seq;fixture.overview={...next.overview,seq};fixture.thread={...next.thread,seq};changed?.({type:'change',seq});};window.ready=true;
 `;
 const server=http.createServer((req,res)=>{
  const u=new URL(req.url,'http://127.0.0.1');

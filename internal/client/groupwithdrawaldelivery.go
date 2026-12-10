@@ -201,8 +201,11 @@ func (a *Agent) enqueueGroupWithdrawal(ctx context.Context, packet GroupContext,
 				continue
 			}
 			if e = groupWithdrawalDestination(a.store.db, packet, w, key.Address, key.Fingerprint(), m.Admission.Hash()); e != nil {
-				if errors.Is(e, ErrGroupContextPending) || errors.Is(e, errPersonConflict) {
+				if errors.Is(e, ErrGroupContextPending) {
 					return e
+				}
+				if errors.Is(e, errPersonConflict) {
+					continue // a person frozen here alone does not hear of it until recovery
 				}
 				// Another already departed person is not a fanout destination.
 				if m.Person != w.Person && packet.State.Withdrawn(m, packet.Withdrawals) {
@@ -321,7 +324,7 @@ func (a *Agent) RecoverGroupWithdrawals(ctx context.Context) error {
 			return e
 		}
 		for _, member := range packet.State.Members {
-			if _, e = a.refreshPerson(ctx, member.Person, false); e != nil {
+			if _, e = a.refreshPerson(ctx, member.Person, false); e != nil && !errors.Is(e, errPersonConflict) {
 				return e
 			}
 		}

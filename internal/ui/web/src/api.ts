@@ -76,7 +76,8 @@ export function api(host: Host) {
     editSchedule: (d: T.ScheduleDraft) => post<T.ScheduledSend>("/api/schedule/edit", d),
     cancelSchedule: (id: string, rev: number) => post<T.ScheduledSend>("/api/schedule/cancel", { id, rev }),
     sendScheduleNow: (id: string, rev: number) => post<T.ScheduledSend>("/api/schedule/send_now", { id, rev }),
-    dm: (id: string) => get<T.DMThread>(q("/api/dm", { id })),
+    // group_ref (an invite's exact history) costs a group selection: read only where it is used.
+    dm: (id: string, opts?: { groupRefs?: boolean }) => get<T.DMThread>(q("/api/dm", { id, group_refs: opts?.groupRefs ? "1" : "0" })),
     setConversationResources: (change: T.ConversationResourcesChange) => post<T.ConversationResources>("/api/dm/resources", change),
     approvals: () => get<T.ApprovalsView>("/api/approvals"),
     thread: (id: string) => get<T.Thread>(q("/api/thread", { id })),

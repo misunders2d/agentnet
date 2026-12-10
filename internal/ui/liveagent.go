@@ -571,20 +571,13 @@ func agentView(info client.ParticipationInfo, p dmPeople, msgs []client.ConvMess
 	return v
 }
 
-// dmOf finds a DM, its messages and its people.
-func (l *Live) dmOf(conv string) (client.ConversationInfo, []client.ConvMessage, dmPeople, error) {
-	convs, err := l.a.Conversations()
-	if err != nil {
-		return client.ConversationInfo{}, nil, dmPeople{}, err
+// conversation is the one chat listed under id.
+func (l *Live) conversation(id string) (client.ConversationInfo, error) {
+	c, ok, err := l.a.MessagingConversation(id)
+	if err == nil && !ok {
+		err = NotFound("no conversation with that id")
 	}
-	for _, c := range convs {
-		if c.ID == conv {
-			msgs, err := l.a.ConversationMessages(conv)
-			people := l.conversationPeople(c)
-			return c, msgs, people, err
-		}
-	}
-	return client.ConversationInfo{}, nil, dmPeople{}, NotFound("no conversation with that id")
+	return c, err
 }
 
 func (l *Live) agentResult(info client.ParticipationInfo, err error) (AgentView, error) {
@@ -594,10 +587,20 @@ func (l *Live) agentResult(info client.ParticipationInfo, err error) (AgentView,
 		}
 		return AgentView{}, Refuse(l.updateSentence(err))
 	}
-	l.a.NoteChange()
-	_, msgs, p, derr := l.dmOf(info.Conv)
-	if derr != nil {
-		return AgentView{}, derr
+	// The change is stored and signalled. A failed read of what is shown beside
+	// it never says it was not: the page reads the chat again anyway.
+	var p dmPeople
+	var msgs []client.ConvMessage
+	c, err := l.conversation(info.Conv)
+	if err == nil {
+		p = l.conversationPeople(c)
+		if len(info.Grant) > 0 {
+			msgs, err = l.a.ConversationMessages(info.Conv)
+		}
+	}
+	if err != nil {
+		l.a.Logf("agent %s changed; its chat could not be read: %v", info.PID, err)
+		info.Grant = nil // unread, not missing
 	}
 	return l.remoteDecision(agentView(info, p, msgs, l.namedAgentReady(info))), nil
 }
@@ -631,18 +634,17 @@ func (l *Live) remoteDecision(v AgentView) AgentView {
 
 // InviteAgent implements Participants.
 func (l *Live) InviteAgent(d AgentInvite) (AgentView, error) {
-	// Shared messages must be in the DM the invitation goes to: the person's
-	// current DM when the chat continues an earlier one (client.currentDM).
-	conv, terr := l.a.MessagingTarget(d.Conv)
-	if terr != nil {
-		if len(d.Share) > 0 {
+	var msgs []client.ConvMessage
+	if len(d.Share) > 0 {
+		// Shared messages must be in the DM the invitation goes to: the person's
+		// current DM when the chat continues an earlier one (client.currentDM).
+		conv, err := l.a.MessagingTarget(d.Conv)
+		if err != nil {
 			return AgentView{}, Refuse("A message chosen to share is not an earlier message of this DM.")
 		}
-		conv = d.Conv
-	}
-	_, msgs, _, err := l.dmOf(conv)
-	if err != nil {
-		return AgentView{}, err
+		if msgs, err = l.a.ConversationMessages(conv); err != nil {
+			return AgentView{}, err
+		}
 	}
 	var lids []string
 	for _, id := range d.Share {
@@ -674,16 +676,17 @@ func shareableMessage(m client.ConvMessage) bool {
 
 // DecideAgent implements Participants.
 func (l *Live) DecideAgent(pid string, accept bool) (AgentView, error) {
-	if p, err := l.a.Participation(pid); err == nil && p.Role == protocol.RoleHuman {
+	p, err := l.a.Participation(pid)
+	if err == nil && p.Role == protocol.RoleHuman {
 		return AgentView{}, Refuse("Use the human participation consent action, not an agent action.")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
+	ctx, cancel := context.WithTimeout(client.WithQueuedSend(context.Background(), ""), l.timeout)
 	defer cancel()
-	if p, err := l.a.Participation(pid); err == nil && !p.HostHere && l.a.OwnAgentElsewhere(p) {
-		if _, err = l.a.DecideInviteRemote(ctx, pid, accept); err != nil {
-			return AgentView{}, Refuse(l.updateSentence(err))
+	if err == nil && !p.HostHere && l.a.OwnAgentElsewhere(p) {
+		if _, err = l.a.DecideInviteRemote(ctx, pid, accept); err == nil {
+			l.a.NoteChange() // a device message shown in this chat too: its own write names only that device
 		}
-		return l.agentResult(l.a.Participation(pid))
+		return l.agentResult(p, err)
 	}
 	if accept {
 		return l.agentResult(l.a.AcceptParticipation(ctx, pid))
@@ -702,11 +705,11 @@ func (l *Live) DismissAgent(pid string) (AgentView, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
 	defer cancel()
-	c, _, people, err := l.dmOf(p.Conv)
+	c, err := l.conversation(p.Conv)
 	if err != nil {
 		return AgentView{}, err
 	}
-	if c.Kind == protocol.ConvKindGroup && people.group {
+	if c.Kind == protocol.ConvKindGroup {
 		infos, e := l.a.Participations(p.Conv)
 		if e != nil {
 			return AgentView{}, e
@@ -750,36 +753,30 @@ func (l *Live) AskAgent(d AgentAsk) (Sent, error) {
 	defer cleanup()
 	files, discard := l.withYouTubePreview(files, d.PreviewFile)
 	defer discard()
-	ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
-	defer cancel()
-	// Sent now, or kept as this exact ask until another device's signed scope
-	// arrives here (client.AskAgentInTopicQueued); files are kept before cleanup.
-	res, queued, err := l.a.AskAgentReplyInTopicQueued(ctx, d.ID, d.PID, kind, body, d.Topic, d.ReplyTo, receiver, d.SendGroup, l.sendWait, files...)
+	// Kept as this exact ask before anything can make it wait, like SendDM;
+	// its files are kept before cleanup.
+	queued, err := l.a.AskAgentReplyInTopicQueued(d.ID, d.PID, kind, body, d.Topic, d.ReplyTo, receiver, d.SendGroup, l.sendWait, files...)
 	if err != nil {
 		if errors.Is(err, client.ErrNoParticipation) {
 			return Sent{}, NotFound("no such agent in a DM here")
 		}
 		return Sent{}, Refuse(l.updateSentence(err))
 	}
-	l.a.NoteChange()
-	if queued != nil {
-		id := queued.Row.ID
-		if queued.Sent != nil {
-			return Sent{LID: queued.Sent.LID, ID: queued.Sent.ID, State: queued.Sent.State, Detail: queued.Sent.Detail}, nil
-		}
-		if queued.Row.State == client.ScheduledSent {
-			// Already stored under this id: answer with its stored copies' own
-			// custody/delivery state (client.AgentRequest), never a new one.
-			if r, e := l.a.AgentRequest(id); e == nil && len(r.Sent.Copies) > 0 {
-				return Sent{LID: r.Sent.LID, ID: r.Sent.ID, State: r.Sent.State, Detail: r.Sent.Detail}, nil
-			}
-		}
-		if queued.Row.State == client.ScheduledNeedsReview {
-			return Sent{LID: id, ID: id, State: "failed", Detail: queued.Row.Detail}, nil
-		}
-		return Sent{LID: id, ID: id, State: "queued", Detail: queued.Row.Detail}, nil
+	if queued.Sent != nil {
+		return Sent{LID: queued.Sent.LID, ID: queued.Sent.ID, State: queued.Sent.State, Detail: queued.Sent.Detail}, nil
 	}
-	return Sent{ID: res.ID, LID: res.LID, State: res.State, Detail: res.Detail}, nil
+	id := queued.Row.ID
+	switch queued.Row.State {
+	case client.ScheduledSent:
+		// Already stored under this id: answer with its stored copies' own
+		// custody/delivery state (client.AgentRequest), never a new one.
+		if r, e := l.a.AgentRequest(id); e == nil && len(r.Sent.Copies) > 0 {
+			return Sent{LID: r.Sent.LID, ID: r.Sent.ID, State: r.Sent.State, Detail: r.Sent.Detail}, nil
+		}
+	case client.ScheduledNeedsReview:
+		return Sent{LID: id, ID: id, State: "failed", Detail: queued.Row.Detail}, nil
+	}
+	return Sent{LID: id, ID: id, State: "queued", Detail: queued.Row.Detail}, nil
 }
 
 func sameTopicScope(a, b *string) bool {

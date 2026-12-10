@@ -366,7 +366,7 @@ func (a *Agent) prepareScheduled(in ScheduledSendInput, keep []ScheduledFile) (S
 	if in.Audience != nil && (!scheduledWithin(audience, *in.Audience) || !scheduledWithin(*in.Audience, audience)) {
 		return ScheduledSend{}, ErrScheduledAudience
 	}
-	if in.immediate && in.pid != audience.AuthorPID {
+	if in.immediate && in.ask == nil && in.pid != audience.AuthorPID {
 		return ScheduledSend{}, errors.New("this send names a different author than this topic allows")
 	}
 	if in.ask != nil && (!in.immediate || in.ReplyTo != in.Quote || in.ask.PID == "" || in.ask.PID == audience.AuthorPID) {

@@ -46,7 +46,6 @@ func (l *Live) React(x ControlAction) (string, error) {
 	if err != nil {
 		return "", Refuse(sentence(err))
 	}
-	l.a.NoteChange()
 	if x.Remove {
 		return controlNote(sent, "Reaction removed."), nil
 	}
@@ -69,7 +68,6 @@ func (l *Live) EditMessage(x ControlAction) (string, error) {
 	if err != nil {
 		return "", Refuse(sentence(err))
 	}
-	l.a.NoteChange()
 	return controlNote(sent, "Edited. A question or task already sent keeps running on what was sent; the edit is shown beside it."), nil
 }
 
@@ -86,7 +84,6 @@ func (l *Live) DeleteMessage(x ControlAction) (string, error) {
 	if err != nil {
 		return "", Refuse(sentence(err))
 	}
-	l.a.NoteChange()
 	return deletionNote(sent), nil
 }
 

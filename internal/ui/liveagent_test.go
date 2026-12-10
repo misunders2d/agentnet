@@ -161,6 +161,7 @@ func TestLiveAgentsInDMs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sent = storedSend(t, pb, conv, sent)
 	var asked DMMessage
 	eventually("the question at alice", func() bool {
 		for _, m := range dm(pa, conv).Messages {
@@ -194,6 +195,7 @@ func TestLiveAgentsInDMs(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ask with preview (want %d attachments): %v", want, err)
 		}
+		sent = storedSend(t, pb, conv, sent)
 		eventually("the video question at alice", func() bool {
 			for _, m := range dm(pa, conv).Messages {
 				if m.ID == sent.ID {
@@ -346,6 +348,7 @@ func TestLiveAgentTaskWaitsForItsOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sent = storedSend(t, pb, conv, sent)
 	var task DMMessage
 	eventually("the task waiting for alice", func() bool {
 		d, _ := pa.DM(conv)

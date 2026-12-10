@@ -75,7 +75,7 @@ async function timed(label,act,done){const t0=Date.now();await act();await done(
    await page.goto(base+'?view=chat');const card=page.getByRole('region',{name:'Invitations waiting for you'});await card.waitFor();
    const join=card.getByRole('button',{name:'Let it join',exact:true});
    if(shots)await page.screenshot({path:path.join(shots,'invite-elsewhere-chat-'+width+'.png')});
-   await timed('chat let it join pending '+width,()=>join.click(),()=>page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Let it join'&&b.disabled)));
+   await timed('chat let it join pending '+width,()=>join.click(),()=>page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Letting it join…'&&b.disabled)));
    assert.deepEqual(await page.evaluate(()=>fixture.writes.map(w=>w.b)),[{pid:'pid-one',accept:true}]);
    await page.evaluate(()=>fixture.finish(0,true));await page.getByText('Invented host refusal').first().waitFor();
    await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Let it join'&&!b.disabled));

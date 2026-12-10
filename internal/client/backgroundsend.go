@@ -286,7 +286,7 @@ func (a *Agent) queuedConv(ctx context.Context, copies []outCopy, localID, lid s
 		sent.Copies = append(sent.Copies, cp)
 	}
 	if stagingBatch(ctx) == nil { // a batch tells once, when it is stored
-		a.NoteChange()
+		a.noteStoredChange()
 		a.postOutboxBackground()
 	}
 	return sent

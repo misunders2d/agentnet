@@ -233,7 +233,8 @@ export class Store {
   private stopListen: (() => void) | null = null;
   private refresh: Promise<void> | null = null;
   private openRefresh: Promise<boolean> | null = null;
-  private openAgain = false;
+  private openAgain = 0;
+  private openShown?: { open: Open; seq: number };
   private overviewRequest = 0;
   private confirmedReads = new Map<string, ConfirmedRead>();
   private confirmedReminders = new Map<string, { seq: number; reminder: T.ReminderView | null }>();
@@ -273,7 +274,8 @@ export class Store {
   private topicViews?: { source: State["views"]; overview: State["overview"]; previews: State["topicPreviews"]; views: State["views"]; shownOverview: State["overview"] };
   private messageWork = new Map<string, { action: MessageChange["action"]; text?: string; work: Promise<{ note: string }> }>();
   private topicChanges = new Map<string, Promise<{ note: string } | undefined>>();
-  private again = false;
+  private again = 0; private loadedSeq = 0; // the change seq the overview must reach, and the one it shows
+  changeSeq = 0; // the last change heard of
   private catalogsAgain = false;
   private recovering = false;
   private refreshed = new Set<string>(); // conversations already asked about this open
@@ -296,7 +298,7 @@ export class Store {
     if (!this.hiddenChange) { this.markOpenRead(); void this.retryMessageLanding(); return; }
     this.hiddenChange = false;
     if (!this.recovering && (this.state.conn === "lost" || this.state.conn === "updating")) void this.recover([0, ...recovery.missed]);
-    else void this.refetch(true);
+    else { this.namesRead.clear(); void this.refetch(true); }
   };
 
   constructor(readonly host: Host) {
@@ -1320,29 +1322,15 @@ export class Store {
     }
     const saved=this.host.workspaces?.state?.(this.host.workspace.id);
     if(saved)saved.comicDrafts={handle:this.host.workspace.handle,drafts:this.state.drafts,draftWrites:this.draftWrites,open:this.state.open,dm:this.state.dm,thread:this.state.thread,tab:this.state.tab};
-    this.alive = false;
+    this.alive = false;this.savedDrafts.flush();
     if (this.host.platform === "android") {
       document.removeEventListener("visibilitychange", this.mobileVisible);
       this.offNativeVisibility?.(); this.offNativeVisibility = undefined;
       window.removeEventListener("focus", this.mobileVisible);
     }
-    this.reacting.clear();
-    this.dismissing.clear();
-    this.pictureWork = undefined;
-    this.deviceDecisionWork.clear();
-    this.deviceRemovalWork.clear();
-    this.agentDismissalWork.clear();
-    this.groupDecisionWork.clear();
-    this.groupChangeWork.clear();
-    this.teamCreationWork = undefined;
-    this.teamChangeWork.clear();
-    this.dmStartWork.clear();
-    this.groupCreationWork = undefined;
-    this.invitationWork.clear();
-    this.personRenameWork = undefined;
-    this.personCreationWork = undefined;
-    this.workspaceRenameWork = undefined;
-    this.googleAccessWork = undefined;
+    for (const work of [this.reacting, this.dismissing, this.deviceDecisionWork, this.deviceRemovalWork, this.agentDismissalWork, this.groupDecisionWork,
+      this.groupChangeWork, this.teamChangeWork, this.dmStartWork, this.invitationWork]) work.clear();
+    this.pictureWork = this.teamCreationWork = this.groupCreationWork = this.personRenameWork = this.personCreationWork = this.workspaceRenameWork = this.googleAccessWork = undefined;
     this.sends.dispose();
     this.scheduled.dispose();
     this.stopListen?.();
@@ -1367,6 +1355,7 @@ export class Store {
     this.stopListen?.();
     this.stopListen = this.host.listen((e: HostEvent) => {
       if (!this.alive) return;
+      if (e.type !== "change") { this.loadedSeq = 0; this.openShown = undefined; } // a restart counts anew
       // The native connection may keep syncing with the screen off. Render one
       // authoritative snapshot on return, not a UI refresh for every carrier.
       if (this.mobileHidden()) {
@@ -1377,8 +1366,7 @@ export class Store {
       if (e.type === "change") {
         if (e.hint === "typing") void this.loadTyping();
         else if (e.hint === "presence") { void this.load(false, false); void this.loadTyping(); }
-        else if (e.keys) void this.scopedRefetch(e.keys);
-        else void this.refetch();
+        else { this.changeSeq = e.seq || 0; void (e.keys ? this.scopedRefetch(e.keys, e.seq || undefined) : this.refetch(false, e.seq || undefined)); }
       }
       else if (e.type === "restart") { this.set({ conn: "updating" }); void this.recover(recovery.update); }
       else { this.set({ conn: "lost" }); void this.recover(recovery.missed); }
@@ -1386,10 +1374,11 @@ export class Store {
   }
 
   // refetch loads what is shown once per burst of changes: changes that
-  // arrive while it loads cause one more load, not one each.
-  async refetch(retryLegacy = false): Promise<void> {
-    const overview = this.load(false);
-    await this.refreshOpen();
+  // arrive while it loads cause one more load, not one each. A change that
+  // what is shown already includes (its seq) causes none.
+  async refetch(retryLegacy = false, seq = Infinity): Promise<void> {
+    const overview = this.load(false, true, seq);
+    await this.refreshOpen(seq);
     await this.retryMessageLanding(!retryLegacy);
     await overview;
   }
@@ -1399,24 +1388,29 @@ export class Store {
   // td_api.tl at 03220f6b): the open chat only when a key is its own, or no
   // chat's ("*", "p:" a peer's device threads), or it does not say its scope.
   // "h" is the list's history-copy progress, which no chat's view reads.
-  scopedRefetch(keys: string[]): Promise<void> {
-    if (!keys.length) return this.refetch(); // the host sends none; any doubt reads everything
+  scopedRefetch(keys: string[], seq = Infinity): Promise<void> {
+    if (!keys.length) return this.refetch(false, seq); // the host sends none; any doubt reads everything
     const open = this.state.open;
     const scope = open?.kind === "dm" ? (this.state.views[open.id] as T.DMThread | undefined)?.scope : undefined;
     const mine = !scope || keys.some(k => k !== "h" && (!k.startsWith("c:") || scope.includes(k)));
-    if (!mine) return this.load(false);
-    return this.refetch();
+    if (!mine) return this.load(false, true, seq);
+    return this.refetch(false, seq);
   }
 
   // A slow workspace overview never holds the open chat's receipt/arrival
   // behind it. Each lane coalesces independently, including continuous traffic.
-  refreshOpen(): Promise<boolean> {
-    this.openAgain = true;
+  refreshOpen(seq = Infinity): Promise<boolean> {
+    const behind = (seq: number) => seq > (this.openShown?.open === this.state.open && this.openShown?.seq || 0);
+    if (!this.openRefresh && !behind(seq)) return Promise.resolve(true);
+    this.openAgain = Math.max(this.openAgain, seq);
     if (!this.openRefresh) this.openRefresh = (async () => {
       try {
         let loaded = false;
-        do { this.openAgain = false; loaded = await this.loadOpen(); }
-        while (this.openAgain && this.alive);
+        do {
+          this.openAgain = 0;
+          const open = this.state.open; loaded = await this.loadOpen(open);
+          this.openShown = loaded && open ? { open, seq: this.state.views[open.id]?.seq || 0 } : undefined;
+        } while (behind(this.openAgain) && this.alive);
         return loaded;
       } finally { this.openRefresh = null; }
     })();
@@ -1425,19 +1419,20 @@ export class Store {
 
   // load is that one load under way. The first one (start) also says why it
   // failed; a later failure waits for the next change, or the person.
-  private load(first: boolean, catalogs = true): Promise<void> {
-    this.again = true;
+  private load(first: boolean, catalogs = true, seq = Infinity): Promise<void> {
+    if (!this.refresh && seq <= this.loadedSeq) return Promise.resolve();
+    this.again = Math.max(this.again, seq);
     this.catalogsAgain ||= catalogs;
     if (!this.refresh) this.refresh = (async () => {
       try {
         do {
-          this.again = false;
+          this.again = 0;
           const refreshCatalogs = this.catalogsAgain;
           this.catalogsAgain = false;
           try { await this.reload(first, refreshCatalogs); }
           catch (e) { if (!first) throw e; this.set({ loadError: errorText(e), conn: "lost" }); }
           first = false;
-        } while (this.again && this.alive);
+        } while (this.again > this.loadedSeq && this.alive);
       } catch { /* the next change, or the person, tries again */ }
       finally { this.refresh = null; }
     })();
@@ -1507,7 +1502,7 @@ export class Store {
     this.pruneGroupDecisions();
     this.pruneDismissals();
     if (o.groups) this.set({ invitations: share(this.state.invitations, o.group_invitations || []) });
-    if (catalogs) void this.loadAgentNames();
+    if (catalogs) { this.loadedSeq = o.seq || 0; void this.loadAgentNames(); }
     return true;
   }
 
@@ -1689,6 +1684,7 @@ export class Store {
         if (wait) await pause(wait);
         if (!this.alive) return;
         try {
+          this.namesRead.clear();
           await Promise.all([this.reload(false), this.refreshOpen()]);
           this.listen();
           await this.retryMessageLanding();
@@ -1736,7 +1732,7 @@ export class Store {
   // A new destination appears on input; cached content is shown immediately,
   // otherwise its header/loading view appears while the exact request runs.
   async open(o: Open) {
-    ++this.unreadLanding;this.unreadReturn=null;
+    ++this.unreadLanding;this.unreadReturn=null;this.savedDrafts.flush();this.namesRead.clear();
     this.dismissMessageLanding();
     if (!o) { this.close(); return; }
     if (!o.focus) o = { ...o, unread: true };
@@ -2025,7 +2021,7 @@ export class Store {
   // close leaves the conversation; its view stays remembered (a phone
   // slides it away, and opening it again is instant).
   close() {
-    ++this.unreadLanding;const review=this.returningToReview;this.unreadReturn=null;
+    ++this.unreadLanding;const review=this.returningToReview;this.unreadReturn=null;this.savedDrafts.flush();
     this.dismissMessageLanding();
     if (this.state.open) this.refreshed.delete(this.state.open.id);
     this.beginReadVisit();
@@ -2251,31 +2247,35 @@ export class Store {
     } finally { this.typingLoading = false; }
   }
 
-  // loadAgentNames reads the agent catalogs once per change: this
-  // installation's own, and the hosts of agents in the open conversation.
+  // loadAgentNames reads this installation's agent catalog once per change,
+  // and another host's only for an agent not yet looked for there.
   private namesLoading = false;
   private async loadAgentNames() {
     if (this.namesLoading) return;
     this.namesLoading = true;
     try {
       const local=this.state.overview?.me.address;
-      const hosts = new Set<string>([local||""]);
-      for (const a of this.state.dm?.agents || []) hosts.add(a.host.address);
+      const hosts = new Map<string,string[]>([[local||"",[]]]);
+      const pin=(host:string)=>{
+        const owner=[this.state.overview?.person,...(this.state.overview?.people||[])].find(p=>p?.address===host||p?.devices?.some(d=>d.address===host));
+        return host===local?this.state.overview?.me.fingerprint:owner?.devices?.find(d=>d.address===host)?.fingerprint||(owner?.address===host?owner.fingerprint:undefined);
+      };
+      const add=(host:string,...agent:unknown[])=>{if(host)hosts.set(host,[...(hosts.get(host)||[]),JSON.stringify([host,pin(host),...agent])]);}; // a held record may name no host yet
+      for (const a of this.state.dm?.agents || []) add(a.host.address,a.agent_id);
       const next: Record<string, string> = { ...this.state.agentNames };
-      if(this.state.thread)hosts.add(this.state.thread.topic?.agent_host||this.state.thread.peer);
-      for(const t of this.state.overview?.threads||[])if(t.agent_host)hosts.add(t.agent_host);
-      for(const t of this.state.overview?.topics||[])if(t.latest.agent_host)hosts.add(t.latest.agent_host);
-      for(const p of [this.state.overview?.person,...(this.state.overview?.people||[])])for(const a of p?.agents||[])if(a.dms?.some(d=>d.state==="active"))hosts.add(a.address);
-      const addresses=[...hosts],catalogs=await Promise.allSettled(addresses.map(h=>this.api.agents(h===local?undefined:h||undefined)));
+      const th=this.state.thread;if(th)add(th.topic?.agent_host||th.peer,th.topic?.agent_id,th.topic?.agent_key);
+      for(const t of [...(this.state.overview?.threads||[]),...(this.state.overview?.topics||[]).map(t=>t.latest)])if(t.agent_host)add(t.agent_host,t.agent_id,t.agent_key);
+      for(const p of [this.state.overview?.person,...(this.state.overview?.people||[])])for(const a of p?.agents||[])if(a.dms?.some(d=>d.state==="active"))add(a.address,a.agent_id);
+      const addresses=[...hosts.keys()].filter(h=>h===(local||"")||hosts.get(h)!.some(a=>!this.namesRead.has(a))),catalogs=await Promise.allSettled(addresses.map(h=>this.api.agents(h===local?undefined:h||undefined)));
       for(const [index,result] of catalogs.entries())if(result.status==="fulfilled"){
         const view=result.value,agents=view.agents||[];
         const requested=addresses[index]||local||view.host;
         for(const key of Object.keys(next))if(key.endsWith("#host")&&next[key]===requested){const id=key.slice(0,-5);delete next[id+"#host"];delete next[id+"#host_key"];delete next[id+"#current"];}
         next[requested+"#catalog"]="current";
         if(view.host!==requested||agents.some(a=>a.record.host!==requested||!/^[0-9a-f]{32}$/.test(a.record.id)||!a.record.host_key))continue;
+        for(const a of hosts.get(addresses[index]!)||[])this.namesRead.add(a);
         for(const a of agents){next[a.record.id]=a.record.label;next[a.record.id+"#harness"]=a.record.harness||"";}
-        const owner=[this.state.overview?.person,...(this.state.overview?.people||[])].find(p=>p?.address===requested||p?.devices?.some(d=>d.address===requested));
-        const pinned=requested===local?this.state.overview?.me.fingerprint:owner?.devices?.find(d=>d.address===requested)?.fingerprint||(owner?.address===requested?owner.fingerprint:undefined);
+        const pinned=pin(requested);
         for(const a of currentCatalogAgents(agents,view.local)){
           if(pinned&&a.record.host_key!==pinned)continue;
           next[a.record.id+"#host"]=a.record.host;next[a.record.id+"#host_key"]=a.record.host_key;next[a.record.id+"#current"]="true";
@@ -2284,6 +2284,7 @@ export class Store {
       if ([...new Set([...Object.keys(next),...Object.keys(this.state.agentNames)])].some(id => this.state.agentNames[id] !== next[id])) this.set({ agentNames: next });
     } finally { this.namesLoading = false; }
   }
+  private namesRead = new Set<string>(); // the agents looked for in their host's catalog
 
   // ---- drafts, kept per workspace and conversation; File objects stay in memory
   private loadDrafts(): Record<string, Draft> {
@@ -2385,34 +2386,27 @@ export class Store {
     if(this.draft(conv).text || this.draft(conv).files?.length)return;
     return this.captureOriginalDraft(conv,draft);
   }
-  clearSendDraft(conv:string,id:string,original:PendingSendDraft|undefined,next:Draft):PendingSendDraft {
-    const owner=this.draftOwner();
-    if(!owner || !original || original.workspace!==owner.workspace || (original.handle || "")!==owner.handle || original.address!==owner.address || original.fingerprint!==owner.fingerprint)
-      throw Error("The selected workspace identity changed. Your draft was kept.");
-    const existed=this.savedDrafts.pending(id,conv,owner);
-    // A Retry resubmits the same ID: its original was kept and its draft cleared by
-    // the first attempt. Nothing is captured or written again (so no draft fence),
-    // and a Cancel still restores that first original, bound to its clear's revision.
-    if(existed)return {...this.savedCapture(existed),missingFiles:existed.hadFiles && !original.draft.files?.length,
-      draft:{...existed.draft,files:original.draft.files}};
-    const current=this.savedDrafts.read(conv,owner);
+  clearSendDrafts(conv:string,items:{id:string;original:PendingSendDraft|undefined}[],next:Draft):PendingSendDraft[] {
+    const owner=this.draftOwner(),ok=(o:PendingSendDraft|undefined):o is PendingSendDraft=>!!owner&&!!o&&o.workspace===owner.workspace&&(o.handle||"")===owner.handle&&o.address===owner.address&&o.fingerprint===owner.fingerprint;
+    if(!items.length||items.some(x=>!ok(x.original)))throw Error("The selected workspace identity changed. Your draft was kept.");
+    const existed=items.map(x=>this.savedDrafts.pending(x.id,conv,owner!));
+    if(existed.every(Boolean))return items.map((x,i)=>({...this.savedCapture(existed[i]!),missingFiles:existed[i]!.hadFiles&&!x.original!.draft.files?.length,draft:{...existed[i]!.draft,files:x.original!.draft.files}}));
+    const current=this.savedDrafts.read(conv,owner!);
     if(current.revision!==this.draftWrites.get(conv))throw Error("This draft changed in another window. Nothing was submitted; keep the newer draft first.");
-    const revision=this.savedDrafts.nextRevision(),expected=original.revision===current.revision ? revision : "";
-    const record=this.savedDrafts.prepare(id,conv,owner,original.draft,expected);
-    // `next` removes exactly what was sent and keeps anything changed since (text
-    // that differs, other files, another reply); a newer revision only stops a
-    // later Cancel from restoring over it (expected is then empty).
-    const cleared=next;
-    try{this.changeDraft(conv,cleared,false,revision,true);}
-    catch(e){
-      // Release the original only while the saved draft still holds it intact.
-      let intact=false;try{intact=this.savedDrafts.read(conv,owner).revision===current.revision;}catch{ /* keep the original */ }
-      if(!existed && intact)try{this.savedDrafts.release(id,conv,owner);}catch{this.toast("Send was not submitted. Its original draft recovery remains saved.","error");}
-      else if(!existed)this.toast("Send was not submitted. Its original draft recovery remains saved.","error");
-      throw e;
-    }
-    return {...original,revision:record.revision,durable:id};
+    const revision=this.savedDrafts.nextRevision(),prepared:string[]=[],records:PendingSendDraft[]=[];
+    const release=()=>{for(const id of prepared)try{this.savedDrafts.release(id,conv,owner!);}catch{this.toast("Send was not submitted. Its original draft recovery remains saved.","error");}};
+    try{
+      for(const [i,{id,original}] of items.entries()){
+        if(existed[i]){records.push({...this.savedCapture(existed[i]!),missingFiles:existed[i]!.hadFiles&&!original!.draft.files?.length,draft:{...existed[i]!.draft,files:original!.draft.files}});continue;}
+        const r=this.savedDrafts.prepare(id,conv,owner!,original!.draft,original!.revision===current.revision?revision:"");
+        prepared.push(id);records.push({...original!,revision:r.revision,durable:id});
+      }
+    }catch(e){release();throw e;}
+    try{this.changeDraft(conv,next,false,revision,true);}
+    catch(e){let intact=false;try{intact=this.savedDrafts.read(conv,owner!).revision===current.revision;}catch{}if(intact)release();else if(prepared.length)this.toast("Send was not submitted. Its original draft recovery remains saved.","error");throw e;}
+    return records;
   }
+  clearSendDraft(conv:string,id:string,original:PendingSendDraft|undefined,next:Draft):PendingSendDraft {return this.clearSendDrafts(conv,[{id,original}],next)[0];}
 
   private restoreSendDraft(conv: string, captured: PendingSendDraft): boolean {
     const me = this.state.overview?.me,owner=this.draftOwner();
@@ -2503,7 +2497,8 @@ export class Store {
     this.changeDraft(conv,d,topicSelected,preserveRevision ? this.draftWrites.get(conv) || this.savedDrafts.nextRevision() : this.savedDrafts.nextRevision(),false);
   }
   private changeDraft(conv:string,d:Draft,topicSelected:boolean,revision:string,strict:boolean) {
-    try{this.savedDrafts.write(conv,d,revision);this.draftStorageError=false;}
+    const lagging=()=>this.toast("Draft saved. Older AgentNet versions may still show an earlier copy until the next save.","error");
+    try{this.savedDrafts.write(conv,d,revision,strict||!d.text?undefined:lagging);this.draftStorageError=false;}
     catch(e){
       if(strict){
         // A lagging mirror means the record is already saved: track it, so the
@@ -2512,12 +2507,10 @@ export class Store {
         throw Error("The original draft could not be saved. Nothing was submitted; your current draft was kept.");
       }
       // Saved here; only the copy older versions read lags behind. Say exactly that.
-      if(e instanceof Error && /older versions may still show/.test(e.message)){this.draftStorageError=false;this.toast("Draft saved. Older AgentNet versions may still show an earlier copy until the next save.","error");}
+      if(e instanceof Error && /older versions may still show/.test(e.message)){this.draftStorageError=false;lagging();}
       else if(savedReadOnly())this.toast(readOnlyTitle+": this change wasn’t saved.","error");
-      else{
-      if(!this.draftStorageError)this.toast("Your draft could not be saved. Keep this window open; Send will not clear unsaved input.","error");
-      this.draftStorageError=true;
-      }
+      else{if(!this.draftStorageError)this.toast("Your draft could not be saved. Keep this window open; Send will not clear unsaved input.","error");
+        this.draftStorageError=true;}
     }
     this.draftWrites.set(conv, revision);
     const prior = this.state.drafts[conv];

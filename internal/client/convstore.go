@@ -672,8 +672,12 @@ func addConvOutboxTx(tx *sql.Tx, copies []outCopy, local envelope.Inner, claim f
 	} else if !admission.accepted.IsZero() {
 		now = admission.accepted
 	}
+	at := now
 	for i, c := range copies {
 		env, in := c.env, c.in
+		if i > 0 && in.LID != copies[i-1].in.LID {
+			at = at.Add(time.Millisecond) // a further message keeps its place after the one before
+		}
 		data, _ := json.Marshal(env)
 		refID, refFP := refCols(in.Ref)
 		var queuedReply sql.NullString
@@ -685,8 +689,8 @@ func addConvOutboxTx(tx *sql.Tx, copies []outCopy, local envelope.Inner, claim f
 		// outbox triggers again.
 		if _, err := tx.Exec(`INSERT INTO outbox(id, recipient, body, envelope, state, error, created_at, reply_to, status, conv, lid, kind, origin, emotion, target, created_ms, pid, sub, ref_id, ref_fp, agent_id, required_cap, recipient_fp,group_admission,send_group,wire_send_group,topic,topic_event,quote,topic_done,recipient_person,queued_reply_to,queued_new_topic)
 			VALUES(?, ?, ?, ?, ?, nullif(?, ''), ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, nullif(?, ''), nullif(?, ''), ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''),nullif(?,''),?,?,nullif(?,''),nullif(?,''),nullif(?,''),?,(SELECT person FROM person_devices WHERE address=?),?,?)`,
-			env.ID, env.To, in.Body, string(data), c.state, c.why, now.Unix(), in.ReplyTo, in.Status, in.Conv, in.LID,
-			in.Kind, in.Origin, in.Emotion, targetJSON(in.Target), now.UnixMilli(), in.PID, in.Sub, refID, refFP, in.AgentID, copyRequirement(c), c.recipientFP, c.groupAdmission,
+			env.ID, env.To, in.Body, string(data), c.state, c.why, at.Unix(), in.ReplyTo, in.Status, in.Conv, in.LID,
+			in.Kind, in.Origin, in.Emotion, targetJSON(in.Target), at.UnixMilli(), in.PID, in.Sub, refID, refFP, in.AgentID, copyRequirement(c), c.recipientFP, c.groupAdmission,
 			local.SendGroup, in.SendGroup != "", in.Topic, topicEventJSON(in.TopicEvent), in.Quote, in.TopicDone, env.To, queuedReply, queuedNewTopic); err != nil {
 			return err
 		}

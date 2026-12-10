@@ -1721,15 +1721,9 @@ func (a *Agent) AskAgentInTopic(ctx context.Context, pid, kind, body, topic stri
 }
 
 func (a *Agent) askAgentInTopic(ctx context.Context, pid, kind, body, topic, replyTo string, receiver *ReplyReceiver, files ...OutgoingFile) (ConvSent, error) {
-	info, err := a.Participation(pid)
+	info, err := a.askable(pid, kind)
 	if err != nil {
 		return ConvSent{}, err
-	}
-	if !info.Claimable() {
-		return ConvSent{}, fmt.Errorf("the agent's participation is %s (%d records not counted here): not active", info.State, info.Held)
-	}
-	if kind != envelope.KindQuestion && kind != envelope.KindTask {
-		return ConvSent{}, errors.New("an agent is asked a question or given a task")
 	}
 	out, err := a.askOutgoing(info, kind, body, topic, replyTo, receiver, files)
 	if err != nil {

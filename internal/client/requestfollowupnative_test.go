@@ -1008,9 +1008,9 @@ func remoteQueuedFollowupFixture(t *testing.T, harness string) (*world, job, str
 	ask := func(body string) string {
 		t.Helper()
 		id := protocol.NewID()
-		sent, queued, err := w.alice.AskAgentInTopicQueued(tctx(t), id, p.PID, envelope.KindQuestion, body, "", nil, protocol.NewID(), 0)
-		if err != nil || queued != nil || sent.LID != id {
-			t.Fatalf("ordinary queued send: %+v %+v %v", sent, queued, err)
+		sent, err := w.alice.AskAgentInTopicQueued(id, p.PID, envelope.KindQuestion, body, "", nil, protocol.NewID(), 0)
+		if err != nil || sent.Row.ID != id {
+			t.Fatalf("ordinary queued send: %+v %v", sent, err)
 		}
 		waitState(t, w.bob, id, stateAgentWaiting)
 		return id
@@ -1197,8 +1197,8 @@ func TestRapidRemoteAskUsesVerifiedLinkedRequesterAndScope(t *testing.T) {
 	ask := func(asker *Agent, body, topic string) string {
 		t.Helper()
 		id := protocol.NewID()
-		sent, _, err := asker.AskAgentInTopicQueued(tctx(t), id, p.PID, envelope.KindQuestion, body, topic, nil, protocol.NewID(), 0)
-		if err != nil || sent.LID != id {
+		sent, err := asker.AskAgentInTopicQueued(id, p.PID, envelope.KindQuestion, body, topic, nil, protocol.NewID(), 0)
+		if err != nil || sent.Row.ID != id {
 			t.Fatalf("ordinary ask from %s: %+v %v", asker.Address, sent, err)
 		}
 		waitState(t, w.bob, id, stateAgentWaiting)

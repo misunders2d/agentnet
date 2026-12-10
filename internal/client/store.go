@@ -402,6 +402,7 @@ const (
 
 type store struct {
 	continuityDirty atomic.Bool
+	viewScoped      atomic.Bool // ViewKeysScoped said yes
 	db              *storeDB
 	onChange        func() // set by the Agent: local state changed (changes.go)
 	onJobReady      func() // local own-agent request committed; wake before remote delivery
@@ -465,6 +466,16 @@ func (d *storeDB) hot(query string) *sql.Stmt {
 	}
 	d.hots[query] = st
 	return st
+}
+
+// execHot runs query on the writer, prepared once when it can be (hot's rule:
+// never inside a transaction).
+func (d *storeDB) execHot(query string, args ...any) (sql.Result, error) {
+	if st := d.hot(query); st != nil {
+		d.traced(query)
+		return st.Exec(args...)
+	}
+	return d.Exec(query, args...)
 }
 
 // execHot runs query in tx, through st when it was prepared.
@@ -766,7 +777,7 @@ func (s *store) releaseUploads(messageID string) error {
 // failed; that it was handed over after all (a hand-over already under way)
 // is recorded as reported.
 func (s *store) setOutboxState(id, state, errText, path string) error {
-	_, err := s.db.Exec(`UPDATE outbox SET state = ?, error = nullif(?, ''), path = coalesce(nullif(?, ''), path)
+	_, err := s.db.execHot(`UPDATE outbox SET state = ?, error = nullif(?, ''), path = coalesce(nullif(?, ''), path)
 		WHERE id = ? AND NOT (state = ? AND ? IN (?, ?, ?))
 		AND NOT (state IN ('delivered','expired') AND ? <> state)
 		AND NOT (state='quarantined' AND ? NOT IN ('quarantined','delivered'))`,

@@ -129,16 +129,8 @@ func guestView(info client.ParticipationInfo, member bool, end guestEnd) GuestVi
 	return v
 }
 func (l *Live) guestMember(conv string) bool {
-	list, err := l.a.Conversations()
-	if err != nil {
-		return false
-	}
-	for _, c := range list {
-		if c.ID == conv {
-			return guestMemberOf(c)
-		}
-	}
-	return false
+	c, ok, err := l.a.MessagingConversation(conv)
+	return err == nil && ok && guestMemberOf(c)
 }
 
 func guestMemberOf(c client.ConversationInfo) bool {
@@ -254,9 +246,9 @@ func (l *Live) ChangeHuman(ctx context.Context, c GuestAction) (GuestView, error
 			return GuestView{}, Refuse("Choose accept or decline.")
 		}
 		if *c.Accept {
-			info, err = l.a.AcceptParticipation(ctx, c.PID)
+			info, err = l.a.AcceptParticipation(client.WithQueuedSend(ctx, ""), c.PID)
 		} else {
-			info, err = l.a.DeclineParticipation(ctx, c.PID)
+			info, err = l.a.DeclineParticipation(client.WithQueuedSend(ctx, ""), c.PID)
 		}
 	case "end":
 		info, err = l.a.DismissParticipation(client.WithQueuedSend(ctx, ""), c.PID)
@@ -267,10 +259,9 @@ func (l *Live) ChangeHuman(ctx context.Context, c GuestAction) (GuestView, error
 		return GuestView{}, Refuse(l.updateSentence(err))
 	}
 	ends, err := l.guestEnds(info.Conv, []client.ParticipationInfo{info})
-	if err != nil {
-		return GuestView{}, err
+	if err != nil { // the change is stored: a failed read beside it never says it was not
+		l.a.Logf("guest %s changed; its chat could not be read: %v", info.PID, err)
 	}
-
 	return guestView(info, l.guestMember(info.Conv), ends[info.PID]), nil
 }
 func (s *Server) changeHuman(action string) http.HandlerFunc {

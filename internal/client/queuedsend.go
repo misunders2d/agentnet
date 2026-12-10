@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"slices"
@@ -131,9 +132,12 @@ func (a *Agent) QueueSend(in ScheduledSendInput, pid string, wait time.Duration)
 	if !protocol.ValidID(in.ID) {
 		return QueuedSendResult{}, errors.New("invalid local send id")
 	}
-	conv, err := a.queuedConversation(in.Conv)
-	if err != nil {
-		return QueuedSendResult{}, err
+	conv := in.Conv
+	if in.ask == nil {
+		var err error
+		if conv, err = a.queuedConversation(in.Conv); err != nil {
+			return QueuedSendResult{}, err
+		}
 	}
 	in.Conv, in.immediate, in.pid, in.Timezone = conv, true, pid, "UTC"
 	in.Due = time.Now()
@@ -321,55 +325,60 @@ func (a *Agent) committedScheduledFiles(id string) ([]ScheduledFile, error) {
 	return files, rows.Err()
 }
 
-// AskAgentInTopicQueued is the person's ask from this device's UI. It is sent
-// at once as AskAgentInTopic does. Only when another device's signed public
-// scope has not reached this one yet (ErrParticipationScopePending) is it
-// accepted durably under the same id, as itself (ScheduledAsk), and sent by
-// the existing queue once the scope arrives; nothing is invented meanwhile.
-// When this participation cannot be asked from here, the direct refusal stays
-// the answer; when the queue refuses (conflict, discarded, storage), that does.
-func (a *Agent) AskAgentInTopicQueued(ctx context.Context, id, pid, kind, body, topic string, receiver *ReplyReceiver, sendGroup string, wait time.Duration, files ...OutgoingFile) (ConvSent, *QueuedSendResult, error) {
-	return a.AskAgentReplyInTopicQueued(ctx, id, pid, kind, body, topic, "", receiver, sendGroup, wait, files...)
+// AskAgentInTopicQueued is the person's ask from this device's UI. Like an
+// ordinary message (QueueSend) it is stored durably under its id, as itself
+// (ScheduledAsk), before it returns; the queue's worker then checks, seals and
+// sends it. What this device already knows is wrong with it is refused at once.
+// Send pressed again under an id kept here is that ask, reconciled exactly,
+// never a second send.
+func (a *Agent) AskAgentInTopicQueued(id, pid, kind, body, topic string, receiver *ReplyReceiver, sendGroup string, wait time.Duration, files ...OutgoingFile) (QueuedSendResult, error) {
+	return a.AskAgentReplyInTopicQueued(id, pid, kind, body, topic, "", receiver, sendGroup, wait, files...)
 }
 
 // AskAgentReplyInTopicQueued keeps an optional chat parent with the same
 // human ask. A reply does not change who is asking or how the host admits it.
-func (a *Agent) AskAgentReplyInTopicQueued(ctx context.Context, id, pid, kind, body, topic, replyTo string, receiver *ReplyReceiver, sendGroup string, wait time.Duration, files ...OutgoingFile) (ConvSent, *QueuedSendResult, error) {
+func (a *Agent) AskAgentReplyInTopicQueued(id, pid, kind, body, topic, replyTo string, receiver *ReplyReceiver, sendGroup string, wait time.Duration, files ...OutgoingFile) (QueuedSendResult, error) {
 	if id == "" {
 		id = protocol.NewID()
 	}
-	// queue keeps or reconciles this exact ask under id; false when this
-	// participation cannot be asked from here, so the caller's refusal stands.
-	queue := func() (*QueuedSendResult, bool, error) {
-		info, e := a.Participation(pid)
-		if e != nil || !info.Claimable() {
-			return nil, false, nil
-		}
-		ask := &ScheduledAsk{PID: info.PID, Kind: kind, HostAddress: info.Host.Address, HostFingerprint: info.Host.Fingerprint, AgentID: info.AgentID, SendGroup: sendGroup, Receiver: receiver}
-		res, e := a.QueueSend(ScheduledSendInput{ID: id, Conv: info.Conv, Topic: topic, Body: body, ReplyTo: replyTo, Quote: replyTo, Files: files, ask: ask}, "", wait)
-		if e != nil {
-			return nil, true, e // conflict, discarded or storage failure: the truthful answer
-		}
-		return &res, true, nil
+	info, err := a.askable(pid, kind)
+	if err != nil {
+		return QueuedSendResult{}, err
 	}
-	// Send pressed again under an id already kept here (its queued row or its
-	// stored request) is that ask, reconciled exactly, never a second send.
-	var kept bool
-	if err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM scheduled_sends WHERE id=?) OR EXISTS(SELECT 1 FROM outbox WHERE id=? OR lid=?) OR EXISTS(SELECT 1 FROM inbox WHERE (id=? OR lid=?) AND sender=? AND local=1)`, id, id, id, id, id, a.Address).Scan(&kept); err != nil {
-		return ConvSent{}, nil, err
+	if sendGroup != "" && !protocol.ValidID(sendGroup) {
+		return QueuedSendResult{}, errors.New("invalid human send group")
 	}
-	if kept {
-		if res, ok, err := queue(); ok {
-			return ConvSent{}, res, err
-		}
+	// Local prechecks only; each attempt repeats them against what is current then.
+	if _, err = a.askOutgoing(info, kind, body, topic, replyTo, receiver, nil); err != nil {
+		return QueuedSendResult{}, err
 	}
-	sent, err := a.askAgentInTopic(WithHumanSendGroup(WithQueuedSend(ctx, id), sendGroup), pid, kind, body, topic, replyTo, receiver, files...)
-	if errors.Is(err, ErrParticipationScopePending) || errors.Is(err, ErrSendAlreadyKept) || errors.Is(err, ErrScheduledIDConflict) {
-		if res, ok, e := queue(); ok {
-			return ConvSent{}, res, e
-		}
+	if _, err = a.prepareReplyReceiver(receiver); err != nil {
+		return QueuedSendResult{}, err
 	}
-	return sent, nil, err
+	placed, err := a.outgoingTopic(info.Conv, topic, replyTo)
+	if err != nil {
+		return QueuedSendResult{}, err
+	}
+	if err = checkParticipationTopic(a.store.db, info.Topic, envelope.Inner{Conv: info.Conv, Topic: placed, ReplyTo: replyTo}); err != nil && !errors.Is(err, errParticipationTopicPending) {
+		return QueuedSendResult{}, err
+	}
+	ask := &ScheduledAsk{PID: info.PID, Kind: kind, HostAddress: info.Host.Address, HostFingerprint: info.Host.Fingerprint, AgentID: info.AgentID, SendGroup: sendGroup, Receiver: receiver}
+	return a.QueueSend(ScheduledSendInput{ID: id, Conv: info.Conv, Topic: topic, Body: body, ReplyTo: replyTo, Quote: replyTo, Files: files, ask: ask}, "", wait)
+}
+
+// askable is the participation an ask names, when it can be asked now.
+func (a *Agent) askable(pid, kind string) (ParticipationInfo, error) {
+	info, err := a.Participation(pid)
+	if err != nil {
+		return info, err
+	}
+	if !info.Claimable() {
+		return info, fmt.Errorf("the agent's participation is %s (%d records not counted here): not active", info.State, info.Held)
+	}
+	if kind != envelope.KindQuestion && kind != envelope.KindTask {
+		return info, errors.New("an agent is asked a question or given a task")
+	}
+	return info, nil
 }
 
 // RetryQueuedSend is the person's explicit retry of a stopped message: its
@@ -848,7 +857,7 @@ func (a *Agent) storeSendBatch(b *sendBatch) ([]queuedOutcome, bool) {
 		out = append(out, queuedOutcome{id: r.row.ID, row: r.row, sent: &r.sent})
 	}
 	if kept > 0 { // one change and one wake of the sender for the batch
-		a.NoteChange()
+		a.noteStoredChange()
 		a.postOutboxBackground()
 	}
 	if failed == nil {

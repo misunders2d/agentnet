@@ -320,7 +320,7 @@ func TestMEL894TopicRetryCarriesUnconfirmedEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := protocol.NewID()
-	if _, _, err := w.alice.AskAgentInTopicQueued(tctx(t), id, p.PID, envelope.KindQuestion, "Compare the two colors", "", nil, protocol.NewID(), 0); err != nil {
+	if _, err := w.alice.AskAgentInTopicQueued(id, p.PID, envelope.KindQuestion, "Compare the two colors", "", nil, protocol.NewID(), 0); err != nil {
 		t.Fatal(err)
 	}
 	waitState(t, a, id, stateAgentWaiting)

@@ -69,7 +69,7 @@ func (a *Agent) ContinueRequest(id, sendID string, attempt int64, answer string,
 	if e = a.store.done(tx.Commit()); e != nil {
 		return e
 	}
-	a.NoteChange()
+	a.noteStoredChange()
 	notifyDaemon(a.home)
 	a.noteStatus(id)
 	return nil

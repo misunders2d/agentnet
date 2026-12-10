@@ -79,6 +79,7 @@ func TestLiveMessengerConversationFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	task = storedSend(t, pa, conv, task)
 	eventually("bob's chat counts the decision", func() bool { s := summary(pb); return s.Decide == 1 && s.LastEvent == nil })
 	if s := summary(pa); s.Decide != 0 || s.LastEvent != nil || s.Guests != 2 {
 		t.Fatalf("alice's chat after asking: %+v", s)

@@ -39,7 +39,7 @@ func TestReplyAgentTagUsesNormalAskAdmission(t *testing.T) {
 
 			id := protocol.NewID()
 			send := func(parent string) error {
-				_, _, err := asker.AskAgentReplyInTopicQueued(tctx(t), id, pid, envelope.KindQuestion, "A new question about the answer", "", parent, nil, "", 0)
+				_, err := asker.AskAgentReplyInTopicQueued(id, pid, envelope.KindQuestion, "A new question about the answer", "", parent, nil, "", 0)
 				return err
 			}
 			if err := send(answer.ID); err != nil {
@@ -84,11 +84,11 @@ func TestReplyAgentTagUsesNormalAskAdmission(t *testing.T) {
 				if err := host.Approve(asker.Address); err != nil {
 					t.Fatal(err)
 				}
-				approved, _, err := asker.AskAgentReplyInTopicQueued(tctx(t), protocol.NewID(), pid, envelope.KindQuestion, "A later question after approval", "", answer.ID, nil, "", 0)
+				approved, err := asker.AskAgentReplyInTopicQueued(protocol.NewID(), pid, envelope.KindQuestion, "A later question after approval", "", answer.ID, nil, "", 0)
 				if err != nil {
 					t.Fatal(err)
 				}
-				replyAt(t, asker, conv, approved.LID)
+				replyAt(t, asker, conv, approved.Row.ID)
 				if stub.runs() != 3 {
 					t.Fatalf("the approved reply should add exactly one run, got %d", stub.runs())
 				}

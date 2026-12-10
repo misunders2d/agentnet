@@ -11,7 +11,7 @@ import { PersonAvatar } from "../ui/Avatar";
 import { Button, IconButton } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { Tag } from "../ui/Tag";
-import { PastRow, PendingCard, WaitingRow, type Act } from "./RoomPanel.cards";
+import { PastRow, PendingCard, WaitingRow, busyWith, type Act } from "./RoomPanel.cards";
 import { AboutAgents, GuestRow } from "./RoomPanel.rows";
 import { agentRejoinState, callName, canBringIn, room, shareable, type Guest, type GroupInvite } from "./RoomPanel.model";
 import { BringBackSnack, type Snack } from "./RoomPanel.snack";
@@ -179,7 +179,7 @@ function useRoomAction(conv: string, onDismissed?: (s: Snack) => void) {
     if (pending.current) return;
     pending.current = true;
     const current = () => store.isActive() && store.get().open === selected && !store.get().pending;
-    setBusy(g.key);
+    setBusy(what + " " + g.key);
     const api = store.api;
     const name = callName(g.name);
     // Your own agent on another of your devices: the decision is sent there (MEL-864).
@@ -218,7 +218,7 @@ export function PendingInvitations({ t }: { t: T.DMThread }) {
   if (!invited.length) return null;
   return (
     <section aria-label="Invitations waiting for you" className="flex max-h-[45vh] shrink-0 flex-col gap-2 overflow-y-auto border-b border-outline/25 bg-canvas p-3">
-      {invited.map(g => <PendingCard key={g.key} g={g} t={t} busy={busy === g.key} onAct={act} />)}
+      {invited.map(g => <PendingCard key={g.key} g={g} t={t} busy={busyWith(busy, g)} onAct={act} />)}
     </section>
   );
 }
@@ -292,7 +292,7 @@ function RoomBody({ t, onDismissed }: { t: T.DMThread; onDismissed: (s: Snack) =
 
       {r.invited.length > 0 && <>
         <Label n={r.invited.length}>Invited</Label>
-        <div className="flex flex-col gap-2">{r.invited.map((g) => <PendingCard key={g.key} g={g} t={t} busy={busy === g.key} onAct={act} />)}</div>
+        <div className="flex flex-col gap-2">{r.invited.map((g) => <PendingCard key={g.key} g={g} t={t} busy={busyWith(busy, g)} onAct={act} />)}</div>
       </>}
 
       {r.waiting.length > 0 && <>

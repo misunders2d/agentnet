@@ -210,9 +210,15 @@ func TestMEL747UpgradeRecoversCarriersRefusedEarlier(t *testing.T) {
 
 func mel747Upgrade(t *testing.T, archive bool) {
 	f := mel747Recovered(t)
-	// v0.10.8 refused what named the frozen record as for a conflicting
-	// step: hold the freeze as one while this device collects those refusals.
-	if _, e := f.fresh.store.db.Exec(`UPDATE persons SET conflict='mel747-fixture' WHERE person=?`, f.old.Person); e != nil {
+	// v0.10.8 refused what named a frozen ordinary member as for a conflicting
+	// step. Current clients tolerate non-authority frozen members, so freeze
+	// the group's authority (f.peer) briefly while this device collects those
+	// exact legacy refusals, then restore f.peer before the upgrade scan.
+	peer, _, _ := f.peer.store.selfPerson(f.peer.Address)
+	if _, e := f.fresh.refreshPerson(f.w.ctx, peer.roster.Person, false); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.fresh.store.db.Exec(`UPDATE persons SET state=?, conflict='mel747-fixture' WHERE person=?`, personConflict, peer.roster.Person); e != nil {
 		t.Fatal(e)
 	}
 	stopFresh := runAgent(t, f.fresh)
@@ -225,7 +231,7 @@ func mel747Upgrade(t *testing.T, archive bool) {
 		t.Fatal(e)
 	}
 	var held map[string]string
-	eventually(t, "carriers and invitation refused for the frozen record", func() bool {
+	eventually(t, "carriers and invitation held for the frozen authority", func() bool {
 		held = mel747HeldSubs(t, f.fresh, f.peer.Address)
 		subs := map[string]bool{}
 		for id, sub := range held {
@@ -233,19 +239,26 @@ func mel747Upgrade(t *testing.T, archive bool) {
 			f.fresh.store.db.QueryRow(`SELECT reason FROM quarantine WHERE id=?`, id).Scan(&reason)
 			subs[sub+"/"+reason] = true
 		}
-		return subs[envelope.SubGroupContext+"/"+reasonInvalid] && subs[envelope.SubGroupInvite+"/"+reasonInvalid]
+		return subs[envelope.SubGroupContext+"/"+reasonConflict] && subs[envelope.SubGroupInvite+"/"+reasonConflict]
 	})
 	stopFresh()
-	if _, e := f.fresh.store.db.Exec(`UPDATE persons SET conflict=NULL WHERE person=?`, f.old.Person); e != nil {
+	if _, e := f.fresh.store.db.Exec(`UPDATE persons SET state=?, conflict=NULL WHERE person=?`, personPinned, peer.roster.Person); e != nil {
 		t.Fatal(e)
 	}
 	var invite string
 	for id, sub := range held {
-		if sub == envelope.SubGroupInvite {
+		switch sub {
+		case envelope.SubGroupInvite:
 			// Held as an identity conflict, as an earlier client held what
 			// named a record frozen as a claim (Zenbook, November 2).
 			invite = id
 			if _, e := f.fresh.store.db.Exec(`UPDATE quarantine SET reason=?, detail_code='', notice_archived=? WHERE id=?`, reasonConflict, archive, id); e != nil {
+				t.Fatal(e)
+			}
+		case envelope.SubGroupContext, envelope.SubGroupProof:
+			// Held as invalid/admission_failed, as v0.10.8 refused carriers
+			// naming a frozen ordinary member.
+			if _, e := f.fresh.store.db.Exec(`UPDATE quarantine SET reason=?, detail_code='admission_failed' WHERE id=?`, reasonInvalid, id); e != nil {
 				t.Fatal(e)
 			}
 		}

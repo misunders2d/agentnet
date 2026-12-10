@@ -534,7 +534,16 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         // One lookup, taken once the plans stand; each request stages its own copy.
         const previewWait = takePreview(decode(captured.text).text, captured.files || []);
         plans.forEach((plan, index) => { plan.previewWait = previewWait?.then(p => p && (index === 0 ? p : { file: p.file })); });
-        clearSent(conv, captured, captured.files || []);
+        // Each non-followup target's original is prepared against one shared clear revision.
+        const retainPlans = plans.filter(p => !p.followup);
+        const original = retainPlans.length ? store.captureOriginalDraft(conv, captured) : undefined;
+        try {
+          if (!original) clearSent(conv, captured, captured.files || []);
+          else {
+            const kept = clearSent(conv, captured, captured.files || [], retainPlans.map(({ id, d }) => ({ id, original: { ...original, draft: { ...original.draft, agent: d.agent } } }))) as ReturnType<typeof store.clearSendDrafts>;
+            retainPlans.forEach(({ id }, i) => store.sends.rememberDraft(id, conv, kept[i]));
+          }
+        } catch(e) { setNotice({conv,text:errorText(e)}); return; }
         if (captured.newTopic) store.setDraft(conv, { ...store.draft(conv), newTopic: false, topic });
         await Promise.all(plans.map(plan => send(plan)));
         releaseFiles(captured.files || []);
@@ -556,7 +565,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     // Allocate the optional topic before yielding so a second send keeps it.
     const d = here && captured.newTopic ? { ...captured, topic: captured.topic && retry ? captured.topic : sendID() } : captured;
     const id = retry?.id || sendID(), group = retry?.group, selectedView = store.get().open;
-    const retain = !retry && !!here && to.kind === "conversation" && !followup;
+    const retain = !retry && !!here && (to.kind === "conversation" || to.kind === "agent") && !followup;
     const original = retain ? store.captureOriginalDraft(c,captured) : undefined;
     let recovery = original;
     const was = decode(d.text);
@@ -573,7 +582,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     let cleared: string | undefined, clearedRevision: string | undefined;
     try {
       if (store.isActive() && !retry) {
-        recovery=clearSent(c, d, sent, retain ? {id,original} : undefined);
+        recovery = clearSent(c, d, sent, retain ? {id,original} : undefined) as ReturnType<typeof store.captureOriginalDraft>;
         if (d.newTopic) store.setDraft(c, { ...store.draft(c), newTopic: false, ...(here ? { topic: d.topic } : {}) },false,true);
         const after = store.get().drafts[c] ?? EMPTY;
         cleared = draftShape(after);
@@ -585,6 +594,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     const previewWait = retry ? retry.previewWait : here && to.kind !== "answer" ? takePreview(body, sent) : undefined;
     let preview = retry?.preview;
     store.sends.begin(c, { id, ...(here ? { lid: id, origin: "ui", send_group: group, send_group_author: store.get().overview?.me.fingerprint, pid: to.kind === "agent" ? to.pid : "" } : { author: { label: "You", about: "" }, to: device?.peer }),
+      // An ask in a topic it may be starting still goes before what follows there.
+      _ask: to.kind === "agent" && !followup && (!d.topic || !!here?.topics?.some(t => t.id === d.topic)),
       _topic: !!d.newTopic, topic: d.topic, dir: "out", from: store.get().overview?.me.address || "", kind: followup?.kind || (to.kind === "answer" ? "answer" : here && to.kind !== "agent" || to.kind === "device" && !to.ask ? "message" : "question"), body, at,
       reply_to: d.replyTo, quote: d.replyTo, attachments: sent.map(f => ({ name: f.name, size: f.size, openable: false })), files: sent.map(f => ({ name: f.name, size: f.size, openable: false })) },
       () => { store.sends.remove(id); void send({ id, c, d, to, here, device, fanout:retry?.fanout, group, at, followup, preview }); },
@@ -621,7 +632,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       if (d.replyTo && !messageOf(d.replyTo, words, here, device)) throw Error("The message you were replying to is unavailable. Choose another message or cancel the reply.");
       const reply = d.replyTo;
       let r: T.Sent | undefined;
-      const previewStage = preview?.stage as string | undefined;
+      const previewStage = preview?.stage as string | undefined, since = store.changeSeq;
       if (preview) preview.stage = undefined; // a send consumes the local stage
       try {
         if (to.kind === "answer") announce((await store.api.act({ do: "reply", id: to.id, send_id: id, body })).note || "Answer sent.");
@@ -655,7 +666,9 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       else if (followup) store.toast(followup.attempt === 0 ? "Reply queued in the original request context." : "Steering sent. Waiting for native acceptance on the current work.");
       else if (r.state === "waiting") store.toast("Kept here, not sent yet: " + (r.detail || "they can’t receive messages right now."));
       else if (r.state === "receiver_waiting" && r.detail) store.toast(r.detail);
-      void store.refetch();
+      // Skip refetch only when a sequenced SSE event after Send already merged this row.
+      const covered = store.changeSeq > 0 && store.changeSeq !== since && !store.sends.has(id);
+      void store.refetch(false, covered ? store.changeSeq : undefined);
     } catch (e) {
       if (!store.sends.has(id)) return; // a pushed durable turn already proves this save
       // Only an answer refusing it is definite. No answer may mean it was kept:
@@ -681,8 +694,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   async function sendAndroid() {
     if (!ready || (!dm && !thread) || androidPreparing.current.has(conv)) return;
     const c = conv, captured = {...latest(),files:latest().files?.map(f=>({...f}))}, here = dm, selectedView = store.get().open;
-    const original = here && target.kind === "conversation" ? store.captureOriginalDraft(c,captured) : undefined;
-    let recovery: ReturnType<typeof store.captureOriginalDraft>, journaled:string[]=[];
+    const original = here && (target.kind === "conversation" || target.kind === "agent") ? store.captureOriginalDraft(c,captured) : undefined;
+    const recoveryById = new Map<string, ReturnType<typeof store.captureOriginalDraft>>(); let journaled:string[]=[];
     let device = thread;
     const host = store.host, workspace = host.workspace.id;
     const decoded = decode(captured.text), body = withQuote(captured, encode(decoded.text, decoded.spans, true).trim(), here, target.kind !== "answer");
@@ -747,8 +760,11 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       }
       journaled=saveBatch(savedStorage(),workspace,plans.map(p=>p.entry));
       if (store.isActive()) {
-        const retain=plans.length===1 && plans[0].entry.endpoint==="/api/dm/send";
-        recovery=clearSent(c,captured,sent,retain?{id:plans[0].entry.id,original}:undefined);
+        const retainPlans = plans.filter(p => !p.followup && (p.entry.endpoint === "/api/dm/send" || p.entry.endpoint === "/api/dm/agent/ask"));
+        if (retainPlans.length && original) {
+          const kept = clearSent(c, captured, sent, retainPlans.map(({ entry, to }) => ({ id: entry.id, original: to.kind === "agent" ? { ...original, draft: { ...original.draft, agent: to.pid } } : original }))) as ReturnType<typeof store.clearSendDrafts>;
+          retainPlans.forEach(({ entry }, i) => recoveryById.set(entry.id, kept[i]));
+        } else clearSent(c, captured, sent);
         if (captured.newTopic) store.setDraft(c,{...store.draft(c),newTopic:false,...(here?{topic}:{})},false,true);
       }
     } catch(e) {
@@ -768,7 +784,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         kind:followup?.kind || (to.kind === "answer" ? "answer" : to.kind === "agent" || (to.kind === "device" && to.ask) ? "question" : "message"),
         body,at:entry.createdAt,reply_to:captured.replyTo,quote:captured.replyTo,
         attachments:sent.map(f=>({name:f.name,size:f.size,openable:false})),files:sent.map(f=>({name:f.name,size:f.size,openable:false}))},
-        undefined, recovery);
+        undefined, recoveryById.get(entry.id));
     };
     const submit = async (entry: JournalEntry): Promise<void> => {
       let result: T.Sent & {note?:string};
@@ -842,7 +858,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   }
   // clearSent removes from a conversation's draft exactly what was sent:
   // text typed meanwhile, or files added meanwhile, stay.
-  function clearSent(c: string, d: Draft, list: StagedFile[], retained?: {id:string;original:ReturnType<typeof store.captureOriginalDraft>}) {
+  function clearSent(c: string, d: Draft, list: StagedFile[], retained?: {id:string;original:ReturnType<typeof store.captureOriginalDraft>} | {id:string;original:ReturnType<typeof store.captureOriginalDraft>}[]) {
     const cur = store.get().drafts[c] ?? EMPTY, keys = new Set(list.map((f) => f.key));
     const next: Draft = { ...cur, files: (cur.files || []).filter((f) => !keys.has(f.key)) };
     if (cur.text === d.text) {
@@ -851,9 +867,9 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     }
     // A newer selection on the same message is a newer draft: it stays.
     if (cur.replyTo === d.replyTo && sameQuote(cur, d)) { next.replyTo = undefined; next.quote = undefined; }
-    if(retained)return store.clearSendDraft(c,retained.id,retained.original,next);
+    if (Array.isArray(retained)) return store.clearSendDrafts(c, retained, next);
+    if (retained) return store.clearSendDraft(c, retained.id, retained.original, next);
     store.setDraft(c, next);
-
   }
 
   // ---- keys
