@@ -153,6 +153,27 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
    }finally{await w.close();}
   }
   {
+   // Owner rule 2026-11-30: an ordinary member whose record is frozen here
+   // costs that person only; whom the change is about stays fail closed.
+   const w=await world();try{
+    const call=w.e.call.bind(w.e);w.e.groupSupport=async()=>{};w.e.post=async()=>{};
+    w.e.call=async(method,path,body,options)=>method==='POST'&&path.startsWith('/v1/groups/')?{seq:body.commit.seq,hash:body.commit.hash}:call(method,path,body,options);
+    const created=await w.e.createGroup('Frozen member'),initial=await w.e.groupCurrent(created),alice=await wire.parseRoster(v.challenge.rosters[0]),aliceRoster=await wire.rosterHash(alice),prev=await wire.groupStateHash(initial.state);
+    const admission=await wire.signGroupAdmission(aliceKeys,{conv:created,realm:root.realm,person:alice.person,roster:aliceRoster,seq:1,prev,history:null,by:await wire.fingerprint(alicePub)});
+    await w.e.publishGroupPacket({root:initial.root,proof:null,withdrawals:[],state:await wire.signGroupState(keys,{...initial.state,seq:1,prev,members:[...initial.state.members,{person:alice.person,roster:aliceRoster,admin:false,admission}].sort((a,b)=>a.person.localeCompare(b.person))})});
+    const person=await w.st.get('persons',alice.person),toAlice=async()=>(await w.st.all('outbox')).filter(r=>r.to===alicePub.address).length;
+    await w.st.write([{s:'persons',k:alice.person,v:{...person,state:'conflict'}}]);
+    const before=await toAlice();await w.e.manageGroup({conv:created,action:'rename',title:'Renamed past a frozen member'});
+    const renamed=await w.e.groupCurrent(created);check(renamed.state.seq===2&&renamed.state.title==='Renamed past a frozen member'&&!!wire.groupMember(renamed.state,alice.person),'an unrelated frozen member never stalls group governance');
+    check(await toAlice()===before,'a frozen member is sent nothing of the change');
+    for(const action of ['promote','remove']){let why='';try{await w.e.manageGroup({conv:created,action,person:alice.person});}catch(e){why=e.message;}check(/frozen/.test(why),'a frozen '+action+' target stays fail closed');}
+    const g=await w.st.get('kv','group/'+created),resolve=must=>w.e.groupResolver(renamed.root,[],renamed,g,[],[],null,must);
+    for(const must of [null,new Set([alice.person])]){let why='';try{await resolve(must);}catch(e){why=e.message;}check(/frozen/.test(why),'a frozen authority stays fail closed');}
+    check(!(await resolve(new Set([w.e.me.person]))).people.get(alice.person).devices.length,'a tolerated frozen member has no device to seal to');
+    check((await w.e.groupCurrent(created)).state.seq===2,'a refused change leaves the group as it was');
+   }finally{await w.close();}
+  }
+  {
    const w=await world();try{
     const requests=[],call=w.e.call.bind(w.e);w.e.groupSupport=async()=>{};w.e.post=async()=>{};
     const capture=async(method,path,body,options)=>{if(method==='POST'&&path.startsWith('/v1/groups/')){requests.push(body.commit);return {seq:body.commit.seq,hash:body.commit.hash};}return call(method,path,body,options);};w.e.call=capture;

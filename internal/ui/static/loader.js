@@ -180,7 +180,7 @@
     platform: browser ? "browser" : "daemon", api: json,
     workspace: { id: "default", name: "This computer", endpoint: location.origin, address: "", realm: "", handle: "", state: "enrolled" },
     listen(fn) {
-      if (browser) return browser.listen((seq) => fn({ type: "change", seq }));
+      if (browser) return browser.listen((seq, keys) => fn({ type: "change", seq, ...(keys ? { keys } : {}) }));
       const es = new EventSource("/events");
       for (const kind of ["change", "typing", "presence"]) es.addEventListener(kind, (e) => fn({ type: "change", seq: Number(e.data), ...(kind === "change" ? {} : { hint: kind }) }));
       es.addEventListener("restart", () => { es.close(); fn({ type: "restart" }); });

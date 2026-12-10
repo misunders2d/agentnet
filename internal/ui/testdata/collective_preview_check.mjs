@@ -67,25 +67,25 @@ const dmRoot={v:2,kind:'dm',creator,members,nonce:'4'.repeat(32),created:1};
 const groupRoot={...dmRoot,v:wire.GroupRootVersion,kind:'group',realm,title:literal,admins:[own]};
 const state={v:1,conv:group,realm,seq:0,prev:'',title:literal,actor:own,actor_roster:roster,by:e.fp,
   members:members.map(m=>({...m,admin:m.person===own,admission:{conv:group,realm,person:m.person,roster,seq:0,prev:'',by:e.fp}}))};
-const read={persons:[{person:peer,label:'Peer',devices:[]}],inbox:[],outbox:[],convs:[{id:conv,peer,root:JSON.stringify(dmRoot),created:1,creator:e.address}],groups:[{root:JSON.stringify(groupRoot),context:JSON.stringify({root:groupRoot,state}),records:[]}]};
+const read={persons:[{person:peer,label:'Peer',devices:[]}],inbox:[],outbox:[],convs:[{id:conv,peer,root:JSON.stringify(dmRoot),created:1,creator:e.address}],groups:[{root:JSON.stringify(groupRoot),context:JSON.stringify({root:groupRoot,state}),records:[]}],byConv:{inbox:new Map(),outbox:new Map()},fpPersons:new Map([[e.fp,own]])};
 let body=cases.find(c=>c.name==='1000 refs').body,edited=false,files=false;
 const message=id=>({id,lid:id,kind:'message',body:files?'':body,at:1000,...(files?{attachments:[{name:literal}]}:{})});
 Object.assign(e,{
   readView:async()=>read,personView:p=>p,peerWordsFn:async()=>a=>a,ownNeedsYouReports:async()=>new Map(),participationsOf:async()=>[],
   oneRowPerRecord:async m=>m,needsYouOf(){},erasedConv:()=>false,lastEvent:()=>undefined,
-  convMessages:async id=>[message(id)],dm:async id=>({messages:[{...message(id),edited,...(edited?{text:body}:{})}]}),
+  convMessages:async id=>[{...message(id),...(edited?{body:'original '+id}:{})}],
   groupThread:async id=>({role:'member',members:[],messages:[{...message(id),edited,...(edited?{text:body}:{})}]}),
   topicOverview:async()=>({threads:[],topics:[]}),historyBook:async()=>({}),linkRequests:async()=>[],modelReports:async()=>[],receiveStatus:async()=>({}),
   activeReportItems:async()=>[],deviceAdminReview:async()=>[],notifyView:async()=>({}),groupInvitations:async()=>[],
 });
 for(edited of [false,true]){
-  if(edited)body=body.replace('Amazon_team','Команда');
+  if(edited){body='[@Команда](agentnet:collective/v1/'+Array.from({length:900},(_,i)=>'p.'+i.toString(16).padStart(64,'0')).join(',')+') Check inventory';read.outbox=[{id:'7'.repeat(32),conv,control:true,sub:wire.SubRevision,person:own,ref:{id:conv,fingerprint:e.fp},body:JSON.stringify({rev:1,text:body})}];delete read.controls;}
   const overview=await e.overview(),want=edited?'@Команда Check inventory':'@Amazon_team Check inventory';
   for(const d of overview.dms)assert.equal(d.last,want,'actual Engine overview DM/group '+(edited?'edited':'original'));
   for(const item of model.chatList(overview,{}))assert.equal(item.last,want,'actual Engine overview to Comic chat list');
   assert.equal(overview.dms.find(d=>d.kind==='group').title,literal,'group name is literal');
 }
-edited=false;files=true;
+edited=false;files=true;read.outbox=[];delete read.controls;
 assert.equal((await e.overview()).dms.find(d=>d.id===conv).last,'📎 '+wire.safeName(literal),'file name branch keeps existing safe-name handling');
 const raw=readFileSync(0,'utf8');
 if(raw.trim()){

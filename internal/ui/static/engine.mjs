@@ -629,7 +629,6 @@ const agentTurn = (n) => !n.sub && (!!n.pid && (n.kind === "answer" || n.kind ==
 // speaks for the turn as sent: an edit by another device of the host's
 // person is not the host key's.
 const verifiedAgent = (m, info, from, fp) => !m.excerpt_pid && !!m.pid && agentTurn(m) && !!info?.invite && !!info.host && info.state !== "conflict" && info.role !== "human" && from === info.host.address && fp === info.host.fingerprint;
-const rel0 = (ctls) => ctls.some((x) => x.pid && x.sub === wire.SubReaction); // any assistant reaction to label
 // linkReplies is livedm.go linkReplies: a reply names its author's copy
 // (an agent's answer, its executor's copy of the request), which this
 // device shows under another copy's id or under its logical id. The
@@ -661,6 +660,19 @@ const assistantActor = (c, hostLabel = () => "") => {
   const id = c.pid ? "assistant:" + c.pid : c.agent_id ? "assistant:" + c.from + "/" + c.agent_id : !c.conv && (c.origin || "").startsWith("agent:") ? "assistant:" + c.from + "/default" : "";
   if (!id) return null;
   return { id, label: ((c.pid && hostLabel(c.pid)) || c.from) + " assistant" + (c.agent_id ? " " + c.agent_id.slice(0, 8) : ""), assistant: true, host: c.from, ...(c.agent_id ? { agent_id: c.agent_id } : {}), ...(c.pid ? { pid: c.pid } : {}) };
+};
+
+// opsConv is the one conversation a write of received rows shows in, else ""
+// (another conversation, or anything wider than its turns).
+const opsConv = (ops) => {
+  let conv = "";
+  for (const o of ops) {
+    if (["receipts", "lids"].includes(o.s) || o.s === "kv" && /^(receive-(pending|error)|send-group)\//.test(o.k)) continue;
+    const c = ["inbox", "outbox"].includes(o.s) && o.v?.conv;
+    if (!c || conv && c !== conv) return "";
+    conv = c;
+  }
+  return conv;
 };
 
 // copyOrder is the least advanced of a message's copies (its state is the
@@ -1082,9 +1094,14 @@ export class Engine {
   // receipt the stream brought) is told at once when arrivals start, then
   // at growing gaps while they keep coming, and once when they stop: a
   // catch-up of hundreds of messages had the page read every view again
-  // after each one (MEL-546). Anything else is told at once.
-  changed(arrival = false) {
+  // after each one (MEL-546). Anything else is told at once. conv: the one
+  // conversation all of it shows in, so an open other chat is not read again
+  // (the daemon's "c:" keys); without it the page reads everything again.
+  changed(arrival = false, conv = "") {
     this.seq++;
+    const b = this.burst;
+    if (!conv) b.keys = null;
+    else if (b.keys !== null) (b.keys ||= new Set()).add("c:" + conv);
     if (arrival) {
       this.arrived();
       this.reconcileRevokedRecipients().catch(() => {});
@@ -1096,8 +1113,10 @@ export class Engine {
   tell() {
     this.burst.pending = false;
     this.burst.told = Date.now(); // pacing for the page, not a protocol time
+    const keys = this.burst.keys ? [...this.burst.keys] : undefined;
+    this.burst.keys = undefined; // none since this telling
     for (const f of this.listeners) {
-      try { f(this.seq); } catch (e) { /* a listener's problem stays there */ }
+      try { f(this.seq, keys); } catch (e) { /* a listener's problem stays there */ }
     }
   }
 
@@ -3864,6 +3883,9 @@ export class Engine {
     return aliases;
   }
 
+  // One read view's aliases, resolved once (presentation only).
+  viewAliases(view) { return view.aliases ||= this.logicalPersons(); }
+
   async refreshContinuity() {
     if(this.continuityRefreshTask){this.continuityRefreshAgain=true;return this.continuityRefreshTask;}
     const task=(async()=>{do{this.continuityRefreshAgain=false;await this.refreshContinuityOnce();}while(this.continuityRefreshAgain);})();this.continuityRefreshTask=task;
@@ -3913,15 +3935,16 @@ export class Engine {
 
   // The DM a chat's actions act on: a person who signed in again keeps one
   // chat under an earlier DM's id; their current DM here, or "" when none.
-  async localCurrentDM(id, convs=null) {
-    const family=await this.continuityDMs(id,convs);if(family.length<2)return id;
-    const aliases=await this.logicalPersons(),peer=aliases.get(family[0].peer)||family[0].peer;
+  async localCurrentDM(id, convs=null, aliases=null) {
+    aliases ||= await this.logicalPersons();
+    const family=await this.continuityDMs(id,convs,aliases);if(family.length<2)return id;
+    const peer=aliases.get(family[0].peer)||family[0].peer;
     return family.find(c=>c.peer===peer)?.id||"";
   }
   // Participations of every DM a chat shows, so an agent brought into the
   // current DM is listed in a chat opened under an earlier DM's id.
   async messagingParticipationsOf(c, view=null) {
-    const family=await this.continuityDMs(c.id,view?.convs);if(family.length<2)return this.participationsOf(c,view);
+    const family=await this.continuityDMs(c.id,view?.convs,view&&await this.viewAliases(view));if(family.length<2)return this.participationsOf(c,view);
     const out=[];for(const f of family)out.push(...await this.participationsOf(f,view));return out;
   }
   async currentDM(id) {
@@ -3932,8 +3955,8 @@ export class Engine {
     return this.newDM(p.devices[0].address);
   }
 
-  async continuityNotices(id,family=[]) {
-    const aliases=await this.logicalPersons(),targets=new Set();
+  async continuityNotices(id,family=[],view=null) {
+    const aliases=view?await this.viewAliases(view):await this.logicalPersons(),targets=new Set();
     if(family.length){for(const c of family){const to=aliases.get(c.peer);if(to&&to!==c.peer)targets.add(to);}}
     else if([...aliases].some(([from,to])=>from!==to)) {
       const g=await this.groupRecord(id);
@@ -3952,12 +3975,14 @@ export class Engine {
       try{await this.store.write([{s:"inbox",k:key,v:row}],[{s:"inbox",k:key,v:before}]);}catch(e){if(!(e instanceof StoreConflict))throw e;}
     }
     const ids=new Set(family.length?family.map(c=>c.id):[id]);
-    return (await Promise.all([...ids].map(id=>this.store.byConv("inbox",id)))).flat().filter(r=>r.local&&r.sub==="continuity");
+    // No person to name anew: the view's own rows hold every notice.
+    return (await Promise.all([...ids].map(id=>view?.byConv&&!targets.size?view.byConv.inbox.get(id)||[]:this.store.byConv("inbox",id)))).flat().filter(r=>r.local&&r.sub==="continuity");
   }
 
   async messagingMessages(id,inbox,outbox,read) {
-    const family=await this.continuityDMs(id,read?.convs), rows=[], target=await this.localCurrentDM(id,read?.convs);
-    rows.push(...await this.continuityNotices(family[0]?.id||id,family));
+    const aliases=read?await this.viewAliases(read):await this.logicalPersons();
+    const family=await this.continuityDMs(id,read?.convs,aliases), rows=[], target=await this.localCurrentDM(id,read?.convs,aliases);
+    rows.push(...await this.continuityNotices(family[0]?.id||id,family,read));
     for(const c of family.length?family:[{id}])rows.push(...(await this.convMessages(c.id,inbox,outbox,read)).map(m=>c.id===target?m:{...m,other_dm:true})); // only the current DM's messages can be shared by an invitation
     return [...new Map(rows.map(m=>[m.id,m])).values()].sort((a,b)=>a.at-b.at||a.id.localeCompare(b.id));
   }
@@ -4061,6 +4086,12 @@ export class Engine {
     this.retryHeld().catch(() => {});
     this.runHistory().catch(()=>{}); // newly verified host/member proof may unblock a deferred original
     return next;
+  }
+
+  // refreshPeople reads each of one action's people once, at the same time;
+  // nothing is kept past the action (client roundtrips.go).
+  refreshPeople(people, failed) {
+    return Promise.all([...new Map(people.filter(Boolean).map((p) => [p.person, p])).values()].map((p) => failed ? this.refreshPerson(p).catch(failed) : this.refreshPerson(p)));
   }
 
   async freeze(p) {
@@ -4257,9 +4288,7 @@ export class Engine {
     const stop = await this.gate(c);
     if (stop.why) throw stopCause(new Error(stop.why), stop.peer?.state === "conflict" ? "identity" : "");
     // Fresh evidence first: newer steps of both persons decide the devices.
-    for (const p of [await this.store.get("persons", c.peer), this.me]) {
-      try { await this.refreshPerson(p); } catch (e) { /* kept as pinned; its profile is read below */ }
-    }
+    await Promise.all([await this.store.get("persons", c.peer), this.me].map((p) => this.refreshPerson(p).catch(() => {}))); // a failure: kept as pinned; its profile is read below
     const { why: again, peer } = await this.gate(c);
     if (again) throw stopCause(new Error(again), peer?.state === "conflict" ? "identity" : "");
     const me = this.me;
@@ -4328,7 +4357,7 @@ export class Engine {
       if (sub === "event" && e instanceof StoreConflict && attempt < 3) return this.sendConv(c, fields, attempt + 1);
       throw e;
     }
-    this.changed();
+    this.changed(false, c.id);
     await this.keepSent(plain);
     if (queued) this.queueOutbox();
     else if (prepared) await this.post(prepared.delegation);
@@ -4607,7 +4636,7 @@ export class Engine {
       }
     }
     if (!await this.receiverOutboxProgress(rec, rec.state === "custody" || rec.state === "delivered")) return;
-    this.changed();
+    this.changed(false, rec.conv);
 
   }
 
@@ -4773,7 +4802,10 @@ export class Engine {
       // FIFO is for readable turns. Auxiliary copies must pass their own
       // gates without blocking turns or unrelated history/deletion copies.
       const key = (rec.aside || rec.control || ["history",wire.SubModelSync].includes(rec.sub) ? "aux\0" + rec.id : "turn\0" + (rec.conv || "")) + "\0" + rec.to;
-      if (blocked.has(key)) continue;
+      // A participation's record or selected excerpt never waits for a turn:
+      // the turn's own gate may refuse it because of that very record (an
+      // ended participation), for good.
+      if (blocked.has(key) && !["event", "excerpt"].includes(rec.sub)) continue;
       if (rec.state === "receiver_waiting") { blocked.add(key); continue; }
       if(sync&&rec.state==="custody"&&rec.lane_demote){await this.demoteSyncCustody(rec);continue;}
       if (rec.state !== "queued" && rec.state !== "waiting") continue;
@@ -5763,7 +5795,10 @@ export class Engine {
     return { id:conv, kind:"group", root:g.root, created:p.root.created, creator:p.root.creator.address };
   }
 
-  async groupThread(conv, read = null, requireCurrent = false) {
+  // list (the chat's convMessages): only what a chat list reads of it, by the
+  // same membership, controls and attention as the open view. groupRefs false
+  // leaves out group_ref, whose content hash every message pays for.
+  async groupThread(conv, read = null, requireCurrent = false, {list = null, groupRefs = true} = {}) {
     read ||= await this.readView(conv);
     const g=await this.store.get("kv","group/"+conv), packet=wire.parseGroupContext(g.context);
     let frozen="",members=[],infos=[],role="";
@@ -5776,11 +5811,20 @@ export class Engine {
       frozen=e.message;members=await this.groupPeople(packet).catch(()=>[]);
       const removal=await this.groupTerminalNotice(packet);if(removal){frozen=removal;role="former_member";}
     }
-    const inbox=read.inbox,outbox=read.outbox,ctls=[...inbox,...outbox].filter(r=>r.control&&r.conv===conv);
-    const privateReports = await this.ownNeedsYouReports(inbox, outbox);
+    const inbox=read.inbox,outbox=read.outbox,only=new Set([conv]);
     const visitorPIDs=new Set(infos.filter(i=>i.external&&i.host?.address===this.address&&i.host.fingerprint===this.fp).map(i=>i.pid));
-    const messages=[...await this.convMessages(conv,inbox,outbox,read),...await this.continuityNotices(conv)].sort((a,b)=>a.at-b.at).filter(m=>role==="member"||role==="former_member"||visitorPIDs.has(m.pid||m.excerpt_pid)||m.human?.audience.some(s=>visitorPIDs.has(s.pid))),shownReply=linkReplies(messages,this.fp);
-    const personLabel=pid=>pid===this.me.person?"You":members.find(p=>p.person===pid)?.label||"Someone", words=await this.peerWordsFn(read);
+    const messages=[...list||await this.convMessages(conv,inbox,outbox,read),...await this.continuityNotices(conv,[],read)].sort((a,b)=>a.at-b.at).filter(m=>role==="member"||role==="former_member"||visitorPIDs.has(m.pid||m.excerpt_pid)||m.human?.audience.some(s=>visitorPIDs.has(s.pid))),shownReply=linkReplies(messages,this.fp);
+    const personLabel=pid=>pid===this.me.person?"You":members.find(p=>p.person===pid)?.label||"Someone";
+    const parts=new Map(infos.map(i=>[i.pid,i])),humans=new Map(infos.filter(i=>i.role==="human").map(i=>[i.pid,i]));
+    const basis=m=>{
+      const here=!m.fp&&!m.history,event=m.sub==="continuity"?m.body:m.sub==="event"?this.eventText(m.body,null,members,humans.get(m.pid)||false,{originals:members,member:role==="member"}):"",fp=m.fp||m.claimed_key||this.fp;
+      const targetPerson=read.fpPersons.get(fp)||"",named=this.controlsNaming(read,only,fp,m.lid);
+      const view=event||m.excerpt_pid?{can:[],reactions:[]}:this.controlsOn(named.filter(x=>x.sub!==wire.SubDecision),targetPerson,x=>x.person||"",personLabel,p=>p===this.me.person,undefined,pid=>parts.get(pid)?.host?.label||"");
+      return {here,out:here||!!m.own,event,fp,targetPerson,named,view};
+    };
+    if(list)return {members,role,frozen,messages:messages.map(m=>{const {here,out,event,view}=basis(m);return {id:m.id,lid:m.lid,dir:out?"out":"in",from:here?this.address:m.from,body:event?"":m.body,event,at:iso(m.at),send_group_author:here?this.fp:m.fp||m.claimed_key||"",attachments:m.attachments||[],...this.attentionFields(m,read,out),...view};})};
+    const privateReports = await this.ownNeedsYouReports(inbox, outbox), words=await this.peerWordsFn(read);
+    const answered=new Set(messages.filter(replyCloses).flatMap(r=>[r.pid+"/lid/"+r.reply_to,r.pid+"/id/"+shownReply(r.reply_to)]));
     const agentCards=new Map();
     for(const i of infos) {
       if(!i.host || i.role==="human")continue;
@@ -5801,17 +5845,14 @@ export class Engine {
       const grants=new Map(infos.filter(i=>card.pids.includes(i.pid)).flatMap(i=>i.grant).map(r=>[r.fingerprint+"/"+r.lid,r]));
       card.missing=[...grants.values()].filter(ref=>!messages.some(m=>!m.sub&&m.lid===ref.lid&&(m.fp===ref.fingerprint&&!m.replica || !m.fp&&!m.history&&this.fp===ref.fingerprint || card.pids.includes(m.excerpt_pid)&&m.claimed_key===ref.fingerprint&&m.history))).length;
     }
-    const humans=new Map(infos.filter(i=>i.role==="human").map(i=>[i.pid,i])),humanHosts=[...humans.values()].map(i=>i.host);
+    const humanHosts=[...humans.values()].map(i=>i.host);
     const resources=role==="member"&&!frozen?await this.conversationResources(conv):undefined;
     const noAdmin=role==="member"&&!frozen&&await this.groupAdminsGone(packet.state);
     return {id:conv,kind:"group",title:packet.state.title,peer:{label:packet.state.title,address:"",state:""},role,members,frozen,...(noAdmin?{no_admin:true}:{}),...(resources?{resources}:{}),created:iso(packet.root.created*1000),mine:packet.root.creator.address===this.address,agents:[...agentCards.values()],guests:infos.filter(i=>i.role==="human").map(i=>this.guestView(i,role==="member")),audience_pending:infos.some(i=>i.role==="human"&&i.state==="active"&&i.held),messages:await Promise.all(messages.map(async m=>{
-      const here=!m.fp&&!m.history,out=here||!!m.own,event=m.sub==="continuity"?m.body:m.sub==="event"?this.eventText(m.body,null,members,humans.get(m.pid)||false,{originals:members,member:role==="member"}):"",fp=m.fp||m.claimed_key||this.fp,ev=m.sub==="event"?this.eventFields(m.body,members,humanHosts):null;
-      const targetPerson=await this.personOfFp(fp,read),rel=ctls.filter(x=>x.ref?.id===m.lid&&x.ref.fingerprint===fp&&x.sub!==wire.SubDecision);
-      const view=event||m.excerpt_pid?{can:[],reactions:[]}:this.controlsOn(rel,targetPerson,x=>x.person||"",personLabel,p=>p===this.me.person,undefined,pid=>infos.find(i=>i.pid===pid)?.host?.label||"");
+      const {here,out,event,fp,targetPerson,named,view}=basis(m),ev=m.sub==="event"?this.eventFields(m.body,members,humanHosts):null;
       view.can=view.deleted||event||m.excerpt_pid||frozen||role!=="member"?[]:["react",...(targetPerson===this.me.person?["edit","delete"]:[])];
-      const answered=messages.some(r=>r.pid===m.pid&&(r.reply_to===m.lid||shownReply(r.reply_to)===m.id)&&replyCloses(r));
-      const exec=m.target&&["question","task"].includes(m.kind)?this.execOn(ctls.filter(x=>x.sub===wire.SubStatus&&x.ref?.id===m.lid&&x.ref.fingerprint===fp&&x.from===m.target.address),m.target.address,answered):null;
-      return {id:m.id,lid:m.lid,dir:out?"out":"in",from:here?this.address:m.from,kind:m.kind,status:m.status||"",actions:await this.proposalActions(m),proposal:await this.proposalProvenance(m,read),body:event?"":m.body,event,...(ev&&ev.type?{event_type:ev.type,event_by:ev.by}:{}),pid:m.pid||"",...(m.human?.author_pid?{agent_author_pid:m.human.author_pid}:{}),...(m.target?{target:m.target,to:m.target.address}:{}),...(m.agent_id?{agent_id:m.agent_id}:{}),...(m.excerpt_pid?{excerpt_pid:m.excerpt_pid}:{}),reply_to:shownReply(m.reply_to),quote:shownReply(m.quote),sent_at:sentAt(m),delivery:m.delivery||"",at:iso(m.at),send_group:m.send_group_conflict?"":m.send_group||"",send_group_author:here?this.fp:m.fp||m.claimed_key||"",origin:m.origin||"",verified_agent:verifiedAgent(m,infos.find(i=>i.pid===(m.human&&wire.agentAuthor(m.human)?m.human.author_pid:m.pid)),here?this.address:m.from,fp),job_detail:this.needsYouText(m,privateReports),state:m.state||"",...this.cancellationView(m),state_text:event?"":here?this.outStateText(m,m.state==="not_delivered"&&m.lagging?words(m.lagging):"the group"):"",detail:m.detail||"",...this.attentionFields(m,read,out),replica:!!m.replica,synced_from:m.history?m.synced_from:"",claimed_key:m.claimed_key||"",via:m.own&&!m.history?m.from:"",copies:here?await this.shownCopies(m.copies):undefined,group_ref:!frozen&&role==="member"&&m.kind==="message"&&!m.sub&&!m.pid&&!m.excerpt_pid?{lid:m.lid,author:m.claimed_key||m.fp||this.fp,hash:await wire.groupHistoryContentHash(conv,m)}:undefined,...view,...(exec?{exec,stop:await this.stopOf(m,fp,exec),...(this.continuationOf(m,fp,exec)?{continuation:await this.handledOf(this.continuationOf(m,fp,exec)),actions:["continue"]}:{})}:{}),attachments:await Promise.all((m.attachments||[]).map(async(a,i)=>({index:i,name:wire.safeName(a.name),size:a.size,...(here?await this.sentState(a):this.fileState(a))}))) };
+      const exec=m.target&&["question","task"].includes(m.kind)?this.execOn(named.filter(x=>x.sub===wire.SubStatus&&x.from===m.target.address),m.target.address,answered.has(m.pid+"/lid/"+m.lid)||answered.has(m.pid+"/id/"+m.id)):null;
+      return {id:m.id,lid:m.lid,dir:out?"out":"in",from:here?this.address:m.from,kind:m.kind,status:m.status||"",actions:await this.proposalActions(m),proposal:await this.proposalProvenance(m,read),body:event?"":m.body,event,...(ev&&ev.type?{event_type:ev.type,event_by:ev.by}:{}),pid:m.pid||"",...(m.human?.author_pid?{agent_author_pid:m.human.author_pid}:{}),...(m.target?{target:m.target,to:m.target.address}:{}),...(m.agent_id?{agent_id:m.agent_id}:{}),...(m.excerpt_pid?{excerpt_pid:m.excerpt_pid}:{}),reply_to:shownReply(m.reply_to),quote:shownReply(m.quote),sent_at:sentAt(m),delivery:m.delivery||"",at:iso(m.at),send_group:m.send_group_conflict?"":m.send_group||"",send_group_author:here?this.fp:m.fp||m.claimed_key||"",origin:m.origin||"",verified_agent:verifiedAgent(m,parts.get(m.human&&wire.agentAuthor(m.human)?m.human.author_pid:m.pid),here?this.address:m.from,fp),job_detail:this.needsYouText(m,privateReports),state:m.state||"",...this.cancellationView(m),state_text:event?"":here?this.outStateText(m,m.state==="not_delivered"&&m.lagging?words(m.lagging):"the group"):"",detail:m.detail||"",...this.attentionFields(m,read,out),replica:!!m.replica,synced_from:m.history?m.synced_from:"",claimed_key:m.claimed_key||"",via:m.own&&!m.history?m.from:"",copies:here?this.shownCopies(m.copies,read.persons):undefined,group_ref:groupRefs&&!frozen&&role==="member"&&m.kind==="message"&&!m.sub&&!m.pid&&!m.excerpt_pid?{lid:m.lid,author:m.claimed_key||m.fp||this.fp,hash:await wire.groupHistoryContentHash(conv,m)}:undefined,...view,...(exec?{exec,stop:await this.stopOf(m,fp,exec),...(this.continuationOf(m,fp,exec)?{continuation:await this.handledOf(this.continuationOf(m,fp,exec)),actions:["continue"]}:{})}:{}),attachments:await Promise.all((m.attachments||[]).map(async(a,i)=>({index:i,name:wire.safeName(a.name),size:a.size,...(here?await this.sentState(a):this.fileState(a))}))) };
     }))};
   }
 
@@ -6193,12 +6234,13 @@ export class Engine {
     // agents find it by name (owner, 2026-11-27; client.ErrBuiltInGroup).
     if((change.action==="rename"||change.action==="leave")&&await this.builtInGroup(change.conv))throw Error("My agents is your built-in group for your own agents: it can't be renamed or left.");
     if(change.action==="leave")return this.leaveGroup(change.conv);
-    const checks=[],{packet,g}=await this.groupTurnEvidence(change.conv,checks), me=await this.groupRead(checks,"kv","person"), member=wire.groupMember(packet.state,me.person);
+    const checks=[],{packet,g}=await this.groupTurnEvidence(change.conv,checks,false,[]), me=await this.groupRead(checks,"kv","person"), member=wire.groupMember(packet.state,me.person);
     if(!member?.admin)throw Error("Current person administrator required.");
     const state=structuredClone(packet.state);state.members=await wire.effectiveGroupMembers(packet.state,packet.withdrawals||[]);
     if(change.action==="rename") {state.title=change.title;if(state.title===packet.state.title)return {queued:false};}
     else {
       const target=wire.groupMember(state,change.person);if(!target)throw Error("Choose an exact current group member.");
+      if(change.person!==me.person&&(await this.groupRead(checks,"persons",change.person))?.state==="conflict")throw new Hold("identity_conflict","That person's record conflicts with the one kept here; it is frozen.");
       if(change.action==="promote") {if(target.admin)return {queued:false};target.admin=true;}
       else if(change.action==="demote") {if(!target.admin)return {queued:false};target.admin=false;}
       else state.members=state.members.filter(m=>m.person!==change.person);
@@ -6219,7 +6261,7 @@ export class Engine {
   }
 
   async leaveGroup(conv) {
-    const checks=[],{packet,g,members}=await this.groupTurnEvidence(conv,checks), me=await this.groupRead(checks,"kv","person"), member=wire.groupMember(packet.state,me.person);
+    const checks=[],{packet,g,members}=await this.groupTurnEvidence(conv,checks,false,[]), me=await this.groupRead(checks,"kv","person"), member=wire.groupMember(packet.state,me.person);
     if(!member)throw Error("Exact current group membership required.");
     if(member.admin) {
       if(wire.groupAdmins(packet.state).length===1)throw Error("The last administrator must appoint a successor first.");
@@ -6250,7 +6292,7 @@ export class Engine {
       const packet=wire.parseGroupContext(g.context), w=wire.parseGroupWithdrawal(rec.group_withdrawal), head=await this.store.get("kv","group-head/"+rec.conv);
       if(w.by!==this.fp || w.person!==this.me?.person || w.roster!==this.me.hash || g.records.length-1!==packet.state.seq || head&&(head.conflict||head.seq>packet.state.seq||head.seq===packet.state.seq&&head.hash!==await wire.groupStateHash(packet.state)))throw Error("Departure is not from this exact current local admission.");
       const own=wire.groupMember(packet.state,w.person);if(!own||own.admin||await wire.groupAdmissionHash(own.admission)!==w.admission)throw Error("Departure admission changed.");
-      const resolved=await this.groupResolver(packet.root,[],packet,g,[]);await wire.verifyGroupWithdrawal(w,packet.state,resolved.resolve);
+      const resolved=await this.groupResolver(packet.root,[],packet,g,[],[],null,new Set([w.person]));await wire.verifyGroupWithdrawal(w,packet.state,resolved.resolve);
       let recipient;
       for(const member of packet.state.members) {
         const p=resolved.people.get(member.person);if(!p?.devices.some(d=>d.address===rec.to&&d.fingerprint===rec.recipient_fp))continue;
@@ -6270,7 +6312,7 @@ export class Engine {
     const hint=await this.groupRead(checks,"kv","group-head/"+proposal.state.conv);
     if(records.length-1!==proposal.state.seq)throw Error("Group advanced from state "+proposal.state.seq+" to "+(records.length-1)+"; inviter must refresh the invitation. Join the fresh proposal.");
     if(hint && (hint.conflict || hint.seq>proposal.state.seq || hint.seq===proposal.state.seq&&hint.hash!==await wire.groupStateHash(proposal.state)))throw Error("Latest group head differs from this proposal; inviter must refresh the invitation. Join the fresh proposal.");
-    const packet={root:proposal.root,state:proposal.state,withdrawals:proposal.withdrawals}, resolved=await this.groupResolver(proposal.root,[],packet,g,checks,[{person:proposal.target,roster:proposal.roster}], admission);
+    const packet={root:proposal.root,state:proposal.state,withdrawals:proposal.withdrawals}, resolved=await this.groupResolver(proposal.root,[],packet,g,checks,[{person:proposal.target,roster:proposal.roster}], admission, new Set([proposal.target,owner,proposal.state.actor]));
     const pins=await this.groupContextWithdrawals(packet,structuredClone(g),resolved.resolve,resolved.people,checks);
     await wire.verifyGroupCurrent(proposal.state,proposal.root,authority,resolved.resolve,seq=>records[seq],pins);
     const admin=wire.groupMember(proposal.state,owner), p=resolved.people.get(owner);
@@ -6321,7 +6363,7 @@ export class Engine {
     const checks=[],k="group-invitation/out/"+id,row=await this.managedGroupInvitation(id,checks);
     if(row.status==="cancelled")return {cancelled:true};
     if(!["pending","accepted","stale","reissue"].includes(row.status))throw Error("Group invitation cannot be cancelled after publication or decline.");
-    const {packet}=await this.groupTurnEvidence(row.proposal.state.conv,checks),me=await this.groupRead(checks,"kv","person"),admin=wire.groupMember(packet.state,me.person);
+    const {packet}=await this.groupTurnEvidence(row.proposal.state.conv,checks,false,[]),me=await this.groupRead(checks,"kv","person"),admin=wire.groupMember(packet.state,me.person);
     if(!admin?.admin)throw Error("Current inviting administrator required.");
     const admitted=wire.groupMember(packet.state,row.proposal.target);if(admitted&&!await wire.groupWithdrawn(packet.state,admitted,packet.withdrawals||[]))throw Error("Group membership already published.");
     const p=row.proposal,result=await this.call("POST","/v1/groups/"+p.state.conv+"/cancel-invitation?creator="+p.root.creator.fingerprint,{v:1,realm:p.root.realm,conv:p.state.conv,bootstrap:p.root.creator.fingerprint,person:row.owner,invitation:id,seq:p.seq,prev:p.prev,head:await wire.groupStateHash(packet.state)});
@@ -6442,9 +6484,13 @@ export class Engine {
     const pendingKey="group-publication/"+conv+"/"+packet.state.seq, pending=await this.groupRead(checks,"kv",pendingKey);
     terminal=pending?.terminal||terminal;
     if(pending?.published){if(pending.context!==wire.groupContextJSON(packet))throw Error("Completed publication differs.");return packet;}
-    const resolved=await this.groupResolver(packet.root,[],packet,g,checks);
+    const held=g.context ? wire.parseGroupContext(g.context) : null, must=new Set([packet.state.actor]);
+    // Whom this change is about: its author, its signer and each member it adds or changes.
+    if(packet.state.appointment)must.add(packet.state.appointment.by_person);
+    for(const m of packet.state.members){const was=held&&wire.groupMember(held.state,m.person);if(!was||was.admin!==m.admin||wire.groupAdmissionJSON(was.admission)!==wire.groupAdmissionJSON(m.admission))must.add(m.person);}
+    const resolved=await this.groupResolver(packet.root,[],packet,g,checks,[],null,must);
     const withdrawals=await this.groupContextWithdrawals(packet,g,resolved.resolve,resolved.people,checks);
-    const held=g.context ? wire.parseGroupContext(g.context) : null,superseded=!!terminal&&held&&held.state.seq>packet.state.seq;
+    const superseded=!!terminal&&held&&held.state.seq>packet.state.seq;
     if(superseded){const newer=g.records[held.state.seq];if(!newer||g.published!==newer||wire.parseGroupCommit(newer).writer!==this.address||!await wire.groupCommitMatches(wire.parseGroupCommit(newer),held.state))throw new Hold("proof_pending","A remote newer context alone cannot complete an unpublished local fanout.");}
     const old=terminal&&held&&held.state.seq>=packet.state.seq?{root:packet.root,state:this.groupTerminalPacket(terminal).proof.at(-1)}:held;
     const visitorTargets=old&&!superseded?await this.groupVisitorTargets(conv,{...old,withdrawals:[...g.withdrawals,...g.pending].map(wire.parseGroupWithdrawal)},checks):[];
@@ -6494,7 +6540,7 @@ export class Engine {
     const latest=await this.groupRead(finalChecks,"kv","group-head/"+conv);
     const expectedHead=superseded?held.state:packet.state;
     if(latest && (latest.conflict || latest.seq>expectedHead.seq || latest.seq===expectedHead.seq&&latest.hash!==await wire.groupStateHash(expectedHead)))throw new Hold("proof_pending","Group custody is behind the latest known head.");
-    const finalResolved=await this.groupResolver(packet.root,[record],packet,g,finalChecks);
+    const finalResolved=await this.groupResolver(packet.root,[record],packet,g,finalChecks,[],null,must);
     const finalPins=await this.groupContextWithdrawals(packet,g,finalResolved.resolve,finalResolved.people,finalChecks);
     const records=g.records.map(wire.parseGroupCommit), previous=records.at(-1)||null;
     await wire.verifyGroupProofPage(packet.root,{records:[record],more:false},finalResolved.resolve,this.realm,{previous,known:seq=>records[seq]});
@@ -6688,7 +6734,7 @@ export class Engine {
     if(skipped.length)for(const rec of copies)rec.skipped=skipped; // kept with the message: it lists them, and its delivery is never everyone's
     const roomOps=[...await this.roomStoredOps(c.id,checks,{lid},this.fp,null,null,packet),...keptOps];
     if(organization_batch){organization_batch.copies.push(...copies);organization_batch.checks.push(...checks);organization_batch.ops.push(...roomOps);const least=sentLeast(copies,skipped);return {id:copies[0].id,lid,state:least.state,detail:least.detail||"",copies:[...copies,...skipped].map(r=>({id:r.id,to:r.to,state:r.state,detail:r.detail||""}))};}
-    await this.commitReceiverCopies(copies,prepared,checks,roomOps,queued,beforeStore);this.changed();await this.keepSent(plain);
+    await this.commitReceiverCopies(copies,prepared,checks,roomOps,queued,beforeStore);this.changed(false,c.id);await this.keepSent(plain);
     if(queued)this.queueOutbox();else if(prepared)await this.post(prepared.delegation);else for(const rec of copies)if(rec.state==="queued")await this.post(rec);
     const least=sentLeast(copies,skipped);return {id:copies[0].id,lid,state:least.state,detail:least.detail||"",copies:[...copies,...skipped].map(r=>({id:r.id,to:r.to,state:r.state,detail:r.detail||""}))};
   }
@@ -7275,23 +7321,33 @@ export class Engine {
     return v;
   }
 
-  async groupResolver(root, records, packet, old, checks, extraRefs = [], admission = null) {
+  // must (a set): the persons whose frozen record refuses this; another
+  // frozen member counts by the rosters verified and kept here before, and
+  // has no device that anything is sealed to (owner rule 2026-11-30: one
+  // person never stalls a group). Without it every frozen person refuses.
+  async groupResolver(root, records, packet, old, checks, extraRefs = [], admission = null, must = null) {
     const refs = [{ person: root.creator.person, roster: root.creator.roster }, ...records.map((c) => ({ person: c.actor, roster: c.actor_roster })), ...extraRefs];
     // A relay admin's appointment names its signer's roster (wire.verifyGroupAppointment).
     for (const c of records) if (c.appointment) refs.push({ person: c.appointment.by_person, roster: c.appointment.by_roster });
     if (packet) refs.push({ person: packet.state.actor, roster: packet.state.actor_roster }, ...packet.state.members,
       ...(packet.withdrawals || []), ...(old.pending || []).map(wire.parseGroupWithdrawal));
     if (packet?.state.appointment) refs.push({ person: packet.state.appointment.by_person, roster: packet.state.appointment.by_roster });
-    const raw = { ...(old.rosters || {}) }, rosters = new Map(), people = new Map();
-    for (const person of new Set(refs.map((r) => r.person))) {
-      if (person === this.me?.person) this.me = (await this.store.get("kv", "person")) || this.me;
-      const p = await this.pinChain(person, admission); // existing pinned roster refresh, not a group journal fetch
-      if (!p || p.state === "conflict") throw new Hold("identity_conflict", "group person is frozen");
+    const raw = { ...(old.rosters || {}) }, rosters = new Map(), people = new Map(), persons = [...new Set(refs.map((r) => r.person))];
+    if (persons.includes(this.me?.person)) this.me = (await this.store.get("kv", "person")) || this.me;
+    // Existing pinned roster refreshes, not a group journal fetch: read
+    // together, then judged in order.
+    const pin = (person) => this.pinChain(person, admission).then((p) => ({ p }), (e) => ({ e }));
+    const pinned = admission ? null : new Map(await Promise.all(persons.map(async (person) => [person, await pin(person)])));
+    for (const person of persons) {
+      const { p, e } = pinned?.get(person) || await pin(person);
+      if (e) throw e;
+      const frozen = p?.state === "conflict" && !!must && !must.has(person);
+      if (!p || p.state === "conflict" && !frozen) throw new Hold("identity_conflict", "group person is frozen");
       const stored = await this.groupRead(checks, p.state === "self" ? "kv" : "persons", p.state === "self" ? "person" : person);
-      if (!stored || stored.hash !== p.hash || stored.state === "conflict") throw new StoreConflict();
-      people.set(person, stored);
+      if (!stored || stored.hash !== p.hash || (stored.state === "conflict") !== frozen) throw new StoreConflict();
+      people.set(person, frozen ? { ...stored, devices: [] } : stored);
       const needed = refs.filter((r) => r.person === person).map((r) => r.roster);
-      if (needed.some((hash) => !raw[hash])) {
+      if (!frozen && needed.some((hash) => !raw[hash])) {
         const steps = await this.chain(person, -1, admission); // original rosters, verified against the already pinned head
         if (!steps.length) throw new Hold("proof_pending", "group roster is missing");
         await wire.verifyFirst(steps[0]);
@@ -7822,7 +7878,7 @@ export class Engine {
       if (ops.visitorInvite) await this.admitHeldDismissals(ops.visitorInvite.from, ops.visitorInvite.conv, ops.visitorInvite.pid).catch(() => {}); // before it is shown (MEL-841)
       if (fromHeld) this.flushReceipts().catch(() => {});
       if (ops.some((o) => o.s === "erased" || o.s === "kv" && o.v?.type === "deleted-at")) await this.loadErased();
-      this.changed(true);
+      this.changed(true, opsConv(ops));
       if(ops.archive)this.archives().wake().catch(()=>{});
       if (ops.some(o => o.s === "inbox" && o.v?.sub === "event")) { this.recoverHumanExcerpts().catch(() => {}); this.discloseHumanAudience(); this.retryHeld().catch(() => {}); }
       if (ops.groupCarrier) this.retryHeld().catch(() => {});
@@ -9166,7 +9222,7 @@ export class Engine {
       const cancelledUnknown = row?.delivery_cancelled && row.handover_started!==false && !["delivered","expired","quarantined"].includes(row.state);
       const lifecycleUnknown = row?.state === "not_delivered" && ["That device was removed from the server.","That exact device is no longer one of your devices."].includes(row.detail) && (!["question","task"].includes(row.kind) || row.control || row.handover_started !== false);
       const ops=[{s:"kv",k:"receipt-cursor",v:r.seq}];if(row&&(["queued","custody"].includes(row.state)||lifecycleUnknown||cancelledUnknown||row.state==="quarantined"&&r.state==="delivered"))ops.push({s:"outbox",k:r.id,v:{...row,state:r.state,detail:""}});
-      try { await this.store.write(ops,[{s:"outbox",k:r.id,v:row},{s:"kv",k:"receipt-cursor",v:cursor}]); } catch(e) { if(e instanceof StoreConflict)return this.dispatch(event,data);throw e; }this.changed(true);
+      try { await this.store.write(ops,[{s:"outbox",k:r.id,v:row},{s:"kv",k:"receipt-cursor",v:cursor}]); } catch(e) { if(e instanceof StoreConflict)return this.dispatch(event,data);throw e; }this.changed(true,row?.conv);
       if(row?.sub===wire.SubHistoryArchive&&ops.length>1){this.archiveReceiptRun=this.archives().receipt({...row,state:r.state});this.archiveReceiptRun.catch(()=>{});}
       if(row&&backgroundCopy(row)&&ops.length>1){
         this.runHistory().catch(()=>{});this.syncRoots().catch(()=>{});this.syncReadMarks().catch(()=>{});this.syncTopicTitles().catch(()=>{});this.syncInvitations().catch(()=>{});
@@ -10341,6 +10397,19 @@ export class Engine {
 
   // personOfFp is the person a device key belongs to, as pinned here: yours
   // (any device of your person) or one kept in persons; "" when unknown.
+  // controlsNaming are the controls kept in conversations convs on the record
+  // key fp signed as lid: one index per view, never a scan per message.
+  controlsNaming(view, convs, fp, lid) {
+    if (!view.controls) {
+      view.controls = new Map();
+      for (const r of [...view.inbox, ...view.outbox]) if (r.control && r.ref) {
+        const k = r.ref.fingerprint + "/" + r.ref.id, rows = view.controls.get(k);
+        if (rows) rows.push(r); else view.controls.set(k, [r]);
+      }
+    }
+    return (view.controls.get(fp + "/" + lid) || []).filter((r) => convs.has(r.conv));
+  }
+
   async personOfFp(fp, view = null) {
     if(view)return view.fpPersons.get(fp)||"";
     if (this.me && (fp === this.fp || (this.me.known || this.me.devices || []).some((d) => d.fingerprint === fp))) return this.me.person;
@@ -10876,7 +10945,7 @@ export class Engine {
       id: sent.id, state: sent.state, skipped: sent.skipped };
   }
 
-  async sendDeviceControl(peer, ref, sub, body, cap = wire.CapControl, sendID = "") {
+  async sendDeviceControl(peer, ref, sub, body, cap = wire.CapControl, sendID = "", queued = false) {
     const pin = await this.sendKey(peer);
     if (cap !== wire.CapControl || ![wire.SubReaction,wire.SubRevision,wire.SubRetraction].includes(sub)) {
       let ok, why;
@@ -10905,7 +10974,7 @@ export class Engine {
       if(!prior || prior.to!==peer||prior.sub!==sub||prior.body!==body||prior.ref?.id!==ref.id||prior.ref?.fingerprint!==ref.fingerprint)throw Error("Send ID already names a different decision.");
       return {id,state:prior.state,skipped:[]};
     }
-    await this.post(rec);
+    if (queued) this.queueOutbox(); else await this.post(rec);
     const now = await this.store.get("outbox", id);
     return { id, state: now.state, skipped: [] };
   }
@@ -10999,8 +11068,8 @@ export class Engine {
   }
 
   async buildOverview(listArchived = true, capturedSeq = this.seq) {
-    const read=await this.readView(), persons=read.persons,aliases=await this.logicalPersons();
-    const notify=await this.notifyView(),mutes=new Set(notify?.mutes||[]),unreadRows=[],collectUnread=this.unreadIndex?.seq!==capturedSeq;
+    const read=await this.readView(), persons=read.persons,aliases=await this.viewAliases(read);
+    const notify=await this.notifyView(read),mutes=new Set(notify?.mutes||[]),unreadRows=[],collectUnread=this.unreadIndex?.seq!==capturedSeq;
     const people = persons.filter(p=>(aliases.get(p.person)||p.person)===p.person).map((p) => this.personView(p));
     const listedSeen = new Set();
     for (const m of this.members.list) {
@@ -11037,8 +11106,14 @@ export class Engine {
         l.dms.push({ conv: c.id, pid: info.pid, state: info.state });
         links.set(info.host.person, ls);
       }
-      // Use the same resolved revisions/retractions as the open conversation.
-      const presented = new Map((await this.dm(c.id, read)).messages.map(m => [m.id, m]));
+      // The same resolved revisions, retractions and attention as the open
+      // conversation (dm), without building its view.
+      const ids = new Set(family.map(f => f.id));
+      const presented = new Map(msgs.map(m => {
+        const here = !m.fp && !m.excerpt_pid, out = here || !!m.own, fp = here ? this.fp : m.fp, event = ["event", "continuity"].includes(m.sub);
+        const { deleted, edited, text } = event || m.excerpt_pid ? {} : this.controlsOn(this.controlsNaming(read, ids, fp, m.lid).filter(x => x.sub !== wire.SubDecision), read.fpPersons.get(fp) || "", x => x.person || "", () => "", () => false);
+        return [m.id, { id: m.id, lid: m.lid, dir: out ? "out" : "in", from: here ? this.address : m.from, at: iso(m.at), body: event ? "" : m.body, send_group_author: here ? this.fp : m.fp || m.claimed_key || "", attachments: m.attachments || [], deleted, edited, text, ...this.attentionFields(m, read, out) }];
+      }));
       if(collectUnread&&[...presented.values()].some(m=>m.unread&&!m.deleted)){
         const full=msgs,assigned=chatTopicAssignments(full),raw=new Map(full.map(m=>[m.id,m])),topics=(await this.chatTopicSummaries(c.id,full,read,assigned)).topics,titles=new Map(topics.map(t=>[t.id,t.title]));
         for(const m of presented.values())if(m.unread&&!m.deleted){
@@ -11063,7 +11138,7 @@ export class Engine {
     let myAgents=null; // the person's "My agents" room, also while deleted here (client.MyAgentsRoomIn): by its signed root, never its current title or members; the oldest by signed creation time, then ID (MEL-848)
     for(const g of (read.groups).filter(v=>v?.root&&v?.context&&Array.isArray(v.records))) {
       const packet=wire.parseGroupContext(g.context), conv=packet.state.conv, msgs=(await this.convMessages(conv,inbox,outbox,read));
-      const view=await this.groupThread(conv,read), shown=new Set(view.messages.map(m=>m.id)),visible=msgs.filter(m=>shown.has(m.id));
+      const view=await this.groupThread(conv,read,false,{list:msgs}), shown=new Set(view.messages.map(m=>m.id)),visible=msgs.filter(m=>shown.has(m.id));
       if(collectUnread&&view.messages.some(m=>m.unread&&!m.deleted)){
         const assigned=chatTopicAssignments(msgs),raw=new Map(msgs.map(m=>[m.id,m])),topics=(await this.chatTopicSummaries(conv,msgs,read,assigned)).topics,titles=new Map(topics.map(t=>[t.id,t.title]));
         for(const m of view.messages)if(m.unread&&!m.deleted){
@@ -11167,10 +11242,10 @@ export class Engine {
     return {rows,total:index.rows.length,content:index.seq,seq:index.seq,...(end<index.rows.length?{next:unreadCursor(index.rows[end-1])}:{})};
   }
 
-  async dm(id, read = null) {
+  async dm(id, read = null, groupRefs = true) {
     read ||= await this.readView(id);
-    if(await this.groupRecord(id))return this.groupThread(id,read,true);
-    const family=await this.continuityDMs(id,read.convs),aliases=await this.logicalPersons();
+    if(await this.groupRecord(id))return this.groupThread(id,read,true,{groupRefs});
+    const aliases=await this.viewAliases(read),family=await this.continuityDMs(id,read.convs,aliases);
     id=family[0]?.id||id;
     const c = read.convs.find(c=>c.id===id);
     if (!c) throw new Error("No conversation with that id.");
@@ -11179,7 +11254,6 @@ export class Engine {
     const privateReports = await this.ownNeedsYouReports(inbox, outbox);
     let msgs = (await this.messagingMessages(id, inbox, outbox, read));
     const familyIDs=new Set(family.map(c=>c.id));
-    const ctls = [...inbox.filter((r) => r.control && familyIDs.has(r.conv)), ...outbox.filter((r) => r.control && familyIDs.has(r.conv)).map((r) => ({ ...r, dir: "out" }))];
     const myLabel = this.me && this.me.label ? this.me.label : "You";
     const personLabel = (pid) => (pid === (this.me && this.me.person) ? myLabel : peer && pid === peer.person ? peer.label : "someone");
     const controlsOf = (m, here) => {
@@ -11188,38 +11262,37 @@ export class Engine {
     };
     const execView = async (m, here) => {
       if (!m.target || (m.kind !== "question" && m.kind !== "task")) return {};
-      const answered = msgs.some((r) => r.fp && shownReply(r.reply_to) === m.id && replyCloses(r));
-      const e = this.execOn(ctls.filter((x) => x.sub === wire.SubStatus && x.ref && x.ref.id === m.lid && x.ref.fingerprint === (here ? this.fp : m.fp) && x.from === m.target.address), m.target.address, answered);
+      const e = this.execOn(this.controlsNaming(read, familyIDs, here ? this.fp : m.fp, m.lid).filter((x) => x.sub === wire.SubStatus && x.from === m.target.address), m.target.address, answered.has(m.id));
       const continuation=await this.handledOf(this.continuationOf(m,here?this.fp:m.fp,e));
       return e ? { exec: e, stop:await this.stopOf(m,here?this.fp:m.fp,e), ...(continuation?{continuation,actions:["continue"]}:{}) } : {};
     };
-    const hostLabels = new Map(rel0(ctls) ? (await this.messagingParticipationsOf(c, read)).map((p) => [p.pid, p.host?.label || ""]) : []); // client: the participation host's label
+    const infos = await this.messagingParticipationsOf(c, read), parts = new Map(infos.map((p) => [p.pid, p]));
     const ctlView = async (m, here) => {
       const { targetFp, mine } = controlsOf(m, here);
       const targetPerson = await this.personOfFp(targetFp, read);
-      const rel = ctls.filter((x) => x.ref && x.ref.id === m.lid && x.ref.fingerprint === targetFp && x.sub !== wire.SubDecision);
-      const view = this.controlsOn(rel, targetPerson, (x) => x.person || "", personLabel, (p) => p === (this.me && this.me.person), undefined, (pid) => hostLabels.get(pid));
+      const rel = this.controlsNaming(read, familyIDs, targetFp, m.lid).filter((x) => x.sub !== wire.SubDecision);
+      const view = this.controlsOn(rel, targetPerson, (x) => x.person || "", personLabel, (p) => p === (this.me && this.me.person), undefined, (pid) => parts.get(pid)?.host?.label || ""); // client: the participation host's label
       view.can = view.deleted || !wire.rootMember(wire.parseRoot(c.root), this.me?.person) ? [] : ["react", ...((await mine()) ? ["edit", "delete"] : [])];
       return view;
     };
     const member = !!wire.rootMember(wire.parseRoot(c.root), this.me?.person);
     // A guest sees its own participation, and others only once accepted: a
     // shared invitation alone stays inert proof (livehuman.go guestViews).
-    const guests = (await this.messagingParticipationsOf(c, read)).filter(p => p.role === "human" && (member || p.host?.address === this.address && p.host.fingerprint === this.fp || p.decision && ["active", "dismissed"].includes(p.state))).map(p => this.guestView(p, member));
-    const assistants = new Set((await (await this.messagingParticipationsOf(c, read)).filter(p => p.role !== "human")).filter(p => p.decision).map(p => p.pid)); // an assistant a guest learned from its public scope and acceptance
+    const guests = infos.filter(p => p.role === "human" && (member || p.host?.address === this.address && p.host.fingerprint === this.fp || p.decision && ["active", "dismissed"].includes(p.state))).map(p => this.guestView(p, member));
+    const assistants = new Set(infos.filter(p => p.role !== "human" && p.decision).map(p => p.pid)); // an assistant a guest learned from its public scope and acceptance
     if (!member && guests.some(g => g.host_here)) msgs = msgs.filter(m => m.sub !== "event" || guests.some(g => g.pid === m.pid) || assistants.has(m.pid)); // shared records of an unaccepted participation stay out of a guest's timeline
     const guestActive = !member && guests.some(g => g.host_here && g.state === "active" && !g.held);
     const words = await this.peerWordsFn(read); // sentences name a person and device, never the address
     // A guest or visitor sees both verified original people (client.Conversations Members).
     const originals = member ? [] : [...(await this.dmMembers(c, null, [], null, null, read)).values()];
-    const parts = new Map((await this.messagingParticipationsOf(c, read)).map(p => [p.pid, p]));
     const humans = new Map([...parts].filter(([, p]) => p.role === "human"));
     msgs = await this.oneRowPerRecord(msgs, humans);
     const shownReply = linkReplies(msgs, this.fp);
+    const answered = new Set(msgs.filter((r) => r.fp && replyCloses(r)).map((r) => shownReply(r.reply_to)));
     const pinned = (read.persons).filter((p) => p.state === "pinned"); // names for a record's author (liveagent.go dmPeople.known)
     return { id, peer: this.personView(peer), ...(member ? {} : { members: originals.map(p => this.personView(p)) }), role: member ? "member" : guests.some(p => p.host_here) ? "human_guest" : "visitor", guests, audience_pending: guests.some(p => p.audience_pending), created: iso(c.created * 1000), mine: c.creator === this.address,
       frozen: peer && peer.state === "conflict" ? peer.address + " published a different person record than the one kept here, so this conversation is frozen: nothing more is sent in it." : await this.deletedAccount(peer) ? deletedAccountFrozen : "",
-      agents: (await (await this.messagingParticipationsOf(c, read)).filter(p => p.role !== "human")).map((info) => { const view = this.withInviteDecision(this.agentView(info, msgs, peer), read.inbox, read.outbox); if (!member) { view.can_ask = guestActive && view.can_ask; view.can_dismiss = false; if (view.can_ask) view.state_text = "In this conversation, on " + info.host.address + ". Ask it with @mention; its owner's permissions decide whether it runs."; } return view; }), // an accepted guest addresses active assistants under their owners' permissions
+      agents: infos.filter(p => p.role !== "human").map((info) => { const view = this.withInviteDecision(this.agentView(info, msgs, peer), read.inbox, read.outbox); if (!member) { view.can_ask = guestActive && view.can_ask; view.can_dismiss = false; if (view.can_ask) view.state_text = "In this conversation, on " + info.host.address + ". Ask it with @mention; its owner's permissions decide whether it runs."; } return view; }), // an accepted guest addresses active assistants under their owners' permissions
       messages: await Promise.all(msgs.map(async (m) => {
         const here = !m.fp && !m.excerpt_pid, out = here || !!m.own; // claimed excerpts have no verified original author key
         const state = m.state === "conv_held" && !this.heldOpen(m, msgs) ? "manual" : m.state; // answered here (client.turnClosesHeld)
@@ -11232,7 +11305,7 @@ export class Engine {
           send_group:m.send_group_conflict?"":m.send_group||"", send_group_author:here?this.fp:m.fp||m.claimed_key||"", origin: m.origin || "", ...(agentAuthor ? { agent_author_pid: agentAuthor } : {}), verified_agent: verifiedAgent(m, parts.get(agentAuthor || m.pid), here ? this.address : m.from, here ? this.fp : m.fp),
           job_detail: this.needsYouText(m, privateReports),
           state, detail: m.detail || "", ...this.cancellationView(m), at: iso(m.at), ...this.attentionFields(m,read,out), replica: !!m.replica, ...(m.other_dm ? { other_dm: true } : {}),
-          pid: m.pid || "", to: m.target ? m.target.address : "", event, via: m.own && !m.history ? m.from : "", copies: here ? await this.shownCopies(m.copies) : undefined,
+          pid: m.pid || "", to: m.target ? m.target.address : "", event, via: m.own && !m.history ? m.from : "", copies: here ? this.shownCopies(m.copies, read.persons) : undefined,
           ...(m.excerpt_pid ? { excerpt_pid: m.excerpt_pid, claimed_key: m.claimed_key } : {}),
           synced_from: m.history ? m.synced_from : "",
           attachments: await Promise.all((m.attachments || []).map(async (a, i) => ({ index: i, name: wire.safeName(a.name), size: a.size, ...(here ? await this.sentState(a) : this.fileState(a)) }))),
@@ -11422,6 +11495,7 @@ export class Engine {
     if(live&&sourcePID&&authorPID===sourcePID&&!helperReader&&!humanReader)return null;
     const selected=infos.filter(p=>inTopic(p)&&(p.role==="human"||helperReader&&p.role===""&&p.external||writerProof&&p.pid===sourcePID));
     const h = { ...(authorPID ? { author_pid: authorPID } : {}), audience: [], proof: [] };
+    await this.refreshPeople(selected.filter(p => p.state === "active" && !p.held).map(p => p.host));
     for (let p of selected) {
       // Owner rule 2026-11-30 (as client humanturn.go): one person's lost,
       // changed or revoked device never stalls a chat. A reader whose
@@ -11430,7 +11504,6 @@ export class Engine {
       const own=p.pid===sourcePID||p.pid===authorPID;
       if(p.state==="active"&&p.held&&own)throw Error("Human audience evidence is pending; review again.");
       if(p.state!=="active"||p.held)continue;
-      await this.refreshPerson(p.host);
       events=await this.convEvents(c.id);members=await this.dmMembers(c,events);
       p=this.resolveAgent(p.pid,events,members);
       if(p.state!=="active"||p.held){if(own)throw Error("Human audience changed during send; review again.");continue;}
@@ -11780,7 +11853,7 @@ export class Engine {
       if (e instanceof StoreConflict && attempt < 3) return this.sendHumanTurn(c, original, h, x, attempt + 1);
       throw e;
     }
-    await this.keepSent(plain); this.changed();
+    await this.keepSent(plain); this.changed(false, c.id);
     if (n.queued) this.queueOutbox(); else if (prepared) await this.post(prepared.delegation); else for (const r of recs) if (r.state === "queued") await this.post(r);
     const least = copyOrder(recs);
     return { id: recs[0].id, lid, state: least.state, detail: least.detail, copies: recs.map(r => ({ id: r.id, to: r.to, state: r.state, detail: r.detail })) };
@@ -11865,7 +11938,7 @@ export class Engine {
     if (action === "decide") { if (!view.can_decide) throw new Error("Only the exact invited host decides an invitation once."); type = body.accept ? "accept" : "decline"; prev = info.invite; }
     else { if (!view.can_leave && !view.can_end) throw new Error("Only an original member or exact accepted human host ends participation."); type = "dismiss"; prev = info.state === "invited" ? info.invite : info.decision; }
     const e = await wire.signEvent(this.keys, { conv: c.id, pid: info.pid, type, prev, ts: Math.floor(this.now() / 1000), author: {...this.author(),...(members.group&&member?{group_admission:members.epochs.get(this.fp)}:{})} });
-    await this.sendConv(c, { kind: "message", sub: "event", body: wire.eventJSON(e), pid: info.pid });
+    await this.sendConv(c, { kind: "message", sub: "event", body: wire.eventJSON(e), pid: info.pid, queued: true });
     return this.guestView((await this.agentConv(info.pid)).info, member);
   }
 
@@ -11906,7 +11979,7 @@ export class Engine {
     return v;
   }
 
-  async shownCopies(copies) { const people=[this.me,...await this.store.all("persons")].filter(Boolean);return (copies||[]).map(c=>({...c,person:c.own?"You":people.find(p=>p.person===c.person||p.devices.some(d=>d.address===c.to))?.label||"Someone"})); }
+  shownCopies(copies, persons) { const people=[this.me,...persons].filter(Boolean);return (copies||[]).map(c=>({...c,person:c.own?"You":people.find(p=>p.person===c.person||p.devices.some(d=>d.address===c.to))?.label||"Someone"})); }
 
   async inviteHuman({ conv, host, share = [], note = "", topic = null }) {
     if((await this.continuityDMs(conv)).length>1)conv=await this.currentDM(conv);
@@ -11930,9 +12003,9 @@ export class Engine {
     if(topic!=null){await this.requireTopicHost(host);if(snapshots.length)await this.requireSnapshotSupport(host,await this.pinned(host));}
     const group=members.group?{seq:members.group.state.seq,hash:await wire.groupStateHash(members.group.state),host_role:"visitor"}:null;
     const e = await wire.signEvent(this.keys, { conv, pid: wire.newID(), type: "invite", role: "human", ...(topic!=null?{topic}:{}),...(snapshots.length?{snapshots}:{}), ts: Math.floor(this.now() / 1000), author: {...this.author(),...(group?{group_admission:members.epochs.get(this.fp)}:{})}, host: { person: person.person, address: host, fingerprint: pin.fingerprint }, grant: grant.length ? grant : null, audience: group?"room":"conversation", note: String(note).trim(),...(group?{group}:{}) });
-    await this.sendConv(c, { kind: "message", sub: "event", body: wire.eventJSON(e), pid: e.pid });
+    await this.sendConv(c, { kind: "message", sub: "event", body: wire.eventJSON(e), pid: e.pid, queued: true });
     const scope = await wire.signEvent(this.keys, await wire.scopeOf(e, e.ts)); // what other guests may see of it
-    await this.sendConv(c, { kind: "message", sub: "event", body: wire.eventJSON(scope), pid: e.pid });
+    await this.sendConv(c, { kind: "message", sub: "event", body: wire.eventJSON(scope), pid: e.pid, queued: true });
     return this.guestView((await this.agentConv(e.pid)).info, true); // excerpts wait for acceptance
   }
 
@@ -12328,7 +12401,7 @@ export class Engine {
     let members = await this.dmMembers(c, events);
     const ending = this.humanEndEvent(n, info, c.id);
     const others = ending ? [...new Set(events.map(x => x.e.pid))].map(pid => this.resolveAgent(pid, events, members)).filter(p => p.role === "human" && p.state === "active" && !p.held).map(p => p.host) : [];
-    for (const p of [...members.values(), info.host, ...others]) { try { await this.refreshPerson(p); } catch (e) { if (!retryable(e)) throw e; } }
+    await this.refreshPeople([...members.values(), info.host, ...others], e => { if (!retryable(e)) throw e; });
     const checks=[];
     events=await this.convEvents(c.id,checks);if(n.sub==="event")events.push(await this.eventRecord(n.body));
     members = await this.dmMembers(c, events, checks); info = this.resolveAgent(n.pid, events, members);
@@ -12424,7 +12497,7 @@ export class Engine {
       if (e instanceof StoreConflict && attempt < 3) return this.sendExternal(c, beforeStore?{...n,beforeStore}:n, info, excerptHostOnly, attempt + 1);
       throw e;
     }
-    await this.keepSent(plain); this.changed();
+    await this.keepSent(plain); this.changed(false, c.id);
     if(n.queued)this.queueOutbox();else if(prepared)await this.post(prepared.delegation);else for (const r of recs) if (r.state === "queued") await this.post(r);
     if (!n.queued) for (const r of carriers) await this.post(r);
     const least = copyOrder(recs);
@@ -12443,7 +12516,7 @@ export class Engine {
     return (await this.groupSelectedItems(conv,[{lid:source.lid,author,hash}],checks))[0];
   }
 
-  async sendGrantedExcerpts(c, invite) {
+  async sendGrantedExcerpts(c, invite, queued = false) {
     const { info } = await this.agentConv(invite.pid);
     if(invite.parent && (invite.author.address!==this.address||invite.author.fingerprint!==this.fp))return;
     if (info.role === "human" && (info.state !== "active" || info.held)) return;
@@ -12460,7 +12533,7 @@ export class Engine {
           if(index<0)continue;
           try {const f=await this.openFile(source.id,index,source.to?"out":"in");files.push({name:f.name,bytes:f.bytes});}catch{} // keep unavailable manifests honestly
         }
-        await this.sendExternal(c,{kind:"message",sub:"excerpt",pid:invite.pid,lid,body:wire.historyJSON(item),replica:true,files},info,true);
+        await this.sendExternal(c,{kind:"message",sub:"excerpt",pid:invite.pid,lid,body:wire.historyJSON(item),replica:true,files,...(queued?{queued}:{})},info,true);
         continue;
       }
       const m = msgs.find((r) => r.lid === ref.lid && (r.fp || this.fp) === ref.fingerprint && !r.sub && !r.excerpt_pid && !r.deleted);
@@ -12478,7 +12551,7 @@ export class Engine {
         try { const f = await this.openFile(m.id, i, m.to ? "out" : "in"); files.push({ name: f.name, size: f.bytes.length, bytes: f.bytes }); }
         catch (e) { /* retain manifest without unavailable bytes */ }
       }
-      await this.sendExternal(c, { kind: "message", sub: "excerpt", pid: invite.pid, lid, body: wire.historyJSON(item), replica: true, files }, info, true);
+      await this.sendExternal(c, { kind: "message", sub: "excerpt", pid: invite.pid, lid, body: wire.historyJSON(item), replica: true, files, ...(queued ? { queued } : {}) }, info, true);
     }
   }
 
@@ -13000,7 +13073,7 @@ export class Engine {
     if (pin.pending || pin.fingerprint !== info.host.fingerprint) throw new Error("The agent's computer changed its key: it needs attention first.");
     const action = accept ? "accept" : "decline";
     await this.sendDeviceControl(info.host.address, { id: info.pid, fingerprint: info.host.fingerprint }, wire.SubDecision,
-      JSON.stringify({ action, expect: "invited", attempt: 0, text: "", report: "", invite: info.invite }), wire.CapOwnSyncV3);
+      JSON.stringify({ action, expect: "invited", attempt: 0, text: "", report: "", invite: info.invite }), wire.CapOwnSyncV3, "", true);
     this.changed();
     const m = await this.dmMembers(c);
     return this.withInviteDecision(this.agentView(info, [], null, m.group ? [...m.values()] : null, "member"), [], await this.store.all("outbox"));
@@ -13071,9 +13144,9 @@ export class Engine {
         const original=events.find(x=>x.hash===kept.invite)?.e;
         if(!original)throw Error("Exact existing guest invitation is unavailable.");
         const human=await this.guestParentProof(c,parent,events);
-        await this.sendConv(c,{kind:"message",sub:"event",pid:kept.pid,body:wire.eventJSON(original),human});
-        const scope=events.find(x=>x.hash===kept.scope)?.e;if(scope)await this.sendConv(c,{kind:"message",sub:"event",pid:kept.pid,body:wire.eventJSON(scope),human});
-        await this.sendGrantedExcerpts(c,original);
+        await this.sendConv(c,{kind:"message",sub:"event",pid:kept.pid,body:wire.eventJSON(original),human,queued:true});
+        const scope=events.find(x=>x.hash===kept.scope)?.e;if(scope)await this.sendConv(c,{kind:"message",sub:"event",pid:kept.pid,body:wire.eventJSON(scope),human,queued:true});
+        await this.sendGrantedExcerpts(c,original,true);
         return this.agentView(kept,[],null,m.group?[...m.values()]:null,"human_guest");
       }
     }
@@ -13083,9 +13156,9 @@ export class Engine {
       host: { person: hp.person, address: hp.address, fingerprint: hp.fingerprint, ...(selected ? { agent_id: selected.agent_id } : {}) }, grant: grant.length ? grant : null,
       audience: existing ? existing.audience : m.group || parent ? "room" : "conversation", task_keys: existing ? null : tasks.length ? tasks : null, note: existing ? "" : String(note).trim(),...(group?{group:existing?{...group,task_admissions:undefined}:group}:{}) });
     const human=parent?await this.guestParentProof(c,parent,events):null;
-    await this.sendConv(c, { kind: "message", sub: "event", body: wire.eventJSON(e), pid: e.pid,...(human?{human}:{}) });
-    if(!existing && (m.group||parent)) { const scope=await wire.signEvent(this.keys,await wire.scopeOf(e,e.ts));await this.sendConv(c,{kind:"message",sub:"event",body:wire.eventJSON(scope),pid:e.pid,...(human?{human}:{})}); }
-    if (external||snapshots.length) await this.sendGrantedExcerpts(c, e);
+    await this.sendConv(c, { kind: "message", sub: "event", body: wire.eventJSON(e), pid: e.pid, queued: true,...(human?{human}:{}) });
+    if(!existing && (m.group||parent)) { const scope=await wire.signEvent(this.keys,await wire.scopeOf(e,e.ts));await this.sendConv(c,{kind:"message",sub:"event",body:wire.eventJSON(scope),pid:e.pid,queued:true,...(human?{human}:{})}); }
+    if (external||snapshots.length) await this.sendGrantedExcerpts(c, e, true);
     return this.agentView((await this.agentConv(e.pid)).info,[],null,m.group?[...m.values()]:null,parent?"human_guest":"member");
   }
 
@@ -13101,7 +13174,7 @@ export class Engine {
     if (info.state === "invited") prev = info.invite;
     else if (!["active", "declined", "conflict"].includes(info.state) || !prev) throw new Error("The agent's participation is " + info.state + ".");
     const e = await wire.signEvent(this.keys, { conv: c.id, pid, type: "dismiss", prev, ts: Math.floor(this.now() / 1000), author: {...this.author(),...(members.group?{group_admission:members.epochs.get(this.fp)}:{})} });
-    await this.sendConv(c, { kind: "message", sub: "event", body: wire.eventJSON(e), pid });
+    await this.sendConv(c, { kind: "message", sub: "event", body: wire.eventJSON(e), pid, queued: true });
     return { pid, state: "dismissed" };
   }
 
@@ -13325,7 +13398,7 @@ export class Engine {
 
   // Current verified chat members and active participant hosts may alert.
   // Unknown requests and pending invitations add no sender; mutes stay per chat.
-  async notifySenders(st) {
+  async notifySenders(st, view = null) {
     const eligible = new Set(), exact = new Map(), chats = [];
     for (const c of await this.store.all("convs")) {
       if (c.kind === "group") continue;
@@ -13351,7 +13424,7 @@ export class Engine {
     }
     for (const c of chats) {
       try {
-        for (const info of await this.participationsOf(c)) {
+        for (const info of await this.participationsOf(c, view)) {
           if (info.state !== "active" || info.held || !info.host?.address || info.host.address === this.address) continue;
           const pin = await this.store.get("pins", info.host.address);
           if (pin && !pin.pending && pin.fingerprint === info.host.fingerprint) exact.set(info.host.address, {address:info.host.address,fingerprint:pin.fingerprint});
@@ -13465,7 +13538,7 @@ export class Engine {
   }
 
   // notifyView is what the page shows about notifications.
-  async notifyView() {
+  async notifyView(view = null) {
     const st = await this.notifyState();
     // Chat reads must not await notification capability or realm probes.
     // Actions and connection recovery still verify support through notifyInfo.
@@ -13475,7 +13548,7 @@ export class Engine {
     const supported = !!(this.push && this.push.supported());
     return { available: !!info && supported, enabled: st.enabled, pending: st.synced < st.rev,
       reason: !info ? checked ? "Your server does not send notifications." : "Notification support has not been checked yet." : !supported ? "This browser cannot show notifications for AgentNet here." : "",
-      mutes: await this.effectiveNotifyMutes(st), allowed: (await this.notifySenders(st)).map((s) => s.address) };
+      mutes: await this.effectiveNotifyMutes(st), allowed: (await this.notifySenders(st, view)).map((s) => s.address) };
   }
 
   // openFile fetches a received file's ciphertext, and returns it decrypted
@@ -13924,7 +13997,10 @@ export class Engine {
     case "/api/typing/preferences": return this.setTypingPreferences(body);
     case "/api/overview": return this.overview(u.searchParams.get("topics") !== "1");
     case "/api/unread": return this.unreadPage(u.searchParams);
-    case "/api/dm": { const seq=this.seq,id=u.searchParams.get("id"),read=await this.readView(id);return {...await this.decorateChatTopics(await this.dm(id,read),read),seq}; }
+    case "/api/dm": { const seq=this.seq,id=u.searchParams.get("id"),read=await this.readView(id);const view=await this.decorateChatTopics(await this.dm(id,read,u.searchParams.get("group_refs")!=="0"),read);
+      // The "c:" keys this view shows (changed): its own and, for a person who signed in again, their earlier DMs'.
+      const scope=[...new Set([id,...(await this.continuityDMs(id,read.convs,await this.viewAliases(read))).map(c=>c.id)])].map(c=>"c:"+c);
+      return {...view,scope,seq}; }
     case "/api/thread": { const seq=this.seq,thread=await this.thread(u.searchParams.get("id"));if(this.seq!==seq)delete thread.peer_topics;return {...thread,seq}; }
     case "/api/dm/new": return { id: await this.newDM(body.address) };
     case "/api/dm/send": return this.sendDM(body);

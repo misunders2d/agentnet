@@ -7,6 +7,16 @@ const id = () => (sequence++).toString(16).padStart(32, '0');
 const now = 1790000000123;
 const check = (v, why) => { assert.ok(v, why); checks++; };
 const refuses = async (fn, re) => { await assert.rejects(fn, re); checks++; };
+// The click is answered while the relay still hangs; its copies wait, then go.
+const slowRelay = async (e, act, what) => {
+  const post = e.post; let release, late; const open = new Promise(r => release = r);
+  e.post = async rec => { await open; return post.call(e, rec); };
+  try {
+    const done = await Promise.race([act(), new Promise((_, no) => late = setTimeout(() => no(Error(what + ' waited for the relay')), 5000))]);
+    check((await e.store.all('outbox')).some(r => r.sub === 'event' && r.state === 'queued'), what + ' is saved, not sent yet');
+    return done;
+  } finally { clearTimeout(late); e.post = post; release(); }
+};
 const json = (v, status = 200) => new Response(v == null ? null : JSON.stringify(v), { status });
 async function world() {
   const users = [], pubs = new Map(), profiles = new Map(), rosters = new Map(), catalogs = new Map(), blobs = new Map(), posts = [];
@@ -91,7 +101,7 @@ async function world() {
   const hidden = await a.sendDM({ conv: w.conv, body: 'UNSELECTED SECRET', files: [{ name: 'hidden.txt', size: 6, bytes: new TextEncoder().encode('HIDDEN') }] });
   const selected = await a.sendDM({ conv: w.conv, body: 'SELECTED TEXT', files: [{ name: 'chosen.txt', size: 6, bytes: new TextEncoder().encode('CHOSEN') }] });
   await w.drain(b);
-  const invite = await a.inviteAgent({ conv: w.conv, host: c.address, agent_id: w.agent.id, share: [selected.id] });
+  const invite = await slowRelay(a, () => a.inviteAgent({ conv: w.conv, host: c.address, agent_id: w.agent.id, share: [selected.id] }), 'an invitation');
   await w.drain(b); await w.drain(c);
   check((await a.dm(w.conv)).role === 'member' && (await c.dm(w.conv)).role === 'visitor', 'host proof does not make membership');
   const hostMessages = (await c.dm(w.conv)).messages;
@@ -198,7 +208,7 @@ async function world() {
   await refuses(() => a.askAgent({ pid: invite.pid, body: 'false size', files: [{ name: 'oversize', size: 0, bytes: new Uint8Array(wire.BrowserMaxFile + 1) }] }), /larger than/);
   const follow = await b.askAgent({ pid: invite.pid, body: 'follow up' });
   check(follow.id === follow.lid, 'other human follow-up same participation');
-  await a.dismissAgent(invite.pid); await w.drain(b); await w.drain(c);
+  await slowRelay(a, () => a.dismissAgent(invite.pid), 'a dismissal'); await w.drain(b); await w.drain(c);
   check((await b.agentConv(invite.pid)).info.state === 'dismissed', 'explicit dismissal converges');
   await refuses(() => b.askAgent({ pid: invite.pid, body: 'after dismissal' }), /not active/);
   const late = await w.receive(await w.from(c, a, output), a);

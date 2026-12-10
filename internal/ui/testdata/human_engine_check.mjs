@@ -40,6 +40,8 @@ let checks = 0, sequence = 1;
 const id = () => (sequence++).toString(16).padStart(32, '0');
 const now = 1790000000123;
 const check = (v, why) => { assert.ok(v, why); checks++; };
+// Invitations and dismissals save first; delivery runs apart.
+const settle = async e => { e.connected=true;await e.flushOutbox();e.connected=false; };
 const refuses = async (fn, re) => { await assert.rejects(fn, re); checks++; };
 const json = (v, status = 200) => new Response(v == null ? null : JSON.stringify(v), { status });
 async function world({store=()=>memoryStore()}={}) {
@@ -755,6 +757,7 @@ for (const ending of ['original', 'self']) {
  for(const [suspended,why] of [[[b.address],'suspended'],[[],'older']]){
   a.suspendedDevices=suspended;
   const topic=wire.newID(),p=await a.inviteHuman({conv,host:c.address,topic});
+  await settle(a);
   const held=(await a.store.all('outbox')).filter(r=>r.pid===p.pid&&r.to===b.address);
   check(held.length===2&&held.every(r=>r.state==='waiting'&&r.detail.startsWith('peer_update: ')),why+' member device keeps its scoped records waiting, saying why');
   check(!w.posts.some(raw=>held.some(r=>wire.parseEnvelope(raw).id===r.id)),why+' member device is handed nothing it cannot enforce');
@@ -784,13 +787,13 @@ for (const ending of ['original', 'self']) {
  await w.caps(host,current.filter(cap=>cap!==wire.CapExternalParticipation&&cap!==wire.CapRoom));
  await refuses(()=>a.inviteAgent({conv,host:host.address,agent_id:w.agent.id}),/external participation/);
  await w.caps(host,current);
- const memberReader=await a.inviteAgent({conv,host:host.address,agent_id:w.agent.id});
+ const memberReader=await a.inviteAgent({conv,host:host.address,agent_id:w.agent.id});await settle(a);
  const ordinary=(await a.store.all('outbox')).find(r=>r.pid===memberReader.pid&&r.to===b.address&&r.sub==='event');
  check(ordinary?.state==='waiting'&&/room/i.test(ordinary.detail)&&!/named agents|external participation/.test(ordinary.detail),'aid1 reader copy waits only for actual rm1 room shape, not external-host apx1');
  for(const suspended of [false,true]) {
   await w.caps(b,current.filter(cap=>cap!==wire.CapAgentIdentity&&cap!==wire.CapExternalParticipation&&cap!==wire.CapTopicParticipation&&cap!==wire.CapRoom));
   a.suspendedDevices=suspended?[b.address]:[];
-  const invited=await a.inviteAgent({conv,host:host.address,agent_id:w.agent.id,topic:wire.newID()});
+  const invited=await a.inviteAgent({conv,host:host.address,agent_id:w.agent.id,topic:wire.newID()});await settle(a);
   const copy=(await a.store.all('outbox')).find(r=>r.pid===invited.pid&&r.to===b.address&&r.sub==='event');
   check(copy?.state==='waiting'&&copy.detail.startsWith('peer_update: '),'older/suspended unrelated reader does not block named topic invite '+suspended);
   check(!w.posts.some(raw=>wire.parseEnvelope(raw).id===copy.id),'unsupported reader is never posted '+suspended);
