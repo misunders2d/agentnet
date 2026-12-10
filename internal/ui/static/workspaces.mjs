@@ -79,7 +79,7 @@ export class WorkspaceShell {
     const blob=await r.blob();check();signal.throwIfAborted();if(blob.size>32*1024*1024)throw new Error("Prepared video exceeds the size limit.");
     return new File([blob],file.name.replace(/\.[^.]*$/,"")+".mp4",{type:"video/mp4",lastModified:file.lastModified});
    }} : {}),
-   listen:(fn)=>{check();if(entry.engine)return entry.engine.listen(seq=>{if(entry.connected)fn({type:"change",seq,workspace:id});});
+   listen:(fn)=>{check();if(entry.engine)return entry.engine.listen((seq,keys)=>{if(entry.connected)fn({type:"change",seq,workspace:id,...(keys?{keys}:{})});});
     // "scope" (additive) names the keys the next "change" of the same seq moved; any doubt drops them, and the page then reads everything again.
     const es=this.eventSource(prefix+"/events");let scope=null;es.addEventListener("scope",e=>{try{const v=JSON.parse(e.data);scope=Number.isSafeInteger(v?.seq)&&Array.isArray(v.keys)&&v.keys.every(k=>typeof k==="string")?v:null;}catch{scope=null;}});
     for(const kind of ["change","typing","presence"])es.addEventListener(kind,e=>{const seq=Number(e.data),keys=kind==="change"&&scope?.seq===seq?scope.keys:undefined;if(kind==="change")scope=null;if(entry.connected)fn({type:"change",seq,workspace:id,...(kind==="change"?{}:{hint:kind}),...(keys?{keys:[...keys]}:{})});});
