@@ -472,6 +472,7 @@ func (d *storeDB) hot(query string) *sql.Stmt {
 // never inside a transaction).
 func (d *storeDB) execHot(query string, args ...any) (sql.Result, error) {
 	if st := d.hot(query); st != nil {
+		d.traced(query)
 		return st.Exec(args...)
 	}
 	return d.Exec(query, args...)

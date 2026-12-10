@@ -556,7 +556,7 @@ func (s *store) useNonce(agent, nonce string, now time.Time) (fresh bool, err er
 			fresh, err = false, e
 		}
 	}()
-	if now.Unix()-s.noncesPruned.Load() >= noncePruneEvery {
+	if last := s.noncesPruned.Load(); now.Unix()-last >= noncePruneEvery || now.Unix() < last {
 		cutoff := now.Add(-2 * protocol.ClockSkew).Unix()
 		if _, err := conn.ExecContext(ctx, `DELETE FROM nonces WHERE seen_at < ?`, cutoff); err != nil {
 			return false, err

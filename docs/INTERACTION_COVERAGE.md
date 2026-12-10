@@ -1260,8 +1260,9 @@ Telegram Desktop `a532622b`.
 badge do not reuse the projection (the badge is the list's, already kept per
 chat; the unread page reads its own rows). S2 done at integration: `ViewCoverSchema` is
 appended (send-path section above); one projection per open (R1). S4 partial: host API only (`abacd697`, one commit with
-S3, as both change `dmPage`); Comic does not page, and `SelectGroupHistory` stays
-eager (Comic never asks `group_refs=0`, so lazy refs would save nothing).
+S3, as both change `dmPage`); Comic does not page, and now sends `group_refs=0`
+on ordinary chat loads (fetching `group_refs=1` only when `InviteSheet` needs
+group history references, while the server default remains on for skins).
 S4 web is deferred (decided November 18): a first page of 50 costs what the
 whole first read costs (370–540 ms at 6400 against 250–290 ms for the messages
 alone), because projection, topics and continuity span the whole chat, so
