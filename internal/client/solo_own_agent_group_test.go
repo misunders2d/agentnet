@@ -125,11 +125,11 @@ func TestSoloOwnAgentGroupAnswersAndRejoins(t *testing.T) {
 	}
 	eventually(t, "own agent active in its topic", func() bool { return stateAt(t, w.alice, q.PID).Claimable() })
 	id := protocol.NewID()
-	sent, _, err := w.alice.AskAgentInTopicQueued(tctx(t), id, q.PID, envelope.KindQuestion, "Хай", topic, nil, "", 0)
+	_, err = w.alice.AskAgentInTopicQueued(id, q.PID, envelope.KindQuestion, "Хай", topic, nil, "", 0)
 	if err != nil {
 		t.Fatalf("Chat with: first message: %v", err)
 	}
-	if r := replyAt(t, w.alice, conv, sent.ID); !strings.Contains(r.Body, "the deploy failed at step 3") {
+	if r := replyAt(t, w.alice, conv, id); !strings.Contains(r.Body, "the deploy failed at step 3") {
 		t.Fatalf("own agent's answer in its topic: %+v", r)
 	}
 	if !strings.Contains(stub.last(), "Хай") {

@@ -153,6 +153,7 @@ func TestLiveNeedsYou(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sent = storedSend(t, pb, conv, sent)
 	eventually("the task in needs-you", func() bool { _, ok := needsYouItem(overview(), client.ReviewAwaiting, sent.ID); return ok })
 	it, _ = needsYouItem(overview(), client.ReviewAwaiting, sent.ID)
 	if it.Conv != conv || it.PID != inv.PID || it.Peer != bob.Address || it.Kind != envelope.KindTask || it.Excerpt != "rotate the key" ||
@@ -198,6 +199,7 @@ func TestLiveNeedsYou(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	other = storedSend(t, pb, conv, other)
 	eventually("the second task in needs-you", func() bool { _, ok := needsYouItem(overview(), client.ReviewAwaiting, other.ID); return ok })
 	var d DMThread
 	get("/api/dm?id="+conv, &d)

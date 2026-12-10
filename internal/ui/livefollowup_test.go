@@ -77,6 +77,7 @@ func TestLiveRequestFollowupFilesOnlyLostResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	asked = storedSend(t, pb, conv, asked)
 	ref := envelope.Ref{ID: asked.LID, Fingerprint: bob.Self().Fingerprint()}
 	picture := []byte("\x89PNG\r\n\x1a\nphone screenshot")
 	stage := func() string {

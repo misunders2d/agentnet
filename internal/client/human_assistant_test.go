@@ -119,12 +119,13 @@ func TestHumanGuestAsksMemberHostedAssistant(t *testing.T) {
 		t.Fatalf("assistant context lacks granted/live context or exposes earlier history:\n%s", prompt)
 	}
 
-	// Bob's standing approval of Carol: her next question runs directly.
+	// Bob's standing approval of Carol: her next question runs directly. She
+	// asks it as her page does, through her device's queue.
 	if err := w.bob.Approve(carol.Address); err != nil {
 		t.Fatal(err)
 	}
-	q2, err := carol.AskAgent(tctx(t), ap.PID, envelope.KindQuestion, "guest question two")
-	if err != nil {
+	q2 := ConvSent{LID: protocol.NewID()}
+	if _, err := carol.AskAgentInTopicQueued(q2.LID, ap.PID, envelope.KindQuestion, "guest question two", "", nil, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	replyAt(t, carol, conv, q2.LID)

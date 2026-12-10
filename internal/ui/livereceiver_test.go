@@ -208,6 +208,7 @@ func TestLiveReplyReceiverAllowlistAndThreeSendPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ask, liveAsk = storedSend(t, l, conv, ask), storedSend(t, l, conv, liveAsk)
 	bindings, err := l.ReplyReceiverBindings()
 	if err != nil || len(bindings) != 4 {
 		t.Fatalf("bindings %+v %v", bindings, err)

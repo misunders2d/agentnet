@@ -80,9 +80,9 @@ func TestEditRemoteGroupRequestSteersOrFollowsUp(t *testing.T) {
 				t.Fatal(err)
 			}
 			id := protocol.NewID()
-			sent, retained, err := w.alice.AskAgentInTopicQueued(tctx(t), id, p.PID, envelope.KindQuestion, "Compare the two colors", "", nil, protocol.NewID(), 0)
-			if err != nil || retained != nil || sent.LID != id {
-				t.Fatalf("send original ask: %+v %+v %v", sent, retained, err)
+			sent, err := w.alice.AskAgentInTopicQueued(id, p.PID, envelope.KindQuestion, "Compare the two colors", "", nil, protocol.NewID(), 0)
+			if err != nil || sent.Row.ID != id {
+				t.Fatalf("send original ask: %+v %v", sent, err)
 			}
 			waitState(t, a, id, stateAgentWaiting)
 			parent, found, _, _, err := a.store.claimAgentPage("agentstub", a.Address, a.Self().Fingerprint(), 0, agentPage)
