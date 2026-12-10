@@ -38,6 +38,10 @@ type GroupContext struct {
 	Memberships []protocol.ParticipationEvent `json:"memberships,omitempty"`
 }
 
+// groupResolver pins every roster packet names. A person frozen here (a
+// conflicting record) refuses it only as an authority: the creator, an actor
+// or an appointer. As a member or a departed one, what was pinned of them
+// before still proves what they signed; they get nothing new meanwhile.
 func (a *Agent) groupResolver(ctx context.Context, packet GroupContext) (protocol.GroupRosterResolver, error) {
 	refs := map[string]map[string]bool{}
 	add := func(person, hash string) {
@@ -46,11 +50,16 @@ func (a *Agent) groupResolver(ctx context.Context, packet GroupContext) (protoco
 		}
 		refs[person][hash] = true
 	}
-	add(packet.Root.Creator.Person, packet.Root.Creator.Roster)
+	authority := map[string]bool{}
+	authorized := func(person, hash string) {
+		add(person, hash)
+		authority[person] = true
+	}
+	authorized(packet.Root.Creator.Person, packet.Root.Creator.Roster)
 	for _, s := range append(append([]protocol.GroupState{}, packet.Proof...), packet.State) {
-		add(s.Actor, s.ActorRoster)
+		authorized(s.Actor, s.ActorRoster)
 		if a := s.Appointment; a != nil {
-			add(a.ByPerson, a.ByRoster)
+			authorized(a.ByPerson, a.ByRoster)
 		}
 		for _, m := range s.Members {
 			add(m.Person, m.Roster)
@@ -64,7 +73,7 @@ func (a *Agent) groupResolver(ctx context.Context, packet GroupContext) (protoco
 	for person, hashes := range refs {
 		if current, ok, err := a.store.personByID(person); err != nil {
 			return nil, err
-		} else if ok && current.info.State == personConflict {
+		} else if ok && authority[person] && current.info.State == personConflict {
 			if claim, err := a.store.emailClaimOnly(person); err != nil {
 				return nil, err
 			} else if claim {
@@ -184,8 +193,10 @@ func (a *Agent) BuildGroupCommit(ctx context.Context, packet GroupContext) (prot
 	for _, m := range effective {
 		// Membership binds the independently pinned person chain, not a forever
 		// device list. Refresh its current verified step before encrypting so
-		// removed devices receive no new packet.
-		if _, e := a.refreshPerson(ctx, m.Person, false); e != nil {
+		// removed devices receive no new packet, nor does a person frozen here.
+		if _, e := a.refreshPerson(ctx, m.Person, false); errors.Is(e, errPersonConflict) {
+			continue
+		} else if e != nil {
 			return out, e
 		}
 		current, ok, e := messagingPersonIn(a.store, m.Person)
@@ -194,6 +205,9 @@ func (a *Agent) BuildGroupCommit(ctx context.Context, packet GroupContext) (prot
 		}
 		if !ok {
 			return out, ErrGroupContextPending
+		}
+		if current.info.State == personConflict {
+			continue
 		}
 		for _, d := range current.roster.Devices {
 			recipient, e := d.Recipient()

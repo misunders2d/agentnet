@@ -47,8 +47,11 @@ func TestQueuedAskOutlivesASlowRelayAndRefusesLocally(t *testing.T) {
 		t.Fatalf("the kept ask: %+v", s)
 	}
 	for what, bad := range map[string]func(id string) error{
-		"unknown agent": func(id string) error { _, e := ask(id, protocol.NewID(), envelope.KindQuestion, "x", "", nil); return e },
-		"a message":     func(id string) error { _, e := ask(id, p.PID, envelope.KindMessage, "x", "", nil); return e },
+		"unknown agent": func(id string) error {
+			_, e := ask(id, protocol.NewID(), envelope.KindQuestion, "x", "", nil)
+			return e
+		},
+		"a message": func(id string) error { _, e := ask(id, p.PID, envelope.KindMessage, "x", "", nil); return e },
 		"unknown reply": func(id string) error {
 			_, e := ask(id, p.PID, envelope.KindTask, "x", protocol.NewID(), nil)
 			return e

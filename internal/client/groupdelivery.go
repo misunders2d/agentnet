@@ -338,15 +338,19 @@ func (a *Agent) groupDeliveryCopies(ctx context.Context, packet GroupContext) (c
 		return nil, e
 	}
 	for _, member := range members {
-		if _, err = a.refreshPerson(ctx, member.Person, false); err != nil {
-			return copies, err
+		if _, e := a.refreshPerson(ctx, member.Person, false); e != nil && !errors.Is(e, errPersonConflict) {
+			return copies, e
 		}
 		person, ok, e := messagingPersonIn(a.store, member.Person)
 		if e != nil {
 			return copies, e
 		}
-		if !ok || person.info.State == personConflict {
+		if !ok {
 			return copies, ErrGroupContextPending
+		}
+		if person.info.State == personConflict {
+			a.Logf("group state for %s not sent: %v", member.Person, errPersonConflict)
+			continue // that person alone does not get this state
 		}
 		for _, dev := range person.roster.Devices {
 			if dev.Address == a.Address {

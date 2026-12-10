@@ -37,8 +37,23 @@ func (a *Agent) governGroup(ctx context.Context, conv, action, target string) (G
 	if err != nil {
 		return packet, err
 	}
+	// Every member's record is read together, as a send does. A person frozen
+	// here costs only themselves: governing goes on past them, and they may be
+	// removed, but they are never promoted or demoted. The people whose signed
+	// word the group's state rests on, this device's own included, must not be
+	// frozen (groupResolver, SignGroupState).
+	ctx = withRoundTrips(ctx)
+	var persons []string
 	for _, m := range packet.State.Members {
-		if _, err = a.refreshPerson(ctx, m.Person, false); err != nil {
+		persons = append(persons, m.Person)
+	}
+	a.prefetchGroup(ctx, persons)
+	for _, person := range persons {
+		_, err = a.refreshPerson(ctx, person, false)
+		if errors.Is(err, errPersonConflict) && (person != target || action == "remove") {
+			continue
+		}
+		if err != nil {
 			return packet, err
 		}
 	}
