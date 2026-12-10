@@ -74,8 +74,10 @@ vm.runInNewContext(esbuild.transformSync(harness,{loader:'ts',format:'cjs'}).cod
  const h=new env.module.exports.Harness(state,{agents:async address=>{reads.push(address);return {host:address||'atlas/laptop',agents:address?records:[]};}});
  await h.loadAgentNames();assert.equal(message.historicalTargetLabel(target(pi),state.agentNames),'Pi');assert.deepEqual(reads,[undefined,host],'metadata shares the existing catalog fetch');
  records=[{record:{id:pi,host,host_key:'replacement-key',label:'Replacement named agent',harness:'codex'},enabled:true}];await h.loadAgentNames();
+ assert.equal(reads.filter(a=>a===host).length,1,'a host whose agents were all looked for is not asked again');
+ state.overview={...state.overview,people:[{address:host,fingerprint:'replacement-key'}]};await h.loadAgentNames(); // its key changed: asked again
  assert.equal(message.historicalTargetLabel(target(pi),state.agentNames),'Agent aaaaaaaa','a replaced host key cannot relabel a historical request');
- const changes=h.changes;records=[];await h.loadAgentNames();assert(h.changes>changes,'deleting stale key metadata publishes the new name map');
+ const changes=h.changes;records=[];h.namesRead.clear(); /* a reconnect */ await h.loadAgentNames();assert(h.changes>changes,'deleting stale key metadata publishes the new name map');
  assert.equal(state.agentNames[pi+'#host_key'],undefined);assert.equal(message.historicalTargetLabel({...target(pi),fingerprint:'replacement-key'},state.agentNames),'Agent aaaaaaaa','removed record cannot retain its old proof');
  console.log('PASS actual focused attention labels: same-group Pi/Claude, exact original ID/host pin, changed harness/key, unknown legacy, full detail/continuation, existing catalog refresh only');
 })().catch(error=>{console.error(error);process.exitCode=1;});

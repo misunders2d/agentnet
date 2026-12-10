@@ -123,6 +123,21 @@ func dmProjectionGET(t *testing.T, live *Live, conv string) (int, []byte) {
 	return w.Code, w.Body.Bytes()
 }
 
+// Only an invite reads group_ref: group_refs=0 skips that selection, and the
+// default keeps it for skins and older callers.
+func TestDMGroupRefsOnlyWhenAsked(t *testing.T) {
+	live, _, _, packet, _ := dmProjectionFixture(t)
+	for _, c := range []struct {
+		query string
+		refs  bool
+	}{{"", true}, {"&group_refs=0", false}, {"&group_refs=1", true}} {
+		status, body := dmProjectionGET(t, live, packet.State.Conv+c.query)
+		if status != http.StatusOK || strings.Contains(string(body), `"group_ref":`) != c.refs {
+			t.Errorf("GET%s: status=%d, group refs want %v", c.query, status, c.refs)
+		}
+	}
+}
+
 func TestLiveDMProjectionFreshGroupHead(t *testing.T) {
 	live, alice, _, packet, guestPID := dmProjectionFixture(t)
 	status, body := dmProjectionGET(t, live, packet.State.Conv)

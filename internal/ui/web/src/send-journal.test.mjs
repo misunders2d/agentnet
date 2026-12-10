@@ -487,3 +487,47 @@ test("a reply's selected quote survives reload, send recovery and restore; a dam
  for(const bad of [{to:"parent",text:"x"},{to:1,at:0,len:1,text:"x"},{to:"p",at:-1,len:1,text:"x"},"text"])
   assert.throws(()=>saved.write("other",{text:"t",replyTo:"p",quote:bad}),/incomplete|damaged/);
 });
+
+// Typing: the record is durable on every keystroke, only the map older versions
+// read may wait (write's `later`).
+const mapText=(w,c)=>JSON.parse(w.storage.getItem(draftKey)||"{}")[c]?.text;
+const typed=(w,c,text,later=()=>assert.fail("the mirror failed"))=>w.saved.write(c,{text},undefined,later);
+test("typing saves its record at once and mirrors it later; a reload in between loses nothing",()=>{
+ const w=draftWorld();typed(w,conv,"h");w.saved.flush();
+ let maps=0;w.before(k=>{if(k===draftKey)maps++;});
+ typed(w,conv,"he");typed(w,conv,"hello");
+ assert.equal(maps,0);assert.equal(mapText(w,conv),"h","the mirror waits");
+ assert.equal(savedSendDrafts(w.storage,draftKey).read(conv,owner).draft.text,"hello","a reload reads the last keystroke");
+ assert.equal(savedSendDrafts(w.storage,draftKey).all(owner)[conv].draft.text,"hello");
+ w.saved.flush();assert.equal(maps,1);assert.equal(mapText(w,conv),"hello");
+ w.saved.flush();assert.equal(maps,1,"nothing left to flush");
+});
+test("typing's mirror follows by itself when typing pauses",async()=>{
+ const w=draftWorld();typed(w,conv,"a");w.saved.flush();typed(w,conv,"ab");assert.equal(mapText(w,conv),"a");
+ await new Promise(r=>setTimeout(r,400));assert.equal(mapText(w,conv),"ab");
+});
+test("a send's clear, another chat's typing and an ordinary write mirror what waited",()=>{
+ const w=draftWorld();typed(w,conv,"a");typed(w,"other","o");w.saved.flush();
+ typed(w,conv,"ab");typed(w,"other","oo");assert.equal(mapText(w,conv),"ab","chat switch");assert.equal(mapText(w,"other"),"o");
+ w.saved.write("other",{text:""});assert.equal(mapText(w,"other"),"","a send clears at once");
+ typed(w,conv,"abc");w.saved.write(conv,{text:"abcd"});assert.equal(mapText(w,conv),"abcd");
+});
+test("a first keystroke over an older version's map, or an empty one, is never outranked by it",()=>{
+ for(const map of ["{}",JSON.stringify({[conv]:{text:"older"}}),JSON.stringify({x:{text:"older"}})]){
+  const data=new Map([[draftKey,map]]),s={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k),get length(){return data.size;},key:i=>[...data.keys()][i]??null};
+  savedSendDrafts(s,draftKey).write(conv,{text:"typed"},undefined,()=>{});
+  assert.equal(savedSendDrafts(s,draftKey).read(conv,owner).draft.text,"typed",map);
+ }
+});
+test("leaving the page mirrors at once, and a mirror that fails then is told, never thrown",()=>{
+ const page=new EventTarget(),doc=Object.assign(new EventTarget(),{visibilityState:"visible"}),was={a:globalThis.addEventListener,r:globalThis.removeEventListener,d:globalThis.document};
+ globalThis.addEventListener=page.addEventListener.bind(page);globalThis.removeEventListener=page.removeEventListener.bind(page);globalThis.document=doc;
+ try{
+  const w=draftWorld();typed(w,conv,"a");w.saved.flush();
+  typed(w,conv,"ab");page.dispatchEvent(new Event("pagehide"));assert.equal(mapText(w,conv),"ab");
+  typed(w,conv,"abc");doc.dispatchEvent(new Event("visibilitychange"));assert.equal(mapText(w,conv),"ab","still shown");
+  doc.visibilityState="hidden";doc.dispatchEvent(new Event("visibilitychange"));assert.equal(mapText(w,conv),"abc");
+  let told;typed(w,conv,"abcd",e=>told=e);w.fault(k=>k===draftKey);w.saved.flush();w.fault(undefined);
+  assert.match(told.message,/saved here, but older versions/);assert.equal(w.saved.read(conv,owner).draft.text,"abcd");
+ }finally{globalThis.addEventListener=was.a;globalThis.removeEventListener=was.r;globalThis.document=was.d;}
+});

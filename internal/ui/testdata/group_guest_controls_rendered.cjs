@@ -1076,7 +1076,7 @@ if(process.env.AGENTNET_GUEST_INLINE==='1'){
   await page.evaluate(()=>setInlineInvitation('active'));await settle(page);assert.equal(await inline.count(),0,'Already accepted invite has no second approval');
   await page.evaluate(()=>setInlineInvitation('invited'));await inline.waitFor();
   const join=inline.getByRole('button',{name:'Join',exact:true});await join.evaluate(b=>{b.click();b.click();});
-  await page.waitForFunction(()=>!!window.finishInlineDecision);assert(await join.isDisabled(),'Decision stays busy while pending');
+  await page.waitForFunction(()=>!!window.finishInlineDecision);assert(await inline.getByRole('button',{name:'Joining…',exact:true}).isDisabled(),'Decision stays busy while pending');
   assert.deepEqual(await decisions(),[{pid:'human-invite',accept:true}],'Double click sends one exact guest decision');
   await page.evaluate(()=>finishInlineDecision());await inline.waitFor({state:'hidden'});
   if(width<1024)await page.getByRole('button',{name:'Back to chats',exact:true}).click();

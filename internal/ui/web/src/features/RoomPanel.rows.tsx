@@ -13,7 +13,7 @@ import { useStore } from "../store";
 import { AgentAvatar, PersonAvatar } from "../ui/Avatar";
 import { Button, IconButton } from "../ui/Button";
 import { Tag } from "../ui/Tag";
-import { WhatTheySaw, type Act } from "./RoomPanel.cards";
+import { WhatTheySaw, busyWith, type Act } from "./RoomPanel.cards";
 import { exposure, shortName, type Guest } from "./RoomPanel.model";
 
 /** A record that needs its person's attention, said on the closed row. */
@@ -65,9 +65,9 @@ export function GuestRow({ g, t, busy, onAct }: { g: Guest; t: T.DMThread; busy:
         {open && <ul aria-label={"Where " + g.name + " takes part"} className="mb-1.5 ml-[46px] flex flex-col gap-1">
           {[...new Set(parts.filter(p => p.stateText && !trouble(p)).map(p => p.stateText))].map(text =>
             <li key={text} className="px-1 text-[14px] leading-snug text-text-2">{text}</li>)}
-          {parts.map(p => <ScopeRow key={p.key} g={p} t={t} busy={busy === p.key} onAct={onAct} many={parts.length > 1} />)}
+          {parts.map(p => <ScopeRow key={p.key} g={p} t={t} busy={busyWith(busy, p)} onAct={onAct} many={parts.length > 1} />)}
           {parts.length > 1 && (g.can.dismiss || g.can.end) && <li>
-            <Button size="sm" variant="ghost" disabled={busy === g.key} icon={<IconHandStop size={16} />} onClick={() => onAct(g, "dismiss")}>
+            <Button size="sm" variant="ghost" disabled={!!busyWith(busy, g)} icon={<IconHandStop size={16} />} onClick={() => onAct(g, "dismiss")}>
               {g.member ? "Remove from all topics" : "Dismiss from all topics"}
             </Button>
           </li>}
@@ -78,9 +78,10 @@ export function GuestRow({ g, t, busy, onAct }: { g: Guest; t: T.DMThread; busy:
 }
 
 // One participation of a row: its topic, what it was shown, and its own actions.
-function ScopeRow({ g, t, busy, onAct, many }: { g: Guest; t: T.DMThread; busy: boolean; onAct: Act; many: boolean }) {
+function ScopeRow({ g, t, busy, onAct, many }: { g: Guest; t: T.DMThread; busy: string; onAct: Act; many: boolean }) {
   const [seeing, setSeeing] = useState(false);
-  const dismissing = useStore(useApp(), s => g.kind === "agent" && !!s.agentDismissals?.[g.pid]);
+  const dismissing = useStore(useApp(), s => g.kind === "agent" && !!s.agentDismissals?.[g.pid]) || busy === "dismiss";
+  const ending = busy === "leave" ? "Leaving…" : dismissing ? g.member ? "Removing…" : "Dismissing…" : "";
   const x = exposure(t, g, timeOf);
   const scope = g.scope || (g.kind === "agent" ? "Whole chat" : "");
   const from = many && scope ? " from " + scope : "";
@@ -90,13 +91,13 @@ function ScopeRow({ g, t, busy, onAct, many }: { g: Guest; t: T.DMThread; busy: 
     <li data-scope className="flex items-center gap-1 rounded-xl bg-sunken py-0.5 pl-2.5 pr-0.5">
       <p className="min-w-0 flex-1 text-[14px] leading-snug">
         {scope && <b className="font-bold">{scope}</b>}{scope && " · "}
-        {dismissing ? <span className="font-semibold text-text-2">{g.member ? "Removing…" : "Dismissing…"}</span>
+        {ending ? <span className="font-semibold text-text-2">{ending}</span>
           : <span className="text-text-2">{x.label}{x.range && " · " + x.range}</span>}
         {g.stateText && trouble(g) && <span className="block font-semibold text-danger">{g.stateText}</span>}
       </p>
       <IconButton label={saw} className="shrink-0" onClick={() => setSeeing(true)}><IconEye size={18} aria-hidden="true" /></IconButton>
-      {(g.can.dismiss || g.can.end) && <IconButton label={dismissing ? (g.member ? "Removing…" : "Dismissing…") : remove + from} className="shrink-0" disabled={busy || dismissing} onClick={() => onAct(g, "dismiss")}><IconHandStop size={18} aria-hidden="true" /></IconButton>}
-      {g.can.leave && <IconButton label="Leave" className="shrink-0" disabled={busy} onClick={() => onAct(g, "leave")}><IconDoorExit size={18} aria-hidden="true" /></IconButton>}
+      {(g.can.dismiss || g.can.end) && <IconButton label={dismissing ? ending : remove + from} className="shrink-0" disabled={!!busy || dismissing} onClick={() => onAct(g, "dismiss")}><IconHandStop size={18} aria-hidden="true" /></IconButton>}
+      {g.can.leave && <IconButton label={busy === "leave" ? ending : "Leave"} className="shrink-0" disabled={!!busy} onClick={() => onAct(g, "leave")}><IconDoorExit size={18} aria-hidden="true" /></IconButton>}
       <WhatTheySaw t={t} g={g} open={seeing} onOpenChange={setSeeing} />
     </li>
   );

@@ -46,17 +46,18 @@ export async function readCatalog(api: Api, address: string): Promise<T.AgentRec
 interface Catalogs { local: T.CatalogAgent[] | null; remote: Record<string, T.AgentRecord[]>; loading: boolean }
 
 /** useCatalogs loads this computer's agents and those published by each device
- *  given, once per opening; an unreachable list just offers nothing from it. */
+ *  given, once per opening, each shown as it arrives; an unreachable list
+ *  just offers nothing from it. */
 export function useCatalogs(api: Api, addresses: string[], enabled: boolean): Catalogs {
   const [c, setC] = useState<Catalogs>({ local: null, remote: {}, loading: true });
   const want = addresses.join(" ");
   useEffect(() => {
     if (!enabled) return;
-    let alive = true;
-    setC((x) => ({ ...x, loading: true }));
-    const local = api.agents().then((v) => (v.local ? v.agents || [] : [])).catch(() => [] as T.CatalogAgent[]);
-    const remote = Promise.all(addresses.map((a) => readCatalog(api, a).then((r) => [a, r] as const).catch(() => [a, []] as const)));
-    Promise.all([local, remote]).then(([l, r]) => { if (alive) setC({ local: l, remote: Object.fromEntries(r), loading: false }); });
+    let alive = true, left = addresses.length + 1;
+    setC({ local: null, remote: {}, loading: true });
+    const arrive = (add: (x: Catalogs) => Partial<Catalogs>) => { const loading = --left > 0; if (alive) setC((x) => ({ ...x, ...add(x), loading })); };
+    void api.agents().then((v) => (v.local ? v.agents || [] : [])).catch(() => []).then((local) => arrive(() => ({ local })));
+    for (const a of addresses) void readCatalog(api, a).catch(() => []).then((r) => arrive((x) => ({ remote: { ...x.remote, [a]: r } })));
     return () => { alive = false; };
   }, [want, enabled]);
   return enabled ? c : { ...c, loading: false };
@@ -114,7 +115,7 @@ export function pool(t: T.DMThread, o: T.Overview, cat: Catalogs, names: Record<
     }
   }
 
-  if (o.agents && !cat.loading) { // agents appear together, once every list is in
+  if (o.agents) { // each device's agents appear as its list arrives
     // One row per agent (its device and id; a migrated default is a concrete catalog identity), none already here.
     const current = new Set((t.agents || []).filter((a) => a.topic === topic && LIVE.has(a.state)).map((a) => a.host.address + "#" + (a.agent_id || "")));
     const broad = new Set((t.agents || []).filter(a => LIVE.has(a.state) && a.topic === undefined).map(a => a.host.address + "#" + (a.agent_id || "")));

@@ -117,7 +117,20 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
   // Group history carried to people needs an exact group_ref; an agent's grant
   // names messages by id, so other agents' messages and their files count too.
   const needsGroupRef = !guest && (route === "group" || (t?.kind === "group" && (route !== "agent" || teamHistory)));
-  const list = useMemo(() => (contentReady && t ? shareable(t).filter((m) => (topic === undefined || (m.topic || "") === topic) && (needsGroupRef ? !!m.group_ref : true)) : []), [t, topic, needsGroupRef, contentReady]);
+  const [refs, setRefs] = useState<Map<string, T.GroupHistoryRef> | null>(null);
+  const [refsError, setRefsError] = useState("");
+  useEffect(() => {
+    if (!open || !contentReady || !t || !needsGroupRef || submission) return;
+    let alive = true;
+    setRefsError("");
+    store.api.dm(t.id, { groupRefs: true })
+      .then((d) => { if (alive) setRefs(new Map((d.messages || []).flatMap((m) => (m.group_ref ? [[m.id, m.group_ref] as const] : [])))); })
+      .catch((e) => { if (alive) setRefsError(errorText(e)); });
+    return () => { alive = false; };
+  }, [t?.id, t?.messages, needsGroupRef, contentReady, open, attempt, !!submission]);
+  const refsWait = needsGroupRef && !refs; // until then nothing says how much can be shared
+  const list = useMemo(() => (contentReady && t ? shareable(t).filter((m) => (topic === undefined || (m.topic || "") === topic) && (!needsGroupRef || !!refs?.has(m.id))) : []), [t, topic, needsGroupRef, refs, contentReady]);
+  const sharedRefs = () => shared.flatMap((m) => refs?.get(m.id) || []);
   const cap = t?.kind === "group" && teamPeople.length > 0 && teamHistory ? capFor("group") : route ? capFor(route) : 200;
   const max = Math.min(cap, list.length);
   const count = Math.min(recent, max);
@@ -177,12 +190,12 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
       input: { conv: t.id, ...(topic !== undefined ? { topic } : {}), host: c.host!, ...(c.agentId ? { agent_id: c.agentId } : {}), share: shared.map(m => m.id), tasks_from: tasksFrom, note: note.trim() } }]);
     else if (route === "guest") void submit([{ ...who, route,
       input: { conv: t.id, ...(topic !== undefined ? { topic } : {}), host: c.person!.address, share: shared.map(m => m.lid || m.id), note: note.trim() } }]);
-    else void submit([{ ...who, route, input: { conv: t.id, person: c.person!.person!, history: shared.length ? { refs: shared.map(m => m.group_ref!) } : {} } }]);
+    else void submit([{ ...who, route, input: { conv: t.id, person: c.person!.person!, history: shared.length ? { refs: sharedRefs() } : {} } }]);
   }
   function bringTeamPeople() {
-    if (topic !== undefined || !t || t.kind !== "group" || !allowed || busy || offline || teamPeoplePending || !teamPeople.length || teamHistory && (tooMany || needFiles || sinceBad)) return;
+    if (topic !== undefined || !t || t.kind !== "group" || !allowed || busy || offline || teamPeoplePending || !teamPeople.length || teamHistory && (refsWait || tooMany || needFiles || sinceBad)) return;
     void submit(teamPeople.map(who => ({ key: "p:" + who.id, name: o?.people?.find(p => p.person === who.id)?.label || "Person " + who.id.slice(0, 8), route: "group",
-      input: { conv: t.id, person: who.id, history: teamHistory && shared.length ? { refs: shared.map(m => m.group_ref!) } : {} } })));
+      input: { conv: t.id, person: who.id, history: teamHistory && shared.length ? { refs: sharedRefs() } : {} } })));
   }
   function finishSubmission() {
     if (!submission) return;
@@ -193,6 +206,7 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
     store.clearInvitationSend(invite.conv, submission.targets);
   }
 
+  const refsNote = refsError ? <Problem text={refsError} onRetry={() => setAttempt((n) => n + 1)} /> : <p role="status" className="mt-2.5 text-[14px] text-muted">Checking which messages can be shared…</p>;
   const body = submission ? <InvitationProgress pending={submission} reveal={open} offline={offline} retry={() => void submit(submission.targets)} finish={finishSubmission} close={() => store.closeInvite()} /> : !contentReady ? <Quiet>Opening the invitation picker…</Quiet> : !t ? (
     loadError ? <Problem text={loadError} onRetry={() => setAttempt((n) => n + 1)} /> : <Quiet>Opening this chat…</Quiet>
   ) : !allowed ? (
@@ -228,18 +242,18 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
           excluded={[...(t.members || []).map((p) => p.person!), ...sent.map((p) => p.key.slice(2)), ...(invitations || []).filter((i) => i.conv === t.id && i.direction === "out" && i.status === "pending").map((i) => i.target)]} />
         {!!teamPeople.length && <>
           <label className="flex min-h-11 items-center gap-2 font-semibold"><input type="checkbox" checked={teamHistory} onChange={(e) => setTeamHistory(e.target.checked)} />Share reviewed history with these people</label>
-          {teamHistory && <>
+          {teamHistory && (refsWait ? refsNote : <>
             <ContextChoice mode={mode} onMode={setMode} recent={count} max={max} onRecent={setRecent} picked={picked.length} label={selection} available={list.length}
               since={since} onSince={setSince} sinceCount={sinceSel.total} sinceProblem={sinceSel.problem} cap={cap} />
             {mode === "selected" && <Checklist list={list} t={t} o={o} names={names} selected={selected} onClear={() => setSelected(new Set())} onToggle={(id) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; })} />}
             <Preview who="These people" shared={shared} after="Once they accept, they see all new group messages." t={t} o={o} names={names} gapless={gapless}
               limit={mode === "since" && sinceSel.over ? "Only the newest " + cap + " since " + dueText(since) + " are shared: that’s the most one invitation carries." : undefined} />
             {files > 0 && <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={!needFiles} onChange={(e) => setFilesOk(e.target.checked ? filesKey : "")} />Also share the files on these messages</label>}
-          </>}
+          </>)}
           <HintForTeams count={teamPeople.length} />
           {teamHistory && tooMany && <p role="alert" className="text-sm text-danger">Choose at most {cap} history messages for each invitation.</p>}
-          {teamHistory && <SharedSummary shared={shared} total={mode === "since" ? sinceSel.total : shared.length} problem={sinceBad ? sinceSel.problem : undefined} />}
-          <Button variant="act" disabled={busy || offline || teamPeoplePending || teamHistory && (tooMany || needFiles || sinceBad)} onClick={() => void bringTeamPeople()}>Invite selected team people</Button>
+          {teamHistory && !refsWait && <SharedSummary shared={shared} total={mode === "since" ? sinceSel.total : shared.length} problem={sinceBad ? sinceSel.problem : undefined} />}
+          <Button variant="act" disabled={busy || offline || teamPeoplePending || teamHistory && (refsWait || tooMany || needFiles || sinceBad)} onClick={() => void bringTeamPeople()}>Invite selected team people</Button>
         </>}
       </section>}
       <label className="relative mt-1 block">
@@ -262,7 +276,7 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
               You chose permanent membership. Once they accept, they receive new group messages until they leave or an admin removes them.
             </p>
           )}
-          {list.length === 0 ? (
+          {refsWait ? refsNote : list.length === 0 ? (
             <p className="mt-2.5 flex gap-2 rounded-2xl border-2 border-dashed border-outline/35 bg-surface/70 px-3 py-2.5 text-[14px] font-semibold text-text-2">
               <IconLock size={17} className="mt-0.5 shrink-0" aria-hidden="true" />
               <span>No earlier messages are available in this scope.{route === "group" ? "" : " " + after}</span>
@@ -273,12 +287,12 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
               since={since} onSince={setSince} sinceCount={sinceSel.total} sinceProblem={sinceSel.problem} cap={cap} />
           </div>
           )}
-          {mode === "selected" && (
+          {!refsWait && mode === "selected" && (
             <Checklist list={list} t={t} o={o} names={names} selected={selected} onClear={() => { setSelected(new Set()); setSelection(""); }}
               onToggle={(id) => { setSelection(""); setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; }); }} />
           )}
           {tooMany && <p role="alert" className="mt-2 text-[14px] font-semibold text-danger">Pick at most {cap} messages here.</p>}
-          {mode === "selected" && selected.size > picked.length && (
+          {!refsWait && mode === "selected" && selected.size > picked.length && (
             <p className="mt-2 text-[14px] text-muted">{plural(selected.size - picked.length, "picked message")} can’t be shared this way and will stay private.</p>
           )}
           {!tooMany && list.length > 0 && <Preview key={mode + count + picked.length + (mode === "since" ? since : "")} who={Who} shared={shared} after={after} t={t} o={o} names={names} gapless={gapless}
@@ -308,7 +322,7 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
 
   const groupGuestBlocked = route === "guest" && t?.kind === "group" && guestCheck && !guestCheck.ready;
   const sinceBlocks = sinceBad && list.length > 0;
-  const ready = !!c && !c.unavailable && !tooMany && !tooManyKeys && !needFiles && !sinceBlocks && !offline && !busy && (route !== "guest" || !!guestCheck) && !groupGuestBlocked;
+  const ready = !!c && !c.unavailable && !refsWait && !tooMany && !tooManyKeys && !needFiles && !sinceBlocks && !offline && !busy && (route !== "guest" || !!guestCheck) && !groupGuestBlocked;
   const footer = !submission && contentReady && t && allowed ? (
     <div>
       {sent.length > 0 && !error && (

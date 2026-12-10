@@ -220,6 +220,27 @@ func (g *tsGen) elem(t reflect.Type) string {
 	return s
 }
 
+// text-wrap: pretty aborts WebKitGTK 2.50, the Linux app's webview, while it
+// lays out a message (WebKit bug 306377, InlineContentConstrainer).
+func TestBundledCSSAvoidsPrettyWrap(t *testing.T) {
+	pretty := regexp.MustCompile(`text-wrap(-style)?\s*:\s*pretty`)
+	checked := 0
+	err := filepath.WalkDir("static", func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || filepath.Ext(path) != ".css" {
+			return err
+		}
+		checked++
+		data, err := os.ReadFile(path)
+		if err == nil && pretty.Match(data) {
+			t.Errorf("%s uses text-wrap: pretty, which crashes WebKitGTK", path)
+		}
+		return err
+	})
+	if err != nil || checked == 0 {
+		t.Fatalf("%d stylesheets checked: %v", checked, err)
+	}
+}
+
 // The Comic skin package is checked in as web/build.sh made it: every file
 // of static/skins/comic (manifest, entry, stylesheet, document rules, fonts
 // and emoji data) must match the digests the build recorded, the package

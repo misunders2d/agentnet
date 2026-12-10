@@ -19,7 +19,8 @@ export interface SavedSendDraft {version:1;id:string;conversation:string;owner:S
 export function savedSendDrafts(storage: Storage, draftsKey: string): {
  read(conv:string,owner?:SavedDraftOwner):{draft:SavedDraftText;revision:string};
  all(owner?:SavedDraftOwner):Record<string,{draft:SavedDraftText;revision:string}>;
- write(conv:string,draft:SavedDraftText,revision?:string):string;
+ write(conv:string,draft:SavedDraftText,revision?:string,later?:(error:unknown)=>void):string;
+ flush():void;
  prepare(id:string,conv:string,owner:SavedDraftOwner,draft:SavedDraftText & {files?:unknown[]},revision:string):SavedSendDraft;
  pending(id:string,conv:string,owner:SavedDraftOwner):SavedSendDraft|undefined;
  entries(owner:SavedDraftOwner):SavedSendDraft[];
