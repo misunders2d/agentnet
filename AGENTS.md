@@ -27,9 +27,9 @@ Read the area's doc before changing it. `focus X` is `scripts/test-focus.sh X`;
 | Boundaries | `internal/arch_test.go` | none | this file | `focus arch` |
 | Release, CI | `.github/workflows/go.yml` | none | TESTING.md, NEXT_RELEASE.md | `scripts/check-changed.sh` |
 
-Docs are under `docs/`; Go paths under `internal/`. Never build on
-`internal/ui/static/app.js` and its siblings: the retired bundled app,
-unserved and hidden by `.rgignore`.
+Docs are under `docs/`; Go paths under `internal/`. The retired bundled app
+(`internal/ui/static/app.js` and its siblings) has been removed; Classic and
+Zoom live in `agentnet-skins`, and `internal/arch_test.go` keeps it out.
 
 
 ## Product rules that code must keep

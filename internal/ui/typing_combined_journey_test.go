@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -117,11 +116,8 @@ func TestTypingCombinedRenderedLinkedEngineAndDaemon(t *testing.T) {
 		}
 		return engine.call(request)
 	}
-	markup, err := os.ReadFile("static/default.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	stripped := regexp.MustCompile(`(?s)<script\b[^>]*>.*?</script>`).ReplaceAllString(string(markup), "")
+	const typingFixtureHTML = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>AgentNet combined typing fixture</title><link rel="icon" href="/fixture-icon.svg"><link rel="stylesheet" href="/fixture.css"><main><h1 id="conv-name"></h1><span id="to-name"></span><div id="composer" hidden><textarea id="body"></textarea><div id="typing-line" hidden></div></div></main><dialog id="settings"><button id="settings-tab-profile" type="button" aria-pressed="true">Profile</button><button id="settings-tab-notifications" type="button" aria-pressed="false">Notifications</button><section id="settings-profile"></section><section id="settings-notifications" hidden><div id="typing-settings"></div></section></dialog><script type="module" src="/combined-bootstrap.mjs"></script>`
+	const typingFixtureCSS = `html,body{margin:0;padding:0;max-width:100vw;overflow-x:hidden;font-family:sans-serif}[hidden]{display:none!important}#composer{padding:8px}#body{width:100%;box-sizing:border-box}`
 	ready := make(chan struct{})
 	var server *Server
 	var testServer *httptest.Server
@@ -131,7 +127,10 @@ func TestTypingCombinedRenderedLinkedEngineAndDaemon(t *testing.T) {
 			switch {
 			case r.URL.Path == "/sender" || r.URL.Path == "/receiver":
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				fmt.Fprint(w, `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>AgentNet combined typing fixture</title><link rel="icon" href="/fixture-icon.svg"><link rel="stylesheet" href="/assets/app.css">`+stripped+`<script type="module" src="/combined-bootstrap.mjs"></script>`)
+				fmt.Fprint(w, typingFixtureHTML)
+			case r.URL.Path == "/fixture.css":
+				w.Header().Set("Content-Type", "text/css; charset=utf-8")
+				fmt.Fprint(w, typingFixtureCSS)
 			case r.URL.Path == "/fixture-icon.svg":
 				w.Header().Set("Content-Type", "image/svg+xml")
 				fmt.Fprint(w, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>`)
@@ -145,7 +144,6 @@ document.querySelector('#composer').hidden=false;document.body.classList.add('sh
 window.scope={conv:config.conv};window.remount=async()=>{window.ui=mountTyping({api,input:document.querySelector('#body'),line:document.querySelector('#typing-line'),settings:document.querySelector('#typing-settings')});await ui.setScope(scope);};await remount();
 if(!sender){window.events=new EventSource('/native/events');events.addEventListener('change',()=>ui.refresh());events.addEventListener('typing',()=>ui.refresh());}
 window.ready=true;`, config)
-			case serveBundledApp(w, r):
 			case strings.HasPrefix(r.URL.Path, "/assets/"):
 				server.Handler().ServeHTTP(w, r)
 			case strings.HasPrefix(r.URL.Path, "/native/"):

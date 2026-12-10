@@ -111,8 +111,8 @@ Key files inside the large packages:
 | `internal/ui/web/src/store.ts` | Comic's app state |
 
 The retired bundled app (`internal/ui/static/app.js`, `lenses.js`, `app.css`,
-`default.html`) is kept only for its tests, never shipped or served, and
-hidden from `rg` by `.rgignore`. Do not copy from it.
+`default.html`) has been removed; Classic and Zoom live as packages in
+`agentnet-skins`, and tests keep it absent from the served bundle.
 
 ## Working here
 

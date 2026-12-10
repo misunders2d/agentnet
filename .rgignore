@@ -1,9 +1,0 @@
-# The retired bundled app: kept for its tests, never shipped or served
-# (internal/ui/server_test.go). Hidden from default rg searches so new code
-# does not copy it; `rg --no-ignore` still finds it.
-/internal/ui/static/app.js
-/internal/ui/static/lenses.js
-/internal/ui/static/app.css
-/internal/ui/static/default.html
-/internal/ui/static/messenger.mjs
-/internal/ui/testdata/retired-bundled-app/

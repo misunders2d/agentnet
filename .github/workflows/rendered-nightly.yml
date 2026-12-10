@@ -29,9 +29,7 @@ jobs:
         shell: bash
         env:
           # Opt-in gates of tests that pass on the current interface.
-          AGENTNET_ONBOARDING_RENDERED: '1'
           AGENTNET_TYPING_COMBINED: '1'
-          AGENTNET_EXTERNAL_UI_RENDERED: '1'
         run: |
           command -v ffmpeg >/dev/null || { sudo apt-get update && sudo apt-get install -y ffmpeg; } # TestMediaSenderRendered
           tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
@@ -45,7 +43,8 @@ jobs:
           [ -n "$ci" ] || { echo "no AGENTNET_RENDERED_RUN list found in go.yml"; exit 1; }
           cd internal/ui
           # TestBrowserBackRendered already runs in go.yml's own Linux step.
-          tests=$("$RUNNER_TEMP/ui.test" -test.list 'Rendered' | grep '^Test' | grep -vE "$ci" | grep -vx TestBrowserBackRendered)
+          # Also include the five Playwright tests whose names omit "Rendered".
+          tests=$("$RUNNER_TEMP/ui.test" -test.list 'Rendered|^(TestComicAttachedUpdaterUnavailable|TestComicUpdateAvailableProminent|TestLocalSkinCacheRecovery|TestSkinPackagesContractOnly|TestOwnInviteBrowserHostJourney)$' | grep '^Test' | grep -vE "$ci" | grep -vx TestBrowserBackRendered)
           [ -n "$tests" ] || { echo "no rendered tests left to run"; exit 1; }
           passed=() skipped=() failed=()
           for t in $tests; do
@@ -53,12 +52,7 @@ jobs:
             if ! "$RUNNER_TEMP/ui.test" -test.run "^$t\$" -test.count 1 -test.timeout 600s -test.v > "$RUNNER_TEMP/$t.log" 2>&1; then
               failed+=("$t"); cat "$RUNNER_TEMP/$t.log"
             elif grep -q -- "--- SKIP: $t " "$RUNNER_TEMP/$t.log"; then
-              case "$t" in
-                # These drive the retired bundled app (default.html/app.js), which no interface serves.
-                TestGroupReplyReceiverRendered) skipped+=("$t") ;; # old-app reply receiver at #receiver-summary
-                TestRemoteReplyReceiverRendered) skipped+=("$t") ;; # old-app remote reply receiver at #receiver-summary
-                *) failed+=("$t"); echo "unexpected skip: $t"; cat "$RUNNER_TEMP/$t.log" ;;
-              esac
+              failed+=("$t"); echo "unexpected skip: $t"; cat "$RUNNER_TEMP/$t.log"
             else passed+=("$t")
             fi
           done

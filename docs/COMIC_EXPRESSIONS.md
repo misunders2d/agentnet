@@ -78,13 +78,12 @@ motion choices and tests for hidden/offscreen work, focus, and reduced motion.
 No idle/active CPU, memory, latency or GPU measurement was made, and no quantified
 resource or “lightweight animation” claim is supported here.
 
-`internal/ui/testdata/comic_expression_check.cjs` checks production rendering with a
-small DOM stand-in. `comic_prototype_check.cjs` loads the production page, styles
-and renderer in an isolated browser with synthetic providers. Its representative
-conversation includes human and agent turns, a reply branch, all seven examples,
-old/unknown values, long code, a downloadable attachment, offline state, and a
-gated human-review decision at 1280 and 390 pixels. It compares Classic and Comic
-and checks keyboard/grid navigation, reduced motion and settled static rendering.
+The original prototype checks (`comic_expression_check.cjs` and
+`comic_prototype_check.cjs`) exercised the retired bundled app (`lenses.js` /
+`default.html`) and were removed when Classic and Zoom moved to
+`agentnet-skins` and the retired bundled app left this repository. The
+production Comic skin package under `internal/ui/web/` is covered by the
+current UI rendered tests.
 Screenshots and run evidence belong in private temporary storage, not this repo.
 
 These checks prove rendering and synthetic interaction only. They do not prove

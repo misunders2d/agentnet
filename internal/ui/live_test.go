@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -573,6 +574,14 @@ func TestRecommendedOnlyNewer(t *testing.T) {
 // choice, and an unsupported harness is refused.
 func TestLiveResponderControl(t *testing.T) {
 	_, bob, live := liveWorld(t)
+	approvalsBefore, err := bob.QuestionApprovals()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantsBefore, err := bob.TaskGrants()
+	if err != nil {
+		t.Fatal(err)
+	}
 	// The daemon's PATH decides what can be chosen: a fake PATH with two
 	// stand-in binaries, so the test does not depend on what is installed.
 	bin := t.TempDir()
@@ -636,6 +645,17 @@ func TestLiveResponderControl(t *testing.T) {
 	}
 	if v, _ = live.ResponderStatus(); !v.Chosen || !v.Manual || v.Harness != "" {
 		t.Fatalf("manual: %+v", v)
+	}
+	approvalsAfter, err := bob.QuestionApprovals()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantsAfter, err := bob.TaskGrants()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(approvalsBefore, approvalsAfter) || !reflect.DeepEqual(grantsBefore, grantsAfter) {
+		t.Fatalf("responder choices mutated permissions: approvals %+v -> %+v, grants %+v -> %+v", approvalsBefore, approvalsAfter, grantsBefore, grantsAfter)
 	}
 }
 

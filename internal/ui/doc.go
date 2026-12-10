@@ -28,8 +28,7 @@
 //   - testdata/: Node and browser checks driven by the *_test.go files;
 //     *_rendered_test.go run a real browser.
 //
-// Retired: static/app.js, lenses.js, app.css and default.html are the old
-// bundled app. They are not shipped or served (server_test.go,
-// static/static_test.go) and stay only for their tests; .rgignore hides
-// them from searches. Do not copy from them or reference them.
+// Retired: static/app.js, lenses.js, app.css and default.html (the old bundled
+// app) have been removed; Classic and Zoom live in agentnet-skins, and
+// server_test.go, static/static_test.go and arch_test.go keep them unserved.
 package ui

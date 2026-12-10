@@ -1441,3 +1441,28 @@ unrelated to these cuts: windows-client (5) before; after,
 TestOwnEndpointMetadataArrivesAtProductionPace (native Linux) and hub's
 TestGraceEndSuspendsOpenStream (race pkgs), both fixed in #124.
 
+### Retired bundled-app & stale test cleanup (2026-12-10)
+
+Supersedes the bundled-app retention notes in the skins decision above: Classic
+and Zoom now live as standalone packages in `agentnet-skins`, so the unserved
+bundled app (`internal/ui/static/{app.js,lenses.js,app.css,default.html}`),
+`.rgignore`, `internal/ui/testdata/retired-bundled-app/`, and the Go/Node
+tests that exercised only the retired bundled app have been removed. Absence
+guards (`internal/arch_test.go`, `internal/ui/static/static_test.go`,
+`internal/ui/server_test.go`) remain in place.
+
+Unique non-bundled-app coverage was preserved:
+- `TestLiveResponderControl` (`internal/ui/live_test.go`) now verifies that
+  choosing or changing a responder leaves question approvals and task grants
+  untouched (ported from the removed `onboarding_rendered_test.go`).
+- `TestTypingCombinedRenderedLinkedEngineAndDaemon`
+  (`internal/ui/typing_combined_journey_test.go`) now renders minimal inline
+  fixture markup around `/assets/typing.mjs` instead of `static/default.html`.
+
+Also removed the incomplete C1 self-tests (`internal/ui/testdata/c1_*.cjs`,
+four lines in `internal/ui/interaction_coverage_gate_test.go`), unreferenced
+orphan `testdata` scripts, and the stale `TestDeferredHistoryRestartWaitsForItsCost`
+row in `scripts/race-client-weights.tsv`; wired the five previously unscheduled
+Playwright tests whose names omit `Rendered` into `.github/workflows/rendered-nightly.yml`.
+
+

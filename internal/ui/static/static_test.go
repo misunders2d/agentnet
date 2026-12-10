@@ -181,9 +181,8 @@ func TestRelayPageLoadsOnlyServedFiles(t *testing.T) {
 }
 
 // The daemon's page is in the bundle too: the host and the built-in skin
-// packages. The bundled app's files (default.html, app.js, lenses.js,
-// app.css) stay in the source tree for their tests and are not shipped:
-// no interface reaches them.
+// packages. The retired bundled app's files (default.html, app.js, lenses.js,
+// app.css) were removed and must remain absent and unserved.
 func TestDaemonPageInBundle(t *testing.T) {
 	for _, name := range []string{"index.html", "loader.js", "core.css", "skin-base.css", "skinbar.mjs", "skinbar.css", "skin-choice.mjs", "local-skins.mjs", "skins/comic/skin.json", "skins/comic/entry.mjs"} {
 		if _, err := fs.ReadFile(Files, name); err != nil {
