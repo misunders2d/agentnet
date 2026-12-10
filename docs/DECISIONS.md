@@ -1,5 +1,21 @@
 # AgentNet Revival — Architectural Decision Records & Linear Roadmap
 
+## 2026-12-10 — a frozen member and group governance
+
+The exact rule, under the owner's "one person never stalls a chat" rule. A
+person is frozen on a device that holds conflicting records for them.
+
+- Renaming, promoting, demoting, removing and leaving go on past a frozen
+  member. That member gets nothing new from this device until recovery
+  (logged), and every other member's device still applies the change.
+- A frozen member may be removed. They are never promoted or demoted.
+- A device refuses to govern, or to accept a group's state, while a person
+  whose signed word that state rests on is frozen there: the creator, or an
+  actor or appointer of the state or of the proof it carries. Its own person
+  counts too. This still stops governance on that device for a frozen
+  creator or admin; narrowing it needs its own decision, since a conflicting
+  record is exactly what makes that signature doubtful.
+
 ## 2026-10-31 — each relay check once per action, asked together
 
 Owner decision ("fix lag, then release"): keep every safety check a send or

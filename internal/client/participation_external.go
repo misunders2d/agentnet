@@ -1080,7 +1080,10 @@ func (a *Agent) sendExternalParticipation(ctx context.Context, root protocol.Con
 	return sent, nil
 }
 
-func (a *Agent) sendGrantedExcerpts(ctx context.Context, invite protocol.ParticipationEvent) error {
+// sendGrantedExcerpts sends invite's host the messages shared with it: their
+// text as it was at consent, in the order chosen, stored in one transaction
+// rather than one each. A repeat sends only what is not stored yet.
+func (a *Agent) sendGrantedExcerpts(ctx context.Context, invite protocol.ParticipationEvent) (err error) {
 	if invite.Parent != "" && (invite.Author.Address != a.Address || invite.Author.Fingerprint != a.Self().Fingerprint()) {
 		return nil
 	}
@@ -1091,6 +1094,9 @@ func (a *Agent) sendGrantedExcerpts(ctx context.Context, invite protocol.Partici
 	key, err := a.sendKey(ctx, info.Host.Address)
 	if err != nil || key.Fingerprint() != info.Host.Fingerprint {
 		return errors.New("selected host key is no longer pinned")
+	}
+	if len(invite.Grant) == 0 {
+		return nil
 	}
 	recipient, err := key.Recipient()
 	if err != nil {
@@ -1104,6 +1110,85 @@ func (a *Agent) sendGrantedExcerpts(ctx context.Context, invite protocol.Partici
 	if err != nil {
 		return err
 	}
+	m, err := a.dmMembers(invite.Conv)
+	if err != nil {
+		return err
+	}
+	shape := outCopy{state: stateQueued, required: protocol.CapExternalParticipation, recipientFP: key.Fingerprint()}
+	if key.Address == a.Address {
+		shape.state = protocol.StateDelivered
+	}
+	if invite.Role == protocol.RoleHuman {
+		shape.required = protocol.CapHumanParticipation
+	}
+	if m.group != nil {
+		shape.required = protocol.CapGroup
+		if m.device(key.Address, key.Fingerprint()) {
+			admission, err := groupMemberAdmission(a.store.db, *m.group, key.Address, key.Fingerprint())
+			if err != nil {
+				return err
+			}
+			shape.groupAdmission = admission.Hash()
+		}
+	}
+	shape.required = guestAgentRequirement(shape.required, invite.Parent != "")
+	var sealed, stored []outCopy
+	// store keeps every excerpt sealed so far in one transaction, which checks
+	// that the host may still have each of them.
+	store := func() error {
+		batch := sealed
+		sealed = nil
+		if len(batch) == 0 {
+			return nil
+		}
+		err := a.store.addConvOutbox(batch, envelope.Inner{}, func(tx *sql.Tx, _ string) error {
+			if invite.Parent != "" {
+				if e := a.checkGuestGrants(tx, invite); e != nil {
+					return e
+				}
+			}
+			m, err := membersIn(tx, info.Conv)
+			if err != nil {
+				return err
+			}
+			current, err := participationIn(tx, info.Conv, info.PID, m, a.Address)
+			if err != nil {
+				return err
+			}
+			for _, c := range batch {
+				if err := externalTurn(c.in, current, m, a.Address, a.Self().Fingerprint(), tx); err != nil {
+					return err
+				}
+			}
+			return nil
+		}, "")
+		if err == nil {
+			stored = append(stored, batch...)
+		}
+		return err
+	}
+	// Excerpts sealed before one that fails still go.
+	defer func() {
+		if e := store(); err == nil {
+			err = e
+		}
+		if key.Address == a.Address || len(stored) == 0 {
+			return
+		}
+		if queuedSend(ctx) {
+			a.postOutboxBackground()
+			return
+		}
+		for _, c := range stored {
+			// queued encrypted bytes survive offline retry
+			if _, e := a.deliver(ctx, c.env, nil); e != nil && !retryable(e) {
+				if err == nil {
+					err = e
+				}
+				return
+			}
+		}
+	}()
 	for _, ref := range invite.Grant {
 		// Retrying the original invitation retains its frozen excerpt, not
 		// a fresh snapshot of mutable room history.
@@ -1133,10 +1218,6 @@ func (a *Agent) sendGrantedExcerpts(ctx context.Context, invite protocol.Partici
 		}
 		item := itemOf(original, ref.Fingerprint, msg.At*1000)
 		if invite.Parent != "" {
-			m, e := a.dmMembers(invite.Conv)
-			if e != nil {
-				return e
-			}
 			p, e := guestParentIn(a.store.db, invite.Conv, invite.Parent, m)
 			if e != nil {
 				return e
@@ -1164,12 +1245,13 @@ func (a *Agent) sendGrantedExcerpts(ctx context.Context, invite protocol.Partici
 		// The same logical original may be granted in distinct participations:
 		// its carrier LID must not alias the existing senderFP+LID inbox key.
 		in.LID = excerptLID(invite.PID, ref)
-		release, err := lockfile.Wait(a.spoolLockPath())
-		if err != nil {
-			return err
+		release := func() {}
+		if len(msg.Attachments) > 0 { // text alone never waits for another message's files
+			if release, err = lockfile.Wait(a.spoolLockPath()); err != nil {
+				return err
+			}
 		}
 		var spoolErr error
-		stored := false
 		for _, f := range msg.Attachments {
 			sourceLID := ref.LID
 			if invite.Parent != "" && msg.ExcerptPID != "" {
@@ -1200,65 +1282,18 @@ func (a *Agent) sendGrantedExcerpts(ctx context.Context, invite protocol.Partici
 			in.Attachments = append(in.Attachments, att)
 		}
 		if spoolErr == nil {
-			var sealed envelope.Envelope
-			sealed, spoolErr = envelope.Seal(in, a.id.Sign, recipient)
+			var sealedEnv envelope.Envelope
+			sealedEnv, spoolErr = envelope.Seal(in, a.id.Sign, recipient)
 			if spoolErr == nil {
-				guard := func(tx *sql.Tx, _ string) error {
-					if invite.Parent != "" {
-						if e := a.checkGuestGrants(tx, invite); e != nil {
-							return e
-						}
-					}
-					m, err := membersIn(tx, info.Conv)
-					if err != nil {
-						return err
-					}
-					current, err := participationIn(tx, info.Conv, info.PID, m, a.Address)
-					if err != nil {
-						return err
-					}
-					return externalTurn(in, current, m, a.Address, a.Self().Fingerprint(), tx)
-				}
-				copy := outCopy{in: in, env: sealed, state: stateQueued, required: protocol.CapExternalParticipation, recipientFP: key.Fingerprint()}
-				if key.Address == a.Address {
-					copy.state = protocol.StateDelivered
-				}
-				if invite.Role == protocol.RoleHuman {
-					copy.required = protocol.CapHumanParticipation
-				}
-				if m, e := a.dmMembers(invite.Conv); e != nil {
-					spoolErr = e
-				} else {
-					if m.group != nil {
-						copy.required = protocol.CapGroup
-						copy.recipientFP = key.Fingerprint()
-						if m.device(key.Address, key.Fingerprint()) {
-							admission, e := groupMemberAdmission(a.store.db, *m.group, key.Address, key.Fingerprint())
-							if e != nil {
-								spoolErr = e
-							} else {
-								copy.groupAdmission = admission.Hash()
-							}
-						}
-					}
-					copy.required = guestAgentRequirement(copy.required, invite.Parent != "")
-					spoolErr = a.store.addConvOutbox([]outCopy{copy}, in, guard, "")
-				}
-				if spoolErr == nil {
-					stored = true
-					release()
-					if key.Address != a.Address && queuedSend(ctx) {
-						a.postOutboxBackground()
-					} else if key.Address != a.Address {
-						_, spoolErr = a.deliver(ctx, sealed, nil)
-					}
-					if retryable(spoolErr) {
-						spoolErr = nil
-					} // queued encrypted bytes survive offline retry
+				c := shape
+				c.in, c.env = in, sealedEnv
+				sealed = append(sealed, c)
+				if len(in.Attachments) > 0 { // its spooled files are safe only once stored
+					spoolErr = store()
 				}
 			}
 		}
-		if spoolErr != nil && !stored {
+		if spoolErr != nil {
 			a.releaseSpool(envelope.Envelope{ID: in.ID, Blobs: blobsOf(in.Attachments)})
 		}
 		release()

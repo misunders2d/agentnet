@@ -6409,3 +6409,27 @@ the draft opened a new topic. Retries still compare those choices, the
 destination topic and the display quote after queue cleanup. Older outbox
 rows keep their implicit topic continuation, including replies with a
 separate display quote.
+
+## Agent asks, answers and invitations that do not wait for the relay
+
+- **A question or task to a helper** takes the queue every message takes
+  (reused from the section above: a stored pending message, sent once by its
+  chat's worker). What only this device knows (the helper, its chat, the topic,
+  the reply receiver, the files) is checked before it is stored; keys, rosters
+  and the audience are still checked when it is sealed. The request answers
+  `queued` with the same id the sent message keeps. A refusal or an audience that
+  grew while it waited leaves the stored ask as any message that could not be
+  sent (`needs_review`); how Comic shows it was not rendered for this change.
+  `TestQueuedAskOutlivesASlowRelayAndRefusesLocally`.
+- **Accepting or declining an invitation** (a helper's or a person's) returns
+  once the signed answer is stored, and no longer waits for its delivery. Its
+  checks before signing still ask the relay. An answer already stored is never
+  reported as failed because a later read of the chat failed.
+  `TestLiveDecisionsDoNotWaitForDelivery`, `TestLiveAgentResultPastAFailedRead`.
+- **Earlier messages shared with an invited helper** are stored in one
+  transaction instead of one each; a message with files closes the transaction
+  it is in, under the spool lock, which text alone no longer waits for. Inviting a helper with 68 messages on btrfs
+  took 373–458 ms before and 91–121 ms after (five runs each); one message takes
+  36–62 ms. A signed invitation had room for 70 references
+  and refused 200 (`MaxParticipationEvent`), so `MaxGrant` (200) is not reachable, and no
+  background job was added. `TestLargeGrantSharesEachMessageOnce`.
