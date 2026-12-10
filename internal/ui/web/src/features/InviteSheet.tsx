@@ -287,12 +287,12 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
               since={since} onSince={setSince} sinceCount={sinceSel.total} sinceProblem={sinceSel.problem} cap={cap} />
           </div>
           )}
-          {mode === "selected" && (
+          {!refsWait && mode === "selected" && (
             <Checklist list={list} t={t} o={o} names={names} selected={selected} onClear={() => { setSelected(new Set()); setSelection(""); }}
               onToggle={(id) => { setSelection(""); setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; }); }} />
           )}
           {tooMany && <p role="alert" className="mt-2 text-[14px] font-semibold text-danger">Pick at most {cap} messages here.</p>}
-          {mode === "selected" && selected.size > picked.length && (
+          {!refsWait && mode === "selected" && selected.size > picked.length && (
             <p className="mt-2 text-[14px] text-muted">{plural(selected.size - picked.length, "picked message")} can’t be shared this way and will stay private.</p>
           )}
           {!tooMany && list.length > 0 && <Preview key={mode + count + picked.length + (mode === "since" ? since : "")} who={Who} shared={shared} after={after} t={t} o={o} names={names} gapless={gapless}

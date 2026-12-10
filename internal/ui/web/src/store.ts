@@ -2386,34 +2386,27 @@ export class Store {
     if(this.draft(conv).text || this.draft(conv).files?.length)return;
     return this.captureOriginalDraft(conv,draft);
   }
-  clearSendDraft(conv:string,id:string,original:PendingSendDraft|undefined,next:Draft):PendingSendDraft {
-    const owner=this.draftOwner();
-    if(!owner || !original || original.workspace!==owner.workspace || (original.handle || "")!==owner.handle || original.address!==owner.address || original.fingerprint!==owner.fingerprint)
-      throw Error("The selected workspace identity changed. Your draft was kept.");
-    const existed=this.savedDrafts.pending(id,conv,owner);
-    // A Retry resubmits the same ID: its original was kept and its draft cleared by
-    // the first attempt. Nothing is captured or written again (so no draft fence),
-    // and a Cancel still restores that first original, bound to its clear's revision.
-    if(existed)return {...this.savedCapture(existed),missingFiles:existed.hadFiles && !original.draft.files?.length,
-      draft:{...existed.draft,files:original.draft.files}};
-    const current=this.savedDrafts.read(conv,owner);
+  clearSendDrafts(conv:string,items:{id:string;original:PendingSendDraft|undefined}[],next:Draft):PendingSendDraft[] {
+    const owner=this.draftOwner(),ok=(o:PendingSendDraft|undefined):o is PendingSendDraft=>!!owner&&!!o&&o.workspace===owner.workspace&&(o.handle||"")===owner.handle&&o.address===owner.address&&o.fingerprint===owner.fingerprint;
+    if(!items.length||items.some(x=>!ok(x.original)))throw Error("The selected workspace identity changed. Your draft was kept.");
+    const existed=items.map(x=>this.savedDrafts.pending(x.id,conv,owner!));
+    if(existed.every(Boolean))return items.map((x,i)=>({...this.savedCapture(existed[i]!),missingFiles:existed[i]!.hadFiles&&!x.original!.draft.files?.length,draft:{...existed[i]!.draft,files:x.original!.draft.files}}));
+    const current=this.savedDrafts.read(conv,owner!);
     if(current.revision!==this.draftWrites.get(conv))throw Error("This draft changed in another window. Nothing was submitted; keep the newer draft first.");
-    const revision=this.savedDrafts.nextRevision(),expected=original.revision===current.revision ? revision : "";
-    const record=this.savedDrafts.prepare(id,conv,owner,original.draft,expected);
-    // `next` removes exactly what was sent and keeps anything changed since (text
-    // that differs, other files, another reply); a newer revision only stops a
-    // later Cancel from restoring over it (expected is then empty).
-    const cleared=next;
-    try{this.changeDraft(conv,cleared,false,revision,true);}
-    catch(e){
-      // Release the original only while the saved draft still holds it intact.
-      let intact=false;try{intact=this.savedDrafts.read(conv,owner).revision===current.revision;}catch{ /* keep the original */ }
-      if(!existed && intact)try{this.savedDrafts.release(id,conv,owner);}catch{this.toast("Send was not submitted. Its original draft recovery remains saved.","error");}
-      else if(!existed)this.toast("Send was not submitted. Its original draft recovery remains saved.","error");
-      throw e;
-    }
-    return {...original,revision:record.revision,durable:id};
+    const revision=this.savedDrafts.nextRevision(),prepared:string[]=[],records:PendingSendDraft[]=[];
+    const release=()=>{for(const id of prepared)try{this.savedDrafts.release(id,conv,owner!);}catch{this.toast("Send was not submitted. Its original draft recovery remains saved.","error");}};
+    try{
+      for(const [i,{id,original}] of items.entries()){
+        if(existed[i]){records.push({...this.savedCapture(existed[i]!),missingFiles:existed[i]!.hadFiles&&!original!.draft.files?.length,draft:{...existed[i]!.draft,files:original!.draft.files}});continue;}
+        const r=this.savedDrafts.prepare(id,conv,owner!,original!.draft,original!.revision===current.revision?revision:"");
+        prepared.push(id);records.push({...original!,revision:r.revision,durable:id});
+      }
+    }catch(e){release();throw e;}
+    try{this.changeDraft(conv,next,false,revision,true);}
+    catch(e){let intact=false;try{intact=this.savedDrafts.read(conv,owner!).revision===current.revision;}catch{}if(intact)release();else if(prepared.length)this.toast("Send was not submitted. Its original draft recovery remains saved.","error");throw e;}
+    return records;
   }
+  clearSendDraft(conv:string,id:string,original:PendingSendDraft|undefined,next:Draft):PendingSendDraft {return this.clearSendDrafts(conv,[{id,original}],next)[0];}
 
   private restoreSendDraft(conv: string, captured: PendingSendDraft): boolean {
     const me = this.state.overview?.me,owner=this.draftOwner();

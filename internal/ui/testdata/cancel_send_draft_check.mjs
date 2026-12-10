@@ -250,6 +250,13 @@ await check('an ask of two agents keeps one original for each',async()=>{
     r.stored();assert.equal(saved(w).length,0);
   }finally{r?.stop();await w.stop();}
 });
+await check('Cancel on a multi-agent ask restores its draft over the shared clear revision',async()=>{
+  const w=await world({text:'Ask both'},'daemon',false,{pids:[agentA,agentB],expectedPosts:2});let r;try{
+    r=await w.restart();assert.equal(saved(w).length,2);
+    await r.queued()._discard();assert.equal(r.store.draft(conv).text,'Ask both');
+    assert.equal(saved(w).length,1);
+  }finally{r?.stop();await w.stop();}
+});
 await check('a slow ask holds back only a later ask of the same agent',async()=>{
   const {pendingSends}=await import(new URL('static/optimistic.mjs',root));
   const sends=pendingSends({workspace:{id:'order'}}),order=[],at=new Date().toISOString();
