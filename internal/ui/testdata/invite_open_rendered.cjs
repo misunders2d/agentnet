@@ -9,17 +9,20 @@ import {InviteSheet} from './src/features/InviteSheet';
 const root=document.getElementById('root'),app=document.getElementById('app'),portals=document.getElementById('portals'),mode=new URL(location).searchParams.get('mode');
 const overview={seq:1,version:'fixture',role:'person',agents:true,groups:true,persons:true,me:{address:'self/laptop'},person:{person:'self',label:'Fixture owner',state:'self',address:'self/laptop',devices:[]},people:[],dms:[],threads:[],needs_you:[]};
 const thread={id:'fixture-group',kind:'group',title:'Fixture group',role:'member',members:[{...overview.person,admin:true}],peer:{label:'Fixture group'},messages:[],agents:[],guests:[],topics:[]};
-const f=window.fixture={reads:[],writes:[],opened:false};
+if(mode==='lists'){const peer={person:'peer',label:'Peer person',state:'pinned',address:'peer/pc',devices:[{address:'peer/pc'}]};overview.people=[peer];overview.agent_devices=['peer/pc'];thread.messages=[{id:'1'.repeat(32),lid:'1'.repeat(32),kind:'message',body:'Earlier words',at:new Date().toISOString(),dir:'out',from:'self/laptop'}]}
+const f=window.fixture={refs:[],reads:[],writes:[],opened:false};
 const host={platform:'daemon',workspace:{id:'invite-open',state:'enrolled'},listen(){return()=>{}},async api(p,b){
  if(p.startsWith('/api/overview'))return structuredClone(overview);
+ if(p.includes('group_refs=1')){f.refs.push(p);const d=structuredClone(thread);for(const m of d.messages)m.group_ref={id:m.id};if(mode==='lists')await new Promise(r=>f.releaseRefs=r);return d}
+ if(p.startsWith('/api/dm/guest/check'))return {ready:true};
  if(f.opened&&(p.startsWith('/api/dm?')||p.startsWith('/api/agents')))return new Promise((resolve,reject)=>f.reads.push({p,resolve,reject}));
  if(p.startsWith('/api/agents'))return {agents:[]};
  if(b){f.writes.push(p);throw Error('Unexpected fixture mutation '+p)}return {};
 }};
 const store=new Store(host);f.store=store;
-f.finish=(index,fail=false)=>{const r=f.reads[index];if(fail)r.reject(Error('Invented chat read refusal'));else r.resolve(r.p.startsWith('/api/dm?')?structuredClone(thread):{local:true,agents:[]})};
+f.finish=(index,fail=false)=>{const r=f.reads[index];if(r.p.startsWith('/api/dm?')&&!r.p.includes('group_refs=0'))throw Error('chat read asked for group refs');if(fail)r.reject(Error('Invented chat read refusal'));else r.resolve(r.p.startsWith('/api/dm?')?structuredClone(thread):{local:true,agents:mode==='lists'?[{enabled:true,record:{id:'a'.repeat(32),host:'self/laptop',harness:'claude',label:'Helper'},responder:{ready:true}}]:[]})};
 function App(){return <><textarea aria-label="Unrelated draft"/><button onClick={()=>{f.opened=true;store.openInvite(thread.id)}}>Open invitation</button><InviteSheet/></>}
-await store.start();if(mode==='cached')store.set({dm:thread});createRoot(app).render(<OwnedContext.Provider value={{root,app,portals}}><StoreContext.Provider value={store}><App/></StoreContext.Provider></OwnedContext.Provider>);
+await store.start();if(mode!=='fetch')store.set({dm:thread});createRoot(app).render(<OwnedContext.Provider value={{root,app,portals}}><StoreContext.Provider value={store}><App/></StoreContext.Provider></OwnedContext.Provider>);
 `;
 const aliases={'optimistic.mjs':'static/optimistic.mjs','pictures.mjs':'static/pictures.mjs','person-topics.mjs':'skins/shared/person-topics.mjs','reaction-preferences.mjs':'skins/shared/reaction-preferences.mjs','collective-mentions.mjs':'skins/shared/collective-mentions.mjs','drive-space.mjs':'skins/shared/drivespace.mjs','drive-setup.mjs':'skins/shared/drivespace-setup.mjs'};
 fs.cpSync(path.join(web,'src'),path.join(work,'src'),{recursive:true});
@@ -50,6 +53,13 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
   await dialog.getByRole('searchbox',{name:'Search people and agents'}).waitFor();await dialog.getByText('Looking for agents…',{exact:true}).waitFor({state:'hidden'});assert.equal(await dialog.getByRole('searchbox',{name:'Search people and agents'}).inputValue(),'');await capture(page,mode+'-ready-'+width);
   await dialog.getByRole('button',{name:'Close',exact:true}).click();assert.equal(await page.getByRole('textbox',{name:'Unrelated draft'}).inputValue(),'Still editable');assert.deepEqual(await page.evaluate(()=>fixture.writes),[]);assert.deepEqual(errors,[]);reports.push({width,mode,...frame});await page.close();
  }
+ // Each agent list shows as it arrives, and only the sheet's own read asks which messages an invitation can carry.
+ {const page=await browser.newPage({viewport:{width:1440,height:960}}),errors=[];page.on('pageerror',e=>errors.push(String(e)));page.setDefaultTimeout(5000);await page.goto('http://127.0.0.1:'+server.address().port+'/?mode=lists');
+  await page.getByRole('button',{name:'Open invitation',exact:true}).click();await page.waitForFunction(()=>fixture.reads.length===2&&fixture.refs.length===1);const dialog=page.getByRole('dialog',{name:'Bring someone in',exact:true}),looking=dialog.getByText('Looking for agents…',{exact:true}),checking=dialog.getByText('Checking which messages can be shared…',{exact:true});
+  const local=await page.evaluate(()=>fixture.reads.findIndex(r=>!r.p.includes('host=')));await page.evaluate(n=>fixture.finish(n),local);await dialog.getByText('Helper · Claude').first().waitFor();assert.equal(await looking.count(),1,'one list still loads');
+  await page.evaluate(n=>fixture.finish(n,true),1-local);await looking.waitFor({state:'hidden'});assert.equal(await dialog.getByText('Helper · Claude').count(),1,'an unreachable device takes nothing away');
+  await dialog.getByText('Peer person').first().click();await checking.waitFor();const bring=dialog.getByRole('button',{name:/Peer person/}).last();assert(await bring.isDisabled(),'no invitation before its history is known');
+  await page.evaluate(()=>fixture.releaseRefs());await checking.waitFor({state:'hidden'});await dialog.getByText(/Shares 1 earlier message/).waitFor();assert(await bring.isEnabled());assert.deepEqual(errors,[]);await page.close();}
  console.log(JSON.stringify({ok:true,reports,scope:'trusted opening of actual InviteSheet, first-frame destination before catalog/history preparation, held reads/failure/retry/Close/reopen/late results and preserved unrelated draft; synthetic native host'}));
  }finally{await browser?.close();await new Promise(r=>server.close(r));fs.rmSync(work,{recursive:true,force:true})}
 })().catch(e=>{console.error(e.stack);process.exitCode=1});

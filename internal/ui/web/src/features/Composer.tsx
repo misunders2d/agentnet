@@ -534,7 +534,12 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         // One lookup, taken once the plans stand; each request stages its own copy.
         const previewWait = takePreview(decode(captured.text).text, captured.files || []);
         plans.forEach((plan, index) => { plan.previewWait = previewWait?.then(p => p && (index === 0 ? p : { file: p.file })); });
-        clearSent(conv, captured, captured.files || []);
+        // Each target's original is kept until its own request is stored.
+        const original = store.captureOriginalDraft(conv, captured);
+        try {
+          if (!original) clearSent(conv, captured, captured.files || []);
+          else for (const { id, d } of plans) store.sends.rememberDraft(id, conv, clearSent(conv, captured, captured.files || [], { id, original: { ...original, draft: { ...original.draft, agent: d.agent } } })!);
+        } catch(e) { setNotice({conv,text:errorText(e)}); return; }
         if (captured.newTopic) store.setDraft(conv, { ...store.draft(conv), newTopic: false, topic });
         await Promise.all(plans.map(plan => send(plan)));
         releaseFiles(captured.files || []);
@@ -556,7 +561,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     // Allocate the optional topic before yielding so a second send keeps it.
     const d = here && captured.newTopic ? { ...captured, topic: captured.topic && retry ? captured.topic : sendID() } : captured;
     const id = retry?.id || sendID(), group = retry?.group, selectedView = store.get().open;
-    const retain = !retry && !!here && to.kind === "conversation" && !followup;
+    const retain = !retry && !!here && (to.kind === "conversation" || to.kind === "agent") && !followup;
     const original = retain ? store.captureOriginalDraft(c,captured) : undefined;
     let recovery = original;
     const was = decode(d.text);
@@ -585,6 +590,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     const previewWait = retry ? retry.previewWait : here && to.kind !== "answer" ? takePreview(body, sent) : undefined;
     let preview = retry?.preview;
     store.sends.begin(c, { id, ...(here ? { lid: id, origin: "ui", send_group: group, send_group_author: store.get().overview?.me.fingerprint, pid: to.kind === "agent" ? to.pid : "" } : { author: { label: "You", about: "" }, to: device?.peer }),
+      // An ask in a topic it may be starting still goes before what follows there.
+      _ask: to.kind === "agent" && !followup && (!d.topic || !!here?.topics?.some(t => t.id === d.topic)),
       _topic: !!d.newTopic, topic: d.topic, dir: "out", from: store.get().overview?.me.address || "", kind: followup?.kind || (to.kind === "answer" ? "answer" : here && to.kind !== "agent" || to.kind === "device" && !to.ask ? "message" : "question"), body, at,
       reply_to: d.replyTo, quote: d.replyTo, attachments: sent.map(f => ({ name: f.name, size: f.size, openable: false })), files: sent.map(f => ({ name: f.name, size: f.size, openable: false })) },
       () => { store.sends.remove(id); void send({ id, c, d, to, here, device, fanout:retry?.fanout, group, at, followup, preview }); },
@@ -621,7 +628,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       if (d.replyTo && !messageOf(d.replyTo, words, here, device)) throw Error("The message you were replying to is unavailable. Choose another message or cancel the reply.");
       const reply = d.replyTo;
       let r: T.Sent | undefined;
-      const previewStage = preview?.stage as string | undefined;
+      const previewStage = preview?.stage as string | undefined, since = store.changeSeq;
       if (preview) preview.stage = undefined; // a send consumes the local stage
       try {
         if (to.kind === "answer") announce((await store.api.act({ do: "reply", id: to.id, send_id: id, body })).note || "Answer sent.");
@@ -655,7 +662,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       else if (followup) store.toast(followup.attempt === 0 ? "Reply queued in the original request context." : "Steering sent. Waiting for native acceptance on the current work.");
       else if (r.state === "waiting") store.toast("Kept here, not sent yet: " + (r.detail || "they can’t receive messages right now."));
       else if (r.state === "receiver_waiting" && r.detail) store.toast(r.detail);
-      void store.refetch();
+      // A change already announced since is this send's own, or comes before it.
+      void store.refetch(false, store.changeSeq === since ? undefined : store.changeSeq);
     } catch (e) {
       if (!store.sends.has(id)) return; // a pushed durable turn already proves this save
       // Only an answer refusing it is definite. No answer may mean it was kept:

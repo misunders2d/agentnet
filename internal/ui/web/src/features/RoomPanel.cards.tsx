@@ -24,8 +24,11 @@ function GuestAvatar({ g, size, mood, past }: { g: Guest; size: 32 | 40; mood?: 
 // The agent's own dismissal, while it runs; other cards stay usable.
 const useDismissing = (g: Guest) => useStore(useApp(), s => g.kind === "agent" && !!s.agentDismissals?.[g.pid]);
 
+/** busyWith: what of g the room is doing now (useRoomAction's "accept <key>"), or "". */
+export const busyWith = (busy: string, g: Guest) => busy.endsWith(" " + g.key) ? busy.slice(0, -g.key.length - 1) : "";
+
 /** PendingCard: an invitation that waits for its host (or for the invited person). */
-export function PendingCard({ g, t, busy, onAct }: { g: Guest; t: T.DMThread; busy: boolean; onAct: Act }) {
+export function PendingCard({ g, t, busy, onAct }: { g: Guest; t: T.DMThread; busy: string; onAct: Act }) {
   const [seeing, setSeeing] = useState(false);
   const mine = g.can.decide;
   const store = useApp(), me = useStore(store, s => s.overview?.person?.label), dismissing = useDismissing(g);
@@ -57,11 +60,11 @@ export function PendingCard({ g, t, busy, onAct }: { g: Guest; t: T.DMThread; bu
         </p>
       )}
       <div className="mt-2.5 flex flex-wrap gap-2">
-        {mine && <Button size="sm" variant="act" disabled={busy} onClick={() => onAct(g, "accept")}>{g.kind === "agent" ? "Let it join" : "Join"}</Button>}
-        {mine && <Button size="sm" disabled={busy} onClick={() => onAct(g, "decline")}>Decline</Button>}
+        {mine && <Button size="sm" variant="act" disabled={!!busy} onClick={() => onAct(g, "accept")}>{busy === "accept" ? g.kind === "agent" ? "Letting it join…" : "Joining…" : g.kind === "agent" ? "Let it join" : "Join"}</Button>}
+        {mine && <Button size="sm" disabled={!!busy} onClick={() => onAct(g, "decline")}>{busy === "decline" ? "Declining…" : "Decline"}</Button>}
         <Button size="sm" variant="ghost" icon={<IconEye size={18} />} onClick={() => setSeeing(true)}>{g.kind === "agent" ? "What it would see" : g.hostHere ? "What you’d see" : "What " + g.name + " would see"}</Button>
         {waiting.length>0 && <AskUpdate t={t} pid={g.pid} />}
-        {!mine && (g.can.dismiss || g.can.end) && <Button size="sm" variant="ghost" disabled={busy || dismissing} onClick={() => onAct(g, "cancel")}>{dismissing ? "Cancelling…" : "Cancel invite"}</Button>}
+        {!mine && (g.can.dismiss || g.can.end) && <Button size="sm" variant="ghost" disabled={!!busy || dismissing} onClick={() => onAct(g, "cancel")}>{busy || dismissing ? "Cancelling…" : "Cancel invite"}</Button>}
       </div>
       <WhatTheySaw t={t} g={g} open={seeing} onOpenChange={setSeeing} pending />
     </article>

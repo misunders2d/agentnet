@@ -54,8 +54,8 @@ async function world(draft={text:' Original E\n'},platform='android',holdAdmissi
       if(path.startsWith('/api/overview'))return {version:'fixture',me,groups:true,dms:[],threads:[],people:[]};
       if(path.startsWith('/api/dm?'))return view(new URL('https://fixture'+path).searchParams.get('id'));
       if(path.startsWith('/api/agents'))return {agents:[]};
-      if(path==='/api/dm/send') {
-        posts.push({...body});if(config.failPosts>0){config.failPosts--;throw Object.assign(Error('relay unavailable'),{status:503});}rows=[{id:body.id,lid:body.id,dir:'out',from:me.address,kind:'message',body:body.body,at:new Date().toISOString(),
+      if(path==='/api/dm/send'||path==='/api/dm/agent/ask') {
+        posts.push({...body});if(config.failPosts>0){config.failPosts--;throw Object.assign(Error('relay unavailable'),{status:503});}rows=[...rows.filter(m=>m.id!==body.id),{id:body.id,lid:body.id,dir:'out',from:me.address,kind:body.kind||'message',pid:body.pid||'',body:body.body,at:new Date().toISOString(),
           state:'queued',queued_send:{state:'pending',rev:1},topic:body.topic,reply_to:body.reply_to,
           attachments:(draft.files||[]).map(f=>({name:f.name,size:f.size}))}];
         entered.release();if(admission)await admission.promise;
@@ -82,8 +82,8 @@ async function world(draft={text:' Original E\n'},platform='android',holdAdmissi
     }};
   const store=new Store(host);await store.start();await store.open({kind:'dm',id:conv});store.setDraft(conv,draft);
   const env={...composerQuoteEnv(),store,conv,dm:view(conv),thread:undefined,ready:true,overview:store.get().overview,names:{},words:{},
-    target:{kind:'conversation'},latest:()=>store.draft(conv),androidPreparing:{current:new Set()},EMPTY:{text:''},visible:{current:conv},
-    decode,encode,agentTargets,guestAuthor,selectedTargetFollowup:()=>undefined,selectedPIDs:[],takePreview:()=>undefined,youtubeDraft:undefined,youtube:{take:()=>undefined,takeShown:()=>undefined},youtubeLinks:()=>new Set(),messageOf:()=>({id:reply}),
+    target:config.target||{kind:'conversation'},participants:()=>[],scopeMatches:()=>true,selectedFollowup:()=>undefined,latest:()=>store.draft(conv),androidPreparing:{current:new Set()},EMPTY:{text:''},visible:{current:conv},
+    decode,encode,agentTargets,guestAuthor,selectedTargetFollowup:()=>undefined,selectedPIDs:config.pids||[],takePreview:()=>undefined,youtubeDraft:undefined,youtube:{take:()=>undefined,takeShown:()=>undefined},youtubeLinks:()=>new Set(),messageOf:()=>({id:reply}),
     sendID:()=> (++serial).toString(16).padStart(32,'0'),localStorage,savedStorage:()=>localStorage,URL,
     ...journal,setBusy:()=>{},setNotice:v=>notices.push(v),typing:{stop(){}},announce:()=>{},errorText:e=>e.message};
   for(const name of ['clearSent','keepStaged','forgetStaged'])env[name]=runInNewContext('('+action(name)+')',env);
@@ -232,11 +232,43 @@ await check('B7 restart with attachment recovery: Cancel holds the message, file
   }finally{r?.stop();await w.stop();}
 });
 
+const agentA='1'.repeat(32),agentB='2'.repeat(32),saved=w=>[...storage.keys()].filter(k=>k.startsWith('agentnet.messenger.drafts.'+w.host.workspace.id+'.send-recovery.v1.'));
+await check('an ask keeps its original across a reload, until that ask is stored',async()=>{
+  const w=await world({text:'Ask it',agent:agentA},'daemon',false,{target:{kind:'agent',pid:agentA}});let r;try{
+    assert.equal(w.posts[0].pid,agentA);assert.equal(w.store.draft(conv).text,'');assert.equal(saved(w).length,1,'kept as for a message');
+    r=await w.restart();assert.deepEqual(saved(w),['agentnet.messenger.drafts.'+w.host.workspace.id+'.send-recovery.v1.'+w.posts[0].id]);
+    await r.queued()._discard();assert.equal(r.store.draft(conv).text,'Ask it','Cancel gives the ask back');assert.equal(r.store.draft(conv).agent,agentA,'to the same agent');
+  }finally{r?.stop();await w.stop();}
+  const v=await world({text:'Ask it',agent:agentA},'daemon',false,{target:{kind:'agent',pid:agentA}});let t;try{
+    t=await v.restart();t.stored();assert.equal(saved(v).length,0,'a stored ask lets its original go');
+  }finally{t?.stop();await v.stop();}
+});
+await check('an ask of two agents keeps one original for each',async()=>{
+  const w=await world({text:'Ask both'},'daemon',false,{pids:[agentA,agentB],expectedPosts:2});let r;try{
+    assert.deepEqual(w.posts.map(p=>p.pid).sort(),[agentA,agentB]);assert.equal(w.store.draft(conv).text,'');
+    r=await w.restart();assert.equal(saved(w).length,2);
+    r.stored();assert.equal(saved(w).length,0);
+  }finally{r?.stop();await w.stop();}
+});
+await check('a slow ask holds back only a later ask of the same agent',async()=>{
+  const {pendingSends}=await import(new URL('static/optimistic.mjs',root));
+  const sends=pendingSends({workspace:{id:'order'}}),order=[],at=new Date().toISOString();
+  const begin=(id,m={})=>{sends.begin(conv,{id,at,...m});void sends.ready(id).then(()=>order.push(id));};
+  begin('first');begin('ask-a',{_ask:true,pid:agentA});await turn();assert.deepEqual(order,['first'],'an ask waits for the message before it');
+  sends.finish('first',{state:'queued'});await turn();assert.deepEqual(order,['first','ask-a']);
+  begin('after');begin('ask-b',{_ask:true,pid:agentB});begin('ask-a2',{_ask:true,pid:agentA});await turn();
+  assert.deepEqual(order,['first','ask-a','after'],'a message passes the slow ask; what follows it waits for that message');
+  sends.finish('after',{state:'queued'});await turn();assert.deepEqual(order,['first','ask-a','after','ask-b'],'another agent is not held either');
+  sends.finish('ask-a',{state:'queued'});await turn();assert.equal(order.at(-1),'ask-a2','the same agent gets its asks in order');
+  begin('plain');begin('steer',{pid:agentA});await turn();assert.equal(order.at(-1),'plain');begin('last');await turn();
+  assert.equal(order.at(-1),'plain','a request that is not a plain ask still holds the order');
+});
+
 for(const text of ['other-window draft',' Original E\n',''])await check('other-window durable edit '+JSON.stringify(text)+' wins stale Cancel',async()=>{
   const w=await world();let otherStore;try{
     const host={...w.host,workspaces:{...w.host.workspaces,state:()=>({})}};
     otherStore=new Store(host);await otherStore.start();await otherStore.open({kind:'dm',id:conv});otherStore.setDraft(conv,{text});
-    await w.queued()._discard();assert.equal(otherStore.draft(conv).text,text);
+    await w.queued()._discard();assert.equal(otherStore.draft(conv).text,text);otherStore.savedDrafts.flush(); // typing's copy for older versions
     assert.equal(JSON.parse(localStorage.getItem('agentnet.messenger.drafts.'+w.host.workspace.id))[conv].text,text,'stale restore never writes base draft');
   }finally{otherStore?.stop();await w.stop();}
 });

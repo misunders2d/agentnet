@@ -110,10 +110,12 @@ export function pendingSends(host, changed = () => {}, restoreDraft, captureQueu
   return {
     begin(key, message, retry, draft) {
       const m = { ...message, _local: true, _retry: retry, state: 'queued', delivery: 'queued', state_text: 'Sending…', can: [], actions: [], copies: [], reactions: [] };
-      const previous = rows(key).at(-1);
+      // Each send waits for those before it to be stored, so their order holds;
+      // a slow ask (_ask) holds back only a later ask of the same agent.
+      const before = rows(key).filter(x => !x.m._ask || m._ask && x.m.pid === m.pid).map(x => x.stored);
       let saved; const stored = new Promise(resolve => { saved = resolve; });
       if (draft) drafts.set(m.id, {key, value: draft});
-      ledger.set(m.id, {key, m, ready: previous?.stored || Promise.resolve(), stored, saved}); notify(); return m.id;
+      ledger.set(m.id, {key, m, ready: Promise.all(before), stored, saved}); notify(); return m.id;
     },
     has: id => ledger.has(id),
     move(id, key) { const x = ledger.get(id); if (x) { x.key = key; notify(); } },

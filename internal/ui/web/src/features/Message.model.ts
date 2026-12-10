@@ -198,6 +198,9 @@ function msgIndex(all: AnyMsg[]): MsgIndex {
   return ix;
 }
 
+/** Whether an agent in the chat answered request m with a message of its own. */
+export const agentReplied = (m: T.DMMessage, all: AnyMsg[]) => [m.id, m.lid].some((id) => id && msgIndex(all).replies.get(id)?.some((r) => isReply(r) && !isThreadMsg(r) && !!r.pid));
+
 /** A stored reply from this request's exact executor. A final reply takes
  * precedence over a clarification. A quotation is inert. */
 export function answerTo(m: AnyMsg, all: AnyMsg[], ctx?: Pick<Ctx, "overview">) {

@@ -73,16 +73,18 @@ function OpenView({ open }: { open: NonNullable<Open> }) {
     ? groupPending ? {...view, frozen: "Updating verified group details. Sending is paused until verification finishes."} as T.DMThread : view as T.DMThread
     : null, [open.kind, open.id, view, groupPending]);
   const th = open.kind === "thread" && view ? view as T.Thread : null;
-  const ctxWith = (o: T.Overview | null): Ctx => ({
-    conv: t?.id ?? th?.id ?? open.id, dm: t, thread: th, overview: o, names, // the Composer's draft key
+  const ctxWith = (o: T.Overview | null, dm = t, thread = th): Ctx => ({
+    conv: t?.id ?? th?.id ?? open.id, dm, thread, overview: o, names, // the Composer's draft key
     canReply: t ? !t.frozen : th ? !th.key?.pending : false,
   });
   const ctx = useMemo(() => ctxWith(overview), [open.id, t, th, overview, names]);
   // A blocked person's direct chat shows Unblock in the composer's place.
   const blockedPeer = t && t.kind !== "group" && t.peer.person && t.peer.person !== overview?.person?.person ? t.peer : undefined;
   const blocked = useBlocked(blockedPeer?.person);
-  // The timeline's messages see the overview only through the fields they read.
-  const msgCtx = useMemo(() => ctxWith(msgOverview), [open.id, t, th, msgOverview, names]);
+  // The timeline's messages see the overview only through the fields they read,
+  // and their chat again only when more than its seq changed.
+  const msgDM = useCtxView(t), msgThread = useCtxView(th);
+  const msgCtx = useMemo(() => ctxWith(msgOverview, msgDM, msgThread), [open.id, msgDM, msgThread, msgOverview, names]);
   const hs = useMemo(() => helpers(ctx, (fn) => store.run(fn)), [ctx]);
   const canInvite = !!t && !t.frozen && (!t.role || t.role === "member");
   const topic = useStore(store, s => s.drafts[open.id]?.topic);
@@ -239,4 +241,14 @@ export function useCtxOverview(o: T.Overview | null): T.Overview | null {
   const key = o ? JSON.stringify(ctxFields(o)) : "";
   if (!kept.current || kept.current.key !== key || !o !== !kept.current.o) kept.current = { key, o };
   return kept.current.o;
+}
+
+// Every refresh of the open chat carries a new seq; the store keeps each part
+// that did not change (structural.ts), so a view that differs only in seq is
+// the same chat to its messages.
+export function useCtxView<V extends object | null>(v: V): V {
+  const kept = useRef(v);
+  const was = kept.current as Record<string, unknown> | null, now = v as Record<string, unknown> | null;
+  if (!was || !now || Object.keys({ ...was, ...now }).some((k) => k !== "seq" && was[k] !== now[k])) kept.current = v;
+  return kept.current;
 }

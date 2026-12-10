@@ -42,9 +42,9 @@
     --an-title-stripe: color-mix(in srgb, var(--an-act) 35%, transparent);
   }
   .an-app { height: 100%; }
-  /* Short headings balance their lines; prose avoids a lone last word. */
+  /* Short headings balance their lines. Prose must not use the pretty wrap:
+     it aborts WebKitGTK 2.50 (WebKit bug 306377), taking the app with it. */
   :where(h1, h2, h3) { text-wrap: balance; }
-  :where(p, [data-part=bubble]) { text-wrap: pretty; }
   :focus-visible { outline: 3px solid var(--an-agent-ink); outline-offset: 2px; border-radius: 6px; }
   ::selection { background: var(--an-act); color: var(--an-act-ink); }
   button, [role=button] { cursor: pointer; }

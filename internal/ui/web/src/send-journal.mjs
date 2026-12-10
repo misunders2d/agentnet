@@ -216,6 +216,22 @@ export function savedSendDrafts(storage, draftsKey) {
   const repair = own => {try{project(own);}catch{ /* reported by the caller's error */ }};
   // The map is only a mirror: rebuild it once more before reporting it unverified.
   const mirror = own => {try{project(own);}catch(e){try{project(own);}catch{throw Error("This draft is saved here, but older versions may still show an earlier copy. "+e.message);}}};
+  // Typing saves its record at once; the mirror, which reads every saved draft,
+  // follows when it pauses (write's `later`), or at flush or leaving the page.
+  let due;
+  const cancelDue = () => {
+    if(!due)return;
+    clearTimeout(due.timer);
+    globalThis.removeEventListener?.("pagehide",flush);globalThis.document?.removeEventListener("visibilitychange",hidden);
+    const was=due;due=undefined;return was;
+  };
+  const flush = () => {const was=cancelDue();if(was)try{mirror(was.conv);}catch(e){was.later(e);}};
+  const hidden = () => {if(document.visibilityState==="hidden")flush();};
+  const mirrorLater = (conv,later) => {
+    cancelDue();
+    due={conv,later,timer:setTimeout(flush,250)};
+    globalThis.addEventListener?.("pagehide",flush);globalThis.document?.addEventListener("visibilitychange",hidden);
+  };
   const validRecord = r => r && r.version===1 && /^[a-f0-9]{32}$/.test(r.id) && typeof r.conversation==="string" &&
     validOwner(r.owner) && validDraft(r.draft) && Object.keys(r.draft).every(k=>draftFields.includes(k)) && typeof r.revision==="string" && typeof r.hadFiles==="boolean";
   const pending = id => {
@@ -235,14 +251,19 @@ export function savedSendDrafts(storage, draftsKey) {
       if(!olderWroteLast(values))for(const conv of keysWith(recordPrefix))convs.add(conv);
       return Object.fromEntries([...convs].map(conv=>[conv,read(conv,owner)]));
     },
-    write(conv,draft,revision=token()) {
+    // `later` (told of a mirror that failed then) lets the mirror wait.
+    write(conv,draft,revision=token(),later) {
       if(!validDraft(draft))throw Error("Cannot save an incomplete draft.");
-      const values=map(); // a damaged map is kept, never replaced
+      if(due && due.conv!==conv)flush();
+      let values=map(); // a damaged map is kept, never replaced
       // An older version wrote the map last: adopt its edits and deletions into
       // the map first, so this record can never later look superseded by them.
-      if(olderWroteLast(values))project();
+      if(olderWroteLast(values)){project();values=map();}
       storage.setItem(recordKey(conv),JSON.stringify({...scalarDraft(draft),[revisionField]:revision,[writeField]:token()}));
-      mirror(conv);
+      // Only a map already holding this chat's revision leaves its record in
+      // charge; before that it must learn of the record now.
+      if(later && typeof values[conv]?.[revisionField]==="string")mirrorLater(conv,later);
+      else{cancelDue();mirror(conv);}
       // A restoration bound to an earlier revision stays inert; it is never removed here.
       return revision;
     },
@@ -302,6 +323,7 @@ export function savedSendDrafts(storage, draftsKey) {
     },
     releaseReplaced(conv, revision) { storage.removeItem(replacedPrefix + conv + "." + revision); },
     nextRevision:token,
+    flush,
     // Called for another tab's storage change: true once an older version's
     // whole-map write is seen while this page runs.
     olderWriterSeen() {
