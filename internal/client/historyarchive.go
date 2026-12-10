@@ -177,7 +177,7 @@ func (a *Agent) archiveStep(ctx context.Context) (more bool, err error) {
 		if changed, e := result.RowsAffected(); e != nil || changed != 1 {
 			return false, fmt.Errorf("archive upload transition changed %d rows: %v", changed, e)
 		}
-		a.NoteChange()
+		a.noteStoredChange()
 		a.kickNow()
 		more = true
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -774,7 +774,7 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	a.NoteChange()
+	a.noteStoredChange()
 	// Final admissions and cursor are durable. The small completed descriptor
 	// remains for idempotent duplicate ACKs; the duplicate chunk can be released.
 	if err = os.Remove(a.downloadPath(f.BlobID)); err != nil && !errors.Is(err, os.ErrNotExist) {

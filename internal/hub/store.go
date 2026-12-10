@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
@@ -224,14 +225,17 @@ var (
 	errBlobBusy         = errors.New("upload is being reclaimed; retry later")
 )
 
-type store struct{ db *sql.DB }
+type store struct {
+	db           *sql.DB
+	noncesPruned atomic.Int64 // unix time useNonce last deleted expired nonces
+}
 
 func openStore(path string) (*store, error) {
 	db, err := sqlitedb.Open(path, schema)
 	if err != nil {
 		return nil, err
 	}
-	return &store{db}, nil
+	return &store{db: db}, nil
 }
 
 type agent struct {
@@ -523,6 +527,8 @@ func (s *store) revoke(address string, from ...string) error {
 	return tx.Commit()
 }
 
+const noncePruneEvery = 60 // seconds
+
 // useNonce records a request nonce and reports false if it was already seen.
 //
 // Every signed request writes its nonce before anything else, on the store's
@@ -531,6 +537,9 @@ func (s *store) revoke(address string, from ...string) error {
 // their own sync (WAL synchronous=NORMAL): the next durable Hub write syncs
 // the log and them with it, and a process crash or restart keeps them. All
 // other writes stay FULL; the connection never returns to the pool otherwise.
+//
+// Expired nonces go at most once every noncePruneEvery: the delete scans the
+// whole table. One kept longer only refuses its replay longer.
 func (s *store) useNonce(agent, nonce string, now time.Time) (fresh bool, err error) {
 	ctx := context.Background()
 	conn, err := s.db.Conn(ctx)
@@ -547,9 +556,12 @@ func (s *store) useNonce(agent, nonce string, now time.Time) (fresh bool, err er
 			fresh, err = false, e
 		}
 	}()
-	cutoff := now.Add(-2 * protocol.ClockSkew).Unix()
-	if _, err := conn.ExecContext(ctx, `DELETE FROM nonces WHERE seen_at < ?`, cutoff); err != nil {
-		return false, err
+	if now.Unix()-s.noncesPruned.Load() >= noncePruneEvery {
+		cutoff := now.Add(-2 * protocol.ClockSkew).Unix()
+		if _, err := conn.ExecContext(ctx, `DELETE FROM nonces WHERE seen_at < ?`, cutoff); err != nil {
+			return false, err
+		}
+		s.noncesPruned.Store(now.Unix())
 	}
 	res, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO nonces(agent, nonce, seen_at) VALUES(?, ?, ?)`, agent, nonce, now.Unix())
 	if err != nil {

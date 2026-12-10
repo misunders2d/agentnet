@@ -211,7 +211,7 @@ func (a *Agent) UndoTopicOrganization(ctx context.Context, request TopicOrganiza
 	if err = batch.commit(a); err != nil {
 		return nil, err
 	}
-	a.NoteChange()
+	a.noteStoredChange()
 	a.postOutboxBackground()
 	return results, nil
 }

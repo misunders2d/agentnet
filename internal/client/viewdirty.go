@@ -263,11 +263,19 @@ var ViewCoverSchema = func() string {
 }()
 
 // ViewKeysScoped reports whether every table a view reads names its scope in
-// view_dirty: then a change's keys say which views moved.
+// view_dirty: then a change's keys say which views moved. The schema step that
+// scopes them is never undone, so yes is kept and only no is asked again.
 func (a *Agent) ViewKeysScoped() bool {
+	if a.store.viewScoped.Load() {
+		return true
+	}
 	var n int
 	err := a.store.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'view\_cover\_%' ESCAPE '\'`).Scan(&n)
-	return err == nil && n == 3*len(viewCover)
+	if err != nil || n != 3*len(viewCover) {
+		return false
+	}
+	a.store.viewScoped.Store(true)
+	return true
 }
 
 // ChatViewMark is what conv's view depends on in view_dirty: its own and its
