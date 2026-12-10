@@ -4288,7 +4288,7 @@ export class Engine {
     const stop = await this.gate(c);
     if (stop.why) throw stopCause(new Error(stop.why), stop.peer?.state === "conflict" ? "identity" : "");
     // Fresh evidence first: newer steps of both persons decide the devices.
-    await Promise.all([await this.store.get("persons", c.peer), this.me].map((p) => this.refreshPerson(p).catch(() => {}))); // a failure: kept as pinned; its profile is read below
+    await this.refreshPeople([await this.store.get("persons", c.peer), this.me], () => {}); // a failure: kept as pinned; its profile is read below
     const { why: again, peer } = await this.gate(c);
     if (again) throw stopCause(new Error(again), peer?.state === "conflict" ? "identity" : "");
     const me = this.me;
@@ -4366,14 +4366,14 @@ export class Engine {
     return { id: recs[0].id, lid, state: least.state, detail: least.detail, copies: recs.map((r) => ({ id: r.id, to: r.to, state: r.state, detail: r.detail })) };
   }
 
-  async post(rec) {
+  async post(rec, { gateOnly = false } = {}) {
     if (this.closing) return;
     this.posting ??= new Map();
     if (this.posting.has(rec.id)) return this.posting.get(rec.id);
     const run = (async () => {
       const current = await this.store.get("outbox", rec.id);
       if (!current || !["queued", "waiting"].includes(current.state)) return;
-      return this.postStored({ ...current, state: rec.state });
+      return this.postStored({ ...current, state: rec.state }, gateOnly);
     })();
     this.posting.set(rec.id, run);
     try { return await run; } finally { this.posting.delete(rec.id); }
@@ -4485,7 +4485,7 @@ export class Engine {
     if(!ok)throw Object.assign(Error(why),{code:"followup_unsupported"});
   }
 
-  async postStored(rec) {
+  async postStored(rec, gateOnly = false) {
     const requiredCap=wire.steerRequirementBase(rec.required_cap);
     if (rec.state === "receiver_waiting") return;
     try {
@@ -4578,13 +4578,15 @@ export class Engine {
       // the relay holds them. While the server refuses this build, the files
       // of a message it would refuse wait with it (only an answer's or a
       // result's go, as internal/client beforePost): none is sent in vain.
-      if (this.outdated?.refused && (rec.files || []).some((f) => !f.uploaded) && !updateAllowed("POST", "/v1/messages", rec.envelope)) throw new HubError(426, "update_required", this.outdatedText());
-      for (const f of rec.files || []) {
-        if (f.uploaded) continue;
-        await this.uploadBlob(rec.to, f.attachment.blob, f.ct);
-        f.uploaded = true;
-        await this.receiverDeliveryGate(rec); // a deletion during upload cannot restore its stale row
-        if (!await this.receiverOutboxProgress(rec)) return;
+      if (!gateOnly) {
+        if (this.outdated?.refused && (rec.files || []).some((f) => !f.uploaded) && !updateAllowed("POST", "/v1/messages", rec.envelope)) throw new HubError(426, "update_required", this.outdatedText());
+        for (const f of rec.files || []) {
+          if (f.uploaded) continue;
+          await this.uploadBlob(rec.to, f.attachment.blob, f.ct);
+          f.uploaded = true;
+          await this.receiverDeliveryGate(rec); // a deletion during upload cannot restore its stale row
+          if (!await this.receiverOutboxProgress(rec)) return;
+        }
       }
       // Uploads take time: a conflict seen meanwhile (another send's
       // profile read, a message received) stops the handover here, and the
@@ -4612,6 +4614,7 @@ export class Engine {
       if(rec.sub===wire.SubModelSync)await this.modelSyncGate(rec);
       if(rec.sub===wire.SubReadSync)await this.readSyncGate(rec);
       await this.proposalDeliveryGate(rec);
+      if (gateOnly) return;
       if (!await this.startHandover(rec)) return;
       const r = await this.call("POST", "/v1/messages"+(backgroundCopy(rec)?"?lane=sync":""), rec.envelope);
       rec.state = (r && r.state) || "custody";
@@ -4789,7 +4792,7 @@ export class Engine {
 
   async flushOutboxOnce(sync=null) {
     if(sync===null)return Promise.all([this.flushOutboxOnce(false),this.flushOutboxOnce(true)]);
-    const blocked = new Set();
+    const blocked = new Map();
     const attempted=new Set();
     for (;;) {
       // Reselect from durable state after every delivery turn: an interactive
@@ -4799,21 +4802,20 @@ export class Engine {
       const rows=candidates.filter(r=>!attempted.has(r.id)&&backgroundCopy(r)===sync).sort((a,b)=>Number(backgroundCopy(a))-Number(backgroundCopy(b))||(a.send_order ?? a.at)-(b.send_order ?? b.at)||a.id.localeCompare(b.id));
       const rec=rows[0];if(!rec)return;attempted.add(rec.id);
       if (!this.connected || this.closing) return;
-      // FIFO is for readable turns. Auxiliary copies must pass their own
-      // gates without blocking turns or unrelated history/deletion copies.
-      const key = (rec.aside || rec.control || ["history",wire.SubModelSync].includes(rec.sub) ? "aux\0" + rec.id : "turn\0" + (rec.conv || "")) + "\0" + rec.to;
-      // A participation's record or selected excerpt never waits for a turn:
-      // the turn's own gate may refuse it because of that very record (an
-      // ended participation), for good.
-      if (blocked.has(key) && !["event", "excerpt"].includes(rec.sub)) continue;
-      if (rec.state === "receiver_waiting") { blocked.add(key); continue; }
+      // FIFO is for readable turns; participation events/excerpts keep their
+      // own FIFO lane per participation so a blocked turn cannot stall a
+      // dismissal while invite -> scope -> excerpt -> accept -> dismiss stay
+      // ordered per recipient.
+      const key = (rec.aside || rec.control || ["history",wire.SubModelSync].includes(rec.sub) ? "aux\0" + rec.id : ["event", "excerpt"].includes(rec.sub) ? "part\0" + (rec.conv || "") + "\0" + (rec.pid || "") : "turn\0" + (rec.conv || "")) + "\0" + rec.to;
+      if (blocked.has(key) && !(blocked.get(key) === "cap" && rec.state === "queued" && ["event", "excerpt"].includes(rec.sub))) continue;
+      if (rec.state === "receiver_waiting") { blocked.set(key, "hold"); continue; }
       if(sync&&rec.state==="custody"&&rec.lane_demote){await this.demoteSyncCustody(rec);continue;}
       if (rec.state !== "queued" && rec.state !== "waiting") continue;
       // The relay serves a suspended device nothing until it updates: its
       // waiting copies are not re-checked on every ping (no profile reads);
       // the member list naming it current again does. Only its own later
       // copies stay behind it.
-      if (rec.state === "waiting" && this.peerSuspended(rec.to)) { blocked.add(key); continue; }
+      if (rec.state === "waiting" && this.peerSuspended(rec.to)) { blocked.set(key, "hold"); continue; }
       if (rec.v === 1 || !rec.conv) {
         const pin = await this.store.get("pins", rec.to);
         const expected = rec.recipient_fp || rec.fp;
@@ -4823,27 +4825,27 @@ export class Engine {
             await this.receiverOutboxProgress({ ...rec, detail: why });
             this.changed();
           }
-          blocked.add(key); continue;
+          blocked.set(key, "hold"); continue;
         }
         if (rec.sub === wire.SubClear) { // a device chat deletion: held until that own device reads rem3 (clearCopies)
           let ok = false, why2 = "";
-          try { [ok, why2] = await this.ctlSupport(rec.to, pin, wire.CapReminderSyncV3); } catch (e) { blocked.add(key); continue; }
+          try { [ok, why2] = await this.ctlSupport(rec.to, pin, wire.CapReminderSyncV3); } catch (e) { blocked.set(key, "hold"); continue; }
           if (!ok) {
             if (rec.state !== "waiting" || rec.detail !== why2) { await this.receiverOutboxProgress({ ...rec, state: "waiting", detail: why2 }); this.changed(); }
-            blocked.add(key); continue;
+            blocked.set(key, "hold"); continue;
           }
         }
         await this.post({ ...rec, state: "queued", detail: "" });
-        if ((await this.store.get("outbox", rec.id))?.state === "queued") blocked.add(key);
+        if ((await this.store.get("outbox", rec.id))?.state === "queued") blocked.set(key, "hold");
         continue;
       }
       const c = (await this.store.get("convs", rec.conv)) || await this.groupRecord(rec.conv);
       let g;
-      try { g = await this.gate(c, rec); } catch (e) { blocked.add(key); continue; }
+      try { g = await this.gate(c, rec); } catch (e) { blocked.set(key, "hold"); continue; }
       if (!g.why && rec.state === "waiting") {
         let ok = false;
-        try { [ok] = rec.required_cap === wire.CapConvClear ? await this.ctlSupport(rec.to, g.pin, wire.CapConvClear) : await this.supports(rec.to, g.pin); } catch (e) { blocked.add(key); continue; }
-        if (!ok) { blocked.add(key); continue; }
+        try { [ok] = rec.required_cap === wire.CapConvClear ? await this.ctlSupport(rec.to, g.pin, wire.CapConvClear) : await this.supports(rec.to, g.pin); } catch (e) { blocked.set(key, "hold"); continue; }
+        if (!ok) { blocked.set(key, "hold"); continue; }
         g = await this.gate(c, rec);
       }
       if (g.why) {
@@ -4852,10 +4854,12 @@ export class Engine {
           await this.receiverOutboxProgress({ ...rec, ...next });
           this.changed();
         }
-        blocked.add(key); continue;
+        blocked.set(key, next.state === "waiting" ? "cap" : "hold"); continue;
       }
-      await this.post({ ...rec, state: "queued", detail: "" });
-      if (["queued","waiting"].includes((await this.store.get("outbox", rec.id))?.state)) blocked.add(key);
+      await this.post({ ...rec, state: "queued", detail: "" }, { gateOnly: blocked.has(key) });
+      const afterState = (await this.store.get("outbox", rec.id))?.state;
+      if (afterState === "waiting") blocked.set(key, "cap");
+      else if (afterState === "queued") blocked.set(key, "hold");
     }
   }
 
@@ -5824,7 +5828,7 @@ export class Engine {
     };
     if(list)return {members,role,frozen,messages:messages.map(m=>{const {here,out,event,view}=basis(m);return {id:m.id,lid:m.lid,dir:out?"out":"in",from:here?this.address:m.from,body:event?"":m.body,event,at:iso(m.at),send_group_author:here?this.fp:m.fp||m.claimed_key||"",attachments:m.attachments||[],...this.attentionFields(m,read,out),...view};})};
     const privateReports = await this.ownNeedsYouReports(inbox, outbox), words=await this.peerWordsFn(read);
-    const answered=new Set(messages.filter(replyCloses).flatMap(r=>[r.pid+"/lid/"+r.reply_to,r.pid+"/id/"+shownReply(r.reply_to)]));
+    const answered=new Set(messages.filter(replyCloses).flatMap(r=>[(r.pid||"")+"/lid/"+r.reply_to,(r.pid||"")+"/id/"+shownReply(r.reply_to)]));
     const agentCards=new Map();
     for(const i of infos) {
       if(!i.host || i.role==="human")continue;
@@ -5851,7 +5855,7 @@ export class Engine {
     return {id:conv,kind:"group",title:packet.state.title,peer:{label:packet.state.title,address:"",state:""},role,members,frozen,...(noAdmin?{no_admin:true}:{}),...(resources?{resources}:{}),created:iso(packet.root.created*1000),mine:packet.root.creator.address===this.address,agents:[...agentCards.values()],guests:infos.filter(i=>i.role==="human").map(i=>this.guestView(i,role==="member")),audience_pending:infos.some(i=>i.role==="human"&&i.state==="active"&&i.held),messages:await Promise.all(messages.map(async m=>{
       const {here,out,event,fp,targetPerson,named,view}=basis(m),ev=m.sub==="event"?this.eventFields(m.body,members,humanHosts):null;
       view.can=view.deleted||event||m.excerpt_pid||frozen||role!=="member"?[]:["react",...(targetPerson===this.me.person?["edit","delete"]:[])];
-      const exec=m.target&&["question","task"].includes(m.kind)?this.execOn(named.filter(x=>x.sub===wire.SubStatus&&x.from===m.target.address),m.target.address,answered.has(m.pid+"/lid/"+m.lid)||answered.has(m.pid+"/id/"+m.id)):null;
+      const exec=m.target&&["question","task"].includes(m.kind)?this.execOn(named.filter(x=>x.sub===wire.SubStatus&&x.from===m.target.address),m.target.address,answered.has((m.pid||"")+"/lid/"+m.lid)||answered.has((m.pid||"")+"/id/"+m.id)):null;
       return {id:m.id,lid:m.lid,dir:out?"out":"in",from:here?this.address:m.from,kind:m.kind,status:m.status||"",actions:await this.proposalActions(m),proposal:await this.proposalProvenance(m,read),body:event?"":m.body,event,...(ev&&ev.type?{event_type:ev.type,event_by:ev.by}:{}),pid:m.pid||"",...(m.human?.author_pid?{agent_author_pid:m.human.author_pid}:{}),...(m.target?{target:m.target,to:m.target.address}:{}),...(m.agent_id?{agent_id:m.agent_id}:{}),...(m.excerpt_pid?{excerpt_pid:m.excerpt_pid}:{}),reply_to:shownReply(m.reply_to),quote:shownReply(m.quote),sent_at:sentAt(m),delivery:m.delivery||"",at:iso(m.at),send_group:m.send_group_conflict?"":m.send_group||"",send_group_author:here?this.fp:m.fp||m.claimed_key||"",origin:m.origin||"",verified_agent:verifiedAgent(m,parts.get(m.human&&wire.agentAuthor(m.human)?m.human.author_pid:m.pid),here?this.address:m.from,fp),job_detail:this.needsYouText(m,privateReports),state:m.state||"",...this.cancellationView(m),state_text:event?"":here?this.outStateText(m,m.state==="not_delivered"&&m.lagging?words(m.lagging):"the group"):"",detail:m.detail||"",...this.attentionFields(m,read,out),replica:!!m.replica,synced_from:m.history?m.synced_from:"",claimed_key:m.claimed_key||"",via:m.own&&!m.history?m.from:"",copies:here?this.shownCopies(m.copies,read.persons):undefined,group_ref:groupRefs&&!frozen&&role==="member"&&m.kind==="message"&&!m.sub&&!m.pid&&!m.excerpt_pid?{lid:m.lid,author:m.claimed_key||m.fp||this.fp,hash:await wire.groupHistoryContentHash(conv,m)}:undefined,...view,...(exec?{exec,stop:await this.stopOf(m,fp,exec),...(this.continuationOf(m,fp,exec)?{continuation:await this.handledOf(this.continuationOf(m,fp,exec)),actions:["continue"]}:{})}:{}),attachments:await Promise.all((m.attachments||[]).map(async(a,i)=>({index:i,name:wire.safeName(a.name),size:a.size,...(here?await this.sentState(a):this.fileState(a))}))) };
     }))};
   }
@@ -6240,7 +6244,7 @@ export class Engine {
     if(change.action==="rename") {state.title=change.title;if(state.title===packet.state.title)return {queued:false};}
     else {
       const target=wire.groupMember(state,change.person);if(!target)throw Error("Choose an exact current group member.");
-      if(change.person!==me.person&&(await this.groupRead(checks,"persons",change.person))?.state==="conflict")throw new Hold("identity_conflict","That person's record conflicts with the one kept here; it is frozen.");
+      if(change.action!=="remove"&&change.person!==me.person&&(await this.groupRead(checks,"persons",change.person))?.state==="conflict")throw new Hold("identity_conflict","That person's record conflicts with the one kept here; it is frozen.");
       if(change.action==="promote") {if(target.admin)return {queued:false};target.admin=true;}
       else if(change.action==="demote") {if(!target.admin)return {queued:false};target.admin=false;}
       else state.members=state.members.filter(m=>m.person!==change.person);
@@ -7298,7 +7302,7 @@ export class Engine {
         if(!g || g.root!==wire.rootJSON(root)) throw new Hold("proof_pending","Group withdrawal lacks original proof.");
         if(w.conv!==n.conv || w.realm!==root.realm || w.by!==pin.fingerprint || w.person!==person.person || w.roster!==person.hash || desc.hash!==wire.hex(await wire.sha256(wire.groupWithdrawalCanonical(w)))) throw Error("Withdrawal is not this exact current signer and admission.");
         const packet=g.context?wire.parseGroupContext(g.context):null;
-        const resolved=await this.groupResolver(root,[],packet,g,checks, [], admission);await wire.verifyGroupWithdrawalSignature(w,resolved.resolve);
+        const resolved=await this.groupResolver(root,[],packet,g,checks, [], admission, new Set([w.person]));await wire.verifyGroupWithdrawalSignature(w,resolved.resolve);
         const next=structuredClone(g), member=packet&&wire.groupMember(packet.state,w.person), text=wire.groupWithdrawalJSON(w);
         if(member&&!member.admin&&await wire.groupAdmissionHash(member.admission)===w.admission) {await wire.verifyGroupWithdrawal(w,packet.state,resolved.resolve);if(!next.withdrawals.includes(text))next.withdrawals.push(text);}
         else if(!next.pending.includes(text))next.pending.push(text);
@@ -7325,7 +7329,7 @@ export class Engine {
   // has no device that anything is sealed to (owner rule 2026-11-30: one
   // person never stalls a group). Without it every frozen person refuses.
   async groupResolver(root, records, packet, old, checks, extraRefs = [], admission = null, must = null) {
-    const authority = must && new Set([...must, root.creator.person, ...[...records, ...(packet ? [packet.state] : [])].flatMap((c) => [c.actor, c.appointment?.by_person])]);
+    const authority = must && new Set([...must, root.creator.person, ...[...records, ...(packet ? [...(packet.proof || []), packet.state] : [])].flatMap((c) => [c.actor, c.appointment?.by_person])]);
     const refs = [{ person: root.creator.person, roster: root.creator.roster }, ...records.map((c) => ({ person: c.actor, roster: c.actor_roster })), ...extraRefs];
     // A relay admin's appointment names its signer's roster (wire.verifyGroupAppointment).
     for (const c of records) if (c.appointment) refs.push({ person: c.appointment.by_person, roster: c.appointment.by_roster });
@@ -7459,7 +7463,7 @@ export class Engine {
     if (plain.length > wire.MaxGroupState) throw Error("group original context exceeds bound");
     const packet = wire.parseGroupContext(new TextDecoder("utf-8", { fatal: true }).decode(plain));
     if (wire.rootJSON(packet.root) !== wire.rootJSON(root) || record.bootstrap !== root.creator.fingerprint || !await wire.groupCommitMatches(record, packet.state)) throw Error("group original ciphertext differs from signed header/root");
-    const resolved = await this.groupResolver(root, [record], packet, g, checks, [], admission);
+    const resolved = await this.groupResolver(root, [record], packet, g, checks, [], admission, new Set());
     Object.assign(g.rosters, resolved.raw);
     const roster = resolved.resolve(record.actor, record.actor_roster);
     const writer = roster?.devices.find((d) => d.address === record.writer);
@@ -7551,7 +7555,7 @@ export class Engine {
     const records = g.records.map(wire.parseGroupCommit), previous = records.at(-1) || null;
     let resolved;
     const terminalRefs=packet?.proof?.length&&!wire.groupMember(packet.state,this.me?.person)?packet.proof.flatMap(s=>[{person:s.actor,roster:s.actor_roster},...s.members]):[];
-    try { resolved = await this.groupResolver(root, page?.records || [], packet, g, checks, terminalRefs, admission); }
+    try { resolved = await this.groupResolver(root, page?.records || [], packet, g, checks, terminalRefs, admission, new Set()); }
     catch (e) { if (e instanceof Hold || e instanceof StoreConflict || retryable(e)) throw e; throw new Hold("invalid", e.message); }
     const { resolve, raw, people } = resolved;
     g.rosters = raw;
@@ -11092,10 +11096,11 @@ export class Engine {
       if(seenContinuity.has(view))continue;seenContinuity.add(view);
       const peer = persons.find((p) => p.person === (aliases.get(c.peer)||c.peer));
       let msgs = (await this.messagingMessages(c.id, inbox, outbox, read));
-      const participations = await this.participationsOf(c, read), member = !!wire.rootMember(wire.parseRoot(c.root), this.me?.person);
+      const participations = await this.participationsOf(c, read), allParts = family.length > 1 ? await this.messagingParticipationsOf(c, read) : participations, member = !!wire.rootMember(wire.parseRoot(c.root), this.me?.person);
       const originals = member ? [] : [...(await this.dmMembers(c, null, [], null, null, read)).values()];
-      if (!member) msgs = msgs.filter(m => m.sub !== "event" || participations.some(p => p.pid === m.pid && (p.role !== "human" || p.host?.address === this.address && p.host.fingerprint === this.fp || p.decision && ["active", "dismissed"].includes(p.state))));
-      msgs = await this.oneRowPerRecord(msgs, new Map(participations.filter(p => p.role === "human").map(p => [p.pid, p])));
+      if (!member && allParts.some(p => p.role === "human" && p.host?.address === this.address && p.host.fingerprint === this.fp))
+        msgs = msgs.filter(m => m.sub !== "event" || allParts.some(p => p.pid === m.pid && (p.role !== "human" ? !!p.decision : p.host?.address === this.address && p.host.fingerprint === this.fp || p.decision && ["active", "dismissed"].includes(p.state))));
+      msgs = await this.oneRowPerRecord(msgs, new Map(allParts.filter(p => p.role === "human").map(p => [p.pid, p])));
       this.needsYouOf(c.id, participations, msgs, inbox.filter((r) => r.control && r.conv === c.id), needsYou, heldTurns, words, privateReports, read);
       if (this.erasedConv(c.id) && !msgs.some((m) => !m.sub)) continue; // deleted here, and no later turn: not listed until one comes
       for (const info of participations.filter(p => p.role !== "human")) {
