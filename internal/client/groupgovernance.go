@@ -50,7 +50,7 @@ func (a *Agent) governGroup(ctx context.Context, conv, action, target string) (G
 	a.prefetchGroup(ctx, persons)
 	for _, person := range persons {
 		_, err = a.refreshPerson(ctx, person, false)
-		if errors.Is(err, errPersonConflict) && (person != target || action == "remove") {
+		if errors.Is(err, errPersonConflict) && (action == "rename" || action == "remove" || person != target) {
 			continue
 		}
 		if err != nil {

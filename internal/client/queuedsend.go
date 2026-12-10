@@ -132,9 +132,12 @@ func (a *Agent) QueueSend(in ScheduledSendInput, pid string, wait time.Duration)
 	if !protocol.ValidID(in.ID) {
 		return QueuedSendResult{}, errors.New("invalid local send id")
 	}
-	conv, err := a.queuedConversation(in.Conv)
-	if err != nil {
-		return QueuedSendResult{}, err
+	conv := in.Conv
+	if in.ask == nil {
+		var err error
+		if conv, err = a.queuedConversation(in.Conv); err != nil {
+			return QueuedSendResult{}, err
+		}
 	}
 	in.Conv, in.immediate, in.pid, in.Timezone = conv, true, pid, "UTC"
 	in.Due = time.Now()
