@@ -481,3 +481,80 @@ func TestKeepSentReusesKeptCopy(t *testing.T) {
 		t.Fatal("the kept copy does not open to the file")
 	}
 }
+
+// A parent and its reply waiting together reach one drain: the reply ends the
+// drain (the parent is only staged, not stored), goes in the next, and both
+// are linked; a reply without a topic to a parent that opened one is placed
+// in that topic at once, as the stored parent would place it.
+func TestQueuedReplyToParentInSameDrain(t *testing.T) {
+	w, _, p, stops := groupTurnsFixture(t)
+	stops[w.alice]()
+	a := w.alice
+	dm := newDM(t, a, w.bob)
+	for _, name := range []string{"group", "dm"} {
+		conv := map[string]string{"group": p.State.Conv, "dm": dm}[name]
+		t.Run(name, func(t *testing.T) {
+			q := &a.queued
+			q.Lock()
+			q.closed = true // accepted while no worker runs: one drain fetches all
+			q.Unlock()
+			opener, parent, child, topical := protocol.NewID(), protocol.NewID(), protocol.NewID(), protocol.NewID()
+			drafts := []ScheduledSendInput{
+				{ID: parent, Conv: conv, Body: "parent"},
+				{ID: child, Conv: conv, Body: "child", ReplyTo: parent, Quote: parent},
+				{ID: opener, Conv: conv, Topic: "new", Body: "opens a topic"},
+				{ID: topical, Conv: conv, Body: "reply in that topic", ReplyTo: opener, Quote: opener},
+			}
+			for _, d := range drafts {
+				if _, err := a.QueueSend(d, "", 0); err != nil {
+					q.Lock()
+					q.closed = false
+					q.Unlock()
+					t.Fatalf("%s: %v", d.Body, err)
+				}
+			}
+			topic := queuedRow(t, a, opener).Topic
+			if topic == "" || queuedRow(t, a, topical).Topic != topic {
+				t.Fatalf("the reply is not placed in its parent's topic %q: %+v", topic, queuedRow(t, a, topical))
+			}
+			var steps []int
+			var mu sync.Mutex
+			drainStep = func(i int) { mu.Lock(); steps = append(steps, i); mu.Unlock() }
+			defer func() { drainStep = nil }()
+			q.Lock()
+			q.closed = false
+			q.Unlock()
+			a.driveQueuedSends()
+			eventually(t, "all sent", func() bool {
+				for _, d := range drafts {
+					if queuedLIDCopies(t, a, d.ID) == 0 {
+						return false
+					}
+				}
+				return true
+			})
+			queuedWorkerDone(t, a, conv)
+			mu.Lock()
+			if len(steps) == 0 || steps[0] != 0 || len(steps) < 2 || steps[1] != 1 {
+				t.Fatalf("drain steps %v: the parent and its reply were not in one drain", steps)
+			}
+			mu.Unlock()
+			for _, pair := range [][2]string{{parent, child}, {opener, topical}} {
+				var reply, quote, gotTopic string
+				var pr, cr int64
+				if err := a.store.db.QueryRow(`SELECT coalesce(reply_to,''),coalesce(quote,''),coalesce(topic,''),min(rowid) FROM outbox WHERE lid=?`, pair[1]).Scan(&reply, &quote, &gotTopic, &cr); err != nil {
+					t.Fatal(err)
+				}
+				if err := a.store.db.QueryRow(`SELECT min(rowid) FROM outbox WHERE lid=?`, pair[0]).Scan(&pr); err != nil {
+					t.Fatal(err)
+				}
+				if reply != pair[0] || quote != pair[0] || pr >= cr {
+					t.Fatalf("reply %q quote %q, parent row %d reply row %d", reply, quote, pr, cr)
+				}
+				if pair[0] == opener && gotTopic != topic {
+					t.Fatalf("stored in topic %q, want %q", gotTopic, topic)
+				}
+			}
+		})
+	}
+}

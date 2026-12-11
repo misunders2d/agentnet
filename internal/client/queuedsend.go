@@ -500,8 +500,9 @@ func (a *Agent) queuedCommitted(convs []any, lid string) (bool, error) {
 }
 
 // EditQueuedSend replaces the text of an ordinary message accepted in conv
-// (or its continuity family) and not stored for sending yet, as Telegram
-// edits a yet-unsent message in place. applied is false, with no error, when
+// (or its continuity family) and not stored for sending yet, in place (how
+// Telegram treats edits of a yet-unsent message is not verified here; this
+// follows the owner's request). applied is false, with no error, when
 // the message was stored meanwhile: the caller then edits it as a sent
 // message (Revise). ErrNoMessage: no such own accepted message in this chat.
 //
