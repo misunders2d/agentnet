@@ -53,10 +53,11 @@ func TestDMPageCountsQueuedSends(t *testing.T) {
 	free := func() { once.Do(func() { hub.SetHold(nil); close(release) }) }
 	defer free()
 	hub.SetHold(func(r *http.Request) {
-		if r.Header.Get(protocol.HeaderAgent) == bob.Address && strings.HasPrefix(r.URL.Path, "/v1/persons/") {
+		if r.Header.Get(protocol.HeaderAgent) == bob.Address && (strings.HasPrefix(r.URL.Path, "/v1/persons/") || r.URL.Path == "/v1/stream") {
 			<-release
 		}
 	})
+	bob.NetworkChanged() // end live-list currency so these sends stall on their roster GET
 	var queued []string
 	for i := range 3 {
 		id := protocol.NewID()
