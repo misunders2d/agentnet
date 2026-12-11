@@ -11233,7 +11233,7 @@ export class Engine {
     const prev = this.controlEnqueue.get(scope) || Promise.resolve();
     let targetRun;
     const enq = prev.catch(() => {}).then(async () => {
-      targetRun = await this.enqueueMessageControl(what, x);
+      targetRun = (await this.enqueueMessageControl(what, x)).run;
     });
     this.controlEnqueue.set(scope, enq);
     try { await enq; } finally { if (this.controlEnqueue.get(scope) === enq) this.controlEnqueue.delete(scope); }
@@ -11272,7 +11272,9 @@ export class Engine {
     const run = before.catch(() => {}).then(() => this.messageControlOn(what, x, conv, kept, rec, ref));
     this.controlChains.set(lock, run);
     run.catch(() => {}).then(() => { if (this.controlChains.get(lock) === run) this.controlChains.delete(lock); });
-    return run;
+    // Wrap in { run } so async enqueueMessageControl resolves immediately
+    // without assimilating/awaiting target execution inside controlEnqueue.
+    return { run };
   }
 
   async messageControlOn(what, x, conv, kept, rec, ref) {

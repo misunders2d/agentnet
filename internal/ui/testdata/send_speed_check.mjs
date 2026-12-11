@@ -394,6 +394,34 @@ const quiet = (e) => { for (const f of ["refreshTyping", "fillListed", "retryHel
       await blockedControl;
       while (e.outboxPass) await e.outboxPass;
     }
+    // Codex P1: a held control execution (sendConvControl) on message A must
+    // NOT block an independent control on unrelated message B in the same chat.
+    {
+      await e.sendDM({ conv, body: "control isolation A" });
+      await e.sendDM({ conv, body: "control isolation B" });
+      while (e.outboxPass) await e.outboxPass;
+      const rows = await e.store.byConv("outbox", conv);
+      const idA = rows.find((r) => r.body === "control isolation A").id;
+      const idB = rows.find((r) => r.body === "control isolation B").id;
+      const lidA = (await e.store.get("outbox", idA)).lid;
+      const prevSend = e.sendConvControl, holdA = gate();
+      let heldA = false;
+      e.sendConvControl = async (c, ref, sub, body) => {
+        if (ref?.id === lidA) { heldA = true; await holdA.wait; }
+        return prevSend.call(e, c, ref, sub, body);
+      };
+      const ctrlA = e.messageControl("react", { conv, id: idA, dir: "out", emoji: "🐢" });
+      await until(() => heldA, "control A entered sendConvControl");
+      const startedAt = Date.now();
+      const ctrlB = await e.messageControl("react", { conv, id: idB, dir: "out", emoji: "🐇" });
+      const elapsedMs = Date.now() - startedAt;
+      assert.ok(ctrlB.state, "control B completed while control A was still held");
+      assert.ok(elapsedMs < 500, "control B did not wait behind control A: " + elapsedMs + "ms");
+      holdA.open();
+      assert.ok((await ctrlA).state, "control A completed after release");
+      e.sendConvControl = prevSend;
+      while (e.outboxPass) await e.outboxPass;
+    }
     // Codex P1: delayed refreshDM returning custody after delivered arrived
     // must never regress delivered back to custody (target in last 20 custody
     // rows, explicitly asserting GET /v1/messages/<id> was intercepted).
