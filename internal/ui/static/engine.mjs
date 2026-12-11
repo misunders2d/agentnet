@@ -4128,6 +4128,17 @@ export class Engine {
     return listed.length > 0 && listed.every((x) => x.person.seq === p.seq && x.person.hash === p.hash);
   }
 
+  // listedKey: address is in the open stream's complete member list (so not
+  // revoked or pending) and its person passes listedPerson with fp pinned.
+  async listedKey(address, fp) {
+    const m = this.members;
+    if (!m.current || m.truncated || !fp) return false;
+    const entry = m.list.find((x) => x && x.address === address);
+    if (!entry?.person?.id) return false;
+    const p = entry.person.id === this.me?.person ? this.me : await this.store.get("persons", entry.person.id);
+    return this.listedPerson(p) && (p.devices || []).some((d) => d.address === address && d.fingerprint === fp);
+  }
+
   // refreshPeople reads each of one action's people once, at the same time,
   // except those the member list already shows current; nothing is kept past
   // the action (client roundtrips.go). For sends only: what is received
@@ -4683,6 +4694,17 @@ export class Engine {
     if (!await this.receiverOutboxProgress(rec, rec.state === "custody" || rec.state === "delivered")) return;
     this.changed(false, rec.conv);
 
+  }
+
+  // postAll hands copies for distinct devices in parallel (four slots, like
+  // client.deliverEach), keeping each device's own copies strictly in order.
+  async postAll(recs) {
+    const byTo = new Map();
+    for (const r of recs) (byTo.get(r.to) || byTo.set(r.to, []).get(r.to)).push(r);
+    const queues = [...byTo.values()];
+    await Promise.all(Array.from({ length: Math.min(4, queues.length) }, async () => {
+      for (let q; (q = queues.shift());) for (const r of q) await this.post(r);
+    }));
   }
 
   async setOutState(id, state) {
@@ -5252,6 +5274,7 @@ export class Engine {
       if (pin.pending) throw changed();
       return pin;
     }
+    if (!admission && pin && !pin.pending && await this.listedKey(address, pin.fingerprint)) return pin;
     let d;
     try {
       d = await this.directory(address, admission);
@@ -9894,7 +9917,7 @@ export class Engine {
       const envelope=await wire.seal({v:3,id,from:this.address,to:this.address,ts:Math.floor(at/1000),kind:"message",sub,body,ref,conv:c.id,lid,replica:true,fan},this.keys,await wire.publicEntry(this.keys,this.address));
       recs.push({v:3,control:true,id,lid,conv:c.id,to:this.address,fp:this.fp,own:true,person:this.me.person,kind:"message",sub,body,ref,at,aside:true,envelope,state:"delivered",required_cap:wire.CapGroup,recipient_fp:this.fp,group_admission:fence});
     }
-    await this.commitControls(recs,checks);for(const r of recs)if(r.state!=="delivered")await this.post(r);return {id:recs[0].id,state:copyOrder(recs).state,skipped};
+    await this.commitControls(recs,checks);await this.postAll(recs.filter(r=>r.state!=="delivered"));return {id:recs[0].id,state:copyOrder(recs).state,skipped};
   }
 
   // An assistant's own reaction (client.admitAssistantReaction): it binds
@@ -10754,7 +10777,7 @@ export class Engine {
         await this.store.write([...recs.map((r) => ({ s: "outbox", k: r.id, v: r })), ...list.map((r) => ({ s: "erased", k: erasedKey(r.conv, r.key, r.lid), v: { ...r, shared: true } }))], checks);
       } catch (e) { if (e instanceof StoreConflict) continue; throw e; } // queued by another sweep meanwhile
       this.changed();
-      if (this.connected) for (const r of recs) if (r.state === "queued") await this.post(r);
+      if (this.connected) await this.postAll(recs.filter((r) => r.state === "queued"));
     }
     return devs.length;
   }
@@ -11080,7 +11103,7 @@ export class Engine {
     }
     if (!recs.length) throw new Error("No device of this conversation can read reactions, edits or deletions yet" + (skipped.length ? ": " + skipped.join("; ") : "."));
     await this.commitControls(recs);
-    for (const r of recs) await this.post(r);
+    await this.postAll(recs);
     const least = copyOrder(recs);
     return { id: recs[0].id, state: least.state, skipped };
   }

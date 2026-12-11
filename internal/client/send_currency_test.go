@@ -357,3 +357,66 @@ func TestNetworkChangedSendCurrency(t *testing.T) {
 	a.NetworkChanged()
 	eventually(t, "listed again", func() bool { return a.MemberView().At.After(at) && a.listedPerson(me.info.Person) })
 }
+
+// Reacting, editing, deleting a message, and clearing a chat share the same
+// stream-currency fast path: 0 roster/key/profile GETs when warm.
+func TestSendCurrencyWarmInteractions(t *testing.T) {
+	w := newWorld(t, "")
+	persons(t, w.alice, w.bob)
+	runAgent(t, w.alice)
+	runAgent(t, w.bob)
+	waitNamedAgentCaps(t, w.alice)
+	conv := newDM(t, w.alice, w.bob)
+	// Warm the stream caches (member list + bob's profile + relay features) with one turn.
+	base, err := w.alice.SendConv(tctx(t), conv, ConvOutgoing{Body: "target"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	ref := ControlRef{Conv: conv, ID: base.LID, Fingerprint: w.alice.Self().Fingerprint()}
+	checkNoGETs := func(name string, act func() error) {
+		t.Helper()
+		for range 20 {
+			at := w.alice.MemberView().At
+			before := len(w.hub.Requests())
+			if err := act(); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			var asked []string
+			for _, r := range w.hub.Requests()[before:] {
+				if r, own := strings.CutPrefix(r, w.alice.Address+" "); own {
+					asked = append(asked, r)
+				}
+			}
+			if v := w.alice.MemberView(); v.Current && v.At.Equal(at) {
+				posts := 0
+				for _, r := range asked {
+					if strings.HasPrefix(r, "GET /v1/persons/") || strings.HasPrefix(r, "GET /v1/agents/") || r == "GET /v1/version" {
+						t.Errorf("%s: warm interaction asked %s", name, r)
+					}
+					if r == "POST /v1/messages" {
+						posts++
+					}
+				}
+				if posts == 0 {
+					t.Errorf("%s: expected at least one POST /v1/messages, got %v", name, asked)
+				}
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("%s: member lists kept arriving", name)
+	}
+	checkNoGETs("react", func() error {
+		_, err := w.alice.React(tctx(t), ref, "👍", false)
+		return err
+	})
+	checkNoGETs("edit", func() error {
+		_, err := w.alice.Revise(tctx(t), ref, "edited target")
+		return err
+	})
+	checkNoGETs("delete", func() error {
+		_, err := w.alice.Retract(tctx(t), ref, "")
+		return err
+	})
+}

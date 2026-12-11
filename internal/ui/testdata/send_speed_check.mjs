@@ -220,5 +220,35 @@ const quiet = (e) => { for (const f of ["refreshTyping", "fillListed", "retryHel
   for (const to of ["c/desk", "a/desk", "b/desk"]) { const id = wire.newID(), { fingerprint } = pubs.get(to); await e.store.write([{ s: "outbox", k: id, v: { v: 1, id, to, sub: wire.SubReadSync, aside: true, fp: fingerprint, recipient_fp: fingerprint, at: ++order, state: "queued" } }]); }
   await e.flushOutbox();
   assert.deepEqual(synced, ["c/desk", "a/desk", "b/desk"]); assert.equal(syncMost, 1);
+
+  // postAll (controls/clears): up to four distinct recipients at once, each recipient's copies in order.
+  let parRunning = 0, parMost = 0; const parOrder = [], parGates = new Map();
+  e.post = async (rec) => { parMost = Math.max(parMost, ++parRunning); parOrder.push(rec.id); const g = gate(); parGates.set(rec.id, g); await g.wait; parRunning--; };
+  const pRecs = [{ id: "a1", to: "a/desk" }, { id: "a2", to: "a/desk" }, { id: "b1", to: "b/desk" }, { id: "c1", to: "c/desk" }, { id: "d1", to: "d/desk" }, { id: "e1", to: "e/desk" }];
+  const allP = e.postAll(pRecs);
+  await until(() => parOrder.length === 4, "postAll four recipients at once"); await pause();
+  assert.deepEqual([...parOrder].sort(), ["a1", "b1", "c1", "d1"], "postAll keeps a2 behind a1");
+  parGates.get("a1").open();
+  await until(() => parOrder.length === 5, "a2 starts once a1 ends");
+  assert.equal(parOrder[4], "a2");
+  for (const id of ["a2", "b1", "c1", "d1"]) parGates.get(id).open();
+  await until(() => parOrder.length === 6, "e1 takes freed slot");
+  parGates.get("e1").open();
+  await allP;
+  assert.equal(parMost, 4);
+
+  // listedKey: skips GET /v1/agents/... when current list names the pinned device and person; falls back on admission/disconnect/truncation/mismatch.
+  let dirGets = 0;
+  const k = await wire.newKeys(), pub = await wire.publicEntry(k, "peer/desk"), fp = await wire.fingerprint(pub);
+  const peerRec = { person: "p1", seq: 2, hash: "h2", state: "pinned", devices: [{ address: "peer/desk", fingerprint: fp }] };
+  await e.store.write([{ s: "persons", k: "p1", v: peerRec }, { s: "pins", k: "peer/desk", v: { address: "peer/desk", json: wire.marshalPublic(pub), fingerprint: fp, pending: null } }]);
+  e.directory = async () => { dirGets++; return { pub, fingerprint: fp, json: wire.marshalPublic(pub), revoked: false }; };
+  e.members = { listed: "listed", current: true, at: now, truncated: false, list: [{ address: "peer/desk", person: { id: "p1", seq: 2, hash: "h2" } }] };
+  assert.equal((await e.sendKey("peer/desk")).fingerprint, fp); assert.equal(dirGets, 0, "listedKey skips directory GET");
+  assert.equal((await e.sendKey("peer/desk", { checks: [] })).fingerprint, fp); assert.equal(dirGets, 1, "admission bypasses listedKey");
+  e.members.truncated = true; await e.sendKey("peer/desk"); assert.equal(dirGets, 2, "truncated bypasses listedKey"); e.members.truncated = false;
+  e.members.current = false; await e.sendKey("peer/desk"); assert.equal(dirGets, 3, "disconnected bypasses listedKey"); e.members.current = true;
+  e.members.list = [{ address: "peer/desk", person: { id: "p1", seq: 3, hash: "h3" } }];
+  await e.sendKey("peer/desk"); assert.equal(dirGets, 4, "newer seq bypasses listedKey");
 }
 console.log("PASS send speed checks");

@@ -725,8 +725,10 @@ func (a *Agent) sendExternalParticipation(ctx context.Context, root protocol.Con
 			if !other.HumanActive() || seen[other.Host.Address] || other.Host.Address == a.Address {
 				continue
 			}
-			if _, err := a.refreshPerson(ctx, other.Host.Person, false); err != nil {
-				return ConvSent{}, err
+			if !a.listedPerson(other.Host.Person) {
+				if _, err := a.refreshPerson(ctx, other.Host.Person, false); err != nil {
+					return ConvSent{}, err
+				}
 			}
 			other, err = a.Participation(other.PID)
 			if err != nil {

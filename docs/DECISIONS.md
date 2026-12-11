@@ -20,14 +20,21 @@ Limit. Removing a device that joined by invite (not linked) from a roster
 does not revoke it on the Hub (`hub/persons.go:226`). If the sender's stream
 is silently half-open (up to the watchdog's 3×90 s), or the copy takes a
 direct route, a send in that window can still seal to the removed device,
-until the stream reconnects or the updated list arrives. A disconnect ends
-currency, and `NetworkChanged` ends it at once on resume or a network switch.
+until the stream reconnects or the updated list arrives. Likewise, a Hub
+serving a stale member list alongside a forked `/chain` delays fork detection
+on send until the next `/chain` read (reconnect, list change, or incoming
+message). A disconnect ends currency, and `NetworkChanged` ends it at once on
+resume or a network switch.
 
 Still asked live: a group's governance reads every member's roster
 (`governGroup`), `Trust` and `Revoked`, everything received and admitted, and
 every send on a Hub whose list is truncated or without a running daemon
-(CLI). The shortcut is in `sendKey`, so every copy sealed through it has it,
-also the carriers that governance and invitations send.
+(CLI). The shortcut is in `sendKey` and `listedPerson`, so every interactive
+action — sends, forwards, edits, deletions, reactions, conversation clears,
+dismissals, and the carriers that governance and invitations send — benefits
+alike; browser edits, deletions, reactions and conversation clears also post
+copies across recipients in parallel (`postAll`, up to four devices at once)
+with cached profiles and keys rather than serializing per recipient.
 
 Delivery of an ask: a message with a target device reads as delivered by that
 device's own copy (`deliveryFor`). Copies on the same person's other devices

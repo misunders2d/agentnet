@@ -545,7 +545,7 @@ func (a *Agent) sendControlAs(ctx context.Context, ref ControlRef, sub, body, ca
 		for _, member := range packet.State.Members {
 			// A deletion can be queued against the verified local membership;
 			// its delivery still rechecks the current reader and epoch.
-			if social || sub == envelope.SubRetraction {
+			if social || sub == envelope.SubRetraction || a.listedPerson(member.Person) {
 				continue
 			}
 			if _, e = a.refreshPerson(ctx, member.Person, false); e != nil {
