@@ -7,6 +7,7 @@ const now = 1790000000123, base = "https://synthetic.invalid";
 const json = (v, status = 200) => new Response(JSON.stringify(v), { status });
 const gate = () => { let open; const wait = new Promise((r) => { open = r; }); return { wait, open }; };
 const until = async (ok, why) => { for (let i = 0; i < 400; i++) { if (ok()) return; await new Promise((r) => setTimeout(r, 5)); } throw Error("never happened: " + why); };
+const untilStored = async (ok, why) => { for (let i = 0; i < 400; i++) { if (await ok()) return; await new Promise((r) => setTimeout(r, 5)); } throw Error("never happened: " + why); };
 const pause = () => new Promise((r) => setTimeout(r, 30));
 const isProfile = (p) => p.endsWith("/profile"), isChain = (p) => p.endsWith("/chain");
 // What a member list starts besides is not part of what these count.
@@ -95,13 +96,14 @@ const quiet = (e) => { for (const f of ["refreshTyping", "fillListed", "retryHel
   };
   const me = await person("Me", "self/phone", "self/desk"), bob = await person("Bob", "bob/desk", "bob/phone");
   const others = [me.devices[1], ...bob.devices], profiles = new Map(), gets = [], posts = [];
-  let hold = null; // a closed gate holds every POST of a copy: the network has not answered
+  let hold = null, posting = 0; // a closed gate holds every POST of a copy: the network has not answered
   const e = new Engine({ store: memoryStore(), base, now: () => now, fetch: async (url, o = {}) => {
     const p = new URL(url).pathname; if (o.method === "GET") gets.push(p);
     if (p === "/v1/version") return json({ features: ["env2", "env3", "person2", "caps", "notify1"], realm_id: "a".repeat(32) });
     if (isProfile(p)) return json(profiles.get(p.slice(11, -8)));
     if (isChain(p)) return json({ records: [], more: false });
-    if (p === "/v1/messages") { if (hold) await hold.wait; posts.push(wire.parseEnvelope(o.body)); return json({ state: "custody" }); }
+    if (p === "/v1/messages") { posting++; if (hold) await hold.wait; posts.push(wire.parseEnvelope(o.body)); return json({ state: "custody" }); }
+    if (p === "/v1/blobs") return json({ state: "stored" });
     throw Error("unexpected synthetic request " + p);
   } });
   Object.assign(e, { keys: me.devices[0].keys, address: "self/phone", fp: me.devices[0].fp, connected: true }); quiet(e);
@@ -228,8 +230,18 @@ const quiet = (e) => { for (const f of ["refreshTyping", "fillListed", "retryHel
     await e.store.write(many.map((d) => ({ s: "pins", k: d.address, v: { address: d.address, json: wire.marshalPublic(d.pub), fingerprint: d.fingerprint, pending: null } })));
     const sealer = e.attachmentSealer([{ name: "b.txt", bytes }], many), pins = await e.store.getMany("pins", many.map((d) => d.address));
     const copies = []; for (const pin of pins.reverse()) copies.push(await sealer.take(pin));
-    assert.ok(most > 1 && most <= 4, "at most four at once: " + most);
+    assert.equal(most, 4, "at most four at once, and four when there are: " + most);
     for (const [i, pin] of pins.entries()) { const d = many.find((x) => x.address === pin.address), f = copies[i][0]; assert.deepEqual(await wire.decryptFile(f.ct, f.attachment, d.keys), bytes); }
+    // Exactly four devices: four at once (the pool's size is not recounted as it starts them).
+    inFlight = 0; most = 0;
+    const four = e.attachmentSealer([{ name: "c.txt", bytes }], many.slice(0, 4));
+    await Promise.all((await e.store.getMany("pins", many.slice(0, 4).map((d) => d.address))).map((pin) => four.take(pin)));
+    assert.equal(most, 4, "four devices, four at once: " + most);
+    // Keys not prefetched are sealed by the same pool of four, never all at once.
+    inFlight = 0; most = 0;
+    const late = e.attachmentSealer([{ name: "d.txt", bytes }], []);
+    await Promise.all((await e.store.getMany("pins", many.map((d) => d.address))).map((pin) => late.take(pin)));
+    assert.equal(most, 4, "late keys share the pool: " + most);
     await e.store.write(many.map((d) => ({ s: "pins", k: d.address, v: undefined })));
     e.flushOutbox = flush; e.sealFiles = seal;
   }
@@ -253,7 +265,84 @@ const quiet = (e) => { for (const f of ["refreshTyping", "fillListed", "retryHel
     assert.equal((await e.reminderHistory(1)).length, 1, "bounded");
     const overview = await e.overview();
     assert.deepEqual(overview.reminder_history.map((r) => r.message), [ids[1], ids[0]]); assert.deepEqual(overview.reminders.map((r) => r.message), [ids[2]]);
+    // History reads each original by its exact key: no whole chat, no whole store.
+    {
+      const counted = [], undo = ["all", "byConv", "byThreadPeer"].map((n) => { const f = e.store[n]; e.store[n] = async (st, ...a) => { if (st === "inbox" || st === "outbox") counted.push(n + ":" + st); return f.call(e.store, st, ...a); }; return () => { e.store[n] = f; }; });
+      const again = await e.reminderHistory(); undo.forEach((u) => u());
+      assert.deepEqual(counted, [], "no conversation or store is read whole for history");
+      assert.deepEqual(again, history, "the same history");
+    }
+    // Codex P1: a synced mark whose times a Date cannot hold is left out; overview still answers.
+    {
+      const odd = [];
+      for (const body of ["remind max safe revision", "remind 1e20 revision", "remind far due"]) { await e.sendDM({ conv, body }); odd.push((await e.store.byConv("outbox", conv)).find((r) => r.body === body).id); }
+      while (e.outboxPass) await e.outboxPass;
+      for (const id of odd) { clock += 10; await e.reminderChange({ id, due }); }
+      const person = (await e.store.get("kv", "person")).person, marks = await e.store.prefix("kv", "reminder-mark/" + person + "/");
+      const [a, b, c] = await Promise.all(odd.map(async (id) => { const lid = (await e.store.get("outbox", id)).lid; return marks.find((m) => m.lid === lid); }));
+      await e.store.write([{ s: "kv", k: a.key, v: { ...a, state: "done", revision: 9007199254740991 } }, { s: "kv", k: b.key, v: { ...b, state: "cancelled", revision: 1e20 } }, { s: "kv", k: c.key, v: { ...c, due: 9007199254740991 } }]);
+      const view = await e.overview();
+      assert.deepEqual(view.reminder_history.map((r) => r.message), [ids[1], ids[0]], "marks a Date cannot hold are left out of history");
+      assert.deepEqual(view.reminders.map((r) => r.message), [ids[2]], "and out of pending reminders");
+      assert.deepEqual((await e.reminderHistory(1)).map((r) => r.message), [ids[1]], "they take no slot");
+      assert.equal((await e.reminderHistory(0)).length, 2, "a limit <= 0 is the default (client ReminderHistory)");
+      await e.store.write([a, b, c].map((m) => ({ s: "kv", k: m.key, v: undefined })));
+    }
     e.now = time; e.syncReminders = sync;
+  }
+
+  // ---- Codex P0: a deletion while every copy's POST is held. Late custody
+  // records only delivery progress: no copy, revision or reminder gets the text back.
+  {
+    const time = e.now; e.now = () => now + 1000000;
+    const sync = e.syncReminders; e.syncReminders = async () => {};
+    const secret = "held secret " + wire.newID(), edit = "held edit " + wire.newID();
+    hold = gate(); posting = 0;
+    await e.sendDM({ conv, body: secret });
+    const lid = (await e.store.byConv("outbox", conv)).find((r) => r.body === secret).lid;
+    const copies = async () => (await e.store.byConv("outbox", conv)).filter((r) => !r.control && !r.aside && r.lid === lid);
+    await until(() => posting >= others.length, "every copy's POST is held");
+    assert.equal((await copies()).length, others.length);
+    const id = (await copies())[0].id;
+    await e.reminderChange({ id, due: Math.floor(e.now() / 1000) + 3600 });
+    await e.reminderChange({ id }, "done");
+    await e.messageControl("edit", { conv, id, dir: "out", text: edit });
+    await e.messageControl("delete", { conv, id, dir: "out" });
+    assert.ok((await copies()).every((r) => r.body === ""), "the deletion blanks every copy at once");
+    hold.open(); hold = null;
+    await untilStored(async () => (await copies()).every((r) => r.state === "custody"), "late custody of every copy");
+    while (e.outboxPass) await e.outboxPass; await pause();
+    for (const r of await copies()) { assert.equal(r.body, "", r.to + "'s copy stays blank after late custody"); assert.equal(r.state, "custody"); }
+    const revisions = (await e.store.byConv("outbox", conv)).filter((r) => r.control && r.sub === wire.SubRevision && r.ref?.id === lid);
+    assert.equal(revisions.length, others.length); for (const r of revisions) assert.equal(r.body, "", "the edit's text stays blank");
+    const shown = JSON.stringify(await e.overview()) + JSON.stringify(await e.dm(conv)) + JSON.stringify(await e.reminderHistory());
+    assert.ok(!shown.includes(secret) && !shown.includes(edit), "no view shows the deleted text");
+    const ended = (await e.reminderHistory()).find((r) => r.message === id);
+    assert.ok(ended && ended.title === "", "the ended reminder of a deleted message has no title");
+    e.now = time; e.syncReminders = sync;
+  }
+
+  // ---- HV: a reaction reads its target's controls only (control_ref), not
+  // the chat or the store, and rapid toggles on one target stay ordered.
+  {
+    const ct = new Uint8Array(4096), fill = [];
+    for (let i = 0; i < 1500; i++) for (const st of ["inbox", "outbox"]) { const id = wire.newID(); fill.push({ s: st, k: id, v: { v: 3, id, conv, lid: id, to: st === "outbox" ? "bob/desk" : undefined, from: "bob/desk", fp: others[1].fp, kind: "message", body: "old", at: 1, state: "custody", files: [{ ct }] } }); }
+    await e.store.write(fill);
+    await e.sendDM({ conv, body: "react target" }); while (e.outboxPass) await e.outboxPass;
+    const id = (await e.store.byConv("outbox", conv)).find((r) => r.body === "react target").id;
+    const counted = [], read = { rows: 0 }, undo = ["all", "byConv", "byThreadPeer"].map((n) => { const f = e.store[n]; e.store[n] = async (st, ...a) => { const rows = await f.call(e.store, st, ...a); if (st === "inbox" || st === "outbox") counted.push(n + ":" + st + ":" + rows.length); return rows; }; return () => { e.store[n] = f; }; });
+    const cr = e.store.controlRows; e.store.controlRows = async (...a) => { const rows = await cr.apply(e.store, a); read.rows += rows.length; return rows; };
+    const [add, remove] = await Promise.all([e.messageControl("react", { conv, id, dir: "out", emoji: "🎉" }), e.messageControl("react", { conv, id, dir: "out", emoji: "🎉", remove: true })]);
+    undo.forEach((u) => u()); e.store.controlRows = cr;
+    assert.deepEqual(counted.filter((c) => c.startsWith("all:")), [], "a reaction scans no whole inbox or outbox");
+    assert.ok(read.rows <= 4 * 2 * others.length, "a reaction reads its target's controls only: " + read.rows);
+    assert.ok(add.state && remove.state);
+    const lidOf = (await e.store.get("outbox", id)).lid;
+    const mine = (await e.store.byConv("outbox", conv)).filter((r) => r.control && r.sub === wire.SubReaction && r.ref?.id === lidOf && r.to === others[0].address).map((r) => JSON.parse(r.body)).sort((a, b) => a.n - b.n);
+    assert.deepEqual(mine.map((x) => x.op + ":" + x.n), ["add:1", "remove:2"], "rapid toggles get distinct counters in the order made");
+    assert.deepEqual(((await e.dm(conv)).messages.find((m) => m.id === id).reactions || []), [], "and the toggle ends removed");
+    while (e.outboxPass) await e.outboxPass;
+    await e.store.write(fill.map(({ s: st, k }) => ({ s: st, k, v: undefined })));
   }
 
   // refreshPeople alone: exactly what the list proves current is not read.
