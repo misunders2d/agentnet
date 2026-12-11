@@ -18,7 +18,7 @@ export interface Remindable { id: string; text: string }
 
 /** reminderFrom: who sent the reminded message, by name: a person in a chat,
  *  or an agent in its own conversation ("Vitalii’s agent"). Never an address. */
-export function reminderFrom(r: T.ReminderView, o: T.Overview | null, names: Record<string, string>): string {
+export function reminderFrom(r: Pick<T.ReminderView, "from" | "conv">, o: T.Overview | null, names: Record<string, string>): string {
   if (isMine(r.from, o)) return "You";
   if (r.conv) return nameOf(r.from, o);
   const host = personOf(r.from, o);
@@ -27,7 +27,7 @@ export function reminderFrom(r: T.ReminderView, o: T.Overview | null, names: Rec
 
 /** openReminder opens the message a reminder is about: in its chat, or in
  *  its agent's conversation (the thread that holds it, with its agent). */
-export async function openReminder(store: Store, r: T.ReminderView) {
+export async function openReminder(store: Store, r: Pick<T.ReminderView, "message" | "conv">) {
   if (r.conv) { await store.openMessage(r.message, { conv: r.conv }); return; }
   try {
     const t = await store.api.thread(r.message);
@@ -205,32 +205,36 @@ export function Reminders() {
 }
 
 // A finished reminder (MEL-926) as the host reports it: done or cancelled.
-type PastReminder = T.ReminderView & { state?: string; updated?: string };
+type PastReminder = T.ReminderHistoryView & { updated?: string };
 
 /** ReminderHistory: past reminders, done or cancelled, folded away below the
  *  pending ones; each still opens its message. Absent when the host keeps none. */
 function ReminderHistory({ o, names }: { o: T.Overview; names: Record<string, string> }) {
   const store = useApp();
-  const past = ((o as T.Overview & { reminder_history?: PastReminder[] }).reminder_history || [])
+  const endedOf = (r: PastReminder) => r.ended || r.updated || "";
+  const past = ((o.reminder_history || []) as PastReminder[])
     .filter(r => r.state === "done" || r.state === "cancelled")
-    .sort((a, b) => (b.updated || b.due).localeCompare(a.updated || a.due));
+    .sort((a, b) => (endedOf(b) || b.due).localeCompare(endedOf(a) || a.due));
   if (!past.length) return null;
   return (
     <details data-reminder-history className="mt-4 border-t border-hairline pt-2">
       <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-bold">History ({past.length})</summary>
       <ul className="divide-y divide-hairline">
-        {past.map(r => <li key={r.message + "\n" + (r.updated || r.due) + "\n" + r.state} className="py-1">
-          <button type="button" onClick={() => void openReminder(store, r)}
-            className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-xl px-2 py-2 text-left text-text-2 hover:bg-sunken">
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-semibold text-ink">{firstLine(r.title, REMIND.titleMax) || "A message"}</span>
-              <span className="flex min-w-0 gap-1 text-[14px]">
-                <span className="shrink-0">{r.state === "done" ? "Done" : "Cancelled"}{r.updated ? " " + dueText(r.updated) : ""}</span>
-                <span className="min-w-0 truncate">· From {reminderFrom(r, o, names)}</span>
+        {past.map(r => {
+          const ended = endedOf(r);
+          return <li key={r.message + "\n" + (ended || r.due) + "\n" + r.state} className="py-1">
+            <button type="button" onClick={() => void openReminder(store, r)}
+              className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-xl px-2 py-2 text-left text-text-2 hover:bg-sunken">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold text-ink">{firstLine(r.title, REMIND.titleMax) || "A message"}</span>
+                <span className="flex min-w-0 gap-1 text-[14px]">
+                  <span className="shrink-0">{r.state === "done" ? "Done" : "Cancelled"}{ended ? " " + dueText(ended) : ""}</span>
+                  <span className="min-w-0 truncate">· From {reminderFrom(r, o, names)}</span>
+                </span>
               </span>
-            </span>
-          </button>
-        </li>)}
+            </button>
+          </li>;
+        })}
       </ul>
     </details>
   );

@@ -334,7 +334,14 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0
    let invite=(await invites()).at(-1);assert.equal(invite.host,local);assert.equal(invite.agent_id,localID);assert.equal(invite.topic,first.topic);
    assert.deepEqual([...invite.tasks_from].sort(),['local-key','phone-key','remote-key'],'own device keys may task an own agent');
    assert.equal(first.kind,'question');assert.equal(first.pid,await pidOf(first.topic));
-   if(process.env.AGENTNET_MODEL_REPORT){const runtime=page.locator('[data-part=agent-runtime]');await runtime.getByText(/Model and reasoning not reported/).waitFor();assert(!/gpt-6/.test(await runtime.innerText()),'active named agent never borrows default metadata');}
+   if(process.env.AGENTNET_MODEL_REPORT){
+    assert.equal(await page.locator('[data-part=agent-runtime]:visible').count(),0,'MEL-924: no model strip in chat header');
+    const panel=page.getByRole('complementary',{name:'In this chat'}).or(page.getByRole('dialog',{name:'In this chat'}));
+    if(await panel.locator('visible=true').count()===0){await page.getByRole('button',{name:/Who’s in this chat/}).click();await panel.first().waitFor();}
+    const row=panel.locator('[data-room-row]').filter({hasText:'Pi'}).first();await row.locator('button[aria-expanded]').first().click();
+    const runtime=row.locator('[data-part=agent-runtime]');await runtime.getByText(/Model and reasoning not reported/).waitFor();assert(!/gpt-6/.test(await runtime.innerText()),'active named agent never borrows default metadata');
+    if(width<1024){await page.keyboard.press('Escape');await settle(page);}
+   }
    if(width<1024){await settle(page);await page.getByRole('button',{name:'Back to chats',exact:true}).click();await settle(page);}
    {const chats=nav.getByRole('button',{name:/^Chats/});if(!(await chats.getAttribute('aria-current')==='page'&&await chats.getAttribute('aria-expanded')==='true'))await chats.click();} /* MEL-824: clicking the open Chats hides its list */await page.getByRole('button',{name:'New',exact:true}).click();
    const newChat=page.getByRole('dialog',{name:'New chat',exact:true});await newChat.getByRole('button',{name:'Chat with Zenbook agent · Claude',exact:true}).click();
@@ -345,7 +352,13 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0
    await page.waitForFunction(()=>fixture.requests.filter(r=>r.path==='/api/dm/agent/ask').length===2);
    const second=(await sent())[1];invite=(await invites()).at(-1);assert.equal(invite.host,remote);assert.equal(invite.agent_id,remoteID);
    assert.equal(second.topic,invite.topic);assert.notEqual(second.topic,first.topic,'each chat is its own topic');assert.equal(second.pid,await pidOf(second.topic));assert.equal(await rooms(),1,'later chats reuse the room');
-   if(process.env.AGENTNET_MODEL_REPORT){const runtime=page.locator('[data-part=agent-runtime]');await runtime.getByText(/Last reported model: Claude Opus 4.6/).waitFor();assert.match(await runtime.innerText(),/Reasoning: not reported/,'absent effort stays explicit in active remote agent chat');}
+   if(process.env.AGENTNET_MODEL_REPORT){
+    const panel=page.getByRole('complementary',{name:'In this chat'}).or(page.getByRole('dialog',{name:'In this chat'}));
+    if(await panel.locator('visible=true').count()===0){await page.getByRole('button',{name:/Who’s in this chat/}).click();await panel.first().waitFor();}
+    const row=panel.locator('[data-room-row]').filter({hasText:'Zenbook agent'}).first();const btn=row.locator('button[aria-expanded]').first();if(await btn.getAttribute('aria-expanded')!=='true')await btn.click();
+    const runtime=row.locator('[data-part=agent-runtime]');await runtime.getByText(/Last reported model: Claude Opus 4.6/).waitFor();assert.match(await runtime.innerText(),/Reasoning: not reported/,'absent effort stays explicit in active remote agent chat');
+    if(width<1024){await page.keyboard.press('Escape');await settle(page);}
+   }
    if(width<1024){await settle(page);await page.getByRole('button',{name:'Back to chats',exact:true}).click();await settle(page);}
    // A deleted My agents room leaves the list but stays named by
    // overview.my_agents: Chat with asks there and makes no second room.
@@ -356,7 +369,10 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0
    const third=(await sent())[2];invite=(await invites()).at(-1);assert.equal(invite.host,local);assert.equal(invite.agent_id,defaultID);await roomMsg(third.id).waitFor();
    assert.equal(invite.conv,room,'Chat with asks in the deleted My agents room');assert.equal(await rooms(),1,'a deleted My agents room is reused, not made again');assert(await page.evaluate(room=>fixture.overview.dms.some(x=>x.id===room)&&!fixture.hiddenRoom,room),'the question brings the room back');
    if(process.env.AGENTNET_MODEL_REPORT){
-    const runtime=page.locator('[data-part=agent-runtime]');await runtime.getByText(/Reasoning: xhigh/).waitFor();
+    const panel=page.getByRole('complementary',{name:'In this chat'}).or(page.getByRole('dialog',{name:'In this chat'}));
+    if(await panel.locator('visible=true').count()===0){await page.getByRole('button',{name:/Who’s in this chat/}).click();await panel.first().waitFor();}
+    const row=panel.locator('[data-room-row]').filter({hasText:'Codex'}).first();const btn=row.locator('button[aria-expanded]').first();if(await btn.getAttribute('aria-expanded')!=='true')await btn.click();
+    const runtime=row.locator('[data-part=agent-runtime]');await runtime.getByText(/Reasoning: xhigh/).waitFor();
     assert.match(await runtime.innerText(),/Settings may have changed/,'historical metadata never becomes a current-setting assertion');
     await settle(page);const activeShot=path.join(evidence,'comic-active-agent-model-'+width+'.png');await page.screenshot({path:activeShot});shots.push(activeShot);
     await page.evaluate(()=>{fixture.overview.model_reports[0].reasoning='low';fixture.change();});await runtime.getByText(/Reasoning: low/).waitFor();
@@ -365,6 +381,7 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0
     await page.evaluate(()=>{fixture.overview.model_reports[0].host_key='local-key';fixture.overview.model_reports[0].reasoning='xhigh';fixture.change();});await runtime.getByText(/Reasoning: xhigh/).waitFor();
     await page.evaluate(()=>{fixture.ownDevices=fixture.overview.person.devices;fixture.overview.person.devices=fixture.ownDevices.filter(d=>d.address!==fixture.local);fixture.change();});await runtime.waitFor({state:'hidden'});
     await page.evaluate(()=>{fixture.overview.person.devices=fixture.ownDevices;fixture.change();});await runtime.getByText(/Reasoning: xhigh/).waitFor();
+    if(width<1024){await page.keyboard.press('Escape');await settle(page);}
 
    }
 

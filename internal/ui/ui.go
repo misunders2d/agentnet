@@ -95,7 +95,10 @@ type Overview struct {
 	// Reminders are the pending "remind me later" reminders, soonest
 	// first (Reminders providers only; absent elsewhere).
 	Reminders []ReminderView `json:"reminders,omitempty"`
-	Remind    bool           `json:"remind"`
+	// ReminderHistory lists ended reminders (done or cancelled, newest first,
+	// MEL-926; absent when none are kept).
+	ReminderHistory []ReminderHistoryView `json:"reminder_history,omitempty"`
+	Remind          bool                  `json:"remind"`
 	// Blocked lists the persons this person blocked; their direct
 	// messages are held quietly (Blocker providers only).
 	Blocked []string     `json:"blocked,omitempty"`
