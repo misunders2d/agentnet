@@ -691,6 +691,15 @@ export function deliveryOf(copies) {
   }
   return [...people.values()].sort((a,b) => deliveryRank(a)-deliveryRank(b) || (a < b ? -1 : a > b ? 1 : 0))[0] || "";
 }
+// deliveryFor is deliveryOf for a message asked of the agent on one device
+// (target): that device's own copy is its person's delivery, not the replicas
+// their other devices and yours get. Without a copy there it is deliveryOf.
+export function deliveryFor(copies, target = "") {
+  const asked = target && copies.find(c => c.to === target);
+  if (!asked) return deliveryOf(copies);
+  return deliveryOf(copies.filter(c => c.to === target || !c.own && !(asked.person && c.person === asked.person))
+    .map(c => c.to === target ? { ...c, own: false, suspended: false } : c));
+}
 const sentAt = m => {const claim=m.to?iso(m.at):isoClaim(m.ts);return claim&&Date.parse(claim)<=m.at?claim:iso(m.at);};
 const copyOrder = (recs) => recs.reduce((a, b) => ((copyRank[b.state] ?? 2) < (copyRank[a.state] ?? 2) ? b : a));
 // sentLeast is a sent message's least advanced copy once the devices it was
@@ -1008,6 +1017,7 @@ export class Engine {
     this.pictureLoads = new Map();
     this.pubs = new Map(); // address -> parsed directory entry, from the pins
     this.members = { listed: "unknown", current: false, at: 0, list: [], truncated: false };
+    this.profileCache = { active: false, gen: 0, entries: new Map(), inflight: new Map() };
     this.workspaceName = ""; // the workspace's own name its admin set, as last listed (kept: kv "workspace")
     this.agentDevices = []; // devices that, as last listed, say they run an agent (kept: kv "agent_devices")
     this.suspendedDevices = []; // devices the relay serves nothing until they update AgentNet, as last listed (kept: kv "suspended_devices")
@@ -3774,9 +3784,30 @@ export class Engine {
     return (await this.store.all("persons")).find(has);
   }
 
+  // A device's profile, kept only while the stream delivers complete member
+  // lists (client profileCache): the relay pushes a list whenever a profile
+  // changes, and every list and disconnect drops all of them. What is received
+  // (admission) always asks; errors are never kept; callers only read it.
   async profile(address, admission = null) {
-    const [label, agent] = address.split("/");
-    return this.call("GET", "/v1/agents/" + label + "/" + agent + "/profile", undefined, {}, admission);
+    const [label, agent] = address.split("/"), cache = this.profileCache, gen = cache.gen;
+    const read = () => this.call("GET", "/v1/agents/" + label + "/" + agent + "/profile", undefined, {}, admission);
+    if (admission || !cache.active) return read();
+    if (cache.entries.has(address)) return cache.entries.get(address);
+    if (cache.inflight.has(address)) return cache.inflight.get(address);
+    const run = read().then((prof) => {
+      if (cache.active && cache.gen === gen) cache.entries.set(address, prof);
+      return prof;
+    }).finally(() => { if (cache.inflight.get(address) === run) cache.inflight.delete(address); });
+    cache.inflight.set(address, run);
+    return run;
+  }
+
+  resetProfileCache(active) {
+    const cache = this.profileCache;
+    cache.gen++;
+    cache.active = !!active;
+    cache.entries.clear();
+    cache.inflight.clear();
   }
 
   // chain reads person's roster steps after seq from the server, all pages.
@@ -4088,10 +4119,21 @@ export class Engine {
     return next;
   }
 
-  // refreshPeople reads each of one action's people once, at the same time;
-  // nothing is kept past the action (client roundtrips.go).
+  // listedPerson: the open stream's complete member list names p at exactly
+  // the step pinned here, on every device it lists for them.
+  listedPerson(p) {
+    const m = this.members;
+    if (!m.current || m.truncated || !p || p.state === "conflict") return false;
+    const listed = m.list.filter((x) => x && x.person && x.person.id === p.person);
+    return listed.length > 0 && listed.every((x) => x.person.seq === p.seq && x.person.hash === p.hash);
+  }
+
+  // refreshPeople reads each of one action's people once, at the same time,
+  // except those the member list already shows current; nothing is kept past
+  // the action (client roundtrips.go). For sends only: what is received
+  // follows refreshPerson itself.
   refreshPeople(people, failed) {
-    return Promise.all([...new Map(people.filter(Boolean).map((p) => [p.person, p])).values()].map((p) => failed ? this.refreshPerson(p).catch(failed) : this.refreshPerson(p)));
+    return Promise.all([...new Map(people.filter(Boolean).map((p) => [p.person, p])).values()].map((p) => this.listedPerson(p) ? p : failed ? this.refreshPerson(p).catch(failed) : this.refreshPerson(p)));
   }
 
   async freeze(p) {
@@ -4784,7 +4826,7 @@ export class Engine {
 
   async flushOutboxLane(sync) {
     const pass=sync?'syncOutboxPass':'outboxPass',again=sync?'syncOutboxAgain':'outboxAgain';
-    if(this[pass]){this[again]=true;return this[pass];}
+    if(this[pass]){this[again]=true;if(!sync)this.outboxWake?.();return this[pass];}
     const run=(async()=>{do{this[again]=false;await this.flushOutboxOnce(sync);}while(this[again]&&this.connected&&!this.closing);})();
     this[pass]=run;
     try{return await run;}finally{this[pass]=null;if(this[again]&&this.connected&&!this.closing)this.flushOutboxLane(sync).catch(()=>{});}
@@ -4794,28 +4836,21 @@ export class Engine {
     if(sync===null)return Promise.all([this.flushOutboxOnce(false),this.flushOutboxOnce(true)]);
     const blocked = new Map();
     const attempted=new Set();
-    for (;;) {
-      // Reselect from durable state after every delivery turn: an interactive
-      // insertion during a background POST must not wait for a stale batch.
-      const candidates=await this.store.outboxStates(["queued","waiting","receiver_waiting"]);
-      if(sync)candidates.push(...await this.store.demotionRows());
-      const rows=candidates.filter(r=>!attempted.has(r.id)&&backgroundCopy(r)===sync).sort((a,b)=>Number(backgroundCopy(a))-Number(backgroundCopy(b))||(a.send_order ?? a.at)-(b.send_order ?? b.at)||a.id.localeCompare(b.id));
-      const rec=rows[0];if(!rec)return;attempted.add(rec.id);
-      if (!this.connected || this.closing) return;
+    const deliver=async rec=>{
       // FIFO is for readable turns; participation events/excerpts keep their
       // own FIFO lane per participation so a blocked turn cannot stall a
       // dismissal while invite -> scope -> excerpt -> accept -> dismiss stay
       // ordered per recipient.
       const key = (rec.aside || rec.control || ["history",wire.SubModelSync].includes(rec.sub) ? "aux\0" + rec.id : ["event", "excerpt"].includes(rec.sub) ? "part\0" + (rec.conv || "") + "\0" + (rec.pid || "") : "turn\0" + (rec.conv || "")) + "\0" + rec.to;
-      if (blocked.has(key) && !(blocked.get(key) === "cap" && rec.state === "queued" && ["event", "excerpt"].includes(rec.sub))) continue;
-      if (rec.state === "receiver_waiting") { blocked.set(key, "hold"); continue; }
-      if(sync&&rec.state==="custody"&&rec.lane_demote){await this.demoteSyncCustody(rec);continue;}
-      if (rec.state !== "queued" && rec.state !== "waiting") continue;
+      if (blocked.has(key) && !(blocked.get(key) === "cap" && rec.state === "queued" && ["event", "excerpt"].includes(rec.sub))) return;
+      if (rec.state === "receiver_waiting") { blocked.set(key, "hold"); return; }
+      if(sync&&rec.state==="custody"&&rec.lane_demote){await this.demoteSyncCustody(rec);return;}
+      if (rec.state !== "queued" && rec.state !== "waiting") return;
       // The relay serves a suspended device nothing until it updates: its
       // waiting copies are not re-checked on every ping (no profile reads);
       // the member list naming it current again does. Only its own later
       // copies stay behind it.
-      if (rec.state === "waiting" && this.peerSuspended(rec.to)) { blocked.set(key, "hold"); continue; }
+      if (rec.state === "waiting" && this.peerSuspended(rec.to)) { blocked.set(key, "hold"); return; }
       if (rec.v === 1 || !rec.conv) {
         const pin = await this.store.get("pins", rec.to);
         const expected = rec.recipient_fp || rec.fp;
@@ -4825,27 +4860,27 @@ export class Engine {
             await this.receiverOutboxProgress({ ...rec, detail: why });
             this.changed();
           }
-          blocked.set(key, "hold"); continue;
+          blocked.set(key, "hold"); return;
         }
         if (rec.sub === wire.SubClear) { // a device chat deletion: held until that own device reads rem3 (clearCopies)
           let ok = false, why2 = "";
-          try { [ok, why2] = await this.ctlSupport(rec.to, pin, wire.CapReminderSyncV3); } catch (e) { blocked.set(key, "hold"); continue; }
+          try { [ok, why2] = await this.ctlSupport(rec.to, pin, wire.CapReminderSyncV3); } catch (e) { blocked.set(key, "hold"); return; }
           if (!ok) {
             if (rec.state !== "waiting" || rec.detail !== why2) { await this.receiverOutboxProgress({ ...rec, state: "waiting", detail: why2 }); this.changed(); }
-            blocked.set(key, "hold"); continue;
+            blocked.set(key, "hold"); return;
           }
         }
         await this.post({ ...rec, state: "queued", detail: "" });
         if ((await this.store.get("outbox", rec.id))?.state === "queued") blocked.set(key, "hold");
-        continue;
+        return;
       }
       const c = (await this.store.get("convs", rec.conv)) || await this.groupRecord(rec.conv);
       let g;
-      try { g = await this.gate(c, rec); } catch (e) { blocked.set(key, "hold"); continue; }
+      try { g = await this.gate(c, rec); } catch (e) { blocked.set(key, "hold"); return; }
       if (!g.why && rec.state === "waiting") {
         let ok = false;
-        try { [ok] = rec.required_cap === wire.CapConvClear ? await this.ctlSupport(rec.to, g.pin, wire.CapConvClear) : await this.supports(rec.to, g.pin); } catch (e) { blocked.set(key, "hold"); continue; }
-        if (!ok) { blocked.set(key, "hold"); continue; }
+        try { [ok] = rec.required_cap === wire.CapConvClear ? await this.ctlSupport(rec.to, g.pin, wire.CapConvClear) : await this.supports(rec.to, g.pin); } catch (e) { blocked.set(key, "hold"); return; }
+        if (!ok) { blocked.set(key, "hold"); return; }
         g = await this.gate(c, rec);
       }
       if (g.why) {
@@ -4854,13 +4889,42 @@ export class Engine {
           await this.receiverOutboxProgress({ ...rec, ...next });
           this.changed();
         }
-        blocked.set(key, next.state === "waiting" ? "cap" : "hold"); continue;
+        blocked.set(key, next.state === "waiting" ? "cap" : "hold"); return;
       }
       await this.post({ ...rec, state: "queued", detail: "" }, { gateOnly: blocked.has(key) });
       const afterState = (await this.store.get("outbox", rec.id))?.state;
       if (afterState === "waiting") blocked.set(key, "cap");
       else if (afterState === "queued") blocked.set(key, "hold");
-    }
+    };
+    // A stalled device must not hold other recipients behind its upload
+    // (client flushRecipients): four recipients post at once, each one's
+    // copies in order. The sync lane stays one at a time.
+    const slots=sync?1:4,active=new Set(),inFlight=new Set();
+    let failed=null;
+    try {
+      for (;;) {
+        // Set before the read, so a wake during it is not lost.
+        const wake=sync?null:new Promise(r=>{this.outboxWake=r;});
+        let rec=null;
+        if(!failed&&inFlight.size<slots) {
+          // Reselect from durable state after every delivery turn: an interactive
+          // insertion during a background POST must not wait for a stale batch.
+          const candidates=await this.store.outboxStates(["queued","waiting","receiver_waiting"]);
+          if(sync)candidates.push(...await this.store.demotionRows());
+          const rows=candidates.filter(r=>!attempted.has(r.id)&&!active.has(r.to)&&backgroundCopy(r)===sync).sort((a,b)=>Number(backgroundCopy(a))-Number(backgroundCopy(b))||(a.send_order ?? a.at)-(b.send_order ?? b.at)||a.id.localeCompare(b.id));
+          if(this.connected&&!this.closing)rec=rows[0];
+        }
+        if(!rec) {
+          if(!inFlight.size)break;
+          await Promise.race(wake?[...inFlight,wake]:[...inFlight]);
+          continue;
+        }
+        attempted.add(rec.id);active.add(rec.to);
+        const run=deliver(rec).catch(error=>{failed??={error};}).finally(()=>{active.delete(rec.to);inFlight.delete(run);});
+        inFlight.add(run);
+      }
+    } finally { await Promise.all(inFlight); }
+    if(failed)throw failed.error;
   }
 
   // Receiver setup uses existing encrypted outbox rows. Originals remain
@@ -8973,6 +9037,7 @@ export class Engine {
     this.pictureURLs.clear();
     this.running = false;
     this.resetTyping();
+    this.resetProfileCache(false);
     if (this.abort) this.abort.abort();
     if (this.wake) this.wake();
   }
@@ -9072,6 +9137,7 @@ export class Engine {
     // A device waiting for approval is no member yet: its server lists it
     // nothing, which says nothing about the server.
     this.members = { ...this.members, listed: this.waitingLink ? "unknown" : r.headers.get("Agentnet-Members") === "1" ? "listed" : "not_listed", current: false };
+    this.resetProfileCache(false);
     this.changed();
     this.streamHeard = Date.now();
     let watchdog = setTimeout(() => ctrl.abort(), 3 * HEARTBEAT);
@@ -9151,6 +9217,7 @@ export class Engine {
       this.resetTyping();
       if (this.teamsSvc) this.teamsSvc.disconnected();
       this.members = { ...this.members, current: false };
+      this.resetProfileCache(false);
       this.changed();
       ctrl.abort();
       await work.catch(() => {});
@@ -9253,12 +9320,13 @@ export class Engine {
       this.retryHeld().catch(() => {});
     } else if (event === "members") {
       let m;
-      try { m = JSON.parse(data); } catch (e) { this.members = { ...this.members, current: false }; await this.refreshTyping(false); this.changed(); return; }
+      try { m = JSON.parse(data); } catch (e) { this.members = { ...this.members, current: false }; this.resetProfileCache(false); await this.refreshTyping(false); this.changed(); return; }
       // Every list looks at held messages again (client onMembers): their
       // evidence also arrives through local admissions that announce
       // nothing, and the Hub no longer re-sends an unchanged list.
       const evidence = true;
       this.members = { listed: "listed", current: true, at: this.now(), list: Array.isArray(m.members) ? m.members : [], truncated: !!m.truncated, discovery_generation: Number.isSafeInteger(m.discovery_generation) && m.discovery_generation >= 0 ? m.discovery_generation : 0 };
+      this.resetProfileCache(!m.truncated);
       await this.keepMemberFacts(m);
       this.reconcileRevokedRecipients().catch(() => {});
       this.finishGroupAdminAsks().catch(() => {});
@@ -9466,7 +9534,7 @@ export class Engine {
       g.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
       const skipped = skippedOf(g), least = sentLeast(g, skipped);
       const copies=[...g.map(r=>({id:r.id,to:r.to,state:r.state,detail:r.detail,...this.cancellationView(r),own:!!r.own||!!this.me?.devices?.some(d=>d.address===r.to),person:r.person||personOf(r.to),...(this.peerSuspended(r.to)?{suspended:true}:{})})),
-        ...skipped.map(s=>({id:s.id,to:s.to,state:s.state,detail:s.detail,own:!!s.own||!!this.me?.devices?.some(d=>d.address===s.to),person:s.person||personOf(s.to)}))]; return { ...g[0], key:this.fp, send_group:g.some(r=>r.send_group_conflict)||new Set(g.map(r=>r.send_group).filter(Boolean)).size>1?"":g.find(r=>r.send_group)?.send_group||"", state: least.state, delivery:deliveryOf(copies),detail: least.detail, lagging: least.to, copies, delivery_cancelled:g.some(r=>r.delivery_cancelled)&&!g.some(r=>["custody","delivered"].includes(r.state)), handover_started:g.some(r=>r.delivery_cancelled&&r.state==="failed"&&r.handover_started!==false) ? true : least.handover_started };
+        ...skipped.map(s=>({id:s.id,to:s.to,state:s.state,detail:s.detail,own:!!s.own||!!this.me?.devices?.some(d=>d.address===s.to),person:s.person||personOf(s.to)}))]; return { ...g[0], key:this.fp, send_group:g.some(r=>r.send_group_conflict)||new Set(g.map(r=>r.send_group).filter(Boolean)).size>1?"":g.find(r=>r.send_group)?.send_group||"", state: least.state, delivery:deliveryFor(copies, g[0].target?.address || ""),detail: least.detail, lagging: least.to, copies, delivery_cancelled:g.some(r=>r.delivery_cancelled)&&!g.some(r=>["custody","delivered"].includes(r.state)), handover_started:g.some(r=>r.delivery_cancelled&&r.state==="failed"&&r.handover_started!==false) ? true : least.handover_started };
     });
     const received = inbox.filter((m) => m.conv === convId && !m.local && !m.control && m.sub !== wire.SubRootSync && m.sub !== wire.SubDriveSpace && !this.erasedRow(m)).map((m) => {
       if (m.sub !== "excerpt") return m;
