@@ -264,6 +264,32 @@ export async function newKeys() {
   return { sign: sign.privateKey, signPublic: sign.publicKey, box: box.privateKey };
 }
 
+// newWrappedKeys makes the same keys as a record for a browser whose
+// IndexedDB does not keep them as CryptoKey objects: WebKit reads any record
+// holding an X25519 key back as null (bugs 312279, 328001). Each private key
+// is encrypted under an AES-GCM key that cannot be exported, which WebKit
+// does keep; openKeys makes them usable. The private keys are exportable
+// only inside this function, never in the record or after openKeys.
+export async function newWrappedKeys() {
+  const wrap = await subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["wrapKey", "unwrapKey"]);
+  const sign = await subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const box = await subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+  const sealed = async (key) => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    return { iv, key: new Uint8Array(await subtle.wrapKey("pkcs8", key, wrap, { name: "AES-GCM", iv })) };
+  };
+  return { wrap, sign: await sealed(sign.privateKey), signPublic: new Uint8Array(await subtle.exportKey("raw", sign.publicKey)), box: await sealed(box.privateKey) };
+}
+
+// openKeys is the usable keys of a stored record: newKeys's as they are,
+// newWrappedKeys's decrypted to keys that cannot be exported.
+export async function openKeys(kept) {
+  if (!kept?.wrap) return kept;
+  const open = ({ iv, key }, name, use) => subtle.unwrapKey("pkcs8", key, kept.wrap, { name: "AES-GCM", iv }, { name }, false, [use]);
+  return { sign: await open(kept.sign, "Ed25519", "sign"), box: await open(kept.box, "X25519", "deriveBits"),
+    signPublic: await subtle.importKey("raw", kept.signPublic, { name: "Ed25519" }, true, ["verify"]) }; // the public half: publicEntry exports it
+}
+
 async function signBytes(keys, msg) {
   return new Uint8Array(await subtle.sign("Ed25519", keys.sign, msg));
 }

@@ -363,16 +363,37 @@ const scopeRow = (row, scope) => !row.forwarded && (!scope.transfer_topic||row.t
 
 const put = (st, s, k, v) => st.write([{ s, k, v }]);
 
-// probeStore proves this browser really keeps data here: a strict write of
-// a record holding a CryptoKey, read back, the key still usable, removed.
+// probeStore proves this browser really keeps data here, and finds how it
+// keeps device keys: as CryptoKey objects, else wrapped (newWrappedKeys).
 export async function probeStore(st) {
-  const keys = await wire.newKeys();
-  const n = wire.newID();
-  await put(st, "kv", "probe", { n, keys });
-  const back = await st.get("kv", "probe");
-  if (!back || back.n !== n) throw new Error("this browser did not keep what was written");
-  await wire.publicEntry(back.keys, "probe/probe"); // signs with the stored key
-  await put(st, "kv", "probe", undefined);
+  let failed;
+  for (const make of [wire.newKeys, wire.newWrappedKeys]) {
+    try { await probeKeys(st, make); keyMakers.set(st, make); return; } catch (e) { failed = e; }
+  }
+  throw failed;
+}
+
+// probeKeys is a strict write of a record holding keys, read back, the same
+// keys still usable (publicEntry signs and derives with them), removed.
+async function probeKeys(st, make) {
+  const keys = await make(), n = wire.newID();
+  const entry = async (kept) => wire.publicEntry(await wire.openKeys(kept), "probe/probe");
+  try {
+    await put(st, "kv", "probe", { n, keys });
+    const back = await st.get("kv", "probe");
+    if (!back || back.n !== n) throw new Error("this browser did not keep what was written");
+    const got = await entry(back.keys);
+    await wire.checkPublic(got);
+    if (await wire.fingerprint(got) !== await wire.fingerprint(await entry(keys))) throw new Error("this browser did not keep what was written");
+  } finally { await put(st, "kv", "probe", undefined); }
+}
+
+// newStoredKeys makes a device's keys as st keeps them; wire.openKeys makes
+// them usable. A store not probed yet (another workspace's) is probed here.
+const keyMakers = new WeakMap(); // store -> wire.newKeys or wire.newWrappedKeys
+async function newStoredKeys(st) {
+  if (!keyMakers.has(st)) await probeStore(st);
+  return keyMakers.get(st)();
 }
 
 // ---- errors ------------------------------------------------------------------------------------
@@ -1047,7 +1068,7 @@ export class Engine {
   async load() {
     const id = await this.store.get("kv", "identity");
     if (id) {
-      this.keys = id.keys;
+      this.keys = await wire.openKeys(id.keys);
       this.address = id.address;
       this.fp = id.fingerprint;
       this.revoked = !!id.revoked;
@@ -1334,14 +1355,14 @@ export class Engine {
   async googleNonce() {
     if (this.joined) throw new Error("This browser already joined.");
     let pending = await this.store.get("kv", "google_joining");
-    if (!pending) { pending = { keys: await wire.newKeys() }; await put(this.store, "kv", "google_joining", pending); }
-    return wire.googleNonce(await wire.publicEntry(pending.keys, "google/browser"));
+    if (!pending) { pending = { keys: await newStoredKeys(this.store) }; await put(this.store, "kv", "google_joining", pending); }
+    return wire.googleNonce(await wire.publicEntry(await wire.openKeys(pending.keys), "google/browser"));
   }
 
   async joinGoogle(token, name) {
     if (this.joined) throw new Error("This browser already joined.");
     await this.googleNonce();
-    const pending = await this.store.get("kv", "google_joining"), keys = pending.keys;
+    const pending = await this.store.get("kv", "google_joining"), keys = await wire.openKeys(pending.keys);
     const publicHint = await wire.publicEntry(keys, "google/" + name);
     const prepared = await this.call("POST", "/v1/google/prepare", await wire.googleRequest(keys, token, publicHint), { signed: false });
     const pub = await wire.publicEntry(keys, prepared.address);
@@ -1357,17 +1378,17 @@ export class Engine {
           approver: { address: ap.address, fingerprint: await wire.fingerprint(ap) }, expires: Math.floor(this.now() / 1000) + linkTTL,
           offer: wire.newID(), join: await wire.joinConsent(keys, prepared.address, h.person, h.seq + 1, await wire.rosterHash(h)) };
       }
-      await put(this.store, "kv", "google_joining", { keys, address: prepared.address, email: prepared.email, first: first ? wire.rosterJSON(first) : null, link });
+      await put(this.store, "kv", "google_joining", { keys: pending.keys, address: prepared.address, email: prepared.email, first: first ? wire.rosterJSON(first) : null, link });
     }
     try {
       await this.call("POST", "/v1/google/join", await wire.googleRequest(keys, token, pub, first, link), { signed: false });
     } catch (e) {
-      if (["roster_stale", "too_many_devices", "bad_step"].includes(e.code)) await put(this.store, "kv", "google_joining", { keys });
+      if (["roster_stale", "too_many_devices", "bad_step"].includes(e.code)) await put(this.store, "kv", "google_joining", { keys: pending.keys });
       throw clockOff(e) ? new Error(clockOffWords) : e;
     }
     const fingerprint = await wire.fingerprint(pub);
     const ownLink = link && { google: true, state: "pending", person: link.person, approver: link.approver.address, approver_key: link.approver.fingerprint, expires: link.expires, seq: link.seq + 1 };
-    const identity = { address: prepared.address, keys, fingerprint, joined: this.now() };
+    const identity = { address: prepared.address, keys: pending.keys, fingerprint, joined: this.now() };
     this.address = identity.address; this.keys = keys; this.fp = fingerprint;
     const me = first && { ...(await this.personRecord([first], "self", null)), published: true };
     await this.store.write([{ s: "kv", k: "identity", v: identity }, { s: "kv", k: "google_joining", v: undefined },
@@ -1431,10 +1452,11 @@ export class Engine {
     // The same key is used for a retry, as the Go client does.
     let pending = await this.store.get("kv", "joining");
     if (!pending || pending.address !== address) {
-      pending = { address, keys: await wire.newKeys() };
+      pending = { address, keys: await newStoredKeys(this.store) };
       await put(this.store, "kv", "joining", pending);
     }
-    const body = await wire.joinRequest(pending.keys, address, inv.secret, link ? await link(pending.keys, address) : null);
+    const keys = await wire.openKeys(pending.keys);
+    const body = await wire.joinRequest(keys, address, inv.secret, link ? await link(keys, address) : null);
     try {
       await this.call("POST", "/v1/join", body, { signed: false });
     } catch (e) {
@@ -1445,7 +1467,7 @@ export class Engine {
       if (e.status === 403 && link) throw new Error("That link cannot be used any more (it was used, or it expired): make a new one on your other device.");
       throw new Error("Could not join (" + e.message + "). Check your connection and try again.");
     }
-    const fingerprint = await wire.fingerprint(await wire.publicEntry(pending.keys, address));
+    const fingerprint = await wire.fingerprint(await wire.publicEntry(keys, address));
     await this.store.write([{ s: "kv", k: "identity", v: { address, keys: pending.keys, fingerprint, joined: this.now() } },
       { s: "kv", k: "joining", v: undefined }, ...(linkState ? [{ s: "kv", k: "link", v: linkState }] : [])]);
     await this.load();

@@ -97,6 +97,18 @@ try {
   out.peerChangeRollback = await st.get("kv", "change-partial") === undefined && (await st.get("inbox", incoming.id)).body === incoming.body && (await st.get("outbox", outgoing.id)).body === "concurrent change";
   st.close();
   indexedDB.deleteDatabase(name);
+  // Keys kept wrapped, as where a record holding an X25519 key reads back
+  // null: the same keys over a reopened database.
+  const wrappedPage = async () => {
+    const real = await openIDB(name + "-wrapped");
+    const st = { ...real, get: async (...a) => { const v = await real.get(...a); return v?.keys?.box instanceof CryptoKey ? null : v; } };
+    const nonce = await new Engine({ store: st, base: location.origin }).googleNonce(), row = await real.get("kv", "google_joining");
+    real.close();
+    return [nonce, row.keys.wrap instanceof CryptoKey, row.keys.wrap.extractable, row.keys.box.key instanceof Uint8Array].join();
+  };
+  const wrappedFirst = await wrappedPage();
+  out.wrapped = wrappedFirst === await wrappedPage() && wrappedFirst.endsWith(",true,false,true");
+  indexedDB.deleteDatabase(name + "-wrapped");
   // Blocked: an older connection (another tab, at version 1) keeps our open
   // from upgrading; the open is refused at once, and once that connection
   // goes away the late connection is closed, not left open: the database
@@ -169,6 +181,7 @@ func TestDeviceStoreInChrome(t *testing.T) {
 	}()
 	var got struct {
 		Probe              bool     `json:"probe"`
+		Wrapped            bool     `json:"wrapped"`
 		Error              string   `json:"error"`
 		First              any      `json:"first"`
 		Kept               any      `json:"kept"`
@@ -200,7 +213,7 @@ func TestDeviceStoreInChrome(t *testing.T) {
 	case <-time.After(60 * time.Second):
 		t.Fatal("no result from the browser")
 	}
-	if got.Fail != "" || !got.Probe {
+	if got.Fail != "" || !got.Probe || !got.Wrapped {
 		t.Fatalf("store: %+v", got)
 	}
 	// A value that cannot be stored fails the write, and nothing of it is
