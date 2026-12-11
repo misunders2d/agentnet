@@ -2,8 +2,56 @@
 // (bugs 312279, 328001): there the engine keeps its keys wrapped under an
 // AES-GCM key (wire.newWrappedKeys) and everything else works as elsewhere.
 import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
 import { Engine, HubError, memoryStore, probeStore } from "../static/engine.mjs";
 import * as wire from "../static/wire.mjs";
+
+// Apple WebKit's Ed25519 (CryptoKit cced25519_sign, bug 262499) returns a
+// different valid signature each time the same bytes are signed.
+const P = (1n << 255n) - 19n, L = (1n << 252n) + 27742317777372353535851937790883648493n;
+const mod = (a, m = P) => ((a % m) + m) % m;
+const pow = (a, e, m = P) => { let r = 1n; for (a = mod(a, m); e > 0n; e >>= 1n, a = mod(a * a, m)) if (e & 1n) r = mod(r * a, m); return r; };
+const D = mod(-121665n * pow(121666n, P - 2n)), Gy = mod(4n * pow(5n, P - 2n));
+const Gx = 15112221349535400772501151409588531511454012693041857206046113283949847762202n;
+const edAdd = ([X1, Y1, Z1, T1], [X2, Y2, Z2, T2]) => {
+  const A = mod((Y1 - X1) * (Y2 - X2)), B = mod((Y1 + X1) * (Y2 + X2)), C = mod(2n * D * T1 * T2), E = mod(2n * Z1 * Z2);
+  const F = mod(B - A), G = mod(E - C), H = mod(E + C), I = mod(B + A);
+  return [mod(F * G), mod(H * I), mod(G * H), mod(F * I)];
+};
+const edMul = (k, Q = [Gx, Gy, 1n, mod(Gx * Gy)]) => { let R = [0n, 1n, 1n, 0n]; for (; k > 0n; k >>= 1n, Q = edAdd(Q, Q)) if (k & 1n) R = edAdd(R, Q); return R; };
+const le = (b) => b.reduceRight((a, x) => (a << 8n) | BigInt(x), 0n);
+const encInt = (n) => Uint8Array.from({ length: 32 }, (_, i) => Number((n >> BigInt(i * 8)) & 255n));
+const encPt = ([X, Y, Z]) => { const zi = pow(Z, P - 2n), x = mod(X * zi), y = mod(Y * zi), b = encInt(y); b[31] |= Number((x & 1n) << 7n); return b; };
+const sha512 = (...ps) => { const h = createHash("sha512"); for (const p of ps) h.update(p); return new Uint8Array(h.digest()); };
+function randEd25519(seed, pub, msg) {
+  const h = sha512(seed); h[0] &= 248; h[31] &= 127; h[31] |= 64;
+  const a = le(h.subarray(0, 32)), r = mod(le(sha512(h.subarray(32), randomBytes(32), msg)), L), R = encPt(edMul(r));
+  const k = mod(le(sha512(R, pub, msg)), L), S = encInt(mod(r + k * a, L));
+  return Uint8Array.from([...R, ...S]);
+}
+let randSign = false;
+const edSeeds = new WeakMap(), wrappedSeeds = new Map();
+const realWrap = crypto.subtle.wrapKey, realUnwrap = crypto.subtle.unwrapKey, realSign = crypto.subtle.sign;
+crypto.subtle.wrapKey = async function (fmt, key, ...rest) {
+  const ct = await realWrap.call(this, fmt, key, ...rest);
+  if (edSeeds.has(key)) wrappedSeeds.set(Buffer.from(ct).toString("hex"), edSeeds.get(key));
+  return ct;
+};
+crypto.subtle.unwrapKey = async function (fmt, ct, ...rest) {
+  const key = await realUnwrap.call(this, fmt, ct, ...rest);
+  const info = wrappedSeeds.get(Buffer.from(ct).toString("hex"));
+  if (info) edSeeds.set(key, info);
+  return key;
+};
+crypto.subtle.sign = async function (alg, key, data) {
+  const name = typeof alg === "string" ? alg : alg?.name;
+  if (randSign && name === "Ed25519" && edSeeds.has(key)) {
+    const { seed, pub } = edSeeds.get(key);
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(ArrayBuffer.isView(data) ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : data);
+    return randEd25519(seed, pub, bytes).buffer;
+  }
+  return realSign.call(this, alg, key, data);
+};
 
 const base = "https://relay.example", notKept = { message: "this browser did not keep what was written" };
 const keysIn = (v) => v instanceof CryptoKey ? [v] : v && typeof v === "object" && !ArrayBuffer.isView(v) ? Object.values(v).flatMap(keysIn) : [];
@@ -20,8 +68,17 @@ function dropping(...names) {
 
 // The private keys a wrapped record is made from: exportable only while it is made.
 const secrets = [], generate = crypto.subtle.generateKey;
-crypto.subtle.generateKey = async function (...a) {
-  const k = await generate.apply(this, a);
+crypto.subtle.generateKey = async function (alg, extractable, usages) {
+  if (randSign && (alg === "Ed25519" || alg?.name === "Ed25519")) {
+    const tmp = await generate.call(this, alg, true, usages);
+    const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", tmp.privateKey));
+    const info = { seed: pkcs8.slice(-32), pub: new Uint8Array(await crypto.subtle.exportKey("raw", tmp.publicKey)) };
+    if (extractable) { secrets.push(info.seed); edSeeds.set(tmp.privateKey, info); return tmp; }
+    const priv = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, false, ["sign"]);
+    edSeeds.set(priv, info);
+    return { privateKey: priv, publicKey: tmp.publicKey };
+  }
+  const k = await generate.call(this, alg, extractable, usages);
   if (k.privateKey?.extractable) secrets.push(new Uint8Array(await crypto.subtle.exportKey("pkcs8", k.privateKey)).slice(-32));
   return k;
 };
@@ -113,6 +170,85 @@ async function joins(make, wrapped, probed = true) {
 
 await joins(memoryStore, false);
 for (const names of [["X25519"], ["X25519", "Ed25519"]]) for (const probed of [true, false]) await joins(() => dropping(...names), true, probed); // not probed: another workspace's store
+
+// Apple WebKit bug 262499: Ed25519 signs differently on every call.
+// Every join path must sign publicEntry once and reuse its box_sig across
+// consent, roster, MAC, request and retries.
+randSign = true;
+{
+  const pcKeys = await wire.newKeys(), pcAddr = "g-vitalii/windows-pc", email = "vitalii@mellanni.com";
+  const r0 = await wire.newRoster(pcKeys, pcAddr, "Vitalii", email);
+  const pcPub = r0.devices[0], pcFP = await wire.fingerprint(pcPub);
+  const r1 = await wire.nextRoster(pcKeys, pcAddr, r0, [pcPub], null, "Vitalii", [pcFP], "a".repeat(64));
+  const headHash = await wire.rosterHash(r1), headObj = JSON.parse(wire.rosterJSON(r1)), apObj = JSON.parse(wire.marshalPublic(pcPub));
+
+  // Sanity: confirm our mock signer actually produces distinct valid signatures on identical bytes.
+  const probeK = await wire.newKeys(), p1 = await wire.publicEntry(probeK, "g-vitalii/a"), p2 = await wire.publicEntry(probeK, "g-vitalii/a");
+  assert.notEqual(wire.b64(p1.box_sig), wire.b64(p2.box_sig), "randomized Ed25519 test hook must vary box_sig");
+
+  // 1. Google second-device link (Vitalii & Bohdan iPhone bug) + retry + legacy pending.link without pub.
+  const st = dropping("X25519"), boxSigs = [];
+  await probeStore(st);
+  const server = (answer) => async (path, body) => {
+    if (path === "/v1/google/prepare") return { address: "g-vitalii/iphone", email, name: "Vitalii", head: headObj, approver: apObj };
+    assert.equal(path, "/v1/google/join");
+    const pub = await wire.parsePublic(body.public);
+    assert.ok(await wire.checkJoin(r1.person, r1.seq + 1, headHash, pub, wire.unb64(body.link.join, "join")), "join consent must match req.Public box_sig");
+    boxSigs.push(body.public.box_sig);
+    return answer();
+  };
+  await (await page(st, down)).googleNonce();
+  // Seed a legacy pending link without saved pub: must be rebuilt cleanly with matching pub.
+  const pre = await st.get("kv", "google_joining");
+  await st.write([{ s: "kv", k: "google_joining", v: { ...pre, address: "g-vitalii/iphone", email, link: { email, person: r1.person, seq: r1.seq, roster: headHash, approver: { address: pcAddr, fingerprint: pcFP }, expires: Math.floor(Date.now() / 1000) + 300, offer: wire.newID(), join: new Uint8Array(64) } } }]);
+  await assert.rejects((await page(st, server(down))).joinGoogle("t", "iphone"));
+  assert.ok((await st.get("kv", "google_joining")).pub, "pub must be saved in google_joining");
+  await (await page(st, server(() => ({})))).joinGoogle("t", "iphone");
+  assert.equal(boxSigs.length, 2);
+  assert.equal(boxSigs[0], boxSigs[1], "Google link retry must reuse identical box_sig");
+
+  // 2. Google first-device: req.Public and first.devices[0] share exact box_sig across retry.
+  const stFirst = dropping("X25519"), firstSigs = [];
+  await probeStore(stFirst);
+  const firstSrv = (answer) => async (path, body) => {
+    if (path === "/v1/google/prepare") return { address: "g-new/iphone", email: "new@mellanni.com", name: "New" };
+    assert.equal(path, "/v1/google/join");
+    assert.equal(body.public.box_sig, body.first.devices[0].box_sig, "first roster device must share req.Public box_sig");
+    firstSigs.push(body.public.box_sig);
+    return answer();
+  };
+  await assert.rejects((await page(stFirst, firstSrv(down))).joinGoogle("t", "iphone"));
+  await (await page(stFirst, firstSrv(() => ({})))).joinGoogle("t", "iphone");
+  assert.equal(firstSigs.length, 2);
+  assert.equal(firstSigs[0], firstSigs[1], "Google first retry must reuse identical box_sig");
+
+  // 3. Device-link join (joinAndLink) + retry: consent, MAC and request share exact box_sig.
+  const stLink = dropping("X25519"), linkSigs = [];
+  await probeStore(stLink);
+  const b64u = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
+  const invite = "agentnet-invite-v1:" + b64u({ hub: base, label: "g-vitalii", secret: "inv-secret" });
+  const offer = wire.newID(), code = wire.LinkPrefix + b64u({
+    v: 2, invite, offer, person: r1.person, seq: r1.seq, roster: headHash,
+    approver: { address: pcAddr, fingerprint: pcFP },
+    secret: wire.b64(randomBytes(32)), expires: Math.floor(Date.now() / 1000) + 300,
+  });
+  const decOffer = wire.decodeOffer(code);
+  const linkSrv = (answer) => async (path, body) => {
+    if (path === "/v1/version") return { protocol: 1 };
+    assert.equal(path, "/v1/join");
+    const pub = await wire.parsePublic(body.public), joinBytes = wire.unb64(body.link.join, "join");
+    assert.ok(await wire.checkJoin(r1.person, r1.seq + 1, headHash, pub, joinBytes), "device-link consent must match req.Public box_sig");
+    const wantMAC = wire.b64(await wire.linkMAC(decOffer, pub, joinBytes));
+    assert.equal(body.link.mac, wantMAC, "device-link MAC must match req.Public box_sig");
+    linkSigs.push(body.public.box_sig);
+    return answer();
+  };
+  await assert.rejects((await page(stLink, linkSrv(down))).joinAndLink(code, "iphone"));
+  await (await page(stLink, linkSrv(() => ({})))).joinAndLink(code, "iphone");
+  assert.equal(linkSigs.length, 2);
+  assert.equal(linkSigs[0], linkSigs[1], "device-link retry must reuse identical box_sig");
+}
+randSign = false;
 
 // A device enrolled before this build: its CryptoKey record, and no probe.
 {

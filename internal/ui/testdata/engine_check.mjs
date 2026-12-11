@@ -4,7 +4,74 @@
 // per line on stdin with one JSON line on stdout.
 import { Engine, HubError, memoryStore, probeStore, sameOrigin, autoNameTries, inviteDays } from "../static/engine.mjs";
 import * as wire from "../static/wire.mjs";
+import { createHash, randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
+
+// Optional Apple WebKit simulation (bugs 312279 + 262499): drop X25519 keys in
+// IDB and emit distinct valid Ed25519 signatures on every call.
+const edP = (1n << 255n) - 19n, edL = (1n << 252n) + 27742317777372353535851937790883648493n;
+const edMod = (a, m = edP) => ((a % m) + m) % m;
+const edPow = (a, e, m = edP) => { let r = 1n; for (a = edMod(a, m); e > 0n; e >>= 1n, a = edMod(a * a, m)) if (e & 1n) r = edMod(r * a, m); return r; };
+const edD = edMod(-121665n * edPow(121666n, edP - 2n)), edGy = edMod(4n * edPow(5n, edP - 2n));
+const edGx = 15112221349535400772501151409588531511454012693041857206046113283949847762202n;
+const edAdd = ([X1, Y1, Z1, T1], [X2, Y2, Z2, T2]) => {
+  const A = edMod((Y1 - X1) * (Y2 - X2)), B = edMod((Y1 + X1) * (Y2 + X2)), C = edMod(2n * edD * T1 * T2), E = edMod(2n * Z1 * Z2);
+  const F = edMod(B - A), G = edMod(E - C), H = edMod(E + C), I = edMod(B + A);
+  return [edMod(F * G), edMod(H * I), edMod(G * H), edMod(F * I)];
+};
+const edMul = (k, Q = [edGx, edGy, 1n, edMod(edGx * edGy)]) => { let R = [0n, 1n, 1n, 0n]; for (; k > 0n; k >>= 1n, Q = edAdd(Q, Q)) if (k & 1n) R = edAdd(R, Q); return R; };
+const edLE = (b) => b.reduceRight((a, x) => (a << 8n) | BigInt(x), 0n);
+const edEncInt = (n) => Uint8Array.from({ length: 32 }, (_, i) => Number((n >> BigInt(i * 8)) & 255n));
+const edEncPt = ([X, Y, Z]) => { const zi = edPow(Z, edP - 2n), x = edMod(X * zi), y = edMod(Y * zi), b = edEncInt(y); b[31] |= Number((x & 1n) << 7n); return b; };
+const edSha512 = (...ps) => { const h = createHash("sha512"); for (const p of ps) h.update(p); return new Uint8Array(h.digest()); };
+function randEd25519(seed, pub, msg) {
+  const h = edSha512(seed); h[0] &= 248; h[31] &= 127; h[31] |= 64;
+  const a = edLE(h.subarray(0, 32)), r = edMod(edLE(edSha512(h.subarray(32), randomBytes(32), msg)), edL), R = edEncPt(edMul(r));
+  const k = edMod(edLE(edSha512(R, pub, msg)), edL), S = edEncInt(edMod(r + k * a, edL));
+  return Uint8Array.from([...R, ...S]);
+}
+let appleEd25519 = false, dropJoinReplyOnce = false;
+const edSeeds = new WeakMap(), wrappedEdSeeds = new Map();
+const origGen = crypto.subtle.generateKey, origWrap = crypto.subtle.wrapKey, origUnwrap = crypto.subtle.unwrapKey, origSign = crypto.subtle.sign;
+crypto.subtle.generateKey = async function (alg, extractable, usages) {
+  if (appleEd25519 && (alg === "Ed25519" || alg?.name === "Ed25519")) {
+    const tmp = await origGen.call(this, alg, true, usages);
+    const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", tmp.privateKey));
+    const info = { seed: pkcs8.slice(-32), pub: new Uint8Array(await crypto.subtle.exportKey("raw", tmp.publicKey)) };
+    if (extractable) { edSeeds.set(tmp.privateKey, info); return tmp; }
+    const priv = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, false, ["sign"]);
+    edSeeds.set(priv, info);
+    return { privateKey: priv, publicKey: tmp.publicKey };
+  }
+  return origGen.call(this, alg, extractable, usages);
+};
+crypto.subtle.wrapKey = async function (fmt, key, ...rest) {
+  const ct = await origWrap.call(this, fmt, key, ...rest);
+  if (edSeeds.has(key)) wrappedEdSeeds.set(Buffer.from(ct).toString("hex"), edSeeds.get(key));
+  return ct;
+};
+crypto.subtle.unwrapKey = async function (fmt, ct, ...rest) {
+  const key = await origUnwrap.call(this, fmt, ct, ...rest);
+  const info = wrappedEdSeeds.get(Buffer.from(ct).toString("hex"));
+  if (info) edSeeds.set(key, info);
+  return key;
+};
+crypto.subtle.sign = async function (alg, key, data) {
+  const name = typeof alg === "string" ? alg : alg?.name;
+  if (appleEd25519 && name === "Ed25519" && edSeeds.has(key)) {
+    const { seed, pub } = edSeeds.get(key);
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(ArrayBuffer.isView(data) ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : data);
+    return randEd25519(seed, pub, bytes).buffer;
+  }
+  return origSign.call(this, alg, key, data);
+};
+const keysInVal = (v) => v instanceof CryptoKey ? [v] : v && typeof v === "object" && !ArrayBuffer.isView(v) ? Object.values(v).flatMap(keysInVal) : [];
+function dropX25519Store(st) {
+  const read = (v) => keysInVal(v).some((k) => k.algorithm.name === "X25519") ? null : v;
+  const out = { ...st };
+  for (const m of ["get", "getMany", "all", "after", "prefix"]) out[m] = async (...a) => { const v = await st[m](...a); return Array.isArray(v) ? v.map(read) : read(v); };
+  return out;
+}
 
 // stats counts what a catch-up costs (backlog_test.go): requests by method
 // and path shape, store reads and writes, and page changes. latency delays
@@ -110,6 +177,11 @@ async function fetchImpl(url, opts = {}) {
     notifyCalls.push({ method: opts.method || "GET", path: u.pathname, body: opts.body ? JSON.parse(opts.body) : null,
       signed: !!(opts.headers && opts.headers["X-Agentnet-Agent"]) });
   }
+  if (dropJoinReplyOnce && (opts.method || "GET") === "POST" && (u.pathname === "/v1/join" || u.pathname === "/v1/google/join")) {
+    dropJoinReplyOnce = false;
+    await fetchNet(url, opts); // delivered to the Hub, reply lost to the browser
+    throw new TypeError("fetch failed");
+  }
   return fetchNet(url, opts);
 }
 // A browser's push service, as the page's adapter gives it to the engine:
@@ -133,10 +205,13 @@ async function handle(req) {
   switch (req.op) {
   case "init":
     if (req.notify) notifyCalls = [];
+    if (req.appleWebKit) { appleEd25519 = true; store = counted(dropX25519Store(raw)); }
     engine = counting(new Engine({ store, base: req.base, fetch: fetchImpl, push: fakePush }));
     await engine.load();
     await probeStore(store);
     return { joined: engine.joined };
+  case "dropJoinReplyOnce":
+    dropJoinReplyOnce = true; return {};
   case "join":
     return { address: await engine.join(req.code, req.name) };
   case "mel736OneProbes": {
@@ -273,7 +348,7 @@ async function handle(req) {
   case "googleKeys": {
     const nonce = await engine.googleNonce();
     const pending = await store.get("kv", "google_joining");
-    return { nonce, public: wire.marshalPublic(await wire.publicEntry(pending.keys, "google/" + req.name)) };
+    return { nonce, public: wire.marshalPublic(await wire.publicEntry(await wire.openKeys(pending.keys), "google/" + req.name)) };
   }
   case "googleJoin":
     return { address: await engine.joinGoogle(req.token, req.name) };

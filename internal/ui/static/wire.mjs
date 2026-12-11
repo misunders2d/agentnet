@@ -395,10 +395,11 @@ function hubOrigin(raw) {
 }
 
 // joinRequest is the body of POST /v1/join: this device's entry, signed to
-// prove it holds the key (protocol.SignJoin).
+// prove it holds the key (protocol.SignJoin). address may be a ready entry so
+// non-deterministic Ed25519 signers (Apple WebKit bug 262499) reuse one box_sig.
 export async function joinRequest(keys, address, secret, link) {
   text(secret, "invite secret");
-  const pub = await publicEntry(keys, address);
+  const pub = typeof address === "string" ? await publicEntry(keys, address) : address;
   const linkJSON = link ? ',"link":{"offer":' + goString(link.offer) + ',"join":' + goBytes(link.join) + ',"mac":' + goBytes(link.mac) + "}" : "";
   const signed = (sig) => '{"secret":' + goString(secret) + ',"public":' + marshalPublic(pub) + linkJSON + ',"sig":' + goBytes(sig) + "}";
   const sig = await signBytes(keys, utf8.encode("agentnet-join-v1\n" + signed(null)));
@@ -1267,9 +1268,11 @@ export const joinBytes = (person, seq, prev, dev) => utf8.encode(personJoinDomai
   ',"seq":' + goInt(seq, "seq") + ',"prev":' + goString(prev) + ',"device":' + marshalPublic(dev) + "}");
 
 // joinConsent is this device's consent to join person as the step seq
-// after the roster whose hash is prev (its join signature).
+// after the roster whose hash is prev (its join signature). address may be a
+// ready entry so every copy of the join carries the same box_sig.
 export async function joinConsent(keys, address, person, seq, prev) {
-  return signBytes(keys, joinBytes(person, seq, prev, await publicEntry(keys, address)));
+  const pub = typeof address === "string" ? await publicEntry(keys, address) : address;
+  return signBytes(keys, joinBytes(person, seq, prev, pub));
 }
 
 // checkJoin reports whether join is dev's consent to join person as the
@@ -1326,7 +1329,8 @@ export async function rosterHas(r, address, fp) {
 // newRoster creates this device's person, as the person asked: a random
 // id, the name they give, and this device (seq 0).
 export async function newRoster(keys, address, label, email = "") {
-  const r = { person: newID(), label, seq: 0, prev: "", devices: [await publicEntry(keys, address)], by: "", sig: null, join: null, email };
+  const pub = typeof address === "string" ? await publicEntry(keys, address) : address;
+  const r = { person: newID(), label, seq: 0, prev: "", devices: [pub], by: "", sig: null, join: null, email };
   await validateRoster(r);
   r.sig = await signBytes(keys, rosterCanonical(r));
   if (utf8.encode(rosterJSON(r)).length > MaxPersonRecord) throw new Error("person: the record is too large; use a shorter label");
