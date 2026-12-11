@@ -247,7 +247,7 @@ const quiet = (e) => { for (const f of ["refreshTyping", "fillListed", "retryHel
     clock += 10; await e.reminderChange({ id: ids[1] }, "cancelled");
     const history = await e.reminderHistory(), pending = await e.reminders();
     assert.deepEqual(history.map((r) => [r.message, r.state]), [[ids[1], "cancelled"], [ids[0], "done"]], "newest change first");
-    assert.deepEqual(Object.keys(history[0]).sort(), ["conv", "due", "from", "message", "revision", "state", "title", "updated"]);
+    assert.deepEqual(Object.keys(history[0]).sort(), ["conv", "due", "ended", "from", "message", "revision", "state", "title", "updated"]);
     assert.equal(history[0].updated, new Date(history[0].revision).toISOString()); assert.equal(history[0].title, "remind cancelled"); assert.equal(history[0].conv, conv);
     assert.deepEqual(pending.map((r) => r.message), [ids[2]], "reminders stay pending only");
     assert.equal((await e.reminderHistory(1)).length, 1, "bounded");

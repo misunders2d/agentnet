@@ -2478,9 +2478,9 @@ export class Engine {
   reminderMarkKey(person,m){return "reminder-mark/"+person+"/"+m.conv+"/"+m.fingerprint+"/"+m.lid;}
   reminderMarkCopyKey(person,fp,m){return "reminder-mark-copy/"+fp+"/"+this.reminderMarkKey(person,m);}
   reminderGenerationCheck(m,old){if(old&&m.revision===old.revision&&m.writer===old.writer&&(m.due!==old.due||m.state!==old.state))throw new Hold("invalid","Reminder generation conflicts.");}
-  async reminderOriginal(m,checks=[]){
+  async reminderOriginal(m,checks=[],convRows=null){
     let rows;
-    if(m.conv)rows=await this.authorityRows({conv:m.conv},checks);
+    if(m.conv)rows=convRows?await convRows(m.conv):await this.authorityRows({conv:m.conv},checks);
     else rows=[await this.groupRead(checks,"inbox",m.lid),await this.groupRead(checks,"outbox",m.lid)].filter(Boolean);
     return rows.filter(r=>!r.aside&&!r.control&&!r.local&&!r.sub&&!r.deleted).find(r=>{const item=this.itemOf(r,!!r.to);return (r.conv||"")===m.conv&&(item.lid||item.id)===m.lid&&item.from_key===m.fingerprint;});
   }
@@ -2497,15 +2497,17 @@ export class Engine {
   // reminderHistory (MEL-926): finished reminders, newest change first, at
   // most limit. A mark's revision is its change time in milliseconds (as
   // client remindersync). Done and cancelled only; a reminder whose original
-  // message is no longer here is left out, as pending ones are.
+  // message is no longer here is left out, as pending ones are. Each
+  // conversation is read once, and at most 4*limit newest marks are looked at.
   async reminderHistory(limit=50){
     const own=await this.store.get("kv","person");if(!this.ownTopicWriter(own))return [];
-    const marks=(await this.store.prefix("kv","reminder-mark/"+own.person+"/")).filter(m=>m.state==="done"||m.state==="cancelled").sort((a,b)=>b.revision-a.revision||String(a.key).localeCompare(String(b.key)));
+    const marks=(await this.store.prefix("kv","reminder-mark/"+own.person+"/")).filter(m=>m.state==="done"||m.state==="cancelled").sort((a,b)=>b.revision-a.revision||String(a.key).localeCompare(String(b.key))).slice(0,limit*4);
+    const read=new Map(),convRows=conv=>{if(!read.has(conv))read.set(conv,this.authorityRows({conv},[]));return read.get(conv);};
     const rows=[];
     for(const m of marks){
       if(rows.length>=limit)break;
-      const original=await this.reminderOriginal(m);if(!original)continue;
-      rows.push({message:original.id,conv:m.conv||undefined,from:original.to?this.address:original.from,title:bodyPreview(original.body||""),due:iso(m.due*1000),state:m.state,updated:iso(m.revision),revision:m.revision});
+      const original=await this.reminderOriginal(m,[],convRows);if(!original)continue;
+      rows.push({message:original.id,conv:m.conv||undefined,from:original.to?this.address:original.from,title:bodyPreview(original.body||""),due:iso(m.due*1000),state:m.state,updated:iso(m.revision),ended:iso(m.revision),revision:m.revision}); // ended: the Go view's name (ReminderHistoryView)
     }
     return rows;
   }
