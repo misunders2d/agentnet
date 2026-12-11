@@ -25,6 +25,8 @@ type claudeStreamBridge struct {
 	output               io.Writer
 	onActivity           func(nativeActivity)
 	onThinking           func(string)
+	onStep               func(string) // the owner's own diagnostic (localstep.go)
+	steps                nativeSteps
 	thinking             nativeThinkingBuffer
 	ready                chan struct{}
 	readyOnce, closeOnce sync.Once
@@ -373,6 +375,19 @@ func (b *claudeStreamBridge) event(raw []byte) {
 				}
 			}
 		}
+		if b.onStep != nil && b.active && e.Session == b.session && !e.Replay && e.Message.Role == "assistant" {
+			var blocks []struct {
+				Type, Name, ID string
+				Input          json.RawMessage
+			}
+			if json.Unmarshal(e.Message.Content, &blocks) == nil {
+				for _, block := range blocks {
+					if block.Type == "tool_use" {
+						b.steps.start(b.onStep, block.ID, nativeStepText(block.Name, nativeStepPreview(block.Input)))
+					}
+				}
+			}
+		}
 		if b.onActivity != nil && b.active && e.Session == b.session && !e.Replay && e.Message.Role == "assistant" {
 			var blocks []struct{ Type, Name string }
 			if json.Unmarshal(e.Message.Content, &blocks) == nil {
@@ -393,6 +408,19 @@ func (b *claudeStreamBridge) event(raw []byte) {
 			}
 		}
 	case "user":
+		if b.onStep != nil && b.active && e.Session == b.session && !e.Replay && e.Message.Role == "user" {
+			var blocks []struct {
+				Type string
+				ID   string `json:"tool_use_id"`
+			}
+			if json.Unmarshal(e.Message.Content, &blocks) == nil {
+				for _, block := range blocks {
+					if block.Type == "tool_result" {
+						b.steps.end(b.onStep, block.ID)
+					}
+				}
+			}
+		}
 		if b.onActivity != nil && b.active && e.Session == b.session && !e.Replay && e.Message.Role == "user" {
 			var blocks []struct{ Type string }
 			if json.Unmarshal(e.Message.Content, &blocks) == nil {

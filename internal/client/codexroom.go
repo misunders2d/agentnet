@@ -188,6 +188,8 @@ type codexRoomBridge struct {
 	output               io.Writer
 	onActivity           func(nativeActivity)
 	onThinking           func(string)
+	onStep               func(string) // the owner's own diagnostic (localstep.go)
+	steps                nativeSteps
 	thinking             nativeThinkingBuffer
 	call                 func(context.Context, json.RawMessage) (string, error)
 	native               func(context.Context, nativeCallback) (json.RawMessage, error)
@@ -583,6 +585,9 @@ func (b *codexRoomBridge) event(raw []byte) {
 				emitNativeThinking(b.onThinking, b.onActivity, "")
 			}
 		}
+		if b.onStep != nil && b.thread != "" && b.turn != "" && p.ThreadID == b.thread && p.TurnID == b.turn {
+			b.steps.start(b.onStep, p.Item.ID, codexStepText(m.Params))
+		}
 		if b.onActivity != nil && b.thread != "" && b.turn != "" && p.ThreadID == b.thread && p.TurnID == b.turn {
 			var k nativeActivity
 			switch p.Item.Type {
@@ -701,6 +706,9 @@ func (b *codexRoomBridge) event(raw []byte) {
 	case "item/completed":
 		if p.ThreadID == b.thread && p.TurnID == b.turn && p.Item.Type == "reasoning" && p.Item.ID == b.thinking.key {
 			b.thinking.finish(b.onThinking, b.onActivity)
+		}
+		if b.thread != "" && b.turn != "" && p.ThreadID == b.thread && p.TurnID == b.turn {
+			b.steps.end(b.onStep, p.Item.ID)
 		}
 		if b.onActivity != nil && b.thread != "" && b.turn != "" && p.ThreadID == b.thread && p.TurnID == b.turn {
 			switch p.Item.Type {

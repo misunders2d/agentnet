@@ -24,7 +24,7 @@ import { Command, Details } from "./Settings.parts";
 import { RequestFrame } from "../skin/RequestFrame";
 import { Markdown } from "./Markdown";
 import { requestResultText } from "../requestResult";
-import { NativeActivity } from "./NativeActivity";
+import { LocalStep, NativeActivity } from "./NativeActivity";
 import { currentNativeActivity } from "./NativeActivity.model";
 
 export function ApprovalCard({ message, dm, thread, compact, content }: { message: Req; dm?: T.DMThread | null; thread?: T.Thread | null; compact?: boolean; content?: ReactNode }) {
@@ -213,6 +213,7 @@ function OwnerCard({ m, dm, thread, o, names, phase }: Props) {
         </div>
 
         {phase === "running" && (activity ? <NativeActivity detail={activity} /> : said ? <p role="status" className="mx-4 mt-3 whitespace-pre-wrap text-[14px] text-text-2 [overflow-wrap:anywhere]">{said}</p> : null)}
+        {phase === "running" && <LocalStep detail={m.local_detail} />}
         {proposal && <Details label="How this task was chosen" className="mx-4 mt-3">
           <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{nameOf(proposal.asker, o)} asked: {proposal.question}</p>
           <p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">Your agent suggested: {proposal.proposal}</p>

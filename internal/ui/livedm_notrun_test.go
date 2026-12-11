@@ -105,9 +105,26 @@ func TestLiveDMOwnNestedNotRunKeepsExactCause(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec(`UPDATE inbox SET state='running' WHERE id=? AND local=1`, root.LID); err != nil {
+	if _, err = db.Exec(`UPDATE inbox SET state='running',local_detail='Command: fd' WHERE id=? AND local=1`, root.LID); err != nil {
 		t.Fatal(err)
 	}
+	groupStep := func(want string) {
+		t.Helper()
+		th, err := NewLive(a).DM(group.State.Conv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range th.Messages {
+			if m.LID == root.LID {
+				if m.LocalDetail != want {
+					t.Fatalf("own agent's local step in the group: %q, want %q", m.LocalDetail, want)
+				}
+				return
+			}
+		}
+		t.Fatal("own request missing from the group")
+	}
+	groupStep("Command: fd")
 	child, err := a.SendRoomAsk(ctx, root.LID, target.PID, envelope.KindQuestion, "Review the fictional plan")
 	if err != nil {
 		t.Fatal(err)
@@ -139,6 +156,7 @@ func TestLiveDMOwnNestedNotRunKeepsExactCause(t *testing.T) {
 			if _, err = db.Exec(`UPDATE inbox SET state='interrupted' WHERE id IN (?,?)`, root.LID, child.LID); err != nil {
 				t.Fatal(err)
 			}
+			groupStep("")
 			live := NewLive(a)
 			stopped, err := live.DM(group.State.Conv)
 			if err != nil {

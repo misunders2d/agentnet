@@ -311,6 +311,9 @@ func (l *Live) buildOverview(listArchived bool, unread *[]UnreadRow) (Overview, 
 	}
 	for _, c := range review.Conv {
 		item := convItem(c, words)
+		if c.State == "running" {
+			item.LocalDetail = l.a.LocalRunDetail(c.ID)
+		}
 		if c.AgentAuthor && c.From == l.a.Address && (c.State == "interrupted" || c.State == "needs_human") {
 			var detail string
 			item.Actions, detail = l.agentRequestActions(c.Conv, c.ID, c.Kind, c.State, "", true)
@@ -334,6 +337,9 @@ func (l *Live) buildOverview(listArchived bool, unread *[]UnreadRow) (Overview, 
 	for _, m := range review.Device {
 		item := ReviewItem{ID: m.ID, Peer: m.From, Kind: m.Kind, Why: ReviewWhy(m.Kind, m.State, words(m.From), m.Detail),
 			Excerpt: excerpt(m.Body), At: m.ReceivedAt, Notice: IsReviewNotice(m.Kind, m.Status, m.ReplyTo, len(m.Attachments)), Reason: reviewReason(m.Kind, m.State)}
+		if m.State == "running" {
+			item.LocalDetail = l.a.LocalRunDetail(m.ID)
+		}
 		if m.Kind == KindTask {
 			item.Proposal, _ = l.a.ProposalOf(m.ID) // the proposal it carries out, if any
 		}
@@ -581,6 +587,9 @@ func (l *Live) Thread(id string) (Thread, error) {
 		if m.Dir == "in" {
 			v.Author = Author{Label: m.From, About: "Signed with " + m.From + "'s key. Whether a person or one of their agents wrote it is not recorded."}
 			v.Actions = ActionsFor(m.Kind, m.State)
+			if m.State == "running" && !m.History {
+				v.LocalDetail = l.a.LocalRunDetail(m.ID)
+			}
 		} else {
 			v.Author = Author{Label: "This computer", About: "Sent from this installation: this page, the command line, or an agent session here. Which one is not recorded."}
 			// Asked of this device's own agent and now waiting for the person:

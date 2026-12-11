@@ -33,6 +33,8 @@ try {
  assert.equal(localRunningDetail(clause,false),clause,'non-running text is untouched');
  const prefix='Seems stuck: no harness output or progress for 5 minutes. ';
  assert.equal(localRunningDetail(prefix+clause,true),prefix+local);
+ const last='Seems stuck: no harness output or progress for 15 minutes (last: Running a command). ';
+ assert.equal(localRunningDetail(last+clause,true),last+local);
  for(const text of [clause.replace('2026-10-11','2026-02-31'),clause.replace('09:02:32Z','99:02:32Z'),clause+' Other text.','User says '+clause]) assert.equal(localRunningDetail(text,true),text,'unknown/invalid detail stays literal');
  assert.equal(clause,'Running since 2026-10-11T09:02:32Z. Stop is available; nothing stops automatically unless you set a time limit.');
 } finally {if(oldTZ===undefined)delete process.env.TZ;else process.env.TZ=oldTZ;}

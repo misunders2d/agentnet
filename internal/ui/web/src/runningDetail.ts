@@ -2,7 +2,7 @@
 // A report's exec.at can be a snapshot time, so it must not replace this start.
 export function localRunningDetail(detail: string, running: boolean): string {
   if (!running) return detail;
-  const match=/^((?:Seems stuck: no harness output or progress for \d+ minutes\. )?Running since )(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)(\. Stop is available; nothing stops automatically unless you set a time limit\.)$/.exec(detail);
+  const match=/^((?:Seems stuck: no harness output or progress for \d+ minutes(?: \(last: [A-Za-z ]+\))?\. )?Running since )(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)(\. Stop is available; nothing stops automatically unless you set a time limit\.)$/.exec(detail);
   if (!match) return detail;
   const date=new Date(match[2]);
   if (!Number.isFinite(date.getTime()) || date.toISOString() !== match[2].replace("Z",".000Z")) return detail;

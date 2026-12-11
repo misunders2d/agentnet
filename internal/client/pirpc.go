@@ -21,6 +21,8 @@ type piRPCBridge struct {
 	output               io.Writer
 	onActivity           func(nativeActivity)
 	onThinking           func(string)
+	onStep               func(string) // the owner's own diagnostic (localstep.go)
+	steps                nativeSteps
 	thinking             nativeThinkingBuffer
 	activityMessageID    string
 	ready                chan struct{}
@@ -243,6 +245,8 @@ func (b *piRPCBridge) event(raw []byte) {
 		Success               bool            `json:"success"`
 		Method                string          `json:"method"`
 		ToolName              json.RawMessage `json:"toolName"`
+		ToolCallID            json.RawMessage `json:"toolCallId"`
+		Args                  json.RawMessage `json:"args"`
 		AssistantMessageEvent json.RawMessage `json:"assistantMessageEvent"`
 		Message               json.RawMessage `json:"message"`
 		Data                  struct {
@@ -270,6 +274,9 @@ func (b *piRPCBridge) event(raw []byte) {
 	}
 	switch e.Type {
 	case "tool_execution_start":
+		if b.active {
+			b.steps.start(b.onStep, optionalString(e.ToolCallID), nativeStepText(optionalString(e.ToolName), nativeStepPreview(e.Args)))
+		}
 		if b.onActivity != nil && b.active {
 			var name string
 			if json.Unmarshal(e.ToolName, &name) == nil {
@@ -279,6 +286,9 @@ func (b *piRPCBridge) event(raw []byte) {
 			}
 		}
 	case "tool_execution_end":
+		if b.active {
+			b.steps.end(b.onStep, optionalString(e.ToolCallID))
+		}
 		if b.onActivity != nil && b.active {
 			emitNativeActivity(b.onActivity, activityWorking)
 		}

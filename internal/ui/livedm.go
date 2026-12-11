@@ -900,6 +900,9 @@ func (l *Live) dmPage(id string, page DMPage, fresh bool) (DMThread, error) {
 					dm.StateText = "Your agent: " + strings.ToLower(text[:1]) + text[1:]
 				}
 			}
+			if slices.Contains(dm.Actions, DoCancel) {
+				dm.LocalDetail = l.a.LocalRunDetail(m.ID)
+			}
 			if m.Kind == KindAnswer && m.Status() == envelope.StatusProposal && confirmable(m.ID) {
 				dm.Actions = []string{DoIt}
 			}

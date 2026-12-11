@@ -210,6 +210,7 @@ export interface ConvItem {
   actions?: string[];
   decide_on?: string;
   stale?: boolean;
+  local_detail?: string;
 }
 
 export interface ConversationResources {
@@ -302,6 +303,7 @@ export interface DMMessage {
   actions?: string[];
   job_detail?: string;
   proposal?: ProposalView;
+  local_detail?: string;
   event_type?: string;
   event_by?: string;
   quote?: string;
@@ -818,6 +820,7 @@ export interface Message {
   quote?: string;
   sent_at?: string;
   proposal?: ProposalView;
+  local_detail?: string;
 }
 
 export interface NativeFormField {
@@ -1256,6 +1259,7 @@ export interface ReviewItem {
   notice?: boolean;
   report?: Report;
   proposal?: ProposalView;
+  local_detail?: string;
   reason?: string;
   conv?: string;
   agent_id?: string;

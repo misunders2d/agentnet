@@ -18,6 +18,7 @@ const runStallNotice = 15 * time.Minute
 type runActivity struct {
 	last   atomic.Int64
 	native atomic.Pointer[nativeProgress]
+	step   atomic.Pointer[string] // the owner's own diagnostic (localstep.go); kept through a stall
 	wake   chan struct{}
 	warned bool // accessed only by the run's watcher
 }
@@ -120,7 +121,10 @@ func (s *store) markRunVisibility(id string, stalled bool) (bool, error) {
 		return false, nil
 	} // a known dependency is not unexplained silence
 	if stalled {
-		detail = fmt.Sprintf("Seems stuck: no harness output or progress for %d minutes. ", int64(runStallNotice/time.Minute)) + detail
+		if strings.HasPrefix(current, "Seems stuck:") {
+			return false, nil // already said, with the activity it saw
+		}
+		detail = fmt.Sprintf("Seems stuck: no harness output or progress for %d minutes%s. ", int64(runStallNotice/time.Minute), lastPublicActivity(current)) + detail
 	}
 	res, err := tx.Exec(`UPDATE inbox SET detail=?, notified=?, review_sent=0 WHERE id=? AND state='running' AND coalesce(detail,'') != ?`, detail, !stalled, id, detail)
 	if err != nil {
@@ -144,6 +148,18 @@ func (s *store) markRunVisibility(id string, stalled bool) (bool, error) {
 		s.changed()
 	}
 	return n > 0, nil
+}
+
+// lastPublicActivity names the last category, for a stall notice. A thinking
+// summary or any other text is left out: review reports carry the notice.
+func lastPublicActivity(detail string) string {
+	label, _, _ := strings.Cut(detail, "\nReported at ")
+	for k := activityWorking; k <= activityAnswer; k++ {
+		if label == k.detail() {
+			return " (last: " + label + ")"
+		}
+	}
+	return ""
 }
 
 func (s *store) busyDetail(id string) (string, error) {
@@ -183,4 +199,123 @@ func (s *store) latestRunProgress(id string) time.Time {
 		return time.Time{}
 	}
 	return time.UnixMilli(ms)
+}
+
+// watchRunActivity keeps output/stall bookkeeping separate from stored authority changes.
+// check runs initially and on local change/worker wakes, including cross-process cancellation.
+func (a *Agent) watchRunActivity(runCtx, ctx context.Context, j job, activity *runActivity, check func() bool) {
+	timer := time.NewTimer(runStallNotice)
+	defer timer.Stop()
+	activityTimer := time.NewTimer(nativeActivityInterval)
+	activityTimer.Stop()
+	defer activityTimer.Stop()
+	var activityC <-chan time.Time
+	var reported *nativeProgress
+	var retryFor *nativeProgress
+	var retried bool
+	var nextActivity time.Time
+	var shownStep *string
+	flushActivity := func() {
+		p, step := activity.native.Load(), activity.step.Load()
+		fresh := p != nil && !p.same(reported)
+		if !fresh && step == shownStep {
+			return
+		}
+		if fresh && !p.same(retryFor) {
+			retryFor, retried = p, false
+		}
+		if delay := time.Until(nextActivity); delay > 0 {
+			activityTimer.Reset(delay)
+			activityC = activityTimer.C
+			return
+		}
+		if step != shownStep { // a hung step emits nothing more, so a failed write is dropped only for a newer one
+			if a.store.markLocalDetail(runCtx, j, *step) == nil {
+				shownStep = step
+			} else {
+				activityTimer.Reset(nativeActivityInterval)
+				activityC = activityTimer.C
+			}
+		}
+		if !fresh {
+			nextActivity = time.Now().Add(nativeActivityInterval)
+			return
+		}
+		changed, err := a.store.markNativeProgressOutcome(runCtx, j, *p)
+		nextActivity = time.Now().Add(nativeActivityInterval)
+		if err != nil && !retried {
+			// Retry this latest value once, using the existing coalescing timer.
+			retried = true
+			activityTimer.Reset(nativeActivityInterval)
+			activityC = activityTimer.C
+			return
+		}
+		reported = p
+		// An unknown applied write waits for the next ordinary status wake.
+		if err == nil && changed && j.Receiver == nil {
+			a.wakeStatus()
+		}
+	}
+	stallC := timer.C
+	quiet := false
+	_, changed := a.Changed()
+	_, kicked := a.workerWakeFeed.current()
+	for first := true; ; first = false {
+		if first {
+			a.reviewAttention(ctx)
+		}
+		if !first {
+			select {
+			case <-runCtx.Done():
+				return
+			case <-kicked:
+				_, kicked = a.workerWakeFeed.current()
+				a.noteBusyQueue()
+				a.reviewAttention(ctx) // new items may arrive while a job runs
+				a.notifyRelease()
+			case <-changed:
+				_, changed = a.Changed()
+				if at := a.store.latestRunProgress(j.ID); !at.IsZero() && at.UnixNano() > activity.last.Load() {
+					activity.touch(at)
+				}
+			case <-activity.wake:
+				if !activity.warned {
+					timer.Reset(runStallNotice)
+				}
+				if quiet {
+					quiet = false
+					a.store.markRunVisibility(j.ID, false)
+					a.reviewAttention(ctx)
+					reported = nil
+				}
+				flushActivity()
+				continue // output alone cannot change authority
+			case <-activityC:
+				activityC = nil
+				flushActivity()
+				continue
+			case <-stallC:
+				remaining, due := activity.stallDue(time.Now())
+				if remaining > 0 {
+					timer.Reset(remaining)
+					continue
+				}
+				stallC = nil
+				if !due {
+					continue
+				}
+				quiet = true
+				if fresh, err := a.store.markRunVisibility(j.ID, true); err != nil {
+					a.Logf("stall notice: %v", err)
+				} else if fresh {
+					a.reviewAttention(ctx)
+				}
+				continue // visibility writes issue their own stored-change wake
+			}
+		}
+
+		if !check() {
+			return
+		}
+	}
 }

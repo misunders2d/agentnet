@@ -589,6 +589,10 @@ type DMMessage struct {
 	Actions   []string             `json:"actions,omitempty"`
 	JobDetail string               `json:"job_detail,omitempty"`
 	Proposal  *client.ProposalView `json:"proposal,omitempty"`
+	// LocalDetail is the native step a request running on this device is on
+	// (client.LocalRunDetail), for this device's own screen: it may name
+	// local commands and paths, so it is never sent or synced anywhere.
+	LocalDetail string `json:"local_detail,omitempty"`
 	// A participation record's type (invite, accept, decline, dismiss or
 	// scope) and its author (their person's label as known here, or their
 	// device's address), plainly, so a page never parses Event.
@@ -597,32 +601,6 @@ type DMMessage struct {
 	Quote     string    `json:"quote,omitempty"`
 	SentAt    time.Time `json:"sent_at,omitzero"`
 	Delivery  string    `json:"delivery,omitempty"`
-}
-
-// AgentActions are the decisions this device's person can take on a
-// request to its agent in state: run a task that needs their accept (or
-// run one again) or decline it (the requester is told, nothing runs it),
-// stop a run, or close what the agent handed back or what a stopped daemon
-// left interrupted (client.Resolve).
-func AgentActions(kind, state string) []string {
-	switch state {
-	case "awaiting": // a task, or a guest's question, waiting for this host's one-time acceptance
-		if kind == KindTask || kind == KindQuestion {
-			return []string{DoAccept, DoDecline}
-		}
-	case "running", "helpers_waiting": // helpers_waiting: Stop ends its wait for the agents it asked
-		return []string{DoCancel}
-	case "needs_human":
-		return []string{DoAccept, DoResolve}
-	case "interrupted":
-		if kind == KindTask || kind == KindQuestion {
-			return []string{DoAccept, DoResolve}
-		}
-		return []string{DoAccept}
-	case "failed", "cancelled":
-		return []string{DoAccept}
-	}
-	return nil
 }
 
 // FileLimits are what one DM message may carry here.
@@ -1110,6 +1088,8 @@ type ReviewItem struct {
 	// proposed (MEL-521): the question, the proposal and who confirmed
 	// it, for the person approving it. It grants nothing.
 	Proposal *client.ProposalView `json:"proposal,omitempty"`
+	// LocalDetail: as DMMessage.LocalDetail.
+	LocalDetail string `json:"local_detail,omitempty"`
 	// Reason agent_running: a local request already running or stopping,
 	// visible for status/Stop but never an outstanding approval.
 	// ReasonSelfConsented (owner decision D3): a notice, not a
@@ -1166,6 +1146,8 @@ type ConvItem struct {
 	// from here. Why says what is known of that device. Only a page that
 	// lists another device's requests (the browser device) sets it.
 	Stale bool `json:"stale,omitempty"`
+	// LocalDetail: as DMMessage.LocalDetail.
+	LocalDetail string `json:"local_detail,omitempty"`
 }
 
 // OperatorDecisions is implemented by the daemon provider: deciding a
@@ -1337,6 +1319,8 @@ type Message struct {
 	Quote    string               `json:"quote,omitempty"`
 	SentAt   time.Time            `json:"sent_at,omitzero"`
 	Proposal *client.ProposalView `json:"proposal,omitempty"`
+	// LocalDetail: as DMMessage.LocalDetail.
+	LocalDetail string `json:"local_detail,omitempty"`
 }
 
 // Controls is what reactions, edits and deletion did to a message, as
