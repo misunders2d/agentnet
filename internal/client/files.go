@@ -11,8 +11,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -263,28 +266,67 @@ type sealing struct {
 
 // spoolAndSeal attaches files to each copy, encrypted to its own device, and
 // seals it as seals says. The caller holds the spool lock when there are
-// files, and releases the copies' spool on failure.
+// files, and releases the copies' spool on failure: every attachment spooled
+// is in its copy's Attachments when this returns, success or not.
+//
+// With files, the copies are spooled and sealed in parallel (at most
+// spoolSealLanes at once), each worker filling only its own copy, so copies,
+// their order and each copy's file order stay what the sequential loop made;
+// the spool lock is then held for the slowest copy, not their sum. After a
+// failure no further copy starts, and all running ones finish before return.
 func (a *Agent) spoolAndSeal(copies []outCopy, seals []sealing, files []OutgoingFile) error {
-	for i := range copies {
-		c := &copies[i]
-		for _, f := range files {
-			att, err := a.spoolNamed(f, seals[i].recipient)
-			if err != nil {
+	if len(files) == 0 || len(copies) < 2 {
+		for i := range copies {
+			if err := a.spoolAndSealOne(&copies[i], seals[i], files); err != nil {
 				return err
 			}
-			c.in.Attachments = append(c.in.Attachments, att)
 		}
-		var err error
-		if seals[i].attention {
-			c.env, err = envelope.SealAttention(c.in, a.id.Sign, seals[i].recipient, seals[i].channel)
-		} else {
-			c.env, err = envelope.Seal(c.in, a.id.Sign, seals[i].recipient)
+		return nil
+	}
+	lanes := make(chan struct{}, spoolSealLanes())
+	errs := make([]error, len(copies))
+	var failed atomic.Bool
+	var wg sync.WaitGroup
+	for i := range copies {
+		lanes <- struct{}{}
+		if failed.Load() {
+			<-lanes
+			break
 		}
+		wg.Go(func() {
+			defer func() { <-lanes }()
+			if errs[i] = a.spoolAndSealOne(&copies[i], seals[i], files); errs[i] != nil {
+				failed.Store(true)
+			}
+		})
+	}
+	wg.Wait()
+	for _, err := range errs {
 		if err != nil {
-			return err
+			return err // the first copy's error in order, as the sequential loop reported
 		}
 	}
 	return nil
+}
+
+// spoolSealLanes bounds parallel per-device file encryption.
+func spoolSealLanes() int { return max(1, min(runtime.NumCPU(), 4)) }
+
+func (a *Agent) spoolAndSealOne(c *outCopy, seal sealing, files []OutgoingFile) error {
+	for _, f := range files {
+		att, err := a.spoolNamed(f, seal.recipient)
+		if err != nil {
+			return err
+		}
+		c.in.Attachments = append(c.in.Attachments, att)
+	}
+	var err error
+	if seal.attention {
+		c.env, err = envelope.SealAttention(c.in, a.id.Sign, seal.recipient, seal.channel)
+	} else {
+		c.env, err = envelope.Seal(c.in, a.id.Sign, seal.recipient)
+	}
+	return err
 }
 
 // dropLocalSpool removes the spooled ciphertext of local-only copies (sent

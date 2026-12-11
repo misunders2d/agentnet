@@ -1012,6 +1012,11 @@ func withQueuedSends(rows []DMMessage, queued []client.ScheduledSend, self strin
 			QueuedSend: &QueuedSendView{State: s.State, Rev: s.Rev, Diagnostic: s.Diagnostic}}
 		if s.Ask != nil { // a kept ask shows as the request it is, to its agent
 			m.Kind, m.PID = s.Ask.Kind, s.Ask.PID
+		} else {
+			// A yet-unsent message is edited and deleted in place: the queue
+			// row changes (EditQueuedSend, DeleteQueuedSend), or, once stored
+			// meanwhile, the sent message does (Revise, Retract).
+			m.Can = []string{client.CanEdit, client.CanDelete}
 		}
 		if s.State == client.ScheduledNeedsReview {
 			m.State, m.StateText = "failed", s.Detail
