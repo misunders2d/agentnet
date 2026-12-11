@@ -17,6 +17,7 @@ import { skin as brand } from "./skin/brand";
 import { share } from "./structural";
 import { scheduleSaves, type ScheduleSave } from "./schedule-saves";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
+import { replyText } from "./reply-quote.mjs";
 import { messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, type MessageChange } from "./message-changes";
 import { presentTopic, topicVersion, type TopicPreview } from "./topic-changes";
 import { invitationResult, type InvitationSend, type InvitationTarget } from "./invitation-sends";
@@ -1193,10 +1194,28 @@ export class Store {
     const call = () => action === "edit" ? calls.edit(control) : calls.retract(control);
     // The server still validates every action. Never manufacture local authority.
     if (!original || !original.can?.includes(action)) return call();
-    const p: MessageChange = { action, control: { ...control }, view, original: messageVersion(original), status: "pending" };
-    this.set({ messageChanges: { ...this.state.messageChanges, [key]: p } });
+    // A message still being sent here (_local: its /api/dm/send is in flight)
+    // shows the change at once; the change itself goes once that send settles,
+    // naming the same lid (the host resolves its queued or stored row).
+    const sending = !!(original as { _local?: boolean })._local && this.sends.has(original.id) ? original.id : "";
+    let p: MessageChange = { action, control: { ...control }, view, original: messageVersion(original), status: "pending" };
+    // An earlier failed change on this same message gives way to this one.
+    const messageChanges = Object.fromEntries(Object.entries(this.state.messageChanges).filter(([k, c]) => k === key || c.view !== view || c.status !== "failed" || !messageMatches(original, c.control)));
+    this.set({ messageChanges: { ...messageChanges, [key]: p } });
+    const since = this.changeSeq;
+    let unsent = false;
     const work = Promise.resolve().then(async () => {
       try {
+        if (sending) {
+          try { await this.sends.settled(sending); }
+          catch {
+            unsent = true;
+            throw Error(action === "edit" ? "The message wasn’t sent, so the edit wasn’t saved. Your edited text is kept." : "The message wasn’t sent; it was not deleted.");
+          }
+          // The stored row may present other fields than the sending one did.
+          const now = this.state.views[view]?.messages?.find(m => messageMatches(m, control));
+          if (now && this.state.messageChanges[key] === p) { p = { ...p, original: messageVersion(now) }; this.set({ messageChanges: { ...this.state.messageChanges, [key]: p } }); }
+        }
         const result = await call();
         if (this.alive) this.set({ messageChanges: { ...this.state.messageChanges, [key]: { ...p, status: "saved" } } });
         return result;
@@ -1205,15 +1224,44 @@ export class Store {
         throw error;
       } finally {
         this.messageWork.delete(key);
-        // Read current truth even after a lost write response. Never replay work.
-        if (this.alive) {
-          void this.loadOpen(this.state.open?.id === view ? this.state.open : { kind: control.conv ? "dm" : "thread", id: view }, true);
-          void this.load(false);
-        }
+        if (this.alive) this.afterMessageChange(view, control, key, since, unsent);
       }
     });
     this.messageWork.set(key, { action, text: control.text, work });
     return work;
+  }
+
+  // Read current truth even after a lost write response; never replay work.
+  // A saved change the shown view already confirms, after a sequenced change
+  // event heard since it began, needs no second read of the whole view: that
+  // event's own refetch covers it (as Composer's send does).
+  private afterMessageChange(view: string, control: T.ControlAction, key: string, since: number, unsent: boolean) {
+    const p = this.state.messageChanges[key];
+    if (unsent) {
+      // Nothing was sent: a deletion of a message that was never sent leaves
+      // nothing to show; a failed edit keeps its words for Edit again.
+      const gone = !this.state.views[view]?.messages?.some(m => messageMatches(m, control));
+      if (p?.action === "delete" || gone) { const messageChanges = { ...this.state.messageChanges }; delete messageChanges[key]; this.set({ messageChanges }); }
+      // Its row left (a phone keeps the exact request in Saved messages): the
+      // edited words go back to an empty composer rather than being lost.
+      const draft = control.conv ? this.draft(control.conv) : undefined;
+      if (p?.action === "edit" && gone && control.conv && control.text && !draft?.text && !(draft?.files || []).length) this.setDraft(control.conv, { ...draft, text: replyText(control.text) });
+      return;
+    }
+    const m = this.state.views[view]?.messages?.find(m => messageMatches(m, control));
+    if (p?.status === "saved" && m && changeConfirmed(m, p) && this.changeSeq > 0 && this.changeSeq !== since) {
+      const messageChanges = { ...this.state.messageChanges }; delete messageChanges[key];
+      this.set({ messageChanges });
+      void this.refetch(false, this.changeSeq);
+      return;
+    }
+    void this.loadOpen(this.state.open?.id === view ? this.state.open : { kind: control.conv ? "dm" : "thread", id: view }, true);
+    void this.load(false);
+  }
+
+  /** localChange: the edit or deletion the person made on a message still being sent here, by its send id. */
+  localChange(id: string): MessageChange | undefined {
+    return Object.values(this.state.messageChanges).find(p => p.control.id === id && p.control.dir === "out");
   }
 
   discardFailedEdit(control: T.ControlAction) {
@@ -2049,7 +2097,10 @@ export class Store {
       request = ahead;
       const loaded: View = await ahead;
       if (!this.alive) return false;
-      if (this.latestFetch.get(o.id) === ahead) this.keep(o.id, loaded);
+      // A newer same-ID load superseded this response: it is not applied, so
+      // it proves nothing about a write made before that newer load.
+      const applied = this.latestFetch.get(o.id) === ahead;
+      if (applied) this.keep(o.id, loaded);
       if (this.latestFetch.get(o.id) === ahead) {
         const changes = { ...this.state.messageChanges };
         for (const [key, p] of Object.entries(changes)) {
@@ -2082,7 +2133,7 @@ export class Store {
       if (newHost) void this.loadAgentNames();
       this.markOpenRead();
       if (o.kind === "dm") void this.loadTyping();
-      return true;
+      return applied;
     } catch (e) {
       const groupPending = o.kind === "dm" && e !== null && typeof e === "object" && "code" in e && e.code === "group_context_pending";
       if (groupPending && this.latestFetch.get(o.id) !== request) return false;
@@ -2198,7 +2249,7 @@ export class Store {
           batch.forEach(({ key, record }) => { if (overlays.get(key) === record) overlays.delete(key); });
           if (!overlays.size && this.localReads.get(o.id) === overlays) this.localReads.delete(o.id);
           this.publishReads();
-          this.toast("Read status not confirmed. Reopen this chat to retry.", "error");
+          this.readNotConfirmed();
         }
       }
       if (!this.alive) return;
@@ -2223,9 +2274,14 @@ export class Store {
         readKey(m)]);
       const failed = new Set(pending.filter(m => m.unread).map(identity));
       if (!this.state.views[o.id]?.messages?.some(m => m.unread && failed.has(identity(m)))) return;
-      const text = "Read status not confirmed. Reopen this chat to retry.";
-      if (!this.state.toasts.some(t => t.tone === "error" && t.text === text)) this.toast(text, "error");
+      this.readNotConfirmed();
     }).finally(() => keys.forEach(key => this.reading.delete(key)));
+  }
+
+  // One warning, however many read batches could not be confirmed.
+  private readNotConfirmed() {
+    const text = "Read status not confirmed. Reopen this chat to retry.";
+    if (!this.state.toasts.some(t => t.tone === "error" && t.text === text)) this.toast(text, "error");
   }
 
   private typingLoading = false;
@@ -2885,7 +2941,7 @@ export class Store {
     const work = Promise.resolve(prior?.work).then(async () => {
       try {
         while (this.reactionIsCurrent(slot.pending)) {
-          const sent = { ...slot.pending.change };
+          const sent = { ...slot.pending.change }, since = this.changeSeq;
           const result = await this.api.react(sent);
           if (!this.reactionIsCurrent(slot.pending)) return undefined;
           if (!!slot.pending.change.remove === !!sent.remove) {
@@ -2905,7 +2961,8 @@ export class Store {
           const view = selected.kind === "dm" ? this.state.dm : this.state.thread;
           if (projected) this.pendingReaction(slot.pending, true);
           else if (view) this.settleReactions(selected, view);
-          void this.load(false);
+          // A sequenced change heard meanwhile already reloads the overview (once per burst).
+          void (this.changeSeq > 0 && this.changeSeq !== since ? this.load(false, true, this.changeSeq) : this.load(false));
           return result;
         }
       } catch (e) {

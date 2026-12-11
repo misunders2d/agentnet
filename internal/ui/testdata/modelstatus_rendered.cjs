@@ -8,10 +8,13 @@ const at='2026-10-06T10:00:00Z',local='sergey/laptop',remote='sergey/zenbook',lo
 const me={person:'sergey',label:'Sergey',address:local,state:'self',devices:[{address:local,fingerprint:'local-key'},{address:remote,fingerprint:'remote-key'},{address:'sergey/iphone',fingerprint:'phone-key'}]};
 const overview={version:'fixture',seq:1,me:{address:local,fingerprint:'local-key',responder:'codex',responder_dir:'/fixture',agent:true},person:me,persons:true,agents:true,role:'person',people:[],review:[],links:[],reminders:[],threads:[],dms:[],agent_devices:[remote],directory:{current:true,members:[]},quarantine:[],files:{max_count:8,max_file:100000,max_message:200000}};
 if(true){overview.model_reports=[{host:local,host_key:"local-key",agent_id:localID,model:"gpt-6.1-sol",reasoning:"xhigh",harness:"codex",executor:"a".repeat(64),at:9007199254740991,revision:1},{host:remote,host_key:"remote-key",agent_id:remoteID,model:"Claude Opus 4.6 "+"x".repeat(90),harness:"claude",executor:"b".repeat(64),at:1791280800,revision:1},{host:local,host_key:"local-key",agent_id:"",model:"RETIRED_MODEL_SHOULD_NOT_RENDER",harness:"codex",executor:"c".repeat(64),at:1791280800,revision:1}];}
+const ownChat='e'.repeat(32),ownChatSummary={id:ownChat,peer:remote,title:'Own agent chat',last:'Own agent chat',last_at:at,count:1,review:0,unread:0,running:0,waiting:false,state:'active',quiet_since:at,agent_id:remoteID};
+overview.threads.push(ownChatSummary);
+const ownThread={id:ownChat,peer:remote,key:{pinned:'remote-key'},approved:true,task_grant:'',messages:[{id:'f'.repeat(32),dir:'out',from:local,to:remote,kind:'question',body:'Own agent chat',at,state:'delivered',author:{label:'You',about:''},target:{address:remote,fingerprint:'remote-key',agent_id:remoteID}}],topic:ownChatSummary};
 const responder={chosen:true,manual:false,harness:'codex',dir:'/fixture',ready:true,harnesses:[{name:'codex',found:true}]};
 const record=(host,id,label)=>({v:1,id,host,host_key:host===local?'local-key':'remote-key',label,harness:host===local?'codex':'claude',ts:1});
 const boot=`
-const seed=${JSON.stringify({overview,responder,local,remote,localID,remoteID,assignMode:!!process.env.AGENTNET_ASSIGN_MESSAGE})};window.fixture={...seed,requests:[],threads:{},staged:[],fileReads:0,disabled:false,badRemote:false};
+const seed=${JSON.stringify({overview,responder,local,remote,localID,remoteID,assignMode:!!process.env.AGENTNET_ASSIGN_MESSAGE})};window.fixture={...seed,requests:[],threads:{${JSON.stringify(ownChat)}:${JSON.stringify(ownThread)}},staged:[],fileReads:0,disabled:false,badRemote:false};
 if(new URLSearchParams(location.search).has("browser")){fixture.overview.me={address:"sergey/iphone",fingerprint:"phone-key",browser:true,agent:false,responder:"",responder_dir:""};fixture.overview.agent_devices.push(seed.local);}
 let opened,changed;
 const host={version:1,platform:new URLSearchParams(location.search).has('browser')?'browser':'daemon',workspace:{id:'default',name:'Agent starter fixture',endpoint:location.origin,address:seed.local,realm:'',state:'enrolled'},workspaces:null,skins:[],onSkinsChange(){return()=>{};},onOpen(fn){opened=fn;},listen(fn){changed=fn;return()=>{};},stage:async file=>{fixture.staged.push({name:file.name,text:await file.text()});return 'upload-'+fixture.staged.length;},file:async()=>{fixture.fileReads++;return {bytes:new TextEncoder().encode('Reviewed source file')};},api:async(p,body)=>{
@@ -48,8 +51,19 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0
    assert(!await page.evaluate(()=>fixture.requests.some(r=>r.body!==undefined)),'opening model status never calls native model/tools or changes settings');
    for(const row of await visibleRows.all()){const b=await row.boundingBox();assert(b&&b.x>=-1&&b.x+b.width<=width+1,'model rows fit viewport');}
    await settle(page);const shot=path.join(evidence,skin+'-model-status-'+width+(mobileBrowser?'-browser':'-native')+'.png');await page.screenshot({path:shot});shots.push(shot);
-   assert(!await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),'no model status horizontal overflow');assert.deepEqual(errors,[]);await context.close();
+   assert(!await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),'no model status horizontal overflow');
+   if(skin==='comic'){
+    // MEL-924: an own agent's chat keeps its header to the conversation; the
+    // model report lives in Agents ("In this chat" for a group's own agents).
+    await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:'Chats',exact:true}).click();
+    await page.getByText('Own agent chat').first().click();
+    await page.locator('[data-part="header"],header').first().waitFor();
+    await page.getByRole('textbox').first().waitFor();await settle(page);
+    assert.equal(await page.locator('[data-part="agent-runtime"]:visible').count(),0,'no model strip under an own agent chat header');
+    assert.equal(await page.getByText(/^Last reported model:/).locator('visible=true').count(),0,'the chat view shows no model report row');
+   }
+   assert.deepEqual(errors,[]);await context.close();
   }
-  console.log(JSON.stringify({ok:true,checks:'Private readonly model report/unknown metadata; Comic; desktop390/1280; native/browser',shots}));
+  console.log(JSON.stringify({ok:true,checks:'Private readonly model report/unknown metadata; no model strip under an own agent chat header (MEL-924); Comic; desktop390/1280; native/browser',shots}));
  }finally{if(browser)await browser.close();server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

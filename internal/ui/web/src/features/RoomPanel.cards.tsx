@@ -11,7 +11,20 @@ import { AgentAvatar, PersonAvatar, type Mood } from "../ui/Avatar";
 import { Button, IconButton } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { Tag } from "../ui/Tag";
+import { AgentModelReport } from "./AgentModelReport";
 import { callName, guestUpdateDraft, guestUpdatePeople, lineOf, plural, speaker, type Guest, type Waiting } from "./RoomPanel.model";
+
+/** OwnAgentModel: the last reported model of one of the viewer's own agents in
+ *  this chat, shown in its "In this chat" row (MEL-924: not in the header).
+ *  Own means a verified device of the viewer's own person (address and key). */
+export function OwnAgentModel({ g, t }: { g: Guest; t: T.DMThread }) {
+  const o = useStore(useApp(), s => s.overview);
+  if (g.kind !== "agent" || !o || o.person?.state !== "self") return null;
+  const a = (t.agents || []).find(a => a.pid === g.pid && !!a.agent_id && a.state === "active")
+    || (g.parts || []).map(p => (t.agents || []).find(a => a.pid === p.pid && !!a.agent_id && a.state === "active")).find(Boolean);
+  if (!a || !o.person.devices?.some(d => d.address === a.host.address && d.fingerprint === a.host.fingerprint)) return null;
+  return <div data-part="agent-runtime" className="px-1"><AgentModelReport overview={o} host={a.host.address} agentId={a.agent_id} /></div>;
+}
 
 export type Act = (g: Guest, what: "accept" | "decline" | "dismiss" | "cancel" | "leave") => void;
 

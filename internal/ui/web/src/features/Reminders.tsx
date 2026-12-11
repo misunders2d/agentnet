@@ -195,11 +195,44 @@ export function Reminders() {
       <ul className="divide-y divide-hairline">
         {shown.map((r) => <ReminderRow key={r.message} r={r} o={o} names={names} onChange={()=>setSelected(r)} />)}
       </ul>
+      <ReminderHistory o={o} names={names} />
       {selected&&rs.some(r=>r.message===selected.message)&&<Sheet open onOpenChange={open=>{if(!open)setSelected(null);}} title="Reminder" description={firstLine(selected.title,REMIND.titleMax)}>
         <ReminderLine r={rs.find(r=>r.message===selected.message) || selected} m={{id:selected.message,text:selected.title}} />
         <Button className="mt-4" onClick={()=>{void openReminder(store,selected);setSelected(null);}}>Open original message</Button>
       </Sheet>}
     </section>
+  );
+}
+
+// A finished reminder (MEL-926) as the host reports it: done or cancelled.
+type PastReminder = T.ReminderView & { state?: string; updated?: string };
+
+/** ReminderHistory: past reminders, done or cancelled, folded away below the
+ *  pending ones; each still opens its message. Absent when the host keeps none. */
+function ReminderHistory({ o, names }: { o: T.Overview; names: Record<string, string> }) {
+  const store = useApp();
+  const past = ((o as T.Overview & { reminder_history?: PastReminder[] }).reminder_history || [])
+    .filter(r => r.state === "done" || r.state === "cancelled")
+    .sort((a, b) => (b.updated || b.due).localeCompare(a.updated || a.due));
+  if (!past.length) return null;
+  return (
+    <details data-reminder-history className="mt-4 border-t border-hairline pt-2">
+      <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-bold">History ({past.length})</summary>
+      <ul className="divide-y divide-hairline">
+        {past.map(r => <li key={r.message + "\n" + (r.updated || r.due) + "\n" + r.state} className="py-1">
+          <button type="button" onClick={() => void openReminder(store, r)}
+            className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-xl px-2 py-2 text-left text-text-2 hover:bg-sunken">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-semibold text-ink">{firstLine(r.title, REMIND.titleMax) || "A message"}</span>
+              <span className="flex min-w-0 gap-1 text-[14px]">
+                <span className="shrink-0">{r.state === "done" ? "Done" : "Cancelled"}{r.updated ? " " + dueText(r.updated) : ""}</span>
+                <span className="min-w-0 truncate">· From {reminderFrom(r, o, names)}</span>
+              </span>
+            </span>
+          </button>
+        </li>)}
+      </ul>
+    </details>
   );
 }
 

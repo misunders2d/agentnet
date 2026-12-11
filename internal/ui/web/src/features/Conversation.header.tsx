@@ -11,7 +11,7 @@ import {
 import type { Api, T } from "../api";
 import { useApp } from "../context";
 import { useStore } from "../store";
-import { deviceKind, deviceOwner, directChatKey, niceDevice, personName, removedDevice, threadRow, reminderOf, runsAgent, timeOf, type DeviceKind } from "../model";
+import { deviceKind, deviceOwner, directChatKey, niceDevice, personName, removedDevice, threadRow, reminderOf, timeOf, type DeviceKind } from "../model";
 import { AgentAvatar, GroupAvatar, PersonAvatar } from "../ui/Avatar";
 import { Button, IconButton } from "../ui/Button";
 import { Tag } from "../ui/Tag";
@@ -24,7 +24,6 @@ import { DeviceGrantConfirm, type GrantChange } from "./Trust";
 import { agentLabel, eventKind, hostOf, roomTitle, threadAgentName, type Ctx } from "./Message.model";
 import { usePortal } from "../owned";
 import { ProjectSpaceSheet } from "./Drive";
-import { AgentModelReport } from "./AgentModelReport";
 import { AgentHistoryRecovery } from "./AgentChat";
 import { copyText } from './Settings.parts';
 import { ConversationLinks } from "./Conversation.links";
@@ -201,11 +200,6 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
   }
 
   const notify = overview?.notify;
-  const ownAgentThread = !!th && !!overview && runsAgent(th.peer, overview) && overview.person?.state === "self" && overview.person.devices?.some(d => d.address === th.peer);
-  // A topic with one of your own agents (as Chat with and Assign start them
-  // in My agents, MEL-713) shows its model as a device chat with it did.
-  const topicAgents = t && overview?.person?.state === "self" ? (t.agents || []).filter(a => a.topic === currentTopic && a.state === "active" && !!a.agent_id
-    && overview.person!.devices?.some(d => d.address === a.host.address && d.fingerprint === a.host.fingerprint)) : [];
   const muted = !!t && !!notify && (notify.mutes || []).includes(t.id);
   // A device chat's row holds every topic with that peer: "Delete chat"
   // removes all of them. One topic is never deleted, only archived or marked
@@ -310,12 +304,7 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
       </Confirm>
     </header>
     {th&&overview&&<AgentHistoryRecovery thread={th} overview={overview}/>}
-    {ownAgentThread && overview && th && <div className="shrink-0 border-b border-outline bg-surface px-4 pb-2" data-part="agent-runtime">
-      <AgentModelReport overview={overview} host={th.peer} agentId={th.topic?.agent_id} />
-    </div>}
-    {topicAgents.length === 1 && overview && <div className="shrink-0 border-b border-outline bg-surface px-4 pb-2" data-part="agent-runtime">
-      <AgentModelReport overview={overview} host={topicAgents[0].host.address} agentId={topicAgents[0].agent_id} />
-    </div>}
+    {/* The last reported model lives in "In this chat" (the agent's row), Agents and the composer's recipients, not in this header (MEL-924). */}
     </>
   );
 }

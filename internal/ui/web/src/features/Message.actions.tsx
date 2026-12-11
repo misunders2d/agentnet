@@ -16,6 +16,7 @@ import {
 } from "@tabler/icons-react";
 import { useApp } from "../context";
 import { discardRetainedText, useRetainedText } from "../retained-text";
+import { logicalID } from "../message-changes";
 import { MESSAGES, deviceName, plain, timeOf } from "../model";
 import { Sheet } from "../ui/Sheet";
 import { Button } from "../ui/Button";
@@ -249,10 +250,14 @@ export function DeleteMessage({ open, onOpenChange, m, ctx }: { open: boolean; o
 
 // ---- edit in place ------------------------------------------------------------------------
 
-const editDraftKey = (m: AnyMsg, ctx: Ctx) => JSON.stringify(["edit", controlRef(m, ctx), m.revision, shownText(m)]);
+// The editor's words follow the message's logical identity: a message edited
+// while still sending keeps them when its stored id replaces its send id.
+const editDraftKey = (m: AnyMsg, ctx: Ctx) => JSON.stringify(["edit", { ...controlRef(m, ctx), id: logicalID(m) }, m.revision || 0, shownText(m)]);
+// A change begun while the message was sending names it by its lid.
+const changeRef = (m: AnyMsg, ctx: Ctx) => m._change?.control || controlRef(m, ctx);
 export function discardEditDraft(store: ReturnType<typeof useApp>, m: AnyMsg, ctx: Ctx) {
   discardRetainedText(store, editDraftKey(m, ctx));
-  store.discardFailedEdit(controlRef(m, ctx));
+  store.discardFailedEdit(changeRef(m, ctx));
 }
 
 export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: boolean; onDone: () => void }) {
@@ -261,7 +266,7 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
   const attempted = m._change?.action === "edit" && m._change.status === "failed" ? m._change.control.text : undefined;
   const [draft, setDraft, retained] = useRetainedText(editDraftKey(m, ctx), replyText(attempted ?? shownText(m)));
   const { text, spans } = decode(draft);
-  const cancel = () => { retained.discard(); store.discardFailedEdit(controlRef(m, ctx)); onDone(); };
+  const cancel = () => { retained.discard(); store.discardFailedEdit(changeRef(m, ctx)); onDone(); };
   const area = useRef<HTMLTextAreaElement>(null);
   const formatting = useTextFormatting(area, m.id, text, spans, (value, refs) => setDraft(encode(value, refs)), store.host.platform === "browser");
   useEffect(() => {
@@ -311,7 +316,7 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
           if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey || !e.shiftKey && !e.altKey)) { e.preventDefault(); void save(); }
         }}
         className={"w-full resize-none overflow-y-auto rounded-xl bg-surface px-3 py-2 text-ink outline-none stroke focus-visible:outline-none " +
-          (wide ? "max-h-[min(240px,45dvh)]" : "max-h-[min(140px,45dvh)]")} />, {floating: false})}
+          (wide ? "max-h-[min(240px,45dvh)]" : "max-h-[min(140px,45dvh)]")} />, {floating: false, clipboard: true})}
       {isRequest(m) && <p className="text-[14px] text-text-2">The agent keeps what it already got; nothing runs again.</p>}
       <div className="flex justify-end gap-2">
         <Button size="sm" variant="ghost" onClick={cancel}>Cancel</Button>
