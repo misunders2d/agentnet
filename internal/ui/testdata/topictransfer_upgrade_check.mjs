@@ -7,5 +7,6 @@ const old=await new Promise((resolve,reject)=>{const r=indexedDB.open(name,9);r.
 await new Promise((resolve,reject)=>{const tx=old.transaction('inbox','readwrite');tx.objectStore('inbox').put(original,id);tx.objectStore('inbox').put(control,control.id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});old.close();
 const store=await openIDB(name),rows=await store.transferOriginal('inbox',conv,id),meta=await store.transferMeta('inbox',conv);
 if(rows.length!==1||rows[0].body!==original.body||meta.length!==1||meta[0].body!==control.body)throw Error('V9 originals and metadata did not become exact indexed selectors.');
+const targeted=await store.controlRows('inbox',conv,{id,fingerprint:fp});if(targeted.length!==1||targeted[0].id!==control.id)throw Error('V9 controls did not become exact target selectors.');
 const after=await store.get('inbox',id);if(after.contribution_review)throw Error('Upgrade retained obsolete preview plaintext.');for(const[k,v]of Object.entries(original))if(k!=='contribution_review'&&(JSON.stringify(after[k])!==JSON.stringify(v)))throw Error('Upgrade changed original field '+k);
-store.close();await new Promise(resolve=>{const r=indexedDB.deleteDatabase(name);r.onsuccess=r.onerror=r.onblocked=resolve;});window.topicTransferUpgradeResult={ok:true,checks:4,storage:'IndexedDB'};
+store.close();await new Promise(resolve=>{const r=indexedDB.deleteDatabase(name);r.onsuccess=r.onerror=r.onblocked=resolve;});window.topicTransferUpgradeResult={ok:true,checks:5,storage:'IndexedDB'};

@@ -137,7 +137,10 @@ const archivePendingRange=(to,fp)=>IDBKeyRange.bound([to,fp],[to,fp,[]]);
 const archiveIndexed=(row,key)=>{const value={...row};if(value.state==="archive_staged"&&!value.archive_chunk&&value.to&&value.recipient_fp)value.archive_pending=[value.to,value.recipient_fp,value.send_order??value.at??0,key];else delete value.archive_pending;return value;};
 const archivePendingOf=(r,to,fp)=>r.archive_pending?.[0]===to&&r.archive_pending?.[1]===fp;
 const archivePendingOrder=(a,b)=>a.archive_pending[2]-b.archive_pending[2]||(a.archive_pending[3]<b.archive_pending[3]?-1:a.archive_pending[3]>b.archive_pending[3]?1:0);
-const transferIndexed=row=>{const value={...row};delete value.contribution_review;value.transfer_lid=[row.conv||"",row.lid||row.id];if(row.conv&&row.topic)value.transfer_topic=[row.conv,row.topic];else delete value.transfer_topic;if(row.topic_event||row.control&&[wire.SubRevision,wire.SubRetraction].includes(row.sub))value.transfer_meta=row.conv||row.thread_peer||"";else delete value.transfer_meta;return value;};
+const transferIndexed=row=>{const value={...row};delete value.contribution_review;value.transfer_lid=[row.conv||"",row.lid||row.id];if(row.conv&&row.topic)value.transfer_topic=[row.conv,row.topic];else delete value.transfer_topic;if(row.topic_event||row.control&&[wire.SubRevision,wire.SubRetraction].includes(row.sub))value.transfer_meta=row.conv||row.thread_peer||"";else delete value.transfer_meta;const ref=controlRef(row);if(ref)value.control_ref=ref;else delete value.control_ref;return value;};
+// controlRef is a control row's exact target key [conv, ref id, ref key]: a
+// target's reactions, edits and deletions are read by it, not by the chat.
+const controlRef=row=>row?.control&&typeof row.ref?.id==="string"&&typeof row.ref?.fingerprint==="string"?[row.conv||"",row.ref.id,row.ref.fingerprint]:null;
 
 // ---- storage -------------------------------------------------------------------------------
 
@@ -151,7 +154,7 @@ const transferIndexed=row=>{const value={...row};delete value.contribution_revie
 export async function openIDB(name = "agentnet") {
   let onBlocked, refused = false;
   const blocked = new Promise((_, rej) => { onBlocked = () => { refused = true; rej(new Error("storage is blocked by another tab")); }; });
-  const opening = openDB(name, 11, { // 11: unpacked archive children by destination; 10: exact transfer originals and source metadata; 9: direct-thread peer projection; 5: continuous direct-thread source journal; 6: rows by conversation; 7: pending outbox state indexes; 8: unstarted inbox state and active report status indexes
+  const opening = openDB(name, 12, { // 12: controls by exact target; 11: unpacked archive children by destination; 10: exact transfer originals and source metadata; 9: direct-thread peer projection; 5: continuous direct-thread source journal; 6: rows by conversation; 7: pending outbox state indexes; 8: unstarted inbox state and active report status indexes
     async upgrade(d,oldVersion,newVersion,tx) {
       for (const s of stores) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s);
       if(oldVersion<4) {
@@ -173,6 +176,7 @@ export async function openIDB(name = "agentnet") {
       if(oldVersion<9)for(const name of ["inbox","outbox"]){const store=tx.objectStore(name);store.createIndex("thread_peer","thread_peer");for(let c=await store.openCursor();c;c=await c.continue())await c.update(threadIndexed(c.value,name));}
       if(oldVersion<10)for(const name of ["inbox","outbox"]){const store=tx.objectStore(name);store.createIndex("transfer_lid","transfer_lid");store.createIndex("transfer_topic","transfer_topic");store.createIndex("transfer_meta","transfer_meta");for(let c=await store.openCursor();c;c=await c.continue())await c.update(transferIndexed(c.value));}
       if(oldVersion<11){const outbox=tx.objectStore("outbox");outbox.createIndex("archive_pending","archive_pending");for(let c=await outbox.index("state").openCursor("archive_staged");c;c=await c.continue())await c.update(archiveIndexed(c.value,c.primaryKey));}
+      if(oldVersion<12)for(const name of ["inbox","outbox"]){const store=tx.objectStore(name);store.createIndex("control_ref","control_ref");for(let c=await store.openCursor();c;c=await c.continue()){const ref=controlRef(c.value);if(ref)await c.update({...c.value,control_ref:ref});}}
 
     },
     blocked: onBlocked,
@@ -215,6 +219,8 @@ export async function openIDB(name = "agentnet") {
     transferOriginal: (s,conv,lid) => db.getAllFromIndex(s,"transfer_lid",[conv,lid]),
     transferTopic: (s,conv,topic) => db.getAllFromIndex(s,"transfer_topic",[conv,topic]),
     transferMeta: (s,scope) => db.getAllFromIndex(s,"transfer_meta",scope),
+    // controlRows returns the control rows naming exactly ref in conv.
+    controlRows: (s,conv,ref) => db.getAllFromIndex(s,"control_ref",[conv,ref.id,ref.fingerprint]),
     byThreadPeer: (s, peer) => db.getAllFromIndex(s, "thread_peer", peer),
     async directRows({after=0,ceiling=Number.MAX_SAFE_INTEGER,reverse=false,limit=historyPage}={}){
       if(after>=ceiling)return [];const rows=[],tx=db.transaction(["inbox","outbox"]),range=IDBKeyRange.bound(after,ceiling,true,false);
@@ -302,6 +308,7 @@ export function memoryStore() {
     transferTopic:async(s,conv,topic)=>[...data[s].values()].filter(r=>r.transfer_topic?.[0]===conv&&r.transfer_topic?.[1]===topic).map(r=>structuredClone(r)),
     transferOriginal:async(s,conv,lid)=>[...data[s].values()].filter(r=>r.transfer_lid?.[0]===conv&&r.transfer_lid?.[1]===lid).map(r=>structuredClone(r)),
     transferMeta:async(s,scope)=>[...data[s].values()].filter(r=>r.transfer_meta===scope).map(r=>structuredClone(r)),
+    controlRows:async(s,conv,ref)=>[...data[s].values()].filter(r=>r.control_ref?.[0]===conv&&r.control_ref[1]===ref.id&&r.control_ref[2]===ref.fingerprint).map(r=>structuredClone(r)),
     byConv: async (s, conv) => [...data[s].keys()].filter((x) => data[s].get(x).conv === conv).sort().map((x) => structuredClone(data[s].get(x))),
     byThreadPeer: async (s, peer) => [...data[s].keys()].filter(k => data[s].get(k).thread_peer === peer).sort().map(k => structuredClone(data[s].get(k))),
     directRows:async({after=0,ceiling=Number.MAX_SAFE_INTEGER,reverse=false,limit=historyPage}={})=>[...[...data.inbox.values()].map(row=>({row,here:false})),...[...data.outbox.values()].map(row=>({row,here:true}))].filter(x=>x.row.device_arrival>after&&x.row.device_arrival<=ceiling).sort((a,b)=>(a.row.device_arrival-b.row.device_arrival)*(reverse?-1:1)).slice(0,limit).map(x=>structuredClone(x)),
@@ -336,6 +343,20 @@ export function memoryStore() {
 
 const relayIngress = Symbol("verified relay ingress");
 const outboxOrderKey = "outbox-send-order";
+// outboxProgress is the stored row with only a delivery attempt's progress
+// from the in-memory copy: its state and detail, and which files are on the
+// relay (ciphertext no longer kept). Text, files and any other field stay
+// as stored now: a deletion or edit made while the POST was pending is never
+// undone by its late answer.
+const outboxProgress = (current, rec) => {
+  const next = { ...current, state: rec.state, detail: rec.detail };
+  if (Array.isArray(current.files) && Array.isArray(rec.files)) next.files = current.files.map((f, i) => {
+    const seen = rec.files[i];
+    if (!seen || seen.attachment?.blob?.id !== f.attachment?.blob?.id) return f;
+    return { ...f, ...(seen.uploaded ? { uploaded: true } : {}), ...(seen.ct === null ? { ct: null } : {}) };
+  });
+  return next;
+};
 class StoreConflict extends Error { constructor() { super("storage changed during verification"); } }
 // follows is client ParticipationInfo.follows: of a room's captured audience
 // (a human guest or a room participant), whatever its state; roomAgentScope
@@ -596,6 +617,11 @@ export function outText(state, peer, detail = "") {
 }
 
 const iso = (ms) => new Date(ms).toISOString();
+// isoWithin is iso for a time a Date can hold, else "" (never a throw).
+const isoWithin = (ms) => typeof ms === "number" && Number.isFinite(ms) && Math.abs(ms) <= 8.64e15 ? iso(ms) : "";
+// markTimes: a reminder mark's due and change times, or null when either is
+// outside what a Date can hold (a malformed mark is left out, not fatal).
+const markTimes = (m) => { const due = typeof m?.due === "number" ? isoWithin(m.due * 1000) : "", updated = isoWithin(m?.revision); return due && updated ? { due, updated } : null; };
 // isNotice is a received review notice (client isReviewNotice): a version 1
 // plain message with status review_notice, no reply_to, no files.
 const isNotice = (m) => m && m.v === 1 && !m.control && !m.conv && !m.sub && m.kind === "message" && m.status === "review_notice" && !m.reply_to && !(m.attachments || []).length;
@@ -2482,32 +2508,44 @@ export class Engine {
     let rows;
     if(m.conv)rows=convRows?await convRows(m.conv):await this.authorityRows({conv:m.conv},checks);
     else rows=[await this.groupRead(checks,"inbox",m.lid),await this.groupRead(checks,"outbox",m.lid)].filter(Boolean);
-    return rows.filter(r=>!r.aside&&!r.control&&!r.local&&!r.sub&&!r.deleted).find(r=>{const item=this.itemOf(r,!!r.to);return (r.conv||"")===m.conv&&(item.lid||item.id)===m.lid&&item.from_key===m.fingerprint;});
+    return this.reminderMatch(rows,m);
+  }
+  reminderMatch(rows,m){return rows.filter(r=>r&&!r.aside&&!r.control&&!r.local&&!r.sub&&!r.deleted).find(r=>{const item=this.itemOf(r,!!r.to);return (r.conv||"")===m.conv&&(item.lid||item.id)===m.lid&&item.from_key===m.fingerprint;});}
+  // reminderOriginalExact is reminderOriginal by the mark's exact key (its
+  // conversation's logical id index), never the whole conversation.
+  async reminderOriginalExact(m){
+    const byKey=rows=>rows.filter(r=>!r.forwarded).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0); // each store in key order, as reminderOriginal reads them
+    const rows=m.conv?[...byKey(await this.store.transferOriginal("inbox",m.conv,m.lid)),...byKey(await this.store.transferOriginal("outbox",m.conv,m.lid))]:[await this.store.get("inbox",m.lid),await this.store.get("outbox",m.lid)];
+    return this.reminderMatch(rows,m);
   }
   async reminders(all=false){
     const own=await this.store.get("kv","person");if(!this.ownTopicWriter(own))return [];
     const rows=[];
     for(const m of await this.store.prefix("kv","reminder-mark/"+own.person+"/")){
       if(!all&&m.state!=="pending")continue;
+      const times=markTimes(m);if(!times)continue;
       const original=await this.reminderOriginal(m);if(!original)continue;
-      rows.push({message:original.id,conv:m.conv||undefined,from:original.to?this.address:original.from,title:bodyPreview(original.body||""),due:iso(m.due*1000),overdue:m.state==="pending"&&m.due*1000<=this.now(),revision:m.revision,writer:m.writer,state:m.state,fact:m});
+      rows.push({message:original.id,conv:m.conv||undefined,from:original.to?this.address:original.from,title:bodyPreview(original.body||""),due:times.due,overdue:m.state==="pending"&&m.due*1000<=this.now(),revision:m.revision,writer:m.writer,state:m.state,fact:m});
     }
     return rows.sort((a,b)=>Date.parse(a.due)-Date.parse(b.due)||a.message.localeCompare(b.message));
   }
   // reminderHistory (MEL-926): finished reminders, newest change first, at
-  // most limit. A mark's revision is its change time in milliseconds (as
-  // client remindersync). Done and cancelled only; a reminder whose original
-  // message is no longer here is left out, as pending ones are. Each
-  // conversation is read once, and at most 4*limit newest marks are looked at.
+  // most limit (as client ReminderHistory: <= 0 is 50, at most 200). A mark's
+  // revision is its change time in milliseconds (as client remindersync).
+  // Done and cancelled only; a reminder whose original message is no longer
+  // here is left out, as pending ones are, and so is a mark whose times a
+  // Date cannot hold. Each original is read by its exact key; a deleted
+  // one's text is never shown. At most 4*limit newest marks are looked at.
   async reminderHistory(limit=50){
+    limit=Number.isSafeInteger(limit)&&limit>0?Math.min(limit,200):50;
     const own=await this.store.get("kv","person");if(!this.ownTopicWriter(own))return [];
-    const marks=(await this.store.prefix("kv","reminder-mark/"+own.person+"/")).filter(m=>m.state==="done"||m.state==="cancelled").sort((a,b)=>b.revision-a.revision||String(a.key).localeCompare(String(b.key))).slice(0,limit*4);
-    const read=new Map(),convRows=conv=>{if(!read.has(conv))read.set(conv,this.authorityRows({conv},[]));return read.get(conv);};
+    const marks=(await this.store.prefix("kv","reminder-mark/"+own.person+"/")).filter(m=>(m.state==="done"||m.state==="cancelled")&&markTimes(m)).sort((a,b)=>b.revision-a.revision||String(a.key).localeCompare(String(b.key))).slice(0,limit*4);
     const rows=[];
     for(const m of marks){
       if(rows.length>=limit)break;
-      const original=await this.reminderOriginal(m,[],convRows);if(!original)continue;
-      rows.push({message:original.id,conv:m.conv||undefined,from:original.to?this.address:original.from,title:bodyPreview(original.body||""),due:iso(m.due*1000),state:m.state,updated:iso(m.revision),ended:iso(m.revision),revision:m.revision}); // ended: the Go view's name (ReminderHistoryView)
+      const original=await this.reminderOriginalExact(m);if(!original)continue;
+      const times=markTimes(m),title=await this.retractedExact(original)?"":bodyPreview(original.body||"");
+      rows.push({message:original.id,conv:m.conv||undefined,from:original.to?this.address:original.from,title,due:times.due,state:m.state,updated:times.updated,ended:times.updated,revision:m.revision}); // ended: the Go view's name (ReminderHistoryView)
     }
     return rows;
   }
@@ -4772,22 +4810,32 @@ export class Engine {
   attachmentSealer(plain, devices) {
     if (!plain.length) return { take: async () => [] };
     const jobs = new Map(), queue = [], key = pin => pin.address + "/" + pin.fingerprint;
+    let active = 0; // one pool of four for the prefetched and the late copies
+    const pump = () => {
+      while (active < 4 && queue.length) {
+        const job = queue.shift(); active++;
+        (async () => { try { job.resolve(await this.sealFiles(plain, job.pin)); } catch (e) { job.reject(e); } finally { active--; pump(); } })();
+      }
+    };
+    const enqueue = (pin, first = false) => {
+      const job = { pin };
+      job.done = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
+      job.done.catch(() => {});
+      jobs.set(key(pin), job); if (first) queue.unshift(job); else queue.push(job);
+      return job;
+    };
     const ready = (async () => {
       const addresses = [...new Set(devices.map(d => d.address).filter(a => a && a !== this.address))];
       for (const pin of addresses.length ? await this.store.getMany("pins", addresses) : []) {
         if (!pin || pin.pending || !pin.json || jobs.has(key(pin))) continue;
-        const job = { pin };
-        job.done = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
-        job.done.catch(() => {});
-        jobs.set(key(pin), job); queue.push(job);
+        enqueue(pin);
       }
-      const worker = async () => { for (let job; (job = queue.shift());) { try { job.resolve(await this.sealFiles(plain, job.pin)); } catch (e) { job.reject(e); } } };
-      for (let i = 0; i < Math.min(4, queue.length); i++) worker();
+      pump();
     })().catch(() => {});
     return { take: async pin => {
       await ready;
-      const job = jobs.get(key(pin));
-      if (!job) return this.sealFiles(plain, pin);
+      let job = jobs.get(key(pin));
+      if (!job) { job = enqueue(pin, true); pump(); } // a key not prefetched waits for the same pool
       jobs.delete(key(pin));
       const waiting = queue.indexOf(job); if (waiting > 0) { queue.splice(waiting, 1); queue.unshift(job); } // the copy being sealed now goes next
       return job.done;
@@ -4812,9 +4860,12 @@ export class Engine {
   }
 
   async setOutState(id, state) {
-    const rec = await this.store.get("outbox", id);
-    if (!rec || rec.state === state) return;
-    await put(this.store, "outbox", id, { ...rec, state });
+    for (;;) {
+      const rec = await this.store.get("outbox", id);
+      if (!rec || rec.state === state) return;
+      try { await this.store.write([{ s: "outbox", k: id, v: { ...rec, state } }], [{ s: "outbox", k: id, v: rec }]); break; }
+      catch (e) { if (!(e instanceof StoreConflict)) throw e; } // a concurrent change (a deletion) is kept
+    }
     this.changed();
   }
 
@@ -5109,7 +5160,7 @@ export class Engine {
     // inventing a capability or stopping unrelated queued deliveries.
     const protectedState = ["delivered","expired","not_delivered"].includes(current.state) || current.state === "quarantined" && rec.state !== "delivered" || current.state === "custody" && !["custody","delivered","quarantined","expired"].includes(rec.state);
     let next = missingHistoryProof ? { ...current, state: "failed", detail: "History copy lacks its durable capability proof; encrypted copy kept, not sent." }
-      : current.receiver_redacted || current.delivery_cancelled ? { ...current, state: rec.state, detail: custody ? "" : current.detail } : {...rec,...(current.handover_started ? {handover_started:true} : {})};
+      : current.receiver_redacted || current.delivery_cancelled ? { ...current, state: rec.state, detail: custody ? "" : current.detail } : outboxProgress(current, rec);
     if (protectedState) next = {...next,state:current.state,detail:current.detail};
     try { await this.store.write([{ s: "outbox", k: rec.id, v: next }], [{ s: "outbox", k: rec.id, v: current }]); }
     catch (e) {
@@ -10311,12 +10362,15 @@ export class Engine {
     if (target.kind !== "message") return [];
     const ops = [];
     const rows = [...(await this.store.all("inbox")).map((r) => ({ r, s: "inbox" })), ...(await this.store.all("outbox")).map((r) => ({ r, s: "outbox" }))];
+    // Each row is read again for the write and checked at commit: delivery
+    // progress stored meanwhile is kept, never reverted (a re-send).
+    const blank = async (s, r) => { const now = await this.groupRead(checks, s, r.id); if (!now?.body) return; const value = { ...now, body: "" }; delete value.contribution_review; ops.push({ s, k: r.id, v: value }); };
     for (const { r, s } of rows) {
       const inScope = (r.conv || "") === conv;
       if (!r.control && !r.aside && inScope && (r.conv ? r.lid === key : r.id === key) && (s === "outbox" ? this.fp : r.fp || this.fp) === fp && r.body) {
-        ops.push({ s, k: r.id, v: (()=>{const value={...r,body:""};delete value.contribution_review;return value;})() });
+        await blank(s, r);
       } else if (r.control && r.sub === wire.SubRevision && r.ref && r.ref.id === key && r.ref.fingerprint === fp && inScope && r.body) {
-        ops.push({ s, k: r.id, v: (()=>{const value={...r,body:""};delete value.contribution_review;return value;})() }); // its revision texts go with it
+        await blank(s, r); // its revision texts go with it
       }
     }
     // The private delegate wrapper is also a stored copy of this ordinary
@@ -11076,11 +11130,31 @@ export class Engine {
     return out;
   }
 
+  // targetControls is every stored control row naming exactly ref in conv
+  // (both stores, by the control_ref index): what a target's reactions,
+  // edits and deletion need, never the whole chat or store.
+  async targetControls(conv, ref) {
+    if (!this.store.controlRows) return [...(await this.store.all("inbox")), ...(await this.store.all("outbox"))].filter((r) => { const k = controlRef(r); return k && k[0] === conv && k[1] === ref.id && k[2] === ref.fingerprint; });
+    return [...(await this.store.controlRows("inbox", conv, ref)), ...(await this.store.controlRows("outbox", conv, ref))];
+  }
+
+  // retractedExact is isRetracted for one message, read by its exact key: a
+  // retraction by its author (that key in a device thread, that key's person
+  // in a conversation) names it.
+  async retractedExact(r) {
+    const conv = r.conv || "", fp = r.to ? this.fp : r.fp || this.fp, ref = { id: conv ? r.lid : r.id, fingerprint: fp };
+    const ctls = (await this.targetControls(conv, ref)).filter((c) => c.sub === wire.SubRetraction);
+    if (!ctls.length) return false;
+    if (!conv) return ctls.some((c) => (c.fp || this.fp) === fp);
+    const person = await this.personOfFp(fp);
+    return !!person && ctls.some((c) => (c.person || "") === person);
+  }
+
   // reactedHere says whether this person (in a device thread, this device)
   // has emoji on the message ref names, as its view resolves it
   // (client Agent.controlsOf): only that can be taken off.
   async reactedHere(conv, ref, emoji) {
-    const rows = [...(await this.store.all("inbox")), ...(await this.store.all("outbox"))].filter((r) => r.control && r.sub === wire.SubReaction &&
+    const rows = (await this.targetControls(conv, ref)).filter((r) => r.control && r.sub === wire.SubReaction &&
       (r.conv || "") === conv && r.ref && r.ref.id === ref.id && r.ref.fingerprint === ref.fingerprint);
     const me = this.me && this.me.person;
     const view = conv ? this.controlsOn(rows, "", (x) => x.person || "", () => "", (p) => !!me && p === me)
@@ -11093,7 +11167,7 @@ export class Engine {
   // devices seeing controls in any order agree.
   async nextCounter(conv, ref, sub, emoji) {
     let max = 0;
-    for (const c of (await this.store.all("inbox")).concat(await this.store.all("outbox"))) {
+    for (const c of await this.targetControls(conv, ref)) {
       if (!c.control || c.sub !== sub || !c.ref || c.ref.id !== ref.id || c.ref.fingerprint !== ref.fingerprint || (c.conv || "") !== conv) continue;
       let pay;
       try { pay = wire.parseControl(c.sub, c.body); } catch (e) { continue; }
@@ -11146,7 +11220,18 @@ export class Engine {
     const targetFp = kept === "outbox" ? this.fp : rec.fp;
     if (!targetFp) throw new Error("That message's sender key is not recorded here: it cannot be referred to.");
     const ref = { id: conv ? rec.lid : rec.id, fingerprint: targetFp };
-    const deleted = await this.isRetracted(rec); // it shows nothing more to react to, edit or delete (client Agent.deleted)
+    // One control at a time per target, from its checks to its local commit:
+    // rapid toggles get distinct counters in the order they were made.
+    this.controlChains ??= new Map();
+    const lock = conv + "\n" + ref.id + "\n" + ref.fingerprint, before = this.controlChains.get(lock) || Promise.resolve();
+    const run = before.catch(() => {}).then(() => this.messageControlOn(what, x, conv, kept, rec, ref));
+    this.controlChains.set(lock, run);
+    try { return await run; } finally { if (this.controlChains.get(lock) === run) this.controlChains.delete(lock); }
+  }
+
+  async messageControlOn(what, x, conv, kept, rec, ref) {
+    const targetFp = ref.fingerprint;
+    const deleted = await this.retractedExact(rec); // it shows nothing more to react to, edit or delete (client Agent.deleted)
     let sub, payload;
     if (what === "react") {
       if (!(x.remove ? wire.validEmoji : wire.oneEmoji)(x.emoji || "")) throw new Error("A reaction is one emoji."); // my own added under the older rule can still be taken off
