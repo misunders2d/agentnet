@@ -23,21 +23,31 @@ import { presentTopic, topicVersion, type TopicPreview } from "./topic-changes";
 import { invitationResult, type InvitationSend, type InvitationTarget } from "./invitation-sends";
 import { readKey, readScope, topicRows, newVisit, armEntry, enterScope, clearScope, shownVisit, reportVisible, readable, type ReadVisit, type ReadVisitState } from "./read-visit";
 
-import {
-  reminderVersion, reactionScope, dismissMessageKey, groupVersion,
-  type Conn, type Open, type Draft, type StagedFile, type PendingSendDraft,
-  type Toast, type MessageLanding, type Tab, type View, type ConfirmedRead,
-  type PendingReaction, type ReminderIntent, type ReminderChange, type PendingDismiss,
-  type AttentionReplyTarget, type AttentionReply, type State, type PendingGroupChange,
-} from "./store.types";
-export { reactionScope };
-export type {
-  Conn, Open, Draft, StagedFile, Toast, MessageLanding, Tab, View,
-  PendingReaction, ReminderIntent, ReminderChange, AttentionReplyTarget,
-  AttentionReply, State, PendingGroupChange,
-};
+import type * as ST from "./store.types";
+export type Conn = ST.Conn;
+export type Open = ST.Open;
+export type Draft = ST.Draft;
+export type StagedFile = ST.StagedFile;
+type PendingSendDraft = ST.PendingSendDraft;
+export type Toast = ST.Toast;
+export type MessageLanding = ST.MessageLanding;
+export type Tab = ST.Tab;
+export type View = ST.View;
+type ConfirmedRead = ST.ConfirmedRead;
+export type PendingReaction = ST.PendingReaction;
+export type ReminderIntent = ST.ReminderIntent;
+export type ReminderChange = ST.ReminderChange;
+type PendingDismiss = ST.PendingDismiss;
+export type AttentionReplyTarget = ST.AttentionReplyTarget;
+export type AttentionReply = ST.AttentionReply;
+export type State = ST.State;
+export type PendingGroupChange = ST.PendingGroupChange;
 const WRITE_NOTICE_MS = 600; // how long a write may go unanswered before the app says it is still working
 const VIEWS_KEPT = 24; // conversations kept for an instant reopen (loaded again when opened)
+const reminderVersion = (r?: T.ReminderView) => JSON.stringify(r ? [r.message, r.conv, r.from, r.due, r.revision, r.writer] : null);
+export const reactionScope = (c: T.ControlAction) => JSON.stringify([c.conv || "", c.id, c.dir]);
+const dismissMessageKey = (m: T.DMMessage | T.Message) => JSON.stringify([m.id, m.dir, m.from, m.target, "pid" in m ? m.pid : undefined, m.state, m.detail, "job_detail" in m ? m.job_detail : undefined, m.exec, m.continuation, m.attention, m.actions, m.deleted]);
+const groupVersion = (t: T.DMThread | T.DMSummary) => JSON.stringify([t.title, t.role, t.frozen, t.members?.map(m => [m.person, m.admin]).sort()]);
 
 export const topicChangeKey = (c: Pick<T.TopicChange, "conv" | "peer" | "id" | "root">) => JSON.stringify([c.conv || "", c.peer || "", c.root ? "root" : c.id || ""]);
 

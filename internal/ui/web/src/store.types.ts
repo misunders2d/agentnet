@@ -92,8 +92,6 @@ export interface ReminderChange {
   status: "saving" | "confirming" | "failed";
   error?: string;
 }
-export const reminderVersion = (r?: T.ReminderView) => JSON.stringify(r ? [r.message, r.conv, r.from, r.due, r.revision, r.writer] : null);
-export const reactionScope = (c: T.ControlAction) => JSON.stringify([c.conv || "", c.id, c.dir]);
 
 export interface PendingDismiss {
   token: number;
@@ -102,12 +100,6 @@ export interface PendingDismiss {
   views: Record<string, { seq: number; message: string }>;
   saved?: boolean;
 }
-
-export const dismissMessageKey = (m: T.DMMessage | T.Message) => JSON.stringify([
-  m.id, m.dir, m.from, m.target, "pid" in m ? m.pid : undefined, m.state,
-  m.detail, "job_detail" in m ? m.job_detail : undefined, m.exec,
-  m.continuation, m.attention, m.actions, m.deleted,
-]);
 
 export type AttentionReplyTarget = Pick<T.DecisionAction, "host" | "id" | "key" | "attempt" | "action" | "expect" | "report">;
 export interface AttentionReply {
@@ -182,9 +174,3 @@ export interface PendingGroupChange {
   queued?: boolean;
   error?: string;
 }
-
-// Message arrival/reads do not replace a group mutation. A newer group name,
-// membership, role or freeze does. These are comparison keys, never authority.
-export const groupVersion = (t: T.DMThread | T.DMSummary) => JSON.stringify([
-  t.title, t.role, t.frozen, t.members?.map(m => [m.person, m.admin]).sort(),
-]);
