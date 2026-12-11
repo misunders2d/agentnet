@@ -1165,18 +1165,10 @@ func (a *Agent) SendConv(ctx context.Context, conv string, m ConvOutgoing) (Conv
 	// The network checks are done: only now does a file turn take the spool
 	// lock, and a text turn never does.
 	if len(m.Files) > 0 {
-		// Files go with a turn a person sends, encrypted to each device; the
-		// ciphertext waits in the private spool until the Hub holds the
-		// message (files.go). Cleanup must not see it before the outbox
-		// refers to it.
-		//
-		// The spool GC invariant (Cleanup, maint.go): under this lock, every
-		// spool file not named by an uploads row of a live outbox row is
-		// removed. So the lock must span from the first spooled byte to the
-		// outbox store (m.stored) or the release on failure; it cannot narrow
-		// further without a separate staging area Cleanup skips. It is taken
-		// only now, after the key and capability checks on the network, and
-		// spoolAndSeal encrypts the copies in parallel to keep it short.
+		// Files go encrypted to each device and wait in the spool until the Hub
+		// holds the message (files.go). Spool GC invariant (Cleanup, maint.go):
+		// under this lock any spool file no live outbox upload names is removed,
+		// so the lock spans first spooled byte to store or release; no narrower.
 		release, err := lockfile.Wait(a.spoolLockPath())
 		if err != nil {
 			return ConvSent{}, err
