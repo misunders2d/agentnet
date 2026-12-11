@@ -263,6 +263,19 @@ func groupDeliveryPayloads(q dbq, packet GroupContext) ([]groupDeliveryPayload, 
 	return payloads, nil
 }
 
+func groupCarrierRequiredCap(conv string, p groupDeliveryPayload) (string, error) {
+	if p.sub == envelope.SubGroupContext {
+		needed, err := snapshotCopy(nil, conv, "", p.sub, string(p.raw), "")
+		if err != nil {
+			return "", err
+		}
+		if needed {
+			return protocol.CapTopicContext, nil
+		}
+	}
+	return protocol.CapGroup, nil
+}
+
 func (a *Agent) groupDeliveryTo(ctx context.Context, packet GroupContext, payloads []groupDeliveryPayload, dev identity.Public) (copies []outCopy, err error) {
 	defer func() {
 		if err != nil {
@@ -285,20 +298,15 @@ func (a *Agent) groupDeliveryTo(ctx context.Context, packet GroupContext, payloa
 		return copies, e
 	}
 	for _, p := range payloads {
+		required, e := groupCarrierRequiredCap(packet.State.Conv, p)
+		if e != nil {
+			return copies, e
+		}
 		p.descriptor.ToKey = key.Fingerprint()
 		descriptor, _ := json.Marshal(p.descriptor)
 		in := envelope.Inner{V: envelope.Version2, ID: protocol.NewID(), LID: protocol.NewID(), From: a.Address, To: key.Address, TS: time.Now().Unix(), Kind: envelope.KindMessage, Conv: packet.State.Conv, Root: rootRaw, Sub: p.sub, Body: string(descriptor)}
-		copies = append(copies, outCopy{in: in, state: stateQueued, required: protocol.CapGroup, recipientFP: key.Fingerprint()})
+		copies = append(copies, outCopy{in: in, state: stateQueued, required: required, recipientFP: key.Fingerprint()})
 		copy := &copies[len(copies)-1]
-		if p.sub == envelope.SubGroupContext {
-			needed, e := snapshotCopy(nil, packet.State.Conv, "", p.sub, string(p.raw), "")
-			if e != nil {
-				return copies, e
-			}
-			if needed {
-				copy.required = protocol.CapTopicContext
-			}
-		}
 		path, cleanup, e := a.StageUpload(p.sub+".json", bytes.NewReader(p.raw))
 		if e != nil {
 			return copies, e

@@ -3241,17 +3241,22 @@ export class Engine {
     const pin=await this.groupRead(checks,"pins",dev.address);
     if(!pin||pin.pending||pin.fingerprint!==dev.fingerprint)throw Error("Group history recipient key changed.");
     const records=g.records.map(wire.parseGroupCommit),payloads=[];
-    for(const page of this.groupProofPages(records)){const last=page.at(-1);payloads.push({sub:wire.SubGroupProof,descriptor:{v:1,seq:last.seq,hash:last.hash},body:wire.groupJournalJSON({records:page,more:false})});}
+    for(const page of this.groupProofPages(records)){const last=page.at(-1);payloads.push({sub:wire.SubGroupProof,required_cap:wire.CapGroup,descriptor:{v:1,seq:last.seq,hash:last.hash},body:wire.groupJournalJSON({records:page,more:false})});}
     const events=await this.convEvents(c.id,checks),members=await this.dmMembers(c,events,checks,packet);
-    payloads.push({sub:wire.SubGroupContext,descriptor:{v:1,seq:packet.state.seq,hash:await wire.groupStateHash(packet.state)},body:wire.groupContextJSON({...packet,memberships:await this.roomMemberships(c,events,members)})});
+    const contextBody=wire.groupContextJSON({...packet,memberships:await this.roomMemberships(c,events,members)});
+    payloads.push({sub:wire.SubGroupContext,required_cap:this.groupCarrierCap(wire.SubGroupContext,contextBody),descriptor:{v:1,seq:packet.state.seq,hash:await wire.groupStateHash(packet.state)},body:contextBody});
     const saved=await this.authorityRows({conv:c.id},checks),seen=new Set(),pub=await wire.publicEntry(this.keys,this.address);
     for(const row of saved) {
-      if(row.to!==dev.address||row.recipient_fp!==dev.fingerprint||row.required_cap!==wire.CapGroup||row.pid||!["queued","waiting","custody","delivered","quarantined","archive_staged","archive_accepted"].includes(row.state))continue;
+      if(row.to!==dev.address||row.recipient_fp!==dev.fingerprint||![wire.CapGroup,wire.CapTopicContext].includes(row.required_cap)||row.pid||!["queued","waiting","custody","delivered","quarantined","archive_staged","archive_accepted"].includes(row.state))continue;
       try {
-        const descriptor=wire.parseGroupCarrier(row.body),env=wire.parseEnvelope(row.envelope);
-        if(descriptor.to_key!==dev.fingerprint||env.v!==wire.Version2||env.from!==this.address||env.to!==dev.address||env.kind!=="message"||env.blobs.length!==1)continue;
+        const descriptor=wire.parseGroupCarrier(row.body);
+        if(descriptor.to_key!==dev.fingerprint)continue;
+        if(!payloads.some((p,i)=>!seen.has(i)&&row.sub===p.sub&&row.required_cap===p.required_cap&&descriptor.seq===p.descriptor.seq&&descriptor.hash===p.descriptor.hash))continue;
+        const env=wire.parseEnvelope(row.envelope);
+        if(env.v!==wire.Version2||env.from!==this.address||env.to!==dev.address||env.kind!=="message"||env.blobs.length!==1)continue;
         await wire.verifyEnvelope(env,pub.sign_key);
-        for(const [i,p] of payloads.entries())if(row.sub===p.sub&&descriptor.seq===p.descriptor.seq&&descriptor.hash===p.descriptor.hash)seen.add(i);
+        for(const [i,p] of payloads.entries())if(row.sub===p.sub&&row.required_cap===p.required_cap&&descriptor.seq===p.descriptor.seq&&descriptor.hash===p.descriptor.hash)seen.add(i);
+        if(seen.size===payloads.length)break;
       }catch(e){ /* invalid local markers never suppress recovery */ }
     }
     if(seen.size===payloads.length)return [];
@@ -6091,6 +6096,13 @@ export class Engine {
     return notify;
   }
 
+  groupCarrierCap(sub, value) {
+    if (sub === wire.SubGroupContext && wire.parseGroupContext(typeof value === "string" ? JSON.parse(value) : value).memberships?.some(e => e.snapshots?.length)) return wire.CapTopicContext;
+    if (sub === wire.SubGroupConsent && wire.parseGroupConsent(value).decision === "cancelled") return wire.CapGroupInvitationManage;
+    if (sub === wire.SubGroupInvite && wire.parseGroupInvitation(value).nonce) return wire.CapGroupInvitationControl;
+    return wire.CapGroup;
+  }
+
   async groupCarrierCopy(root, sub, descriptor, value, device, extra = {}, knownKeysOnly = false, tolerant = false) {
     const pin = knownKeysOnly ? await this.store.get("pins",device.address) : await this.pinned(device.address);
     if(!pin)throw Error("Exact group recipient key is not kept here.");
@@ -6104,8 +6116,7 @@ export class Engine {
     const sealed = await wire.encryptFile(bytes,sub + ".json",key), id = extra.terminal_id || wire.newID(), lid = extra.terminal_id || wire.newID();
     const body = wire.groupCarrierJSON({...descriptor,to_key:pin.fingerprint});
     const envelope = await wire.seal({v:wire.Version2,id,from:this.address,to:device.address,ts:Math.floor(this.now()/1000),kind:"message",body,conv:await wire.rootID(root),lid,root:wire.rootJSON(root),sub,...(extra.pid?{pid:extra.pid}:{}),attachments:[sealed.attachment]},this.keys,key);
-    const needsSnapshots=sub===wire.SubGroupContext&&wire.parseGroupContext(typeof value==="string"?JSON.parse(value):value).memberships?.some(e=>e.snapshots?.length);
-    return {id,lid,conv:await wire.rootID(root),to:device.address,recipient_fp:pin.fingerprint,required_cap:needsSnapshots?wire.CapTopicContext:sub===wire.SubGroupConsent&&wire.parseGroupConsent(value).decision==="cancelled"?wire.CapGroupInvitationManage:sub===wire.SubGroupInvite&&wire.parseGroupInvitation(value).nonce?wire.CapGroupInvitationControl:wire.CapGroup,sub,body,envelope,at:this.now(),state:why?"waiting":"queued",...(why?{detail:why}:{}),aside:true,files:[{...sealed,uploaded:false}],...extra};
+    return {id,lid,conv:await wire.rootID(root),to:device.address,recipient_fp:pin.fingerprint,required_cap:this.groupCarrierCap(sub,value),sub,body,envelope,at:this.now(),state:why?"waiting":"queued",...(why?{detail:why}:{}),aside:true,files:[{...sealed,uploaded:false}],...extra};
   }
 
   groupProofPages(records) {

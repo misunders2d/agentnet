@@ -64,8 +64,9 @@ export async function parseArchiveChunk(bytes,count){
   return chunk;
 }
 // A child staged again after its part ends keeps that part's requirements:
-// an erased copy can no longer be classified from its plaintext.
-const inherited=(child,job)=>({resources_cap:!!(child.resources_cap||job.resources_cap),shared_title_cap:!!(child.shared_title_cap||job.shared_title_cap),mention_cap:!!(child.mention_cap||job.mention_cap),organization_cap:!!(child.organization_cap||job.organization_cap),...([wire.CapProactiveAgent,wire.CapTopicContext,wire.CapTopicContext+"+"+wire.CapProactiveAgent].includes(wire.steerRequirementBase(job.required_cap))||wire.conversationAudienceCopy(job)||wire.steerCopy(job)||wire.guestAgentCopy(job)?{required_cap:job.required_cap}:{})});
+// an erased copy can no longer be classified from its plaintext. Group
+// proof/context carriers keep their own exact required_cap across repacks.
+const inherited=(child,job)=>[wire.SubGroupProof,wire.SubGroupContext].includes(child.sub)?{}:({resources_cap:!!(child.resources_cap||job.resources_cap),shared_title_cap:!!(child.shared_title_cap||job.shared_title_cap),mention_cap:!!(child.mention_cap||job.mention_cap),organization_cap:!!(child.organization_cap||job.organization_cap),...([wire.CapProactiveAgent,wire.CapTopicContext,wire.CapTopicContext+"+"+wire.CapProactiveAgent].includes(wire.steerRequirementBase(job.required_cap))||wire.conversationAudienceCopy(job)||wire.steerCopy(job)||wire.guestAgentCopy(job)?{required_cap:job.required_cap}:{})});
 export function historyArchive(e,Hold,StoreConflict,retryable){
   async function authority(manifest,from,key,checks=[]){
     return e.readSyncAuthority(manifest,from,key,e.address,e.fp,checks);

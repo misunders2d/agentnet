@@ -557,18 +557,22 @@ func (s *store) setConfig(kv map[string]string) error {
 		return err
 	}
 	defer tx.Rollback()
+	changed := false
 	continuityChanged := false
 	for k, v := range kv {
-		if strings.HasPrefix(k, continuityHeadPrefix) {
-			var old string
-			e := tx.QueryRow(`SELECT v FROM config WHERE k=?`, k).Scan(&old)
-			if e != nil && !errors.Is(e, sql.ErrNoRows) {
-				return e
-			}
-			continuityChanged = continuityChanged || errors.Is(e, sql.ErrNoRows) || old != v
-		}
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO config(k, v) VALUES(?, ?)`, k, v); err != nil {
+		res, err := tx.Exec(`INSERT INTO config(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE config.v IS NOT excluded.v`, k, v)
+		if err != nil {
 			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			changed = true
+			if strings.HasPrefix(k, continuityHeadPrefix) {
+				continuityChanged = true
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -576,6 +580,9 @@ func (s *store) setConfig(kv map[string]string) error {
 	}
 	if continuityChanged {
 		s.continuityDirty.Store(true)
+	}
+	if !changed {
+		return nil
 	}
 	return s.done(nil)
 }
