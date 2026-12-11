@@ -104,19 +104,23 @@ func TestNeedsYouPrivateReportScope(t *testing.T) {
 	text := "Private agent question\n\nFull second paragraph " + strings.Repeat("long", 100)
 	items := []ReportItem{{ID: protocol.NewID(), State: stateNeedHuman, Excerpt: "Original request"}}
 	for _, tc := range []struct {
-		name             string
-		full, actionable bool
-		want             string
-	}{{"own", true, false, "Request: Original request\n\nAgent response:\n" + text}, {"steward", true, true, "Request: Original request\n\nAgent response:\n" + text}, {"operator", false, true, "Original request"}} {
-		parsed, ok := ParseReport(a.reportBodyFor(items, map[string]string{items[0].ID: text}, tc.full, tc.actionable))
+		name                    string
+		full, actionable, owner bool
+		want                    string
+	}{{"own", true, false, true, "Request: Original request\n\nAgent response:\n" + text}, {"steward", true, true, false, "Request: Original request\n\nAgent response:\n" + text}, {"operator", false, true, false, "Original request"}} {
+		parsed, ok := ParseReport(a.reportBodyWith(items, map[string]string{items[0].ID: text}, tc.full, tc.actionable, tc.owner, false))
 		if !ok || len(parsed.Items) != 1 || parsed.Items[0].Excerpt != tc.want || parsed.Items[0].Actionable != tc.actionable {
 			t.Fatalf("%s: %+v", tc.name, parsed)
 		}
 	}
-	// AgentNet's own native-wait notice is never labelled as the agent's words.
+	// AgentNet's own native-wait notice is never labelled as the agent's words,
+	// and goes only to the owner's own devices — never to a non-owner steward.
 	notice := nativeStatusPrefix + "Your Codex setup requires a native approval or input for this action."
-	if parsed, ok := ParseReport(a.reportBodyFor(items, map[string]string{items[0].ID: notice}, true, false)); !ok || len(parsed.Items) != 1 || parsed.Items[0].Excerpt != "Request: Original request\n\n"+notice {
+	if parsed, ok := ParseReport(a.reportBodyWith(items, map[string]string{items[0].ID: notice}, true, false, true, false)); !ok || len(parsed.Items) != 1 || parsed.Items[0].Excerpt != "Request: Original request\n\n"+notice {
 		t.Fatalf("AgentNet notice labelled as agent text: %+v", parsed)
+	}
+	if parsed, ok := ParseReport(a.reportBodyWith(items, map[string]string{items[0].ID: notice}, true, true, false, false)); !ok || len(parsed.Items) != 1 || parsed.Items[0].Excerpt != "Original request" {
+		t.Fatalf("steward received owner-only native-wait detail: %+v", parsed)
 	}
 	public, detail, ok := statusOf(stateNeedHuman)
 	if !ok || public != "needs_human" || detail != BlockerNeedsHuman || strings.Contains(detail, text) {

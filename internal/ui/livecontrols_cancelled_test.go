@@ -77,6 +77,12 @@ func TestLiveControlDeleteReportsCancelled(t *testing.T) {
 	if _, cancelled, err := live.DeleteMessageResult(ControlAction{Conv: conv, ID: doomed, Dir: "out"}); err != nil || !cancelled {
 		t.Fatalf("delete before sending: cancelled=%v %v", cancelled, err)
 	}
+	// Repeating exact cancellation after a lost HTTP response is idempotent
+	// (returns cancelled=true instead of ErrNoMessage) so the UI can retire
+	// the optimistic Sending… row and draft.
+	if _, cancelled, err := live.DeleteMessageResult(ControlAction{Conv: conv, ID: doomed, Dir: "out"}); err != nil || !cancelled {
+		t.Fatalf("repeat delete of already-cancelled queued send: cancelled=%v %v", cancelled, err)
+	}
 	free()
 	storedSend(t, live, conv, Sent{LID: kept, ID: kept})
 	if note, cancelled, err := live.DeleteMessageResult(ControlAction{Conv: conv, ID: kept, Dir: "out"}); err != nil || cancelled || !strings.HasPrefix(note, "Deleted here.") {

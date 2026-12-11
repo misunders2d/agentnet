@@ -97,6 +97,11 @@ func TestClaudeStreamDenialChatPrivacy(t *testing.T) {
 		}
 		// The chat had only the fixed line, so the owner's other device is
 		// still sent the full notice privately (not "already in the chat").
+		// A non-owner steward granted on the host must NOT receive native
+		// denial details in their encrypted review notice.
+		if _, err := w.alice.GrantOperatorPerson(tctx(t), w.bob.Address); err != nil {
+			t.Fatal(err)
+		}
 		w.alice.sendReviewNotice(tctx(t))
 		var notice string
 		if err := w.alice.store.db.QueryRow(`SELECT coalesce(max(body),'') FROM outbox WHERE recipient=? AND status=?`, phone.Address, envelope.StatusReviewNotice).Scan(&notice); err != nil {
@@ -104,6 +109,84 @@ func TestClaudeStreamDenialChatPrivacy(t *testing.T) {
 		}
 		if !strings.Contains(notice, "TOKEN-SECRET-42") || !strings.Contains(notice, id) {
 			t.Fatalf("owner's device was not sent the full notice: %q", notice)
+		}
+		var stewardNotice string
+		if err := w.alice.store.db.QueryRow(`SELECT coalesce(max(body),'') FROM outbox WHERE recipient=? AND status=?`, w.bob.Address, envelope.StatusReviewNotice).Scan(&stewardNotice); err != nil {
+			t.Fatal(err)
+		}
+		if stewardNotice == "" {
+			t.Fatal("steward was not sent a review notice")
+		}
+		for _, leak := range denialLeaks {
+			if strings.Contains(stewardNotice, leak) {
+				t.Fatalf("steward review notice leaked %q: %q", leak, stewardNotice)
+			}
+		}
+	})
+	t.Run("owner-only-race-fallback", func(t *testing.T) {
+		st := installStub(t, "nativedeny")
+		w, _, packet, stops := groupTurnsFixture(t)
+		conv := packet.State.Conv
+		setResponder(t, w.alice, "stub", st.dir, time.Minute)
+		phone := linked(t, w.alice)
+		publishGroupFixtureCaps(t, phone, true)
+		room, err := w.alice.MyAgentsRoom(tctx(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := w.alice.store.db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Atomic delivery guard accepts owner-only copies and rejects any copy
+		// addressed to a non-owner device (e.g. a member who joined mid-send).
+		if !w.alice.ownerOnlyDeliveryIn(tx, room, []outCopy{{env: envelope.Envelope{To: phone.Address}}}) {
+			tx.Rollback()
+			t.Fatal("ownerOnlyDeliveryIn rejected owner's own device")
+		}
+		if w.alice.ownerOnlyDeliveryIn(tx, room, []outCopy{{env: envelope.Envelope{To: w.bob.Address}}}) {
+			tx.Rollback()
+			t.Fatal("ownerOnlyDeliveryIn allowed a non-owner recipient copy")
+		}
+		tx.Rollback()
+		// Simulate the exact race: ownerOnly=true enters postAgentNeedsHuman,
+		// but by commit time conv includes a non-owner member (Bob). The atomic
+		// beforeStore check must reject full denial text and fall back to the
+		// neutral fixed line so nothing private is stored for Bob.
+		p := p6Member(t, w.alice, w.alice, conv)
+		for _, stop := range stops {
+			stop()
+		}
+		q, err := w.alice.AskAgent(tctx(t), p.PID, envelope.KindQuestion, "deploy the release")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		if err := w.alice.store.db.QueryRow(`SELECT id FROM inbox WHERE lid=? AND local=1`, q.LID).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		j, found, _, _, err := w.alice.store.claimAgentPage("stub", w.alice.Address, w.alice.Self().Fingerprint(), 0, 10)
+		if err != nil || !found || j.ID != id {
+			t.Fatalf("claimAgentPage: found=%v id=%q want=%q err=%v", found, j.ID, id, err)
+		}
+		resp := &Responder{Harness: "stub"}
+		secretNotice := nativeStatusPrefix + "Your Claude permission setup denied (denied: Bash).\n\nDeploy report TOKEN-SECRET-42"
+		w.alice.postAgentNeedsHuman(tctx(t), j, resp, secretNotice, secretNotice, "neutral", nil, true)
+		if got := jobState(t, w.alice, id); got != stateNeedHuman {
+			t.Fatalf("race fallback ended %s (detail=%q)", got, inboxDetail(t, w.alice, id))
+		}
+		for _, body := range replyBodies(t, w.alice, conv) {
+			if !strings.Contains(body, nativeWaitChatLine) {
+				t.Fatalf("race fallback did not post fixed line: %q", body)
+			}
+			for _, leak := range denialLeaks {
+				if strings.Contains(body, leak) {
+					t.Fatalf("race fallback leaked %q: %q", leak, body)
+				}
+			}
+		}
+		if detail := inboxDetail(t, w.alice, id); !strings.Contains(detail, "TOKEN-SECRET-42") {
+			t.Fatalf("race fallback lost owner detail: %q", detail)
 		}
 	})
 	t.Run("owner-only", func(t *testing.T) {

@@ -288,6 +288,27 @@ const quiet = (e) => { for (const f of ["refreshTyping", "fillListed", "retryHel
       assert.equal((await e.reminderHistory(0)).length, 2, "a limit <= 0 is the default (client ReminderHistory)");
       await e.store.write([a, b, c].map((m) => ({ s: "kv", k: m.key, v: undefined })));
     }
+    // Codex P1: edited messages show edited titles in BOTH pending reminders
+    // and reminder history; retracted messages show blank title in pending too.
+    {
+      await e.messageControl("edit", { conv, id: ids[0], dir: "out", text: "remind done EDITED" });
+      await e.messageControl("edit", { conv, id: ids[2], dir: "out", text: "remind pending EDITED" });
+      while (e.outboxPass) await e.outboxPass;
+      assert.equal((await e.reminderHistory()).find((r) => r.message === ids[0])?.title, "remind done EDITED", "history shows edited title");
+      assert.equal((await e.reminders()).find((r) => r.message === ids[2])?.title, "remind pending EDITED", "pending reminder shows edited title");
+      // Retract a pending reminder's original (synthetic retained body): title stays blank.
+      await e.sendDM({ conv, body: "retract pending secret" }); while (e.outboxPass) await e.outboxPass;
+      const pid = (await e.store.byConv("outbox", conv)).find((r) => r.body === "retract pending secret").id;
+      clock += 10; await e.reminderChange({ id: pid, due });
+      await e.messageControl("delete", { conv, id: pid, dir: "out" });
+      // Even if a synthetic row retained body text, pending reminder checks retraction controls.
+      const prow = await e.store.get("outbox", pid);
+      await e.store.write([{ s: "outbox", k: pid, v: { ...prow, body: "retract pending secret" } }]);
+      assert.equal((await e.reminders()).find((r) => r.message === pid)?.title, "", "retracted pending reminder exposes no retained text");
+      const person = (await e.store.get("kv", "person")).person, marks = await e.store.prefix("kv", "reminder-mark/" + person + "/");
+      const pmark = marks.find((m) => m.lid === prow.lid);
+      if (pmark) await e.store.write([{ s: "kv", k: pmark.key, v: undefined }]);
+    }
     e.now = time; e.syncReminders = sync;
   }
 
@@ -342,6 +363,37 @@ const quiet = (e) => { for (const f of ["refreshTyping", "fillListed", "retryHel
     assert.deepEqual(mine.map((x) => x.op + ":" + x.n), ["add:1", "remove:2"], "rapid toggles get distinct counters in the order made");
     assert.deepEqual(((await e.dm(conv)).messages.find((m) => m.id === id).reactions || []), [], "and the toggle ends removed");
     while (e.outboxPass) await e.outboxPass;
+    // Codex P1: mixed logical id (lid) add immediately followed by physical id
+    // remove must stay strictly ordered (add:3, remove:4, never overtaken).
+    {
+      const [addMix, remMix] = await Promise.all([
+        e.messageControl("react", { conv, id: lidOf, dir: "out", emoji: "🔥" }),
+        e.messageControl("react", { conv, id, dir: "out", emoji: "🔥", remove: true }),
+      ]);
+      assert.ok(addMix.state && remMix.state, "mixed lid + physical id controls both succeed");
+      const fire = (await e.store.byConv("outbox", conv)).filter((r) => r.control && r.sub === wire.SubReaction && r.ref?.id === lidOf && r.to === others[0].address).map((r) => JSON.parse(r.body)).filter((x) => x.emoji === "🔥").sort((a, b) => a.n - b.n);
+      assert.deepEqual(fire.map((x) => x.op + ":" + x.n), ["add:1", "remove:2"], "mixed lid/physical toggles keep arrival order");
+      assert.deepEqual(((await e.dm(conv)).messages.find((m) => m.id === id).reactions || []), [], "mixed toggle ends removed");
+      while (e.outboxPass) await e.outboxPass;
+    }
+    // Codex P1: delayed refreshDM returning custody after delivered arrived
+    // must never regress delivered back to custody.
+    {
+      await e.setOutState(id, "custody");
+      const prevCall = e.call, heldGet = gate();
+      e.call = async (method, path, ...rest) => {
+        if (method === "GET" && path === "/v1/messages/" + id) { await heldGet.wait; return { state: "custody" }; }
+        return prevCall.call(e, method, path, ...rest);
+      };
+      const refreshing = e.refreshDM(conv);
+      await pause();
+      await e.setOutState(id, "delivered");
+      assert.equal((await e.store.get("outbox", id)).state, "delivered");
+      heldGet.open();
+      await refreshing;
+      e.call = prevCall;
+      assert.equal((await e.store.get("outbox", id)).state, "delivered", "stale refreshDM custody never regresses delivered");
+    }
     await e.store.write(fill.map(({ s: st, k }) => ({ s: st, k, v: undefined })));
   }
 

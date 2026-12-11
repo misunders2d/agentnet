@@ -133,7 +133,13 @@ export function useTextFormatting(
     // The field as the command found it: an answer from the clipboard acts
     // only on that same field, still shown, with the same text and selection.
     const token = generation.current, before = element.value, from = element.selectionStart, to = element.selectionEnd;
-    const unchanged = () => element.isConnected && field.current === element && generation.current === token && element.value === before;
+    const unchanged = () =>
+      element.isConnected &&
+      field.current === element &&
+      generation.current === token &&
+      element.value === before &&
+      element.selectionStart === from &&
+      element.selectionEnd === to;
     const refused = "Couldn’t access the clipboard here. Use " + (mac ? "⌘" : "Ctrl+");
     if (what === "paste") {
       const read = navigator.clipboard?.readText?.();
@@ -150,7 +156,8 @@ export function useTextFormatting(
       return;
     }
     if (!picked) return;
-    const copied = navigator.clipboard?.writeText ? navigator.clipboard.writeText(picked).then(() => true, () => exec("copy")) : Promise.resolve(exec("copy"));
+    const fallbackCopy = () => unchanged() && element.value.slice(from, to) === picked && exec("copy");
+    const copied = navigator.clipboard?.writeText ? navigator.clipboard.writeText(picked).then(() => true, fallbackCopy) : Promise.resolve(fallbackCopy());
     void copied.then(ok => {
       if (!ok) { problem?.(refused + (what === "cut" ? "X to cut." : "C to copy.")); return; }
       if (what !== "cut") return;

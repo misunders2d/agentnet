@@ -137,6 +137,9 @@ const archivePendingRange=(to,fp)=>IDBKeyRange.bound([to,fp],[to,fp,[]]);
 const archiveIndexed=(row,key)=>{const value={...row};if(value.state==="archive_staged"&&!value.archive_chunk&&value.to&&value.recipient_fp)value.archive_pending=[value.to,value.recipient_fp,value.send_order??value.at??0,key];else delete value.archive_pending;return value;};
 const archivePendingOf=(r,to,fp)=>r.archive_pending?.[0]===to&&r.archive_pending?.[1]===fp;
 const archivePendingOrder=(a,b)=>a.archive_pending[2]-b.archive_pending[2]||(a.archive_pending[3]<b.archive_pending[3]?-1:a.archive_pending[3]>b.archive_pending[3]?1:0);
+// Receipt states are monotonic: a stale refresh or late POST response never
+// regresses delivered/expired/not_delivered (or quarantined to custody).
+const outStateProtected=(cur,next)=>["delivered","expired","not_delivered"].includes(cur)||cur==="quarantined"&&next!=="delivered"||cur==="custody"&&!["custody","delivered","quarantined","expired"].includes(next);
 const transferIndexed=row=>{const value={...row};delete value.contribution_review;value.transfer_lid=[row.conv||"",row.lid||row.id];if(row.conv&&row.topic)value.transfer_topic=[row.conv,row.topic];else delete value.transfer_topic;if(row.topic_event||row.control&&[wire.SubRevision,wire.SubRetraction].includes(row.sub))value.transfer_meta=row.conv||row.thread_peer||"";else delete value.transfer_meta;const ref=controlRef(row);if(ref)value.control_ref=ref;else delete value.control_ref;return value;};
 // controlRef is a control row's exact target key [conv, ref id, ref key]: a
 // target's reactions, edits and deletions are read by it, not by the chat.
@@ -2525,7 +2528,8 @@ export class Engine {
       if(!all&&m.state!=="pending")continue;
       const times=markTimes(m);if(!times)continue;
       const original=await this.reminderOriginal(m);if(!original)continue;
-      rows.push({message:original.id,conv:m.conv||undefined,from:original.to?this.address:original.from,title:bodyPreview(original.body||""),due:times.due,overdue:m.state==="pending"&&m.due*1000<=this.now(),revision:m.revision,writer:m.writer,state:m.state,fact:m});
+      const shown=await this.exactShownBody(original);
+      rows.push({message:original.id,conv:m.conv||undefined,from:original.to?this.address:original.from,title:shown.deleted?"":bodyPreview(shown.body),due:times.due,overdue:m.state==="pending"&&m.due*1000<=this.now(),revision:m.revision,writer:m.writer,state:m.state,fact:m});
     }
     return rows.sort((a,b)=>Date.parse(a.due)-Date.parse(b.due)||a.message.localeCompare(b.message));
   }
@@ -2534,8 +2538,9 @@ export class Engine {
   // revision is its change time in milliseconds (as client remindersync).
   // Done and cancelled only; a reminder whose original message is no longer
   // here is left out, as pending ones are, and so is a mark whose times a
-  // Date cannot hold. Each original is read by its exact key; a deleted
-  // one's text is never shown. At most 4*limit newest marks are looked at.
+  // Date cannot hold. Each original is read by its exact key; edits are
+  // applied and a deleted one's text is never shown. At most 4*limit newest
+  // marks are looked at.
   async reminderHistory(limit=50){
     limit=Number.isSafeInteger(limit)&&limit>0?Math.min(limit,200):50;
     const own=await this.store.get("kv","person");if(!this.ownTopicWriter(own))return [];
@@ -2544,7 +2549,7 @@ export class Engine {
     for(const m of marks){
       if(rows.length>=limit)break;
       const original=await this.reminderOriginalExact(m);if(!original)continue;
-      const times=markTimes(m),title=await this.retractedExact(original)?"":bodyPreview(original.body||"");
+      const times=markTimes(m),shown=await this.exactShownBody(original),title=shown.deleted?"":bodyPreview(shown.body);
       rows.push({message:original.id,conv:m.conv||undefined,from:original.to?this.address:original.from,title,due:times.due,state:m.state,updated:times.updated,ended:times.updated,revision:m.revision}); // ended: the Go view's name (ReminderHistoryView)
     }
     return rows;
@@ -2570,7 +2575,8 @@ export class Engine {
     const result={note:state==="pending"?"Reminder set.":state==="done"?"Reminder done.":"Reminder cancelled."};
     try {
       const seq=this.seq,current=await this.store.get("kv",key),original=current?.state==="pending"&&await this.reminderOriginal(current);
-      const reminder=original?{message:original.id,conv:current.conv||undefined,from:original.to?this.address:original.from,title:bodyPreview(original.body||""),due:iso(current.due*1000),overdue:current.due*1000<=this.now(),revision:current.revision,writer:current.writer}:null;
+      const shown=original?await this.exactShownBody(original):null;
+      const reminder=original?{message:original.id,conv:current.conv||undefined,from:original.to?this.address:original.from,title:shown?.deleted?"":bodyPreview(shown?.body||""),due:iso(current.due*1000),overdue:current.due*1000<=this.now(),revision:current.revision,writer:current.writer}:null;
       return {...result,seq,message:input.id,reminder};
     }catch{return result;} // Readback failure cannot fail an already saved action.
   }
@@ -4862,7 +4868,7 @@ export class Engine {
   async setOutState(id, state) {
     for (;;) {
       const rec = await this.store.get("outbox", id);
-      if (!rec || rec.state === state) return;
+      if (!rec || rec.state === state || outStateProtected(rec.state, state)) return;
       try { await this.store.write([{ s: "outbox", k: id, v: { ...rec, state } }], [{ s: "outbox", k: id, v: rec }]); break; }
       catch (e) { if (!(e instanceof StoreConflict)) throw e; } // a concurrent change (a deletion) is kept
     }
@@ -5158,7 +5164,7 @@ export class Engine {
     // Old unmarked history lacks the plaintext used to determine its receiver
     // requirement. Keep its ciphertext and refuse only this row, without
     // inventing a capability or stopping unrelated queued deliveries.
-    const protectedState = ["delivered","expired","not_delivered"].includes(current.state) || current.state === "quarantined" && rec.state !== "delivered" || current.state === "custody" && !["custody","delivered","quarantined","expired"].includes(rec.state);
+    const protectedState = outStateProtected(current.state, rec.state);
     let next = missingHistoryProof ? { ...current, state: "failed", detail: "History copy lacks its durable capability proof; encrypted copy kept, not sent." }
       : current.receiver_redacted || current.delivery_cancelled ? { ...current, state: rec.state, detail: custody ? "" : current.detail } : outboxProgress(current, rec);
     if (protectedState) next = {...next,state:current.state,detail:current.detail};
@@ -11138,6 +11144,24 @@ export class Engine {
     return [...(await this.store.controlRows("inbox", conv, ref)), ...(await this.store.controlRows("outbox", conv, ref))];
   }
 
+  // exactShownBody resolves edits and retraction for one message by its exact
+  // control_ref index, never reading the whole chat or store.
+  async exactShownBody(r) {
+    if (!r || r.deleted) return { deleted: true, body: "" };
+    const conv = r.conv || "", fp = r.to ? this.fp : r.fp || this.fp, ref = { id: conv ? r.lid : r.id, fingerprint: fp };
+    const ctls = (await this.targetControls(conv, ref)).filter((c) => c.sub === wire.SubRevision || c.sub === wire.SubRetraction);
+    if (!ctls.length) return { deleted: false, body: r.body || "" };
+    let view = {};
+    if (!conv) {
+      view = this.controlsOn(ctls, fp, (c) => c.fp || this.fp, () => "", () => false);
+    } else {
+      const person = await this.personOfFp(fp);
+      if (person) view = this.controlsOn(ctls, person, (c) => c.person || "", () => "", () => false);
+    }
+    if (view.deleted) return { deleted: true, body: "" };
+    return { deleted: false, body: view.edited ? (view.text || "") : (r.body || "") };
+  }
+
   // retractedExact is isRetracted for one message, read by its exact key: a
   // retraction by its author (that key in a device thread, that key's person
   // in a conversation) names it.
@@ -11195,6 +11219,18 @@ export class Engine {
   // exact reference; the keys decide who may do what; nothing is ever sent
   // as an older version instead.
   async messageControl(what, x) {
+    // Serialize controls per conversation before target resolution so a call
+    // naming a logical id (lid) and a following call naming its physical copy
+    // id always execute in exact arrival order.
+    const scope = x?.conv ? "c:" + x.conv : "d:" + (x?.id || "");
+    this.controlOrder ??= new Map();
+    const prev = this.controlOrder.get(scope) || Promise.resolve();
+    const run = prev.catch(() => {}).then(() => this.messageControlResolved(what, x));
+    this.controlOrder.set(scope, run);
+    try { return await run; } finally { if (this.controlOrder.get(scope) === run) this.controlOrder.delete(scope); }
+  }
+
+  async messageControlResolved(what, x) {
     if(x.conv){const row=await this.store.get(x.dir==="out"?"outbox":"inbox",x.id);if(row?.conv&&row.conv!==x.conv&&(await this.continuityDMs(x.conv)).some(c=>c.id===row.conv))x={...x,conv:row.conv};}
 
     if (!wire.validID(x.id || "") || (x.dir !== "in" && x.dir !== "out")) throw new Error("A control names a message by its id and direction.");

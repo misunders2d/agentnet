@@ -151,7 +151,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   // desktop, and on a phone only when the person was typing (Composer.focus.ts).
   const { watch, focusField } = useFieldFocus(field);
 
-  const formatting = useTextFormatting(field, conv, text, spans, (value, refs) => {
+  const formattingScope = conv + "\0" + (draft.newTopic ? "__new__" : draft.topic || "");
+  const formatting = useTextFormatting(field, formattingScope, text, spans, (value, refs) => {
     setMentionRange(null);
     setCaret(null);
     write({ ...latest(), text: encode(value, refs) });

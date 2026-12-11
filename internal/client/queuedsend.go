@@ -560,7 +560,25 @@ func (a *Agent) DeleteQueuedSend(conv, id string) (bool, error) {
 		return true, nil
 	}
 	_, applied, err := a.queuedNotApplied(convs, id)
+	if errors.Is(err, ErrNoMessage) {
+		if cancelled, cerr := a.queuedCancelled(convs, id); cerr != nil {
+			return false, cerr
+		} else if cancelled {
+			return true, nil
+		}
+	}
 	return applied, err
+}
+
+// queuedCancelled reports whether id was already explicitly cancelled before
+// storing in convs, making exact cancellation retries idempotent when an HTTP
+// response is lost.
+func (a *Agent) queuedCancelled(convs []any, id string) (bool, error) {
+	in := `(?` + strings.Repeat(",?", len(convs)-1) + `)`
+	args := append([]any{id}, convs...)
+	var cancelled bool
+	err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM scheduled_sends WHERE id=? AND immediate=1 AND state='cancelled' AND conv IN `+in+`)`, args...).Scan(&cancelled)
+	return cancelled, err
 }
 
 func (a *Agent) queuedNotApplied(convs []any, id string) (ScheduledSend, bool, error) {
