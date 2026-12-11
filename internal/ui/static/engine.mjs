@@ -4128,15 +4128,16 @@ export class Engine {
     return listed.length > 0 && listed.every((x) => x.person.seq === p.seq && x.person.hash === p.hash);
   }
 
-  // listedKey: address is in the open stream's complete member list (so not
-  // revoked or pending) and its person passes listedPerson with fp pinned.
+  // listedKey: address appears once in the open stream's complete member list
+  // (so not revoked or pending) and its person passes listedPerson with fp
+  // pinned, verified against the same list snapshot after reading storage.
   async listedKey(address, fp) {
     const m = this.members;
     if (!m.current || m.truncated || !fp) return false;
-    const entry = m.list.find((x) => x && x.address === address);
-    if (!entry?.person?.id) return false;
-    const p = entry.person.id === this.me?.person ? this.me : await this.store.get("persons", entry.person.id);
-    return this.listedPerson(p) && (p.devices || []).some((d) => d.address === address && d.fingerprint === fp);
+    const entries = m.list.filter((x) => x && x.address === address);
+    if (entries.length !== 1 || !entries[0]?.person?.id) return false;
+    const p = entries[0].person.id === this.me?.person ? this.me : await this.store.get("persons", entries[0].person.id);
+    return this.members === m && this.listedPerson(p) && (p.devices || []).some((d) => d.address === address && d.fingerprint === fp);
   }
 
   // refreshPeople reads each of one action's people once, at the same time,
@@ -4697,14 +4698,17 @@ export class Engine {
   }
 
   // postAll hands copies for distinct devices in parallel (four slots, like
-  // client.deliverEach), keeping each device's own copies strictly in order.
+  // client.deliverEach), keeping each device's own copies strictly in order
+  // and draining every started worker before propagating an unexpected error.
   async postAll(recs) {
     const byTo = new Map();
     for (const r of recs) (byTo.get(r.to) || byTo.set(r.to, []).get(r.to)).push(r);
     const queues = [...byTo.values()];
-    await Promise.all(Array.from({ length: Math.min(4, queues.length) }, async () => {
+    const results = await Promise.allSettled(Array.from({ length: Math.min(4, queues.length) }, async () => {
       for (let q; (q = queues.shift());) for (const r of q) await this.post(r);
     }));
+    const failed = results.find((r) => r.status === "rejected");
+    if (failed) throw failed.reason;
   }
 
   async setOutState(id, state) {
@@ -5274,7 +5278,7 @@ export class Engine {
       if (pin.pending) throw changed();
       return pin;
     }
-    if (!admission && pin && !pin.pending && await this.listedKey(address, pin.fingerprint)) return pin;
+    if (!admission && pin && !pin.pending && !(await this.store.get("kv", "revoked-device/" + address + "/" + pin.fingerprint)) && await this.listedKey(address, pin.fingerprint)) return pin;
     let d;
     try {
       d = await this.directory(address, admission);
@@ -9060,6 +9064,7 @@ export class Engine {
     this.pictureURLs.clear();
     this.running = false;
     this.resetTyping();
+    this.members = { ...this.members, current: false };
     this.resetProfileCache(false);
     if (this.abort) this.abort.abort();
     if (this.wake) this.wake();
@@ -9092,7 +9097,11 @@ export class Engine {
     this.resumed = true;
     // A connection attempt older than the gap was left hanging while the
     // page slept; a younger one is let finish (a failure retries at once).
-    if (this.connected || this.connecting && now - this.connecting > resumeGap) this.abort?.abort();
+    if (this.connected) {
+      this.members = { ...this.members, current: false };
+      this.resetProfileCache(false);
+      this.abort?.abort();
+    } else if (this.connecting && now - this.connecting > resumeGap) this.abort?.abort();
     else this.kick();
   }
 
@@ -9101,6 +9110,8 @@ export class Engine {
   // backoff, and at once when the network is back.
   offline() {
     this.resetTyping();
+    this.members = { ...this.members, current: false };
+    this.resetProfileCache(false);
     if (this.abort) this.abort.abort();
   }
 
@@ -9343,12 +9354,13 @@ export class Engine {
       this.retryHeld().catch(() => {});
     } else if (event === "members") {
       let m;
-      try { m = JSON.parse(data); } catch (e) { this.members = { ...this.members, current: false }; this.resetProfileCache(false); await this.refreshTyping(false); this.changed(); return; }
+      try { m = JSON.parse(data); } catch (e) { m = null; }
+      if (!m || !Array.isArray(m.members)) { this.members = { ...this.members, current: false }; this.resetProfileCache(false); await this.refreshTyping(false); this.changed(); return; }
       // Every list looks at held messages again (client onMembers): their
       // evidence also arrives through local admissions that announce
       // nothing, and the Hub no longer re-sends an unchanged list.
       const evidence = true;
-      this.members = { listed: "listed", current: true, at: this.now(), list: Array.isArray(m.members) ? m.members : [], truncated: !!m.truncated, discovery_generation: Number.isSafeInteger(m.discovery_generation) && m.discovery_generation >= 0 ? m.discovery_generation : 0 };
+      this.members = { listed: "listed", current: true, at: this.now(), list: m.members, truncated: !!m.truncated, discovery_generation: Number.isSafeInteger(m.discovery_generation) && m.discovery_generation >= 0 ? m.discovery_generation : 0 };
       this.resetProfileCache(!m.truncated);
       await this.keepMemberFacts(m);
       this.reconcileRevokedRecipients().catch(() => {});

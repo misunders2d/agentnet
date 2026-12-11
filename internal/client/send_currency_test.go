@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"path/filepath"
@@ -419,4 +420,21 @@ func TestSendCurrencyWarmInteractions(t *testing.T) {
 		_, err := w.alice.Retract(tctx(t), ref, "")
 		return err
 	})
+	// Admission/receive contexts and explicit live proofs always ask the Hub directory.
+	before := len(w.hub.Requests())
+	if _, err := w.alice.sendKeyLive(tctx(t), w.bob.Address); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.alice.sendKey(context.WithValue(tctx(t), relayIngressKey{}, struct{}{}), w.bob.Address); err != nil {
+		t.Fatal(err)
+	}
+	dirHits := 0
+	for _, r := range w.hub.Requests()[before:] {
+		if r == w.alice.Address+" GET /v1/agents/"+w.bob.Address {
+			dirHits++
+		}
+	}
+	if dirHits != 2 {
+		t.Fatalf("admission/live sendKey made %d directory GETs, want 2", dirHits)
+	}
 }

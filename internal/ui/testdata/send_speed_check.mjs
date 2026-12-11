@@ -250,5 +250,30 @@ const quiet = (e) => { for (const f of ["refreshTyping", "fillListed", "retryHel
   e.members.current = false; await e.sendKey("peer/desk"); assert.equal(dirGets, 3, "disconnected bypasses listedKey"); e.members.current = true;
   e.members.list = [{ address: "peer/desk", person: { id: "p1", seq: 3, hash: "h3" } }];
   await e.sendKey("peer/desk"); assert.equal(dirGets, 4, "newer seq bypasses listedKey");
+
+  // Duplicate address entries, local revocation record, and TOCTOU list swap during store.get all fail closed.
+  e.members.list = [{ address: "peer/desk", person: { id: "p1", seq: 2, hash: "h2" } }, { address: "peer/desk", person: { id: "p1", seq: 2, hash: "h2" } }];
+  await e.sendKey("peer/desk"); assert.equal(dirGets, 5, "duplicate address entry bypasses listedKey");
+  e.members.list = [{ address: "peer/desk", person: { id: "p1", seq: 2, hash: "h2" } }];
+  await e.store.write([{ s: "kv", k: "revoked-device/peer/desk/" + fp, v: true }]);
+  await e.sendKey("peer/desk"); assert.equal(dirGets, 6, "local revoked-device record bypasses listedKey");
+  await e.store.write([{ s: "kv", k: "revoked-device/peer/desk/" + fp, v: undefined }]);
+  const origGet = e.store.get.bind(e.store);
+  e.store.get = async (s, key) => {
+    if (s === "persons" && key === "p1") e.members = { ...e.members, list: [{ address: "peer/other", person: { id: "p1", seq: 2, hash: "h2" } }] };
+    return origGet(s, key);
+  };
+  await e.sendKey("peer/desk"); assert.equal(dirGets, 7, "TOCTOU members swap during store.get fails closed");
+  e.store.get = origGet;
+
+  // stop(), offline(), resume() on connected stream, and malformed members payload all synchronously clear currency & profileCache.
+  const arm = () => { e.members = { listed: "listed", current: true, at: now, truncated: false, list: [{ address: "peer/desk", person: { id: "p1", seq: 2, hash: "h2" } }] }; e.resetProfileCache(true); };
+  arm(); e.stop(); assert.equal(e.members.current, false, "stop clears members.current"); assert.equal(e.profileCache.active, false, "stop clears profileCache");
+  arm(); e.offline(); assert.equal(e.members.current, false, "offline clears members.current"); assert.equal(e.profileCache.active, false, "offline clears profileCache");
+  arm(); e.running = true; e.connected = true; e.streamHeard = 0; e.resumedAt = 0; e.resume(true);
+  assert.equal(e.members.current, false, "resume on silent connected stream clears members.current"); assert.equal(e.profileCache.active, false, "resume clears profileCache");
+  e.running = false; e.connected = false;
+  arm(); await e.dispatch("members", JSON.stringify({ members: "bad" }));
+  assert.equal(e.members.current, false, "non-array members fails closed"); assert.equal(e.profileCache.active, false, "non-array members disables profileCache");
 }
 console.log("PASS send speed checks");

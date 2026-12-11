@@ -435,7 +435,15 @@ func (a *Agent) sendKey(ctx context.Context, address string) (identity.Public, e
 	return a.sendKeyExpected(ctx, address, "")
 }
 
+func (a *Agent) sendKeyLive(ctx context.Context, address string) (identity.Public, error) {
+	return a.sendKeyWith(ctx, address, "", true)
+}
+
 func (a *Agent) sendKeyExpected(ctx context.Context, address, expected string) (identity.Public, error) {
+	return a.sendKeyWith(ctx, address, expected, ctx.Value(relayIngressKey{}) != nil)
+}
+
+func (a *Agent) sendKeyWith(ctx context.Context, address, expected string, live bool) (identity.Public, error) {
 	pinned, _, found, err := a.store.peer(address)
 	if err != nil {
 		return identity.Public{}, err
@@ -448,7 +456,7 @@ func (a *Agent) sendKeyExpected(ctx context.Context, address, expected string) (
 			return identity.Public{}, err
 		}
 	}
-	if found && a.listedKey(address, pinned.Fingerprint()) {
+	if found && !live && a.listedKey(address, pinned.Fingerprint()) {
 		return pinned, nil // the Hub's newest, by the push stream's word
 	}
 	e, err := a.directory(ctx, address)

@@ -18,10 +18,11 @@ away goes from three round trips in a row (about 310–350 ms) to one (about
 
 Limit. Removing a device that joined by invite (not linked) from a roster
 does not revoke it on the Hub (`hub/persons.go:226`). If the sender's stream
-is silently half-open (up to the watchdog's 3×90 s), or the copy takes a
-direct route, a send in that window can still seal to the removed device,
-until the stream reconnects or the updated list arrives. Likewise, a Hub
-serving a stale member list alongside a forked `/chain` delays fork detection
+is silently half-open (up to the watchdog's 3×90 s), a send in that window can
+still seal to the removed device until the stream reconnects or the updated
+list arrives; if the copy takes a direct route rather than the Hub, the same
+half-open window also applies to a revoked device (since Hub-relayed posts
+enforce `recipient_revoked`). Likewise, a Hub serving a stale member list alongside a forked `/chain` delays fork detection
 on send until the next `/chain` read (reconnect, list change, or incoming
 message). A disconnect ends currency, and `NetworkChanged` ends it at once on
 resume or a network switch.
