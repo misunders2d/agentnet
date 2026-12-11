@@ -4680,6 +4680,7 @@ export class Engine {
       if (e.code === "history_archive_unsupported" || e.code === "followup_unsupported" || e.code === "proposal_unsupported" || e.code === "receiver_unsupported" || e.code === "topic_organization_unsupported" || e.code === "model_sync_unsupported" || e.code === "read_sync_unsupported" || e.code === "invitation_sync_unsupported" || e.code === "topic_sync_unsupported" || e.code === "control_unsupported" || rec.conv && ["group_invitation_unsupported", "root_sync_unsupported", "agent_identity_unsupported", "human_unsupported", "group_unsupported", "clear_unsupported", "room_unsupported", "topic_unsupported"].includes(e.code)) {
         rec.state = "waiting"; rec.detail = "peer_update: " + e.message;
       } else if(e.code==="recipient_revoked" && rec.recipient_fp) {
+        await this.directory(rec.to).catch(() => {});
         await this.endRecipient(rec.to,rec.recipient_fp,true);
         return;
       } else if(e.code==="device_history_authority") {

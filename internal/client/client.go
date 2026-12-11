@@ -926,6 +926,10 @@ func (a *Agent) deliver(ctx context.Context, env envelope.Envelope, route *proto
 		detail := sendErrorDetail(err)
 		return SendResult{ID: env.ID, State: stateQueued, Detail: detail}, a.store.setOutboxState(env.ID, stateQueued, detail, "")
 	default:
+		var he *HubError
+		if errors.As(err, &he) && he.Code == protocol.CodeRecipientRevoked {
+			_, _ = a.askDirectory(ctx, env.To) // learns deleted-account status even if raced ahead of the members push
+		}
 		detail := sendErrorDetail(err)
 		a.store.setOutboxState(env.ID, stateFailed, detail, "")
 		return SendResult{ID: env.ID, State: stateFailed, Detail: detail}, err

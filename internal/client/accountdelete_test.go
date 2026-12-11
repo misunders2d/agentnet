@@ -67,6 +67,7 @@ func TestDeletedAccountFreezesTheirChat(t *testing.T) {
 	if _, err := w.bob.DeleteAccount(tctx(t), bob.info.Person); err != nil {
 		t.Fatal(err)
 	}
+	eventually(t, "bob left member list", func() bool { return !w.alice.listedKey(w.bob.Address, w.bob.Self().Fingerprint()) })
 	// Alice learns it from the relay on her next send to bob.
 	if _, err := w.alice.SendConv(tctx(t), conv, ConvOutgoing{Body: "are you there?"}); err == nil {
 		t.Log("the send to a deleted account was accepted (no copy for bob)")
