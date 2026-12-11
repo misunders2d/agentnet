@@ -1169,6 +1169,14 @@ func (a *Agent) SendConv(ctx context.Context, conv string, m ConvOutgoing) (Conv
 		// ciphertext waits in the private spool until the Hub holds the
 		// message (files.go). Cleanup must not see it before the outbox
 		// refers to it.
+		//
+		// The spool GC invariant (Cleanup, maint.go): under this lock, every
+		// spool file not named by an uploads row of a live outbox row is
+		// removed. So the lock must span from the first spooled byte to the
+		// outbox store (m.stored) or the release on failure; it cannot narrow
+		// further without a separate staging area Cleanup skips. It is taken
+		// only now, after the key and capability checks on the network, and
+		// spoolAndSeal encrypts the copies in parallel to keep it short.
 		release, err := lockfile.Wait(a.spoolLockPath())
 		if err != nil {
 			return ConvSent{}, err

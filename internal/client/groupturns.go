@@ -460,6 +460,10 @@ func (a *Agent) sendGroupTurn(ctx context.Context, conv string, m ConvOutgoing, 
 	}
 	// The network checks are done: only a file turn takes the spool lock,
 	// so cleanup never sees its ciphertext before the outbox refers to it.
+	// Spool GC invariant (Cleanup, maint.go): under this lock any spool file
+	// no live outbox row's uploads name is removed, so the lock spans from
+	// the first spooled byte to the store or the release on failure; it is
+	// as narrow as that allows (sealing runs in parallel, spoolAndSeal).
 	release := func() {}
 	if len(m.Files) > 0 {
 		if release, err = lockfile.Wait(a.spoolLockPath()); err != nil {

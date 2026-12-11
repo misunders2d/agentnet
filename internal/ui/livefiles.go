@@ -23,8 +23,9 @@ import (
 
 // staged are files the page handed over and not sent yet, by id.
 type staged struct {
-	mu    sync.Mutex
-	files map[string]stagedFile
+	mu       sync.Mutex
+	files    map[string]stagedFile
+	reserved int // files being copied in now (StageFile), counted against maxStaged
 }
 
 type stagedFile struct {
@@ -74,23 +75,36 @@ func (l *Live) fileLimits() *FileLimits {
 	return &FileLimits{MaxFile: client.MaxFileSize, MaxCount: envelope.MaxAttachments}
 }
 
-// StageFile implements Files.
+// StageFile implements Files. The lock covers only the map: copying the
+// bytes in and removing expired files happen outside it, so one large file
+// being handed over never holds up another file or a send.
 func (l *Live) StageFile(name string, r io.Reader) (string, error) {
+	var expired []func()
 	l.staged.mu.Lock()
-	defer l.staged.mu.Unlock()
 	if l.staged.files == nil {
 		l.staged.files = map[string]stagedFile{}
 	}
 	for id, f := range l.staged.files {
 		if time.Since(f.at) > stagedFor {
-			f.cleanup()
+			expired = append(expired, f.cleanup)
 			delete(l.staged.files, id)
 		}
 	}
-	if len(l.staged.files) >= maxStaged {
+	full := len(l.staged.files)+l.staged.reserved >= maxStaged
+	if !full {
+		l.staged.reserved++ // this slot is taken while its bytes are copied in
+	}
+	l.staged.mu.Unlock()
+	for _, cleanup := range expired {
+		cleanup()
+	}
+	if full {
 		return "", Refuse("Too many files are waiting to be sent: send or remove some first.")
 	}
 	path, cleanup, err := l.a.StageUpload(name, r)
+	l.staged.mu.Lock()
+	defer l.staged.mu.Unlock()
+	l.staged.reserved--
 	if err != nil {
 		return "", Refuse(sentence(err))
 	}
@@ -101,13 +115,20 @@ func (l *Live) StageFile(name string, r io.Reader) (string, error) {
 
 // DiscardFiles implements Files.
 func (l *Live) DiscardFiles(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	var cleanups []func()
 	l.staged.mu.Lock()
-	defer l.staged.mu.Unlock()
 	for _, id := range ids {
 		if f, ok := l.staged.files[id]; ok {
-			f.cleanup()
+			cleanups = append(cleanups, f.cleanup)
 			delete(l.staged.files, id)
 		}
+	}
+	l.staged.mu.Unlock()
+	for _, cleanup := range cleanups {
+		cleanup()
 	}
 }
 
@@ -116,6 +137,9 @@ const stagedGone = "A file to send is no longer with AgentNet on this computer (
 
 // noneStaged is true when no id names a file still waiting here.
 func (l *Live) noneStaged(ids []string) bool {
+	if len(ids) == 0 {
+		return true
+	}
 	l.staged.mu.Lock()
 	defer l.staged.mu.Unlock()
 	for _, id := range ids {
@@ -131,11 +155,13 @@ func (l *Live) noneStaged(ids []string) bool {
 // even when one of them is gone: those found are removed with the refusal,
 // and the page hands the files over again.
 func (l *Live) takeStaged(ids []string) ([]client.OutgoingFile, func(), error) {
-	l.staged.mu.Lock()
-	defer l.staged.mu.Unlock()
+	if len(ids) == 0 { // a text send never waits on another send's files
+		return nil, func() {}, nil
+	}
 	var out []client.OutgoingFile
 	var cleanups []func()
 	missing := false
+	l.staged.mu.Lock()
 	for _, id := range ids {
 		f, ok := l.staged.files[id]
 		if !ok {
@@ -146,13 +172,14 @@ func (l *Live) takeStaged(ids []string) ([]client.OutgoingFile, func(), error) {
 		out = append(out, client.OutgoingFile{Name: f.name, Path: f.path})
 		cleanups = append(cleanups, f.cleanup)
 	}
+	l.staged.mu.Unlock()
 	cleanup := func() {
 		for _, c := range cleanups {
 			c()
 		}
 	}
 	if missing {
-		cleanup()
+		cleanup() // outside the lock: removing files holds up no other send
 		return nil, nil, Refuse(stagedGone)
 	}
 	return out, cleanup, nil

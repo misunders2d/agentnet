@@ -59,7 +59,10 @@ type fileMsg struct {
 func (a *Agent) keptPath(sha string) string { return filepath.Join(a.home, "kept", sha+".age") }
 
 // keepSent keeps a copy of the file at path, encrypted to this device's own
-// key, for other devices of this person to ask for later.
+// key, for other devices of this person to ask for later. Kept copies are
+// named by the plaintext's SHA-256: when that exact copy is kept already (a
+// queued message's file, kept when it was accepted, is sent from it), one
+// hashing read finds it, without encrypting and syncing the bytes again.
 func (a *Agent) keepSent(path string) error {
 	dir := filepath.Join(a.home, "kept")
 	if err := secfile.EnsureDir(dir); err != nil {
@@ -70,6 +73,19 @@ func (a *Agent) keepSent(path string) error {
 		return err
 	}
 	defer src.Close()
+	seen := newCountingHash()
+	if _, err = io.Copy(seen, io.LimitReader(src, MaxFileSize+1)); err != nil {
+		return err
+	}
+	if seen.n > MaxFileSize {
+		return fmt.Errorf("%s is larger than the %d byte limit", path, MaxFileSize)
+	}
+	if info, e := os.Stat(a.keptPath(seen.hex())); e == nil && info.Mode().IsRegular() {
+		return nil // kept already
+	}
+	if _, err = src.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
 	tmp, err := secfile.CreateTemp(dir, ".kept-*")
 	if err != nil {
 		return err
