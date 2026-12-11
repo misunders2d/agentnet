@@ -17,9 +17,11 @@ import (
 )
 
 // The Hub's member list (protocol.Members): who else is enrolled on this
-// Hub and whether the Hub sees their daemons. It is for discovery only:
-// nothing here trusts, pins, approves or contacts anyone, and a member who
-// disappears from it keeps their history here.
+// Hub and whether the Hub sees their daemons. Nothing here trusts, pins,
+// approves or contacts anyone, and a member who disappears from it keeps
+// their history here. While it is current and complete it also tells a send
+// that a roster and a key pinned here are the Hub's newest (listedPerson,
+// listedKey).
 
 // ErrNoMemberList means the Hub does not list its members (an older Hub).
 var ErrNoMemberList = errors.New("this Hub does not list its members (it runs an older agentnet; its operator can update it)")
@@ -75,6 +77,44 @@ func (a *Agent) MemberView() MemberView {
 	}
 	v.Members.Members = slices.Clone(v.Members.Members)
 	return v
+}
+
+// listedPerson reports whether the Hub's current, complete member list names
+// the roster pinned here for person as its newest.
+func (a *Agent) listedPerson(person string) bool {
+	_, ok := a.listedRoster(func(m protocol.Member) bool { return m.Person.ID == person })
+	return ok
+}
+
+// listedKey reports whether the Hub's current, complete member list names
+// the device at address, which is then neither revoked nor pending, and the
+// roster pinned here for its person, which has it with key pinnedFP.
+func (a *Agent) listedKey(address, pinnedFP string) bool {
+	p, ok := a.listedRoster(func(m protocol.Member) bool { return m.Address == address })
+	return ok && p.has(address, pinnedFP)
+}
+
+// listedRoster returns the person pinned here of the member device picks out,
+// when every device listed for that person names exactly the pinned step.
+// It is false without a current, complete list: then only the Hub can tell.
+func (a *Agent) listedRoster(device func(protocol.Member) bool) (personRow, bool) {
+	a.members.mu.Lock()
+	v := a.members.view // a later list replaces this one's members, never changes them
+	a.members.mu.Unlock()
+	if !v.Current || v.Members.Truncated {
+		return personRow{}, false
+	}
+	list := v.Members.Members
+	i := slices.IndexFunc(list, func(m protocol.Member) bool { return m.Person != nil && device(m) })
+	if i < 0 {
+		return personRow{}, false
+	}
+	ref := *list[i].Person
+	if slices.ContainsFunc(list, func(m protocol.Member) bool { return m.Person != nil && m.Person.ID == ref.ID && *m.Person != ref }) {
+		return personRow{}, false
+	}
+	p, ok, err := a.store.personByID(ref.ID)
+	return p, err == nil && ok && p.info.State != personConflict && p.info.Seq == ref.Seq && p.info.Roster == ref.Hash
 }
 
 // membersConnected records that the push stream opened, with the Hub's

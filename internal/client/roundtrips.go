@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -13,11 +14,15 @@ import (
 // once, and the asks a group action would make one after another go out
 // together (prefetchGroup). Every check still runs, its answer at most a few
 // seconds old (roundTripFresh), as when one action's checks came moments
-// apart; nothing is kept past the action. On a relay 100 ms away a group
-// message made nine such round trips in a row before it was even queued,
-// and an agent's invitation into a group about seventy. An error is kept
-// only when the Hub could not be reached at all, so an action waits for a
-// dead Hub once; after any other error a later check asks again.
+// apart. Past the action only what the push stream keeps current is reused,
+// and only while it is connected: device profiles (profileCache), the
+// relay's features (relayCache), and its member list (MemberView), by which
+// a send does not ask again about a roster or key pinned here that a
+// complete list names as the newest (listedPerson, listedKey). On a relay
+// 100 ms away a group message made nine such round trips in a row before it
+// was even queued, and an agent's invitation into a group about seventy. An
+// error is kept only when the Hub could not be reached at all, so an action
+// waits for a dead Hub once; after any other error a later check asks again.
 type roundTrips struct {
 	mu       sync.Mutex
 	fresh    time.Duration // roundTripFresh
@@ -120,14 +125,31 @@ func askAhead(ctx context.Context, ask func()) {
 // by one: every member's roster and the relay's features, then every
 // member device's key and profile. The action's own checks find the
 // answers and decide as before; an ask failed here is asked again there,
-// unless the Hub could not be reached.
+// unless the Hub could not be reached. A roster or key the push stream
+// vouches for (listedPerson, listedKey) is not asked.
 func (a *Agent) prefetchGroup(ctx context.Context, persons []string) {
-	if _, ok := ctx.Value(roundTripsKey{}).(*roundTrips); !ok {
+	a.prefetchGroupWith(ctx, persons, true)
+}
+
+// prefetchGroupLive is prefetchGroup asking for every roster and key, also
+// those the push stream vouches for: a group's governance decides on the
+// Hub's own answer.
+func (a *Agent) prefetchGroupLive(ctx context.Context, persons []string) {
+	a.prefetchGroupWith(ctx, persons, false)
+}
+
+func (a *Agent) prefetchGroupWith(ctx context.Context, persons []string, useStream bool) {
+	rt, ok := ctx.Value(roundTripsKey{}).(*roundTrips)
+	if !ok {
 		return
 	}
 	var wg sync.WaitGroup
 	wg.Go(func() { a.relayFeatures(ctx) })
 	for _, person := range persons {
+		if useStream && a.listedPerson(person) {
+			rt.setPerson(fmt.Sprint(person, "\x00", false), pinResult{}) // refreshPerson's key: nothing newer to pin
+			continue
+		}
 		wg.Go(func() { a.refreshPerson(ctx, person, false) })
 	}
 	wg.Wait()
@@ -142,9 +164,26 @@ func (a *Agent) prefetchGroup(ctx context.Context, persons []string) {
 				continue
 			}
 			seen[device.Address] = true
-			wg.Go(func() { a.directory(ctx, device.Address) })
+			if !useStream || !a.listedKey(device.Address, device.Fingerprint()) {
+				wg.Go(func() { a.directory(ctx, device.Address) })
+			}
 			wg.Go(func() { a.peerProfile(ctx, device.Address) })
 		}
 	}
 	wg.Wait()
+}
+
+// setPerson keeps res as the answer to key's ask, as if it came now, unless
+// it was asked already.
+func (rt *roundTrips) setPerson(key string, res pinResult) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if rt.persons == nil {
+		rt.persons = map[string]*roundTrip[pinResult]{}
+	}
+	if rt.persons[key] == nil {
+		c := &roundTrip[pinResult]{done: make(chan struct{}), at: time.Now(), v: res}
+		close(c.done)
+		rt.persons[key] = c
+	}
 }

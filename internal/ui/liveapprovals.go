@@ -310,7 +310,7 @@ func (l *Live) RevokeApproval(r ApprovalRevoke) (string, error) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
 		defer cancel()
-		if _, err := l.a.DismissParticipation(ctx, r.PID); err != nil {
+		if _, err := l.a.DismissParticipation(client.WithQueuedSend(ctx, ""), r.PID); err != nil {
 			return "", Refuse(sentence(err))
 		}
 		l.a.NoteChange()

@@ -435,7 +435,15 @@ func (a *Agent) sendKey(ctx context.Context, address string) (identity.Public, e
 	return a.sendKeyExpected(ctx, address, "")
 }
 
+func (a *Agent) sendKeyLive(ctx context.Context, address string) (identity.Public, error) {
+	return a.sendKeyWith(ctx, address, "", true)
+}
+
 func (a *Agent) sendKeyExpected(ctx context.Context, address, expected string) (identity.Public, error) {
+	return a.sendKeyWith(ctx, address, expected, ctx.Value(relayIngressKey{}) != nil)
+}
+
+func (a *Agent) sendKeyWith(ctx context.Context, address, expected string, live bool) (identity.Public, error) {
 	pinned, _, found, err := a.store.peer(address)
 	if err != nil {
 		return identity.Public{}, err
@@ -447,6 +455,9 @@ func (a *Agent) sendKeyExpected(ctx context.Context, address, expected string) (
 		if err := currentSendKey(a.store.db, address, pinned.Fingerprint()); err != nil {
 			return identity.Public{}, err
 		}
+	}
+	if found && !live && a.listedKey(address, pinned.Fingerprint()) {
+		return pinned, nil // the Hub's newest, by the push stream's word
 	}
 	e, err := a.directory(ctx, address)
 	if err != nil {
@@ -915,6 +926,10 @@ func (a *Agent) deliver(ctx context.Context, env envelope.Envelope, route *proto
 		detail := sendErrorDetail(err)
 		return SendResult{ID: env.ID, State: stateQueued, Detail: detail}, a.store.setOutboxState(env.ID, stateQueued, detail, "")
 	default:
+		var he *HubError
+		if errors.As(err, &he) && he.Code == protocol.CodeRecipientRevoked {
+			_, _ = a.askDirectory(ctx, env.To) // learns deleted-account status even if raced ahead of the members push
+		}
 		detail := sendErrorDetail(err)
 		a.store.setOutboxState(env.ID, stateFailed, detail, "")
 		return SendResult{ID: env.ID, State: stateFailed, Detail: detail}, err

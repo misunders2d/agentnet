@@ -29,6 +29,7 @@ func TestQueuedAskOutlivesASlowRelayAndRefusesLocally(t *testing.T) {
 		t.Fatal(err)
 	}
 	free := stallPersonChains(t, w, w.alice)
+	w.alice.membersDisconnected() // without a current member list a send asks the stalled relay
 	id, me := protocol.NewID(), &ReplyReceiver{Kind: "human"}
 	ask := func(id, pid, kind, body, replyTo string, r *ReplyReceiver) (QueuedSendResult, error) {
 		t.Helper()

@@ -2,9 +2,37 @@ import assert from "node:assert/strict";
 import {runInNewContext} from "node:vm";
 import {stripTypeScriptTypes} from "node:module";
 import {readFile} from "node:fs/promises";
-import {Engine,memoryStore,deliveryOf,outText} from "../static/engine.mjs";
+import {Engine,memoryStore,deliveryOf,deliveryFor,outText} from "../static/engine.mjs";
 const cases=JSON.parse(await readFile(new URL("delivery_vectors.json",import.meta.url)));
-for(const v of cases)assert.equal(deliveryOf(v.copies),v.want,v.name);
+for(const v of cases)assert.equal(deliveryFor(v.copies,v.target||""),v.want,v.name);
+// A message asked of the agent on one device is delivered when that device has it.
+{
+ const copy=(to,state,extra={})=>({to,person:to.split("/")[0],own:to.startsWith("me/"),state,...extra});
+ for(const [name,target,copies,want] of [
+  ["own target still offline","me/desk",[copy("me/desk","custody"),copy("me/phone","delivered"),copy("bob/desk","delivered")],"custody"],
+  ["own target delivered, replicas offline","me/desk",[copy("me/desk","delivered"),copy("me/phone","custody")],"delivered"],
+  ["peer target still offline","bob/desk",[copy("bob/desk","custody"),copy("bob/phone","delivered"),copy("me/phone","delivered")],"custody"],
+  ["peer target delivered, siblings offline","bob/desk",[copy("bob/desk","delivered"),copy("bob/phone","custody"),copy("me/phone","queued")],"delivered"],
+  ["group: another person still counts","bob/desk",[copy("bob/desk","delivered"),copy("bob/phone","custody"),copy("carol/desk","custody"),copy("carol/phone","queued")],"custody"],
+  ["group: everyone has it","bob/desk",[copy("bob/desk","delivered"),copy("bob/phone","queued"),copy("carol/desk","delivered"),copy("carol/phone","custody")],"delivered"],
+  ["group: own target, the others have it","me/desk",[copy("me/desk","custody"),copy("me/phone","delivered"),copy("carol/desk","delivered")],"custody"],
+  ["suspended target is not delivered","bob/desk",[copy("bob/desk","custody",{suspended:true}),copy("bob/phone","delivered"),copy("carol/desk","delivered")],"custody"],
+  ["suspended own target","me/desk",[copy("me/desk","waiting",{suspended:true}),copy("me/phone","delivered")],"waiting"],
+  ["another person's suspended device never counts","bob/desk",[copy("bob/desk","delivered"),copy("carol/desk","custody",{suspended:true})],"delivered"],
+  ["target of no known person drops nobody else's","bob/desk",[copy("bob/desk","delivered",{person:""}),copy("carol/desk","custody",{person:""})],"custody"],
+ ]) assert.equal(deliveryFor(copies,target),want,name);
+ const plain=[copy("bob/desk","custody"),copy("bob/phone","delivered"),copy("me/phone","custody")];
+ for(const target of ["","me/laptop",undefined]) {assert.equal(deliveryFor(plain,target),deliveryOf(plain),"no copy for target "+target);assert.equal(deliveryFor(plain,target),"delivered");}
+ assert.equal(deliveryFor([],"bob/desk"),"");
+ const frozen=Object.freeze([Object.freeze(copy("me/desk","delivered",{suspended:true}))]);assert.equal(deliveryFor(frozen,"me/desk"),"delivered","copies are not changed");
+ // As the conversation shows it: the message's own target decides.
+ const engine=new Engine({store:memoryStore(),base:"https://synthetic.invalid",fetch:()=>{throw Error("No network");}}),conv="c".repeat(64);
+ engine.me={person:"me",devices:[{address:"me/browser"},{address:"me/desk"},{address:"me/phone"}]};
+ const row=(id,to,state,target)=>({id,lid:target?"asked":"plain",conv,to,person:to.split("/")[0],state,at:1,...(target?{target:{address:target}}:{})});
+ const shown=await engine.convMessages(conv,[],[row("1","bob/desk","custody","bob/desk"),row("2","bob/phone","delivered","bob/desk"),row("3","bob/desk","custody"),row("4","bob/phone","delivered")]);
+ const by=lid=>shown.find(m=>m.lid===lid).delivery;
+ assert.equal(by("asked"),"custody");assert.equal(by("plain"),"delivered");
+}
 const store=memoryStore(),e=new Engine({store,base:"https://synthetic.invalid",fetch:()=>{throw Error("No network");}}),id="a".repeat(32);
 await store.write([{s:"outbox",k:id,v:{id,state:"custody",body:"hello"}}]);
 await e.dispatch("receipt",JSON.stringify({id,state:"delivered",seq:1}));

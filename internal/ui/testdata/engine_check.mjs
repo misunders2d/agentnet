@@ -421,8 +421,9 @@ async function handle(req) {
     if (offline) engine.offline();
     else engine.online();
     return {};
-  case "forge": // a lying server: another record for req.person, as its chain and in req.address's profile
+  case "forge": // a lying server: another record for req.person, as its chain, in req.address's profile and in its member list
     forged.set(req.person, { record: req.record, address: req.address });
+    for (const m of engine.members.list) if (m.person?.id === req.person) m.person.hash = await wire.rosterHash(await wire.parseRoster(req.record));
     return {};
   case "dropPosts":
     dropPosts = req.on;

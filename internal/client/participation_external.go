@@ -193,7 +193,7 @@ func externalDM(root protocol.ConvRoot) bool {
 // Direct and linked-human invitation copies must pin the same outside host
 // proof before their signed event can resolve a usable participation.
 func (a *Agent) externalHostProof(ctx context.Context, h *protocol.ParticipationHost) (string, error) {
-	key, err := a.sendKey(ctx, h.Address)
+	key, err := a.sendKeyLive(ctx, h.Address)
 	if err != nil {
 		return "", err
 	}
@@ -725,8 +725,10 @@ func (a *Agent) sendExternalParticipation(ctx context.Context, root protocol.Con
 			if !other.HumanActive() || seen[other.Host.Address] || other.Host.Address == a.Address {
 				continue
 			}
-			if _, err := a.refreshPerson(ctx, other.Host.Person, false); err != nil {
-				return ConvSent{}, err
+			if !a.listedPerson(other.Host.Person) {
+				if _, err := a.refreshPerson(ctx, other.Host.Person, false); err != nil {
+					return ConvSent{}, err
+				}
 			}
 			other, err = a.Participation(other.PID)
 			if err != nil {
@@ -1349,7 +1351,7 @@ func (a *Agent) admitExternalParticipation(ctx context.Context, env envelope.Env
 				// the signed record to resolve under that author's removal right.
 				forwarded, parseErr := protocol.ParseParticipationEvent([]byte(in.Body))
 				if parseErr == nil && forwarded.Type == protocol.EventDismiss && forwarded.Conv == in.Conv && forwarded.PID == in.PID && (forwarded.Author.Address != sender.Address || forwarded.Author.Fingerprint != sender.Fingerprint()) {
-					key, proofErr := a.sendKey(ctx, forwarded.Author.Address)
+					key, proofErr := a.sendKeyLive(ctx, forwarded.Author.Address)
 					if proofErr != nil {
 						return true, proofErr
 					}

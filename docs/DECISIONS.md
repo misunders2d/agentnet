@@ -1,5 +1,46 @@
 # AgentNet Revival — Architectural Decision Records & Linear Roadmap
 
+## 2026-12-11 — trust the live push stream's member list for send currency
+
+Owner decision ("yes to both"). For sends it supersedes the 2026-10-31 rule
+of no cross-action cache: while the push stream holds a current, complete
+member list, a send does not ask the relay again about
+
+- a person's roster, when every listed device of that person names exactly
+  the step pinned here (`listedPerson`), or
+- a device's key, when that device is listed (so neither revoked nor
+  pending) and such a pinned roster has it under its pinned key
+  (`listedKey`).
+
+This reuses `MemberView`; there is no new cache. A warm send to a relay 100 ms
+away goes from three round trips in a row (about 310–350 ms) to one (about
+110–140 ms): `TestSendCurrencyWarm*`.
+
+Limit. Removing a device that joined by invite (not linked) from a roster
+does not revoke it on the Hub (`hub/persons.go:226`). If the sender's stream
+is silently half-open (up to the watchdog's 3×90 s), a send in that window can
+still seal to the removed device until the stream reconnects or the updated
+list arrives; if the copy takes a direct route rather than the Hub, the same
+half-open window also applies to a revoked device (since Hub-relayed posts
+enforce `recipient_revoked`). Likewise, a Hub serving a stale member list alongside a forked `/chain` delays fork detection
+on send until the next `/chain` read (reconnect, list change, or incoming
+message). A disconnect ends currency, and `NetworkChanged` ends it at once on
+resume or a network switch.
+
+Still asked live: a group's governance reads every member's roster
+(`governGroup`), `Trust` and `Revoked`, everything received and admitted, and
+every send on a Hub whose list is truncated or without a running daemon
+(CLI). The shortcut is in `sendKey` and `listedPerson`, so every interactive
+action — sends, forwards, edits, deletions, reactions, conversation clears,
+dismissals, and the carriers that governance and invitations send — benefits
+alike; browser edits, deletions, reactions and conversation clears also post
+copies across recipients in parallel (`postAll`, up to four devices at once)
+with cached profiles and keys rather than serializing per recipient.
+
+Delivery of an ask: a message with a target device reads as delivered by that
+device's own copy (`deliveryFor`). Copies on the same person's other devices
+and on this person's own no longer count in its place; other people's do.
+
 ## 2026-12-10 — a frozen member and group governance
 
 The exact rule, under the owner's "one person never stalls a chat" rule. A
@@ -41,6 +82,7 @@ that group made about seventy requests, most in a row (7.7 s inline).
   connection reads and publishes afresh.
 - No cross-action cache and no time-to-live on any check: that would change
   what a check proves and needs a separate owner decision.
+  (2026-12-11: decided for sends, by the live member list.)
 
 Counterpart: Telegram's tdlib sends a message as one request against peers
 it already knows, kept current by its update stream. AgentNet keeps its

@@ -167,11 +167,14 @@ func TestLiveSendAcceptsThroughAStalledRequest(t *testing.T) {
 	}
 	defer free()
 	hub.SetHold(func(r *http.Request) {
-		if r.Header.Get(protocol.HeaderAgent) == bob.Address && strings.HasPrefix(r.URL.Path, "/v1/persons/") {
-			held.Add(1)
+		if r.Header.Get(protocol.HeaderAgent) == bob.Address && (strings.HasPrefix(r.URL.Path, "/v1/persons/") || r.URL.Path == "/v1/stream") {
+			if strings.HasPrefix(r.URL.Path, "/v1/persons/") {
+				held.Add(1)
+			}
 			<-release
 		}
 	})
+	bob.NetworkChanged() // end live-list currency so this send stalls on its roster GET
 
 	id, started := protocol.NewID(), time.Now()
 	sent, err := live.SendDM(DMDraft{ID: id, Conv: conv, Body: "kept through a stall"})
@@ -347,11 +350,12 @@ func TestDiscardingAStoppedMessageDoesNotRetryIt(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	hub.SetHold(func(r *http.Request) {
-		if r.Header.Get(protocol.HeaderAgent) == bob.Address && strings.HasPrefix(r.URL.Path, "/v1/persons/") {
+		if r.Header.Get(protocol.HeaderAgent) == bob.Address && (strings.HasPrefix(r.URL.Path, "/v1/persons/") || r.URL.Path == "/v1/stream") {
 			<-release
 		}
 	})
 	defer hub.SetHold(nil)
+	bob.NetworkChanged() // end live-list currency so this send stalls on its roster GET
 	id := protocol.NewID()
 	if _, err := live.SendDM(DMDraft{ID: id, Conv: conv, Body: "not after all"}); err != nil {
 		t.Fatal(err)
