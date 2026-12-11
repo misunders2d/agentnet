@@ -1365,20 +1365,22 @@ export class Engine {
     const pending = await this.store.get("kv", "google_joining"), keys = await wire.openKeys(pending.keys);
     const publicHint = await wire.publicEntry(keys, "google/" + name);
     const prepared = await this.call("POST", "/v1/google/prepare", await wire.googleRequest(keys, token, publicHint), { signed: false });
-    const pub = await wire.publicEntry(keys, prepared.address);
     let first = pending.first ? await wire.parseRoster(pending.first) : null, link = pending.link;
     if (pending.address && (pending.address !== prepared.address || pending.email !== prepared.email)) throw new Error("Use the same Google account to finish joining.");
-    if (link && !prepared.enrolled && link.expires <= Math.floor(this.now() / 1000)) { first = null; link = null; }
+    if (link && !prepared.enrolled && (link.expires <= Math.floor(this.now() / 1000) || !pending.pub)) { first = null; link = null; }
+    // Sign one directory entry and reuse it for consent, roster, request and retries:
+    // Apple WebKit's Ed25519 is non-deterministic (bug 262499), so re-signing changes box_sig.
+    const pub = pending.pub?.address === prepared.address ? pending.pub : (first?.devices?.[0]?.address === prepared.address ? first.devices[0] : await wire.publicEntry(keys, prepared.address));
     if (!first && !link) {
-      if (!prepared.head) first = await wire.newRoster(keys, prepared.address, prepared.name, prepared.email);
+      if (!prepared.head) first = await wire.newRoster(keys, pub, prepared.name, prepared.email);
       else {
         const h = await wire.parseRoster(prepared.head), ap = await wire.parsePublic(prepared.approver);
         if (h.email !== prepared.email || !(await wire.rosterHas(h, ap.address, await wire.fingerprint(ap)))) throw new Error("Invalid existing person.");
         link = { email: prepared.email, person: h.person, seq: h.seq, roster: await wire.rosterHash(h),
           approver: { address: ap.address, fingerprint: await wire.fingerprint(ap) }, expires: Math.floor(this.now() / 1000) + linkTTL,
-          offer: wire.newID(), join: await wire.joinConsent(keys, prepared.address, h.person, h.seq + 1, await wire.rosterHash(h)) };
+          offer: wire.newID(), join: await wire.joinConsent(keys, pub, h.person, h.seq + 1, await wire.rosterHash(h)) };
       }
-      await put(this.store, "kv", "google_joining", { keys: pending.keys, address: prepared.address, email: prepared.email, first: first ? wire.rosterJSON(first) : null, link });
+      await put(this.store, "kv", "google_joining", { keys: pending.keys, address: prepared.address, email: prepared.email, pub, first: first ? wire.rosterJSON(first) : null, link });
     }
     try {
       await this.call("POST", "/v1/google/join", await wire.googleRequest(keys, token, pub, first, link), { signed: false });
@@ -1411,9 +1413,9 @@ export class Engine {
     if (this.joined) throw new Error("This browser already holds a device.");
     const o = wire.decodeOffer(code);
     if (Math.floor(this.now() / 1000) >= o.expires) throw new Error("That link expired: make a new one on your other device.");
-    const address = await this.joinWith(wire.decodeInvite(o.invite), agentName, async (keys, addr) => {
-      const join = await wire.joinConsent(keys, addr, o.person, o.seq + 1, o.roster);
-      return { offer: o.offer, join, mac: await wire.linkMAC(o, await wire.publicEntry(keys, addr), join) };
+    const address = await this.joinWith(wire.decodeInvite(o.invite), agentName, async (keys, pub) => {
+      const join = await wire.joinConsent(keys, pub, o.person, o.seq + 1, o.roster);
+      return { offer: o.offer, join, mac: await wire.linkMAC(o, pub, join) };
     }, { state: "pending", person: o.person, seq: o.seq + 1, approver: o.approver.address, approver_key: o.approver.fingerprint, expires: o.expires });
     return address;
   }
@@ -1449,14 +1451,18 @@ export class Engine {
     if (!wire.validAddress(address)) throw new Error("Choose a device name of lowercase letters, digits and dashes, such as phone.");
     const v = await this.call("GET", "/v1/version", undefined, { signed: false });
     if (v.protocol !== 1) throw new Error("Your server speaks another protocol version; one of the two needs an update.");
-    // The same key is used for a retry, as the Go client does.
+    // The same key and signed directory entry are reused across consent, MAC,
+    // request and retries (Apple WebKit Ed25519 is non-deterministic, bug 262499).
     let pending = await this.store.get("kv", "joining");
     if (!pending || pending.address !== address) {
-      pending = { address, keys: await newStoredKeys(this.store) };
+      const keys = await newStoredKeys(this.store);
+      pending = { address, keys, pub: await wire.publicEntry(await wire.openKeys(keys), address) };
       await put(this.store, "kv", "joining", pending);
     }
     const keys = await wire.openKeys(pending.keys);
-    const body = await wire.joinRequest(keys, address, inv.secret, link ? await link(keys, address) : null);
+    const pub = pending.pub?.address === address ? pending.pub : await wire.publicEntry(keys, address);
+    if (pending.pub !== pub) await put(this.store, "kv", "joining", { ...pending, pub });
+    const body = await wire.joinRequest(keys, pub, inv.secret, link ? await link(keys, pub) : null);
     try {
       await this.call("POST", "/v1/join", body, { signed: false });
     } catch (e) {
@@ -1467,7 +1473,7 @@ export class Engine {
       if (e.status === 403 && link) throw new Error("That link cannot be used any more (it was used, or it expired): make a new one on your other device.");
       throw new Error("Could not join (" + e.message + "). Check your connection and try again.");
     }
-    const fingerprint = await wire.fingerprint(await wire.publicEntry(keys, address));
+    const fingerprint = await wire.fingerprint(pub);
     await this.store.write([{ s: "kv", k: "identity", v: { address, keys: pending.keys, fingerprint, joined: this.now() } },
       { s: "kv", k: "joining", v: undefined }, ...(linkState ? [{ s: "kv", k: "link", v: linkState }] : [])]);
     await this.load();
