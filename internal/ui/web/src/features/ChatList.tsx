@@ -205,10 +205,10 @@ export function ChatList() {
             </div>
           )}
           {shownFilters.length > 0 && !(wide && mode === "grouped") && chatsShown && (
-            <div role="group" aria-label="Show" className="flex gap-2 overflow-x-auto px-4 pt-4 [scrollbar-width:none] lg:px-3 lg:pt-2.5">
+            <div role="group" aria-label="Show" className="flex flex-wrap gap-x-2 px-4 pt-4 @max-[23rem]:gap-x-1 lg:px-3 lg:pt-2.5">
               {shownFilters.map((f) => (
                 <button key={f.id} type="button" aria-pressed={active === f.id} onClick={() => setFilter(f.id)} className="group min-w-11 shrink-0 py-1 lg:py-1.5">
-                  <span className={"flex h-9 min-w-11 items-center justify-center gap-1.5 rounded-full px-3.5 text-[14px] font-extrabold stroke transition-colors duration-200 ease-out-soft lg:h-8 lg:px-3 lg:text-[14px] "
+                  <span className={"flex h-9 min-w-11 items-center justify-center gap-1.5 rounded-full px-3.5 text-[14px] font-extrabold stroke transition-colors duration-200 ease-out-soft lg:h-8 lg:px-3 @max-[23rem]:gap-1 @max-[23rem]:px-2 "
                     + (active === f.id ? "bg-ink text-canvas" : "bg-surface text-ink group-hover:bg-sunken")}>
                     {f.id === "agent" && <IconRobot size={16} stroke={2.2} aria-hidden="true" />}{f.label}
                   </span>
