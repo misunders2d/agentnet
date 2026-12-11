@@ -79,3 +79,55 @@ test("an edit made while sending applies to the stored row that keeps its lid", 
   assert.equal(presentMessage(storedRow, p).text, "Hello", "no flash of the old text");
   assert.ok(changeConfirmed({ ...storedRow, edited: true, text: "Hello" }, p));
 });
+
+// An edit or deletion made while its files are still staging rides with the
+// send: the composer applies it at submit, so no original reaches anyone.
+test("a change made before submission rides with the send; after it, it follows settled", () => {
+  const sends = pendingSends(host());
+  sends.begin(conv, ordinary());
+  assert.equal(sends.intend(lid, { action: "edit", text: "Hello" }), true);
+  assert.deepEqual(sends.submit(lid), { action: "edit", text: "Hello" });
+  assert.equal(row(sends).body, "Hello", "the row shows the words actually submitted");
+  assert.equal(sends.intend(lid, { action: "delete" }), false, "submitted: a later change follows settled");
+
+  const failed = pendingSends(host());
+  failed.begin(conv, ordinary());
+  failed.fail(lid, "refused");
+  assert.equal(failed.intend(lid, { action: "edit", text: "x" }), false, "a failed send takes no early change");
+  assert.equal(failed.intend("unknown", { action: "delete" }), false);
+});
+
+test("a deletion before submission withdraws the send, its draft and its preview row", async () => {
+  const released = [];
+  const sends = pendingSends(host(), () => {}, undefined, undefined, (id, key) => released.push([id, key]));
+  sends.begin(conv, ordinary(), undefined, { text: "Helo" });
+  const settled = sends.settled(lid);
+  assert.equal(sends.intend(lid, { action: "delete" }), true);
+  assert.equal(sends.submit(lid)?.action, "delete");
+  sends.withdraw(lid);
+  await assert.rejects(settled, e => e.withdrawn === true);
+  assert.equal(row(sends), undefined);
+  assert.equal(sends.unsent(), false);
+  assert.deepEqual(released, [[lid, conv]], "its original draft is released, not restored");
+});
+
+test("a host-cancelled queued send (delete before it merged) retires its row and draft", () => {
+  const released = [];
+  const sends = pendingSends(host(), () => {}, undefined, undefined, (id, key) => released.push([id, key]));
+  sends.begin(conv, ordinary(), undefined, { text: "Helo" });
+  sends.finish(lid, { id: lid, lid, state: "queued" }); // admitted; no stored row yet
+  assert.ok(row(sends), "still shown Sending… until its queued row merges");
+  sends.withdraw(stored, lid); // the delete answered { cancelled: true }
+  assert.equal(row(sends), undefined, "an empty refreshed view shows nothing");
+  assert.deepEqual(sends.merge(conv, []), []);
+  assert.equal(sends.unsent(), false);
+  assert.deepEqual(released, [[lid, conv]]);
+});
+
+test("a newer change replaces one still riding with the unsubmitted send", () => {
+  const sends = pendingSends(host());
+  sends.begin(conv, ordinary());
+  assert.ok(sends.intend(lid, { action: "edit", text: "Hello" }));
+  assert.ok(sends.intend(lid, { action: "delete" }));
+  assert.equal(sends.submit(lid)?.action, "delete");
+});

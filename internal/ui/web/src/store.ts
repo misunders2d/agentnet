@@ -273,7 +273,7 @@ export class Store {
   private topicState?: { source: State; value: State };
   private messageViews?: { source: State["views"]; changes: State["messageChanges"]; value: State["views"] };
   private topicViews?: { source: State["views"]; overview: State["overview"]; previews: State["topicPreviews"]; views: State["views"]; shownOverview: State["overview"] };
-  private messageWork = new Map<string, { action: MessageChange["action"]; text?: string; work: Promise<{ note: string }> }>();
+  private messageWork = new Map<string, { action: MessageChange["action"]; text?: string; work: Promise<{ note: string }>; early?: { send: string; superseded?: boolean } }>();
   private topicChanges = new Map<string, Promise<{ note: string } | undefined>>();
   private again = 0; private loadedSeq = 0; // the change seq the overview must reach, and the one it shows
   changeSeq = 0; // the last change heard of
@@ -1181,32 +1181,60 @@ export class Store {
     return value;
   }
 
-  private changeMessage(action: MessageChange["action"], control: T.ControlAction, calls: Api): Promise<{ note: string }> {
+  private changeMessage(action: MessageChange["action"], control: T.ControlAction, calls: Api): Promise<{ note: string; cancelled?: boolean }> {
     if (!this.alive) return Promise.reject(Error("stale or disconnected workspace"));
     const key = messageChangeKey(control), prior = this.messageWork.get(key);
-    if (prior) {
-      if (prior.action !== action || prior.text !== control.text) return Promise.reject(Error("The previous message change is still pending. Your edit is kept; try again after it finishes."));
-      return prior.work;
-    }
     const selected = this.state.open;
     const view = control.conv || (selected?.kind === "thread" ? selected.id : "");
     const original = this.state.views[view]?.messages?.find(m => messageMatches(m, control));
     const call = () => action === "edit" ? calls.edit(control) : calls.retract(control);
+    // A change still riding with its unsubmitted send (intend) gives way to a
+    // newer one, which rides in its place; the earlier one then ends quietly.
+    let replaces: string | undefined;
+    if (prior?.early && !prior.early.superseded && (prior.action !== action || prior.text !== control.text) &&
+      original?.can?.includes(action) && this.sends.intend(prior.early.send, { action, text: control.text })) {
+      prior.early.superseded = true;
+      replaces = prior.early.send;
+      this.messageWork.delete(key);
+    } else if (prior) {
+      if (prior.action !== action || prior.text !== control.text) return Promise.reject(Error("The previous message change is still pending. Your edit is kept; try again after it finishes."));
+      return prior.work;
+    }
     // The server still validates every action. Never manufacture local authority.
     if (!original || !original.can?.includes(action)) return call();
     // A message still being sent here (_local: its /api/dm/send is in flight)
-    // shows the change at once; the change itself goes once that send settles,
-    // naming the same lid (the host resolves its queued or stored row).
+    // shows the change at once. Before its request is submitted (files still
+    // staging) the change rides with it: an edit becomes its words, a
+    // deletion withdraws it, and no original reaches anyone first. Once
+    // submitted, the change goes after that send settles, naming the same
+    // lid (the host resolves its queued or stored row).
     const sending = !!(original as { _local?: boolean })._local && this.sends.has(original.id) ? original.id : "";
+    const early: { send: string; superseded?: boolean } | undefined = replaces ? { send: replaces } : sending && this.sends.intend(sending, { action, text: control.text }) ? { send: sending } : undefined;
     let p: MessageChange = { action, control: { ...control }, view, original: messageVersion(original), status: "pending" };
     // An earlier failed change on this same message gives way to this one.
     const messageChanges = Object.fromEntries(Object.entries(this.state.messageChanges).filter(([k, c]) => k === key || c.view !== view || c.status !== "failed" || !messageMatches(original, c.control)));
     this.set({ messageChanges: { ...messageChanges, [key]: p } });
     const since = this.changeSeq;
-    let unsent = false;
-    const work = Promise.resolve().then(async () => {
+    let unsent = false, finished = false;
+    const forget = () => { if (!this.alive || this.state.messageChanges[key] !== p) return; const messageChanges = { ...this.state.messageChanges }; delete messageChanges[key]; this.set({ messageChanges }); };
+    const work = Promise.resolve().then(async (): Promise<{ note: string; cancelled?: boolean }> => {
       try {
-        if (sending) {
+        if (early) {
+          let stored = true;
+          try { await this.sends.settled(early.send); } catch { stored = false; }
+          if (early.superseded) { finished = true; return { note: "" }; } // a newer change took its place
+          if (action === "delete") {
+            // Withdrawn before it was submitted: nothing was sent, so it is gone.
+            if (!stored) { finished = true; forget(); return { note: "Deleted." }; }
+          } else if (stored) {
+            // Sent with the edited words: its stored row is the edit.
+            finished = true; forget(); return { note: "Edited." };
+          } else {
+            unsent = true;
+            throw Error("The message wasn’t sent, so the edit wasn’t saved. Your edited text is kept.");
+          }
+          // A deletion whose send was submitted anyway (raced): delete it as usual.
+        } else if (sending) {
           try { await this.sends.settled(sending); }
           catch {
             unsent = true;
@@ -1217,17 +1245,24 @@ export class Store {
           if (now && this.state.messageChanges[key] === p) { p = { ...p, original: messageVersion(now) }; this.set({ messageChanges: { ...this.state.messageChanges, [key]: p } }); }
         }
         const result = await call();
+        if (action === "delete" && (result as { cancelled?: boolean } | undefined)?.cancelled === true) {
+          // The host withdrew it before it was sent (a queued message): its
+          // sending row and original draft leave now; no stored row will come.
+          this.sends.withdraw(control.id, (original as { lid?: string }).lid, sending);
+          forget();
+          return result;
+        }
         if (this.alive) this.set({ messageChanges: { ...this.state.messageChanges, [key]: { ...p, status: "saved" } } });
         return result;
       } catch (error) {
         if (this.alive) this.set({ messageChanges: { ...this.state.messageChanges, [key]: { ...p, status: "failed", error: errorText(error) } } });
         throw error;
       } finally {
-        this.messageWork.delete(key);
-        if (this.alive) this.afterMessageChange(view, control, key, since, unsent);
+        if (this.messageWork.get(key)?.work === work) this.messageWork.delete(key);
+        if (this.alive && !finished) this.afterMessageChange(view, control, key, since, unsent);
       }
     });
-    this.messageWork.set(key, { action, text: control.text, work });
+    this.messageWork.set(key, { action, text: control.text, work, ...(early ? { early } : {}) });
     return work;
   }
 

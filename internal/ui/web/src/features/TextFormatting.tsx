@@ -17,6 +17,8 @@ type LinkSelection = { scope: string; text: string; selection: Selection };
 export function useTextFormatting(
   field: RefObject<HTMLTextAreaElement | null>, scope: string, text: string, refs: Span[],
   write: (value: string, refs: Span[]) => void, browser: boolean,
+  // problem: tell the person what could not be done (the clipboard was refused).
+  problem?: (text: string) => void,
 ) {
   const trigger = useId();
   const [hasSelection, setHasSelection] = useState(false);
@@ -29,7 +31,10 @@ export function useTextFormatting(
   const portal = usePortal();
   const modal = useModal(!!link);
   const touch = coarse();
-  useEffect(() => { setLink(null); setMenu(null); setHasSelection(false); restore.current = null; }, [scope]);
+  // generation: a clipboard answer that arrives after the field moved on
+  // (another chat or topic in the same textarea) changes nothing.
+  const generation = useRef(0);
+  useEffect(() => { generation.current++; setLink(null); setMenu(null); setHasSelection(false); restore.current = null; }, [scope]);
   useEffect(() => {
     const element = field.current;
     if (!element) return;
@@ -125,20 +130,34 @@ export function useTextFormatting(
     const exec = (command: string, value?: string) => { try { return document.execCommand(command, false, value); } catch { return false; } };
     if (what === "selectAll") { element.select(); setHasSelection(!!element.value); return; }
     if (what === "undo" || what === "redo") { exec(what); return; }
+    // The field as the command found it: an answer from the clipboard acts
+    // only on that same field, still shown, with the same text and selection.
+    const token = generation.current, before = element.value, from = element.selectionStart, to = element.selectionEnd;
+    const unchanged = () => element.isConnected && field.current === element && generation.current === token && element.value === before;
+    const refused = "Couldn’t access the clipboard here. Use " + (mac ? "⌘" : "Ctrl+");
     if (what === "paste") {
-      void navigator.clipboard?.readText?.().then(text => {
+      const read = navigator.clipboard?.readText?.();
+      if (!read) { if (!exec("paste")) problem?.(refused + "V to paste."); return; }
+      void read.then(text => {
+        if (!unchanged()) { problem?.("The text changed before the clipboard answered. Paste again."); return; }
         element.focus({ preventScroll: true });
-        if (range) element.setSelectionRange(range[0], range[1]);
+        element.setSelectionRange(from, to);
         if (text) exec("insertText", text);
-      }).catch(() => { /* reading the clipboard was refused: nothing changes */ });
+      }, () => {
+        // Reading was refused: the browser's own paste, if it allows one here.
+        if (!unchanged() || !exec("paste")) problem?.(refused + "V to paste.");
+      });
       return;
     }
     if (!picked) return;
     const copied = navigator.clipboard?.writeText ? navigator.clipboard.writeText(picked).then(() => true, () => exec("copy")) : Promise.resolve(exec("copy"));
-    if (what === "cut") void copied.then(ok => {
-      if (!ok || element.value.slice(range?.[0] ?? 0, range?.[1] ?? 0) !== picked) return; // never remove what was not copied
+    void copied.then(ok => {
+      if (!ok) { problem?.(refused + (what === "cut" ? "X to cut." : "C to copy.")); return; }
+      if (what !== "cut") return;
+      // Never remove what was not copied, nor text that changed meanwhile.
+      if (!unchanged() || element.value.slice(from, to) !== picked) return;
       element.focus({ preventScroll: true });
-      if (range) element.setSelectionRange(range[0], range[1]);
+      element.setSelectionRange(from, to);
       exec("delete");
     });
   }
