@@ -495,6 +495,11 @@ function build(messages: AnyMsg[], ctx: Ctx, firstUnread?: string): Item[] {
   };
   let lastMine = -1;
   messages.forEach((m, i) => { if (who[i]?.mine && !isRequest(m) && !m.deleted) lastMine = i; });
+  // An ordinary chat message keeps one row while its id changes from the
+  // send id to the stored id (_local -> queued_send -> outbox): its key is its
+  // lid, so the row, an open editor, focus and scroll stay. Grouped agent
+  // outcomes keep their own keys; a repeated lid (a copy) falls back to its id.
+  const used = new Set<string>();
   messages.forEach((m, i) => {
     if (rows[i].compact) return;
     const targets: AnyMsg[] = [m];
@@ -502,7 +507,11 @@ function build(messages: AnyMsg[], ctx: Ctx, firstUnread?: string): Item[] {
     if (i === 0 || days[i - 1] !== days[i]) out.push({ type: "day", key: "d:" + m.at.slice(0, 10) + i, label: dayLabel(m.at) });
     if (targets.some(target => target.id === firstUnread)) out.push({ type: "new", key: "new" });
     const end = i + targets.length - 1;
-    out.push({ type: "msg", key: m.id, m, first: !(i > 0 && together(i - 1, i)), last: !(end + 1 < messages.length && together(end, end + 1)), status: i === lastMine, compact: false, ...(targets.length > 1 ? {targets} : {}) });
+    const lid = targets.length === 1 && !("author" in m) && m.dir === "out" ? (m as { lid?: string }).lid : "";
+    const logical = lid ? "l:" + lid : "";
+    const key = logical && !used.has(logical) ? logical : m.id;
+    used.add(key);
+    out.push({ type: "msg", key, m, first: !(i > 0 && together(i - 1, i)), last: !(end + 1 < messages.length && together(end, end + 1)), status: i === lastMine, compact: false, ...(targets.length > 1 ? {targets} : {}) });
   });
   return out;
 }

@@ -97,6 +97,10 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   // leaving or a redraw while it opens (macOS WKWebView) must not unmount or close it.
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
+  // Edit in place keeps the bubble's width (MEL-912): long text never rewraps
+  // under the cursor; a short one widens only enough for Save and Cancel.
+  const [editWidth, setEditWidth] = useState<number>();
+  const startEditing = () => { setEditWidth(bubbleRef.current?.getBoundingClientRect().width || undefined); setEditing(true); };
   const gutter = hoverPointer && !editing && !wide; // room for the "•••" from sm up
   const [remind, setRemind] = useState<boolean | null>(null);
   const [assign, setAssign] = useState<boolean | null>(null);
@@ -104,14 +108,18 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const [outcomesOpen, setOutcomesOpen] = useState(false);
 
   const live = !m._local && !readOnly && !m.deleted && !excerpt(m);
+  // An ordinary outgoing chat message still sending here offers Edit, Delete
+  // and Reply at once (its row's can, optimistic.mjs); React waits for storage.
+  const early = !!m._local && !m._failed && !readOnly && !m.deleted && !excerpt(m) && !targets && !grouped && !!ctx.dm && m.dir === "out" && (m.can || []).length > 0;
+  const menu = live || early;
   const attention = !targets && !readOnly && store.canMarkUnread(m);
   // A reminder on a stored message, where this device keeps reminders (a computer).
   const reminder = live ? reminderOf(ctx.overview, m.id) : undefined;
   const remindable = { id: m.id, text: reminder || remind !== null ? firstLine(replyText(shownText(m)), 90) : "" };
-  const has = (what: string) => live && (m.can || []).includes(what);
+  const has = (what: string) => menu && (m.can || []).includes(what);
   const can: Can = {
-    react: has("react"),
-    reply: !targets && live && ctx.canReply,
+    react: live && has("react"),
+    reply: !targets && (live || early && has("reply")) && ctx.canReply,
     edit: !targets && has("edit") && (!m._change || m._change.status === "failed"),
     del: !targets && has("delete") && (!m._change || m._change.status === "failed"),
     select: !targets && live && ctx.canReply && !!onSelect && (ctx.thread || ctx.dm && (ctx.dm.role || "member") === "member") ? true : false,
@@ -129,7 +137,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
     },
     copyLink: href => copyLink(store, href),
     links: () => shownLinks(bubbleRef.current),
-    edit: () => setEditing(true),
+    edit: startEditing,
     del: () => setConfirm(true),
     details: () => targets ? setOutcomesOpen(true) : setDetails(true),
     detailsLabel: targets ? "Agent outcomes" : undefined,
@@ -178,14 +186,15 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
     (ctx.overview?.needs_you || []).find(c => c.conv === ctx.conv && c.id === m.id && c.reason === "agent_needs_human")?.why || "";
 
   const terminal = !selecting && !readOnly && !grouped && phaseOf(m) === "stopped";
-  const editWidth = editing ? " w-full" : "";
+  const editClass = editing ? " min-w-[min(100%,260px)]" : "";
   // Telegram shows a message's text under its photos and files, as the
   // caption of the last group (send_files_box.cpp), so attachments come first.
   const filesFirst = !m.deleted && !editing && !approved && hasFiles(m);
   const body = (
-    <div ref={bubbleRef} data-message-bubble data-part="bubble" tabIndex={(wide || tabStop !== undefined) && (live || attention) && !selecting ? tabStop === false ? -1 : 0 : undefined} role={(wide || tabStop !== undefined) && (live || attention) ? "group" : undefined} aria-label={(wide || tabStop !== undefined) && (live || attention) ? who.name + ", " + formatTime(m.at) : undefined}
-      className={"relative min-w-0 max-w-full stroke px-3.5 py-2 focus-visible:outline-offset-2 " + shape + editWidth + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
-      {wide && (hot || menuOpen) && (live || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} mine={who.mine} menuOpen={menuOpen} onMenuOpen={setMenuOpen} />}
+    <div ref={bubbleRef} data-message-bubble data-part="bubble" tabIndex={(wide || tabStop !== undefined) && (menu || attention) && !selecting ? tabStop === false ? -1 : 0 : undefined} role={(wide || tabStop !== undefined) && (menu || attention) ? "group" : undefined} aria-label={(wide || tabStop !== undefined) && (menu || attention) ? who.name + ", " + formatTime(m.at) : undefined}
+      style={editing && editWidth ? { width: editWidth } : undefined}
+      className={"relative min-w-0 max-w-full stroke px-3.5 py-2 focus-visible:outline-offset-2 " + shape + editClass + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
+      {wide && (hot || menuOpen) && (menu || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} mine={who.mine} menuOpen={menuOpen} onMenuOpen={setMenuOpen} />}
       {last && !who.mine && (
         <span className="absolute -left-10 bottom-0">
           {who.agent ? <AgentAvatar seed={who.seed} size={32} guest={who.guest} device={who.device} /> : <PersonAvatar name={who.name} seed={who.seed} size={32} guest={who.guest} />}
@@ -217,7 +226,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
       {!filesFirst && !m.deleted && !editing && <MessageFiles m={m} who={who} />}
       {m._change && <p role="status" className="mt-1 text-[14px] text-muted" data-message-change={m._change.status}>
         {m._change.status === "failed" ? <>{m._change.action === "edit" ? "Edit" : "Deletion"} couldn’t be confirmed. {m._change.error}
-          {m._change.action === "edit" && can.edit && <button type="button" className="ml-2 min-h-11 underline" onClick={() => setEditing(true)}>Edit again</button>}
+          {m._change.action === "edit" && can.edit && <button type="button" className="ml-2 min-h-11 underline" onClick={startEditing}>Edit again</button>}
           {m._change.action === "edit" && <button type="button" className="ml-2 min-h-11 underline" onClick={() => discardEditDraft(store, m, ctx)}>Discard edit</button>}</>
           : m._change.status === "saved" ? "Saved here · updating view…" : m._change.action === "edit" ? "Saving edit…" : "Deletion pending…"}
       </p>}
@@ -237,7 +246,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
         onPointerMove={e => { if (wide && !hot) setHot(true); if (!readOnly && !selecting) touch.handlers.onPointerMove(e); }}
         onContextMenu={readOnly || selecting ? undefined : e => {
           if (!inside(e) || (e.target as Element).closest("a[href]")) return;
-          if (live || attention) { e.preventDefault(); openSheet(); }
+          if (menu || attention) { e.preventDefault(); openSheet(); }
         }}>
         {selecting && (
           <span className={"mr-2 grid size-11 shrink-0 place-items-center self-center " + (can.select ? "text-agent-ink" : "text-hairline")} aria-hidden="true">
@@ -248,7 +257,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           <span className="absolute left-4 top-1/2 grid size-9 -translate-y-1/2 place-items-center rounded-full bg-surface stroke" aria-hidden="true"
             style={{ opacity: Math.min(1, touch.dx / 64) }}><IconArrowBackUp size={18} /></span>
         )}
-        <div className={"flex min-w-0 flex-col " + (who.mine ? "items-end " : "ml-10 items-start ") + (editing ? "w-full" : who.mine ? "max-w-[85%] " + (gutter ? "sm:max-w-[calc(100%-3rem)] " : "") + "lg:max-w-[var(--an-bubble-max,70%)]" : "max-w-[calc(100%-3rem)] " + (gutter ? "sm:max-w-[calc(100%-5.5rem)] " : "sm:max-w-[80%] ") + "lg:max-w-[var(--an-bubble-max,70%)]")}
+        <div className={"flex min-w-0 flex-col " + (who.mine ? "items-end " : "ml-10 items-start ") + (who.mine ? "max-w-[85%] " + (gutter ? "sm:max-w-[calc(100%-3rem)] " : "") + "lg:max-w-[var(--an-bubble-max,70%)]" : "max-w-[calc(100%-3rem)] " + (gutter ? "sm:max-w-[calc(100%-5.5rem)] " : "sm:max-w-[80%] ") + "lg:max-w-[var(--an-bubble-max,70%)]")}
           style={touch.dx ? { transform: "translateX(" + touch.dx + "px)" } : undefined}>
           {first && !who.mine && <NameLine m={m} who={who} />}
           {first && who.mine && excerpt(m) && <span className="mb-1 text-[14px] text-muted">From before you joined</span>}
@@ -265,7 +274,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           {reminder && !selecting && <ReminderLine r={reminder} m={remindable} />}
           {live && !selecting && <ReminderChangeStatus message={m.id} />}
         </div>
-        {!outcomeOnly && !wide && (live || attention) && !selecting && (
+        {!outcomeOnly && !wide && (menu || attention) && !selecting && (
           <button type="button" aria-label={hoverPointer ? "More actions" : "Message actions"} onClick={openSheet} className={hoverPointer
             ? "ml-1 inline-flex min-h-11 shrink-0 self-end items-center rounded-full bg-surface px-2 stroke max-sm:sr-only max-sm:min-h-0 max-sm:focus:not-sr-only max-sm:focus:absolute max-sm:focus:right-2 max-sm:focus:top-0 max-sm:focus:min-h-11 max-sm:focus:px-3 max-sm:focus:stroke"
             : "sr-only focus:not-sr-only focus:absolute focus:right-2 focus:top-0 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-full focus:bg-surface focus:px-3 focus:stroke"}>

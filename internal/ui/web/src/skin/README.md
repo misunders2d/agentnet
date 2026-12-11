@@ -68,7 +68,7 @@ a contract: AgentNet keeps them on the same elements, and
 | `unread` | The unread count |
 | `conversation` | An open conversation |
 | `conversation-head` | Its header |
-| `agent-runtime` | The selected own agent's reported model and reasoning, below the header or above the composer |
+| `agent-runtime` | An own agent's reported model and reasoning: in its "In this chat" row and the composer's recipients (never below the header) |
 | `topic-bar` | Its topics bar |
 | `timeline` | The message log |
 | `message-rail` | The rail of message ticks at the log's left edge (fine pointer, 640px and wider) |

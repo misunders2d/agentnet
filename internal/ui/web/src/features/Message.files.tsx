@@ -32,6 +32,7 @@ import { youtubeLinks, youtubePreviewID, youtubeTitle } from "../youtube";
 import { YouTubeMessageCard } from "./YouTubePreview";
 import { HTML_VIEW_LIMIT, HtmlSender, HtmlViewButton, htmlViewName } from "./Message.files.html";
 import type { Who } from "./Message.model";
+import { canPreview, clearLocalPreviews, localPreview, releaseLocalPreview } from "../local-previews";
 
 interface FileItem { index: number; name: string; size: number; openable: boolean; availability?: string; note?: string; fetch?: string }
 
@@ -165,7 +166,9 @@ export function MessageFiles({ m, className = "mt-1.5", who = null }: { m: AnyMs
         return g.files.map(f => {
           const fileKey = pictureKey(m, f);
           const open = standing(m, f) === "open";
-          const picture = open && isPicture(f) && !notPictures.has(fileKey) && !broken.has(fileKey);
+          // A picture still sending shows from its own bytes at once.
+          const sending = !open && !!m._local && standing(m, f) === "sent" && (canPreview(m._files?.[f.index]) || !!localPreview(previewLid(m), f.index));
+          const picture = (open || sending) && isPicture(f) && !notPictures.has(fileKey) && !broken.has(fileKey);
           return <Fragment key={fileKey}>
             {picture ? <Picture m={m} f={f} onFailed={notPicture => failed(fileKey, notPicture)} onOpen={opener => setViewer({ index: f.index, opener })} /> :
               <div className="min-w-0 space-y-1">
@@ -262,6 +265,8 @@ function PictureTile({ m, f, onKnown, onFailed, onOpen }: {
   const [url, setUrl] = useState(known?.picture ? known.url : "");
   const [shown, setShown] = useState(!!url && known?.ratio !== undefined);
   const local = !!m._local;
+  const preview = useLocalPreview(m, f, shown);
+  const [previewShown, setPreviewShown] = useState(false);
   useInUse(key);
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
@@ -275,6 +280,10 @@ function PictureTile({ m, f, onKnown, onFailed, onOpen }: {
   return (
     <button ref={box} type="button" onClick={e => { if (url) onOpen(e.currentTarget); }} aria-label={"Open picture " + f.name} title={f.name}
       aria-busy={local || undefined} className={"relative block size-full overflow-hidden bg-sunken " + tileFocus}>
+      {preview && <img src={preview} alt={url ? "" : f.name} data-local-preview onLoad={({ currentTarget: image }) => {
+        if (!pictures.get(key)?.ratio) onKnown(image.naturalWidth / image.naturalHeight);
+        setPreviewShown(true);
+      }} onError={e => { e.currentTarget.hidden = true; }} decoding="async" className="absolute inset-0 size-full object-cover" />}
       {url && <img src={url} alt={f.name} onLoad={({ currentTarget: image }) => {
         const ratio = image.naturalWidth / image.naturalHeight;
         const cached = pictures.get(key);
@@ -282,8 +291,8 @@ function PictureTile({ m, f, onKnown, onFailed, onOpen }: {
         onKnown(ratio);
         setShown(true);
       }} onError={() => onFailed(false)} decoding="async"
-        className={"absolute inset-0 size-full object-cover transition-opacity duration-200 motion-reduce:transition-none " + (shown ? "opacity-100" : "opacity-0")} />}
-      {!shown && <span className="absolute inset-0 grid place-items-center text-muted"><IconPhoto size={28} stroke={1.6} className="animate-pulse motion-reduce:animate-none" /></span>}
+        className={"absolute inset-0 size-full object-cover " + (preview ? "" : "transition-opacity duration-200 motion-reduce:transition-none ") + (shown ? "opacity-100" : "opacity-0")} />}
+      {!shown && !(preview && previewShown) && <span className="absolute inset-0 grid place-items-center text-muted"><IconPhoto size={28} stroke={1.6} className="animate-pulse motion-reduce:animate-none" /></span>}
     </button>
   );
 }
@@ -385,9 +394,26 @@ type Pic = { url: string; download?: string; blob?: Blob; picture: boolean; rati
 const pictures = new Map<string, Pic>();
 const fetchingPics = new Map<string, Promise<Pic>>();
 const inUse = new Map<string, number>(); // mounted Pictures per key
-const pictureKey = (m: AnyMsg, f: FileItem) => m.id + "\n" + f.index + "\n" + m.dir;
+// Keyed by the message's logical identity: an outgoing chat message keeps
+// its lid while its id changes from the send id to the stored id, so a
+// picture loaded (or shown from its own bytes) stays shown, never blank.
+// Fetching still names the message's current id.
+const pictureKey = (m: AnyMsg, f: FileItem) => (isThreadMsg(m) ? m.id : m.lid || m.id) + "\n" + f.index + "\n" + m.dir;
+// The lid a sending picture's own bytes are kept under (local-previews.ts).
+const previewLid = (m: AnyMsg) => !isThreadMsg(m) && m.dir === "out" ? m.lid : undefined;
+// A sending picture's own bytes, shown until the stored picture is drawn
+// (shown); freed then, or when this picture leaves the screen. While the
+// message is still sending its row keeps the bytes (_files) to show again.
+function useLocalPreview(m: AnyMsg, f: FileItem, shown: boolean): string | undefined {
+  const lid = previewLid(m);
+  const url = shown ? undefined : localPreview(lid, f.index, m._files?.[f.index]);
+  useEffect(() => { if (shown) releaseLocalPreview(lid, f.index); }, [shown, lid, f.index]);
+  useEffect(() => () => releaseLocalPreview(lid, f.index), [lid, f.index]);
+  return url;
+}
 
 export function clearPictures() {
+  clearLocalPreviews();
   notPictures.clear();
   svgProblems.clear();
   for (const p of pictures.values()) { URL.revokeObjectURL(p.url); if (p.download) URL.revokeObjectURL(p.download); }
@@ -543,10 +569,13 @@ function Picture({ m, f, onFailed, onOpen }: { m: AnyMsg; f: FileItem; onFailed:
   const known = pictures.get(key);
   const [url, setUrl] = useState(known?.picture ? known.url : "");
   const [shown, setShown] = useState(!!url); // a picture seen before shows at once; a new one fades in
+  const local = !!m._local;
+  // While sending (and until the stored picture is drawn) its own bytes show.
+  const preview = useLocalPreview(m, f, shown);
   useInUse(key);
   useEffect(() => {
     const el = box.current;
-    if (!el || url) return;
+    if (!el || url || local) return;
     let alive = true;
     const io = new IntersectionObserver((seen) => {
       if (!seen.some((s) => s.isIntersecting)) return;
@@ -558,7 +587,7 @@ function Picture({ m, f, onFailed, onOpen }: { m: AnyMsg; f: FileItem; onFailed:
     }, { rootMargin: "200px" });
     io.observe(el);
     return () => { alive = false; io.disconnect(); };
-  }, [key]);
+  }, [key, local]);
   // Keep a placeholder while loading; a single picture keeps its whole
   // aspect ratio, bounded by the conversation and viewport.
   // The fetch above already waits until the picture is near the screen, so
@@ -568,14 +597,17 @@ function Picture({ m, f, onFailed, onOpen }: { m: AnyMsg; f: FileItem; onFailed:
     <div className="min-w-0 space-y-1">
       <button ref={box} type="button" onClick={e => { if (url) onOpen(e.currentTarget); }} aria-label={"Open picture " + f.name} title={"Open full image: " + f.name}
         className="relative flex max-w-full items-center justify-center overflow-hidden rounded-xl border border-outline/30 bg-sunken"
-        style={url ? { width: "fit-content" } : { width: "min(360px, 100%)", aspectRatio: "4 / 3" }}>
+        aria-busy={local || undefined}
+        style={url || preview ? { width: "fit-content" } : { width: "min(360px, 100%)", aspectRatio: "4 / 3" }}>
+        {preview && <img src={preview} alt={url ? "" : f.name} aria-hidden={url ? true : undefined} data-local-preview decoding="async"
+          onError={e => { e.currentTarget.hidden = true; }} className="block h-auto max-h-[min(60dvh,480px)] w-auto max-w-full object-contain" />}
         {url && <img src={url} alt={f.name} onLoad={({ currentTarget: image }) => {
           const cached = pictures.get(key);
           if (cached?.url === url) cached.ratio = image.naturalWidth / image.naturalHeight;
           setShown(true);
         }} onError={() => onFailed(false)} decoding="async"
-          className={"block h-auto max-h-[min(60dvh,480px)] w-auto max-w-full object-contain transition-opacity duration-200 motion-reduce:transition-none " + (shown ? "opacity-100" : "opacity-0")} />}
-        {!shown && <span className="absolute inset-0 grid place-items-center text-muted"><IconPhoto size={28} stroke={1.6} className="animate-pulse motion-reduce:animate-none" /></span>}
+          className={(preview ? "absolute inset-0 size-full object-contain " : "block h-auto max-h-[min(60dvh,480px)] w-auto max-w-full object-contain transition-opacity duration-200 motion-reduce:transition-none ") + (shown ? "opacity-100" : "opacity-0")} />}
+        {!shown && !preview && <span className="absolute inset-0 grid place-items-center text-muted"><IconPhoto size={28} stroke={1.6} className="animate-pulse motion-reduce:animate-none" /></span>}
       </button>
       {!isThreadMsg(m) && <SaveToDrive m={m} index={f.index} />}
     </div>
