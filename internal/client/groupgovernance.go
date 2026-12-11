@@ -47,7 +47,7 @@ func (a *Agent) governGroup(ctx context.Context, conv, action, target string) (G
 	for _, m := range packet.State.Members {
 		persons = append(persons, m.Person)
 	}
-	a.prefetchGroup(ctx, persons)
+	a.prefetchGroupLive(ctx, persons)
 	for _, person := range persons {
 		_, err = a.refreshPerson(ctx, person, false)
 		if errors.Is(err, errPersonConflict) && (action == "rename" || action == "remove" || person != target) {

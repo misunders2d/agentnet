@@ -14,13 +14,14 @@ func TestDeliveryTickIgnoresOwnDevices(t *testing.T) {
 	var cases []struct {
 		Name   string
 		Copies []ConvCopy
+		Target string
 		Want   string
 	}
 	if err = json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
 	}
 	for _, v := range cases {
-		if got := deliveryOf(v.Copies); got != v.Want {
+		if got := deliveryFor(v.Copies, v.Target); got != v.Want {
 			t.Errorf("%s: %q want %q", v.Name, got, v.Want)
 		}
 	}

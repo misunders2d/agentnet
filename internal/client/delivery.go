@@ -1,5 +1,7 @@
 package client
 
+import "slices"
+
 func deliveryRank(state string) int {
 	switch state {
 	case "delivered":
@@ -54,6 +56,29 @@ func deliveryOf(copies []ConvCopy) string {
 	}
 	return state
 }
+
+// deliveryFor is deliveryOf for a message to target, the device that is to
+// act on it ("" for none): that device's own copy stands for its person,
+// also when it is one of this person's or suspended, and no other device of
+// theirs, or of this person, counts in its place.
+func deliveryFor(copies []ConvCopy, target string) string {
+	i := slices.IndexFunc(copies, func(c ConvCopy) bool { return c.To == target })
+	if target == "" || i < 0 {
+		return deliveryOf(copies)
+	}
+	person := copies[i].Person
+	var counted []ConvCopy
+	for _, c := range copies {
+		if c.To == target {
+			c.Own, c.Suspended = false, false
+		} else if c.Own || person != "" && c.Person == person {
+			continue
+		}
+		counted = append(counted, c)
+	}
+	return deliveryOf(counted)
+}
+
 func (s *store) devicePersons() (map[string]string, error) {
 	rows, err := s.db.Query(`SELECT address,person FROM person_devices`)
 	if err != nil {

@@ -1106,6 +1106,16 @@ Desktop a532622b.
 | Edit while pending | TDLib `MessagesManager.cpp:23390` `can_edit_message` false for `is_yet_unsent()`; tdesktop `history_item.cpp:3479` `canBeEdited` needs a regular (not local) item | unchanged: a pending message cannot be edited; it becomes editable once in the outbox — measured below | reused (Telegram behavior), owner 2026-11-18: "I'm ok NOT being able to edit messages until they are sent - I just don't want to wait 10 seconds" |
 | Delete while pending | TDLib `MessagesManager.cpp:21595-21672` `cancel_send_message_query`: delete of a yet-unsent message cancels its send | existing `DiscardQueuedSend` (`queuedsend.go:348`): races the attempt in the database, exactly one wins; now also for a queued new-topic first message | reused; `TestDiscardCancelsQueuedNewTopicSend` |
 
+**Warm sends ask nothing first — unreleased, December 11, 2026.** With the
+push stream's member list current, a send no longer reads rosters and keys
+before it posts (DECISIONS.md, 2026-12-11). Go client, relay 100 ms away,
+call to custody: DM 310 → 108 ms, three-person group 319 → 116 ms, ask in a
+three-device "My agents" with the other two off 337 → 134 ms
+(`TestSendCurrencyWarm*`). The queue the page sends through, same group,
+one-off probe: message 446 → 143 ms, ask 549 → 143 ms. An ask reads as
+delivered only once its target device has it (`delivery_vectors.json`,
+`TestSendCurrencyWarmAsk`). Not measured in a rendered page.
+
 **Receive in pages (B2).** Only a plain message of a two-person chat is
 staged. Anything else (controls, sync, history, group and person turns, a
 key to look up, a failed open) and a turn replying to one staged in the same

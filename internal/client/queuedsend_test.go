@@ -649,6 +649,7 @@ func TestQueuedGroupSendKeepsItsPlace(t *testing.T) {
 	conv := p.State.Conv
 	w.alice.queued.budget = 100 * time.Millisecond
 	free := stallPersonChains(t, w, w.alice)
+	w.alice.membersDisconnected() // without a current member list a send asks the stalled relay
 	id := protocol.NewID()
 	if _, err := w.alice.QueueSend(ScheduledSendInput{ID: id, Conv: conv, Body: "written first"}, "", 0); err != nil {
 		t.Fatal(err)
@@ -656,6 +657,9 @@ func TestQueuedGroupSendKeepsItsPlace(t *testing.T) {
 	time.Sleep(1100 * time.Millisecond) // a whole second apart: shown times differ
 	if _, err := w.bob.SendConv(tctx(t), conv, ConvOutgoing{Kind: envelope.KindMessage, Origin: envelope.OriginUI, Body: "arrived later"}); err != nil {
 		t.Fatal(err)
+	}
+	if queuedLIDCopies(t, w.alice, id) != 0 {
+		t.Fatal("the stall held nothing")
 	}
 	free()
 	eventually(t, "sent", func() bool { return queuedLIDCopies(t, w.alice, id) > 0 })

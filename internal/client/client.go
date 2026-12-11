@@ -448,6 +448,9 @@ func (a *Agent) sendKeyExpected(ctx context.Context, address, expected string) (
 			return identity.Public{}, err
 		}
 	}
+	if found && a.listedKey(address, pinned.Fingerprint()) {
+		return pinned, nil // the Hub's newest, by the push stream's word
+	}
 	e, err := a.directory(ctx, address)
 	if err != nil {
 		if found && retryable(err) {

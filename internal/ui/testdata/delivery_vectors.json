@@ -232,5 +232,182 @@
       }
     ],
     "want": "not_delivered"
+  },
+  {
+    "name": "target: own device without it, though its siblings have it",
+    "target": "self/laptop",
+    "copies": [
+      {
+        "state": "custody",
+        "person": "self",
+        "own": true,
+        "to": "self/laptop"
+      },
+      {
+        "state": "delivered",
+        "person": "self",
+        "own": true,
+        "to": "self/phone"
+      },
+      {
+        "state": "delivered",
+        "person": "self",
+        "own": true,
+        "to": "self/tablet"
+      }
+    ],
+    "want": "custody"
+  },
+  {
+    "name": "target: own device has it, though its siblings do not",
+    "target": "self/laptop",
+    "copies": [
+      {
+        "state": "delivered",
+        "person": "self",
+        "own": true,
+        "to": "self/laptop"
+      },
+      {
+        "state": "custody",
+        "person": "self",
+        "own": true,
+        "to": "self/phone"
+      },
+      {
+        "state": "custody",
+        "person": "self",
+        "own": true,
+        "to": "self/tablet"
+      }
+    ],
+    "want": "delivered"
+  },
+  {
+    "name": "target: peer device without it, though that peer's other device has it",
+    "target": "bob/desk",
+    "copies": [
+      {
+        "state": "custody",
+        "person": "bob",
+        "own": false,
+        "to": "bob/desk"
+      },
+      {
+        "state": "delivered",
+        "person": "bob",
+        "own": false,
+        "to": "bob/phone"
+      },
+      {
+        "state": "delivered",
+        "person": "self",
+        "own": true,
+        "to": "self/phone"
+      }
+    ],
+    "want": "custody"
+  },
+  {
+    "name": "target: peer device has it, though that peer's other device does not",
+    "target": "bob/desk",
+    "copies": [
+      {
+        "state": "delivered",
+        "person": "bob",
+        "own": false,
+        "to": "bob/desk"
+      },
+      {
+        "state": "custody",
+        "person": "bob",
+        "own": false,
+        "to": "bob/phone"
+      },
+      {
+        "state": "custody",
+        "person": "self",
+        "own": true,
+        "to": "self/phone"
+      }
+    ],
+    "want": "delivered"
+  },
+  {
+    "name": "target: own device without it, another person has it",
+    "target": "self/laptop",
+    "copies": [
+      {
+        "state": "custody",
+        "person": "self",
+        "own": true,
+        "to": "self/laptop"
+      },
+      {
+        "state": "delivered",
+        "person": "bob",
+        "own": false,
+        "to": "bob/desk"
+      }
+    ],
+    "want": "custody"
+  },
+  {
+    "name": "target: own device has it, another person does not",
+    "target": "self/laptop",
+    "copies": [
+      {
+        "state": "delivered",
+        "person": "self",
+        "own": true,
+        "to": "self/laptop"
+      },
+      {
+        "state": "custody",
+        "person": "self",
+        "own": true,
+        "to": "self/phone"
+      },
+      {
+        "state": "custody",
+        "person": "bob",
+        "own": false,
+        "to": "bob/desk"
+      }
+    ],
+    "want": "custody"
+  },
+  {
+    "name": "target: suspended device without it, though its sibling has it",
+    "target": "self/laptop",
+    "copies": [
+      {
+        "state": "custody",
+        "person": "self",
+        "own": true,
+        "to": "self/laptop",
+        "suspended": true
+      },
+      {
+        "state": "delivered",
+        "person": "self",
+        "own": true,
+        "to": "self/phone"
+      }
+    ],
+    "want": "custody"
+  },
+  {
+    "name": "target: this device itself, no copy to it",
+    "target": "self/laptop",
+    "copies": [
+      {
+        "state": "delivered",
+        "person": "self",
+        "own": true,
+        "to": "self/phone"
+      }
+    ],
+    "want": "delivered"
   }
 ]

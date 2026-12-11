@@ -1160,7 +1160,11 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 		} else {
 			out[i].Attachments = files[fileKey(out[i])]
 		}
-		out[i].Delivery = deliveryOf(out[i].Copies)
+		target := ""
+		if out[i].Target != nil {
+			target = out[i].Target.Address
+		}
+		out[i].Delivery = deliveryFor(out[i].Copies, target)
 		for _, copy := range out[i].Copies {
 			if copy.State == "custody" || copy.State == "delivered" {
 				out[i].SendStopped, out[i].DeliveryUncertain = false, false

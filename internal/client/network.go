@@ -10,6 +10,7 @@ import (
 // call this on a default-network change or resume after suspension. It changes
 // no stored identity, messages or permissions; durable sends keep their IDs.
 func (a *Agent) NetworkChanged() {
+	a.membersDisconnected() // what the old stream last said is no longer current
 	a.hub.resetConnections()
 	select {
 	case a.networkWake <- struct{}{}:
