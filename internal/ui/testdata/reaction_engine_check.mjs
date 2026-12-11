@@ -120,6 +120,7 @@ for (const mode of ['no-sessions', 'unknown', 'old', 'offline-supported']) {
   const target = { conv: w.conv, id: shown.id, dir: 'out' };
   for (const [path, extra] of [['react', { emoji: '👍' }], ['edit', { text: 'local revision ' + mode }], ['react', { emoji: '👍', remove: true }], ['delete', {}]]) {
     const sent = await a.api('/api/message/' + path, { ...target, ...extra });
+    await a.flushOutbox(); // the action returns after its local write; the outbox pass hands copies over
     const rows = (await a.store.all('outbox')).filter(r => r.control && r.ref?.id === original.lid);
     const latest = rows.filter(r => r.to === b.address).sort((x,y) => x.at - y.at);
     check(latest.length > 0 && rows.length === latest.length * 2, mode + ': every exact peer/own copy retained, none skipped');
@@ -158,8 +159,10 @@ for (const mode of ['no-sessions', 'unknown', 'old', 'offline-supported']) {
   const guarded=await a.sendDirect({to:b.address,kind:'message',body:'device key guard target'});
   await w.caps(b,[]);
   for(const [path,extra] of [['react',{emoji:'👍'}],['edit',{text:'queued device edit'}],['delete',{}]]){
-    const sent=await a.api('/api/message/'+path,{id:original.id,dir:'out',...extra}),row=await a.store.get('outbox',sent.id);
-    check(sent.state==='waiting'&&row.required_cap===wire.CapControl&&row.recipient_fp===b.fp,'device '+path+' is durable and reports waiting');
+    const sent=await a.api('/api/message/'+path,{id:original.id,dir:'out',...extra});
+    await a.post(await a.store.get('outbox',sent.id)); // the action returns after its local write; the handover attempt follows
+    const row=await a.store.get('outbox',sent.id);
+    check(sent.state==='queued'&&row.state==='waiting'&&row.required_cap===wire.CapControl&&row.recipient_fp===b.fp,'device '+path+' is durable, returns queued and then waits');
     check(!w.posts.some(raw=>wire.parseEnvelope(raw).id===row.id),'device '+path+' stays off transport without signed support');
   }
   check((await a.thread(original.id)).messages.find(r=>r.id===original.id&&r.dir==='out').deleted,'device local deletion is projected before delivery');
@@ -349,7 +352,7 @@ if (humanVectors) {
   const sent = await a.sendDM({ conv: w.conv, body: 'from the laptop' }); await w.drain(b); await w.drain(later);
   const shown = (await later.dm(w.conv)).messages.find((m) => m.body === 'from the laptop');
   check(shown?.dir === 'out' && (shown.can || []).includes('react') && !await later.store.get('outbox', shown.id), 'own replica shown as yours, reactable, kept in the inbox');
-  await later.api('/api/message/react', { conv: w.conv, id: shown.id, dir: 'out', emoji: '👍' });
+  later.connected = true; await later.api('/api/message/react', { conv: w.conv, id: shown.id, dir: 'out', emoji: '👍' }); await later.flushOutbox(); // a connected outbox pass hands it over after the action returns
   const reacted = (await later.store.all('outbox')).filter((r) => r.control && r.sub === wire.SubReaction);
   check(reacted.length > 0 && reacted.every((r) => r.ref.id === sent.lid && r.ref.fingerprint === a.fp), 'the reaction refers to the author device key, never this browser');
   await w.drain(b);

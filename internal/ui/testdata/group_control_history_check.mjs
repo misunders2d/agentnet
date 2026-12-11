@@ -21,6 +21,7 @@ export async function checkControlHistory({world,check,realIDB,c,root,conv,keys,
   };
   await caps(base);
   await source.e.messageControl('react',{conv,id:row.id,dir:'out',emoji:'🎉'});
+  {const connected=source.e.connected;source.e.connected=true;await source.e.flushOutbox();source.e.connected=connected;} // the action returns after its local write; the outbox pass attempts the handover
   const waiting=(await source.st.all('outbox')).filter(r=>r.control),copy=waiting.find(r=>r.to===alicePub.address);
   check(!!copy&&waiting.every(r=>r.state==='waiting')&&posted.length===0,'offline/old group readers keep social controls as waiting copies, never failed/delivered');
   const controlView=await source.e.groupThread(conv);

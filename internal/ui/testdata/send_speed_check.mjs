@@ -95,12 +95,13 @@ const quiet = (e) => { for (const f of ["refreshTyping", "fillListed", "retryHel
   };
   const me = await person("Me", "self/phone", "self/desk"), bob = await person("Bob", "bob/desk", "bob/phone");
   const others = [me.devices[1], ...bob.devices], profiles = new Map(), gets = [], posts = [];
+  let hold = null; // a closed gate holds every POST of a copy: the network has not answered
   const e = new Engine({ store: memoryStore(), base, now: () => now, fetch: async (url, o = {}) => {
     const p = new URL(url).pathname; if (o.method === "GET") gets.push(p);
     if (p === "/v1/version") return json({ features: ["env2", "env3", "person2", "caps", "notify1"], realm_id: "a".repeat(32) });
     if (isProfile(p)) return json(profiles.get(p.slice(11, -8)));
     if (isChain(p)) return json({ records: [], more: false });
-    if (p === "/v1/messages") { posts.push(wire.parseEnvelope(o.body)); return json({ state: "custody" }); }
+    if (p === "/v1/messages") { if (hold) await hold.wait; posts.push(wire.parseEnvelope(o.body)); return json({ state: "custody" }); }
     throw Error("unexpected synthetic request " + p);
   } });
   Object.assign(e, { keys: me.devices[0].keys, address: "self/phone", fp: me.devices[0].fp, connected: true }); quiet(e);
@@ -127,6 +128,133 @@ const quiet = (e) => { for (const f of ["refreshTyping", "fillListed", "retryHel
   await members({ members: everyone() }); while (e.outboxPass) await e.outboxPass;
   assert.deepEqual(await send("first after a list"), { profiles: 3, chains: 0 }, "each device's profile once");
   assert.deepEqual(await send("warm"), { profiles: 0, chains: 0 }, "a warm send asks nothing more");
+
+  // ---- a send never reads the whole outbox (which keeps file ciphertext)
+  {
+    const all = e.store.all.bind(e.store); let scans = 0;
+    e.store.all = async (s) => { if (s === "outbox") scans++; return all(s); };
+    const sent = async (body) => (await e.store.byConv("outbox", conv)).filter((r) => r.body === body);
+    const sendOnly = async (fields) => { scans = 0; await e.sendDM({ conv, ...fields }); const n = scans; while (e.outboxPass) await e.outboxPass; return n; };
+    const ct = new Uint8Array(4096), far = now + 50000, fill = [];
+    for (let i = 0; i < 1500; i++) { const id = wire.newID(); fill.push({ s: "outbox", k: id, v: { v: 1, id, to: "x/y", kind: "message", body: "old", at: 1, send_order: i === 7 ? far : i, state: "custody", files: [{ ct }] } }); }
+    await e.store.write([...fill, { s: "kv", k: "outbox-send-order", v: undefined }]); e.outboxOrderSeen = 0; // a store from before the order mark
+    assert.equal(await sendOnly({ body: "legacy mark" }), 1, "a store without the mark is read once");
+    assert.ok((await sent("legacy mark")).every((r) => r.send_order > far), "and orders after everything kept");
+    const mark = await e.store.get("kv", "outbox-send-order");
+    assert.equal(mark, Math.max(...(await sent("legacy mark")).map((r) => r.send_order)), "the mark is written with the rows");
+    assert.equal(await sendOnly({ body: "bounded" }), 0, "a send reads no whole outbox");
+    assert.ok((await sent("bounded")).every((r) => r.send_order > mark));
+    const clock = e.now; e.now = () => now - 100000; e.outboxOrderSeen = 0; // a reload with an earlier clock
+    assert.equal(await sendOnly({ body: "after reload" }), 0);
+    const before = Math.max(...(await sent("bounded")).map((r) => r.send_order));
+    assert.ok((await sent("after reload")).every((r) => r.send_order > before), "order survives a reload and an earlier clock");
+    e.now = clock;
+    const id = wire.newID();
+    assert.equal(await sendOnly({ id, body: "exact id" }), 0);
+    scans = 0; await assert.rejects(e.sendDM({ conv, id, body: "exact id again" }), /already kept here/, "a duplicate send id is still refused"); assert.equal(scans, 0);
+    assert.equal((await sent("exact id again")).length, 0);
+    await e.store.write(fill.map(({ k }) => ({ s: "outbox", k, v: undefined })));
+    e.store.all = all;
+  }
+
+  // ---- reactions, edits and deletions return after the local write, not after the network
+  {
+    const bounded = (p, why) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(Error(why + " waited for the network")), 1000))]);
+    hold = gate(); posts.length = 0;
+    await e.sendDM({ conv, body: "pending turn" });
+    await until(() => e.outboxPass, "the held pass");
+    let turnID = "";
+    const shown = async () => (await e.dm(conv)).messages.find((m) => turnID ? m.id === turnID : m.body === "pending turn");
+    const turn = await shown(); turnID = turn.id;
+    assert.ok(["queued", "custody"].includes(turn.state) && posts.length === 0, "the turn is still pending");
+    assert.deepEqual(turn.can, ["react", "edit", "delete"], "a pending outgoing turn can be edited and deleted");
+    let changes = 0; const changed = e.changed.bind(e); e.changed = (...a) => { changes++; return changed(...a); };
+    const ctl = async (what, x) => { const n = changes, r = await bounded(e.messageControl(what, { conv, id: turnID, dir: "out", ...x }), what); assert.equal(r.state, "queued", what + " is kept, not yet handed over"); assert.ok(changes > n, what + " shows at once"); return r; };
+    await ctl("react", { emoji: "👍" });
+    await ctl("react", { emoji: "👍", remove: true });
+    assert.deepEqual((await shown()).reactions || [], [], "the toggle shows at once");
+    await ctl("edit", { text: "pending turn, edited" });
+    const edited = await shown(); assert.ok(edited.edited && edited.text === "pending turn, edited", "the edit shows at once");
+    await ctl("delete", {});
+    assert.ok((await shown()).deleted, "the deletion shows at once");
+    assert.equal(posts.length, 0, "nothing reached the relay yet");
+    e.changed = changed;
+    const controls = (await e.store.byConv("outbox", conv)).filter((r) => r.control && r.ref?.id === turn.lid);
+    assert.equal(controls.length, 4 * others.length, "four controls, one copy per device");
+    hold.open(); hold = null;
+    await until(() => posts.length >= 5 * others.length, "the background flush"); while (e.outboxPass) await e.outboxPass; await pause();
+    for (const r of controls) assert.equal((await e.store.get("outbox", r.id)).state, "custody", "every control copy is handed over");
+    const made = new Set(controls.map((r) => r.id)); // the edit's words are blanked locally by the later deletion
+    for (const d of others) {
+      const order = posts.filter((x) => x.to === d.address && made.has(x.id)).map((x) => controls.find((r) => r.id === x.id));
+      assert.deepEqual(order.map((r) => r.sub + ":" + r.body), ["reaction:" + JSON.stringify({ emoji: "👍", op: "add", n: 1 }), "reaction:" + JSON.stringify({ emoji: "👍", op: "remove", n: 2 }), "revision:", "retraction:{}"], d.address + " gets one message's controls in the order they were made");
+    }
+  }
+
+  // ---- a send the page names by its logical id: an edit or deletion made
+  // while it is being stored applies to it once stored (W1 queued-send contract)
+  {
+    const id = wire.newID(), sending = e.sendDM({ conv, id, body: "logical" });
+    const edit = e.messageControl("edit", { conv, id, dir: "out", text: "logical, edited" });
+    await sending; await edit;
+    const shown = async () => (await e.dm(conv)).messages.find((m) => m.lid === id);
+    const view = await shown(); assert.ok(view.edited && view.text === "logical, edited", "an edit made while storing applies");
+    await e.messageControl("delete", { conv, id, dir: "out" });
+    assert.ok((await shown()).deleted, "a stored send is deleted by its logical id");
+    await assert.rejects(e.messageControl("edit", { conv, id: wire.newID(), dir: "out", text: "x" }), /No such controllable message/, "an unknown id is still refused");
+    while (e.outboxPass) await e.outboxPass;
+  }
+
+  // ---- each device's copy of a file is encrypted to that device, several at once
+  {
+    const flush = e.flushOutbox, seal = e.sealFiles; let inFlight = 0, most = 0;
+    e.flushOutbox = async () => {};
+    e.sealFiles = async function (...a) { most = Math.max(most, ++inFlight); await pause(); try { return await seal.apply(this, a); } finally { inFlight--; } };
+    const bytes = new TextEncoder().encode("attachment ".repeat(200));
+    await e.sendDM({ conv, body: "with a file", files: [{ name: "a.txt", bytes }] });
+    assert.ok(most > 1, "devices' files are encrypted at once, not one after another");
+    const rows = (await e.store.byConv("outbox", conv)).filter((r) => r.body === "with a file");
+    assert.deepEqual(rows.map((r) => r.to).sort(), others.map((d) => d.address).sort());
+    for (const r of rows) {
+      const d = others.find((x) => x.address === r.to), f = r.files[0];
+      assert.deepEqual(await wire.decryptFile(f.ct, f.attachment, d.keys), bytes, r.to + " opens its own copy");
+      for (const x of others.filter((x) => x !== d)) await assert.rejects(wire.decryptFile(f.ct, f.attachment, x.keys), "no other device opens it");
+    }
+    assert.equal(new Set(rows.map((r) => r.files[0].attachment.blob.id)).size, rows.length, "each copy its own blob");
+    await e.store.write(rows.map((r) => ({ s: "outbox", k: r.id, v: undefined })));
+    // The pool: at most four devices at once, every copy taken in turn.
+    inFlight = 0; most = 0;
+    const many = []; for (let i = 0; i < 9; i++) { const keys = await wire.newKeys(), address = "many/d" + i, pub = await wire.publicEntry(keys, address); many.push({ address, keys, fingerprint: await wire.fingerprint(pub), pub }); }
+    await e.store.write(many.map((d) => ({ s: "pins", k: d.address, v: { address: d.address, json: wire.marshalPublic(d.pub), fingerprint: d.fingerprint, pending: null } })));
+    const sealer = e.attachmentSealer([{ name: "b.txt", bytes }], many), pins = await e.store.getMany("pins", many.map((d) => d.address));
+    const copies = []; for (const pin of pins.reverse()) copies.push(await sealer.take(pin));
+    assert.ok(most > 1 && most <= 4, "at most four at once: " + most);
+    for (const [i, pin] of pins.entries()) { const d = many.find((x) => x.address === pin.address), f = copies[i][0]; assert.deepEqual(await wire.decryptFile(f.ct, f.attachment, d.keys), bytes); }
+    await e.store.write(many.map((d) => ({ s: "pins", k: d.address, v: undefined })));
+    e.flushOutbox = flush; e.sealFiles = seal;
+  }
+
+  // ---- MEL-926: finished reminders, newest first, beside pending ones
+  {
+    let clock = now; const time = e.now; e.now = () => clock;
+    const sync = e.syncReminders; e.syncReminders = async () => {};
+    const ids = [];
+    for (const body of ["remind done", "remind cancelled", "remind pending"]) { await e.sendDM({ conv, body }); ids.push((await e.store.byConv("outbox", conv)).find((r) => r.body === body).id); }
+    while (e.outboxPass) await e.outboxPass;
+    const due = Math.floor(now / 1000) + 3600;
+    for (const id of ids) { clock += 10; await e.reminderChange({ id, due }); }
+    clock += 10; await e.reminderChange({ id: ids[0] }, "done");
+    clock += 10; await e.reminderChange({ id: ids[1] }, "cancelled");
+    const history = await e.reminderHistory(), pending = await e.reminders();
+    assert.deepEqual(history.map((r) => [r.message, r.state]), [[ids[1], "cancelled"], [ids[0], "done"]], "newest change first");
+    assert.deepEqual(Object.keys(history[0]).sort(), ["conv", "due", "ended", "from", "message", "revision", "state", "title", "updated"]);
+    assert.equal(history[0].updated, new Date(history[0].revision).toISOString()); assert.equal(history[0].title, "remind cancelled"); assert.equal(history[0].conv, conv);
+    assert.deepEqual(pending.map((r) => r.message), [ids[2]], "reminders stay pending only");
+    assert.equal((await e.reminderHistory(1)).length, 1, "bounded");
+    const overview = await e.overview();
+    assert.deepEqual(overview.reminder_history.map((r) => r.message), [ids[1], ids[0]]); assert.deepEqual(overview.reminders.map((r) => r.message), [ids[2]]);
+    e.now = time; e.syncReminders = sync;
+  }
 
   // refreshPeople alone: exactly what the list proves current is not read.
   const reads = async (people) => { gets.length = 0; await e.refreshPeople(people); return gets.filter(isChain).length; };
