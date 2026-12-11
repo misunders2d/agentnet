@@ -133,6 +133,11 @@ export function useTextFormatting(
     // The field as the command found it: an answer from the clipboard acts
     // only on that same field, still shown, with the same text and selection.
     const token = generation.current, before = element.value, from = element.selectionStart, to = element.selectionEnd;
+    const focused = () => {
+      const root = element.getRootNode?.();
+      const active = root && "activeElement" in root ? (root as Document | ShadowRoot).activeElement : document.activeElement;
+      return active === element;
+    };
     const unchanged = () =>
       element.isConnected &&
       field.current === element &&
@@ -143,20 +148,24 @@ export function useTextFormatting(
     const refused = "Couldn’t access the clipboard here. Use " + (mac ? "⌘" : "Ctrl+");
     if (what === "paste") {
       const read = navigator.clipboard?.readText?.();
-      if (!read) { if (!exec("paste")) problem?.(refused + "V to paste."); return; }
+      if (!read) { if (!focused() || !exec("paste")) problem?.(refused + "V to paste."); return; }
       void read.then(text => {
         if (!unchanged()) { problem?.("The text changed before the clipboard answered. Paste again."); return; }
         element.focus({ preventScroll: true });
         element.setSelectionRange(from, to);
         if (text) exec("insertText", text);
       }, () => {
-        // Reading was refused: the browser's own paste, if it allows one here.
-        if (!unchanged() || !exec("paste")) problem?.(refused + "V to paste.");
+        // Reading was refused: the browser's own paste, if it allows one here
+        // and this exact field still holds focus.
+        if (!unchanged() || !focused() || !exec("paste")) problem?.(refused + "V to paste.");
       });
       return;
     }
     if (!picked) return;
-    const fallbackCopy = () => unchanged() && element.value.slice(from, to) === picked && exec("copy");
+    // Only fall back to execCommand("copy") while this exact field is still
+    // active: if focus moved elsewhere while writeText was pending, exec("copy")
+    // would copy another field's selection and a Cut would then delete ours.
+    const fallbackCopy = () => unchanged() && focused() && element.value.slice(from, to) === picked && exec("copy");
     const copied = navigator.clipboard?.writeText ? navigator.clipboard.writeText(picked).then(() => true, fallbackCopy) : Promise.resolve(fallbackCopy());
     void copied.then(ok => {
       if (!ok) { problem?.(refused + (what === "cut" ? "X to cut." : "C to copy.")); return; }

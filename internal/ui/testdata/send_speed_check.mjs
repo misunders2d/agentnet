@@ -376,25 +376,47 @@ const quiet = (e) => { for (const f of ["refreshTyping", "fillListed", "retryHel
       assert.deepEqual(((await e.dm(conv)).messages.find((m) => m.id === id).reactions || []), [], "mixed toggle ends removed");
       while (e.outboxPass) await e.outboxPass;
     }
-    // Codex P1: delayed refreshDM returning custody after delivered arrived
-    // must never regress delivered back to custody.
+    await e.store.write(fill.map(({ s: st, k }) => ({ s: st, k, v: undefined })));
+    // Codex P1: an unresolved in-flight send on message A must NOT block an
+    // independent control on unrelated message B in the same conversation.
     {
-      await e.setOutState(id, "custody");
+      const slowLid = wire.newID(), slowSend = gate();
+      e.sendsInFlight ??= new Map();
+      e.sendsInFlight.set(slowLid, slowSend.wait);
+      const blockedControl = e.messageControl("edit", { conv, id: slowLid, dir: "out", text: "waiting" }).catch(() => "done");
+      const startedAt = Date.now();
+      const fastReact = await e.messageControl("react", { conv, id, dir: "out", emoji: "⚡" });
+      const elapsedMs = Date.now() - startedAt;
+      assert.ok(fastReact.state, "independent control completed while unrelated send stayed unresolved");
+      assert.ok(elapsedMs < 500, "independent control did not wait on unresolved send: " + elapsedMs + "ms");
+      e.sendsInFlight.delete(slowLid);
+      slowSend.open();
+      await blockedControl;
+      while (e.outboxPass) await e.outboxPass;
+    }
+    // Codex P1: delayed refreshDM returning custody after delivered arrived
+    // must never regress delivered back to custody (target in last 20 custody
+    // rows, explicitly asserting GET /v1/messages/<id> was intercepted).
+    {
+      await e.sendDM({ conv, body: "refresh target" }); while (e.outboxPass) await e.outboxPass;
+      const rid = (await e.store.byConv("outbox", conv)).filter((r) => r.state === "custody").at(-1).id;
+      assert.ok(rid, "found a custody row in refreshDM's last-20 window");
       const prevCall = e.call, heldGet = gate();
+      let intercepted = false;
       e.call = async (method, path, ...rest) => {
-        if (method === "GET" && path === "/v1/messages/" + id) { await heldGet.wait; return { state: "custody" }; }
+        if (method === "GET" && path === "/v1/messages/" + rid) { intercepted = true; await heldGet.wait; return { state: "custody" }; }
         return prevCall.call(e, method, path, ...rest);
       };
       const refreshing = e.refreshDM(conv);
-      await pause();
-      await e.setOutState(id, "delivered");
-      assert.equal((await e.store.get("outbox", id)).state, "delivered");
+      await until(() => intercepted, "refreshDM intercepted GET for target message");
+      await e.setOutState(rid, "delivered");
+      assert.equal((await e.store.get("outbox", rid)).state, "delivered");
       heldGet.open();
       await refreshing;
       e.call = prevCall;
-      assert.equal((await e.store.get("outbox", id)).state, "delivered", "stale refreshDM custody never regresses delivered");
+      assert.equal(intercepted, true, "refreshDM must have actually issued GET for target");
+      assert.equal((await e.store.get("outbox", rid)).state, "delivered", "stale refreshDM custody never regresses delivered");
     }
-    await e.store.write(fill.map(({ s: st, k }) => ({ s: st, k, v: undefined })));
   }
 
   // refreshPeople alone: exactly what the list proves current is not read.

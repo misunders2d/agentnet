@@ -11219,31 +11219,39 @@ export class Engine {
   // exact reference; the keys decide who may do what; nothing is ever sent
   // as an older version instead.
   async messageControl(what, x) {
-    // Serialize controls per conversation before target resolution so a call
-    // naming a logical id (lid) and a following call naming its physical copy
-    // id always execute in exact arrival order.
-    const scope = x?.conv ? "c:" + x.conv : "d:" + (x?.id || "");
-    this.controlOrder ??= new Map();
-    const prev = this.controlOrder.get(scope) || Promise.resolve();
-    const run = prev.catch(() => {}).then(() => this.messageControlResolved(what, x));
-    this.controlOrder.set(scope, run);
-    try { return await run; } finally { if (this.controlOrder.get(scope) === run) this.controlOrder.delete(scope); }
+    if (!wire.validID(x?.id || "") || (x.dir !== "in" && x.dir !== "out")) throw new Error("A control names a message by its id and direction.");
+    // Wait for this exact target's in-flight send OUTSIDE any conversation-wide
+    // lock so unrelated controls in the same chat are never blocked behind it.
+    if (x.dir === "out" && x.conv && this.sendsInFlight?.has(x.id)) {
+      await this.sendsInFlight.get(x.id).catch(() => {});
+    }
+    // Lightweight local-only enqueue serialization per conversation: resolves
+    // logical/physical IDs to the canonical target and appends onto that
+    // target's controlChains without awaiting network I/O or execution.
+    const scope = x.conv ? "c:" + x.conv : "d:" + x.id;
+    this.controlEnqueue ??= new Map();
+    const prev = this.controlEnqueue.get(scope) || Promise.resolve();
+    let targetRun;
+    const enq = prev.catch(() => {}).then(async () => {
+      targetRun = await this.enqueueMessageControl(what, x);
+    });
+    this.controlEnqueue.set(scope, enq);
+    try { await enq; } finally { if (this.controlEnqueue.get(scope) === enq) this.controlEnqueue.delete(scope); }
+    return await targetRun;
   }
 
-  async messageControlResolved(what, x) {
+  async enqueueMessageControl(what, x) {
     if(x.conv){const row=await this.store.get(x.dir==="out"?"outbox":"inbox",x.id);if(row?.conv&&row.conv!==x.conv&&(await this.continuityDMs(x.conv)).some(c=>c.id===row.conv))x={...x,conv:row.conv};}
-
-    if (!wire.validID(x.id || "") || (x.dir !== "in" && x.dir !== "out")) throw new Error("A control names a message by its id and direction.");
     let conv = x.conv || "";
     // The exact stored message: received (inbox), sent here (outbox), or, shown
     // as yours, one another device of your person sent, kept here as its own
     // replica (or history) under that device's key: never this browser's.
     let kept = x.dir === "in" ? "inbox" : "outbox", rec = await this.store.get(kept, x.id);
     if (!rec && x.dir === "out" && conv && wire.validID(x.id)) {
-      // An own message shown by its logical id (a send still being stored,
-      // or stored meanwhile): once stored, its stored copy is the one meant.
-      await this.sendsInFlight?.get(x.id)?.catch(() => {});
-      for (const scope of new Set([conv, await this.currentDM(conv).catch(() => conv)])) {
+      // Local-only lookup across conv and its continuity family (no network).
+      const scopes = new Set([conv]);
+      for (const c of await this.continuityDMs(conv).catch(() => [])) scopes.add(c.id);
+      for (const scope of scopes) {
         rec = (await this.store.transferOriginal("outbox", scope, x.id)).find(r => r.conv === scope && r.lid === x.id && !r.control && !r.aside);
         if (rec) { x = { ...x, id: rec.id, conv: scope }; conv = scope; break; }
       }
@@ -11256,13 +11264,15 @@ export class Engine {
     const targetFp = kept === "outbox" ? this.fp : rec.fp;
     if (!targetFp) throw new Error("That message's sender key is not recorded here: it cannot be referred to.");
     const ref = { id: conv ? rec.lid : rec.id, fingerprint: targetFp };
-    // One control at a time per target, from its checks to its local commit:
-    // rapid toggles get distinct counters in the order they were made.
+    // One control at a time per logical target, from its checks to its local
+    // commit: rapid toggles (even mixing lid and physical id) get distinct
+    // ordered counters without blocking unrelated messages in the same chat.
     this.controlChains ??= new Map();
     const lock = conv + "\n" + ref.id + "\n" + ref.fingerprint, before = this.controlChains.get(lock) || Promise.resolve();
     const run = before.catch(() => {}).then(() => this.messageControlOn(what, x, conv, kept, rec, ref));
     this.controlChains.set(lock, run);
-    try { return await run; } finally { if (this.controlChains.get(lock) === run) this.controlChains.delete(lock); }
+    run.catch(() => {}).then(() => { if (this.controlChains.get(lock) === run) this.controlChains.delete(lock); });
+    return run;
   }
 
   async messageControlOn(what, x, conv, kept, rec, ref) {
