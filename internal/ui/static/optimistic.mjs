@@ -130,6 +130,38 @@ export function pendingSends(host, changed = () => {}, restoreDraft, captureQueu
       ledger.set(m.id, {key, m, ready: Promise.all(before), stored, saved}); notify(); return m.id;
     },
     settled(id) { const x = ledger.get(id); return x ? settle(x).p : Promise.resolve(); },
+    // intend: an edit or deletion made while this send is still being
+    // prepared (its files staging) rides with it: the composer applies it
+    // before submitting (submit), so the original never goes first. False
+    // once submitted, finished or failed: the change then follows settled.
+    intend(id, change) {
+      const x = ledger.get(id);
+      if (!x || x.submitted || x.done || x.failed) return false;
+      x.intent = {action: change.action, text: change.text}; return true;
+    },
+    // submit: the composer is about to submit this send; returns the change
+    // it must apply first. An edit becomes the row's own words at once.
+    submit(id) {
+      const x = ledger.get(id); if (!x) return undefined;
+      x.submitted = true;
+      const intent = x.intent;
+      if (intent?.action === 'edit' && typeof intent.text === 'string') { x.m = { ...x.m, body: intent.text }; notify(); }
+      return intent;
+    },
+    // withdraw: a send that will never be stored (deleted before it was
+    // submitted, or its queued copy cancelled by the host) leaves at once
+    // with its original draft; settled rejects as withdrawn.
+    withdraw(...ids) {
+      const wanted = new Set(ids.filter(Boolean));
+      if (!wanted.size) return;
+      for (const [id, x] of ledger) {
+        if (!wanted.has(id) && !wanted.has(x.m.id) && !(x.m.lid && wanted.has(x.m.lid))) continue;
+        x.saved(); if (!x.done) { const e = new Error('Withdrawn.'); e.withdrawn = true; settle(x).reject(e); }
+        ledger.delete(id); wanted.add(id);
+      }
+      for (const [id, draft] of drafts) if (wanted.has(id)) { drafts.delete(id); shared.releaseDraft?.(id, draft.key); }
+      notify();
+    },
     has: id => ledger.has(id),
     move(id, key) { const x = ledger.get(id); if (x) { x.key = key; notify(); } },
     ready: id => ledger.get(id)?.ready || Promise.resolve(),
@@ -146,7 +178,7 @@ export function pendingSends(host, changed = () => {}, restoreDraft, captureQueu
     },
     fail(id, reason, unsure) {
       const x = ledger.get(id); if (!x) return false;
-      x.saved(); settle(x).reject(new Error(reason));
+      x.saved(); x.failed = true; settle(x).reject(new Error(reason));
       x.m = { ...x.m, can: [], state: 'failed', delivery: 'failed', state_text: (unsure ? 'Not confirmed: ' : 'Not sent: ') + reason, _failed: true,
         _discard: () => { ledger.get(id)?.saved(); ledger.delete(id); drafts.delete(id); shared.releaseDraft?.(id, x.key); notify(); } };
       notify(); return true;

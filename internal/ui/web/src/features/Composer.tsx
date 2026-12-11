@@ -156,7 +156,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     setCaret(null);
     write({ ...latest(), text: encode(value, refs) });
     typing.typed(!!value.trim());
-  }, store.host.platform === "browser");
+  }, store.host.platform === "browser", text => store.toast(text, "error"));
 
   // ---- who is here and who this goes to
   const {view: teams} = useTeams(!!dm && caret !== null && !!trigger(text, caret));
@@ -513,7 +513,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   };
 
   // ---- sending
-  async function send(retry?: { id: string; c: string; d: Draft; to: Target; here?: T.DMThread; device?: T.Thread; fanout?: boolean; group?: string; at?: string; followup?: ComposerFollowup; preview?: SendPreview; previewWait?: Promise<SendPreview | undefined> }) {
+  async function send(retry?: { id: string; c: string; d: Draft; to: Target; here?: T.DMThread; device?: T.Thread; fanout?: boolean; group?: string; at?: string; followup?: ComposerFollowup; preview?: SendPreview; previewWait?: Promise<SendPreview | undefined>; body?: string }) {
     if (!retry && target.kind === "readonly") { setNotice({ conv, text: target.note }); return; }
     if (store.host.platform === "android") { if (!retry) await sendAndroid(); return; }
     if (!retry && (!ready || (!dm && !thread))) return;
@@ -569,7 +569,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     const original = retain ? store.captureOriginalDraft(c,captured) : undefined;
     let recovery = original;
     const was = decode(d.text);
-    const body = withQuote(d, encode(was.text, was.spans, true).trim(), here, to.kind !== "answer");
+    // A retry names the exact words to send again (see its Retry below).
+    let body = retry?.body ?? withQuote(d, encode(was.text, was.spans, true).trim(), here, to.kind !== "answer");
     const sent = d.files || [];
     const progress = (s: string) => setBusy((b) => ({ ...b, [c]: s }));
     const title = here ? (here.kind === "group" ? here.title || "the group" : personName(here.peer)) : to.kind === "device" ? to.name : "that chat";
@@ -593,6 +594,9 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     // this send settled on (the same preview bytes, or none).
     const previewWait = retry ? retry.previewWait : here && to.kind !== "answer" ? takePreview(body, sent) : undefined;
     let preview = retry?.preview;
+    // submitted: the exact words handed to the host (an edit made while the
+    // files staged included); certain: it was refused for certain, or never submitted.
+    let submitted: string | undefined, certain = false;
     store.sends.begin(c, { id, ...(here ? { lid: id, origin: "ui", send_group: group, send_group_author: store.get().overview?.me.fingerprint, pid: to.kind === "agent" ? to.pid : "" } : { author: { label: "You", about: "" }, to: device?.peer }),
       // An ask in a topic it may be starting still goes before what follows there.
       _ask: to.kind === "agent" && !followup && (!d.topic || !!here?.topics?.some(t => t.id === d.topic)),
@@ -600,7 +604,16 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       reply_to: d.replyTo, quote: d.replyTo, attachments: sent.map(f => ({ name: f.name, size: f.size, openable: false })), files: sent.map(f => ({ name: f.name, size: f.size, openable: false })),
       // A chat message's pictures show from their own bytes at once (local-previews.ts).
       ...(here && sent.length ? { _files: sent.map(f => f.file) } : {}) },
-      () => { store.sends.remove(id); void send({ id, c, d, to, here, device, fanout:retry?.fanout, group, at, followup, preview }); },
+      () => {
+        // A refused send retries with its latest words: an edit made to it
+        // since is sent in place of the original. One whose answer was lost
+        // may already be stored: it is sent again exactly as it was.
+        const change = certain ? store.localChange?.(id) : undefined;
+        const edited = change?.action === "edit" && change.status === "failed" && typeof change.control.text === "string" ? change.control.text : undefined;
+        if (edited !== undefined) store.discardFailedEdit?.(change!.control);
+        store.sends.remove(id);
+        void send({ id, c, d, to, here, device, fanout:retry?.fanout, group, at, followup, preview, body: edited ?? submitted ?? retry?.body });
+      },
       recovery);
     setNotice(null);
     typing.stop();
@@ -612,13 +625,28 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       // takes the file itself in place of an id.)
       // Files are handed over together, in their order (each keeps its stage).
       if (sent.some(f => !f.staged)) progress(sent.length > 1 ? "Preparing " + sent.length + " files…" : "Preparing the file…");
-      const ids: unknown[] = await Promise.all(sent.map(async f => {
+      // If one fails, every other is waited for (none finishes unseen), and
+      // those staged now are discarded and forgotten, so none holds one of
+      // the host's bounded stage slots; a retry stages them again. Stages
+      // kept from an earlier attempt stay with their files.
+      const kept = sent.map(f => !!f.staged);
+      const staging = await Promise.allSettled(sent.map(async f => {
         if (f.staged) return f.staged;
         const id = await store.api.stage(f.file);
         f.staged = id;
         if (typeof id === "string") keepStaged(c, f.key, id);
         return id;
       }));
+      const stageFailure = staging.find((r): r is PromiseRejectedResult => r.status === "rejected");
+      if (stageFailure) {
+        const fresh = sent.filter((f, i) => !kept[i] && staging[i].status === "fulfilled");
+        const unused = fresh.map(f => f.staged).filter((value): value is string => typeof value === "string");
+        for (const f of fresh) f.staged = undefined;
+        if (fresh.length) forgetStaged(c, fresh);
+        if (unused.length) await store.api.discard(unused).catch(() => {});
+        throw stageFailure.reason;
+      }
+      const ids: unknown[] = staging.map(r => (r as PromiseFulfilledResult<unknown>).value);
       // An explicit retry uses the same bytes as its first request. The
       // daemon may have consumed the stage even when its reply was lost.
       if (preview && !preview.stage) preview.stage = await store.api.stage(preview.file);
@@ -636,6 +664,26 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       // message is stored, the reply names its stored id (messageOf().id).
       const reply = d.replyTo && messageOf(d.replyTo, words, (store.get().views?.[c] as T.DMThread | undefined) || here, device)?.id || d.replyTo;
       let r: T.Sent | undefined;
+      // An edit or deletion made while its files staged (store.changeMessage)
+      // applies now, before anything is submitted: nothing awaits between this
+      // and the request, so the original never reaches anyone first.
+      const intent = store.sends.submit?.(id);
+      if (intent?.action === "delete") {
+        const unused = ids.filter((value): value is string => typeof value === "string");
+        if (typeof preview?.stage === "string") unused.push(preview.stage);
+        if (unused.length) void store.api.discard(unused).catch(() => {});
+        for (const f of sent) f.staged = undefined;
+        forgetStaged(c, sent); releaseFiles(sent);
+        store.sends.withdraw?.(id);
+        return;
+      }
+      if (intent?.action === "edit" && typeof intent.text === "string") {
+        body = intent.text;
+        // The link preview was taken from the earlier words.
+        if (typeof preview?.stage === "string") void store.api.discard([preview.stage]).catch(() => {});
+        preview = undefined;
+      }
+      submitted = body;
       const previewStage = preview?.stage as string | undefined, since = store.changeSeq;
       if (preview) preview.stage = undefined; // a send consumes the local stage
       try {
@@ -679,16 +727,18 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       // the row stays with a retry under the same id, never a second draft.
       const status = (e as { status?: unknown }).status;
       const definite = typeof status === "number" && status < 500;
+      // Nothing submitted (its files failed to stage) was certainly not sent.
+      certain = definite || submitted === undefined;
       if (!store.isActive()) { store.sends.fail(id, errorText(e), !definite); return; }
       const current = store.get().drafts[c] ?? EMPTY;
       // An edit or deletion made while it was sending (store.changeMessage):
       // a deleted unsent message is simply gone; an edited one comes back edited.
       const change = store.localChange?.(id);
-      const withdrawn = definite && change?.action === "delete";
+      const withdrawn = certain && change?.action === "delete";
       const restored = !withdrawn && definite && !followup && !retry?.fanout && !current.text && !(current.files || []).length && cleared !== undefined && draftShape(current) === cleared &&
         (!quoted || clearedRevision !== undefined && store.captureOriginalDraft(c, current)?.revision === clearedRevision);
       if (restored) { store.setDraft(c, { ...d, ...(change?.action === "edit" && change.control.text ? { text: replyText(change.control.text) } : {}), files: sent }); store.sends.remove(id); }
-      else if (withdrawn) store.sends.remove(id);
+      else if (withdrawn) { if (store.sends.withdraw) store.sends.withdraw(id); else store.sends.remove(id); }
       else store.sends.fail(id, errorText(e), !definite);
       const why = errorText(e).replace(/\.?$/, ".");
       if (withdrawn) { /* deleted here before it was sent: nothing to restore */ }
@@ -725,6 +775,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     const previewWait = here && target.kind !== "answer" ? takePreview(body, captured.files || []) : undefined;
     const sent = captured.files || [];
     const plans: {entry: JournalEntry; to: Target; followup?: ComposerFollowup}[] = [];
+    const edited = new Set<string>(); // requests sent with words edited while their files staged
     androidPreparing.current.add(c);
     setBusy(b=>({...b,[c]:"Preparing send…"}));
     // The _local Sending… rows (with their pictures) show at once, before any
@@ -769,12 +820,23 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       // Every file of every request is staged together, in order; the first
       // request reuses a stage kept from an earlier attempt.
       if (sent.length) setBusy(b => ({...b,[c]:"Preparing files…"}));
-      const staged = await Promise.all(plans.map((_, index) => Promise.all(sent.map(async f => {
+      // If one fails, every other is waited for (none finishes unseen); the
+      // other targets' copies are discarded, while the first request's stages
+      // stay with the kept draft for the next attempt.
+      const staging = await Promise.allSettled(plans.map((_, index) => Promise.allSettled(sent.map(async f => {
         const id = index === 0 && typeof f.staged === "string" ? f.staged : await store.api.stage(f.file);
         if (typeof id !== "string") throw new Error("The native file stage is unavailable.");
         if (index === 0) {f.staged=id;keepStaged(c,f.key,id);}
         return id;
       }))));
+      const results = staging.map(r => r.status === "fulfilled" ? r.value : []);
+      const stageFailure = results.flat().find((r): r is PromiseRejectedResult => r.status === "rejected");
+      if (stageFailure) {
+        const unused = results.slice(1).flat().flatMap(r => r.status === "fulfilled" ? [r.value] : []);
+        if (unused.length) await store.api.discard(unused).catch(() => {});
+        throw stageFailure.reason;
+      }
+      const staged = results.map(list => list.map(r => (r as PromiseFulfilledResult<string>).value));
       // JSON removes optional undefined fields and captures no File objects.
       plans.forEach((p, index) => { p.entry.request = JSON.parse(JSON.stringify(p.entry.endpoint === "/api/act" ? p.entry.request : {...p.entry.request, files: staged[index].length ? staged[index] : undefined})); });
       if (plans.some(p => p.followup) && (!store.isActive() || store.get().open !== selectedView || store.get().pending)) {
@@ -783,6 +845,37 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         for (const f of sent) f.staged = undefined;
         forgetStaged(c, sent);
         throw Error("The chat changed before steering was submitted. Your original draft is kept.");
+      }
+      // An edit or deletion made while the files staged (store.changeMessage)
+      // applies before the journal holds the request: nothing awaits between
+      // here and saveBatch, so the original words are never recorded or sent.
+      const withdrawn = new Set<string>();
+      plans.forEach((p, index) => {
+        if (!store.sends.has(p.entry.id)) return;
+        const intent = store.sends.submit?.(p.entry.id);
+        if (intent?.action === "delete") {
+          withdrawn.add(p.entry.id);
+          const unused = index === 0 ? [] : staged[index]; // the first request's stages go with its draft below
+          if (unused.length) void store.api.discard(unused).catch(() => {});
+        } else if (intent?.action === "edit" && typeof intent.text === "string" && p.entry.endpoint !== "/api/act") {
+          p.entry.request = { ...p.entry.request, body: intent.text };
+          edited.add(p.entry.id);
+        }
+      });
+      if (withdrawn.size) {
+        for (const id of withdrawn) store.sends.withdraw?.(id);
+        plans.splice(0, plans.length, ...plans.filter(p => !withdrawn.has(p.entry.id)));
+        if (!plans.length) {
+          // Deleted before it was submitted: its words and files leave the
+          // composer as if sent, and its stages are freed.
+          const unused = staged[0] || [];
+          if (unused.length) void store.api.discard(unused).catch(() => {});
+          for (const f of sent) f.staged = undefined;
+          if (store.isActive()) { forgetStaged(c, sent); clearSent(c, captured, sent); }
+          releaseFiles(sent);
+          setBusy(({[c]:_,...rest})=>rest); androidPreparing.current.delete(c);
+          return;
+        }
       }
       journaled=saveBatch(savedStorage(),workspace,plans.map(p=>p.entry));
       if (store.isActive()) {
@@ -798,7 +891,19 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       // if storage refuses that too, the exact records and active draft remain.
       for(const id of journaled){try{acknowledge(savedStorage(),workspace,id);}catch{/* never hide or replace the retained request */}}
       // Nothing was submitted: its preview rows go; the draft was never cleared.
-      for (const id of shown) store.sends.remove(id);
+      // An edit made meanwhile keeps its words: over the exact unchanged
+      // draft they replace it; over a newer draft the row stays, failed, with
+      // its edit to see (Edit again / Discard edit). A deletion is simply gone.
+      const current = store.get().drafts[c] ?? EMPTY;
+      for (const id of shown) {
+        const change = store.localChange?.(id);
+        if (change?.action === "delete" && store.sends.withdraw) { store.sends.withdraw(id); continue; }
+        if (change?.action === "edit" && typeof change.control.text === "string") {
+          if (store.isActive() && draftShape(current) === draftShape(captured)) store.setDraft(c, { ...current, text: replyText(change.control.text) });
+          else { store.sends.fail(id, errorText(e)); continue; }
+        }
+        store.sends.remove(id);
+      }
       void previewWait?.then(p => { if (typeof p?.stage === "string") void store.api.discard([p.stage]).catch(() => {}); });
       setNotice({conv:c,text:"Send was not submitted. Your draft is kept: "+errorText(e),refresh:(e as Error).name==="ComposerRecovery"});
       setBusy(({[c]:_,...rest})=>rest);androidPreparing.current.delete(c);return;
@@ -843,7 +948,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     if (found) {
       // Each target gets its own staged copy. If any copy or the journal write
       // fails, the requests go as journaled, without the preview.
-      const carriers = plans.filter(p => p.entry.endpoint !== "/api/act" && p.entry.endpoint !== "/api/send");
+      const carriers = plans.filter(p => p.entry.endpoint !== "/api/act" && p.entry.endpoint !== "/api/send" && !edited.has(p.entry.id));
       const made: string[] = typeof found.stage === "string" ? [found.stage] : [];
       try {
         const stages: Record<string,string> = {};

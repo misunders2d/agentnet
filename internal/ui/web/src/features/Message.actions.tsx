@@ -268,7 +268,7 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
   const { text, spans } = decode(draft);
   const cancel = () => { retained.discard(); store.discardFailedEdit(changeRef(m, ctx)); onDone(); };
   const area = useRef<HTMLTextAreaElement>(null);
-  const formatting = useTextFormatting(area, m.id, text, spans, (value, refs) => setDraft(encode(value, refs)), store.host.platform === "browser");
+  const formatting = useTextFormatting(area, m.id, text, spans, (value, refs) => setDraft(encode(value, refs)), store.host.platform === "browser", text => store.toast(text, "error"));
   useEffect(() => {
     const el = area.current;
     if (!el) return;

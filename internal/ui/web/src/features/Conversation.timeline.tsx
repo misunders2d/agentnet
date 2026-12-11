@@ -225,8 +225,11 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
         saved.row.focus({ preventScroll: true });
       }
     }
+    // A row's logical identity, as its key (build): an outgoing chat
+    // message's lid survives its id changing from send id to stored id.
+    const rowIdentity = (m: AnyMsg) => { const lid = !("author" in m) && m.dir === "out" ? (m as { lid?: string }).lid : ""; return lid ? "l:" + lid : m.id; };
     if (!seen.current) {
-      seen.current = new Set(messages.map((m) => m.id));
+      seen.current = new Set(messages.map(rowIdentity));
       if (!focus && !requested && firstUnread) {
         const divider = el.querySelector<HTMLElement>('[aria-label="Unread messages"]');
         if (divider) {
@@ -243,8 +246,11 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     if (entryAnchor.current?.row.isConnected) {
       placeEntry(el);
     }
-    const added = messages.filter((m) => !seen.current!.has(m.id));
-    for (const m of added) seen.current.add(m.id);
+    // The same logical identity as the row keys: an outgoing message keeps
+    // its lid as its id changes from send id to stored id, so its commit is
+    // not a new arrival that pulls a reader back to the bottom.
+    const added = messages.filter((m) => !seen.current!.has(rowIdentity(m)));
+    for (const m of added) seen.current.add(rowIdentity(m));
     if (!added.length) return;
     if (atBottom.current || added.some((m) => whoWrote(m, ctx).mine)) {
       releaseEntry();

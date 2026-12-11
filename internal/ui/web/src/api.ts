@@ -120,7 +120,8 @@ export function api(host: Host) {
     // Messages
     react: (c: T.ControlAction) => post<{ note: string }>("/api/message/react", c),
     edit: (c: T.ControlAction) => post<{ note: string }>("/api/message/edit", c),
-    retract: (c: T.ControlAction) => post<{ note: string }>("/api/message/delete", c),
+    // cancelled: the host withdrew a queued, never-sent message (nothing reached anyone).
+    retract: (c: T.ControlAction) => post<{ note: string; cancelled?: boolean }>("/api/message/delete", c),
 
     // Device conversations (one agent's own threads) and decisions
     send: (d: T.Draft) => post<T.Sent>("/api/send", d),

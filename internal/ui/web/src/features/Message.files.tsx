@@ -6,7 +6,7 @@
 // (a PNG drawn from it, never the SVG itself: Message.files.svg.ts); CSV and PDF open
 // in a viewer from Preview (Message.files.preview.tsx); HTML opens only in the
 // sandboxed viewer (Message.files.html.tsx), never in this page.
-import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { IconDownload, IconFile, IconFileText, IconFileZip, IconFileTypePdf, IconFileTypeCsv, IconFileTypeSvg, IconPhoto, IconCloudDownload, IconMovie, IconPlayerPlayFilled, IconLoader2, IconMusic } from "@tabler/icons-react";
 import { errorText, type Api, type FileProgress } from "../api";
 import { useStore } from "../store";
@@ -32,7 +32,7 @@ import { youtubeLinks, youtubePreviewID, youtubeTitle } from "../youtube";
 import { YouTubeMessageCard } from "./YouTubePreview";
 import { HTML_VIEW_LIMIT, HtmlSender, HtmlViewButton, htmlViewName } from "./Message.files.html";
 import type { Who } from "./Message.model";
-import { canPreview, clearLocalPreviews, localPreview, releaseLocalPreview } from "../local-previews";
+import { canPreview, clearLocalPreviews, peekLocalPreview, releaseLocalPreview, retainLocalPreview } from "../local-previews";
 
 interface FileItem { index: number; name: string; size: number; openable: boolean; availability?: string; note?: string; fetch?: string }
 
@@ -167,7 +167,7 @@ export function MessageFiles({ m, className = "mt-1.5", who = null }: { m: AnyMs
           const fileKey = pictureKey(m, f);
           const open = standing(m, f) === "open";
           // A picture still sending shows from its own bytes at once.
-          const sending = !open && !!m._local && standing(m, f) === "sent" && (canPreview(m._files?.[f.index]) || !!localPreview(previewLid(m), f.index));
+          const sending = !open && !!m._local && standing(m, f) === "sent" && (canPreview(m._files?.[f.index]) || !!peekLocalPreview(previewLid(m), f.index));
           const picture = (open || sending) && isPicture(f) && !notPictures.has(fileKey) && !broken.has(fileKey);
           return <Fragment key={fileKey}>
             {picture ? <Picture m={m} f={f} onFailed={notPicture => failed(fileKey, notPicture)} onOpen={opener => setViewer({ index: f.index, opener })} /> :
@@ -397,19 +397,30 @@ const inUse = new Map<string, number>(); // mounted Pictures per key
 // Keyed by the message's logical identity: an outgoing chat message keeps
 // its lid while its id changes from the send id to the stored id, so a
 // picture loaded (or shown from its own bytes) stays shown, never blank.
+// A received message is keyed by its own (physical) id: a lid it carries is
+// the sender's and never names one of its pictures here.
 // Fetching still names the message's current id.
-const pictureKey = (m: AnyMsg, f: FileItem) => (isThreadMsg(m) ? m.id : m.lid || m.id) + "\n" + f.index + "\n" + m.dir;
+const pictureKey = (m: AnyMsg, f: FileItem) => (!isThreadMsg(m) && m.dir === "out" && m.lid || m.id) + "\n" + f.index + "\n" + m.dir;
 // The lid a sending picture's own bytes are kept under (local-previews.ts).
 const previewLid = (m: AnyMsg) => !isThreadMsg(m) && m.dir === "out" ? m.lid : undefined;
 // A sending picture's own bytes, shown until the stored picture is drawn
-// (shown); freed then, or when this picture leaves the screen. While the
+// (shown). Its URL is made as the picture mounts, before it paints, and held
+// while it stays mounted: through the row's _local -> stored change (same
+// lid, same picture), until the stored picture is drawn or it leaves the
+// screen; then freed once no other mounted picture holds it. While the
 // message is still sending its row keeps the bytes (_files) to show again.
 function useLocalPreview(m: AnyMsg, f: FileItem, shown: boolean): string | undefined {
   const lid = previewLid(m);
-  const url = shown ? undefined : localPreview(lid, f.index, m._files?.[f.index]);
-  useEffect(() => { if (shown) releaseLocalPreview(lid, f.index); }, [shown, lid, f.index]);
-  useEffect(() => () => releaseLocalPreview(lid, f.index), [lid, f.index]);
-  return url;
+  const file = useRef(m._files?.[f.index]);
+  file.current = m._files?.[f.index] ?? file.current;
+  const [held, setHeld] = useState<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (shown || !lid) { setHeld(undefined); return; }
+    const url = retainLocalPreview(lid, f.index, file.current);
+    setHeld(url);
+    return () => releaseLocalPreview(lid, f.index, url);
+  }, [shown, lid, f.index]);
+  return shown ? undefined : held;
 }
 
 export function clearPictures() {
