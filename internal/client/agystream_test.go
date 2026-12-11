@@ -284,6 +284,9 @@ func TestAgyDeniedResultKeepsReport(t *testing.T) {
 		{"action": "command", "display_name": "Bash"},
 		{"action": "write_file", "display_name": ""},
 		{"action": "x", "display_name": "bad‮name"},
+		// Not one identifier token: dropped, never quoted (review P0).
+		{"action": "command", "display_name": "Run /home/owner/deploy.sh --token=SECRETVALUE"},
+		{"action": "command", "display_name": "https://intranet.example/SECRETVALUE"},
 	}
 	head := nativeStatusPrefix + "Antigravity could not obtain a native tool approval (denied: Bash, write_file). Review the request in your native setup; AgentNet did not change permissions or retry it."
 	for _, c := range []struct {
@@ -304,7 +307,7 @@ func TestAgyDeniedResultKeepsReport(t *testing.T) {
 			if body != "" || status == envelope.StatusDone || attention != c.want {
 				t.Fatalf("body %q status %s attention %q, want %q", body, status, attention, c.want)
 			}
-			for _, leak := range []string{"sk-SECRET", "secret-path", "rm -rf", "bad"} {
+			for _, leak := range []string{"sk-SECRET", "secret-path", "rm -rf", "bad", "SECRETVALUE", "deploy.sh", "intranet"} {
 				if strings.Contains(attention, leak) {
 					t.Fatalf("attention leaked %q: %q", leak, attention)
 				}

@@ -364,16 +364,19 @@ func (a *Agent) showDueAlerts(now time.Time) (time.Time, error) {
 		if !protocol.ValidHash(target.conv) {
 			fragment = "msg=" + target.id + "&dir=in"
 		}
+		// One sound budget for every way an alert is shown: a catch-up burst
+		// sounds once, on the desktop's own notifier and the native one alike.
+		silent := !a.claimAlertSound(target.conv, now)
 		if a.hasNativeNotifier() {
 			if a.nativeNotifyContent != nil {
 				fragment = "msg=" + target.id + "&dir=in"
 			}
-			a.nativeNotification(fragment, target.id, "AgentNet", "New activity")
+			a.nativeAlert(fragment, target.id, silent)
 		} else {
 			display := a.nativeDisplay("msg="+target.id+"&dir=in", target.id, "AgentNet", "New activity", true)
 			argv, onClick := a.notificationClick(target.id, display.Fragment)
 			show := a.notify
-			if !a.claimAlertSound(target.conv, now) && a.notifySilent != nil {
+			if silent && a.notifySilent != nil {
 				show = a.notifySilent
 			}
 			if err := show(display.Title, display.Body, argv, onClick); err != nil {

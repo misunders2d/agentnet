@@ -67,6 +67,19 @@ func TestPhoneRestoreMetadataBoundaries(t *testing.T) {
 	if err != nil || !strings.Contains(result, `"known":false`) {
 		t.Fatal("snapshot failure became known empty", result, err)
 	}
+	// A silent alert (a catch-up burst past its first) tells Android so in
+	// its metadata, which still restores; a loud one carries no such key.
+	if strings.Contains(raw, "silent") {
+		t.Fatal("a loud alert's metadata names silence", raw)
+	}
+	quiet := client.NativeNotification{Fragment: "msg=" + ref.LID + "&dir=in", Category: "activity", ReadRef: ref, Silent: true}
+	qm, qraw := newNoticeMetadata(client.DefaultWorkspace, quiet)
+	if !qm.Silent || !strings.Contains(qraw, `"silent":true`) {
+		t.Fatal("silence lost from metadata", qraw)
+	}
+	if _, err := parseNoticeMetadata(qraw, client.DefaultWorkspace, qm.Tag); err != nil {
+		t.Fatal("silent metadata does not restore", err)
+	}
 	n = client.NativeNotification{Fragment: "", Category: "reminder-summary"}
 	metadata, raw = newNoticeMetadata(client.DefaultWorkspace, n)
 	if metadata.Category != "reminder-summary" || metadata.Ref != nil || len(metadata.Reminders) != 0 || len(raw) > maxNoticeMetadata {

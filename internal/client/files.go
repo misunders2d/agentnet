@@ -157,10 +157,16 @@ func (a *Agent) spoolReader(name string, src io.Reader, recipient age.Recipient)
 		Size:   pt.n,
 		SHA256: pt.hex(),
 	}
-	if err := os.Rename(tmp.Name(), a.spoolPath(att.Blob.ID)); err != nil {
+	dst := a.spoolPath(att.Blob.ID)
+	if err := os.Rename(tmp.Name(), dst); err != nil {
 		return att, err
 	}
-	return att, syncDir(dir) // the outbox row will point at this file
+	if err := syncDir(dir); err != nil {
+		// No outbox row will point at it: never leave its ciphertext behind.
+		os.Remove(dst)
+		return envelope.Attachment{}, err
+	}
+	return att, nil // the outbox row will point at this file
 }
 
 // openRegular opens a file to attach, only if it is a regular file: a named

@@ -156,6 +156,14 @@ func TestClaudeStreamDeniedResultKeepsReport(t *testing.T) {
 		map[string]any{"tool_name": "Bash", "tool_use_id": "toolu_2", "tool_input": secret},
 		map[string]any{"tool_name": "Write\nInjected", "tool_input": secret},
 		map[string]any{"name": "WebFetch"},
+		// Tool labels that are not one identifier token never show (review P0):
+		// spaces, slashes, paths, URLs, quotes, or longer than 48 bytes.
+		map[string]any{"tool_name": "Bash(cat /home/owner/.aws/credentials)"},
+		map[string]any{"tool_name": "Read /etc/shadow"},
+		map[string]any{"tool_name": "https://intranet.example/secret-path"},
+		map[string]any{"tool_name": `"quoted-SECRETNAME"`},
+		map[string]any{"tool_name": "x" + strings.Repeat("y", 48)},
+		map[string]any{"tool_name": "mcp__github__create_issue"},
 	}
 	for _, c := range []struct{ mode, result, report string }{
 		{"report", "Done: tests pass; the deploy step was denied.", "Done: tests pass; the deploy step was denied."},
@@ -168,11 +176,11 @@ func TestClaudeStreamDeniedResultKeepsReport(t *testing.T) {
 			claudeAdapterEvent(b, map[string]any{"type": "result", "session_id": "owned", "is_error": c.mode == "error", "result": c.result, "permission_denials": denials})
 			b.finish()
 			got := out.String()
-			head := needsHumanMarker + "\n" + nativeStatusPrefix + "Your Claude permission setup denied an action this request needed (denied: Bash, WebFetch); review locally before continuing"
+			head := needsHumanMarker + "\n" + nativeStatusPrefix + "Your Claude permission setup denied an action this request needed (denied: Bash, WebFetch, mcp__github__create_issue); review locally before continuing"
 			if !strings.HasPrefix(got, head) || b.failureText() != "" {
 				t.Fatalf("output %q failure %q", got, b.failureText())
 			}
-			for _, leak := range []string{"sk-SECRET", "curl", "id_ed25519", "tool_input", "toolu_", "Injected", "529"} {
+			for _, leak := range []string{"sk-SECRET", "curl", "id_ed25519", "tool_input", "toolu_", "Injected", "529", "credentials", "/etc/shadow", "intranet", "SECRETNAME", "yyyy"} {
 				if strings.Contains(got, leak) {
 					t.Fatalf("notice leaked %q: %q", leak, got)
 				}

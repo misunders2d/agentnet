@@ -104,7 +104,7 @@ internal const val NOTICE_METADATA_MAX = 32768
 internal const val NOTICE_RESTORE_CHUNK = 32
 
 // Content-free host metadata only. Go remains the unread/reminder/Review engine.
-internal data class ActivityNoticeRecord(val workspace: String, val tag: String, val metadata: String, val instance: String)
+internal data class ActivityNoticeRecord(val workspace: String, val tag: String, val metadata: String, val instance: String, val silent: Boolean = false)
 
 internal fun activityNoticeRecord(ownPackage: String, packageName: String, channel: String, id: Int,
     tag: String?, metadata: String?): ActivityNoticeRecord? = runCatching {
@@ -115,7 +115,7 @@ internal fun activityNoticeRecord(ownPackage: String, packageName: String, chann
     if (metadata == null) return@runCatching ActivityNoticeRecord(workspace, tag, "", "")
     require(metadata.toByteArray(Charsets.UTF_8).size <= NOTICE_METADATA_MAX)
     val value = JSONObject(metadata)
-    require(value.keys().asSequence().toSet().all { it in setOf("v", "workspace", "tag", "instance", "category", "ref", "reminders") })
+    require(value.keys().asSequence().toSet().all { it in setOf("v", "workspace", "tag", "instance", "category", "ref", "reminders", "silent") })
     require(value.get("v") == 1 && value.get("workspace") == workspace && value.get("tag") == tag)
     val hexID = Regex("[0-9a-f]{32}")
     val hash = Regex("[0-9a-f]{64}")
@@ -147,7 +147,9 @@ internal fun activityNoticeRecord(ownPackage: String, packageName: String, chann
         "decision", "security", "unknown" -> reminders.length() == 0
         else -> false
     })
-    ActivityNoticeRecord(workspace, tag, metadata, instance)
+    // Go writes "silent" only as true (omitempty): anything else is not ours.
+    require(!value.has("silent") || value.get("silent") == true)
+    ActivityNoticeRecord(workspace, tag, metadata, instance, value.has("silent"))
 }.getOrNull()
 
 internal fun activityRestoreChunks(records: List<ActivityNoticeRecord>, unknown: Int, known: Boolean = true): List<String> {

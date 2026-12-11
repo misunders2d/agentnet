@@ -840,6 +840,15 @@ func (a *Agent) finishAgent(ctx context.Context, j job, r *Responder, status, bo
 // message is the attention (unread, badge, alert where it arrives), so the
 // host adds no attention mark of its own (needsHumanUnread).
 func (a *Agent) finishAgentNeedsHuman(ctx context.Context, j job, r *Responder, rest string) {
+	// AgentNet's own native-wait notice (a permission denial, sign-in or
+	// input wait, an owned session) may name host tools and carry the run's
+	// final report, which can quote denied commands, paths or secrets. The
+	// owner keeps all of it here (detail, and the owner-only review notice);
+	// a chat anyone else can read gets only a fixed line.
+	if strings.HasPrefix(rest, nativeStatusPrefix) && !a.ownerOnlyConv(j.Conv) {
+		a.finishAgentNeedsHumanPrivately(ctx, j, r, strings.TrimSpace(rest))
+		return
+	}
 	// The agent's own trailers are parsed as in finishAgent (MEL-772): its
 	// emotion goes with the reply, its reaction on the asked message, and
 	// neither shows as text. A question never closes its topic.
@@ -849,6 +858,77 @@ func (a *Agent) finishAgentNeedsHuman(ctx context.Context, j job, r *Responder, 
 		text, emotion, choice = strings.TrimSpace(rest), "neutral", nil
 	}
 	rest = text // the recorded clarification is the question itself
+	a.postAgentNeedsHuman(ctx, j, r, text, rest, emotion, choice)
+}
+
+// nativeWaitChatLine is all a chat with anyone but the owner is told of a
+// native-wait notice: no tool names, no report, nothing from the host.
+const nativeWaitChatLine = nativeStatusPrefix + "this agent stopped at a native permission or input step on its owner's device. The owner must review it locally before it can continue."
+
+// finishAgentNeedsHumanPrivately posts nativeWaitChatLine while detail
+// keeps the full notice for the owner.
+func (a *Agent) finishAgentNeedsHumanPrivately(ctx context.Context, j job, r *Responder, detail string) {
+	a.postAgentNeedsHuman(ctx, j, r, nativeWaitChatLine, detail, "neutral", nil)
+}
+
+// ownerOnlyConv reports whether everyone who can read conv is this
+// installation's own person: every signed member (a DM's root members, a
+// group's effective members) is self, and every participation not ended
+// for good (an agent or a human guest) is hosted by self. Anything unknown,
+// unresolved or unreadable is not owner-only: it fails closed.
+func (a *Agent) ownerOnlyConv(conv string) bool {
+	if conv == "" {
+		return false
+	}
+	me, ok, err := a.store.selfPerson(a.Address)
+	if err != nil || !ok || me.info.Person == "" {
+		return false
+	}
+	root, _, found, err := a.store.conversation(conv)
+	if err != nil || !found {
+		return false
+	}
+	var persons []string
+	if root.Kind == protocol.ConvKindGroup {
+		packet, err := groupTurnPacketIn(a.store.db, conv)
+		if err != nil {
+			return false
+		}
+		for _, m := range packet.State.EffectiveMembers(packet.Withdrawals) {
+			persons = append(persons, m.Person)
+		}
+	} else {
+		for _, m := range root.Members {
+			persons = append(persons, m.Person)
+		}
+	}
+	if len(persons) == 0 {
+		return false
+	}
+	for _, p := range persons {
+		if p != me.info.Person {
+			return false
+		}
+	}
+	parts, err := a.Participations(conv)
+	if err != nil {
+		return false
+	}
+	for _, p := range parts {
+		if p.State == PartDeclined || p.State == PartDismissed {
+			continue
+		}
+		if p.Host.Person != me.info.Person {
+			return false
+		}
+	}
+	return true
+}
+
+// postAgentNeedsHuman sends text as the agent's needs-you chat reply and
+// records detail for the owner (they differ only for nativeWaitChatLine).
+func (a *Agent) postAgentNeedsHuman(ctx context.Context, j job, r *Responder, text, detail, emotion string, choice *reactionChoice) {
+	rest := detail
 	replyTo := editReplyTo(j)
 	topic, _ := a.outgoingTopic(j.Conv, "", replyTo)
 	selfFP := a.id.Public(a.Address).Fingerprint()
@@ -886,11 +966,11 @@ func (a *Agent) finishAgentNeedsHuman(ctx context.Context, j job, r *Responder, 
 	var hb *heldBack
 	switch {
 	case errors.As(err, &hb):
-		a.endJob(j.ID, stateNotDelivered, "not sent: "+hb.why+". The reply:\n"+text, j.nativeAttempt)
+		a.endJob(j.ID, stateNotDelivered, "not sent: "+hb.why+". The reply:\n"+rest, j.nativeAttempt)
 	case errors.Is(err, errNotOwned):
-		a.endJob(j.ID, stateCancelled, "cancelled; its reply was not sent:\n"+text, j.nativeAttempt)
+		a.endJob(j.ID, stateCancelled, "cancelled; its reply was not sent:\n"+rest, j.nativeAttempt)
 	case err != nil && res.ID == "":
-		a.endJob(j.ID, stateNotDelivered, "not sent: "+err.Error()+". The reply:\n"+text, j.nativeAttempt)
+		a.endJob(j.ID, stateNotDelivered, "not sent: "+err.Error()+". The reply:\n"+rest, j.nativeAttempt)
 	default:
 		a.Logf("%s %s: needs its asker; asked in its conversation (reply %s %s)", j.Kind, j.ID, res.ID, res.State)
 		a.noteStatus(j.ID)

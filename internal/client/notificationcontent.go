@@ -16,6 +16,9 @@ import (
 // relay or a push provider. The platform owns lock-screen privacy and consent.
 type NativeNotification struct {
 	Fragment, Title, Body string
+	// Silent: show it without sound or vibration (a catch-up burst past its
+	// first alert, claimAlertSound). Channel settings still apply otherwise.
+	Silent bool `json:"silent,omitempty"`
 	// Process-local notice identity, never preview text or a wire contract.
 	Category  string           `json:"-"`
 	ReadRef   protocol.ReadRef `json:"-"`
@@ -105,14 +108,24 @@ func notificationText(s string, limit int) string {
 }
 
 func (a *Agent) nativeNotification(fragment, id, title, body string, reminders ...NativeReminder) {
+	a.nativeNotificationSound(fragment, id, title, body, false, reminders...)
+}
+
+// nativeAlert is a new-activity alert, silent past the burst's first sound.
+func (a *Agent) nativeAlert(fragment, id string, silent bool) {
+	a.nativeNotificationSound(fragment, id, "AgentNet", "New activity", silent)
+}
+
+func (a *Agent) nativeNotificationSound(fragment, id, title, body string, silent bool, reminders ...NativeReminder) {
 	if a.nativeNotifyContent == nil {
 		if a.nativeNotify != nil {
-			a.nativeNotify(fragment)
+			a.nativeNotify(fragment) // a fragment-only host chooses its own sound
 		}
 		return
 	}
 	n := a.nativeDisplay(fragment, id, title, body, false)
 	n.Reminders = reminders
+	n.Silent = silent
 	a.nativeNotifyContent(n)
 }
 
@@ -368,6 +381,38 @@ func (a *Agent) notificationMessageDirection(n *NativeNotification, id, wantDire
 	}
 	n.Body = preview
 	return
+}
+
+// MessageShownText is one exact stored message's text as the messenger shows
+// it now (its latest edit), by its stored id, received or sent. It is "" and
+// false when the message is not held here, is a control row, its turn was
+// erased here, it was deleted, or its controls cannot be checked: a deleted
+// message's text never comes back. One indexed row and its own controls; no
+// conversation is read (reminder titles, MEL-926).
+func (a *Agent) MessageShownText(id string) (string, bool) {
+	if !protocol.ValidID(id) {
+		return "", false
+	}
+	var body, conv, lid, key, from string
+	err := a.store.db.QueryRow(`SELECT body,coalesce(conv,''),coalesce(lid,''),coalesce(verified_by,''),sender FROM inbox WHERE id=? AND ref_id IS NULL AND coalesce(sub,'')='' AND NOT `+erasedInFor("inbox"), id).
+		Scan(&body, &conv, &lid, &key, &from)
+	if errors.Is(err, sql.ErrNoRows) {
+		key, from = a.Self().Fingerprint(), a.Address
+		err = a.store.db.QueryRow(`SELECT body,coalesce(conv,''),coalesce(lid,'') FROM outbox o WHERE id=? AND o.ref_id IS NULL AND coalesce(o.sub,'')='' AND NOT `+erasedOut, id, key).
+			Scan(&body, &conv, &lid)
+	}
+	if err != nil || key == "" {
+		return "", false
+	}
+	ref := ControlRef{Conv: conv, ID: id, Fingerprint: key}
+	if conv != "" && lid != "" {
+		ref.ID = lid
+	}
+	controls, err := a.notificationControls(ref, from)
+	if err != nil || controls.Deleted {
+		return "", false
+	}
+	return controls.Shown(body), true
 }
 
 // Restrict the existing signed-control resolver to this exact message. Its

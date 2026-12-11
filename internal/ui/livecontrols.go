@@ -110,6 +110,19 @@ func (l *Live) EditMessage(x ControlAction) (string, error) {
 
 // DeleteMessage implements MessageControls.
 func (l *Live) DeleteMessage(x ControlAction) (string, error) {
+	note, _, err := l.DeleteMessageResult(x)
+	return note, err
+}
+
+// DeleteMessageResult implements QueuedDeleteResult: cancelled is true only
+// when the deletion discarded a queued send before it was stored for
+// sending, so nothing of it was ever sent.
+func (l *Live) DeleteMessageResult(x ControlAction) (note string, cancelled bool, err error) {
+	note, err = l.deleteMessage(x, &cancelled)
+	return note, cancelled, err
+}
+
+func (l *Live) deleteMessage(x ControlAction, cancelled *bool) (string, error) {
 	ref, err := l.controlRef(x)
 	if errors.Is(err, ErrNotFound) && queuedControl(x) {
 		// Not stored yet: discarded, never sent. Stored meanwhile: deleted as
@@ -117,6 +130,7 @@ func (l *Live) DeleteMessage(x ControlAction) (string, error) {
 		applied, e := l.a.DeleteQueuedSend(x.Conv, x.ID)
 		switch {
 		case e == nil && applied:
+			*cancelled = true
 			return "Deleted before sending.", nil
 		case e == nil:
 			ref, err = l.storedRef(x)
