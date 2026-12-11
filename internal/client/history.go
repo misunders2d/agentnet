@@ -769,37 +769,61 @@ type groupHistoryBatch struct {
 }
 
 func (a *Agent) groupHistoryBatchPresent(q dbq, dev identity.Public, packet GroupContext, payloads []groupDeliveryPayload) (bool, error) {
-	rows, err := q.Query(`SELECT sub,body,envelope FROM outbox WHERE conv=? AND recipient=? AND recipient_fp=? AND required_cap=? AND coalesce(pid,'')='' AND sub IN ('group-proof','group-context') AND state IN ('queued','waiting','custody','delivered','quarantined','archive_staged','archive_accepted')`, packet.State.Conv, dev.Address, dev.Fingerprint(), protocol.CapGroup)
+	if len(payloads) == 0 {
+		return true, nil
+	}
+	wantCaps := make([]string, len(payloads))
+	for i, p := range payloads {
+		capReq, err := groupCarrierRequiredCap(packet.State.Conv, p)
+		if err != nil {
+			return false, err
+		}
+		wantCaps[i] = capReq
+	}
+	rows, err := q.Query(`SELECT sub,required_cap,body,envelope FROM outbox WHERE conv=? AND recipient=? AND recipient_fp=? AND required_cap IN (?,?) AND coalesce(pid,'')='' AND sub IN ('group-proof','group-context') AND state IN ('queued','waiting','custody','delivered','quarantined','archive_staged','archive_accepted')`, packet.State.Conv, dev.Address, dev.Fingerprint(), protocol.CapGroup, protocol.CapTopicContext)
 	if err != nil {
 		return false, err
 	}
 	defer rows.Close()
 	seen := make([]bool, len(payloads))
+	remaining := len(payloads)
 	for rows.Next() {
-		var sub, body, raw string
-		if err := rows.Scan(&sub, &body, &raw); err != nil {
+		var sub, requiredCap, body, raw string
+		if err := rows.Scan(&sub, &requiredCap, &body, &raw); err != nil {
 			return false, err
 		}
 		var descriptor protocol.GroupCarrier
+		if decodeStrict([]byte(body), &descriptor) != nil || descriptor.Validate() != nil || descriptor.ToKey != dev.Fingerprint() {
+			continue
+		}
+		match := -1
+		for i, p := range payloads {
+			if !seen[i] && sub == p.sub && requiredCap == wantCaps[i] && descriptor.Seq == p.descriptor.Seq && descriptor.Hash == p.descriptor.Hash {
+				match = i
+				break
+			}
+		}
+		if match < 0 {
+			continue
+		}
 		var env envelope.Envelope
-		if decodeStrict([]byte(body), &descriptor) != nil || descriptor.Validate() != nil || descriptor.ToKey != dev.Fingerprint() || json.Unmarshal([]byte(raw), &env) != nil || env.V != envelope.Version2 || env.From != a.Address || env.To != dev.Address || env.Kind != envelope.KindMessage || len(env.Blobs) != 1 || env.VerifySig(a.Self().SignKey) != nil {
+		if json.Unmarshal([]byte(raw), &env) != nil || env.V != envelope.Version2 || env.From != a.Address || env.To != dev.Address || env.Kind != envelope.KindMessage || len(env.Blobs) != 1 || env.VerifySig(a.Self().SignKey) != nil {
 			continue
 		}
 		for i, p := range payloads {
-			if sub == p.sub && descriptor.Seq == p.descriptor.Seq && descriptor.Hash == p.descriptor.Hash {
+			if !seen[i] && sub == p.sub && requiredCap == wantCaps[i] && descriptor.Seq == p.descriptor.Seq && descriptor.Hash == p.descriptor.Hash {
 				seen[i] = true
+				remaining--
 			}
+		}
+		if remaining == 0 {
+			return true, nil
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return false, err
 	}
-	for _, ok := range seen {
-		if !ok {
-			return false, nil
-		}
-	}
-	return true, nil
+	return remaining == 0, nil
 }
 
 func (a *Agent) checkGroupHistoryBatch(q dbq, dev identity.Public, batch groupHistoryBatch) error {

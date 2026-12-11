@@ -154,5 +154,37 @@ export async function checkControlHistory({world,check,realIDB,c,root,conv,keys,
    const id=wire.newID();await source.st.write([{s:'outbox',k:id,v:{...revisions[0],id,lid:wire.newID(),...extra}}]);
   }
   check((await source.st.historyRows('outbox',{conv})).length===baseline,'aside carriers and malformed control refs never become history sources');
+  // Regression: a group carrying participation topic snapshots stores group-context
+  // with required_cap=tpc1. groupHistoryCarriers must recognize that carrier once
+  // queued and refuse a downgraded grp1-only context.
+  {
+   const pid=wire.newID(),topic=wire.newID(),cur=(await source.e.groupCurrent(conv)).state,adHash=await wire.groupAdmissionHash(wire.groupMember(cur,roster.person).admission);
+   const author={person:roster.person,roster:await wire.rosterHash(next),address,fingerprint:source.e.fp,group_admission:adHash};
+   const inv=await wire.signEvent(keys,{conv,pid,type:'invite',ts:1700000100,author,host:{person:roster.person,address,fingerprint:source.e.fp},audience:'room',topic,grant:[{lid:original.lid,fingerprint:source.e.fp}],snapshots:[{lid:original.lid,fingerprint:source.e.fp,hash:'a'.repeat(64)}],group:{seq:cur.seq,hash:await wire.groupStateHash(cur),host_role:'member',host_admission:adHash}});
+   const acc=await wire.signEvent(keys,{conv,pid,type:'accept',prev:await wire.eventHash(inv),ts:1700000101,author});
+   await source.st.write([{s:'inbox',k:wire.newID(),v:{id:wire.newID(),conv,pid,sub:'event',from:address,fp:source.e.fp,at:1700000100000,body:wire.eventJSON(inv)}},{s:'inbox',k:wire.newID(),v:{id:wire.newID(),conv,pid,sub:'event',from:address,fp:source.e.fp,at:1700000101000,body:wire.eventJSON(acc)}}]);
+   const dev={address:phoneAddress,fingerprint:phoneFP},rec=await source.e.groupRecord(conv);
+   const first=await source.e.groupHistoryCarriers(rec,dev,[]);
+   const ctxCopy=first.find(r=>r.sub===wire.SubGroupContext);
+   check(!!ctxCopy&&ctxCopy.required_cap===wire.CapTopicContext,'topic-snapshot group-context requires tpc1');
+   await source.st.write(first.map(r=>({s:'outbox',k:r.id,v:r})));
+   const proofCopy=(await source.st.all('outbox')).find(r=>r.conv===conv&&r.to===phoneAddress&&r.sub===wire.SubGroupProof);
+   check(!!proofCopy&&proofCopy.required_cap===wire.CapGroup,'topic-snapshot group-proof keeps grp1');
+   check((await source.e.groupHistoryCarriers(rec,dev,[])).length===0,'groupHistoryCarriers recognizes existing tpc1 group-context without re-sealing');
+   // Archive expiry on a mixed-cap manifest must preserve each group carrier's exact required_cap.
+   const chunkID=wire.newID(),pair=[proofCopy,ctxCopy];
+   await source.st.write([
+    ...pair.map(r=>({s:'outbox',k:r.id,v:{...r,state:'archive_staged',archive_chunk:chunkID}})),
+    {s:'kv',k:'history-archive/out/'+chunkID,v:{id:chunkID,to:phoneAddress,recipient_fp:phoneFP,state:'queued',required_cap:wire.CapTopicContext+'+'+wire.CapProactiveAgent,children:pair.map(r=>r.id)}}
+   ]);
+   await source.e.archives().receipt({id:chunkID,state:'expired'});
+   const afterProof=await source.st.get('outbox',proofCopy.id),afterCtx=await source.st.get('outbox',ctxCopy.id);
+   check(afterProof.state==='archive_staged'&&afterProof.required_cap===wire.CapGroup,'expired compound archive preserves group-proof grp1 cap');
+   check(afterCtx.state==='archive_staged'&&afterCtx.required_cap===wire.CapTopicContext,'expired compound archive preserves group-context tpc1 cap');
+   check((await source.e.groupHistoryCarriers(rec,dev,[])).length===0,'groupHistoryCarriers still dedups carriers after compound archive expiry');
+   await source.st.write([{s:'outbox',k:ctxCopy.id,v:{...afterCtx,required_cap:wire.CapGroup}}]);
+   const downgraded=await source.e.groupHistoryCarriers(rec,dev,[]);
+   check(downgraded.some(r=>r.sub===wire.SubGroupContext&&r.required_cap===wire.CapTopicContext),'downgraded grp1 group-context never satisfies tpc1 requirement');
+  }
  } finally {await source.close();await target.close();}
 }
