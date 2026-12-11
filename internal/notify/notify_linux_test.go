@@ -42,6 +42,25 @@ func TestNotifySendArgs(t *testing.T) {
 	}
 }
 
+// ShowSilent sends the same silent, replacing notification as Show.
+func TestNotifySendSilentArgs(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "args")
+	script := "#!/bin/sh\nfor a in \"$@\"; do printf '%s|' \"$a\" >> " + log + "; done\necho >> " + log + "\necho 42\n"
+	os.WriteFile(filepath.Join(dir, "notify-send"), []byte(script), 0o700)
+	t.Setenv("PATH", dir)
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+	lastID = ""
+	t.Cleanup(func() { lastID = "" })
+	if err := ShowSilent("AgentNet", "quiet", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(log)
+	if got := strings.TrimSpace(string(data)); got != "--app-name=AgentNet|--hint=boolean:suppress-sound:true|--print-id|AgentNet|quiet|" {
+		t.Fatalf("notify-send call: %s", got)
+	}
+}
+
 // clickStub is a notify-send that prints an id, then waits; writing
 // "click" to $STUB_DIR/trigger-<pid> makes it print the default action.
 // It records its pid and whether it is still alive.

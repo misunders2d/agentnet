@@ -63,6 +63,7 @@ type agyACPBridge struct {
 	answerTooLarge             bool
 	oversizeFrame              bool
 	denied, waiting, auth, bad bool
+	deniedActions              []string // denied tool kinds only: never a title or raw input
 	failure                    string
 	answering                  bool
 	said                       int  // answer text bytes read this request
@@ -517,8 +518,14 @@ func (b *agyACPBridge) requestLocked(id json.RawMessage, method string, params j
 				OptionID string `json:"optionId"`
 				Kind     string `json:"kind"`
 			} `json:"options"`
+			// Only the tool's kind is read: its title and raw input can
+			// hold shell commands, paths or secrets.
+			ToolCall struct {
+				Kind string `json:"kind"`
+			} `json:"toolCall"`
 		}
 		_ = json.Unmarshal(params, &p)
+		b.deniedActions = appendDeniedName(b.deniedActions, p.ToolCall.Kind)
 		outcome := map[string]string{"outcome": "cancelled"}
 		for _, o := range p.Options {
 			if o.Kind == "reject_once" && o.OptionID != "" {
@@ -755,7 +762,7 @@ func (b *agyACPBridge) promptResponseLocked(id int64, result json.RawMessage, e 
 			}
 			b.run.Reset()
 			b.answer, b.answering, b.answerTooLarge = "", false, false
-			b.denied, b.waiting = false, false
+			b.denied, b.waiting, b.deniedActions = false, false, nil
 			return
 		}
 		// A newer prompt answered before an older one: keep what it said
@@ -857,7 +864,7 @@ func (b *agyACPBridge) outcome() (s agyStream, failure string, auth bool) {
 	if b.failure != "" && !b.bad {
 		return agyStream{}, b.failure, false
 	}
-	s = agyStream{conversation: b.session, complete: b.complete, damaged: b.bad, denied: b.denied,
+	s = agyStream{conversation: b.session, complete: b.complete, damaged: b.bad, denied: b.denied, deniedActions: slices.Clone(b.deniedActions),
 		response: b.answer, answerTooLarge: b.answerTooLarge, oversizeFrame: b.oversizeFrame}
 	switch {
 	case b.waiting:
