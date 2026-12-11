@@ -396,6 +396,7 @@ func (a *Agent) prepareScheduled(in ScheduledSendInput, keep []ScheduledFile) (S
 	}
 	return s, nil
 }
+
 // acceptedTopic is outgoingTopic for a draft being accepted: an immediate
 // reply to an earlier accepted message not stored yet (queuedParent) is
 // placed where that message is, as it will be once stored (replyTopic).
