@@ -116,6 +116,7 @@ type request struct {
 	onClick     func()
 	audio       notificationSound
 	preview     bool
+	silent      bool // no sound at all: neither the system's nor AgentNet's
 	close       bool
 	done        chan error
 }
@@ -151,6 +152,12 @@ func ShowAction(title, body string, argv []string, onClick func()) error {
 
 func ShowWithSound(title, body string, argv []string, onClick func(), wave []byte, respectDND bool) error {
 	return send(request{title: title, body: body, onClick: onClick, audio: notificationSound{wave: wave, respectDND: respectDND}})
+}
+
+// ShowSilent is ShowAction without any sound: the balloon asks for none,
+// and it leaves a sound queued by an earlier notification to play.
+func ShowSilent(title, body string, argv []string, onClick func()) error {
+	return send(request{title: title, body: body, onClick: onClick, silent: true})
 }
 
 func PreviewSound(wave []byte) error {
@@ -283,10 +290,14 @@ func handle(wnd uintptr, r request) error {
 	}
 	// Windows may suppress or refuse the banner. AgentNet-owned audio is a
 	// separate action, queued once outside the shell's icon retry.
-	pending = r.audio
-	if !queued && len(pending.wave) != 0 {
-		posted, _, _ := procPostMessage.Call(wnd, msgSound, 0, 0)
-		queued = posted != 0
+	// A silent notification keeps a sound still queued by the one it
+	// replaces: throttling a burst to one sound must not drop that one.
+	if !r.silent {
+		pending = r.audio
+		if !queued && len(pending.wave) != 0 {
+			posted, _, _ := procPostMessage.Call(wnd, msgSound, 0, 0)
+			queued = posted != 0
+		}
 	}
 	// A new identity for this notification (ids advance even when it fails
 	// to show); once they are used up, it shows without a click action on
@@ -304,7 +315,7 @@ func handle(wnd uintptr, r request) error {
 	ok := false
 	for attempt := 0; attempt < 2 && !ok; attempt++ { // a second try re-adds a lost icon (e.g. Explorer restarted)
 		shellNotify(nimDelete, &notifyIconData{Wnd: wnd, ID: uint32(id)})
-		ok = addIcon(wnd, id) && balloon(wnd, id, r.title, r.body, len(r.audio.wave) != 0)
+		ok = addIcon(wnd, id) && balloon(wnd, id, r.title, r.body, r.balloonSilent())
 	}
 	if !ok {
 		shellNotify(nimDelete, &notifyIconData{Wnd: wnd, ID: uint32(id)})
@@ -314,6 +325,10 @@ func handle(wnd uintptr, r request) error {
 	clicks.set(click, onClick)
 	return nil
 }
+
+// balloonSilent: the balloon asks the Shell for no sound when the request
+// is silent or AgentNet plays its own sound for it.
+func (r request) balloonSilent() bool { return r.silent || len(r.audio.wave) != 0 }
 
 // addIcon adds the icon, with its callback message, without a balloon and
 // then selects NOTIFYICON_VERSION_4, which must follow every successful

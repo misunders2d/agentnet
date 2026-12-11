@@ -25,15 +25,56 @@ func (l *Live) reminders() ([]ReminderView, error) {
 	return out, nil
 }
 
+// ReminderHistoryView is one ended reminder (MEL-926): what it was on and
+// how and when it ended on this device. It changes nothing and grants
+// nothing; reminders stay private to the person.
+type ReminderHistoryView struct {
+	Message string    `json:"message"`
+	Conv    string    `json:"conv,omitempty"` // its DM; "" for a device conversation
+	From    string    `json:"from"`
+	Title   string    `json:"title"` // the message's first line ("" if no longer held)
+	Due     time.Time `json:"due"`
+	State   string    `json:"state"` // done or cancelled
+	Ended   time.Time `json:"ended"` // when it ended here, or its ending synced here
+}
+
+// reminderHistory is the ended reminders, most recently ended first, at
+// most limit (the client's default and cap apply). Each conversation is
+// read once however many of its reminders are listed.
+func (l *Live) reminderHistory(limit int) ([]ReminderHistoryView, error) {
+	rs, err := l.a.ReminderHistory(limit)
+	if err != nil {
+		return nil, err
+	}
+	convs := map[string][]client.ConvMessage{}
+	out := make([]ReminderHistoryView, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, ReminderHistoryView{Message: r.Message, Conv: r.Conv, From: r.From, Title: l.firstLineIn(r, convs),
+			Due: time.Unix(r.Due, 0), State: r.State, Ended: time.Unix(r.Updated, 0)})
+	}
+	return out, nil
+}
+
 // firstLineOf finds the reminded message's first line ("" if it is not held).
-func (l *Live) firstLineOf(r client.Reminder) string {
+func (l *Live) firstLineOf(r client.Reminder) string { return l.firstLineIn(r, nil) }
+
+// firstLineIn is firstLineOf reading each conversation at most once into
+// convs (nil: no cache).
+func (l *Live) firstLineIn(r client.Reminder, convs map[string][]client.ConvMessage) string {
 	if r.Conv != "" {
-		msgs, err := l.a.ConversationMessages(r.Conv)
-		if err == nil {
-			for _, m := range msgs {
-				if m.ID == r.Message {
-					return firstLine(client.MaskSpoilers(m.Body))
-				}
+		msgs, ok := convs[r.Conv]
+		if !ok {
+			var err error
+			if msgs, err = l.a.ConversationMessages(r.Conv); err != nil {
+				msgs = nil
+			}
+			if convs != nil {
+				convs[r.Conv] = msgs
+			}
+		}
+		for _, m := range msgs {
+			if m.ID == r.Message {
+				return firstLine(client.MaskSpoilers(m.Body))
 			}
 		}
 		return ""

@@ -463,7 +463,11 @@ func (b *claudeStreamBridge) event(raw []byte) {
 			b.failLocked("Claude reported a result for another session; no answer was used")
 			return
 		case len(e.Denials) > 0:
-			b.humanLocked("Your Claude permission setup denied an action this request needed; review locally before continuing")
+			report := e.Result
+			if e.IsError {
+				report = "" // an error's text is not the run's report
+			}
+			b.humanLocked(claudeDenialNotice(e.Denials, report))
 			return
 		case e.IsError:
 			why := "Claude reported an error"
@@ -617,4 +621,73 @@ func claudeEventName(typ, subtype string) string {
 		return "protocol"
 	}
 	return name
+}
+
+// claudeDenialNotice is the needs-you text for a result Claude ended with
+// permission denials: AgentNet's own notice naming only the denied tools
+// (never their input, commands or paths), then Claude's final report, if
+// any, so the owner sees what was done before the denial.
+func claudeDenialNotice(denials []json.RawMessage, result string) string {
+	var names []string
+	for _, raw := range denials {
+		var d struct {
+			Tool string `json:"tool_name"`
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(raw, &d) != nil {
+			continue
+		}
+		if d.Tool == "" {
+			d.Tool = d.Name
+		}
+		names = appendDeniedName(names, d.Tool)
+	}
+	why := "Your Claude permission setup denied an action this request needed"
+	if len(names) > 0 {
+		why += " (denied: " + strings.Join(names, ", ") + ")"
+	}
+	why += "; review locally before continuing"
+	// A report near the run-output safeguard is left out so the notice
+	// itself can never make the run "too large" instead of needs-you.
+	if report := deniedRunReport(result); report != "" && len(report) < maxAnswerBytes-(4<<10) {
+		why += "\n\n" + report
+	}
+	return why
+}
+
+// Bounds on the denied tool names a needs-you notice lists.
+const (
+	deniedNameMax  = 64
+	deniedNamesMax = 6
+)
+
+// appendDeniedName adds one denied tool or action name to names: printable
+// ASCII only, at most deniedNameMax bytes, no repeats, at most
+// deniedNamesMax names. Anything else is dropped, never quoted.
+func appendDeniedName(names []string, name string) []string {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > deniedNameMax || len(names) >= deniedNamesMax {
+		return names
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] < 0x20 || name[i] > 0x7e {
+			return names
+		}
+	}
+	if slices.Contains(names, name) {
+		return names
+	}
+	return append(names, name)
+}
+
+// deniedRunReport is a denied run's own final text for its needs-you
+// notice, without a leading needs-you marker the harness already wrote.
+func deniedRunReport(out string) string {
+	if strings.TrimSpace(out) == "" {
+		return ""
+	}
+	if kind, rest := outcomeOf(out); kind == outcomeNeedsHuman {
+		return rest
+	}
+	return strings.TrimSpace(out)
 }

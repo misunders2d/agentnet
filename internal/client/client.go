@@ -134,6 +134,7 @@ type Agent struct {
 	sound desktopSound
 
 	notify       func(title, body string, argv []string, onClick func()) error // desktop notification; argv and onClick may be nil
+	notifySilent func(title, body string, argv []string, onClick func()) error // the same without sound; nil: notify (tests replace notify alone)
 	notifyTried  map[string]bool                                               // review items a notification was attempted for, this run
 	reviewTried  map[string]bool                                               // review items a review notice was attempted for, this run
 	reviewGen    string                                                        // review_to_gen those attempts were made under
@@ -141,6 +142,12 @@ type Agent struct {
 	reviewAgain  reviewAgain                                                   // operator devices skipped as not reading reports yet, looked at again after a member list event (reviewnotice.go)
 	releaseMu    sync.Mutex                                                    // concurrent runs may notify release
 	releaseTried string                                                        // release a notification was attempted for, this run
+
+	// Desktop alert sound throttling (alerts.go claimAlertSound): in memory
+	// only, so a restart may sound once more.
+	alertSoundMu   sync.Mutex
+	lastAlertSound time.Time
+	lastChatSound  map[string]time.Time
 
 	exe       string                       // the daemon's program file as started (RunOptions.Executable)
 	canSwitch func() (ok bool, why string) // RunOptions.CanSwitch
@@ -316,6 +323,9 @@ func openAgent(home string, id *identity.Identity, st *store) (*Agent, error) {
 	},
 		changes: newChangeFeed(), alertWake: make(chan struct{}, 1), statusWake: make(chan struct{}, 1), networkWake: make(chan struct{}, 1)}
 	a.notify = a.desktopNotify
+	if os.Getenv("AGENTNET_NOTIFY") != "off" {
+		a.notifySilent = a.desktopNotifySilent
+	}
 	st.onChange = a.changes.bumpStored
 	st.onJobReady = func() { a.wakeWorkerNow(); a.notifyOwnWork() }
 	var hubURL, cert string
@@ -568,6 +578,15 @@ func (a *Agent) desktopNotify(title, body string, argv []string, onClick func())
 		}
 	}
 	return notify.ShowAction(title, body, argv, onClick)
+}
+
+// desktopNotifySilent is desktopNotify without any sound, for an alert
+// within a burst that already sounded (alerts.go claimAlertSound).
+func (a *Agent) desktopNotifySilent(title, body string, argv []string, onClick func()) error {
+	if os.Getenv("AGENTNET_NOTIFY") == "off" {
+		return errors.New("turned off by AGENTNET_NOTIFY=off")
+	}
+	return notify.ShowSilent(title, body, argv, onClick)
 }
 
 // Send is SendMessage for the common case.

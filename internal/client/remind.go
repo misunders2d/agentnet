@@ -50,6 +50,9 @@ type Reminder struct {
 	Alerted bool   `json:"alerted"` // attention was asked for at its current time
 	// Revision is the existing local rev/notified_rev generation, not sync authority.
 	Revision int64 `json:"-"`
+	// Updated is when this device last changed it (unix seconds): for an
+	// ended reminder, when it ended here or its ending synced here.
+	Updated int64 `json:"updated,omitempty"`
 }
 
 // ErrNoReminder means there is no pending reminder on that message.
@@ -189,11 +192,11 @@ func replyEndsReminder(tx *sql.Tx, conv, replyTo, status string) error {
 	return err
 }
 
-const reminderCols = `r.message, coalesce(r.conv, ''), coalesce(i.sender, CASE WHEN o.id IS NOT NULL THEN ? END, ''), r.due_at, r.state, r.notified_rev = r.rev, r.rev`
+const reminderCols = `r.message, coalesce(r.conv, ''), coalesce(i.sender, CASE WHEN o.id IS NOT NULL THEN ? END, ''), r.due_at, r.state, r.notified_rev = r.rev, r.rev, r.updated_at`
 
 func scanReminder(row interface{ Scan(...any) error }, now time.Time) (Reminder, error) {
 	var r Reminder
-	err := row.Scan(&r.Message, &r.Conv, &r.From, &r.Due, &r.State, &r.Alerted, &r.Revision)
+	err := row.Scan(&r.Message, &r.Conv, &r.From, &r.Due, &r.State, &r.Alerted, &r.Revision, &r.Updated)
 	r.Overdue = r.State == ReminderPending && r.Due <= now.Unix()
 	return r, err
 }
@@ -220,6 +223,41 @@ func (a *Agent) Reminders(all bool) ([]Reminder, error) {
 	}
 	rows, err := a.store.db.Query(`SELECT `+reminderCols+` FROM reminders r LEFT JOIN inbox i ON i.id = r.message LEFT JOIN outbox o ON o.id = r.message
 		WHERE ? OR r.state = ? ORDER BY r.due_at, r.message`, a.Address, all, ReminderPending)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	now := time.Now()
+	out := []Reminder{}
+	for rows.Next() {
+		r, err := scanReminder(rows, now)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// Bounds of ReminderHistory.
+const (
+	reminderHistoryDefault = 50
+	reminderHistoryMax     = 200
+)
+
+// ReminderHistory lists ended reminders (done or cancelled), most recently
+// ended first, at most limit (<= 0: reminderHistoryDefault; capped at
+// reminderHistoryMax). Pending reminders are Reminders(false).
+func (a *Agent) ReminderHistory(limit int) ([]Reminder, error) {
+	if limit <= 0 {
+		limit = reminderHistoryDefault
+	}
+	limit = min(limit, reminderHistoryMax)
+	if err := a.reconcileReminders(); err != nil {
+		return nil, err
+	}
+	rows, err := a.store.db.Query(`SELECT `+reminderCols+` FROM reminders r LEFT JOIN inbox i ON i.id = r.message LEFT JOIN outbox o ON o.id = r.message
+		WHERE r.state IN (?, ?) ORDER BY r.updated_at DESC, r.message ASC LIMIT ?`, a.Address, ReminderDone, ReminderCancelled, limit)
 	if err != nil {
 		return nil, err
 	}

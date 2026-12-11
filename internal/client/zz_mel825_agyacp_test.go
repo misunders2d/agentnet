@@ -134,7 +134,7 @@ func TestAgyACPProcessHelper(t *testing.T) {
 				// A denied permission in the request, then the correction takes
 				// the turn over and answers cleanly.
 				enc.Encode(map[string]any{"jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": map[string]any{"sessionId": session,
-					"toolCall": map[string]any{"toolCallId": "t1", "title": "rm -rf build"}, "options": []map[string]string{
+					"toolCall": map[string]any{"toolCallId": "t1", "title": "rm -rf build", "kind": "execute"}, "options": []map[string]string{
 						{"optionId": "no", "name": "Deny", "kind": "reject_once"}}}})
 				if answer := next(); answer["id"] != float64(0) {
 					os.Exit(5)
@@ -197,9 +197,21 @@ func TestAgyACPProcessHelper(t *testing.T) {
 				}
 			case "permission":
 				enc.Encode(map[string]any{"jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": map[string]any{"sessionId": session,
-					"toolCall": map[string]any{"toolCallId": "t1", "title": "rm -rf build"}, "options": []map[string]string{
+					"toolCall": map[string]any{"toolCallId": "t1", "title": "rm -rf build", "kind": "execute", "rawInput": map[string]string{"command": "curl -H sk-SECRET"}}, "options": []map[string]string{
 						{"optionId": "always", "name": "Always allow", "kind": "allow_always"}, {"optionId": "once", "name": "Allow", "kind": "allow_once"},
 						{"optionId": "never", "name": "Always deny", "kind": "reject_always"}, {"optionId": "no", "name": "Deny", "kind": "reject_once"}}}})
+				if answer := next(); answer["id"] != float64(0) {
+					os.Exit(5)
+				}
+				chunk("an answer written after a denied action")
+				reply(first, map[string]any{"stopReason": "end_turn"})
+			case "permission-kindless":
+				// A permission request naming only its tool call: the kind
+				// comes from that call's earlier tool_call update.
+				toolCall()
+				enc.Encode(map[string]any{"jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": map[string]any{"sessionId": session,
+					"toolCall": map[string]any{"toolCallId": "t1", "title": "curl sk-SECRET"}, "options": []map[string]string{
+						{"optionId": "no", "name": "Deny", "kind": "reject_once"}}}})
 				if answer := next(); answer["id"] != float64(0) {
 					os.Exit(5)
 				}
@@ -632,6 +644,7 @@ func agyACPBridgeCases(t *testing.T) {
 		{mode: "refuse", steer: steerUnsupported, answer: "Answer for: the original request"},
 		{mode: "crash", steer: steerUnknown},
 		{mode: "permission", attention: "could not obtain a native tool approval"},
+		{mode: "permission-kindless", attention: "could not obtain a native tool approval (denied: fetch)"},
 		// A correction agy took then failed: the request needs the owner's
 		// sign-in, never "done" with the partial text.
 		{mode: "steer-auth", steer: steerAccepted, attention: "requires sign-in"},
@@ -723,8 +736,24 @@ func agyACPBridgeCases(t *testing.T) {
 			body, status, attention := out.result(runErr, d)
 			switch {
 			case tc.attention != "":
-				if !strings.Contains(attention, tc.attention) || body != "" {
-					t.Fatalf("attention %q body %q, want %q", attention, body, tc.attention)
+				if !strings.Contains(attention, tc.attention) || body != "" || status == envelope.StatusDone {
+					t.Fatalf("attention %q body %q status %s, want %q", attention, body, status, tc.attention)
+				}
+				if tc.mode == "permission-kindless" && (!strings.HasSuffix(attention, "\n\nan answer written after a denied action") || strings.Contains(attention, "sk-SECRET")) {
+					t.Fatalf("kindless permission attention %q", attention)
+				}
+				if tc.mode == "permission" {
+					// The denied tool's kind and the run's final report are
+					// kept; its title and raw input never are (v0.11.28 Bug A).
+					if !strings.HasPrefix(attention, nativeStatusPrefix) || !strings.Contains(attention, "(denied: execute)") ||
+						!strings.HasSuffix(attention, "\n\nan answer written after a denied action") {
+						t.Fatalf("permission attention %q", attention)
+					}
+					for _, leak := range []string{"rm -rf", "build", "sk-SECRET", "curl"} {
+						if strings.Contains(attention, leak) {
+							t.Fatalf("attention leaked %q: %q", leak, attention)
+						}
+					}
 				}
 			case tc.mode == "crash":
 				if status != envelope.StatusFailed || out.complete {
@@ -733,6 +762,9 @@ func agyACPBridgeCases(t *testing.T) {
 			default:
 				if status != envelope.StatusDone || body != tc.answer || !validAgyConversation(out.conversation) {
 					t.Fatalf("answer %q %q (conversation %q), want %q", status, body, out.conversation, tc.answer)
+				}
+				if len(out.deniedActions) != 0 {
+					t.Fatalf("a denial before the handover was kept: %q", out.deniedActions)
 				}
 			}
 			if tc.mode == "permission" {
@@ -967,6 +999,12 @@ func agyACPNeedsOwner(t *testing.T) {
 			want := map[string]string{"permission": "Antigravity could not obtain a native tool approval", "auth": "Antigravity requires sign-in"}[mode]
 			if !strings.Contains(detail, want) {
 				t.Fatalf("needs-you detail %q, want %q", detail, want)
+			}
+			// Through the worker the owner still sees the denied kind and the
+			// run's final report, never the tool's title or input (Bug A).
+			if mode == "permission" && (!strings.Contains(detail, "(denied: execute)") || !strings.HasSuffix(detail, "\n\nan answer written after a denied action") ||
+				strings.Contains(detail, "rm -rf") || strings.Contains(detail, "sk-SECRET")) {
+				t.Fatalf("permission detail %q", detail)
 			}
 			time.Sleep(300 * time.Millisecond)
 			if _, ok := findReply(w.alice, q.ID); ok {

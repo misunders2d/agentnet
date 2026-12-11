@@ -42,7 +42,8 @@ type agyStream struct {
 	line                     []byte
 	skipping, damaged        bool
 	oversizeFrame            bool
-	denied                   bool // the result lists actions agy auto-denied
+	denied                   bool     // the result lists actions agy auto-denied
+	deniedActions            []string // their bounded, sanitized names only (appendDeniedName)
 	conversation, expected   string
 	complete                 bool
 	answerTooLarge           bool // ACP accumulates text across multiple JSON records
@@ -148,6 +149,19 @@ func (s *agyStream) flush() {
 		// Only a result that is this turn's counts.
 		if d := bytes.TrimSpace(ev.Result.Denied); !s.damaged && len(d) > 0 && !bytes.Equal(d, []byte("null")) && !bytes.Equal(d, []byte("[]")) && !bytes.Equal(d, []byte("{}")) {
 			s.denied = true
+			var actions []struct {
+				Action  string `json:"action"`
+				Display string `json:"display_name"`
+			}
+			if json.Unmarshal(d, &actions) == nil {
+				for _, a := range actions {
+					name := a.Display
+					if strings.TrimSpace(name) == "" {
+						name = a.Action
+					}
+					s.deniedActions = appendDeniedName(s.deniedActions, name)
+				}
+			}
 		}
 	}
 }
@@ -298,7 +312,19 @@ func (s *agyStream) result(runErr error, d *agyDiagnostics) (body, status, atten
 	detail := strings.ToLower(s.detail)
 	switch {
 	case d.permission || s.denied && !s.damaged:
-		return "", status, nativeStatusPrefix + "Antigravity could not obtain a native tool approval. Review the request in your native setup; AgentNet did not change permissions or retry it."
+		why := nativeStatusPrefix + "Antigravity could not obtain a native tool approval"
+		if len(s.deniedActions) > 0 && !s.damaged {
+			why += " (denied: " + strings.Join(s.deniedActions, ", ") + ")"
+		}
+		why += ". Review the request in your native setup; AgentNet did not change permissions or retry it."
+		// The run's own final report, only where it would otherwise have
+		// been the verified answer: never a damaged, partial or failed run's.
+		if s.complete && !s.damaged && !s.answerTooLarge && !s.oversizeFrame && s.status == "SUCCESS" && runErr == nil && !d.failed {
+			if report := deniedRunReport(s.response); report != "" {
+				why += "\n\n" + report
+			}
+		}
+		return "", status, why
 	case d.auth || s.complete && !s.damaged && (strings.Contains(detail, "authentication required") || strings.Contains(detail, "unauthenticated")):
 		return "", status, nativeStatusPrefix + "Antigravity requires sign-in. Open agy in its configured directory and sign in, then explicitly retry this request."
 	case s.status == "WAITING" && s.complete && !s.damaged:
