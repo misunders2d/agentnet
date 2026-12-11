@@ -63,7 +63,8 @@ type agyACPBridge struct {
 	answerTooLarge             bool
 	oversizeFrame              bool
 	denied, waiting, auth, bad bool
-	deniedActions              []string // denied tool kinds only: never a title or raw input
+	deniedActions              []string          // denied tool kinds only: never a title or raw input
+	toolKinds                  map[string]string // this request's tool call ids → their ACP kind, for a permission request that omits it
 	failure                    string
 	answering                  bool
 	said                       int  // answer text bytes read this request
@@ -521,11 +522,16 @@ func (b *agyACPBridge) requestLocked(id json.RawMessage, method string, params j
 			// Only the tool's kind is read: its title and raw input can
 			// hold shell commands, paths or secrets.
 			ToolCall struct {
-				Kind string `json:"kind"`
+				ID   json.RawMessage `json:"toolCallId"`
+				Kind string          `json:"kind"`
 			} `json:"toolCall"`
 		}
 		_ = json.Unmarshal(params, &p)
-		b.deniedActions = appendDeniedName(b.deniedActions, p.ToolCall.Kind)
+		kind := p.ToolCall.Kind
+		if kind == "" {
+			kind = b.toolKinds[optionalString(p.ToolCall.ID)]
+		}
+		b.deniedActions = appendDeniedName(b.deniedActions, kind)
 		outcome := map[string]string{"outcome": "cancelled"}
 		for _, o := range p.Options {
 			if o.Kind == "reject_once" && o.OptionID != "" {
@@ -576,6 +582,12 @@ func (b *agyACPBridge) updateLocked(raw json.RawMessage) {
 		// Text before a tool call is commentary; the answer is the last text.
 		b.keepRunLocked()
 		emitNativeActivity(b.onActivity, acpToolActivity(p.Update.Tool))
+		if id := optionalString(p.Update.ID); id != "" && p.Update.Tool != "" && len(b.toolKinds) < 256 {
+			if b.toolKinds == nil {
+				b.toolKinds = map[string]string{}
+			}
+			b.toolKinds[id] = p.Update.Tool
+		}
 		b.steps.start(b.onStep, optionalString(p.Update.ID), acpStepText(p.Update.Tool, optionalString(p.Update.Title), p.Update.Input))
 	case "tool_call_update":
 		switch optionalString(p.Update.Status) {

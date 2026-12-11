@@ -647,7 +647,9 @@ func claudeDenialNotice(denials []json.RawMessage, result string) string {
 		why += " (denied: " + strings.Join(names, ", ") + ")"
 	}
 	why += "; review locally before continuing"
-	if report := deniedRunReport(result); report != "" {
+	// A report near the run-output safeguard is left out so the notice
+	// itself can never make the run "too large" instead of needs-you.
+	if report := deniedRunReport(result); report != "" && len(report) < maxAnswerBytes-(4<<10) {
 		why += "\n\n" + report
 	}
 	return why

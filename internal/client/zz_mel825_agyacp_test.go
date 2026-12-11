@@ -205,6 +205,18 @@ func TestAgyACPProcessHelper(t *testing.T) {
 				}
 				chunk("an answer written after a denied action")
 				reply(first, map[string]any{"stopReason": "end_turn"})
+			case "permission-kindless":
+				// A permission request naming only its tool call: the kind
+				// comes from that call's earlier tool_call update.
+				toolCall()
+				enc.Encode(map[string]any{"jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": map[string]any{"sessionId": session,
+					"toolCall": map[string]any{"toolCallId": "t1", "title": "curl sk-SECRET"}, "options": []map[string]string{
+						{"optionId": "no", "name": "Deny", "kind": "reject_once"}}}})
+				if answer := next(); answer["id"] != float64(0) {
+					os.Exit(5)
+				}
+				chunk("an answer written after a denied action")
+				reply(first, map[string]any{"stopReason": "end_turn"})
 			case "warm files":
 				blocks := m["params"].(map[string]any)["prompt"].([]any)
 				text := blocks[0].(map[string]any)["text"].(string)
@@ -632,6 +644,7 @@ func agyACPBridgeCases(t *testing.T) {
 		{mode: "refuse", steer: steerUnsupported, answer: "Answer for: the original request"},
 		{mode: "crash", steer: steerUnknown},
 		{mode: "permission", attention: "could not obtain a native tool approval"},
+		{mode: "permission-kindless", attention: "could not obtain a native tool approval (denied: fetch)"},
 		// A correction agy took then failed: the request needs the owner's
 		// sign-in, never "done" with the partial text.
 		{mode: "steer-auth", steer: steerAccepted, attention: "requires sign-in"},
@@ -725,6 +738,9 @@ func agyACPBridgeCases(t *testing.T) {
 			case tc.attention != "":
 				if !strings.Contains(attention, tc.attention) || body != "" || status == envelope.StatusDone {
 					t.Fatalf("attention %q body %q status %s, want %q", attention, body, status, tc.attention)
+				}
+				if tc.mode == "permission-kindless" && (!strings.HasSuffix(attention, "\n\nan answer written after a denied action") || strings.Contains(attention, "sk-SECRET")) {
+					t.Fatalf("kindless permission attention %q", attention)
 				}
 				if tc.mode == "permission" {
 					// The denied tool's kind and the run's final report are
@@ -983,6 +999,12 @@ func agyACPNeedsOwner(t *testing.T) {
 			want := map[string]string{"permission": "Antigravity could not obtain a native tool approval", "auth": "Antigravity requires sign-in"}[mode]
 			if !strings.Contains(detail, want) {
 				t.Fatalf("needs-you detail %q, want %q", detail, want)
+			}
+			// Through the worker the owner still sees the denied kind and the
+			// run's final report, never the tool's title or input (Bug A).
+			if mode == "permission" && (!strings.Contains(detail, "(denied: execute)") || !strings.HasSuffix(detail, "\n\nan answer written after a denied action") ||
+				strings.Contains(detail, "rm -rf") || strings.Contains(detail, "sk-SECRET")) {
+				t.Fatalf("permission detail %q", detail)
 			}
 			time.Sleep(300 * time.Millisecond)
 			if _, ok := findReply(w.alice, q.ID); ok {
