@@ -39,54 +39,30 @@ type ReminderHistoryView struct {
 }
 
 // reminderHistory is the ended reminders, most recently ended first, at
-// most limit (the client's default and cap apply). Each conversation is
-// read once however many of its reminders are listed.
+// most limit (the client's default and cap apply). Each title is one exact
+// indexed lookup (firstLineOf), never a conversation read.
 func (l *Live) reminderHistory(limit int) ([]ReminderHistoryView, error) {
 	rs, err := l.a.ReminderHistory(limit)
 	if err != nil {
 		return nil, err
 	}
-	convs := map[string][]client.ConvMessage{}
 	out := make([]ReminderHistoryView, 0, len(rs))
 	for _, r := range rs {
-		out = append(out, ReminderHistoryView{Message: r.Message, Conv: r.Conv, From: r.From, Title: l.firstLineIn(r, convs),
+		out = append(out, ReminderHistoryView{Message: r.Message, Conv: r.Conv, From: r.From, Title: l.firstLineOf(r),
 			Due: time.Unix(r.Due, 0), State: r.State, Ended: time.Unix(r.Updated, 0)})
 	}
 	return out, nil
 }
 
-// firstLineOf finds the reminded message's first line ("" if it is not held).
-func (l *Live) firstLineOf(r client.Reminder) string { return l.firstLineIn(r, nil) }
-
-// firstLineIn is firstLineOf reading each conversation at most once into
-// convs (nil: no cache).
-func (l *Live) firstLineIn(r client.Reminder, convs map[string][]client.ConvMessage) string {
-	if r.Conv != "" {
-		msgs, ok := convs[r.Conv]
-		if !ok {
-			var err error
-			if msgs, err = l.a.ConversationMessages(r.Conv); err != nil {
-				msgs = nil
-			}
-			if convs != nil {
-				convs[r.Conv] = msgs
-			}
-		}
-		for _, m := range msgs {
-			if m.ID == r.Message {
-				return firstLine(client.MaskSpoilers(m.Body))
-			}
-		}
+// firstLineOf is the reminded message's first line as shown now (its latest
+// edit): "" if it is not held, was deleted or its turn was erased here, so a
+// deleted message's text never returns in a reminder.
+func (l *Live) firstLineOf(r client.Reminder) string {
+	text, ok := l.a.MessageShownText(r.Message)
+	if !ok {
 		return ""
 	}
-	if t, err := l.Thread(r.Message); err == nil {
-		for _, m := range t.Messages {
-			if m.ID == r.Message {
-				return firstLine(client.MaskSpoilers(m.Body))
-			}
-		}
-	}
-	return ""
+	return firstLine(client.MaskSpoilers(text))
 }
 
 func (l *Live) reminderResult(err error) error {

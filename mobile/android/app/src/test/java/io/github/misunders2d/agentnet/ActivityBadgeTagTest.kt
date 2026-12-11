@@ -28,6 +28,13 @@ class ActivityBadgeTagTest {
         assertNull(record(nativeTag = tag + "&extra=1"))
         assertEquals("", record(null)!!.instance) // Absence alone identifies a legacy note.
     }
+    @Test fun silentAlertMetadataIsReadAndBounded() {
+        assertFalse(record()!!.silent)
+        assertTrue(record(JSONObject(metadata()).put("silent", true).toString())!!.silent)
+        // Go writes it only as true (omitempty): anything else is not ours.
+        assertNull(record(JSONObject(metadata()).put("silent", false).toString()))
+        assertNull(record(JSONObject(metadata()).put("silent", "true").toString()))
+    }
 
     @Test fun startupChunksRetainEveryActiveRecordAndExplicitUnknownState() {
         val records = (0 until 65).map { record(metadata(it.toString(16).padStart(32, '0')))!! }

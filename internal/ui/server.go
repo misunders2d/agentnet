@@ -543,6 +543,7 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var note string
+	var cancelled bool
 	var err error
 	switch r.PathValue("what") {
 	case "react":
@@ -550,11 +551,28 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	case "edit":
 		note, err = p.EditMessage(v)
 	case "delete":
-		note, err = p.DeleteMessage(v)
+		if q, ok := s.p.(QueuedDeleteResult); ok {
+			note, cancelled, err = q.DeleteMessageResult(v)
+		} else {
+			note, err = p.DeleteMessage(v)
+		}
 	default:
 		err = NotFound("no such message control")
 	}
+	if cancelled {
+		// The page retires its pending row and draft at once: confirmed
+		// discarded before sending, not a retraction of a sent message.
+		writeResult(w, map[string]any{"note": note, "cancelled": true}, err)
+		return
+	}
 	writeResult(w, map[string]string{"note": note}, err)
+}
+
+// QueuedDeleteResult is optionally implemented by MessageControls providers
+// that can tell a deletion that cancelled a queued send before it was ever
+// sent from one that retracted a sent message.
+type QueuedDeleteResult interface {
+	DeleteMessageResult(ControlAction) (note string, cancelled bool, err error)
 }
 
 // responder reports how this computer handles questions and tasks.

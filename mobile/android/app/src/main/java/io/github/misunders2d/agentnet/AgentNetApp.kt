@@ -28,6 +28,8 @@ class AgentNetApp : Application() { val host by lazy { NativeHost(this) } }
 data class HostState(val url: String = "", val origin: String = "", val error: String = "")
 
 internal const val ACTIVITY_CHANNEL = "activity"
+// Group of activity notices shown without sound (notifyActivity, record.silent).
+internal const val SILENT_ACTIVITY_GROUP = "io.github.misunders2d.agentnet.silent"
 
 internal fun activityNotificationChannel() = NotificationChannel(ACTIVITY_CHANNEL, "Chat activity", NotificationManager.IMPORTANCE_DEFAULT).apply {
     enableVibration(true)
@@ -193,13 +195,21 @@ class NativeHost(private val application: Application) {
         val redacted = Notification.Builder(application, ACTIVITY_CHANNEL).setSmallIcon(R.drawable.ic_agentnet)
             .setContentTitle("AgentNet").setContentText("New activity needs your attention.")
             .setVisibility(Notification.VISIBILITY_PUBLIC).build()
-        val note = Notification.Builder(application, ACTIVITY_CHANNEL).setSmallIcon(R.drawable.ic_agentnet)
+        val builder = Notification.Builder(application, ACTIVITY_CHANNEL).setSmallIcon(R.drawable.ic_agentnet)
             .setContentTitle(title.ifBlank { "AgentNet" }).setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body)).setCategory(Notification.CATEGORY_MESSAGE)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(redacted)
             .setContentIntent(pending).setAutoCancel(true)
             .addExtras(Bundle().apply { putString(NOTICE_METADATA_EXTRA, record.metadata) })
-            .setNumber(activityBadgeNumber(unreadTotal, unreadPartial)).build()
+            .setNumber(activityBadgeNumber(unreadTotal, unreadPartial))
+        if (record.silent) {
+            // Past a catch-up burst's first alert (Go's claimAlertSound): shown,
+            // but no sound or vibration. The platform builder has no setSilent;
+            // this is what NotificationCompat.setSilent does: a group child whose
+            // alerts belong to a summary never alerts. Channel choices stay.
+            builder.setGroup(SILENT_ACTIVITY_GROUP).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+        }
+        val note = builder.build()
         dismissedActivityTags.remove(tag) // a new arrival for the same destination is eligible again
         latestActivityInstances[tag] = record.instance
         manager.notify(tag, 0, note)

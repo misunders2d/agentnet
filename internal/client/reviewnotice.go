@@ -211,7 +211,8 @@ func (a *Agent) sendReviewNoticeInPass(ctx context.Context) {
 	}
 	var items []ReportItem
 	agentText := map[string]string{}
-	inChat := map[string]bool{} // the agent's question, posted as its chat reply (finishAgentNeedsHuman)
+	inChat := map[string]bool{}     // the agent's question, posted as its chat reply (finishAgentNeedsHuman)
+	lineOnly := map[string]string{} // a native notice whose chat reply may be only nativeWaitChatLine: its reply
 	for rows.Next() {
 		var it ReportItem
 		var detail, result string
@@ -224,6 +225,9 @@ func (a *Agent) sendReviewNoticeInPass(ctx context.Context) {
 		if it.State == stateNeedHuman {
 			agentText[it.ID] = detail
 			inChat[it.ID] = it.Conv && result != ""
+			if inChat[it.ID] && strings.HasPrefix(detail, nativeStatusPrefix) {
+				lineOnly[it.ID] = result
+			}
 		}
 		if it.State == stateRunning {
 			it.Excerpt = MaskSpoilers(detail)
@@ -234,6 +238,15 @@ func (a *Agent) sendReviewNoticeInPass(ctx context.Context) {
 		items = append(items, it)
 	}
 	rows.Close()
+	// A chat with anyone but the owner got only nativeWaitChatLine for a
+	// native notice (finishAgentNeedsHuman): the owner's devices still need
+	// the full notice, so it is not "already in the chat".
+	for id, reply := range lineOnly {
+		var redacted bool
+		if err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM outbox WHERE (id=? OR lid=?) AND instr(body,?)>0)`, reply, reply, nativeWaitChatLine).Scan(&redacted); err != nil || redacted {
+			inChat[id] = false
+		}
+	}
 	for i := range items { // what a task carries out, for the operator approving it (MEL-521)
 		if items[i].State == stateRunning {
 			items[i].Native = a.nativeRequestFor(items[i].ID)

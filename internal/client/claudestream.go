@@ -657,12 +657,13 @@ func claudeDenialNotice(denials []json.RawMessage, result string) string {
 
 // Bounds on the denied tool names a needs-you notice lists.
 const (
-	deniedNameMax  = 64
+	deniedNameMax  = 48
 	deniedNamesMax = 6
 )
 
-// appendDeniedName adds one denied tool or action name to names: printable
-// ASCII only, at most deniedNameMax bytes, no repeats, at most
+// appendDeniedName adds one denied tool or action name to names: one
+// identifier token only ([A-Za-z0-9_.:-], so no spaces, slashes, paths,
+// URLs or quotes), at most deniedNameMax bytes, no repeats, at most
 // deniedNamesMax names. Anything else is dropped, never quoted.
 func appendDeniedName(names []string, name string) []string {
 	name = strings.TrimSpace(name)
@@ -670,7 +671,8 @@ func appendDeniedName(names []string, name string) []string {
 		return names
 	}
 	for i := 0; i < len(name); i++ {
-		if name[i] < 0x20 || name[i] > 0x7e {
+		c := name[i]
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_' || c == '.' || c == ':' || c == '-') {
 			return names
 		}
 	}

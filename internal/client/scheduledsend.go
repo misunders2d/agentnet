@@ -286,7 +286,7 @@ func (a *Agent) keepScheduledFiles(files []OutgoingFile) ([]ScheduledFile, error
 		if hash.n > MaxFileSize {
 			return nil, errors.New("attachment too large")
 		}
-		if err = a.keepSent(f.Path); err != nil {
+		if err = a.keepSentDigest(f.Path, hash.hex()); err != nil {
 			return nil, err
 		}
 		// keepSent may find an older existing ciphertext: verify that too, before
@@ -512,6 +512,15 @@ func sameScheduledFiles(stored []ScheduledFile, files []OutgoingFile) (bool, err
 	}
 	return true, nil
 }
+
+// scheduledInsertStep, set only by tests, runs just before a new record's
+// INSERT (after its checks), so a test can let a concurrent repeat win.
+var scheduledInsertStep func(id string)
+
+// scheduledClock is a record's acceptance time; tests replace it to make
+// two acceptances share one tick or the clock go back.
+var scheduledClock = func() int64 { return time.Now().UnixNano() }
+
 func (a *Agent) saveScheduled(id string, rev int64, in ScheduledSendInput) (ScheduledSend, error) {
 	if in.ID != "" && (!protocol.ValidID(in.ID) || id != "" && in.ID != id) {
 		return ScheduledSend{}, ErrScheduledIDConflict
@@ -591,17 +600,35 @@ func (a *Agent) saveScheduled(id string, rev int64, in ScheduledSendInput) (Sche
 	}
 	audience := scheduledAudienceColumn(s.Audience, s)
 	files, _ := json.Marshal(s.Files)
-	now := time.Now().UnixNano()
+	now := scheduledClock()
 	if id == "" {
+		if scheduledInsertStep != nil {
+			scheduledInsertStep(s.ID)
+		}
 		var result sql.Result
-		result, err = a.store.db.Exec(`INSERT INTO scheduled_sends(id,conv,topic,body,reply_to,quote,due_at,timezone,rev,state,audience,files,created_at,updated_at,immediate) SELECT ?,?,?,?,?,?,?,?,1,'pending',?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM outbox WHERE lid=?) AND NOT EXISTS(SELECT 1 FROM inbox WHERE lid=? AND local=1) ON CONFLICT(id) DO NOTHING`, s.ID, s.Conv, s.Topic, s.Body, s.ReplyTo, s.Quote, s.Due.UnixNano(), s.Timezone, audience, string(files), now, now, s.Immediate, s.ID, s.ID)
+		// A queued reply or quote of a message still queued in this chat is
+		// accepted strictly after it, in this one statement: a clock set back,
+		// or two acceptances in one tick, never orders the reply first, where
+		// it would wait for a parent the drain never reaches (ORDER BY
+		// created_at,id).
+		result, err = a.store.db.Exec(`INSERT INTO scheduled_sends(id,conv,topic,body,reply_to,quote,due_at,timezone,rev,state,audience,files,created_at,updated_at,immediate)
+			SELECT ?,?,?,?,?,?,?,?,1,'pending',?,?,
+				CASE WHEN ? THEN max(?, coalesce((SELECT max(created_at)+1 FROM scheduled_sends WHERE immediate=1 AND conv=? AND `+queuedActive+` AND id IN (?,?) AND id<>''), 0)) ELSE ? END,?,?
+			WHERE NOT EXISTS(SELECT 1 FROM outbox WHERE lid=?) AND NOT EXISTS(SELECT 1 FROM inbox WHERE lid=? AND local=1) ON CONFLICT(id) DO NOTHING`,
+			s.ID, s.Conv, s.Topic, s.Body, s.ReplyTo, s.Quote, s.Due.UnixNano(), s.Timezone, audience, string(files),
+			s.Immediate, now, s.Conv, s.ReplyTo, s.Quote, now, now, s.Immediate, s.ID, s.ID)
 		if err == nil {
 			n, _ := result.RowsAffected()
 			if n != 1 {
 				// A concurrent repeat of the same id was stored first: the
-				// same record, as the check before the insert finds it.
+				// same record, as the check before the insert finds it. Text
+				// skips the files lock, so the winner may already have sent it
+				// and removed its row: then only the stored message can say.
 				if existing, found, e := reconcile(); found || e != nil {
 					return existing, e
+				}
+				if in.immediate {
+					return a.queuedAlreadySent(in)
 				}
 				err = ErrScheduledIDConflict
 			}
