@@ -23,3 +23,29 @@ func (l *Live) agentRequestActions(conv, id, kind, state, detail string, agentAu
 	}
 	return actions, detail
 }
+
+// AgentActions are the decisions this device's person can take on a
+// request to its agent in state: run a task that needs their accept (or
+// run one again) or decline it (the requester is told, nothing runs it),
+// stop a run, or close what the agent handed back or what a stopped daemon
+// left interrupted (client.Resolve).
+func AgentActions(kind, state string) []string {
+	switch state {
+	case "awaiting": // a task, or a guest's question, waiting for this host's one-time acceptance
+		if kind == KindTask || kind == KindQuestion {
+			return []string{DoAccept, DoDecline}
+		}
+	case "running", "helpers_waiting": // helpers_waiting: Stop ends its wait for the agents it asked
+		return []string{DoCancel}
+	case "needs_human":
+		return []string{DoAccept, DoResolve}
+	case "interrupted":
+		if kind == KindTask || kind == KindQuestion {
+			return []string{DoAccept, DoResolve}
+		}
+		return []string{DoAccept}
+	case "failed", "cancelled":
+		return []string{DoAccept}
+	}
+	return nil
+}

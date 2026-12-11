@@ -37,6 +37,8 @@ type agyACPBridge struct {
 	ctx                              context.Context
 	input                            io.WriteCloser
 	onActivity                       func(nativeActivity)
+	onStep                           func(string) // the owner's own diagnostic (localstep.go)
+	steps                            nativeSteps
 	ready, settled, closed           chan struct{}
 	readyOnce, settleOnce, closeOnce sync.Once
 	mu, writeMu, readMu              sync.Mutex
@@ -537,12 +539,13 @@ func (b *agyACPBridge) updateLocked(raw json.RawMessage) {
 	var p struct {
 		Session string `json:"sessionId"`
 		Update  struct {
-			Kind    string `json:"sessionUpdate"`
-			Tool    string `json:"kind"`
-			Content struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
+			Kind    string          `json:"sessionUpdate"`
+			Tool    string          `json:"kind"`
+			Content json.RawMessage `json:"content"` // a text block in a message, a list in a tool call
+			ID      json.RawMessage `json:"toolCallId"`
+			Status  json.RawMessage `json:"status"`
+			Title   json.RawMessage `json:"title"`
+			Input   json.RawMessage `json:"rawInput"`
 		} `json:"update"`
 	}
 	if json.Unmarshal(raw, &p) != nil || !b.active || p.Session != b.session {
@@ -550,9 +553,13 @@ func (b *agyACPBridge) updateLocked(raw json.RawMessage) {
 	}
 	switch p.Update.Kind {
 	case "agent_message_chunk":
-		if p.Update.Content.Type == "text" {
-			b.said += len(p.Update.Content.Text)
-			b.run.WriteString(p.Update.Content.Text)
+		var content struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(p.Update.Content, &content) == nil && content.Type == "text" {
+			b.said += len(content.Text)
+			b.run.WriteString(content.Text)
 			if !b.answering {
 				b.answering = true
 				emitNativeActivity(b.onActivity, activityAnswer)
@@ -562,7 +569,30 @@ func (b *agyACPBridge) updateLocked(raw json.RawMessage) {
 		// Text before a tool call is commentary; the answer is the last text.
 		b.keepRunLocked()
 		emitNativeActivity(b.onActivity, acpToolActivity(p.Update.Tool))
+		b.steps.start(b.onStep, optionalString(p.Update.ID), acpStepText(p.Update.Tool, optionalString(p.Update.Title), p.Update.Input))
+	case "tool_call_update":
+		switch optionalString(p.Update.Status) {
+		case "completed", "failed":
+			b.steps.end(b.onStep, optionalString(p.Update.ID))
+		}
 	}
+}
+
+// acpStepText: agy's title for a command is the command (checked live on 1.5.29);
+// its raw arguments say more where the title is only the tool's name.
+func acpStepText(kind, title string, input json.RawMessage) string {
+	label := map[string]string{"read": "Read", "edit": "Edit", "delete": "Delete", "move": "Move", "execute": "Command", "search": "Search", "fetch": "Fetch"}[kind]
+	preview := nativeStepPreview(input)
+	switch {
+	case preview == "" || strings.Contains(title, preview):
+		preview = title
+	case label == "":
+		label = title
+	}
+	if label == "" {
+		label = "Tool"
+	}
+	return nativeStepText(label, preview)
 }
 
 func acpToolActivity(kind string) nativeActivity {

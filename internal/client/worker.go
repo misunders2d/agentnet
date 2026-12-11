@@ -916,6 +916,7 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 		cmd.Stdout = activityWriter{Writer: roomBridge, activity: activity, first: first}
 		roomBridge.onActivity = activity.report
 		roomBridge.onThinking = activity.reportThinking
+		roomBridge.onStep = activity.reportStep
 		roomBridge.onDiagnostic = func(format string, args ...any) {
 			a.Logf("%s %s: codex bridge: %s", j.Kind, j.ID, fmt.Sprintf(format, args...))
 		}
@@ -961,6 +962,7 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 		cmd.Stdout = activityWriter{Writer: piBridge, activity: activity, first: first}
 		piBridge.onActivity = activity.report
 		piBridge.onThinking = activity.reportThinking
+		piBridge.onStep = activity.reportStep
 		followupBridge = piBridge
 		defer piBridge.close()
 	}
@@ -984,6 +986,7 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 		cmd.Stdout = activityWriter{Writer: claudeBridge, activity: activity, first: first}
 		claudeBridge.onActivity = activity.report
 		claudeBridge.onThinking = activity.reportThinking
+		claudeBridge.onStep = activity.reportStep
 		followupBridge = claudeBridge
 		defer claudeBridge.close()
 	}
@@ -1003,6 +1006,7 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 			return
 		}
 		acp.onActivity = activity.report
+		acp.onStep = activity.reportStep
 		cmd.Stdout = activityWriter{Writer: acp, activity: activity, first: first}
 		followupBridge = acp
 		defer acp.close()
@@ -1821,109 +1825,4 @@ func (a *Agent) PauseForAppUpdate() (func(), error) {
 		pool.discardIdle("the app is updating") // idle warm workers never block an update
 	}
 	return func() { a.appUpdateMu.Unlock(); a.wakeWorker() }, nil
-}
-
-// watchRunActivity keeps output/stall bookkeeping separate from stored authority changes.
-// check runs initially and on local change/worker wakes, including cross-process cancellation.
-func (a *Agent) watchRunActivity(runCtx, ctx context.Context, j job, activity *runActivity, check func() bool) {
-	timer := time.NewTimer(runStallNotice)
-	defer timer.Stop()
-	activityTimer := time.NewTimer(nativeActivityInterval)
-	activityTimer.Stop()
-	defer activityTimer.Stop()
-	var activityC <-chan time.Time
-	var reported *nativeProgress
-	var retryFor *nativeProgress
-	var retried bool
-	var nextActivity time.Time
-	flushActivity := func() {
-		p := activity.native.Load()
-		if p == nil || p.same(reported) {
-			return
-		}
-		if !p.same(retryFor) {
-			retryFor, retried = p, false
-		}
-		if delay := time.Until(nextActivity); delay > 0 {
-			activityTimer.Reset(delay)
-			activityC = activityTimer.C
-			return
-		}
-		changed, err := a.store.markNativeProgressOutcome(runCtx, j, *p)
-		nextActivity = time.Now().Add(nativeActivityInterval)
-		if err != nil && !retried {
-			// Retry this latest value once, using the existing coalescing timer.
-			retried = true
-			activityTimer.Reset(nativeActivityInterval)
-			activityC = activityTimer.C
-			return
-		}
-		reported = p
-		// An unknown applied write waits for the next ordinary status wake.
-		if err == nil && changed && j.Receiver == nil {
-			a.wakeStatus()
-		}
-	}
-	stallC := timer.C
-	quiet := false
-	_, changed := a.Changed()
-	_, kicked := a.workerWakeFeed.current()
-	for first := true; ; first = false {
-		if first {
-			a.reviewAttention(ctx)
-		}
-		if !first {
-			select {
-			case <-runCtx.Done():
-				return
-			case <-kicked:
-				_, kicked = a.workerWakeFeed.current()
-				a.noteBusyQueue()
-				a.reviewAttention(ctx) // new items may arrive while a job runs
-				a.notifyRelease()
-			case <-changed:
-				_, changed = a.Changed()
-				if at := a.store.latestRunProgress(j.ID); !at.IsZero() && at.UnixNano() > activity.last.Load() {
-					activity.touch(at)
-				}
-			case <-activity.wake:
-				if !activity.warned {
-					timer.Reset(runStallNotice)
-				}
-				if quiet {
-					quiet = false
-					a.store.markRunVisibility(j.ID, false)
-					a.reviewAttention(ctx)
-					reported = nil
-				}
-				flushActivity()
-				continue // output alone cannot change authority
-			case <-activityC:
-				activityC = nil
-				flushActivity()
-				continue
-			case <-stallC:
-				remaining, due := activity.stallDue(time.Now())
-				if remaining > 0 {
-					timer.Reset(remaining)
-					continue
-				}
-				stallC = nil
-				if !due {
-					continue
-				}
-				quiet = true
-				if fresh, err := a.store.markRunVisibility(j.ID, true); err != nil {
-					a.Logf("stall notice: %v", err)
-				} else if fresh {
-					a.reviewAttention(ctx)
-				}
-				continue // visibility writes issue their own stored-change wake
-			}
-		}
-
-		if !check() {
-			return
-		}
-	}
 }

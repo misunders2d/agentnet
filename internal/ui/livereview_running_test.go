@@ -3,8 +3,10 @@ package ui
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,10 +86,38 @@ func TestLiveDirectReviewSeparatesRunningFromDecisions(t *testing.T) {
 	// Raw fixture writes bypass the normal store/daemon change hooks.
 	receiver.NoteChange()
 	check("running", "agent_running", 0, 1)
+	// What it is stuck on shows here, on the device that runs it, and nowhere else.
+	localStep := func(a *client.Agent, want string) {
+		t.Helper()
+		l := NewLive(a)
+		o, err := l.Overview()
+		if err != nil {
+			t.Fatal(err)
+		}
+		th, err := l.Thread(sent.ID)
+		if err != nil || len(th.Messages) != 1 || th.Messages[0].LocalDetail != want {
+			t.Fatalf("local step in the thread: %+v %v", th.Messages, err)
+		}
+		for _, r := range o.Review {
+			if r.LocalDetail != want {
+				t.Fatalf("local step in Review: %+v", r)
+			}
+		}
+		if raw, _ := json.Marshal([]any{o, th}); want == "" && strings.Contains(string(raw), "CANARYSTEP") {
+			t.Fatalf("local step left its device: %s", raw)
+		}
+	}
+	if _, err := db.Exec(`UPDATE inbox SET local_detail='Command: fd CANARYSTEP' WHERE id=?`, sent.ID); err != nil {
+		t.Fatal(err)
+	}
+	receiver.NoteChange()
+	localStep(receiver, "Command: fd CANARYSTEP")
+	localStep(sender, "")
 	if _, err := live.Act(Action{ID: sent.ID, Do: DoCancel}); err != nil {
 		t.Fatalf("Stop exact running direct request: %v", err)
 	}
 	check("cancel_requested", "agent_running", 0, 1)
+	localStep(receiver, "")
 	if _, err := db.Exec(`UPDATE inbox SET state='cancelled' WHERE id=? AND state='cancel_requested'`, sent.ID); err != nil {
 		t.Fatal(err)
 	}

@@ -518,6 +518,12 @@ push endpoints. It holds no plaintext and no private keys.
 **Keys.**
 - Keys are generated in the browser as non-extractable WebCrypto keys: Ed25519
   signing and X25519 for age; `typage` accepts non-extractable X25519 keys.
+- On browsers where IndexedDB structured-cloning drops OKP `CryptoKey`s
+  (WebKit Bug #312279 / #328001 on iOS Safari & Chrome), the startup probe
+  falls back to wrapping the private keys in IndexedDB under a non-extractable
+  AES-GCM `CryptoKey` (fresh random IVs) and unwrapping them back into
+  non-extractable in-memory `CryptoKey`s on load. Existing raw-key enrollments
+  load unchanged.
 - Nothing goes to the relay. The keys cannot be backed up.
 
 **Storage.**

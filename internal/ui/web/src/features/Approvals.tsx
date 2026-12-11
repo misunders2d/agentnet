@@ -1,5 +1,5 @@
 import { UnreadReview } from "./Approvals.unread";
-import { NativeActivity } from "./NativeActivity";
+import { LocalStep, NativeActivity } from "./NativeActivity";
 import { incomingGroupInvites } from "./RoomPanel.model";
 // Review: unresolved work and decisions needing this person, newest first,
 // each naming who and what, straight from the overview: requests to your
@@ -275,6 +275,7 @@ function ReviewRow({ r, o, names }: { r: T.ReviewItem; o: T.Overview; names: Rec
     <OpenCard onOpen={() => go("thread", r.id, r.id)} current={isOpen(r.id)} label={title + (working ? ". Open running request." : ". Review it.")} face={asker.agent ? <AgentAvatar seed={r.peer} size={40} mood={working ? "working" : "waiting"} /> : <PersonAvatar name={asker.you ? "Me" : from} seed={r.peer} size={40} me={asker.you} />} actions={r.reason === "held" && r.kind === "question" ? <Button variant="act" disabled={busy} onClick={() => void allow()}>{busy ? "Checking…" : "Allow once"}</Button> : undefined} detail={<details><summary className="inline-flex min-h-11 cursor-pointer items-center font-semibold">Read the whole message</summary><p className="pt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{whyWords(r.why, r.peer, o)}</p></details>}>
       <Body tag={working ? <Tag tone="agent">Working</Tag> : kindTag(r.kind)} at={r.at} title={title} quote={firstLine(r.excerpt, 160)} meta={working ? "Already running" : undefined}>
         {working && <NativeActivity detail={r.why} className="pt-1 text-[14px] text-text-2 [overflow-wrap:anywhere]" />}
+        {working && <LocalStep detail={r.local_detail} className="pt-1 text-[14px] text-muted [overflow-wrap:anywhere]" />}
       </Body>
     </OpenCard>
   );
