@@ -264,7 +264,9 @@ func (a *Agent) deviceHistoryProjection(q dbq, r *deviceHistoryRow, person strin
 	return nil
 }
 
-const deviceHistoryMetadataUpsert = `INSERT INTO device_history_rows(storage,id,recipient,recipient_fp,peer,direction,author_fp,hash,reply_to,at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(storage,id) DO UPDATE SET peer=excluded.peer,direction=excluded.direction`
+// An unchanged row is left as it is: rewriting it marked its peer's device
+// thread ("p:") on every sweep of the same pending rows.
+const deviceHistoryMetadataUpsert = `INSERT INTO device_history_rows(storage,id,recipient,recipient_fp,peer,direction,author_fp,hash,reply_to,at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(storage,id) DO UPDATE SET peer=excluded.peer,direction=excluded.direction WHERE peer IS NOT excluded.peer OR direction IS NOT excluded.direction`
 
 // st, when not nil, is deviceHistoryMetadataUpsert prepared (storeDB.hot).
 func storeDeviceHistoryMetadata(q *sql.Tx, r deviceHistoryRow, st *sql.Stmt) error {

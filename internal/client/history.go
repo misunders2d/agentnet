@@ -1131,6 +1131,10 @@ type HistoryJob struct {
 	Deferred      int    `json:"deferred"`
 }
 
+// historyCopyStates counts a device's history copies by their carrier's
+// state, from outbox_history_state alone (idleLookupSchema).
+const historyCopyStates = `SELECT coalesce(o.state,''),count(*) FROM history_copies h LEFT JOIN outbox o ON o.id=h.carrier AND o.recipient=? AND o.recipient_fp=h.recipient_fp AND o.sub='history' WHERE h.recipient_fp=? GROUP BY o.state`
+
 // HistoryProgress lists the history snapshots this device sends or sent.
 // Queued pages still go out through the outbox: "done" means all is
 // queued; delivery follows as the Hub takes it (this device must stay
@@ -1183,7 +1187,7 @@ func (a *Agent) HistoryProgress() ([]HistoryJob, error) {
 		}
 		// Only the current copy of each exact logical original counts. Older
 		// rejected retries do not turn a later delivered copy into a new fault.
-		counts, err := a.store.db.Query(`SELECT coalesce(o.state,''),count(*) FROM history_copies h LEFT JOIN outbox o ON o.id=h.carrier AND o.recipient=? AND o.recipient_fp=h.recipient_fp AND o.sub='history' WHERE h.recipient_fp=? GROUP BY o.state`, out[i].Device, fingerprints[i])
+		counts, err := a.store.db.Query(historyCopyStates, out[i].Device, fingerprints[i])
 		if err != nil {
 			return nil, err
 		}
