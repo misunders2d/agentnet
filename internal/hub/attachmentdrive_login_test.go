@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -400,5 +401,35 @@ func TestDriveDeadLoginAlertSurvivesRestart(t *testing.T) {
 	p.mu.Unlock()
 	if status = reconnectAttachmentDrive(t, h2, a); status.State != "connected" || driveAlert(h2) != "" {
 		t.Fatalf("reconnect after restart: %+v alert %q", status, driveAlert(h2))
+	}
+}
+
+// An old in-flight upload failing after a successful reconnect must never mark
+// its blob failed or flip the fresh grant back to needs_reconnect.
+func TestDriveReconnectIgnoresStaleInFlightFailure(t *testing.T) {
+	p := newRelayDriveProvider(t)
+	p.blocked, p.release = make(chan struct{}, 8), make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(p.release) }) }
+	t.Cleanup(release)
+	p.blockPath = "/files"
+	h, a, b, _ := attachmentDriveHub(t, p, true)
+	id := a.upload(t, h, b.addr, []byte("encrypted attachment across reconnect"))
+	<-p.blocked // old grant upload is now in flight
+	p.mu.Lock()
+	p.blockPath = ""
+	p.refreshedAccess = "fresh-access"
+	p.denyOnce = true
+	p.mu.Unlock()
+	if status := reconnectAttachmentDrive(t, h, a); status.State == "needs_reconnect" || driveAlert(h) != "" {
+		t.Fatalf("reconnect during in-flight upload: %+v alert %q", status, driveAlert(h))
+	}
+	// Release the old-grant upload so it returns 403 (ErrDenied) after reconnect;
+	// the stale-grant guard must ignore it, leave the fresh grant connected, and
+	// let the fresh pass move the blob to remote.
+	release()
+	awaitAttachmentState(t, h, id, "remote")
+	if status := adminStorage(t, h, a); status.State == "needs_reconnect" || strings.HasPrefix(driveAlert(h), "reconnect:") {
+		t.Fatalf("stale old-grant failure poisoned fresh grant: %+v alert %q", status, driveAlert(h))
 	}
 }

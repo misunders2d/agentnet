@@ -44,7 +44,7 @@ func TestHistoryWakeSparesTheOpenChat(t *testing.T) {
 			t.Fatalf("no DM: %v", err)
 		}
 	}
-	if _, err := live.SendDM(DMDraft{Conv: conv, Body: "hello"}); err != nil {
+	if _, err := bob.SendConv(ctx, conv, client.ConvOutgoing{Body: "hello"}); err != nil {
 		t.Fatal(err)
 	}
 	stopAlice()

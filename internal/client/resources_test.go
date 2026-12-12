@@ -464,23 +464,21 @@ func TestConversationResourcesTopicScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "carol sees group links", func() bool { r, err := carol.ConversationResources(conv); return err == nil && r.Rev == group.Rev })
-	a, err := carol.SetConversationResources(tctx(t), conv, topicA, []protocol.ResourceLink{shared, {Name: "A only", URL: "https://example.com/TOPIC_A_ONLY"}}, group.Rev, group.Writer)
+	// Concurrent edits across independent scopes (carol edits topic A while
+	// alice edits topic B from rev 0) MUST converge without erasing either!
+	a, err := carol.SetConversationResources(tctx(t), conv, topicA, []protocol.ResourceLink{shared, {Name: "A only", URL: "https://example.com/TOPIC_A_ONLY"}}, 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "alice sees carol's topic A links", func() bool { r, err := w.alice.ConversationResources(conv); return err == nil && r.Rev == a.Rev })
-	b, err := w.alice.SetConversationResources(tctx(t), conv, topicB, []protocol.ResourceLink{shared}, a.Rev, a.Writer)
+	b, err := w.alice.SetConversationResources(tctx(t), conv, topicB, []protocol.ResourceLink{shared}, 0, "")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if _, err = w.alice.SetConversationResources(tctx(t), conv, topicB, []protocol.ResourceLink{{Name: "Wrong", URL: "https://example.com/x", Topic: topicA}}, b.Rev, b.Writer); err == nil {
-		t.Fatal("a link scoped to another topic was accepted")
 	}
 	if _, err = w.alice.SetConversationResources(tctx(t), conv, "main", nil, b.Rev, b.Writer); err == nil {
 		t.Fatal("the UI's main sentinel was accepted as a topic id")
 	}
-	wantA := []protocol.ResourceLink{{Name: "Repo", URL: shared.URL, Topic: topicA}, {Name: "A only", URL: "https://example.com/TOPIC_A_ONLY", Topic: topicA}}
-	wantB := []protocol.ResourceLink{{Name: "Repo", URL: shared.URL, Topic: topicB}}
+	wantA := []protocol.ResourceLink{shared, {Name: "A only", URL: "https://example.com/TOPIC_A_ONLY"}}
+	wantB := []protocol.ResourceLink{shared}
 	check := func(who string, r ConversationResources) {
 		t.Helper()
 		if !reflect.DeepEqual(r.Links, []protocol.ResourceLink{shared}) || !reflect.DeepEqual(r.Topics[topicA], wantA) || !reflect.DeepEqual(r.Topics[topicB], wantB) || len(r.Topics) != 2 {
@@ -489,13 +487,15 @@ func TestConversationResourcesTopicScope(t *testing.T) {
 		if main := r.ForTopic(""); !reflect.DeepEqual(main, []protocol.ResourceLink{shared}) {
 			t.Fatalf("%s Main shows %+v", who, main)
 		}
-		if inB := r.ForTopic(topicB); len(inB) != 2 || slices.ContainsFunc(inB, func(l protocol.ResourceLink) bool { return l.Topic == topicA }) {
+		if inB := r.ForTopic(topicB); len(inB) != 2 || slices.ContainsFunc(inB, func(l protocol.ResourceLink) bool { return l.Name == "A only" }) {
 			t.Fatalf("%s topic B shows %+v", who, inB)
 		}
 	}
-	check("writer", b)
-	for _, m := range []*Agent{w.bob, carol} {
-		eventually(t, "member receives scoped links", func() bool { r, err := m.ConversationResources(conv); return err == nil && r.Rev == b.Rev })
+	for _, m := range []*Agent{w.alice, w.bob, carol} {
+		eventually(t, "all members converge with concurrent topic A and B links", func() bool {
+			r, err := m.ConversationResources(conv)
+			return err == nil && r.Rev == group.Rev && r.TopicMeta[topicA].Rev == a.TopicMeta[topicA].Rev && r.TopicMeta[topicB].Rev == b.TopicMeta[topicB].Rev
+		})
 		r, _ := m.ConversationResources(conv)
 		check(m.Address, r)
 	}
@@ -514,37 +514,100 @@ func TestConversationResourcesTopicScope(t *testing.T) {
 		t.Fatalf("topic A prompt lost its own link: %s", prompt)
 	}
 
-	// Removing topic A's same-named, same-URL link leaves B and group-wide.
-	edited, err := w.alice.SetConversationResources(tctx(t), conv, topicA, []protocol.ResourceLink{{Name: "A only", URL: "https://example.com/TOPIC_A_ONLY"}}, b.Rev, b.Writer)
+	// Removing topic A's same-named, same-URL link uses topic A's own rev/writer
+	// and leaves B and group-wide untouched.
+	curAlice, _ := w.alice.ConversationResources(conv)
+	edited, err := w.alice.SetConversationResources(tctx(t), conv, topicA, []protocol.ResourceLink{{Name: "A only", URL: "https://example.com/TOPIC_A_ONLY"}}, curAlice.TopicMeta[topicA].Rev, curAlice.TopicMeta[topicA].Writer)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(edited.Links, []protocol.ResourceLink{shared}) || !reflect.DeepEqual(edited.Topics[topicB], wantB) || !reflect.DeepEqual(edited.Topics[topicA], wantA[1:]) {
 		t.Fatalf("topic A edit touched other scopes: %+v", edited)
 	}
-	// A client that knows no scopes edits group-wide links only.
-	cleared, err := w.alice.SetConversationResources(tctx(t), conv, "", nil, edited.Rev, edited.Writer)
+	// Concurrent explicit clear of group-wide links while bob explicitly clears
+	// topic B: both clears converge independently without dropping topic A!
+	clearedGroup, err := w.alice.SetConversationResources(tctx(t), conv, "", nil, edited.Rev, edited.Writer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cleared.Links) != 0 || !reflect.DeepEqual(cleared.Topics[topicB], wantB) || !reflect.DeepEqual(cleared.Topics[topicA], wantA[1:]) {
-		t.Fatalf("group-wide clear touched topic links: %+v", cleared)
+	curBob, _ := w.bob.ConversationResources(conv)
+	clearedB, err := w.bob.SetConversationResources(tctx(t), conv, topicB, nil, curBob.TopicMeta[topicB].Rev, curBob.TopicMeta[topicB].Writer)
+	if err != nil {
+		t.Fatal(err)
 	}
-	eventually(t, "bob receives targeted edits", func() bool { r, err := w.bob.ConversationResources(conv); return err == nil && r.Rev == cleared.Rev })
+	for _, m := range []*Agent{w.alice, w.bob, carol} {
+		eventually(t, "concurrent group and topic B clears converge keeping topic A", func() bool {
+			r, err := m.ConversationResources(conv)
+			return err == nil && r.Rev == clearedGroup.Rev && r.TopicMeta[topicA].Rev == edited.TopicMeta[topicA].Rev && r.TopicMeta[topicB].Rev == clearedB.TopicMeta[topicB].Rev
+		})
+		r, _ := m.ConversationResources(conv)
+		if len(r.Links) != 0 || len(r.Topics[topicB]) != 0 || !reflect.DeepEqual(r.Topics[topicA], wantA[1:]) {
+			t.Fatalf("%s after concurrent clears: %+v", m.Address, r)
+		}
+	}
 	restarted := reopen(t, w.bob, stops[w.bob])
 	t.Cleanup(func() { restarted.Close() })
-	if r, err := restarted.ConversationResources(conv); err != nil || !reflect.DeepEqual(r.Topics, cleared.Topics) || len(r.Links) != 0 {
+	if r, err := restarted.ConversationResources(conv); err != nil || !reflect.DeepEqual(r.Topics[topicA], wantA[1:]) || len(r.Topics[topicB]) != 0 || len(r.Links) != 0 {
 		t.Fatalf("restart register: %+v %v", r, err)
 	}
+}
+
+// MEL-914: concurrent topic clears and edits across independent scopes converge
+// and recover on a newly linked device without losing other topics.
+func TestConversationResourcesTopicScopeLinkedRecovery(t *testing.T) {
+	w, carol, packet, _ := groupTurnsFixture(t)
+	conv := packet.State.Conv
+	topicA, topicB := protocol.NewID(), protocol.NewID()
+	shared := protocol.ResourceLink{Name: "Repo", URL: "https://github.com/example/SAME_REPO"}
+	onlyA := protocol.ResourceLink{Name: "A only", URL: "https://example.com/TOPIC_A_ONLY"}
+	group, err := w.alice.SetConversationResources(tctx(t), conv, "", []protocol.ResourceLink{shared}, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "carol sees group links", func() bool { r, err := carol.ConversationResources(conv); return err == nil && r.Rev == group.Rev })
+	a, err := carol.SetConversationResources(tctx(t), conv, topicA, []protocol.ResourceLink{shared, onlyA}, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := w.alice.SetConversationResources(tctx(t), conv, topicB, []protocol.ResourceLink{shared}, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []*Agent{w.alice, w.bob, carol} {
+		eventually(t, "concurrent topic A and B converge", func() bool {
+			r, err := m.ConversationResources(conv)
+			return err == nil && r.Rev == group.Rev && r.TopicMeta[topicA].Rev == a.TopicMeta[topicA].Rev && r.TopicMeta[topicB].Rev == b.TopicMeta[topicB].Rev
+		})
+	}
+	curAlice, _ := w.alice.ConversationResources(conv)
+	edited, err := w.alice.SetConversationResources(tctx(t), conv, topicA, []protocol.ResourceLink{onlyA}, curAlice.TopicMeta[topicA].Rev, curAlice.TopicMeta[topicA].Writer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clearedGroup, err := w.alice.SetConversationResources(tctx(t), conv, "", nil, edited.Rev, edited.Writer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	curBob, _ := w.bob.ConversationResources(conv)
+	clearedB, err := w.bob.SetConversationResources(tctx(t), conv, topicB, nil, curBob.TopicMeta[topicB].Rev, curBob.TopicMeta[topicB].Writer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []*Agent{w.alice, w.bob, carol} {
+		eventually(t, "concurrent clears converge", func() bool {
+			r, err := m.ConversationResources(conv)
+			return err == nil && r.Rev == clearedGroup.Rev && r.TopicMeta[topicA].Rev == edited.TopicMeta[topicA].Rev && r.TopicMeta[topicB].Rev == clearedB.TopicMeta[topicB].Rev
+		})
+	}
 	phone := humanLinked(t, w.alice)
-	eventually(t, "new linked device recovers scoped links", func() bool {
+	eventually(t, "new linked device recovers scoped links and clears", func() bool {
 		r, err := phone.ConversationResources(conv)
-		return err == nil && r.Rev == cleared.Rev && reflect.DeepEqual(r.Topics, cleared.Topics)
+		return err == nil && r.Rev == clearedGroup.Rev && r.TopicMeta[topicA].Rev == edited.TopicMeta[topicA].Rev && r.TopicMeta[topicB].Rev == clearedB.TopicMeta[topicB].Rev && reflect.DeepEqual(r.Topics[topicA], []protocol.ResourceLink{onlyA}) && len(r.Topics[topicB]) == 0 && len(r.Links) == 0
 	})
 }
 
 // Legacy group-wide registers keep their exact bytes: no topic key, no
-// migration, and a topic edit keeps them group-wide.
+// migration, and a topic edit keeps group-wide links untouched in topic=”.
 func TestConversationResourcesLegacyStaysGroupWide(t *testing.T) {
 	w, _, packet, _ := groupTurnsFixture(t)
 	conv := packet.State.Conv
@@ -557,21 +620,25 @@ func TestConversationResourcesLegacyStaysGroupWide(t *testing.T) {
 		t.Fatalf("legacy register bytes=%s: %v", raw, err)
 	}
 	topic := protocol.NewID()
-	scoped, err := w.alice.SetConversationResources(tctx(t), conv, topic, []protocol.ResourceLink{{Name: "Docs", URL: "https://example.com/docs"}}, legacy.Rev, legacy.Writer)
+	scoped, err := w.alice.SetConversationResources(tctx(t), conv, topic, []protocol.ResourceLink{{Name: "Docs", URL: "https://example.com/docs"}}, 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(scoped.Links, legacy.Links) || len(scoped.Topics[topic]) != 1 {
 		t.Fatalf("legacy link moved: %+v", scoped)
 	}
-	if err = w.alice.store.db.QueryRow(`SELECT resources FROM topic_shared_titles WHERE conv=? AND topic=''`, conv).Scan(&raw); err != nil || raw != `[{"name":"Docs","url":"https://example.com/docs"},{"name":"Docs","url":"https://example.com/docs","topic":"`+topic+`"}]` {
-		t.Fatalf("scoped register bytes=%s: %v", raw, err)
+	// Group-wide row bytes stay 100% unchanged!
+	if err = w.alice.store.db.QueryRow(`SELECT resources FROM topic_shared_titles WHERE conv=? AND topic=''`, conv).Scan(&raw); err != nil || raw != `[{"name":"Docs","url":"https://example.com/docs"}]` {
+		t.Fatalf("legacy group register bytes mutated=%s: %v", raw, err)
+	}
+	if err = w.alice.store.db.QueryRow(`SELECT resources FROM topic_shared_titles WHERE conv=? AND topic=?`, conv, topic).Scan(&raw); err != nil || raw != `[{"name":"Docs","url":"https://example.com/docs"}]` {
+		t.Fatalf("topic register bytes=%s: %v", raw, err)
 	}
 }
 
 // A v0.11.28 reader (res1, no res2) keeps receiving group-wide-only
-// registers; one holding a topic link waits for res2 instead of being
-// quarantined by its strict decoder, and an upgrade releases it.
+// registers; topic-scoped envelopes wait for res2 instead of being
+// quarantined by its strict decoder, and an upgrade releases them.
 func TestConversationResourcesTopicScopeOldReaderWaits(t *testing.T) {
 	w, _, packet, _ := groupTurnsFixture(t)
 	a, b, conv := w.alice, w.bob, packet.State.Conv
@@ -582,13 +649,13 @@ func TestConversationResourcesTopicScopeOldReaderWaits(t *testing.T) {
 	}
 	eventually(t, "res1 reader receives group-wide links", func() bool { r, err := b.ConversationResources(conv); return err == nil && r.Rev == group.Rev })
 	topic := protocol.NewID()
-	scoped, err := a.SetConversationResources(tctx(t), conv, topic, []protocol.ResourceLink{{Name: "Topic plan", URL: "https://example.com/topic-plan"}}, group.Rev, group.Writer)
+	scoped, err := a.SetConversationResources(tctx(t), conv, topic, []protocol.ResourceLink{{Name: "Topic plan", URL: "https://example.com/topic-plan"}}, 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var state string
 	var capped bool
-	if err = a.store.db.QueryRow(`SELECT state,topic_resources_cap FROM outbox WHERE conv=? AND lid=? AND recipient=?`, conv, scoped.LID, b.Address).Scan(&state, &capped); err != nil || state != stateConvWaiting || !capped {
+	if err = a.store.db.QueryRow(`SELECT state,topic_resources_cap FROM outbox WHERE conv=? AND lid=? AND recipient=?`, conv, scoped.TopicMeta[topic].LID, b.Address).Scan(&state, &capped); err != nil || state != stateConvWaiting || !capped {
 		t.Fatalf("res1 reader scoped copy=%q cap=%v: %v", state, capped, err)
 	}
 	if r, err := b.ConversationResources(conv); err != nil || r.Rev != group.Rev || len(r.Topics) != 0 {
@@ -605,6 +672,6 @@ func TestConversationResourcesTopicScopeOldReaderWaits(t *testing.T) {
 	}
 	eventually(t, "res2 upgrade releases scoped links", func() bool {
 		r, err := b.ConversationResources(conv)
-		return err == nil && r.Rev == scoped.Rev && len(r.Topics[topic]) == 1
+		return err == nil && r.TopicMeta[topic].Rev == scoped.TopicMeta[topic].Rev && len(r.Topics[topic]) == 1
 	})
 }

@@ -830,11 +830,12 @@ func (h *Hub) runAttachmentDrive(ctx context.Context) {
 			d.mu.Unlock()
 			continue
 		}
+		passGrant := d.grant
 		d.progress = drivecontract.RelayMigration{Running: true}
 		err = h.store.db.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(b.size),0) FROM relay_drive_blobs d JOIN blobs b ON b.id=d.blob_id WHERE d.state='pending' OR (d.state='remote' AND d.local_present=1)`).Scan(&d.progress.TotalFiles, &d.progress.TotalBytes)
 		d.mu.Unlock()
 		if err == nil {
-			err = h.copyAttachmentQueue(ctx)
+			err = h.copyAttachmentQueue(ctx, passGrant)
 		}
 		var failed int
 		if err == nil {
@@ -844,6 +845,16 @@ func (h *Hub) runAttachmentDrive(ctx context.Context) {
 		d.progress.Running = false
 		if d.progress.Files > 0 || d.progress.TotalFiles > 0 {
 			d.progress.FinishedAt = time.Now().UnixMilli()
+		}
+		if d.grant != passGrant {
+			// Reconnected or disconnected while this pass ran: an old grant's
+			// failure must never overwrite the fresh grant's connected state or
+			// raise a stale reconnect alert.
+			if d.state == "connected" && !d.dead {
+				d.signal()
+			}
+			d.mu.Unlock()
+			continue
 		}
 		if d.dead {
 			// The login died during this pass: its alert and notice stand,
@@ -906,11 +917,12 @@ var attachmentDriveSlowDown, attachmentDriveSlowDownMax = time.Second, 30 * time
 // The existing durable queue owns retries and stable provider IDs. Keep only
 // the current bounded transfers in memory, alternating old backlog and fresh
 // arrivals so neither can starve the other.
-func (h *Hub) copyAttachmentQueue(ctx context.Context) error {
+func (h *Hub) copyAttachmentQueue(ctx context.Context, passGrant uint64) error {
 	type result struct {
-		id   string
-		size int64
-		err  error
+		id    string
+		size  int64
+		grant uint64
+		err   error
 	}
 	results := make(chan result, attachmentDriveTransfers)
 	inflight := make(map[string]bool, attachmentDriveTransfers)
@@ -934,10 +946,13 @@ func (h *Hub) copyAttachmentQueue(ctx context.Context) error {
 				break
 			}
 			inflight[id], pace[id], newest = true, limit, !newest
-			go func() {
+			h.attachmentDrive.mu.Lock()
+			uploadGrant := h.attachmentDrive.grant
+			h.attachmentDrive.mu.Unlock()
+			go func(grant uint64) {
 				size, err := h.copyAttachmentDrive(ctx, id)
-				results <- result{id, size, err}
-			}()
+				results <- result{id, size, grant, err}
+			}(uploadGrant)
 		}
 		if len(inflight) == 0 && (paused == nil || stopped || ctx.Err() != nil) {
 			if ctx.Err() != nil {
@@ -1014,7 +1029,18 @@ func (h *Hub) copyAttachmentQueue(ctx context.Context) error {
 		if errors.Is(r.err, gdrive.ErrOffline) {
 			state = "retry"
 		}
-		marked, err := h.store.db.ExecContext(ctx, `UPDATE relay_drive_blobs SET state=? WHERE blob_id=? AND state!='remote'`, state, r.id)
+		h.attachmentDrive.mu.Lock()
+		staleGrant := h.attachmentDrive.grant != r.grant || h.attachmentDrive.grant != passGrant
+		var marked sql.Result
+		var err error
+		if !staleGrant {
+			marked, err = h.store.db.ExecContext(ctx, `UPDATE relay_drive_blobs SET state=? WHERE blob_id=? AND state!='remote'`, state, r.id)
+		}
+		h.attachmentDrive.mu.Unlock()
+		if staleGrant {
+			stopped = true
+			continue
+		}
 		var changed int64
 		if err == nil {
 			changed, err = marked.RowsAffected()

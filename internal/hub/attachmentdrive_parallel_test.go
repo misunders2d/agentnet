@@ -63,7 +63,7 @@ func TestRelayAttachmentDriveQuotaFailureWinsConcurrentTemporaryFailure(t *testi
 		a.upload(t, h, b.addr, []byte("retained encrypted fixture"))
 	}
 	h.attachmentDrive.client.HTTP = &http.Client{Transport: &mixedAttachmentFailures{base: h.attachmentDrive.client.HTTP.Transport}}
-	if err := h.copyAttachmentQueue(t.Context()); !errors.Is(err, gdrive.ErrStorageFull) {
+	if err := h.copyAttachmentQueue(t.Context(), h.attachmentDrive.grant); !errors.Is(err, gdrive.ErrStorageFull) {
 		t.Fatalf("known Drive quota must pause rather than retry a concurrent temporary failure: %v", err)
 	}
 }

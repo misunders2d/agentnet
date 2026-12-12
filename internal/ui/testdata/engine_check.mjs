@@ -335,8 +335,9 @@ async function handle(req) {
       const got = await e.tryNames("windows-browser", async (name) => { tried.push(name); return "g-fixture/" + name; });
       if(got !== "g-fixture/windows-browser-2" || tried[0] !== "windows-browser-2") throw Error("tryNames did not retry saved suffix first: " + tried.join(","));
     }
-    // Pending link keeps publication grace (30m), exposes expires in overview,
-    // and allows safe terminal Start again only after refusal/expiry.
+    // Pending link never expires locally from wall clock while offline (an
+    // offline browser may already be approved on the relay); Start again is
+    // allowed only after relay-confirmed terminal state (expired/refused/failed).
     {
       const mem = memoryStore();
       let nowSec = 2000000000;
@@ -351,10 +352,10 @@ async function handle(req) {
       if(e.canStartAgain()) throw Error("pending link allowed start again");
       const ov1 = await e.overview();
       if(ov1.link?.state !== "pending" || !ov1.link?.expires || ov1.link?.approver) throw Error("google pending overview link wrong: " + JSON.stringify(ov1.link));
-      nowSec += 540 + 15*60; // inside 30-min publication grace
-      if(e.canStartAgain() || (await e.overview()).link?.state !== "pending") throw Error("link expired during publication grace");
-      nowSec += 16*60; // past 30-min publication grace
-      if(!e.canStartAgain() || (await e.overview()).link?.state !== "expired") throw Error("link stayed stuck past publication grace");
+      nowSec += 540 + 60*60; // well past expiry while still offline: MUST NOT delete enrolled key
+      if(e.canStartAgain() || (await e.overview()).link?.state !== "pending") throw Error("offline pending browser allowed deletion before relay check");
+      await e.setLink("expired"); // relay-confirmed expiry on stream
+      if(!e.canStartAgain() || (await e.overview()).link?.state !== "expired") throw Error("relay-confirmed expired link did not allow Start again");
       await e.resetFailedLink();
       if(e.joined || e.canStartAgain()) throw Error("resetFailedLink left device joined");
       if(!(await e.googleNonce())) throw Error("googleNonce failed after resetFailedLink");

@@ -216,6 +216,7 @@ export interface ConvItem {
 export interface ConversationResources {
   links: ResourceLink[] | null;
   topics?: Record<string, ResourceLink[]>;
+  topic_meta?: Record<string, ResourceScopeMeta>;
   rev: number;
   writer: string;
   lid: string;
@@ -1249,7 +1250,12 @@ export interface ReportItem {
 export interface ResourceLink {
   name: string;
   url: string;
-  topic?: string;
+}
+
+export interface ResourceScopeMeta {
+  rev: number;
+  writer?: string;
+  lid?: string;
 }
 
 export interface ResponderChange {

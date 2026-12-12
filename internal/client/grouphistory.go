@@ -83,7 +83,7 @@ func (a *Agent) groupHistorySources(q dbq, conv, lid, author string, since int64
 	ownWinner := len(original) > 0 && original[0]
 	erasedClause := `NOT EXISTS(SELECT 1 FROM conv_erased e WHERE e.conv=? AND e.lid=s.lid AND e.key=s.author)`
 	if ownWinner {
-		erasedClause = "(" + erasedClause + ` OR EXISTS(SELECT 1 FROM topic_shared_titles t WHERE t.conv=? AND t.lid=s.lid AND t.writer=s.author AND EXISTS(SELECT 1 FROM inbox i WHERE i.id=s.id AND coalesce(i.topic,'')=t.topic AND json_extract(i.topic_event,'$.action') IN ('rename','resources') UNION ALL SELECT 1 FROM outbox o WHERE o.id=s.id AND coalesce(o.topic,'')=t.topic AND json_extract(o.topic_event,'$.action') IN ('rename','resources'))))`
+		erasedClause = "(" + erasedClause + ` OR EXISTS(SELECT 1 FROM topic_shared_titles t WHERE t.conv=? AND ((t.lid=s.lid AND t.writer=s.author AND EXISTS(SELECT 1 FROM inbox i WHERE i.id=s.id AND coalesce(i.topic,'')=t.topic AND (json_extract(i.topic_event,'$.action')='rename' OR t.topic='' AND json_extract(i.topic_event,'$.action')='resources') UNION ALL SELECT 1 FROM outbox o WHERE o.id=s.id AND coalesce(o.topic,'')=t.topic AND (json_extract(o.topic_event,'$.action')='rename' OR t.topic='' AND json_extract(o.topic_event,'$.action')='resources'))) OR (t.topic!='' AND t.res_lid=s.lid AND t.res_writer=s.author AND EXISTS(SELECT 1 FROM inbox i WHERE i.id=s.id AND coalesce(i.topic,'')=t.topic AND json_extract(i.topic_event,'$.action')='resources' UNION ALL SELECT 1 FROM outbox o WHERE o.id=s.id AND coalesce(o.topic,'')=t.topic AND json_extract(o.topic_event,'$.action')='resources')))))`
 	}
 	resourceClause := ""
 	if !ownWinner {

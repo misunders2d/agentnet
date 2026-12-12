@@ -21,10 +21,14 @@ ALTER TABLE topic_shared_titles ADD COLUMN resources TEXT NOT NULL DEFAULT '';
 ALTER TABLE outbox ADD COLUMN resources_cap INTEGER NOT NULL DEFAULT 0;
 `
 
-// A copy carrying a topic-scoped link needs res2 (MEL-914). The register
-// itself is unchanged: scope is a field of each link.
+// A topic-scoped links envelope (Topic != "") needs res2 (MEL-914) and keeps
+// its own LWW register (res_rev, res_writer, res_lid, resources) per (conv,
+// topic), independent from both group-wide links (topic=”) and topic renames.
 const topicResourcesSchema = `
 ALTER TABLE outbox ADD COLUMN topic_resources_cap INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE topic_shared_titles ADD COLUMN res_rev INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE topic_shared_titles ADD COLUMN res_writer TEXT NOT NULL DEFAULT '';
+ALTER TABLE topic_shared_titles ADD COLUMN res_lid TEXT NOT NULL DEFAULT '';
 `
 
 // SharedTopicTitleRecord includes presence even when Title is the empty reset.
@@ -41,7 +45,19 @@ var ErrSharedTopicTitleConflict = errors.New("shared topic title conflicts at th
 
 func sharedTopicTitle(q dbq, conv, topic string) (SharedTopicTitleRecord, bool, error) {
 	var r SharedTopicTitleRecord
-	err := q.QueryRow(`SELECT title,rev,writer,lid,resources FROM topic_shared_titles WHERE conv=? AND topic=?`, conv, topic).Scan(&r.Title, &r.Rev, &r.Writer, &r.LID, &r.resources)
+	err := q.QueryRow(`SELECT title,rev,writer,lid,resources FROM topic_shared_titles WHERE conv=? AND topic=? AND rev>0`, conv, topic).Scan(&r.Title, &r.Rev, &r.Writer, &r.LID, &r.resources)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, false, nil
+	}
+	return r, err == nil, err
+}
+
+func sharedTopicResources(q dbq, conv, topic string) (SharedTopicTitleRecord, bool, error) {
+	if topic == "" {
+		return sharedTopicTitle(q, conv, "")
+	}
+	var r SharedTopicTitleRecord
+	err := q.QueryRow(`SELECT '',res_rev,res_writer,res_lid,resources FROM topic_shared_titles WHERE conv=? AND topic=? AND res_rev>0`, conv, topic).Scan(&r.Title, &r.Rev, &r.Writer, &r.LID, &r.resources)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, false, nil
 	}
@@ -75,7 +91,14 @@ func (a *Agent) prepareSharedTopicMetadata(conv string, m *ConvOutgoing) error {
 	if !envelope.TopicMetadata(m.TopicEvent) {
 		return nil
 	}
-	old, present, err := a.SharedTopicTitle(conv, m.Topic)
+	isRes := envelope.TopicResources(m.TopicEvent)
+	read := func(q dbq) (SharedTopicTitleRecord, bool, error) {
+		if isRes {
+			return sharedTopicResources(q, conv, m.Topic)
+		}
+		return sharedTopicTitle(q, conv, m.Topic)
+	}
+	old, present, err := read(a.store.db)
 	if err != nil {
 		return err
 	}
@@ -99,7 +122,7 @@ func (a *Agent) prepareSharedTopicMetadata(conv string, m *ConvOutgoing) error {
 	}
 	prior := m.beforeStore
 	m.beforeStore = func(tx *sql.Tx, copies []outCopy, local envelope.Inner) error {
-		current, found, e := sharedTopicTitle(tx, conv, m.Topic)
+		current, found, e := read(tx)
 		if e != nil {
 			return e
 		}
@@ -145,7 +168,8 @@ func saveSharedTopicMetadata(tx *sql.Tx, in envelope.Inner, writer string) error
 	}
 	e := in.TopicEvent
 	title, resources := "", ""
-	if envelope.TopicResources(e) {
+	isRes := envelope.TopicResources(e)
+	if isRes {
 		root, _, found, err := conversationIn(tx, in.Conv)
 		if err != nil {
 			return err
@@ -161,7 +185,16 @@ func saveSharedTopicMetadata(tx *sql.Tx, in envelope.Inner, writer string) error
 	} else {
 		title = *e.Title
 	}
-	old, found, err := sharedTopicTitle(tx, in.Conv, in.Topic)
+	var (
+		old   SharedTopicTitleRecord
+		found bool
+		err   error
+	)
+	if isRes {
+		old, found, err = sharedTopicResources(tx, in.Conv, in.Topic)
+	} else {
+		old, found, err = sharedTopicTitle(tx, in.Conv, in.Topic)
+	}
 	if err != nil {
 		return err
 	}
@@ -170,27 +203,39 @@ func saveSharedTopicMetadata(tx *sql.Tx, in envelope.Inner, writer string) error
 			return nil
 		}
 		if e.Rev == old.Rev && writer == old.Writer {
-			if title != old.Title || resources != old.resources {
+			if isRes {
+				if resources != old.resources {
+					return ErrSharedTopicTitleConflict
+				}
+			} else if title != old.Title {
 				return ErrSharedTopicTitleConflict
 			}
 			return nil
 		}
 	}
-	_, err = tx.Exec(`INSERT INTO topic_shared_titles(conv,topic,title,rev,writer,lid,resources) VALUES(?,?,?,?,?,?,?) ON CONFLICT(conv,topic) DO UPDATE SET title=excluded.title,rev=excluded.rev,writer=excluded.writer,lid=excluded.lid,resources=excluded.resources`, in.Conv, in.Topic, title, e.Rev, writer, in.LID, resources)
+	if isRes && in.Topic != "" {
+		_, err = tx.Exec(`INSERT INTO topic_shared_titles(conv,topic,title,rev,writer,lid,resources,res_rev,res_writer,res_lid) VALUES(?,?,'',0,'','',?,?,?,?) ON CONFLICT(conv,topic) DO UPDATE SET resources=excluded.resources,res_rev=excluded.res_rev,res_writer=excluded.res_writer,res_lid=excluded.res_lid`, in.Conv, in.Topic, resources, e.Rev, writer, in.LID)
+		return err
+	}
+	if isRes {
+		_, err = tx.Exec(`INSERT INTO topic_shared_titles(conv,topic,title,rev,writer,lid,resources) VALUES(?,?,'',?,?,?,?) ON CONFLICT(conv,topic) DO UPDATE SET rev=excluded.rev,writer=excluded.writer,lid=excluded.lid,resources=excluded.resources`, in.Conv, "", e.Rev, writer, in.LID, resources)
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO topic_shared_titles(conv,topic,title,rev,writer,lid,resources) VALUES(?,?,?,?,?,?,'') ON CONFLICT(conv,topic) DO UPDATE SET title=excluded.title,rev=excluded.rev,writer=excluded.writer,lid=excluded.lid`, in.Conv, in.Topic, title, e.Rev, writer, in.LID)
 	return err
 }
 
 func sharedTopicMetadataCopy(in envelope.Inner) (title, resources, scoped bool, err error) {
-	event := in.TopicEvent
+	event, topic := in.TopicEvent, in.Topic
 	if in.Sub == envelope.SubHistory && in.Body != "" {
 		var item HistoryItem
 		if err = json.Unmarshal([]byte(in.Body), &item); err != nil {
 			return false, false, false, err
 		}
-		event = item.TopicEvent
+		event, topic = item.TopicEvent, item.Topic
 	}
 	resources = envelope.TopicResources(event)
-	scoped = resources && event.Resources != nil && protocol.ScopedResourceLinks(*event.Resources)
+	scoped = resources && topic != ""
 	return envelope.TopicRename(event), resources, scoped, nil
 }
 

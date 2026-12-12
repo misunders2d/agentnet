@@ -47,7 +47,7 @@ func (a *Agent) ownRoomSessionReceiver(q dbq, r ReplyReceiver, room string, host
 		return false, nil
 	}
 	registered, err := replySessionIn(q, r.SessionHandle)
-	if err != nil || a.checkReplySession(q, registered) != nil {
+	if err != nil || !registered.Active || a.checkReplySession(q, registered) != nil {
 		return false, nil
 	}
 	rows, err := q.Query(`SELECT event FROM participation_events WHERE conv=? AND pid=?`, in.Conv, in.PID)

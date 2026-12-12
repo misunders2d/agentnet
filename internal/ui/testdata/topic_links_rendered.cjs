@@ -18,16 +18,20 @@ const me=person('Ruslan','ruslan/desk','own-key'),peer=person('Sergey','sergey/l
 const topics=[{id:A,title:'Listing images'},{id:B,title:'Ads report'}].map(t=>({...t,conv,last:t.title,last_at:at,count:1,unread:0,review:0,running:0,waiting:false,pending:false,state:'active',quiet_since:at}));
 const msg=(id,body,topic)=>({id,lid:id,from:peer.address,dir:'in',body,kind:'message',at,state:'stored',actions:[],...(topic?{topic}:{})});
 const messages=[msg('a'.repeat(32),'Main flow message'),...topics.map(t=>msg(t.id.replace(/./g,'d').slice(0,31)+t.id[0],t.title+' message',t.id))];
-let register=[{name:'Group drive',url:'https://example.com/group-drive'},{name:'Repo',url:'https://github.com/example/repo',topic:A},{name:'A only',url:'https://example.com/a-only',topic:A},{name:'Repo',url:'https://github.com/example/repo',topic:B}],rev=3;
-const resources=()=>{const links=[],t={};for(const l of register)if(l.topic)(t[l.topic]||=[]).push(l);else links.push(l);return {links,topics:t,rev,writer:'own-key',lid:'f'.repeat(32)};};
+let groupLinks=[{name:'Group drive',url:'https://example.com/group-drive'}],groupRev=3;
+let topicMap={[A]:{links:[{name:'Repo',url:'https://github.com/example/repo'},{name:'A only',url:'https://example.com/a-only'}],rev:2,writer:'own-key'},[B]:{links:[{name:'Repo',url:'https://github.com/example/repo'}],rev:1,writer:'own-key'}};
+const resources=()=>{const topics={},topic_meta={};for(const [id,v] of Object.entries(topicMap)){topic_meta[id]={rev:v.rev,writer:v.writer};if(v.links.length)topics[id]=v.links;}return {links:groupLinks,topics,topic_meta,rev:groupRev,writer:'own-key',lid:'f'.repeat(32)};};
 const thread=()=>({id:conv,kind:'group',title:'Amazon_team',peer:{label:'Amazon_team',address:'',state:''},role:'member',members:[{...me},{...peer,admin:true}],frozen:'',agents:[],guests:[],topics,messages,resources:resources()});
 const overview={version:'fixture',topic_list:true,seq:1,me:{address:me.address,fingerprint:me.fingerprint},person:me,persons:true,agents:true,files:false,controls:false,role:'person',people:[peer],review:[],links:[],reminders:[],threads:[],topics:[],dms:[{id:conv,kind:'group',title:'Amazon_team',peer:{label:'Amazon_team',address:'',state:''},count:3,unread:0}],directory:{current:true,members:[{address:me.address,presence:'connected'},{address:peer.address,presence:'connected'}]},quarantine:[]};
-window.fixture={saves:[]};let open,changed;
+window.fixture={saves:[],delayMs:0,failNext:false,release:null};let open,changed;
 const host={version:1,platform:'daemon',workspace:{id:'default',name:'MEL-914 fixture',endpoint:location.origin,address:me.address,realm:'',state:'enrolled'},workspaces:null,skins:[],onSkinsChange(){return()=>{};},onOpen(fn){open=fn;},listen(fn){changed=fn;return()=>{};},stage:async()=>{throw Error('No fixture files');},file:async()=>{throw Error('No fixture files');},api:async(p,body)=>{
  if(p.startsWith('/api/dm/resources')){
   fixture.saves.push(structuredClone(body));
-  if(body.rev!==rev)throw Object.assign(Error('Resources changed'),{status:409});
-  const scope=body.topic||'';register=[...register.filter(l=>(l.topic||'')!==scope),...body.links.map(l=>({name:l.name,url:l.url,...(scope?{topic:scope}:{})}))];rev++;
+  if(fixture.delayMs>0)await new Promise(r=>{fixture.release=r;setTimeout(r,fixture.delayMs);});
+  if(fixture.failNext){fixture.failNext=false;throw Object.assign(Error('Simulated save failure'),{status:500});}
+  const scope=body.topic||'';
+  if(!scope){if(body.rev!==groupRev)throw Object.assign(Error('Resources changed'),{status:409});groupLinks=body.links.map(l=>({name:l.name,url:l.url}));groupRev++;}
+  else{const cur=topicMap[scope]||{links:[],rev:0,writer:''};if(body.rev!==cur.rev)throw Object.assign(Error('Resources changed'),{status:409});topicMap[scope]={links:body.links.map(l=>({name:l.name,url:l.url})),rev:cur.rev+1,writer:'own-key'};}
   return resources();
  }
  if(p.startsWith('/api/overview'))return structuredClone(overview);
@@ -124,13 +128,21 @@ const server = http.createServer((req, res) => {
         // A changed draft keeps its scope until saved or cancelled.
         assert.equal(await d.getByRole('radio', { name: /Whole group/ }).isDisabled(), true, tag + ': scope locked while edited');
         await page.screenshot({ path: path.join(evidence, 'mel914-' + tag + '-edit-topic.png') });
+        // Delayed backend (500ms): Save shows immediate local update + "Saving…"
+        // and Close remains immediately enabled while the request is still in flight.
+        await page.evaluate(() => { fixture.delayMs = 500; });
         const t0 = Date.now();
         await click(d.getByRole('button', { name: 'Save topic links' }));
-        await d.waitFor({ state: 'detached' });
+        await d.getByRole('region', { name: 'This topic’s links' }).getByRole('link', { name: /Spec/ }).waitFor();
+        await d.getByText('Saving…', { exact: true }).waitFor();
         const feedback = Date.now() - t0;
+        assert.equal(await d.getByRole('button', { name: 'Close', exact: true }).last().isEnabled(), true, tag + ': Close must stay enabled while saving');
+        await closeSheet(d); // closes immediately before the 500ms backend completes!
+        await page.evaluate(() => { fixture.delayMs = 0; });
+        await page.waitForTimeout(550);
         let saves = await page.evaluate(() => fixture.saves);
-        assert.deepEqual(saves.at(-1), { conv: 'c'.repeat(64), topic: A, links: [{ name: 'Repo', url: 'https://github.com/example/repo' }, { name: 'A only', url: 'https://example.com/a-only' }, { name: 'Spec', url: 'https://example.com/spec' }], rev: 3, writer: 'own-key' }, tag + ': topic save');
-        // Explicit whole-group scope from inside a topic.
+        assert.deepEqual(saves.at(-1), { conv: 'c'.repeat(64), topic: A, links: [{ name: 'Repo', url: 'https://github.com/example/repo' }, { name: 'A only', url: 'https://example.com/a-only' }, { name: 'Spec', url: 'https://example.com/spec' }], rev: 2, writer: 'own-key' }, tag + ': topic save');
+        // Failing backend: shows explicit Not saved error, restores confirmed links, Retry succeeds!
         d = await links();
         await d.getByRole('region', { name: 'This topic’s links' }).getByRole('link', { name: /Spec/ }).waitFor();
         await click(d.getByRole('button', { name: 'Edit links' }));
@@ -139,10 +151,16 @@ const server = http.createServer((req, res) => {
         await click(d.getByRole('button', { name: 'Add link' }));
         await d.getByRole('textbox', { name: 'Name' }).nth(1).fill('Calendar');
         await d.getByRole('textbox', { name: 'URL' }).nth(1).fill('https://example.com/calendar');
+        await page.evaluate(() => { fixture.failNext = true; });
         await click(d.getByRole('button', { name: 'Save group links' }));
-        await d.waitFor({ state: 'detached' });
+        await d.getByText(/Not saved:.*Simulated save failure/).waitFor();
+        assert.equal(await d.getByRole('region', { name: 'Whole group links' }).getByRole('link', { name: /Calendar/ }).count(), 0, tag + ': failed save restored confirmed list');
+        await click(d.getByRole('button', { name: 'Retry', exact: true }));
+        await d.getByRole('region', { name: 'Whole group links' }).getByRole('link', { name: /Calendar/ }).waitFor();
+        await page.waitForTimeout(100);
+        await closeSheet(d);
         saves = await page.evaluate(() => fixture.saves);
-        assert.deepEqual(saves.at(-1), { conv: 'c'.repeat(64), links: [{ name: 'Group drive', url: 'https://example.com/group-drive' }, { name: 'Calendar', url: 'https://example.com/calendar' }], rev: 4, writer: 'own-key' }, tag + ': group save');
+        assert.deepEqual(saves.at(-1), { conv: 'c'.repeat(64), links: [{ name: 'Group drive', url: 'https://example.com/group-drive' }, { name: 'Calendar', url: 'https://example.com/calendar' }], rev: 3, writer: 'own-key' }, tag + ': group save');
         // Topic B: group links (both) and its own Repo; never topic A's.
         await topic(B);
         d = await links();

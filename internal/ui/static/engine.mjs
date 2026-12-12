@@ -1521,16 +1521,15 @@ export class Engine {
 
   get waitingLink() { return !!(this.link && this.link.state === "pending"); }
 
-  // Hub keeps a 30-minute publication grace after link expiry (hub/persons.go):
-  // never treat a pending link as locally expired before that window closes.
-  effectiveLinkState(now = Math.floor(this.now() / 1000)) {
-    if (!this.link) return "";
-    if (this.link.state === "pending" && this.link.expires && now >= this.link.expires + 30 * 60) return "expired";
-    return this.link.state;
+  // Terminal Start again is allowed ONLY after the relay confirmed refusal,
+  // expiry, or permanent finishLink failure — never from local wall clock
+  // while offline, because an offline browser may have been approved already.
+  effectiveLinkState() {
+    return this.link ? this.link.state : "";
   }
 
-  canStartAgain(now = Math.floor(this.now() / 1000)) {
-    return !this.me && !!this.link && ["expired", "refused", "failed"].includes(this.effectiveLinkState(now));
+  canStartAgain() {
+    return !this.me && !!this.link && ["expired", "refused", "failed"].includes(this.link.state);
   }
 
   async resetFailedLink() {
@@ -4424,7 +4423,7 @@ export class Engine {
     if(wire.conversationResources(topic_event)){
       wire.checkTopic({v:wire.Version2,kind:"message",body,topic,topic_event,pid,attachments:files,receiver_route:reply_receiver});
       await this.resourceMembers(conv);
-      return this.sendGroupTurn(c,{queued:true,beforeStore,kind:"message",body:"",topic:"",topic_event});
+      return this.sendGroupTurn(c,{queued:true,beforeStore,kind:"message",body:"",topic,topic_event});
     }
     if(wire.topicOrganization(topic_event)){
       wire.checkTopic({v:wire.Version2,kind:"message",topic,topic_event,pid,attachments:files,receiver_route:reply_receiver});
@@ -4718,7 +4717,7 @@ export class Engine {
       if(await this.snapshotCopy(rec)){const pin=await this.pinned(rec.to);try{await this.requireSnapshotSupport(rec.to,pin);}catch(error){if(rec.sub===wire.SubHistoryArchive&&error.code==="topic_unsupported")error.code="history_archive_unsupported";throw error;}if(rec.sub===wire.SubGroupContext)await this.groupSupport(rec.to,pin);}
       let carried = null;
       if (rec.sub === "history") try { carried = wire.parseHistory(rec.body); } catch (e) { carried = null; }
-      if(rec.resources_cap||rec.topic_resources_cap||wire.conversationResources((carried||rec).topic_event)){const pin=await this.pinned(rec.to),[ok,why]=await this.ctlSupport(rec.to,pin,rec.topic_resources_cap||wire.scopedResources((carried||rec).topic_event)?wire.CapTopicResources:wire.CapConversationResources);if(!ok)throw Object.assign(Error(why),{code:rec.sub===wire.SubHistoryArchive?"history_archive_unsupported":"agent_identity_unsupported"});}
+      if(rec.resources_cap||rec.topic_resources_cap||wire.conversationResources((carried||rec).topic_event)){const pin=await this.pinned(rec.to),[ok,why]=await this.ctlSupport(rec.to,pin,rec.topic_resources_cap||wire.scopedResources(carried||rec)?wire.CapTopicResources:wire.CapConversationResources);if(!ok)throw Object.assign(Error(why),{code:rec.sub===wire.SubHistoryArchive?"history_archive_unsupported":"agent_identity_unsupported"});}
       for(const needed of [rec.shared_title_cap||wire.topicRename((carried||rec).topic_event)?wire.CapSharedTopicTitle:null,rec.mention_cap||requiredCap===wire.CapMentionReaction||wire.mentionReaction(carried||rec)||carried?.origin===wire.OriginMentionReaction?wire.CapMentionReaction:null,rec.organization_cap||requiredCap===wire.CapAgentOrganization||wire.organizationReaderExtension(carried||rec)?wire.CapAgentOrganization:null].filter(Boolean)){
         const pin=await this.pinned(rec.to),[ok,why]=await this.ctlSupport(rec.to,pin,needed);
         if(!ok)throw Object.assign(Error(why),{code:rec.sub===wire.SubHistoryArchive?"history_archive_unsupported":"agent_identity_unsupported"});
@@ -5328,7 +5327,7 @@ export class Engine {
         r.send_order = ++order;
         if(wire.topicRename(r.topic_event))r.shared_title_cap=true;
         if(wire.conversationResources(r.topic_event))r.resources_cap=true;
-        if(wire.scopedResources(r.topic_event))r.topic_resources_cap=true;
+        if(wire.scopedResources(r))r.topic_resources_cap=true;
         r.handover_started = false;
         r.handover_proven = true;
       }
@@ -5765,7 +5764,9 @@ export class Engine {
   }
   async chatTopicHead(conv,topic){const msgs=await this.convMessages(conv,await this.store.all("inbox"),await this.store.all("outbox")),assigned=chatTopicAssignments(msgs);return sortChatTurns(msgs.filter(m=>assigned.get(m.lid)===topic&&!m.sub&&!m.topic_event)).at(-1)?.lid||"";}
   sharedTopicTitleKey(conv,topic){return "topic-shared-title/"+conv+"/"+topic;}
+  sharedTopicResourcesKey(conv,topic){return topic?"topic-resources/"+conv+"/"+topic:this.sharedTopicTitleKey(conv,"");}
   async sharedTopicTitle(conv,topic,checks=[]){return this.groupRead(checks,"kv",this.sharedTopicTitleKey(conv,topic));}
+  async sharedTopicResources(conv,topic,checks=[]){return this.groupRead(checks,"kv",this.sharedTopicResourcesKey(conv,topic));}
   async resourceMembers(conv,checks=[]){
     const c=await this.groupRecord(conv);
     if(!c||c.kind!=="group")throw new Hold("invalid","Resources belong only to a regular group.");
@@ -5773,45 +5774,48 @@ export class Engine {
     if(!me||me.state!=="self"||!members.some(p=>p.person===me.person&&p.devices.some(d=>d.human&&d.address===this.address&&d.fingerprint===this.fp)))throw new Hold("invalid","Only current human group members may read or edit resources.");
     return {c,packet,members};
   }
-  // links: group-wide only (every legacy link), shown in Main and every topic;
-  // topics: each topic's own links by exact id (MEL-914), as client.ConversationResources.
+  // links: group-wide only (topic=""), shown in Main and every topic;
+  // topics/topic_meta: each topic's independent links register (MEL-914), as client.ConversationResources.
   async conversationResources(conv){
     await this.resourceMembers(conv);
-    const row=await this.sharedTopicTitle(conv,""),links=[],topics={};
-    for(const link of row?.resources||[])if(link.topic)(topics[link.topic]||=[]).push(link);else links.push(link);
-    return {links,...(Object.keys(topics).length?{topics}:{}),rev:row?.rev||0,writer:row?.writer||"",lid:row?.lid||""};
+    const row=await this.sharedTopicResources(conv,""),links=row?.resources||[],topics={},topic_meta={};
+    for(const t of await this.store.prefix("kv","topic-resources/"+conv+"/")) {
+      if(!t?.topic||!Number.isSafeInteger(t.rev)||t.rev<=0)continue;
+      topic_meta[t.topic]={rev:t.rev,...(t.writer?{writer:t.writer}:{}),...(t.lid?{lid:t.lid}:{})};
+      if(t.resources?.length)topics[t.topic]=t.resources;
+    }
+    return {links,...(Object.keys(topics).length?{topics}:{}),...(Object.keys(topic_meta).length?{topic_meta}:{}),rev:row?.rev||0,writer:row?.writer||"",lid:row?.lid||""};
   }
-  // Replaces one scope only: body.topic's own links, or group-wide links when
-  // absent, so a scope-unaware skin never drops or widens topic links.
+  // Replaces one scope's independent LWW register only: body.topic's own
+  // links, or group-wide links when absent. Concurrent edits in different
+  // topics or whole-group never collide or erase each other.
   async setConversationResources(body){
     if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["conv","topic","links","rev","writer"].includes(k))||body.topic!==undefined&&(typeof body.topic!=="string"||body.topic!==""&&!wire.validID(body.topic))||!wire.validHash(body.conv)||!Number.isSafeInteger(body.rev)||body.rev<0||typeof body.writer!=="string"||body.rev===0&&body.writer!==""||body.rev>0&&!wire.validFingerprint(body.writer))throw Error("Invalid conversation resources request.");
-    const scope=body.topic||"",edited=wire.parseResourceLinks(body.links),rev=body.rev+1;
-    if(edited.some(link=>link.topic&&link.topic!==scope))throw Error("A link's topic differs from the selected scope.");
+    const scope=body.topic||"",links=wire.parseResourceLinks(body.links),rev=body.rev+1;
     if(!Number.isSafeInteger(rev))throw Error("Resources revision limit reached.");
     const {c}=await this.resourceMembers(body.conv);
-    const base=await this.sharedTopicTitle(body.conv,"");
+    const base=await this.sharedTopicResources(body.conv,scope);
     if((base?.rev||0)!==body.rev||(base?.writer||"")!==body.writer)throw Object.assign(Error("Resources changed; reopen and review the current links."),{code:"conversation_resources_stale"});
-    const links=wire.parseResourceLinks([...(base?.resources||[]).filter(link=>(link.topic||"")!==scope),...edited.map(link=>({name:link.name,url:link.url,...(scope?{topic:scope}:{})}))]);
     const beforeStore=async(copies,checks)=>{
-      const {members}=await this.resourceMembers(body.conv,checks),current=await this.sharedTopicTitle(body.conv,"",checks);
+      const {members}=await this.resourceMembers(body.conv,checks),current=await this.sharedTopicResources(body.conv,scope,checks);
       if((current?.rev||0)!==body.rev||(current?.writer||"")!==body.writer)throw Object.assign(Error("Resources changed; reopen and review the current links."),{code:"conversation_resources_stale"});
       for(const r of copies)if(!members.some(p=>p.devices.some(d=>d.address===r.to&&d.fingerprint===r.recipient_fp)))throw Error("Resources recipient is no longer a group member.");
       const actual=copies.find(r=>wire.conversationResources(r.topic_event));
-      if(!actual||actual.conv!==body.conv||actual.topic||actual.topic_event.rev!==rev||wire.resourceLinksJSON(actual.topic_event.resources)!==wire.resourceLinksJSON(links))throw Error("Resource copies differ from the selected register.");
+      if(!actual||actual.conv!==body.conv||(actual.topic||"")!==scope||actual.topic_event.rev!==rev||wire.resourceLinksJSON(actual.topic_event.resources)!==wire.resourceLinksJSON(links))throw Error("Resource copies differ from the selected register.");
       return this.sharedTopicTitleOps(actual,this.fp,checks);
     };
-    await this.sendGroupTurn(c,{queued:true,body:"",topic_event:{action:"resources",resources:links,rev},beforeStore});
+    await this.sendGroupTurn(c,{queued:true,body:"",topic:scope,topic_event:{action:"resources",resources:links,rev},beforeStore});
     return this.conversationResources(body.conv);
   }
   async sharedTopicTitleOps(n,writer,checks=[]){
     if(!wire.topicRename(n.topic_event)&&!wire.conversationResources(n.topic_event))return [];
     wire.checkTopic({...n,v:wire.Version2});
     if(!wire.validHash(n.conv)||!wire.validID(n.lid)||!wire.validFingerprint(writer))throw new Hold("invalid","Shared topic rename lacks exact original identity.");
-    const key=this.sharedTopicTitleKey(n.conv,n.topic||""),old=await this.groupRead(checks,"kv",key),event=n.topic_event;
+    const resources=wire.conversationResources(n.topic_event),topic=n.topic||"";
+    const key=resources?this.sharedTopicResourcesKey(n.conv,topic):this.sharedTopicTitleKey(n.conv,topic),old=await this.groupRead(checks,"kv",key),event=n.topic_event;
     if(old&&(event.rev<old.rev||event.rev===old.rev&&writer<old.writer))return [];
-    const resources=wire.conversationResources(event);
     if(old&&event.rev===old.rev&&writer===old.writer){if(resources?wire.resourceLinksJSON(event.resources)!==wire.resourceLinksJSON(old.resources||[]):event.title!==old.title)throw new Hold("invalid","Shared metadata conflicts at the same revision and writer.");return [];}
-    return [{s:"kv",k:key,v:{conv:n.conv,topic:n.topic||"",title:resources?"":event.title,...(resources?{resources:event.resources}:{}),rev:event.rev,writer,lid:n.lid}}];
+    return [{s:"kv",k:key,v:{conv:n.conv,topic,title:resources?"":event.title,...(resources?{resources:event.resources}:{}),rev:event.rev,writer,lid:n.lid}}];
   }
   async mergeSharedTopicTitleOps(ops,n,pin){
     const item=n.sub==="history"?{...wire.parseHistory(n.body),conv:n.conv,v:wire.Version2}:n;
@@ -5852,7 +5856,8 @@ export class Engine {
   }
   async ownSharedTitleWinner(row,checks=[]){
     if((!wire.topicRename(row?.topic_event)&&!wire.conversationResources(row?.topic_event))||row.body||!row.conv||!row.topic&&!wire.conversationResources(row.topic_event))return false;
-    const winner=await this.sharedTopicTitle(row.conv,row.topic||"",checks),writer=row.to?this.fp:row.fp||row.claimed_key;
+    const isRes=wire.conversationResources(row.topic_event);
+    const winner=isRes?await this.sharedTopicResources(row.conv,row.topic||"",checks):await this.sharedTopicTitle(row.conv,row.topic||"",checks),writer=row.to?this.fp:row.fp||row.claimed_key;
     return !!winner&&winner.conv===row.conv&&winner.topic===(row.topic||"")&&winner.lid===row.lid&&winner.writer===writer;
   }
 
@@ -6870,15 +6875,28 @@ export class Engine {
     const roomEvents=await this.convEvents(conv,finalChecks),roomMembers=await this.dmMembers({id:conv,kind:"group",root:g.root},roomEvents,finalChecks,packet),deliveryPacket={...packet,memberships:await this.roomMemberships({id:conv},roomEvents,roomMembers)};
     g.records=records.map(wire.groupCommitJSON);if(!superseded){g.context=wire.groupContextJSON(packet);g.published=wire.groupCommitJSON(record);}g.rosters={...g.rosters,...finalResolved.raw};
     const copies=[];
-    // The completing publisher carries the current register into the new
-    // membership as a fresh ordinary turn, not unsigned selected history.
-    const resources=invitation?await this.sharedTopicTitle(conv,"",finalChecks):null;
-    let resourceTurn=null;
-    if(resources) {
-      const publisher=await this.groupRead(finalChecks,"kv","person"),rev=resources.rev+1;
-      if(!publisher||publisher.state!=="self"||!publisher.human_keys?.includes(this.fp)||!publisher.devices.some(d=>d.address===this.address&&d.fingerprint===this.fp)||!(await this.logicalGroupMember(packet,publisher.person)))throw Error("Only a current human member may publish resources.");
-      if(!Number.isSafeInteger(rev))throw Error("Resources revision limit reached.");
-      resourceTurn={conv,lid:wire.newID(),kind:"message",body:"",topic:"",topic_event:{action:"resources",resources:resources.resources||[],rev},origin:"ui",from:this.address,at:this.now(),group_admission:await wire.groupAdmissionHash((await this.logicalGroupMember(packet,publisher.person)).admission)};
+    // The completing publisher carries every current resource scope into the
+    // new membership as a fresh ordinary turn, not unsigned selected history.
+    const resourceTurns=[];
+    if(invitation) {
+      const scopes=[];
+      const groupRes=await this.sharedTopicResources(conv,"",finalChecks);
+      if(groupRes)scopes.push({topic:"",row:groupRes});
+      for(const t of await this.store.prefix("kv","topic-resources/"+conv+"/")) {
+        if(!t?.topic)continue;
+        const checked=await this.sharedTopicResources(conv,t.topic,finalChecks);
+        if(checked&&Number.isSafeInteger(checked.rev)&&checked.rev>0)scopes.push({topic:t.topic,row:checked});
+      }
+      if(scopes.length) {
+        const publisher=await this.groupRead(finalChecks,"kv","person");
+        if(!publisher||publisher.state!=="self"||!publisher.human_keys?.includes(this.fp)||!publisher.devices.some(d=>d.address===this.address&&d.fingerprint===this.fp)||!(await this.logicalGroupMember(packet,publisher.person)))throw Error("Only a current human member may publish resources.");
+        const admHash=await wire.groupAdmissionHash((await this.logicalGroupMember(packet,publisher.person)).admission);
+        for(const s of scopes) {
+          const rev=s.row.rev+1;
+          if(!Number.isSafeInteger(rev))throw Error("Resources revision limit reached.");
+          resourceTurns.push({conv,lid:wire.newID(),kind:"message",body:"",topic:s.topic,topic_event:{action:"resources",resources:s.row.resources||[],rev},origin:"ui",from:this.address,at:this.now(),group_admission:admHash});
+        }
+      }
     }
     for(const member of superseded?[]:await wire.effectiveGroupMembers(packet.state,finalPins)) {
       const p=finalResolved.people.get(member.person);
@@ -6887,15 +6905,15 @@ export class Engine {
         if((await this.groupDevicePin(device,finalChecks)).skip)continue; // that device alone gets nothing until its key is trusted
         for(const page of this.groupProofPages(records)) {const last=page.at(-1);copies.push(await this.groupCarrierCopy(packet.root,wire.SubGroupProof,{v:1,seq:last.seq,hash:last.hash},wire.groupJournalJSON({records:page,more:false}),device,{},false,true));}
         copies.push(await this.groupCarrierCopy(packet.root,wire.SubGroupContext,{v:1,seq:packet.state.seq,hash:record.hash},wire.groupContextJSON(deliveryPacket),device,{},false,true));
-        if(resourceTurn) {
-          const pin=await this.groupDevicePin(device,finalChecks),{why}=await this.groupDeviceSupport(device.address,pin,async()=>{
-            const [ok,why]=await this.ctlSupport(device.address,pin,wire.scopedResources(resourceTurn.topic_event)?wire.CapTopicResources:wire.CapConversationResources);
+        for(const resourceTurn of resourceTurns) {
+          const pin=await this.groupDevicePin(device,finalChecks),scoped=wire.scopedResources(resourceTurn),{why}=await this.groupDeviceSupport(device.address,pin,async()=>{
+            const [ok,why]=await this.ctlSupport(device.address,pin,scoped?wire.CapTopicResources:wire.CapConversationResources);
             if(!ok)throw Object.assign(Error(why),{code:"conversation_resources_unsupported"});
             return this.groupSupport(device.address,pin);
           });
           const id=wire.newID(),replica=member.person===me.person,fan=[{person:me.person,roster:me.hash},...(replica?[]:[{person:member.person,roster:p.hash}])];
-          const envelope=await wire.seal({v:wire.Version2,id,from:this.address,to:device.address,ts:Math.floor(resourceTurn.at/1000),kind:"message",body:"",topic:"",topic_event:resourceTurn.topic_event,conv,lid:resourceTurn.lid,root:wire.rootJSON(packet.root),origin:"ui",replica,fan,attachments:[]},this.keys,await this.pubOf(pin));
-          copies.push({...resourceTurn,id,to:device.address,person:member.person,own:replica,replica,envelope,attachments:[],state:why?"waiting":"queued",...(why?{detail:why}:{}),required_cap:wire.CapGroup,recipient_fp:device.fingerprint,resources_cap:true,...(wire.scopedResources(resourceTurn.topic_event)?{topic_resources_cap:true}:{})});
+          const envelope=await wire.seal({v:wire.Version2,id,from:this.address,to:device.address,ts:Math.floor(resourceTurn.at/1000),kind:"message",body:"",topic:resourceTurn.topic,topic_event:resourceTurn.topic_event,conv,lid:resourceTurn.lid,root:wire.rootJSON(packet.root),origin:"ui",replica,fan,attachments:[]},this.keys,await this.pubOf(pin));
+          copies.push({...resourceTurn,id,to:device.address,person:member.person,own:replica,replica,envelope,attachments:[],state:why?"waiting":"queued",...(why?{detail:why}:{}),required_cap:wire.CapGroup,recipient_fp:device.fingerprint,resources_cap:true,...(scoped?{topic_resources_cap:true}:{})});
         }
         if(invitation && member.admission.seq===packet.state.seq) {
           for(const item of historyItems)copies.push(await this.groupDataCopy(packet,"history",wire.historyJSON(item),device,[],null,true));
@@ -6910,7 +6928,7 @@ export class Engine {
     }
     copies.push(...await this.groupTerminalCopies(terminal,records,finalChecks));
     const ops=[{s:"kv",k:key,v:g},{s:"kv",k:pendingKey,v:terminal?{...publication,terminal,published:true}:undefined},...copies.map(v=>({s:"outbox",k:v.id,v}))];
-    if(resourceTurn)ops.push(...await this.sharedTopicTitleOps(resourceTurn,this.fp,finalChecks));
+    for(const resourceTurn of resourceTurns)ops.push(...await this.sharedTopicTitleOps(resourceTurn,this.fp,finalChecks));
     if(invitation) {const k="group-invitation/out/"+invitation,row=await this.groupRead(finalChecks,"kv",k);if(!row || row.status!=="accepted") throw Error("Exact accepted invitation missing.");const {last_error,...done}=row;void last_error;ops.push({s:"kv",k,v:{...done,status:"published"}});}
     await this.store.write(ops,finalChecks);this.changed();this.syncInvitations().catch(()=>{});
     if (this.connected) this.notifyState().then(st => st.enabled ? this.syncNotify() : undefined).catch(() => {});
@@ -7019,7 +7037,7 @@ export class Engine {
         continue;
       }
       const {notify,why}=await this.groupDeviceSupport(device.address,pin,async()=>{
-        if(wire.conversationResources(topic_event)){const [ok,why]=await this.ctlSupport(device.address,pin,wire.scopedResources(topic_event)?wire.CapTopicResources:wire.CapConversationResources);if(!ok)throw Object.assign(Error(why),{code:"conversation_resources_unsupported"});}
+        if(wire.conversationResources(topic_event)){const [ok,why]=await this.ctlSupport(device.address,pin,wire.scopedResources({topic,topic_event})?wire.CapTopicResources:wire.CapConversationResources);if(!ok)throw Object.assign(Error(why),{code:"conversation_resources_unsupported"});}
         if(wire.topicOrganization(topic_event)){await this.requireTopicOrganizationSupport(device.address,pin);if(wire.organizationReaderExtension({topic,topic_event})){const [ok,why]=await this.ctlSupport(device.address,pin,wire.CapAgentOrganization);if(!ok)throw Object.assign(Error(why),{code:"topic_organization_unsupported"});}}
         const n=await this.groupSupport(device.address,pin);if(prepared)await this.receiverSupport(device.address,pin);return n;
       });
@@ -11608,7 +11626,7 @@ export class Engine {
     const unreadTotal=dms.reduce((n,d)=>n+d.unread,0)+deviceTotal,alertTotal=dms.reduce((n,d)=>n+(mutes.has(d.id)?0:d.unread),0)+deviceTotal;
     const held = (await this.store.all("held")).filter(h => !h.notice_archived);
     const now = Math.floor(this.now() / 1000);
-    const linkState = this.effectiveLinkState(now);
+    const linkState = this.effectiveLinkState();
     const link = this.link && !["linked", ""].includes(linkState) ? {
       state: linkState,
       detail: this.link.detail || "",

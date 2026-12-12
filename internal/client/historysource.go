@@ -84,8 +84,8 @@ func (a *Agent) historySourceRowsMode(q dbq, own bool, filter, order string, lim
 	inVisible := "NOT " + erasedInFor("inbox")
 	outVisible := "NOT " + erasedOut
 	if own {
-		inVisible = "(" + inVisible + ` OR EXISTS(SELECT 1 FROM topic_shared_titles t WHERE t.conv=inbox.conv AND t.topic=coalesce(inbox.topic,'') AND t.lid=inbox.lid AND t.writer=coalesce(inbox.verified_by,inbox.claimed_fp,'') AND json_extract(inbox.topic_event,'$.action') IN ('rename','resources')))`
-		outVisible = "(" + outVisible + ` OR EXISTS(SELECT 1 FROM topic_shared_titles t WHERE t.conv=o.conv AND t.topic=coalesce(o.topic,'') AND t.lid=o.lid AND t.writer=? AND json_extract(o.topic_event,'$.action') IN ('rename','resources')))`
+		inVisible = "(" + inVisible + ` OR EXISTS(SELECT 1 FROM topic_shared_titles t WHERE t.conv=inbox.conv AND t.topic=coalesce(inbox.topic,'') AND ((t.lid=inbox.lid AND t.writer=coalesce(inbox.verified_by,inbox.claimed_fp,'') AND (json_extract(inbox.topic_event,'$.action')='rename' OR t.topic='' AND json_extract(inbox.topic_event,'$.action')='resources')) OR (t.topic!='' AND t.res_lid=inbox.lid AND t.res_writer=coalesce(inbox.verified_by,inbox.claimed_fp,'') AND json_extract(inbox.topic_event,'$.action')='resources'))))`
+		outVisible = "(" + outVisible + ` OR EXISTS(SELECT 1 FROM topic_shared_titles t WHERE t.conv=o.conv AND t.topic=coalesce(o.topic,'') AND CASE WHEN t.topic!='' AND json_extract(o.topic_event,'$.action')='resources' THEN t.res_writer ELSE t.writer END = ? AND ((t.lid=o.lid AND (json_extract(o.topic_event,'$.action')='rename' OR t.topic='' AND json_extract(o.topic_event,'$.action')='resources')) OR (t.topic!='' AND t.res_lid=o.lid AND json_extract(o.topic_event,'$.action')='resources'))))`
 	}
 
 	// The page is chosen from narrow columns first: the outbox keeps every

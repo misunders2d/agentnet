@@ -1,4 +1,4 @@
-// MEL-914: topic-scoped links on the real browser Engine, byte-identical to Go.
+// MEL-914: per-scope topic-scoped links on the real browser Engine, byte-identical to Go.
 import {assert,world} from './human_engine_check.mjs';
 import * as wire from '../static/wire.mjs';
 import {Engine} from '../static/engine.mjs';
@@ -8,15 +8,14 @@ async function ready(e,caps){e.realm='f'.repeat(32);e.featureList=null;const fet
 const {alice:a,bob:b,carol:c}=w;
 for(const e of [a,b])await ready(e,[...base,wire.CapTopicResources]);
 await ready(c,[...base,wire.CapConversationResources]); // a v0.11.28 reader: res1 only
-// Wire: res2 implies res1; topic is an exact id, omitted when empty, Go key order.
+// Wire: res2 implies res1; scope lives on envelope.topic, links keep exact legacy bytes.
 assert.equal(wire.capsReads({caps:[wire.CapTopicResources]},wire.CapConversationResources),true);
 assert.equal(wire.capsReads({caps:[wire.CapConversationResources]},wire.CapTopicResources),false);
 const A='a'.repeat(32),B='b'.repeat(32);
-assert.equal(wire.resourceLinksJSON([{name:'G',url:'https://example.com/g'},{name:'T',url:'https://example.com/t',topic:A}]),'[{"name":"G","url":"https://example.com/g"},{"name":"T","url":"https://example.com/t","topic":"'+A+'"}]');
-assert.deepEqual(wire.parseResourceLinks([{name:'G',url:'https://example.com/g',topic:''}]),[{name:'G',url:'https://example.com/g'}]);
-for(const topic of ['main','A'.repeat(32),7])assert.throws(()=>wire.parseResourceLinks([{name:'G',url:'https://example.com/g',topic}]));
-assert.equal(wire.scopedResources({action:'resources',resources:[{name:'G',url:'https://example.com/g'}]}),false);
-assert.equal(wire.scopedResources({action:'resources',resources:[{name:'T',url:'https://example.com/t',topic:A}]}),true);
+assert.equal(wire.resourceLinksJSON([{name:'G',url:'https://example.com/g'},{name:'T',url:'https://example.com/t'}]),'[{"name":"G","url":"https://example.com/g"},{"name":"T","url":"https://example.com/t"}]');
+assert.throws(()=>wire.parseResourceLinks([{name:'G',url:'https://example.com/g',topic:A}]));
+assert.equal(wire.scopedResources({topic:'',topic_event:{action:'resources',resources:[{name:'G',url:'https://example.com/g'}]}}),false);
+assert.equal(wire.scopedResources({topic:A,topic_event:{action:'resources',resources:[{name:'T',url:'https://example.com/t'}]}}),true);
 
 const conv=await a.createGroup('Topic links');
 for(const m of [b,c]){const invite=await a.inviteGroup({conv,person:m.me.person});await w.drain(m);await m.retryHeld();await m.decideGroup({id:invite.id,accept:true});await w.drain(a);if(a.recoveringGroups)await a.recoveringGroups;await a.recoverGroupIntents();await w.drain(m);await m.retryHeld();}
@@ -27,34 +26,42 @@ assert.deepEqual(group.links,[repo]);assert.equal(Object.hasOwn(group,'topics'),
 assert.equal(JSON.stringify((await a.sharedTopicTitle(conv,'')).resources),JSON.stringify([repo])); // legacy shape kept
 await w.drain(b);await w.drain(c);
 assert.deepEqual(await c.conversationResources(conv),group); // res1 reader still gets group-wide registers
-const inA=await a.api('/api/dm/resources',{conv,topic:A,links:[repo,{name:'A only',url:'https://example.com/a-only'}],rev:group.rev,writer:group.writer});
-const inB=await a.api('/api/dm/resources',{conv,topic:B,links:[repo],rev:inA.rev,writer:inA.writer});
-assert.deepEqual(inB.links,[repo]);
-assert.deepEqual(inB.topics,{[A]:[{...repo,topic:A},{name:'A only',url:'https://example.com/a-only',topic:A}],[B]:[{...repo,topic:B}]});
-await assert.rejects(()=>a.api('/api/dm/resources',{conv,topic:'main',links:[],rev:inB.rev,writer:inB.writer}),/Invalid/);
-await assert.rejects(()=>a.api('/api/dm/resources',{conv,topic:B,links:[{...repo,topic:A}],rev:inB.rev,writer:inB.writer}),/scope/);
-const scopedRows=(await a.store.all('outbox')).filter(r=>r.conv===conv&&r.lid===inB.lid);
+// Concurrent edits to Topic A (by alice) and Topic B (by bob) before draining:
+// both converge independently without erasing either topic!
+const inA=await a.api('/api/dm/resources',{conv,topic:A,links:[repo,{name:'A only',url:'https://example.com/a-only'}],rev:0,writer:''});
+const inB=await b.api('/api/dm/resources',{conv,topic:B,links:[repo],rev:0,writer:''});
+await assert.rejects(()=>a.api('/api/dm/resources',{conv,topic:'main',links:[],rev:group.rev,writer:group.writer}),/Invalid/);
+const scopedRows=(await a.store.all('outbox')).filter(r=>r.conv===conv&&r.lid===inA.topic_meta[A].lid);
 assert.ok(scopedRows.length>=2&&scopedRows.every(r=>r.resources_cap&&r.topic_resources_cap));
-await w.drain(b);await b.retryHeld();await w.drain(c);await c.retryHeld();
-assert.deepEqual(await b.conversationResources(conv),inB);
-assert.deepEqual((await b.api('/api/dm?id='+conv)).resources,inB);
+await w.drain(a);await a.retryHeld();await w.drain(b);await b.retryHeld();await w.drain(c);await c.retryHeld();
+const converged=await b.conversationResources(conv);
+assert.deepEqual(converged.links,[repo]);
+assert.deepEqual(converged.topics,{[A]:[repo,{name:'A only',url:'https://example.com/a-only'}],[B]:[repo]});
+assert.deepEqual(await a.conversationResources(conv),converged);
+assert.deepEqual((await b.api('/api/dm?id='+conv)).resources,converged);
 const toCarol=scopedRows.find(r=>r.to===c.address);
 assert.equal(toCarol.state,'waiting'); // waits for res2, never quarantined by the old strict decoder
 assert.deepEqual(await c.conversationResources(conv),group);
-// Targeted edit: removing A's same-named, same-URL link keeps B and group-wide.
-const edited=await b.api('/api/dm/resources',{conv,topic:A,links:[{name:'A only',url:'https://example.com/a-only'}],rev:inB.rev,writer:inB.writer});
-assert.deepEqual(edited.links,[repo]);assert.deepEqual(edited.topics,{[A]:[{name:'A only',url:'https://example.com/a-only',topic:A}],[B]:[{...repo,topic:B}]});
-// A scope-unaware skin posts {conv,links,rev,writer}: group-wide only.
-await w.drain(a);
-const cleared=await a.api('/api/dm/resources',{conv,links:[],rev:edited.rev,writer:edited.writer});
-assert.deepEqual(cleared.links,[]);assert.deepEqual(cleared.topics,edited.topics);
+// Targeted edit on A uses A's own rev/writer; concurrently clearing group-wide
+// links (scope-unaware skin) keeps both A and B intact!
+const editedA=await b.api('/api/dm/resources',{conv,topic:A,links:[{name:'A only',url:'https://example.com/a-only'}],rev:converged.topic_meta[A].rev,writer:converged.topic_meta[A].writer});
+const clearedGroup=await a.api('/api/dm/resources',{conv,links:[],rev:converged.rev,writer:converged.writer});
+await w.drain(a);await w.drain(b);
+const afterBoth=await b.conversationResources(conv);
+assert.deepEqual(afterBoth.links,[]);
+assert.deepEqual(afterBoth.topics,{[A]:[{name:'A only',url:'https://example.com/a-only'}],[B]:[repo]});
+assert.deepEqual(await a.conversationResources(conv),afterBoth);
+// Explicit clear of B keeps A intact and preserves topic_meta[B] for future edits.
+const clearedB=await a.api('/api/dm/resources',{conv,topic:B,links:[],rev:afterBoth.topic_meta[B].rev,writer:afterBoth.topic_meta[B].writer});
 await w.drain(b);
-assert.deepEqual(await b.conversationResources(conv),cleared);
+assert.deepEqual(clearedB.topics,{[A]:[{name:'A only',url:'https://example.com/a-only'}]});
+assert.equal(clearedB.topic_meta[B].rev,2);
+assert.deepEqual(await b.conversationResources(conv),clearedB);
 const restarted=new Engine({store:b.store,base:b.base,fetch:b.fetch,now:b.now});
 await restarted.load();await restarted.features();
-assert.deepEqual((await restarted.api('/api/dm?id='+conv)).resources,cleared);
-// The res1 reader upgrades: the waiting copies deliver.
+assert.deepEqual((await restarted.api('/api/dm?id='+conv)).resources,clearedB);
+// The res1 reader upgrades: the waiting topic-scoped copies deliver.
 await ready(c,[...base,wire.CapTopicResources]);
-await a.retryHeld();await a.flush?.();await w.drain(c);await c.retryHeld();
-assert.deepEqual(await c.conversationResources(conv),cleared);
-console.log('PASS topic resources: res2 implies res1, Go byte order, scoped API split, targeted topic edits, scope-unaware edits keep topic links, res1 readers wait then receive after upgrade, restart');
+await a.retryHeld();await a.flush?.();await b.retryHeld();await b.flush?.();await w.drain(c);await c.retryHeld();
+assert.deepEqual(await c.conversationResources(conv),clearedB);
+console.log('PASS topic resources: res2 implies res1, independent per-scope registers, concurrent Topic A/B/group edits + explicit clears converge, res1 readers wait then receive after upgrade, restart');

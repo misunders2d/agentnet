@@ -723,21 +723,20 @@ export const conversationResources=e=>!!e&&e.action==="resources";
 export function parseResourceLinks(links) {
  if(!Array.isArray(links))throw Error("resources must be an array");
  const result=links.map(link=>{
-  const v=strict(link,"resource link",{name:"string",url:"string",topic:"string"});
-  if(Object.hasOwn(v,"topic")&&(typeof v.topic!=="string"||v.topic!==""&&!validID(v.topic)))throw Error("resource topic must be an exact topic id");
+  const v=strict(link,"resource link",{name:"string",url:"string"});
   const trim=s=>s.replace(/^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu,"");
   if(typeof v.name!=="string"||!v.name||v.name!==trim(v.name)||/[\p{Cc}\uD800-\uDFFF]/u.test(v.name)||typeof v.url!=="string"||!v.url||v.url!==trim(v.url)||/[\p{Cc}\uD800-\uDFFF]/u.test(v.url))throw Error("invalid resource name or URL");
   let url;try{url=new URL(v.url);}catch{throw Error("invalid resource URL");}
   if(!/^https?:$/.test(url.protocol)||!url.hostname||url.username||url.password||!/^https?:\/\/[^/?#\\@]+(?:[/?#]|$)/i.test(v.url))throw Error("resource URL must be absolute HTTP(S) without credentials");
   if(/%(?![0-9a-f]{2})/i.test(v.url.split(/[?#]/,1)[0])||/%(?![0-9a-f]{2})/i.test(url.hash))throw Error("invalid resource URL escape");
-  return {name:v.name,url:v.url,...(v.topic?{topic:v.topic}:{})};
+  return {name:v.name,url:v.url};
  });
  if(utf8.encode(resourceLinksJSON(result)).length>65536)throw Error("resources exceed 64 KiB");
  return result;
 }
-export const resourceLinksJSON=links=>'['+links.map(v=>'{"name":'+goString(v.name)+',"url":'+goString(v.url)+(v.topic?',"topic":'+goString(v.topic):'')+'}').join(',')+']';
-// A register holding a topic-scoped link: only res2 readers parse it.
-export const scopedResources=e=>conversationResources(e)&&Array.isArray(e.resources)&&e.resources.some(v=>!!v?.topic);
+export const resourceLinksJSON=links=>'['+links.map(v=>'{"name":'+goString(v.name)+',"url":'+goString(v.url)+'}').join(',')+']';
+// A topic-scoped links envelope (Topic != ""): only res2 readers parse it.
+export const scopedResources=n=>conversationResources(n?.topic_event)&&!!n?.topic;
 export function normalizeSharedTopicTitle(s) {return [...s.replace(/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu,"").replace(/[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/gu," ").replace(/^ +| +$/g,"")].slice(0,120).join("").replace(/ +$/g,"");}
 export function topicEventJSON(e) {
  return '{"action":'+goString(e.action)+(e.title!==undefined?',"title":'+goString(e.title):'')+(e.resources!==undefined?',"resources":'+resourceLinksJSON(e.resources):'')+(e.rev?',"rev":'+goInt(e.rev,'rev'):'')+(e.seen?.length?',"seen":['+e.seen.map(goString).join(',')+']':'')+(e.moves?.length?',"moves":['+e.moves.map(m=>'{"lid":'+goString(m.lid)+',"author":'+goString(m.author)+',"hash":'+goString(m.hash)+(m.topic?',"topic":'+goString(m.topic):'')+'}').join(',')+']':'')+(e.merge?',"merge":'+goString(e.merge):'')+(e.request?',"request":'+topicRequestJSON(e.request):'')+'}';
@@ -758,7 +757,7 @@ export function checkTopic(n) {
  if(n.topic && (n.v!==Version2||!validID(n.topic)||n.sub))throw Error("topic belongs only on a conversation turn");
  if(n.topic_event){parseTopicEvent(n.topic_event);if(!n.topic&&!mainTopicOrganization(n)||n.kind!=="message"||n.target||agentOrigin(n.origin)&&!agentTopicOrganization(n)||n.status||n.attachments?.length)throw Error("topic event belongs only on a human conversation message");}
  if(topicRename(n.topic_event)&&(n.body||n.agent_id||agentOrigin(n.origin)||n.human&&agentAuthor(n.human)||n.pid&&(!n.human||n.pid!==n.human.author_pid)||n.ref||n.receiver_route||n.followup||n.topic_done||n.quote||n.send_group))throw Error("invalid shared topic rename");
- if(conversationResources(n.topic_event)&&(n.v!==Version2||n.topic||n.sub||n.body||n.pid||n.human||n.agent_id||agentOrigin(n.origin)||n.emotion||n.reply_to||n.ref||n.receiver_route||n.followup||n.topic_done||n.quote||n.send_group))throw Error("invalid conversation resources metadata");
+ if(conversationResources(n.topic_event)&&(n.v!==Version2||n.topic&&!validID(n.topic)||n.sub||n.body||n.pid||n.human||n.agent_id||agentOrigin(n.origin)||n.emotion||n.reply_to||n.ref||n.receiver_route||n.followup||n.topic_done||n.quote||n.send_group))throw Error("invalid conversation resources metadata");
  if(topicOrganization(n.topic_event)&&(n.pid&&!agentTopicOrganization(n)||n.agent_id&&!agentTopicOrganization(n)||n.topic_event.request&&!agentTopicOrganization(n)||n.human||n.ref||n.receiver_route||n.followup||n.topic_done||n.topic_event.merge&&n.topic_event.merge===n.topic||n.topic_event.moves.some(m=>(m.topic||"")===(n.topic||""))))throw Error("topic organization is an original-member display action");
  if(agentTopicOrganization(n)){const r=parseTopicRequest(n.topic_event.request);if(!validID(n.pid)||n.agent_id&&!validID(n.agent_id)||r.proof&&(n.conv&&r.proof.conv!==n.conv||r.proof.pid!==n.pid||r.proof.target.agent_id!==(n.agent_id||"")))throw Error("compact proof differs from exact organization binding");}
  if(n.topic_done&&(![Version,Version2].includes(n.v)||n.status!=="done"||!["answer","result"].includes(n.kind)||n.v===Version2&&(!n.topic||!n.pid||!agentOrigin(n.origin))))throw Error("topic_done belongs only on a completed agent answer or result");
@@ -2058,7 +2057,7 @@ export function guestAgentRequirement(required="",needed=false) {
 export function retainedAgentActionRequirements(row) {
  let n=row;if(row.sub==="history"&&row.body)try{n=parseHistory(row.body);}catch{}
  const required=steerRequirement(guestAgentRequirement(row.required_cap||agentRequirement(row),guestAgentCopy(row)),steerCopy(row));
- return {...(required||conversationAudienceCopy(row)?{required_cap:conversationAudienceRequirement(required,conversationAudienceCopy(row))}:{}),resources_cap:!!(row.resources_cap||conversationResources(n.topic_event)),shared_title_cap:!!(row.shared_title_cap||topicRename(n.topic_event)),mention_cap:!!(row.mention_cap||row.required_cap===CapMentionReaction||n.origin===OriginMentionReaction&&n.pid&&n.sub===SubReaction),organization_cap:!!(row.organization_cap||row.required_cap===CapAgentOrganization||organizationReaderExtension(n))};
+ return {...(required||conversationAudienceCopy(row)?{required_cap:conversationAudienceRequirement(required,conversationAudienceCopy(row))}:{}),resources_cap:!!(row.resources_cap||conversationResources(n.topic_event)),topic_resources_cap:!!(row.topic_resources_cap||scopedResources(n)),shared_title_cap:!!(row.shared_title_cap||topicRename(n.topic_event)),mention_cap:!!(row.mention_cap||row.required_cap===CapMentionReaction||n.origin===OriginMentionReaction&&n.pid&&n.sub===SubReaction),organization_cap:!!(row.organization_cap||row.required_cap===CapAgentOrganization||organizationReaderExtension(n))};
 }
 export function agentRequirement(n) {
   try {

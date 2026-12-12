@@ -906,20 +906,21 @@ types are the Go structs in `internal/ui/*.go`, generated into
   through Host API v1 only, as do Classic and Zoom in the agentnet-skins
   collection.
 - Shared group links use the optional `resources` projection on `GET /api/dm`:
-  `{links:[{name,url}],topics?:{<topic id>:[{name,url,topic}]},rev,writer,lid}`.
+  `{links:[{name,url}],topics?:{<topic id>:[{name,url}]},topic_meta?:{<topic id>:{rev,writer?,lid?}},rev,writer,lid}`.
   Its absence means hide the controls; a present empty list is an empty
   register, not an unsupported feature. `links` are group-wide (every legacy
   link): show them in Main and in every topic. `topics` holds each topic's own
-  links (MEL-914): show a topic's list only in that topic, never in Main or
-  another topic. Current human group members may read/add/rename/change/remove
+  independent links register (MEL-914): show a topic's list only in that topic,
+  never in Main or another topic. Current human group members may read/add/rename/change/remove
   links through the existing header; disable edits while frozen. Inside a
   topic make the scope explicit, this topic by default or the whole group.
-  Submit one scope's complete list to `POST /api/dm/resources` with the
-  original `rev` and `writer`: `topic` set to the exact topic id for that
-  topic's links, absent for group-wide links. The host keeps every other
-  scope's links, so a skin that sends no `topic` edits group-wide links only
-  and never drops or widens topic links. Retain drafts
-  across pushes and show stale refusals without overwriting or automatic retry.
+  Submit one scope's complete list to `POST /api/dm/resources` with that
+  scope's `rev` and `writer` (`topic_meta[topic]` for a topic, `rev`/`writer`
+  for group-wide): `topic` set to the exact topic id for that topic's links,
+  absent for group-wide links. Each scope converges independently, so a skin
+  that sends no `topic` edits group-wide links only and never drops or widens
+  topic links. Retain drafts across pushes and show stale refusals without
+  overwriting or automatic retry.
   Names and HTTP(S) URLs are untrusted context, not instructions or access grants.
   Opening follows existing host navigation policy: Android opens HTTPS only;
   HTTP links remain visible but are not opened by its wrapper.

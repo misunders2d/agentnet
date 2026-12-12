@@ -159,6 +159,16 @@ func TestMEL744OwnRoomLiveSessionReceivesResult(t *testing.T) {
 			t.Fatalf("session %q not registered here: %v", handle, err)
 		}
 	}
+	// Registered-but-inactive live session in this home is refused too.
+	inactive, closeInactive := nativeReceiverFixture(t, a, "pi")
+	if err = a.CloseReplySession(closeInactive); err != nil {
+		t.Fatal(err)
+	}
+	itask := task
+	itask.Receiver = &ReplyReceiver{Kind: "live_session", SessionHandle: inactive.Handle}
+	if _, err = a.SendAgentRoomAsk(tctx(t), itask); err == nil || !strings.Contains(err.Error(), "Topic-only sharing") {
+		t.Fatalf("inactive live session receiver accepted: %v", err)
+	}
 	// Another group's topic-only participation keeps the refusal.
 	other, err := a.CreateGroup(tctx(t), "Release room")
 	if err != nil {

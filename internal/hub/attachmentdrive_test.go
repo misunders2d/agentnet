@@ -37,31 +37,31 @@ type relayFakeFile struct {
 	data []byte
 }
 type relayDriveProvider struct {
-	mu                                  sync.Mutex
-	server                              *httptest.Server
-	files                               map[string]relayFakeFile
-	next, creates, deletes, tokenCalls  int
-	uploadCalls                         int
-	uploadStarts                        []time.Time
-	metadataCalls                       int
-	mediaBytes                          int64
-	account, challenge                  string
-	failUpload, denyUpload, corruptRead bool
-	omitChecksum, badChecksum           bool
-	uploadReason                        string
-	blockPath                           string
-	blocked, release                    chan struct{}
-	workerDeadline                      bool
-	deleteFailures                      map[string]bool
-	metadataFailures                    map[string]bool
-	metadataRateLimits                  map[string]int // remaining 429 replies to a file's metadata check
-	revokedRefresh                      bool           // the token endpoint answers invalid_grant
-	refreshStatus                       int            // the token endpoint answers this temporary HTTP status
-	refreshedAccess                     string         // the access token a refresh hands out (default fixture-access)
-	rejectAccess                        string         // Drive answers 401 to requests bearing this access token
-	aboutCalls                          int
-	quota                               string // about.storageQuota JSON, if any
-	logs                                []string
+	mu                                            sync.Mutex
+	server                                        *httptest.Server
+	files                                         map[string]relayFakeFile
+	next, creates, deletes, tokenCalls            int
+	uploadCalls                                   int
+	uploadStarts                                  []time.Time
+	metadataCalls                                 int
+	mediaBytes                                    int64
+	account, challenge                            string
+	failUpload, denyUpload, denyOnce, corruptRead bool
+	omitChecksum, badChecksum                     bool
+	uploadReason                                  string
+	blockPath                                     string
+	blocked, release                              chan struct{}
+	workerDeadline                                bool
+	deleteFailures                                map[string]bool
+	metadataFailures                              map[string]bool
+	metadataRateLimits                            map[string]int // remaining 429 replies to a file's metadata check
+	revokedRefresh                                bool           // the token endpoint answers invalid_grant
+	refreshStatus                                 int            // the token endpoint answers this temporary HTTP status
+	refreshedAccess                               string         // the access token a refresh hands out (default fixture-access)
+	rejectAccess                                  string         // Drive answers 401 to requests bearing this access token
+	aboutCalls                                    int
+	quota                                         string // about.storageQuota JSON, if any
+	logs                                          []string
 }
 
 func TestRelayAttachmentDriveOAuthConfiguration(t *testing.T) {
@@ -212,6 +212,11 @@ func newRelayDriveProvider(t *testing.T) *relayDriveProvider {
 			if p.uploadReason != "" {
 				w.WriteHeader(403)
 				fmt.Fprintf(w, `{"error":{"code":403,"errors":[{"reason":%q}],"message":"PRIVATE_PROVIDER_BODY"}}`, p.uploadReason)
+				return
+			}
+			if p.denyOnce {
+				p.denyOnce = false
+				http.Error(w, `{"error":{"code":403,"message":"PRIVATE_PROVIDER_BODY"}}`, 403)
 				return
 			}
 			if p.denyUpload {
