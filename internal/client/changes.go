@@ -17,14 +17,16 @@ type changeFeed struct {
 	seq                       uint64
 	ch                        chan struct{}
 	content, typing, presence uint64
-	unscoped                  uint64
+	unscoped, history         uint64
 }
 
 // ViewChange keeps independent revision fences: coalescing a typing pulse after
 // a stored message must never hide that message's invalidation. Unscoped is the
 // last content change no view_dirty key names: state outside the store, or a
-// bump with no table write. A view keyed by scope reads again on it.
-type ViewChange struct{ Seq, Content, Typing, Presence, Unscoped uint64 }
+// bump with no table write. A view keyed by scope reads again on it. History
+// is the last content change that is only history copying's progress (key
+// "h"), with no table write to name it: it moves Content, never Unscoped.
+type ViewChange struct{ Seq, Content, Typing, Presence, Unscoped, History uint64 }
 
 func newChangeFeed() *changeFeed { return &changeFeed{ch: make(chan struct{})} }
 
@@ -51,6 +53,8 @@ func (f *changeFeed) bumpKind(kind string) {
 		f.presence = f.seq
 	case "stored":
 		f.content = f.seq
+	case "history":
+		f.content, f.history = f.seq, f.seq
 	default:
 		f.content, f.unscoped = f.seq, f.seq
 	}
@@ -62,7 +66,7 @@ func (f *changeFeed) bumpKind(kind string) {
 func (f *changeFeed) view() (ViewChange, <-chan struct{}) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return ViewChange{f.seq, f.content, f.typing, f.presence, f.unscoped}, f.ch
+	return ViewChange{f.seq, f.content, f.typing, f.presence, f.unscoped, f.history}, f.ch
 }
 
 func (f *changeFeed) current() (uint64, <-chan struct{}) {

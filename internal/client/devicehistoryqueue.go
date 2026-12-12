@@ -121,6 +121,12 @@ func (a *Agent) deviceHistoryPass(tx dbq, w *sql.Tx, hot map[string]*sql.Stmt, d
 		return e
 	}
 	var reused, inline int
+	var written int64 // the page's writes are total_changes() past it
+	if w != nil {
+		if err := w.QueryRow(`SELECT total_changes()`).Scan(&written); err != nil {
+			return false, err
+		}
+	}
 	err := historyRecoveryCurrent(tx, a.Self(), dev)
 	if err != nil {
 		return false, err
@@ -136,7 +142,7 @@ func (a *Agent) deviceHistoryPass(tx dbq, w *sql.Tx, hot map[string]*sql.Stmt, d
 	if err != nil || !ok {
 		return false, err
 	}
-	var ceiling, older, tail int64
+	var ceiling, older, tail, wasOlder, wasTail int64
 	if err = tx.QueryRow(`SELECT coalesce(max(seq),0) FROM device_history_sources`).Scan(&ceiling); err != nil {
 		return false, err
 	}
@@ -149,6 +155,7 @@ func (a *Agent) deviceHistoryPass(tx dbq, w *sql.Tx, hot map[string]*sql.Stmt, d
 	} else if err != nil {
 		return false, err
 	}
+	wasOlder, wasTail = older, tail
 	read := func(filter string, args ...any) ([]deviceHistoryRef, error) {
 		rows, e := tx.Query(`SELECT seq,storage,id FROM device_history_sources WHERE `+filter, args...)
 		if e != nil {
@@ -407,10 +414,22 @@ func (a *Agent) deviceHistoryPass(tx dbq, w *sql.Tx, hot map[string]*sql.Stmt, d
 	if err = insertCopies(w, copies); err != nil {
 		return false, err
 	}
-	if err = write(`UPDATE device_history_jobs SET older=?,tail=? WHERE device=? AND fingerprint=?`, older, tail, dev.Address, dev.Fingerprint()); err != nil {
+	if older != wasOlder || tail != wasTail {
+		if err = write(`UPDATE device_history_jobs SET older=?,tail=? WHERE device=? AND fingerprint=?`, older, tail, dev.Address, dev.Fingerprint()); err != nil {
+			return false, err
+		}
+	}
+	var total int64
+	if err = w.QueryRow(`SELECT total_changes()`).Scan(&total); err != nil {
 		return false, err
 	}
-	if err = a.store.done(w.Commit()); err != nil {
+	// A sweep of unchanged pending rows writes nothing: no commit, and no
+	// change to wake the page with ("h" progress it would read again).
+	if total == written {
+		if err = w.Rollback(); err != nil {
+			return false, err
+		}
+	} else if err = a.store.done(w.Commit()); err != nil {
 		return false, err
 	}
 	a.convWork.mu.Lock()

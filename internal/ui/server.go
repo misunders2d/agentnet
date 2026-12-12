@@ -11,6 +11,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1065,6 +1066,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				// moved; an older page ignores the event name.
 				keys, moved, ok := scoper.ViewScope(mark)
 				mark = moved
+				if ok && current.History > previous.Seq && !slices.Contains(keys, "h") {
+					keys = append(slices.Clone(keys), "h") // history progress, with no table write to name it
+				}
 				if ok && len(keys) > 0 && current.Unscoped <= previous.Seq { // no key moved: a write no trigger scopes (a config key, a carrier row) may still show
 					scope, _ = json.Marshal(struct {
 						Seq  uint64   `json:"seq"`

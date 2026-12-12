@@ -80,7 +80,7 @@ func (l *Live) historyProgress() ([]client.HistoryJob, error) {
 		if l.historyWake.CompareAndSwap(false, true) {
 			time.AfterFunc(wait, func() {
 				l.historyWake.Store(false)
-				l.a.NoteViewChange()
+				l.a.NoteHistoryChange() // only progress: no chat's view reads again
 			})
 		}
 		return l.historyJobs, nil

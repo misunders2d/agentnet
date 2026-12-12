@@ -331,7 +331,7 @@ CREATE TABLE reported(
 CREATE INDEX outbox_conv_lid ON outbox(conv, lid);
 `, historyReceiptSchema, deviceHistorySchema, proposalChoiceSchema, receiptGenerationSchema, requestFollowupSchema, answeredConversationStatusSchema, modelReportSchema, heldCopySchema, retainedConversationStatusSchema, heldLogicalSchema, waitingConversationStatusSchema, topicMarkSyncSchema, skippedCopySchema, historyArchiveSchema, `
 ALTER TABLE quarantine ADD COLUMN relay_ingress INTEGER NOT NULL DEFAULT 0;
-`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema, carrierStateSchema, chatDeliveryEditSchema, followupAdmissionSchema, queuedReplyParentSchema, queuedNewTopicSchema, erasedLookupSchema, localDetailSchema}
+`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema, carrierStateSchema, chatDeliveryEditSchema, followupAdmissionSchema, queuedReplyParentSchema, queuedNewTopicSchema, erasedLookupSchema, localDetailSchema, idleLookupSchema, archiveCoverSchema}
 
 // unsentReceipts runs on every wake. Without these it read all three tables
 // whole (about 96 ms on 200k rows, 0.02 ms with them).
@@ -380,6 +380,21 @@ const outboxConvSubSchema = `CREATE INDEX outbox_conv_sub ON outbox(conv, create
 // inbox_conv_lid also serves rows without a conversation (conv IS NULL).
 const erasedLookupSchema = `CREATE INDEX inbox_conv_lid ON inbox(conv, lid);
 CREATE INDEX outbox_history_conv ON outbox(conv) WHERE sub = 'history' AND body <> '';`
+
+// Lookups a catch-up repeats while the page is open, measured on the owner's
+// 589 MB store (409 MB outbox, 86k rows; ThinkPad idle at 25% CPU, December
+// 2026). HistoryProgress and deviceHistoryProgress match each copy's carrier
+// by (id, recipient, recipient_fp, sub) and count its state: through
+// outbox_links (recipient, id) every probe read the row's inline envelope,
+// 444.6 MB per read across six devices. One index per sub: a partial index
+// on sub IN (...) is not chosen for sub = 'history'. convControls read every
+// outbox row of a chat through outbox_conv_sub to keep those with a ref
+// (80.1 MB for the biggest group), and the reply receiver's waiting count
+// read the whole outbox.
+const idleLookupSchema = `CREATE INDEX outbox_history_state ON outbox(id, recipient, recipient_fp, state) WHERE sub = 'history';
+CREATE INDEX outbox_device_history_state ON outbox(id, recipient, recipient_fp, state) WHERE sub = 'device-history';
+CREATE INDEX outbox_conv_ref ON outbox(conv, ref_id) WHERE conv IS NOT NULL AND ref_id IS NOT NULL;
+CREATE INDEX outbox_reply_receiver ON outbox(reply_receiver) WHERE reply_receiver IS NOT NULL;`
 
 // Every write to logicalPersons' inputs gives continuity_generation a fresh
 // random token, and a rollback restores the old one, so one token names one
