@@ -653,6 +653,7 @@ func (a *Agent) conversationMessages(conv, reply string, selection ...*contextMe
 // ConvOutgoing is a message to send in a conversation.
 type ConvOutgoing struct {
 	beforeStore              beforeConvStore // neutral atomic guard, after normal authority and before inserts
+	expectedMeta             *ResourceScopeMeta
 	organizationBatch        *topicUndoBatch
 	agentOrganizationCause   string
 	agentOrganizationAttempt int
@@ -665,22 +666,21 @@ type ConvOutgoing struct {
 	Topic                    string
 	TopicEvent               *envelope.TopicEvent
 	TopicDone                bool
-	Origin                   string           // envelope.OriginUI (default) or "agent:<harness>"
-	Emotion                  string           // required with an agent origin
-	Target                   *envelope.Target // the one execution recipient of a question or task, if any
-	PID                      string           // the agent participation (AskAgent sets it with the target)
-	AgentID                  string           // named executor author on an answer/result
-	Files                    []OutgoingFile   // files to attach (a turn only): encrypted to the recipient while sending
-	ReplyReceiver            *ReplyReceiver   // private local return selection
-
-	stored       func()                                 // the message and its files are stored: the spool is theirs
-	sub          string                                 // envelope.SubEvent for participation events (participation.go)
-	status       string                                 // an agent output's status (agentjob.go)
-	claim        func(tx *sql.Tx, replyID string) error // decides, with the outbox write, that it may be stored (agentjob.go)
-	human        *envelope.HumanTurn
-	selfJob      bool // a request to this device's own agent: its job is recorded with it
-	contribution bool // reviewed ordinary quoted history; its local claim rechecks disclosure
-	answerFile   bool // a worker's generated full-text attachment, with its atomic reply claim
+	Origin                   string                                 // envelope.OriginUI (default) or "agent:<harness>"
+	Emotion                  string                                 // required with an agent origin
+	Target                   *envelope.Target                       // the one execution recipient of a question or task, if any
+	PID                      string                                 // the agent participation (AskAgent sets it with the target)
+	AgentID                  string                                 // named executor author on an answer/result
+	Files                    []OutgoingFile                         // files to attach (a turn only): encrypted to the recipient while sending
+	ReplyReceiver            *ReplyReceiver                         // private local return selection
+	stored                   func()                                 // the message and its files are stored: the spool is theirs
+	sub                      string                                 // envelope.SubEvent for participation events (participation.go)
+	status                   string                                 // an agent output's status (agentjob.go)
+	claim                    func(tx *sql.Tx, replyID string) error // decides, with the outbox write, that it may be stored (agentjob.go)
+	human                    *envelope.HumanTurn
+	selfJob                  bool // a request to this device's own agent: its job is recorded with it
+	contribution             bool // reviewed ordinary quoted history; its local claim rechecks disclosure
+	answerFile               bool // a worker's generated full-text attachment, with its atomic reply claim
 }
 
 // ConvSent is what became of a conversation message: one copy per device

@@ -105,6 +105,9 @@ func (a *Agent) prepareSharedTopicMetadata(conv string, m *ConvOutgoing) error {
 	if old.Rev >= protocol.MaxTopicTitleRevision || m.TopicEvent.Rev != old.Rev+1 {
 		return ErrSharedTopicTitleStale
 	}
+	if m.expectedMeta != nil && (old.Rev != m.expectedMeta.Rev || old.Writer != m.expectedMeta.Writer) {
+		return ErrSharedTopicTitleStale
+	}
 	kind := m.Kind
 	if kind == "" {
 		kind = envelope.KindMessage
@@ -127,6 +130,9 @@ func (a *Agent) prepareSharedTopicMetadata(conv string, m *ConvOutgoing) error {
 			return e
 		}
 		if present != found || current != old {
+			return ErrSharedTopicTitleStale
+		}
+		if m.expectedMeta != nil && (current.Rev != m.expectedMeta.Rev || current.Writer != m.expectedMeta.Writer) {
 			return ErrSharedTopicTitleStale
 		}
 		if prior != nil {

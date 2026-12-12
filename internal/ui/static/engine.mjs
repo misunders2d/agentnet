@@ -361,6 +361,7 @@ const outboxProgress = (current, rec) => {
   return next;
 };
 class StoreConflict extends Error { constructor() { super("storage changed during verification"); } }
+class LinkVerifyError extends Error {}
 // follows is client ParticipationInfo.follows: of a room's captured audience
 // (a human guest or a room participant), whatever its state; roomAgentScope
 // a scope of an agent room participant, which a member may host.
@@ -1521,26 +1522,49 @@ export class Engine {
 
   get waitingLink() { return !!(this.link && this.link.state === "pending"); }
 
-  // Terminal Start again is allowed ONLY after the relay confirmed refusal,
-  // expiry, or permanent finishLink failure — never from local wall clock
-  // while offline, because an offline browser may have been approved already.
+  // Terminal Start again is allowed ONLY after the relay confirmed refusal or
+  // expiry — never from local wall clock while offline, and never after a
+  // local/post-approval failure where the enrolled key may already be active.
   effectiveLinkState() {
     return this.link ? this.link.state : "";
   }
 
   canStartAgain() {
-    return !this.me && !!this.link && ["expired", "refused", "failed"].includes(this.link.state);
+    return !this.me && !!this.link && ["expired", "refused"].includes(this.link.state);
   }
 
   async resetFailedLink() {
     if (!this.canStartAgain()) throw new Error("This browser cannot start again right now.");
-    this.stop();
-    await this.store.write([
-      { s: "kv", k: "identity", v: undefined },
-      { s: "kv", k: "link", v: undefined },
-      { s: "kv", k: "google_joining", v: undefined },
-      { s: "kv", k: "joining", v: undefined },
+    const [identity, link, person] = await Promise.all([
+      this.store.get("kv", "identity"),
+      this.store.get("kv", "link"),
+      this.store.get("kv", "person"),
     ]);
+    if (person || !identity || identity.address !== this.address || identity.fingerprint !== this.fp || !link || !["expired", "refused"].includes(link.state)) {
+      await this.load();
+      this.changed();
+      throw new Error("This browser's sign-in state changed. Reload to continue.");
+    }
+    this.stop();
+    try {
+      await this.store.write([
+        { s: "kv", k: "identity", v: undefined },
+        { s: "kv", k: "link", v: undefined },
+        { s: "kv", k: "google_joining", v: undefined },
+        { s: "kv", k: "joining", v: undefined },
+      ], [
+        { s: "kv", k: "identity", v: identity },
+        { s: "kv", k: "link", v: link },
+        { s: "kv", k: "person", v: undefined },
+      ]);
+    } catch (e) {
+      if (e instanceof StoreConflict) {
+        await this.load();
+        this.changed();
+        throw new Error("This browser's sign-in state changed in another tab. Reload to continue.");
+      }
+      throw e;
+    }
     this.address = "";
     this.keys = null;
     this.fp = "";
@@ -1550,35 +1574,89 @@ export class Engine {
   }
 
   async setLink(state, detail) {
-    this.link = { ...this.link, state, detail: detail || "" };
+    const next = { ...this.link, state, detail: detail || "" };
+    if (["expired", "refused", "failed"].includes(state)) {
+      const [identity, curLink, person] = await Promise.all([
+        this.store.get("kv", "identity"),
+        this.store.get("kv", "link"),
+        this.store.get("kv", "person"),
+      ]);
+      if (person || !identity || identity.address !== this.address || identity.fingerprint !== this.fp || !curLink || curLink.state === "linked") {
+        await this.load();
+        this.changed();
+        return;
+      }
+      try {
+        await this.store.write([{ s: "kv", k: "link", v: next }], [
+          { s: "kv", k: "identity", v: identity },
+          { s: "kv", k: "link", v: curLink },
+          { s: "kv", k: "person", v: undefined },
+        ]);
+      } catch (e) {
+        if (e instanceof StoreConflict) {
+          await this.load();
+          this.changed();
+          return;
+        }
+        throw e;
+      }
+      this.link = next;
+      this.changed();
+      return;
+    }
+    this.link = next;
     await put(this.store, "kv", "link", this.link);
     this.changed();
   }
 
   // finishLink pins this device's person once its server admitted it: the
   // chain must name this device in the step after the offer's, signed by
-  // the approving device.
+  // the approving device. Transient network or local IndexedDB errors keep
+  // the link pending so reconnect retries without risking enrolled keys.
   async finishLink() {
     const s = this.link;
+    if (!s) return;
+    let me;
     try {
       const steps = await this.chain(s.person, -1);
-      if (!steps.length) throw new Error("no roster");
-      await wire.verifyFirst(steps[0]);
-      for (let i = 1; i < steps.length; i++) await wire.verifyNext(steps[i], steps[i - 1]);
+      if (!steps.length) throw new LinkVerifyError("no roster");
+      try {
+        await wire.verifyFirst(steps[0]);
+        for (let i = 1; i < steps.length; i++) await wire.verifyNext(steps[i], steps[i - 1]);
+      } catch (ve) {
+        throw new LinkVerifyError(ve?.message || String(ve));
+      }
       const step = steps.find((r) => r.seq === s.seq);
       if (!step || (!s.google && step.by !== s.approver_key) || !(await wire.rosterHas(step, this.address, this.fp))) {
-        throw new Error("the person's roster does not name this device in the step its approver signed");
+        throw new LinkVerifyError("the person's roster does not name this device in the step its approver signed");
       }
-      if (!(await wire.rosterHas(steps[steps.length - 1], this.address, this.fp))) throw new Error("this device is no longer in its person's roster");
-      const me = { ...(await this.personRecord(steps, "self", null)), published: true };
-      await put(this.store, "kv", "person", me);
-      this.me = me;
-      await this.pinDevices(me);
-      await this.setLink("linked");
+      if (!(await wire.rosterHas(steps[steps.length - 1], this.address, this.fp))) throw new LinkVerifyError("this device is no longer in its person's roster");
+      me = { ...(await this.personRecord(steps, "self", null)), published: true };
     } catch (e) {
-      if (retryable(e)) throw e;
-      await this.setLink("failed", e.message);
+      if (e instanceof LinkVerifyError) {
+        await this.setLink("failed", e.message);
+        return;
+      }
+      throw e;
     }
+    const [identity, curLink] = await Promise.all([
+      this.store.get("kv", "identity"),
+      this.store.get("kv", "link"),
+    ]);
+    if (!identity || identity.address !== this.address || identity.fingerprint !== this.fp) {
+      await this.load();
+      this.changed();
+      return;
+    }
+    const linked = { ...(curLink || s), state: "linked", detail: "" };
+    await this.store.write(
+      [{ s: "kv", k: "person", v: me }, { s: "kv", k: "link", v: linked }],
+      [{ s: "kv", k: "identity", v: identity }, { s: "kv", k: "link", v: curLink }],
+    );
+    this.me = me;
+    this.link = linked;
+    this.changed();
+    await this.pinDevices(me);
   }
 
   // A person is kept as the chain of roster steps verified here (TOFU on

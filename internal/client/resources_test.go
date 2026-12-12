@@ -675,3 +675,98 @@ func TestConversationResourcesTopicScopeOldReaderWaits(t *testing.T) {
 		return err == nil && r.TopicMeta[topic].Rev == scoped.TopicMeta[topic].Rev && len(r.Topics[topic]) == 1
 	})
 }
+
+// A concurrent same-revision winner with a different writer must be refused by
+// the transactional guard in prepareSharedTopicMetadata, never silently
+// overwritten.
+func TestConversationResourcesSameRevDifferentWriterGuard(t *testing.T) {
+	w, _, packet, _ := groupTurnsFixture(t)
+	a, conv := w.alice, packet.State.Conv
+	topic := protocol.NewID()
+	first, err := a.SetConversationResources(tctx(t), conv, topic, []protocol.ResourceLink{{Name: "Mine", URL: "https://example.com/mine"}}, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := first.TopicMeta[topic]
+	// Simulate a same-revision winner from another writer (e.g. concurrent LWW tie-break).
+	otherWriter := w.bob.Self().Fingerprint()
+	if _, err = a.store.db.Exec(`UPDATE topic_shared_titles SET res_writer=? WHERE conv=? AND topic=?`, otherWriter, conv, topic); err != nil {
+		t.Fatal(err)
+	}
+	// Pre-send check refuses when writer no longer matches.
+	if _, err = a.SetConversationResources(tctx(t), conv, topic, []protocol.ResourceLink{{Name: "Stale", URL: "https://example.com/stale"}}, meta.Rev, meta.Writer); !errors.Is(err, ErrConversationResourcesStale) {
+		t.Fatalf("expected ErrConversationResourcesStale, got %v", err)
+	}
+	// Transactional guard inside prepareSharedTopicMetadata also enforces the expected writer.
+	links := []protocol.ResourceLink{{Name: "Stale", URL: "https://example.com/stale"}}
+	out := ConvOutgoing{
+		Kind:         envelope.KindMessage,
+		Topic:        topic,
+		TopicEvent:   &envelope.TopicEvent{Action: "resources", Resources: &links, Rev: meta.Rev + 1},
+		expectedMeta: &ResourceScopeMeta{Rev: meta.Rev, Writer: meta.Writer},
+	}
+	if err = a.prepareSharedTopicMetadata(conv, &out); !errors.Is(err, ErrSharedTopicTitleStale) {
+		t.Fatalf("prepareSharedTopicMetadata accepted same-rev different-writer: %v", err)
+	}
+	// Even if the writer changes between prepareSharedTopicMetadata and beforeStore tx commit:
+	out2 := ConvOutgoing{
+		Kind:         envelope.KindMessage,
+		Topic:        topic,
+		TopicEvent:   &envelope.TopicEvent{Action: "resources", Resources: &links, Rev: meta.Rev + 1},
+		expectedMeta: &ResourceScopeMeta{Rev: meta.Rev, Writer: otherWriter},
+	}
+	if err = a.prepareSharedTopicMetadata(conv, &out2); err != nil {
+		t.Fatalf("prepare with matching writer: %v", err)
+	}
+	if _, err = a.store.db.Exec(`UPDATE topic_shared_titles SET res_writer=? WHERE conv=? AND topic=?`, meta.Writer, conv, topic); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := a.store.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err = out2.beforeStore(tx, nil, envelope.Inner{}); !errors.Is(err, ErrSharedTopicTitleStale) {
+		t.Fatalf("beforeStore accepted same-rev writer swap: %v", err)
+	}
+}
+
+// Saving topic-scoped links inserts a resources-only row with rev=0 in
+// topic_shared_titles; ChatTopics must filter shared titles by rev>0 so a
+// topic's private local label is never wiped.
+func TestConversationResourcesPreservesPrivateTopicTitle(t *testing.T) {
+	w, _, packet, _ := groupTurnsFixture(t)
+	a, conv := w.alice, packet.State.Conv
+	topic := protocol.NewID()
+	if _, err := a.SendConv(tctx(t), conv, ConvOutgoing{Body: "start private topic", Topic: topic}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.setTopicTitle(conv, topic, "My private label"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := a.ChatTopics(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	findTitle := func(list []ThreadSummary) (string, bool) {
+		for _, item := range list {
+			if item.ID == topic {
+				return item.Title, item.Renamed
+			}
+		}
+		return "", false
+	}
+	if title, renamed := findTitle(before); title != "My private label" || !renamed {
+		t.Fatalf("private label before links: title=%q renamed=%v", title, renamed)
+	}
+	if _, err = a.SetConversationResources(tctx(t), conv, topic, []protocol.ResourceLink{{Name: "Doc", URL: "https://example.com/doc"}}, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	after, err := a.ChatTopics(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if title, renamed := findTitle(after); title != "My private label" || !renamed {
+		t.Fatalf("private label wiped after saving topic links: title=%q renamed=%v", title, renamed)
+	}
+}

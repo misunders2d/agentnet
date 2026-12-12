@@ -337,7 +337,9 @@ async function handle(req) {
     }
     // Pending link never expires locally from wall clock while offline (an
     // offline browser may already be approved on the relay); Start again is
-    // allowed only after relay-confirmed terminal state (expired/refused/failed).
+    // allowed only after relay-confirmed rejection (expired/refused) and an
+    // atomic store check prevents stale tabs or transient IDB failures from
+    // deleting enrolled keys.
     {
       const mem = memoryStore();
       let nowSec = 2000000000;
@@ -354,11 +356,77 @@ async function handle(req) {
       if(ov1.link?.state !== "pending" || !ov1.link?.expires || ov1.link?.approver) throw Error("google pending overview link wrong: " + JSON.stringify(ov1.link));
       nowSec += 540 + 60*60; // well past expiry while still offline: MUST NOT delete enrolled key
       if(e.canStartAgain() || (await e.overview()).link?.state !== "pending") throw Error("offline pending browser allowed deletion before relay check");
-      await e.setLink("expired"); // relay-confirmed expiry on stream
-      if(!e.canStartAgain() || (await e.overview()).link?.state !== "expired") throw Error("relay-confirmed expired link did not allow Start again");
-      await e.resetFailedLink();
-      if(e.joined || e.canStartAgain()) throw Error("resetFailedLink left device joined");
-      if(!(await e.googleNonce())) throw Error("googleNonce failed after resetFailedLink");
+      // Transient IndexedDB error during finishLink after relay approval must
+      // keep the link pending (never failed) and preserve the approved identity.
+      const join = await wire.joinConsent(keys, "g-fixture/windows-browser", head.person, head.seq + 1, hash);
+      const step1 = await wire.nextRoster(ownerKeys, ownerAddress, head, [...head.devices, pub], join, head.label, [...(head.human_keys || [approverFP]), fp]);
+      e.chain = async () => [head, step1];
+      const realWrite = mem.write.bind(mem);
+      let failOnce = true;
+      mem.write = async (...args) => {
+        if (failOnce) { failOnce = false; throw new DOMException("transient IDB abort", "AbortError"); }
+        return realWrite(...args);
+      };
+      let idbThrew = false;
+      try { await e.finishLink(); } catch { idbThrew = true; }
+      mem.write = realWrite;
+      if (!idbThrew || e.link?.state !== "pending" || e.canStartAgain() || !(await mem.get("kv", "identity"))) {
+        throw Error("transient IDB error during finishLink poisoned approved link: " + JSON.stringify(e.link));
+      }
+      // Retry succeeds and links cleanly.
+      await e.finishLink();
+      if (!e.me || e.link?.state !== "linked" || e.canStartAgain()) {
+        throw Error("finishLink retry after transient IDB error did not link");
+      }
+    }
+    // Failed post-approval verification keeps identity intact; stale tabs cannot
+    // wipe a newer tab's identity; only confirmed expired/refused resets atomically.
+    {
+      const mem = memoryStore();
+      const keysA = await wire.newKeys(), pubA = await wire.publicEntry(keysA, "g-fixture/tab-a");
+      const fpA = await wire.fingerprint(pubA);
+      await mem.write([
+        {s:"kv",k:"identity",v:{address:"g-fixture/tab-a",keys:keysA,fingerprint:fpA,joined:2000000000000}},
+        {s:"kv",k:"link",v:{google:true,state:"pending",person:head.person,approver:ownerAddress,approver_key:approverFP,expires:2000000540,seq:1}},
+      ]);
+      const eA = new Engine({store:mem,base:"https://fixture.invalid",fetch:()=>{throw Error("external fetch forbidden")}});
+      await eA.load();
+      await eA.setLink("failed", "roster mismatch");
+      if (eA.canStartAgain()) throw Error("failed post-approval link offered Start again");
+      let refusedFailed = false;
+      try { await eA.resetFailedLink(); } catch { refusedFailed = true; }
+      if (!refusedFailed || !(await mem.get("kv", "identity"))) throw Error("resetFailedLink deleted failed-link identity");
+
+      // Relay-confirmed expired in tab A, then tab B enrolls & links a new identity:
+      // stale tab A must refuse to delete tab B's identity!
+      await mem.write([{s:"kv",k:"link",v:{google:true,state:"expired",person:head.person,approver:ownerAddress,approver_key:approverFP,expires:2000000540,seq:1}}]);
+      await eA.load();
+      if (!eA.canStartAgain()) throw Error("relay-confirmed expired link did not allow Start again");
+      const keysB = await wire.newKeys(), pubB = await wire.publicEntry(keysB, "g-fixture/tab-b");
+      const fpB = await wire.fingerprint(pubB);
+      await mem.write([
+        {s:"kv",k:"identity",v:{address:"g-fixture/tab-b",keys:keysB,fingerprint:fpB,joined:2000000100000}},
+        {s:"kv",k:"person",v:{person:head.person,label:"Owner",address:"g-fixture/tab-b",fingerprint:fpB,state:"self",devices:[]}},
+        {s:"kv",k:"link",v:{google:true,state:"linked",person:head.person,seq:1}},
+      ]);
+      let staleRefused = false;
+      try { await eA.resetFailedLink(); } catch { staleRefused = true; }
+      const keptId = await mem.get("kv", "identity"), keptPerson = await mem.get("kv", "person");
+      if (!staleRefused || keptId?.address !== "g-fixture/tab-b" || keptPerson?.address !== "g-fixture/tab-b") {
+        throw Error("stale tab deleted newly linked identity: " + JSON.stringify(keptId));
+      }
+
+      // Fresh confirmed expired state resets cleanly and restores googleNonce.
+      const mem2 = memoryStore();
+      const e2 = new Engine({store:mem2,base:"https://fixture.invalid",fetch:()=>{throw Error("external fetch forbidden")}});
+      await mem2.write([
+        {s:"kv",k:"identity",v:{address:"g-fixture/windows-browser",keys:keysA,fingerprint:fpA,joined:2000000000000}},
+        {s:"kv",k:"link",v:{google:true,state:"expired",person:head.person,approver:ownerAddress,approver_key:approverFP,expires:2000000540,seq:1}},
+      ]);
+      await e2.load();
+      await e2.resetFailedLink();
+      if(e2.joined || e2.canStartAgain()) throw Error("resetFailedLink left device joined");
+      if(!(await e2.googleNonce())) throw Error("googleNonce failed after resetFailedLink");
     }
     const mem=memoryStore(), e=new Engine({store:mem,base:"https://fixture.invalid",fetch:()=>{throw Error("external fetch forbidden")}});
     const spoofKeys=await wire.newKeys(), spoof=await wire.newRoster(spoofKeys,"g-spoof/phone","Spoof",email);

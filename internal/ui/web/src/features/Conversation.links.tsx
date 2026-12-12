@@ -87,9 +87,9 @@ export function ConversationLinks({ thread, topic }: { thread: T.DMThread; topic
   const draftMeta = draft ? scopeMeta(resources, draft.scope) : null;
   const changed = !!draft && !!draftMeta && (draft.base.rev !== draftMeta.rev || draft.base.writer !== draftMeta.writer);
   const topicTitle = (id: string) => thread.topics?.find(t => t.id === id)?.title || "this topic";
-  const edit = (scope = inTopic ? topic : "", pinned = inTopic ? topic : "", seedLinks?: T.ResourceLink[]) => {
+  const edit = (scope = inTopic ? topic : "", pinned = inTopic ? topic : "", seedLinks?: T.ResourceLink[], seedBase?: ScopeMeta) => {
     const currentLinks = scopeLinks(resources, scope);
-    setDraft({ base: scopeMeta(resources, scope), baseLinks: currentLinks, scope, topic: pinned, links: seedLinks ?? currentLinks });
+    setDraft({ base: seedBase ?? scopeMeta(resources, scope), baseLinks: currentLinks, scope, topic: pinned, links: seedLinks ?? currentLinks });
     setError("");
   };
   const modified = !!draft && JSON.stringify(draft.links) !== JSON.stringify(draft.baseLinks);
@@ -134,14 +134,19 @@ export function ConversationLinks({ thread, topic }: { thread: T.DMThread; topic
   const scopeStatus = (scope: string, entry?: PendingSave) => {
     if (!entry) return null;
     if (entry.status === "saving") return <p role="status" className="mt-1 text-[14px] text-text-2">Saving…</p>;
-    if (entry.status === "failed") return <div role="alert" className="mt-2 rounded-xl border border-danger/40 bg-sunken p-2.5 text-[14px]">
-      <p className="font-semibold text-danger">Not saved: {entry.error}</p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <Button size="sm" onClick={() => submit(scope, entry.links, scopeMeta(resources, scope))}>Retry</Button>
-        <Button size="sm" variant="outline" onClick={() => { setPending(prev => { const n = { ...prev }; delete n[scope]; return n; }); edit(scope, inTopic ? topic : "", entry.links); }}>Edit draft</Button>
-        <Button size="sm" variant="ghost" onClick={() => setPending(prev => { const n = { ...prev }; delete n[scope]; return n; })}>Discard</Button>
-      </div>
-    </div>;
+    if (entry.status === "failed") {
+      const cur = scopeMeta(resources, scope);
+      const stale = cur.rev !== entry.base.rev || cur.writer !== entry.base.writer;
+      return <div role="alert" className="mt-2 rounded-xl border border-danger/40 bg-sunken p-2.5 text-[14px]">
+        <p className="font-semibold text-danger">Not saved: {entry.error}</p>
+        {stale && <p className="mt-1 text-text-2">Links changed while your save failed. Retry won’t overwrite newer links—review your draft or discard it.</p>}
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => submit(scope, entry.links, entry.base)}>Retry</Button>
+          <Button size="sm" variant="outline" onClick={() => { setPending(prev => { const n = { ...prev }; delete n[scope]; return n; }); edit(scope, inTopic ? topic : "", entry.links, entry.base); }}>Edit draft</Button>
+          <Button size="sm" variant="ghost" onClick={() => setPending(prev => { const n = { ...prev }; delete n[scope]; return n; })}>Discard</Button>
+        </div>
+      </div>;
+    }
     return null;
   };
   const field = "min-h-12 w-full min-w-0 rounded-xl stroke bg-surface px-3.5 text-[16px] text-ink outline-none focus-visible:outline-3 focus-visible:outline-agent-ink";

@@ -125,7 +125,7 @@ func (a *Agent) SetConversationResources(ctx context.Context, conv, topic string
 	if err = protocol.ValidateResourceLinks(links); err != nil {
 		return current, err
 	}
-	_, err = a.SendConv(ctx, conv, ConvOutgoing{Kind: envelope.KindMessage, Topic: topic, TopicEvent: &envelope.TopicEvent{Action: "resources", Resources: &links, Rev: rev + 1}})
+	_, err = a.SendConv(ctx, conv, ConvOutgoing{Kind: envelope.KindMessage, Topic: topic, TopicEvent: &envelope.TopicEvent{Action: "resources", Resources: &links, Rev: rev + 1}, expectedMeta: &ResourceScopeMeta{Rev: rev, Writer: writer}})
 	if err != nil {
 		if errors.Is(err, ErrSharedTopicTitleStale) {
 			err = ErrConversationResourcesStale

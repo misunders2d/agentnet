@@ -31,22 +31,26 @@ link, shown in Main and every topic) or belongs to one exact topic id.
 | Header **Links** in Main | Sheet "Group links" lists group-wide links only. **Edit links** says "These links show in Main and every topic of the group."; no scope choice | `TestTopicLinksRendered` |
 | Header **Links** in a topic | Sheet "Links" has two lists, **This topic** and **Whole group**; another topic's links never show | same; topic B shows no topic-A link |
 | **Show these links in** radios (this topic only / whole group) | Shown when editing inside a topic; this topic is the default. Choosing one loads that scope's links. Locked while the draft has changes ("Save or cancel this edit to change where links show.") | same |
-| **Save topic links** / **Save group links** | Sends only that scope (`topic` set or absent); the sheet closes at once and the list refetches. Stale `rev` keeps the draft and shows the refusal, as before | same: 40–67 ms from tap to closed sheet in Comic and Office, desktop 1280 px and phone 390 px |
+| **Save topic links** / **Save group links** | Sends only that scope (`topic` set or absent) with its captured `(rev, writer)`. Optimistic local update and `"Saving…"` appear immediately while **Close** stays enabled. Failures restore confirmed links and show `"Not saved: …"` with **Retry** (against the original `(rev, writer)`, never silently overwriting newer peer edits), **Edit draft** (preserves original base so concurrent edits trigger the conflict notice), and **Discard** | same: 42–82 ms local feedback in Comic and Office, desktop 1280 px and phone 390 px, verified under delayed (500 ms), failing, and concurrent-conflict POSTs |
 
 Counterpart: Slack channel bookmarks are per channel (our group-wide scope);
 Telegram forum topics keep pinned messages per topic, so a topic's
 references stay in that topic. Both are observed product behaviour; their
-source was not re-inspected for this change. Adaptation: one existing
-register keeps every link, each with an optional `topic`; an edit replaces
-one scope on the host, so a skin unaware of scopes (Classic, Zoom until
-updated) edits group-wide links only and cannot drop or widen topic links.
-Older readers: `res2` takes `res1`'s capability slot and implies it; a
-register holding a topic link waits for `res2` (custody), never quarantined
-by the older strict decoder, and delivers after the update
+source was not re-inspected for this change. Adaptation: each scope has its
+own independent LWW register keyed by `(conv, topic)` (`topic=""` for
+group-wide links under `res1`, exact topic id for topic-scoped links under
+`res2`, exposed with per-scope `topic_meta` revisions/writers). Concurrent
+edits or clears across different topics or whole-group converge without
+colliding or erasing each other, and a skin unaware of scopes (Classic, Zoom
+until updated) edits group-wide links only and cannot drop or widen topic
+links. Older readers: `res2` takes `res1`'s capability slot and implies it
+(same pattern as `rem3`/`rem2`, `tss2`, `rsy2`, `mdl2`, `gin2`, `rst1` under
+`MaxCaps = 32`); topic-scoped link copies wait for `res2` (custody), are never
+quarantined by the older strict decoder, and deliver after the update
 (`TestConversationResourcesTopicScopeOldReaderWaits`,
 `TestBrowserTopicConversationResources`). Limit: a link on a topic later
 merged into another stays keyed to the merged-away topic id and no longer
-shows; it remains in the register.
+shows; it remains in its scope register.
 
 ## SVG, CSV and PDF attachments open in the app (owner decision, 2026-12-01)
 

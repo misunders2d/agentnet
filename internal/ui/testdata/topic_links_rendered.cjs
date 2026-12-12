@@ -23,7 +23,7 @@ let topicMap={[A]:{links:[{name:'Repo',url:'https://github.com/example/repo'},{n
 const resources=()=>{const topics={},topic_meta={};for(const [id,v] of Object.entries(topicMap)){topic_meta[id]={rev:v.rev,writer:v.writer};if(v.links.length)topics[id]=v.links;}return {links:groupLinks,topics,topic_meta,rev:groupRev,writer:'own-key',lid:'f'.repeat(32)};};
 const thread=()=>({id:conv,kind:'group',title:'Amazon_team',peer:{label:'Amazon_team',address:'',state:''},role:'member',members:[{...me},{...peer,admin:true}],frozen:'',agents:[],guests:[],topics,messages,resources:resources()});
 const overview={version:'fixture',topic_list:true,seq:1,me:{address:me.address,fingerprint:me.fingerprint},person:me,persons:true,agents:true,files:false,controls:false,role:'person',people:[peer],review:[],links:[],reminders:[],threads:[],topics:[],dms:[{id:conv,kind:'group',title:'Amazon_team',peer:{label:'Amazon_team',address:'',state:''},count:3,unread:0}],directory:{current:true,members:[{address:me.address,presence:'connected'},{address:peer.address,presence:'connected'}]},quarantine:[]};
-window.fixture={saves:[],delayMs:0,failNext:false,release:null};let open,changed;
+window.fixture={saves:[],delayMs:0,failNext:false,release:null,peerUpdateTopic:(id,links)=>{const cur=topicMap[id]||{links:[],rev:0,writer:''};topicMap[id]={links:links.map(l=>({name:l.name,url:l.url})),rev:cur.rev+1,writer:'peer-key'};changed&&changed({keys:['c:'+conv]});}};let open,changed;
 const host={version:1,platform:'daemon',workspace:{id:'default',name:'MEL-914 fixture',endpoint:location.origin,address:me.address,realm:'',state:'enrolled'},workspaces:null,skins:[],onSkinsChange(){return()=>{};},onOpen(fn){open=fn;},listen(fn){changed=fn;return()=>{};},stage:async()=>{throw Error('No fixture files');},file:async()=>{throw Error('No fixture files');},api:async(p,body)=>{
  if(p.startsWith('/api/dm/resources')){
   fixture.saves.push(structuredClone(body));
@@ -31,7 +31,7 @@ const host={version:1,platform:'daemon',workspace:{id:'default',name:'MEL-914 fi
   if(fixture.failNext){fixture.failNext=false;throw Object.assign(Error('Simulated save failure'),{status:500});}
   const scope=body.topic||'';
   if(!scope){if(body.rev!==groupRev)throw Object.assign(Error('Resources changed'),{status:409});groupLinks=body.links.map(l=>({name:l.name,url:l.url}));groupRev++;}
-  else{const cur=topicMap[scope]||{links:[],rev:0,writer:''};if(body.rev!==cur.rev)throw Object.assign(Error('Resources changed'),{status:409});topicMap[scope]={links:body.links.map(l=>({name:l.name,url:l.url})),rev:cur.rev+1,writer:'own-key'};}
+  else{const cur=topicMap[scope]||{links:[],rev:0,writer:''};if(body.rev!==cur.rev||body.writer!==cur.writer)throw Object.assign(Error('Resources changed'),{status:409});topicMap[scope]={links:body.links.map(l=>({name:l.name,url:l.url})),rev:cur.rev+1,writer:'own-key'};}
   return resources();
  }
  if(p.startsWith('/api/overview'))return structuredClone(overview);
@@ -169,6 +169,30 @@ const server = http.createServer((req, res) => {
         assert.equal(await ownB.getByRole('link').count(), 1, tag + ': topic B own links');
         assert.equal(await d.getByRole('link', { name: /A only|Spec/ }).count(), 0, tag + ': topic A link leaked into B');
         await page.screenshot({ path: path.join(evidence, 'mel914-' + tag + '-topic-b.png') });
+        // Conflict on Retry: fail a Topic B save at rev 1, have a peer update
+        // Topic B to rev 2 ("Peer runbook"), then click Retry. Retry MUST send
+        // the original rev 1 / own-key (getting 409) and NEVER erase Peer runbook;
+        // Edit draft MUST surface the conflict notice.
+        await click(d.getByRole('button', { name: 'Edit links' }));
+        await click(d.getByRole('button', { name: 'Add link' }));
+        await d.getByRole('textbox', { name: 'Name' }).nth(1).fill('Stale draft');
+        await d.getByRole('textbox', { name: 'URL' }).nth(1).fill('https://example.com/stale');
+        await page.evaluate(() => { fixture.failNext = true; });
+        await click(d.getByRole('button', { name: 'Save topic links' }));
+        await d.getByText(/Not saved:.*Simulated save failure/).waitFor();
+        await page.evaluate(id => { fixture.peerUpdateTopic(id, [{ name: 'Repo', url: 'https://github.com/example/repo' }, { name: 'Peer runbook', url: 'https://example.com/peer' }]); }, B);
+        await ownB.getByRole('link', { name: /Peer runbook/ }).waitFor();
+        await d.getByText(/Links changed while your save failed/).waitFor();
+        await click(d.getByRole('button', { name: 'Retry', exact: true }));
+        await d.getByText(/Not saved:.*Resources changed/).waitFor();
+        saves = await page.evaluate(() => fixture.saves);
+        assert.equal(saves.at(-1).rev, 1, tag + ': Retry must send original rev 1, not peer rev 2');
+        assert.equal(saves.at(-1).writer, 'own-key', tag + ': Retry must send original writer');
+        assert.equal(await ownB.getByRole('link', { name: /Peer runbook/ }).count(), 1, tag + ': peer link preserved after stale Retry');
+        await click(d.getByRole('button', { name: 'Edit draft', exact: true }));
+        await d.getByText(/The links changed while you were editing/).waitFor();
+        await click(d.getByRole('button', { name: 'Discard draft and load latest links' }));
+        await click(d.getByRole('button', { name: 'Cancel edit' }));
         await closeSheet(d);
         console.log(JSON.stringify({ tag, saveToClosedMs: feedback }));
         assert.ok(feedback < 1100, tag + ': save feedback ' + feedback + ' ms');
