@@ -118,9 +118,8 @@ export class Store {
   private topicViews?: { source: State["views"]; overview: State["overview"]; previews: State["topicPreviews"]; views: State["views"]; shownOverview: State["overview"] };
   private messageWork = new Map<string, { action: MessageChange["action"]; text?: string; work: Promise<{ note: string }>; early?: { send: string; superseded?: boolean } }>();
   private topicChanges = new Map<string, Promise<{ note: string } | undefined>>();
-  private again = 0; private loadedSeq = 0; // the change seq the overview must reach, and the one it shows
+  private again = 0; private catalogsSeq = 0; private loadedSeq = 0; private loadedHistorySeq = 0; // overview target/shown seqs (full vs history-only)
   changeSeq = 0; // the last change heard of
-  private catalogsAgain = false;
   private recovering = false;
   private refreshed = new Set<string>(); // conversations already asked about this open
   private toastSeq = 0;
@@ -1281,7 +1280,7 @@ export class Store {
     this.stopListen?.();
     this.stopListen = this.host.listen((e: HostEvent) => {
       if (!this.alive) return;
-      if (e.type !== "change") { this.loadedSeq = 0; this.openShown = undefined; } // a restart counts anew
+      if (e.type !== "change") { this.overviewRequest++; this.loadedSeq = 0; this.loadedHistorySeq = 0; this.openShown = undefined; this.namesBackoff.clear(); } // a restart counts anew
       // The native connection may keep syncing with the screen off. Render one
       // authoritative snapshot on return, not a UI refresh for every carrier.
       if (this.mobileHidden()) {
@@ -1316,10 +1315,11 @@ export class Store {
   // "h" is the list's history-copy progress, which no chat's view reads.
   scopedRefetch(keys: string[], seq = Infinity): Promise<void> {
     if (!keys.length) return this.refetch(false, seq); // the host sends none; any doubt reads everything
+    const historyOnly = keys.every(k => k === "h");
     const open = this.state.open;
     const scope = open?.kind === "dm" ? (this.state.views[open.id] as T.DMThread | undefined)?.scope : undefined;
-    const mine = !scope || keys.some(k => k !== "h" && (!k.startsWith("c:") || scope.includes(k)));
-    if (!mine) return this.load(false, true, seq);
+    const mine = !historyOnly && (!scope || keys.some(k => k !== "h" && (!k.startsWith("c:") || scope.includes(k))));
+    if (!mine) return this.load(false, !historyOnly, seq);
     return this.refetch(false, seq);
   }
 
@@ -1346,19 +1346,20 @@ export class Store {
   // load is that one load under way. The first one (start) also says why it
   // failed; a later failure waits for the next change, or the person.
   private load(first: boolean, catalogs = true, seq = Infinity): Promise<void> {
-    if (!this.refresh && seq <= this.loadedSeq) return Promise.resolve();
+    const covered = catalogs ? this.loadedSeq : Math.max(this.loadedSeq, this.loadedHistorySeq);
+    if (!this.refresh && seq <= covered) return Promise.resolve();
     this.again = Math.max(this.again, seq);
-    this.catalogsAgain ||= catalogs;
+    if (catalogs) this.catalogsSeq = Math.max(this.catalogsSeq, seq);
     if (!this.refresh) this.refresh = (async () => {
       try {
-        do {
-          this.again = 0;
-          const refreshCatalogs = this.catalogsAgain;
-          this.catalogsAgain = false;
-          try { await this.reload(first, refreshCatalogs); }
+        while (this.alive) {
+          const needCatalogs = this.catalogsSeq > this.loadedSeq, needAny = this.again > Math.max(this.loadedSeq, this.loadedHistorySeq);
+          if (!needCatalogs && !needAny) break;
+          this.again = 0; if (needCatalogs) this.catalogsSeq = 0;
+          try { await this.reload(first, needCatalogs); }
           catch (e) { if (!first) throw e; this.set({ loadError: errorText(e), conn: "lost" }); }
           first = false;
-        } while (this.again > this.loadedSeq && this.alive);
+        }
       } catch { /* the next change, or the person, tries again */ }
       finally { this.refresh = null; }
     })();
@@ -1428,7 +1429,8 @@ export class Store {
     this.pruneGroupDecisions();
     this.pruneDismissals();
     if (o.groups) this.set({ invitations: share(this.state.invitations, o.group_invitations || []) });
-    if (catalogs) { this.loadedSeq = o.seq || 0; void this.loadAgentNames(); }
+    this.loadedHistorySeq = Math.max(this.loadedHistorySeq, o.seq || 0);
+    if (catalogs) { this.loadedSeq = Math.max(this.loadedSeq, o.seq || 0); void this.loadAgentNames(); }
     return true;
   }
 
@@ -1840,7 +1842,7 @@ export class Store {
 
   retryMessageLanding(automatic = false): Promise<void> {
     const landing = this.state.messageLanding;
-    if (!landing || !this.alive) return Promise.resolve();
+    if (!landing || !this.alive || automatic && landing.deleted) return Promise.resolve();
     if (this.messageRefresh?.target === landing.target) {
       this.messageRefresh.again = true;
       this.messageRefresh.manual ||= !automatic;
@@ -1853,6 +1855,7 @@ export class Store {
         run.again = false;
         if (!current()) return;
         const pendingAutomatic = !run.manual;
+        if (pendingAutomatic && this.state.messageLanding?.deleted) return;
         run.manual = false;
         this.set({ messageLanding: { ...this.state.messageLanding!, busy: true, error: "" } });
         try { await this.resolveMessageLanding(run.target, current, pendingAutomatic); }
@@ -1867,19 +1870,15 @@ export class Store {
 
   private async resolveMessageLanding(target: MessageLanding["target"], current: () => boolean, automatic = false) {
     const { id, context } = target;
-    const contains = (view: View) => {
-      const m = messageTarget((view.messages || []).filter(m => !context?.dir || m.dir === context.dir), id);
-      return !!m && !m.deleted;
-    };
+    const findIn = (view: View) => messageTarget((view.messages || []).filter(m => !context?.dir || m.dir === context.dir), id);
+    const contains = (view: View) => { const m = findIn(view); return !!m && !m.deleted; };
+    const deletedIn = (view: View | undefined) => !!view && !(view as T.DMThread).frozen && !!findIn(view)?.deleted;
     const knownThread = !context?.conv && (this.state.overview?.threads || []).some(t => t.id === id);
     const cachedThread = this.state.views[id];
     const cached = context?.conv ? this.state.views[context.conv]
       : (cachedThread?.id === id ? cachedThread : undefined) || (!knownThread ? Object.values(this.state.views).find(v => /^[0-9a-f]{64}$/.test(v.id) && !(v as T.DMThread).frozen && contains(v)) : undefined);
     let view = cached && (!context?.conv || cached.id === context.conv) && !(cached as T.DMThread).frozen && contains(cached) ? cached : undefined;
-    let kind: "dm" | "thread" = view && /^[0-9a-f]{32}$/.test(view.id) ? "thread" : "dm";
-    // A bound chat remains useful while catch-up has not supplied its exact
-    // message. Keep the destination/retry notice and the person's draft topic;
-    // never substitute another message or manufacture a read acknowledgement.
+    let kind: "dm" | "thread" = view && /^[0-9a-f]{32}$/.test(view.id) ? "thread" : "dm", deletedTarget = false;
     const showContext = (v: View) => {
       if (!current() || v.id !== context?.conv || (v as T.DMThread).frozen || messageTarget<T.DMMessage | T.Message>(v.messages || [], id)) return;
       const o = { kind: "dm" as const, id: v.id };
@@ -1887,38 +1886,34 @@ export class Store {
       this.set({ ...this.viewPatch(o, v, this.state.open?.id === o.id), open: o, pending: null, tab: "chats" });
     };
     if (!view && context?.conv) {
-      // Automatic retries follow refetch's open-view lane. A failed or
-      // still-missing view needs the next push/manual retry, not a duplicate GET.
       const refreshedContext = automatic && cached && this.state.open?.kind === "dm" && this.state.open.id === context.conv;
       if (cached) showContext(cached);
       view = refreshedContext && cached ? cached : await this.api.dm(context.conv);
       if (!current()) return;
-      if (view.id !== context.conv || (view as T.DMThread).frozen || !contains(view)) {
-        showContext(view);
-        throw new Error("The notified message is not available in this chat. Try again after reconnecting.");
-      }
+      if (view.id === context.conv && deletedIn(view)) { if (current()) this.set({ messageLanding: { ...this.state.messageLanding!, deleted: true } }); throw new Error("That message was deleted."); }
+      if (view.id !== context.conv || (view as T.DMThread).frozen || !contains(view)) { showContext(view); throw new Error("The notified message is not available in this chat. Try again after reconnecting."); }
     } else if (!view) {
-      // Read an exact local device thread ahead of the overview or legacy chat scan.
-      try { const v = await this.api.thread(id); if (v.id === id && contains(v)) { view = v; kind = "thread"; } }
+      try { const v = await this.api.thread(id); if (v.id === id && contains(v)) { view = v; kind = "thread"; } else if (v.id === id && deletedIn(v)) deletedTarget = true; }
       catch { /* A conversation message or legacy tap: search chats below. */ }
       if (!current()) return;
     }
-    if (!view && !context?.conv && !(automatic && this.state.messageLanding?.legacyMiss)) {
+    if (!view && !deletedTarget && !context?.conv && !(automatic && this.state.messageLanding?.legacyMiss)) {
       if (!this.state.overview) await (this.refresh || this.load(true));
       if (!current()) return;
       if (!this.state.overview) throw new Error("Your chats have not loaded. Try again after reconnecting.");
-      // The exact read above already answered for a known device thread.
       if (!(this.state.overview.threads || []).some(t => t.id === id)) {
         for (const d of this.state.overview.dms || []) {
           if (!current()) return;
           try {
             const v = await this.api.dm(d.id);
             if (v.id === d.id && !v.frozen && contains(v)) { view = v; break; }
+            if (v.id === d.id && deletedIn(v)) { deletedTarget = true; break; }
           } catch { /* Legacy taps may belong to another admitted conversation. */ }
         }
       }
     }
-    if (!view) { // only a route without conv reaches here: a bound miss threw above
+    if (deletedTarget) { if (current()) this.set({ messageLanding: { ...this.state.messageLanding!, legacyMiss: true, deleted: true } }); throw new Error("That message was deleted."); }
+    if (!view) {
       if (current()) this.set({ messageLanding: { ...this.state.messageLanding!, legacyMiss: true } });
       throw new Error("The notified message is not available on this device. Try again after reconnecting.");
     }
@@ -2200,25 +2195,29 @@ export class Store {
       const th=this.state.thread;if(th)add(th.topic?.agent_host||th.peer,th.topic?.agent_id,th.topic?.agent_key);
       for(const t of [...(this.state.overview?.threads||[]),...(this.state.overview?.topics||[]).map(t=>t.latest)])if(t.agent_host)add(t.agent_host,t.agent_id,t.agent_key);
       for(const p of [this.state.overview?.person,...(this.state.overview?.people||[])])for(const a of p?.agents||[])if(a.dms?.some(d=>d.state==="active"))add(a.address,a.agent_id);
-      const addresses=[...hosts.keys()].filter(h=>h===(local||"")||hosts.get(h)!.some(a=>!this.namesRead.has(a))),catalogs=await Promise.allSettled(addresses.map(h=>this.api.agents(h===local?undefined:h||undefined)));
-      for(const [index,result] of catalogs.entries())if(result.status==="fulfilled"){
-        const view=result.value,agents=view.agents||[];
-        const requested=addresses[index]||local||view.host;
-        for(const key of Object.keys(next))if(key.endsWith("#host")&&next[key]===requested){const id=key.slice(0,-5);delete next[id+"#host"];delete next[id+"#host_key"];delete next[id+"#current"];}
-        next[requested+"#catalog"]="current";
-        if(view.host!==requested||agents.some(a=>a.record.host!==requested||!/^[0-9a-f]{32}$/.test(a.record.id)||!a.record.host_key))continue;
-        for(const a of hosts.get(addresses[index]!)||[])this.namesRead.add(a);
-        for(const a of agents){next[a.record.id]=a.record.label;next[a.record.id+"#harness"]=a.record.harness||"";}
-        const pinned=pin(requested);
-        for(const a of currentCatalogAgents(agents,view.local)){
-          if(pinned&&a.record.host_key!==pinned)continue;
-          next[a.record.id+"#host"]=a.record.host;next[a.record.id+"#host_key"]=a.record.host_key;next[a.record.id+"#current"]="true";
-        }
+      const addresses=[...hosts.keys()].filter(h=>{if(h===(local||""))return true;const need=(hosts.get(h)||[]).filter(a=>!this.namesRead.has(a));if(!need.length)return false;const f=this.namesBackoff.get(h);return !f||need.some(a=>!f.agents.has(a))||Date.now()>=f.until;}),catalogs=await Promise.allSettled(addresses.map(h=>this.api.agents(h===local?undefined:h||undefined)));
+      for(const [index,result] of catalogs.entries()){
+        const requested=addresses[index]||local||"";
+        if(result.status==="fulfilled"){
+          this.namesBackoff.delete(requested);
+          const view=result.value,agents=view.agents||[],hostKey=requested||view.host;
+          for(const key of Object.keys(next))if(key.endsWith("#host")&&next[key]===hostKey){const id=key.slice(0,-5);delete next[id+"#host"];delete next[id+"#host_key"];delete next[id+"#current"];}
+          next[hostKey+"#catalog"]="current";
+          if(view.host!==hostKey||agents.some(a=>a.record.host!==hostKey||!/^[0-9a-f]{32}$/.test(a.record.id)||!a.record.host_key))continue;
+          for(const a of hosts.get(addresses[index]!)||[])this.namesRead.add(a);
+          for(const a of agents){next[a.record.id]=a.record.label;next[a.record.id+"#harness"]=a.record.harness||"";}
+          const pinned=pin(hostKey);
+          for(const a of currentCatalogAgents(agents,view.local)){
+            if(pinned&&a.record.host_key!==pinned)continue;
+            next[a.record.id+"#host"]=a.record.host;next[a.record.id+"#host_key"]=a.record.host_key;next[a.record.id+"#current"]="true";
+          }
+        } else if(requested&&requested!==local){const fails=(this.namesBackoff.get(requested)?.fails||0)+1;this.namesBackoff.set(requested,{fails,until:Date.now()+Math.min(60000,5000*2**(fails-1)),agents:new Set(hosts.get(addresses[index]!)||[])});}
       }
       if ([...new Set([...Object.keys(next),...Object.keys(this.state.agentNames)])].some(id => this.state.agentNames[id] !== next[id])) this.set({ agentNames: next });
     } finally { this.namesLoading = false; }
   }
   private namesRead = new Set<string>(); // the agents looked for in their host's catalog
+  private namesBackoff = new Map<string, { fails: number; until: number; agents: Set<string> }>();
 
   // ---- drafts, kept per workspace and conversation; File objects stay in memory
   private loadDrafts(): Record<string, Draft> {

@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"fmt"
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
 	"slices"
@@ -216,7 +217,9 @@ func TestReminderSyncOldReaderRestartAndDelivery(t *testing.T) {
 			}
 		}
 	}
-	publish(time.Now().Unix()+100, slices.DeleteFunc(slices.Clone(ownCaps), func(c string) bool { return c == protocol.CapReminderSync || c == protocol.CapReminderSyncV2 || c == protocol.CapReminderSyncV3 }))
+	publish(time.Now().Unix()+100, slices.DeleteFunc(slices.Clone(ownCaps), func(c string) bool {
+		return c == protocol.CapReminderSync || c == protocol.CapReminderSyncV2 || c == protocol.CapReminderSyncV3
+	}))
 	due := time.Now().Add(time.Hour)
 	if _, err = w.alice.SetReminder(sent.ID, due); err != nil {
 		t.Fatal(err)
@@ -306,5 +309,169 @@ func TestReminderSyncOldReaderRestartAndDelivery(t *testing.T) {
 	n2 := fakeNotify(reopened)
 	if _, err = reopened.remindDue(due.Add(3 * time.Hour)); err != nil || n2.count() != 0 {
 		t.Fatalf("restart re-alerted: %d %v", n2.count(), err)
+	}
+}
+
+// MEL-927: deleting a message cancels its pending reminder locally and across
+// linked devices, incoming retractions cancel reminders on received messages,
+// and pre-existing orphaned pending reminders on already-deleted messages are
+// cancelled cleanly without firing a notification.
+func TestRetractionCancelsReminderAcrossDevices(t *testing.T) {
+	w := newWorld(t, "")
+	stopAlice := runAgent(t, w.alice)
+	runAgent(t, w.bob)
+	persons(t, w.alice, w.bob)
+	phone, awaited, _ := linkPhone(t, w.alice, "phone")
+	req := pendingLink(t, w.alice)
+	if err := w.alice.DecideLink(tctx(t), req.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if out := <-awaited; out.err != nil {
+		t.Fatal(out.err)
+	}
+	nAlice := fakeNotify(w.alice)
+	nPhone := fakeNotify(phone)
+	runAgent(t, phone)
+
+	conv, err := w.alice.CreateDM(tctx(t), w.bob.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "dm synced to phone", func() bool { _, _, found, err := phone.store.conversation(conv); return err == nil && found })
+
+	// 1. Local retraction of own message cancels reminder on laptop & linked phone.
+	sent, err := w.alice.SendConv(tctx(t), conv, ConvOutgoing{Body: "will be deleted"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := time.Now().Add(time.Hour)
+	if _, err := w.alice.SetReminder(sent.ID, due); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "reminder reaches phone", func() bool {
+		rows, err := phone.Reminders(false)
+		return err == nil && len(rows) == 1
+	})
+	ref, err := w.alice.RefOf(conv, sent.ID, "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.alice.Retract(tctx(t), ref, ""); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := w.alice.Reminders(false); err != nil || len(rows) != 0 {
+		t.Fatalf("alice pending after local retract: %+v %v", rows, err)
+	}
+	eventually(t, "cancellation reaches phone", func() bool {
+		rows, err := phone.Reminders(false)
+		return err == nil && len(rows) == 0
+	})
+	if _, err := w.alice.remindDue(due.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := phone.remindDue(due.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if nAlice.count() != 0 || nPhone.count() != 0 {
+		t.Fatalf("deleted message reminder fired: alice=%d phone=%d", nAlice.count(), nPhone.count())
+	}
+
+	// 2. Incoming retraction from peer cancels reminder on received message.
+	fromBob, err := w.bob.SendConv(tctx(t), conv, ConvOutgoing{Body: "bob will delete this"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bobCopyID string
+	eventually(t, "bob message arrives at alice", func() bool {
+		err := w.alice.store.db.QueryRow(`SELECT id FROM inbox WHERE conv=? AND lid=?`, conv, fromBob.LID).Scan(&bobCopyID)
+		return err == nil && bobCopyID != ""
+	})
+	if _, err := w.alice.SetReminder(bobCopyID, due); err != nil {
+		t.Fatal(err)
+	}
+	bobRef, err := w.bob.RefOf(conv, fromBob.ID, "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.bob.Retract(tctx(t), bobRef, ""); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "incoming retraction cancels alice reminder", func() bool {
+		rows, err := w.alice.Reminders(false)
+		return err == nil && len(rows) == 0
+	})
+
+	// 3. Pre-existing orphaned pending reminder (upgrade case) is auto-cancelled without firing.
+	stopAlice()
+	orphanDue := time.Now().Add(-5 * time.Minute).Unix()
+	if _, err := w.alice.store.db.Exec(`UPDATE reminders SET state=?, due_at=?, notified_rev=0, rev=rev+1, sync_dirty=0 WHERE message=?`,
+		ReminderPending, orphanDue, sent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.alice.store.db.Exec(`UPDATE reminder_marks SET state=?, due=?, revision=revision+1 WHERE conv=? AND lid=?`,
+		ReminderPending, orphanDue, conv, sent.LID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.alice.remindDue(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if nAlice.count() != 0 {
+		t.Fatalf("orphaned deleted reminder fired notification: %d", nAlice.count())
+	}
+	if rows, err := w.alice.Reminders(false); err != nil || len(rows) != 0 {
+		t.Fatalf("orphaned deleted reminder stayed pending: %+v %v", rows, err)
+	}
+
+	// 4. Incoming reminder-sync carrying a newer overdue pending mark for an
+	// already-retracted message must be cancelled atomically before projection
+	// and never fire a notification.
+	me, ok, err := w.alice.store.selfPerson(w.alice.Address)
+	if err != nil || !ok {
+		t.Fatalf("selfPerson: %v %v", ok, err)
+	}
+	var curRev int64
+	_ = w.alice.store.db.QueryRow(`SELECT coalesce(max(revision),0) FROM reminder_marks WHERE conv=? AND lid=?`, conv, sent.LID).Scan(&curRev)
+	incoming := protocol.ReminderSync{
+		V:      1,
+		Person: me.info.Person,
+		Roster: me.roster.Hash(),
+		Reminders: []protocol.ReminderMark{{
+			Conv:        conv,
+			Fingerprint: w.alice.Self().Fingerprint(),
+			LID:         sent.LID,
+			Due:         orphanDue,
+			State:       ReminderPending,
+			Revision:    curRev + 1000,
+			Writer:      phone.Self().Fingerprint(),
+		}},
+	}
+	raw, _ := json.Marshal(incoming)
+	env := envelope.Envelope{V: envelope.Version2, ID: protocol.NewID(), From: phone.Address, To: w.alice.Address, Kind: envelope.KindMessage}
+	in := envelope.Inner{V: envelope.Version2, ID: env.ID, From: phone.Address, To: w.alice.Address, Kind: envelope.KindMessage, Sub: envelope.SubReminderSync, Replica: true, Body: string(raw)}
+	if err := w.alice.admitReminderSync(tctx(t), env, in, phone.Self(), false, func(reason, detail string) error {
+		return fmt.Errorf("held %s: %s", reason, detail)
+	}); err != nil {
+		t.Fatalf("admitReminderSync on retracted target: %v", err)
+	}
+	// Assert persisted SQLite state directly BEFORE calling Reminders(false) or remindDue,
+	// proving admitReminderSync cancelled the retracted target atomically in its own commit.
+	var remState, markState string
+	if err := w.alice.store.db.QueryRow(`SELECT state FROM reminders WHERE message=?`, sent.ID).Scan(&remState); err != nil {
+		t.Fatalf("read persisted reminder state: %v", err)
+	}
+	if err := w.alice.store.db.QueryRow(`SELECT state FROM reminder_marks WHERE conv=? AND lid=?`, conv, sent.LID).Scan(&markState); err != nil {
+		t.Fatalf("read persisted reminder_marks state: %v", err)
+	}
+	if remState != ReminderCancelled || markState != ReminderCancelled {
+		t.Fatalf("admitReminderSync persisted non-cancelled state for retracted target: reminders=%q reminder_marks=%q", remState, markState)
+	}
+	if rows, err := w.alice.Reminders(false); err != nil || len(rows) != 0 {
+		t.Fatalf("incoming overdue mark resurrected deleted reminder: %+v %v", rows, err)
+	}
+	if _, err := w.alice.remindDue(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if nAlice.count() != 0 {
+		t.Fatalf("resurrected deleted reminder fired notification: %d", nAlice.count())
 	}
 }

@@ -6,6 +6,15 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- Eliminated the surviving idle CPU and SQLite read storm during background
+  history upkeep (`syncInvitations` empty commits, unpushed `groupHistorySources`
+  logical-ID filters, unbatched `HistoryProgress` / `conversationPeers` /
+  `historyDependencies` / `syncWindowQuery` lookups, redundant upkeep rescans,
+  and history-only agent catalog reloads) (MEL-928).
+- Deleting a message automatically cancels any pending reminder on that message
+  locally and across linked devices (desktop, Android, browser), reconciles
+  orphaned reminders without alerting, and explains deleted reminder targets
+  instead of asking to reconnect (MEL-927).
 - Desktop browsers can sign in with Google, join via browser-usable invites,
   and link as an additional device, with OS-specific device names, terminal
   "Start again" recovery after expired or refused approval, concurrent

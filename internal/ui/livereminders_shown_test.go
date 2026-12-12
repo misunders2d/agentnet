@@ -38,12 +38,15 @@ func TestReminderTitleExactShownText(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, r := range pending {
+		if r.Message == ids["deleted"] {
+			t.Fatalf("deleted message reminder remained pending (MEL-927): %+v", r)
+		}
 		if w, ok := want[r.Message]; ok && r.Title != w {
 			t.Fatalf("pending reminder %s titled %q, want %q", r.Message, r.Title, w)
 		}
 	}
-	for _, id := range ids {
-		if err := live.DoneReminder(id); err != nil {
+	for _, name := range []string{"plain", "edited"} {
+		if err := live.DoneReminder(ids[name]); err != nil {
 			t.Fatal(err)
 		}
 	}

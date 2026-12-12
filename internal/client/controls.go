@@ -1412,17 +1412,12 @@ func (a *Agent) dropKept(ref ControlRef) {
 	}
 }
 
-// redactRetracted removes the text of a deleted ordinary message from this
-// device: the target's body (received copies and this device's own sent
-// copies) and the text of every edit of it, in that exact scope. A
-// question or task keeps its admitted body: that is what an agent ran or
-// runs, disclosed as such. Rows, receipts, ids and links stay, so nothing
-// is delivered or run twice. Copies already delivered elsewhere, saved or
-// given to an agent are not reached: nothing here claims otherwise.
+// redactRetracted removes deleted ordinary message text and cancels its reminder.
 func (a *Agent) redactRetracted(ref ControlRef) {
-	redactRetractedText(a.store.db, ref, a.Self().Fingerprint()) // the storing transaction did this already where it could
+	redactRetractedText(a.store.db, ref, a.Self().Fingerprint())
 	a.redactGroupHistoryCopies(ref)
 	a.redactReceiverDelegations(ref)
+	_ = a.reconcileReminders()
 	a.store.done(nil)
 }
 
@@ -1455,8 +1450,10 @@ func redactRetractedText(q execer, ref ControlRef, self string) error {
 	if _, err := q.Exec(`UPDATE inbox SET body = '' WHERE `+convWhere+` AND ref_id = ? AND ref_fp = ? AND sub = ?`, revArgs...); err != nil {
 		return err
 	}
-	_, err := q.Exec(`UPDATE outbox SET body = '' WHERE `+convWhere+` AND ref_id = ? AND ref_fp = ? AND sub = ?`, revArgs...)
-	return err
+	if _, err := q.Exec(`UPDATE outbox SET body = '' WHERE `+convWhere+` AND ref_id = ? AND ref_fp = ? AND sub = ?`, revArgs...); err != nil {
+		return err
+	}
+	return retractionEndsReminder(q, ref, self)
 }
 
 // retractedRef reports whether an authorized retraction of the exact

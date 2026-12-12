@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -58,6 +60,7 @@ type historyCatchupWork struct {
 	// (restartSweeps) asks for one more try. historySeeds counts seeds and
 	// historyChecks the held source/ledger checks.
 	historyHeld   map[string]map[string]*historyLedgerConflict
+	sweepMemo     map[string]*historySweepMemo
 	historySeeds  atomic.Int64
 	historyChecks atomic.Int64
 }
@@ -66,6 +69,7 @@ type historyCatchupWork struct {
 // conflict for one more try: new evidence may end it beyond its two rows.
 func (w *historyCatchupWork) restartSweeps() {
 	w.historyDeferred = nil
+	w.sweepMemo = nil
 	for _, refs := range w.historyHeld {
 		for _, held := range refs {
 			held.retry = true
@@ -392,15 +396,41 @@ func (a *Agent) historyDependencies(it historySourceRow, prepared HistoryItem) (
 		ref = it.in.ReplyTo
 	}
 	if ref != "" {
-		filter := "conv=? AND (id=? OR lid=?)"
-		args := []any{it.conv, ref, ref}
-		if key != "" {
-			filter += " AND coalesce(verified_by,claimed_fp,'')=?"
-			args = append(args, key)
+		// Split id=? and lid=? with +ms,+id so SQLite uses PK and conv_lid
+		// indexes instead of walking every row in conv via inbox_history_pick /
+		// outbox_history_source.
+		seen := map[string]bool{}
+		var rows []historySourceRow
+		for _, col := range []string{"id", "lid"} {
+			filter := "conv=? AND " + col + "=?"
+			args := []any{it.conv, ref}
+			if key != "" {
+				filter += " AND coalesce(verified_by,claimed_fp,'')=?"
+				args = append(args, key)
+			}
+			found, err := a.historySourceRows(a.store.db, filter, "+ms,+id", 2, args...)
+			if err != nil {
+				return nil, err
+			}
+			for _, r := range found {
+				k := r.dir + "/" + r.in.ID
+				if !seen[k] {
+					seen[k] = true
+					rows = append(rows, r)
+				}
+			}
 		}
-		rows, err := a.historySourceRows(a.store.db, filter, "ms,id", 2, args...)
-		if err != nil {
-			return nil, err
+		slices.SortFunc(rows, func(a, b historySourceRow) int {
+			if a.pos.Ms != b.pos.Ms {
+				if a.pos.Ms < b.pos.Ms {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a.in.ID, b.in.ID)
+		})
+		if len(rows) > 2 {
+			rows = rows[:2]
 		}
 		if len(rows) == 0 && it.in.Ref != nil {
 			return nil, ErrGroupContextPending
@@ -651,6 +681,7 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			p.phase = "done"
 		}
 	}
+	fromSweep := map[string]bool{}
 	if !sweep.done && !full {
 		rows, e := a.store.db.Query(`SELECT dir,id FROM history_deferred WHERE recipient_fp=? AND (dir,id)>(?,?) ORDER BY dir,id LIMIT ?`, dev.Fingerprint(), sweep.dir, sweep.id, limit)
 		if e != nil {
@@ -676,7 +707,9 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 				sweep = ref
 				continue
 			}
-			if key := ref.dir + "/" + ref.id; held[key] != nil && !retryHeld[key] {
+			key := ref.dir + "/" + ref.id
+			fromSweep[key] = true
+			if held[key] != nil && !retryHeld[key] {
 				sweep = ref // held unchanged: not prepared, staged or copied
 				continue
 			}
@@ -718,6 +751,20 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 	done := map[string]bool{}
 	logical := map[string]string{}
 	visiting := map[string]bool{}
+	ensureBatch := func(conv string) error {
+		if _, ok := batches[conv]; ok {
+			return nil
+		}
+		batch, e := a.prepareGroupHistoryCarriers(ctx, dev, conv)
+		if e != nil {
+			return e
+		}
+		batches[conv] = batch
+		for _, b := range batch {
+			prepared = append(prepared, b.copies...)
+		}
+		return nil
+	}
 	var aliases []historyDismissalAlias
 	// One bounded read per participation per page, not a scan per carrier.
 	dismissalRows := map[string][]historySourceRow{}
@@ -743,25 +790,56 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		err := q.QueryRow("SELECT coalesce(group_admission,'') FROM "+table+" WHERE id=?", row.in.ID).Scan(&stamp)
 		return stamp, err
 	}
+	prep := newHistoryPrepCache()
+	verBefore, verOK := a.store.version()
+	a.convWork.mu.Lock()
+	memo := a.convWork.sweepMemoFor(dev.Address, dev.Fingerprint(), verBefore, verOK)
+	a.convWork.mu.Unlock()
+	memoUsed := false
 	var queue func(historySourceRow) error
 	queue = func(it historySourceRow) (err error) {
-		defer func() { bindHistoryConflict(err, it) }()
 		id := it.dir + "/" + it.in.ID
+		defer func() {
+			bindHistoryConflict(err, it)
+			if err != nil && memo != nil && it.in.SendGroup == "" {
+				var tl historyTransientLimitErr
+				if !errors.As(err, &tl) && !errors.Is(err, errHistoryCatchupConflict) && heldHistoryConflict(err) == nil && !historyStoreFailure(err) {
+					memo.markFailed(id, err)
+				}
+			}
+		}()
 		if done[id] {
 			return nil
 		}
+		if len(visiting) > 0 && memo != nil {
+			if memo.isPresent(id) {
+				memoUsed = true
+				done[id] = true
+				return nil
+			}
+			if prevErr := memo.failedErr(id); prevErr != nil {
+				memoUsed = true
+				return prevErr
+			}
+		}
 		if it.in.From == dev.Address && it.key == dev.Fingerprint() {
+			if memo != nil && it.in.SendGroup == "" {
+				memo.markPresent(id)
+			}
 			done[id] = true
 			return nil
 		}
 		if via, e := historyVia(a.store.db, it); e != nil {
 			return e
 		} else if via == dev.Address {
+			if memo != nil && it.in.SendGroup == "" {
+				memo.markPresent(id)
+			}
 			done[id] = true // it came here from that device, which holds it
 			return nil
 		}
 		if visiting[id] {
-			return ErrGroupContextPending
+			return historyTransientLimitErr{}
 		}
 		visiting[id] = true
 		defer delete(visiting, id)
@@ -773,7 +851,7 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 				return err
 			}
 		}
-		c, e := a.prepareHistorySource(dev, it)
+		c, e := a.prepareHistorySourceWith(dev, it, prep)
 		if errors.Is(e, errGroupHistoricalEndTransport) {
 			signed, keyErr := keyFor(it)
 			if keyErr != nil {
@@ -825,7 +903,7 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 					if keyErr != nil || key != signed {
 						continue
 					}
-					canonical, prepareErr := a.prepareHistorySource(dev, row)
+					canonical, prepareErr := a.prepareHistorySourceWith(dev, row, prep)
 					if historyStoreFailure(prepareErr) {
 						return prepareErr
 					}
@@ -893,16 +971,6 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			done[id] = true
 			return nil
 		}
-		if _, ok := batches[it.conv]; !ok {
-			batch, e := a.prepareGroupHistoryCarriers(ctx, dev, it.conv)
-			if e != nil {
-				return e
-			}
-			batches[it.conv] = batch
-			for _, b := range batch {
-				prepared = append(prepared, b.copies...)
-			}
-		}
 		var item HistoryItem
 		if e = decodeStrict([]byte(c.in.Body), &item); e != nil {
 			return e
@@ -917,6 +985,9 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 				return fmt.Errorf("%w: page logical duplicate", errHistoryCatchupConflict)
 			}
 			if it.key != item.FromKey {
+				if e = ensureBatch(it.conv); e != nil {
+					return e
+				}
 				copies = append(copies, *c)
 				sources = append(sources, it)
 				sourceByCopy[c.env.ID] = it
@@ -929,6 +1000,9 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			return e
 		}
 		if covered {
+			if memo != nil && it.in.SendGroup == "" && item.SendGroup == "" {
+				memo.markPresent(id)
+			}
 			done[id] = true
 			return nil
 		}
@@ -938,17 +1012,22 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		}
 		if present {
 			if it.key != item.FromKey {
+				if e = ensureBatch(it.conv); e != nil {
+					return e
+				}
 				// Revalidate this deferred source in the final transaction even
 				// when its corrected copy arrived through an equivalent source.
 				copies = append(copies, *c)
 				sources = append(sources, it)
 				sourceByCopy[c.env.ID] = it
+			} else if memo != nil && it.in.SendGroup == "" && item.SendGroup == "" {
+				memo.markPresent(id)
 			}
 			done[id] = true
 			return nil
 		}
 		if len(visiting) > 64 || len(copies) >= 4*historyPage {
-			return ErrGroupContextPending
+			return historyTransientLimitErr{}
 		}
 		deps, e := a.historyDependencies(it, item)
 		if e != nil {
@@ -963,6 +1042,9 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			}
 		}
 		if !present {
+			if e = ensureBatch(it.conv); e != nil {
+				return e
+			}
 			copies = append(copies, *c)
 			sources = append(sources, it)
 			sourceByCopy[c.env.ID] = it
@@ -1017,9 +1099,31 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			}
 		}
 	}
-	if len(aliases) == 0 && len(copies) == 0 && len(prepared) == 0 && len(deferred) == 0 && len(deferredContexts) == 0 && before == p && (sweep.done || full) {
+	anyDone := false
+	for _, it := range items {
+		if done[it.dir+"/"+it.in.ID] {
+			anyDone = true
+			break
+		}
+	}
+	anyNewDeferred := false
+	for _, it := range deferred {
+		if !fromSweep[it.dir+"/"+it.in.ID] {
+			anyNewDeferred = true
+			break
+		}
+	}
+	if len(aliases) == 0 && len(copies) == 0 && len(prepared) == 0 && len(batches) == 0 && !anyDone && !anyNewDeferred && len(deferredContexts) == 0 && len(contextConvs) == 0 && before == p {
 		a.noteHistorySweep(dev, sweep, held)
 		return more, nil
+	}
+	if memoUsed {
+		if verNow, ok := a.store.version(); !ok || verNow != verBefore {
+			a.convWork.mu.Lock()
+			a.convWork.sweepMemo = nil
+			a.convWork.mu.Unlock()
+			return false, fmt.Errorf("%w: store changed during sweep memo", errHistoryCatchupConflict)
+		}
 	}
 	tx, err := a.store.db.Begin()
 	if err != nil {
@@ -1241,8 +1345,13 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		if err = tx.Rollback(); err != nil {
 			return false, err
 		}
-	} else if err = a.store.done(tx.Commit()); err != nil {
-		return false, err
+	} else {
+		if err = a.store.done(tx.Commit()); err != nil {
+			return false, err
+		}
+		a.convWork.mu.Lock()
+		a.convWork.sweepMemo = nil
+		a.convWork.mu.Unlock()
 	}
 	a.noteHistorySweep(dev, sweep, held)
 	committed := map[string]bool{}

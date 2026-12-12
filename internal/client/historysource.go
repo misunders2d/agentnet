@@ -236,15 +236,85 @@ func historyVia(q dbq, it historySourceRow) (string, error) {
 	return via, storeRead(err)
 }
 
-func (a *Agent) prepareHistorySource(dev identity.Public, it historySourceRow) (*outCopy, error) {
-	_, raw, _, err := a.store.conversation(it.conv)
-	if err != nil {
-		return nil, err
+// historyPrepCache memoizes immutable-within-one-page conversation roots,
+// selfPerson, and group turn packets/authority checks inside a single
+// historyCatchupPage call. It is never kept across turns, and the commit
+// transaction still re-verifies every queued copy from scratch.
+type historyPrepCache struct {
+	selfLoaded bool
+	self       personRow
+	selfOK     bool
+	convs      map[string]cachedConvRoot
+	groups     map[string]cachedGroupPrep
+}
+
+type cachedConvRoot struct {
+	raw  []byte
+	root protocol.ConvRoot
+	err  error
+}
+
+type cachedGroupPrep struct {
+	packet        GroupContext
+	member        protocol.GroupMember
+	selfAdmission protocol.GroupAdmission
+	toAdmission   protocol.GroupAdmission
+	allowed       bool
+	err           error
+}
+
+func newHistoryPrepCache() *historyPrepCache {
+	return &historyPrepCache{
+		convs:  map[string]cachedConvRoot{},
+		groups: map[string]cachedGroupPrep{},
 	}
-	if root, err := protocol.ParseConvRoot(raw); err != nil {
-		return nil, err
-	} else if externalDM(root) {
+}
+
+func (a *Agent) prepareHistorySource(dev identity.Public, it historySourceRow) (*outCopy, error) {
+	return a.prepareHistorySourceWith(dev, it, nil)
+}
+
+func (a *Agent) prepareHistorySourceWith(dev identity.Public, it historySourceRow, cache *historyPrepCache) (*outCopy, error) {
+	var raw []byte
+	var root protocol.ConvRoot
+	if cache != nil {
+		c, hit := cache.convs[it.conv]
+		if !hit {
+			_, r, _, err := a.store.conversation(it.conv)
+			if err != nil {
+				return nil, err
+			}
+			rt, rerr := protocol.ParseConvRoot(r)
+			c = cachedConvRoot{raw: r, root: rt, err: rerr}
+			cache.convs[it.conv] = c
+		}
+		if c.err != nil {
+			return nil, c.err
+		}
+		raw, root = c.raw, c.root
+	} else {
+		var err error
+		_, raw, _, err = a.store.conversation(it.conv)
+		if err != nil {
+			return nil, err
+		}
+		root, err = protocol.ParseConvRoot(raw)
+		if err != nil {
+			return nil, err
+		}
+	}
+	getSelf := func() (personRow, bool, error) {
+		if cache != nil && cache.selfLoaded {
+			return cache.self, cache.selfOK, nil
+		}
 		me, ok, err := a.store.selfPerson(a.Address)
+		if err == nil && cache != nil {
+			cache.self, cache.selfOK, cache.selfLoaded = me, ok, true
+		}
+		return me, ok, err
+	}
+	if externalDM(root) {
+		me, ok, err := getSelf()
 		if err != nil {
 			return nil, err
 		}
@@ -256,35 +326,24 @@ func (a *Agent) prepareHistorySource(dev identity.Public, it historySourceRow) (
 	if err != nil {
 		return nil, err
 	}
-	if root, e := protocol.ParseConvRoot(raw); e == nil && root.Kind == protocol.ConvKindGroup {
-		packet, e := groupTurnPacketIn(a.store.db, it.conv)
-		if e != nil {
-			return nil, e
-		}
-		me, ok, e := a.store.selfPerson(a.Address)
-		if e != nil {
-			return nil, e
-		}
-		member, present := packet.State.Member(me.info.Person)
-		var withdrawn int
-		if present {
-			if e = a.store.db.QueryRow(`SELECT count(*) FROM group_withdrawals WHERE conv=? AND person=? AND admission=?`, it.conv, member.Person, member.Admission.Hash()).Scan(&withdrawn); e != nil {
-				return nil, e
+	if root.Kind == protocol.ConvKindGroup {
+		var gp cachedGroupPrep
+		if cache != nil {
+			var hit bool
+			if gp, hit = cache.groups[it.conv]; !hit {
+				gp = a.loadGroupPrep(dev, it.conv, getSelf)
+				cache.groups[it.conv] = gp
 			}
+		} else {
+			gp = a.loadGroupPrep(dev, it.conv, getSelf)
 		}
-		if !ok || !present || withdrawn != 0 || packet.State.Withdrawn(member, packet.Withdrawals) {
+		if gp.err != nil {
+			return nil, gp.err
+		}
+		if !gp.allowed {
 			return nil, nil
 		}
-		if e = groupTurnCheck(a.store.db, packet, a.Address, a.Self().Fingerprint()); e != nil {
-			return nil, e
-		}
-		if e = groupTurnCheck(a.store.db, packet, dev.Address, dev.Fingerprint()); e != nil {
-			return nil, e
-		}
-		// Visitors and previous admissions cannot become an own-history source.
-		if !me.has(dev.Address, dev.Fingerprint()) {
-			return nil, nil
-		}
+		packet, member := gp.packet, gp.member
 		if ordinaryGroupTurn(prepared.inner(it.conv)) {
 			if retractedRef(a.store.db, it.conv, prepared.LID, prepared.FromKey) {
 				return nil, nil
@@ -315,6 +374,7 @@ func (a *Agent) prepareHistorySource(dev identity.Public, it historySourceRow) (
 				return nil, nil // a known earlier admission is not a new own-live grant
 			}
 		} else if groupControlSub(prepared.Sub) {
+			var e error
 			prepared, e = a.groupControlHistorySource(a.store.db, packet, prepared)
 			if errors.Is(e, errGroupControlHistoryEpoch) {
 				return nil, nil
@@ -326,7 +386,7 @@ func (a *Agent) prepareHistorySource(dev identity.Public, it historySourceRow) (
 			return nil, nil // separately admitted PID traffic has its own history policy
 		}
 	}
-	c, err := a.historyCopy(dev, it.conv, raw, prepared)
+	c, err := a.historyCopyWith(dev, it.conv, raw, prepared, cache)
 	if err != nil {
 		if errors.Is(err, errGroupControlHistoryEpoch) || errors.Is(err, errGroupParticipationHistoryEpoch) {
 			return nil, nil
@@ -335,6 +395,46 @@ func (a *Agent) prepareHistorySource(dev identity.Public, it historySourceRow) (
 	}
 
 	return &c, nil
+}
+
+func (a *Agent) loadGroupPrep(dev identity.Public, conv string, getSelf func() (personRow, bool, error)) cachedGroupPrep {
+	packet, e := groupTurnPacketIn(a.store.db, conv)
+	if e != nil {
+		return cachedGroupPrep{err: e}
+	}
+	me, ok, e := getSelf()
+	if e != nil {
+		return cachedGroupPrep{err: e}
+	}
+	member, present := packet.State.Member(me.info.Person)
+	var withdrawn int
+	if present {
+		if e = a.store.db.QueryRow(`SELECT count(*) FROM group_withdrawals WHERE conv=? AND person=? AND admission=?`, conv, member.Person, member.Admission.Hash()).Scan(&withdrawn); e != nil {
+			return cachedGroupPrep{err: e}
+		}
+	}
+	if !ok || !present || withdrawn != 0 || packet.State.Withdrawn(member, packet.Withdrawals) {
+		return cachedGroupPrep{allowed: false}
+	}
+	if e = groupTurnCheck(a.store.db, packet, a.Address, a.Self().Fingerprint()); e != nil {
+		return cachedGroupPrep{err: e}
+	}
+	if e = groupTurnCheck(a.store.db, packet, dev.Address, dev.Fingerprint()); e != nil {
+		return cachedGroupPrep{err: e}
+	}
+	// Visitors and previous admissions cannot become an own-history source.
+	if !me.has(dev.Address, dev.Fingerprint()) {
+		return cachedGroupPrep{allowed: false}
+	}
+	selfAdm, e := groupMemberAdmission(a.store.db, packet, a.Address, a.Self().Fingerprint())
+	if e != nil {
+		return cachedGroupPrep{err: e}
+	}
+	toAdm, e := groupMemberAdmission(a.store.db, packet, dev.Address, dev.Fingerprint())
+	if e != nil {
+		return cachedGroupPrep{err: e}
+	}
+	return cachedGroupPrep{packet: packet, member: member, selfAdmission: selfAdm, toAdmission: toAdm, allowed: true}
 }
 
 func (a *Agent) checkHistoryCopies(q dbq, copies []outCopy) error {

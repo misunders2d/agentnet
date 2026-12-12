@@ -216,6 +216,9 @@ func (a *Agent) syncRoots() (bool, error) {
 			fresh = append(fresh, c)
 		}
 	}
+	if len(fresh) == 0 {
+		return len(copies) == historyPage, nil
+	}
 	if err = insertCopies(tx, fresh); err != nil {
 		return false, err
 	}

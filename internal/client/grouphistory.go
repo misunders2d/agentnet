@@ -89,16 +89,27 @@ func (a *Agent) groupHistorySources(q dbq, conv, lid, author string, since int64
 	if !ownWinner {
 		resourceClause = ` AND coalesce(json_extract(topic_event,'$.action'),'')<>'resources'`
 	}
-	params := []any{conv, a.Address, a.Self().Fingerprint(), conv, lid, lid, author, author, since, conv, conv, conv}
+	inLIDClause, outLIDClause := "", ""
+	params := []any{conv}
+	if lid != "" {
+		inLIDClause = ` AND lid=?`
+		params = append(params, lid)
+	}
+	params = append(params, a.Address, a.Self().Fingerprint(), conv)
+	if lid != "" {
+		outLIDClause = ` AND o.lid=?`
+		params = append(params, lid)
+	}
+	params = append(params, author, author, since, conv, conv, conv)
 	if ownWinner {
 		params = append(params, conv)
 	}
 	params = append(params, limit)
 	rows, err := q.Query(`SELECT * FROM (
- SELECT id,'in',sender,coalesce(verified_by,claimed_fp,'') AS author,ts,body,coalesce(reply_to,''),coalesce(origin,''),coalesce(emotion,''),lid,coalesce(received_ms,received_at*1000) AS ms,coalesce(group_admission,'') FROM inbox WHERE conv=? AND kind='message' AND coalesce(sub,'')='' AND ref_id IS NULL AND target IS NULL AND pid IS NULL AND agent_id IS NULL AND local=0`+resourceClause+`
+ SELECT id,'in',sender,coalesce(verified_by,claimed_fp,'') AS author,ts,body,coalesce(reply_to,''),coalesce(origin,''),coalesce(emotion,''),lid,coalesce(received_ms,received_at*1000) AS ms,coalesce(group_admission,'') FROM inbox WHERE conv=?`+inLIDClause+` AND kind='message' AND coalesce(sub,'')='' AND ref_id IS NULL AND target IS NULL AND pid IS NULL AND agent_id IS NULL AND local=0`+resourceClause+`
  UNION ALL
- SELECT id,'out',?,?,created_at,body,coalesce(reply_to,''),coalesce(origin,''),coalesce(emotion,''),lid,coalesce(created_ms,created_at*1000),coalesce(group_admission,'') FROM outbox o WHERE conv=? AND kind='message' AND coalesce(sub,'')='' AND ref_id IS NULL AND target IS NULL AND pid IS NULL AND agent_id IS NULL AND o.rowid=(SELECT min(f.rowid) FROM outbox f WHERE f.conv=o.conv AND f.lid=o.lid AND coalesce(f.sub,'')='')`+resourceClause+`)
- s WHERE (?='' OR lid=?) AND (?='' OR author=?) AND ms>=?
+ SELECT id,'out',?,?,created_at,body,coalesce(reply_to,''),coalesce(origin,''),coalesce(emotion,''),lid,coalesce(created_ms,created_at*1000),coalesce(group_admission,'') FROM outbox o WHERE conv=?`+outLIDClause+` AND kind='message' AND coalesce(sub,'')='' AND ref_id IS NULL AND target IS NULL AND pid IS NULL AND agent_id IS NULL AND o.rowid=(SELECT min(f.rowid) FROM outbox f WHERE f.conv=o.conv AND f.lid=o.lid AND coalesce(f.sub,'')='')`+resourceClause+`)
+ s WHERE (?='' OR author=?) AND ms>=?
  AND NOT EXISTS(SELECT 1 FROM inbox c WHERE c.conv=? AND c.sub='retraction' AND c.ref_id=s.lid AND c.ref_fp=s.author)
  AND NOT EXISTS(SELECT 1 FROM outbox c WHERE c.conv=? AND c.sub='retraction' AND c.ref_id=s.lid AND c.ref_fp=s.author)
  AND `+erasedClause+`

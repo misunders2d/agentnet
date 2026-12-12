@@ -94,6 +94,7 @@ func (a *Agent) syncInvitations() (bool, error) {
 	}
 	// A persisted snapshot gives every local change a monotonic version without
 	// timestamps or altering any decision/publication path.
+	changed := false
 	for _, id := range ids {
 		local, e := groupInvitationIn(tx, id, "out")
 		if e != nil {
@@ -124,6 +125,7 @@ func (a *Agent) syncInvitations() (bool, error) {
 		if e = saveInvitationView(tx, r, a.Address, fp); e != nil {
 			return false, e
 		}
+		changed = true
 	}
 	var copies []outCopy
 	for _, dev := range me.roster.Devices {
@@ -178,6 +180,9 @@ func (a *Agent) syncInvitations() (bool, error) {
 		if len(copies) == historyPage {
 			break
 		}
+	}
+	if len(copies) == 0 && !changed {
+		return false, nil
 	}
 	if err = insertCopies(tx, copies); err != nil {
 		return false, err

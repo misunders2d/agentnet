@@ -93,4 +93,117 @@ async function world(scope){
  seq=2;assert.equal((await change(2)).overview,1,'a change after a restart is new, however small its number');
  store.stop();
 }
+// MEL-928: history-only ("h") scoped changes skip agent catalog reloads and open-chat refetches,
+// and failed remote agent catalog lookups back off instead of retrying on every change.
+{
+ let fn, seq = 100, overview = 0, localAgents = 0, remoteAgents = 0, failRemote = true;
+ const remoteHost = 'fixture/offline-peer';
+ const dmId = 'e'.repeat(64), deletedId = 'f'.repeat(32);
+ const host = {
+  platform: 'daemon', workspace: { id: Math.random() + '' },
+  listen: f => { fn = f; return () => {}; },
+  api: async path => {
+   if (path.startsWith('/api/overview')) {
+    overview++;
+    return { seq, version: 'fixture', me, groups: true, dms: [{ id: dmId }], threads: [{ id: 't'.repeat(32), peer: remoteHost, agent_host: remoteHost, agent_id: 'a'.repeat(32), agent_key: 'k', last_at: '' }], people: [] };
+   }
+   if (path.startsWith('/api/agents?')) {
+    remoteAgents++;
+    if (failRemote) throw new Error('offline');
+    return { host: remoteHost, agents: [] };
+   }
+   if (path.startsWith('/api/agents')) { localAgents++; return { agents: [] }; }
+   if (path.startsWith('/api/dm?')) return { seq, id: dmId, kind: 'dm', peer: {}, messages: [{ id: deletedId, dir: 'out', kind: 'message', deleted: true, body: '' }], agents: [], guests: [], topics: [], scope: ['c:' + dmId] };
+   if (path.startsWith('/api/typing')) return { entries: [] };
+   return {};
+  },
+ };
+ const store = new Store(host);
+ await store.start();
+ await pause(60);
+ assert.equal(remoteAgents, 1, 'initial load tries remote catalog once');
+ overview = 0; localAgents = 0; remoteAgents = 0;
+ seq = 101; fn({ type: 'change', seq: 101, keys: ['h'] }); await pause(60);
+ assert.equal(overview, 1, 'history-only change reloads overview');
+ assert.equal(localAgents, 0, 'history-only change skips local /api/agents');
+ assert.equal(remoteAgents, 0, 'history-only change skips remote /api/agents');
+ overview = 0; fn({ type: 'change', seq: 101, keys: ['h'] }); await pause(60);
+ assert.equal(overview, 0, 'history-only change advances loadedSeq');
+ seq = 102; fn({ type: 'change', seq: 102, keys: ['*'] }); await pause(60);
+ assert.equal(localAgents, 1, 'ordinary change refreshes local agents');
+ assert.equal(remoteAgents, 0, 'failed remote catalog lookup is backed off on next change');
+ // MEL-928: history-only snapshot returning a higher seq must NOT swallow a subsequent ordinary '*' change at that seq.
+ overview = 0; localAgents = 0;
+ const contentBefore = store.state.contentRevision;
+ seq = 104; fn({ type: 'change', seq: 103, keys: ['h'] }); await pause(60);
+ assert.equal(overview, 1, 'h=103 fetches overview returning snapshot seq=104');
+ assert.equal(localAgents, 0, 'h=103 skips catalog refresh');
+ assert.equal(store.state.contentRevision, contentBefore, 'h=103 does not bump contentRevision');
+ overview = 0; fn({ type: 'change', seq: 104, keys: ['*'] }); await pause(60);
+ assert.equal(overview, 1, '*=104 still refreshes overview after h=103 returned seq=104');
+ assert.equal(localAgents, 1, '*=104 refreshes catalogs');
+ assert.equal(store.state.contentRevision, contentBefore + 1, '*=104 bumps contentRevision');
+ // MEL-927: landing on a deleted message shows an explicit deleted notice, not a reconnect error.
+ await store.openMessage(deletedId, { conv: dmId });
+ await pause(60);
+ assert.equal(store.state.messageLanding?.error, 'That message was deleted.', 'deleted reminder landing explains deletion');
+ // Opening a deleted DM message without context.conv must keep the deleted notice across ordinary pushes,
+ // including a push that arrives while the DM lookup is still in flight.
+ await store.openMessage(deletedId);
+ await pause(60);
+ assert.equal(store.state.messageLanding?.error, 'That message was deleted.', 'legacy deleted DM landing explains deletion');
+ seq = 105; fn({ type: 'change', seq: 105, keys: ['*'] }); await pause(60);
+ assert.equal(store.state.messageLanding?.error, 'That message was deleted.', 'ordinary push does not revert deleted notice to reconnect error');
+ let releaseDM;
+ const origApi = host.api;
+ host.api = async path => {
+  if (path.startsWith('/api/dm?')) {
+   await new Promise(r => { releaseDM = r; });
+   return origApi(path);
+  }
+  return origApi(path);
+ };
+ const delayedOpen = store.openMessage(deletedId);
+ await pause(30);
+ assert.equal(typeof releaseDM, 'function', 'deleted DM lookup is in flight');
+ seq = 106; fn({ type: 'change', seq: 106, keys: ['*'] });
+ await pause(20);
+ releaseDM();
+ await delayedOpen;
+ await pause(60);
+ assert.equal(store.state.messageLanding?.error, 'That message was deleted.', 'queued automatic retry from in-flight push does not revert deleted notice');
+ host.api = origApi;
+ store.stop();
+}
+// MEL-928: delayed pre-restart overview(101) resolving after restart must never freeze post-restart seq=1/2 updates.
+{
+ let fn, seq = 100, overviewCalls = 0, releaseStale;
+ const host = {
+  platform: 'daemon', workspace: { id: Math.random() + '' },
+  listen: f => { fn = f; return () => {}; },
+  api: async path => {
+   if (path.startsWith('/api/overview')) {
+    const call = ++overviewCalls;
+    if (call === 2) {
+     await new Promise(r => { releaseStale = r; });
+     return { seq: 101, version: 'fixture', me, groups: true, dms: [], threads: [], people: [] };
+    }
+    return { seq, version: 'fixture', me, groups: true, dms: [], threads: [], people: [] };
+   }
+   if (path.startsWith('/api/agents')) return { agents: [] };
+   return {};
+  },
+ };
+ const store = new Store(host);
+ await store.start(); await pause(40);
+ seq = 101; fn({ type: 'change', seq: 101, keys: ['*'] }); await pause(30);
+ assert.equal(typeof releaseStale, 'function', 'stale overview request is in flight');
+ seq = 1; fn({ type: 'restart' });
+ releaseStale();
+ await pause(1200);
+ const before = overviewCalls;
+ seq = 2; fn({ type: 'change', seq: 2, keys: ['*'] }); await pause(60);
+ assert.ok(overviewCalls > before, 'post-restart seq=2 triggers overview refresh even after delayed pre-restart seq=101');
+ store.stop();
+}
 console.log('scoped change events read again only the views they touch PASS');

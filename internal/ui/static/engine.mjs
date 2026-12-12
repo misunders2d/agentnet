@@ -2659,6 +2659,7 @@ export class Engine {
       const times=markTimes(m);if(!times)continue;
       const original=await this.reminderOriginal(m);if(!original)continue;
       const shown=await this.exactShownBody(original);
+      if(!all&&shown.deleted)continue;
       rows.push({message:original.id,conv:m.conv||undefined,from:original.to?this.address:original.from,title:shown.deleted?"":bodyPreview(shown.body),due:times.due,overdue:m.state==="pending"&&m.due*1000<=this.now(),revision:m.revision,writer:m.writer,state:m.state,fact:m});
     }
     return rows.sort((a,b)=>Date.parse(a.due)-Date.parse(b.due)||a.message.localeCompare(b.message));
@@ -2710,6 +2711,10 @@ export class Engine {
       return {...result,seq,message:input.id,reminder};
     }catch{return result;} // Readback failure cannot fail an already saved action.
   }
+  nextReminderMark(current,state){
+    const prev=current?.revision||0,rev=prev>=Number.MAX_SAFE_INTEGER?Number.MAX_SAFE_INTEGER:Math.max(this.now(),prev+1),next={...current,state,revision:rev,writer:this.fp};
+    return wire.validReminderMark(next)&&(!current||wire.reminderMarkNewer(next,current))?next:null;
+  }
   async reminderReplyOps(rows,checks){
     const replies=rows.filter(r=>r.reply_to&&!r.sub&&!r.aside&&!["progress","failed","timeout","cancelled"].includes(r.status));if(!replies.length)return [];
     const own=await this.groupRead(checks,"kv","person");if(!this.ownTopicWriter(own))return [];
@@ -2719,9 +2724,34 @@ export class Engine {
       const current=await this.groupRead(checks,"kv",saved.key);if(current?.state!=="pending")continue;
       const original=await this.reminderOriginal(current,checks);if(!original)continue;
       if(!replies.some(r=>(r.conv||"")===current.conv&&(r.reply_to===current.lid||r.reply_to===original.id)))continue;
-      ops.push({s:"kv",k:saved.key,v:{...current,state:"replied",revision:Math.max(this.now(),current.revision+1),writer:this.fp}});
+      const next=this.nextReminderMark(current,"replied");if(next)ops.push({s:"kv",k:saved.key,v:next});
     }
     return ops;
+  }
+  async reminderRetractionOps(conv,fp,lid,checks){
+    if(!lid||!fp)return [];
+    const own=await this.groupRead(checks,"kv","person");if(!this.ownTopicWriter(own))return [];
+    const key=this.reminderMarkKey(own.person,{conv:conv||"",fingerprint:fp,lid});
+    const current=await this.groupRead(checks,"kv",key);
+    if(current?.state!=="pending")return [];
+    const next=this.nextReminderMark(current,"cancelled");
+    return next?[{s:"kv",k:key,v:next}]:[];
+  }
+  async reconcileRetractedReminders(){
+    const own=await this.store.get("kv","person");if(!this.ownTopicWriter(own))return false;
+    let cancelled=false;
+    for(const saved of await this.store.prefix("kv","reminder-mark/"+own.person+"/")){
+      if(saved.state!=="pending")continue;
+      const original=await this.reminderOriginal(saved);if(!original)continue;
+      const shown=await this.exactShownBody(original);if(!shown.deleted)continue;
+      const checks=[],current=await this.groupRead(checks,"kv",saved.key);
+      if(current?.state!=="pending")continue;
+      const next=this.nextReminderMark(current,"cancelled");if(!next)continue;
+      await this.store.write([{s:"kv",k:saved.key,v:next}],checks);
+      cancelled=true;
+    }
+    if(cancelled){this.changed();this.syncReminders().catch(()=>{});}
+    return cancelled;
   }
   // No closed-tab scheduling promise. One deadline updates existing reminder UI;
   // the local ledger never travels, so replay/restart cannot repeat this generation.
@@ -2731,6 +2761,7 @@ export class Engine {
     if(this.reminderDrain){this.reminderAgain=true;return this.reminderDrain;}
     const epoch=this.scheduledEpoch||0;
     const run=(async()=>{
+      await this.reconcileRetractedReminders();
       let next=Infinity,changed=false;
       for(const r of await this.reminders()){
         if(!this.running||(this.scheduledEpoch||0)!==epoch)return;
@@ -2769,7 +2800,7 @@ export class Engine {
         if(last?.id&&(await this.groupRead(checks,"outbox",last.id))?.state==="waiting")continue;
         const reminders=[];
         for(const saved of page){
-          const fact=await this.groupRead(checks,"kv",saved.key);if(!fact)continue;
+          const fact=await this.groupRead(checks,"kv",saved.key);if(!fact||!wire.validReminderMark(fact))continue;
           const ck=this.reminderMarkCopyKey(current.person,dev.fingerprint,fact),copy=await this.groupRead(checks,"kv",ck),row=copy?.id&&await this.groupRead(checks,"outbox",copy.id);
           if(copy&&!wire.reminderMarkNewer(fact,copy)&&!wire.reminderMarkNewer(copy,fact)&&(copy.seen||row&&["queued","waiting","custody","delivered","quarantined"].includes(row.state)))continue;
           const {conv,fingerprint,lid,due,state,revision,writer}=fact;reminders.push({conv,fingerprint,lid,due,state,revision,writer});
@@ -8333,7 +8364,7 @@ export class Engine {
       if (this.connected && ops.some(o => o.s === "convs" || o.s === "kv" && o.k.startsWith("group/") && o.v?.context || o.s === "inbox" && o.v?.sub === "event")) {
         this.notifyState().then(st => st.enabled ? this.syncNotify() : undefined).catch(() => {});
       }
-      this.reminderWake();if(ops.reminderSync)this.syncReminders().catch(()=>{});if(ops.blockSync)this.syncBlocks().catch(()=>{});
+      this.reminderWake();if(ops.reminderSync||ops.some(o=>o.s==="kv"&&o.k.startsWith("reminder-mark/")))this.syncReminders().catch(()=>{});if(ops.blockSync)this.syncBlocks().catch(()=>{});
       if(ops.topicSync)this.syncTopicTitles().catch(()=>{});
       if(ops.readSync)this.syncReadMarks().catch(()=>{});
       if(ops.rootSync){this.syncRoots().catch(()=>{});this.syncReadMarks().catch(()=>{});}
@@ -10511,9 +10542,9 @@ export class Engine {
     const ops = [{ s: "inbox", k: env.id, v: rec }, { s: "lids", k: key, v: { id: env.id, hash: "" } }];
     if (n.sub === wire.SubRetraction) {
       const inbox = await this.store.all("inbox"), outbox = await this.store.all("outbox");
-      const t = inbox.find((m) => m.conv === n.conv && !m.control && !m.aside && m.lid === ref.id && m.fp === ref.fingerprint)
+      const t = inbox.find((m) => m.conv === n.conv && !m.control && !m.aside && m.lid === ref.id && (m.fp || m.claimed_key) === ref.fingerprint)
         || outbox.find((m) => m.conv === n.conv && !m.control && !m.aside && m.lid === ref.id && this.fp === ref.fingerprint);
-      if (t) ops.push(...(await this.dropCached(t, rec, checks)), ...(await this.blankRetracted(t, t.fp ? "inbox" : "outbox", checks)));
+      if (t) ops.push(...(await this.dropCached(t, rec, checks)), ...(await this.blankRetracted(t, t.to ? "outbox" : "inbox", checks)));
     }
     // A device that knows a newer roster than the sender's fan names
     // forwards the control, as history, to the devices the sender missed.
@@ -10528,24 +10559,25 @@ export class Engine {
   // task keeps its body, the admitted execution input, disclosed under
   // Details. Files' cached ciphertext is dropCached's business.
   async blankRetracted(target, store, checks = []) {
-    const key = target.conv ? target.lid : target.id, fp = store === "outbox" ? this.fp : target.fp || this.fp, conv = target.conv || "";
+    const key = target.conv ? target.lid : target.id, fp = store === "outbox" ? this.fp : target.fp || target.claimed_key || this.fp, conv = target.conv || "";
+    const reminderOps = await this.reminderRetractionOps(conv, fp, key, checks);
     if (topicRequest(target.kind)) {
       const ops = await this.cancelRequestCopies(conv,{id:key,fingerprint:fp},checks);
       if (store === "inbox") {
         const row = await this.groupRead(checks,store,target.id);
         if (row && ["held","conv_held"].includes(row.state)) ops.push({s:store,k:row.id,v:{...row,state:"not_run"}});
       }
-      return ops;
+      return ops.concat(reminderOps);
     }
-    if (target.kind !== "message") return [];
-    const ops = [];
+    if (target.kind !== "message") return reminderOps;
+    const ops = [...reminderOps];
     const rows = [...(await this.store.all("inbox")).map((r) => ({ r, s: "inbox" })), ...(await this.store.all("outbox")).map((r) => ({ r, s: "outbox" }))];
     // Each row is read again for the write and checked at commit: delivery
     // progress stored meanwhile is kept, never reverted (a re-send).
     const blank = async (s, r) => { const now = await this.groupRead(checks, s, r.id); if (!now?.body) return; const value = { ...now, body: "" }; delete value.contribution_review; ops.push({ s, k: r.id, v: value }); };
     for (const { r, s } of rows) {
       const inScope = (r.conv || "") === conv;
-      if (!r.control && !r.aside && inScope && (r.conv ? r.lid === key : r.id === key) && (s === "outbox" ? this.fp : r.fp || this.fp) === fp && r.body) {
+      if (!r.control && !r.aside && inScope && (r.conv ? r.lid === key : r.id === key) && (s === "outbox" ? this.fp : r.fp || r.claimed_key || this.fp) === fp && r.body) {
         await blank(s, r);
       } else if (r.control && r.sub === wire.SubRevision && r.ref && r.ref.id === key && r.ref.fingerprint === fp && inScope && r.body) {
         await blank(s, r); // its revision texts go with it
@@ -11320,7 +11352,7 @@ export class Engine {
   // control_ref index, never reading the whole chat or store.
   async exactShownBody(r) {
     if (!r || r.deleted) return { deleted: true, body: "" };
-    const conv = r.conv || "", fp = r.to ? this.fp : r.fp || this.fp, ref = { id: conv ? r.lid : r.id, fingerprint: fp };
+    const conv = r.conv || "", fp = r.to ? this.fp : r.fp || r.claimed_key || this.fp, ref = { id: conv ? r.lid : r.id, fingerprint: fp };
     const ctls = (await this.targetControls(conv, ref)).filter((c) => c.sub === wire.SubRevision || c.sub === wire.SubRetraction);
     if (!ctls.length) return { deleted: false, body: r.body || "" };
     let view = {};
@@ -11338,7 +11370,7 @@ export class Engine {
   // retraction by its author (that key in a device thread, that key's person
   // in a conversation) names it.
   async retractedExact(r) {
-    const conv = r.conv || "", fp = r.to ? this.fp : r.fp || this.fp, ref = { id: conv ? r.lid : r.id, fingerprint: fp };
+    const conv = r.conv || "", fp = r.to ? this.fp : r.fp || r.claimed_key || this.fp, ref = { id: conv ? r.lid : r.id, fingerprint: fp };
     const ctls = (await this.targetControls(conv, ref)).filter((c) => c.sub === wire.SubRetraction);
     if (!ctls.length) return false;
     if (!conv) return ctls.some((c) => (c.fp || this.fp) === fp);
@@ -11473,10 +11505,14 @@ export class Engine {
     const body = JSON.stringify(payload);
     const sent = conv ? await this.sendConvControl(await this.store.get("convs", conv) || await this.groupRecord(conv), ref, sub, body)
       : await this.sendDeviceControl(kept === "outbox" ? rec.to : rec.from, ref, sub, body);
-    if (sub === wire.SubRetraction) for (;;) {
-      const checks = [], drop = [...(await this.dropCached(rec, { control: true, sub, ref, conv: conv || "" }, checks)), ...(await this.blankRetracted(rec, kept, checks))];
-      try { if (drop.length) await this.store.write(drop, checks); break; }
-      catch (e) { if (!(e instanceof StoreConflict)) throw e; } // refresh custody; never resend the control
+    if (sub === wire.SubRetraction) {
+      for (;;) {
+        const checks = [], drop = [...(await this.dropCached(rec, { control: true, sub, ref, conv: conv || "" }, checks)), ...(await this.blankRetracted(rec, kept, checks))];
+        try { if (drop.length) await this.store.write(drop, checks); break; }
+        catch (e) { if (!(e instanceof StoreConflict)) throw e; } // refresh custody; never resend the control
+      }
+      this.syncReminders().catch(() => {});
+      this.reminderWake();
     }
     this.changed();
     const done = what === "react" ? (x.remove ? "Reaction removed." : "Reacted.")

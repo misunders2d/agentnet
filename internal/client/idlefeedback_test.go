@@ -56,10 +56,13 @@ func TestIdleLookupPlans(t *testing.T) {
 			args        []any
 			want        string
 		}{
-			{"HistoryProgress", historyCopyStates, []any{"peer/x", "f"}, "COVERING INDEX outbox_history_state"},
-			{"deviceHistoryProgress", deviceHistoryCopyStates, []any{"peer/x", "f"}, "COVERING INDEX outbox_device_history_state"},
+			{"HistoryProgress", historyCopyStates, nil, "COVERING INDEX outbox_history_state"},
+			{"deviceHistoryProgress", deviceHistoryCopyStates, nil, "COVERING INDEX outbox_device_history_state"},
 			{"convControls", convControlsSQL(convControlsIn, convControlsOut), []any{"c1", "self", "fp", "c1"}, "SEARCH o USING INDEX outbox_conv_ref (conv=? AND ref_id>?)"},
 			{"reply receiver", replyReceiverWaiting, []any{"b"}, "SEARCH o USING INDEX outbox_reply_receiver (reply_receiver=?)"},
+			{"syncWindow", syncWindowQuery, []any{"peer/x", "f", "peer/x", "f"}, "COVERING INDEX outbox_archive_staged"},
+			{"conversationPeers", conversationPeersQuery, nil, "COVERING INDEX outbox_direct_peer"},
+			{"groupHistoryBatchPresent", groupHistoryBatchPresentQuery, []any{"c1", "peer/x", "f", protocol.CapGroup, protocol.CapTopicContext}, "INDEX outbox_group_carriers"},
 		} {
 			plan := queryPlan(t, s.db.reads, recordedQuery{c.query, c.args})
 			if !strings.Contains(plan, c.want) {
@@ -258,5 +261,179 @@ func TestDeviceHistoryPendingSweepWritesNothing(t *testing.T) {
 		if pending() != 1 {
 			t.Fatalf("sweep %d dropped the pending original", i)
 		}
+	}
+}
+
+// syncInvitations with zero invitation views changed and zero copies queued
+// must roll back without committing or announcing a change (MEL-928). An empty
+// commit on every historyTurn fired unscoped SSE events and busted the overview
+// cache every ~1.5 s while deferred rows remained.
+func TestSyncInvitationsNoOpWritesNothing(t *testing.T) {
+	w, _, _, _ := historyCatchupFixture(t, 0)
+	a := w.alice
+	for i := 0; i < 3; i++ {
+		_, mark, err := a.ViewDirtySince(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, _ := a.ViewChanges()
+		more, err := a.syncInvitations()
+		if err != nil {
+			t.Fatalf("pass %d: %v", i, err)
+		}
+		if more {
+			t.Fatalf("pass %d: reported more=true with no invitations", i)
+		}
+		if keys, _, _ := a.ViewDirtySince(mark); len(keys) != 0 {
+			t.Fatalf("pass %d: no-op syncInvitations marked %v", i, keys)
+		}
+		if after, _ := a.ViewChanges(); after != before {
+			t.Fatalf("pass %d: no-op syncInvitations advanced ViewChanges %+v -> %+v", i, before, after)
+		}
+	}
+}
+
+// historyTurn's clean-store skip avoids re-reading unchanged upkeep syncs across
+// consecutive turns, and immediately invalidates when any store write occurs
+// (MEL-928).
+func TestHistoryTurnUpkeepCleanSkipInvalidatesOnWrite(t *testing.T) {
+	w, phone, _, _ := historyCatchupFixture(t, 0)
+	a := w.alice
+	ctx := tctx(t)
+	// Drain initial upkeep so upkeepClean latches.
+	for i := 0; i < 6; i++ {
+		a.convWork.historyNotBefore.Store(0)
+		a.historyTurn(ctx)
+	}
+	a.convWork.mu.Lock()
+	clean := a.convWork.upkeepClean
+	ver := a.convWork.upkeepVersion
+	a.convWork.mu.Unlock()
+	if !clean {
+		t.Fatal("upkeepClean did not latch after idle historyTurn passes")
+	}
+	// A fresh store write (marking a message read) must advance store.version()
+	// and invalidate the clean-skip on the next historyTurn.
+	if _, err := a.SendMessage(ctx, Outgoing{To: phone.Address, Kind: envelope.KindMessage, Body: "invalidate upkeep cache"}); err != nil {
+		t.Fatal(err)
+	}
+	nowVer, ok := a.store.version()
+	if !ok || nowVer == ver {
+		t.Fatalf("store.version() did not advance after write: before=%+v after=%+v ok=%v", ver, nowVer, ok)
+	}
+	// A pass that itself observes writes (verBefore != verAfter) must NOT latch
+	// upkeepClean on that pass; only a genuinely unchanged pass may latch clean.
+	a.convWork.mu.Lock()
+	a.convWork.upkeepClean = false
+	a.convWork.mu.Unlock()
+	if _, err := a.SetReminder(a.lastOutboxID(t), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	a.runHistoryUpkeep() // syncReminders writes the carrier -> verAfter != verBefore
+	a.convWork.mu.Lock()
+	latchedOnWrite := a.convWork.upkeepClean
+	a.convWork.mu.Unlock()
+	if latchedOnWrite {
+		t.Fatal("runHistoryUpkeep latched upkeepClean despite store version advancing during pass")
+	}
+	a.runHistoryUpkeep() // now genuinely unchanged -> latches clean
+	a.convWork.mu.Lock()
+	latchedOnIdle := a.convWork.upkeepClean
+	a.convWork.mu.Unlock()
+	if !latchedOnIdle {
+		t.Fatal("runHistoryUpkeep did not latch upkeepClean on subsequent unchanged pass")
+	}
+}
+
+func (a *Agent) lastOutboxID(t *testing.T) string {
+	t.Helper()
+	var id string
+	if err := a.store.db.QueryRow(`SELECT id FROM outbox WHERE sub IS NULL ORDER BY rowid DESC LIMIT 1`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// historySweepMemo must reuse entries only while store.version() and recipient
+// match, and clear on any store write or restartSweeps() (MEL-928).
+func TestHistorySweepMemoInvalidatesOnWriteAndRestart(t *testing.T) {
+	var w historyCatchupWork
+	v1 := storeVersion{changes: 10, dataVer: 1}
+	v2 := storeVersion{changes: 11, dataVer: 1}
+	m1 := w.sweepMemoFor("u/phone", "fp-1", v1, true)
+	m1.markPresent("in/dep1")
+	m1.markFailed("in/dep2", ErrGroupContextPending)
+	if !m1.isPresent("in/dep1") || m1.failedErr("in/dep2") != ErrGroupContextPending {
+		t.Fatal("memo did not retain present/failed dependency entries")
+	}
+	if got := w.sweepMemoFor("u/phone", "fp-1", v1, true); got != m1 {
+		t.Fatal("same version+recipient did not reuse memo")
+	}
+	if got := w.sweepMemoFor("u/phone", "fp-1", v2, true); got == m1 || got.isPresent("in/dep1") || got.failedErr("in/dep2") != nil {
+		t.Fatal("store version change did not invalidate memo")
+	}
+	m2 := w.sweepMemoFor("u/phone", "fp-1", v2, true)
+	m2.markPresent("in/dep3")
+	w.restartSweeps()
+	if got := w.sweepMemoFor("u/phone", "fp-1", v2, true); got == m2 || got.isPresent("in/dep3") {
+		t.Fatal("restartSweeps did not clear memo")
+	}
+	if got := w.sweepMemoFor("u/phone", "fp-1", v2, false); got != nil {
+		t.Fatal("ok=false must fail closed to nil memo")
+	}
+}
+
+// runDirectHistoryUpkeep must NOT latch directClean while a device has due
+// direct-history rows waiting on ownSyncReader (e.g. reader not yet advertising
+// CapDeviceHistory). When that reader becomes capable without any SQLite write
+// on the sender, the next wake must still queue the direct-history copy.
+func TestDirectHistoryUpkeepRetriesWhenReaderBecomesCapable(t *testing.T) {
+	w, phone, _, _ := historyCatchupFixture(t, 0)
+	a := w.alice
+	ctx := tctx(t)
+	if _, err := a.SendMessage(ctx, Outgoing{To: w.bob.Address, Kind: envelope.KindQuestion, Body: "direct history waiting for reader"}); err != nil {
+		t.Fatal(err)
+	}
+	stopPhone := runPublished(t, phone)
+	waitNamedAgentCaps(t, phone)
+	signCapsAfter(t, phone, without(ownCaps, protocol.CapDeviceHistory))
+	label, name, _ := protocol.SplitAddress(phone.Address)
+	eventually(t, "sender sees reader without CapDeviceHistory", func() bool {
+		var profile protocol.Profile
+		err := a.hub.do(ctx, "GET", "/v1/agents/"+label+"/"+name+"/profile", nil, &profile)
+		return err == nil && !profile.Supports(phone.Address, phone.Self().SignKey, protocol.CapDeviceHistory)
+	})
+	// Run historyTurn so historyDeferred is populated and direct upkeep sees due+incapable reader.
+	for i := 0; i < 3; i++ {
+		a.convWork.historyNotBefore.Store(0)
+		a.historyTurn(ctx)
+	}
+	a.convWork.mu.Lock()
+	cleanWhileDeferred := a.convWork.directClean
+	a.convWork.mu.Unlock()
+	if cleanWhileDeferred {
+		t.Fatal("runDirectHistoryUpkeep latched directClean while reader lacked CapDeviceHistory")
+	}
+	deviceHistoryCount := func() int {
+		var n int
+		if err := a.store.db.QueryRow(`SELECT count(*) FROM outbox WHERE recipient=? AND sub='device-history'`, phone.Address).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := deviceHistoryCount(); n != 0 {
+		t.Fatalf("unexpected device-history copy before reader capability: %d", n)
+	}
+	// Now advertise CapDeviceHistory on phone without writing to alice's SQLite store.
+	signCapsAfter(t, phone, without(ownCaps, protocol.CapHistoryArchive))
+	eventually(t, "sender sees reader with CapDeviceHistory", func() bool {
+		var profile protocol.Profile
+		err := a.hub.do(ctx, "GET", "/v1/agents/"+label+"/"+name+"/profile", nil, &profile)
+		return err == nil && profile.Supports(phone.Address, phone.Self().SignKey, protocol.CapDeviceHistory)
+	})
+	stopPhone()
+	a.runDirectHistoryUpkeep()
+	if n := deviceHistoryCount(); n == 0 {
+		t.Fatal("runDirectHistoryUpkeep skipped newly capable reader on unchanged store")
 	}
 }
