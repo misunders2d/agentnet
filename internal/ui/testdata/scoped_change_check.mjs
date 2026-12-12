@@ -147,12 +147,32 @@ async function world(scope){
  await store.openMessage(deletedId, { conv: dmId });
  await pause(60);
  assert.equal(store.state.messageLanding?.error, 'That message was deleted.', 'deleted reminder landing explains deletion');
- // Opening a deleted DM message without context.conv must keep the deleted notice across ordinary pushes.
+ // Opening a deleted DM message without context.conv must keep the deleted notice across ordinary pushes,
+ // including a push that arrives while the DM lookup is still in flight.
  await store.openMessage(deletedId);
  await pause(60);
  assert.equal(store.state.messageLanding?.error, 'That message was deleted.', 'legacy deleted DM landing explains deletion');
  seq = 105; fn({ type: 'change', seq: 105, keys: ['*'] }); await pause(60);
  assert.equal(store.state.messageLanding?.error, 'That message was deleted.', 'ordinary push does not revert deleted notice to reconnect error');
+ let releaseDM;
+ const origApi = host.api;
+ host.api = async path => {
+  if (path.startsWith('/api/dm?')) {
+   await new Promise(r => { releaseDM = r; });
+   return origApi(path);
+  }
+  return origApi(path);
+ };
+ const delayedOpen = store.openMessage(deletedId);
+ await pause(30);
+ assert.equal(typeof releaseDM, 'function', 'deleted DM lookup is in flight');
+ seq = 106; fn({ type: 'change', seq: 106, keys: ['*'] });
+ await pause(20);
+ releaseDM();
+ await delayedOpen;
+ await pause(60);
+ assert.equal(store.state.messageLanding?.error, 'That message was deleted.', 'queued automatic retry from in-flight push does not revert deleted notice');
+ host.api = origApi;
  store.stop();
 }
 // MEL-928: delayed pre-restart overview(101) resolving after restart must never freeze post-restart seq=1/2 updates.

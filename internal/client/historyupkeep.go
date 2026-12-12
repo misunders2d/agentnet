@@ -149,13 +149,13 @@ func (a *Agent) runDirectHistoryUpkeep() bool {
 	if skip {
 		return false
 	}
-	direct, err := a.syncDeviceHistory()
+	direct, deferredReader, err := a.syncDeviceHistoryStatus()
 	if err != nil {
 		a.Logf("copying direct history: %v", err)
 	}
 	verAfter, afterOK := a.store.version()
 	w.mu.Lock()
-	if !direct && err == nil && verOK && afterOK && verBefore == verAfter && w.historyDeferred != nil {
+	if !direct && !deferredReader && err == nil && verOK && afterOK && verBefore == verAfter && w.historyDeferred != nil {
 		w.directClean, w.directVersion = true, verAfter
 	} else {
 		w.directClean = false

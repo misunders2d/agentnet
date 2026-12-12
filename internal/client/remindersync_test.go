@@ -453,6 +453,18 @@ func TestRetractionCancelsReminderAcrossDevices(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("admitReminderSync on retracted target: %v", err)
 	}
+	// Assert persisted SQLite state directly BEFORE calling Reminders(false) or remindDue,
+	// proving admitReminderSync cancelled the retracted target atomically in its own commit.
+	var remState, markState string
+	if err := w.alice.store.db.QueryRow(`SELECT state FROM reminders WHERE message=?`, sent.ID).Scan(&remState); err != nil {
+		t.Fatalf("read persisted reminder state: %v", err)
+	}
+	if err := w.alice.store.db.QueryRow(`SELECT state FROM reminder_marks WHERE conv=? AND lid=?`, conv, sent.LID).Scan(&markState); err != nil {
+		t.Fatalf("read persisted reminder_marks state: %v", err)
+	}
+	if remState != ReminderCancelled || markState != ReminderCancelled {
+		t.Fatalf("admitReminderSync persisted non-cancelled state for retracted target: reminders=%q reminder_marks=%q", remState, markState)
+	}
 	if rows, err := w.alice.Reminders(false); err != nil || len(rows) != 0 {
 		t.Fatalf("incoming overdue mark resurrected deleted reminder: %+v %v", rows, err)
 	}

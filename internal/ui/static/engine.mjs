@@ -2568,7 +2568,7 @@ export class Engine {
         if(dev.address===this.address||!current.human_keys.includes(dev.fingerprint))continue;
         const titles=[];
         for(const saved of page){
-          const fact=await this.groupRead(checks,"kv",saved.key);if(!fact||!wire.validReminderMark(fact))continue;
+          const fact=await this.groupRead(checks,"kv",saved.key);if(!fact)continue;
           const ck=this.topicTitleCopyKey(current.person,dev.fingerprint,fact),copy=await this.groupRead(checks,"kv",ck),row=copy?.id&&await this.groupRead(checks,"outbox",copy.id);
           if(copy&&this.topicTitleOrder(fact,copy)===0&&fact.title===copy.title&&(copy.seen||row&&["queued","waiting","custody","delivered","quarantined"].includes(row.state)))continue;
           const {scope,topic,title,rev,writer}=fact;titles.push({scope,topic,title,rev,writer});
@@ -2862,7 +2862,7 @@ export class Engine {
         if(last?.id&&(await this.groupRead(checks,"outbox",last.id))?.state==="waiting")continue;
         const blocks=[];
         for(const saved of page){
-          const fact=await this.groupRead(checks,"kv",saved.key);if(!fact||!wire.validReminderMark(fact))continue;
+          const fact=await this.groupRead(checks,"kv",saved.key);if(!fact)continue;
           const ck=this.blockMarkCopyKey(dev.fingerprint,current.person,fact.person),copy=await this.groupRead(checks,"kv",ck),row=copy?.id&&await this.groupRead(checks,"outbox",copy.id);
           if(copy&&!wire.blockMarkNewer(fact,copy)&&!wire.blockMarkNewer(copy,fact)&&(copy.seen||row&&["queued","waiting","custody","delivered","quarantined"].includes(row.state)))continue;
           const {person,blocked,revision,writer}=fact;blocks.push({person,blocked,revision,writer});
@@ -2942,7 +2942,7 @@ export class Engine {
         if(last?.id&&(await this.groupRead(checks,"outbox",last.id))?.state==="waiting")continue;
         const marks=[];
         for(const saved of page){
-          const fact=await this.groupRead(checks,"kv",saved.key);if(!fact||!wire.validReminderMark(fact))continue;
+          const fact=await this.groupRead(checks,"kv",saved.key);if(!fact)continue;
           const ck=this.topicMarkCopyKey(current.person,dev.fingerprint,fact),copy=await this.groupRead(checks,"kv",ck),row=copy?.id&&await this.groupRead(checks,"outbox",copy.id);
           if(copy&&!wire.topicMarkNewer(fact,copy)&&!wire.topicMarkNewer(copy,fact)&&(copy.seen||row&&["queued","waiting","custody","delivered","quarantined"].includes(row.state)))continue;
           const {scope,topic,mark,count,at,writer}=fact;marks.push({scope,topic,mark,count,at,writer});

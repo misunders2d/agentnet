@@ -382,3 +382,58 @@ func TestHistorySweepMemoInvalidatesOnWriteAndRestart(t *testing.T) {
 		t.Fatal("ok=false must fail closed to nil memo")
 	}
 }
+
+// runDirectHistoryUpkeep must NOT latch directClean while a device has due
+// direct-history rows waiting on ownSyncReader (e.g. reader not yet advertising
+// CapDeviceHistory). When that reader becomes capable without any SQLite write
+// on the sender, the next wake must still queue the direct-history copy.
+func TestDirectHistoryUpkeepRetriesWhenReaderBecomesCapable(t *testing.T) {
+	w, phone, _, _ := historyCatchupFixture(t, 0)
+	a := w.alice
+	ctx := tctx(t)
+	if _, err := a.SendMessage(ctx, Outgoing{To: w.bob.Address, Kind: envelope.KindQuestion, Body: "direct history waiting for reader"}); err != nil {
+		t.Fatal(err)
+	}
+	stopPhone := runPublished(t, phone)
+	waitNamedAgentCaps(t, phone)
+	signCapsAfter(t, phone, without(ownCaps, protocol.CapDeviceHistory))
+	label, name, _ := protocol.SplitAddress(phone.Address)
+	eventually(t, "sender sees reader without CapDeviceHistory", func() bool {
+		var profile protocol.Profile
+		err := a.hub.do(ctx, "GET", "/v1/agents/"+label+"/"+name+"/profile", nil, &profile)
+		return err == nil && !profile.Supports(phone.Address, phone.Self().SignKey, protocol.CapDeviceHistory)
+	})
+	// Run historyTurn so historyDeferred is populated and direct upkeep sees due+incapable reader.
+	for i := 0; i < 3; i++ {
+		a.convWork.historyNotBefore.Store(0)
+		a.historyTurn(ctx)
+	}
+	a.convWork.mu.Lock()
+	cleanWhileDeferred := a.convWork.directClean
+	a.convWork.mu.Unlock()
+	if cleanWhileDeferred {
+		t.Fatal("runDirectHistoryUpkeep latched directClean while reader lacked CapDeviceHistory")
+	}
+	deviceHistoryCount := func() int {
+		var n int
+		if err := a.store.db.QueryRow(`SELECT count(*) FROM outbox WHERE recipient=? AND sub='device-history'`, phone.Address).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := deviceHistoryCount(); n != 0 {
+		t.Fatalf("unexpected device-history copy before reader capability: %d", n)
+	}
+	// Now advertise CapDeviceHistory on phone without writing to alice's SQLite store.
+	signCapsAfter(t, phone, without(ownCaps, protocol.CapHistoryArchive))
+	eventually(t, "sender sees reader with CapDeviceHistory", func() bool {
+		var profile protocol.Profile
+		err := a.hub.do(ctx, "GET", "/v1/agents/"+label+"/"+name+"/profile", nil, &profile)
+		return err == nil && profile.Supports(phone.Address, phone.Self().SignKey, protocol.CapDeviceHistory)
+	})
+	stopPhone()
+	a.runDirectHistoryUpkeep()
+	if n := deviceHistoryCount(); n == 0 {
+		t.Fatal("runDirectHistoryUpkeep skipped newly capable reader on unchanged store")
+	}
+}

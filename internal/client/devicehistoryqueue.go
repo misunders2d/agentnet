@@ -20,18 +20,22 @@ type deviceHistoryRef struct {
 
 // Same existing history wake, bounded journal pages, no timer or new worker.
 func (a *Agent) syncDeviceHistory() (bool, error) {
+	more, _, err := a.syncDeviceHistoryStatus()
+	return more, err
+}
+
+func (a *Agent) syncDeviceHistoryStatus() (more, deferredReader bool, err error) {
 	own, ok, err := a.store.selfPerson(a.Address)
 	if err != nil || !ok {
-		return false, err
+		return false, false, err
 	}
-	more := false
 	checked := map[string]bool{}
 	for _, dev := range own.roster.Devices {
 		if dev.Address == a.Address {
 			continue
 		}
 		if known, e := revokedDeviceKnown(a.store.db, dev.Address, dev.Fingerprint()); e != nil {
-			return more, e
+			return more, deferredReader, e
 		} else if known {
 			continue
 		}
@@ -41,17 +45,18 @@ func (a *Agent) syncDeviceHistory() (bool, error) {
 		// Nothing is sealed for a device that cannot read it now: its job
 		// keeps its cursor until it can (ownSyncReader).
 		if due, e := a.store.deviceHistoryDue(dev); e != nil {
-			return more, e
+			return more, deferredReader, e
 		} else if due && !a.ownSyncReader(context.Background(), dev, protocol.CapDeviceHistory, checked) {
+			deferredReader = true
 			continue
 		}
 		m, e := a.deviceHistoryPage(dev)
 		if e != nil {
-			return more, e
+			return more, deferredReader, e
 		}
 		more = more || m
 	}
-	return more, nil
+	return more, deferredReader, nil
 }
 
 func (a *Agent) deviceHistoryPage(dev identity.Public) (bool, error) {

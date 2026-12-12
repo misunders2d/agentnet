@@ -1856,6 +1856,7 @@ export class Store {
         run.again = false;
         if (!current()) return;
         const pendingAutomatic = !run.manual;
+        if (pendingAutomatic && this.state.messageLanding?.deleted) return;
         run.manual = false;
         this.set({ messageLanding: { ...this.state.messageLanding!, busy: true, error: "" } });
         try { await this.resolveMessageLanding(run.target, current, pendingAutomatic); }
