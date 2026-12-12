@@ -331,7 +331,7 @@ CREATE TABLE reported(
 CREATE INDEX outbox_conv_lid ON outbox(conv, lid);
 `, historyReceiptSchema, deviceHistorySchema, proposalChoiceSchema, receiptGenerationSchema, requestFollowupSchema, answeredConversationStatusSchema, modelReportSchema, heldCopySchema, retainedConversationStatusSchema, heldLogicalSchema, waitingConversationStatusSchema, topicMarkSyncSchema, skippedCopySchema, historyArchiveSchema, `
 ALTER TABLE quarantine ADD COLUMN relay_ingress INTEGER NOT NULL DEFAULT 0;
-`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema, carrierStateSchema, chatDeliveryEditSchema, followupAdmissionSchema, queuedReplyParentSchema, queuedNewTopicSchema, erasedLookupSchema, localDetailSchema, idleLookupSchema, archiveCoverSchema, topicResourcesSchema}
+`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema, carrierStateSchema, chatDeliveryEditSchema, followupAdmissionSchema, queuedReplyParentSchema, queuedNewTopicSchema, erasedLookupSchema, localDetailSchema, idleLookupSchema, archiveCoverSchema, topicResourcesSchema, idleLookupV2Schema}
 
 // unsentReceipts runs on every wake. Without these it read all three tables
 // whole (about 96 ms on 200k rows, 0.02 ms with them).
@@ -395,6 +395,18 @@ const idleLookupSchema = `CREATE INDEX outbox_history_state ON outbox(id, recipi
 CREATE INDEX outbox_device_history_state ON outbox(id, recipient, recipient_fp, state) WHERE sub = 'device-history';
 CREATE INDEX outbox_conv_ref ON outbox(conv, ref_id) WHERE conv IS NOT NULL AND ref_id IS NOT NULL;
 CREATE INDEX outbox_reply_receiver ON outbox(reply_receiver) WHERE reply_receiver IS NOT NULL;`
+
+// Follow-up covering partial indexes for the surviving idle read hotspots
+// (MEL-928): syncWindowQuery's archive_staged count (18.4 MB -> 1.1 MB),
+// historyDependencies' participation event lookups (8.6 MB -> 0.01 MB),
+// conversationPeers' direct-thread peer enumeration (50.8 MB -> ~1.5 MB), and
+// groupHistoryBatchPresent's carrier lookup (8.2 MB -> <0.05 MB).
+const idleLookupV2Schema = `CREATE INDEX outbox_archive_staged ON outbox(recipient, recipient_fp, id) WHERE state = 'archive_staged';
+CREATE INDEX inbox_conv_pid_event ON inbox(conv, pid, received_ms, id) WHERE sub = 'event' AND conv IS NOT NULL AND local = 0;
+CREATE INDEX outbox_conv_pid_event ON outbox(conv, pid, created_ms, id) WHERE sub = 'event' AND conv IS NOT NULL;
+CREATE INDEX inbox_direct_peer ON inbox(conv, sender, id) WHERE conv IS NULL;
+CREATE INDEX outbox_direct_peer ON outbox(conv, recipient, id) WHERE conv IS NULL;
+CREATE INDEX outbox_group_carriers ON outbox(conv, recipient, recipient_fp, sub) WHERE sub IN ('group-proof', 'group-context') AND conv IS NOT NULL;`
 
 // Every write to logicalPersons' inputs gives continuity_generation a fresh
 // random token, and a rollback restores the old one, so one token names one

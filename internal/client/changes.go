@@ -123,6 +123,24 @@ func (s *store) rowChanges() (int64, bool) {
 	return n, s.db.DB.QueryRow(`SELECT total_changes()`).Scan(&n) == nil
 }
 
+// storeVersion pairs this writer connection's total_changes() with SQLite's
+// PRAGMA data_version so any in-process or cross-process write invalidates it.
+type storeVersion struct {
+	changes int64
+	dataVer int64
+}
+
+func (s *store) version() (storeVersion, bool) {
+	var v storeVersion
+	if s.db.DB.QueryRow(`SELECT total_changes()`).Scan(&v.changes) != nil {
+		return v, false
+	}
+	if s.db.DB.QueryRow(`PRAGMA data_version`).Scan(&v.dataVer) != nil {
+		return v, false
+	}
+	return v, true
+}
+
 // done signals a change when err is nil and returns err.
 func (s *store) done(err error) error {
 	if err == nil {

@@ -131,6 +131,25 @@ let wrongWriter=false;try{await a.api('/api/remind/done',{id,expected:{revision:
 await a.api('/api/remind/done',{id,expected:{revision:advanced.reminder.revision,writer:advanced.reminder.writer}});
 const recreated=await a.api('/api/remind',{id,due:due+120,expected:{revision:0}});check(recreated.reminder?.message===id,'explicit absent-generation create may follow completion');
 let duplicate=false;try{await a.api('/api/remind',{id,due:due+240,expected:{revision:0}});}catch(e){duplicate=/changed/.test(e.message);}check(duplicate,'absent-generation create cannot overwrite a newer pending reminder');
+// MEL-927: retraction cancels pending reminder across devices, and orphaned pending reminder on deleted message reconciles on wake.
+const delId=wire.newID(),delOriginal={v:1,id:delId,from:b.address,fp:b.fp,kind:'message',body:'Delete me soon',read:false,at:Date.now()};
+for(const e of [a,p])await e.store.write([{s:'inbox',k:delId,v:delOriginal}]);
+const delDue=Math.floor(Date.now()/1000)+3600;
+await a.api('/api/remind',{id:delId,due:delDue});await settle(a);await deliver(a,p);
+check((await pending(a)).some(r=>r.message===delId)&&(await pending(p)).some(r=>r.message===delId),'pre-retraction reminder present on both devices');
+const retractEnv=await wire.seal({v:wire.Version3,id:wire.newID(),from:b.address,to:a.address,ts:Math.floor(Date.now()/1000),kind:'message',sub:wire.SubRetraction,ref:{id:delId,fingerprint:b.fp},body:'{}'},b.keys,a.pub);
+await receive(retractEnv,a);await deliver(a,p);
+check(!(await pending(a)).some(r=>r.message===delId),'incoming retraction cancels reminder locally');
+check(!(await pending(p)).some(r=>r.message===delId),'retraction-triggered reminder cancellation syncs to linked phone');
+// Orphaned pending reminder on an already-deleted message is reconciled to cancelled on wake without alerting.
+const orphanKey=a.reminderMarkKey(a.me.person,{conv:'',fingerprint:b.fp,lid:delId});
+const curMark=await a.store.get('kv',orphanKey);
+await a.store.write([{s:'kv',k:orphanKey,v:{...curMark,state:'pending',due:Math.floor(Date.now()/1000)-60,revision:curMark.revision+1,writer:a.fp}}]);
+check(!(await pending(a)).some(r=>r.message===delId),'reminders() hides pending mark targeting deleted message');
+const alertsBefore=(await a.store.prefix('kv','reminder-alert/')).length;
+a.running=true;await a.reminderWake();
+check((await a.store.get('kv',orphanKey))?.state==='cancelled','reminderWake reconciles orphaned deleted reminder to cancelled');
+check((await a.store.prefix('kv','reminder-alert/')).length===alertsBefore,'orphaned deleted reminder never writes an alert');
 for(const e of engines)e.stop();
 if(typeof window!=='undefined'){reopenedStore.close();for(const e of engines){e.store.close();await new Promise((resolve,reject)=>{const req=indexedDB.deleteDatabase(e.fixtureStoreName);req.onsuccess=resolve;req.onerror=()=>reject(req.error);});}window.reminderSyncResult={ok:true,checks};}
 console.log('remindersync Engine checks: '+checks+' PASS');

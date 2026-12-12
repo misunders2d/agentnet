@@ -244,10 +244,17 @@ func (a *Agent) peerThreadGroups(peer string) ([][]string, map[string]threadRow,
 	return organized, rows, err
 }
 
+// conversationPeersQuery enumerates every peer address this installation has
+// exchanged device-history messages with, using covering partial indexes on
+// conv IS NULL instead of scanning the 4-branch device_thread_links view (MEL-928).
+const conversationPeersQuery = `SELECT DISTINCT coalesce(h.peer, i.sender) FROM inbox i INDEXED BY inbox_direct_peer LEFT JOIN device_history_rows h ON h.storage='in' AND h.id=i.id WHERE i.conv IS NULL
+UNION
+SELECT DISTINCT coalesce(h.peer, o.recipient) FROM outbox o INDEXED BY outbox_direct_peer LEFT JOIN device_history_rows h ON h.storage='out' AND h.id=o.id WHERE o.conv IS NULL`
+
 // conversationPeers lists every address this installation has exchanged
 // device-history messages with (conversation messages left out).
 func (s *store) conversationPeers() ([]string, error) {
-	rows, err := s.db.Query(`SELECT DISTINCT peer FROM device_thread_links`)
+	rows, err := s.db.Query(conversationPeersQuery)
 	if err != nil {
 		return nil, err
 	}

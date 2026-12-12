@@ -192,6 +192,102 @@ func replyEndsReminder(tx *sql.Tx, conv, replyTo, status string) error {
 	return err
 }
 
+// retractionEndsReminder cancels any pending reminder targeting a message whose
+// authorized deletion (ref) was stored here (MEL-927). It runs inside the
+// retraction's own store write and syncs the cancellation via sync_dirty=1.
+func retractionEndsReminder(q execer, ref ControlRef, self string) error {
+	if ref.ID == "" || ref.Fingerprint == "" {
+		return nil
+	}
+	now := time.Now().Unix()
+	if ref.Conv == "" {
+		_, err := q.Exec(`UPDATE reminders SET state = ?, updated_at = ?, sync_dirty = 1
+			WHERE state = ? AND coalesce(conv, '') = ''
+			AND ((fingerprint = ? AND lid = ?)
+				OR (fingerprint = '' AND message IN (
+					SELECT id FROM inbox WHERE id = ? AND conv IS NULL AND coalesce(verified_by, claimed_fp, '') = ?
+					UNION ALL
+					SELECT id FROM outbox WHERE id = ? AND conv IS NULL AND ? = ?
+				)))`,
+			ReminderCancelled, now, ReminderPending, ref.Fingerprint, ref.ID,
+			ref.ID, ref.Fingerprint, ref.ID, ref.Fingerprint, self)
+		return err
+	}
+	_, err := q.Exec(`UPDATE reminders SET state = ?, updated_at = ?, sync_dirty = 1
+		WHERE state = ? AND coalesce(conv, '') = ?
+		AND ((fingerprint = ? AND lid = ?)
+			OR message IN (
+				SELECT id FROM inbox WHERE conv = ? AND lid = ? AND coalesce(verified_by, claimed_fp, '') = ?
+				UNION ALL
+				SELECT id FROM outbox WHERE conv = ? AND lid = ? AND ? = ?
+			))`,
+		ReminderCancelled, now, ReminderPending, ref.Conv, ref.Fingerprint, ref.ID,
+		ref.Conv, ref.ID, ref.Fingerprint, ref.Conv, ref.ID, ref.Fingerprint, self)
+	return err
+}
+
+// cancelRetractedPendingReminders reconciles any still-pending local reminder
+// whose target message is already retracted (e.g., after upgrade or when a
+// stale pending mark arrived after deletion), marking it cancelled and dirty
+// so the cleared state propagates across linked devices (MEL-927).
+func cancelRetractedPendingReminders(tx *sql.Tx, selfFP string) (bool, error) {
+	rows, err := tx.Query(`SELECT message, coalesce(conv, ''), fingerprint, lid FROM reminders WHERE state = ?`, ReminderPending)
+	if err != nil {
+		return false, err
+	}
+	type pendingRow struct{ msg, conv, fp, lid string }
+	var pending []pendingRow
+	for rows.Next() {
+		var r pendingRow
+		if err = rows.Scan(&r.msg, &r.conv, &r.fp, &r.lid); err != nil {
+			break
+		}
+		pending = append(pending, r)
+	}
+	rowErr := rows.Err()
+	rows.Close()
+	if err != nil {
+		return false, err
+	}
+	if rowErr != nil {
+		return false, rowErr
+	}
+	if len(pending) == 0 {
+		return false, nil
+	}
+	changed := false
+	now := time.Now().Unix()
+	for _, r := range pending {
+		conv, fp, lid := r.conv, r.fp, r.lid
+		if fp == "" || lid == "" {
+			m, e := reminderRef(tx, r.msg, selfFP)
+			if errors.Is(e, sql.ErrNoRows) {
+				continue
+			}
+			if e != nil {
+				return false, e
+			}
+			conv, fp, lid = m.Conv, m.Fingerprint, m.LID
+		}
+		retracted, e := retractedRefChecked(tx, conv, lid, fp)
+		if e != nil {
+			return false, e
+		}
+		if !retracted {
+			continue
+		}
+		res, e := tx.Exec(`UPDATE reminders SET state = ?, updated_at = ?, sync_dirty = 1 WHERE message = ? AND state = ?`,
+			ReminderCancelled, now, r.msg, ReminderPending)
+		if e != nil {
+			return false, e
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			changed = true
+		}
+	}
+	return changed, nil
+}
+
 const reminderCols = `r.message, coalesce(r.conv, ''), coalesce(i.sender, CASE WHEN o.id IS NOT NULL THEN ? END, ''), r.due_at, r.state, r.notified_rev = r.rev, r.rev, r.updated_at`
 
 func scanReminder(row interface{ Scan(...any) error }, now time.Time) (Reminder, error) {

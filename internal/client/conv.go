@@ -79,6 +79,10 @@ type convWork struct {
 	historyFixedCost time.Duration
 	sweepRestarted   time.Time // when deferred history last restarted (mu)
 	sweepPending     bool      // evidence arrived during the wait (mu)
+	upkeepClean      bool      // pure-store upkeep clean at upkeepVersion (mu; historyupkeep.go)
+	upkeepVersion    storeVersion
+	directClean      bool // direct history clean at directVersion (mu; historyupkeep.go)
+	directVersion    storeVersion
 }
 
 func (w *convWork) due(b uint32) { w.bits.Or(b) }
@@ -2323,63 +2327,11 @@ func (a *Agent) historyTurn(ctx context.Context) {
 	if pending {
 		a.restartDeferredHistory(started)
 	}
-	roots, err := a.syncRoots()
-	if err != nil {
-		a.Logf("copying conversation roots: %v", err)
-		a.convWork.due(convHistory)
-	}
-	reads, readErr := a.syncReadMarks()
-	if readErr != nil {
-		a.Logf("copying read state: %v", readErr)
-		a.convWork.due(convHistory)
-	}
-	invites, inviteErr := a.syncInvitations()
-	if inviteErr != nil {
-		a.Logf("copying invitation views: %v", inviteErr)
-		a.convWork.due(convHistory)
-	}
-	titles, titleErr := a.syncTopicTitles()
-	if titleErr != nil {
-		a.Logf("copying topic titles: %v", titleErr)
-		a.convWork.due(convHistory)
-	}
-	locations, locationErr := a.syncTopicLocations()
-	if locationErr != nil {
-		a.Logf("copying topic locations: %v", locationErr)
-		a.convWork.due(convHistory)
-	}
-	marks, markErr := a.syncTopicMarks()
-	if markErr != nil {
-		a.Logf("copying topic marks: %v", markErr)
-		a.convWork.due(convHistory)
-	}
-	reminders, reminderErr := a.syncReminders()
-	if reminderErr != nil {
-		a.Logf("copying reminders: %v", reminderErr)
-		a.convWork.due(convHistory)
-	}
-	blocks, blockErr := a.syncBlocks()
-	if blockErr != nil {
-		a.Logf("copying blocks: %v", blockErr)
-		a.convWork.due(convHistory)
-	}
-	placements, placementErr := a.syncDirectTopics()
-	if placementErr != nil {
-		a.Logf("copying direct topic placements: %v", placementErr)
-		a.convWork.due(convHistory)
-	}
-	models, modelErr := a.syncModelReports()
-	if modelErr != nil {
-		a.Logf("copying model reports: %v", modelErr)
-		a.convWork.due(convHistory)
-	}
+	upkeepMore := a.runHistoryUpkeep()
 	more := a.historyStep(ctx)
-	direct, directErr := a.syncDeviceHistory()
-	if directErr != nil {
-		a.Logf("copying direct history: %v", directErr)
-	}
+	direct := a.runDirectHistoryUpkeep()
 	rest := a.convWork.historyRest(time.Since(started), a.pacedSync())
-	if roots || reads || invites || titles || locations || marks || reminders || blocks || placements || models || more || direct {
+	if upkeepMore || more || direct {
 		a.convWork.due(convHistory) // one page per sync; the next follows after its rest
 		if rest > 0 {
 			a.kickAfter(rest)

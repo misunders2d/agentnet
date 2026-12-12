@@ -93,4 +93,49 @@ async function world(scope){
  seq=2;assert.equal((await change(2)).overview,1,'a change after a restart is new, however small its number');
  store.stop();
 }
+// MEL-928: history-only ("h") scoped changes skip agent catalog reloads and open-chat refetches,
+// and failed remote agent catalog lookups back off instead of retrying on every change.
+{
+ let fn, seq = 100, overview = 0, localAgents = 0, remoteAgents = 0, failRemote = true;
+ const remoteHost = 'fixture/offline-peer';
+ const dmId = 'e'.repeat(64), deletedId = 'f'.repeat(32);
+ const host = {
+  platform: 'daemon', workspace: { id: Math.random() + '' },
+  listen: f => { fn = f; return () => {}; },
+  api: async path => {
+   if (path.startsWith('/api/overview')) {
+    overview++;
+    return { seq, version: 'fixture', me, groups: true, dms: [{ id: dmId }], threads: [{ id: 't'.repeat(32), peer: remoteHost, agent_host: remoteHost, agent_id: 'a'.repeat(32), agent_key: 'k', last_at: '' }], people: [] };
+   }
+   if (path.startsWith('/api/agents?')) {
+    remoteAgents++;
+    if (failRemote) throw new Error('offline');
+    return { host: remoteHost, agents: [] };
+   }
+   if (path.startsWith('/api/agents')) { localAgents++; return { agents: [] }; }
+   if (path.startsWith('/api/dm?')) return { seq, id: dmId, kind: 'dm', peer: {}, messages: [{ id: deletedId, dir: 'out', kind: 'message', deleted: true, body: '' }], agents: [], guests: [], topics: [], scope: ['c:' + dmId] };
+   if (path.startsWith('/api/typing')) return { entries: [] };
+   return {};
+  },
+ };
+ const store = new Store(host);
+ await store.start();
+ await pause(60);
+ assert.equal(remoteAgents, 1, 'initial load tries remote catalog once');
+ overview = 0; localAgents = 0; remoteAgents = 0;
+ seq = 101; fn({ type: 'change', seq: 101, keys: ['h'] }); await pause(60);
+ assert.equal(overview, 1, 'history-only change reloads overview');
+ assert.equal(localAgents, 0, 'history-only change skips local /api/agents');
+ assert.equal(remoteAgents, 0, 'history-only change skips remote /api/agents');
+ overview = 0; fn({ type: 'change', seq: 101, keys: ['h'] }); await pause(60);
+ assert.equal(overview, 0, 'history-only change advances loadedSeq');
+ seq = 102; fn({ type: 'change', seq: 102, keys: ['*'] }); await pause(60);
+ assert.equal(localAgents, 1, 'ordinary change refreshes local agents');
+ assert.equal(remoteAgents, 0, 'failed remote catalog lookup is backed off on next change');
+ // MEL-927: landing on a deleted message shows an explicit deleted notice, not a reconnect error.
+ await store.openMessage(deletedId, { conv: dmId });
+ await pause(60);
+ assert.equal(store.state.messageLanding?.error, 'That message was deleted.', 'deleted reminder landing explains deletion');
+ store.stop();
+}
 console.log('scoped change events read again only the views they touch PASS');

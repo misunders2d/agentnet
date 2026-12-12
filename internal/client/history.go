@@ -100,38 +100,71 @@ func itemOf(in envelope.Inner, key string, at int64) HistoryItem {
 // historyCopy seals item as history for the device to, in conversation
 // conv (root raw).
 func (a *Agent) historyCopy(to identity.Public, conv string, raw []byte, item HistoryItem, proofs ...*groupControlIngressProof) (outCopy, error) {
-	root, err := protocol.ParseConvRoot(raw)
-	if err != nil {
-		return outCopy{}, err
+	return a.historyCopyWith(to, conv, raw, item, nil, proofs...)
+}
+
+func (a *Agent) historyCopyWith(to identity.Public, conv string, raw []byte, item HistoryItem, cache *historyPrepCache, proofs ...*groupControlIngressProof) (outCopy, error) {
+	var root protocol.ConvRoot
+	var err error
+	if cache != nil {
+		if c, ok := cache.convs[conv]; ok && c.err == nil && bytes.Equal(c.raw, raw) {
+			root = c.root
+		}
 	}
-	if externalDM(root) {
-		me, ok, err := a.store.selfPerson(a.Address)
+	if root.Kind == "" {
+		root, err = protocol.ParseConvRoot(raw)
 		if err != nil {
 			return outCopy{}, err
+		}
+	}
+	if externalDM(root) {
+		var me personRow
+		var ok bool
+		if cache != nil && cache.selfLoaded {
+			me, ok = cache.self, cache.selfOK
+		} else {
+			me, ok, err = a.store.selfPerson(a.Address)
+			if err != nil {
+				return outCopy{}, err
+			}
 		}
 		if _, member := root.Member(me.info.Person); !ok || !member || !me.has(to.Address, to.Fingerprint()) {
 			return outCopy{}, errors.New("DM history goes only to a current linked device of a human room member")
 		}
 	}
+	var groupPacket GroupContext
+	var toAdmissionHash string
 	if root.Kind == protocol.ConvKindGroup {
-		packet, e := groupTurnPacketIn(a.store.db, conv)
-		if e != nil {
-			return outCopy{}, e
+		var admission protocol.GroupAdmission
+		var e error
+		if cache != nil {
+			if gp, ok := cache.groups[conv]; ok && gp.err == nil && gp.allowed {
+				groupPacket = gp.packet
+				admission = gp.selfAdmission
+				toAdmissionHash = gp.toAdmission.Hash()
+			}
 		}
-		if e = groupTurnCheck(a.store.db, packet, a.Address, a.Self().Fingerprint()); e != nil {
-			return outCopy{}, e
+		if toAdmissionHash == "" {
+			groupPacket, e = groupTurnPacketIn(a.store.db, conv)
+			if e != nil {
+				return outCopy{}, e
+			}
+			if e = groupTurnCheck(a.store.db, groupPacket, a.Address, a.Self().Fingerprint()); e != nil {
+				return outCopy{}, e
+			}
+			if e = groupTurnCheck(a.store.db, groupPacket, to.Address, to.Fingerprint()); e != nil {
+				return outCopy{}, e
+			}
+			me, ok, e := a.store.selfPerson(a.Address)
+			if e != nil || !ok || !me.has(to.Address, to.Fingerprint()) {
+				return outCopy{}, errors.New("group history goes only to a current own linked device")
+			}
+			admission, e = groupMemberAdmission(a.store.db, groupPacket, a.Address, a.Self().Fingerprint())
+			if e != nil {
+				return outCopy{}, e
+			}
 		}
-		if e = groupTurnCheck(a.store.db, packet, to.Address, to.Fingerprint()); e != nil {
-			return outCopy{}, e
-		}
-		me, ok, e := a.store.selfPerson(a.Address)
-		if e != nil || !ok || !me.has(to.Address, to.Fingerprint()) {
-			return outCopy{}, errors.New("group history goes only to a current own linked device")
-		}
-		admission, e := groupMemberAdmission(a.store.db, packet, a.Address, a.Self().Fingerprint())
-		if e != nil {
-			return outCopy{}, e
-		}
+		packet := groupPacket
 		if groupParticipationHistoryItem(item) {
 			item, e = a.groupParticipationHistorySource(a.store.db, packet, item)
 			if e != nil {
@@ -184,22 +217,21 @@ func (a *Agent) historyCopy(to identity.Public, conv string, raw []byte, item Hi
 	copy := outCopy{env: env, in: in, state: stateQueued, recipientFP: to.Fingerprint()}
 	if root.Kind == protocol.ConvKindGroup {
 		copy.required = protocol.CapGroup
-		packet, e := groupTurnPacketIn(a.store.db, conv)
-		if e != nil {
-			return outCopy{}, e
+		if toAdmissionHash == "" {
+			admission, e := groupMemberAdmission(a.store.db, groupPacket, to.Address, to.Fingerprint())
+			if e != nil {
+				return outCopy{}, e
+			}
+			toAdmissionHash = admission.Hash()
 		}
-		admission, e := groupMemberAdmission(a.store.db, packet, to.Address, to.Fingerprint())
-		if e != nil {
-			return outCopy{}, e
-		}
-		copy.groupAdmission = admission.Hash()
+		copy.groupAdmission = toAdmissionHash
 	}
-	if item.PID != "" {
+	if item.PID != "" && root.Kind != protocol.ConvKindGroup {
 		p, err := a.participation(conv, item.PID)
 		if err != nil && !errors.Is(err, ErrNoParticipation) {
 			return outCopy{}, err
 		}
-		if err == nil && p.External && root.Kind != protocol.ConvKindGroup {
+		if err == nil && p.External {
 			copy.required = protocol.CapExternalParticipation
 		}
 	}
@@ -768,6 +800,8 @@ type groupHistoryBatch struct {
 	copies   []outCopy
 }
 
+const groupHistoryBatchPresentQuery = `SELECT sub,required_cap,body,envelope FROM outbox WHERE conv=? AND recipient=? AND recipient_fp=? AND required_cap IN (?,?) AND coalesce(pid,'')='' AND sub IN ('group-proof','group-context') AND state IN ('queued','waiting','custody','delivered','quarantined','archive_staged','archive_accepted')`
+
 func (a *Agent) groupHistoryBatchPresent(q dbq, dev identity.Public, packet GroupContext, payloads []groupDeliveryPayload) (bool, error) {
 	if len(payloads) == 0 {
 		return true, nil
@@ -780,7 +814,7 @@ func (a *Agent) groupHistoryBatchPresent(q dbq, dev identity.Public, packet Grou
 		}
 		wantCaps[i] = capReq
 	}
-	rows, err := q.Query(`SELECT sub,required_cap,body,envelope FROM outbox WHERE conv=? AND recipient=? AND recipient_fp=? AND required_cap IN (?,?) AND coalesce(pid,'')='' AND sub IN ('group-proof','group-context') AND state IN ('queued','waiting','custody','delivered','quarantined','archive_staged','archive_accepted')`, packet.State.Conv, dev.Address, dev.Fingerprint(), protocol.CapGroup, protocol.CapTopicContext)
+	rows, err := q.Query(groupHistoryBatchPresentQuery, packet.State.Conv, dev.Address, dev.Fingerprint(), protocol.CapGroup, protocol.CapTopicContext)
 	if err != nil {
 		return false, err
 	}
@@ -1131,9 +1165,13 @@ type HistoryJob struct {
 	Deferred      int    `json:"deferred"`
 }
 
-// historyCopyStates counts a device's history copies by their carrier's
-// state, from outbox_history_state alone (idleLookupSchema).
-const historyCopyStates = `SELECT coalesce(o.state,''),count(*) FROM history_copies h LEFT JOIN outbox o ON o.id=h.carrier AND o.recipient=? AND o.recipient_fp=h.recipient_fp AND o.sub='history' WHERE h.recipient_fp=? GROUP BY o.state`
+// historyCopyStates counts every history job's copies by carrier state in one
+// carrier-ordered pass over outbox_history_state, avoiding per-job random page
+// thrashing on SQLite's 2 MB cache (MEL-928).
+const historyCopyStates = `WITH ordered AS MATERIALIZED (
+ SELECT j.device,h.recipient_fp,h.carrier FROM history_copies h JOIN history_jobs j ON j.fingerprint=h.recipient_fp ORDER BY h.carrier
+)
+SELECT h.device,h.recipient_fp,coalesce(o.state,''),count(*) FROM ordered h LEFT JOIN outbox o INDEXED BY outbox_history_state ON o.id=h.carrier AND o.recipient=h.device AND o.recipient_fp=h.recipient_fp AND o.sub='history' GROUP BY h.device,h.recipient_fp,o.state`
 
 // HistoryProgress lists the history snapshots this device sends or sent.
 // Queued pages still go out through the outbox: "done" means all is
@@ -1176,6 +1214,15 @@ func (a *Agent) HistoryProgress() ([]HistoryJob, error) {
 		return nil, err
 	}
 	rows.Close() // the store has one connection: a query while these rows are open waits for it forever
+	if len(out) == 0 {
+		return out, nil
+	}
+	type jobKey struct{ device, fp string }
+	indexByKey := make(map[jobKey][]int, len(out))
+	for i := range out {
+		k := jobKey{out[i].Device, fingerprints[i]}
+		indexByKey[k] = append(indexByKey[k], i)
+	}
 	for i := range out {
 		if out[i].State == "done" {
 			out[i].ConvsDone = out[i].ConvsTotal
@@ -1185,40 +1232,46 @@ func (a *Agent) HistoryProgress() ([]HistoryJob, error) {
 		if err := a.store.db.QueryRow(`SELECT count(*) FROM history_deferred WHERE recipient_fp=?`, fingerprints[i]).Scan(&out[i].Deferred); err != nil {
 			return nil, err
 		}
-		// Only the current copy of each exact logical original counts. Older
-		// rejected retries do not turn a later delivered copy into a new fault.
-		counts, err := a.store.db.Query(historyCopyStates, out[i].Device, fingerprints[i])
-		if err != nil {
+	}
+	// Only the current copy of each exact logical original counts. Older
+	// rejected retries do not turn a later delivered copy into a new fault.
+	counts, err := a.store.db.Query(historyCopyStates)
+	if err != nil {
+		return nil, err
+	}
+	for counts.Next() {
+		var device, fp, state string
+		var count int
+		if err := counts.Scan(&device, &fp, &state, &count); err != nil {
+			counts.Close()
 			return nil, err
 		}
-		for counts.Next() {
-			var state string
-			var count int
-			if err := counts.Scan(&state, &count); err != nil {
-				counts.Close()
-				return nil, err
-			}
-			switch state {
-			case "queued", "waiting", archiveStaged:
-				out[i].Queued += count
-			case "custody":
-				out[i].Custody += count
-			case archiveAccepted:
-				out[i].Retained += count
-			case "delivered":
-				out[i].Delivered += count
-			default:
-				out[i].Blocked += count
-			}
-		}
-		err = counts.Err()
-		counts.Close()
-		if err != nil {
-			return nil, err
-		}
-		if err = a.deviceHistoryProgress(&out[i], fingerprints[i]); err != nil {
-			return nil, err
+		for _, idx := range indexByKey[jobKey{device, fp}] {
+			addHistoryCopyState(&out[idx], state, count)
 		}
 	}
+	err = counts.Err()
+	counts.Close()
+	if err != nil {
+		return nil, err
+	}
+	if err = a.allDeviceHistoryProgress(out, fingerprints); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+func addHistoryCopyState(j *HistoryJob, state string, count int) {
+	switch state {
+	case "queued", "waiting", archiveStaged:
+		j.Queued += count
+	case "custody":
+		j.Custody += count
+	case archiveAccepted:
+		j.Retained += count
+	case "delivered":
+		j.Delivered += count
+	default:
+		j.Blocked += count
+	}
 }

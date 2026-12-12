@@ -76,6 +76,10 @@ func putReminder(tx *sql.Tx, id string, m protocol.ReminderMark) error {
 // Capture old local rows once, at their recorded time. The durable dirty bit
 // also covers automatic replies in the same transaction that stores the reply.
 func captureReminders(tx *sql.Tx, owner, fp string) (bool, error) {
+	reconciled, err := cancelRetractedPendingReminders(tx, fp)
+	if err != nil {
+		return false, err
+	}
 	rows, err := tx.Query(`SELECT message,due_at,state,updated_at,sync_dirty FROM reminders WHERE sync_revision=0 OR sync_dirty=1`)
 	if err != nil {
 		return false, err
@@ -133,7 +137,24 @@ func captureReminders(tx *sql.Tx, owner, fp string) (bool, error) {
 		changed = true
 	}
 	projected, err := projectReminders(tx, owner, fp)
-	return changed || projected, err
+	if err != nil {
+		return false, err
+	}
+	// A newly projected pending mark may target a message already retracted
+	// here (e.g., stale mark from another device): cancel and capture it now.
+	if projected {
+		moreCancelled, err := cancelRetractedPendingReminders(tx, fp)
+		if err != nil {
+			return false, err
+		}
+		if moreCancelled {
+			if _, err := captureReminders(tx, owner, fp); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
+	}
+	return reconciled || changed || projected, nil
 }
 func projectReminders(tx *sql.Tx, owner, fp string) (bool, error) {
 	rows, err := tx.Query(`SELECT conv,fingerprint,lid,due,state,revision,writer FROM reminder_marks WHERE owner=?`, owner)
@@ -162,7 +183,7 @@ func projectReminders(tx *sql.Tx, owner, fp string) (bool, error) {
 		// Prefer an existing local reminder so a second physical copy cannot alert twice.
 		err = tx.QueryRow(`SELECT message FROM reminders WHERE coalesce(conv,'')=? AND fingerprint=? AND lid=? ORDER BY message LIMIT 1`, m.Conv, m.Fingerprint, m.LID).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
-			err = tx.QueryRow(`SELECT id FROM inbox WHERE coalesce(conv,'')=? AND coalesce(verified_by,claimed_fp,'')=? AND coalesce(nullif(lid,''),id)=? AND local=0 UNION ALL SELECT id FROM outbox WHERE coalesce(conv,'')=? AND ?=? AND coalesce(nullif(lid,''),id)=? AND coalesce(sub,'')='' LIMIT 1`, m.Conv, m.Fingerprint, m.LID, m.Conv, m.Fingerprint, fp, m.LID).Scan(&id)
+			err = tx.QueryRow(`SELECT id FROM (SELECT id FROM inbox WHERE coalesce(conv,'')=? AND coalesce(verified_by,claimed_fp,'')=? AND coalesce(nullif(lid,''),id)=? AND local=0 UNION ALL SELECT id FROM outbox WHERE coalesce(conv,'')=? AND ?=? AND coalesce(nullif(lid,''),id)=? AND coalesce(sub,'')='') ORDER BY id LIMIT 1`, m.Conv, m.Fingerprint, m.LID, m.Conv, m.Fingerprint, fp, m.LID).Scan(&id)
 		}
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
@@ -196,17 +217,22 @@ func (a *Agent) reconcileReminders() error {
 	}
 	defer tx.Rollback()
 	owner, err := a.ownTopicWriter(tx)
-	if err != nil || owner == "" {
+	if err != nil {
 		return err
 	}
-	changed, err := captureReminders(tx, owner, a.Self().Fingerprint())
+	var changed bool
+	if owner == "" {
+		changed, err = cancelRetractedPendingReminders(tx, a.Self().Fingerprint())
+	} else {
+		changed, err = captureReminders(tx, owner, a.Self().Fingerprint())
+	}
 	if err != nil {
 		return err
 	}
 	if !changed {
 		return nil
 	}
-	if err = a.store.done(tx.Commit()); err == nil {
+	if err = a.store.done(tx.Commit()); err == nil && owner != "" {
 		a.topicTitlesChanged()
 	}
 	return err
