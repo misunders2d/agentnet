@@ -220,11 +220,15 @@ func (a *Agent) reconcileReminders() error {
 	if err != nil {
 		return err
 	}
+	selfFP := ""
+	if a.id != nil {
+		selfFP = a.Self().Fingerprint()
+	}
 	var changed bool
 	if owner == "" {
-		changed, err = cancelRetractedPendingReminders(tx, a.Self().Fingerprint())
+		changed, err = cancelRetractedPendingReminders(tx, selfFP)
 	} else {
-		changed, err = captureReminders(tx, owner, a.Self().Fingerprint())
+		changed, err = captureReminders(tx, owner, selfFP)
 	}
 	if err != nil {
 		return err

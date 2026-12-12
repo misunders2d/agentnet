@@ -434,11 +434,15 @@ func (a *Agent) remindDue(now time.Time) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
+	selfFP := ""
+	if a.id != nil {
+		selfFP = a.Self().Fingerprint()
+	}
 	var reconciled bool
 	if owner == "" {
-		reconciled, err = cancelRetractedPendingReminders(tx, a.Self().Fingerprint())
+		reconciled, err = cancelRetractedPendingReminders(tx, selfFP)
 	} else {
-		reconciled, err = captureReminders(tx, owner, a.Self().Fingerprint())
+		reconciled, err = captureReminders(tx, owner, selfFP)
 	}
 	if err != nil {
 		return time.Time{}, err

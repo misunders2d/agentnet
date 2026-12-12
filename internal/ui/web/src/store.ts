@@ -22,7 +22,6 @@ import { messageChangeKey, messageVersion, messageMatches, changeConfirmed, pres
 import { presentTopic, topicVersion, type TopicPreview } from "./topic-changes";
 import { invitationResult, type InvitationSend, type InvitationTarget } from "./invitation-sends";
 import { readKey, readScope, topicRows, newVisit, armEntry, enterScope, clearScope, shownVisit, reportVisible, readable, type ReadVisit, type ReadVisitState } from "./read-visit";
-import { CatalogBackoff } from "./catalog-backoff";
 
 import type * as ST from "./store.types";
 export type Conn = ST.Conn;
@@ -2196,11 +2195,11 @@ export class Store {
       const th=this.state.thread;if(th)add(th.topic?.agent_host||th.peer,th.topic?.agent_id,th.topic?.agent_key);
       for(const t of [...(this.state.overview?.threads||[]),...(this.state.overview?.topics||[]).map(t=>t.latest)])if(t.agent_host)add(t.agent_host,t.agent_id,t.agent_key);
       for(const p of [this.state.overview?.person,...(this.state.overview?.people||[])])for(const a of p?.agents||[])if(a.dms?.some(d=>d.state==="active"))add(a.address,a.agent_id);
-      const addresses=[...hosts.keys()].filter(h=>this.namesBackoff.shouldFetch(h,local||"",hosts.get(h)||[],this.namesRead)),catalogs=await Promise.allSettled(addresses.map(h=>this.api.agents(h===local?undefined:h||undefined)));
+      const addresses=[...hosts.keys()].filter(h=>{if(h===(local||""))return true;const need=(hosts.get(h)||[]).filter(a=>!this.namesRead.has(a));if(!need.length)return false;const f=this.namesBackoff.get(h);return !f||need.some(a=>!f.agents.has(a))||Date.now()>=f.until;}),catalogs=await Promise.allSettled(addresses.map(h=>this.api.agents(h===local?undefined:h||undefined)));
       for(const [index,result] of catalogs.entries()){
         const requested=addresses[index]||local||"";
         if(result.status==="fulfilled"){
-          this.namesBackoff.noteSuccess(requested);
+          this.namesBackoff.delete(requested);
           const view=result.value,agents=view.agents||[],hostKey=requested||view.host;
           for(const key of Object.keys(next))if(key.endsWith("#host")&&next[key]===hostKey){const id=key.slice(0,-5);delete next[id+"#host"];delete next[id+"#host_key"];delete next[id+"#current"];}
           next[hostKey+"#catalog"]="current";
@@ -2212,13 +2211,13 @@ export class Store {
             if(pinned&&a.record.host_key!==pinned)continue;
             next[a.record.id+"#host"]=a.record.host;next[a.record.id+"#host_key"]=a.record.host_key;next[a.record.id+"#current"]="true";
           }
-        } else if(requested&&requested!==local) this.namesBackoff.noteFailure(requested,hosts.get(addresses[index]!)||[]);
+        } else if(requested&&requested!==local){const fails=(this.namesBackoff.get(requested)?.fails||0)+1;this.namesBackoff.set(requested,{fails,until:Date.now()+Math.min(60000,5000*2**(fails-1)),agents:new Set(hosts.get(addresses[index]!)||[])});}
       }
       if ([...new Set([...Object.keys(next),...Object.keys(this.state.agentNames)])].some(id => this.state.agentNames[id] !== next[id])) this.set({ agentNames: next });
     } finally { this.namesLoading = false; }
   }
   private namesRead = new Set<string>(); // the agents looked for in their host's catalog
-  private namesBackoff = new CatalogBackoff();
+  private namesBackoff = new Map<string, { fails: number; until: number; agents: Set<string> }>();
 
   // ---- drafts, kept per workspace and conversation; File objects stay in memory
   private loadDrafts(): Record<string, Draft> {
