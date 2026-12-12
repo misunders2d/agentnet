@@ -154,7 +154,9 @@ async function computer(ui, p, code, problem) {
       ui.el("ol", { class: "landing-steps" },
         ui.el("li", {}, ui.el("strong", { class: "landing-step-title" }, "Install AgentNet. "), await downloadsBlock(ui, p)),
         ui.el("li", {}, ui.el("strong", { class: "landing-step-title" }, "Open this link in AgentNet. "), openButton(ui, code, "Open in AgentNet"))),
-      ui.el("p", { class: "hint", id: "landing-expiry" }, "The link works until " + until + ". If it runs out while you install, make a new one on your other device."));
+      ui.el("p", { class: "hint", id: "landing-expiry" }, "The link works until " + until + ". If it runs out while you install, make a new one on your other device."),
+      ui.el("div", { class: "landing-browser-alt" },
+        ui.el("button", { type: "button", class: "btn", onclick: () => browserLink(ui, code, "browser", "browser", () => computer(ui, p, code, "")) }, "Use in this browser instead")));
     return;
   }
   ui.show(info.from ? info.from + " invited you" : "You're invited to AgentNet",
@@ -163,7 +165,46 @@ async function computer(ui, p, code, problem) {
     ui.el("ol", { class: "landing-steps" },
       ui.el("li", {}, ui.el("strong", { class: "landing-step-title" }, "Get the app. "), await downloadsBlock(ui, p)),
       ui.el("li", {}, ui.el("strong", { class: "landing-step-title" }, "Open your invitation in AgentNet. "), openButton(ui, code, "Open in AgentNet"),
-        ui.el("p", { class: "hint" }, "If the app opens without it, copy the invitation and paste it there."), copyButton(ui, code))));
+        ui.el("p", { class: "hint" }, "If the app opens without it, copy the invitation and paste it there."), copyButton(ui, code))),
+    !info.cert && ui.el("div", { class: "landing-browser-alt" },
+      ui.el("button", { type: "button", class: "btn", onclick: () => browserInvite(ui, code, info, "browser", () => computer(ui, p, code, "")) }, "Join in this browser instead")));
+}
+
+function browserLink(ui, code, device, deviceWord, onBack) {
+  const info = read(code);
+  if (info.problem) { onBack(); return; }
+  const error = ui.el("p", { class: "error", role: "alert" });
+  const go = ui.el("button", { type: "button", class: "btn primary join-go" }, "Add this " + deviceWord);
+  go.addEventListener("click", async () => {
+    if (go.disabled) return;
+    go.disabled = true; error.textContent = "";
+    try { await ui.link(code, device); } catch (e) { error.textContent = e.message; go.disabled = false; }
+  });
+  ui.show("Add this " + deviceWord + " to you", serverLine(ui, info),
+    ui.el("p", {}, "This link comes from one of your devices. Approve this " + deviceWord + " there with one tap: it becomes one more device of yours, with your chats."),
+    error, go, onBack && ui.el("div", { class: "landing-browser-alt" }, ui.el("button", { type: "button", class: "btn", onclick: onBack }, "Back to app download")),
+    ...(ui.notes ? ui.notes() : []));
+}
+
+function browserInvite(ui, code, info, device, onBack) {
+  const name = ui.el("input", { id: "landing-name", type: "text", autocomplete: "name", maxlength: "64", value: info.name || "" });
+  const error = ui.el("p", { class: "error", role: "alert" });
+  const go = ui.el("button", { type: "submit", class: "btn primary join-go" }, "Join");
+  const form = ui.el("form", { class: "join-form", novalidate: true },
+    ui.el("label", { for: "landing-name" }, "Your name"), name, ui.el("p", { class: "hint" }, "The name people see. You can change it later."), error, go);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (go.disabled) return;
+    const chosen = name.value.trim();
+    if (!chosen) { error.textContent = "Write the name people will see."; return; }
+    go.disabled = true; error.textContent = "";
+    try { await ui.join(code, device, chosen); } catch (e) { error.textContent = e.message; go.disabled = false; }
+  });
+  ui.show(info.from ? info.from + " invited you" : "You're invited to AgentNet", serverLine(ui, info),
+    info.from && ui.el("p", { class: "hint" }, "Who invited you and the names are what the invitation says; the server is where it leads."),
+    form, onBack && ui.el("div", { class: "landing-browser-alt" }, ui.el("button", { type: "button", class: "btn", onclick: onBack }, "Back to app download")),
+    ...(ui.notes ? ui.notes() : []));
+  name.focus();
 }
 
 // ---- phones: this page on the home screen
@@ -254,22 +295,30 @@ export async function appBanner(ui) {
   return bar;
 }
 
-async function googleLanding(ui, p, cfg) {
+async function mountBrowserGoogle(ui, p, cfg, onBack) {
   const root = ui.el("div", { class: "join-form" });
+  ui.show("Welcome to AgentNet", ui.el("p", { class: "join-intro" }, "Sign in with your invited Google email."),
+    ui.el("p", { class: "hint" }, "Every later device also needs your OK on an existing device."), root,
+    onBack && ui.el("div", { class: "landing-browser-alt" }, ui.el("button", { type: "button", class: "btn", onclick: onBack }, "Back to app download")),
+    ...ui.notes());
+  if (!cfg.web_client_id) { root.textContent = "Your workspace admin must enable Google browser sign-in."; return; }
+  try { await mountGoogleSignIn(root, cfg.web_client_id, await ui.googleNonce(), token => ui.googleJoin(token, phoneNames[p] || "browser")); }
+  catch (e) { root.replaceChildren(ui.el("p", { class: "error", role: "alert" }, e.message)); }
+}
+
+async function googleLanding(ui, p, cfg) {
   const origin = location.origin;
   if (!isPhone(p)) {
     ui.show("Get AgentNet", ui.el("p", { class: "join-intro" }, "Your Google email is you. Get the app, then sign in."),
       await downloadsBlock(ui, p),
-      ui.el("a", { class: "btn primary", href: "agentnet://open#google-signin=" + encodeURIComponent(origin) }, "Sign in with Google in AgentNet"));
+      ui.el("a", { class: "btn primary", href: "agentnet://open#google-signin=" + encodeURIComponent(origin) }, "Sign in with Google in AgentNet"),
+      cfg.web_client_id && ui.el("div", { class: "landing-browser-alt" },
+        ui.el("button", { type: "button", class: "btn", onclick: () => mountBrowserGoogle(ui, p, cfg, () => googleLanding(ui, p, cfg)) }, "Sign in in this browser instead")));
     return;
   }
   if ((p === "iphone" || p === "ipad") && !standalone()) {
     ui.show("Get AgentNet", ui.el("p", {}, "Add AgentNet to your home screen first. Then open it and sign in with Google."),
       ui.el("p", {}, "Tap Share, then Add to Home Screen.")); return;
   }
-  ui.show("Welcome to AgentNet", ui.el("p", { class: "join-intro" }, "Sign in with your invited Google email."),
-    ui.el("p", { class: "hint" }, "Every later device also needs your OK on an existing device."), root, ...ui.notes());
-  if (!cfg.web_client_id) { root.textContent = "Your workspace admin must enable Google browser sign-in."; return; }
-  try { await mountGoogleSignIn(root, cfg.web_client_id, await ui.googleNonce(), token => ui.googleJoin(token, phoneNames[p] || "browser")); }
-  catch (e) { root.replaceChildren(ui.el("p", { class: "error", role: "alert" }, e.message)); }
+  await mountBrowserGoogle(ui, p, cfg, null);
 }
