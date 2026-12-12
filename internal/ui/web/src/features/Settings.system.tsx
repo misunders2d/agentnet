@@ -35,44 +35,36 @@ export function StorageSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingE
   if (!r.data) return <>{head}<Skeleton lines={5} /></>;
   const { local, remote } = r.data;
   const here = local.scope === "browser-device-records" ? "this browser" : store.host.platform === "android" ? "this phone" : "this computer";
-  const own = remote.status === "available" && remote.usage ? remote.usage.own.stored : null;
   return (
     <>
       {head}
       <div className="space-y-6">
-        <div className="grid grid-cols-2 gap-2.5">
-          <Total label={"On " + here} value={bytes(local.known.bytes)} sub={(local.complete ? "" : "at least ") + files(local.known.files)} />
-          <Total label="Your relay quota usage" value={own ? bytes(own.reserved_bytes) : "Unknown"} sub={own ? files(own.files) + ", encrypted" : "It didn’t say"} />
-        </div>
-
+        {/* One total and one action up front; what each part is, where it
+            lives and how long it stays are one tap away in Details. */}
         <section aria-labelledby="storage-here">
           <GroupLabel id="storage-here">{"On " + here}</GroupLabel>
-          <Card className="divide-y divide-hairline">
+          <Card className="p-4">
+            <Total label={"AgentNet on " + here} value={bytes(local.known.bytes)} sub={(local.complete ? "" : "at least ") + files(local.known.files)} />
+            {!local.complete && <Hint className="mt-1">Some of it couldn’t be looked at, so the total is a lower bound.</Hint>}
+            <DeviceCacheControls onChange={r.reload} />
+          </Card>
+          <Details label="What’s stored here" className="px-1">
             {(local.areas || []).map((a) => (
-              <div key={a.directory} className={"px-4 py-3 " + (a.status === "available" ? "" : "opacity-75")}>
+              <div key={a.directory} className={"rounded-xl bg-sunken p-3 " + (a.status === "available" ? "" : "opacity-75")}>
                 <div className="flex items-start gap-3">
                   <div className="min-w-0 flex-1">
-                    <p className="font-semibold">{a.label}</p>
+                    <p className="font-semibold text-ink">{a.label}</p>
                     <div className="mt-0.5"><Tag tone={a.kind === "plaintext" ? "muted" : "ok"}>{a.kind === "plaintext" ? "Readable files" : "Encrypted"}</Tag></div>
                   </div>
-                  <p className="shrink-0 text-right text-[15px] font-semibold tnum">{a.usage ? bytes(a.usage.bytes) : "Unknown"}{a.usage && <span className="block text-[14px] font-normal text-muted">{files(a.usage.files)}</span>}</p>
+                  <p className="shrink-0 text-right font-semibold text-ink tnum">{a.usage ? bytes(a.usage.bytes) : "Unknown"}{a.usage && <span className="block font-normal text-muted">{files(a.usage.files)}</span>}</p>
                 </div>
                 {a.reason && <Hint className="mt-1">{a.reason}</Hint>}
-              </div>
-            ))}
-          </Card>
-          <Details label="Where and how long" className="px-1">
-            {(local.areas || []).map((a) => (
-              <div key={a.directory} className="rounded-xl bg-sunken p-3">
-                <p className="font-semibold text-ink">{a.label}</p>
                 <Fact name="Folder">{a.directory}</Fact>
                 <p className="pt-1">{a.lifetime}</p>
               </div>
             ))}
+            {local.exclusions && <Hint>{local.exclusions}</Hint>}
           </Details>
-          {!local.complete && <Hint className="mt-2 px-1">Some of it couldn’t be looked at, so the total is a lower bound.</Hint>}
-          {local.exclusions && <Hint className="mt-2 px-1">{local.exclusions}</Hint>}
-          <DeviceCacheControls onChange={r.reload} />
         </section>
 
         <section aria-labelledby="storage-server">
@@ -87,11 +79,11 @@ export function StorageSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingE
 
 function Total({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
-    <Card className="p-4">
+    <div>
       <p className="text-[14px] font-semibold text-muted">{label}</p>
       <p className="font-display text-[28px] font-extrabold leading-tight tnum @md:text-[34px]">{value}</p>
       <p className="text-[14px] text-text-2 tnum">{sub}</p>
-    </Card>
+    </div>
   );
 }
 

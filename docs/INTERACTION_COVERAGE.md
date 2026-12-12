@@ -6464,3 +6464,28 @@ separate display quote.
   36–62 ms. A signed invitation had room for 70 references
   and refused 200 (`MaxParticipationEvent`), so `MaxGrant` (200) is not reachable, and no
   background job was added. `TestLargeGrantSharesEachMessageOnce`.
+
+## Settings → Storage: relay Drive login health and a plainer card (MEL-892, MEL-893, v0.11.29)
+
+Counterpart: the existing card's own read/refresh lanes, bounded actions and
+Base UI Sheet/Collapsible flows are reused unchanged; only what it shows and
+when a consent link is dropped changed. Settings' existing `Details`
+disclosure moved to `src/ui/Details.tsx` (re-exported from `Settings.parts`)
+so the card can use it without the app store.
+
+| Control | Behavior | Evidence |
+|---|---|---|
+| `storage.relay-reconnect-healthy` | Reconnect Google Drive is offered while Drive is healthy (ghost) and as the main action when the login expired (warning headline); pressing it shows the consent link at once | `TestRelayAttachmentStorageRendered` state tour, Comic and Office, 1280/390/320 light/dark: link visible under 1100 ms after the press |
+| `storage.relay-consent-kept` | A background read keeps the open consent link while the relay says `consent_pending: true`, and drops it once `false` | same test |
+| `storage.relay-details` | Details opens folder, relay/Drive totals, last move (counts capped, never "2 files of 1") and notices; closed by default | same test, plus `TestRelayAttachmentStorageModel` (`migrationCounts`) |
+| `storage.relay-disconnect-guarded` | Disconnect Drive… appears only when safe; otherwise one reason line | same test (moving, remote-only, retained Drive copies); `AGENTNET_RELAY_STORAGE_FOCUS=move` |
+| `storage.member-line` | Members get one line; a broken relay Drive (expired, unavailable, full) says "Ask a workspace admin" | same test, member states; `AGENTNET_RELAY_STORAGE_FOCUS=member` |
+| `storage.cache-review` (renamed) | The device section shows one total and Free up space… (the same verify-before-clear flow); per-area breakdown, folders and lifetimes moved into "What’s stored here" | `TestStorageManagementRendered`, latency `storage` suite (all `storage.*` controls), `TestAndroidComicRendered` (Storage names the phone) |
+
+Relay side (no UI): a Drive 401 on a download or an admin's status read forces
+one refresh; Google refusing the grant records a dead login for that grant and
+alerts admins at once with an empty queue; 429/5xx/cancel do not; reconnect
+starts a new grant and clears it (`go test ./internal/hub -run 'TestDrive|TestStorage'`).
+The rendered card tests use synthetic Chromium hosts; the installed desktop,
+Android WebView and browser builds were not clicked through in this change.
+

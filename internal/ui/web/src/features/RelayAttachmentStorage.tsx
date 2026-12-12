@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { errorText, requestFailed } from "../api";
 import type { Host } from "../host";
 import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
-import { canUseStorageAction, readRelayStorage, storageBytes, storageFiles, storageTitle, type RelayStorageAction, type RelayStorageStatus } from "./RelayAttachmentStorage.model";
+import { Details, Fact } from "../ui/Details";
+import { canUseStorageAction, disconnectReason, migrationCounts, readRelayStorage, storageBroken, storageBytes, storageFiles, storageLine, storageMemberLine, storageTitle, type RelayStorageAction, type RelayStorageStatus } from "./RelayAttachmentStorage.model";
 
 const endpoint = "/api/storage/attachments";
 const active = () => true;
@@ -65,7 +66,11 @@ export function RelayAttachmentStorage({ host, isActive = active }: { host: Host
         if (!current()) return;
         mine.floor = request;
         known.current = next; setStatus(next); setError("");
-        if (!next.can_admin || !next.configured || next.state === "connected" || next.state === "migrating") setConsent("");
+        // The relay says when the consent it opened is over (done, failed or
+        // expired); a background read alone never drops the link. Older
+        // relays don't say, so a healthy state ends it as before.
+        if (!next.can_admin || !next.configured || next.consent_pending === false
+          || (next.consent_pending === undefined && (next.state === "connected" || next.state === "migrating"))) setConsent("");
       } catch (e) { if (current()) { mine.floor = request; setError(readFailure(e)); } }
       finally {
         mine.running--;
@@ -123,61 +128,61 @@ export function RelayAttachmentStorage({ host, isActive = active }: { host: Host
     }
   };
 
-  const pending = status?.pending;
-  const moveAmount = status?.local;
   const locked = loading || busy !== null;
-  const migrationBusy = !!status && (status.migration.running || status.state === "migrating");
-  const disconnectBlocked = !!status && (status.remote_only_files > 0 || status.remote.files > 0 || migrationBusy);
+  const connecting = !!consent || busy === "connect";
+  const broken = !!status && storageBroken(status);
+  const blockedReason = status ? disconnectReason(status) : "";
+  const counts = status ? migrationCounts(status.migration) : null;
+  const moveAmount = status?.local;
+  const healthyNotice = !!status?.notice && (status.state === "connected" || status.state === "local" || status.state === "migrating");
   return (
     <section aria-labelledby="relay-attachments" className="mb-5 min-w-0 space-y-3 rounded-2xl stroke bg-surface p-4 [overflow-wrap:anywhere]" data-part="relay-attachment-storage">
-      <div>
-        <h3 id="relay-attachments" className="font-display text-[20px] font-bold">Workspace attachments</h3>
-        <p className="mt-1 text-[15px] text-text-2">One workspace administrator connects Google Drive for this relay. Members do not connect their own Google accounts.</p>
-      </div>
-      {status ? <>
-        <p role="status" className="font-semibold">{storageTitle(status, !!consent || busy === "connect")}</p>
-        <p className="text-[15px] text-text-2">{status.connected
-          ? "All new attachments handled by this relay use its connected Google Drive. Messages and attachments stay end-to-end encrypted."
-          : "Attachments stay end-to-end encrypted. Connecting this relay’s Google Drive does not share plaintext with Google."}</p>
-        {status.state === "not_configured" && <p className="text-[15px] text-text-2">The relay operator needs to configure Google access before an administrator can connect it.</p>}
-        {status.state === "offline" && <p className="text-[15px] text-text-2">Drive transfers need a working connection. Local copies remain until remote storage has been verified.</p>}
-        {status.state === "needs_reconnect" && <p className="text-[15px] text-text-2">An administrator needs to reconnect the same Google account so existing attachments remain accessible.</p>}
-        {status.can_admin && <><dl className="grid grid-cols-2 gap-3 rounded-xl bg-sunken p-3">
-          <Amount name="Local relay copies" amount={status.local} />
-          <Amount name="In Google Drive" amount={status.remote} />
-        </dl>
-        <p className="text-[14px] text-muted">Local and Drive totals can overlap while local copies remain. This device’s files have separate storage totals.</p></>}
-        {status.can_admin && status.account && <p className="text-[14px] text-text-2">Connected account: <strong>{status.account.email || status.account.name}</strong>{status.folder?.name && <> · Folder: {status.folder.name}</>}</p>}
-        {status.can_admin && !!pending?.files && <p className="text-[15px] text-text-2">Not yet in Drive: <strong className="tnum">{storageFiles(pending.files)} · {storageBytes(pending.bytes)}</strong>.</p>}
-        {status.can_admin && (status.migration.running || status.migration.total_files > 0) && <div className="space-y-1.5 rounded-xl bg-sunken p-3">
-          <p className="font-semibold">{status.migration.running ? "Moving existing attachments" : "Last move"}</p>
-          <progress aria-label="Existing attachment migration" className="block h-3 w-full accent-agent-ink" max={status.migration.total_bytes || status.migration.total_files || 1}
-            value={Math.min(status.migration.total_bytes ? status.migration.bytes : status.migration.files, status.migration.total_bytes || status.migration.total_files || 1)} />
-          <p className="text-[14px] tnum">{storageFiles(status.migration.files)} of {storageFiles(status.migration.total_files)} verified · {storageBytes(status.migration.bytes)} of {storageBytes(status.migration.total_bytes)}</p>
-          <p className="text-[14px] text-muted">A local copy is removed only after its Drive copy is verified and recorded. Interrupted work can resume.</p>
+      <h3 id="relay-attachments" className="font-display text-[20px] font-bold">Workspace attachments</h3>
+      {status && !status.can_admin && <p role="status" className={broken ? "font-semibold text-approval-ink" : "text-[15px] text-text-2"} data-tone={broken ? "warn" : "plain"}>{storageMemberLine(status)}</p>}
+      {status?.can_admin && <>
+        <div>
+          <p role="status" className={"font-semibold " + (broken ? "text-approval-ink" : "")} data-tone={broken ? "warn" : "plain"}>{storageTitle(status, connecting)}</p>
+          <p className="mt-1 text-[15px] text-text-2">{storageLine(status)}</p>
+        </div>
+        {status.connected && <dl className="space-y-1.5 rounded-xl bg-sunken p-3 text-[15px]" data-part="relay-storage-facts">
+          {status.account && <Row name="Account">{status.account.email || status.account.name}</Row>}
+          {status.drive_space && <Row name="Drive space">{status.drive_space.limit ? `${storageBytes(status.drive_space.used)} of ${storageBytes(status.drive_space.limit)} used` : `${storageBytes(status.drive_space.used)} used`}</Row>}
+          <Row name="Files">{status.pending.files ? `${storageFiles(status.pending.files)} waiting to move to Drive, kept safe on the relay meanwhile` : "All attachments are stored safely"}</Row>
+        </dl>}
+        {status.migration.running && counts && <div className="space-y-1.5">
+          <progress aria-label="Existing attachment migration" className="block h-3 w-full accent-agent-ink" max={counts.max} value={counts.value} />
+          <p className="text-[14px] tnum">{storageFiles(status.migration.files)} of {storageFiles(counts.totalFiles)} verified · {storageBytes(status.migration.bytes)} of {storageBytes(counts.totalBytes)}</p>
         </div>}
-        {status.can_admin && status.notice && <p className="text-[14px] text-text-2">{status.notice}</p>}
-        {consent && status.can_admin && <div className="space-y-2 rounded-xl bg-sunken p-3">
-          <p className="text-[15px]">Continue in your browser, choose the relay’s Google account, then return and refresh this status.</p>
+        {healthyNotice && <p className="text-[14px] text-text-2">{status.notice}</p>}
+        {consent && <div className="space-y-2 rounded-xl bg-sunken p-3">
+          <p className="text-[15px]">Continue in your browser, choose the relay’s Google account, then come back here.</p>
           <a href={consent} target={host.platform === "android" ? "_self" : "_blank"} rel="noopener noreferrer"
             className="inline-flex min-h-11 items-center rounded-full stroke bg-surface px-4 font-semibold underline hover:bg-sunken focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">Continue to Google</a>
           <Button size="sm" variant="ghost" disabled={locked || !canUseStorageAction(status, "connect")} onClick={() => void run("connect")}>Start again</Button>
         </div>}
-        {actionError && <p role="alert" className="text-[15px] text-danger">{actionError}</p>}
-        {error && <p role="alert" className="text-[15px] text-danger">{error}</p>}
-        {status.can_admin && <div className="flex flex-wrap gap-2">
-          {(!status.connected || status.state === "needs_reconnect") && <Button disabled={locked || !!consent || !canUseStorageAction(status, "connect")} onClick={() => void run("connect")}>{busy === "connect" ? "Starting connection…" : status.state === "needs_reconnect" ? "Reconnect Google Drive" : "Connect Google Drive"}</Button>}
-          {status.connected && <>
-            <Button disabled={locked || !canUseStorageAction(status, "move")} onClick={() => setConfirm("move")}>{busy === "move" ? "Starting move…" : status.state === "offline" ? "Retry moving attachments…" : "Move existing attachments…"}</Button>
-            <Button variant="ghost" disabled={locked || disconnectBlocked} aria-describedby={disconnectBlocked ? "relay-disconnect-reason" : undefined} onClick={() => setConfirm("disconnect")}>Disconnect Drive…</Button>
-          </>}
-        </div>}
-        {status.can_admin && disconnectBlocked && <p id="relay-disconnect-reason" className="text-[14px] text-muted">{migrationBusy
-          ? "Disconnect is unavailable while attachments are being moved."
-          : status.remote_only_files > 0
-            ? `Disconnect is unavailable: ${storageFiles(status.remote_only_files)} ${status.remote_only_files === 1 ? "has its" : "have their"} only relay copy in Drive. Keep the account connected so ${status.remote_only_files === 1 ? "it stays" : "they stay"} accessible.`
-            : `Disconnect is unavailable: ${storageFiles(status.remote.files)} retained in Drive still need this account for access or cleanup, even when local copies exist.`}</p>}
-      </> : loading ? <p role="status" className="text-text-2">Reading attachment storage…</p> : null}
+      </>}
+      {status && actionError && <p role="alert" className="text-[15px] text-danger">{actionError}</p>}
+      {status && error && <p role="alert" className="text-[15px] text-danger">{error}</p>}
+      {status?.can_admin && <div className="flex flex-wrap gap-2">
+        {status.configured && !consent && <Button variant={status.connected && !broken ? "ghost" : undefined} disabled={locked || !canUseStorageAction(status, "connect")} onClick={() => void run("connect")}>{busy === "connect" ? "Starting connection…" : status.connected ? "Reconnect Google Drive" : "Connect Google Drive"}</Button>}
+        {status.connected && status.local.files > 0 && status.state !== "needs_reconnect" && <Button disabled={locked || !canUseStorageAction(status, "move")} onClick={() => setConfirm("move")}>{busy === "move" ? "Starting move…" : status.state === "offline" ? "Retry moving attachments…" : "Move existing attachments…"}</Button>}
+        {status.connected && !blockedReason && <Button variant="ghost" disabled={locked || !canUseStorageAction(status, "disconnect")} onClick={() => setConfirm("disconnect")}>Disconnect Drive…</Button>}
+      </div>}
+      {status?.can_admin && blockedReason && <p id="relay-disconnect-reason" className="text-[14px] text-muted">{blockedReason}</p>}
+      {status?.can_admin && <Details label="Details">
+        <p>Attachments are encrypted on members’ devices; the relay and Google only ever hold ciphertext. This device’s own files are counted separately.</p>
+        {status.folder?.name && <Fact name="Drive folder">{status.folder.name}</Fact>}
+        <Fact name="On the relay">{storageFiles(status.local.files)} · {storageBytes(status.local.bytes)}</Fact>
+        <Fact name="In Google Drive">{storageFiles(status.remote.files)} · {storageBytes(status.remote.bytes)}</Fact>
+        {!!status.pending.files && <Fact name="Not yet in Drive">{storageFiles(status.pending.files)} · {storageBytes(status.pending.bytes)}</Fact>}
+        {!!status.remote_only_files && <Fact name="Only in Drive">{storageFiles(status.remote_only_files)}</Fact>}
+        <p>Relay and Drive totals can overlap while local copies remain. A local copy is removed only after its Drive copy is verified and recorded.</p>
+        {!status.migration.running && counts && (status.migration.finished_at || status.migration.total_files > 0) && <Fact name="Last move">
+          {storageFiles(status.migration.files)} of {storageFiles(counts.totalFiles)} verified · {storageBytes(status.migration.bytes)} of {storageBytes(counts.totalBytes)}{status.migration.finished_at ? " · " + new Date(status.migration.finished_at).toLocaleString() : ""}
+        </Fact>}
+        {status.notice && !healthyNotice && <p>{status.notice}</p>}
+      </Details>}
+      {!status && loading && <p role="status" className="text-text-2">Reading attachment storage…</p>}
       {!status && error && <p role="alert" className="text-[15px] text-danger">{error}</p>}
       <Button size="sm" variant="ghost" disabled={locked} onClick={() => refresh(true)}>{loading ? "Refreshing…" : "Refresh storage status"}</Button>
       <Sheet open={confirm !== null} onOpenChange={open => { if (!open) setConfirm(null); }}
@@ -197,6 +202,6 @@ export function RelayAttachmentStorage({ host, isActive = active }: { host: Host
   );
 }
 
-function Amount({ name, amount }: { name: string; amount: { files: number; bytes: number } }) {
-  return <div className="min-w-0"><dt className="text-[14px] font-semibold text-text-2">{name}</dt><dd className="mt-1 font-semibold tnum">{storageBytes(amount.bytes)}<span className="block text-[14px] font-normal text-muted">{storageFiles(amount.files)}</span></dd></div>;
+function Row({ name, children }: { name: string; children: ReactNode }) {
+  return <div className="grid grid-cols-[minmax(96px,auto)_1fr] gap-x-3"><dt className="font-semibold text-text-2">{name}</dt><dd className="min-w-0 font-semibold tnum">{children}</dd></div>;
 }

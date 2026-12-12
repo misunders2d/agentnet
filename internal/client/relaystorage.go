@@ -59,6 +59,9 @@ func checkRelayStorage(v drivecontract.RelayStorageStatus) (drivecontract.RelayS
 			return drivecontract.RelayStorageStatus{}, errRelayStorageUnclear
 		}
 	}
+	if v.Migration.FinishedAt < 0 || v.DriveSpace != nil && (v.DriveSpace.Used < 0 || v.DriveSpace.Limit < 0) {
+		return drivecontract.RelayStorageStatus{}, errRelayStorageUnclear
+	}
 	if !relayStorageStates[v.State] {
 		return drivecontract.RelayStorageStatus{}, errRelayStorageUnclear
 	}

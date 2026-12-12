@@ -41,9 +41,13 @@ export function mountDriveSpace(container,{
     busy=true;
     render();
     try{
+      const before=view;
       view=await (pending||provider.drive({
         conv,...req
       }));
+      // A status refresh never carries a consent link: keep the one an
+      // earlier click opened until this client is connected (MEL-893).
+      if(req&&req.action==='status'&&before.consent_url&&!view.consent_url&&!view.connected)view={...view,consent_url:before.consent_url};
       page=view.page||null;
       error='';
     }catch(e){

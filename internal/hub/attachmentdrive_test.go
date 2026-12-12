@@ -56,6 +56,11 @@ type relayDriveProvider struct {
 	metadataFailures                    map[string]bool
 	metadataRateLimits                  map[string]int // remaining 429 replies to a file's metadata check
 	revokedRefresh                      bool           // the token endpoint answers invalid_grant
+	refreshStatus                       int            // the token endpoint answers this temporary HTTP status
+	refreshedAccess                     string         // the access token a refresh hands out (default fixture-access)
+	rejectAccess                        string         // Drive answers 401 to requests bearing this access token
+	aboutCalls                          int
+	quota                               string // about.storageQuota JSON, if any
 	logs                                []string
 }
 
@@ -150,10 +155,22 @@ func newRelayDriveProvider(t *testing.T) *relayDriveProvider {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if path != "/token" && path != "/revoke" && p.rejectAccess != "" && r.Header.Get("Authorization") == "Bearer "+p.rejectAccess {
+			if path == "/about" {
+				p.aboutCalls++
+			}
+			http.Error(w, `{"error":{"code":401,"message":"PRIVATE_PROVIDER_BODY"}}`, 401)
+			return
+		}
 		switch {
 		case path == "/token":
 			p.tokenCalls++
 			r.ParseForm()
+			if p.refreshStatus != 0 {
+				w.WriteHeader(p.refreshStatus)
+				io.WriteString(w, `{"error":"temporarily_unavailable"}`)
+				return
+			}
 			if p.revokedRefresh {
 				w.WriteHeader(400)
 				io.WriteString(w, `{"error":"invalid_grant"}`)
@@ -165,13 +182,26 @@ func newRelayDriveProvider(t *testing.T) *relayDriveProvider {
 					t.Error("Web PKCE verification failed")
 				}
 			}
-			if r.Form.Get("client_secret") != "fixture-server-secret" || r.Form.Get("redirect_uri") != "https://127.0.0.1:1"+attachmentDriveCallback {
+			if r.Form.Get("client_secret") != "fixture-server-secret" || r.Form.Get("grant_type") != "refresh_token" && r.Form.Get("redirect_uri") != "https://127.0.0.1:1"+attachmentDriveCallback {
 				t.Error("server OAuth configuration changed")
 			}
-			fmt.Fprintf(w, `{"access_token":"fixture-access","refresh_token":"fixture-refresh","token_type":"Bearer","expires_in":3600,"scope":%q}`, gdrive.FileScope)
+			access := "fixture-access"
+			if p.refreshedAccess != "" {
+				access = p.refreshedAccess
+			}
+			fmt.Fprintf(w, `{"access_token":%q,"refresh_token":"fixture-refresh","token_type":"Bearer","expires_in":3600,"scope":%q}`, access, gdrive.FileScope)
 		case path == "/revoke":
 			w.WriteHeader(200)
 		case path == "/about":
+			p.aboutCalls++
+			if strings.Contains(r.URL.Query().Get("fields"), "storageQuota") {
+				quota := p.quota
+				if quota == "" {
+					quota = `{}`
+				}
+				fmt.Fprintf(w, `{"storageQuota":%s}`, quota)
+				return
+			}
 			fmt.Fprintf(w, `{"user":{"permissionId":%q,"emailAddress":"admin@example.test","displayName":"Fixture admin"}}`, p.account)
 		case path == "/files/generateIds":
 			p.next++

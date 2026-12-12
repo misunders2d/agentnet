@@ -42,8 +42,8 @@ export function DeviceCacheControls({ onChange }: { onChange: () => void }) {
   };
   const requestStop = () => { stop.current = true; setStopping(true); };
   return <div className="space-y-2 pt-3">
-    <Button variant="outline" disabled={!!busy} onClick={() => void preview()}>{busy || "Review received cache…"}</Button>
-    <Hint>Checks up to 200 complete received files. A file is cleared only after its full server copy is verified. Unsent files, failed-send copies and files held only here stay protected.</Hint>
+    <Button variant="outline" disabled={!!busy} onClick={() => void preview()}>{busy || "Free up space…"}</Button>
+    <Hint>Clears received files you can download again: each is removed only after its full server copy is verified. Unsent files and files held only here stay.</Hint>
     {notice && <p role="status" className="text-[14px] text-text-2">{notice}</p>}
     {error && <p role="alert" className="text-[14px] text-danger">{error}</p>}
     <Sheet open={selection !== null} onOpenChange={open => { if (!open) { if (busy) requestStop(); else setSelection(null); } }}

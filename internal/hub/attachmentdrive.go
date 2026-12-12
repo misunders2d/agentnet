@@ -63,10 +63,21 @@ type relayDrive struct {
 	storageFull   bool
 	alert         atomic.Value // string: admins' saved alert, "reconnect|full|paused:incident" or ""; streams read it without mu
 	progress      drivecontract.RelayMigration
-	wake          chan struct{}
-	cancel        context.CancelFunc
-	done          chan struct{}
-	closeOnce     sync.Once
+	// Login health, kept apart from the transfer queue's own pauses (MEL-892).
+	// grant counts consent grants: a reconnect or disconnect starts a new one,
+	// so a refusal of an earlier grant cannot mark the new one dead. dead says
+	// Google refused to refresh the current grant. Both change only with
+	// tokenMu and mu held, so either lock reads them.
+	grant       uint64
+	dead        bool
+	refreshedAt time.Time                 // last successful token refresh; tokenMu
+	checking    bool                      // an admin status read's login check is running; mu
+	checkedAt   time.Time                 // when the last such check started; mu
+	space       *drivecontract.RelaySpace // Google's quota for the account, from that check; mu
+	wake        chan struct{}
+	cancel      context.CancelFunc
+	done        chan struct{}
+	closeOnce   sync.Once
 }
 
 func readAttachmentOAuth(path string, hc *http.Client) (gdrive.OAuthConfig, bool, error) {
@@ -170,7 +181,16 @@ func (h *Hub) saveAttachmentConsent(ctx context.Context, c relayDriveConnection,
 	if _, err = tx.ExecContext(ctx, `UPDATE relay_attachment_drive SET connection=? WHERE id=1`, string(raw)); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if activate {
+		// A new grant: an earlier grant's refusal no longer applies, and a
+		// request rejected before now retries with this token.
+		d.grant++
+		d.dead, d.space, d.checkedAt, d.refreshedAt = false, nil, time.Time{}, time.Now()
+	}
+	return nil
 }
 func (h *Hub) initAttachmentDrive() error {
 	path := h.cfg.AttachmentDriveOAuthFile
@@ -226,20 +246,127 @@ func (h *Hub) attachmentAccess(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err // e.g. a canceled request; not a consent problem
 	}
-	if !d.configured || c.Token.Refresh == "" || c.ClientID != d.oauth.ClientID {
-		return "", gdrive.ErrConsent
+	if !d.configured || c.Token.Refresh == "" || c.ClientID != d.oauth.ClientID || d.dead {
+		return "", gdrive.ErrConsent // a dead grant is not offered to Google again
 	}
 	if c.Token.Access != "" && c.Token.Expiry.After(time.Now().Add(time.Minute)) {
 		return c.Token.Access, nil
 	}
-	c.Token, err = d.oauth.Refresh(ctx, c.Token)
-	if err == nil {
-		err = h.store.saveRelayDriveConnection(ctx, c)
-	}
+	return h.refreshAttachmentToken(ctx, c)
+}
+
+// attachmentLoginDeadNotice is what admins read while the saved login is dead.
+const attachmentLoginDeadNotice = "Google no longer accepts this relay's saved login: it expired or was revoked. Reconnect the same Google account. Attachments already in Drive stay there; new ones stay on the relay until then."
+
+// refreshAttachmentToken, with tokenMu held, refreshes the saved grant. Only
+// Google refusing the grant itself (ErrConsent from a live request) marks the
+// login dead; a rate limit, a provider or network failure, or a canceled
+// request leaves it as it was.
+func (h *Hub) refreshAttachmentToken(ctx context.Context, c relayDriveConnection) (string, error) {
+	d := h.attachmentDrive
+	grant := d.grant
+	token, err := d.oauth.Refresh(ctx, c.Token)
 	if err != nil {
+		if errors.Is(err, gdrive.ErrConsent) && ctx.Err() == nil {
+			h.attachmentLoginDead(grant)
+		}
 		return "", err
 	}
+	c.Token = token
+	if err = h.store.saveRelayDriveConnection(ctx, c); err != nil {
+		return "", err
+	}
+	d.refreshedAt = time.Now()
 	return c.Token.Access, nil
+}
+
+// attachmentLoginDead records, with tokenMu held, that Google refused grant,
+// and alerts admins at once, whether or not any upload is waiting. A grant
+// replaced meanwhile by a reconnect is left alone.
+func (h *Hub) attachmentLoginDead(grant uint64) {
+	d := h.attachmentDrive
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.grant != grant || d.dead {
+		return
+	}
+	d.dead, d.space = true, nil
+	d.state, d.notice = "needs_reconnect", attachmentLoginDeadNotice
+	h.setDriveAlert("reconnect")
+	h.cfg.Logf("relay attachment storage: Google refused the saved login; admins are asked to reconnect")
+}
+
+// attachmentRejected answers Google rejecting an access token (HTTP 401) on a
+// request started at since. Unless a refresh has happened since then, it forces
+// one, which records a dead login if Google refuses the grant. nil means the
+// request may be retried once with the current token.
+func (h *Hub) attachmentRejected(ctx context.Context, since time.Time) error {
+	d := h.attachmentDrive
+	d.tokenMu.Lock()
+	defer d.tokenMu.Unlock()
+	if d.dead {
+		return gdrive.ErrConsent
+	}
+	if d.refreshedAt.After(since) {
+		return nil // someone refreshed after this request began
+	}
+	c, err := h.store.relayDriveConnection(ctx)
+	if err != nil {
+		return err
+	}
+	if !d.configured || c.Token.Refresh == "" || c.ClientID != d.oauth.ClientID {
+		return gdrive.ErrConsent
+	}
+	_, err = h.refreshAttachmentToken(ctx, c)
+	return err
+}
+
+// attachmentLoginCheckEvery spaces the login checks admins' status reads
+// make; attachmentLoginCheckBound bounds one, well under a status read's own.
+var attachmentLoginCheckEvery, attachmentLoginCheckBound = time.Minute, 5 * time.Second
+
+// checkAttachmentLogin is an admin's status read checking, at most once a
+// minute and never concurrently, that Google still accepts the saved login:
+// one quota read, which a 401 turns into a forced refresh. A dead login is
+// thereby found when an admin looks, with no timer and whether or not
+// transfers are paused. Reads arriving meanwhile answer with what is known.
+func (h *Hub) checkAttachmentLogin(ctx context.Context) {
+	d := h.attachmentDrive
+	if d == nil || !d.configured {
+		return
+	}
+	d.mu.Lock()
+	if d.dead || d.checking || !d.checkedAt.IsZero() && time.Since(d.checkedAt) < attachmentLoginCheckEvery {
+		d.mu.Unlock()
+		return
+	}
+	d.checking, d.checkedAt = true, time.Now()
+	grant := d.grant
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		d.checking = false
+		d.mu.Unlock()
+	}()
+	c, err := h.store.relayDriveConnection(ctx)
+	if err != nil || c.Token.Refresh == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, attachmentLoginCheckBound)
+	defer cancel()
+	start := time.Now()
+	used, limit, err := d.client.StorageQuota(ctx)
+	if errors.Is(err, gdrive.ErrConsent) && ctx.Err() == nil && h.attachmentRejected(ctx, start) == nil {
+		used, limit, err = d.client.StorageQuota(ctx)
+	}
+	if err != nil || used == 0 && limit == 0 {
+		return
+	}
+	d.mu.Lock()
+	if d.grant == grant && !d.dead {
+		d.space = &drivecontract.RelaySpace{Used: used, Limit: limit}
+	}
+	d.mu.Unlock()
 }
 
 func (h *Hub) attachmentStorageStatus(ctx context.Context, admin bool) (drivecontract.RelayStorageStatus, error) {
@@ -250,6 +377,15 @@ func (h *Hub) attachmentStorageStatus(ctx context.Context, admin bool) (drivecon
 	}
 	d.mu.Lock()
 	v.Configured, v.State, v.Notice, v.Migration = d.configured, d.state, d.notice, d.progress
+	dead, full := d.dead, d.storageFull
+	if admin {
+		pending := d.consent != nil && time.Now().Before(d.consent.expires)
+		v.ConsentPending = &pending
+		if d.space != nil && !d.dead {
+			space := *d.space
+			v.DriveSpace = &space
+		}
+	}
 	d.mu.Unlock()
 	c, err := h.store.relayDriveConnection(ctx)
 	if err != nil {
@@ -268,9 +404,16 @@ func (h *Hub) attachmentStorageStatus(ctx context.Context, admin bool) (drivecon
 	if v.Migration.Running {
 		v.State = "migrating"
 	}
+	if v.Connected && dead {
+		v.State = "needs_reconnect" // a dead login outranks a transfer still winding down
+	}
+	v.StorageFull = v.Connected && full && !dead
+	if !v.Connected {
+		v.DriveSpace = nil
+	}
 	if !admin {
-		v.Migration = drivecontract.RelayMigration{}
-		return v, nil // relay-wide usage and transfer progress are admin-only
+		v.Migration, v.Notice = drivecontract.RelayMigration{}, ""
+		return v, nil // relay-wide usage, transfer progress and operator notices are admin-only
 	}
 	if admin && c.Account.PermissionID != "" {
 		v.Account = &drivecontract.RelayAccount{Email: c.Account.Email, Name: c.Account.Name}
@@ -300,6 +443,9 @@ func (h *Hub) handleAttachmentStorageGet(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		writeError(w, 500, "", "attachment storage unavailable")
 		return
+	}
+	if a.Admin {
+		h.checkAttachmentLogin(r.Context()) // members' reads never reach Google
 	}
 	v, err := h.attachmentStorageStatus(r.Context(), a.Admin)
 	if err != nil {
@@ -472,6 +618,10 @@ func (h *Hub) finishAttachmentConsent(ctx context.Context, pending *relayDriveCo
 	defer d.mu.Unlock()
 	d.state, d.notice = "connected", ""
 	d.storageFull = false
+	if !d.progress.Running {
+		d.progress = drivecontract.RelayMigration{} // an earlier grant's last move is history
+	}
+	h.setDriveAlert("") // fixed now, not at the next transfer pass
 	_, err = h.store.db.ExecContext(ctx, `UPDATE relay_drive_blobs SET state='pending' WHERE state IN ('failed','retry')`)
 	if err == nil {
 		d.signal()
@@ -544,6 +694,9 @@ func (h *Hub) disconnectAttachmentDrive(ctx context.Context) error {
 		return err // the connection and its alert clear together
 	}
 	d.consent, d.state, d.notice = nil, "local", ""
+	d.grant++
+	d.dead, d.space, d.checkedAt, d.storageFull = false, nil, time.Time{}, false
+	d.progress = drivecontract.RelayMigration{}
 	d.alert.Store("")
 	h.streams.notifyAll()
 	return nil
@@ -655,7 +808,7 @@ func (h *Hub) runAttachmentDrive(ctx context.Context) {
 			continue
 		}
 		d.mu.Lock()
-		if d.state == "needs_reconnect" || d.storageFull {
+		if d.state == "needs_reconnect" || d.storageFull || d.dead {
 			d.mu.Unlock()
 			continue // new uploads retain custody without retrying denied consent
 		}
@@ -680,6 +833,16 @@ func (h *Hub) runAttachmentDrive(ctx context.Context) {
 		}
 		d.mu.Lock()
 		d.progress.Running = false
+		if d.progress.Files > 0 || d.progress.TotalFiles > 0 {
+			d.progress.FinishedAt = time.Now().UnixMilli()
+		}
+		if d.dead {
+			// The login died during this pass: its alert and notice stand,
+			// and nothing retries before a reconnect.
+			d.state, d.notice = "needs_reconnect", attachmentLoginDeadNotice
+			d.mu.Unlock()
+			continue
+		}
 		if err != nil {
 			d.state = "offline"
 			if errors.Is(err, gdrive.ErrConsent) || errors.Is(err, gdrive.ErrDenied) {
@@ -829,8 +992,12 @@ func (h *Hub) copyAttachmentQueue(ctx context.Context) error {
 				slowDown = attachmentDriveSlowDown
 			}
 			h.attachmentDrive.mu.Lock()
-			h.attachmentDrive.progress.Files++
-			h.attachmentDrive.progress.Bytes += r.size
+			p := &h.attachmentDrive.progress
+			p.Files++
+			p.Bytes += r.size
+			// Arrivals admitted during the pass were not in its starting
+			// total: done never exceeds total ("2 files of 1").
+			p.TotalFiles, p.TotalBytes = max(p.TotalFiles, p.Files), max(p.TotalBytes, p.Bytes)
 			h.attachmentDrive.mu.Unlock()
 			continue
 		}
@@ -1002,12 +1169,19 @@ func (h *Hub) openAttachmentCiphertext(r *http.Request, id string, b blobRow) (i
 	if err = h.store.db.QueryRowContext(r.Context(), `SELECT file_id,state FROM relay_drive_blobs WHERE blob_id=?`, id).Scan(&remoteID, &state); err != nil || state != "remote" {
 		return nil, nil, errors.New("attachment unavailable")
 	}
+	start := time.Now()
 	download, err := h.attachmentDrive.client.CiphertextDownload(r.Context(), remoteID, h.realmID, id, b.SHA256, b.Size)
+	if errors.Is(err, gdrive.ErrConsent) && h.attachmentRejected(r.Context(), start) == nil {
+		// Google rejected a still-unexpired access token: one forced refresh
+		// worked, so try once more; a refused grant is now recorded instead.
+		download, err = h.attachmentDrive.client.CiphertextDownload(r.Context(), remoteID, h.realmID, id, b.SHA256, b.Size)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
 	reader := newAttachmentRangeReader(r, download, b.Size)
 	reader.failed = func(err error) { h.attachmentReadFailed(id, err) }
+	reader.rejected = func(since time.Time) { h.attachmentRejected(r.Context(), since) }
 	return reader, func() { reader.Close() }, nil
 }
 
