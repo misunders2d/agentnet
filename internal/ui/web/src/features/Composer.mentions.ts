@@ -74,20 +74,72 @@ export function shift(spans: Span[], prev: string, cur: string, caret?: number):
   if (anchored) p = Math.min(p, Math.max(0, caret! - Math.max(0, cur.length - prev.length)));
   const suffixMax = anchored ? Math.min(max - p, cur.length - caret!) : max;
   while (s < suffixMax && prev[prev.length - 1 - s] === cur[cur.length - 1 - s]) s++;
+  const rawP = p, rawS = s;
   if (!anchored && p + s > max) {
     // IME or unknown edits may fit several equal labels. Keep only refs
     // outside every possible edit, rather than guess a recipient identity.
     const prefix = max - s, suffix = max - p;
     p = prefix; s = suffix;
   }
-  const oldEnd = prev.length - s, delta = cur.length - prev.length;
+  const oldEnd = prev.length - s, rawOldEnd = prev.length - rawS, delta = cur.length - prev.length;
   const kept: Span[] = [], dropped: Span[] = [];
   for (const m of spans) {
-    const moved = m.start + m.name.length + 1 <= p ? m : m.start >= oldEnd ? { ...m, start: m.start + delta } : null;
+    const end = m.start + m.name.length + 1;
+    let moved = end <= p ? m : m.start >= oldEnd ? { ...m, start: m.start + delta } : null;
+    if (!moved && !anchored && rawP + rawS > max) {
+      // An unanchored IME edit whose suffix overlaps the mention's tail (for
+      // example Android Gboard composing " laptop" after "@Your Pi · Linux laptop")
+      // is unambiguous when the whole mention label fits at only one position
+      // and no duplicate label in prev could have been deleted in its place.
+      const before = end <= rawP && intact(cur, m);
+      const after = m.start >= rawOldEnd && intact(cur, { ...m, start: m.start + delta });
+      if (before !== after) {
+        const twin = delta < 0 ? (before ? m.start - delta : m.start + delta) : -1;
+        const dup = twin >= 0 && prev.slice(twin, twin + m.name.length + 1) === "@" + m.name;
+        if (!dup) moved = before ? m : { ...m, start: m.start + delta };
+      }
+    }
     if (moved && intact(cur, moved)) kept.push(moved);
     else dropped.push(m);
   }
   return { kept, dropped };
+}
+
+export interface PlainAgentMention {
+  start: number;
+  end: number;
+  name: string;
+  matches: Candidate[];
+}
+
+/** plainAgentMention finds the first plain-text "@<agent name>" in text that
+ *  matches an askable agent here without an intact mention span. It is advisory
+ *  only: routing still requires an explicit user action to select the agent. */
+export function plainAgentMention(text: string, spans: Span[], people: Candidate[], ignoreStart = -1): PlainAgentMention | null {
+  const byName = new Map<string, Candidate[]>();
+  for (const c of people) {
+    if (c.kind !== "agent" || !c.name) continue;
+    const key = c.name.toLowerCase();
+    const list = byName.get(key);
+    if (list) list.push(c);
+    else byName.set(key, [c]);
+  }
+  if (!byName.size) return null;
+  const groups = [...byName.entries()].sort((a, b) => b[0].length - a[0].length);
+  const covered = spans.filter((s) => intact(text, s));
+  for (let i = text.indexOf("@"); i >= 0; i = text.indexOf("@", i + 1)) {
+    if (i === ignoreStart) continue;
+    if (i > 0 && !/\s/.test(text[i - 1])) continue;
+    if (covered.some((s) => i >= s.start && i < s.start + s.name.length + 1)) continue;
+    for (const [key, list] of groups) {
+      const end = i + 1 + key.length;
+      if (end > text.length) continue;
+      if (text.slice(i + 1, end).toLowerCase() !== key) continue;
+      if (end < text.length && !/[\s,.:;!?)\]]/.test(text[end])) continue;
+      return { start: i, end, name: list[0].name, matches: list };
+    }
+  }
+  return null;
 }
 
 /** trigger finds "@query" being typed right before the caret. */
