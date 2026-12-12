@@ -214,6 +214,12 @@ func (h *Hub) initAttachmentDrive() error {
 		return err
 	}
 	d.alert.Store(alert)
+	if strings.HasPrefix(alert, "reconnect:") {
+		// A reconnect alert saved before a restart stands: transfers stay
+		// paused and no empty pass clears it until an admin reconnects. An
+		// admin's status read or a download re-checks the login itself.
+		d.state, d.notice = "needs_reconnect", attachmentReconnectNotice
+	}
 	d.client = &gdrive.Client{HTTP: h.cfg.AttachmentDriveHTTP, Token: func(ctx context.Context) (string, error) { return h.attachmentAccess(ctx) }}
 	// A stopped transfer retains its stable provider ID and local ciphertext.
 	if _, err = h.store.db.Exec(`UPDATE relay_drive_blobs SET state='pending' WHERE state IN ('failed','retry')`); err != nil {
@@ -254,6 +260,9 @@ func (h *Hub) attachmentAccess(ctx context.Context) (string, error) {
 	}
 	return h.refreshAttachmentToken(ctx, c)
 }
+
+// attachmentReconnectNotice: a reconnect need recorded before a restart.
+const attachmentReconnectNotice = "Google Drive needed reconnecting before the relay restarted. Reconnect the same Google account; attachments already in Drive stay there."
 
 // attachmentLoginDeadNotice is what admins read while the saved login is dead.
 const attachmentLoginDeadNotice = "Google no longer accepts this relay's saved login: it expired or was revoked. Reconnect the same Google account. Attachments already in Drive stay there; new ones stay on the relay until then."

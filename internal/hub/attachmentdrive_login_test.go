@@ -360,3 +360,46 @@ func TestDriveMigrationProgressNeverExceedsTotal(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// A dead-login alert survives a relay restart: the startup transfer pass,
+// which proves nothing about the login, must not clear it.
+func TestDriveDeadLoginAlertSurvivesRestart(t *testing.T) {
+	p := newRelayDriveProvider(t)
+	h, a, b, closeHub := attachmentDriveHub(t, p, true)
+	id := remoteAttachment(t, h, a, b)
+	p.mu.Lock()
+	p.rejectAccess, p.revokedRefresh = "fixture-access", true
+	p.mu.Unlock()
+	b.call(t, h, "GET", "/v1/blobs/"+id+"/data", nil)
+	alert := driveAlert(h)
+	if !strings.HasPrefix(alert, "reconnect:") {
+		t.Fatal("no dead-login alert")
+	}
+	dir := h.cfg.DataDir
+	closeHub()
+	h2, err := Open(Config{DataDir: dir, PublicURL: "https://127.0.0.1:1", Logf: t.Logf, AttachmentDriveHTTP: p.http()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h2.Close() })
+	h2.attachmentDrive.signal()
+	time.Sleep(100 * time.Millisecond) // the startup pass has run
+	if got := driveAlert(h2); got != alert {
+		t.Fatalf("restart changed the dead-login alert %q to %q", alert, got)
+	}
+	status, err := h2.attachmentStorageStatus(t.Context(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.State != "needs_reconnect" {
+		t.Fatalf("state after restart %q", status.State)
+	}
+	// Reconnecting after the restart still clears it.
+	p.mu.Lock()
+	p.rejectAccess, p.revokedRefresh = "", false
+	p.mu.Unlock()
+	if status = reconnectAttachmentDrive(t, h2, a); status.State != "connected" || driveAlert(h2) != "" {
+		t.Fatalf("reconnect after restart: %+v alert %q", status, driveAlert(h2))
+	}
+}
+

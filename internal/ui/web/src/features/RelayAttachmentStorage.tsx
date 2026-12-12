@@ -155,7 +155,7 @@ export function RelayAttachmentStorage({ host, isActive = active }: { host: Host
         </div>}
         {healthyNotice && <p className="text-[14px] text-text-2">{status.notice}</p>}
         {consent && <div className="space-y-2 rounded-xl bg-sunken p-3">
-          <p className="text-[15px]">Continue in your browser, choose the relay’s Google account, then come back here.</p>
+          <p className="text-[15px]">Continue in your browser, choose the relay’s Google account, then return and refresh this status.</p>
           <a href={consent} target={host.platform === "android" ? "_self" : "_blank"} rel="noopener noreferrer"
             className="inline-flex min-h-11 items-center rounded-full stroke bg-surface px-4 font-semibold underline hover:bg-sunken focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">Continue to Google</a>
           <Button size="sm" variant="ghost" disabled={locked || !canUseStorageAction(status, "connect")} onClick={() => void run("connect")}>Start again</Button>
