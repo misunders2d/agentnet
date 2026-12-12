@@ -356,27 +356,55 @@ async function handle(req) {
       if(ov1.link?.state !== "pending" || !ov1.link?.expires || ov1.link?.approver) throw Error("google pending overview link wrong: " + JSON.stringify(ov1.link));
       nowSec += 540 + 60*60; // well past expiry while still offline: MUST NOT delete enrolled key
       if(e.canStartAgain() || (await e.overview()).link?.state !== "pending") throw Error("offline pending browser allowed deletion before relay check");
-      // Transient IndexedDB error during finishLink after relay approval must
-      // keep the link pending (never failed) and preserve the approved identity.
+      // Transient IndexedDB error during finishLink (including pins write) must
+      // roll back atomically: zero pins, no person, link stays pending (never
+      // failed), and approved identity is preserved.
       const join = await wire.joinConsent(keys, "g-fixture/windows-browser", head.person, head.seq + 1, hash);
       const step1 = await wire.nextRoster(ownerKeys, ownerAddress, head, [...head.devices, pub], join, head.label, [...(head.human_keys || [approverFP]), fp]);
       e.chain = async () => [head, step1];
       const realWrite = mem.write.bind(mem);
-      let failOnce = true;
-      mem.write = async (...args) => {
+      let failOnce = true, sawAtomicPins = false;
+      mem.write = async (ops, checks) => {
+        if (ops.some((op) => op.s === "pins") && ops.some((op) => op.s === "kv" && op.k === "person") && ops.some((op) => op.s === "kv" && op.k === "link")) {
+          sawAtomicPins = true;
+        }
         if (failOnce) { failOnce = false; throw new DOMException("transient IDB abort", "AbortError"); }
-        return realWrite(...args);
+        return realWrite(ops, checks);
       };
       let idbThrew = false;
       try { await e.finishLink(); } catch { idbThrew = true; }
       mem.write = realWrite;
-      if (!idbThrew || e.link?.state !== "pending" || e.canStartAgain() || !(await mem.get("kv", "identity"))) {
-        throw Error("transient IDB error during finishLink poisoned approved link: " + JSON.stringify(e.link));
+      if (!sawAtomicPins || !idbThrew || e.link?.state !== "pending" || e.canStartAgain() || (await mem.get("kv", "person")) || (await mem.all("pins")).length !== 0 || !(await mem.get("kv", "identity"))) {
+        throw Error("transient IDB error during finishLink left partial state or poisoned link: " + JSON.stringify(e.link));
       }
-      // Retry succeeds and links cleanly.
+      // Generic "revoked" from relay stream while waitingLink must NOT map to
+      // "expired" or permit deleting the identity key.
+      const revokedFetch = async () => new Response(JSON.stringify({ code: "revoked", error: "agent revoked" }), { status: 403, headers: { "Content-Type": "application/json" } });
+      e.fetch = revokedFetch;
+      await e.streamOnce();
+      if (e.link?.state !== "pending" || e.canStartAgain() || !(await mem.get("kv", "identity"))) {
+        throw Error("generic revoked mapped waitingLink to expired/resettable: " + JSON.stringify(e.link));
+      }
+      // Stale concurrent finishLink (seq 1) must NOT overwrite a newer already-
+      // committed person roster (seq 2).
+      const eStale = new Engine({store:mem,base:"https://fixture.invalid",now:()=>nowSec*1000,fetch:()=>{throw Error("external fetch forbidden")}});
+      await eStale.load();
+      let releaseStale;
+      const stalePaused = new Promise((r) => { releaseStale = r; });
+      eStale.chain = async () => { await stalePaused; return [head, step1]; };
+      const staleRun = eStale.finishLink();
+      // Main engine finishes linking first, then advances roster to seq 2.
       await e.finishLink();
-      if (!e.me || e.link?.state !== "linked" || e.canStartAgain()) {
-        throw Error("finishLink retry after transient IDB error did not link");
+      if (!e.me || e.link?.state !== "linked" || e.canStartAgain() || (await mem.all("pins")).length !== 2) {
+        throw Error("finishLink retry after transient IDB error did not atomically link and pin both devices");
+      }
+      const newerPerson = { ...e.me, seq: 2 };
+      await mem.write([{ s: "kv", k: "person", v: newerPerson }]);
+      releaseStale();
+      await staleRun;
+      const keptAfterStale = await mem.get("kv", "person");
+      if (keptAfterStale?.seq !== 2 || eStale.me?.seq !== 2) {
+        throw Error("stale finishLink overwrote newer roster seq 2 with seq " + keptAfterStale?.seq);
       }
     }
     // Failed post-approval verification keeps identity intact; stale tabs cannot

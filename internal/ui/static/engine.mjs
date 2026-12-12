@@ -1639,24 +1639,40 @@ export class Engine {
       }
       throw e;
     }
-    const [identity, curLink] = await Promise.all([
+    const [identity, curLink, curPerson] = await Promise.all([
       this.store.get("kv", "identity"),
       this.store.get("kv", "link"),
+      this.store.get("kv", "person"),
     ]);
-    if (!identity || identity.address !== this.address || identity.fingerprint !== this.fp) {
+    if (curPerson || !identity || identity.address !== this.address || identity.fingerprint !== this.fp || !curLink || curLink.state !== "pending") {
       await this.load();
       this.changed();
       return;
     }
-    const linked = { ...(curLink || s), state: "linked", detail: "" };
-    await this.store.write(
-      [{ s: "kv", k: "person", v: me }, { s: "kv", k: "link", v: linked }],
-      [{ s: "kv", k: "identity", v: identity }, { s: "kv", k: "link", v: curLink }],
-    );
+    const linked = { ...curLink, state: "linked", detail: "" };
+    const ops = [
+      { s: "kv", k: "person", v: me },
+      { s: "kv", k: "link", v: linked },
+    ];
+    const checks = [
+      { s: "kv", k: "identity", v: identity },
+      { s: "kv", k: "link", v: curLink },
+      { s: "kv", k: "person", v: undefined },
+    ];
+    await this.pinDevicesOps(me, ops, checks);
+    try {
+      await this.store.write(ops, checks);
+    } catch (e) {
+      if (e instanceof StoreConflict) {
+        await this.load();
+        this.changed();
+        if (this.me) return;
+      }
+      throw e;
+    }
     this.me = me;
     this.link = linked;
     this.changed();
-    await this.pinDevices(me);
   }
 
   // A person is kept as the chain of roster steps verified here (TOFU on
@@ -3976,6 +3992,19 @@ export class Engine {
 
   // pinDevices pins the keys a person's steps name for their devices: a
   // device pinned before with another key is a changed key, never used.
+  async pinDevicesOps(p, ops, checks) {
+    for (const d of p.devices) {
+      const pin = await this.store.get("pins", d.address);
+      if (!pin) {
+        checks.push({ s: "pins", k: d.address, v: undefined });
+        ops.push({ s: "pins", k: d.address, v: { address: d.address, json: d.json, fingerprint: d.fingerprint, pending: null } });
+      } else if (pin.fingerprint !== d.fingerprint && !(pin.pending && pin.pending.fingerprint === d.fingerprint)) {
+        checks.push({ s: "pins", k: d.address, v: pin });
+        ops.push({ s: "pins", k: d.address, v: { ...pin, pending: { json: d.json, fingerprint: d.fingerprint } } });
+      }
+    }
+  }
+
   async pinDevices(p) {
     for (const d of p.devices) {
       const pin = await this.store.get("pins", d.address);
@@ -9474,7 +9503,7 @@ export class Engine {
       let j = {};
       try { j = await r.json(); } catch (e) { /* none */ }
       if (j.code === "revoked" && !this.waitingLink) await this.setRevoked();
-      if (this.waitingLink && (j.code === "link_refused" || j.code === "link_expired" || j.code === "revoked")) {
+      if (this.waitingLink && (j.code === "link_refused" || j.code === "link_expired")) {
         await this.setLink(j.code === "link_refused" ? "refused" : "expired");
         this.stop();
       }
