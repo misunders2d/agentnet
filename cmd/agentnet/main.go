@@ -869,7 +869,7 @@ func runSendKind(ctx context.Context, a *client.Agent, kind string, args []strin
 		return err
 	}
 	if fs.NArg() != 2 {
-		return fmt.Errorf("usage: %s [--file PATH]... [--wait 5s] [--answer-wait D] [--follow-up TEXT] [--reply-to ID] ADDRESS TEXT", kind)
+		return fmt.Errorf("usage: %s [--file PATH]... [--wait 5s] [--answer-wait D] [--follow-up TEXT] [--from-agent ID] [--agent ID] [--reply-receiver R] [--reply-to ID] ADDRESS TEXT", kind)
 	}
 	beyond := ""
 	if *remoteAgent != "" {

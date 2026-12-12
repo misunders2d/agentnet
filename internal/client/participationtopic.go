@@ -278,7 +278,9 @@ func topicCopy(q dbq, conv, pid, sub, body, human string, derived ...*bool) (boo
 }
 
 // Existing selected native sessions may contain another topic's context. Until
-// their receiver contract can bind this scope, refuse before committing copies.
+// their receiver contract can bind this scope, refuse before committing copies;
+// the one exception is an own agent's registered live session in the person's
+// own My agents room (MEL-744, allowOwnRoomSession).
 func checkTopicReplyReceiver(q dbq, b *replyBinding, in envelope.Inner) error {
 	if b == nil || b.receiver.Kind == "human" {
 		return nil
@@ -288,6 +290,11 @@ func checkTopicReplyReceiver(q dbq, b *replyBinding, in envelope.Inner) error {
 		return err
 	}
 	if scoped {
+		if b.ownRoom != nil { // MEL-744: own agent's session in the person's own My agents room
+			if ok, err := b.ownRoom(q, in); err != nil || ok {
+				return err
+			}
+		}
 		return errors.New("Topic-only sharing cannot use a selected agent or session to receive replies. Choose Yourself for replies; you can still ask the topic's agent.")
 	}
 	return nil
