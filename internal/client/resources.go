@@ -14,11 +14,60 @@ import (
 
 // ConversationResources is the main row of the existing shared metadata register.
 // Links are context only: they grant no provider access or execution authority.
+// Links holds only group-wide links (every legacy link), shown in Main and in
+// every topic; Topics holds each topic's own links by exact topic id
+// (MEL-914). Both come from the one register and share its Rev and Writer.
 type ConversationResources struct {
-	Links  []protocol.ResourceLink `json:"links"`
-	Rev    int64                   `json:"rev"`
-	Writer string                  `json:"writer"`
-	LID    string                  `json:"lid"`
+	Links  []protocol.ResourceLink            `json:"links"`
+	Topics map[string][]protocol.ResourceLink `json:"topics,omitempty"`
+	Rev    int64                              `json:"rev"`
+	Writer string                             `json:"writer"`
+	LID    string                             `json:"lid"`
+	all    []protocol.ResourceLink
+}
+
+// ForTopic is the links one topic shows: group-wide ones, then the topic's
+// own. Main ("") shows only group-wide links; no topic sees another's.
+func (r ConversationResources) ForTopic(topic string) []protocol.ResourceLink {
+	links := append([]protocol.ResourceLink{}, r.Links...)
+	if topic != "" {
+		links = append(links, r.Topics[topic]...)
+	}
+	return links
+}
+
+// splitResourceLinks keeps register order inside each scope.
+func splitResourceLinks(all []protocol.ResourceLink) ([]protocol.ResourceLink, map[string][]protocol.ResourceLink) {
+	group := []protocol.ResourceLink{}
+	var topics map[string][]protocol.ResourceLink
+	for _, link := range all {
+		if link.Topic == "" {
+			group = append(group, link)
+			continue
+		}
+		if topics == nil {
+			topics = map[string][]protocol.ResourceLink{}
+		}
+		topics[link.Topic] = append(topics[link.Topic], link)
+	}
+	return group, topics
+}
+
+// replaceResourceScope swaps only topic's links (group-wide when ""), keeping
+// every other scope's links in place, so an edit in one topic never touches a
+// same-named or same-URL link of another topic or of the whole group.
+func replaceResourceScope(all []protocol.ResourceLink, topic string, links []protocol.ResourceLink) []protocol.ResourceLink {
+	out := []protocol.ResourceLink{}
+	for _, link := range all {
+		if link.Topic != topic {
+			out = append(out, link)
+		}
+	}
+	for _, link := range links {
+		link.Topic = topic
+		out = append(out, link)
+	}
+	return out
 }
 
 var ErrConversationResourcesStale = errors.New("shared links changed; reopen the current links before saving")
@@ -38,18 +87,24 @@ func (a *Agent) ConversationResources(conv string) (ConversationResources, error
 	if err != nil {
 		return result, err
 	}
+	var all []protocol.ResourceLink
 	if record.resources != "" {
-		if err = json.Unmarshal([]byte(record.resources), &result.Links); err != nil {
+		if err = json.Unmarshal([]byte(record.resources), &all); err != nil {
 			return result, err
 		}
 	}
+	result.all = all
+	result.Links, result.Topics = splitResourceLinks(all)
 	result.Rev, result.Writer, result.LID = record.Rev, record.Writer, record.LID
 	return result, nil
 }
 
 // SetConversationResources uses ordinary human-member metadata admission and the
 // existing register's transactional stale-edit fence. It never starts a job.
-func (a *Agent) SetConversationResources(ctx context.Context, conv string, links []protocol.ResourceLink, rev int64, writer string) (ConversationResources, error) {
+// It replaces only one scope: topic's own links, or group-wide links when
+// topic is "" (what a client unaware of scopes edits, so it never drops or
+// widens topic links). The stale fence still covers the whole register.
+func (a *Agent) SetConversationResources(ctx context.Context, conv, topic string, links []protocol.ResourceLink, rev int64, writer string) (ConversationResources, error) {
 	current, err := a.ConversationResources(conv)
 	if err != nil {
 		return current, err
@@ -57,9 +112,15 @@ func (a *Agent) SetConversationResources(ctx context.Context, conv string, links
 	if current.Rev != rev || current.Writer != writer || rev >= protocol.MaxTopicTitleRevision {
 		return current, ErrConversationResourcesStale
 	}
-	if links == nil {
-		links = []protocol.ResourceLink{}
+	if topic != "" && !protocol.ValidID(topic) {
+		return current, errors.New("shared links need an exact topic id")
 	}
+	for _, link := range links {
+		if link.Topic != "" && link.Topic != topic {
+			return current, errors.New("a link's topic differs from the selected scope")
+		}
+	}
+	links = replaceResourceScope(current.all, topic, links)
 	if err = protocol.ValidateResourceLinks(links); err != nil {
 		return current, err
 	}

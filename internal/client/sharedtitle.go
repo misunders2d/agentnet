@@ -21,6 +21,12 @@ ALTER TABLE topic_shared_titles ADD COLUMN resources TEXT NOT NULL DEFAULT '';
 ALTER TABLE outbox ADD COLUMN resources_cap INTEGER NOT NULL DEFAULT 0;
 `
 
+// A copy carrying a topic-scoped link needs res2 (MEL-914). The register
+// itself is unchanged: scope is a field of each link.
+const topicResourcesSchema = `
+ALTER TABLE outbox ADD COLUMN topic_resources_cap INTEGER NOT NULL DEFAULT 0;
+`
+
 // SharedTopicTitleRecord includes presence even when Title is the empty reset.
 type SharedTopicTitleRecord struct {
 	Title     string `json:"title"`
@@ -174,27 +180,29 @@ func saveSharedTopicMetadata(tx *sql.Tx, in envelope.Inner, writer string) error
 	return err
 }
 
-func sharedTopicMetadataCopy(in envelope.Inner) (title, resources bool, err error) {
+func sharedTopicMetadataCopy(in envelope.Inner) (title, resources, scoped bool, err error) {
 	event := in.TopicEvent
 	if in.Sub == envelope.SubHistory && in.Body != "" {
 		var item HistoryItem
 		if err = json.Unmarshal([]byte(in.Body), &item); err != nil {
-			return false, false, err
+			return false, false, false, err
 		}
 		event = item.TopicEvent
 	}
-	return envelope.TopicRename(event), envelope.TopicResources(event), nil
+	resources = envelope.TopicResources(event)
+	scoped = resources && event.Resources != nil && protocol.ScopedResourceLinks(*event.Resources)
+	return envelope.TopicRename(event), resources, scoped, nil
 }
 
 func storeSharedTopicRequirement(tx *sql.Tx, c outCopy) error {
-	title, resources, err := sharedTopicMetadataCopy(c.in)
+	title, resources, scoped, err := sharedTopicMetadataCopy(c.in)
 	if err != nil {
 		return err
 	}
-	title, resources = title || c.sharedTitleCap, resources || c.resourcesCap
-	if !title && !resources {
+	title, resources, scoped = title || c.sharedTitleCap, resources || c.resourcesCap, scoped || c.topicResourcesCap
+	if !title && !resources && !scoped {
 		return nil
 	}
-	_, err = tx.Exec(`UPDATE outbox SET shared_title_cap=max(shared_title_cap,?),resources_cap=max(resources_cap,?) WHERE id=?`, title, resources, c.env.ID)
+	_, err = tx.Exec(`UPDATE outbox SET shared_title_cap=max(shared_title_cap,?),resources_cap=max(resources_cap,?),topic_resources_cap=max(topic_resources_cap,?) WHERE id=?`, title, resources, scoped, c.env.ID)
 	return err
 }

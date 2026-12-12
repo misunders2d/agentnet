@@ -16,3 +16,8 @@ func TestBrowserConversationResources(t *testing.T) {
 func TestBrowserSoloGroupTurn(t *testing.T) {
 	runNodeCheck(t, "testdata/solo_group_engine_check.mjs")
 }
+
+// MEL-914: topic-scoped links on the browser engine.
+func TestBrowserTopicConversationResources(t *testing.T) {
+	runNodeCheck(t, "testdata/topic_resources_engine_check.mjs")
+}

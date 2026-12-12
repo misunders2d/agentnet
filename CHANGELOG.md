@@ -6,6 +6,11 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- Group links can belong to one topic: a link added in a topic shows only
+  there, and agents answering in Main or another topic don't see it. The
+  Links sheet asks where a link shows (this topic, or the whole group).
+  Existing links stay group-wide. Older devices get topic links after they
+  update (MEL-914).
 - On Android, notification taps look for the exact stored message first.
   Returning to a chat refreshes it while the chat list loads (MEL-911).
 - Outbox shows why a scheduled message needs review when it can identify
