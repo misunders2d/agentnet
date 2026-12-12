@@ -731,5 +731,19 @@ async function makeWorld() {
   }
 }
 
+// MEL-896: a requester's second device told "unconfirmed" by the host shows
+// that exact outcome (Comic and Office: "Couldn't confirm whether the agent
+// received the edit"), replacing the earlier "running", never "failed".
+{
+  const { e } = await fresh();
+  const T = "8".repeat(32), R = "9".repeat(32), id = (c) => c.repeat(32);
+  const row = (lid, sub, pay, from, fp) => ({ id: lid, lid, v: 3, control: true, conv: "c".repeat(64), from, fp, person: from === "host/desk" ? "H" : "P", kind: "message", sub, body: JSON.stringify(pay), ref: { id: T, fingerprint: PEER }, at: 1 });
+  const revision = row(R, wire.SubRevision, { rev: 1, text: "edited" }, "peer/desk", PEER);
+  const told = (lid, n, phase) => row(lid, wire.SubStatus, { state: "running", n, at: 1700000000, detail: "request-edit " + R + " " + phase }, "host/desk", "H".repeat(8));
+  const view = (rows) => e.controlsOn(rows, "P", (x) => x.person || "", () => "", () => false);
+  const v = view([revision, told(id("a"), 1, "running"), told(id("b"), 2, "unconfirmed")]);
+  check(v.edited && v.edit_execution === "unconfirmed", "second device shows the unconfirmed edit: " + JSON.stringify(v));
+}
+
 if (failed) process.exit(1);
 console.log("controls ok");

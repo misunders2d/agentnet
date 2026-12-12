@@ -2,7 +2,6 @@ package client
 
 import (
 	"encoding/json"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -206,7 +205,7 @@ func TestMEL894SupersededEditJobUntouched(t *testing.T) {
 }
 
 // wireOf is the phase tellStatus (headless.go) sends for an edit job, read
-// through the same predicates, as a v0.11.18 reader parses it; due says a
+// through the same predicates, as a receiving device parses it; due says a
 // status is still to be told.
 func (m *mel894) wireOf(job string) (phase string, send, due bool) {
 	m.t.Helper()
@@ -220,9 +219,9 @@ func (m *mel894) wireOf(job string) (phase string, send, due bool) {
 	if !send {
 		return "", false, due
 	}
-	id, phase := v0118ParseEditStatus(detail)
-	if id != rev {
-		m.t.Fatalf("v0.11.18 reads %q as the request's status", detail)
+	id, phase, known := parseEditStatus(detail)
+	if id != rev || !known {
+		m.t.Fatalf("%q is not read as the edit's status", detail)
 	}
 	return phase, true, due
 }
@@ -546,8 +545,8 @@ func TestMEL894ClaimSupersedesOlderCarriedEdit(t *testing.T) {
 	}
 	m.a.wakeParkedRequests()
 	m.claim(3, "Edit B")
-	// A's devices were told it was being sent: they are told its end, in a
-	// phase v0.11.18 routes to the edit, even if revision B never reaches them.
+	// A's devices were told it was being sent: they are told its end, even if
+	// revision B never reaches them.
 	if w, send, due := m.wireOf(a); !send || w != "failed" || !due {
 		t.Fatalf("retired carried edit A told as %q (send %t, due %t)", w, send, due)
 	}
@@ -631,34 +630,13 @@ func TestMEL894SupersededPhaseClearsEditOutcome(t *testing.T) {
 	}
 }
 
-// v0118ParseEditStatus is parseEditStatus as released in v0.11.18
-// (git show v0.11.18:internal/client/requestedit.go), verbatim. Its headless
-// projection takes a status whose id is "" as the request's own status.
-func v0118ParseEditStatus(detail string) (id, phase string) {
-	const prefix = "request-edit "
-	if !strings.HasPrefix(detail, prefix) {
-		return "", ""
-	}
-	id, phase, ok := strings.Cut(detail[len(prefix):], " ")
-	if !ok || !protocol.ValidID(id) {
-		return "", ""
-	}
-	switch phase {
-	case "queued", "running", "followup", "steered", "answered", "failed":
-		return id, phase
-	}
-	return "", ""
-}
-
-// v0118BrowserEditStatus is engine.mjs requestEditStatus as released in
-// v0.11.18 (git show v0.11.18:internal/ui/static/engine.mjs), verbatim; a
-// status it does not match is the request's own (execOn).
-var v0118BrowserEditStatus = regexp.MustCompile(`^request-edit ([0-9a-f]{32}) (queued|running|followup|steered|answered|failed)$`)
-
-// Every edit status this build tells is one a v0.11.18 reader routes to the
-// edit, never in place of the request's status; a superseded edit is not
-// told. The exact phase stays in the executing host's own view.
-func TestMEL894EditStatusOnWireReadableByV0118(t *testing.T) {
+// MEL-896: every edit status this build tells carries its exact phase, which
+// the requester's other devices read as the edit's status, never in place of
+// the request's own: an unconfirmed handover is told "unconfirmed" (shown as
+// "Couldn't confirm whether the agent received the edit"), no longer "failed"
+// for v0.11.18 readers, which are past their update grace. A superseded edit
+// is not told.
+func TestMEL894EditStatusOnWireIsExact(t *testing.T) {
 	id := protocol.NewID()
 	states := []string{stateAgentWaiting, statePending, stateAccepted, stateHeld, stateAwaiting, stateRunning, stateHelpersWaiting, stateCancelReq,
 		stateSteered, stateAnswered, stateNeedHuman, stateNotRun, stateJobFailed, stateCancelled, stateInterrupt, stateResolved, stateDeclined, stateNotDelivered, stateManual}
@@ -673,18 +651,47 @@ func TestMEL894EditStatusOnWireReadableByV0118(t *testing.T) {
 						}
 						continue
 					}
-					if got, _ := v0118ParseEditStatus(detail); !send || got != id {
-						t.Fatalf("%s handover=%t unconfirmed=%t: v0.11.18 reads %q (send %t) as the request's status", state, handover, unconfirmed, detail, send)
-					}
-					if m := v0118BrowserEditStatus.FindStringSubmatch(detail); m == nil || m[1] != id {
-						t.Fatalf("%s handover=%t unconfirmed=%t: a v0.11.18 browser reads %q as the request's status", state, handover, unconfirmed, detail)
+					got, phase, known := parseEditStatus(detail)
+					if !send || got != id || !known || phase != editStateWord(state, handover, unconfirmed, false) {
+						t.Fatalf("%s handover=%t unconfirmed=%t: told %q (send %t), read as %q %q %t", state, handover, unconfirmed, detail, send, got, phase, known)
 					}
 				}
 			}
 		}
 	}
-	// The host's own view keeps the exact phase.
-	if editStateWord(stateNeedHuman, true, true, false) != "unconfirmed" {
-		t.Fatal("local view lost the unconfirmed phase")
+	if detail, _ := editWireDetail(id, stateNeedHuman, true, true, false); detail != editStatusDetail(id, "unconfirmed") {
+		t.Fatalf("an unconfirmed handover is told %q", detail)
+	}
+}
+
+// MEL-896: a requester's second device resolves the host's "unconfirmed"
+// status into the edit's outcome (Controls.EditExecution, which the Comic
+// and Office skins show as "Couldn't confirm whether the agent received the
+// edit"), replacing the earlier "running", and never as "failed".
+func TestMEL894SecondDeviceSeesUnconfirmedEdit(t *testing.T) {
+	ref := ControlRef{ID: protocol.NewID(), Fingerprint: "fp"}
+	revA := protocol.NewID()
+	rev, _ := json.Marshal(envelope.Revision{Rev: 1, Text: "Edit A"})
+	told := func(n int64, state string, handover, unconfirmed bool) controlRow {
+		detail, send := editWireDetail(revA, state, handover, unconfirmed, false)
+		if !send {
+			t.Fatal("edit status not told")
+		}
+		body, _ := json.Marshal(envelope.Status{State: "running", N: n, Detail: detail})
+		return controlRow{id: protocol.NewID(), sub: envelope.SubStatus, author: "bob/laptop", authorFP: "host", refID: ref.ID, refFP: ref.Fingerprint, body: string(body)}
+	}
+	auth := func(controlRow, ControlRef) (string, string, bool, bool, bool) {
+		return "alice", "alice", false, true, true
+	}
+	revision := controlRow{id: revA, sub: envelope.SubRevision, author: "alice", authorFP: "fp", refID: ref.ID, refFP: ref.Fingerprint, body: string(rev)}
+	view := func(rows ...controlRow) string { return resolveControls(rows, auth)[ref].EditExecution }
+	if got := view(revision, told(1, stateRunning, true, false)); got != "running" {
+		t.Fatalf("fixture: %q", got)
+	}
+	if got := view(revision, told(1, stateRunning, true, false), told(2, stateNeedHuman, true, true)); got != "unconfirmed" {
+		t.Fatalf("second device shows the unconfirmed handover as %q", got)
+	}
+	if got := view(told(2, stateNeedHuman, true, true), revision, told(1, stateRunning, true, false)); got != "unconfirmed" {
+		t.Fatalf("out of order: %q", got)
 	}
 }
