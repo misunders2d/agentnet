@@ -831,8 +831,18 @@ func (h *Hub) runAttachmentDrive(ctx context.Context) {
 			continue
 		}
 		passGrant := d.grant
-		d.progress = drivecontract.RelayMigration{Running: true}
-		err = h.store.db.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(b.size),0) FROM relay_drive_blobs d JOIN blobs b ON b.id=d.blob_id WHERE d.state='pending' OR (d.state='remote' AND d.local_present=1)`).Scan(&d.progress.TotalFiles, &d.progress.TotalBytes)
+		var totalFiles, totalBytes int64
+		err = h.store.db.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(b.size),0) FROM relay_drive_blobs d JOIN blobs b ON b.id=d.blob_id WHERE d.state='pending' OR (d.state='remote' AND d.local_present=1)`).Scan(&totalFiles, &totalBytes)
+		if err == nil && totalFiles == 0 {
+			var failed int
+			if e := h.store.db.QueryRowContext(ctx, `SELECT count(*) FROM relay_drive_blobs WHERE state='failed'`).Scan(&failed); e == nil && failed == 0 && d.state != "connected" {
+				d.state, d.notice = "connected", ""
+				h.setDriveAlert("")
+			}
+			d.mu.Unlock()
+			continue
+		}
+		d.progress = drivecontract.RelayMigration{Running: true, TotalFiles: totalFiles, TotalBytes: totalBytes}
 		d.mu.Unlock()
 		if err == nil {
 			err = h.copyAttachmentQueue(ctx, passGrant)
