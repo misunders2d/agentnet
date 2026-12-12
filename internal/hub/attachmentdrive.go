@@ -835,9 +835,17 @@ func (h *Hub) runAttachmentDrive(ctx context.Context) {
 		err = h.store.db.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(b.size),0) FROM relay_drive_blobs d JOIN blobs b ON b.id=d.blob_id WHERE d.state='pending' OR (d.state='remote' AND d.local_present=1)`).Scan(&totalFiles, &totalBytes)
 		if err == nil && totalFiles == 0 {
 			var failed int
-			if e := h.store.db.QueryRowContext(ctx, `SELECT count(*) FROM relay_drive_blobs WHERE state='failed'`).Scan(&failed); e == nil && failed == 0 && d.state != "connected" {
-				d.state, d.notice = "connected", ""
-				h.setDriveAlert("")
+			if e := h.store.db.QueryRowContext(ctx, `SELECT count(*) FROM relay_drive_blobs WHERE state='failed'`).Scan(&failed); e == nil {
+				if failed > 0 {
+					d.state = "offline"
+					if d.notice == "" {
+						d.notice = "Some attachment transfers remain paused. Local ciphertext is retained; check Drive, then confirm Move existing to retry."
+					}
+					h.setDriveAlert("paused")
+				} else {
+					d.state, d.notice = "connected", ""
+					h.setDriveAlert("")
+				}
 			}
 			d.mu.Unlock()
 			continue
