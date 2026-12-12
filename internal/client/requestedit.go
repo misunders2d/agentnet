@@ -330,23 +330,18 @@ func editStateWord(state string, handover, unconfirmed, superseded bool) string 
 
 func editStatusDetail(id, phase string) string { return "request-edit " + id + " " + phase }
 
-// editWireDetail is the edit status told to the requester's devices. Released
-// readers (v0.11.18 and older) route only the six phases they know to the
-// edit; any other phase becomes the request's own status, replacing its
-// detail. So the wire carries those six alone: an unconfirmed handover is
-// told as "failed", as those releases did, and its exact wording stays in
-// this device's own view (projectLocalEditStatuses). An edit superseded
+// editWireDetail is the edit status told to the requester's devices: the
+// exact phase, "unconfirmed" included (MEL-896), so every own device shows
+// "Couldn't confirm whether the agent received the edit" rather than
+// overstating a failure. v0.11.18 readers, which knew only six phases, are
+// past their update grace (MEL-894 shipped in v0.11.19). An edit superseded
 // while queued (silent) is told nothing, as releases did; one retired after
 // it was told as being sent is told "failed" (its state is not_run).
 func editWireDetail(id, state string, handover, unconfirmed, silent bool) (detail string, send bool) {
 	if silent {
 		return "", false
 	}
-	phase := editStateWord(state, handover, unconfirmed, false)
-	if phase == "unconfirmed" {
-		phase = "failed"
-	}
-	return editStatusDetail(id, phase), true
+	return editStatusDetail(id, editStateWord(state, handover, unconfirmed, false)), true
 }
 
 // parseEditStatus reads an edit's status. known is false for a phase newer

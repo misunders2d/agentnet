@@ -514,6 +514,9 @@ func (a *Agent) sendExternalParticipation(ctx context.Context, root protocol.Con
 	if err != nil {
 		return ConvSent{}, err
 	}
+	if err = a.allowOwnRoomSession(info.Conv, binding); err != nil { // MEL-744
+		return ConvSent{}, err
+	}
 	if root.Kind != protocol.ConvKindGroup && (!externalDM(root) || out.selfJob) {
 		return ConvSent{}, errors.New("external participation is a two-person DM scoped path")
 	}

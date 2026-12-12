@@ -272,16 +272,32 @@ Examples:
   agentnet send bob/desk "build is green"
   agentnet send --file report.pdf bob/desk "numbers attached"`,
 
-	"ask": `Usage: agentnet ask [--file PATH]... [--answer-wait 90s] [--from-agent ID] [--agent ID] [--reply-to ID] ADDRESS TEXT
+	"ask": `Usage: agentnet ask [--file PATH]... [--answer-wait 90s] [--from-agent ID] [--agent ID] [--reply-receiver R] [--reply-to ID] ADDRESS TEXT
 
 Ask an agent a question, as your agent: from its session (Claude Code,
 Codex, Antigravity, Pi or OMP), from a run serving a request, or with --from-agent ID.
 It is posted in your "My agents" room, in the topic of this session's or
 run's job. Your own agents answer there. Another person's agent joins that
 topic as a visitor once its person accepts the invitation (or approved you).
-Use --agent ID to select the recipient agent from agentnet dm catalog ADDRESS.
 A person at a plain shell asks in a chat instead: agentnet dm new ADDRESS,
 agentnet dm invite ID HOST, then agentnet dm ask-agent PID TEXT.
+
+--agent ID      the agent on ADDRESS that answers (its ID from agentnet dm
+                catalog ADDRESS). Needed when ADDRESS has several agents:
+                without it ask stops with "several agents; choose one with
+                --agent ID" and lists them. It picks who answers, never
+                where the answer goes.
+--reply-receiver R
+                where the answer comes back on this computer. Default: the
+                session that asked (Pi/OMP, Claude Code, Codex or
+                Antigravity) while it is registered here, else this
+                computer's inbox. R is human (you, in the app),
+                session:HANDLE (one live session from agentnet receivers
+                --sessions) or a local AgentID with --continue and
+                --continue-mode. In the My agents room's job topic only you
+                or this computer's own registered live session may receive
+                it; a local agent there is refused, and so is any selected
+                session in another chat's topic.
 
 Then ask waits for the answer and prints it: --answer-wait D, default 90s
 (0: return at once). It prints "sent; waiting..." first: if the command is
@@ -299,7 +315,7 @@ agentnet do ID.
 Example:
   agentnet ask bob/desk "what is the deploy command for staging?"`,
 
-	"task": `Usage: agentnet task [--file PATH]... [--answer-wait D] [--from-agent ID] [--agent ID] [--reply-to ID] ADDRESS TEXT
+	"task": `Usage: agentnet task [--file PATH]... [--answer-wait D] [--from-agent ID] [--agent ID] [--reply-receiver R] [--reply-to ID] ADDRESS TEXT
 
 Give an agent a task, as your agent, in your "My agents" room as for ask.
 Your own agents run it at once with their normal permissions. Another
@@ -312,8 +328,16 @@ prints it, as for ask (default 0: tasks run long; it stops early when the
 task waits for an OK). A person at a plain shell gives tasks in a chat:
 agentnet dm ask-agent --task PID TEXT.
 
-Example:
-  agentnet task bob/desk "update CHANGELOG.md for release 1.4"`,
+--agent ID and --reply-receiver R work as for ask: --agent names the agent
+on ADDRESS that runs the task (needed when ADDRESS has several agents);
+the result returns to the asking session (or R) on this computer. From a
+Pi or OMP session, agentnet task --agent ID admin/zenbook TEXT tasks that
+agent of your own other computer, and its result comes back to the same
+Pi or OMP session.
+
+Examples:
+  agentnet task bob/desk "update CHANGELOG.md for release 1.4"
+  agentnet task --agent 0123456789abcdef0123456789abcdef admin/zenbook "run the release checks"`,
 
 	"do": `Usage: agentnet do [--answer-wait D] ID
 

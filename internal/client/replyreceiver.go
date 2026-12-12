@@ -83,6 +83,7 @@ type replyBinding struct {
 	handoff  *closedHandoffState
 	setup    *outCopy
 	remote   *receiverRemoteState
+	ownRoom  func(dbq, envelope.Inner) (bool, error) // MEL-744 (allowOwnRoomSession)
 }
 type boundOutgoing struct {
 	binding     *replyBinding
