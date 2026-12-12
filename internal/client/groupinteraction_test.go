@@ -955,7 +955,7 @@ func TestGroupInteractionNamedMemberAndVisitor(t *testing.T) {
 		t.Fatal("other member request leaked unselected context")
 	}
 	const memberLink = "https://example.com/GROUP_MEMBER_REFERENCE"
-	if _, err = w.alice.SetConversationResources(tctx(t), packet.State.Conv, []protocol.ResourceLink{{Name: "Member-only reference", URL: memberLink}}, 0, ""); err != nil {
+	if _, err = w.alice.SetConversationResources(tctx(t), packet.State.Conv, "", []protocol.ResourceLink{{Name: "Member-only reference", URL: memberLink}}, 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	v, err := w.alice.InviteNamedAgent(tctx(t), packet.State.Conv, host.Address, visitor.ID, []string{sent.LID}, nil, "visitor scope")

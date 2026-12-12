@@ -31,6 +31,9 @@ export const CapRequestSteer = "flw2";
 export const CapTopicOrganization = "org1";
 export const CapSharedTopicTitle = "ttl1";
 export const CapConversationResources = "res1";
+// res2 (protocol.CapTopicResources) also reads topic-scoped links (MEL-914);
+// it takes res1's advertised slot and implies res1, as tss2 does tss1.
+export const CapTopicResources = "res2";
 export const CapTopicContext = "tpc1";
 export const CapGuestAgent = "gpa1"; // includes tpc1, with exact parent-derived transient agents
 export const CapTopicParticipation = "tps1"; // explicit ongoing topic scope, never implied by rm1
@@ -720,18 +723,21 @@ export const conversationResources=e=>!!e&&e.action==="resources";
 export function parseResourceLinks(links) {
  if(!Array.isArray(links))throw Error("resources must be an array");
  const result=links.map(link=>{
-  const v=strict(link,"resource link",{name:"string",url:"string"});
+  const v=strict(link,"resource link",{name:"string",url:"string",topic:"string"});
+  if(Object.hasOwn(v,"topic")&&(typeof v.topic!=="string"||v.topic!==""&&!validID(v.topic)))throw Error("resource topic must be an exact topic id");
   const trim=s=>s.replace(/^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu,"");
   if(typeof v.name!=="string"||!v.name||v.name!==trim(v.name)||/[\p{Cc}\uD800-\uDFFF]/u.test(v.name)||typeof v.url!=="string"||!v.url||v.url!==trim(v.url)||/[\p{Cc}\uD800-\uDFFF]/u.test(v.url))throw Error("invalid resource name or URL");
   let url;try{url=new URL(v.url);}catch{throw Error("invalid resource URL");}
   if(!/^https?:$/.test(url.protocol)||!url.hostname||url.username||url.password||!/^https?:\/\/[^/?#\\@]+(?:[/?#]|$)/i.test(v.url))throw Error("resource URL must be absolute HTTP(S) without credentials");
   if(/%(?![0-9a-f]{2})/i.test(v.url.split(/[?#]/,1)[0])||/%(?![0-9a-f]{2})/i.test(url.hash))throw Error("invalid resource URL escape");
-  return {name:v.name,url:v.url};
+  return {name:v.name,url:v.url,...(v.topic?{topic:v.topic}:{})};
  });
  if(utf8.encode(resourceLinksJSON(result)).length>65536)throw Error("resources exceed 64 KiB");
  return result;
 }
-export const resourceLinksJSON=links=>'['+links.map(v=>'{"name":'+goString(v.name)+',"url":'+goString(v.url)+'}').join(',')+']';
+export const resourceLinksJSON=links=>'['+links.map(v=>'{"name":'+goString(v.name)+',"url":'+goString(v.url)+(v.topic?',"topic":'+goString(v.topic):'')+'}').join(',')+']';
+// A register holding a topic-scoped link: only res2 readers parse it.
+export const scopedResources=e=>conversationResources(e)&&Array.isArray(e.resources)&&e.resources.some(v=>!!v?.topic);
 export function normalizeSharedTopicTitle(s) {return [...s.replace(/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu,"").replace(/[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/gu," ").replace(/^ +| +$/g,"")].slice(0,120).join("").replace(/ +$/g,"");}
 export function topicEventJSON(e) {
  return '{"action":'+goString(e.action)+(e.title!==undefined?',"title":'+goString(e.title):'')+(e.resources!==undefined?',"resources":'+resourceLinksJSON(e.resources):'')+(e.rev?',"rev":'+goInt(e.rev,'rev'):'')+(e.seen?.length?',"seen":['+e.seen.map(goString).join(',')+']':'')+(e.moves?.length?',"moves":['+e.moves.map(m=>'{"lid":'+goString(m.lid)+',"author":'+goString(m.author)+',"hash":'+goString(m.hash)+(m.topic?',"topic":'+goString(m.topic):'')+'}').join(',')+']':'')+(e.merge?',"merge":'+goString(e.merge):'')+(e.request?',"request":'+topicRequestJSON(e.request):'')+'}';
@@ -2120,7 +2126,7 @@ export async function verifyCaps(c, signKey) {
 // capsReads is protocol.CapsRecord.Reads: a record lists name, or rm1 when
 // rm1 implies it.
 export const RoomImplies = [CapExternalParticipation, CapAgentIdentity, CapHumanParticipation, CapAgentReaction, CapProgress, CapGroup, CapReplyReceiver, CapConvClear];
-export const capsReads = (c, name) => (c.caps || []).includes(name) || name===CapReadSync&&(c.caps||[]).includes(CapReadSyncV2) || name===CapTopicStateSync&&(c.caps||[]).includes(CapTopicStateSyncV2) || name===CapTopicContext&&(c.caps||[]).includes(CapGuestAgent) || name===CapRequestFollowup&&(c.caps||[]).includes(CapRequestSteer) || name===CapModelSync&&(c.caps||[]).includes(CapModelSyncV2) || name===CapReminderSync&&((c.caps||[]).includes(CapReminderSyncV2)||(c.caps||[]).includes(CapReminderSyncV3)) || name===CapReminderSyncV2&&(c.caps||[]).includes(CapReminderSyncV3) || name===CapGroupInvitationControl&&(c.caps||[]).includes(CapGroupInvitationManage) || (c.caps || []).includes(CapRoom) && RoomImplies.includes(name);
+export const capsReads = (c, name) => (c.caps || []).includes(name) || name===CapConversationResources&&(c.caps||[]).includes(CapTopicResources) || name===CapReadSync&&(c.caps||[]).includes(CapReadSyncV2) || name===CapTopicStateSync&&(c.caps||[]).includes(CapTopicStateSyncV2) || name===CapTopicContext&&(c.caps||[]).includes(CapGuestAgent) || name===CapRequestFollowup&&(c.caps||[]).includes(CapRequestSteer) || name===CapModelSync&&(c.caps||[]).includes(CapModelSyncV2) || name===CapReminderSync&&((c.caps||[]).includes(CapReminderSyncV2)||(c.caps||[]).includes(CapReminderSyncV3)) || name===CapReminderSyncV2&&(c.caps||[]).includes(CapReminderSyncV3) || name===CapGroupInvitationControl&&(c.caps||[]).includes(CapGroupInvitationManage) || (c.caps || []).includes(CapRoom) && RoomImplies.includes(name);
 
 // profileSupports is protocol.Profile.Supports for a profile as the relay
 // sends it ({person, sessions, live, caps}): there are sessions, and each

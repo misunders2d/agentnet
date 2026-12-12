@@ -20,6 +20,34 @@ Counterpart:
 | Catch-up notification burst (Bug C) | Banners and unread counts still update immediately | At most 1 sound per `showDueAlerts` pass, 10 s burst / 60 s per-chat sound cooldown; Android silent flag unit-tested on JVM (not run on physical Android device) | `TestAlerts*`, `TestNativeAlert*`, `ActivityBadgeTagTest` |
 | Read-status failure toast (Bug B) | Duplicate `"Read status not confirmed"` toasts suppressed; superseded `loadOpen` does not falsely report confirmed | Reopening chat retries cleanly | `store.ts`, UI tests |
 
+## MEL-914 Topic-scoped group links — unreleased, December 12, 2026
+
+A link added in a topic used to show in every topic and in Main, and went
+into every topic's agent prompt. Now each link is group-wide (every legacy
+link, shown in Main and every topic) or belongs to one exact topic id.
+
+| Control | Behaviour | Evidence |
+|---|---|---|
+| Header **Links** in Main | Sheet "Group links" lists group-wide links only. **Edit links** says "These links show in Main and every topic of the group."; no scope choice | `TestTopicLinksRendered` |
+| Header **Links** in a topic | Sheet "Links" has two lists, **This topic** and **Whole group**; another topic's links never show | same; topic B shows no topic-A link |
+| **Show these links in** radios (this topic only / whole group) | Shown when editing inside a topic; this topic is the default. Choosing one loads that scope's links. Locked while the draft has changes ("Save or cancel this edit to change where links show.") | same |
+| **Save topic links** / **Save group links** | Sends only that scope (`topic` set or absent); the sheet closes at once and the list refetches. Stale `rev` keeps the draft and shows the refusal, as before | same: 40–67 ms from tap to closed sheet in Comic and Office, desktop 1280 px and phone 390 px |
+
+Counterpart: Slack channel bookmarks are per channel (our group-wide scope);
+Telegram forum topics keep pinned messages per topic, so a topic's
+references stay in that topic. Both are observed product behaviour; their
+source was not re-inspected for this change. Adaptation: one existing
+register keeps every link, each with an optional `topic`; an edit replaces
+one scope on the host, so a skin unaware of scopes (Classic, Zoom until
+updated) edits group-wide links only and cannot drop or widen topic links.
+Older readers: `res2` takes `res1`'s capability slot and implies it; a
+register holding a topic link waits for `res2` (custody), never quarantined
+by the older strict decoder, and delivers after the update
+(`TestConversationResourcesTopicScopeOldReaderWaits`,
+`TestBrowserTopicConversationResources`). Limit: a link on a topic later
+merged into another stays keyed to the merged-away topic id and no longer
+shows; it remains in the register.
+
 ## SVG, CSV and PDF attachments open in the app (owner decision, 2026-12-01)
 
 Sergey: SVG, CSV and PDF open inside the app, like Slack's file viewer;
