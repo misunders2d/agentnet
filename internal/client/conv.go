@@ -748,17 +748,16 @@ func (a *Agent) SentCopies(lid string) ([]ConvCopy, error) {
 
 // outCopy is one device's copy being stored.
 type outCopy struct {
-	sharedTitleCap, resourcesCap bool
-	topicResourcesCap            bool // res2: the register holds a topic-scoped link (MEL-914)
-	env                          envelope.Envelope
-	in                           envelope.Inner
-	state                        string
-	live                         bool // fresh post-snapshot mirror, never cold bootstrap
-	why                          string
-	required                     string
-	recipientFP                  string // exact sealed ordinary group recipient; never inferred on retry
-	groupAdmission               string // ordinary: original own admission; history: frozen receiver grant epoch
-	mentionCap, organizationCap  bool   // explicit v27 retained reader extensions
+	sharedTitleCap, resourcesCap, topicResourcesCap bool // topicResourcesCap: res2, a topic-scoped link (MEL-914)
+	env                                             envelope.Envelope
+	in                                              envelope.Inner
+	state                                           string
+	live                                            bool // fresh post-snapshot mirror, never cold bootstrap
+	why                                             string
+	required                                        string
+	recipientFP                                     string // exact sealed ordinary group recipient; never inferred on retry
+	groupAdmission                                  string // ordinary: original own admission; history: frozen receiver grant epoch
+	mentionCap, organizationCap                     bool   // explicit v27 retained reader extensions
 }
 
 // SendConv sends m in conversation conv: one copy to each current device of
