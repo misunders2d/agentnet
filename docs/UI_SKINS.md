@@ -1123,6 +1123,12 @@ types are the Go structs in `internal/ui/*.go`, generated into
   to open from that click; `move` and `disconnect` need `confirm:true`, and
   disconnect is refused while `remote_only_files` is above 0. A read never
   starts consent. 404 means this relay or platform does not offer it.
+  Offer Reconnect whenever the relay is configured, healthy included, and as
+  the warning action when `state` is needs_reconnect (the saved login died).
+  Keep an open consent link across background reads until `consent_pending`
+  turns false (older relays omit it). `storage_full` is a full Drive;
+  `drive_space` is Google's own quota for the account. Members see one line
+  and, when the Drive needs attention, whom to ask (an admin).
 - Messaging: DM/group messages carry `delivery`, `sent_at`, and `quote`;
   device-thread messages carry `sent_at` and `quote`. Use `delivery` for
   delivery ticks: each other person's best device copy, then the least

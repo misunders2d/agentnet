@@ -5,14 +5,14 @@ const source = fs.readFileSync(path.join(__dirname, '../web/src/features/RelayAt
 const compiled = web('esbuild').transformSync(source, { loader: 'ts', format: 'cjs', target: 'es2022' });
 const mod = { exports: {} };
 new Function('module', 'exports', compiled.code)(mod, mod.exports);
-const { readRelayStorage, canUseStorageAction, googleConsentURL, storageBytes } = mod.exports;
+const { readRelayStorage, canUseStorageAction, googleConsentURL, storageBytes, storageTitle, storageMemberLine, storageBroken, migrationCounts, disconnectReason } = mod.exports;
 const base = () => ({ can_admin: true, configured: true, connected: true, state: 'connected', local: { files: 4, bytes: 1024 }, remote: { files: 2, bytes: 512 }, pending: { files: 2, bytes: 512 }, remote_only_files: 0, migration: { running: false, files: 0, bytes: 0, total_files: 0, total_bytes: 0 } });
 for (const state of ['local', 'not_configured', 'connected', 'migrating', 'needs_reconnect', 'offline']) assert.equal(readRelayStorage({ ...base(), state }).state, state);
 const status = readRelayStorage(base());
 assert.equal(canUseStorageAction(status, 'move'), true);
 assert.equal(canUseStorageAction(status, 'disconnect'), false);
 assert.equal(canUseStorageAction({ ...status, remote: { files: 0, bytes: 0 } }, 'disconnect'), true);
-assert.equal(canUseStorageAction(status, 'connect'), false);
+assert.equal(canUseStorageAction(status, 'connect'), true, 'MEL-893: Reconnect stays available while Drive is healthy');
 assert.equal(canUseStorageAction({ ...status, remote_only_files: 1 }, 'disconnect'), false);
 assert.equal(canUseStorageAction({ ...status, migration: { ...status.migration, running: true } }, 'disconnect'), false);
 assert.equal(canUseStorageAction({ ...status, migration: { ...status.migration, running: true } }, 'move'), false);
@@ -37,4 +37,26 @@ assert.deepEqual([member.local, member.remote, member.pending], Array.from({ len
 assert.equal(member.remote_only_files, 0);
 assert.deepEqual(member.migration, { running: false, files: 0, bytes: 0, total_files: 0, total_bytes: 0 });
 assert.equal(storageBytes(1024), '1 KiB'); assert.equal(storageBytes(0), '0 B');
-console.log('Relay storage model PASS: exact states/counts, admin-only mutations, remote-only/migration guards, safe external consent, no member account/credential disclosure');
+// MEL-892/893: optional fields from newer relays, plain headlines, member lines.
+const full = readRelayStorage({ ...base(), state: 'offline', storage_full: true, consent_pending: false, drive_space: { used: 1024, limit: 4096 }, migration: { running: false, files: 2, bytes: 2, total_files: 1, total_bytes: 1, finished_at: 1700000000000 } });
+assert.equal(full.storage_full, true); assert.equal(full.consent_pending, false); assert.deepEqual(full.drive_space, { used: 1024, limit: 4096 }); assert.equal(full.migration.finished_at, 1700000000000);
+assert.equal(readRelayStorage({ ...base(), drive_space: { used: 5 } }).drive_space.limit, 0, 'no stated limit');
+assert.equal(readRelayStorage(base()).consent_pending, undefined, 'an older relay does not say');
+for (const malformed of [{ ...base(), drive_space: { used: -1, limit: 1 } }, { ...base(), drive_space: 'x' }, { ...base(), migration: { ...base().migration, finished_at: -1 } }]) assert.throws(() => readRelayStorage(malformed));
+const strippedMember = readRelayStorage({ ...base(), can_admin: false, consent_pending: true, drive_space: { used: 1, limit: 2 } });
+assert.equal(strippedMember.consent_pending, undefined); assert.equal(strippedMember.drive_space, undefined);
+assert.equal(storageTitle(full, false), 'Google Drive is full');
+assert.equal(storageTitle({ ...status, state: 'offline' }, false), 'Google Drive is unavailable');
+assert.equal(storageTitle({ ...status, state: 'needs_reconnect' }, false), 'Google Drive login expired');
+assert.equal(storageTitle({ ...status, connected: false, state: 'local' }, false), 'Attachments stored on this relay');
+assert.equal(storageTitle(status, true), 'Complete the Google connection');
+for (const s of [{ ...status, state: 'needs_reconnect' }, { ...status, state: 'offline' }, full]) { assert.equal(storageBroken(s), true); assert.match(storageMemberLine(s), /Ask a workspace admin/); }
+for (const s of [status, { ...status, state: 'migrating' }, { ...status, connected: false, state: 'local' }, { ...status, connected: false, configured: false, state: 'not_configured' }]) { assert.equal(storageBroken(s), false); assert.doesNotMatch(storageMemberLine(s), /admin/); }
+const counts = migrationCounts(full.migration);
+assert.deepEqual([counts.totalFiles, counts.totalBytes, counts.value <= counts.max], [2, 2, true], 'never "2 files of 1"');
+assert.equal(migrationCounts({ running: true, files: 0, bytes: 0, total_files: 0, total_bytes: 0 }).max, 1);
+assert.equal(disconnectReason({ ...status, remote: { files: 0, bytes: 0 } }), '', 'safe disconnect needs no reason');
+assert.match(disconnectReason(status), /retained in Drive/);
+assert.match(disconnectReason({ ...status, remote_only_files: 1 }), /only relay copy in Drive/);
+assert.match(disconnectReason({ ...status, migration: { ...status.migration, running: true } }), /being moved/);
+console.log('Relay storage model PASS: exact states/counts, admin-only mutations, healthy Reconnect, remote-only/migration guards, safe external consent, no member account/credential disclosure; newer-relay fields, plain headlines, member ask-an-admin lines, capped progress, one-line disconnect reasons');

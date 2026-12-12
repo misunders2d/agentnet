@@ -15,8 +15,15 @@ export interface RelayStorageStatus {
   remote: RelayStorageAmount;
   pending: RelayStorageAmount;
   remote_only_files: number;
-  migration: { running: boolean; files: number; bytes: number; total_files: number; total_bytes: number };
+  migration: { running: boolean; files: number; bytes: number; total_files: number; total_bytes: number; finished_at?: number };
   consent_url?: string;
+  /** Google refused an upload because the Drive is full (state stays offline). */
+  storage_full?: boolean;
+  /** Admin only: whether a Google consent an admin started is still open.
+   *  Absent from older relays. */
+  consent_pending?: boolean;
+  /** Admin only: Google's quota for the connected account; limit 0 = none stated. */
+  drive_space?: { used: number; limit: number };
 }
 
 const states: RelayStorageState[] = ["local", "not_configured", "connected", "migrating", "needs_reconnect", "offline"];
@@ -55,6 +62,7 @@ export function readRelayStorage(value: unknown, consent = false): RelayStorageS
     local: amount(v.local), remote: amount(v.remote), pending: amount(v.pending), remote_only_files: count(v.remote_only_files),
     migration: { running: migration.running, files: count(migration.files), bytes: count(migration.bytes), total_files: count(migration.total_files), total_bytes: count(migration.total_bytes) },
   };
+  if (v.storage_full === true) status.storage_full = true;
   // Drop private operator details even if an older relay includes them for a
   // non-admin. Never retain arbitrary response properties or credentials.
   if (status.can_admin) {
@@ -66,6 +74,12 @@ export function readRelayStorage(value: unknown, consent = false): RelayStorageS
     if (v.folder) {
       const folder = record(v.folder);
       status.folder = { id: typeof folder.id === "string" ? folder.id : "", name: typeof folder.name === "string" ? folder.name : "" };
+    }
+    if (migration.finished_at !== undefined) status.migration.finished_at = count(migration.finished_at);
+    if (typeof v.consent_pending === "boolean") status.consent_pending = v.consent_pending;
+    if (v.drive_space) {
+      const space = record(v.drive_space);
+      status.drive_space = { used: count(space.used), limit: space.limit === undefined ? 0 : count(space.limit) };
     }
     if (consent && v.consent_url) {
       status.consent_url = googleConsentURL(v.consent_url);
@@ -83,7 +97,9 @@ export function readRelayStorage(value: unknown, consent = false): RelayStorageS
 
 export function canUseStorageAction(status: RelayStorageStatus, action: RelayStorageAction): boolean {
   if (!status.can_admin) return false;
-  if (action === "connect") return status.configured && (!status.connected || status.state === "needs_reconnect");
+  // Reconnect stays available while healthy too (MEL-893): the relay refuses
+  // a different account while Drive attachments exist.
+  if (action === "connect") return status.configured;
   if (status.migration.running || status.state === "migrating") return false;
   if (action === "move") return status.configured && status.connected && (status.state === "connected" || status.state === "offline") && status.local.files > 0;
   return status.connected && status.remote_only_files === 0 && status.remote.files === 0;
@@ -97,14 +113,61 @@ export function storageBytes(n: number): string {
   return n.toLocaleString(undefined, { maximumFractionDigits: index ? 1 : 0 }) + " " + units[index];
 }
 
+/** broken: the relay's Drive needs someone to act (members ask an admin). */
+export function storageBroken(status: RelayStorageStatus): boolean {
+  return status.connected && (status.state === "needs_reconnect" || status.state === "offline");
+}
+
+/** An admin's one plain headline for the current state. */
 export function storageTitle(status: RelayStorageStatus, connecting: boolean): string {
   if (connecting) return "Complete the Google connection";
   switch (status.state) {
     case "not_configured": return "Google Drive needs operator setup";
     case "connected": return "Google Drive connected";
-    case "migrating": return "Moving existing attachments";
-    case "needs_reconnect": return "Google Drive needs reconnection";
-    case "offline": return "Google Drive is unavailable";
+    case "migrating": return "Moving attachments to Google Drive";
+    case "needs_reconnect": return "Google Drive login expired";
+    case "offline": return status.storage_full ? "Google Drive is full" : "Google Drive is unavailable";
     default: return "Attachments stored on this relay";
   }
+}
+
+/** The admin's one plain line under the headline. */
+export function storageLine(status: RelayStorageStatus): string {
+  switch (status.state) {
+    case "not_configured": return "The relay operator needs to set up Google access before an admin can connect Drive.";
+    case "needs_reconnect": return "Google no longer accepts this relay’s login. Reconnect the same Google account: until then, files kept only in Drive can’t be opened, and new attachments stay on the relay.";
+    case "offline": return status.storage_full
+      ? "New attachments stay on the relay. Free space in this Google Drive, then retry moving."
+      : "Transfers retry by themselves. Each local copy stays until its Drive copy is verified.";
+    case "migrating": return "Each local copy is removed only after its Drive copy is verified. Interrupted moves resume.";
+    case "connected": return "New attachments go to this relay’s Google Drive, still end-to-end encrypted.";
+    default: return "Attachments stay end-to-end encrypted. Connecting Google Drive never shares readable files with Google.";
+  }
+}
+
+/** A member's one line; a broken Drive says whom to ask. */
+export function storageMemberLine(status: RelayStorageStatus): string {
+  if (status.state === "needs_reconnect" && status.connected) return "This workspace’s Google Drive needs reconnecting, so files kept there may not open. Ask a workspace admin.";
+  if (status.state === "offline" && status.connected) return status.storage_full
+    ? "This workspace’s Google Drive is full. Attachments still send. Ask a workspace admin to free space."
+    : "This workspace’s Google Drive is unavailable, so some files may not open. Ask a workspace admin if it lasts.";
+  if (status.connected) return "Attachments are kept in this workspace’s Google Drive, end-to-end encrypted.";
+  return "Attachments are kept on this workspace’s server, end-to-end encrypted.";
+}
+
+/** Progress counts never show more done than total ("2 files of 1"), even
+ *  from a relay that counted arrivals after the pass began. */
+export function migrationCounts(m: RelayStorageStatus["migration"]) {
+  const totalFiles = Math.max(m.total_files, m.files), totalBytes = Math.max(m.total_bytes, m.bytes);
+  const max = totalBytes || totalFiles || 1;
+  return { totalFiles, totalBytes, max, value: Math.min(totalBytes ? m.bytes : m.files, max) };
+}
+
+/** Why Disconnect is unavailable, in one line, or "" when it is safe. */
+export function disconnectReason(status: RelayStorageStatus): string {
+  if (!status.connected) return "";
+  if (status.migration.running || status.state === "migrating") return "Disconnect is unavailable while attachments are being moved.";
+  if (status.remote_only_files > 0) return `Disconnect is unavailable: ${storageFiles(status.remote_only_files)} ${status.remote_only_files === 1 ? "has its" : "have their"} only relay copy in Drive. Keep the account connected so ${status.remote_only_files === 1 ? "it stays" : "they stay"} accessible.`;
+  if (status.remote.files > 0) return `Disconnect is unavailable: ${storageFiles(status.remote.files)} retained in Drive still need this account for access or cleanup, even when local copies exist.`;
+  return "";
 }

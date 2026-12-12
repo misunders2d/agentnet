@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/misunders2d/agentnet/internal/gdrive"
 )
@@ -25,7 +26,8 @@ type attachmentRangeReader struct {
 	next                      int
 	body                      io.ReadCloser
 	closed                    bool
-	failed                    func(error) // logs a provider read failure
+	failed                    func(error)           // logs a provider read failure
+	rejected                  func(since time.Time) // Google rejected the access token of a read started at since
 }
 type attachmentByteRange struct{ start, length int64 }
 
@@ -57,8 +59,12 @@ func (r *attachmentRangeReader) Read(p []byte) (int, error) {
 			end = part.start + part.length - 1
 			r.next++
 		}
+		start := time.Now()
 		body, err := r.download.Range(r.ctx, r.position, end)
 		if err != nil {
+			if errors.Is(err, gdrive.ErrConsent) && r.rejected != nil {
+				r.rejected(start) // checks the login now; this response has already failed
+			}
 			if r.failed != nil {
 				r.failed(err)
 			}

@@ -77,6 +77,75 @@ function contrast(a, b) {
 // queued requests ("Failed to fetch") and superseded reads left the button on
 // "Refreshing…". Reads stay bounded, a failure names this card truthfully,
 // background reads never lock Refresh, and Refresh retries.
+// MEL-892/893: each admin state has one plain headline; Reconnect is always
+// there (a warning when the login is dead); healthy facts come first and the
+// technical detail sits in Details; a background read keeps an open consent
+// link until the relay says that consent is over; progress never reads
+// "2 files of 1".
+async function stateTour(page, panel, set, width, theme) {
+  const headline = () => panel.locator('[role="status"]').first();
+  const reconnect = panel.getByRole('button', { name: 'Reconnect Google Drive', exact: true });
+  const textContrast = async () => {
+    const colors = await panel.evaluate(root => {
+      const background = e => { for (let node = e; node; node = node.parentElement) { const color = getComputedStyle(node).backgroundColor; if (color !== 'rgba(0, 0, 0, 0)') return color; } return 'rgb(255, 255, 255)'; };
+      return [...root.querySelectorAll('p,dt,dd,span,a,button:not([disabled])')].filter(e => e.textContent.trim()).map(e => ({ text: getComputedStyle(e).color, background: background(e), what: e.textContent.slice(0, 40) }));
+    });
+    for (const c of colors) assert.ok(contrast(c.text, c.background) >= 4.5, 'text contrast ' + JSON.stringify(c));
+  };
+  // Expired login: a warning headline and Reconnect, nothing that needs the dead login.
+  await set({ connected: true, state: 'needs_reconnect', notice: 'Google no longer accepts this relay’s saved login.', remote_only_files: 2, remote: { files: 2, bytes: 2048 } });
+  await panel.getByText('Google Drive login expired', { exact: true }).waitFor();
+  assert.equal(await headline().getAttribute('data-tone'), 'warn');
+  assert.equal(await reconnect.isDisabled(), false, 'Reconnect is always offered when the login is dead');
+  assert.equal(await panel.getByRole('button', { name: /Move existing|Retry moving/ }).count(), 0);
+  await textContrast();
+  if (process.env.AGENTNET_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AGENTNET_SCREENSHOTS, `relay-storage-expired-${width}-${theme}.png`) });
+  // Healthy: account, Drive space and files up front; Reconnect stays; Disconnect only when safe.
+  await set({ connected: true, state: 'connected', local: { files: 0, bytes: 0 }, pending: { files: 0, bytes: 0 }, account: { email: 'synthetic-admin@example.invalid', name: 'Synthetic admin' }, folder: { id: 'synthetic', name: 'SYNTHETIC_FOLDER_NAME' }, drive_space: { used: 1024, limit: 4096 }, migration: { running: false, files: 2, bytes: 2048, total_files: 1, total_bytes: 1024, finished_at: Date.UTC(2026, 11, 1) } });
+  await panel.getByText('Google Drive connected', { exact: true }).waitFor();
+  assert.equal(await headline().getAttribute('data-tone'), 'plain');
+  const facts = panel.locator('[data-part="relay-storage-facts"]');
+  assert.match(await facts.innerText(), /synthetic-admin@example\.invalid/);
+  assert.match(await facts.innerText(), /1 KiB of 4 KiB used/);
+  assert.match(await facts.innerText(), /All attachments are stored safely/);
+  assert.equal(await reconnect.isDisabled(), false, 'Reconnect stays available while healthy');
+  assert.equal(await panel.getByRole('button', { name: 'Disconnect Drive…', exact: true }).isDisabled(), false, 'safe Disconnect is offered');
+  assert.doesNotMatch(await panel.innerText(), /SYNTHETIC_FOLDER_NAME|Last move|On the relay/, 'technical details wait in Details');
+  const details = panel.getByRole('button', { name: 'Details', exact: true });
+  await details.click();
+  await panel.getByText('SYNTHETIC_FOLDER_NAME', { exact: true }).waitFor();
+  const opened = await panel.innerText();
+  assert.match(opened, /Last move/);
+  assert.match(opened, /2 files of 2 files verified/);
+  assert.doesNotMatch(opened, /2 files of 1 file\b/, 'never "2 files of 1"');
+  await textContrast();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  if (process.env.AGENTNET_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AGENTNET_SCREENSHOTS, `relay-storage-healthy-${width}-${theme}.png`) });
+  await details.click();
+  // A Drive that is full, or unavailable: one plain headline each.
+  await set({ connected: true, state: 'offline', storage_full: true });
+  await panel.getByText('Google Drive is full', { exact: true }).waitFor();
+  assert.equal(await headline().getAttribute('data-tone'), 'warn');
+  await set({ connected: true, state: 'offline' });
+  await panel.getByText('Google Drive is unavailable', { exact: true }).waitFor();
+  // Reconnecting from healthy: background reads keep the link while the relay
+  // says the consent is open, and drop it once it says it is over.
+  await set({ connected: true, state: 'connected', consent_pending: false });
+  const started = Date.now();
+  await reconnect.click();
+  const link = panel.getByRole('link', { name: 'Continue to Google', exact: true });
+  await link.waitFor();
+  assert.ok(Date.now() - started < 1100, 'consent link shown within the feedback bound');
+  await set({ connected: true, state: 'connected', consent_pending: true });
+  await page.evaluate(() => { fixture.emit(); fixture.emit(); });
+  await page.waitForFunction(() => fixture.calls.filter(c => !c.body).length > 0);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await link.count(), 1, 'a background read keeps the open consent link');
+  await set({ connected: true, state: 'connected', consent_pending: false });
+  await link.waitFor({ state: 'detached' });
+  await reconnect.waitFor();
+}
+
 async function burstAndFailures(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 390, height: 900 }, reducedMotion: 'reduce' }), page = await context.newPage(), errors = [];
   page.setDefaultTimeout(5000);
@@ -273,7 +342,7 @@ async function burstAndFailures(browser, origin) {
       if (memberOnly) {
         for (const legacy of [true, false]) {
           await set({ can_admin: false, connected: true, state: 'connected', local: { files: legacy ? 123 : 0, bytes: legacy ? 125952 : 0 }, remote: { files: legacy ? 45 : 0, bytes: legacy ? 46080 : 0 }, pending: { files: legacy ? 78 : 0, bytes: legacy ? 79872 : 0 }, migration: { running: legacy, files: legacy ? 5 : 0, bytes: legacy ? 5120 : 0, total_files: legacy ? 78 : 0, total_bytes: legacy ? 79872 : 0 }, remote_only_files: legacy ? 45 : 0, account: { email: 'PRIVATE_ADMIN', name: 'PRIVATE_ADMIN' }, folder: { id: 'PRIVATE_FOLDER', name: 'PRIVATE_FOLDER' }, notice: 'PRIVATE_USAGE 123 files', consent_url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=private' });
-          await panel.getByText('Google Drive connected', { exact: true }).waitFor();
+          await panel.getByText('Attachments are kept in this workspace’s Google Drive, end-to-end encrypted.', { exact: true }).waitFor();
           await panel.locator('dl').waitFor({ state: 'detached' });
           assert.equal(await panel.getByRole('button').count(), 1, 'member has refresh only');
           assert.equal(await panel.getByRole('link').count(), 0, 'member never receives a setup or consent link');
@@ -305,6 +374,7 @@ async function burstAndFailures(browser, origin) {
         if (process.env.AGENTNET_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AGENTNET_SCREENSHOTS, `relay-storage-move-${width}-${theme}.png`) });
         await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
         await page.locator('[role="dialog"]').waitFor({ state: 'detached' });
+        await page.waitForFunction(() => document.activeElement?.textContent === 'Move existing attachments…', null, { timeout: 2000 });
         assert.equal(await move.evaluate(e => e === document.activeElement), true);
         await move.click(); await dialog.waitFor();
         await dialog.getByRole('button', { name: 'Move attachments', exact: true }).click();
@@ -315,7 +385,7 @@ async function burstAndFailures(browser, origin) {
         // Verified Drive objects can need their account even with local copies.
         await set({ connected: true, state: 'connected', pending: { files: 0, bytes: 0 }, remote_only_files: 0, remote: { files: 2, bytes: 2048 } });
         await panel.getByText(/2 files retained in Drive still need this account/).waitFor();
-        assert.equal(await panel.getByRole('button', { name: 'Disconnect Drive…', exact: true }).isDisabled(), true);
+        assert.equal(await panel.getByRole('button', { name: 'Disconnect Drive…', exact: true }).count(), 0, 'Disconnect is offered only when safe');
         assert.equal(await page.getByRole('dialog', { includeHidden: true }).count(), 0, 'no closed-sheet contents remain in the normal view');
         assert.doesNotMatch(await page.locator('#root').innerText(), /Move existing relay attachments\?/);
         if (process.env.AGENTNET_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AGENTNET_SCREENSHOTS, `relay-storage-${width}-${theme}.png`) });
@@ -341,9 +411,10 @@ async function burstAndFailures(browser, origin) {
       await panel.getByRole('button', { name: 'Connect Google Drive', exact: true }).waitFor({ state: 'detached' });
       assert.doesNotMatch(await panel.innerText(), /PRIVATE_ADMIN|PRIVATE_FOLDER/);
       assert.equal(await panel.getByRole('button').count(), 1, 'members only have explicit status refresh');
-      for (const state of ['not_configured', 'needs_reconnect', 'offline']) {
-        await set({ can_admin: false, state, connected: state !== 'not_configured', configured: state !== 'not_configured' });
-        await page.waitForFunction(state => document.querySelector('[data-part="relay-attachment-storage"]').textContent.includes(state === 'not_configured' ? 'needs operator setup' : state === 'offline' ? 'is unavailable' : 'needs reconnection'), state);
+      for (const state of ['not_configured', 'needs_reconnect', 'offline', 'full']) {
+        await set({ can_admin: false, state: state === 'full' ? 'offline' : state, storage_full: state === 'full', connected: state !== 'not_configured', configured: state !== 'not_configured' });
+        await page.waitForFunction(state => document.querySelector('[data-part="relay-attachment-storage"]').textContent.includes(state === 'not_configured' ? 'kept on this workspace’s server' : state === 'offline' ? 'is unavailable' : state === 'full' ? 'is full' : 'needs reconnecting'), state);
+        assert.equal(await panel.getByText(/Ask a workspace admin/).count(), state === 'not_configured' ? 0 : 1, 'a broken relay Drive tells members whom to ask');
         assert.equal(await panel.getByRole('link', { name: 'Continue to Google' }).count(), 0);
         assert.equal(await panel.getByRole('button').count(), 1);
       }
@@ -377,6 +448,8 @@ async function burstAndFailures(browser, origin) {
       await moveNow.focus(); await page.keyboard.press('Tab');
       assert.equal(await dialog.getByRole('button', { name: 'Close', exact: true }).evaluate(e => e === document.activeElement), true, 'Tab stays in the shared modal');
       await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'hidden' });
+      // The shared modal hands focus back after it closes; wait for it, bounded (it raced the check before).
+      await page.waitForFunction(() => document.activeElement?.textContent === 'Move existing attachments…', null, { timeout: 2000 });
       assert.equal(await move.evaluate(e => e === document.activeElement), true, 'keyboard dismissal returns focus');
       await move.click(); await dialog.waitFor(); await moveNow.click();
       await panel.getByRole('progressbar', { name: 'Existing attachment migration' }).waitFor();
@@ -384,10 +457,12 @@ async function burstAndFailures(browser, origin) {
       await set({ connected: true, state: 'migrating', migration: { running: true, files: 2, bytes: 2048, total_files: 4, total_bytes: 4096 } });
       await page.waitForFunction(() => document.querySelector('progress')?.value === 2048);
       assert.equal(await move.isDisabled(), true);
-      assert.equal(await panel.getByRole('button', { name: 'Disconnect Drive…', exact: true }).isDisabled(), true);
+      await panel.getByText('Moving attachments to Google Drive', { exact: true }).waitFor();
+      assert.equal(await panel.getByRole('button', { name: 'Disconnect Drive…', exact: true }).count(), 0);
+      await panel.getByText('Disconnect is unavailable while attachments are being moved.', { exact: true }).waitFor();
       await set({ connected: true, state: 'connected', remote_only_files: 3, remote: { files: 3, bytes: 3072 } });
       await panel.getByText(/3 files have their only relay copy in Drive/).waitFor();
-      assert.equal(await panel.getByRole('button', { name: 'Disconnect Drive…', exact: true }).isDisabled(), true);
+      assert.equal(await panel.getByRole('button', { name: 'Disconnect Drive…', exact: true }).count(), 0, 'one reason line instead of a dead button');
       if (process.env.AGENTNET_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AGENTNET_SCREENSHOTS, `relay-storage-${width}-${theme}.png`) });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       const colors = await panel.evaluate(root => {
@@ -395,6 +470,7 @@ async function burstAndFailures(browser, origin) {
         return [...root.querySelectorAll('p,dt,dd,span,a,button:not([disabled])')].filter(e => e.textContent.trim()).map(e => ({ text: getComputedStyle(e).color, background: background(e) }));
       });
       for (const c of colors) assert.ok(contrast(c.text, c.background) >= 4.5, 'text contrast ' + JSON.stringify(c));
+      await stateTour(page, panel, set, width, theme);
       // Explicit refresh and host changes replace stale reads, without polling.
       await page.evaluate(() => { fixture.deferGet = true; fixture.emit(); });
       await page.waitForFunction(() => typeof fixture.resolveRead === 'function');
