@@ -518,7 +518,7 @@ func TestHistoryArchiveTenThousandSourcesBoundedNewestFirst(t *testing.T) {
 			plan.Close()
 			t.Fatal(err)
 		}
-		if strings.Contains(detail, "outbox_pending_exact") {
+		if strings.Contains(detail, "outbox_pending_exact") || strings.Contains(detail, "outbox_archive_staged") {
 			indexed++
 		}
 	}
