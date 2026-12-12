@@ -775,23 +775,12 @@ func (a *Agent) sendExternalParticipation(ctx context.Context, root protocol.Con
 	}()
 	var spooled []envelope.Blob
 	release := func() {}
-	if len(out.Files) > 0 {
-		for _, file := range out.Files {
-			if err := a.keepSent(file.Path); err != nil {
-				return ConvSent{}, err
-			}
-		}
-		release, err = lockfile.Wait(a.spoolLockPath())
-		if err != nil {
+	for _, file := range out.Files {
+		if err := a.keepSent(file.Path); err != nil {
 			return ConvSent{}, err
 		}
-		defer func() {
-			if !stored {
-				a.releaseSpool(envelope.Envelope{Blobs: spooled})
-			}
-			release()
-		}()
 	}
+	var seals []sealing // one per copy: its files are spooled and it is sealed once every device is checked
 	for _, dev := range devices {
 		key, err := a.sendKey(ctx, dev.Address)
 		if err != nil {
@@ -825,19 +814,8 @@ func (a *Agent) sendExternalParticipation(ctx context.Context, root protocol.Con
 				}
 			}
 		}
-		for _, file := range out.Files {
-			attachment, err := a.spoolNamed(file, recipient)
-			if err != nil {
-				return ConvSent{}, err
-			}
-			copyIn.Attachments = append(copyIn.Attachments, attachment)
-			spooled = append(spooled, attachment.Blob)
-		}
-		sealed, err := envelope.Seal(copyIn, a.id.Sign, recipient)
-		if err != nil {
-			return ConvSent{}, err
-		}
-		c := outCopy{in: copyIn, env: sealed, state: stateQueued, required: protocol.CapExternalParticipation}
+		seals = append(seals, sealing{recipient: recipient})
+		c := outCopy{in: copyIn, state: stateQueued, required: protocol.CapExternalParticipation}
 		if info.Role == protocol.RoleHuman || agentRequirement(copyIn) == protocol.CapHumanParticipation { // a scope record: never under apx1 alone
 			c.required = protocol.CapHumanParticipation
 			c.recipientFP = key.Fingerprint()
@@ -866,6 +844,28 @@ func (a *Agent) sendExternalParticipation(ctx context.Context, root protocol.Con
 			c.state, c.why = stateConvWaiting, why
 		}
 		copies = append(copies, c)
+	}
+	// The device checks (keys, capabilities, network) are done: only now
+	// does a file send take the spool lock, as SendConv does. Cleanup (maint.go)
+	// keeps only ciphertext an outbox row's uploads refer to, so the lock
+	// spans the first spooled byte to the store (or its release on failure).
+	if len(out.Files) > 0 {
+		if release, err = lockfile.Wait(a.spoolLockPath()); err != nil {
+			return ConvSent{}, err
+		}
+		defer func() {
+			if !stored {
+				a.releaseSpool(envelope.Envelope{Blobs: spooled})
+			}
+			release()
+		}()
+	}
+	err = a.spoolAndSeal(copies, seals, out.Files)
+	for _, c := range copies { // released on failure too: whatever was spooled
+		spooled = append(spooled, blobsOf(c.in.Attachments)...)
+	}
+	if err != nil {
+		return ConvSent{}, err
 	}
 	// A group that is this person's alone, on this one device, with their
 	// own agent hosted here: nobody else needs a copy. As a plain group turn

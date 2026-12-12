@@ -286,7 +286,7 @@ func (a *Agent) keepScheduledFiles(files []OutgoingFile) ([]ScheduledFile, error
 		if hash.n > MaxFileSize {
 			return nil, errors.New("attachment too large")
 		}
-		if err = a.keepSent(f.Path); err != nil {
+		if err = a.keepSentDigest(f.Path, hash.hex()); err != nil {
 			return nil, err
 		}
 		// keepSent may find an older existing ciphertext: verify that too, before
@@ -322,7 +322,7 @@ func (a *Agent) prepareScheduled(in ScheduledSendInput, keep []ScheduledFile) (S
 	}
 	// A message that opens a topic gets the topic's id when it is accepted
 	// (outgoingTopic), so a repeat of the same send reaches the same topic.
-	topic, err := a.outgoingTopic(in.Conv, in.Topic, in.ReplyTo)
+	topic, err := a.acceptedTopic(in)
 	if err != nil {
 		return ScheduledSend{}, err
 	}
@@ -380,7 +380,7 @@ func (a *Agent) prepareScheduled(in ScheduledSendInput, keep []ScheduledFile) (S
 	for _, ref := range []*string{&reply, &quote} {
 		if *ref != "" {
 			var known bool
-			*ref, known, err = humanReplyParent(a.store.db, in.Conv, *ref)
+			*ref, known, err = a.acceptedParent(in, *ref)
 			if err != nil {
 				return ScheduledSend{}, err
 			}
@@ -396,6 +396,33 @@ func (a *Agent) prepareScheduled(in ScheduledSendInput, keep []ScheduledFile) (S
 	}
 	return s, nil
 }
+
+// acceptedTopic is outgoingTopic for a draft being accepted: an immediate
+// reply to an earlier accepted message not stored yet (queuedParent) is
+// placed where that message is, as it will be once stored (replyTopic).
+func (a *Agent) acceptedTopic(in ScheduledSendInput) (string, error) {
+	if in.Topic == "" && in.ReplyTo != "" && in.immediate && in.ask == nil {
+		if _, known, err := humanReplyParent(a.store.db, in.Conv, in.ReplyTo); err != nil || !known {
+			if p, ok, e := a.queuedParent(in.Conv, in.ReplyTo, in.ID); e != nil || ok {
+				return p.Topic, e
+			}
+		}
+	}
+	return a.outgoingTopic(in.Conv, in.Topic, in.ReplyTo)
+}
+
+// acceptedParent resolves a draft's reply or quote: a stored message of the
+// chat, or, for an ordinary immediate message, an earlier accepted one of the
+// same chat still on its way (queuedParent), named by its logical id.
+func (a *Agent) acceptedParent(in ScheduledSendInput, ref string) (string, bool, error) {
+	parent, known, err := humanReplyParent(a.store.db, in.Conv, ref)
+	if err != nil || known || !in.immediate || in.ask != nil {
+		return parent, known, err
+	}
+	p, ok, err := a.queuedParent(in.Conv, ref, in.ID)
+	return p.ID, ok, err
+}
+
 func (a *Agent) ScheduleSend(in ScheduledSendInput) (ScheduledSend, error) {
 	return a.saveScheduled("", 0, in)
 }
@@ -418,20 +445,33 @@ func (a *Agent) sameScheduledCreate(old ScheduledSend, in ScheduledSendInput) (b
 	}
 	topic, err := old.Topic, error(nil) // a repeat of a send that opened a topic opens the same one
 	if in.Topic != "new" {
-		if topic, err = a.outgoingTopic(in.Conv, in.Topic, in.ReplyTo); err != nil {
+		if topic, err = a.acceptedTopic(in); err != nil {
 			return false, err
+		}
+		if in.Topic == "" && in.ReplyTo != "" && in.ReplyTo == old.ReplyTo && old.Immediate && topic != old.Topic {
+			// The parent was an accepted message on its way, stopped or
+			// discarded since: the record placed this reply where it was then.
+			if _, known, e := humanReplyParent(a.store.db, in.Conv, in.ReplyTo); e == nil && !known {
+				topic = old.Topic
+			}
 		}
 	}
 	if old.Topic != topic {
 		return false, nil
 	}
 	refs := []string{in.ReplyTo, in.Quote}
+	stored := []string{old.ReplyTo, old.Quote}
 	for i, ref := range refs {
 		if ref != "" {
 			var known bool
-			refs[i], known, err = humanReplyParent(a.store.db, in.Conv, ref)
+			refs[i], known, err = a.acceptedParent(in, ref)
 			if err != nil {
 				return false, err
+			}
+			if !known && old.Immediate && in.immediate && ref == stored[i] {
+				// An accepted parent named by its logical id, no longer on its
+				// way: the same draft names the same parent.
+				refs[i], known = ref, true
 			}
 			if !known {
 				return false, nil
@@ -472,33 +512,54 @@ func sameScheduledFiles(stored []ScheduledFile, files []OutgoingFile) (bool, err
 	}
 	return true, nil
 }
+
+// scheduledInsertStep, set only by tests, runs just before a new record's
+// INSERT (after its checks), so a test can let a concurrent repeat win.
+var scheduledInsertStep func(id string)
+
+// scheduledClock is a record's acceptance time; tests replace it to make
+// two acceptances share one tick or the clock go back.
+var scheduledClock = func() int64 { return time.Now().UnixNano() }
+
 func (a *Agent) saveScheduled(id string, rev int64, in ScheduledSendInput) (ScheduledSend, error) {
 	if in.ID != "" && (!protocol.ValidID(in.ID) || id != "" && in.ID != id) {
 		return ScheduledSend{}, ErrScheduledIDConflict
 	}
 
-	release, err := a.scheduledFilesLock()
-	if err != nil {
-		return ScheduledSend{}, err
-	}
-	defer release()
-	if id == "" && in.ID != "" {
-		existing, found, e := a.ScheduledSend(in.ID)
-		if e != nil {
-			return ScheduledSend{}, e
+	// The lock keeps the kept-file GC (scheduledKeptReference) from removing
+	// a file between keeping or verifying it and the row that refers to it.
+	// A new record without files refers to none: plain text is never held
+	// behind another message's file being hashed and encrypted. Concurrent
+	// repeats of one id then meet in the INSERT below (reconcile).
+	if id != "" || len(in.Files) > 0 {
+		release, err := a.scheduledFilesLock()
+		if err != nil {
+			return ScheduledSend{}, err
 		}
-		if found {
-			if existing.Immediate && in.immediate && existing.State == ScheduledCancelled {
-				return existing, nil // discarded here: its text is gone and it stays discarded
-			}
-			same, e := a.sameScheduledCreate(existing, in)
-			if e != nil {
-				return ScheduledSend{}, e
-			}
-			if !same {
-				return ScheduledSend{}, ErrScheduledIDConflict
-			}
-			return existing, nil
+		defer release()
+	}
+	reconcile := func() (ScheduledSend, bool, error) {
+		existing, found, e := a.ScheduledSend(in.ID)
+		if e != nil || !found {
+			return ScheduledSend{}, false, e
+		}
+		if existing.Immediate && in.immediate && existing.State == ScheduledCancelled {
+			return existing, true, nil // discarded here: its text is gone and it stays discarded
+		}
+		same, e := a.sameScheduledCreate(existing, in)
+		if e != nil {
+			return ScheduledSend{}, true, e
+		}
+		if !same {
+			return ScheduledSend{}, true, ErrScheduledIDConflict
+		}
+		return existing, true, nil
+	}
+	var err error
+	if id == "" && in.ID != "" {
+		existing, found, e := reconcile()
+		if found || e != nil {
+			return existing, e
 		}
 	}
 	if id == "" && in.ID != "" {
@@ -539,13 +600,36 @@ func (a *Agent) saveScheduled(id string, rev int64, in ScheduledSendInput) (Sche
 	}
 	audience := scheduledAudienceColumn(s.Audience, s)
 	files, _ := json.Marshal(s.Files)
-	now := time.Now().UnixNano()
+	now := scheduledClock()
 	if id == "" {
+		if scheduledInsertStep != nil {
+			scheduledInsertStep(s.ID)
+		}
 		var result sql.Result
-		result, err = a.store.db.Exec(`INSERT INTO scheduled_sends(id,conv,topic,body,reply_to,quote,due_at,timezone,rev,state,audience,files,created_at,updated_at,immediate) SELECT ?,?,?,?,?,?,?,?,1,'pending',?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM outbox WHERE lid=?) AND NOT EXISTS(SELECT 1 FROM inbox WHERE lid=? AND local=1)`, s.ID, s.Conv, s.Topic, s.Body, s.ReplyTo, s.Quote, s.Due.UnixNano(), s.Timezone, audience, string(files), now, now, s.Immediate, s.ID, s.ID)
+		// A queued reply or quote of a message still queued in this chat is
+		// accepted strictly after it, in this one statement: a clock set back,
+		// or two acceptances in one tick, never orders the reply first, where
+		// it would wait for a parent the drain never reaches (ORDER BY
+		// created_at,id).
+		result, err = a.store.db.Exec(`INSERT INTO scheduled_sends(id,conv,topic,body,reply_to,quote,due_at,timezone,rev,state,audience,files,created_at,updated_at,immediate)
+			SELECT ?,?,?,?,?,?,?,?,1,'pending',?,?,
+				CASE WHEN ? THEN max(?, coalesce((SELECT max(created_at)+1 FROM scheduled_sends WHERE immediate=1 AND conv=? AND `+queuedActive+` AND id IN (?,?) AND id<>''), 0)) ELSE ? END,?,?
+			WHERE NOT EXISTS(SELECT 1 FROM outbox WHERE lid=?) AND NOT EXISTS(SELECT 1 FROM inbox WHERE lid=? AND local=1) ON CONFLICT(id) DO NOTHING`,
+			s.ID, s.Conv, s.Topic, s.Body, s.ReplyTo, s.Quote, s.Due.UnixNano(), s.Timezone, audience, string(files),
+			s.Immediate, now, s.Conv, s.ReplyTo, s.Quote, now, now, s.Immediate, s.ID, s.ID)
 		if err == nil {
 			n, _ := result.RowsAffected()
 			if n != 1 {
+				// A concurrent repeat of the same id was stored first: the
+				// same record, as the check before the insert finds it. Text
+				// skips the files lock, so the winner may already have sent it
+				// and removed its row: then only the stored message can say.
+				if existing, found, e := reconcile(); found || e != nil {
+					return existing, e
+				}
+				if in.immediate {
+					return a.queuedAlreadySent(in)
+				}
 				err = ErrScheduledIDConflict
 			}
 		}
@@ -789,6 +873,11 @@ func (a *Agent) dispatchScheduledLocked(ctx context.Context, id string, stored *
 			return fail(ScheduledNeedsReview, "An attachment is unavailable or changed. Review the schedule.", e)
 		}
 		files = append(files, OutgoingFile{Path: path, Name: f.Name})
+	}
+	if s.Immediate && s.Ask == nil {
+		if state, detail, cause := a.queuedParentReady(s); state != "" {
+			return fail(state, detail, cause)
+		}
 	}
 	dispatchCtx := context.WithValue(WithQueuedSend(ctx, s.ID), scheduledDispatchKey{}, s.ID)
 	msg := ConvOutgoing{Kind: envelope.KindMessage, Origin: envelope.OriginUI, Body: s.Body, Topic: s.Topic, ReplyTo: s.ReplyTo, Quote: s.Quote, PID: s.Audience.AuthorPID, Files: files}

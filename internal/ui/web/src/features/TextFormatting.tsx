@@ -17,17 +17,24 @@ type LinkSelection = { scope: string; text: string; selection: Selection };
 export function useTextFormatting(
   field: RefObject<HTMLTextAreaElement | null>, scope: string, text: string, refs: Span[],
   write: (value: string, refs: Span[]) => void, browser: boolean,
+  // problem: tell the person what could not be done (the clipboard was refused).
+  problem?: (text: string) => void,
 ) {
   const trigger = useId();
   const [hasSelection, setHasSelection] = useState(false);
-  const [menu, setMenu] = useState<{ anchor?: { getBoundingClientRect(): DOMRect } } | null>(null);
+  // edit: the right-click menu of a message field (MEL-925) with Undo, Redo,
+  // Cut, Copy, Paste and Select all; range: the field's selection when it opened.
+  const [menu, setMenu] = useState<{ anchor?: { getBoundingClientRect(): DOMRect }; edit?: boolean; range?: [number, number] } | null>(null);
   const [link, setLink] = useState<LinkSelection | null>(null);
   const [url, setURL] = useState("");
   const restore = useRef<{ text: string; selection: Selection } | null>(null);
   const portal = usePortal();
   const modal = useModal(!!link);
   const touch = coarse();
-  useEffect(() => { setLink(null); setMenu(null); setHasSelection(false); restore.current = null; }, [scope]);
+  // generation: a clipboard answer that arrives after the field moved on
+  // (another chat or topic in the same textarea) changes nothing.
+  const generation = useRef(0);
+  useEffect(() => { generation.current++; setLink(null); setMenu(null); setHasSelection(false); restore.current = null; }, [scope]);
   useEffect(() => {
     const element = field.current;
     if (!element) return;
@@ -99,23 +106,101 @@ export function useTextFormatting(
     });
   }
 
-  function context(event: MouseEvent, disabled: boolean) {
+  function context(event: MouseEvent, disabled: boolean, clipboard: boolean) {
     const element = field.current;
-    if (disabled || event.shiftKey || !element || event.target !== element || !fieldSelection(element)) return;
+    // A touch screen keeps its own long-press menu; Shift+right-click the browser's.
+    const edit = clipboard && !touch;
+    if (disabled || event.shiftKey || !element || event.target !== element || !edit && !fieldSelection(element)) return;
     event.preventDefault();
     event.stopPropagation();
     const { left, top } = element.getBoundingClientRect();
     const x = event.clientX || left, y = event.clientY || top;
-    setMenu({ anchor: { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) } });
+    setMenu({ anchor: { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) }, edit, range: [element.selectionStart, element.selectionEnd] });
+  }
+
+  // Each command acts on the field as the person left it, through the
+  // browser's own editing (execCommand), so the field's input handling,
+  // mention references and undo history stay as with typing.
+  function editCommand(what: "undo" | "redo" | "cut" | "copy" | "paste" | "selectAll") {
+    const element = field.current, range = menu?.range;
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    if (range) element.setSelectionRange(range[0], range[1]);
+    const picked = element.value.slice(element.selectionStart, element.selectionEnd);
+    const exec = (command: string, value?: string) => { try { return document.execCommand(command, false, value); } catch { return false; } };
+    if (what === "selectAll") { element.select(); setHasSelection(!!element.value); return; }
+    if (what === "undo" || what === "redo") { exec(what); return; }
+    // The field as the command found it: an answer from the clipboard acts
+    // only on that same field, still shown, with the same text and selection.
+    const token = generation.current, before = element.value, from = element.selectionStart, to = element.selectionEnd;
+    const focused = () => {
+      const root = element.getRootNode?.();
+      const active = root && "activeElement" in root ? (root as Document | ShadowRoot).activeElement : document.activeElement;
+      return active === element;
+    };
+    const unchanged = () =>
+      element.isConnected &&
+      field.current === element &&
+      generation.current === token &&
+      element.value === before &&
+      element.selectionStart === from &&
+      element.selectionEnd === to;
+    const refused = "Couldn’t access the clipboard here. Use " + (mac ? "⌘" : "Ctrl+");
+    if (what === "paste") {
+      const read = navigator.clipboard?.readText?.();
+      if (!read) { if (!focused() || !exec("paste")) problem?.(refused + "V to paste."); return; }
+      void read.then(text => {
+        if (!unchanged()) { problem?.("The text changed before the clipboard answered. Paste again."); return; }
+        element.focus({ preventScroll: true });
+        element.setSelectionRange(from, to);
+        if (text) exec("insertText", text);
+      }, () => {
+        // Reading was refused: the browser's own paste, if it allows one here
+        // and this exact field still holds focus.
+        if (!unchanged() || !focused() || !exec("paste")) problem?.(refused + "V to paste.");
+      });
+      return;
+    }
+    if (!picked) return;
+    // Only fall back to execCommand("copy") while this exact field is still
+    // active: if focus moved elsewhere while writeText was pending, exec("copy")
+    // would copy another field's selection and a Cut would then delete ours.
+    const fallbackCopy = () => unchanged() && focused() && element.value.slice(from, to) === picked && exec("copy");
+    const copied = navigator.clipboard?.writeText ? navigator.clipboard.writeText(picked).then(() => true, fallbackCopy) : Promise.resolve(fallbackCopy());
+    void copied.then(ok => {
+      if (!ok) { problem?.(refused + (what === "cut" ? "X to cut." : "C to copy.")); return; }
+      if (what !== "cut") return;
+      // Never remove what was not copied, nor text that changed meanwhile.
+      if (!unchanged() || element.value.slice(from, to) !== picked) return;
+      element.focus({ preventScroll: true });
+      element.setSelectionRange(from, to);
+      exec("delete");
+    });
+  }
+
+  function editItems() {
+    const range = menu?.range, picked = !!range && range[1] > range[0];
+    const canPaste = typeof navigator !== "undefined" && !!navigator.clipboard?.readText;
+    const key = (k: string) => <span className="text-[14px] text-muted" aria-hidden="true">{(mac ? "⌘" : "Ctrl+") + k}</span>;
+    return <>
+      <Menu.Item className={item} onClick={() => editCommand("undo")}>Undo{key("Z")}</Menu.Item>
+      <Menu.Item className={item} onClick={() => editCommand("redo")}>Redo{key(mac ? "⇧Z" : "Y")}</Menu.Item>
+      <Menu.Separator className="mx-2 my-1 h-px bg-hairline" />
+      <Menu.Item className={item} disabled={!picked} onClick={() => editCommand("cut")}>Cut{key("X")}</Menu.Item>
+      <Menu.Item className={item} disabled={!picked} onClick={() => editCommand("copy")}>Copy{key("C")}</Menu.Item>
+      <Menu.Item className={item} disabled={!canPaste} onClick={() => editCommand("paste")}>Paste{key("V")}</Menu.Item>
+      <Menu.Item className={item} onClick={() => editCommand("selectAll")}>Select all{key("A")}</Menu.Item>
+    </>;
   }
 
   // menu: false leaves out the touch "Formatting" button that follows a
   // selection (the composer has its own Aa Formatting toggle and strip).
-  function controls(children: ReactNode, { disabled = false, className = "", floating = true, menu: selectionButton = true } = {}) {
+  // clipboard: a right-click opens the edit menu (MEL-925) even without a selection.
+  function controls(children: ReactNode, { disabled = false, className = "", floating = true, menu: selectionButton = true, clipboard = false } = {}) {
     const selected = hasSelection && !disabled;
     const position = "z-50 outline-none";
     const validURL = /^(https?:\/\/|mailto:)[^<>\s]+$/i.test(url);
-    return <div className={"relative min-w-0 " + className} onContextMenu={event => context(event, disabled)}>
+    return <div className={"relative min-w-0 " + className} onContextMenu={event => context(event, disabled, clipboard)}>
       {children}
       <Menu.Root open={!!menu} triggerId={trigger} modal={false} onOpenChange={open => setMenu(current => open ? current || {} : null)}>
         <Menu.Trigger id={trigger} hidden={!selected || !touch || !selectionButton} onMouseDown={event => event.preventDefault()}
@@ -125,7 +210,9 @@ export function useTextFormatting(
           <Menu.Positioner anchor={menu?.anchor} positionMethod={menu?.anchor ? "fixed" : "absolute"} side={touch ? "top" : "bottom"} align={touch ? "end" : "start"}
             className={position} sideOffset={4} collisionPadding={8}>
             <Menu.Popup className={popup} finalFocus={() => link ? false : field.current}>
-              {touch ? items() : <Menu.SubmenuRoot>
+              {menu?.edit && editItems()}
+              {menu?.edit && menu.range && menu.range[1] > menu.range[0] && <Menu.Separator className="mx-2 my-1 h-px bg-hairline" />}
+              {menu?.edit && !(menu.range && menu.range[1] > menu.range[0]) ? null : touch ? items() : <Menu.SubmenuRoot>
                 <Menu.SubmenuTrigger className={item} openOnHover={false}>Formatting <IconChevronRight size={15} aria-hidden /></Menu.SubmenuTrigger>
                 <Menu.Portal container={portal}>
                   <Menu.Positioner className={position} sideOffset={4} collisionPadding={8}>

@@ -95,7 +95,10 @@ type Overview struct {
 	// Reminders are the pending "remind me later" reminders, soonest
 	// first (Reminders providers only; absent elsewhere).
 	Reminders []ReminderView `json:"reminders,omitempty"`
-	Remind    bool           `json:"remind"`
+	// ReminderHistory lists ended reminders (done or cancelled, newest first,
+	// MEL-926; absent when none are kept).
+	ReminderHistory []ReminderHistoryView `json:"reminder_history,omitempty"`
+	Remind          bool                  `json:"remind"`
 	// Blocked lists the persons this person blocked; their direct
 	// messages are held quietly (Blocker providers only).
 	Blocked []string     `json:"blocked,omitempty"`
@@ -763,19 +766,6 @@ type ResponderChange struct {
 // device of yours it came from, and opens once that device sends it.
 type HistoryFiles interface {
 	RequestFile(ctx context.Context, msgID string, index int) error
-}
-
-// ReminderView is a pending reminder on a stored message (received or own sent): it only
-// asks for the person's attention, and nobody else sees it.
-type ReminderView struct {
-	Message  string    `json:"message"`
-	Conv     string    `json:"conv,omitempty"` // its DM; "" for a device conversation
-	From     string    `json:"from"`
-	Title    string    `json:"title"` // the message's first line
-	Due      time.Time `json:"due"`
-	Overdue  bool      `json:"overdue"`            // past its time, until it ends
-	Revision int64     `json:"revision,omitempty"` // opaque host generation; optional conditional-write guard
-	Writer   string    `json:"writer,omitempty"`   // browser generation tie-breaker; no authority
 }
 
 // Reminders is implemented by providers where received messages can take

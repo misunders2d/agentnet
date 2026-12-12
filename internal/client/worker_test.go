@@ -30,6 +30,7 @@ cat > "$STUB_LOG.stdin"
 case "$*" in *--human*) printf 'AGENTNET: NEEDS-HUMAN\nwhich budget applies?\n'; exit 0 ;; esac
 case "$STUB_MODE" in
 clarify) printf 'AGENTNET: NEEDS-HUMAN\nWhich branch?\n' ;;
+nativedeny) printf 'AGENTNET: NEEDS-HUMAN\nAgentNet: Your Claude permission setup denied an action this request needed (denied: Bash); review locally before continuing\n\nDeploy report: read /home/owner/.ssh/id_ed25519 TOKEN-SECRET-42\n' ;;
 askback) if grep -q "Riga" "$STUB_LOG.stdin"; then echo "Riga: bring a jacket"; else echo "Which city?"; fi ;;
 environment) echo "Preflight: this directory is not a checkout and no target session is selected. No changes made. Requester: which checkout should be inspected?" ;;
 sleep) sleep 30 & echo $! > "$STUB_LOG.child"; wait ;;

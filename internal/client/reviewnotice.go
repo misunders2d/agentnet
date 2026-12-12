@@ -211,7 +211,8 @@ func (a *Agent) sendReviewNoticeInPass(ctx context.Context) {
 	}
 	var items []ReportItem
 	agentText := map[string]string{}
-	inChat := map[string]bool{} // the agent's question, posted as its chat reply (finishAgentNeedsHuman)
+	inChat := map[string]bool{}     // the agent's question, posted as its chat reply (finishAgentNeedsHuman)
+	lineOnly := map[string]string{} // a native notice whose chat reply may be only nativeWaitChatLine: its reply
 	for rows.Next() {
 		var it ReportItem
 		var detail, result string
@@ -224,6 +225,9 @@ func (a *Agent) sendReviewNoticeInPass(ctx context.Context) {
 		if it.State == stateNeedHuman {
 			agentText[it.ID] = detail
 			inChat[it.ID] = it.Conv && result != ""
+			if inChat[it.ID] && strings.HasPrefix(detail, nativeStatusPrefix) {
+				lineOnly[it.ID] = result
+			}
 		}
 		if it.State == stateRunning {
 			it.Excerpt = MaskSpoilers(detail)
@@ -234,6 +238,15 @@ func (a *Agent) sendReviewNoticeInPass(ctx context.Context) {
 		items = append(items, it)
 	}
 	rows.Close()
+	// A chat with anyone but the owner got only nativeWaitChatLine for a
+	// native notice (finishAgentNeedsHuman): the owner's devices still need
+	// the full notice, so it is not "already in the chat".
+	for id, reply := range lineOnly {
+		var redacted bool
+		if err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM outbox WHERE (id=? OR lid=?) AND instr(body,?)>0)`, reply, reply, nativeWaitChatLine).Scan(&redacted); err != nil || redacted {
+			inChat[id] = false
+		}
+	}
 	for i := range items { // what a task carries out, for the operator approving it (MEL-521)
 		if items[i].State == stateRunning {
 			items[i].Native = a.nativeRequestFor(items[i].ID)
@@ -334,6 +347,7 @@ func (a *Agent) sendReviewNoticeInPass(ctx context.Context) {
 		body := countText(len(list), a.Address)
 		reportKey := ""
 		fullText := false
+		ownerOnly := false
 		nativeOwner := false
 		capable := false
 		if ferr == nil {
@@ -353,11 +367,12 @@ func (a *Agent) sendReviewNoticeInPass(ctx context.Context) {
 							return
 						}
 						fullText = owner || steward
+						ownerOnly = owner
 						nativeOwner, err = a.nativeOwnerHumanIn(a.store.db, to, reportKey)
 						if err != nil {
 							return
 						}
-						body = a.reportBodyFor(list, agentText, fullText, isOperator[to], nativeOwner)
+						body = a.reportBodyWith(list, agentText, fullText, isOperator[to], owner, nativeOwner)
 					} else {
 						if deciders == nil {
 							if deciders, err = a.store.deciders(); err != nil {
@@ -426,6 +441,9 @@ func (a *Agent) sendReviewNoticeInPass(ctx context.Context) {
 					return errNoNewReview
 				}
 				if fullText && !owner {
+					if ownerOnly {
+						return errNoNewReview
+					}
 					steward, err := stewardHolds(tx, to, reportKey)
 					if err != nil {
 						return err
@@ -637,24 +655,37 @@ func (a *Agent) ReviewToHealth() (string, error) {
 // reportBody is a version 2 report of items for a granted operator: the
 // requests named, with their first lines, each actionable from there.
 func (a *Agent) reportBody(items []ReportItem) string {
-	return a.reportBodyFor(items, nil, false, true)
+	return a.reportBodyWith(items, nil, false, true, false, false)
+}
+
+// reportBodyFor keeps the helper signature used by existing tests: native-wait
+// notices are owner-only (full && !actionable, or explicit nativeOwner).
+func (a *Agent) reportBodyFor(items []ReportItem, agentText map[string]string, full, actionable bool, nativeOwner ...bool) string {
+	nat := len(nativeOwner) > 0 && nativeOwner[0]
+	owner := full && !actionable || nat
+	return a.reportBodyWith(items, agentText, full, actionable, owner, nat)
 }
 
 // Full agent output travels only in ciphertext to current own devices or
-// a current steward. Excerpt is an existing private report field; public
-// execution statuses continue to carry only their bounded blocker text.
-func (a *Agent) reportBodyFor(items []ReportItem, agentText map[string]string, full, actionable bool, nativeOwner ...bool) string {
+// a current steward. Native denial/wait details (nativeStatusPrefix) belong
+// exclusively to the owner's own verified devices, never to a non-owner
+// steward. Excerpt is an existing private report field; public execution
+// statuses continue to carry only their bounded blocker text.
+func (a *Agent) reportBodyWith(items []ReportItem, agentText map[string]string, full, actionable, owner, nativeOwner bool) string {
 	r := Report{V: 2, At: time.Now().Unix(), Host: a.Address, Items: make([]ReportItem, 0, len(items))}
 	for _, it := range items {
-		if len(nativeOwner) == 0 || !nativeOwner[0] {
+		if !nativeOwner {
 			it.Native = nil
 		}
 		it.Actionable = actionable
 		if full && it.State == stateNeedHuman && agentText[it.ID] != "" {
-			if it.Excerpt != "" {
+			nativeNotice := strings.HasPrefix(agentText[it.ID], nativeStatusPrefix)
+			if nativeNotice && !owner {
+				// Never leak host-local native denial details to a non-owner steward.
+			} else if it.Excerpt != "" {
 				// AgentNet's own native-wait notices are never the agent's words.
 				label := "Agent response:\n"
-				if strings.HasPrefix(agentText[it.ID], nativeStatusPrefix) {
+				if nativeNotice {
 					label = ""
 				}
 				it.Excerpt = "Request: " + it.Excerpt + "\n\n" + label + MaskSpoilers(agentText[it.ID])

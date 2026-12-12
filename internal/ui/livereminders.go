@@ -25,27 +25,57 @@ func (l *Live) reminders() ([]ReminderView, error) {
 	return out, nil
 }
 
-// firstLineOf finds the reminded message's first line ("" if it is not held).
+// ReminderView is a pending reminder on a stored message (received or own sent): it only
+// asks for the person's attention, and nobody else sees it.
+type ReminderView struct {
+	Message  string    `json:"message"`
+	Conv     string    `json:"conv,omitempty"` // its DM; "" for a device conversation
+	From     string    `json:"from"`
+	Title    string    `json:"title"` // the message's first line
+	Due      time.Time `json:"due"`
+	Overdue  bool      `json:"overdue"`            // past its time, until it ends
+	Revision int64     `json:"revision,omitempty"` // opaque host generation; optional conditional-write guard
+	Writer   string    `json:"writer,omitempty"`   // browser generation tie-breaker; no authority
+}
+
+// ReminderHistoryView is one ended reminder (MEL-926): what it was on and
+// how and when it ended on this device. It changes nothing and grants
+// nothing; reminders stay private to the person.
+type ReminderHistoryView struct {
+	Message string    `json:"message"`
+	Conv    string    `json:"conv,omitempty"` // its DM; "" for a device conversation
+	From    string    `json:"from"`
+	Title   string    `json:"title"` // the message's first line ("" if no longer held)
+	Due     time.Time `json:"due"`
+	State   string    `json:"state"` // done or cancelled
+	Ended   time.Time `json:"ended"` // when it ended here, or its ending synced here
+}
+
+// reminderHistory is the ended reminders, most recently ended first, at
+// most limit (the client's default and cap apply). Each title is one exact
+// indexed lookup (firstLineOf), never a conversation read.
+func (l *Live) reminderHistory(limit int) ([]ReminderHistoryView, error) {
+	rs, err := l.a.ReminderHistory(limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ReminderHistoryView, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, ReminderHistoryView{Message: r.Message, Conv: r.Conv, From: r.From, Title: l.firstLineOf(r),
+			Due: time.Unix(r.Due, 0), State: r.State, Ended: time.Unix(r.Updated, 0)})
+	}
+	return out, nil
+}
+
+// firstLineOf is the reminded message's first line as shown now (its latest
+// edit): "" if it is not held, was deleted or its turn was erased here, so a
+// deleted message's text never returns in a reminder.
 func (l *Live) firstLineOf(r client.Reminder) string {
-	if r.Conv != "" {
-		msgs, err := l.a.ConversationMessages(r.Conv)
-		if err == nil {
-			for _, m := range msgs {
-				if m.ID == r.Message {
-					return firstLine(client.MaskSpoilers(m.Body))
-				}
-			}
-		}
+	text, ok := l.a.MessageShownText(r.Message)
+	if !ok {
 		return ""
 	}
-	if t, err := l.Thread(r.Message); err == nil {
-		for _, m := range t.Messages {
-			if m.ID == r.Message {
-				return firstLine(client.MaskSpoilers(m.Body))
-			}
-		}
-	}
-	return ""
+	return firstLine(client.MaskSpoilers(text))
 }
 
 func (l *Live) reminderResult(err error) error {

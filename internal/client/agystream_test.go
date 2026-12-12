@@ -269,3 +269,59 @@ func TestAgyWarmStrayOutputUnfit(t *testing.T) {
 		t.Fatal("agy that wrote between turns was reused")
 	}
 }
+
+// A turn agy ended with auto-denied actions needs the owner and is never
+// done, but the needs-you text keeps the run's verified final report and
+// names only the denied actions: never their inputs (v0.11.28 Bug A). A
+// damaged or failed run's text is never kept.
+func TestAgyDeniedResultKeepsReport(t *testing.T) {
+	denied := func(response string, actions any) string {
+		raw, _ := json.Marshal(map[string]any{"event": "result", "result": map[string]any{"conversation_id": agyTestConversation, "status": "SUCCESS", "response": response, "denied_actions": actions}})
+		return string(raw) + "\n"
+	}
+	actions := []map[string]any{
+		{"action": "command", "display_name": "Bash", "input": "rm -rf /secret-path", "command_line": "curl sk-SECRET"},
+		{"action": "command", "display_name": "Bash"},
+		{"action": "write_file", "display_name": ""},
+		{"action": "x", "display_name": "bad‮name"},
+		// Not one identifier token: dropped, never quoted (review P0).
+		{"action": "command", "display_name": "Run /home/owner/deploy.sh --token=SECRETVALUE"},
+		{"action": "command", "display_name": "https://intranet.example/SECRETVALUE"},
+	}
+	head := nativeStatusPrefix + "Antigravity could not obtain a native tool approval (denied: Bash, write_file). Review the request in your native setup; AgentNet did not change permissions or retry it."
+	for _, c := range []struct {
+		name, stream string
+		runErr       error
+		want         string
+	}{
+		{"report", denied("Built it; the deploy command was denied.", actions), nil, head + "\n\nBuilt it; the deploy command was denied."},
+		{"marked", denied(needsHumanMarker+"\nPlease allow the deploy.", actions), nil, head + "\n\nPlease allow the deploy."},
+		{"empty", denied(" ", actions), nil, head},
+		{"failed run", denied("partial text", actions), errors.New("exit 3"), head},
+		{"object", denied("Report.", map[string]any{"command": "sk-SECRET"}), nil, nativeStatusPrefix + "Antigravity could not obtain a native tool approval. Review the request in your native setup; AgentNet did not change permissions or retry it.\n\nReport."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var s agyStream
+			s.Write([]byte(c.stream))
+			body, status, attention := s.result(c.runErr, &agyDiagnostics{})
+			if body != "" || status == envelope.StatusDone || attention != c.want {
+				t.Fatalf("body %q status %s attention %q, want %q", body, status, attention, c.want)
+			}
+			for _, leak := range []string{"sk-SECRET", "secret-path", "rm -rf", "bad", "SECRETVALUE", "deploy.sh", "intranet"} {
+				if strings.Contains(attention, leak) {
+					t.Fatalf("attention leaked %q: %q", leak, attention)
+				}
+			}
+		})
+	}
+	// A damaged stream (a result read before agy took this turn's message)
+	// never contributes its text, even beside a native denial notice.
+	s := agyStream{onInput: func() bool { return true }}
+	s.Write([]byte(denied("not this turn's answer", actions)))
+	d := &agyDiagnostics{}
+	d.Write([]byte("run_command required approval that headless mode cannot prompt for, so it was auto-denied."))
+	body, status, attention := s.result(nil, d)
+	if !s.damaged || body != "" || status == envelope.StatusDone || strings.Contains(attention, "not this turn") || strings.Contains(attention, "(denied:") || !strings.HasPrefix(attention, nativeStatusPrefix) {
+		t.Fatalf("damaged: body %q status %s attention %q", body, status, attention)
+	}
+}

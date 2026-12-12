@@ -435,12 +435,11 @@ func (a *Agent) retryQueuedSend(id string, admission bool) (ScheduledSend, error
 // races an attempt in the database: the attempt's commit needs the row still
 // dispatching, so exactly one of them wins. A message already stored stays sent.
 func (a *Agent) DiscardQueuedSend(id string) (ScheduledSend, error) {
-	now := time.Now().UnixNano()
-	result, err := a.store.db.Exec(`UPDATE scheduled_sends SET state='cancelled',rev=rev+1,body='',files='[]',detail='',diagnostic='',updated_at=? WHERE id=? AND immediate=1 AND state IN ('pending','dispatching','needs_review')`, now, id)
+	n, err := a.discardQueued(id, nil)
 	if err != nil {
 		return ScheduledSend{}, err
 	}
-	if n, _ := result.RowsAffected(); n != 1 {
+	if n != 1 {
 		var stored bool
 		if err = a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM outbox WHERE lid=?)`, id).Scan(&stored); err != nil {
 			return ScheduledSend{}, err
@@ -452,6 +451,217 @@ func (a *Agent) DiscardQueuedSend(id string) (ScheduledSend, error) {
 	}
 	a.store.changed()
 	return ScheduledSend{ID: id, State: ScheduledCancelled, Immediate: true}, nil
+}
+
+// discardQueued cancels an accepted message not stored yet, in convs when
+// given (a chat and its continuity family), and wipes its text and files.
+func (a *Agent) discardQueued(id string, convs []any) (int64, error) {
+	q := `UPDATE scheduled_sends SET state='cancelled',rev=rev+1,body='',files='[]',detail='',diagnostic='',updated_at=? WHERE id=? AND immediate=1 AND ` + queuedActive
+	args := []any{time.Now().UnixNano(), id}
+	if len(convs) > 0 {
+		q += ` AND conv IN (?` + strings.Repeat(",?", len(convs)-1) + `)`
+		args = append(args, convs...)
+	}
+	result, err := a.store.db.Exec(q, args...)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// queuedFamily is conv and the other conversations of its continuity family:
+// the chat a person sees, which QueuedSends lists.
+func (a *Agent) queuedFamily(conv string) ([]any, error) {
+	family, err := a.continuityDMs(conv)
+	if err != nil {
+		return nil, err
+	}
+	ids := []any{conv}
+	for _, r := range family {
+		if r.ID != conv {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids, nil
+}
+
+// queuedCommitted: the accepted message lid is stored for sending (or kept as
+// sent) in one of convs. The commit that stores it moves its queue row out of
+// the active states in the same transaction, so a row no longer active and
+// this answer are never out of step.
+func (a *Agent) queuedCommitted(convs []any, lid string) (bool, error) {
+	in := `(?` + strings.Repeat(",?", len(convs)-1) + `)`
+	args := append([]any{lid}, convs...)
+	args = append(args, lid, a.Address)
+	args = append(args, convs...)
+	var stored bool
+	err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM outbox WHERE lid=? AND ref_id IS NULL AND conv IN `+in+`) OR EXISTS(SELECT 1 FROM inbox WHERE lid=? AND local=1 AND sender=? AND ref_id IS NULL AND conv IN `+in+`)`, args...).Scan(&stored)
+	return stored, err
+}
+
+// EditQueuedSend replaces the text of an ordinary message accepted in conv
+// (or its continuity family) and not stored for sending yet, in place (how
+// Telegram treats edits of a yet-unsent message is not verified here; this
+// follows the owner's request). applied is false, with no error, when
+// the message was stored meanwhile: the caller then edits it as a sent
+// message (Revise). ErrNoMessage: no such own accepted message in this chat.
+//
+// The new revision invalidates an attempt in flight: its commit needs the row
+// at the revision it read (scheduledCommit), so the stale attempt stores
+// nothing and the worker prepares the message again with the new text.
+func (a *Agent) EditQueuedSend(conv, id, text string) (ScheduledSend, bool, error) {
+	if envelope.Blank(text) || len(text) > envelope.MaxRevisionBytes || len(text) > protocol.MaxBody {
+		return ScheduledSend{}, false, fmt.Errorf("an edit is 1 to %d bytes of text", min(envelope.MaxRevisionBytes, protocol.MaxBody))
+	}
+	if !protocol.ValidID(id) {
+		return ScheduledSend{}, false, ErrNoMessage
+	}
+	convs, err := a.queuedFamily(conv)
+	if err != nil {
+		return ScheduledSend{}, false, err
+	}
+	args := append([]any{text, time.Now().UnixNano(), id}, convs...)
+	result, err := a.store.db.Exec(`UPDATE scheduled_sends SET body=?,rev=rev+1,updated_at=? WHERE id=? AND immediate=1 AND json_extract(audience,'$.ask') IS NULL AND `+queuedActive+` AND conv IN (?`+strings.Repeat(",?", len(convs)-1)+`) AND NOT EXISTS(SELECT 1 FROM outbox WHERE lid=scheduled_sends.id)`, args...)
+	if err != nil {
+		return ScheduledSend{}, false, err
+	}
+	if n, _ := result.RowsAffected(); n == 1 {
+		a.store.changed()
+		s, _, e := a.ScheduledSend(id)
+		if e != nil {
+			return s, true, e
+		}
+		if s.State == ScheduledPending || s.State == ScheduledDispatching {
+			a.startQueuedWorker(s.Conv)
+		}
+		return s, true, nil
+	}
+	return a.queuedNotApplied(convs, id)
+}
+
+// DeleteQueuedSend discards an accepted message in conv (or its continuity
+// family) before it is stored for sending: it is never sent. applied is
+// false, with no error, when it was stored meanwhile: the caller then deletes
+// it as a sent message (Retract). ErrNoMessage: no such own accepted message.
+func (a *Agent) DeleteQueuedSend(conv, id string) (bool, error) {
+	if !protocol.ValidID(id) {
+		return false, ErrNoMessage
+	}
+	convs, err := a.queuedFamily(conv)
+	if err != nil {
+		return false, err
+	}
+	n, err := a.discardQueued(id, convs)
+	if err != nil {
+		return false, err
+	}
+	if n == 1 {
+		a.store.changed()
+		return true, nil
+	}
+	_, applied, err := a.queuedNotApplied(convs, id)
+	if errors.Is(err, ErrNoMessage) {
+		if cancelled, cerr := a.queuedCancelled(convs, id); cerr != nil {
+			return false, cerr
+		} else if cancelled {
+			return true, nil
+		}
+	}
+	return applied, err
+}
+
+// queuedCancelled reports whether id was already explicitly cancelled before
+// storing in convs, making exact cancellation retries idempotent when an HTTP
+// response is lost.
+func (a *Agent) queuedCancelled(convs []any, id string) (bool, error) {
+	in := `(?` + strings.Repeat(",?", len(convs)-1) + `)`
+	args := append([]any{id}, convs...)
+	var cancelled bool
+	err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM scheduled_sends WHERE id=? AND immediate=1 AND state='cancelled' AND conv IN `+in+`)`, args...).Scan(&cancelled)
+	return cancelled, err
+}
+
+func (a *Agent) queuedNotApplied(convs []any, id string) (ScheduledSend, bool, error) {
+	stored, err := a.queuedCommitted(convs, id)
+	if err != nil {
+		return ScheduledSend{}, false, err
+	}
+	if stored {
+		return ScheduledSend{}, false, nil
+	}
+	return ScheduledSend{}, false, ErrNoMessage
+}
+
+// QueuedSendRef is the control reference of an accepted message once stored
+// for sending: the page still names it by its logical id, which RefOf (by
+// stored copy id) does not know.
+func (a *Agent) QueuedSendRef(conv, lid string) (ControlRef, error) {
+	if !protocol.ValidID(lid) {
+		return ControlRef{}, ErrNoMessage
+	}
+	convs, err := a.queuedFamily(conv)
+	if err != nil {
+		return ControlRef{}, err
+	}
+	var stored string
+	err = a.store.db.QueryRow(`SELECT conv FROM outbox WHERE lid=? AND ref_id IS NULL AND coalesce(sub,'')='' AND conv IN (?`+strings.Repeat(",?", len(convs)-1)+`) LIMIT 1`, append([]any{lid}, convs...)...).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ControlRef{}, ErrNoMessage
+	}
+	if err != nil {
+		return ControlRef{}, err
+	}
+	return ControlRef{Conv: stored, ID: lid, Fingerprint: a.Self().Fingerprint()}, nil
+}
+
+// queuedParent is an earlier accepted ordinary message still on its way in
+// conv's chat (or its continuity family), not stored yet: a reply or quote
+// may name it. Per-chat order stores it before the reply is attempted, and an
+// attempt that finds it not stored waits or stops (queuedParentReady).
+func (a *Agent) queuedParent(conv, ref, self string) (ScheduledSend, bool, error) {
+	if ref == "" || ref == self || !protocol.ValidID(ref) {
+		return ScheduledSend{}, false, nil
+	}
+	convs, err := a.queuedFamily(conv)
+	if err != nil {
+		return ScheduledSend{}, false, err
+	}
+	s, err := scanScheduled(a.store.db.QueryRow(`SELECT `+scheduledCols+` FROM scheduled_sends WHERE id=? AND immediate=1 AND json_extract(audience,'$.ask') IS NULL AND state IN ('pending','dispatching') AND conv IN (?`+strings.Repeat(",?", len(convs)-1)+`)`, append([]any{ref}, convs...)...))
+	if errors.Is(err, sql.ErrNoRows) {
+		return ScheduledSend{}, false, nil
+	}
+	return s, err == nil, err
+}
+
+// errQueuedParentWaiting: a reply's parent is still on its way.
+var errQueuedParentWaiting = errors.New("the message this replies to is not sent yet")
+
+// queuedParentReady decides an attempt of s whose reply or quote names an
+// accepted message not stored yet: wait while it is on its way, stop when it
+// was stopped or discarded. Anything else is the ordinary sender's to decide.
+func (a *Agent) queuedParentReady(s ScheduledSend) (state, detail string, cause error) {
+	for _, ref := range []string{s.ReplyTo, s.Quote} {
+		if ref == "" || ref == s.ID {
+			continue
+		}
+		var parent string
+		err := a.store.db.QueryRow(`SELECT state FROM scheduled_sends WHERE id=? AND immediate=1 AND NOT EXISTS(SELECT 1 FROM outbox WHERE lid=scheduled_sends.id)`, ref).Scan(&parent)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return ScheduledPending, "Waiting for local storage.", err
+		}
+		switch parent {
+		case ScheduledPending, ScheduledDispatching:
+			return ScheduledPending, "Waiting for the message it replies to.", errQueuedParentWaiting
+		case ScheduledNeedsReview:
+			return ScheduledNeedsReview, "The message this replies to was not sent. Retry that one first, or discard this one.", errQueuedParentWaiting
+		case ScheduledCancelled:
+			return ScheduledNeedsReview, "The message this replies to was deleted before it was sent. Discard this one and write it again.", errors.New("the message this replies to was discarded")
+		}
+	}
+	return "", "", nil
 }
 
 // queuedHeldDetail is what a held message says in its chat.
@@ -492,15 +702,9 @@ func (a *Agent) HoldQueuedSend(id string) (ScheduledSend, error) {
 // QueuedSends lists messages accepted here and not yet stored for sending, in
 // one conversation (or its recovered family) oldest first, for its view.
 func (a *Agent) QueuedSends(conv string) ([]ScheduledSend, error) {
-	family, err := a.continuityDMs(conv)
+	ids, err := a.queuedFamily(conv)
 	if err != nil {
 		return nil, err
-	}
-	ids := []any{conv}
-	for _, r := range family {
-		if r.ID != conv {
-			ids = append(ids, r.ID)
-		}
 	}
 	rows, err := a.store.db.Query(`SELECT `+scheduledCols+` FROM scheduled_sends WHERE immediate=1 AND `+queuedActive+` AND conv IN (?`+strings.Repeat(",?", len(ids)-1)+`) ORDER BY created_at,id`, ids...)
 	if err != nil {
@@ -586,6 +790,7 @@ func (a *Agent) queuedWorker(ctx context.Context, conv string, wake chan struct{
 		budget = queuedAttemptBudget
 	}
 	first := budget
+	restarts := 0
 	sleep := func() {
 		select {
 		case <-wake: // spent: only news after this point ends the wait
@@ -651,6 +856,15 @@ func (a *Agent) queuedWorker(ctx context.Context, conv string, wake chan struct{
 		if ctx.Err() != nil {
 			continue
 		}
+		// An attempt that lost to the person's own change (an edit, Retry,
+		// Hold or Discard moved the row on) stored nothing: prepare again at
+		// once with what is current, not after a backoff. Bounded, so a change
+		// that keeps losing still backs off.
+		if waiting && restarts < queuedStaleRestarts && slices.ContainsFunc(outcomes, func(o queuedOutcome) bool { return errors.Is(o.err, ErrScheduledStale) }) {
+			restarts++
+			continue
+		}
+		restarts = 0
 		if waiting {
 			budget = min(budget*2, queuedAttemptMax)
 			sleep()
@@ -659,6 +873,9 @@ func (a *Agent) queuedWorker(ctx context.Context, conv string, wake chan struct{
 		}
 	}
 }
+
+// queuedStaleRestarts bounds immediate re-attempts after stale outcomes.
+const queuedStaleRestarts = 3
 
 // queuedBatchMax bounds one drain's transaction, so accepting and reading
 // never wait long behind it (TDLib's MessageDb flushes after 50 writes).
@@ -686,8 +903,9 @@ func (a *Agent) nextQueuedSends(conv string) ([]ScheduledSend, error) {
 // (discarded, its audience changed) stops only itself and what follows it,
 // which the next drain prepares again. A message with files or an ask goes
 // alone. A message continuing a topic names the batch's last turn there
-// (sendTopicHead); a reply or quote names only a stored message (accepting
-// refuses any other).
+// (sendTopicHead). A reply or quote names a stored message, or an earlier
+// accepted one of this chat (queuedParent): one staged in this drain ends the
+// drain before the reply, which the next drain prepares once it is stored.
 type sendBatch struct {
 	rows       []stagedSend
 	heads      map[string]string // topic: the head a staged turn became; "": unknown until stored
@@ -788,7 +1006,7 @@ func (a *Agent) drainQueued(ctx context.Context, rows []ScheduledSend) ([]queued
 			drainStep(i)
 		}
 		alone := len(r.Files) > 0 || r.Ask != nil
-		if i > 0 && (alone || b.headUnknown(r)) {
+		if i > 0 && (alone || b.headUnknown(r) || b.names(r.ReplyTo) || b.names(r.Quote)) {
 			break // its turn comes first in the next drain, after this batch is stored
 		}
 		use := batched

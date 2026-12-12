@@ -103,19 +103,64 @@ export function pendingSends(host, changed = () => {}, restoreDraft, captureQueu
     const readOnly = host.savedReadOnly === true, kept = readOnly && stopped;
     return {...m, _local: true, _failed: stopped, delivery: stopped ? 'failed' : 'queued', state_text: holding ? 'Stopping…' : kept ? 'Stopped and kept. Drafts are read-only in this window, so it can’t be retried or discarded here.' : stopped ? (action?.kind === 'hold' && m.queued_send.state !== 'needs_review' ? action.detail || 'Stopped.' : m.detail || 'Not sent.') : waiting || 'Sending…',
       _retry: kept ? undefined : () => act('retry', m, key), _discard: holding || kept ? undefined : () => act('discard', m, key), _diagnostic: m.queued_send.diagnostic,
-      can: [], actions: [], copies: [], reactions: []};
+      // The host's own controls (edit/delete) on an ordinary row still sending;
+      // a stopped or stopping row offers only Retry/Discard. React waits for storage.
+      can: stopped || action ? [] : early(m, m.can || []), actions: [], copies: [], reactions: []};
   };
   const when = m => { const t = Date.parse(m.at); return Number.isNaN(t) ? Infinity : t; };
+  // early: what an ordinary outgoing chat message offers before it is stored
+  // (Telegram Web A edits/deletes a sending message at once). Never an ask,
+  // answer, follow-up, grouped target or device-thread row; never React.
+  const ordinary = m => m.dir === 'out' && !!m.lid && m.kind === 'message' && !m.pid && !m.send_group && !m._ask && !m.deleted && !m.excerpt_pid && !m._failed;
+  // A host-owned queued row offers exactly the edit/delete its host projects.
+  const early = (m, host) => !ordinary(m) ? [] : host === undefined ? ['edit', 'delete', 'reply'] : [...(host || []).filter(c => c === 'edit' || c === 'delete'), 'reply'];
+  // settled: resolves once this send is stored (finish, or its stored row
+  // merged), rejects once it failed or was withdrawn unsent (fail/remove).
+  const settle = x => { if (!x.settle) { let resolve, reject; const p = new Promise((res, rej) => { resolve = res; reject = rej; }); p.catch(() => {}); x.settle = {p, resolve, reject}; } return x.settle; };
   const rows = key => [...ledger.values()].filter(x => x.key === key);
   return {
     begin(key, message, retry, draft) {
-      const m = { ...message, _local: true, _retry: retry, state: 'queued', delivery: 'queued', state_text: 'Sending…', can: [], actions: [], copies: [], reactions: [] };
+      const m = { ...message, _local: true, _retry: retry, state: 'queued', delivery: 'queued', state_text: 'Sending…', actions: [], copies: [], reactions: [] };
+      m.can = early(m);
       // Each send waits for those before it to be stored, so their order holds;
       // a slow ask (_ask) holds back only a later ask of the same agent.
       const before = rows(key).filter(x => !x.m._ask || m._ask && x.m.pid === m.pid).map(x => x.stored);
       let saved; const stored = new Promise(resolve => { saved = resolve; });
       if (draft) drafts.set(m.id, {key, value: draft});
       ledger.set(m.id, {key, m, ready: Promise.all(before), stored, saved}); notify(); return m.id;
+    },
+    settled(id) { const x = ledger.get(id); return x ? settle(x).p : Promise.resolve(); },
+    // intend: an edit or deletion made while this send is still being
+    // prepared (its files staging) rides with it: the composer applies it
+    // before submitting (submit), so the original never goes first. False
+    // once submitted, finished or failed: the change then follows settled.
+    intend(id, change) {
+      const x = ledger.get(id);
+      if (!x || x.submitted || x.done || x.failed) return false;
+      x.intent = {action: change.action, text: change.text}; return true;
+    },
+    // submit: the composer is about to submit this send; returns the change
+    // it must apply first. An edit becomes the row's own words at once.
+    submit(id) {
+      const x = ledger.get(id); if (!x) return undefined;
+      x.submitted = true;
+      const intent = x.intent;
+      if (intent?.action === 'edit' && typeof intent.text === 'string') { x.m = { ...x.m, body: intent.text }; notify(); }
+      return intent;
+    },
+    // withdraw: a send that will never be stored (deleted before it was
+    // submitted, or its queued copy cancelled by the host) leaves at once
+    // with its original draft; settled rejects as withdrawn.
+    withdraw(...ids) {
+      const wanted = new Set(ids.filter(Boolean));
+      if (!wanted.size) return;
+      for (const [id, x] of ledger) {
+        if (!wanted.has(id) && !wanted.has(x.m.id) && !(x.m.lid && wanted.has(x.m.lid))) continue;
+        x.saved(); if (!x.done) { const e = new Error('Withdrawn.'); e.withdrawn = true; settle(x).reject(e); }
+        ledger.delete(id); wanted.add(id);
+      }
+      for (const [id, draft] of drafts) if (wanted.has(id)) { drafts.delete(id); shared.releaseDraft?.(id, draft.key); }
+      notify();
     },
     has: id => ledger.has(id),
     move(id, key) { const x = ledger.get(id); if (x) { x.key = key; notify(); } },
@@ -125,7 +170,7 @@ export function pendingSends(host, changed = () => {}, restoreDraft, captureQueu
         const draft = drafts.get(id); if (draft) shared.releaseDraft?.(id, draft.key); drafts.delete(id);
       }
       const x = ledger.get(id); if (!x) return;
-      x.saved(); x.done = true;
+      x.saved(); x.done = true; settle(x).resolve(result);
       const state = result?.state || 'queued';
       x.m = { ...x.m, id: result?.id || id, lid: result?.lid || x.m.lid, state, delivery: state,
         state_text: ['custody','delivered'].includes(state) ? (state === 'custody' ? 'On your server' : 'Delivered') : result?.detail || 'Sending…' };
@@ -133,12 +178,12 @@ export function pendingSends(host, changed = () => {}, restoreDraft, captureQueu
     },
     fail(id, reason, unsure) {
       const x = ledger.get(id); if (!x) return false;
-      x.saved();
-      x.m = { ...x.m, state: 'failed', delivery: 'failed', state_text: (unsure ? 'Not confirmed: ' : 'Not sent: ') + reason, _failed: true,
+      x.saved(); x.failed = true; settle(x).reject(new Error(reason));
+      x.m = { ...x.m, can: [], state: 'failed', delivery: 'failed', state_text: (unsure ? 'Not confirmed: ' : 'Not sent: ') + reason, _failed: true,
         _discard: () => { ledger.get(id)?.saved(); ledger.delete(id); drafts.delete(id); shared.releaseDraft?.(id, x.key); notify(); } };
       notify(); return true;
     },
-    remove(id) { ledger.get(id)?.saved(); ledger.delete(id); notify(); },
+    remove(id) { const x = ledger.get(id); if (x) { x.saved(); if (!x.done) settle(x).reject(new Error('Not sent.')); } ledger.delete(id); notify(); },
     rememberDraft(id, key, value) { if (!drafts.has(id)) drafts.set(id, {key, value}); },
     // unsent: a send begun here and not yet stored, or failed and kept with
     // its Retry. Its draft was cleared as it began: a reload would lose it.
@@ -147,7 +192,7 @@ export function pendingSends(host, changed = () => {}, restoreDraft, captureQueu
     merge(key, messages = []) {
       const actual = messages.some(m => m._local && !m.queued_send) ? messages.filter(m => !m._local || m.queued_send) : messages;
       for (const [id, draft] of drafts) if (draft.key === key && actual.some(m => m.dir === 'out' && !m.queued_send && (m.id === id || m.lid === id))) { drafts.delete(id); shared.releaseDraft?.(id, key); }
-      for (const [id, x] of ledger) if (x.key === key && actual.some(m => m.dir === 'out' && (m.id === x.m.id || (m.lid && m.lid === x.m.lid)))) { x.saved(); ledger.delete(id); }
+      for (const [id, x] of ledger) if (x.key === key && actual.some(m => m.dir === 'out' && (m.id === x.m.id || (m.lid && m.lid === x.m.lid)))) { x.saved(); settle(x).resolve(); ledger.delete(id); }
       for (const [id, action] of actions) {
         if (action.key !== key) continue;
         const row = actual.find(m => m.id === id && m.queued_send);

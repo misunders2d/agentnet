@@ -63,6 +63,8 @@ type agyACPBridge struct {
 	answerTooLarge             bool
 	oversizeFrame              bool
 	denied, waiting, auth, bad bool
+	deniedActions              []string          // denied tool kinds only: never a title or raw input
+	toolKinds                  map[string]string // this request's tool call ids → their ACP kind, for a permission request that omits it
 	failure                    string
 	answering                  bool
 	said                       int  // answer text bytes read this request
@@ -517,8 +519,19 @@ func (b *agyACPBridge) requestLocked(id json.RawMessage, method string, params j
 				OptionID string `json:"optionId"`
 				Kind     string `json:"kind"`
 			} `json:"options"`
+			// Only the tool's kind is read: its title and raw input can
+			// hold shell commands, paths or secrets.
+			ToolCall struct {
+				ID   json.RawMessage `json:"toolCallId"`
+				Kind string          `json:"kind"`
+			} `json:"toolCall"`
 		}
 		_ = json.Unmarshal(params, &p)
+		kind := p.ToolCall.Kind
+		if kind == "" {
+			kind = b.toolKinds[optionalString(p.ToolCall.ID)]
+		}
+		b.deniedActions = appendDeniedName(b.deniedActions, kind)
 		outcome := map[string]string{"outcome": "cancelled"}
 		for _, o := range p.Options {
 			if o.Kind == "reject_once" && o.OptionID != "" {
@@ -569,6 +582,12 @@ func (b *agyACPBridge) updateLocked(raw json.RawMessage) {
 		// Text before a tool call is commentary; the answer is the last text.
 		b.keepRunLocked()
 		emitNativeActivity(b.onActivity, acpToolActivity(p.Update.Tool))
+		if id := optionalString(p.Update.ID); id != "" && p.Update.Tool != "" && len(b.toolKinds) < 256 {
+			if b.toolKinds == nil {
+				b.toolKinds = map[string]string{}
+			}
+			b.toolKinds[id] = p.Update.Tool
+		}
 		b.steps.start(b.onStep, optionalString(p.Update.ID), acpStepText(p.Update.Tool, optionalString(p.Update.Title), p.Update.Input))
 	case "tool_call_update":
 		switch optionalString(p.Update.Status) {
@@ -755,7 +774,7 @@ func (b *agyACPBridge) promptResponseLocked(id int64, result json.RawMessage, e 
 			}
 			b.run.Reset()
 			b.answer, b.answering, b.answerTooLarge = "", false, false
-			b.denied, b.waiting = false, false
+			b.denied, b.waiting, b.deniedActions = false, false, nil
 			return
 		}
 		// A newer prompt answered before an older one: keep what it said
@@ -857,7 +876,7 @@ func (b *agyACPBridge) outcome() (s agyStream, failure string, auth bool) {
 	if b.failure != "" && !b.bad {
 		return agyStream{}, b.failure, false
 	}
-	s = agyStream{conversation: b.session, complete: b.complete, damaged: b.bad, denied: b.denied,
+	s = agyStream{conversation: b.session, complete: b.complete, damaged: b.bad, denied: b.denied, deniedActions: slices.Clone(b.deniedActions),
 		response: b.answer, answerTooLarge: b.answerTooLarge, oversizeFrame: b.oversizeFrame}
 	switch {
 	case b.waiting:

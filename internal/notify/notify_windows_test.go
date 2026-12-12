@@ -31,6 +31,13 @@ func TestBalloonWithAgentNetSoundRetainsQuietTime(t *testing.T) {
 	}
 }
 
+// A silent request asks the balloon for no sound (v0.11.28 Bug C).
+func TestSilentRequestBalloonHasNoSound(t *testing.T) {
+	if !(request{silent: true}).balloonSilent() || (request{}).balloonSilent() || !(request{audio: notificationSound{wave: []byte{1}}}).balloonSilent() {
+		t.Fatal("balloon sound choice")
+	}
+}
+
 func TestWindowsQuietModeInputs(t *testing.T) {
 	for state := uint32(0); state <= 8; state++ {
 		if shellAllowsSound(state) != (state == 5 || state == 7) {

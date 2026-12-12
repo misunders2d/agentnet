@@ -140,6 +140,12 @@ func ShowAction(title, body string, argv []string, onClick func()) error {
 	return nil
 }
 
+// ShowSilent is ShowAction without sound. Every notification here already
+// asks the server to stay silent (suppress-sound), so it is the same call.
+func ShowSilent(title, body string, argv []string, onClick func()) error {
+	return ShowAction(title, body, argv, onClick)
+}
+
 func setLastID(id string) {
 	if _, err := strconv.ParseUint(id, 10, 32); err == nil {
 		lastID = id

@@ -11,3 +11,14 @@ func showAppleScript(title, body string) error {
 		title, body, "Glass")
 	return err
 }
+
+// showAppleScriptSilent is showAppleScript without a sound name: Notification
+// Center shows the banner silently. Text stays in argv, outside the script.
+func showAppleScriptSilent(title, body string) error {
+	_, err := run("osascript",
+		"-e", "on run argv",
+		"-e", "display notification (item 2 of argv) with title (item 1 of argv)",
+		"-e", "end run",
+		title, body)
+	return err
+}

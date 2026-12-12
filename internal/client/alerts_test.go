@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -374,5 +375,97 @@ func TestAlertPreviewPrefsRoundTripAndInvalidRollback(t *testing.T) {
 	}
 	if got, err := w.bob.AlertPrefs(); err == nil || got.Preview != NotificationPreviewHidden {
 		t.Fatal("invalid stored value did not fail hidden", got, err)
+	}
+}
+
+// soundNotes records which shown desktop alerts were silent; every alert,
+// silent or not, still reaches n (the banner count is unchanged).
+type soundNotes struct {
+	mu     sync.Mutex
+	silent int
+}
+
+func recordSilence(a *Agent, n *notes) *soundNotes {
+	s := &soundNotes{}
+	loud := a.notify
+	a.notifySilent = func(title, body string, argv []string, onClick func()) error {
+		s.mu.Lock()
+		s.silent++
+		s.mu.Unlock()
+		return loud(title, body, argv, onClick)
+	}
+	return s
+}
+
+// sounds is how many shown alerts played a sound.
+func (s *soundNotes) sounds(n *notes) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return n.count() - s.silent
+}
+
+// An offline catch-up that pulls in many messages shows every alert but
+// sounds once (v0.11.28 Bug C, "each one dinged"): one sound across chats
+// per burst, one per chat per minute even when a slow catch-up in one chat
+// spans several grace windows, and again once the cooldown has passed.
+// The cooldown lives in memory only: a restarted daemon may sound again.
+func TestDesktopAlertSoundOncePerCatchUp(t *testing.T) {
+	w, conv, n, stopBob := alertWorld(t, time.Hour)
+	allowAliceAt(t, w)
+	loud := recordSilence(w.bob, n)
+	ids := make([]string, 4)
+	for i := range ids {
+		ids[i] = sendAt(t, w.alice, w.bob, conv, ConvOutgoing{Body: "catch-up " + string(rune('a'+i))})
+	}
+	stopBob()
+	t0 := time.Now().Add(2 * time.Hour) // past every real alert's due time
+	pass := func(at time.Time, chats ...string) {
+		t.Helper()
+		if _, err := w.bob.store.db.Exec(`DELETE FROM alerts`); err != nil {
+			t.Fatal(err)
+		}
+		for i, c := range chats {
+			if _, err := w.bob.store.db.Exec(`INSERT INTO alerts(conv,sender,last_id,count,due_ms) VALUES(?,?,?,1,?)`, c, w.alice.Address, ids[i], at.UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := w.bob.showDueAlerts(at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(what string, shown, sounds int) {
+		t.Helper()
+		if n.count() != shown || loud.sounds(n) != sounds {
+			t.Fatalf("%s: shown %d sounded %d, want %d and %d", what, n.count(), loud.sounds(n), shown, sounds)
+		}
+	}
+	pass(t0, conv, "chat-b", "chat-c")
+	check("three chats in one pass", 3, 1)
+	pass(t0.Add(6*time.Second), conv) // the same chat, one production grace window (5 s) later
+	check("slow catch-up, next window", 4, 1)
+	pass(t0.Add(alertBurstSoundCooldown+time.Second), conv)
+	check("same chat after the burst cooldown", 5, 1)
+	pass(t0.Add(alertBurstSoundCooldown+2*time.Second), "chat-d")
+	check("another chat after the burst cooldown", 6, 2)
+	pass(t0.Add(alertChatSoundCooldown+time.Second), conv)
+	check("same chat after its cooldown", 7, 3)
+	// A restart forgets the cooldown: the restarted alert loop clears it.
+	after := t0.Add(alertChatSoundCooldown + 2*time.Second)
+	if w.bob.claimAlertSound("chat-b", after) {
+		t.Fatal("sounded within the burst cooldown")
+	}
+	runAgent(t, w.bob)
+	eventually(t, "the restarted loop forgot the cooldown", func() bool { return w.bob.claimAlertSound("chat-b", after) })
+}
+
+// The cooldowns never silence alerts for long after the clock is set back.
+func TestAlertSoundClockSetBack(t *testing.T) {
+	a := &Agent{}
+	now := time.Now()
+	if !a.claimAlertSound("c", now) || a.claimAlertSound("c", now.Add(time.Second)) {
+		t.Fatal("first claim")
+	}
+	if !a.claimAlertSound("c", now.Add(-time.Hour)) {
+		t.Fatal("a clock set back kept the cooldown")
 	}
 }

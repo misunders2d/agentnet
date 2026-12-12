@@ -225,8 +225,11 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
         saved.row.focus({ preventScroll: true });
       }
     }
+    // A row's logical identity, as its key (build): an outgoing chat
+    // message's lid survives its id changing from send id to stored id.
+    const rowIdentity = (m: AnyMsg) => { const lid = !("author" in m) && m.dir === "out" ? (m as { lid?: string }).lid : ""; return lid ? "l:" + lid : m.id; };
     if (!seen.current) {
-      seen.current = new Set(messages.map((m) => m.id));
+      seen.current = new Set(messages.map(rowIdentity));
       if (!focus && !requested && firstUnread) {
         const divider = el.querySelector<HTMLElement>('[aria-label="Unread messages"]');
         if (divider) {
@@ -243,8 +246,11 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     if (entryAnchor.current?.row.isConnected) {
       placeEntry(el);
     }
-    const added = messages.filter((m) => !seen.current!.has(m.id));
-    for (const m of added) seen.current.add(m.id);
+    // The same logical identity as the row keys: an outgoing message keeps
+    // its lid as its id changes from send id to stored id, so its commit is
+    // not a new arrival that pulls a reader back to the bottom.
+    const added = messages.filter((m) => !seen.current!.has(rowIdentity(m)));
+    for (const m of added) seen.current.add(rowIdentity(m));
     if (!added.length) return;
     if (atBottom.current || added.some((m) => whoWrote(m, ctx).mine)) {
       releaseEntry();
@@ -495,6 +501,11 @@ function build(messages: AnyMsg[], ctx: Ctx, firstUnread?: string): Item[] {
   };
   let lastMine = -1;
   messages.forEach((m, i) => { if (who[i]?.mine && !isRequest(m) && !m.deleted) lastMine = i; });
+  // An ordinary chat message keeps one row while its id changes from the
+  // send id to the stored id (_local -> queued_send -> outbox): its key is its
+  // lid, so the row, an open editor, focus and scroll stay. Grouped agent
+  // outcomes keep their own keys; a repeated lid (a copy) falls back to its id.
+  const used = new Set<string>();
   messages.forEach((m, i) => {
     if (rows[i].compact) return;
     const targets: AnyMsg[] = [m];
@@ -502,7 +513,11 @@ function build(messages: AnyMsg[], ctx: Ctx, firstUnread?: string): Item[] {
     if (i === 0 || days[i - 1] !== days[i]) out.push({ type: "day", key: "d:" + m.at.slice(0, 10) + i, label: dayLabel(m.at) });
     if (targets.some(target => target.id === firstUnread)) out.push({ type: "new", key: "new" });
     const end = i + targets.length - 1;
-    out.push({ type: "msg", key: m.id, m, first: !(i > 0 && together(i - 1, i)), last: !(end + 1 < messages.length && together(end, end + 1)), status: i === lastMine, compact: false, ...(targets.length > 1 ? {targets} : {}) });
+    const lid = targets.length === 1 && !("author" in m) && m.dir === "out" ? (m as { lid?: string }).lid : "";
+    const logical = lid ? "l:" + lid : "";
+    const key = logical && !used.has(logical) ? logical : m.id;
+    used.add(key);
+    out.push({ type: "msg", key, m, first: !(i > 0 && together(i - 1, i)), last: !(end + 1 < messages.length && together(end, end + 1)), status: i === lastMine, compact: false, ...(targets.length > 1 ? {targets} : {}) });
   });
   return out;
 }

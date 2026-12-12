@@ -13,7 +13,7 @@ import { useStore } from "../store";
 import { AgentAvatar, PersonAvatar } from "../ui/Avatar";
 import { Button, IconButton } from "../ui/Button";
 import { Tag } from "../ui/Tag";
-import { WhatTheySaw, busyWith, type Act } from "./RoomPanel.cards";
+import { OwnAgentModel, WhatTheySaw, busyWith, type Act } from "./RoomPanel.cards";
 import { exposure, shortName, type Guest } from "./RoomPanel.model";
 
 /** A record that needs its person's attention, said on the closed row. */
@@ -63,6 +63,7 @@ export function GuestRow({ g, t, busy, onAct }: { g: Guest; t: T.DMThread; busy:
       </button>
       <div id={id} hidden={!open}>
         {open && <ul aria-label={"Where " + g.name + " takes part"} className="mb-1.5 ml-[46px] flex flex-col gap-1">
+          {agent && <li><OwnAgentModel g={g} t={t} /></li>}
           {[...new Set(parts.filter(p => p.stateText && !trouble(p)).map(p => p.stateText))].map(text =>
             <li key={text} className="px-1 text-[14px] leading-snug text-text-2">{text}</li>)}
           {parts.map(p => <ScopeRow key={p.key} g={p} t={t} busy={busyWith(busy, p)} onAct={onAct} many={parts.length > 1} />)}

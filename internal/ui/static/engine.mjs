@@ -137,7 +137,13 @@ const archivePendingRange=(to,fp)=>IDBKeyRange.bound([to,fp],[to,fp,[]]);
 const archiveIndexed=(row,key)=>{const value={...row};if(value.state==="archive_staged"&&!value.archive_chunk&&value.to&&value.recipient_fp)value.archive_pending=[value.to,value.recipient_fp,value.send_order??value.at??0,key];else delete value.archive_pending;return value;};
 const archivePendingOf=(r,to,fp)=>r.archive_pending?.[0]===to&&r.archive_pending?.[1]===fp;
 const archivePendingOrder=(a,b)=>a.archive_pending[2]-b.archive_pending[2]||(a.archive_pending[3]<b.archive_pending[3]?-1:a.archive_pending[3]>b.archive_pending[3]?1:0);
-const transferIndexed=row=>{const value={...row};delete value.contribution_review;value.transfer_lid=[row.conv||"",row.lid||row.id];if(row.conv&&row.topic)value.transfer_topic=[row.conv,row.topic];else delete value.transfer_topic;if(row.topic_event||row.control&&[wire.SubRevision,wire.SubRetraction].includes(row.sub))value.transfer_meta=row.conv||row.thread_peer||"";else delete value.transfer_meta;return value;};
+// Receipt states are monotonic: a stale refresh or late POST response never
+// regresses delivered/expired/not_delivered (or quarantined to custody).
+const outStateProtected=(cur,next)=>["delivered","expired","not_delivered"].includes(cur)||cur==="quarantined"&&next!=="delivered"||cur==="custody"&&!["custody","delivered","quarantined","expired"].includes(next);
+const transferIndexed=row=>{const value={...row};delete value.contribution_review;value.transfer_lid=[row.conv||"",row.lid||row.id];if(row.conv&&row.topic)value.transfer_topic=[row.conv,row.topic];else delete value.transfer_topic;if(row.topic_event||row.control&&[wire.SubRevision,wire.SubRetraction].includes(row.sub))value.transfer_meta=row.conv||row.thread_peer||"";else delete value.transfer_meta;const ref=controlRef(row);if(ref)value.control_ref=ref;else delete value.control_ref;return value;};
+// controlRef is a control row's exact target key [conv, ref id, ref key]: a
+// target's reactions, edits and deletions are read by it, not by the chat.
+const controlRef=row=>row?.control&&typeof row.ref?.id==="string"&&typeof row.ref?.fingerprint==="string"?[row.conv||"",row.ref.id,row.ref.fingerprint]:null;
 
 // ---- storage -------------------------------------------------------------------------------
 
@@ -151,7 +157,7 @@ const transferIndexed=row=>{const value={...row};delete value.contribution_revie
 export async function openIDB(name = "agentnet") {
   let onBlocked, refused = false;
   const blocked = new Promise((_, rej) => { onBlocked = () => { refused = true; rej(new Error("storage is blocked by another tab")); }; });
-  const opening = openDB(name, 11, { // 11: unpacked archive children by destination; 10: exact transfer originals and source metadata; 9: direct-thread peer projection; 5: continuous direct-thread source journal; 6: rows by conversation; 7: pending outbox state indexes; 8: unstarted inbox state and active report status indexes
+  const opening = openDB(name, 12, { // 12: controls by exact target; 11: unpacked archive children by destination; 10: exact transfer originals and source metadata; 9: direct-thread peer projection; 5: continuous direct-thread source journal; 6: rows by conversation; 7: pending outbox state indexes; 8: unstarted inbox state and active report status indexes
     async upgrade(d,oldVersion,newVersion,tx) {
       for (const s of stores) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s);
       if(oldVersion<4) {
@@ -173,6 +179,7 @@ export async function openIDB(name = "agentnet") {
       if(oldVersion<9)for(const name of ["inbox","outbox"]){const store=tx.objectStore(name);store.createIndex("thread_peer","thread_peer");for(let c=await store.openCursor();c;c=await c.continue())await c.update(threadIndexed(c.value,name));}
       if(oldVersion<10)for(const name of ["inbox","outbox"]){const store=tx.objectStore(name);store.createIndex("transfer_lid","transfer_lid");store.createIndex("transfer_topic","transfer_topic");store.createIndex("transfer_meta","transfer_meta");for(let c=await store.openCursor();c;c=await c.continue())await c.update(transferIndexed(c.value));}
       if(oldVersion<11){const outbox=tx.objectStore("outbox");outbox.createIndex("archive_pending","archive_pending");for(let c=await outbox.index("state").openCursor("archive_staged");c;c=await c.continue())await c.update(archiveIndexed(c.value,c.primaryKey));}
+      if(oldVersion<12)for(const name of ["inbox","outbox"]){const store=tx.objectStore(name);store.createIndex("control_ref","control_ref");for(let c=await store.openCursor();c;c=await c.continue()){const ref=controlRef(c.value);if(ref)await c.update({...c.value,control_ref:ref});}}
 
     },
     blocked: onBlocked,
@@ -215,6 +222,8 @@ export async function openIDB(name = "agentnet") {
     transferOriginal: (s,conv,lid) => db.getAllFromIndex(s,"transfer_lid",[conv,lid]),
     transferTopic: (s,conv,topic) => db.getAllFromIndex(s,"transfer_topic",[conv,topic]),
     transferMeta: (s,scope) => db.getAllFromIndex(s,"transfer_meta",scope),
+    // controlRows returns the control rows naming exactly ref in conv.
+    controlRows: (s,conv,ref) => db.getAllFromIndex(s,"control_ref",[conv,ref.id,ref.fingerprint]),
     byThreadPeer: (s, peer) => db.getAllFromIndex(s, "thread_peer", peer),
     async directRows({after=0,ceiling=Number.MAX_SAFE_INTEGER,reverse=false,limit=historyPage}={}){
       if(after>=ceiling)return [];const rows=[],tx=db.transaction(["inbox","outbox"]),range=IDBKeyRange.bound(after,ceiling,true,false);
@@ -302,6 +311,7 @@ export function memoryStore() {
     transferTopic:async(s,conv,topic)=>[...data[s].values()].filter(r=>r.transfer_topic?.[0]===conv&&r.transfer_topic?.[1]===topic).map(r=>structuredClone(r)),
     transferOriginal:async(s,conv,lid)=>[...data[s].values()].filter(r=>r.transfer_lid?.[0]===conv&&r.transfer_lid?.[1]===lid).map(r=>structuredClone(r)),
     transferMeta:async(s,scope)=>[...data[s].values()].filter(r=>r.transfer_meta===scope).map(r=>structuredClone(r)),
+    controlRows:async(s,conv,ref)=>[...data[s].values()].filter(r=>r.control_ref?.[0]===conv&&r.control_ref[1]===ref.id&&r.control_ref[2]===ref.fingerprint).map(r=>structuredClone(r)),
     byConv: async (s, conv) => [...data[s].keys()].filter((x) => data[s].get(x).conv === conv).sort().map((x) => structuredClone(data[s].get(x))),
     byThreadPeer: async (s, peer) => [...data[s].keys()].filter(k => data[s].get(k).thread_peer === peer).sort().map(k => structuredClone(data[s].get(k))),
     directRows:async({after=0,ceiling=Number.MAX_SAFE_INTEGER,reverse=false,limit=historyPage}={})=>[...[...data.inbox.values()].map(row=>({row,here:false})),...[...data.outbox.values()].map(row=>({row,here:true}))].filter(x=>x.row.device_arrival>after&&x.row.device_arrival<=ceiling).sort((a,b)=>(a.row.device_arrival-b.row.device_arrival)*(reverse?-1:1)).slice(0,limit).map(x=>structuredClone(x)),
@@ -335,6 +345,21 @@ export function memoryStore() {
 }
 
 const relayIngress = Symbol("verified relay ingress");
+const outboxOrderKey = "outbox-send-order";
+// outboxProgress is the stored row with only a delivery attempt's progress
+// from the in-memory copy: its state and detail, and which files are on the
+// relay (ciphertext no longer kept). Text, files and any other field stay
+// as stored now: a deletion or edit made while the POST was pending is never
+// undone by its late answer.
+const outboxProgress = (current, rec) => {
+  const next = { ...current, state: rec.state, detail: rec.detail };
+  if (Array.isArray(current.files) && Array.isArray(rec.files)) next.files = current.files.map((f, i) => {
+    const seen = rec.files[i];
+    if (!seen || seen.attachment?.blob?.id !== f.attachment?.blob?.id) return f;
+    return { ...f, ...(seen.uploaded ? { uploaded: true } : {}), ...(seen.ct === null ? { ct: null } : {}) };
+  });
+  return next;
+};
 class StoreConflict extends Error { constructor() { super("storage changed during verification"); } }
 // follows is client ParticipationInfo.follows: of a room's captured audience
 // (a human guest or a room participant), whatever its state; roomAgentScope
@@ -595,6 +620,11 @@ export function outText(state, peer, detail = "") {
 }
 
 const iso = (ms) => new Date(ms).toISOString();
+// isoWithin is iso for a time a Date can hold, else "" (never a throw).
+const isoWithin = (ms) => typeof ms === "number" && Number.isFinite(ms) && Math.abs(ms) <= 8.64e15 ? iso(ms) : "";
+// markTimes: a reminder mark's due and change times, or null when either is
+// outside what a Date can hold (a malformed mark is left out, not fatal).
+const markTimes = (m) => { const due = typeof m?.due === "number" ? isoWithin(m.due * 1000) : "", updated = isoWithin(m?.revision); return due && updated ? { due, updated } : null; };
 // isNotice is a received review notice (client isReviewNotice): a version 1
 // plain message with status review_notice, no reply_to, no files.
 const isNotice = (m) => m && m.v === 1 && !m.control && !m.conv && !m.sub && m.kind === "message" && m.status === "review_notice" && !m.reply_to && !(m.attachments || []).length;
@@ -2477,21 +2507,52 @@ export class Engine {
   reminderMarkKey(person,m){return "reminder-mark/"+person+"/"+m.conv+"/"+m.fingerprint+"/"+m.lid;}
   reminderMarkCopyKey(person,fp,m){return "reminder-mark-copy/"+fp+"/"+this.reminderMarkKey(person,m);}
   reminderGenerationCheck(m,old){if(old&&m.revision===old.revision&&m.writer===old.writer&&(m.due!==old.due||m.state!==old.state))throw new Hold("invalid","Reminder generation conflicts.");}
-  async reminderOriginal(m,checks=[]){
+  async reminderOriginal(m,checks=[],convRows=null){
     let rows;
-    if(m.conv)rows=await this.authorityRows({conv:m.conv},checks);
+    if(m.conv)rows=convRows?await convRows(m.conv):await this.authorityRows({conv:m.conv},checks);
     else rows=[await this.groupRead(checks,"inbox",m.lid),await this.groupRead(checks,"outbox",m.lid)].filter(Boolean);
-    return rows.filter(r=>!r.aside&&!r.control&&!r.local&&!r.sub&&!r.deleted).find(r=>{const item=this.itemOf(r,!!r.to);return (r.conv||"")===m.conv&&(item.lid||item.id)===m.lid&&item.from_key===m.fingerprint;});
+    return this.reminderMatch(rows,m);
+  }
+  reminderMatch(rows,m){return rows.filter(r=>r&&!r.aside&&!r.control&&!r.local&&!r.sub&&!r.deleted).find(r=>{const item=this.itemOf(r,!!r.to);return (r.conv||"")===m.conv&&(item.lid||item.id)===m.lid&&item.from_key===m.fingerprint;});}
+  // reminderOriginalExact is reminderOriginal by the mark's exact key (its
+  // conversation's logical id index), never the whole conversation.
+  async reminderOriginalExact(m){
+    const byKey=rows=>rows.filter(r=>!r.forwarded).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0); // each store in key order, as reminderOriginal reads them
+    const rows=m.conv?[...byKey(await this.store.transferOriginal("inbox",m.conv,m.lid)),...byKey(await this.store.transferOriginal("outbox",m.conv,m.lid))]:[await this.store.get("inbox",m.lid),await this.store.get("outbox",m.lid)];
+    return this.reminderMatch(rows,m);
   }
   async reminders(all=false){
     const own=await this.store.get("kv","person");if(!this.ownTopicWriter(own))return [];
     const rows=[];
     for(const m of await this.store.prefix("kv","reminder-mark/"+own.person+"/")){
       if(!all&&m.state!=="pending")continue;
+      const times=markTimes(m);if(!times)continue;
       const original=await this.reminderOriginal(m);if(!original)continue;
-      rows.push({message:original.id,conv:m.conv||undefined,from:original.to?this.address:original.from,title:bodyPreview(original.body||""),due:iso(m.due*1000),overdue:m.state==="pending"&&m.due*1000<=this.now(),revision:m.revision,writer:m.writer,state:m.state,fact:m});
+      const shown=await this.exactShownBody(original);
+      rows.push({message:original.id,conv:m.conv||undefined,from:original.to?this.address:original.from,title:shown.deleted?"":bodyPreview(shown.body),due:times.due,overdue:m.state==="pending"&&m.due*1000<=this.now(),revision:m.revision,writer:m.writer,state:m.state,fact:m});
     }
     return rows.sort((a,b)=>Date.parse(a.due)-Date.parse(b.due)||a.message.localeCompare(b.message));
+  }
+  // reminderHistory (MEL-926): finished reminders, newest change first, at
+  // most limit (as client ReminderHistory: <= 0 is 50, at most 200). A mark's
+  // revision is its change time in milliseconds (as client remindersync).
+  // Done and cancelled only; a reminder whose original message is no longer
+  // here is left out, as pending ones are, and so is a mark whose times a
+  // Date cannot hold. Each original is read by its exact key; edits are
+  // applied and a deleted one's text is never shown. At most 4*limit newest
+  // marks are looked at.
+  async reminderHistory(limit=50){
+    limit=Number.isSafeInteger(limit)&&limit>0?Math.min(limit,200):50;
+    const own=await this.store.get("kv","person");if(!this.ownTopicWriter(own))return [];
+    const marks=(await this.store.prefix("kv","reminder-mark/"+own.person+"/")).filter(m=>(m.state==="done"||m.state==="cancelled")&&markTimes(m)).sort((a,b)=>b.revision-a.revision||String(a.key).localeCompare(String(b.key))).slice(0,limit*4);
+    const rows=[];
+    for(const m of marks){
+      if(rows.length>=limit)break;
+      const original=await this.reminderOriginalExact(m);if(!original)continue;
+      const times=markTimes(m),shown=await this.exactShownBody(original),title=shown.deleted?"":bodyPreview(shown.body);
+      rows.push({message:original.id,conv:m.conv||undefined,from:original.to?this.address:original.from,title,due:times.due,state:m.state,updated:times.updated,ended:times.updated,revision:m.revision}); // ended: the Go view's name (ReminderHistoryView)
+    }
+    return rows;
   }
   async reminderChange(input,state="pending"){
     if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).some(k=>!["id","due","expected"].includes(k))||!wire.validID(input.id))throw Error("Choose an exact stored message.");
@@ -2514,7 +2575,8 @@ export class Engine {
     const result={note:state==="pending"?"Reminder set.":state==="done"?"Reminder done.":"Reminder cancelled."};
     try {
       const seq=this.seq,current=await this.store.get("kv",key),original=current?.state==="pending"&&await this.reminderOriginal(current);
-      const reminder=original?{message:original.id,conv:current.conv||undefined,from:original.to?this.address:original.from,title:bodyPreview(original.body||""),due:iso(current.due*1000),overdue:current.due*1000<=this.now(),revision:current.revision,writer:current.writer}:null;
+      const shown=original?await this.exactShownBody(original):null;
+      const reminder=original?{message:original.id,conv:current.conv||undefined,from:original.to?this.address:original.from,title:shown?.deleted?"":bodyPreview(shown?.body||""),due:iso(current.due*1000),overdue:current.due*1000<=this.now(),revision:current.revision,writer:current.writer}:null;
       return {...result,seq,message:input.id,reminder};
     }catch{return result;} // Readback failure cannot fail an already saved action.
   }
@@ -4300,7 +4362,19 @@ export class Engine {
 
   // sendDM sends a message to the person. Never a question or task for
   // them, never v1.
-  async sendDM({ id: sendID = "", conv, body, topic="",topic_event=null,quote="", reply_to: replyTo, files = [], preview_file, reply_receiver = null, pid = "", beforeStore = null }) {
+  // sendDM keeps each send named by its logical id until it is stored, so an
+  // edit or deletion of it meanwhile applies to the stored message (W1:
+  // client EditQueuedSend/DeleteQueuedSend; this browser stores at once).
+  sendDM(fields) {
+    const id = fields?.id;
+    if (!id) return this.sendDMOnce(fields);
+    const sends = this.sendsInFlight ??= new Map(), run = this.sendDMOnce(fields);
+    sends.set(id, run);
+    run.catch(() => {}).then(() => { if (sends.get(id) === run) sends.delete(id); });
+    return run;
+  }
+
+  async sendDMOnce({ id: sendID = "", conv, body, topic="",topic_event=null,quote="", reply_to: replyTo, files = [], preview_file, reply_receiver = null, pid = "", beforeStore = null }) {
     if(!pid && !reply_receiver)conv=await this.currentDM(conv);
     topic=await this.outgoingTopic(conv,topic,replyTo);
     if(topic&&!replyTo&&!topic_event)replyTo=await this.chatTopicHead(conv,topic);
@@ -4393,7 +4467,7 @@ export class Engine {
     const recs = [];
     // A turn is for the other person (as client.SendConv): a changed key
     // refuses it until trusted, and so does no device of theirs taking a copy.
-    const turn = sub === "";
+    const turn = sub === "", sealer = this.attachmentSealer(plain, devices);
     for (const dev of devices) {
       const pin = await this.store.get("pins", dev.address);
       if(wire.topicOrganization(topic_event)&&(!pin||pin.pending))throw Error("Topic organization recipient key changed.");
@@ -4418,8 +4492,7 @@ export class Engine {
       }
       if (prepared) await this.receiverSupport(dev.address, pin);
       const recipient = await this.pubOf(pin);
-      const sealed = [];
-      for (const f of plain) sealed.push({ ...(await wire.encryptFile(f.bytes, f.name, recipient)), uploaded: false });
+      const sealed = await sealer.take(pin);
       const replica = dev.own && !(target && target.address === dev.address && target.fingerprint === dev.fingerprint);
       const chan = notify && !dev.own && attention ? await wire.notifyChannel(c.id, dev.fingerprint) : "";
       const id = prepared && target?.address === dev.address && target.fingerprint === dev.fingerprint ? lid : recs.length ? wire.newID() : firstID;
@@ -4734,6 +4807,53 @@ export class Engine {
   // postAll hands copies for distinct devices in parallel (four slots, like
   // client.deliverEach), keeping each device's own copies strictly in order
   // and draining every started worker before propagating an unexpected error.
+  // attachmentSealer encrypts a turn's files to each listed device's pinned
+  // key, four devices at a time, starting before the per-device checks
+  // (which wait on the network) so encryption overlaps them instead of
+  // following each in turn. take(pin) returns that device's own sealed files
+  // (fresh blob IDs) when its key is the prefetched one, else encrypts them
+  // then. Ciphertext only: each copy still passes its checks before sealing.
+  attachmentSealer(plain, devices) {
+    if (!plain.length) return { take: async () => [] };
+    const jobs = new Map(), queue = [], key = pin => pin.address + "/" + pin.fingerprint;
+    let active = 0; // one pool of four for the prefetched and the late copies
+    const pump = () => {
+      while (active < 4 && queue.length) {
+        const job = queue.shift(); active++;
+        (async () => { try { job.resolve(await this.sealFiles(plain, job.pin)); } catch (e) { job.reject(e); } finally { active--; pump(); } })();
+      }
+    };
+    const enqueue = (pin, first = false) => {
+      const job = { pin };
+      job.done = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
+      job.done.catch(() => {});
+      jobs.set(key(pin), job); if (first) queue.unshift(job); else queue.push(job);
+      return job;
+    };
+    const ready = (async () => {
+      const addresses = [...new Set(devices.map(d => d.address).filter(a => a && a !== this.address))];
+      for (const pin of addresses.length ? await this.store.getMany("pins", addresses) : []) {
+        if (!pin || pin.pending || !pin.json || jobs.has(key(pin))) continue;
+        enqueue(pin);
+      }
+      pump();
+    })().catch(() => {});
+    return { take: async pin => {
+      await ready;
+      let job = jobs.get(key(pin));
+      if (!job) { job = enqueue(pin, true); pump(); } // a key not prefetched waits for the same pool
+      jobs.delete(key(pin));
+      const waiting = queue.indexOf(job); if (waiting > 0) { queue.splice(waiting, 1); queue.unshift(job); } // the copy being sealed now goes next
+      return job.done;
+    } };
+  }
+
+  async sealFiles(plain, pin) {
+    const recipient = await this.pubOf(pin), sealed = [];
+    for (const f of plain) sealed.push({ ...await wire.encryptFile(f.bytes, f.name, recipient), uploaded: false });
+    return sealed;
+  }
+
   async postAll(recs) {
     const byTo = new Map();
     for (const r of recs) (byTo.get(r.to) || byTo.set(r.to, []).get(r.to)).push(r);
@@ -4746,9 +4866,12 @@ export class Engine {
   }
 
   async setOutState(id, state) {
-    const rec = await this.store.get("outbox", id);
-    if (!rec || rec.state === state) return;
-    await put(this.store, "outbox", id, { ...rec, state });
+    for (;;) {
+      const rec = await this.store.get("outbox", id);
+      if (!rec || rec.state === state || outStateProtected(rec.state, state)) return;
+      try { await this.store.write([{ s: "outbox", k: id, v: { ...rec, state } }], [{ s: "outbox", k: id, v: rec }]); break; }
+      catch (e) { if (!(e instanceof StoreConflict)) throw e; } // a concurrent change (a deletion) is kept
+    }
     this.changed();
   }
 
@@ -5041,9 +5164,9 @@ export class Engine {
     // Old unmarked history lacks the plaintext used to determine its receiver
     // requirement. Keep its ciphertext and refuse only this row, without
     // inventing a capability or stopping unrelated queued deliveries.
-    const protectedState = ["delivered","expired","not_delivered"].includes(current.state) || current.state === "quarantined" && rec.state !== "delivered" || current.state === "custody" && !["custody","delivered","quarantined","expired"].includes(rec.state);
+    const protectedState = outStateProtected(current.state, rec.state);
     let next = missingHistoryProof ? { ...current, state: "failed", detail: "History copy lacks its durable capability proof; encrypted copy kept, not sent." }
-      : current.receiver_redacted || current.delivery_cancelled ? { ...current, state: rec.state, detail: custody ? "" : current.detail } : {...rec,...(current.handover_started ? {handover_started:true} : {})};
+      : current.receiver_redacted || current.delivery_cancelled ? { ...current, state: rec.state, detail: custody ? "" : current.detail } : outboxProgress(current, rec);
     if (protectedState) next = {...next,state:current.state,detail:current.detail};
     try { await this.store.write([{ s: "outbox", k: rec.id, v: next }], [{ s: "outbox", k: rec.id, v: current }]); }
     catch (e) {
@@ -5154,9 +5277,12 @@ export class Engine {
         const p=await this.proposalCommitCheck(rec,checks),key="proposal-choice/"+(p.conv||"")+"/"+(p.lid||p.id)+"/"+p.fp;
         if(!choices.has(key)){if(await this.groupRead(checks,"kv",key))throw Error("This proposal was already confirmed.");extraOps.push({s:"kv",k:key,v:{task:rec.lid||rec.id,body:rec.body,target:rec.target||null}});choices.add(key);}
       }
-      const kept = await this.store.all("outbox");
-      let order = kept.reduce((last,r) => Math.max(last,r.send_order ?? r.at ?? 0), this.now());
-      if (queued && rows.some(r => r.conv && r.lid && kept.some(old => old.conv === r.conv && old.lid === r.lid))) throw Error("This send is already kept here.");
+      // Send order and duplicate checks read bounded keys, never the whole
+      // outbox (which also holds kept file ciphertext): the order mark is
+      // written in the same transaction as the rows it orders.
+      let order = Math.max(await this.outboxOrderMark(), this.outboxOrderSeen || 0, this.now());
+      if (queued) for (const [conv, lid] of new Map(rows.filter(r => r.conv && r.lid).map(r => [r.conv + "/" + r.lid, [r.conv, r.lid]])).values())
+        if ((await this.store.transferOriginal("outbox", conv, lid)).some(old => old.conv === conv && old.lid === lid)) throw Error("This send is already kept here.");
       if (queued) for (const lid of new Set(rows.map(r => r.lid).filter(Boolean))) {
         if (beforeStore?.[scheduledDispatch] !== lid && await this.groupRead(checks,"kv",this.scheduledKey(lid))) throw Error("This send ID is reserved by a scheduled message.");
       }
@@ -5168,12 +5294,22 @@ export class Engine {
         r.handover_started = false;
         r.handover_proven = true;
       }
+      extraOps.push({s:"kv",k:outboxOrderKey,v:order});
       extraOps.push(...await this.reminderReplyOps(rows,checks));
       if(beforeStore)extraOps.push(...await beforeStore(copies,checks));
       try{await this.store.write(rows.map(v => ({ s: "outbox", k: v.id, v })).concat(extraOps), checks);}catch(error){if(error instanceof StoreConflict){if(beforeStore&&rows.some(r=>wire.conversationResources(r.topic_event)))throw Object.assign(Error("Resources or group membership changed; reopen and review the current links."),{code:"conversation_resources_stale"});if(beforeStore&&rows.some(r=>wire.topicRename(r.topic_event)))throw Object.assign(Error("Shared topic title or its authority changed; retry the rename."),{code:"shared_topic_title_stale"});if(contribution)throw Error("The selected history or destination audience changed; review the contribution again.");if(organizations.length)throw Error("The selected messages, topic or audience changed; review the move again.");}throw error;}
+      this.outboxOrderSeen = Math.max(this.outboxOrderSeen || 0, order);
     });
     this.sendCommit = run;
     await run;this.syncReminders().catch(()=>{});this.reminderWake();
+  }
+
+  // outboxOrderMark: the highest send order committed here. Kept in kv with
+  // the rows it orders; a store from before the mark is read once.
+  async outboxOrderMark() {
+    const mark = await this.store.get("kv", outboxOrderKey);
+    if (Number.isSafeInteger(mark)) return mark;
+    return (await this.store.all("outbox")).reduce((last,r) => Math.max(last,r.send_order ?? r.at ?? 0), 0);
   }
 
   async receiverOriginAuthority(rec, checks, admission = null) {
@@ -6823,6 +6959,7 @@ export class Engine {
     const skipped=[];
     let audienceKeyChanged=false;
     for(const p of frozen)for(const device of p.devices || [])skipped.push({id:wire.newID(),to:device.address,state:"not_delivered",detail:"not sent: this person's record conflicts with the one kept here; it is frozen.",person:p.person});
+    const sealer=this.attachmentSealer(plain,members.flatMap(m=>m.devices||[]));
     for(const member of members)for(const device of member.devices || []) {
       if(device.address===this.address)continue;
       // One device never stops the group (client sendGroupTurn): a changed
@@ -6839,7 +6976,7 @@ export class Engine {
         if(wire.topicOrganization(topic_event)){await this.requireTopicOrganizationSupport(device.address,pin);if(wire.organizationReaderExtension({topic,topic_event})){const [ok,why]=await this.ctlSupport(device.address,pin,wire.CapAgentOrganization);if(!ok)throw Object.assign(Error(why),{code:"topic_organization_unsupported"});}}
         const n=await this.groupSupport(device.address,pin);if(prepared)await this.receiverSupport(device.address,pin);return n;
       });
-      const publicKey=await this.pubOf(pin), sealed=[];for(const f of plain)sealed.push({...await wire.encryptFile(f.bytes,f.name,publicKey),uploaded:false});
+      const publicKey=await this.pubOf(pin), sealed=await sealer.take(pin);
       const id=copies.length?wire.newID():firstID, fan=[{person:me.person,roster:me.hash},...(member.person===me.person?[]:[{person:member.person,roster:(await this.store.get("persons",member.person)).hash}])], replica=member.person===me.person;
       const chan = notify && !replica && !topic_event ? await wire.notifyChannel(c.id, device.fingerprint) : "";
       const envelope=await wire.seal({v:wire.Version2,id,from:this.address,to:device.address,ts:Math.floor(at/1000),kind:"message",body,topic,topic_event,quote,reply_to:reply,conv:c.id,lid,root:wire.rootJSON(packet.root),origin:"ui",chan,replica,fan,attachments:sealed.map(f=>f.attachment),receiver_route:prepared?.route},this.keys,publicKey);
@@ -9969,7 +10106,7 @@ export class Engine {
       const envelope=await wire.seal({v:3,id,from:this.address,to:this.address,ts:Math.floor(at/1000),kind:"message",sub,body,ref,conv:c.id,lid,replica:true,fan},this.keys,await wire.publicEntry(this.keys,this.address));
       recs.push({v:3,control:true,id,lid,conv:c.id,to:this.address,fp:this.fp,own:true,person:this.me.person,kind:"message",sub,body,ref,at,aside:true,envelope,state:"delivered",required_cap:wire.CapGroup,recipient_fp:this.fp,group_admission:fence});
     }
-    await this.commitControls(recs,checks);await this.postAll(recs.filter(r=>r.state!=="delivered"));return {id:recs[0].id,state:copyOrder(recs).state,skipped};
+    await this.commitControls(recs,checks);this.postControls(recs.filter(r=>r.state!=="delivered"));return {id:recs[0].id,state:copyOrder(recs).state,skipped};
   }
 
   // An assistant's own reaction (client.admitAssistantReaction): it binds
@@ -10231,12 +10368,15 @@ export class Engine {
     if (target.kind !== "message") return [];
     const ops = [];
     const rows = [...(await this.store.all("inbox")).map((r) => ({ r, s: "inbox" })), ...(await this.store.all("outbox")).map((r) => ({ r, s: "outbox" }))];
+    // Each row is read again for the write and checked at commit: delivery
+    // progress stored meanwhile is kept, never reverted (a re-send).
+    const blank = async (s, r) => { const now = await this.groupRead(checks, s, r.id); if (!now?.body) return; const value = { ...now, body: "" }; delete value.contribution_review; ops.push({ s, k: r.id, v: value }); };
     for (const { r, s } of rows) {
       const inScope = (r.conv || "") === conv;
       if (!r.control && !r.aside && inScope && (r.conv ? r.lid === key : r.id === key) && (s === "outbox" ? this.fp : r.fp || this.fp) === fp && r.body) {
-        ops.push({ s, k: r.id, v: (()=>{const value={...r,body:""};delete value.contribution_review;return value;})() });
+        await blank(s, r);
       } else if (r.control && r.sub === wire.SubRevision && r.ref && r.ref.id === key && r.ref.fingerprint === fp && inScope && r.body) {
-        ops.push({ s, k: r.id, v: (()=>{const value={...r,body:""};delete value.contribution_review;return value;})() }); // its revision texts go with it
+        await blank(s, r); // its revision texts go with it
       }
     }
     // The private delegate wrapper is also a stored copy of this ordinary
@@ -10996,11 +11136,49 @@ export class Engine {
     return out;
   }
 
+  // targetControls is every stored control row naming exactly ref in conv
+  // (both stores, by the control_ref index): what a target's reactions,
+  // edits and deletion need, never the whole chat or store.
+  async targetControls(conv, ref) {
+    if (!this.store.controlRows) return [...(await this.store.all("inbox")), ...(await this.store.all("outbox"))].filter((r) => { const k = controlRef(r); return k && k[0] === conv && k[1] === ref.id && k[2] === ref.fingerprint; });
+    return [...(await this.store.controlRows("inbox", conv, ref)), ...(await this.store.controlRows("outbox", conv, ref))];
+  }
+
+  // exactShownBody resolves edits and retraction for one message by its exact
+  // control_ref index, never reading the whole chat or store.
+  async exactShownBody(r) {
+    if (!r || r.deleted) return { deleted: true, body: "" };
+    const conv = r.conv || "", fp = r.to ? this.fp : r.fp || this.fp, ref = { id: conv ? r.lid : r.id, fingerprint: fp };
+    const ctls = (await this.targetControls(conv, ref)).filter((c) => c.sub === wire.SubRevision || c.sub === wire.SubRetraction);
+    if (!ctls.length) return { deleted: false, body: r.body || "" };
+    let view = {};
+    if (!conv) {
+      view = this.controlsOn(ctls, fp, (c) => c.fp || this.fp, () => "", () => false);
+    } else {
+      const person = await this.personOfFp(fp);
+      if (person) view = this.controlsOn(ctls, person, (c) => c.person || "", () => "", () => false);
+    }
+    if (view.deleted) return { deleted: true, body: "" };
+    return { deleted: false, body: view.edited ? (view.text || "") : (r.body || "") };
+  }
+
+  // retractedExact is isRetracted for one message, read by its exact key: a
+  // retraction by its author (that key in a device thread, that key's person
+  // in a conversation) names it.
+  async retractedExact(r) {
+    const conv = r.conv || "", fp = r.to ? this.fp : r.fp || this.fp, ref = { id: conv ? r.lid : r.id, fingerprint: fp };
+    const ctls = (await this.targetControls(conv, ref)).filter((c) => c.sub === wire.SubRetraction);
+    if (!ctls.length) return false;
+    if (!conv) return ctls.some((c) => (c.fp || this.fp) === fp);
+    const person = await this.personOfFp(fp);
+    return !!person && ctls.some((c) => (c.person || "") === person);
+  }
+
   // reactedHere says whether this person (in a device thread, this device)
   // has emoji on the message ref names, as its view resolves it
   // (client Agent.controlsOf): only that can be taken off.
   async reactedHere(conv, ref, emoji) {
-    const rows = [...(await this.store.all("inbox")), ...(await this.store.all("outbox"))].filter((r) => r.control && r.sub === wire.SubReaction &&
+    const rows = (await this.targetControls(conv, ref)).filter((r) => r.control && r.sub === wire.SubReaction &&
       (r.conv || "") === conv && r.ref && r.ref.id === ref.id && r.ref.fingerprint === ref.fingerprint);
     const me = this.me && this.me.person;
     const view = conv ? this.controlsOn(rows, "", (x) => x.person || "", () => "", (p) => !!me && p === me)
@@ -11013,7 +11191,7 @@ export class Engine {
   // devices seeing controls in any order agree.
   async nextCounter(conv, ref, sub, emoji) {
     let max = 0;
-    for (const c of (await this.store.all("inbox")).concat(await this.store.all("outbox"))) {
+    for (const c of await this.targetControls(conv, ref)) {
       if (!c.control || c.sub !== sub || !c.ref || c.ref.id !== ref.id || c.ref.fingerprint !== ref.fingerprint || (c.conv || "") !== conv) continue;
       let pay;
       try { pay = wire.parseControl(c.sub, c.body); } catch (e) { continue; }
@@ -11041,14 +11219,43 @@ export class Engine {
   // exact reference; the keys decide who may do what; nothing is ever sent
   // as an older version instead.
   async messageControl(what, x) {
-    if(x.conv){const row=await this.store.get(x.dir==="out"?"outbox":"inbox",x.id);if(row?.conv&&row.conv!==x.conv&&(await this.continuityDMs(x.conv)).some(c=>c.id===row.conv))x={...x,conv:row.conv};}
+    if (!wire.validID(x?.id || "") || (x.dir !== "in" && x.dir !== "out")) throw new Error("A control names a message by its id and direction.");
+    // Wait for this exact target's in-flight send OUTSIDE any conversation-wide
+    // lock so unrelated controls in the same chat are never blocked behind it.
+    if (x.dir === "out" && x.conv && this.sendsInFlight?.has(x.id)) {
+      await this.sendsInFlight.get(x.id).catch(() => {});
+    }
+    // Lightweight local-only enqueue serialization per conversation: resolves
+    // logical/physical IDs to the canonical target and appends onto that
+    // target's controlChains without awaiting network I/O or execution.
+    const scope = x.conv ? "c:" + x.conv : "d:" + x.id;
+    this.controlEnqueue ??= new Map();
+    const prev = this.controlEnqueue.get(scope) || Promise.resolve();
+    let targetRun;
+    const enq = prev.catch(() => {}).then(async () => {
+      targetRun = (await this.enqueueMessageControl(what, x)).run;
+    });
+    this.controlEnqueue.set(scope, enq);
+    try { await enq; } finally { if (this.controlEnqueue.get(scope) === enq) this.controlEnqueue.delete(scope); }
+    return await targetRun;
+  }
 
-    if (!wire.validID(x.id || "") || (x.dir !== "in" && x.dir !== "out")) throw new Error("A control names a message by its id and direction.");
-    const conv = x.conv || "";
+  async enqueueMessageControl(what, x) {
+    if(x.conv){const row=await this.store.get(x.dir==="out"?"outbox":"inbox",x.id);if(row?.conv&&row.conv!==x.conv&&(await this.continuityDMs(x.conv)).some(c=>c.id===row.conv))x={...x,conv:row.conv};}
+    let conv = x.conv || "";
     // The exact stored message: received (inbox), sent here (outbox), or, shown
     // as yours, one another device of your person sent, kept here as its own
     // replica (or history) under that device's key: never this browser's.
     let kept = x.dir === "in" ? "inbox" : "outbox", rec = await this.store.get(kept, x.id);
+    if (!rec && x.dir === "out" && conv && wire.validID(x.id)) {
+      // Local-only lookup across conv and its continuity family (no network).
+      const scopes = new Set([conv]);
+      for (const c of await this.continuityDMs(conv).catch(() => [])) scopes.add(c.id);
+      for (const scope of scopes) {
+        rec = (await this.store.transferOriginal("outbox", scope, x.id)).find(r => r.conv === scope && r.lid === x.id && !r.control && !r.aside);
+        if (rec) { x = { ...x, id: rec.id, conv: scope }; conv = scope; break; }
+      }
+    }
     if (!rec && x.dir === "out" && conv) {
       const replica = await this.store.get("inbox", x.id);
       if (replica && replica.own && replica.fp) [kept, rec] = ["inbox", replica];
@@ -11057,7 +11264,22 @@ export class Engine {
     const targetFp = kept === "outbox" ? this.fp : rec.fp;
     if (!targetFp) throw new Error("That message's sender key is not recorded here: it cannot be referred to.");
     const ref = { id: conv ? rec.lid : rec.id, fingerprint: targetFp };
-    const deleted = await this.isRetracted(rec); // it shows nothing more to react to, edit or delete (client Agent.deleted)
+    // One control at a time per logical target, from its checks to its local
+    // commit: rapid toggles (even mixing lid and physical id) get distinct
+    // ordered counters without blocking unrelated messages in the same chat.
+    this.controlChains ??= new Map();
+    const lock = conv + "\n" + ref.id + "\n" + ref.fingerprint, before = this.controlChains.get(lock) || Promise.resolve();
+    const run = before.catch(() => {}).then(() => this.messageControlOn(what, x, conv, kept, rec, ref));
+    this.controlChains.set(lock, run);
+    run.catch(() => {}).then(() => { if (this.controlChains.get(lock) === run) this.controlChains.delete(lock); });
+    // Wrap in { run } so async enqueueMessageControl resolves immediately
+    // without assimilating/awaiting target execution inside controlEnqueue.
+    return { run };
+  }
+
+  async messageControlOn(what, x, conv, kept, rec, ref) {
+    const targetFp = ref.fingerprint;
+    const deleted = await this.retractedExact(rec); // it shows nothing more to react to, edit or delete (client Agent.deleted)
     let sub, payload;
     if (what === "react") {
       if (!(x.remove ? wire.validEmoji : wire.oneEmoji)(x.emoji || "")) throw new Error("A reaction is one emoji."); // my own added under the older rule can still be taken off
@@ -11092,6 +11314,16 @@ export class Engine {
       id: sent.id, state: sent.state, skipped: sent.skipped };
   }
 
+  // postControls hands committed social controls (reactions, edits,
+  // deletions) to the outbox pass after the action has returned: the local
+  // write is the action, as client WithQueuedSend. The pass takes four
+  // devices at once and each device's copies in send order, so a message's
+  // controls arrive in the order they were made. Offline, the pass that
+  // starts on connecting sends them.
+  postControls(recs) {
+    if (recs.length && this.connected) this.queueOutbox();
+  }
+
   async sendDeviceControl(peer, ref, sub, body, cap = wire.CapControl, sendID = "", queued = false) {
     const pin = await this.sendKey(peer);
     if (cap !== wire.CapControl || ![wire.SubReaction,wire.SubRevision,wire.SubRetraction].includes(sub)) {
@@ -11121,7 +11353,7 @@ export class Engine {
       if(!prior || prior.to!==peer||prior.sub!==sub||prior.body!==body||prior.ref?.id!==ref.id||prior.ref?.fingerprint!==ref.fingerprint)throw Error("Send ID already names a different decision.");
       return {id,state:prior.state,skipped:[]};
     }
-    if (queued) this.queueOutbox(); else await this.post(rec);
+    if (queued) this.queueOutbox(); else if (!sendID && cap === wire.CapControl && [wire.SubReaction,wire.SubRevision,wire.SubRetraction].includes(sub)) this.postControls([rec]); else await this.post(rec);
     const now = await this.store.get("outbox", id);
     return { id, state: now.state, skipped: [] };
   }
@@ -11155,7 +11387,7 @@ export class Engine {
     }
     if (!recs.length) throw new Error("No device of this conversation can read reactions, edits or deletions yet" + (skipped.length ? ": " + skipped.join("; ") : "."));
     await this.commitControls(recs);
-    await this.postAll(recs);
+    this.postControls(recs);
     const least = copyOrder(recs);
     return { id: recs[0].id, state: least.state, skipped };
   }
@@ -11163,20 +11395,29 @@ export class Engine {
   // A locally authored retraction and stopping its still-local execution
   // copies are one write. An upload or stale queue snapshot cannot restore
   // those copies. Proven custody stays custody; an attempted POST is uncertain.
+  // Controls share the sends' order mark and commit point, so one outbox
+  // pass hands a message's reactions, edits and deletion over in the order
+  // they were made.
   async commitControls(recs, authorityChecks = []) {
-    for (;;) {
-      const checks = [...authorityChecks], ops = recs.map(v => ({s:"outbox",k:v.id,v}));
-      const control = recs.find(r => r.sub === wire.SubRetraction);
-      if (control) ops.push(...await this.cancelRequestCopies(control.conv || "",control.ref,checks));
-      try { await this.store.write(ops, checks); if(recs.some(directHistoryRow))this.runHistory().catch(()=>{}); return; }
-      catch (e) { if (!(e instanceof StoreConflict) || authorityChecks.length) throw e; }
-    }
+    const run = (this.sendCommit || Promise.resolve()).catch(() => {}).then(async () => {
+      for (;;) {
+        let order = Math.max(await this.outboxOrderMark(), this.outboxOrderSeen || 0, this.now());
+        for (const r of recs) r.send_order = ++order;
+        const checks = [...authorityChecks], ops = recs.map(v => ({s:"outbox",k:v.id,v})).concat({s:"kv",k:outboxOrderKey,v:order});
+        const control = recs.find(r => r.sub === wire.SubRetraction);
+        if (control) ops.push(...await this.cancelRequestCopies(control.conv || "",control.ref,checks));
+        try { await this.store.write(ops, checks); this.outboxOrderSeen = Math.max(this.outboxOrderSeen || 0, order); if(recs.some(directHistoryRow))this.runHistory().catch(()=>{}); return; }
+        catch (e) { if (!(e instanceof StoreConflict) || authorityChecks.length) throw e; }
+      }
+    });
+    this.sendCommit = run;
+    await run;
   }
 
   async cancelRequestCopies(conv, ref, checks) {
     const ops=[];
     if (ref.fingerprint !== this.fp) return ops;
-    for (const row of await this.store.all("outbox")) {
+    for (const row of await this.store.outboxStates(["queued","waiting","receiver_waiting","failed"])) { // indexed: only rows still to send
       const request = row.receiver_setup?.request;
       const original = !row.control && !row.aside && (row.conv || "") === conv && (conv ? row.lid : row.id) === ref.id && ["question","task"].includes(row.kind);
       const wrapper = request && request.from_key === ref.fingerprint && (request.conv || "") === conv && (conv ? request.lid : request.id) === ref.id && ["question","task"].includes(request.kind);
@@ -11359,7 +11600,7 @@ export class Engine {
       me: { address: this.address, fingerprint: this.fp, responder: "", responder_dir: "", browser: true, agent: false }, // a browser runs no agent
       workspace: { name: this.workspaceName, server: this.relayHost() }, agent_devices: [...this.agentDevices], ...await this.removedDevicesView(persons), model_reports: await this.modelReports(),
       device: { online: this.connected, revoked: this.revoked, persisted: this.storage ? this.storage.persisted : null }, receive_status: await this.receiveStatus(),
-      threads, topics, topic_list: true, message_search: true, schedules: true, remind:true, reminders:(await this.reminders()).map(({state,fact,...r})=>r), block:true, blocked:await this.blockedPersons(), review: [...await this.activeReportItems(inbox, outbox, words), ...await this.deviceAdminReview(), ...await this.relayStorageReview()], needs_you: needsYou, held: heldTurns, quarantine: held.map(h => ({ ...quarantineItem(h), reason: holdText(h.reason, words(h.from)) })),
+      threads, topics, topic_list: true, message_search: true, schedules: true, remind:true, reminders:(await this.reminders()).map(({state,fact,...r})=>r), reminder_history:await this.reminderHistory(), block:true, blocked:await this.blockedPersons(), review: [...await this.activeReportItems(inbox, outbox, words), ...await this.deviceAdminReview(), ...await this.relayStorageReview()], needs_you: needsYou, held: heldTurns, quarantine: held.map(h => ({ ...quarantineItem(h), reason: holdText(h.reason, words(h.from)) })),
       directory: { status: this.members.listed, current: this.members.current, at: this.members.at ? iso(this.members.at) : undefined,
         truncated: this.members.truncated, members: this.members.list.filter((m) => m.address !== this.address)
           .map((m) => ({ address: m.address, presence: this.members.current ? m.presence : "", joined: iso((m.joined || 0) * 1000), ...(m.admin === true ? { admin: true } : {}) })) },
@@ -11967,6 +12208,7 @@ export class Engine {
     }
     const prepared = request ? null : await this.prepareReceiverRequest(n.receiver, { id: firstID, lid, conv: c.id, root: c.root, ts: Math.floor(at / 1000), kind: "message", body: n.body, quote:n.quote||"",reply_to: n.reply_to || "", origin: "ui", pid: h.author_pid || "", human: h, ...receiverGroup }, plain, checks);
     const turn = request ? { kind: n.kind, pid: n.pid, target: n.target } : { kind: "message", pid: h.author_pid || "" };
+    const sealer = this.attachmentSealer(plain, devices);
     for (const d of devices) {
       // A member's changed key refuses the whole turn until it is trusted, as
       // a DM turn's does (client sendHumanTurn): never a turn only the guest
@@ -11981,8 +12223,7 @@ export class Engine {
       const readers = async () => { if (c.kind !== "group") await this.requireHumanSupport(d.address, pin); if (prepared) await this.receiverSupport(d.address, pin); };
       const { why } = isHost ? (await readers(), { why: "" }) : await this.groupDeviceSupport(d.address, pin, readers);
       if (isHost && (x.external || x.agent_id)) await this.requireAgentIdentity(d.address, pin, x.external ? wire.CapExternalParticipation : wire.CapAgentIdentity);
-      const pub = await this.pubOf(pin), sealed = [];
-      for (const f of plain) sealed.push({ ...await wire.encryptFile(f.bytes, f.name, pub), uploaded: false });
+      const pub = await this.pubOf(pin), sealed = await sealer.take(pin);
       const id = isHost ? lid : recs.length || request ? wire.newID() : firstID, own = this.me.devices.some(x => x.address === d.address), inner = { v: 2, id, from: this.address, to: d.address, ts: Math.floor(at / 1000), kind: turn.kind, body: n.body,followup:n.followup,topic:n.topic||"",topic_event:n.topic_event||null, quote:n.quote||"",reply_to: n.reply_to || "", origin: "ui", conv: c.id, lid, root: c.root, fan, replica: own && !isHost, pid: turn.pid, ...(request ? { target: turn.target } : {}), human: h, attachments: sealed.map(f => f.attachment), receiver_route: prepared?.route };
       if(c.kind==="group") {
         inner.fan=[{person:this.me.person,roster:this.me.hash}];
@@ -12586,6 +12827,7 @@ export class Engine {
     if(members.group && n.target && n.human?.proof.some(e=>e.role==="human") && !n.human.audience.some(s=>s.decision===info.parent))throw Error("Group human guest execution audience is not enabled.");
     const prepared=await this.prepareReceiverRequest(n.receiver,{id:n.target?lid:firstID,lid,conv:c.id,root:c.root,ts:Math.floor(at/1000),kind:n.kind,body:n.body,reply_to:n.reply_to||"",origin:n.origin||"",emotion:n.emotion||"",target:n.target,pid:n.pid,...(n.followup?{followup:n.followup,topic:n.topic||""}:{}),...(members.group?{group_admission:members.epochs.get(this.fp),group_replies:replyKeys}:{})},plain,checks);
     const recs = [], fan = [...members.values()].map((p) => ({ person: p.person, roster: p.hash }));
+    const sealer = this.attachmentSealer(plain, devices);
     for (const dev of devices) {
       const pin = await this.groupRead(checks,"pins",dev.address);
       if (!pin || pin.pending || pin.fingerprint !== dev.fingerprint) { if (roomReaders.has(dev.address)) continue; throw new Error("Participation recipient key is no longer pinned."); }
@@ -12608,8 +12850,7 @@ export class Engine {
         try {({ok,detail}=await readers());}
         catch(e){if(info.role==="human"&&e.code==="human_unsupported"){detail="peer_update: "+e.message;}else {if(!retryable(e))throw e;detail="server_unavailable: cannot reach your server";}}
       }
-      const recipient = await this.pubOf(pin), sealed = [];
-      for (const f of plain) sealed.push({ ...await wire.encryptFile(f.bytes, f.name, recipient), uploaded: false });
+      const recipient = await this.pubOf(pin), sealed = await sealer.take(pin);
       const id = prepared && n.target?.address===dev.address && n.target.fingerprint===dev.fingerprint ? lid : recs.length ? wire.newID() : firstID;
       const replica = n.sub==="event"&&info.parent ? false : members.group ? (n.target ? dev.address!==info.host.address : !!n.replica) : !!n.replica || this.me.devices.some((d) => d.address === dev.address) && n.target?.address !== dev.address;
       const recipientPerson=[...members.values()].find(p=>p.devices.some(d=>d.address===dev.address));

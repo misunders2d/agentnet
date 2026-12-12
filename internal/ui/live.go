@@ -253,6 +253,9 @@ func (l *Live) buildOverview(listArchived bool, unread *[]UnreadRow) (Overview, 
 	}
 	if rs, err := l.reminders(); err == nil {
 		o.Reminders, o.Remind = rs, true
+		if hist, err := l.reminderHistory(0); err == nil && len(hist) > 0 {
+			o.ReminderHistory = hist
+		}
 	}
 	if bs, err := l.a.BlockedPersons(); err == nil {
 		o.Blocked, o.Block = bs, true

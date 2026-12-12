@@ -88,10 +88,14 @@ async function checkEditBox(page, area, originalWidth, capture) {
       lines: (el.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom)) / parseFloat(box.lineHeight),
     };
   });
-  assert(initial.bubbleWidth > originalWidth, 'editing expands the original bubble');
+  // MEL-912: edit in place keeps the original bubble's width (widening only to
+  // 260 px on narrow bubbles for Save/Cancel, never jumping to the full column).
+  const expectedWidth = Math.min(initial.columnWidth, Math.max(originalWidth, 260));
+  assert(Math.abs(initial.bubbleWidth - expectedWidth) <= 2,
+    'edit in place keeps original bubble width (MEL-912): ' + JSON.stringify({originalWidth, expectedWidth, ...initial}));
   if (capture) await bubble.screenshot({path:path.join(evidence,'edit-box-initial-'+viewportWidth+'.png')});
-  assert(Math.abs(initial.bubbleWidth - initial.columnWidth) <= 1,
-    'short quoted edit needs the whole column: ' + JSON.stringify({originalWidth, ...initial}));
+  assert(initial.bubbleWidth <= initial.columnWidth + 1,
+    'edit bubble stays within column: ' + JSON.stringify({originalWidth, ...initial}));
   assert(Math.abs(initial.fieldWidth - initial.contentWidth) <= 1, 'field fills the bubble content');
   assert(initial.lines >= 2.5 && initial.lines <= 3.5, 'short edit starts with three visible lines');
   await area.fill('See the reply at https://example.test/project/notes');

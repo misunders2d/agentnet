@@ -927,6 +927,7 @@ export interface Overview {
   agents: boolean;
   notify?: NotifyView;
   reminders?: ReminderView[];
+  reminder_history?: ReminderHistoryView[];
   remind: boolean;
   blocked?: string[];
   block?: boolean;
@@ -1125,6 +1126,16 @@ export interface RelayStorageStatus {
   remote_only_files: number;
   migration: RelayMigration;
   consent_url?: string;
+}
+
+export interface ReminderHistoryView {
+  message: string;
+  conv?: string;
+  from: string;
+  title: string;
+  due: string;
+  state: string;
+  ended: string;
 }
 
 export interface ReminderView {

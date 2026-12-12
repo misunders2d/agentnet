@@ -27,6 +27,17 @@ import (
 // alertGrace is how long an alert waits for the local page's presentation.
 var alertGrace = 5 * time.Second
 
+// Desktop alert sound throttling (v0.11.28 Bug C: an offline catch-up that
+// pulled in many messages sounded for each). Every alert still shows its
+// banner; only its sound is limited: at most one across all chats per
+// alertBurstSoundCooldown, and at most one per chat per
+// alertChatSoundCooldown, so a slow catch-up in one chat that spans several
+// grace windows sounds once. Variables for tests.
+var (
+	alertBurstSoundCooldown = 10 * time.Second
+	alertChatSoundCooldown  = 60 * time.Second
+)
+
 // Bounds of the local preferences.
 const (
 	maxAlertSenders = protocol.MaxNotifySenders
@@ -271,6 +282,7 @@ func (a *Agent) wakeAlerts() {
 // alertLoop shows due alerts until ctx ends: one timer on the earliest
 // deadline, woken by changes; nothing polls.
 func (a *Agent) alertLoop(ctx context.Context, wake <-chan struct{}) {
+	a.resetAlertSound() // a new run starts with no burst in progress
 	for {
 		next, err := a.showDueAlerts(time.Now())
 		if err != nil {
@@ -352,15 +364,22 @@ func (a *Agent) showDueAlerts(now time.Time) (time.Time, error) {
 		if !protocol.ValidHash(target.conv) {
 			fragment = "msg=" + target.id + "&dir=in"
 		}
+		// One sound budget for every way an alert is shown: a catch-up burst
+		// sounds once, on the desktop's own notifier and the native one alike.
+		silent := !a.claimAlertSound(target.conv, now)
 		if a.hasNativeNotifier() {
 			if a.nativeNotifyContent != nil {
 				fragment = "msg=" + target.id + "&dir=in"
 			}
-			a.nativeNotification(fragment, target.id, "AgentNet", "New activity")
+			a.nativeAlert(fragment, target.id, silent)
 		} else {
 			display := a.nativeDisplay("msg="+target.id+"&dir=in", target.id, "AgentNet", "New activity", true)
 			argv, onClick := a.notificationClick(target.id, display.Fragment)
-			if err := a.notify(display.Title, display.Body, argv, onClick); err != nil {
+			show := a.notify
+			if silent && a.notifySilent != nil {
+				show = a.notifySilent
+			}
+			if err := show(display.Title, display.Body, argv, onClick); err != nil {
 				a.Logf("alert not shown (%v)", err)
 			}
 		}
@@ -369,6 +388,40 @@ func (a *Agent) showDueAlerts(now time.Time) (time.Time, error) {
 		return time.Time{}, nil
 	}
 	return time.UnixMilli(next.Int64), nil
+}
+
+// claimAlertSound reports whether a desktop alert for conv shown at now may
+// sound, and if so records it: not within alertBurstSoundCooldown of the
+// last sounded alert of any chat, nor within alertChatSoundCooldown of the
+// last one of conv. A silent alert records nothing.
+func (a *Agent) claimAlertSound(conv string, now time.Time) bool {
+	a.alertSoundMu.Lock()
+	defer a.alertSoundMu.Unlock()
+	// A clock set back (now before the last sound) ends the cooldown rather
+	// than silencing alerts until the clock catches up.
+	within := func(last time.Time, cooldown time.Duration) bool {
+		d := now.Sub(last)
+		return !last.IsZero() && d >= 0 && d < cooldown
+	}
+	if within(a.lastAlertSound, alertBurstSoundCooldown) || within(a.lastChatSound[conv], alertChatSoundCooldown) {
+		return false
+	}
+	if a.lastChatSound == nil {
+		a.lastChatSound = map[string]time.Time{}
+	}
+	for c, last := range a.lastChatSound { // keep only what can still silence
+		if !within(last, alertChatSoundCooldown) {
+			delete(a.lastChatSound, c)
+		}
+	}
+	a.lastAlertSound, a.lastChatSound[conv] = now, now
+	return true
+}
+
+func (a *Agent) resetAlertSound() {
+	a.alertSoundMu.Lock()
+	defer a.alertSoundMu.Unlock()
+	a.lastAlertSound, a.lastChatSound = time.Time{}, nil
 }
 
 // convClick returns what clicking an alert does: open the local page on

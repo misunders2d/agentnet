@@ -26,6 +26,7 @@ type noticeMetadata struct {
 	Category  string                  `json:"category"`
 	Ref       *protocol.ReadRef       `json:"ref,omitempty"`
 	Reminders []client.NativeReminder `json:"reminders,omitempty"`
+	Silent    bool                    `json:"silent,omitempty"` // show without sound or vibration (client.NativeNotification)
 }
 
 func canonicalNotice(workspace, fragment string) (tag, route string, err error) {
@@ -138,7 +139,7 @@ func parseNoticeMetadata(raw, workspace, tag string) (noticeMetadata, error) {
 
 func newNoticeMetadata(workspace string, n client.NativeNotification) (noticeMetadata, string) {
 	tag, _, _ := canonicalNotice(workspace, n.Fragment)
-	m := noticeMetadata{V: 1, Workspace: workspace, Tag: tag, Instance: protocol.NewID(), Category: n.Category, Reminders: n.Reminders}
+	m := noticeMetadata{V: 1, Workspace: workspace, Tag: tag, Instance: protocol.NewID(), Category: n.Category, Reminders: n.Reminders, Silent: n.Silent}
 	if n.ReadRef.Fingerprint != "" {
 		ref := n.ReadRef
 		m.Ref = &ref

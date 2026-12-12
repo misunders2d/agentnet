@@ -3,6 +3,7 @@ package client
 import (
 	"errors"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -539,5 +540,67 @@ func TestReminderOwnFanoutCopies(t *testing.T) {
 		if err != nil || r.State != want {
 			t.Fatalf("reply copy %d: %+v %v", i, r, err)
 		}
+	}
+}
+
+// MEL-926: ended reminders (done and cancelled) are listed most recently
+// ended first; pending ones are not; the limit holds, with a default and
+// a cap.
+func TestReminderHistoryNewestFirst(t *testing.T) {
+	w, _, stopBob := remindWorld(t)
+	ids := make([]string, 4)
+	for i := range ids {
+		ids[i] = receiveAt(t, w, envelope.KindMessage, "history "+string(rune('a'+i)))
+	}
+	stopBob()
+	due := time.Now().Add(time.Hour)
+	for _, id := range ids {
+		if _, err := w.bob.SetReminder(id, due); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.bob.DoneReminder(ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.bob.CancelReminder(ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.bob.DoneReminder(ids[2]); err != nil {
+		t.Fatal(err)
+	}
+	// updated_at is in seconds: give each ending its own time.
+	for id, at := range map[string]int64{ids[0]: 3000, ids[1]: 2000, ids[2]: 1000} {
+		if _, err := w.bob.store.db.Exec(`UPDATE reminders SET updated_at=? WHERE message=?`, at, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := w.bob.ReminderHistory(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].Message != ids[0] || got[1].Message != ids[1] || got[2].Message != ids[2] {
+		t.Fatalf("history %+v", got)
+	}
+	if got[0].State != ReminderDone || got[1].State != ReminderCancelled || got[0].Updated != 3000 || got[0].From != w.alice.Address {
+		t.Fatalf("history entries %+v", got)
+	}
+	if got, err := w.bob.ReminderHistory(2); err != nil || len(got) != 2 || got[0].Message != ids[0] || got[1].Message != ids[1] {
+		t.Fatalf("limited history %+v %v", got, err)
+	}
+	if rs, _ := w.bob.Reminders(false); len(rs) != 1 || rs[0].Message != ids[3] {
+		t.Fatalf("pending %+v", rs)
+	}
+	// The cap: more ended reminders than reminderHistoryMax list only the cap.
+	for i := range reminderHistoryMax + 5 {
+		if _, err := w.bob.store.db.Exec(`INSERT INTO reminders(message, due_at, state, rev, notified_rev, created_at, updated_at) VALUES(?, 1, ?, 1, 0, 1, ?)`,
+			"cap-"+strings.Repeat("0", 4-len(strconv.Itoa(i)))+strconv.Itoa(i), ReminderDone, 500); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := w.bob.ReminderHistory(10_000); err != nil || len(got) != reminderHistoryMax || got[0].Message != ids[0] {
+		t.Fatalf("capped history: %d entries, %v", len(got), err)
+	}
+	if got, err := w.bob.ReminderHistory(0); err != nil || len(got) != reminderHistoryDefault {
+		t.Fatalf("default history: %d entries, %v", len(got), err)
 	}
 }

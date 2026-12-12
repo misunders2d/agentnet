@@ -17,193 +17,37 @@ import { skin as brand } from "./skin/brand";
 import { share } from "./structural";
 import { scheduleSaves, type ScheduleSave } from "./schedule-saves";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
+import { replyText } from "./reply-quote.mjs";
 import { messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, type MessageChange } from "./message-changes";
 import { presentTopic, topicVersion, type TopicPreview } from "./topic-changes";
 import { invitationResult, type InvitationSend, type InvitationTarget } from "./invitation-sends";
 import { readKey, readScope, topicRows, newVisit, armEntry, enterScope, clearScope, shownVisit, reportVisible, readable, type ReadVisit, type ReadVisitState } from "./read-visit";
 
-export type Conn = "loading" | "live" | "lost" | "updating" | "gone";
-// A thread names its agent's device (peer) whenever that is known: an
-// agent's topics are one conversation on screen, and what is on screen must
-// not change identity when the messages arrive (store.open fills it in).
-export type Open = null | { kind: "dm"; id: string; focus?: string; preview?: string; focusSeq?: number; unread?: boolean } | { kind: "thread"; id: string; focus?: string; focusSeq?: number; unread?: boolean; peer?: string };
-
-export interface Draft {
-  text: string;
-  replyTo?: string;          // a message id in the open conversation
-  quote?: { to: string; at: number; len: number; text: string }; // selected fragment of replyTo (MEL-905, reply-quote.mjs); ignored once replyTo changes
-  agent?: string;            // legacy/single-button fallback; exact multi-target PIDs live in text mention references
-  topic?: string;
-  newTopic?: boolean;        // in an agent's conversation: start a separate one with the next send
-  plainReply?: boolean;      // this Reply stays an ordinary message instead of continuing the replied agent's request
-  files?: StagedFile[];
-  mediaMode?: "original" | "smaller";
-}
-
-export interface StagedFile {
-  key: string;               // local identity in the composer
-  name: string;
-  size: number;
-  type: string;
-  url?: string;              // object URL for an image preview (revoked when dropped)
-  staged?: unknown;          // what host.stage returned (an id on a daemon, a file handle in a browser)
-  file: File;
-  original?: File;           // untouched source for an explicit Original file choice
-  prepared?: { file: File; note: string }; // its smaller version, kept for a later Smaller choice
-  mediaMode?: "original" | "smaller";
-  preparing?: boolean;
-  nativeReading?: boolean;
-  nativeError?: string;
-  mediaProgress?: number;
-  mediaNote?: string;
-}
-
-interface PendingSendDraft {
-  workspace: string;
-  handle?: string;
-  address?: string;
-  fingerprint?: string;
-  revision?: string;
-  durable?: string;
-  missingFiles?: boolean;
-  hold?: boolean;        // its files cannot be put back in a draft here: Cancel holds it on the host
-  draft: Draft;
-}
-
-export interface Toast { id: number; text: string; tone?: "ok" | "error" }
-export interface MessageLanding {
-  target: { id: string; context?: OpenContext };
-  busy: boolean;
-  error: string;
-  legacyMiss?: boolean; // automatic retries check only the exact thread or a cached conversation
-}
-
-export type Tab = "chats" | "agents" | "oks" | "outbox" | "settings";
-
-/** A conversation as last loaded: a DM or group, or a device thread (one topic). */
-export type View = T.DMThread | T.Thread;
-type ConfirmedRead = { kind: "dm" | "thread"; id: string; seq: number; unread: number; group?: string; archived_unread?: number };
+import type * as ST from "./store.types";
+export type Conn = ST.Conn;
+export type Open = ST.Open;
+export type Draft = ST.Draft;
+export type StagedFile = ST.StagedFile;
+type PendingSendDraft = ST.PendingSendDraft;
+export type Toast = ST.Toast;
+export type MessageLanding = ST.MessageLanding;
+export type Tab = ST.Tab;
+export type View = ST.View;
+type ConfirmedRead = ST.ConfirmedRead;
+export type PendingReaction = ST.PendingReaction;
+export type ReminderIntent = ST.ReminderIntent;
+export type ReminderChange = ST.ReminderChange;
+type PendingDismiss = ST.PendingDismiss;
+export type AttentionReplyTarget = ST.AttentionReplyTarget;
+export type AttentionReply = ST.AttentionReply;
+export type State = ST.State;
+export type PendingGroupChange = ST.PendingGroupChange;
 const WRITE_NOTICE_MS = 600; // how long a write may go unanswered before the app says it is still working
 const VIEWS_KEPT = 24; // conversations kept for an instant reopen (loaded again when opened)
-
-export interface PendingReaction {
-  change: T.ControlAction;
-  selected: NonNullable<Open>;
-  self: T.Reactor;
-  token: number;
-  confirmed?: boolean; // durable desired remove/add; projection still pending
-  priorRead?: Promise<View>; // latest read before the durable acknowledgement
-}
-export interface ReminderIntent {
-  message: string;
-  action: "set" | "done" | "cancel";
-  due?: string;
-  title?: string;
-}
-export interface ReminderChange {
-  intent: ReminderIntent;
-  original: string;
-  seq: number;
-  reminder: T.ReminderView | null;
-  status: "saving" | "confirming" | "failed";
-  error?: string;
-}
 const reminderVersion = (r?: T.ReminderView) => JSON.stringify(r ? [r.message, r.conv, r.from, r.due, r.revision, r.writer] : null);
 export const reactionScope = (c: T.ControlAction) => JSON.stringify([c.conv || "", c.id, c.dir]);
-
-interface PendingDismiss {
-  token: number;
-  seq: number;
-  rows: string[];
-  views: Record<string, { seq: number; message: string }>;
-  saved?: boolean;
-}
-
-const dismissMessageKey = (m: T.DMMessage | T.Message) => JSON.stringify([
-  m.id, m.dir, m.from, m.target, "pid" in m ? m.pid : undefined, m.state,
-  m.detail, "job_detail" in m ? m.job_detail : undefined, m.exec,
-  m.continuation, m.attention, m.actions, m.deleted,
-]);
-
-export type AttentionReplyTarget = Pick<T.DecisionAction, "host" | "id" | "key" | "attempt" | "action" | "expect" | "report">;
-export interface AttentionReply {
-  request: T.DecisionAction;
-  version: string;
-  actor: string;
-  refusal: string;
-  status: "pending" | "submitted" | "failed";
-  error?: string;
-}
-
-export interface State {
-  tab: Tab;
-  overview: T.Overview | null;
-  open: Open;
-  pending: Open;               // selected destination whose messages are still loading
-  views: Record<string, View>; // the last loaded view of recently opened conversations, by id
-  dm: T.DMThread | null;
-  thread: T.Thread | null;
-  typing: T.TypingView | null;
-  invitations: T.GroupInvitationView[];
-  conn: Conn;
-  version: string;           // the program serving this page when it loaded
-  newVersion: string;        // a newer program now serves it (reload to use)
-  unsent: boolean;           // a send begun here is not yet stored, or failed with its Retry (sends.unsent)
-  drafts: Record<string, Draft>;
-  scheduleSaves: Record<string, ScheduleSave>;
-  toasts: Toast[];
-  // A write the server has not answered for a noticeable time.
-  working: boolean;
-  messageLanding: MessageLanding | null; // one exact notification, only for this mounted workspace
-  loadError: string;
-  groupContextPending: string; // selected group keeps its last verified view while its new context arrives
-  invite: null | { conv: string; selected?: string[]; who?: string; label?: string; topic?: string; checking?: boolean };  // the "Bring someone in" sheet
-  section: string;                                        // the open settings section, when chosen from elsewhere
-  agentNames: Record<string, string>;                     // agent ids → the names their owners gave them
-  topicBusy: Record<string, string>;
-  topicPreviews: Record<string, TopicPreview>;
-  attentionReplies: Record<string, AttentionReply>;
-  reactionPending: Record<string, Record<string, PendingReaction>>;
-  dismissPending: Record<string, PendingDismiss>;
-  messageChanges: Record<string, MessageChange>;
-  reminderChanges: Record<string, ReminderChange>;
-  blockPending: Record<string, boolean>; // person -> blocked, shown before the host confirms
-  pictureChange?: { person: T.PersonView; seq: number; png: string; saved?: T.PersonView };
-  personRename?: { request: { person: string; original: string; label: string }; saved?: T.PersonView; error?: string };
-  personCreation?: { request: { address: string; fingerprint: string; label: string }; saved?: { person: T.PersonView; note: string }; error?: string };
-  workspaceRename?: { request: { address: string; fingerprint: string; person?: string; original: string; name: string }; saved?: T.WorkspaceInfoView; error?: string };
-  googleAccessChange?: { request: { address: string; fingerprint: string; person?: string; change: T.GoogleAccessChange }; saved?: boolean; error?: string };
-  deviceDecisions?: Record<string, { link: T.LinkRequest; person: string; accept: boolean; saved?: boolean }>;
-  deviceRemovals?: Record<string, { device: T.DeviceView; person: string; saved?: boolean }>;
-  // Each agent being dismissed, by participation: its own control shows the
-  // wait while every other control stays usable (tdesktop kickParticipant).
-  agentDismissals?: Record<string, { conv: string; saved?: boolean }>;
-  groupDecisions?: Record<string, { invitation: T.GroupInvitationView; person: string; accept: boolean; saved?: boolean }>;
-  groupChanges?: Record<string, PendingGroupChange>;
-  groupCreation?: { request: { title: string; people: string[] }; person: string; remaining: string[]; id?: string; done?: boolean; error?: string };
-  invitationSends?: Record<string, InvitationSend>;
-  teamCreation?: { change: T.TeamChange; person: string; saved?: T.TeamState; error?: string };
-  teamChanges?: Record<string, { change: T.TeamChange; person: string; original: T.TeamView; saved?: T.TeamState; error?: string }>;
-  panel: boolean;                                         // "In this chat" (desktop panel, phone sheet)
-  readVisit: ReadVisit | null;
-  contentRevision: number; // successful content loads; typing/presence do not advance choice lists
-}
-
-export interface PendingGroupChange {
-  change: T.GroupChange;
-  person: string;
-  original: T.DMThread;
-  summary?: string;
-  saved?: boolean;
-  queued?: boolean;
-  error?: string;
-}
-
-// Message arrival/reads do not replace a group mutation. A newer group name,
-// membership, role or freeze does. These are comparison keys, never authority.
-const groupVersion = (t: T.DMThread | T.DMSummary) => JSON.stringify([
-  t.title, t.role, t.frozen, t.members?.map(m => [m.person, m.admin]).sort(),
-]);
+const dismissMessageKey = (m: T.DMMessage | T.Message) => JSON.stringify([m.id, m.dir, m.from, m.target, "pid" in m ? m.pid : undefined, m.state, m.detail, "job_detail" in m ? m.job_detail : undefined, m.exec, m.continuation, m.attention, m.actions, m.deleted]);
+const groupVersion = (t: T.DMThread | T.DMSummary) => JSON.stringify([t.title, t.role, t.frozen, t.members?.map(m => [m.person, m.admin]).sort()]);
 
 export const topicChangeKey = (c: Pick<T.TopicChange, "conv" | "peer" | "id" | "root">) => JSON.stringify([c.conv || "", c.peer || "", c.root ? "root" : c.id || ""]);
 
@@ -272,7 +116,7 @@ export class Store {
   private topicState?: { source: State; value: State };
   private messageViews?: { source: State["views"]; changes: State["messageChanges"]; value: State["views"] };
   private topicViews?: { source: State["views"]; overview: State["overview"]; previews: State["topicPreviews"]; views: State["views"]; shownOverview: State["overview"] };
-  private messageWork = new Map<string, { action: MessageChange["action"]; text?: string; work: Promise<{ note: string }> }>();
+  private messageWork = new Map<string, { action: MessageChange["action"]; text?: string; work: Promise<{ note: string }>; early?: { send: string; superseded?: boolean } }>();
   private topicChanges = new Map<string, Promise<{ note: string } | undefined>>();
   private again = 0; private loadedSeq = 0; // the change seq the overview must reach, and the one it shows
   changeSeq = 0; // the last change heard of
@@ -1180,40 +1024,122 @@ export class Store {
     return value;
   }
 
-  private changeMessage(action: MessageChange["action"], control: T.ControlAction, calls: Api): Promise<{ note: string }> {
+  private changeMessage(action: MessageChange["action"], control: T.ControlAction, calls: Api): Promise<{ note: string; cancelled?: boolean }> {
     if (!this.alive) return Promise.reject(Error("stale or disconnected workspace"));
     const key = messageChangeKey(control), prior = this.messageWork.get(key);
-    if (prior) {
-      if (prior.action !== action || prior.text !== control.text) return Promise.reject(Error("The previous message change is still pending. Your edit is kept; try again after it finishes."));
-      return prior.work;
-    }
     const selected = this.state.open;
     const view = control.conv || (selected?.kind === "thread" ? selected.id : "");
     const original = this.state.views[view]?.messages?.find(m => messageMatches(m, control));
     const call = () => action === "edit" ? calls.edit(control) : calls.retract(control);
+    // A change still riding with its unsubmitted send (intend) gives way to a
+    // newer one, which rides in its place; the earlier one then ends quietly.
+    let replaces: string | undefined;
+    if (prior?.early && !prior.early.superseded && (prior.action !== action || prior.text !== control.text) &&
+      original?.can?.includes(action) && this.sends.intend(prior.early.send, { action, text: control.text })) {
+      prior.early.superseded = true;
+      replaces = prior.early.send;
+      this.messageWork.delete(key);
+    } else if (prior) {
+      if (prior.action !== action || prior.text !== control.text) return Promise.reject(Error("The previous message change is still pending. Your edit is kept; try again after it finishes."));
+      return prior.work;
+    }
     // The server still validates every action. Never manufacture local authority.
     if (!original || !original.can?.includes(action)) return call();
-    const p: MessageChange = { action, control: { ...control }, view, original: messageVersion(original), status: "pending" };
-    this.set({ messageChanges: { ...this.state.messageChanges, [key]: p } });
-    const work = Promise.resolve().then(async () => {
+    // A message still being sent here (_local: its /api/dm/send is in flight)
+    // shows the change at once. Before its request is submitted (files still
+    // staging) the change rides with it: an edit becomes its words, a
+    // deletion withdraws it, and no original reaches anyone first. Once
+    // submitted, the change goes after that send settles, naming the same
+    // lid (the host resolves its queued or stored row).
+    const sending = !!(original as { _local?: boolean })._local && this.sends.has(original.id) ? original.id : "";
+    const early: { send: string; superseded?: boolean } | undefined = replaces ? { send: replaces } : sending && this.sends.intend(sending, { action, text: control.text }) ? { send: sending } : undefined;
+    let p: MessageChange = { action, control: { ...control }, view, original: messageVersion(original), status: "pending" };
+    // An earlier failed change on this same message gives way to this one.
+    const messageChanges = Object.fromEntries(Object.entries(this.state.messageChanges).filter(([k, c]) => k === key || c.view !== view || c.status !== "failed" || !messageMatches(original, c.control)));
+    this.set({ messageChanges: { ...messageChanges, [key]: p } });
+    const since = this.changeSeq;
+    let unsent = false, finished = false;
+    const forget = () => { if (!this.alive || this.state.messageChanges[key] !== p) return; const messageChanges = { ...this.state.messageChanges }; delete messageChanges[key]; this.set({ messageChanges }); };
+    const work = Promise.resolve().then(async (): Promise<{ note: string; cancelled?: boolean }> => {
       try {
+        if (early) {
+          let stored = true;
+          try { await this.sends.settled(early.send); } catch { stored = false; }
+          if (early.superseded) { finished = true; return { note: "" }; } // a newer change took its place
+          if (action === "delete") {
+            // Withdrawn before it was submitted: nothing was sent, so it is gone.
+            if (!stored) { finished = true; forget(); return { note: "Deleted." }; }
+          } else if (stored) {
+            // Sent with the edited words: its stored row is the edit.
+            finished = true; forget(); return { note: "Edited." };
+          } else {
+            unsent = true;
+            throw Error("The message wasn’t sent, so the edit wasn’t saved. Your edited text is kept.");
+          }
+          // A deletion whose send was submitted anyway (raced): delete it as usual.
+        } else if (sending) {
+          try { await this.sends.settled(sending); }
+          catch {
+            unsent = true;
+            throw Error(action === "edit" ? "The message wasn’t sent, so the edit wasn’t saved. Your edited text is kept." : "The message wasn’t sent; it was not deleted.");
+          }
+          // The stored row may present other fields than the sending one did.
+          const now = this.state.views[view]?.messages?.find(m => messageMatches(m, control));
+          if (now && this.state.messageChanges[key] === p) { p = { ...p, original: messageVersion(now) }; this.set({ messageChanges: { ...this.state.messageChanges, [key]: p } }); }
+        }
         const result = await call();
+        if (action === "delete" && (result as { cancelled?: boolean } | undefined)?.cancelled === true) {
+          // The host withdrew it before it was sent (a queued message): its
+          // sending row and original draft leave now; no stored row will come.
+          this.sends.withdraw(control.id, (original as { lid?: string }).lid, sending);
+          forget();
+          return result;
+        }
         if (this.alive) this.set({ messageChanges: { ...this.state.messageChanges, [key]: { ...p, status: "saved" } } });
         return result;
       } catch (error) {
         if (this.alive) this.set({ messageChanges: { ...this.state.messageChanges, [key]: { ...p, status: "failed", error: errorText(error) } } });
         throw error;
       } finally {
-        this.messageWork.delete(key);
-        // Read current truth even after a lost write response. Never replay work.
-        if (this.alive) {
-          void this.loadOpen(this.state.open?.id === view ? this.state.open : { kind: control.conv ? "dm" : "thread", id: view }, true);
-          void this.load(false);
-        }
+        if (this.messageWork.get(key)?.work === work) this.messageWork.delete(key);
+        if (this.alive && !finished) this.afterMessageChange(view, control, key, since, unsent);
       }
     });
-    this.messageWork.set(key, { action, text: control.text, work });
+    this.messageWork.set(key, { action, text: control.text, work, ...(early ? { early } : {}) });
     return work;
+  }
+
+  // Read current truth even after a lost write response; never replay work.
+  // A saved change the shown view already confirms, after a sequenced change
+  // event heard since it began, needs no second read of the whole view: that
+  // event's own refetch covers it (as Composer's send does).
+  private afterMessageChange(view: string, control: T.ControlAction, key: string, since: number, unsent: boolean) {
+    const p = this.state.messageChanges[key];
+    if (unsent) {
+      // Nothing was sent: a deletion of a message that was never sent leaves
+      // nothing to show; a failed edit keeps its words for Edit again.
+      const gone = !this.state.views[view]?.messages?.some(m => messageMatches(m, control));
+      if (p?.action === "delete" || gone) { const messageChanges = { ...this.state.messageChanges }; delete messageChanges[key]; this.set({ messageChanges }); }
+      // Its row left (a phone keeps the exact request in Saved messages): the
+      // edited words go back to an empty composer rather than being lost.
+      const draft = control.conv ? this.draft(control.conv) : undefined;
+      if (p?.action === "edit" && gone && control.conv && control.text && !draft?.text && !(draft?.files || []).length) this.setDraft(control.conv, { ...draft, text: replyText(control.text) });
+      return;
+    }
+    const m = this.state.views[view]?.messages?.find(m => messageMatches(m, control));
+    if (p?.status === "saved" && m && changeConfirmed(m, p) && this.changeSeq > 0 && this.changeSeq !== since) {
+      const messageChanges = { ...this.state.messageChanges }; delete messageChanges[key];
+      this.set({ messageChanges });
+      void this.refetch(false, this.changeSeq);
+      return;
+    }
+    void this.loadOpen(this.state.open?.id === view ? this.state.open : { kind: control.conv ? "dm" : "thread", id: view }, true);
+    void this.load(false);
+  }
+
+  /** localChange: the edit or deletion the person made on a message still being sent here, by its send id. */
+  localChange(id: string): MessageChange | undefined {
+    return Object.values(this.state.messageChanges).find(p => p.control.id === id && p.control.dir === "out");
   }
 
   discardFailedEdit(control: T.ControlAction) {
@@ -2049,7 +1975,10 @@ export class Store {
       request = ahead;
       const loaded: View = await ahead;
       if (!this.alive) return false;
-      if (this.latestFetch.get(o.id) === ahead) this.keep(o.id, loaded);
+      // A newer same-ID load superseded this response: it is not applied, so
+      // it proves nothing about a write made before that newer load.
+      const applied = this.latestFetch.get(o.id) === ahead;
+      if (applied) this.keep(o.id, loaded);
       if (this.latestFetch.get(o.id) === ahead) {
         const changes = { ...this.state.messageChanges };
         for (const [key, p] of Object.entries(changes)) {
@@ -2082,7 +2011,7 @@ export class Store {
       if (newHost) void this.loadAgentNames();
       this.markOpenRead();
       if (o.kind === "dm") void this.loadTyping();
-      return true;
+      return applied;
     } catch (e) {
       const groupPending = o.kind === "dm" && e !== null && typeof e === "object" && "code" in e && e.code === "group_context_pending";
       if (groupPending && this.latestFetch.get(o.id) !== request) return false;
@@ -2198,7 +2127,7 @@ export class Store {
           batch.forEach(({ key, record }) => { if (overlays.get(key) === record) overlays.delete(key); });
           if (!overlays.size && this.localReads.get(o.id) === overlays) this.localReads.delete(o.id);
           this.publishReads();
-          this.toast("Read status not confirmed. Reopen this chat to retry.", "error");
+          this.readNotConfirmed();
         }
       }
       if (!this.alive) return;
@@ -2223,9 +2152,14 @@ export class Store {
         readKey(m)]);
       const failed = new Set(pending.filter(m => m.unread).map(identity));
       if (!this.state.views[o.id]?.messages?.some(m => m.unread && failed.has(identity(m)))) return;
-      const text = "Read status not confirmed. Reopen this chat to retry.";
-      if (!this.state.toasts.some(t => t.tone === "error" && t.text === text)) this.toast(text, "error");
+      this.readNotConfirmed();
     }).finally(() => keys.forEach(key => this.reading.delete(key)));
+  }
+
+  // One warning, however many read batches could not be confirmed.
+  private readNotConfirmed() {
+    const text = "Read status not confirmed. Reopen this chat to retry.";
+    if (!this.state.toasts.some(t => t.tone === "error" && t.text === text)) this.toast(text, "error");
   }
 
   private typingLoading = false;
@@ -2885,7 +2819,7 @@ export class Store {
     const work = Promise.resolve(prior?.work).then(async () => {
       try {
         while (this.reactionIsCurrent(slot.pending)) {
-          const sent = { ...slot.pending.change };
+          const sent = { ...slot.pending.change }, since = this.changeSeq;
           const result = await this.api.react(sent);
           if (!this.reactionIsCurrent(slot.pending)) return undefined;
           if (!!slot.pending.change.remove === !!sent.remove) {
@@ -2905,7 +2839,8 @@ export class Store {
           const view = selected.kind === "dm" ? this.state.dm : this.state.thread;
           if (projected) this.pendingReaction(slot.pending, true);
           else if (view) this.settleReactions(selected, view);
-          void this.load(false);
+          // A sequenced change heard meanwhile already reloads the overview (once per burst).
+          void (this.changeSeq > 0 && this.changeSeq !== since ? this.load(false, true, this.changeSeq) : this.load(false));
           return result;
         }
       } catch (e) {

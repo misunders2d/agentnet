@@ -8,6 +8,10 @@ export function pendingSends(host: object, changed?: () => void, restoreDraft?: 
  has(id: string): boolean;
  move(id: string, key: string): void;
  ready(id: string): Promise<void>;
+ settled(id: string): Promise<unknown>;
+ intend(id: string, change: {action: "edit" | "delete"; text?: string}): boolean;
+ submit(id: string): {action: "edit" | "delete"; text?: string} | undefined;
+ withdraw(...ids: (string | undefined)[]): void;
  finish(id: string, result?: {id?: string; lid?: string; state?: string; detail?: string}): void;
  fail(id: string, reason: string, unsure?: boolean): boolean;
  remove(id: string): void;
