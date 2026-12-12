@@ -133,6 +133,12 @@ func (a *Agent) ViewDirtySince(mark int64) (keys []string, next int64, err error
 // NoteViewChange tells the page to look again, with nothing stored meanwhile.
 func (a *Agent) NoteViewChange() { a.changes.bump() }
 
+// NoteHistoryChange tells the page that only history copying's progress may
+// read differently: the list reads again, every chat's kept messages stay
+// (ViewChange.History; GET /events names it "h", which the page's open chat
+// skips). The settings page's throttled progress wake is one.
+func (a *Agent) NoteHistoryChange() { a.changes.bumpKind("history") }
+
 // SetViewCachesOff makes the device threads' list read everything afresh, leaving
 // what it keeps as it was: a cached list can then be compared with a fresh one.
 func (a *Agent) SetViewCachesOff(off bool) { a.topicCache.off.Store(off) }
@@ -241,23 +247,58 @@ var viewCover = []struct {
 // they made each connection's parse more than twice main's, and the client
 // race shards ran past their bound on CI.
 var ViewCoverSchema = func() string {
-	mark := func(c coverKey, row string) string {
+	var b strings.Builder
+	for _, c := range viewCover {
+		b.WriteString(coverTriggers(c.table, c.coverKey))
+	}
+	return b.String()
+}()
+
+// coverTriggers are one cover table's three triggers, as ViewCoverSchema
+// writes them.
+func coverTriggers(table string, c coverKey) string {
+	mark := func(row string) string {
 		k, where := c.expr(row), "1" // an upsert after a SELECT needs its WHERE
 		if c.nullable {
 			where = k + " NOT NULL" // a row of no chat names none
 		}
 		return " INSERT INTO view_dirty SELECT " + k + ",(SELECT max(seq)+1 FROM view_dirty) WHERE " + where + " ON CONFLICT DO UPDATE SET seq=excluded.seq;\n"
 	}
+	name, on := "view_cover_"+table, " ON "+table+" BEGIN\n"
+	set := mark("OLD")
+	if c.expr("OLD") != c.expr("NEW") {
+		set += mark("NEW")
+	}
+	return "CREATE TRIGGER " + name + "_in AFTER INSERT" + on + mark("NEW") + "END;\n" +
+		"CREATE TRIGGER " + name + "_set AFTER UPDATE" + on + set + "END;\n" +
+		"CREATE TRIGGER " + name + "_out AFTER DELETE" + on + mark("OLD") + "END;\n"
+}
+
+// coverArchiveMessage is coverMessage for the files a message uploads. A
+// history-archive part (outbox sub 'history-archive', no chat) uploads its
+// whole part as one file: its rows are history copying's progress ("vh"),
+// which no chat's view reads, not every chat's ("v*"). Every upload state
+// change of a part during a catch-up otherwise read the open chat again.
+func coverArchiveMessage(col string) coverKey {
+	return coverKey{viewMessageKey(col), func(row string) string {
+		id := row + "." + col
+		// Both ids are primary keys, and 'vc:'||NULL is NULL: the same keys as
+		// coverMessage's, written short (TestViewCoverSchemaMarksTheSelectKeys
+		// bounds the text every connection parses).
+		return "coalesce((SELECT 'vc:'||conv FROM inbox WHERE id=" + id + "),(SELECT coalesce('vc:'||conv,CASE sub WHEN 'history-archive' THEN 'vh' END) FROM outbox WHERE id=" + id + "),'v*')"
+	}, false}
+}
+
+// archiveCoverSchema replaces ViewCoverSchema's triggers of the two upload
+// tables with coverArchiveMessage's, under the same names: ViewKeysScoped
+// counts them. ViewCoverSchema is a shipped step, so they are replaced here.
+var archiveCoverSchema = func() string {
 	var b strings.Builder
-	for _, c := range viewCover {
-		name, on := "view_cover_"+c.table, " ON "+c.table+" BEGIN\n"
-		b.WriteString("CREATE TRIGGER " + name + "_in AFTER INSERT" + on + mark(c.coverKey, "NEW") + "END;\n")
-		set := mark(c.coverKey, "OLD")
-		if c.expr("OLD") != c.expr("NEW") {
-			set += mark(c.coverKey, "NEW")
+	for _, table := range []string{"sent_attachments", "uploads"} {
+		for _, kind := range []string{"_in", "_set", "_out"} {
+			b.WriteString("DROP TRIGGER view_cover_" + table + kind + ";\n")
 		}
-		b.WriteString("CREATE TRIGGER " + name + "_set AFTER UPDATE" + on + set + "END;\n")
-		b.WriteString("CREATE TRIGGER " + name + "_out AFTER DELETE" + on + mark(c.coverKey, "OLD") + "END;\n")
+		b.WriteString(coverTriggers(table, coverArchiveMessage("message_id")))
 	}
 	return b.String()
 }()

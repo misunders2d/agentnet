@@ -24,5 +24,10 @@ for(const skin of ['comic']){
  assert.deepEqual(ids(context[name](refs,prev,prev+'x',prev.length+1)),['agent-a','agent-b'],skin+' inserting after exact tags preserves both');
  assert.deepEqual(ids(context[name](refs,prev,'x'+prev,1)),['agent-a','agent-b'],skin+' inserting before tags shifts both intact refs');
  assert.deepEqual(ids(context[name](refs,prev,'replacement')),[],skin+' whole replacement drops exact refs without caret hint');
+ const pi='@Your Pi · Linux laptop',piRef=[{start:0,name:'Your Pi · Linux laptop',id:'pi-1',ref:{kind:'agent',id:'pi-1'}}];
+ assert.deepEqual(ids(context[name](piRef,pi,pi+' laptop')),['pi-1'],skin+' IME tail-overlapping insertion preserves unambiguous mention');
+ assert.deepEqual(ids(context[name](piRef,pi+' laptop',pi)),['pi-1'],skin+' IME tail-overlapping deletion preserves unambiguous mention');
+ assert.deepEqual(ids(context[name](piRef,pi,pi.slice(0,-1))),[],skin+' IME editing inside mention still drops span');
+ assert.deepEqual(ids(context[name]([refs[0]],prev,token)),[],skin+' unanchored deletion with a plain duplicate label still fails closed');
 }
-console.log('PASS exact mention edits: first/second identical labels preserve correct PID, boundary insertions and full replacement');
+console.log('PASS exact mention edits: first/second identical labels preserve correct PID, boundary insertions, IME tail overlap and full replacement');

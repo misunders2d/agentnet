@@ -13,3 +13,12 @@ func TestPhoneFitRendered(t *testing.T) {
 	privateScreenshots(t)
 	t.Log(browserCheck(t, "testdata/phone_fit_rendered.cjs"))
 }
+
+// MEL-914: topic-scoped links in the Links sheet, Comic and Office, desktop
+// and phone: Main and other topics never show a topic's own links, scope is
+// explicit (this topic by default, or the whole group) and a save sends only
+// that scope. Opt-in, as browserCheck.
+func TestTopicLinksRendered(t *testing.T) {
+	privateScreenshots(t)
+	t.Log(browserCheck(t, "testdata/topic_links_rendered.cjs"))
+}

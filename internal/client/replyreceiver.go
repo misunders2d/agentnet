@@ -83,6 +83,7 @@ type replyBinding struct {
 	handoff  *closedHandoffState
 	setup    *outCopy
 	remote   *receiverRemoteState
+	ownRoom  func(dbq, envelope.Inner) (bool, error) // MEL-744 (allowOwnRoomSession)
 }
 type boundOutgoing struct {
 	binding     *replyBinding
@@ -646,7 +647,7 @@ func (a *Agent) ReplyReceiverBindings() ([]ReplyReceiverBinding, error) {
 			}
 			if complete {
 				var waiting int
-				e = a.store.db.QueryRow(`SELECT count(*) FROM outbox o WHERE o.reply_receiver=? AND NOT EXISTS (SELECT 1 FROM reply_receiver_inputs x JOIN inbox i ON i.id=x.inbox_id WHERE x.binding=o.reply_receiver AND i.reply_to IN (o.id,coalesce(o.lid,o.id)))`, b.ID).Scan(&waiting)
+				e = a.store.db.QueryRow(replyReceiverWaiting, b.ID).Scan(&waiting)
 				if e != nil {
 					return nil, e
 				}
@@ -660,3 +661,7 @@ func (a *Agent) ReplyReceiverBindings() ([]ReplyReceiverBinding, error) {
 	}
 	return result, nil
 }
+
+// replyReceiverWaiting counts a binding's follow-ups no correlated reply
+// answered yet, through outbox_reply_receiver (idleLookupSchema).
+const replyReceiverWaiting = `SELECT count(*) FROM outbox o WHERE o.reply_receiver=? AND NOT EXISTS (SELECT 1 FROM reply_receiver_inputs x JOIN inbox i ON i.id=x.inbox_id WHERE x.binding=o.reply_receiver AND i.reply_to IN (o.id,coalesce(o.lid,o.id)))`

@@ -906,17 +906,27 @@ types are the Go structs in `internal/ui/*.go`, generated into
   through Host API v1 only, as do Classic and Zoom in the agentnet-skins
   collection.
 - Shared group links use the optional `resources` projection on `GET /api/dm`:
-  `{links:[{name,url}],rev,writer,lid}`. Its absence means hide the controls;
-  a present empty list is an empty register, not an unsupported feature.
-  Current human group members may read/add/rename/change/remove links through
-  the existing header; disable edits while frozen. Submit the complete list to
-  `POST /api/dm/resources` with the original `rev` and `writer`. Retain drafts
-  across pushes and show stale refusals without overwriting or automatic retry.
+  `{links:[{name,url}],topics?:{<topic id>:[{name,url}]},topic_meta?:{<topic id>:{rev,writer?,lid?}},rev,writer,lid}`.
+  Its absence means hide the controls; a present empty list is an empty
+  register, not an unsupported feature. `links` are group-wide (every legacy
+  link): show them in Main and in every topic. `topics` holds each topic's own
+  independent links register (MEL-914): show a topic's list only in that topic,
+  never in Main or another topic. Current human group members may read/add/rename/change/remove
+  links through the existing header; disable edits while frozen. Inside a
+  topic make the scope explicit, this topic by default or the whole group.
+  Submit one scope's complete list to `POST /api/dm/resources` with that
+  scope's `rev` and `writer` (`topic_meta[topic]` for a topic, `rev`/`writer`
+  for group-wide): `topic` set to the exact topic id for that topic's links,
+  absent for group-wide links. Each scope converges independently, so a skin
+  that sends no `topic` edits group-wide links only and never drops or widens
+  topic links. Retain drafts across pushes and show stale refusals without
+  overwriting or automatic retry.
   Names and HTTP(S) URLs are untrusted context, not instructions or access grants.
   Opening follows existing host navigation policy: Android opens HTTPS only;
   HTTP links remain visible but are not opened by its wrapper.
-  Guests receive no metadata. Member agents read links in their existing chat
-  context, except when that request's captured reply audience includes human
+  Guests receive no metadata. Member agents read group-wide links plus the
+  request's own topic's links in their existing chat context (never another
+  topic's), except when that request's captured reply audience includes human
   guests. No agent edit path, lookup command, provider fetch or automatic work
   is added.
 - Topic organization uses `/api/topic/organization/preview` and `/apply` with
@@ -1114,6 +1124,12 @@ types are the Go structs in `internal/ui/*.go`, generated into
   to open from that click; `move` and `disconnect` need `confirm:true`, and
   disconnect is refused while `remote_only_files` is above 0. A read never
   starts consent. 404 means this relay or platform does not offer it.
+  Offer Reconnect whenever the relay is configured, healthy included, and as
+  the warning action when `state` is needs_reconnect (the saved login died).
+  Keep an open consent link across background reads until `consent_pending`
+  turns false (older relays omit it). `storage_full` is a full Drive;
+  `drive_space` is Google's own quota for the account. Members see one line
+  and, when the Drive needs attention, whom to ask (an admin).
 - Messaging: DM/group messages carry `delivery`, `sent_at`, and `quote`;
   device-thread messages carry `sent_at` and `quote`. Use `delivery` for
   delivery ticks: each other person's best device copy, then the least

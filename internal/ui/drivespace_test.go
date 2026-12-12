@@ -15,3 +15,9 @@ func TestDriveBrowserProvider(t *testing.T) {
 		t.Fatalf("%v\n%s", e, out)
 	}
 }
+
+// TestDriveSpaceConsentSurvivesRefresh: a background status refresh keeps the
+// shared Project Space widget's open consent link until connected (MEL-893).
+func TestDriveSpaceConsentSurvivesRefresh(t *testing.T) {
+	runNodeCheck(t, "testdata/drivespace_consent_check.mjs")
+}

@@ -1,9 +1,8 @@
 // Building blocks the Settings sections share: sticker cards, grouped rows,
 // a switch that says On/Off in words, a Details toggle for technical
 // words, and a loader for the reads a section makes when it opens.
-import { Collapsible } from "@base-ui/react/collapsible";
 import { Switch } from "@base-ui/react/switch";
-import { IconChevronDown, IconCopy } from "@tabler/icons-react";
+import { IconCopy } from "@tabler/icons-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { errorText } from "../api";
 import { useApp } from "../context";
@@ -60,28 +59,7 @@ export function Toggle({ checked, onChange, disabled, label }: { checked: boolea
   );
 }
 
-/** Details: technical words (addresses, keys, paths, commands) behind one toggle. */
-export function Details({ label = "Details", children, className = "", onOpen }: { label?: string; children: ReactNode; className?: string; onOpen?: () => void }) {
-  return (
-    <Collapsible.Root className={className} onOpenChange={(open) => { if (open) onOpen?.(); }}>
-      <Collapsible.Trigger className="group -mx-2 inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-[14px] font-semibold text-muted hover:text-ink">
-        {label}
-        <IconChevronDown size={16} className="transition-transform duration-200 group-data-[panel-open]:rotate-180 motion-reduce:transition-none" />
-      </Collapsible.Trigger>
-      <Collapsible.Panel className="mt-1 space-y-1.5 text-[14px] text-text-2">{children}</Collapsible.Panel>
-    </Collapsible.Root>
-  );
-}
-
-/** Fact: one technical line inside Details, wrapped and selectable. */
-export function Fact({ name, children }: { name: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[minmax(84px,auto)_1fr] gap-x-3">
-      <span className="font-semibold text-muted">{name}</span>
-      <span className="min-w-0 select-text break-all font-mono text-[14px] leading-5 text-ink">{children}</span>
-    </div>
-  );
-}
+export { Details, Fact } from "../ui/Details";
 
 /** copyText puts text on the clipboard; false when the browser refuses.
  *  Android's WebView needs the host's native clipboard action. */

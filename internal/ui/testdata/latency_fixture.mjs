@@ -1606,7 +1606,7 @@ try {
 
   }
   if(suite==='storage'){
-   await settings('Storage');await until(()=>control('Review received cache…'),'storage loaded');
+   await settings('Storage');await until(()=>control('Free up space…'),'storage loaded');
    await until(()=>control('Move existing attachments…'),'typed relay attachment controls loaded');
    await tap('storage.drive-move-review',control('Move existing attachments…'),()=>!!sheet('Move existing relay attachments?'),'encrypted relay move requires concrete review');
    await closeSheet('storage.drive-move-cancel','Move existing relay attachments?');
@@ -1620,12 +1620,12 @@ try {
    await fill('storage.quota-edit',quota,'2',()=>!control('Review limit…')?.disabled,'valid reviewed quota enabled');
    await tap('storage.quota-review',control('Review limit…'),()=>!!sheet('Change everyone’s relay quota?'),'shared quota confirmation visible');
    await tap('storage.quota-save',control('Save relay quota'),()=>storage.remote.usage.quota_bytes===2147483648&&!sheet('Change everyone’s relay quota?')&&[...scope().querySelectorAll('label')].find(l=>l.textContent.includes('Relay quota (GiB)'))?.querySelector('input')?.value==='2','synthetic admin quota saved after explicit confirmation');await retire();
-   await tap('storage.cache-review',control('Review received cache…'),()=>!!sheet('Clear this received cache?'),'captured received cache selection visible');
+   await tap('storage.cache-review',control('Free up space…'),()=>!!sheet('Clear this received cache?'),'captured received cache selection visible');
    await tap('storage.cache-cancel',control('Cancel',sheet('Clear this received cache?')),()=>!sheet('Clear this received cache?'),'cache review cancelled without removal');await retire();
-   await tap('storage.cache-review-again',control('Review received cache…'),()=>!!sheet('Clear this received cache?'),'captured selection reviewed again');cacheHold=true;
+   await tap('storage.cache-review-again',control('Free up space…'),()=>!!sheet('Clear this received cache?'),'captured selection reviewed again');cacheHold=true;
    await tap('storage.cache-clear-start',control('Verify and clear cache'),()=>!!control('Stop after this file'),'per-file verification progress visible');
    await tap('storage.cache-stop',control('Stop after this file'),()=>!!control('Stopping after this file…'),'stop request acknowledged before next file');releaseCache();await until(()=>visibleText('1 file cleared. Stopped before the next file.'),'bounded clear stopped');
-   cacheOffline=true;await tap('storage.cache-offline-review',control('Review received cache…'),()=>!!sheet('Clear this received cache?'),'offline candidates reviewed without claiming remote verification');
+   cacheOffline=true;await tap('storage.cache-offline-review',control('Free up space…'),()=>!!sheet('Clear this received cache?'),'offline candidates reviewed without claiming remote verification');
    await tap('storage.cache-offline-retain',control('Verify and clear cache'),()=>visibleText('0 files cleared. 2 files kept because another copy could not be verified.'),'unverified files explicitly retained');
    relayStorage.can_admin=false;storage.remote.usage.can_change_quota=false;
    await tap('storage.member-relay-refresh',control('Refresh storage status'),()=>!!control('Refreshing…'),'member relay status refresh feedback',()=>!control('Refreshing…')&&!control('Move existing attachments…')&&!control('Disconnect Drive…'));

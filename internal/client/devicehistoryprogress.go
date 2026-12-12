@@ -2,6 +2,10 @@ package client
 
 import "database/sql"
 
+// deviceHistoryCopyStates counts a device's direct history copies by their
+// carrier's state, from outbox_device_history_state alone (idleLookupSchema).
+const deviceHistoryCopyStates = `SELECT coalesce(o.state,''),count(*) FROM device_history_copies c LEFT JOIN outbox o ON o.id=c.carrier AND o.recipient=? AND o.recipient_fp=c.recipient_fp AND o.sub='device-history' WHERE c.recipient_fp=? GROUP BY o.state`
+
 // Add the direct ledger without interpreting queue completion as receipt or
 // recipient rendering. Existing rooted conversation cursors stay untouched.
 func (a *Agent) deviceHistoryProgress(j *HistoryJob, fp string) error {
@@ -24,7 +28,7 @@ func (a *Agent) deviceHistoryProgress(j *HistoryJob, fp string) error {
 		j.ConvsDone = 0
 		j.ConvsTotal = 0
 	}
-	rows, err := a.store.db.Query(`SELECT coalesce(o.state,''),count(*) FROM device_history_copies c LEFT JOIN outbox o ON o.id=c.carrier AND o.recipient=? AND o.recipient_fp=c.recipient_fp AND o.sub='device-history' WHERE c.recipient_fp=? GROUP BY o.state`, j.Device, fp)
+	rows, err := a.store.db.Query(deviceHistoryCopyStates, j.Device, fp)
 	if err != nil {
 		return err
 	}

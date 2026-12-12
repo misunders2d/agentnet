@@ -89,6 +89,7 @@ a contract: AgentNet keeps them on the same elements, and
 | `youtube-draft-preview` | The removable YouTube preview above the draft, sent with the message |
 | `request` | A request card (`data-tone`: act, work, quiet) |
 | `relay-attachment-storage` | Relay-wide attachment storage status and admin controls |
+| `relay-storage-facts` | Its plain facts while Drive is connected (account, Drive space, files) |
 | `screen-title` | The Review and Agents screens' heading (its stripe is `--an-title-stripe`) |
 | `attention-banner` | The "needs attention" card at the top of Chats (opens Review) |
 | `attention-count` | Its count label ("2 need attention") |

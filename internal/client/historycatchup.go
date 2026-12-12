@@ -1026,6 +1026,10 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		return false, err
 	}
 	defer tx.Rollback()
+	var written int64 // this page's writes are total_changes() past it
+	if err = tx.QueryRow(`SELECT total_changes()`).Scan(&written); err != nil {
+		return false, err
+	}
 	if err = historyCatchupAuthority(tx, a.Self(), dev); err != nil {
 		return false, err
 	}
@@ -1204,11 +1208,20 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 	}
 	data, _ := json.Marshal(p.pos)
 	old, _ := json.Marshal(before.pos)
-	res, err := tx.Exec(`UPDATE history_catchup SET phase=?,pos=?,tail=?,context_pos=?,context_done=? WHERE device=? AND fingerprint=? AND phase=? AND pos=? AND tail=? AND context_pos=? AND context_done=?`, p.phase, string(data), p.tail, p.context, p.contextDone, dev.Address, dev.Fingerprint(), before.phase, string(old), before.tail, before.context, before.contextDone)
-	if err != nil {
-		return false, err
+	const where = ` WHERE device=? AND fingerprint=? AND phase=? AND pos=? AND tail=? AND context_pos=? AND context_done=?`
+	at := []any{dev.Address, dev.Fingerprint(), before.phase, string(old), before.tail, before.context, before.contextDone}
+	var n int64
+	if before == p {
+		// The same place: only check it is still this page's. Rewriting it
+		// unchanged marked history progress ("h") and woke the page on every
+		// sweep of held deferred rows, though nothing it shows moved.
+		err = tx.QueryRow(`SELECT count(*) FROM history_catchup`+where, at...).Scan(&n)
+	} else {
+		var res sql.Result
+		if res, err = tx.Exec(`UPDATE history_catchup SET phase=?,pos=?,tail=?,context_pos=?,context_done=?`+where, append([]any{p.phase, string(data), p.tail, p.context, p.contextDone}, at...)...); err == nil {
+			n, err = res.RowsAffected()
+		}
 	}
-	n, err := res.RowsAffected()
 	if err != nil {
 		return false, err
 	}
@@ -1220,7 +1233,15 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			return false, err
 		}
 	}
-	if err = a.store.done(tx.Commit()); err != nil {
+	var total int64
+	if err = tx.QueryRow(`SELECT total_changes()`).Scan(&total); err != nil {
+		return false, err
+	}
+	if total == written { // nothing written: no commit, so no change to announce
+		if err = tx.Rollback(); err != nil {
+			return false, err
+		}
+	} else if err = a.store.done(tx.Commit()); err != nil {
 		return false, err
 	}
 	a.noteHistorySweep(dev, sweep, held)

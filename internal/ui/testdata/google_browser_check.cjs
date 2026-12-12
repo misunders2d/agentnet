@@ -2,7 +2,7 @@
 // replaced with a button whose token is signed by the local RSA fixture.
 const assert = require('node:assert/strict'), path = require('node:path');
 const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT || 'playwright-core');
-const [native, relay, setup, signer, token, deviceCode, inviteCode] = process.argv.slice(2);
+const [native, relay, setup, signer, token, deviceCode, inviteCode, browserInviteCode] = process.argv.slice(2);
 const shots = process.env.AGENTNET_SCREENSHOTS;
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium', headless: true });
@@ -66,12 +66,39 @@ const shots = process.env.AGENTNET_SCREENSHOTS;
       assert.equal(await page.locator('details').evaluate(e=>e.open),true);assert.equal(await page.locator('#setup-code').evaluate(e=>e===document.activeElement),true);await capture('setup-cancel-disabled');
 
       await page.goto(relay);await page.getByText('Sign in with Google in AgentNet',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'Sign in in this browser instead',exact:true}).waitFor();
       const overlap=await page.evaluate(()=>{const a=document.querySelector('.join-card > a.btn').getBoundingClientRect(),b=document.querySelector('.join-card details').getBoundingClientRect();return a.top < b.bottom});
       assert.equal(overlap,false,'landing app link overlaps Other systems');await capture('desktop-landing');
+      await page.getByRole('button',{name:'Sign in in this browser instead',exact:true}).click();
+      await page.getByRole('button',{name:'Sign in with Google',exact:true}).waitFor();
+      await page.getByRole('button',{name:'Back to app download',exact:true}).click();
+      await page.getByText('Sign in with Google in AgentNet',{exact:true}).waitFor();
       await page.goto(relay+'/#'+deviceCode);await page.getByText('Open in AgentNet',{exact:true}).waitFor();await capture('desktop-device-link');
-      await page.goto(relay+'/#'+inviteCode);await page.getByText('Open your invitation in AgentNet.',{exact:true}).waitFor();await page.getByText('Open in AgentNet',{exact:true}).waitFor();assert.equal(await page.getByText('Sign in with Google in AgentNet',{exact:true}).count(),0);await capture('desktop-cli-invite');
+      await page.getByRole('button',{name:'Use in this browser instead',exact:true}).click();
+      await page.getByText('Add this browser to you',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'Add this browser',exact:true}).waitFor();
+      await page.getByRole('button',{name:'Back to app download',exact:true}).click();
+      await page.getByText('Open in AgentNet',{exact:true}).waitFor();
+      await page.goto(relay+'/#'+inviteCode);await page.getByText('Open your invitation in AgentNet.',{exact:true}).waitFor();await page.getByText('Open in AgentNet',{exact:true}).waitFor();assert.equal(await page.getByText('Sign in with Google in AgentNet',{exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'Join in this browser instead',exact:true}).count(),0);await capture('desktop-cli-invite');
+      await page.goto(relay+'/#'+browserInviteCode);await page.getByText('Open in AgentNet',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'Join in this browser instead',exact:true}).click();
+      await page.getByLabel('Your name',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'Join',exact:true}).waitFor();
+      await page.getByRole('button',{name:'Back to app download',exact:true}).click();
+      await page.getByText('Open in AgentNet',{exact:true}).waitFor();
       await context.close();
     }
+    const desktopCtx=await browser.newContext({viewport:{width:1280,height:900},ignoreHTTPSErrors:true,userAgent:'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36'});
+    await desktopCtx.route('**/*',async route=>{const url=route.request().url();if(url==='https://accounts.google.com/gsi/client')return route.fulfill({contentType:'text/javascript',body:`window.google={accounts:{id:{initialize(o){window.gisOptions=o},renderButton(root){const b=document.createElement('button');b.textContent='Sign in with Google';b.onclick=async()=>{const r=await fetch('/fixture-google-token?email=desktop-browser@example.com&nonce='+encodeURIComponent(gisOptions.nonce));gisOptions.callback({credential:await r.text()})};root.append(b)}}}};`});if(url.startsWith(relay+'/fixture-google-token?')){const u=new URL(url);const r=await fetch(signer+'/?email='+encodeURIComponent(u.searchParams.get('email')||'')+'&nonce='+encodeURIComponent(u.searchParams.get('nonce')));return route.fulfill({contentType:'text/plain',body:await r.text()})}if(url.startsWith(relay+'/'))return route.continue();externals.push(url);return route.abort()});
+    const desktopPage=await desktopCtx.newPage();desktopPage.on('pageerror',e=>errors.push(e.message));desktopPage.on('console',m=>{if(['error','warning'].includes(m.type())&&!m.text().startsWith('Failed to load resource:'))errors.push(m.type()+': '+m.text());});
+    await desktopPage.goto(relay);await desktopPage.getByRole('button',{name:'Sign in in this browser instead',exact:true}).click();
+    await desktopPage.getByRole('button',{name:'Sign in with Google',exact:true}).click();
+    await desktopPage.getByRole('button',{name:'You: profile and devices'}).waitFor();
+    await desktopPage.getByRole('button',{name:'You: profile and devices'}).click();
+    await desktopPage.getByText('desktop-browser@example.com · verified by this workspace',{exact:true}).waitFor();
+    await desktopPage.reload();
+    await desktopPage.getByText('AgentNet works best as the app on this computer: it also runs your coding agents.',{exact:true}).waitFor();
+    await desktopCtx.close();
     const context=await browser.newContext({viewport:{width:390,height:844},ignoreHTTPSErrors:true,userAgent:'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36'});
     await context.route('**/*',async route=>{const url=route.request().url();if(url==='https://accounts.google.com/gsi/client')return route.fulfill({contentType:'text/javascript',body:`window.google={accounts:{id:{initialize(o){window.gisOptions=o},renderButton(root){const b=document.createElement('button');b.textContent='Sign in with Google';b.onclick=async()=>{const r=await fetch('/fixture-google-token?nonce='+encodeURIComponent(gisOptions.nonce));gisOptions.callback({credential:await r.text()})};root.append(b)}}}};`});if(url.startsWith(relay+'/fixture-google-token?')){const r=await fetch(signer+'/?nonce='+encodeURIComponent(new URL(url).searchParams.get('nonce')));return route.fulfill({contentType:'text/plain',body:await r.text()})}if(url.startsWith(relay+'/'))return route.continue();externals.push(url);return route.abort()});
     const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(['error','warning'].includes(m.type())&&!m.text().startsWith('Failed to load resource:'))errors.push(m.type()+': '+m.text());});await page.goto(relay+'/#'+deviceCode);await page.getByText('Add this phone to you',{exact:true}).waitFor();

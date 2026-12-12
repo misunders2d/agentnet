@@ -345,6 +345,24 @@ type Account struct {
 	Name         string `json:"displayName"`
 }
 
+// StorageQuota is the signed-in account's Drive usage and limit in bytes, as
+// one cheap about.get call; it also proves the current grant still works.
+// Limit is 0 when Google reports none (unlimited or not stated).
+func (c *Client) StorageQuota(ctx context.Context) (used, limit int64, err error) {
+	s, e := c.service(ctx)
+	if e != nil {
+		return 0, 0, safeError(e)
+	}
+	a, e := s.About.Get().Fields("storageQuota(limit,usage)").Context(ctx).Do()
+	if e != nil {
+		return 0, 0, safeError(e)
+	}
+	if a != nil && a.StorageQuota != nil {
+		used, limit = max(a.StorageQuota.Usage, 0), max(a.StorageQuota.Limit, 0)
+	}
+	return used, limit, nil
+}
+
 func (c *Client) Account(ctx context.Context) (Account, error) {
 	s, e := c.service(ctx)
 	if e != nil {

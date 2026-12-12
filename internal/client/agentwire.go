@@ -178,7 +178,7 @@ func (a *Agent) requireParticipationCaps(ctx context.Context, key identity.Publi
 // a member list may clear the shared profile cache between its checks.
 func (a *Agent) requireParticipationCapsSnapshot(ctx context.Context, key identity.Public, required string, snapshot *readerCapsSnapshot) error {
 	switch required {
-	case protocol.CapHistoryArchive, protocol.CapSharedTopicTitle, protocol.CapConversationResources, protocol.CapGuestAgent,
+	case protocol.CapHistoryArchive, protocol.CapSharedTopicTitle, protocol.CapConversationResources, protocol.CapTopicResources, protocol.CapGuestAgent,
 		protocol.CapConversationAudience, protocol.CapTopicContext, protocol.CapModelSync,
 		protocol.CapModelSyncV2, protocol.CapDirectTopicSync, protocol.CapTopicStateSync, protocol.CapTopicStateSyncV2, protocol.CapReminderSync, protocol.CapReminderSyncV2, protocol.CapTopicOrganization,
 		protocol.CapRequestFollowup, protocol.CapRequestSteer, protocol.CapTopicParticipation,
@@ -417,6 +417,8 @@ func (e *NeedsUpdateError) Error() string {
 		message = "cannot read shared topic names yet; update all its active AgentNet sessions"
 	case protocol.CapConversationResources:
 		message = "cannot read shared conversation links yet; update all its active AgentNet sessions"
+	case protocol.CapTopicResources:
+		message = "cannot read topic-scoped conversation links yet; update all its active AgentNet sessions"
 	case protocol.CapTopicOrganization:
 		message = "cannot read selected topic moves and merges yet; update all its active AgentNet sessions"
 	case protocol.CapTopicContext:

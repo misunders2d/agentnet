@@ -275,12 +275,13 @@ func (a *Agent) archivePack(ctx context.Context) error {
 // A staged child is already exact signed ciphertext, committed with its
 // source cursor. A crash before packing discovers it here; no source is lost.
 func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight int) (err error) {
-	rows, err := a.store.db.Query(`SELECT o.envelope,o.recipient_fp,coalesce(o.conv,''),coalesce(o.sub,''),coalesce(o.body,''),coalesce(m.required_cap,o.required_cap,''),(o.mention_cap OR coalesce(m.mention_cap,0)),(o.organization_cap OR coalesce(m.organization_cap,0)),(o.shared_title_cap OR coalesce(m.shared_title_cap,0)),(o.resources_cap OR coalesce(m.resources_cap,0)) FROM outbox o LEFT JOIN history_archive_entries e ON e.child=o.id LEFT JOIN outbox m ON m.id=e.manifest WHERE o.state=? AND o.recipient=? AND o.recipient_fp=? AND (e.child IS NULL OR m.state IN ('expired','failed','not_delivered')) ORDER BY o.rowid LIMIT ?`, archiveStaged, address, fp, protocol.MaxHistoryArchiveEntries)
+	rows, err := a.store.db.Query(`SELECT o.envelope,o.recipient_fp,coalesce(o.conv,''),coalesce(o.sub,''),coalesce(o.body,''),coalesce(m.required_cap,o.required_cap,''),(o.mention_cap OR coalesce(m.mention_cap,0)),(o.organization_cap OR coalesce(m.organization_cap,0)),(o.shared_title_cap OR coalesce(m.shared_title_cap,0)),(o.resources_cap OR coalesce(m.resources_cap,0)),(o.topic_resources_cap OR coalesce(m.topic_resources_cap,0)) FROM outbox o LEFT JOIN history_archive_entries e ON e.child=o.id LEFT JOIN outbox m ON m.id=e.manifest WHERE o.state=? AND o.recipient=? AND o.recipient_fp=? AND (e.child IS NULL OR m.state IN ('expired','failed','not_delivered')) ORDER BY o.rowid LIMIT ?`, archiveStaged, address, fp, protocol.MaxHistoryArchiveEntries)
 	if err != nil {
 		return err
 	}
 	type selected struct {
 		sharedTitle, resources bool
+		topicResources         bool
 		env                    envelope.Envelope
 		fp                     string
 		proactive, snapshot    bool
@@ -293,7 +294,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 	for rows.Next() {
 		var raw, conv, sub, body, priorRequired string
 		var r selected
-		if err = rows.Scan(&raw, &r.fp, &conv, &sub, &body, &priorRequired, &r.mention, &r.organization, &r.sharedTitle, &r.resources); err != nil {
+		if err = rows.Scan(&raw, &r.fp, &conv, &sub, &body, &priorRequired, &r.mention, &r.organization, &r.sharedTitle, &r.resources, &r.topicResources); err != nil {
 			break
 		}
 		if err = json.Unmarshal([]byte(raw), &r.env); err != nil {
@@ -377,7 +378,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 	guestAgentExtension := false
 	chunkBytes := len(`{"v":2,"entries":[]}`)
 	mentionExtension, organizationExtension := false, false
-	sharedTitleExtension, resourcesExtension := false, false
+	sharedTitleExtension, resourcesExtension, topicResourcesExtension := false, false, false
 	for _, r := range selectedRows {
 		if r.env.To != dev.Address || r.fp != dev.Fingerprint() {
 			break
@@ -416,6 +417,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 		organizationExtension = organizationExtension || r.organization
 		sharedTitleExtension = sharedTitleExtension || r.sharedTitle
 		resourcesExtension = resourcesExtension || r.resources
+		topicResourcesExtension = topicResourcesExtension || r.topicResources
 		snapshotExtension = snapshotExtension || r.snapshot
 		conversationAudienceExtension = conversationAudienceExtension || r.conversationAudience
 		if r.proactive {
@@ -492,7 +494,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 			return errors.New("archive staged ciphertext changed")
 		}
 	}
-	if err = insertCopies(tx, []outCopy{{env: env, in: in, state: archiveUploading, required: required, recipientFP: dev.Fingerprint(), mentionCap: mentionExtension, organizationCap: organizationExtension, sharedTitleCap: sharedTitleExtension, resourcesCap: resourcesExtension}}); err != nil {
+	if err = insertCopies(tx, []outCopy{{env: env, in: in, state: archiveUploading, required: required, recipientFP: dev.Fingerprint(), mentionCap: mentionExtension, organizationCap: organizationExtension, sharedTitleCap: sharedTitleExtension, resourcesCap: resourcesExtension, topicResourcesCap: topicResourcesExtension}}); err != nil {
 		return err
 	}
 	// This descriptor is deliberately rootless. Existing copy insertion stores

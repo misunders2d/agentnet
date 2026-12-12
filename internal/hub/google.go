@@ -128,7 +128,16 @@ func (h *Hub) handleGooglePrepare(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 409, "", "no existing device can approve; contact your workspace admin")
 			return
 		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	} else if errors.Is(err, sql.ErrNoRows) {
+		var otherEmail string
+		if e := h.store.db.QueryRow(`SELECT email FROM google_people WHERE subject = ?`, c.Subject).Scan(&otherEmail); e == nil {
+			googleError(w, errGoogleAccess)
+			return
+		} else if !errors.Is(e, sql.ErrNoRows) {
+			googleError(w, e)
+			return
+		}
+	} else {
 		googleError(w, err)
 		return
 	}
@@ -260,6 +269,12 @@ func (s *store) enrollGoogle(c googleauth.Claims, req protocol.GoogleRequest) (s
 	err = tx.QueryRow(`SELECT person, subject FROM google_people WHERE email = ?`, c.Email).Scan(&person, &subject)
 	now := time.Now().Unix()
 	if errors.Is(err, sql.ErrNoRows) {
+		var otherEmail string
+		if e := tx.QueryRow(`SELECT email FROM google_people WHERE subject = ?`, c.Subject).Scan(&otherEmail); e == nil {
+			return "", false, errGoogleAccess
+		} else if !errors.Is(e, sql.ErrNoRows) {
+			return "", false, e
+		}
 		r := req.First
 		if r == nil || r.Email != c.Email || r.VerifyFirst() != nil || !r.Has(req.Public.Address, req.Public.Fingerprint()) || r.Devices[0].BoxRecipient != req.Public.BoxRecipient {
 			return "", false, errBadStep

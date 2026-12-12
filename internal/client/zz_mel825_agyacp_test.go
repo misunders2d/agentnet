@@ -850,6 +850,17 @@ func agyACPEditSteersRunningRequest(t *testing.T) {
 				if p := mel894Phase(t, a, packet.State.Conv, w.alice.Address); p != "unconfirmed" {
 					t.Fatalf("the lost correction is told as %q", p)
 				}
+				// MEL-896: the requester's own device, not the host, is told the
+				// exact phase too, so it shows "Couldn't confirm", not a failure.
+				eventually(t, "the requester's device told the edit is unconfirmed", func() bool {
+					msgs, _ := w.alice.ConversationMessages(packet.State.Conv)
+					for _, m := range msgs {
+						if m.ID == id || m.LID == id {
+							return m.EditExecution == "unconfirmed"
+						}
+					}
+					return false
+				})
 				// The owner retries; bob's daemon claims it and starts a fresh agy
 				// that answers normally this time.
 				t.Setenv("AGENTNET_TEST_AGYACP_MODE", "retry")

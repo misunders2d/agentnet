@@ -80,7 +80,7 @@ func TestGoogleRendered(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer bootstrap.Close()
-	for _, c := range []protocol.GoogleAccessChange{{Email: "operator@example.com", Admin: boolPointer(true)}, {Email: "browser@example.com"}, {Email: "alex@example.com"}} {
+	for _, c := range []protocol.GoogleAccessChange{{Email: "operator@example.com", Admin: boolPointer(true)}, {Email: "browser@example.com"}, {Email: "desktop-browser@example.com"}, {Email: "alex@example.com"}} {
 		if err = bootstrap.ChangeGoogleAccess(ctx, c); err != nil {
 			t.Fatal(err)
 		}
@@ -139,11 +139,18 @@ func TestGoogleRendered(t *testing.T) {
 	// Only this disposable fixture emits credentials to the test browser.
 	// Production contains no token endpoint or configurable issuer.
 	signer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		email := r.URL.Query().Get("email")
+		if email == "" {
+			email = "browser@example.com"
+		}
 		w.Header().Set("Content-Type", "text/plain")
-		w.Write([]byte(i.IDToken(t, identity.Public{}, "browser@example.com", map[string]any{"nonce": r.URL.Query().Get("nonce")})))
+		w.Write([]byte(i.IDToken(t, identity.Public{}, email, map[string]any{"nonce": r.URL.Query().Get("nonce")})))
 	}))
 	defer signer.Close()
-	out := browserCheck(t, "testdata/google_browser_check.cjs", native.URL, inv.Hub, setup.URL, signer.URL, testToken, offer.Code, code)
+	browserInv := inv
+	browserInv.CertPEM = ""
+	browserInviteCode := browserInv.Encode()
+	out := browserCheck(t, "testdata/google_browser_check.cjs", native.URL, inv.Hub, setup.URL, signer.URL, testToken, offer.Code, code, browserInviteCode)
 	if !strings.Contains(out, "Google UI PASS") {
 		t.Fatalf("%s", out)
 	}

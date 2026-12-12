@@ -215,6 +215,8 @@ export interface ConvItem {
 
 export interface ConversationResources {
   links: ResourceLink[] | null;
+  topics?: Record<string, ResourceLink[]>;
+  topic_meta?: Record<string, ResourceScopeMeta>;
   rev: number;
   writer: string;
   lid: string;
@@ -222,6 +224,7 @@ export interface ConversationResources {
 
 export interface ConversationResourcesChange {
   conv: string;
+  topic?: string;
   links: ResourceLink[] | null;
   rev: number;
   writer: string;
@@ -1105,6 +1108,12 @@ export interface RelayMigration {
   bytes: number;
   total_files: number;
   total_bytes: number;
+  finished_at?: number;
+}
+
+export interface RelaySpace {
+  used: number;
+  limit?: number;
 }
 
 export interface RelayStorageAction {
@@ -1126,6 +1135,9 @@ export interface RelayStorageStatus {
   remote_only_files: number;
   migration: RelayMigration;
   consent_url?: string;
+  storage_full?: boolean;
+  consent_pending?: boolean;
+  drive_space?: RelaySpace;
 }
 
 export interface ReminderHistoryView {
@@ -1238,6 +1250,12 @@ export interface ReportItem {
 export interface ResourceLink {
   name: string;
   url: string;
+}
+
+export interface ResourceScopeMeta {
+  rev: number;
+  writer?: string;
+  lid?: string;
 }
 
 export interface ResponderChange {

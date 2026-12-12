@@ -11,6 +11,8 @@ import (
 )
 
 // ResourceLink is a human member's named link, not provider access or an action.
+// Scope (whole group vs one topic) lives on the envelope's Topic field (MEL-914),
+// so each scope converges independently without erasing concurrent edits.
 type ResourceLink struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
@@ -18,6 +20,12 @@ type ResourceLink struct {
 
 // CapConversationResources gates the links extension of inert topic metadata.
 const CapConversationResources = "res1"
+
+// CapTopicResources (res2) also reads topic-scoped resource envelopes (Topic != "").
+// It takes res1's advertised slot and implies res1 (CapsRecord.Reads), as tss2 and
+// rem3 do; older readers reject Topic != "" on resources, so topic-scoped link
+// updates wait for res2 instead of being quarantined.
+const CapTopicResources = "res2"
 
 const MaxConversationResourceBytes = 64 << 10
 

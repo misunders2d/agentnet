@@ -171,7 +171,7 @@ func CheckTopic(in Inner) error {
 					return errors.New("invalid shared topic rename")
 				}
 			} else {
-				if in.V != Version2 || in.Conv == "" || in.Topic != "" || in.Sub != "" || in.Human != nil || in.PID != "" || in.Emotion != "" || in.ReplyTo != "" || e.Title != nil || e.titlePresent || e.Resources == nil || *e.Resources == nil {
+				if in.V != Version2 || in.Conv == "" || in.Topic != "" && !validID(in.Topic) || in.Sub != "" || in.Human != nil || in.PID != "" || in.Emotion != "" || in.ReplyTo != "" || e.Title != nil || e.titlePresent || e.Resources == nil || *e.Resources == nil {
 					return errors.New("invalid shared conversation resources")
 				}
 				if err := protocol.ValidateResourceLinks(*e.Resources); err != nil {

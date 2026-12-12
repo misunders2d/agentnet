@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -153,13 +154,13 @@ func TestRelayStorageLiveHubDecidesAdmin(t *testing.T) {
 	}
 	first, _ := read(admin)
 	again, raw := read(admin)
-	if !first.CanAdmin || first.State != "not_configured" || strings.Contains(raw, "consent_url") || first != again {
+	if !first.CanAdmin || first.State != "not_configured" || strings.Contains(raw, "consent_url") || !reflect.DeepEqual(first, again) {
 		t.Fatalf("admin reads: %+v then %s", first, raw)
 	}
 	refused(admin, `{"action":"delete"}`, "Choose connect, move or disconnect.")
 	refused(admin, `{"action":"move"}`, "Confirm moving existing encrypted attachments")
 	refused(admin, `{"action":"connect"}`, "The relay operator must configure a Google Web OAuth client and the relay HTTPS callback first")
-	if after, _ := read(admin); after != first {
+	if after, _ := read(admin); !reflect.DeepEqual(after, first) {
 		t.Fatalf("refused changes altered the relay: %+v then %+v", first, after)
 	}
 }

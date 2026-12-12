@@ -171,7 +171,7 @@ func saveGoogleReviewIntent(t *testing.T, home string, req protocol.GoogleReques
 	}
 }
 func TestGoogleReviewIntentRetry(t *testing.T) {
-	for _, scenario := range []string{"first-race", "expired-link", "device-limit", "fast-clock"} {
+	for _, scenario := range []string{"first-race", "expired-link", "device-limit", "fast-clock", "address-taken"} {
 		t.Run(scenario, func(t *testing.T) {
 			w := newGoogleReviewWorld(t)
 			first := w.join(t, "laptop")
@@ -202,6 +202,13 @@ func TestGoogleReviewIntentRetry(t *testing.T) {
 					t.Fatalf("fast clock: %v, want ErrClockOff", err)
 				}
 				testShift.Store(0)
+			} else if scenario == "address-taken" {
+				// Concurrent same-name enrollment: /retry is claimed after prepare
+				// saved intent; Hub prepares /retry-2 for the same Google account and
+				// JoinGoogle rebuilds fresh consent with the same keys.
+				l := protocol.GoogleLink{Email: me.roster.Email, Person: me.info.Person, Seq: me.info.Seq, Roster: me.info.Roster, Approver: protocol.LinkApprover{Address: first.Address, Fingerprint: first.Self().Fingerprint()}, Expires: time.Now().Unix() + 300, Offer: protocol.NewID(), Join: ed25519.Sign(id.Sign, protocol.JoinBytes(me.info.Person, me.info.Seq+1, me.info.Roster, pub))}
+				saveGoogleReviewIntent(t, home, protocol.GoogleRequest{Public: pub, Link: &l})
+				w.join(t, "retry")
 			} else if scenario == "expired-link" {
 				l := protocol.GoogleLink{Email: me.roster.Email, Person: me.info.Person, Seq: me.info.Seq, Roster: me.info.Roster, Approver: protocol.LinkApprover{Address: first.Address, Fingerprint: first.Self().Fingerprint()}, Expires: time.Now().Unix() - 1, Offer: protocol.NewID(), Join: ed25519.Sign(id.Sign, protocol.JoinBytes(me.info.Person, me.info.Seq+1, me.info.Roster, pub))}
 				saveGoogleReviewIntent(t, home, protocol.GoogleRequest{Public: pub, Link: &l})

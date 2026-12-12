@@ -87,3 +87,32 @@ func TestGoogleReviewDetachedLegacyDeviceOffboarded(t *testing.T) {
 		t.Fatalf("binding survived offboarding: %d %v", n, err)
 	}
 }
+
+func TestGoogleReviewSameSubjectDifferentEmailRefused(t *testing.T) {
+	h, _, _ := testHub(t)
+	firstClaims := googleauth.Claims{Email: "nair@example.com", Domain: "example.com", Subject: "sub-nair-1"}
+	renamedClaims := googleauth.Claims{Email: "nair.new@example.com", Domain: "example.com", Subject: "sub-nair-1"}
+	for _, email := range []string{firstClaims.Email, renamedClaims.Email} {
+		if _, err := h.store.changeGoogleAccess(protocol.GoogleAccessChange{Email: email}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id1, _ := identity.Generate()
+	pub1 := id1.Public(protocol.GoogleLabel(firstClaims.Email) + "/windows-browser")
+	r1 := protocol.PersonRoster{Person: protocol.NewID(), Label: "Nair", Email: firstClaims.Email, Devices: []identity.Public{pub1}}
+	r1.Sign(id1.Sign)
+	if _, _, err := h.store.enrollGoogle(firstClaims, protocol.GoogleRequest{Public: pub1, First: &r1}); err != nil {
+		t.Fatal(err)
+	}
+	id2, _ := identity.Generate()
+	pub2 := id2.Public(protocol.GoogleLabel(renamedClaims.Email) + "/iphone")
+	r2 := protocol.PersonRoster{Person: protocol.NewID(), Label: "Nair", Email: renamedClaims.Email, Devices: []identity.Public{pub2}}
+	r2.Sign(id2.Sign)
+	if _, _, err := h.store.enrollGoogle(renamedClaims, protocol.GoogleRequest{Public: pub2, First: &r2}); err != errGoogleAccess {
+		t.Fatalf("enrollGoogle with same subject and different email: got %v, want errGoogleAccess", err)
+	}
+	var n int
+	if err := h.store.db.QueryRow(`SELECT count(*) FROM google_people WHERE subject=?`, firstClaims.Subject).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("google_people count for subject: %d %v", n, err)
+	}
+}

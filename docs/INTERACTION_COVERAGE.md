@@ -20,6 +20,38 @@ Counterpart:
 | Catch-up notification burst (Bug C) | Banners and unread counts still update immediately | At most 1 sound per `showDueAlerts` pass, 10 s burst / 60 s per-chat sound cooldown; Android silent flag unit-tested on JVM (not run on physical Android device) | `TestAlerts*`, `TestNativeAlert*`, `ActivityBadgeTagTest` |
 | Read-status failure toast (Bug B) | Duplicate `"Read status not confirmed"` toasts suppressed; superseded `loadOpen` does not falsely report confirmed | Reopening chat retries cleanly | `store.ts`, UI tests |
 
+## MEL-914 Topic-scoped group links — unreleased, December 12, 2026
+
+A link added in a topic used to show in every topic and in Main, and went
+into every topic's agent prompt. Now each link is group-wide (every legacy
+link, shown in Main and every topic) or belongs to one exact topic id.
+
+| Control | Behaviour | Evidence |
+|---|---|---|
+| Header **Links** in Main | Sheet "Group links" lists group-wide links only. **Edit links** says "These links show in Main and every topic of the group."; no scope choice | `TestTopicLinksRendered` |
+| Header **Links** in a topic | Sheet "Links" has two lists, **This topic** and **Whole group**; another topic's links never show | same; topic B shows no topic-A link |
+| **Show these links in** radios (this topic only / whole group) | Shown when editing inside a topic; this topic is the default. Choosing one loads that scope's links. Locked while the draft has changes ("Save or cancel this edit to change where links show.") | same |
+| **Save topic links** / **Save group links** | Sends only that scope (`topic` set or absent) with its captured `(rev, writer)`. Optimistic local update and `"Saving…"` appear immediately while **Close** stays enabled. Failures restore confirmed links and show `"Not saved: …"` with **Retry** (against the original `(rev, writer)`, never silently overwriting newer peer edits), **Edit draft** (preserves original base so concurrent edits trigger the conflict notice), and **Discard** | same: 42–82 ms local feedback in Comic and Office, desktop 1280 px and phone 390 px, verified under delayed (500 ms), failing, and concurrent-conflict POSTs |
+
+Counterpart: Slack channel bookmarks are per channel (our group-wide scope);
+Telegram forum topics keep pinned messages per topic, so a topic's
+references stay in that topic. Both are observed product behaviour; their
+source was not re-inspected for this change. Adaptation: each scope has its
+own independent LWW register keyed by `(conv, topic)` (`topic=""` for
+group-wide links under `res1`, exact topic id for topic-scoped links under
+`res2`, exposed with per-scope `topic_meta` revisions/writers). Concurrent
+edits or clears across different topics or whole-group converge without
+colliding or erasing each other, and a skin unaware of scopes (Classic, Zoom
+until updated) edits group-wide links only and cannot drop or widen topic
+links. Older readers: `res2` takes `res1`'s capability slot and implies it
+(same pattern as `rem3`/`rem2`, `tss2`, `rsy2`, `mdl2`, `gin2`, `rst1` under
+`MaxCaps = 32`); topic-scoped link copies wait for `res2` (custody), are never
+quarantined by the older strict decoder, and deliver after the update
+(`TestConversationResourcesTopicScopeOldReaderWaits`,
+`TestBrowserTopicConversationResources`). Limit: a link on a topic later
+merged into another stays keyed to the merged-away topic id and no longer
+shows; it remains in its scope register.
+
 ## SVG, CSV and PDF attachments open in the app (owner decision, 2026-12-01)
 
 Sergey: SVG, CSV and PDF open inside the app, like Slack's file viewer;
@@ -6464,3 +6496,28 @@ separate display quote.
   36–62 ms. A signed invitation had room for 70 references
   and refused 200 (`MaxParticipationEvent`), so `MaxGrant` (200) is not reachable, and no
   background job was added. `TestLargeGrantSharesEachMessageOnce`.
+
+## Settings → Storage: relay Drive login health and a plainer card (MEL-892, MEL-893, v0.11.29)
+
+Counterpart: the existing card's own read/refresh lanes, bounded actions and
+Base UI Sheet/Collapsible flows are reused unchanged; only what it shows and
+when a consent link is dropped changed. Settings' existing `Details`
+disclosure moved to `src/ui/Details.tsx` (re-exported from `Settings.parts`)
+so the card can use it without the app store.
+
+| Control | Behavior | Evidence |
+|---|---|---|
+| `storage.relay-reconnect-healthy` | Reconnect Google Drive is offered while Drive is healthy (ghost) and as the main action when the login expired (warning headline); pressing it shows the consent link at once | `TestRelayAttachmentStorageRendered` state tour, Comic and Office, 1280/390/320 light/dark: link visible under 1100 ms after the press |
+| `storage.relay-consent-kept` | A background read keeps the open consent link while the relay says `consent_pending: true`, and drops it once `false` | same test |
+| `storage.relay-details` | Details opens folder, relay/Drive totals, last move (counts capped, never "2 files of 1") and notices; closed by default | same test, plus `TestRelayAttachmentStorageModel` (`migrationCounts`) |
+| `storage.relay-disconnect-guarded` | Disconnect Drive… appears only when safe; otherwise one reason line | same test (moving, remote-only, retained Drive copies); `AGENTNET_RELAY_STORAGE_FOCUS=move` |
+| `storage.member-line` | Members get one line; a broken relay Drive (expired, unavailable, full) says "Ask a workspace admin" | same test, member states; `AGENTNET_RELAY_STORAGE_FOCUS=member` |
+| `storage.cache-review` (renamed) | The device section shows one total and Free up space… (the same verify-before-clear flow); per-area breakdown, folders and lifetimes moved into "What’s stored here" | `TestStorageManagementRendered`, latency `storage` suite (all `storage.*` controls), `TestAndroidComicRendered` (Storage names the phone) |
+
+Relay side (no UI): a Drive 401 on a download or an admin's status read forces
+one refresh; Google refusing the grant records a dead login for that grant and
+alerts admins at once with an empty queue; 429/5xx/cancel do not; reconnect
+starts a new grant and clears it (`go test ./internal/hub -run 'TestDrive|TestStorage'`).
+The rendered card tests use synthetic Chromium hosts; the installed desktop,
+Android WebView and browser builds were not clicked through in this change.
+

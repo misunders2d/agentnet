@@ -361,6 +361,7 @@ const outboxProgress = (current, rec) => {
   return next;
 };
 class StoreConflict extends Error { constructor() { super("storage changed during verification"); } }
+class LinkVerifyError extends Error {}
 // follows is client ParticipationInfo.follows: of a room's captured audience
 // (a human guest or a room participant), whatever its state; roomAgentScope
 // a scope of an agent room participant, which a member may host.
@@ -1396,7 +1397,11 @@ export class Engine {
     const publicHint = await wire.publicEntry(keys, "google/" + name);
     const prepared = await this.call("POST", "/v1/google/prepare", await wire.googleRequest(keys, token, publicHint), { signed: false });
     let first = pending.first ? await wire.parseRoster(pending.first) : null, link = pending.link;
-    if (pending.address && (pending.address !== prepared.address || pending.email !== prepared.email)) throw new Error("Use the same Google account to finish joining.");
+    if (pending.email && pending.email !== prepared.email) throw new Error("Use the same Google account to finish joining.");
+    if (pending.address && pending.address !== prepared.address) {
+      if (prepared.enrolled) throw new Error("Use the same Google account to finish joining.");
+      first = null; link = null;
+    }
     if (link && !prepared.enrolled && (link.expires <= Math.floor(this.now() / 1000) || !pending.pub)) { first = null; link = null; }
     // Sign one directory entry and reuse it for consent, roster, request and retries:
     // Apple WebKit's Ed25519 is non-deterministic (bug 262499), so re-signing changes box_sig.
@@ -1415,7 +1420,7 @@ export class Engine {
     try {
       await this.call("POST", "/v1/google/join", await wire.googleRequest(keys, token, pub, first, link), { signed: false });
     } catch (e) {
-      if (["roster_stale", "too_many_devices", "bad_step"].includes(e.code)) await put(this.store, "kv", "google_joining", { keys: pending.keys });
+      if (["roster_stale", "too_many_devices", "bad_step", "address_taken"].includes(e.code)) await put(this.store, "kv", "google_joining", { keys: pending.keys });
       throw clockOff(e) ? new Error(clockOffWords) : e;
     }
     const fingerprint = await wire.fingerprint(pub);
@@ -1462,8 +1467,12 @@ export class Engine {
   }
 
   async tryNames(base, join) {
+    const candidates = wire.nameCandidates(base, autoNameTries);
+    const saved = await this.store.get("kv", "joining");
+    const savedName = saved?.address ? saved.address.split("/")[1] : "";
+    const ordered = savedName && candidates.includes(savedName) ? [savedName, ...candidates.filter((n) => n !== savedName)] : candidates;
     let last;
-    for (const name of wire.nameCandidates(base, autoNameTries)) {
+    for (const name of ordered) {
       try { return await join(name); } catch (e) { if (!e.taken) throw e; last = e; }
     }
     throw new Error("This device's usual names are all taken on your server. Ask your server's admin for help.", { cause: last });
@@ -1513,36 +1522,157 @@ export class Engine {
 
   get waitingLink() { return !!(this.link && this.link.state === "pending"); }
 
+  // Terminal Start again is allowed ONLY after the relay confirmed refusal or
+  // expiry — never from local wall clock while offline, and never after a
+  // local/post-approval failure where the enrolled key may already be active.
+  effectiveLinkState() {
+    return this.link ? this.link.state : "";
+  }
+
+  canStartAgain() {
+    return !this.me && !!this.link && ["expired", "refused"].includes(this.link.state);
+  }
+
+  async resetFailedLink() {
+    if (!this.canStartAgain()) throw new Error("This browser cannot start again right now.");
+    const [identity, link, person] = await Promise.all([
+      this.store.get("kv", "identity"),
+      this.store.get("kv", "link"),
+      this.store.get("kv", "person"),
+    ]);
+    if (person || !identity || identity.address !== this.address || identity.fingerprint !== this.fp || !link || !["expired", "refused"].includes(link.state)) {
+      await this.load();
+      this.changed();
+      throw new Error("This browser's sign-in state changed. Reload to continue.");
+    }
+    this.stop();
+    try {
+      await this.store.write([
+        { s: "kv", k: "identity", v: undefined },
+        { s: "kv", k: "link", v: undefined },
+        { s: "kv", k: "google_joining", v: undefined },
+        { s: "kv", k: "joining", v: undefined },
+      ], [
+        { s: "kv", k: "identity", v: identity },
+        { s: "kv", k: "link", v: link },
+        { s: "kv", k: "person", v: undefined },
+      ]);
+    } catch (e) {
+      if (e instanceof StoreConflict) {
+        await this.load();
+        this.changed();
+        throw new Error("This browser's sign-in state changed in another tab. Reload to continue.");
+      }
+      throw e;
+    }
+    this.address = "";
+    this.keys = null;
+    this.fp = "";
+    this.link = null;
+    this.revoked = false;
+    this.changed();
+  }
+
   async setLink(state, detail) {
-    this.link = { ...this.link, state, detail: detail || "" };
+    const next = { ...this.link, state, detail: detail || "" };
+    if (["expired", "refused", "failed"].includes(state)) {
+      const [identity, curLink, person] = await Promise.all([
+        this.store.get("kv", "identity"),
+        this.store.get("kv", "link"),
+        this.store.get("kv", "person"),
+      ]);
+      if (person || !identity || identity.address !== this.address || identity.fingerprint !== this.fp || !curLink || curLink.state === "linked") {
+        await this.load();
+        this.changed();
+        return;
+      }
+      try {
+        await this.store.write([{ s: "kv", k: "link", v: next }], [
+          { s: "kv", k: "identity", v: identity },
+          { s: "kv", k: "link", v: curLink },
+          { s: "kv", k: "person", v: undefined },
+        ]);
+      } catch (e) {
+        if (e instanceof StoreConflict) {
+          await this.load();
+          this.changed();
+          return;
+        }
+        throw e;
+      }
+      this.link = next;
+      this.changed();
+      return;
+    }
+    this.link = next;
     await put(this.store, "kv", "link", this.link);
     this.changed();
   }
 
   // finishLink pins this device's person once its server admitted it: the
   // chain must name this device in the step after the offer's, signed by
-  // the approving device.
+  // the approving device. Transient network or local IndexedDB errors keep
+  // the link pending so reconnect retries without risking enrolled keys.
   async finishLink() {
     const s = this.link;
+    if (!s) return;
+    let me;
     try {
       const steps = await this.chain(s.person, -1);
-      if (!steps.length) throw new Error("no roster");
-      await wire.verifyFirst(steps[0]);
-      for (let i = 1; i < steps.length; i++) await wire.verifyNext(steps[i], steps[i - 1]);
+      if (!steps.length) throw new LinkVerifyError("no roster");
+      try {
+        await wire.verifyFirst(steps[0]);
+        for (let i = 1; i < steps.length; i++) await wire.verifyNext(steps[i], steps[i - 1]);
+      } catch (ve) {
+        throw new LinkVerifyError(ve?.message || String(ve));
+      }
       const step = steps.find((r) => r.seq === s.seq);
       if (!step || (!s.google && step.by !== s.approver_key) || !(await wire.rosterHas(step, this.address, this.fp))) {
-        throw new Error("the person's roster does not name this device in the step its approver signed");
+        throw new LinkVerifyError("the person's roster does not name this device in the step its approver signed");
       }
-      if (!(await wire.rosterHas(steps[steps.length - 1], this.address, this.fp))) throw new Error("this device is no longer in its person's roster");
-      const me = { ...(await this.personRecord(steps, "self", null)), published: true };
-      await put(this.store, "kv", "person", me);
-      this.me = me;
-      await this.pinDevices(me);
-      await this.setLink("linked");
+      if (!(await wire.rosterHas(steps[steps.length - 1], this.address, this.fp))) throw new LinkVerifyError("this device is no longer in its person's roster");
+      me = { ...(await this.personRecord(steps, "self", null)), published: true };
     } catch (e) {
-      if (retryable(e)) throw e;
-      await this.setLink("failed", e.message);
+      if (e instanceof LinkVerifyError) {
+        await this.setLink("failed", e.message);
+        return;
+      }
+      throw e;
     }
+    const [identity, curLink, curPerson] = await Promise.all([
+      this.store.get("kv", "identity"),
+      this.store.get("kv", "link"),
+      this.store.get("kv", "person"),
+    ]);
+    if (curPerson || !identity || identity.address !== this.address || identity.fingerprint !== this.fp || !curLink || curLink.state !== "pending") {
+      await this.load();
+      this.changed();
+      return;
+    }
+    const linked = { ...curLink, state: "linked", detail: "" };
+    const ops = [
+      { s: "kv", k: "person", v: me },
+      { s: "kv", k: "link", v: linked },
+    ];
+    const checks = [
+      { s: "kv", k: "identity", v: identity },
+      { s: "kv", k: "link", v: curLink },
+      { s: "kv", k: "person", v: undefined },
+    ];
+    await this.pinDevicesOps(me, ops, checks);
+    try {
+      await this.store.write(ops, checks);
+    } catch (e) {
+      if (e instanceof StoreConflict) {
+        await this.load();
+        this.changed();
+        if (this.me) return;
+      }
+      throw e;
+    }
+    this.me = me;
+    this.link = linked;
+    this.changed();
   }
 
   // A person is kept as the chain of roster steps verified here (TOFU on
@@ -3862,6 +3992,19 @@ export class Engine {
 
   // pinDevices pins the keys a person's steps name for their devices: a
   // device pinned before with another key is a changed key, never used.
+  async pinDevicesOps(p, ops, checks) {
+    for (const d of p.devices) {
+      const pin = await this.store.get("pins", d.address);
+      if (!pin) {
+        checks.push({ s: "pins", k: d.address, v: undefined });
+        ops.push({ s: "pins", k: d.address, v: { address: d.address, json: d.json, fingerprint: d.fingerprint, pending: null } });
+      } else if (pin.fingerprint !== d.fingerprint && !(pin.pending && pin.pending.fingerprint === d.fingerprint)) {
+        checks.push({ s: "pins", k: d.address, v: pin });
+        ops.push({ s: "pins", k: d.address, v: { ...pin, pending: { json: d.json, fingerprint: d.fingerprint } } });
+      }
+    }
+  }
+
   async pinDevices(p) {
     for (const d of p.devices) {
       const pin = await this.store.get("pins", d.address);
@@ -4387,7 +4530,7 @@ export class Engine {
     if(wire.conversationResources(topic_event)){
       wire.checkTopic({v:wire.Version2,kind:"message",body,topic,topic_event,pid,attachments:files,receiver_route:reply_receiver});
       await this.resourceMembers(conv);
-      return this.sendGroupTurn(c,{queued:true,beforeStore,kind:"message",body:"",topic:"",topic_event});
+      return this.sendGroupTurn(c,{queued:true,beforeStore,kind:"message",body:"",topic,topic_event});
     }
     if(wire.topicOrganization(topic_event)){
       wire.checkTopic({v:wire.Version2,kind:"message",topic,topic_event,pid,attachments:files,receiver_route:reply_receiver});
@@ -4681,7 +4824,7 @@ export class Engine {
       if(await this.snapshotCopy(rec)){const pin=await this.pinned(rec.to);try{await this.requireSnapshotSupport(rec.to,pin);}catch(error){if(rec.sub===wire.SubHistoryArchive&&error.code==="topic_unsupported")error.code="history_archive_unsupported";throw error;}if(rec.sub===wire.SubGroupContext)await this.groupSupport(rec.to,pin);}
       let carried = null;
       if (rec.sub === "history") try { carried = wire.parseHistory(rec.body); } catch (e) { carried = null; }
-      if(rec.resources_cap||wire.conversationResources((carried||rec).topic_event)){const pin=await this.pinned(rec.to),[ok,why]=await this.ctlSupport(rec.to,pin,wire.CapConversationResources);if(!ok)throw Object.assign(Error(why),{code:rec.sub===wire.SubHistoryArchive?"history_archive_unsupported":"agent_identity_unsupported"});}
+      if(rec.resources_cap||rec.topic_resources_cap||wire.conversationResources((carried||rec).topic_event)){const pin=await this.pinned(rec.to),[ok,why]=await this.ctlSupport(rec.to,pin,rec.topic_resources_cap||wire.scopedResources(carried||rec)?wire.CapTopicResources:wire.CapConversationResources);if(!ok)throw Object.assign(Error(why),{code:rec.sub===wire.SubHistoryArchive?"history_archive_unsupported":"agent_identity_unsupported"});}
       for(const needed of [rec.shared_title_cap||wire.topicRename((carried||rec).topic_event)?wire.CapSharedTopicTitle:null,rec.mention_cap||requiredCap===wire.CapMentionReaction||wire.mentionReaction(carried||rec)||carried?.origin===wire.OriginMentionReaction?wire.CapMentionReaction:null,rec.organization_cap||requiredCap===wire.CapAgentOrganization||wire.organizationReaderExtension(carried||rec)?wire.CapAgentOrganization:null].filter(Boolean)){
         const pin=await this.pinned(rec.to),[ok,why]=await this.ctlSupport(rec.to,pin,needed);
         if(!ok)throw Object.assign(Error(why),{code:rec.sub===wire.SubHistoryArchive?"history_archive_unsupported":"agent_identity_unsupported"});
@@ -5291,6 +5434,7 @@ export class Engine {
         r.send_order = ++order;
         if(wire.topicRename(r.topic_event))r.shared_title_cap=true;
         if(wire.conversationResources(r.topic_event))r.resources_cap=true;
+        if(wire.scopedResources(r))r.topic_resources_cap=true;
         r.handover_started = false;
         r.handover_proven = true;
       }
@@ -5727,7 +5871,9 @@ export class Engine {
   }
   async chatTopicHead(conv,topic){const msgs=await this.convMessages(conv,await this.store.all("inbox"),await this.store.all("outbox")),assigned=chatTopicAssignments(msgs);return sortChatTurns(msgs.filter(m=>assigned.get(m.lid)===topic&&!m.sub&&!m.topic_event)).at(-1)?.lid||"";}
   sharedTopicTitleKey(conv,topic){return "topic-shared-title/"+conv+"/"+topic;}
+  sharedTopicResourcesKey(conv,topic){return topic?"topic-resources/"+conv+"/"+topic:this.sharedTopicTitleKey(conv,"");}
   async sharedTopicTitle(conv,topic,checks=[]){return this.groupRead(checks,"kv",this.sharedTopicTitleKey(conv,topic));}
+  async sharedTopicResources(conv,topic,checks=[]){return this.groupRead(checks,"kv",this.sharedTopicResourcesKey(conv,topic));}
   async resourceMembers(conv,checks=[]){
     const c=await this.groupRecord(conv);
     if(!c||c.kind!=="group")throw new Hold("invalid","Resources belong only to a regular group.");
@@ -5735,36 +5881,48 @@ export class Engine {
     if(!me||me.state!=="self"||!members.some(p=>p.person===me.person&&p.devices.some(d=>d.human&&d.address===this.address&&d.fingerprint===this.fp)))throw new Hold("invalid","Only current human group members may read or edit resources.");
     return {c,packet,members};
   }
+  // links: group-wide only (topic=""), shown in Main and every topic;
+  // topics/topic_meta: each topic's independent links register (MEL-914), as client.ConversationResources.
   async conversationResources(conv){
     await this.resourceMembers(conv);
-    const row=await this.sharedTopicTitle(conv,"");
-    return {links:row?.resources||[],rev:row?.rev||0,writer:row?.writer||"",lid:row?.lid||""};
+    const row=await this.sharedTopicResources(conv,""),links=row?.resources||[],topics={},topic_meta={};
+    for(const t of await this.store.prefix("kv","topic-resources/"+conv+"/")) {
+      if(!t?.topic||!Number.isSafeInteger(t.rev)||t.rev<=0)continue;
+      topic_meta[t.topic]={rev:t.rev,...(t.writer?{writer:t.writer}:{}),...(t.lid?{lid:t.lid}:{})};
+      if(t.resources?.length)topics[t.topic]=t.resources;
+    }
+    return {links,...(Object.keys(topics).length?{topics}:{}),...(Object.keys(topic_meta).length?{topic_meta}:{}),rev:row?.rev||0,writer:row?.writer||"",lid:row?.lid||""};
   }
+  // Replaces one scope's independent LWW register only: body.topic's own
+  // links, or group-wide links when absent. Concurrent edits in different
+  // topics or whole-group never collide or erase each other.
   async setConversationResources(body){
-    if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["conv","links","rev","writer"].includes(k))||!wire.validHash(body.conv)||!Number.isSafeInteger(body.rev)||body.rev<0||typeof body.writer!=="string"||body.rev===0&&body.writer!==""||body.rev>0&&!wire.validFingerprint(body.writer))throw Error("Invalid conversation resources request.");
-    const links=wire.parseResourceLinks(body.links),rev=body.rev+1;
+    if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["conv","topic","links","rev","writer"].includes(k))||body.topic!==undefined&&(typeof body.topic!=="string"||body.topic!==""&&!wire.validID(body.topic))||!wire.validHash(body.conv)||!Number.isSafeInteger(body.rev)||body.rev<0||typeof body.writer!=="string"||body.rev===0&&body.writer!==""||body.rev>0&&!wire.validFingerprint(body.writer))throw Error("Invalid conversation resources request.");
+    const scope=body.topic||"",links=wire.parseResourceLinks(body.links),rev=body.rev+1;
     if(!Number.isSafeInteger(rev))throw Error("Resources revision limit reached.");
     const {c}=await this.resourceMembers(body.conv);
+    const base=await this.sharedTopicResources(body.conv,scope);
+    if((base?.rev||0)!==body.rev||(base?.writer||"")!==body.writer)throw Object.assign(Error("Resources changed; reopen and review the current links."),{code:"conversation_resources_stale"});
     const beforeStore=async(copies,checks)=>{
-      const {members}=await this.resourceMembers(body.conv,checks),current=await this.sharedTopicTitle(body.conv,"",checks);
+      const {members}=await this.resourceMembers(body.conv,checks),current=await this.sharedTopicResources(body.conv,scope,checks);
       if((current?.rev||0)!==body.rev||(current?.writer||"")!==body.writer)throw Object.assign(Error("Resources changed; reopen and review the current links."),{code:"conversation_resources_stale"});
       for(const r of copies)if(!members.some(p=>p.devices.some(d=>d.address===r.to&&d.fingerprint===r.recipient_fp)))throw Error("Resources recipient is no longer a group member.");
       const actual=copies.find(r=>wire.conversationResources(r.topic_event));
-      if(!actual||actual.conv!==body.conv||actual.topic||actual.topic_event.rev!==rev||wire.resourceLinksJSON(actual.topic_event.resources)!==wire.resourceLinksJSON(links))throw Error("Resource copies differ from the selected register.");
+      if(!actual||actual.conv!==body.conv||(actual.topic||"")!==scope||actual.topic_event.rev!==rev||wire.resourceLinksJSON(actual.topic_event.resources)!==wire.resourceLinksJSON(links))throw Error("Resource copies differ from the selected register.");
       return this.sharedTopicTitleOps(actual,this.fp,checks);
     };
-    await this.sendGroupTurn(c,{queued:true,body:"",topic_event:{action:"resources",resources:links,rev},beforeStore});
+    await this.sendGroupTurn(c,{queued:true,body:"",topic:scope,topic_event:{action:"resources",resources:links,rev},beforeStore});
     return this.conversationResources(body.conv);
   }
   async sharedTopicTitleOps(n,writer,checks=[]){
     if(!wire.topicRename(n.topic_event)&&!wire.conversationResources(n.topic_event))return [];
     wire.checkTopic({...n,v:wire.Version2});
     if(!wire.validHash(n.conv)||!wire.validID(n.lid)||!wire.validFingerprint(writer))throw new Hold("invalid","Shared topic rename lacks exact original identity.");
-    const key=this.sharedTopicTitleKey(n.conv,n.topic||""),old=await this.groupRead(checks,"kv",key),event=n.topic_event;
+    const resources=wire.conversationResources(n.topic_event),topic=n.topic||"";
+    const key=resources?this.sharedTopicResourcesKey(n.conv,topic):this.sharedTopicTitleKey(n.conv,topic),old=await this.groupRead(checks,"kv",key),event=n.topic_event;
     if(old&&(event.rev<old.rev||event.rev===old.rev&&writer<old.writer))return [];
-    const resources=wire.conversationResources(event);
     if(old&&event.rev===old.rev&&writer===old.writer){if(resources?wire.resourceLinksJSON(event.resources)!==wire.resourceLinksJSON(old.resources||[]):event.title!==old.title)throw new Hold("invalid","Shared metadata conflicts at the same revision and writer.");return [];}
-    return [{s:"kv",k:key,v:{conv:n.conv,topic:n.topic||"",title:resources?"":event.title,...(resources?{resources:event.resources}:{}),rev:event.rev,writer,lid:n.lid}}];
+    return [{s:"kv",k:key,v:{conv:n.conv,topic,title:resources?"":event.title,...(resources?{resources:event.resources}:{}),rev:event.rev,writer,lid:n.lid}}];
   }
   async mergeSharedTopicTitleOps(ops,n,pin){
     const item=n.sub==="history"?{...wire.parseHistory(n.body),conv:n.conv,v:wire.Version2}:n;
@@ -5805,7 +5963,8 @@ export class Engine {
   }
   async ownSharedTitleWinner(row,checks=[]){
     if((!wire.topicRename(row?.topic_event)&&!wire.conversationResources(row?.topic_event))||row.body||!row.conv||!row.topic&&!wire.conversationResources(row.topic_event))return false;
-    const winner=await this.sharedTopicTitle(row.conv,row.topic||"",checks),writer=row.to?this.fp:row.fp||row.claimed_key;
+    const isRes=wire.conversationResources(row.topic_event);
+    const winner=isRes?await this.sharedTopicResources(row.conv,row.topic||"",checks):await this.sharedTopicTitle(row.conv,row.topic||"",checks),writer=row.to?this.fp:row.fp||row.claimed_key;
     return !!winner&&winner.conv===row.conv&&winner.topic===(row.topic||"")&&winner.lid===row.lid&&winner.writer===writer;
   }
 
@@ -6823,15 +6982,28 @@ export class Engine {
     const roomEvents=await this.convEvents(conv,finalChecks),roomMembers=await this.dmMembers({id:conv,kind:"group",root:g.root},roomEvents,finalChecks,packet),deliveryPacket={...packet,memberships:await this.roomMemberships({id:conv},roomEvents,roomMembers)};
     g.records=records.map(wire.groupCommitJSON);if(!superseded){g.context=wire.groupContextJSON(packet);g.published=wire.groupCommitJSON(record);}g.rosters={...g.rosters,...finalResolved.raw};
     const copies=[];
-    // The completing publisher carries the current register into the new
-    // membership as a fresh ordinary turn, not unsigned selected history.
-    const resources=invitation?await this.sharedTopicTitle(conv,"",finalChecks):null;
-    let resourceTurn=null;
-    if(resources) {
-      const publisher=await this.groupRead(finalChecks,"kv","person"),rev=resources.rev+1;
-      if(!publisher||publisher.state!=="self"||!publisher.human_keys?.includes(this.fp)||!publisher.devices.some(d=>d.address===this.address&&d.fingerprint===this.fp)||!(await this.logicalGroupMember(packet,publisher.person)))throw Error("Only a current human member may publish resources.");
-      if(!Number.isSafeInteger(rev))throw Error("Resources revision limit reached.");
-      resourceTurn={conv,lid:wire.newID(),kind:"message",body:"",topic:"",topic_event:{action:"resources",resources:resources.resources||[],rev},origin:"ui",from:this.address,at:this.now(),group_admission:await wire.groupAdmissionHash((await this.logicalGroupMember(packet,publisher.person)).admission)};
+    // The completing publisher carries every current resource scope into the
+    // new membership as a fresh ordinary turn, not unsigned selected history.
+    const resourceTurns=[];
+    if(invitation) {
+      const scopes=[];
+      const groupRes=await this.sharedTopicResources(conv,"",finalChecks);
+      if(groupRes)scopes.push({topic:"",row:groupRes});
+      for(const t of await this.store.prefix("kv","topic-resources/"+conv+"/")) {
+        if(!t?.topic)continue;
+        const checked=await this.sharedTopicResources(conv,t.topic,finalChecks);
+        if(checked&&Number.isSafeInteger(checked.rev)&&checked.rev>0)scopes.push({topic:t.topic,row:checked});
+      }
+      if(scopes.length) {
+        const publisher=await this.groupRead(finalChecks,"kv","person");
+        if(!publisher||publisher.state!=="self"||!publisher.human_keys?.includes(this.fp)||!publisher.devices.some(d=>d.address===this.address&&d.fingerprint===this.fp)||!(await this.logicalGroupMember(packet,publisher.person)))throw Error("Only a current human member may publish resources.");
+        const admHash=await wire.groupAdmissionHash((await this.logicalGroupMember(packet,publisher.person)).admission);
+        for(const s of scopes) {
+          const rev=s.row.rev+1;
+          if(!Number.isSafeInteger(rev))throw Error("Resources revision limit reached.");
+          resourceTurns.push({conv,lid:wire.newID(),kind:"message",body:"",topic:s.topic,topic_event:{action:"resources",resources:s.row.resources||[],rev},origin:"ui",from:this.address,at:this.now(),group_admission:admHash});
+        }
+      }
     }
     for(const member of superseded?[]:await wire.effectiveGroupMembers(packet.state,finalPins)) {
       const p=finalResolved.people.get(member.person);
@@ -6840,15 +7012,15 @@ export class Engine {
         if((await this.groupDevicePin(device,finalChecks)).skip)continue; // that device alone gets nothing until its key is trusted
         for(const page of this.groupProofPages(records)) {const last=page.at(-1);copies.push(await this.groupCarrierCopy(packet.root,wire.SubGroupProof,{v:1,seq:last.seq,hash:last.hash},wire.groupJournalJSON({records:page,more:false}),device,{},false,true));}
         copies.push(await this.groupCarrierCopy(packet.root,wire.SubGroupContext,{v:1,seq:packet.state.seq,hash:record.hash},wire.groupContextJSON(deliveryPacket),device,{},false,true));
-        if(resourceTurn) {
-          const pin=await this.groupDevicePin(device,finalChecks),{why}=await this.groupDeviceSupport(device.address,pin,async()=>{
-            const [ok,why]=await this.ctlSupport(device.address,pin,wire.CapConversationResources);
+        for(const resourceTurn of resourceTurns) {
+          const pin=await this.groupDevicePin(device,finalChecks),scoped=wire.scopedResources(resourceTurn),{why}=await this.groupDeviceSupport(device.address,pin,async()=>{
+            const [ok,why]=await this.ctlSupport(device.address,pin,scoped?wire.CapTopicResources:wire.CapConversationResources);
             if(!ok)throw Object.assign(Error(why),{code:"conversation_resources_unsupported"});
             return this.groupSupport(device.address,pin);
           });
           const id=wire.newID(),replica=member.person===me.person,fan=[{person:me.person,roster:me.hash},...(replica?[]:[{person:member.person,roster:p.hash}])];
-          const envelope=await wire.seal({v:wire.Version2,id,from:this.address,to:device.address,ts:Math.floor(resourceTurn.at/1000),kind:"message",body:"",topic:"",topic_event:resourceTurn.topic_event,conv,lid:resourceTurn.lid,root:wire.rootJSON(packet.root),origin:"ui",replica,fan,attachments:[]},this.keys,await this.pubOf(pin));
-          copies.push({...resourceTurn,id,to:device.address,person:member.person,own:replica,replica,envelope,attachments:[],state:why?"waiting":"queued",...(why?{detail:why}:{}),required_cap:wire.CapGroup,recipient_fp:device.fingerprint,resources_cap:true});
+          const envelope=await wire.seal({v:wire.Version2,id,from:this.address,to:device.address,ts:Math.floor(resourceTurn.at/1000),kind:"message",body:"",topic:resourceTurn.topic,topic_event:resourceTurn.topic_event,conv,lid:resourceTurn.lid,root:wire.rootJSON(packet.root),origin:"ui",replica,fan,attachments:[]},this.keys,await this.pubOf(pin));
+          copies.push({...resourceTurn,id,to:device.address,person:member.person,own:replica,replica,envelope,attachments:[],state:why?"waiting":"queued",...(why?{detail:why}:{}),required_cap:wire.CapGroup,recipient_fp:device.fingerprint,resources_cap:true,...(scoped?{topic_resources_cap:true}:{})});
         }
         if(invitation && member.admission.seq===packet.state.seq) {
           for(const item of historyItems)copies.push(await this.groupDataCopy(packet,"history",wire.historyJSON(item),device,[],null,true));
@@ -6863,7 +7035,7 @@ export class Engine {
     }
     copies.push(...await this.groupTerminalCopies(terminal,records,finalChecks));
     const ops=[{s:"kv",k:key,v:g},{s:"kv",k:pendingKey,v:terminal?{...publication,terminal,published:true}:undefined},...copies.map(v=>({s:"outbox",k:v.id,v}))];
-    if(resourceTurn)ops.push(...await this.sharedTopicTitleOps(resourceTurn,this.fp,finalChecks));
+    for(const resourceTurn of resourceTurns)ops.push(...await this.sharedTopicTitleOps(resourceTurn,this.fp,finalChecks));
     if(invitation) {const k="group-invitation/out/"+invitation,row=await this.groupRead(finalChecks,"kv",k);if(!row || row.status!=="accepted") throw Error("Exact accepted invitation missing.");const {last_error,...done}=row;void last_error;ops.push({s:"kv",k,v:{...done,status:"published"}});}
     await this.store.write(ops,finalChecks);this.changed();this.syncInvitations().catch(()=>{});
     if (this.connected) this.notifyState().then(st => st.enabled ? this.syncNotify() : undefined).catch(() => {});
@@ -6972,7 +7144,7 @@ export class Engine {
         continue;
       }
       const {notify,why}=await this.groupDeviceSupport(device.address,pin,async()=>{
-        if(wire.conversationResources(topic_event)){const [ok,why]=await this.ctlSupport(device.address,pin,wire.CapConversationResources);if(!ok)throw Object.assign(Error(why),{code:"conversation_resources_unsupported"});}
+        if(wire.conversationResources(topic_event)){const [ok,why]=await this.ctlSupport(device.address,pin,wire.scopedResources({topic,topic_event})?wire.CapTopicResources:wire.CapConversationResources);if(!ok)throw Object.assign(Error(why),{code:"conversation_resources_unsupported"});}
         if(wire.topicOrganization(topic_event)){await this.requireTopicOrganizationSupport(device.address,pin);if(wire.organizationReaderExtension({topic,topic_event})){const [ok,why]=await this.ctlSupport(device.address,pin,wire.CapAgentOrganization);if(!ok)throw Object.assign(Error(why),{code:"topic_organization_unsupported"});}}
         const n=await this.groupSupport(device.address,pin);if(prepared)await this.receiverSupport(device.address,pin);return n;
       });
@@ -9331,7 +9503,7 @@ export class Engine {
       let j = {};
       try { j = await r.json(); } catch (e) { /* none */ }
       if (j.code === "revoked" && !this.waitingLink) await this.setRevoked();
-      if (this.waitingLink && (j.code === "link_refused" || j.code === "link_expired" || j.code === "revoked")) {
+      if (this.waitingLink && (j.code === "link_refused" || j.code === "link_expired")) {
         await this.setLink(j.code === "link_refused" ? "refused" : "expired");
         this.stop();
       }
@@ -9452,7 +9624,7 @@ export class Engine {
       if (teams) teams.connected(f.includes("teams1"));
       // This device reads conversations and the attention hint (it never
       // alerts from the stream: its service worker shows the relay's pushes).
-      if (f.includes("caps")) await this.call("PUT", "/v1/caps", wire.capsJSON(await wire.newCaps(this.keys, this.address, this.session, [wire.CapConversationResources, wire.CapSharedTopicTitle, wire.CapConversationAudience, wire.CapEnv2, "notify1", wire.CapPerson, wire.CapControl, wire.CapHeadless, wire.CapDrive, wire.CapAgentIdentity, wire.CapGroupHumanParticipation, wire.CapGroup, wire.CapSendGroup, wire.CapRootSync, wire.CapGroupInvitationManage, wire.CapReadSyncV2, wire.CapOwnSyncV2, wire.CapOwnSyncV3, ...(archiveCompression() ? [wire.CapHistoryArchive] : []), wire.CapGuestAgent, wire.CapTopicParticipation, wire.CapRoom, wire.CapProactiveAgent, wire.CapMentionReaction, wire.CapAgentOrganization, wire.CapRequestSteer, wire.CapTopicOrganization, wire.CapModelSyncV2, wire.CapDirectTopicSync, wire.CapTopicStateSyncV2, wire.CapReminderSyncV3, ...(f.includes("signals1") ? [wire.CapTyping] : [])])));
+      if (f.includes("caps")) await this.call("PUT", "/v1/caps", wire.capsJSON(await wire.newCaps(this.keys, this.address, this.session, [wire.CapTopicResources, wire.CapSharedTopicTitle, wire.CapConversationAudience, wire.CapEnv2, "notify1", wire.CapPerson, wire.CapControl, wire.CapHeadless, wire.CapDrive, wire.CapAgentIdentity, wire.CapGroupHumanParticipation, wire.CapGroup, wire.CapSendGroup, wire.CapRootSync, wire.CapGroupInvitationManage, wire.CapReadSyncV2, wire.CapOwnSyncV2, wire.CapOwnSyncV3, ...(archiveCompression() ? [wire.CapHistoryArchive] : []), wire.CapGuestAgent, wire.CapTopicParticipation, wire.CapRoom, wire.CapProactiveAgent, wire.CapMentionReaction, wire.CapAgentOrganization, wire.CapRequestSteer, wire.CapTopicOrganization, wire.CapModelSyncV2, wire.CapDirectTopicSync, wire.CapTopicStateSyncV2, wire.CapReminderSyncV3, ...(f.includes("signals1") ? [wire.CapTyping] : [])])));
       await this.publishPerson().catch(() => {});
       // These existing, coalesced recovery jobs can wait for old proofs or
       // network replies. They must not delay the current user's durable send.
@@ -11561,7 +11733,13 @@ export class Engine {
     const unreadTotal=dms.reduce((n,d)=>n+d.unread,0)+deviceTotal,alertTotal=dms.reduce((n,d)=>n+(mutes.has(d.id)?0:d.unread),0)+deviceTotal;
     const held = (await this.store.all("held")).filter(h => !h.notice_archived);
     const now = Math.floor(this.now() / 1000);
-    const link = this.link && !["linked", ""].includes(this.link.state) ? { state: this.link.state === "pending" && now >= this.link.expires ? "expired" : this.link.state, detail: this.link.detail || "" } : undefined;
+    const linkState = this.effectiveLinkState();
+    const link = this.link && !["linked", ""].includes(linkState) ? {
+      state: linkState,
+      detail: this.link.detail || "",
+      ...(!this.link.google && this.link.approver ? { approver: this.link.approver } : {}),
+      ...(this.link.expires ? { expires: iso(this.link.expires * 1000) } : {}),
+    } : undefined;
     const arrival=await this.store.get("kv","history-arrival")||0;
     const historyOutbox=new Map(outbox.map(row=>[row.id,row]));
     const history = await Promise.all(Object.values(await this.historyBook()).map(async j => {

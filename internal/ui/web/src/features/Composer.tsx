@@ -20,7 +20,7 @@ import { useStore, type Draft, type StagedFile } from "../store";
 import { EmojiPicker, useEmojiPreload } from "./Emoji";
 import { DropTarget, FilesTray, bytes, draftFiles, droppedDrafts, overLimit, releaseFiles, useFileDrop } from "./Composer.files";
 import type { DroppedFile } from "../host";
-import { agentTargets, spanAgentTargets, withoutAgents, candidates, decode, encode, guestAuthor, matches, shift, trigger, type Candidate, type Span } from "./Composer.mentions";
+import { agentTargets, spanAgentTargets, withoutAgents, candidates, decode, encode, guestAuthor, matches, plainAgentMention, shift, trigger, type Candidate, type PlainAgentMention, type Span } from "./Composer.mentions";
 import { Field, FormatStrip, keep, IntentRow, PlusMenu, ReplyChip, SendButton, menuIcons, toolButton, type MenuAction } from "./Composer.parts";
 import { skin as brand } from "../skin/brand";
 import { MentionList, optionId } from "./Composer.picker";
@@ -112,6 +112,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   const visible = useRef(conv);
   visible.current = conv;
   const caretNext = useRef<number | null>(null);
+  const composingRef = useRef<{ conv: string; text: string; spans: Span[]; agent?: string; draftText: string } | null>(null);
   const emojiButton = useRef<HTMLButtonElement>(null);
   const [emojiHandle] = useState(() => Popover.createHandle()); // the smiley sits in the field, outside Popover.Root
   const androidPreparing = useRef(new Set<string>());
@@ -126,7 +127,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   const [dismissed, setDismissed] = useState(-1);                     // the "@" whose picker was closed
   const [active, setActive] = useState(0);
   const [mentionRange, setMentionRange] = useState<{from: number; to: number} | null>(null);
-  useEffect(() => setMentionRange(null), [conv]);
+  const [droppedAgent, setDroppedAgent] = useState<{ conv: string; name: string; draftText: string } | null>(null);
+  useEffect(() => { setMentionRange(null); setDroppedAgent(null); composingRef.current = null; }, [conv]);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [emojiWarm, setEmojiWarm] = useState(false); // load emoji data before the first open
   const [schedulePane, setSchedulePane] = useState<SchedulePane>(null);
@@ -328,18 +330,65 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   // ---- editing
   const announce = (s: string) => setSaid(s);
 
-  function edit(cur: string, at?: number) {
+  function edit(cur: string, at?: number, composing = false) {
     const d = latest();
     const was = decode(d.text);
     const { kept, dropped } = shift(was.spans, was.text, cur, at);
     const next: Draft = { ...d, text: encode(cur, kept) };
-    if (dropped.some((s) => spanAgentTargets(s).length > 0)) {
+    const droppedAgents = dropped.filter((s) => spanAgentTargets(s).length > 0);
+    if (droppedAgents.length) {
       next.agent = agentTargets(cur, kept)[0];
-      announce(next.agent ? "That mention was removed; the remaining selected agents will still be asked." : "No agents are selected; this goes to everyone here.");
+      if (!composing) {
+        setDroppedAgent(!next.agent && cur.includes("@") ? { conv, name: droppedAgents[0].name, draftText: next.text } : null);
+        announce(next.agent ? "That mention was removed; the remaining selected agents will still be asked." : "No agents are selected; this goes to everyone here.");
+      }
+    } else if (next.agent || !cur.includes("@")) {
+      setDroppedAgent(null);
     }
     const plain = dropped.filter((s) => s.kind !== "agent");
-    if (plain.length) announce(plain.map((s) => "@" + s.name).join(", ") + (plain.length > 1 ? " are" : " is") + " no longer a mention; the text stays.");
+    if (plain.length && !composing) announce(plain.map((s) => "@" + s.name).join(", ") + (plain.length > 1 ? " are" : " is") + " no longer a mention; the text stays.");
+    if (composing && composingRef.current?.conv === conv) composingRef.current.draftText = next.text;
     write(next, at);
+  }
+
+  function finishComposition(cur: string, at: number) {
+    const snap = composingRef.current;
+    composingRef.current = null;
+    const d = latest();
+    if (!snap || snap.conv !== conv || snap.draftText !== d.text) return;
+    const { kept, dropped } = shift(snap.spans, snap.text, cur, at);
+    const droppedAgents = dropped.filter((s) => spanAgentTargets(s).length > 0);
+    const nextAgent = droppedAgents.length ? agentTargets(cur, kept)[0] : (agentTargets(cur, kept)[0] ?? snap.agent);
+    const nextText = encode(cur, kept);
+    if (nextText !== d.text || nextAgent !== d.agent) {
+      write({ ...d, text: nextText, agent: nextAgent }, at);
+    }
+    if (droppedAgents.length) {
+      setDroppedAgent(!nextAgent && cur.includes("@") ? { conv, name: droppedAgents[0].name, draftText: nextText } : null);
+      announce(nextAgent ? "That mention was removed; the remaining selected agents will still be asked." : "No agents are selected; this goes to everyone here.");
+    } else if (nextAgent || !cur.includes("@")) {
+      setDroppedAgent(null);
+    }
+  }
+
+  function tagPlainAgent(match: PlainAgentMention) {
+    composingRef.current = null;
+    if (match.matches.length !== 1) {
+      setMentionRange({ from: match.start, to: match.end });
+      setDismissed(-1);
+      field.current?.focus({ preventScroll: true });
+      return;
+    }
+    const c = match.matches[0], d = latest(), was = decode(d.text);
+    const token = "@" + c.name;
+    if (was.text.slice(match.start, match.end).toLowerCase() !== token.toLowerCase()) return;
+    const cur = was.text.slice(0, match.start) + token + was.text.slice(match.end);
+    const added: Span = { start: match.start, name: c.name, kind: "agent", id: c.id };
+    const kept = was.spans.filter((s) => s.start + s.name.length + 1 <= match.start || s.start >= match.end);
+    setDroppedAgent(null);
+    write({ ...d, text: encode(cur, [...kept, added]), agent: agentTargets(cur, [...kept, added])[0] });
+    announce("Asking " + c.name + ".");
+    focusField();
   }
 
   function pick(c: Candidate) {
@@ -1046,12 +1095,20 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     : humanGuest ? "Message everyone here"
     : dm?.kind === "group" ? "Message " + (dm.title || "the group")
     : "Message " + personName(dm?.peer);
+  const plainAgent = useMemo(() => (
+    dm && !closed && target.kind === "conversation"
+      ? plainAgentMention(text, spans, people, open && trig ? trig.start : -1)
+      : null
+  ), [dm, closed, target.kind, text, spans, people, open, trig?.start]);
+  const soloRoom = dm?.kind === "group" && (dm.members?.length || 0) <= 1 && !(dm.guests || []).some(g => g.state === "active");
   const status: Status | null = notice?.conv === conv ? { text: notice.text, kind: "error" }
     : handled ? { text: "This request was handled meanwhile, so it can’t be answered here now. Cancel the reply to send something new.", kind: "error" }
     : files.some(file => file.nativeReading) ? { text: "Adding dropped files…", kind: "progress" }
     : limit ? { text: limit, kind: "error" }
     : sending && busy[conv] ? { text: busy[conv], kind: "progress" }
     : needsAgent ? { text: "You’re here because of your agent. Type @ to ask it something.", kind: "info" }
+    : !plainAgent && droppedAgent?.conv === conv && droppedAgent.draftText === draft.text && target.kind === "conversation" && text.includes("@")
+      ? { text: "@" + droppedAgent.name + " is no longer tagged — no agent will reply.", kind: "info" }
     : conn === "lost" || conn === "gone" ? { text: "You’re offline. What you send waits here and goes when you’re back online.", kind: "offline" }
     : null;
   const sendLabel = target.kind === "conversation" || target.kind === "none" || target.kind === "readonly" || (target.kind === "device" && !target.ask) ? "Send"
@@ -1141,6 +1198,21 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
           })}
         </div>}
       </details>}
+      {plainAgent && !handled && (
+        <div role="status" data-plain-agent-warning
+          className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-surface px-3 py-2 stroke fade-in">
+          <div className="flex min-w-0 flex-1 items-start gap-2 text-[14px] leading-snug text-ink">
+            <IconAlertCircle size={17} stroke={2.2} className="mt-0.5 shrink-0 text-act" aria-hidden="true" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              <strong className="font-semibold">@{plainAgent.name}</strong> is plain text — {soloRoom ? "no agent will reply." : "goes to chat, no agent will reply."}
+            </span>
+          </div>
+          <Button size="sm" variant="outline" onMouseDown={keep} onClick={() => tagPlainAgent(plainAgent)}
+            aria-label={plainAgent.matches.length === 1 ? "Ask " + plainAgent.name : "Choose agent"} className="shrink-0">
+            {plainAgent.matches.length === 1 ? "Ask agent" : "Choose agent"}
+          </Button>
+        </div>
+      )}
       {status && <StatusLine status={status} />}
       {notice?.conv===conv&&notice.refresh&&<Button size="sm" variant="outline" onClick={()=>void store.refreshOpen().then(ok=>{if(ok)setNotice(null);},e=>setNotice({conv,text:errorText(e),refresh:true}))}>Refresh work status</Button>}
       </div>
@@ -1152,9 +1224,11 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
           enterKeyHint={wide ? "send" : "enter"} autoComplete="off" spellCheck
           aria-autocomplete="list" aria-controls={open && offered.length ? listId : undefined}
           aria-activedescendant={open && offered.length ? optionId(listId, Math.min(active, offered.length - 1)) : undefined}
-          onChange={(e) => { setMentionRange(null); edit(e.target.value, (e.nativeEvent as InputEvent).isComposing ? undefined : e.target.selectionStart); setCaret(e.target.selectionStart); setDismissed(-1); typing.typed(!!e.target.value.trim()); }}
+          onChange={(e) => { const composing = !!(e.nativeEvent as InputEvent).isComposing; setMentionRange(null); edit(e.target.value, composing ? undefined : e.target.selectionStart, composing); setCaret(e.target.selectionStart); setDismissed(-1); typing.typed(!!e.target.value.trim()); }}
+          onCompositionStart={() => { const d = latest(); const was = decode(d.text); composingRef.current = was.spans.length ? { conv, text: was.text, spans: was.spans, agent: d.agent, draftText: d.text } : null; }}
+          onCompositionEnd={(e) => { finishComposition(e.currentTarget.value, e.currentTarget.selectionStart); setCaret(e.currentTarget.selectionStart); }}
           onSelect={(e) => { formatting.select(e.currentTarget); setCaret(e.currentTarget.selectionStart === e.currentTarget.selectionEnd ? e.currentTarget.selectionStart : null); }}
-          onBlur={() => { setCaret(null); setMentionRange(null); typing.stop(); }}
+          onBlur={() => { composingRef.current = null; setCaret(null); setMentionRange(null); typing.stop(); }}
           onScroll={(e) => { if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop; }}
           onKeyDown={keys} onPaste={paste} onFocus={() => setEmojiWarm(true)} />, { disabled: sending, menu: false, clipboard: true })}
         <div ref={row} data-part="composer-tools" className="flex min-w-0 items-center gap-0.5 px-1 pb-0.5 lg:px-1.5 lg:pb-1.5">

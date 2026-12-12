@@ -145,7 +145,7 @@ func (a *Agent) projectSharedTopicTitles(conv string, topics []ThreadSummary) er
 	if err != nil {
 		return err
 	}
-	rows, err := a.store.db.Query(`SELECT topic,title FROM topic_shared_titles WHERE conv=? AND topic IN (SELECT value FROM json_each(?)) LIMIT ?`, conv, string(selected), len(ids))
+	rows, err := a.store.db.Query(`SELECT topic,title FROM topic_shared_titles WHERE conv=? AND rev>0 AND topic IN (SELECT value FROM json_each(?)) LIMIT ?`, conv, string(selected), len(ids))
 	if err != nil {
 		return err
 	}

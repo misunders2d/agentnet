@@ -242,7 +242,7 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
       </button>
 
       {wide && hs.length > 0 && <GuestChips helpers={hs} />}
-      {t && <ConversationLinks key={t.id} thread={t} />}
+      {t && <ConversationLinks key={t.id} thread={t} topic={currentTopic} />}
 
       {canInvite && (wide
         ? <Button variant="act" icon={<IconUserPlus size={20} />} onClick={() => store.openInvite(ctx.conv)} className="shrink-0">Bring in</Button>

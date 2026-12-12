@@ -277,6 +277,51 @@ async function main() {
   });
 }
 
+const endedLinkWords = {
+  refused: ["Not approved", "Your other device refused this browser, so it did not join as you."],
+  expired: ["Approval timed out", "This browser was not approved in time. Start again to sign in with Google or use a new device link."],
+  failed: ["Could not join", "Joining as you did not finish."],
+};
+
+function clearDefaultWorkspace(address) {
+  try {
+    const raw = localStorage.getItem("agentnet.workspaces.v1");
+    if (!raw) return;
+    const list = JSON.parse(raw);
+    if (!Array.isArray(list)) return;
+    const kept = list.filter((r) => !(r?.id === "default" && (!address || r.address === address)));
+    if (kept.length !== list.length) localStorage.setItem("agentnet.workspaces.v1", JSON.stringify(kept));
+  } catch (e) { /* keep going */ }
+}
+
+function showEndedLink(engine, link, mounted) {
+  const state = engine.effectiveLinkState();
+  const [title, why] = endedLinkWords[state] || endedLinkWords.failed;
+  const error = el("p", { class: "error", role: "alert" });
+  const go = el("button", { type: "button", class: "btn primary join-go" }, "Start again");
+  go.addEventListener("click", async () => {
+    if (go.disabled) return;
+    go.disabled = true; error.textContent = "";
+    const prev = engine.address;
+    try {
+      await engine.resetFailedLink();
+      clearDefaultWorkspace(prev);
+    } catch (e) {
+      error.textContent = e.message;
+      go.disabled = false;
+      return;
+    }
+    if (mounted) location.reload();
+    else showLanding(engine, link);
+  });
+  panel.hidden = false;
+  document.getElementById("skin").hidden = true;
+  show(title, why,
+    engine.link?.detail && el("p", { class: "hint" }, engine.link.detail),
+    el("p", { class: "hint" }, "Lost your other devices? Ask your workspace admin to reset your access."),
+    error, go);
+}
+
 async function run(link) {
   let store;
   try {
@@ -292,8 +337,10 @@ async function run(link) {
   // server serves another, the skin reloads the page as for any new
   // version, never over unsent drafts (engine.mjs, "this page outdated").
   const engine = new Engine({ store, base: location.origin, push, pageBuild: engineModule.BUILD || "" });
-  if (await engine.load()) start(engine);
-  else showLanding(engine, link);
+  if (await engine.load()) {
+    if (engine.canStartAgain()) showEndedLink(engine, link, false);
+    else start(engine);
+  } else showLanding(engine, link);
 }
 
 // showLanding is "Get AgentNet" for a browser that has not joined
@@ -349,6 +396,13 @@ async function start(engine, joinedNow) {
   document.getElementById("skin").hidden = false;
   // loader.js binds the host's Drive provider to this engine's (driveService).
   window.agentnetEngine = { api: (path, body) => engine.api(path, body), listen: (fn) => engine.listen(fn), driveService: () => engine.driveService() };
+  let endedShown = false;
+  engine.listen(() => {
+    if (!endedShown && engine.canStartAgain()) {
+      endedShown = true;
+      showEndedLink(engine, null, true);
+    }
+  });
   engine.start();
   window.addEventListener("online", () => engine.online());
   window.addEventListener("offline", () => engine.offline());
