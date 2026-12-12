@@ -301,10 +301,12 @@ const quiet = (e) => { for (const f of ["refreshTyping", "fillListed", "retryHel
       const pid = (await e.store.byConv("outbox", conv)).find((r) => r.body === "retract pending secret").id;
       clock += 10; await e.reminderChange({ id: pid, due });
       await e.messageControl("delete", { conv, id: pid, dir: "out" });
-      // Even if a synthetic row retained body text, pending reminder checks retraction controls.
+      // Even if a synthetic row retained body text, deletion auto-cancels the pending reminder
+      // (MEL-927) and history exposes no retained text.
       const prow = await e.store.get("outbox", pid);
       await e.store.write([{ s: "outbox", k: pid, v: { ...prow, body: "retract pending secret" } }]);
-      assert.equal((await e.reminders()).find((r) => r.message === pid)?.title, "", "retracted pending reminder exposes no retained text");
+      assert.equal((await e.reminders()).find((r) => r.message === pid), undefined, "retracted message auto-cancels pending reminder");
+      assert.equal((await e.reminderHistory()).find((r) => r.message === pid)?.title, "", "retracted reminder history exposes no retained text");
       const person = (await e.store.get("kv", "person")).person, marks = await e.store.prefix("kv", "reminder-mark/" + person + "/");
       const pmark = marks.find((m) => m.lid === prow.lid);
       if (pmark) await e.store.write([{ s: "kv", k: pmark.key, v: undefined }]);
