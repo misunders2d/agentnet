@@ -402,4 +402,3 @@ func TestDriveDeadLoginAlertSurvivesRestart(t *testing.T) {
 		t.Fatalf("reconnect after restart: %+v alert %q", status, driveAlert(h2))
 	}
 }
-

@@ -1396,7 +1396,11 @@ export class Engine {
     const publicHint = await wire.publicEntry(keys, "google/" + name);
     const prepared = await this.call("POST", "/v1/google/prepare", await wire.googleRequest(keys, token, publicHint), { signed: false });
     let first = pending.first ? await wire.parseRoster(pending.first) : null, link = pending.link;
-    if (pending.address && (pending.address !== prepared.address || pending.email !== prepared.email)) throw new Error("Use the same Google account to finish joining.");
+    if (pending.email && pending.email !== prepared.email) throw new Error("Use the same Google account to finish joining.");
+    if (pending.address && pending.address !== prepared.address) {
+      if (prepared.enrolled) throw new Error("Use the same Google account to finish joining.");
+      first = null; link = null;
+    }
     if (link && !prepared.enrolled && (link.expires <= Math.floor(this.now() / 1000) || !pending.pub)) { first = null; link = null; }
     // Sign one directory entry and reuse it for consent, roster, request and retries:
     // Apple WebKit's Ed25519 is non-deterministic (bug 262499), so re-signing changes box_sig.
@@ -1415,7 +1419,7 @@ export class Engine {
     try {
       await this.call("POST", "/v1/google/join", await wire.googleRequest(keys, token, pub, first, link), { signed: false });
     } catch (e) {
-      if (["roster_stale", "too_many_devices", "bad_step"].includes(e.code)) await put(this.store, "kv", "google_joining", { keys: pending.keys });
+      if (["roster_stale", "too_many_devices", "bad_step", "address_taken"].includes(e.code)) await put(this.store, "kv", "google_joining", { keys: pending.keys });
       throw clockOff(e) ? new Error(clockOffWords) : e;
     }
     const fingerprint = await wire.fingerprint(pub);
@@ -1462,8 +1466,12 @@ export class Engine {
   }
 
   async tryNames(base, join) {
+    const candidates = wire.nameCandidates(base, autoNameTries);
+    const saved = await this.store.get("kv", "joining");
+    const savedName = saved?.address ? saved.address.split("/")[1] : "";
+    const ordered = savedName && candidates.includes(savedName) ? [savedName, ...candidates.filter((n) => n !== savedName)] : candidates;
     let last;
-    for (const name of wire.nameCandidates(base, autoNameTries)) {
+    for (const name of ordered) {
       try { return await join(name); } catch (e) { if (!e.taken) throw e; last = e; }
     }
     throw new Error("This device's usual names are all taken on your server. Ask your server's admin for help.", { cause: last });
@@ -1512,6 +1520,35 @@ export class Engine {
   }
 
   get waitingLink() { return !!(this.link && this.link.state === "pending"); }
+
+  // Hub keeps a 30-minute publication grace after link expiry (hub/persons.go):
+  // never treat a pending link as locally expired before that window closes.
+  effectiveLinkState(now = Math.floor(this.now() / 1000)) {
+    if (!this.link) return "";
+    if (this.link.state === "pending" && this.link.expires && now >= this.link.expires + 30 * 60) return "expired";
+    return this.link.state;
+  }
+
+  canStartAgain(now = Math.floor(this.now() / 1000)) {
+    return !this.me && !!this.link && ["expired", "refused", "failed"].includes(this.effectiveLinkState(now));
+  }
+
+  async resetFailedLink() {
+    if (!this.canStartAgain()) throw new Error("This browser cannot start again right now.");
+    this.stop();
+    await this.store.write([
+      { s: "kv", k: "identity", v: undefined },
+      { s: "kv", k: "link", v: undefined },
+      { s: "kv", k: "google_joining", v: undefined },
+      { s: "kv", k: "joining", v: undefined },
+    ]);
+    this.address = "";
+    this.keys = null;
+    this.fp = "";
+    this.link = null;
+    this.revoked = false;
+    this.changed();
+  }
 
   async setLink(state, detail) {
     this.link = { ...this.link, state, detail: detail || "" };
@@ -11571,7 +11608,13 @@ export class Engine {
     const unreadTotal=dms.reduce((n,d)=>n+d.unread,0)+deviceTotal,alertTotal=dms.reduce((n,d)=>n+(mutes.has(d.id)?0:d.unread),0)+deviceTotal;
     const held = (await this.store.all("held")).filter(h => !h.notice_archived);
     const now = Math.floor(this.now() / 1000);
-    const link = this.link && !["linked", ""].includes(this.link.state) ? { state: this.link.state === "pending" && now >= this.link.expires ? "expired" : this.link.state, detail: this.link.detail || "" } : undefined;
+    const linkState = this.effectiveLinkState(now);
+    const link = this.link && !["linked", ""].includes(linkState) ? {
+      state: linkState,
+      detail: this.link.detail || "",
+      ...(!this.link.google && this.link.approver ? { approver: this.link.approver } : {}),
+      ...(this.link.expires ? { expires: iso(this.link.expires * 1000) } : {}),
+    } : undefined;
     const arrival=await this.store.get("kv","history-arrival")||0;
     const historyOutbox=new Map(outbox.map(row=>[row.id,row]));
     const history = await Promise.all(Object.values(await this.historyBook()).map(async j => {

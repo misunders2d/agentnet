@@ -300,7 +300,10 @@ async function handle(req) {
       const e = new Engine({store:mem,base:"https://fixture.invalid",fetch:()=>{throw Error("external fetch forbidden")}});
       let attempts = 0;
       e.call = async (method,path,body) => {
-        if(path.endsWith("prepare")) return {address,email,name:"Person",head:wire.rosterJSON(head),approver:JSON.parse(wire.marshalPublic(approver)),enrolled:scenario === "landed-expired"};
+        if(path.endsWith("prepare")) {
+          const nextAddr = scenario === "address_taken" && attempts > 0 ? "g-fixture/browser-2" : address;
+          return {address:nextAddr,email,name:"Person",head:wire.rosterJSON(head),approver:JSON.parse(wire.marshalPublic(approver)),enrolled:scenario === "landed-expired"};
+        }
         if(!path.endsWith("join")) throw Error("unexpected request " + path);
         if(typeof body === "string") body = JSON.parse(body);
         attempts++;
@@ -311,15 +314,50 @@ async function handle(req) {
           throw new HubError(scenario === "network" ? 0 : scenario === "server" ? 503 : code === "bad_step" ? 400 : 409,code,"fixture refusal");
         }
         if(!body.link) throw Error("fresh retry did not use current head");
+        if(scenario === "address_taken" && body.public.address !== "g-fixture/browser-2") throw Error("address_taken retry did not move to new address");
         return {};
       };
       try { await e.joinGoogle("mock", "browser"); } catch(error) {
-        const saved = await mem.get("kv","google_joining"), definite = ["first-race","roster_stale","too_many_devices","bad_step"].includes(scenario);
-        if(definite && (saved.link || saved.first)) throw Error(scenario + " intent not cleared");
+        const saved = await mem.get("kv","google_joining"), definite = ["first-race","roster_stale","too_many_devices","bad_step","address_taken"].includes(scenario);
+        if(definite && (saved.link || saved.first || saved.address)) throw Error(scenario + " intent not cleared");
         if(!definite && !saved.link) throw Error(scenario + " exact intent lost");
         await e.joinGoogle("mock","browser");
       }
       if(!e.joined) throw Error(scenario + " retry not joined");
+      if(scenario === "address_taken" && e.address !== "g-fixture/browser-2") throw Error("address_taken joined wrong address: " + e.address);
+    }
+    // tryNames retries a saved suffixed address first so a lost reply on
+    // browser-2 reuses exact keys instead of consuming the invite again.
+    {
+      const mem = memoryStore(), e = new Engine({store:mem,base:"https://fixture.invalid",fetch:()=>{throw Error("external fetch forbidden")}});
+      await mem.write([{s:"kv",k:"joining",v:{address:"g-fixture/windows-browser-2",keys:await wire.newKeys()}}]);
+      const tried = [];
+      const got = await e.tryNames("windows-browser", async (name) => { tried.push(name); return "g-fixture/" + name; });
+      if(got !== "g-fixture/windows-browser-2" || tried[0] !== "windows-browser-2") throw Error("tryNames did not retry saved suffix first: " + tried.join(","));
+    }
+    // Pending link keeps publication grace (30m), exposes expires in overview,
+    // and allows safe terminal Start again only after refusal/expiry.
+    {
+      const mem = memoryStore();
+      let nowSec = 2000000000;
+      const e = new Engine({store:mem,base:"https://fixture.invalid",now:()=>nowSec*1000,fetch:()=>{throw Error("external fetch forbidden")}});
+      const keys = await wire.newKeys(), pub = await wire.publicEntry(keys, "g-fixture/windows-browser");
+      const fp = await wire.fingerprint(pub);
+      await mem.write([
+        {s:"kv",k:"identity",v:{address:"g-fixture/windows-browser",keys,fingerprint:fp,joined:nowSec*1000}},
+        {s:"kv",k:"link",v:{google:true,state:"pending",person:head.person,approver:ownerAddress,approver_key:approverFP,expires:nowSec+540,seq:1}},
+      ]);
+      await e.load();
+      if(e.canStartAgain()) throw Error("pending link allowed start again");
+      const ov1 = await e.overview();
+      if(ov1.link?.state !== "pending" || !ov1.link?.expires || ov1.link?.approver) throw Error("google pending overview link wrong: " + JSON.stringify(ov1.link));
+      nowSec += 540 + 15*60; // inside 30-min publication grace
+      if(e.canStartAgain() || (await e.overview()).link?.state !== "pending") throw Error("link expired during publication grace");
+      nowSec += 16*60; // past 30-min publication grace
+      if(!e.canStartAgain() || (await e.overview()).link?.state !== "expired") throw Error("link stayed stuck past publication grace");
+      await e.resetFailedLink();
+      if(e.joined || e.canStartAgain()) throw Error("resetFailedLink left device joined");
+      if(!(await e.googleNonce())) throw Error("googleNonce failed after resetFailedLink");
     }
     const mem=memoryStore(), e=new Engine({store:mem,base:"https://fixture.invalid",fetch:()=>{throw Error("external fetch forbidden")}});
     const spoofKeys=await wire.newKeys(), spoof=await wire.newRoster(spoofKeys,"g-spoof/phone","Spoof",email);

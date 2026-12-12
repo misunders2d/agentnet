@@ -10,6 +10,7 @@ import { mountGoogleSignIn } from "./google-signin.mjs";
 import { decodeInvite, decodeOffer } from "./wire.mjs";
 
 const phoneNames = { android: "android-phone", iphone: "iphone", ipad: "ipad" };
+const browserNames = { ...phoneNames, windows: "windows-browser", macos: "macos-browser", linux: "linux-browser" };
 const systemWords = { windows: "Windows", macos: "macOS", linux: "Linux", android: "Android", iphone: "iPhone", ipad: "iPad" };
 
 // platform is this device, from the browser's own report.
@@ -57,17 +58,18 @@ export function codeIn(text) {
 // read says what a code is: an invitation or a device link, its server's
 // host, the inviter's words, and why it cannot be used ("" when it can).
 export function read(code, now = Date.now()) {
+  const here = globalThis.location?.origin || "";
   if (code.startsWith("agentnet-link-v2:")) {
-    let o, host = "";
-    try { o = decodeOffer(code); host = new URL(decodeInvite(o.invite).hub).host; } catch (e) {
+    let o, u;
+    try { o = decodeOffer(code); u = new URL(decodeInvite(o.invite).hub); } catch (e) {
       return { problem: "That device link is not complete. Make a new one on your other device (Your devices, Add a device)." };
     }
     const expired = now / 1000 >= o.expires;
-    return { kind: "link", host, expires: o.expires * 1000, problem: expired ? "That device link expired. Make a new one on your other device (Your devices, Add a device)." : "" };
+    return { kind: "link", host: u.host, sameOrigin: !here || u.origin === here, expires: o.expires * 1000, problem: expired ? "That device link expired. Make a new one on your other device (Your devices, Add a device)." : "" };
   }
-  let inv;
-  try { inv = decodeInvite(code); } catch (e) { return { problem: "That is not a complete invitation. Copy the whole link you were sent, or ask for a new one." }; }
-  return { kind: "invite", host: new URL(inv.hub).host, name: inv.name, from: inv.from, workspace: inv.workspace, cert: !!inv.cert, problem: "" };
+  let inv, u;
+  try { inv = decodeInvite(code); u = new URL(inv.hub); } catch (e) { return { problem: "That is not a complete invitation. Copy the whole link you were sent, or ask for a new one." }; }
+  return { kind: "invite", host: u.host, sameOrigin: !here || u.origin === here, name: inv.name, from: inv.from, workspace: inv.workspace, cert: !!inv.cert, problem: "" };
 }
 
 // landing shows the not-joined page. ui (device.mjs): el, show, and
@@ -155,8 +157,8 @@ async function computer(ui, p, code, problem) {
         ui.el("li", {}, ui.el("strong", { class: "landing-step-title" }, "Install AgentNet. "), await downloadsBlock(ui, p)),
         ui.el("li", {}, ui.el("strong", { class: "landing-step-title" }, "Open this link in AgentNet. "), openButton(ui, code, "Open in AgentNet"))),
       ui.el("p", { class: "hint", id: "landing-expiry" }, "The link works until " + until + ". If it runs out while you install, make a new one on your other device."),
-      ui.el("div", { class: "landing-browser-alt" },
-        ui.el("button", { type: "button", class: "btn", onclick: () => browserLink(ui, code, "browser", "browser", () => computer(ui, p, code, "")) }, "Use in this browser instead")));
+      info.sameOrigin && ui.el("div", { class: "landing-browser-alt" },
+        ui.el("button", { type: "button", class: "btn", onclick: () => browserLink(ui, code, browserNames[p] || "browser", "browser", () => computer(ui, p, code, "")) }, "Use in this browser instead")));
     return;
   }
   ui.show(info.from ? info.from + " invited you" : "You're invited to AgentNet",
@@ -166,8 +168,8 @@ async function computer(ui, p, code, problem) {
       ui.el("li", {}, ui.el("strong", { class: "landing-step-title" }, "Get the app. "), await downloadsBlock(ui, p)),
       ui.el("li", {}, ui.el("strong", { class: "landing-step-title" }, "Open your invitation in AgentNet. "), openButton(ui, code, "Open in AgentNet"),
         ui.el("p", { class: "hint" }, "If the app opens without it, copy the invitation and paste it there."), copyButton(ui, code))),
-    !info.cert && ui.el("div", { class: "landing-browser-alt" },
-      ui.el("button", { type: "button", class: "btn", onclick: () => browserInvite(ui, code, info, "browser", () => computer(ui, p, code, "")) }, "Join in this browser instead")));
+    !info.cert && info.sameOrigin && ui.el("div", { class: "landing-browser-alt" },
+      ui.el("button", { type: "button", class: "btn", onclick: () => browserInvite(ui, code, info, browserNames[p] || "browser", () => computer(ui, p, code, "")) }, "Join in this browser instead")));
 }
 
 function browserLink(ui, code, device, deviceWord, onBack) {
@@ -298,20 +300,20 @@ export async function appBanner(ui) {
 async function mountBrowserGoogle(ui, p, cfg, onBack) {
   const root = ui.el("div", { class: "join-form" });
   ui.show("Welcome to AgentNet", ui.el("p", { class: "join-intro" }, "Sign in with your invited Google email."),
-    ui.el("p", { class: "hint" }, "Every later device also needs your OK on an existing device."), root,
+    ui.el("p", { class: "hint" }, "Every later device also needs your OK on an existing device. This browser keeps its own key here: link another device or install the app so clearing browser data will not lock you out."), root,
     onBack && ui.el("div", { class: "landing-browser-alt" }, ui.el("button", { type: "button", class: "btn", onclick: onBack }, "Back to app download")),
     ...ui.notes());
   if (!cfg.web_client_id) { root.textContent = "Your workspace admin must enable Google browser sign-in."; return; }
-  try { await mountGoogleSignIn(root, cfg.web_client_id, await ui.googleNonce(), token => ui.googleJoin(token, phoneNames[p] || "browser")); }
+  try { await mountGoogleSignIn(root, cfg.web_client_id, await ui.googleNonce(), token => ui.googleJoin(token, browserNames[p] || "browser")); }
   catch (e) { root.replaceChildren(ui.el("p", { class: "error", role: "alert" }, e.message)); }
 }
 
 async function googleLanding(ui, p, cfg) {
   const origin = location.origin;
   if (!isPhone(p)) {
-    ui.show("Get AgentNet", ui.el("p", { class: "join-intro" }, "Your Google email is you. Get the app, then sign in."),
+    ui.show("Get AgentNet", ui.el("p", { class: "join-intro" }, "Your Google email is you. Get the app, or continue in this browser."),
       await downloadsBlock(ui, p),
-      ui.el("a", { class: "btn primary", href: "agentnet://open#google-signin=" + encodeURIComponent(origin) }, "Sign in with Google in AgentNet"),
+      cfg.desktop_client_id && ui.el("a", { class: "btn primary", href: "agentnet://open#google-signin=" + encodeURIComponent(origin) }, "Sign in with Google in AgentNet"),
       cfg.web_client_id && ui.el("div", { class: "landing-browser-alt" },
         ui.el("button", { type: "button", class: "btn", onclick: () => mountBrowserGoogle(ui, p, cfg, () => googleLanding(ui, p, cfg)) }, "Sign in in this browser instead")));
     return;

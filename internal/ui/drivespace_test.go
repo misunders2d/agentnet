@@ -21,4 +21,3 @@ func TestDriveBrowserProvider(t *testing.T) {
 func TestDriveSpaceConsentSurvivesRefresh(t *testing.T) {
 	runNodeCheck(t, "testdata/drivespace_consent_check.mjs")
 }
-

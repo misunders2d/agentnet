@@ -6,11 +6,28 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- Desktop browsers can sign in with Google, join via browser-usable invites,
+  and link as an additional device, with OS-specific device names, terminal
+  "Start again" recovery after expired or refused approval, concurrent
+  same-name retry, and Google subject uniqueness across email changes.
+- Composer mention spans survive Android IME tail edits and warn inline when
+  a plain-text `@agent` has no active target.
+- Background history catch-up, archive uploads, and reply-receiver counts
+  use covering/narrow SQLite indexes and scoped history wakes instead of
+  repeatedly reloading open chats or scanning outbox blobs.
 - Group links can belong to one topic: a link added in a topic shows only
   there, and agents answering in Main or another topic don't see it. The
   Links sheet asks where a link shows (this topic, or the whole group).
   Existing links stay group-wide. Older devices get topic links after they
   update (MEL-914).
+- Relay Drive storage detects expired/revoked Google Drive logins on 401 and
+  alerts workspace admins immediately (even with an empty offload queue), and
+  Settings → Storage shows plain state headlines, Drive space, always-visible
+  Reconnect, collapsible details, and persistent consent links (MEL-892, MEL-893).
+- Own-room live sessions (such as Pi) can task agents invited to a specific
+  topic in My agents (`--agent` / `--reply-receiver` documented in `help`),
+  and unconfirmed request edits send `unconfirmed` on the wire so all current
+  devices show accurate wording (MEL-744, MEL-896).
 - On Android, notification taps look for the exact stored message first.
   Returning to a chat refreshes it while the chat list loads (MEL-911).
 - Outbox shows why a scheduled message needs review when it can identify

@@ -122,10 +122,11 @@ func JoinGoogle(ctx context.Context, home string, o GoogleOptions, token, name s
 	req.Public = id.Public(prepared.Address)
 	if saved, _ := st.config("google_intent"); saved != "" {
 		var intent protocol.GoogleRequest
-		if json.Unmarshal([]byte(saved), &intent) != nil || intent.Public.Address != prepared.Address || intent.Public.Fingerprint() != pub.Fingerprint() || intent.Public.BoxRecipient != pub.BoxRecipient {
+		savedEmail, _ := st.config("google_email")
+		if json.Unmarshal([]byte(saved), &intent) != nil || intent.Public.Fingerprint() != pub.Fingerprint() || intent.Public.BoxRecipient != pub.BoxRecipient || (savedEmail != "" && savedEmail != prepared.Email) || (prepared.Enrolled && intent.Public.Address != prepared.Address) {
 			return nil, errors.New("Google enrollment intent changed; use the same Google account to retry")
 		}
-		if intent.Link == nil || prepared.Enrolled || intent.Link.Expires > time.Now().Unix() {
+		if intent.Public.Address == prepared.Address && (intent.Link == nil || prepared.Enrolled || intent.Link.Expires > time.Now().Unix()) {
 			req.First, req.Link = intent.First, intent.Link
 		}
 	}
@@ -157,7 +158,7 @@ func JoinGoogle(ctx context.Context, home string, o GoogleOptions, token, name s
 	req.Sign(id.Sign)
 	if err = c.do(ctx, "POST", "/v1/google/join", req, nil); err != nil {
 		var he *HubError
-		if errors.As(err, &he) && (he.Code == protocol.CodeRosterStale || he.Code == protocol.CodeTooManyDevices || he.Code == protocol.CodeBadStep) {
+		if errors.As(err, &he) && (he.Code == protocol.CodeRosterStale || he.Code == protocol.CodeTooManyDevices || he.Code == protocol.CodeBadStep || he.Code == protocol.CodeAddressTaken) {
 			if e := st.deleteConfig("google_intent"); e != nil {
 				return nil, e
 			}

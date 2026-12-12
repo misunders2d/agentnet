@@ -61,6 +61,7 @@ export function ProfileSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingE
           <p className="font-semibold">{approver ? `Waiting for approval on ${niceDevice(approver)}.` : own}</p>
           {approver && <Hint className="mt-2">On that device, open AgentNet → You → Your devices and approve this device. Keep AgentNet open and up to date there.</Hint>}
           {o.link?.state === "pending" && o.link.expires && <Hint className="mt-2">Approval window ends at {timeOf(o.link.expires)}.</Hint>}
+          {o.link?.state === "pending" && <Hint className="mt-2">Lost your other devices? Ask your workspace admin to reset your access.</Hint>}
           {o.link?.detail && <Hint className="mt-1">{o.link.detail}</Hint>}
         </Card>
       ) : !o.persons ? (
