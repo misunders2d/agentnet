@@ -2568,7 +2568,7 @@ export class Engine {
         if(dev.address===this.address||!current.human_keys.includes(dev.fingerprint))continue;
         const titles=[];
         for(const saved of page){
-          const fact=await this.groupRead(checks,"kv",saved.key);if(!fact)continue;
+          const fact=await this.groupRead(checks,"kv",saved.key);if(!fact||!wire.validReminderMark(fact))continue;
           const ck=this.topicTitleCopyKey(current.person,dev.fingerprint,fact),copy=await this.groupRead(checks,"kv",ck),row=copy?.id&&await this.groupRead(checks,"outbox",copy.id);
           if(copy&&this.topicTitleOrder(fact,copy)===0&&fact.title===copy.title&&(copy.seen||row&&["queued","waiting","custody","delivered","quarantined"].includes(row.state)))continue;
           const {scope,topic,title,rev,writer}=fact;titles.push({scope,topic,title,rev,writer});
@@ -2711,6 +2711,10 @@ export class Engine {
       return {...result,seq,message:input.id,reminder};
     }catch{return result;} // Readback failure cannot fail an already saved action.
   }
+  nextReminderMark(current,state){
+    const prev=current?.revision||0,rev=prev>=Number.MAX_SAFE_INTEGER?Number.MAX_SAFE_INTEGER:Math.max(this.now(),prev+1),next={...current,state,revision:rev,writer:this.fp};
+    return wire.validReminderMark(next)&&(!current||wire.reminderMarkNewer(next,current))?next:null;
+  }
   async reminderReplyOps(rows,checks){
     const replies=rows.filter(r=>r.reply_to&&!r.sub&&!r.aside&&!["progress","failed","timeout","cancelled"].includes(r.status));if(!replies.length)return [];
     const own=await this.groupRead(checks,"kv","person");if(!this.ownTopicWriter(own))return [];
@@ -2720,7 +2724,7 @@ export class Engine {
       const current=await this.groupRead(checks,"kv",saved.key);if(current?.state!=="pending")continue;
       const original=await this.reminderOriginal(current,checks);if(!original)continue;
       if(!replies.some(r=>(r.conv||"")===current.conv&&(r.reply_to===current.lid||r.reply_to===original.id)))continue;
-      ops.push({s:"kv",k:saved.key,v:{...current,state:"replied",revision:Math.max(this.now(),current.revision+1),writer:this.fp}});
+      const next=this.nextReminderMark(current,"replied");if(next)ops.push({s:"kv",k:saved.key,v:next});
     }
     return ops;
   }
@@ -2730,7 +2734,8 @@ export class Engine {
     const key=this.reminderMarkKey(own.person,{conv:conv||"",fingerprint:fp,lid});
     const current=await this.groupRead(checks,"kv",key);
     if(current?.state!=="pending")return [];
-    return [{s:"kv",k:key,v:{...current,state:"cancelled",revision:Math.max(this.now(),(current.revision||0)+1),writer:this.fp}}];
+    const next=this.nextReminderMark(current,"cancelled");
+    return next?[{s:"kv",k:key,v:next}]:[];
   }
   async reconcileRetractedReminders(){
     const own=await this.store.get("kv","person");if(!this.ownTopicWriter(own))return false;
@@ -2741,7 +2746,8 @@ export class Engine {
       const shown=await this.exactShownBody(original);if(!shown.deleted)continue;
       const checks=[],current=await this.groupRead(checks,"kv",saved.key);
       if(current?.state!=="pending")continue;
-      await this.store.write([{s:"kv",k:saved.key,v:{...current,state:"cancelled",revision:Math.max(this.now(),(current.revision||0)+1),writer:this.fp}}],checks);
+      const next=this.nextReminderMark(current,"cancelled");if(!next)continue;
+      await this.store.write([{s:"kv",k:saved.key,v:next}],checks);
       cancelled=true;
     }
     if(cancelled){this.changed();this.syncReminders().catch(()=>{});}
@@ -2794,7 +2800,7 @@ export class Engine {
         if(last?.id&&(await this.groupRead(checks,"outbox",last.id))?.state==="waiting")continue;
         const reminders=[];
         for(const saved of page){
-          const fact=await this.groupRead(checks,"kv",saved.key);if(!fact)continue;
+          const fact=await this.groupRead(checks,"kv",saved.key);if(!fact||!wire.validReminderMark(fact))continue;
           const ck=this.reminderMarkCopyKey(current.person,dev.fingerprint,fact),copy=await this.groupRead(checks,"kv",ck),row=copy?.id&&await this.groupRead(checks,"outbox",copy.id);
           if(copy&&!wire.reminderMarkNewer(fact,copy)&&!wire.reminderMarkNewer(copy,fact)&&(copy.seen||row&&["queued","waiting","custody","delivered","quarantined"].includes(row.state)))continue;
           const {conv,fingerprint,lid,due,state,revision,writer}=fact;reminders.push({conv,fingerprint,lid,due,state,revision,writer});
@@ -2856,7 +2862,7 @@ export class Engine {
         if(last?.id&&(await this.groupRead(checks,"outbox",last.id))?.state==="waiting")continue;
         const blocks=[];
         for(const saved of page){
-          const fact=await this.groupRead(checks,"kv",saved.key);if(!fact)continue;
+          const fact=await this.groupRead(checks,"kv",saved.key);if(!fact||!wire.validReminderMark(fact))continue;
           const ck=this.blockMarkCopyKey(dev.fingerprint,current.person,fact.person),copy=await this.groupRead(checks,"kv",ck),row=copy?.id&&await this.groupRead(checks,"outbox",copy.id);
           if(copy&&!wire.blockMarkNewer(fact,copy)&&!wire.blockMarkNewer(copy,fact)&&(copy.seen||row&&["queued","waiting","custody","delivered","quarantined"].includes(row.state)))continue;
           const {person,blocked,revision,writer}=fact;blocks.push({person,blocked,revision,writer});
@@ -2936,7 +2942,7 @@ export class Engine {
         if(last?.id&&(await this.groupRead(checks,"outbox",last.id))?.state==="waiting")continue;
         const marks=[];
         for(const saved of page){
-          const fact=await this.groupRead(checks,"kv",saved.key);if(!fact)continue;
+          const fact=await this.groupRead(checks,"kv",saved.key);if(!fact||!wire.validReminderMark(fact))continue;
           const ck=this.topicMarkCopyKey(current.person,dev.fingerprint,fact),copy=await this.groupRead(checks,"kv",ck),row=copy?.id&&await this.groupRead(checks,"outbox",copy.id);
           if(copy&&!wire.topicMarkNewer(fact,copy)&&!wire.topicMarkNewer(copy,fact)&&(copy.seen||row&&["queued","waiting","custody","delivered","quarantined"].includes(row.state)))continue;
           const {scope,topic,mark,count,at,writer}=fact;marks.push({scope,topic,mark,count,at,writer});
@@ -10536,9 +10542,9 @@ export class Engine {
     const ops = [{ s: "inbox", k: env.id, v: rec }, { s: "lids", k: key, v: { id: env.id, hash: "" } }];
     if (n.sub === wire.SubRetraction) {
       const inbox = await this.store.all("inbox"), outbox = await this.store.all("outbox");
-      const t = inbox.find((m) => m.conv === n.conv && !m.control && !m.aside && m.lid === ref.id && m.fp === ref.fingerprint)
+      const t = inbox.find((m) => m.conv === n.conv && !m.control && !m.aside && m.lid === ref.id && (m.fp || m.claimed_key) === ref.fingerprint)
         || outbox.find((m) => m.conv === n.conv && !m.control && !m.aside && m.lid === ref.id && this.fp === ref.fingerprint);
-      if (t) ops.push(...(await this.dropCached(t, rec, checks)), ...(await this.blankRetracted(t, t.fp ? "inbox" : "outbox", checks)));
+      if (t) ops.push(...(await this.dropCached(t, rec, checks)), ...(await this.blankRetracted(t, t.to ? "outbox" : "inbox", checks)));
     }
     // A device that knows a newer roster than the sender's fan names
     // forwards the control, as history, to the devices the sender missed.
@@ -10553,7 +10559,7 @@ export class Engine {
   // task keeps its body, the admitted execution input, disclosed under
   // Details. Files' cached ciphertext is dropCached's business.
   async blankRetracted(target, store, checks = []) {
-    const key = target.conv ? target.lid : target.id, fp = store === "outbox" ? this.fp : target.fp || this.fp, conv = target.conv || "";
+    const key = target.conv ? target.lid : target.id, fp = store === "outbox" ? this.fp : target.fp || target.claimed_key || this.fp, conv = target.conv || "";
     const reminderOps = await this.reminderRetractionOps(conv, fp, key, checks);
     if (topicRequest(target.kind)) {
       const ops = await this.cancelRequestCopies(conv,{id:key,fingerprint:fp},checks);
@@ -10571,7 +10577,7 @@ export class Engine {
     const blank = async (s, r) => { const now = await this.groupRead(checks, s, r.id); if (!now?.body) return; const value = { ...now, body: "" }; delete value.contribution_review; ops.push({ s, k: r.id, v: value }); };
     for (const { r, s } of rows) {
       const inScope = (r.conv || "") === conv;
-      if (!r.control && !r.aside && inScope && (r.conv ? r.lid === key : r.id === key) && (s === "outbox" ? this.fp : r.fp || this.fp) === fp && r.body) {
+      if (!r.control && !r.aside && inScope && (r.conv ? r.lid === key : r.id === key) && (s === "outbox" ? this.fp : r.fp || r.claimed_key || this.fp) === fp && r.body) {
         await blank(s, r);
       } else if (r.control && r.sub === wire.SubRevision && r.ref && r.ref.id === key && r.ref.fingerprint === fp && inScope && r.body) {
         await blank(s, r); // its revision texts go with it
@@ -11346,7 +11352,7 @@ export class Engine {
   // control_ref index, never reading the whole chat or store.
   async exactShownBody(r) {
     if (!r || r.deleted) return { deleted: true, body: "" };
-    const conv = r.conv || "", fp = r.to ? this.fp : r.fp || this.fp, ref = { id: conv ? r.lid : r.id, fingerprint: fp };
+    const conv = r.conv || "", fp = r.to ? this.fp : r.fp || r.claimed_key || this.fp, ref = { id: conv ? r.lid : r.id, fingerprint: fp };
     const ctls = (await this.targetControls(conv, ref)).filter((c) => c.sub === wire.SubRevision || c.sub === wire.SubRetraction);
     if (!ctls.length) return { deleted: false, body: r.body || "" };
     let view = {};
@@ -11364,7 +11370,7 @@ export class Engine {
   // retraction by its author (that key in a device thread, that key's person
   // in a conversation) names it.
   async retractedExact(r) {
-    const conv = r.conv || "", fp = r.to ? this.fp : r.fp || this.fp, ref = { id: conv ? r.lid : r.id, fingerprint: fp };
+    const conv = r.conv || "", fp = r.to ? this.fp : r.fp || r.claimed_key || this.fp, ref = { id: conv ? r.lid : r.id, fingerprint: fp };
     const ctls = (await this.targetControls(conv, ref)).filter((c) => c.sub === wire.SubRetraction);
     if (!ctls.length) return false;
     if (!conv) return ctls.some((c) => (c.fp || this.fp) === fp);

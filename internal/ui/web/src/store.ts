@@ -119,9 +119,8 @@ export class Store {
   private topicViews?: { source: State["views"]; overview: State["overview"]; previews: State["topicPreviews"]; views: State["views"]; shownOverview: State["overview"] };
   private messageWork = new Map<string, { action: MessageChange["action"]; text?: string; work: Promise<{ note: string }>; early?: { send: string; superseded?: boolean } }>();
   private topicChanges = new Map<string, Promise<{ note: string } | undefined>>();
-  private again = 0; private loadedSeq = 0; // the change seq the overview must reach, and the one it shows
+  private again = 0; private catalogsSeq = 0; private loadedSeq = 0; private loadedHistorySeq = 0; // overview target/shown seqs (full vs history-only)
   changeSeq = 0; // the last change heard of
-  private catalogsAgain = false;
   private recovering = false;
   private refreshed = new Set<string>(); // conversations already asked about this open
   private toastSeq = 0;
@@ -1282,7 +1281,7 @@ export class Store {
     this.stopListen?.();
     this.stopListen = this.host.listen((e: HostEvent) => {
       if (!this.alive) return;
-      if (e.type !== "change") { this.loadedSeq = 0; this.openShown = undefined; this.namesBackoff.clear(); } // a restart counts anew
+      if (e.type !== "change") { this.overviewRequest++; this.loadedSeq = 0; this.loadedHistorySeq = 0; this.openShown = undefined; this.namesBackoff.clear(); } // a restart counts anew
       // The native connection may keep syncing with the screen off. Render one
       // authoritative snapshot on return, not a UI refresh for every carrier.
       if (this.mobileHidden()) {
@@ -1348,24 +1347,25 @@ export class Store {
   // load is that one load under way. The first one (start) also says why it
   // failed; a later failure waits for the next change, or the person.
   private load(first: boolean, catalogs = true, seq = Infinity): Promise<void> {
-    if (!this.refresh && seq <= this.loadedSeq) return Promise.resolve();
+    const covered = catalogs ? this.loadedSeq : Math.max(this.loadedSeq, this.loadedHistorySeq);
+    if (!this.refresh && seq <= covered) return Promise.resolve();
     this.again = Math.max(this.again, seq);
-    this.catalogsAgain ||= catalogs; this.trackSeqAgain ||= catalogs || Number.isFinite(seq);
+    if (catalogs) this.catalogsSeq = Math.max(this.catalogsSeq, seq);
     if (!this.refresh) this.refresh = (async () => {
       try {
-        do {
-          this.again = 0; const refreshCatalogs = this.catalogsAgain, advanceSeq = this.trackSeqAgain;
-          this.catalogsAgain = false; this.trackSeqAgain = false;
-          try { await this.reload(first, refreshCatalogs, advanceSeq); }
+        while (this.alive) {
+          const needCatalogs = this.catalogsSeq > this.loadedSeq, needAny = this.again > Math.max(this.loadedSeq, this.loadedHistorySeq);
+          if (!needCatalogs && !needAny) break;
+          this.again = 0; if (needCatalogs) this.catalogsSeq = 0;
+          try { await this.reload(first, needCatalogs); }
           catch (e) { if (!first) throw e; this.set({ loadError: errorText(e), conn: "lost" }); }
           first = false;
-        } while (this.again > this.loadedSeq && this.alive);
+        }
       } catch { /* the next change, or the person, tries again */ }
       finally { this.refresh = null; }
     })();
     return this.refresh;
   }
-  private trackSeqAgain = false;
 
   // One exact topic action stays busy through its view refresh. Multiple
   // controls cannot enqueue duplicate lifecycle records against a stale view.
@@ -1409,7 +1409,7 @@ export class Store {
     return work;
   }
 
-  private async reload(first: boolean, catalogs = true, advanceSeq = catalogs) {
+  private async reload(first: boolean, catalogs = true) {
     const request = ++this.overviewRequest;
     const o = await this.api.overview();
     if (!this.alive || request !== this.overviewRequest) return false;
@@ -1430,8 +1430,8 @@ export class Store {
     this.pruneGroupDecisions();
     this.pruneDismissals();
     if (o.groups) this.set({ invitations: share(this.state.invitations, o.group_invitations || []) });
-    if (advanceSeq) this.loadedSeq = Math.max(this.loadedSeq, o.seq || 0);
-    if (catalogs) void this.loadAgentNames();
+    this.loadedHistorySeq = Math.max(this.loadedHistorySeq, o.seq || 0);
+    if (catalogs) { this.loadedSeq = Math.max(this.loadedSeq, o.seq || 0); void this.loadAgentNames(); }
     return true;
   }
 
@@ -1843,7 +1843,7 @@ export class Store {
 
   retryMessageLanding(automatic = false): Promise<void> {
     const landing = this.state.messageLanding;
-    if (!landing || !this.alive) return Promise.resolve();
+    if (!landing || !this.alive || automatic && landing.deleted) return Promise.resolve();
     if (this.messageRefresh?.target === landing.target) {
       this.messageRefresh.again = true;
       this.messageRefresh.manual ||= !automatic;
@@ -1890,7 +1890,7 @@ export class Store {
       if (cached) showContext(cached);
       view = refreshedContext && cached ? cached : await this.api.dm(context.conv);
       if (!current()) return;
-      if (view.id === context.conv && deletedIn(view)) throw new Error("That message was deleted.");
+      if (view.id === context.conv && deletedIn(view)) { if (current()) this.set({ messageLanding: { ...this.state.messageLanding!, deleted: true } }); throw new Error("That message was deleted."); }
       if (view.id !== context.conv || (view as T.DMThread).frozen || !contains(view)) { showContext(view); throw new Error("The notified message is not available in this chat. Try again after reconnecting."); }
     } else if (!view) {
       try { const v = await this.api.thread(id); if (v.id === id && contains(v)) { view = v; kind = "thread"; } else if (v.id === id && deletedIn(v)) deletedTarget = true; }
@@ -1912,7 +1912,7 @@ export class Store {
         }
       }
     }
-    if (deletedTarget) { if (current()) this.set({ messageLanding: { ...this.state.messageLanding!, legacyMiss: true } }); throw new Error("That message was deleted."); }
+    if (deletedTarget) { if (current()) this.set({ messageLanding: { ...this.state.messageLanding!, legacyMiss: true, deleted: true } }); throw new Error("That message was deleted."); }
     if (!view) {
       if (current()) this.set({ messageLanding: { ...this.state.messageLanding!, legacyMiss: true } });
       throw new Error("The notified message is not available on this device. Try again after reconnecting.");

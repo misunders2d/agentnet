@@ -321,6 +321,37 @@ func TestHistoryTurnUpkeepCleanSkipInvalidatesOnWrite(t *testing.T) {
 	if !ok || nowVer == ver {
 		t.Fatalf("store.version() did not advance after write: before=%+v after=%+v ok=%v", ver, nowVer, ok)
 	}
+	// A pass that itself observes writes (verBefore != verAfter) must NOT latch
+	// upkeepClean on that pass; only a genuinely unchanged pass may latch clean.
+	a.convWork.mu.Lock()
+	a.convWork.upkeepClean = false
+	a.convWork.mu.Unlock()
+	if _, err := a.SetReminder(a.lastOutboxID(t), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	a.runHistoryUpkeep() // syncReminders writes the carrier -> verAfter != verBefore
+	a.convWork.mu.Lock()
+	latchedOnWrite := a.convWork.upkeepClean
+	a.convWork.mu.Unlock()
+	if latchedOnWrite {
+		t.Fatal("runHistoryUpkeep latched upkeepClean despite store version advancing during pass")
+	}
+	a.runHistoryUpkeep() // now genuinely unchanged -> latches clean
+	a.convWork.mu.Lock()
+	latchedOnIdle := a.convWork.upkeepClean
+	a.convWork.mu.Unlock()
+	if !latchedOnIdle {
+		t.Fatal("runHistoryUpkeep did not latch upkeepClean on subsequent unchanged pass")
+	}
+}
+
+func (a *Agent) lastOutboxID(t *testing.T) string {
+	t.Helper()
+	var id string
+	if err := a.store.db.QueryRow(`SELECT id FROM outbox WHERE sub IS NULL ORDER BY rowid DESC LIMIT 1`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }
 
 // historySweepMemo must reuse entries only while store.version() and recipient

@@ -150,6 +150,42 @@ const alertsBefore=(await a.store.prefix('kv','reminder-alert/')).length;
 a.running=true;await a.reminderWake();
 check((await a.store.get('kv',orphanKey))?.state==='cancelled','reminderWake reconciles orphaned deleted reminder to cancelled');
 check((await a.store.prefix('kv','reminder-alert/')).length===alertsBefore,'orphaned deleted reminder never writes an alert');
+// Imported group history (fp:"" + claimed_key) reminder must cancel and never alert via both blankRetracted and reminderWake.
+const gConv='a'.repeat(64),gId=wire.newID(),gLid=wire.newID(),gRetId=wire.newID();
+const gMsg={v:wire.Version2,id:gId,lid:gLid,conv:gConv,from:b.address,fp:'',claimed_key:b.fp,kind:'message',body:'Group history msg',history:true,replica:true,read:true,at:Date.now()};
+await a.store.write([{s:'inbox',k:gId,v:gMsg}]);
+const gMarkKey=a.reminderMarkKey(a.me.person,{conv:gConv,fingerprint:b.fp,lid:gLid});
+const gMark={key:gMarkKey,person:a.me.person,conv:gConv,fingerprint:b.fp,lid:gLid,due:Math.floor(Date.now()/1000)-60,state:'pending',revision:Date.now(),writer:a.fp};
+await a.store.write([{s:'kv',k:gMarkKey,v:gMark}]);
+const gBlankOps=await a.blankRetracted(gMsg,'inbox',[]);
+await a.store.write(gBlankOps);
+check((await a.store.get('kv',gMarkKey))?.state==='cancelled','blankRetracted cancels imported group history (fp:"", claimed_key) reminder');
+// Re-stage overdue pending mark with retraction control stored; reminderWake must also cancel without alerting.
+await a.store.write([
+ {s:'inbox',k:gRetId,v:{v:wire.Version3,id:gRetId,conv:gConv,from:b.address,fp:b.fp,person:b.me.person,control:true,kind:'message',sub:wire.SubRetraction,ref:{id:gLid,fingerprint:b.fp},body:'{}',at:Date.now()}},
+ {s:'kv',k:gMarkKey,v:{...gMark,revision:gMark.revision+100}},
+]);
+const gAlertsBefore=(await a.store.prefix('kv','reminder-alert/')).length;
+await a.reminderWake();
+check((await a.store.get('kv',gMarkKey))?.state==='cancelled','reminderWake cancels imported group history (fp:"", claimed_key) reminder');
+check((await a.store.prefix('kv','reminder-alert/')).length===gAlertsBefore,'imported group history deleted reminder never fires an alert');
+// Revision at Number.MAX_SAFE_INTEGER must never write unsafe 9007199254740992 or block unrelated reminder sync.
+const maxId=wire.newID(),maxRetId=wire.newID(),maxOrig={v:1,id:maxId,from:b.address,fp:b.fp,kind:'message',body:'Max rev msg',read:false,at:Date.now()};
+await a.store.write([
+ {s:'inbox',k:maxId,v:maxOrig},
+ {s:'inbox',k:maxRetId,v:{v:wire.Version3,id:maxRetId,from:b.address,fp:b.fp,control:true,kind:'message',sub:wire.SubRetraction,ref:{id:maxId,fingerprint:b.fp},body:'{}',at:Date.now()}},
+]);
+const maxKey=a.reminderMarkKey(a.me.person,{conv:'',fingerprint:b.fp,lid:maxId});
+await a.store.write([{s:'kv',k:maxKey,v:{key:maxKey,person:a.me.person,conv:'',fingerprint:b.fp,lid:maxId,due:Math.floor(Date.now()/1000)-60,state:'pending',revision:Number.MAX_SAFE_INTEGER,writer:a.fp}}]);
+await a.reminderWake();
+const maxAfter=await a.store.get('kv',maxKey);
+check(Number.isSafeInteger(maxAfter.revision),'MAX_SAFE_INTEGER reminder never overflows into unsafe revision');
+check(!(await pending(a)).some(r=>r.message===maxId),'MAX_SAFE_INTEGER deleted reminder stays hidden from pending');
+const syncOkId=wire.newID();
+for(const e of [a,p])await e.store.write([{s:'inbox',k:syncOkId,v:{v:1,id:syncOkId,from:b.address,fp:b.fp,kind:'message',body:'Unrelated still syncs',read:false,at:Date.now()}}]);
+await a.api('/api/remind',{id:syncOkId,due:Math.floor(Date.now()/1000)+3600});
+await settle(a);await deliver(a,p);
+check((await pending(p)).some(r=>r.message===syncOkId),'unrelated reminder still syncs alongside MAX_SAFE_INTEGER record');
 for(const e of engines)e.stop();
 if(typeof window!=='undefined'){reopenedStore.close();for(const e of engines){e.store.close();await new Promise((resolve,reject)=>{const req=indexedDB.deleteDatabase(e.fixtureStoreName);req.onsuccess=resolve;req.onerror=()=>reject(req.error);});}window.reminderSyncResult={ok:true,checks};}
 console.log('remindersync Engine checks: '+checks+' PASS');

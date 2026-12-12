@@ -425,14 +425,24 @@ func (a *Agent) remindLoop(ctx context.Context) {
 // content-free notification. It returns the next time a reminder comes due
 // (zero: none).
 func (a *Agent) remindDue(now time.Time) (time.Time, error) {
-	if err := a.reconcileReminders(); err != nil {
-		return time.Time{}, err
-	}
 	tx, err := a.store.db.Begin()
 	if err != nil {
 		return time.Time{}, err
 	}
 	defer tx.Rollback()
+	owner, err := a.ownTopicWriter(tx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	var reconciled bool
+	if owner == "" {
+		reconciled, err = cancelRetractedPendingReminders(tx, a.Self().Fingerprint())
+	} else {
+		reconciled, err = captureReminders(tx, owner, a.Self().Fingerprint())
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
 	rows, err := tx.Query(`SELECT message, coalesce(conv, ''), rev FROM reminders WHERE state = ? AND due_at <= ? AND notified_rev < rev
 		ORDER BY due_at, message`, ReminderPending, now.Unix())
 	if err != nil {
@@ -462,10 +472,15 @@ func (a *Agent) remindDue(now time.Time) (time.Time, error) {
 	if err := tx.QueryRow(`SELECT min(due_at) FROM reminders WHERE state = ? AND notified_rev < rev`, ReminderPending).Scan(&next); err != nil {
 		return time.Time{}, err
 	}
-	if len(dues) > 0 {
+	if len(dues) > 0 || reconciled {
 		if err := a.store.done(tx.Commit()); err != nil {
 			return time.Time{}, err
 		}
+		if reconciled && owner != "" {
+			a.topicTitlesChanged()
+		}
+	}
+	if len(dues) > 0 {
 		title, body := "Reminder", "A reminder is due"
 		if len(dues) > 1 {
 			title, body = "Reminders", "Reminders are due"

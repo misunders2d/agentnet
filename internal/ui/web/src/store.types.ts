@@ -62,6 +62,7 @@ export interface MessageLanding {
   busy: boolean;
   error: string;
   legacyMiss?: boolean; // automatic retries check only the exact thread or a cached conversation
+  deleted?: boolean; // target was confirmed deleted; automatic pushes never overwrite this notice
 }
 
 export type Tab = "chats" | "agents" | "oks" | "outbox" | "settings";

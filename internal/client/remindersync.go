@@ -396,6 +396,11 @@ func (a *Agent) admitReminderSync(ctx context.Context, env envelope.Envelope, in
 	if _, err = projectReminders(tx, r.Person, a.Self().Fingerprint()); err != nil {
 		return err
 	}
+	// Cancel any newly projected pending reminder targeting an already-retracted
+	// message atomically before commit so it never fires or resurrects (MEL-927).
+	if _, err = captureReminders(tx, r.Person, a.Self().Fingerprint()); err != nil {
+		return err
+	}
 	if held {
 		if _, err = tx.Exec(`DELETE FROM quarantine WHERE id=?`, env.ID); err != nil {
 			return err

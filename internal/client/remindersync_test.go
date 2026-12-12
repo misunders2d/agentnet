@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"fmt"
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
 	"slices"
@@ -419,5 +420,46 @@ func TestRetractionCancelsReminderAcrossDevices(t *testing.T) {
 	}
 	if rows, err := w.alice.Reminders(false); err != nil || len(rows) != 0 {
 		t.Fatalf("orphaned deleted reminder stayed pending: %+v %v", rows, err)
+	}
+
+	// 4. Incoming reminder-sync carrying a newer overdue pending mark for an
+	// already-retracted message must be cancelled atomically before projection
+	// and never fire a notification.
+	me, ok, err := w.alice.store.selfPerson(w.alice.Address)
+	if err != nil || !ok {
+		t.Fatalf("selfPerson: %v %v", ok, err)
+	}
+	var curRev int64
+	_ = w.alice.store.db.QueryRow(`SELECT coalesce(max(revision),0) FROM reminder_marks WHERE conv=? AND lid=?`, conv, sent.LID).Scan(&curRev)
+	incoming := protocol.ReminderSync{
+		V:      1,
+		Person: me.info.Person,
+		Roster: me.roster.Hash(),
+		Reminders: []protocol.ReminderMark{{
+			Conv:        conv,
+			Fingerprint: w.alice.Self().Fingerprint(),
+			LID:         sent.LID,
+			Due:         orphanDue,
+			State:       ReminderPending,
+			Revision:    curRev + 1000,
+			Writer:      phone.Self().Fingerprint(),
+		}},
+	}
+	raw, _ := json.Marshal(incoming)
+	env := envelope.Envelope{V: envelope.Version2, ID: protocol.NewID(), From: phone.Address, To: w.alice.Address, Kind: envelope.KindMessage}
+	in := envelope.Inner{V: envelope.Version2, ID: env.ID, From: phone.Address, To: w.alice.Address, Kind: envelope.KindMessage, Sub: envelope.SubReminderSync, Replica: true, Body: string(raw)}
+	if err := w.alice.admitReminderSync(tctx(t), env, in, phone.Self(), false, func(reason, detail string) error {
+		return fmt.Errorf("held %s: %s", reason, detail)
+	}); err != nil {
+		t.Fatalf("admitReminderSync on retracted target: %v", err)
+	}
+	if rows, err := w.alice.Reminders(false); err != nil || len(rows) != 0 {
+		t.Fatalf("incoming overdue mark resurrected deleted reminder: %+v %v", rows, err)
+	}
+	if _, err := w.alice.remindDue(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if nAlice.count() != 0 {
+		t.Fatalf("resurrected deleted reminder fired notification: %d", nAlice.count())
 	}
 }

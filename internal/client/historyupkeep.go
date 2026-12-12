@@ -129,7 +129,7 @@ func (a *Agent) runHistoryUpkeep() bool {
 	}
 	verAfter, afterOK := a.store.version()
 	w.mu.Lock()
-	if !anyMore && !anyErr && afterOK {
+	if !anyMore && !anyErr && verOK && afterOK && verBefore == verAfter {
 		w.upkeepClean, w.upkeepVersion = true, verAfter
 	} else {
 		w.upkeepClean = false
@@ -155,7 +155,7 @@ func (a *Agent) runDirectHistoryUpkeep() bool {
 	}
 	verAfter, afterOK := a.store.version()
 	w.mu.Lock()
-	if !direct && err == nil && afterOK && w.historyDeferred != nil {
+	if !direct && err == nil && verOK && afterOK && verBefore == verAfter && w.historyDeferred != nil {
 		w.directClean, w.directVersion = true, verAfter
 	} else {
 		w.directClean = false

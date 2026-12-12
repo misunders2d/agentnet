@@ -132,10 +132,58 @@ async function world(scope){
  seq = 102; fn({ type: 'change', seq: 102, keys: ['*'] }); await pause(60);
  assert.equal(localAgents, 1, 'ordinary change refreshes local agents');
  assert.equal(remoteAgents, 0, 'failed remote catalog lookup is backed off on next change');
+ // MEL-928: history-only snapshot returning a higher seq must NOT swallow a subsequent ordinary '*' change at that seq.
+ overview = 0; localAgents = 0;
+ const contentBefore = store.state.contentRevision;
+ seq = 104; fn({ type: 'change', seq: 103, keys: ['h'] }); await pause(60);
+ assert.equal(overview, 1, 'h=103 fetches overview returning snapshot seq=104');
+ assert.equal(localAgents, 0, 'h=103 skips catalog refresh');
+ assert.equal(store.state.contentRevision, contentBefore, 'h=103 does not bump contentRevision');
+ overview = 0; fn({ type: 'change', seq: 104, keys: ['*'] }); await pause(60);
+ assert.equal(overview, 1, '*=104 still refreshes overview after h=103 returned seq=104');
+ assert.equal(localAgents, 1, '*=104 refreshes catalogs');
+ assert.equal(store.state.contentRevision, contentBefore + 1, '*=104 bumps contentRevision');
  // MEL-927: landing on a deleted message shows an explicit deleted notice, not a reconnect error.
  await store.openMessage(deletedId, { conv: dmId });
  await pause(60);
  assert.equal(store.state.messageLanding?.error, 'That message was deleted.', 'deleted reminder landing explains deletion');
+ // Opening a deleted DM message without context.conv must keep the deleted notice across ordinary pushes.
+ await store.openMessage(deletedId);
+ await pause(60);
+ assert.equal(store.state.messageLanding?.error, 'That message was deleted.', 'legacy deleted DM landing explains deletion');
+ seq = 105; fn({ type: 'change', seq: 105, keys: ['*'] }); await pause(60);
+ assert.equal(store.state.messageLanding?.error, 'That message was deleted.', 'ordinary push does not revert deleted notice to reconnect error');
+ store.stop();
+}
+// MEL-928: delayed pre-restart overview(101) resolving after restart must never freeze post-restart seq=1/2 updates.
+{
+ let fn, seq = 100, overviewCalls = 0, releaseStale;
+ const host = {
+  platform: 'daemon', workspace: { id: Math.random() + '' },
+  listen: f => { fn = f; return () => {}; },
+  api: async path => {
+   if (path.startsWith('/api/overview')) {
+    const call = ++overviewCalls;
+    if (call === 2) {
+     await new Promise(r => { releaseStale = r; });
+     return { seq: 101, version: 'fixture', me, groups: true, dms: [], threads: [], people: [] };
+    }
+    return { seq, version: 'fixture', me, groups: true, dms: [], threads: [], people: [] };
+   }
+   if (path.startsWith('/api/agents')) return { agents: [] };
+   return {};
+  },
+ };
+ const store = new Store(host);
+ await store.start(); await pause(40);
+ seq = 101; fn({ type: 'change', seq: 101, keys: ['*'] }); await pause(30);
+ assert.equal(typeof releaseStale, 'function', 'stale overview request is in flight');
+ seq = 1; fn({ type: 'restart' });
+ releaseStale();
+ await pause(1200);
+ const before = overviewCalls;
+ seq = 2; fn({ type: 'change', seq: 2, keys: ['*'] }); await pause(60);
+ assert.ok(overviewCalls > before, 'post-restart seq=2 triggers overview refresh even after delayed pre-restart seq=101');
  store.stop();
 }
 console.log('scoped change events read again only the views they touch PASS');
