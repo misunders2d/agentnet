@@ -44,9 +44,9 @@ run_partition() {
 			if (ui && n==3) {
 				if ($0=="TestMEL736OneBrowserParity") part=0
 				if ($0=="TestMEL736OneRendered") part=0
-				if ($0=="TestBrowserEngineBacklogCatchUp") part=2
-				if ($0=="TestTwoOrdinaryPeopleLinkedStateJourney") part=2
-				if ($0=="TestBrowserAssistantReactionsMatchGo") part=2
+				if ($0=="TestBrowserEngineBacklogCatchUp") part=1
+				if ($0=="TestTwoOrdinaryPeopleLinkedStateJourney") part=1
+				if ($0=="TestBrowserAssistantReactionsMatchGo") part=1
 				if ($0=="TestLiveUnreadProvider") part=0
 				if ($0=="TestLiveUnreadHistoryScale") part=0
 				if ($0=="TestLiveIdentity") part=0
