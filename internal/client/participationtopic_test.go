@@ -186,11 +186,27 @@ func TestParticipationTopicScopeHumanGuestAndOldPeer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signCapsAfter(t, guest, without(ownCaps, protocol.CapTopicParticipation))
-	if _, err = w.alice.InviteHumanInScope(tctx(t), conv, guest.Address, []string{selected.LID}, "", &topic); err == nil {
-		t.Fatal("old reader received scoped invitation")
+	// The signed update reaches Alice through the members push. A completed
+	// publication alone says nothing about the profile Alice currently sees.
+	signAndObserve := func(caps []string, readsTopic bool) {
+		t.Helper()
+		signCapsAfter(t, guest, caps)
+		key := guest.Self()
+		eventually(t, "Alice sees the guest's signed topic capability change", func() bool {
+			seen, err := w.alice.peerProfile(tctx(t), key.Address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return seen.Advertised(key.Address, key.SignKey) &&
+				seen.Supports(key.Address, key.SignKey, protocol.CapTopicParticipation) == readsTopic
+		})
 	}
-	signCapsAfter(t, guest, ownCaps)
+	signAndObserve(without(ownCaps, protocol.CapTopicParticipation), false)
+	var update *NeedsUpdateError
+	if _, err = w.alice.InviteHumanInScope(tctx(t), conv, guest.Address, []string{selected.LID}, "", &topic); !errors.As(err, &update) || update.Address != guest.Address || update.Cap != protocol.CapTopicParticipation {
+		t.Fatalf("expected refusal for missing topic support, got %v", err)
+	}
+	signAndObserve(ownCaps, true)
 	p, err := w.alice.InviteHumanInScope(tctx(t), conv, guest.Address, []string{selected.LID}, "", &topic)
 	if err != nil {
 		t.Fatal(err)
