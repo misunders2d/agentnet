@@ -721,6 +721,593 @@ export async function runEditAttachmentsReviewChecks() {
       "device thread late retraction during arrayBuffer must fail",
     );
   }
+
+  // ---- 6. Local erasure denial (ordinary & retained unfinished work: before call, during staging, racing commit) ----
+  {
+    const w = await makeGroupWorld();
+    const { alice, bob, conv } = w;
+    const revCount = async () => (await alice.store.all("outbox")).filter((r) => r.sub === wire.SubRevision).length;
+
+    // 6a. Ordinary DM message erased locally BEFORE edit call: must deny before reading files, zero writes/posts.
+    const sent = await alice.api("/api/dm/send", {
+      conv, body: "to be erased", files: [staged("orig.txt", "orig-data")],
+    });
+    await w.drain(bob);
+    const dmRow = (await alice.api("/api/dm?id=" + conv)).messages.find((m) => m.lid === sent.lid);
+    await alice.deleteConversation({ conv });
+    const outBefore6a = await revCount();
+    const postsBefore6a = w.posts.length;
+    let readCalled6a = false;
+    await assert.rejects(
+      () => alice.api("/api/message/edit", {
+        conv, id: dmRow.id, dir: "out", text: "edit erased ordinary",
+        files: [{
+          file: {
+            name: "blocked.txt",
+            size: 5,
+            arrayBuffer: async () => { readCalled6a = true; return enc.encode("12345").buffer; },
+          },
+        }],
+      }),
+      /deleted here/,
+      "edit on locally erased ordinary message must fail before file read",
+    );
+    assert.equal(readCalled6a, false, "pre-erased edit must not even read staged file bytes");
+    assert.equal(await revCount(), outBefore6a, "pre-erased edit writes zero revision outbox rows");
+    assert.equal(w.posts.length, postsBefore6a, "pre-erased edit sends zero relay posts");
+
+    // 6b. Retained unfinished work (question in state custody — eraseOps keeps body intact, only writes erased tombstone):
+    // Test BEFORE call, DURING async file staging, and RACING commitControls atomic write.
+    const makeRetainedQ = async (label) => {
+      const qRow = {
+        id: wire.newID(), v: 2, conv, lid: wire.newID(), from: alice.address, to: bob.address,
+        fp: alice.fp, kind: "question", body: label, at: Date.now(), state: "queued",
+        attachments: [], envelope: "{}",
+      };
+      await alice.store.write([{ s: "outbox", k: qRow.id, v: qRow }]);
+      return qRow;
+    };
+
+    // 6b-i. Retained unfinished work erased BEFORE call
+    const q1 = await makeRetainedQ("retained q1");
+    await alice.deleteConversation({ conv });
+    assert.equal((await alice.store.get("outbox", q1.id)).body, "retained q1", "unfinished work retains body after local erase");
+    const q1Bytes = enc.encode("q1-erased-before");
+    const q1Sha = wire.hex(await wire.sha256(q1Bytes));
+    const outBeforeQ1 = await revCount(), postsBeforeQ1 = w.posts.length;
+    await assert.rejects(
+      () => alice.api("/api/message/edit", {
+        conv, id: q1.id, dir: "out", text: "stale edit q1",
+        files: [{ file: staged("q1.txt", "q1-erased-before") }],
+      }),
+      /deleted here/,
+      "erased retained unfinished work must deny edit before call",
+    );
+    assert.equal(await revCount(), outBeforeQ1);
+    assert.equal(await alice.store.get("files", "kept/" + q1Sha), undefined);
+    assert.equal(w.posts.length, postsBeforeQ1);
+
+    // 6b-ii. Retained unfinished work erased DURING async file staging (arrayBuffer)
+    const q2 = await makeRetainedQ("retained q2");
+    const q2Bytes = enc.encode("q2-erased-staging");
+    const q2Sha = wire.hex(await wire.sha256(q2Bytes));
+    const outBeforeQ2 = await revCount(), postsBeforeQ2 = w.posts.length;
+    await assert.rejects(
+      () => alice.api("/api/message/edit", {
+        conv, id: q2.id, dir: "out", text: "stale edit q2",
+        files: [{
+          file: {
+            name: "q2.txt",
+            size: q2Bytes.length,
+            arrayBuffer: async () => {
+              await alice.deleteConversation({ conv });
+              return q2Bytes.buffer.slice(0);
+            },
+          },
+        }],
+      }),
+      /deleted here/,
+      "erased retained unfinished work during async staging must deny edit",
+    );
+    assert.equal(await revCount(), outBeforeQ2, "staging-erased edit writes zero revision rows");
+    assert.equal(await alice.store.get("files", "kept/" + q2Sha), undefined, "staging-erased edit keeps zero files");
+    assert.equal(w.posts.length, postsBeforeQ2, "staging-erased edit sends zero posts");
+    assert.equal((await alice.store.get("outbox", q2.id)).body, "retained q2");
+
+    // 6b-iii. Retained unfinished work erased RACING actual commitControls atomic store.write
+    const q3 = await makeRetainedQ("retained q3");
+    const q3Bytes = enc.encode("q3-erased-commit");
+    const q3Sha = wire.hex(await wire.sha256(q3Bytes));
+    const origWrite6 = alice.store.write.bind(alice.store);
+    let injectedErase = false;
+    alice.store.write = async (ops, checks) => {
+      if (!injectedErase && ops.some((o) => o.s === "outbox" && o.v?.sub === wire.SubRevision && o.v.ref?.id === q3.lid)) {
+        injectedErase = true;
+        alice.store.write = origWrite6;
+        await alice.deleteConversation({ conv });
+      }
+      return origWrite6(ops, checks);
+    };
+    const outBeforeQ3 = await revCount(), postsBeforeQ3 = w.posts.length;
+    await assert.rejects(
+      () => alice.api("/api/message/edit", {
+        conv, id: q3.id, dir: "out", text: "stale edit q3",
+        files: [{ file: staged("q3.txt", "q3-erased-commit") }],
+      }),
+      /deleted here/,
+      "erased retained unfinished work racing commitControls must deny edit atomically",
+    );
+    assert.equal(injectedErase, true);
+    assert.equal(await revCount(), outBeforeQ3, "commit-erased edit writes zero revision rows");
+    assert.equal(await alice.store.get("files", "kept/" + q3Sha), undefined, "commit-erased edit keeps zero files");
+    assert.equal(w.posts.length, postsBeforeQ3, "commit-erased edit sends zero posts");
+    assert.equal((await alice.store.get("outbox", q3.id)).body, "retained q3");
+
+    // 6c. Device thread retained unfinished work erased during staging AND racing commit
+    const devQ = {
+      id: wire.newID(), v: wire.Version, to: bob.address, fp: bob.fp,
+      kind: "question", body: "direct retained q", at: Date.now(), state: "queued",
+      attachments: [], envelope: "{}",
+    };
+    await alice.store.write([{ s: "outbox", k: devQ.id, v: devQ }]);
+    const devQBytes = enc.encode("devq-erased");
+    const devQSha = wire.hex(await wire.sha256(devQBytes));
+    const outBeforeDevQ = await revCount();
+    await assert.rejects(
+      () => alice.api("/api/message/edit", {
+        id: devQ.id, dir: "out", text: "edit erased direct q",
+        files: [{
+          file: {
+            name: "devq.txt",
+            size: devQBytes.length,
+            arrayBuffer: async () => {
+              await alice.deleteThread(bob.address, devQ.id);
+              return devQBytes.buffer.slice(0);
+            },
+          },
+        }],
+      }),
+      /deleted here/,
+      "device thread retained work erased during staging must deny edit",
+    );
+    assert.equal(await revCount(), outBeforeDevQ);
+    assert.equal(await alice.store.get("files", "kept/" + devQSha), undefined);
+  }
+
+  // ---- 7. effectiveAttachmentsFor fails closed on missing/unresolved author identity when file revisions exist ----
+  {
+    const w = await makeGroupWorld();
+    const { alice, bob, conv } = w;
+
+    // 7a. Conversation message with matching file revision, then author person record becomes unresolved
+    await alice.api("/api/dm/send", { conv, body: "seed" });
+    await w.drain(bob);
+    const sent = await bob.api("/api/dm/send", {
+      conv, body: "bob with secret file", files: [staged("orig-secret.txt", "RAW-ORIG-SECRET")],
+    });
+    await w.drain(alice);
+    const dmBob = (await bob.api("/api/dm?id=" + conv)).messages.find((m) => m.lid === sent.lid);
+    await bob.api("/api/message/edit", {
+      conv, id: dmBob.id, dir: "out", text: "file removed", base_rev: 0, files: [],
+    });
+    await w.drain(alice);
+
+    const inboxRow = (await alice.store.all("inbox")).find((r) => r.conv === conv && r.lid === sent.lid && !r.control);
+    assert.ok(inboxRow && inboxRow.attachments?.length === 1);
+
+    // Drop Bob's person record so personOfFp(bob.fp) resolves to ""
+    const savedBobPerson = await alice.store.get("persons", bob.me.person);
+    await alice.store.write([{ s: "persons", k: bob.me.person, v: undefined }]);
+
+    const effUnresolved = await alice.effectiveAttachmentsFor(inboxRow, false);
+    assert.deepEqual(effUnresolved, [], "unresolved author with matching file revision must fail closed, never return raw originals");
+    await assert.rejects(
+      () => alice.api("/api/file?id=" + inboxRow.id + "&i=0&dir=in"),
+      /no such file/,
+      "openFile refuses raw original when author identity is unresolved and file revision exists",
+    );
+    await assert.rejects(
+      () => alice.requestFile(inboxRow.id, 0),
+      /no such file/,
+      "requestFile refuses raw original when author identity is unresolved and file revision exists",
+    );
+
+    // Restore Bob's person record; verify normal legacy text-only revision (no files field) still returns original when unresolved
+    await alice.store.write([{ s: "persons", k: bob.me.person, v: savedBobPerson }]);
+    const sentLeg = await bob.api("/api/dm/send", {
+      conv, body: "legacy text edit only", files: [staged("keep-leg.txt", "LEGACY-ORIG")],
+    });
+    await w.drain(alice);
+    const dmBobLeg = (await bob.api("/api/dm?id=" + conv)).messages.find((m) => m.lid === sentLeg.lid);
+    await bob.api("/api/message/edit", { conv, id: dmBobLeg.id, dir: "out", text: "text only ctl3", base_rev: 0 });
+    await w.drain(alice);
+    const inboxLeg = (await alice.store.all("inbox")).find((r) => r.conv === conv && r.lid === sentLeg.lid && !r.control);
+    await alice.store.write([{ s: "persons", k: bob.me.person, v: undefined }]);
+    const effLegacyOnly = await alice.effectiveAttachmentsFor(inboxLeg, false);
+    assert.equal(effLegacyOnly.length, 1, "legacy text-only revision without files field keeps original attachment");
+    await alice.store.write([{ s: "persons", k: bob.me.person, v: savedBobPerson }]);
+
+    // 7b. Missing fp and claimed_key on inbox row when a matching file revision exists: must NOT fall back to this.fp or raw originals
+    const missingFpId = wire.newID();
+    const missingFpLid = wire.newID();
+    const missingFpRow = {
+      id: missingFpId, v: 2, conv, lid: missingFpLid, from: bob.address, fp: "", claimed_key: "",
+      kind: "message", body: "missing fp", at: Date.now(), read: true,
+      attachments: [{ name: "leak.txt", size: 4, sha256: "b".repeat(64) }],
+    };
+    const revForMissing = {
+      id: wire.newID(), v: 3, control: true, conv, lid: wire.newID(), from: bob.address, fp: bob.fp, person: bob.me.person,
+      kind: "message", sub: wire.SubRevision, body: JSON.stringify({ rev: 1, text: "wiped", files: [] }),
+      ref: { id: missingFpLid, fingerprint: bob.fp }, at: Date.now(), read: true,
+    };
+    await alice.store.write([
+      { s: "inbox", k: missingFpRow.id, v: missingFpRow },
+      { s: "inbox", k: revForMissing.id, v: revForMissing },
+    ]);
+    assert.deepEqual(
+      await alice.effectiveAttachmentsFor(missingFpRow, false),
+      [],
+      "missing fp/claimed_key with matching file revision must fail closed",
+    );
+    await assert.rejects(() => alice.api("/api/file?id=" + missingFpRow.id + "&i=0&dir=in"), /no such file/);
+  }
+
+  // ---- 8. DM & Group postStored pre-upload delivery gates for roster removal / deleted account / multi-blob races ----
+  {
+    const w = await makeGroupWorld();
+    const { alice, bob, joinGroup } = w;
+    const bobPhone = await w.sibling(bob, "bob/phone", true);
+    bobPhone.realm = bob.realm;
+    bobPhone.fetch = bob.fetch;
+    await w.caps(bobPhone, fullCaps);
+    await w.caps(bob, fullCaps);
+    const alicePhone = await w.sibling(alice, "alice/phone", true);
+    alicePhone.realm = alice.realm;
+    alicePhone.fetch = alice.fetch;
+    await w.caps(alicePhone, fullCaps);
+    await w.caps(alice, fullCaps);
+    await alicePhone.store.write([{ s: "convs", k: w.conv, v: await alice.store.get("convs", w.conv) }]);
+
+    // Refresh Alice's view of Bob so Alice knows bob/desk + bob/phone
+    await alice.refreshPerson(await alice.store.get("persons", bob.me.person));
+    await bob.refreshPerson(await bob.store.get("persons", alice.me.person));
+
+    // Helper: publish a real signed nextRoster step removing targetAddr from owner's chain on the relay
+    // without touching viewer's local store (simulating stale local roster before postStored retry!).
+    const extraChainSteps = new Map();
+    const origAliceFetch = alice.fetch;
+    alice.fetch = async (url, o) => {
+      const p = new URL(url).pathname;
+      if (p.startsWith("/v1/persons/") && p.endsWith("/chain")) {
+        const pid = p.slice(12, -6), after = Number(new URL(url).searchParams.get("after"));
+        const baseRes = await origAliceFetch(url, o);
+        const body = await baseRes.json();
+        const extra = (extraChainSteps.get(pid) || []).filter((r) => r.seq > after);
+        return new Response(JSON.stringify({ records: [...body.records, ...extra], more: false }));
+      }
+      return origAliceFetch(url, o);
+    };
+    const removeDeviceOnRelay = async (owner, keepDevices) => {
+      const keepHumans = (await wire.rosterHumans(owner.roster)).filter((fp) => keepDevices.some((d) => d.fp === fp));
+      const next = await wire.nextRoster(owner.keys, owner.address, owner.roster, keepDevices.map((d) => d.pub), null, owner.roster.label, keepHumans);
+      await wire.verifyNext(next, owner.roster);
+      const raw = JSON.parse(wire.rosterJSON(next));
+      const list = extraChainSteps.get(owner.me.person) || [];
+      list.push(raw);
+      extraChainSteps.set(owner.me.person, list);
+      owner.roster = next;
+      return next;
+    };
+
+    // 8a. DM: Alice edits with file while offline -> copies queued for bob/desk, bob/phone, alice/phone.
+    // Bob removes bob/phone on relay chain AFTER staging and BEFORE retry (Alice local store still stale!).
+    const mDM = await alice.api("/api/dm/send", { conv: w.conv, body: "dm roster gate" });
+    await w.drain(bob); await w.drain(bobPhone); await w.drain(alicePhone);
+    const dmMsg = (await alice.api("/api/dm?id=" + w.conv)).messages.find((m) => m.lid === mDM.lid);
+
+    await alice.api("/api/message/edit", {
+      conv: w.conv, id: dmMsg.id, dir: "out", text: "dm file secret", base_rev: 0,
+      files: [{ file: staged("dm-secret.txt", "DM-ONLY-CURRENT-DEVICES") }],
+    });
+    const dmRevRows = (await alice.store.all("outbox")).filter((r) => r.conv === w.conv && r.sub === wire.SubRevision && r.ref?.id === mDM.lid);
+    const bobDeskCopy = dmRevRows.find((r) => r.to === bob.address);
+    const bobPhoneCopy = dmRevRows.find((r) => r.to === bobPhone.address);
+    const alicePhoneCopy = dmRevRows.find((r) => r.to === alicePhone.address);
+    assert.ok(bobDeskCopy && bobPhoneCopy && alicePhoneCopy, "all 3 devices initially queued");
+
+    // Remove bob/phone on relay chain (Alice local persons[bob] still includes bob/phone!)
+    await removeDeviceOnRelay(bob, [bob]);
+    assert.ok((await alice.store.get("persons", bob.me.person)).devices.some((d) => d.address === bobPhone.address), "Alice local persons[bob] is still stale before retry");
+
+    const blobsBeforeBobPhone = w.blobs.size;
+    const postsBeforeBobPhone = w.posts.length;
+    await alice.post(bobPhoneCopy);
+    assert.equal(w.blobs.size, blobsBeforeBobPhone, "postStored pre-upload gate refreshes DM roster and uploads ZERO blobs to removed bob/phone");
+    assert.equal(w.posts.length, postsBeforeBobPhone, "postStored sends ZERO messages to removed bob/phone");
+    assert.equal((await alice.store.get("outbox", bobPhoneCopy.id)).state, "queued");
+
+    // bob/desk (still current) uploads and delivers cleanly
+    await alice.post(bobDeskCopy);
+    await w.drain(bob);
+    assert.equal((await alice.store.get("outbox", bobDeskCopy.id)).state, "custody");
+    const bobView = (await bob.api("/api/dm?id=" + w.conv)).messages.find((m) => m.lid === mDM.lid);
+    assert.equal(dec.decode((await bob.api("/api/file?id=" + bobView.id + "&i=0&dir=in")).bytes), "DM-ONLY-CURRENT-DEVICES");
+
+    // 8b. DM: own sibling alice/phone removed from own roster AFTER staging and BEFORE retry -> ZERO blobs
+    await removeDeviceOnRelay(alice, [alice]);
+    const blobsBeforeAlicePhone = w.blobs.size;
+    const postsBeforeAlicePhone = w.posts.length;
+    await alice.post(alicePhoneCopy);
+    assert.equal(w.blobs.size, blobsBeforeAlicePhone, "postStored uploads ZERO blobs to removed own device alice/phone");
+    assert.equal(w.posts.length, postsBeforeAlicePhone, "postStored sends ZERO messages to removed own device alice/phone");
+    assert.equal((await alice.store.get("outbox", alicePhoneCopy.id)).state, "queued");
+
+    // 8c. DM: deleted-account/ set AFTER staging and BEFORE retry -> ZERO blobs uploaded
+    await alice.api("/api/message/edit", {
+      conv: w.conv, id: dmMsg.id, dir: "out", text: "dm before delete-account", base_rev: 1,
+      files: [{ file: staged("del-acct.txt", "NO-UPLOAD-AFTER-DELETE") }],
+    });
+    const delAcctCopy = (await alice.store.all("outbox")).find((r) => r.conv === w.conv && r.sub === wire.SubRevision && r.ref?.id === mDM.lid && r.to === bob.address && JSON.parse(r.body).rev === 2);
+    assert.ok(delAcctCopy);
+    await alice.store.write([{ s: "kv", k: "deleted-account/" + bob.me.person, v: { deleted: true } }]);
+    const blobsBeforeDelAcct = w.blobs.size;
+    const postsBeforeDelAcct = w.posts.length;
+    await alice.post(delAcctCopy);
+    assert.equal(w.blobs.size, blobsBeforeDelAcct, "deleted-account after staging uploads ZERO blobs on retry");
+    assert.equal(w.posts.length, postsBeforeDelAcct, "deleted-account after staging sends ZERO posts on retry");
+    assert.equal((await alice.store.get("outbox", delAcctCopy.id)).state, "queued");
+    await alice.store.write([{ s: "kv", k: "deleted-account/" + bob.me.person, v: undefined }]);
+
+    // 8d. Multi-blob DM race: recipient removed from roster BETWEEN blob 1 and blob 2 -> blob 2 NEVER uploaded!
+    {
+      const w4 = await makeGroupWorld();
+      const { alice: a4, bob: b4 } = w4;
+      const b4Tab = await w4.sibling(b4, "bob/tablet", true);
+      b4Tab.realm = b4.realm; b4Tab.fetch = b4.fetch;
+      await w4.caps(b4Tab, fullCaps);
+      await w4.caps(b4, fullCaps);
+      await a4.refreshPerson(await a4.store.get("persons", b4.me.person));
+      const extra4 = [];
+      const origA4Fetch = a4.fetch;
+      a4.fetch = async (url, o) => {
+        const p = new URL(url).pathname;
+        if (p === "/v1/persons/" + b4.me.person + "/chain") {
+          const after = Number(new URL(url).searchParams.get("after"));
+          const body = await (await origA4Fetch(url, o)).json();
+          return new Response(JSON.stringify({ records: [...body.records, ...extra4.filter((r) => r.seq > after)], more: false }));
+        }
+        return origA4Fetch(url, o);
+      };
+      const m4 = await a4.api("/api/dm/send", { conv: w4.conv, body: "two-blob orig" });
+      await w4.drain(b4); await w4.drain(b4Tab);
+      const dm4 = (await a4.api("/api/dm?id=" + w4.conv)).messages.find((m) => m.lid === m4.lid);
+      await a4.api("/api/message/edit", {
+        conv: w4.conv, id: dm4.id, dir: "out", text: "two-blob race", base_rev: 0,
+        files: [{ file: staged("part1.txt", "PART-ONE") }, { file: staged("part2.txt", "PART-TWO") }],
+      });
+      const twoBlobCopy = (await a4.store.all("outbox")).find((r) => r.conv === w4.conv && r.sub === wire.SubRevision && r.ref?.id === m4.lid && r.to === b4Tab.address);
+      assert.ok(twoBlobCopy && twoBlobCopy.files?.length === 2);
+      const origUpload = a4.uploadBlob.bind(a4);
+      let uploadsForTab = 0;
+      a4.uploadBlob = async (to, blob, ct) => {
+        const res = await origUpload(to, blob, ct);
+        if (to === b4Tab.address) {
+          uploadsForTab++;
+          if (uploadsForTab === 1) {
+            const next = await wire.nextRoster(b4.keys, b4.address, b4.roster, [b4.pub], null, b4.roster.label, [b4.fp]);
+            await wire.verifyNext(next, b4.roster);
+            extra4.push(JSON.parse(wire.rosterJSON(next)));
+            b4.roster = next;
+          }
+        }
+        return res;
+      };
+      const postsBeforeMulti = w4.posts.length;
+      await a4.post(twoBlobCopy);
+      a4.uploadBlob = origUpload;
+      assert.equal(uploadsForTab, 1, "second blob MUST NOT upload after recipient is removed mid-upload");
+      assert.equal(w4.posts.length, postsBeforeMulti, "envelope MUST NOT post after recipient is removed mid-upload");
+      assert.equal((await a4.store.get("outbox", twoBlobCopy.id)).state, "queued");
+    }
+
+    // 8e. Group: member's device removed from person roster on relay AFTER staging and BEFORE retry -> ZERO blobs
+    {
+      const w5 = await makeGroupWorld();
+      const { alice: a5, bob: b5, joinGroup: jg5 } = w5;
+      const b5Lap = await w5.sibling(b5, "bob/laptop", true);
+      b5Lap.realm = b5.realm; b5Lap.fetch = b5.fetch;
+      await w5.caps(b5Lap, fullCaps);
+      await w5.caps(b5, fullCaps);
+      await a5.refreshPerson(await a5.store.get("persons", b5.me.person));
+      const extra5 = [];
+      const origA5Fetch = a5.fetch;
+      a5.fetch = async (url, o) => {
+        const p = new URL(url).pathname;
+        if (p === "/v1/persons/" + b5.me.person + "/chain") {
+          const after = Number(new URL(url).searchParams.get("after"));
+          const body = await (await origA5Fetch(url, o)).json();
+          return new Response(JSON.stringify({ records: [...body.records, ...extra5.filter((r) => r.seq > after)], more: false }));
+        }
+        return origA5Fetch(url, o);
+      };
+      const gRoster = await a5.createGroup("Group Roster Removal");
+      await jg5(a5, gRoster, b5);
+      await w5.drain(b5Lap);
+      const gm = await a5.api("/api/dm/send", { conv: gRoster, body: "grp roster orig" });
+      await w5.drain(b5); await w5.drain(b5Lap);
+      const gmRow = (await a5.api("/api/dm?id=" + gRoster)).messages.find((m) => m.lid === gm.lid);
+      await a5.api("/api/message/edit", {
+        conv: gRoster, id: gmRow.id, dir: "out", text: "grp file edit", base_rev: 0,
+        files: [{ file: staged("grp-secret.txt", "GRP-CURRENT-ONLY") }],
+      });
+      const grpRevRows = (await a5.store.all("outbox")).filter((r) => r.conv === gRoster && r.sub === wire.SubRevision && r.ref?.id === gm.lid);
+      const grpBobLapCopy = grpRevRows.find((r) => r.to === b5Lap.address);
+      const grpBobDeskCopy = grpRevRows.find((r) => r.to === b5.address);
+      assert.ok(grpBobLapCopy && grpBobDeskCopy, "both Bob group devices initially queued");
+
+      // Remove bob/laptop on relay chain (Alice local persons[bob] still stale!)
+      const nextB5 = await wire.nextRoster(b5.keys, b5.address, b5.roster, [b5.pub], null, b5.roster.label, [b5.fp]);
+      await wire.verifyNext(nextB5, b5.roster);
+      extra5.push(JSON.parse(wire.rosterJSON(nextB5)));
+      b5.roster = nextB5;
+
+      const blobsBeforeGrpLap = w5.blobs.size;
+      const postsBeforeGrpLap = w5.posts.length;
+      await a5.post(grpBobLapCopy);
+      assert.equal(w5.blobs.size, blobsBeforeGrpLap, "group postStored pre-upload gate refreshes roster and uploads ZERO blobs to removed bob/laptop");
+      assert.equal(w5.posts.length, postsBeforeGrpLap, "group postStored sends ZERO messages to removed bob/laptop");
+      assert.equal((await a5.store.get("outbox", grpBobLapCopy.id)).state, "queued");
+
+      // Current device bob/desk still receives and opens the group replacement file
+      await a5.post(grpBobDeskCopy);
+      await w5.drain(b5);
+      const grpBobMsg = (await b5.api("/api/dm?id=" + gRoster)).messages.find((m) => m.lid === gm.lid);
+      assert.equal(dec.decode((await b5.api("/api/file?id=" + grpBobMsg.id + "&i=0&dir=in")).bytes), "GRP-CURRENT-ONLY");
+    }
+  }
+
+  // ---- 9. Original author linked-device edit/reconnect convergence + strict group authenticated evidence only ----
+  {
+    const w = await makeGroupWorld();
+    const { alice, bob, carol, mallory, joinGroup } = w;
+    const alicePhone = await w.sibling(alice, "alice/phone", true);
+    alicePhone.realm = alice.realm;
+    alicePhone.fetch = alice.fetch;
+    await w.caps(alicePhone, fullCaps);
+    await alicePhone.store.write([{ s: "convs", k: w.conv, v: await alice.store.get("convs", w.conv) }]);
+    const aliceOld = await w.sibling(alice, "alice/old-ctl3", true);
+    aliceOld.realm = alice.realm;
+    aliceOld.fetch = alice.fetch;
+    // Older sibling with CapControl (ctl3) ONLY, NO CapControlV2 (ctl4)
+    await w.caps(aliceOld, [wire.CapEnv2, wire.CapPerson, wire.CapControl, wire.CapGroup]);
+    await w.caps(alice, fullCaps);
+    await aliceOld.store.write([{ s: "convs", k: w.conv, v: await alice.store.get("convs", w.conv) }]);
+
+    await bob.refreshPerson(await bob.store.get("persons", alice.me.person));
+    await alicePhone.refreshPerson(alicePhone.me);
+
+    // 9a. DM linked-device edit, offline/reconnect convergence, and ctl3 compatibility:
+    // alice/phone sends M; alice/desk (linked replica!) edits M keeping orig.txt + adding linked.txt.
+    const dmOrig = await alicePhone.api("/api/dm/send", {
+      conv: w.conv, body: "sent from phone", files: [staged("orig.txt", "PHONE-ORIG")],
+    });
+    await w.drain(alice); await w.drain(bob); await w.drain(aliceOld);
+
+    const deskReplica = (await alice.api("/api/dm?id=" + w.conv)).messages.find((m) => m.lid === dmOrig.lid);
+    assert.ok(deskReplica && deskReplica.dir === "out", "linked desk holds phone's turn as own replica");
+
+    // Plain text-only edit (rev 1) uses CapControl (ctl3) so alice/old-ctl3 receives it!
+    await alice.api("/api/message/edit", {
+      conv: w.conv, id: deskReplica.id, dir: "out", text: "linked ctl3 text edit", base_rev: 0,
+    });
+    await w.drain(bob); await w.drain(alicePhone); await w.drain(aliceOld);
+    assert.equal((await aliceOld.api("/api/dm?id=" + w.conv)).messages.find((m) => m.lid === dmOrig.lid).text, "linked ctl3 text edit", "old ctl3 sibling receives plain text edit");
+
+    // File edit (rev 2) from linked alice/desk while peers are offline -> immediate local access + reconnect convergence
+    const blobsBeforeFileEdit = w.blobs.size;
+    await alice.api("/api/message/edit", {
+      conv: w.conv, id: deskReplica.id, dir: "out", text: "linked file edit", base_rev: 1,
+      files: [{ keep: 0 }, { file: staged("linked.txt", "DESK-ADDED-BYTES") }],
+    });
+    // Immediate local open on linked alice/desk: slot 0 from received replica blob, slot 1 from kept/
+    assert.equal(dec.decode((await alice.api("/api/file?id=" + deskReplica.id + "&i=0&dir=out")).bytes), "PHONE-ORIG");
+    assert.equal(dec.decode((await alice.api("/api/file?id=" + deskReplica.id + "&i=1&dir=out")).bytes), "DESK-ADDED-BYTES");
+
+    // Attempt delivery to ctl3-only aliceOld -> must wait (state: "waiting"), ZERO blobs uploaded for aliceOld!
+    const oldCtl4Copy = (await alice.store.all("outbox")).find((r) => r.conv === w.conv && r.sub === wire.SubRevision && r.to === aliceOld.address && JSON.parse(r.body).rev === 2);
+    assert.ok(oldCtl4Copy && oldCtl4Copy.required_cap === wire.CapControlV2);
+    await alice.post(oldCtl4Copy);
+    assert.equal((await alice.store.get("outbox", oldCtl4Copy.id)).state, "waiting", "ctl3-only sibling waits for ctl4");
+    assert.equal(w.blobs.size, blobsBeforeFileEdit, "zero blobs uploaded to ctl3-only sibling before upgrade");
+
+    // Reconnect convergence for bob/desk and original sender alice/phone
+    await w.drain(bob); await w.drain(alicePhone);
+    const phoneOrigMsg = (await alicePhone.api("/api/dm?id=" + w.conv)).messages.find((m) => m.lid === dmOrig.lid);
+    const bobOrigMsg = (await bob.api("/api/dm?id=" + w.conv)).messages.find((m) => m.lid === dmOrig.lid);
+    for (const [who, eng, msg, dir] of [["alice/phone", alicePhone, phoneOrigMsg, "out"], ["bob/desk", bob, bobOrigMsg, "in"]]) {
+      assert.equal(msg.revision, 2, who + " converges on rev 2");
+      assert.equal(msg.text, "linked file edit");
+      assert.deepEqual(msg.attachments.map((a) => a.name), ["orig.txt", "linked.txt"]);
+      assert.equal(dec.decode((await eng.api("/api/file?id=" + msg.id + "&i=0&dir=" + dir)).bytes), "PHONE-ORIG", who + " opens orig.txt");
+      assert.equal(dec.decode((await eng.api("/api/file?id=" + msg.id + "&i=1&dir=" + dir)).bytes), "DESK-ADDED-BYTES", who + " opens linked.txt");
+    }
+
+    // Upgrade aliceOld to ctl4 and reconnect -> waiting copy delivers and converges!
+    await w.caps(aliceOld, fullCaps);
+    await w.drain(aliceOld);
+    const oldConverged = (await aliceOld.api("/api/dm?id=" + w.conv)).messages.find((m) => m.lid === dmOrig.lid);
+    assert.equal(oldConverged.revision, 2);
+    assert.equal(dec.decode((await aliceOld.api("/api/file?id=" + oldConverged.id + "&i=1&dir=out")).bytes), "DESK-ADDED-BYTES");
+
+    // 9b. Group linked-device replica edit: strict roomReaderKey & signed history evidence ONLY.
+    // Bob creates Group G (so Bob has admission.seq === 0!). Alice joins at seq === 1 with alice/desk + alice/phone.
+    await w.caps(aliceOld, fullCaps);
+    const gLinked = await bob.createGroup("Linked Replica Strict Evidence");
+    await joinGroup(bob, gLinked, alice);
+    await w.drain(alicePhone); await w.drain(aliceOld);
+
+    // alice/phone sends M in Group G -> alice/phone stores roomReaderKey for alice & bob;
+    // alice/desk receives M as own linked replica (n.fan names ONLY alice -> NO roomReaderKey for bob!).
+    const gOrig = await alicePhone.api("/api/dm/send", {
+      conv: gLinked, body: "group from phone", files: [staged("g0.txt", "GRP-PHONE-ORIG")],
+    });
+    await w.drain(bob); await w.drain(alice); await w.drain(aliceOld);
+
+    const gPhoneMsg = (await alicePhone.api("/api/dm?id=" + gLinked)).messages.find((m) => m.lid === gOrig.lid);
+    assert.ok(gPhoneMsg.group_ref);
+
+    // Carol joins WITH explicit signed history grant for gOrig; Mallory joins WITHOUT history grant.
+    await joinGroup(bob, gLinked, carol, { refs: [gPhoneMsg.group_ref] });
+    await joinGroup(bob, gLinked, mallory, {});
+    await w.drain(alice); await w.drain(alicePhone); await w.drain(aliceOld);
+
+    // Linked replica alice/desk edits M -> MUST deliver ONLY to provably entitled devices:
+    // - alice's own devices (alice/phone, alice/old-ctl3) via alice's authenticated roomReaderKey / own admission
+    // - carol via signed groupAllowsHistory grant
+    // - NEVER to bob (even though bob.admission.seq === 0! No roomReaderKey on alice/desk, no history grant!)
+    // - NEVER to mallory (no grant)
+    const gDeskReplica = (await alice.api("/api/dm?id=" + gLinked)).messages.find((m) => m.lid === gOrig.lid);
+    await alice.api("/api/message/edit", {
+      conv: gLinked, id: gDeskReplica.id, dir: "out", text: "replica edit strict", base_rev: 0,
+      files: [{ file: staged("rep-strict.txt", "REPLICA-STRICT-BYTES") }],
+    });
+    const rev1Out = (await alice.store.all("outbox")).filter((r) => r.conv === gLinked && r.sub === wire.SubRevision && r.ref?.id === gOrig.lid && JSON.parse(r.body).rev === 1);
+    assert.equal(rev1Out.some((r) => r.to === alicePhone.address), true, "own linked device alice/phone is provably entitled");
+    assert.equal(rev1Out.some((r) => r.to === aliceOld.address), true, "own linked device alice/old-ctl3 is provably entitled");
+    assert.equal(rev1Out.some((r) => r.to === carol.address), true, "explicitly granted Carol is provably entitled");
+    assert.equal(rev1Out.some((r) => r.to === bob.address), false, "linked replica MUST NOT infer unproven seq===0 positive membership for Bob");
+    assert.equal(rev1Out.some((r) => r.to === mallory.address), false, "ungranted Mallory gets NO copy/blob");
+
+    await w.drain(alicePhone); await w.drain(aliceOld); await w.drain(carol);
+    const phoneAfterRep = (await alicePhone.api("/api/dm?id=" + gLinked)).messages.find((m) => m.lid === gOrig.lid);
+    assert.equal(phoneAfterRep.revision, 1);
+    assert.equal(dec.decode((await alicePhone.api("/api/file?id=" + phoneAfterRep.id + "&i=0&dir=out")).bytes), "REPLICA-STRICT-BYTES");
+    const carolAfterRep = (await carol.api("/api/dm?id=" + gLinked)).messages.find((m) => m.lid === gOrig.lid);
+    if (carolAfterRep) {
+      assert.equal(carolAfterRep.revision, 1);
+      assert.equal(dec.decode((await carol.api("/api/file?id=" + carolAfterRep.id + "&i=0&dir=in")).bytes), "REPLICA-STRICT-BYTES");
+    }
+
+    // Originating device alice/phone (which DOES hold authenticated roomReaderKey for Bob!) edits M (rev 2):
+    // All provably entitled members (alice/desk, alice/old-ctl3, bob/desk, carol/desk) converge; Mallory still excluded!
+    await alicePhone.api("/api/message/edit", {
+      conv: gLinked, id: gPhoneMsg.id, dir: "out", text: "originator edit rev 2", base_rev: 1,
+      files: [{ file: staged("orig-rev2.txt", "ORIGINATOR-REV2-BYTES") }],
+    });
+    const rev2Out = (await alicePhone.store.all("outbox")).filter((r) => r.conv === gLinked && r.sub === wire.SubRevision && r.ref?.id === gOrig.lid && JSON.parse(r.body).rev === 2);
+    assert.equal(rev2Out.some((r) => r.to === alice.address), true, "originator delivers to alice/desk");
+    assert.equal(rev2Out.some((r) => r.to === bob.address), true, "originator delivers to Bob via authenticated roomReaderKey");
+    assert.equal(rev2Out.some((r) => r.to === carol.address), true, "originator delivers to Carol via signed history grant");
+    assert.equal(rev2Out.some((r) => r.to === mallory.address), false, "originator excludes ungranted Mallory");
+
+    await w.drain(alice); await w.drain(bob); await w.drain(carol);
+    for (const [who, eng, dir] of [["alice/desk", alice, "out"], ["bob/desk", bob, "in"]]) {
+      const m = (await eng.api("/api/dm?id=" + gLinked)).messages.find((x) => x.lid === gOrig.lid);
+      assert.equal(m.revision, 2, who + " converges on rev 2");
+      assert.equal(m.text, "originator edit rev 2");
+      assert.equal(dec.decode((await eng.api("/api/file?id=" + m.id + "&i=0&dir=" + dir)).bytes), "ORIGINATOR-REV2-BYTES", who + " opens originator rev 2 file");
+    }
+  }
 }
 
 if (typeof process !== "undefined" && import.meta.url === (await import("node:url")).pathToFileURL(process.argv[1]).href) {

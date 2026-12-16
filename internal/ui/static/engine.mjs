@@ -4073,7 +4073,8 @@ export class Engine {
   // The person whose current devices include address (with fingerprint fp, if given).
   async personByDevice(address, fp) {
     const has = (p) => (p.devices || []).some((d) => d.address === address && (!fp || d.fingerprint === fp));
-    if (this.me && has(this.me)) return this.me;
+    const me = (await this.store.get("kv", "person")) || this.me;
+    if (me && has(me)) return me;
     return (await this.store.all("persons")).find(has);
   }
 
@@ -4937,20 +4938,33 @@ export class Engine {
       // the relay holds them. While the server refuses this build, the files
       // of a message it would refuse wait with it (only an answer's or a
       // result's go, as internal/client beforePost): none is sent in vain.
-      if (!gateOnly) {
-        if (rec.conv && rec.control && (rec.files || []).some((f) => !f.uploaded)) {
-          const { why, code } = await this.gate((await this.store.get("convs", rec.conv)) || await this.groupRecord(rec.conv), rec);
-          if (why && ["human_unsupported", "group_unsupported"].includes(code)) throw Object.assign(new Error(why), { code });
-          if (why) {
-            rec.detail = why;
-            if (!await this.receiverOutboxProgress(rec)) return;
-            this.changed();
-            return;
+      const checkPreUpload = async () => {
+        const revNow = await this.store.get("kv", "revoked-device/" + rec.to + "/" + rec.recipient_fp);
+        if (revNow && rec.recipient_fp && revNow.fingerprint === rec.recipient_fp) throw Object.assign(Error("That device was removed from the server."), { code: "recipient_revoked" });
+        if (!rec.conv) {
+          if (rec.control) {
+            const pinNow = await this.store.get("pins", rec.to);
+            if (!pinNow || pinNow.pending || (rec.recipient_fp && pinNow.fingerprint !== rec.recipient_fp)) throw Error("Control recipient key changed.");
           }
+          return true;
         }
+        const convNow = (await this.store.get("convs", rec.conv)) || await this.groupRecord(rec.conv);
+        if (rec.control || !rec.sub) await this.refreshDeliveryPeople(convNow, rec);
+        const { why, code } = await this.gate(convNow, rec);
+        if (why && ["human_unsupported", "group_unsupported"].includes(code)) throw Object.assign(new Error(why), { code });
+        if (why) {
+          rec.detail = why;
+          if (!await this.receiverOutboxProgress(rec)) return false;
+          this.changed();
+          return false;
+        }
+        return true;
+      };
+      if (!gateOnly) {
         if (this.outdated?.refused && (rec.files || []).some((f) => !f.uploaded) && !updateAllowed("POST", "/v1/messages", rec.envelope)) throw new HubError(426, "update_required", this.outdatedText());
         for (const f of rec.files || []) {
           if (f.uploaded) continue;
+          if ((rec.control || !rec.sub) && !(await checkPreUpload())) return;
           await this.uploadBlob(rec.to, f.attachment.blob, f.ct);
           f.uploaded = true;
           await this.receiverDeliveryGate(rec); // a deletion during upload cannot restore its stale row
@@ -4961,7 +4975,9 @@ export class Engine {
       // profile read, a message received) stops the handover here, and the
       // message stays queued, saying why.
       if (rec.conv) {
-        const { why, code } = await this.gate((await this.store.get("convs", rec.conv)) || await this.groupRecord(rec.conv), rec);
+        const convNow = (await this.store.get("convs", rec.conv)) || await this.groupRecord(rec.conv);
+        if (rec.control) await this.refreshDeliveryPeople(convNow, rec);
+        const { why, code } = await this.gate(convNow, rec);
         if (why && ["human_unsupported", "group_unsupported"].includes(code)) throw Object.assign(new Error(why), { code });
         if (why) {
           rec.detail = why;
@@ -5134,6 +5150,16 @@ export class Engine {
     await this.requireGroupHumanSupport(rec.to, pin);
   }
 
+  async refreshDeliveryPeople(c, rec) {
+    if (!c) return;
+    const me = (await this.store.get("kv", "person")) || this.me;
+    const people = [me];
+    if (c.kind !== "group" && c.peer) people.push(await this.store.get("persons", c.peer));
+    const devOwner = await this.personByDevice(rec.to, rec.recipient_fp);
+    if (devOwner) people.push(devOwner);
+    await this.refreshPeople(people, (e) => { if (retryable(e)) throw e; });
+  }
+
   async gate(c, rec) {
     if(wire.topicOrganization(rec?.topic_event)){try{await this.topicOrganizationAuthor(c);}catch(e){return {why:e.message};}}
     try { await this.groupHumanReaderGate(c, rec); }
@@ -5156,14 +5182,18 @@ export class Engine {
     const peer = c && (await this.store.get("persons", c.peer));
     if (!peer) return { why: "The other member's person record is not kept here." };
     if (peer.state === "conflict") return { why: "This person's record conflicts with the one kept here; the conversation is frozen.", peer };
-    if (!this.me) return { why: "This device has no person." };
+    const me = (await this.store.get("kv", "person")) || this.me;
+    if (!me) return { why: "This device has no person." };
+    if ((!rec || !rec.own || rec.control) && (await this.store.get("kv", "deleted-account/" + peer.person))) {
+      return { why: deletedAccountFrozen, peer };
+    }
     let root;
     try { root = wire.parseRoot(c.root); } catch (e) { return { why: "This conversation's root is not valid.", peer }; }
-    for (const p of [this.me, peer]) {
+    for (const p of [me, peer]) {
       if (!p.hashes.includes(wire.rootMember(root, p.person))) return { why: "A member's person record here does not follow the one this conversation names.", peer };
     }
     if (rec) {
-      const dev = [...peer.devices, ...this.me.devices].find((d) => d.address === rec.to);
+      const dev = [...peer.devices, ...me.devices].find((d) => d.address === rec.to && (!rec.recipient_fp || d.fingerprint === rec.recipient_fp));
       if (!dev) return { why: rec.to + " is no longer a device of this conversation's people: its copy is not sent.", peer };
       const pin = await this.store.get("pins", rec.to);
       if (!pin || pin.pending || pin.fingerprint !== dev.fingerprint) return { why: rec.to + "'s key is no longer the one its person record names; the conversation is frozen.", peer };
@@ -10343,7 +10373,7 @@ export class Engine {
     ops.checks=checks;return ops;
   }
 
-  async groupControlAudienceAllowed(c, packet, members, targets, ref, person, checks = null, origHash = null, hasSelfRoomReader = null) {
+  async groupControlAudienceAllowed(c, packet, members, targets, ref, person, checks = null, origHash = null) {
     if (!person) return false;
     const curMember = await this.logicalGroupMember(packet, person.person);
     const curAdmHash = curMember ? await wire.groupAdmissionHash(curMember.admission) : "";
@@ -10351,21 +10381,11 @@ export class Engine {
     const read = (s, k) => (checks ? this.groupRead(checks, s, k) : this.store.get(s, k));
     const roomRef = { lid: ref.id, fingerprint: ref.fingerprint };
     if (await read("kv", this.roomReaderKey(c.id, roomRef, person.person, curAdmHash))) return true;
+    if (curMember.person !== person.person && await read("kv", this.roomReaderKey(c.id, roomRef, curMember.person, curAdmHash))) return true;
     const hash = origHash ?? await wire.groupHistoryContentHash(c.id, targets[0]);
     if (wire.groupAllowsHistory(curMember.admission, { lid: ref.id, author: ref.fingerprint, hash })) return true;
     if (person.person === this.me?.person) return targets.some((r) => r.group_admission === curAdmHash);
-    const originatedHere = targets.some((r) => !!r.to);
-    if (originatedHere) {
-      let selfHasRoom = hasSelfRoomReader;
-      if (selfHasRoom === null) {
-        const selfMember = await this.logicalGroupMember(packet, this.me?.person);
-        const selfAdmHash = selfMember ? await wire.groupAdmissionHash(selfMember.admission) : "";
-        selfHasRoom = !!selfAdmHash && !!(await read("kv", this.roomReaderKey(c.id, roomRef, this.me.person, selfAdmHash)));
-      }
-      if (selfHasRoom) return false;
-      return curMember.admission.seq === 0 && targets.some((r) => !!r.to && person.devices.some((d) => d.address === r.to && d.fingerprint === r.recipient_fp));
-    }
-    return curMember.admission.seq === 0;
+    return false;
   }
 
   async capturedGroupHumanEdit(c, origHuman, members, checks) {
@@ -10400,14 +10420,12 @@ export class Engine {
     let allowedMembers=[...members.values()], captured=null;
     if(sub===wire.SubRevision||sub===wire.SubRetraction) {
       const origHash=await wire.groupHistoryContentHash(c.id,targets[0]);
-      const selfMember=await this.logicalGroupMember(packet,this.me.person), selfAdmHash=selfMember?await wire.groupAdmissionHash(selfMember.admission):"";
-      const hasSelfRoomReader=!!selfAdmHash&&!!(await this.groupRead(checks,"kv",this.roomReaderKey(c.id,{lid:ref.id,fingerprint:ref.fingerprint},this.me.person,selfAdmHash)));
-      if(!await this.groupControlAudienceAllowed(c,packet,members,targets,ref,members.get(this.me.person),checks,origHash,hasSelfRoomReader)) {
+      if(!await this.groupControlAudienceAllowed(c,packet,members,targets,ref,members.get(this.me.person),checks,origHash)) {
         throw Error("Your current group admission does not have access to the original message.");
       }
       allowedMembers=[];
       for(const person of members.values()) {
-        if(await this.groupControlAudienceAllowed(c,packet,members,targets,ref,person,checks,origHash,hasSelfRoomReader))allowedMembers.push(person);
+        if(await this.groupControlAudienceAllowed(c,packet,members,targets,ref,person,checks,origHash))allowedMembers.push(person);
       }
       if(ref.fingerprint===this.fp) {
         const origHuman=targets.find(t=>t.human)?.human;
@@ -11514,15 +11532,25 @@ export class Engine {
   }
 
   async effectiveAttachmentsFor(m, storedOut) {
-    const conv = m.conv || "", fp = storedOut ? this.fp : (m.fp || m.claimed_key || this.fp);
+    const conv = m.conv || "", fp = storedOut ? this.fp : (m.fp || m.claimed_key || "");
     const base = (m.attachments || []).map((a, idx) => ({ ...a, _sourceSent: storedOut, _sourceRow: m, _sourceIndex: idx }));
-    if (!fp) return base;
-    const ref = { id: conv ? m.lid : m.id, fingerprint: fp };
+    const targetID = conv ? m.lid : m.id;
+    const hasFileRev = (rows) => rows.some((c) => {
+      if (c.sub !== wire.SubRevision || assistantActor(c)) return false;
+      try { return Array.isArray(wire.parseControl(c.sub, c.body).files); } catch { return false; }
+    });
+    if (!fp) {
+      if (!targetID) return base;
+      const rows = [...(await this.store.all("inbox")), ...(await this.store.all("outbox"))]
+        .filter((r) => r.control && (r.conv || "") === conv && r.ref?.id === targetID);
+      return hasFileRev(rows) ? [] : base;
+    }
+    const ref = { id: targetID, fingerprint: fp };
     const ctls = (await this.targetControls(conv, ref)).filter((c) => c.sub === wire.SubRevision);
     if (!ctls.length) return base;
-    if (!conv) return this.resolveRevisionAttachments(m.attachments || [], storedOut, ctls, fp, (c) => c.fp || this.fp, m).files;
+    if (!conv) return this.resolveRevisionAttachments(m.attachments || [], storedOut, ctls, fp, (c) => (c.to ? this.fp : c.fp || ""), m).files;
     const person = await this.personOfFp(fp);
-    if (!person) return base;
+    if (!person) return hasFileRev(ctls) ? [] : base;
     return this.resolveRevisionAttachments(m.attachments || [], storedOut, ctls, person, (c) => c.person || "", m).files;
   }
 
@@ -11733,11 +11761,18 @@ export class Engine {
       payload = { emoji: x.emoji, op: x.remove ? "remove" : "add", n: await this.nextCounter(conv, ref, sub, x.emoji) };
     } else if (what === "edit" || what === "delete") {
       const targetAuthor = conv ? await this.personOfFp(targetFp) : targetFp;
-      const authorOf = (c) => (conv ? c.person || "" : c.fp || this.fp);
+      const authorOf = (c) => (conv ? c.person || "" : (c.to ? this.fp : c.fp || ""));
       const mine = conv ? !!targetAuthor && targetAuthor === (this.me && this.me.person) : targetFp === this.fp;
       if (!mine) throw new Error(conv ? "Only the sender's person edits or deletes a message." : "Only the sender edits or deletes a message.");
       if (deleted) throw new Error(what === "edit" ? "That message was deleted; it cannot be edited." : "That message was deleted already.");
       if (what === "edit") {
+        const erasedK = erasedKey(conv, targetFp, ref.id);
+        const assertNotErased = async () => {
+          if (await this.store.get("erased", erasedK) || this.erasedRow(rec)) {
+            throw new Error("That message was deleted here; it cannot be edited.");
+          }
+        };
+        await assertNotErased();
         if (x.text !== undefined && typeof x.text !== "string") throw new Error("Edit text must be a string.");
         const text = x.text ?? "";
         if (new TextEncoder().encode(text).length > wire.MaxRevisionBytes) throw new Error("An edit is at most " + wire.MaxRevisionBytes + " bytes of text.");
@@ -11812,21 +11847,32 @@ export class Engine {
           throw new Error("An edit is 1 to " + wire.MaxRevisionBytes + " bytes of text.");
         }
         // Fail fast after staging before sealing, then validate atomically in commitControls.
+        await assertNotErased();
         assertFresh(await this.targetControls(conv, ref));
         sub = wire.SubRevision;
         payload = { rev: frozen.rev + 1, text, ...(revFiles !== undefined ? { files: revFiles } : {}) };
         wire.parseControl(sub, JSON.stringify(payload));
-        const erasedK = erasedKey(conv, targetFp, conv ? rec.lid : rec.id);
         extraChecks.push(
           { stores: ["inbox", "outbox"], control_ref: [conv, ref.id, ref.fingerprint], verify: assertFresh },
           { s: kept, k: rec.id, v: authorityValue(kept, rec), authority: true },
-          { s: "erased", k: erasedK, v: await this.store.get("erased", erasedK) },
+          { s: "erased", k: erasedK, v: undefined },
         );
       } else { sub = wire.SubRetraction; payload = {}; }
     } else throw new Error("No such message control.");
     const body = JSON.stringify(payload);
-    const sent = conv ? await this.sendConvControl(await this.store.get("convs", conv) || await this.groupRecord(conv), ref, sub, body, plainNew, revisionFilesCap, extraChecks)
-      : await this.sendDeviceControl(kept === "outbox" ? rec.to : rec.from, ref, sub, body, revisionFilesCap ? wire.CapControlV2 : wire.CapControl, "", false, plainNew, revisionFilesCap, extraChecks);
+    let sent;
+    try {
+      sent = conv ? await this.sendConvControl(await this.store.get("convs", conv) || await this.groupRecord(conv), ref, sub, body, plainNew, revisionFilesCap, extraChecks)
+        : await this.sendDeviceControl(kept === "outbox" ? rec.to : rec.from, ref, sub, body, revisionFilesCap ? wire.CapControlV2 : wire.CapControl, "", false, plainNew, revisionFilesCap, extraChecks);
+    } catch (e) {
+      if (e instanceof StoreConflict && what === "edit") {
+        const erasedK = erasedKey(conv, targetFp, ref.id);
+        if (await this.store.get("erased", erasedK) || this.erasedRow(rec)) {
+          throw new Error("That message was deleted here; it cannot be edited.");
+        }
+      }
+      throw e;
+    }
     if (sub === wire.SubRetraction) {
       for (;;) {
         const checks = [], drop = [...(await this.dropCached(rec, { control: true, sub, ref, conv: conv || "" }, checks)), ...(await this.blankRetracted(rec, kept, checks))];
@@ -11906,13 +11952,13 @@ export class Engine {
     const checks = [...extraChecks];
     const convRow = await this.groupRead(checks, "convs", c.id);
     if (!convRow) throw new Error("No such conversation here.");
-    const { why: stop, peer } = await this.gate(convRow);
-    if (stop) throw new Error(stop);
-    if (await this.groupRead(checks, "kv", "deleted-account/" + peer.person)) throw new Error(deletedAccountFrozen);
     await this.groupRead(checks, "kv", "identity");
-    await this.groupRead(checks, "kv", "person");
-    await this.groupRead(checks, "persons", peer.person);
-    const me = this.me;
+    const me = (await this.groupRead(checks, "kv", "person")) || this.me;
+    const peer = await this.groupRead(checks, "persons", convRow.peer);
+    if (peer && await this.groupRead(checks, "kv", "deleted-account/" + peer.person)) throw new Error(deletedAccountFrozen);
+    const { why: stop } = await this.gate(convRow);
+    if (stop) throw new Error(stop);
+    if (!me || !peer) throw new Error("Conversation member record is unavailable.");
     const devices = [...peer.devices.map((d) => ({ ...d, own: false })), ...me.devices.filter((d) => d.address !== this.address).map((d) => ({ ...d, own: true }))];
     const lid = wire.newID(), at = this.now();
     const fan = [{ person: me.person, roster: me.hash }, { person: peer.person, roster: peer.hash }]; // the rosters the copies go to, as a turn names them
