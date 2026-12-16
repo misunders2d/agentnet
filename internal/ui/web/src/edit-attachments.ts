@@ -23,6 +23,7 @@ export interface HiddenEditFile {
 
 export interface EditSubmission {
   baseRev: number;
+  baseVersion?: string;
   filesChanged: boolean;
   items: EditDraftItem[];
   hiddenKept: HiddenEditFile[];
@@ -64,10 +65,26 @@ export function attachmentsDiffer(initial: EditDraftItem[], current: EditDraftIt
   return false;
 }
 
+let nextFileId = 0;
+const fileIds = new WeakMap<Blob, number>();
+const fileIdentity = (f: Blob): number => {
+  let id = fileIds.get(f);
+  if (id === undefined) {
+    id = ++nextFileId;
+    fileIds.set(f, id);
+  }
+  return id;
+};
+
 export function editChangeSignature(control: T.ControlAction, edit?: EditSubmission): string {
-  if (!edit?.filesChanged) return control.text || "";
-  const parts = edit.items.map((it) => it.kind === "keep" ? "k:" + it.keepIndex : "n:" + it.name + ":" + it.size + ":" + it.file.lastModified);
-  return JSON.stringify([control.text || "", parts]);
+  if (!edit?.filesChanged) return JSON.stringify([control.text || "", edit?.baseRev ?? null, edit?.baseVersion ?? ""]);
+  const parts = edit.items.map((it) =>
+    it.kind === "keep"
+      ? "k:" + it.keepIndex
+      : "n:" + fileIdentity(it.file) + ":" + it.name + ":" + it.size + ":" + it.file.lastModified
+  );
+  const hidden = edit.hiddenKept.map((h) => h.index);
+  return JSON.stringify([control.text || "", edit.baseRev, edit.baseVersion || "", parts, hidden]);
 }
 
 export interface OptimisticEditFiles {
@@ -75,7 +92,7 @@ export interface OptimisticEditFiles {
   files?: T.FileView[];
   blobs: (Blob | undefined)[];
   sourceIndex: (number | undefined)[];
-  expectedNames: string[];
+  expectedFiles: { name: string; size: number }[];
 }
 
 export function buildOptimisticEditFiles(m: Message, edit: EditSubmission, text: string): OptimisticEditFiles {
@@ -86,7 +103,7 @@ export function buildOptimisticEditFiles(m: Message, edit: EditSubmission, text:
   });
   const blobs: (Blob | undefined)[] = [];
   const sourceIndex: (number | undefined)[] = [];
-  const expectedNames: string[] = [];
+  const expectedFiles: { name: string; size: number }[] = [];
   const rows: T.FileView[] = [];
   let idx = 0;
   for (const it of edit.items) {
@@ -99,20 +116,20 @@ export function buildOptimisticEditFiles(m: Message, edit: EditSubmission, text:
       blobs.push(it.file);
       sourceIndex.push(undefined);
     }
-    expectedNames.push(it.name);
+    expectedFiles.push({ name: it.name, size: it.size });
     idx++;
   }
   for (const h of keptHidden) {
     rows.push({ index: idx, name: h.name, size: h.size, openable: !!h.openable, availability: h.availability, note: h.note });
     blobs.push(undefined);
     sourceIndex.push(h.index);
-    expectedNames.push(h.name);
+    expectedFiles.push({ name: h.name, size: h.size });
     idx++;
   }
   if (isThread(m)) {
-    return { files: rows, blobs, sourceIndex, expectedNames };
+    return { files: rows, blobs, sourceIndex, expectedFiles };
   }
-  return { attachments: rows, blobs, sourceIndex, expectedNames };
+  return { attachments: rows, blobs, sourceIndex, expectedFiles };
 }
 
 export async function sendEditWithAttachments(
@@ -120,7 +137,9 @@ export async function sendEditWithAttachments(
   calls: Api,
   control: T.ControlAction,
   edit?: EditSubmission,
+  isActive?: () => boolean,
 ): Promise<{ note: string }> {
+  if (isActive && !isActive()) throw Error("stale or disconnected workspace");
   if (!edit?.filesChanged) {
     return calls.edit(edit ? { ...control, base_rev: edit.baseRev } : control);
   }
@@ -128,14 +147,17 @@ export async function sendEditWithAttachments(
   try {
     const slots: T.EditAttachment[] = [];
     for (const it of edit.items) {
+      if (isActive && !isActive()) throw Error("stale or disconnected workspace");
       if (it.kind === "keep") {
         slots.push({ keep: it.keepIndex });
       } else {
         const staged = await host.stage(it.file);
         if (typeof staged === "string") stagedIds.push(staged);
+        if (isActive && !isActive()) throw Error("stale or disconnected workspace");
         slots.push({ file: staged as string });
       }
     }
+    if (isActive && !isActive()) throw Error("stale or disconnected workspace");
     const links = edit.hiddenKept.length ? youtubeLinks(control.text || "") : undefined;
     for (const h of edit.hiddenKept) {
       const yt = youtubePreviewID(h.name);
@@ -148,24 +170,50 @@ export async function sendEditWithAttachments(
   }
 }
 
-// Retained in-progress attachment drafts keyed by editDraftKey (File objects
-// cannot be serialized into sessionStorage alongside retained text).
-const retainedDraftFiles = new Map<string, EditDraftItem[]>();
-const MAX_RETAINED_DRAFTS = 24;
+// Retained in-progress attachment drafts bound to the originating Store and
+// workspace/device identity (File objects cannot be serialized alongside
+// retained text). No arbitrary eviction cap: entries clear on cancel, confirmed
+// save, discard, and Store.stop() (and WeakMap GC when a Store is disposed).
+type RetainedEditFilesEntry = { items: EditDraftItem[] };
+const retainedDraftFiles = new WeakMap<object, Map<string, RetainedEditFilesEntry>>();
 
-export function getRetainedEditFiles(key: string): EditDraftItem[] | undefined {
-  return retainedDraftFiles.get(key);
+export interface RetainedEditScope {
+  host: { workspace: { id: string } };
+  get(): { overview: { me?: { address?: string; fingerprint?: string } } | null };
 }
 
-export function setRetainedEditFiles(key: string, items: EditDraftItem[]) {
-  retainedDraftFiles.delete(key);
-  retainedDraftFiles.set(key, items);
-  while (retainedDraftFiles.size > MAX_RETAINED_DRAFTS) {
-    const oldest = retainedDraftFiles.keys().next().value;
-    if (oldest !== undefined) retainedDraftFiles.delete(oldest);
+const retainedScopeOf = (scope: RetainedEditScope, key: string) => {
+  const me = scope.get().overview?.me;
+  return JSON.stringify([scope.host.workspace.id, me?.address, me?.fingerprint, key]);
+};
+
+export function getRetainedEditFiles(scope: RetainedEditScope, key: string): EditDraftItem[] | undefined {
+  return retainedDraftFiles.get(scope)?.get(retainedScopeOf(scope, key))?.items;
+}
+
+export function setRetainedEditFiles(scope: RetainedEditScope, key: string, items: EditDraftItem[]) {
+  let map = retainedDraftFiles.get(scope);
+  if (!map) {
+    map = new Map();
+    retainedDraftFiles.set(scope, map);
   }
+  map.set(retainedScopeOf(scope, key), { items });
 }
 
-export function discardRetainedEditFiles(key: string) {
-  retainedDraftFiles.delete(key);
+export function captureRetainedEditFiles(scope: RetainedEditScope, key: string): () => void {
+  const map = retainedDraftFiles.get(scope);
+  const fullKey = retainedScopeOf(scope, key);
+  const submitted = map?.get(fullKey);
+  return () => {
+    if (map && submitted && map.get(fullKey) === submitted) map.delete(fullKey);
+  };
+}
+
+export function discardRetainedEditFiles(scope: RetainedEditScope, key: string) {
+  retainedDraftFiles.get(scope)?.delete(retainedScopeOf(scope, key));
+}
+
+export function clearRetainedEditFiles(scope: RetainedEditScope) {
+  retainedDraftFiles.get(scope)?.clear();
+  retainedDraftFiles.delete(scope);
 }

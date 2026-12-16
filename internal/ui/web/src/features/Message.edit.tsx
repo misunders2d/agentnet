@@ -6,7 +6,7 @@ import type { T } from "../api";
 import type { EditDraftItem } from "../edit-attachments";
 import { useApp } from "../context";
 import { bytes } from "./Composer.files";
-import type { AnyMsg } from "./Message.model";
+import { isThreadMsg, type AnyMsg } from "./Message.model";
 
 const imageExt = /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i;
 const sniffImageType = (b: Uint8Array): string => {
@@ -17,10 +17,12 @@ const sniffImageType = (b: Uint8Array): string => {
   return "";
 };
 
-function EditItemThumb({ m, item }: { m: AnyMsg; item: EditDraftItem }) {
+function EditItemThumb({ m, item, stale }: { m: AnyMsg; item: EditDraftItem; stale?: boolean }) {
   const { api } = useApp();
   const [src, setSrc] = useState<string>("");
   const isImg = item.kind === "new" ? (item.file.type.startsWith("image/") || imageExt.test(item.name)) : (item.openable !== false && imageExt.test(item.name));
+  const rev = m.revision || 0;
+  const qRev = isThreadMsg(m) ? 0 : m.queued_send?.rev || 0;
   useEffect(() => {
     if (!isImg) { setSrc(""); return; }
     if (item.kind === "new") {
@@ -28,6 +30,7 @@ function EditItemThumb({ m, item }: { m: AnyMsg; item: EditDraftItem }) {
       setSrc(u);
       return () => URL.revokeObjectURL(u);
     }
+    if (stale) return;
     let alive = true, made = "";
     api.file(m.id, item.keepIndex, m.dir).then(({ bytes: raw }) => {
       if (!alive) return;
@@ -37,7 +40,7 @@ function EditItemThumb({ m, item }: { m: AnyMsg; item: EditDraftItem }) {
       setSrc(made);
     }).catch(() => {});
     return () => { alive = false; if (made) URL.revokeObjectURL(made); };
-  }, [api, isImg, item.kind, item.kind === "new" ? item.file : item.keepIndex, m.id, m.dir]);
+  }, [api, isImg, stale, item.kind, item.kind === "new" ? item.file : item.keepIndex, m.id, m.dir, rev, qRev]);
 
   if (src) return <img src={src} alt="" className="size-10 shrink-0 rounded-lg bg-sunken object-cover" />;
   return (
@@ -52,6 +55,7 @@ export function EditAttachmentsEditor({
   items,
   limits,
   limitError,
+  stale,
   onRemove,
   onReplace,
   onAdd,
@@ -60,6 +64,7 @@ export function EditAttachmentsEditor({
   items: EditDraftItem[];
   limits?: T.FileLimits;
   limitError: string;
+  stale?: boolean;
   onRemove: (key: string) => void;
   onReplace: (key: string, file: File) => void;
   onAdd: (files: File[]) => void;
@@ -79,7 +84,7 @@ export function EditAttachmentsEditor({
             return (
               <li key={item.key} data-edit-file={idx} data-edit-file-kind={item.kind}
                 className="flex min-w-0 items-center gap-2 rounded-xl bg-surface px-2 py-1.5 text-ink stroke">
-                <EditItemThumb m={m} item={item} />
+                <EditItemThumb m={m} item={item} stale={stale} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[14px] font-semibold leading-snug">{item.name}</p>
                   <p className={"text-[14px] leading-tight tnum " + (tooBig ? "font-semibold text-danger" : "text-muted")}>

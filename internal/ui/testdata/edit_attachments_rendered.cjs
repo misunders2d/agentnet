@@ -51,10 +51,15 @@ const overview = {
 };
 const m1Id = '1'.repeat(32);
 const m2Id = '2'.repeat(32);
+const m3Id = '3'.repeat(32);
+const m4Id = '4'.repeat(32);
 const filePayloads = new Map([
   [m1Id + ':0', pngBytes],
   [m1Id + ':1', new TextEncoder().encode('hello notes')],
   [m2Id + ':0', pngBytes],
+  [m3Id + ':0', pngBytes],
+  [m3Id + ':1', new TextEncoder().encode('versionA')],
+  [m4Id + ':0', pngBytes],
 ]);
 const stagedStore = new Map();
 let stageSeq = 0;
@@ -81,10 +86,45 @@ const view = {
         { index: 0, name: 'solo.png', size: pngBytes.length, openable: true },
       ],
     },
+    {
+      id: m3Id, lid: m3Id, dir: 'out', from: 'self/laptop', kind: 'message',
+      body: 'Keep same text', at: '2026-12-16T10:02:00Z', revision: 0,
+      can: ['edit', 'delete', 'react'], reactions: [],
+      attachments: [
+        { index: 0, name: 'same.png', size: pngBytes.length, openable: true },
+        { index: 1, name: 'doc.txt', size: 8, openable: true },
+      ],
+    },
+    {
+      id: m4Id, lid: m4Id, dir: 'out', from: 'self/laptop', kind: 'message',
+      body: 'Queued caption', at: '2026-12-16T10:03:00Z', revision: 0,
+      queued_send: { state: 'pending', rev: 1 },
+      can: ['edit', 'delete'], reactions: [],
+      attachments: [
+        { index: 0, name: 'same.png', size: pngBytes.length, openable: false },
+      ],
+    },
   ],
 };
 
-const f = window.fixture = { writes: [], discarded: [], listeners: new Set(), ready: false };
+const f = window.fixture = { writes: [], discarded: [], fileReads: [], listeners: new Set(), ready: false, holdDm: false, dmWaiters: [] };
+f.stagedBytes = (id) => Array.from(stagedStore.get(id)?.bytes || []);
+f.releaseDm = () => {
+  f.holdDm = false;
+  const w = f.dmWaiters.splice(0);
+  for (const r of w) r();
+};
+f.pushRemoteEdit = async (mid, { text, attachments, payloads, revision }) => {
+  const m = view.messages.find(x => x.id === mid);
+  if (!m) throw Error('missing ' + mid);
+  m.edited = true;
+  m.text = text;
+  m.revision = revision ?? ((m.revision || 0) + 1);
+  if (attachments) m.attachments = attachments;
+  if (payloads) payloads.forEach((b, i) => filePayloads.set(mid + ':' + i, Uint8Array.from(b)));
+  view.seq++;
+  await store.refreshOpen();
+};
 const host = {
   platform: 'daemon',
   workspace: { id: 'edit-attachments', state: 'enrolled' },
@@ -96,12 +136,16 @@ const host = {
     return id;
   },
   async file(id, index) {
+    f.fileReads.push({ id, index });
     const b = filePayloads.get(id + ':' + index) || pngBytes2;
     return { bytes: b };
   },
   async api(p, b) {
     if (p.startsWith('/api/overview')) return structuredClone(overview);
-    if (p.startsWith('/api/dm?')) return structuredClone(view);
+    if (p.startsWith('/api/dm?')) {
+      if (f.holdDm) await new Promise((r) => f.dmWaiters.push(r));
+      return structuredClone(view);
+    }
     if (p === '/api/upload/discard') { f.discarded.push(...(b?.ids || [])); return {}; }
     if (p.startsWith('/api/message/')) return new Promise((resolve, reject) => f.writes.push({ p, b: structuredClone(b), resolve, reject }));
     if (p.startsWith('/api/agents')) return { agents: [] };
@@ -128,15 +172,20 @@ f.finish = (index, fail = false) => {
           filePayloads.set(m.id + ':' + idx, oldData[slot.keep]);
         } else if (slot.file) {
           const st = stagedStore.get(slot.file);
-          next.push({ index: idx, name: st.name, size: st.size, openable: true });
+          next.push({ index: idx, name: st.name, size: st.size, openable: !m.queued_send });
           filePayloads.set(m.id + ':' + idx, st.bytes);
         }
       });
       m.attachments = next;
     }
-    m.edited = true;
-    m.text = w.b.text || '';
-    m.revision = (m.revision || 0) + 1;
+    if (m.queued_send) {
+      m.body = w.b.text || '';
+      m.queued_send = { ...m.queued_send, rev: m.queued_send.rev + 1 };
+    } else {
+      m.edited = true;
+      m.text = w.b.text || '';
+      m.revision = (m.revision || 0) + 1;
+    }
   }
   view.seq++;
   w.resolve({ note: 'Stored' });
@@ -205,6 +254,8 @@ async function runScenario(browser, skinName, bundle, viewport) {
     await page.waitForFunction(() => window.fixture?.ready === true);
     const m1 = "1".repeat(32);
     const m2 = "2".repeat(32);
+    const m3 = "3".repeat(32);
+    const m4 = "4".repeat(32);
 
     // 1. Open edit on m1, verify existing attachments & no overflow, remove one and Cancel.
     const row1 = await openEditFor(page, m1, mobile);
@@ -282,6 +333,107 @@ async function runScenario(browser, skinName, bundle, viewport) {
     assert.equal(write3.files.length, 1);
     await page.evaluate(() => window.fixture.finish(3, false));
     await row2.locator("[data-message-change]").waitFor({ state: "detached" });
+
+    // 5. Delayed & failed same-name/same-size replacement + concurrent same-text revision:
+    //    must NOT falsely show saved, must NOT overwrite newer authoritative state, must keep
+    //    the failed File object, and Edit again must rebase onto rev 1 without stale keepIndex.
+    assert.equal(PNG_A.length, PNG_B.length, "test invariant: PNG_A and PNG_B share exact size");
+    const row3 = await openEditFor(page, m3, mobile);
+    await row3.locator('[data-edit-replace="0"]').click();
+    await row3.locator("[data-edit-replace-input]").setInputFiles({ name: "same.png", mimeType: "image/png", buffer: PNG_B });
+    await row3.getByRole("button", { name: "Save" }).click();
+    await row3.locator('[data-message-change="pending"]').waitFor({ state: "visible" });
+    await row3.locator("img[data-local-preview]").waitFor({ state: "visible" });
+    await page.waitForFunction(() => window.fixture.writes.length === 5);
+
+    // Concurrent same-text revision arrives while our replacement is still in flight!
+    await page.evaluate(({ id, pngSize, pngArr }) => window.fixture.pushRemoteEdit(id, {
+      text: "Keep same text",
+      revision: 1,
+      attachments: [
+        { index: 0, name: "same.png", size: pngSize, openable: true },
+        { index: 1, name: "remote.txt", size: 6, openable: true },
+      ],
+      payloads: [pngArr, Array.from(new TextEncoder().encode("remote"))],
+    }), { id: m3, pngSize: PNG_A.length, pngArr: Array.from(PNG_A) });
+    assert.ok((await row3.textContent()).includes("remote.txt"), "newer authoritative rev 1 must win while pending");
+    assert.ok(!(await row3.textContent()).includes("doc.txt"), "pending optimistic edit must not overwrite rev 1");
+
+    // Delayed write now fails -> failure notice and failed File draft MUST survive subsequent refresh!
+    await page.evaluate(() => window.fixture.finish(4, true));
+    await row3.locator('[data-message-change="failed"]').waitFor({ state: "visible" });
+    await page.evaluate(() => window.fixture.store.refreshOpen());
+    await row3.locator('[data-message-change="failed"]').waitFor({ state: "visible" });
+    assert.ok((await row3.textContent()).includes("remote.txt"), "failed edit keeps newer authoritative rev 1 visible");
+
+    // Edit again rebases safely onto rev 1 (no stale rev 0 keepIndex), keeping the actual PNG_B File!
+    await row3.getByRole("button", { name: "Edit again" }).click();
+    await row3.locator("[data-edit-rebased]").waitFor({ state: "visible" });
+    const rebasedList = await row3.locator("[data-edit-attachments]").textContent();
+    assert.ok(rebasedList.includes("remote.txt") && rebasedList.includes("same.png") && !rebasedList.includes("doc.txt"),
+      "rebased edit shows rev 1 kept files + preserved new File: " + rebasedList);
+    assert.equal(await row3.locator('[data-edit-file-kind="new"]').count(), 1, "preserved actual new File object");
+    await row3.locator('[data-edit-remove="0"]').click(); // drop rev 1's old same.png, keeping remote.txt + new same.png
+    const readsBeforeSameSave = await page.evaluate(() => window.fixture.fileReads.filter(r => r.id === "3".repeat(32)).length);
+    await row3.getByRole("button", { name: "Save" }).click();
+    await page.waitForFunction(() => window.fixture.writes.length === 6);
+    const write5 = await page.evaluate(() => window.fixture.writes[5].b);
+    assert.equal(write5.base_rev, 1, "rebased retry must target rev 1, never stale rev 0");
+    assert.deepEqual(write5.files[0], { keep: 1 }, "keeps rev 1's remote.txt at index 1");
+    assert.ok(typeof write5.files[1].file === "string", "stages preserved PNG_B File");
+    const stagedPngB = await page.evaluate((id) => window.fixture.stagedBytes(id), write5.files[1].file);
+    assert.deepEqual(stagedPngB, Array.from(PNG_B), "staged bytes must match actual kept PNG_B File");
+    await page.evaluate(() => window.fixture.finish(5, false));
+    await row3.locator("[data-message-change]").waitFor({ state: "detached" });
+    await row3.scrollIntoViewIfNeeded();
+    await row3.locator('img[alt="same.png"]').waitFor({ state: "visible" });
+    const readsAfterSameSave = await page.evaluate(() => window.fixture.fileReads.filter(r => r.id === "3".repeat(32)).length);
+    assert.ok(readsAfterSameSave > readsBeforeSameSave, "rev 2 same-name/same-size picture fetches fresh bytes instead of stale cache");
+
+    // 6. Stale editor base while open before a push: Save disabled, Reload latest refreshes base safely.
+    await openEditFor(page, m2, mobile);
+    await row2.getByLabel("New text").fill("Draft before push");
+    await row2.locator("[data-edit-add-input]").setInputFiles({ name: "picked.txt", mimeType: "text/plain", buffer: Buffer.from("kept-on-reload") });
+    await page.evaluate(({ id }) => window.fixture.pushRemoteEdit(id, {
+      text: "Pushed from phone",
+      revision: 2,
+      attachments: [{ index: 0, name: "phone.txt", size: 5, openable: true }],
+      payloads: [Array.from(new TextEncoder().encode("phone"))],
+    }), { id: m2 });
+    await row2.locator("[data-edit-stale-base]").waitFor({ state: "visible" });
+    assert.equal(await row2.getByRole("button", { name: "Save" }).isDisabled(), true, "stale base must disable Save");
+    await row2.getByLabel("New text").press("Enter");
+    assert.equal(await page.evaluate(() => window.fixture.writes.length), 6, "Enter on stale base must send no write");
+    await row2.locator("[data-edit-reload-latest]").click();
+    await row2.locator("[data-edit-stale-base]").waitFor({ state: "detached" });
+    assert.equal(await row2.getByLabel("New text").inputValue(), "Draft before push", "Reload latest preserves typed text");
+    const reloadedAtts = await row2.locator("[data-edit-attachments]").textContent();
+    assert.ok(reloadedAtts.includes("phone.txt") && reloadedAtts.includes("picked.txt") && !reloadedAtts.includes("replacement.png"),
+      "Reload latest uses rev 2 keep items + preserved new File: " + reloadedAtts);
+    await row2.getByRole("button", { name: "Save" }).click();
+    await page.waitForFunction(() => window.fixture.writes.length === 7);
+    const write6 = await page.evaluate(() => window.fixture.writes[6].b);
+    assert.equal(write6.base_rev, 2, "reloaded save targets rev 2");
+    assert.deepEqual(write6.files[0], { keep: 0 }, "keeps rev 2's phone.txt");
+    await page.evaluate(() => window.fixture.finish(6, false));
+    await row2.locator("[data-message-change]").waitFor({ state: "detached" });
+    const m2After = await row2.textContent();
+    assert.ok(m2After.includes("Draft before push") && m2After.includes("phone.txt") && m2After.includes("picked.txt"));
+
+    // 7. Queued send same-text, same-name/same-size replacement + preview continuity across pending -> saved -> confirmed.
+    const row4 = await openEditFor(page, m4, mobile);
+    await row4.locator('[data-edit-replace="0"]').click();
+    await row4.locator("[data-edit-replace-input]").setInputFiles({ name: "same.png", mimeType: "image/png", buffer: PNG_B });
+    await row4.getByRole("button", { name: "Save" }).click();
+    await row4.locator('[data-message-change="pending"]').waitFor({ state: "visible" });
+    await row4.locator("img[data-local-preview]").waitFor({ state: "visible" });
+    await page.waitForFunction(() => window.fixture.writes.length === 8);
+    // Hold post-ack /api/dm so we can verify preview continuity in the "saved" state too!
+    await page.evaluate(() => { window.fixture.holdDm = true; window.fixture.finish(7, false); });
+    await row4.locator('[data-message-change="saved"]').waitFor({ state: "visible" });
+    await row4.locator("img[data-local-preview]").waitFor({ state: "visible" });
+    await page.evaluate(() => window.fixture.releaseDm());
+    await row4.locator("[data-message-change]").waitFor({ state: "detached" });
 
     assert.deepEqual(errors, [], `${skinName} ${viewport.width}: page errors`);
     return { skin: skinName, viewport: `${viewport.width}x${viewport.height}`, feedbackMs };

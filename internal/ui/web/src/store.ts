@@ -18,8 +18,8 @@ import { share } from "./structural";
 import { scheduleSaves, type ScheduleSave } from "./schedule-saves";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
 import { replyText } from "./reply-quote.mjs";
-import { messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, type MessageChange } from "./message-changes";
-import { buildOptimisticEditFiles, editChangeSignature, sendEditWithAttachments, type EditSubmission } from "./edit-attachments";
+import { canRetireMessageChange, messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, queuedRev, type MessageChange } from "./message-changes";
+import { buildOptimisticEditFiles, clearRetainedEditFiles, editChangeSignature, sendEditWithAttachments, type EditSubmission } from "./edit-attachments";
 import { presentTopic, topicVersion, type TopicPreview } from "./topic-changes";
 import { invitationResult, type InvitationSend, type InvitationTarget } from "./invitation-sends";
 import { readKey, readScope, topicRows, newVisit, armEntry, enterScope, clearScope, shownVisit, reportVisible, readable, type ReadVisit, type ReadVisitState } from "./read-visit";
@@ -119,6 +119,7 @@ export class Store {
   private messageViews?: { source: State["views"]; changes: State["messageChanges"]; value: State["views"] };
   private topicViews?: { source: State["views"]; overview: State["overview"]; previews: State["topicPreviews"]; views: State["views"]; shownOverview: State["overview"] };
   private messageWork = new Map<string, { action: MessageChange["action"]; text?: string; work: Promise<{ note: string }>; early?: { send: string; superseded?: boolean } }>();
+  private messageChangeSeq = 0; private viewFetchSeq = 0; private fetchSeqs = new WeakMap<Promise<View>, number>();
   private topicChanges = new Map<string, Promise<{ note: string } | undefined>>();
   private again = 0; private catalogsSeq = 0; private loadedSeq = 0; private loadedHistorySeq = 0; // overview target/shown seqs (full vs history-only)
   changeSeq = 0; // the last change heard of
@@ -1042,7 +1043,7 @@ export class Store {
     const key = messageChangeKey(control), prior = this.messageWork.get(key), sig = editChangeSignature(control, edit);
     const selected = this.state.open, view = control.conv || (selected?.kind === "thread" ? selected.id : "");
     const original = this.state.views[view]?.messages?.find(m => messageMatches(m, control));
-    const call = () => action === "edit" ? sendEditWithAttachments(this.host, calls, control, edit) : calls.retract(control);
+    const call = () => action === "edit" ? sendEditWithAttachments(this.host, calls, control, edit, () => this.alive) : calls.retract(control);
     let replaces: string | undefined;
     if (prior?.early && !prior.early.superseded && !edit?.filesChanged && (prior.action !== action || prior.text !== sig) &&
       original?.can?.includes(action) && this.sends.intend(prior.early.send, { action, text: control.text })) {
@@ -1053,11 +1054,20 @@ export class Store {
       if (prior.action !== action || prior.text !== sig) return Promise.reject(Error("The previous message change is still pending. Your edit is kept; try again after it finishes."));
       return prior.work;
     }
+    if (action === "edit" && edit) {
+      if (!original && edit.baseVersion) return Promise.reject(Error("This message is no longer available to edit."));
+      if (original && (edit.baseVersion ? messageVersion(original) !== edit.baseVersion : (original.revision || 0) !== edit.baseRev)) {
+        return Promise.reject(Error("This message changed before your edit was sent. Review the latest version and try again."));
+      }
+    }
     if (!original || !original.can?.includes(action)) return call();
     const sending = !!(original as { _local?: boolean })._local && this.sends.has(original.id) ? original.id : "";
     const early: { send: string; superseded?: boolean } | undefined = edit?.filesChanged ? undefined : replaces ? { send: replaces } : sending && this.sends.intend(sending, { action, text: control.text }) ? { send: sending } : undefined;
     const optimisticFiles = action === "edit" && edit?.filesChanged ? buildOptimisticEditFiles(original, edit, control.text || "") : undefined;
-    let p: MessageChange = { action, control: { ...control }, view, original: messageVersion(original), status: "pending", ...(edit ? { baseRev: edit.baseRev, hasFileChanges: edit.filesChanged, edit, optimisticFiles } : {}) };
+    let p: MessageChange = {
+      action, control: { ...control }, view, original: messageVersion(original), status: "pending", token: ++this.messageChangeSeq,
+      ...(edit ? { baseRev: edit.baseRev, baseQueuedRev: queuedRev(original), fromLocalSend: !!sending, hasFileChanges: edit.filesChanged, edit, optimisticFiles } : {}),
+    };
     const messageChanges = Object.fromEntries(Object.entries(this.state.messageChanges).filter(([k, c]) => k === key || c.view !== view || c.status !== "failed" || !messageMatches(original, c.control)));
     this.set({ messageChanges: { ...messageChanges, [key]: p } });
     const since = this.changeSeq;
@@ -1084,7 +1094,10 @@ export class Store {
             throw Error(action === "edit" ? "The message wasn’t sent, so the edit wasn’t saved. Your edited text is kept." : "The message wasn’t sent; it was not deleted.");
           }
           const now = this.state.views[view]?.messages?.find(m => messageMatches(m, control));
-          if (now && this.state.messageChanges[key] === p) { p = { ...p, original: messageVersion(now) }; this.set({ messageChanges: { ...this.state.messageChanges, [key]: p } }); }
+          if (now && action === "edit" && edit?.filesChanged && ((now.revision || 0) !== edit.baseRev || now.deleted)) {
+            throw Error("This message changed before your edit was sent. Review the latest version and try again.");
+          }
+          if (now && this.state.messageChanges[key] === p) { p = { ...p, original: messageVersion(now), baseQueuedRev: queuedRev(now) }; this.set({ messageChanges: { ...this.state.messageChanges, [key]: p } }); }
         }
         const result = await call();
         if (action === "delete" && (result as { cancelled?: boolean } | undefined)?.cancelled === true) {
@@ -1092,10 +1105,16 @@ export class Store {
           forget();
           return result;
         }
-        if (this.alive) this.set({ messageChanges: { ...this.state.messageChanges, [key]: { ...p, status: "saved" } } });
+        if (this.alive && this.state.messageChanges[key] === p) {
+          p = { ...p, status: "saved", ackFetchSeq: this.viewFetchSeq };
+          this.set({ messageChanges: { ...this.state.messageChanges, [key]: p } });
+        }
         return result;
       } catch (error) {
-        if (this.alive) this.set({ messageChanges: { ...this.state.messageChanges, [key]: { ...p, status: "failed", error: errorText(error) } } });
+        if (this.alive && this.state.messageChanges[key] === p) {
+          p = { ...p, status: "failed", error: errorText(error) };
+          this.set({ messageChanges: { ...this.state.messageChanges, [key]: p } });
+        }
         throw error;
       } finally {
         if (this.messageWork.get(key)?.work === work) this.messageWork.delete(key);
@@ -1124,7 +1143,7 @@ export class Store {
       return;
     }
     const m = this.state.views[view]?.messages?.find(m => messageMatches(m, control));
-    if (p?.status === "saved" && m && changeConfirmed(m, p) && this.changeSeq > 0 && this.changeSeq !== since) {
+    if (p?.status === "saved" && !p.hasFileChanges && m && changeConfirmed(m, p) && this.changeSeq > 0 && this.changeSeq !== since) {
       const messageChanges = { ...this.state.messageChanges }; delete messageChanges[key];
       this.set({ messageChanges });
       void this.refetch(false, this.changeSeq);
@@ -1251,8 +1270,9 @@ export class Store {
       this.offNativeVisibility?.(); this.offNativeVisibility = undefined;
       window.removeEventListener("focus", this.mobileVisible);
     }
+    clearRetainedEditFiles(this);
     for (const work of [this.reacting, this.dismissing, this.deviceDecisionWork, this.deviceRemovalWork, this.agentDismissalWork, this.groupDecisionWork,
-      this.groupChangeWork, this.teamChangeWork, this.dmStartWork, this.invitationWork]) work.clear();
+      this.groupChangeWork, this.teamChangeWork, this.dmStartWork, this.invitationWork, this.messageWork]) work.clear();
     this.pictureWork = this.teamCreationWork = this.groupCreationWork = this.personRenameWork = this.personCreationWork = this.workspaceRenameWork = this.googleAccessWork = undefined;
     this.sends.dispose();
     this.scheduled.dispose();
@@ -1960,12 +1980,14 @@ export class Store {
       let ahead = fresh ? undefined : this.fetching.get(o.id);
       if (!ahead) {
         ahead = (o.kind === "dm" ? this.api.dm(o.id) : this.api.thread(o.id)) as Promise<View>;
+        this.fetchSeqs.set(ahead, ++this.viewFetchSeq);
         this.fetching.set(o.id, ahead);
         this.latestFetch.set(o.id, ahead);
         const loading = ahead;
         void ahead.finally(() => { if (this.fetching.get(o.id) === loading) this.fetching.delete(o.id); }).catch(() => {});
       }
       request = ahead;
+      const fetchSeq = this.fetchSeqs.get(ahead) ?? 0;
       const loaded: View = await ahead;
       if (!this.alive) return false;
       // A newer same-ID load superseded this response: it is not applied, so
@@ -1975,9 +1997,9 @@ export class Store {
       if (this.latestFetch.get(o.id) === ahead) {
         const changes = { ...this.state.messageChanges };
         for (const [key, p] of Object.entries(changes)) {
-          if (p.view !== o.id) continue;
+          if (p.view !== o.id || this.messageWork.has(key)) continue;
           const m = this.state.views[o.id]?.messages?.find(m => messageMatches(m, p.control));
-          if (m && (changeConfirmed(m, p) || p.status === "saved" && messageVersion(m) !== p.original)) delete changes[key];
+          if (m && canRetireMessageChange(m, p, fetchSeq)) delete changes[key];
         }
         if (Object.keys(changes).length !== Object.keys(this.state.messageChanges).length) this.set({ messageChanges: changes });
       }
