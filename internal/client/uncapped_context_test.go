@@ -178,7 +178,10 @@ func TestUncappedAgentContextOver300Messages(t *testing.T) {
 				}
 				boundaryChecks.Add(1)
 				editOnce.Do(func() {
-					if _, err := tw.host.Revise(tctx(t), msg0Ref, "AUTH_HIST_000_BOUNDARY_EDITED"); err != nil {
+					// Match Live.EditMessage. Commit the signed change before
+					// checking the prompt, leaving peer delivery to the daemon.
+					ctx := WithQueuedSend(tctx(t), "")
+					if _, err := tw.host.Revise(ctx, msg0Ref, "AUTH_HIST_000_BOUNDARY_EDITED"); err != nil {
 						t.Errorf("boundary revise: %v", err)
 					}
 				})
