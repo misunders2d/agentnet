@@ -14,7 +14,8 @@ function load(file,globals,extra=''){
 }
 const model=load('model.ts',{collectivePlain:s=>s,previewText:s=>s}),message=load('features/Message.model.ts',model);
 const view=load('features/Message.tsx',{memo:f=>f,historicalTargetLabel:message.historicalTargetLabel,whoWrote:message.whoWrote,isThreadMsg:message.isThreadMsg,personName:model.personName,Markdown:'Markdown',AgentAvatar:'AgentAvatar',AnswerSheet:'AnswerSheet',AttentionReplyStatus:'AttentionReplyStatus',IconArrowBackUp:'IconArrowBackUp',deviceWords:h=>h,requestResultText:s=>s,
- useApp:()=>({attentionReplyVersion:()=>'',attentionReply:()=>null}),useOwned:()=>({}),useStore:(_,f)=>f(),useState:i=>[i,()=>{}],focusComposer:()=>{}});
+ dismissMessageKey:load('dismiss-projection.ts',{}).dismissMessageKey,
+ useApp:()=>({attentionReplyVersion:()=>'',attentionReply:()=>null,pendingDismiss:()=>null}),useOwned:()=>({}),useStore:(_,f)=>f(),useState:i=>[i,()=>{}],useEffect:()=>{},focusComposer:()=>{}});
 const host='atlas/host',fingerprint='11111111-11111111-11111111-11111111',pi='a'.repeat(32),claude='b'.repeat(32),current='c'.repeat(32);
 const names={[pi]:'Pi',[pi+'#host']:host,[pi+'#host_key']:fingerprint,[pi+'#harness']:'claude',[claude]:'Claude',[claude+'#host']:host,[claude+'#host_key']:fingerprint,[current]:'Current default'};
 const ctx={conv:'d'.repeat(64),names,dm:{agents:[]},thread:null,overview:{me:{address:'atlas/laptop',responder:'codex'}}};

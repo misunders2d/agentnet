@@ -264,9 +264,7 @@ export async function openIDB(name = "agentnet") {
             if ("[" + rows.join(",") + "]" !== JSON.stringify(c.rows)) throw new StoreConflict();
             continue;
           }
-          const actual = await tx.objectStore(c.s).get(c.k);
-          const got = c.authority ? authorityFields(c.s, actual) : actual;
-          if (JSON.stringify(got) !== JSON.stringify(c.v)) throw new StoreConflict();
+          verifyStoredRow(c, await tx.objectStore(c.s).get(c.k));
         }
         for (const o of ops) {
           let value=o.v;
@@ -335,8 +333,10 @@ export function memoryStore() {
           c.verify(rows);
           continue;
         }
-        const actual = c.scope ? [...data[c.s].entries()].filter(([, v]) => scopeRow(v, c.scope)).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => ({ k, v: authorityValue(c.s, v) })) : (c.authority ? authorityFields(c.s, data[c.s].get(c.k)) : data[c.s].get(c.k));
-        if (JSON.stringify(actual) !== JSON.stringify(c.scope ? c.rows : c.v)) throw new StoreConflict();
+        if (c.scope) {
+          const rows = [...data[c.s].entries()].filter(([, v]) => scopeRow(v, c.scope)).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => ({ k, v: authorityValue(c.s, v) }));
+          if (JSON.stringify(rows) !== JSON.stringify(c.rows)) throw new StoreConflict();
+        } else verifyStoredRow(c, data[c.s].get(c.k));
       }
       for (const o of ops) {
         if (o.v === undefined) data[o.s].delete(o.k);
@@ -378,6 +378,7 @@ const outboxProgress = (current, rec) => {
   return next;
 };
 class StoreConflict extends Error { constructor() { super("storage changed during verification"); } }
+class CancellationProgressConflict extends StoreConflict {}
 class LinkVerifyError extends Error {}
 // follows is client ParticipationInfo.follows: of a room's captured audience
 // (a human guest or a room participant), whatever its state; roomAgentScope
@@ -394,11 +395,20 @@ const roomAgentScope = e => !e.role && e.audience === "room";
 // Delivery progress never changes the signed authority of an outbox row.
 const authorityFields = (store, row) => {
   if (store !== "outbox" || !row) return row;
-  const {state, detail, delivery, path, archive_pending, ...authority} = row; // archive_pending follows state
+  const {state, detail, delivery, path, archive_pending, handover_started, ...authority} = row; // archive_pending follows state
   if (authority.files) authority.files = authority.files.map(({uploaded, ct, ...file}) => file);
   return authority;
 };
 const authorityValue = (store, row) => structuredClone(authorityFields(store, row));
+function verifyStoredRow(check, actual) {
+  const got = check.authority ? authorityFields(check.s, actual) : actual;
+  if (JSON.stringify(got) === JSON.stringify(check.v)) return;
+  // Cancellation writes the full row and uses the latest handover state.
+  if (check.cancelRequest && JSON.stringify(authorityFields(check.s, actual)) === JSON.stringify(authorityFields(check.s, check.v))) {
+    throw new CancellationProgressConflict();
+  }
+  throw new StoreConflict();
+}
 // authorityJSON is one captured {k, v} entry as JSON. The write-time check
 // only reads its rows, so it compares them without copying each one first.
 const authorityJSON = (store, k, row) => JSON.stringify({ k, v: authorityFields(store, row) });
@@ -12098,7 +12108,7 @@ export class Engine {
         const control = recs.find(r => r.sub === wire.SubRetraction);
         if (control) ops.push(...await this.cancelRequestCopies(control.conv || "",control.ref,checks));
         try { await this.store.write(ops, checks); this.outboxOrderSeen = Math.max(this.outboxOrderSeen || 0, order); if(recs.some(directHistoryRow))this.runHistory().catch(()=>{}); return; }
-        catch (e) { if (!(e instanceof StoreConflict) || authorityChecks.length) throw e; }
+        catch (e) { if (!(e instanceof CancellationProgressConflict)) throw e; }
       }
     });
     this.sendCommit = run;
@@ -12113,7 +12123,7 @@ export class Engine {
       const original = !row.control && !row.aside && (row.conv || "") === conv && (conv ? row.lid : row.id) === ref.id && ["question","task"].includes(row.kind);
       const wrapper = request && request.from_key === ref.fingerprint && (request.conv || "") === conv && (conv ? request.lid : request.id) === ref.id && ["question","task"].includes(request.kind);
       if ((!original && !wrapper) || !["queued","waiting","receiver_waiting","failed"].includes(row.state)) continue;
-      checks.push({s:"outbox",k:row.id,v:row});
+      checks.push({s:"outbox",k:row.id,v:row,cancelRequest:true});
       ops.push({s:"outbox",k:row.id,v:{...row,delivery_cancelled:true,state:"failed",
         detail:row.handover_started === false ? "Deleted before handover; not sent." : "Deleted; delivery may have been attempted and is unconfirmed. Cancellation cannot be confirmed."}});
     }

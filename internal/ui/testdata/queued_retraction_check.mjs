@@ -104,7 +104,8 @@ for (const group of [false,true]) {
  const {e,store,posts}=await fixture();
  const pin=await store.get('pins','bob/desk'),dev={address:'bob/desk',fingerprint:pin.fingerprint};
  e.me={person:wire.newID(),hash:'a'.repeat(64),devices:[{address:e.address,fingerprint:e.fp}]};
- const peer={person:wire.newID(),hash:'b'.repeat(64),devices:[dev]},c={id:'c'.repeat(64),kind:group?'group':'dm'};
+ const peer={person:wire.newID(),hash:'b'.repeat(64),devices:[dev]},c={id:'c'.repeat(64),kind:group?'group':'dm',...(!group&&{peer:peer.person})};
+ await store.write([{s:'convs',k:c.id,v:c},{s:'kv',k:'person',v:e.me},{s:'persons',k:peer.person,v:peer}]);
  e.gate=async()=>({why:'',peer});e.ctlSupport=async()=>{throw new HubError(0,'','offline');};
  e.post=async()=>{};
  if(group){e.groupTurnEvidence=async()=>({packet:{}});e.dmMembers=async()=>new Map([[e.me.person,e.me],[peer.person,peer]]);e.groupControlTarget=async()=>[];e.groupRead=async(_checks,s,k)=>store.get(s,k);e.groupSupport=async()=>{throw Error('offline');};e.groupControlFence=async()=> 'verified-local-epoch';}

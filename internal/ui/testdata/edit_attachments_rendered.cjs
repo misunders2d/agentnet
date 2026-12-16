@@ -299,6 +299,7 @@ f.ready = true;
 
 async function openEditFor(page, mid, mobile) {
   const row = page.locator(`[data-mid="${mid}"]`);
+  await row.scrollIntoViewIfNeeded();
   if (mobile) {
     const bubble = row.locator("[data-message-bubble]");
     await bubble.click({ button: "right" });
@@ -340,6 +341,13 @@ async function runScenario(browser, skinName, bundle, viewport) {
     const m8 = "8".repeat(32);
     const m9 = "9".repeat(32);
     const rkTieB = "f".repeat(32) + "/" + "f".repeat(32);
+
+    // The timeline opens at Latest. Let the first photo take its final
+    // size before hovering, or a layout shift can move the row out from
+    // under the pointer and dismiss its hover-only menu.
+    const first = page.locator(`[data-mid="${m1}"]`);
+    await first.scrollIntoViewIfNeeded();
+    await first.locator('img[alt="photo1.png"]').evaluate(img => img.decode());
 
     // 1. Open edit on m1, verify existing attachments & no overflow, remove one and Cancel.
     const row1 = await openEditFor(page, m1, mobile);

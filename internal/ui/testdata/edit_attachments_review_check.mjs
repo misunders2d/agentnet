@@ -196,16 +196,27 @@ export async function runEditAttachmentsReviewChecks() {
       body: "same-size test",
       files: [staged("report.txt", "ORIG-00001"), staged("notes.txt", "NOTE-00002")],
     });
-    await w.drain(bob);
     const dmA = (await alice.api("/api/dm?id=" + conv)).messages.find((m) => m.lid === sent.lid);
-    const dmB = (await bob.api("/api/dm?id=" + conv)).messages.find((m) => m.lid === sent.lid);
+    const original = await alice.store.get("outbox", dmA.id);
+    assert.equal(original.handover_started, false);
+    // Start the original's handover at the revision's atomic write.
+    const write = alice.store.write.bind(alice.store);
+    alice.store.write = async (ops, checks) => {
+      if (ops.some((o) => o.s === "outbox" && o.v?.sub === wire.SubRevision && o.v.ref?.id === sent.lid)) {
+        alice.store.write = write;
+        assert.equal(await alice.startHandover(original), true);
+      }
+      return write(ops, checks);
+    };
 
     // Replace report.txt with SAME NAME and SAME 10-byte SIZE ("REPL-00001"), and reorder to [notes.txt, report.txt]
     await alice.api("/api/message/edit", {
-      conv, id: dmA.id, dir: "out", text: "", base_rev: 0,
+      conv, id: dmA.id, dir: "out", text: "", base_rev: 0, base_revision_key: "",
       files: [{ keep: 1 }, { file: staged("report.txt", "REPL-00001") }],
     });
+    assert.equal((await alice.store.get("outbox", dmA.id)).handover_started, true, "handover immediately before edit commit does not invalidate the revision");
     await w.drain(bob);
+    const dmB = (await bob.api("/api/dm?id=" + conv)).messages.find((m) => m.lid === sent.lid);
 
     for (const [who, eng, msg, dir] of [["alice", alice, dmA, "out"], ["bob", bob, dmB, "in"]]) {
       const m = (await eng.api("/api/dm?id=" + conv)).messages.find((x) => x.lid === sent.lid);

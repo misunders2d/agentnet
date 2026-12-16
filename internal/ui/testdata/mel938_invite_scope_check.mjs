@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { personRoots, personTopicEntries } from '../skins/shared/person-topics.mjs';
 
 const require = createRequire(import.meta.url);
@@ -40,7 +40,7 @@ try {
     target: 'es2022',
     outfile: outFile,
   });
-  const { inviteScopeCopy, inviteAfterText } = await import(outFile);
+  const { inviteScopeCopy, inviteAfterText } = await import(pathToFileURL(outFile).href);
 
   const me = { person: '1'.repeat(32), label: 'Sergey', address: 'sergey/laptop', state: 'self' };
   const peer = { person: '2'.repeat(32), label: 'Casey', address: 'casey/desktop', state: 'pinned', devices: [] };

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { summarizeChatTopics } from '../static/engine.mjs';
 import { loadComicStore } from './comic_store_vm.mjs';
 
@@ -304,7 +304,7 @@ store.stop();
       bundle: true, format: 'esm', platform: 'node', target: 'es2022', outfile: outFile,
       external: ['react', 'react-dom', 'react/jsx-runtime', '@base-ui/react/*', '@tabler/icons-react'],
     });
-    const { pendingItemsFor, needsYouItemsFor, itemActions, pendingReason } = await import(outFile);
+    const { pendingItemsFor, needsYouItemsFor, itemActions, pendingReason } = await import(pathToFileURL(outFile).href);
 
     const c = 'a'.repeat(64), tid = '1'.repeat(32);
     const runId = '0'.repeat(31) + '1', unconfId = '0'.repeat(31) + '2', remoteId = '0'.repeat(31) + '3';
