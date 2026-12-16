@@ -14618,7 +14618,7 @@ export class Engine {
         const row = await this.store.get("inbox", id);
         if (row && (row.own || row.device_history && deviceHistoryDirection(row, "in") === "out")) m = row;
       }
-    } else if (!m) {
+    } else if (!dir && !m) {
       m = await this.store.get("outbox", id);
       if (m) storedOut = true;
     } else if (!dir && (await this.store.get("outbox", id))) {
