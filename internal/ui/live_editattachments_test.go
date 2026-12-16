@@ -552,9 +552,8 @@ func TestLiveEditAttachmentsFailuresAndStagingCleanup(t *testing.T) {
 	assertFilesAndDownloads(t, "alice retry", aliceSrv, aliceFinal, []string{"retry.txt"}, []string{"retry-ok-bytes"})
 }
 
-// Queued-only host path (MEL-913): editing a queued message's attachments via
-// POST /api/message/edit updates the queued row in place and sends the edited
-// attachments once the network unblocks.
+// The host edits attachments in place while a send is queued, then uses the
+// stored-message revision checks if the page still names it by its queued ID.
 func TestLiveEditAttachmentsQueuedSend(t *testing.T) {
 	bob, bobLive, hub, conv, _ := queuedSendWorld(t)
 	bobSrv := newLiveHTTPServer(t, bobLive)
@@ -576,9 +575,13 @@ func TestLiveEditAttachmentsQueuedSend(t *testing.T) {
 	if sent.State != "queued" {
 		t.Fatalf("expected queued send, got %+v", sent)
 	}
-	rows := queuedRowsOf(t, bobLive, conv, qID)
-	if len(rows) != 1 || rows[0].QueuedSend == nil || !slices.Equal(attachmentNames(rows[0].Attachments), []string{"q1.txt"}) {
-		t.Fatalf("initial queued row: %+v", rows)
+	// The roster hold is after the local dispatch claim. Observe that claim
+	// before testing the in-place edit, regardless of when SendDM returned.
+	queued := waitDMMessage(t, bobSrv, conv, qID, func(m DMMessage) bool {
+		return m.QueuedSend != nil && m.QueuedSend.State == client.ScheduledDispatching
+	}, "queued attachment send dispatching")
+	if !slices.Equal(attachmentNames(queued.Attachments), []string{"q1.txt"}) {
+		t.Fatalf("initial queued row: %+v", queued)
 	}
 
 	// Empty text + empty files=[] on a queued row must refuse without changing it.
@@ -594,7 +597,7 @@ func TestLiveEditAttachmentsQueuedSend(t *testing.T) {
 	q2Path, _ := stagedPathOf(bobLive, s2)
 	specs := []EditAttachment{{Keep: intPtrUI(0)}, {File: s2}}
 	status, body := editMessageHTTP(t, bobSrv, ControlAction{
-		Conv: conv, ID: qID, Dir: "out", Text: "", Files: &specs,
+		Conv: conv, ID: qID, Dir: "out", Text: "", Files: &specs, BaseRev: &queued.Revision,
 	})
 	if status != http.StatusOK || !strings.Contains(body, `"Edited."`) {
 		t.Fatalf("queued attachment edit failed: status=%d body=%s", status, body)
@@ -602,8 +605,8 @@ func TestLiveEditAttachmentsQueuedSend(t *testing.T) {
 	if stagedCount(bobLive) != 0 || fileExists(q2Path) {
 		t.Fatalf("queued edit leaked staged file (count=%d exists=%v)", stagedCount(bobLive), fileExists(q2Path))
 	}
-	rows = queuedRowsOf(t, bobLive, conv, qID)
-	if len(rows) != 1 || rows[0].Body != "" || !slices.Equal(attachmentNames(rows[0].Attachments), []string{"q1.txt", "q2.txt"}) {
+	rows := queuedRowsOf(t, bobLive, conv, qID)
+	if len(rows) != 1 || rows[0].QueuedSend == nil || rows[0].Body != "" || !slices.Equal(attachmentNames(rows[0].Attachments), []string{"q1.txt", "q2.txt"}) {
 		t.Fatalf("edited queued row: %+v", rows)
 	}
 
@@ -613,8 +616,26 @@ func TestLiveEditAttachmentsQueuedSend(t *testing.T) {
 	bobStored := waitDMMessage(t, bobSrv, conv, qID, func(m DMMessage) bool {
 		return m.QueuedSend == nil && m.ID == stored.ID && len(m.Attachments) == 2
 	}, "bob stored queued message")
-	if bobStored.Body != "" {
-		t.Fatalf("stored queued body = %q, want empty", bobStored.Body)
+	if bobStored.Body != "" || bobStored.Revision != 0 {
+		t.Fatalf("edited draft should store as the original with an empty body: %+v", bobStored)
 	}
 	assertFilesAndDownloads(t, "bob stored queued", bobSrv, bobStored, []string{"q1.txt", "q2.txt"}, []string{"q1-old", "q2-new-bytes"})
+
+	// A page that still shows the queued ID can edit the now-stored original.
+	// Its unedited baseline must then conflict with the resulting revision.
+	keepSecond := []EditAttachment{{Keep: intPtrUI(1)}}
+	action := ControlAction{
+		Conv: conv, ID: qID, Dir: "out", Files: &keepSecond,
+		BaseRev: &queued.Revision, BaseRevisionKey: &queued.RevisionKey,
+	}
+	if status, body := editMessageHTTP(t, bobSrv, action); status != http.StatusOK {
+		t.Fatalf("attachment edit by queued ID after storage: status=%d body=%s", status, body)
+	}
+	if status, body := editMessageHTTP(t, bobSrv, action); status != http.StatusConflict || !strings.Contains(body, "edited elsewhere") {
+		t.Fatalf("stale edit by queued ID after storage: status=%d body=%s", status, body)
+	}
+	bobEdited := waitDMMessage(t, bobSrv, conv, qID, func(m DMMessage) bool {
+		return m.ID == stored.ID && m.Revision == 1
+	}, "bob revised stored queued message")
+	assertFilesAndDownloads(t, "bob revised stored queued", bobSrv, bobEdited, []string{"q2.txt"}, []string{"q2-new-bytes"})
 }

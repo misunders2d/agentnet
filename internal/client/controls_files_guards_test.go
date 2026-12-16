@@ -425,6 +425,26 @@ func TestReviseFilesQueuedEditRaces(t *testing.T) {
 		t.Fatalf("queued row was overwritten by stale file edit: %+v", row)
 	}
 
+	// The first send holds the real worker. Place just its next claim
+	// (dispatchScheduledLocked) between staging and the guarded update.
+	pending := queuedRow(t, gw.alice, queuedID)
+	beforeQueuedEditCommit = func() {
+		beforeQueuedEditCommit = func() {}
+		result, e := gw.alice.store.db.Exec(`UPDATE scheduled_sends SET state='dispatching',rev=rev+1,updated_at=?
+			WHERE id=? AND rev=? AND state='pending' AND immediate=1`, time.Now().UnixNano(), queuedID, pending.Rev)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if n, e := result.RowsAffected(); e != nil || n != 1 {
+			t.Fatalf("claim during edit: rows=%d err=%v", n, e)
+		}
+	}
+	edited, applied, err := gw.alice.EditQueuedSendFiles(gConv, queuedID, "edited during claim", &specs)
+	if err != nil || !applied || edited.State != ScheduledDispatching || edited.Rev != pending.Rev+2 ||
+		edited.Body != "edited during claim" || len(edited.Files) != 1 || edited.Files[0].Name != "q2.txt" {
+		t.Fatalf("claim lost queued edit: applied=%v err=%v row=%+v", applied, err, edited)
+	}
+
 	// If the queued row commits to outbox before the UPDATE runs, EditQueuedSendFiles
 	// returns (applied=false, err=nil) so the caller falls back to ReviseWithFiles.
 	beforeQueuedEditCommit = func() {

@@ -26,7 +26,7 @@ ALTER TABLE outbox ADD COLUMN revision_files_cap INTEGER NOT NULL DEFAULT 0;
 `
 
 // ErrStaleRevision refuses an edit whose observed baseline revision, winner,
-// kept attachment sources, or queued-send revision changed before commit.
+// kept attachment sources, or queued draft no longer matches at commit.
 var ErrStaleRevision = errors.New("this message was edited elsewhere: review the latest version and edit again")
 
 // errUnverifiableRevisionIdentity fails closed when a message's sender identity
@@ -1240,8 +1240,15 @@ func (a *Agent) EditQueuedSendFiles(conv, id, text string, files *[]ReviseFileSp
 		return ScheduledSend{}, false, err
 	}
 	beforeQueuedEditCommit()
-	args := append([]any{text, string(filesJSON), time.Now().UnixNano(), id, cur.Rev}, convs...)
-	result, err := a.store.db.Exec(`UPDATE scheduled_sends SET body=?,files=?,rev=rev+1,updated_at=? WHERE id=? AND rev=? AND immediate=1 AND json_extract(audience,'$.ask') IS NULL AND `+queuedActive+` AND conv IN (?`+strings.Repeat(",?", len(convs)-1)+`) AND NOT EXISTS(SELECT 1 FROM outbox WHERE lid=scheduled_sends.id)`, args...)
+	// A worker claiming a pending row changes only its state and counter.
+	// Any intervening edit, hold or explicit retry needs its own increment.
+	// Incrementing again here still invalidates the worker's claimed snapshot.
+	args := append([]any{text, string(filesJSON), time.Now().UnixNano(), id, cur.Rev, cur.State == ScheduledPending, cur.Rev + 1}, convs...)
+	result, err := a.store.db.Exec(`UPDATE scheduled_sends SET body=?,files=?,rev=rev+1,updated_at=?
+		WHERE id=? AND (rev=? OR (? AND rev=? AND state='dispatching'))
+		AND immediate=1 AND json_extract(audience,'$.ask') IS NULL AND `+queuedActive+`
+		AND conv IN (?`+strings.Repeat(",?", len(convs)-1)+`)
+		AND NOT EXISTS(SELECT 1 FROM outbox WHERE lid=scheduled_sends.id)`, args...)
 	if err != nil {
 		return ScheduledSend{}, false, err
 	}
