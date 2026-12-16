@@ -163,7 +163,11 @@ export async function checkControlHistory({world,check,realIDB,c,root,conv,keys,
    const author={person:roster.person,roster:await wire.rosterHash(next),address,fingerprint:source.e.fp,group_admission:adHash};
    const inv=await wire.signEvent(keys,{conv,pid,type:'invite',ts:1700000100,author,host:{person:roster.person,address,fingerprint:source.e.fp},audience:'room',topic,grant:[{lid:original.lid,fingerprint:source.e.fp}],snapshots:[{lid:original.lid,fingerprint:source.e.fp,hash:'a'.repeat(64)}],group:{seq:cur.seq,hash:await wire.groupStateHash(cur),host_role:'member',host_admission:adHash}});
    const acc=await wire.signEvent(keys,{conv,pid,type:'accept',prev:await wire.eventHash(inv),ts:1700000101,author});
-   await source.st.write([{s:'inbox',k:wire.newID(),v:{id:wire.newID(),conv,pid,sub:'event',from:address,fp:source.e.fp,at:1700000100000,body:wire.eventJSON(inv)}},{s:'inbox',k:wire.newID(),v:{id:wire.newID(),conv,pid,sub:'event',from:address,fp:source.e.fp,at:1700000101000,body:wire.eventJSON(acc)}}]);
+   const inviteID=wire.newID(),acceptID=wire.newID();
+   await source.st.write([
+    {s:'inbox',k:inviteID,v:{id:inviteID,conv,pid,sub:'event',from:address,fp:source.e.fp,at:1700000100000,body:wire.eventJSON(inv)}},
+    {s:'inbox',k:acceptID,v:{id:acceptID,conv,pid,sub:'event',from:address,fp:source.e.fp,at:1700000101000,body:wire.eventJSON(acc)}}
+   ]);
    const dev={address:phoneAddress,fingerprint:phoneFP},rec=await source.e.groupRecord(conv);
    const first=await source.e.groupHistoryCarriers(rec,dev,[]);
    const ctxCopy=first.find(r=>r.sub===wire.SubGroupContext);
