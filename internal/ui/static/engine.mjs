@@ -8095,7 +8095,7 @@ export class Engine {
     // Logical quiet dedup survives receipt flushing. Original bytes are retained
     // in verified group state; no plaintext carrier is copied into held/files.
     const ops = [{ s: "kv", k, v: g }, { s: "kv", k: "group-realm", v: root.realm }, { s: "kv", k: seenKey, v: hash }, { s: "kv", k: "group-carrier/" + env.id, v: true },...terminalOps];
-    if(packet?.memberships?.length)ops.push(...await this.roomMembershipOps(packet,checks, admission));
+    if(packet?.memberships?.length)ops.push(...await this.roomMembershipOps(packet,checks, admission, g, people));
     ops.checks = checks; ops.groupCarrier = true;
     return ops;
   }
@@ -12168,15 +12168,65 @@ export class Engine {
     return host || e.author.person===inv.author.person || member && !await wire.groupWithdrawn(packet.state,member,packet.withdrawals||[]) && e.author.group_admission===await wire.groupAdmissionHash(member.admission) && (inv.group.host_role==="member" || member.admin);
   }
 
-  async roomMembershipOps(packet,checks, admission = null) {
+  async membershipAuthorKey(p, author, group, admission = null) {
+    const raw = group?.rosters?.[author.roster];
+    if (raw) {
+      let roster;
+      try { roster = await wire.parseRoster(raw); } catch (err) { throw new Hold("invalid", err.message); }
+      if (roster.person !== author.person || await wire.rosterHash(roster) !== author.roster) throw new Hold("invalid", "Membership author roster binding differs.");
+      for (const d of roster.devices) {
+        if (d.address === author.address && await wire.fingerprint(d) === author.fingerprint) return d.sign_key;
+      }
+      throw new Hold("invalid", "Membership author is not in its bound roster.");
+    }
+    const step = (p.steps || []).find((s) => s.hash === author.roster);
+    if (step) {
+      if (!(step.devices || []).includes(author.address + "|" + author.fingerprint)) throw new Hold("invalid", "Membership author is not in its bound roster.");
+      const dev = (p.known || []).find((d) => d.address === author.address && d.fingerprint === author.fingerprint);
+      if (!dev?.json) throw new Hold("proof_pending", "Membership author exact key proof missing.");
+      let pub;
+      try { pub = await wire.parsePublic(JSON.parse(dev.json)); } catch (err) { throw new Hold("invalid", err.message); }
+      if (pub.address !== author.address || await wire.fingerprint(pub) !== author.fingerprint) throw new Hold("invalid", "Membership author key binding differs.");
+      return pub.sign_key;
+    }
+    let steps;
+    try {
+      steps = await this.chain(p.person, -1, admission);
+      if (!steps.length) throw new Error("missing roster");
+      await wire.verifyFirst(steps[0]);
+      for (let i = 1; i < steps.length; i++) await wire.verifyNext(steps[i], steps[i - 1]);
+    } catch (err) {
+      if (err instanceof Hold || retryable(err)) throw err;
+      throw new Hold("proof_pending", "Membership author exact roster proof missing.");
+    }
+    const hashes = await Promise.all(steps.map(wire.rosterHash));
+    if (steps.some((st, i) => st.seq <= p.seq && !p.hashes.includes(hashes[i]))) throw new Hold("identity_conflict", "Membership author roster disagrees with pinned head.");
+    const idx = hashes.indexOf(author.roster);
+    if (idx < 0 || steps[idx].person !== author.person) throw new Hold("proof_pending", "Membership author exact roster proof missing.");
+    if (group?.rosters) group.rosters[author.roster] = wire.rosterJSON(steps[idx]);
+    for (const d of steps[idx].devices) {
+      if (d.address === author.address && await wire.fingerprint(d) === author.fingerprint) return d.sign_key;
+    }
+    throw new Hold("invalid", "Membership author is not in its bound roster.");
+  }
+
+  async roomMembershipOps(packet,checks, admission = null, group = null, people = null) {
     if(!packet.memberships?.length)return [];
     const conv=packet.state.conv, grouped=new Map(), ops=[], kept=await this.groupRead(checks,"kv","room-memberships/"+conv)||[];
+    group ||= await this.groupRead(checks,"kv","group/"+conv);
+    const refreshed=new Set(people?people.keys():[]);
     for(const e of packet.memberships) {
       if(e.conv!==conv || e.role || !["invite","scope","accept","share","dismiss"].includes(e.type))throw new Hold("invalid","Unrelated membership carrier record.");
-      const p=await this.groupRead(checks,e.author.person===this.me.person?"kv":"persons",e.author.person===this.me.person?"person":e.author.person),pin=await this.sendKey(e.author.address, admission),pub=await this.pubOf(pin);
-      if(!p || p.state==="conflict" || !p.hashes.includes(e.author.roster) || !p.devices.some(d=>d.address===e.author.address&&d.fingerprint===e.author.fingerprint) || pin.fingerprint!==e.author.fingerprint)throw new Hold("proof_pending","Membership author exact proof missing.");
-      try{await wire.verifyEvent(e,pub.sign_key);}catch(err){throw new Hold("invalid",err.message);}
-      const group=await this.groupRead(checks,"kv","group/"+conv);
+      const own=e.author.person===this.me?.person, store=own?"kv":"persons", key=own?"person":e.author.person;
+      let p=await this.store.get(store,key);
+      if((!p || p.state!=="conflict" && !p.hashes.includes(e.author.roster)) && !refreshed.has(e.author.person)) {
+        refreshed.add(e.author.person);
+        await this.pinChain(e.author.person, admission);
+      }
+      p=await this.groupRead(checks,store,key);
+      if(!p || !["self","pinned"].includes(p.state) || p.person!==e.author.person || !p.hashes.includes(e.author.roster))throw new Hold(p?.state==="conflict"?"identity_conflict":"proof_pending","Membership author exact proof missing.");
+      const authorKey=await this.membershipAuthorKey(p,e.author,group,admission);
+      try{await wire.verifyEvent(e,authorKey);}catch(err){throw new Hold("invalid",err.message);}
       if(e.group && (!group?.records[e.group.seq] || wire.parseGroupCommit(group.records[e.group.seq]).hash!==e.group.hash || e.group.seq>packet.state.seq))throw new Hold("invalid","Membership original binding differs.");
       grouped.set(e.pid,[...(grouped.get(e.pid)||[]),e]);
     }
@@ -12188,9 +12238,8 @@ export class Engine {
       if(!inv || invites.some(e=>wire.eventJSON(e)!==wire.eventJSON(inv)))throw new Hold("invalid","Membership needs one original invite.");
       const invite=await wire.eventHash(inv);
       if(inv.group.host_role==="visitor") {
-        const group=await this.groupRead(checks,"kv","group/"+conv);
         const current=wire.groupMember(packet.state,inv.author.person);
-        if(!current?.admin || !wire.parseGroupCommit(group.records[inv.group.seq]).admins.includes(inv.author.person))throw new Hold("invalid","Outside agent invitation needs a group administrator.");
+        if(!current?.admin || !group?.records[inv.group.seq] || !wire.parseGroupCommit(group.records[inv.group.seq]).admins.includes(inv.author.person))throw new Hold("invalid","Outside agent invitation needs a group administrator.");
       }
       const exact=e=>e.prev===invite&&e.author.person===inv.host.person&&e.author.address===inv.host.address&&e.author.fingerprint===inv.host.fingerprint;
       if(!evs.some(e=>e.type==="accept"&&exact(e)))throw new Hold("invalid","Membership needs exact host consent.");
