@@ -71,32 +71,44 @@ func TestDaemonStatusUsesRunningProcessAndDoesNotChangeCallerPath(t *testing.T) 
 	case <-readinessCtx.Done():
 		t.Fatal("fixture daemon ownership did not start")
 	}
+	// Check the CLI snapshot within the startup budget. A second socket
+	// request would sample a separate moment outside that budget.
+	before := os.Getenv("PATH")
 	for {
 		select {
 		case <-done:
 			t.Fatalf("fixture daemon exited before readiness: %v", runErr)
 		default:
 		}
-		_, err := a.ReadDaemonReadiness(readinessCtx)
-		if err == nil {
-			break
+		out, err := diagnosticOutput(t, func() error { return run([]string{"--home", home, "daemon", "status", "--json"}) })
+		var v struct {
+			State   string                  `json:"state"`
+			Daemon  *client.DaemonReadiness `json:"daemon"`
+			Problem string                  `json:"problem"`
+		}
+		decodeErr := json.Unmarshal([]byte(out), &v)
+		if os.Getenv("PATH") != before {
+			t.Fatal("status changed the caller launch environment")
 		}
 		if readinessCtx.Err() != nil {
-			t.Fatalf("daemon readiness did not start: %v", err)
+			t.Fatalf("daemon readiness deadline exceeded: %s", out)
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	before := os.Getenv("PATH")
-	out, err := diagnosticOutput(t, func() error { return run([]string{"--home", home, "daemon", "status", "--json"}) })
-	var v struct {
-		State  string                  `json:"state"`
-		Daemon *client.DaemonReadiness `json:"daemon"`
-	}
-	if json.Unmarshal([]byte(out), &v) != nil || err != nil || v.Daemon == nil || !v.Daemon.HumanOnly || v.Daemon.PID != os.Getpid() || v.State == "stopped" {
-		t.Fatalf("actual process missing from status: %s %v", out, err)
-	}
-	if os.Getenv("PATH") != before {
-		t.Fatal("status changed the caller launch environment")
+		if err == nil && decodeErr == nil && v.State == "unknown" && v.Daemon == nil &&
+			strings.HasPrefix(v.Problem, "daemon readiness response interrupted: read unix ") &&
+			strings.HasSuffix(v.Problem, ": i/o timeout") {
+			select {
+			case <-readinessCtx.Done():
+				t.Fatalf("daemon readiness did not start: %s", out)
+			case <-time.After(10 * time.Millisecond):
+			}
+			continue
+		}
+		if decodeErr != nil || err != nil || v.Daemon == nil || !v.Daemon.HumanOnly || v.Daemon.PID != os.Getpid() ||
+			v.Daemon.Address != a.Address || v.Daemon.Fingerprint != a.Self().Fingerprint() ||
+			(v.State != "connected" && v.State != "reconnecting") {
+			t.Fatalf("actual process missing from status: %s %v", out, err)
+		}
+		break
 	}
 	var unused bytes.Buffer
 	if err := runDaemonStatus(context.Background(), home, []string{"--agent", "missing", "--json"}, &unused); err == nil {
