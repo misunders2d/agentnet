@@ -82,4 +82,31 @@ const scrollStart=source.indexOf('  const onScroll ='),scrollEnd=source.indexOf(
 const onScroll=runInNewContext(stripTypeScriptTypes(source.slice(scrollStart,scrollEnd))+'\nonScroll',{...globals,setFar(){},fresh:0,earlier(){},reportSeen(){}});onScroll();assert.equal(scheduled,1,'existing scroll schedules current member evaluation');
 const resizeStart=source.indexOf('  useEffect(() => {\n    const el = box.current, content = inner.current;'),resizeEnd=source.indexOf('\n  // While a snackbar',resizeStart);
 runInNewContext(stripTypeScriptTypes(source.slice(resizeStart,resizeEnd)),{...globals,useEffect:fn=>fn(),ResizeObserver:class{constructor(fn){resize=fn;}observe(){}disconnect(){}}});el.scrollHeight=80;resize();assert.equal(el.scrollTop,80);assert.equal(scheduled,2,'existing content/box resize schedules evaluation');
-console.log('PASS visible rows: sliver/half/tall/footer/resize, epoch/visit/unmount fences, unchanged-set coalescing, 2 member+1 root rect per frame with 2000 offscreen rows; actual entry/scroll/resize callbacks');
+// MEL-931: deferred WebKitGTK scrollTop readback after a prepend must hold
+// auto-preload until the jump lands (or two frames pass) without clobbering
+// lastScrollTop or blocking later top reachability.
+let staleTop=400,assignedTop=null,earlierCalls=0;
+const deferredEl={scrollHeight:5000,clientHeight:563,contains:()=>true,get scrollTop(){return staleTop;},set scrollTop(v){assignedTop=v;staleTop=74;}};
+const anchorRow={isConnected:true,getBoundingClientRect:()=>({top:1650})};
+const guardGlobals={...globals,box:{current:deferredEl},prependAnchor:{current:{row:anchorRow,top:-150,focus:false}},lastScrollTop:{current:400},atBottom:{current:false},seen:{current:new Set(['read'])},requestAnimationFrame:raf,cancelAnimationFrame:id=>frames.delete(id)};
+frames.clear();
+runInNewContext(stripTypeScriptTypes(source.slice(entryStart,entryEnd)),guardGlobals);
+assert.equal(assignedTop,2200,'prepend computes exact target scrollTop');
+assert.equal(guardGlobals.prependAnchor.current?.pending,2200,'deferred scrollTop readback arms pending-jump guard');
+assert.equal(guardGlobals.lastScrollTop.current,2200,'lastScrollTop keeps target instead of stale pre-jump value');
+const guardScroll=runInNewContext(stripTypeScriptTypes(source.slice(scrollStart,scrollEnd))+'\nonScroll',{...guardGlobals,setFar(){},fresh:0,earlier(){earlierCalls++;},reportSeen(){}});
+guardScroll();
+assert.equal(earlierCalls,0,'stale pre-jump scrollTop < 80 cannot fire back-to-back prepend');
+assert.equal(guardGlobals.lastScrollTop.current,2200,'stale pre-jump scroll event does not overwrite lastScrollTop');
+staleTop=2180;guardScroll();
+assert.equal(guardGlobals.prependAnchor.current,null,'landed scrollTop clears pending-jump guard');
+assert.equal(guardGlobals.lastScrollTop.current,2180);
+staleTop=40;guardScroll();
+assert.equal(earlierCalls,1,'normal top preload resumes once jump lands');
+// If an engine drops the jump entirely, two animation frames clear the guard so top never stalls.
+staleTop=400;guardGlobals.prependAnchor.current={row:anchorRow,top:-150,focus:false};
+runInNewContext(stripTypeScriptTypes(source.slice(entryStart,entryEnd)),guardGlobals);
+assert.ok(guardGlobals.prependAnchor.current?.pending,'guard armed on second deferred readback');
+flush();assert.ok(guardGlobals.prependAnchor.current?.pending,'guard holds through first frame');
+flush();assert.equal(guardGlobals.prependAnchor.current,null,'two-frame fallback clears guard');
+console.log('PASS visible rows: sliver/half/tall/footer/resize, epoch/visit/unmount fences, unchanged-set coalescing, 2 member+1 root rect per frame with 2000 offscreen rows; actual entry/scroll/resize callbacks and deferred prepend guard');
