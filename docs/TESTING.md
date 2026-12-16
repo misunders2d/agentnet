@@ -63,8 +63,10 @@ and fix reproducible failures. Every required test still gates publication.
   exactly `others`. Only ui-1 runs the headless Chrome storage checks. It runs
   `TestDeviceStoreInChrome` with the Go race detector, then exercises device
   history, group carriers including outgoing controls, and participation topics
-  against real IndexedDB in a normal build. The browser fixtures keep their
-  individual 60- or 90-second deadlines. Focused dispatch (`race_shards`) runs the named shards in
+  against real IndexedDB in a normal build. The group test runs carriers,
+  linked history and lifecycle in separate Chrome profiles. The Node fixture
+  still runs all three in order. The browser fixtures keep their individual
+  60- or 90-second deadlines. Focused dispatch (`race_shards`) runs the named shards in
   the race job, each client shard compiling its own binary; `others` there
   stands for those six leaves and a repeated shard runs once, so `["others"]`
   still includes ui-1's Chrome check and `["others","ui-1"]` runs ui-1 once. CI's native job runs `go test` while

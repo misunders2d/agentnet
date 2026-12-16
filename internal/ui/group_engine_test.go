@@ -461,10 +461,21 @@ func testBrowserGroupCarrierEngine(t *testing.T, op string) {
 }
 
 func TestBrowserGroupCarrierRealIndexedDB(t *testing.T) {
-	testBrowserGroupCarrierIndexedDB(t, false)
+	if os.Getenv("AGENTNET_CHROME") == "" {
+		t.Skip("AGENTNET_CHROME not set")
+	}
+	for _, selection := range []string{"carriers", "linked-history", "lifecycle"} {
+		t.Run(selection, func(t *testing.T) {
+			testBrowserGroupCarrierIndexedDBSelection(t, selection, false)
+		})
+	}
 }
 
 func testBrowserGroupCarrierIndexedDB(t *testing.T, controlOnly bool, background ...bool) {
+	testBrowserGroupCarrierIndexedDBSelection(t, "", controlOnly, background...)
+}
+
+func testBrowserGroupCarrierIndexedDBSelection(t *testing.T, selection string, controlOnly bool, background ...bool) {
 	chrome := os.Getenv("AGENTNET_CHROME")
 	if chrome == "" {
 		t.Skip("AGENTNET_CHROME not set")
@@ -480,7 +491,7 @@ func testBrowserGroupCarrierIndexedDB(t *testing.T, controlOnly bool, background
 			if controlOnly {
 				mode = "true"
 			}
-			io.WriteString(w, `<script type="module">let out;try {const {setup,consent,checks}=await import('/testdata/group_engine_check.mjs');const post=async(path,body)=>{const r=await fetch(path,{method:'POST',body:JSON.stringify(body)});return r.json()};const challenge=await post('/setup',await setup());const v=await post('/consent',{consent:await consent(challenge)});out=await checks(v,true,false,`+mode+`,`+strconv.FormatBool(len(background) > 0 && background[0])+`,`+strconv.FormatBool(len(background) > 1 && background[1])+`,`+strconv.FormatBool(len(background) > 2 && background[2])+`,`+strconv.FormatBool(len(background) > 3 && background[3])+`,`+strconv.FormatBool(len(background) > 4 && background[4])+`,`+strconv.FormatBool(len(background) > 5 && background[5])+`,`+strconv.FormatBool(len(background) > 6 && background[6])+`);}catch(e){out={error:e.stack}}await fetch('/result',{method:'POST',body:JSON.stringify(out)});</script>`)
+			io.WriteString(w, `<script type="module">let out;try {const {setup,consent,checks}=await import('/testdata/group_engine_check.mjs');const post=async(path,body)=>{const r=await fetch(path,{method:'POST',body:JSON.stringify(body)});return r.json()};const challenge=await post('/setup',await setup());const v=await post('/consent',{consent:await consent(challenge)});out=await checks(v,true,false,`+mode+`,`+strconv.FormatBool(len(background) > 0 && background[0])+`,`+strconv.FormatBool(len(background) > 1 && background[1])+`,`+strconv.FormatBool(len(background) > 2 && background[2])+`,`+strconv.FormatBool(len(background) > 3 && background[3])+`,`+strconv.FormatBool(len(background) > 4 && background[4])+`,`+strconv.FormatBool(len(background) > 5 && background[5])+`,`+strconv.FormatBool(len(background) > 6 && background[6])+`,false,`+strconv.Quote(selection)+`);}catch(e){out={error:e.stack}}await fetch('/result',{method:'POST',body:JSON.stringify(out)});</script>`)
 		case "/testdata/dismissal_canonical_check.mjs", "/testdata/group_engine_check.mjs", "/testdata/group_control_history_check.mjs", "/testdata/group_receiver_profile.mjs", "/testdata/carrier_receipt_repair_check.mjs", "/testdata/participation_topic_check.mjs":
 			w.Header().Set("Content-Type", "text/javascript")
 			http.ServeFile(w, r, strings.TrimPrefix(r.URL.Path, "/"))
