@@ -12,6 +12,8 @@
    theme.css may set them (unlayered, so its values win over these layered
    defaults); one that leaves them out keeps working. */
 @theme inline {
+  /* The named fallback stack stalls cold technical text in Windows Firefox. */
+  --font-mono: monospace;
   --color-on-danger: var(--an-on-danger);
   --color-on-agent-fill: var(--an-on-agent-fill);
   --color-title-stripe: var(--an-title-stripe);

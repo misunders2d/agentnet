@@ -54,7 +54,10 @@ const server=http.createServer((req,res)=>{
  try{
  await page.goto(origin+'/?platform='+platform);await page.waitForFunction(()=>window.ready);await page.evaluate(()=>openNative());
  const card=()=>page.getByRole('region',{name:'Codex native request'});
- await card().waitFor();await card().getByText('printf exact > /owned/work/result.md',{exact:true}).waitFor();
+ const operation=card().locator('pre');
+ await operation.waitFor();
+ assert.equal(await operation.textContent(),'printf exact > /owned/work/result.md');
+ assert.equal(await operation.evaluate(element=>getComputedStyle(element).fontFamily),'monospace','Review native operation uses the generic monospace family');
  assert.equal(await page.getByText(/didn.t let this device decide/).count(),0);
  await card().getByRole('button',{name:'Deny this action',exact:true}).click();
  await page.waitForFunction(()=>fixture.requests.length===1);
