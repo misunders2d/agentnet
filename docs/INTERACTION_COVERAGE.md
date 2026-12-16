@@ -7,7 +7,8 @@ Owner report (`MEL-931`): mousewheel scrolling stalled briefly on Linux WebKitGT
 Counterpart and reuse:
 - Reuses the already inspected **Telegram Desktop** `5ff61571` (`Telegram/SourceFiles/history/history_widget.cpp`: lines 229–231, 5098, 5410 `preloadHistoryByScroll`) and **Telegram Android** `3de37c8c` (`ui/ChatActivity.java`: lines 3135–3137, 13926–13928) pattern already recorded below (lines 2492–2501): preload older history *before* the reader reaches the top edge, in bounded steps rather than waiting until `scrollTop < 80` and mounting a large synchronous batch at the top wall.
 - Adaptation to Comic's in-memory timeline (`Conversation.timeline.tsx`, no backend pagination / `MEL-646` rewrite):
-  - Scroll-driven reveals now mount `SCROLL_HISTORY_PAGE = 16` groups (explicit **Earlier messages** clicks and keyboard activation keep `HISTORY_PAGE = 80`) and trigger early while scrolling upward (`top < Math.max(80, Math.min(Math.round(el.clientHeight * 0.75), 480))`; direct top jumps/focus keep `< 80` px; downward scrolls never trigger an upward prepend).
+  - An upward scroll loads about 2.5 viewports of history, between 8 and 16 groups per batch. The **Earlier messages** button and keyboard still load 80. Preloading starts within 75% of a viewport of the top edge, clamped to 80–480 px. Direct jumps and focus retain the 80 px trigger.
+  - WebKit sometimes returns the old offset immediately after an anchor adjustment. Keep the intended offset until the jump lands or two animation frames pass. This avoids loading a second batch for the same wheel movement. Explicit navigation clears the guard.
   - `useVisibleRows` retains one persistent `IntersectionObserver` across `first`/`through` window changes and observes only newly mounted rows instead of disconnecting, emitting `publish([])`, and re-observing every mounted row on each prepend.
   - `FileChip` (`Message.files.tsx`) mounts its preview `<Sheet>` lazily on first open (matching `Message.tsx` sheets) rather than mounting a closed dialog per attachment row; `referenceParent` and `adjacentMessage` (`Message.model.ts`, `Message.tsx`) use the existing `WeakMap` `msgIndex(all)` in `O(1)` instead of `O(N)` scans per mounted row.
 
@@ -17,7 +18,15 @@ Counterpart and reuse:
 | In-page controls during/after sustained wheel scrolling (composer input, Latest button, Earlier focus/Enter) | Composer input responds in **13–21 ms** and **Latest** in **48–92 ms** (WebKitGTK); in-page button responds in **75 ms** (local Chromium) and **157 ms** (Colab Chromium) | No unintended sends (`mutatingCalls: 0`); keyboard `Earlier messages` focus/Enter contract preserved (`v32-attention` desktop 1280 px and phone 390 px) | `scripts/test-desktop-wheel-scroll.py`, `TestReadScrollRendered`, `TestTimelineNavigationRendered`, `group_guest_controls_rendered.cjs` (`AGENTNET_ATTENTION_LABELS=1`), `TestUIResponsivenessRendered` (`history`) |
 | Persistent visibility observer across prepends | Existing `IntersectionObserver` reused; only newly mounted rows observed; no transient `publish([])` clear | Unchanged read/visibility semantics and epoch/visit fencing | `visible_rows_check.mjs`, `TestReadScrollRendered`, `TestChatEntryCachedRendered` |
 
-Separate reported tens-of-seconds freeze investigation (synthetic WebKitGTK 2.54.3 and isolated WebKitGTK 2.50.4 packaged-lib timing evidence, no user data):
+The earlier measurements above used fixed batches of 16. The adaptive implementation in
+`7c9d0266` used the shipping Comic bundle and the packaged WebKitGTK 2.50.4 libraries.
+Across three cold windows, nine boundary gaps ranged from 21 to 32 ms with a median
+of 24 ms. With PNGs and sync every 200 ms, the three gaps were 28, 27 and 31 ms.
+Every window reached all 257 unique rows with zero anchor drift, page errors or writes.
+An earlier run of the same bundle during CPU contention reached **187 ms** and failed
+the unchanged frame-gap check. The timings depend on machine load.
+
+Investigation of the separate report of freezes lasting tens of seconds
 - Baseline `v0.11.30` phase profiling on 80-row prepends measured **40–63 ms** React render+commit + **44–77 ms** WebKitGTK synchronous layout (`getBoundingClientRect`) + **5–9 ms** `scrollTop` write = **96–153 ms** total (explaining the short hitch only, not a tens-of-seconds freeze).
 - Isolated WebKitGTK 2.54.3 stress checks across **input, frames, mount, media, and sync** — 37 real synthetic 800×600 PNG decodes (`maxFrameGap` 196 ms baseline → **36–71 ms** candidate), concurrent 200 ms SSE `change` pushes (`139` API calls, `26` pushes; **36–71 ms** candidate), and 1,200 rows + real PNGs + 200 ms sync (baseline `maxFrameGap` 77–102 ms) — and isolated WebKitGTK 2.50.4 (packaged libs, candidate media + 200 ms sync, 1 window: **29 ms** median / **56 ms** max) produced **no multi-second or tens-of-seconds freeze**.
 - A separate timestamped run used the packaged Linux Tauri shell (`agentnet-app`, WebKitGTK 2.50.4, GTK 3.24.33) on a private 1428×867 Wayland display. The shell loaded Comic from the release and candidate source builds through a synthetic loopback sidecar. Each of four sustained runs lasted about 22 seconds with 640 native wheel events, 111 SSE refreshes and 19–21 decoded 800×600 PNGs. All reached 257 unique rows with zero page errors or mutations. The trace included native dispatch, JavaScript receipt, frame gaps, DOM mounts, media loads, HTTP requests and GTK heartbeats.
@@ -6597,9 +6606,9 @@ immutable signed `SubRevision` envelopes (`ctl4` / `CapControlV2`, implying
 |---|---|---|
 | `message.edit-attachments-list` | Editing an own sent message shows existing images (thumbnails) and files inside the inline editor without horizontal overflow | `TestEditAttachmentsRendered` (Comic + Office, `1440x900` and `390x900`) |
 | `message.edit-attachment-remove` | Per-item Remove removes that slot immediately in the editor; removing the last file on a textless message disables Save | `TestEditAttachmentsRendered` (`data-edit-remove`), `TestReviseFilesLifecycleDMAndLinkedDevice` |
-| `message.edit-attachment-replace` | Per-item Replace swaps one file/image in place; image cache keys by `revision` + name/size so stale thumbnails never persist | `TestEditAttachmentsRendered` (`data-edit-replace`), `TestReviseFilesLifecycleDMAndLinkedDevice`, `TestBrowserEngineEditAttachments` |
+| `message.edit-attachment-replace` | Replace swaps one file in place. The preview key includes the winning revision IDs, so equal counters, names and sizes can still show different bytes. | `TestEditAttachmentsRendered` (`data-edit-replace`), `TestReviseFilesLifecycleDMAndLinkedDevice`, `TestBrowserEngineEditAttachments` |
 | `message.edit-attachment-add` | Add files (and paste/drop) appends one or multiple files while enforcing host count/size limits | `TestEditAttachmentsRendered` (`data-edit-add-input`), `TestReviseFilesLifecycleDMAndLinkedDevice` |
-| `message.edit-save-files` | File-only edits (unchanged text), combined text+file edits, and textless-original edits project pending state immediately (42–54 ms across Comic/Office desktop/mobile, `< 1100 ms`), preserve identity/topic/reply/order, and converge across DMs, groups, device threads, linked devices, and browser engines | `TestEditAttachmentsRendered` (Comic `1440x900`: 54 ms, `390x900`: 45 ms; Office `1440x900`: 42 ms, `390x900`: 47 ms), `TestReviseFiles*`, `TestBrowserEngineEditAttachments`, `TestLocalChangesRendered` |
+| `message.edit-save-files` | File-only, caption and combined edits show pending state immediately. The message keeps its ID, topic and reply. Current recipients and linked devices apply matching revisions when authorized. | `TestEditAttachmentsRendered`, `TestReviseFiles*`, `TestBrowserEngineEditAttachments`, `TestLocalChangesRendered` |
 | `message.edit-cancel` | Cancel discards unsaved text and attachment changes with zero writes and leaves the original message intact | `TestEditAttachmentsRendered` |
 | `message.edit-retry-retained` | Held backend failure restores original text and attachments, discards staged upload IDs, retains both edited text and edited attachments on **Edit again**, and confirms on retry | `TestEditAttachmentsRendered` |
 
@@ -6610,6 +6619,14 @@ A newer remote revision prompted the user to reload before saving.
 The tests checked same-name and same-size replacements, queued sends,
 caption-only changes and cancellation. These timings measure local
 feedback with a synthetic host. They exclude network confirmation.
+
+Colab repeated the checks at `f8386720`. Local file changes took 89 and 82 ms
+in Comic and 138 and 81 ms in Office at desktop and phone widths respectively.
+Caption clears took 87 and 99 ms in Comic and 141 and 60 ms in Office.
+The tests also replaced a file with different bytes at the same revision
+counter, filename and size. The preview refreshed and the open editor
+refused the stale save. Both the browser and the native HTTP host checked
+the original revision key before accepting a replacement.
 
 The IndexedDB subtest reopened the sender and receiver databases, checked
 the decrypted bytes and rejected seven competing edits or deletions.
