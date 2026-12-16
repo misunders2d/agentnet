@@ -22,7 +22,7 @@ export function Fact({ name, children }: { name: string; children: ReactNode }) 
   return (
     <div className="grid grid-cols-[minmax(84px,auto)_1fr] gap-x-3">
       <span className="font-semibold text-muted">{name}</span>
-      <span className="min-w-0 select-text break-all font-mono text-[14px] leading-5 text-ink">{children}</span>
+      <span className="min-w-0 select-text break-all [font-family:monospace] text-[14px] leading-5 text-ink">{children}</span>
     </div>
   );
 }
