@@ -26,6 +26,10 @@ Every window reached all 257 unique rows with zero anchor drift, page errors or 
 An earlier run of the same bundle during CPU contention reached **187 ms** and failed
 the unchanged frame-gap check. The timings depend on machine load.
 
+On the same revision, Colab Chromium reached 257 of 257 unique rows. The
+three longest frame gaps at the load boundaries were 50, 50.1 and 50 ms,
+with 0.3125 px of anchor drift. The in-page control responded in 145 ms.
+
 Investigation of the separate report of freezes lasting tens of seconds
 - Baseline `v0.11.30` phase profiling on 80-row prepends measured **40–63 ms** React render+commit + **44–77 ms** WebKitGTK synchronous layout (`getBoundingClientRect`) + **5–9 ms** `scrollTop` write = **96–153 ms** total (explaining the short hitch only, not a tens-of-seconds freeze).
 - Isolated WebKitGTK 2.54.3 stress checks across **input, frames, mount, media, and sync** — 37 real synthetic 800×600 PNG decodes (`maxFrameGap` 196 ms baseline → **36–71 ms** candidate), concurrent 200 ms SSE `change` pushes (`139` API calls, `26` pushes; **36–71 ms** candidate), and 1,200 rows + real PNGs + 200 ms sync (baseline `maxFrameGap` 77–102 ms) — and isolated WebKitGTK 2.50.4 (packaged libs, candidate media + 200 ms sync, 1 window: **29 ms** median / **56 ms** max) produced **no multi-second or tens-of-seconds freeze**.
@@ -51,6 +55,7 @@ Counterpart and reuse:
 Verification and limits:
 - At `98f46a84`, Colab Chromium passed `TestMEL930NeedsYouRendered` on Comic and Office at 1440×960 and 390×960. Opening All topics took 114–184 ms and opening Needs you took 70–110 ms. With the response held, the first local dismissal took 64–125 ms, the dismissal before a simulated failure took 77–129 ms and the last dismissal took 68–72 ms. Failure restored the right item. The single remaining reason and both actions fit the phone viewport. A newer synchronized state superseded the local change. These are input-to-visible timings, excluding the held response. `TestMEL930LinkedDeviceResolveAndCompletionAcrossRestart` passed on the Go client at `989ce0b8`.
 - `TestMEL930NeedsYouRendered` is wired into `.github/workflows/go.yml` (`native-rendered` step 1 of 2, Linux/macOS/Windows).
+- Colab repeated the check at `7c9d0266`. The 28 measurements across Comic and Office at 1440 and 390 px ranged from 65 to 228 ms.
 - This run covers the two built-in skins in Chromium. Standalone skins, native WebViews, 10× history and live sync contention need separate evidence.
 
 ## MEL-938: Invite sheet conversation/topic title parity and deferred file-sharing prompt — unreleased (next after `v0.11.30`), December 16, 2026
@@ -69,6 +74,7 @@ Counterpart and reuse:
 Verification and limits:
 - At `98f46a84`, Colab Chromium passed `TestMEL938InviteScopeModel` and `TestMEL938InviteRendered` with the Comic and Office fixtures at 1440×960 and 390×960. Renamed Main opened in 70–85 ms. Scope changes took 40–54 ms, route selection 64–130 ms and file consent changes 57–342 ms. The local pending state appeared in 73–136 ms with submission held. The fixture also verified failure, retry, stale completion isolation and the exact submitted conversation and topic. These timings exclude server confirmation.
 - `TestMEL938InviteRendered` is wired into `.github/workflows/go.yml` (`native-rendered` step 2 of 2, Linux/macOS/Windows).
+- Colab repeated the check at `7c9d0266`. The 36 measurements across Comic and Office at 1440 and 390 px ranged from 38 to 349 ms.
 - This run covers the two built-in skins in Chromium. Standalone skins, native WebViews, 10× history and live sync contention need separate evidence.
 
 ## Swift send, local photo thumbnails, early edit/delete/reply, silent catch-up alerts and MEL-912/924/925/926 — unreleased (`v0.11.28`), December 12, 2026
@@ -6635,3 +6641,10 @@ native HTTP tests used two clients and exercised staging, editing, download,
 failure cleanup and retry. `TestBuiltinSkinServedBytesMatchBuild` verified
 the served bytes of both shipping skins. Physical devices and standalone
 gallery skins require their own runs.
+
+The first rendered check for partial delivery failed because the editor
+replaced the host's warning with “Edited”. The editor now shows the returned
+note using the existing notification component. `TestEditAttachmentsRendered`
+checks that the warning stays visible after the saved message refreshes.
+Local Chromium passed on Comic and Office at 1440×900 and 390×900. File
+changes appeared in 42–55 ms and clearing a caption took 37–61 ms.

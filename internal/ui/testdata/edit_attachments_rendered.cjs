@@ -35,6 +35,7 @@ import { Store, useStore } from './src/store';
 import { StoreContext } from './src/context';
 import { OwnedContext } from './src/owned';
 import { Timeline } from './src/features/Conversation.timeline';
+import { Toasts } from './src/features/Status';
 
 const root = document.getElementById('root');
 const app = document.getElementById('app');
@@ -220,7 +221,7 @@ const host = {
 
 const store = new Store(host);
 f.store = store;
-f.finish = (index, fail = false) => {
+f.finish = (index, fail = false, note = 'Stored') => {
   const w = f.writes[index];
   if (fail) { w.reject(Error('Invented backend refusal')); return; }
   const m = view.messages.find(x => x.id === w.b.id);
@@ -265,7 +266,7 @@ f.finish = (index, fail = false) => {
     }
   }
   view.seq++;
-  w.resolve({ note: 'Stored' });
+  w.resolve({ note });
 };
 
 function App() {
@@ -273,7 +274,7 @@ function App() {
   const o = useStore(store, s => s.overview);
   if (!dm) return <p>Opening…</p>;
   const ctx = { conv, dm, thread: null, overview: o, names: {}, canReply: true };
-  return <div className="flex h-full flex-col"><Timeline ctx={ctx} messages={dm.messages} selected={null} onSelect={() => {}} empty={null} /></div>;
+  return <div className="flex h-full flex-col"><Timeline ctx={ctx} messages={dm.messages} selected={null} onSelect={() => {}} empty={null} /><Toasts /></div>;
 }
 
 await store.start();
@@ -374,8 +375,10 @@ async function runScenario(browser, skinName, bundle, viewport) {
     assert.equal(write0.text, "Original caption");
     assert.equal(write0.base_rev, 0);
     assert.equal(write0.files.length, 3);
-    await page.evaluate(() => window.fixture.finish(0, false));
+    const partial = "Edited. Not sent to 1 device. Edit from the device that sent the message.";
+    await page.evaluate(note => window.fixture.finish(0, false, note), partial);
     await row1.locator("[data-message-change]").waitFor({ state: "detached" });
+    assert.ok(await page.getByRole("status").filter({ hasText: partial }).isVisible(), "the editor must show the host's incomplete delivery warning");
     const confirmedText = await row1.textContent();
     assert.ok(confirmedText.includes("extra1.txt") && confirmedText.includes("extra2.txt") && !confirmedText.includes("notes.txt"), "confirmed file-only edit renders updated files");
 

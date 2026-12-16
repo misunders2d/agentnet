@@ -704,6 +704,10 @@ types are the Go structs in `internal/ui/*.go`, generated into
   Send them unchanged as `base_rev` and `base_revision_key`. Include the key in
   preview and download caches alongside message, direction and slot. Two offline
   edits can share a counter, filename and size while changing the bytes.
+  Show the returned edit note. A saved revision may have skipped devices.
+  Group file edits require proof that each reader still has access to the
+  original. An older linked copy may lack that proof. In that case the host
+  identifies the gap and directs the author to the sending device.
   An edit preserves the original input of admitted agent work. Deletion hides
   the message and files but cannot recall copies already read or saved.
   Message text can contain `^^underlined^^` and `||hidden text||` alongside

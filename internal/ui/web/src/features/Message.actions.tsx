@@ -436,9 +436,12 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
       items,
       hiddenKept: base.initial.hiddenKept,
     };
-    const work = store.run((a) => a.edit({ ...controlRef(m, ctx), text: body }, submission), "Edited");
+    const work = store.run((a) => a.edit({ ...controlRef(m, ctx), text: body }, submission));
     onDone();
-    if (await work) {
+    const saved = await work;
+    if (saved) {
+      // A saved edit may have skipped readers. Keep the host's explanation.
+      store.toast(saved.note || "Edited");
       confirmed();
       confirmedFiles();
       discardFailedOriginKey();
