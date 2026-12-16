@@ -63,9 +63,17 @@ func TestExternalAgentEncryptedLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, a := range []*Agent{w.bob, host} {
-		eventually(t, "external invite at "+a.Address, func() bool {
+		what := "external invite at " + a.Address
+		if a == host {
+			what += " and selected excerpts"
+		}
+		eventually(t, what, func() bool {
 			info, err := a.Participation(p.PID)
-			return err == nil && info.State == PartInvited && info.External && info.AgentID == records[0].ID
+			if err != nil || info.State != PartInvited || !info.External || info.AgentID != records[0].ID {
+				return false
+			}
+			// The invitation and its excerpts arrive in separate envelopes.
+			return a != host || inboxCount(t, host, `conv=? AND pid=? AND sub=?`, conv, p.PID, envelope.SubExcerpt) == len(grant)
 		})
 	}
 	if _, err = w.alice.AskAgent(tctx(t), p.PID, envelope.KindQuestion, "before acceptance"); err == nil {
@@ -87,12 +95,20 @@ func TestExternalAgentEncryptedLifecycle(t *testing.T) {
 		t.Fatal("visitor ordinary send")
 	}
 	ctxView, err := host.ParticipationContext(p.PID, 0)
-	if err != nil || ctxView.Missing != 0 || len(ctxView.Messages) != 3 {
+	if err != nil || ctxView.Missing != 0 || ctxView.Omitted != 0 || len(ctxView.Messages) != 3 {
 		t.Fatalf("granted visitor context %+v %v", ctxView, err)
 	}
+	want := map[string]bool{lids[0]: true, lids[1]: true, fileTurn.LID: true}
 	for _, m := range ctxView.Messages {
 		if !m.History || m.Key != "" || m.Claimed == "" || m.ExcerptPID != p.PID || m.Job != "" {
 			t.Fatalf("unverified excerpt authority %+v", m)
+		}
+		if !want[m.LID] {
+			t.Fatalf("unexpected selected excerpt %+v", m)
+		}
+		delete(want, m.LID)
+		if m.LID == fileTurn.LID && (m.Body != "selected failure log" || len(m.Attachments) != 1 || m.Attachments[0].Name != filepath.Base(selected)) {
+			t.Fatalf("selected file excerpt %+v", m)
 		}
 	}
 	if _, err = host.AcceptParticipation(tctx(t), p.PID); err != nil {
