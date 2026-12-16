@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -371,6 +372,69 @@ func TestCapsRoomImplicationAndHeadroom(t *testing.T) {
 		if err := k.ValidateAdvertisement(); (err == nil) != (n <= MaxAdvertisedCaps) {
 			t.Errorf("producer %d names: %v", n, err)
 		}
+	}
+}
+
+// v01130Reads mirrors v0.11.30 (commit 47f14172) CapsRecord.Reads exactly:
+// older senders do not know ctl4, so they require explicit ctl3.
+func v01130Reads(c CapsRecord, name string) bool {
+	return c.Has(name) ||
+		name == CapConversationResources && c.Has(CapTopicResources) ||
+		name == CapTopicStateSync && c.Has(CapTopicStateSyncV2) ||
+		name == CapReadSync && c.Has(CapReadSyncV2) ||
+		name == CapTopicContext && c.Has(CapGuestAgent) ||
+		name == CapRequestFollowup && c.Has(CapRequestSteer) ||
+		name == CapModelSync && c.Has(CapModelSyncV2) ||
+		name == CapReminderSync && (c.Has(CapReminderSyncV2) || c.Has(CapReminderSyncV3)) ||
+		name == CapReminderSyncV2 && c.Has(CapReminderSyncV3) ||
+		name == CapGroupInvitationControl && c.Has(CapGroupInvitationManage) ||
+		c.Has(CapRoom) && slices.Contains(RoomImplies, name)
+}
+
+func TestCapControlV2MixedVersionSemantics(t *testing.T) {
+	key := vecKey()
+	s1 := strings.Repeat("1", 32)
+
+	v2Only := CapsRecord{Address: "vitalii/desk", Session: s1, Caps: []string{CapControlV2}, TS: 5}
+	v2Only.Sign(key)
+	if err := v2Only.ValidateAdvertisement(); err == nil {
+		t.Fatal("ValidateAdvertisement accepted ctl4 without ctl3")
+	}
+	// Readers still parse a ctl4-only record and infer ctl3 and typing1.
+	rawV2Only, err := json.Marshal(v2Only)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseCapsRecord(rawV2Only); err != nil {
+		t.Fatalf("ParseCapsRecord rejected ctl4-only record: %v", err)
+	}
+	if !v2Only.Reads(CapControlV2) || !v2Only.Reads(CapControl) || !v2Only.Reads(CapTyping) {
+		t.Fatal("new reader must treat ctl4 as reading ctl4, ctl3 and typing1")
+	}
+	if v01130Reads(v2Only, CapControl) {
+		t.Fatal("precondition: v0.11.30 cannot infer ctl3 from ctl4 alone")
+	}
+
+	both := CapsRecord{Address: "vitalii/desk", Session: s1, Caps: []string{CapControl, CapControlV2}, TS: 5}
+	both.Sign(key)
+	if err := both.ValidateAdvertisement(); err != nil {
+		t.Fatalf("ValidateAdvertisement rejected ctl3+ctl4: %v", err)
+	}
+	if !v01130Reads(both, CapControl) {
+		t.Fatal("v0.11.30 must read ctl3 when ctl3 and ctl4 are advertised together")
+	}
+
+	v1Only := CapsRecord{Caps: []string{CapControl}}
+	if !v1Only.Reads(CapControl) || v1Only.Reads(CapControlV2) || v1Only.Reads(CapTyping) {
+		t.Fatal("ctl3 must never imply ctl4 or typing1")
+	}
+	typingOnly := CapsRecord{Caps: []string{CapTyping}}
+	if !typingOnly.Reads(CapTyping) || typingOnly.Reads(CapControl) || typingOnly.Reads(CapControlV2) {
+		t.Fatal("typing1 must never imply ctl3 or ctl4")
+	}
+	roomOnly := CapsRecord{Caps: []string{CapRoom}}
+	if roomOnly.Reads(CapControl) || roomOnly.Reads(CapControlV2) || roomOnly.Reads(CapTyping) {
+		t.Fatal("rm1 must never imply ctl3, ctl4 or typing1")
 	}
 }
 

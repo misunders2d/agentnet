@@ -141,6 +141,11 @@ async function handle(req) {
     const from = await wire.parsePublic(JSON.parse(req.from));
     return { inner: await wire.open(req.envelope, keys, req.self || address, from) };
   }
+  case "revisionFiles":
+    return {
+      has_files: req.bodies ? req.bodies.map((b) => wire.revisionHasFiles(b)) : null,
+      copy_needs: req.rows ? req.rows.map((r) => wire.revisionFilesCopy(r)) : null,
+    };
   }
   throw new Error("unknown op " + req.op);
 }

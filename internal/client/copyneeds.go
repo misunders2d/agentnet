@@ -134,7 +134,12 @@ func copyNeedsOf(q dbq, id string, v int) (copyNeeds, error) {
 			n.proactive = envelope.ProactiveAgent(n.item.inner(n.conv))
 		}
 	}
-	n.revisionFilesCap = n.revisionFilesCap || revisionCopyNeedsV2(n.sub, n.body)
+	n.revisionFilesCap = n.revisionFilesCap || n.required == protocol.CapControlV2 || copyRevisionFilesNeedsV2(n.sub, n.body)
+	if !n.revisionFilesCap && n.sub == envelope.SubHistoryArchive {
+		if n.revisionFilesCap, err = archiveChildRevisionNeedsV2(q, id); err != nil {
+			return n, err
+		}
+	}
 	if n.required == "" && n.revisionFilesCap {
 		n.required = protocol.CapControlV2
 	}
@@ -270,7 +275,7 @@ func (a *Agent) readerCheck(ctx context.Context, to string, key identity.Public,
 	}
 	// Captured human controls retain their participation requirement,
 	// and also need the reader's control capability before handover.
-	if err == nil && n.v == envelope.Version3 && groupControlSub(n.sub) && required != protocol.CapControl && required != protocol.CapGroup {
+	if err == nil && n.v == envelope.Version3 && groupControlSub(n.sub) && required != protocol.CapControl && required != protocol.CapControlV2 && required != protocol.CapGroup {
 		err = capWait(protocol.CapControl)
 	}
 	if err == nil && n.organizationCap && required != protocol.CapTopicOrganization {
@@ -353,6 +358,61 @@ func (a *Agent) readerCheck(ctx context.Context, to string, key identity.Public,
 		}
 	}
 	return err
+}
+
+// copyRevisionFilesNeedsV2 reports whether an outbox row's sub/body carries a
+// file-editing revision directly, inside conversation history, or inside a
+// device-history carrier.
+func copyRevisionFilesNeedsV2(sub, body string) bool {
+	return revisionCopyNeedsV2(sub, body) || deviceHistoryRevisionNeedsV2(sub, body)
+}
+
+// revisionRequiredCap reports whether a stored required_cap names CapControlV2
+// directly or as its base beneath additive requirement suffixes.
+func revisionRequiredCap(required string) bool {
+	if required == "" {
+		return false
+	}
+	base, _ := splitConversationAudienceRequirement(required)
+	base, _ = splitSteerRequirement(base)
+	base, _ = splitGuestAgentRequirement(base)
+	return base == protocol.CapControlV2
+}
+
+// deviceHistoryRevisionNeedsV2 reports whether a device-history carrier wraps a
+// file-editing revision (Revision.Files != nil) that requires CapControlV2.
+func deviceHistoryRevisionNeedsV2(sub, body string) bool {
+	if sub != envelope.SubDeviceHistory || body == "" {
+		return false
+	}
+	w, err := protocol.ParseDeviceHistory([]byte(body))
+	if err != nil {
+		return false
+	}
+	var item HistoryItem
+	return json.Unmarshal(w.Item, &item) == nil && item.Sub == envelope.SubRevision && envelope.RevisionHasFiles(item.Body)
+}
+
+// archiveChildRevisionNeedsV2 reports whether any child packed into manifestID
+// carries a file-editing revision, covering device-history children even when
+// the manifest row did not persist revision_files_cap at pack time.
+func archiveChildRevisionNeedsV2(q dbq, manifestID string) (bool, error) {
+	rows, err := q.Query(`SELECT coalesce(o.sub,''), coalesce(o.body,''), coalesce(o.required_cap,''), o.revision_files_cap FROM history_archive_entries e JOIN outbox o ON o.id=e.child WHERE e.manifest=?`, manifestID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sub, body, req string
+		var flag bool
+		if err = rows.Scan(&sub, &body, &req, &flag); err != nil {
+			return false, err
+		}
+		if flag || copyRevisionFilesNeedsV2(sub, body) || revisionRequiredCap(req) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // errRosterKey: a device's key is not the one its person's roster names.

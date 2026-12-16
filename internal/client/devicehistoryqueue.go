@@ -362,7 +362,7 @@ func (a *Agent) deviceHistoryPass(tx dbq, w *sql.Tx, hot map[string]*sql.Stmt, d
 				inline++
 			}
 		}
-		copies = append(copies, outCopy{env: sealed.env, in: sealed.in, state: stateQueued, required: protocol.CapDeviceHistory, recipientFP: dev.Fingerprint()})
+		copies = append(copies, outCopy{env: sealed.env, in: sealed.in, state: stateQueued, required: protocol.CapDeviceHistory, recipientFP: dev.Fingerprint(), revisionFilesCap: r.item.Sub == envelope.SubRevision && envelope.RevisionHasFiles(r.item.Body)})
 		if e = write(deviceHistoryLedgerUpsert, dev.Fingerprint(), r.item.FromKey, r.id, hash, sealed.env.ID); e != nil {
 			return e
 		}

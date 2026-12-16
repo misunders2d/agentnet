@@ -17,7 +17,7 @@ export const Version = 1;                // envelope.Version
 export const Version2 = 2;               // envelope.Version2: conversation messages
 export const Version3 = 3;               // envelope.Version3: a control (reaction, revision, retraction) about one message
 export const CapControl = "ctl3";        // protocol.CapControl: this device reads version 3 controls
-export const CapControlV2 = "ctl4";      // protocol.CapControlV2: also reads revisions with attachment changes or empty text (MEL-913); takes ctl3's slot and implies ctl3
+export const CapControlV2 = "ctl4";      // protocol.CapControlV2: also reads revisions with attachment changes or empty text (MEL-913); advertised alongside ctl3 for older senders and implies ctl3 + typing1 for new readers
 export const SubReaction = "reaction", SubRevision = "revision", SubRetraction = "retraction";
 export const SubStatus = "status", SubDecision = "decision"; // headless: a host's per-request state; an operator's decision to a host (hdl1)
 export const CapContinuation = "cont1";
@@ -611,18 +611,20 @@ export function parseControl(sub, body) {
   if (sub === SubRevision) {
     if (v && typeof v === "object" && Object.prototype.hasOwnProperty.call(v, "files") && v.files === null) throw new Error("malformed revision");
     const r = strict(v, "revision", { rev: "int", text: "string", files: "array" });
-    if (!(r.rev > 0) || typeof r.text !== "string" || utf8.encode(r.text).length > MaxRevisionBytes || !wellFormed(r.text)) throw new Error("malformed revision");
+    const bodyText = r.text || "";
+    if (!(r.rev > 0) || utf8.encode(bodyText).length > MaxRevisionBytes || !wellFormed(bodyText)) throw new Error("malformed revision");
     if (r.files === undefined) {
-      if (!r.text.trim()) throw new Error("malformed revision");
-      return { rev: r.rev, text: r.text };
+      if (goBlank(bodyText)) throw new Error("malformed revision");
+      return { rev: r.rev, text: bodyText };
     }
-    if (r.files.length > MaxAttachments || (!r.files.length && !r.text.trim())) throw new Error("malformed revision");
+    if (r.files.length > MaxAttachments || (!r.files.length && goBlank(bodyText))) throw new Error("malformed revision");
     const files = r.files.map((item) => {
       const f = strict(item, "revision file", { name: "string", size: "int", sha256: "string" });
-      if (!f.name || f.name === "." || f.name === ".." || utf8.encode(f.name).length > 255 || !wellFormed(f.name) || /[\x00-\x1f\x7f/\\]/.test(f.name) || !Number.isSafeInteger(f.size) || f.size < 0 || !sha256Pattern.test(f.sha256 || "")) throw new Error("malformed revision");
-      return { name: f.name, size: f.size, sha256: f.sha256 };
+      const size = f.size === undefined ? 0 : f.size;
+      if (!f.name || f.name === "." || f.name === ".." || utf8.encode(f.name).length > 255 || !wellFormed(f.name) || /[\x00-\x1f\x7f/\\]/.test(f.name) || !Number.isSafeInteger(size) || size < 0 || !sha256Pattern.test(f.sha256 || "")) throw new Error("malformed revision");
+      return { name: f.name, size, sha256: f.sha256 };
     });
-    return { rev: r.rev, text: r.text, files };
+    return { rev: r.rev, text: bodyText, files };
   }
   if (sub === SubRetraction) {
     const r = strict(v, "retraction", { reason: "string" });
@@ -2074,10 +2076,20 @@ export function guestAgentRequirement(required="",needed=false) {
  const base=conversationAudienceBase(required),audience=base!==required;
  return conversationAudienceRequirement(!needed||base.split("+").includes(CapGuestAgent)?base:base?base+"+"+CapGuestAgent:CapGuestAgent,audience);
 }
+export function revisionFilesCopy(row) {
+ if(!row)return false;
+ if(row.revision_files_cap||row.required_cap===CapControlV2||steerRequirementBase(row.required_cap||"")===CapControlV2)return true;
+ let n=row;
+ if(row.sub==="history"&&row.body){try{n=parseHistory(row.body);}catch{return false;}}
+ else if(row.sub===SubDeviceHistory&&row.body){try{n=parseDeviceHistory(row.body).item;}catch{return false;}}
+ return n.sub===SubRevision&&revisionHasFiles(n.body);
+}
 export function retainedAgentActionRequirements(row) {
- let n=row;if(row.sub==="history"&&row.body)try{n=parseHistory(row.body);}catch{}
+ let n=row;
+ if(row.sub==="history"&&row.body)try{n=parseHistory(row.body);}catch{}
+ else if(row.sub===SubDeviceHistory&&row.body)try{n=parseDeviceHistory(row.body).item;}catch{}
  const required=steerRequirement(guestAgentRequirement(row.required_cap||agentRequirement(row),guestAgentCopy(row)),steerCopy(row));
- return {...(required||conversationAudienceCopy(row)?{required_cap:conversationAudienceRequirement(required,conversationAudienceCopy(row))}:{}),resources_cap:!!(row.resources_cap||conversationResources(n.topic_event)),topic_resources_cap:!!(row.topic_resources_cap||scopedResources(n)),revision_files_cap:!!(row.revision_files_cap||row.required_cap===CapControlV2||n.sub===SubRevision&&revisionHasFiles(n.body)),shared_title_cap:!!(row.shared_title_cap||topicRename(n.topic_event)),mention_cap:!!(row.mention_cap||row.required_cap===CapMentionReaction||n.origin===OriginMentionReaction&&n.pid&&n.sub===SubReaction),organization_cap:!!(row.organization_cap||row.required_cap===CapAgentOrganization||organizationReaderExtension(n))};
+ return {...(required||conversationAudienceCopy(row)?{required_cap:conversationAudienceRequirement(required,conversationAudienceCopy(row))}:{}),resources_cap:!!(row.resources_cap||conversationResources(n.topic_event)),topic_resources_cap:!!(row.topic_resources_cap||scopedResources(n)),revision_files_cap:revisionFilesCopy(row),shared_title_cap:!!(row.shared_title_cap||topicRename(n.topic_event)),mention_cap:!!(row.mention_cap||row.required_cap===CapMentionReaction||n.origin===OriginMentionReaction&&n.pid&&n.sub===SubReaction),organization_cap:!!(row.organization_cap||row.required_cap===CapAgentOrganization||organizationReaderExtension(n))};
 }
 export function agentRequirement(n) {
   try {
@@ -2116,14 +2128,36 @@ export function validateCaps(c) {
   });
 }
 
+// normalizeAdvertisedCaps ensures a producer advertising ctl4 also lists ctl3
+// so older (<= v0.11.30) senders still deliver ordinary reactions, edits and
+// retractions. When adding ctl3 would exceed MaxAdvertisedCaps, drop only a
+// capability already implied by rm1 in older readers (grp1, keeping agi1 and
+// typing1), or typing1 when advertising agent1.
+function normalizeAdvertisedCaps(caps) {
+  const list = [...caps];
+  if (list.includes(CapControlV2) && !list.includes(CapControl)) {
+    list.push(CapControl);
+    if (list.length > MaxAdvertisedCaps && list.includes(CapRoom)) {
+      const i = list.indexOf(CapGroup);
+      if (i >= 0) list.splice(i, 1);
+    }
+    if (list.length > MaxAdvertisedCaps && list.includes(CapAgent)) {
+      const i = list.indexOf(CapTyping);
+      if (i >= 0) list.splice(i, 1);
+    }
+  }
+  return list;
+}
+
 // newCaps is this device session's signed record (for PUT /v1/caps): at
 // most MaxAdvertisedCaps names. rem1 consumes the final slot; v0.9.1 readers
 // already parse 32 names.
 export async function newCaps(keys, address, session, caps = [CapEnv2, CapPerson]) {
-  const c = { address, session, caps: [...caps].sort(), ts: Math.floor(Date.now() / 1000) };
+  const c = { address, session, caps: normalizeAdvertisedCaps(caps).sort(), ts: Math.floor(Date.now() / 1000) };
   if (c.caps.length > MaxAdvertisedCaps) throw new Error("caps: a device advertises at most " + MaxAdvertisedCaps);
   validateCaps(c);
   c.sig = await signBytes(keys, capsCanonical(c));
+  fitsRecord(capsJSON(c), MaxCapsRecord, "caps");
   return c;
 }
 
@@ -2145,7 +2179,7 @@ export async function verifyCaps(c, signKey) {
 // capsReads is protocol.CapsRecord.Reads: a record lists name, or rm1 when
 // rm1 implies it.
 export const RoomImplies = [CapExternalParticipation, CapAgentIdentity, CapHumanParticipation, CapAgentReaction, CapProgress, CapGroup, CapReplyReceiver, CapConvClear];
-export const capsReads = (c, name) => (c.caps || []).includes(name) || name===CapControl&&(c.caps||[]).includes(CapControlV2) || name===CapConversationResources&&(c.caps||[]).includes(CapTopicResources) || name===CapReadSync&&(c.caps||[]).includes(CapReadSyncV2) || name===CapTopicStateSync&&(c.caps||[]).includes(CapTopicStateSyncV2) || name===CapTopicContext&&(c.caps||[]).includes(CapGuestAgent) || name===CapRequestFollowup&&(c.caps||[]).includes(CapRequestSteer) || name===CapModelSync&&(c.caps||[]).includes(CapModelSyncV2) || name===CapReminderSync&&((c.caps||[]).includes(CapReminderSyncV2)||(c.caps||[]).includes(CapReminderSyncV3)) || name===CapReminderSyncV2&&(c.caps||[]).includes(CapReminderSyncV3) || name===CapGroupInvitationControl&&(c.caps||[]).includes(CapGroupInvitationManage) || (c.caps || []).includes(CapRoom) && RoomImplies.includes(name);
+export const capsReads = (c, name) => (c.caps || []).includes(name) || (name===CapControl||name===CapTyping)&&(c.caps||[]).includes(CapControlV2) || name===CapConversationResources&&(c.caps||[]).includes(CapTopicResources) || name===CapReadSync&&(c.caps||[]).includes(CapReadSyncV2) || name===CapTopicStateSync&&(c.caps||[]).includes(CapTopicStateSyncV2) || name===CapTopicContext&&(c.caps||[]).includes(CapGuestAgent) || name===CapRequestFollowup&&(c.caps||[]).includes(CapRequestSteer) || name===CapModelSync&&(c.caps||[]).includes(CapModelSyncV2) || name===CapReminderSync&&((c.caps||[]).includes(CapReminderSyncV2)||(c.caps||[]).includes(CapReminderSyncV3)) || name===CapReminderSyncV2&&(c.caps||[]).includes(CapReminderSyncV3) || name===CapGroupInvitationControl&&(c.caps||[]).includes(CapGroupInvitationManage) || (c.caps || []).includes(CapRoom) && RoomImplies.includes(name);
 
 // profileSupports is protocol.Profile.Supports for a profile as the relay
 // sends it ({person, sessions, live, caps}): there are sessions, and each
