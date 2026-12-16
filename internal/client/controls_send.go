@@ -19,6 +19,7 @@ import (
 
 type controlSendOptions struct {
 	files            []OutgoingFile
+	revisionKept     []stagedRevisionFile
 	revisionFilesCap bool
 	beforeCommit     func()
 	extraGuard       func(*sql.Tx) error
@@ -311,7 +312,7 @@ func (a *Agent) sendDeviceControl(
 		if extra != nil {
 			toStore = append(append([]outCopy(nil), copies...), *extra)
 		}
-		return a.store.addConvOutbox(toStore, envelope.Inner{}, guard, "")
+		return a.storeControlOutbox(toStore, envelope.Inner{}, guard, opts.revisionKept)
 	}
 	if len(opts.files) > 0 {
 		if err := a.spoolControlCopies(copies, seals, opts.files, opts.beforeCommit, commit); err != nil {
@@ -821,7 +822,7 @@ func (a *Agent) sendConvControl(
 		return nil
 	}
 	commit := func() error {
-		return a.store.addConvOutbox(copies, local, guard, "")
+		return a.storeControlOutbox(copies, local, guard, opts.revisionKept)
 	}
 	if len(opts.files) > 0 {
 		if err := a.spoolControlCopies(copies, seals, opts.files, opts.beforeCommit, commit); err != nil {

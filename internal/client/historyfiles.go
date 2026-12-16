@@ -99,11 +99,27 @@ func (a *Agent) keepSentDigest(path, digest string) error {
 			return err
 		}
 	}
-	tmp, err := secfile.CreateTemp(dir, ".kept-*")
+	tmp, digest, err := a.stageKeptFile(dir, path, src)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name()) // no-op after rename
+	defer os.Remove(tmp)
+	if _, err := os.Stat(a.keptPath(digest)); err == nil {
+		return nil // kept already
+	}
+	if err := os.Rename(tmp, a.keptPath(digest)); err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+// stageKeptFile encrypts and syncs the bytes without publishing their digest.
+// The caller owns the temporary path on success.
+func (a *Agent) stageKeptFile(dir, path string, src io.Reader) (string, string, error) {
+	tmp, err := secfile.CreateTemp(dir, ".kept-*")
+	if err != nil {
+		return "", "", err
+	}
 	pt := newCountingHash()
 	enc, err := age.Encrypt(tmp, a.id.Box.Recipient())
 	if err == nil {
@@ -122,15 +138,10 @@ func (a *Agent) keepSentDigest(path, digest string) error {
 		err = cerr
 	}
 	if err != nil {
-		return err
+		os.Remove(tmp.Name())
+		return "", "", err
 	}
-	if _, err := os.Stat(a.keptPath(pt.hex())); err == nil {
-		return nil // kept already
-	}
-	if err := os.Rename(tmp.Name(), a.keptPath(pt.hex())); err != nil {
-		return err
-	}
-	return syncDir(dir)
+	return tmp.Name(), pt.hex(), nil
 }
 
 // RequestFile asks the device that forwarded history message msgID for its

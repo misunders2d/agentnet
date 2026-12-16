@@ -48,6 +48,10 @@ type ReviseFileSpec struct {
 	New  *OutgoingFile
 }
 
+type stagedRevisionFile struct {
+	path, digest string
+}
+
 type keptSourceBinding struct {
 	index      int
 	name       string
@@ -157,6 +161,7 @@ func (a *Agent) ReviseWithFiles(ctx context.Context, ref ControlRef, text string
 
 	var revFiles *[]envelope.RevisionFile
 	var outgoing []OutgoingFile
+	var staged []stagedRevisionFile
 	var keptBindings []keptSourceBinding
 	carryAll := false
 	seenNew := map[string]bool{}
@@ -207,14 +212,12 @@ func (a *Agent) ReviseWithFiles(ctx context.Context, ref ControlRef, text string
 				if gotSize > MaxFileSize {
 					return ControlSent{}, &FileSizeError{fmt.Sprintf("%s grew past the %d byte limit while reading", name, MaxFileSize)}
 				}
-				if err := a.keepSentDigest(f.Path, sum); err != nil {
-					return ControlSent{}, err
-				}
 				list = append(list, envelope.RevisionFile{Name: name, Size: gotSize, SHA256: sum})
 				dedupKey := fmt.Sprintf("%s:%d", sum, gotSize)
 				if !seenNew[dedupKey] {
 					seenNew[dedupKey] = true
 					outgoing = append(outgoing, OutgoingFile{Name: name, Path: f.Path})
+					staged = append(staged, stagedRevisionFile{path: f.Path, digest: sum})
 				}
 			}
 		}
@@ -300,12 +303,83 @@ func (a *Agent) ReviseWithFiles(ctx context.Context, ref ControlRef, text string
 			extraGuard:   reviseGuard,
 		})
 	}
+	dir := filepath.Join(a.home, "kept")
+	if len(staged) > 0 {
+		if err := secfile.EnsureDir(dir); err != nil {
+			return ControlSent{}, err
+		}
+	}
+	for i, f := range staged {
+		src, _, err := openRegular(f.path)
+		if err != nil {
+			return ControlSent{}, err
+		}
+		tmp, digest, err := a.stageKeptFile(dir, f.path, src)
+		src.Close()
+		if err != nil {
+			return ControlSent{}, err
+		}
+		defer os.Remove(tmp)
+		if digest != f.digest {
+			return ControlSent{}, errors.New("an edited file changed while preparing to send; review and try again")
+		}
+		staged[i].path = tmp
+	}
 	return a.sendControlWithOptions(ctx, ref, envelope.SubRevision, string(body), protocol.CapControlV2, controlSendOptions{
 		files:            outgoing,
+		revisionKept:     staged,
 		revisionFilesCap: true,
 		beforeCommit:     beforeRevisionCommit,
 		extraGuard:       reviseGuard,
 	})
+}
+
+// storeControlOutbox publishes staged revision files after all authority
+// checks and outbox writes pass, but before making the revision visible.
+func (a *Agent) storeControlOutbox(copies []outCopy, local envelope.Inner, guard func(*sql.Tx, string) error, staged []stagedRevisionFile) error {
+	if len(staged) == 0 {
+		return a.store.addConvOutbox(copies, local, guard, "")
+	}
+
+	// Kept-file GC must see the committed references before it can run.
+	// Spooling and the beforeCommit hook have already finished.
+	release, err := a.scheduledFilesLock()
+	if err != nil {
+		return err
+	}
+	defer release()
+	tx, err := a.store.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := addConvOutboxTx(tx, copies, local, guard, "", nil); err != nil {
+		return err
+	}
+	for _, f := range staged {
+		dest := a.keptPath(f.digest)
+		info, err := os.Stat(dest)
+		if err == nil && info.Mode().IsRegular() {
+			continue
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			if err == nil {
+				err = fmt.Errorf("kept attachment path is not a regular file: %s", dest)
+			}
+			return err
+		}
+		if err := os.Rename(f.path, dest); err != nil {
+			return err
+		}
+	}
+	// Ordinary sends can reuse a published digest immediately. Leave any
+	// published copies in place if the directory sync or SQL commit fails.
+	if err := syncDir(filepath.Dir(a.keptPath(staged[0].digest))); err != nil {
+		return err
+	}
+	err = tx.Commit()
+	release() // store change callbacks run outside the kept-file lock
+	return a.store.done(err)
 }
 
 // storeRevisionFilesCap persists the ctl4 requirement for file-aware

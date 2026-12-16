@@ -93,7 +93,7 @@ func TestReviseFilesConcurrentMutationAfterStaging(t *testing.T) {
 
 		dir := t.TempDir()
 		p1, _ := writeFile(t, dir, "orig.txt", 300)
-		p2, _ := writeFile(t, dir, "stale_new.txt", 400)
+		p2, data := writeFile(t, dir, "stale_new.txt", 400)
 		orig, err := w.alice.SendConv(tctx(t), conv, ConvOutgoing{Body: "v0", Files: []OutgoingFile{{Path: p1}}})
 		if err != nil {
 			t.Fatal(err)
@@ -155,6 +155,7 @@ func TestReviseFilesConcurrentMutationAfterStaging(t *testing.T) {
 		if sp := spoolFileCount(t, w.alice); sp != 0 {
 			t.Fatalf("stale edit leaked %d spool files", sp)
 		}
+		assertNoRefusedRevisionFiles(t, w.alice, data)
 		eventually(t, "bob keeps concurrent newer revision untouched", func() bool {
 			bm := convMsgByID(t, w.bob, conv, bobOrig.ID)
 			return bm.Revision == 1 && bm.Text == "concurrent newer" && len(bm.Attachments) == 1 && bm.Attachments[0].Name == "orig.txt"
@@ -574,7 +575,7 @@ func TestReviseFilesRevokedRecipientAndTargetedExternalHost(t *testing.T) {
 
 		dir := t.TempDir()
 		p1, _ := writeFile(t, dir, "before_revoke.txt", 200)
-		p2, _ := writeFile(t, dir, "after_revoke.txt", 300)
+		p2, data := writeFile(t, dir, "after_revoke.txt", 300)
 		sent, err := w.alice.SendMessage(tctx(t), Outgoing{To: w.bob.Address, Body: "hello", Files: []string{p1}})
 		if err != nil {
 			t.Fatal(err)
@@ -609,6 +610,7 @@ func TestReviseFilesRevokedRecipientAndTargetedExternalHost(t *testing.T) {
 		if outboxRevisionCount(t, w.alice, ref) != 0 || spoolFileCount(t, w.alice) != 0 {
 			t.Fatalf("revoked edit left phantom row=%d or spool=%d", outboxRevisionCount(t, w.alice, ref), spoolFileCount(t, w.alice))
 		}
+		assertNoRefusedRevisionFiles(t, w.alice, data)
 	})
 
 	t.Run("authorized_targeted_external_host_dm_and_dismissed_excluded", func(t *testing.T) {
