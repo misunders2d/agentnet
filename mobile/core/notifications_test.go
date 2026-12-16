@@ -456,6 +456,13 @@ func TestPhoneLinkedStateDismissesExactNotices(t *testing.T) {
 			t.Fatal(err)
 		}
 		reminderNotice := take()
+		var metadata noticeMetadata
+		if err := decodeNoticeJSON(reminderNotice.metadata, &metadata); err != nil {
+			t.Fatal(err)
+		}
+		if metadata.Category != "reminder" || len(metadata.Reminders) != 1 || metadata.Instance == "" {
+			t.Fatalf("%s received category=%q, reminders=%d, has instance=%v", operation, metadata.Category, len(metadata.Reminders), metadata.Instance != "")
+		}
 		before := len(notices.dismissals())
 		switch operation {
 		case "done":
@@ -468,9 +475,25 @@ func TestPhoneLinkedStateDismissesExactNotices(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		waitMobile(t, "linked "+operation+" exact dismissal", func() bool { return len(notices.dismissals()) > before })
+		func() {
+			defer func() {
+				if t.Failed() {
+					r, found, e := app.session.a.Reminder(oldPhone.ID)
+					target := metadata.Reminders[0]
+					t.Logf("phone reminder found=%v matches target=%v state=%s alerted=%v revision=%d notice revision=%d err=%v",
+						found, r.Message == target.Message, r.State, r.Alerted, r.Revision, target.Revision, e)
+				}
+			}()
+			waitMobile(t, "linked "+operation+" exact dismissal", func() bool { return len(notices.dismissals()) > before })
+		}()
 		if got := notices.dismissals(); got[len(got)-1] != "default:"+reminderNotice.fragment {
 			t.Fatalf("%s dismissed another notice: %v", operation, got)
+		}
+		notices.mu.Lock()
+		instance := notices.dismissedInstances[before]
+		notices.mu.Unlock()
+		if instance != metadata.Instance {
+			t.Fatalf("%s dismissed another reminder generation", operation)
 		}
 	}
 	if notices.dismissedFragment(newRoute) || notices.dismissedFragment("msg="+task.ID+"&dir=in") {
