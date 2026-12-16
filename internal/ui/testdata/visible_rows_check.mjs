@@ -26,8 +26,8 @@ class Observer {
 }
 const rectangle=(top,height,left=0,width=100)=>({top,bottom:top+height,left,right:left+width,width,height});
 const row=(id,top,height)=>({dataset:{mid:id},rect:rectangle(top,height),getBoundingClientRect(){rects++;return this.rect;}});
-const messages=[{id:'short',unread:true},{id:'tall',unread:true},...Array.from({length:2000},(_,i)=>({id:'off'+i,unread:true}))];
-const rows=[row('short',999,100),row('tall',999,5000),...messages.slice(2).map(m=>row(m.id,10000,100)),row('foreign',0,100)];
+const messages=[{id:'earlier',unread:true},{id:'short',unread:true},{id:'tall',unread:true},...Array.from({length:2000},(_,i)=>({id:'off'+i,unread:true}))];
+const rows=[row('short',999,100),row('tall',999,5000),...messages.slice(3).map(m=>row(m.id,10000,100)),row('foreign',0,100)];
 const box={current:{getBoundingClientRect(){rootRects++;return rectangle(0,rootHeight);}}},inner={current:{querySelectorAll:()=>rows}};
 let visit={scope:'exact-entry'},reserve=0;
 const store={host:{platform:'android',android:{visible:()=>nativeVisible,onVisibility:f=>{native.add(f);return()=>native.delete(f);}}},reportVisible:(v,ms)=>reports.push({visit:v,ids:Array.from(ms,m=>m.id)})};
@@ -35,11 +35,20 @@ const useVisibleRows=runInNewContext(hook+'\nuseVisibleRows',{window,document,CS
  useRef:init=>{const i=cursor++;return cells[i]||(cells[i]={current:init});},
  useEffect:(fn,deps)=>{const i=cursor++,had=cells[i];if(!had||deps.some((d,j)=>d!==had.deps[j]))pending.push(()=>{had?.cleanup?.();cells[i]={deps,cleanup:fn()};});}});
 let schedule;
-const render=()=>{cursor=0;pending=[];schedule=useVisibleRows(box,inner,{conv:'chat'},messages,visit,'short',undefined,reserve,{current:null},{current:false});pending.forEach(fn=>fn());};
+let firstKey='short',throughKey=undefined;
+const render=()=>{cursor=0;pending=[];schedule=useVisibleRows(box,inner,{conv:'chat'},messages,visit,firstKey,throughKey,reserve,{current:null},{current:false});pending.forEach(fn=>fn());};
 render();
 const ids=()=>reports.at(-1)?.ids||[];
 assert.equal(observers.length,1,'one timeline observer');assert.equal(observers[0].options.root,box.current);
 assert.deepEqual(observers[0].rows,rows.slice(0,-1),'only mounted canonical rows observed');
+// Window expansion (prepend) must reuse the same observer and observe only newly mounted rows.
+const prepended=row('earlier',-200,100);rows.unshift(prepended);
+firstKey='earlier';const beforePrependReports=reports.length;render();
+assert.equal(observers.length,1,'prepend retains existing membership observer');
+assert.equal(reports.length,beforePrependReports,'prepend does not transiently clear visible rows');
+assert.equal(observers[0].rows.filter(r=>r===prepended).length,1,'newly mounted row observed once');
+assert.equal(observers[0].rows.filter(r=>r===rows[1]).length,1,'existing row is not re-observed on prepend');
+rows.shift();observers[0].rows.pop();firstKey='short';render();
 observers[0].emit(rows[0]);flush();assert.deepEqual(ids(),[],'one pixel of a short row is not seen');
 rows[0].rect=rectangle(950,100);schedule.current();schedule.current();assert.equal(frames.size,1,'scroll coalesces once per frame');flush();assert.deepEqual(ids(),['short'],'half a short row is seen');
 const stable=reports.length;schedule.current();flush();assert.equal(reports.length,stable,'unchanged visible set is not reported again');
@@ -67,10 +76,37 @@ assert.equal(native.size,0);assert.equal([...window.listeners.values()].reduce((
 const entryStart=source.indexOf('  useLayoutEffect(() => {',source.indexOf('  // Open at the bottom')),entryEnd=source.indexOf('\n  useLayoutEffect(() => {',entryStart+1);
 const el={scrollHeight:50,scrollTop:0,clientHeight:100,scrollTo({top}){this.scrollTop=top;}};
 const bottom={current:false},seen={current:null};let scheduled=0,resize;
-const globals={CSS,requested:undefined,firstUnread:undefined,entryAnchor:{current:null},releaseEntry(){},placeEntry(){},hasLater:false,to:0,through:undefined,readingAnchor:{current:null},box:{current:el},inner:{current:{}},unread:true,focus:undefined,readVisit:{},retained:{current:[]},groups:[],from:0,prependAnchor:{current:null},seen,messages:[{id:'read'}],target:undefined,atBottom:bottom,items:[],first:undefined,ctx:{},flash:()=>false,whoWrote:()=>({mine:false}),ev:()=>false,setFresh(){},reduced:()=>true,useLayoutEffect:fn=>fn(),visibleRows:{current:()=>scheduled++}};
+const globals={CSS,requested:undefined,firstUnread:undefined,entryAnchor:{current:null},lastScrollTop:{current:null},releaseEntry(){},placeEntry(){},hasLater:false,to:0,through:undefined,readingAnchor:{current:null},box:{current:el},inner:{current:{}},unread:true,focus:undefined,readVisit:{},retained:{current:[]},groups:[],from:0,prependAnchor:{current:null},seen,messages:[{id:'read'}],target:undefined,atBottom:bottom,items:[],first:undefined,ctx:{},flash:()=>false,whoWrote:()=>({mine:false}),ev:()=>false,setFresh(){},reduced:()=>true,useLayoutEffect:fn=>fn(),visibleRows:{current:()=>scheduled++}};
 runInNewContext(stripTypeScriptTypes(source.slice(entryStart,entryEnd)),globals);assert.equal(bottom.current,true,'no-target unread entry follows bottom even before a scroll event');
 const scrollStart=source.indexOf('  const onScroll ='),scrollEnd=source.indexOf('  const down =',scrollStart);
 const onScroll=runInNewContext(stripTypeScriptTypes(source.slice(scrollStart,scrollEnd))+'\nonScroll',{...globals,setFar(){},fresh:0,earlier(){},reportSeen(){}});onScroll();assert.equal(scheduled,1,'existing scroll schedules current member evaluation');
 const resizeStart=source.indexOf('  useEffect(() => {\n    const el = box.current, content = inner.current;'),resizeEnd=source.indexOf('\n  // While a snackbar',resizeStart);
 runInNewContext(stripTypeScriptTypes(source.slice(resizeStart,resizeEnd)),{...globals,useEffect:fn=>fn(),ResizeObserver:class{constructor(fn){resize=fn;}observe(){}disconnect(){}}});el.scrollHeight=80;resize();assert.equal(el.scrollTop,80);assert.equal(scheduled,2,'existing content/box resize schedules evaluation');
-console.log('PASS visible rows: sliver/half/tall/footer/resize, epoch/visit/unmount fences, unchanged-set coalescing, 2 member+1 root rect per frame with 2000 offscreen rows; actual entry/scroll/resize callbacks');
+// MEL-931: deferred WebKitGTK scrollTop readback after a prepend must hold
+// auto-preload until the jump lands (or two frames pass) without clobbering
+// lastScrollTop or blocking later top reachability.
+let staleTop=400,assignedTop=null,earlierCalls=0;
+const deferredEl={scrollHeight:5000,clientHeight:563,contains:()=>true,get scrollTop(){return staleTop;},set scrollTop(v){assignedTop=v;staleTop=74;}};
+const anchorRow={isConnected:true,getBoundingClientRect:()=>({top:1650})};
+const guardGlobals={...globals,box:{current:deferredEl},prependAnchor:{current:{row:anchorRow,top:-150,focus:false}},lastScrollTop:{current:400},atBottom:{current:false},seen:{current:new Set(['read'])},requestAnimationFrame:raf,cancelAnimationFrame:id=>frames.delete(id)};
+frames.clear();
+runInNewContext(stripTypeScriptTypes(source.slice(entryStart,entryEnd)),guardGlobals);
+assert.equal(assignedTop,2200,'prepend computes exact target scrollTop');
+assert.equal(guardGlobals.prependAnchor.current?.pending,2200,'deferred scrollTop readback arms pending-jump guard');
+assert.equal(guardGlobals.lastScrollTop.current,2200,'lastScrollTop keeps target instead of stale pre-jump value');
+const guardScroll=runInNewContext(stripTypeScriptTypes(source.slice(scrollStart,scrollEnd))+'\nonScroll',{...guardGlobals,setFar(){},fresh:0,earlier(){earlierCalls++;},reportSeen(){}});
+guardScroll();
+assert.equal(earlierCalls,0,'stale pre-jump scrollTop < 80 cannot fire back-to-back prepend');
+assert.equal(guardGlobals.lastScrollTop.current,2200,'stale pre-jump scroll event does not overwrite lastScrollTop');
+staleTop=2180;guardScroll();
+assert.equal(guardGlobals.prependAnchor.current,null,'landed scrollTop clears pending-jump guard');
+assert.equal(guardGlobals.lastScrollTop.current,2180);
+staleTop=40;guardScroll();
+assert.equal(earlierCalls,1,'normal top preload resumes once jump lands');
+// If an engine drops the jump entirely, two animation frames clear the guard so top never stalls.
+staleTop=400;guardGlobals.prependAnchor.current={row:anchorRow,top:-150,focus:false};
+runInNewContext(stripTypeScriptTypes(source.slice(entryStart,entryEnd)),guardGlobals);
+assert.ok(guardGlobals.prependAnchor.current?.pending,'guard armed on second deferred readback');
+flush();assert.ok(guardGlobals.prependAnchor.current?.pending,'guard holds through first frame');
+flush();assert.equal(guardGlobals.prependAnchor.current,null,'two-frame fallback clears guard');
+console.log('PASS visible rows: sliver/half/tall/footer/resize, epoch/visit/unmount fences, unchanged-set coalescing, 2 member+1 root rect per frame with 2000 offscreen rows; actual entry/scroll/resize callbacks and deferred prepend guard');

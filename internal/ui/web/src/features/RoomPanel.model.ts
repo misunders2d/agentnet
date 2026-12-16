@@ -60,7 +60,7 @@ export function speaker(m: T.DMMessage, t: T.DMThread, o: T.Overview | null, nam
 const unmark = (s: string) => s.replace(/^(?:#{1,6}|>|[-*+]|\d+\.)\s+/, "").replace(/\*\*|__|~~|`/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
 
 /** A message line for previews: its first line, or its files. */
-export const lineOf = (m: T.DMMessage) => unmark(firstLine(m.text ?? m.body, 140)) || (m.attachments?.length ? "📎 " + m.attachments.map((f) => f.name).join(", ") : "");
+export const lineOf = (m: T.DMMessage) => unmark(firstLine(m.edited ? m.text || "" : m.body, 140)) || (m.attachments?.length ? "📎 " + m.attachments.map((f) => f.name).join(", ") : "");
 
 /** The conversation's messages, without participation records. */
 const timeline = (t: T.DMThread) => (t.messages || []).filter((m) => !m.event && !m.deleted && lineOf(m) !== "");

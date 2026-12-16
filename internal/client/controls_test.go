@@ -501,26 +501,40 @@ func TestForeignControlNeverStoresOrDropsAnything(t *testing.T) {
 		return err == nil
 	})
 	eventually(t, "bob holds it", func() bool { _, ok := findLID(t, w.bob, conv, turn.LID); return ok })
+	key, err := w.bob.sendKey(tctx(t), w.alice.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rcpt, err := key.Recipient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An untrusted sender can post a signed envelope without using the
+	// client's outbox. Exercise the laptop's inbound authorization that way.
+	postForgery := func(in envelope.Inner) {
+		t.Helper()
+		env, err := envelope.Seal(in, w.bob.id.Sign, rcpt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var receipt protocol.Receipt
+		if err := w.bob.hub.do(tctx(t), "POST", "/v1/messages", env, &receipt); err != nil {
+			t.Fatal(err)
+		}
+		if receipt.ID != env.ID || receipt.State != protocol.StateCustody {
+			t.Fatalf("relay did not take custody of forgery %s: %+v", env.ID, receipt)
+		}
+	}
 	// Bob forges a retraction of the phone's turn (a member, not the author).
 	phoneFP := phone.Self().Fingerprint()
 	forged := envelope.Inner{V: envelope.Version3, ID: protocol.NewID(), From: w.bob.Address, To: w.alice.Address, TS: time.Now().Unix(),
 		Kind: envelope.KindMessage, Sub: envelope.SubRetraction, Body: `{"reason":"forged"}`, Conv: conv, LID: protocol.NewID(),
 		Ref: &envelope.Ref{ID: turn.LID, Fingerprint: phoneFP}}
-	key, _ := w.bob.sendKey(tctx(t), w.alice.Address)
-	rcpt, _ := key.Recipient()
-	env, err := envelope.Seal(forged, w.bob.id.Sign, rcpt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := w.bob.store.addConvOutbox([]outCopy{{env: env, in: forged, state: stateQueued}}, forged, nil, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.bob.deliver(tctx(t), env, nil); err != nil {
-		t.Fatal(err)
-	}
+	postForgery(forged)
 	eventually(t, "the laptop refuses the forgery", func() bool {
 		var n int
-		w.alice.store.db.QueryRow(`SELECT count(*) FROM quarantine WHERE id = ? AND reason = ?`, forged.ID, reasonInvalid).Scan(&n)
+		w.alice.store.db.QueryRow(`SELECT count(*) FROM quarantine WHERE id = ? AND reason = ? AND detail_code = ?`,
+			forged.ID, reasonInvalid, "control_target_person_mismatch").Scan(&n)
 		return n == 1
 	})
 	if controlRows(t, w.alice, forged.LID) != 0 {
@@ -540,18 +554,15 @@ func TestForeignControlNeverStoresOrDropsAnything(t *testing.T) {
 	eventually(t, "bob holds it", func() bool { return inboxCount(t, w.bob, `id = ?`, mine.ID) == 1 })
 	forgedV1 := envelope.Inner{V: envelope.Version3, ID: protocol.NewID(), From: w.bob.Address, To: w.alice.Address, TS: time.Now().Unix(),
 		Kind: envelope.KindMessage, Sub: envelope.SubRetraction, Body: `{}`, Ref: &envelope.Ref{ID: mine.ID, Fingerprint: w.alice.Self().Fingerprint()}}
-	env, _ = envelope.Seal(forgedV1, w.bob.id.Sign, rcpt)
-	if err := w.bob.store.addControlOutbox(env, forgedV1); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.bob.deliver(tctx(t), env, nil); err != nil {
-		t.Fatal(err)
-	}
+	postForgery(forgedV1)
 	eventually(t, "the laptop refuses the device-thread forgery", func() bool {
 		var n int
 		w.alice.store.db.QueryRow(`SELECT count(*) FROM quarantine WHERE id = ? AND reason = ?`, forgedV1.ID, reasonInvalid).Scan(&n)
 		return n == 1
 	})
+	if inboxCount(t, w.alice, `id = ?`, forgedV1.ID) != 0 {
+		t.Fatal("the device-thread forgery was stored")
+	}
 	if m := legacyView(t, w.alice, mine.ID); m.Deleted || m.Body != "device-thread text" {
 		t.Fatalf("the device-thread forgery applied: %+v", m)
 	}

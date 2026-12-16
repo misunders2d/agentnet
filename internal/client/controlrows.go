@@ -10,6 +10,15 @@ import (
 // targets, when not nil, narrows them to controls of those target ids (a
 // target's whole set of controls, so each resolves exactly as room-wide).
 func (s *store) convControls(conv, self, selfFP string, targets ...[]string) ([]controlRow, error) {
+	controls, err := convControlsQuery(s.db, conv, self, selfFP, targets...)
+	if err != nil || len(targets) > 0 && targets[0] != nil {
+		return controls, err // a prompt's candidates: edit statuses are display only
+	}
+	return s.projectLocalEditStatuses(controls, conv, "")
+}
+
+// convControlsQuery loads the controls of conversation conv from q.
+func convControlsQuery(q dbq, conv, self, selfFP string, targets ...[]string) ([]controlRow, error) {
 	in, out, args := convControlsIn, convControlsOut, []any{conv, self, selfFP, conv}
 	if len(targets) > 0 && targets[0] != nil {
 		// inbox_ref and outbox_ref, never the conversation index.
@@ -17,24 +26,20 @@ func (s *store) convControls(conv, self, selfFP string, targets ...[]string) ([]
 		in, out = `+conv = ? AND ref_id IN (SELECT value FROM json_each(?))`, `+o.conv = ? AND o.ref_id IN (SELECT value FROM json_each(?))`
 		args = []any{conv, string(ids), self, selfFP, conv, string(ids)}
 	}
-	rows, err := s.db.Query(convControlsSQL(in, out), args...)
+	rows, err := q.Query(convControlsSQL(in, out), args...)
 	if err != nil {
 		return nil, err
 	}
-	controls, err := scanControls(rows)
-	if err != nil || len(targets) > 0 && targets[0] != nil {
-		return controls, err // a prompt's candidates: edit statuses are display only
-	}
-	return s.projectLocalEditStatuses(controls, conv, "")
+	return scanControls(rows)
 }
 
 // convControlsSQL selects the controls matching in (inbox) and out (outbox).
 // A whole chat's outbox controls are read through outbox_conv_ref
 // (idleLookupSchema), never every outbox row of the chat.
 func convControlsSQL(in, out string) string {
-	return `SELECT coalesce(lid, id), sub, sender, coalesce(verified_by, claimed_fp, ''), ref_id, ref_fp, body, coalesce(received_ms, received_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
+	return `SELECT coalesce(lid, id), id, 0, sub, sender, coalesce(verified_by, claimed_fp, ''), ref_id, ref_fp, body, coalesce(received_ms, received_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
 		  FROM inbox WHERE ` + in + ` AND local = 0
-		UNION ALL SELECT coalesce(o.lid, o.id), o.sub, ?, ?, o.ref_id, o.ref_fp, o.body, coalesce(o.created_ms, o.created_at * 1000), coalesce(o.pid, ''), coalesce(o.agent_id, ''), coalesce(o.origin, ''), coalesce(o.human,'')
+		UNION ALL SELECT coalesce(o.lid, o.id), o.id, 1, o.sub, ?, ?, o.ref_id, o.ref_fp, o.body, coalesce(o.created_ms, o.created_at * 1000), coalesce(o.pid, ''), coalesce(o.agent_id, ''), coalesce(o.origin, ''), coalesce(o.human,'')
 		  FROM outbox o WHERE ` + out + ` AND o.rowid = (SELECT min(rowid) FROM outbox f WHERE f.conv = o.conv AND f.lid = o.lid)`
 }
 
@@ -46,10 +51,66 @@ func scanControls(rows *sql.Rows) ([]controlRow, error) {
 	var out []controlRow
 	for rows.Next() {
 		var r controlRow
-		if err := rows.Scan(&r.id, &r.sub, &r.author, &r.authorFP, &r.refID, &r.refFP, &r.body, &r.ms, &r.pid, &r.agentID, &r.origin, &r.human); err != nil {
+		if err := rows.Scan(&r.id, &r.rowID, &r.isOut, &r.sub, &r.author, &r.authorFP, &r.refID, &r.refFP, &r.body, &r.ms, &r.pid, &r.agentID, &r.origin, &r.human); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// legacyControlsIn loads the controls of the device thread with peer from q.
+func legacyControlsIn(q dbq, peer, self, selfFP string) ([]controlRow, error) {
+	rows, err := q.Query(`SELECT id, id, 0, sub, sender, coalesce(verified_by, claimed_fp, ''), ref_id, ref_fp, body, coalesce(received_ms, received_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
+		  FROM inbox WHERE conv IS NULL AND ref_id IS NOT NULL AND id IN (SELECT id FROM device_thread_links WHERE peer=? AND storage='in')
+		UNION ALL SELECT id, id, 1, sub, ?, ?, ref_id, ref_fp, body, coalesce(created_ms, created_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
+		  FROM outbox WHERE conv IS NULL AND ref_id IS NOT NULL AND id IN (SELECT id FROM device_thread_links WHERE peer=? AND storage='out')`, peer, self, selfFP, peer)
+	if err != nil {
+		return nil, err
+	}
+	return scanControls(rows)
+}
+
+// legacyDisplayIn resolves edits and retractions on one device message
+// (id, fp) in the thread with peer, reading only from q. When cache is
+// non-nil, resolved controls per peer are reused across calls in the same
+// read transaction.
+func legacyDisplayIn(q dbq, cache map[string]map[ControlRef]Controls, id, fp, peer, self, selfFP string) (display, error) {
+	if fp == "" {
+		return display{}, nil
+	}
+	var resolved map[ControlRef]Controls
+	if cache != nil {
+		resolved = cache[peer]
+	}
+	if resolved == nil {
+		rows, err := legacyControlsIn(q, peer, self, selfFP)
+		if err != nil {
+			return display{}, err
+		}
+		resolved = resolveControls(rows, legacyAuthority(peer, self, selfFP))
+		if cache != nil {
+			cache[peer] = resolved
+		}
+	}
+	c := resolved[ControlRef{ID: id, Fingerprint: fp}]
+	if !c.Deleted {
+		retracted, err := retractedRefChecked(q, "", id, fp)
+		if err != nil {
+			return display{}, err
+		}
+		c.Deleted = retracted
+	}
+	return display{Deleted: c.Deleted, Edited: c.Edited, Text: c.Text}, nil
+}
+
+// deviceErasedIn reports whether a direct device message (id, key) was
+// erased locally in conv_erased.
+func deviceErasedIn(q dbq, key, id string) (bool, error) {
+	if key == "" {
+		return false, nil
+	}
+	var erased bool
+	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM conv_erased WHERE conv='' AND key=? AND lid=?)`, key, id).Scan(&erased)
+	return erased, err
 }

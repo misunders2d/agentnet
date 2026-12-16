@@ -5,7 +5,7 @@
 // fit, and last "All topics (N)", which lists every topic. The open topic's
 // chip is its menu: rename, mark done, reopen. A done or archived topic says
 // so at the end of its messages.
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
 import {
   IconAlertCircle, IconArchive, IconChevronDown, IconCircleCheck, IconClock, IconClockQuestion, IconListSearch, IconPencil, IconPlus, IconRotateClockwise,
@@ -14,6 +14,7 @@ import type { T } from "../api";
 import { useAgentNames, useApp, useWide } from "../context";
 import { TOPICS, directChatKey, chatList, dayLabel, firstLine, newestFirst, timeOf, topicMark, topicOf, type Topic } from "../model";
 import { topicChangeKey, useStore } from "../store";
+import { dismissMessageKey } from "../dismiss-projection";
 import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { Tag } from "../ui/Tag";
@@ -22,6 +23,9 @@ import { useSteadyChoices, unreadTopicOrder } from "./Conversation.choices";
 import { AllTopics } from "./Conversation.alltopics";
 import { OrganizeMessages } from "./Conversation.organize";
 import { deviceWords, isThreadMsg, requestState, shownText, threadAgentName, type AnyMsg, type Ctx } from "./Message.model";
+import { remoteNeedsHumanDetail } from "./Approvals.words";
+import { ConfirmSheet } from "./Approvals.sheets";
+import { requestResultText } from "../requestResult";
 import { replyText } from "../reply-quote.mjs";
 import { online } from "./RoomPanel.model";
 import { TopicIntro } from "../skin/TopicIntro";
@@ -183,9 +187,14 @@ export function TopicBar({ thread,dm }: { thread?: T.Thread;dm?:T.DMThread }) {
   const leaveNew = () => { if (fresh) store.setDraft(dm?.id||thread!.id, { ...store.draft(dm?.id||thread!.id), newTopic: false }); };
   const chip = "inline-flex " + (wide ? "h-11 " : phoneChip) + "min-w-0 items-center gap-1.5 rounded-full px-3.5 text-[14px] font-semibold ";
 
+  const mainTopic = dm?.main_topic ? { ...topicOf({ ...dm.main_topic, conv: dm.id }), root: true } : null;
+  const mainMark = mainTopic ? topicMark(mainTopic) : null;
+  const openNeedsTopic = dm ? (!topic && !fresh ? mainTopic : open) : open;
+
   return (
+    <>
     <nav {...choices.bind} ref={nav} aria-label={"Topics with " + agent} data-part="topic-bar" className="flex shrink-0 items-center gap-2 overflow-hidden border-b border-hairline bg-canvas px-3 py-1 lg:px-5 lg:py-1.5">
-      {dm && <button ref={mainRef} type="button" aria-pressed={!topic&&!fresh} aria-label={(wide?"Main flow":"Main")+(dm.main_topic?.unread?", "+dm.main_topic.unread+" unread":"")} className={chip+"shrink-0 "+(!topic&&!fresh?"bg-ink text-canvas":"bg-surface stroke")} onClick={()=>void store.openUnread({kind:"dm",id:dm.id})}>{wide?"Main flow":"Main"}{!!dm.main_topic?.unread && <span aria-hidden="true" className="grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[13px] font-bold text-on-danger tnum">{dm.main_topic.unread}</span>}</button>}
+      {dm && <button ref={mainRef} type="button" aria-pressed={!topic&&!fresh} aria-label={[wide?"Main flow":"Main", mainMark?.word, dm.main_topic?.unread ? dm.main_topic.unread+" unread" : ""].filter(Boolean).join(", ")} className={chip+"shrink-0 "+(!topic&&!fresh?"bg-ink text-canvas":"bg-surface stroke")} onClick={()=>void store.openUnread({kind:"dm",id:dm.id})}>{mainTopic && <TopicMark t={mainTopic} compact onInk={!topic&&!fresh} />}{wide?"Main flow":"Main"}{!!dm.main_topic?.unread && <span aria-hidden="true" className="grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[13px] font-bold text-on-danger tnum">{dm.main_topic.unread}</span>}</button>}
       {pick.map((t) => {
         const current = !!open && t.id === open.id && !fresh;
         const lit = going ? t.id === going : current;
@@ -240,6 +249,8 @@ export function TopicBar({ thread,dm }: { thread?: T.Thread;dm?:T.DMThread }) {
       {listed && <AllTopics open={all} onOpenChange={setAll} peer={thread?.peer||""} binding={thread?.topic?.agent_id||thread?.topic?.agent_legacy?thread.topic:undefined} conv={dm?.id} agent={agent} current={open?.id} />}
       {directMerge&&<OrganizeMessages thread={directMerge.thread} ids={directMerge.ids} merge={directMerge.source} onClose={()=>setDirectMerge(null)} onDone={()=>setDirectMerge(null)} />}
     </nav>
+    <TopicNeedsBar topic={openNeedsTopic} dm={dm} thread={thread} />
+    </>
   );
 }
 
@@ -251,17 +262,13 @@ export function TopicMenu({ topic, trigger, onAll, onHeldChange,onDirectMerge }:
   const [rename, setRename] = useState(false);
   const [pending, setPending] = useState(false);
   const [merge, setMerge] = useState<string[] | null>(null);
+  const scopeKey = topicScopeKey(topic);
+  useEffect(() => { setPending(false); }, [scopeKey]);
+  const overview = useStore(store, s => s.overview);
   const dm = useStore(store, s => topic.conv ? s.views[topic.conv] as T.DMThread | undefined : undefined);
   const thread=useStore(store,s=>!topic.conv && s.open?.kind==="thread" ? s.views[s.open.id] as T.Thread | undefined:undefined);
   const view = dm || (thread?.id === topic.id ? thread : undefined);
-  const pendingMessages = useMemo(() => {
-    if (dm?.frozen || !topic.pendingIDs?.length || !view?.messages) return [];
-    const byID = new Map<string, AnyMsg>(view.messages.map(m => [m.id, m]));
-    return topic.pendingIDs.flatMap(id => {
-      const message = byID.get(id);
-      return message && !message.deleted ? [message] : [];
-    });
-  }, [dm?.frozen, topic.pendingIDs, view?.messages]);
+  const pendingItems = useMemo(() => pendingItemsFor(topic, dm, view, overview), [topic, dm, view, overview]);
   const item = "flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 text-[15px] font-medium outline-none data-[highlighted]:bg-sunken";
   return (
     <>
@@ -270,7 +277,7 @@ export function TopicMenu({ topic, trigger, onAll, onHeldChange,onDirectMerge }:
         <Menu.Portal container={portal}>
           <Menu.Positioner side="bottom" align="start" sideOffset={6} collisionPadding={12} className="z-50">
             <Menu.Popup className="min-w-60 rounded-2xl bg-surface p-1.5 text-ink outline-none stroke shadow-pop transition-[opacity,scale] duration-150 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
-              {!!pendingMessages.length && <Menu.Item className={item} onClick={() => setPending(true)}><IconClock size={20} aria-hidden="true" />Show pending requests ({pendingMessages.length})</Menu.Item>}
+              {!!pendingItems.length && <Menu.Item className={item} onClick={() => setPending(true)}><IconClock size={20} aria-hidden="true" />Show pending requests ({pendingItems.length})</Menu.Item>}
               <Menu.Item disabled={!!busy} className={item} onClick={() => setRename(true)}><IconPencil size={20} aria-hidden="true" />Rename…</Menu.Item>
               {dm && !dm.frozen && (!dm.role || dm.role === "member") && <Menu.Item className={item} onClick={() => setMerge((dm.messages || []).filter(m => m.topic === topic.id && !m.topic_event && !m.event && !m.deleted && !m.excerpt_pid).map(m => m.id))}>Merge into another topic…</Menu.Item>}
               {thread && !thread.key?.pending && <Menu.Item className={item} onClick={() => {const ids=(thread.messages||[]).filter(m=>!m.deleted).map(m=>m.id);if(onDirectMerge)onDirectMerge(ids);else setMerge(ids);}}>Merge into another topic…</Menu.Item>}
@@ -284,8 +291,142 @@ export function TopicMenu({ topic, trigger, onAll, onHeldChange,onDirectMerge }:
         </Menu.Portal>
       </Menu.Root>
       <RenameTopic open={rename} onOpenChange={setRename} topic={topic} />
-      <PendingTopic open={pending} onOpenChange={setPending} topic={topic} messages={pendingMessages} history={view?.messages || []} />
+      <PendingTopic open={pending} onOpenChange={setPending} topic={topic} items={pendingItems} view={view} history={view?.messages || []} />
       {merge && (dm || thread) && <OrganizeMessages dm={dm} thread={thread} ids={merge} merge={topic.id} onClose={() => setMerge(null)} onDone={() => setMerge(null)} />}
+    </>
+  );
+}
+
+export interface PendingItem {
+  id: string;
+  kind: string;
+  body: string;
+  message?: AnyMsg;
+  convItem?: T.ConvItem;
+}
+
+const DECISION_ACTIONS = new Set(["resolve", "accept", "accept_always", "decline", "reply", "approve"]);
+const NEEDS_YOU_REASONS = new Set(["agent_needs_human", "agent_awaiting", "agent_interrupted"]);
+const RESOLVE_CONFIRM_BODY = "No reply is sent and the request is not run again. A closed status may sync to participants and your other devices. Other pending requests stay untouched.";
+const RESOLVE_OK_TOAST = "Marked as handled. No reply was sent.";
+
+function topicScopeKey(topic: Topic | null): string {
+  return topic ? (topic.conv || "") + ":" + (topic.peer || "") + ":" + (topic.root ? "root" : topic.id) : "";
+}
+
+function pendingItemVersion(item: PendingItem): string {
+  return item.message ? dismissMessageKey(item.message) : JSON.stringify(item.convItem || null);
+}
+
+/** Host-supplied local action rights for one pending item: loaded messages use
+ *  their own actions; offscreen dm.older items use overview.needs_you actions
+ *  only when local (never decide_on/stale). */
+export function itemActions(item: PendingItem): string[] {
+  if (item.message) return item.message.actions || [];
+  if (item.convItem && !item.convItem.decide_on && !item.convItem.stale) return item.convItem.actions || [];
+  return [];
+}
+
+export function isLocalNeedsYouItem(item: PendingItem): boolean {
+  const actions = itemActions(item);
+  if (!actions.some(a => DECISION_ACTIONS.has(a))) return false;
+  if (item.message) {
+    const m = item.message;
+    if (m.deleted) return false;
+    const st = m.dir === "in" ? m.state : m.exec?.stale ? "" : m.exec?.state;
+    if (st === "needs_human" || st === "held" || st === "awaiting") return true;
+    if (st === "interrupted") return m.kind === "question" || m.kind === "task";
+    return isThreadMsg(m) && m.dir === "out" && actions.includes("resolve");
+  }
+  return !!item.convItem && !item.convItem.decide_on && !item.convItem.stale && NEEDS_YOU_REASONS.has(item.convItem.reason);
+}
+
+export function pendingItemsFor(topic: Topic, dm: T.DMThread | undefined, view: T.DMThread | T.Thread | undefined, overview: T.Overview | null): PendingItem[] {
+  if (dm?.frozen || !topic.pendingIDs?.length || !view?.messages) return [];
+  const byID = new Map<string, AnyMsg>(view.messages.map(m => [m.id, m]));
+  const items: PendingItem[] = [];
+  for (const id of topic.pendingIDs) {
+    const message = byID.get(id);
+    if (message && !message.deleted) {
+      items.push({ id, kind: message.kind, body: firstLine(replyText(shownText(message))) || "Message without text", message });
+    } else if (dm?.older) {
+      const convItem = (overview?.needs_you || []).find(c => c.conv === topic.conv && c.id === id);
+      if (convItem) items.push({ id, kind: convItem.kind || "", body: firstLine(convItem.excerpt) || "Message without text", convItem });
+    }
+  }
+  return items;
+}
+
+export function needsYouItemsFor(topic: Topic, dm: T.DMThread | undefined, view: T.DMThread | T.Thread | undefined, overview: T.Overview | null): PendingItem[] {
+  return pendingItemsFor(topic, dm, view, overview).filter(isLocalNeedsYouItem);
+}
+
+export function pendingReason(item: PendingItem, overview: T.Overview | null, conv?: string): string {
+  if (item.message) {
+    const m = item.message;
+    const st = m.dir === "in" ? m.state : m.exec?.stale ? "" : m.exec?.state;
+    if (st !== "needs_human" && st !== "held" && st !== "awaiting" && st !== "interrupted" && !(m.actions || []).includes("resolve")) return "";
+    const raw = (isThreadMsg(m) ? m.detail : m.job_detail) || remoteNeedsHumanDetail(m, overview) ||
+      (overview?.needs_you || []).find(c => c.conv === conv && c.id === m.id)?.why || "";
+    return raw ? firstLine(requestResultText(raw), 180) : "";
+  }
+  return item.convItem?.why ? firstLine(requestResultText(item.convItem.why), 180) : "";
+}
+
+/** Compact explanation bar shown under the topic bar when the open topic has
+ *  decisions waiting for this device (e.g. an older needs_human job), linking
+ *  directly to the exact local needs-you items and their host-supplied actions. */
+export function TopicNeedsBar({ topic, dm, thread }: { topic: Topic | null; dm?: T.DMThread; thread?: T.Thread }) {
+  const store = useApp();
+  const overview = useStore(store, s => s.overview);
+  useStore(store, s => s.dismissPending);
+  const [open, setOpen] = useState(false);
+  const [resolveTarget, setResolveTarget] = useState<{ id: string; scope: string; version: string } | null>(null);
+  const view = dm || thread;
+  const scopeKey = topicScopeKey(topic);
+  useEffect(() => { setOpen(false); setResolveTarget(null); }, [scopeKey]);
+  const items = useMemo(() => (topic ? needsYouItemsFor(topic, dm, view, overview) : []), [topic, dm, view, overview]);
+  const liveResolveTarget = resolveTarget && resolveTarget.scope === scopeKey && !dm?.frozen
+    ? items.find(x =>
+      x.id === resolveTarget.id &&
+      itemActions(x).includes("resolve") &&
+      pendingItemVersion(x) === resolveTarget.version &&
+      !(x.message ? store.pendingDismiss(x.message, view) : x.convItem ? store.pendingDismissOffscreen(x.convItem, view) : undefined)
+    ) || null
+    : null;
+  useEffect(() => { if (resolveTarget && !liveResolveTarget) setResolveTarget(null); }, [resolveTarget, liveResolveTarget]);
+  if (!topic || topic.needsYou <= 0 || !items.length || dm?.frozen) return null;
+  const single = items.length === 1 ? items[0] : null;
+  const singleReason = single ? pendingReason(single, overview, topic.conv) : "";
+  const singleDismiss = single ? (single.message ? store.pendingDismiss(single.message, view) : single.convItem ? store.pendingDismissOffscreen(single.convItem, view) : undefined) : undefined;
+  const singleCanResolve = !!single && !singleDismiss && itemActions(single).includes("resolve");
+  return (
+    <>
+      <div data-part="topic-needs-bar" role="status" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline bg-surface/80 px-3 py-1.5 text-[14px] lg:px-5">
+        <TopicMark t={topic} />
+        <span className="min-w-0 flex-[1_1_10rem] line-clamp-2 break-words text-text-2">
+          {singleReason || (items.length === 1 ? "1 request needs your attention in this topic" : items.length + " requests need your attention in this topic")}
+        </span>
+        {singleCanResolve && (
+          <Button size="sm" variant="outline" className="shrink-0" onClick={() => setResolveTarget({ id: single.id, scope: scopeKey, version: pendingItemVersion(single) })}>
+            Mark as handled
+          </Button>
+        )}
+        <Button size="sm" variant="outline" className="shrink-0" onClick={() => setOpen(true)}>
+          {items.length === 1 ? "Review item" : "Review items (" + items.length + ")"}
+        </Button>
+      </div>
+      <PendingTopic open={open} onOpenChange={setOpen} topic={topic} items={items} view={view} history={view?.messages || []} title="Needs your attention" />
+      <ConfirmSheet open={!!liveResolveTarget} onOpenChange={(v) => { if (!v) setResolveTarget(null); }}
+        title="Mark as handled?"
+        body={RESOLVE_CONFIRM_BODY}
+        confirm="Mark as handled"
+        onConfirm={() => {
+          if (!liveResolveTarget) return;
+          const id = liveResolveTarget.id;
+          setResolveTarget(null);
+          return store.run(api => api.act({ do: "resolve", id }), RESOLVE_OK_TOAST);
+        }} />
     </>
   );
 }
@@ -309,31 +450,72 @@ function pendingLine(m: AnyMsg, all: AnyMsg[], o: T.Overview | null): string {
 }
 
 /** Navigation to the exact contributing requests, with their existing actions. */
-function PendingTopic({ open, onOpenChange, topic, messages, history }: { open: boolean; onOpenChange: (open: boolean) => void; topic: Topic; messages: AnyMsg[]; history: AnyMsg[] }) {
+function PendingTopic({ open, onOpenChange, topic, items, view, history, title = "Pending requests" }: { open: boolean; onOpenChange: (open: boolean) => void; topic: Topic; items: PendingItem[]; view?: T.DMThread | T.Thread; history: AnyMsg[]; title?: string }) {
   const store = useApp();
   const overview = useStore(store, s => s.overview);
-  return <Sheet open={open} onOpenChange={onOpenChange} title="Pending requests"
-    description={(topic.state === "done" ? "This topic is already done. Requests can still need attention. " : "") +
-      "Open one to see its current status and available actions."}>
-    <div className="grid gap-2">
-      {!!messages.length && (topic.unconfirmed || 0) > 0 && <p className="text-[14px] text-text-2">“No result recorded”: no answer and no current status has reached this device from the device that runs the request. Nothing is guessed or run again.</p>}
-      {messages.map((m, i) =>
-        <Button key={m.id} variant="ghost" className="h-auto min-h-12 justify-start whitespace-normal text-left" onClick={() => {
-          onOpenChange(false);
-          // The loaded direct topic already proves this request's scope. Its
-          // child ID is not a conversation root and needs no global lookup.
-          if (!topic.conv) void store.open({ kind: "thread", id: topic.id, peer: topic.peer, focus: m.id });
-          else void store.openMessage(m.id, { conv: topic.conv });
-        }}>
-          <span><span className="block text-[14px] text-text-2">Open pending {m.kind === "task" ? "task" : m.kind === "question" ? "question" : "item"} {i + 1}</span>
-            <span>{firstLine(replyText(shownText(m))) || "Message without text"}</span>
-            <span className="block pt-1 text-[14px] text-text-2">{pendingLine(m, history, overview)}</span>
-          </span>
-        </Button>
-      )}
-      {!messages.length && <p className="text-text-2">No pending requests remain in this topic.</p>}
-    </div>
-  </Sheet>;
+  useStore(store, s => s.dismissPending);
+  const scopeKey = topicScopeKey(topic);
+  const [resolveTarget, setResolveTarget] = useState<{ id: string; scope: string; version: string } | null>(null);
+  useEffect(() => { setResolveTarget(null); }, [scopeKey, open]);
+  const liveResolveTarget = open && resolveTarget && resolveTarget.scope === scopeKey
+    ? items.find(x =>
+      x.id === resolveTarget.id &&
+      itemActions(x).includes("resolve") &&
+      pendingItemVersion(x) === resolveTarget.version &&
+      !(x.message ? store.pendingDismiss(x.message, view) : x.convItem ? store.pendingDismissOffscreen(x.convItem, view) : undefined)
+    ) || null
+    : null;
+  useEffect(() => { if (resolveTarget && !liveResolveTarget) setResolveTarget(null); }, [resolveTarget, liveResolveTarget]);
+  return <>
+    <Sheet open={open} onOpenChange={onOpenChange} title={title}
+      description={(topic.state === "done" ? "This topic is already done. Requests can still need attention. " : "") +
+        "Open one to see its current status and available actions."}>
+      <div className="grid gap-2">
+        {!!items.length && title === "Pending requests" && (topic.unconfirmed || 0) > 0 && <p className="text-[14px] text-text-2">“No result recorded”: no answer and no current status has reached this device from the device that runs the request. Nothing is guessed or run again.</p>}
+        {items.map((item, i) => {
+          const m = item.message;
+          const reason = pendingReason(item, overview, topic.conv);
+          const actions = itemActions(item);
+          const dismiss = m ? store.pendingDismiss(m, view) : item.convItem ? store.pendingDismissOffscreen(item.convItem, view) : undefined;
+          return (
+            <div key={item.id} className="flex flex-col gap-1">
+              <Button key={item.id} variant="ghost" className="h-auto min-h-12 justify-start whitespace-normal text-left" onClick={() => {
+                onOpenChange(false);
+                // The loaded direct topic already proves this request's scope. Its
+                // child ID is not a conversation root and needs no global lookup.
+                if (!topic.conv) void store.open({ kind: "thread", id: topic.id, peer: topic.peer, focus: item.id });
+                else void store.openMessage(item.id, { conv: topic.conv });
+              }}>
+                <span><span className="block text-[14px] text-text-2">Open pending {item.kind === "task" ? "task" : item.kind === "question" ? "question" : "item"} {i + 1}</span>
+                  <span>{item.body}</span>
+                  <span className="block pt-1 text-[14px] text-text-2">{m ? pendingLine(m, history, overview) : "Needs a person"}</span>
+                  {reason && <span className="block pt-1 text-[14px] text-ink">{reason}</span>}
+                </span>
+              </Button>
+              {actions.includes("resolve") && (dismiss ? (
+                <p role="status" data-dismiss-pending className="px-3 text-[14px] text-muted">{dismiss.saved ? RESOLVE_OK_TOAST : "Marking as handled…"}</p>
+              ) : (
+                <div className="px-3 pb-1">
+                  <Button size="sm" variant="outline" onClick={() => setResolveTarget({ id: item.id, scope: scopeKey, version: pendingItemVersion(item) })}>Mark as handled</Button>
+                </div>
+              ))}
+            </div>
+          );
+        })}
+        {!items.length && <p className="text-text-2">No pending requests remain in this topic.</p>}
+      </div>
+    </Sheet>
+    <ConfirmSheet open={!!liveResolveTarget} onOpenChange={(v) => { if (!v) setResolveTarget(null); }}
+      title="Mark as handled?"
+      body={RESOLVE_CONFIRM_BODY}
+      confirm="Mark as handled"
+      onConfirm={() => {
+        if (!liveResolveTarget) return;
+        const id = liveResolveTarget.id;
+        setResolveTarget(null);
+        return store.run(api => api.act({ do: "resolve", id }), RESOLVE_OK_TOAST);
+      }} />
+  </>;
 }
 
 /** changeTopic sends one of your changes to a topic and says what it did. */

@@ -2,7 +2,6 @@ package client
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -54,7 +53,7 @@ import (
 // agentPage bounds the requests looked at in one claim transaction.
 const agentPage = 50
 
-// agentContextBytes bounds the conversation given to an agent with a request.
+// Native harnesses own compaction. Only tests set a smaller preview window.
 var agentContextBytes = defaultContextBytes
 
 // agentReq is a request to this device's agent, as the worker decides on it.
@@ -1143,55 +1142,8 @@ func (a *Agent) roomAgentNames(parts []ParticipationInfo) map[string]string {
 // sender key), then the requests to this participation and its agent's
 // outputs, oldest first, before the request before (if given; the request
 // itself is given once, separately). Each is rendered as the agent sees
-// it; the newest are kept within limit bytes of that rendering.
-// Delivery facts belong only to this owned run. Refs in admittedAgentContext
-// remain selection/organization evidence, not proof that file bytes were sent.
-type agentContextDelivery struct {
-	Ref      protocol.GrantRef
-	Revision int64
-	Deleted  bool
-	TextHash string
-	Files    []string
-}
-type agentContextCursor []agentContextDelivery
-
-func contextRef(m ConvMessage) protocol.GrantRef {
-	key := m.Key
-	if m.ExcerptPID != "" {
-		key = m.Claimed
-	}
-	return protocol.GrantRef{LID: m.LID, Fingerprint: key}
-}
-func (c agentContextCursor) index(m ConvMessage) int {
-	return slices.IndexFunc(c, func(d agentContextDelivery) bool { return d.Ref == contextRef(m) })
-}
-func (c agentContextCursor) textSent(m ConvMessage) bool {
-	i := c.index(m)
-	return i >= 0 && c[i].Revision == m.Revision && c[i].Deleted == m.Deleted && c[i].TextHash == fmt.Sprintf("%x", sha256.Sum256([]byte(m.Controls.Shown(m.Body))))
-}
-func (c agentContextCursor) fileSent(m ConvMessage, f FileInfo) bool {
-	i := c.index(m)
-	return i >= 0 && slices.Contains(c[i].Files, f.SHA256+"/"+f.Name)
-}
-func (c *agentContextCursor) noteText(m ConvMessage) {
-	i := (*c).index(m)
-	if i < 0 {
-		*c = append(*c, agentContextDelivery{Ref: contextRef(m)})
-		i = len(*c) - 1
-	}
-	(*c)[i].Revision, (*c)[i].Deleted = m.Revision, m.Deleted
-	(*c)[i].TextHash = fmt.Sprintf("%x", sha256.Sum256([]byte(m.Controls.Shown(m.Body))))
-}
-func (c *agentContextCursor) noteFile(m ConvMessage, f FileInfo) {
-	if !(*c).fileSent(m, f) {
-		if (*c).index(m) < 0 {
-			*c = append(*c, agentContextDelivery{Ref: contextRef(m)})
-		}
-		i := (*c).index(m)
-		(*c)[i].Files = append((*c)[i].Files, f.SHA256+"/"+f.Name)
-	}
-}
-
+// it; when limit > 0, the newest are kept within limit bytes of that
+// rendering, and limit <= 0 keeps all granted and admitted history.
 func (a *Agent) agentContext(info ParticipationInfo, before string, limit int, excluded ...[]protocol.GrantRef) (ParticipationContext, error) {
 	return a.agentContextForRun(info, before, limit, nil, nil, nil, excluded...)
 }
@@ -1234,9 +1186,6 @@ func (a *Agent) selectAgentContext(info ParticipationInfo, before string, limit 
 // selectAgentContextIn with only set reads just those logical ids (a warm
 // turn's candidates, promptwarm.go); every authority check is unchanged.
 func (a *Agent) selectAgentContextIn(info ParticipationInfo, only *contextOnly, before string, limit int, delivered agentContextCursor, filesOnly *protocol.GrantRef, parent *job, match *protocol.GrantRef, excluded ...[]protocol.GrantRef) (ParticipationContext, error) {
-	if limit <= 0 {
-		limit = defaultContextBytes
-	}
 	m, err := a.dmMembers(info.Conv)
 	if err != nil {
 		return ParticipationContext{}, err
@@ -1278,6 +1227,20 @@ func (a *Agent) selectAgentContextIn(info ParticipationInfo, only *contextOnly, 
 		exclude, err = queuedFollowupRefs(a.store.db, *parent, exclude)
 		if err != nil {
 			return ParticipationContext{}, err
+		}
+	}
+	var excludedSet map[protocol.GrantRef]bool
+	if len(exclude) > 0 {
+		excludedSet = make(map[protocol.GrantRef]bool, len(exclude))
+		for _, ref := range exclude {
+			excludedSet[ref] = true
+		}
+	}
+	var snapshotSet map[protocol.GrantRef]bool
+	if len(info.Snapshots) > 0 {
+		snapshotSet = make(map[protocol.GrantRef]bool, len(info.Snapshots))
+		for _, s := range info.Snapshots {
+			snapshotSet[protocol.GrantRef{LID: s.LID, Fingerprint: s.Fingerprint}] = true
 		}
 	}
 	// Speakers by device and exact key, worded from their verified record.
@@ -1327,6 +1290,13 @@ func (a *Agent) selectAgentContextIn(info ParticipationInfo, only *contextOnly, 
 			return ParticipationContext{}, err
 		}
 	}
+	var topics *convTopicResolver
+	var topicReads *preparedReads
+	defer func() {
+		if topicReads != nil {
+			topicReads.close()
+		}
+	}()
 	found := map[protocol.GrantRef]bool{}
 	var selected []ConvMessage
 	var lines []string
@@ -1337,7 +1307,7 @@ func (a *Agent) selectAgentContextIn(info ParticipationInfo, only *contextOnly, 
 			break
 		}
 		ref := contextRef(msg)
-		if match != nil && ref != *match || slices.Contains(exclude, ref) {
+		if match != nil && ref != *match || excludedSet[ref] {
 			continue
 		}
 		// Filter first: a turn that is unrelated whatever its topic needs
@@ -1354,7 +1324,7 @@ func (a *Agent) selectAgentContextIn(info ParticipationInfo, only *contextOnly, 
 				return ParticipationContext{}, err
 			}
 		}
-		_, frozen := grantSnapshot(ref, info.Snapshots)
+		frozen := snapshotSet[ref]
 		if frozen && msg.ExcerptPID == "" {
 			c.Unrelated++
 			continue
@@ -1366,7 +1336,21 @@ func (a *Agent) selectAgentContextIn(info ParticipationInfo, only *contextOnly, 
 					continue
 				}
 			} else {
-				topic, e := topicReference(a.store.db, info.Conv, msg.LID, msg.Key)
+				var topic string
+				var e error
+				if only == nil && match == nil {
+					if topics == nil {
+						if topics, err = loadConvTopicResolver(a.store.db, info.Conv); err != nil {
+							return ParticipationContext{}, err
+						}
+					}
+					topic, e = topics.resolve(msg.LID, msg.Key)
+				} else {
+					if topicReads == nil {
+						topicReads = prepareReads(a.store.db)
+					}
+					topic, e = topicReference(topicReads, info.Conv, msg.LID, msg.Key)
+				}
 				if e != nil || topic != *info.Topic {
 					c.Unrelated++
 					continue
@@ -1467,7 +1451,7 @@ func (a *Agent) selectAgentContextIn(info ParticipationInfo, only *contextOnly, 
 	// Keep the newest within the bound.
 	keep := len(lines)
 	for i := len(lines) - 1; i >= 0; i-- {
-		if c.Bytes+len(lines[i])+1 > limit {
+		if limit > 0 && c.Bytes+len(lines[i])+1 > limit {
 			break
 		}
 		c.Bytes += len(lines[i]) + 1

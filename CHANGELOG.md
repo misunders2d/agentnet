@@ -6,6 +6,24 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- Long chats, long reply chains and repeated corrections no longer stop
+  an authorized request before it reaches the agent. The native agent
+  manages its context. Earlier failed requests stay stopped (MEL-939).
+- Stop can interrupt a worker even when the worker has stopped reading
+  a large prompt (MEL-851).
+- Edit a sent message to add, replace or remove files and images,
+  or clear the caption. An accepted request keeps its original files.
+  Older devices receive file edits after upgrading (MEL-913).
+- Bring in names the selected topic or conversation and asks about sharing
+  files after you choose a recipient (MEL-938).
+- Open outstanding decisions from a topic, see what needs attention and
+  mark an item as handled without rerunning it (MEL-930).
+- Group history can sync past membership records signed by devices that
+  have since been removed. Those devices regain no access (MEL-937).
+- Scrolling upward in Linux desktop chats loads earlier messages in
+  smaller batches to reduce pauses (MEL-931).
+- Technical text in Review and device details uses the browser's
+  fixed-width font to avoid slow first opens in Windows Firefox.
 - Eliminated the surviving idle CPU and SQLite read storm during background
   history upkeep (`syncInvitations` empty commits, unpushed `groupHistorySources`
   logical-ID filters, unbatched `HistoryProgress` / `conversationPeers` /

@@ -2,8 +2,6 @@ package client
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,7 +11,7 @@ import (
 )
 
 // agentPrompt frames a request to this device's agent: who it works for,
-// the conversation shared with it (bounded, omissions stated), the
+// the conversation shared with it (omissions stated), the
 // recipient's context files, then the request once.
 func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, lead promptLead, contexts ...context.Context) (string, error) {
 	info, err := a.requestContextParticipation(j)
@@ -171,7 +169,7 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, lead promptL
 		fmt.Fprintf(&b, "\n## Invitation note from %s\n%s\n", info.Inviter.Label, info.Note)
 	}
 	for _, path := range r.Context {
-		data, err := readCapped(path, maxContext)
+		data, err := readContextFile(path)
 		if err != nil {
 			return "", fmt.Errorf("context file: %w", err)
 		}
@@ -181,7 +179,7 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, lead promptL
 	if len(contexts) != 0 {
 		fileCtx = contexts[0]
 	}
-	var delivered agentContextCursor
+	delivered := make(agentContextCursor, len(c.Messages))
 	for _, m := range c.Messages {
 		delivered.noteText(m)
 	}
@@ -189,10 +187,7 @@ func (a *Agent) agentPrompt(j job, r *Responder, lookupText string, lead promptL
 	if err != nil {
 		return "", err
 	}
-	b.WriteString(a.agentSharedFiles(fileCtx, j, c, boundRoom, &delivered) + a.requestFollowupFiles(fileCtx, j) + lead.Quoted)
-	if data, _ := json.Marshal(delivered); len(data) > maxContext {
-		return "", errors.New("the owned run's bounded evidence cursor is full; review the exact work before continuing")
-	}
+	b.WriteString(a.agentSharedFiles(fileCtx, j, c, boundRoom, delivered) + a.requestFollowupFiles(fileCtx, j) + lead.Quoted)
 	if j.run != nil {
 		j.run.context = delivered
 		binding := warmBinding(info, m)

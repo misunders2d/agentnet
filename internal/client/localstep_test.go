@@ -278,6 +278,12 @@ func TestRunVisibilityStallNamesOnlyAPublicCategoryOnce(t *testing.T) {
 // Every way a run ends, stops or starts again leaves no local step behind,
 // and only the exact running attempt writes one.
 func TestRunVisibilityLocalStepClearsWithTheRun(t *testing.T) {
+	// Keep the telemetry deadline on the test clock so disk scheduling cannot
+	// consume it during this state-transition check.
+	synctest.Test(t, testRunVisibilityLocalStepClearsWithTheRun)
+}
+
+func testRunVisibilityLocalStepClearsWithTheRun(t *testing.T) {
 	a, j, _, _ := localStepFixture(t)
 	s := a.store
 	stored := func() (d string) {

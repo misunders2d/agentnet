@@ -122,7 +122,7 @@ func (b *archiveImportBatch) prepare() {
 // needed by the next entry. Flush before structural carriers, controls, or
 // repeated identities so their ordinary admission sees the committed prefix.
 func archiveBatchable(in envelope.Inner, item HistoryItem) bool {
-	return in.Sub == envelope.SubHistory && in.Human == nil &&
+	return in.Sub == envelope.SubHistory && in.Human == nil && in.EditReaders == nil &&
 		ordinaryGroupTurn(item.inner(in.Conv)) && item.Human == nil && item.GroupHistory == nil &&
 		item.TopicEvent == nil && item.Followup == nil && item.ReceiverRoute == nil
 }

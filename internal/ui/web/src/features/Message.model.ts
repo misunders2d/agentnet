@@ -8,7 +8,7 @@ import type { T } from "../api";
 import type { MessageChange } from "../message-changes";
 import { agentName, agentWhere, deliveryWord, deviceKind, deviceOwner, deviceWho, jobWord, niceDevice, owner, personName, threadAuthor, threadRow, whoName, type DeviceKind } from "../model";
 
-export type AnyMsg = (T.DMMessage | T.Message) & { _local?: boolean; _failed?: boolean; _retry?: () => unknown; _discard?: () => unknown; _diagnostic?: string; _change?: MessageChange; _files?: (Blob | undefined)[] };
+export type AnyMsg = (T.DMMessage | T.Message) & { _local?: boolean; _failed?: boolean; _retry?: () => unknown; _discard?: () => unknown; _diagnostic?: string; _change?: MessageChange; _files?: (Blob | undefined)[]; _fileSourceIndex?: (number | undefined)[] };
 
 /** Everything a message needs to know about the conversation it is in. */
 export interface Ctx {
@@ -23,7 +23,7 @@ export interface Ctx {
 export const isThreadMsg = (m: AnyMsg): m is T.Message => "author" in m;
 export const isRequest = (m: AnyMsg) => m.kind === "question" || m.kind === "task";
 export const isReply = (m: AnyMsg) => m.kind === "answer" || m.kind === "result";
-export const shownText = (m: AnyMsg) => (m.deleted ? "" : m.edited && typeof m.text === "string" ? m.text : m.body || "");
+export const shownText = (m: AnyMsg) => (m.deleted ? "" : m.edited ? m.text || "" : m.body || "");
 export const ev = (m: AnyMsg) => (isThreadMsg(m) ? "" : m.event || "");
 export const excerpt = (m: AnyMsg) => !isThreadMsg(m) && !!m.excerpt_pid;
 
@@ -182,20 +182,39 @@ export function terminalStopLabel(request?: T.StopAction, exec?: T.ExecView): st
 // and the chat's messages per logical id. answerTo then reads its few
 // candidates, not the whole chat for every request shown (MEL-748 S5: it ran
 // once per message per render, a scan each, nested for logical ids).
-interface MsgIndex { pos: Map<AnyMsg, number>; replies: Map<string, AnyMsg[]>; lids: Map<string, AnyMsg[]> }
+interface MsgIndex { pos: Map<AnyMsg, number>; byID: Map<string, AnyMsg>; replies: Map<string, AnyMsg[]>; lids: Map<string, AnyMsg[]> }
 const indexes = new WeakMap<AnyMsg[], MsgIndex>();
 function msgIndex(all: AnyMsg[]): MsgIndex {
   let ix = indexes.get(all);
   if (ix) return ix;
-  ix = { pos: new Map(), replies: new Map(), lids: new Map() };
+  ix = { pos: new Map(), byID: new Map(), replies: new Map(), lids: new Map() };
   const add = (m: Map<string, AnyMsg[]>, k: string, x: AnyMsg) => { const l = m.get(k); if (l) l.push(x); else m.set(k, [x]); };
   all.forEach((x, i) => {
     ix!.pos.set(x, i);
+    if (!ix!.byID.has(x.id)) ix!.byID.set(x.id, x);
     if ("reply_to" in x && x.reply_to) add(ix!.replies, x.reply_to, x);
     if (!isThreadMsg(x) && x.lid) add(ix!.lids, x.lid, x);
   });
   indexes.set(all, ix);
   return ix;
+}
+
+/** O(1) lookup for a quoted or replied-to message by exact id or unique logical id. */
+export function referenceParent(all: AnyMsg[], id?: string): AnyMsg | undefined {
+  if (!id) return undefined;
+  const ix = msgIndex(all);
+  const exact = ix.byID.get(id);
+  if (exact) return exact;
+  const logical = ix.lids.get(id);
+  return logical && logical.length === 1 ? logical[0] : undefined;
+}
+
+/** Whether message a is the immediately preceding non-event row before message b. */
+export function adjacentMessage(all: AnyMsg[], a: AnyMsg, b: AnyMsg): boolean {
+  const i = msgIndex(all).pos.get(b);
+  if (i === undefined) return false;
+  for (let j = i - 1; j >= 0; j--) if (!ev(all[j])) return all[j] === a;
+  return false;
 }
 
 /** Whether an agent in the chat answered request m with a message of its own. */

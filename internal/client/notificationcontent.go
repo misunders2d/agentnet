@@ -419,9 +419,9 @@ func (a *Agent) MessageShownText(id string) (string, bool) {
 // current author/participant checks remain the same as the messenger's.
 func (a *Agent) notificationControls(ref ControlRef, peer string) (Controls, error) {
 	self, selfFP := a.Address, a.Self().Fingerprint()
-	rows, err := a.store.db.Query(`SELECT coalesce(lid,id),sub,sender,coalesce(verified_by,claimed_fp,''),ref_id,ref_fp,body,coalesce(received_ms,received_at*1000),coalesce(pid,''),coalesce(agent_id,''),coalesce(origin,''),coalesce(human,'')
+	rows, err := a.store.db.Query(`SELECT coalesce(lid,id),id,0,sub,sender,coalesce(verified_by,claimed_fp,''),ref_id,ref_fp,body,coalesce(received_ms,received_at*1000),coalesce(pid,''),coalesce(agent_id,''),coalesce(origin,''),coalesce(human,'')
  FROM inbox WHERE ref_id=? AND ref_fp=? AND coalesce(conv,'')=? AND local=0
- UNION ALL SELECT coalesce(o.lid,o.id),o.sub,?,?,o.ref_id,o.ref_fp,o.body,coalesce(o.created_ms,o.created_at*1000),coalesce(o.pid,''),coalesce(o.agent_id,''),coalesce(o.origin,''),coalesce(o.human,'')
+ UNION ALL SELECT coalesce(o.lid,o.id),o.id,1,o.sub,?,?,o.ref_id,o.ref_fp,o.body,coalesce(o.created_ms,o.created_at*1000),coalesce(o.pid,''),coalesce(o.agent_id,''),coalesce(o.origin,''),coalesce(o.human,'')
  FROM outbox o WHERE o.ref_id=? AND o.ref_fp=? AND coalesce(o.conv,'')=? AND (o.lid IS NULL OR o.rowid=(SELECT min(rowid) FROM outbox f WHERE f.conv=o.conv AND f.lid=o.lid))`, ref.ID, ref.Fingerprint, ref.Conv, self, selfFP, ref.ID, ref.Fingerprint, ref.Conv)
 	if err != nil {
 		return Controls{}, err

@@ -20,21 +20,23 @@ export async function consent(challenge) {
  const a = await wire.signGroupAdmission(keys,{conv:await wire.rootID(root),realm:root.realm,person:roster.person,roster:await wire.rosterHash(roster),seq:0,prev:'',history:null,by:await wire.fingerprint(pub)});
  return wire.groupAdmissionJSON(a);
 }
-export async function checks(v, realIDB=false, requireWarmRecovery=false, controlHistoryOnly=false, backgroundOnly=false,receiverOnly=false,receiptRepairOnly=false,topicOnly=false,statusReorderOnly=false,receivePriorityOnly=false,dismissalCanonicalOnly=false,terminalOnly=false) {
+export async function checks(v, realIDB=false, requireWarmRecovery=false, controlHistoryOnly=false, backgroundOnly=false,receiverOnly=false,receiptRepairOnly=false,topicOnly=false,statusReorderOnly=false,receivePriorityOnly=false,dismissalCanonicalOnly=false,terminalOnly=false, selection="") {
  if(receiptRepairOnly)return carrierReceiptRepair(realIDB);
  const labels=[], check=(ok,label)=>{assert(ok,label);labels.push(label);};
  const root=wire.parseGroupRoot(v.challenge.root), conv=await wire.rootID(root), states=v.states.map(wire.parseGroupState), records=v.commits.map(wire.parseGroupCommit), c=v.carriers;
  const invitation=await wire.validateGroupInvitation(wire.parseGroupInvitation(v.invitation_json));
- check(wire.groupInvitationJSON(invitation)===v.invitation_json,'native group invitation JSON exact bytes');
- check(await wire.groupInvitationID(invitation)===v.invitation_id,'native group invitation ID exact hash');
- const nativeNonce=await wire.validateGroupInvitation(wire.parseGroupInvitation(v.nonce_invitation_json));
- check(wire.groupInvitationJSON(nativeNonce)===v.nonce_invitation_json&&await wire.groupInvitationID(nativeNonce)===v.nonce_invitation_id,'native nonce invitation canonical bytes and ID exactly match browser');
- check(wire.groupConsentJSON(wire.parseGroupConsent(v.cancel_consent_json))===v.cancel_consent_json,'native cancellation consent canonical bytes exactly match browser');
- check(wire.groupConsentJSON(wire.parseGroupConsent(v.decline_json))===v.decline_json,'native explicit group decline JSON exact bytes');
- check(wire.groupConsentJSON(wire.parseGroupConsent(v.accept_json))===v.accept_json,'native signed accepted consent selected history exact bytes');
- const liveHistory=wire.parseHistory(v.live_history_json);
- check(wire.historyJSON(liveHistory)===v.live_history_json,'native linked-live history admission stamp exact bytes');
- check(await wire.groupHistoryContentHash('1'.repeat(32),liveHistory)===v.history_hash,'native exact ordered selected file content hash');
+ if(!selection||selection==="carriers"){
+  check(wire.groupInvitationJSON(invitation)===v.invitation_json,'native group invitation JSON exact bytes');
+  check(await wire.groupInvitationID(invitation)===v.invitation_id,'native group invitation ID exact hash');
+  const nativeNonce=await wire.validateGroupInvitation(wire.parseGroupInvitation(v.nonce_invitation_json));
+  check(wire.groupInvitationJSON(nativeNonce)===v.nonce_invitation_json&&await wire.groupInvitationID(nativeNonce)===v.nonce_invitation_id,'native nonce invitation canonical bytes and ID exactly match browser');
+  check(wire.groupConsentJSON(wire.parseGroupConsent(v.cancel_consent_json))===v.cancel_consent_json,'native cancellation consent canonical bytes exactly match browser');
+  check(wire.groupConsentJSON(wire.parseGroupConsent(v.decline_json))===v.decline_json,'native explicit group decline JSON exact bytes');
+  check(wire.groupConsentJSON(wire.parseGroupConsent(v.accept_json))===v.accept_json,'native signed accepted consent selected history exact bytes');
+  const liveHistory=wire.parseHistory(v.live_history_json);
+  check(wire.historyJSON(liveHistory)===v.live_history_json,'native linked-live history admission stamp exact bytes');
+  check(await wire.groupHistoryContentHash('1'.repeat(32),liveHistory)===v.history_hash,'native exact ordered selected file content hash');
+ }
  const alicePub=await wire.parsePublic(v.challenge.rosters[0].devices[0]), bobPub=await wire.parsePublic(v.challenge.rosters[1].devices[0]);
  const aliceKeys={sign:await crypto.subtle.importKey('pkcs8',bytes(v.challenge.alice_private),{name:'Ed25519'},false,['sign'])};
  const names=[];
@@ -296,44 +298,45 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
    return {ok:true,storage:realIDB?'real IndexedDB':'memory unit only',checks:labels.length,labels};
   }finally{await w.close();}
  }
- // A valid older person-chain response cannot turn known history into an
- // identity conflict. Retained legacy ciphertext recovers through admission.
- {
-  const w=await world();
-  try {
-   await w.receive(c.proof);
-   const old=await wire.parseRoster(v.challenge.rosters[0]), next={...old,seq:old.seq+1,prev:await wire.rosterHash(old),label:'New display name',by:await wire.fingerprint(alicePub),sig:null,join:null};
-   next.sig=new Uint8Array(await crypto.subtle.sign('Ed25519',aliceKeys.sign,new TextEncoder().encode('agentnet-person-v2\n'+wire.rosterJSON(next))));
-   await wire.verifyNext(next,old);
-   const previous=await w.st.get('persons',old.person),pinned=await w.e.personRecord([old,next],'pinned',previous);
-   await w.st.write([{s:'persons',k:old.person,v:pinned}]);
-   const id=wire.parseEnvelope(c.context.envelope).id;
-   await w.st.write([{s:'held',k:id,v:{id,from:alicePub.address,reason:'identity_conflict',detail_code:'',envelope:c.context.envelope,at:1700000000000}}]);
-   await w.reload();await w.e.retryHeld();
-   check(!await w.st.get('held',id)&&!!(await w.st.get('kv','group/'+conv))?.context,'legacy false roster hold recovers exact authenticated group context after restart');
-   check((await w.st.get('persons',old.person)).hash===pinned.hash,'older historical roster never rolls back pinned current person');
-   check(!!await w.st.get('kv','held-roster-prefix-recovery-v1'),'bounded upgrade revalidation completion is durable');
-   await w.reload();await w.e.retryHeld();
-   check((await w.st.all('outbox')).length===0,'roster recovery does not send or replay work');
-  }finally{await w.close();}
- }
- for(const frozen of [false,true]){
-  const w=await world();try{
-   await w.receive(c.proof);
-   const old=await wire.parseRoster(v.challenge.rosters[0]);
-   const step=async label=>{const r={...old,seq:old.seq+1,prev:await wire.rosterHash(old),label,by:await wire.fingerprint(alicePub),sig:null,join:null};r.sig=new Uint8Array(await crypto.subtle.sign('Ed25519',aliceKeys.sign,new TextEncoder().encode('agentnet-person-v2\n'+wire.rosterJSON(r))));await wire.verifyNext(r,old);return r;};
-   const next=await step('Pinned branch'),fork=await step('Other branch'),previous=await w.st.get('persons',old.person),pinned=await w.e.personRecord([old,next],frozen?'conflict':'pinned',previous);
-   await w.st.write([{s:'persons',k:old.person,v:pinned}]);
-   if(!frozen)w.extraChains.set(old.person,[JSON.parse(wire.rosterJSON(old)),JSON.parse(wire.rosterJSON(fork))]);
-   const id=wire.parseEnvelope(c.context.envelope).id;
-   await w.st.write([{s:'held',k:id,v:{id,from:alicePub.address,reason:'identity_conflict',envelope:c.context.envelope,at:1700000000000}}]);
-   await w.reload();await w.e.retryHeld();
-   check(!!await w.st.get('held',id)&&!(await w.st.get('kv','group/'+conv))?.context,'upgrade recovery preserves '+(frozen?'frozen identity':'real signed fork')+' hold');
-   check((await w.st.get('persons',old.person)).hash===pinned.hash&&(await w.st.all('outbox')).length===0,'failed identity recovery never changes pinned head or starts work');
-  }finally{await w.close();}
- }
+ const pv=v.participations;
  let w;
- try{
+ async function carrierCases(){
+  // A valid older person-chain response cannot turn known history into an
+  // identity conflict. Retained legacy ciphertext recovers through admission.
+  {
+   const w=await world();
+   try {
+    await w.receive(c.proof);
+    const old=await wire.parseRoster(v.challenge.rosters[0]), next={...old,seq:old.seq+1,prev:await wire.rosterHash(old),label:'New display name',by:await wire.fingerprint(alicePub),sig:null,join:null};
+    next.sig=new Uint8Array(await crypto.subtle.sign('Ed25519',aliceKeys.sign,new TextEncoder().encode('agentnet-person-v2\n'+wire.rosterJSON(next))));
+    await wire.verifyNext(next,old);
+    const previous=await w.st.get('persons',old.person),pinned=await w.e.personRecord([old,next],'pinned',previous);
+    await w.st.write([{s:'persons',k:old.person,v:pinned}]);
+    const id=wire.parseEnvelope(c.context.envelope).id;
+    await w.st.write([{s:'held',k:id,v:{id,from:alicePub.address,reason:'identity_conflict',detail_code:'',envelope:c.context.envelope,at:1700000000000}}]);
+    await w.reload();await w.e.retryHeld();
+    check(!await w.st.get('held',id)&&!!(await w.st.get('kv','group/'+conv))?.context,'legacy false roster hold recovers exact authenticated group context after restart');
+    check((await w.st.get('persons',old.person)).hash===pinned.hash,'older historical roster never rolls back pinned current person');
+    check(!!await w.st.get('kv','held-roster-prefix-recovery-v1'),'bounded upgrade revalidation completion is durable');
+    await w.reload();await w.e.retryHeld();
+    check((await w.st.all('outbox')).length===0,'roster recovery does not send or replay work');
+   }finally{await w.close();}
+  }
+  for(const frozen of [false,true]){
+   const w=await world();try{
+    await w.receive(c.proof);
+    const old=await wire.parseRoster(v.challenge.rosters[0]);
+    const step=async label=>{const r={...old,seq:old.seq+1,prev:await wire.rosterHash(old),label,by:await wire.fingerprint(alicePub),sig:null,join:null};r.sig=new Uint8Array(await crypto.subtle.sign('Ed25519',aliceKeys.sign,new TextEncoder().encode('agentnet-person-v2\n'+wire.rosterJSON(r))));await wire.verifyNext(r,old);return r;};
+    const next=await step('Pinned branch'),fork=await step('Other branch'),previous=await w.st.get('persons',old.person),pinned=await w.e.personRecord([old,next],frozen?'conflict':'pinned',previous);
+    await w.st.write([{s:'persons',k:old.person,v:pinned}]);
+    if(!frozen)w.extraChains.set(old.person,[JSON.parse(wire.rosterJSON(old)),JSON.parse(wire.rosterJSON(fork))]);
+    const id=wire.parseEnvelope(c.context.envelope).id;
+    await w.st.write([{s:'held',k:id,v:{id,from:alicePub.address,reason:'identity_conflict',envelope:c.context.envelope,at:1700000000000}}]);
+    await w.reload();await w.e.retryHeld();
+    check(!!await w.st.get('held',id)&&!(await w.st.get('kv','group/'+conv))?.context,'upgrade recovery preserves '+(frozen?'frozen identity':'real signed fork')+' hold');
+    check((await w.st.get('persons',old.person)).hash===pinned.hash&&(await w.st.all('outbox')).length===0,'failed identity recovery never changes pinned head or starts work');
+   }finally{await w.close();}
+  }
   // Background disclosure coalesces a burst, including a failed active pass.
   w=await world();
   {
@@ -619,7 +622,6 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
   }
   await w.close();
   w=await world();await w.receive(c.proof);await w.receive(c.context);
-  const pv=v.participations;
   for(const i of [0,1])for(const type of ['invite','scope','accept'])await w.receive(pv['p6-'+i+'-'+type]);
   check((await w.e.agentConv(pv['p6-source'])).info.member && (await w.e.agentConv(pv['p6-target'])).info.member,'permanent group agent membership has no expiry');
   await w.receive(pv['p6-ordinary']);check((await w.e.groupThread(conv)).messages.some(m=>m.body==='P6 future group message'),'native captured future group message is admitted without execution');
@@ -833,6 +835,9 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
    await reader.close();
   }
   await w.close();
+ }
+
+ async function linkedHistoryCases(){
   // Actual native HistoryItem bytes, forwarded by a newly linked own key.
   // The original participant events stay signed; all replicas remain inert.
   w=await world();await w.receive(c.proof);await w.receive(c.context);
@@ -1346,6 +1351,9 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
   const foreignPast={...past,id:wire.newID(),lid:wire.newID()},foreignPastEnvelope=await wire.seal({v:2,id:wire.newID(),lid:wire.newID(),from:alicePub.address,to:address,ts:1700000101,kind:'message',conv,root:wire.rootJSON(root),sub:'history',replica:true,body:JSON.stringify(foreignPast)},aliceKeys,pub);await w.receive({envelope:foreignPastEnvelope});
   check(!await w.st.get('inbox',foreignPast.id)&&(await w.st.get('held',wire.parseEnvelope(foreignPastEnvelope).id))?.reason==='invalid','another person cannot assert our past group history');
   await w.reload();check((await w.st.get('inbox',past.id))?.history,'departed author history survives reload');await w.close();
+ }
+
+ async function lifecycleCases(){
   // Last-person deletion keeps a durable local control even without another
   // device, never reviving withdrawn recipients or posting to the relay.
   w=await world();await w.receive(c.proof);await w.receive(c.context);
@@ -1854,6 +1862,21 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
   }
   await terminalCases();
   check(!(await wire.newCaps(keys,address,wire.newID())).caps.includes(wire.CapGroup),'grp1 stays off');
+ }
+
+ // Each selection starts with a fresh world. The default fixture runs them
+ // in order, including the existing early returns for specialized modes.
+ const sections=new Map([
+  ["carriers",carrierCases],
+  ["linked-history",linkedHistoryCases],
+  ["lifecycle",lifecycleCases],
+ ]);
+ if(selection&&!sections.has(selection))throw Error("unknown group fixture selection: "+selection);
+ try{
+  for(const section of selection?[sections.get(selection)]:sections.values()){
+   const result=await section();
+   if(result)return result;
+  }
   return {ok:true,storage:realIDB?'real IndexedDB':'memory unit only',checks:labels.length,labels};
  }catch(e){if(w)await w.close().catch(()=>{});throw e;}
 }

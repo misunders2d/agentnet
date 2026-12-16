@@ -227,7 +227,9 @@ func addConvInboxTx(tx *sql.Tx, st txStmts, in envelope.Inner, verifiedBy, state
 	var histID, histGroup string
 	var histGroupConflict bool
 	var histRead sql.NullInt64
-	switch err := tx.QueryRow(`SELECT id, read_at, send_group,send_group_conflict FROM inbox WHERE verified_by IS NULL AND claimed_fp = ? AND lid = ?`, verifiedBy, in.LID).Scan(&histID, &histRead, &histGroup, &histGroupConflict); {
+	var histReaders sql.NullString
+	var histHash string
+	switch err := tx.QueryRow(`SELECT id, read_at, send_group, send_group_conflict, edit_readers, coalesce(content_hash,'') FROM inbox WHERE verified_by IS NULL AND claimed_fp = ? AND lid = ?`, verifiedBy, in.LID).Scan(&histID, &histRead, &histGroup, &histGroupConflict, &histReaders, &histHash); {
 	case err == nil:
 		if _, err := tx.Exec(`DELETE FROM attachments WHERE message_id = ?`, histID); err != nil {
 			return "", false, err
@@ -343,6 +345,11 @@ func addConvInboxTx(tx *sql.Tx, st txStmts, in envelope.Inner, verifiedBy, state
 	}
 	if also != nil {
 		if err := also(tx); err != nil {
+			return "", false, err
+		}
+	}
+	if histReaders.Valid && histHash == hash && in.EditReaders == nil {
+		if _, err := tx.Exec(`UPDATE inbox SET edit_readers=? WHERE id=?`, histReaders.String, in.ID); err != nil {
 			return "", false, err
 		}
 	}
@@ -695,6 +702,9 @@ func addConvOutboxTx(tx *sql.Tx, copies []outCopy, local envelope.Inner, claim f
 			return err
 		}
 		if err := storeSharedTopicRequirement(tx, c); err != nil {
+			return err
+		}
+		if err := storeRevisionFilesCap(tx, c); err != nil {
 			return err
 		}
 		if err := storeAgentActionRequirements(tx, c); err != nil {
@@ -1130,12 +1140,25 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 		}
 		out[i].State, out[i].Detail = notSentFirst(out[i].State, out[i].Detail, out[i].Copies)
 	}
-	var files map[string][]FileInfo
-	if !partial && !only {
-		files, err = s.convFiles(conv)
-		if err != nil {
-			return nil, err
+	var files, receivedFiles, sentFiles map[string][]FileInfo
+	if partial || only {
+		// Keep the exact chosen copy's manifest and file order. Batch the
+		// indexed lookups so a native correction doesn't queue a separate
+		// read for every previously delivered message.
+		var inIDs, outIDs []string
+		for _, m := range out {
+			if m.Dir == "out" && m.Via == "" {
+				outIDs = append(outIDs, m.ID)
+			} else {
+				inIDs = append(inIDs, m.ID)
+			}
 		}
+		receivedFiles, sentFiles, err = s.pageFiles(inIDs, outIDs)
+	} else {
+		files, err = s.convFiles(conv)
+	}
+	if err != nil {
+		return nil, err
 	}
 	for i := range out {
 		// Preserve the exact chosen physical copy, including own-device inbox
@@ -1150,12 +1173,9 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 		}
 		if partial || only {
 			if out[i].Dir == "out" && out[i].Via == "" {
-				out[i].Attachments, err = s.sentAttachments(out[i].ID)
+				out[i].Attachments = sentFiles[out[i].ID]
 			} else {
-				out[i].Attachments, err = s.attachments(out[i].ID)
-			}
-			if err != nil {
-				return nil, err
+				out[i].Attachments = receivedFiles[out[i].ID]
 			}
 		} else {
 			out[i].Attachments = files[fileKey(out[i])]

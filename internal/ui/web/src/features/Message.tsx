@@ -4,7 +4,7 @@
 // what a request asked of an agent and how far it got (only what its
 // executor or an answer proves), and the approval card when the server
 // lists actions for it. Delivery says only what receipts prove.
-import { memo, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { savedReadOnly } from "../saved-storage";
 import { Popover } from "@base-ui/react/popover";
 import { parseCollective } from "../collective-mentions.mjs";
@@ -27,8 +27,9 @@ import { Tag } from "../ui/Tag";
 import { ApprovalCard } from "./Approvals";
 import { deviceWords, phaseOf, remoteNeedsHumanDetail } from "./Approvals.words";
 import { focusComposer } from "./Composer.focus";
-import { AnswerSheet, AttentionReplyStatus } from "./Approvals.sheets";
+import { AnswerSheet, AttentionReplyStatus, ConfirmSheet } from "./Approvals.sheets";
 import { useStore } from "../store";
+import { dismissMessageKey } from "../dismiss-projection";
 import { Markdown, MessageLinks, type RenderMention } from "./Markdown";
 import { AssignMessage } from "./Message.assign";
 import { ReportSheet } from "./Report";
@@ -36,7 +37,7 @@ import { MessageFiles, hasFiles } from "./Message.files";
 import { EmojiDialog, Reactions, ReactionTargets } from "./Message.reactions";
 import { ActionSheet, DeleteMessage, DetailsSheet, EditBox, Toolbar, inside, useTouchGestures, discardEditDraft, type Acts, type Can } from "./Message.actions";
 import {
-  agentLabel, agentOf, agentReplied, answerTo, eventKind, ev, excerpt, guestOf, historicalTargetLabel, isReply, isRequest, isThreadMsg, joinedBefore, lower, problem, requestLabel, requestState, shownText, whoWrote, working,
+  adjacentMessage, agentLabel, agentOf, agentReplied, answerTo, eventKind, ev, excerpt, guestOf, historicalTargetLabel, isReply, isRequest, isThreadMsg, joinedBefore, lower, problem, referenceParent, requestLabel, requestState, shownText, whoWrote, working,
   type AnyMsg, type Ctx, type Who,
 } from "./Message.model";
 import { RemindSheet, ReminderLine, ReminderChangeStatus } from "./Reminders";
@@ -169,7 +170,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const quote=!!m.quote;
   const request=referenceParent(all,m.reply_to);
   const output=isReply(m)||(isThreadMsg(m)&&m.status==="progress")||(!isThreadMsg(m)&&m.verified_agent&&m.kind==="message");
-  const link=output&&request&&!adjacent(all,request,m);
+  const link=output&&request&&!adjacentMessage(all,request,m);
   const approved = m.kind === "task" && !!m.proposal?.proposal_id;
   const proposal = approved ? referenceParent(all, m.proposal!.proposal_id) : undefined;
 
@@ -192,7 +193,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const filesFirst = !m.deleted && !editing && !approved && hasFiles(m);
   const body = (
     <div ref={bubbleRef} data-message-bubble data-part="bubble" tabIndex={(wide || tabStop !== undefined) && (menu || attention) && !selecting ? tabStop === false ? -1 : 0 : undefined} role={(wide || tabStop !== undefined) && (menu || attention) ? "group" : undefined} aria-label={(wide || tabStop !== undefined) && (menu || attention) ? who.name + ", " + formatTime(m.at) : undefined}
-      style={editing && editWidth ? { width: editWidth } : undefined}
+      style={editing && editWidth ? { width: Math.max(editWidth, 260) } : undefined}
       className={"relative min-w-0 max-w-full stroke px-3.5 py-2 focus-visible:outline-offset-2 " + shape + editClass + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
       {wide && (hot || menuOpen) && (menu || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} mine={who.mine} menuOpen={menuOpen} onMenuOpen={setMenuOpen} />}
       {last && !who.mine && (
@@ -268,7 +269,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
             <LocalSendActions m={m} />
           </div>}
           {!outcomeOnly && <Reactions m={m} ctx={ctx} can={can.react} wide={wide} />}
-          {!targets && !m._local && <Under m={m} ctx={ctx} all={all} who={who} status={!!status} answer={answer} onDetails={acts.details} onJump={onJump} />}
+          {!targets && !m._local && <Under m={m} ctx={ctx} all={all} who={who} status={!!status} answer={answer} onDetails={acts.details} onJump={onJump} readOnly={readOnly} handledAbove={!!needsHumanDetail} />}
           {compact && live && !selecting && <button type="button" className="min-h-11 px-1 text-[14px] underline"
             aria-label={"Actions for " + requestLabel(m, ctx)} onClick={openSheet}>Actions</button>}
           {reminder && !selecting && <ReminderLine r={reminder} m={remindable} />}
@@ -329,7 +330,13 @@ export function AgentNeedsHumanTurn({m, ctx, detail}: {m:AnyMsg; ctx:Ctx; detail
   const target_ = c ? {host:c.host || "",id:c.id,key:c.key,attempt:c.attempt,action:"continue",expect:"needs_human",report:""} : null;
   const version = target_ ? store.attentionReplyVersion(target_) : "";
   const pending = useStore(store, () => store.attentionReply(target_, version));
+  const dismiss = useStore(store, () => store.pendingDismiss(m, ctx.dm || ctx.thread));
+  const canResolve = (m.actions || []).includes("resolve") && !ctx.dm?.frozen;
+  const messageVersion = dismissMessageKey(m);
   const [answer, setAnswer] = useState(false);
+  const [resolveVersion, setResolveVersion] = useState<string | null>(null);
+  const resolveOpen = canResolve && !dismiss && resolveVersion === messageVersion;
+  useEffect(() => { if (resolveVersion && !resolveOpen) setResolveVersion(null); }, [resolveVersion, resolveOpen]);
   return <div data-agent-needs-you data-from="agent" className="mt-2 flex justify-start px-3 sm:px-4">
     <div className="relative ml-10 flex min-w-0 max-w-[calc(100%-3rem)] flex-col items-start sm:max-w-[80%] lg:max-w-[var(--an-bubble-max,70%)]">
       <div className="mb-1 pl-1 text-[14px] font-bold leading-tight text-agent-ink">{name}</div>
@@ -338,21 +345,25 @@ export function AgentNeedsHumanTurn({m, ctx, detail}: {m:AnyMsg; ctx:Ctx; detail
         <Markdown text={"**@" + requester + "** " + requestResultText(detail)} />
       </div>
       {pending && target_ && <div className="mt-1"><AttentionReplyStatus pending={pending} onRetry={() => store.retryAttentionReply(target_, version)} /></div>}
-      {(target_ || reply && asker.mine) && !pending && <button type="button" className="mt-1 inline-flex min-h-11 items-center gap-1 px-1 text-[14px] underline" onClick={() => {
-        if (target_) { setAnswer(true); return; }
-        store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote: undefined });
-        focusComposer(root, ctx.conv);
-      }}><IconArrowBackUp size={16} aria-hidden="true" />Reply</button>}
+      {dismiss ? (
+        <p role="status" data-dismiss-pending className="mt-1 text-[14px] text-muted">{dismiss.saved ? "Marked as handled. No reply was sent." : "Marking as handled…"}</p>
+      ) : ((target_ || reply && asker.mine) && !pending || canResolve) && (
+        <div className="mt-1 flex flex-wrap items-center gap-x-3">
+          {(target_ || reply && asker.mine) && !pending && <button type="button" className="inline-flex min-h-11 items-center gap-1 px-1 text-[14px] underline" onClick={() => {
+            if (target_) { setAnswer(true); return; }
+            store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote: undefined });
+            focusComposer(root, ctx.conv);
+          }}><IconArrowBackUp size={16} aria-hidden="true" />Reply</button>}
+          {canResolve && <button type="button" className="inline-flex min-h-11 items-center gap-1 px-1 text-[14px] underline" onClick={() => setResolveVersion(messageVersion)}>Mark as handled</button>}
+        </div>
+      )}
     </div>
     {answer && target_ && <AnswerSheet draftKey={JSON.stringify(["answer", ctx.conv, c!.host, c!.id, c!.key, c!.attempt])} question={detail} onClose={() => setAnswer(false)}
       onSend={text => store.submitAttentionReply(target_, version, text)} />}
+    {canResolve && <ConfirmSheet open={resolveOpen} onOpenChange={(v) => { if (!v) setResolveVersion(null); }}
+      title="Mark as handled?" body="No reply is sent and the request is not run again. A closed status may sync to participants and your other devices. Other pending requests stay untouched."
+      confirm="Mark as handled" onConfirm={() => { if (!resolveOpen) return; setResolveVersion(null); return store.run(api => api.act({ do: "resolve", id: m.id }), "Marked as handled. No reply was sent."); }} />}
   </div>;
-}
-
-function adjacent(all: AnyMsg[], a: AnyMsg, b: AnyMsg) {
-  const i = all.indexOf(b);
-  for (let j = i - 1; j >= 0; j--) if (!ev(all[j])) return all[j] === a;
-  return false;
 }
 
 function NameLine({ m, who }: { m: AnyMsg; who: Who }) {
@@ -506,28 +517,40 @@ function ReplyQuote({ parent, fragment, ctx, onJump }: { parent?: AnyMsg; fragme
 
 // Under a bubble: what a request asked and how far it got, or (for your
 // latest message, or one with a problem) its delivery in words.
-function Under({ m, ctx, all, who, status, answer, onDetails, onJump }: { m: AnyMsg; ctx: Ctx; all: AnyMsg[]; who: Who; status: boolean; answer?: AnyMsg; onDetails: () => void; onJump?: (id: string) => void }) {
+function Under({ m, ctx, all, who, status, answer, onDetails, onJump, readOnly, handledAbove }: { m: AnyMsg; ctx: Ctx; all: AnyMsg[]; who: Who; status: boolean; answer?: AnyMsg; onDetails: () => void; onJump?: (id: string) => void; readOnly?: boolean; handledAbove?: boolean }) {
+  const store = useApp();
+  const [resolveVersion, setResolveVersion] = useState<string | null>(null);
+  const dismiss = useStore(store, () => store.pendingDismiss(m, ctx.dm || ctx.thread));
+  const messageVersion = dismissMessageKey(m);
+  const inlineResolve = !readOnly && !handledAbove && !m.deleted && !ctx.dm?.frozen && isRequest(m) && (m.actions || []).includes("resolve") && (m.dir === "in" ? m.state : m.exec?.stale ? "" : m.exec?.state) === "needs_human";
+  const resolveOpen = inlineResolve && !dismiss && resolveVersion === messageVersion;
+  useEffect(() => { if (resolveVersion && !resolveOpen) setResolveVersion(null); }, [resolveVersion, resolveOpen]);
   const failure = sendFailure(m.detail, ctx.overview?.role === "admin") || sendFailure(m.state_text, ctx.overview?.role === "admin");
   if (failure && who.mine && !m.deleted) return <SendFailure m={m} ctx={ctx} failure={failure} onDetails={onDetails} />;
   const label = exactRequestLabel(m, ctx);
   const rawDetail = isThreadMsg(m) ? m.detail : m.job_detail || m.detail;
   const detail = localRunningDetail(rawDetail || "", working(m, all, ctx));
   const edit = m.edited && !m.deleted && editOutcome(m.edit_execution);
-  if (label || edit) {
+  if (label || edit || inlineResolve) {
     const st = requestState(m, all, ctx);
     const tone = st.tone === "ok" ? "text-ok-ink" : st.tone === "work" ? "text-agent-ink" : st.tone === "wait" ? "text-approval-ink" : st.tone === "bad" ? "text-danger" : "text-muted";
     return (
       <div className={"mt-1 flex max-w-full flex-col px-1 text-[14px] " + (who.mine ? "items-end text-right" : "items-start")}>
-        {(label || answer && onJump) && <div className={"flex max-w-full flex-wrap items-center gap-x-3 " + (who.mine ? "justify-end" : "")}>
+        {(label || answer && onJump || inlineResolve && !dismiss) && <div className={"flex max-w-full flex-wrap items-center gap-x-3 " + (who.mine ? "justify-end" : "")}>
           {label && <button type="button" onClick={onDetails} className="inline-flex min-h-11 items-center gap-1.5 font-semibold text-text-2 fine-only:min-h-8">
             {m.kind === "task" ? <IconBolt size={14} className="text-agent-ink" /> : <IconMessageQuestion size={14} className="text-agent-ink" />}
             <span>{label}</span>
             {st.text && <><span aria-hidden="true" className="text-muted">·</span><span className={tone}>{st.text}</span></>}
           </button>}
           {answer && onJump && <button type="button" className="inline-flex min-h-11 items-center font-semibold text-agent-ink hover:underline fine-only:min-h-8" onClick={() => onJump(answer.id)}>View reply</button>}
+          {inlineResolve && !dismiss && <button type="button" className="inline-flex min-h-11 items-center font-semibold text-text-2 underline fine-only:min-h-8" onClick={() => setResolveVersion(messageVersion)}>Mark as handled</button>}
         </div>}
-        {detail && !(m.actions || []).length && <span className="mt-0.5 text-muted [overflow-wrap:anywhere]">{firstLine(requestResultText(detail), 140)}</span>}
+        {inlineResolve && dismiss && <span role="status" data-dismiss-pending className="mt-0.5 text-muted">{dismiss.saved ? "Marked as handled. No reply was sent." : "Marking as handled…"}</span>}
+        {detail && (!(m.actions || []).length || inlineResolve && !answer) && <span className="mt-0.5 text-muted [overflow-wrap:anywhere]">{firstLine(requestResultText(detail), 140)}</span>}
         {edit && <span className="mt-0.5 text-muted" role="status">{edit}</span>}
+        {inlineResolve && <ConfirmSheet open={resolveOpen} onOpenChange={(v) => { if (!v) setResolveVersion(null); }}
+          title="Mark as handled?" body="No reply is sent and the request is not run again. A closed status may sync to participants and your other devices. Other pending requests stay untouched."
+          confirm="Mark as handled" onConfirm={() => { if (!resolveOpen) return; setResolveVersion(null); return store.run(api => api.act({ do: "resolve", id: m.id }), "Marked as handled. No reply was sent."); }} />}
       </div>
     );
   }
@@ -769,13 +792,4 @@ function CollectiveMention({ href, name, ctx }: { href: string; name: string; ct
       </Popover.Positioner>
     </Popover.Portal>
   </Popover.Root>;
-}
-
-
-function referenceParent(all: AnyMsg[], id?: string) {
-  if (!id) return undefined;
-  const exact = all.find(m => m.id === id);
-  if (exact) return exact;
-  const logical = all.filter(m => !isThreadMsg(m) && m.lid === id);
-  return logical.length === 1 ? logical[0] : undefined;
 }

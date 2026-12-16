@@ -693,26 +693,25 @@ type ImageOpener interface {
 }
 
 // MessageControls is implemented by providers that can react to, edit and
-// delete messages (MEL-476, MEL-477): reactions by anyone in the thread or
-// conversation, edits and deletions by the sender only; every control is
-// signed and sent to the devices that can read one (an older peer is
-// refused, never sent something else). None of them runs, cancels or
-// decides anything.
+// delete messages (MEL-476, MEL-477, MEL-913): edits/deletions by the sender
+// only; signed and sent to devices that can read them. None runs or decides.
 type MessageControls interface {
 	React(ControlAction) (string, error)
 	EditMessage(ControlAction) (string, error)
 	DeleteMessage(ControlAction) (string, error)
 }
 
-// ControlAction names the message as the page shows it (its conversation
-// or "", its id and direction) and what to do.
+// ControlAction names the message as the page shows it and what to do.
 type ControlAction struct {
-	Conv   string `json:"conv,omitempty"`
-	ID     string `json:"id"`
-	Dir    string `json:"dir"` // in or out: the message's own
-	Emoji  string `json:"emoji,omitempty"`
-	Remove bool   `json:"remove,omitempty"` // react: take the emoji off
-	Text   string `json:"text,omitempty"`   // edit: the new text
+	Conv            string            `json:"conv,omitempty"`
+	ID              string            `json:"id"`
+	Dir             string            `json:"dir"`
+	Emoji           string            `json:"emoji,omitempty"`
+	Remove          bool              `json:"remove,omitempty"`
+	Text            string            `json:"text,omitempty"`
+	Files           *[]EditAttachment `json:"files,omitempty"`
+	BaseRev         *int64            `json:"base_rev,omitempty"`
+	BaseRevisionKey *string           `json:"base_revision_key,omitempty"`
 }
 
 // ResponderControl is implemented by the daemon provider: the person sees

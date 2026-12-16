@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -362,15 +363,26 @@ func TestPhoneLinkedStateDismissesExactNotices(t *testing.T) {
 		}
 		return createErr == nil
 	})
-	take := func() recordedNativeNotice {
+	take := func(phase string) recordedNativeNotice {
 		t.Helper()
 		select {
 		case n := <-notices.arrived:
 			return n
 		case <-time.After(10 * time.Second):
-			t.Fatal("missing native notice")
+			t.Fatalf("missing native notice for %s", phase)
 			return recordedNativeNotice{}
 		}
+	}
+	checkNotice := func(n recordedNativeNotice, route, category string) noticeMetadata {
+		t.Helper()
+		var m noticeMetadata
+		if err := decodeNoticeJSON(n.metadata, &m); err != nil {
+			t.Fatal(err)
+		}
+		if n.workspace != client.DefaultWorkspace || n.fragment != route || m.Category != category || m.Instance == "" {
+			t.Fatalf("expected %s notice for default:%s, got %s:%s category=%q instance=%t", category, route, n.workspace, n.fragment, m.Category, m.Instance != "")
+		}
+		return m
 	}
 	message := func(agent *client.Agent, body string) client.ConvMessage {
 		t.Helper()
@@ -391,29 +403,84 @@ func TestPhoneLinkedStateDismissesExactNotices(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = message(peer, "fixture chat context")
-	for _, body := range []string{"old notice", "newer unseen notice"} {
+	var activity [2]recordedNativeNotice
+	for i, body := range []string{"old notice", "newer unseen notice"} {
 		if _, err = peer.SendConv(ctx, conv, client.ConvOutgoing{Body: body}); err != nil {
 			t.Fatal(err)
 		}
-		_ = take()
+		activity[i] = take(body)
 	}
 	oldPhone, newPhone := message(app.session.a, "old notice"), message(app.session.a, "newer unseen notice")
 	oldOwner := message(owner, "old notice")
 	oldRoute := "msg=" + oldPhone.ID + "&conv=" + conv + "&dir=in"
 	newRoute := "msg=" + newPhone.ID + "&conv=" + conv + "&dir=in"
+	oldNotice := checkNotice(activity[0], oldRoute, "activity")
+	checkNotice(activity[1], newRoute, "activity")
+	readRef := protocol.ReadRef{Conv: conv, Fingerprint: peer.Self().Fingerprint(), LID: oldPhone.LID}
+	if oldNotice.Ref == nil || *oldNotice.Ref != readRef || oldOwner.LID != readRef.LID {
+		t.Fatal("old activity callback and owner copy must identify the same logical message")
+	}
 	task, err := peer.SendMessage(ctx, client.Outgoing{To: app.session.a.Address, Kind: envelope.KindTask, Body: "Keep native decision pending"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = take()
-	provider := app.phone(client.DefaultWorkspace, app.session)
+	checkNotice(take("pending decision"), "msg="+task.ID+"&dir=in", "decision")
+	phone := app.session
+	provider := app.phone(client.DefaultWorkspace, phone)
+	// Observe the real content hook without adding a wake or a wait.
+	var viewStarted, viewFinished atomic.Uint64
+	phone.mu.Lock()
+	hook := phone.content
+	phone.content = func(content, generation uint64) {
+		viewStarted.Store(content)
+		hook(content, generation)
+		viewFinished.Store(content)
+	}
+	phone.mu.Unlock()
+	waitDismissal := func(phase, instance string, before uint64, dismissed func() bool, localState func(client.ViewChange)) {
+		t.Helper()
+		defer func() {
+			if t.Failed() {
+				finished, started := viewFinished.Load(), viewStarted.Load()
+				revision, _ := phone.a.ViewChanges()
+				t.Logf("phone view before=%d current=%+v hook started=%d finished=%d streams current owner=%v phone=%v",
+					before, revision, started, finished, owner.MemberView().Current, phone.a.MemberView().Current)
+				notices.mu.Lock()
+				t.Logf("expected native instance=%s dismissed routes=%v instances=%v", instance, notices.dismissed, notices.dismissedInstances)
+				notices.mu.Unlock()
+				localState(revision)
+			}
+		}()
+		waitMobile(t, phase, dismissed)
+	}
 	if _, err = provider.Act(ui.Action{Do: ui.DoRead, IDs: []string{task.ID}}); err != nil {
 		t.Fatal(err)
 	}
+	beforeRead, _ := phone.a.ViewChanges()
 	if err = owner.MarkRead([]string{oldOwner.ID}); err != nil {
 		t.Fatal(err)
 	}
-	waitMobile(t, "linked exact read dismissal", func() bool { return notices.dismissedFragment(oldRoute) })
+	waitDismissal("linked exact read dismissal", oldNotice.Instance, beforeRead.Content, func() bool {
+		return notices.dismissedFragment(oldRoute)
+	}, func(revision client.ViewChange) {
+		unread, e := phone.live.UnreadNotificationRefs(revision.Content, []protocol.ReadRef{readRef})
+		t.Logf("phone current notification index old unread=%v err=%v", unread[readRef], e)
+		for _, device := range []struct {
+			name string
+			a    *client.Agent
+			old  client.ConvMessage
+		}{{"owner", owner, oldOwner}, {"phone", phone.a, oldPhone}} {
+			rows, err := device.a.ConversationMessages(conv)
+			found, isUnread := false, false
+			for _, row := range rows {
+				if row.ID == device.old.ID {
+					found, isUnread = true, row.Unread
+					break
+				}
+			}
+			t.Logf("%s local old message found=%v initial unread=%v current unread=%v err=%v", device.name, found, device.old.Unread, isUnread, err)
+		}
+	})
 	if notices.dismissedFragment(newRoute) || notices.dismissedFragment("msg="+task.ID+"&dir=in") {
 		t.Fatal("linked read cleared newer unread or native Review")
 	}
@@ -455,8 +522,16 @@ func TestPhoneLinkedStateDismissesExactNotices(t *testing.T) {
 		if _, err = owner.SetReminder(oldOwner.ID, time.Now().Add(1500*time.Millisecond)); err != nil {
 			t.Fatal(err)
 		}
-		reminderNotice := take()
+		reminderNotice := take(operation + " reminder")
+		var metadata noticeMetadata
+		if err := decodeNoticeJSON(reminderNotice.metadata, &metadata); err != nil {
+			t.Fatal(err)
+		}
+		if metadata.Category != "reminder" || len(metadata.Reminders) != 1 || metadata.Instance == "" {
+			t.Fatalf("%s received category=%q, reminders=%d, has instance=%v", operation, metadata.Category, len(metadata.Reminders), metadata.Instance != "")
+		}
 		before := len(notices.dismissals())
+		beforeReminder, _ := phone.a.ViewChanges()
 		switch operation {
 		case "done":
 			err = owner.DoneReminder(oldOwner.ID)
@@ -468,9 +543,22 @@ func TestPhoneLinkedStateDismissesExactNotices(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		waitMobile(t, "linked "+operation+" exact dismissal", func() bool { return len(notices.dismissals()) > before })
+		waitDismissal("linked "+operation+" exact dismissal", metadata.Instance, beforeReminder.Content, func() bool {
+			return len(notices.dismissals()) > before
+		}, func(client.ViewChange) {
+			target := metadata.Reminders[0]
+			r, found, e := phone.a.Reminder(target.Message)
+			t.Logf("phone reminder found=%v matches target=%v state=%s overdue=%v alerted=%v revision=%d notice revision=%d err=%v",
+				found, r.Message == target.Message, r.State, r.Overdue, r.Alerted, r.Revision, target.Revision, e)
+		})
 		if got := notices.dismissals(); got[len(got)-1] != "default:"+reminderNotice.fragment {
 			t.Fatalf("%s dismissed another notice: %v", operation, got)
+		}
+		notices.mu.Lock()
+		instance := notices.dismissedInstances[before]
+		notices.mu.Unlock()
+		if instance != metadata.Instance {
+			t.Fatalf("%s dismissed another reminder generation", operation)
 		}
 	}
 	if notices.dismissedFragment(newRoute) || notices.dismissedFragment("msg="+task.ID+"&dir=in") {

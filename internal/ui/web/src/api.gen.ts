@@ -191,6 +191,9 @@ export interface ControlAction {
   emoji?: string;
   remove?: boolean;
   text?: string;
+  files?: EditAttachment[];
+  base_rev?: number;
+  base_revision_key?: string;
 }
 
 export interface ConvItem {
@@ -298,6 +301,7 @@ export interface DMMessage {
   reactions?: ReactionView[];
   edited?: boolean;
   revision?: number;
+  revision_key?: string;
   edit_execution?: string;
   text?: string;
   deleted?: boolean;
@@ -456,6 +460,11 @@ export interface Draft {
   reply_to?: string;
   files?: string[];
   quote?: string;
+}
+
+export interface EditAttachment {
+  keep?: number;
+  file?: string;
 }
 
 export interface EventAuthor {
@@ -815,6 +824,7 @@ export interface Message {
   reactions?: ReactionView[];
   edited?: boolean;
   revision?: number;
+  revision_key?: string;
   edit_execution?: string;
   text?: string;
   deleted?: boolean;

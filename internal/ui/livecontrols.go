@@ -78,14 +78,28 @@ func (l *Live) storedRef(x ControlAction) (client.ControlRef, error) {
 
 // EditMessage implements MessageControls.
 func (l *Live) EditMessage(x ControlAction) (string, error) {
-	if envelope.Blank(x.Text) {
+	var fileSpecs *[]client.ReviseFileSpec
+	cleanup := func() {}
+	if x.Files != nil {
+		specs, clean, err := l.takeEditAttachments(*x.Files)
+		if err != nil {
+			return "", err
+		}
+		cleanup = clean
+		fileSpecs = &specs
+		if len(specs) == 0 && envelope.Blank(x.Text) {
+			cleanup()
+			return "", Refuse("Add text or at least one file, or delete the message.")
+		}
+	} else if envelope.Blank(x.Text) {
 		return "", Refuse("Write the new text first.")
 	}
+	defer cleanup()
 	ref, err := l.controlRef(x)
 	if errors.Is(err, ErrNotFound) && queuedControl(x) {
-		// Not stored yet: the queue row takes the new text, and an attempt in
-		// flight loses to it. Stored meanwhile: edited as a sent message.
-		_, applied, e := l.a.EditQueuedSend(x.Conv, x.ID, x.Text)
+		// Not stored yet: the queue row takes the new text/files, and an attempt
+		// in flight loses to it. Stored meanwhile: edited as a sent message.
+		_, applied, e := l.a.EditQueuedSendFiles(x.Conv, x.ID, x.Text, fileSpecs)
 		switch {
 		case e == nil && applied:
 			return "Edited.", nil
@@ -101,7 +115,7 @@ func (l *Live) EditMessage(x ControlAction) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
 	defer cancel()
 	ctx = client.WithQueuedSend(ctx, "")
-	sent, err := l.a.Revise(ctx, ref, x.Text)
+	sent, err := l.a.ReviseWithFiles(ctx, ref, x.Text, fileSpecs, x.BaseRev, x.BaseRevisionKey)
 	if err != nil {
 		return "", Refuse(sentence(err))
 	}

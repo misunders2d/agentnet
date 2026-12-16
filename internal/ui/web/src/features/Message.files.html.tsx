@@ -103,7 +103,8 @@ function HtmlViewer({ m, start, who, opener, onClose }: { m: AnyMsg; start: numb
   const [index, setIndex] = useState(start);
   const at = Math.max(0, files.findIndex(f => f.index === index));
   const file = files[at] || { index: start, name: "", size: 0 };
-  const key = m.id + "\n" + file.index + "\n" + m.dir;
+  const qRev = isThreadMsg(m) ? 0 : m.queued_send?.rev || 0;
+  const key = m.id + "\n" + (m.revision || 0) + "\n" + (m.revision_key || "") + "\n" + qRev + "\n" + file.index + "\n" + file.name + "\n" + file.size + "\n" + m.dir;
   const android = store.api.host.platform === "android";
   const [online, setOnline] = useState(false);
   const [loaded, setLoaded] = useState<Loaded>({ key, phase: "loading" });

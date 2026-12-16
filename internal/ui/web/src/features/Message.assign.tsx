@@ -18,7 +18,7 @@ export function assignmentFiles(m: AnyMsg) {
 }
 
 export function assignmentSnapshot(m: AnyMsg) {
-  return JSON.stringify([m.id, m.from, m.kind, shownText(m), m.revision, !!m.deleted,
+  return JSON.stringify([m.id, m.from, m.kind, shownText(m), m.revision, m.revision_key || "", !!m.deleted,
     assignmentFiles(m).map(f => [f.index, f.name, f.size])]);
 }
 

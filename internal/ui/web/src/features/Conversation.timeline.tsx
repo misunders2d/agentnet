@@ -30,8 +30,13 @@ type Item =
 const RUN = 5 * 60e3;
 const HISTORY_PAGE = 80; // message groups, keeping every target of one send together
 const INITIAL_PAGE = 24; // a few screens; explicit history reveals retain the 80-group batch
+const SCROLL_HISTORY_MIN = 8; // viewport-relative scroll prepend lower bound for tall/rich rows (MEL-931)
+const SCROLL_HISTORY_PAGE = 16; // upper bound for short-message chats; explicit Earlier keeps HISTORY_PAGE
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 type ReadingAnchor = { row: HTMLElement; offset: number; scrollTop: number };
+type PrependAnchor =
+  | { row: HTMLElement; top: number; focus: boolean }
+  | { pending: number; threshold: number; frame?: number };
 
 export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, selected, onSelect, onMove, empty, footer, start, end }: {
   ctx: Ctx; messages: AnyMsg[]; focus?: string; focusSeq?: number; selected: string[] | null; onSelect: (id: string) => void; empty: ReactNode;
@@ -66,9 +71,16 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   // Rows a later jump has not mounted yet: [first unmounted, first mounted after it).
   const [gaps, setGaps] = useState<[string, string][]>([]);
   const retained = useRef<string[]>([]);
-  const prependAnchor = useRef<{ row: HTMLElement; top: number; focus: boolean } | null>(null);
+  const prependAnchor = useRef<PrependAnchor | null>(null);
+  const clearPendingPrepend = () => {
+    const pending = prependAnchor.current;
+    if (!pending || !("pending" in pending)) return;
+    if (pending.frame !== undefined) cancelAnimationFrame(pending.frame);
+    prependAnchor.current = null;
+  };
   const readingAnchor = useRef<ReadingAnchor | null>(null);
   const entryAnchor = useRef<ReadingAnchor | null>(null);
+  const lastScrollTop = useRef<number | null>(null);
   const releaseEntry = () => { entryAnchor.current = null; };
   const placeEntry = (el: HTMLElement) => {
     const anchor = entryAnchor.current;
@@ -174,19 +186,38 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
 
   const earlier = (event?: { detail: number }) => {
     releaseEntry();
-    if (!from || prependAnchor.current) return;
+    if (!from) return;
+    if (prependAnchor.current) {
+      if (!event || !("pending" in prependAnchor.current)) return;
+      clearPendingPrepend();
+    }
+    // Scroll-driven reveals target ~2.5 viewports within [SCROLL_HISTORY_MIN,
+    // SCROLL_HISTORY_PAGE] (like Telegram Desktop's viewport-relative history
+    // preloading) so tall/rich rows stay within a single frame budget on
+    // WebKitGTK while short-message chats still batch up to 16 rows. Explicit
+    // Earlier button clicks and keyboard activation keep the full HISTORY_PAGE.
+    const el = box.current;
+    const mountedCount = to - from;
+    const avgRow = el && el.clientHeight > 0 && mountedCount > 0 ? el.scrollHeight / mountedCount : 0;
+    const step = event ? HISTORY_PAGE
+      : avgRow > 0 ? Math.max(SCROLL_HISTORY_MIN, Math.min(SCROLL_HISTORY_PAGE, Math.round((el!.clientHeight * 2.5) / avgRow)))
+      : SCROLL_HISTORY_MIN;
     // Capture one existing node only for this known prepend. Browser scroll
     // anchoring normally keeps it still; this delta is also the fallback on
     // engines without anchoring. Visibility separately measures only current
     // intersecting members, never the loaded history.
     const row = inner.current?.querySelector<HTMLElement>("[data-mid]");
     if (row) prependAnchor.current = { row, top: row.getBoundingClientRect().top,
-      focus: event?.detail === 0 && from <= HISTORY_PAGE };
-    setFirst(groups[Math.max(0, from - HISTORY_PAGE)].key);
+      focus: event?.detail === 0 && from <= step };
+    setFirst(groups[Math.max(0, from - step)].key);
   };
   const later = (event: { detail: number }) => {
     releaseEntry();
-    if (!hasLater || prependAnchor.current) return;
+    if (!hasLater) return;
+    if (prependAnchor.current) {
+      if (!("pending" in prependAnchor.current)) return;
+      clearPendingPrepend();
+    }
     const row = inner.current?.querySelector<HTMLElement>('[data-mid="' + CSS.escape(groups[to - 1].m.id) + '"]');
     if (row) prependAnchor.current = { row, top: row.getBoundingClientRect().top, focus: event.detail === 0 && to + HISTORY_PAGE >= groups.length };
     setThrough(to + HISTORY_PAGE < groups.length ? groups[to + HISTORY_PAGE - 1].key : undefined);
@@ -216,13 +247,36 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     }
     retained.current = groups.slice(from, to).map(it => it.key);
     const saved = prependAnchor.current;
-    prependAnchor.current = null;
-    if (saved?.row.isConnected && el.contains(saved.row)) {
-      readingAnchor.current = null;
-      el.scrollTop += saved.row.getBoundingClientRect().top - saved.top;
-      if (saved.focus) {
-        saved.row.tabIndex = -1;
-        saved.row.focus({ preventScroll: true });
+    if (saved && "row" in saved) {
+      prependAnchor.current = null;
+      if (saved.row.isConnected && el.contains(saved.row)) {
+        readingAnchor.current = null;
+        const before = el.scrollTop;
+        const delta = saved.row.getBoundingClientRect().top - saved.top;
+        const target = Math.max(0, before + delta);
+        el.scrollTop = target;
+        const applied = el.scrollTop;
+        if (delta > 1 && Math.abs(applied - target) > 1) {
+          // WebKitGTK's async wheel animator can still report the pre-jump
+          // scrollTop for a frame after programmatic scrollTop assignment.
+          // Hold auto-preload until that jump lands (or two frames pass) so a
+          // stale pre-jump scroll event cannot fire a back-to-back prepend
+          // and clobber the reading anchor (MEL-931).
+          lastScrollTop.current = target;
+          const guard: PrependAnchor = { pending: target, threshold: Math.min(before, applied) + delta / 2 };
+          guard.frame = requestAnimationFrame(() => {
+            guard.frame = requestAnimationFrame(() => {
+              if (prependAnchor.current === guard) prependAnchor.current = null;
+            });
+          });
+          prependAnchor.current = guard;
+        } else {
+          lastScrollTop.current = applied;
+        }
+        if (saved.focus) {
+          saved.row.tabIndex = -1;
+          saved.row.focus({ preventScroll: true });
+        }
       }
     }
     // A row's logical identity, as its key (build): an outgoing chat
@@ -264,6 +318,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   useLayoutEffect(() => {
     if (target && !placedOnEntry && seen.current && box.current) {
       releaseEntry();
+      clearPendingPrepend();
       readingAnchor.current = null;
       atBottom.current = false;
       flash(box.current, target, false);
@@ -298,7 +353,13 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     });
     ro.observe(content);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      if (prependAnchor.current && "pending" in prependAnchor.current && prependAnchor.current.frame !== undefined) {
+        cancelAnimationFrame(prependAnchor.current.frame);
+        prependAnchor.current = null;
+      }
+    };
   }, []);
 
   // While a snackbar shows, the log ends above it, scrolled to its end (the divider it speaks of is there).
@@ -325,20 +386,37 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   const onScroll = () => {
     visibleRows.current();
     const el = box.current!;
+    const prevTop = lastScrollTop.current;
+    const top = el.scrollTop;
+    const pending = prependAnchor.current;
+    if (pending && "pending" in pending) {
+      if (top >= pending.threshold) {
+        if (pending.frame !== undefined) cancelAnimationFrame(pending.frame);
+        prependAnchor.current = null;
+      } else {
+        return;
+      }
+    }
+    lastScrollTop.current = top;
     const anchor = entryAnchor.current;
-    if (anchor && Math.abs(el.scrollTop - anchor.scrollTop) > .5 &&
+    if (anchor && Math.abs(top - anchor.scrollTop) > .5 &&
         Math.abs(anchor.row.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientTop) > 1) releaseEntry();
-    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const gap = el.scrollHeight - top - el.clientHeight;
     atBottom.current = !hasLater && gap < 80;
     setFar(gap > 600);
-    if (el.scrollTop < 80 && !atBottom.current && !entryAnchor.current) earlier();
+    // Preload ahead of the top edge while scrolling upward (like Telegram
+    // Desktop's preloadHistoryByScroll) so wheel input does not hit scrollTop 0,
+    // while keeping the 80px edge trigger for direct top jumps and focus.
+    const preload = prevTop !== null && top < prevTop ? Math.max(80, Math.min(Math.round(el.clientHeight * 0.75), 480)) : 80;
+    if (top < preload && !atBottom.current && !entryAnchor.current) earlier();
     if (atBottom.current) { if (fresh) setFresh(0); reportSeen(); }
   };
-  const down = () => { releaseEntry(); if (hasLater) { setFirst(groups[Math.max(0, groups.length - INITIAL_PAGE)].key); setThrough(undefined); setRequested({ id: messages.at(-1)!.id, focus, seq: focusSeq, visit: readVisit }); } const el = box.current; // A far jump (another page, or several screens away) lands at once; a short one glides.
+  const down = () => { releaseEntry(); clearPendingPrepend(); if (hasLater) { setFirst(groups[Math.max(0, groups.length - INITIAL_PAGE)].key); setThrough(undefined); setRequested({ id: messages.at(-1)!.id, focus, seq: focusSeq, visit: readVisit }); } const el = box.current; // A far jump (another page, or several screens away) lands at once; a short one glides.
     const far = !!el && (hasLater || el.scrollHeight - el.scrollTop - el.clientHeight > 2 * el.clientHeight);
     el?.scrollTo({ top: el.scrollHeight, behavior: reduced() || far ? "auto" : "smooth" }); setFresh(0); };
   const jump = useCallback((id: string) => {
     entryAnchor.current = null;
+    clearPendingPrepend();
     readingAnchor.current = null;
     atBottom.current = false;
     const { focus, focusSeq, readVisit } = navigation.current;
@@ -404,6 +482,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
 function useVisibleRows(box: RefObject<HTMLDivElement | null>, inner: RefObject<HTMLDivElement | null>, ctx: Ctx, messages: AnyMsg[], visit: ReadVisit | null, first: string | undefined, through: string | undefined, reserve: number, anchor: RefObject<ReadingAnchor | null>, atBottom: RefObject<boolean>) {
   const store = useApp();
   const request = useRef<() => void>(() => {});
+  const syncRows = useRef<() => void>(() => {});
   const reserved = useRef(reserve);
   reserved.current = reserve;
   useEffect(() => {
@@ -412,6 +491,7 @@ function useVisibleRows(box: RefObject<HTMLDivElement | null>, inner: RefObject<
     const needsAnchor = !CSS.supports("overflow-anchor", "auto");
     const byID = new Map(messages.map(m => [m.id, m]));
     const shown = new Map<Element, AnyMsg[]>();
+    const observed = new Set<Element>();
     let observer: IntersectionObserver | undefined, epoch = 0, frame: number | undefined, alive = true;
     let reported = new Set<string>();
     const publish = (rows: AnyMsg[]) => {
@@ -450,9 +530,28 @@ function useVisibleRows(box: RefObject<HTMLDivElement | null>, inner: RefObject<
       });
     };
     request.current = schedule;
+    const sync = () => {
+      if (!alive || !observer || !inner.current) return;
+      const mounted = new Set<Element>();
+      for (const row of inner.current.querySelectorAll<HTMLElement>("[data-mid]")) {
+        if (!byID.has(row.dataset.mid || "")) continue;
+        mounted.add(row);
+        if (!observed.has(row)) { observed.add(row); observer.observe(row); }
+      }
+      let removed = false;
+      for (const row of [...observed]) {
+        if (!mounted.has(row)) {
+          observed.delete(row);
+          if (shown.delete(row)) removed = true;
+          observer.unobserve?.(row);
+        }
+      }
+      if (removed) schedule();
+    };
+    syncRows.current = sync;
     const restart = () => {
       const current = ++epoch;
-      cancel(); observer?.disconnect(); shown.clear(); publish([]);
+      cancel(); observer?.disconnect(); observer = undefined; shown.clear(); observed.clear(); publish([]);
       if (!permitted()) return;
       observer = new IntersectionObserver(entries => {
         if (!alive || current !== epoch) return;
@@ -464,7 +563,7 @@ function useVisibleRows(box: RefObject<HTMLDivElement | null>, inner: RefObject<
         }
         schedule();
       }, { root, threshold: 0 });
-      for (const row of inner.current!.querySelectorAll<HTMLElement>("[data-mid]")) if (byID.has(row.dataset.mid || "")) observer.observe(row);
+      sync();
     };
     restart();
     window.addEventListener("focus", restart);
@@ -472,14 +571,16 @@ function useVisibleRows(box: RefObject<HTMLDivElement | null>, inner: RefObject<
     document.addEventListener("visibilitychange", restart);
     const off = store.host.platform === "android" ? store.host.android?.onVisibility(restart) : undefined;
     return () => {
-      alive = false; ++epoch; cancel(); observer?.disconnect(); shown.clear(); publish([]);
+      alive = false; ++epoch; cancel(); observer?.disconnect(); observer = undefined; shown.clear(); observed.clear(); publish([]);
       if (request.current === schedule) request.current = () => {};
+      if (syncRows.current === sync) syncRows.current = () => {};
       window.removeEventListener("focus", restart);
       window.removeEventListener("blur", restart);
       document.removeEventListener("visibilitychange", restart);
       off?.();
     };
-  }, [store, ctx.conv, messages, visit, first, through]);
+  }, [store, ctx.conv, messages, visit]);
+  useEffect(() => { syncRows.current(); }, [first, through]);
   useEffect(() => { request.current(); }, [reserve]);
   return request;
 }

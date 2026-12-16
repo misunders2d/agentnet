@@ -195,12 +195,17 @@ func queueRunningRequestEdit(tx *sql.Tx, in envelope.Inner, key string) error {
 	if editID == "" {
 		editID = in.ID
 	}
-	newest, _, err := currentRequestEdit(tx, parent)
+	newest, newestText, err := currentRequestEdit(tx, parent)
 	if err == sql.ErrNoRows || err == nil && newest != editID {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if changed, err := requestEditTextChanged(tx, parent, editID, newestText); err != nil {
+		return err
+	} else if !changed {
+		return nil
 	}
 	var duplicate bool
 	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM inbox WHERE sub=? AND ref_id=? AND ref_fp=? AND reply_to=?)`,

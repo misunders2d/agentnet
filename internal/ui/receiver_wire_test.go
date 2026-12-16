@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -55,6 +56,56 @@ func TestBrowserReceiverWireMatchesGo(t *testing.T) {
 	// already requires unique names. Check support rather than spelling.
 	if !caps.Reads(protocol.CapReplyReceiver) {
 		t.Fatalf("normal Engine must support reply receivers: %v", caps.Caps)
+	}
+	if err := caps.ValidateAdvertisement(); err != nil {
+		t.Fatalf("normal Engine advertisement invalid: %v (%v)", err, caps.Caps)
+	}
+	// Exact v0.11.30 (47f14172) reader semantics: old senders do not know ctl4,
+	// so the browser advertisement must keep explicit ctl3, typing1, agi1, and
+	// satisfy every v0.11.30 capability within MaxAdvertisedCaps / MaxCapsRecord.
+	v01130Reads := func(c protocol.CapsRecord, name string) bool {
+		return c.Has(name) ||
+			name == protocol.CapConversationResources && c.Has(protocol.CapTopicResources) ||
+			name == protocol.CapTopicStateSync && c.Has(protocol.CapTopicStateSyncV2) ||
+			name == protocol.CapReadSync && c.Has(protocol.CapReadSyncV2) ||
+			name == protocol.CapTopicContext && c.Has(protocol.CapGuestAgent) ||
+			name == protocol.CapRequestFollowup && c.Has(protocol.CapRequestSteer) ||
+			name == protocol.CapModelSync && c.Has(protocol.CapModelSyncV2) ||
+			name == protocol.CapReminderSync && (c.Has(protocol.CapReminderSyncV2) || c.Has(protocol.CapReminderSyncV3)) ||
+			name == protocol.CapReminderSyncV2 && c.Has(protocol.CapReminderSyncV3) ||
+			name == protocol.CapGroupInvitationControl && c.Has(protocol.CapGroupInvitationManage) ||
+			c.Has(protocol.CapRoom) && slices.Contains(protocol.RoomImplies, name)
+	}
+	if len(caps.Caps) > protocol.MaxAdvertisedCaps || len(setup["caps_json"].(string)) > protocol.MaxCapsRecord {
+		t.Fatalf("browser caps exceed wire bounds: count=%d bytes=%d", len(caps.Caps), len(setup["caps_json"].(string)))
+	}
+	if caps.Has(protocol.CapAgent) {
+		t.Fatal("browser must never advertise agent1")
+	}
+	if !caps.Has(protocol.CapControl) || !caps.Has(protocol.CapControlV2) || !caps.Has(protocol.CapTyping) || !caps.Has(protocol.CapAgentIdentity) {
+		t.Fatalf("browser must advertise ctl3, ctl4, typing1, and agi1: %v", caps.Caps)
+	}
+	for _, want := range []string{
+		protocol.CapMentionReaction, protocol.CapProactiveAgent, protocol.CapAgentOrganization,
+		protocol.CapConversationAudience, protocol.CapRootSync, protocol.CapControl,
+		protocol.CapDriveSpace, protocol.CapDirectTopicSync, protocol.CapEnv2,
+		protocol.CapRequestFollowup, protocol.CapRequestSteer, protocol.CapGroupInvitationControl,
+		protocol.CapGroupInvitationManage, protocol.CapTopicContext, protocol.CapGuestAgent,
+		protocol.CapHeadless, protocol.CapGroupHumanParticipation, protocol.CapModelSync,
+		protocol.CapModelSyncV2, protocol.CapNotify, protocol.CapTopicOrganization,
+		protocol.CapOwnSyncV2, protocol.CapOwnSyncV3, protocol.CapPerson,
+		protocol.CapReadSync, protocol.CapReadSyncV2, protocol.CapReminderSync,
+		protocol.CapReminderSyncV2, protocol.CapReminderSyncV3, protocol.CapConversationResources,
+		protocol.CapTopicResources, protocol.CapRoom, protocol.CapGroup, protocol.CapAgentIdentity,
+		protocol.CapSendGroup, protocol.CapTopicParticipation, protocol.CapTopicStateSync,
+		protocol.CapTopicStateSyncV2, protocol.CapSharedTopicTitle, protocol.CapTyping,
+	} {
+		if !v01130Reads(caps, want) {
+			t.Fatalf("v0.11.30 reader would treat browser as missing %s: %v", want, caps.Caps)
+		}
+	}
+	if !caps.Reads(protocol.CapControlV2) {
+		t.Fatalf("new reader must read browser ctl4: %v", caps.Caps)
 	}
 	alice, _ := identity.Generate()
 	bob, _ := identity.Generate()

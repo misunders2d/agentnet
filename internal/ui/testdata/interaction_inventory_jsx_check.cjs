@@ -39,7 +39,7 @@ async function main(){
    assert.deepEqual(ns.map(n=>n.opaqueSpreads),[1,1]);assert.deepEqual(attrs(ns[0]),[]);
    assert.deepEqual(attrs(ns[1]).map(a=>a.name),['onClick']);
   });
-  const root=path.resolve(__dirname,'../web/src/features'),real=['Conversation.tsx','Conversation.topics.tsx','Teams.tsx'].map(f=>path.join(root,f));
+  const root=path.resolve(__dirname,'../web/src/features'),real=['Conversation.tsx','Conversation.topics.tsx','InviteSheet.tsx','Message.tsx','Message.edit.tsx','Teams.tsx'].map(f=>path.join(root,f));
   const actual=await jsxSourceNodes(real);
   for(const [file,expected] of [
    ['Conversation.tsx',[
@@ -52,6 +52,25 @@ async function main(){
     ['<Button variant="act" type="submit" form="rename-topic"','Button',[]],
     ['<form id="rename-topic"','form',['onSubmit']],
     ['<input id="rename-topic-name"','input',['onChange']],
+    ['<Button size="sm" variant="outline" className="shrink-0" onClick={() => setResolveTarget({ id: single.id,','Button',['onClick']],
+    ['<Button size="sm" variant="outline" className="shrink-0" onClick={() => setOpen(true)}>','Button',['onClick']],
+    ['<PendingTopic open={open} onOpenChange={setOpen} topic={topic} items={items} view={view} history={view?.messages || []} title="Needs your attention"','PendingTopic',['onOpenChange','title']],
+    ['<Button size="sm" variant="outline" onClick={() => setResolveTarget({ id: item.id,','Button',['onClick']],
+   ]],
+   ['InviteSheet.tsx',[
+    ['<input type="radio" name="invite-scope" checked={guest || scope === "topic"}','input',['onChange']],
+    ['<input type="radio" name="invite-scope" checked={!guest && scope === "chat"}','input',['onChange']],
+   ]],
+   ['Message.tsx',[
+    ['<button type="button" className="inline-flex min-h-11 items-center gap-1 px-1 text-[14px] underline" onClick={() => setResolveVersion(messageVersion)}>Mark as handled','button',['onClick']],
+    ['<button type="button" className="inline-flex min-h-11 items-center font-semibold text-text-2 underline fine-only:min-h-8" onClick={() => setResolveVersion(messageVersion)}>Mark as handled','button',['onClick']],
+   ]],
+   ['Message.edit.tsx',[
+    ['<button type="button" data-edit-replace={idx}','button',['aria-label','title','onClick']],
+    ['<button type="button" data-edit-remove={idx}','button',['aria-label','title','onClick']],
+    ['<button type="button" data-edit-add-files','button',['aria-label','onClick']],
+    ['<input ref={addInput} type="file" multiple hidden data-edit-add-input','input',['aria-label','onChange']],
+    ['<input ref={replaceInput} type="file" hidden data-edit-replace-input','input',['aria-label','onChange']],
    ]],
    ['Teams.tsx',[
     ['<Button ref={searchToggle}','Button',['onClick']],

@@ -601,10 +601,13 @@ func (a *Agent) openHistoryContributionFile(m ConvMessage, index int) (io.ReadCl
 	if index < 0 || index >= len(m.Attachments) {
 		return nil, FileInfo{}, ErrNoMessage
 	}
-	if m.Dir == "out" && m.Via == "" {
+	f := m.Attachments[index]
+	if f.sourceSent || (f.sourceID == "" && m.Dir == "out" && m.Via == "") {
+		if f.sourceSent {
+			return a.openFileInfo(context.Background(), f)
+		}
 		return a.OpenSentAttachment(context.Background(), m.ID, index)
 	}
-	f := m.Attachments[index]
 	if strings.HasPrefix(f.BlobID, historyBlob) {
 		return nil, f, errNotKept
 	}

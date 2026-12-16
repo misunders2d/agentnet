@@ -330,7 +330,7 @@ func (a *Agent) spoolAndSealOne(c *outCopy, seal sealing, files []OutgoingFile) 
 	if seal.attention {
 		c.env, err = envelope.SealAttention(c.in, a.id.Sign, seal.recipient, seal.channel)
 	} else {
-		c.env, err = envelope.Seal(c.in, a.id.Sign, seal.recipient)
+		c.env, err = a.sealGroupEditCopy(&c.in, seal.recipient)
 	}
 	return err
 }
@@ -383,9 +383,15 @@ var errRetractedFiles = errors.New("its sender deleted this message: its files a
 // conversation's history is not fetched: it is named in the error with
 // how to request it, and the other files are still saved.
 func (a *Agent) Download(ctx context.Context, id, dir string, overwrite bool) ([]string, error) {
-	files, err := a.store.attachments(id)
+	files, hasFileRev, err := a.effectiveAttachmentsForMessage("in", id)
 	if err != nil {
 		return nil, err
+	}
+	if !hasFileRev {
+		files, err = a.store.attachments(id)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if len(files) == 0 {
 		var received, sent int

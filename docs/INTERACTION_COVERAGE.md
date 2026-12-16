@@ -1,5 +1,140 @@
 # Next-release interaction coverage and responsiveness
 
+## Review, history and direct topic Undo, December 16, 2026
+
+In the [Windows Firefox run](https://github.com/misunders2d/agentnet/actions/runs/49853643218),
+device Details took 4 ms, but opening Review took 1,799 ms and the history
+edit and reaction case took 1,667 ms. A [Firefox comparison](https://github.com/misunders2d/agentnet/actions/runs/49859500378)
+at 1440 × 960 measured Review at 19, 2,843 and 2,003 ms with the original
+font list. Generic monospace took 16, 22 and 18 ms. With the shipping
+document stylesheet as well, it took 17, 15 and 21 ms. The 12 history
+replays took 92–262 ms. The original history stall remains unexplained.
+
+The shared theme now uses the browser's monospace face for technical text.
+`TestNativeApprovalComicRendered` checks both the exact operation in Review
+and its computed font. The standalone timing page now loads Comic's
+document stylesheet as the skin loader does, including the bundled fonts.
+Android already injects the fixture into the running app.
+
+After Undo, the local response and closing sheet can precede the refreshed
+topic. The [delayed thread check](https://github.com/misunders2d/agentnet/actions/runs/49855755593)
+showed the original topic reappearing after the old completion check.
+Both direct move cases now require its current menu and original message
+to be visible and the destination message to be absent before the next
+click. Immediate feedback is still measured separately.
+
+The [rebuilt package on Windows](https://github.com/misunders2d/agentnet/actions/runs/49862282998)
+ran each Firefox case three times at each of 1440 × 960 and 390 × 844.
+Across those six runs, local feedback took 22–30 ms in Review, 4–6 ms
+in device Details and 93–180 ms for the history edit and reaction. The
+corresponding paint checks took 37–63, 30–47 and 138–210 ms. These are
+local observations, independent of delivery or approval.
+[Chromium on Linux and Windows](https://github.com/misunders2d/agentnet/actions/runs/49862224026)
+also passed the device and native approval regressions.
+
+All 24 Chromium and Firefox topic cases at 320 and 360 px passed both
+Undo paths. Across 48 Undo actions, local feedback took 0.6–3 ms and
+the fixture's confirmed result took 27.4–118 ms. The next menu opened
+on the exact source topic in all 24 cases.
+
+## Device key disclosure on Windows Firefox, December 16, 2026
+
+Opening **Details** on an incoming device request took 1,351 and 1,331 ms
+in two full Windows Firefox runs. The disclosure is local. It makes no API
+call and leaves the approval decision untouched.
+
+The [cold-start comparison](https://github.com/misunders2d/agentnet/actions/runs/49849904409)
+used Firefox 155 at 1440 × 960 with Comic's document stylesheet. With the
+named font list, three of four expansions took 1,303–1,447 ms. Using
+the browser's generic monospace face for the same fields took 4–5 ms in
+all four. The existing Details control, field sizes, wrapping and selection
+stay the same. The comparison isolates the font choice without identifying
+which browser operation blocked.
+
+On [eight fresh Firefox launches](https://github.com/misunders2d/agentnet/actions/runs/49852124972)
+with the rebuilt Comic package from `24c598be` and the original timing
+fixture, `devices.details` showed the expanded state in 3–5 ms. The
+two-frame check took 30–61 ms from input. These times exclude browser
+startup. `TestDevicesHistoryDetailsRendered` also checks selectable
+monospace keys and history counts at 390 and 1280 px in Chromium.
+
+## MEL-931: Mousewheel scrolling stalls when Comic reveals earlier messages on Linux WebKitGTK — unreleased (next after `v0.11.30`), December 16, 2026
+
+Owner report (`MEL-931`): mousewheel scrolling stalled briefly on Linux WebKitGTK whenever Comic revealed an older history batch (`24 → 104 → 184 → 257`), alongside a separate unconfirmed report of tens-of-seconds freezes.
+
+Counterpart and reuse:
+- Reuses the already inspected **Telegram Desktop** `5ff61571` (`Telegram/SourceFiles/history/history_widget.cpp`: lines 229–231, 5098, 5410 `preloadHistoryByScroll`) and **Telegram Android** `3de37c8c` (`ui/ChatActivity.java`: lines 3135–3137, 13926–13928) pattern already recorded below (lines 2492–2501): preload older history *before* the reader reaches the top edge, in bounded steps rather than waiting until `scrollTop < 80` and mounting a large synchronous batch at the top wall.
+- Adaptation to Comic's in-memory timeline (`Conversation.timeline.tsx`, no backend pagination / `MEL-646` rewrite):
+  - An upward scroll loads about 2.5 viewports of history, between 8 and 16 groups per batch. The **Earlier messages** button and keyboard still load 80. Preloading starts within 75% of a viewport of the top edge, clamped to 80–480 px. Direct jumps and focus retain the 80 px trigger.
+  - WebKit sometimes returns the old offset immediately after an anchor adjustment. Keep the intended offset until the jump lands or two animation frames pass. This avoids loading a second batch for the same wheel movement. Explicit navigation clears the guard.
+  - `useVisibleRows` retains one persistent `IntersectionObserver` across `first`/`through` window changes and observes only newly mounted rows instead of disconnecting, emitting `publish([])`, and re-observing every mounted row on each prepend.
+  - `FileChip` (`Message.files.tsx`) mounts its preview `<Sheet>` lazily on first open (matching `Message.tsx` sheets) rather than mounting a closed dialog per attachment row; `referenceParent` and `adjacentMessage` (`Message.model.ts`, `Message.tsx`) use the existing `WeakMap` `msgIndex(all)` in `O(1)` instead of `O(N)` scans per mounted row.
+
+| Control or state | Immediate local feedback | Confirmed / failed | Check |
+| --- | --- | --- | --- |
+| Sustained mousewheel scroll across earlier-message prepends (Linux WebKitGTK 2.54.3, 1428×867, 257 synthetic rows, 37 attachment placeholders, formatted replies, rail visible; plus isolated WebKitGTK 2.50.4 with packaged libs, `v0.11.30` vs `05650e95`) | Preloads 16-group steps ahead of the top edge without hitting `scrollTop = 0`; WebKitGTK 2.54.3 median longest frame gap dropped from **83 ms** (max **110 ms**, with `scrollTop = 0` double-prepends on baseline `47f14172`) to **36 ms** median (**26–76 ms**, in-page control **28 ms** median / **31 ms** max across 3 cold windows, 9 boundaries). Isolated WebKitGTK 2.50.4 with packaged libs (synthetic 257 rows, 37 placeholders at 1428×867, 9 boundaries across 3 windows per build): max frame gap at boundary median **117 → 37 ms**, max **205 → 72 ms**; candidate media + 200 ms sync (1 window): **29 ms** median / **56 ms** max | Anchor drift **0.5–0.75 px** (`< 2 px`); all **257/257** unique rows reachable down to `#1` with zero gaps, duplicates, or page errors; negative control against `v0.11.30` bundle fails cleanly (`80`-row prepend, `192 ms` median / `195 ms` max). Google Colab Chromium `TestReadScrollRendered`: **257/257** unique rows, drift **0.5 px**, boundary max frame gaps **33.4 / 33.4 / 16.8 ms**, in-page control **157 ms** | `scripts/test-desktop-wheel-scroll.py` (`--from-source --windows 3`), `TestReadScrollRendered` (local Chromium 1428×867: `16.8 ms` max gap, `0.28 px` anchor drift; Colab Chromium: `33.4 / 33.4 / 16.8 ms`, `0.5 px` drift, `157 ms` in-page control; wired into `.github/workflows/go.yml` `native-rendered` step 2 of 2) |
+| In-page controls during/after sustained wheel scrolling (composer input, Latest button, Earlier focus/Enter) | Composer input responds in **13–21 ms** and **Latest** in **48–92 ms** (WebKitGTK); in-page button responds in **75 ms** (local Chromium) and **157 ms** (Colab Chromium) | No unintended sends (`mutatingCalls: 0`); keyboard `Earlier messages` focus/Enter contract preserved (`v32-attention` desktop 1280 px and phone 390 px) | `scripts/test-desktop-wheel-scroll.py`, `TestReadScrollRendered`, `TestTimelineNavigationRendered`, `group_guest_controls_rendered.cjs` (`AGENTNET_ATTENTION_LABELS=1`), `TestUIResponsivenessRendered` (`history`) |
+| Persistent visibility observer across prepends | Existing `IntersectionObserver` reused; only newly mounted rows observed; no transient `publish([])` clear | Unchanged read/visibility semantics and epoch/visit fencing | `visible_rows_check.mjs`, `TestReadScrollRendered`, `TestChatEntryCachedRendered` |
+
+The earlier measurements above used fixed batches of 16. The adaptive implementation in
+`7c9d0266` used the shipping Comic bundle and the packaged WebKitGTK 2.50.4 libraries.
+Across three cold windows, nine boundary gaps ranged from 21 to 32 ms with a median
+of 24 ms. With PNGs and sync every 200 ms, the three gaps were 28, 27 and 31 ms.
+Every window reached all 257 unique rows with zero anchor drift, page errors or writes.
+An earlier run of the same bundle during CPU contention reached **187 ms** and failed
+the unchanged frame-gap check. The timings depend on machine load.
+
+On the same revision, Colab Chromium reached 257 of 257 unique rows. The
+three longest frame gaps at the load boundaries were 50, 50.1 and 50 ms,
+with 0.3125 px of anchor drift. The in-page control responded in 145 ms.
+
+Investigation of the separate report of freezes lasting tens of seconds
+- Baseline `v0.11.30` phase profiling on 80-row prepends measured **40–63 ms** React render+commit + **44–77 ms** WebKitGTK synchronous layout (`getBoundingClientRect`) + **5–9 ms** `scrollTop` write = **96–153 ms** total (explaining the short hitch only, not a tens-of-seconds freeze).
+- Isolated WebKitGTK 2.54.3 stress checks across **input, frames, mount, media, and sync** — 37 real synthetic 800×600 PNG decodes (`maxFrameGap` 196 ms baseline → **36–71 ms** candidate), concurrent 200 ms SSE `change` pushes (`139` API calls, `26` pushes; **36–71 ms** candidate), and 1,200 rows + real PNGs + 200 ms sync (baseline `maxFrameGap` 77–102 ms) — and isolated WebKitGTK 2.50.4 (packaged libs, candidate media + 200 ms sync, 1 window: **29 ms** median / **56 ms** max) produced **no multi-second or tens-of-seconds freeze**.
+- A separate timestamped run used the packaged Linux Tauri shell (`agentnet-app`, WebKitGTK 2.50.4, GTK 3.24.33) on a private 1428×867 Wayland display. The shell loaded Comic from the release and candidate source builds through a synthetic loopback sidecar. Each of four sustained runs lasted about 22 seconds with 640 native wheel events, 111 SSE refreshes and 19–21 decoded 800×600 PNGs. All reached 257 unique rows with zero page errors or mutations. The trace included native dispatch, JavaScript receipt, frame gaps, DOM mounts, media loads, HTTP requests and GTK heartbeats.
+- With the release first, the longest frame gaps were 242 ms on `v0.11.30` and 205 ms on the candidate during host contention. In reverse order under normal load they were 75 ms on the candidate and 228 ms on the release. In the latter short replay, gaps at three boundaries were 30/33/36 ms on the candidate and 114/110/106 ms on the release.
+- All four sustained runs stayed under a second. **The longer freeze remains unconfirmed.** The isolated setup leaves production daemon contention, video poster decoding, real GPU and fractional scaling behavior untested. The next useful evidence is a timestamped trace during an affected live session. These measurements cover Linux Comic only.
+
+## MEL-930: Topic Needs-you badge, TopicNeedsBar, and exact Mark-as-handled resolution — unreleased (next after `v0.11.30`), December 16, 2026
+
+Owner report (`MEL-930`): a topic chip/drawer showed a `Needs you` badge from an older `needs_human` request even after newer requests were answered, without showing which exact request needed attention or letting the user resolve it cleanly without rerunning.
+
+Counterpart and reuse:
+- Reuses the already inspected **Telegram Web A** `f67a408` ([`src/global/actions/api/reactions.ts:234–272`](https://github.com/Ajaxy/telegram-tt/blob/f67a40879a7d78c2683ec5a296cf55bc22417d56/src/global/actions/api/reactions.ts#L234-L272)) immediate local state projection and failure rollback precedent (`internal/ui/web/src/dismiss-projection.ts` + `Store.run`), rather than adding a separate decision architecture.
+- Reuses AgentNet's existing `TopicMark`, `PendingTopic` (`Sheet`), and `ConfirmSheet` components (`Conversation.topics.tsx`, `PersonTopics.tsx`, `Message.tsx`, `Approvals.sheets.tsx`) and the existing `POST /api/act` (`do: "resolve"`) action.
+
+| Control or state | Immediate local feedback | Confirmed / failed | Check |
+| --- | --- | --- | --- |
+| Selected topic chip & Main chip `TopicMark` (`Needs you` badge), **All topics** hidden-needs badge, and **All topics** drawer badge (`PersonTopics`, `TopicBar`, `AllTopics`) | Selected chip, `TopicNeedsBar`, and **All topics** drawer stay consistent; resolving the last local `needs_human` item clears the `Needs you` badge immediately on chip, bar, and drawer while `/api/act` is held (`< 1000 ms` asserted in rendered test) | Backend failure rolls back cleanly and restores the `Needs you` badge and action button; remaining genuine `needs_human` items keep the badge | `TestMEL930NeedsYouRendered` (Colab Chromium at `eb919501`, widths `1440` and `390`), `TestMEL930NeedsYouModel`, `TestInteractionInventory` |
+| `TopicNeedsBar` (`data-part="topic-needs-bar"`): **Review item** / **Review items (N)** and single-item **Mark as handled** | Shows exact reason for a single local decision or count for multiple local decisions (excluding ordinary running/answered requests); **Review item(s)** opens `PendingTopic` ("Needs your attention"); single-item **Mark as handled** opens `ConfirmSheet` | Resolving one of two `needs_human` items updates the bar to the remaining item's exact reason and actions; switching topics closes any pending `ConfirmSheet` without carrying it across topics | `TestMEL930NeedsYouRendered`, `TestMEL930NeedsYouModel`, `TestInteractionInventory` (`interaction_inventory_jsx_check.cjs`) |
+| `PendingTopic` sheet (**Needs your attention** and **Show pending requests (N)**): item open button and per-item **Mark as handled** | **Needs your attention** lists only exact local decision items with their reasons (excluding running and answered requests); **Show pending requests (N)** retains all pending requests including running ones; per-item **Mark as handled** opens `ConfirmSheet` and shows `"Marking as handled…"` while pending | Only `do: "resolve"` is sent (never reruns); linked-device resolve and completion survive restart without resurrecting cleared attention | `TestMEL930NeedsYouRendered`, `TestMEL930NeedsYouModel`, `TestMEL930LinkedDeviceResolveAndCompletionAcrossRestart`, `TestInteractionInventory` |
+| Inline message **Mark as handled** (`AgentNeedsHumanTurn`, `Under` in `Message.tsx`) and `ConfirmSheet` (**Mark as handled?**) | Opens `ConfirmSheet` with accurate wording ("No reply is sent and the request is not run again…"); confirming projects `"Marking as handled…"` and clears local topic badges immediately before backend settlement | Failure restores the inline button and topic badges; stale version/topic changes close the dialog | `TestMEL930NeedsYouRendered`, `TestMEL930NeedsYouModel`, `TestInteractionInventory` (`interaction_inventory_jsx_check.cjs`) |
+
+Verification and limits:
+- At `98f46a84`, Colab Chromium passed `TestMEL930NeedsYouRendered` on Comic and Office at 1440×960 and 390×960. Opening All topics took 114–184 ms and opening Needs you took 70–110 ms. With the response held, the first local dismissal took 64–125 ms, the dismissal before a simulated failure took 77–129 ms and the last dismissal took 68–72 ms. Failure restored the right item. The single remaining reason and both actions fit the phone viewport. A newer synchronized state superseded the local change. These are input-to-visible timings, excluding the held response. `TestMEL930LinkedDeviceResolveAndCompletionAcrossRestart` passed on the Go client at `989ce0b8`.
+- `TestMEL930NeedsYouRendered` is wired into `.github/workflows/go.yml` (`native-rendered` step 1 of 2, Linux/macOS/Windows).
+- Colab repeated the check at `7c9d0266`. The 28 measurements across Comic and Office at 1440 and 390 px ranged from 65 to 228 ms.
+- This run covers the two built-in skins in Chromium. Standalone skins, native WebViews, 10× history and live sync contention need separate evidence.
+
+## MEL-938: Invite sheet conversation/topic title parity and deferred file-sharing prompt — unreleased (next after `v0.11.30`), December 16, 2026
+
+Owner report (`MEL-938`): in multi-root person DMs, `InviteSheet` could show mismatched root/topic names relative to `PersonTopics` and showed the `"Also share"` file warning before a recipient and route were chosen.
+
+Counterpart and reuse:
+- Reuses `personTopicEntries` and `personRoots` (`internal/ui/skins/shared/person-topics.mjs`) and `PersonTopics` root/topic title rules (`internal/ui/web/src/features/InviteSheet.scope.ts`) plus the existing `InviteSheet` radio group, candidate picker, attachment checkbox, and submission endpoint, keeping the bound `conv` and `topic` target unchanged.
+
+| Control or state | Immediate local feedback | Confirmed / failed | Check |
+| --- | --- | --- | --- |
+| Scope radio **Only this topic: `<topicName>`** (`InviteSheet.tsx`) | Displays the renamed Main title or secondary DM root title matching `PersonTopics` / `personTopicEntries`, selected by default | Submits the exact bound `conv` with `topic: ""` for root scope (including secondary DM roots) | `TestMEL938InviteRendered` (Colab Chromium at `eb919501`, widths `1440` and `390`), `TestMEL938InviteScopeModel`, `TestInteractionInventory` (`interaction_inventory_jsx_check.cjs`) |
+| Scope radio **Whole conversation** / **Whole chat** (`InviteSheet.tsx`) | Updates scope selection immediately; multi-root person DMs show **Whole conversation** wording naming the active conversation and clarifying it excludes other conversations with that peer | Submits the exact bound `conv` (preserving secondary root) with `topic` omitted and full conversation `share` ids | `TestMEL938InviteRendered`, `TestMEL938InviteScopeModel`, `TestInteractionInventory` (`interaction_inventory_jsx_check.cjs`) |
+| **Also share** checkbox and file-sharing warning (`tick “Also share” above`) | Hidden until both a recipient candidate and route are selected; once shown for messages with attachments, keeps submit disabled until ticked, then clears warning immediately on tick | Submits selected `share` ids on confirm | `TestMEL938InviteRendered`, `TestMEL938InviteScopeModel` |
+
+Verification and limits:
+- At `98f46a84`, Colab Chromium passed `TestMEL938InviteScopeModel` and `TestMEL938InviteRendered` with the Comic and Office fixtures at 1440×960 and 390×960. Renamed Main opened in 70–85 ms. Scope changes took 40–54 ms, route selection 64–130 ms and file consent changes 57–342 ms. The local pending state appeared in 73–136 ms with submission held. The fixture also verified failure, retry, stale completion isolation and the exact submitted conversation and topic. These timings exclude server confirmation.
+- `TestMEL938InviteRendered` is wired into `.github/workflows/go.yml` (`native-rendered` step 2 of 2, Linux/macOS/Windows).
+- Colab repeated the check at `7c9d0266`. The 36 measurements across Comic and Office at 1440 and 390 px ranged from 38 to 349 ms.
+- This run covers the two built-in skins in Chromium. Standalone skins, native WebViews, 10× history and live sync contention need separate evidence.
+
 ## Swift send, local photo thumbnails, early edit/delete/reply, silent catch-up alerts and MEL-912/924/925/926 — unreleased (`v0.11.28`), December 12, 2026
 
 Owner requests (December 11–12, 2026): make sending messages and photos feel as swift as Telegram, allow editing/deleting/replying immediately without waiting for send completion, stop offline catch-up notification ding bursts (Bug C), deduplicate read-status failure toasts (Bug B), preserve denied tool summaries under `needs_human` safely (Bug A), and include open Linear polish (`MEL-912`, `MEL-924`, `MEL-925`, `MEL-926`).
@@ -6521,3 +6656,53 @@ starts a new grant and clears it (`go test ./internal/hub -run 'TestDrive|TestSt
 The rendered card tests use synthetic Chromium hosts; the installed desktop,
 Android WebView and browser builds were not clicked through in this change.
 
+## Edit attached files and images on sent messages (MEL-913)
+
+Counterpart and reuse: reuses the inspected Telegram Desktop (`5ff61571`,
+`send_files_box.cpp` / edit-media attachment replacement and caption-optional
+file editing), Telegram Web A (`f67a408`, immediate optimistic edit projection
+with authoritative reconciliation and failure restore), and Slack message-edit
+flows. Extends existing `MessageChange` / `EditBox` / `MessageFiles` and
+immutable signed `SubRevision` envelopes (`ctl4` / `CapControlV2`, implying
+`ctl3`) rather than introducing a parallel edit architecture.
+
+| Control | Behavior | Evidence |
+|---|---|---|
+| `message.edit-attachments-list` | Editing an own sent message shows existing images (thumbnails) and files inside the inline editor without horizontal overflow | `TestEditAttachmentsRendered` (Comic + Office, `1440x900` and `390x900`) |
+| `message.edit-attachment-remove` | Per-item Remove removes that slot immediately in the editor; removing the last file on a textless message disables Save | `TestEditAttachmentsRendered` (`data-edit-remove`), `TestReviseFilesLifecycleDMAndLinkedDevice` |
+| `message.edit-attachment-replace` | Replace swaps one file in place. The preview key includes the winning revision IDs, so equal counters, names and sizes can still show different bytes. | `TestEditAttachmentsRendered` (`data-edit-replace`), `TestReviseFilesLifecycleDMAndLinkedDevice`, `TestBrowserEngineEditAttachments` |
+| `message.edit-attachment-add` | Add files (and paste/drop) appends one or multiple files while enforcing host count/size limits | `TestEditAttachmentsRendered` (`data-edit-add-input`), `TestReviseFilesLifecycleDMAndLinkedDevice` |
+| `message.edit-save-files` | File-only, caption and combined edits show pending state immediately. The message keeps its ID, topic and reply. Current recipients and linked devices apply matching revisions when authorized. | `TestEditAttachmentsRendered`, `TestReviseFiles*`, `TestBrowserEngineEditAttachments`, `TestLocalChangesRendered` |
+| `message.edit-cancel` | Cancel discards unsaved text and attachment changes with zero writes and leaves the original message intact | `TestEditAttachmentsRendered` |
+| `message.edit-retry-retained` | Held backend failure restores original text and attachments, discards staged upload IDs, retains both edited text and edited attachments on **Edit again**, and confirms on retry | `TestEditAttachmentsRendered` |
+
+Colab Chromium at `97fa5200` exercised Comic and Office at 1440×900 and
+390×900. Local file changes appeared in 66–125 ms and clearing a caption
+took 64–107 ms. A failed replacement preserved the draft for retry.
+A newer remote revision prompted the user to reload before saving.
+The tests checked same-name and same-size replacements, queued sends,
+caption-only changes and cancellation. These timings measure local
+feedback with a synthetic host. They exclude network confirmation.
+
+Colab repeated the checks at `f8386720`. Local file changes took 89 and 82 ms
+in Comic and 138 and 81 ms in Office at desktop and phone widths respectively.
+Caption clears took 87 and 99 ms in Comic and 141 and 60 ms in Office.
+The tests also replaced a file with different bytes at the same revision
+counter, filename and size. The preview refreshed and the open editor
+refused the stale save. Both the browser and the native HTTP host checked
+the original revision key before accepting a replacement.
+
+The IndexedDB subtest reopened the sender and receiver databases, checked
+the decrypted bytes and rejected seven competing edits or deletions.
+The rejected attempts changed no stores and posted no files. The separate
+native HTTP tests used two clients and exercised staging, editing, download,
+failure cleanup and retry. `TestBuiltinSkinServedBytesMatchBuild` verified
+the served bytes of both shipping skins. Physical devices and standalone
+gallery skins require their own runs.
+
+The first rendered check for partial delivery failed because the editor
+replaced the host's warning with “Edited”. The editor now shows the returned
+note using the existing notification component. `TestEditAttachmentsRendered`
+checks that the warning stays visible after the saved message refreshes.
+Local Chromium passed on Comic and Office at 1440×900 and 390×900. File
+changes appeared in 42–55 ms and clearing a caption took 37–61 ms.

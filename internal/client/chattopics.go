@@ -345,10 +345,10 @@ func summarizeChatTopicView(conv string, msgs []ConvMessage, locals map[string]t
 				t.Conclusion = BodyPreview(m.Body)
 				t.ConcludedBy = m.From
 			}
-			if m.Job == stateRunning {
+			if !m.Deleted && m.Job == stateRunning {
 				t.Running++
 			}
-			if m.Job == stateHeld || m.Job == stateNeedHuman {
+			if !m.Deleted && (m.Job == stateHeld || m.Job == stateNeedHuman) {
 				t.Review++
 			}
 		}

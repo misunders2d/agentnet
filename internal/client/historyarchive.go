@@ -275,36 +275,56 @@ func (a *Agent) archivePack(ctx context.Context) error {
 // A staged child is already exact signed ciphertext, committed with its
 // source cursor. A crash before packing discovers it here; no source is lost.
 func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight int) (err error) {
-	rows, err := a.store.db.Query(`SELECT o.envelope,o.recipient_fp,coalesce(o.conv,''),coalesce(o.sub,''),coalesce(o.body,''),coalesce(m.required_cap,o.required_cap,''),(o.mention_cap OR coalesce(m.mention_cap,0)),(o.organization_cap OR coalesce(m.organization_cap,0)),(o.shared_title_cap OR coalesce(m.shared_title_cap,0)),(o.resources_cap OR coalesce(m.resources_cap,0)),(o.topic_resources_cap OR coalesce(m.topic_resources_cap,0)) FROM outbox o LEFT JOIN history_archive_entries e ON e.child=o.id LEFT JOIN outbox m ON m.id=e.manifest WHERE o.state=? AND o.recipient=? AND o.recipient_fp=? AND (e.child IS NULL OR m.state IN ('expired','failed','not_delivered')) ORDER BY o.rowid LIMIT ?`, archiveStaged, address, fp, protocol.MaxHistoryArchiveEntries)
+	rows, err := a.store.db.Query(`SELECT o.envelope,o.recipient_fp,coalesce(o.conv,''),coalesce(o.sub,''),coalesce(o.body,''),coalesce(o.required_cap,''),coalesce(m.required_cap,''),(o.mention_cap OR coalesce(m.mention_cap,0)),(o.organization_cap OR coalesce(m.organization_cap,0)),(o.shared_title_cap OR coalesce(m.shared_title_cap,0)),(o.resources_cap OR coalesce(m.resources_cap,0)),(o.topic_resources_cap OR coalesce(m.topic_resources_cap,0)),(o.revision_files_cap OR (coalesce(o.body,'')='' AND coalesce(m.revision_files_cap,0))) FROM outbox o LEFT JOIN history_archive_entries e ON e.child=o.id LEFT JOIN outbox m ON m.id=e.manifest WHERE o.state=? AND o.recipient=? AND o.recipient_fp=? AND (e.child IS NULL OR m.state IN ('expired','failed','not_delivered')) ORDER BY o.rowid LIMIT ?`, archiveStaged, address, fp, protocol.MaxHistoryArchiveEntries)
 	if err != nil {
 		return err
 	}
 	type selected struct {
-		sharedTitle, resources bool
-		topicResources         bool
-		env                    envelope.Envelope
-		fp                     string
-		proactive, snapshot    bool
-		conversationAudience   bool
-		steer                  bool
-		guestAgent             bool
-		mention, organization  bool
+		sharedTitle, resources        bool
+		topicResources, revisionFiles bool
+		env                           envelope.Envelope
+		fp                            string
+		proactive, snapshot           bool
+		conversationAudience          bool
+		steer                         bool
+		guestAgent                    bool
+		mention, organization         bool
 	}
 	var selectedRows []selected
 	for rows.Next() {
-		var raw, conv, sub, body, priorRequired string
+		var raw, conv, sub, body, childRequired, manifestRequired string
 		var r selected
-		if err = rows.Scan(&raw, &r.fp, &conv, &sub, &body, &priorRequired, &r.mention, &r.organization, &r.sharedTitle, &r.resources, &r.topicResources); err != nil {
+		if err = rows.Scan(&raw, &r.fp, &conv, &sub, &body, &childRequired, &manifestRequired, &r.mention, &r.organization, &r.sharedTitle, &r.resources, &r.topicResources, &r.revisionFiles); err != nil {
 			break
 		}
 		if err = json.Unmarshal([]byte(raw), &r.env); err != nil {
 			break
 		}
-		// Repacking retained ciphertext inherits its original requirement,
-		// even when a later local erase removed the plaintext classification.
-		priorRequired, r.conversationAudience = splitConversationAudienceRequirement(priorRequired)
-		priorRequired, r.steer = splitSteerRequirement(priorRequired)
-		priorRequired, r.guestAgent = splitGuestAgentRequirement(priorRequired)
+		// Repacking retained ciphertext inherits both the child's own stored
+		// requirements and any expired/failed manifest's requirements, even
+		// when a later local erase removed the plaintext classification.
+		for idx, prior := range []string{childRequired, manifestRequired} {
+			if prior == "" {
+				continue
+			}
+			var ca, st, ga bool
+			prior, ca = splitConversationAudienceRequirement(prior)
+			prior, st = splitSteerRequirement(prior)
+			prior, ga = splitGuestAgentRequirement(prior)
+			r.conversationAudience = r.conversationAudience || ca
+			r.steer = r.steer || st
+			r.guestAgent = r.guestAgent || ga
+			if prior == protocol.CapProactiveAgent || prior == topicContextArchiveProactive {
+				r.proactive = true
+			}
+			if prior == protocol.CapTopicContext || prior == topicContextArchiveProactive {
+				r.snapshot = true
+			}
+			if prior == protocol.CapControlV2 && (idx == 0 || body == "") {
+				r.revisionFiles = true
+			}
+		}
+		r.revisionFiles = r.revisionFiles || copyRevisionFilesNeedsV2(sub, body)
 		metadataGuest, ge := guestAgentCopy(nil, conv, "", sub, body, "")
 		if ge != nil {
 			err = ge
@@ -318,8 +338,6 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 		}
 		r.steer = r.steer || followup != nil && followup.Attempt > 0
 		r.conversationAudience = r.conversationAudience || conversationAudienceCopy(sub, body, "")
-		r.proactive = priorRequired == protocol.CapProactiveAgent || priorRequired == topicContextArchiveProactive
-		r.snapshot = priorRequired == protocol.CapTopicContext || priorRequired == topicContextArchiveProactive
 		if !r.snapshot {
 			r.snapshot, err = snapshotCopy(nil, conv, "", sub, body, "")
 			if err != nil {
@@ -370,6 +388,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 		return err
 	}
 	chunk := envelope.HistoryArchiveChunk{V: envelope.HistoryArchiveChunkVersion}
+	packed := make([]selected, 0, len(selectedRows))
 	full := len(selectedRows) == protocol.MaxHistoryArchiveEntries
 	required := protocol.CapHistoryArchive
 	snapshotExtension := false
@@ -378,7 +397,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 	guestAgentExtension := false
 	chunkBytes := len(`{"v":2,"entries":[]}`)
 	mentionExtension, organizationExtension := false, false
-	sharedTitleExtension, resourcesExtension, topicResourcesExtension := false, false, false
+	sharedTitleExtension, resourcesExtension, topicResourcesExtension, revisionFilesExtension := false, false, false, false
 	for _, r := range selectedRows {
 		if r.env.To != dev.Address || r.fp != dev.Fingerprint() {
 			break
@@ -411,6 +430,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 		}
 		chunkBytes += n
 		chunk.Entries = append(chunk.Entries, entry)
+		packed = append(packed, r)
 		steerExtension = steerExtension || r.steer
 		guestAgentExtension = guestAgentExtension || r.guestAgent
 		mentionExtension = mentionExtension || r.mention
@@ -418,6 +438,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 		sharedTitleExtension = sharedTitleExtension || r.sharedTitle
 		resourcesExtension = resourcesExtension || r.resources
 		topicResourcesExtension = topicResourcesExtension || r.topicResources
+		revisionFilesExtension = revisionFilesExtension || r.revisionFiles
 		snapshotExtension = snapshotExtension || r.snapshot
 		conversationAudienceExtension = conversationAudienceExtension || r.conversationAudience
 		if r.proactive {
@@ -494,7 +515,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 			return errors.New("archive staged ciphertext changed")
 		}
 	}
-	if err = insertCopies(tx, []outCopy{{env: env, in: in, state: archiveUploading, required: required, recipientFP: dev.Fingerprint(), mentionCap: mentionExtension, organizationCap: organizationExtension, sharedTitleCap: sharedTitleExtension, resourcesCap: resourcesExtension, topicResourcesCap: topicResourcesExtension}}); err != nil {
+	if err = insertCopies(tx, []outCopy{{env: env, in: in, state: archiveUploading, required: required, recipientFP: dev.Fingerprint(), mentionCap: mentionExtension, organizationCap: organizationExtension, sharedTitleCap: sharedTitleExtension, resourcesCap: resourcesExtension, topicResourcesCap: topicResourcesExtension, revisionFilesCap: revisionFilesExtension}}); err != nil {
 		return err
 	}
 	// This descriptor is deliberately rootless. Existing copy insertion stores
@@ -508,9 +529,14 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 	if _, err = tx.Exec(`INSERT INTO uploads(blob_id,message_id,state) VALUES(?,?,?)`, att.Blob.ID, env.ID, protocol.BlobUploading); err != nil {
 		return err
 	}
-	for _, entry := range chunk.Entries {
+	for i, entry := range chunk.Entries {
 		if _, err = tx.Exec(`INSERT INTO history_archive_entries(child,manifest) VALUES(?,?) ON CONFLICT(child) DO UPDATE SET manifest=excluded.manifest`, entry.Envelope.ID, env.ID); err != nil {
 			return err
+		}
+		if packed[i].revisionFiles {
+			if _, err = tx.Exec(`UPDATE outbox SET revision_files_cap=1 WHERE id=? AND revision_files_cap=0`, entry.Envelope.ID); err != nil {
+				return err
+			}
 		}
 	}
 	if err = a.store.done(tx.Commit()); err != nil {

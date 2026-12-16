@@ -1,4 +1,55 @@
 import * as wire from '../static/wire.mjs';
+
+async function longTopicReferences(w,check,conv,author,explicit) {
+ const ops=[];
+ const insert=(fields={})=>{
+  const id=wire.newID(), row={id,lid:id,conv,fp:author,kind:'message',...fields};
+  ops.push({s:'inbox',k:id,v:row});
+  return row;
+ };
+ const extend=root=>{
+  let parent=root;
+  for(let i=0;i<321;i++)parent=insert({reply_to:parent}).lid;
+  return parent;
+ };
+ // Seed accepted rows in one write. The signed ingress fixture exercises
+ // admission itself, while these rows exercise exact ancestry after admission.
+ const main=extend(insert().lid), topic=extend(explicit.lid);
+ const promotedRoot=insert().lid;
+ insert({topic:promotedRoot,topic_event:{action:'create'}});
+ const promoted=extend(promotedRoot);
+ const missing=insert({reply_to:wire.newID()});
+ const keyless=insert({reply_to:insert({fp:'',topic:explicit.topic}).lid});
+ const invalid=insert({reply_to:insert({topic:'invalid-topic'}).lid});
+ const ambiguousLID=wire.newID();
+ insert({lid:ambiguousLID,topic:explicit.topic});
+ insert({lid:ambiguousLID,topic:wire.newID()});
+ const ambiguous=insert({reply_to:ambiguousLID});
+ const sharedLID=wire.newID();
+ insert({lid:sharedLID,topic:explicit.topic});
+ insert({lid:sharedLID,fp:w.e.fp});
+ const cycle=wire.newID(), next=insert({reply_to:cycle});
+ insert({lid:cycle,reply_to:next.lid});
+ const cyclic=insert({reply_to:cycle});
+ const exact=insert({fp:w.e.fp,topic:explicit.topic});
+ const bridge=insert({reply_to:exact.id});
+ insert({lid:exact.id,reply_to:bridge.lid});
+ await w.st.write(ops);
+
+ const checks=[];
+ for(const [label,ref,expected] of [['Main',main,''],['explicit',topic,explicit.topic],['promoted',promoted,promotedRoot]]) {
+  check(await w.e.topicReference(conv,ref,author,checks)===expected,'321 verified reply links inherit '+label);
+ }
+ check(await w.e.topicReference(conv,bridge.lid,author,checks)===explicit.topic,'parent exact ID wins over a competing logical ID');
+ check(await w.e.topicReference(conv,sharedLID,author,checks)===explicit.topic&&await w.e.topicReference(conv,sharedLID,w.e.fp,checks)==='','first author disambiguates a shared logical ID');
+ for(const [label,ref] of [['missing parent',missing.lid],['keyless parent',keyless.lid],['invalid topic',invalid.lid],['ambiguous parent',ambiguous.lid],['cycle',cyclic.lid],['author-selected cycle',exact.id]]) {
+  let reason;
+  try {await w.e.topicReference(conv,ref,author,checks);} catch(e) {reason=e.reason;}
+  check(reason==='proof_pending',label+' fails closed on the captured snapshot');
+ }
+ check(await w.e.topicReference(conv,exact.id,w.e.fp,checks)===explicit.topic,'a failed author-selected walk does not change exact lookup');
+}
+
 export async function participationTopics({world,check,c,root,conv,keys,address,pub,alicePub,aliceKeys,v}) {
  const w=await world();
  try {
@@ -59,5 +110,6 @@ export async function participationTopics({world,check,c,root,conv,keys,address,
   const altered=await send({pid:selectedInvite.pid,sub:'excerpt',replica:true,body:wire.historyJSON({...selectedSnapshot,body:'forged unreviewed text'})});
   check(!await w.st.get('inbox',altered.id)&&(await w.st.get('held',altered.id))?.reason==='invalid','group receiver rejects substituted snapshot');
   let cross=false;try{await w.e.checkParticipationTopic(destination,{conv,ref:{id:source.lid,fingerprint:aliceFP}});}catch{cross=true;}check(cross,'new disclosure does not widen ongoing Main reference scope');
+  await longTopicReferences(w,check,conv,aliceFP,original);
  } finally {await w.close();}
 }

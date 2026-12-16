@@ -217,6 +217,28 @@ func TestFreshSchemaNeverServesAnotherSchemasImage(t *testing.T) {
 	}
 }
 
+func TestOpenAcquiresUpgradeLockBeforeCreatingDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "locked.db")
+	lock := path + ".upgrade.lock"
+	// macOS can lock an open directory. Point the lock at a missing parent
+	// on Unix. Windows rejects directories and may require symlink privileges.
+	if runtime.GOOS == "windows" {
+		if err := os.Mkdir(lock, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.Symlink(filepath.Join("missing", "lock"), lock); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(path, v1)
+	if err == nil {
+		db.Close()
+		t.Fatal("Open succeeded with an unusable lock path")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("database path should be absent after lock failure, stat returned %v", err)
+	}
+}
+
 func TestFreshSchemaConcurrentCreation(t *testing.T) {
 	var mu sync.Mutex
 	var copies int

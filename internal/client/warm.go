@@ -103,7 +103,8 @@ type warmProc struct {
 	files   *warmFileRoot
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
-	wmu     sync.Mutex // one writer at a time on the native input
+	wmu     sync.Mutex  // one writer at a time on the native input
+	ending  atomic.Bool // end started: refuse further turn writes
 	out     warmSink
 	errOut  warmSink
 	exited  chan struct{}
@@ -125,6 +126,7 @@ type warmProc struct {
 	timer     *time.Timer
 	retiring  string
 	discarded bool
+	endDone   chan struct{}
 }
 
 // warmInput is one turn's view of the native input. Closing it ends that
@@ -135,12 +137,12 @@ type warmInput struct {
 }
 
 func (in *warmInput) Write(b []byte) (int, error) {
-	if in.closed.Load() {
+	if in.closed.Load() || in.p.ending.Load() {
 		return 0, os.ErrClosed
 	}
 	in.p.wmu.Lock()
 	defer in.p.wmu.Unlock()
-	if in.closed.Load() {
+	if in.closed.Load() || in.p.ending.Load() {
 		return 0, os.ErrClosed
 	}
 	return in.p.stdin.Write(b)
@@ -443,7 +445,11 @@ func (w *warmProc) end(why string, interrupt any, grace time.Duration) {
 	p.mu.Lock()
 	key := w.key
 	if !w.alive() {
+		endDone := w.endDone
 		p.mu.Unlock()
+		if endDone != nil {
+			<-endDone
+		}
 		return
 	}
 	if w.retiring != "" {
@@ -451,42 +457,66 @@ func (w *warmProc) end(why string, interrupt any, grace time.Duration) {
 	}
 	first := !w.discarded
 	w.discarded = true
+	w.ending.Store(true)
+	var proc *os.Process
+	if w.cmd != nil {
+		proc = w.cmd.Process
+	}
+	if first && proc != nil {
+		w.endDone = make(chan struct{})
+	}
+	endDone := w.endDone
 	if p.idle[key] == w {
 		p.retireIdle(w, why)
 	}
 	p.mu.Unlock()
-	if first && w.cmd.Process != nil {
+	if first && proc != nil {
 		p.a.Logf("warm %s worker of session %s ended: %s", w.harness, key.session, why)
 	}
-	if w.cmd.Process == nil {
-		_ = w.stdin.Close()
+	if proc == nil {
 		if first {
+			if w.stdin != nil {
+				_ = w.stdin.Close()
+			}
 			w.endFiles()
 		}
 		return
 	}
 	if first {
-		if interrupt != nil {
-			w.wmu.Lock()
-			_ = json.NewEncoder(w.stdin).Encode(interrupt)
-			w.wmu.Unlock()
-		} else if w.harness == "agy" {
+		if interrupt == nil && w.harness == "agy" {
 			// agy finishes a running turn on end of input; its own stop
 			// request is a termination signal, which it handles itself.
-			terminate(w.cmd.Process)
+			terminate(proc)
 		}
-		_ = w.stdin.Close()
+		// Send any cooperative interrupt and close stdin asynchronously so a
+		// blocked turn write, full pipe, or blocking Close can never delay the
+		// grace timer or kill path (MEL-851 / MEL-939).
+		go func() {
+			defer close(endDone)
+			if interrupt != nil {
+				w.wmu.Lock()
+				if w.alive() && w.stdin != nil {
+					_ = json.NewEncoder(w.stdin).Encode(interrupt)
+				}
+				w.wmu.Unlock()
+			}
+			if w.stdin != nil {
+				_ = w.stdin.Close()
+			}
+		}()
 	}
 	t := time.NewTimer(grace)
 	defer t.Stop()
 	select {
 	case <-w.exited:
-		return
 	case <-t.C:
+		_ = killGroup(runGroup(w.cmd))
+		_ = proc.Kill() // no process group on Windows
+		<-w.exited
 	}
-	_ = killGroup(runGroup(w.cmd))
-	_ = w.cmd.Process.Kill() // no process group on Windows
-	<-w.exited
+	if endDone != nil {
+		<-endDone
+	}
 }
 
 // nativeInterrupt is the harness's own stop request for its current turn.

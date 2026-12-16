@@ -210,11 +210,24 @@ func (a *Agent) historyCopyWith(to identity.Public, conv string, raw []byte, ite
 	body, _ := json.Marshal(item)
 	in := envelope.Inner{V: envelope.Version2, ID: protocol.NewID(), From: a.Address, To: to.Address, TS: time.Now().Unix(),
 		Kind: envelope.KindMessage, Body: string(body), Conv: conv, LID: protocol.NewID(), Root: raw, Replica: true, Sub: envelope.SubHistory}
-	env, err := envelope.Seal(in, a.id.Sign, recipient)
+	if root.Kind == protocol.ConvKindGroup && item.From == a.Address && item.FromKey == a.Self().Fingerprint() &&
+		item.GroupAdmission != "" && item.TopicEvent == nil && ordinaryGroupTurn(item.inner(conv)) {
+		me, ok, e := a.store.selfPerson(a.Address)
+		if e != nil {
+			return outCopy{}, e
+		}
+		if ok && ownGroupEditReader(me, a.Self(), to) && a.requireParticipationCaps(context.Background(), to, protocol.CapControlV2) == nil {
+			in.EditReaders, e = authoredGroupEditReaders(a.store.db, conv, item)
+			if e != nil {
+				return outCopy{}, e
+			}
+		}
+	}
+	env, err := a.sealGroupEditCopy(&in, recipient)
 	if err != nil {
 		return outCopy{}, err
 	}
-	copy := outCopy{env: env, in: in, state: stateQueued, recipientFP: to.Fingerprint()}
+	copy := outCopy{env: env, in: in, state: stateQueued, recipientFP: to.Fingerprint(), revisionFilesCap: item.Sub == envelope.SubRevision && envelope.RevisionHasFiles(item.Body)}
 	if root.Kind == protocol.ConvKindGroup {
 		copy.required = protocol.CapGroup
 		if toAdmissionHash == "" {
@@ -269,7 +282,7 @@ func insertCopies(tx *sql.Tx, copies []outCopy) error {
 			if err != nil {
 				return err
 			}
-			if _, assistant := historyAssistant(c.in.Body, c.in.Conv); envelope.ProactiveAgent(item.inner(c.in.Conv)) || envelope.TopicOrganization(item.TopicEvent) || envelope.TopicMetadata(item.TopicEvent) || item.Followup != nil || item.ReceiverRoute != nil || assistant || room || scoped { // delivery reads the item's own requirement
+			if _, assistant := historyAssistant(c.in.Body, c.in.Conv); envelope.ProactiveAgent(item.inner(c.in.Conv)) || envelope.TopicOrganization(item.TopicEvent) || envelope.TopicMetadata(item.TopicEvent) || item.Followup != nil || item.ReceiverRoute != nil || assistant || room || scoped || (item.Sub == envelope.SubRevision && envelope.RevisionHasFiles(item.Body)) { // delivery reads the item's own requirement
 				body = c.in.Body
 			}
 		}
@@ -279,6 +292,9 @@ func insertCopies(tx *sql.Tx, copies []outCopy) error {
 			return err
 		}
 		if err := storeSharedTopicRequirement(tx, c); err != nil {
+			return err
+		}
+		if err := storeRevisionFilesCap(tx, c); err != nil {
 			return err
 		}
 		if err := storeAgentActionRequirements(tx, c); err != nil {

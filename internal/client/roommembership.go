@@ -107,33 +107,47 @@ func roomMembershipSender(q dbq, packet GroupContext, sender identity.Public) (b
 	return ok && (member.Admin || person.info.State == personSelf), nil
 }
 
+func validRoomMembershipCarrierEvent(conv string, ev protocol.ParticipationEvent) bool {
+	return ev.Conv == conv && ev.Validate() == nil && ev.Role == "" &&
+		(ev.Type == protocol.EventInvite || ev.Type == protocol.EventScope || ev.Type == protocol.EventAccept || ev.Type == protocol.EventShare || ev.Type == protocol.EventDismiss)
+}
+
+func verifyRoomMembershipEventAuthor(q dbq, conv string, ev protocol.ParticipationEvent) error {
+	if !validRoomMembershipCarrierEvent(conv, ev) {
+		return errors.New("group: membership carrier has unrelated records")
+	}
+	p, ok, err := personByIDIn(q, ev.Author.Person)
+	if err != nil {
+		return err
+	}
+	if !ok || p.info.State != personSelf && p.info.State != personPinned {
+		return ErrGroupContextPending
+	}
+	var raw []byte
+	if err = q.QueryRow(`SELECT record FROM person_chain WHERE person=? AND hash=?`, ev.Author.Person, ev.Author.Roster).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
+		return ErrGroupContextPending
+	} else if err != nil {
+		return err
+	}
+	roster, err := protocol.ParsePersonRoster(raw)
+	if err != nil || roster.Person != ev.Author.Person || roster.Hash() != ev.Author.Roster {
+		return errors.New("group: membership carrier roster binding differs")
+	}
+	key, ok := roster.Device(ev.Author.Fingerprint)
+	if !ok || key.Address != ev.Author.Address || ev.Verify(key.SignKey) != nil {
+		return errors.New("group: membership carrier signature differs")
+	}
+	return nil
+}
+
 func admitRoomMembershipProof(tx *sql.Tx, packet GroupContext) error {
 	if len(packet.Memberships) == 0 {
 		return nil
 	}
 	byPID := map[string][]protocol.ParticipationEvent{}
 	for _, ev := range packet.Memberships {
-		if ev.Conv != packet.State.Conv || ev.Validate() != nil || ev.Role != "" || ev.Type != protocol.EventInvite && ev.Type != protocol.EventScope && ev.Type != protocol.EventAccept && ev.Type != protocol.EventShare && ev.Type != protocol.EventDismiss {
-			return errors.New("group: membership carrier has unrelated records")
-		}
-		p, ok, err := personByIDIn(tx, ev.Author.Person)
-		if err != nil {
+		if err := verifyRoomMembershipEventAuthor(tx, packet.State.Conv, ev); err != nil {
 			return err
-		}
-		if !ok || p.info.State == personConflict || !p.has(ev.Author.Address, ev.Author.Fingerprint) {
-			return ErrGroupContextPending
-		}
-		var raw []byte
-		if err = tx.QueryRow(`SELECT record FROM person_chain WHERE person=? AND hash=?`, ev.Author.Person, ev.Author.Roster).Scan(&raw); err != nil {
-			return err
-		}
-		var roster protocol.PersonRoster
-		if err = json.Unmarshal(raw, &roster); err != nil {
-			return err
-		}
-		key, ok := roster.Device(ev.Author.Fingerprint)
-		if !ok || key.Address != ev.Author.Address || ev.Verify(key.SignKey) != nil {
-			return errors.New("group: membership carrier signature differs")
 		}
 		if ev.Group != nil {
 			c, e := groupProofRecord(tx, ev.Conv, packet.Root.Creator.Fingerprint, ev.Group.Seq)

@@ -146,23 +146,134 @@ func TestInputBoundaryEditAfterLastRebuildSteered(t *testing.T) {
 	}
 }
 
-// A kept session lists a bounded number of its requests; a reply to one
-// it no longer lists gets the full prompt.
-func TestWarmAskedBounded(t *testing.T) {
+// A kept session keeps every request ID and logical ID across all of its
+// turns without mutating prior snapshots: replies to the oldest turn (directly
+// or via its outbox answer) stay warm, while unrelated replies or a changed
+// binding still fall back as stale.
+func TestWarmAskedUnbounded(t *testing.T) {
 	w := newWorld(t, "")
 	ctx := tctx(t)
 	fp := w.alice.Self().Fingerprint()
-	j := job{ID: "device-turn", From: w.alice.Address, Key: fp, Kind: envelope.KindQuestion, Body: "next", ReplyTo: "asked-0"}
-	var asked []string
-	for i := range warmAskedMax + 6 {
-		asked = append(asked, fmt.Sprintf("asked-%d", i))
+	baseJob := job{From: w.alice.Address, Key: fp, Kind: envelope.KindQuestion}
+	binding := deviceBinding(baseJob, w.bob.sender(ctx, baseJob.From, baseJob.Key, false))
+
+	const turns = 105
+	type turnIDs struct{ id, lid string }
+	recorded := make([]turnIDs, turns)
+	kept := &warmContext{binding: binding}
+	var snap0, snap50 *warmContext
+	for i := range turns {
+		id := fmt.Sprintf("asked-id-%d", i)
+		lid := fmt.Sprintf("asked-lid-%d", i)
+		recorded[i] = turnIDs{id: id, lid: lid}
+		if _, err := w.bob.store.db.Exec(
+			`INSERT INTO inbox(id,lid,sender,ts,kind,body,received_at,state,verified_by) VALUES(?,?,?,?,?,?,unixepoch(),?,?)`,
+			id, lid, w.alice.Address, i+1, envelope.KindQuestion, fmt.Sprintf("turn %d", i), stateAnswered, fp,
+		); err != nil {
+			t.Fatal(err)
+		}
+		j := job{ID: id, From: w.alice.Address, Key: fp, Kind: envelope.KindQuestion, Body: fmt.Sprintf("turn %d", i)}
+		j.run = &runDir{kept: kept}
+		kept = w.bob.keepWarmContext(j)
+		if kept == nil {
+			t.Fatalf("turn %d: nil kept context", i)
+		}
+		if i == 0 {
+			snap0 = kept
+		}
+		if i == 50 {
+			snap50 = kept
+		}
 	}
-	j.run = &runDir{kept: &warmContext{asked: asked, binding: deviceBinding(j, w.bob.sender(ctx, j.From, j.Key, false))}}
-	kept := w.bob.keepWarmContext(j)
-	if len(kept.asked) != warmAskedMax || kept.asked[warmAskedMax-2] != j.ID {
-		t.Fatalf("kept %d ids: %v", len(kept.asked), kept.asked)
+	if got := kept.asked.count(); got != turns*2 {
+		t.Fatalf("kept %d ids, want %d", got, turns*2)
 	}
-	if _, err := w.bob.deviceWarmPrompt(ctx, j, &Responder{}, "", promptLead{}, kept); !errors.Is(err, errWarmStale) {
-		t.Fatalf("a reply to a request no longer listed: %v", err)
+	for i, r := range recorded {
+		if !kept.asked.has(r.id) || !kept.asked.has(r.lid) {
+			t.Fatalf("turn %d (%s/%s) missing from kept.asked", i, r.id, r.lid)
+		}
+	}
+	// Earlier snapshots remain immutable across subsequent turns and branches.
+	if !snap0.asked.has(recorded[0].id) || snap0.asked.has(recorded[1].id) || snap0.asked.has(recorded[turns-1].id) {
+		t.Fatalf("snap0 mutated: has0=%v has1=%v hasLast=%v", snap0.asked.has(recorded[0].id), snap0.asked.has(recorded[1].id), snap0.asked.has(recorded[turns-1].id))
+	}
+	branch := snap50.asked.with("branch-id")
+	if !branch.has(recorded[0].id) || !branch.has(recorded[50].lid) || !branch.has("branch-id") || branch.has(recorded[51].id) {
+		t.Fatalf("branch snapshot mismatch: has0=%v has50=%v hasBranch=%v has51=%v",
+			branch.has(recorded[0].id), branch.has(recorded[50].lid), branch.has("branch-id"), branch.has(recorded[51].id))
+	}
+	if snap50.asked.has("branch-id") || kept.asked.has("branch-id") {
+		t.Fatalf("branch mutated prior or sibling snapshot")
+	}
+
+	// Outbox answers to the oldest turn (by id and by lid), plus unrelated rows.
+	insertOutbox := func(id, replyTo string) {
+		t.Helper()
+		var rt any
+		if replyTo != "" {
+			rt = replyTo
+		}
+		if _, err := w.bob.store.db.Exec(
+			`INSERT INTO outbox(id,recipient,recipient_fp,body,envelope,state,created_at,reply_to) VALUES(?,?,?,?,?,?,unixepoch(),?)`,
+			id, w.alice.Address, fp, "answer", "{}", protocol.StateDelivered, rt,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertOutbox("ans-oldest-id", recorded[0].id)
+	insertOutbox("ans-oldest-lid", recorded[0].lid)
+	insertOutbox("ans-unrelated", "not-in-session")
+	insertOutbox("ans-no-reply", "")
+
+	// Direct reply to oldest turn (id and lid) and reply via outbox answer stay warm.
+	for _, tc := range []struct {
+		name    string
+		replyTo string
+	}{
+		{"direct_oldest_id", recorded[0].id},
+		{"direct_oldest_lid", recorded[0].lid},
+		{"via_answer_to_oldest_id", "ans-oldest-id"},
+		{"via_answer_to_oldest_lid", "ans-oldest-lid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := job{ID: "follow-" + tc.name, From: w.alice.Address, Key: fp, Kind: envelope.KindQuestion, Body: "follow-up", ReplyTo: tc.replyTo}
+			j.run = &runDir{}
+			prompt, err := w.bob.deviceWarmPrompt(ctx, j, &Responder{}, "", promptLead{}, kept)
+			if err != nil {
+				t.Fatalf("expected warm continuation for %s, got %v", tc.name, err)
+			}
+			if !strings.Contains(prompt, "This continues your session with them") {
+				t.Fatalf("not a warm device prompt:\n%s", prompt)
+			}
+			// Preparation must not mutate the kept snapshot.
+			if kept.asked.has(j.ID) || kept.asked.count() != turns*2 {
+				t.Fatalf("preparation mutated kept.asked: has=%v count=%d", kept.asked.has(j.ID), kept.asked.count())
+			}
+		})
+	}
+
+	// Unrelated replies (direct or via outbox answer) remain stale.
+	for _, replyTo := range []string{"unrelated-id", "ans-unrelated", "ans-no-reply"} {
+		j := job{ID: "stale-" + replyTo, From: w.alice.Address, Key: fp, Kind: envelope.KindQuestion, Body: "next", ReplyTo: replyTo}
+		j.run = &runDir{}
+		if _, err := w.bob.deviceWarmPrompt(ctx, j, &Responder{}, "", promptLead{}, kept); !errors.Is(err, errWarmStale) {
+			t.Fatalf("replyTo=%q: want errWarmStale, got %v", replyTo, err)
+		}
+	}
+
+	// Changed binding remains stale even when replying directly to the oldest turn.
+	badKey := job{ID: "bad-key", From: w.alice.Address, Key: "other-fp", Kind: envelope.KindQuestion, Body: "next", ReplyTo: recorded[0].id}
+	badKey.run = &runDir{}
+	if _, err := w.bob.deviceWarmPrompt(ctx, badKey, &Responder{}, "", promptLead{}, kept); !errors.Is(err, errWarmStale) {
+		t.Fatalf("changed key: want errWarmStale, got %v", err)
+	}
+	// Session boundary: a fresh cold prompt starts with an empty asked set.
+	cold := job{ID: "cold-turn", From: w.alice.Address, Key: fp, Kind: envelope.KindQuestion, Body: "fresh"}
+	cold.run = &runDir{}
+	if _, err := w.bob.promptWith(ctx, cold, &Responder{}, "", promptLead{}); err != nil {
+		t.Fatal(err)
+	}
+	if cold.run.kept == nil || cold.run.kept.asked.count() != 0 || cold.run.kept.asked.has(recorded[0].id) {
+		t.Fatalf("fresh cold session inherited asked ids: %+v", cold.run.kept)
 	}
 }

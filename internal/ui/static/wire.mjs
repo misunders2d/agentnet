@@ -17,6 +17,7 @@ export const Version = 1;                // envelope.Version
 export const Version2 = 2;               // envelope.Version2: conversation messages
 export const Version3 = 3;               // envelope.Version3: a control (reaction, revision, retraction) about one message
 export const CapControl = "ctl3";        // protocol.CapControl: this device reads version 3 controls
+export const CapControlV2 = "ctl4";      // protocol.CapControlV2: also reads revisions with attachment changes or empty text (MEL-913); advertised alongside ctl3 for older senders and implies ctl3 + typing1 for new readers
 export const SubReaction = "reaction", SubRevision = "revision", SubRetraction = "retraction";
 export const SubStatus = "status", SubDecision = "decision"; // headless: a host's per-request state; an operator's decision to a host (hdl1)
 export const CapContinuation = "cont1";
@@ -520,6 +521,7 @@ function marshalInner(n) {
   if (n.topic_event) s += ',"topic_event":'+topicEventJSON(n.topic_event);
   if (n.send_group) s += ',"send_group":' + goString(n.send_group);
   if (n.followup) s += ',"followup":' + followupJSON(n.followup);
+  if (n.edit_readers) s += ',"edit_readers":[' + n.edit_readers.map(goString).join(",") + "]";
   return s + "}";
 }
 
@@ -608,9 +610,22 @@ export function parseControl(sub, body) {
     return { emoji: r.emoji, op: r.op, n: r.n || 0 };
   }
   if (sub === SubRevision) {
-    const r = strict(v, "revision", { rev: "int", text: "string" });
-    if (!(r.rev > 0) || typeof r.text !== "string" || !r.text.trim() || utf8.encode(r.text).length > MaxRevisionBytes || !wellFormed(r.text)) throw new Error("malformed revision");
-    return { rev: r.rev, text: r.text };
+    if (v && typeof v === "object" && Object.prototype.hasOwnProperty.call(v, "files") && v.files === null) throw new Error("malformed revision");
+    const r = strict(v, "revision", { rev: "int", text: "string", files: "array" });
+    const bodyText = r.text || "";
+    if (!(r.rev > 0) || utf8.encode(bodyText).length > MaxRevisionBytes || !wellFormed(bodyText)) throw new Error("malformed revision");
+    if (r.files === undefined) {
+      if (goBlank(bodyText)) throw new Error("malformed revision");
+      return { rev: r.rev, text: bodyText };
+    }
+    if (r.files.length > MaxAttachments || (!r.files.length && goBlank(bodyText))) throw new Error("malformed revision");
+    const files = r.files.map((item) => {
+      const f = strict(item, "revision file", { name: "string", size: "int", sha256: "string" });
+      const size = f.size === undefined ? 0 : f.size;
+      if (!f.name || f.name === "." || f.name === ".." || utf8.encode(f.name).length > 255 || !wellFormed(f.name) || /[\x00-\x1f\x7f/\\]/.test(f.name) || !Number.isSafeInteger(size) || size < 0 || !sha256Pattern.test(f.sha256 || "")) throw new Error("malformed revision");
+      return { name: f.name, size, sha256: f.sha256 };
+    });
+    return { rev: r.rev, text: bodyText, files };
   }
   if (sub === SubRetraction) {
     const r = strict(v, "retraction", { reason: "string" });
@@ -652,7 +667,7 @@ export const clearJSON = (c) => '{"deletion":' + goString(c.deletion) + ',"part"
 // one exact earlier message and carries nothing of a turn.
 function checkV3(n) {
   if (n.kind !== "message" || !n.ref || !validID(n.ref.id) || !validFingerprint(n.ref.fingerprint)) throw new Error("a control is a message about one exact earlier message (ref: id and sender key)");
-  if (n.receiver_route || n.root || n.target || n.pid && !assistantReaction(n) || n.attachments.length || n.reply_to || n.origin && !defaultAssistantReaction(n) && !mentionReaction(n) || n.emotion || n.status || n.session || n.fallback) {
+  if (n.receiver_route || n.root || n.target || n.pid && !assistantReaction(n) || (n.attachments.length && n.sub !== SubRevision) || n.attachments.length > MaxAttachments || n.reply_to || n.origin && !defaultAssistantReaction(n) && !mentionReaction(n) || n.emotion || n.status || n.session || n.fallback) {
     throw new Error("a control carries nothing but its ref and payload");
   }
   // An assistant's reaction names the assistant: a device thread's named
@@ -681,7 +696,15 @@ function checkV3(n) {
     // to (as a turn does), so a device that knows a newer roster forwards it.
     if (n.fan) fanOK(n.fan);
   }
-  parseControl(n.sub, n.body);
+  const pay = parseControl(n.sub, n.body);
+  if (n.sub === SubRevision) {
+    if (!pay.files && n.attachments.length) throw new Error("malformed revision");
+    if (pay.files && n.attachments.some((a) => !pay.files.some((f) => a.sha256 === f.sha256 && a.size === f.size))) throw new Error("malformed revision");
+  }
+}
+
+export function revisionHasFiles(body) {
+  try { return parseControl(SubRevision, body).files !== undefined; } catch (e) { return false; }
 }
 const agentOrigin = (o) => typeof o === "string" && o.startsWith("agent:");
 // goBlank is strings.TrimSpace(s) == "": only Unicode White_Space (not JS
@@ -769,7 +792,17 @@ export function checkSendGroup(n) {
 export const followupJSON = r => '{"id":'+goString(r.id)+',"fingerprint":'+goString(r.fingerprint)+(r.attempt?',"attempt":'+goInt(r.attempt,'attempt'):'')+'}';
 export function parseFollowup(r) { const f=strict(r,"follow-up",{id:"string",fingerprint:"string",attempt:"int"});if(!validID(f.id)||!validFingerprint(f.fingerprint)||f.attempt<0)throw Error("follow-up requires exact original request, key and safe attempt");return {id:f.id,fingerprint:f.fingerprint,...(f.attempt?{attempt:f.attempt}:{})}; }
 export function checkFollowup(n) { if(!n.followup)return;const f=parseFollowup(n.followup);if(f.id===n.id||f.id===n.lid||!n.reply_to||![Version,Version2].includes(n.v)||!["question","task"].includes(n.kind)||n.sub||n.status||n.agent_id||agentOrigin(n.origin)||n.topic_event||n.topic_done)throw Error("follow-up must bind another exact request on a human question or task"); }
+export function validEditReaders(readers) {
+  return Array.isArray(readers) && readers.length > 0 && readers.length <= MaxGroupMembers &&
+    readers.every((hash, i) => typeof hash === "string" && validHash(hash) && (i === 0 || readers[i - 1] < hash));
+}
+
 async function checkV2(n) {
+  if (n.edit_readers !== undefined &&
+      (!validEditReaders(n.edit_readers) || n.v !== Version2 || !n.replica || n.kind !== "message" ||
+       n.sub && n.sub !== "history" || n.pid || n.target || n.ref || n.agent_id || n.status ||
+       n.origin && n.origin !== "ui" || n.human && (n.human.author_pid || agentAuthor(n.human)) ||
+       !n.root || n.conv !== await rootID(parseGroupRoot(n.root)))) throw Error("Group: malformed edit reader proof.");
   checkFollowup(n);
   checkSendGroup(n);
   if (n.quote && (!validID(n.quote) || n.quote === n.id || n.v === Version3 || n.sub || n.status || agentOrigin(n.origin) || !["message","question","task"].includes(n.kind))) throw new Error("quote belongs only on a person's turn and must name another message");
@@ -909,12 +942,13 @@ export async function seal(m, keys, recipient) {
     conv: m.conv || "", lid: m.lid || "", root: m.root || "", sub: m.sub || "", replica: !!m.replica,
     origin: text(m.origin || "", "origin"), emotion: text(m.emotion || "", "emotion"), target: m.target || null, pid: m.pid || "",
     fan: m.fan && m.fan.length ? m.fan : null, ref: m.ref ? { id: m.ref.id, fingerprint: m.ref.fingerprint } : null, agent_id: m.agent_id || "", receiver_route: m.receiver_route ? parseReceiverRoute(m.receiver_route) : null, human: m.human ? parseHumanTurn(m.human) : null, quote: m.quote || "", topic_done: !!m.topic_done, topic:m.topic||"",topic_event:m.topic_event?parseTopicEvent(m.topic_event):null, send_group:m.send_group||"", ...(m.followup?{followup:parseFollowup(m.followup)}:{}) };
+  if (m.edit_readers != null) inner.edit_readers = m.edit_readers;
   await checkV2(inner);
   if (v === Version2 && agentOrigin(inner.origin) && inner.sub === "" && !inner.emotion) throw new Error("an agent's turn must carry an emotion");
   const e = new Encrypter();
   e.addRecipient(recipient.box_recipient);
   const ct = await e.encrypt(utf8.encode(marshalInner(inner)));
-  if (ct.length > MaxCiphertext) throw new Error("message too large (" + ct.length + " bytes encrypted, max " + MaxCiphertext + ")");
+  if (ct.length > MaxCiphertext) throw Object.assign(Error("message too large (" + ct.length + " bytes encrypted, max " + MaxCiphertext + ")"),{code:"message_too_large"});
   // A turn that asks for the recipient's attention names its channel
   // (envelope.SealAttention); only version 2 carries it.
   const chan = m.chan || "";
@@ -982,7 +1016,7 @@ export async function open(json, keys, selfAddress, sender) {
   const f = strict(v, "inner", { v: "int", id: "string", from: "string", to: "string", ts: "int", kind: "string", body: "string",
     reply_to: "string", attachments: "array", session: "string", fallback: "boolean", status: "string",
     conv: "string", lid: "string", root: "object", sub: "string", replica: "boolean", origin: "string", emotion: "string",
-    target: "object", pid: "string", fan: "array", ref: "object", agent_id: "string", receiver_route: "object", human: "object", quote: "string", topic_done: "boolean", topic:"string",topic_event:"object",send_group:"string",followup:"object" });
+    target: "object", pid: "string", fan: "array", ref: "object", agent_id: "string", receiver_route: "object", human: "object", quote: "string", topic_done: "boolean", topic:"string",topic_event:"object",send_group:"string",followup:"object",edit_readers:"array" });
   const target = f.target ? strict(f.target, "target", { address: "string", fingerprint: "string", agent_id: "string", group_admission: "string" }) : null;
   const ref = f.ref ? strict(f.ref, "ref", { id: "string", fingerprint: "string" }) : null;
   const fan = f.fan ? f.fan.map((x) => { const y = strict(x, "fan", { person: "string", roster: "string" }); return { person: y.person || "", roster: y.roster || "" }; }) : null;
@@ -1000,6 +1034,7 @@ export async function open(json, keys, selfAddress, sender) {
       const b = strict(x.blob || {}, "attachment reference", { id: "string", size: "int", sha256: "string" });
       return { blob: { id: b.id || "", size: b.size || 0, sha256: b.sha256 || "" }, name: x.name || "", size: x.size || 0, sha256: x.sha256 || "" };
     }) };
+  if (f.edit_readers !== undefined) n.edit_readers = f.edit_readers;
   if (n.v !== e.v || n.id !== e.id || n.from !== e.from || n.to !== e.to || n.ts !== e.ts || n.kind !== e.kind ||
     n.session !== e.session || n.fallback !== e.fallback) {
     throw new Error("encrypted header does not match signed envelope");
@@ -2054,10 +2089,20 @@ export function guestAgentRequirement(required="",needed=false) {
  const base=conversationAudienceBase(required),audience=base!==required;
  return conversationAudienceRequirement(!needed||base.split("+").includes(CapGuestAgent)?base:base?base+"+"+CapGuestAgent:CapGuestAgent,audience);
 }
+export function revisionFilesCopy(row) {
+ if(!row)return false;
+ if(row.revision_files_cap||row.required_cap===CapControlV2||steerRequirementBase(row.required_cap||"")===CapControlV2)return true;
+ let n=row;
+ if(row.sub==="history"&&row.body){try{n=parseHistory(row.body);}catch{return false;}}
+ else if(row.sub===SubDeviceHistory&&row.body){try{n=parseDeviceHistory(row.body).item;}catch{return false;}}
+ return n.sub===SubRevision&&revisionHasFiles(n.body);
+}
 export function retainedAgentActionRequirements(row) {
- let n=row;if(row.sub==="history"&&row.body)try{n=parseHistory(row.body);}catch{}
+ let n=row;
+ if(row.sub==="history"&&row.body)try{n=parseHistory(row.body);}catch{}
+ else if(row.sub===SubDeviceHistory&&row.body)try{n=parseDeviceHistory(row.body).item;}catch{}
  const required=steerRequirement(guestAgentRequirement(row.required_cap||agentRequirement(row),guestAgentCopy(row)),steerCopy(row));
- return {...(required||conversationAudienceCopy(row)?{required_cap:conversationAudienceRequirement(required,conversationAudienceCopy(row))}:{}),resources_cap:!!(row.resources_cap||conversationResources(n.topic_event)),topic_resources_cap:!!(row.topic_resources_cap||scopedResources(n)),shared_title_cap:!!(row.shared_title_cap||topicRename(n.topic_event)),mention_cap:!!(row.mention_cap||row.required_cap===CapMentionReaction||n.origin===OriginMentionReaction&&n.pid&&n.sub===SubReaction),organization_cap:!!(row.organization_cap||row.required_cap===CapAgentOrganization||organizationReaderExtension(n))};
+ return {...(required||conversationAudienceCopy(row)?{required_cap:conversationAudienceRequirement(required,conversationAudienceCopy(row))}:{}),resources_cap:!!(row.resources_cap||conversationResources(n.topic_event)),topic_resources_cap:!!(row.topic_resources_cap||scopedResources(n)),revision_files_cap:revisionFilesCopy(row),shared_title_cap:!!(row.shared_title_cap||topicRename(n.topic_event)),mention_cap:!!(row.mention_cap||row.required_cap===CapMentionReaction||n.origin===OriginMentionReaction&&n.pid&&n.sub===SubReaction),organization_cap:!!(row.organization_cap||row.required_cap===CapAgentOrganization||organizationReaderExtension(n))};
 }
 export function agentRequirement(n) {
   try {
@@ -2096,14 +2141,36 @@ export function validateCaps(c) {
   });
 }
 
+// normalizeAdvertisedCaps ensures a producer advertising ctl4 also lists ctl3
+// so older (<= v0.11.30) senders still deliver ordinary reactions, edits and
+// retractions. When adding ctl3 would exceed MaxAdvertisedCaps, drop only a
+// capability already implied by rm1 in older readers (grp1, keeping agi1 and
+// typing1), or typing1 when advertising agent1.
+function normalizeAdvertisedCaps(caps) {
+  const list = [...caps];
+  if (list.includes(CapControlV2) && !list.includes(CapControl)) {
+    list.push(CapControl);
+    if (list.length > MaxAdvertisedCaps && list.includes(CapRoom)) {
+      const i = list.indexOf(CapGroup);
+      if (i >= 0) list.splice(i, 1);
+    }
+    if (list.length > MaxAdvertisedCaps && list.includes(CapAgent)) {
+      const i = list.indexOf(CapTyping);
+      if (i >= 0) list.splice(i, 1);
+    }
+  }
+  return list;
+}
+
 // newCaps is this device session's signed record (for PUT /v1/caps): at
 // most MaxAdvertisedCaps names. rem1 consumes the final slot; v0.9.1 readers
 // already parse 32 names.
 export async function newCaps(keys, address, session, caps = [CapEnv2, CapPerson]) {
-  const c = { address, session, caps: [...caps].sort(), ts: Math.floor(Date.now() / 1000) };
+  const c = { address, session, caps: normalizeAdvertisedCaps(caps).sort(), ts: Math.floor(Date.now() / 1000) };
   if (c.caps.length > MaxAdvertisedCaps) throw new Error("caps: a device advertises at most " + MaxAdvertisedCaps);
   validateCaps(c);
   c.sig = await signBytes(keys, capsCanonical(c));
+  fitsRecord(capsJSON(c), MaxCapsRecord, "caps");
   return c;
 }
 
@@ -2125,7 +2192,7 @@ export async function verifyCaps(c, signKey) {
 // capsReads is protocol.CapsRecord.Reads: a record lists name, or rm1 when
 // rm1 implies it.
 export const RoomImplies = [CapExternalParticipation, CapAgentIdentity, CapHumanParticipation, CapAgentReaction, CapProgress, CapGroup, CapReplyReceiver, CapConvClear];
-export const capsReads = (c, name) => (c.caps || []).includes(name) || name===CapConversationResources&&(c.caps||[]).includes(CapTopicResources) || name===CapReadSync&&(c.caps||[]).includes(CapReadSyncV2) || name===CapTopicStateSync&&(c.caps||[]).includes(CapTopicStateSyncV2) || name===CapTopicContext&&(c.caps||[]).includes(CapGuestAgent) || name===CapRequestFollowup&&(c.caps||[]).includes(CapRequestSteer) || name===CapModelSync&&(c.caps||[]).includes(CapModelSyncV2) || name===CapReminderSync&&((c.caps||[]).includes(CapReminderSyncV2)||(c.caps||[]).includes(CapReminderSyncV3)) || name===CapReminderSyncV2&&(c.caps||[]).includes(CapReminderSyncV3) || name===CapGroupInvitationControl&&(c.caps||[]).includes(CapGroupInvitationManage) || (c.caps || []).includes(CapRoom) && RoomImplies.includes(name);
+export const capsReads = (c, name) => (c.caps || []).includes(name) || (name===CapControl||name===CapTyping)&&(c.caps||[]).includes(CapControlV2) || name===CapConversationResources&&(c.caps||[]).includes(CapTopicResources) || name===CapReadSync&&(c.caps||[]).includes(CapReadSyncV2) || name===CapTopicStateSync&&(c.caps||[]).includes(CapTopicStateSyncV2) || name===CapTopicContext&&(c.caps||[]).includes(CapGuestAgent) || name===CapRequestFollowup&&(c.caps||[]).includes(CapRequestSteer) || name===CapModelSync&&(c.caps||[]).includes(CapModelSyncV2) || name===CapReminderSync&&((c.caps||[]).includes(CapReminderSyncV2)||(c.caps||[]).includes(CapReminderSyncV3)) || name===CapReminderSyncV2&&(c.caps||[]).includes(CapReminderSyncV3) || name===CapGroupInvitationControl&&(c.caps||[]).includes(CapGroupInvitationManage) || (c.caps || []).includes(CapRoom) && RoomImplies.includes(name);
 
 // profileSupports is protocol.Profile.Supports for a profile as the relay
 // sends it ({person, sessions, live, caps}): there are sessions, and each

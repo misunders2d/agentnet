@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -379,7 +380,7 @@ func TestWarmDeviceTurnAfterLinkedDeviceEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := job{ID: protocol.NewID(), From: phone.Address, Key: phone.Self().Fingerprint(), Kind: envelope.KindQuestion, Body: "PHONE_SECOND_TURN", ReplyTo: answer.ID}
-	kept := &warmContext{asked: []string{q1.ID}, binding: deviceBinding(j, a.sender(tctx(t), j.From, j.Key, false))}
+	kept := &warmContext{asked: warmAskedOf(q1.ID), binding: deviceBinding(j, a.sender(tctx(t), j.From, j.Key, false))}
 	j.run = &runDir{}
 	prompt, err := a.deviceWarmPrompt(tctx(t), j, &Responder{}, "", promptLead{}, kept)
 	if err != nil || !strings.Contains(prompt, "LAPTOP_NOTE") {
@@ -396,4 +397,233 @@ func TestWarmDeviceTurnAfterLinkedDeviceEdit(t *testing.T) {
 	if err != nil || !strings.Contains(prompt, "This continues your session with them") || !strings.Contains(prompt, "LAPTOP_NOTE_EDITED") {
 		t.Fatalf("the warm turn after the laptop's edit (%v):\n%s", err, prompt)
 	}
+}
+
+// A long conversation warm session (100+ turns) retains every turn's request
+// id and logical id without duplicating late copies of its oldest own answers
+// or requests, while still surfacing non-own replies, edits and deletions of
+// those oldest messages, enforcing stale guards and preserving session bounds.
+func TestWarmAgentLongSessionRetainsAskedAndEdits(t *testing.T) {
+	w, conv, lids, stopBob := agentWorld(t)
+	ctx := tctx(t)
+	pid := participate(t, w, conv, lids[:1], nil)
+	q0Sent, err := w.alice.AskAgent(ctx, pid, envelope.KindQuestion, "OLDEST_CONV_ASK_0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "oldest request delivered", func() bool { return inboxCount(t, w.bob, `id=?`, q0Sent.ID) == 1 })
+	stopBob()
+
+	// Cold turn 0 builds the real warmContext (binding, marks, refs, cursor).
+	q0 := claimFileRun(t, w.bob, q0Sent.ID)
+	q0.run = w.bob.newRun(q0, false)
+	t.Cleanup(func() { _ = q0.run.remove() })
+	if _, err := w.bob.agentPrompt(q0, &Responder{}, "", promptLead{}, ctx); err != nil {
+		t.Fatal(err)
+	}
+	kept := w.bob.keepWarmContext(q0)
+	if kept == nil {
+		t.Fatal("nil kept context after cold turn 0")
+	}
+	q0Ref := w.bob.jobContextRef(q0)
+	if !kept.asked.has(q0.ID) || !kept.asked.has(q0Ref.LID) {
+		t.Fatalf("turn 0 ids missing from kept.asked: id=%s lid=%s", q0.ID, q0Ref.LID)
+	}
+
+	// Advance 104 more genuine turns (105 total), each with distinct id and lid.
+	const extraTurns = 104
+	aliceFP := w.alice.Self().Fingerprint()
+	var lastID, lastLID string
+	for i := 1; i <= extraTurns; i++ {
+		id := fmt.Sprintf("conv-ask-id-%d", i)
+		lid := fmt.Sprintf("conv-ask-lid-%d", i)
+		lastID, lastLID = id, lid
+		if _, err := w.bob.store.db.Exec(
+			`INSERT INTO inbox(id,lid,conv,pid,sender,ts,kind,body,received_at,received_ms,state,verified_by,agent_context) VALUES(?,?,?,?,?,?,?,?,unixepoch(),unixepoch()*1000,?,?,?)`,
+			id, lid, conv, pid, w.alice.Address, i+10, envelope.KindQuestion, fmt.Sprintf("ask %d", i), stateAnswered, aliceFP, `{"refs":[]}`,
+		); err != nil {
+			t.Fatal(err)
+		}
+		j := job{ID: id, Conv: conv, PID: pid, From: w.alice.Address, Key: aliceFP, Kind: envelope.KindQuestion, Body: fmt.Sprintf("ask %d", i)}
+		j.run = &runDir{context: kept.cursor.clone(), kept: kept}
+		kept = w.bob.keepWarmContext(j)
+		if kept == nil {
+			t.Fatalf("turn %d: nil kept context", i)
+		}
+	}
+	marks, err := readWarmMarks(w.bob.store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept.marks = marks
+	wantCount := kept.asked.count()
+	if !kept.asked.has(q0.ID) || !kept.asked.has(q0Ref.LID) || !kept.asked.has(lastID) || !kept.asked.has(lastLID) {
+		t.Fatalf("oldest or newest turn ids dropped after %d turns", extraTurns+1)
+	}
+
+	// Re-admit turn 0 in room_context after kept.marks so warmCandidates
+	// genuinely visits the real turn-0 request row, and store a late copy of
+	// turn 0's own verified agent answer plus a genuinely new reply from Alice
+	// to turn 0.
+	_, rawRoot := rootOf(t, w.bob, conv)
+	bobTarget := &envelope.Target{Address: w.bob.Address, Fingerprint: w.bob.Self().Fingerprint()}
+	ansLID := protocol.NewID()
+	ansEnv := sealTo(t, w.bob, w.alice, envelope.Inner{
+		V: envelope.Version2, Kind: envelope.KindAnswer, Status: envelope.StatusDone,
+		Conv: conv, Root: rawRoot, PID: pid, LID: ansLID, ReplyTo: q0.ID, Body: "OLDEST_OWN_ANSWER_COPY",
+	})
+	ansIn, err := envelope.Open(ansEnv, w.alice.id, w.alice.Address, w.bob.Self())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.bob.store.addConvOutbox([]outCopy{{env: ansEnv, in: ansIn, state: protocol.StateDelivered, recipientFP: aliceFP}}, envelope.Inner{}, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.bob.store.db.Exec(
+		`INSERT OR REPLACE INTO room_context(conv,pid,lid,fingerprint) VALUES(?,?,?,?)`,
+		conv, pid, q0Ref.LID, aliceFP,
+	); err != nil {
+		t.Fatal(err)
+	}
+	aliceReply := sealTo(t, w.alice, w.bob, envelope.Inner{
+		V: envelope.Version2, Kind: envelope.KindMessage,
+		Conv: conv, Root: rawRoot, LID: protocol.NewID(), ReplyTo: q0.ID, Body: "ALICE_REPLY_TO_OLDEST",
+	})
+	if err := w.bob.verifyAndStore(ctx, aliceReply); err != nil {
+		t.Fatal(err)
+	}
+
+	// Prepare next turn (106th) against kept: own answer and own request
+	// are suppressed as native, while Alice's reply is delivered.
+	nextReq := sealTo(t, w.alice, w.bob, envelope.Inner{
+		V: envelope.Version2, Kind: envelope.KindQuestion,
+		Conv: conv, Root: rawRoot, PID: pid, Target: bobTarget, LID: protocol.NewID(), Body: "TURN_106_ASK",
+	})
+	if err := w.bob.verifyAndStore(ctx, nextReq); err != nil {
+		t.Fatal(err)
+	}
+	// Sanity check (non-vacuous): if turn 0 had been dropped from asked, the
+	// late own answer copy would replay into the warm prompt.
+	droppedOldest := *kept
+	droppedOldest.asked = warmAskedOf(lastID, lastLID)
+	probeJob := job{ID: nextReq.ID, Conv: conv, PID: pid, From: w.alice.Address, Key: aliceFP, Kind: envelope.KindQuestion, Body: "TURN_106_ASK"}
+	probeJob.run = w.bob.newRun(probeJob, false)
+	t.Cleanup(func() { _ = probeJob.run.remove() })
+	probePrompt, err := w.bob.agentWarmPrompt(ctx, probeJob, &Responder{}, "", promptLead{}, &droppedOldest)
+	if err != nil {
+		t.Fatalf("probe warm prompt: %v", err)
+	}
+	if !strings.Contains(probePrompt, "OLDEST_OWN_ANSWER_COPY") {
+		t.Fatalf("sanity check failed: expected late own answer copy to surface when turn 0 is missing from asked:\n%s", probePrompt)
+	}
+
+	nextJob := job{ID: nextReq.ID, Conv: conv, PID: pid, From: w.alice.Address, Key: aliceFP, Kind: envelope.KindQuestion, Body: "TURN_106_ASK"}
+	nextJob.run = w.bob.newRun(nextJob, false)
+	t.Cleanup(func() { _ = nextJob.run.remove() })
+	prompt, err := w.bob.agentWarmPrompt(ctx, nextJob, &Responder{}, "", promptLead{}, kept)
+	if err != nil {
+		t.Fatalf("warm prompt after %d turns: %v", extraTurns+1, err)
+	}
+	if strings.Contains(prompt, "OLDEST_OWN_ANSWER_COPY") || strings.Contains(prompt, "OLDEST_CONV_ASK_0") {
+		t.Fatalf("warm prompt duplicated oldest own answer or request:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "ALICE_REPLY_TO_OLDEST") {
+		t.Fatalf("warm prompt dropped non-own reply to oldest turn:\n%s", prompt)
+	}
+	// Preparation must not mutate prior snapshot.
+	if kept.asked.has(nextJob.ID) || kept.asked.count() != wantCount {
+		t.Fatalf("agentWarmPrompt mutated prior snapshot: has=%v count=%d want=%d", kept.asked.has(nextJob.ID), kept.asked.count(), wantCount)
+	}
+
+	// Editing the oldest request and deleting the oldest own answer still
+	// surface in the warm delta because native() never suppresses edits/deletions.
+	revBody, _ := json.Marshal(envelope.Revision{Rev: 1, Text: "OLDEST_CONV_ASK_0_EDITED"})
+	revEnv := sealTo(t, w.alice, w.bob, envelope.Inner{
+		V: envelope.Version3, Kind: envelope.KindMessage, Sub: envelope.SubRevision,
+		Conv: conv, LID: protocol.NewID(), Body: string(revBody), Ref: &envelope.Ref{ID: q0Ref.LID, Fingerprint: aliceFP},
+	})
+	if err := w.bob.verifyAndStore(ctx, revEnv); err != nil {
+		t.Fatal(err)
+	}
+	retBody, _ := json.Marshal(envelope.Retraction{Reason: "retracted"})
+	retEnv := sealTo(t, w.bob, w.alice, envelope.Inner{
+		V: envelope.Version3, Kind: envelope.KindMessage, Sub: envelope.SubRetraction,
+		Conv: conv, LID: protocol.NewID(), Body: string(retBody), Ref: &envelope.Ref{ID: ansLID, Fingerprint: w.bob.Self().Fingerprint()},
+	})
+	retIn, err := envelope.Open(retEnv, w.alice.id, w.alice.Address, w.bob.Self())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.bob.store.addConvOutbox([]outCopy{{env: retEnv, in: retIn, state: protocol.StateDelivered, recipientFP: aliceFP}}, envelope.Inner{}, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	editJob := job{ID: nextReq.ID, Conv: conv, PID: pid, From: w.alice.Address, Key: aliceFP, Kind: envelope.KindQuestion, Body: "TURN_106_ASK"}
+	editJob.run = w.bob.newRun(editJob, false)
+	t.Cleanup(func() { _ = editJob.run.remove() })
+	editedPrompt, err := w.bob.agentWarmPrompt(ctx, editJob, &Responder{}, "", promptLead{}, kept)
+	if err != nil {
+		t.Fatalf("warm prompt after edit/deletion of oldest turn: %v", err)
+	}
+	if !strings.Contains(editedPrompt, "OLDEST_CONV_ASK_0_EDITED (edited)") {
+		t.Fatalf("warm prompt missed edit of oldest request:\n%s", editedPrompt)
+	}
+	if !strings.Contains(editedPrompt, "(a message its author deleted)") {
+		t.Fatalf("warm prompt missed deletion of oldest own answer:\n%s", editedPrompt)
+	}
+
+	// Stale guards remain intact for changed conv, pid, topic, or binding.
+	for _, tc := range []struct {
+		name string
+		mod  func(*warmContext)
+	}{
+		{"wrong_conv", func(c *warmContext) { c.conv = "other-conv" }},
+		{"wrong_pid", func(c *warmContext) { c.pid = "other-pid" }},
+		{"wrong_topic", func(c *warmContext) { c.topic = "other-topic" }},
+		{"changed_binding", func(c *warmContext) { c.binding = "stale-binding" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := *kept
+			tc.mod(&bad)
+			j := nextJob
+			j.run = w.bob.newRun(j, false)
+			t.Cleanup(func() { _ = j.run.remove() })
+			if _, err := w.bob.agentWarmPrompt(ctx, j, &Responder{}, "", promptLead{}, &bad); !errors.Is(err, errWarmStale) {
+				t.Fatalf("%s: want errWarmStale, got %v", tc.name, err)
+			}
+		})
+	}
+
+	// Session boundary: a cold agentPrompt starts with an empty asked set.
+	coldJob := nextJob
+	coldJob.run = w.bob.newRun(coldJob, false)
+	t.Cleanup(func() { _ = coldJob.run.remove() })
+	if _, err := w.bob.agentPrompt(coldJob, &Responder{}, "", promptLead{}, ctx); err != nil {
+		t.Fatal(err)
+	}
+	if coldJob.run.kept == nil || coldJob.run.kept.asked.count() != 0 || coldJob.run.kept.asked.has(q0.ID) {
+		t.Fatalf("cold session inherited asked ids: %+v", coldJob.run.kept)
+	}
+}
+
+func warmAskedOf(ids ...string) warmAsked {
+	var a warmAsked
+	return a.with(ids...)
+}
+
+func (a warmAsked) count() int {
+	if a.log == nil || a.depth == 0 {
+		return 0
+	}
+	a.log.mu.RLock()
+	defer a.log.mu.RUnlock()
+	if a.depth == a.log.turns {
+		return len(a.log.seen)
+	}
+	n := 0
+	for _, turn := range a.log.seen {
+		if turn <= a.depth {
+			n++
+		}
+	}
+	return n
 }

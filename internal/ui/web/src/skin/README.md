@@ -70,6 +70,7 @@ a contract: AgentNet keeps them on the same elements, and
 | `conversation-head` | Its header |
 | `agent-runtime` | An own agent's reported model and reasoning: in its "In this chat" row and the composer's recipients (never below the header) |
 | `topic-bar` | Its topics bar |
+| `topic-needs-bar` | Pending decisions in the open topic, with actions available to the current user |
 | `timeline` | The message log |
 | `message-rail` | The rail of message ticks at the log's left edge (fine pointer, 640px and wider) |
 | `message-rail-line` | The rail at rest: a thin line, its child segment over the messages in view; `data-open` while the ladder is open |

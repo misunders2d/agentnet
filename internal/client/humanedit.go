@@ -84,7 +84,8 @@ func (a *Agent) capturedHumanEdit(q dbq, ref ControlRef) (*envelope.HumanTurn, b
 // The existing HumanEdit wire contract is shared by native and browser readers.
 func (a *Agent) mayDeliverCapturedHumanEdit(env envelope.Envelope) (bool, bool, error) {
 	var conv, sub, state, fp, raw, refID, refFP string
-	e := a.store.db.QueryRow(`SELECT coalesce(conv,''),coalesce(sub,''),state,coalesce(recipient_fp,''),coalesce(human,''),coalesce(ref_id,''),coalesce(ref_fp,'') FROM outbox WHERE id=?`, env.ID).Scan(&conv, &sub, &state, &fp, &raw, &refID, &refFP)
+	var fileEdit bool
+	e := a.store.db.QueryRow(`SELECT coalesce(conv,''),coalesce(sub,''),state,coalesce(recipient_fp,''),coalesce(human,''),coalesce(ref_id,''),coalesce(ref_fp,''),revision_files_cap FROM outbox WHERE id=?`, env.ID).Scan(&conv, &sub, &state, &fp, &raw, &refID, &refFP, &fileEdit)
 	if errors.Is(e, sql.ErrNoRows) {
 		return false, false, nil
 	}
@@ -104,6 +105,30 @@ func (a *Agent) mayDeliverCapturedHumanEdit(env envelope.Envelope) (bool, bool, 
 	}
 	if !ok || pending != nil || key.Fingerprint() != fp {
 		return true, false, nil
+	}
+	if state == stateQueued && fileEdit && sub == envelope.SubRevision {
+		members, err := controlMembers(a.store.db, conv)
+		if err != nil {
+			return true, false, err
+		}
+		if person := personOfKeyIn(a.store.db, members, fp); members.group != nil && members.device(env.To, fp) {
+			me, _, err := a.store.selfPerson(a.Address)
+			if err != nil {
+				return true, false, err
+			}
+			entitled, _, err := a.groupRevisionEntitledPersons(a.store.db, *members.group, members, me,
+				ControlRef{Conv: conv, ID: refID, Fingerprint: refFP}, &h)
+			if err != nil {
+				return true, false, err
+			}
+			if !entitled[person] {
+				err = a.store.setOutboxState(env.ID, stateNotDelivered, "group edit reader lost original message access", "")
+				if err == nil {
+					a.releaseSpool(env)
+				}
+				return true, false, err
+			}
+		}
 	}
 	return a.mayDeliverHuman(env, envelope.Inner{V: envelope.Version3, Conv: conv, Sub: sub, Human: &h, Ref: &envelope.Ref{ID: refID, Fingerprint: refFP}}, state, fp)
 }

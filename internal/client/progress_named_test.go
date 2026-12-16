@@ -55,7 +55,7 @@ func without(caps []string, drop string) []string {
 		out = slices.Compact(out)
 	}
 	return slices.DeleteFunc(out, func(c string) bool {
-		return c == drop || c == protocol.CapRoom && slices.Contains(protocol.RoomImplies, drop)
+		return c == drop || drop == protocol.CapControl && c == protocol.CapControlV2 || c == protocol.CapRoom && slices.Contains(protocol.RoomImplies, drop)
 	})
 }
 
@@ -81,7 +81,7 @@ func TestCapabilityFixtureDropsOnlyRequestedReader(t *testing.T) {
 // follow-up readers and the agent discovery hint, rather than truncate readers.
 func olderRoomFixtureCaps(caps []string) []string {
 	return slices.DeleteFunc(slices.Clone(caps), func(cap string) bool {
-		return slices.Contains([]string{protocol.CapDriveSpace, protocol.CapModelSyncV2, protocol.CapNotify, protocol.CapTyping, protocol.CapContinuation, protocol.CapRequestSteer, protocol.CapAgent}, cap)
+		return slices.Contains([]string{protocol.CapControlV2, protocol.CapDriveSpace, protocol.CapModelSyncV2, protocol.CapNotify, protocol.CapTyping, protocol.CapContinuation, protocol.CapRequestSteer, protocol.CapAgent}, cap)
 	})
 }
 
@@ -140,6 +140,11 @@ func TestCapabilityFixtureSignedReaderProfiles(t *testing.T) {
 // already supplied by rm1. Restoring rm1 does not lose any effective reader.
 func withCap(caps []string, add string) []string {
 	caps = append(slices.Clone(caps), add)
+	// Restoring guest support also restores topic context. Its temporary
+	// standalone advertisement no longer needs a slot in the signed record.
+	if add == protocol.CapGuestAgent {
+		caps = slices.DeleteFunc(caps, func(cap string) bool { return cap == protocol.CapTopicContext })
+	}
 	if slices.Contains(caps, protocol.CapRoom) {
 		caps = slices.DeleteFunc(caps, func(cap string) bool { return slices.Contains(protocol.RoomImplies, cap) })
 	}

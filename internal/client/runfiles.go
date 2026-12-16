@@ -375,7 +375,13 @@ func (a *Agent) stageRunFile(ctx context.Context, r *runDir, dir, msgID string, 
 	if r.fileLimit(f.Size) != "" {
 		return "", errRunFull
 	}
-	src, _, err := a.OpenFileFrom(ctx, dir, msgID, index)
+	var src io.ReadCloser
+	var err error
+	if f.sourceID != "" {
+		src, _, err = a.openFileInfo(ctx, f)
+	} else {
+		src, _, err = a.OpenFileFrom(ctx, dir, msgID, index)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -401,6 +407,8 @@ func (a *Agent) requestFiles(ctx context.Context, j job) string {
 		return b.String()
 	}
 	for i, f := range files {
+		f.sourceID = j.ID
+		f.sourceSent = j.Local
 		path, err := a.stageRunFile(ctx, j.run, dir, j.ID, i, f)
 		switch {
 		case errors.Is(err, errRunFull):

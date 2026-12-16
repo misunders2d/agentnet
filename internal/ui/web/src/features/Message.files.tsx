@@ -111,7 +111,7 @@ const gifName = /\.gif$/i;
 function kindOf(m: AnyMsg, f: FileItem, broken: Set<string>): GroupKind {
   if (gifName.test(f.name)) return "single";
   const st = standing(m, f);
-  const shown = st === "open" || (!!m._local && st === "sent");
+  const shown = st === "open" || (!!m._local && st === "sent") || isOptimisticEditFile(m, f.index);
   const key = pictureKey(m, f);
   if (shown && videoName.test(f.name)) return "media";
   if (shown && isPicture(f) && !notPictures.has(key) && !broken.has(key)) return "media";
@@ -166,8 +166,9 @@ export function MessageFiles({ m, className = "mt-1.5", who = null }: { m: AnyMs
         return g.files.map(f => {
           const fileKey = pictureKey(m, f);
           const open = standing(m, f) === "open";
-          // A picture still sending shows from its own bytes at once.
-          const sending = !open && !!m._local && standing(m, f) === "sent" && (canPreview(m._files?.[f.index]) || !!peekLocalPreview(previewLid(m), f.index));
+          // A picture still sending or projecting an attachment edit (pending or saved
+          // awaiting view reconciliation) shows from its own bytes at once.
+          const sending = !open && ((!!m._local && standing(m, f) === "sent") || isOptimisticEditFile(m, f.index)) && (canPreview(m._files?.[f.index]) || !!peekLocalPreview(previewLid(m), f.index));
           const picture = (open || sending) && isPicture(f) && !notPictures.has(fileKey) && !broken.has(fileKey);
           return <Fragment key={fileKey}>
             {picture ? <Picture m={m} f={f} onFailed={notPicture => failed(fileKey, notPicture)} onOpen={opener => setViewer({ index: f.index, opener })} /> :
@@ -264,7 +265,7 @@ function PictureTile({ m, f, onKnown, onFailed, onOpen }: {
   const known = pictures.get(key);
   const [url, setUrl] = useState(known?.picture ? known.url : "");
   const [shown, setShown] = useState(!!url && known?.ratio !== undefined);
-  const local = !!m._local;
+  const local = !!m._local || isOptimisticEditFile(m, f.index);
   const preview = useLocalPreview(m, f, shown);
   const [previewShown, setPreviewShown] = useState(false);
   useInUse(key);
@@ -359,7 +360,7 @@ function useFileBytes() {
   const urls = useRef<string[]>([]);
   useEffect(() => () => { urls.current.forEach((u) => URL.revokeObjectURL(u)); }, []);
   return async (m: AnyMsg, f: FileItem) => {
-    const { bytes: b } = await store.api.file(m.id, f.index, m.dir);
+    const { bytes: b } = await store.api.file(m.id, m._fileSourceIndex?.[f.index] ?? f.index, m.dir);
     const shown = await pictureBlob(m, f, b);
     const url = shown && !svgName.test(f.name) ? URL.createObjectURL(shown) : asSent(b);
     const picture = !shown ? "" : svgName.test(f.name) ? URL.createObjectURL(shown) : url;
@@ -400,9 +401,18 @@ const inUse = new Map<string, number>(); // mounted Pictures per key
 // A received message is keyed by its own (physical) id: a lid it carries is
 // the sender's and never names one of its pictures here.
 // Fetching still names the message's current id.
-const pictureKey = (m: AnyMsg, f: FileItem) => (!isThreadMsg(m) && m.dir === "out" && m.lid || m.id) + "\n" + f.index + "\n" + m.dir;
+const isOptimisticFileEdit = (m: AnyMsg) => !!m._change && m._change.status !== "failed" && !!m._change.hasFileChanges;
+const isOptimisticEditFile = (m: AnyMsg, index: number) => isOptimisticFileEdit(m) && !!m._files?.[index];
+const pictureKey = (m: AnyMsg, f: FileItem) => {
+  const revKey = m.revision_key ? "rk:" + m.revision_key + "\n" : "";
+  const qRev = !isThreadMsg(m) && (m.queued_send?.rev || 0) > 1 ? "q" + m.queued_send!.rev + "\n" : "";
+  const editTag = isOptimisticFileEdit(m) ? "edit:" + (m._change!.token ?? 0) + ":" + (m._fileSourceIndex?.[f.index] ?? "new") + "\n" : "";
+  return (!isThreadMsg(m) && m.dir === "out" && m.lid || m.id) + "\n" + (m.revision || 0) + "\n" + revKey + qRev + editTag + f.index + "\n" + f.name + "\n" + f.size + "\n" + m.dir;
+};
 // The lid a sending picture's own bytes are kept under (local-previews.ts).
-const previewLid = (m: AnyMsg) => !isThreadMsg(m) && m.dir === "out" ? m.lid : undefined;
+// Never reuse the initial-send preview once a message has been edited or its
+// queued send revision advanced past initial creation.
+const previewLid = (m: AnyMsg) => !isThreadMsg(m) && m.dir === "out" && !m.edited && !(m.revision && m.revision > 0) && !m.revision_key && !((m.queued_send?.rev || 0) > 1) ? m.lid : undefined;
 // A sending picture's own bytes, shown until the stored picture is drawn
 // (shown). Its URL is made as the picture mounts, before it paints, and held
 // while it stays mounted: through the row's _local -> stored change (same
@@ -411,15 +421,22 @@ const previewLid = (m: AnyMsg) => !isThreadMsg(m) && m.dir === "out" ? m.lid : u
 // message is still sending its row keeps the bytes (_files) to show again.
 function useLocalPreview(m: AnyMsg, f: FileItem, shown: boolean): string | undefined {
   const lid = previewLid(m);
+  const editBlob = isOptimisticEditFile(m, f.index) ? m._files?.[f.index] : undefined;
   const file = useRef(m._files?.[f.index]);
   file.current = m._files?.[f.index] ?? file.current;
   const [held, setHeld] = useState<string | undefined>(undefined);
   useLayoutEffect(() => {
-    if (shown || !lid) { setHeld(undefined); return; }
+    if (shown) { setHeld(undefined); return; }
+    if (editBlob && canPreview(editBlob)) {
+      const url = URL.createObjectURL(editBlob);
+      setHeld(url);
+      return () => URL.revokeObjectURL(url);
+    }
+    if (!lid) { setHeld(undefined); return; }
     const url = retainLocalPreview(lid, f.index, file.current);
     setHeld(url);
     return () => releaseLocalPreview(lid, f.index, url);
-  }, [shown, lid, f.index]);
+  }, [shown, lid, f.index, editBlob]);
   return shown ? undefined : held;
 }
 
@@ -465,7 +482,7 @@ function fetchPoster(api: Api, m: AnyMsg, f: FileItem): Promise<Poster | null> {
   if (p) return p;
   const job = posterTurn.then(async (): Promise<Poster | null> => {
     if (!inUse.get(key)) return null; // left before its turn: asked again when shown
-    let b = (await api.file(m.id, f.index, m.dir)).bytes;
+    let b = (await api.file(m.id, m._fileSourceIndex?.[f.index] ?? f.index, m.dir)).bytes;
     let type = b.byteLength === f.size && b.byteLength <= INLINE_VIDEO_LIMIT ? sniffVideo(b) : "";
     if (!type) return noPoster;
     // The same bytes Play gives WebKitGTK (video-interleave.ts).
@@ -494,7 +511,7 @@ function fetchPicture(api: Api, m: AnyMsg, f: FileItem): Promise<Pic> {
   if (have) return Promise.resolve(have);
   let p = fetchingPics.get(key);
   if (!p) {
-    p = api.file(m.id, f.index, m.dir).then(async ({ bytes: b }) => {
+    p = api.file(m.id, m._fileSourceIndex?.[f.index] ?? f.index, m.dir).then(async ({ bytes: b }) => {
       const blob = await pictureBlob(m, f, b);
       const svg = !!blob && svgName.test(f.name);
       const pic: Pic = { url: blob ? URL.createObjectURL(blob) : asSent(b), download: svg ? asSent(b) : undefined, blob, picture: !!blob,
@@ -565,7 +582,7 @@ function MediaGallery({ m, f, inAlbum, opener, onClose, navigation }: {
   const src = result?.picture ? result.url : undefined;
   return <ImageViewer src={src} blob={result?.blob} nativeCopy={store.host.android?.copyImage} name={f.name} imageKey={key} loadFailed={result !== undefined && !src}
     onClose={onClose} opener={opener} navigation={navigation}
-    openInApp={src && store.api.host.platform === "daemon" && !svgName.test(f.name) ? () => store.api.openImage(m.id, f.index, m.dir) : undefined}
+    openInApp={src && store.api.host.platform === "daemon" && !svgName.test(f.name) ? () => store.api.openImage(m.id, m._fileSourceIndex?.[f.index] ?? f.index, m.dir) : undefined}
     actions={src && <><Button icon={<IconDownload size={20} />} onClick={() => save(result?.download || src, f.name, portal)}>Download</Button>
       {hasPerson && <Button onClick={async () => {
         if (await openPictureEditor({ into: portal, src, save: png => store.api.setPersonPicture(png) })) await store.refetch();
@@ -580,7 +597,7 @@ function Picture({ m, f, onFailed, onOpen }: { m: AnyMsg; f: FileItem; onFailed:
   const known = pictures.get(key);
   const [url, setUrl] = useState(known?.picture ? known.url : "");
   const [shown, setShown] = useState(!!url); // a picture seen before shows at once; a new one fades in
-  const local = !!m._local;
+  const local = !!m._local || isOptimisticEditFile(m, f.index);
   // While sending (and until the stored picture is drawn) its own bytes show.
   const preview = useLocalPreview(m, f, shown);
   useInUse(key);
@@ -918,15 +935,19 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
   const [busy, setBusy] = useState(false);
   const [pictureURL, setPictureURL] = useState("");
   const [preview, setPreview] = useState<{ text: string; url: string } | null>(null);
+  const previewMounted = useRef(false);
+  if (preview !== null) previewMounted.current = true;
+  const fileKey = pictureKey(m, f);
   const viewer = viewerKind(f.name);
   const [viewing, setViewing] = useState(false);
+  useEffect(() => { setPreview(null); setPictureURL(""); setViewing(false); }, [fileKey]);
   const st = standing(m, f);
   const download = useDownload(m, f);
   const waits = st === "open" && download.phase !== "here";
   const from = m.synced_from ? "your " + niceDevice(m.synced_from) : "the device it came from";
   const Icon = music ? IconMusic : /\.(zip|tar|gz|tgz|7z|rar)$/i.test(f.name) ? IconFileZip : viewer === "pdf" ? IconFileTypePdf : viewer === "csv" ? IconFileTypeCsv
     : svgName.test(f.name) ? IconFileTypeSvg : /\.(txt|md|json|log|docx?)$/i.test(f.name) ? IconFileText : IconFile;
-  const svgNote = svgName.test(f.name) && (f.size > SVG_PICTURE_LIMIT ? "too large to show (over 1 MiB)" : svgProblems.get(pictureKey(m, f)));
+  const svgNote = svgName.test(f.name) && (f.size > SVG_PICTURE_LIMIT ? "too large to show (over 1 MiB)" : svgProblems.get(fileKey));
 
   const open = async () => {
     setBusy(true);
@@ -982,13 +1003,13 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
         <button type="button" onClick={open} disabled={busy} aria-label={"Download " + f.name}
           className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken disabled:opacity-50"><IconDownload size={20} /></button>
       )}
-      <Sheet open={preview !== null} onOpenChange={(open) => { if (!open) setPreview(null); }} title={f.name} description={bytes(f.size)} wide
+      {previewMounted.current && <Sheet open={preview !== null} onOpenChange={(open) => { if (!open) setPreview(null); }} title={f.name} description={bytes(f.size)} wide
         footer={<Button variant="act" disabled={!preview} onClick={() => preview && save(preview.url, f.name, portal)}>Download</Button>}>
         {/\.md$/i.test(f.name)
           ? <Markdown spoilers="literal" text={preview?.text || ""} className="text-[14px] leading-relaxed" />
           : <pre className="whitespace-pre-wrap break-words text-[14px] [overflow-wrap:anywhere]">{preview?.text}</pre>}
-      </Sheet>
-      {viewing && viewer && <FilePreview kind={viewer} name={f.name} size={f.size} load={() => load(m, f)}
+      </Sheet>}
+      {viewing && viewer && <FilePreview key={fileKey} cacheKey={fileKey} kind={viewer} name={f.name} size={f.size} load={() => load(m, f)}
         onDownload={url => { if (url) save(url, f.name, portal); else void open(); }} onClose={() => setViewing(false)} />}
       {hasPerson && pictureURL && <Button onClick={async () => { if (await openPictureEditor({ into: portal, src: pictureURL, save: png => store.api.setPersonPicture(png) })) await store.refetch(); }}>Use as my picture</Button>}
       {st === "request" && (

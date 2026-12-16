@@ -20,7 +20,14 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
   assert.ok(!/pending history|waiting for context|need attention|waiting to send|on the server|stored on the device/.test(await card.innerText()),'technical counts absent from collapsed row');
   const details=card.getByRole('button',{name:'Details',exact:true});
   await details.click();
-  await card.getByText('phone-key',{exact:true}).waitFor();
+  const key=card.getByText('phone-key',{exact:true});
+  await key.waitFor();
+  const {fontFamily,userSelect}=await key.evaluate(element=>{
+   const style=getComputedStyle(element);
+   return {fontFamily:style.fontFamily,userSelect:style.userSelect};
+  });
+  assert.equal(fontFamily,'monospace','device key uses the generic monospace family');
+  assert.equal(userSelect,'text','device key text is selectable');
   const text=await card.innerText();
   for(const value of ['owner/phone','7 pending history items','6 blocked history copies','8 waiting to send','212 on the server, waiting for the device','19 history items accepted for background import']) assert.ok(text.includes(value),value+' retained under Details');
   assert.ok(!text.includes('waiting for context')&&!text.includes('need attention'),'no invented reason or approval claim');

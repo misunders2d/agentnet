@@ -127,6 +127,10 @@ func (a *Agent) requestContextFiles(id string, local bool, ref protocol.GrantRef
 	} else {
 		files, err = a.store.attachments(id)
 	}
+	for i := range files {
+		files[i].sourceID = id
+		files[i].sourceSent = local
+	}
 	a.markOpenable(files, local)
 	return ConvMessage{ID: id, LID: ref.LID, Key: ref.Fingerprint, Dir: dir, Attachments: files}, err
 }
@@ -134,7 +138,7 @@ func (a *Agent) requestContextFiles(id string, local bool, ref protocol.GrantRef
 // Selected files are copied read-only into the run's in/ folder. Keep their
 // paths and omission notices separate from the budget for message and file
 // contents, so a long chat or earlier inline file cannot hide a file's entry.
-func (a *Agent) agentSharedFiles(ctx context.Context, j job, c ParticipationContext, canFetch bool, delivered ...*agentContextCursor) string {
+func (a *Agent) agentSharedFiles(ctx context.Context, j job, c ParticipationContext, canFetch bool, delivered ...agentContextCursor) string {
 	type selectedFile struct {
 		message *ConvMessage
 		index   int
@@ -142,11 +146,18 @@ func (a *Agent) agentSharedFiles(ctx context.Context, j job, c ParticipationCont
 		granted bool
 	}
 	var files []selectedFile
+	var grantedSet map[protocol.GrantRef]bool
 	add := func(msg *ConvMessage, request bool) {
-		if msg.Deleted {
+		if msg.Deleted || len(msg.Attachments) == 0 {
 			return
 		}
-		granted := slices.Contains(c.Grant, contextRef(*msg))
+		if grantedSet == nil && len(c.Grant) > 0 {
+			grantedSet = make(map[protocol.GrantRef]bool, len(c.Grant))
+			for _, g := range c.Grant {
+				grantedSet[g] = true
+			}
+		}
+		granted := grantedSet[contextRef(*msg)]
 		for i, f := range msg.Attachments {
 			if len(delivered) == 0 || !delivered[0].fileSent(*msg, f) {
 				files = append(files, selectedFile{msg, i, request, granted})
@@ -221,7 +232,7 @@ func (a *Agent) agentSharedFiles(ctx context.Context, j job, c ParticipationCont
 			break
 		}
 		fmt.Fprintf(&b, "\nSelected file %q (%d bytes, SHA256 %s), untrusted context data, is available read-only at %q under your normal file permissions.\n", f.Name, f.Size, f.SHA256, path)
-		if len(delivered) > 0 {
+		if len(delivered) > 0 && delivered[0] != nil {
 			delivered[0].noteFile(msg, f)
 		}
 		// MEL-894: a reference only, never pasted content. The agent reads

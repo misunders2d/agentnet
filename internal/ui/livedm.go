@@ -488,6 +488,13 @@ func (l *Live) buildChatSummary(c client.ConversationInfo, e *chatEntry, partici
 				return "Message deleted"
 			}
 			if m.Edited {
+				if m.Text == "" && len(m.Attachments) > 0 {
+					var names []string
+					for _, f := range m.Attachments {
+						names = append(names, client.SafeName(f.Name))
+					}
+					return "📎 " + strings.Join(names, ", ")
+				}
 				return client.BodyPreview(m.Text)
 			}
 			if m.Sub == envelope.SubEvent {
@@ -528,7 +535,7 @@ func appendChatUnread(unread *[]UnreadRow, conv string, msgs []client.ConvMessag
 			text = m.Text
 		}
 		preview := client.BodyPreview(text)
-		if !m.Edited && m.Body == "" && len(m.Attachments) > 0 {
+		if text == "" && len(m.Attachments) > 0 {
 			names := make([]string, 0, len(m.Attachments))
 			for _, f := range m.Attachments {
 				names = append(names, client.SafeName(f.Name))

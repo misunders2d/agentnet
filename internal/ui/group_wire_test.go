@@ -433,6 +433,31 @@ func TestBrowserGroupWireMatchesGo(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	readers := make([]string, 0, len(s0.Members))
+	for _, member := range s0.Members {
+		readers = append(readers, member.Admission.Hash())
+	}
+	slices.Sort(readers)
+	editTurn := envelope.Inner{V: 2, ID: protocol.NewID(), From: alicePub.Address, To: browser.Address,
+		TS: 1700000000, Kind: "message", Conv: root.ID(), LID: protocol.NewID(), Root: in.Root,
+		Body: "own turn", Replica: true, EditReaders: readers}
+	proofEnv, err := envelope.Seal(editTurn, alice.Sign, recipient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	openedProof := w.ok(map[string]any{"op": "open", "json": marshal(t, proofEnv), "from": marshal(t, alicePub)})
+	if marshal(t, openedProof["edit_readers"]) != marshal(t, readers) {
+		t.Fatalf("browser decoded edit readers as %v", openedProof["edit_readers"])
+	}
+	editTurn.From, editTurn.To = browser.Address, alicePub.Address
+	proofBack := w.ok(map[string]any{"op": "seal", "inner": editTurn, "to": marshal(t, alicePub)})
+	if err := json.Unmarshal([]byte(proofBack["json"].(string)), &proofEnv); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := envelope.Open(proofEnv, alice, alicePub.Address, browser); err != nil || !slices.Equal(got.EditReaders, readers) {
+		t.Fatalf("Go decoded browser edit readers as %v, %v", got.EditReaders, err)
+	}
+
 	contextInner := in
 	contextInner.Sub = envelope.SubGroupContext
 	contextInner.Attachments = slices.Clone(in.Attachments)

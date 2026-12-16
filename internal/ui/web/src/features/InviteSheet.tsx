@@ -13,6 +13,7 @@ import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { TASK_KEYS_MAX, capFor, catalogHosts, pool, routeFor, taskKeys, taskPeople, useCatalogs, type Candidate, type HumanInviteMode, type Route, type TaskPerson } from "./InviteSheet.candidates";
 import { Checklist, ContextChoice, Preview, sinceShared, type Mode } from "./InviteSheet.context";
+import { inviteAfterText, inviteScopeCopy } from "./InviteSheet.scope";
 import { dueText, localInput } from "../model";
 import { callName, canBringIn, plural, shareable } from "./RoomPanel.model";
 import { TeamPeople } from "./Teams";
@@ -75,7 +76,9 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
   const [scope, setScope] = useState<"topic" | "chat">(invite.topic !== undefined ? "topic" : "chat");
   const selectedTopic = invite.topic || "";
   const topic = guest || scope === "topic" ? selectedTopic : undefined;
-  const topicName = selectedTopic ? t?.topics?.find(x => x.id === selectedTopic)?.title || "Selected topic" : "Main flow";
+  const mainRoot = t ? store.personMain(t) : "";
+  const scopeCopy = useMemo(() => inviteScopeCopy(t, o, selectedTopic, mainRoot), [t, o, selectedTopic, mainRoot]);
+  const topicName = scopeCopy.topicName;
   const admin = t?.kind === "group" && !!t.members?.some(m => m.person === o?.person?.person && m.admin);
   const [sent, setSent] = useState<{ key: string; name: string }[]>([]); // people invited to a group from this sheet
   const p = useMemo(() => {
@@ -147,7 +150,7 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
 
   const shownName = c ? (c.kind === "agent" ? callName(c.name) : c.name) : "";
   const Who = c ? c.name : "They";
-  const after = topic !== undefined ? "Then only new messages and requests in “" + topicName + "” while here. Other topics stay outside this invitation." : route === "agent" ? (t?.kind === "group" ? "Then new group turns while it is a member; its owner decides what runs." : "Then only what someone asks it here.") : route === "group" ? "Then everything new: they become a member." : "Then new messages while they’re here.";
+  const after = inviteAfterText(scopeCopy, topic, route, t);
   const offline = conn !== "live";
   const now = route === "agent" && !!c?.mine && !c.alreadyHere; // your own agent joins in this one step
 
@@ -218,11 +221,11 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
         <legend className="font-bold">Where can they take part?</legend>
         <label className="flex min-h-12 items-start gap-3 rounded-xl stroke bg-surface p-3">
           <input type="radio" name="invite-scope" checked={guest || scope === "topic"} disabled={busy || guest} onChange={() => { setScope("topic"); setHumanMode("guest"); setTeamPeople([]); setError(""); }} className="mt-1" />
-          <span><b>Only this topic: {topicName}</b><span className="block text-sm text-text-2">Chosen history and future messages stay within this topic, even if it is renamed.</span></span>
+          <span><b>Only this topic: {topicName}</b><span className="block text-sm text-text-2">{scopeCopy.topicDescription}</span></span>
         </label>
         <label className="flex min-h-12 items-start gap-3 rounded-xl stroke bg-surface p-3">
           <input type="radio" name="invite-scope" checked={!guest && scope === "chat"} disabled={busy || guest} onChange={() => { setScope("chat"); setError(""); }} className="mt-1" />
-          <span><b>Whole chat</b><span className="block text-sm text-text-2">They can take part across this chat’s topics.</span></span>
+          <span><b>{scopeCopy.chatLabel}</b><span className="block text-sm text-text-2">{scopeCopy.chatDescription}</span></span>
         </label>
       </fieldset>
       {!guest && t.kind === "group" && scope === "chat" && <fieldset className="mb-4 space-y-2">
@@ -268,7 +271,7 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
 
       {c && route && (
         <div className="fade-in" key={route}>
-          {c.broadAccess && <p className="mt-3 rounded-xl bg-sunken p-3 text-sm">{c.name} already has a whole-chat invitation. This separate topic invitation does not remove that access; remove the earlier invitation from “In this chat” to narrow it.</p>}
+          {c.broadAccess && <p className="mt-3 rounded-xl bg-sunken p-3 text-sm">{c.name} already has a {scopeCopy.hasMultipleRoots ? "whole-conversation" : "whole-chat"} invitation. This separate topic invitation does not remove that access; remove the earlier invitation from “In this chat” to narrow it.</p>}
           <h3 className="mt-5 font-display text-[18px] font-bold leading-tight">{c.alreadyHere ? "Share more messages with " : "What can "}{shownName}{c.alreadyHere ? "" : " see?"}</h3>
           {route === "group" && (
             <p className="mt-1.5 flex gap-2 rounded-xl bg-sunken px-3 py-2 text-[14px] font-semibold text-text-2">
@@ -335,7 +338,7 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
       {error && <p role="alert" className="mb-2 rounded-xl bg-danger-bg px-3 py-2 text-[14px] font-semibold text-danger">{error}</p>}
       {offline && <p role="status" className="mb-2 text-[14px] font-semibold text-guest-ink">You’re offline. Invitations go out once you’re connected again.</p>}
       {c && route && list.length > 0 && <SharedSummary shared={shared} total={mode === "since" ? sinceSel.total : shared.length} problem={sinceBlocks ? sinceSel.problem : undefined} />}
-      {needFiles && !offline && <p role="status" className="mb-2 text-[14px] font-semibold text-text-2">These messages carry {plural(files, "file")}: tick “Also share” above, or pick messages without files.</p>}
+      {c && route && needFiles && !offline && <p role="status" className="mb-2 text-[14px] font-semibold text-text-2">These messages carry {plural(files, "file")}: tick “Also share” above, or pick messages without files.</p>}
       {!c && sent.length > 0 ? (
         <Button variant="outline" size="lg" onClick={() => store.closeInvite()} className="min-h-14 text-[17px]">Done</Button>
       ) : (

@@ -32,8 +32,8 @@ const server=http.createServer((q,r)=>{if(q.url==='/entry.mjs'){r.setHeader('Con
   // Keep several pages mounted; navigation must not redraw any unchanged row.
   // Preparation reaches the top; automatic prepend may remove Earlier before
   // a click becomes actionable. Measured navigation below still uses real input.
-  for(let i=0;i<3;i++){
-   const before=await page.locator('[data-mid]').count();if(before===count)break;
+  for(let i=0;i<20;i++){
+   const before=await page.locator('[data-mid]').count();if(before>=Math.min(count,200))break;
    await page.locator('[data-part="timeline"]').evaluate(el=>{el.parentElement.scrollTop=0;});
    await page.waitForFunction(before=>document.querySelectorAll('[data-mid]').length>before,before);
   }

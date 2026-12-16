@@ -1,7 +1,12 @@
 package client
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -186,5 +191,476 @@ func TestEmptyBodyHistoryCopyReleased(t *testing.T) {
 	w.alice.releaseConv(tctx(t), feats)
 	if st := outboxState(t, w.alice, id); st != stateQueued {
 		t.Fatalf("empty-body history copy still %s after its reader reads apx1", st)
+	}
+}
+
+// v01130PeerCaps is the exact 31-cap set advertised by v0.11.30 (47f14172):
+// includes ctl3 and typing1, omits ctl4.
+func v01130PeerCaps() []string {
+	caps := slices.DeleteFunc(slices.Clone(ownCaps), func(c string) bool { return c == protocol.CapControlV2 })
+	caps = append(caps, protocol.CapTyping)
+	slices.Sort(caps)
+	return caps
+}
+
+// Holding an unsupported ctl4 file-editing revision for a v0.11.30 (ctl3-only)
+// peer must never block ordinary reactions, text-only edits, retractions or
+// unrelated messages in the same conversation, and must release once the peer
+// upgrades to ctl4.
+func TestCtl4HoldDoesNotBlockOrdinaryControlsOrSends(t *testing.T) {
+	w := newWorld(t, "")
+	runAgent(t, w.bob)
+	persons(t, w.alice, w.bob)
+	conv := newDM(t, w.alice, w.bob)
+
+	m1, err := w.alice.SendConv(tctx(t), conv, ConvOutgoing{Body: "target for file edit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2, err := w.alice.SendConv(tctx(t), conv, ConvOutgoing{Body: "target for text controls"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "bob receives initial messages", func() bool { return len(convBodies(t, w.bob, conv)) == 2 })
+
+	signCapsAfter(t, w.bob, v01130PeerCaps())
+	eventually(t, "alice sees bob downgraded to v0.11.30 (ctl3, no ctl4)", func() bool {
+		p, err := w.alice.peerProfile(tctx(t), w.bob.Address)
+		return err == nil && p.Supports(w.bob.Address, w.bob.Self().SignKey, protocol.CapControl) && !p.Supports(w.bob.Address, w.bob.Self().SignKey, protocol.CapControlV2)
+	})
+
+	filePath := filepath.Join(t.TempDir(), "pic.txt")
+	if err := os.WriteFile(filePath, []byte("attachment-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ref1 := ControlRef{Conv: conv, ID: m1.LID, Fingerprint: w.alice.Self().Fingerprint()}
+	specs := []ReviseFileSpec{{New: &OutgoingFile{Path: filePath}}}
+	if _, err := w.alice.ReviseWithFiles(tctx(t), ref1, "with file", &specs, nil); err != nil {
+		t.Fatal(err)
+	}
+	var heldID, heldReq string
+	if err := w.alice.store.db.QueryRow(`SELECT id, coalesce(required_cap,'') FROM outbox WHERE sub=? AND recipient=? AND revision_files_cap=1`, envelope.SubRevision, w.bob.Address).Scan(&heldID, &heldReq); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "ctl4 file edit waits for bob", func() bool { return outboxState(t, w.alice, heldID) == stateConvWaiting })
+	if heldReq != protocol.CapControlV2 {
+		t.Fatalf("held file edit required_cap=%q, want %q", heldReq, protocol.CapControlV2)
+	}
+
+	// Ordinary reaction, text-only edit, retraction, and unrelated message all
+	// deliver to v0.11.30 bob while the ctl4 copy stays waiting.
+	ref2 := ControlRef{Conv: conv, ID: m2.LID, Fingerprint: w.alice.Self().Fingerprint()}
+	if _, err := w.alice.React(tctx(t), ref2, "👍", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.alice.Revise(tctx(t), ref2, "plain text edit while ctl4 waits"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.alice.SendConv(tctx(t), conv, ConvOutgoing{Body: "unrelated message while ctl4 waits"}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "v0.11.30 bob receives reaction, text edit, and unrelated message", func() bool {
+		msgs, err := w.bob.ConversationMessages(conv)
+		if err != nil || len(msgs) != 3 {
+			return false
+		}
+		var sawEdit, sawReact, sawNew bool
+		for _, m := range msgs {
+			if m.LID == m2.LID && m.Text == "plain text edit while ctl4 waits" {
+				sawEdit = true
+				for _, r := range m.Reactions {
+					if r.Emoji == "👍" {
+						sawReact = true
+					}
+				}
+			}
+			if m.Body == "unrelated message while ctl4 waits" {
+				sawNew = true
+			}
+		}
+		return sawEdit && sawReact && sawNew
+	})
+	if _, err := w.alice.Retract(tctx(t), ref2, ""); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "v0.11.30 bob receives retraction while ctl4 waits", func() bool {
+		msgs, err := w.bob.ConversationMessages(conv)
+		if err != nil {
+			return false
+		}
+		for _, m := range msgs {
+			if m.LID == m2.LID && m.Deleted {
+				return true
+			}
+		}
+		return false
+	})
+	if st := outboxState(t, w.alice, heldID); st != stateConvWaiting {
+		t.Fatalf("ctl4 copy should still be waiting, got %s", st)
+	}
+
+	// Bob upgrades -> waiting ctl4 copy releases and delivers.
+	bobCaps, _ := w.bob.advertisedCaps()
+	signCapsAfter(t, w.bob, bobCaps)
+	releasePasses(t, w.alice, 1)
+	eventually(t, "upgraded bob receives previously held file edit", func() bool {
+		msgs, err := w.bob.ConversationMessages(conv)
+		if err != nil {
+			return false
+		}
+		for _, m := range msgs {
+			if m.LID == m1.LID && m.Text == "with file" && len(m.Attachments) == 1 && m.Attachments[0].Name == "pic.txt" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// Audit historic copies across DM history, group history, device-history and
+// history-archive manifests: text-only revisions pass to v0.11.30 (ctl3-only)
+// peers, while file-editing revisions wait for ctl4 and release on upgrade.
+func TestHistoricCopiesRevisionFilesCapabilityGating(t *testing.T) {
+	w := newWorld(t, "")
+	runAgent(t, w.bob)
+	persons(t, w.alice, w.bob)
+	conv := newDM(t, w.alice, w.bob)
+	bob, _, found, err := w.alice.store.peer(w.bob.Address)
+	if err != nil || !found {
+		t.Fatalf("peer: %v %v", found, err)
+	}
+	me, ok, err := w.alice.store.selfPerson(w.alice.Address)
+	if err != nil || !ok {
+		t.Fatalf("self person: %v %v", ok, err)
+	}
+
+	signCapsAfter(t, w.bob, v01130PeerCaps())
+	eventually(t, "alice sees bob on v0.11.30", func() bool {
+		p, err := w.alice.peerProfile(tctx(t), w.bob.Address)
+		return err == nil && p.Supports(w.bob.Address, w.bob.Self().SignKey, protocol.CapControl) && !p.Supports(w.bob.Address, w.bob.Self().SignKey, protocol.CapControlV2)
+	})
+
+	fileRevBody := `{"rev":1,"text":"updated","files":[{"name":"a.txt","size":5,"sha256":"` + strings.Repeat("a", 64) + `"}]}`
+	textRevBody := `{"rev":1,"text":"plain updated"}`
+	mustJSON := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	histJSON := func(body string) string {
+		return mustJSON(HistoryItem{
+			V: 1, ID: protocol.NewID(), LID: protocol.NewID(),
+			From: w.alice.Address, FromKey: w.alice.Self().Fingerprint(),
+			TS: time.Now().Unix(), Kind: envelope.KindMessage,
+			Sub: envelope.SubRevision, Body: body,
+			Ref: &envelope.Ref{ID: protocol.NewID(), Fingerprint: w.alice.Self().Fingerprint()},
+		})
+	}
+	devHistJSON := func(body string) string {
+		return mustJSON(protocol.DeviceHistory{
+			V: 1, Person: me.info.Person, Roster: me.info.Roster,
+			Recipient: w.bob.Address, RecipientKey: bob.Fingerprint(),
+			Item: json.RawMessage(histJSON(body)),
+		})
+	}
+	insertOutbox := func(sub, body, required, convID string) string {
+		id := protocol.NewID()
+		if _, err := w.alice.store.db.Exec(`INSERT INTO outbox(id,recipient,body,envelope,state,created_at,conv,lid,kind,created_ms,sub,required_cap,recipient_fp)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			id, w.bob.Address, body, `{"v":2}`, stateQueued, time.Now().Unix(), convID, protocol.NewID(), envelope.KindMessage, time.Now().UnixMilli(), sub, required, bob.Fingerprint()); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	dmTextHist := insertOutbox(envelope.SubHistory, histJSON(textRevBody), "", conv)
+	dmFileHist := insertOutbox(envelope.SubHistory, histJSON(fileRevBody), "", conv)
+	grpFileHist := insertOutbox(envelope.SubHistory, histJSON(fileRevBody), protocol.CapGroup, conv)
+	devTextHist := insertOutbox(envelope.SubDeviceHistory, devHistJSON(textRevBody), protocol.CapDeviceHistory, "")
+	devFileHist := insertOutbox(envelope.SubDeviceHistory, devHistJSON(fileRevBody), protocol.CapDeviceHistory, "")
+	// Archive manifest with revision_files_cap=0 in its row, packing the device-history file revision child.
+	archiveManifest := insertOutbox(envelope.SubHistoryArchive, `{"v":1}`, protocol.CapHistoryArchive, "")
+	if _, err := w.alice.store.db.Exec(`INSERT INTO history_archive_entries(child,manifest) VALUES(?,?)`, devFileHist, archiveManifest); err != nil {
+		t.Fatal(err)
+	}
+
+	checkNeed := func(id string, wantWait bool) {
+		t.Helper()
+		n, err := copyNeedsOf(w.alice.store.db, id, envelope.Version2)
+		if err != nil {
+			t.Fatalf("copyNeedsOf(%s): %v", id, err)
+		}
+		err = w.alice.readerCheck(tctx(t), w.bob.Address, bob, n)
+		var wait *copyWait
+		if wantWait && !errors.As(err, &wait) {
+			t.Fatalf("copy %s: expected *copyWait for v0.11.30 peer, got %v (revisionFilesCap=%v required=%q)", id, err, n.revisionFilesCap, n.required)
+		}
+		if !wantWait && err != nil {
+			t.Fatalf("copy %s: expected pass, got %v", id, err)
+		}
+	}
+
+	// Against v0.11.30 (ctl3, own3, ha2, rm1, no ctl4):
+	checkNeed(dmTextHist, false)
+	checkNeed(devTextHist, false)
+	checkNeed(dmFileHist, true)
+	checkNeed(grpFileHist, true)
+	checkNeed(devFileHist, true)
+	checkNeed(archiveManifest, true)
+
+	// Upgrade bob to current capabilities (includes ctl4) -> every copy passes.
+	bobCaps, _ := w.bob.advertisedCaps()
+	signCapsAfter(t, w.bob, bobCaps)
+	eventually(t, "alice sees bob upgraded to ctl4", func() bool {
+		p, err := w.alice.peerProfile(tctx(t), w.bob.Address)
+		return err == nil && p.Supports(w.bob.Address, w.bob.Self().SignKey, protocol.CapControlV2)
+	})
+	for _, id := range []string{dmTextHist, devTextHist, dmFileHist, grpFileHist, devFileHist, archiveManifest} {
+		checkNeed(id, false)
+	}
+}
+
+// Production device-history copies wrapping file-editing revisions must persist
+// revision_files_cap at initial insert (before any body erasure, archive pack,
+// restart or expiry repack), preserve other required archive flags on repack,
+// hold unsupported copies for v0.11.30 (ctl3-only) readers, release on ctl4
+// upgrade, and never gate normal text-only edits.
+func TestDeviceHistoryRevisionFilesPersistenceRestartAndRepack(t *testing.T) {
+	w, a, phone, conv := archiveFixture(t, 1)
+	ctx := tctx(t)
+
+	// Send two direct device-thread messages to bob; edit one with a file and
+	// the other with plain text only, then produce device-history copies for
+	// phone via the real syncDeviceHistory production path.
+	origFile, err := a.Send(ctx, w.bob.Address, "device-thread file edit target", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	origText, err := a.Send(ctx, w.bob.Address, "device-thread plain edit target", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filePath := filepath.Join(t.TempDir(), "edit.txt")
+	if err := os.WriteFile(filePath, []byte("file-rev-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refFile, err := a.RefOf("", origFile.ID, "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	specs := []ReviseFileSpec{{New: &OutgoingFile{Path: filePath}}}
+	if _, err := a.ReviseWithFiles(ctx, refFile, "edited with file", &specs, nil); err != nil {
+		t.Fatal(err)
+	}
+	refText, err := a.RefOf("", origText.ID, "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Revise(ctx, refText, "edited text only"); err != nil {
+		t.Fatal(err)
+	}
+	// Run production device-history sync (stages into archive because phone has ha2).
+	for range 4 {
+		more, err := a.syncDeviceHistory()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !more {
+			break
+		}
+	}
+
+	// Verify initial insert persisted revision_files_cap=1 on the file-edit
+	// SubDeviceHistory child and 0 on the text-only SubDeviceHistory child.
+	rows, err := a.store.db.Query(`SELECT id, coalesce(body,''), revision_files_cap FROM outbox WHERE recipient=? AND sub=?`, phone.Address, envelope.SubDeviceHistory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fileDevChildID, textDevChildID string
+	for rows.Next() {
+		var id, body string
+		var flag bool
+		if err := rows.Scan(&id, &body, &flag); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+		wRec, err := protocol.ParseDeviceHistory([]byte(body))
+		if err != nil {
+			continue
+		}
+		var item HistoryItem
+		if json.Unmarshal(wRec.Item, &item) != nil || item.Sub != envelope.SubRevision {
+			continue
+		}
+		if envelope.RevisionHasFiles(item.Body) {
+			if !flag {
+				rows.Close()
+				t.Fatalf("device-history file-revision child %s inserted with revision_files_cap=0", id)
+			}
+			fileDevChildID = id
+		} else {
+			if flag {
+				rows.Close()
+				t.Fatalf("device-history text-only revision child %s unexpectedly inserted with revision_files_cap=1", id)
+			}
+			textDevChildID = id
+		}
+	}
+	rows.Close()
+	if fileDevChildID == "" || textDevChildID == "" {
+		t.Fatalf("expected both file (%q) and text (%q) SubDeviceHistory revision children", fileDevChildID, textDevChildID)
+	}
+
+	// Stage a second child carrying another independent flag (shared_title_cap
+	// + mention_cap + proactive) in the same archive so we prove expiry repack
+	// recovers revision_files_cap without losing any other required flag.
+	_, root, _, err := a.store.conversation(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proactiveIn := envelope.Inner{V: envelope.Version2, ID: protocol.NewID(), LID: protocol.NewID(), Conv: conv, From: a.Address, TS: time.Now().Unix(), Kind: envelope.KindMessage, PID: protocol.NewID(), Origin: envelope.OriginAgentPrefix + "proactive", Emotion: "neutral", Body: "proactive sibling"}
+	proactiveCopy, err := a.historyCopy(phone.Self(), conv, root, itemOf(proactiveIn, a.Self().Fingerprint(), time.Now().Unix()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proactiveCopy.state = archiveStaged
+	proactiveCopy.recipientFP = phone.Self().Fingerprint()
+	proactiveCopy.sharedTitleCap = true
+	proactiveCopy.mentionCap = true
+	tx, err := a.store.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := insertCopies(tx, []outCopy{proactiveCopy}); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Also prove a legacy/pre-fix staged SubDeviceHistory child whose
+	// revision_files_cap was 0 (with intact body) gets revision_files_cap=1
+	// persisted on BOTH child and manifest at pack time before any body erase.
+	if _, err := a.store.db.Exec(`UPDATE outbox SET revision_files_cap=0, state=? WHERE id=?`, archiveStaged, fileDevChildID); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.archivePack(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first := archiveDescriptor(t, a)
+	var childFlag, manifestFlag bool
+	if err := a.store.db.QueryRow(`SELECT revision_files_cap FROM outbox WHERE id=?`, fileDevChildID).Scan(&childFlag); err != nil || !childFlag {
+		t.Fatalf("archivePack did not persist revision_files_cap=1 on child: flag=%v err=%v", childFlag, err)
+	}
+	if err := a.store.db.QueryRow(`SELECT revision_files_cap FROM outbox WHERE id=?`, first.ID).Scan(&manifestFlag); err != nil || !manifestFlag {
+		t.Fatalf("archivePack did not persist revision_files_cap=1 on manifest: flag=%v err=%v", manifestFlag, err)
+	}
+	firstNeeds, err := copyNeedsOf(a.store.db, first.ID, first.V)
+	if err != nil || !firstNeeds.revisionFilesCap || !firstNeeds.sharedTitleCap || !firstNeeds.mentionCap || firstNeeds.required != protocol.CapProactiveAgent {
+		t.Fatalf("packed manifest flags mismatch: %+v %v", firstNeeds, err)
+	}
+
+	// Erase plaintext on packed children, expire the manifest, restart the
+	// agent store, then repack: revision_files_cap AND every other flag must
+	// survive across erasure + restart + repack.
+	if _, err := a.store.db.Exec(`UPDATE outbox SET body='' WHERE id IN (?,?)`, fileDevChildID, proactiveCopy.env.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.db.Exec(`UPDATE outbox SET state='queued' WHERE id=?`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.store.applyReceipt(protocol.ReceiptEvent{ID: first.ID, State: protocol.StateExpired, Seq: 1}); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate child flag cleared while manifest still held it before repack.
+	if _, err := a.store.db.Exec(`UPDATE outbox SET revision_files_cap=0 WHERE id=?`, fileDevChildID); err != nil {
+		t.Fatal(err)
+	}
+	home := a.home
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a, err = Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+
+	if err := a.archivePack(ctx); err != nil {
+		t.Fatal(err)
+	}
+	second := archiveDescriptor(t, a)
+	if second.ID == first.ID {
+		t.Fatal("expired manifest was not repacked after restart")
+	}
+	if err := a.store.db.QueryRow(`SELECT revision_files_cap FROM outbox WHERE id=?`, fileDevChildID).Scan(&childFlag); err != nil || !childFlag {
+		t.Fatalf("repack did not recover revision_files_cap=1 on erased child: flag=%v err=%v", childFlag, err)
+	}
+	repackedNeeds, err := copyNeedsOf(a.store.db, second.ID, second.V)
+	if err != nil || !repackedNeeds.revisionFilesCap || !repackedNeeds.sharedTitleCap || !repackedNeeds.mentionCap || repackedNeeds.required != protocol.CapProactiveAgent {
+		t.Fatalf("repacked manifest lost required flags after restart/erasure: %+v %v", repackedNeeds, err)
+	}
+
+	// Upload repacked descriptor and exercise real delivery gating:
+	// v0.11.30 (ctl3, no ctl4) parks it; upgrading to ctl4 releases and delivers
+	// the exact sealed envelope without resealing.
+	if _, err := a.archiveStep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var sealedBefore string
+	if err := a.store.db.QueryRow(`SELECT envelope FROM outbox WHERE id=?`, second.ID).Scan(&sealedBefore); err != nil {
+		t.Fatal(err)
+	}
+	signCapsAfter(t, phone, v01130PeerCaps())
+	eventually(t, "alice sees phone on v0.11.30", func() bool {
+		p, err := a.peerProfile(ctx, phone.Address)
+		return err == nil && p.Supports(phone.Address, phone.Self().SignKey, protocol.CapControl) && !p.Supports(phone.Address, phone.Self().SignKey, protocol.CapControlV2)
+	})
+	// Check text-only SubDeviceHistory child STILL passes for v0.11.30 phone.
+	textNeeds, err := copyNeedsOf(a.store.db, textDevChildID, envelope.Version2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if textNeeds.revisionFilesCap {
+		t.Fatalf("text-only SubDeviceHistory child unexpectedly requires ctl4: %+v", textNeeds)
+	}
+	if err := a.readerCheck(ctx, phone.Address, phone.Self(), textNeeds); err != nil {
+		t.Fatalf("text-only SubDeviceHistory child must pass for v0.11.30 peer, got %v", err)
+	}
+	// Erased file-edit SubDeviceHistory child itself still requires ctl4!
+	erasedChildNeeds, err := copyNeedsOf(a.store.db, fileDevChildID, envelope.Version2)
+	if err != nil || !erasedChildNeeds.revisionFilesCap {
+		t.Fatalf("erased SubDeviceHistory file child lost revisionFilesCap: %+v %v", erasedChildNeeds, err)
+	}
+	if err := a.readerCheck(ctx, phone.Address, phone.Self(), erasedChildNeeds); err == nil {
+		t.Fatal("erased SubDeviceHistory file child bypassed v0.11.30 ctl4 gate")
+	}
+	// Repacked archive manifest parks for v0.11.30 phone.
+	res, err := a.deliver(ctx, second, nil)
+	if err != nil || res.State != stateConvWaiting || outboxState(t, a, second.ID) != stateConvWaiting {
+		t.Fatalf("v0.11.30 phone should park repacked ctl4 archive: res=%+v err=%v state=%s", res, err, outboxState(t, a, second.ID))
+	}
+	// Phone upgrades to current capabilities -> waiting manifest releases and
+	// reaches custody with identical sealed bytes.
+	phoneCaps, _ := phone.advertisedCaps()
+	signCapsAfter(t, phone, phoneCaps)
+	feats, err := a.relayFeatures(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.releaseConv(ctx, feats)
+	if st := outboxState(t, a, second.ID); st != stateQueued {
+		t.Fatalf("upgraded phone did not release repacked archive: %s", st)
+	}
+	res, err = a.deliver(ctx, second, nil)
+	if err != nil || res.State != protocol.StateCustody {
+		t.Fatalf("upgraded phone delivery failed: %+v %v", res, err)
+	}
+	var sealedAfter string
+	if err := a.store.db.QueryRow(`SELECT envelope FROM outbox WHERE id=?`, second.ID).Scan(&sealedAfter); err != nil || sealedAfter != sealedBefore {
+		t.Fatalf("repacked descriptor resealed on release: %v", err)
 	}
 }

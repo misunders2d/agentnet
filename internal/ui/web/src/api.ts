@@ -1,6 +1,7 @@
 // Typed calls over the host's JSON API (docs/UI_SKINS.md "Routes"). Every
 // call is bound to the host it was made with: an operation started in one
 // workspace never moves to another when the person switches.
+import type { EditSubmission } from "./edit-attachments";
 import type * as T from "./api.gen";
 import type { Host } from "./host";
 
@@ -119,7 +120,7 @@ export function api(host: Host) {
 
     // Messages
     react: (c: T.ControlAction) => post<{ note: string }>("/api/message/react", c),
-    edit: (c: T.ControlAction) => post<{ note: string }>("/api/message/edit", c),
+    edit: (c: T.ControlAction, _edit?: EditSubmission) => post<{ note: string }>("/api/message/edit", c),
     // cancelled: the host withdrew a queued, never-sent message (nothing reached anyone).
     retract: (c: T.ControlAction) => post<{ note: string; cancelled?: boolean }>("/api/message/delete", c),
 

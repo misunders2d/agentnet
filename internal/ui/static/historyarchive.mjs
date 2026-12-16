@@ -66,7 +66,18 @@ export async function parseArchiveChunk(bytes,count){
 // A child staged again after its part ends keeps that part's requirements:
 // an erased copy can no longer be classified from its plaintext. Group
 // proof/context carriers keep their own exact required_cap across repacks.
-const inherited=(child,job)=>[wire.SubGroupProof,wire.SubGroupContext].includes(child.sub)?{}:({resources_cap:!!(child.resources_cap||job.resources_cap),topic_resources_cap:!!(child.topic_resources_cap||job.topic_resources_cap),shared_title_cap:!!(child.shared_title_cap||job.shared_title_cap),mention_cap:!!(child.mention_cap||job.mention_cap),organization_cap:!!(child.organization_cap||job.organization_cap),...([wire.CapProactiveAgent,wire.CapTopicContext,wire.CapTopicContext+"+"+wire.CapProactiveAgent].includes(wire.steerRequirementBase(job.required_cap))||wire.conversationAudienceCopy(job)||wire.steerCopy(job)||wire.guestAgentCopy(job)?{required_cap:job.required_cap}:{})});
+const inheritedRequired=(child,job)=>{
+  const bases=[wire.steerRequirementBase(child.required_cap),wire.steerRequirementBase(job.required_cap)];
+  const proactive=bases.some(b=>b===wire.CapProactiveAgent||b===wire.CapTopicContext+"+"+wire.CapProactiveAgent);
+  const snapshot=bases.some(b=>b===wire.CapTopicContext||b===wire.CapTopicContext+"+"+wire.CapProactiveAgent);
+  const guest=wire.guestAgentCopy(child)||wire.guestAgentCopy(job);
+  const steer=wire.steerCopy(child)||wire.steerCopy(job);
+  const audience=wire.conversationAudienceCopy(child)||wire.conversationAudienceCopy(job);
+  if(!proactive&&!snapshot&&!guest&&!steer&&!audience)return {};
+  const base=snapshot?(proactive?wire.CapTopicContext+"+"+wire.CapProactiveAgent:wire.CapTopicContext):proactive?wire.CapProactiveAgent:(wire.steerRequirementBase(child.required_cap)||wire.steerRequirementBase(job.required_cap)||wire.CapHistoryArchive);
+  return {required_cap:wire.conversationAudienceRequirement(wire.steerRequirement(wire.guestAgentRequirement(base,guest),steer),audience)};
+};
+const inherited=(child,job)=>[wire.SubGroupProof,wire.SubGroupContext].includes(child.sub)?{}:({resources_cap:!!(child.resources_cap||job.resources_cap),topic_resources_cap:!!(child.topic_resources_cap||job.topic_resources_cap),revision_files_cap:!!((child.body?false:job.revision_files_cap)||wire.revisionFilesCopy(child)),shared_title_cap:!!(child.shared_title_cap||job.shared_title_cap),mention_cap:!!(child.mention_cap||job.mention_cap),organization_cap:!!(child.organization_cap||job.organization_cap),...inheritedRequired(child,job)});
 export function historyArchive(e,Hold,StoreConflict,retryable){
   async function authority(manifest,from,key,checks=[]){
     return e.readSyncAuthority(manifest,from,key,e.address,e.fp,checks);
@@ -89,12 +100,13 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
   // Chunk encryption and blob I/O happen later, outside production and SSE.
   async function prepare(copies,ops,checks,dev){
     if(!await e.recipientAvailable(dev,checks))throw new StoreConflict();
+    const withRevisionFiles=v=>wire.revisionFilesCopy(v)?{...v,revision_files_cap:true}:v;
     const live=copies.filter(r=>r.fresh_live).map(v=>({
-      s:'outbox',k:v.id,v
+      s:'outbox',k:v.id,v:withRevisionFiles(v)
     }));
     copies=copies.filter(r=>!r.fresh_live);
     if(!copies.length||!await supported(dev))return [...live,...copies.map(v=>({
-      s:'outbox',k:v.id,v
+      s:'outbox',k:v.id,v:withRevisionFiles(v)
     })),...ops];
     if(!await e.ownHistoryAuthority(dev,checks))throw Error('Archive recipient authority changed.');
     return [...live,...copies.map(row=>{
@@ -205,6 +217,7 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
           const shared_title_cap=chosen.some(row=>row.shared_title_cap);
           const resources_cap=chosen.some(row=>row.resources_cap||wire.conversationResources(row.topic_event)||row.sub==='history'&&row.body&&wire.conversationResources(wire.parseHistory(row.body).topic_event));
           const topic_resources_cap=chosen.some(row=>row.topic_resources_cap||wire.scopedResources(row)||row.sub==='history'&&row.body&&wire.scopedResources(wire.parseHistory(row.body)));
+          const revision_files_cap=chosen.some(wire.revisionFilesCopy);
           const mention_cap=chosen.some(row=>row.mention_cap||row.required_cap===wire.CapMentionReaction),organization_cap=chosen.some(row=>row.organization_cap||row.required_cap===wire.CapAgentOrganization);
           const proactive=chosen.some(row=>[wire.CapProactiveAgent,wire.CapTopicContext+"+"+wire.CapProactiveAgent].includes(wire.steerRequirementBase(row.required_cap))||row.sub==='history'&&row.body&&wire.proactiveAgent({...wire.parseHistory(row.body),conv:row.conv}));
           let snapshot=false;for(const row of chosen)snapshot ||= await e.snapshotCopy(row);
@@ -217,11 +230,11 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
             s:'files',k:'archive-out/'+id,v:{ct:sealed.ct,history_part:true}
           },{
             s:'kv',k:outgoing+id,v:{
-              id,to:rows[0].to,recipient_fp:rows[0].recipient_fp,manifest,attachment:sealed.attachment,required_cap,mention_cap,organization_cap,shared_title_cap,resources_cap,topic_resources_cap,order:chosen[0].send_order??chosen[0].at,state:'prepared',children:chosen.map(r=>r.id)
+              id,to:rows[0].to,recipient_fp:rows[0].recipient_fp,manifest,attachment:sealed.attachment,required_cap,mention_cap,organization_cap,shared_title_cap,resources_cap,topic_resources_cap,revision_files_cap,order:chosen[0].send_order??chosen[0].at,state:'prepared',children:chosen.map(r=>r.id)
             }
           },...chosen.map(row=>({
             s:'outbox',k:row.id,v:{
-              ...row,archive_chunk:id
+              ...row,archive_chunk:id,...(wire.revisionFilesCopy(row)?{revision_files_cap:true}:{})
             }
           }))],checks);
           pending-=chosen.length;
@@ -291,7 +304,7 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
         if(previous?.state!=='prepared')continue;
         await e.store.write([{
           s:'outbox',k:row.id,v:{
-            id:row.id,to:row.to,recipient_fp:row.recipient_fp,sub:wire.SubHistoryArchive,body,envelope,at,aside:true,state:'queued',required_cap:row.required_cap||wire.CapHistoryArchive,mention_cap:row.mention_cap,organization_cap:row.organization_cap,shared_title_cap:row.shared_title_cap,resources_cap:row.resources_cap,topic_resources_cap:row.topic_resources_cap,attachments:[row.attachment],files:[{
+            id:row.id,to:row.to,recipient_fp:row.recipient_fp,sub:wire.SubHistoryArchive,body,envelope,at,aside:true,state:'queued',required_cap:row.required_cap||wire.CapHistoryArchive,mention_cap:row.mention_cap,organization_cap:row.organization_cap,shared_title_cap:row.shared_title_cap,resources_cap:row.resources_cap,topic_resources_cap:row.topic_resources_cap,revision_files_cap:row.revision_files_cap,attachments:[row.attachment],files:[{
               attachment:row.attachment,uploaded:true
             }]
           }

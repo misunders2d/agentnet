@@ -693,8 +693,8 @@ until agentnet resolve PID (or resolve on the page) dismisses it.
 dm ask-agent sends the agent a question or task; both people see it. The
 host installation's daemon runs it with its own responder and setup (agentnet
 help responder), in a fresh session given the shared messages, this
-participation's earlier requests and replies (bounded; it is told what was
-left out) and the request, and sends the agent's reply to the DM. It runs
+participation's earlier requests and replies (with any omissions stated)
+and the request, and sends the agent's reply to the DM. It runs
 only while the participation is active with nothing unresolved, and only for
 a member's current key. A task also needs the host person's say: listed in
 --tasks when invited, standing permission for that exact key (approve

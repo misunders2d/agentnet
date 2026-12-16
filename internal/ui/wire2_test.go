@@ -439,10 +439,18 @@ func TestBrowserWireV2MatchesGo(t *testing.T) {
 		if err != nil || atLimit.Verify(pub.SignKey) != nil || !slices.Equal(atLimit.Caps, headroom[:protocol.MaxAdvertisedCaps]) {
 			t.Fatalf("signed advertisement differs at the device limit: %v", err)
 		}
-		for what, caps := range map[string][]string{"rm1": {protocol.CapEnv2, protocol.CapRoom}, "17 names": many, "hgp1 only": {protocol.CapHumanParticipation}} {
+		for what, caps := range map[string][]string{
+			"rm1":       {protocol.CapEnv2, protocol.CapRoom},
+			"17 names":  many,
+			"hgp1 only": {protocol.CapHumanParticipation},
+			"ctl3 only": {protocol.CapControl},
+			"ctl4 only": {protocol.CapControlV2},
+			"ctl3+ctl4": {protocol.CapControl, protocol.CapControlV2},
+			"typing1":   {protocol.CapTyping},
+		} {
 			p := protocol.Profile{Sessions: []string{s1}, Caps: []json.RawMessage{raw(mk(bobID, bob.Address, s1, caps))}}
 			for _, name := range []string{protocol.CapEnv2, protocol.CapPerson, protocol.CapRoom, protocol.CapHumanParticipation, protocol.CapExternalParticipation, protocol.CapAgentIdentity, protocol.CapAgentReaction,
-				protocol.CapProgress, protocol.CapGroup, protocol.CapReplyReceiver, protocol.CapConvClear, protocol.CapControl, protocol.CapHeadless, protocol.CapDriveSpace, protocol.CapNotify, protocol.CapTyping, "p"} {
+				protocol.CapProgress, protocol.CapGroup, protocol.CapReplyReceiver, protocol.CapConvClear, protocol.CapControl, protocol.CapControlV2, protocol.CapHeadless, protocol.CapDriveSpace, protocol.CapNotify, protocol.CapTyping, "p"} {
 				want := p.Supports(bob.Address, bob.SignKey, name)
 				got := w.ok(map[string]any{"op": "supports", "profile": marshal(t, p), "address": bob.Address, "key": b64(bob.SignKey), "name": name})
 				if got["supports"] != want {
@@ -854,5 +862,85 @@ func TestBrowserNotifyWire(t *testing.T) {
 			t.Fatalf("%s: Go accepts it", name)
 		}
 		w.refuses(name, w.call(map[string]any{"op": "verifyEnvelope", "envelope": marshal(t, e), "key": zeroKey}), "")
+	}
+}
+
+func TestBrowserRevisionFilesWireParity(t *testing.T) {
+	w := startWireNode(t)
+	if m := w.ok(map[string]any{"op": "support"})["missing"].([]any); len(m) > 0 {
+		t.Skipf("this node lacks %v", m)
+	}
+	sha := strings.Repeat("a", 64)
+	validFile := `{"name":"pic.png","size":12,"sha256":"` + sha + `"}`
+	bodies := []string{
+		`{"rev":1,"text":"plain edit"}`,
+		`{"rev":1,"text":"\ufeff"}`,
+		`{"rev":1,"text":"\u0085"}`,
+		`{"rev":1,"text":"with file","files":[` + validFile + `]}`,
+		`{"rev":1,"text":"","files":[` + validFile + `]}`,
+		`{"rev":1,"files":[` + validFile + `]}`,
+		`{"rev":1,"text":null,"files":[` + validFile + `]}`,
+		`{"rev":1,"text":"removed all","files":[]}`,
+		`{"rev":1,"text":"\ufeff","files":[]}`,
+		`{"rev":1,"text":"\u0085","files":[]}`,
+		`{"rev":1,"text":"","files":[]}`,
+		`{"rev":1,"text":"null files","files":null}`,
+		`{"rev":1,"text":"bad path","files":[{"name":"../x","size":1,"sha256":"` + sha + `"}]}`,
+		`{"rev":1,"text":"zero size omitted","files":[{"name":"empty.txt","sha256":"` + sha + `"}]}`,
+		`{"rev":0,"text":"bad rev","files":[` + validFile + `]}`,
+		`not-json`,
+	}
+	fileRevBody := `{"rev":1,"text":"updated","files":[` + validFile + `]}`
+	textRevBody := `{"rev":1,"text":"plain updated"}`
+	fp := "01234567-89abcdef-01234567-89abcdef"
+	histOf := func(sub, body string) string {
+		return marshal(t, client.HistoryItem{
+			V: 1, ID: protocol.NewID(), LID: protocol.NewID(),
+			From: "alice/desk", FromKey: fp, TS: 1790000000,
+			Kind: envelope.KindMessage, Sub: sub, Body: body,
+			Ref: &envelope.Ref{ID: protocol.NewID(), Fingerprint: fp},
+		})
+	}
+	devHistOf := func(sub, body string) string {
+		return marshal(t, protocol.DeviceHistory{
+			V: 1, Person: protocol.NewID(), Roster: sha,
+			Recipient: "bob/desk", RecipientKey: fp,
+			Item: json.RawMessage(histOf(sub, body)),
+		})
+	}
+	type rowCase struct {
+		name string
+		row  map[string]any
+		want bool
+	}
+	cases := []rowCase{
+		{"direct file revision", map[string]any{"sub": envelope.SubRevision, "body": fileRevBody}, true},
+		{"direct text revision", map[string]any{"sub": envelope.SubRevision, "body": textRevBody}, false},
+		{"history file revision", map[string]any{"sub": envelope.SubHistory, "body": histOf(envelope.SubRevision, fileRevBody)}, true},
+		{"history text revision", map[string]any{"sub": envelope.SubHistory, "body": histOf(envelope.SubRevision, textRevBody)}, false},
+		{"device-history file revision", map[string]any{"sub": envelope.SubDeviceHistory, "body": devHistOf(envelope.SubRevision, fileRevBody)}, true},
+		{"device-history text revision", map[string]any{"sub": envelope.SubDeviceHistory, "body": devHistOf(envelope.SubRevision, textRevBody)}, false},
+		{"erased with persisted flag", map[string]any{"sub": envelope.SubDeviceHistory, "body": "", "revision_files_cap": true}, true},
+		{"erased with ctl4 required", map[string]any{"sub": envelope.SubRevision, "body": "", "required_cap": protocol.CapControlV2}, true},
+		{"erased with compound ctl4+flw2", map[string]any{"sub": envelope.SubHistory, "body": "", "required_cap": protocol.CapControlV2 + "+" + protocol.CapRequestSteer}, true},
+		{"erased with ctl3 only", map[string]any{"sub": envelope.SubRevision, "body": "", "required_cap": protocol.CapControl}, false},
+	}
+	rows := make([]map[string]any, len(cases))
+	for i, c := range cases {
+		rows[i] = c.row
+	}
+	res := w.ok(map[string]any{"op": "revisionFiles", "bodies": bodies, "rows": rows})
+	gotBodies := res["has_files"].([]any)
+	for i, b := range bodies {
+		want := envelope.RevisionHasFiles(b)
+		if gotBodies[i].(bool) != want {
+			t.Errorf("RevisionHasFiles(%s): Go=%v, JS=%v", b, want, gotBodies[i])
+		}
+	}
+	gotRows := res["copy_needs"].([]any)
+	for i, c := range cases {
+		if gotRows[i].(bool) != c.want {
+			t.Errorf("revisionFilesCopy(%s): got=%v, want=%v", c.name, gotRows[i], c.want)
+		}
 	}
 }

@@ -4,26 +4,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
-import * as readVisit from '../web/src/read-visit.ts';
-import { api, errorText } from '../web/src/api.ts';
-import model from './comic_model.mjs';
-import { pendingSends } from '../static/optimistic.mjs';
-import { share } from '../web/src/structural.ts';
-import { mainPreferences, personRoots } from '../skins/shared/person-topics.mjs';
-import {savedSendDrafts,readPending} from '../web/src/send-journal.mjs';
-import {savedReadOnly,readOnlyTitle} from '../web/src/saved-storage.ts';
-// store.ts now saves drafts through these (B5/B6); the sandbox gets the real modules, its own storage and a window stub.
-const savedPrelude="var savedStorage=()=>localStorage;if(typeof window==='undefined')globalThis.window={addEventListener(){},removeEventListener(){}};\n";
-const { messageTarget, currentCatalogAgents } = model;
+import { loadComicStore } from './comic_store_vm.mjs';
 
-const scheduleSource = stripTypeScriptTypes((await readFile(new URL('../web/src/schedule-saves.ts', import.meta.url), 'utf8'))
-  .replace(/^import .*;$/gm, '')).replace(/^export /gm, '');
-const storeSource = stripTypeScriptTypes(
-  (await readFile(new URL('../web/src/store.ts', import.meta.url), 'utf8'))
-    .replace(/^import .*;$/gm, '')
-    // Node strips types but not parameter properties; preserve that assignment.
-    .replace('constructor(readonly host: Host) {', 'constructor(host: Host) { this.host = host;'),
-).replace(/^export /gm, '');
 const timelineSource = await readFile(new URL('../web/src/features/Conversation.timeline.tsx', import.meta.url), 'utf8');
 const seenSource = stripTypeScriptTypes(timelineSource.slice(
   timelineSource.indexOf('function useSeen('), timelineSource.indexOf('export function EmptyTimeline('),
@@ -70,7 +52,7 @@ async function storeJourney(platform) {
     },
   };
   const { native, ...globals } = env;
-  const Store = runInNewContext(savedPrelude+scheduleSource + '\n' + storeSource + '\nStore', {...readVisit, ...globals, api, errorText, pendingSends, share, messageTarget, currentCatalogAgents, mainPreferences, personRoots,savedSendDrafts,readPending,savedReadOnly,readOnlyTitle, brand: { storage: 'agentnet.messenger' } });
+  const Store = loadComicStore({ ...globals, brand: { storage: 'agentnet.messenger' } });
   const store = new Store(host);
   // Model the one presented row; page/native visibility remains a Store guard.
   const present=()=>{const o=store.get().open;if(!o)return;const visit=store.readVisit(o);if(visit)store.reportVisible(visit,store.get().views[o.id]?.messages||[]);};

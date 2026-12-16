@@ -2,21 +2,22 @@
 // Main root; message activity and matching names never change its audience.
 import { useEffect, useRef, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
-import { IconListSearch } from "@tabler/icons-react";
+import { IconAlertCircle, IconListSearch } from "@tabler/icons-react";
 import type { T } from "../api";
 import { errorText } from "../api";
 import { useApp, useWide } from "../context";
 import { useStore } from "../store";
 import { personRoots, personTopicEntries, type PersonTopicEntry } from "../person-topics.mjs";
-import { firstLine, personName, topicOf, TOPICS, type Topic } from "../model";
+import { firstLine, personName, topicMark, topicOf, TOPICS, type Topic } from "../model";
 import { Button } from "../ui/Button";
 import { AllTopics } from "./Conversation.alltopics";
-import { TopicMenu, phoneChip, topicLabel } from "./Conversation.topics";
+import { TopicMark, TopicMenu, TopicNeedsBar, phoneChip, topicLabel } from "./Conversation.topics";
 
 export function PersonTopics({ dm, main, onMain }: { dm: T.DMThread; main: string; onMain: () => void }) {
  const store=useApp();
  const wide=useWide();
  const overview=useStore(store,s=>s.overview);
+ const storeViews=useStore(store,s=>s.views);
  const draft=useStore(store,s=>s.drafts[dm.id]);
  const roots=personRoots(overview,dm), rootIDs=roots.map(r=>r.id).sort().join("\n");
  const [views,setViews]=useState<Record<string,T.DMThread>>({});
@@ -42,7 +43,12 @@ export function PersonTopics({ dm, main, onMain }: { dm: T.DMThread; main: strin
   });
   return()=>{alive=false;};
  },[store,dm,rootIDs,overview?.seq,open]);
- const entries=personTopicEntries(roots,views,main);
+ const currentViews:Record<string,T.DMThread>={...views};
+ for(const r of roots){
+  if(r.id===dm.id)currentViews[r.id]=dm;
+  else {const cached=storeViews[r.id] as T.DMThread|undefined;if(cached&&(!currentViews[r.id]||(cached.seq||0)>=(currentViews[r.id].seq||0)))currentViews[r.id]=cached;}
+ }
+ const entries=personTopicEntries(roots,currentViews,main);
  const current=entries.find(e=>e.conv===dm.id&&e.topic===(draft?.topic||""));
  const selectedTopic=current?.native?topicOf({...current.native,conv:current.conv}):current?.main?{...topicOf({...current.main,conv:current.conv}),root:true}:null;
  const selectedMain=dm.id===main&&!draft?.topic&&!draft?.newTopic;
@@ -69,8 +75,12 @@ export function PersonTopics({ dm, main, onMain }: { dm: T.DMThread; main: strin
   return [...mainResults,...results].every(Boolean)?{note:[...mainResults,...results].map(r=>r!.note).join(" ")}:undefined;
  };
  const knownCount=!loading&&!failed;
- const mainView=main===dm.id?dm:views[main]||store.get().views[main] as T.DMThread|undefined;
+ const mainView=main===dm.id?dm:currentViews[main];
  const mainUnread=mainView?.main_topic?.unread||0;
+ const mainTopic=mainView?.main_topic?{...topicOf({...mainView.main_topic,conv:main}),root:true}:null;
+ const mainMark=mainTopic?topicMark(mainTopic):null;
+ const hiddenNeeds=flatTopics.filter(t=>t.id!==current?.key&&t.needsYou>0).length;
+ const openNeedsTopic=selectedMain?mainTopic:selectedTopic;
  // On a phone only the width clips, so the chip's 44px tap area (phoneChip) is not cut off.
  const chip=(wide?"min-h-11 min-w-0 truncate ":phoneChip+"min-w-11 overflow-x-clip text-ellipsis whitespace-nowrap ")+"rounded-full px-3 text-[14px] font-semibold stroke ";
  const phoneButton=wide?"":"min-h-11 min-w-11 ";
@@ -78,12 +88,13 @@ export function PersonTopics({ dm, main, onMain }: { dm: T.DMThread; main: strin
  const width={maxWidth:wide?TOPICS.chipMaxWidth:undefined};
  return <>
   <nav aria-label="Topics" data-part="topic-bar" className={"flex min-w-0 items-center gap-2 border-b border-hairline bg-canvas "+(wide?"px-4 py-2":"px-3")}>
-   <button type="button" aria-pressed={selectedMain} aria-label={"Main"+(mainUnread?", "+mainUnread+" unread":"")} onClick={onMain} className={chip+"inline-flex shrink-0 items-center gap-1.5 "+(selectedMain?"bg-ink text-canvas":"bg-surface")}>Main{mainUnread>0&&<span aria-hidden="true" className="grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[13px] font-bold text-on-danger tnum">{mainUnread}</span>}</button>
-   {selectedTopic ? <TopicMenu topic={selectedTopic} onAll={()=>setOpen(true)} trigger={<Menu.Trigger style={width} className={chip+"inline-flex items-center gap-1.5 bg-ink text-canvas"} aria-label={topicLabel(selectedTopic)+", open topic, menu"}><span className="min-w-0 truncate">{firstLine(selectedTopic.title,30,selectedTopic.renamed)}</span>{selectedTopic.unread>0&&<span aria-hidden="true" className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-danger px-1 text-[13px] font-bold text-on-danger tnum">{selectedTopic.unread}</span>}</Menu.Trigger>}/> : current&&<button type="button" aria-current="true" onClick={()=>setOpen(true)} style={width} className={chip+"bg-ink text-canvas"}>{firstLine(current.title,30)}</button>}
+   <button type="button" aria-pressed={selectedMain} aria-label={["Main",mainMark?.word,mainUnread?mainUnread+" unread":""].filter(Boolean).join(", ")} onClick={onMain} className={chip+"inline-flex shrink-0 items-center gap-1.5 "+(selectedMain?"bg-ink text-canvas":"bg-surface")}>{mainTopic&&<TopicMark t={mainTopic} compact onInk={selectedMain} />}Main{mainUnread>0&&<span aria-hidden="true" className="grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[13px] font-bold text-on-danger tnum">{mainUnread}</span>}</button>
+   {selectedTopic ? <TopicMenu topic={selectedTopic} onAll={()=>setOpen(true)} trigger={<Menu.Trigger style={width} className={chip+"inline-flex items-center gap-1.5 bg-ink text-canvas"} aria-label={topicLabel(selectedTopic)+", open topic, menu"}><TopicMark t={selectedTopic} compact onInk /><span className="min-w-0 truncate">{firstLine(selectedTopic.title,30,selectedTopic.renamed)}</span>{selectedTopic.unread>0&&<span aria-hidden="true" className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-danger px-1 text-[13px] font-bold text-on-danger tnum">{selectedTopic.unread}</span>}</Menu.Trigger>}/> : current&&<button type="button" aria-current="true" onClick={()=>setOpen(true)} style={width} className={chip+"bg-ink text-canvas"}>{firstLine(current.title,30)}</button>}
    <span aria-hidden="true" className="ml-auto" />
-   <Button size="sm" variant="outline" className={phoneButton+"shrink-0"+(wide?"":" max-[359px]:text-[0px]")} onClick={()=>setOpen(true)} aria-label={"All topics"+(knownCount?" ("+entries.length+")":"")}>{wide?"All topics"+(knownCount?" ("+entries.length+")":""):<><IconListSearch size={18} aria-hidden="true" className="min-[360px]:hidden" />{"All"+(knownCount?" "+entries.length:"")}</>}</Button>
+   <Button size="sm" variant="outline" className={phoneButton+"shrink-0"+(wide?"":" max-[359px]:text-[0px]")} onClick={()=>setOpen(true)} aria-label={"All topics"+(knownCount?" ("+entries.length+")":"")+(hiddenNeeds?", "+hiddenNeeds+(hiddenNeeds===1?" needs you":" need you"):"")}>{hiddenNeeds>0&&<span aria-hidden="true" className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-act px-1 text-[13px] font-bold text-act-ink tnum">{wide?(hiddenNeeds>99?"99+":hiddenNeeds):<IconAlertCircle size={14} stroke={2.6} />}</span>}{wide?"All topics"+(knownCount?" ("+entries.length+")":""):<>{hiddenNeeds===0&&<IconListSearch size={18} aria-hidden="true" className="min-[360px]:hidden" />}{"All"+(knownCount?" "+entries.length:"")}</>}</Button>
    <Button size="sm" variant="ghost" className={phoneButton+"shrink-0"} aria-label="New topic" aria-pressed={!!draft?.newTopic} onClick={()=>store.setDraft(dm.id,{...store.draft(dm.id),topic:undefined,newTopic:!draft?.newTopic,replyTo:undefined})}>{wide?"New topic":"+"}</Button>
   </nav>
+  <TopicNeedsBar topic={openNeedsTopic} dm={selectedMain?mainView:dm} />
   <AllTopics open={open} onOpenChange={setOpen} peer="" conv={dm.id} agent={personName(dm.peer)} current={current?.key} flat={{topics:flatTopics,loading,failed,canSelect:id=>!!entries.find(e=>e.key===id&&(e.native||e.main)),detail:id=>{const e=entries.find(e=>e.key===id)!;return e.count+" "+(e.count===1?"message":"messages")+(e.guests?" · "+e.guests+(e.guests===1?" guest":" guests"):"");},choose:id=>{const e=entries.find(e=>e.key===id);if(e)choose(e);},change}}/>
 
  </>;

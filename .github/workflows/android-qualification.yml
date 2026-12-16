@@ -50,6 +50,7 @@ jobs:
       - name: pinned Android toolchain
         run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
       - name: build, lint, unit tests and signed upgrade fixture
+        id: preview
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
@@ -62,6 +63,7 @@ jobs:
           [[ $ANDROID_PREVIOUS_TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           VERSION=${VERSION:-$(python3 -c 'import sys; major,minor,patch=map(int,sys.argv[1][1:].split(".")); print(f"v{major}.{minor}.{patch+1}")' "$ANDROID_PREVIOUS_TAG")}
           [[ $VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
           umask 077
           export AGENTNET_PREVIEW_KEYSTORE="$RUNNER_TEMP/agentnet-preview.keystore"
           trap 'rm -f "$AGENTNET_PREVIEW_KEYSTORE"' EXIT
@@ -79,6 +81,20 @@ jobs:
           fixture_dir=$(mktemp -d)
           (cd "$previous_source" && AGENTNET_ANDROID_FIXTURE_DIR="$fixture_dir" go test ./mobile/core -run '^TestExportAndroidOfflineFixture$' -count=1)
           printf 'AGENTNET_ANDROID_FIXTURE_DIR=%s\n' "$fixture_dir" >> "$GITHUB_ENV"
+      - name: test, lint and bundle the Play release
+        shell: bash
+        working-directory: mobile/android
+        env:
+          AGENTNET_RELEASE_VERSION: ${{ steps.preview.outputs.version }}
+          AGENTNET_PLAY_KEYSTORE_PASSWORD: ci-fixture-only
+        run: |
+          play_fixture_dir=$(mktemp -d "$RUNNER_TEMP/agentnet-play.XXXXXX")
+          export AGENTNET_PLAY_KEYSTORE="$play_fixture_dir/upload.p12"
+          trap 'rm -f -- "$AGENTNET_PLAY_KEYSTORE" app/build/outputs/bundle/release/app-release.aab; rmdir -- "$play_fixture_dir"' EXIT
+          keytool -genkeypair -storetype PKCS12 -keystore "$AGENTNET_PLAY_KEYSTORE" \
+            -storepass:env AGENTNET_PLAY_KEYSTORE_PASSWORD -alias upload \
+            -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=AgentNet CI fixture' -noprompt
+          ./gradlew --no-daemon --max-workers=2 :app:testReleaseUnitTest :app:lintRelease :app:bundleRelease
       - name: export identical shared UI timing workloads
         run: |
           export AGENTNET_LATENCY_EXPORT="$RUNNER_TEMP/android-latency"

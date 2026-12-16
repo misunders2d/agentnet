@@ -220,6 +220,45 @@ func (a *Agent) SearchCandidates(words []string, filter string) ([]SearchCandida
 		if err := rows.Close(); err != nil {
 			return nil, err
 		}
+		// Also scan file names carried by revisions (MEL-913).
+		rw, rargs := where("a.name")
+		rw2, rargs2 := where("f.name")
+		rrows, err := a.store.db.Query(`
+			SELECT coalesce(i.conv,''), i.ref_id, i.ref_fp, a.name
+			  FROM attachments a JOIN inbox i ON i.id = a.message_id WHERE i.local = 0 AND i.sub = 'revision' AND i.ref_id IS NOT NULL`+rw+`
+			UNION ALL
+			SELECT coalesce(o.conv,''), o.ref_id, o.ref_fp, f.name
+			  FROM sent_attachments f JOIN outbox o ON o.id = f.message_id WHERE o.sub = 'revision' AND o.ref_id IS NOT NULL`+rw2, append(rargs, rargs2...)...)
+		if err != nil {
+			return nil, err
+		}
+		type revFileTarget struct{ conv, id, fp string }
+		var rtargets []revFileTarget
+		for rrows.Next() {
+			var t revFileTarget
+			var name string
+			if err := rrows.Scan(&t.conv, &t.id, &t.fp, &name); err != nil {
+				rrows.Close()
+				return nil, err
+			}
+			if SearchMatches(name, words) {
+				rtargets = append(rtargets, t)
+			}
+		}
+		if err := rrows.Close(); err != nil {
+			return nil, err
+		}
+		for _, t := range rtargets {
+			var ms int64
+			err := a.store.db.QueryRow(`SELECT max(ms) FROM (
+				SELECT coalesce(received_ms, received_at*1000) AS ms FROM inbox WHERE ref_id IS NULL AND local = 0 AND ((?<>'' AND conv=? AND lid=?) OR (?='' AND conv IS NULL AND id=?))
+				UNION ALL SELECT coalesce(created_ms, created_at*1000) FROM outbox WHERE ref_id IS NULL AND ((?<>'' AND conv=? AND lid=?) OR (?='' AND conv IS NULL AND id=?)))`,
+				t.conv, t.conv, t.id, t.conv, t.id, t.conv, t.conv, t.id, t.conv, t.id).Scan(&ms)
+			if err != nil || ms == 0 {
+				continue
+			}
+			add(SearchCandidate{Conv: t.conv, ID: t.id, Key: t.fp, MS: ms})
+		}
 	}
 	sortCandidates(out)
 	return out, nil

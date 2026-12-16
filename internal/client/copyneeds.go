@@ -23,7 +23,7 @@ const topicContextArchiveProactive = protocol.CapTopicContext + "+" + protocol.C
 
 type copyNeeds struct {
 	sharedTitleCap, resourcesCap                                                   bool
-	topicResourcesCap                                                              bool
+	topicResourcesCap, revisionFilesCap                                            bool
 	required                                                                       string // the stored requirement, or the one its shape derives
 	stored                                                                         string // required_cap as stored
 	conv, sub, body, pid, humanRaw, status, agentID, capturedFP                    string
@@ -46,8 +46,8 @@ type copyNeeds struct {
 func copyNeedsOf(q dbq, id string, v int) (copyNeeds, error) {
 	n := copyNeeds{v: v}
 	var kind, origin, reply, target string
-	if err := q.QueryRow(`SELECT coalesce(required_cap, ''), coalesce(conv, ''),coalesce(sub,''),coalesce(body,''),coalesce(pid,''),coalesce(human,''),coalesce(status,''),coalesce(agent_id,''),coalesce(recipient_fp,''),wire_send_group,coalesce(kind,''),coalesce(origin,''),coalesce(reply_to,''),coalesce(target,''),mention_cap,organization_cap,shared_title_cap,resources_cap,topic_resources_cap FROM outbox WHERE id=?`, id).
-		Scan(&n.stored, &n.conv, &n.sub, &n.body, &n.pid, &n.humanRaw, &n.status, &n.agentID, &n.capturedFP, &n.groupedWire, &kind, &origin, &reply, &target, &n.mentionCap, &n.agentOrganizationCap, &n.sharedTitleCap, &n.resourcesCap, &n.topicResourcesCap); err != nil {
+	if err := q.QueryRow(`SELECT coalesce(required_cap, ''), coalesce(conv, ''),coalesce(sub,''),coalesce(body,''),coalesce(pid,''),coalesce(human,''),coalesce(status,''),coalesce(agent_id,''),coalesce(recipient_fp,''),wire_send_group,coalesce(kind,''),coalesce(origin,''),coalesce(reply_to,''),coalesce(target,''),mention_cap,organization_cap,shared_title_cap,resources_cap,topic_resources_cap,revision_files_cap FROM outbox WHERE id=?`, id).
+		Scan(&n.stored, &n.conv, &n.sub, &n.body, &n.pid, &n.humanRaw, &n.status, &n.agentID, &n.capturedFP, &n.groupedWire, &kind, &origin, &reply, &target, &n.mentionCap, &n.agentOrganizationCap, &n.sharedTitleCap, &n.resourcesCap, &n.topicResourcesCap, &n.revisionFilesCap); err != nil {
 		return n, err
 	}
 	n.required, n.conversationAudienceCap = splitConversationAudienceRequirement(n.stored)
@@ -134,6 +134,15 @@ func copyNeedsOf(q dbq, id string, v int) (copyNeeds, error) {
 			n.proactive = envelope.ProactiveAgent(n.item.inner(n.conv))
 		}
 	}
+	n.revisionFilesCap = n.revisionFilesCap || n.required == protocol.CapControlV2 || copyRevisionFilesNeedsV2(n.sub, n.body)
+	if !n.revisionFilesCap && n.sub == envelope.SubHistoryArchive {
+		if n.revisionFilesCap, err = archiveChildRevisionNeedsV2(q, id); err != nil {
+			return n, err
+		}
+	}
+	if n.required == "" && n.revisionFilesCap {
+		n.required = protocol.CapControlV2
+	}
 	if n.required == "" && n.sharedTitleCap {
 		n.required = protocol.CapSharedTopicTitle
 	}
@@ -159,7 +168,7 @@ func (n copyNeeds) cacheKey(to string) string {
 	return fmt.Sprintf("%s\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%v%v%v%v%v%v%v%v%v%v%v\x00%s\x00%s\x00%s\x00%s",
 		to, n.v, n.required, n.stored, n.conv, n.sub, n.pid, n.humanRaw, n.status, n.agentID,
 		n.progress, n.receiverCap, n.room, n.topicScoped, n.organizationCap, n.followup, n.proposal, n.groupedWire, n.historical, n.helper, item.GroupHistory != nil,
-		item.Sub, item.Status, item.PID, item.AgentID) + fmt.Sprint(n.sharedTitleCap, n.resourcesCap, n.topicResourcesCap, n.proactive, n.mentionCap, n.agentOrganizationCap, n.snapshotCap, n.conversationAudienceCap, n.steer, n.guestAgent)
+		item.Sub, item.Status, item.PID, item.AgentID) + fmt.Sprint(n.sharedTitleCap, n.resourcesCap, n.topicResourcesCap, n.revisionFilesCap, n.proactive, n.mentionCap, n.agentOrganizationCap, n.snapshotCap, n.conversationAudienceCap, n.steer, n.guestAgent)
 }
 
 // copyWait is a reason a copy waits that capSupport words itself.
@@ -249,8 +258,15 @@ func (a *Agent) readerCheck(ctx context.Context, to string, key identity.Public,
 			return err
 		}
 	}
+	if n.revisionFilesCap && required != protocol.CapControlV2 {
+		if err = capWait(protocol.CapControlV2); err != nil {
+			return err
+		}
+	}
 	if required == protocol.CapControl {
 		err = capWait(protocol.CapControl)
+	} else if required == protocol.CapControlV2 {
+		err = capWait(protocol.CapControlV2)
 	} else {
 		err = require(required)
 	}
@@ -259,7 +275,7 @@ func (a *Agent) readerCheck(ctx context.Context, to string, key identity.Public,
 	}
 	// Captured human controls retain their participation requirement,
 	// and also need the reader's control capability before handover.
-	if err == nil && n.v == envelope.Version3 && groupControlSub(n.sub) && required != protocol.CapControl && required != protocol.CapGroup {
+	if err == nil && n.v == envelope.Version3 && groupControlSub(n.sub) && required != protocol.CapControl && required != protocol.CapControlV2 && required != protocol.CapGroup {
 		err = capWait(protocol.CapControl)
 	}
 	if err == nil && n.organizationCap && required != protocol.CapTopicOrganization {
@@ -342,6 +358,61 @@ func (a *Agent) readerCheck(ctx context.Context, to string, key identity.Public,
 		}
 	}
 	return err
+}
+
+// copyRevisionFilesNeedsV2 reports whether an outbox row's sub/body carries a
+// file-editing revision directly, inside conversation history, or inside a
+// device-history carrier.
+func copyRevisionFilesNeedsV2(sub, body string) bool {
+	return revisionCopyNeedsV2(sub, body) || deviceHistoryRevisionNeedsV2(sub, body)
+}
+
+// revisionRequiredCap reports whether a stored required_cap names CapControlV2
+// directly or as its base beneath additive requirement suffixes.
+func revisionRequiredCap(required string) bool {
+	if required == "" {
+		return false
+	}
+	base, _ := splitConversationAudienceRequirement(required)
+	base, _ = splitSteerRequirement(base)
+	base, _ = splitGuestAgentRequirement(base)
+	return base == protocol.CapControlV2
+}
+
+// deviceHistoryRevisionNeedsV2 reports whether a device-history carrier wraps a
+// file-editing revision (Revision.Files != nil) that requires CapControlV2.
+func deviceHistoryRevisionNeedsV2(sub, body string) bool {
+	if sub != envelope.SubDeviceHistory || body == "" {
+		return false
+	}
+	w, err := protocol.ParseDeviceHistory([]byte(body))
+	if err != nil {
+		return false
+	}
+	var item HistoryItem
+	return json.Unmarshal(w.Item, &item) == nil && item.Sub == envelope.SubRevision && envelope.RevisionHasFiles(item.Body)
+}
+
+// archiveChildRevisionNeedsV2 reports whether any child packed into manifestID
+// carries a file-editing revision, covering device-history children even when
+// the manifest row did not persist revision_files_cap at pack time.
+func archiveChildRevisionNeedsV2(q dbq, manifestID string) (bool, error) {
+	rows, err := q.Query(`SELECT coalesce(o.sub,''), coalesce(o.body,''), coalesce(o.required_cap,''), o.revision_files_cap FROM history_archive_entries e JOIN outbox o ON o.id=e.child WHERE e.manifest=?`, manifestID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sub, body, req string
+		var flag bool
+		if err = rows.Scan(&sub, &body, &req, &flag); err != nil {
+			return false, err
+		}
+		if flag || copyRevisionFilesNeedsV2(sub, body) || revisionRequiredCap(req) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // errRosterKey: a device's key is not the one its person's roster names.

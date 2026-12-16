@@ -135,8 +135,9 @@ type Inner struct {
 	TopicDone     bool           `json:"topic_done,omitempty"`
 	Topic         string         `json:"topic,omitempty"`
 	TopicEvent    *TopicEvent    `json:"topic_event,omitempty"`
-	Followup      *FollowupRef   `json:"followup,omitempty"`   // explicit queued correction/continuation; never a rerun
-	SendGroup     string         `json:"send_group,omitempty"` // signed presentation only; never execution identity
+	Followup      *FollowupRef   `json:"followup,omitempty"`     // explicit queued correction/continuation; never a rerun
+	SendGroup     string         `json:"send_group,omitempty"`   // signed presentation only; never execution identity
+	EditReaders   []string       `json:"edit_readers,omitempty"` // exact original admissions, only on own group replicas
 }
 
 // TopicEvent is a shared human action. Seen names exact logical turns covered
@@ -330,12 +331,14 @@ type Reaction struct {
 	N     int64  `json:"n"`
 }
 
-// Revision replaces the target's displayed text; Rev is the author's own
-// revision number for the target (highest wins; equal: the later id).
-// What was admitted for execution never changes.
+// Revision replaces the target's displayed text and, when Files is non-nil,
+// its displayed attachments; Rev is the author's own revision number for the
+// target (highest wins; equal: the later id). What was admitted for execution
+// never changes.
 type Revision struct {
-	Rev  int64  `json:"rev"`
-	Text string `json:"text"`
+	Rev   int64           `json:"rev"`
+	Text  string          `json:"text"`
+	Files *[]RevisionFile `json:"files,omitempty"`
 }
 
 // Retraction marks the target deleted on every device that holds it.
@@ -576,7 +579,7 @@ func checkVersion3(in Inner) error {
 	if in.Kind != KindMessage || in.Ref == nil || !validID(in.Ref.ID) || !protocol.ValidFingerprint(in.Ref.Fingerprint) {
 		return errors.New("a control is a message about one exact earlier message (ref: id and sender key)")
 	}
-	if in.ReceiverRoute != nil || len(in.Root) != 0 || in.Target != nil || in.PID != "" && !AssistantReaction(in) || len(in.Attachments) != 0 || in.ReplyTo != "" ||
+	if in.ReceiverRoute != nil || len(in.Root) != 0 || in.Target != nil || in.PID != "" && !AssistantReaction(in) || len(in.Attachments) != 0 && in.Sub != SubRevision || len(in.Attachments) > MaxAttachments || in.ReplyTo != "" ||
 		in.Origin != "" && !defaultAssistantReaction(in) && !MentionReaction(in) || in.Emotion != "" || in.Status != "" || in.Session != "" || in.Fallback {
 		return errors.New("a control carries nothing but its ref and payload")
 	}
@@ -615,10 +618,10 @@ func checkVersion3(in Inner) error {
 			return errors.New("malformed reaction")
 		}
 	case SubRevision:
-		var r Revision
-		if dec.Decode(&r) != nil || r.Rev <= 0 || strings.TrimSpace(r.Text) == "" || len(r.Text) > MaxRevisionBytes || !utf8.ValidString(r.Text) {
-			return errors.New("malformed revision")
+		if err := checkRevisionEnvelope(in); err != nil {
+			return err
 		}
+		return nil
 	case SubRetraction:
 		var r Retraction
 		if dec.Decode(&r) != nil || len(r.Reason) > MaxReasonBytes || !utf8.ValidString(r.Reason) {
@@ -733,6 +736,16 @@ func CheckQuote(in Inner) error {
 // checkVersion2 validates the version 2 fields of in (or their absence in
 // version 1).
 func checkVersion2(in Inner) error {
+	if in.EditReaders != nil {
+		root, err := protocol.ParseConvRoot(in.Root)
+		if err != nil || root.Kind != protocol.ConvKindGroup || root.ID() != in.Conv || in.V != Version2 ||
+			!in.Replica || in.Kind != KindMessage || in.Sub != "" && in.Sub != SubHistory ||
+			in.PID != "" || in.Target != nil || in.Ref != nil || in.AgentID != "" || in.Status != "" ||
+			in.Origin != "" && in.Origin != OriginUI || in.Human != nil && (in.Human.AuthorPID != "" || in.Human.AgentAuthor()) ||
+			!ValidEditReaders(in.EditReaders) {
+			return errors.New("group: malformed edit reader proof")
+		}
+	}
 	if err := CheckFollowup(in); err != nil {
 		return err
 	}

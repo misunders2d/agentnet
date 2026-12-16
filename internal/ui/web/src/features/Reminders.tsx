@@ -287,7 +287,7 @@ export function latestReceived(msgs: (T.DMMessage | T.Message)[]): Remindable | 
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i];
     if (m.dir !== "in" || m.deleted || ("event" in m && m.event) || ("excerpt_pid" in m && m.excerpt_pid)) continue;
-    return { id: m.id, text: firstLine((m.edited && m.text) || m.body, REMIND.titleMax) };
+    return { id: m.id, text: firstLine(m.edited ? m.text || "" : m.body, REMIND.titleMax) };
   }
   return null;
 }

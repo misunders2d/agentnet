@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
-import {stripTypeScriptTypes} from 'node:module';
-import {runInNewContext} from 'node:vm';
+import {loadComicStore} from './comic_store_vm.mjs';
 
-// The constructor is not used; strip its parameter property for Node's eraser.
-const source=(await readFile(new URL('../web/src/store.ts',import.meta.url),'utf8')).replace(/^import .*;\n/gm,'').replace('constructor(readonly host: Host)','constructor(host: Host)');
-const Store=runInNewContext(stripTypeScriptTypes(source).replace(/^export /gm,'')+'\nStore');
+const Store=loadComicStore();
 const store=Object.create(Store.prototype);
 store.state={drafts:{}};
 store.set=patch=>Object.assign(store.state,patch);

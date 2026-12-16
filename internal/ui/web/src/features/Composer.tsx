@@ -787,7 +787,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       const withdrawn = certain && change?.action === "delete";
       const restored = !withdrawn && definite && !followup && !retry?.fanout && !current.text && !(current.files || []).length && cleared !== undefined && draftShape(current) === cleared &&
         (!quoted || clearedRevision !== undefined && store.captureOriginalDraft(c, current)?.revision === clearedRevision);
-      if (restored) { store.setDraft(c, { ...d, ...(change?.action === "edit" && change.control.text ? { text: replyText(change.control.text) } : {}), files: sent }); store.sends.remove(id); }
+      if (restored) { store.setDraft(c, { ...d, ...(change?.action === "edit" && typeof change.control.text === "string" ? { text: replyText(change.control.text) } : {}), files: sent }); store.sends.remove(id); }
       else if (withdrawn) { if (store.sends.withdraw) store.sends.withdraw(id); else store.sends.remove(id); }
       else store.sends.fail(id, errorText(e), !definite);
       const why = errorText(e).replace(/\.?$/, ".");
@@ -1341,7 +1341,7 @@ function messageOf(id: string, w: Words, dm?: T.DMThread, thread?: T.Thread): { 
       : agentWrote ? inSentence(agentName(m.agent_id, w.names, ownerOf(m.from, w.overview), me))
       : m.dir === "out" && !m.excerpt_pid ? "yourself"
       : guest ? personName(guest.host) : person ? personName(person) : niceDevice(m.from) || "someone";
-    return { who, text: m.deleted ? "Deleted message" : firstLine(replyText(m.text || m.body), 90) || ((m.attachments || []).length ? "Files" : ""),
+    return { who, text: m.deleted ? "Deleted message" : firstLine(replyText(m.edited ? m.text || "" : m.body), 90) || ((m.attachments || []).length ? "Files" : ""),
       id: (m as { _local?: boolean })._local || m.queued_send ? id : m.id };
   }
   const m = (thread?.messages || []).find((x) => x.id === id);
@@ -1349,5 +1349,5 @@ function messageOf(id: string, w: Words, dm?: T.DMThread, thread?: T.Thread): { 
   // Who wrote it as model.threadAuthor says: your own phone is you, a person's device that person, an agent device its agent.
   const a = threadAuthor(m, w.overview, w.names, thread.peer, thread.messages || []);
   const who = a.mine ? "yourself" : a.agent ? inSentence(a.name) : a.name;
-  return { who, text: m.deleted ? "Deleted message" : firstLine(replyText(m.text || m.body), 90) || ((m.files || []).length ? "Files" : "") };
+  return { who, text: m.deleted ? "Deleted message" : firstLine(replyText(m.edited ? m.text || "" : m.body), 90) || ((m.files || []).length ? "Files" : "") };
 }

@@ -331,7 +331,7 @@ CREATE TABLE reported(
 CREATE INDEX outbox_conv_lid ON outbox(conv, lid);
 `, historyReceiptSchema, deviceHistorySchema, proposalChoiceSchema, receiptGenerationSchema, requestFollowupSchema, answeredConversationStatusSchema, modelReportSchema, heldCopySchema, retainedConversationStatusSchema, heldLogicalSchema, waitingConversationStatusSchema, topicMarkSyncSchema, skippedCopySchema, historyArchiveSchema, `
 ALTER TABLE quarantine ADD COLUMN relay_ingress INTEGER NOT NULL DEFAULT 0;
-`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema, carrierStateSchema, chatDeliveryEditSchema, followupAdmissionSchema, queuedReplyParentSchema, queuedNewTopicSchema, erasedLookupSchema, localDetailSchema, idleLookupSchema, archiveCoverSchema, topicResourcesSchema, idleLookupV2Schema}
+`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema, carrierStateSchema, chatDeliveryEditSchema, followupAdmissionSchema, queuedReplyParentSchema, queuedNewTopicSchema, erasedLookupSchema, localDetailSchema, idleLookupSchema, archiveCoverSchema, topicResourcesSchema, idleLookupV2Schema, revisionFilesSchema, groupEditReadersSchema}
 
 // unsentReceipts runs on every wake. Without these it read all three tables
 // whole (about 96 ms on 200k rows, 0.02 ms with them).
@@ -1338,8 +1338,10 @@ type FileInfo struct {
 	// background (filewait.go): "wait" for a tap, or "fetching".
 	Fetch string `json:"fetch,omitempty"`
 
-	ctSize   int64
-	ctSHA256 string
+	ctSize     int64
+	ctSHA256   string
+	sourceID   string
+	sourceSent bool
 }
 
 // recordSubs are the received records between devices that are never a
@@ -1899,13 +1901,13 @@ func (s *store) setRunGroup(id string, pgid int, start string) error {
 	return err
 }
 
-// threadText returns up to max earlier messages of the conversation with
-// peer that ends at replyTo (oldest first), following reply_to links through
-// the inbox (messages from peer) and the outbox (messages to peer). It stops
-// at any message that is not between this installation and peer, or whose
-// earlier link is unknown, so a sender cannot pull in other conversations by
-// naming their ids. Lines from peer are headed peerName (Sender.Name), this
-// device's own "this device".
+// threadText returns earlier messages of the conversation with peer that ends
+// at replyTo (oldest first; max <= 0 returns the whole chain), following
+// reply_to links through the inbox (messages from peer) and the outbox
+// (messages to peer). It stops at any message that is not between this
+// installation and peer, at a cycle, or whose earlier link is unknown, so a
+// sender cannot pull in other conversations by naming their ids. Lines from
+// peer are headed peerName (Sender.Name), this device's own "this device".
 func (s *store) threadText(peer, replyTo string, max int, peerName string) ([]string, error) {
 	entries, err := s.threadEntries(peer, replyTo, max, peerName)
 	return chainText(entries), err
@@ -1913,37 +1915,12 @@ func (s *store) threadText(peer, replyTo string, max int, peerName string) ([]st
 
 // threadEntries is threadText's lines with their parts (chainEntry).
 func (s *store) threadEntries(peer, replyTo string, max int, peerName string) ([]chainEntry, error) {
-	var out []chainEntry
-	for id := replyTo; id != "" && len(out) < max; {
-		var who, body, next, kind, state, status string
-		err := s.db.QueryRow(`SELECT body, coalesce(reply_to, ''), kind, state, coalesce(status, '') FROM inbox WHERE id = ? AND sender = ?`, id, peer).Scan(&body, &next, &kind, &state, &status)
-		who = peerName
-		if errors.Is(err, sql.ErrNoRows) {
-			// v1 keeps its kind in the envelope; the kind column belongs to DMs.
-			err = s.db.QueryRow(`SELECT body, coalesce(reply_to, ''), coalesce(json_extract(envelope, '$.kind'), ''), state, coalesce(status, '') FROM outbox WHERE id = ? AND recipient = ?`, id, peer).Scan(&body, &next, &kind, &state, &status)
-			who = "this device"
-		}
-		if errors.Is(err, sql.ErrNoRows) {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		label := kind + "; local state: " + state
-		if status != "" {
-			label += "; outcome: " + status
-		}
-		e := chainEntry{Who: who, Kind: kind, State: state, Outcome: status, Out: who == "this device"}
-		if d := s.legacyDisplay(id, peer); d.Deleted {
-			body = "(deleted by its author)"
-		} else if d.Edited {
-			body, label, e.Notes = d.Text, label+"; edited", "; edited"
-		}
-		e.Body, e.line = body, who+" ["+label+"]: "+body
-		out = append([]chainEntry{e}, out...)
-		id = next
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	defer tx.Rollback()
+	return threadEntriesIn(tx, peer, "", replyTo, max, peerName, "", "")
 }
 
 func (s *store) outboxEnvelope(id string) (envelope.Envelope, error) {
