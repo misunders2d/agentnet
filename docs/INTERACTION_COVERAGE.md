@@ -20,7 +20,9 @@ Counterpart and reuse:
 Separate reported tens-of-seconds freeze investigation (synthetic WebKitGTK 2.54.3 and isolated WebKitGTK 2.50.4 packaged-lib timing evidence, no user data):
 - Baseline `v0.11.30` phase profiling on 80-row prepends measured **40–63 ms** React render+commit + **44–77 ms** WebKitGTK synchronous layout (`getBoundingClientRect`) + **5–9 ms** `scrollTop` write = **96–153 ms** total (explaining the short hitch only, not a tens-of-seconds freeze).
 - Isolated WebKitGTK 2.54.3 stress checks across **input, frames, mount, media, and sync** — 37 real synthetic 800×600 PNG decodes (`maxFrameGap` 196 ms baseline → **36–71 ms** candidate), concurrent 200 ms SSE `change` pushes (`139` API calls, `26` pushes; **36–71 ms** candidate), and 1,200 rows + real PNGs + 200 ms sync (baseline `maxFrameGap` 77–102 ms) — and isolated WebKitGTK 2.50.4 (packaged libs, candidate media + 200 ms sync, 1 window: **29 ms** median / **56 ms** max) produced **no multi-second or tens-of-seconds freeze**.
-- Remaining limits / unverified gaps: the tens-of-seconds freeze remains **unconfirmed** (synthetic evidence only); not exercised here are the packaged Tauri desktop shell binary (`agentnet-app`), live daemon SQLite/lock contention, video poster GStreamer capture under heavy scrolling, Hyprland/Wayland fractional scaling or GPU-process stalls, Windows WebView2, macOS WKWebView, Android WebView, standalone gallery skins (`Classic`, `Holonet`, `Zoom` in `agentnet-skins`), regenerated canonical static bundles (owned by the parent integration step), and GitHub Actions execution of `TestReadScrollRendered`.
+- A separate timestamped run used the packaged Linux Tauri shell (`agentnet-app`, WebKitGTK 2.50.4, GTK 3.24.33) on a private 1428×867 Wayland display. The shell loaded Comic from the release and candidate source builds through a synthetic loopback sidecar. Each of four sustained runs lasted about 22 seconds with 640 native wheel events, 111 SSE refreshes and 19–21 decoded 800×600 PNGs. All reached 257 unique rows with zero page errors or mutations. The trace included native dispatch, JavaScript receipt, frame gaps, DOM mounts, media loads, HTTP requests and GTK heartbeats.
+- With the release first, the longest frame gaps were 242 ms on `v0.11.30` and 205 ms on the candidate during host contention. In reverse order under normal load they were 75 ms on the candidate and 228 ms on the release. In the latter short replay, gaps at three boundaries were 30/33/36 ms on the candidate and 114/110/106 ms on the release.
+- All four sustained runs stayed under a second. **The longer freeze remains unconfirmed.** The isolated setup leaves production daemon contention, video poster decoding, real GPU and fractional scaling behavior untested. The next useful evidence is a timestamped trace during an affected live session. These measurements cover Linux Comic only.
 
 ## MEL-930: Topic Needs-you badge, TopicNeedsBar, and exact Mark-as-handled resolution — unreleased (next after `v0.11.30`), December 16, 2026
 
@@ -38,9 +40,9 @@ Counterpart and reuse:
 | Inline message **Mark as handled** (`AgentNeedsHumanTurn`, `Under` in `Message.tsx`) and `ConfirmSheet` (**Mark as handled?**) | Opens `ConfirmSheet` with accurate wording ("No reply is sent and the request is not run again…"); confirming projects `"Marking as handled…"` and clears local topic badges immediately before backend settlement | Failure restores the inline button and topic badges; stale version/topic changes close the dialog | `TestMEL930NeedsYouRendered`, `TestMEL930NeedsYouModel`, `TestInteractionInventory` (`interaction_inventory_jsx_check.cjs`) |
 
 Verification and limits:
-- At `eb919501`, Colab Chromium passed `TestMEL930NeedsYouModel` and `TestMEL930NeedsYouRendered` at 1440 and 390 px. The rendered suite took 8.61 s. It required the local badge to clear in under 1000 ms while `/api/act` was held. The test did not print individual timings. `TestMEL930LinkedDeviceResolveAndCompletionAcrossRestart` passed separately.
+- At `98f46a84`, Colab Chromium passed `TestMEL930NeedsYouRendered` on Comic and Office at 1440×960 and 390×960. Opening All topics took 114–184 ms and opening Needs you took 70–110 ms. With the response held, the first local dismissal took 64–125 ms, the dismissal before a simulated failure took 77–129 ms and the last dismissal took 68–72 ms. Failure restored the right item. The single remaining reason and both actions fit the phone viewport. A newer synchronized state superseded the local change. These are input-to-visible timings, excluding the held response. `TestMEL930LinkedDeviceResolveAndCompletionAcrossRestart` passed on the Go client at `989ce0b8`.
 - `TestMEL930NeedsYouRendered` is wired into `.github/workflows/go.yml` (`native-rendered` step 1 of 2, Linux/macOS/Windows).
-- Remaining limits / unverified gaps: exact printed per-control input-to-visible ms readings, Office and standalone skins (`Classic`, `Holonet`, `Zoom`), installed desktop WebViews (WebKitGTK/WebView2/WKWebView), Android WebView, 10x history / concurrent live sync contention, and GitHub Actions execution of `TestMEL930NeedsYouRendered`.
+- This run covers the two built-in skins in Chromium. Standalone skins, native WebViews, 10× history and live sync contention need separate evidence.
 
 ## MEL-938: Invite sheet conversation/topic title parity and deferred file-sharing prompt — unreleased (next after `v0.11.30`), December 16, 2026
 
@@ -56,9 +58,9 @@ Counterpart and reuse:
 | **Also share** checkbox and file-sharing warning (`tick “Also share” above`) | Hidden until both a recipient candidate and route are selected; once shown for messages with attachments, keeps submit disabled until ticked, then clears warning immediately on tick | Submits selected `share` ids on confirm | `TestMEL938InviteRendered`, `TestMEL938InviteScopeModel` |
 
 Verification and limits:
-- At `eb919501`, Colab Chromium passed `TestMEL938InviteScopeModel` and `TestMEL938InviteRendered` at 1440 and 390 px. The rendered suite took 10.91 s. The fixture did not measure individual controls.
+- At `98f46a84`, Colab Chromium passed `TestMEL938InviteScopeModel` and `TestMEL938InviteRendered` with the Comic and Office fixtures at 1440×960 and 390×960. Renamed Main opened in 70–85 ms. Scope changes took 40–54 ms, route selection 64–130 ms and file consent changes 57–342 ms. The local pending state appeared in 73–136 ms with submission held. The fixture also verified failure, retry, stale completion isolation and the exact submitted conversation and topic. These timings exclude server confirmation.
 - `TestMEL938InviteRendered` is wired into `.github/workflows/go.yml` (`native-rendered` step 2 of 2, Linux/macOS/Windows).
-- Remaining limits / unverified gaps: per-control input-to-visible timing measurements in `TestMEL938InviteRendered` (held/failing invitation submission recovery is exercised separately in `TestInvitationSendRendered`), Office and standalone skins (`Classic`, `Holonet`, `Zoom`), installed desktop WebViews, Android WebView, and GitHub Actions execution of `TestMEL938InviteRendered`.
+- This run covers the two built-in skins in Chromium. Standalone skins, native WebViews, 10× history and live sync contention need separate evidence.
 
 ## Swift send, local photo thumbnails, early edit/delete/reply, silent catch-up alerts and MEL-912/924/925/926 — unreleased (`v0.11.28`), December 12, 2026
 
@@ -6601,12 +6603,18 @@ immutable signed `SubRevision` envelopes (`ctl4` / `CapControlV2`, implying
 | `message.edit-cancel` | Cancel discards unsaved text and attachment changes with zero writes and leaves the original message intact | `TestEditAttachmentsRendered` |
 | `message.edit-retry-retained` | Held backend failure restores original text and attachments, discards staged upload IDs, retains both edited text and edited attachments on **Edit again**, and confirms on retry | `TestEditAttachmentsRendered` |
 
-Limits: rendered checks run against synthetic Chromium host fixtures (`Comic`
-and `Office` overlay at `1440x900` and `390x900`); installed desktop WebView,
-physical Android devices, generated shipping bundles (`internal/ui/static/skins/`),
-and standalone skins (`Classic`, `Zoom`, `Holonet` in `agentnet-skins`) were not
-run here. Standalone skins omitting `files` on `POST /api/message/edit` remain
-backward-compatible (hosts preserve prior file edits); adding attachment-edit UI
-to standalone skins requires sending optional `files`/`base_rev` and keying
-image caches on `revision`.
+Colab Chromium at `97fa5200` exercised Comic and Office at 1440×900 and
+390×900. Local file changes appeared in 66–125 ms and clearing a caption
+took 64–107 ms. A failed replacement preserved the draft for retry.
+A newer remote revision prompted the user to reload before saving.
+The tests checked same-name and same-size replacements, queued sends,
+caption-only changes and cancellation. These timings measure local
+feedback with a synthetic host. They exclude network confirmation.
 
+The IndexedDB subtest reopened the sender and receiver databases, checked
+the decrypted bytes and rejected seven competing edits or deletions.
+The rejected attempts changed no stores and posted no files. The separate
+native HTTP tests used two clients and exercised staging, editing, download,
+failure cleanup and retry. `TestBuiltinSkinServedBytesMatchBuild` verified
+the served bytes of both shipping skins. Physical devices and standalone
+gallery skins require their own runs.
