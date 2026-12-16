@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -24,7 +25,27 @@ type nativeFollowupClaim struct {
 	queuedState string
 }
 
+const nativeFollowupClaimSQL = `UPDATE inbox
+	SET state=?,detail='Native correction handover pending; do not replay automatically',
+		responder=(SELECT responder FROM inbox WHERE id=?),executor=?,agent_id=?,
+		steering_parent=?,steering_attempt=?,attempts=attempts+1,last_attempt_at=unixepoch()
+	WHERE id=? AND state=?`
+
 func (a *Agent) claimNativeFollowup(parent job) (nativeFollowupClaim, bool, error) {
+	ready := strings.Replace(requestFollowupReady, "earlier.id<>inbox.id", "earlier.id<>inbox.id AND earlier.id<>?", 1)
+	binding, eligible := `conv=? AND pid=?`, `state IN (?,?)`
+	if parent.Conv == "" {
+		binding = `conv IS NULL AND pid IS NULL AND receiver_route IS NULL AND NOT EXISTS (SELECT 1 FROM reply_receiver_inputs x WHERE x.inbox_id=inbox.id)`
+		eligible = `(state IN ('pending','accepted') OR attempts=0 AND ((state='held' AND kind='question') OR (state='awaiting' AND kind='task')) AND ` + ownTaskHolds + `)`
+	}
+	query := `SELECT id,sender,verified_by,kind,body,coalesce(reply_to,''),coalesce(conv,''),coalesce(pid,''),coalesce(target,''),state,` + executionLocal + `,coalesce(topic,''),` + editJobParent + ` FROM inbox WHERE replica=0 AND ` + binding + ` AND id IN (
+		SELECT id FROM inbox WHERE request_followup IS NOT NULL AND json_extract(request_followup,'$.id')=? AND json_extract(request_followup,'$.fingerprint')=?
+		UNION ALL SELECT id FROM inbox WHERE queued_followup_parent=? AND queued_followup_attempt=? AND steering_parent IS NULL)
+		AND ` + eligible + ` AND ` + ready + ` AND (queued_followup_parent IS NULL OR ` + queuedFollowupEarlier + `) ORDER BY arrival LIMIT 50`
+	// Every store wake can trigger a check. Reuse the query plan on the
+	// writer, but read candidates within the same transaction as the claim.
+	candidateStmt := a.store.db.hot(query)
+	claimStmt := a.store.db.hot(nativeFollowupClaimSQL)
 	tx, err := a.store.db.Begin()
 	if err != nil {
 		return nativeFollowupClaim{}, false, err
@@ -45,21 +66,19 @@ func (a *Agent) claimNativeFollowup(parent job) (nativeFollowupClaim, bool, erro
 	if root != nil {
 		rootID, rootKey = root.ID, root.Fingerprint
 	}
-	ready := strings.Replace(requestFollowupReady, "earlier.id<>inbox.id", "earlier.id<>inbox.id AND earlier.id<>?", 1)
-	binding, eligible := `conv=? AND pid=?`, `state IN (?,?)`
+	if parent.Conv == "" && !a.nativeJobCurrentIn(tx, parent, parentAttempt) {
+		return nativeFollowupClaim{}, false, nil
+	}
 	args := []any{parent.Conv, parent.PID, rootID, rootKey, parent.ID, parentAttempt, stateAgentWaiting, stateAccepted, parent.ID}
 	if parent.Conv == "" {
-		if !a.nativeJobCurrentIn(tx, parent, parentAttempt) {
-			return nativeFollowupClaim{}, false, nil
-		}
-		binding = `conv IS NULL AND pid IS NULL AND receiver_route IS NULL AND NOT EXISTS (SELECT 1 FROM reply_receiver_inputs x WHERE x.inbox_id=inbox.id)`
-		eligible = `(state IN ('pending','accepted') OR attempts=0 AND ((state='held' AND kind='question') OR (state='awaiting' AND kind='task')) AND ` + ownTaskHolds + `)`
 		args = []any{rootID, rootKey, parent.ID, parentAttempt, parent.ID}
 	}
-	rows, err := tx.Query(`SELECT id,sender,verified_by,kind,body,coalesce(reply_to,''),coalesce(conv,''),coalesce(pid,''),coalesce(target,''),state,`+executionLocal+`,coalesce(topic,''),`+editJobParent+` FROM inbox WHERE replica=0 AND `+binding+` AND id IN (
-		SELECT id FROM inbox WHERE request_followup IS NOT NULL AND json_extract(request_followup,'$.id')=? AND json_extract(request_followup,'$.fingerprint')=?
-		UNION ALL SELECT id FROM inbox WHERE queued_followup_parent=? AND queued_followup_attempt=? AND steering_parent IS NULL)
-		AND `+eligible+` AND `+ready+` AND (queued_followup_parent IS NULL OR `+queuedFollowupEarlier+`) ORDER BY arrival LIMIT 50`, args...)
+	var rows *sql.Rows
+	if candidateStmt != nil {
+		rows, err = tx.Stmt(candidateStmt).Query(args...)
+	} else {
+		rows, err = tx.Query(query, args...)
+	}
 	if err != nil {
 		return nativeFollowupClaim{}, false, err
 	}
@@ -147,7 +166,7 @@ func (a *Agent) claimNativeFollowup(parent job) (nativeFollowupClaim, bool, erro
 		}
 		c.j.Executor, c.j.AgentID = parent.Executor, parent.AgentID
 		stamp, _ := json.Marshal(parent.Executor)
-		res, e := tx.Exec(`UPDATE inbox SET state=?,detail='Native correction handover pending; do not replay automatically',responder=(SELECT responder FROM inbox WHERE id=?),executor=?,agent_id=?,steering_parent=?,steering_attempt=?,attempts=attempts+1,last_attempt_at=unixepoch() WHERE id=? AND state=?`, stateRunning, parent.ID, string(stamp), parent.AgentID, parent.ID, parentAttempt, c.j.ID, c.state)
+		res, e := execHot(tx, claimStmt, nativeFollowupClaimSQL, stateRunning, parent.ID, string(stamp), parent.AgentID, parent.ID, parentAttempt, c.j.ID, c.state)
 		if e != nil {
 			return nativeFollowupClaim{}, false, e
 		}

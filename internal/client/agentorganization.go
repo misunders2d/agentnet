@@ -79,11 +79,15 @@ func stillEligibleRefs(q dbq, conv string, refs []protocol.GrantRef) ([]protocol
 	if err != nil {
 		return nil, err
 	}
+	// Probe logical ids and legacy physical ids separately so each ref
+	// uses an index without scanning the conversation for the OR.
 	rows, err := q.Query(`SELECT json_extract(r.value,'$.lid'),json_extract(r.value,'$.fingerprint') FROM json_each(?) r
-		WHERE EXISTS (SELECT 1 FROM inbox i WHERE i.conv=? AND (i.lid=json_extract(r.value,'$.lid') OR i.lid IS NULL AND i.id=json_extract(r.value,'$.lid'))
-			AND i.verified_by=json_extract(r.value,'$.fingerprint') AND i.body<>'')
+		WHERE EXISTS (SELECT 1 FROM inbox i WHERE i.conv=? AND i.verified_by=json_extract(r.value,'$.fingerprint')
+			AND i.lid=json_extract(r.value,'$.lid') AND i.body<>'')
+		OR EXISTS (SELECT 1 FROM inbox i WHERE i.conv=? AND i.verified_by=json_extract(r.value,'$.fingerprint')
+			AND i.id=json_extract(r.value,'$.lid') AND i.lid IS NULL AND i.body<>'')
 		OR EXISTS (SELECT 1 FROM outbox o WHERE o.conv=? AND o.lid=json_extract(r.value,'$.lid') AND o.body<>'')
-		ORDER BY r.key`, string(raw), conv, conv)
+		ORDER BY r.key`, string(raw), conv, conv, conv)
 	if err != nil {
 		return nil, err
 	}

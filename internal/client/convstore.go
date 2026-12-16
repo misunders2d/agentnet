@@ -1140,12 +1140,25 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 		}
 		out[i].State, out[i].Detail = notSentFirst(out[i].State, out[i].Detail, out[i].Copies)
 	}
-	var files map[string][]FileInfo
-	if !partial && !only {
-		files, err = s.convFiles(conv)
-		if err != nil {
-			return nil, err
+	var files, receivedFiles, sentFiles map[string][]FileInfo
+	if partial || only {
+		// Keep the exact chosen copy's manifest and file order. Batch the
+		// indexed lookups so a native correction doesn't queue a separate
+		// read for every previously delivered message.
+		var inIDs, outIDs []string
+		for _, m := range out {
+			if m.Dir == "out" && m.Via == "" {
+				outIDs = append(outIDs, m.ID)
+			} else {
+				inIDs = append(inIDs, m.ID)
+			}
 		}
+		receivedFiles, sentFiles, err = s.pageFiles(inIDs, outIDs)
+	} else {
+		files, err = s.convFiles(conv)
+	}
+	if err != nil {
+		return nil, err
 	}
 	for i := range out {
 		// Preserve the exact chosen physical copy, including own-device inbox
@@ -1160,12 +1173,9 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 		}
 		if partial || only {
 			if out[i].Dir == "out" && out[i].Via == "" {
-				out[i].Attachments, err = s.sentAttachments(out[i].ID)
+				out[i].Attachments = sentFiles[out[i].ID]
 			} else {
-				out[i].Attachments, err = s.attachments(out[i].ID)
-			}
-			if err != nil {
-				return nil, err
+				out[i].Attachments = receivedFiles[out[i].ID]
 			}
 		} else {
 			out[i].Attachments = files[fileKey(out[i])]
