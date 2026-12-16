@@ -1040,6 +1040,7 @@ if(process.env.AGENTNET_ATTENTION_LABELS==='1'){
   const first=()=>page.locator('[data-mid]').first().getAttribute('data-mid'),changedFrom=id=>page.waitForFunction(id=>document.querySelector('#skin').shadowRoot.querySelector('[data-mid]')?.getAttribute('data-mid')!==id,id);
   const earlier=page.getByRole('button',{name:'Earlier messages',exact:true}),top=await first();await earlier.focus();await changedFrom(top);await settle(page);
   assert(await earlier.evaluate(e=>e===e.getRootNode().activeElement),'Earlier retains focus while more history remains');
+  while(await page.locator('[data-mid]').count()<100){const prev=await first();await earlier.press('Enter');await changedFrom(prev);await settle(page);assert(await earlier.evaluate(e=>e===e.getRootNode().activeElement),'Earlier retains focus before final page');}
   const retained=page.locator('[data-mid]').first(),retainedID=await retained.getAttribute('data-mid'),beforeY=(await retained.boundingBox()).y;
   await earlier.press('Enter');await changedFrom(retainedID);await settle(page);assert.equal(await earlier.count(),0);
   const after=await page.locator('#skin').evaluate(e=>{const a=e.shadowRoot.activeElement;return a&&{tag:a.tagName,html:a.outerHTML};});

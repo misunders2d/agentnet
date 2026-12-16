@@ -30,6 +30,7 @@ type Item =
 const RUN = 5 * 60e3;
 const HISTORY_PAGE = 80; // message groups, keeping every target of one send together
 const INITIAL_PAGE = 24; // a few screens; explicit history reveals retain the 80-group batch
+const SCROLL_HISTORY_PAGE = 16; // bounded wheel/scroll prepend batch to avoid frame stalls (MEL-931)
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 type ReadingAnchor = { row: HTMLElement; offset: number; scrollTop: number };
 
@@ -69,6 +70,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   const prependAnchor = useRef<{ row: HTMLElement; top: number; focus: boolean } | null>(null);
   const readingAnchor = useRef<ReadingAnchor | null>(null);
   const entryAnchor = useRef<ReadingAnchor | null>(null);
+  const lastScrollTop = useRef<number | null>(null);
   const releaseEntry = () => { entryAnchor.current = null; };
   const placeEntry = (el: HTMLElement) => {
     const anchor = entryAnchor.current;
@@ -175,14 +177,18 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   const earlier = (event?: { detail: number }) => {
     releaseEntry();
     if (!from || prependAnchor.current) return;
+    // Scroll-driven reveals mount a smaller chunk ahead of the top edge so
+    // sustained wheel input stays responsive on WebKitGTK; explicit Earlier
+    // button clicks and keyboard activation keep the full HISTORY_PAGE step.
+    const step = event ? HISTORY_PAGE : SCROLL_HISTORY_PAGE;
     // Capture one existing node only for this known prepend. Browser scroll
     // anchoring normally keeps it still; this delta is also the fallback on
     // engines without anchoring. Visibility separately measures only current
     // intersecting members, never the loaded history.
     const row = inner.current?.querySelector<HTMLElement>("[data-mid]");
     if (row) prependAnchor.current = { row, top: row.getBoundingClientRect().top,
-      focus: event?.detail === 0 && from <= HISTORY_PAGE };
-    setFirst(groups[Math.max(0, from - HISTORY_PAGE)].key);
+      focus: event?.detail === 0 && from <= step };
+    setFirst(groups[Math.max(0, from - step)].key);
   };
   const later = (event: { detail: number }) => {
     releaseEntry();
@@ -220,6 +226,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     if (saved?.row.isConnected && el.contains(saved.row)) {
       readingAnchor.current = null;
       el.scrollTop += saved.row.getBoundingClientRect().top - saved.top;
+      lastScrollTop.current = el.scrollTop;
       if (saved.focus) {
         saved.row.tabIndex = -1;
         saved.row.focus({ preventScroll: true });
@@ -325,13 +332,20 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   const onScroll = () => {
     visibleRows.current();
     const el = box.current!;
+    const prevTop = lastScrollTop.current;
+    const top = el.scrollTop;
+    lastScrollTop.current = top;
     const anchor = entryAnchor.current;
-    if (anchor && Math.abs(el.scrollTop - anchor.scrollTop) > .5 &&
+    if (anchor && Math.abs(top - anchor.scrollTop) > .5 &&
         Math.abs(anchor.row.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientTop) > 1) releaseEntry();
-    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const gap = el.scrollHeight - top - el.clientHeight;
     atBottom.current = !hasLater && gap < 80;
     setFar(gap > 600);
-    if (el.scrollTop < 80 && !atBottom.current && !entryAnchor.current) earlier();
+    // Preload ahead of the top edge while scrolling upward (like Telegram
+    // Desktop's preloadHistoryByScroll) so wheel input does not hit scrollTop 0,
+    // while keeping the 80px edge trigger for direct top jumps and focus.
+    const preload = prevTop !== null && top < prevTop ? Math.max(80, Math.min(Math.round(el.clientHeight * 0.75), 480)) : 80;
+    if (top < preload && !atBottom.current && !entryAnchor.current) earlier();
     if (atBottom.current) { if (fresh) setFresh(0); reportSeen(); }
   };
   const down = () => { releaseEntry(); if (hasLater) { setFirst(groups[Math.max(0, groups.length - INITIAL_PAGE)].key); setThrough(undefined); setRequested({ id: messages.at(-1)!.id, focus, seq: focusSeq, visit: readVisit }); } const el = box.current; // A far jump (another page, or several screens away) lands at once; a short one glides.
@@ -404,6 +418,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
 function useVisibleRows(box: RefObject<HTMLDivElement | null>, inner: RefObject<HTMLDivElement | null>, ctx: Ctx, messages: AnyMsg[], visit: ReadVisit | null, first: string | undefined, through: string | undefined, reserve: number, anchor: RefObject<ReadingAnchor | null>, atBottom: RefObject<boolean>) {
   const store = useApp();
   const request = useRef<() => void>(() => {});
+  const syncRows = useRef<() => void>(() => {});
   const reserved = useRef(reserve);
   reserved.current = reserve;
   useEffect(() => {
@@ -412,6 +427,7 @@ function useVisibleRows(box: RefObject<HTMLDivElement | null>, inner: RefObject<
     const needsAnchor = !CSS.supports("overflow-anchor", "auto");
     const byID = new Map(messages.map(m => [m.id, m]));
     const shown = new Map<Element, AnyMsg[]>();
+    const observed = new Set<Element>();
     let observer: IntersectionObserver | undefined, epoch = 0, frame: number | undefined, alive = true;
     let reported = new Set<string>();
     const publish = (rows: AnyMsg[]) => {
@@ -450,9 +466,28 @@ function useVisibleRows(box: RefObject<HTMLDivElement | null>, inner: RefObject<
       });
     };
     request.current = schedule;
+    const sync = () => {
+      if (!alive || !observer || !inner.current) return;
+      const mounted = new Set<Element>();
+      for (const row of inner.current.querySelectorAll<HTMLElement>("[data-mid]")) {
+        if (!byID.has(row.dataset.mid || "")) continue;
+        mounted.add(row);
+        if (!observed.has(row)) { observed.add(row); observer.observe(row); }
+      }
+      let removed = false;
+      for (const row of [...observed]) {
+        if (!mounted.has(row)) {
+          observed.delete(row);
+          if (shown.delete(row)) removed = true;
+          observer.unobserve?.(row);
+        }
+      }
+      if (removed) schedule();
+    };
+    syncRows.current = sync;
     const restart = () => {
       const current = ++epoch;
-      cancel(); observer?.disconnect(); shown.clear(); publish([]);
+      cancel(); observer?.disconnect(); observer = undefined; shown.clear(); observed.clear(); publish([]);
       if (!permitted()) return;
       observer = new IntersectionObserver(entries => {
         if (!alive || current !== epoch) return;
@@ -464,7 +499,7 @@ function useVisibleRows(box: RefObject<HTMLDivElement | null>, inner: RefObject<
         }
         schedule();
       }, { root, threshold: 0 });
-      for (const row of inner.current!.querySelectorAll<HTMLElement>("[data-mid]")) if (byID.has(row.dataset.mid || "")) observer.observe(row);
+      sync();
     };
     restart();
     window.addEventListener("focus", restart);
@@ -472,14 +507,16 @@ function useVisibleRows(box: RefObject<HTMLDivElement | null>, inner: RefObject<
     document.addEventListener("visibilitychange", restart);
     const off = store.host.platform === "android" ? store.host.android?.onVisibility(restart) : undefined;
     return () => {
-      alive = false; ++epoch; cancel(); observer?.disconnect(); shown.clear(); publish([]);
+      alive = false; ++epoch; cancel(); observer?.disconnect(); observer = undefined; shown.clear(); observed.clear(); publish([]);
       if (request.current === schedule) request.current = () => {};
+      if (syncRows.current === sync) syncRows.current = () => {};
       window.removeEventListener("focus", restart);
       window.removeEventListener("blur", restart);
       document.removeEventListener("visibilitychange", restart);
       off?.();
     };
-  }, [store, ctx.conv, messages, visit, first, through]);
+  }, [store, ctx.conv, messages, visit]);
+  useEffect(() => { syncRows.current(); }, [first, through]);
   useEffect(() => { request.current(); }, [reserve]);
   return request;
 }

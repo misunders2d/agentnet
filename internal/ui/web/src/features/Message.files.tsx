@@ -918,6 +918,8 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
   const [busy, setBusy] = useState(false);
   const [pictureURL, setPictureURL] = useState("");
   const [preview, setPreview] = useState<{ text: string; url: string } | null>(null);
+  const previewMounted = useRef(false);
+  if (preview !== null) previewMounted.current = true;
   const viewer = viewerKind(f.name);
   const [viewing, setViewing] = useState(false);
   const st = standing(m, f);
@@ -982,12 +984,12 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
         <button type="button" onClick={open} disabled={busy} aria-label={"Download " + f.name}
           className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken disabled:opacity-50"><IconDownload size={20} /></button>
       )}
-      <Sheet open={preview !== null} onOpenChange={(open) => { if (!open) setPreview(null); }} title={f.name} description={bytes(f.size)} wide
+      {previewMounted.current && <Sheet open={preview !== null} onOpenChange={(open) => { if (!open) setPreview(null); }} title={f.name} description={bytes(f.size)} wide
         footer={<Button variant="act" disabled={!preview} onClick={() => preview && save(preview.url, f.name, portal)}>Download</Button>}>
         {/\.md$/i.test(f.name)
           ? <Markdown spoilers="literal" text={preview?.text || ""} className="text-[14px] leading-relaxed" />
           : <pre className="whitespace-pre-wrap break-words text-[14px] [overflow-wrap:anywhere]">{preview?.text}</pre>}
-      </Sheet>
+      </Sheet>}
       {viewing && viewer && <FilePreview kind={viewer} name={f.name} size={f.size} load={() => load(m, f)}
         onDownload={url => { if (url) save(url, f.name, portal); else void open(); }} onClose={() => setViewing(false)} />}
       {hasPerson && pictureURL && <Button onClick={async () => { if (await openPictureEditor({ into: portal, src: pictureURL, save: png => store.api.setPersonPicture(png) })) await store.refetch(); }}>Use as my picture</Button>}

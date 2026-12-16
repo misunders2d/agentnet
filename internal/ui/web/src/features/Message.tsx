@@ -37,7 +37,7 @@ import { MessageFiles, hasFiles } from "./Message.files";
 import { EmojiDialog, Reactions, ReactionTargets } from "./Message.reactions";
 import { ActionSheet, DeleteMessage, DetailsSheet, EditBox, Toolbar, inside, useTouchGestures, discardEditDraft, type Acts, type Can } from "./Message.actions";
 import {
-  agentLabel, agentOf, agentReplied, answerTo, eventKind, ev, excerpt, guestOf, historicalTargetLabel, isReply, isRequest, isThreadMsg, joinedBefore, lower, problem, requestLabel, requestState, shownText, whoWrote, working,
+  adjacentMessage, agentLabel, agentOf, agentReplied, answerTo, eventKind, ev, excerpt, guestOf, historicalTargetLabel, isReply, isRequest, isThreadMsg, joinedBefore, lower, problem, referenceParent, requestLabel, requestState, shownText, whoWrote, working,
   type AnyMsg, type Ctx, type Who,
 } from "./Message.model";
 import { RemindSheet, ReminderLine, ReminderChangeStatus } from "./Reminders";
@@ -170,7 +170,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const quote=!!m.quote;
   const request=referenceParent(all,m.reply_to);
   const output=isReply(m)||(isThreadMsg(m)&&m.status==="progress")||(!isThreadMsg(m)&&m.verified_agent&&m.kind==="message");
-  const link=output&&request&&!adjacent(all,request,m);
+  const link=output&&request&&!adjacentMessage(all,request,m);
   const approved = m.kind === "task" && !!m.proposal?.proposal_id;
   const proposal = approved ? referenceParent(all, m.proposal!.proposal_id) : undefined;
 
@@ -364,12 +364,6 @@ export function AgentNeedsHumanTurn({m, ctx, detail}: {m:AnyMsg; ctx:Ctx; detail
       title="Mark as handled?" body="No reply is sent and the request is not run again. A closed status may sync to participants and your other devices. Other pending requests stay untouched."
       confirm="Mark as handled" onConfirm={() => { if (!resolveOpen) return; setResolveVersion(null); return store.run(api => api.act({ do: "resolve", id: m.id }), "Marked as handled. No reply was sent."); }} />}
   </div>;
-}
-
-function adjacent(all: AnyMsg[], a: AnyMsg, b: AnyMsg) {
-  const i = all.indexOf(b);
-  for (let j = i - 1; j >= 0; j--) if (!ev(all[j])) return all[j] === a;
-  return false;
 }
 
 function NameLine({ m, who }: { m: AnyMsg; who: Who }) {
@@ -798,13 +792,4 @@ function CollectiveMention({ href, name, ctx }: { href: string; name: string; ct
       </Popover.Positioner>
     </Popover.Portal>
   </Popover.Root>;
-}
-
-
-function referenceParent(all: AnyMsg[], id?: string) {
-  if (!id) return undefined;
-  const exact = all.find(m => m.id === id);
-  if (exact) return exact;
-  const logical = all.filter(m => !isThreadMsg(m) && m.lid === id);
-  return logical.length === 1 ? logical[0] : undefined;
 }

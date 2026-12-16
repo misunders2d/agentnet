@@ -26,8 +26,8 @@ class Observer {
 }
 const rectangle=(top,height,left=0,width=100)=>({top,bottom:top+height,left,right:left+width,width,height});
 const row=(id,top,height)=>({dataset:{mid:id},rect:rectangle(top,height),getBoundingClientRect(){rects++;return this.rect;}});
-const messages=[{id:'short',unread:true},{id:'tall',unread:true},...Array.from({length:2000},(_,i)=>({id:'off'+i,unread:true}))];
-const rows=[row('short',999,100),row('tall',999,5000),...messages.slice(2).map(m=>row(m.id,10000,100)),row('foreign',0,100)];
+const messages=[{id:'earlier',unread:true},{id:'short',unread:true},{id:'tall',unread:true},...Array.from({length:2000},(_,i)=>({id:'off'+i,unread:true}))];
+const rows=[row('short',999,100),row('tall',999,5000),...messages.slice(3).map(m=>row(m.id,10000,100)),row('foreign',0,100)];
 const box={current:{getBoundingClientRect(){rootRects++;return rectangle(0,rootHeight);}}},inner={current:{querySelectorAll:()=>rows}};
 let visit={scope:'exact-entry'},reserve=0;
 const store={host:{platform:'android',android:{visible:()=>nativeVisible,onVisibility:f=>{native.add(f);return()=>native.delete(f);}}},reportVisible:(v,ms)=>reports.push({visit:v,ids:Array.from(ms,m=>m.id)})};
@@ -35,11 +35,20 @@ const useVisibleRows=runInNewContext(hook+'\nuseVisibleRows',{window,document,CS
  useRef:init=>{const i=cursor++;return cells[i]||(cells[i]={current:init});},
  useEffect:(fn,deps)=>{const i=cursor++,had=cells[i];if(!had||deps.some((d,j)=>d!==had.deps[j]))pending.push(()=>{had?.cleanup?.();cells[i]={deps,cleanup:fn()};});}});
 let schedule;
-const render=()=>{cursor=0;pending=[];schedule=useVisibleRows(box,inner,{conv:'chat'},messages,visit,'short',undefined,reserve,{current:null},{current:false});pending.forEach(fn=>fn());};
+let firstKey='short',throughKey=undefined;
+const render=()=>{cursor=0;pending=[];schedule=useVisibleRows(box,inner,{conv:'chat'},messages,visit,firstKey,throughKey,reserve,{current:null},{current:false});pending.forEach(fn=>fn());};
 render();
 const ids=()=>reports.at(-1)?.ids||[];
 assert.equal(observers.length,1,'one timeline observer');assert.equal(observers[0].options.root,box.current);
 assert.deepEqual(observers[0].rows,rows.slice(0,-1),'only mounted canonical rows observed');
+// Window expansion (prepend) must reuse the same observer and observe only newly mounted rows.
+const prepended=row('earlier',-200,100);rows.unshift(prepended);
+firstKey='earlier';const beforePrependReports=reports.length;render();
+assert.equal(observers.length,1,'prepend retains existing membership observer');
+assert.equal(reports.length,beforePrependReports,'prepend does not transiently clear visible rows');
+assert.equal(observers[0].rows.filter(r=>r===prepended).length,1,'newly mounted row observed once');
+assert.equal(observers[0].rows.filter(r=>r===rows[1]).length,1,'existing row is not re-observed on prepend');
+rows.shift();observers[0].rows.pop();firstKey='short';render();
 observers[0].emit(rows[0]);flush();assert.deepEqual(ids(),[],'one pixel of a short row is not seen');
 rows[0].rect=rectangle(950,100);schedule.current();schedule.current();assert.equal(frames.size,1,'scroll coalesces once per frame');flush();assert.deepEqual(ids(),['short'],'half a short row is seen');
 const stable=reports.length;schedule.current();flush();assert.equal(reports.length,stable,'unchanged visible set is not reported again');
@@ -67,7 +76,7 @@ assert.equal(native.size,0);assert.equal([...window.listeners.values()].reduce((
 const entryStart=source.indexOf('  useLayoutEffect(() => {',source.indexOf('  // Open at the bottom')),entryEnd=source.indexOf('\n  useLayoutEffect(() => {',entryStart+1);
 const el={scrollHeight:50,scrollTop:0,clientHeight:100,scrollTo({top}){this.scrollTop=top;}};
 const bottom={current:false},seen={current:null};let scheduled=0,resize;
-const globals={CSS,requested:undefined,firstUnread:undefined,entryAnchor:{current:null},releaseEntry(){},placeEntry(){},hasLater:false,to:0,through:undefined,readingAnchor:{current:null},box:{current:el},inner:{current:{}},unread:true,focus:undefined,readVisit:{},retained:{current:[]},groups:[],from:0,prependAnchor:{current:null},seen,messages:[{id:'read'}],target:undefined,atBottom:bottom,items:[],first:undefined,ctx:{},flash:()=>false,whoWrote:()=>({mine:false}),ev:()=>false,setFresh(){},reduced:()=>true,useLayoutEffect:fn=>fn(),visibleRows:{current:()=>scheduled++}};
+const globals={CSS,requested:undefined,firstUnread:undefined,entryAnchor:{current:null},lastScrollTop:{current:null},releaseEntry(){},placeEntry(){},hasLater:false,to:0,through:undefined,readingAnchor:{current:null},box:{current:el},inner:{current:{}},unread:true,focus:undefined,readVisit:{},retained:{current:[]},groups:[],from:0,prependAnchor:{current:null},seen,messages:[{id:'read'}],target:undefined,atBottom:bottom,items:[],first:undefined,ctx:{},flash:()=>false,whoWrote:()=>({mine:false}),ev:()=>false,setFresh(){},reduced:()=>true,useLayoutEffect:fn=>fn(),visibleRows:{current:()=>scheduled++}};
 runInNewContext(stripTypeScriptTypes(source.slice(entryStart,entryEnd)),globals);assert.equal(bottom.current,true,'no-target unread entry follows bottom even before a scroll event');
 const scrollStart=source.indexOf('  const onScroll ='),scrollEnd=source.indexOf('  const down =',scrollStart);
 const onScroll=runInNewContext(stripTypeScriptTypes(source.slice(scrollStart,scrollEnd))+'\nonScroll',{...globals,setFar(){},fresh:0,earlier(){},reportSeen(){}});onScroll();assert.equal(scheduled,1,'existing scroll schedules current member evaluation');
