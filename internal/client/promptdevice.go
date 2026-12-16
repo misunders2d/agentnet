@@ -212,9 +212,8 @@ func (a *Agent) deviceWarmPrompt(ctx context.Context, j job, r *Responder, looku
 	if binding != w.binding {
 		return "", fmt.Errorf("%w: who asks changed", errWarmStale)
 	}
-	asked, _ := json.Marshal(append([]string{}, w.asked...))
-	var held bool
-	if err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM json_each(?) WHERE value=?) OR EXISTS(SELECT 1 FROM outbox WHERE id=? AND reply_to IN (SELECT value FROM json_each(?)))`, string(asked), j.ReplyTo, j.ReplyTo, string(asked)).Scan(&held); err != nil {
+	held, err := a.warmAskedHoldsReply(w.asked, j.ReplyTo)
+	if err != nil {
 		return "", err
 	}
 	if !held {

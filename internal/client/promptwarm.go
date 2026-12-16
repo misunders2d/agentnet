@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
@@ -47,7 +48,105 @@ type warmContext struct {
 	cursor           agentContextCursor // texts and files given (with mid-run follow-ups)
 	refs             []protocol.GrantRef
 	pending          contextOnly // given messages with files not yet given
-	asked            []string    // the requests its turns ran (ids and logical ids): held natively
+	asked            warmAsked   // the requests its turns ran (ids and logical ids): held natively
+}
+
+// warmAsked is the immutable set of request ids and logical ids already held
+// natively by a warm session across all of its turns. Linear turns share one
+// append-only map keyed by turn depth so lookup and recording stay O(1)
+// without copying all prior turns or mutating earlier snapshots.
+type warmAsked struct {
+	log   *warmAskedLog
+	depth int
+}
+
+type warmAskedLog struct {
+	mu    sync.RWMutex
+	turns int
+	seen  map[string]int // id -> 1-based turn depth when first recorded
+}
+
+func (a warmAsked) has(id string) bool {
+	if id == "" || a.log == nil || a.depth == 0 {
+		return false
+	}
+	a.log.mu.RLock()
+	turn, ok := a.log.seen[id]
+	a.log.mu.RUnlock()
+	return ok && turn <= a.depth
+}
+
+func (a warmAsked) with(ids ...string) warmAsked {
+	hasAny := false
+	for _, id := range ids {
+		if id != "" {
+			hasAny = true
+			break
+		}
+	}
+	if !hasAny {
+		return a
+	}
+	if a.log == nil || a.depth == 0 {
+		seen := make(map[string]int, len(ids))
+		for _, id := range ids {
+			if id != "" {
+				seen[id] = 1
+			}
+		}
+		return warmAsked{log: &warmAskedLog{turns: 1, seen: seen}, depth: 1}
+	}
+	a.log.mu.Lock()
+	defer a.log.mu.Unlock()
+	if a.depth == a.log.turns {
+		next := a.log.turns + 1
+		a.log.turns = next
+		for _, id := range ids {
+			if id == "" {
+				continue
+			}
+			if _, exists := a.log.seen[id]; !exists {
+				a.log.seen[id] = next
+			}
+		}
+		return warmAsked{log: a.log, depth: next}
+	}
+	seen := make(map[string]int, len(a.log.seen)+len(ids))
+	for id, turn := range a.log.seen {
+		if turn <= a.depth {
+			seen[id] = turn
+		}
+	}
+	next := a.depth + 1
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, exists := seen[id]; !exists {
+			seen[id] = next
+		}
+	}
+	return warmAsked{log: &warmAskedLog{turns: next, seen: seen}, depth: next}
+}
+
+// warmAskedHoldsReply reports whether replyTo directly names a request held
+// by asked or names an outbox answer whose reply_to is held by asked.
+func (a *Agent) warmAskedHoldsReply(asked warmAsked, replyTo string) (bool, error) {
+	if asked.has(replyTo) {
+		return true, nil
+	}
+	if replyTo == "" || asked.log == nil || asked.depth == 0 {
+		return false, nil
+	}
+	var parent string
+	err := a.store.db.QueryRow(`SELECT coalesce(reply_to,'') FROM outbox WHERE id=?`, replyTo).Scan(&parent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return asked.has(parent), nil
 }
 
 var errWarmStale = errors.New("warm context cannot be continued")
@@ -196,9 +295,6 @@ func (a *Agent) warmCandidates(conv string, from warmMarks, grants []protocol.Gr
 	return only, fresh, next, nil
 }
 
-// warmAskedMax is how many request ids (two a turn) a kept session lists.
-const warmAskedMax = 64
-
 // warmPending lists the given messages whose files are not all given yet.
 func warmPending(msgs []ConvMessage, delivered agentContextCursor) contextOnly {
 	var p contextOnly
@@ -324,7 +420,7 @@ func (a *Agent) agentWarmPrompt(ctx context.Context, j job, r *Responder, lookup
 			return false
 		}
 		own := msg.VerifiedAgent && msg.PID == info.PID && msg.From == info.Host.Address && msg.Key == info.Host.Fingerprint
-		return slices.Contains(w.asked, msg.LID) || slices.Contains(w.asked, msg.ID) || own && slices.Contains(w.asked, msg.ReplyTo)
+		return w.asked.has(msg.LID) || w.asked.has(msg.ID) || own && w.asked.has(msg.ReplyTo)
 	}
 	// An earlier message shown again (edited, say): with a finite window the
 	// full selector decides whether the full prompt would show its line.
@@ -444,10 +540,7 @@ func (a *Agent) keepWarmContext(j job) *warmContext {
 	kept := *j.run.kept
 	kept.cursor = j.run.context.clone()
 	request := a.jobContextRef(j)
-	kept.asked = append(slices.Clone(kept.asked), j.ID, request.LID)
-	// Bounded: a reply to an older turn of the session gets the full prompt
-	// (deviceWarmPrompt), and an older own line is given again (native).
-	kept.asked = kept.asked[max(0, len(kept.asked)-warmAskedMax):]
+	kept.asked = kept.asked.with(j.ID, editReplyTo(j), request.LID)
 	if kept.pid == "" {
 		return &kept // a device conversation's turn admits no room refs
 	}
