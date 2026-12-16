@@ -1,25 +1,9 @@
 // Exercise the real Store: exact topic reads must converge without relying on
 // a push arriving after the read HTTP response, including older in-flight GETs.
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
-import {stripTypeScriptTypes} from 'node:module';
-import {runInNewContext} from 'node:vm';
-import * as readVisit from '../web/src/read-visit.ts';
-import {api,errorText} from '../web/src/api.ts';
-import model from './comic_model.mjs';
-import {pendingSends} from '../static/optimistic.mjs';
-import {share} from '../web/src/structural.ts';
-import {mainPreferences,personRoots} from '../skins/shared/person-topics.mjs';
-import {savedSendDrafts,readPending} from '../web/src/send-journal.mjs';
-import {savedReadOnly,readOnlyTitle} from '../web/src/saved-storage.ts';
-// store.ts now saves drafts through these (B5/B6); the sandbox gets the real modules, its own storage and a window stub.
-const savedPrelude="var savedStorage=()=>localStorage;if(typeof window==='undefined')globalThis.window={addEventListener(){},removeEventListener(){}};\n";
-const scheduleSource=stripTypeScriptTypes((await readFile(new URL('../web/src/schedule-saves.ts',import.meta.url),'utf8'))
- .replace(/^import .*;$/gm,'')).replace(/^export /gm,'');
-const source=stripTypeScriptTypes((await readFile(new URL('../web/src/store.ts',import.meta.url),'utf8'))
- .replace(/^import .*;$/gm,'').replace('constructor(readonly host: Host) {','constructor(host: Host) { this.host = host;')).replace(/^export /gm,'');
+import {loadComicStore} from './comic_store_vm.mjs';
 const visibilityListeners=new Map(),focusListeners=new Map();
-const Store=runInNewContext(savedPrelude+scheduleSource+'\n'+source+'\nStore',{...readVisit,api,errorText,pendingSends,share,messageTarget:model.messageTarget,currentCatalogAgents:model.currentCatalogAgents,directChatKey:model.directChatKey,mainPreferences,personRoots,savedSendDrafts,readPending,savedReadOnly,readOnlyTitle,brand:{storage:'test'},document:{visibilityState:'visible',hasFocus:()=>true,addEventListener:(type,fn)=>visibilityListeners.set(type,fn),removeEventListener:type=>visibilityListeners.delete(type)},window:{addEventListener:(type,fn)=>focusListeners.set(type,fn),removeEventListener:type=>focusListeners.delete(type)},localStorage:/* drafts are saved and read back (B6); each case has its own workspace key */(()=>{const m=new Map();return{getItem:k=>m.get(k)??null,setItem:(k,v)=>{m.set(k,String(v));},removeItem:k=>{m.delete(k);}};})(),setTimeout,clearTimeout});
+const Store=loadComicStore({brand:{storage:'test'},document:{visibilityState:'visible',hasFocus:()=>true,addEventListener:(type,fn)=>visibilityListeners.set(type,fn),removeEventListener:type=>visibilityListeners.delete(type)},window:{addEventListener:(type,fn)=>focusListeners.set(type,fn),removeEventListener:type=>focusListeners.delete(type)},localStorage:/* drafts are saved and read back (B6); each case has its own workspace key */(()=>{const m=new Map();return{getItem:k=>m.get(k)??null,setItem:(k,v)=>{m.set(k,String(v));},removeItem:k=>{m.delete(k);}};})(),setTimeout,clearTimeout});
 const tick=()=>new Promise(r=>setImmediate(r)),gate=()=>{let release;const promise=new Promise(r=>release=r);return{promise,release};};
 // These small fixtures present every row of the selected topic. The actual
 // timeline supplies this viewport input through its one observer.

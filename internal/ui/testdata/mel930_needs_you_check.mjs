@@ -5,20 +5,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readFile } from 'node:fs/promises';
-import { createRequire, stripTypeScriptTypes } from 'node:module';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { runInNewContext } from 'node:vm';
 import { summarizeChatTopics } from '../static/engine.mjs';
-import * as readVisit from '../web/src/read-visit.ts';
-import * as dismissProjection from '../web/src/dismiss-projection.ts';
-import { api, errorText } from '../web/src/api.ts';
-import model from './comic_model.mjs';
-import { pendingSends } from '../static/optimistic.mjs';
-import { share } from '../web/src/structural.ts';
-import { mainPreferences, personRoots } from '../skins/shared/person-topics.mjs';
-import { savedSendDrafts, readPending } from '../web/src/send-journal.mjs';
-import { savedReadOnly, readOnlyTitle } from '../web/src/saved-storage.ts';
+import { loadComicStore } from './comic_store_vm.mjs';
 
 // ---- Part 1: engine.mjs summarizeChatTopics ----
 {
@@ -61,16 +51,10 @@ import { savedReadOnly, readOnlyTitle } from '../web/src/saved-storage.ts';
 }
 
 // ---- Part 2: actual Comic Store optimistic topic badge clearing + rollback ----
-const savedPrelude = "var savedStorage=()=>localStorage;if(typeof window==='undefined')globalThis.window={addEventListener(){},removeEventListener(){}};\n";
-const schedule = stripTypeScriptTypes((await readFile(new URL('../web/src/schedule-saves.ts', import.meta.url), 'utf8')).replace(/^import .*;$/gm, '')).replace(/^export /gm, '');
-const source = stripTypeScriptTypes((await readFile(new URL('../web/src/store.ts', import.meta.url), 'utf8')).replace(/^import .*;$/gm, '').replace('constructor(readonly host: Host) {', 'constructor(host: Host) { this.host = host;')).replace(/^export /gm, '');
 const barrier = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 const drain = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
 
-const Store = runInNewContext(savedPrelude + schedule + '\n' + source + '\nStore', {
-  ...readVisit, ...dismissProjection, api, errorText, pendingSends, share,
-  messageTarget: model.messageTarget, currentCatalogAgents: model.currentCatalogAgents, directChatKey: model.directChatKey,
-  mainPreferences, personRoots, savedSendDrafts, readPending, savedReadOnly, readOnlyTitle,
+const Store = loadComicStore({
   brand: { storage: 'test' }, document: { visibilityState: 'visible', hasFocus: () => false },
   localStorage: { getItem: () => null, setItem: () => {} }, setTimeout, clearTimeout,
 });

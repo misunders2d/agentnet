@@ -1,22 +1,7 @@
 // Actual Comic Store; the fake provider only models local action/CAS results.
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
-import {stripTypeScriptTypes} from 'node:module';
-import {runInNewContext} from 'node:vm';
-import * as readVisit from '../web/src/read-visit.ts';
-import {api,errorText} from '../web/src/api.ts';
 import model from './comic_model.mjs';
-import {pendingSends} from '../static/optimistic.mjs';
-import {share} from '../web/src/structural.ts';
-import {mainPreferences,personRoots} from '../skins/shared/person-topics.mjs';
-import {savedSendDrafts,readPending} from '../web/src/send-journal.mjs';
-import {savedReadOnly,readOnlyTitle} from '../web/src/saved-storage.ts';
-// store.ts now saves drafts through these (B5/B6); the sandbox gets the real modules, its own storage and a window stub.
-const savedPrelude="var savedStorage=()=>localStorage;if(typeof window==='undefined')globalThis.window={addEventListener(){},removeEventListener(){}};\n";
-const scheduleSource=stripTypeScriptTypes((await readFile(new URL('../web/src/schedule-saves.ts',import.meta.url),'utf8'))
- .replace(/^import .*;$/gm,'')).replace(/^export /gm,'');
-const source=stripTypeScriptTypes((await readFile(new URL('../web/src/store.ts',import.meta.url),'utf8'))
- .replace(/^import .*;$/gm,'').replace('constructor(readonly host: Host) {','constructor(host: Host) { this.host = host;')).replace(/^export /gm,'');
+import {loadComicStore} from './comic_store_vm.mjs';
 const conv='a'.repeat(64),topic='b'.repeat(32),mid='c'.repeat(32),next='d'.repeat(32),sibling='e'.repeat(32);
 const fp='11111111-11111111-11111111-11111111',otherFP='22222222-22222222-22222222-22222222';
 const tick=()=>new Promise(r=>setImmediate(r));
@@ -44,7 +29,7 @@ function fixture(saved={}) {
     else throw Error('Unexpected action');return{};
    }throw Error('Unexpected route '+path);
   }};
- const Store=runInNewContext(savedPrelude+scheduleSource+'\n'+source+'\nStore',{...readVisit,...env,api,errorText,pendingSends,share,messageTarget:model.messageTarget,currentCatalogAgents:model.currentCatalogAgents,directChatKey:model.directChatKey,mainPreferences,personRoots,savedSendDrafts,readPending,savedReadOnly,readOnlyTitle,brand:{storage:'agentnet.messenger'}});
+ const Store=loadComicStore({...env,brand:{storage:'agentnet.messenger'}});
  f.store=new Store(host);f.host=host;
  // The original small fixture's rows all fit. Model presentation explicitly;
  // focused cases below restrict it without changing provider read semantics.
