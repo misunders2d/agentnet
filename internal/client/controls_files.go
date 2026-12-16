@@ -308,10 +308,10 @@ func (a *Agent) ReviseWithFiles(ctx context.Context, ref ControlRef, text string
 	})
 }
 
-// storeRevisionFilesCap persists revision_files_cap on outbox copies carrying
-// a file-aware revision (directly or wrapped in history/archive).
+// storeRevisionFilesCap persists the ctl4 requirement for file-aware
+// revisions and private edit-reader evidence, including archive children.
 func storeRevisionFilesCap(tx *sql.Tx, c outCopy) error {
-	needs := c.revisionFilesCap || revisionCopyNeedsV2(c.in.Sub, c.in.Body)
+	needs := c.revisionFilesCap || c.in.EditReaders != nil || revisionCopyNeedsV2(c.in.Sub, c.in.Body)
 	if !needs {
 		return nil
 	}

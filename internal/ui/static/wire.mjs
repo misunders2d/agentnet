@@ -521,6 +521,7 @@ function marshalInner(n) {
   if (n.topic_event) s += ',"topic_event":'+topicEventJSON(n.topic_event);
   if (n.send_group) s += ',"send_group":' + goString(n.send_group);
   if (n.followup) s += ',"followup":' + followupJSON(n.followup);
+  if (n.edit_readers) s += ',"edit_readers":[' + n.edit_readers.map(goString).join(",") + "]";
   return s + "}";
 }
 
@@ -791,7 +792,17 @@ export function checkSendGroup(n) {
 export const followupJSON = r => '{"id":'+goString(r.id)+',"fingerprint":'+goString(r.fingerprint)+(r.attempt?',"attempt":'+goInt(r.attempt,'attempt'):'')+'}';
 export function parseFollowup(r) { const f=strict(r,"follow-up",{id:"string",fingerprint:"string",attempt:"int"});if(!validID(f.id)||!validFingerprint(f.fingerprint)||f.attempt<0)throw Error("follow-up requires exact original request, key and safe attempt");return {id:f.id,fingerprint:f.fingerprint,...(f.attempt?{attempt:f.attempt}:{})}; }
 export function checkFollowup(n) { if(!n.followup)return;const f=parseFollowup(n.followup);if(f.id===n.id||f.id===n.lid||!n.reply_to||![Version,Version2].includes(n.v)||!["question","task"].includes(n.kind)||n.sub||n.status||n.agent_id||agentOrigin(n.origin)||n.topic_event||n.topic_done)throw Error("follow-up must bind another exact request on a human question or task"); }
+export function validEditReaders(readers) {
+  return Array.isArray(readers) && readers.length > 0 && readers.length <= MaxGroupMembers &&
+    readers.every((hash, i) => typeof hash === "string" && validHash(hash) && (i === 0 || readers[i - 1] < hash));
+}
+
 async function checkV2(n) {
+  if (n.edit_readers !== undefined &&
+      (!validEditReaders(n.edit_readers) || n.v !== Version2 || !n.replica || n.kind !== "message" ||
+       n.sub && n.sub !== "history" || n.pid || n.target || n.ref || n.agent_id || n.status ||
+       n.origin && n.origin !== "ui" || n.human && (n.human.author_pid || agentAuthor(n.human)) ||
+       !n.root || n.conv !== await rootID(parseGroupRoot(n.root)))) throw Error("Group: malformed edit reader proof.");
   checkFollowup(n);
   checkSendGroup(n);
   if (n.quote && (!validID(n.quote) || n.quote === n.id || n.v === Version3 || n.sub || n.status || agentOrigin(n.origin) || !["message","question","task"].includes(n.kind))) throw new Error("quote belongs only on a person's turn and must name another message");
@@ -931,12 +942,13 @@ export async function seal(m, keys, recipient) {
     conv: m.conv || "", lid: m.lid || "", root: m.root || "", sub: m.sub || "", replica: !!m.replica,
     origin: text(m.origin || "", "origin"), emotion: text(m.emotion || "", "emotion"), target: m.target || null, pid: m.pid || "",
     fan: m.fan && m.fan.length ? m.fan : null, ref: m.ref ? { id: m.ref.id, fingerprint: m.ref.fingerprint } : null, agent_id: m.agent_id || "", receiver_route: m.receiver_route ? parseReceiverRoute(m.receiver_route) : null, human: m.human ? parseHumanTurn(m.human) : null, quote: m.quote || "", topic_done: !!m.topic_done, topic:m.topic||"",topic_event:m.topic_event?parseTopicEvent(m.topic_event):null, send_group:m.send_group||"", ...(m.followup?{followup:parseFollowup(m.followup)}:{}) };
+  if (m.edit_readers != null) inner.edit_readers = m.edit_readers;
   await checkV2(inner);
   if (v === Version2 && agentOrigin(inner.origin) && inner.sub === "" && !inner.emotion) throw new Error("an agent's turn must carry an emotion");
   const e = new Encrypter();
   e.addRecipient(recipient.box_recipient);
   const ct = await e.encrypt(utf8.encode(marshalInner(inner)));
-  if (ct.length > MaxCiphertext) throw new Error("message too large (" + ct.length + " bytes encrypted, max " + MaxCiphertext + ")");
+  if (ct.length > MaxCiphertext) throw Object.assign(Error("message too large (" + ct.length + " bytes encrypted, max " + MaxCiphertext + ")"),{code:"message_too_large"});
   // A turn that asks for the recipient's attention names its channel
   // (envelope.SealAttention); only version 2 carries it.
   const chan = m.chan || "";
@@ -1004,7 +1016,7 @@ export async function open(json, keys, selfAddress, sender) {
   const f = strict(v, "inner", { v: "int", id: "string", from: "string", to: "string", ts: "int", kind: "string", body: "string",
     reply_to: "string", attachments: "array", session: "string", fallback: "boolean", status: "string",
     conv: "string", lid: "string", root: "object", sub: "string", replica: "boolean", origin: "string", emotion: "string",
-    target: "object", pid: "string", fan: "array", ref: "object", agent_id: "string", receiver_route: "object", human: "object", quote: "string", topic_done: "boolean", topic:"string",topic_event:"object",send_group:"string",followup:"object" });
+    target: "object", pid: "string", fan: "array", ref: "object", agent_id: "string", receiver_route: "object", human: "object", quote: "string", topic_done: "boolean", topic:"string",topic_event:"object",send_group:"string",followup:"object",edit_readers:"array" });
   const target = f.target ? strict(f.target, "target", { address: "string", fingerprint: "string", agent_id: "string", group_admission: "string" }) : null;
   const ref = f.ref ? strict(f.ref, "ref", { id: "string", fingerprint: "string" }) : null;
   const fan = f.fan ? f.fan.map((x) => { const y = strict(x, "fan", { person: "string", roster: "string" }); return { person: y.person || "", roster: y.roster || "" }; }) : null;
@@ -1022,6 +1034,7 @@ export async function open(json, keys, selfAddress, sender) {
       const b = strict(x.blob || {}, "attachment reference", { id: "string", size: "int", sha256: "string" });
       return { blob: { id: b.id || "", size: b.size || 0, sha256: b.sha256 || "" }, name: x.name || "", size: x.size || 0, sha256: x.sha256 || "" };
     }) };
+  if (f.edit_readers !== undefined) n.edit_readers = f.edit_readers;
   if (n.v !== e.v || n.id !== e.id || n.from !== e.from || n.to !== e.to || n.ts !== e.ts || n.kind !== e.kind ||
     n.session !== e.session || n.fallback !== e.fallback) {
     throw new Error("encrypted header does not match signed envelope");

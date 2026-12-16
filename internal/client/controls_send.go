@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -384,6 +385,8 @@ func (a *Agent) sendConvControl(
 	var fan []envelope.Fan
 	var group *GroupContext
 	var entitled map[string]bool
+	var missingEditProof bool
+	var proofSkipped []string
 	peerRequired := true
 	enforceGroupEntitlement := root.Kind == protocol.ConvKindGroup && sub == envelope.SubRevision && opts.revisionFilesCap
 
@@ -421,7 +424,7 @@ func (a *Agent) sendConvControl(
 			return ControlSent{}, e
 		}
 		if enforceGroupEntitlement {
-			entitled, e = a.groupRevisionEntitledPersons(a.store.db, packet, members, me, ref, captured)
+			entitled, missingEditProof, e = a.groupRevisionEntitledPersons(a.store.db, packet, members, me, ref, captured)
 			if e != nil {
 				return ControlSent{}, e
 			}
@@ -430,6 +433,11 @@ func (a *Agent) sendConvControl(
 		seen := map[string]bool{}
 		for personID, person := range members.persons {
 			if entitled != nil && !entitled[personID] {
+				if missingEditProof {
+					for _, d := range person.roster.Devices {
+						proofSkipped = append(proofSkipped, d.Address+": "+missingGroupEditReaders)
+					}
+				}
 				continue
 			}
 			for _, d := range person.roster.Devices {
@@ -534,7 +542,8 @@ func (a *Agent) sendConvControl(
 	lid := protocol.NewID()
 	var copies []outCopy
 	var seals []sealing
-	sent := ControlSent{State: protocol.StateDelivered}
+	slices.Sort(proofSkipped)
+	sent := ControlSent{State: protocol.StateDelivered, Skipped: proofSkipped}
 	deferredActivity := false
 	peerCan := false
 	var groupMembers dmMembers
@@ -647,6 +656,9 @@ func (a *Agent) sendConvControl(
 		}
 		return sent, nil
 	}
+	if !peerCan && missingEditProof {
+		return sent, errors.New("group: " + missingGroupEditReaders)
+	}
 	if !peerCan && peerRequired && activity == nil {
 		return sent, fmt.Errorf("%w: %s", ErrNoControls, strings.Join(sent.Skipped, "; "))
 	}
@@ -702,7 +714,7 @@ func (a *Agent) sendConvControl(
 				if e != nil {
 					return e
 				}
-				curEntitled, e = a.groupRevisionEntitledPersons(tx, curPacket, curMembers, curMe, ref, current)
+				curEntitled, _, e = a.groupRevisionEntitledPersons(tx, curPacket, curMembers, curMe, ref, current)
 				if e != nil {
 					return e
 				}
@@ -747,7 +759,7 @@ func (a *Agent) sendConvControl(
 				if e != nil {
 					return e
 				}
-				curEntitled, e = a.groupRevisionEntitledPersons(tx, current, curMembers, curMe, ref, nil)
+				curEntitled, _, e = a.groupRevisionEntitledPersons(tx, current, curMembers, curMe, ref, nil)
 				if e != nil {
 					return e
 				}
@@ -836,9 +848,15 @@ func (a *Agent) sendConvControl(
 		}
 	}
 	defer notifyDaemon(a.home)
+	reportMissing := func() {
+		if missingEditProof && sent.State != stateFailed {
+			sent.State, sent.Detail = stateNotDelivered, strings.Join(proofSkipped, "; ")
+		}
+	}
 	if queuedSend(ctx) {
 		queued := a.queuedConv(ctx, copies, local.ID, lid)
 		sent.ID, sent.State, sent.Detail = queued.ID, queued.State, queued.Detail
+		reportMissing()
 		if deferredActivity {
 			return sent, errNativeActivityDeferred
 		}
@@ -866,6 +884,7 @@ func (a *Agent) sendConvControl(
 			sent.State = state
 		}
 	}
+	reportMissing()
 	if deferredActivity {
 		return sent, errNativeActivityDeferred
 	}
@@ -918,17 +937,14 @@ func (a *Agent) spoolControlCopies(copies []outCopy, seals []sealing, files []Ou
 //   - exact authenticated (conv, lid, fingerprint, person, admission) proof in
 //     room_turn_readers (checking logical person, member person, and verified
 //     continuity aliases for that exact admission hash),
+//   - the exact admission from the original author's private edit-reader proof,
 //   - an actual signed AllowsHistory grant for ref on the current admission, or
 //   - for this person's own membership, a stored live group_admission on ref
 //     matching the current admission hash.
 //
-// It fails closed on missing proof (no seq/time/membership heuristics):
-//   - non-guest authors whose current admission lacks access to ref are rejected;
-//   - a non-originating linked device (or any store without send-time
-//     room_turn_readers proof) refuses when other current members lack local
-//     entitlement proof rather than widening or silently reporting complete
-//     delivery while omitting original continuous readers.
-func (a *Agent) groupRevisionEntitledPersons(q dbq, packet GroupContext, members dmMembers, me personRow, ref ControlRef, captured *envelope.HumanTurn) (map[string]bool, error) {
+// An incomplete legacy replica can serve independently proven readers, but
+// cannot report convergence for members whose original admission is unknown.
+func (a *Agent) groupRevisionEntitledPersons(q dbq, packet GroupContext, members dmMembers, me personRow, ref ControlRef, captured *envelope.HumanTurn) (map[string]bool, bool, error) {
 	selfFP := a.Self().Fingerprint()
 	readerKey := func(person, admission string) string {
 		return person + "\x00" + admission
@@ -938,22 +954,27 @@ func (a *Agent) groupRevisionEntitledPersons(q dbq, packet GroupContext, members
 	rows, err := q.Query(`SELECT person, admission FROM room_turn_readers WHERE conv = ? AND lid = ? AND fingerprint = ?`,
 		ref.Conv, ref.ID, ref.Fingerprint)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for rows.Next() {
 		var p, adm string
 		if err := rows.Scan(&p, &adm); err != nil {
 			rows.Close()
-			return nil, err
+			return nil, false, err
 		}
 		readers[readerKey(p, adm)] = true
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return nil, err
+		return nil, false, err
 	}
 	if err := rows.Close(); err != nil {
-		return nil, err
+		return nil, false, err
+	}
+
+	editReaders, err := groupEditReadersIn(q, ref)
+	if err != nil {
+		return nil, false, err
 	}
 
 	var historyRefs []protocol.GroupHistoryRef
@@ -983,10 +1004,10 @@ func (a *Agent) groupRevisionEntitledPersons(q dbq, packet GroupContext, members
 		return nil
 	}
 	if err := addHistoryRef(true); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := addHistoryRef(false); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	ownLiveAdmissions := map[string]bool{}
@@ -994,52 +1015,52 @@ func (a *Agent) groupRevisionEntitledPersons(q dbq, packet GroupContext, members
 		orows, err := q.Query(`SELECT coalesce(group_admission, '') FROM outbox WHERE conv = ? AND lid = ? AND ref_id IS NULL AND coalesce(sub, '') = '' AND coalesce(group_admission, '') <> ''`,
 			ref.Conv, ref.ID)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for orows.Next() {
 			var adm string
 			if err := orows.Scan(&adm); err != nil {
 				orows.Close()
-				return nil, err
+				return nil, false, err
 			}
 			ownLiveAdmissions[adm] = true
 		}
 		if err := orows.Err(); err != nil {
 			orows.Close()
-			return nil, err
+			return nil, false, err
 		}
 		if err := orows.Close(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	irows, err := q.Query(`SELECT coalesce(group_admission, '') FROM inbox WHERE conv = ? AND lid = ? AND coalesce(verified_by, claimed_fp, '') = ? AND ref_id IS NULL AND coalesce(sub, '') = '' AND local = 0 AND coalesce(group_admission, '') <> ''`,
 		ref.Conv, ref.ID, ref.Fingerprint)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for irows.Next() {
 		var adm string
 		if err := irows.Scan(&adm); err != nil {
 			irows.Close()
-			return nil, err
+			return nil, false, err
 		}
 		ownLiveAdmissions[adm] = true
 	}
 	if err := irows.Err(); err != nil {
 		irows.Close()
-		return nil, err
+		return nil, false, err
 	}
 	if err := irows.Close(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	selected, err := logicalGroupMembers(q, packet)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	aliases, err := logicalPersons(q)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	logicalOf := func(person string) string {
 		if id := aliases[person]; id != "" {
@@ -1066,7 +1087,7 @@ func (a *Agent) groupRevisionEntitledPersons(q dbq, packet GroupContext, members
 		if admHash == "" {
 			continue
 		}
-		allowed := readers[readerKey(logicalID, admHash)] || readers[readerKey(member.Person, admHash)]
+		allowed := slices.Contains(editReaders, admHash) || readers[readerKey(logicalID, admHash)] || readers[readerKey(member.Person, admHash)]
 		if !allowed {
 			for _, aliasID := range familyOf[logicalID] {
 				if readers[readerKey(aliasID, admHash)] {
@@ -1097,12 +1118,10 @@ func (a *Agent) groupRevisionEntitledPersons(q dbq, packet GroupContext, members
 
 	guestAuthor := captured != nil && captured.AuthorPID != ""
 	if !guestAuthor && !entitled[meLogicalID] {
-		return nil, errors.New("group: your current admission does not have access to the original message")
+		return nil, false, errors.New("group: your current admission does not have access to the original message")
 	}
-	if unprovenPeers > 0 && (ref.Fingerprint != selfFP || len(readers) == 0) {
-		return nil, errors.New("group: this device lacks authenticated original reader proof for other current members; edit from the device that sent the message")
-	}
-	return entitled, nil
+	missingProof := unprovenPeers > 0 && editReaders == nil && (ref.Fingerprint != selfFP || len(readers) == 0)
+	return entitled, missingProof, nil
 }
 
 // targetedExternalHostIn returns the active external/outside assistant host

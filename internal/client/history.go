@@ -210,7 +210,20 @@ func (a *Agent) historyCopyWith(to identity.Public, conv string, raw []byte, ite
 	body, _ := json.Marshal(item)
 	in := envelope.Inner{V: envelope.Version2, ID: protocol.NewID(), From: a.Address, To: to.Address, TS: time.Now().Unix(),
 		Kind: envelope.KindMessage, Body: string(body), Conv: conv, LID: protocol.NewID(), Root: raw, Replica: true, Sub: envelope.SubHistory}
-	env, err := envelope.Seal(in, a.id.Sign, recipient)
+	if root.Kind == protocol.ConvKindGroup && item.From == a.Address && item.FromKey == a.Self().Fingerprint() &&
+		item.GroupAdmission != "" && item.TopicEvent == nil && ordinaryGroupTurn(item.inner(conv)) {
+		me, ok, e := a.store.selfPerson(a.Address)
+		if e != nil {
+			return outCopy{}, e
+		}
+		if ok && ownGroupEditReader(me, a.Self(), to) && a.requireParticipationCaps(context.Background(), to, protocol.CapControlV2) == nil {
+			in.EditReaders, e = authoredGroupEditReaders(a.store.db, conv, item)
+			if e != nil {
+				return outCopy{}, e
+			}
+		}
+	}
+	env, err := a.sealGroupEditCopy(&in, recipient)
 	if err != nil {
 		return outCopy{}, err
 	}

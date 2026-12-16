@@ -1239,9 +1239,9 @@ export async function runEditAttachmentsReviewChecks() {
     assert.equal(oldConverged.revision, 2);
     assert.equal(dec.decode((await aliceOld.api("/api/file?id=" + oldConverged.id + "&i=1&dir=out")).bytes), "DESK-ADDED-BYTES");
 
-    // 9b. Group linked-device replica edit: strict roomReaderKey & signed history evidence ONLY.
+    // 9b. Linked author edits from private signed proof and exact history grants.
     // Bob creates Group G (so Bob has admission.seq === 0!). Alice joins at seq === 1 with alice/desk + alice/phone.
-    await w.caps(aliceOld, fullCaps);
+    await w.caps(aliceOld, [wire.CapEnv2, wire.CapPerson, wire.CapControl, wire.CapGroup]);
     const gLinked = await bob.createGroup("Linked Replica Strict Evidence");
     await joinGroup(bob, gLinked, alice);
     await w.drain(alicePhone); await w.drain(aliceOld);
@@ -1255,6 +1255,16 @@ export async function runEditAttachmentsReviewChecks() {
 
     const gPhoneMsg = (await alicePhone.api("/api/dm?id=" + gLinked)).messages.find((m) => m.lid === gOrig.lid);
     assert.ok(gPhoneMsg.group_ref);
+    const editKey=alice.editReaderKey(gLinked,gOrig.lid,alicePhone.fp);
+    const readers=await alice.store.get("kv",editKey);
+    assert.equal(readers?.length,2,"modern linked reader receives signed original admissions");
+    assert.equal(await aliceOld.store.get("kv",editKey),undefined,"ctl3 sibling receives the original without edit proof");
+    assert.ok((await aliceOld.api("/api/dm?id="+gLinked)).messages.some(m=>m.lid===gOrig.lid));
+    assert.equal(await bob.store.get("kv",editKey),undefined,"other person's devices receive no private proof");
+    const bobAdmission=await wire.groupAdmissionHash((await alice.logicalGroupMember(await alice.groupCurrent(gLinked),bob.me.person)).admission);
+    assert.equal(await alice.store.get("kv",alice.roomReaderKey(gLinked,{lid:gOrig.lid,fingerprint:alicePhone.fp},bob.me.person,bobAdmission)),undefined,"edit proof never becomes a room share grant");
+    await alice.store.write([{s:"kv",k:editKey,v:undefined}]); // legacy replica with only its own Fan
+
 
     // Carol joins WITH explicit signed history grant for gOrig; Mallory joins WITHOUT history grant.
     await joinGroup(bob, gLinked, carol, { refs: [gPhoneMsg.group_ref] });
@@ -1267,10 +1277,12 @@ export async function runEditAttachmentsReviewChecks() {
     // - NEVER to bob (even though bob.admission.seq === 0! No roomReaderKey on alice/desk, no history grant!)
     // - NEVER to mallory (no grant)
     const gDeskReplica = (await alice.api("/api/dm?id=" + gLinked)).messages.find((m) => m.lid === gOrig.lid);
-    await alice.api("/api/message/edit", {
+    const partial=await alice.api("/api/message/edit", {
       conv: gLinked, id: gDeskReplica.id, dir: "out", text: "replica edit strict", base_rev: 0,
       files: [{ file: staged("rep-strict.txt", "REPLICA-STRICT-BYTES") }],
     });
+    assert.equal(partial.state,"not_delivered");
+    assert.match(partial.note,/device that sent the message/);
     const rev1Out = (await alice.store.all("outbox")).filter((r) => r.conv === gLinked && r.sub === wire.SubRevision && r.ref?.id === gOrig.lid && JSON.parse(r.body).rev === 1);
     assert.equal(rev1Out.some((r) => r.to === alicePhone.address), true, "own linked device alice/phone is provably entitled");
     assert.equal(rev1Out.some((r) => r.to === aliceOld.address), true, "own linked device alice/old-ctl3 is provably entitled");
@@ -1288,13 +1300,53 @@ export async function runEditAttachmentsReviewChecks() {
       assert.equal(dec.decode((await carol.api("/api/file?id=" + carolAfterRep.id + "&i=0&dir=in")).bytes), "REPLICA-STRICT-BYTES");
     }
 
-    // Originating device alice/phone (which DOES hold authenticated roomReaderKey for Bob!) edits M (rev 2):
+    const group=await alicePhone.groupRecord(gLinked);
+    const originRows=(await alicePhone.store.all("outbox")).filter(r=>r.conv===gLinked&&r.lid===gOrig.lid&&!r.control);
+    const historyItem=alicePhone.itemOf(originRows[0],true);
+    const historyCopy=await alicePhone.historyCopy({...alice.pub,fingerprint:alice.fp},group,historyItem);
+    assert.equal((await wire.open(historyCopy.envelope,alice.keys,alice.address,alicePhone.pub)).edit_readers?.length,2);
+    await w.receive(historyCopy.envelope,alice);
+    assert.deepEqual(await alice.store.get("kv",editKey),readers,"encrypted own history restores the original author proof");
+
+    await assert.rejects(w.from(alicePhone,alice,{conv:gLinked,root:group.root,replica:true,body:"malformed proof",edit_readers:[readers[0],readers[0]]}),/malformed edit reader proof/);
+    const foreign=await w.from(bob,alice,{conv:gLinked,root:group.root,replica:true,body:"outsider proof",edit_readers:readers});
+    const foreignID=await w.receive(foreign,alice);
+    assert.equal((await alice.store.get("held",foreignID))?.reason,"invalid");
+    const wrongAuthor=await w.from(alicePhone,alice,{conv:gLinked,root:group.root,replica:true,sub:"history",
+      body:wire.historyJSON({...historyItem,from:bob.address,from_key:bob.fp}),edit_readers:readers});
+    const wrongID=await w.receive(wrongAuthor,alice);
+    assert.equal((await alice.store.get("held",wrongID))?.reason,"invalid");
+
+    const textOriginal=await alicePhone.api("/api/dm/send",{conv:gLinked,body:"legacy text original"});
+    await w.drain(alice); await w.drain(bob); await w.drain(aliceOld);
+    await alice.store.write([{s:"kv",k:alice.editReaderKey(gLinked,textOriginal.lid,alicePhone.fp),v:undefined}]);
+    const textReplica=(await alice.api("/api/dm?id="+gLinked)).messages.find(m=>m.lid===textOriginal.lid);
+    await alice.api("/api/message/edit",{conv:gLinked,id:textReplica.id,dir:"out",text:"legacy sibling edit",base_rev:0});
+    await w.drain(bob); await w.drain(aliceOld);
+    for(const reader of [bob,aliceOld]) {
+      const m=(await reader.api("/api/dm?id="+gLinked)).messages.find(m=>m.lid===textOriginal.lid);
+      assert.equal(m.text,"legacy sibling edit","text-only group edit needs no new proof or ctl4");
+    }
+    await alice.api("/api/message/edit",{
+      conv:gLinked,id:gDeskReplica.id,dir:"out",text:"linked author converges",base_rev:1,
+      files:[{file:staged("linked-proof.txt","LINKED-PROOF-BYTES")}],
+    });
+    const linkedOut=(await alice.store.all("outbox")).filter(r=>r.conv===gLinked&&r.sub===wire.SubRevision&&r.ref?.id===gOrig.lid&&JSON.parse(r.body).rev===2);
+    assert.ok(linkedOut.some(r=>r.to===bob.address),"founding Bob receives the modern sibling's edit");
+    assert.ok(linkedOut.some(r=>r.to===carol.address),"signed grant still counts");
+    assert.ok(!linkedOut.some(r=>r.to===mallory.address),"late ungranted Mallory receives no file edit");
+    await w.drain(bob); await w.drain(alicePhone); await w.drain(carol);
+    const bobAfterLinked=(await bob.api("/api/dm?id="+gLinked)).messages.find(m=>m.lid===gOrig.lid);
+    assert.equal(bobAfterLinked.revision,2);
+    assert.equal(dec.decode((await bob.api("/api/file?id="+bobAfterLinked.id+"&i=0&dir=in")).bytes),"LINKED-PROOF-BYTES");
+
+    // Originating device alice/phone (which DOES hold authenticated roomReaderKey for Bob!) edits M (rev 3):
     // All provably entitled members (alice/desk, alice/old-ctl3, bob/desk, carol/desk) converge; Mallory still excluded!
     await alicePhone.api("/api/message/edit", {
-      conv: gLinked, id: gPhoneMsg.id, dir: "out", text: "originator edit rev 2", base_rev: 1,
+      conv: gLinked, id: gPhoneMsg.id, dir: "out", text: "originator edit rev 3", base_rev: 2,
       files: [{ file: staged("orig-rev2.txt", "ORIGINATOR-REV2-BYTES") }],
     });
-    const rev2Out = (await alicePhone.store.all("outbox")).filter((r) => r.conv === gLinked && r.sub === wire.SubRevision && r.ref?.id === gOrig.lid && JSON.parse(r.body).rev === 2);
+    const rev2Out = (await alicePhone.store.all("outbox")).filter((r) => r.conv === gLinked && r.sub === wire.SubRevision && r.ref?.id === gOrig.lid && JSON.parse(r.body).rev === 3);
     assert.equal(rev2Out.some((r) => r.to === alice.address), true, "originator delivers to alice/desk");
     assert.equal(rev2Out.some((r) => r.to === bob.address), true, "originator delivers to Bob via authenticated roomReaderKey");
     assert.equal(rev2Out.some((r) => r.to === carol.address), true, "originator delivers to Carol via signed history grant");
@@ -1303,10 +1355,32 @@ export async function runEditAttachmentsReviewChecks() {
     await w.drain(alice); await w.drain(bob); await w.drain(carol);
     for (const [who, eng, dir] of [["alice/desk", alice, "out"], ["bob/desk", bob, "in"]]) {
       const m = (await eng.api("/api/dm?id=" + gLinked)).messages.find((x) => x.lid === gOrig.lid);
-      assert.equal(m.revision, 2, who + " converges on rev 2");
-      assert.equal(m.text, "originator edit rev 2");
-      assert.equal(dec.decode((await eng.api("/api/file?id=" + m.id + "&i=0&dir=" + dir)).bytes), "ORIGINATOR-REV2-BYTES", who + " opens originator rev 2 file");
+      assert.equal(m.revision, 3, who + " converges on rev 3");
+      assert.equal(m.text, "originator edit rev 3");
+      assert.equal(dec.decode((await eng.api("/api/file?id=" + m.id + "&i=0&dir=" + dir)).bytes), "ORIGINATOR-REV2-BYTES", who + " opens originator rev 3 file");
     }
+
+    const linkedAfterRejoin=async(rev,text)=>{
+      await alice.api("/api/message/edit",{conv:gLinked,id:gDeskReplica.id,dir:"out",text,base_rev:rev-1,
+        files:[{file:staged("rejoin.txt",text)}]});
+      return (await alice.store.all("outbox")).filter(r=>r.conv===gLinked&&r.sub===wire.SubRevision&&r.ref?.id===gOrig.lid&&JSON.parse(r.body).rev===rev);
+    };
+    await bob.manageGroup({conv:gLinked,action:"remove",person:carol.me.person});
+    await w.drain(carol);
+    await joinGroup(bob,gLinked,carol);
+    const ungranted=await linkedAfterRejoin(4,"current Bob only");
+    assert.ok(ungranted.some(r=>r.to===bob.address));
+    assert.ok(!ungranted.some(r=>r.to===carol.address),"rejoin cannot reuse the earlier admission's history grant");
+    await w.drain(alicePhone); await w.drain(bob);
+    await bob.manageGroup({conv:gLinked,action:"remove",person:carol.me.person});
+    await w.drain(carol);
+    await joinGroup(bob,gLinked,carol,{refs:[gPhoneMsg.group_ref]});
+    const regranted=await linkedAfterRejoin(5,"explicit rejoin grant");
+    assert.ok(regranted.some(r=>r.to===carol.address),"signed grant on the new admission admits the linked edit");
+    await w.drain(carol);
+    const rejoined=(await carol.api("/api/dm?id="+gLinked)).messages.find(m=>m.lid===gOrig.lid);
+    assert.equal(rejoined.revision,5);
+    assert.equal(dec.decode((await carol.api("/api/file?id="+rejoined.id+"&i=0&dir=in")).bytes),"explicit rejoin grant");
   }
 
   // ---- 10. revision_key format parity & base_revision_key validation (DM, group, device thread, ties) ----

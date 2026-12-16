@@ -461,6 +461,10 @@ func TestReviseFilesGroupEntitlementStrict(t *testing.T) {
 			conv, m1.LID, gw.alice.Self().Fingerprint()).Scan(&a2ReaderCount); err != nil || a2ReaderCount != 1 {
 			t.Fatalf("alice2 room_turn_readers count=%d want=1 err=%v", a2ReaderCount, err)
 		}
+		var exposed int
+		if err := gw.bob.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE conv=? AND lid=? AND edit_readers IS NOT NULL`, conv, m1.LID).Scan(&exposed); err != nil || exposed != 0 {
+			t.Fatalf("peer received private edit proof: %d, %v", exposed, err)
+		}
 
 		// 1. Originating device alice1 edits M1 -> alice2 (linked device) and Bob converge.
 		origRef, err := gw.alice.RefOf(conv, m1.ID, "out")
@@ -481,18 +485,48 @@ func TestReviseFilesGroupEntitlementStrict(t *testing.T) {
 			t.Fatal("alice2 from_orig.txt mismatch")
 		}
 
-		// 2. Linked replica alice2 tries to edit M1 while unproven peers (Bob, Carol) are present:
-		// MUST fail closed rather than widening or silently reporting complete delivery.
+		// Use the real signed replica proof for both a founding reader and
+		// Carol, who joined at the next membership step before this turn.
 		linkedRef, err := alice2.RefOf(conv, a2M1.ID, "out")
 		if err != nil {
 			t.Fatal(err)
 		}
+		readers, err := groupEditReadersIn(alice2.store.db, linkedRef)
+		if err != nil || len(readers) != 3 {
+			t.Fatalf("linked author edit readers=%v err=%v", readers, err)
+		}
+		specsModern := []ReviseFileSpec{{Keep: intPtr(0)}, {New: &OutgoingFile{Path: pProven}}}
+		if _, err := alice2.ReviseWithFiles(tctx(t), linkedRef, "modern linked edit", &specsModern, int64Ptr(1)); err != nil {
+			t.Fatal(err)
+		}
+		for _, reader := range []*Agent{gw.bob, carol} {
+			var id string
+			eventually(t, reader.Address+" gets the linked author's edit", func() bool {
+				for _, m := range mustConvMsgs(t, reader, conv) {
+					if m.LID == m1.LID && m.Revision == 2 && len(m.Attachments) == 2 {
+						id = m.ID
+						return true
+					}
+				}
+				return false
+			})
+			if got, _ := openAllBytes(t, reader, "in", id, 1); !bytes.Equal(got, dProven) {
+				t.Fatal("linked replacement bytes differ")
+			}
+		}
+
+		// Model an older replica retaining its own Fan but lacking the new field.
+		if _, err := alice2.store.db.Exec(`UPDATE inbox SET edit_readers=NULL WHERE id=?`, a2M1.ID); err != nil {
+			t.Fatal(err)
+		}
+		// 2. Linked replica alice2 tries to edit M1 while unproven peers (Bob, Carol) are present:
+		// MUST fail closed rather than widening or silently reporting complete delivery.
 		specsBlocked := []ReviseFileSpec{{Keep: intPtr(0)}, {New: &OutgoingFile{Path: pBlocked}}}
-		if _, err := alice2.ReviseWithFiles(tctx(t), linkedRef, "linked edit while peers unproven", &specsBlocked, int64Ptr(1)); err == nil || !strings.Contains(err.Error(), "lacks authenticated original reader proof") {
+		if _, err := alice2.ReviseWithFiles(tctx(t), linkedRef, "linked edit while peers unproven", &specsBlocked, int64Ptr(2)); err == nil || !strings.Contains(err.Error(), "lacks authenticated original reader proof") {
 			t.Fatalf("expected fail-closed refusal on linked replica with unproven peers, got: %v", err)
 		}
-		if got := outboxRevisionCount(t, alice2, linkedRef); got != 0 {
-			t.Fatalf("refused linked edit left %d outbox rows", got)
+		if got := outboxRevisionCount(t, alice2, linkedRef); got != 3 {
+			t.Fatalf("refused linked edit changed the three existing outbox rows: %d", got)
 		}
 		if sp := spoolFileCount(t, alice2); sp != 0 {
 			t.Fatalf("refused linked edit leaked %d spool files", sp)
@@ -505,6 +539,41 @@ func TestReviseFilesGroupEntitlementStrict(t *testing.T) {
 			t.Fatalf("groupHistorySources for m1: len=%d err=%v", len(sources), err)
 		}
 		origHistRef := historyRef(conv, sources[0].item)
+		_, raw := rootOf(t, gw.alice, conv)
+		foreign := sealTo(t, gw.bob, alice2, envelope.Inner{
+			V: envelope.Version2, Kind: envelope.KindMessage, Conv: conv, Root: raw,
+			LID: protocol.NewID(), Replica: true, Body: "foreign edit proof", EditReaders: readers,
+		})
+		eventually(t, "other member's attempted private proof is held", func() bool {
+			return quarantined(t, alice2, foreign.ID)
+		})
+		recipient, err := alice2.Self().Recipient()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := envelope.Seal(envelope.Inner{
+			V: envelope.Version2, ID: protocol.NewID(), From: gw.alice.Address, To: alice2.Address, TS: time.Now().Unix(),
+			Kind: envelope.KindMessage, Conv: conv, Root: raw, LID: protocol.NewID(), Replica: true,
+			Body: "invalid edit proof", EditReaders: []string{readers[0], readers[0]},
+		}, gw.alice.id.Sign, recipient); err == nil {
+			t.Fatal("duplicate admission hash accepted")
+		}
+		history, err := gw.alice.historyCopy(alice2.Self(), conv, raw, sources[0].item)
+		if err != nil || len(history.in.EditReaders) != len(readers) {
+			t.Fatalf("original author's signed history edit proof: %v, %v", history.in.EditReaders, err)
+		}
+		if err := gw.alice.hub.do(tctx(t), "POST", "/v1/messages", history.env, nil); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "authenticated own history restores the old replica's edit proof", func() bool {
+			restored, e := groupEditReadersIn(alice2.store.db, linkedRef)
+			return e == nil && len(restored) == len(readers)
+		})
+		// Keep the original regression below on a legacy replica so its only
+		// remote entitlement is Eve's independently signed selection.
+		if _, err := alice2.store.db.Exec(`UPDATE inbox SET edit_readers=NULL WHERE id=?`, a2M1.ID); err != nil {
+			t.Fatal(err)
+		}
 		bobPerson, _, _ := gw.bob.store.selfPerson(gw.bob.Address)
 		carolPerson, _, _ := carol.store.selfPerson(carol.Address)
 		packet, err = gw.alice.RemoveGroupMember(tctx(t), conv, bobPerson.roster.Person)
@@ -522,13 +591,13 @@ func TestReviseFilesGroupEntitlementStrict(t *testing.T) {
 		groupGovernanceAwait(t, packet, alice2, eve)
 
 		specsProven := []ReviseFileSpec{{Keep: intPtr(0)}, {New: &OutgoingFile{Path: pProven}}}
-		if _, err := alice2.ReviseWithFiles(tctx(t), linkedRef, "linked edit with proven audience", &specsProven, int64Ptr(1)); err != nil {
+		if _, err := alice2.ReviseWithFiles(tctx(t), linkedRef, "linked edit with proven audience", &specsProven, int64Ptr(2)); err != nil {
 			t.Fatalf("linked edit with fully proven audience failed: %v", err)
 		}
 		var aliceM1ID string
 		eventually(t, "alice1 receives alice2 edit", func() bool {
 			for _, am := range mustConvMsgs(t, gw.alice, conv) {
-				if am.LID == m1.LID && am.Revision == 2 && len(am.Attachments) == 2 && am.Attachments[1].Name == "proven_linked.txt" {
+				if am.LID == m1.LID && am.Revision == 3 && len(am.Attachments) == 2 && am.Attachments[1].Name == "proven_linked.txt" {
 					aliceM1ID = am.ID
 					return true
 				}

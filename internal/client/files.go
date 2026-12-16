@@ -330,7 +330,7 @@ func (a *Agent) spoolAndSealOne(c *outCopy, seal sealing, files []OutgoingFile) 
 	if seal.attention {
 		c.env, err = envelope.SealAttention(c.in, a.id.Sign, seal.recipient, seal.channel)
 	} else {
-		c.env, err = envelope.Seal(c.in, a.id.Sign, seal.recipient)
+		c.env, err = a.sealGroupEditCopy(&c.in, seal.recipient)
 	}
 	return err
 }

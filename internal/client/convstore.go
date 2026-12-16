@@ -227,7 +227,9 @@ func addConvInboxTx(tx *sql.Tx, st txStmts, in envelope.Inner, verifiedBy, state
 	var histID, histGroup string
 	var histGroupConflict bool
 	var histRead sql.NullInt64
-	switch err := tx.QueryRow(`SELECT id, read_at, send_group,send_group_conflict FROM inbox WHERE verified_by IS NULL AND claimed_fp = ? AND lid = ?`, verifiedBy, in.LID).Scan(&histID, &histRead, &histGroup, &histGroupConflict); {
+	var histReaders sql.NullString
+	var histHash string
+	switch err := tx.QueryRow(`SELECT id, read_at, send_group, send_group_conflict, edit_readers, coalesce(content_hash,'') FROM inbox WHERE verified_by IS NULL AND claimed_fp = ? AND lid = ?`, verifiedBy, in.LID).Scan(&histID, &histRead, &histGroup, &histGroupConflict, &histReaders, &histHash); {
 	case err == nil:
 		if _, err := tx.Exec(`DELETE FROM attachments WHERE message_id = ?`, histID); err != nil {
 			return "", false, err
@@ -343,6 +345,11 @@ func addConvInboxTx(tx *sql.Tx, st txStmts, in envelope.Inner, verifiedBy, state
 	}
 	if also != nil {
 		if err := also(tx); err != nil {
+			return "", false, err
+		}
+	}
+	if histReaders.Valid && histHash == hash && in.EditReaders == nil {
+		if _, err := tx.Exec(`UPDATE inbox SET edit_readers=? WHERE id=?`, histReaders.String, in.ID); err != nil {
 			return "", false, err
 		}
 	}

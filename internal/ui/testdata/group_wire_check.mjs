@@ -26,7 +26,7 @@ async function handle(r) {
  if(r.op==='legacy-root'){wire.parseRoot(r.json);return{};}
  if(r.op==='history'){const a=wire.parseGroupAdmission(r.json);return{allowed:wire.groupAllowsHistory(a,r.ref)};}
  if(r.op==='seal')return{json:await wire.seal({...r.inner,from:address,root:r.inner.root?JSON.stringify(r.inner.root):''},keys,await wire.parsePublic(JSON.parse(r.to)))};
- if(r.op==='open'){const n=await wire.open(r.json,keys,address,await wire.parsePublic(JSON.parse(r.from)));return{body:n.body,root:n.root,sub:n.sub,conv:n.conv};}
+ if(r.op==='open'){const n=await wire.open(r.json,keys,address,await wire.parsePublic(JSON.parse(r.from)));return{body:n.body,root:n.root,sub:n.sub,conv:n.conv,edit_readers:n.edit_readers};}
  throw Error('unknown group wire operation');
 }
 for await(const line of createInterface({input:process.stdin})){let out;try{out=await handle(JSON.parse(line));}catch(e){out={error:e.message};}process.stdout.write(JSON.stringify(out)+'\n');}

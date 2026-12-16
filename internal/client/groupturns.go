@@ -376,6 +376,7 @@ func (a *Agent) sendGroupTurn(ctx context.Context, conv string, m ConvOutgoing, 
 	if e != nil {
 		return ConvSent{}, e
 	}
+	var editReaders []string
 	for _, member := range members {
 		person, ok, e := messagingPersonIn(a.store, member.Person)
 		if e != nil {
@@ -427,6 +428,12 @@ func (a *Agent) sendGroupTurn(ctx context.Context, conv string, m ConvOutgoing, 
 				fan = append(fan, envelope.Fan{Person: person.roster.Person, Roster: person.roster.Hash()})
 			}
 			in := envelope.Inner{V: envelope.Version2, ID: protocol.NewID(), LID: lid, From: a.Address, To: device.Address, TS: time.Now().Unix(), Kind: envelope.KindMessage, Conv: conv, Root: raw, Body: m.Body, ReplyTo: reply, Quote: quote, Topic: m.Topic, TopicEvent: m.TopicEvent, TopicDone: m.TopicDone, Origin: m.Origin, Emotion: m.Emotion, Replica: person.roster.Person == me.roster.Person, Fan: fan}
+			if m.TopicEvent == nil && ownGroupEditReader(me, a.Self(), key) && a.requireParticipationCaps(ctx, key, protocol.CapControlV2) == nil {
+				if editReaders == nil {
+					editReaders = groupEditReaders(members)
+				}
+				in.EditReaders = editReaders
+			}
 			copies = append(copies, outCopy{in: in, state: stateQueued, required: protocol.CapGroup, recipientFP: key.Fingerprint(), groupAdmission: admission.Hash()})
 			if waiting != "" {
 				copies[len(copies)-1].state, copies[len(copies)-1].why = stateConvWaiting, waiting
@@ -486,6 +493,15 @@ func (a *Agent) sendGroupTurn(ctx context.Context, conv string, m ConvOutgoing, 
 		}
 		if current.State.Hash() != packet.State.Hash() {
 			return errGroupHeadMoved
+		}
+		if editReaders != nil {
+			currentMembers, e := logicalGroupMembers(tx, current)
+			if e != nil {
+				return e
+			}
+			if !slices.Equal(editReaders, groupEditReaders(currentMembers)) {
+				return errGroupHeadMoved
+			}
 		}
 		if e = groupTurnCheck(tx, current, a.Address, a.Self().Fingerprint()); e != nil {
 			return e
@@ -650,6 +666,22 @@ func (a *Agent) admitGroupTurn(ctx context.Context, env envelope.Envelope, in en
 		if in.Replica != (me.roster.Person == sp.roster.Person) {
 			return errors.New("group: replica does not match sender's own person")
 		}
+		if in.EditReaders != nil {
+			own, ok, e := selfPersonIn(q, a.Address)
+			if e != nil {
+				return e
+			}
+			if !ok || !ownGroupEditReader(own, sender, a.Self()) {
+				return errors.New("group: edit reader proof requires current own human devices")
+			}
+			stamp, e := groupMemberAdmission(q, current, a.Address, a.Self().Fingerprint())
+			if e != nil {
+				return e
+			}
+			if !slices.Contains(in.EditReaders, stamp.Hash()) {
+				return errors.New("group: edit reader proof lacks the author's current admission")
+			}
+		}
 		for _, fan := range in.Fan {
 			if fan.Person != me.roster.Person && fan.Person != sp.roster.Person {
 				return errors.New("group: fan names another person")
@@ -751,6 +783,9 @@ func (a *Agent) admitGroupTurn(ctx context.Context, env envelope.Envelope, in en
 		if _, e = tx.Exec(`UPDATE inbox SET group_admission=? WHERE id=?`, stamp.Hash(), in.ID); e != nil {
 			return e
 		}
+		if e = storeGroupEditReaders(tx, in.ID, in.EditReaders); e != nil {
+			return e
+		}
 		if me.roster.Person == sp.roster.Person {
 			_, e := tx.Exec(`UPDATE inbox SET read_at=? WHERE id=?`, now.Unix(), in.ID)
 			return e
@@ -787,7 +822,8 @@ func (a *Agent) admitGroupTurn(ctx context.Context, env envelope.Envelope, in en
 
 func (a *Agent) mayDeliverGroupTurn(env envelope.Envelope) (bool, bool, error) {
 	var conv, state, fp, required, sub, body, grant string
-	err := a.store.db.QueryRow(`SELECT coalesce(conv,''),state,coalesce(recipient_fp,''),coalesce(required_cap,''),coalesce(sub,''),body,coalesce(group_admission,'') FROM outbox WHERE id=?`, env.ID).Scan(&conv, &state, &fp, &required, &sub, &body, &grant)
+	var ctl4 bool
+	err := a.store.db.QueryRow(`SELECT coalesce(conv,''),state,coalesce(recipient_fp,''),coalesce(required_cap,''),coalesce(sub,''),body,coalesce(group_admission,''),revision_files_cap FROM outbox WHERE id=?`, env.ID).Scan(&conv, &state, &fp, &required, &sub, &body, &grant, &ctl4)
 	if err != nil || conv == "" {
 		return false, false, nil
 	}
@@ -800,6 +836,35 @@ func (a *Agent) mayDeliverGroupTurn(env envelope.Envelope) (bool, bool, error) {
 			return true, false, nil
 		}
 		return false, false, nil
+	}
+	if ctl4 && (sub == "" || sub == envelope.SubHistory && !revisionCopyNeedsV2(sub, body)) {
+		if state != stateQueued {
+			return true, false, nil
+		}
+		refuse := func(detail string) (bool, bool, error) {
+			err := a.store.setOutboxState(env.ID, stateNotDelivered, detail, "")
+			if err == nil {
+				a.releaseSpool(env)
+			}
+			return true, false, err
+		}
+		me, ok, e := a.store.selfPerson(a.Address)
+		if e != nil {
+			return true, false, e
+		}
+		dev, own := me.device(env.To)
+		if !ok || !own || dev.Fingerprint() != fp || !ownGroupEditReader(me, a.Self(), dev) {
+			return refuse("group edit proof recipient is no longer a current own human device")
+		}
+		if sub == "" {
+			admission, e := groupMemberAdmission(a.store.db, packet, a.Address, a.Self().Fingerprint())
+			if errors.Is(e, ErrGroupContextPending) || errors.Is(e, errPersonConflict) {
+				return true, false, nil
+			}
+			if e != nil || admission.Hash() != grant {
+				return refuse("group edit proof admission changed")
+			}
+		}
 	}
 	if required == protocol.CapHumanParticipation && sub == "" {
 		var in envelope.Inner

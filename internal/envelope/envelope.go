@@ -135,8 +135,9 @@ type Inner struct {
 	TopicDone     bool           `json:"topic_done,omitempty"`
 	Topic         string         `json:"topic,omitempty"`
 	TopicEvent    *TopicEvent    `json:"topic_event,omitempty"`
-	Followup      *FollowupRef   `json:"followup,omitempty"`   // explicit queued correction/continuation; never a rerun
-	SendGroup     string         `json:"send_group,omitempty"` // signed presentation only; never execution identity
+	Followup      *FollowupRef   `json:"followup,omitempty"`     // explicit queued correction/continuation; never a rerun
+	SendGroup     string         `json:"send_group,omitempty"`   // signed presentation only; never execution identity
+	EditReaders   []string       `json:"edit_readers,omitempty"` // exact original admissions, only on own group replicas
 }
 
 // TopicEvent is a shared human action. Seen names exact logical turns covered
@@ -735,6 +736,16 @@ func CheckQuote(in Inner) error {
 // checkVersion2 validates the version 2 fields of in (or their absence in
 // version 1).
 func checkVersion2(in Inner) error {
+	if in.EditReaders != nil {
+		root, err := protocol.ParseConvRoot(in.Root)
+		if err != nil || root.Kind != protocol.ConvKindGroup || root.ID() != in.Conv || in.V != Version2 ||
+			!in.Replica || in.Kind != KindMessage || in.Sub != "" && in.Sub != SubHistory ||
+			in.PID != "" || in.Target != nil || in.Ref != nil || in.AgentID != "" || in.Status != "" ||
+			in.Origin != "" && in.Origin != OriginUI || in.Human != nil && (in.Human.AuthorPID != "" || in.Human.AgentAuthor()) ||
+			!ValidEditReaders(in.EditReaders) {
+			return errors.New("group: malformed edit reader proof")
+		}
+	}
 	if err := CheckFollowup(in); err != nil {
 		return err
 	}

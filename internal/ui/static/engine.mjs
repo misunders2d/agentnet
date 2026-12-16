@@ -6400,12 +6400,16 @@ export class Engine {
     if(rec?.group_terminal)return this.groupTerminalGate(rec);
     if(rec?.forwarded)return this.disclosureGate(c,rec);
     if(rec?.group_withdrawal)return this.groupWithdrawalGate(rec);
+    if(rec?.edit_reader_proof) {
+      try { await this.checkOwnEditReaders({from:rec.to},{fingerprint:rec.recipient_fp},[]); }
+      catch(e) { return {why:e.message}; }
+    }
     if(rec?.control && !rec.human && [wire.SubReaction,wire.SubRevision,wire.SubRetraction].includes(rec.sub)) {
       try {
         const packet=await this.groupCurrent(c.id), members=await this.dmMembers(c,null,[],packet), targets=await this.groupControlTarget(c.id,rec.ref);
         const pin=await this.pinned(rec.to), fence=await this.groupControlFence(members,this.fp,rec.recipient_fp);
         if(pin.pending||pin.fingerprint!==rec.recipient_fp||fence!==rec.group_admission)throw Error("Group control sender or recipient admission changed.");
-        if(rec.sub===wire.SubRevision||rec.sub===wire.SubRetraction) {
+        if(rec.sub===wire.SubRevision&&wire.revisionFilesCopy(rec)) {
           const recipientPerson=[...members.values()].find(p=>p.devices.some(d=>d.address===rec.to&&d.fingerprint===rec.recipient_fp));
           if(!recipientPerson||!await this.groupControlAudienceAllowed(c,packet,members,targets,rec.ref,recipientPerson))throw Error("Group control recipient no longer has access to the original message.");
         }
@@ -6416,7 +6420,7 @@ export class Engine {
       try {
         const members=await this.dmMembers(c);
         if(!rec.human.author_pid && (!rec.group_admission||members.epochs.get(this.fp)!==rec.group_admission))throw Error("Group sender admission changed; saved copy is not sent.");
-        if(rec.control&&(rec.sub===wire.SubRevision||rec.sub===wire.SubRetraction)) {
+        if(rec.control&&rec.sub===wire.SubRevision&&wire.revisionFilesCopy(rec)) {
           const targets=await this.groupControlTarget(c.id,rec.ref);
           const recipientMember=[...members.values()].find(p=>p.devices.some(d=>d.address===rec.to&&d.fingerprint===rec.recipient_fp));
           if(recipientMember&&!await this.groupControlAudienceAllowed(c,members.group,members,targets,rec.ref,recipientMember))throw Error("Group control recipient no longer has access to the original message.");
@@ -7225,6 +7229,37 @@ export class Engine {
     catch (e) { if (e instanceof StoreConflict && !fields.organization_batch && attempt < 3) return this.sendGroupTurn(c,fields,attempt+1); throw e; }
   }
 
+  editReaderKey(conv,lid,fp) { return "group-edit-readers/"+conv+"/"+fp+"/"+lid; }
+
+  async groupEditReaders(packet) {
+    const members=await this.logicalGroupMembers(packet);
+    return [...new Set(await Promise.all(members.map(m=>wire.groupAdmissionHash(m.admission))))].sort();
+  }
+
+  async editReaderSupported(me,device,pin,admission=null) {
+    if(!me.human_keys?.includes(this.fp)||!me.human_keys.includes(device.fingerprint)||
+       !me.devices.some(d=>d.address===device.address&&d.fingerprint===device.fingerprint))return false;
+    try { return (await this.ctlSupport(device.address,pin,wire.CapControlV2,admission))[0]; }
+    catch { return false; } // optional evidence; an ordinary copy can still be sent
+  }
+
+  async sealGroupEditCopy(inner,recipient) {
+    try { return await wire.seal(inner,this.keys,recipient); }
+    catch(e) {
+      if(!inner.edit_readers||e.code!=="message_too_large")throw e;
+      delete inner.edit_readers; // keep the ordinary replica at the existing size limit
+      return wire.seal(inner,this.keys,recipient);
+    }
+  }
+
+  async checkOwnEditReaders(env,pin,checks) {
+    const me=await this.groupRead(checks,"kv","person");
+    if(me?.state!=="self"||!me.human_keys?.includes(this.fp)||!me.human_keys.includes(pin.fingerprint)||
+       !me.devices.some(d=>d.address===env.from&&d.fingerprint===pin.fingerprint)||
+       !me.devices.some(d=>d.address===this.address&&d.fingerprint===this.fp))
+      throw new Hold("invalid","Edit reader proof requires current own human devices.");
+  }
+
   async sendGroupTurnOnce(c,{id:sendID="",queued=false,beforeStore=null,body,topic="",topic_event=null,quote="",reply_to="",files=[],receiver=null,organization_review=null,contribution_review=null,organization_batch=null}) {
     checkFiles(files);
     if(wire.topicOrganization(topic_event)){wire.checkTopic({v:wire.Version2,kind:"message",topic,topic_event,attachments:files,receiver_route:receiver});await this.topicOrganizationAuthor(c);}
@@ -7235,6 +7270,7 @@ export class Engine {
     quote=await this.groupReply(c.id,quote);
     const plain=[];for(const file of files)plain.push({name:wire.safeName(file.name),bytes:file.bytes instanceof Uint8Array?file.bytes:new Uint8Array(await file.arrayBuffer())});
     const copies=[], lid=this.localSendID(sendID), firstID=wire.newID(), at=this.now(), stamp=await wire.groupAdmissionHash(own.admission);
+    const editReaders=!topic_event&&me.human_keys?.includes(this.fp)?await this.groupEditReaders(packet):undefined;
     const replyKeys=[];
     if(receiver?.host) for(const member of members) if(member.person!==me.person) for(const d of member.devices || []) replyKeys.push({key:d.fingerprint,admission:await wire.groupAdmissionHash((await this.logicalGroupMember(packet,member.person)).admission)});
     replyKeys.sort((a,b)=>a.key.localeCompare(b.key));
@@ -7262,8 +7298,11 @@ export class Engine {
       const publicKey=await this.pubOf(pin), sealed=await sealer.take(pin);
       const id=copies.length?wire.newID():firstID, fan=[{person:me.person,roster:me.hash},...(member.person===me.person?[]:[{person:member.person,roster:(await this.store.get("persons",member.person)).hash}])], replica=member.person===me.person;
       const chan = notify && !replica && !topic_event ? await wire.notifyChannel(c.id, device.fingerprint) : "";
-      const envelope=await wire.seal({v:wire.Version2,id,from:this.address,to:device.address,ts:Math.floor(at/1000),kind:"message",body,topic,topic_event,quote,reply_to:reply,conv:c.id,lid,root:wire.rootJSON(packet.root),origin:"ui",chan,replica,fan,attachments:sealed.map(f=>f.attachment),receiver_route:prepared?.route},this.keys,publicKey);
+      const edit_readers=editReaders&&replica&&await this.editReaderSupported(me,device,pin)?editReaders:undefined;
+      const inner={v:wire.Version2,edit_readers,id,from:this.address,to:device.address,ts:Math.floor(at/1000),kind:"message",body,topic,topic_event,quote,reply_to:reply,conv:c.id,lid,root:wire.rootJSON(packet.root),origin:"ui",chan,replica,fan,attachments:sealed.map(f=>f.attachment),receiver_route:prepared?.route};
+      const envelope=await this.sealGroupEditCopy(inner,publicKey);
       copies.push({id,lid,conv:c.id,kind:"message",body,topic,topic_event,quote,reply_to:reply,origin:"ui",from:this.address,to:device.address,person:member.person,own:replica,replica,at,envelope,attachments:sealed.map(f=>f.attachment),files:sealed.length?sealed:undefined,state:why?"waiting":"queued",...(why?{detail:why}:{}),required_cap:wire.CapGroup,recipient_fp:device.fingerprint,group_admission:stamp,...(organization_review?{organization_review}:{}),...(contribution_review?{contribution_review}:{}),...(prepared?{receiver_route:prepared.route}:{})});
+      if(inner.edit_readers)Object.assign(copies.at(-1),{revision_files_cap:true,edit_reader_proof:true});
     }
     const keptOps=[]; // a local-only copy's files: kept in the same write as the copy, or neither is
     if(!copies.length&&(!skipped.length||wire.conversationResources(topic_event))&&!prepared&&members.length&&members.every(m=>m.person===me.person)) {
@@ -7286,6 +7325,7 @@ export class Engine {
     if(!copies.length||skipped.length&&members.some(m=>m.person!==me.person)&&!copies.some(r=>!r.replica))throw stopCause(Error("Group has no other current device to receive a copy."+skipped.map(x=>" "+x.detail).join("")),audienceKeyChanged?"key":"");
     if(skipped.length)for(const rec of copies)rec.skipped=skipped; // kept with the message: it lists them, and its delivery is never everyone's
     const roomOps=[...await this.roomStoredOps(c.id,checks,{lid},this.fp,null,null,packet),...keptOps];
+    if(editReaders)roomOps.push({s:"kv",k:this.editReaderKey(c.id,lid,this.fp),v:editReaders});
     if(organization_batch){organization_batch.copies.push(...copies);organization_batch.checks.push(...checks);organization_batch.ops.push(...roomOps);const least=sentLeast(copies,skipped);return {id:copies[0].id,lid,state:least.state,detail:least.detail||"",copies:[...copies,...skipped].map(r=>({id:r.id,to:r.to,state:r.state,detail:r.detail||""}))};}
     await this.commitReceiverCopies(copies,prepared,checks,roomOps,queued,beforeStore);this.changed(false,c.id);await this.keepSent(plain);
     if(queued)this.queueOutbox();else if(prepared)await this.post(prepared.delegation);else for(const rec of copies)if(rec.state==="queued")await this.post(rec);
@@ -7341,6 +7381,12 @@ export class Engine {
     if(wire.topicOrganization(n.topic_event))await this.receivedOrganizationAuthor(await this.groupRecord(n.conv),env.from,pin.fingerprint,checks,n);
     const own=sender.person===this.me.person;
     if(n.replica!==own)throw new Hold("invalid","Group replica differs from sender's own person.");
+    const currentMember=await this.logicalGroupMember(packet,this.me.person);
+    const stamp=currentMember?await wire.groupAdmissionHash(currentMember.admission):"";
+    if(n.edit_readers) {
+      await this.checkOwnEditReaders(env,pin,checks);
+      if(!n.edit_readers.includes(stamp))throw new Hold("invalid","Edit reader proof lacks the author's current admission.");
+    }
     for(const fan of n.fan || []) {
       if(![sender.person,this.me.person].includes(fan.person))throw new Hold("invalid","Group fan names a different person.");
       const p=fan.person===this.me.person?this.me:await this.store.get("persons",fan.person);
@@ -7348,10 +7394,12 @@ export class Engine {
     }
     await this.groupReply(n.conv,n.reply_to,false);
     const key=pin.fingerprint+"/"+n.lid, hash=await wire.groupHistoryContentHash(n.conv,n), seen=await this.groupRead(checks,"lids",key);
+    if(seen?.history&&seen.hash!==hash&&await this.groupRead(checks,"kv",this.editReaderKey(n.conv,n.lid,pin.fingerprint)))
+      throw new Hold("conflicting_duplicate","Live group turn conflicts with authenticated edit history.");
     if(seen&&!seen.history) {if(seen.hash!==hash)throw new Hold("conflicting_duplicate","Conflicting group logical turn.");const ops=[];ops.checks=checks;return ops;}
     const ops=[];if(seen?.history)ops.push({s:"inbox",k:seen.id,v:undefined});
-    const currentMember=(await this.logicalGroupMember(packet,this.me.person)),stamp=currentMember?await wire.groupAdmissionHash(currentMember.admission):"";
     ops.push({s:"inbox",k:env.id,v:{...base,v:wire.Version2,conv:n.conv,lid:n.lid,sub:"",origin:n.origin,fp:pin.fingerprint,own,replica:n.replica,state:"",group_admission:stamp,...(n.human?{pid:n.pid,human:n.human}:{})}},{s:"lids",k:key,v:{id:env.id,conv:n.conv,hash}});
+    if(n.edit_readers)ops.push({s:"kv",k:this.editReaderKey(n.conv,n.lid,pin.fingerprint),v:n.edit_readers});
     ops.push(...await this.roomStoredOps(n.conv,checks,n,pin.fingerprint,null,null,packet));
     ops.checks=checks;return ops;
   }
@@ -7589,15 +7637,16 @@ export class Engine {
     await this.store.write([{s:"outbox",k:rec.id,v:rec}],checks);this.changed();await this.post(rec);
   }
 
-  async groupDataCopy(packet, sub, body, device, sealed=[], admission = null, tolerant = false) {
+  async groupDataCopy(packet, sub, body, device, sealed=[], admission = null, tolerant = false, edit_readers) {
     const pin=await this.pinned(device.address, admission);if(pin.pending||pin.fingerprint!==device.fingerprint)throw Error("Group data recipient key changed.");
     const {why}=tolerant?await this.groupDeviceSupport(device.address,pin,()=>this.groupSupport(device.address,pin,admission)):(await this.groupSupport(device.address,pin, admission),{why:""});
     const id=wire.newID(),lid=wire.newID(),key=await this.pubOf(pin);
-    const envelope=await wire.seal({v:wire.Version2,id,lid,conv:packet.state.conv,root:wire.rootJSON(packet.root),from:this.address,to:device.address,ts:Math.floor(this.now()/1000),kind:"message",sub,body,replica:true,attachments:sealed.map(f=>f.attachment)},this.keys,key);
+    const inner={v:wire.Version2,id,lid,conv:packet.state.conv,root:wire.rootJSON(packet.root),from:this.address,to:device.address,ts:Math.floor(this.now()/1000),kind:"message",sub,body,replica:true,attachments:sealed.map(f=>f.attachment),edit_readers};
+    const envelope=await this.sealGroupEditCopy(inner,key);
     const person=(await this.groupPeople(packet)).find(m=>m.devices?.some(d=>d.address===device.address&&d.fingerprint===device.fingerprint));
     if(!person)throw Error("Group data recipient is not current.");
     const recipient_admission=await wire.groupAdmissionHash((await this.logicalGroupMember(packet,person.person)).admission);
-    return {id,lid,conv:packet.state.conv,to:device.address,recipient_fp:device.fingerprint,recipient_admission,required_cap:wire.CapGroup,kind:"message",sub,body,aside:true,replica:true,at:this.now(),envelope,state:why?"waiting":"queued",...(why?{detail:why}:{}),files:sealed.length?sealed.map(f=>({...f,uploaded:false})):undefined};
+    return {id,lid,conv:packet.state.conv,to:device.address,recipient_fp:device.fingerprint,recipient_admission,required_cap:wire.CapGroup,kind:"message",sub,body,aside:true,replica:true,at:this.now(),envelope,state:why?"waiting":"queued",...(inner.edit_readers?{revision_files_cap:true,edit_reader_proof:true}:{}),...(why?{detail:why}:{}),files:sealed.length?sealed.map(f=>({...f,uploaded:false})):undefined};
   }
 
   async groupHistoryScope(c,h,checks) {
@@ -7792,6 +7841,11 @@ export class Engine {
     let h;try{h=wire.parseHistory(n.body);}catch(e){throw new Hold("invalid",e.message);}
     if((JSON.parse(n.body).attachments||[]).some(a=>a.blob?.id||a.blob?.size||a.blob?.sha256))throw new Hold("invalid","Historical group file is not a manifest.");
     if(h.pid&&h.human?.proof.some(e=>e.role==="human")&&!wire.proactiveAgent({...h,conv:n.conv})&&!wire.guestAgentCopy(h)&&!wire.topicRename(h.topic_event))throw new Hold("invalid","Group human guest execution audience is not enabled.");
+    if(n.edit_readers) {
+      await this.checkOwnEditReaders(env,pin,checks);
+      if(h.from!==env.from||h.from_key!==pin.fingerprint||h.pid||h.ref||h.topic_event||!n.edit_readers.includes(h.group_admission))
+        throw new Hold("invalid","History edit readers require the exact original author and live admission.");
+    }
     if(h.pid||h.ref)return this.admitGroupParticipationHistory(n,env,pin,h,checks,packet,members, admission);
     if(h.kind!=="message"||h.sub||h.target||h.pid||h.agent_id||h.status||h.ref||h.origin&&h.origin!=="ui"||h.ts<=0||h.reply_to&&!wire.validID(h.reply_to))throw new Hold("invalid","Group history contains nonordinary input.");
     wire.checkTopic({...h,v:wire.Version2});
@@ -7799,6 +7853,8 @@ export class Engine {
     if(wire.topicOrganization(h.topic_event))await this.receivedOrganizationAuthor(await this.groupRecord(n.conv),h.from,h.from_key,checks,{...h,conv:n.conv,v:wire.Version2},true);
     if(h.attachments.length>8 || (JSON.parse(n.body).attachments||[]).some(a=>!a.name || !Number.isSafeInteger(a.size) || a.size<0 || a.size>(100<<20) || !wire.validHash(a.sha256) || a.blob?.id || a.blob?.size || a.blob?.sha256))throw new Hold("invalid","Group history file is not an exact manifest.");
     const ref={lid:h.lid,author:h.from_key,hash:await wire.groupHistoryContentHash(n.conv,h)}, self=(await this.logicalGroupMember(packet,this.me.person));
+    if(n.edit_readers&&h.group_admission!==await wire.groupAdmissionHash(self.admission))
+      throw new Hold("invalid","History edit reader proof lacks the author's current admission.");
     const selected=!wire.conversationResources(h.topic_event)&&wire.groupAllowsHistory(self.admission,ref);
     // Own linked history vouches for past attribution. An author's departure
     // cannot erase our old messages; the live sender/receiver gates stay above.
@@ -7806,6 +7862,7 @@ export class Engine {
     const key=h.from_key+"/"+h.lid,seen=await this.groupRead(checks,"lids",key);
     if(seen && (seen.conv!==n.conv || seen.hash!==ref.hash))throw new Hold("conflicting_duplicate","Group history conflicts with an existing logical turn.");
     const ops=[{s:"kv",k:"group-carrier/"+env.id,v:true}];
+    if(n.edit_readers)ops.push({s:"kv",k:this.editReaderKey(n.conv,h.lid,h.from_key),v:n.edit_readers});
     if(!seen)ops.push({s:"inbox",k:h.id,v:{...h,group_admission:selected?undefined:h.group_admission,v:wire.Version2,id:h.id,conv:n.conv,fp:"",claimed_key:h.from_key,history:true,synced_from:env.from,synced_key:pin.fingerprint,read:true,replica:true,state:"",attachments:h.attachments.map(a=>({...a,availability:"requestable"}))}},{s:"lids",k:key,v:{id:h.id,conv:n.conv,hash:ref.hash,history:true}});
     ops.checks=checks;ops.groupCarrier=true;return ops;
   }
@@ -8924,7 +8981,17 @@ export class Engine {
       if(item.pid||item.ref)item=await this.groupParticipationHistorySource(c,item,checks, admission);
       if(item.group_history&&!await this.ownHistoryAuthority(dev,checks))throw Error("Historical witness requires current own human readers and unchanged pins.");
       item={...item,send_group:await this.sendGroupCopy(dev.address,await this.pinned(dev.address, admission),item.send_group, admission)};
-      const rec=await this.groupDataCopy(packet,"history",wire.historyJSON(item),dev, [], admission);rec.group_history=true;rec.send_group_wire=!!item.send_group;if(item.sub===wire.SubRevision&&wire.revisionHasFiles(item.body))rec.revision_files_cap=true;Object.assign(rec,wire.retainedAgentActionRequirements(rec));return rec;
+      let editReaders;
+      if(source.to&&item.from===this.address&&item.from_key===this.fp&&item.kind==="message"&&!item.sub&&!item.pid&&!item.ref&&!item.topic_event) {
+        const readers=await this.groupRead(checks,"kv",this.editReaderKey(c.id,item.lid,this.fp));
+        if(wire.validEditReaders(readers)&&readers.includes(item.group_admission)&&await this.editReaderSupported(this.me,dev,await this.pinned(dev.address,admission),admission))editReaders=readers;
+      }
+      const rec=await this.groupDataCopy(packet,"history",wire.historyJSON(item),dev,[],admission,false,editReaders);
+      rec.group_history=true;
+      rec.send_group_wire=!!item.send_group;
+      if(item.sub===wire.SubRevision&&wire.revisionHasFiles(item.body))rec.revision_files_cap=true;
+      Object.assign(rec,wire.retainedAgentActionRequirements(rec));
+      return rec;
     }
     if (!wire.rootMember(wire.parseRoot(c.root), this.me?.person)) throw new Error("An outside host cannot forward room history to sibling devices.");
     item=await this.dmLifecycleHistorySource(c,item,checks);
@@ -10373,26 +10440,20 @@ export class Engine {
     ops.checks=checks;return ops;
   }
 
-  async groupControlAudienceAllowed(c, packet, members, targets, ref, person, checks = null, origHash = null) {
+  async groupControlAudienceAllowed(c, packet, members, targets, ref, person, checks = null, origHash = null, editReaders = undefined) {
     if (!person) return false;
     const curMember = await this.logicalGroupMember(packet, person.person);
     const curAdmHash = curMember ? await wire.groupAdmissionHash(curMember.admission) : "";
     if (!curMember || !curAdmHash) return false;
     const read = (s, k) => (checks ? this.groupRead(checks, s, k) : this.store.get(s, k));
+    editReaders ??= await read("kv",this.editReaderKey(c.id,ref.id,ref.fingerprint));
+    if(wire.validEditReaders(editReaders)&&editReaders.includes(curAdmHash))return true;
     const roomRef = { lid: ref.id, fingerprint: ref.fingerprint };
     if (await read("kv", this.roomReaderKey(c.id, roomRef, person.person, curAdmHash))) return true;
     if (curMember.person !== person.person && await read("kv", this.roomReaderKey(c.id, roomRef, curMember.person, curAdmHash))) return true;
     const hash = origHash ?? await wire.groupHistoryContentHash(c.id, targets[0]);
     if (wire.groupAllowsHistory(curMember.admission, { lid: ref.id, author: ref.fingerprint, hash })) return true;
     if (person.person === this.me?.person) return targets.some((r) => r.group_admission === curAdmHash);
-    // Older outboxes can predate room-reader rows. An exact original copy
-    // to a device of a still-current founding admission proves that reader.
-    // A linked replica, a later admission or membership alone cannot do so.
-    if (ref.fingerprint === this.fp && curMember.admission.seq === 0 &&
-        wire.rootMember(packet.root, curMember.person) === curMember.admission.roster) {
-      return targets.some((r) => r.to && r.fp === this.fp && r.recipient_fp &&
-        person.devices.some((d) => d.address === r.to && d.fingerprint === r.recipient_fp));
-    }
     return false;
   }
 
@@ -10425,22 +10486,26 @@ export class Engine {
     const author=[...members.values()].find(p=>(p.known||p.devices).some(d=>d.fingerprint===ref.fingerprint));
     if(sub!==wire.SubReaction&&author?.person!==this.me.person)throw Error("Only the sender person edits or deletes this group message.");
     if(sub!==wire.SubReaction&&targets.some(t=>t.human&&wire.agentAuthor(t.human)||(t.origin||"").startsWith("agent:")))throw Error("An assistant's captured turn cannot be rewritten.");
+    const recs=[],skipped=[],lid=wire.newID(),at=this.now();
+    const proofWarning="This device lacks authenticated original reader proof for other current members. Edit from the device that sent the message.";
     let allowedMembers=[...members.values()], captured=null;
-    if(sub===wire.SubRevision||sub===wire.SubRetraction) {
+    if(sub===wire.SubRevision&&revisionFilesCap) {
       const origHash=await wire.groupHistoryContentHash(c.id,targets[0]);
-      if(!await this.groupControlAudienceAllowed(c,packet,members,targets,ref,members.get(this.me.person),checks,origHash)) {
+      const editReaders=await this.groupRead(checks,"kv",this.editReaderKey(c.id,ref.id,ref.fingerprint));
+      if(!await this.groupControlAudienceAllowed(c,packet,members,targets,ref,members.get(this.me.person),checks,origHash,editReaders))
         throw Error("Your current group admission does not have access to the original message.");
-      }
       allowedMembers=[];
       for(const person of members.values()) {
-        if(await this.groupControlAudienceAllowed(c,packet,members,targets,ref,person,checks,origHash))allowedMembers.push(person);
-      }
-      if(ref.fingerprint===this.fp) {
-        const origHuman=targets.find(t=>t.human)?.human;
-        if(origHuman)captured=await this.capturedGroupHumanEdit(c,origHuman,members,checks);
+        if(await this.groupControlAudienceAllowed(c,packet,members,targets,ref,person,checks,origHash,editReaders))allowedMembers.push(person);
+        else if(ref.fingerprint!==this.fp&&!wire.validEditReaders(editReaders)) {
+          for(const d of person.devices)skipped.push(d.address+": "+proofWarning);
+        }
       }
     }
-    const recs=[],skipped=[],lid=wire.newID(),at=this.now();
+    if((sub===wire.SubRevision||sub===wire.SubRetraction)&&ref.fingerprint===this.fp) {
+      const origHuman=targets.find(t=>t.human)?.human;
+      if(origHuman)captured=await this.capturedGroupHumanEdit(c,origHuman,members,checks);
+    }
     const seenAddr=new Set();
     const sealRecipient=async(d,own,person,isGuest)=>{
       if(d.address===this.address||seenAddr.has(d.address))return;
@@ -10469,6 +10534,7 @@ export class Engine {
         if(d)await sealRecipient(d,false,null,true);
       }
     }
+    if(skipped.length&&!recs.some(r=>!r.own))throw Error(proofWarning);
     const keptOps=[];
     if(!recs.length) {
       if(allowedMembers.length!==1||allowedMembers[0].person!==this.me.person||captured)throw Error("No current group device can read controls.");
@@ -10488,7 +10554,7 @@ export class Engine {
     await this.commitControls(recs,checks,keptOps);
     if(plainFiles.length&&!keptOps.length)await this.keepSent(plainFiles);
     this.postControls(recs.filter(r=>r.state!=="delivered"));
-    return {id:recs[0].id,state:copyOrder(recs).state,skipped};
+    return {id:recs[0].id,state:skipped.length?"not_delivered":copyOrder(recs).state,...(skipped.length?{detail:proofWarning}:{}),skipped};
   }
 
   // An assistant's own reaction (client.admitAssistantReaction): it binds
@@ -12911,6 +12977,7 @@ export class Engine {
     }
     const prepared = request ? null : await this.prepareReceiverRequest(n.receiver, { id: firstID, lid, conv: c.id, root: c.root, ts: Math.floor(at / 1000), kind: "message", body: n.body, quote:n.quote||"",reply_to: n.reply_to || "", origin: "ui", pid: h.author_pid || "", human: h, ...receiverGroup }, plain, checks);
     const turn = request ? { kind: n.kind, pid: n.pid, target: n.target } : { kind: "message", pid: h.author_pid || "" };
+    const editReaders=groupAdmission&&!request&&!h.author_pid&&!n.topic_event&&this.me.human_keys?.includes(this.fp)?await this.groupEditReaders(evidence.members.group):undefined;
     const sealer = this.attachmentSealer(plain, devices);
     for (const d of devices) {
       // A member's changed key refuses the whole turn until it is trusted, as
@@ -12934,13 +13001,17 @@ export class Engine {
         if(reader&&reader.person!==this.me.person)inner.fan.push({person:reader.person,roster:reader.hash});
       }
       inner.send_group=await this.sendGroupCopy(d.address,pin,n.send_group);
-      const envelope = await wire.seal(inner, this.keys, pub);
-      recs.push({ ...inner, ...(n.proposal_choice?{proposal_choice:n.proposal_choice}:{}), ...(n.contribution_review?{contribution_review:n.contribution_review}:{}), send_group:n.send_group||"", send_group_wire:!!inner.send_group, ...(prepared ? { receiver_route: prepared.route } : {}), at, own, envelope, ...(groupAdmission?{group_admission:groupAdmission}:{}), recipient_fp: d.fingerprint, required_cap: wire.conversationAudienceRequirement(wire.guestAgentRequirement(wire.CapHumanParticipation,!!x?.parent||wire.guestAgentCopy({human:h})),wire.conversationAudience(h)), files: sealed.length ? sealed : undefined, state: why ? "waiting" : "queued", detail: why });
+      const edit_readers=editReaders&&inner.replica&&await this.editReaderSupported(this.me,d,pin)?editReaders:undefined;
+      const signedInner={...inner,edit_readers};
+      const envelope=await this.sealGroupEditCopy(signedInner,pub);
+      recs.push({ ...inner, ...(signedInner.edit_readers?{revision_files_cap:true,edit_reader_proof:true}:{}), ...(n.proposal_choice?{proposal_choice:n.proposal_choice}:{}), ...(n.contribution_review?{contribution_review:n.contribution_review}:{}), send_group:n.send_group||"", send_group_wire:!!inner.send_group, ...(prepared ? { receiver_route: prepared.route } : {}), at, own, envelope, ...(groupAdmission?{group_admission:groupAdmission}:{}), recipient_fp: d.fingerprint, required_cap: wire.conversationAudienceRequirement(wire.guestAgentRequirement(wire.CapHumanParticipation,!!x?.parent||wire.guestAgentCopy({human:h})),wire.conversationAudience(h)), files: sealed.length ? sealed : undefined, state: why ? "waiting" : "queued", detail: why });
     }
     if (!recs.length) throw new Error("No authorized human audience device.");
     for (const r of recs) { const gate = await this.humanGate(c, r, checks); if (gate.why) throw new Error(gate.why); }
     const consentEvents=c.kind==="group"?[...await this.convEvents(c.id,checks),...await Promise.all(h.proof.map(async e=>({e,hash:await wire.eventHash(e)})))]:[];
-    try { await this.commitReceiverCopies(recs, prepared, checks, c.kind==="group"?await this.roomStoredOps(c.id,checks,recs[0],this.fp,consentEvents,evidence.members):[],n.queued,n.beforeStore); }
+    const roomOps=c.kind==="group"?await this.roomStoredOps(c.id,checks,recs[0],this.fp,consentEvents,evidence.members):[];
+    if(editReaders)roomOps.push({s:"kv",k:this.editReaderKey(c.id,lid,this.fp),v:editReaders});
+    try { await this.commitReceiverCopies(recs, prepared, checks, roomOps,n.queued,n.beforeStore); }
     catch (e) {
       if (e instanceof StoreConflict && attempt < 3) return this.sendHumanTurn(c, original, h, x, attempt + 1);
       throw e;

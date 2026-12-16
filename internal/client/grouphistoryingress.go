@@ -3,7 +3,9 @@ package client
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/identity"
@@ -60,6 +62,11 @@ func (a *Agent) admitGroupHistory(ctx context.Context, env envelope.Envelope, in
 	if decodeGroupCarrierJSON([]byte(in.Body), &item) != nil || item.GroupHistory != nil && (!groupParticipationHistoryItem(item) || item.PID == "" && item.Sub != envelope.SubStatus) {
 		return hold(reasonInvalid, "group: invalid historical witness scope")
 	}
+	if in.EditReaders != nil && (item.From != sender.Address || item.FromKey != sender.Fingerprint() ||
+		!ordinaryGroupTurn(item.inner(in.Conv)) || item.TopicEvent != nil ||
+		!slices.Contains(in.EditReaders, item.GroupAdmission)) {
+		return hold(reasonInvalid, "group: history edit readers require the exact original author and live admission")
+	}
 	if decodeGroupCarrierJSON([]byte(in.Body), &item) == nil && item.V == 1 && groupControlSub(item.Sub) {
 		return a.admitGroupControlHistory(ctx, env, in, root, sender, item, fromQuarantine, hold)
 	}
@@ -99,7 +106,29 @@ func (a *Agent) admitGroupHistory(ctx context.Context, env envelope.Envelope, in
 			return e
 		}
 	}
-	check := func(q dbq) error { return a.groupHistoryReceiveCheck(q, root, sender, item) }
+	check := func(q dbq) error {
+		if in.EditReaders != nil {
+			me, ok, e := selfPersonIn(q, a.Address)
+			if e != nil {
+				return e
+			}
+			if !ok || !ownGroupEditReader(me, sender, a.Self()) {
+				return errors.New("group: history edit reader proof requires current own human devices")
+			}
+			current, e := groupTurnPacketIn(q, in.Conv)
+			if e != nil {
+				return e
+			}
+			admission, e := groupMemberAdmission(q, current, a.Address, a.Self().Fingerprint())
+			if e != nil {
+				return e
+			}
+			if admission.Hash() != item.GroupAdmission {
+				return errors.New("group: history edit reader proof lacks the author's current admission")
+			}
+		}
+		return a.groupHistoryReceiveCheck(q, root, sender, item)
+	}
 	if err = check(a.store.db); err != nil {
 		if errors.Is(err, ErrGroupContextPending) {
 			return hold(reasonProof, err.Error())
@@ -122,6 +151,9 @@ func (a *Agent) admitGroupHistory(ctx context.Context, env envelope.Envelope, in
 		if e := saveSharedTopicMetadata(tx, item.inner(in.Conv), item.FromKey); e != nil {
 			return e
 		}
+		if e := storeGroupEditReaders(tx, item.ID, in.EditReaders); e != nil {
+			return e
+		}
 		if admission.AllowsHistory(historyRef(in.Conv, item)) {
 			return nil
 		}
@@ -130,7 +162,20 @@ func (a *Agent) admitGroupHistory(ctx context.Context, env envelope.Envelope, in
 	}, func(string) {
 		a.convWork.due(convRetry)
 		a.kickNow()
-	}, func(tx *sql.Tx) error { return check(tx) })
+	}, func(tx *sql.Tx) error {
+		if e := check(tx); e != nil || in.EditReaders == nil {
+			return e
+		}
+		// Catch-up can restore proof to a replica already held without it.
+		raw, e := json.Marshal(in.EditReaders)
+		if e != nil {
+			return e
+		}
+		_, e = tx.Exec(`UPDATE inbox SET edit_readers=?
+			WHERE conv=? AND lid=? AND coalesce(verified_by,claimed_fp)=? AND content_hash=? AND edit_readers IS NULL`,
+			string(raw), in.Conv, item.LID, item.FromKey, historyRef(in.Conv, item).Hash)
+		return e
+	})
 	if errors.Is(err, ErrSharedTopicTitleConflict) {
 		return hold(reasonInvalid, err.Error())
 	}

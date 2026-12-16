@@ -243,6 +243,7 @@ func (a *Agent) sendHumanTurn(ctx context.Context, root protocol.ConvRoot, raw [
 	// while it spools, seals and stores.
 	var copies []outCopy
 	var seals []sealing
+	var editReaders []string
 	for _, device := range devices {
 		key, err := a.sendKey(ctx, device.Address)
 		if err == nil && key.Fingerprint() != device.Fingerprint() {
@@ -276,6 +277,17 @@ func (a *Agent) sendHumanTurn(ctx context.Context, root protocol.ConvRoot, raw [
 			}
 			copyIn.Replica = me.has(device.Address, device.Fingerprint())
 			copyIn.Fan = []envelope.Fan{{Person: me.info.Person, Roster: me.info.Roster}}
+			if groupAdmission != "" && ordinaryGroupTurn(copyIn) && copyIn.TopicEvent == nil &&
+				ownGroupEditReader(me, a.Self(), key) && a.requireParticipationCaps(ctx, key, protocol.CapControlV2) == nil {
+				if editReaders == nil {
+					members, e := logicalGroupMembers(a.store.db, *m.group)
+					if e != nil {
+						return ConvSent{}, e
+					}
+					editReaders = groupEditReaders(members)
+				}
+				copyIn.EditReaders = editReaders
+			}
 			for _, p := range m.persons {
 				if p.has(device.Address, device.Fingerprint()) && p.info.Person != me.info.Person {
 					copyIn.Fan = append(copyIn.Fan, envelope.Fan{Person: p.info.Person, Roster: p.info.Roster})
@@ -351,6 +363,15 @@ func (a *Agent) sendHumanTurn(ctx context.Context, root protocol.ConvRoot, raw [
 			if admission.Hash() != groupAdmission {
 				return ErrGroupContextPending
 			}
+			if editReaders != nil {
+				members, e := logicalGroupMembers(tx, current)
+				if e != nil {
+					return e
+				}
+				if !slices.Equal(editReaders, groupEditReaders(members)) {
+					return ErrGroupContextPending
+				}
+			}
 		}
 		if out.claim != nil { // worker output or human confirmation: its claim decides with this write
 			if err := out.claim(tx, replyID); err != nil {
@@ -358,6 +379,16 @@ func (a *Agent) sendHumanTurn(ctx context.Context, root protocol.ConvRoot, raw [
 			}
 		}
 		for _, c := range copies {
+			if c.in.EditReaders != nil {
+				me, ok, e := selfPersonIn(tx, a.Address)
+				if e != nil {
+					return e
+				}
+				dev, own := me.device(c.env.To)
+				if !ok || !own || dev.Fingerprint() != c.recipientFP || !ownGroupEditReader(me, a.Self(), dev) {
+					return ErrGroupContextPending
+				}
+			}
 			if err := humanTurnAuthorization(tx, c.in, a.Address, a.Self().Fingerprint(), c.env.To, c.recipientFP, false); err != nil {
 				return err
 			}
