@@ -1057,7 +1057,7 @@ export class Store {
     }
     if (action === "edit" && edit) {
       if (!original && edit.baseVersion) return Promise.reject(Error("This message is no longer available to edit."));
-      if (original && (edit.baseVersion ? messageVersion(original) !== edit.baseVersion : (original.revision || 0) !== edit.baseRev)) {
+      if (original && (edit.baseVersion ? messageVersion(original) !== edit.baseVersion : (original.revision || 0) !== edit.baseRev || (edit.baseRevisionKey !== undefined && (original.revision_key || "") !== edit.baseRevisionKey))) {
         return Promise.reject(Error("This message changed before your edit was sent. Review the latest version and try again."));
       }
     }
@@ -1067,7 +1067,7 @@ export class Store {
     const optimisticFiles = sendsFiles && !early && edit ? buildOptimisticEditFiles(original, edit, control.text || "") : undefined;
     let p: MessageChange = {
       action, control: { ...control }, view, original: messageVersion(original), status: "pending", token: ++this.messageChangeSeq,
-      ...(edit ? { baseRev: edit.baseRev, baseQueuedRev: queuedRev(original), fromLocalSend: !!sending, hasFileChanges: sendsFiles && !early, edit, optimisticFiles } : {}),
+      ...(edit ? { baseRev: edit.baseRev, ...(edit.baseRevisionKey ? { baseRevisionKey: edit.baseRevisionKey } : {}), baseQueuedRev: queuedRev(original), fromLocalSend: !!sending, hasFileChanges: sendsFiles && !early, edit, optimisticFiles } : {}),
     };
     const messageChanges = Object.fromEntries(Object.entries(this.state.messageChanges).filter(([k, c]) => k === key || c.view !== view || c.status !== "failed" || !messageMatches(original, c.control)));
     this.set({ messageChanges: { ...messageChanges, [key]: p } });
@@ -1095,7 +1095,7 @@ export class Store {
             throw Error(action === "edit" ? "The message wasn’t sent, so the edit wasn’t saved. Your edited text is kept." : "The message wasn’t sent; it was not deleted.");
           }
           const now = this.state.views[view]?.messages?.find(m => messageMatches(m, control));
-          if (now && action === "edit" && sendsFiles && edit && ((now.revision || 0) !== edit.baseRev || now.deleted)) {
+          if (now && action === "edit" && sendsFiles && edit && ((now.revision || 0) !== edit.baseRev || (edit.baseRevisionKey !== undefined && (now.revision_key || "") !== edit.baseRevisionKey) || now.deleted)) {
             throw Error("This message changed before your edit was sent. Review the latest version and try again.");
           }
           if (now && this.state.messageChanges[key] === p) { p = { ...p, original: messageVersion(now), baseQueuedRev: queuedRev(now) }; this.set({ messageChanges: { ...this.state.messageChanges, [key]: p } }); }

@@ -115,7 +115,7 @@ func (l *Live) EditMessage(x ControlAction) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
 	defer cancel()
 	ctx = client.WithQueuedSend(ctx, "")
-	sent, err := l.a.ReviseWithFiles(ctx, ref, x.Text, fileSpecs, x.BaseRev)
+	sent, err := l.a.ReviseWithFiles(ctx, ref, x.Text, fileSpecs, x.BaseRev, x.BaseRevisionKey)
 	if err != nil {
 		return "", Refuse(sentence(err))
 	}

@@ -193,6 +193,7 @@ export interface ControlAction {
   text?: string;
   files?: EditAttachment[];
   base_rev?: number;
+  base_revision_key?: string;
 }
 
 export interface ConvItem {
@@ -300,6 +301,7 @@ export interface DMMessage {
   reactions?: ReactionView[];
   edited?: boolean;
   revision?: number;
+  revision_key?: string;
   edit_execution?: string;
   text?: string;
   deleted?: boolean;
@@ -822,6 +824,7 @@ export interface Message {
   reactions?: ReactionView[];
   edited?: boolean;
   revision?: number;
+  revision_key?: string;
   edit_execution?: string;
   text?: string;
   deleted?: boolean;

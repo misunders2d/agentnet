@@ -11495,7 +11495,8 @@ export class Engine {
     const base = (orig || []).map((a, idx) => ({ ...a, _sourceSent: origSent, _sourceRow: origRow, _sourceIndex: idx }));
     const win = revs[0] || null;
     const fileRev = revs.find((r) => Array.isArray(r.files)) || null;
-    if (!fileRev) return { files: base, edited: false, rev: win ? win.rev : 0, id: win ? win.id : "", fileRev: null };
+    const revisionKey = win ? win.id + "/" + (fileRev ? fileRev.id : "") : "";
+    if (!fileRev) return { files: base, edited: false, rev: win ? win.rev : 0, id: win ? win.id : "", fileRev: null, revisionKey };
     const pool = [];
     for (const rc of revs) {
       const sent = !!rc.row.to;
@@ -11512,7 +11513,7 @@ export class Engine {
       }
       return best ? { ...best, name: rf.name } : { name: rf.name, size: rf.size, sha256: rf.sha256, availability: "unavailable", _sourceSent: false };
     });
-    return { files: resolved, edited: true, rev: win.rev, id: win.id, fileRev: { rev: fileRev.rev, id: fileRev.id } };
+    return { files: resolved, edited: true, rev: win.rev, id: win.id, fileRev: { rev: fileRev.rev, id: fileRev.id }, revisionKey };
   }
 
   revisionSnapshot(rec, origSent, targetAuthor, authorOf, ctls) {
@@ -11525,9 +11526,10 @@ export class Engine {
       id: state.id,
       edited: state.edited,
       fileRev: state.fileRev,
+      revisionKey: state.revisionKey,
       files: state.files,
       refs,
-      key: JSON.stringify({ rev: state.rev, id: state.id, edited: state.edited, fileRev: state.fileRev, refs }),
+      key: JSON.stringify({ rev: state.rev, id: state.id, edited: state.edited, fileRev: state.fileRev, revisionKey: state.revisionKey, refs }),
     };
   }
 
@@ -11573,7 +11575,7 @@ export class Engine {
   controlsOn(ctls, targetAuthor, author, who, mineIs, idOf = (a) => a, hostLabel) {
     const byAuthorEmoji = new Map(), assistants = new Map();
     const edits = new Map();
-    let rev = null, deleted = false;
+    let rev = null, fileRev = null, deleted = false;
     for (const c of ctls) {
       let pay;
       try { pay = wire.parseControl(c.sub, c.body); } catch (e) { continue; }
@@ -11590,8 +11592,11 @@ export class Engine {
           const prev = edits.get(edit[1]);
           if (!prev || pay.n > prev.n || pay.n === prev.n && id > prev.id) edits.set(edit[1], { phase: edit[2], n: pay.n, id });
         }
-      } else if (a === targetAuthor) {
-        if (c.sub === wire.SubRevision && (!rev || pay.rev > rev.rev || (pay.rev === rev.rev && id > rev.id))) rev = { rev: pay.rev, id, text: pay.text };
+      } else if (targetAuthor && !asst && a === targetAuthor) {
+        if (c.sub === wire.SubRevision) {
+          if (!rev || pay.rev > rev.rev || (pay.rev === rev.rev && id > rev.id)) rev = { rev: pay.rev, id, text: pay.text };
+          if (Array.isArray(pay.files) && (!fileRev || pay.rev > fileRev.rev || (pay.rev === fileRev.rev && id > fileRev.id))) fileRev = { rev: pay.rev, id };
+        }
         if (c.sub === wire.SubRetraction) deleted = true;
       }
     }
@@ -11607,7 +11612,7 @@ export class Engine {
     const out = {};
     if (reactions.size) out.reactions = [...reactions.values()];
     if (rev) {
-      out.edited = true; out.revision = rev.rev; out.text = rev.text;
+      out.edited = true; out.revision = rev.rev; out.revision_key = rev.id + "/" + (fileRev ? fileRev.id : ""); out.text = rev.text;
       const edit = edits.get(rev.id);
       if (edit) out.edit_execution = edit.phase;
     }
@@ -11789,12 +11794,26 @@ export class Engine {
             throw new Error("base_rev must be a whole number.");
           }
         }
+        if (x.base_revision_key !== undefined && x.base_revision_key !== null) {
+          if (typeof x.base_revision_key !== "string") {
+            throw new Error("base_revision_key must be a valid revision key.");
+          }
+          if (x.base_revision_key !== "") {
+            const parts = x.base_revision_key.split("/");
+            if (parts.length !== 2 || !wire.validID(parts[0]) || (parts[1] !== "" && !wire.validID(parts[1]))) {
+              throw new Error("base_revision_key must be a valid revision key.");
+            }
+          }
+        }
         // Freeze the exact authorized winning revision identity (counter, tie ID,
         // explicit file revision and kept references) before reading any file bytes.
         const initialCtls = await this.targetControls(conv, ref);
         const frozen = this.revisionSnapshot(rec, kept === "outbox", targetAuthor, authorOf, initialCtls);
         if (frozen.deleted) throw new Error("That message was deleted; it cannot be edited.");
         if (x.base_rev !== undefined && x.base_rev !== null && x.base_rev !== frozen.rev) {
+          throw new Error("This message was edited elsewhere: review the latest version and edit again.");
+        }
+        if (x.base_revision_key !== undefined && x.base_revision_key !== null && x.base_revision_key !== frozen.revisionKey) {
           throw new Error("This message was edited elsewhere: review the latest version and edit again.");
         }
         const assertFresh = (rows) => {

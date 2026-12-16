@@ -404,14 +404,15 @@ const inUse = new Map<string, number>(); // mounted Pictures per key
 const isOptimisticFileEdit = (m: AnyMsg) => !!m._change && m._change.status !== "failed" && !!m._change.hasFileChanges;
 const isOptimisticEditFile = (m: AnyMsg, index: number) => isOptimisticFileEdit(m) && !!m._files?.[index];
 const pictureKey = (m: AnyMsg, f: FileItem) => {
+  const revKey = m.revision_key ? "rk:" + m.revision_key + "\n" : "";
   const qRev = !isThreadMsg(m) && (m.queued_send?.rev || 0) > 1 ? "q" + m.queued_send!.rev + "\n" : "";
   const editTag = isOptimisticFileEdit(m) ? "edit:" + (m._change!.token ?? 0) + ":" + (m._fileSourceIndex?.[f.index] ?? "new") + "\n" : "";
-  return (!isThreadMsg(m) && m.dir === "out" && m.lid || m.id) + "\n" + (m.revision || 0) + "\n" + qRev + editTag + f.index + "\n" + f.name + "\n" + f.size + "\n" + m.dir;
+  return (!isThreadMsg(m) && m.dir === "out" && m.lid || m.id) + "\n" + (m.revision || 0) + "\n" + revKey + qRev + editTag + f.index + "\n" + f.name + "\n" + f.size + "\n" + m.dir;
 };
 // The lid a sending picture's own bytes are kept under (local-previews.ts).
 // Never reuse the initial-send preview once a message has been edited or its
 // queued send revision advanced past initial creation.
-const previewLid = (m: AnyMsg) => !isThreadMsg(m) && m.dir === "out" && !m.edited && !(m.revision && m.revision > 0) && !((m.queued_send?.rev || 0) > 1) ? m.lid : undefined;
+const previewLid = (m: AnyMsg) => !isThreadMsg(m) && m.dir === "out" && !m.edited && !(m.revision && m.revision > 0) && !m.revision_key && !((m.queued_send?.rev || 0) > 1) ? m.lid : undefined;
 // A sending picture's own bytes, shown until the stored picture is drawn
 // (shown). Its URL is made as the picture mounts, before it paints, and held
 // while it stays mounted: through the row's _local -> stored change (same
@@ -936,15 +937,17 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
   const [preview, setPreview] = useState<{ text: string; url: string } | null>(null);
   const previewMounted = useRef(false);
   if (preview !== null) previewMounted.current = true;
+  const fileKey = pictureKey(m, f);
   const viewer = viewerKind(f.name);
   const [viewing, setViewing] = useState(false);
+  useEffect(() => { setPreview(null); setPictureURL(""); setViewing(false); }, [fileKey]);
   const st = standing(m, f);
   const download = useDownload(m, f);
   const waits = st === "open" && download.phase !== "here";
   const from = m.synced_from ? "your " + niceDevice(m.synced_from) : "the device it came from";
   const Icon = music ? IconMusic : /\.(zip|tar|gz|tgz|7z|rar)$/i.test(f.name) ? IconFileZip : viewer === "pdf" ? IconFileTypePdf : viewer === "csv" ? IconFileTypeCsv
     : svgName.test(f.name) ? IconFileTypeSvg : /\.(txt|md|json|log|docx?)$/i.test(f.name) ? IconFileText : IconFile;
-  const svgNote = svgName.test(f.name) && (f.size > SVG_PICTURE_LIMIT ? "too large to show (over 1 MiB)" : svgProblems.get(pictureKey(m, f)));
+  const svgNote = svgName.test(f.name) && (f.size > SVG_PICTURE_LIMIT ? "too large to show (over 1 MiB)" : svgProblems.get(fileKey));
 
   const open = async () => {
     setBusy(true);
@@ -1006,7 +1009,7 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
           ? <Markdown spoilers="literal" text={preview?.text || ""} className="text-[14px] leading-relaxed" />
           : <pre className="whitespace-pre-wrap break-words text-[14px] [overflow-wrap:anywhere]">{preview?.text}</pre>}
       </Sheet>}
-      {viewing && viewer && <FilePreview kind={viewer} name={f.name} size={f.size} load={() => load(m, f)}
+      {viewing && viewer && <FilePreview key={fileKey} cacheKey={fileKey} kind={viewer} name={f.name} size={f.size} load={() => load(m, f)}
         onDownload={url => { if (url) save(url, f.name, portal); else void open(); }} onClose={() => setViewing(false)} />}
       {hasPerson && pictureURL && <Button onClick={async () => { if (await openPictureEditor({ into: portal, src: pictureURL, save: png => store.api.setPersonPicture(png) })) await store.refetch(); }}>Use as my picture</Button>}
       {st === "request" && (

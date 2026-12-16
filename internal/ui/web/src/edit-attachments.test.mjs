@@ -449,3 +449,79 @@ test("changeConfirmed and presentMessage handle Go-shaped omitted-text empty edi
   assert.equal(presentMessage(confirmed, p), confirmed);
   assert.equal(msgModel.shownText(confirmed), "");
 });
+
+test("revision_key distinguishes same-counter same-text same-name/size ties and sendEditWithAttachments submits base_revision_key only when present", async () => {
+  const keyA = "1".repeat(32) + "/" + "1".repeat(32);
+  const keyB = "f".repeat(32) + "/" + "f".repeat(32);
+  const keyTextOnly = "9".repeat(32) + "/";
+  const keyTextWithFile = "9".repeat(32) + "/" + "2".repeat(32);
+
+  // Same revision, text, filename, size: only revision_key differs.
+  const mA = baseMsg({ edited: true, revision: 1, text: "Same", revision_key: keyA });
+  const mB = baseMsg({ edited: true, revision: 1, text: "Same", revision_key: keyB });
+  assert.notEqual(messageVersion(mA), messageVersion(mB), "different revision_key must change messageVersion");
+
+  // Older text-only winner unchanged, file tie suffix updated:
+  const mT1 = baseMsg({ edited: true, revision: 2, text: "Text winner", revision_key: keyTextOnly });
+  const mT2 = baseMsg({ edited: true, revision: 2, text: "Text winner", revision_key: keyTextWithFile });
+  assert.notEqual(messageVersion(mT1), messageVersion(mT2), "file-tie suffix update must change messageVersion");
+
+  // Pending edit based on keyA must not mask authoritative tie winner keyB.
+  const fileNew = new File([new Uint8Array(68).fill(7)], "photo.png", { type: "image/png" });
+  const subA = {
+    baseRev: 1,
+    baseRevisionKey: keyA,
+    baseVersion: messageVersion(mA),
+    filesChanged: true,
+    items: [{ key: "k1", kind: "new", file: fileNew, name: "photo.png", size: 68 }],
+    hiddenKept: [],
+  };
+  const optA = editAtt.buildOptimisticEditFiles(mA, subA, "Same");
+  const pendingA = {
+    action: "edit",
+    control: { conv, id: mid, dir: "out", text: "Same" },
+    view: conv,
+    original: messageVersion(mA),
+    status: "pending",
+    token: 5,
+    baseRev: 1,
+    baseRevisionKey: keyA,
+    baseQueuedRev: -1,
+    hasFileChanges: true,
+    edit: subA,
+    optimisticFiles: optA,
+  };
+  assert.equal(presentMessage(mB, pendingA), mB, "authoritative tie winner keyB wins over pending edit on keyA");
+  assert.equal(changeConfirmed(mB, { ...pendingA, status: "saved" }), false, "same-counter tie winner never confirms edit");
+
+  // editChangeSignature distinguishes baseRevisionKey even without baseVersion.
+  assert.notEqual(
+    editAtt.editChangeSignature({ conv, id: mid, dir: "out", text: "Hi" }, { baseRev: 1, baseRevisionKey: keyA, filesChanged: false, items: [], hiddenKept: [] }),
+    editAtt.editChangeSignature({ conv, id: mid, dir: "out", text: "Hi" }, { baseRev: 1, baseRevisionKey: keyB, filesChanged: false, items: [], hiddenKept: [] }),
+  );
+
+  // sendEditWithAttachments submits base_revision_key when present, omits when absent (older host / unedited).
+  const sent = [];
+  const host = { async stage() { return "stg-1"; } };
+  const calls = { async edit(payload) { sent.push(payload); return { note: "Stored" }; }, async discard() {} };
+
+  // Text-only with baseRevisionKey
+  await editAtt.sendEditWithAttachments(host, calls, { conv, id: mid, dir: "out", text: "New text" }, {
+    baseRev: 1, baseRevisionKey: keyA, baseVersion: messageVersion(mA), filesChanged: false, items: [], hiddenKept: [],
+  }, () => true);
+  assert.equal(sent[0].base_rev, 1);
+  assert.equal(sent[0].base_revision_key, keyA);
+
+  // Explicit-files with baseRevisionKey
+  await editAtt.sendEditWithAttachments(host, calls, { conv, id: mid, dir: "out", text: "Same" }, subA, () => true);
+  assert.equal(sent[1].base_rev, 1);
+  assert.equal(sent[1].base_revision_key, keyA);
+  assert.deepEqual(sent[1].files, [{ file: "stg-1" }]);
+
+  // Older host (no revision_key) or unedited original: omits base_revision_key
+  await editAtt.sendEditWithAttachments(host, calls, { conv, id: mid, dir: "out", text: "Legacy host" }, {
+    baseRev: 1, filesChanged: false, items: [], hiddenKept: [],
+  }, () => true);
+  assert.equal(sent[2].base_rev, 1);
+  assert.equal(Object.hasOwn(sent[2], "base_revision_key"), false);
+});

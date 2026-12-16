@@ -49,6 +49,7 @@ type Controls struct {
 	Reactions     []ReactionView `json:"reactions,omitempty"`
 	Edited        bool           `json:"edited,omitempty"`
 	Revision      int64          `json:"revision,omitempty"`
+	RevisionKey   string         `json:"revision_key,omitempty"`
 	EditExecution string         `json:"edit_execution,omitempty"`
 	Text          string         `json:"text,omitempty"` // the current text when edited; Body keeps what was sent or admitted
 	Deleted       bool           `json:"deleted,omitempty"`
@@ -247,65 +248,14 @@ func (a *Agent) deleted(ref ControlRef) bool {
 // mayAuthor refuses an edit or deletion of a message this device's person
 // did not send.
 func (a *Agent) mayAuthor(ref ControlRef) error {
-	if _, captured, e := a.capturedHumanEdit(a.store.db, ref); captured {
-		return e
-	}
-
-	if ref.Conv == "" {
-		if ref.Fingerprint != a.Self().Fingerprint() {
-			return errors.New("only the sender edits or deletes a message")
-		}
-		return nil
-	}
-	m, err := controlMembers(a.store.db, ref.Conv)
-	if err != nil {
-		return err
-	}
-	me, ok, err := a.store.selfPerson(a.Address)
-	if err != nil {
-		return err
-	}
-	if !ok || personOfKeyIn(a.store.db, m, ref.Fingerprint) != me.info.Person {
-		return errors.New("only the sender's person edits or deletes a message")
-	}
-	return nil
+	return a.mayAuthorIn(a.store.db, ref)
 }
 
 // nextCounter is the author's next counter for a control on ref: one more
 // than the highest this device holds (from any device of this person), so
 // devices seeing the controls in any order agree.
 func (s *store) nextCounter(ref ControlRef, sub, emoji string) (int64, error) {
-	rows, err := s.db.Query(`SELECT body FROM inbox WHERE ref_id = ? AND ref_fp = ? AND sub = ?
-		UNION ALL SELECT body FROM outbox WHERE ref_id = ? AND ref_fp = ? AND sub = ?`, ref.ID, ref.Fingerprint, sub, ref.ID, ref.Fingerprint, sub)
-	if err != nil {
-		return 0, err
-	}
-	defer rows.Close()
-	var max int64
-	for rows.Next() {
-		var body string
-		if err := rows.Scan(&body); err != nil {
-			return 0, err
-		}
-		switch sub {
-		case envelope.SubReaction:
-			var r envelope.Reaction
-			if json.Unmarshal([]byte(body), &r) == nil && r.Emoji == emoji && r.N > max {
-				max = r.N
-			}
-		case envelope.SubRevision:
-			var r envelope.Revision
-			if json.Unmarshal([]byte(body), &r) == nil && r.Rev > max {
-				max = r.Rev
-			}
-		case envelope.SubStatus:
-			var r envelope.Status
-			if json.Unmarshal([]byte(body), &r) == nil && r.N > max {
-				max = r.N
-			}
-		}
-	}
-	return max + 1, rows.Err()
+	return nextCounterIn(s.db, ref, sub, emoji)
 }
 
 // ctlSupport reports whether a control can go to the device at address:
@@ -361,516 +311,12 @@ func (a *Agent) sendControl(ctx context.Context, ref ControlRef, sub, body strin
 // the receiving device (protocol.CapControl for message controls,
 // protocol.CapHeadless for status and decisions).
 func (a *Agent) sendControlAs(ctx context.Context, ref ControlRef, sub, body, cap string) (ControlSent, error) {
-	// Social controls are local durable changes. Reader support gates each
-	// sealed copy's handover, not the change; decisions/status stay strict.
-	social := cap == protocol.CapControl && groupControlSub(sub)
-	activity := nativeActivityStatus(sub, body)
-	var activityRecipient func(string) (bool, error)
-	if activity != nil {
-		activityRecipient = a.nativeActivityRecipients(ctx, ref, *activity)
-	}
-	var captured *envelope.HumanTurn
-	if sub == envelope.SubRevision || sub == envelope.SubRetraction {
-		var e error
-		captured, _, e = a.capturedHumanEdit(a.store.db, ref)
-		if e != nil {
-			return ControlSent{}, e
-		}
-	}
-	var feats []string
-	if !social {
-		var err error
-		feats, err = a.relayFeatures(ctx)
-		if err != nil && (sub != envelope.SubRetraction || !retryable(err)) {
-			return ControlSent{}, err
-		}
-	}
-	controlKey := a.sendKey
-	if social {
-		// Known keys need no availability preflight. A freshly linked home
-		// may still need the existing first-use directory pin; pending key
-		// changes and known revocation remain local refusals. Delivery checks
-		// the current directory and reader again before handover.
-		controlKey = func(ctx context.Context, address string) (identity.Public, error) {
-			key, pending, found, err := a.store.peer(address)
-			if err != nil {
-				return identity.Public{}, err
-			}
-			if !found {
-				key, err = a.sendKey(ctx, address)
-				if err != nil {
-					return identity.Public{}, err
-				}
-			}
-			if pending != nil {
-				return identity.Public{}, &KeyChangedError{address, key.Fingerprint(), pending.Fingerprint()}
-			}
-			return key, currentDeliveryRecipient(a.store.db, address, key.Fingerprint())
-		}
-	}
-	eref := &envelope.Ref{ID: ref.ID, Fingerprint: ref.Fingerprint}
-	if ref.Conv == "" {
-		peer, err := a.threadPeer(ref)
-		if err != nil {
-			return ControlSent{}, err
-		}
-		if activity != nil {
-			send, err := activityRecipient(peer)
-			if err != nil || !send {
-				return ControlSent{}, err
-			}
-		}
-		key, err := controlKey(ctx, peer)
-		if err != nil {
-			return ControlSent{}, err
-		}
-		if !social {
-			if supported, detail := a.capSupport(ctx, peer, key, feats, cap); !supported && sub != envelope.SubRetraction {
-				return ControlSent{}, fmt.Errorf("%w: %s", ErrNoControls, detail)
-			}
-		}
-		recipient, err := key.Recipient()
-		if err != nil {
-			return ControlSent{}, err
-		}
-		in := envelope.Inner{V: envelope.Version3, ID: protocol.NewID(), From: a.Address, To: peer, TS: time.Now().Unix(),
-			Kind: envelope.KindMessage, Sub: sub, Body: body, Ref: eref}
-		env, err := envelope.Seal(in, a.id.Sign, recipient)
-		if err != nil {
-			return ControlSent{}, err
-		}
-		var selected *ReplyReceiverHost
-		if sub == envelope.SubRetraction {
-			selected, err = a.receiverRetractionHost(a.store.db, ref)
-			if err != nil {
-				return ControlSent{}, err
-			}
-		}
-		var extra *outCopy
-		if selected != nil && selected.Address != peer {
-			selectedKey, e := replyReceiverHostIn(a.store.db, *selected)
-			if e != nil {
-				return ControlSent{}, e
-			}
-			if !social {
-				if ok, why := a.capSupport(ctx, selected.Address, selectedKey, feats, cap); !ok && sub != envelope.SubRetraction {
-					return ControlSent{}, fmt.Errorf("%w: %s", ErrNoControls, why)
-				}
-			}
-			copy, e := a.receiverReturnCopy(ctx, in, nil, *selected)
-			if e != nil {
-				return ControlSent{}, e
-			}
-			copy.required = cap
-			extra = &copy
-		}
-		if extra != nil {
-			guard := func(tx *sql.Tx, _ string) error {
-				current, e := a.receiverRetractionHost(tx, ref)
-				if e != nil {
-					return e
-				}
-				if current == nil || *current != *selected {
-					return errors.New("selected deletion destination changed before commit")
-				}
-				return nil
-			}
-			err = a.store.addConvOutbox([]outCopy{{env: env, in: in, state: stateQueued, required: cap, recipientFP: key.Fingerprint()}, *extra}, envelope.Inner{}, guard, "")
-		} else {
-			err = a.store.addConvOutbox([]outCopy{{env: env, in: in, state: stateQueued, required: cap, recipientFP: key.Fingerprint()}}, envelope.Inner{}, nil, "")
-		}
-		if err != nil {
-			return ControlSent{}, err
-		}
-		defer notifyDaemon(a.home)
-		a.convWork.due(convHistory)
-		a.kickNow()
-		if sub == envelope.SubRetraction {
-			if err := a.stopRetractedRequests(ref); err != nil {
-				return ControlSent{}, err
-			}
-		}
-		if queuedSend(ctx) {
-			copies := []outCopy{{env: env, state: stateQueued}}
-			if extra != nil {
-				copies = append(copies, *extra)
-			}
-			queued := a.queuedConv(ctx, copies, env.ID, env.ID)
-			return ControlSent{ID: queued.ID, State: queued.State, Detail: queued.Detail}, nil
-		}
-		if extra != nil {
-			if _, e := a.deliver(ctx, extra.env, nil); e != nil && !retryable(e) {
-				return ControlSent{}, e
-			}
-		}
-		res, err := a.deliver(ctx, env, nil)
-		return ControlSent{ID: env.ID, State: res.State, Detail: res.Detail}, err
-	}
-	// A conversation: the same device set as a turn (SendConv), every copy
-	// under one logical id. Social copies for unavailable readers remain
-	// sealed and waiting; destinations refused by identity are named.
-	root, _, found, err := a.store.conversation(ref.Conv)
-	if err != nil {
-		return ControlSent{}, err
-	}
-	if !found {
-		return ControlSent{}, fmt.Errorf("no conversation %s here", ref.Conv)
-	}
-	var devices []identity.Public
-	own := map[string]bool{}
-	var fan []envelope.Fan
-	var group *GroupContext
-	peerRequired := true
-	if root.Kind == protocol.ConvKindGroup {
-		if !(groupControlSub(sub) && cap == protocol.CapControl || sub == envelope.SubStatus && (cap == protocol.CapHeadless || cap == protocol.CapRequestFollowup || cap == protocol.CapRequestSteer)) {
-			return ControlSent{}, errors.New("group: this control requires its own addressed authority")
-		}
-		packet, e := groupTurnPacketIn(a.store.db, ref.Conv)
-		if e != nil {
-			return ControlSent{}, e
-		}
-		for _, member := range packet.State.Members {
-			// A deletion can be queued against the verified local membership;
-			// its delivery still rechecks the current reader and epoch.
-			if social || sub == envelope.SubRetraction || a.listedPerson(member.Person) {
-				continue
-			}
-			if _, e = a.refreshPerson(ctx, member.Person, false); e != nil {
-				return ControlSent{}, e
-			}
-		}
-		members, e := controlMembers(a.store.db, ref.Conv)
-		if e != nil {
-			return ControlSent{}, e
-		}
-		if sub == envelope.SubStatus {
-			if _, e := a.groupStatusScope(a.store.db, ref, a.Address, a.Self().Fingerprint()); e != nil {
-				return ControlSent{}, e
-			}
-		} else if captured == nil && !members.device(a.Address, a.Self().Fingerprint()) {
-			return ControlSent{}, errors.New("group: control sender is not a current member")
-		}
-
-		me, _, e := a.store.selfPerson(a.Address)
-		if e != nil {
-			return ControlSent{}, e
-		}
-		fan = []envelope.Fan{{Person: me.roster.Person, Roster: me.roster.Hash()}}
-		peerRequired = len(members.persons) > 1
-		for _, person := range members.persons {
-			for _, d := range person.roster.Devices {
-				if d.Address != a.Address {
-					devices = append(devices, d)
-					own[d.Address] = person.roster.Person == me.roster.Person
-				}
-			}
-		}
-		if captured != nil {
-			hosts, e := a.humanHostDevices(captured)
-			if e != nil {
-				return ControlSent{}, e
-			}
-			seen := map[string]bool{}
-			for _, d := range devices {
-				seen[d.Address] = true
-			}
-			for _, d := range hosts {
-				if !seen[d.Address] {
-					devices = append(devices, d)
-					seen[d.Address] = true
-				}
-			}
-			peerRequired = len(devices) > 0
-		}
-		group = &packet
-	} else {
-		me, ok, err := a.store.selfPerson(a.Address)
-		if err != nil {
-			return ControlSent{}, err
-		}
-		if r, member := root.Member(me.info.Person); !ok || !member || !a.store.inChain(me.info.Person, r) {
-			return ControlSent{}, errors.New("this installation does not speak for a member of that conversation")
-		}
-		var peerID string
-		for _, mem := range root.Members {
-			if mem.Person != me.info.Person {
-				peerID = mem.Person
-			}
-		}
-		peer, ok, err := a.store.personByID(peerID)
-		if err != nil {
-			return ControlSent{}, err
-		}
-		if !ok || peer.info.State == personConflict {
-			return ControlSent{}, errPersonConflict
-		}
-		devices = append(devices, peer.roster.Devices...)
-		own = map[string]bool{}
-		for _, d := range me.roster.Devices {
-			if d.Address != a.Address {
-				devices = append(devices, d)
-				own[d.Address] = true
-			}
-		}
-		// The rosters these copies go to, as a turn names them: a receiver that
-		// knows a newer roster of its own person forwards the control to the
-		// devices the sender did not know (forwardStale), so linked devices
-		// converge whatever roster the sender held.
-		fan = []envelope.Fan{{Person: me.info.Person, Roster: me.info.Roster}, {Person: peer.info.Person, Roster: peer.info.Roster}}
-	}
-	lid := protocol.NewID()
-	var copies []outCopy
-	sent := ControlSent{State: protocol.StateDelivered}
-	deferredActivity := false
-	peerCan := false
-	for _, dev := range devices {
-		if activity != nil {
-			send, err := activityRecipient(dev.Address)
-			if errors.Is(err, errNativeActivityDeferred) {
-				deferredActivity = true
-				continue
-			}
-			if err != nil {
-				return sent, err
-			}
-			if !send {
-				continue
-			}
-		}
-		key, err := controlKey(ctx, dev.Address)
-		if err == nil && key.Fingerprint() != dev.Fingerprint() {
-			err = fmt.Errorf("%s's key is not the one its person's roster names", dev.Address)
-		}
-		if err != nil {
-			sent.Skipped = append(sent.Skipped, dev.Address+": "+err.Error())
-			continue
-		}
-		// These two requirements describe the same current recipient decision.
-		// Delivery still fetches a fresh profile for its own reader checks.
-		combinedGroup := group != nil && captured == nil && sub != envelope.SubRetraction
-		var additional []string
-		if combinedGroup {
-			additional = []string{protocol.CapGroup}
-		}
-		if !social {
-			if supported, detail := a.capSupport(ctx, dev.Address, key, feats, cap, additional...); !supported && sub != envelope.SubRetraction {
-				sent.Skipped = append(sent.Skipped, detail)
-				continue
-			}
-		}
-		if !social && captured != nil && sub != envelope.SubRetraction {
-			if e := a.requireParticipationCaps(ctx, key, protocol.CapGroupHumanParticipation); e != nil {
-				sent.Skipped = append(sent.Skipped, e.Error())
-				continue
-			}
-			if e := a.requireParticipationCaps(ctx, key, protocol.CapHumanParticipation); e != nil {
-				sent.Skipped = append(sent.Skipped, e.Error())
-				continue
-			}
-		}
-		if !social && group != nil && !combinedGroup {
-			if err := a.requireParticipationCaps(ctx, key, protocol.CapGroup); err != nil && sub != envelope.SubRetraction {
-				sent.Skipped = append(sent.Skipped, dev.Address+": "+err.Error())
-				continue
-			}
-		}
-		recipient, err := key.Recipient()
-		if err != nil {
-			return ControlSent{}, err
-		}
-		in := envelope.Inner{V: envelope.Version3, ID: protocol.NewID(), From: a.Address, To: dev.Address, TS: time.Now().Unix(),
-			Kind: envelope.KindMessage, Sub: sub, Body: body, Ref: eref, Conv: ref.Conv, LID: lid, Replica: own[dev.Address], Fan: fan, Human: captured}
-		if group != nil {
-			members, e := controlMembers(a.store.db, ref.Conv)
-			if e != nil {
-				return ControlSent{}, e
-			}
-			in.Fan = append([]envelope.Fan{}, fan...)
-			for _, p := range members.persons {
-				if p.has(dev.Address, key.Fingerprint()) && !own[dev.Address] {
-					in.Fan = append(in.Fan, envelope.Fan{Person: p.roster.Person, Roster: p.roster.Hash()})
-				}
-			}
-		}
-		env, err := envelope.Seal(in, a.id.Sign, recipient)
-		if err != nil {
-			return ControlSent{}, err
-		}
-		copies = append(copies, outCopy{env: env, in: in, state: stateQueued, required: cap, recipientFP: key.Fingerprint()})
-		if captured != nil {
-			copy := &copies[len(copies)-1]
-			copy.required = protocol.CapHumanParticipation
-			copy.recipientFP = key.Fingerprint()
-		} else if group != nil {
-			fence, e := groupControlEpochFence(a.store.db, *group, a.Address, a.Self().Fingerprint(), dev.Address, key.Fingerprint())
-			if sub == envelope.SubStatus {
-				adm, statusErr := groupMemberAdmission(a.store.db, *group, dev.Address, key.Fingerprint())
-				e = statusErr
-				if e == nil {
-					fence = adm.Hash()
-				}
-			}
-			if e != nil {
-				return ControlSent{}, e
-			}
-			copy := &copies[len(copies)-1]
-			copy.required = protocol.CapGroup
-			copy.recipientFP = key.Fingerprint()
-			copy.groupAdmission = fence
-		}
-		if !own[dev.Address] {
-			peerCan = true
-		}
-	}
-	if activity != nil && len(copies) == 0 {
-		if deferredActivity {
-			return sent, errNativeActivityDeferred
-		}
-		return sent, nil
-	}
-	if !peerCan && peerRequired && activity == nil {
-		return sent, fmt.Errorf("%w: %s", ErrNoControls, strings.Join(sent.Skipped, "; "))
-	}
-	local := envelope.Inner{V: envelope.Version3, ID: protocol.NewID(), From: a.Address, To: a.Address, TS: time.Now().Unix(),
-		Kind: envelope.KindMessage, Sub: sub, Body: body, Ref: eref, Conv: ref.Conv, LID: lid, Fan: fan, Human: captured}
-	if len(copies) == 0 {
-		// The last person still owns their messages, even on one device.
-		// Keep a signed local copy in the usual control/history store. It is
-		// already stored here and must never be posted to the relay.
-		recipient, e := a.Self().Recipient()
-		if e != nil {
-			return ControlSent{}, e
-		}
-		local.Replica = true
-		env, e := envelope.Seal(local, a.id.Sign, recipient)
-		if e != nil {
-			return ControlSent{}, e
-		}
-		fence, e := groupControlEpochFence(a.store.db, *group, a.Address, a.Self().Fingerprint(), a.Address, a.Self().Fingerprint())
-		if sub == envelope.SubStatus { // fenced as every status copy is (and as the guard checks it)
-			adm, statusErr := groupMemberAdmission(a.store.db, *group, a.Address, a.Self().Fingerprint())
-			e = statusErr
-			if e == nil {
-				fence = adm.Hash()
-			}
-		}
-		if e != nil {
-			return ControlSent{}, e
-		}
-		copies = append(copies, outCopy{env: env, in: local, state: protocol.StateDelivered,
-			required: protocol.CapGroup, recipientFP: a.Self().Fingerprint(), groupAdmission: fence})
-	}
-	var guard func(*sql.Tx, string) error
-	if captured != nil {
-		guard = func(tx *sql.Tx, _ string) error {
-			current, _, e := a.capturedHumanEdit(tx, ref)
-			if e != nil {
-				return e
-			}
-			if humanJSON(current) != humanJSON(captured) {
-				return errors.New("captured edit audience changed during send")
-			}
-			for _, copy := range copies {
-				if e = humanAuthorization(tx, ref.Conv, captured, a.Address, a.Self().Fingerprint(), copy.env.To, copy.recipientFP); e != nil {
-					return e
-				}
-			}
-			return nil
-		}
-	} else if group != nil {
-		guard = func(tx *sql.Tx, _ string) error {
-			current, e := groupTurnPacketIn(tx, ref.Conv)
-			if e != nil {
-				return e
-			}
-			if current.State.Hash() != group.State.Hash() {
-				return ErrGroupContextPending
-			}
-			if _, e = controlMembers(tx, ref.Conv); e != nil {
-				return e
-			}
-			if sub == envelope.SubStatus {
-				if _, e := a.groupStatusScope(tx, ref, a.Address, a.Self().Fingerprint()); e != nil {
-					return e
-				}
-			}
-			for _, copy := range copies {
-				fence, e := groupControlEpochFence(tx, current, a.Address, a.Self().Fingerprint(), copy.env.To, copy.recipientFP)
-				if sub == envelope.SubStatus {
-					adm, statusErr := groupMemberAdmission(tx, current, copy.env.To, copy.recipientFP)
-					e = statusErr
-					if e == nil {
-						fence = adm.Hash()
-					}
-				}
-				if e != nil {
-					return e
-				}
-				if fence != copy.groupAdmission {
-					return ErrGroupContextPending
-				}
-			}
-			return nil
-		}
-	}
-	if err := a.store.addConvOutbox(copies, local, guard, ""); err != nil {
-		return ControlSent{}, err
-	}
-	if sub == envelope.SubRetraction {
-		if err := a.stopRetractedRequests(ref); err != nil {
-			return ControlSent{}, err
-		}
-	}
-	defer notifyDaemon(a.home)
-	if queuedSend(ctx) {
-		queued := a.queuedConv(ctx, copies, local.ID, lid)
-		sent.ID, sent.State, sent.Detail = queued.ID, queued.State, queued.Detail
-		if deferredActivity {
-			return sent, errNativeActivityDeferred
-		}
-		return sent, nil
-	}
-	sent.ID = copies[0].env.ID
-	for _, c := range copies {
-		if c.state == protocol.StateDelivered { // the local-only copy above
-			continue
-		}
-		state := c.state
-		res, err := a.deliver(ctx, c.env, nil)
-		switch {
-		case err == nil:
-			state = res.State
-			if rank(state) < rank(sent.State) {
-				sent.Detail = res.Detail
-			}
-		case retryable(err):
-			sent.Detail = err.Error()
-		default:
-			state, sent.Detail = stateFailed, err.Error()
-		}
-		if rank(state) < rank(sent.State) {
-			sent.State = state
-		}
-	}
-	if deferredActivity {
-		return sent, errNativeActivityDeferred
-	}
-	return sent, nil
+	return a.sendControlWithOptions(ctx, ref, sub, body, cap, controlSendOptions{})
 }
 
 // threadPeer is the other party of the device message ref names.
 func (a *Agent) threadPeer(ref ControlRef) (string, error) {
-	var peer string
-	var err error
-	if ref.Fingerprint == a.Self().Fingerprint() {
-		err = a.store.db.QueryRow(`SELECT recipient FROM outbox WHERE id = ? AND conv IS NULL AND ref_id IS NULL`, ref.ID).Scan(&peer)
-	} else {
-		err = a.store.db.QueryRow(`SELECT sender FROM inbox WHERE id = ? AND conv IS NULL AND ref_id IS NULL AND verified_by = ? AND local = 0`, ref.ID, ref.Fingerprint).Scan(&peer)
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNoMessage
-	}
-	return peer, err
+	return a.threadPeerIn(a.store.db, ref)
 }
 
 // addControlOutbox stores a sent device-thread control.
@@ -1081,6 +527,7 @@ func (a *Agent) admitControl(ctx context.Context, env envelope.Envelope, in enve
 	}
 	var group *GroupContext
 	var groupAdmission string
+	externalTargetRecipient := false
 	checkGroup := func(q dbq) error {
 		current, e := groupTurnPacketIn(q, in.Conv)
 		if e != nil {
@@ -1090,7 +537,10 @@ func (a *Agent) admitControl(ctx context.Context, env envelope.Envelope, in enve
 			return ErrGroupContextPending
 		}
 		if e = groupTurnCheck(q, current, a.Address, a.Self().Fingerprint()); e != nil {
-			return e
+			if !a.isTargetedExternalControlRecipient(q, in, current) {
+				return e
+			}
+			externalTargetRecipient = true
 		}
 		if e = groupTurnCheck(q, current, sender.Address, sender.Fingerprint()); e != nil {
 			return e
@@ -1125,11 +575,13 @@ func (a *Agent) admitControl(ctx context.Context, env envelope.Envelope, in enve
 			}
 			return hold(reasonInvalid, e.Error())
 		}
-		admission, e := groupMemberAdmission(a.store.db, packet, a.Address, a.Self().Fingerprint())
-		if e != nil {
-			return e
+		if !externalTargetRecipient {
+			admission, e := groupMemberAdmission(a.store.db, packet, a.Address, a.Self().Fingerprint())
+			if e != nil {
+				return e
+			}
+			groupAdmission = admission.Hash()
 		}
-		groupAdmission = admission.Hash()
 	} else {
 		if r, member := root.Member(sp.info.Person); !member {
 			return hold(reasonInvalid, "the sender is not a member of this conversation")
@@ -1164,7 +616,7 @@ func (a *Agent) admitControl(ctx context.Context, env envelope.Envelope, in enve
 	var forward []outCopy
 	if group == nil {
 		forward = a.forwardStale(me, in, sender.Fingerprint(), raw)
-	} else {
+	} else if !externalTargetRecipient {
 		forward = a.forwardStaleWithControlProof(me, in, sender.Fingerprint(), raw, &groupControlIngressProof{in: in, key: sender.Fingerprint(), admission: groupAdmission}, groupAdmission)
 	}
 	also := func(tx *sql.Tx) error {
@@ -1184,15 +636,21 @@ func (a *Agent) admitControl(ctx context.Context, env envelope.Envelope, in enve
 			if e != nil {
 				return e
 			}
-			admission, e := groupMemberAdmission(tx, current, a.Address, a.Self().Fingerprint())
-			if e != nil {
-				return e
-			}
-			if admission.Hash() != groupAdmission {
-				return ErrGroupContextPending
-			}
-			if _, e = tx.Exec(`UPDATE inbox SET group_admission=? WHERE id=?`, groupAdmission, in.ID); e != nil {
-				return e
+			if externalTargetRecipient {
+				if !a.isTargetedExternalControlRecipient(tx, in, current) {
+					return ErrGroupContextPending
+				}
+			} else {
+				admission, e := groupMemberAdmission(tx, current, a.Address, a.Self().Fingerprint())
+				if e != nil {
+					return e
+				}
+				if admission.Hash() != groupAdmission {
+					return ErrGroupContextPending
+				}
+				if _, e = tx.Exec(`UPDATE inbox SET group_admission=? WHERE id=?`, groupAdmission, in.ID); e != nil {
+					return e
+				}
 			}
 			for _, copy := range forward {
 				var item HistoryItem
@@ -1551,6 +1009,8 @@ func resolveControls(rows []controlRow, auth authority) map[ControlRef]Controls 
 		mine      map[string]bool
 		rev       int64
 		revID     string
+		fileRev   int64
+		fileRevID string
 		text      string
 		deleted   bool
 		edit      map[string]mark
@@ -1583,12 +1043,18 @@ func resolveControls(rows []controlRow, auth authority) map[ControlRef]Controls 
 				t.actors[who] = Reactor{Assistant: true, Host: c.author, AgentID: c.agentID, PID: c.pid}
 			}
 		case envelope.SubRevision:
-			var r envelope.Revision
-			if !mayAuthor || json.Unmarshal([]byte(c.body), &r) != nil {
+			if !mayAuthor {
+				continue
+			}
+			r, err := envelope.ParseRevision(c.body)
+			if err != nil {
 				continue
 			}
 			if r.Rev > t.rev || (r.Rev == t.rev && c.id > t.revID) {
 				t.rev, t.revID, t.text = r.Rev, c.id, r.Text
+			}
+			if r.Files != nil && (r.Rev > t.fileRev || (r.Rev == t.fileRev && c.id > t.fileRevID)) {
+				t.fileRev, t.fileRevID = r.Rev, c.id
 			}
 		case envelope.SubStatus:
 			var status envelope.Status
@@ -1639,6 +1105,7 @@ func resolveControls(rows []controlRow, auth authority) map[ControlRef]Controls 
 		}
 		if t.rev > 0 {
 			c.Edited, c.Revision, c.Text = true, t.rev, t.text
+			c.RevisionKey = t.revID + "/" + t.fileRevID
 			c.EditExecution = t.edit[t.revID].op
 		}
 		c.Deleted = t.deleted
@@ -1695,8 +1162,13 @@ func (a *Agent) decorateLegacy(peer string, msgs []ConversationMessage, extra ..
 	if len(extra) > 0 && len(extra[0]) > 0 {
 		evidence = append(slices.Clone(msgs), extra[0]...)
 	}
-	keys, _ := a.store.receivedKeys(msgs) // unreadable: left undecorated, as per row before (MEL-911)
-	a.applyLegacyRevisionFiles(msgs, rows, auth, selfFP, keys)
+	keys, err := a.store.receivedKeys(msgs)
+	if err != nil {
+		return err
+	}
+	if err := a.applyLegacyRevisionFiles(msgs, rows, auth, selfFP, keys); err != nil {
+		return err
+	}
 	for i := range msgs {
 		m := &msgs[i]
 		fp := m.FromKey
@@ -1873,36 +1345,7 @@ func (a *Agent) controlsOf(ref ControlRef) (Controls, error) {
 // or deletion only from the target's person, as the members m pinned now
 // say; me is this device's person. person is the member person of a key.
 func (a *Agent) convAuthority(conv string, m dmMembers, me personRow) (auth authority, person func(fp string) string) {
-	personOf := map[string]string{}
-	person = func(fp string) string {
-		if p, ok := personOf[fp]; ok {
-			return p
-		}
-		p := personOfKeyIn(a.store.db, m, fp)
-		personOf[fp] = p
-		return p
-	}
-	auth = func(c controlRow, target ControlRef) (who, label string, mine, mayReact, mayAuthor bool) {
-		if who, label, mine, ok := a.capturedHumanControlAuthor(conv, c, target, me); m.root.Kind == protocol.ConvKindGroup && ok {
-			return who, label, mine, false, true
-		}
-		if who, ok := assistantWho(c); ok { // admitted as the participation's own: never a person's mark
-			host := c.author
-			if p, e := a.participation(conv, c.pid); e == nil && p.Host.Label != "" {
-				host = p.Host.Label
-			}
-			return who, assistantLabel(host, c.agentID), false, true, false
-		}
-		who = person(c.authorFP)
-		if who == "" {
-			return "", "", false, false, false // no member's key: nothing
-		}
-		label = m.persons[who].info.Label
-		mine = who == me.info.Person
-		owner := person(target.Fingerprint)
-		return who, label, mine, true, owner != "" && owner == who
-	}
-	return auth, person
+	return a.convAuthorityIn(a.store.db, conv, m, me)
 }
 
 // decorateConv fills Controls and Can on the turns of conversation conv.

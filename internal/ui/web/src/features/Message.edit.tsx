@@ -22,6 +22,7 @@ function EditItemThumb({ m, item, stale }: { m: AnyMsg; item: EditDraftItem; sta
   const [src, setSrc] = useState<string>("");
   const isImg = item.kind === "new" ? (item.file.type.startsWith("image/") || imageExt.test(item.name)) : (item.openable !== false && imageExt.test(item.name));
   const rev = m.revision || 0;
+  const revKey = m.revision_key || "";
   const qRev = isThreadMsg(m) ? 0 : m.queued_send?.rev || 0;
   useEffect(() => {
     if (!isImg) { setSrc(""); return; }
@@ -40,7 +41,7 @@ function EditItemThumb({ m, item, stale }: { m: AnyMsg; item: EditDraftItem; sta
       setSrc(made);
     }).catch(() => {});
     return () => { alive = false; if (made) URL.revokeObjectURL(made); };
-  }, [api, isImg, stale, item.kind, item.kind === "new" ? item.file : item.keepIndex, m.id, m.dir, rev, qRev]);
+  }, [api, isImg, stale, item.kind, item.kind === "new" ? item.file : item.keepIndex, m.id, m.dir, rev, revKey, qRev]);
 
   if (src) return <img src={src} alt="" className="size-10 shrink-0 rounded-lg bg-sunken object-cover" />;
   return (

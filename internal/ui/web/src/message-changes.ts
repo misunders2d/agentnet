@@ -14,6 +14,7 @@ export interface MessageChange {
   error?: string;
   token?: number;
   baseRev?: number;
+  baseRevisionKey?: string;
   baseQueuedRev?: number;
   fromLocalSend?: boolean;
   ackFetchSeq?: number;
@@ -32,7 +33,7 @@ const messageFiles = (m: Message): T.FileView[] => ("files" in m && !("attachmen
 // revision, unedited text) normalize, so a change made while it was sending
 // still applies to the stored row.
 export const messageVersion = (m: Message) => JSON.stringify([
-  logicalID(m), m.dir, m.from, m.body, m.revision || 0, !!m.edited, m.edited ? m.text || "" : "", !!m.deleted,
+  logicalID(m), m.dir, m.from, m.body, m.revision || 0, m.revision_key || "", !!m.edited, m.edited ? m.text || "" : "", !!m.deleted,
   queuedRev(m),
   messageFiles(m).map((f) => [f.name, f.size]),
 ]);
@@ -55,13 +56,17 @@ export function changeConfirmed(m: Message, p: MessageChange): boolean {
     if (p.status !== "saved") return false;
     if (messageVersion(m) === p.original) return false;
     if (!expectedFilesMatch(m, p.optimisticFiles)) return false;
-    if (m.edited) return (m.text || "") === wantText && (m.revision || 0) > (p.baseRev ?? 0);
+    if (m.edited) {
+      if (p.baseRevisionKey && m.revision_key && m.revision_key === p.baseRevisionKey) return false;
+      return (m.text || "") === wantText && (m.revision || 0) > (p.baseRev ?? 0);
+    }
     const q = queuedRev(m), baseQ = p.baseQueuedRev ?? -1;
     const queuedAdvanced = baseQ >= 0 ? (q > baseQ || q === -1) : false;
     return (p.baseRev ?? 0) === 0 && (m.body || "") === wantText && queuedAdvanced;
   }
   if (!m.edited || (m.text || "") !== wantText) return false;
   if (p.baseRev !== undefined && m.revision !== undefined && (m.revision || 0) <= p.baseRev) return false;
+  if (p.baseRevisionKey && m.revision_key && m.revision_key === p.baseRevisionKey) return false;
   return true;
 }
 

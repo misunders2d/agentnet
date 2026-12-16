@@ -321,6 +321,8 @@ export async function runEditAttachmentsIDBCheck() {
     const dmA0 = (await alice.api("/api/dm?id=" + conv)).messages.find((m) => m.lid === sent1.lid);
     const dmB0 = (await bob.api("/api/dm?id=" + conv)).messages.find((m) => m.lid === sent1.lid);
     assert.ok(dmA0 && dmB0, "M1 delivered to alice and bob");
+    assert.equal(Object.hasOwn(dmA0, "revision_key"), false, "unedited M1 omits revision_key on sender");
+    assert.equal(Object.hasOwn(dmB0, "revision_key"), false, "unedited M1 omits revision_key on receiver");
     const ref1 = { id: sent1.lid, fingerprint: alice.fp };
     const fan = [
       { person: alice.me.person, roster: alice.me.hash },
@@ -328,7 +330,7 @@ export async function runEditAttachmentsIDBCheck() {
     ];
 
     await alice.api("/api/message/edit", {
-      conv, id: dmA0.id, dir: "out", text: "edited rev 1", base_rev: 0,
+      conv, id: dmA0.id, dir: "out", text: "edited rev 1", base_rev: 0, base_revision_key: "",
       files: [{ keep: 1 }, { file: staged("a.txt", editA) }, { file: staged("c.txt", addC) }],
     });
     await drain([alice, bob, phone], bob);
@@ -340,12 +342,15 @@ export async function runEditAttachmentsIDBCheck() {
 
     const outIdx1 = await queryControlRefIndex(alice.dbName, "outbox", [conv, ref1.id, ref1.fingerprint]);
     const inIdx1 = await queryControlRefIndex(bob.dbName, "inbox", [conv, ref1.id, ref1.fingerprint]);
-    assert.ok(outIdx1.some((r) => r.sub === wire.SubRevision && JSON.parse(r.body).rev === 1), "reopened alice outbox control_ref index holds rev 1");
+    const rev1Out = outIdx1.find((r) => r.sub === wire.SubRevision && JSON.parse(r.body).rev === 1);
+    assert.ok(rev1Out, "reopened alice outbox control_ref index holds rev 1");
     assert.ok(inIdx1.some((r) => r.sub === wire.SubRevision && JSON.parse(r.body).rev === 1), "reopened bob inbox control_ref index holds rev 1");
+    const expectedRK1 = rev1Out.lid + "/" + rev1Out.lid;
 
     for (const [who, eng, msg, dir] of [["alice", alice, dmA0, "out"], ["bob", bob, dmB0, "in"]]) {
       const m = (await eng.api("/api/dm?id=" + conv)).messages.find((x) => x.lid === sent1.lid);
       assert.equal(m.revision, 1, who + " reopened rev 1");
+      assert.equal(m.revision_key, expectedRK1, who + " reopened rev 1 emits exact revision_key");
       assert.equal(m.text, "edited rev 1", who + " reopened text");
       assert.deepEqual(m.attachments.map((a) => a.name), ["b.txt", "a.txt", "c.txt"], who + " reopened attachment order");
       assert.equal(dec.decode((await eng.api(`/api/file?id=${msg.id}&i=0&dir=${dir}`)).bytes), origB, who + " reopened kept b.txt");
@@ -353,6 +358,17 @@ export async function runEditAttachmentsIDBCheck() {
       assert.equal(dec.decode((await eng.api(`/api/file?id=${msg.id}&i=2&dir=${dir}`)).bytes), addC, who + " reopened added c.txt");
       await assert.rejects(() => eng.api(`/api/file?id=${msg.id}&i=3&dir=${dir}`), /no such file/);
     }
+
+    // Mismatched base_revision_key with matching base_rev: 1 fails with zero IDB mutations.
+    const snapBeforeBadKey = await snapshotDB(alice.dbName);
+    await assert.rejects(
+      () => alice.api("/api/message/edit", {
+        conv, id: dmA0.id, dir: "out", text: "stale key on rev 1", base_rev: 1, base_revision_key: "0".repeat(32) + "/" + "0".repeat(32),
+      }),
+      /edited elsewhere/,
+      "mismatched base_revision_key rejects on real IDB",
+    );
+    assert.equal(await snapshotDB(alice.dbName), snapBeforeBadKey, "mismatched base_revision_key leaves real IDB unchanged");
 
     // Helper: inject a competing change right before commitControls' atomic IDB store.write,
     // then prove rejection creates zero writes across all IDB stores, zero kept/ file leakage,
@@ -661,6 +677,8 @@ export async function runEditAttachmentsIDBCheck() {
       },
     });
     await assert.rejects(() => alice.api(`/api/file?id=${devID}&i=0&dir=out`), /no such file/, "competing direct tie-winner empty files preserved");
+    const devThreadAfter = (await alice.api("/api/thread?id=" + devID)).messages.find((m) => m.id === devID);
+    assert.equal(devThreadAfter.revision_key, "f".repeat(32) + "/" + "f".repeat(32), "reopened device-thread tie winner updates revision_key");
 
     // Final reopen verification: both deleted DM messages stay deleted, zero rejected kept/ files exist.
     aliceTab3.store.close();

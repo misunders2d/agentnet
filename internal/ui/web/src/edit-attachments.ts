@@ -23,6 +23,7 @@ export interface HiddenEditFile {
 
 export interface EditSubmission {
   baseRev: number;
+  baseRevisionKey?: string;
   baseVersion?: string;
   baseText?: string;
   filesChanged: boolean;
@@ -92,7 +93,7 @@ const fileIdentity = (f: Blob): number => {
 
 export function editChangeSignature(control: T.ControlAction, edit?: EditSubmission): string {
   if (!needsExplicitEditFiles(control.text, edit) || !edit) {
-    return JSON.stringify([control.text || "", edit?.baseRev ?? null, edit?.baseVersion ?? ""]);
+    return JSON.stringify([control.text || "", edit?.baseRev ?? null, edit?.baseRevisionKey ?? "", edit?.baseVersion ?? ""]);
   }
   const parts = edit.items.map((it) =>
     it.kind === "keep"
@@ -100,7 +101,7 @@ export function editChangeSignature(control: T.ControlAction, edit?: EditSubmiss
       : "n:" + fileIdentity(it.file) + ":" + it.name + ":" + it.size + ":" + it.file.lastModified
   );
   const hidden = edit.hiddenKept.map((h) => h.index);
-  return JSON.stringify([control.text || "", edit.baseRev, edit.baseVersion || "", parts, hidden]);
+  return JSON.stringify([control.text || "", edit.baseRev, edit.baseRevisionKey || "", edit.baseVersion || "", parts, hidden]);
 }
 
 export interface OptimisticEditFiles {
@@ -156,8 +157,11 @@ export async function sendEditWithAttachments(
   isActive?: () => boolean,
 ): Promise<{ note: string }> {
   if (isActive && !isActive()) throw Error("stale or disconnected workspace");
+  const baseFields = edit
+    ? { base_rev: edit.baseRev, ...(edit.baseRevisionKey ? { base_revision_key: edit.baseRevisionKey } : {}) }
+    : undefined;
   if (!needsExplicitEditFiles(control.text, edit) || !edit) {
-    return calls.edit(edit ? { ...control, base_rev: edit.baseRev } : control);
+    return calls.edit(baseFields ? { ...control, ...baseFields } : control);
   }
   const stagedIds: string[] = [];
   try {
@@ -179,7 +183,7 @@ export async function sendEditWithAttachments(
       const yt = youtubePreviewID(h.name);
       if (yt && links?.has(yt)) slots.push({ keep: h.index });
     }
-    return await calls.edit({ ...control, files: slots, base_rev: edit.baseRev });
+    return await calls.edit({ ...control, files: slots, ...baseFields });
   } catch (err) {
     if (stagedIds.length) void calls.discard(stagedIds).catch(() => {});
     throw err;

@@ -268,6 +268,7 @@ const changeRef = (m: AnyMsg, ctx: Ctx) => m._change?.control || controlRef(m, c
 
 interface EditBase {
   rev: number;
+  revisionKey?: string;
   version: string;
   text: string;
   draftKey: string;
@@ -279,6 +280,7 @@ const makeEditBase = (m: AnyMsg, ctx: Ctx, rebasedFromFailed = false): EditBase 
   const version = messageVersion(m);
   return {
     rev: m.revision || 0,
+    ...(m.revision_key ? { revisionKey: m.revision_key } : {}),
     version,
     text: shownText(m),
     draftKey: editDraftKeyFor(m, ctx, version),
@@ -427,6 +429,7 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
     const confirmedFiles = captureRetainedEditFiles(store, base.draftKey);
     const submission: EditSubmission = {
       baseRev: base.rev,
+      ...(base.revisionKey ? { baseRevisionKey: base.revisionKey } : {}),
       baseVersion: base.version,
       baseText: base.text,
       filesChanged,

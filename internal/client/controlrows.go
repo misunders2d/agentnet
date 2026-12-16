@@ -10,6 +10,15 @@ import (
 // targets, when not nil, narrows them to controls of those target ids (a
 // target's whole set of controls, so each resolves exactly as room-wide).
 func (s *store) convControls(conv, self, selfFP string, targets ...[]string) ([]controlRow, error) {
+	controls, err := convControlsQuery(s.db, conv, self, selfFP, targets...)
+	if err != nil || len(targets) > 0 && targets[0] != nil {
+		return controls, err // a prompt's candidates: edit statuses are display only
+	}
+	return s.projectLocalEditStatuses(controls, conv, "")
+}
+
+// convControlsQuery loads the controls of conversation conv from q.
+func convControlsQuery(q dbq, conv, self, selfFP string, targets ...[]string) ([]controlRow, error) {
 	in, out, args := convControlsIn, convControlsOut, []any{conv, self, selfFP, conv}
 	if len(targets) > 0 && targets[0] != nil {
 		// inbox_ref and outbox_ref, never the conversation index.
@@ -17,15 +26,11 @@ func (s *store) convControls(conv, self, selfFP string, targets ...[]string) ([]
 		in, out = `+conv = ? AND ref_id IN (SELECT value FROM json_each(?))`, `+o.conv = ? AND o.ref_id IN (SELECT value FROM json_each(?))`
 		args = []any{conv, string(ids), self, selfFP, conv, string(ids)}
 	}
-	rows, err := s.db.Query(convControlsSQL(in, out), args...)
+	rows, err := q.Query(convControlsSQL(in, out), args...)
 	if err != nil {
 		return nil, err
 	}
-	controls, err := scanControls(rows)
-	if err != nil || len(targets) > 0 && targets[0] != nil {
-		return controls, err // a prompt's candidates: edit statuses are display only
-	}
-	return s.projectLocalEditStatuses(controls, conv, "")
+	return scanControls(rows)
 }
 
 // convControlsSQL selects the controls matching in (inbox) and out (outbox).

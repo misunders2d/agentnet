@@ -56,6 +56,10 @@ const m4Id = '4'.repeat(32);
 const m5Id = '5'.repeat(32);
 const m6Id = '6'.repeat(32);
 const m7Id = '7'.repeat(32);
+const m8Id = '8'.repeat(32);
+const m9Id = '9'.repeat(32);
+const rkTieA = '1'.repeat(32) + '/' + '1'.repeat(32);
+const rkTieB = 'f'.repeat(32) + '/' + 'f'.repeat(32);
 const filePayloads = new Map([
   [m1Id + ':0', pngBytes],
   [m1Id + ':1', new TextEncoder().encode('hello notes')],
@@ -68,6 +72,9 @@ const filePayloads = new Map([
   [m6Id + ':0', pngBytes],
   [m7Id + ':0', pngBytes],
   [m7Id + ':1', new TextEncoder().encode('kept-doc')],
+  [m8Id + ':0', pngBytes],
+  [m8Id + ':1', new TextEncoder().encode('versionA')],
+  [m9Id + ':0', pngBytes],
 ]);
 const stagedStore = new Map();
 let stageSeq = 0;
@@ -138,6 +145,23 @@ const view = {
         { index: 1, name: 'kept-doc.txt', size: 8, openable: true },
       ],
     },
+    {
+      id: m8Id, lid: m8Id, dir: 'out', from: 'self/laptop', kind: 'message',
+      body: 'Tie original', edited: true, text: 'Same caption', at: '2026-12-16T10:07:00Z', revision: 1, revision_key: rkTieA,
+      can: ['edit', 'delete', 'react'], reactions: [],
+      attachments: [
+        { index: 0, name: 'same.png', size: pngBytes.length, openable: true },
+        { index: 1, name: 'doc.txt', size: 8, openable: true },
+      ],
+    },
+    {
+      id: m9Id, lid: m9Id, dir: 'out', from: 'self/laptop', kind: 'message',
+      body: 'Older host original', edited: true, text: 'Older host rev 1', at: '2026-12-16T10:08:00Z', revision: 1,
+      can: ['edit', 'delete', 'react'], reactions: [],
+      attachments: [
+        { index: 0, name: 'legacy.png', size: pngBytes.length, openable: true },
+      ],
+    },
   ],
 };
 
@@ -149,13 +173,17 @@ f.releaseDm = () => {
   const w = f.dmWaiters.splice(0);
   for (const r of w) r();
 };
-f.pushRemoteEdit = async (mid, { text, attachments, payloads, revision }) => {
+f.pushRemoteEdit = async (mid, { text, attachments, payloads, revision, revision_key }) => {
   const m = view.messages.find(x => x.id === mid);
   if (!m) throw Error('missing ' + mid);
   m.edited = true;
   if (text) m.text = text;
   else delete m.text;
   m.revision = revision ?? ((m.revision || 0) + 1);
+  if (revision_key !== undefined) {
+    if (revision_key) m.revision_key = revision_key;
+    else delete m.revision_key;
+  }
   if (attachments) m.attachments = attachments;
   if (payloads) payloads.forEach((b, i) => filePayloads.set(mid + ':' + i, Uint8Array.from(b)));
   view.seq++;
@@ -221,11 +249,19 @@ f.finish = (index, fail = false) => {
       m.body = w.b.text || '';
       m.queued_send = { ...m.queued_send, rev: m.queued_send.rev + 1 };
     } else {
+      if (w.b.base_revision_key !== undefined && w.b.base_revision_key !== (m.revision_key || '')) {
+        w.reject(Error('This message was edited elsewhere: review the latest version and edit again.'));
+        return;
+      }
       m.edited = true;
       // Go client.Controls.Text uses json:"text,omitempty", omitting "text" when empty while body stays original.
       if (w.b.text) m.text = w.b.text;
       else delete m.text;
       m.revision = (m.revision || 0) + 1;
+      if (m.revision_key) {
+        const nextId = String(m.revision).padStart(32, 'a');
+        m.revision_key = nextId + '/' + (Array.isArray(w.b.files) ? nextId : (m.revision_key.split('/')[1] || ''));
+      }
     }
   }
   view.seq++;
@@ -300,6 +336,9 @@ async function runScenario(browser, skinName, bundle, viewport) {
     const m5 = "5".repeat(32);
     const m6 = "6".repeat(32);
     const m7 = "7".repeat(32);
+    const m8 = "8".repeat(32);
+    const m9 = "9".repeat(32);
+    const rkTieB = "f".repeat(32) + "/" + "f".repeat(32);
 
     // 1. Open edit on m1, verify existing attachments & no overflow, remove one and Cancel.
     const row1 = await openEditFor(page, m1, mobile);
@@ -582,6 +621,101 @@ async function runScenario(browser, skinName, bundle, viewport) {
     await openEditFor(page, m7, mobile);
     assert.equal(await row7.getByLabel("New text").inputValue(), "", "reopened EditBox on cleared YouTube caption stays empty");
     await row7.getByRole("button", { name: "Cancel" }).click();
+
+    // 11. Same counter (revision: 1), same text, same filename and same size, different bytes & revision_key:
+    //     invalidates cached image preview, invalidates open text preview, and marks open EditBox stale
+    //     while preserving draft and submitting the updated base_revision_key after Reload latest.
+    const row8 = page.locator(`[data-mid="${m8}"]`);
+    await row8.scrollIntoViewIfNeeded();
+    const img8 = row8.locator('img[alt="same.png"]');
+    await img8.waitFor({ state: "visible" });
+    await page.waitForFunction((id) => {
+      const img = document.querySelector(`[data-mid="${id}"] img[alt="same.png"]`);
+      return !!img && img.complete && img.naturalWidth === 1;
+    }, m8);
+    const sampleImgPixel = async () => page.evaluate((id) => {
+      const img = document.querySelector(`[data-mid="${id}"] img[alt="same.png"]`);
+      const c = document.createElement("canvas");
+      c.width = 1; c.height = 1;
+      const g = c.getContext("2d");
+      g.drawImage(img, 0, 0);
+      return Array.from(g.getImageData(0, 0, 1, 1).data);
+    }, m8);
+    const pixelBefore = await sampleImgPixel();
+    assert.ok(pixelBefore[1] > 200 && pixelBefore[0] < 50, "initial same.png renders PNG_A (green) bytes: " + JSON.stringify(pixelBefore));
+
+    // Open text preview for doc.txt -> shows "versionA".
+    await row8.getByRole("button", { name: "Preview doc.txt" }).click();
+    await page.getByText("versionA").waitFor({ state: "visible" });
+
+    // Authoritative refresh: EXACT same revision (1), text ("Same caption"), filenames (same.png, doc.txt),
+    // and sizes (68, 8) — ONLY revision_key and underlying file bytes change!
+    const readsBeforeTie = await page.evaluate((id) => window.fixture.fileReads.filter(r => r.id === id).length, m8);
+    await page.evaluate(({ id, pngArr, rk }) => window.fixture.pushRemoteEdit(id, {
+      text: "Same caption",
+      revision: 1,
+      revision_key: rk,
+      payloads: [pngArr, Array.from(new TextEncoder().encode("versionB"))],
+    }), { id: m8, pngArr: Array.from(PNG_B), rk: rkTieB });
+
+    // Stale open text preview ("versionA") is invalidated/closed; reopening shows fresh "versionB".
+    await page.getByText("versionA").waitFor({ state: "detached" });
+    await row8.getByRole("button", { name: "Preview doc.txt" }).click();
+    await page.getByText("versionB").waitFor({ state: "visible" });
+    await page.keyboard.press("Escape");
+    await page.getByText("versionB").waitFor({ state: "detached" });
+
+    // Cached image thumbnail refetched fresh PNG_B (red) bytes!
+    await page.waitForFunction(({ id, prev }) => {
+      const img = document.querySelector(`[data-mid="${id}"] img[alt="same.png"]`);
+      if (!img || !img.complete || img.naturalWidth !== 1) return false;
+      const c = document.createElement("canvas");
+      c.width = 1; c.height = 1;
+      const g = c.getContext("2d");
+      g.drawImage(img, 0, 0);
+      const px = Array.from(g.getImageData(0, 0, 1, 1).data);
+      return px[0] > 200 && px[1] < 50 && window.fixture.fileReads.filter(r => r.id === id).length > prev;
+    }, { id: m8, prev: readsBeforeTie });
+    const pixelAfter = await sampleImgPixel();
+    assert.ok(pixelAfter[0] > 200 && pixelAfter[1] < 50, "refreshed same.png renders PNG_B (red) bytes: " + JSON.stringify(pixelAfter));
+
+    // Open EditBox on m8 (rev 1, rkTieB), type draft + add file, then push another same-counter tie rkTieC!
+    const rkTieC = "f".repeat(32) + "/" + "e".repeat(32);
+    await openEditFor(page, m8, mobile);
+    await row8.getByLabel("New text").fill("Draft kept across tie");
+    await row8.locator("[data-edit-add-input]").setInputFiles({ name: "draft-extra.txt", mimeType: "text/plain", buffer: Buffer.from("extra") });
+    await page.evaluate(({ id, pngArr, rk }) => window.fixture.pushRemoteEdit(id, {
+      text: "Same caption",
+      revision: 1,
+      revision_key: rk,
+      payloads: [pngArr, Array.from(new TextEncoder().encode("versionC"))],
+    }), { id: m8, pngArr: Array.from(PNG_A), rk: rkTieC });
+    await row8.locator("[data-edit-stale-base]").waitFor({ state: "visible" });
+    assert.equal(await row8.getByRole("button", { name: "Save" }).isDisabled(), true, "same-counter tie revision_key change disables Save");
+    await row8.getByLabel("New text").press("Enter");
+    assert.equal(await page.evaluate(() => window.fixture.writes.length), 12, "Enter on stale revision_key sends no write");
+    await row8.locator("[data-edit-reload-latest]").click();
+    await row8.locator("[data-edit-stale-base]").waitFor({ state: "detached" });
+    assert.equal(await row8.getByLabel("New text").inputValue(), "Draft kept across tie", "Reload latest preserves typed draft across same-counter tie");
+    assert.ok((await row8.locator("[data-edit-attachments]").textContent()).includes("draft-extra.txt"), "Reload latest preserves added file across same-counter tie");
+    await row8.getByRole("button", { name: "Save" }).click();
+    await page.waitForFunction(() => window.fixture.writes.length === 13);
+    const write12 = await page.evaluate(() => window.fixture.writes[12].b);
+    assert.equal(write12.base_rev, 1);
+    assert.equal(write12.base_revision_key, rkTieC, "Save after Reload latest submits updated base_revision_key");
+    await page.evaluate(() => window.fixture.finish(12, false));
+    await row8.locator("[data-message-change]").waitFor({ state: "detached" });
+
+    // 12. Older host compatibility (m9 has revision: 1 without revision_key): omits base_revision_key and saves cleanly.
+    const row9 = await openEditFor(page, m9, mobile);
+    await row9.getByLabel("New text").fill("Older host rev 2");
+    await row9.getByRole("button", { name: "Save" }).click();
+    await page.waitForFunction(() => window.fixture.writes.length === 14);
+    const write13 = await page.evaluate(() => window.fixture.writes[13].b);
+    assert.equal(write13.base_rev, 1);
+    assert.equal(Object.hasOwn(write13, "base_revision_key"), false, "older host without revision_key omits base_revision_key");
+    await page.evaluate(() => window.fixture.finish(13, false));
+    await row9.locator("[data-message-change]").waitFor({ state: "detached" });
 
     assert.deepEqual(errors, [], `${skinName} ${viewport.width}: page errors`);
     return { skin: skinName, viewport: `${viewport.width}x${viewport.height}`, feedbackMs, clearFeedbackMs };

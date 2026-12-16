@@ -14,8 +14,6 @@ import (
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
-	"github.com/misunders2d/agentnet/internal/identity"
-	"github.com/misunders2d/agentnet/internal/lockfile"
 	"github.com/misunders2d/agentnet/internal/protocol"
 	"github.com/misunders2d/agentnet/internal/secfile"
 )
@@ -27,6 +25,21 @@ const revisionFilesSchema = `
 ALTER TABLE outbox ADD COLUMN revision_files_cap INTEGER NOT NULL DEFAULT 0;
 `
 
+// ErrStaleRevision refuses an edit whose observed baseline revision, winner,
+// kept attachment sources, or queued-send revision changed before commit.
+var ErrStaleRevision = errors.New("this message was edited elsewhere: review the latest version and edit again")
+
+// errUnverifiableRevisionIdentity fails closed when a message's sender identity
+// cannot be verified while stored revisions may have modified or removed its files.
+var errUnverifiableRevisionIdentity = errors.New("message sender identity cannot be verified against stored revisions")
+
+// Test hooks run right before the write transaction commits an edit, after
+// staging/hashing/spooling, so tests can inject concurrent mutations.
+var (
+	beforeRevisionCommit   = func() {}
+	beforeQueuedEditCommit = func() {}
+)
+
 // ReviseFileSpec describes one slot in an edited message's ordered attachment
 // list (MEL-913): either Keep (an index into the message's current visible
 // attachments) or New (a newly staged file to attach). Exactly one is set.
@@ -35,30 +48,117 @@ type ReviseFileSpec struct {
 	New  *OutgoingFile
 }
 
+type keptSourceBinding struct {
+	index      int
+	name       string
+	size       int64
+	sha256     string
+	sourceID   string
+	sourceSent bool
+}
+
+type revisionSnapshot struct {
+	origID       string
+	origSent     bool
+	rev          int64
+	winnerID     string
+	filesEdited  bool
+	fileRev      int64
+	fileWinnerID string
+	files        []FileInfo
+	nextRev      int64
+}
+
+func refErasedIn(q dbq, ref ControlRef) (bool, error) {
+	if ref.ID == "" || ref.Fingerprint == "" {
+		return false, nil
+	}
+	var erased bool
+	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM conv_erased WHERE conv = ? AND key = ? AND lid = ?)`,
+		ref.Conv, ref.Fingerprint, ref.ID).Scan(&erased)
+	return erased, err
+}
+
+func (a *Agent) readRevisionSnapshot(ref ControlRef) (revisionSnapshot, error) {
+	tx, err := a.store.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return revisionSnapshot{}, err
+	}
+	defer tx.Rollback()
+	if err := a.mayAuthorIn(tx, ref); err != nil {
+		return revisionSnapshot{}, err
+	}
+	erased, err := refErasedIn(tx, ref)
+	if err != nil {
+		return revisionSnapshot{}, err
+	}
+	if erased {
+		return revisionSnapshot{}, ErrNoMessage
+	}
+	deleted, err := retractedRefChecked(tx, ref.Conv, ref.ID, ref.Fingerprint)
+	if err != nil {
+		return revisionSnapshot{}, err
+	}
+	if deleted {
+		return revisionSnapshot{}, errors.New("that message was deleted: it cannot be edited")
+	}
+	snap, err := a.currentRevisionStateIn(tx, ref)
+	if err != nil {
+		return revisionSnapshot{}, err
+	}
+	nextRev, err := nextCounterIn(tx, ref, envelope.SubRevision, "")
+	if err != nil {
+		return revisionSnapshot{}, err
+	}
+	if nextRev <= snap.rev {
+		nextRev = snap.rev + 1
+	}
+	snap.nextRev = nextRev
+	return snap, nil
+}
+
 // ReviseWithFiles replaces the shown text and, when files is non-nil, the
 // shown attachments of a message this device's person sent (MEL-913).
 // When baseRev is non-nil and does not match the message's current revision,
-// the edit is refused so stale editors never overwrite a concurrent edit.
-func (a *Agent) ReviseWithFiles(ctx context.Context, ref ControlRef, text string, files *[]ReviseFileSpec, baseRev *int64) (ControlSent, error) {
+// or when an optional baseRevisionKey is provided and does not match the
+// current revision key, or if the revision counter, same-counter winner, kept
+// sources, deletion state, or authorship change before the write transaction
+// commits, the edit fails safely with no outbox row or fanout.
+func (a *Agent) ReviseWithFiles(ctx context.Context, ref ControlRef, text string, files *[]ReviseFileSpec, baseRev *int64, baseRevisionKey ...*string) (ControlSent, error) {
 	if len(text) > envelope.MaxRevisionBytes {
 		return ControlSent{}, fmt.Errorf("an edit is at most %d bytes of text", envelope.MaxRevisionBytes)
 	}
-	if err := a.mayAuthor(ref); err != nil {
-		return ControlSent{}, err
+	var baseKey *string
+	if len(baseRevisionKey) > 0 {
+		baseKey = baseRevisionKey[0]
 	}
-	if a.deleted(ref) {
-		return ControlSent{}, errors.New("that message was deleted: it cannot be edited")
+	if baseKey != nil && *baseKey != "" {
+		winID, fileWinID, ok := strings.Cut(*baseKey, "/")
+		if !ok || !protocol.ValidID(winID) || (fileWinID != "" && !protocol.ValidID(fileWinID)) {
+			return ControlSent{}, errors.New("base_revision_key must be a valid revision key")
+		}
 	}
-	curRev, curFiles, curFilesEdited, err := a.currentRevisionState(ref)
+	snap, err := a.readRevisionSnapshot(ref)
 	if err != nil {
 		return ControlSent{}, err
 	}
-	if baseRev != nil && *baseRev != curRev {
-		return ControlSent{}, errors.New("this message was edited elsewhere: review the latest version and edit again")
+	if baseRev != nil && *baseRev != snap.rev {
+		return ControlSent{}, ErrStaleRevision
+	}
+	if baseKey != nil {
+		snapKey := ""
+		if snap.rev > 0 {
+			snapKey = snap.winnerID + "/" + snap.fileWinnerID
+		}
+		if *baseKey != snapKey {
+			return ControlSent{}, ErrStaleRevision
+		}
 	}
 
 	var revFiles *[]envelope.RevisionFile
 	var outgoing []OutgoingFile
+	var keptBindings []keptSourceBinding
+	carryAll := false
 	seenNew := map[string]bool{}
 	if files != nil {
 		if len(*files) > envelope.MaxAttachments {
@@ -74,10 +174,13 @@ func (a *Agent) ReviseWithFiles(ctx context.Context, ref ControlRef, text string
 				return ControlSent{}, errors.New("each edited file slot names either an existing file or a new file")
 			case spec.Keep != nil:
 				idx := *spec.Keep
-				if idx < 0 || idx >= len(curFiles) {
+				if idx < 0 || idx >= len(snap.files) {
 					return ControlSent{}, errors.New("an edited file no longer matches the current message; review and try again")
 				}
-				f := curFiles[idx]
+				f := snap.files[idx]
+				keptBindings = append(keptBindings, keptSourceBinding{
+					index: idx, name: f.Name, size: f.Size, sha256: f.SHA256, sourceID: f.sourceID, sourceSent: f.sourceSent,
+				})
 				list = append(list, envelope.RevisionFile{Name: f.Name, Size: f.Size, SHA256: f.SHA256})
 			default:
 				f := *spec.New
@@ -116,13 +219,17 @@ func (a *Agent) ReviseWithFiles(ctx context.Context, ref ControlRef, text string
 			}
 		}
 		revFiles = &list
-	} else if curFilesEdited {
+	} else if snap.filesEdited {
 		// Preserve prior attachment edits when a text-only edit follows one.
-		if len(curFiles) == 0 && envelope.Blank(text) {
+		if len(snap.files) == 0 && envelope.Blank(text) {
 			return ControlSent{}, fmt.Errorf("an edit is 1 to %d bytes of text", envelope.MaxRevisionBytes)
 		}
-		list := make([]envelope.RevisionFile, 0, len(curFiles))
-		for _, f := range curFiles {
+		carryAll = true
+		list := make([]envelope.RevisionFile, 0, len(snap.files))
+		for idx, f := range snap.files {
+			keptBindings = append(keptBindings, keptSourceBinding{
+				index: idx, name: f.Name, size: f.Size, sha256: f.SHA256, sourceID: f.sourceID, sourceSent: f.sourceSent,
+			})
 			list = append(list, envelope.RevisionFile{Name: f.Name, Size: f.Size, SHA256: f.SHA256})
 		}
 		revFiles = &list
@@ -130,344 +237,75 @@ func (a *Agent) ReviseWithFiles(ctx context.Context, ref ControlRef, text string
 		return ControlSent{}, fmt.Errorf("an edit is 1 to %d bytes of text", envelope.MaxRevisionBytes)
 	}
 
-	rev, err := a.store.nextCounter(ref, envelope.SubRevision, "")
+	// Bind the exact snapshot's nextRev (never re-read nextCounter after staging,
+	// which could observe a concurrent newer revision and silently overwrite it).
+	body, err := json.Marshal(envelope.Revision{Rev: snap.nextRev, Text: text, Files: revFiles})
 	if err != nil {
 		return ControlSent{}, err
 	}
-	body, err := json.Marshal(envelope.Revision{Rev: rev, Text: text, Files: revFiles})
-	if err != nil {
-		return ControlSent{}, err
-	}
-	if revFiles == nil {
-		return a.sendControl(ctx, ref, envelope.SubRevision, string(body))
-	}
-	return a.sendControlWithFiles(ctx, ref, envelope.SubRevision, string(body), outgoing)
-}
 
-// sendControlWithFiles sends a file-aware SubRevision (MEL-913), encrypting
-// any new files per recipient device and gating delivery on CapControlV2.
-func (a *Agent) sendControlWithFiles(ctx context.Context, ref ControlRef, sub, body string, files []OutgoingFile) (ControlSent, error) {
-	var captured *envelope.HumanTurn
-	var e error
-	captured, _, e = a.capturedHumanEdit(a.store.db, ref)
-	if e != nil {
-		return ControlSent{}, e
-	}
-	controlKey := func(ctx context.Context, address string) (identity.Public, error) {
-		key, pending, found, err := a.store.peer(address)
-		if err != nil {
-			return identity.Public{}, err
+	reviseGuard := func(tx *sql.Tx) error {
+		if err := a.mayAuthorIn(tx, ref); err != nil {
+			return err
 		}
-		if !found {
-			key, err = a.sendKey(ctx, address)
-			if err != nil {
-				return identity.Public{}, err
-			}
-		}
-		if pending != nil {
-			return identity.Public{}, &KeyChangedError{address, key.Fingerprint(), pending.Fingerprint()}
-		}
-		return key, currentDeliveryRecipient(a.store.db, address, key.Fingerprint())
-	}
-	eref := &envelope.Ref{ID: ref.ID, Fingerprint: ref.Fingerprint}
-	if ref.Conv == "" {
-		peer, err := a.threadPeer(ref)
-		if err != nil {
-			return ControlSent{}, err
-		}
-		key, err := controlKey(ctx, peer)
-		if err != nil {
-			return ControlSent{}, err
-		}
-		recipient, err := key.Recipient()
-		if err != nil {
-			return ControlSent{}, err
-		}
-		copyItem := outCopy{
-			in: envelope.Inner{V: envelope.Version3, ID: protocol.NewID(), From: a.Address, To: peer, TS: time.Now().Unix(),
-				Kind: envelope.KindMessage, Sub: sub, Body: body, Ref: eref},
-			state:            stateQueued,
-			required:         protocol.CapControlV2,
-			recipientFP:      key.Fingerprint(),
-			revisionFilesCap: true,
-		}
-		copies := []outCopy{copyItem}
-		seals := []sealing{{recipient: recipient}}
-		if err := a.spoolControlCopies(copies, seals, files, func() error {
-			return a.store.addConvOutbox(copies, envelope.Inner{}, nil, "")
-		}); err != nil {
-			return ControlSent{}, err
-		}
-		defer notifyDaemon(a.home)
-		a.convWork.due(convHistory)
-		a.kickNow()
-		if queuedSend(ctx) {
-			queued := a.queuedConv(ctx, copies, copies[0].env.ID, copies[0].env.ID)
-			return ControlSent{ID: queued.ID, State: queued.State, Detail: queued.Detail}, nil
-		}
-		res, err := a.deliver(ctx, copies[0].env, nil)
-		return ControlSent{ID: copies[0].env.ID, State: res.State, Detail: res.Detail}, err
-	}
-
-	root, _, found, err := a.store.conversation(ref.Conv)
-	if err != nil {
-		return ControlSent{}, err
-	}
-	if !found {
-		return ControlSent{}, fmt.Errorf("no conversation %s here", ref.Conv)
-	}
-	var devices []identity.Public
-	own := map[string]bool{}
-	var fan []envelope.Fan
-	var group *GroupContext
-	peerRequired := true
-	if root.Kind == protocol.ConvKindGroup {
-		packet, e := groupTurnPacketIn(a.store.db, ref.Conv)
-		if e != nil {
-			return ControlSent{}, e
-		}
-		members, e := controlMembers(a.store.db, ref.Conv)
-		if e != nil {
-			return ControlSent{}, e
-		}
-		if captured == nil && !members.device(a.Address, a.Self().Fingerprint()) {
-			return ControlSent{}, errors.New("group: control sender is not a current member")
-		}
-		me, _, e := a.store.selfPerson(a.Address)
-		if e != nil {
-			return ControlSent{}, e
-		}
-		fan = []envelope.Fan{{Person: me.roster.Person, Roster: me.roster.Hash()}}
-		peerRequired = len(members.persons) > 1
-		for _, person := range members.persons {
-			for _, d := range person.roster.Devices {
-				if d.Address != a.Address {
-					devices = append(devices, d)
-					own[d.Address] = person.roster.Person == me.roster.Person
-				}
-			}
-		}
-		if captured != nil {
-			hosts, e := a.humanHostDevices(captured)
-			if e != nil {
-				return ControlSent{}, e
-			}
-			seen := map[string]bool{}
-			for _, d := range devices {
-				seen[d.Address] = true
-			}
-			for _, d := range hosts {
-				if !seen[d.Address] {
-					devices = append(devices, d)
-					seen[d.Address] = true
-				}
-			}
-			peerRequired = len(devices) > 0
-		}
-		group = &packet
-	} else {
-		me, ok, err := a.store.selfPerson(a.Address)
-		if err != nil {
-			return ControlSent{}, err
-		}
-		if r, member := root.Member(me.info.Person); !ok || !member || !a.store.inChain(me.info.Person, r) {
-			return ControlSent{}, errors.New("this installation does not speak for a member of that conversation")
-		}
-		var peerID string
-		for _, mem := range root.Members {
-			if mem.Person != me.info.Person {
-				peerID = mem.Person
-			}
-		}
-		peer, ok, err := a.store.personByID(peerID)
-		if err != nil {
-			return ControlSent{}, err
-		}
-		if !ok || peer.info.State == personConflict {
-			return ControlSent{}, errPersonConflict
-		}
-		devices = append(devices, peer.roster.Devices...)
-		for _, d := range me.roster.Devices {
-			if d.Address != a.Address {
-				devices = append(devices, d)
-				own[d.Address] = true
-			}
-		}
-		fan = []envelope.Fan{{Person: me.info.Person, Roster: me.info.Roster}, {Person: peer.info.Person, Roster: peer.info.Roster}}
-	}
-
-	lid := protocol.NewID()
-	var copies []outCopy
-	var seals []sealing
-	sent := ControlSent{State: protocol.StateDelivered}
-	peerCan := false
-	for _, dev := range devices {
-		key, err := controlKey(ctx, dev.Address)
-		if err == nil && key.Fingerprint() != dev.Fingerprint() {
-			err = fmt.Errorf("%s's key is not the one its person's roster names", dev.Address)
-		}
-		if err != nil {
-			sent.Skipped = append(sent.Skipped, dev.Address+": "+err.Error())
-			continue
-		}
-		recipient, err := key.Recipient()
-		if err != nil {
-			return ControlSent{}, err
-		}
-		in := envelope.Inner{V: envelope.Version3, ID: protocol.NewID(), From: a.Address, To: dev.Address, TS: time.Now().Unix(),
-			Kind: envelope.KindMessage, Sub: sub, Body: body, Ref: eref, Conv: ref.Conv, LID: lid, Replica: own[dev.Address], Fan: fan, Human: captured}
-		if group != nil {
-			members, e := controlMembers(a.store.db, ref.Conv)
-			if e != nil {
-				return ControlSent{}, e
-			}
-			in.Fan = append([]envelope.Fan{}, fan...)
-			for _, p := range members.persons {
-				if p.has(dev.Address, key.Fingerprint()) && !own[dev.Address] {
-					in.Fan = append(in.Fan, envelope.Fan{Person: p.roster.Person, Roster: p.roster.Hash()})
-				}
-			}
-		}
-		cp := outCopy{in: in, state: stateQueued, required: protocol.CapControlV2, recipientFP: key.Fingerprint(), revisionFilesCap: true}
-		if captured != nil {
-			cp.required = protocol.CapHumanParticipation
-		} else if group != nil {
-			fence, e := groupControlEpochFence(a.store.db, *group, a.Address, a.Self().Fingerprint(), dev.Address, key.Fingerprint())
-			if e != nil {
-				return ControlSent{}, e
-			}
-			cp.required = protocol.CapGroup
-			cp.groupAdmission = fence
-		}
-		copies = append(copies, cp)
-		seals = append(seals, sealing{recipient: recipient})
-		if !own[dev.Address] {
-			peerCan = true
-		}
-	}
-	if !peerCan && peerRequired {
-		return sent, fmt.Errorf("%w: %s", ErrNoControls, strings.Join(sent.Skipped, "; "))
-	}
-	local := envelope.Inner{V: envelope.Version3, ID: protocol.NewID(), From: a.Address, To: a.Address, TS: time.Now().Unix(),
-		Kind: envelope.KindMessage, Sub: sub, Body: body, Ref: eref, Conv: ref.Conv, LID: lid, Fan: fan, Human: captured}
-	if len(copies) == 0 {
-		recipient, e := a.Self().Recipient()
-		if e != nil {
-			return ControlSent{}, e
-		}
-		local.Replica = true
-		fence, e := groupControlEpochFence(a.store.db, *group, a.Address, a.Self().Fingerprint(), a.Address, a.Self().Fingerprint())
-		if e != nil {
-			return ControlSent{}, e
-		}
-		copies = append(copies, outCopy{in: local, state: protocol.StateDelivered, required: protocol.CapGroup,
-			recipientFP: a.Self().Fingerprint(), groupAdmission: fence, revisionFilesCap: true})
-		seals = append(seals, sealing{recipient: recipient})
-	}
-	var guard func(*sql.Tx, string) error
-	if captured != nil {
-		guard = func(tx *sql.Tx, _ string) error {
-			current, _, e := a.capturedHumanEdit(tx, ref)
-			if e != nil {
-				return e
-			}
-			if humanJSON(current) != humanJSON(captured) {
-				return errors.New("captured edit audience changed during send")
-			}
-			for _, cp := range copies {
-				if e = humanAuthorization(tx, ref.Conv, captured, a.Address, a.Self().Fingerprint(), cp.env.To, cp.recipientFP); e != nil {
-					return e
-				}
-			}
-			return nil
-		}
-	} else if group != nil {
-		guard = func(tx *sql.Tx, _ string) error {
-			current, e := groupTurnPacketIn(tx, ref.Conv)
-			if e != nil {
-				return e
-			}
-			if current.State.Hash() != group.State.Hash() {
-				return ErrGroupContextPending
-			}
-			if _, e = controlMembers(tx, ref.Conv); e != nil {
-				return e
-			}
-			for _, cp := range copies {
-				fence, e := groupControlEpochFence(tx, current, a.Address, a.Self().Fingerprint(), cp.env.To, cp.recipientFP)
-				if e != nil {
-					return e
-				}
-				if fence != cp.groupAdmission {
-					return ErrGroupContextPending
-				}
-			}
-			return nil
-		}
-	}
-	if err := a.spoolControlCopies(copies, seals, files, func() error {
-		return a.store.addConvOutbox(copies, local, guard, "")
-	}); err != nil {
-		return ControlSent{}, err
-	}
-	defer notifyDaemon(a.home)
-	if queuedSend(ctx) {
-		queued := a.queuedConv(ctx, copies, local.ID, lid)
-		sent.ID, sent.State, sent.Detail = queued.ID, queued.State, queued.Detail
-		return sent, nil
-	}
-	sent.ID = copies[0].env.ID
-	for _, c := range copies {
-		if c.state == protocol.StateDelivered {
-			continue
-		}
-		state := c.state
-		res, err := a.deliver(ctx, c.env, nil)
-		switch {
-		case err == nil:
-			state = res.State
-			if rank(state) < rank(sent.State) {
-				sent.Detail = res.Detail
-			}
-		case retryable(err):
-			sent.Detail = err.Error()
-		default:
-			state, sent.Detail = stateFailed, err.Error()
-		}
-		if rank(state) < rank(sent.State) {
-			sent.State = state
-		}
-	}
-	return sent, nil
-}
-
-// spoolControlCopies encrypts files for copies under the spool lock, commits
-// them via commit, and cleans up spool files on error or for local-only copies.
-func (a *Agent) spoolControlCopies(copies []outCopy, seals []sealing, files []OutgoingFile, commit func() error) error {
-	if len(files) > 0 {
-		release, err := lockfile.Wait(a.spoolLockPath())
+		erased, err := refErasedIn(tx, ref)
 		if err != nil {
 			return err
 		}
-		defer release()
-	}
-	cleanup := func() {
-		for _, c := range copies {
-			for _, att := range c.in.Attachments {
-				os.Remove(a.spoolPath(att.Blob.ID))
+		if erased {
+			return ErrNoMessage
+		}
+		deleted, err := retractedRefChecked(tx, ref.Conv, ref.ID, ref.Fingerprint)
+		if err != nil {
+			return err
+		}
+		if deleted {
+			return errors.New("that message was deleted: it cannot be edited")
+		}
+		nowSnap, err := a.currentRevisionStateIn(tx, ref)
+		if err != nil {
+			return err
+		}
+		if nowSnap.origID != snap.origID || nowSnap.origSent != snap.origSent ||
+			nowSnap.rev != snap.rev || nowSnap.winnerID != snap.winnerID ||
+			nowSnap.filesEdited != snap.filesEdited ||
+			nowSnap.fileRev != snap.fileRev || nowSnap.fileWinnerID != snap.fileWinnerID {
+			return ErrStaleRevision
+		}
+		nowNext, err := nextCounterIn(tx, ref, envelope.SubRevision, "")
+		if err != nil {
+			return err
+		}
+		if nowNext > snap.nextRev {
+			return ErrStaleRevision
+		}
+		if carryAll && len(nowSnap.files) != len(snap.files) {
+			return ErrStaleRevision
+		}
+		for _, kb := range keptBindings {
+			if kb.index < 0 || kb.index >= len(nowSnap.files) {
+				return ErrStaleRevision
+			}
+			nf := nowSnap.files[kb.index]
+			if nf.Name != kb.name || nf.Size != kb.size || nf.SHA256 != kb.sha256 || nf.sourceID != kb.sourceID || nf.sourceSent != kb.sourceSent {
+				return ErrStaleRevision
 			}
 		}
+		return nil
 	}
-	if err := a.spoolAndSeal(copies, seals, files); err != nil {
-		cleanup()
-		return err
+
+	if revFiles == nil {
+		return a.sendControlWithOptions(ctx, ref, envelope.SubRevision, string(body), protocol.CapControl, controlSendOptions{
+			beforeCommit: beforeRevisionCommit,
+			extraGuard:   reviseGuard,
+		})
 	}
-	if err := commit(); err != nil {
-		cleanup()
-		return err
-	}
-	a.dropLocalSpool(copies)
-	return nil
+	return a.sendControlWithOptions(ctx, ref, envelope.SubRevision, string(body), protocol.CapControlV2, controlSendOptions{
+		files:            outgoing,
+		revisionFilesCap: true,
+		beforeCommit:     beforeRevisionCommit,
+		extraGuard:       reviseGuard,
+	})
 }
 
 // storeRevisionFilesCap persists revision_files_cap on outbox copies carrying
@@ -536,15 +374,168 @@ func collectRevisions(rows []controlRow, auth authority) map[ControlRef][]revisi
 	return out
 }
 
-// resolveEditedFiles resolves winning.files from the candidate attachment rows
-// of all authorized revisions (newest first) and original files.
-func (a *Agent) resolveEditedFiles(revs []revisionCandidate, orig []FileInfo, origID string, origSent bool, fileCache map[string][]FileInfo) []FileInfo {
-	if len(revs) == 0 || revs[0].files == nil {
-		return orig
+// newestFileRevision returns the newest authorized revision with an explicit
+// Files list (including empty []), independently of any newer legacy text-only
+// revision. revs must be sorted newest-first by (rev, id).
+func newestFileRevision(revs []revisionCandidate) *revisionCandidate {
+	for i := range revs {
+		if revs[i].files != nil {
+			return &revs[i]
+		}
 	}
-	want := *revs[0].files
-	if len(want) == 0 {
+	return nil
+}
+
+// possibleFileRevision reports whether a non-assistant revision row could have
+// modified or removed attachments (explicit Files list or unparseable body).
+func possibleFileRevision(c controlRow) bool {
+	if c.sub != envelope.SubRevision {
+		return false
+	}
+	if _, asst := assistantWho(c); asst {
+		return false
+	}
+	r, err := envelope.ParseRevision(c.body)
+	return err != nil || r.Files != nil
+}
+
+func markHistoryAvailabilityIn(q dbq, msgID string, files []FileInfo) error {
+	for i, f := range files {
+		if !strings.HasPrefix(f.BlobID, historyBlob) {
+			continue
+		}
+		files[i].Availability = "requestable"
+		var state string
+		err := q.QueryRow(`SELECT state FROM file_requests WHERE message_id = ? AND sha256 = ?`, msgID, f.SHA256).Scan(&state)
+		if err == nil {
+			files[i].Availability = state
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	return nil
+}
+
+func attachmentsIn(q dbq, messageID string) ([]FileInfo, error) {
+	rows, err := q.Query(`SELECT blob_id, name, size, sha256, ct_size, ct_sha256, coalesce(saved_path, '')
+		FROM attachments WHERE message_id = ? ORDER BY rowid`, messageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []FileInfo
+	for rows.Next() {
+		var f FileInfo
+		if err := rows.Scan(&f.BlobID, &f.Name, &f.Size, &f.SHA256, &f.ctSize, &f.ctSHA256, &f.SavedPath); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if err := markHistoryAvailabilityIn(q, messageID, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func sentAttachmentsIn(q dbq, messageID string) ([]FileInfo, error) {
+	rows, err := q.Query(`SELECT blob_id, name, size, sha256 FROM sent_attachments WHERE message_id = ? ORDER BY rowid`, messageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []FileInfo
+	for rows.Next() {
+		var f FileInfo
+		if err := rows.Scan(&f.BlobID, &f.Name, &f.Size, &f.SHA256); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// loadRevisionFiles fetches attachment manifests only for the exact needed
+// revision source rows (via indexed pageFiles lookups, never a whole-room
+// convFiles scan).
+func (a *Agent) loadRevisionFiles(inIDs, outIDs []string) (map[string][]FileInfo, error) {
+	if len(inIDs) == 0 && len(outIDs) == 0 {
+		return nil, nil
+	}
+	inFiles, outFiles, err := a.store.pageFiles(inIDs, outIDs)
+	if err != nil {
+		return nil, err
+	}
+	cache := make(map[string][]FileInfo, len(inFiles)+len(outFiles))
+	for id, files := range inFiles {
+		if err := markHistoryAvailabilityIn(a.store.db, id, files); err != nil {
+			return nil, err
+		}
+		cache["in/"+id] = files
+	}
+	for id, files := range outFiles {
+		cache["out/"+id] = files
+	}
+	return cache, nil
+}
+
+// resolveEditedFiles resolves the newest explicit file revision's ordered file
+// list from the candidate attachment rows of all authorized revisions (newest
+// first) and original files.
+func (a *Agent) resolveEditedFiles(revs []revisionCandidate, orig []FileInfo, origID string, origSent bool, fileCache map[string][]FileInfo) ([]FileInfo, error) {
+	return a.resolveEditedFilesIn(a.store.db, revs, orig, origID, origSent, fileCache)
+}
+
+func (a *Agent) markOpenableIn(q dbq, files []FileInfo, sent bool) error {
+	for i := range files {
+		switch {
+		case sent:
+			files[i].Openable = a.keptHere(files[i].SHA256)
+		default:
+			files[i].Openable = !strings.HasPrefix(files[i].BlobID, historyBlob)
+			if files[i].Openable {
+				if err := a.markFetchIn(q, &files[i]); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (a *Agent) markFetchIn(q dbq, f *FileInfo) error {
+	if _, err := os.Stat(a.downloadPath(f.BlobID)); err == nil {
 		return nil
+	}
+	if a.fetches.active(f.BlobID) {
+		f.Fetch = FetchFetching
+		return nil
+	}
+	var gone, cleared int
+	if err := q.QueryRow(`SELECT count(*) FILTER (WHERE k=?), count(*) FILTER (WHERE k=?) FROM config WHERE k IN (?,?) AND v=?`,
+		fileGoneKey(f.BlobID), "cache-cleared/"+f.BlobID, fileGoneKey(f.BlobID), "cache-cleared/"+f.BlobID, f.ctSHA256).Scan(&gone, &cleared); err != nil {
+		return err
+	}
+	switch {
+	case gone > 0:
+		f.Openable, f.Availability = false, "unavailable"
+	case cleared > 0 || !keptAutomatically(f.Name, f.Size):
+		f.Fetch = FetchWait
+	}
+	return nil
+}
+
+func (a *Agent) resolveEditedFilesIn(q dbq, revs []revisionCandidate, orig []FileInfo, origID string, origSent bool, fileCache map[string][]FileInfo) ([]FileInfo, error) {
+	fileRev := newestFileRevision(revs)
+	if fileRev == nil {
+		return orig, nil
+	}
+	want := *fileRev.files
+	if len(want) == 0 {
+		return nil, nil
 	}
 	var pool []FileInfo
 	for _, rc := range revs {
@@ -553,20 +544,24 @@ func (a *Agent) resolveEditedFiles(revs []revisionCandidate, orig []FileInfo, or
 			key = "out/" + rc.rowID
 		}
 		var atts []FileInfo
+		var err error
 		if fileCache != nil {
-			atts = fileCache[key]
+			atts = slices.Clone(fileCache[key])
+		} else if rc.isOut {
+			atts, err = sentAttachmentsIn(q, rc.rowID)
 		} else {
-			if rc.isOut {
-				atts, _ = a.store.sentAttachments(rc.rowID)
-			} else {
-				atts, _ = a.store.attachments(rc.rowID)
-			}
+			atts, err = attachmentsIn(q, rc.rowID)
+		}
+		if err != nil {
+			return nil, err
 		}
 		for i := range atts {
 			atts[i].sourceID = rc.rowID
 			atts[i].sourceSent = rc.isOut
 		}
-		a.markOpenable(atts, rc.isOut)
+		if err := a.markOpenableIn(q, atts, rc.isOut); err != nil {
+			return nil, err
+		}
 		pool = append(pool, atts...)
 	}
 	for _, f := range orig {
@@ -584,7 +579,7 @@ func (a *Agent) resolveEditedFiles(revs []revisionCandidate, orig []FileInfo, or
 			if c.SHA256 != rf.SHA256 || c.Size != rf.Size {
 				continue
 			}
-			if best == nil || (!best.Openable && c.Openable) || (strings.HasPrefix(best.BlobID, historyBlob) && !strings.HasPrefix(c.BlobID, historyBlob)) {
+			if best == nil || (!best.Openable && c.Openable) || (!best.Openable && strings.HasPrefix(best.BlobID, historyBlob) && !strings.HasPrefix(c.BlobID, historyBlob)) {
 				best = c
 			}
 		}
@@ -596,27 +591,32 @@ func (a *Agent) resolveEditedFiles(revs []revisionCandidate, orig []FileInfo, or
 			out[i] = FileInfo{Name: rf.Name, Size: rf.Size, SHA256: rf.SHA256, Openable: false, Availability: "unavailable"}
 		}
 	}
-	return out
+	return out, nil
 }
 
-// applyConvRevisionFiles updates ConvMessage.Attachments for messages whose
-// winning revision carries an explicit Files list.
+// applyConvRevisionFiles updates ConvMessage.Attachments for messages that have
+// an authorized explicit file revision (even when followed by a newer legacy
+// text-only revision), loading only exact needed revision source rows.
 func (a *Agent) applyConvRevisionFiles(conv string, msgs []ConvMessage, rows []controlRow, auth authority, selfFP string) error {
 	revsByRef := collectRevisions(rows, auth)
-	hasFileRev := false
-	for _, list := range revsByRef {
-		if len(list) > 0 && list[0].files != nil {
-			hasFileRev = true
-			break
+	fileRevByID := map[string]bool{}
+	fileRevByRef := map[ControlRef]bool{}
+	for _, c := range rows {
+		if !possibleFileRevision(c) {
+			continue
 		}
+		fileRevByID[c.refID] = true
+		fileRevByRef[ControlRef{ID: c.refID, Fingerprint: c.refFP}] = true
 	}
-	if !hasFileRev {
-		return nil
+
+	var inIDs, outIDs []string
+	seenIn, seenOut := map[string]bool{}, map[string]bool{}
+	type targetWork struct {
+		idx      int
+		revs     []revisionCandidate
+		origSent bool
 	}
-	fileCache, err := a.store.convFiles(conv)
-	if err != nil {
-		return err
-	}
+	var work []targetWork
 	for i := range msgs {
 		msg := &msgs[i]
 		if msg.Sub != "" || msg.Deleted {
@@ -630,22 +630,79 @@ func (a *Agent) applyConvRevisionFiles(conv string, msgs []ConvMessage, rows []c
 			fp = msg.Claimed
 		}
 		if fp == "" {
+			if fileRevByID[msg.LID] {
+				msg.Attachments = nil
+			}
 			continue
 		}
-		revs := revsByRef[ControlRef{ID: msg.LID, Fingerprint: fp}]
-		if len(revs) == 0 || revs[0].files == nil {
+		ref := ControlRef{ID: msg.LID, Fingerprint: fp}
+		revs := revsByRef[ref]
+		fileRev := newestFileRevision(revs)
+		if fileRev == nil {
+			if fileRevByRef[ref] && msg.Human == nil {
+				if _, _, _, _, known := auth(controlRow{sub: envelope.SubRevision, authorFP: fp}, ref); !known {
+					msg.Attachments = nil
+				}
+			}
 			continue
 		}
-		origSent := msg.Dir == "out" && msg.Via == ""
-		msg.Attachments = a.resolveEditedFiles(revs, msg.Attachments, msg.ID, origSent, fileCache)
+		if len(*fileRev.files) == 0 {
+			msg.Attachments = nil
+			continue
+		}
+		work = append(work, targetWork{idx: i, revs: revs, origSent: msg.Dir == "out" && msg.Via == ""})
+		for _, rc := range revs {
+			if rc.isOut {
+				if !seenOut[rc.rowID] {
+					seenOut[rc.rowID] = true
+					outIDs = append(outIDs, rc.rowID)
+				}
+			} else if !seenIn[rc.rowID] {
+				seenIn[rc.rowID] = true
+				inIDs = append(inIDs, rc.rowID)
+			}
+		}
+	}
+	if len(work) == 0 {
+		return nil
+	}
+	fileCache, err := a.loadRevisionFiles(inIDs, outIDs)
+	if err != nil {
+		return err
+	}
+	for _, w := range work {
+		msg := &msgs[w.idx]
+		resolved, err := a.resolveEditedFiles(w.revs, msg.Attachments, msg.ID, w.origSent, fileCache)
+		if err != nil {
+			return err
+		}
+		msg.Attachments = resolved
 	}
 	return nil
 }
 
 // applyLegacyRevisionFiles updates ConversationMessage.Attachments for device
-// thread messages whose winning revision carries an explicit Files list.
-func (a *Agent) applyLegacyRevisionFiles(msgs []ConversationMessage, rows []controlRow, auth authority, selfFP string, keys map[string]string) {
+// thread messages that have an authorized explicit file revision (even when
+// followed by a newer legacy text-only revision), loading only exact needed
+// revision source rows.
+func (a *Agent) applyLegacyRevisionFiles(msgs []ConversationMessage, rows []controlRow, auth authority, selfFP string, keys map[string]string) error {
 	revsByRef := collectRevisions(rows, auth)
+	fileRevByID := map[string]bool{}
+	for _, c := range rows {
+		if !possibleFileRevision(c) {
+			continue
+		}
+		fileRevByID[c.refID] = true
+	}
+
+	var inIDs, outIDs []string
+	seenIn, seenOut := map[string]bool{}, map[string]bool{}
+	type targetWork struct {
+		idx      int
+		revs     []revisionCandidate
+		origSent bool
+	}
+	var work []targetWork
 	for i := range msgs {
 		m := &msgs[i]
 		if m.Deleted {
@@ -657,94 +714,185 @@ func (a *Agent) applyLegacyRevisionFiles(msgs []ConversationMessage, rows []cont
 		}
 		if m.storedIn {
 			if fp = keys[m.ID]; fp == "" {
+				if fileRevByID[m.ID] {
+					m.Attachments = nil
+				}
 				continue
 			}
 		}
 		revs := revsByRef[ControlRef{ID: m.ID, Fingerprint: fp}]
-		if len(revs) == 0 || revs[0].files == nil {
+		fileRev := newestFileRevision(revs)
+		if fileRev == nil {
 			continue
 		}
-		m.Attachments = a.resolveEditedFiles(revs, m.Attachments, m.ID, !m.storedIn, nil)
+		if len(*fileRev.files) == 0 {
+			m.Attachments = nil
+			continue
+		}
+		work = append(work, targetWork{idx: i, revs: revs, origSent: !m.storedIn})
+		for _, rc := range revs {
+			if rc.isOut {
+				if !seenOut[rc.rowID] {
+					seenOut[rc.rowID] = true
+					outIDs = append(outIDs, rc.rowID)
+				}
+			} else if !seenIn[rc.rowID] {
+				seenIn[rc.rowID] = true
+				inIDs = append(inIDs, rc.rowID)
+			}
+		}
 	}
+	if len(work) == 0 {
+		return nil
+	}
+	fileCache, err := a.loadRevisionFiles(inIDs, outIDs)
+	if err != nil {
+		return err
+	}
+	for _, w := range work {
+		m := &msgs[w.idx]
+		resolved, err := a.resolveEditedFiles(w.revs, m.Attachments, m.ID, w.origSent, fileCache)
+		if err != nil {
+			return err
+		}
+		m.Attachments = resolved
+	}
+	return nil
 }
 
 // currentRevisionState returns the target's current revision number, its
 // current effective attachment list, and whether a prior revision already set
 // an explicit Files list.
 func (a *Agent) currentRevisionState(ref ControlRef) (rev int64, files []FileInfo, filesEdited bool, err error) {
+	snap, err := a.currentRevisionStateIn(a.store.db, ref)
+	if err != nil {
+		return 0, nil, false, err
+	}
+	return snap.rev, snap.files, snap.filesEdited, nil
+}
+
+// currentRevisionStateIn resolves the exact current revision state of ref from q,
+// binding origID, origSent, winning text revision (rev, winnerID), winning
+// explicit file revision (fileRev, fileWinnerID), filesEdited flag, and
+// resolved attachment list with source provenance.
+func (a *Agent) currentRevisionStateIn(q dbq, ref ControlRef) (revisionSnapshot, error) {
+	if ref.Fingerprint == "" {
+		return revisionSnapshot{}, errUnverifiableRevisionIdentity
+	}
+	if erased, err := refErasedIn(q, ref); err != nil {
+		return revisionSnapshot{}, err
+	} else if erased {
+		return revisionSnapshot{}, ErrNoMessage
+	}
 	self, selfFP := a.Address, a.Self().Fingerprint()
 	target := ControlRef{ID: ref.ID, Fingerprint: ref.Fingerprint}
 	var origID string
 	var origSent bool
 	var rows []controlRow
 	var auth authority
+	var err error
 	if ref.Conv == "" {
-		peer, err := a.threadPeer(ref)
+		peer, err := a.threadPeerIn(q, ref)
 		if err != nil {
-			return 0, nil, false, err
+			return revisionSnapshot{}, err
 		}
 		origID = ref.ID
 		origSent = ref.Fingerprint == selfFP
-		rows, err = a.store.legacyControls(peer, self, selfFP)
+		rows, err = legacyControlsIn(q, peer, self, selfFP)
 		if err != nil {
-			return 0, nil, false, err
+			return revisionSnapshot{}, err
 		}
 		auth = legacyAuthority(peer, self, selfFP)
 	} else {
+		var origHuman string
 		if ref.Fingerprint == selfFP {
-			err = a.store.db.QueryRow(`SELECT id FROM outbox WHERE conv = ? AND lid = ? AND ref_id IS NULL ORDER BY rowid LIMIT 1`, ref.Conv, ref.ID).Scan(&origID)
+			err = q.QueryRow(`SELECT id, coalesce(human, '') FROM outbox WHERE conv = ? AND lid = ? AND ref_id IS NULL ORDER BY rowid LIMIT 1`, ref.Conv, ref.ID).Scan(&origID, &origHuman)
 			if err == nil {
 				origSent = true
 			} else if !errors.Is(err, sql.ErrNoRows) {
-				return 0, nil, false, err
+				return revisionSnapshot{}, err
 			}
 		}
 		if origID == "" {
-			err = a.store.db.QueryRow(`SELECT id FROM inbox WHERE conv = ? AND lid = ? AND coalesce(verified_by, claimed_fp, '') = ? AND ref_id IS NULL AND local = 0 LIMIT 1`, ref.Conv, ref.ID, ref.Fingerprint).Scan(&origID)
+			err = q.QueryRow(`SELECT id, coalesce(human, '') FROM inbox WHERE conv = ? AND lid = ? AND coalesce(verified_by, claimed_fp, '') = ? AND ref_id IS NULL AND local = 0 LIMIT 1`, ref.Conv, ref.ID, ref.Fingerprint).Scan(&origID, &origHuman)
 			if errors.Is(err, sql.ErrNoRows) {
-				return 0, nil, false, ErrNoMessage
+				return revisionSnapshot{}, ErrNoMessage
 			}
 			if err != nil {
-				return 0, nil, false, err
+				return revisionSnapshot{}, err
 			}
 		}
-		rows, err = a.store.convControls(ref.Conv, self, selfFP, []string{ref.ID})
+		rows, err = convControlsQuery(q, ref.Conv, self, selfFP, []string{ref.ID})
 		if err != nil {
-			return 0, nil, false, err
+			return revisionSnapshot{}, err
 		}
-		m, err := controlMembers(a.store.db, ref.Conv)
+		m, err := controlMembers(q, ref.Conv)
 		if err != nil {
-			return 0, nil, false, err
+			return revisionSnapshot{}, err
 		}
-		me, _, err := a.store.selfPerson(a.Address)
+		me, _, err := selfPersonIn(q, a.Address)
 		if err != nil {
-			return 0, nil, false, err
+			return revisionSnapshot{}, err
 		}
-		auth, _ = a.convAuthority(ref.Conv, m, me)
+		var person func(string) string
+		auth, person = a.convAuthorityIn(q, ref.Conv, m, me)
+		if person(ref.Fingerprint) == "" && origHuman == "" {
+			for _, c := range rows {
+				if _, asst := assistantWho(c); asst {
+					continue
+				}
+				if c.sub == envelope.SubRevision && c.refID == target.ID && c.refFP == target.Fingerprint {
+					return revisionSnapshot{}, errUnverifiableRevisionIdentity
+				}
+			}
+		}
 	}
 	var orig []FileInfo
 	if origSent {
-		orig, err = a.store.sentAttachments(origID)
+		orig, err = sentAttachmentsIn(q, origID)
 	} else {
-		orig, err = a.store.attachments(origID)
+		orig, err = attachmentsIn(q, origID)
 	}
 	if err != nil {
-		return 0, nil, false, err
+		return revisionSnapshot{}, err
 	}
-	a.markOpenable(orig, origSent)
+	for i := range orig {
+		orig[i].sourceID = origID
+		orig[i].sourceSent = origSent
+	}
+	if err := a.markOpenableIn(q, orig, origSent); err != nil {
+		return revisionSnapshot{}, err
+	}
 	revs := collectRevisions(rows, auth)[target]
 	if len(revs) == 0 {
-		return 0, orig, false, nil
+		return revisionSnapshot{origID: origID, origSent: origSent, files: orig}, nil
 	}
-	if revs[0].files == nil {
-		return revs[0].rev, orig, false, nil
+	win := revs[0]
+	fileRev := newestFileRevision(revs)
+	if fileRev == nil {
+		return revisionSnapshot{origID: origID, origSent: origSent, rev: win.rev, winnerID: win.id, files: orig}, nil
 	}
-	return revs[0].rev, a.resolveEditedFiles(revs, orig, origID, origSent, nil), true, nil
+	resolved, err := a.resolveEditedFilesIn(q, revs, orig, origID, origSent, nil)
+	if err != nil {
+		return revisionSnapshot{}, err
+	}
+	return revisionSnapshot{
+		origID:       origID,
+		origSent:     origSent,
+		rev:          win.rev,
+		winnerID:     win.id,
+		filesEdited:  true,
+		fileRev:      fileRev.rev,
+		fileWinnerID: fileRev.id,
+		files:        resolved,
+	}, nil
 }
 
 // effectiveAttachmentsForMessage resolves the current visible attachment list
-// for a message named by (dir, msgID), respecting retractions and winning
-// file-editing revisions.
+// for a message named by (dir, msgID), respecting local erasure, retractions,
+// and winning file-editing revisions. Storage errors and unverifiable sender
+// identity with possible revisions fail closed rather than returning unedited
+// originals.
 func (a *Agent) effectiveAttachmentsForMessage(dir, msgID string) (files []FileInfo, hasFileRev bool, err error) {
 	if dir != "in" && dir != "out" {
 		return nil, false, fmt.Errorf("unknown direction %q (in or out)", dir)
@@ -774,18 +922,40 @@ func (a *Agent) effectiveAttachmentsForMessage(dir, msgID string) (files []FileI
 		return nil, false, err
 	}
 	if fp == "" {
+		var revCount int
+		if conv == "" {
+			err = a.store.db.QueryRow(`SELECT (SELECT count(*) FROM inbox WHERE conv IS NULL AND sub='revision' AND ref_id=?) + (SELECT count(*) FROM outbox WHERE conv IS NULL AND sub='revision' AND ref_id=?)`, lid, lid).Scan(&revCount)
+		} else {
+			err = a.store.db.QueryRow(`SELECT (SELECT count(*) FROM inbox WHERE conv=? AND sub='revision' AND ref_id=?) + (SELECT count(*) FROM outbox WHERE conv=? AND sub='revision' AND ref_id=?)`, conv, lid, conv, lid).Scan(&revCount)
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		if revCount > 0 {
+			return nil, false, errUnverifiableRevisionIdentity
+		}
 		return nil, false, nil
 	}
 	ref := ControlRef{Conv: conv, ID: lid, Fingerprint: fp}
-	if a.deleted(ref) {
+	if erased, err := refErasedIn(a.store.db, ref); err != nil {
+		return nil, false, err
+	} else if erased {
+		return nil, false, ErrNoMessage
+	}
+	if deleted, err := retractedRefChecked(a.store.db, ref.Conv, ref.ID, ref.Fingerprint); err != nil {
+		return nil, false, err
+	} else if deleted {
 		return nil, true, errRetractedFiles
 	}
 	// Fast check: any revision rows at all for this ref?
 	var revCount int
 	if conv == "" {
-		_ = a.store.db.QueryRow(`SELECT (SELECT count(*) FROM inbox WHERE conv IS NULL AND sub='revision' AND ref_id=? AND ref_fp=?) + (SELECT count(*) FROM outbox WHERE conv IS NULL AND sub='revision' AND ref_id=? AND ref_fp=?)`, lid, fp, lid, fp).Scan(&revCount)
+		err = a.store.db.QueryRow(`SELECT (SELECT count(*) FROM inbox WHERE conv IS NULL AND sub='revision' AND ref_id=? AND ref_fp=?) + (SELECT count(*) FROM outbox WHERE conv IS NULL AND sub='revision' AND ref_id=? AND ref_fp=?)`, lid, fp, lid, fp).Scan(&revCount)
 	} else {
-		_ = a.store.db.QueryRow(`SELECT (SELECT count(*) FROM inbox WHERE conv=? AND sub='revision' AND ref_id=? AND ref_fp=?) + (SELECT count(*) FROM outbox WHERE conv=? AND sub='revision' AND ref_id=? AND ref_fp=?)`, conv, lid, fp, conv, lid, fp).Scan(&revCount)
+		err = a.store.db.QueryRow(`SELECT (SELECT count(*) FROM inbox WHERE conv=? AND sub='revision' AND ref_id=? AND ref_fp=?) + (SELECT count(*) FROM outbox WHERE conv=? AND sub='revision' AND ref_id=? AND ref_fp=?)`, conv, lid, fp, conv, lid, fp).Scan(&revCount)
+	}
+	if err != nil {
+		return nil, false, err
 	}
 	if revCount == 0 {
 		return nil, false, nil
@@ -795,6 +965,24 @@ func (a *Agent) effectiveAttachmentsForMessage(dir, msgID string) (files []FileI
 		return nil, false, err
 	}
 	return resolved, filesEdited, nil
+}
+
+// openOriginalFileFrom opens the exact original admitted attachment index of
+// msgID without resolving later SubRevision edits (for already-admitted work).
+func (a *Agent) openOriginalFileFrom(ctx context.Context, dir, msgID string, index int) (io.ReadCloser, FileInfo, error) {
+	switch dir {
+	case "in":
+		return a.OpenAttachment(ctx, msgID, index)
+	case "out":
+		if via, err := a.sentElsewhere(msgID); err != nil {
+			return nil, FileInfo{}, err
+		} else if via {
+			return a.OpenAttachment(ctx, msgID, index)
+		}
+		return a.OpenSentAttachment(ctx, msgID, index)
+	default:
+		return nil, FileInfo{}, fmt.Errorf("unknown direction %q (in or out)", dir)
+	}
 }
 
 // openFileInfo opens a resolved FileInfo directly from its authoritative row
@@ -892,7 +1080,10 @@ func (a *Agent) dropRevisionKept(ref ControlRef) {
 		var n int
 		err := a.store.db.QueryRow(`SELECT count(*) FROM sent_attachments s JOIN outbox o ON o.id = s.message_id
 			WHERE s.sha256 = ? AND NOT (`+convWhere+` AND o.ref_id = ? AND o.ref_fp = ? AND o.sub = ?) AND NOT `+retractedOut+`
-			AND NOT (o.sub = 'revision' AND EXISTS (SELECT 1 FROM outbox c WHERE c.sub = 'retraction' AND c.conv IS o.conv AND c.ref_id = o.ref_id AND c.ref_fp = o.ref_fp))`,
+			AND NOT (o.sub = 'revision' AND (
+				EXISTS (SELECT 1 FROM outbox c WHERE c.sub = 'retraction' AND c.conv IS o.conv AND c.ref_id = o.ref_id AND c.ref_fp = o.ref_fp)
+				OR EXISTS (SELECT 1 FROM inbox c WHERE c.sub = 'retraction' AND c.conv IS o.conv AND c.ref_id = o.ref_id AND c.ref_fp = o.ref_fp)
+			))`,
 			append([]any{sha}, args...)...).Scan(&n)
 		var scheduled bool
 		if err == nil {
@@ -930,7 +1121,8 @@ func (a *Agent) EditQueuedSendFiles(conv, id, text string, files *[]ReviseFileSp
 	if err != nil {
 		return ScheduledSend{}, false, err
 	}
-	if !ok || !cur.Immediate || cur.Ask != nil || !slices.ContainsFunc(convs, func(v any) bool { return v.(string) == cur.Conv }) {
+	activeState := cur.State == ScheduledPending || cur.State == ScheduledDispatching || cur.State == ScheduledNeedsReview
+	if !ok || !cur.Immediate || cur.Ask != nil || !activeState || !slices.ContainsFunc(convs, func(v any) bool { return v.(string) == cur.Conv }) {
 		return a.queuedNotApplied(convs, id)
 	}
 	var newList []ScheduledFile
@@ -952,7 +1144,15 @@ func (a *Agent) EditQueuedSendFiles(conv, id, text string, files *[]ReviseFileSp
 			newOutgoing = append(newOutgoing, *spec.New)
 		}
 	}
+	// Hold scheduledFilesLock across keeping new files through the guarded
+	// UPDATE so kept-file GC (scheduledKeptReference) cannot remove a new file
+	// before scheduled_sends references it.
 	if len(newOutgoing) > 0 {
+		release, err := a.scheduledFilesLock()
+		if err != nil {
+			return ScheduledSend{}, false, err
+		}
+		defer release()
 		kept, err := a.keepScheduledFiles(newOutgoing)
 		if err != nil {
 			return ScheduledSend{}, false, err
@@ -965,6 +1165,7 @@ func (a *Agent) EditQueuedSendFiles(conv, id, text string, files *[]ReviseFileSp
 	if err != nil {
 		return ScheduledSend{}, false, err
 	}
+	beforeQueuedEditCommit()
 	args := append([]any{text, string(filesJSON), time.Now().UnixNano(), id, cur.Rev}, convs...)
 	result, err := a.store.db.Exec(`UPDATE scheduled_sends SET body=?,files=?,rev=rev+1,updated_at=? WHERE id=? AND rev=? AND immediate=1 AND json_extract(audience,'$.ask') IS NULL AND `+queuedActive+` AND conv IN (?`+strings.Repeat(",?", len(convs)-1)+`) AND NOT EXISTS(SELECT 1 FROM outbox WHERE lid=scheduled_sends.id)`, args...)
 	if err != nil {
@@ -981,12 +1182,30 @@ func (a *Agent) EditQueuedSendFiles(conv, id, text string, files *[]ReviseFileSp
 		}
 		return s, true, nil
 	}
-	return a.queuedNotApplied(convs, id)
+	// Distinguish committed-meanwhile (caller falls back to ReviseWithFiles) from
+	// a concurrent queued edit race (row is still active with a newer rev) vs
+	// cancelled/missing (ErrNoMessage).
+	stored, err := a.queuedCommitted(convs, id)
+	if err != nil {
+		return ScheduledSend{}, false, err
+	}
+	if stored {
+		return ScheduledSend{}, false, nil
+	}
+	var stillActive bool
+	checkArgs := append([]any{id}, convs...)
+	if err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM scheduled_sends WHERE id=? AND immediate=1 AND json_extract(audience,'$.ask') IS NULL AND `+queuedActive+` AND conv IN (?`+strings.Repeat(",?", len(convs)-1)+`))`, checkArgs...).Scan(&stillActive); err != nil {
+		return ScheduledSend{}, false, err
+	}
+	if stillActive {
+		return ScheduledSend{}, false, ErrStaleRevision
+	}
+	return ScheduledSend{}, false, ErrNoMessage
 }
 
 // requestEditTextChanged reports whether the newest revision of parent actually
-// changes the text relative to the prior revision (or original body). A
-// file-only edit keeps the exact same text and must never rerun/steer an
+// changes the text relative to the prior non-blank revision (or original body).
+// A file-only edit keeps the exact same text and must never rerun/steer an
 // accepted or running agent request (MEL-913).
 func requestEditTextChanged(q dbq, parent, newestID, newestText string) (bool, error) {
 	var origBody string
@@ -994,8 +1213,7 @@ func requestEditTextChanged(q dbq, parent, newestID, newestText string) (bool, e
 	if err != nil {
 		return false, err
 	}
-	var prevText string
-	err = q.QueryRow(`
+	const revisionsCTE = `
 		WITH original AS (
 			SELECT i.id,i.conv,coalesce(i.lid,i.id) AS logical,i.sender,i.verified_by,i.local
 			FROM inbox i WHERE i.id=? AND i.replica=0 AND i.ref_id IS NULL
@@ -1007,11 +1225,23 @@ func requestEditTextChanged(q dbq, parent, newestID, newestText string) (bool, e
 			SELECT coalesce(e.lid,e.id), e.body FROM original p JOIN outbox e
 			ON e.conv IS p.conv AND e.ref_id=p.logical AND e.ref_fp=p.verified_by
 			WHERE p.local=1 AND e.sub='revision' AND json_extract(e.envelope,'$.from')=p.sender
-		)
+		)`
+	var newestRev int64
+	if err := q.QueryRow(revisionsCTE+`
+		SELECT json_extract(body,'$.rev') FROM revisions WHERE id = ? AND json_valid(body)
+		AND json_type(body,'$.rev')='integer' AND json_extract(body,'$.rev')>0 LIMIT 1`, parent, newestID).Scan(&newestRev); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return newestText != origBody, nil
+		}
+		return false, err
+	}
+	var prevText string
+	err = q.QueryRow(revisionsCTE+`
 		SELECT json_extract(body,'$.text') FROM revisions WHERE id <> ? AND json_valid(body)
 		AND json_type(body,'$.rev')='integer' AND json_extract(body,'$.rev')>0
-		AND json_type(body,'$.text')='text'
-		ORDER BY json_extract(body,'$.rev') DESC, id DESC LIMIT 1`, parent, newestID).Scan(&prevText)
+		AND json_type(body,'$.text')='text' AND length(trim(json_extract(body,'$.text')))>0
+		AND (json_extract(body,'$.rev') < ? OR (json_extract(body,'$.rev') = ? AND id < ?))
+		ORDER BY json_extract(body,'$.rev') DESC, id DESC LIMIT 1`, parent, newestID, newestRev, newestRev, newestID).Scan(&prevText)
 	if errors.Is(err, sql.ErrNoRows) {
 		prevText = origBody
 	} else if err != nil {

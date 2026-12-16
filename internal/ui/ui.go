@@ -703,14 +703,15 @@ type MessageControls interface {
 
 // ControlAction names the message as the page shows it and what to do.
 type ControlAction struct {
-	Conv    string            `json:"conv,omitempty"`
-	ID      string            `json:"id"`
-	Dir     string            `json:"dir"`
-	Emoji   string            `json:"emoji,omitempty"`
-	Remove  bool              `json:"remove,omitempty"`
-	Text    string            `json:"text,omitempty"`
-	Files   *[]EditAttachment `json:"files,omitempty"`
-	BaseRev *int64            `json:"base_rev,omitempty"`
+	Conv            string            `json:"conv,omitempty"`
+	ID              string            `json:"id"`
+	Dir             string            `json:"dir"`
+	Emoji           string            `json:"emoji,omitempty"`
+	Remove          bool              `json:"remove,omitempty"`
+	Text            string            `json:"text,omitempty"`
+	Files           *[]EditAttachment `json:"files,omitempty"`
+	BaseRev         *int64            `json:"base_rev,omitempty"`
+	BaseRevisionKey *string           `json:"base_revision_key,omitempty"`
 }
 
 // ResponderControl is implemented by the daemon provider: the person sees

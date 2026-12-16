@@ -1308,6 +1308,195 @@ export async function runEditAttachmentsReviewChecks() {
       assert.equal(dec.decode((await eng.api("/api/file?id=" + m.id + "&i=0&dir=" + dir)).bytes), "ORIGINATOR-REV2-BYTES", who + " opens originator rev 2 file");
     }
   }
+
+  // ---- 10. revision_key format parity & base_revision_key validation (DM, group, device thread, ties) ----
+  {
+    const w = await makeGroupWorld();
+    const { alice, bob, joinGroup } = w;
+    const phone = await w.sibling(alice, "alice/phone", true);
+    phone.realm = alice.realm;
+    phone.fetch = alice.fetch;
+    await w.caps(phone, fullCaps);
+    await w.caps(alice, fullCaps);
+    await phone.store.write([{ s: "convs", k: w.conv, v: await alice.store.get("convs", w.conv) }]);
+    await bob.refreshPerson(await bob.store.get("persons", alice.me.person));
+    await phone.refreshPerson(phone.me);
+
+    const fan = [{ person: alice.me.person, roster: alice.me.hash }, { person: bob.me.person, roster: bob.me.hash }];
+    const admitSignedRev = async (sender, dest, conv, ref, bodyObj, lid, plainFiles = [], replica = true) => {
+      const sealed = [];
+      for (const pf of plainFiles) {
+        const s = await wire.encryptFile(enc.encode(pf.text), pf.name, dest.pub);
+        w.blobs.set(s.attachment.blob.id, { ...s.attachment.blob, state: "stored", ct: s.ct });
+        sealed.push(s.attachment);
+      }
+      const env = await wire.seal({
+        v: wire.Version3, id: wire.newID(), from: sender.address, to: dest.address,
+        ts: Math.floor(Date.now() / 1000), kind: "message", sub: wire.SubRevision,
+        body: JSON.stringify(bodyObj), ref, ...(conv ? { conv, lid, replica, fan } : {}),
+        ...(sealed.length ? { attachments: sealed } : {}),
+      }, sender.keys, dest.pub);
+      await w.receive(env, dest);
+      return sealed;
+    };
+
+    // 10a. Unedited original omits revision_key; legacy text-only emits "<winID>/";
+    //      explicit-files (including []) emits "<winID>/<fileID>"; same-counter tie & older text-only + file tie!
+    const sent = await alice.api("/api/dm/send", {
+      conv: w.conv, body: "orig", files: [staged("same.txt", "ORIG-0001")],
+    });
+    await w.drain(bob); await w.drain(phone);
+    const dmOrig = (await alice.api("/api/dm?id=" + w.conv)).messages.find((m) => m.lid === sent.lid);
+    assert.equal(Object.hasOwn(dmOrig, "revision_key"), false, "unedited original omits revision_key");
+    const ref = { id: sent.lid, fingerprint: alice.fp };
+
+    // Invalid base_revision_key rejected before file read & with zero writes
+    const outBeforeBad = (await alice.store.all("outbox")).length;
+    let badFileRead = false;
+    const probeFile = { name: "p.txt", size: 1, arrayBuffer: async () => { badFileRead = true; return enc.encode("x").buffer; } };
+    for (const badKey of [false, true, 0, 123, {}, [], "bad", "/", "/" + "1".repeat(32), "1".repeat(32), "1".repeat(32) + "/bad", "1".repeat(32) + "/" + "2".repeat(32) + "/extra", "1".repeat(32) + "/"]) {
+      await assert.rejects(
+        () => alice.api("/api/message/edit", { conv: w.conv, id: dmOrig.id, dir: "out", text: "nope", base_revision_key: badKey, files: [{ file: probeFile }] }),
+        Error,
+        "invalid or mismatched base_revision_key must reject: " + JSON.stringify(badKey),
+      );
+    }
+    assert.equal(badFileRead, false, "invalid/mismatched base_revision_key fails before reading files");
+    assert.equal((await alice.store.all("outbox")).length, outBeforeBad);
+
+    // Explicit empty "" base_revision_key matches unedited original
+    const shaA = wire.hex(await wire.sha256(enc.encode("TIE-AAAA1")));
+    const shaB = wire.hex(await wire.sha256(enc.encode("TIE-BBBB2")));
+    const lidFileLow = "2".repeat(32);
+    const lidFileHigh = "8".repeat(32);
+    const lidTextOnly = "9".repeat(32);
+
+    // Step 1: Admit rev 1 text-only (lid = 999...) -> revision_key = "999.../"
+    await admitSignedRev(phone, alice, w.conv, ref, { rev: 1, text: "text winner" }, lidTextOnly);
+    await admitSignedRev(phone, bob, w.conv, ref, { rev: 1, text: "text winner" }, lidTextOnly, [], false);
+    for (const eng of [alice, bob]) {
+      const m = (await eng.api("/api/dm?id=" + w.conv)).messages.find((x) => x.lid === sent.lid);
+      assert.equal(m.revision, 1);
+      assert.equal(m.revision_key, lidTextOnly + "/", "text-only edit emits '<winID>/' with trailing slash");
+    }
+
+    // Step 2: Reconnect delivers rev 1 explicit-files (lidFileLow < lidTextOnly) -> text winner UNCHANGED, file suffix updates!
+    await admitSignedRev(phone, alice, w.conv, ref, { rev: 1, text: "ignored lower text", files: [{ name: "same.txt", size: 9, sha256: shaA }] }, lidFileLow, [{ name: "same.txt", text: "TIE-AAAA1" }]);
+    await admitSignedRev(phone, bob, w.conv, ref, { rev: 1, text: "ignored lower text", files: [{ name: "same.txt", size: 9, sha256: shaA }] }, lidFileLow, [{ name: "same.txt", text: "TIE-AAAA1" }], false);
+    for (const [eng, dir] of [[alice, "out"], [bob, "in"]]) {
+      const m = (await eng.api("/api/dm?id=" + w.conv)).messages.find((x) => x.lid === sent.lid);
+      assert.equal(m.revision, 1);
+      assert.equal(m.text, "text winner", "higher tie-id text winner stays unchanged");
+      assert.equal(m.revision_key, lidTextOnly + "/" + lidFileLow, "revision_key updates suffix when explicit-files rev arrives under unchanged text winner");
+      assert.equal(dec.decode((await eng.api(`/api/file?id=${m.id}&i=0&dir=${dir}`)).bytes), "TIE-AAAA1");
+    }
+    // Stale base_revision_key "<lidTextOnly>/" (with matching base_rev: 1!) must reject!
+    await assert.rejects(
+      () => alice.api("/api/message/edit", { conv: w.conv, id: dmOrig.id, dir: "out", text: "stale", base_rev: 1, base_revision_key: lidTextOnly + "/" }),
+      /edited elsewhere/,
+      "stale empty-suffix base_revision_key rejected after explicit-files tie arrives",
+    );
+
+    // Step 3: Reconnect delivers rev 1 explicit-files tie winner (lidFileHigh > lidFileLow, still < lidTextOnly),
+    //         SAME filename & SAME size (9 bytes), DIFFERENT bytes ("TIE-BBBB2")!
+    //         Text winner is STILL unchanged (rev 1, lidTextOnly), file tie updated -> revision_key changes!
+    await admitSignedRev(phone, alice, w.conv, ref, { rev: 1, text: "also lower text", files: [{ name: "same.txt", size: 9, sha256: shaB }] }, lidFileHigh, [{ name: "same.txt", text: "TIE-BBBB2" }]);
+    await admitSignedRev(phone, bob, w.conv, ref, { rev: 1, text: "also lower text", files: [{ name: "same.txt", size: 9, sha256: shaB }] }, lidFileHigh, [{ name: "same.txt", text: "TIE-BBBB2" }], false);
+    for (const [eng, dir] of [[alice, "out"], [bob, "in"]]) {
+      const m = (await eng.api("/api/dm?id=" + w.conv)).messages.find((x) => x.lid === sent.lid);
+      assert.equal(m.revision, 1);
+      assert.equal(m.text, "text winner", "older text-only winner unchanged");
+      assert.equal(m.revision_key, lidTextOnly + "/" + lidFileHigh, "file tie winner updates revision_key suffix");
+      assert.equal(dec.decode((await eng.api(`/api/file?id=${m.id}&i=0&dir=${dir}`)).bytes), "TIE-BBBB2", "new file tie bytes served");
+    }
+    // Stale base_revision_key with old file tie (lidFileLow) rejected even though base_rev === 1!
+    await assert.rejects(
+      () => alice.api("/api/message/edit", { conv: w.conv, id: dmOrig.id, dir: "out", text: "stale keep", base_rev: 1, base_revision_key: lidTextOnly + "/" + lidFileLow, files: [{ keep: 0 }] }),
+      /edited elsewhere/,
+      "stale file-tie base_revision_key rejected with same base_rev",
+    );
+
+    // Step 4: Older rev 2 text-only winner stays unchanged while rev 1 explicit [] arrives? Wait: rev 1 lidFileEmpty > lidFileHigh!
+    const lidRev2Text = "3".repeat(32);
+    const lidFileEmpty = "e".repeat(32);
+    await admitSignedRev(phone, alice, w.conv, ref, { rev: 2, text: "rev2 text-only winner" }, lidRev2Text);
+    await admitSignedRev(phone, bob, w.conv, ref, { rev: 2, text: "rev2 text-only winner" }, lidRev2Text, [], false);
+    const mRev2Before = (await alice.api("/api/dm?id=" + w.conv)).messages.find((x) => x.lid === sent.lid);
+    assert.equal(mRev2Before.revision, 2);
+    assert.equal(mRev2Before.revision_key, lidRev2Text + "/" + lidFileHigh);
+
+    // Late rev 1 explicit empty [] (lidFileEmpty > lidFileHigh) updates file winner while rev 2 text-only winner stays unchanged!
+    await admitSignedRev(phone, alice, w.conv, ref, { rev: 1, text: "clear files", files: [] }, lidFileEmpty);
+    await admitSignedRev(phone, bob, w.conv, ref, { rev: 1, text: "clear files", files: [] }, lidFileEmpty, [], false);
+    for (const eng of [alice, bob]) {
+      const m = (await eng.api("/api/dm?id=" + w.conv)).messages.find((x) => x.lid === sent.lid);
+      assert.equal(m.revision, 2);
+      assert.equal(m.text, "rev2 text-only winner");
+      assert.deepEqual(m.attachments, [], "explicit [] wins file tie");
+      assert.equal(m.revision_key, lidRev2Text + "/" + lidFileEmpty, "[] counts as explicit-files winner in revision_key");
+    }
+    await assert.rejects(
+      () => alice.api("/api/message/edit", { conv: w.conv, id: dmOrig.id, dir: "out", text: "stale rev2", base_rev: 2, base_revision_key: lidRev2Text + "/" + lidFileHigh }),
+      /edited elsewhere/,
+    );
+    // Matching base_revision_key succeeds and produces new revision_key!
+    await alice.api("/api/message/edit", {
+      conv: w.conv, id: dmOrig.id, dir: "out", text: "rev3 with exact key", base_rev: 2, base_revision_key: lidRev2Text + "/" + lidFileEmpty,
+    });
+    const mRev3 = (await alice.api("/api/dm?id=" + w.conv)).messages.find((x) => x.lid === sent.lid);
+    assert.equal(mRev3.revision, 3);
+    const rev3Parts = mRev3.revision_key.split("/");
+    assert.equal(rev3Parts.length, 2);
+    assert.ok(wire.validID(rev3Parts[0]) && rev3Parts[0] === rev3Parts[1], "rev3 explicit carry emits <lid>/<lid>");
+
+    // Old client (base_revision_key omitted) still works with base_rev only
+    await alice.api("/api/message/edit", {
+      conv: w.conv, id: dmOrig.id, dir: "out", text: "rev4 old client", base_rev: 3,
+    });
+    assert.equal((await alice.api("/api/dm?id=" + w.conv)).messages.find((x) => x.lid === sent.lid).revision, 4);
+
+    // 10b. Group & device thread views also emit exact revision_key and enforce base_revision_key.
+    const gKey = await alice.createGroup("RevisionKey Group");
+    await joinGroup(alice, gKey, bob);
+    const gSent = await alice.api("/api/dm/send", { conv: gKey, body: "group orig" });
+    await w.drain(bob);
+    const gRow0 = (await alice.api("/api/dm?id=" + gKey)).messages.find((m) => m.lid === gSent.lid);
+    assert.equal(Object.hasOwn(gRow0, "revision_key"), false, "unedited group message omits revision_key");
+    await alice.api("/api/message/edit", { conv: gKey, id: gRow0.id, dir: "out", text: "group rev1", base_rev: 0, base_revision_key: "" });
+    await w.drain(bob);
+    const gRow1A = (await alice.api("/api/dm?id=" + gKey)).messages.find((m) => m.lid === gSent.lid);
+    const gRow1B = (await bob.api("/api/dm?id=" + gKey)).messages.find((m) => m.lid === gSent.lid);
+    assert.ok(gRow1A.revision_key && gRow1A.revision_key.endsWith("/") && gRow1A.revision_key === gRow1B.revision_key, "group text-only edit emits matching '<lid>/' on sender and receiver");
+    await assert.rejects(
+      () => alice.api("/api/message/edit", { conv: gKey, id: gRow0.id, dir: "out", text: "bad key", base_rev: 1, base_revision_key: "0".repeat(32) + "/" }),
+      /edited elsewhere/,
+    );
+    await alice.api("/api/message/edit", { conv: gKey, id: gRow0.id, dir: "out", text: "group rev2", base_rev: 1, base_revision_key: gRow1A.revision_key });
+    assert.equal((await alice.api("/api/dm?id=" + gKey)).messages.find((m) => m.lid === gSent.lid).revision, 2);
+
+    // Device thread view: omitted on unedited, "<id>/<id>" on file edit, base_revision_key enforced
+    const devID = wire.newID();
+    const devEnv = await wire.seal({
+      v: wire.Version, id: devID, from: alice.address, to: bob.address,
+      ts: Math.floor(Date.now() / 1000), kind: "message", body: "dev orig",
+    }, alice.keys, bob.pub);
+    await alice.store.write([{ s: "outbox", k: devID, v: { id: devID, v: wire.Version, to: bob.address, fp: bob.fp, kind: "message", body: "dev orig", at: Date.now(), state: "delivered", attachments: [], envelope: devEnv } }]);
+    await w.receive(devEnv, bob);
+    const t0 = (await alice.api("/api/thread?id=" + devID)).messages.find((m) => m.id === devID);
+    assert.equal(Object.hasOwn(t0, "revision_key"), false, "unedited device-thread message omits revision_key");
+    const devEdit1 = await alice.api("/api/message/edit", { id: devID, dir: "out", text: "dev rev1", base_rev: 0, base_revision_key: "", files: [{ file: staged("d.txt", "D1") }] });
+    await w.drain(bob);
+    const t1A = (await alice.api("/api/thread?id=" + devID)).messages.find((m) => m.id === devID);
+    const t1B = (await bob.api("/api/thread?id=" + devID)).messages.find((m) => m.id === devID);
+    assert.equal(t1A.revision_key, devEdit1.id + "/" + devEdit1.id, "device thread emits '<id>/<id>'");
+    assert.equal(t1B.revision_key, t1A.revision_key, "device thread receiver matches revision_key");
+    await assert.rejects(
+      () => alice.api("/api/message/edit", { id: devID, dir: "out", text: "stale dev", base_rev: 1, base_revision_key: "0".repeat(32) + "/" + "0".repeat(32) }),
+      /edited elsewhere/,
+    );
+    await alice.api("/api/message/edit", { id: devID, dir: "out", text: "dev rev2", base_rev: 1, base_revision_key: t1A.revision_key });
+    assert.equal((await alice.api("/api/thread?id=" + devID)).messages.find((m) => m.id === devID).revision, 2);
+  }
 }
 
 if (typeof process !== "undefined" && import.meta.url === (await import("node:url")).pathToFileURL(process.argv[1]).href) {

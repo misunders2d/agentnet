@@ -689,20 +689,23 @@ types are the Go structs in `internal/ui/*.go`, generated into
   engines and Android do not offer this action; they can display the original
   bytes fullscreen and download.
 - Message controls: `POST /api/message/react` `{conv?,id,dir,emoji,remove?}`,
-  `/api/message/edit` `{conv?,id,dir,text,files?,base_rev?}`, `/api/message/delete` `{conv?,id,dir}`.
-  A message view carries what controls did to it: `reactions[]` (`emoji`, `by[]`
-  as `{id,label}`, `mine`), `edited`/`revision`/`text` (the text to show; `body`
-  stays what was sent), updated `attachments[]`/`files[]` (with removed files
-  omitted and unopenable), `deleted`, and `can[]` (`react`, `edit`, `delete`): show
-  only the actions listed. `files` (optional, MEL-913) is an ordered list of
-  `{keep: index}` (current attachment slot) and `{file: staged}` (`host.stage`
-  result); omitting `files` preserves backward compatibility for older/standalone
-  skins (the host carries forward prior file edits). `base_rev` (optional) fails
-  closed on concurrent edits. Skins caching decoded images must key by
-  `revision` (and/or filename/size) in addition to message id and slot index so
-  replaced attachments never display stale thumbnails. An edit never reruns
-  anything or alters an already admitted agent request; a deletion hides text
-  and files and recalls nothing already read, saved or given to an agent.
+  `/api/message/edit` `{conv?,id,dir,text,files?,base_rev?,base_revision_key?}`,
+  `/api/message/delete` `{conv?,id,dir}`.
+  The message view includes `reactions[]` (`emoji`, `by[]` as `{id,label}`, `mine`),
+  `edited`, `revision`, `revision_key`, `text`, the current `attachments[]` or
+  `files[]`, `deleted` and `can[]`. Show only the actions listed in `can[]`.
+  When `edited` is true, a missing `text` means an empty caption. The original
+  `body` stays available for details.
+  For MEL-913, pass an ordered list of `{keep: index}` (zero-based current slot)
+  and `{file: staged}` (`host.stage` result). Omit `files` for a text-only edit,
+  use `[]` to remove all files while keeping text, and send explicit kept slots
+  to clear a caption. A failed save should keep the draft and re-stage files on retry.
+  Capture `revision` and the optional opaque `revision_key` when the editor opens.
+  Send them unchanged as `base_rev` and `base_revision_key`. Include the key in
+  preview and download caches alongside message, direction and slot. Two offline
+  edits can share a counter, filename and size while changing the bytes.
+  An edit preserves the original input of admitted agent work. Deletion hides
+  the message and files but cannot recall copies already read or saved.
   Message text can contain `^^underlined^^` and `||hidden text||` alongside
   existing Markdown. Hosts return the original body and the displayed edit so
   the skin can draw the open message and retain the edit selection. Use the

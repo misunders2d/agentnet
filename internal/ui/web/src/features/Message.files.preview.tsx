@@ -18,8 +18,8 @@ export const viewerKind = (name: string): ViewerKind | "" => csvName.test(name) 
 type Opened = { url: string; bytes: Uint8Array };
 type State = { phase: "loading" } | { phase: "failed"; error: string; url?: string } | { phase: "ready"; url: string; bytes: Uint8Array; csv?: CsvPreview };
 
-export function FilePreview({ kind, name, size, load, onDownload, onClose }: {
-  kind: ViewerKind; name: string; size: number; load: () => Promise<Opened>;
+export function FilePreview({ kind, name, size, cacheKey, load, onDownload, onClose }: {
+  kind: ViewerKind; name: string; size: number; cacheKey?: string; load: () => Promise<Opened>;
   onDownload: (url?: string) => void; onClose: () => void;
 }) {
   const [open, setOpen] = useState(true);
@@ -27,7 +27,8 @@ export function FilePreview({ kind, name, size, load, onDownload, onClose }: {
   const tooLarge = (kind === "pdf" ? "This PDF" : "This CSV file") + " is too large to preview (over " + limit / 1024 / 1024 + " MiB). Use Download.";
   const [state, setState] = useState<State>(() => size > limit ? { phase: "failed", error: tooLarge } : { phase: "loading" });
   useEffect(() => {
-    if (state.phase !== "loading") return;
+    if (size > limit) { setState({ phase: "failed", error: tooLarge }); return; }
+    setState({ phase: "loading" });
     let alive = true;
     load().then(({ url, bytes }) => {
       if (!alive) return;
@@ -40,7 +41,7 @@ export function FilePreview({ kind, name, size, load, onDownload, onClose }: {
       catch (e) { setState({ phase: "failed", error: errorText(e), url }); }
     }, e => { if (alive) setState({ phase: "failed", error: "Couldn’t open " + name + ": " + errorText(e) }); });
     return () => { alive = false; };
-  }, []);
+  }, [cacheKey, kind, name, size]);
   const url = state.phase === "loading" ? undefined : state.url;
   return (
     <Sheet open={open} onOpenChange={next => { if (!next) { setOpen(false); onClose(); } }} title={name} wide

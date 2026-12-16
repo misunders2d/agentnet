@@ -364,7 +364,7 @@ func (a *Agent) receiverPrompt(ctx context.Context, j job, r *Responder, note st
 			if why := a.receiverStop(j); why != "" {
 				return "", errors.New(why)
 			}
-			source, _, e := a.OpenFileFrom(ctx, v.dir, v.id, i)
+			source, _, e := a.openOriginalFileFrom(ctx, v.dir, v.id, i)
 			if e != nil {
 				return "", fmt.Errorf("selected file %q unavailable: %w", f.Name, e)
 			}
