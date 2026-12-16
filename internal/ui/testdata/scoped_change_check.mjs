@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { registerYouTubeMarkedFallback } from './youtube_marked_fixture.mjs';
 const root=pathToFileURL(process.env.AGENTNET_SOURCE+'/internal/ui/');
+registerYouTubeMarkedFallback(root);
 registerHooks({load(url,context,next){
  if(url.includes('/web/src/')&&url.endsWith('.ts'))return {format:'module',shortCircuit:true,source:stripTypeScriptTypes(readFileSync(new URL(url),'utf8').replace('constructor(readonly host: Host) {','constructor(host: Host) { this.host = host;'))};
  return next(url,context);

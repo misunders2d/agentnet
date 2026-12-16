@@ -17,27 +17,12 @@ import * as topicChanges from '../web/src/topic-changes.ts';
 import * as invitationSends from '../web/src/invitation-sends.ts';
 import * as readVisit from '../web/src/read-visit.ts';
 import * as dismissProjection from '../web/src/dismiss-projection.ts';
+import { registerYouTubeMarkedFallback } from './youtube_marked_fixture.mjs';
 
 const editURL = new URL('../web/src/edit-attachments.ts', import.meta.url).href;
 const youtubeURL = new URL('../web/src/youtube.ts', import.meta.url).href;
 const linkTextURL = new URL('../skins/shared/link-text.mjs', import.meta.url).href;
-// Matches marked's default walkTokens traversal over markdownTokens() output
-// when running in a fresh checkout without web/node_modules installed.
-const walkTokensFallback = 'data:text/javascript,' + encodeURIComponent(
-  'export function walkTokens(tokens, callback) {' +
-  ' for (const token of tokens) {' +
-  '  callback(token);' +
-  '  if (token.type === "table") {' +
-  '   for (const h of token.header) walkTokens(h.tokens, callback);' +
-  '   for (const row of token.rows) for (const cell of row) walkTokens(cell.tokens, callback);' +
-  '  } else if (token.type === "list") {' +
-  '   walkTokens(token.items, callback);' +
-  '  } else if (token.tokens) {' +
-  '   walkTokens(token.tokens, callback);' +
-  '  }' +
-  ' }' +
-  '}'
-);
+registerYouTubeMarkedFallback(new URL('../', import.meta.url));
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (context.parentURL === editURL && specifier === './youtube') {
@@ -45,13 +30,6 @@ registerHooks({
     }
     if (context.parentURL === youtubeURL && specifier === './linkText') {
       return nextResolve(linkTextURL, context);
-    }
-    if (context.parentURL === youtubeURL && specifier === 'marked') {
-      try {
-        return nextResolve(specifier, context);
-      } catch {
-        return nextResolve(walkTokensFallback, context);
-      }
     }
     return nextResolve(specifier, context);
   },

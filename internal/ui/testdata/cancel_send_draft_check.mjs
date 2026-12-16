@@ -5,7 +5,9 @@ import {registerHooks, stripTypeScriptTypes} from 'node:module';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {composerQuoteEnv} from './composer_quote_env.mjs';
+import { registerYouTubeMarkedFallback } from './youtube_marked_fixture.mjs';
 const root = new URL('../', import.meta.url);
+registerYouTubeMarkedFallback(root);
 registerHooks({load(url, context, next) {
   if (url.includes('/web/src/') && url.endsWith('.ts')) return {format:'module', shortCircuit:true,
     source:stripTypeScriptTypes(readFileSync(new URL(url), 'utf8').replace('constructor(readonly host: Host) {', 'constructor(host: Host) { this.host = host;'))};
