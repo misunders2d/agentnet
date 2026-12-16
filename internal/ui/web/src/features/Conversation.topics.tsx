@@ -402,9 +402,9 @@ export function TopicNeedsBar({ topic, dm, thread }: { topic: Topic | null; dm?:
   const singleCanResolve = !!single && !singleDismiss && itemActions(single).includes("resolve");
   return (
     <>
-      <div data-part="topic-needs-bar" role="status" className="flex shrink-0 items-center gap-2 border-b border-hairline bg-surface/80 px-3 py-1.5 text-[14px] lg:px-5">
+      <div data-part="topic-needs-bar" role="status" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline bg-surface/80 px-3 py-1.5 text-[14px] lg:px-5">
         <TopicMark t={topic} />
-        <span className="min-w-0 flex-1 truncate text-text-2">
+        <span className="min-w-0 flex-[1_1_10rem] line-clamp-2 break-words text-text-2">
           {singleReason || (items.length === 1 ? "1 request needs your attention in this topic" : items.length + " requests need your attention in this topic")}
         </span>
         {singleCanResolve && (
