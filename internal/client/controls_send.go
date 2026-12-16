@@ -19,7 +19,7 @@ import (
 
 type controlSendOptions struct {
 	files            []OutgoingFile
-	revisionKept     []stagedRevisionFile
+	revisionKept     []stagedKeptFile
 	revisionFilesCap bool
 	beforeCommit     func()
 	extraGuard       func(*sql.Tx) error

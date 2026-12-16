@@ -12,6 +12,7 @@ import (
 	"filippo.io/age"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
+	"github.com/misunders2d/agentnet/internal/identity"
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
@@ -103,5 +104,71 @@ func TestKeepSentDigestReusesCallerHash(t *testing.T) {
 	}
 	if _, err := os.Stat(w2.alice.keptPath(sha(fileData))); err != nil {
 		t.Fatal("queued file not kept", err)
+	}
+}
+
+func TestKeepSentPublishRace(t *testing.T) {
+	const data = "original"
+	id, err := identity.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const source = "upload.txt"
+	for _, tc := range []struct {
+		name, winner string
+		renameErr    error
+		ok           bool
+	}{
+		{name: "valid winner", winner: data, renameErr: os.ErrPermission, ok: true},
+		{name: "already exists", winner: data, renameErr: os.ErrExist, ok: true},
+		{name: "no winner", renameErr: os.ErrPermission},
+		{name: "wrong digest", winner: "modified", renameErr: os.ErrPermission},
+		{name: "wrong size", winner: "short", renameErr: os.ErrPermission},
+		{name: "unrelated error", winner: data, renameErr: os.ErrNotExist},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &Agent{home: t.TempDir(), id: id}
+			dest := a.keptPath(sha([]byte(data)))
+			dir := filepath.Dir(dest)
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			staged, err := a.stageKeptFile(dir, source, strings.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			injected := &os.LinkError{Op: "rename", New: dest, Err: tc.renameErr}
+			calls := 0
+			rename := func(tmp, path string) error {
+				calls++
+				injected.Old = tmp
+				if path != dest {
+					t.Fatalf("rename target = %q, want %q", path, dest)
+				}
+				if tc.winner != "" {
+					// Publish after the loser's Stat, before its rename fails.
+					win, err := a.stageKeptFile(dir, source, strings.NewReader(tc.winner))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(win.path, dest); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return injected
+			}
+			needSync, err := a.publishKeptFile(staged, rename)
+			if calls != 1 || needSync != tc.ok || tc.ok && err != nil || !tc.ok && err != injected {
+				t.Fatalf("publishKeptFile = %v, %v, rename calls = %d", needSync, err, calls)
+			}
+			if err := os.Remove(staged.path); err != nil {
+				t.Fatal(err)
+			}
+			if tc.winner == "" {
+				assertOnlyFiles(t, dir)
+			} else {
+				assertOnlyFiles(t, dir, filepath.Base(dest))
+			}
+		})
 	}
 }
