@@ -143,7 +143,7 @@ export function waitsElsewhere(m: Req): boolean {
   return isRequest(m) && !(m.actions || []).length && !!m.exec && ["awaiting", "held"].includes(m.exec.state) && !m.exec.stale;
 }
 
-export const requestText = (m: Req) => plain(m.deleted ? "" : m.edited && typeof m.text === "string" ? m.text : m.body);
+export const requestText = (m: Req) => plain(m.deleted ? "" : m.edited ? m.text || "" : m.body);
 export const headlineOf = (m: Req) => firstLine(requestText(m), 140);
 export const longer = (m: Req) => requestText(m).trim() !== headlineOf(m);
 

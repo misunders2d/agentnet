@@ -19,7 +19,7 @@ import { scheduleSaves, type ScheduleSave } from "./schedule-saves";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
 import { replyText } from "./reply-quote.mjs";
 import { canRetireMessageChange, messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, queuedRev, type MessageChange } from "./message-changes";
-import { buildOptimisticEditFiles, clearRetainedEditFiles, editChangeSignature, sendEditWithAttachments, type EditSubmission } from "./edit-attachments";
+import { buildOptimisticEditFiles, clearRetainedEditFiles, editChangeSignature, needsExplicitEditFiles, sendEditWithAttachments, type EditSubmission } from "./edit-attachments";
 import { presentTopic, topicVersion, type TopicPreview } from "./topic-changes";
 import { invitationResult, type InvitationSend, type InvitationTarget } from "./invitation-sends";
 import { readKey, readScope, topicRows, newVisit, armEntry, enterScope, clearScope, shownVisit, reportVisible, readable, type ReadVisit, type ReadVisitState } from "./read-visit";
@@ -1043,6 +1043,7 @@ export class Store {
     const key = messageChangeKey(control), prior = this.messageWork.get(key), sig = editChangeSignature(control, edit);
     const selected = this.state.open, view = control.conv || (selected?.kind === "thread" ? selected.id : "");
     const original = this.state.views[view]?.messages?.find(m => messageMatches(m, control));
+    const sendsFiles = action === "edit" && needsExplicitEditFiles(control.text, edit);
     const call = () => action === "edit" ? sendEditWithAttachments(this.host, calls, control, edit, () => this.alive) : calls.retract(control);
     let replaces: string | undefined;
     if (prior?.early && !prior.early.superseded && !edit?.filesChanged && (prior.action !== action || prior.text !== sig) &&
@@ -1063,10 +1064,10 @@ export class Store {
     if (!original || !original.can?.includes(action)) return call();
     const sending = !!(original as { _local?: boolean })._local && this.sends.has(original.id) ? original.id : "";
     const early: { send: string; superseded?: boolean } | undefined = edit?.filesChanged ? undefined : replaces ? { send: replaces } : sending && this.sends.intend(sending, { action, text: control.text }) ? { send: sending } : undefined;
-    const optimisticFiles = action === "edit" && edit?.filesChanged ? buildOptimisticEditFiles(original, edit, control.text || "") : undefined;
+    const optimisticFiles = sendsFiles && !early && edit ? buildOptimisticEditFiles(original, edit, control.text || "") : undefined;
     let p: MessageChange = {
       action, control: { ...control }, view, original: messageVersion(original), status: "pending", token: ++this.messageChangeSeq,
-      ...(edit ? { baseRev: edit.baseRev, baseQueuedRev: queuedRev(original), fromLocalSend: !!sending, hasFileChanges: edit.filesChanged, edit, optimisticFiles } : {}),
+      ...(edit ? { baseRev: edit.baseRev, baseQueuedRev: queuedRev(original), fromLocalSend: !!sending, hasFileChanges: sendsFiles && !early, edit, optimisticFiles } : {}),
     };
     const messageChanges = Object.fromEntries(Object.entries(this.state.messageChanges).filter(([k, c]) => k === key || c.view !== view || c.status !== "failed" || !messageMatches(original, c.control)));
     this.set({ messageChanges: { ...messageChanges, [key]: p } });
@@ -1094,7 +1095,7 @@ export class Store {
             throw Error(action === "edit" ? "The message wasn’t sent, so the edit wasn’t saved. Your edited text is kept." : "The message wasn’t sent; it was not deleted.");
           }
           const now = this.state.views[view]?.messages?.find(m => messageMatches(m, control));
-          if (now && action === "edit" && edit?.filesChanged && ((now.revision || 0) !== edit.baseRev || now.deleted)) {
+          if (now && action === "edit" && sendsFiles && edit && ((now.revision || 0) !== edit.baseRev || now.deleted)) {
             throw Error("This message changed before your edit was sent. Review the latest version and try again.");
           }
           if (now && this.state.messageChanges[key] === p) { p = { ...p, original: messageVersion(now), baseQueuedRev: queuedRev(now) }; this.set({ messageChanges: { ...this.state.messageChanges, [key]: p } }); }

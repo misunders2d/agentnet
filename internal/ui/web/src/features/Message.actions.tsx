@@ -18,7 +18,7 @@ import { useApp } from "../context";
 import { discardRetainedText, useRetainedText } from "../retained-text";
 import { logicalID, messageVersion } from "../message-changes";
 import {
-  attachmentsDiffer, captureRetainedEditFiles, discardRetainedEditFiles, getRetainedEditFiles, initialEditAttachments, nextEditFileKey, setRetainedEditFiles,
+  attachmentsDiffer, captureRetainedEditFiles, discardRetainedEditFiles, getRetainedEditFiles, initialEditAttachments, isBlankEditText, nextEditFileKey, setRetainedEditFiles,
   type EditDraftItem, type EditSubmission,
 } from "../edit-attachments";
 import { overLimit } from "./Composer.files";
@@ -308,7 +308,10 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
   const failed = m._change?.action === "edit" && m._change.status === "failed" ? m._change : undefined;
   const failedVersion = failed?.original || "";
   const [base, setBase] = useState<EditBase>(() => makeEditBase(m, ctx, !!failed && failedVersion !== messageVersion(m)));
-  const [initialText, setInitialText] = useState(() => replyText(failed?.control.text ?? base.text));
+  const failedText = failed && (failedVersion === base.version || failed.edit?.baseText === undefined || failed.control.text !== failed.edit.baseText)
+    ? failed.control.text
+    : undefined;
+  const [initialText, setInitialText] = useState(() => replyText(failedText ?? base.text));
   const [draft, setDraft, retained] = useRetainedText(base.draftKey, initialText);
   const [items, setItemsState] = useState<EditDraftItem[]>(() => {
     const retainedFiles = getRetainedEditFiles(store, base.draftKey);
@@ -348,12 +351,14 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
     if (m.deleted) return;
     const oldKey = base.draftKey;
     const currentDraft = draft;
+    const textEdited = currentDraft !== replyText(base.text);
     const nextBase = makeEditBase(m, ctx, false);
     const carriedNew = items.filter((it): it is Extract<EditDraftItem, { kind: "new" }> => it.kind === "new");
     const nextItems = carriedNew.length ? [...nextBase.initial.items, ...carriedNew] : nextBase.initial.items;
     retained.discard();
     discardRetainedEditFiles(store, oldKey);
-    setInitialText(currentDraft);
+    if (!textEdited) discardRetainedText(store, nextBase.draftKey);
+    setInitialText(textEdited ? currentDraft : replyText(nextBase.text));
     setBase(nextBase);
     setItemsState(nextItems);
     if (carriedNew.length) setRetainedEditFiles(store, nextBase.draftKey, nextItems);
@@ -393,7 +398,7 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
   const limitError = !filesChanged ? ""
     : items.length > (lim?.max_count ?? 8) ? "One message takes at most " + (lim?.max_count ?? 8) + " files. Remove " + (items.length - (lim?.max_count ?? 8)) + " to save."
       : newItems.length ? overLimit(newItems, lim) : "";
-  const canSave = !staleBase && !m.deleted && !limitError && (!!text.trim() || items.length > 0);
+  const canSave = !staleBase && !m.deleted && !limitError && (!isBlankEditText(text) || items.length > 0);
   const addFiles = (picked: File[]) => {
     const valid = picked.filter((f) => f.size > 0);
     if (!valid.length) return;
@@ -423,6 +428,7 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
     const submission: EditSubmission = {
       baseRev: base.rev,
       baseVersion: base.version,
+      baseText: base.text,
       filesChanged,
       items,
       hiddenKept: base.initial.hiddenKept,

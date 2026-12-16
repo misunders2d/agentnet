@@ -53,6 +53,9 @@ const m1Id = '1'.repeat(32);
 const m2Id = '2'.repeat(32);
 const m3Id = '3'.repeat(32);
 const m4Id = '4'.repeat(32);
+const m5Id = '5'.repeat(32);
+const m6Id = '6'.repeat(32);
+const m7Id = '7'.repeat(32);
 const filePayloads = new Map([
   [m1Id + ':0', pngBytes],
   [m1Id + ':1', new TextEncoder().encode('hello notes')],
@@ -60,6 +63,11 @@ const filePayloads = new Map([
   [m3Id + ':0', pngBytes],
   [m3Id + ':1', new TextEncoder().encode('versionA')],
   [m4Id + ':0', pngBytes],
+  [m5Id + ':0', pngBytes],
+  [m5Id + ':1', new TextEncoder().encode('keep2!!')],
+  [m6Id + ':0', pngBytes],
+  [m7Id + ':0', pngBytes],
+  [m7Id + ':1', new TextEncoder().encode('kept-doc')],
 ]);
 const stagedStore = new Map();
 let stageSeq = 0;
@@ -104,10 +112,37 @@ const view = {
         { index: 0, name: 'same.png', size: pngBytes.length, openable: false },
       ],
     },
+    {
+      id: m5Id, lid: m5Id, dir: 'out', from: 'self/laptop', kind: 'message',
+      body: 'Caption to clear', at: '2026-12-16T10:04:00Z', revision: 0,
+      can: ['edit', 'delete', 'react'], reactions: [],
+      attachments: [
+        { index: 0, name: 'keep1.png', size: pngBytes.length, openable: true },
+        { index: 1, name: 'keep2.txt', size: 7, openable: true },
+      ],
+    },
+    {
+      id: m6Id, lid: m6Id, dir: 'out', from: 'self/laptop', kind: 'message',
+      body: 'Old caption with file', at: '2026-12-16T10:05:00Z', revision: 0,
+      can: ['edit', 'delete', 'react'], reactions: [],
+      attachments: [
+        { index: 0, name: 'orig.png', size: pngBytes.length, openable: true },
+      ],
+    },
+    {
+      id: m7Id, lid: m7Id, dir: 'out', from: 'self/laptop', kind: 'message',
+      body: 'Watch https://youtu.be/dQw4w9WgXcQ', at: '2026-12-16T10:06:00Z', revision: 0,
+      can: ['edit', 'delete', 'react'], reactions: [],
+      attachments: [
+        { index: 0, name: 'AgentNet YouTube preview dQw4w9WgXcQ.jpg', size: pngBytes.length, openable: true },
+        { index: 1, name: 'kept-doc.txt', size: 8, openable: true },
+      ],
+    },
   ],
 };
 
 const f = window.fixture = { writes: [], discarded: [], fileReads: [], listeners: new Set(), ready: false, holdDm: false, dmWaiters: [] };
+f.message = (id) => structuredClone(view.messages.find(x => x.id === id));
 f.stagedBytes = (id) => Array.from(stagedStore.get(id)?.bytes || []);
 f.releaseDm = () => {
   f.holdDm = false;
@@ -118,7 +153,8 @@ f.pushRemoteEdit = async (mid, { text, attachments, payloads, revision }) => {
   const m = view.messages.find(x => x.id === mid);
   if (!m) throw Error('missing ' + mid);
   m.edited = true;
-  m.text = text;
+  if (text) m.text = text;
+  else delete m.text;
   m.revision = revision ?? ((m.revision || 0) + 1);
   if (attachments) m.attachments = attachments;
   if (payloads) payloads.forEach((b, i) => filePayloads.set(mid + ':' + i, Uint8Array.from(b)));
@@ -161,6 +197,9 @@ f.finish = (index, fail = false) => {
   if (fail) { w.reject(Error('Invented backend refusal')); return; }
   const m = view.messages.find(x => x.id === w.b.id);
   if (w.p === '/api/message/edit' && m) {
+    const blank = !(w.b.text || '').trim();
+    if (!Array.isArray(w.b.files) && blank) { w.reject(Error('Write the new text first.')); return; }
+    if (Array.isArray(w.b.files) && w.b.files.length === 0 && blank) { w.reject(Error('Add text or at least one file, or delete the message.')); return; }
     const oldAtts = [...(m.attachments || [])];
     const oldData = oldAtts.map((_, i) => filePayloads.get(m.id + ':' + i));
     if (Array.isArray(w.b.files)) {
@@ -183,7 +222,9 @@ f.finish = (index, fail = false) => {
       m.queued_send = { ...m.queued_send, rev: m.queued_send.rev + 1 };
     } else {
       m.edited = true;
-      m.text = w.b.text || '';
+      // Go client.Controls.Text uses json:"text,omitempty", omitting "text" when empty while body stays original.
+      if (w.b.text) m.text = w.b.text;
+      else delete m.text;
       m.revision = (m.revision || 0) + 1;
     }
   }
@@ -256,6 +297,9 @@ async function runScenario(browser, skinName, bundle, viewport) {
     const m2 = "2".repeat(32);
     const m3 = "3".repeat(32);
     const m4 = "4".repeat(32);
+    const m5 = "5".repeat(32);
+    const m6 = "6".repeat(32);
+    const m7 = "7".repeat(32);
 
     // 1. Open edit on m1, verify existing attachments & no overflow, remove one and Cancel.
     const row1 = await openEditFor(page, m1, mobile);
@@ -435,8 +479,112 @@ async function runScenario(browser, skinName, bundle, viewport) {
     await page.evaluate(() => window.fixture.releaseDm());
     await row4.locator("[data-message-change]").waitFor({ state: "detached" });
 
+    // 8. Clear caption ONLY while keeping attachments unchanged: sends explicit keep slots,
+    //    handles failure + Edit again + confirmed retry with Go-shaped omitted text & nonempty body,
+    //    and never resurfaces cleared caption in visible message, reopened EditBox, or after Cancel.
+    const row5 = await openEditFor(page, m5, mobile);
+    await row5.getByLabel("New text").fill("");
+    assert.equal(await row5.getByRole("button", { name: "Save" }).isDisabled(), false, "clearing caption with unchanged attachments enables Save");
+    const tClear = Date.now();
+    await row5.getByRole("button", { name: "Save" }).click();
+    await row5.locator('[data-message-change="pending"]').waitFor({ state: "visible" });
+    const clearFeedbackMs = Date.now() - tClear;
+    assert.ok(clearFeedbackMs < 1100, `${skinName} ${viewport.width}: caption clear feedback ${clearFeedbackMs}ms >= 1100ms`);
+    const pendingClearText = await row5.textContent();
+    assert.ok(!pendingClearText.includes("Caption to clear"), "pending caption clear hides caption immediately");
+    assert.ok(pendingClearText.includes("keep2.txt"), "pending caption clear preserves attachments");
+    await page.waitForFunction(() => window.fixture.writes.length === 9);
+    const write8 = await page.evaluate(() => window.fixture.writes[8].b);
+    assert.equal(write8.text, "");
+    assert.equal(write8.base_rev, 0);
+    assert.deepEqual(write8.files, [{ keep: 0 }, { keep: 1 }], "caption-only clear sends explicit keep slots");
+
+    // Fail once -> restores original caption; Edit again keeps empty draft; retry confirms Go-shaped omitted text.
+    await page.evaluate(() => window.fixture.finish(8, true));
+    await row5.locator('[data-message-change="failed"]').waitFor({ state: "visible" });
+    assert.ok((await row5.textContent()).includes("Caption to clear"), "failed caption clear restores original caption");
+    await row5.getByRole("button", { name: "Edit again" }).click();
+    assert.equal(await row5.getByLabel("New text").inputValue(), "", "Edit again retains cleared empty draft");
+    await row5.getByRole("button", { name: "Save" }).click();
+    await page.waitForFunction(() => window.fixture.writes.length === 10);
+    const write9 = await page.evaluate(() => window.fixture.writes[9].b);
+    assert.equal(write9.text, "");
+    assert.deepEqual(write9.files, [{ keep: 0 }, { keep: 1 }], "confirmed retry sends explicit keep slots");
+    await page.evaluate(() => window.fixture.finish(9, false));
+    await row5.locator("[data-message-change]").waitFor({ state: "detached" });
+    const m5Wire = await page.evaluate((id) => window.fixture.message(id), m5);
+    assert.equal(m5Wire.edited, true);
+    assert.equal(Object.hasOwn(m5Wire, "text"), false, "Go-shaped empty edit omits text field");
+    assert.equal(m5Wire.body, "Caption to clear", "original body stays nonempty on wire");
+    const m5Confirmed = await row5.textContent();
+    assert.ok(!m5Confirmed.includes("Caption to clear") && m5Confirmed.includes("keep2.txt") && m5Confirmed.includes("edited"),
+      "confirmed caption-cleared message never resurfaces old body: " + m5Confirmed);
+    await openEditFor(page, m5, mobile);
+    assert.equal(await row5.getByLabel("New text").inputValue(), "", "reopened EditBox never resurfaces cleared caption");
+    await row5.getByLabel("New text").fill("Temporary");
+    await row5.getByRole("button", { name: "Cancel" }).click();
+    assert.equal(await page.evaluate(() => window.fixture.writes.length), 10, "Cancel sends no write");
+    assert.ok(!(await row5.textContent()).includes("Caption to clear"), "Cancel leaves cleared caption absent");
+
+    // 9. Remote Go-shaped caption-clear while EditBox is open -> stale-base -> Reload latest adopts ""
+    //    without resurfacing old body, then Save empty caption WITH file list change.
+    const row6 = await openEditFor(page, m6, mobile);
+    await row6.locator("[data-edit-add-input]").setInputFiles({ name: "added.txt", mimeType: "text/plain", buffer: Buffer.from("added") });
+    await page.evaluate(({ id, pngSize, pngArr }) => window.fixture.pushRemoteEdit(id, {
+      text: "",
+      revision: 1,
+      attachments: [{ index: 0, name: "remote.png", size: pngSize, openable: true }],
+      payloads: [pngArr],
+    }), { id: m6, pngSize: PNG_B.length, pngArr: Array.from(PNG_B) });
+    await row6.locator("[data-edit-stale-base]").waitFor({ state: "visible" });
+    assert.equal(await row6.getByRole("button", { name: "Save" }).isDisabled(), true, "stale base disables Save");
+    await row6.locator("[data-edit-reload-latest]").click();
+    await row6.locator("[data-edit-stale-base]").waitFor({ state: "detached" });
+    assert.equal(await row6.getByLabel("New text").inputValue(), "", "Reload latest adopts remote cleared caption instead of resurfacing old body");
+    const m6DraftFiles = await row6.locator("[data-edit-attachments]").textContent();
+    assert.ok(m6DraftFiles.includes("remote.png") && m6DraftFiles.includes("added.txt"), "Reload latest keeps rev 1 file + carried new file");
+    await row6.getByRole("button", { name: "Save" }).click();
+    await page.waitForFunction(() => window.fixture.writes.length === 11);
+    const write10 = await page.evaluate(() => window.fixture.writes[10].b);
+    assert.equal(write10.text, "");
+    assert.equal(write10.base_rev, 1);
+    assert.deepEqual(write10.files[0], { keep: 0 });
+    assert.ok(typeof write10.files[1].file === "string");
+    await page.evaluate(() => window.fixture.finish(10, false));
+    await row6.locator("[data-message-change]").waitFor({ state: "detached" });
+    const m6Wire = await page.evaluate((id) => window.fixture.message(id), m6);
+    assert.equal(Object.hasOwn(m6Wire, "text"), false, "Go-shaped file-change empty edit omits text field");
+    assert.equal(m6Wire.body, "Old caption with file");
+    const m6Confirmed = await row6.textContent();
+    assert.ok(!m6Confirmed.includes("Old caption with file") && m6Confirmed.includes("added.txt") && m6Confirmed.includes("edited"),
+      "confirmed empty edit with file change never resurfaces old body: " + m6Confirmed);
+    await openEditFor(page, m6, mobile);
+    assert.equal(await row6.getByLabel("New text").inputValue(), "", "reopened EditBox after file-change empty edit is empty");
+    await row6.getByRole("button", { name: "Cancel" }).click();
+    assert.ok(!(await row6.textContent()).includes("Old caption with file"), "Cancel after file-change empty edit never resurfaces old body");
+
+    // 10. Caption-only clear with hidden YouTube preview + normal attachment keeps normal file and drops hidden preview.
+    const row7 = await openEditFor(page, m7, mobile);
+    assert.equal(await row7.locator("[data-edit-file]").count(), 1, "hidden YouTube preview stays hidden in editor");
+    assert.ok((await row7.locator("[data-edit-attachments]").textContent()).includes("kept-doc.txt"));
+    await row7.getByLabel("New text").fill("");
+    await row7.getByRole("button", { name: "Save" }).click();
+    await page.waitForFunction(() => window.fixture.writes.length === 12);
+    const write11 = await page.evaluate(() => window.fixture.writes[11].b);
+    assert.equal(write11.text, "");
+    assert.equal(write11.base_rev, 0);
+    assert.deepEqual(write11.files, [{ keep: 1 }], "caption-only clear keeps normal file and drops automatic hidden YouTube preview");
+    await page.evaluate(() => window.fixture.finish(11, false));
+    await row7.locator("[data-message-change]").waitFor({ state: "detached" });
+    const m7Confirmed = await row7.textContent();
+    assert.ok(!m7Confirmed.includes("youtu.be") && !m7Confirmed.includes("Watch") && m7Confirmed.includes("kept-doc.txt"),
+      "cleared YouTube caption hides URL and keeps normal file: " + m7Confirmed);
+    await openEditFor(page, m7, mobile);
+    assert.equal(await row7.getByLabel("New text").inputValue(), "", "reopened EditBox on cleared YouTube caption stays empty");
+    await row7.getByRole("button", { name: "Cancel" }).click();
+
     assert.deepEqual(errors, [], `${skinName} ${viewport.width}: page errors`);
-    return { skin: skinName, viewport: `${viewport.width}x${viewport.height}`, feedbackMs };
+    return { skin: skinName, viewport: `${viewport.width}x${viewport.height}`, feedbackMs, clearFeedbackMs };
   } finally {
     await context.close();
     server.close();

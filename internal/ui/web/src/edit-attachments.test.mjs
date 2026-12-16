@@ -18,21 +18,48 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const esbuild = require(path.resolve(here, "../node_modules/esbuild"));
 
-// Load edit-attachments.ts via esbuild in-memory (no disk artifacts).
-async function loadEditAttachments() {
-  const out = esbuild.buildSync({
-    entryPoints: [path.join(here, "edit-attachments.ts")],
+const uiRoot = path.resolve(here, "../..");
+const aliasMap = {
+  "optimistic.mjs": path.join(uiRoot, "static/optimistic.mjs"),
+  "pictures.mjs": path.join(uiRoot, "static/pictures.mjs"),
+  "person-topics.mjs": path.join(uiRoot, "skins/shared/person-topics.mjs"),
+  "reaction-preferences.mjs": path.join(uiRoot, "skins/shared/reaction-preferences.mjs"),
+  "collective-mentions.mjs": path.join(uiRoot, "skins/shared/collective-mentions.mjs"),
+  "drive-space.mjs": path.join(uiRoot, "skins/shared/drivespace.mjs"),
+  "drive-setup.mjs": path.join(uiRoot, "skins/shared/drivespace-setup.mjs"),
+};
+const aliasPlugin = {
+  name: "agentnet-alias",
+  setup(build) {
+    build.onResolve({ filter: /\.mjs$/ }, (args) => {
+      const base = path.basename(args.path);
+      if (Object.hasOwn(aliasMap, base)) return { path: aliasMap[base] };
+    });
+  },
+};
+
+// Load TS modules via esbuild in-memory (no disk artifacts).
+async function loadModule(relPath) {
+  const out = await esbuild.build({
+    entryPoints: [path.join(here, relPath)],
     bundle: true,
     format: "esm",
     platform: "node",
     target: "node22",
+    jsx: "automatic",
     write: false,
+    plugins: [aliasPlugin],
   });
   const code = out.outputFiles[0].text;
   return import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
 }
 
-const editAtt = await loadEditAttachments();
+const editAtt = await loadModule("edit-attachments.ts");
+const msgModel = await loadModule("features/Message.model.ts");
+const approvalsWords = await loadModule("features/Approvals.words.ts");
+const roomPanelModel = await loadModule("features/RoomPanel.model.ts");
+const reminders = await loadModule("features/Reminders.tsx");
+const { withQuoteOf } = await import(pathToFileURL(path.join(here, "reply-quote.mjs")).href);
 
 const conv = "c".repeat(64);
 const mid = "1".repeat(32);
@@ -291,4 +318,134 @@ test("sendEditWithAttachments aborts when originating store stops mid-staging an
   assert.deepEqual(staged, ["one.txt"], "must stop staging subsequent files once store stops");
   assert.equal(editCalled, 0, "must never call edit after store stops");
   assert.deepEqual(discarded, ["stg-1"], "must discard already-staged IDs on originating workspace calls");
+});
+
+test("Go-shaped empty edit (edited:true, text omitted, original body nonempty) never resurfaces original caption", () => {
+  const cleared = baseMsg({ edited: true, revision: 1 });
+  delete cleared.text;
+  assert.equal(Object.hasOwn(cleared, "text"), false);
+  assert.equal(cleared.body, "Original caption");
+
+  assert.equal(msgModel.shownText(cleared), "");
+  assert.equal(approvalsWords.requestText(cleared), "");
+  assert.equal(roomPanelModel.lineOf(cleared), "📎 photo.png");
+  const clearedIn = { ...cleared, dir: "in" };
+  assert.equal(reminders.latestReceived([clearedIn])?.text, "");
+
+  // Unedited message still displays body; deleted message displays "".
+  const unedited = baseMsg();
+  assert.equal(msgModel.shownText(unedited), "Original caption");
+  assert.equal(approvalsWords.requestText(unedited), "Original caption");
+  assert.equal(roomPanelModel.lineOf(unedited), "Original caption");
+  assert.equal(reminders.latestReceived([{ ...unedited, dir: "in" }])?.text, "Original caption");
+
+  const deleted = baseMsg({ edited: true, deleted: true, revision: 2 });
+  assert.equal(msgModel.shownText(deleted), "");
+  assert.equal(approvalsWords.requestText(deleted), "");
+});
+
+test("sendEditWithAttachments sends explicit keep slots when clearing caption with unchanged files and preserves hidden/quote rules", async () => {
+  const sent = [];
+  const host = { async stage() { throw Error("should not stage kept files"); } };
+  const calls = {
+    async edit(payload) { sent.push(payload); return { note: "Stored" }; },
+    async discard() {},
+  };
+
+  // 1. Caption cleared to "" while keeping two existing files unchanged (filesChanged: false).
+  const keepSub = {
+    baseRev: 0,
+    baseVersion: "v0",
+    baseText: "Original caption",
+    filesChanged: false,
+    items: [
+      { key: "k0", kind: "keep", keepIndex: 0, name: "a.png", size: 68, openable: true },
+      { key: "k1", kind: "keep", keepIndex: 1, name: "b.txt", size: 12, openable: true },
+    ],
+    hiddenKept: [],
+  };
+  assert.equal(editAtt.needsExplicitEditFiles("", keepSub), true);
+  assert.equal(editAtt.needsExplicitEditFiles("  \u200b\u2800 ", keepSub), true);
+  assert.equal(editAtt.needsExplicitEditFiles("Non-empty", keepSub), false);
+  await editAtt.sendEditWithAttachments(host, calls, { conv, id: mid, dir: "out", text: "" }, keepSub, () => true);
+  assert.deepEqual(sent[0].files, [{ keep: 0 }, { keep: 1 }]);
+  assert.equal(sent[0].base_rev, 0);
+
+  // 2. Non-empty text edit with unchanged files omits files.
+  await editAtt.sendEditWithAttachments(host, calls, { conv, id: mid, dir: "out", text: "Updated" }, keepSub, () => true);
+  assert.equal(Object.hasOwn(sent[1], "files"), false);
+
+  // 3. Clearing caption with hidden YouTube preview + normal kept file drops hidden preview and keeps normal file.
+  const ytMsg = baseMsg({
+    body: "Watch https://youtu.be/dQw4w9WgXcQ",
+    attachments: [
+      { index: 0, name: "AgentNet YouTube preview dQw4w9WgXcQ.jpg", size: 200, openable: true },
+      { index: 1, name: "photo.png", size: 68, openable: true },
+    ],
+  });
+  const initYt = editAtt.initialEditAttachments(ytMsg);
+  assert.equal(initYt.hiddenKept.length, 1);
+  assert.equal(initYt.items.length, 1);
+  assert.equal(initYt.items[0].keepIndex, 1);
+  const ytSub = {
+    baseRev: 0,
+    baseVersion: messageVersion(ytMsg),
+    baseText: ytMsg.body,
+    filesChanged: false,
+    items: initYt.items,
+    hiddenKept: initYt.hiddenKept,
+  };
+  await editAtt.sendEditWithAttachments(host, calls, { conv, id: mid, dir: "out", text: "" }, ytSub, () => true);
+  assert.deepEqual(sent[2].files, [{ keep: 1 }], "drops hidden YouTube preview when caption cleared");
+  const optYt = editAtt.buildOptimisticEditFiles(ytMsg, ytSub, "");
+  assert.deepEqual(optYt.expectedFiles, [{ name: "photo.png", size: 68 }]);
+  assert.deepEqual(optYt.sourceIndex, [1]);
+
+  // 4. Quote-reply whose typed caption is cleared still carries the non-blank quote marker, so files stays omitted.
+  const quoted = "> quoted line\n> [](agentnet:quote/v1/" + "a".repeat(32) + "/0/11)\n\nOriginal caption";
+  const quoteOnly = withQuoteOf(quoted, "");
+  assert.equal(editAtt.needsExplicitEditFiles(quoteOnly, keepSub), false);
+  await editAtt.sendEditWithAttachments(host, calls, { conv, id: mid, dir: "out", text: quoteOnly }, keepSub, () => true);
+  assert.equal(sent[3].text, quoteOnly);
+  assert.equal(Object.hasOwn(sent[3], "files"), false);
+});
+
+test("changeConfirmed and presentMessage handle Go-shaped omitted-text empty edit with or without file list change", () => {
+  const orig = baseMsg();
+  const init = editAtt.initialEditAttachments(orig);
+  const sub = {
+    baseRev: 0,
+    baseVersion: messageVersion(orig),
+    baseText: "Original caption",
+    filesChanged: false,
+    items: init.items,
+    hiddenKept: init.hiddenKept,
+  };
+  const opt = editAtt.buildOptimisticEditFiles(orig, sub, "");
+  const p = {
+    action: "edit",
+    control: { conv, id: mid, dir: "out", text: "" },
+    view: conv,
+    original: messageVersion(orig),
+    status: "saved",
+    token: 1,
+    baseRev: 0,
+    baseQueuedRev: -1,
+    ackFetchSeq: 2,
+    hasFileChanges: true,
+    edit: sub,
+    optimisticFiles: opt,
+  };
+
+  // Pending/saved optimistic projection immediately clears shownText without resurfacing body.
+  const pendingShown = presentMessage(orig, p);
+  assert.equal(msgModel.shownText(pendingShown), "");
+
+  // Go-shaped confirmed response: edited:true, text omitted, body still nonempty, unchanged files.
+  const confirmed = baseMsg({ edited: true, revision: 1 });
+  delete confirmed.text;
+  assert.equal(changeConfirmed(confirmed, p), true);
+  assert.equal(canRetireMessageChange(confirmed, p, 3), true);
+  assert.equal(presentMessage(confirmed, p), confirmed);
+  assert.equal(msgModel.shownText(confirmed), "");
 });

@@ -24,9 +24,23 @@ export interface HiddenEditFile {
 export interface EditSubmission {
   baseRev: number;
   baseVersion?: string;
+  baseText?: string;
   filesChanged: boolean;
   items: EditDraftItem[];
   hiddenKept: HiddenEditFile[];
+}
+
+// Matches Go envelope.Blank: whitespace, default-ignorable code points, and U+2800.
+const blankChars = /[\p{White_Space}\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFF8\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/gu;
+
+export const isBlankEditText = (text?: string): boolean => !(text || "").replace(blankChars, "");
+
+// Explicit keep slots are required both when visible files changed and when a
+// caption is cleared while attachments remain (Live.EditMessage refuses blank
+// text unless files is explicitly present).
+export function needsExplicitEditFiles(controlText: string | undefined, edit?: EditSubmission): boolean {
+  if (!edit) return false;
+  return edit.filesChanged || (edit.items.length > 0 && isBlankEditText(controlText));
 }
 
 let nextKey = 0;
@@ -77,7 +91,9 @@ const fileIdentity = (f: Blob): number => {
 };
 
 export function editChangeSignature(control: T.ControlAction, edit?: EditSubmission): string {
-  if (!edit?.filesChanged) return JSON.stringify([control.text || "", edit?.baseRev ?? null, edit?.baseVersion ?? ""]);
+  if (!needsExplicitEditFiles(control.text, edit) || !edit) {
+    return JSON.stringify([control.text || "", edit?.baseRev ?? null, edit?.baseVersion ?? ""]);
+  }
   const parts = edit.items.map((it) =>
     it.kind === "keep"
       ? "k:" + it.keepIndex
@@ -140,7 +156,7 @@ export async function sendEditWithAttachments(
   isActive?: () => boolean,
 ): Promise<{ note: string }> {
   if (isActive && !isActive()) throw Error("stale or disconnected workspace");
-  if (!edit?.filesChanged) {
+  if (!needsExplicitEditFiles(control.text, edit) || !edit) {
     return calls.edit(edit ? { ...control, base_rev: edit.baseRev } : control);
   }
   const stagedIds: string[] = [];

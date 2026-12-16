@@ -23,7 +23,7 @@ export interface Ctx {
 export const isThreadMsg = (m: AnyMsg): m is T.Message => "author" in m;
 export const isRequest = (m: AnyMsg) => m.kind === "question" || m.kind === "task";
 export const isReply = (m: AnyMsg) => m.kind === "answer" || m.kind === "result";
-export const shownText = (m: AnyMsg) => (m.deleted ? "" : m.edited && typeof m.text === "string" ? m.text : m.body || "");
+export const shownText = (m: AnyMsg) => (m.deleted ? "" : m.edited ? m.text || "" : m.body || "");
 export const ev = (m: AnyMsg) => (isThreadMsg(m) ? "" : m.event || "");
 export const excerpt = (m: AnyMsg) => !isThreadMsg(m) && !!m.excerpt_pid;
 

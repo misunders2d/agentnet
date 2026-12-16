@@ -154,7 +154,7 @@ function SawList({ t, shared }: { t: T.DMThread; shared: T.DMMessage[] }) {
             {s.agent ? <AgentAvatar seed={s.seed} size={28} /> : <PersonAvatar name={s.me ? o?.person?.label || "You" : s.name} seed={s.seed} size={28} />}
             <div className="min-w-0 flex-1 rounded-2xl stroke bg-surface px-3 py-2">
               <div className="flex items-baseline justify-between gap-2"><b className="text-[14px] font-bold">{s.name}</b><time className="text-[13px] text-muted tnum">{when(m.at)}</time></div>
-              <p className="whitespace-pre-wrap break-words text-[15px] leading-snug">{plain(m.text ?? m.body) || lineOf(m)}</p>
+              <p className="whitespace-pre-wrap break-words text-[15px] leading-snug">{plain(m.edited ? m.text || "" : m.body) || lineOf(m)}</p>
             </div>
           </li>
         );

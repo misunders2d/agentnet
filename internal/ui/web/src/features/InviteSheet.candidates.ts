@@ -147,12 +147,13 @@ export function pool(t: T.DMThread, o: T.Overview, cat: Catalogs, names: Record<
 
   // A stated local reason: a person named in the last messages here.
   const recent = (t.messages || []).filter((m) => !m.event && !m.deleted).slice(-20).reverse();
-  const scanned = new Map(recent.map(m => [m, scanMentionText(m.text ?? m.body)]));
+  const currentText = (m: T.DMMessage) => (m.edited ? m.text || "" : m.body);
+  const scanned = new Map(recent.map(m => [m, scanMentionText(currentText(m))]));
   let pick = "";
   for (const c of out) {
     if (c.kind !== "person" || !c.person) continue;
     const mentioned = mentions(c.person);
-    const m = recent.find((m) => mentioned(m.text ?? m.body, scanned.get(m)));
+    const m = recent.find((m) => mentioned(currentText(m), scanned.get(m)));
     if (!m) continue;
     const who = speaker(m, t, o, names);
     c.reason = "Mentioned by " + (who.me ? "you" : who.name) + " · " + timeOf(m.at);
