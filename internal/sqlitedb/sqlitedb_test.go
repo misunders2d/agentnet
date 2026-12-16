@@ -217,6 +217,22 @@ func TestFreshSchemaNeverServesAnotherSchemasImage(t *testing.T) {
 	}
 }
 
+func TestOpenAcquiresUpgradeLockBeforeCreatingDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "locked.db")
+	// A directory at the lock path forces acquisition to fail immediately.
+	if err := os.Mkdir(path+".upgrade.lock", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(path, v1)
+	if err == nil {
+		db.Close()
+		t.Fatal("Open succeeded without the upgrade lock")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("database path should be absent after lock failure, stat returned %v", err)
+	}
+}
+
 func TestFreshSchemaConcurrentCreation(t *testing.T) {
 	var mu sync.Mutex
 	var copies int

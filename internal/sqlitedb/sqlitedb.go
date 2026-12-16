@@ -23,16 +23,17 @@ import (
 // owner-only: new files are created that way and existing files with wider
 // access are refused. SQLite gives its WAL files the same mode.
 func Open(path string, steps []string) (*sql.DB, error) {
-	if err := secfile.Touch(path); err != nil {
-		return nil, err
-	}
-	// Cooperating Open calls serialize the snapshot and migration together.
+	// Serialize file creation, permission checks, snapshots and migrations.
+	// On Windows a new file can inherit a wider ACL until Touch restricts it.
 	// The existing OS lock releases on process death; waiting is synchronous.
 	unlock, err := lockfile.Wait(path + ".upgrade.lock")
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
+	if err := secfile.Touch(path); err != nil {
+		return nil, err
+	}
 	remember, again, err := startFresh(path, steps)
 	if err != nil {
 		return nil, err
