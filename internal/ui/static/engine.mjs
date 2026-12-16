@@ -10385,6 +10385,14 @@ export class Engine {
     const hash = origHash ?? await wire.groupHistoryContentHash(c.id, targets[0]);
     if (wire.groupAllowsHistory(curMember.admission, { lid: ref.id, author: ref.fingerprint, hash })) return true;
     if (person.person === this.me?.person) return targets.some((r) => r.group_admission === curAdmHash);
+    // Older outboxes can predate room-reader rows. An exact original copy
+    // to a device of a still-current founding admission proves that reader.
+    // A linked replica, a later admission or membership alone cannot do so.
+    if (ref.fingerprint === this.fp && curMember.admission.seq === 0 &&
+        wire.rootMember(packet.root, curMember.person) === curMember.admission.roster) {
+      return targets.some((r) => r.to && r.fp === this.fp && r.recipient_fp &&
+        person.devices.some((d) => d.address === r.to && d.fingerprint === r.recipient_fp));
+    }
     return false;
   }
 
