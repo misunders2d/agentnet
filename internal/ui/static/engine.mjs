@@ -842,7 +842,7 @@ const topicOpen = (r, replied) => !r.deleted && (r.notice ? r.state === "needs_h
   : r.in || r.localJob ? !r.selected && (topicOpenIn.has(r.state) || r.state === "interrupted" && topicRequest(r.kind)) // interrupted: waits for the person (client reviewStates)
   : topicRequest(r.kind) && !replied && !r.replied && !topicUndelivered.has(r.state) && !topicExecutionClosed.has(r.execState));
 const pendingTopicRows = g => {
-  const replied = new Set(g.filter(r => r.in && r.reply_to && r.status !== "progress").map(r => r.reply_to));
+  const replied = new Set(g.filter(r => r.in && r.reply_to && r.status !== "progress" && r.status !== "needs_human").map(r => r.reply_to));
   return g.flatMap((r,i) => topicOpen(r,replied.has(r.id)) ? [i] : []);
 };
 // topicWaiting splits a conversation topic's pending rows (client topicWaiting):
@@ -937,7 +937,7 @@ function summarizeChatTopicView(conv,msgs,locals,now,main,assigned=null) {
   const activity=Math.max(chatSent(last),...(events.get(id)||[]).map(chatSent));
   v.quiet_since=Math.max(v.quiet_since,activity);
   if(v.state==="archived"&&l.mark!=="archived"&&now-v.quiet_since<TOPICS.archiveAfter)v.state=v.done_by?"done":"active";
-  const t={id,conv,peer:"",title:autoTitle,last:bodyPreview(last.body),last_at:iso(activity*1000),count:g.length,state:v.state,pending:v.pending,quiet_since:iso(v.quiet_since*1000),review:g.filter(m=>["held","needs_human"].includes(m.job)).length,unread:0,running:g.filter(m=>m.job==="running").length,waiting:false,key_changed:false,notices:0,notice_only:false};
+  const t={id,conv,peer:"",title:autoTitle,last:bodyPreview(last.body),last_at:iso(activity*1000),count:g.length,state:v.state,pending:v.pending,quiet_since:iso(v.quiet_since*1000),review:g.filter(m=>!m.deleted&&["held","needs_human"].includes(m.job)).length,unread:0,running:g.filter(m=>!m.deleted&&m.job==="running").length,waiting:false,key_changed:false,notices:0,notice_only:false};
   const pending=pendingTopicRows(facts),work=topicWaiting(facts,pending); // Pending alone is no evidence anything waits
   t.waiting=work.waiting;if(work.unconfirmed)t.unconfirmed=work.unconfirmed;
   if(v.pending)t.pending_ids=pending.map(i=>g[i].id);

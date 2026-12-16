@@ -182,7 +182,7 @@ func topicWaiting(g []threadRow, pending []int) (waiting bool, unconfirmed int) 
 func pendingTopicRows(g []threadRow) []int {
 	replied := map[string]bool{}
 	for _, r := range g {
-		if r.in && r.replyTo != "" && r.status != envelope.StatusProgress {
+		if r.in && r.replyTo != "" && r.status != envelope.StatusProgress && r.status != envelope.StatusNeedsHuman {
 			replied[r.replyTo] = true
 		}
 	}

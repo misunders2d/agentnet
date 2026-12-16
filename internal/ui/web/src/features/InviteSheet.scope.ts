@@ -74,18 +74,20 @@ export function inviteAfterText(
   t: T.DMThread | null,
 ): string {
   if (topic !== undefined) {
-    return "Then only new messages and requests in “" + scopeCopy.topicName + "” while here. Other topics stay outside this invitation.";
+    return route === "agent"
+      ? "While active, it sees new messages in “" + scopeCopy.topicName + "” and runs only when explicitly asked. Other topics stay outside this invitation."
+      : "Then only new messages and requests in “" + scopeCopy.topicName + "” while here. Other topics stay outside this invitation.";
   }
   if (scopeCopy.hasMultipleRoots && t) {
     const peerLabel = personName(t.peer);
     return route === "agent"
-      ? "Then only what someone asks it in this conversation; other conversations with " + peerLabel + " stay outside this invitation."
+      ? "While active, it sees new messages in this conversation and runs only when explicitly asked; other conversations with " + peerLabel + " stay outside this invitation."
       : "Then new messages in this conversation while they’re here; other conversations with " + peerLabel + " stay outside this invitation.";
   }
   return route === "agent"
     ? t?.kind === "group"
       ? "Then new group turns while it is a member; its owner decides what runs."
-      : "Then only what someone asks it here."
+      : "While active, it sees new messages in this chat and runs only when explicitly asked."
     : route === "group"
       ? "Then everything new: they become a member."
       : "Then new messages while they’re here.";

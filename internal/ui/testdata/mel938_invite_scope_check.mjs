@@ -74,11 +74,24 @@ try {
   const c2 = inviteScopeCopy(renamedMain, singleOverview, '', mainID);
   assert.equal(c2.topicName, 'Daily ops');
   assert.match(inviteAfterText(c2, '', 'guest', renamedMain), /in “Daily ops” while here/);
+  const topicAgentAfter = inviteAfterText(c2, '', 'agent', renamedMain);
+  assert.match(topicAgentAfter, /While active, it sees new messages in “Daily ops” and runs only when explicitly asked/);
+  assert.match(topicAgentAfter, /Other topics stay outside this invitation/);
+  assert.doesNotMatch(topicAgentAfter, /only what someone asks it/i);
+  const singleWholeAgentAfter = inviteAfterText(c2, undefined, 'agent', renamedMain);
+  assert.match(singleWholeAgentAfter, /While active, it sees new messages in this chat and runs only when explicitly asked/);
+  assert.doesNotMatch(singleWholeAgentAfter, /only what someone asks it/i);
   const c2Multi = inviteScopeCopy(renamedMain, multiOverview, '', mainID);
   assert.equal(c2Multi.topicName, 'Daily ops');
   assert.equal(c2Multi.chatLabel, 'Whole conversation');
   assert.match(c2Multi.chatDescription, /not other conversations with Casey/);
-  assert.match(inviteAfterText(c2Multi, undefined, 'agent', renamedMain), /other conversations with Casey stay outside/);
+  const multiWholeAgentAfter = inviteAfterText(c2Multi, undefined, 'agent', renamedMain);
+  assert.match(multiWholeAgentAfter, /While active, it sees new messages in this conversation and runs only when explicitly asked/);
+  assert.match(multiWholeAgentAfter, /other conversations with Casey stay outside/);
+  assert.doesNotMatch(multiWholeAgentAfter, /only what someone asks it/i);
+  const groupDM = { ...unrenamedMain, kind: 'group', title: 'Ops group' };
+  const groupCopy = inviteScopeCopy(groupDM, singleOverview, '', mainID);
+  assert.match(inviteAfterText(groupCopy, undefined, 'agent', groupDM), /Then new group turns while it is a member; its owner decides what runs/);
 
   // 3. Secondary DM root (auto-titled) matches personTopicEntries exactly.
   const secDM = {

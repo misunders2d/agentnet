@@ -22,6 +22,7 @@ import { messageChangeKey, messageVersion, messageMatches, changeConfirmed, pres
 import { presentTopic, topicVersion, type TopicPreview } from "./topic-changes";
 import { invitationResult, type InvitationSend, type InvitationTarget } from "./invitation-sends";
 import { readKey, readScope, topicRows, newVisit, armEntry, enterScope, clearScope, shownVisit, reportVisible, readable, type ReadVisit, type ReadVisitState } from "./read-visit";
+import { captureDismiss, pendingDismissFor, pendingDismissOffscreenFor, projectDismissedOverview, projectDismissedViews, pruneDismissPending } from "./dismiss-projection";
 
 import type * as ST from "./store.types";
 export type Conn = ST.Conn;
@@ -46,7 +47,6 @@ const WRITE_NOTICE_MS = 600; // how long a write may go unanswered before the ap
 const VIEWS_KEPT = 24; // conversations kept for an instant reopen (loaded again when opened)
 const reminderVersion = (r?: T.ReminderView) => JSON.stringify(r ? [r.message, r.conv, r.from, r.due, r.revision, r.writer] : null);
 export const reactionScope = (c: T.ControlAction) => JSON.stringify([c.conv || "", c.id, c.dir]);
-const dismissMessageKey = (m: T.DMMessage | T.Message) => JSON.stringify([m.id, m.dir, m.from, m.target, "pid" in m ? m.pid : undefined, m.state, m.detail, "job_detail" in m ? m.job_detail : undefined, m.exec, m.continuation, m.attention, m.actions, m.deleted]);
 const groupVersion = (t: T.DMThread | T.DMSummary) => JSON.stringify([t.title, t.role, t.frozen, t.members?.map(m => [m.person, m.admin]).sort()]);
 
 export const topicChangeKey = (c: Pick<T.TopicChange, "conv" | "peer" | "id" | "root">) => JSON.stringify([c.conv || "", c.peer || "", c.root ? "root" : c.id || ""]);
@@ -111,6 +111,7 @@ export class Store {
   private dismissSequence = 0;
   private dismissing = new Map<string, { intent: string; token: number; work: Promise<{ note: string }> }>();
   private dismissOverview?: { source: T.Overview; pending: State["dismissPending"]; value: T.Overview };
+  private dismissViews?: { source: State["views"]; overview: T.Overview | null; pending: State["dismissPending"]; value: State["views"] };
   private dismissState?: { source: State; value: State };
   private messageState?: { source: State; value: State };
   private topicState?: { source: State; value: State };
@@ -187,12 +188,24 @@ export class Store {
   // ---- subscription
   get = () => {
     const s = this.presentWorkspaceRename(this.presentPersonRename(this.presentGroupChanges(this.presentGroupDecisions(this.presentDeviceDecisions(this.presentPicture(this.presentReminders(this.presentMessages(this.presentReads(this.presentTopics())))))))));
-    if (!s.overview || !Object.keys(s.dismissPending).length) return s;
+    if (!Object.keys(s.dismissPending).length) return s;
     if (this.dismissState?.source === s) return this.dismissState.value;
-    if (this.dismissOverview?.source !== s.overview || this.dismissOverview.pending !== s.dismissPending) {
-      this.dismissOverview = { source: s.overview, pending: s.dismissPending, value: this.dismissedOverview(s.overview) };
+    let overview = s.overview;
+    if (overview) {
+      if (this.dismissOverview?.source !== overview || this.dismissOverview.pending !== s.dismissPending) {
+        this.dismissOverview = { source: overview, pending: s.dismissPending, value: projectDismissedOverview(overview, s.dismissPending) };
+      }
+      overview = this.dismissOverview.value;
     }
-    const value = this.dismissOverview.value === s.overview ? s : { ...s, overview: this.dismissOverview.value };
+    if (this.dismissViews?.source !== s.views || this.dismissViews.overview !== s.overview || this.dismissViews.pending !== s.dismissPending) {
+      this.dismissViews = { source: s.views, overview: s.overview, pending: s.dismissPending, value: projectDismissedViews(s.views, s.overview, s.dismissPending) };
+    }
+    const views = this.dismissViews.value;
+    const value = overview === s.overview && views === s.views ? s : {
+      ...s, overview, views,
+      dm: s.dm ? views[s.dm.id] as T.DMThread ?? s.dm : null,
+      thread: s.thread ? views[s.thread.id] as T.Thread ?? s.thread : null,
+    };
     this.dismissState = { source: s, value };
     return value;
   };
@@ -2475,57 +2488,21 @@ export class Store {
   // (f67a408, actions/api/reactions.ts:234-272). Only presentation changes here;
   // the existing resolve operation and native authority remain unchanged.
   private captureDismiss(id: string): Omit<PendingDismiss, "token"> {
-    const o = this.state.overview;
-    const rows = [...(o?.needs_you || []), ...(o?.held || []), ...(o?.review || [])]
-      .filter(r => r.id === id).map(r => JSON.stringify(r));
-    const views: PendingDismiss["views"] = {};
-    for (const [key, v] of Object.entries(this.state.views)) {
-      const m = v.messages?.find(m => m.id === id && m.actions?.includes("resolve"));
-      if (m) views[key] = { seq: v.seq || 0, message: dismissMessageKey(m) };
-    }
-    return { seq: o?.seq || 0, rows, views };
-  }
-
-  private dismissedOverview(o: T.Overview): T.Overview {
-    const hidden = new Set(Object.values(this.state.dismissPending).filter(p => o.seq <= p.seq).flatMap(p => p.rows));
-    const needs = (o.needs_you || []).filter(r => !hidden.has(JSON.stringify(r)));
-    const held = (o.held || []).filter(r => !hidden.has(JSON.stringify(r)));
-    const review = (o.review || []).filter(r => !hidden.has(JSON.stringify(r)));
-    if (needs.length === (o.needs_you || []).length && held.length === (o.held || []).length && review.length === (o.review || []).length) return o;
-    const closedNeeds = (o.needs_you || []).filter(r => hidden.has(JSON.stringify(r)));
-    const closedHeld = (o.held || []).filter(r => hidden.has(JSON.stringify(r)));
-    const closedReview = (o.review || []).filter(r => !r.notice && hidden.has(JSON.stringify(r)));
-    const summary = (t: T.ThreadSummary): T.ThreadSummary => {
-      const n = closedReview.filter(r => r.id === t.id || Object.values(this.state.dismissPending).some(p => p.views[t.id] && p.rows.includes(JSON.stringify(r)))).length;
-      return n ? { ...t, review: Math.max(0, t.review - n) } : t;
-    };
-    return { ...o, needs_you: needs, held, review,
-      // Resolving a decision never marks a chat read or completes reminders.
-      dms: o.dms?.map(d => {
-        const n = closedNeeds.filter(r => r.conv === d.id && !r.decide_on).length;
-        const h = closedHeld.filter(r => r.conv === d.id && !r.decide_on).length;
-        return n || h ? { ...d, decide: Math.max(0, d.decide - n), held: Math.max(0, d.held - h) } : d;
-      }) || null,
-      threads: o.threads?.map(summary) || null,
-      topics: o.topics?.map(t => { const latest = summary(t.latest); return latest === t.latest ? t : { ...t, latest }; }),
-    };
+    return captureDismiss(id, this.state.overview, this.state.views);
   }
 
   pendingDismiss(m: T.DMMessage | T.Message, view: View | null | undefined): PendingDismiss | undefined {
-    const p = this.state.dismissPending[m.id], captured = view && p?.views[view.id];
-    return captured && (view?.seq || 0) <= captured.seq && captured.message === dismissMessageKey(m) ? p : undefined;
+    return pendingDismissFor(m, view, this.state.dismissPending);
+  }
+
+  pendingDismissOffscreen(item: T.ConvItem, view: View | null | undefined): PendingDismiss | undefined {
+    return pendingDismissOffscreenFor(item, view, this.state.overview, this.state.dismissPending);
   }
 
   private pruneDismissals() {
-    const current = this.state.dismissPending, pending = { ...current };
-    for (const [id, p] of Object.entries(current)) {
-      if (!p.saved) continue;
-      const now = this.captureDismiss(id);
-      const oldOverview = now.seq <= p.seq && now.rows.some(r => p.rows.includes(r));
-      const oldView = Object.entries(now.views).some(([key, v]) => p.views[key] && v.seq <= p.views[key].seq && v.message === p.views[key].message);
-      if (!oldOverview && !oldView) delete pending[id];
-    }
-    if (Object.keys(pending).length !== Object.keys(current).length) this.set({ dismissPending: pending });
+    if (!Object.keys(this.state.dismissPending).length) return;
+    const pending = pruneDismissPending(this.state.dismissPending, this.state.overview, this.state.views);
+    if (pending !== this.state.dismissPending) this.set({ dismissPending: pending });
   }
 
   private dismiss(action: T.Action, calls: Api): Promise<{ note: string }> {

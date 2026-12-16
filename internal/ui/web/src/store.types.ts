@@ -98,7 +98,7 @@ export interface PendingDismiss {
   token: number;
   seq: number;
   rows: string[];
-  views: Record<string, { seq: number; message: string }>;
+  views: Record<string, { seq: number; message: string; offscreen?: boolean; reason?: string }>;
   saved?: boolean;
 }
 
