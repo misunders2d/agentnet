@@ -66,14 +66,20 @@ func TestBrowserEngineEditAttachments(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = stdin.Close()
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+		// Wait joins os/exec's stderr copier, including on early failures.
+		if t.Failed() && stderr.Len() != 0 {
+			t.Logf("engine stderr:\n%s", stderr.String())
+		}
 	})
 
 	reader := bufio.NewReader(stdout)
 	line, err := reader.ReadString('\n')
 	if err != nil {
-		t.Fatalf("read stage 1: %v\nstderr:\n%s", err, stderr.String())
+		t.Fatalf("read stage 1: %v", err)
 	}
 	var stage1 struct {
 		Stage string `json:"stage"`
@@ -81,7 +87,7 @@ func TestBrowserEngineEditAttachments(t *testing.T) {
 		LID   string `json:"lid"`
 	}
 	if err := json.Unmarshal([]byte(line), &stage1); err != nil || stage1.Stage != "dana_edited" {
-		t.Fatalf("unexpected stage1 %q: %v\nstderr:\n%s", line, err, stderr.String())
+		t.Fatalf("unexpected stage1 %q: %v", line, err)
 	}
 
 	// Verify Go daemon Alice converged on browser Dana's rev 2 attachment edit.
@@ -102,7 +108,7 @@ func TestBrowserEngineEditAttachments(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("alice did not converge on browser attachment edit\nstderr:\n%s", stderr.String())
+			t.Fatal("alice did not converge on browser attachment edit")
 		}
 		time.Sleep(40 * time.Millisecond)
 	}
@@ -152,15 +158,15 @@ func TestBrowserEngineEditAttachments(t *testing.T) {
 	}
 	line2, err := reader.ReadString('\n')
 	if err != nil {
-		t.Fatalf("read stage 2: %v\nstderr:\n%s", err, stderr.String())
+		t.Fatalf("read stage 2: %v", err)
 	}
 	var stage2 struct {
 		Stage string `json:"stage"`
 	}
 	if err := json.Unmarshal([]byte(line2), &stage2); err != nil || stage2.Stage != "done" {
-		t.Fatalf("unexpected stage2 %q: %v\nstderr:\n%s", line2, err, stderr.String())
+		t.Fatalf("unexpected stage2 %q: %v", line2, err)
 	}
 	if err := cmd.Wait(); err != nil {
-		t.Fatalf("engine check exited %v\nstderr:\n%s", err, stderr.String())
+		t.Fatalf("engine check exited %v", err)
 	}
 }
