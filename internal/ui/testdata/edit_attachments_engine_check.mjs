@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import * as wire from "../static/wire.mjs";
 import { Engine, memoryStore } from "../static/engine.mjs";
 import { WorkspaceShell } from "../static/workspaces.mjs";
+import { runEditAttachmentsReviewChecks } from "./edit_attachments_review_check.mjs";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(what, fn, timeout = 20000) {
@@ -49,6 +50,13 @@ async function until(what, fn, timeout = 20000) {
     () => h1.api("/api/message/edit", { id: "1".repeat(32), dir: "out", text: "bad", files: [{ file: f2 }] }),
     /another workspace/,
   );
+}
+
+// 2b. Isolated engine review checks (races, atomic commitControls, legacy no-files, audience/authority, strict inputs).
+await runEditAttachmentsReviewChecks();
+
+if (!process.env.AGENTNET_EDIT_ENGINE_CFG) {
+  process.exit(0);
 }
 
 // 3. Live interop with Go daemon over real Hub.

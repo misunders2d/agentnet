@@ -240,10 +240,19 @@ export async function openIDB(name = "agentnet") {
       await tx.done;return rows;
     },
     async write(ops, checks = []) {
-      const names=[...ops,...checks].map(o=>o.s);if(ops.some(o=>["inbox","outbox"].includes(o.s)&&o.v))names.push("kv");
+      const names=[...ops,...checks].flatMap(o=>o.stores||[o.s]);if(ops.some(o=>["inbox","outbox"].includes(o.s)&&o.v))names.push("kv");
       const tx = db.transaction([...new Set(names)], "readwrite", { durability: "strict" });
       try {
         for (const c of checks) {
+          if (c.control_ref) {
+            const range = IDBKeyRange.only(c.control_ref);
+            const [inRows, outRows] = await Promise.all([
+              tx.objectStore("inbox").index("control_ref").getAll(range),
+              tx.objectStore("outbox").index("control_ref").getAll(range),
+            ]);
+            c.verify([...inRows, ...outRows]);
+            continue;
+          }
           if (c.scope) {
             // A conversation scope matches only rows of that conversation:
             // its index range holds exactly those, in the same key order.
@@ -256,7 +265,8 @@ export async function openIDB(name = "agentnet") {
             continue;
           }
           const actual = await tx.objectStore(c.s).get(c.k);
-          if (JSON.stringify(actual) !== JSON.stringify(c.v)) throw new StoreConflict();
+          const got = c.authority ? authorityFields(c.s, actual) : actual;
+          if (JSON.stringify(got) !== JSON.stringify(c.v)) throw new StoreConflict();
         }
         for (const o of ops) {
           let value=o.v;
@@ -318,7 +328,14 @@ export function memoryStore() {
     historyRows: async(s,{after=null,conv="",reverse=false,arrival=false,ceiling=Number.MAX_SAFE_INTEGER,limit=historyPage}={})=>[...data[s].values()].filter(r=>r.history_pos&&(!conv||r.conv===conv)&&(arrival?r.history_arrival>(after||0)&&r.history_arrival<=ceiling:!after||historyOrder(r.history_pos,after)>0)).sort((a,b)=>(arrival?a.history_arrival-b.history_arrival:historyOrder(a.history_pos,b.history_pos))*(reverse?-1:1)).slice(0,limit).map(r=>structuredClone(r)),
     async write(ops, checks = []) {
       for (const c of checks) {
-        const actual = c.scope ? [...data[c.s].entries()].filter(([, v]) => scopeRow(v, c.scope)).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => ({ k, v: authorityValue(c.s, v) })) : data[c.s].get(c.k);
+        if (c.control_ref) {
+          const [conv, id, fp] = c.control_ref;
+          const match = (r) => r.control_ref?.[0] === conv && r.control_ref[1] === id && r.control_ref[2] === fp;
+          const rows = [...[...data.inbox.values()].filter(match), ...[...data.outbox.values()].filter(match)].map((r) => structuredClone(r));
+          c.verify(rows);
+          continue;
+        }
+        const actual = c.scope ? [...data[c.s].entries()].filter(([, v]) => scopeRow(v, c.scope)).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => ({ k, v: authorityValue(c.s, v) })) : (c.authority ? authorityFields(c.s, data[c.s].get(c.k)) : data[c.s].get(c.k));
         if (JSON.stringify(actual) !== JSON.stringify(c.scope ? c.rows : c.v)) throw new StoreConflict();
       }
       for (const o of ops) {
@@ -376,7 +393,7 @@ const roomAgentScope = e => !e.role && e.audience === "room";
 // counts from the row it came from, so it is never authority or a room turn.
 // Delivery progress never changes the signed authority of an outbox row.
 const authorityFields = (store, row) => {
-  if (store !== "outbox") return row;
+  if (store !== "outbox" || !row) return row;
   const {state, detail, delivery, path, archive_pending, ...authority} = row; // archive_pending follows state
   if (authority.files) authority.files = authority.files.map(({uploaded, ct, ...file}) => file);
   return authority;
@@ -776,7 +793,7 @@ const bodyPreview = (s) => firstLine(maskSpoilers(String(s || "")).split("\n")[0
   return "@" + name;
 }));
 const unreadKey = r => [r.kind,r.kind==="device"?r.peer:r.conv,r.author,r.lid||r.id].join(":");
-const unreadPreview = m => m.edited ? bodyPreview(m.text||"") : !m.body&&(m.attachments||[]).length ? firstLine("📎 "+m.attachments.map(a=>wire.safeName(a.name)).join(", ")) : bodyPreview(m.body);
+const unreadPreview = m => m.edited ? (!m.text && (m.attachments || []).length ? firstLine("📎 " + m.attachments.map(a => wire.safeName(a.name)).join(", ")) : bodyPreview(m.text || "")) : !m.body && (m.attachments || []).length ? firstLine("📎 " + m.attachments.map(a => wire.safeName(a.name)).join(", ")) : bodyPreview(m.body);
 const unreadAt = r => Date.parse(r.at);
 const unreadOrder = (a,b) => unreadAt(b)-unreadAt(a) || (a.key<b.key?-1:a.key>b.key?1:0);
 const unreadCursor = r => btoa(JSON.stringify({v:2,at:unreadAt(r),key:r.key})).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
@@ -3876,6 +3893,7 @@ export class Engine {
   // requestFile asks the device of yours that forwarded history message id
   // for its file index; it opens here once that device's answer comes.
   async requestFile(id, i) {
+    if (!Number.isSafeInteger(i) || i < 0) throw new Error("That message has no such file.");
     const m = await this.store.get("inbox", id);
     if (!m) throw new Error("That message is not a history message here.");
     if (await this.isRetracted(m)) throw new Error("That message was deleted.");
@@ -3966,7 +3984,7 @@ export class Engine {
       }
     }
     if (!src) {
-      const sent = (await this.store.all("outbox")).some((r) => r.conv === s.conv && r.lid === s.lid && !r.aside && (r.attachments || []).some((x) => x.sha256 === s.sha256));
+      const sent = (await this.store.all("outbox")).some((r) => r.conv === s.conv && r.lid === s.lid && (!r.aside || r.control && r.sub === wire.SubRevision) && (r.attachments || []).some((x) => x.sha256 === s.sha256));
       if (!sent) throw new Error("this device holds no such file");
       const k = await this.store.get("files", "kept/" + s.sha256);
       if (!k) throw new Error("this device kept no copy of that file");
@@ -4920,6 +4938,16 @@ export class Engine {
       // of a message it would refuse wait with it (only an answer's or a
       // result's go, as internal/client beforePost): none is sent in vain.
       if (!gateOnly) {
+        if (rec.conv && rec.control && (rec.files || []).some((f) => !f.uploaded)) {
+          const { why, code } = await this.gate((await this.store.get("convs", rec.conv)) || await this.groupRecord(rec.conv), rec);
+          if (why && ["human_unsupported", "group_unsupported"].includes(code)) throw Object.assign(new Error(why), { code });
+          if (why) {
+            rec.detail = why;
+            if (!await this.receiverOutboxProgress(rec)) return;
+            this.changed();
+            return;
+          }
+        }
         if (this.outdated?.refused && (rec.files || []).some((f) => !f.uploaded) && !updateAllowed("POST", "/v1/messages", rec.envelope)) throw new HubError(426, "update_required", this.outdatedText());
         for (const f of rec.files || []) {
           if (f.uploaded) continue;
@@ -6342,16 +6370,27 @@ export class Engine {
     if(rec?.group_terminal)return this.groupTerminalGate(rec);
     if(rec?.forwarded)return this.disclosureGate(c,rec);
     if(rec?.group_withdrawal)return this.groupWithdrawalGate(rec);
-    if(rec?.control && [wire.SubReaction,wire.SubRevision,wire.SubRetraction].includes(rec.sub)) {
-      try {const members=await this.dmMembers(c);await this.groupCurrent(c.id);await this.groupControlTarget(c.id,rec.ref);
+    if(rec?.control && !rec.human && [wire.SubReaction,wire.SubRevision,wire.SubRetraction].includes(rec.sub)) {
+      try {
+        const packet=await this.groupCurrent(c.id), members=await this.dmMembers(c,null,[],packet), targets=await this.groupControlTarget(c.id,rec.ref);
         const pin=await this.pinned(rec.to), fence=await this.groupControlFence(members,this.fp,rec.recipient_fp);
-        if(pin.pending||pin.fingerprint!==rec.recipient_fp||fence!==rec.group_admission)throw Error("Group control sender or recipient admission changed.");return {why:"",pin};
+        if(pin.pending||pin.fingerprint!==rec.recipient_fp||fence!==rec.group_admission)throw Error("Group control sender or recipient admission changed.");
+        if(rec.sub===wire.SubRevision||rec.sub===wire.SubRetraction) {
+          const recipientPerson=[...members.values()].find(p=>p.devices.some(d=>d.address===rec.to&&d.fingerprint===rec.recipient_fp));
+          if(!recipientPerson||!await this.groupControlAudienceAllowed(c,packet,members,targets,rec.ref,recipientPerson))throw Error("Group control recipient no longer has access to the original message.");
+        }
+        return {why:"",pin};
       }catch(e){return {why:e.message};}
     }
     if(rec?.human&&(!rec.pid || rec.pid===rec.human.author_pid)) {
       try {
         const members=await this.dmMembers(c);
         if(!rec.human.author_pid && (!rec.group_admission||members.epochs.get(this.fp)!==rec.group_admission))throw Error("Group sender admission changed; saved copy is not sent.");
+        if(rec.control&&(rec.sub===wire.SubRevision||rec.sub===wire.SubRetraction)) {
+          const targets=await this.groupControlTarget(c.id,rec.ref);
+          const recipientMember=[...members.values()].find(p=>p.devices.some(d=>d.address===rec.to&&d.fingerprint===rec.recipient_fp));
+          if(recipientMember&&!await this.groupControlAudienceAllowed(c,members.group,members,targets,rec.ref,recipientMember))throw Error("Group control recipient no longer has access to the original message.");
+        }
         return this.humanGate(c,rec);
       } catch(e) {return {why:e.message};}
     }
@@ -7652,7 +7691,9 @@ export class Engine {
     }
     if([wire.SubReaction,wire.SubRevision,wire.SubRetraction].includes(h.sub)) {
       if(h.pid||(h.attachments.length&&h.sub!==wire.SubRevision)||!h.ref)throw new Hold("invalid","Historical group control scope malformed.");
-      try{wire.parseControl(h.sub,h.body);}catch(e){throw new Hold("invalid",e.message);}
+      let pay;
+      try{pay=wire.parseControl(h.sub,h.body);}catch(e){throw new Hold("invalid",e.message);}
+      if(h.sub===wire.SubRevision&&h.attachments.length&&(!pay.files||h.attachments.some(a=>!pay.files.some(f=>a.sha256===f.sha256&&a.size===f.size))))throw new Hold("invalid","Historical group control scope malformed.");
       const sender=[...members.values()].find(p=>p.devices.some(d=>d.address===h.from&&d.fingerprint===h.from_key));
       if(!sender)throw new Hold("invalid","Historical group control author is not current.");
       await this.groupControlFence(members,h.from_key,this.fp);await this.groupControlTarget(conv,h.ref,checks);
@@ -9006,7 +9047,9 @@ export class Engine {
     if (item.sub === wire.SubDriveSpace) await this.checkDriveSpace({ conv: n.conv, body: item.body }, owner, root); // held until its predecessor is here
     if (wire.isControl(item.sub)) { // a control travels as history with its target reference; resolved when shown
       if (!item.ref) throw new Hold("invalid", "a control without its reference");
-      try { wire.parseControl(item.sub, item.body); } catch (e) { throw new Hold("invalid", e.message); }
+      let pay;
+      try { pay = wire.parseControl(item.sub, item.body); } catch (e) { throw new Hold("invalid", e.message); }
+      if (item.attachments?.length && (item.sub !== wire.SubRevision || !pay.files || item.attachments.some((a) => !pay.files.some((f) => a.sha256 === f.sha256 && a.size === f.size)))) throw new Hold("invalid", "malformed revision");
       const ctl = { id: item.id, v: 3, control: true, from: item.from, fp: item.from_key, kind: "message", sub: item.sub, body: item.body, ref: item.ref,
         ...(item.origin?{origin:item.origin}:{}),
         at: item.at || item.ts * 1000, read: true, conv: n.conv, lid: item.lid, replica: true, own: mine && !assistant, person: assistant ? "" : owner.person, history: true, synced_from: env.from, ...(pin ? { synced_key: pin.fingerprint } : {}),
@@ -9668,7 +9711,7 @@ export class Engine {
       if (teams) teams.connected(f.includes("teams1"));
       // This device reads conversations and the attention hint (it never
       // alerts from the stream: its service worker shows the relay's pushes).
-      if (f.includes("caps")) await this.call("PUT", "/v1/caps", wire.capsJSON(await wire.newCaps(this.keys, this.address, this.session, [wire.CapTopicResources, wire.CapSharedTopicTitle, wire.CapConversationAudience, wire.CapEnv2, "notify1", wire.CapPerson, wire.CapControlV2, wire.CapHeadless, wire.CapDrive, wire.CapAgentIdentity, wire.CapGroupHumanParticipation, wire.CapGroup, wire.CapSendGroup, wire.CapRootSync, wire.CapGroupInvitationManage, wire.CapReadSyncV2, wire.CapOwnSyncV2, wire.CapOwnSyncV3, ...(archiveCompression() ? [wire.CapHistoryArchive] : []), wire.CapGuestAgent, wire.CapTopicParticipation, wire.CapRoom, wire.CapProactiveAgent, wire.CapMentionReaction, wire.CapAgentOrganization, wire.CapRequestSteer, wire.CapTopicOrganization, wire.CapModelSyncV2, wire.CapDirectTopicSync, wire.CapTopicStateSyncV2, wire.CapReminderSyncV3, ...(f.includes("signals1") ? [wire.CapTyping] : [])])));
+      if (f.includes("caps")) await this.call("PUT", "/v1/caps", wire.capsJSON(await wire.newCaps(this.keys, this.address, this.session, [wire.CapTopicResources, wire.CapSharedTopicTitle, wire.CapConversationAudience, wire.CapEnv2, "notify1", wire.CapPerson, wire.CapControl, wire.CapControlV2, wire.CapHeadless, wire.CapDrive, wire.CapAgentIdentity, wire.CapGroupHumanParticipation, wire.CapSendGroup, wire.CapRootSync, wire.CapGroupInvitationManage, wire.CapReadSyncV2, wire.CapOwnSyncV2, wire.CapOwnSyncV3, ...(archiveCompression() ? [wire.CapHistoryArchive] : []), wire.CapGuestAgent, wire.CapTopicParticipation, wire.CapRoom, wire.CapProactiveAgent, wire.CapMentionReaction, wire.CapAgentOrganization, wire.CapRequestSteer, wire.CapTopicOrganization, wire.CapModelSyncV2, wire.CapDirectTopicSync, wire.CapTopicStateSyncV2, wire.CapReminderSyncV3, ...(f.includes("signals1") ? [wire.CapTyping] : [])])));
       await this.publishPerson().catch(() => {});
       // These existing, coalesced recovery jobs can wait for old proofs or
       // network replies. They must not delay the current user's durable send.
@@ -10300,35 +10343,126 @@ export class Engine {
     ops.checks=checks;return ops;
   }
 
-  async sendGroupControl(c,ref,sub,body,plainFiles=[],revisionFilesCap=false) {
+  async groupControlAudienceAllowed(c, packet, members, targets, ref, person, checks = null, origHash = null, hasSelfRoomReader = null) {
+    if (!person) return false;
+    const curMember = await this.logicalGroupMember(packet, person.person);
+    const curAdmHash = curMember ? await wire.groupAdmissionHash(curMember.admission) : "";
+    if (!curMember || !curAdmHash) return false;
+    const read = (s, k) => (checks ? this.groupRead(checks, s, k) : this.store.get(s, k));
+    const roomRef = { lid: ref.id, fingerprint: ref.fingerprint };
+    if (await read("kv", this.roomReaderKey(c.id, roomRef, person.person, curAdmHash))) return true;
+    const hash = origHash ?? await wire.groupHistoryContentHash(c.id, targets[0]);
+    if (wire.groupAllowsHistory(curMember.admission, { lid: ref.id, author: ref.fingerprint, hash })) return true;
+    if (person.person === this.me?.person) return targets.some((r) => r.group_admission === curAdmHash);
+    const originatedHere = targets.some((r) => !!r.to);
+    if (originatedHere) {
+      let selfHasRoom = hasSelfRoomReader;
+      if (selfHasRoom === null) {
+        const selfMember = await this.logicalGroupMember(packet, this.me?.person);
+        const selfAdmHash = selfMember ? await wire.groupAdmissionHash(selfMember.admission) : "";
+        selfHasRoom = !!selfAdmHash && !!(await read("kv", this.roomReaderKey(c.id, roomRef, this.me.person, selfAdmHash)));
+      }
+      if (selfHasRoom) return false;
+      return curMember.admission.seq === 0 && targets.some((r) => !!r.to && person.devices.some((d) => d.address === r.to && d.fingerprint === r.recipient_fp));
+    }
+    return curMember.admission.seq === 0;
+  }
+
+  async capturedGroupHumanEdit(c, origHuman, members, checks) {
+    if (!origHuman?.proof?.some((e) => e.role === "human")) return null;
+    const events = await this.convEvents(c.id, checks);
+    const fullMembers = await this.dmMembers(c, events, checks);
+    const audience = [], kept = new Set();
+    for (const scope of origHuman.audience || []) {
+      const p = this.resolveAgent(scope.pid, events, fullMembers);
+      if (!follows(p) || p.state !== "active" || p.held || p.invite !== scope.invite || p.decision !== scope.decision) {
+        if (scope.pid === origHuman.author_pid) throw Error("Captured guest author is no longer active.");
+        continue;
+      }
+      audience.push(scope);
+      kept.add(scope.pid);
+    }
+    if (!audience.length) return null;
+    const proof = (origHuman.proof || []).filter((e) => kept.has(e.pid));
+    const h = { ...(origHuman.author_pid ? { author_pid: origHuman.author_pid } : {}), audience, proof };
+    await wire.validateHumanTurn(h, c.id);
+    const evidence = await this.humanEvidence(c, h, checks);
+    await this.humanTurnAuthorization({ v: 3, conv: c.id, kind: "message", human: h }, evidence, null, this.address, this.fp, this.address, this.fp, false, checks);
+    return { h, evidence };
+  }
+
+  async sendGroupControl(c,ref,sub,body,plainFiles=[],revisionFilesCap=false,extraChecks=[]) {
     if(![wire.SubReaction,wire.SubRevision,wire.SubRetraction].includes(sub))throw Error("Unsupported group message control.");
-    const checks=[],{packet}=await this.groupTurnEvidence(c.id,checks),members=await this.dmMembers(c,null,checks),targets=await this.groupControlTarget(c.id,ref,checks);
+    const checks=[...extraChecks],{packet}=await this.groupTurnEvidence(c.id,checks),members=await this.dmMembers(c,null,checks),targets=await this.groupControlTarget(c.id,ref,checks);
     const author=[...members.values()].find(p=>(p.known||p.devices).some(d=>d.fingerprint===ref.fingerprint));
     if(sub!==wire.SubReaction&&author?.person!==this.me.person)throw Error("Only the sender person edits or deletes this group message.");
+    if(sub!==wire.SubReaction&&targets.some(t=>t.human&&wire.agentAuthor(t.human)||(t.origin||"").startsWith("agent:")))throw Error("An assistant's captured turn cannot be rewritten.");
+    let allowedMembers=[...members.values()], captured=null;
+    if(sub===wire.SubRevision||sub===wire.SubRetraction) {
+      const origHash=await wire.groupHistoryContentHash(c.id,targets[0]);
+      const selfMember=await this.logicalGroupMember(packet,this.me.person), selfAdmHash=selfMember?await wire.groupAdmissionHash(selfMember.admission):"";
+      const hasSelfRoomReader=!!selfAdmHash&&!!(await this.groupRead(checks,"kv",this.roomReaderKey(c.id,{lid:ref.id,fingerprint:ref.fingerprint},this.me.person,selfAdmHash)));
+      if(!await this.groupControlAudienceAllowed(c,packet,members,targets,ref,members.get(this.me.person),checks,origHash,hasSelfRoomReader)) {
+        throw Error("Your current group admission does not have access to the original message.");
+      }
+      allowedMembers=[];
+      for(const person of members.values()) {
+        if(await this.groupControlAudienceAllowed(c,packet,members,targets,ref,person,checks,origHash,hasSelfRoomReader))allowedMembers.push(person);
+      }
+      if(ref.fingerprint===this.fp) {
+        const origHuman=targets.find(t=>t.human)?.human;
+        if(origHuman)captured=await this.capturedGroupHumanEdit(c,origHuman,members,checks);
+      }
+    }
     const recs=[],skipped=[],lid=wire.newID(),at=this.now();
-    for(const person of members.values())for(const d of person.devices) {
-      if(d.address===this.address)continue;
-      const pin=await this.groupRead(checks,"pins",d.address);if(!pin||pin.pending||pin.fingerprint!==d.fingerprint)throw Error("Group control recipient key changed.");
+    const seenAddr=new Set();
+    const sealRecipient=async(d,own,person,isGuest)=>{
+      if(d.address===this.address||seenAddr.has(d.address))return;
+      seenAddr.add(d.address);
+      const revoked=await this.groupRead(checks,"kv","revoked-device/"+d.address+"/"+d.fingerprint);
+      if(revoked&&revoked.fingerprint===d.fingerprint)return;
+      const pin=await this.groupRead(checks,"pins",d.address);
+      if(!pin||pin.pending||pin.fingerprint!==d.fingerprint){if(isGuest)return;throw Error("Group control recipient key changed.");}
+      if(captured) {
+        await this.humanTurnAuthorization({v:3,conv:c.id,kind:"message",sub,ref,human:captured.h},captured.evidence,null,this.address,this.fp,d.address,d.fingerprint,false,checks);
+      }
       // Keep the sealed copy; delivery checks its current signed capabilities.
-      const own=person.person===this.me.person,fan=[{person:this.me.person,roster:this.me.hash},...(own?[]:[{person:person.person,roster:person.hash}])],id=wire.newID(),fence=await this.groupControlFence(members,this.fp,d.fingerprint);
+      const fan=[{person:this.me.person,roster:this.me.hash},...(!own&&person?[{person:person.person,roster:person.hash}]:[])],id=wire.newID();
+      const fence=captured?members.epochs.get(this.fp):await this.groupControlFence(members,this.fp,d.fingerprint);
       const recipient=await this.pubOf(pin),sealed=[];
       for(const f of plainFiles)sealed.push({...await wire.encryptFile(f.bytes,f.name,recipient),uploaded:false});
       const attachments=sealed.map(f=>f.attachment);
-      const envelope=await wire.seal({v:3,id,from:this.address,to:d.address,ts:Math.floor(at/1000),kind:"message",sub,body,ref,conv:c.id,lid,replica:own,fan,attachments},this.keys,recipient);
-      recs.push({v:3,control:true,id,lid,conv:c.id,to:d.address,fp:this.fp,own,person:this.me.person,kind:"message",sub,body,ref,at,aside:true,envelope,state:"queued",required_cap:wire.CapGroup,recipient_fp:d.fingerprint,group_admission:fence,...(revisionFilesCap?{revision_files_cap:true}:{}),...(attachments.length?{attachments,files:sealed}:{})});
+      const envelope=await wire.seal({v:3,id,from:this.address,to:d.address,ts:Math.floor(at/1000),kind:"message",sub,body,ref,conv:c.id,lid,replica:own,fan,...(captured?{human:captured.h}:{}),attachments},this.keys,recipient);
+      recs.push({v:3,control:true,id,lid,conv:c.id,to:d.address,fp:this.fp,own,person:this.me.person,kind:"message",sub,body,ref,at,aside:true,envelope,state:"queued",required_cap:captured?wire.CapHumanParticipation:wire.CapGroup,recipient_fp:d.fingerprint,group_admission:fence,...(captured?{human:captured.h}:{}),...(revisionFilesCap?{revision_files_cap:true}:{}),...(attachments.length?{attachments,files:sealed}:{})});
+    };
+    for(const person of allowedMembers)for(const d of person.devices)await sealRecipient(d,person.person===this.me.person,person,false);
+    if(captured) {
+      for(const p of captured.evidence.scopes.values()) {
+        if(!p.host?.devices)continue;
+        const d=p.host.devices.find(x=>x.address===p.host.address&&x.fingerprint===p.host.fingerprint);
+        if(d)await sealRecipient(d,false,null,true);
+      }
     }
+    const keptOps=[];
     if(!recs.length) {
-      if(members.size!==1||!members.has(this.me.person))throw Error("No current group device can read controls.");
-      // A sole remaining person can still edit/delete their own messages.
+      if(allowedMembers.length!==1||allowedMembers[0].person!==this.me.person||captured)throw Error("No current group device can read controls.");
+      // A sole authorized person can still edit/delete their own messages.
       // Keep a signed local control in the same durable history store.
       const id=wire.newID(),fan=[{person:this.me.person,roster:this.me.hash}],fence=await this.groupControlFence(members,this.fp,this.fp);
       const selfPub=await wire.publicEntry(this.keys,this.address),sealed=[];
-      for(const f of plainFiles)sealed.push({...await wire.encryptFile(f.bytes,f.name,selfPub),uploaded:true});
+      for(const f of plainFiles) {
+        const e=await wire.encryptFile(f.bytes,f.name,selfPub), key="kept/"+wire.hex(await wire.sha256(f.bytes));
+        sealed.push({...e,uploaded:true});
+        if(!await this.groupRead(checks,"files",key)&&!keptOps.some(o=>o.k===key))keptOps.push({s:"files",k:key,v:{attachment:e.attachment,ct:e.ct}});
+      }
       const attachments=sealed.map(f=>f.attachment);
       const envelope=await wire.seal({v:3,id,from:this.address,to:this.address,ts:Math.floor(at/1000),kind:"message",sub,body,ref,conv:c.id,lid,replica:true,fan,attachments},this.keys,selfPub);
       recs.push({v:3,control:true,id,lid,conv:c.id,to:this.address,fp:this.fp,own:true,person:this.me.person,kind:"message",sub,body,ref,at,aside:true,envelope,state:"delivered",required_cap:wire.CapGroup,recipient_fp:this.fp,group_admission:fence,...(revisionFilesCap?{revision_files_cap:true}:{}),...(attachments.length?{attachments}:{})});
     }
-    if(plainFiles.length)await this.keepSent(plainFiles);await this.commitControls(recs,checks);this.postControls(recs.filter(r=>r.state!=="delivered"));return {id:recs[0].id,state:copyOrder(recs).state,skipped};
+    await this.commitControls(recs,checks,keptOps);
+    if(plainFiles.length&&!keptOps.length)await this.keepSent(plainFiles);
+    this.postControls(recs.filter(r=>r.state!=="delivered"));
+    return {id:recs[0].id,state:copyOrder(recs).state,skipped};
   }
 
   // An assistant's own reaction (client.admitAssistantReaction): it binds
@@ -11293,7 +11427,7 @@ export class Engine {
   async dropCached(m, retraction, checks=[]) {
     const ops = [];
     const rows = [...(await this.store.all("inbox")), ...(await this.store.all("outbox"))];
-    const targetConv = m.conv || "", targetID = m.conv ? m.lid : m.id, targetFP = m.fp || this.fp;
+    const targetConv = m.conv || "", targetID = m.conv ? m.lid : m.id, targetFP = m.to ? this.fp : (m.fp || m.claimed_key || this.fp);
     const isTargetRev = (r) => r.control && r.sub === wire.SubRevision && (r.conv || "") === targetConv && r.ref?.id === targetID && r.ref?.fingerprint === targetFP;
     const atts = [...(m.attachments || []), ...rows.filter(isTargetRev).flatMap((r) => r.attachments || [])];
     if (!atts.length) return ops;
@@ -11326,15 +11460,16 @@ export class Engine {
   resolveRevisionAttachments(orig, origSent, ctls, targetAuthor, author, origRow = null) {
     const revs = [];
     for (const c of ctls || []) {
-      if (c.sub !== wire.SubRevision || author(c) !== targetAuthor) continue;
+      if (!targetAuthor || c.sub !== wire.SubRevision || assistantActor(c) || author(c) !== targetAuthor) continue;
       let pay;
       try { pay = wire.parseControl(c.sub, c.body); } catch { continue; }
       revs.push({ id: c.lid || c.id, rev: pay.rev, files: pay.files, row: c });
     }
     revs.sort((a, b) => (b.rev !== a.rev ? b.rev - a.rev : a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
     const base = (orig || []).map((a, idx) => ({ ...a, _sourceSent: origSent, _sourceRow: origRow, _sourceIndex: idx }));
-    if (!revs.length) return { files: base, edited: false, rev: 0 };
-    if (!Array.isArray(revs[0].files)) return { files: base, edited: false, rev: revs[0].rev };
+    const win = revs[0] || null;
+    const fileRev = revs.find((r) => Array.isArray(r.files)) || null;
+    if (!fileRev) return { files: base, edited: false, rev: win ? win.rev : 0, id: win ? win.id : "", fileRev: null };
     const pool = [];
     for (const rc of revs) {
       const sent = !!rc.row.to;
@@ -11343,7 +11478,7 @@ export class Engine {
       }
     }
     pool.push(...base);
-    const resolved = revs[0].files.map((rf) => {
+    const resolved = fileRev.files.map((rf) => {
       let best = null;
       for (const c of pool) {
         if (c.sha256 !== rf.sha256 || c.size !== rf.size) continue;
@@ -11351,7 +11486,23 @@ export class Engine {
       }
       return best ? { ...best, name: rf.name } : { name: rf.name, size: rf.size, sha256: rf.sha256, availability: "unavailable", _sourceSent: false };
     });
-    return { files: resolved, edited: true, rev: revs[0].rev };
+    return { files: resolved, edited: true, rev: win.rev, id: win.id, fileRev: { rev: fileRev.rev, id: fileRev.id } };
+  }
+
+  revisionSnapshot(rec, origSent, targetAuthor, authorOf, ctls) {
+    const deleted = !!targetAuthor && (ctls || []).some((c) => c.sub === wire.SubRetraction && !assistantActor(c) && authorOf(c) === targetAuthor);
+    const state = this.resolveRevisionAttachments(rec.attachments || [], origSent, ctls, targetAuthor, authorOf, rec);
+    const refs = state.files.map((f) => ({ name: wire.safeName(f.name), size: f.size, sha256: f.sha256 }));
+    return {
+      deleted,
+      rev: state.rev,
+      id: state.id,
+      edited: state.edited,
+      fileRev: state.fileRev,
+      files: state.files,
+      refs,
+      key: JSON.stringify({ rev: state.rev, id: state.id, edited: state.edited, fileRev: state.fileRev, refs }),
+    };
   }
 
   async formatAttachments(atts, defaultHere, withIndex = true) {
@@ -11573,6 +11724,7 @@ export class Engine {
     const targetFp = ref.fingerprint;
     const deleted = await this.retractedExact(rec); // it shows nothing more to react to, edit or delete (client Agent.deleted)
     let sub, payload, plainNew = [], revisionFilesCap = false;
+    const extraChecks = [];
     if (what === "react") {
       if (!(x.remove ? wire.validEmoji : wire.oneEmoji)(x.emoji || "")) throw new Error("A reaction is one emoji."); // my own added under the older rule can still be taken off
       if (deleted) throw new Error("That message was deleted: it takes no reactions.");
@@ -11580,37 +11732,69 @@ export class Engine {
       sub = wire.SubReaction;
       payload = { emoji: x.emoji, op: x.remove ? "remove" : "add", n: await this.nextCounter(conv, ref, sub, x.emoji) };
     } else if (what === "edit" || what === "delete") {
-      const mine = conv ? (await this.personOfFp(targetFp)) === (this.me && this.me.person) : targetFp === this.fp;
+      const targetAuthor = conv ? await this.personOfFp(targetFp) : targetFp;
+      const authorOf = (c) => (conv ? c.person || "" : c.fp || this.fp);
+      const mine = conv ? !!targetAuthor && targetAuthor === (this.me && this.me.person) : targetFp === this.fp;
       if (!mine) throw new Error(conv ? "Only the sender's person edits or deletes a message." : "Only the sender edits or deletes a message.");
       if (deleted) throw new Error(what === "edit" ? "That message was deleted; it cannot be edited." : "That message was deleted already.");
       if (what === "edit") {
-        const text = String(x.text || "");
+        if (x.text !== undefined && typeof x.text !== "string") throw new Error("Edit text must be a string.");
+        const text = x.text ?? "";
         if (new TextEncoder().encode(text).length > wire.MaxRevisionBytes) throw new Error("An edit is at most " + wire.MaxRevisionBytes + " bytes of text.");
-        const ctls = (await this.targetControls(conv, ref)).filter((c) => c.sub === wire.SubRevision);
-        const curState = conv
-          ? this.resolveRevisionAttachments(rec.attachments || [], kept === "outbox", ctls, await this.personOfFp(targetFp), (c) => c.person || "", rec)
-          : this.resolveRevisionAttachments(rec.attachments || [], kept === "outbox", ctls, targetFp, (c) => c.fp || this.fp, rec);
-        if (x.base_rev !== undefined && x.base_rev !== null && Number(x.base_rev) !== curState.rev) {
+        if (x.base_rev !== undefined && x.base_rev !== null) {
+          if (typeof x.base_rev !== "number" || !Number.isSafeInteger(x.base_rev) || x.base_rev < 0) {
+            throw new Error("base_rev must be a whole number.");
+          }
+        }
+        // Freeze the exact authorized winning revision identity (counter, tie ID,
+        // explicit file revision and kept references) before reading any file bytes.
+        const initialCtls = await this.targetControls(conv, ref);
+        const frozen = this.revisionSnapshot(rec, kept === "outbox", targetAuthor, authorOf, initialCtls);
+        if (frozen.deleted) throw new Error("That message was deleted; it cannot be edited.");
+        if (x.base_rev !== undefined && x.base_rev !== null && x.base_rev !== frozen.rev) {
           throw new Error("This message was edited elsewhere: review the latest version and edit again.");
         }
+        const assertFresh = (rows) => {
+          const now = this.revisionSnapshot(rec, kept === "outbox", targetAuthor, authorOf, rows);
+          if (now.deleted) throw new Error("That message was deleted; it cannot be edited.");
+          if (now.key !== frozen.key) throw new Error("This message was edited elsewhere: review the latest version and edit again.");
+        };
         let revFiles;
         if (x.files !== undefined && x.files !== null) {
           if (!Array.isArray(x.files) || x.files.length > wire.MaxAttachments) throw new Error("At most " + wire.MaxAttachments + " files per message.");
           if (!x.files.length && wire.blank(text)) throw new Error("A message needs text or at least one file.");
           revFiles = [];
           const seenNew = new Set();
+          let fileWorkspace = undefined;
           for (const slot of x.files) {
-            const hasKeep = slot && slot.keep !== undefined && slot.keep !== null;
-            const hasFile = slot && slot.file !== undefined && slot.file !== null;
+            if (!slot || typeof slot !== "object" || Array.isArray(slot)) throw new Error("Each edited file slot names either an existing file or a new file.");
+            for (const k of Object.keys(slot)) {
+              if (k !== "keep" && k !== "file") throw new Error("Each edited file slot names either an existing file or a new file.");
+            }
+            const hasKeep = Object.prototype.hasOwnProperty.call(slot, "keep") && slot.keep !== undefined && slot.keep !== null;
+            const hasFile = Object.prototype.hasOwnProperty.call(slot, "file") && slot.file !== undefined && slot.file !== null;
             if ((hasKeep && hasFile) || (!hasKeep && !hasFile)) throw new Error("Each edited file slot names either an existing file or a new file.");
             if (hasKeep) {
-              const idx = Number(slot.keep);
-              if (!Number.isInteger(idx) || idx < 0 || idx >= curState.files.length) throw new Error("An edited file no longer matches the current message; review and try again.");
-              const f = curState.files[idx];
+              if (typeof slot.keep !== "number" || !Number.isSafeInteger(slot.keep)) throw new Error("An edited file slot index must be a whole number.");
+              if (slot.keep < 0 || slot.keep >= frozen.files.length) throw new Error("An edited file no longer matches the current message; review and try again.");
+              const f = frozen.files[slot.keep];
               revFiles.push({ name: wire.safeName(f.name), size: f.size, sha256: f.sha256 });
             } else {
               const f = slot.file;
-              const bytes = f.bytes instanceof Uint8Array ? f.bytes : new Uint8Array(await f.arrayBuffer());
+              if (!f || typeof f !== "object" || Array.isArray(f)) throw new Error("Invalid staged file.");
+              if (typeof f.name !== "string" || !f.name) throw new Error("Invalid staged file name.");
+              if (Object.prototype.hasOwnProperty.call(f, "workspace") && f.workspace !== undefined) {
+                if (typeof f.workspace !== "string" || !f.workspace) throw new Error("File belongs to another workspace.");
+                if (fileWorkspace === undefined) fileWorkspace = f.workspace;
+                else if (fileWorkspace !== f.workspace) throw new Error("File belongs to another workspace.");
+              }
+              if (!(f.bytes instanceof Uint8Array) && typeof f.arrayBuffer !== "function") throw new Error("Invalid staged file.");
+              if (f.size !== undefined) {
+                if (typeof f.size !== "number" || !Number.isSafeInteger(f.size) || f.size < 0) throw new Error("Invalid staged file size.");
+                if (f.size > wire.BrowserMaxFile) throw new Error(f.name + " is larger than this browser sends (" + (wire.BrowserMaxFile >> 20) + " MiB); send it from a computer with AgentNet.");
+              }
+              const bytes = f.bytes instanceof Uint8Array ? new Uint8Array(f.bytes) : new Uint8Array(await f.arrayBuffer());
+              if (f.size !== undefined && bytes.length !== f.size) throw new Error("Staged file size changed while reading.");
               const name = wire.safeName(f.name);
               const sha256 = wire.hex(await wire.sha256(bytes));
               revFiles.push({ name, size: bytes.length, sha256 });
@@ -11620,20 +11804,29 @@ export class Engine {
           }
           checkFiles(plainNew.map((f) => ({ name: f.name, size: f.bytes.length })));
           revisionFilesCap = true;
-        } else if (curState.edited) {
-          revFiles = curState.files.map((f) => ({ name: wire.safeName(f.name), size: f.size, sha256: f.sha256 }));
+        } else if (frozen.edited) {
+          revFiles = frozen.refs.map((f) => ({ ...f }));
           if (!revFiles.length && wire.blank(text)) throw new Error("An edit is 1 to " + wire.MaxRevisionBytes + " bytes of text.");
           revisionFilesCap = true;
         } else if (wire.blank(text)) {
           throw new Error("An edit is 1 to " + wire.MaxRevisionBytes + " bytes of text.");
         }
+        // Fail fast after staging before sealing, then validate atomically in commitControls.
+        assertFresh(await this.targetControls(conv, ref));
         sub = wire.SubRevision;
-        payload = { rev: await this.nextCounter(conv, ref, sub, ""), text, ...(revFiles !== undefined ? { files: revFiles } : {}) };
+        payload = { rev: frozen.rev + 1, text, ...(revFiles !== undefined ? { files: revFiles } : {}) };
+        wire.parseControl(sub, JSON.stringify(payload));
+        const erasedK = erasedKey(conv, targetFp, conv ? rec.lid : rec.id);
+        extraChecks.push(
+          { stores: ["inbox", "outbox"], control_ref: [conv, ref.id, ref.fingerprint], verify: assertFresh },
+          { s: kept, k: rec.id, v: authorityValue(kept, rec), authority: true },
+          { s: "erased", k: erasedK, v: await this.store.get("erased", erasedK) },
+        );
       } else { sub = wire.SubRetraction; payload = {}; }
     } else throw new Error("No such message control.");
     const body = JSON.stringify(payload);
-    const sent = conv ? await this.sendConvControl(await this.store.get("convs", conv) || await this.groupRecord(conv), ref, sub, body, plainNew, revisionFilesCap)
-      : await this.sendDeviceControl(kept === "outbox" ? rec.to : rec.from, ref, sub, body, revisionFilesCap ? wire.CapControlV2 : wire.CapControl, "", false, plainNew, revisionFilesCap);
+    const sent = conv ? await this.sendConvControl(await this.store.get("convs", conv) || await this.groupRecord(conv), ref, sub, body, plainNew, revisionFilesCap, extraChecks)
+      : await this.sendDeviceControl(kept === "outbox" ? rec.to : rec.from, ref, sub, body, revisionFilesCap ? wire.CapControlV2 : wire.CapControl, "", false, plainNew, revisionFilesCap, extraChecks);
     if (sub === wire.SubRetraction) {
       for (;;) {
         const checks = [], drop = [...(await this.dropCached(rec, { control: true, sub, ref, conv: conv || "" }, checks)), ...(await this.blankRetracted(rec, kept, checks))];
@@ -11661,8 +11854,11 @@ export class Engine {
     if (recs.length && this.connected) this.queueOutbox();
   }
 
-  async sendDeviceControl(peer, ref, sub, body, cap = wire.CapControl, sendID = "", queued = false, plainFiles = [], revisionFilesCap = false) {
+  async sendDeviceControl(peer, ref, sub, body, cap = wire.CapControl, sendID = "", queued = false, plainFiles = [], revisionFilesCap = false, extraChecks = []) {
     const pin = await this.sendKey(peer);
+    const checks = [...extraChecks];
+    await this.groupRead(checks, "kv", "identity");
+    await this.groupRead(checks, "pins", peer);
     const social = [wire.SubReaction, wire.SubRevision, wire.SubRetraction].includes(sub) && (cap === wire.CapControl || cap === wire.CapControlV2);
     if (!social) {
       let ok, why;
@@ -11682,19 +11878,20 @@ export class Engine {
         }
         return {id,state:prior.state,skipped:[]};
       }
+      checks.push({ s: "outbox", k: id, v: undefined });
     }
     const sealed = [];
     for (const f of plainFiles) sealed.push({ ...await wire.encryptFile(f.bytes, f.name, recipient), uploaded: false });
     const attachments = sealed.map((f) => f.attachment);
-    if (plainFiles.length) await this.keepSent(plainFiles);
     const envelope = await wire.seal({ v: wire.Version3, id, from: this.address, to: peer, ts: Math.floor(at / 1000), kind: "message", sub, body, ref, ...(attachments.length ? { attachments } : {}) }, this.keys, recipient);
     const rec = { v: 3, control: true, id, to: peer, fp: this.fp, recipient_fp:pin.fingerprint, required_cap:cap, kind: "message", sub, body, ref, at, aside: true, state: "queued", detail: "", envelope, ...(revisionFilesCap ? { revision_files_cap: true } : {}), ...(attachments.length ? { attachments, files: sealed } : {}) };
-    try {await this.commitControls([rec],sendID?[{s:"outbox",k:id,v:undefined}]:[]);} catch(e){
+    try { await this.commitControls([rec], checks); } catch(e){
       if(!sendID || !(e instanceof StoreConflict))throw e;
       const prior=await this.store.get("outbox",id);
       if(!prior || prior.to!==peer||prior.sub!==sub||prior.body!==body||prior.ref?.id!==ref.id||prior.ref?.fingerprint!==ref.fingerprint)throw Error("Send ID already names a different decision.");
       return {id,state:prior.state,skipped:[]};
     }
+    if (plainFiles.length) await this.keepSent(plainFiles);
     if (queued) this.queueOutbox(); else if (!sendID && social) this.postControls([rec]); else await this.post(rec);
     const now = await this.store.get("outbox", id);
     return { id, state: now.state, skipped: [] };
@@ -11703,19 +11900,28 @@ export class Engine {
   // sendConvControl sends one control about a conversation turn: one copy
   // per device of both persons, under one logical id. Social controls are
   // retained locally; each sealed copy waits until its reader supports it.
-  async sendConvControl(c, ref, sub, body, plainFiles = [], revisionFilesCap = false) {
+  async sendConvControl(c, ref, sub, body, plainFiles = [], revisionFilesCap = false, extraChecks = []) {
     if (!c) throw new Error("No such conversation here.");
-    if(c.kind==="group")return this.sendGroupControl(c,ref,sub,body,plainFiles,revisionFilesCap);
-    const { why: stop, peer } = await this.gate(c);
+    if(c.kind==="group")return this.sendGroupControl(c,ref,sub,body,plainFiles,revisionFilesCap,extraChecks);
+    const checks = [...extraChecks];
+    const convRow = await this.groupRead(checks, "convs", c.id);
+    if (!convRow) throw new Error("No such conversation here.");
+    const { why: stop, peer } = await this.gate(convRow);
     if (stop) throw new Error(stop);
+    if (await this.groupRead(checks, "kv", "deleted-account/" + peer.person)) throw new Error(deletedAccountFrozen);
+    await this.groupRead(checks, "kv", "identity");
+    await this.groupRead(checks, "kv", "person");
+    await this.groupRead(checks, "persons", peer.person);
     const me = this.me;
     const devices = [...peer.devices.map((d) => ({ ...d, own: false })), ...me.devices.filter((d) => d.address !== this.address).map((d) => ({ ...d, own: true }))];
     const lid = wire.newID(), at = this.now();
     const fan = [{ person: me.person, roster: me.hash }, { person: peer.person, roster: peer.hash }]; // the rosters the copies go to, as a turn names them
     const recs = [], skipped = [];
     for (const dev of devices) {
-      const pin = await this.store.get("pins", dev.address);
+      const pin = await this.groupRead(checks, "pins", dev.address);
       if (!pin || pin.fingerprint !== dev.fingerprint || pin.pending) continue; // a changed key is never used
+      const revoked = await this.groupRead(checks, "kv", "revoked-device/" + dev.address + "/" + dev.fingerprint);
+      if (revoked && revoked.fingerprint === dev.fingerprint) continue;
       if (![wire.SubReaction,wire.SubRevision,wire.SubRetraction].includes(sub)) {
         let ok = false, why = "";
         try { [ok, why] = await this.ctlSupport(dev.address, pin); } catch (e) { why = "server_unavailable: cannot reach your server"; }
@@ -11731,8 +11937,8 @@ export class Engine {
       recs.push({ v: 3, control: true, id, conv: c.id, lid, to: dev.address, recipient_fp:pin.fingerprint, required_cap: revisionFilesCap ? wire.CapControlV2 : wire.CapControl, fp: this.fp, own: dev.own, person: me.person, kind: "message", sub, body, ref, at, aside: true, state: "queued", detail: "", envelope, ...(revisionFilesCap ? { revision_files_cap: true } : {}), ...(attachments.length ? { attachments, files: sealed } : {}) });
     }
     if (!recs.length) throw new Error("No device of this conversation can read reactions, edits or deletions yet" + (skipped.length ? ": " + skipped.join("; ") : "."));
+    await this.commitControls(recs, checks);
     if (plainFiles.length) await this.keepSent(plainFiles);
-    await this.commitControls(recs);
     this.postControls(recs);
     const least = copyOrder(recs);
     return { id: recs[0].id, state: least.state, skipped };
@@ -11744,12 +11950,12 @@ export class Engine {
   // Controls share the sends' order mark and commit point, so one outbox
   // pass hands a message's reactions, edits and deletion over in the order
   // they were made.
-  async commitControls(recs, authorityChecks = []) {
+  async commitControls(recs, authorityChecks = [], extraOps = []) {
     const run = (this.sendCommit || Promise.resolve()).catch(() => {}).then(async () => {
       for (;;) {
         let order = Math.max(await this.outboxOrderMark(), this.outboxOrderSeen || 0, this.now());
         for (const r of recs) r.send_order = ++order;
-        const checks = [...authorityChecks], ops = recs.map(v => ({s:"outbox",k:v.id,v})).concat({s:"kv",k:outboxOrderKey,v:order});
+        const checks = [...authorityChecks], ops = [...extraOps, ...recs.map(v => ({s:"outbox",k:v.id,v})), {s:"kv",k:outboxOrderKey,v:order}];
         const control = recs.find(r => r.sub === wire.SubRetraction);
         if (control) ops.push(...await this.cancelRequestCopies(control.conv || "",control.ref,checks));
         try { await this.store.write(ops, checks); this.outboxOrderSeen = Math.max(this.outboxOrderSeen || 0, order); if(recs.some(directHistoryRow))this.runHistory().catch(()=>{}); return; }
@@ -14357,6 +14563,7 @@ export class Engine {
   // sent opens from the copy it kept (openSent).
   async openFile(id, i, dir) {
     if (dir && dir !== "in" && dir !== "out") throw new Error("dir is in or out.");
+    if (!Number.isSafeInteger(i) || i < 0) throw new Error("That message has no such file.");
     let m = dir === "out" ? null : await this.store.get("inbox", id), storedOut = false;
     if (dir === "out") {
       m = await this.store.get("outbox", id);
@@ -14379,6 +14586,7 @@ export class Engine {
     if (att._sourceSent) {
       const kept = att.sha256 && (await this.store.get("files", "kept/" + att.sha256));
       if (!kept) throw new Error("Not kept on this device: only the recipient has this file.");
+      if (kept.attachment?.sha256 !== att.sha256 || kept.attachment?.size !== att.size) throw new Error("The kept file does not match this attachment.");
       const plain = await wire.decryptFile(kept.ct, kept.attachment, this.keys);
       return { name: wire.safeName(att.name), size: att.size, image: wire.sniffImage(plain), bytes: plain };
     }
@@ -14390,13 +14598,20 @@ export class Engine {
   // openSent is a file this device sent, from the copy it kept for itself
   // (keepSent): the same checks as a received file, against its own key.
   async openSent(id, i) {
+    if (!Number.isSafeInteger(i) || i < 0) throw new Error("That message has no such file.");
     const m = await this.store.get("outbox", id);
     if (!m) throw new Error("No such message here.");
     if (await this.isRetracted(m)) throw new Error("That message was deleted.");
-    const att = (m.attachments || [])[i];
+    const eff = await this.effectiveAttachmentsFor(m, true);
+    const att = eff[i];
     if (!att) throw new Error("That message has no such file.");
+    if (!att._sourceSent && att.blob) {
+      const plain = await wire.decryptFile(await this.cipherOf(att), att, this.keys);
+      return { name: wire.safeName(att.name), size: att.size, image: wire.sniffImage(plain), bytes: plain };
+    }
     const kept = att.sha256 && (await this.store.get("files", "kept/" + att.sha256));
     if (!kept) throw new Error("Not kept on this device: only the recipient has this file.");
+    if (kept.attachment?.sha256 !== att.sha256 || kept.attachment?.size !== att.size) throw new Error("The kept file does not match this attachment.");
     const plain = await wire.decryptFile(kept.ct, kept.attachment, this.keys);
     return { name: wire.safeName(att.name), size: att.size, image: wire.sniffImage(plain), bytes: plain };
   }
