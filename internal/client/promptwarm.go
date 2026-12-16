@@ -257,25 +257,38 @@ func (a *Agent) warmCandidates(conv string, from warmMarks, grants []protocol.Gr
 	if err := read(`SELECT id,coalesce(lid,id),coalesce(ref_id,''),coalesce(ref_fp,''),topic_event IS NOT NULL OR coalesce(sub,'')='`+envelope.SubClear+`' FROM outbox WHERE rowid>? AND +conv=?`, from.out, false); err != nil {
 		return only, fresh, from, err
 	}
-	for _, ref := range append(targets, grants...) {
-		out[ref.LID] = true // a sent message's copies, by outbox_lid
-		rows, err := tx.Query(`SELECT id FROM inbox WHERE coalesce(verified_by,claimed_fp)=? AND lid=? AND +conv=? UNION ALL SELECT id FROM inbox WHERE id=? AND lid IS NULL AND +conv=?`, ref.Fingerprint, ref.LID, conv, ref.LID, conv)
+	refs := append(targets, grants...)
+	if len(refs) > 0 {
+		stmt, err := tx.Prepare(`SELECT id FROM inbox WHERE coalesce(verified_by,claimed_fp)=? AND lid=? AND +conv=? UNION ALL SELECT id FROM inbox WHERE id=? AND lid IS NULL AND +conv=?`)
 		if err != nil {
 			return only, fresh, from, err
 		}
-		for rows.Next() {
-			var id string
-			if err = rows.Scan(&id); err != nil {
-				break
+		defer stmt.Close()
+		seenRef := make(map[protocol.GrantRef]bool, len(refs))
+		for _, ref := range refs {
+			if seenRef[ref] {
+				continue
 			}
-			in[id] = true
-		}
-		if err == nil {
-			err = rows.Err()
-		}
-		rows.Close()
-		if err != nil {
-			return only, fresh, from, err
+			seenRef[ref] = true
+			out[ref.LID] = true // a sent message's copies, by outbox_lid
+			rows, err := stmt.Query(ref.Fingerprint, ref.LID, conv, ref.LID, conv)
+			if err != nil {
+				return only, fresh, from, err
+			}
+			for rows.Next() {
+				var id string
+				if err = rows.Scan(&id); err != nil {
+					break
+				}
+				in[id] = true
+			}
+			if err == nil {
+				err = rows.Err()
+			}
+			rows.Close()
+			if err != nil {
+				return only, fresh, from, err
+			}
 		}
 	}
 	for _, id := range pending.In {

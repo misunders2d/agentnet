@@ -70,82 +70,65 @@ func (a *Agent) requireTopicHost(ctx context.Context, m dmMembers, host protocol
 	return a.requireParticipationCaps(ctx, key, protocol.CapTopicParticipation)
 }
 
-// topicReference resolves accepted originals by exact ID first, then one exact
-// logical author. Unlike the display projection, an absent parent is not Main.
-// Bounds and cycles fail closed; an ID collision cannot select another author.
+// topicReference resolves accepted originals with indexed probes for one
+// reference at a time. Full context assembly uses the same walk over a snapshot.
 func topicReference(q dbq, conv, ref, author string) (string, error) {
-	seen := map[string]bool{}
-	for len(seen) < 256 {
-		if ref == "" {
-			return "", nil
-		}
-		if seen[ref] {
-			return "", errParticipationTopicPending
-		}
-		seen[ref] = true
-		// Separate id and lid probes (primary keys, inbox_lid, outbox_lid):
-		// an OR made SQLite scan the conversation for every turn checked.
-		rows, err := q.Query(`SELECT id,coalesce(lid,id),coalesce(verified_by,claimed_fp,''),coalesce(topic,''),coalesce(reply_to,'') FROM inbox WHERE +conv=?1 AND id=?2 AND coalesce(sub,'')='' AND (verified_by IS NOT NULL OR claimed_fp IS NOT NULL)
+	return walkTopicReference(ref, author, func(ref, author string) (topicRefRow, error) {
+		return sqlTopicRefStep(q, conv, ref, author)
+	}, func(lid string) (bool, error) {
+		var promoted int
+		err := q.QueryRow(`SELECT count(*) FROM (SELECT id FROM inbox INDEXED BY inbox_conv_topic WHERE conv=? AND topic=? AND json_valid(topic_event) AND json_extract(topic_event,'$.action')='create' UNION ALL SELECT id FROM outbox INDEXED BY outbox_conv_topic WHERE conv=? AND topic=? AND json_valid(topic_event) AND json_extract(topic_event,'$.action')='create')`, conv, lid, conv, lid).Scan(&promoted)
+		return promoted > 0, err
+	}, nil)
+}
+
+func sqlTopicRefStep(q dbq, conv, ref, author string) (topicRefRow, error) {
+	// Separate id and lid probes (primary keys, inbox_lid, outbox_lid):
+	// an OR made SQLite scan the conversation for every turn checked.
+	rows, err := q.Query(`SELECT id,coalesce(lid,id),coalesce(verified_by,claimed_fp,''),coalesce(topic,''),coalesce(reply_to,'') FROM inbox WHERE +conv=?1 AND id=?2 AND coalesce(sub,'')='' AND (verified_by IS NOT NULL OR claimed_fp IS NOT NULL)
 UNION ALL SELECT id,coalesce(lid,id),coalesce(verified_by,claimed_fp,''),coalesce(topic,''),coalesce(reply_to,'') FROM inbox WHERE +conv=?1 AND lid=?2 AND id<>?2 AND coalesce(sub,'')='' AND (verified_by IS NOT NULL OR claimed_fp IS NOT NULL)
 UNION ALL SELECT o.id,coalesce(o.lid,o.id),coalesce(d.fingerprint,''),coalesce(o.topic,''),coalesce(o.reply_to,'') FROM outbox o LEFT JOIN person_devices d ON d.address=json_extract(o.envelope,'$.from') WHERE +o.conv=?1 AND o.id=?2 AND coalesce(o.sub,'')=''
 UNION ALL SELECT o.id,coalesce(o.lid,o.id),coalesce(d.fingerprint,''),coalesce(o.topic,''),coalesce(o.reply_to,'') FROM outbox o LEFT JOIN person_devices d ON d.address=json_extract(o.envelope,'$.from') WHERE +o.conv=?1 AND o.lid=?2 AND o.id<>?2 AND coalesce(o.sub,'')=''`, conv, ref)
-		if err != nil {
-			return "", err
-		}
-		type row struct{ id, lid, key, topic, parent string }
-		var candidates []row
-		exact := false
-		for rows.Next() {
-			var r row
-			if err = rows.Scan(&r.id, &r.lid, &r.key, &r.topic, &r.parent); err != nil {
-				break
-			}
-			if author != "" && r.key != author {
-				continue
-			}
-			exact = exact || r.id == ref
-			candidates = append(candidates, r)
-		}
-		if err == nil {
-			err = rows.Err()
-		}
-		rows.Close()
-		if err != nil {
-			return "", err
-		}
-		var chosen row
-		found := false
-		for _, r := range candidates {
-			if exact && r.id != ref {
-				continue
-			}
-			if r.key == "" || found && (chosen.lid != r.lid || chosen.key != r.key || chosen.topic != r.topic || chosen.parent != r.parent) {
-				return "", errParticipationTopicPending
-			}
-			chosen = r
-			found = true
-		}
-		if !found {
-			return "", errParticipationTopicPending
-		}
-		if chosen.topic != "" {
-			if !protocol.ValidID(chosen.topic) {
-				return "", errParticipationTopicPending
-			}
-			return chosen.topic, nil
-		}
-		var promoted int
-		err = q.QueryRow(`SELECT count(*) FROM (SELECT id FROM inbox INDEXED BY inbox_conv_topic WHERE conv=? AND topic=? AND json_valid(topic_event) AND json_extract(topic_event,'$.action')='create' UNION ALL SELECT id FROM outbox INDEXED BY outbox_conv_topic WHERE conv=? AND topic=? AND json_valid(topic_event) AND json_extract(topic_event,'$.action')='create')`, conv, chosen.lid, conv, chosen.lid).Scan(&promoted)
-		if err != nil {
-			return "", err
-		}
-		if promoted > 0 {
-			return chosen.lid, nil
-		}
-		ref, author = chosen.parent, ""
+	if err != nil {
+		return topicRefRow{}, err
 	}
-	return "", errParticipationTopicPending
+	defer rows.Close()
+
+	var candidates []topicRefRow
+	exact := false
+	for rows.Next() {
+		var r topicRefRow
+		if err := rows.Scan(&r.id, &r.lid, &r.key, &r.topic, &r.parent); err != nil {
+			return topicRefRow{}, err
+		}
+		if author != "" && r.key != author {
+			continue
+		}
+		exact = exact || r.id == ref
+		candidates = append(candidates, r)
+	}
+	if err := rows.Err(); err != nil {
+		return topicRefRow{}, err
+	}
+
+	var chosen topicRefRow
+	found := false
+	for _, r := range candidates {
+		if exact && r.id != ref {
+			continue
+		}
+		if r.key == "" || found && !sameTopicRefStep(chosen, r) {
+			return topicRefRow{}, errParticipationTopicPending
+		}
+		chosen = r
+		found = true
+	}
+	if !found {
+		return topicRefRow{}, errParticipationTopicPending
+	}
+	return chosen, nil
 }
+
 func participationTurnTopic(q dbq, in envelope.Inner) (string, error) {
 	if in.Ref != nil {
 		return topicReference(q, in.Conv, in.Ref.ID, in.Ref.Fingerprint)

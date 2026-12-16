@@ -146,11 +146,18 @@ func (a *Agent) agentSharedFiles(ctx context.Context, j job, c ParticipationCont
 		granted bool
 	}
 	var files []selectedFile
+	var grantedSet map[protocol.GrantRef]bool
 	add := func(msg *ConvMessage, request bool) {
-		if msg.Deleted {
+		if msg.Deleted || len(msg.Attachments) == 0 {
 			return
 		}
-		granted := slices.Contains(c.Grant, contextRef(*msg))
+		if grantedSet == nil && len(c.Grant) > 0 {
+			grantedSet = make(map[protocol.GrantRef]bool, len(c.Grant))
+			for _, g := range c.Grant {
+				grantedSet[g] = true
+			}
+		}
+		granted := grantedSet[contextRef(*msg)]
 		for i, f := range msg.Attachments {
 			if len(delivered) == 0 || !delivered[0].fileSent(*msg, f) {
 				files = append(files, selectedFile{msg, i, request, granted})

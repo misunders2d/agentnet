@@ -1229,6 +1229,20 @@ func (a *Agent) selectAgentContextIn(info ParticipationInfo, only *contextOnly, 
 			return ParticipationContext{}, err
 		}
 	}
+	var excludedSet map[protocol.GrantRef]bool
+	if len(exclude) > 0 {
+		excludedSet = make(map[protocol.GrantRef]bool, len(exclude))
+		for _, ref := range exclude {
+			excludedSet[ref] = true
+		}
+	}
+	var snapshotSet map[protocol.GrantRef]bool
+	if len(info.Snapshots) > 0 {
+		snapshotSet = make(map[protocol.GrantRef]bool, len(info.Snapshots))
+		for _, s := range info.Snapshots {
+			snapshotSet[protocol.GrantRef{LID: s.LID, Fingerprint: s.Fingerprint}] = true
+		}
+	}
 	// Speakers by device and exact key, worded from their verified record.
 	names := map[string]string{}
 	claims := map[string]string{}
@@ -1276,6 +1290,13 @@ func (a *Agent) selectAgentContextIn(info ParticipationInfo, only *contextOnly, 
 			return ParticipationContext{}, err
 		}
 	}
+	var topics *convTopicResolver
+	var topicReads *preparedReads
+	defer func() {
+		if topicReads != nil {
+			topicReads.close()
+		}
+	}()
 	found := map[protocol.GrantRef]bool{}
 	var selected []ConvMessage
 	var lines []string
@@ -1286,7 +1307,7 @@ func (a *Agent) selectAgentContextIn(info ParticipationInfo, only *contextOnly, 
 			break
 		}
 		ref := contextRef(msg)
-		if match != nil && ref != *match || slices.Contains(exclude, ref) {
+		if match != nil && ref != *match || excludedSet[ref] {
 			continue
 		}
 		// Filter first: a turn that is unrelated whatever its topic needs
@@ -1303,7 +1324,7 @@ func (a *Agent) selectAgentContextIn(info ParticipationInfo, only *contextOnly, 
 				return ParticipationContext{}, err
 			}
 		}
-		_, frozen := grantSnapshot(ref, info.Snapshots)
+		frozen := snapshotSet[ref]
 		if frozen && msg.ExcerptPID == "" {
 			c.Unrelated++
 			continue
@@ -1315,7 +1336,21 @@ func (a *Agent) selectAgentContextIn(info ParticipationInfo, only *contextOnly, 
 					continue
 				}
 			} else {
-				topic, e := topicReference(a.store.db, info.Conv, msg.LID, msg.Key)
+				var topic string
+				var e error
+				if only == nil && match == nil {
+					if topics == nil {
+						if topics, err = loadConvTopicResolver(a.store.db, info.Conv); err != nil {
+							return ParticipationContext{}, err
+						}
+					}
+					topic, e = topics.resolve(msg.LID, msg.Key)
+				} else {
+					if topicReads == nil {
+						topicReads = prepareReads(a.store.db)
+					}
+					topic, e = topicReference(topicReads, info.Conv, msg.LID, msg.Key)
+				}
 				if e != nil || topic != *info.Topic {
 					c.Unrelated++
 					continue

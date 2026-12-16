@@ -12386,22 +12386,35 @@ export class Engine {
     if(!ref)return "";
     let rows=[];
     if(["inbox","outbox"].every(s=>checks.some(c=>c.s===s&&c.scope?.conv===conv&&Object.keys(c.scope).length===1))) {
-      for(const s of ["inbox","outbox"])rows.push(...checks.find(c=>c.s===s&&c.scope?.conv===conv&&Object.keys(c.scope).length===1).rows.map(r=>r.v));
+      for(const s of ["inbox","outbox"]) {
+        for(const {v} of checks.find(c=>c.s===s&&c.scope?.conv===conv&&Object.keys(c.scope).length===1).rows)rows.push(v);
+      }
     } else rows=await this.authorityRows({conv},checks);
+    const byID=new Map(),byLID=new Map(),promoted=new Set();
+    const add=(index,id,row)=>{
+      if(!index.has(id))index.set(id,[]);
+      index.get(id).push(row);
+    };
+    for(const row of rows) {
+      if(row.topic_event?.action==="create")promoted.add(row.topic);
+      if(row.sub||row.control||row.aside||row.excerpt_pid)continue;
+      add(byID,row.id,row);
+      if(row.lid&&row.lid!==row.id)add(byLID,row.lid,row);
+    }
     const pending=()=>new Hold("proof_pending","Exact participation topic evidence is pending."),seen=new Set();
-    for(let i=0;i<256;i++) {
-      if(!ref)return "";
+    const key=r=>r.to?this.fp:r.claimed_key||r.fp||"";
+    const matches=(index,id,author)=>(index.get(id)||[]).filter(r=>!author||key(r)===author);
+    while(ref) {
       if(seen.has(ref))throw pending();seen.add(ref);
-      const key=r=>r.to?this.fp:r.claimed_key||r.fp||"";
-      let found=rows.filter(r=>!r.sub&&!r.control&&!r.aside&&!r.excerpt_pid&&(r.id===ref||r.lid===ref)&&(!author||key(r)===author));
-      if(found.some(r=>r.id===ref))found=found.filter(r=>r.id===ref);
+      let found=matches(byID,ref,author);
+      if(!found.length)found=matches(byLID,ref,author);
       const first=found[0];
       if(!first || !key(first) || found.some(r=>(r.lid||r.id)!==(first.lid||first.id)||key(r)!==key(first)||(r.topic||"")!==(first.topic||"")||(r.reply_to||"")!==(first.reply_to||"")))throw pending();
       if(first.topic){if(!wire.validID(first.topic))throw pending();return first.topic;}
-      if(rows.some(r=>r.topic===(first.lid||first.id)&&r.topic_event?.action==="create"))return first.lid||first.id;
+      if(promoted.has(first.lid||first.id))return first.lid||first.id;
       ref=first.reply_to||"";author="";
     }
-    throw pending();
+    return "";
   }
   async checkParticipationTopic(scope,n,checks=[]) {
     if(scope==null || n.sub==="event" || n.sub==="excerpt")return;
