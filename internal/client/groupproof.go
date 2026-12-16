@@ -500,37 +500,32 @@ func (a *Agent) acceptGroupContext(ctx context.Context, packet GroupContext, for
 	} else if !allowed {
 		packet.Memberships = nil
 	}
-	// A fresh linked member has no outside host roster yet. Pin the exact
-	// host named by each original signed invitation before the atomic check.
+	// A fresh linked member may lack historical author or outside-host chains.
+	// Pin each missing authenticated person chain before the atomic transaction
+	// without live directory lookups or recipient mutations; admitRoomMembershipProof
+	// verifies every carried signer against its exact chain step and requires
+	// exact host acceptance inside the transaction.
+	refreshed := map[string]bool{}
 	for _, ev := range packet.Memberships {
-		if ev.Type != protocol.EventInvite || ev.Host == nil {
-			continue
+		if !validRoomMembershipCarrierEvent(packet.State.Conv, ev) {
+			return errors.New("group: membership carrier has unrelated records")
 		}
-		if ev.Conv != packet.State.Conv || ev.Validate() != nil {
-			return errors.New("group: malformed membership invitation")
-		}
-		author, ok, err := a.store.chainStep(ev.Author.Person, ev.Author.Roster)
+		p, ok, err := a.store.personByID(ev.Author.Person)
 		if err != nil {
 			return err
 		}
-		if !ok {
+		if ok && p.info.State == personConflict {
+			return ErrGroupContextPending
+		}
+		_, haveStep, err := a.store.chainStep(ev.Author.Person, ev.Author.Roster)
+		if err != nil {
+			return err
+		}
+		if (!ok || !haveStep) && !refreshed[ev.Author.Person] {
 			if _, err = a.refreshPerson(ctx, ev.Author.Person, false); err != nil {
 				return err
 			}
-			author, ok, err = a.store.chainStep(ev.Author.Person, ev.Author.Roster)
-			if err != nil {
-				return err
-			}
-		}
-		if !ok {
-			return ErrGroupContextPending
-		}
-		key, ok := author.Device(ev.Author.Fingerprint)
-		if !ok || key.Address != ev.Author.Address || ev.Verify(key.SignKey) != nil {
-			return errors.New("group: membership invitation signature differs")
-		}
-		if _, err = a.externalHostProof(ctx, ev.Host); err != nil {
-			return err
+			refreshed[ev.Author.Person] = true
 		}
 	}
 	tx, err := a.store.db.Begin()
