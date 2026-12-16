@@ -951,6 +951,9 @@ func TestRelayAttachmentDriveAlertReachesAdminsOnly(t *testing.T) {
 	if got := alertOf(a, adminEvents); got != "" {
 		t.Fatalf("fixed Drive still alerts: %q", got)
 	}
+	// The reconnect clears the alert before the worker retries the upload.
+	// Let the provider receive the complete multipart body before shutdown.
+	awaitAttachmentState(t, h, id, "remote")
 	closeHub() // ends the streams now, not at their next heartbeat
 }
 
