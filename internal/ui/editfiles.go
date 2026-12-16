@@ -15,7 +15,17 @@ type EditAttachment struct {
 }
 
 func (l *Live) takeEditAttachments(items []EditAttachment) ([]client.ReviseFileSpec, func(), error) {
+	discardNamed := func() {
+		var ids []string
+		for _, it := range items {
+			if it.File != "" {
+				ids = append(ids, it.File)
+			}
+		}
+		l.DiscardFiles(ids)
+	}
 	if len(items) > envelope.MaxAttachments {
+		discardNamed()
 		return nil, func() {}, Refuse("One message takes at most 8 files.")
 	}
 	var stagedIDs []string
@@ -23,9 +33,11 @@ func (l *Live) takeEditAttachments(items []EditAttachment) ([]client.ReviseFileS
 		hasKeep := it.Keep != nil
 		hasFile := it.File != ""
 		if hasKeep == hasFile {
+			discardNamed()
 			return nil, func() {}, Refuse("Each edited file must either keep an existing file or attach a new file.")
 		}
 		if hasKeep && *it.Keep < 0 {
+			discardNamed()
 			return nil, func() {}, Refuse("Invalid existing file index.")
 		}
 		if hasFile {
