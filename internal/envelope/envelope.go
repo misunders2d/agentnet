@@ -330,12 +330,14 @@ type Reaction struct {
 	N     int64  `json:"n"`
 }
 
-// Revision replaces the target's displayed text; Rev is the author's own
-// revision number for the target (highest wins; equal: the later id).
-// What was admitted for execution never changes.
+// Revision replaces the target's displayed text and, when Files is non-nil,
+// its displayed attachments; Rev is the author's own revision number for the
+// target (highest wins; equal: the later id). What was admitted for execution
+// never changes.
 type Revision struct {
-	Rev  int64  `json:"rev"`
-	Text string `json:"text"`
+	Rev   int64           `json:"rev"`
+	Text  string          `json:"text"`
+	Files *[]RevisionFile `json:"files,omitempty"`
 }
 
 // Retraction marks the target deleted on every device that holds it.
@@ -576,7 +578,7 @@ func checkVersion3(in Inner) error {
 	if in.Kind != KindMessage || in.Ref == nil || !validID(in.Ref.ID) || !protocol.ValidFingerprint(in.Ref.Fingerprint) {
 		return errors.New("a control is a message about one exact earlier message (ref: id and sender key)")
 	}
-	if in.ReceiverRoute != nil || len(in.Root) != 0 || in.Target != nil || in.PID != "" && !AssistantReaction(in) || len(in.Attachments) != 0 || in.ReplyTo != "" ||
+	if in.ReceiverRoute != nil || len(in.Root) != 0 || in.Target != nil || in.PID != "" && !AssistantReaction(in) || len(in.Attachments) != 0 && in.Sub != SubRevision || len(in.Attachments) > MaxAttachments || in.ReplyTo != "" ||
 		in.Origin != "" && !defaultAssistantReaction(in) && !MentionReaction(in) || in.Emotion != "" || in.Status != "" || in.Session != "" || in.Fallback {
 		return errors.New("a control carries nothing but its ref and payload")
 	}
@@ -615,10 +617,10 @@ func checkVersion3(in Inner) error {
 			return errors.New("malformed reaction")
 		}
 	case SubRevision:
-		var r Revision
-		if dec.Decode(&r) != nil || r.Rev <= 0 || strings.TrimSpace(r.Text) == "" || len(r.Text) > MaxRevisionBytes || !utf8.ValidString(r.Text) {
-			return errors.New("malformed revision")
+		if err := checkRevisionEnvelope(in); err != nil {
+			return err
 		}
+		return nil
 	case SubRetraction:
 		var r Retraction
 		if dec.Decode(&r) != nil || len(r.Reason) > MaxReasonBytes || !utf8.ValidString(r.Reason) {

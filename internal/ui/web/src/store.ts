@@ -19,6 +19,7 @@ import { scheduleSaves, type ScheduleSave } from "./schedule-saves";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
 import { replyText } from "./reply-quote.mjs";
 import { messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, type MessageChange } from "./message-changes";
+import { buildOptimisticEditFiles, editChangeSignature, sendEditWithAttachments, type EditSubmission } from "./edit-attachments";
 import { presentTopic, topicVersion, type TopicPreview } from "./topic-changes";
 import { invitationResult, type InvitationSend, type InvitationTarget } from "./invitation-sends";
 import { readKey, readScope, topicRows, newVisit, armEntry, enterScope, clearScope, shownVisit, reportVisible, readable, type ReadVisit, type ReadVisitState } from "./read-visit";
@@ -151,7 +152,7 @@ export class Store {
     this.chooseMain = mainPreferences(host.workspace.id, () => localStorage);
     const calls = api(this.watchWrites(host));
     this.api = { ...calls, act: action => action.do === "resolve" ? this.dismiss(action, calls) : calls.act(action),
-      edit: c => this.changeMessage("edit", c, calls), retract: c => this.changeMessage("delete", c, calls),
+      edit: (c, edit) => this.changeMessage("edit", c, calls, edit), retract: c => this.changeMessage("delete", c, calls),
       setPersonPicture: png => this.changePicture(png, calls),
       renamePerson: label => this.renamePerson(label, calls),
       createPerson: label => this.createPerson(label, calls),
@@ -1036,37 +1037,27 @@ export class Store {
     return value;
   }
 
-  private changeMessage(action: MessageChange["action"], control: T.ControlAction, calls: Api): Promise<{ note: string; cancelled?: boolean }> {
+  private changeMessage(action: MessageChange["action"], control: T.ControlAction, calls: Api, edit?: EditSubmission): Promise<{ note: string; cancelled?: boolean }> {
     if (!this.alive) return Promise.reject(Error("stale or disconnected workspace"));
-    const key = messageChangeKey(control), prior = this.messageWork.get(key);
-    const selected = this.state.open;
-    const view = control.conv || (selected?.kind === "thread" ? selected.id : "");
+    const key = messageChangeKey(control), prior = this.messageWork.get(key), sig = editChangeSignature(control, edit);
+    const selected = this.state.open, view = control.conv || (selected?.kind === "thread" ? selected.id : "");
     const original = this.state.views[view]?.messages?.find(m => messageMatches(m, control));
-    const call = () => action === "edit" ? calls.edit(control) : calls.retract(control);
-    // A change still riding with its unsubmitted send (intend) gives way to a
-    // newer one, which rides in its place; the earlier one then ends quietly.
+    const call = () => action === "edit" ? sendEditWithAttachments(this.host, calls, control, edit) : calls.retract(control);
     let replaces: string | undefined;
-    if (prior?.early && !prior.early.superseded && (prior.action !== action || prior.text !== control.text) &&
+    if (prior?.early && !prior.early.superseded && !edit?.filesChanged && (prior.action !== action || prior.text !== sig) &&
       original?.can?.includes(action) && this.sends.intend(prior.early.send, { action, text: control.text })) {
       prior.early.superseded = true;
       replaces = prior.early.send;
       this.messageWork.delete(key);
     } else if (prior) {
-      if (prior.action !== action || prior.text !== control.text) return Promise.reject(Error("The previous message change is still pending. Your edit is kept; try again after it finishes."));
+      if (prior.action !== action || prior.text !== sig) return Promise.reject(Error("The previous message change is still pending. Your edit is kept; try again after it finishes."));
       return prior.work;
     }
-    // The server still validates every action. Never manufacture local authority.
     if (!original || !original.can?.includes(action)) return call();
-    // A message still being sent here (_local: its /api/dm/send is in flight)
-    // shows the change at once. Before its request is submitted (files still
-    // staging) the change rides with it: an edit becomes its words, a
-    // deletion withdraws it, and no original reaches anyone first. Once
-    // submitted, the change goes after that send settles, naming the same
-    // lid (the host resolves its queued or stored row).
     const sending = !!(original as { _local?: boolean })._local && this.sends.has(original.id) ? original.id : "";
-    const early: { send: string; superseded?: boolean } | undefined = replaces ? { send: replaces } : sending && this.sends.intend(sending, { action, text: control.text }) ? { send: sending } : undefined;
-    let p: MessageChange = { action, control: { ...control }, view, original: messageVersion(original), status: "pending" };
-    // An earlier failed change on this same message gives way to this one.
+    const early: { send: string; superseded?: boolean } | undefined = edit?.filesChanged ? undefined : replaces ? { send: replaces } : sending && this.sends.intend(sending, { action, text: control.text }) ? { send: sending } : undefined;
+    const optimisticFiles = action === "edit" && edit?.filesChanged ? buildOptimisticEditFiles(original, edit, control.text || "") : undefined;
+    let p: MessageChange = { action, control: { ...control }, view, original: messageVersion(original), status: "pending", ...(edit ? { baseRev: edit.baseRev, hasFileChanges: edit.filesChanged, edit, optimisticFiles } : {}) };
     const messageChanges = Object.fromEntries(Object.entries(this.state.messageChanges).filter(([k, c]) => k === key || c.view !== view || c.status !== "failed" || !messageMatches(original, c.control)));
     this.set({ messageChanges: { ...messageChanges, [key]: p } });
     const since = this.changeSeq;
@@ -1077,32 +1068,26 @@ export class Store {
         if (early) {
           let stored = true;
           try { await this.sends.settled(early.send); } catch { stored = false; }
-          if (early.superseded) { finished = true; return { note: "" }; } // a newer change took its place
+          if (early.superseded) { finished = true; return { note: "" }; }
           if (action === "delete") {
-            // Withdrawn before it was submitted: nothing was sent, so it is gone.
             if (!stored) { finished = true; forget(); return { note: "Deleted." }; }
           } else if (stored) {
-            // Sent with the edited words: its stored row is the edit.
             finished = true; forget(); return { note: "Edited." };
           } else {
             unsent = true;
             throw Error("The message wasn’t sent, so the edit wasn’t saved. Your edited text is kept.");
           }
-          // A deletion whose send was submitted anyway (raced): delete it as usual.
         } else if (sending) {
           try { await this.sends.settled(sending); }
           catch {
             unsent = true;
             throw Error(action === "edit" ? "The message wasn’t sent, so the edit wasn’t saved. Your edited text is kept." : "The message wasn’t sent; it was not deleted.");
           }
-          // The stored row may present other fields than the sending one did.
           const now = this.state.views[view]?.messages?.find(m => messageMatches(m, control));
           if (now && this.state.messageChanges[key] === p) { p = { ...p, original: messageVersion(now) }; this.set({ messageChanges: { ...this.state.messageChanges, [key]: p } }); }
         }
         const result = await call();
         if (action === "delete" && (result as { cancelled?: boolean } | undefined)?.cancelled === true) {
-          // The host withdrew it before it was sent (a queued message): its
-          // sending row and original draft leave now; no stored row will come.
           this.sends.withdraw(control.id, (original as { lid?: string }).lid, sending);
           forget();
           return result;
@@ -1117,7 +1102,7 @@ export class Store {
         if (this.alive && !finished) this.afterMessageChange(view, control, key, since, unsent);
       }
     });
-    this.messageWork.set(key, { action, text: control.text, work, ...(early ? { early } : {}) });
+    this.messageWork.set(key, { action, text: sig, work, ...(early ? { early } : {}) });
     return work;
   }
 

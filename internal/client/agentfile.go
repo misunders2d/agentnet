@@ -27,7 +27,13 @@ func (a *Agent) OpenRunFile(ctx context.Context, cause string, attempt int, ref 
 	if err != nil {
 		return nil, err
 	}
-	r, opened, err := a.OpenFileFrom(ctx, msg.Dir, msg.ID, index)
+	var r io.ReadCloser
+	var opened FileInfo
+	if msg.Attachments[index].sourceID != "" {
+		r, opened, err = a.openFileInfo(ctx, msg.Attachments[index])
+	} else {
+		r, opened, err = a.OpenFileFrom(ctx, msg.Dir, msg.ID, index)
+	}
 	if err != nil {
 		return nil, err
 	}

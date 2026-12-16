@@ -17,6 +17,7 @@ export const Version = 1;                // envelope.Version
 export const Version2 = 2;               // envelope.Version2: conversation messages
 export const Version3 = 3;               // envelope.Version3: a control (reaction, revision, retraction) about one message
 export const CapControl = "ctl3";        // protocol.CapControl: this device reads version 3 controls
+export const CapControlV2 = "ctl4";      // protocol.CapControlV2: also reads revisions with attachment changes or empty text (MEL-913); takes ctl3's slot and implies ctl3
 export const SubReaction = "reaction", SubRevision = "revision", SubRetraction = "retraction";
 export const SubStatus = "status", SubDecision = "decision"; // headless: a host's per-request state; an operator's decision to a host (hdl1)
 export const CapContinuation = "cont1";
@@ -608,9 +609,20 @@ export function parseControl(sub, body) {
     return { emoji: r.emoji, op: r.op, n: r.n || 0 };
   }
   if (sub === SubRevision) {
-    const r = strict(v, "revision", { rev: "int", text: "string" });
-    if (!(r.rev > 0) || typeof r.text !== "string" || !r.text.trim() || utf8.encode(r.text).length > MaxRevisionBytes || !wellFormed(r.text)) throw new Error("malformed revision");
-    return { rev: r.rev, text: r.text };
+    if (v && typeof v === "object" && Object.prototype.hasOwnProperty.call(v, "files") && v.files === null) throw new Error("malformed revision");
+    const r = strict(v, "revision", { rev: "int", text: "string", files: "array" });
+    if (!(r.rev > 0) || typeof r.text !== "string" || utf8.encode(r.text).length > MaxRevisionBytes || !wellFormed(r.text)) throw new Error("malformed revision");
+    if (r.files === undefined) {
+      if (!r.text.trim()) throw new Error("malformed revision");
+      return { rev: r.rev, text: r.text };
+    }
+    if (r.files.length > MaxAttachments || (!r.files.length && !r.text.trim())) throw new Error("malformed revision");
+    const files = r.files.map((item) => {
+      const f = strict(item, "revision file", { name: "string", size: "int", sha256: "string" });
+      if (!f.name || f.name === "." || f.name === ".." || utf8.encode(f.name).length > 255 || !wellFormed(f.name) || /[\x00-\x1f\x7f/\\]/.test(f.name) || !Number.isSafeInteger(f.size) || f.size < 0 || !sha256Pattern.test(f.sha256 || "")) throw new Error("malformed revision");
+      return { name: f.name, size: f.size, sha256: f.sha256 };
+    });
+    return { rev: r.rev, text: r.text, files };
   }
   if (sub === SubRetraction) {
     const r = strict(v, "retraction", { reason: "string" });
@@ -652,7 +664,7 @@ export const clearJSON = (c) => '{"deletion":' + goString(c.deletion) + ',"part"
 // one exact earlier message and carries nothing of a turn.
 function checkV3(n) {
   if (n.kind !== "message" || !n.ref || !validID(n.ref.id) || !validFingerprint(n.ref.fingerprint)) throw new Error("a control is a message about one exact earlier message (ref: id and sender key)");
-  if (n.receiver_route || n.root || n.target || n.pid && !assistantReaction(n) || n.attachments.length || n.reply_to || n.origin && !defaultAssistantReaction(n) && !mentionReaction(n) || n.emotion || n.status || n.session || n.fallback) {
+  if (n.receiver_route || n.root || n.target || n.pid && !assistantReaction(n) || (n.attachments.length && n.sub !== SubRevision) || n.attachments.length > MaxAttachments || n.reply_to || n.origin && !defaultAssistantReaction(n) && !mentionReaction(n) || n.emotion || n.status || n.session || n.fallback) {
     throw new Error("a control carries nothing but its ref and payload");
   }
   // An assistant's reaction names the assistant: a device thread's named
@@ -681,7 +693,15 @@ function checkV3(n) {
     // to (as a turn does), so a device that knows a newer roster forwards it.
     if (n.fan) fanOK(n.fan);
   }
-  parseControl(n.sub, n.body);
+  const pay = parseControl(n.sub, n.body);
+  if (n.sub === SubRevision) {
+    if (!pay.files && n.attachments.length) throw new Error("malformed revision");
+    if (pay.files && n.attachments.some((a) => !pay.files.some((f) => a.sha256 === f.sha256 && a.size === f.size))) throw new Error("malformed revision");
+  }
+}
+
+export function revisionHasFiles(body) {
+  try { return parseControl(SubRevision, body).files !== undefined; } catch (e) { return false; }
 }
 const agentOrigin = (o) => typeof o === "string" && o.startsWith("agent:");
 // goBlank is strings.TrimSpace(s) == "": only Unicode White_Space (not JS
@@ -2057,7 +2077,7 @@ export function guestAgentRequirement(required="",needed=false) {
 export function retainedAgentActionRequirements(row) {
  let n=row;if(row.sub==="history"&&row.body)try{n=parseHistory(row.body);}catch{}
  const required=steerRequirement(guestAgentRequirement(row.required_cap||agentRequirement(row),guestAgentCopy(row)),steerCopy(row));
- return {...(required||conversationAudienceCopy(row)?{required_cap:conversationAudienceRequirement(required,conversationAudienceCopy(row))}:{}),resources_cap:!!(row.resources_cap||conversationResources(n.topic_event)),topic_resources_cap:!!(row.topic_resources_cap||scopedResources(n)),shared_title_cap:!!(row.shared_title_cap||topicRename(n.topic_event)),mention_cap:!!(row.mention_cap||row.required_cap===CapMentionReaction||n.origin===OriginMentionReaction&&n.pid&&n.sub===SubReaction),organization_cap:!!(row.organization_cap||row.required_cap===CapAgentOrganization||organizationReaderExtension(n))};
+ return {...(required||conversationAudienceCopy(row)?{required_cap:conversationAudienceRequirement(required,conversationAudienceCopy(row))}:{}),resources_cap:!!(row.resources_cap||conversationResources(n.topic_event)),topic_resources_cap:!!(row.topic_resources_cap||scopedResources(n)),revision_files_cap:!!(row.revision_files_cap||row.required_cap===CapControlV2||n.sub===SubRevision&&revisionHasFiles(n.body)),shared_title_cap:!!(row.shared_title_cap||topicRename(n.topic_event)),mention_cap:!!(row.mention_cap||row.required_cap===CapMentionReaction||n.origin===OriginMentionReaction&&n.pid&&n.sub===SubReaction),organization_cap:!!(row.organization_cap||row.required_cap===CapAgentOrganization||organizationReaderExtension(n))};
 }
 export function agentRequirement(n) {
   try {
@@ -2125,7 +2145,7 @@ export async function verifyCaps(c, signKey) {
 // capsReads is protocol.CapsRecord.Reads: a record lists name, or rm1 when
 // rm1 implies it.
 export const RoomImplies = [CapExternalParticipation, CapAgentIdentity, CapHumanParticipation, CapAgentReaction, CapProgress, CapGroup, CapReplyReceiver, CapConvClear];
-export const capsReads = (c, name) => (c.caps || []).includes(name) || name===CapConversationResources&&(c.caps||[]).includes(CapTopicResources) || name===CapReadSync&&(c.caps||[]).includes(CapReadSyncV2) || name===CapTopicStateSync&&(c.caps||[]).includes(CapTopicStateSyncV2) || name===CapTopicContext&&(c.caps||[]).includes(CapGuestAgent) || name===CapRequestFollowup&&(c.caps||[]).includes(CapRequestSteer) || name===CapModelSync&&(c.caps||[]).includes(CapModelSyncV2) || name===CapReminderSync&&((c.caps||[]).includes(CapReminderSyncV2)||(c.caps||[]).includes(CapReminderSyncV3)) || name===CapReminderSyncV2&&(c.caps||[]).includes(CapReminderSyncV3) || name===CapGroupInvitationControl&&(c.caps||[]).includes(CapGroupInvitationManage) || (c.caps || []).includes(CapRoom) && RoomImplies.includes(name);
+export const capsReads = (c, name) => (c.caps || []).includes(name) || name===CapControl&&(c.caps||[]).includes(CapControlV2) || name===CapConversationResources&&(c.caps||[]).includes(CapTopicResources) || name===CapReadSync&&(c.caps||[]).includes(CapReadSyncV2) || name===CapTopicStateSync&&(c.caps||[]).includes(CapTopicStateSyncV2) || name===CapTopicContext&&(c.caps||[]).includes(CapGuestAgent) || name===CapRequestFollowup&&(c.caps||[]).includes(CapRequestSteer) || name===CapModelSync&&(c.caps||[]).includes(CapModelSyncV2) || name===CapReminderSync&&((c.caps||[]).includes(CapReminderSyncV2)||(c.caps||[]).includes(CapReminderSyncV3)) || name===CapReminderSyncV2&&(c.caps||[]).includes(CapReminderSyncV3) || name===CapGroupInvitationControl&&(c.caps||[]).includes(CapGroupInvitationManage) || (c.caps || []).includes(CapRoom) && RoomImplies.includes(name);
 
 // profileSupports is protocol.Profile.Supports for a profile as the relay
 // sends it ({person, sessions, live, caps}): there are sessions, and each

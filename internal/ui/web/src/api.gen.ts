@@ -191,6 +191,8 @@ export interface ControlAction {
   emoji?: string;
   remove?: boolean;
   text?: string;
+  files?: EditAttachment[];
+  base_rev?: number;
 }
 
 export interface ConvItem {
@@ -456,6 +458,11 @@ export interface Draft {
   reply_to?: string;
   files?: string[];
   quote?: string;
+}
+
+export interface EditAttachment {
+  keep?: number;
+  file?: string;
 }
 
 export interface EventAuthor {

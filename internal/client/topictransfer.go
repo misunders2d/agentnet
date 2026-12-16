@@ -387,7 +387,7 @@ func (a *Agent) transferMessage(r TopicTransferRequest, ref transferRef) (ConvMe
 	if e != nil {
 		return m, e
 	}
-	rows, e := a.store.db.Query(`SELECT id,sub,sender,coalesce(verified_by,claimed_fp,''),ref_id,ref_fp,body,coalesce(received_ms,received_at*1000),coalesce(pid,''),coalesce(agent_id,''),coalesce(origin,''),coalesce(human,'') FROM inbox WHERE coalesce(conv,'')=? AND ref_id=? AND ref_fp=? AND sub IN ('revision','retraction') UNION ALL SELECT id,sub,?,?,ref_id,ref_fp,body,coalesce(created_ms,created_at*1000),coalesce(pid,''),coalesce(agent_id,''),coalesce(origin,''),coalesce(human,'') FROM outbox WHERE coalesce(conv,'')=? AND ref_id=? AND ref_fp=? AND sub IN ('revision','retraction')`, r.Source, m.LID, m.Key, a.Address, a.Self().Fingerprint(), r.Source, m.LID, m.Key)
+	rows, e := a.store.db.Query(`SELECT coalesce(lid,id),id,0,sub,sender,coalesce(verified_by,claimed_fp,''),ref_id,ref_fp,body,coalesce(received_ms,received_at*1000),coalesce(pid,''),coalesce(agent_id,''),coalesce(origin,''),coalesce(human,'') FROM inbox WHERE coalesce(conv,'')=? AND ref_id=? AND ref_fp=? AND sub IN ('revision','retraction') UNION ALL SELECT coalesce(lid,id),id,1,sub,?,?,ref_id,ref_fp,body,coalesce(created_ms,created_at*1000),coalesce(pid,''),coalesce(agent_id,''),coalesce(origin,''),coalesce(human,'') FROM outbox WHERE coalesce(conv,'')=? AND ref_id=? AND ref_fp=? AND sub IN ('revision','retraction')`, r.Source, m.LID, m.Key, a.Address, a.Self().Fingerprint(), r.Source, m.LID, m.Key)
 	if e != nil {
 		return m, e
 	}

@@ -856,7 +856,7 @@ func (a *Agent) deliver(ctx context.Context, env envelope.Envelope, route *proto
 	if required != "" {
 		askAhead(ctx, func() { a.peerProfile(ctx, env.To) }) // readerCheck's, asked with the key
 		key, err := a.sendKey(ctx, env.To)
-		if err == nil && (n.followup || n.proposal || required == protocol.CapAgentReaction || required == protocol.CapControl || required == protocol.CapContinuation || required == protocol.CapOwnSyncV3) && capturedFP != "" && key.Fingerprint() != capturedFP {
+		if err == nil && (n.followup || n.proposal || required == protocol.CapAgentReaction || required == protocol.CapControl || required == protocol.CapControlV2 || required == protocol.CapContinuation || required == protocol.CapOwnSyncV3) && capturedFP != "" && key.Fingerprint() != capturedFP {
 			// Sealed for the reader key captured at enqueue: never for its replacement.
 			a.store.setOutboxState(env.ID, stateNotDelivered, "not sent: the reader's key changed", "")
 			return SendResult{ID: env.ID, State: stateNotDelivered}, nil

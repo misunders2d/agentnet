@@ -127,6 +127,10 @@ func (a *Agent) requestContextFiles(id string, local bool, ref protocol.GrantRef
 	} else {
 		files, err = a.store.attachments(id)
 	}
+	for i := range files {
+		files[i].sourceID = id
+		files[i].sourceSent = local
+	}
 	a.markOpenable(files, local)
 	return ConvMessage{ID: id, LID: ref.LID, Key: ref.Fingerprint, Dir: dir, Attachments: files}, err
 }

@@ -55,7 +55,7 @@ func without(caps []string, drop string) []string {
 		out = slices.Compact(out)
 	}
 	return slices.DeleteFunc(out, func(c string) bool {
-		return c == drop || c == protocol.CapRoom && slices.Contains(protocol.RoomImplies, drop)
+		return c == drop || drop == protocol.CapControl && c == protocol.CapControlV2 || c == protocol.CapRoom && slices.Contains(protocol.RoomImplies, drop)
 	})
 }
 

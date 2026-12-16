@@ -137,6 +137,26 @@ func (a *Agent) keepSentDigest(path, digest string) error {
 // file index; the answer arrives as an offer, and the file then opens as
 // usual (its Availability says where the request stands).
 func (a *Agent) RequestFile(ctx context.Context, msgID string, index int) error {
+	if files, hasFileRev, err := a.effectiveAttachmentsForMessage("in", msgID); err != nil {
+		return err
+	} else if hasFileRev {
+		if index < 0 || index >= len(files) {
+			return fmt.Errorf("message %s has no file %d", msgID, index)
+		}
+		f := files[index]
+		if !strings.HasPrefix(f.BlobID, historyBlob) {
+			return nil
+		}
+		if f.sourceID != "" && f.sourceID != msgID {
+			if srcFiles, e := a.store.attachments(f.sourceID); e == nil {
+				for i, sf := range srcFiles {
+					if sf.SHA256 == f.SHA256 && sf.Size == f.Size {
+						return a.RequestFile(ctx, f.sourceID, i)
+					}
+				}
+			}
+		}
+	}
 	var direct bool
 	if err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM device_history_rows WHERE storage='in' AND id=?)`, msgID).Scan(&direct); err != nil {
 		return err
@@ -595,6 +615,18 @@ var ErrAmbiguousMessage = errors.New("that id names both a received and a sent m
 // (ErrAmbiguousMessage) rather than serve the other direction's file. The
 // one file API the messenger page uses for both directions.
 func (a *Agent) OpenFileFrom(ctx context.Context, dir, msgID string, index int) (io.ReadCloser, FileInfo, error) {
+	if dir == "in" || dir == "out" {
+		files, hasFileRev, err := a.effectiveAttachmentsForMessage(dir, msgID)
+		if err != nil {
+			return nil, FileInfo{}, err
+		}
+		if hasFileRev {
+			if index < 0 || index >= len(files) {
+				return nil, FileInfo{}, fmt.Errorf("message %s has no attachment %d", msgID, index)
+			}
+			return a.openFileInfo(ctx, files[index])
+		}
+	}
 	switch dir {
 	case "in":
 		return a.OpenAttachment(ctx, msgID, index)
@@ -672,7 +704,7 @@ func (a *Agent) prefetchFiles(ctx context.Context) (more bool) {
 		FROM attachments a JOIN inbox i ON i.id = a.message_id
 		WHERE i.local = 0 AND a.blob_id NOT LIKE ?
 		AND NOT EXISTS(SELECT 1 FROM config c WHERE c.k IN ('cache-cleared/'||a.blob_id, 'file-gone/'||a.blob_id) AND c.v=a.ct_sha256)
-		AND NOT `+retractedClause+` AND NOT (`+erasedIn+` AND NOT `+retainedIn+`)
+		AND NOT `+retractedClause+` AND NOT (i.sub = 'revision' AND EXISTS (SELECT 1 FROM inbox c WHERE c.sub = 'retraction' AND c.conv IS i.conv AND c.ref_id = i.ref_id AND c.ref_fp = i.ref_fp UNION ALL SELECT 1 FROM outbox c WHERE c.sub = 'retraction' AND c.conv IS i.conv AND c.ref_id = i.ref_id AND c.ref_fp = i.ref_fp)) AND NOT (`+erasedIn+` AND NOT `+retainedIn+`)
 		ORDER BY coalesce(i.received_ms, i.received_at * 1000) DESC`, historyBlob+"%")
 	if err != nil {
 		return false

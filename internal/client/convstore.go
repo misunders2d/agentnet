@@ -697,6 +697,9 @@ func addConvOutboxTx(tx *sql.Tx, copies []outCopy, local envelope.Inner, claim f
 		if err := storeSharedTopicRequirement(tx, c); err != nil {
 			return err
 		}
+		if err := storeRevisionFilesCap(tx, c); err != nil {
+			return err
+		}
 		if err := storeAgentActionRequirements(tx, c); err != nil {
 			return err
 		}

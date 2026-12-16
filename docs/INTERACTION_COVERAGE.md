@@ -6543,3 +6543,32 @@ starts a new grant and clears it (`go test ./internal/hub -run 'TestDrive|TestSt
 The rendered card tests use synthetic Chromium hosts; the installed desktop,
 Android WebView and browser builds were not clicked through in this change.
 
+## Edit attached files and images on sent messages (MEL-913)
+
+Counterpart and reuse: reuses the inspected Telegram Desktop (`5ff61571`,
+`send_files_box.cpp` / edit-media attachment replacement and caption-optional
+file editing), Telegram Web A (`f67a408`, immediate optimistic edit projection
+with authoritative reconciliation and failure restore), and Slack message-edit
+flows. Extends existing `MessageChange` / `EditBox` / `MessageFiles` and
+immutable signed `SubRevision` envelopes (`ctl4` / `CapControlV2`, implying
+`ctl3`) rather than introducing a parallel edit architecture.
+
+| Control | Behavior | Evidence |
+|---|---|---|
+| `message.edit-attachments-list` | Editing an own sent message shows existing images (thumbnails) and files inside the inline editor without horizontal overflow | `TestEditAttachmentsRendered` (Comic + Office, `1440x900` and `390x900`) |
+| `message.edit-attachment-remove` | Per-item Remove removes that slot immediately in the editor; removing the last file on a textless message disables Save | `TestEditAttachmentsRendered` (`data-edit-remove`), `TestReviseFilesLifecycleDMAndLinkedDevice` |
+| `message.edit-attachment-replace` | Per-item Replace swaps one file/image in place; image cache keys by `revision` + name/size so stale thumbnails never persist | `TestEditAttachmentsRendered` (`data-edit-replace`), `TestReviseFilesLifecycleDMAndLinkedDevice`, `TestBrowserEngineEditAttachments` |
+| `message.edit-attachment-add` | Add files (and paste/drop) appends one or multiple files while enforcing host count/size limits | `TestEditAttachmentsRendered` (`data-edit-add-input`), `TestReviseFilesLifecycleDMAndLinkedDevice` |
+| `message.edit-save-files` | File-only edits (unchanged text), combined text+file edits, and textless-original edits project pending state immediately (42–54 ms across Comic/Office desktop/mobile, `< 1100 ms`), preserve identity/topic/reply/order, and converge across DMs, groups, device threads, linked devices, and browser engines | `TestEditAttachmentsRendered` (Comic `1440x900`: 54 ms, `390x900`: 45 ms; Office `1440x900`: 42 ms, `390x900`: 47 ms), `TestReviseFiles*`, `TestBrowserEngineEditAttachments`, `TestLocalChangesRendered` |
+| `message.edit-cancel` | Cancel discards unsaved text and attachment changes with zero writes and leaves the original message intact | `TestEditAttachmentsRendered` |
+| `message.edit-retry-retained` | Held backend failure restores original text and attachments, discards staged upload IDs, retains both edited text and edited attachments on **Edit again**, and confirms on retry | `TestEditAttachmentsRendered` |
+
+Limits: rendered checks run against synthetic Chromium host fixtures (`Comic`
+and `Office` overlay at `1440x900` and `390x900`); installed desktop WebView,
+physical Android devices, generated shipping bundles (`internal/ui/static/skins/`),
+and standalone skins (`Classic`, `Zoom`, `Holonet` in `agentnet-skins`) were not
+run here. Standalone skins omitting `files` on `POST /api/message/edit` remain
+backward-compatible (hosts preserve prior file edits); adding attachment-edit UI
+to standalone skins requires sending optional `files`/`base_rev` and keying
+image caches on `revision`.
+

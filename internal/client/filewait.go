@@ -157,6 +157,26 @@ func (s *fileFetches) finish(f *fileFetch, err error) {
 // "in" a received message, "out" a sent one (only one sent by another
 // device of this person is fetched; this device's own copy is here).
 func (a *Agent) receivedFile(dir, msgID string, index int) (f FileInfo, here bool, err error) {
+	if dir == "in" || dir == "out" {
+		files, hasFileRev, err := a.effectiveAttachmentsForMessage(dir, msgID)
+		if err != nil {
+			return f, false, err
+		}
+		if hasFileRev {
+			if index < 0 || index >= len(files) {
+				return f, false, fmt.Errorf("received message %s has no attachment %d", msgID, index)
+			}
+			f = files[index]
+			if f.sourceSent {
+				return f, true, nil
+			}
+			if f.ctSHA256 == "" || strings.HasPrefix(f.BlobID, historyBlob) {
+				return f, false, errors.New("this file came with the conversation's history: request it from the device that shared it first")
+			}
+			_, err = os.Stat(a.downloadPath(f.BlobID))
+			return f, err == nil, nil
+		}
+	}
 	switch dir {
 	case "in":
 	case "out":

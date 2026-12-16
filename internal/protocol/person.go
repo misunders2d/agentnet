@@ -508,6 +508,12 @@ const CapContinuation = "cont1"
 // revisions, retractions of messages).
 const CapControl = "ctl3"
 
+// CapControlV2 (ctl4) also reads revisions that carry attachment changes or
+// empty text (MEL-913). It takes ctl3's advertised slot and implies ctl3
+// (CapsRecord.Reads); file-editing revisions wait for ctl4 instead of being
+// quarantined by older strict decoders.
+const CapControlV2 = "ctl4"
+
 // CapAgent is a state hint, not something a session reads: this session's
 // program runs an agent (a responder or an enabled named agent), so people
 // may ask it. Discovery only: it is never in RoomImplies, never asked by
@@ -566,7 +572,7 @@ func (c CapsRecord) ValidateAdvertisement() error {
 // Reads reports whether c says its session reads capability name: it lists
 // it, or lists CapRoom, which implies each of RoomImplies.
 func (c CapsRecord) Reads(name string) bool {
-	return c.Has(name) || name == CapConversationResources && c.Has(CapTopicResources) || name == CapTopicStateSync && c.Has(CapTopicStateSyncV2) || name == CapReadSync && c.Has(CapReadSyncV2) || name == CapTopicContext && c.Has(CapGuestAgent) || name == CapRequestFollowup && c.Has(CapRequestSteer) || name == CapModelSync && c.Has(CapModelSyncV2) || name == CapReminderSync && (c.Has(CapReminderSyncV2) || c.Has(CapReminderSyncV3)) || name == CapReminderSyncV2 && c.Has(CapReminderSyncV3) || name == CapGroupInvitationControl && c.Has(CapGroupInvitationManage) || c.Has(CapRoom) && slices.Contains(RoomImplies, name)
+	return c.Has(name) || name == CapControl && c.Has(CapControlV2) || name == CapConversationResources && c.Has(CapTopicResources) || name == CapTopicStateSync && c.Has(CapTopicStateSyncV2) || name == CapReadSync && c.Has(CapReadSyncV2) || name == CapTopicContext && c.Has(CapGuestAgent) || name == CapRequestFollowup && c.Has(CapRequestSteer) || name == CapModelSync && c.Has(CapModelSyncV2) || name == CapReminderSync && (c.Has(CapReminderSyncV2) || c.Has(CapReminderSyncV3)) || name == CapReminderSyncV2 && c.Has(CapReminderSyncV3) || name == CapGroupInvitationControl && c.Has(CapGroupInvitationManage) || c.Has(CapRoom) && slices.Contains(RoomImplies, name)
 }
 
 // Validate checks the shape of c.

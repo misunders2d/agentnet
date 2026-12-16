@@ -5,7 +5,7 @@
 // always asks first.
 import { maskSpoilers } from "../linkText";
 import { useTextFormatting } from "./TextFormatting";
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { useLongPress } from "./Message.press";
 import { flushSync } from "react-dom";
 import { Dialog } from "@base-ui/react/dialog";
@@ -17,6 +17,12 @@ import {
 import { useApp } from "../context";
 import { discardRetainedText, useRetainedText } from "../retained-text";
 import { logicalID } from "../message-changes";
+import {
+  attachmentsDiffer, discardRetainedEditFiles, getRetainedEditFiles, initialEditAttachments, nextEditFileKey, setRetainedEditFiles,
+  type EditDraftItem,
+} from "../edit-attachments";
+import { overLimit } from "./Composer.files";
+import { EditAttachmentsEditor } from "./Message.edit";
 import { MESSAGES, deviceName, plain, timeOf } from "../model";
 import { Sheet } from "../ui/Sheet";
 import { Button } from "../ui/Button";
@@ -256,17 +262,31 @@ const editDraftKey = (m: AnyMsg, ctx: Ctx) => JSON.stringify(["edit", { ...contr
 // A change begun while the message was sending names it by its lid.
 const changeRef = (m: AnyMsg, ctx: Ctx) => m._change?.control || controlRef(m, ctx);
 export function discardEditDraft(store: ReturnType<typeof useApp>, m: AnyMsg, ctx: Ctx) {
-  discardRetainedText(store, editDraftKey(m, ctx));
+  const key = editDraftKey(m, ctx);
+  discardRetainedText(store, key);
+  discardRetainedEditFiles(key);
   store.discardFailedEdit(changeRef(m, ctx));
 }
 
 export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: boolean; onDone: () => void }) {
   const store = useApp();
+  const draftKey = editDraftKey(m, ctx);
   // Shown as @Name; a mention left untouched keeps its exact reference when saved, an edited one becomes text.
-  const attempted = m._change?.action === "edit" && m._change.status === "failed" ? m._change.control.text : undefined;
-  const [draft, setDraft, retained] = useRetainedText(editDraftKey(m, ctx), replyText(attempted ?? shownText(m)));
+  const failed = m._change?.action === "edit" && m._change.status === "failed" ? m._change : undefined;
+  const [draft, setDraft, retained] = useRetainedText(draftKey, replyText(failed?.control.text ?? shownText(m)));
+  const initialRef = useRef<ReturnType<typeof initialEditAttachments> | null>(null);
+  if (!initialRef.current) initialRef.current = initialEditAttachments(m);
+  const initial = initialRef.current;
+  const [items, setItemsState] = useState<EditDraftItem[]>(() => getRetainedEditFiles(draftKey) ?? failed?.edit?.items ?? initial.items);
+  const setItems = (next: EditDraftItem[] | ((cur: EditDraftItem[]) => EditDraftItem[])) => {
+    setItemsState((cur) => {
+      const resolved = typeof next === "function" ? next(cur) : next;
+      setRetainedEditFiles(draftKey, resolved);
+      return resolved;
+    });
+  };
   const { text, spans } = decode(draft);
-  const cancel = () => { retained.discard(); store.discardFailedEdit(changeRef(m, ctx)); onDone(); };
+  const cancel = () => { retained.discard(); discardRetainedEditFiles(draftKey); store.discardFailedEdit(changeRef(m, ctx)); onDone(); };
   const area = useRef<HTMLTextAreaElement>(null);
   const formatting = useTextFormatting(area, m.id, text, spans, (value, refs) => setDraft(encode(value, refs)), store.host.platform === "browser", text => store.toast(text, "error"));
   useEffect(() => {
@@ -296,19 +316,51 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
     return () => observer.disconnect();
   }, [text]);
   const change = (v: string) => setDraft(encode(v, shift(spans, text, v).kept));
+  const filesChanged = attachmentsDiffer(initial.items, items);
+  const lim = ctx.overview?.files;
+  const newItems = items.filter((it): it is Extract<EditDraftItem, { kind: "new" }> => it.kind === "new");
+  const limitError = !filesChanged ? ""
+    : items.length > (lim?.max_count ?? 8) ? "One message takes at most " + (lim?.max_count ?? 8) + " files. Remove " + (items.length - (lim?.max_count ?? 8)) + " to save."
+      : newItems.length ? overLimit(newItems, lim) : "";
+  const canSave = !limitError && (!!text.trim() || items.length > 0);
+  const addFiles = (picked: File[]) => {
+    const valid = picked.filter((f) => f.size > 0);
+    if (!valid.length) return;
+    setItems((cur) => [...cur, ...valid.map((file): EditDraftItem => ({ key: nextEditFileKey(), kind: "new", file, name: file.name || "file", size: file.size }))]);
+  };
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!lim) return;
+    const picked = [...(e.clipboardData?.files || [])].filter((f) => f.size > 0);
+    if (!picked.length) return;
+    e.preventDefault();
+    addFiles(picked);
+  };
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (!lim) return;
+    const picked = [...(e.dataTransfer?.files || [])].filter((f) => f.size > 0);
+    if (!picked.length) return;
+    e.preventDefault();
+    addFiles(picked);
+  };
   const save = async () => {
     // A quote reply keeps its quote; only what the person wrote is edited (MEL-905).
     const body = withQuoteOf(shownText(m), draft.trim());
-    if (!draft.trim()) return;
-    if (body === shownText(m)) { cancel(); return; }
+    if (!canSave) return;
+    if (body === shownText(m) && !filesChanged) { cancel(); return; }
     const confirmed = retained.capture();
-    const work = store.run((a) => a.edit({ ...controlRef(m, ctx), text: body }), "Edited");
+    const submission = { baseRev: m.revision || 0, filesChanged, items, hiddenKept: initial.hiddenKept };
+    const work = store.run((a) => a.edit({ ...controlRef(m, ctx), text: body }, submission), "Edited");
     onDone();
-    if (await work) confirmed();
+    if (await work) { confirmed(); discardRetainedEditFiles(draftKey); }
   };
   return (
-    <div className="flex flex-col gap-2">
-      {formatting.controls(<textarea ref={area} value={text} onChange={(e) => change(e.target.value)} rows={3} aria-label="New text"
+    <div className="flex flex-col gap-2" onDragOver={(e) => { if (lim && e.dataTransfer?.types?.includes("Files")) e.preventDefault(); }} onDrop={onDrop}>
+      <EditAttachmentsEditor m={m} items={items} limits={lim} limitError={limitError}
+        onRemove={(key) => setItems((cur) => cur.filter((it) => it.key !== key))}
+        onReplace={(key, file) => setItems((cur) => cur.map((it) => it.key === key ? { key: nextEditFileKey(), kind: "new", file, name: file.name || "file", size: file.size, replaced: true } : it))}
+        onAdd={addFiles} />
+      {formatting.controls(<textarea ref={area} value={text} onChange={(e) => change(e.target.value)} onPaste={onPaste} rows={3} aria-label="New text"
+        placeholder={items.length > 0 ? "Add a caption (optional)" : undefined}
         onSelect={e => formatting.select(e.currentTarget)}
         onKeyDown={(e) => {
           if (formatting.key(e)) return;
@@ -320,7 +372,7 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
       {isRequest(m) && <p className="text-[14px] text-text-2">The agent keeps what it already got; nothing runs again.</p>}
       <div className="flex justify-end gap-2">
         <Button size="sm" variant="ghost" onClick={cancel}>Cancel</Button>
-        <Button size="sm" variant="act" onClick={() => void save()} disabled={!text.trim()}>Save</Button>
+        <Button size="sm" variant="act" onClick={() => void save()} disabled={!canSave}>Save</Button>
       </div>
     </div>
   );

@@ -211,23 +211,8 @@ func (a *Agent) React(ctx context.Context, ref ControlRef, emoji string, remove 
 }
 
 // Revise replaces the shown text of a message this device's person sent.
-// The verified host decides how to deliver a correction to its exact agent.
 func (a *Agent) Revise(ctx context.Context, ref ControlRef, text string) (ControlSent, error) {
-	if envelope.Blank(text) || len(text) > envelope.MaxRevisionBytes {
-		return ControlSent{}, fmt.Errorf("an edit is 1 to %d bytes of text", envelope.MaxRevisionBytes)
-	}
-	if err := a.mayAuthor(ref); err != nil {
-		return ControlSent{}, err
-	}
-	if a.deleted(ref) {
-		return ControlSent{}, errors.New("that message was deleted: it cannot be edited")
-	}
-	rev, err := a.store.nextCounter(ref, envelope.SubRevision, "")
-	if err != nil {
-		return ControlSent{}, err
-	}
-	body, _ := json.Marshal(envelope.Revision{Rev: rev, Text: text})
-	return a.sendControl(ctx, ref, envelope.SubRevision, string(body))
+	return a.ReviseWithFiles(ctx, ref, text, nil, nil)
 }
 
 // Retract marks a message this device's person sent as deleted wherever it
@@ -334,7 +319,9 @@ func (a *Agent) ctlSupport(ctx context.Context, address string, key identity.Pub
 // control (protocol.CapControl or CapHeadless): each is checked by name.
 func (a *Agent) capSupport(ctx context.Context, address string, key identity.Public, feats []string, cap string, additional ...string) (bool, string) {
 	what := "reactions, edits or deletions"
-	if cap == protocol.CapHeadless {
+	if cap == protocol.CapControlV2 {
+		what = "attachment edits on messages"
+	} else if cap == protocol.CapHeadless {
 		what = "execution status or operator decisions"
 	} else if cap == protocol.CapContinuation {
 		what = "human clarification continuations"
@@ -945,6 +932,11 @@ func addControlInboxIn(tx *sql.Tx, in envelope.Inner, verifiedBy string, fromQua
 	if n, err := inserted.RowsAffected(); err != nil || n == 0 {
 		return err
 	}
+	for _, a := range in.Attachments {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO attachments(message_id, blob_id, name, size, sha256, ct_size, ct_sha256) VALUES(?, ?, ?, ?, ?, ?, ?)`, in.ID, a.Blob.ID, a.Name, a.Size, a.SHA256, a.Blob.Size, a.Blob.SHA256); err != nil {
+			return err
+		}
+	}
 	return queueRunningRequestEdit(tx, in, verifiedBy)
 }
 
@@ -1371,6 +1363,7 @@ func (a *Agent) dropCache(ref ControlRef) {
 			os.Remove(a.downloadPath(blob) + ".part")
 		}
 	}
+	a.dropRevisionCache(ref)
 }
 
 // retractedOut matches outbox rows (alias o) this device retracted itself.
@@ -1410,6 +1403,7 @@ func (a *Agent) dropKept(ref ControlRef) {
 			os.Remove(a.keptPath(sha))
 		}
 	}
+	a.dropRevisionKept(ref)
 }
 
 // redactRetracted removes deleted ordinary message text and cancels its reminder.
@@ -1498,7 +1492,7 @@ func tombstoned(q querier, in envelope.Inner, key string) envelope.Inner {
 		}
 	case in.Sub == envelope.SubRevision && in.Ref != nil:
 		if retractedRef(q, in.Conv, in.Ref.ID, in.Ref.Fingerprint) {
-			in.Body = ""
+			in.Body, in.Attachments = "", nil
 		}
 	}
 	return in
@@ -1522,10 +1516,10 @@ func (s *store) retracted(id string) (bool, error) {
 // in a conversation (each device holds its own copy under its own envelope
 // id), the envelope id in a device thread (one copy each side).
 type controlRow struct {
-	id, sub, author, authorFP, refID, refFP, body string
-	ms                                            int64
-	pid, agentID, origin                          string // an assistant reaction's reactor (assistantreaction.go)
-	human                                         string // captured HumanEdit authority, admitted against its original
+	id, rowID, sub, author, authorFP, refID, refFP, body string
+	isOut                                                bool
+	ms                                                   int64
+	pid, agentID, origin, human                          string
 }
 
 // legacyControls loads the controls of the device thread with peer.
@@ -1693,7 +1687,8 @@ func (a *Agent) decorateLegacy(peer string, msgs []ConversationMessage, extra ..
 	if err != nil {
 		return err
 	}
-	resolved := resolveControls(rows, legacyAuthority(peer, self, selfFP))
+	auth := legacyAuthority(peer, self, selfFP)
+	resolved := resolveControls(rows, auth)
 	a.labelOwnAssistants(resolved)
 	execs := execViews(rows)
 	evidence := msgs
@@ -1701,6 +1696,7 @@ func (a *Agent) decorateLegacy(peer string, msgs []ConversationMessage, extra ..
 		evidence = append(slices.Clone(msgs), extra[0]...)
 	}
 	keys, _ := a.store.receivedKeys(msgs) // unreadable: left undecorated, as per row before (MEL-911)
+	a.applyLegacyRevisionFiles(msgs, rows, auth, selfFP, keys)
 	for i := range msgs {
 		m := &msgs[i]
 		fp := m.FromKey
@@ -1947,6 +1943,9 @@ func (a *Agent) decorateConvIn(conv string, msgs []ConvMessage, scoped bool) err
 	auth, person := a.convAuthority(conv, m, me)
 	resolved := resolveControls(rows, auth)
 	a.labelOwnAssistants(resolved)
+	if err := a.applyConvRevisionFiles(conv, msgs, rows, auth, selfFP); err != nil {
+		return err
+	}
 	execs := execViews(rows)
 	for i := range msgs {
 		msg := &msgs[i]

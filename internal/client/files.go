@@ -383,9 +383,15 @@ var errRetractedFiles = errors.New("its sender deleted this message: its files a
 // conversation's history is not fetched: it is named in the error with
 // how to request it, and the other files are still saved.
 func (a *Agent) Download(ctx context.Context, id, dir string, overwrite bool) ([]string, error) {
-	files, err := a.store.attachments(id)
+	files, hasFileRev, err := a.effectiveAttachmentsForMessage("in", id)
 	if err != nil {
 		return nil, err
+	}
+	if !hasFileRev {
+		files, err = a.store.attachments(id)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if len(files) == 0 {
 		var received, sent int

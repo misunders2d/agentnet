@@ -32,9 +32,9 @@ func (s *store) convControls(conv, self, selfFP string, targets ...[]string) ([]
 // A whole chat's outbox controls are read through outbox_conv_ref
 // (idleLookupSchema), never every outbox row of the chat.
 func convControlsSQL(in, out string) string {
-	return `SELECT coalesce(lid, id), sub, sender, coalesce(verified_by, claimed_fp, ''), ref_id, ref_fp, body, coalesce(received_ms, received_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
+	return `SELECT coalesce(lid, id), id, 0, sub, sender, coalesce(verified_by, claimed_fp, ''), ref_id, ref_fp, body, coalesce(received_ms, received_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
 		  FROM inbox WHERE ` + in + ` AND local = 0
-		UNION ALL SELECT coalesce(o.lid, o.id), o.sub, ?, ?, o.ref_id, o.ref_fp, o.body, coalesce(o.created_ms, o.created_at * 1000), coalesce(o.pid, ''), coalesce(o.agent_id, ''), coalesce(o.origin, ''), coalesce(o.human,'')
+		UNION ALL SELECT coalesce(o.lid, o.id), o.id, 1, o.sub, ?, ?, o.ref_id, o.ref_fp, o.body, coalesce(o.created_ms, o.created_at * 1000), coalesce(o.pid, ''), coalesce(o.agent_id, ''), coalesce(o.origin, ''), coalesce(o.human,'')
 		  FROM outbox o WHERE ` + out + ` AND o.rowid = (SELECT min(rowid) FROM outbox f WHERE f.conv = o.conv AND f.lid = o.lid)`
 }
 
@@ -46,7 +46,7 @@ func scanControls(rows *sql.Rows) ([]controlRow, error) {
 	var out []controlRow
 	for rows.Next() {
 		var r controlRow
-		if err := rows.Scan(&r.id, &r.sub, &r.author, &r.authorFP, &r.refID, &r.refFP, &r.body, &r.ms, &r.pid, &r.agentID, &r.origin, &r.human); err != nil {
+		if err := rows.Scan(&r.id, &r.rowID, &r.isOut, &r.sub, &r.author, &r.authorFP, &r.refID, &r.refFP, &r.body, &r.ms, &r.pid, &r.agentID, &r.origin, &r.human); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -56,9 +56,9 @@ func scanControls(rows *sql.Rows) ([]controlRow, error) {
 
 // legacyControlsIn loads the controls of the device thread with peer from q.
 func legacyControlsIn(q dbq, peer, self, selfFP string) ([]controlRow, error) {
-	rows, err := q.Query(`SELECT id, sub, sender, coalesce(verified_by, claimed_fp, ''), ref_id, ref_fp, body, coalesce(received_ms, received_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
+	rows, err := q.Query(`SELECT id, id, 0, sub, sender, coalesce(verified_by, claimed_fp, ''), ref_id, ref_fp, body, coalesce(received_ms, received_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
 		  FROM inbox WHERE conv IS NULL AND ref_id IS NOT NULL AND id IN (SELECT id FROM device_thread_links WHERE peer=? AND storage='in')
-		UNION ALL SELECT id, sub, ?, ?, ref_id, ref_fp, body, coalesce(created_ms, created_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
+		UNION ALL SELECT id, id, 1, sub, ?, ?, ref_id, ref_fp, body, coalesce(created_ms, created_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
 		  FROM outbox WHERE conv IS NULL AND ref_id IS NOT NULL AND id IN (SELECT id FROM device_thread_links WHERE peer=? AND storage='out')`, peer, self, selfFP, peer)
 	if err != nil {
 		return nil, err
