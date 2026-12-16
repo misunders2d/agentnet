@@ -805,12 +805,20 @@ try {
     await closeSheet('topics.bulk-final-close','All topics');assert(portable.bulk.length===1,'close dispatched another batch');
    }else{
     const title=p1==='direct'?'Portable Pi 1':'Portable second source';
+    const sourceMenu=()=>control(new RegExp('^'+title+',.*open topic, menu$'));
     await openAll('topics.'+p1+'-all-open',()=>!!all()&&!!control(new RegExp('^'+title+','),all()));
     assert(!all().textContent.includes('Other agent topic'),'foreign full agent tuple absent');
-    const sourceChoice=control(new RegExp('^'+title+','),all());sourceChoice.scrollIntoView({block:'nearest'});await frame();await measure('topics.'+p1+'-source-open',()=>{sourceChoice.focus({preventScroll:true});sourceChoice.click();},()=>!all()&&!!control(new RegExp('^'+title+'.*open topic, menu')),'exact normal source topic opened with its current menu; explicit focused-button synthetic activation');await retire();
+    const sourceChoice=control(new RegExp('^'+title+','),all());sourceChoice.scrollIntoView({block:'nearest'});await frame();await measure('topics.'+p1+'-source-open',()=>{sourceChoice.focus({preventScroll:true});sourceChoice.click();},()=>!all()&&!!sourceMenu(),'exact normal source topic opened with its current menu; explicit focused-button synthetic activation');await retire();
     const original=p1==='direct'?'1'.repeat(32):sourceID,rows=p1==='direct'?directMessages:secondView.messages;
     const originals=JSON.stringify(rows.map(({placement,topic,...m})=>m));
     if(p1==='direct'){
+     // The Undo response can precede the source thread reload and its render.
+     const sourceRestored=()=>{
+      const trigger=sourceMenu(),timeline=active('[data-part="timeline"]',root);
+      return onScreen(trigger)&&trigger.dataset.topic===original&&trigger.getAttribute('aria-current')==='true'
+       &&onScreen(timeline?.querySelector('[data-mid="'+original+'"]'))
+       &&!timeline.querySelector('[data-mid="'+directTopics[1].id+'"]');
+     };
      const bubble=root.querySelector('[data-mid="'+original+'"] [data-message-bubble]');assert(bubble,'actual direct original visible');
      await measure('topics.direct-actions',()=>bubble.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})),()=>!!control('Select'),'direct original actions visible');
      await tap('topics.direct-select',control('Select'),()=>!!control('Move to topic'),'direct original selected');await retire();
@@ -820,7 +828,7 @@ try {
      await tap('topics.direct-review',control('Review move',d()),()=>label(control(/Checking|Review move/,d())).includes('Checking'),'review request busy',()=>d().textContent.includes('Move 1 message to “Portable Pi 2”?'));
      let apply=control('Move 1 message',d());await tap('topics.direct-apply',apply,()=>apply.disabled&&label(apply)==='Moving…','move submission visible',()=>!!control('Undo move',d()));
      const op=[...portable.ops.values()].find(o=>o.applied);assert(op&&op.review.peer===peer.address&&op.review.conv==='','direct apply route retained');
-     let undo=control('Undo move',d());await tap('topics.direct-undo-complete',undo,()=>undo.disabled,'Undo submission visible',()=>!d()&&op.undone&&directMessages.find(m=>m.id===original).placement===original);await retire();
+     let undo=control('Undo move',d());await tap('topics.direct-undo-complete',undo,()=>undo.disabled,'Undo submission visible',()=>!d()&&op.undone&&directMessages.find(m=>m.id===original).placement===original&&sourceRestored());await retire();
      // MEL-910: "Move to topic…" in the message's own menu: the same review with exactly this message and no selection mode;
      // a refused move keeps it in its topic, the retry moves only it, and undo returns it.
      await measure('topics.direct-move-one-actions',()=>root.querySelector('[data-mid="'+original+'"] [data-message-bubble]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})),()=>!!control('Move to topic…'),'direct original offers Move to topic…');
@@ -836,9 +844,9 @@ try {
      organizationRefusal=false;apply=control('Retry this move',d());await tap('topics.direct-move-one-apply',apply,()=>apply.disabled&&label(apply)==='Moving…','retry submission visible',()=>!!control('Undo move',d()));
      const single=[...portable.ops.values()].filter(o=>o.applied).at(-1);assert(single!==op&&JSON.stringify(single.review.ids)===JSON.stringify([original])&&single.review.moves.length===1,'single move applies exactly this message');
      assert(JSON.stringify(directMessages.map(m=>[m.id,m.id===original?original:m.placement]))===placements&&directMessages.find(m=>m.id===original).placement==='2'.repeat(32),'single move changes only this message');
-     undo=control('Undo move',d());await tap('topics.direct-move-one-undo',undo,()=>undo.disabled,'Undo submission visible',()=>!d()&&single.undone&&directMessages.find(m=>m.id===original).placement===original);await retire();
+     undo=control('Undo move',d());await tap('topics.direct-move-one-undo',undo,()=>undo.disabled,'Undo submission visible',()=>!d()&&single.undone&&directMessages.find(m=>m.id===original).placement===original&&sourceRestored());await retire();
     }
-    await tap('topics.'+p1+'-menu',control(new RegExp('^'+title+'.*open topic, menu')),()=>!!control('Merge into another topic…'),'merge action offered for exact source');
+    await tap('topics.'+p1+'-menu',sourceMenu(),()=>!!control('Merge into another topic…'),'merge action offered for exact source');
     await tap('topics.'+p1+'-merge-open',control('Merge into another topic…'),()=>!!sheet('Merge this topic'),'normal merge sheet visible');await retire();
     const merge=()=>sheet('Merge this topic'),select=merge().querySelector('select'),target=p1==='direct'?'2'.repeat(32):destinationID;
     await fill('topics.'+p1+'-merge-destination',select,target,()=>select.value===target,'exact existing destination selected');
