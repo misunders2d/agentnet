@@ -1,5 +1,42 @@
 # Next-release interaction coverage and responsiveness
 
+## Review, history and direct topic Undo, December 16, 2026
+
+In the [Windows Firefox run](https://github.com/misunders2d/agentnet/actions/runs/49853643218),
+device Details took 4 ms, but opening Review took 1,799 ms and the history
+edit and reaction case took 1,667 ms. A [Firefox comparison](https://github.com/misunders2d/agentnet/actions/runs/49859500378)
+at 1440 × 960 measured Review at 19, 2,843 and 2,003 ms with the original
+font list. Generic monospace took 16, 22 and 18 ms. With the shipping
+document stylesheet as well, it took 17, 15 and 21 ms. The 12 history
+replays took 92–262 ms. The original history stall remains unexplained.
+
+The shared theme now uses the browser's monospace face for technical text.
+`TestNativeApprovalComicRendered` checks both the exact operation in Review
+and its computed font. The standalone timing page now loads Comic's
+document stylesheet as the skin loader does, including the bundled fonts.
+Android already injects the fixture into the running app.
+
+After Undo, the local response and closing sheet can precede the refreshed
+topic. The [delayed thread check](https://github.com/misunders2d/agentnet/actions/runs/49855755593)
+showed the original topic reappearing after the old completion check.
+Both direct move cases now require its current menu and original message
+to be visible and the destination message to be absent before the next
+click. Immediate feedback is still measured separately.
+
+The [rebuilt package on Windows](https://github.com/misunders2d/agentnet/actions/runs/49862282998)
+ran each Firefox case three times at each of 1440 × 960 and 390 × 844.
+Across those six runs, local feedback took 22–30 ms in Review, 4–6 ms
+in device Details and 93–180 ms for the history edit and reaction. The
+corresponding paint checks took 37–63, 30–47 and 138–210 ms. These are
+local observations, independent of delivery or approval.
+[Chromium on Linux and Windows](https://github.com/misunders2d/agentnet/actions/runs/49862224026)
+also passed the device and native approval regressions.
+
+All 24 Chromium and Firefox topic cases at 320 and 360 px passed both
+Undo paths. Across 48 Undo actions, local feedback took 0.6–3 ms and
+the fixture's confirmed result took 27.4–118 ms. The next menu opened
+on the exact source topic in all 24 cases.
+
 ## Device key disclosure on Windows Firefox, December 16, 2026
 
 Opening **Details** on an incoming device request took 1,351 and 1,331 ms
