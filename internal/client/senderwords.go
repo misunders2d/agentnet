@@ -140,7 +140,7 @@ func (a *Agent) senderWith(ctx context.Context, address, fp string, local, fetch
 // verified person record (p) already names: the owner when p is this
 // installation's own person.
 func (a *Agent) personSender(p personRow, address, fp string) Sender {
-	return a.personSenderIn(a.store.db, p, address, fp)
+	return a.personSenderIn(nil, p, address, fp)
 }
 
 func (a *Agent) personSenderIn(q dbq, p personRow, address, fp string) Sender {
@@ -153,8 +153,13 @@ func (a *Agent) personSenderIn(q dbq, p personRow, address, fp string) Sender {
 		if address == a.Address {
 			s.Relation = SenderSelf
 		}
-	} else if _, ok, err := selfPersonIn(q, a.Address); err == nil && !ok {
-		s.NoSelf = true
+	} else {
+		if q == nil {
+			q = a.store.db
+		}
+		if _, ok, err := selfPersonIn(q, a.Address); err == nil && !ok {
+			s.NoSelf = true
+		}
 	}
 	return s
 }

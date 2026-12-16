@@ -140,6 +140,11 @@ func TestCapabilityFixtureSignedReaderProfiles(t *testing.T) {
 // already supplied by rm1. Restoring rm1 does not lose any effective reader.
 func withCap(caps []string, add string) []string {
 	caps = append(slices.Clone(caps), add)
+	// Restoring guest support also restores topic context. Its temporary
+	// standalone advertisement no longer needs a slot in the signed record.
+	if add == protocol.CapGuestAgent {
+		caps = slices.DeleteFunc(caps, func(cap string) bool { return cap == protocol.CapTopicContext })
+	}
 	if slices.Contains(caps, protocol.CapRoom) {
 		caps = slices.DeleteFunc(caps, func(cap string) bool { return slices.Contains(protocol.RoomImplies, cap) })
 	}

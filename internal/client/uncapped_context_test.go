@@ -96,6 +96,35 @@ func seedBulkConvRows(t *testing.T, a *Agent, conv, pid, table, seedID, authorFP
 	}
 }
 
+// askUncappedContext waits on the asker's reply index before reading the
+// whole verified conversation. Both checks share the existing reply deadline.
+func askUncappedContext(t *testing.T, tw warmTurnWorld, body string) {
+	t.Helper()
+	q, err := tw.asker.AskAgent(tctx(t), tw.pid, envelope.KindQuestion, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the reply to "+q.ID+" at "+tw.asker.Address, func() bool {
+		// This fixture's agent runs on another device, so its reply arrives in the inbox.
+		// A stored candidate only triggers verification of the full view.
+		var ready bool
+		if err := tw.asker.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM inbox
+			WHERE reply_to IN (?, ?) AND +conv=? AND kind IN (?, ?))`,
+			q.ID, q.LID, tw.conv, envelope.KindAnswer, envelope.KindResult).Scan(&ready); err != nil {
+			t.Fatal(err)
+		}
+		if !ready {
+			return false
+		}
+		lid, _ := groupReplyLID(tw.asker.store.db, tw.conv, q.ID)
+		_, n := convMsg(t, tw.asker, tw.conv, func(m ConvMessage) bool {
+			return (m.Kind == envelope.KindAnswer || m.Kind == envelope.KindResult) &&
+				(m.ReplyTo == q.ID || lid != "" && m.ReplyTo == lid)
+		})
+		return n == 1
+	})
+}
+
 // TestUncappedAgentContextOver300Messages verifies full prompts, warm deltas,
 // actual harness input-boundary checks and mid-run native follow-ups stay
 // uncapped past the old 64 KiB cursor boundary (~294 messages) across DM and
@@ -128,7 +157,7 @@ func TestUncappedAgentContextOver300Messages(t *testing.T) {
 
 			scans := watchRoomScans(tw.host)
 			scans.want.Store(true)
-			convAsk(t, tw.asker, tw.conv, tw.pid, "FIRST_TURN_OVER_300")
+			askUncappedContext(t, tw, "FIRST_TURN_OVER_300")
 			scans.want.Store(false)
 			first := tw.st.prompt()
 			for _, want := range []string{
@@ -191,7 +220,7 @@ func TestUncappedAgentContextOver300Messages(t *testing.T) {
 			spawns := pool.spawns.Load()
 			scans.take()
 			scans.want.Store(true)
-			convAsk(t, tw.asker, tw.conv, tw.pid, "SECOND_WARM_TURN_OVER_300")
+			askUncappedContext(t, tw, "SECOND_WARM_TURN_OVER_300")
 			scans.want.Store(false)
 			second := tw.st.prompt()
 			if boundaryChecks.Load() < 2 {
