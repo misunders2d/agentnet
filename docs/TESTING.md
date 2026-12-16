@@ -60,8 +60,11 @@ and fix reproducible failures. Every required test still gates publication.
   CI's race-build job compiles that binary once for the 28 race-client jobs
   (kept 30 days, so a failed shard can be rerun); the race job runs `pkgs`,
   `cmd-0`, `cmd-1`, `ui-0`, `ui-1` and `ui-2` as parallel jobs, together
-  exactly `others`, and ui-1 alone also runs TestDeviceStoreInChrome in
-  headless Chrome. Focused dispatch (`race_shards`) runs the named shards in
+  exactly `others`. Only ui-1 runs the headless Chrome storage checks. It runs
+  `TestDeviceStoreInChrome` with the Go race detector, then exercises device
+  history, group carriers including outgoing controls, and participation topics
+  against real IndexedDB in a normal build. The browser fixtures keep their
+  individual 60- or 90-second deadlines. Focused dispatch (`race_shards`) runs the named shards in
   the race job, each client shard compiling its own binary; `others` there
   stands for those six leaves and a repeated shard runs once, so `["others"]`
   still includes ui-1's Chrome check and `["others","ui-1"]` runs ui-1 once. CI's native job runs `go test` while
