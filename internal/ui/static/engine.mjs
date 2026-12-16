@@ -122,9 +122,11 @@ const historyControl = r => r?.v===3 && r.control && !r.pid && !r.agent_id && [w
 const historySource = r => r?.conv && r.lid && Number.isFinite(r.at) && !r.local && (!r.control || !!r.body) && (!r.aside || historyControl(r)) && !["history","file","clear","root-sync","group-proof","group-context","group-invite","group-consent","group-withdrawal"].includes(r.sub);
 const historyOrder = (a,b) => { for(let i=0;i<a.length;i++)if(a[i]!==b[i])return a[i]<b[i]?-1:1;return 0; };
 const historyIndexed = (row,arrival) => {
-  const value=structuredClone(row);delete value.history_pos;
+  const value=structuredClone(row);
+  // Preserve the key's position on rewrites so JSON row checks see the same
+  // authority when a delivery update leaves the history position unchanged.
   if(historySource(value))value.history_pos=[value.conv,value.at,value.id];
-  else delete value.history_arrival;
+  else {delete value.history_pos;delete value.history_arrival;}
   if(arrival)value.history_arrival=arrival;
   return value;
 };
