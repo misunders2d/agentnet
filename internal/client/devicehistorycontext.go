@@ -174,9 +174,14 @@ func (a *Agent) deviceThreadEntriesIn(q dbq, j job, limit int, label string) ([]
 	for id := j.ReplyTo; id != "" && (limit <= 0 || len(out) < limit) && !seen[id]; {
 		seen[id] = true
 		var chosen deviceHistoryRow
+		var blocked bool
 		for _, storage := range []string{"in", "out"} {
 			r, e := a.deviceHistorySource(q, storage, id)
 			if errors.Is(e, sql.ErrNoRows) {
+				continue
+			}
+			if errors.Is(e, errDeviceHistoryBlocked) {
+				blocked = true
 				continue
 			}
 			if e != nil {
@@ -201,7 +206,7 @@ func (a *Agent) deviceThreadEntriesIn(q dbq, j job, limit int, label string) ([]
 			}
 			chosen = r
 		}
-		if chosen.id == "" {
+		if blocked || chosen.id == "" {
 			break
 		}
 		h := chosen.item

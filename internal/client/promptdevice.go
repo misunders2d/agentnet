@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -174,114 +173,19 @@ func deviceTrust(j job, s Sender, owners string) string {
 
 // deviceQuoteIn is the earlier message of the direct conversation j quotes,
 // read from q (both prompt build and promptCheck's read transaction). It
-// applies the same person/key/conv scope, local erasure and edit/retraction
-// display rules as deviceThreadEntriesIn.
+// shares deviceThreadEntriesIn's person/key/conv scope, local erasure and
+// edit/retraction display rules.
 func (a *Agent) deviceQuoteIn(q dbq, j job) (string, error) {
 	if j.Quote == "" || j.Conv != "" {
 		return "", nil
 	}
-	peerKey, err := deviceRequestKeyIn(q, j)
-	if err != nil {
+	qj := j
+	qj.ReplyTo = j.Quote
+	entries, err := a.deviceThreadEntriesIn(q, qj, 1, "")
+	if err != nil || len(entries) == 0 {
 		return "", err
 	}
-	p, samePerson, err := deviceSamePersonIn(q, j.From, peerKey)
-	if err != nil {
-		return "", err
-	}
-	var body, authorFP, peer string
-	var found bool
-	if samePerson {
-		var chosen deviceHistoryRow
-		for _, storage := range []string{"in", "out"} {
-			r, e := a.deviceHistorySource(q, storage, j.Quote)
-			if errors.Is(e, sql.ErrNoRows) || errors.Is(e, errDeviceHistoryBlocked) {
-				continue
-			}
-			if e != nil {
-				return "", e
-			}
-			remote, fp := r.item.From, r.item.FromKey
-			if r.item.From == a.Address && r.item.FromKey == a.Self().Fingerprint() {
-				remote, fp = r.to, r.toKey
-			} else if r.to != a.Address {
-				continue
-			}
-			held, e := deviceHistoryHuman(q, p.info.Person, remote, fp)
-			if e != nil {
-				return "", e
-			}
-			if !held {
-				continue
-			}
-			r.peer = remote
-			if chosen.id != "" && deviceHistoryHash(chosen) != deviceHistoryHash(r) {
-				return "", errors.New("direct quote: ambiguous original")
-			}
-			chosen = r
-		}
-		if chosen.id != "" && chosen.item.Ref == nil && chosen.item.Sub == "" {
-			body, authorFP, peer, found = chosen.item.Body, chosen.item.FromKey, chosen.peer, true
-		}
-	} else {
-		if peerKey == "" {
-			pinnedKey, pending, pinned, err := peerIn(q, j.From)
-			if err != nil {
-				return "", err
-			}
-			if !pinned || pending != nil {
-				return "", nil
-			}
-			peerKey = pinnedKey.Fingerprint()
-		}
-		if revoked, err := revokedDeviceKnown(q, j.From, peerKey); err != nil {
-			return "", err
-		} else if revoked {
-			return "", nil
-		}
-		var rowKey string
-		err := q.QueryRow(`SELECT body, coalesce(verified_by, '')
-			FROM inbox WHERE id = ? AND sender = ? AND conv IS NULL AND ref_id IS NULL AND coalesce(sub, '') = '' AND local = 0 AND replica = 0
-			  AND (receiver_route IS NULL OR json_extract(receiver_route, '$.op') = 'request')`, j.Quote, j.From).Scan(&body, &rowKey)
-		if err == nil {
-			if rowKey != "" && rowKey == peerKey {
-				authorFP, peer, found = rowKey, j.From, true
-			}
-		} else if errors.Is(err, sql.ErrNoRows) {
-			err = q.QueryRow(`SELECT body, coalesce(recipient_fp, '')
-				FROM outbox WHERE id = ? AND recipient = ? AND conv IS NULL AND ref_id IS NULL AND coalesce(sub, '') = ''
-				  AND NOT (`+privateReceiverSetupOutbox+`)`, j.Quote, j.From).Scan(&body, &rowKey)
-			if err == nil {
-				if rowKey != "" && rowKey == peerKey {
-					authorFP, peer, found = a.Self().Fingerprint(), j.From, true
-				}
-			} else if !errors.Is(err, sql.ErrNoRows) {
-				return "", err
-			}
-		} else {
-			return "", err
-		}
-	}
-	if !found {
-		return "", nil
-	}
-	erased, err := deviceErasedIn(q, authorFP, j.Quote)
-	if err != nil {
-		return "", err
-	}
-	if erased {
-		body = "(deleted here)"
-	} else {
-		d, err := legacyDisplayIn(q, nil, j.Quote, authorFP, peer, a.Address, a.Self().Fingerprint())
-		if err != nil {
-			return "", err
-		}
-		if d.Deleted {
-			body = "(deleted by its author)"
-		} else if d.Edited {
-			body = d.Text
-		}
-	}
-	return fmt.Sprintf("\nThe person is replying to this earlier message of this conversation (%s):\n%s\n", j.Quote, body), nil
+	return fmt.Sprintf("\nThe person is replying to this earlier message of this conversation (%s):\n%s\n", j.Quote, entries[0].Body), nil
 }
 
 // deviceBinding names who a device session's turns are given for: the

@@ -894,6 +894,14 @@ func TestDirectContextDisplayAndScopeIsolation(t *testing.T) {
 			}
 		}
 
+		// Cross-device quote of an edited outbox reply (with empty j.Key to also
+		// exercise deviceRequestKeyIn lookup through the shared selector).
+		phoneAskOut := sealTo(t, phone, a, envelope.Inner{Kind: envelope.KindQuestion, Body: "ask about outbox reply", Quote: outReply})
+		store(phoneAskOut)
+		if got, err := a.deviceQuoteIn(a.store.db, job{ID: phoneAskOut.ID, From: phone.Address, Kind: envelope.KindQuestion, Quote: outReply}); err != nil || !strings.Contains(got, "SAME_PERSON_OUT_AFTER_EDIT") || strings.Contains(got, "SAME_PERSON_OUT_BEFORE_EDIT") {
+			t.Fatalf("same-person cross-device outbox quote failed: %q %v", got, err)
+		}
+
 		// Out-of-scope original (same address in another conv OR unrelated key at
 		// phone's address) must NOT trigger a fallback leak in deviceThreadEntries
 		// or deviceQuoteIn.
@@ -914,6 +922,215 @@ func TestDirectContextDisplayAndScopeIsolation(t *testing.T) {
 			if got, err := a.deviceQuoteIn(a.store.db, job{From: phone.Address, Key: phone.Self().Fingerprint(), Quote: badID}); err != nil || got != "" {
 				t.Fatalf("same-person deviceQuoteIn leaked out-of-scope %s: %q %v", badID, got, err)
 			}
+		}
+
+		// Cross-device quote freshness: checkPromptInput catches late edits and
+		// local erasure of a same-person quoted message.
+		freshNote := sealTo(t, w.alice, a, envelope.Inner{Kind: envelope.KindMessage, Body: "CROSS_DEV_FRESH_BEFORE"})
+		store(freshNote)
+		freshReq := sealTo(t, phone, a, envelope.Inner{Kind: envelope.KindQuestion, Body: "ask about cross-device quote", Quote: freshNote.ID})
+		store(freshReq)
+		if _, err := a.store.db.Exec(`UPDATE inbox SET state=?, attempts=1 WHERE id=?`, stateRunning, freshReq.ID); err != nil {
+			t.Fatal(err)
+		}
+		freshJob := job{ID: freshReq.ID, From: phone.Address, Key: phone.Self().Fingerprint(), Kind: envelope.KindQuestion, Body: "ask about cross-device quote", Quote: freshNote.ID, nativeAttempt: 1}
+		freshJob.run = a.newRun(freshJob, false)
+		t.Cleanup(func() { _ = freshJob.run.remove() })
+		prompt, err := a.promptWith(tctx(t), freshJob, &Responder{Dir: t.TempDir()}, "", promptLead{})
+		if err != nil || !strings.Contains(prompt, "CROSS_DEV_FRESH_BEFORE") {
+			t.Fatalf("cross-device quote prompt failed (%v):\n%s", err, prompt)
+		}
+		revFresh, _ := json.Marshal(envelope.Revision{Rev: 1, Text: "CROSS_DEV_FRESH_AFTER"})
+		store(sealTo(t, w.alice, a, envelope.Inner{V: envelope.Version3, Kind: envelope.KindMessage, Sub: envelope.SubRevision, Body: string(revFresh), Ref: &envelope.Ref{ID: freshNote.ID, Fingerprint: w.alice.Self().Fingerprint()}}))
+		if g, err := a.checkPromptInput(freshJob, freshJob.run.check); err != nil || g.why != "the quoted message changed" {
+			t.Fatalf("checkPromptInput missed cross-device quote edit: %+v, %v", g, err)
+		}
+		// After updating baseline to the edited quote, local erasure also triggers staleness.
+		promptAfterEdit, err := a.promptWith(tctx(t), freshJob, &Responder{Dir: t.TempDir()}, "", promptLead{})
+		if err != nil || !strings.Contains(promptAfterEdit, "CROSS_DEV_FRESH_AFTER") || strings.Contains(promptAfterEdit, "CROSS_DEV_FRESH_BEFORE") {
+			t.Fatalf("cross-device edited quote prompt (%v):\n%s", err, promptAfterEdit)
+		}
+		if _, err := a.store.db.Exec(`INSERT INTO conv_erased(conv,key,lid,deletion) VALUES('',?,?,?)`, w.alice.Self().Fingerprint(), freshNote.ID, protocol.NewID()); err != nil {
+			t.Fatal(err)
+		}
+		if g, err := a.checkPromptInput(freshJob, freshJob.run.check); err != nil || g.why != "the quoted message changed" {
+			t.Fatalf("checkPromptInput missed cross-device quote local erasure: %+v, %v", g, err)
+		}
+		if got, err := a.deviceQuoteIn(a.store.db, freshJob); err != nil || !strings.Contains(got, "(deleted here)") || strings.Contains(got, "CROSS_DEV_FRESH_AFTER") {
+			t.Fatalf("cross-device locally erased quote leaked body: %q %v", got, err)
+		}
+	})
+
+	t.Run("unverifiable_historical_row_stops_chain_and_keeps_fail_closed_errors", func(t *testing.T) {
+		w, phone, _, _ := historyCatchupFixture(t, 0)
+		a := w.bob
+		store := func(env envelope.Envelope) {
+			t.Helper()
+			if err := a.verifyAndStore(tctx(t), env); err != nil {
+				t.Fatal(err)
+			}
+		}
+		storeOut := func(to *Agent, in envelope.Inner) string {
+			t.Helper()
+			e := sealTo(t, a, to, in)
+			opened, err := envelope.Open(e, to.id, to.Address, a.Self())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := a.store.addOutbox(e, opened, "", nil, boundOutgoing{fingerprint: to.Self().Fingerprint()}); err != nil {
+				t.Fatal(err)
+			}
+			return e.ID
+		}
+
+		// Valid ancestor sitting behind an unverifiable historical row: the walk
+		// must stop before the bad row and never jump past it to this ancestor.
+		behindBad := sealTo(t, w.alice, a, envelope.Inner{Kind: envelope.KindQuestion, Body: "BEHIND_UNVERIFIABLE_SECRET"})
+		store(behindBad)
+
+		// Old direct original with missing key (verified_by=NULL, claimed_fp=NULL)
+		// chained to behindBad, sitting 6 verified turns back (beyond old 4-turn cap).
+		missingKeyID := protocol.NewID()
+		if _, err := a.store.db.Exec(`INSERT INTO inbox(id,sender,verified_by,claimed_fp,ts,kind,body,reply_to,state,received_at,received_ms,local,replica) VALUES(?,?,NULL,NULL,unixepoch(),?,?,?,?,unixepoch(),unixepoch()*1000,0,0)`,
+			missingKeyID, w.alice.Address, envelope.KindQuestion, "OLD_MISSING_KEY_SECRET", behindBad.ID, stateAnswered); err != nil {
+			t.Fatal(err)
+		}
+		// Build 6 newer verified turns across Alice's laptop, phone and host replies.
+		prev := missingKeyID
+		for i := range 6 {
+			switch i % 3 {
+			case 0:
+				e := sealTo(t, w.alice, a, envelope.Inner{Kind: envelope.KindQuestion, ReplyTo: prev, Body: fmt.Sprintf("VERIFIED_TURN_%02d", i)})
+				store(e)
+				prev = e.ID
+			case 1:
+				prev = storeOut(w.alice, envelope.Inner{Kind: envelope.KindAnswer, Status: envelope.StatusDone, ReplyTo: prev, Body: fmt.Sprintf("VERIFIED_TURN_%02d", i)})
+			case 2:
+				e := sealTo(t, phone, a, envelope.Inner{Kind: envelope.KindQuestion, ReplyTo: prev, Body: fmt.Sprintf("VERIFIED_TURN_%02d", i)})
+				store(e)
+				prev = e.ID
+			}
+		}
+
+		// Valid current request replying to turn 5 and quoting missingKeyID must
+		// succeed with only the 6 newer verified turns, never exposing the bad row
+		// or jumping past it to behindBad.
+		cur := sealTo(t, phone, a, envelope.Inner{Kind: envelope.KindQuestion, ReplyTo: prev, Quote: missingKeyID, Body: "CURRENT_VALID_REQUEST"})
+		store(cur)
+		if _, err := a.store.db.Exec(`UPDATE inbox SET state=?, attempts=1 WHERE id=?`, stateRunning, cur.ID); err != nil {
+			t.Fatal(err)
+		}
+		curJob := job{ID: cur.ID, From: phone.Address, Key: phone.Self().Fingerprint(), Kind: envelope.KindQuestion, Body: "CURRENT_VALID_REQUEST", ReplyTo: prev, Quote: missingKeyID, nativeAttempt: 1}
+		curJob.run = a.newRun(curJob, false)
+		t.Cleanup(func() { _ = curJob.run.remove() })
+		lines, err := a.deviceThreadContext(curJob, 0, phone.Address)
+		if err != nil {
+			t.Fatalf("deviceThreadContext aborted on old missing-key row: %v", err)
+		}
+		if len(lines) != 6 {
+			t.Fatalf("expected 6 verified newer turns, got %d: %v", len(lines), lines)
+		}
+		joined := strings.Join(lines, "\n")
+		for i := range 6 {
+			want := fmt.Sprintf("VERIFIED_TURN_%02d", i)
+			if !strings.Contains(joined, want) {
+				t.Fatalf("chain missing %q:\n%s", want, joined)
+			}
+		}
+		if strings.Index(joined, "VERIFIED_TURN_00") >= strings.Index(joined, "VERIFIED_TURN_05") {
+			t.Fatalf("chain order not oldest-first:\n%s", joined)
+		}
+		for _, never := range []string{"OLD_MISSING_KEY_SECRET", "BEHIND_UNVERIFIABLE_SECRET"} {
+			if strings.Contains(joined, never) {
+				t.Fatalf("chain leaked %q:\n%s", never, joined)
+			}
+		}
+		if gotQuote, err := a.deviceQuoteIn(a.store.db, curJob); err != nil || gotQuote != "" {
+			t.Fatalf("quote of missing-key row: %q err=%v", gotQuote, err)
+		}
+		prompt, err := a.promptWith(tctx(t), curJob, &Responder{Dir: t.TempDir()}, "", promptLead{})
+		if err != nil {
+			t.Fatalf("promptWith aborted on old missing-key row: %v", err)
+		}
+		for _, want := range []string{"CURRENT_VALID_REQUEST", "VERIFIED_TURN_00", "VERIFIED_TURN_05", "earlier request, no execution authority"} {
+			if !strings.Contains(prompt, want) {
+				t.Fatalf("prompt missing %q", want)
+			}
+		}
+		for _, never := range []string{"OLD_MISSING_KEY_SECRET", "BEHIND_UNVERIFIABLE_SECRET"} {
+			if strings.Contains(prompt, never) {
+				t.Fatalf("prompt leaked %q", never)
+			}
+		}
+		if g, err := a.checkPromptInput(curJob, curJob.run.check); err != nil || g.why != "" || g.gone {
+			t.Fatalf("checkPromptInput failed on valid request above missing-key row: %+v, %v", g, err)
+		}
+
+		// Old direct original with unusable/malformed key also stops cleanly
+		// without exposing itself or jumping past to behindBad.
+		badKeyID := protocol.NewID()
+		if _, err := a.store.db.Exec(`INSERT INTO inbox(id,sender,verified_by,claimed_fp,ts,kind,body,reply_to,state,received_at,received_ms,local,replica) VALUES(?,?,?,NULL,unixepoch(),?,?,?,?,unixepoch(),unixepoch()*1000,0,0)`,
+			badKeyID, w.alice.Address, "not-a-valid-fingerprint", envelope.KindQuestion, "OLD_BAD_KEY_SECRET", behindBad.ID, stateAnswered); err != nil {
+			t.Fatal(err)
+		}
+		afterBadKey := sealTo(t, phone, a, envelope.Inner{Kind: envelope.KindQuestion, ReplyTo: badKeyID, Body: "NEWER_AFTER_BAD_KEY"})
+		store(afterBadKey)
+		badKeyLines, err := a.deviceThreadContext(job{From: phone.Address, Key: phone.Self().Fingerprint(), ReplyTo: afterBadKey.ID}, 0, phone.Address)
+		if err != nil || len(badKeyLines) != 1 || !strings.Contains(badKeyLines[0], "NEWER_AFTER_BAD_KEY") {
+			t.Fatalf("bad-key chain: lines=%v err=%v", badKeyLines, err)
+		}
+		for _, never := range []string{"OLD_BAD_KEY_SECRET", "BEHIND_UNVERIFIABLE_SECRET"} {
+			if strings.Contains(badKeyLines[0], never) {
+				t.Fatalf("bad-key chain leaked %q", never)
+			}
+		}
+		if gotQuote, err := a.deviceQuoteIn(a.store.db, job{From: phone.Address, Key: phone.Self().Fingerprint(), Quote: badKeyID}); err != nil || gotQuote != "" {
+			t.Fatalf("quote of bad-key row: %q err=%v", gotQuote, err)
+		}
+
+		// Half-blocked duplicate ID (valid outbox row + blocked inbox row with the
+		// same ID) stops before that ID rather than exposing a conflicted row.
+		halfBlockedID := storeOut(w.alice, envelope.Inner{Kind: envelope.KindAnswer, Status: envelope.StatusDone, ReplyTo: behindBad.ID, Body: "HALF_BLOCKED_OUTBOX_SECRET"})
+		if _, err := a.store.db.Exec(`INSERT INTO inbox(id,sender,verified_by,claimed_fp,ts,kind,body,reply_to,state,received_at,received_ms,local,replica) VALUES(?,?,NULL,NULL,unixepoch(),?,?,?,?,unixepoch(),unixepoch()*1000,0,0)`,
+			halfBlockedID, w.alice.Address, envelope.KindQuestion, "HALF_BLOCKED_INBOX_SECRET", behindBad.ID, stateAnswered); err != nil {
+			t.Fatal(err)
+		}
+		afterHalf := sealTo(t, phone, a, envelope.Inner{Kind: envelope.KindQuestion, ReplyTo: halfBlockedID, Body: "NEWER_AFTER_HALF_BLOCKED"})
+		store(afterHalf)
+		halfLines, err := a.deviceThreadContext(job{From: phone.Address, Key: phone.Self().Fingerprint(), ReplyTo: afterHalf.ID}, 0, phone.Address)
+		if err != nil || len(halfLines) != 1 || !strings.Contains(halfLines[0], "NEWER_AFTER_HALF_BLOCKED") {
+			t.Fatalf("half-blocked chain: lines=%v err=%v", halfLines, err)
+		}
+		if gotQuote, err := a.deviceQuoteIn(a.store.db, job{From: phone.Address, Key: phone.Self().Fingerprint(), Quote: halfBlockedID}); err != nil || gotQuote != "" {
+			t.Fatalf("half-blocked quote: %q err=%v", gotQuote, err)
+		}
+
+		// Ambiguous original (different valid inbox and outbox rows sharing an ID
+		// for the same person) remains fail-closed for both chain and quote.
+		ambigID := storeOut(w.alice, envelope.Inner{Kind: envelope.KindAnswer, Status: envelope.StatusDone, Body: "AMBIG_OUTBOX_BODY"})
+		if _, err := a.store.db.Exec(`INSERT INTO inbox(id,sender,verified_by,ts,kind,body,state,received_at,received_ms,local,replica) VALUES(?,?,?,unixepoch(),?,?,?,unixepoch(),unixepoch()*1000,0,0)`,
+			ambigID, w.alice.Address, w.alice.Self().Fingerprint(), envelope.KindQuestion, "AMBIG_INBOX_BODY", stateAnswered); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.deviceThreadContext(job{From: phone.Address, Key: phone.Self().Fingerprint(), ReplyTo: ambigID}, 0, phone.Address); err == nil || !strings.Contains(err.Error(), "ambiguous original") {
+			t.Fatalf("ambiguous original did not fail closed in chain: %v", err)
+		}
+		if _, err := a.deviceQuoteIn(a.store.db, job{From: phone.Address, Key: phone.Self().Fingerprint(), Quote: ambigID}); err == nil || !strings.Contains(err.Error(), "ambiguous original") {
+			t.Fatalf("ambiguous original did not fail closed in quote: %v", err)
+		}
+
+		// Real store/decode error (corrupt JSON in target column) remains fail-closed
+		// for both chain and quote.
+		corruptID := protocol.NewID()
+		if _, err := a.store.db.Exec(`INSERT INTO inbox(id,sender,verified_by,ts,kind,body,target,state,received_at,received_ms,local,replica) VALUES(?,?,?,unixepoch(),?,?,?,?,unixepoch(),unixepoch()*1000,0,0)`,
+			corruptID, w.alice.Address, w.alice.Self().Fingerprint(), envelope.KindQuestion, "CORRUPT_TARGET_BODY", "{not-json", stateAnswered); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.deviceThreadContext(job{From: phone.Address, Key: phone.Self().Fingerprint(), ReplyTo: corruptID}, 0, phone.Address); err == nil {
+			t.Fatal("real store error did not fail closed in chain")
+		}
+		if _, err := a.deviceQuoteIn(a.store.db, job{From: phone.Address, Key: phone.Self().Fingerprint(), Quote: corruptID}); err == nil {
+			t.Fatal("real store error did not fail closed in quote")
 		}
 	})
 }
