@@ -15,7 +15,7 @@ import (
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
-// Kept only by the native claim path, after bounded context selection. Received
+// Kept only by the native claim path, after authorized context selection. Received
 // text, historical execution stamps and a caller's claimed PID never populate it.
 type admittedAgentContext struct {
 	Attempt int                 `json:"attempt"`
@@ -46,8 +46,7 @@ func (a *Agent) captureAgentContextRefs(j job, c ParticipationContext, base []pr
 	if base != nil {
 		// A warm turn carries its session's earlier refs: keep only those
 		// whose row is still eligible as it is now, as a cold build would
-		// list it (one query; the list is bounded with the session's
-		// delivered cursor).
+		// list it (one query for the session's refs).
 		if captured.Refs, err = stillEligibleRefs(a.store.db, j.Conv, base); err != nil {
 			return err
 		}

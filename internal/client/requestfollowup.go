@@ -574,13 +574,10 @@ func (a *Agent) requestFollowupParts(j job) (framing, quoted string, err error) 
 	if (state == stateNeedHuman || state == stateResolved) && clarification != "" {
 		fmt.Fprintf(&b, "\nRecorded clarification from the earlier attempt:\n%s\n", clarification)
 	}
-	if len(framing)+b.Len() > maxContext {
-		return "", "", errors.New("follow-up context exceeds the bounded limit; review it manually")
-	}
 	rows, err := a.store.db.Query(`SELECT body,state,sender,coalesce(verified_by,''),kind,coalesce(pid,''),coalesce(topic,''),coalesce(target,''),coalesce(detail,'') FROM inbox WHERE coalesce(conv,'')=? AND id IN (
 		SELECT id FROM inbox WHERE request_followup IS NOT NULL AND json_extract(request_followup,'$.id')=? AND json_extract(request_followup,'$.fingerprint')=?
 		UNION ALL SELECT id FROM inbox WHERE queued_followup_parent=? AND queued_followup_attempt=?)
-		AND arrival<(SELECT arrival FROM inbox WHERE id=?) AND replica=0 AND coalesce(sub,'')='' ORDER BY arrival LIMIT 65`, j.Conv, ref.ID, ref.Fingerprint, actual, ref.Attempt, j.ID)
+		AND arrival<(SELECT arrival FROM inbox WHERE id=?) AND replica=0 AND coalesce(sub,'')='' ORDER BY arrival`, j.Conv, ref.ID, ref.Fingerprint, actual, ref.Attempt, j.ID)
 	if err != nil {
 		return "", "", err
 	}
@@ -599,9 +596,6 @@ func (a *Agent) requestFollowupParts(j job) (framing, quoted string, err error) 
 	if err != nil {
 		return "", "", err
 	}
-	if len(previous) > 64 {
-		return "", "", errors.New("follow-up context exceeds the bounded limit; review it manually")
-	}
 	for _, c := range previous {
 		if c.kind != j.Kind || c.pid != j.PID || c.topic != topic || c.target != targetJSON(j.Target) {
 			continue
@@ -614,9 +608,6 @@ func (a *Agent) requestFollowupParts(j job) (framing, quoted string, err error) 
 		fmt.Fprintf(&b, "\nEarlier correction (local state: %s):\n%s\n", c.state, followupText(c.body))
 		if (c.state == stateNeedHuman || c.state == stateResolved) && c.detail != "" {
 			fmt.Fprintf(&b, "\nRecorded clarification from that attempt:\n%s\n", c.detail)
-		}
-		if len(framing)+b.Len() > maxContext {
-			return "", "", errors.New("follow-up context exceeds the bounded limit; review it manually")
 		}
 	}
 	return framing, b.String(), nil

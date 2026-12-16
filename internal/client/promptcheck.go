@@ -119,24 +119,18 @@ func editable(j job) bool {
 
 func (a *Agent) checkPromptInput(j job, chk *promptCheck) (inputGate, error) {
 	var g inputGate
-	// A device request's binding and chain read outside the transaction;
-	// their verdict waits until the attempt is known to be the running
-	// one, so a displaced attempt is never reported stale (and handed over
-	// at the last preparation) instead of gone, even when a read failed.
+	// A device request's sender may ask the Hub, so resolve it before the
+	// read transaction; binding, reply chain and quote all verify inside tx
+	// after the attempt is known to still be running (so a displaced attempt
+	// is always reported gone, never stale).
+	var deviceSender Sender
 	var deviceWhy string
-	var deviceErr error
 	if chk != nil && chk.device {
-		// Read before the transaction: sender reads through the store's one
-		// reader, and may ask the Hub, as the prompt's build did.
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		s := a.sender(ctx, j.From, j.Key, false)
+		deviceSender = a.sender(ctx, j.From, j.Key, false)
 		cancel()
-		if deviceBinding(j, s) != chk.binding {
+		if deviceBinding(j, deviceSender) != chk.binding {
 			deviceWhy = "who asks changed"
-		} else if _, fresh, err := a.deviceChain(j, s); err != nil { // the store's one reader too
-			deviceErr = err
-		} else if fresh != chk.chain {
-			deviceWhy = "a message of the reply chain changed"
 		}
 	}
 	tx, err := a.store.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
@@ -149,9 +143,6 @@ func (a *Agent) checkPromptInput(j job, chk *promptCheck) (inputGate, error) {
 		return inputGate{gone: true}, nil
 	} else if err != nil {
 		return g, err
-	}
-	if deviceErr != nil {
-		return g, deviceErr
 	}
 	if deviceWhy != "" {
 		return inputGate{why: deviceWhy}, nil
@@ -169,20 +160,27 @@ func (a *Agent) checkPromptInput(j job, chk *promptCheck) (inputGate, error) {
 		}
 	}
 	if chk != nil {
-		g.why, err = chk.stale(tx, j, a.Address)
+		g.why, err = chk.stale(tx, a, j, deviceSender)
 	}
 	return g, err
 }
 
 // stale is why what the selection relied on changed, read from q.
-func (c *promptCheck) stale(q dbq, j job, self string) (string, error) {
+func (c *promptCheck) stale(q dbq, a *Agent, j job, s Sender) (string, error) {
 	if files, err := requestFilesIn(q, j); err != nil {
 		return "", err
 	} else if files != c.files {
 		return "the request's files or its original's changed", nil
 	}
 	if c.device {
-		if deviceQuoteIn(q, j) != c.quote {
+		if _, fresh, err := a.deviceChainIn(q, j, s); err != nil {
+			return "", err
+		} else if fresh != c.chain {
+			return "a message of the reply chain changed", nil
+		}
+		if quote, err := a.deviceQuoteIn(q, j); err != nil {
+			return "", err
+		} else if quote != c.quote {
 			return "the quoted message changed", nil
 		}
 		return "", nil
@@ -192,7 +190,7 @@ func (c *promptCheck) stale(q dbq, j job, self string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		info, err := participationIn(q, c.conv, c.pid, m, self)
+		info, err := participationIn(q, c.conv, c.pid, m, a.Address)
 		if errors.Is(err, ErrNoParticipation) {
 			return "the participation ended", nil
 		}

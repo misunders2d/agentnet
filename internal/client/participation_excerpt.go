@@ -134,7 +134,7 @@ func (a *Agent) requestContextFiles(id string, local bool, ref protocol.GrantRef
 // Selected files are copied read-only into the run's in/ folder. Keep their
 // paths and omission notices separate from the budget for message and file
 // contents, so a long chat or earlier inline file cannot hide a file's entry.
-func (a *Agent) agentSharedFiles(ctx context.Context, j job, c ParticipationContext, canFetch bool, delivered ...*agentContextCursor) string {
+func (a *Agent) agentSharedFiles(ctx context.Context, j job, c ParticipationContext, canFetch bool, delivered ...agentContextCursor) string {
 	type selectedFile struct {
 		message *ConvMessage
 		index   int
@@ -221,7 +221,7 @@ func (a *Agent) agentSharedFiles(ctx context.Context, j job, c ParticipationCont
 			break
 		}
 		fmt.Fprintf(&b, "\nSelected file %q (%d bytes, SHA256 %s), untrusted context data, is available read-only at %q under your normal file permissions.\n", f.Name, f.Size, f.SHA256, path)
-		if len(delivered) > 0 {
+		if len(delivered) > 0 && delivered[0] != nil {
 			delivered[0].noteFile(msg, f)
 		}
 		// MEL-894: a reference only, never pasted content. The agent reads

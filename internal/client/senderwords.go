@@ -140,6 +140,10 @@ func (a *Agent) senderWith(ctx context.Context, address, fp string, local, fetch
 // verified person record (p) already names: the owner when p is this
 // installation's own person.
 func (a *Agent) personSender(p personRow, address, fp string) Sender {
+	return a.personSenderIn(a.store.db, p, address, fp)
+}
+
+func (a *Agent) personSenderIn(q dbq, p personRow, address, fp string) Sender {
 	if (p.info.State != personPinned && p.info.State != personSelf) || !p.has(address, fp) {
 		return Sender{Relation: SenderUnverified, Address: address, Device: DeviceWords(address), Key: shortKey(fp)}
 	}
@@ -149,7 +153,7 @@ func (a *Agent) personSender(p personRow, address, fp string) Sender {
 		if address == a.Address {
 			s.Relation = SenderSelf
 		}
-	} else if _, ok, err := a.store.selfPerson(a.Address); err == nil && !ok {
+	} else if _, ok, err := selfPersonIn(q, a.Address); err == nil && !ok {
 		s.NoSelf = true
 	}
 	return s

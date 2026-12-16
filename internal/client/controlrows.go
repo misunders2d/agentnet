@@ -53,3 +53,59 @@ func scanControls(rows *sql.Rows) ([]controlRow, error) {
 	}
 	return out, rows.Err()
 }
+
+// legacyControlsIn loads the controls of the device thread with peer from q.
+func legacyControlsIn(q dbq, peer, self, selfFP string) ([]controlRow, error) {
+	rows, err := q.Query(`SELECT id, sub, sender, coalesce(verified_by, claimed_fp, ''), ref_id, ref_fp, body, coalesce(received_ms, received_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
+		  FROM inbox WHERE conv IS NULL AND ref_id IS NOT NULL AND id IN (SELECT id FROM device_thread_links WHERE peer=? AND storage='in')
+		UNION ALL SELECT id, sub, ?, ?, ref_id, ref_fp, body, coalesce(created_ms, created_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
+		  FROM outbox WHERE conv IS NULL AND ref_id IS NOT NULL AND id IN (SELECT id FROM device_thread_links WHERE peer=? AND storage='out')`, peer, self, selfFP, peer)
+	if err != nil {
+		return nil, err
+	}
+	return scanControls(rows)
+}
+
+// legacyDisplayIn resolves edits and retractions on one device message
+// (id, fp) in the thread with peer, reading only from q. When cache is
+// non-nil, resolved controls per peer are reused across calls in the same
+// read transaction.
+func legacyDisplayIn(q dbq, cache map[string]map[ControlRef]Controls, id, fp, peer, self, selfFP string) (display, error) {
+	if fp == "" {
+		return display{}, nil
+	}
+	var resolved map[ControlRef]Controls
+	if cache != nil {
+		resolved = cache[peer]
+	}
+	if resolved == nil {
+		rows, err := legacyControlsIn(q, peer, self, selfFP)
+		if err != nil {
+			return display{}, err
+		}
+		resolved = resolveControls(rows, legacyAuthority(peer, self, selfFP))
+		if cache != nil {
+			cache[peer] = resolved
+		}
+	}
+	c := resolved[ControlRef{ID: id, Fingerprint: fp}]
+	if !c.Deleted {
+		retracted, err := retractedRefChecked(q, "", id, fp)
+		if err != nil {
+			return display{}, err
+		}
+		c.Deleted = retracted
+	}
+	return display{Deleted: c.Deleted, Edited: c.Edited, Text: c.Text}, nil
+}
+
+// deviceErasedIn reports whether a direct device message (id, key) was
+// erased locally in conv_erased.
+func deviceErasedIn(q dbq, key, id string) (bool, error) {
+	if key == "" {
+		return false, nil
+	}
+	var erased bool
+	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM conv_erased WHERE conv='' AND key=? AND lid=?)`, key, id).Scan(&erased)
+	return erased, err
+}

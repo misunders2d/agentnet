@@ -146,7 +146,11 @@ func scanPersonIn(q dbq, where string, args ...any) (personRow, bool, error) {
 // selfPerson returns the person this installation (at address) speaks for,
 // viewed through this device.
 func (s *store) selfPerson(address string) (personRow, bool, error) {
-	p, ok, err := scanPersonIn(s.db, `state = ?`, personSelf)
+	return selfPersonIn(s.db, address)
+}
+
+func selfPersonIn(q dbq, address string) (personRow, bool, error) {
+	p, ok, err := scanPersonIn(q, `state = ?`, personSelf)
 	if !ok || err != nil {
 		return p, ok, err
 	}
@@ -166,15 +170,19 @@ func personByIDIn(q dbq, id string) (personRow, bool, error) {
 // personByAddress returns the person whose current device address is,
 // viewed through that device.
 func (s *store) personByAddress(address string) (personRow, bool, error) {
+	return personByAddressIn(s.db, address)
+}
+
+func personByAddressIn(q dbq, address string) (personRow, bool, error) {
 	var id string
-	err := s.db.QueryRow(`SELECT person FROM person_devices WHERE address = ?`, address).Scan(&id)
+	err := q.QueryRow(`SELECT person FROM person_devices WHERE address = ?`, address).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return personRow{}, false, nil
 	}
 	if err != nil {
 		return personRow{}, false, err
 	}
-	p, ok, err := s.personByID(id)
+	p, ok, err := personByIDIn(q, id)
 	return p.at(address), ok, err
 }
 

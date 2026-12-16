@@ -143,9 +143,6 @@ func (a *Agent) continuationPrompt(id string) (string, error) {
 			return "", e
 		}
 		fmt.Fprintf(&b, "\nRecorded agent clarification:\n%s\nHuman answer:\n%s\n", question, answer)
-		if b.Len() > maxContext {
-			return "", errors.New("continuation context exceeds the safe prompt limit; review it manually")
-		}
 	}
 	return b.String(), rows.Err()
 }

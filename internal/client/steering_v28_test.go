@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -418,16 +419,15 @@ func TestNativeCursorRetriesUnavailableFile(t *testing.T) {
 			old := afterRunFileStaged
 			afterRunFileStaged = func(string) { stages++ }
 			t.Cleanup(func() { afterRunFileStaged = old })
-			before, _ := json.Marshal(parent.run.context)
+			before := parent.run.context.clone()
 			text := handover(!unknown)
 			// MEL-894: the ready file is given by reference, never its bytes.
 			if pathAt(t, "ready file", text, path) < 0 || strings.Contains(text, "LATER_READY_EXACT_BYTES") || strings.Contains(text, "LIVE_FILE_BASELINE") {
 				t.Fatal("ready bytes lost or old text repeated", text)
 			}
 			if unknown {
-				after, _ := json.Marshal(parent.run.context)
-				if !bytes.Equal(before, after) {
-					t.Fatal("unknown acknowledgment advanced delivery", string(before), string(after))
+				if !reflect.DeepEqual(before, parent.run.context) {
+					t.Fatal("unknown acknowledgment advanced delivery")
 				}
 			} else if text := handover(true); strings.Contains(text, "ready-later.md") || strings.Contains(text, "LATER_READY_EXACT_BYTES") || strings.Contains(text, "LIVE_FILE_BASELINE") {
 				t.Fatal("successful bytes or unchanged text repeated", text)
@@ -485,16 +485,15 @@ func TestNativeCursorSuppliesDeferredParentAttachments(t *testing.T) {
 			old := afterRunFileStaged
 			afterRunFileStaged = func(string) { stages++ }
 			t.Cleanup(func() { afterRunFileStaged = old })
-			before, _ := json.Marshal(parent.run.context)
+			before := parent.run.context.clone()
 			handover := cursorHandover(t, a, parent, ref)
 			text := handover(!mode.unknown)
 			if strings.Contains(text, "DEFERRED_PARENT_EXACT_BYTES") || pathAt(t, "deferred parent file", text, second) < 0 || strings.Contains(text, parent.Body) || strings.Contains(text, "ALREADY_SUPPLIED_PARENT_BYTES") || strings.Contains(text, "already-parent.md") || strings.Contains(text, parent.run.path) {
 				t.Fatal("parent attachment missing, old bytes/text repeated or staged in original run", text)
 			}
 			if mode.unknown {
-				after, _ := json.Marshal(parent.run.context)
-				if !bytes.Equal(before, after) {
-					t.Fatal("unknown acknowledgment advanced parent receipt", string(before), string(after))
+				if !reflect.DeepEqual(before, parent.run.context) {
+					t.Fatal("unknown acknowledgment advanced parent receipt")
 				}
 			} else if text := handover(true); strings.Contains(text, "deferred-parent.md") || strings.Contains(text, "DEFERRED_PARENT_EXACT_BYTES") || strings.Contains(text, parent.Body) {
 				t.Fatal("accepted parent bytes/text repeated", text)

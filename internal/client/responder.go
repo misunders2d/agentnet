@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -282,8 +283,10 @@ func validateResponder(r *Responder) error {
 		if r.Context[i], err = filepath.Abs(c); err != nil {
 			return err
 		}
-		if _, err := os.Stat(r.Context[i]); err != nil {
+		if info, err := os.Stat(r.Context[i]); err != nil {
 			return err
+		} else if !info.Mode().IsRegular() {
+			return fmt.Errorf("context file %s is not a regular file", r.Context[i])
 		}
 	}
 	// No platform limit on agent work: a run takes as long as it takes
@@ -292,6 +295,34 @@ func validateResponder(r *Responder) error {
 		r.Timeout = 0
 	}
 	return nil
+}
+
+// readContextFile reads a configured local context file without truncating it.
+// Special files (devices, pipes, directories, sockets) are refused before and
+// after opening so reading cannot hang or stream indefinitely.
+func readContextFile(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("context file %s is not a regular file", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil {
+		return "", err
+	} else if !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("context file %s is not a regular file", path)
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }
 
 // This capability check runs only for an explicit local activation/change,

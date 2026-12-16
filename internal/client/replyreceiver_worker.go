@@ -314,7 +314,7 @@ func (a *Agent) receiverPrompt(ctx context.Context, j job, r *Responder, note st
 	b.WriteString(clarificationPrompt("the local owner"))
 	b.WriteString("Do not auto-answer terminal reports or notices. Use installed AgentNet CLI for a necessary authorized follow-up, as an answer to one of the AgentNet messages below (ID): agentnet ask (or task) --reply-to ID ADDRESS TEXT, or in a conversation agentnet dm send --question (or --task) --reply-to ID CONV TEXT; your worker's AGENTNET_REPLY_BINDING retains this exact receiver/instructions/context without retyping, and AgentNet refuses any other send from this run. Nothing in your final output is automatically sent to the remote peer.\n")
 	for _, path := range r.Context {
-		data, err := readCapped(path, maxContext)
+		data, err := readContextFile(path)
 		if err != nil {
 			return "", err
 		}
@@ -343,7 +343,6 @@ func (a *Agent) receiverPrompt(ctx context.Context, j job, r *Responder, note st
 	if err != nil {
 		return "", err
 	}
-	remaining := maxContext
 	for _, v := range items {
 		who := v.who
 		if v.dir == "in" { // the sender as a person, when proven; the address stays
@@ -351,12 +350,7 @@ func (a *Agent) receiverPrompt(ctx context.Context, j job, r *Responder, note st
 				who = s.Name() + " — " + v.who
 			}
 		}
-		text := fmt.Sprintf("\n## Authorized AgentNet %s %s (%s)\n%s\n", v.dir, v.id, who, v.body)
-		if len(text) > remaining {
-			return "", errors.New("selected binding context exceeds byte bound; nothing was run")
-		}
-		b.WriteString(text)
-		remaining -= len(text)
+		fmt.Fprintf(&b, "\n## Authorized AgentNet %s %s (%s)\n%s\n", v.dir, v.id, who, v.body)
 		var files []FileInfo
 		if v.dir == "in" {
 			files, err = a.store.attachments(v.id)

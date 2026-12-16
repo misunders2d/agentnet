@@ -1530,14 +1530,7 @@ type controlRow struct {
 
 // legacyControls loads the controls of the device thread with peer.
 func (s *store) legacyControls(peer, self, selfFP string) ([]controlRow, error) {
-	rows, err := s.db.Query(`SELECT id, sub, sender, coalesce(verified_by, claimed_fp, ''), ref_id, ref_fp, body, coalesce(received_ms, received_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
-		  FROM inbox WHERE conv IS NULL AND ref_id IS NOT NULL AND id IN (SELECT id FROM device_thread_links WHERE peer=? AND storage='in')
-		UNION ALL SELECT id, sub, ?, ?, ref_id, ref_fp, body, coalesce(created_ms, created_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
-		  FROM outbox WHERE conv IS NULL AND ref_id IS NOT NULL AND id IN (SELECT id FROM device_thread_links WHERE peer=? AND storage='out')`, peer, self, selfFP, peer)
-	if err != nil {
-		return nil, err
-	}
-	controls, err := scanControls(rows)
+	controls, err := legacyControlsIn(s.db, peer, self, selfFP)
 	if err != nil {
 		return nil, err
 	}
@@ -1670,15 +1663,14 @@ type display struct {
 // thread with peer), for contexts that read rows directly (threadText).
 func (s *store) legacyDisplay(id, peer string) display {
 	var fp string
-	if err := s.db.QueryRow(`SELECT coalesce(verified_by, '') FROM inbox WHERE id = ? AND sender = ?`, id, peer).Scan(&fp); err != nil {
-		return display{} // a sent message: its key is this device's, which the store does not know; the worker shows sent text as sent
+	if err := s.db.QueryRow(`SELECT coalesce(verified_by, claimed_fp, '') FROM inbox WHERE id = ? AND sender = ? AND conv IS NULL`, id, peer).Scan(&fp); err != nil {
+		return display{} // a sent message: its key is this device's, which the store does not know
 	}
-	rows, err := s.legacyControls(peer, "", "")
+	d, err := legacyDisplayIn(s.db, nil, id, fp, peer, "", "")
 	if err != nil {
 		return display{}
 	}
-	c := resolveControls(rows, legacyAuthority(peer, "", ""))[ControlRef{ID: id, Fingerprint: fp}]
-	return display{Deleted: c.Deleted, Edited: c.Edited, Text: c.Text}
+	return d
 }
 
 // legacyAuthority: in a device thread the two parties may react; the

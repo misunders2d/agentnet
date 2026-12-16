@@ -29,8 +29,6 @@ import (
 
 const (
 	maxAnswerBytes = 64 << 20 // runaway-output safeguard, not an inline message limit
-	maxContext     = 64 << 10 // per context file
-	threadSize     = 4        // earlier messages given as conversation context
 )
 
 const answerLimitDetail = "the answer exceeded the 64 MiB capture safety limit; no partial answer was sent"
@@ -1750,17 +1748,6 @@ func tail(s string, max int) string {
 		return s[len(s)-max:]
 	}
 	return s
-}
-
-func readCapped(path string, max int) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	buf := make([]byte, max)
-	n, _ := f.Read(buf)
-	return string(buf[:n]), nil
 }
 
 // limitedBuffer keeps the first max bytes written and notes truncation.
