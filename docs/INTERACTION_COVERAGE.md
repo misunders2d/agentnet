@@ -1,5 +1,26 @@
 # Next-release interaction coverage and responsiveness
 
+## Device key disclosure on Windows Firefox, December 16, 2026
+
+Opening **Details** on an incoming device request took 1,351 and 1,331 ms
+in two full Windows Firefox runs. The disclosure is local. It makes no API
+call and leaves the approval decision untouched.
+
+The [cold-start comparison](https://github.com/misunders2d/agentnet/actions/runs/49849904409)
+used Firefox 155 at 1440 × 960 with Comic's document stylesheet. With the
+named font list, three of four expansions took 1,303–1,447 ms. Using
+the browser's generic monospace face for the same fields took 4–5 ms in
+all four. The existing Details control, field sizes, wrapping and selection
+stay the same. The comparison isolates the font choice without identifying
+which browser operation blocked.
+
+On [eight fresh Firefox launches](https://github.com/misunders2d/agentnet/actions/runs/49852124972)
+with the rebuilt Comic package from `24c598be` and the original timing
+fixture, `devices.details` showed the expanded state in 3–5 ms. The
+two-frame check took 30–61 ms from input. These times exclude browser
+startup. `TestDevicesHistoryDetailsRendered` also checks selectable
+monospace keys and history counts at 390 and 1280 px in Chromium.
+
 ## MEL-931: Mousewheel scrolling stalls when Comic reveals earlier messages on Linux WebKitGTK — unreleased (next after `v0.11.30`), December 16, 2026
 
 Owner report (`MEL-931`): mousewheel scrolling stalled briefly on Linux WebKitGTK whenever Comic revealed an older history batch (`24 → 104 → 184 → 257`), alongside a separate unconfirmed report of tens-of-seconds freezes.
