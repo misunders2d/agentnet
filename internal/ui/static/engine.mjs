@@ -104,6 +104,9 @@ const burstFirst = 1000, burstMost = 8000, burstQuiet = 250;
 // exact ciphertext: no receipt, the stream goes on, and the existing
 // recovery wakes retry it at most receiveErrorTries times per page load.
 const receiveErrorTries = 3;
+const receivePendingPrefix = "receive-pending/";
+const receivePageSize = 16;
+const receivePrioritySize = 8;
 // Events read ahead of the one being admitted, so a heartbeat behind a
 // long catch-up is still read and answered (the relay closes a stream
 // whose pings stay unanswered for two heartbeats).
@@ -159,7 +162,7 @@ const controlRef=row=>row?.control&&typeof row.ref?.id==="string"&&typeof row.re
 export async function openIDB(name = "agentnet") {
   let onBlocked, refused = false;
   const blocked = new Promise((_, rej) => { onBlocked = () => { refused = true; rej(new Error("storage is blocked by another tab")); }; });
-  const opening = openDB(name, 12, { // 12: controls by exact target; 11: unpacked archive children by destination; 10: exact transfer originals and source metadata; 9: direct-thread peer projection; 5: continuous direct-thread source journal; 6: rows by conversation; 7: pending outbox state indexes; 8: unstarted inbox state and active report status indexes
+  const opening = openDB(name, 13, { // 13: pending receive arrival order; 12: controls by exact target; 11: unpacked archive children by destination; 10: exact transfer originals and source metadata; 9: direct-thread peer projection; 5: continuous direct-thread source journal; 6: rows by conversation; 7: pending outbox state indexes; 8: unstarted inbox state and active report status indexes
     async upgrade(d,oldVersion,newVersion,tx) {
       for (const s of stores) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s);
       if(oldVersion<4) {
@@ -182,6 +185,7 @@ export async function openIDB(name = "agentnet") {
       if(oldVersion<10)for(const name of ["inbox","outbox"]){const store=tx.objectStore(name);store.createIndex("transfer_lid","transfer_lid");store.createIndex("transfer_topic","transfer_topic");store.createIndex("transfer_meta","transfer_meta");for(let c=await store.openCursor();c;c=await c.continue())await c.update(transferIndexed(c.value));}
       if(oldVersion<11){const outbox=tx.objectStore("outbox");outbox.createIndex("archive_pending","archive_pending");for(let c=await outbox.index("state").openCursor("archive_staged");c;c=await c.continue())await c.update(archiveIndexed(c.value,c.primaryKey));}
       if(oldVersion<12)for(const name of ["inbox","outbox"]){const store=tx.objectStore(name);store.createIndex("control_ref","control_ref");for(let c=await store.openCursor();c;c=await c.continue()){const ref=controlRef(c.value);if(ref)await c.update({...c.value,control_ref:ref});}}
+      if(oldVersion<13)tx.objectStore("kv").createIndex("receive_arrival",["address","fingerprint","at"]);
 
     },
     blocked: onBlocked,
@@ -202,6 +206,17 @@ export async function openIDB(name = "agentnet") {
     // after returns up to n values whose keys follow k, in key order ("" is the start).
     after: (s, k, n) => db.getAll(s, k === "" ? null : IDBKeyRange.lowerBound(k, true), n),
     keysAfter: (s,k,n) => db.getAllKeys(s,k === "" ? null : IDBKeyRange.lowerBound(k,true),n),
+    async recentReceives(address, fp) {
+      const range=IDBKeyRange.bound([address,fp,0],[address,fp,[]]),keys=[];
+      const tx=db.transaction("kv");
+      for(let c=await tx.store.index("receive_arrival").openKeyCursor(range,"prev");c;c=await c.continue()){
+        if(typeof c.primaryKey!=="string"||!c.primaryKey.startsWith(receivePendingPrefix))continue;
+        keys.push(c.primaryKey);
+        if(keys.length===receivePrioritySize)break;
+      }
+      await tx.done;
+      return keys;
+    },
     // prefix returns the values whose keys start with p, in key order.
     prefix: (s, p) => db.getAll(s, IDBKeyRange.bound(p, p + "\uffff")),
     async outboxStates(states,to="") {
@@ -310,6 +325,8 @@ export function memoryStore() {
     all: async (s) => [...data[s].values()].map((v) => structuredClone(v)),
     after: async (s, k, n) => [...data[s].keys()].filter((x) => x > k).sort().slice(0, n).map((x) => structuredClone(data[s].get(x))),
     keysAfter: async (s,k,n) => [...data[s].keys()].filter(x=>x>k).sort().slice(0,n),
+    recentReceives: async (address,fp) => [...data.kv].filter(([k,v])=>k.startsWith(receivePendingPrefix)&&v.address===address&&v.fingerprint===fp&&Number.isFinite(v.at)&&v.at>=0)
+      .sort(([ak,a],[bk,b])=>b.at-a.at||bk.localeCompare(ak)).slice(0,receivePrioritySize).map(([k])=>k),
     prefix: async (s, p) => [...data[s].keys()].filter((x) => x.startsWith(p)).sort().map((x) => structuredClone(data[s].get(x))),
     outboxStates:async(states,to="")=>[...data.outbox.values()].filter(r=>states.includes(r.state)&&(!to||r.to===to)).map(r=>structuredClone(r)),
     inboxStates:async states=>[...data.inbox.values()].filter(r=>states.includes(r.state)).map(r=>structuredClone(r)),
@@ -4742,10 +4759,10 @@ export class Engine {
       throw e;
     }
     this.changed(false, c.id);
-    await this.keepSent(plain);
     if (queued) this.queueOutbox();
-    else if (prepared) await this.post(prepared.delegation);
-    else for (const r of recs) if (r.state === "queued") await this.post(r);
+    await this.keepSent(plain);
+    if (!queued && prepared) await this.post(prepared.delegation);
+    else if (!queued) for (const r of recs) if (r.state === "queued") await this.post(r);
     const least = copyOrder(recs);
     return { id: recs[0].id, lid, state: least.state, detail: least.detail, copies: recs.map((r) => ({ id: r.id, to: r.to, state: r.state, detail: r.detail })) };
   }
@@ -5063,7 +5080,7 @@ export class Engine {
   // following each in turn. take(pin) returns that device's own sealed files
   // (fresh blob IDs) when its key is the prefetched one, else encrypts them
   // then. Ciphertext only: each copy still passes its checks before sealing.
-  attachmentSealer(plain, devices) {
+  attachmentSealer(plain, devices, sealed = null) {
     if (!plain.length) return { take: async () => [] };
     const jobs = new Map(), queue = [], key = pin => pin.address + "/" + pin.fingerprint;
     let active = 0; // one pool of four for the prefetched and the late copies
@@ -5083,18 +5100,22 @@ export class Engine {
     const ready = (async () => {
       const addresses = [...new Set(devices.map(d => d.address).filter(a => a && a !== this.address))];
       for (const pin of addresses.length ? await this.store.getMany("pins", addresses) : []) {
-        if (!pin || pin.pending || !pin.json || jobs.has(key(pin))) continue;
+        if (!pin || pin.pending || !pin.json || jobs.has(key(pin)) || sealed?.has(key(pin))) continue;
         enqueue(pin);
       }
       pump();
     })().catch(() => {});
     return { take: async pin => {
+      const id=key(pin);
+      if(sealed?.has(id))return sealed.get(id);
       await ready;
-      let job = jobs.get(key(pin));
+      let job = jobs.get(id);
       if (!job) { job = enqueue(pin, true); pump(); } // a key not prefetched waits for the same pool
-      jobs.delete(key(pin));
+      jobs.delete(id);
       const waiting = queue.indexOf(job); if (waiting > 0) { queue.splice(waiting, 1); queue.unshift(job); } // the copy being sealed now goes next
-      return job.done;
+      const files=await job.done;
+      sealed?.set(id,files);
+      return files;
     } };
   }
 
@@ -5692,11 +5713,11 @@ export class Engine {
     const copies = await this.receiverReplyCopies(rec, source, plain, checks);
     await this.commitReceiverCopies(copies, prepared, checks, [], queued, beforeStore);
     this.changed();
+    if (queued) this.queueOutbox();
     await this.keepSent(plain);
     this.runHistory().catch(()=>{}); // as a DM's files: reopened here, offered to your other devices
-    if (queued) this.queueOutbox();
-    else if (prepared) await this.post(prepared.delegation);
-    else for (const copy of copies) await this.post(copy);
+    if (!queued && prepared) await this.post(prepared.delegation);
+    else if (!queued) for (const copy of copies) await this.post(copy);
     const now = await this.store.get("outbox", id);
     return { id, state: now.state, detail: now.detail };
   }
@@ -7252,7 +7273,9 @@ export class Engine {
   // A queued chat send can rebuild its audience while verified changes arrive.
   // Reviewed operations keep their existing stale-review behavior.
   async sendGroupTurn(c,fields) {
-    if(fields.replanAudience)fields={...fields,id:this.localSendID(fields.id)};
+    // Replanning rechecks the audience and exact keys. A copy's file
+    // ciphertext can be reused for the same key until that send commits.
+    if(fields.replanAudience)fields={...fields,id:this.localSendID(fields.id),sealedFiles:fields.files?.length?new Map():null};
     for(let delay=0,attempt=0;;attempt++){
       try { return await this.sendGroupTurnOnce(c,fields); }
       catch (e) {
@@ -7299,11 +7322,11 @@ export class Engine {
       throw new Hold("invalid","Edit reader proof requires current own human devices.");
   }
 
-  async sendGroupTurnOnce(c,{id:sendID="",queued=false,beforeStore=null,body,topic="",topic_event=null,quote="",reply_to="",files=[],receiver=null,organization_review=null,contribution_review=null,organization_batch=null,replanAudience=false}) {
+  async sendGroupTurnOnce(c,{id:sendID="",queued=false,beforeStore=null,body,topic="",topic_event=null,quote="",reply_to="",files=[],receiver=null,organization_review=null,contribution_review=null,organization_batch=null,replanAudience=false,sealedFiles=null}) {
     checkFiles(files);
     if(wire.topicOrganization(topic_event)){wire.checkTopic({v:wire.Version2,kind:"message",topic,topic_event,attachments:files,receiver_route:receiver});await this.topicOrganizationAuthor(c);}
     const consentChecks=[], consentEvents=await this.convEvents(c.id,consentChecks), consentMembers=await this.dmMembers(c,consentEvents,consentChecks), human=wire.topicOrganization(topic_event)||wire.conversationResources(topic_event)?null:await this.roomPlan(c,consentEvents,consentMembers,topic);
-    if(human&&!wire.topicOrganization(topic_event)&&!wire.conversationResources(topic_event))return this.sendHumanTurn(c,{id:sendID,queued,kind:"message",body,topic,topic_event,quote,reply_to,files,receiver,contribution_review,beforeStore,replanAudience},human);
+    if(human&&!wire.topicOrganization(topic_event)&&!wire.conversationResources(topic_event))return this.sendHumanTurn(c,{id:sendID,queued,kind:"message",body,topic,topic_event,quote,reply_to,files,receiver,contribution_review,beforeStore,replanAudience,sealedFiles},human);
     const checks=consentChecks, frozen=[], {packet,members}=await this.groupTurnEvidence(c.id,checks,false,frozen), me=await this.groupRead(checks,"kv","person"), own=me.email?await this.logicalGroupMember(packet,me.person):wire.groupMember(packet.state,me.person), reply=await this.groupReply(c.id,reply_to);
     if(wire.conversationResources(topic_event)){wire.checkTopic({v:wire.Version2,kind:"message",body,topic,topic_event,quote,reply_to,attachments:files,receiver_route:receiver});await this.resourceMembers(c.id,checks);}
     quote=await this.groupReply(c.id,quote);
@@ -7317,7 +7340,7 @@ export class Engine {
     const skipped=[];
     let audienceKeyChanged=false;
     for(const p of frozen)for(const device of p.devices || [])skipped.push({id:wire.newID(),to:device.address,state:"not_delivered",detail:"not sent: this person's record conflicts with the one kept here; it is frozen.",person:p.person});
-    const sealer=this.attachmentSealer(plain,members.flatMap(m=>m.devices||[]));
+    const sealer=this.attachmentSealer(plain,members.flatMap(m=>m.devices||[]),sealedFiles);
     for(const member of members)for(const device of member.devices || []) {
       if(device.address===this.address)continue;
       // One device never stops the group (client sendGroupTurn): a changed
@@ -7366,8 +7389,11 @@ export class Engine {
     const roomOps=[...await this.roomStoredOps(c.id,checks,{lid},this.fp,null,null,packet),...keptOps];
     if(editReaders)roomOps.push({s:"kv",k:this.editReaderKey(c.id,lid,this.fp),v:editReaders});
     if(organization_batch){organization_batch.copies.push(...copies);organization_batch.checks.push(...checks);organization_batch.ops.push(...roomOps);const least=sentLeast(copies,skipped);return {id:copies[0].id,lid,state:least.state,detail:least.detail||"",copies:[...copies,...skipped].map(r=>({id:r.id,to:r.to,state:r.state,detail:r.detail||""}))};}
-    await this.commitReceiverCopies(copies,prepared,checks,roomOps,queued,beforeStore);this.changed(false,c.id);await this.keepSent(plain);
-    if(queued)this.queueOutbox();else if(prepared)await this.post(prepared.delegation);else for(const rec of copies)if(rec.state==="queued")await this.post(rec);
+    await this.commitReceiverCopies(copies,prepared,checks,roomOps,queued,beforeStore);
+    this.changed(false,c.id);
+    if(queued)this.queueOutbox();
+    await this.keepSent(plain);
+    if(!queued&&prepared)await this.post(prepared.delegation);else if(!queued)for(const rec of copies)if(rec.state==="queued")await this.post(rec);
     const least=sentLeast(copies,skipped);return {id:copies[0].id,lid,state:least.state,detail:least.detail||"",copies:[...copies,...skipped].map(r=>({id:r.id,to:r.to,state:r.state,detail:r.detail||""}))};
   }
 
@@ -7977,7 +8003,7 @@ export class Engine {
   // frozen member counts by the rosters verified and kept here before, and
   // has no device that anything is sealed to (owner rule 2026-11-30: one
   // person never stalls a group). Without it every frozen person refuses.
-  async groupResolver(root, records, packet, old, checks, extraRefs = [], admission = null, must = null) {
+  async groupResolver(root, records, packet, old, checks, extraRefs = [], admission = null, must = null, useListed = false) {
     const authority = must && new Set([...must, root.creator.person, ...[...records, ...(packet ? [...(packet.proof || []), packet.state] : [])].flatMap((c) => [c.actor, c.appointment?.by_person])]);
     const refs = [{ person: root.creator.person, roster: root.creator.roster }, ...records.map((c) => ({ person: c.actor, roster: c.actor_roster })), ...extraRefs];
     // A relay admin's appointment names its signer's roster (wire.verifyGroupAppointment).
@@ -7989,7 +8015,19 @@ export class Engine {
     if (persons.includes(this.me?.person)) this.me = (await this.store.get("kv", "person")) || this.me;
     // Existing pinned roster refreshes, not a group journal fetch: read
     // together, then judged in order.
-    const pin = (person) => this.pinChain(person, admission).then((p) => ({ p }), (e) => ({ e }));
+    const listed = [];
+    const pin = async person => {
+      try {
+        if(useListed){
+          const known=person===this.me?.person?await this.store.get("kv","person"):await this.store.get("persons",person);
+          if(this.listedPerson(known)){
+            listed.push(known);
+            return {p:known};
+          }
+        }
+        return {p:await this.pinChain(person,admission)};
+      } catch(e) { return {e}; }
+    };
     const pinned = admission ? null : new Map(await Promise.all(persons.map(async (person) => [person, await pin(person)])));
     for (const person of persons) {
       const { p, e } = pinned?.get(person) || await pin(person);
@@ -8000,6 +8038,7 @@ export class Engine {
       if (!stored || stored.hash !== p.hash || (stored.state === "conflict") !== frozen) throw new StoreConflict();
       people.set(person, frozen ? { ...stored, devices: [] } : stored);
       const needed = refs.filter((r) => r.person === person).map((r) => r.roster);
+      if(listed.includes(p)&&needed.includes(stored.hash)&&!raw[stored.hash])raw[stored.hash]=stored.json;
       if (!frozen && needed.some((hash) => !raw[hash])) {
         const steps = await this.chain(person, -1, admission); // original rosters, verified against the already pinned head
         if (!steps.length) throw new Hold("proof_pending", "group roster is missing");
@@ -8018,6 +8057,7 @@ export class Engine {
         rosters.set(hash, roster);
       }
     }
+    if(listed.some(p=>!this.listedPerson(p)))throw new StoreConflict();
     return { resolve: (person, hash) => rosters.get(hash)?.person === person ? rosters.get(hash) : null, raw, people };
   }
 
@@ -8172,7 +8212,7 @@ export class Engine {
       if (desc.to_key !== this.fp || !wire.validID(this.realm || "") || root.realm !== this.realm || realmBefore && realmBefore !== root.realm) throw Error("group carrier exact key/realm differs");
       if (seen) {
         const ops = [{ s: "kv", k: "group-carrier/" + env.id, v: true }];
-        ops.checks = checks; ops.groupCarrier = true; return ops;
+        ops.checks = checks; return ops;
       }
       body = new TextDecoder("utf-8", { fatal: true }).decode(await wire.decryptFile(await this.cipherOf(n.attachments[0], true, admission), n.attachments[0], this.keys));
     } catch (e) { if (retryable(e) || e instanceof HubError) throw e; throw new Hold("invalid", e.message); }
@@ -8204,7 +8244,7 @@ export class Engine {
     const records = g.records.map(wire.parseGroupCommit), previous = records.at(-1) || null;
     let resolved;
     const terminalRefs=packet?.proof?.length&&!wire.groupMember(packet.state,this.me?.person)?packet.proof.flatMap(s=>[{person:s.actor,roster:s.actor_roster},...s.members]):[];
-    try { resolved = await this.groupResolver(root, page?.records || [], packet, g, checks, terminalRefs, admission, new Set()); }
+    try { resolved = await this.groupResolver(root, page?.records || [], packet, g, checks, terminalRefs, admission, new Set(), true); }
     catch (e) { if (e instanceof Hold || e instanceof StoreConflict || retryable(e)) throw e; throw new Hold("invalid", e.message); }
     const { resolve, raw, people } = resolved;
     g.rosters = raw;
@@ -8228,8 +8268,12 @@ export class Engine {
       } else {
       if(packet.proof?.length)throw new Hold("invalid","Forwarded member context must contain only current state.");
       const hint = await this.groupRead(checks, "kv", "group-head/" + n.conv);
-      if (records.length - 1 !== packet.state.seq || hint && (hint.conflict || hint.seq > packet.state.seq || hint.seq === packet.state.seq && hint.hash !== desc.hash)) throw new Hold("proof_pending", "group context behind latest head");
-      let old = g.context ? wire.parseGroupContext(g.context) : null;
+      let old = prior;
+      // A verified newer installation supersedes this member snapshot. The
+      // old carrier still needs exact original authority and withdrawal checks.
+      const superseded=!n.pid&&old&&old.state.seq>packet.state.seq;
+      if (hint?.conflict || hint?.seq === packet.state.seq && hint.hash !== desc.hash ||
+          !superseded && (records.length - 1 !== packet.state.seq || hint?.seq > packet.state.seq)) throw new Hold("proof_pending", "group context behind latest head");
       let pins = await this.groupContextWithdrawals(packet, g, resolve, people, checks, admission);
       try {
         if (!visitor && old && packet.state.seq > old.state.seq + 1) {
@@ -8266,15 +8310,21 @@ export class Engine {
         // Retain legitimate departing-publisher state without its memberships.
         if(visitor || !member || !member.admin&&sender.person!==this.me.person || await wire.groupWithdrawn(packet.state,member,pins))packet.memberships=undefined;
       }
-      g.context = wire.groupContextJSON(packet);
+      if(!superseded)g.context = wire.groupContextJSON(packet);
       for (const w of pins) { const text = wire.groupWithdrawalJSON(w); if (!g.withdrawals.includes(text)) g.withdrawals.push(text); g.pending = g.pending.filter((x) => x !== text); }
       }
     }
     // Logical quiet dedup survives receipt flushing. Original bytes are retained
     // in verified group state; no plaintext carrier is copied into held/files.
-    const ops = [{ s: "kv", k, v: g }, { s: "kv", k: "group-realm", v: root.realm }, { s: "kv", k: seenKey, v: hash }, { s: "kv", k: "group-carrier/" + env.id, v: true },...terminalOps];
-    if(packet?.memberships?.length)ops.push(...await this.roomMembershipOps(packet,checks, admission, g, people));
-    ops.checks = checks; ops.groupCarrier = true;
+    const changedGroup=!before||g.context!==before.context||g.records.length!==before.records.length||
+      g.withdrawals.length!==before.withdrawals.length||g.pending.length!==before.pending.length||
+      Object.keys(g.rosters).length!==Object.keys(before.rosters||{}).length;
+    const ops = [{ s: "kv", k: seenKey, v: hash }, { s: "kv", k: "group-carrier/" + env.id, v: true },...terminalOps];
+    if(changedGroup)ops.push({s:"kv",k,v:g});
+    if(!realmBefore)ops.push({s:"kv",k:"group-realm",v:root.realm});
+    const memberships=packet?.memberships?.length?await this.roomMembershipOps(packet,checks,admission,g,people):[];
+    ops.push(...memberships);
+    ops.checks = checks; ops.groupCarrier = changedGroup||terminalOps.length>0||memberships.some(o=>o.k==="room-memberships/"+n.conv);
     return ops;
   }
 
@@ -8287,7 +8337,7 @@ export class Engine {
     if (this.closing || this.revoked) return Promise.resolve();
     let env;
     try { env = wire.parseEnvelope(data); } catch { return this.onMessage(data); }
-    const key = "receive-pending/" + env.id;
+    const key = receivePendingPrefix + env.id;
     const exactPending = row => row.id === env.id && row.envelope === data && row.address === this.address && row.fingerprint === this.fp;
     const active = this.receiving.get(env.id);
     if (active) {
@@ -8351,7 +8401,7 @@ export class Engine {
   }
 
   async removeReceivePending(data, env, ops, checks) {
-    const key = "receive-pending/" + env.id, row = await this.store.get("kv", key);
+    const key = receivePendingPrefix + env.id, row = await this.store.get("kv", key);
     if (row?.id === env.id && row.envelope === data && row.address === this.address && row.fingerprint === this.fp) {
       // Proof can complete after a later useful turn. Preserve this exact
       // original's first local arrival, without restamping historical copies.
@@ -8371,7 +8421,7 @@ export class Engine {
   // failure records only; nothing is shown or acknowledged by counting.
   async receiveStatus() {
     const keys = async p => (await this.store.keysAfter("kv", p, 1001)).filter(k => k.startsWith(p));
-    const pending = await keys("receive-pending/");
+    const pending = await keys(receivePendingPrefix);
     if (!pending.length) return undefined;
     const failed = await keys("receive-error/"), latest = (await Promise.all(failed.slice(0, 64).map(k => this.store.get("kv", k)))).filter(Boolean).sort((a, b) => b.at - a.at)[0];
     return { waiting: Math.max(0, pending.length - failed.length), failed: failed.length, ...(pending.length > 1000 ? {more: true} : {}),
@@ -8384,28 +8434,44 @@ export class Engine {
     if (this.receiveRetryRun) return this.receiveRetryRun;
     const generation=this.receiveGeneration;
     this.receiveRetryRun = (async () => {
-      const prefix="receive-pending/", cursorKey="receive-retry-cursor";
+      const prefix=receivePendingPrefix, cursorKey="receive-retry-cursor";
+      const stopped=()=>this.closing||this.revoked||generation!==this.receiveGeneration;
       do {
         this.receiveRetryAgain = false;
+        const tried=new Set();
+        let remaining;
+        const retry=async key=>{
+          if(tried.has(key)||stopped())return false;
+          tried.add(key);
+          const row=await this.store.get("kv",key);
+          if(!row?.envelope||key!==prefix+row.id||row.address!==this.address||row.fingerprint!==this.fp||stopped())return false;
+          if((this.receiveFailures.get(row.id)||0)>=receiveErrorTries)return false;
+          remaining--;
+          // One carrier's failure stays aside and never blocks later rows.
+          try{await this.receiveStreamMessage(row.envelope,true);}catch{ /* retained */ }
+          return !await this.store.get("kv",key);
+        };
         let progress, full, after, more, sweepProgress=false, wrapped=false;
         do {
           const saved=await this.store.get("kv",cursorKey);after=typeof saved==="string"&&saved.startsWith(prefix)?saved:prefix;
-          const keys=(await this.store.keysAfter("kv",after,16)).filter(k=>k.startsWith(prefix));
-          progress=false;full=keys.length===16;
-          // Responsive admission drains bounded pages. An unavailable page
-          // stops at its cursor; an actual wake during this pass is retained.
+          const keys=(await this.store.keysAfter("kv",after,receivePageSize)).filter(k=>k.startsWith(prefix));
+          let last;
+          progress=false;remaining=receivePageSize;
+          // Give fresh arrivals the next turn, then advance the durable
+          // backlog cursor. Both orders share one bounded attempt budget.
           for (const key of keys) {
-            if (this.closing || this.revoked || generation!==this.receiveGeneration) return;
-            const row=await this.store.get("kv",key);
-            if (!row?.envelope || key!==prefix+row.id || row.address!==this.address || row.fingerprint!==this.fp) continue;
-            if ((this.receiveFailures.get(row.id)||0) >= receiveErrorTries) continue; // tried enough on this page load; it stays aside
-            // One carrier's failure is its own: it stays aside, and the pass
-            // (and its saved cursor) goes on to the next.
-            try { await this.receiveStreamMessage(row.envelope,true); } catch (e) { /* kept as it was */ }
-            if (!await this.store.get("kv",key)) progress=true;
+            if(stopped())return;
+            if(!remaining)break;
+            if(remaining>1){
+              const recent=(await this.store.recentReceives(this.address,this.fp)).find(k=>!tried.has(k));
+              if(recent&&await retry(recent))progress=true;
+            }
+            if(await retry(key))progress=true;
+            last=key;
           }
-          if (this.closing || this.revoked || generation!==this.receiveGeneration) return;
-          await put(this.store,"kv",cursorKey,full?keys.at(-1):undefined);
+          if(stopped())return;
+          full=keys.length===receivePageSize||!!last&&last!==keys.at(-1);
+          await put(this.store,"kv",cursorKey,full?last:undefined);
           sweepProgress ||= progress;
           more=full&&progress;
           // A saved end cursor or progress through the tail revisits the head
@@ -8534,7 +8600,7 @@ export class Engine {
       this.changed(true, opsConv(ops));
       if(ops.archive)this.archives().wake().catch(()=>{});
       if (ops.some(o => o.s === "inbox" && o.v?.sub === "event")) { this.recoverHumanExcerpts().catch(() => {}); this.discloseHumanAudience(); this.retryHeld().catch(() => {}); }
-      if (ops.groupCarrier) this.retryHeld().catch(() => {});
+      if (ops.groupCarrier) this.retryHeld(true).catch(() => {});
       if (ops.groupCarrier) this.retryPendingReceives().catch(() => {});
       if (ops.directHistory) this.retryHeld().catch(() => {});
       if (ops.some(o => o.s === "inbox" && o.v?.conv && !o.v.control && !o.v.sub && ["question", "task"].includes(o.v.kind))) { this.retryHeld().catch(() => {}); this.retryPendingReceives().catch(() => {}); }
@@ -8619,7 +8685,6 @@ export class Engine {
     if(job.index+1===job.manifest.count)ops.push({s:"files",k:"archive/"+job.id,v:undefined});
     await this.store.write(ops,verify);
     if(ops.some(o=>o.s==="erased"))await this.loadErased();
-    if(ops.groupCarrier||ops.directHistory)this.retryHeld().catch(()=>{});
   }
 
   async admitInner(data, env, admission = null) {
@@ -9219,14 +9284,18 @@ export class Engine {
   // once this one ends. A row that fails is noted and the pass goes on; an
   // unreachable server ends it, and the next look continues from that row
   // (client heldLook): never back at the first row on every wake.
-  retryHeld() {
+  retryHeld(coalesce = false) {
+    if(this.closing||this.revoked)return Promise.resolve();
     this.retryAgain = true;
-    if (!this.retrying) this.retrying = this.retryPasses();
+    if (!this.retrying) this.retrying = this.retryPasses(coalesce);
     return this.retrying;
   }
 
-  async retryPasses() {
+  async retryPasses(coalesce) {
     try {
+      // Coalesce a burst of new evidence before touching the held store.
+      if(coalesce)await new Promise(resolve=>setTimeout(resolve,50));
+      if(this.closing||this.revoked)return;
       let pos = this.heldCursor || ""; // where an unreachable server ended the last look
       this.heldCursor = "";
       if (!pos) {
@@ -9238,10 +9307,11 @@ export class Engine {
       const recoverHistory=this.heldHistoryRecovery&&ownHuman,recoverLifecycle=this.heldLifecycleHistoryRecovery&&ownHuman,recoverRoster=this.heldRosterPrefixRecovery&&ownHuman;
       const recovered = new Set(); // each invalid row at most once, even when admitted proof adds a pass
       const missingPersons = new Set(); // reset at each new evidence pass, including across pages
-      for (;;) {
+      while(!this.closing&&!this.revoked) {
         const page = await this.store.after("held", pos, heldPage);
         let at = pos;
         for (const h of page) {
+          if(this.closing||this.revoked)return;
           const before = at;
           at = h.id;
           // Missing context keeps the recovery guard through later ordinary proof retries.
@@ -9263,7 +9333,11 @@ export class Engine {
             this.noteHeldFailure(h.id, e); // stays held, in place; later rows are still looked at
           }
         }
-        if (page.length === heldPage) { pos = at; continue; }
+        if (page.length === heldPage) {
+          pos = at;
+          await new Promise(resolve=>setTimeout(resolve,0));
+          continue;
+        }
         if (!this.retryAgain) {
           if (recoverHistory||recoverLifecycle||recoverRoster) {
             try {
@@ -12757,7 +12831,7 @@ export class Engine {
 
   async roomMembershipOps(packet,checks, admission = null, group = null, people = null) {
     if(!packet.memberships?.length)return [];
-    const conv=packet.state.conv, grouped=new Map(), ops=[], kept=await this.groupRead(checks,"kv","room-memberships/"+conv)||[];
+    const conv=packet.state.conv, grouped=new Map(), ops=[], prior=await this.groupRead(checks,"kv","room-memberships/"+conv)||[],kept=[...prior];
     group ||= await this.groupRead(checks,"kv","group/"+conv);
     const refreshed=new Set(people?people.keys():[]);
     for(const e of packet.memberships) {
@@ -12799,7 +12873,8 @@ export class Engine {
         if(e.type!=="share")ops.push({s:"kv",k:"room-event/"+conv+"/"+hash,v:{pid}});
       }
     }
-    ops.push({s:"kv",k:"room-memberships/"+conv,v:kept});return ops;
+    if(kept.length!==prior.length)ops.push({s:"kv",k:"room-memberships/"+conv,v:kept});
+    return ops;
   }
 
   // roomPlan is client.roomReaders, or with strict client.roomAudience (an
@@ -13019,7 +13094,7 @@ export class Engine {
     const prepared = request ? null : await this.prepareReceiverRequest(n.receiver, { id: firstID, lid, conv: c.id, root: c.root, ts: Math.floor(at / 1000), kind: "message", body: n.body, quote:n.quote||"",reply_to: n.reply_to || "", origin: "ui", pid: h.author_pid || "", human: h, ...receiverGroup }, plain, checks);
     const turn = request ? { kind: n.kind, pid: n.pid, target: n.target } : { kind: "message", pid: h.author_pid || "" };
     const editReaders=groupAdmission&&!request&&!h.author_pid&&!n.topic_event&&this.me.human_keys?.includes(this.fp)?await this.groupEditReaders(evidence.members.group):undefined;
-    const sealer = this.attachmentSealer(plain, devices);
+    const sealer = this.attachmentSealer(plain, devices, n.sealedFiles);
     for (const d of devices) {
       // A member's changed key refuses the whole turn until it is trusted, as
       // a DM turn's does (client sendHumanTurn): never a turn only the guest
@@ -13057,8 +13132,10 @@ export class Engine {
       if (e instanceof StoreConflict && !n.replanAudience && attempt < 3) return this.sendHumanTurn(c, original, h, x, attempt + 1);
       throw e;
     }
-    await this.keepSent(plain); this.changed(false, c.id);
-    if (n.queued) this.queueOutbox(); else if (prepared) await this.post(prepared.delegation); else for (const r of recs) if (r.state === "queued") await this.post(r);
+    this.changed(false, c.id);
+    if (n.queued) this.queueOutbox();
+    await this.keepSent(plain);
+    if (!n.queued && prepared) await this.post(prepared.delegation); else if (!n.queued) for (const r of recs) if (r.state === "queued") await this.post(r);
     const least = copyOrder(recs);
     return { id: recs[0].id, lid, state: least.state, detail: least.detail, copies: recs.map(r => ({ id: r.id, to: r.to, state: r.state, detail: r.detail })) };
   }
@@ -13701,9 +13778,14 @@ export class Engine {
       if (e instanceof StoreConflict && attempt < 3) return this.sendExternal(c, beforeStore?{...n,beforeStore}:n, info, excerptHostOnly, attempt + 1);
       throw e;
     }
-    await this.keepSent(plain); this.changed(false, c.id);
-    if(n.queued)this.queueOutbox();else if(prepared)await this.post(prepared.delegation);else for (const r of recs) if (r.state === "queued") await this.post(r);
-    if (!n.queued) for (const r of carriers) await this.post(r);
+    this.changed(false, c.id);
+    if(n.queued)this.queueOutbox();
+    await this.keepSent(plain);
+    if(!n.queued) {
+      if(prepared)await this.post(prepared.delegation);
+      else for(const r of recs)if(r.state==="queued")await this.post(r);
+      for(const r of carriers)await this.post(r);
+    }
     const least = copyOrder(recs);
     return { id: recs[0].id, lid, state: least.state, detail: least.detail, copies: recs.map((r) => ({ id: r.id, to: r.to, state: r.state, detail: r.detail })) };
   }

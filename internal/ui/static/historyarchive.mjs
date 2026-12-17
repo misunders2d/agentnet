@@ -329,6 +329,8 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
     for(let job of (await e.store.prefix('kv',incoming)).sort((a,b)=>(a.order??0)-(b.order??0)||a.id.localeCompare(b.id))){
       if(e.closing)return;
       if(job.state==='done')continue;
+      const startIndex=job.index;
+      let published=startIndex,publishedAt=0;
       try{
         const checks=[];
         await authority(job.manifest,job.from,job.from_key,checks);
@@ -367,11 +369,14 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
           if(e.closing)return;
           await importEntry(job,chunk.entries[job.index]);
           job=await e.store.get('kv',incoming+job.id);
+          const now=performance.now();
+          if(published===startIndex||job.index-published>=32||now-publishedAt>=500){
+            e.changed(true);
+            published=job.index;
+            publishedAt=now;
+          }
           await yieldTurn();
         }
-        e.changed(true);
-        e.retryHeld().catch(()=>{
-        });
       }catch{
         const current=await e.store.get('kv',incoming+job.id);
         if(current)await e.store.write([{
@@ -379,6 +384,9 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
             ...current,error:'import_pending'
           }
         }]);
+      }finally{
+        if(job?.index>published)e.changed(true);
+        if(job?.index>startIndex&&!e.closing)e.retryHeld().catch(()=>{});
       }
     }
   }

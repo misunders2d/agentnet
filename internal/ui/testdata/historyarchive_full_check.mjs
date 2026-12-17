@@ -73,11 +73,19 @@ desk.store.write=async(ops,c)=>{
  if(ops.some(o=>o.s==='kv'&&o.k.startsWith('history-archive/out/')))widest=Math.max(widest,outbox);
  return out;
 };
-const phoneDev=desk.me.devices.find(d=>d.address===phone.address);
-await desk.reconcileHistory();desk.connected=true;
-const settle=async e=>{for(let i=0;i<64&&(e.archiveRun||e.historyProduction||e.syncOutboxPass);i++)await Promise.all([e.archiveRun,e.historyProduction,e.syncOutboxPass].filter(Boolean));};
+desk.connected=true;
+const settle=async e=>{
+ for(let i=0;i<64;i++){
+  const active=[e.historyRun,e.archiveRun,e.outboxPass,e.syncOutboxPass].filter(Boolean);
+  if(!active.length)return;
+  await Promise.all(active);
+ }
+ throw Error('History and outbox workers did not settle');
+};
 const packStart=performance.now();
-for(let i=0;i<options.count/50+8;i++){await desk.directHistory().step(phoneDev);await settle(desk);}
+// Use the production worker so a concurrent pack or receipt can invalidate
+// a page and that page is rebuilt from the unchanged durable cursor.
+for(let i=0;i<options.count/50+8;i++){await desk.runHistory();await settle(desk);}
 const packMs=performance.now()-packStart;
 const jobs=(await desk.store.prefix('kv','history-archive/out/')).sort((a,b)=>(a.order??0)-(b.order??0));
 check(jobs.length>=1&&jobs.length<=wire.HistoryArchiveWindow,'source keeps at most HistoryArchiveWindow parts outstanding');
@@ -93,11 +101,43 @@ const partBytes=blobs.get(descriptor.attachments[0].blob.id).bytes.length;
 // The new device imports the full part from the relay.
 await mark('import_start');
 let peakHeap=heap();const sampler=setInterval(()=>{peakHeap=Math.max(peakHeap,heap());},2);
-const importChild=phone.importArchiveChild.bind(phone);phone.importArchiveChild=async(...a)=>{peakHeap=Math.max(peakHeap,heap());return importChild(...a);};
+const importChild=phone.importArchiveChild.bind(phone),keepSent=phone.keepSent.bind(phone);
+const retryHeld=phone.retryHeld.bind(phone);
+let releaseImport,releaseKeep,entered=false,kept=false,progress=false,heldWakes=0;
+const importGate=new Promise(r=>releaseImport=r),keepGate=new Promise(r=>releaseKeep=r);
+const jobKey='history-archive/in/'+full.id;
+const unlisten=phone.listen(()=>{phone.store.get('kv',jobKey).then(job=>{if(job?.index===1)progress=true;});});
+phone.importArchiveChild=async(...args)=>{
+ peakHeap=Math.max(peakHeap,heap());
+ if(args[2].id===full.id&&args[2].index===1){entered=true;await importGate;}
+ return importChild(...args);
+};
+phone.keepSent=async plain=>{kept=true;await keepGate;return keepSent(plain);};
+phone.retryHeld=()=>{heldWakes++;return retryHeld();};
+const until=async test=>{
+ const end=performance.now()+3000;
+ while(!await test()&&performance.now()<end)await new Promise(r=>setTimeout(r,10));
+ return test();
+};
 const importStart=performance.now();phone.connected=true;
-await phone.admit(descriptor.envelope,wire.parseEnvelope(descriptor.envelope));
-for(let i=0;i<8&&(await phone.store.get('kv','history-archive/in/'+full.id))?.state!=='done';i++){await phone.archives().wake();await settle(phone);}
-const importMs=performance.now()-importStart;clearInterval(sampler);
+let send;
+try{
+ await phone.admit(descriptor.envelope,wire.parseEnvelope(descriptor.envelope));
+ check(await until(()=>entered&&progress),'subscriber sees committed history before the second child finishes');
+ check(heldWakes===0,'archive child admission defers held recovery to the part boundary');
+ const id=wire.newID(),bytes=new Uint8Array(wire.ChunkSize+1);
+ send=phone.sendV1({id,queued:true,to:peer.address,kind:'message',body:'',files:[{name:'screenshot.png',size:bytes.length,bytes}]});
+ check(await until(async()=>kept&&(await phone.store.get('outbox',id))?.state==='custody'),'live screenshot reaches custody with import and local attachment retention paused');
+ const sent=await phone.store.get('outbox',id);
+ check(blobs.get(sent.attachments[0].blob.id)?.state==='stored'&&(await phone.store.get('kv',jobKey)).index===1,'live file upload completed while history import was paused');
+ releaseImport();releaseKeep();await send;
+ for(let i=0;i<8&&(await phone.store.get('kv',jobKey))?.state!=='done';i++){await phone.archives().wake();await settle(phone);}
+}finally{
+ unlisten();releaseImport();releaseKeep();clearInterval(sampler);
+ phone.retryHeld=retryHeld;
+ await send;
+}
+const importMs=performance.now()-importStart;
 await mark('import_end');
 check((await phone.store.get('kv','history-archive/in/'+full.id))?.state==='done','receiver finishes importing the full part');
 const children=new Set(full.children),imported=(await phone.store.all('inbox')).filter(r=>r.device_history&&originals.includes(r.id)).length;

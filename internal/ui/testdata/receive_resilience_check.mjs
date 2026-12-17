@@ -87,6 +87,45 @@ const name='receive-resilience-'+wire.newID(),r=relay();let kept;
  check((await e.store.get('kv','receive-pending/'+bad)).envelope===badRaw&&!await e.store.get('receipts',bad),'the failing one stays kept and unacknowledged');
  e.stop();
 }
+// A resumed cursor gives newer rows a turn, including arrivals during an
+// older transfer, then keeps advancing the old page.
+{
+ const e=await engine('receive-priority-'+wire.newID(),relay().fetch),at=e.now();
+ const keep=async(id,time)=>{const [,envelope]=await seal('message',id,id);await e.store.write([{s:'kv',k:'receive-pending/'+id,v:{id,address:phone.address,fingerprint:phone.fp,envelope,at:time}}]);};
+ const old=Array.from({length:20},(_,i)=>(i+1).toString(16).padStart(32,'0')),fresh='e'.repeat(32),later='f'.repeat(32);
+ for(const id of old)await keep(id,at);
+ await keep(fresh,at+1);
+ await e.store.write([{s:'kv',k:'receive-retry-cursor',v:'receive-pending/'+old[2]}]);
+ const seen=[],onMessage=e.onMessage.bind(e);
+ let entered,release;
+ const started=new Promise(r=>entered=r),gate=new Promise(r=>release=r);
+ e.onMessage=async(data,admission)=>{
+  const id=wire.parseEnvelope(data).id;seen.push(id);
+  if(id===old[3]){entered();await gate;}
+  await onMessage(data,admission);
+ };
+ const run=e.retryPendingReceives();
+ try{
+  await until(()=>seen.includes(old[3]),2000,'saved backlog cursor gets a turn');
+  await started;await keep(later,at+2);release();await run;
+  check(seen[0]===fresh,'newest durable receive beats hexadecimal order');
+  check(seen.indexOf(later)===seen.indexOf(old[3])+1,'fresh arrival gets the next turn during a backlog sweep');
+  check(seen.includes(old[0])&&seen.includes(old[19])&&new Set(seen).size===22&&!await e.receiveStatus(),'the backlog drains through the saved cursor and wrap');
+ }finally{release();await run;e.stop();}
+}
+if(typeof window!=='undefined'){
+ const name='receive-upgrade-'+wire.newID(),id=wire.newID(),key='receive-pending/'+id;
+ await new Promise((resolve,reject)=>{
+  const r=indexedDB.open(name,12);
+  r.onupgradeneeded=()=>r.result.createObjectStore('kv').put({id,address:phone.address,fingerprint:phone.fp,envelope:'retained',at:Date.now()},key);
+  r.onsuccess=()=>{r.result.close();resolve();};
+  r.onerror=()=>reject(r.error);
+ });
+ const st=await openIDB(name);
+ try{
+  check((await st.recentReceives(phone.address,phone.fp))[0]===key&&(await st.get('kv',key)).envelope==='retained','arrival index finds persisted pre-upgrade pending ciphertext');
+ }finally{st.close();}
+}
 // 4. A heartbeat behind a long catch-up is answered as it is read while
 // the page makes progress; a page stuck on one event still answers it only
 // in order (so the relay still closes a stuck page's stream).
