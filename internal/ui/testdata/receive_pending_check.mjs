@@ -162,18 +162,25 @@ for(const mode of ['disk-failure','stop','close']){
 // A bounded durable cursor advances beyond unavailable old carriers, including
 // malformed/foreign local entries, without consuming unrelated kv records.
 {
- const e=await engine(undefined,unavailable),retry=e.retryPendingReceives.bind(e);e.retryPendingReceives=()=>Promise.resolve();
+ let lookups=0;
+ const e=await engine(undefined,()=>{lookups++;return unavailable();}),retry=e.retryPendingReceives.bind(e);e.retryPendingReceives=()=>Promise.resolve();
+ const at=e.now();
  for(let i=1;i<=17;i++){
   const sender=i===17?fresh:old,id=i.toString(16).padStart(32,'0');
+  e.now=()=>at+i;
   await e.dispatch('message',await envelope(sender,id));
  }
  e.retryPendingReceives=retry;
- await e.store.write([{s:'pins',k:fresh.address,v:pin(fresh)},{s:'kv',k:'zzz-unrelated',v:{envelope:'not a carrier',id:'unrelated'}}]);
+ await e.store.write([{s:'kv',k:'zzz-unrelated',v:{envelope:'not a carrier',id:'unrelated'}}]);
  await e.retryPendingReceives();
- assert.equal((await e.store.all('inbox')).length,0,'first pass is bounded to 16');
+ assert.equal(lookups,16,'recent and backlog attempts share one 16-item budget on failure');
+ assert.equal((await e.store.all('inbox')).length,0,'failed discovery leaves ciphertext pending');
+ const saved=await e.store.get('kv','receive-retry-cursor');
+ assert.ok(saved?.startsWith(prefix)&&saved>prefix,'unavailable page advances its backlog cursor');
+ await e.store.write([{s:'pins',k:fresh.address,v:pin(fresh)}]);
  await e.retryPendingReceives();
- assert.equal((await e.store.all('inbox')).length,1,'next page progresses past persistent failures');
- assert.equal(await e.store.get('kv','receive-retry-cursor'),'receive-pending/'+(16).toString(16).padStart(32,'0'),'progress wraps once then stops at unavailable page');
+ assert.equal((await e.store.all('inbox'))[0]?.id,(17).toString(16).padStart(32,'0'),'recent arrival recovers ahead of unavailable backlog');
+ assert.equal((await e.store.prefix('kv',prefix)).length,16,'unavailable backlog remains durable');
  assert.equal((await e.store.get('kv','zzz-unrelated')).id,'unrelated');
  e.stop();
 }

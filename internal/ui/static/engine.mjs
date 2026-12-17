@@ -105,6 +105,7 @@ const burstFirst = 1000, burstMost = 8000, burstQuiet = 250;
 // recovery wakes retry it at most receiveErrorTries times per page load.
 const receiveErrorTries = 3;
 const receivePendingPrefix = "receive-pending/";
+const receivePageSize = 16;
 const receivePrioritySize = 8;
 // Events read ahead of the one being admitted, so a heartbeat behind a
 // long catch-up is still read and answered (the relay closes a stream
@@ -8037,7 +8038,7 @@ export class Engine {
       if (!stored || stored.hash !== p.hash || (stored.state === "conflict") !== frozen) throw new StoreConflict();
       people.set(person, frozen ? { ...stored, devices: [] } : stored);
       const needed = refs.filter((r) => r.person === person).map((r) => r.roster);
-      if(!frozen&&needed.includes(stored.hash)&&!raw[stored.hash])raw[stored.hash]=stored.json;
+      if(listed.includes(p)&&needed.includes(stored.hash)&&!raw[stored.hash])raw[stored.hash]=stored.json;
       if (!frozen && needed.some((hash) => !raw[hash])) {
         const steps = await this.chain(person, -1, admission); // original rosters, verified against the already pinned head
         if (!steps.length) throw new Hold("proof_pending", "group roster is missing");
@@ -8438,12 +8439,14 @@ export class Engine {
       do {
         this.receiveRetryAgain = false;
         const tried=new Set();
+        let remaining;
         const retry=async key=>{
           if(tried.has(key)||stopped())return false;
           tried.add(key);
           const row=await this.store.get("kv",key);
           if(!row?.envelope||key!==prefix+row.id||row.address!==this.address||row.fingerprint!==this.fp||stopped())return false;
           if((this.receiveFailures.get(row.id)||0)>=receiveErrorTries)return false;
+          remaining--;
           // One carrier's failure stays aside and never blocks later rows.
           try{await this.receiveStreamMessage(row.envelope,true);}catch{ /* retained */ }
           return !await this.store.get("kv",key);
@@ -8451,18 +8454,24 @@ export class Engine {
         let progress, full, after, more, sweepProgress=false, wrapped=false;
         do {
           const saved=await this.store.get("kv",cursorKey);after=typeof saved==="string"&&saved.startsWith(prefix)?saved:prefix;
-          const keys=(await this.store.keysAfter("kv",after,16)).filter(k=>k.startsWith(prefix));
-          progress=false;full=keys.length===16;
+          const keys=(await this.store.keysAfter("kv",after,receivePageSize)).filter(k=>k.startsWith(prefix));
+          let last;
+          progress=false;remaining=receivePageSize;
           // Give fresh arrivals the next turn, then advance the durable
-          // backlog cursor even under continuous fresh arrivals.
+          // backlog cursor. Both orders share one bounded attempt budget.
           for (const key of keys) {
             if(stopped())return;
-            const recent=(await this.store.recentReceives(this.address,this.fp)).find(k=>!tried.has(k));
-            if(recent&&await retry(recent))progress=true;
+            if(!remaining)break;
+            if(remaining>1){
+              const recent=(await this.store.recentReceives(this.address,this.fp)).find(k=>!tried.has(k));
+              if(recent&&await retry(recent))progress=true;
+            }
             if(await retry(key))progress=true;
+            last=key;
           }
           if(stopped())return;
-          await put(this.store,"kv",cursorKey,full?keys.at(-1):undefined);
+          full=keys.length===receivePageSize||!!last&&last!==keys.at(-1);
+          await put(this.store,"kv",cursorKey,full?last:undefined);
           sweepProgress ||= progress;
           more=full&&progress;
           // A saved end cursor or progress through the tail revisits the head

@@ -183,7 +183,9 @@ await a.api('/api/act',{do:'unread',id:localIncoming.id,ids:[localIncoming.id]})
 
 // A real signed one-person group with two current linked human devices.
 a.realm=p.realm=wire.newID();const group=await a.createGroup('Attention group');
-for(const row of await a.store.byConv('outbox',group))if([wire.SubGroupProof,wire.SubGroupContext].includes(row.sub)){for(const f of row.files||[])blobs.set(f.attachment.blob.id,f.ct);await receive(row.envelope,p);}
+const groupCarriers=await a.store.byConv('outbox',group);
+for(const sub of [wire.SubGroupContext,wire.SubGroupProof])for(const row of groupCarriers)if(row.sub===sub){for(const f of row.files||[])blobs.set(f.attachment.blob.id,f.ct);await receive(row.envelope,p);}
+await p.retryHeld(); // context before proof is retried in the coalesced background pass
 await a.sendDM({conv:group,body:'Group sent row'});
 const groupSent=(await a.api('/api/dm?id='+group)).messages.find(m=>!m.event);check(groupSent,'production group has canonical normal row');
 for(const row of await a.store.byConv('outbox',group))if(!row.sub)await receive(row.envelope,p);
