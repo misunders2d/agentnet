@@ -437,6 +437,17 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
   // Chat alerts use verified current members, not a separate DM/grant.
   w=await world();await w.receive(c.proof);await w.receive(c.context);
   {
+   for(const source of [v.participations['p6-0-scope'].inner,v.participations['p6-ordinary'].inner]) {
+    const checks=[];
+    await w.e.convEvents(conv,checks);
+    const row={...source,id:wire.newID(),conv,at:Date.now()};
+    await w.st.write([{s:'inbox',k:row.id,v:row}]);
+    let conflict=false;
+    try {await w.st.write([{s:'kv',k:'participation-scope-probe',v:true}],checks);}
+    catch(e) {conflict=e.message==='storage changed during verification';}
+    check(conflict,'new participation evidence invalidates a captured audience');
+    await w.st.write([{s:'inbox',k:row.id}]);
+   }
    const quiet='f'.repeat(64),next='e'.repeat(64);
    await w.st.write([{s:'convs',k:quiet,v:{id:quiet,kind:'dm',peer:'a'.repeat(32),creator:'other/device'}},{s:'kv',k:'notify',v:{enabled:true,allowed:[],mutes:[conv],rev:1,synced:0}}]);
    const migrated=await w.e.notifyState();
@@ -467,8 +478,23 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
    w.e.groupSupport=async()=>true;w.e.post=async()=>{};
    const sent=await w.e.sendDM({conv,body:'GROUP_ALERT_NATIVE_CHANNEL'}),copies=(await w.st.all('outbox')).filter(x=>x.lid===sent.lid);
    check(copies.length>0&&copies.every(x=>wire.parseEnvelope(x.envelope).attn&&wire.parseEnvelope(x.envelope).chan),'group ordinary sends retain signed push hints');
-   // A receive committed between the send's reads and its write is a store
-   // conflict: the turn is rebuilt and sent, as a person-guest turn is.
+   // The send and a verified incoming message can commit in either order.
+   {
+    const write=w.st.write, id=wire.newID();
+    let attempts=0;
+    w.st.write=async function(ops,checks) {
+      if(ops.some(o=>o.s==='outbox'&&o.v?.lid===id)&&++attempts===1)await w.receive(v.participations.ordinary);
+      return write.call(this,ops,checks);
+    };
+    try {
+      const result=await w.e.sendDM({id,conv,body:'Group send during ordinary receive'});
+      check(!!await w.st.get('inbox',v.participations.ordinary.inner.id),'overlapping ordinary receive really committed');
+      check(attempts===1&&result.lid===id,'ordinary group receive does not invalidate the send audience');
+      const kept=(await w.st.all('outbox')).filter(r=>r.lid===id);
+      check(kept.length===result.copies.length&&kept.length>0&&new Set(kept.map(r=>r.to)).size===kept.length&&kept.every(r=>r.conv===conv),'overlapping send stores one copy per recipient under its original conversation');
+    } finally {w.st.write=write;}
+   }
+   // A conflicting authority read must still rebuild the send.
    {const write=w.st.write;let conflicts=0;w.st.write=async function(ops,checks){if(!conflicts&&ops.some(o=>o.s==='outbox')){conflicts++;let err;try{await write.call(this,[],[{s:'kv',k:'group-send-conflict-probe',v:1}]);}catch(e){err=e;}throw err;}return write.call(this,ops,checks);};
     try{const id=wire.newID(),again=await w.e.sendDM({id,conv,body:'GROUP_SEND_AFTER_CONFLICT'}),kept=(await w.st.all('outbox')).filter(x=>x.lid===again.lid);check(conflicts===1&&again.lid===id&&kept.length>0,'group send retries a local store conflict under the same send ID (MEL-849)');}finally{w.st.write=write;}}
   }

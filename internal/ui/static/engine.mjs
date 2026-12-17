@@ -414,7 +414,9 @@ function verifyStoredRow(check, actual) {
 // authorityJSON is one captured {k, v} entry as JSON. The write-time check
 // only reads its rows, so it compares them without copying each one first.
 const authorityJSON = (store, k, row) => JSON.stringify({ k, v: authorityFields(store, row) });
-const scopeRow = (row, scope) => !row.forwarded && (!scope.transfer_topic||row.transfer_topic?.[0]===scope.transfer_topic[0]&&row.transfer_topic?.[1]===scope.transfer_topic[1]) && (!scope.transfer_lid||row.transfer_lid?.[0]===scope.transfer_lid[0]&&row.transfer_lid?.[1]===scope.transfer_lid[1]) && (!scope.transfer_meta||row.transfer_meta===scope.transfer_meta) && ["conv", "pid", "sub", "lid", "thread_peer"].every((k) => scope[k] === undefined || row[k] === scope[k]) && (!scope.organization || !!row.topic_event || scope.ids.includes(row.id) || scope.ids.includes(row.lid) || [wire.SubRevision,wire.SubRetraction].includes(row.sub) && scope.ids.includes(row.ref?.id));
+const participationEventSource = row => !(row.history && row.group_history) && (row.sub === "event" || !!row.human);
+const scopeRow = (row, scope) => !row.forwarded && (!scope.participation || participationEventSource(row)) &&
+  (!scope.transfer_topic||row.transfer_topic?.[0]===scope.transfer_topic[0]&&row.transfer_topic?.[1]===scope.transfer_topic[1]) && (!scope.transfer_lid||row.transfer_lid?.[0]===scope.transfer_lid[0]&&row.transfer_lid?.[1]===scope.transfer_lid[1]) && (!scope.transfer_meta||row.transfer_meta===scope.transfer_meta) && ["conv", "pid", "sub", "lid", "thread_peer"].every((k) => scope[k] === undefined || row[k] === scope[k]) && (!scope.organization || !!row.topic_event || scope.ids.includes(row.id) || scope.ids.includes(row.lid) || [wire.SubRevision,wire.SubRetraction].includes(row.sub) && scope.ids.includes(row.ref?.id));
 
 const put = (st, s, k, v) => st.write([{ s, k, v }]);
 
@@ -13936,12 +13938,12 @@ export class Engine {
 
   async convEvents(conv, checks, pid, view = null) {
     // Admitted HumanTurn proof is the same signed ledger metadata, not a
-    // new membership table. Guard the whole captured set, including absence.
-    const rows = (await this.authorityRows({ conv }, checks, view)).sort((a, b) => a.at - b.at);
+    // new membership table. Guard every potential proof source, including
+    // newly arriving ones. Ordinary messages without proof cannot change it.
+    const rows = (await this.authorityRows({ conv, participation: true }, checks, view)).sort((a, b) => a.at - b.at);
     const out = [], seen = new Set();
     for(const raw of await this.groupRead(checks||[],"kv","room-memberships/"+conv)||[]) { const e=wire.parseEvent(raw), hash=await wire.eventHash(e);if((!pid||e.pid===pid)&&!seen.has(hash)){seen.add(hash);out.push({e,hash});} }
     for (const m of rows) {
-      if(m.history&&m.group_history)continue; // inert past proof is never a live participation ledger
       try {
         const events = [...(m.sub === "event" ? [wire.parseEvent(m.body)] : []), ...(m.human ? wire.parseHumanTurn(m.human).proof : [])];
         for (const e of events) {
