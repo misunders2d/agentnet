@@ -73,11 +73,19 @@ desk.store.write=async(ops,c)=>{
  if(ops.some(o=>o.s==='kv'&&o.k.startsWith('history-archive/out/')))widest=Math.max(widest,outbox);
  return out;
 };
-const phoneDev=desk.me.devices.find(d=>d.address===phone.address);
-await desk.reconcileHistory();desk.connected=true;
-const settle=async e=>{for(let i=0;i<64&&(e.archiveRun||e.historyProduction||e.syncOutboxPass);i++)await Promise.all([e.archiveRun,e.historyProduction,e.syncOutboxPass].filter(Boolean));};
+desk.connected=true;
+const settle=async e=>{
+ for(let i=0;i<64;i++){
+  const active=[e.historyRun,e.archiveRun,e.outboxPass,e.syncOutboxPass].filter(Boolean);
+  if(!active.length)return;
+  await Promise.all(active);
+ }
+ throw Error('History and outbox workers did not settle');
+};
 const packStart=performance.now();
-for(let i=0;i<options.count/50+8;i++){await desk.directHistory().step(phoneDev);await settle(desk);}
+// Use the production worker so a concurrent pack or receipt can invalidate
+// a page and that page is rebuilt from the unchanged durable cursor.
+for(let i=0;i<options.count/50+8;i++){await desk.runHistory();await settle(desk);}
 const packMs=performance.now()-packStart;
 const jobs=(await desk.store.prefix('kv','history-archive/out/')).sort((a,b)=>(a.order??0)-(b.order??0));
 check(jobs.length>=1&&jobs.length<=wire.HistoryArchiveWindow,'source keeps at most HistoryArchiveWindow parts outstanding');
