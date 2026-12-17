@@ -300,9 +300,9 @@ export async function runEditAttachmentsIDBCheck() {
   track(alice); track(bob); track(phone);
 
   try {
-    // 0. Verify real IndexedDB schema version 12 + real control_ref indexes on inbox & outbox.
+    // 0. Verify the IndexedDB schema and its control_ref indexes on inbox & outbox.
     const schema = await inspectSchema(alice.dbName);
-    assert.equal(schema.version, 12, "openIDB version must be 12");
+    assert.equal(schema.version, 13, "openIDB version must be 13");
     assert.equal(schema.inboxHasControlRef, true, "inbox must have real control_ref index");
     assert.equal(schema.outboxHasControlRef, true, "outbox must have real control_ref index");
 
