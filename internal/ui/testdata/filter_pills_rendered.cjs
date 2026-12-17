@@ -1,4 +1,4 @@
-// MEL-915 in Chromium on Comic: the chat filter pills (All, People, Agents,
+// MEL-915 in Chromium on Comic and Office: the chat filter pills (All, People, Agents,
 // Groups) all fit inside their row, with nothing clipped, at the desktop list's
 // own widths (first, narrowest, widest) and on phones; each keeps its target
 // size and filters the list when pressed.
@@ -14,11 +14,11 @@ const wanted = ['All', 'People', 'Agents', 'Groups'];
   const browser = await chromium.launch({ headless: true, ignoreDefaultArgs: ['--hide-scrollbars'], executablePath: process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium' });
   const problems = [];
   try {
-    // [width, height, touch, list width key or null, the most rows allowed]
-    for (const [width, height, touch, resize, rows] of [
-      [1280, 800, false, null, 1], [1024, 768, false, null, 1], [1440, 900, false, null, 1],
-      [1280, 800, false, 'Home', 2], [1280, 800, false, 'End', 1], [1024, 768, true, null, 1], [1024, 768, true, 'Home', 2],
-      [375, 812, true, null, 1], [390, 844, true, null, 1], [360, 740, true, null, 2], [320, 568, true, null, 2],
+    // [width, height, touch, list width key or null]
+    for (const [width, height, touch, resize] of [
+      [1280, 800, false, null], [1024, 768, false, null], [1440, 900, false, null],
+      [1280, 800, false, 'Home'], [1280, 800, false, 'End'], [1024, 768, true, null], [1024, 768, true, 'Home'],
+      [375, 812, true, null], [390, 844, true, null], [360, 740, true, null], [320, 568, true, null],
     ]) {
       const tag = width + 'x' + height + (touch ? ' touch' : '') + (resize ? ' list ' + resize : '');
       const ok = (yes, why) => { if (!yes) problems.push(tag + ': ' + why); };
@@ -51,7 +51,7 @@ const wanted = ['All', 'People', 'Agents', 'Groups'];
       ok(JSON.stringify(m.pills.map((p) => p.label)) === JSON.stringify(wanted), 'pills are ' + m.pills.map((p) => p.label));
       ok(m.scroll <= m.client, 'the row overflows (' + m.scroll + ' > ' + m.client + ')');
       ok(m.box.right <= width, 'the row leaves the screen');
-      ok(lines <= rows, lines + ' lines, at most ' + rows);
+      ok(lines === 1, lines + ' lines, expected one');
       const least = touch ? 44 : 32;
       for (const p of m.pills) {
         ok(p.pill.left >= m.inner.left - 0.5 && p.pill.right <= m.inner.right + 0.5, p.label + ' is clipped: ' + n(p.pill.left) + '..' + n(p.pill.right) + ' outside ' + n(m.inner.left) + '..' + n(m.inner.right));
@@ -59,7 +59,7 @@ const wanted = ['All', 'People', 'Agents', 'Groups'];
         ok(p.target.width >= least && p.target.height >= least, p.label + ' target ' + n(p.target.width) + 'x' + n(p.target.height) + ' under ' + least);
         ok(parseFloat(p.font) >= 14, p.label + ' text ' + p.font);
       }
-      // Targets never overlap, on one line or two.
+      // Targets never overlap.
       for (const [i, a] of m.pills.entries()) for (const b of m.pills.slice(i + 1))
         ok(a.target.right <= b.target.left + 0.5 || b.target.right <= a.target.left + 0.5 || a.target.bottom <= b.target.top + 0.5 || b.target.bottom <= a.target.top + 0.5, a.label + ' and ' + b.label + ' overlap');
       const groups = row.getByRole('button', { name: 'Groups' });

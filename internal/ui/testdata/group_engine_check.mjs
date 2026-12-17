@@ -437,6 +437,17 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
   // Chat alerts use verified current members, not a separate DM/grant.
   w=await world();await w.receive(c.proof);await w.receive(c.context);
   {
+   for(const source of [v.participations['p6-0-scope'].inner,v.participations['p6-ordinary'].inner]) {
+    const checks=[];
+    await w.e.convEvents(conv,checks);
+    const row={...source,id:wire.newID(),conv,at:Date.now()};
+    await w.st.write([{s:'inbox',k:row.id,v:row}]);
+    let conflict=false;
+    try {await w.st.write([{s:'kv',k:'participation-scope-probe',v:true}],checks);}
+    catch(e) {conflict=e.message==='storage changed during verification';}
+    check(conflict,'new participation evidence invalidates a captured audience');
+    await w.st.write([{s:'inbox',k:row.id}]);
+   }
    const quiet='f'.repeat(64),next='e'.repeat(64);
    await w.st.write([{s:'convs',k:quiet,v:{id:quiet,kind:'dm',peer:'a'.repeat(32),creator:'other/device'}},{s:'kv',k:'notify',v:{enabled:true,allowed:[],mutes:[conv],rev:1,synced:0}}]);
    const migrated=await w.e.notifyState();
@@ -467,10 +478,25 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
    w.e.groupSupport=async()=>true;w.e.post=async()=>{};
    const sent=await w.e.sendDM({conv,body:'GROUP_ALERT_NATIVE_CHANNEL'}),copies=(await w.st.all('outbox')).filter(x=>x.lid===sent.lid);
    check(copies.length>0&&copies.every(x=>wire.parseEnvelope(x.envelope).attn&&wire.parseEnvelope(x.envelope).chan),'group ordinary sends retain signed push hints');
-   // A receive committed between the send's reads and its write is a store
-   // conflict: the turn is rebuilt and sent, as a person-guest turn is.
-   {const write=w.st.write;let conflicts=0;w.st.write=async function(ops,checks){if(!conflicts&&ops.some(o=>o.s==='outbox')){conflicts++;let err;try{await write.call(this,[],[{s:'kv',k:'group-send-conflict-probe',v:1}]);}catch(e){err=e;}throw err;}return write.call(this,ops,checks);};
-    try{const id=wire.newID(),again=await w.e.sendDM({id,conv,body:'GROUP_SEND_AFTER_CONFLICT'}),kept=(await w.st.all('outbox')).filter(x=>x.lid===again.lid);check(conflicts===1&&again.lid===id&&kept.length>0,'group send retries a local store conflict under the same send ID (MEL-849)');}finally{w.st.write=write;}}
+   // The send and a verified incoming message can commit in either order.
+   {
+    const write=w.st.write, id=wire.newID();
+    let attempts=0;
+    w.st.write=async function(ops,checks) {
+      if(ops.some(o=>o.s==='outbox'&&o.v?.lid===id)&&++attempts===1)await w.receive(v.participations.ordinary);
+      return write.call(this,ops,checks);
+    };
+    try {
+      const result=await w.e.sendDM({id,conv,body:'Group send during ordinary receive'});
+      check(!!await w.st.get('inbox',v.participations.ordinary.inner.id),'overlapping ordinary receive really committed');
+      check(attempts===1&&result.lid===id,'ordinary group receive does not invalidate the send audience');
+      const kept=(await w.st.all('outbox')).filter(r=>r.lid===id);
+      check(kept.length===result.copies.length&&kept.length>0&&new Set(kept.map(r=>r.to)).size===kept.length&&kept.every(r=>r.conv===conv),'overlapping send stores one copy per recipient under its original conversation');
+    } finally {w.st.write=write;}
+   }
+   // A conflicting authority read must still rebuild the send.
+   {const write=w.st.write;let conflicts=0;w.st.write=async function(ops,checks){if(conflicts<5&&ops.some(o=>o.s==='outbox')){conflicts++;let err;try{await write.call(this,[],[{s:'kv',k:'group-send-conflict-probe',v:1}]);}catch(e){err=e;}throw err;}return write.call(this,ops,checks);};
+    try{const id=wire.newID(),again=await w.e.sendDM({id,conv,body:'GROUP_SEND_AFTER_CONFLICT'}),kept=(await w.st.all('outbox')).filter(x=>x.lid===again.lid);check(conflicts===5&&again.lid===id&&kept.length===again.copies.length&&kept.length>0,'group send survives a burst of local conflicts under the same send ID (MEL-849)');}finally{w.st.write=write;}}
   }
   await w.close();
   // Receiving a delayed turn cannot turn the current roster into proof
@@ -581,11 +607,40 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
   // new group publication. An unrelated author or changed signature cannot.
   for(const mode of ['host','non-admin','bad-signature']) {
    w=await world();await w.receive(c.proof);await w.receive(c.context);await w.receive(c['p6-memberships']);
-   await w.receive(v.participations['p20-forward-'+mode]);
+   const dismissal=v.participations['p20-forward-'+mode];
+   if(mode==='host'){
+    w.e.groupSupport=async()=>true;w.e.requireHumanSupport=async()=>{};w.e.requireGroupHumanSupport=async()=>{};
+    w.e.supports=async()=>[true,''];w.e.sendGroupCopy=async()=>'';w.e.post=async()=>{};
+    const id=wire.newID(),pid=v.participations['p6-target'],write=w.st.write;
+    let usedOldAudience=false;
+    w.st.write=async function(ops,checks){
+     const rows=ops.filter(o=>o.s==='outbox'&&o.v?.lid===id);
+     if(rows.length&&!usedOldAudience){
+      usedOldAudience=rows.some(o=>o.v.human?.audience.some(s=>s.pid===pid));
+      check(usedOldAudience,'first send attempt captured the still-active participant');
+      await w.receive(dismissal);
+     }
+     return write.call(this,ops,checks);
+    };
+    try{
+     const sent=await w.e.sendDM({id,conv,body:'Group send during a participant dismissal'});
+     const rows=(await w.st.all('outbox')).filter(r=>r.lid===id);
+     check(usedOldAudience&&sent.lid===id&&rows.length>0&&rows.length===sent.copies.length,'dismissal preserves the send and its exact logical ID');
+     check(rows.every(r=>r.to!==v.invited_roster.devices[0].address&&!r.human?.audience.some(s=>s.pid===pid)),'rebuilt send excludes the dismissed participant');
+    }finally{w.st.write=write;}
+   }else await w.receive(dismissal);
    const valid=mode==='host',info=(await w.e.agentConv(v.participations['p6-target'])).info;
    check(info.state===(valid?'dismissed':'active'),'forwarded '+mode+' exact counted end authority');
    check(!!await w.st.get('held',wire.parseEnvelope(v.participations['p20-forward-'+mode].envelope).id)===!valid,'forwarded '+mode+' author signature checked before admission');
    if(valid) {
+    const signedEnd=v.participations['p20-forward-host'].inner;
+    const end=await w.st.get('inbox',signedEnd.id), duplicate={...end,id:wire.newID(),lid:wire.newID()};
+    const history={...duplicate,id:wire.newID(),lid:wire.newID(),history:true,at:end.at-1};
+    await w.st.write([{s:'inbox',k:duplicate.id,v:duplicate},{s:'inbox',k:history.id,v:history}]);
+    const ends=(await w.e.groupThread(conv)).messages.filter(m=>m.pid===info.pid&&m.event_type==='dismiss');
+    check(ends.length===1&&ends[0].id!==history.id,'group shows one live dismissal and keeps replayed proof out of the timeline');
+    check(!!await w.st.get('inbox',history.id),'quiet history still retains the signed dismissal');
+    await w.st.write([{s:'inbox',k:duplicate.id},{s:'inbox',k:history.id}]);
     await w.e.discloseHumanAudience();
     const endRows=()=>w.st.all('outbox').then(rows=>rows.filter(r=>r.pid===info.pid&&r.sub==='event'&&wire.parseEvent(r.body).type==='dismiss'));
     const before=await endRows();

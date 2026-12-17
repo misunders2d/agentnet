@@ -2,10 +2,34 @@ package ui
 
 import (
 	"crypto/ed25519"
-	"github.com/misunders2d/agentnet/internal/protocol"
 	"strings"
 	"testing"
+
+	"github.com/misunders2d/agentnet/internal/client"
+	"github.com/misunders2d/agentnet/internal/envelope"
+	"github.com/misunders2d/agentnet/internal/protocol"
 )
+
+func TestGroupTimelineKeepsDismissalHistoryQuiet(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(make([]byte, 32))
+	end := protocol.ParticipationEvent{V: 1, Conv: strings.Repeat("1", 64), PID: strings.Repeat("2", 32),
+		Type: protocol.EventDismiss, Prev: strings.Repeat("3", 64), TS: 1790000000,
+		Author: protocol.EventAuthor{Person: strings.Repeat("4", 32), Roster: strings.Repeat("5", 64), Address: "dana/desk",
+			Fingerprint: "01234567-89abcdef-01234567-89abcdef", GroupAdmission: strings.Repeat("a", 64)}}
+	end.Sign(key)
+	live := client.ConvMessage{ID: "live", Sub: envelope.SubEvent, Body: marshal(t, end)}
+	history := live
+	history.ID, history.Claimed = "history", end.Author.Fingerprint
+	end.TS++
+	end.Sign(key)
+	repeated := live
+	repeated.ID, repeated.Body = "repeat", marshal(t, end)
+	other := client.ConvMessage{ID: "chat", Body: "ordinary message"}
+	got := shownRows([]client.ConvMessage{history, live, repeated, other}, dmPeople{group: true})
+	if len(got) != 2 || got[0].ID != live.ID || got[1].ID != other.ID {
+		t.Fatalf("timeline should show one live dismissal and the actual chat message, got %v", len(got))
+	}
+}
 
 func TestGroupParticipationEventLabelsPreserveVisitorScope(t *testing.T) {
 	key := ed25519.NewKeyFromSeed(make([]byte, 32))
