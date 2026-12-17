@@ -306,6 +306,9 @@ func TestRoomMembershipHistoricalDirectoryNotQueried(t *testing.T) {
 	// Link a brand-new own device that has never seen any of these hosts.
 	fresh, awaitFresh, _ := linkPhone(t, a, "hist-dir-fresh")
 	freshLink := pendingLink(t, a)
+	// Approve with the sender daemon stopped so its automatic link snapshot
+	// cannot independently replay invitations through participation history.
+	stopA()
 	if err := a.DecideLink(tctx(t), freshLink.ID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -417,16 +420,22 @@ func TestRoomMembershipHistoricalDirectoryNotQueried(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	eventually(t, "fresh admits group-context without any outside directory lookup", func() bool {
+	eventually(t, "fresh admits the injected proof and context carriers", func() bool {
+		for _, copy := range copies {
+			var admitted bool
+			if err := fresh.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM inbox WHERE id=?)`, copy.env.ID).Scan(&admitted); err != nil || !admitted {
+				return false
+			}
+		}
 		got, e := fresh.GroupContext(conv)
 		return e == nil && got.State.Seq == packet.State.Seq
 	})
 
 	mu.Lock()
 	for _, p := range []string{oldDirPath, unavailDirPath, rekeyedDirPath, currentDirPath} {
-		if lookups[p] != 0 {
+		if n := lookups[p]; n != 0 {
 			mu.Unlock()
-			t.Fatalf("historical membership import queried directory %s %d times, want 0", p, lookups[p])
+			t.Fatalf("historical membership import queried directory %s %d times, want 0", p, n)
 		}
 	}
 	mu.Unlock()

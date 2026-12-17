@@ -48,10 +48,6 @@ type ReviseFileSpec struct {
 	New  *OutgoingFile
 }
 
-type stagedRevisionFile struct {
-	path, digest string
-}
-
 type keptSourceBinding struct {
 	index      int
 	name       string
@@ -161,7 +157,7 @@ func (a *Agent) ReviseWithFiles(ctx context.Context, ref ControlRef, text string
 
 	var revFiles *[]envelope.RevisionFile
 	var outgoing []OutgoingFile
-	var staged []stagedRevisionFile
+	var staged []stagedKeptFile
 	var keptBindings []keptSourceBinding
 	carryAll := false
 	seenNew := map[string]bool{}
@@ -217,7 +213,7 @@ func (a *Agent) ReviseWithFiles(ctx context.Context, ref ControlRef, text string
 				if !seenNew[dedupKey] {
 					seenNew[dedupKey] = true
 					outgoing = append(outgoing, OutgoingFile{Name: name, Path: f.Path})
-					staged = append(staged, stagedRevisionFile{path: f.Path, digest: sum})
+					staged = append(staged, stagedKeptFile{path: f.Path, digest: sum})
 				}
 			}
 		}
@@ -314,16 +310,16 @@ func (a *Agent) ReviseWithFiles(ctx context.Context, ref ControlRef, text string
 		if err != nil {
 			return ControlSent{}, err
 		}
-		tmp, digest, err := a.stageKeptFile(dir, f.path, src)
+		kept, err := a.stageKeptFile(dir, f.path, src)
 		src.Close()
 		if err != nil {
 			return ControlSent{}, err
 		}
-		defer os.Remove(tmp)
-		if digest != f.digest {
+		defer os.Remove(kept.path)
+		if kept.digest != f.digest {
 			return ControlSent{}, errors.New("an edited file changed while preparing to send; review and try again")
 		}
-		staged[i].path = tmp
+		staged[i] = kept
 	}
 	return a.sendControlWithOptions(ctx, ref, envelope.SubRevision, string(body), protocol.CapControlV2, controlSendOptions{
 		files:            outgoing,
@@ -336,7 +332,7 @@ func (a *Agent) ReviseWithFiles(ctx context.Context, ref ControlRef, text string
 
 // storeControlOutbox publishes staged revision files after all authority
 // checks and outbox writes pass, but before making the revision visible.
-func (a *Agent) storeControlOutbox(copies []outCopy, local envelope.Inner, guard func(*sql.Tx, string) error, staged []stagedRevisionFile) error {
+func (a *Agent) storeControlOutbox(copies []outCopy, local envelope.Inner, guard func(*sql.Tx, string) error, staged []stagedKeptFile) error {
 	if len(staged) == 0 {
 		return a.store.addConvOutbox(copies, local, guard, "")
 	}
@@ -357,18 +353,7 @@ func (a *Agent) storeControlOutbox(copies []outCopy, local envelope.Inner, guard
 		return err
 	}
 	for _, f := range staged {
-		dest := a.keptPath(f.digest)
-		info, err := os.Stat(dest)
-		if err == nil && info.Mode().IsRegular() {
-			continue
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			if err == nil {
-				err = fmt.Errorf("kept attachment path is not a regular file: %s", dest)
-			}
-			return err
-		}
-		if err := os.Rename(f.path, dest); err != nil {
+		if _, err := a.publishKeptFile(f, os.Rename); err != nil {
 			return err
 		}
 	}

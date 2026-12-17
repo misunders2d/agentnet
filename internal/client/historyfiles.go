@@ -99,26 +99,64 @@ func (a *Agent) keepSentDigest(path, digest string) error {
 			return err
 		}
 	}
-	tmp, digest, err := a.stageKeptFile(dir, path, src)
+	staged, err := a.stageKeptFile(dir, path, src)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp)
-	if _, err := os.Stat(a.keptPath(digest)); err == nil {
-		return nil // kept already
-	}
-	if err := os.Rename(tmp, a.keptPath(digest)); err != nil {
+	defer os.Remove(staged.path)
+	needSync, err := a.publishKeptFile(staged, os.Rename)
+	if err != nil || !needSync {
 		return err
 	}
 	return syncDir(dir)
 }
 
+type stagedKeptFile struct {
+	path, digest string
+	size         int64
+}
+
+// publishKeptFile reports whether the kept directory needs a sync.
+func (a *Agent) publishKeptFile(f stagedKeptFile, rename func(string, string) error) (bool, error) {
+	dest := a.keptPath(f.digest)
+	info, err := os.Stat(dest)
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return false, fmt.Errorf("kept attachment path is not a regular file: %s", dest)
+		}
+		return false, nil // kept already
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+
+	err = rename(f.path, dest)
+	if err == nil {
+		return true, nil
+	}
+	if !errors.Is(err, os.ErrExist) && !errors.Is(err, os.ErrPermission) {
+		return false, err
+	}
+	// Another writer can publish between Stat and Rename. On Windows,
+	// replacing its copy while a reader has it open can fail with access denied.
+	src, _, openErr := openRegular(dest)
+	if openErr != nil {
+		return false, err
+	}
+	defer src.Close()
+	r, decryptErr := age.Decrypt(src, a.id.Box)
+	if decryptErr != nil || copyVerifiedKept(io.Discard, r, f.digest, f.size) != nil {
+		return false, err
+	}
+	return true, nil // sync the winner's directory entry too
+}
+
 // stageKeptFile encrypts and syncs the bytes without publishing their digest.
 // The caller owns the temporary path on success.
-func (a *Agent) stageKeptFile(dir, path string, src io.Reader) (string, string, error) {
+func (a *Agent) stageKeptFile(dir, path string, src io.Reader) (stagedKeptFile, error) {
 	tmp, err := secfile.CreateTemp(dir, ".kept-*")
 	if err != nil {
-		return "", "", err
+		return stagedKeptFile{}, err
 	}
 	pt := newCountingHash()
 	enc, err := age.Encrypt(tmp, a.id.Box.Recipient())
@@ -139,9 +177,9 @@ func (a *Agent) stageKeptFile(dir, path string, src io.Reader) (string, string, 
 	}
 	if err != nil {
 		os.Remove(tmp.Name())
-		return "", "", err
+		return stagedKeptFile{}, err
 	}
-	return tmp.Name(), pt.hex(), nil
+	return stagedKeptFile{path: tmp.Name(), digest: pt.hex(), size: pt.n}, nil
 }
 
 // RequestFile asks the device that forwarded history message msgID for its
@@ -568,19 +606,27 @@ func (a *Agent) openKept(dir, sha string, size int64) (string, error) {
 			os.Remove(tmp.Name())
 		}
 	}()
-	pt := newCountingHash()
-	if _, err := io.Copy(io.MultiWriter(tmp, pt), io.LimitReader(r, size+1)); err != nil {
-		tmp.Close()
-		return "", err
+	err = copyVerifiedKept(tmp, r, sha, size)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
 	}
-	if err := tmp.Close(); err != nil {
+	if err != nil {
 		return "", err
-	}
-	if pt.n != size || pt.hex() != sha {
-		return "", fmt.Errorf("%w: the kept file no longer matches its manifest", errPermanent)
 	}
 	ok = true
 	return tmp.Name(), nil
+}
+
+// copyVerifiedKept consumes the authenticated plaintext and checks its manifest.
+func copyVerifiedKept(dst io.Writer, r io.Reader, sha string, size int64) error {
+	pt := newCountingHash()
+	if _, err := io.Copy(io.MultiWriter(dst, pt), io.LimitReader(r, size+1)); err != nil {
+		return err
+	}
+	if pt.n != size || pt.hex() != sha {
+		return fmt.Errorf("%w: the kept file no longer matches its manifest", errPermanent)
+	}
+	return nil
 }
 
 // OpenSentAttachment opens attachment index of a message this device sent

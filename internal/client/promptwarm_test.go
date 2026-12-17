@@ -263,7 +263,7 @@ func TestWarmTurnRefusedAtTakeRetriesCold(t *testing.T) {
 }
 
 // A device conversation's warm follow-up (no participation: an agent-only
-// chat) gives the request, who asks and its bounded reply chain as it reads
+// chat) gives the request, who asks and its verified reply chain as it reads
 // now, not the full instructions; a request outside that chain gets the
 // full prompt.
 func TestWarmDeviceTurnSendsOnlyTheRequest(t *testing.T) {
@@ -271,10 +271,12 @@ func TestWarmDeviceTurnSendsOnlyTheRequest(t *testing.T) {
 	w := newWorld(t, "")
 	setResponder(t, w.bob, "claude", st.dir, time.Minute)
 	w.bob.Approve(w.alice.Address)
-	runWith(t, w, w.bob, RunOptions{})
+	// Install the recorder before the daemon can log a members push.
+	w.bob.Logf = t.Logf
+	log := watchLog(w.bob)
+	runWith(t, w, w.bob, RunOptions{}, w.bob.Logf)
 	runWith(t, w, w.alice, RunOptions{})
 	pool := warmPoolOf(t, w.bob)
-	log := watchLog(w.bob)
 	ask := func(body, replyTo string) (string, string) {
 		t.Helper()
 		r, err := w.alice.SendMessage(tctx(t), Outgoing{To: w.bob.Address, Body: body, Kind: envelope.KindQuestion, ReplyTo: replyTo})
@@ -306,8 +308,11 @@ func TestWarmDeviceTurnSendsOnlyTheRequest(t *testing.T) {
 	}
 	// MEL-901: replies to an answer still moving (queued, custody,
 	// delivered) never prepare the turn again for its state alone.
-	if log.has("prompt prepared again") {
-		t.Fatalf("prepared again with nothing changed:\n%s", strings.Join(log.lines, "\n"))
+	log.mu.Lock()
+	recorded := strings.Join(log.lines, "\n")
+	log.mu.Unlock()
+	if strings.Contains(recorded, "prompt prepared again") {
+		t.Fatalf("prepared again with nothing changed:\n%s", recorded)
 	}
 }
 
