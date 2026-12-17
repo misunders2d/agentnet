@@ -44,9 +44,7 @@ export type AttentionReplyTarget = ST.AttentionReplyTarget;
 export type AttentionReply = ST.AttentionReply;
 export type State = ST.State;
 export type PendingGroupChange = ST.PendingGroupChange;
-// Skip the notice for quick writes while leaving time for the next paint
-// when a slower write overlaps synchronization or a busy renderer.
-const WRITE_NOTICE_MS = 350;
+const WRITE_NOTICE_MS = 350; // defer the notice for quick writes while leaving time to paint on a busy renderer
 const VIEWS_KEPT = 24; // conversations kept for an instant reopen (loaded again when opened)
 const reminderVersion = (r?: T.ReminderView) => JSON.stringify(r ? [r.message, r.conv, r.from, r.due, r.revision, r.writer] : null);
 export const reactionScope = (c: T.ControlAction) => JSON.stringify([c.conv || "", c.id, c.dir]);
