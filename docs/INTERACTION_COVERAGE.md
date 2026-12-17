@@ -16,6 +16,12 @@ per participation. The signed evidence remains available to permission
 checks. Chromium exercised the real IndexedDB store. The reported iPhone
 has yet to run this build.
 
+The macOS Chromium reruns measured the delayed Working notice at 1,123 ms and
+1,124 ms at 390 px. The UI now schedules the notice at 350 ms instead of
+600 ms, giving the renderer more time to paint. The edit still shows Saving
+immediately. `TestComicStatusPopupsRendered` keeps its 1,100 ms deadline and
+checks the dismissal, held write and retry behavior.
+
 ## Review, history and direct topic Undo, December 16, 2026
 
 In the [Windows Firefox run](https://github.com/misunders2d/agentnet/actions/runs/49853643218),
