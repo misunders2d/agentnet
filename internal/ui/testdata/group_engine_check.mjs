@@ -272,6 +272,29 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
    release();await run;if(w.e.receiveRetryRun)await w.e.receiveRetryRun;
    check(!await w.st.get('kv','receive-pending/'+oldID)&&!!await w.st.get('kv','group-carrier/'+oldID),'normal background proof admission removes pending ciphertext atomically');
    check((await w.st.get('receipts',oldID))?.state==='delivered'||w.receipts.some(batch=>batch.receipts?.some(r=>r.id===oldID&&r.state==='delivered')),'old proof receipt follows full verified admission');
+   for(const p of [w.e.me,...await w.st.all('persons')])for(const d of p.devices)w.e.members.list.push({address:d.address,person:{id:p.person,seq:p.seq,hash:p.hash}});
+   w.e.members.current=true;
+   let chainReads=0;
+   w.e.fetch=async(url,o)=>{if(new URL(url).pathname.startsWith('/v1/persons/'))chainReads++;return fetch(url,o);};
+   await w.receive(c.proofx);
+   const before=await w.st.get('kv','group/'+conv);
+   const stale=await w.make(wire.SubGroupContext,JSON.parse(before.context),0,records[0].hash);
+   await w.e.onMessage(stale.envelope);
+   const staleID=wire.parseEnvelope(stale.envelope).id;
+   check((await w.st.get('held',staleID))?.reason==='proof_pending','an old snapshot waits while newer context is missing');
+   await w.receive(c.contextx);
+   check(!await w.st.get('held',staleID)&&!!await w.st.get('kv','group-carrier/'+staleID)&&(await w.e.groupCurrent(conv)).state.seq===1,'verified superseded context leaves quarantine without rewinding');
+   check(chainReads===0,'current listed rosters need no chain reads during held context recovery');
+   const fork=await wire.signGroupState(aliceKeys,{...states[0],title:'Uncommitted older snapshot'});
+   const forged=await w.make(wire.SubGroupContext,JSON.parse(wire.groupContextJSON({root,state:fork})),0,await wire.groupStateHash(fork));
+   const forgedID=wire.parseEnvelope(forged.envelope).id;
+   await w.e.onMessage(forged.envelope);
+   check((await w.st.get('held',forgedID))?.reason==='invalid'&&!await w.st.get('kv','group-carrier/'+forgedID),'signed stale fork has no original slot authority');
+   let wakes=0;const retryHeld=w.e.retryHeld.bind(w.e);
+   w.e.retryHeld=async()=>{wakes++;};
+   for(let i=0;i<3;i++)await w.e.onMessage((await w.make(wire.SubGroupContext,JSON.parse(before.context),0,records[0].hash)).envelope);
+   w.e.retryHeld=retryHeld;
+   check(wakes===0,'verified stale carriers with no new evidence do not restart held scans');
    return {ok:true,storage:realIDB?'real IndexedDB':'memory unit only',checks:labels.length,labels};
   }finally{clearTimeout(timer);release();if(run)await run;await w.e.close();await w.close();}
  }
@@ -496,7 +519,12 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
    }
    // A conflicting authority read must still rebuild the send.
    {const write=w.st.write;let conflicts=0;w.st.write=async function(ops,checks){if(conflicts<5&&ops.some(o=>o.s==='outbox')){conflicts++;let err;try{await write.call(this,[],[{s:'kv',k:'group-send-conflict-probe',v:1}]);}catch(e){err=e;}throw err;}return write.call(this,ops,checks);};
-    try{const id=wire.newID(),again=await w.e.sendDM({id,conv,body:'GROUP_SEND_AFTER_CONFLICT'}),kept=(await w.st.all('outbox')).filter(x=>x.lid===again.lid);check(conflicts===5&&again.lid===id&&kept.length===again.copies.length&&kept.length>0,'group send survives a burst of local conflicts under the same send ID (MEL-849)');}finally{w.st.write=write;}}
+    const sealFiles=w.e.sealFiles.bind(w.e),seals=new Map();
+    w.e.sealFiles=async(plain,pin)=>{seals.set(pin.fingerprint,(seals.get(pin.fingerprint)||0)+1);return sealFiles(plain,pin);};
+    try{const id=wire.newID(),again=await w.e.sendDM({id,conv,body:'GROUP_SEND_AFTER_CONFLICT',files:[{name:'screenshot.png',size:3,bytes:new Uint8Array([1,2,3])}]}),kept=(await w.st.all('outbox')).filter(x=>x.lid===again.lid);
+      check(conflicts===5&&again.lid===id&&kept.length===again.copies.length&&kept.length>0,'group send survives a burst of local conflicts under the same send ID (MEL-849)');
+      check(kept.every(r=>r.files.length===1&&seals.get(r.recipient_fp)===1),'a conflicted screenshot send seals once per exact current key');
+    }finally{w.st.write=write;w.e.sealFiles=sealFiles;}}
   }
   await w.close();
   // Receiving a delayed turn cannot turn the current roster into proof

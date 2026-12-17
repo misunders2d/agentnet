@@ -1,5 +1,20 @@
 # Next-release interaction coverage and responsiveness
 
+## Browser history catch-up, December 17, 2026
+
+Reuses the TDLib `03220f6b` catch-up slices and live interleave recorded
+below. Browser retries give a recent encrypted envelope a turn before
+advancing the saved backlog cursor. Verified archive entries notify the
+view in batches. The browser follows the Go client's group proof checks
+before clearing a superseded context and keeps the newer installed state.
+
+`TestBrowserReceiveResilienceRealIndexedDB` covers priority, cursor wrap
+and existing pending rows after upgrade. The group carrier checks cover
+stale-context recovery, rejection of a signed fork, and attachment reuse
+during send retries. The full-part fixture checks a view notification and
+live file upload while import is paused. Physical iPhone Safari still
+needs verification.
+
 ## Chat filters and group sends, December 17, 2026
 
 The chat filters keep all four labels in one row at the minimum desktop
