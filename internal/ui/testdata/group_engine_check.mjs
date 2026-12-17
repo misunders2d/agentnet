@@ -495,8 +495,8 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
     } finally {w.st.write=write;}
    }
    // A conflicting authority read must still rebuild the send.
-   {const write=w.st.write;let conflicts=0;w.st.write=async function(ops,checks){if(!conflicts&&ops.some(o=>o.s==='outbox')){conflicts++;let err;try{await write.call(this,[],[{s:'kv',k:'group-send-conflict-probe',v:1}]);}catch(e){err=e;}throw err;}return write.call(this,ops,checks);};
-    try{const id=wire.newID(),again=await w.e.sendDM({id,conv,body:'GROUP_SEND_AFTER_CONFLICT'}),kept=(await w.st.all('outbox')).filter(x=>x.lid===again.lid);check(conflicts===1&&again.lid===id&&kept.length>0,'group send retries a local store conflict under the same send ID (MEL-849)');}finally{w.st.write=write;}}
+   {const write=w.st.write;let conflicts=0;w.st.write=async function(ops,checks){if(conflicts<5&&ops.some(o=>o.s==='outbox')){conflicts++;let err;try{await write.call(this,[],[{s:'kv',k:'group-send-conflict-probe',v:1}]);}catch(e){err=e;}throw err;}return write.call(this,ops,checks);};
+    try{const id=wire.newID(),again=await w.e.sendDM({id,conv,body:'GROUP_SEND_AFTER_CONFLICT'}),kept=(await w.st.all('outbox')).filter(x=>x.lid===again.lid);check(conflicts===5&&again.lid===id&&kept.length===again.copies.length&&kept.length>0,'group send survives a burst of local conflicts under the same send ID (MEL-849)');}finally{w.st.write=write;}}
   }
   await w.close();
   // Receiving a delayed turn cannot turn the current roster into proof
@@ -607,11 +607,40 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
   // new group publication. An unrelated author or changed signature cannot.
   for(const mode of ['host','non-admin','bad-signature']) {
    w=await world();await w.receive(c.proof);await w.receive(c.context);await w.receive(c['p6-memberships']);
-   await w.receive(v.participations['p20-forward-'+mode]);
+   const dismissal=v.participations['p20-forward-'+mode];
+   if(mode==='host'){
+    w.e.groupSupport=async()=>true;w.e.requireHumanSupport=async()=>{};w.e.requireGroupHumanSupport=async()=>{};
+    w.e.supports=async()=>[true,''];w.e.sendGroupCopy=async()=>'';w.e.post=async()=>{};
+    const id=wire.newID(),pid=v.participations['p6-target'],write=w.st.write;
+    let usedOldAudience=false;
+    w.st.write=async function(ops,checks){
+     const rows=ops.filter(o=>o.s==='outbox'&&o.v?.lid===id);
+     if(rows.length&&!usedOldAudience){
+      usedOldAudience=rows.some(o=>o.v.human?.audience.some(s=>s.pid===pid));
+      check(usedOldAudience,'first send attempt captured the still-active participant');
+      await w.receive(dismissal);
+     }
+     return write.call(this,ops,checks);
+    };
+    try{
+     const sent=await w.e.sendDM({id,conv,body:'Group send during a participant dismissal'});
+     const rows=(await w.st.all('outbox')).filter(r=>r.lid===id);
+     check(usedOldAudience&&sent.lid===id&&rows.length>0&&rows.length===sent.copies.length,'dismissal preserves the send and its exact logical ID');
+     check(rows.every(r=>r.to!==v.invited_roster.devices[0].address&&!r.human?.audience.some(s=>s.pid===pid)),'rebuilt send excludes the dismissed participant');
+    }finally{w.st.write=write;}
+   }else await w.receive(dismissal);
    const valid=mode==='host',info=(await w.e.agentConv(v.participations['p6-target'])).info;
    check(info.state===(valid?'dismissed':'active'),'forwarded '+mode+' exact counted end authority');
    check(!!await w.st.get('held',wire.parseEnvelope(v.participations['p20-forward-'+mode].envelope).id)===!valid,'forwarded '+mode+' author signature checked before admission');
    if(valid) {
+    const signedEnd=v.participations['p20-forward-host'].inner;
+    const end=await w.st.get('inbox',signedEnd.id), duplicate={...end,id:wire.newID(),lid:wire.newID()};
+    const history={...duplicate,id:wire.newID(),lid:wire.newID(),history:true,at:end.at-1};
+    await w.st.write([{s:'inbox',k:duplicate.id,v:duplicate},{s:'inbox',k:history.id,v:history}]);
+    const ends=(await w.e.groupThread(conv)).messages.filter(m=>m.pid===info.pid&&m.event_type==='dismiss');
+    check(ends.length===1&&ends[0].id!==history.id,'group shows one live dismissal and keeps replayed proof out of the timeline');
+    check(!!await w.st.get('inbox',history.id),'quiet history still retains the signed dismissal');
+    await w.st.write([{s:'inbox',k:duplicate.id},{s:'inbox',k:history.id}]);
     await w.e.discloseHumanAudience();
     const endRows=()=>w.st.all('outbox').then(rows=>rows.filter(r=>r.pid===info.pid&&r.sub==='event'&&wire.parseEvent(r.body).type==='dismiss'));
     const before=await endRows();

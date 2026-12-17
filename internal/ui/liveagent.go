@@ -77,10 +77,21 @@ func (p dmPeople) eventShown(m client.ConvMessage, seen map[string]bool) bool {
 	}
 	info, human := p.humans[ev.PID]
 	if !human { // one row per exact signed record: each original's shared copy is no new row
-		if seen[ev.Hash()] {
+		key := ev.Hash()
+		if p.group && ev.Role != protocol.RoleHuman {
+			// Historical proof belongs in the membership ledger. Multiple
+			// authorized dismissals can describe the same live departure.
+			if m.Claimed != "" {
+				return false
+			}
+			if ev.Type == protocol.EventDismiss {
+				key = "dismiss/" + ev.PID
+			}
+		}
+		if seen[key] {
 			return false
 		}
-		seen[ev.Hash()] = true
+		seen[key] = true
 		return true
 	}
 	if p.humanHidden(info) || m.Dir == "out" && ev.Author.Person != p.me.Person {

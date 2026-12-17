@@ -415,6 +415,19 @@ function verifyStoredRow(check, actual) {
 // only reads its rows, so it compares them without copying each one first.
 const authorityJSON = (store, k, row) => JSON.stringify({ k, v: authorityFields(store, row) });
 const participationEventSource = row => !(row.history && row.group_history) && (row.sub === "event" || !!row.human);
+// History can carry agent membership proof without replaying its service
+// messages. Several transported records can end the same live participation.
+function groupTimelineEvent(row, humans, seen) {
+  if(row.sub!=="event")return true;
+  let e;
+  try{e=wire.parseEvent(row.body);}catch{return true;}
+  if(e.role==="human"||humans.has(e.pid))return true;
+  if(row.history)return false;
+  const key=e.type==="dismiss"?"dismiss/"+e.pid:wire.eventJSON(e);
+  if(seen.has(key))return false;
+  seen.add(key);
+  return true;
+}
 const scopeRow = (row, scope) => !row.forwarded && (!scope.participation || participationEventSource(row)) &&
   (!scope.transfer_topic||row.transfer_topic?.[0]===scope.transfer_topic[0]&&row.transfer_topic?.[1]===scope.transfer_topic[1]) && (!scope.transfer_lid||row.transfer_lid?.[0]===scope.transfer_lid[0]&&row.transfer_lid?.[1]===scope.transfer_lid[1]) && (!scope.transfer_meta||row.transfer_meta===scope.transfer_meta) && ["conv", "pid", "sub", "lid", "thread_peer"].every((k) => scope[k] === undefined || row[k] === scope[k]) && (!scope.organization || !!row.topic_event || scope.ids.includes(row.id) || scope.ids.includes(row.lid) || [wire.SubRevision,wire.SubRetraction].includes(row.sub) && scope.ids.includes(row.ref?.id));
 
@@ -4612,10 +4625,8 @@ export class Engine {
         const h=await this.humanPlan(c,pid,topic);
         return this.sendHumanTurn(c,{id:sendID,queued:true,beforeStore,kind:"message",body,topic,topic_event,quote,reply_to:replyTo||"",origin:"ui",files,receiver:reply_receiver,pid},h);
       }
-      const events=await this.convEvents(c.id),members=await this.dmMembers(c,events);
-      const captured=await this.roomPlan(c,events,members,topic);
-      if(captured)return this.sendHumanTurn(c,{id:sendID,queued:true,beforeStore,kind:"message",body,topic,topic_event,quote,reply_to:replyTo||"",origin:"ui",files,receiver:reply_receiver},captured);
-      return this.sendGroupTurn(c, {id:sendID,queued:true,beforeStore,body, topic,topic_event,quote,reply_to:replyTo || "",files,receiver:reply_receiver});
+      return this.sendGroupTurn(c, {id:sendID,queued:true,beforeStore,body, topic,topic_event,quote,reply_to:replyTo || "",files,receiver:reply_receiver,
+        replanAudience:!topic_event&&!reply_receiver&&!beforeStore});
     }
     try { replyTo=await this.logicalReply(conv,replyTo,true,"Conversation",!pid&&!reply_receiver); } catch(e) { throw Error("A reply stays within its conversation: "+e.message); }
     const human = await this.livePlan(c,pid,"",topic);
@@ -6350,9 +6361,12 @@ export class Engine {
     }
     const inbox=read.inbox,outbox=read.outbox,only=new Set([conv]);
     const visitorPIDs=new Set(infos.filter(i=>i.external&&i.host?.address===this.address&&i.host.fingerprint===this.fp).map(i=>i.pid));
-    const messages=[...list||await this.convMessages(conv,inbox,outbox,read),...await this.continuityNotices(conv,[],read)].sort((a,b)=>a.at-b.at).filter(m=>role==="member"||role==="former_member"||visitorPIDs.has(m.pid||m.excerpt_pid)||m.human?.audience.some(s=>visitorPIDs.has(s.pid))),shownReply=linkReplies(messages,this.fp);
-    const personLabel=pid=>pid===this.me.person?"You":members.find(p=>p.person===pid)?.label||"Someone";
     const parts=new Map(infos.map(i=>[i.pid,i])),humans=new Map(infos.filter(i=>i.role==="human").map(i=>[i.pid,i]));
+    const seenEvents=new Set();
+    const messages=[...list||await this.convMessages(conv,inbox,outbox,read),...await this.continuityNotices(conv,[],read)].sort((a,b)=>a.at-b.at)
+      .filter(m=>role==="member"||role==="former_member"||visitorPIDs.has(m.pid||m.excerpt_pid)||m.human?.audience.some(s=>visitorPIDs.has(s.pid)))
+      .filter(m=>groupTimelineEvent(m,humans,seenEvents)),shownReply=linkReplies(messages,this.fp);
+    const personLabel=pid=>pid===this.me.person?"You":members.find(p=>p.person===pid)?.label||"Someone";
     const basis=m=>{
       const here=!m.fp&&!m.history,event=m.sub==="continuity"?m.body:m.sub==="event"?this.eventText(m.body,null,members,humans.get(m.pid)||false,{originals:members,member:role==="member"}):"",fp=m.fp||m.claimed_key||this.fp;
       const targetPerson=read.fpPersons.get(fp)||"",named=this.controlsNaming(read,only,fp,m.lid);
@@ -7235,12 +7249,23 @@ export class Engine {
     return rows[0].lid || rows[0].id;
   }
 
-  // sendGroupTurn retries a local store conflict (a receive committed
-  // between its reads and its write) like sendHumanTurn: nothing was stored,
-  // so the turn is rebuilt from current state, at most three more times.
-  async sendGroupTurn(c,fields,attempt=0) {
-    try { return await this.sendGroupTurnOnce(c,fields); }
-    catch (e) { if (e instanceof StoreConflict && !fields.organization_batch && attempt < 3) return this.sendGroupTurn(c,fields,attempt+1); throw e; }
+  // A queued chat send can rebuild its audience while verified changes arrive.
+  // Reviewed operations keep their existing stale-review behavior.
+  async sendGroupTurn(c,fields) {
+    if(fields.replanAudience)fields={...fields,id:this.localSendID(fields.id)};
+    for(let delay=0,attempt=0;;attempt++){
+      try { return await this.sendGroupTurnOnce(c,fields); }
+      catch (e) {
+        if (!(e instanceof StoreConflict) || fields.organization_batch || this.closing || (!fields.replanAudience && attempt>=3))throw e;
+        if(fields.replanAudience){
+          // A scope check precedes the write. If an exact send is already
+          // stored, leave it to the outbox and the normal UI reconciliation.
+          if((await this.store.transferOriginal("outbox",c.id,fields.id)).length)throw e;
+          delay=delay?Math.min(delay*2,250):20;
+          await new Promise(resolve=>setTimeout(resolve,delay));
+        }
+      }
+    }
   }
 
   editReaderKey(conv,lid,fp) { return "group-edit-readers/"+conv+"/"+fp+"/"+lid; }
@@ -7274,11 +7299,11 @@ export class Engine {
       throw new Hold("invalid","Edit reader proof requires current own human devices.");
   }
 
-  async sendGroupTurnOnce(c,{id:sendID="",queued=false,beforeStore=null,body,topic="",topic_event=null,quote="",reply_to="",files=[],receiver=null,organization_review=null,contribution_review=null,organization_batch=null}) {
+  async sendGroupTurnOnce(c,{id:sendID="",queued=false,beforeStore=null,body,topic="",topic_event=null,quote="",reply_to="",files=[],receiver=null,organization_review=null,contribution_review=null,organization_batch=null,replanAudience=false}) {
     checkFiles(files);
     if(wire.topicOrganization(topic_event)){wire.checkTopic({v:wire.Version2,kind:"message",topic,topic_event,attachments:files,receiver_route:receiver});await this.topicOrganizationAuthor(c);}
     const consentChecks=[], consentEvents=await this.convEvents(c.id,consentChecks), consentMembers=await this.dmMembers(c,consentEvents,consentChecks), human=wire.topicOrganization(topic_event)||wire.conversationResources(topic_event)?null:await this.roomPlan(c,consentEvents,consentMembers,topic);
-    if(human&&!wire.topicOrganization(topic_event)&&!wire.conversationResources(topic_event))return this.sendHumanTurn(c,{id:sendID,queued,kind:"message",body,topic,topic_event,quote,reply_to,files,receiver,contribution_review,beforeStore},human);
+    if(human&&!wire.topicOrganization(topic_event)&&!wire.conversationResources(topic_event))return this.sendHumanTurn(c,{id:sendID,queued,kind:"message",body,topic,topic_event,quote,reply_to,files,receiver,contribution_review,beforeStore,replanAudience},human);
     const checks=consentChecks, frozen=[], {packet,members}=await this.groupTurnEvidence(c.id,checks,false,frozen), me=await this.groupRead(checks,"kv","person"), own=me.email?await this.logicalGroupMember(packet,me.person):wire.groupMember(packet.state,me.person), reply=await this.groupReply(c.id,reply_to);
     if(wire.conversationResources(topic_event)){wire.checkTopic({v:wire.Version2,kind:"message",body,topic,topic_event,quote,reply_to,attachments:files,receiver_route:receiver});await this.resourceMembers(c.id,checks);}
     quote=await this.groupReply(c.id,quote);
@@ -12931,12 +12956,13 @@ export class Engine {
     if (!sender || !reader) throw new Hold("invalid", "Human author or recipient is outside captured authority.");
   }
 
-  async humanGate(c, rec, checks = []) {
+  async humanGate(c, rec, checks = [], replanAudience = false) {
     try {
       if (!c || !rec.human) throw new Error("Captured human conversation is missing.");
       const pin = await this.groupRead(checks, "pins", rec.to);
       if (!pin || pin.pending || pin.fingerprint !== rec.recipient_fp) throw new Error("Human recipient key changed.");
       const evidence = await this.humanEvidence(c, rec.human, checks);
+      if(replanAudience&&[...evidence.scopes.values()].some(p=>p.state!=="active"||p.held))throw new StoreConflict();
       const x=await this.assistantOf(c,rec,checks);
       if(c.kind!=="group"&&x?.external)await this.checkExternalReply(rec,x,evidence.members,checks);
       if(c.kind==="group") {
@@ -12945,7 +12971,7 @@ export class Engine {
       }
       await this.humanTurnAuthorization(rec, evidence, await this.assistantOf(c, rec, checks), this.address, this.fp, rec.to, pin.fingerprint,false,checks);
       return { why: "", pin };
-    } catch (e) { return { why: e.message }; }
+    } catch (e) { if(replanAudience&&e instanceof StoreConflict)throw e;return { why: e.message }; }
   }
 
   // sendHumanTurn sends an ordinary turn to the captured human audience, or,
@@ -12959,6 +12985,7 @@ export class Engine {
     if (request && (!["question", "task"].includes(n.kind) || !n.target || n.receiver)) throw new Error("An addressed request names its assistant only.");
     if(c.kind==="group" && request && h.proof.some(e=>e.role==="human") && !h.audience.some(s=>s.decision===x?.parent))throw Error("Group human guest execution audience is not enabled.");
     const checks = [], evidence = await this.humanEvidence(c, h, checks);
+    if(n.replanAudience&&[...evidence.scopes.values()].some(p=>p.state!=="active"||p.held))throw new StoreConflict();
     const root = c.kind==="group" ? wire.parseGroupRoot(c.root) : wire.parseRoot(c.root), fan = c.kind==="group" ? [] : root.members.map(m => ({ person: m.person, roster: evidence.members.get(m.person).hash }));
     const groupAdmission=c.kind==="group"?evidence.members.epochs.get(this.fp):"";
     if(c.kind==="group"&&!groupAdmission) {
@@ -13021,13 +13048,13 @@ export class Engine {
       recs.push({ ...inner, ...(signedInner.edit_readers?{revision_files_cap:true,edit_reader_proof:true}:{}), ...(n.proposal_choice?{proposal_choice:n.proposal_choice}:{}), ...(n.contribution_review?{contribution_review:n.contribution_review}:{}), send_group:n.send_group||"", send_group_wire:!!inner.send_group, ...(prepared ? { receiver_route: prepared.route } : {}), at, own, envelope, ...(groupAdmission?{group_admission:groupAdmission}:{}), recipient_fp: d.fingerprint, required_cap: wire.conversationAudienceRequirement(wire.guestAgentRequirement(wire.CapHumanParticipation,!!x?.parent||wire.guestAgentCopy({human:h})),wire.conversationAudience(h)), files: sealed.length ? sealed : undefined, state: why ? "waiting" : "queued", detail: why });
     }
     if (!recs.length) throw new Error("No authorized human audience device.");
-    for (const r of recs) { const gate = await this.humanGate(c, r, checks); if (gate.why) throw new Error(gate.why); }
+    for (const r of recs) { const gate = await this.humanGate(c, r, checks, n.replanAudience); if (gate.why) throw new Error(gate.why); }
     const consentEvents=c.kind==="group"?[...await this.convEvents(c.id,checks),...await Promise.all(h.proof.map(async e=>({e,hash:await wire.eventHash(e)})))]:[];
     const roomOps=c.kind==="group"?await this.roomStoredOps(c.id,checks,recs[0],this.fp,consentEvents,evidence.members):[];
     if(editReaders)roomOps.push({s:"kv",k:this.editReaderKey(c.id,lid,this.fp),v:editReaders});
     try { await this.commitReceiverCopies(recs, prepared, checks, roomOps,n.queued,n.beforeStore); }
     catch (e) {
-      if (e instanceof StoreConflict && attempt < 3) return this.sendHumanTurn(c, original, h, x, attempt + 1);
+      if (e instanceof StoreConflict && !n.replanAudience && attempt < 3) return this.sendHumanTurn(c, original, h, x, attempt + 1);
       throw e;
     }
     await this.keepSent(plain); this.changed(false, c.id);
@@ -13797,7 +13824,7 @@ export class Engine {
         const member=wire.groupMember(packet.state,e.author.person);
         if(!visible && member && await wire.groupAdmissionHash(member.admission)===e.author.group_admission) {
           const h=member.admission.history?.find(h=>h.lid===ref.lid&&h.author===ref.fingerprint);
-          if(h)for(const row of await this.authorityRows({conv:c.id},checks,view))if(row.lid===ref.lid && (row.fp||this.fp)===ref.fingerprint && await wire.groupHistoryContentHash(c.id,row)===h.hash)visible=true;
+          if(h)for(const row of await this.authorityRows({conv:c.id,lid:ref.lid},checks,view))if((row.fp||this.fp)===ref.fingerprint && await wire.groupHistoryContentHash(c.id,row)===h.hash)visible=true;
         }
         if(visible)allowed.push(ref);
       }

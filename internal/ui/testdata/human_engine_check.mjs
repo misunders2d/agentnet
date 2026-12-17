@@ -145,11 +145,13 @@ for (const mode of ['once', 'pending-key', 'persistent', 'other-error']) {
   const write = a.store.write.bind(a.store), events = [], posted = w.posts.length;
   a.store.write = async (ops, snapshots) => {
     const event = ops.find(o=>o.s==='outbox' && o.v?.conv===conv && o.v.sub==='event');
-    if (event && snapshots?.some(c=>c.s==='inbox' && c.scope?.conv===conv)) {
+    const key='room-memberships/'+conv;
+    if (event && snapshots?.some(c=>c.s==='kv' && c.k===key)) {
       events.push(event.v.body);
       if (mode==='persistent' || events.length===1) {
-        const row=(await a.store.byConv('inbox',conv)).find(r=>!r.sub);
-        await write([{s:'inbox',k:row.id,v:{...row,read:!row.read}}]);
+        // Flip the stored representation of an empty ledger. An ordinary
+        // read receipt no longer changes a participation snapshot.
+        await write([{s:'kv',k:key,v:(await a.store.get('kv',key)) ? undefined : []}]);
         if(mode==='pending-key') {
           const pin=await a.store.get('pins',b.address);
           await write([{s:'pins',k:b.address,v:{...pin,pending:'fixture changed key'}}]);

@@ -33,9 +33,13 @@ func TestFilterPillsFitRendered(t *testing.T) {
 	ts.Config.Handler = New(p, ts.Listener.Addr().String(), testToken).Handler()
 	ts.Start()
 	t.Cleanup(ts.Close)
-	out := browserCheck(t, "testdata/filter_pills_rendered.cjs", ts.URL+"/?t="+testToken, "comic")
-	if !strings.Contains(out, "filter pills rendered PASS") {
-		t.Fatalf("no pass line:\n%s", out)
+	for _, skin := range []string{"comic", "office"} {
+		t.Run(skin, func(t *testing.T) {
+			out := browserCheck(t, "testdata/filter_pills_rendered.cjs", ts.URL+"/?t="+testToken, skin)
+			if !strings.Contains(out, "filter pills rendered PASS: "+skin) {
+				t.Fatalf("no pass line:\n%s", out)
+			}
+			t.Logf("%s", out)
+		})
 	}
-	t.Logf("%s", out)
 }

@@ -1,5 +1,21 @@
 # Next-release interaction coverage and responsiveness
 
+## Chat filters and group sends, December 17, 2026
+
+The chat filters keep all four labels in one row at the minimum desktop
+list width. `TestFilterPillsFitRendered` checks Comic and Office from
+240 px desktop columns to 320 px phones, with 14 px text, 44 px targets,
+no overlap or clipping, and a working Groups filter.
+
+The browser group carrier tests admit an ordinary message and a signed
+dismissal during separate sends. The original send ID survives each
+change, and a dismissed recipient gets no copy. A burst of conflicts
+also exercises the retry path. Historical agent participation records stay
+out of the group timeline, and repeated live records show one dismissal
+per participation. The signed evidence remains available to permission
+checks. Chromium exercised the real IndexedDB store. The reported iPhone
+has yet to run this build.
+
 ## Review, history and direct topic Undo, December 16, 2026
 
 In the [Windows Firefox run](https://github.com/misunders2d/agentnet/actions/runs/49853643218),
