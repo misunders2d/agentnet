@@ -27,7 +27,9 @@ scroll), the relay counts the page delivered and `hub cleanup
 --delivered-older-than` (default 720h) may remove its ciphertext; the source
 never learns and nothing would restage it. So a reader now keeps each
 waiting page's ciphertext, still encrypted and not imported, once nothing
-waits to be imported; import still waits for the chat. Limit: a page the
+waits to be imported; import still waits for the chat. Kept ciphertext
+is removed when the chat is deleted past the page or the page ends
+unavailable, and fetched again if lost from the device. Limit: a page the
 relay removed before the reader kept it (reader offline past the cleanup
 age) still ends unavailable with no restaging; a reversible alternative is
 a reader-to-source restage request over own-device sync (new message

@@ -11503,6 +11503,7 @@ export class Engine {
       ops.push(...await this.eraseOps(conv, inbox, outbox, checks)); kept = this.keptCount(conv, inbox, outbox);
       await this.store.write(ops,checks);
     } finally { await this.loadErased(); }
+    this.archives().wake().catch(()=>{}); // kept history pages the deletion passed are removed
     this.changed();
     return { note: deletionNote(false, await this.shareErased(), kept) };
   }

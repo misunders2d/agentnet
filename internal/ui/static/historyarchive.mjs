@@ -195,14 +195,14 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
           // turns never cut a chat into short pages.
           const lead=rows.find(r=>!pageTS(r))||rows[0],page=pageTS(lead)?lead.conv:'';
           const maxEntries=page?pageEntries:wire.HistoryArchivePackEntries,maxBytes=page?wire.HistoryPageMaxBytes:wire.HistoryArchiveMaxBytes;
-          let first=0,last=0;
+          let first=0,last=0,skipped=false;
           const checks=[],{
             own,pin
           }=await gate(lead,checks),entries=[],chosen=[];
           let size=utf8.encode(JSON.stringify({v:2,entries:[]})).length,full=false;
           for(const row of rows){
             const ts=pageTS(row);
-            if(page?!ts||row.conv!==page:ts)continue;
+            if(page?!ts||row.conv!==page:ts){skipped=true;continue;} // complete: another kind or chat follows in its own part
             const current=await e.groupRead(checks,'outbox',row.id);
             if(current?.state!=='archive_staged'||current.archive_chunk)break;
             const envelope=JSON.parse(row.envelope),env=wire.parseEnvelope(envelope),blobs=[];
@@ -227,6 +227,7 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
             if(ts){first=first?Math.min(first,ts):ts;last=Math.max(last,ts);}
             if(entries.length===maxEntries){full=true;break;}
           }
+          full||=skipped;
           if(!entries.length||!full&&outstanding>0)break;
           // A chat's first page goes at once (its newest messages); later
           // pages wait to be full, or for the chat's end or catch-up's.
@@ -365,8 +366,19 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
     return !(newest.get(job.conv)>=job.last);
   }
   const ended=(newest,j)=>{if(j?.conv&&(j.state==='done'||j.state==='gone'))newest.set(j.conv,Math.max(newest.get(j.conv)??-Infinity,j.last));};
+  // Go dropKeptPages: kept page ciphertext that will never be imported (its
+  // chat was deleted past it, or the page ended unavailable) is removed.
+  async function dropKept(){
+    for(const job of await e.store.prefix('kv',incoming)){
+      if(!job.conv||!job.retained||job.state==='done')continue;
+      if(job.state!=='gone'&&(e.deletedAt?.get(job.conv)||0)<job.last)continue;
+      try{await e.store.write([{s:'kv',k:incoming+job.id,v:{...job,retained:false}},{s:'files',k:'archive/'+job.id,v:undefined}],[{s:'kv',k:incoming+job.id,v:job}]);}
+      catch(error){if(!(error instanceof StoreConflict))throw error;}
+    }
+  }
   async function importPass(){
     await sweepVersion1();
+    await dropKept();
     const all=(await e.store.prefix('kv',incoming)).sort((a,b)=>(a.order??0)-(b.order??0)||a.id.localeCompare(b.id));
     const rank=j=>j.conv&&j.requested?0:!j.conv&&j.retained||j.index>0?1:!j.conv?2:3;
     all.sort((a,b)=>rank(a)-rank(b)||(a.conv&&b.conv?(b.last-a.last):0));

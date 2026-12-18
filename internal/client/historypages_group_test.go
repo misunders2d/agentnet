@@ -16,6 +16,17 @@ import (
 // the phone, the group and the packed descriptors (eager parts and pages).
 func groupPagesFixture(t *testing.T, rows, per int) (*Agent, *Agent, string, []envelope.Envelope) {
 	t.Helper()
+	return groupPagesFixtureWith(t, per, func(a *Agent, conv string) {
+		for i := 0; i < rows; i++ {
+			if _, err := a.SendConv(tctx(t), conv, ConvOutgoing{Body: fmt.Sprintf("grp-%03d", i)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
+func groupPagesFixtureWith(t *testing.T, per int, send func(a *Agent, conv string)) (*Agent, *Agent, string, []envelope.Envelope) {
+	t.Helper()
 	_, a, phone, packet := groupHistoryLinkedFixture(t)
 	conv := packet.State.Conv
 	label, name, _ := protocol.SplitAddress(phone.Address)
@@ -26,11 +37,7 @@ func groupPagesFixture(t *testing.T, rows, per int) (*Agent, *Agent, string, []e
 		return err == nil && profile.Live && profile.Supports(phone.Address, phone.Self().SignKey, protocol.CapHistoryArchive)
 	})
 	stopPhone()
-	for i := 0; i < rows; i++ {
-		if _, err := a.SendConv(tctx(t), conv, ConvOutgoing{Body: fmt.Sprintf("grp-%03d", i)}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	send(a, conv)
 	if err := phone.store.pin(a.Self()); err != nil {
 		t.Fatal(err)
 	}
@@ -233,5 +240,162 @@ func TestHistoryPagesGroupKeyChangeRecovery(t *testing.T) {
 	var held int
 	if err := phone.store.db.QueryRow(`SELECT count(*) FROM quarantine`).Scan(&held); err != nil || held != 0 {
 		t.Fatalf("%d group children held after recovery: %v", held, err)
+	}
+}
+
+// TestHistoryPagesGroupEditAcrossPages: a group message edited after later
+// turns, its history paged three turns at a time. At every step the original
+// is either absent or shown with its edit (catch-up stages an edit with its
+// original), and in the end it shows edited, never as a live turn, with
+// nothing left held.
+func TestHistoryPagesGroupEditAcrossPages(t *testing.T) {
+	const per = 3
+	a, phone, conv, descriptors := groupPagesFixtureWith(t, per, func(a *Agent, conv string) {
+		sent, err := a.SendConv(tctx(t), conv, ConvOutgoing{Body: "grp-original"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 2*per; i++ {
+			if _, err := a.SendConv(tctx(t), conv, ConvOutgoing{Body: fmt.Sprintf("grp-%03d", i)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ref, err := a.RefOf(conv, sent.ID, "out")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = a.Revise(tctx(t), ref, "grp-edited"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, env := range descriptors {
+		if err := phone.storeReceived(tctx(t), env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drainPages(t, phone)
+	look := func() {
+		for i := 0; i < 5 && phone.retryProof(tctx(t)); i++ {
+		}
+	}
+	look()
+	// Never shown unedited: catch-up stages an original with its edits, so
+	// they travel in one page; a held edit would wait for its original.
+	edited := func() {
+		t.Helper()
+		messages, err := phone.ConversationMessages(conv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range messages {
+			if m.Body == "grp-original" && m.Text != "grp-edited" {
+				t.Fatalf("original shown without its edit: %+v", m)
+			}
+		}
+	}
+	edited()
+	for i := 0; i < 10; i++ {
+		older, err := phone.OlderHistory(conv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if older.State == OlderHistoryNone {
+			break
+		}
+		if _, err := phone.RequestOlderHistory(conv); err != nil {
+			t.Fatal(err)
+		}
+		drainPages(t, phone)
+		look()
+		edited()
+	}
+	messages, err := phone.ConversationMessages(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, m := range messages {
+		if m.Body == "grp-original" {
+			found = m.Text == "grp-edited" && m.Edited && m.History && m.Exec == nil
+			if !found {
+				t.Fatalf("original across pages: %+v", m)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("original never shown")
+	}
+	var held int
+	if err := phone.store.db.QueryRow(`SELECT count(*) FROM quarantine`).Scan(&held); err != nil || held != 0 {
+		t.Fatalf("%d children still held: %v", held, err)
+	}
+}
+
+// TestHistoryPagesGroupAfterEpochChange: the group moves on (renamed: a new
+// signed state) after its pages were catalogued. Older pages asked for later
+// still admit their turns against the proofs of the state they were sent in:
+// every turn shows, none is held or shown as live.
+func TestHistoryPagesGroupAfterEpochChange(t *testing.T) {
+	const rows, per = 10, 4
+	a, phone, conv, _ := groupPagesFixture(t, rows, per)
+	a, phone, conv, descriptors := groupPagesFixture(t, rows, per)
+	before, err := a.GroupContext(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.RenameGroup(tctx(t), conv, "Renamed after paging"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The phone catalogs the pages and imports the newest, then learns the
+	// group's new state; the source is gone before older pages are asked for.
+	for _, env := range descriptors {
+		if err := phone.storeReceived(tctx(t), env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drainPages(t, phone)
+	if err := phone.SyncGroup(tctx(t), conv); err != nil { // the relay's group journal, as on a "groups" head
+		t.Fatal(err)
+	}
+	for j := 0; j < 5 && phone.retryProof(tctx(t)); j++ {
+	}
+	if g, err := phone.GroupContext(conv); err != nil || g.State.Seq <= before.State.Seq {
+		t.Fatalf("phone did not take the renamed group: seq %d -> %d %v", before.State.Seq, g.State.Seq, err)
+	}
+	for i := 0; i < 10; i++ {
+		older, err := phone.OlderHistory(conv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if older.State == OlderHistoryNone {
+			break
+		}
+		if _, err := phone.RequestOlderHistory(conv); err != nil {
+			t.Fatal(err)
+		}
+		drainPages(t, phone)
+		for j := 0; j < 5 && phone.retryProof(tctx(t)); j++ {
+		}
+	}
+	if got := groupShown(t, phone, conv); len(got) != rows {
+		var held []string
+		r, _ := phone.store.db.Query(`SELECT reason FROM quarantine`)
+		for r.Next() {
+			var h string
+			r.Scan(&h)
+			held = append(held, h)
+		}
+		r.Close()
+		t.Fatalf("after the group moved on %d of %d turns shown: %v; held %v", len(got), rows, got, held)
+	}
+	var held int
+	if err := phone.store.db.QueryRow(`SELECT count(*) FROM quarantine`).Scan(&held); err != nil || held != 0 {
+		t.Fatalf("%d group children held: %v", held, err)
 	}
 }

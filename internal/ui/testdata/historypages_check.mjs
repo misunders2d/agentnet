@@ -98,6 +98,7 @@ check(fetched.length===4&&(await phone.olderHistoryField('chat-a')).history_olde
 check(!(await phone.olderHistoryField('chat-a')).history_older,'deleted chat offers no older history');
 await phone.requestOlderHistory('chat-a');await phone.archives().wake();await settle(phone);
 check(fetched.length===4&&!(await job(older.id)).requested,'deleted chat fetches nothing');
+check(!(await phone.store.get('files','archive/'+older.id))&&!(await job(older.id)).retained,'deleted chat keeps no page ciphertext');
 // A chat listed late (no messages yet): only its newest page comes eagerly.
 await phone.store.write([{s:'inbox',k:'live-late',v:{id:'live-late',conv:'chat-late',from:peer.address,to:phone.address,ts:99,kind:'message',body:'live first',state:'new'}}]); // a live message that came first does not hide recent history
 const lateNew=await descriptor('chat-late',2,3),lateOld=await descriptor('chat-late',1,1);
@@ -120,6 +121,8 @@ const ownRecord=await phone.store.get('kv','person');
 await phone.store.write([{s:'kv',k:'person',v:{...ownRecord,devices:ownRecord.devices.filter(d=>d.address!==desk.address)}}]);
 await phone.requestOlderHistory('chat-orphan');await phone.archives().wake();await settle(phone);
 check((await job(orphan.id)).state==='gone'&&(await phone.olderHistoryField('chat-orphan')).history_older==='unavailable','a page from a removed device ends unavailable, not failed');
+await phone.archives().wake();await settle(phone);
+check(!(await phone.store.get('files','archive/'+orphan.id))&&!(await job(orphan.id)).retained,'an unavailable page keeps no ciphertext');
 await phone.store.write([{s:'kv',k:'person',v:ownRecord}]);
 // A kept page survives the relay's cleanup: once its ciphertext is gone from
 // the relay, asking still imports it from this device's kept copy.

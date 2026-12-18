@@ -459,6 +459,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 		maxEntries, maxBytes = a.historyPageEntries(), protocol.MaxHistoryPagePlaintext
 	}
 	var firstTS, lastTS int64
+	skipped := false
 	required := protocol.CapHistoryArchive
 	snapshotExtension := false
 	conversationAudienceExtension := false
@@ -472,9 +473,12 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 			break
 		}
 		if page && (!r.page || r.conv != lead.conv) || !page && r.page {
-			// Another kind or conversation waits for its own part. Group
-			// carriers are staged between their turns, so ending here would
-			// cut a chat into short pages; the part keeps filling instead.
+			// Another kind or chat waits for its own part, which can follow
+			// at once: this part is complete (eager rows go first, so a page
+			// never skips a carrier; an eager part skipping chat text ends
+			// with what it has). Collecting on past the skip keeps carriers
+			// staged between turns from cutting a chat into short pages.
+			skipped = true
 			continue
 		}
 		if len(chunk.Entries) == maxEntries {
@@ -542,6 +546,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 	required = guestAgentRequirement(required, guestAgentExtension)
 	required = steerRequirement(required, steerExtension)
 	required = conversationAudienceRequirement(required, conversationAudienceExtension)
+	full = full || skipped || len(chunk.Entries) == maxEntries
 	if !full && inFlight > 0 {
 		// Production is still filling this part; an earlier part's receipt
 		// or the next producer commit wakes packing again.
@@ -796,7 +801,52 @@ const archivePageToKeep = `SELECT id,envelope,source_fp,retained,pos,conv FROM h
 // never fetched, nor offered as older history.
 const historyPageDeleted = `EXISTS(SELECT 1 FROM conv_deleted_at d WHERE d.conv=j.conv AND j.last_ts<=d.at)`
 
+// archiveKeptToDrop: kept page ciphertext no longer wanted here, because
+// its chat was deleted past it or the page ended unavailable.
+const archiveKeptToDrop = `SELECT id,envelope FROM history_archive_jobs j WHERE retained=1 AND conv<>'' AND (done=1 AND error LIKE '` + historyPageGone + `%' OR done=0 AND ` + historyPageDeleted + `)`
+
+// dropKeptPages removes kept ciphertext that will never be imported.
+func (a *Agent) dropKeptPages() error {
+	rows, err := a.store.db.Query(archiveKeptToDrop)
+	if err != nil {
+		return err
+	}
+	type kept struct{ id, raw string }
+	var all []kept
+	for rows.Next() {
+		var k kept
+		if err = rows.Scan(&k.id, &k.raw); err != nil {
+			rows.Close()
+			return err
+		}
+		all = append(all, k)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for _, k := range all {
+		var env envelope.Envelope
+		if json.Unmarshal([]byte(k.raw), &env) == nil {
+			for _, b := range env.Blobs {
+				for _, p := range []string{a.downloadPath(b.ID), a.downloadPath(b.ID) + ".part"} {
+					if e := os.Remove(p); e != nil && !errors.Is(e, os.ErrNotExist) {
+						return e
+					}
+				}
+			}
+		}
+		if _, err = a.store.db.Exec(`UPDATE history_archive_jobs SET retained=0 WHERE id=?`, k.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
+	if err := a.dropKeptPages(); err != nil {
+		return false, err
+	}
 	var id, raw, fp, conv string
 	var retained, pos int
 	keepOnly := false
@@ -852,6 +902,9 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 	}
 	att := in.Attachments[0]
 	f := FileInfo{BlobID: att.Blob.ID, Name: att.Name, Size: att.Size, SHA256: att.SHA256, ctSize: att.Blob.Size, ctSHA256: att.Blob.SHA256}
+	if _, e := os.Stat(a.downloadPath(f.BlobID)); retained == 1 && errors.Is(e, os.ErrNotExist) {
+		retained = 0 // kept ciphertext was lost here: fetch it again
+	}
 	if retained == 0 {
 		if err = a.fetchCiphertext(ctx, f); err != nil {
 			var he *HubError
@@ -1010,6 +1063,13 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	a.noteStoredChange()
+	// This part may hold the proofs, contexts or originals that turns held
+	// from another part (a page fetched first) wait for: look again, as the
+	// browser does after an import (retryHeld).
+	if held, e := a.store.heldForProof(); e == nil && held {
+		a.convWork.due(convRetry)
+		a.kickNow()
+	}
 	// Final admissions and cursor are durable. The small completed descriptor
 	// remains for idempotent duplicate ACKs; the duplicate chunk can be released.
 	if err = os.Remove(a.downloadPath(f.BlobID)); err != nil && !errors.Is(err, os.ErrNotExist) {
