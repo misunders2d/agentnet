@@ -247,6 +247,14 @@ CREATE TRIGGER history_pages_view_set AFTER UPDATE ON history_archive_jobs WHEN 
  INSERT INTO view_dirty SELECT 'vc:'||NEW.conv,(SELECT max(seq)+1 FROM view_dirty) WHERE 1 ON CONFLICT DO UPDATE SET seq=excluded.seq;
 END;`
 
+// historyPageEntries bounds a page's turns (tests may lower it).
+func (a *Agent) historyPageEntries() int {
+	if a.pageEntries > 0 && a.pageEntries < protocol.MaxHistoryPageEntries {
+		return a.pageEntries
+	}
+	return protocol.MaxHistoryPageEntries
+}
+
 const archiveInFlight = `('archive_uploading','queued','waiting','custody')`
 
 // archivePack packs staged children into parts for each device whose window
@@ -280,7 +288,7 @@ func (a *Agent) archivePack(ctx context.Context) error {
 			chat, chatSize = 0, 0
 		}
 		waiting := t.inFlight > 0 && staged-chat < protocol.MaxHistoryArchiveEntries && size-chatSize < protocol.MaxHistoryArchivePlaintext &&
-			(chat == 0 || chat < protocol.MaxHistoryPageEntries && chatSize < protocol.MaxHistoryPagePlaintext)
+			(chat == 0 || chat < a.historyPageEntries() && chatSize < protocol.MaxHistoryPagePlaintext)
 		if t.inFlight < protocol.HistoryArchiveWindow && !waiting {
 			targets = append(targets, t)
 		}
@@ -386,12 +394,14 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 			}
 		}
 		r.conv = conv
-		// Chat history text whose copy keeps no local body may wait on the Hub
-		// as a page; its extension requirements add to the page's own, as in
-		// an eager part. A copy that keeps its body for delivery checks (group
-		// turns, with the proofs and contexts they need) and one with embedded
-		// structural files stay in eager parts.
-		r.page = !a.eagerHistory && sub == envelope.SubHistory && body == "" && conv != "" && r.ts > 0 && len(r.env.Blobs) == 0
+		// Chat history text may wait on the Hub as a page: DM and group
+		// turns, topics and replies alike. Its requirements add to the page's
+		// own exactly as in an eager part (the classification above reads a
+		// kept body the same way). Group proofs and contexts, sync state and
+		// copies with embedded structural files stay in eager parts, which
+		// the reader imports first, so a page's group turns find the signed
+		// proof and membership they are admitted against.
+		r.page = !a.eagerHistory && sub == envelope.SubHistory && conv != "" && r.ts > 0 && len(r.env.Blobs) == 0
 		selectedRows = append(selectedRows, r)
 	}
 	rowErr := rows.Err()
@@ -432,13 +442,21 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 	chunk := envelope.HistoryArchiveChunk{V: envelope.HistoryArchiveChunkVersion}
 	packed := make([]selected, 0, len(selectedRows))
 	full := len(selectedRows) == protocol.MaxHistoryArchiveEntries
-	// Plain history text goes as small pages of one conversation each
+	// Chat history text goes as small pages of one conversation each
 	// (MEL-646); everything else (proofs, contexts, sync state, carried
-	// files, extension copies) in eager parts as before.
-	page := first.page
+	// files) in eager parts as before. Eager rows go first: a reader admits
+	// a page's group turns against the proofs and contexts they carry.
+	lead := first
+	for _, r := range selectedRows {
+		if !r.page {
+			lead = r
+			break
+		}
+	}
+	page := lead.page
 	maxEntries, maxBytes := protocol.MaxHistoryArchiveEntries, protocol.MaxHistoryArchivePlaintext
 	if page {
-		maxEntries, maxBytes = protocol.MaxHistoryPageEntries, protocol.MaxHistoryPagePlaintext
+		maxEntries, maxBytes = a.historyPageEntries(), protocol.MaxHistoryPagePlaintext
 	}
 	var firstTS, lastTS int64
 	required := protocol.CapHistoryArchive
@@ -453,8 +471,14 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 		if r.env.To != dev.Address || r.fp != dev.Fingerprint() {
 			break
 		}
-		if page && (!r.page || r.conv != first.conv) || !page && r.page || len(chunk.Entries) == maxEntries {
-			full = true // a page or eager part ends where its kind or conversation does
+		if page && (!r.page || r.conv != lead.conv) || !page && r.page {
+			// Another kind or conversation waits for its own part. Group
+			// carriers are staged between their turns, so ending here would
+			// cut a chat into short pages; the part keeps filling instead.
+			continue
+		}
+		if len(chunk.Entries) == maxEntries {
+			full = true
 			break
 		}
 		entry := envelope.HistoryArchiveEntry{Envelope: r.env, Blobs: []envelope.HistoryArchiveBlob{}}
@@ -531,7 +555,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 		// commit, or catch-up's final one, wakes packing again.
 		var wait bool
 		if err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM history_jobs WHERE device=? AND fingerprint=? AND state='running') AND EXISTS(SELECT 1 FROM outbox c WHERE c.conv=? AND c.recipient=? AND c.recipient_fp=? AND c.sub='history' AND c.state IN ('archive_staged','archive_accepted') AND EXISTS(SELECT 1 FROM history_archive_entries e WHERE e.child=c.id))`,
-			dev.Address, dev.Fingerprint(), first.conv, dev.Address, dev.Fingerprint()).Scan(&wait); err != nil {
+			dev.Address, dev.Fingerprint(), lead.conv, dev.Address, dev.Fingerprint()).Scan(&wait); err != nil {
 			return err
 		}
 		if wait {
@@ -548,7 +572,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 	}
 	name := "agentnet-history-v2.json.gz"
 	if page {
-		if name, err = protocol.HistoryPageName(protocol.HistoryPage{Conv: first.conv, First: firstTS, Last: lastTS}); err != nil {
+		if name, err = protocol.HistoryPageName(protocol.HistoryPage{Conv: lead.conv, First: firstTS, Last: lastTS}); err != nil {
 			return err
 		}
 	}
