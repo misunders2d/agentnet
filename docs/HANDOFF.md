@@ -42,6 +42,15 @@ servers use the command line.
 - Interaction acceptance evidence (controls, latency, platforms) is kept in
   [INTERACTION_COVERAGE.md](INTERACTION_COVERAGE.md).
 
+The next release after v0.11.33 requires newest-first offline delivery, stable
+sent-time display order, and older text fetched over the network only when
+requested by scrolling. Verify bounded background work, retained data and
+real-phone catch-up before publication. The release scope is tracked together in
+[MEL-942](https://linear.app/mellanni/issue/MEL-942),
+[MEL-941](https://linear.app/mellanni/issue/MEL-941),
+[MEL-646](https://linear.app/mellanni/issue/MEL-646), and
+[MEL-546](https://linear.app/mellanni/issue/MEL-546).
+
 ## Architecture
 
 - **Client** (`internal/client`): `client.Agent` owns one agent home: keys,

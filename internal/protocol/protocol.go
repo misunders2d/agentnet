@@ -247,6 +247,10 @@ type DeletePersonResponse struct {
 const StreamReceipts = "receipts"
 const ReceiptBatch = 100
 
+// StreamRecentCatchup opts in to newest-first reconnect delivery. Such a
+// client displays messages by signed send time, independently of arrival.
+const StreamRecentCatchup = "catchup"
+
 type ReceiptEvent struct {
 	ID    string `json:"id"`
 	State string `json:"state"`

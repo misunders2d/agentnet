@@ -247,6 +247,57 @@ func TestMessageLaneMissingInFlightReleasesSlot(t *testing.T) {
 	}
 }
 
+func TestMessageLaneRecentReconnectKeepsOldCustody(t *testing.T) {
+	h, alice, bob, _ := blobHub(t, 1<<30)
+	var backlog [catchupPage*2 + 1]envelope.Envelope
+	for i := range backlog {
+		backlog[i] = laneTestEnvelope(t, alice, bob)
+		lanePost(t, h, alice, backlog[i], "")
+	}
+	events := pushStreamQuery(t, h, bob, "&"+protocol.StreamRecentCatchup+"=recent")
+	defer h.streams.disconnect(bob.addr)
+	if got := nextLaneMessage(t, events); got != backlog[len(backlog)-1].ID {
+		t.Fatalf("startup sent %s before the newest queued message", got)
+	}
+	laneAck(t, h, bob, backlog[len(backlog)-1].ID, protocol.StateDelivered)
+	fresh := laneTestEnvelope(t, alice, bob)
+	lanePost(t, h, alice, fresh, "")
+	order := len(backlog) - 2
+	seenFresh := false
+	for order >= 0 {
+		got := nextLaneMessage(t, events)
+		if got == fresh.ID && !seenFresh {
+			seenFresh = true
+		} else {
+			if got != backlog[order].ID {
+				t.Fatalf("catch-up row %d: got %s want %s", order, got, backlog[order].ID)
+			}
+			order--
+		}
+		laneAck(t, h, bob, got, protocol.StateDelivered)
+	}
+	if !seenFresh {
+		t.Fatal("fresh traffic waited for the full reconnect backlog")
+	}
+}
+
+func TestMessageLaneFreshSyncBypassesFullOldWindow(t *testing.T) {
+	h, alice, bob, _ := blobHub(t, 1<<30)
+	for range syncStreamWindow + 1 {
+		lanePost(t, h, alice, laneTestEnvelope(t, alice, bob), protocol.MessageLaneSync)
+	}
+	events := pushStreamQuery(t, h, bob, "&"+protocol.StreamRecentCatchup+"=recent")
+	defer h.streams.disconnect(bob.addr)
+	for range syncStreamWindow {
+		nextLaneMessage(t, events)
+	}
+	fresh := laneTestEnvelope(t, alice, bob)
+	lanePost(t, h, alice, fresh, protocol.MessageLaneSync)
+	if got := nextLaneMessage(t, events); got != fresh.ID {
+		t.Fatalf("new sync waited for the old window: got %s", got)
+	}
+}
+
 func TestMessageLaneLateOlderDemotionAndRestart(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "hub")
 	config := Config{DataDir: dir, PublicURL: "https://127.0.0.1:1", Heartbeat: time.Minute, Logf: t.Logf}

@@ -21,6 +21,12 @@ import (
 // Each frame is already bounded by MaxBody; blobs remain independently fetched.
 const syncStreamWindow = 8
 
+// Reconnect history is paced even when the reader can buffer it faster than
+// the device can persist and render it. Current traffic bypasses this timer.
+const catchupFrameRest = 25 * time.Millisecond
+const catchupBytesPerSecond = 1 << 20
+const catchupPage = 8
+
 // streams tracks live push connections per agent so new messages wake them
 // and revocation closes them.
 type streams struct {
@@ -274,8 +280,25 @@ func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 	signals := h.signals.subscribe(caller, sub)
 	defer h.signals.unsubscribe(caller, sub)
-	var liveSeq, adminNoticeCursor int64
-	var syncInFlight [syncStreamWindow]string
+	var liveSeq int64
+	recentCatchup := r.URL.Query().Get(protocol.StreamRecentCatchup) == "recent"
+	if recentCatchup {
+		liveSeq, err = h.store.custodyWatermark()
+		if err != nil {
+			return
+		}
+	}
+	startSeq := liveSeq
+	catchupSeq := startSeq
+	catchupTimer := time.NewTimer(time.Hour)
+	catchupTimer.Stop()
+	defer catchupTimer.Stop()
+	var catchupWake <-chan time.Time
+	var adminNoticeCursor int64
+	// Reserve one immediate sync turn for copies posted during catch-up, so
+	// an old dependency or unavailable blob cannot hold every sync slot.
+	var syncInFlight [syncStreamWindow + 1]string
+	reservedSync := syncStreamWindow
 	sentRelease := int64(-1) // the release is sent on connect and when it changes
 	sentDrive, sentDriveKind, sentDriveGen := "\x00", "\x00", int64(-1)
 	sentMembers := int64(-1) // so is the member list
@@ -411,6 +434,27 @@ func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
 		if len(msgs) != 0 {
 			continue // recheck live arrivals before giving sync a delivery turn
 		}
+		if catchupSeq > 0 && catchupWake == nil {
+			msgs, err := h.store.pendingInOrder(caller, ad.Session, protocol.MessageLaneLive, catchupSeq, catchupPage, true)
+			if err != nil {
+				return
+			}
+			if len(msgs) == 0 {
+				catchupSeq = 0
+			} else {
+				var sentBytes int
+				for _, m := range msgs {
+					if !write("event: message\ndata: %s\n\n", m.Envelope) || !between() {
+						return
+					}
+					catchupSeq = m.Seq - 1
+					sentBytes += len(m.Envelope)
+				}
+				catchupTimer.Reset(max(catchupFrameRest, time.Duration(sentBytes)*time.Second/catchupBytesPerSecond))
+				catchupWake = catchupTimer.C
+				continue
+			}
+		}
 		free := -1
 		for i, id := range syncInFlight {
 			if id != "" {
@@ -422,14 +466,30 @@ func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
 					syncInFlight[i] = ""
 				}
 			}
-			if syncInFlight[i] == "" {
+			if i != reservedSync && syncInFlight[i] == "" {
 				free = i
+			}
+		}
+		if recentCatchup && syncInFlight[reservedSync] == "" {
+			msgs, err := h.store.pendingForLane(caller, ad.Session, protocol.MessageLaneSync, startSeq, len(syncInFlight))
+			if err != nil {
+				return
+			}
+			for _, m := range msgs {
+				if slices.Contains(syncInFlight[:], m.ID) {
+					continue
+				}
+				if !write("event: message\ndata: %s\n\n", m.Envelope) || !between() {
+					return
+				}
+				syncInFlight[reservedSync] = m.ID
+				break
 			}
 		}
 		if free >= 0 {
 			// Query oldest custody without a sequence cursor: an older live
 			// row may have been demoted since the last sync frame was sent.
-			msgs, err := h.store.pendingForLane(caller, ad.Session, protocol.MessageLaneSync, 0, syncStreamWindow)
+			msgs, err := h.store.pendingForLane(caller, ad.Session, protocol.MessageLaneSync, 0, len(syncInFlight))
 			if err != nil {
 				return
 			}
@@ -452,7 +512,10 @@ func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
+
 		select {
+		case <-catchupWake:
+			catchupWake = nil
 		case signal := <-signals:
 			if signal.Session != ad.Session || signal.TS <= time.Now().Add(-protocol.SignalTTL).UnixMilli() {
 				continue // never move a stale signal or another recipient run into this stream

@@ -9,7 +9,37 @@ import (
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
+	"github.com/misunders2d/agentnet/internal/protocol"
 )
+
+func TestMessagingConversationPlacesLateMessageBySendTime(t *testing.T) {
+	w := newWorld(t, "")
+	persons(t, w.alice, w.bob)
+	runAgent(t, w.alice)
+	runAgent(t, w.bob)
+	conv := newDM(t, w.alice, w.bob)
+	_, root := rootOf(t, w.alice, conv)
+	now := time.Now().Unix()
+	for _, turn := range []struct {
+		body string
+		sent int64
+	}{{"current", now}, {"late old message", now - 60}} {
+		env := craft(t, w.alice, w.bob, envelope.Inner{
+			Kind: envelope.KindMessage, Body: turn.body, TS: turn.sent,
+			Conv: conv, Root: root, LID: protocol.NewID(), Origin: envelope.OriginUI,
+		})
+		if err := w.bob.verifyAndStore(tctx(t), env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	msgs, err := w.bob.MessagingConversationMessages(conv)
+	if err != nil || len(msgs) != 2 {
+		t.Fatalf("projected %d messages: %v", len(msgs), err)
+	}
+	if msgs[0].Body != "late old message" || msgs[1].Body != "current" {
+		t.Fatalf("chat followed arrival order: %q, %q", msgs[0].Body, msgs[1].Body)
+	}
+}
 
 func TestChatTopicVectors(t *testing.T) {
 	b, err := os.ReadFile("testdata/topic_vectors.json")

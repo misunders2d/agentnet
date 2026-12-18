@@ -11,7 +11,7 @@ import (
 )
 
 // B2: a device coming back to a backlog takes it in pages: one transaction
-// and one acknowledgement page for many messages, each stored once, in order.
+// and one acknowledgement page for many messages, each stored once, newest first.
 // AGENTNET_BACKLOG_N sizes it (default 1000, 200 under race); BACKLOG_SUMMARY reports the rate.
 func TestReceiveBacklogInPages(t *testing.T) {
 	n := 1000
@@ -94,8 +94,8 @@ func TestReceiveBacklogInPages(t *testing.T) {
 		t.Fatalf("%d stored for %d sent", len(got), n)
 	}
 	for i := range ids {
-		if got[i] != ids[i] {
-			t.Fatalf("order changed at %d", i)
+		if got[i] != ids[len(ids)-1-i] {
+			t.Fatalf("catch-up row %d did not arrive newest first", i)
 		}
 	}
 	lastUnacked := -1

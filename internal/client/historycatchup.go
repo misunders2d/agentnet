@@ -514,6 +514,11 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 	if err != nil {
 		return false, err
 	}
+	if p.phase == "older" {
+		// A saved ascending cursor cannot bound a descending scan. The
+		// copy ledger skips settled originals when the scan restarts.
+		p.phase, p.pos = "backfill", historyPos{}
+	}
 	var repairMore, repairSeeded bool
 	if !full {
 		repairMore, repairSeeded, err = a.repairLifecycleHistory(dev)
@@ -639,7 +644,7 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			var next string
 			e := a.store.db.QueryRow(`SELECT id FROM (SELECT id FROM conversations UNION SELECT conv FROM group_context UNION SELECT conv FROM group_proof_roots) WHERE id>? ORDER BY id LIMIT 1`, p.pos.Conv).Scan(&next)
 			if errors.Is(e, sql.ErrNoRows) {
-				p.phase = "older"
+				p.phase = "backfill"
 				p.pos = historyPos{}
 				break
 			}
@@ -666,8 +671,13 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			}
 		}
 	}
-	if p.phase == "older" && !full {
-		page, e := a.ownHistorySourceRows(a.store.db, dev, "arrival<=? AND outseq<=? AND (conv,ms,id)>(?,?,?)", "conv,ms,id", limit, p.inbox, p.outbox, p.pos.Conv, p.pos.Ms, p.pos.ID)
+	if p.phase == "backfill" && !full {
+		filter, args := "arrival<=? AND outseq<=?", []any{p.inbox, p.outbox}
+		if p.pos.Conv != "" {
+			filter += " AND (conv,ms,id)<(?,?,?)"
+			args = append(args, p.pos.Conv, p.pos.Ms, p.pos.ID)
+		}
+		page, e := a.ownHistorySourceRows(a.store.db, dev, filter, "conv DESC,ms DESC,id DESC", limit, args...)
 		if e != nil {
 			return false, e
 		}

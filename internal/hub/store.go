@@ -656,12 +656,26 @@ type pending struct {
 	Envelope []byte
 }
 
-// Each lane has an independent connection cursor. A live sequence may pass
-// an older sync sequence without retiring that sync message.
+// The count includes settled and removed copies. SQLite's AUTOINCREMENT
+// watermark lets the stream distinguish reconnect catch-up from new traffic.
+func (s *store) custodyWatermark() (int64, error) {
+	var seq int64
+	err := s.db.QueryRow(`SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='messages'),0)`).Scan(&seq)
+	return seq, err
+}
+
 func (s *store) pendingForLane(recipient, session, lane string, afterSeq int64, limit int) ([]pending, error) {
+	return s.pendingInOrder(recipient, session, lane, afterSeq, limit, false)
+}
+
+func (s *store) pendingInOrder(recipient, session, lane string, cursor int64, limit int, reverse bool) ([]pending, error) {
+	seek, order := "seq>?", "seq"
+	if reverse {
+		seek, order = "seq<=?", "seq DESC"
+	}
 	rows, err := s.db.Query(`SELECT seq,id,envelope FROM messages
-		WHERE recipient=? AND state=? AND lane=? AND seq>? AND (session IS NULL OR session=? OR fallback=1)
-		ORDER BY seq LIMIT ?`, recipient, protocol.StateCustody, lane, afterSeq, session, limit)
+		WHERE recipient=? AND state=? AND lane=? AND `+seek+` AND (session IS NULL OR session=? OR fallback=1)
+		ORDER BY `+order+` LIMIT ?`, recipient, protocol.StateCustody, lane, cursor, session, limit)
 	if err != nil {
 		return nil, err
 	}

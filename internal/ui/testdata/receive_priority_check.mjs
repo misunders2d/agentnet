@@ -214,6 +214,21 @@ for(const mode of ['control','history','replica','device-history','excerpt','exi
  }
  await e.close();
 }
+{
+ const st=await fixtureStore(),e=new Engine({store:st,base:'https://isolated.invalid',fetch:async()=>{throw Error('Unexpected timeline network');}});
+ Object.assign(e,phone);e.flushReceipts=async()=>{};
+ const own=await e.personRecord([phone.roster],'self',null),peer=await e.personRecord([fresh.roster],'pinned',null);e.me=own;
+ const root=await wire.newRoot(fresh.keys,{person:peer.person,roster:fresh.hash,address:fresh.address,fingerprint:fresh.fp},{person:own.person,roster:phone.hash});
+ const conv=await wire.rootID(root);
+ await st.write([{s:'kv',k:'identity',v:{keys:phone.keys,address:phone.address,fingerprint:phone.fp}},{s:'kv',k:'person',v:own},{s:'persons',k:peer.person,v:peer},{s:'pins',k:fresh.address,v:pin(fresh)}]);
+ for(const [ts,body] of [[20,'current'],[10,'late old message']]) {
+  const raw=await wire.seal({v:2,id:wire.newID(),from:fresh.address,to:phone.address,ts,kind:'message',body,conv,root:wire.rootJSON(root),lid:wire.newID()},fresh.keys,phone.pub);
+  await e.dispatch('message',raw);
+ }
+ const shown=await e.messagingMessages(conv,await st.all('inbox'),await st.all('outbox'));
+ assert.deepEqual(shown.map(m=>m.body),['late old message','current'],'visible chat follows the signed order on newest-first delivery');checks++;
+ await e.close();
+}
 const result={ok:true,checks,storage:typeof window==='undefined'?'memory unit only':'IndexedDB'};
 for(const {store,name} of stores){store.close();if(typeof window!=='undefined')await new Promise((resolve,reject)=>{const r=indexedDB.deleteDatabase(name);r.onsuccess=resolve;r.onerror=()=>reject(r.error);});}
 if(typeof window!=='undefined')window.receivePriorityResult=result;

@@ -251,7 +251,7 @@ export async function openIDB(name = "agentnet") {
       let range;
       if(arrival) {if((after||0)>=ceiling)return [];range=IDBKeyRange.bound(after||0,ceiling,true,false);}
       else if(conv)range=IDBKeyRange.bound([conv],[conv,[]]);
-      else if(after)range=IDBKeyRange.lowerBound(after,true);
+      else if(after)range=reverse?IDBKeyRange.upperBound(after,true):IDBKeyRange.lowerBound(after,true);
       const tx=db.transaction(s),rows=[];
       for(let c=await tx.store.index(arrival?"history_arrival":"history_pos").openCursor(range,reverse?"prev":"next");c&&rows.length<limit;c=await c.continue())rows.push(c.value);
       await tx.done;return rows;
@@ -342,7 +342,7 @@ export function memoryStore() {
     byConv: async (s, conv) => [...data[s].keys()].filter((x) => data[s].get(x).conv === conv).sort().map((x) => structuredClone(data[s].get(x))),
     byThreadPeer: async (s, peer) => [...data[s].keys()].filter(k => data[s].get(k).thread_peer === peer).sort().map(k => structuredClone(data[s].get(k))),
     directRows:async({after=0,ceiling=Number.MAX_SAFE_INTEGER,reverse=false,limit=historyPage}={})=>[...[...data.inbox.values()].map(row=>({row,here:false})),...[...data.outbox.values()].map(row=>({row,here:true}))].filter(x=>x.row.device_arrival>after&&x.row.device_arrival<=ceiling).sort((a,b)=>(a.row.device_arrival-b.row.device_arrival)*(reverse?-1:1)).slice(0,limit).map(x=>structuredClone(x)),
-    historyRows: async(s,{after=null,conv="",reverse=false,arrival=false,ceiling=Number.MAX_SAFE_INTEGER,limit=historyPage}={})=>[...data[s].values()].filter(r=>r.history_pos&&(!conv||r.conv===conv)&&(arrival?r.history_arrival>(after||0)&&r.history_arrival<=ceiling:!after||historyOrder(r.history_pos,after)>0)).sort((a,b)=>(arrival?a.history_arrival-b.history_arrival:historyOrder(a.history_pos,b.history_pos))*(reverse?-1:1)).slice(0,limit).map(r=>structuredClone(r)),
+    historyRows: async(s,{after=null,conv="",reverse=false,arrival=false,ceiling=Number.MAX_SAFE_INTEGER,limit=historyPage}={})=>[...data[s].values()].filter(r=>r.history_pos&&(!conv||r.conv===conv)&&(arrival?r.history_arrival>(after||0)&&r.history_arrival<=ceiling:!after||historyOrder(r.history_pos,after)*(reverse?-1:1)>0)).sort((a,b)=>(arrival?a.history_arrival-b.history_arrival:historyOrder(a.history_pos,b.history_pos))*(reverse?-1:1)).slice(0,limit).map(r=>structuredClone(r)),
     async write(ops, checks = []) {
       for (const c of checks) {
         if (c.control_ref) {
@@ -3275,6 +3275,7 @@ export class Engine {
     const ceiling=await this.store.get("kv","history-arrival")||0;
     const p=structuredClone(j.catchup||{v:2,source:this.fp,stage:"recent",recent:"",older:null,tail:ceiling,ceiling,started:this.now(),legacy_running:j.state==="running"});
     if(p.v!==2)throw Error("Unsupported local history progress.");
+    if(p.stage==="older"){p.stage="backfill";p.older=null;} // the copy ledger skips settled originals
     const convs=new Map();
     for(const c of await this.store.all("convs"))if(c.root&&wire.rootMember(wire.parseRoot(c.root),this.me.person))convs.set(c.id,c);
     for(const g of await this.store.prefix("kv","group/"))if(g?.root) {
@@ -3468,9 +3469,9 @@ export class Engine {
         try{await context(c);await clear("context/"+id);}catch(e){if(e instanceof StoreConflict)throw e;await pending({tuple:"context/"+id,conv:id},"proof_pending");}
         for(const {m,here} of await sourcePage({conv:id,reverse:true}))await queue(m,here);
         p.recent=id;
-      } else p.stage="older";
-    } else if(available&&p.stage==="older") {
-      const page=await sourcePage({after:p.older});
+      } else p.stage="backfill";
+    } else if(available&&p.stage==="backfill") {
+      const page=await sourcePage({after:p.older,reverse:true});
       for(const {m,here} of page)if(here?m.at<=p.started:m.history_arrival<=p.ceiling)await queue(m,here);
       if(page.length)p.older=page.at(-1).m.history_pos;
       if(page.length<historyPage)p.stage="tail";
@@ -4353,7 +4354,7 @@ export class Engine {
     const family=await this.continuityDMs(id,read?.convs,aliases), rows=[], target=await this.localCurrentDM(id,read?.convs,aliases);
     rows.push(...await this.continuityNotices(family[0]?.id||id,family,read));
     for(const c of family.length?family:[{id}])rows.push(...(await this.convMessages(c.id,inbox,outbox,read)).map(m=>c.id===target?m:{...m,other_dm:true})); // only the current DM's messages can be shared by an invitation
-    return [...new Map(rows.map(m=>[m.id,m])).values()].sort((a,b)=>a.at-b.at||a.id.localeCompare(b.id));
+    return sortChatTurns([...new Map(rows.map(m=>[m.id,m])).values()]);
   }
 
   async syncContinuityGroups() {
@@ -6384,7 +6385,7 @@ export class Engine {
     const visitorPIDs=new Set(infos.filter(i=>i.external&&i.host?.address===this.address&&i.host.fingerprint===this.fp).map(i=>i.pid));
     const parts=new Map(infos.map(i=>[i.pid,i])),humans=new Map(infos.filter(i=>i.role==="human").map(i=>[i.pid,i]));
     const seenEvents=new Set();
-    const messages=[...list||await this.convMessages(conv,inbox,outbox,read),...await this.continuityNotices(conv,[],read)].sort((a,b)=>a.at-b.at)
+    const messages=sortChatTurns([...list||await this.convMessages(conv,inbox,outbox,read),...await this.continuityNotices(conv,[],read)])
       .filter(m=>role==="member"||role==="former_member"||visitorPIDs.has(m.pid||m.excerpt_pid)||m.human?.audience.some(s=>visitorPIDs.has(s.pid)))
       .filter(m=>groupTimelineEvent(m,humans,seenEvents)),shownReply=linkReplies(messages,this.fp);
     const personLabel=pid=>pid===this.me.person?"You":members.find(p=>p.person===pid)?.label||"Someone";
@@ -9785,7 +9786,7 @@ export class Engine {
     // Direct stream fixtures may enter without start(); real reconnects keep
     // the logical session allocated for this explicit browser run.
     this.session ||= wire.newID();
-    const path = "/v1/stream?ad=" + (await wire.sessionAd(this.keys, this.address, this.session)) + "&receipts=" + ((await this.store.get("kv","receipt-cursor")) || 0) + "&teams=2&legacy_teams=3";
+    const path = "/v1/stream?ad=" + (await wire.sessionAd(this.keys, this.address, this.session)) + "&receipts=" + ((await this.store.get("kv","receipt-cursor")) || 0) + "&teams=2&legacy_teams=3&catchup=recent";
     const ctrl = new AbortController();
     this.abort = ctrl;
     const headers = { ...(await this.relayHeaders("GET", path, "")), Accept: "text/event-stream" };

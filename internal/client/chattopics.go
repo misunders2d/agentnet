@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -746,11 +747,16 @@ func chatDepths(g []ConvMessage) map[string]int {
 }
 func sortChatTurns(g []ConvMessage) {
 	depth := chatDepths(g)
-	sort.Slice(g, func(i, j int) bool {
-		if g[i].Sent == g[j].Sent && depth[g[i].LID] != depth[g[j].LID] {
-			return depth[g[i].LID] < depth[g[j].LID]
+	sort.SliceStable(g, func(i, j int) bool {
+		a, b := g[i], g[j]
+		at, bt := cmp.Or(a.Sent, a.At), cmp.Or(b.Sent, b.At)
+		if at != bt {
+			return at < bt
 		}
-		return chatOrder(g[i], g[j])
+		if depth[a.LID] != depth[b.LID] {
+			return depth[a.LID] < depth[b.LID]
+		}
+		return cmp.Or(a.LID, a.ID) < cmp.Or(b.LID, b.ID)
 	})
 }
 func sortChatEvents(g []ConvMessage) {

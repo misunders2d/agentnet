@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -521,15 +520,7 @@ func (a *Agent) MessagingConversationMessages(conv string) ([]ConvMessage, error
 		return nil, e
 	}
 	out = append(out, notices...)
-	slices.SortStableFunc(out, func(x, y ConvMessage) int {
-		if x.AtMS < y.AtMS {
-			return -1
-		}
-		if x.AtMS > y.AtMS {
-			return 1
-		}
-		return strings.Compare(x.ID, y.ID)
-	})
+	sortChatTurns(out)
 	return out, nil
 }
 
