@@ -11,6 +11,7 @@ import (
 
 func TestHistoryArchiveGroupStructuralJourney(t *testing.T) {
 	_, a, phone, packet := groupHistoryLinkedFixture(t)
+	a.eagerHistory = true // one eager part with its proofs; group pages: historypages_group_test.go
 	conv := packet.State.Conv
 	label, name, _ := protocol.SplitAddress(phone.Address)
 	var previous protocol.Profile

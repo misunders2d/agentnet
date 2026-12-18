@@ -247,6 +247,14 @@ CREATE TRIGGER history_pages_view_set AFTER UPDATE ON history_archive_jobs WHEN 
  INSERT INTO view_dirty SELECT 'vc:'||NEW.conv,(SELECT max(seq)+1 FROM view_dirty) WHERE 1 ON CONFLICT DO UPDATE SET seq=excluded.seq;
 END;`
 
+// historyPageEntries bounds a page's turns (tests may lower it).
+func (a *Agent) historyPageEntries() int {
+	if a.pageEntries > 0 && a.pageEntries < protocol.MaxHistoryPageEntries {
+		return a.pageEntries
+	}
+	return protocol.MaxHistoryPageEntries
+}
+
 const archiveInFlight = `('archive_uploading','queued','waiting','custody')`
 
 // archivePack packs staged children into parts for each device whose window
@@ -280,7 +288,7 @@ func (a *Agent) archivePack(ctx context.Context) error {
 			chat, chatSize = 0, 0
 		}
 		waiting := t.inFlight > 0 && staged-chat < protocol.MaxHistoryArchiveEntries && size-chatSize < protocol.MaxHistoryArchivePlaintext &&
-			(chat == 0 || chat < protocol.MaxHistoryPageEntries && chatSize < protocol.MaxHistoryPagePlaintext)
+			(chat == 0 || chat < a.historyPageEntries() && chatSize < protocol.MaxHistoryPagePlaintext)
 		if t.inFlight < protocol.HistoryArchiveWindow && !waiting {
 			targets = append(targets, t)
 		}
@@ -386,12 +394,14 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 			}
 		}
 		r.conv = conv
-		// Chat history text whose copy keeps no local body may wait on the Hub
-		// as a page; its extension requirements add to the page's own, as in
-		// an eager part. A copy that keeps its body for delivery checks (group
-		// turns, with the proofs and contexts they need) and one with embedded
-		// structural files stay in eager parts.
-		r.page = !a.eagerHistory && sub == envelope.SubHistory && body == "" && conv != "" && r.ts > 0 && len(r.env.Blobs) == 0
+		// Chat history text may wait on the Hub as a page: DM and group
+		// turns, topics and replies alike. Its requirements add to the page's
+		// own exactly as in an eager part (the classification above reads a
+		// kept body the same way). Group proofs and contexts, sync state and
+		// copies with embedded structural files stay in eager parts, which
+		// the reader imports first, so a page's group turns find the signed
+		// proof and membership they are admitted against.
+		r.page = !a.eagerHistory && sub == envelope.SubHistory && conv != "" && r.ts > 0 && len(r.env.Blobs) == 0
 		selectedRows = append(selectedRows, r)
 	}
 	rowErr := rows.Err()
@@ -432,15 +442,24 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 	chunk := envelope.HistoryArchiveChunk{V: envelope.HistoryArchiveChunkVersion}
 	packed := make([]selected, 0, len(selectedRows))
 	full := len(selectedRows) == protocol.MaxHistoryArchiveEntries
-	// Plain history text goes as small pages of one conversation each
+	// Chat history text goes as small pages of one conversation each
 	// (MEL-646); everything else (proofs, contexts, sync state, carried
-	// files, extension copies) in eager parts as before.
-	page := first.page
+	// files) in eager parts as before. Eager rows go first: a reader admits
+	// a page's group turns against the proofs and contexts they carry.
+	lead := first
+	for _, r := range selectedRows {
+		if !r.page {
+			lead = r
+			break
+		}
+	}
+	page := lead.page
 	maxEntries, maxBytes := protocol.MaxHistoryArchiveEntries, protocol.MaxHistoryArchivePlaintext
 	if page {
-		maxEntries, maxBytes = protocol.MaxHistoryPageEntries, protocol.MaxHistoryPagePlaintext
+		maxEntries, maxBytes = a.historyPageEntries(), protocol.MaxHistoryPagePlaintext
 	}
 	var firstTS, lastTS int64
+	skipped := false
 	required := protocol.CapHistoryArchive
 	snapshotExtension := false
 	conversationAudienceExtension := false
@@ -453,8 +472,17 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 		if r.env.To != dev.Address || r.fp != dev.Fingerprint() {
 			break
 		}
-		if page && (!r.page || r.conv != first.conv) || !page && r.page || len(chunk.Entries) == maxEntries {
-			full = true // a page or eager part ends where its kind or conversation does
+		if page && (!r.page || r.conv != lead.conv) || !page && r.page {
+			// Another kind or chat waits for its own part, which can follow
+			// at once: this part is complete (eager rows go first, so a page
+			// never skips a carrier; an eager part skipping chat text ends
+			// with what it has). Collecting on past the skip keeps carriers
+			// staged between turns from cutting a chat into short pages.
+			skipped = true
+			continue
+		}
+		if len(chunk.Entries) == maxEntries {
+			full = true
 			break
 		}
 		entry := envelope.HistoryArchiveEntry{Envelope: r.env, Blobs: []envelope.HistoryArchiveBlob{}}
@@ -518,6 +546,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 	required = guestAgentRequirement(required, guestAgentExtension)
 	required = steerRequirement(required, steerExtension)
 	required = conversationAudienceRequirement(required, conversationAudienceExtension)
+	full = full || skipped || len(chunk.Entries) == maxEntries
 	if !full && inFlight > 0 {
 		// Production is still filling this part; an earlier part's receipt
 		// or the next producer commit wakes packing again.
@@ -531,7 +560,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 		// commit, or catch-up's final one, wakes packing again.
 		var wait bool
 		if err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM history_jobs WHERE device=? AND fingerprint=? AND state='running') AND EXISTS(SELECT 1 FROM outbox c WHERE c.conv=? AND c.recipient=? AND c.recipient_fp=? AND c.sub='history' AND c.state IN ('archive_staged','archive_accepted') AND EXISTS(SELECT 1 FROM history_archive_entries e WHERE e.child=c.id))`,
-			dev.Address, dev.Fingerprint(), first.conv, dev.Address, dev.Fingerprint()).Scan(&wait); err != nil {
+			dev.Address, dev.Fingerprint(), lead.conv, dev.Address, dev.Fingerprint()).Scan(&wait); err != nil {
 			return err
 		}
 		if wait {
@@ -548,7 +577,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 	}
 	name := "agentnet-history-v2.json.gz"
 	if page {
-		if name, err = protocol.HistoryPageName(protocol.HistoryPage{Conv: first.conv, First: firstTS, Last: lastTS}); err != nil {
+		if name, err = protocol.HistoryPageName(protocol.HistoryPage{Conv: lead.conv, First: firstTS, Last: lastTS}); err != nil {
 			return err
 		}
 	}
@@ -734,13 +763,14 @@ func (a *Agent) admitHistoryArchive(ctx context.Context, env envelope.Envelope, 
 }
 
 // archivePagesReady selects the next import: pages a reader asked for, then
-// any part already started (a restart mid-page finishes it), eager parts, and
+// any part already started (a restart mid-page finishes it; a page's kept
+// ciphertext alone is not a start, archivePageToKeep), eager parts, and
 // a chat's newest page: one newer than every page already in. Pages arrive
 // newest first, but a held descriptor can be admitted after an older one, so
 // "newest" is judged by range, not arrival. Live messages never hide recent
 // history. Other pages wait on the Hub until the reader scrolls there.
-const archivePagesReady = `SELECT id,envelope,source_fp,retained,pos,conv FROM history_archive_jobs j WHERE done=0 AND error='' AND (conv='' OR NOT ` + historyPageDeleted + ` AND (requested=1 OR retained=1 OR pos>0 OR
- NOT EXISTS(SELECT 1 FROM history_archive_jobs p WHERE p.conv=j.conv AND p.done=1 AND p.last_ts>=j.last_ts))) ORDER BY requested DESC,retained DESC,conv<>'',last_ts DESC,rowid LIMIT 1`
+const archivePagesReady = `SELECT id,envelope,source_fp,retained,pos,conv FROM history_archive_jobs j WHERE done=0 AND error='' AND (conv='' OR NOT ` + historyPageDeleted + ` AND (requested=1 OR pos>0 OR
+ NOT EXISTS(SELECT 1 FROM history_archive_jobs p WHERE p.conv=j.conv AND p.done=1 AND p.last_ts>=j.last_ts))) ORDER BY requested DESC,pos>0 OR conv='' AND retained=1 DESC,conv<>'',last_ts DESC,rowid LIMIT 1`
 
 // pageSourceGone: the device that wrote a page is no longer one of this
 // person's devices under that key (removed or revoked). A pending key change
@@ -757,15 +787,73 @@ func (a *Agent) pageSourceGone(address, fp string) bool {
 	return err == nil && ok && !me.has(address, fp)
 }
 
+// archivePageToKeep: a catalogued page whose ciphertext is not yet kept on
+// this device, newest first. Its descriptor was acknowledged when catalogued
+// (the Hub's sync window cannot wait for a reader to scroll), so to the Hub
+// it is delivered, and an operator's `hub cleanup --delivered-older-than`
+// may remove its ciphertext. Once nothing waits to be imported, each page's
+// ciphertext is fetched and kept, still encrypted, so the page survives that
+// cleanup and its source's absence; its import still waits for the chat.
+const archivePageToKeep = `SELECT id,envelope,source_fp,retained,pos,conv FROM history_archive_jobs j WHERE done=0 AND error='' AND retained=0 AND conv<>'' AND NOT ` + historyPageDeleted + ` ORDER BY last_ts DESC,rowid LIMIT 1`
+
 // historyPageDeleted: every turn of page j predates its chat's deletion here,
 // so admission would only erase them again (eraseLateIn). Such a page is
 // never fetched, nor offered as older history.
 const historyPageDeleted = `EXISTS(SELECT 1 FROM conv_deleted_at d WHERE d.conv=j.conv AND j.last_ts<=d.at)`
 
+// archiveKeptToDrop: kept page ciphertext no longer wanted here, because
+// its chat was deleted past it or the page ended unavailable.
+const archiveKeptToDrop = `SELECT id,envelope FROM history_archive_jobs j WHERE retained=1 AND conv<>'' AND (done=1 AND error LIKE '` + historyPageGone + `%' OR done=0 AND ` + historyPageDeleted + `)`
+
+// dropKeptPages removes kept ciphertext that will never be imported.
+func (a *Agent) dropKeptPages() error {
+	rows, err := a.store.db.Query(archiveKeptToDrop)
+	if err != nil {
+		return err
+	}
+	type kept struct{ id, raw string }
+	var all []kept
+	for rows.Next() {
+		var k kept
+		if err = rows.Scan(&k.id, &k.raw); err != nil {
+			rows.Close()
+			return err
+		}
+		all = append(all, k)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for _, k := range all {
+		var env envelope.Envelope
+		if json.Unmarshal([]byte(k.raw), &env) == nil {
+			for _, b := range env.Blobs {
+				for _, p := range []string{a.downloadPath(b.ID), a.downloadPath(b.ID) + ".part"} {
+					if e := os.Remove(p); e != nil && !errors.Is(e, os.ErrNotExist) {
+						return e
+					}
+				}
+			}
+		}
+		if _, err = a.store.db.Exec(`UPDATE history_archive_jobs SET retained=0 WHERE id=?`, k.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
+	_ = a.dropKeptPages() // best effort: a file it cannot remove now is tried again next step, never blocking imports
 	var id, raw, fp, conv string
 	var retained, pos int
+	keepOnly := false
 	err := a.store.db.QueryRow(archivePagesReady).Scan(&id, &raw, &fp, &retained, &pos, &conv)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Nothing to import: keep the next waiting page's ciphertext here.
+		keepOnly = true
+		err = a.store.db.QueryRow(archivePageToKeep).Scan(&id, &raw, &fp, &retained, &pos, &conv)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -812,6 +900,9 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 	}
 	att := in.Attachments[0]
 	f := FileInfo{BlobID: att.Blob.ID, Name: att.Name, Size: att.Size, SHA256: att.SHA256, ctSize: att.Blob.Size, ctSHA256: att.Blob.SHA256}
+	if _, e := os.Stat(a.downloadPath(f.BlobID)); retained == 1 && errors.Is(e, os.ErrNotExist) {
+		retained = 0 // kept ciphertext was lost here: fetch it again
+	}
 	if retained == 0 {
 		if err = a.fetchCiphertext(ctx, f); err != nil {
 			var he *HubError
@@ -852,6 +943,10 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 			return failed(e)
 		}
 		a.postOutboxBackground() // only the descriptor's durably retained ciphertext is acknowledged
+	}
+	if keepOnly {
+		a.noteStoredChange()
+		return true, nil // imported later, when its chat needs it
 	}
 	dir := filepath.Join(a.home, "opened")
 	if err = secfile.EnsureDir(dir); err != nil {
@@ -966,6 +1061,13 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	a.noteStoredChange()
+	// This part may hold the proofs, contexts or originals that turns held
+	// from another part (a page fetched first) wait for: look again, as the
+	// browser does after an import (retryHeld).
+	if held, e := a.store.heldForProof(); e == nil && held {
+		a.convWork.due(convRetry)
+		a.kickNow()
+	}
 	// Final admissions and cursor are durable. The small completed descriptor
 	// remains for idempotent duplicate ACKs; the duplicate chunk can be released.
 	if err = os.Remove(a.downloadPath(f.BlobID)); err != nil && !errors.Is(err, os.ErrNotExist) {

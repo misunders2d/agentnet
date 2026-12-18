@@ -70,3 +70,17 @@ func TestHistoryPageName(t *testing.T) {
 		t.Fatal("named a page without a send time")
 	}
 }
+
+// A browser source names its pages with wire.historyPageName; this literal is
+// that function's output, so Go readers catalog browser pages exactly.
+func TestHistoryPageNameFromBrowser(t *testing.T) {
+	const name = "agentnet-history-page.eyJjb252IjoiZzE6w5xuw69jb2RlIGNoYXQvw5ciLCJmaXJzdCI6MTcwMDAwMDAwMCwibGFzdCI6MTc5NzYzMTUyOX0.json.gz"
+	want := HistoryPage{Conv: "g1:Ünïcode chat/×", First: 1700000000, Last: 1797631529}
+	got, ok := ParseHistoryPageName(name)
+	if !ok || got != want {
+		t.Fatalf("browser page name parsed as %+v %v", got, ok)
+	}
+	if again, err := HistoryPageName(want); err != nil || again != name {
+		t.Fatalf("Go names the same page %q %v", again, err)
+	}
+}

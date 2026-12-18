@@ -91,6 +91,7 @@ const siblingID=wire.newID(),siblingBody=wire.historyJSON({v:1,id:wire.newID(),l
 const siblingEnv=await wire.seal({v:2,id:siblingID,lid:wire.newID(),from:e.address,to:phone.address,ts:1,kind:'message',conv,root:wire.rootJSON(root),sub:'history',body:siblingBody,replica:true},e.keys,phone);
 const siblingRow={id:siblingID,to:phone.address,recipient_fp:phoneFP,conv,sub:'history',body:siblingBody,envelope:siblingEnv,at:3100,state:'archive_staged',archive_chunk:'',mention_cap:true,shared_title_cap:true};
 await e.store.write([{s:'outbox',k:stagedDevFile.id,v:stagedDevFile},{s:'outbox',k:siblingTextDev.id,v:siblingTextDev},{s:'outbox',k:siblingID,v:siblingRow}]);
+restarted.eagerHistory=true; // these flags mix in one eager part; chat text would otherwise ride in its own page (MEL-646)
 await restarted.archives().wake();
 const devJob=(await e.store.prefix('kv','history-archive/out/')).find(j=>j.children.includes(stagedDevFile.id));
 assert.ok(devJob,'device-history file revision was packed');

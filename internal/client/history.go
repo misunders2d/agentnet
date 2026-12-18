@@ -1181,7 +1181,7 @@ type HistoryJob struct {
 	Queued        int    `json:"queued"`
 	Custody       int    `json:"custody"`
 	Retained      int    `json:"retained"`            // archive ciphertext stored on the destination; import is not proven
-	OnServer      int    `json:"on_server,omitempty"` // in older-history pages the destination catalogued: ciphertext kept by the Hub until it scrolls there (MEL-646)
+	OnServer      int    `json:"on_server,omitempty"` // in older-history pages the destination catalogued: kept encrypted (Hub or device) until it scrolls there; import unproven (MEL-646)
 	Delivered     int    `json:"delivered"`
 	Blocked       int    `json:"blocked"`
 	Deferred      int    `json:"deferred"`

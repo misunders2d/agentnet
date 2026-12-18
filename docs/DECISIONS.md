@@ -13,10 +13,29 @@ acknowledges a page on admission (custody of the ciphertext stays with the
 Hub; source progress counts it "on server", not "retained"), fetches a
 chat's newest page at once and older pages one per request; a 404 ends the
 page as unavailable; so does a page whose writing device has since left the
-person. Copies that keep their body for delivery checks (group turns) and
-copies with embedded files stay in eager parts with their proofs and
-contexts, so group history is not yet on demand. Hub cleanup by an
-operator can remove an unfetched page. Evidence: docs/INTERACTION_COVERAGE.md.
+person. Evidence: docs/INTERACTION_COVERAGE.md.
+
+Follow-up (2026-12-19): group and topic turns page too, from Go and browser
+sources alike (`wire.historyPageName` is byte-identical to Go's name). Group
+proofs, contexts, sync state and copies with embedded files stay in eager
+parts, packed first; a page's group turns are admitted against them, held
+(never skipped) if a page arrives first. A part skips rows of another kind
+or chat instead of ending there, so carriers staged between turns do not cut
+a chat into short pages. Custody: because the descriptor is acknowledged at
+catalog time (the relay's sync window of 8 cannot wait for a reader to
+scroll), the relay counts the page delivered and `hub cleanup
+--delivered-older-than` (default 720h) may remove its ciphertext; the source
+never learns and nothing would restage it. So a reader now keeps each
+waiting page's ciphertext, still encrypted and not imported, once nothing
+waits to be imported; import still waits for the chat. Kept ciphertext
+is removed when the chat is deleted past the page or the page ends
+unavailable, and fetched again if lost from the device. Limit: a page the
+relay removed before the reader kept it (reader offline past the cleanup
+age) still ends unavailable with no restaging; a reversible alternative is
+a reader-to-source restage request over own-device sync (new message
+kind), or relay cleanup sparing never-fetched replica attachments (relay
+schema). Source progress still says "on server" for catalogued pages: the
+source cannot tell kept from imported.
 
 ## 2026-12-11 — trust the live push stream's member list for send currency
 

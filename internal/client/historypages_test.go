@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -221,6 +222,79 @@ func onDemandPhone(t *testing.T, rows int) (*Agent, string, [][3]string) {
 	return phone, conv, marks
 }
 
+// unkeep returns conv's waiting pages to the state before the background
+// keeping of their ciphertext reached them (archivePageToKeep).
+func unkeep(t *testing.T, phone *Agent, conv string) {
+	t.Helper()
+	rows, err := phone.store.db.Query(`SELECT id,envelope FROM history_archive_jobs WHERE conv=? AND done=0 AND retained=1`, conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept [][2]string
+	for rows.Next() {
+		var k [2]string
+		if err := rows.Scan(&k[0], &k[1]); err != nil {
+			t.Fatal(err)
+		}
+		kept = append(kept, k)
+	}
+	rows.Close()
+	if len(kept) == 0 {
+		t.Fatal("no kept page to unkeep")
+	}
+	for _, k := range kept {
+		var env envelope.Envelope
+		if err := json.Unmarshal([]byte(k[1]), &env); err != nil {
+			t.Fatal(err)
+		}
+		source, _, _, err := phone.store.peer(env.From)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in, err := envelope.Open(env, phone.id, phone.Address, source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(phone.downloadPath(in.Attachments[0].Blob.ID)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := phone.store.db.Exec(`UPDATE history_archive_jobs SET retained=0 WHERE id=?`, k[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// keptFiles lists conv's page ciphertext files present on phone, by job.
+func keptFiles(t *testing.T, phone *Agent, conv string) map[string]string {
+	t.Helper()
+	rows, err := phone.store.db.Query(`SELECT id,envelope FROM history_archive_jobs WHERE conv=?`, conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := map[string]string{}
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			t.Fatal(err)
+		}
+		all[id] = raw
+	}
+	rows.Close()
+	files := map[string]string{}
+	for id, raw := range all {
+		var env envelope.Envelope
+		if err := json.Unmarshal([]byte(raw), &env); err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range env.Blobs {
+			if _, err := os.Stat(phone.downloadPath(b.ID)); err == nil {
+				files[id] = phone.downloadPath(b.ID)
+			}
+		}
+	}
+	return files
+}
+
 func drainPages(t *testing.T, phone *Agent) {
 	t.Helper()
 	for i := 0; i < 20; i++ {
@@ -266,8 +340,10 @@ func TestHistoryPagesLateImportKeepsReadStateScopeAndRestart(t *testing.T) {
 	shown := func(p *Agent) int { return inboxCount(t, p, "conv=? AND body LIKE 'row-%'", conv) }
 	before := shown(phone)
 
-	// A transient network failure: the chat says so, and asking again
-	// retries the same page once the network is back.
+	// A transient network failure before the page's ciphertext was kept:
+	// the chat says so, and asking again retries the same page once the
+	// network is back.
+	unkeep(t, phone, conv)
 	base := phone.hub.http.Transport
 	phone.hub.http.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("synthetic network down") })
 	if _, err := phone.RequestOlderHistory(conv); err != nil {
@@ -334,7 +410,9 @@ func TestHistoryPagesLateImportKeepsReadStateScopeAndRestart(t *testing.T) {
 func TestHistoryPagesDeletedChatAndGonePage(t *testing.T) {
 	phone, conv, _ := onDemandPhone(t, 450)
 	gonePhone := phone
-	// Gone: the Hub answers 404 for the requested page.
+	unkeep(t, phone, conv)
+	// Gone: the Hub answers 404 for the requested page (removed before
+	// this device kept it).
 	base := gonePhone.hub.http.Transport
 	gonePhone.hub.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if strings.Contains(r.URL.Path, "/v1/blobs/") {
@@ -363,8 +441,14 @@ func TestHistoryPagesDeletedChatAndGonePage(t *testing.T) {
 	// Deleted: a fresh phone whose chat was deleted fetches no older page.
 	phone2, conv2, _ := onDemandPhone(t, 450)
 	before := inboxCount(t, phone2, "conv=?", conv2)
+	if len(keptFiles(t, phone2, conv2)) == 0 {
+		t.Fatal("no page kept before the deletion")
+	}
 	if _, err := phone2.DeleteConversation(tctx(t), conv2); err != nil {
 		t.Fatal(err)
+	}
+	if left := keptFiles(t, phone2, conv2); len(left) > 0 {
+		t.Fatalf("deleted chat's kept pages stay on the device: %v", left)
 	}
 	if got, err := phone2.OlderHistory(conv2); err != nil || got.State != OlderHistoryNone {
 		t.Fatalf("deleted chat offers older history: %+v %v", got, err)
@@ -497,4 +581,132 @@ func TestHistoryPagesNoteOnlyTheirChat(t *testing.T) {
 		}
 	})
 	notedIn(t, phone, conv, func() { drainPages(t, phone) })
+}
+
+// TestHistoryPagesKeptSurviveHubCleanup: a catalogued page is delivered to
+// the Hub, so `hub cleanup --delivered-older-than` may remove its ciphertext
+// before anyone scrolls back. Once the chat's newest page is in, this device
+// keeps every waiting page's ciphertext (still encrypted, not imported), so
+// with the Hub's copy gone and the source closed every page still imports,
+// one per request.
+func TestHistoryPagesKeptSurviveHubCleanup(t *testing.T) {
+	const rows = 450
+	phone, conv, _ := onDemandPhone(t, rows)
+	var waiting, kept int
+	if err := phone.store.db.QueryRow(`SELECT count(*),sum(retained) FROM history_archive_jobs WHERE conv=? AND done=0`, conv).Scan(&waiting, &kept); err != nil || waiting == 0 || kept != waiting {
+		t.Fatalf("%d of %d waiting pages kept: %v", kept, waiting, err)
+	}
+	shown := func() int { return inboxCount(t, phone, "conv=? AND body LIKE 'row-%'", conv) }
+	if got := shown(); got == 0 || got > protocol.MaxHistoryPageEntries {
+		t.Fatalf("keeping imported pages: %d rows shown", got)
+	}
+	base := phone.hub.http.Transport
+	phone.hub.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.Path, "/v1/blobs/") {
+			return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"error":"unknown attachment"}`)), Request: r}, nil
+		}
+		return base.RoundTrip(r)
+	})
+	for got := shown(); got < rows; got = shown() {
+		if _, err := phone.RequestOlderHistory(conv); err != nil {
+			t.Fatal(err)
+		}
+		drainPages(t, phone)
+		if shown() <= got {
+			older, _ := phone.OlderHistory(conv)
+			t.Fatalf("a request after the Hub's cleanup imported nothing: %+v", older)
+		}
+	}
+	if older, err := phone.OlderHistory(conv); err != nil || older.State != OlderHistoryNone {
+		t.Fatalf("after every kept page: %+v %v", older, err)
+	}
+}
+
+// TestHistoryPagesNextChatNotBlocked: while catch-up still runs and a part is
+// in flight, one chat's short last page must not hold back the next chat's
+// pages (the window of HistoryArchiveWindow parts stays usable).
+func TestHistoryPagesNextChatNotBlocked(t *testing.T) {
+	_, a, phone, conv := archiveFixture(t, 450)
+	a.eagerHistory = false
+	a.stopBackgroundPosts()
+	a.stopArchivePosts()
+	for i := 0; i < 100; i++ {
+		more, err := a.pageByHand(tctx(t), phone.Self())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !more {
+			break
+		}
+	}
+	// The last 200 staged rows stand for a second chat; catch-up still runs.
+	const other = "second-chat"
+	if _, err := a.store.db.Exec(`UPDATE outbox SET conv=? WHERE rowid IN (SELECT rowid FROM outbox WHERE state=? AND conv=? ORDER BY rowid DESC LIMIT 200)`, other, archiveStaged, conv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.db.Exec(`UPDATE history_jobs SET state='running' WHERE device=?`, phone.Address); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 6; i++ { // parts stay in flight: nothing is delivered
+		if err := a.archivePack(tctx(t)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var convs []string
+	rows, err := a.store.db.Query(`SELECT s.name FROM outbox o JOIN sent_attachments s ON s.message_id=o.id WHERE o.sub=? ORDER BY o.rowid`, envelope.SubHistoryArchive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		if p, ok := protocol.ParseHistoryPageName(name); ok {
+			convs = append(convs, p.Conv)
+		} else {
+			convs = append(convs, "eager")
+		}
+	}
+	rows.Close()
+	if len(convs) < 3 || convs[len(convs)-1] != other {
+		t.Fatalf("pages packed with parts in flight: %v; want the first chat's pages then the second chat's", convs)
+	}
+}
+
+// TestHistoryPagesKeptFileLostOrGone: kept page ciphertext lost from the
+// device is fetched again instead of failing every request, and a kept page
+// that ends unavailable leaves no ciphertext behind.
+func TestHistoryPagesKeptFileLostOrGone(t *testing.T) {
+	phone, conv, _ := onDemandPhone(t, 450)
+	kept := keptFiles(t, phone, conv)
+	if len(kept) < 2 {
+		t.Fatalf("want two kept pages, have %v", kept)
+	}
+	var lost, gone string
+	for id := range kept {
+		if lost == "" {
+			lost = id
+		} else if gone == "" {
+			gone = id
+		}
+	}
+	if err := os.Remove(kept[lost]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := phone.store.db.Exec(`UPDATE history_archive_jobs SET requested=1 WHERE id=?`, lost); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := phone.store.db.Exec(`UPDATE history_archive_jobs SET done=1,requested=0,error=? WHERE id=?`, historyPageGone+"test", gone); err != nil {
+		t.Fatal(err)
+	}
+	drainPages(t, phone)
+	var done int
+	var msg string
+	if err := phone.store.db.QueryRow(`SELECT done,error FROM history_archive_jobs WHERE id=?`, lost).Scan(&done, &msg); err != nil || done != 1 || msg != "" {
+		t.Fatalf("lost kept page: done=%d error=%q %v", done, msg, err)
+	}
+	if _, ok := keptFiles(t, phone, conv)[gone]; ok {
+		t.Fatal("an unavailable page's ciphertext stays on the device")
+	}
 }

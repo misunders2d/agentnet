@@ -523,6 +523,8 @@ func (a *Agent) dropErasedFiles(conv string) (left bool) {
 		return true
 	}
 	defer release()
+	// Kept history pages the deletion passed will never be imported.
+	left = a.dropKeptPages() != nil
 	selfFP := a.Self().Fingerprint()
 	if rows, err := a.store.db.Query(`SELECT a.blob_id FROM attachments a JOIN inbox i ON i.id = a.message_id
 		WHERE `+inConv("i", conv)+` AND i.local = 0 AND i.body = '' AND `+erasedIn+` AND NOT `+retainedIn, conv); err == nil {

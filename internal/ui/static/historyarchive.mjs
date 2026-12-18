@@ -153,6 +153,12 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
     }
     e.archiveSwept=true;
   }
+  // The signed send second of chat history text a page may carry (Go
+  // archivePackFor's r.page); 0 for any other staged row.
+  function pageTS(row){
+    if(e.eagerHistory||row.sub!=='history'||!row.conv||!row.body||row.files?.length)return 0;
+    try{const ts=wire.parseHistory(row.body).ts;return Number.isSafeInteger(ts)&&ts>0?ts:0;}catch{return 0;}
+  }
   async function pack(){
     await sweepVersion1();
     // A durable terminal descriptor may outlive its receipt callback after a crash.
@@ -175,15 +181,28 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
         // last partial part after its predecessors); otherwise production
         // keeps filling it instead of each page making its own round trip.
         let outstanding=(await e.store.prefix('kv',outgoing)).filter(j=>j.to===dev.address&&j.recipient_fp===dev.fingerprint&&['prepared','published'].includes(j.state)).length;
+        const pageEntries=e.historyPageEntries>0&&e.historyPageEntries<wire.HistoryPageEntries?e.historyPageEntries:wire.HistoryPageEntries;
         while(pending>0&&outstanding<wire.HistoryArchiveWindow){
-          if(outstanding>0&&pending<wire.HistoryArchivePackEntries)break; // cannot be full yet
+          if(outstanding>0&&pending<pageEntries)break; // cannot be full yet
           rows=await e.store.archivePending(dev.address,dev.fingerprint,wire.HistoryArchivePackEntries);
           if(!rows.length)break;
+          // Go archivePackFor (MEL-646): chat history text, DM and group,
+          // goes as pages of one chat each, named with the chat and the
+          // signed send seconds they span; group proofs and contexts, sync
+          // state and carried files go eagerly, and first, since a reader
+          // admits a page's group turns against them. Rows of another kind
+          // or chat are left for their own part, so carriers staged between
+          // turns never cut a chat into short pages.
+          const lead=rows.find(r=>!pageTS(r))||rows[0],page=pageTS(lead)?lead.conv:'';
+          const maxEntries=page?pageEntries:wire.HistoryArchivePackEntries,maxBytes=page?wire.HistoryPageMaxBytes:wire.HistoryArchiveMaxBytes;
+          let first=0,last=0,skipped=false;
           const checks=[],{
             own,pin
-          }=await gate(rows[0],checks),entries=[],chosen=[];
+          }=await gate(lead,checks),entries=[],chosen=[];
           let size=utf8.encode(JSON.stringify({v:2,entries:[]})).length,full=false;
           for(const row of rows){
+            const ts=pageTS(row);
+            if(page?!ts||row.conv!==page:ts){skipped=true;continue;} // complete: another kind or chat follows in its own part
             const current=await e.groupRead(checks,'outbox',row.id);
             if(current?.state!=='archive_staged'||current.archive_chunk)break;
             const envelope=JSON.parse(row.envelope),env=wire.parseEnvelope(envelope),blobs=[];
@@ -197,7 +216,7 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
             const entry={
               envelope,blobs
             },grown=size+utf8.encode(JSON.stringify(entry)).length+(entries.length?1:0);
-            if(grown>wire.HistoryArchiveMaxBytes){
+            if(grown>maxBytes){
               if(!entries.length)throw Error('One archive record exceeds the part bound.');
               full=true;
               break;
@@ -205,12 +224,17 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
             size=grown;
             entries.push(entry);
             chosen.push(current);
-            if(entries.length===wire.HistoryArchivePackEntries){full=true;break;}
+            if(ts){first=first?Math.min(first,ts):ts;last=Math.max(last,ts);}
+            if(entries.length===maxEntries){full=true;break;}
           }
+          full||=skipped;
           if(!entries.length||!full&&outstanding>0)break;
+          // A chat's first page goes at once (its newest messages); later
+          // pages wait to be full, or for the chat's end or catch-up's.
+          if(page&&!full&&(await e.historyBook())[dev.address]?.state==='running'&&(await e.store.prefix('kv',outgoing)).some(j=>j.to===dev.address&&j.recipient_fp===dev.fingerprint&&j.page?.conv===page))break;
           const sealed=await wire.encryptFile(await compressPart(utf8.encode(JSON.stringify({
             v:2,entries
-          }))),'agentnet-history-v2.json.gz',await e.pubOf(pin)),id=wire.newID();
+          }))),page?wire.historyPageName({conv:page,first,last}):'agentnet-history-v2.json.gz',await e.pubOf(pin)),id=wire.newID();
           const manifest={
             v:1,person:own.person,roster:own.hash,count:entries.length,format:wire.HistoryArchiveFormat
           };
@@ -223,14 +247,14 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
           let snapshot=false;for(const row of chosen)snapshot ||= await e.snapshotCopy(row);
           const baseRequirement=snapshot?(proactive?wire.CapTopicContext+"+"+wire.CapProactiveAgent:wire.CapTopicContext):proactive?wire.CapProactiveAgent:wire.CapHistoryArchive;
           const required_cap=wire.conversationAudienceRequirement(wire.steerRequirement(wire.guestAgentRequirement(baseRequirement,chosen.some(wire.guestAgentCopy)),chosen.some(wire.steerCopy)),chosen.some(wire.conversationAudienceCopy));
-          await gate(rows[0],checks);
+          await gate(lead,checks);
           // The sealed part lives in the files store until it is uploaded:
           // job rows are scanned on every wake and stay small.
           await e.store.write([{
             s:'files',k:'archive-out/'+id,v:{ct:sealed.ct,history_part:true}
           },{
             s:'kv',k:outgoing+id,v:{
-              id,to:rows[0].to,recipient_fp:rows[0].recipient_fp,manifest,attachment:sealed.attachment,required_cap,mention_cap,organization_cap,shared_title_cap,resources_cap,topic_resources_cap,revision_files_cap,order:chosen[0].send_order??chosen[0].at,state:'prepared',children:chosen.map(r=>r.id)
+              id,to:rows[0].to,recipient_fp:rows[0].recipient_fp,manifest,attachment:sealed.attachment,required_cap,mention_cap,organization_cap,shared_title_cap,resources_cap,topic_resources_cap,revision_files_cap,order:chosen[0].send_order??chosen[0].at,state:'prepared',children:chosen.map(r=>r.id),...(page?{page:{conv:page,first,last}}:{})
             }
           },...chosen.map(row=>({
             s:'outbox',k:row.id,v:{
@@ -338,14 +362,25 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
   function pageWanted(job,newest){
     if(!job.conv)return true;
     if((e.deletedAt?.get(job.conv)||0)>=job.last)return false;
-    if(job.requested||job.retained||job.index>0)return true;
+    if(job.requested||job.index>0)return true; // kept ciphertext alone is not a start (keepPages)
     return !(newest.get(job.conv)>=job.last);
   }
   const ended=(newest,j)=>{if(j?.conv&&(j.state==='done'||j.state==='gone'))newest.set(j.conv,Math.max(newest.get(j.conv)??-Infinity,j.last));};
+  // Go dropKeptPages: kept page ciphertext that will never be imported (its
+  // chat was deleted past it, or the page ended unavailable) is removed.
+  async function dropKept(){
+    for(const job of await e.store.prefix('kv',incoming)){
+      if(!job.conv||!job.retained||job.state==='done')continue;
+      if(job.state!=='gone'&&(e.deletedAt?.get(job.conv)||0)<job.last)continue;
+      try{await e.store.write([{s:'kv',k:incoming+job.id,v:{...job,retained:false}},{s:'files',k:'archive/'+job.id,v:undefined}],[{s:'kv',k:incoming+job.id,v:job}]);}
+      catch(error){if(!(error instanceof StoreConflict))throw error;}
+    }
+  }
   async function importPass(){
     await sweepVersion1();
+    await dropKept();
     const all=(await e.store.prefix('kv',incoming)).sort((a,b)=>(a.order??0)-(b.order??0)||a.id.localeCompare(b.id));
-    const rank=j=>j.conv&&j.requested?0:j.retained||j.index>0?1:!j.conv?2:3;
+    const rank=j=>j.conv&&j.requested?0:!j.conv&&j.retained||j.index>0?1:!j.conv?2:3;
     all.sort((a,b)=>rank(a)-rank(b)||(a.conv&&b.conv?(b.last-a.last):0));
     const newest=new Map();for(const j of all)ended(newest,j);
     for(let job of all){
@@ -433,6 +468,48 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
         if(job?.index>startIndex&&!e.closing)e.retryHeld().catch(()=>{});
       }
     }
+    await keepPages();
+  }
+  // Go archivePageToKeep: a page's descriptor is acknowledged when catalogued
+  // (the relay's sync window cannot wait for a reader to scroll), so to the
+  // relay it is delivered and `hub cleanup --delivered-older-than` may remove
+  // its ciphertext. Once nothing waits to be imported, each waiting page's
+  // ciphertext is fetched and kept here, still encrypted, so the page
+  // survives that cleanup and its source's absence; its import still waits.
+  async function keepPages(){
+    const waiting=(await e.store.prefix('kv',incoming)).filter(j=>j.conv&&!j.retained&&j.state!=='done'&&j.state!=='gone'&&!j.error&&(e.deletedAt?.get(j.conv)||0)<j.last).sort((a,b)=>b.last-a.last||a.id.localeCompare(b.id));
+    for(const job of waiting){
+      if(e.closing||!e.connected)return;
+      try{
+        const checks=[];
+        await authority(job.manifest,job.from,job.from_key,checks);
+        let ct;
+        try{ct=await e.getBytes('/v1/blobs/'+job.attachment.blob.id+'/data',job.attachment.blob.size);}
+        catch(error){
+          if(error?.status===404){
+            const current=await e.store.get('kv',incoming+job.id);
+            if(current)await e.store.write([{s:'kv',k:incoming+job.id,v:{...current,state:'gone',requested:false,error:'gone'}}],[{s:'kv',k:incoming+job.id,v:current}]);
+            e.changed(true);
+            continue;
+          }
+          throw error;
+        }
+        await parseArchivePart(await wire.decryptFile(ct,job.attachment,e.keys),job.manifest.count); // keep only a page this device can read
+        await authority(job.manifest,job.from,job.from_key,checks);
+        const current=await e.groupRead(checks,'kv',incoming+job.id);
+        if(!current||current.retained||current.state==='done'||current.state==='gone')continue;
+        await e.store.write([{s:'files',k:'archive/'+job.id,v:{ct}},{s:'kv',k:incoming+job.id,v:{...current,retained:true}}],checks);
+      }catch(error){
+        if(error instanceof StoreConflict)continue;
+        // Left for a later pass (the next wake); a request still fetches it.
+        const own=await e.store.get('kv','person');
+        if(!own?.devices?.some(d=>d.address===job.from&&d.fingerprint===job.from_key)){
+          const current=await e.store.get('kv',incoming+job.id);
+          if(current)await e.store.write([{s:'kv',k:incoming+job.id,v:{...current,state:'gone',requested:false,error:'gone'}}]);
+          e.changed(true);
+        }
+      }
+    }
   }
   async function importEntry(job,entry){
     const data=JSON.stringify(entry.envelope),env=wire.parseEnvelope(data),checks=[];
@@ -466,6 +543,9 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
       while(e[again]&&!e.closing);
     })().finally(()=>{
       e[running]=null;
+      // A wake that came after the last pass ended but before this
+      // cleared would otherwise be lost (a receipt opening the window).
+      if(e[again]&&!e.closing)worker(name,work);
     });
     return e[running];
   }

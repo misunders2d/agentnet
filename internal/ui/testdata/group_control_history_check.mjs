@@ -111,11 +111,21 @@ export async function checkControlHistory({world,check,realIDB,c,root,conv,keys,
    source.e.queueOutbox=()=>{};source.e.ctlSupport=async()=>[true,''];
    try {
     await source.st.write(await source.e.archives().prepare(copies,[],[],dev));
-    source.e.connected=true;await source.e.archives().wake();source.e.connected=false;
-    const descriptors=await source.st.outboxSub(wire.SubHistoryArchive);
+    // The relay delivers each descriptor to the phone and its receipt back,
+    // which opens the source's window for the next part.
+    const descriptors=[];
+    for(let round=0;round<6;round++){
+     source.e.connected=true;await source.e.archives().wake();while(source.e.archiveUploadRun)await source.e.archiveUploadRun;source.e.connected=false;
+     const fresh=(await source.st.outboxSub(wire.SubHistoryArchive)).filter(d=>!descriptors.some(x=>x.id===d.id));
+     if(!fresh.length)break;
+     for(const descriptor of fresh){descriptors.push(descriptor);await archiveTarget.receive({envelope:descriptor.envelope});archiveTarget.e.connected=true;await archiveTarget.e.archives().wake();archiveTarget.e.connected=false;await source.e.archives().receipt({...descriptor,state:'delivered'});}
+    }
     check(descriptors.length>0&&descriptors.every(r=>r.files[0].uploaded&&!r.files[0].ct),'group archive source uploads encrypted chunks before descriptors');
     check(copies.some(r=>[wire.SubGroupProof,wire.SubGroupContext].includes(r.sub)&&r.files?.length),'group archive contains actual signed proof/context blob prerequisites');
-    for(const descriptor of descriptors){await archiveTarget.receive({envelope:descriptor.envelope});archiveTarget.e.connected=true;await archiveTarget.e.archives().wake();archiveTarget.e.connected=false;}
+    // MEL-646: the group's turns ride in an on-demand page of that group;
+    // its proofs and contexts in an eager part, packed first.
+    const named=descriptors.map(d=>wire.parseHistoryPageName(d.attachments[0].name));
+    check(named.some(p=>p?.conv===conv)&&named.some(p=>!p)&&!named[0],'browser group source packs its turns as a page of the group, proofs eagerly first');
     const jobs=await archiveTarget.st.prefix('kv','history-archive/in/');
     check(jobs.length===descriptors.length&&jobs.every(j=>j.state==='done'),'group structural archive finishes normal child admissions');
     check(!(await archiveTarget.st.all('held')).length,'group archive proof/context and history leave no held children');

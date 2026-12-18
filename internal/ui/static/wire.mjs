@@ -2668,6 +2668,12 @@ export const HistoryArchivePackEntries=500;
 // Go protocol.ParseHistoryPageName: an on-demand page part names its one chat
 // and send-time range in the signed, encrypted attachment name. Not a page
 // (or malformed): null, and the part is imported eagerly as before.
+// Go protocol.MaxHistoryPageEntries/MaxHistoryPagePlaintext and HistoryPageName.
+export const HistoryPageEntries=200,HistoryPageMaxBytes=1<<20;
+export function historyPageName(p){
+ if(!p||typeof p.conv!=="string"||!p.conv||utf8.encode(p.conv).length>256||!Number.isSafeInteger(p.first)||p.first<1||!Number.isSafeInteger(p.last)||p.last<p.first)throw Error("history page: invalid range");
+ return "agentnet-history-page."+b64url(utf8.encode(JSON.stringify({conv:p.conv,first:p.first,last:p.last})))+".json.gz";
+}
 export function parseHistoryPageName(name){
  const pre="agentnet-history-page.",suf=".json.gz";
  if(typeof name!=="string"||name.length>512||!name.startsWith(pre)||!name.endsWith(suf))return null;
