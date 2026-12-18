@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -221,6 +222,48 @@ func onDemandPhone(t *testing.T, rows int) (*Agent, string, [][3]string) {
 	return phone, conv, marks
 }
 
+// unkeep returns conv's waiting pages to the state before the background
+// keeping of their ciphertext reached them (archivePageToKeep).
+func unkeep(t *testing.T, phone *Agent, conv string) {
+	t.Helper()
+	rows, err := phone.store.db.Query(`SELECT id,envelope FROM history_archive_jobs WHERE conv=? AND done=0 AND retained=1`, conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept [][2]string
+	for rows.Next() {
+		var k [2]string
+		if err := rows.Scan(&k[0], &k[1]); err != nil {
+			t.Fatal(err)
+		}
+		kept = append(kept, k)
+	}
+	rows.Close()
+	if len(kept) == 0 {
+		t.Fatal("no kept page to unkeep")
+	}
+	for _, k := range kept {
+		var env envelope.Envelope
+		if err := json.Unmarshal([]byte(k[1]), &env); err != nil {
+			t.Fatal(err)
+		}
+		source, _, _, err := phone.store.peer(env.From)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in, err := envelope.Open(env, phone.id, phone.Address, source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(phone.downloadPath(in.Attachments[0].Blob.ID)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := phone.store.db.Exec(`UPDATE history_archive_jobs SET retained=0 WHERE id=?`, k[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func drainPages(t *testing.T, phone *Agent) {
 	t.Helper()
 	for i := 0; i < 20; i++ {
@@ -266,8 +309,10 @@ func TestHistoryPagesLateImportKeepsReadStateScopeAndRestart(t *testing.T) {
 	shown := func(p *Agent) int { return inboxCount(t, p, "conv=? AND body LIKE 'row-%'", conv) }
 	before := shown(phone)
 
-	// A transient network failure: the chat says so, and asking again
-	// retries the same page once the network is back.
+	// A transient network failure before the page's ciphertext was kept:
+	// the chat says so, and asking again retries the same page once the
+	// network is back.
+	unkeep(t, phone, conv)
 	base := phone.hub.http.Transport
 	phone.hub.http.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("synthetic network down") })
 	if _, err := phone.RequestOlderHistory(conv); err != nil {
@@ -334,7 +379,9 @@ func TestHistoryPagesLateImportKeepsReadStateScopeAndRestart(t *testing.T) {
 func TestHistoryPagesDeletedChatAndGonePage(t *testing.T) {
 	phone, conv, _ := onDemandPhone(t, 450)
 	gonePhone := phone
-	// Gone: the Hub answers 404 for the requested page.
+	unkeep(t, phone, conv)
+	// Gone: the Hub answers 404 for the requested page (removed before
+	// this device kept it).
 	base := gonePhone.hub.http.Transport
 	gonePhone.hub.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if strings.Contains(r.URL.Path, "/v1/blobs/") {
@@ -497,4 +544,43 @@ func TestHistoryPagesNoteOnlyTheirChat(t *testing.T) {
 		}
 	})
 	notedIn(t, phone, conv, func() { drainPages(t, phone) })
+}
+
+// TestHistoryPagesKeptSurviveHubCleanup: a catalogued page is delivered to
+// the Hub, so `hub cleanup --delivered-older-than` may remove its ciphertext
+// before anyone scrolls back. Once the chat's newest page is in, this device
+// keeps every waiting page's ciphertext (still encrypted, not imported), so
+// with the Hub's copy gone and the source closed every page still imports,
+// one per request.
+func TestHistoryPagesKeptSurviveHubCleanup(t *testing.T) {
+	const rows = 450
+	phone, conv, _ := onDemandPhone(t, rows)
+	var waiting, kept int
+	if err := phone.store.db.QueryRow(`SELECT count(*),sum(retained) FROM history_archive_jobs WHERE conv=? AND done=0`, conv).Scan(&waiting, &kept); err != nil || waiting == 0 || kept != waiting {
+		t.Fatalf("%d of %d waiting pages kept: %v", kept, waiting, err)
+	}
+	shown := func() int { return inboxCount(t, phone, "conv=? AND body LIKE 'row-%'", conv) }
+	if got := shown(); got == 0 || got > protocol.MaxHistoryPageEntries {
+		t.Fatalf("keeping imported pages: %d rows shown", got)
+	}
+	base := phone.hub.http.Transport
+	phone.hub.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.Path, "/v1/blobs/") {
+			return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"error":"unknown attachment"}`)), Request: r}, nil
+		}
+		return base.RoundTrip(r)
+	})
+	for got := shown(); got < rows; got = shown() {
+		if _, err := phone.RequestOlderHistory(conv); err != nil {
+			t.Fatal(err)
+		}
+		drainPages(t, phone)
+		if shown() <= got {
+			older, _ := phone.OlderHistory(conv)
+			t.Fatalf("a request after the Hub's cleanup imported nothing: %+v", older)
+		}
+	}
+	if older, err := phone.OlderHistory(conv); err != nil || older.State != OlderHistoryNone {
+		t.Fatalf("after every kept page: %+v %v", older, err)
+	}
 }
