@@ -52,18 +52,15 @@ catch-up slice references below still apply. Bulk drain measures the
 source's catch-up of every copy. A chat's first page ships immediately,
 and later pages are packed full or at the chat's end.
 
-Limits: copies that keep their body for delivery checks (group turns and
-others) still travel in eager parts with the proofs and contexts they need,
-so group history is not yet on demand; the receiver checks a continuity
-family's primary chat only; a Go
-source writes pages, a browser source still packs ordinary parts (the
-browser receiver reads pages); pages whose send-time ranges tie within one
-second are judged equal, so a burst larger than one page inside one second
-can leave its newest rows behind the Earlier messages row. Physical phone
-verification is outstanding.
+Go and browser sources both page group and topic turns. Group proofs,
+contexts and copies with embedded files travel in eager parts.
+Pages are selected per chat, so a topic can fetch a page whose turns
+belong to other topics in that chat. Pages whose send-time ranges tie
+within one second are judged equal. The receiver checks the primary
+chat of a continuity family. Physical phone verification is outstanding.
 
-Retention (December 19, 2026). A reader fetches no page body ahead of a
-request: the descriptor ack asks the Hub to keep the page
+Retention (December 19, 2026). A reader fetches older page bodies on
+request. The descriptor ack asks the Hub to keep the page
 (`?attachments=keep`) and the reader releases it after import, when it
 ends unavailable or when its chat is deleted (docs/DECISIONS.md, MEL-646
 follow-up). Evidence on ThinkPad: Go `TestHistoryPagesHubKeepsThroughCleanup`

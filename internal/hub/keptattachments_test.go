@@ -203,3 +203,19 @@ func TestKeptAttachmentsAfterPlainAck(t *testing.T) {
 		t.Fatalf("fresh keep after release: %d kept=%d", c, keptState(t, h, blob))
 	}
 }
+
+func TestKeptAttachmentsAfterRosterRemoval(t *testing.T) {
+	h, owner, phone, _ := keptWorld(t)
+	page, blob := keptCopy(t, h, owner, phone, protocol.MessageLaneSync)
+	if c := ackWith(t, h, phone, page, protocol.StateDelivered, protocol.AckKeep); c != http.StatusOK || keptState(t, h, blob) != blobKept {
+		t.Fatalf("keep: %d kept=%d", c, keptState(t, h, blob))
+	}
+	// Removing an invite-enrolled device clears the roster binding without
+	// revoking its Hub membership.
+	if _, err := h.store.db.Exec(`UPDATE agents SET person_id=NULL WHERE address=?`, phone.addr); err != nil {
+		t.Fatal(err)
+	}
+	if removed := cleanupNow(t, h); removed.Files != 1 || blobExists(t, h, blob) {
+		t.Fatalf("cleanup after removing an unrevoked reader: %+v, blob present=%v", removed, blobExists(t, h, blob))
+	}
+}

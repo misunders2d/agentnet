@@ -144,7 +144,7 @@ for(const mode of ['guest DM','group'])await test(mode+' explains a changed reci
  w.at(Date.parse(s.due));
  const stopped=await a.dispatchScheduledSend(s.id);
  assert.equal(stopped.state,'needs_review');
- assert.match(stopped.detail,/^A recipient's security key changed\./);
+ assert.ok(typeof stopped.detail==='string'&&/^A recipient's security key changed\./.test(stopped.detail),'shows the changed-key warning');
  assert.equal((await copies(a,s)).length,0);
 });
 for(const mode of ['missing','tampered'])await test(mode+' scheduled file stays needs_review without outbox',async()=>{

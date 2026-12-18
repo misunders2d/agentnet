@@ -163,9 +163,9 @@ func (m *Maintenance) Cleanup(delivered, unattached, uploadTTL time.Duration) (A
 }
 
 // keptForReader: blob b is kept for its recipient (keptattachments.go), which
-// is still an enrolled, unrevoked device. A revoked or removed reader (its
-// custody expires, deviceexpiry) or a deleted person releases its keep.
-const keptForReader = `(b.kept = 1 AND EXISTS(SELECT 1 FROM agents r WHERE r.address = b.recipient AND r.revoked_at IS NULL))`
+// is still on a person's roster and unrevoked. Removing an invite-enrolled
+// reader clears person_id even when it does not revoke the device.
+const keptForReader = `(b.kept = 1 AND EXISTS(SELECT 1 FROM agents r WHERE r.address = b.recipient AND r.revoked_at IS NULL AND r.person_id IS NOT NULL))`
 
 // backupSkip lists files that are not part of a backup.
 func backupSkip(name string) bool {

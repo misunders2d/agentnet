@@ -113,6 +113,7 @@ check(Date.parse((await pending(p)).find(r=>r.message===id).due)===(due+120)*100
 p.now=()=>due*1000+3600000;p.running=true;await p.reminderWake();let ledger=await p.store.prefix('kv','reminder-alert/');check(ledger.length===2,'due reminders receive one local generation ledger each');
 await p.reminderWake();check((await p.store.prefix('kv','reminder-alert/')).length===2,'repeated wake does not duplicate alerts');p.stop();
 const reopenedStore=typeof window==='undefined'?p.store:(p.store.close(),await openIDB(p.fixtureStoreName));
+p.store=reopenedStore;
 const reopened=new Engine({store:reopenedStore,base:'https://synthetic.invalid',fetch});Object.assign(reopened,{keys:p.keys,address:p.address,fp:p.fp,me:p.me,now:p.now,running:true});await reopened.reminderWake();check((await reopenedStore.prefix('kv','reminder-alert/')).length===2,'restart retains notified generations');reopened.stop();
 check((await reopenedStore.get('inbox',id)).read===false&&(await reopenedStore.get('inbox',id)).body===original.body,'reminder never changes the original or its read state');
 const originalLookup=a.reminderOriginal;a.reminderOriginal=async()=>{throw Error('readback unavailable');};
@@ -187,5 +188,5 @@ await a.api('/api/remind',{id:syncOkId,due:Math.floor(Date.now()/1000)+3600});
 await settle(a);await deliver(a,p);
 check((await pending(p)).some(r=>r.message===syncOkId),'unrelated reminder still syncs alongside MAX_SAFE_INTEGER record');
 for(const e of engines)e.stop();
-if(typeof window!=='undefined'){reopenedStore.close();for(const e of engines){e.store.close();await new Promise((resolve,reject)=>{const req=indexedDB.deleteDatabase(e.fixtureStoreName);req.onsuccess=resolve;req.onerror=()=>reject(req.error);});}window.reminderSyncResult={ok:true,checks};}
+if(typeof window!=='undefined'){for(const e of engines){e.store.close();await new Promise((resolve,reject)=>{const req=indexedDB.deleteDatabase(e.fixtureStoreName);req.onsuccess=resolve;req.onerror=()=>reject(req.error);});}window.reminderSyncResult={ok:true,checks};}
 console.log('remindersync Engine checks: '+checks+' PASS');
