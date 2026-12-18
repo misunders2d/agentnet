@@ -844,9 +844,7 @@ func (a *Agent) dropKeptPages() error {
 }
 
 func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
-	if err := a.dropKeptPages(); err != nil {
-		return false, err
-	}
+	_ = a.dropKeptPages() // best effort: a file it cannot remove now is tried again next step, never blocking imports
 	var id, raw, fp, conv string
 	var retained, pos int
 	keepOnly := false

@@ -94,11 +94,14 @@ check(!(await phone.olderHistoryField('chat-a')).history_older,'nothing older le
 const older=await descriptor('chat-a',1,1);await phone.admit(older.data,wire.parseEnvelope(older.data));await step();
 check(fetched.length===4&&(await phone.olderHistoryField('chat-a')).history_older==='available'&&(await job(older.id)).state!=='done','a page no newer than one already in waits (kept)');
 // A chat deleted after its pages: nothing is offered or fetched.
-(phone.deletedAt||=new Map()).set('chat-a',10); // as loadErased keeps it after a delete
+check(!!(await phone.store.get('files','archive/'+older.id)),'older page kept before the deletion');
+await phone.loadErased(); // as the engine's start does
+await phone.store.write([...phone.deletedAtOp('chat-a',10)]);await phone.loadErased(); // what a delete here or a synced one writes
+await settle(phone); // no explicit wake: the deletion itself sweeps kept pages
+check(!(await phone.store.get('files','archive/'+older.id))&&!(await job(older.id)).retained,'a deletion removes its kept page ciphertext at once');
 check(!(await phone.olderHistoryField('chat-a')).history_older,'deleted chat offers no older history');
 await phone.requestOlderHistory('chat-a');await phone.archives().wake();await settle(phone);
 check(fetched.length===4&&!(await job(older.id)).requested,'deleted chat fetches nothing');
-check(!(await phone.store.get('files','archive/'+older.id))&&!(await job(older.id)).retained,'deleted chat keeps no page ciphertext');
 // A chat listed late (no messages yet): only its newest page comes eagerly.
 await phone.store.write([{s:'inbox',k:'live-late',v:{id:'live-late',conv:'chat-late',from:peer.address,to:phone.address,ts:99,kind:'message',body:'live first',state:'new'}}]); // a live message that came first does not hide recent history
 const lateNew=await descriptor('chat-late',2,3),lateOld=await descriptor('chat-late',1,1);

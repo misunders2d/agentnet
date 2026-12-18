@@ -11412,7 +11412,10 @@ export class Engine {
 
   async loadErased() {
     this.erased = new Set((await this.store.all("erased")).map((r) => erasedKey(r.conv, r.key, r.lid)));
+    const was = this.deletedAt;
     this.deletedAt = new Map((await this.store.all("kv")).filter((r) => r && r.type === "deleted-at").map((r) => [r.conv, r.at]));
+    // A chat deleted here or on another device: its kept history pages go (historyarchive dropKept).
+    if (was && [...this.deletedAt].some(([c, at]) => at > (was.get(c) || 0))) this.archives().wake().catch(() => {});
   }
   // deletedAtOp keeps the latest time conv was deleted here (client convDeletedAtSchema, owner decision B, 2026-11-30):
   // a deleted chat comes back only for a turn sent after it; an older one arriving late is erased (eraseArrivals).
@@ -11503,7 +11506,6 @@ export class Engine {
       ops.push(...await this.eraseOps(conv, inbox, outbox, checks)); kept = this.keptCount(conv, inbox, outbox);
       await this.store.write(ops,checks);
     } finally { await this.loadErased(); }
-    this.archives().wake().catch(()=>{}); // kept history pages the deletion passed are removed
     this.changed();
     return { note: deletionNote(false, await this.shareErased(), kept) };
   }

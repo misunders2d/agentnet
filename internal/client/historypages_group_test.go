@@ -334,19 +334,31 @@ func TestHistoryPagesGroupEditAcrossPages(t *testing.T) {
 	}
 }
 
-// TestHistoryPagesGroupAfterEpochChange: the group moves on (renamed: a new
-// signed state) after its pages were catalogued. Older pages asked for later
+// TestHistoryPagesGroupAfterEpochChange: the group moves on (a member is
+// removed: a new signed membership state) after its pages were catalogued. Older pages asked for later
 // still admit their turns against the proofs of the state they were sent in:
 // every turn shows, none is held or shown as live.
 func TestHistoryPagesGroupAfterEpochChange(t *testing.T) {
 	const rows, per = 10, 4
-	a, phone, conv, _ := groupPagesFixture(t, rows, per)
 	a, phone, conv, descriptors := groupPagesFixture(t, rows, per)
 	before, err := a.GroupContext(conv)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.RenameGroup(tctx(t), conv, "Renamed after paging"); err != nil {
+	me, ok, err := a.Person()
+	if err != nil || !ok {
+		t.Fatal("source person", err)
+	}
+	removed := ""
+	for _, m := range before.State.Members {
+		if m.Person != me.Person {
+			removed = m.Person
+		}
+	}
+	if removed == "" {
+		t.Fatal("no other member to remove")
+	}
+	if _, err := a.RemoveGroupMember(tctx(t), conv, removed); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Close(); err != nil {
@@ -366,7 +378,7 @@ func TestHistoryPagesGroupAfterEpochChange(t *testing.T) {
 	for j := 0; j < 5 && phone.retryProof(tctx(t)); j++ {
 	}
 	if g, err := phone.GroupContext(conv); err != nil || g.State.Seq <= before.State.Seq {
-		t.Fatalf("phone did not take the renamed group: seq %d -> %d %v", before.State.Seq, g.State.Seq, err)
+		t.Fatalf("phone did not take the new membership: seq %d -> %d %v", before.State.Seq, g.State.Seq, err)
 	}
 	for i := 0; i < 10; i++ {
 		older, err := phone.OlderHistory(conv)
@@ -397,5 +409,82 @@ func TestHistoryPagesGroupAfterEpochChange(t *testing.T) {
 	var held int
 	if err := phone.store.db.QueryRow(`SELECT count(*) FROM quarantine`).Scan(&held); err != nil || held != 0 {
 		t.Fatalf("%d group children held: %v", held, err)
+	}
+}
+
+// TestHistoryPagesGroupTopic: a group's topic turns page with the chat's
+// other turns while the source is offline, and every one comes back in its
+// topic, never in the main chat.
+func TestHistoryPagesGroupTopic(t *testing.T) {
+	const rows, per = 12, 4
+	var topic string
+	inTopic := map[string]bool{}
+	a, phone, conv, descriptors := groupPagesFixtureWith(t, per, func(a *Agent, conv string) {
+		for i := 0; i < rows; i++ {
+			out := ConvOutgoing{Body: fmt.Sprintf("grp-%03d", i)}
+			if i%2 == 1 {
+				out.Topic = topic
+				if topic == "" {
+					out.Topic = "new"
+				}
+				inTopic[out.Body] = true
+			}
+			sent, err := a.SendConv(tctx(t), conv, out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.Topic == "new" {
+				if err := a.store.db.QueryRow(`SELECT topic FROM outbox WHERE id=?`, sent.ID).Scan(&topic); err != nil || !protocol.ValidID(topic) {
+					t.Fatalf("no topic saved: %q %v", topic, err)
+				}
+			}
+		}
+	})
+	var pages int
+	for _, env := range descriptors {
+		if _, ok := pageOf(t, a, phone, env); ok {
+			pages++
+		}
+	}
+	if pages < 2 {
+		t.Fatalf("%d pages for %d turns of %d per page", pages, rows, per)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, env := range descriptors {
+		if err := phone.storeReceived(tctx(t), env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drainPages(t, phone)
+	for i := 0; i < rows; i++ {
+		if older, err := phone.OlderHistory(conv); err != nil || older.State != OlderHistoryAvailable {
+			break
+		}
+		if _, err := phone.RequestOlderHistory(conv); err != nil {
+			t.Fatal(err)
+		}
+		drainPages(t, phone)
+	}
+	if got := groupShown(t, phone, conv); len(got) != rows {
+		t.Fatalf("shown %d of %d turns: %v", len(got), rows, got)
+	}
+	messages, err := phone.ConversationMessages(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range messages {
+		if !strings.HasPrefix(m.Body, "grp-") {
+			continue
+		}
+		if want := ""; inTopic[m.Body] {
+			want = topic
+			if m.Topic != want {
+				t.Fatalf("%s came back in topic %q, want %q", m.Body, m.Topic, want)
+			}
+		} else if m.Topic != "" {
+			t.Fatalf("%s came back in topic %q, want the main chat", m.Body, m.Topic)
+		}
 	}
 }
