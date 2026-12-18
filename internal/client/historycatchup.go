@@ -206,6 +206,25 @@ func (a *Agent) historyConvOrder() (string, error) {
 	return strings.Join(ids, ","), rows.Err()
 }
 
+// historyLateConvs lists the conversations ranked does not hold yet.
+func (a *Agent) historyLateConvs(ranked []string) ([]string, error) {
+	order, err := a.historyConvOrder()
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(ranked))
+	for _, id := range ranked {
+		seen[id] = true
+	}
+	var late []string
+	for _, id := range historyOrderConvs(order) {
+		if !seen[id] {
+			late = append(late, id)
+		}
+	}
+	return late, nil
+}
+
 func historyOrderConvs(order string) []string {
 	if order == "" || order == "," {
 		return nil
@@ -734,8 +753,18 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		// within this turn instead of spending one (bounded).
 		for skips := 0; p.phase == "backfill" && len(items)-len(tail) < limit && skips < historyPage; {
 			if p.pos.Rank >= len(ranked) {
-				p.phase = "done"
-				break
+				// A conversation listed after the ranking was taken (a group
+				// whose context arrived meanwhile) is walked before finishing.
+				late, e := a.historyLateConvs(ranked)
+				if e != nil {
+					return false, e
+				}
+				if len(late) == 0 {
+					p.phase = "done"
+					break
+				}
+				ranked = append(ranked, late...)
+				p.pos.Order = strings.Join(ranked, ",")
 			}
 			conv := ranked[p.pos.Rank]
 			filter, args := "conv=? AND arrival<=? AND outseq<=?", []any{conv, p.inbox, p.outbox}

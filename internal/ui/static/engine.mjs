@@ -3493,6 +3493,8 @@ export class Engine {
     } else if(available&&p.stage==="backfill") {
       // Each conversation in rank order, newest to oldest.
       while(p.rank<p.convs.length&&!convs.has(p.convs[p.rank]))p.rank++;
+      // A conversation listed after the ranking was taken is walked too.
+      if(p.rank>=p.convs.length){const had=new Set(p.convs);p.convs.push(...[...convs.keys()].filter(id=>!had.has(id)).sort());}
       const id=p.convs[p.rank];
       if(!id)p.stage="tail";
       else {

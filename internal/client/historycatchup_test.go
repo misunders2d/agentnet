@@ -947,8 +947,10 @@ func TestHistoryCatchupHeldRetrySurvivesFailedPage(t *testing.T) {
 
 // MEL-942: a returning linked device gets the most recently active chat's
 // newest page first, whatever the conversation ids' alphabetical order.
-func TestHistoryCatchupVisitsRecentlyActiveConversationFirst(t *testing.T) {
-	w := newWorld(t, "")
+// recentFirstWorld gives alice a linked phone with no history copied yet and
+// two DMs: quiet (older rows) and active (newer rows).
+func recentFirstWorld(t *testing.T) (w *world, phone *Agent, quiet, active string) {
+	w = newWorld(t, "")
 	carol := mustJoin(t, filepath.Join(t.TempDir(), "carol"), w.aliceInvites("carol"), "desk")
 	stop := runAgent(t, w.alice)
 	runAgent(t, w.bob)
@@ -957,7 +959,7 @@ func TestHistoryCatchupVisitsRecentlyActiveConversationFirst(t *testing.T) {
 	convs := map[string]*Agent{newDM(t, w.bob, w.alice): w.bob, newDM(t, carol, w.alice): carol}
 	stop()
 	ids := slices.Sorted(maps.Keys(convs))
-	quiet, active := ids[0], ids[1] // the alphabetically first chat is the quiet one
+	quiet, active = ids[0], ids[1] // the alphabetically first chat is the quiet one
 	for conv, peer := range convs {
 		_, root := rootOf(t, peer, conv)
 		base := int64(1000)
@@ -975,7 +977,8 @@ func TestHistoryCatchupVisitsRecentlyActiveConversationFirst(t *testing.T) {
 		}
 	}
 	stop = runAgent(t, w.alice)
-	phone, awaited, _ := linkPhone(t, w.alice, "catchup-phone")
+	var awaited chan linkOutcome
+	phone, awaited, _ = linkPhone(t, w.alice, "catchup-phone")
 	request := pendingLink(t, w.alice)
 	stop()
 	if err := w.alice.DecideLink(tctx(t), request.ID, true); err != nil {
@@ -993,6 +996,11 @@ func TestHistoryCatchupVisitsRecentlyActiveConversationFirst(t *testing.T) {
 	if _, err := w.alice.store.db.Exec(`DELETE FROM history_copies WHERE recipient_fp=?`, phone.Self().Fingerprint()); err != nil {
 		t.Fatal(err)
 	}
+	return w, phone, quiet, active
+}
+
+func TestHistoryCatchupVisitsRecentlyActiveConversationFirst(t *testing.T) {
+	w, phone, quiet, active := recentFirstWorld(t)
 	w.alice.convWork.historyLimit.Store(2) // one conversation's page per turn
 	if _, err := w.alice.pageByHand(tctx(t), phone.Self()); err != nil {
 		t.Fatal(err)
@@ -1003,5 +1011,54 @@ func TestHistoryCatchupVisitsRecentlyActiveConversationFirst(t *testing.T) {
 	}
 	if first != active {
 		t.Fatalf("catch-up began with the quiet chat %s, not the active %s", first, active)
+	}
+}
+
+// A conversation listed only after catch-up ranked the chats (a group whose
+// context arrived meanwhile) is still copied before catch-up finishes.
+func TestHistoryCatchupWalksConversationListedLate(t *testing.T) {
+	w, phone, quiet, _ := recentFirstWorld(t)
+	db := w.alice.store.db
+	for _, q := range []string{`CREATE TEMP TABLE late_conv AS SELECT * FROM conversations WHERE id=?`, `DELETE FROM conversations WHERE id=?`} {
+		if _, err := db.Exec(q, quiet); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.alice.pageByHand(tctx(t), phone.Self()); err != nil {
+		t.Fatal(err)
+	}
+	// Stand where the ranked walk has just passed its last conversation
+	// (one turn here walks it whole), then list the quiet chat.
+	var pos string
+	if err := db.QueryRow(`SELECT pos FROM history_catchup WHERE device=?`, phone.Address).Scan(&pos); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(pos, `"rank":1`) || strings.Contains(pos, quiet) {
+		t.Fatalf("ranked walk position %s", pos)
+	}
+	for _, q := range []string{`UPDATE history_catchup SET phase='backfill' WHERE device=?`, `INSERT INTO conversations SELECT * FROM late_conv`} {
+		var args []any
+		if strings.Contains(q, "?") {
+			args = append(args, phone.Address)
+		}
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 50 {
+		more, err := w.alice.pageByHand(tctx(t), phone.Self())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !more {
+			break
+		}
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM history_copies WHERE recipient_fp=? AND conv=?`, phone.Self().Fingerprint(), quiet).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 3 {
+		t.Fatalf("copied %d of the late-listed chat's 3 messages", n)
 	}
 }
