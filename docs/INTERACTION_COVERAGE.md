@@ -38,13 +38,19 @@ person every ~100 ms during catch-up and measured to the phone's store):
 Ranges are two runs each on the same ThinkPad; one chat only (a many-chat
 backlog, where each chat's pages are their own blobs, is not measured yet).
 
-The first useful message grows with the backlog with or without pages
-(about 0.3 s at 600, 2.7–3.5 s at 6000) while live lag does not; the cause is not yet profiled (unverified:
-the source's work before its first page). Recorded for follow-up, not tuned. Live delivery stays in the foreground; the existing catch-up pacing is
-unchanged because the measurement does not warrant tuning. Bulk
-drain is the source's catch-up of every copy and is reported separately. A
-chat's first page is sent at once, however small (first useful content);
-later pages are packed full or at the chat's end.
+The table predates the Go receipt-lane fix. A ThinkPad probe on the same
+6,000-row fixture confirmed that the source started its stream request at 26 ms
+and took 2.82 s to reach its first upload while the sync worker waited
+for the receipt backlog. Letting receipts use their existing background
+lane brought first upload to 91 ms and the newest message to 163 ms
+(2.86 s in the prior probe). These are single-run diagnostic timings
+through the newest message. `TestHistoryArchiveRecentPageWhileReceiptStalled`
+holds the source's receipt at the Hub, waits for the newest page, then
+releases the receipt and checks that it settles. The browser already
+starts its receipt worker asynchronously. The TDLib ack batching and
+catch-up slice references below still apply. Bulk drain measures the
+source's catch-up of every copy. A chat's first page ships immediately,
+and later pages are packed full or at the chat's end.
 
 Limits: copies that keep their body for delivery checks (group turns and
 others) still travel in eager parts with the proofs and contexts they need,

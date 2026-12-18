@@ -445,14 +445,9 @@ func (a *Agent) sync(ctx context.Context) {
 		}
 		return
 	}
-	// Live sends and receipts, each on its own lane, do not await bulk
-	// proof/history work, its transport or each other.
+	// Start live sends and receipts on their own lanes so the newest
+	// history page can advance while acknowledgements drain.
 	a.postOutboxBackground()
-	// Durable receipts still get a turn before bulk history and proof
-	// recovery on this worker.
-	if err := a.flushReceipts(ctx); err != nil {
-		a.Logf("receipts: %v", err)
-	}
 	// Give queued inert copies a turn before preparing more history. Empty
 	// wakes use the existing pending-state index instead of handover scans.
 	var queuedSync bool

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,9 +30,6 @@ func TestHistoryArchiveFinalProducerPageWakesWorker(t *testing.T) {
 		if err = source.store.addConvOutbox([]outCopy{copy}, envelope.Inner{}, nil, ""); err != nil {
 			t.Fatal(err)
 		}
-		if err = source.store.resendReceipt(rows[0].in.ID); err != nil {
-			t.Fatal(err)
-		}
 		release, err := lockfile.Wait(source.spoolLockPath())
 		if err != nil {
 			t.Fatal(err)
@@ -42,12 +38,8 @@ func TestHistoryArchiveFinalProducerPageWakesWorker(t *testing.T) {
 		unblock := func() { once.Do(release) }
 		defer unblock()
 		base := source.hub.http.Transport
-		posted := make(chan bool, 1)
-		var receipt atomic.Bool
+		posted := make(chan struct{}, 1)
 		source.hub.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			if r.URL.Path == "/v1/messages/"+rows[0].in.ID+"/ack" {
-				receipt.Store(true)
-			}
 			if r.Method == "POST" && r.URL.Path == "/v1/messages" {
 				body, err := r.GetBody()
 				if err != nil {
@@ -62,7 +54,7 @@ func TestHistoryArchiveFinalProducerPageWakesWorker(t *testing.T) {
 				if env.ID == copy.env.ID {
 					resp, err := base.RoundTrip(r)
 					if err == nil {
-						posted <- receipt.Load()
+						posted <- struct{}{}
 					}
 					return resp, err
 				}
@@ -77,9 +69,9 @@ func TestHistoryArchiveFinalProducerPageWakesWorker(t *testing.T) {
 		done := make(chan struct{})
 		go func() { source.sync(ctx); close(done) }()
 		defer func() { cancel(); unblock(); <-done }()
-		early, receiptFirst := false, false
+		early := false
 		select {
-		case receiptFirst = <-posted:
+		case <-posted:
 			early = true
 		case <-time.After(2 * time.Second):
 		}
@@ -92,9 +84,6 @@ func TestHistoryArchiveFinalProducerPageWakesWorker(t *testing.T) {
 		}
 		if !early {
 			t.Fatal("already-queued sync copy waited behind the blocked bulk producer")
-		}
-		if !receiptFirst {
-			t.Fatal("queued sync copy overtook durable receipts")
 		}
 		state, _, _, err := source.store.outboxState(copy.env.ID)
 		if err != nil || state != protocol.StateCustody {
@@ -129,6 +118,42 @@ func TestHistoryArchiveFinalProducerPageWakesWorker(t *testing.T) {
 		var n int
 		err := source.store.db.QueryRow(`SELECT count(*) FROM outbox WHERE recipient=? AND sub=? AND state IN ('queued','custody','delivered')`, phone.Address, envelope.SubHistoryArchive).Scan(&n)
 		return err == nil && n > 0
+	})
+}
+
+func TestHistoryArchiveRecentPageWhileReceiptStalled(t *testing.T) {
+	_, source, reader, conv := archiveFixture(t, 1)
+	source.eagerHistory = false
+	var original string
+	if err := source.store.db.QueryRow(`SELECT id FROM inbox WHERE conv=? AND body='row-000'`, conv).Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.store.resendReceipt(original); err != nil {
+		t.Fatal(err)
+	}
+	transport := &delayedReceiptRT{
+		base: source.hub.http.Transport, started: make(chan struct{}),
+		release: make(chan struct{}), ping: make(chan struct{}),
+	}
+	source.hub.http.Transport = transport
+	var released sync.Once
+	releaseReceipt := func() { released.Do(func() { close(transport.release) }) }
+	defer releaseReceipt()
+	runAgent(t, source)
+	runAgent(t, reader)
+	select {
+	case <-transport.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("source receipt was not attempted")
+	}
+	eventually(t, "the newest page arrives while the source receipt is blocked", func() bool {
+		return inboxCount(t, reader, "conv=? AND body='row-000'", conv) == 1
+	})
+	releaseReceipt()
+	eventually(t, "source receipt acknowledged after release", func() bool {
+		var acked bool
+		err := source.store.db.QueryRow(`SELECT acked FROM inbox WHERE id=?`, original).Scan(&acked)
+		return err == nil && acked
 	})
 }
 
