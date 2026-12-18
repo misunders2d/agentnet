@@ -11,8 +11,10 @@ const root=document.getElementById('root'),app=document.getElementById('app'),po
 const richAtt=new Set(Array.from({length:37},(_,k)=>Math.round(k*(count-1)/36)));
 const messages=Array.from({length:count},(_,i)=>({id:id(i+1),lid:id(i+1),dir:rich&&i%2?'out':'in',from:rich&&i%2?'self/laptop':'peer/laptop',claimed_key:fp,kind:'message',body:rich?('Message **'+(i+1)+'** with *formatted* markdown and \`code\`.'+(i%2===0?'\\n\\n- Bullet A for row '+(i+1)+'\\n- Bullet B with [link](https://example.com/'+(i+1)+')':'')):i+1===first&&count>5?Array.from({length:90},(_,n)=>'Tall unread paragraph '+n).join('\\n\\n'):'Message '+(i+1),at:new Date(1793016000000+i*60000).toISOString(),unread:!none&&i+1>=first,...(!none&&i+1>=first?{attention:{rev:1,writer:fp}}:{}),...(rich&&i>2&&i%3===0?{quote:id(i-1),reply_to:id(i-1)}:{}),...(rich&&richAtt.has(i)?{attachments:[{index:0,name:i%2===0?'photo-'+(i+1)+'.png':'report-'+(i+1)+'.pdf',size:124000,openable:true}]}:{}),can:['react','reply'],reactions:[]}));
 const overview={seq:1,version:'test',me:{address:'self/laptop'},person:{person:'self',label:'Me'},people:[],reminders:[],threads:[],dms:[{id:conv,unread:messages.filter(m=>m.unread).length}],unread_total:messages.filter(m=>m.unread).length,alert_total:messages.filter(m=>m.unread).length};
-let listener;window.fixture={messages,requests:[],id,first,conv,commit(index){const req=this.requests[index];for(const m of messages)if(req.body.ids.includes(m.id)&&JSON.stringify(req.body.attention?.[m.id])===JSON.stringify(m.attention)){m.unread=false;delete m.attention;}overview.seq++;overview.dms[0].unread=messages.filter(m=>m.unread).length;overview.unread_total=overview.alert_total=overview.dms[0].unread;req.resolve({});},reject(index){this.requests[index].reject(Error('Invented read failure'));},async refresh(){await store.refetch();},async backlog(){messages.push({id:id(count+1),lid:id(count+1),dir:'in',kind:'message',body:'Catch-up row',at:new Date().toISOString(),unread:true,attention:{rev:9,writer:fp}});overview.seq++;overview.dms[0].unread++;overview.unread_total++;overview.alert_total++;await store.refetch();}};
-const store=new Store({platform:'android',android:{visible:()=>true,onVisibility:()=>()=>{}},workspace:{id:'read-scroll',state:'enrolled'},listen(fn){listener=fn;return()=>{};},async file(){return new Promise(()=>{});},async api(p,b){if(p.startsWith('/api/overview'))return structuredClone(overview);if(p.startsWith('/api/dm?'))return{id:conv,seq:overview.seq,kind:'dm',peer:{person:'peer',label:'Peer'},messages:structuredClone(messages),agents:[],guests:[]};if(p==='/api/act'&&b.do==='read')return new Promise((resolve,reject)=>fixture.requests.push({body:b,resolve,reject}));if(p.startsWith('/api/agents'))return{agents:[]};return{};}});fixture.store=store;
+let listener,olderState=q.has('network')?'available':'';window.fixture={messages,requests:[],older:[],id,first,conv,
+ async landOlder(){messages.unshift({id:id(0),lid:id(0),dir:'in',from:'peer/laptop',kind:'message',body:'Earlier from Hub',at:'2026-10-01T00:00:00Z',can:[],reactions:[]});overview.seq++;await store.refetch();},
+ commit(index){const req=this.requests[index];for(const m of messages)if(req.body.ids.includes(m.id)&&JSON.stringify(req.body.attention?.[m.id])===JSON.stringify(m.attention)){m.unread=false;delete m.attention;}overview.seq++;overview.dms[0].unread=messages.filter(m=>m.unread).length;overview.unread_total=overview.alert_total=overview.dms[0].unread;req.resolve({});},reject(index){this.requests[index].reject(Error('Invented read failure'));},async refresh(){await store.refetch();},async backlog(){messages.push({id:id(count+1),lid:id(count+1),dir:'in',kind:'message',body:'Catch-up row',at:new Date().toISOString(),unread:true,attention:{rev:9,writer:fp}});overview.seq++;overview.dms[0].unread++;overview.unread_total++;overview.alert_total++;await store.refetch();}};
+const store=new Store({platform:'android',android:{visible:()=>true,onVisibility:()=>()=>{}},workspace:{id:'read-scroll',state:'enrolled'},listen(fn){listener=fn;return()=>{};},async file(){return new Promise(()=>{});},async api(p,b){if(p.startsWith('/api/overview'))return structuredClone(overview);if(p.startsWith('/api/dm?'))return{id:conv,seq:overview.seq,kind:'dm',peer:{person:'peer',label:'Peer'},history_older:olderState,messages:structuredClone(messages),agents:[],guests:[]};if(p==='/api/dm/history/older')return new Promise((resolve,reject)=>fixture.older.push({body:b,resolve,reject}));if(p==='/api/act'&&b.do==='read')return new Promise((resolve,reject)=>fixture.requests.push({body:b,resolve,reject}));if(p.startsWith('/api/agents'))return{agents:[]};return{};}});fixture.store=store;
 fixture.open=()=>{fixture.input=performance.now();fixture.feedback=null;store.open({kind:'dm',id:conv});requestAnimationFrame(function measure(){const box=document.querySelector('[data-part="timeline"]')?.parentElement,bar=box?.querySelector('[aria-label="Unread messages"]');const placed=box&&(none?box.scrollHeight-box.scrollTop-box.clientHeight<2:bar&&Math.abs(bar.getBoundingClientRect().top-box.getBoundingClientRect().top)<2);if((count>5?placed:box&&store.get().dm?.messages.every(m=>!m.unread)))fixture.feedback=performance.now()-fixture.input;else requestAnimationFrame(measure);});};
 function App(){const s=useSyncExternalStore(store.subscribe,store.get),ctx={conv,dm:s.dm,thread:null,overview:s.overview,names:{},canReply:true};const [clicks,setClicks]=React.useState(0);return <div className="flex h-full flex-col"><nav><button onClick={fixture.open}>Open</button><button onClick={()=>{store.close();}}>Close</button><button onClick={()=>store.open({kind:'dm',id:conv,focus:id(first+2)})}>Exact</button><button onClick={()=>setClicks(c=>c+1)}>In-page ping {clicks}</button><input aria-label="In-page draft" /><span data-badge>{s.overview?.dms?.[0]?.unread}</span><span data-total>{s.overview?.unread_total}</span></nav>{s.dm&&<Timeline key={s.readVisit?.scope} ctx={ctx} messages={s.dm.messages} focus={s.open?.focus} unread readVisit={s.readVisit} selected={null} onSelect={()=>{}} empty={null}/>}<div data-errors>{s.toasts.map(t=>t.text).join(' ')}</div></div>}
 await store.start();createRoot(app).render(<OwnedContext.Provider value={{root,app,portals}}><StoreContext.Provider value={store}><App/></StoreContext.Provider></OwnedContext.Provider>);`;
@@ -21,6 +23,44 @@ const server=http.createServer((q,r)=>{if(q.url==='/entry.mjs'){r.setHeader('Con
 (async()=>{let browser;try{await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await browserType.launch(engineName==='chromium'?{headless:true,executablePath:process.env.AGENTNET_CHROMIUM}:{headless:true});
  const base='http://127.0.0.1:'+server.address().port;
  for(const width of [1440,390]){
+  for(const count of [1,20]){
+   const page=await browser.newPage({viewport:{width,height:700},reducedMotion:'reduce'}),errors=[];
+   page.on('pageerror',err=>errors.push(String(err)));
+   await page.goto(base+'/?network&none&count='+count);
+   await page.getByRole('button',{name:'Open',exact:true}).click();
+   const row=page.locator('[data-part="older-history"]'),timeline=page.locator('[data-part="timeline"]');
+   await row.waitFor({state:'attached'});
+   assert.equal(await page.evaluate(()=>fixture.older.length),0,'opening a cached chat must not fetch old pages');
+   const measure=await page.evaluate(()=>{
+    const box=document.querySelector('[data-part="timeline"]').parentElement,button=box.querySelector('[data-part="older-history"]'),start=performance.now();
+    if(box.scrollTop>0){box.scrollTop=0;box.dispatchEvent(new Event('scroll'));}else button.click();
+    return new Promise(resolve=>requestAnimationFrame(function observe(){
+     if(box.querySelector('[data-part="older-history"][data-state="loading"]'))resolve(performance.now()-start);
+     else if(performance.now()-start<1100)requestAnimationFrame(observe);
+     else resolve(Infinity);
+    }));
+   });
+   assert(measure<1100,'Loading feedback took '+measure+'ms');
+   assert.equal(await page.evaluate(()=>fixture.older.length),1);
+   await page.getByRole('button',{name:'In-page ping 0'}).click();
+   await page.getByRole('button',{name:'In-page ping 1'}).waitFor();
+   await page.evaluate(()=>fixture.older[0].reject(Error('Invented page failure')));
+   const retry=row.getByRole('button',{name:'Try again'});
+   await retry.waitFor();await retry.click();
+   await row.filter({hasText:'Loading earlier messages'}).waitFor();
+   assert.equal(await page.evaluate(()=>fixture.older.length),2);
+   const anchor=timeline.locator('[data-mid]').first(),oldTop=await anchor.evaluate(el=>el.getBoundingClientRect().top);
+   await page.evaluate(()=>fixture.landOlder());
+   await timeline.getByText('Earlier from Hub').waitFor({state:'attached'});
+   const drift=await page.evaluate(top=>Math.abs(document.querySelector('[data-mid="'+fixture.id(1)+'"]').getBoundingClientRect().top-top),oldTop);
+   assert(drift<2,'Hub prepend displaced the reading anchor by '+drift+'px');
+   await page.evaluate(()=>fixture.older[1].resolve({history_older:'loading'}));
+   await row.and(page.getByRole('button',{name:'Earlier messages',exact:true})).waitFor({state:'attached'});
+   assert.equal(await page.evaluate(()=>fixture.older.length),2,'a received page must not request another page automatically');
+   assert.deepEqual(errors,[]);
+   console.log(JSON.stringify({surface:'Comic/'+engineName,width,count,feedbackMs:measure,anchorDriftPx:drift,checks:['on-demand-scroll','failure','retry','stale-response','no-page-chain']}));
+   await page.close();
+  }
   for(const count of [240,2400])for(const none of [false,true]){
    const page=await browser.newPage({viewport:{width,height:900},reducedMotion:'reduce'}),errors=[];page.on('pageerror',e=>errors.push(String(e)));await page.goto(base+'/?count='+count+(none?'&none':''));await page.getByText('Open',{exact:true}).click();
    const aligned=()=>page.waitForFunction(none=>{const box=document.querySelector('[data-part="timeline"]')?.parentElement;if(!box)return false;if(none)return box.scrollHeight-box.scrollTop-box.clientHeight<2;const bar=box.querySelector('[aria-label="Unread messages"]');return bar&&Math.abs(bar.getBoundingClientRect().top-box.getBoundingClientRect().top)<2;},none);

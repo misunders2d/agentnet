@@ -189,19 +189,26 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   // preloadHistoryIfNeeded asks getHistory. The row says so at once
   // (Loading), then the chat's own view replaces it when the page lands.
   const served = ctx.dm?.history_older || "";
-  const [asked, setAsked] = useState<{ state: string; from: string } | null>(null);
-  const olderState = asked && asked.from === served ? asked.state : served;
+  const oldest = ctx.dm?.messages?.[0]?.id;
+  const [asked, setAsked] = useState<{ state: string; from: string; oldest?: string } | null>(null);
+  const olderState = asked && asked.from === served && asked.oldest === oldest ? asked.state : served;
   const asking = useRef(false);
+  const requestedPage = useRef<{ oldest?: string } | null>(null);
   const askOlder = useCallback(() => {
     if (asking.current || (served !== "available" && served !== "failed")) return;
     asking.current = true;
-    setAsked({ state: "loading", from: served });
+    const page = { oldest };
+    requestedPage.current = page;
+    setAsked({ state: "loading", from: served, oldest });
     store.api.olderHistory(ctx.conv)
-      .then(r => setAsked({ state: r.history_older, from: served }))
-      .catch(() => setAsked({ state: "failed", from: served }))
+      .then(r => setAsked({ state: r.history_older, from: served, oldest }))
+      .catch(() => {
+        if (requestedPage.current === page) requestedPage.current = null;
+        setAsked({ state: "failed", from: served, oldest });
+      })
       .finally(() => { asking.current = false; });
-  }, [served, ctx.conv]);
-  const earlier = (event?: { detail: number }) => {
+  }, [served, oldest, ctx.conv, store]);
+  const earlier = (event?: { detail: number }, prefetch = true) => {
     releaseEntry();
     if (!from) { if (olderState === "available") askOlder(); return; }
     if (prependAnchor.current) {
@@ -228,14 +235,8 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
       focus: event?.detail === 0 && from <= step };
     setFirst(groups[Math.max(0, from - step)].key);
     // Prefetch the next Hub page while the last kept page is being revealed.
-    if (from - step <= 0 && olderState === "available") askOlder();
+    if (prefetch && from - step <= 0 && olderState === "available") askOlder();
   };
-  // A chat whose kept messages do not fill the view asks for the next Hub page
-  // itself: no scroll can reach the edge (Telegram's preload on open).
-  useEffect(() => {
-    const el = box.current;
-    if (from === 0 && olderState === "available" && el && el.scrollHeight <= el.clientHeight + 80) askOlder();
-  }, [from, olderState, items.length, askOlder]);
   const later = (event: { detail: number }) => {
     releaseEntry();
     if (!hasLater) return;
@@ -328,8 +329,9 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     // The same logical identity as the row keys: an outgoing message keeps
     // its lid as its id changes from send id to stored id, so its commit is
     // not a new arrival that pulls a reader back to the bottom.
-    const added = messages.filter((m) => !seen.current!.has(rowIdentity(m)));
-    for (const m of added) seen.current.add(rowIdentity(m));
+    const lastKnown = messages.findLastIndex((m) => seen.current!.has(rowIdentity(m)));
+    const added = messages.slice(lastKnown + 1);
+    for (const m of messages) seen.current.add(rowIdentity(m));
     if (!added.length) return;
     if (atBottom.current || added.some((m) => whoWrote(m, ctx).mine)) {
       releaseEntry();
@@ -339,6 +341,15 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     }
     else setFresh((n) => n + added.filter((m) => !ev(m)).length);
   }, [messages, items, first, through, target, readVisit, unread, focus]);
+
+  useLayoutEffect(() => {
+    const page = requestedPage.current, el = box.current;
+    if (!page || page.oldest === oldest) return;
+    requestedPage.current = null;
+    // Reveal the returned rows only if the reader is still near them. A
+    // completed page does not itself request the next page.
+    if (from > 0 && el && el.scrollTop <= Math.max(80, Math.min(el.clientHeight * 0.75, 480))) earlier(undefined, false);
+  }, [oldest, from]);
 
   useLayoutEffect(() => {
     if (target && !placedOnEntry && seen.current && box.current) {
