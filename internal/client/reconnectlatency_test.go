@@ -32,6 +32,9 @@ func TestReconnectBacklogKeepsLiveMessagesForeground(t *testing.T) {
 	if _, err := w.alice.store.db.Exec(`UPDATE inbox SET ts=ts-10*(?-CAST(substr(body,5) AS INTEGER)) WHERE conv=? AND body LIKE 'row-%'`, rows, conv); err != nil {
 		t.Fatal(err)
 	}
+	// AGENTNET_RECONNECT_EAGER=1: the same run with every copy in eager
+	// parts, as before pages: the baseline for these numbers.
+	w.alice.eagerHistory = os.Getenv("AGENTNET_RECONNECT_EAGER") != ""
 	newest := fmt.Sprintf("row-%03d", rows-1)
 	started := time.Now()
 	runAgent(t, w.alice)
@@ -114,8 +117,8 @@ func TestReconnectBacklogKeepsLiveMessagesForeground(t *testing.T) {
 	}
 	r.Close()
 	shown := inboxCount(t, phone, "conv=? AND body LIKE 'row-%'", conv)
-	t.Logf("MEL-942 reconnect backlog %d rows: first useful message %v; live lag while draining p50 %v p95 %v max %v (n=%d); idle p50 %v max %v; bulk drain %v; parts %v; phone shows %d rows (older on server)",
-		rows, firstUseful.Round(time.Millisecond), p(during, .5).Round(time.Millisecond), p(during, .95).Round(time.Millisecond), p(during, 1).Round(time.Millisecond), len(during),
+	t.Logf("MEL-942 reconnect backlog %d rows (eager parts only: %v): first useful message %v; live lag while draining p50 %v p95 %v max %v (n=%d); idle p50 %v max %v; bulk drain %v; parts %v; phone shows %d rows (older on server)",
+		rows, w.alice.eagerHistory, firstUseful.Round(time.Millisecond), p(during, .5).Round(time.Millisecond), p(during, .95).Round(time.Millisecond), p(during, 1).Round(time.Millisecond), len(during),
 		p(after, .5).Round(time.Millisecond), p(after, 1).Round(time.Millisecond), drained.Round(time.Millisecond), parts, shown)
 	// The acceptance bound is local feedback under 1100 ms; a live message
 	// crossing the Hub twice gets the same ceiling while history drains.

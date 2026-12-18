@@ -111,6 +111,14 @@ const goneFetches=fetched.length;
 await phone.archives().wake();await settle(phone);
 check((await job(gone.id)).state==='gone'&&fetched.length===goneFetches,'a page gone from the Hub ends without retry');
 check((await phone.olderHistoryField('chat-gone')).history_older==='unavailable','gone page shows unavailable');
+// A page whose writer has since left this person ends unavailable.
+const orphan=await descriptor('chat-orphan',1,2);
+await phone.admit(orphan.data,wire.parseEnvelope(orphan.data));
+const ownRecord=await phone.store.get('kv','person');
+await phone.store.write([{s:'kv',k:'person',v:{...ownRecord,devices:ownRecord.devices.filter(d=>d.address!==desk.address)}}]);
+await phone.requestOlderHistory('chat-orphan');await phone.archives().wake();await settle(phone);
+check((await job(orphan.id)).state==='gone'&&(await phone.olderHistoryField('chat-orphan')).history_older==='unavailable','a page from a removed device ends unavailable, not failed');
+await phone.store.write([{s:'kv',k:'person',v:ownRecord}]);
 // An eager part (no page name) keeps the retained-before-ack contract.
 check(opened.attachments[0].name==='agentnet-history-v2.json.gz'&&wire.parseHistoryPageName(opened.attachments[0].name)===null,'legacy part name is not a page');
 console.log('history pages browser receiver checks',checks);

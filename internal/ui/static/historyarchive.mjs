@@ -333,21 +333,25 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
   // be admitted after an older one). Live messages never hide recent history.
   // Telegram getHistory loads older text only when the view asks
   // for it (td MessagesManager get_history_impl).
-  async function pageWanted(job,all){
+  // newest: each chat's latest finished page, kept current through the pass
+  // (one read of the catalog per pass, not per page).
+  function pageWanted(job,newest){
     if(!job.conv)return true;
     if((e.deletedAt?.get(job.conv)||0)>=job.last)return false;
     if(job.requested||job.retained||job.index>0)return true;
-    return !all.some(j=>j.conv===job.conv&&(j.state==='done'||j.state==='gone')&&j.last>=job.last);
+    return !(newest.get(job.conv)>=job.last);
   }
+  const ended=(newest,j)=>{if(j?.conv&&(j.state==='done'||j.state==='gone'))newest.set(j.conv,Math.max(newest.get(j.conv)??-Infinity,j.last));};
   async function importPass(){
     await sweepVersion1();
     const all=(await e.store.prefix('kv',incoming)).sort((a,b)=>(a.order??0)-(b.order??0)||a.id.localeCompare(b.id));
     const rank=j=>j.conv&&j.requested?0:j.retained||j.index>0?1:!j.conv?2:3;
     all.sort((a,b)=>rank(a)-rank(b)||(a.conv&&b.conv?(b.last-a.last):0));
+    const newest=new Map();for(const j of all)ended(newest,j);
     for(let job of all){
       if(e.closing)return;
       if(job.state==='done'||job.state==='gone')continue;
-      if(!await pageWanted(job,(await e.store.prefix('kv',incoming)).filter(j=>j.conv)))continue;
+      if(!pageWanted(job,newest))continue;
       const startIndex=job.index;
       let published=startIndex,publishedAt=0;
       try{
@@ -410,12 +414,21 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
         }
       }catch{
         const current=await e.store.get('kv',incoming+job.id);
+        // Go pageSourceGone: a page whose writer has since left this person
+        // (removed, revoked or re-keyed) can never be admitted: unavailable.
+        const own=current?.conv&&await e.store.get('kv','person');
+        if(own&&!own.devices?.some(d=>d.address===current.from&&d.fingerprint===current.from_key)){
+          await e.store.write([{s:'kv',k:incoming+job.id,v:{...current,state:'gone',requested:false,error:'gone'}}]);
+          e.changed(true);
+          continue;
+        }
         if(current)await e.store.write([{
           s:'kv',k:incoming+job.id,v:{
             ...current,error:'import_pending'
           }
         }]);
       }finally{
+        if(job?.conv)ended(newest,await e.store.get('kv',incoming+job.id));
         if(job?.index>published)e.changed(true);
         if(job?.index>startIndex&&!e.closing)e.retryHeld().catch(()=>{});
       }

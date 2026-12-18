@@ -28,20 +28,28 @@ Reconnect with a large backlog (`TestReconnectBacklogKeepsLiveMessagesForeground
 ThinkPad, real Hub and daemons in process, one chat, live message sent by a
 person every ~100 ms during catch-up and measured to the phone's store):
 
-| Backlog | First useful message (chat's newest) | Live lag while draining p50 / p95 / max | Idle live lag p50 / max | Bulk drain | Parts |
-|---|---|---|---|---|---|
-| 600 | 283 ms | 14 / 19 / 66 ms (n=39) | 21 / 23 ms | 4.6 s | 2, 200, 200, 198 |
-| 6000 | 2.8 s | 19 / 48 / 257 ms (n=511) | 26 / 32 ms | 1 min 15 s | 3, then 29 × 200, 197 |
+| Backlog | Parts | First useful message (chat's newest) | Live lag while draining p50 / p95 / max | Idle live lag p50 / max | Bulk drain | Parts packed |
+|---|---|---|---|---|---|---|
+| 600 | pages | 283–413 ms | 14–15 / 19–25 / 63–66 ms (n≈40) | 21–59 / 23–158 ms | 4.6–5.7 s | 2, 200, 200, 198 |
+| 6000 | pages | 2.7–2.8 s | 19–20 / 48–61 / 146–257 ms (n≈520) | 26–29 / 32–36 ms | 1 min 15–19 s | 3, then 29 × 200, 197 |
+| 600 | eager only (`AGENTNET_RECONNECT_EAGER=1`, before pages) | 308 ms | 19 / 30 / 78 ms (n=45) | 20 / 27 ms | 5.5 s | 2, 4, 16, 32, then 50s |
+| 6000 | eager only | 3.5 s | 31 / 119 / 331 ms (n=435) | 40 / 49 ms | 1 min 12 s | mostly 50s |
 
-The first useful message grows with the backlog (283 ms at 600, 2.8 s at
-6000) while live lag does not; the cause is not yet profiled (unverified:
+Ranges are two runs each on the same ThinkPad; one chat only (a many-chat
+backlog, where each chat's pages are their own blobs, is not measured yet).
+
+The first useful message grows with the backlog with or without pages
+(about 0.3 s at 600, 2.7–3.5 s at 6000) while live lag does not; the cause is not yet profiled (unverified:
 the source's work before its first page). Recorded for follow-up, not tuned. Live delivery stays in the foreground; the existing catch-up pacing is
 unchanged because the measurement does not warrant tuning. Bulk
 drain is the source's catch-up of every copy and is reported separately. A
 chat's first page is sent at once, however small (first useful content);
 later pages are packed full or at the chat's end.
 
-Limits: the receiver checks a continuity family's primary chat only; a Go
+Limits: copies that keep their body for delivery checks (group turns and
+others) still travel in eager parts with the proofs and contexts they need,
+so group history is not yet on demand; the receiver checks a continuity
+family's primary chat only; a Go
 source writes pages, a browser source still packs ordinary parts (the
 browser receiver reads pages); pages whose send-time ranges tie within one
 second are judged equal, so a burst larger than one page inside one second

@@ -12,8 +12,10 @@ no manifest version: older readers import pages eagerly as before. A reader
 acknowledges a page on admission (custody of the ciphertext stays with the
 Hub; source progress counts it "on server", not "retained"), fetches a
 chat's newest page at once and older pages one per request; a 404 ends the
-page as unavailable. Copies whose delivery reads their item (files,
-extension flags, proofs, contexts) stay in eager parts. Hub cleanup by an
+page as unavailable; so does a page whose writing device has since left the
+person. Copies that keep their body for delivery checks (group turns) and
+copies with embedded files stay in eager parts with their proofs and
+contexts, so group history is not yet on demand. Hub cleanup by an
 operator can remove an unfetched page. Evidence: docs/INTERACTION_COVERAGE.md.
 
 ## 2026-12-11 — trust the live push stream's member list for send currency

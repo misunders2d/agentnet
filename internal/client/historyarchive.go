@@ -255,7 +255,7 @@ const archiveInFlight = `('archive_uploading','queued','waiting','custody')`
 // partial part follows its predecessors; meanwhile production fills the next
 // part instead of each small page becoming its own round trip.
 func (a *Agent) archivePack(ctx context.Context) error {
-	rows, err := a.store.db.Query(`SELECT o.recipient,o.recipient_fp,(SELECT count(*) FROM outbox live WHERE live.recipient=o.recipient AND live.recipient_fp=o.recipient_fp AND live.sub=? AND live.state IN `+archiveInFlight+`),count(*),sum(length(o.envelope)) FROM outbox o LEFT JOIN history_archive_entries e ON e.child=o.id LEFT JOIN outbox m ON m.id=e.manifest WHERE o.state=? AND (e.child IS NULL OR m.state IN ('expired','failed','not_delivered')) AND NOT EXISTS(SELECT 1 FROM history_archive_export_errors x WHERE x.recipient=o.recipient AND x.recipient_fp=o.recipient_fp) GROUP BY o.recipient,o.recipient_fp ORDER BY min(o.rowid)`, envelope.SubHistoryArchive, archiveStaged)
+	rows, err := a.store.db.Query(`SELECT o.recipient,o.recipient_fp,(SELECT count(*) FROM outbox live WHERE live.recipient=o.recipient AND live.recipient_fp=o.recipient_fp AND live.sub=? AND live.state IN `+archiveInFlight+`),count(*),sum(length(o.envelope)),sum(o.sub='history' AND coalesce(o.conv,'')<>''),sum(CASE WHEN o.sub='history' AND coalesce(o.conv,'')<>'' THEN length(o.envelope) ELSE 0 END) FROM outbox o LEFT JOIN history_archive_entries e ON e.child=o.id LEFT JOIN outbox m ON m.id=e.manifest WHERE o.state=? AND (e.child IS NULL OR m.state IN ('expired','failed','not_delivered')) AND NOT EXISTS(SELECT 1 FROM history_archive_export_errors x WHERE x.recipient=o.recipient AND x.recipient_fp=o.recipient_fp) GROUP BY o.recipient,o.recipient_fp ORDER BY min(o.rowid)`, envelope.SubHistoryArchive, archiveStaged)
 	if err != nil {
 		return err
 	}
@@ -266,21 +266,21 @@ func (a *Agent) archivePack(ctx context.Context) error {
 	var targets []target
 	for rows.Next() {
 		var t target
-		var staged, size int
-		if err = rows.Scan(&t.address, &t.fp, &t.inFlight, &staged, &size); err != nil {
+		var staged, size, chat, chatSize int
+		if err = rows.Scan(&t.address, &t.fp, &t.inFlight, &staged, &size, &chat, &chatSize); err != nil {
 			break
 		}
 		// While a part is in flight only a full part is packed. Skip reading
 		// a part that cannot be full yet (embedded structural files make a
 		// part slightly larger than its envelopes, so this may wait one
 		// part longer, never pack early).
-		// A page (MEL-646) is full at its conversation's end, so only fewer
-		// rows than one page can be known not to fill a part yet.
-		minEntries, minBytes := protocol.MaxHistoryPageEntries, protocol.MaxHistoryPagePlaintext
+		// Chat history text goes in pages (MEL-646), full at one page or at
+		// the chat's end; everything else still fills a whole part.
 		if a.eagerHistory {
-			minEntries, minBytes = protocol.MaxHistoryArchiveEntries, protocol.MaxHistoryArchivePlaintext
+			chat, chatSize = 0, 0
 		}
-		waiting := t.inFlight > 0 && staged < minEntries && size < minBytes
+		waiting := t.inFlight > 0 && staged-chat < protocol.MaxHistoryArchiveEntries && size-chatSize < protocol.MaxHistoryArchivePlaintext &&
+			(chat == 0 || chat < protocol.MaxHistoryPageEntries && chatSize < protocol.MaxHistoryPagePlaintext)
 		if t.inFlight < protocol.HistoryArchiveWindow && !waiting {
 			targets = append(targets, t)
 		}
@@ -386,11 +386,12 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 			}
 		}
 		r.conv = conv
-		// A plain copy keeps no local body: delivery needs nothing but ha2 for
-		// it (insertCopies). Copies whose delivery reads their item stay eager.
-		r.page = !a.eagerHistory && sub == envelope.SubHistory && body == "" && conv != "" && r.ts > 0 && len(r.env.Blobs) == 0 && childRequired == "" && manifestRequired == "" &&
-			!r.proactive && !r.snapshot && !r.steer && !r.guestAgent && !r.conversationAudience && !r.mention && !r.organization &&
-			!r.sharedTitle && !r.resources && !r.topicResources && !r.revisionFiles
+		// Chat history text whose copy keeps no local body may wait on the Hub
+		// as a page; its extension requirements add to the page's own, as in
+		// an eager part. A copy that keeps its body for delivery checks (group
+		// turns, with the proofs and contexts they need) and one with embedded
+		// structural files stay in eager parts.
+		r.page = !a.eagerHistory && sub == envelope.SubHistory && body == "" && conv != "" && r.ts > 0 && len(r.env.Blobs) == 0
 		selectedRows = append(selectedRows, r)
 	}
 	rowErr := rows.Err()
@@ -741,6 +742,21 @@ func (a *Agent) admitHistoryArchive(ctx context.Context, env envelope.Envelope, 
 const archivePagesReady = `SELECT id,envelope,source_fp,retained,pos,conv FROM history_archive_jobs j WHERE done=0 AND error='' AND (conv='' OR NOT ` + historyPageDeleted + ` AND (requested=1 OR retained=1 OR pos>0 OR
  NOT EXISTS(SELECT 1 FROM history_archive_jobs p WHERE p.conv=j.conv AND p.done=1 AND p.last_ts>=j.last_ts))) ORDER BY requested DESC,retained DESC,conv<>'',last_ts DESC,rowid LIMIT 1`
 
+// pageSourceGone: the device that wrote a page is no longer one of this
+// person's devices under that key (removed or revoked). A pending key change
+// or a roster not yet verified here is not gone: those recover.
+func (a *Agent) pageSourceGone(address, fp string) bool {
+	if revoked, err := revokedDeviceKnown(a.store.db, address, fp); err != nil || revoked {
+		return err == nil
+	}
+	_, pending, found, err := a.store.peer(address)
+	if err != nil || found && pending != nil {
+		return false
+	}
+	me, ok, err := scanPersonIn(a.store.db, "state = ?", personSelf)
+	return err == nil && ok && !me.has(address, fp)
+}
+
 // historyPageDeleted: every turn of page j predates its chat's deletion here,
 // so admission would only erase them again (eraseLateIn). Such a page is
 // never fetched, nor offered as older history.
@@ -766,12 +782,25 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 	if err = json.Unmarshal([]byte(raw), &env); err != nil {
 		return failed(err)
 	}
+	// A page may wait weeks for its reader. If its source has since left
+	// this person (removed, revoked or re-keyed), it can never be admitted:
+	// it ends as unavailable instead of failing on every request.
+	gone := func(err error) (bool, error) {
+		if conv == "" || !a.pageSourceGone(env.From, fp) {
+			return failed(err)
+		}
+		if _, e := a.store.db.Exec(`UPDATE history_archive_jobs SET done=1,requested=0,error=? WHERE id=?`, historyPageGone+err.Error(), id); e != nil {
+			return false, e
+		}
+		a.noteStoredChange()
+		return true, nil
+	}
 	source, pending, found, err := a.store.peer(env.From)
 	if err != nil {
 		return failed(err)
 	}
 	if !found || pending != nil || source.Fingerprint() != fp {
-		return failed(errors.New("archive source key is not currently trusted"))
+		return gone(errors.New("archive source key is not currently trusted"))
 	}
 	in, err := envelope.Open(env, a.id, a.Address, source)
 	if err != nil {
@@ -779,7 +808,7 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 	}
 	manifest, err := a.archiveAuthority(ctx, env, in, source)
 	if err != nil {
-		return failed(err)
+		return gone(err)
 	}
 	att := in.Attachments[0]
 	f := FileInfo{BlobID: att.Blob.ID, Name: att.Name, Size: att.Size, SHA256: att.SHA256, ctSize: att.Blob.Size, ctSHA256: att.Blob.SHA256}

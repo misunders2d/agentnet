@@ -403,3 +403,98 @@ func TestHistoryPagesResumeInterruptedPage(t *testing.T) {
 		t.Fatalf("resumed page imported nothing: %d -> %d", before, after)
 	}
 }
+
+// TestHistoryPagesCarryFlaggedCopies: chat text that needs an extension
+// (here a mention) rides in the chat's pages instead of splitting them into
+// alternating small pages and eager parts, which would also import those
+// old messages at once and leave holes in the chat.
+func TestHistoryPagesCarryFlaggedCopies(t *testing.T) {
+	const rows = 450
+	_, a, phone, _ := archiveFixture(t, rows)
+	a.eagerHistory = false
+	a.stopBackgroundPosts()
+	a.stopArchivePosts()
+	for i := 0; i < 100; i++ {
+		more, err := a.pageByHand(tctx(t), phone.Self())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !more {
+			break
+		}
+	}
+	if res, err := a.store.db.Exec(`UPDATE outbox SET mention_cap=1 WHERE state=? AND sub='history' AND rowid%5=0`, archiveStaged); err != nil {
+		t.Fatal(err)
+	} else if n, _ := res.RowsAffected(); n == 0 {
+		t.Fatal("no staged copy flagged")
+	}
+	descriptors := pageDescriptors(t, a, phone)
+	for _, env := range descriptors {
+		if _, ok := pageOf(t, a, phone, env); !ok {
+			t.Fatalf("an eager part among the chat's pages: %d descriptors", len(descriptors))
+		}
+	}
+	if max := (rows+protocol.MaxHistoryPageEntries-1)/protocol.MaxHistoryPageEntries + 1; len(descriptors) > max {
+		t.Fatalf("%d pages for %d rows; want at most %d", len(descriptors), rows, max)
+	}
+	var mentions int
+	if err := a.store.db.QueryRow(`SELECT count(*) FROM outbox WHERE sub=? AND mention_cap=1`, envelope.SubHistoryArchive).Scan(&mentions); err != nil || mentions == 0 {
+		t.Fatalf("no page carries the mention requirement: %d %v", mentions, err)
+	}
+}
+
+// TestHistoryPagesSourceRevokedEndsUnavailable: pages wait for weeks; if the
+// device that wrote them is revoked meanwhile they can never be admitted, so
+// asking ends with "unavailable" instead of a failure on every Try again.
+func TestHistoryPagesSourceRevokedEndsUnavailable(t *testing.T) {
+	phone, conv, _ := onDemandPhone(t, 450)
+	var from, fp string
+	if err := phone.store.db.QueryRow(`SELECT json_extract(envelope,'$.from'),source_fp FROM history_archive_jobs WHERE conv=? AND done=0 LIMIT 1`, conv).Scan(&from, &fp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := phone.store.db.Exec(`INSERT INTO config(k,v) VALUES(?,?)`, revokedDevicePrefix+from+"/"+fp, from); err != nil {
+		t.Fatal(err)
+	}
+	before := inboxCount(t, phone, "conv=? AND body LIKE 'row-%'", conv)
+	if _, err := phone.RequestOlderHistory(conv); err != nil {
+		t.Fatal(err)
+	}
+	drainPages(t, phone)
+	if got, err := phone.OlderHistory(conv); err != nil || got.State != OlderHistoryUnavailable && got.State != OlderHistoryAvailable {
+		t.Fatalf("revoked source: %+v %v", got, err)
+	}
+	for i := 0; i < 5; i++ {
+		if got, err := phone.RequestOlderHistory(conv); err != nil || got.State == OlderHistoryFailed {
+			t.Fatalf("revoked source keeps failing: %+v %v", got, err)
+		}
+		drainPages(t, phone)
+	}
+	if got, err := phone.OlderHistory(conv); err != nil || got.State != OlderHistoryUnavailable {
+		t.Fatalf("every page of a revoked source: %+v %v", got, err)
+	}
+	if after := inboxCount(t, phone, "conv=? AND body LIKE 'row-%'", conv); after != before {
+		t.Fatalf("a revoked source's page was imported: %d -> %d", before, after)
+	}
+}
+
+// TestHistoryPagesNoteOnlyTheirChat: asking for and importing a page change
+// only that chat's view, never the chat list or another chat. (A page the Hub
+// lost goes through the shared file-gone path, which is not scoped.)
+func TestHistoryPagesNoteOnlyTheirChat(t *testing.T) {
+	phone, conv, _ := onDemandPhone(t, 450)
+	phone.stopBackgroundPosts()
+	phone.stopArchivePosts()
+	// Settle the continuity refresh the setup's imports left due.
+	for _, c := range []string{conv, "another chat"} {
+		if _, _, err := phone.ChatViewMark(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	phone.ViewMark()
+	notedIn(t, phone, conv, func() {
+		if _, err := phone.RequestOlderHistory(conv); err != nil {
+			t.Fatal(err)
+		}
+	})
+	notedIn(t, phone, conv, func() { drainPages(t, phone) })
+}
