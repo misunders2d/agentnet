@@ -52,8 +52,9 @@ Compatibility: an older Hub ignores the parameter (its strict JSON body is
 unchanged), so it behaves as before: cleanup can remove a waiting page,
 which then ends unavailable. An older reader sends plain acks: no keep, as
 before. Pages an interim build catalogued are acknowledged once more with
-keep after upgrade (cheap; no body fetched); pages it already kept on the
-device still import from that copy. Rolling the Hub binary back needs a
+keep after upgrade, by Go (schema step) and browser (a job without the
+`keep` marker) readers alike (cheap; no body fetched); pages it already kept
+on the device still import from that copy. Rolling the Hub binary back needs a
 backup from before the upgrade: the schema step is refused by older Hubs.
 Remaining limit: a lost reader that is never revoked or removed keeps its
 waiting pages on the Hub indefinitely, inside the quota; removing or

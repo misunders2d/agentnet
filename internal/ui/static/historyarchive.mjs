@@ -300,7 +300,7 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
     const order=prior?prior.order:Math.max(e.now(),(await e.groupRead(checks,'kv','history-archive/in-order')||0)+1);
     const ops=prior?[]:[{
       s:'kv',k:key,v:{
-        id:env.id,from:env.from,from_key:pin.fingerprint,manifest,attachment:n.attachments[0],index:0,order,state:'pending',...(page?{conv:page.conv,first:page.first,last:page.last}:{})
+        id:env.id,from:env.from,from_key:pin.fingerprint,manifest,attachment:n.attachments[0],index:0,order,state:'pending',...(page?{conv:page.conv,first:page.first,last:page.last,keep:true}:{})
       }
     },{s:'kv',k:'history-archive/in-order',v:order}];
     ops.checks=checks;
@@ -372,10 +372,17 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
   // Go dropKeptPages: page ciphertext an earlier build kept here ahead of a
   // request that will never be imported (its chat was deleted past it, or
   // the page ended unavailable) is removed. A page deleted past here is
-  // released on the Hub once (Go historyPageKeepSchema).
+  // released on the Hub once (Go historyPageKeepSchema). A waiting page an
+  // earlier build catalogued with a plain ack is acknowledged once more with
+  // keep (Go historyPageKeepSchema's last step); nothing is fetched.
   async function dropKept(){
     for(const job of await e.store.prefix('kv',incoming)){
       if(!job.conv||job.state==='done')continue;
+      if(!job.keep&&!job.released&&job.state!=='gone'&&(e.deletedAt?.get(job.conv)||0)<job.last){
+        try{await e.store.write([{s:'kv',k:incoming+job.id,v:{...job,keep:true}},{s:'receipts',k:job.id,v:{id:job.id,state:'delivered',attachments:'keep'}}],[{s:'kv',k:incoming+job.id,v:job}]);e.flushReceipts().catch(()=>{});}
+        catch(error){if(!(error instanceof StoreConflict))throw error;}
+        continue;
+      }
       const release=!job.released&&job.state!=='gone'&&(e.deletedAt?.get(job.conv)||0)>=job.last;
       if(!release&&!job.retained)continue;
       if(!release&&job.state!=='gone'&&(e.deletedAt?.get(job.conv)||0)<job.last)continue;

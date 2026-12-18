@@ -572,6 +572,19 @@ func pageAcks(t *testing.T, phone *Agent, conv string) map[string]int {
 	return out
 }
 
+// pagesWaitKept checks conv's waiting pages before any request: none was
+// fetched or kept here, and each one's ack asks the Hub to keep it.
+func pagesWaitKept(t *testing.T, phone *Agent, conv string) {
+	t.Helper()
+	var waiting, fetched, keep int
+	if err := phone.store.db.QueryRow(`SELECT count(*),coalesce(sum(j.retained),0),coalesce(sum((SELECT `+pageAttachments+` FROM history_receipts r WHERE r.id=j.id)=?),0) FROM history_archive_jobs j WHERE j.conv=? AND j.done=0`, protocol.AckKeep, conv).Scan(&waiting, &fetched, &keep); err != nil {
+		t.Fatal(err)
+	}
+	if waiting == 0 || fetched != 0 || keep != waiting {
+		t.Fatalf("%d waiting pages, %d fetched ahead, %d acknowledged with keep", waiting, fetched, keep)
+	}
+}
+
 // bodyFetches counts the attachment bodies device has fetched from the Hub.
 func bodyFetches(w *world, device string) int {
 	n := 0

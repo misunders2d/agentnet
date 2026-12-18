@@ -18,7 +18,12 @@ const fetch=async(url,o={})=>{
  if(/^\/v1\/agents\/[^/]+\/[^/]+$/.test(p))return json({public:JSON.parse(wire.marshalPublic(pubs.get(p.slice(11))))});
  if(p==='/v1/messages')return json({state:'custody'});
  if(p.endsWith('/wait'))return json({state:'custody'});
- if(p.endsWith('/ack')){acks.push(p.split('/')[3]+':'+(u.searchParams.get('attachments')||''));return json(null,204);}
+ if(p.endsWith('/ack')){
+  // As the Hub's ackAttachments: only attachments=keep|release, once, alone.
+  const keys=[...u.searchParams.keys()],v=u.searchParams.getAll('attachments');
+  if(keys.length&&(keys.length!==1||v.length!==1||!['keep','release'].includes(v[0])))return json({error:'attachments must be keep or release, once'},400);
+  acks.push(p.split('/')[3]+':'+(v[0]||''));return json(null,204);
+ }
  throw Error('Unexpected synthetic route '+p);
 };
 const archiveCaps=[wire.CapEnv2,wire.CapPerson,wire.CapRootSync,wire.CapReadSync,wire.CapRoom,wire.CapOwnSyncV2,wire.CapOwnSyncV3,wire.CapControl,wire.CapHistoryArchive];
@@ -162,4 +167,16 @@ await phone.requestOlderHistory('chat-key');await phone.archives().wake();await 
 check((await job(keyOld.id)).state==='done','after the pinned key is kept the page imports');
 // An eager part (no page name) keeps the retained-before-ack contract.
 check(opened.attachments[0].name==='agentnet-history-v2.json.gz'&&wire.parseHistoryPageName(opened.attachments[0].name)===null,'legacy part name is not a page');
+// A waiting page an earlier build catalogued (plain ack, no keep marker) is
+// acknowledged once more with keep; its body is not fetched.
+const interimNew=await descriptor('chat-interim',2,2),interimOld=await descriptor('chat-interim',1,1);
+for(const d of [interimNew,interimOld])await phone.admit(d.data,wire.parseEnvelope(d.data));
+await step();
+const {keep:_,...interimJob}=await job(interimOld.id);
+await phone.store.write([{s:'kv',k:'history-archive/in/'+interimOld.id,v:interimJob}]);
+const interimFetches=fetched.length,interimAcks=acks.filter(a=>a===interimOld.id+':keep').length;
+await step();
+check((await job(interimOld.id)).keep===true&&acks.filter(a=>a===interimOld.id+':keep').length===interimAcks+1&&fetched.length===interimFetches,'an interim waiting page is acknowledged once more with keep, not fetched');
+await step();
+check(acks.filter(a=>a===interimOld.id+':keep').length===interimAcks+1,'that keep is sent once');
 console.log('history pages browser receiver checks',checks);
