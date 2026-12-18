@@ -58,6 +58,7 @@ type Agent struct {
 	warm          atomic.Pointer[warmPool]        // this daemon run's warm native workers (warm.go)
 	warmLimits    warmLimits                      // their bounds; zero values are the defaults
 	promptHook    func(stage string, j job)       // tests: "check" and "checked", around the input boundary's check (promptcheck.go)
+	eagerHistory  bool                            // tests: plain history goes in eager parts too, as before on-demand pages (historyarchive.go)
 	readerAway    sync.WaitGroup                  // that work, waited for when the run ends
 	eraseSweeps   atomic.Int64                    // sweeps of erased turns started (convclear.go)
 

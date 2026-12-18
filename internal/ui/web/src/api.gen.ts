@@ -358,6 +358,7 @@ export interface DMThread {
   messages: DMMessage[] | null;
   scope?: string[];
   older?: boolean;
+  history_older?: string;
   newer?: boolean;
   agents: AgentView[] | null;
   guests?: GuestView[];
@@ -698,6 +699,7 @@ export interface HistoryCopy {
   queued: number;
   custody: number;
   retained?: number;
+  on_server?: number;
   delivered: number;
   blocked: number;
   deferred: number;

@@ -34,6 +34,21 @@ func TestBrowserHistoryArchiveFullPart(t *testing.T) {
 	t.Log(string(out))
 }
 
+// A browser receiver catalogs a Go source's on-demand pages (MEL-646):
+// acknowledged at once, newest page of an empty chat only, one older page per
+// request, nothing for a deleted chat, unavailable when the Hub lost it.
+func TestBrowserHistoryPages(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node unavailable")
+	}
+	out, err := exec.CommandContext(t.Context(), node, "testdata/historypages_check.mjs").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Log(string(out))
+}
+
 // The same flow in Chromium over real IndexedDB, timed, with the page's
 // renderer memory: its resident size when the import starts and its
 // high-water mark over the import alone (reset when the import starts). Small bodies are a typical part; large ones

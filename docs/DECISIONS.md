@@ -1,5 +1,21 @@
 # AgentNet Revival — Architectural Decision Records & Linear Roadmap
 
+## 2026-12-18 — older history as on-demand encrypted pages (MEL-646)
+
+Sergey chose Telegram-style on-demand older text kept as small end-to-end
+encrypted pages on the existing Hub. Implementation choice (delegated):
+reuse history archive parts and blobs; a Go source packs plain history
+copies of one chat as a page (≤200 messages, ≤1 MiB) and names the chat and
+send-time range in the signed, encrypted attachment name. No new capability
+(the 32 advertised slots are full and v0.11.30 readers must keep `ha2`) and
+no manifest version: older readers import pages eagerly as before. A reader
+acknowledges a page on admission (custody of the ciphertext stays with the
+Hub; source progress counts it "on server", not "retained"), fetches a
+chat's newest page at once and older pages one per request; a 404 ends the
+page as unavailable. Copies whose delivery reads their item (files,
+extension flags, proofs, contexts) stay in eager parts. Hub cleanup by an
+operator can remove an unfetched page. Evidence: docs/INTERACTION_COVERAGE.md.
+
 ## 2026-12-11 — trust the live push stream's member list for send currency
 
 Owner decision ("yes to both"). For sends it supersedes the 2026-10-31 rule

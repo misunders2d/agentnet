@@ -269,18 +269,21 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
     };
   }
   async function admit(n,env,pin){
-    const manifest=wire.parseHistoryArchive(n.body),checks=[];
+    const manifest=wire.parseHistoryArchive(n.body),checks=[],page=wire.parseHistoryPageName(n.attachments[0]?.name);
     await authority(manifest,env.from,pin.fingerprint,checks);
     const key=incoming+env.id,prior=await e.groupRead(checks,'kv',key);
     if(prior&&(JSON.stringify(prior.manifest)!==JSON.stringify(manifest)||JSON.stringify(prior.attachment)!==JSON.stringify(n.attachments[0])||prior.from_key!==pin.fingerprint))throw new Hold('invalid','Conflicting archive descriptor.');
     const order=prior?prior.order:Math.max(e.now(),(await e.groupRead(checks,'kv','history-archive/in-order')||0)+1);
     const ops=prior?[]:[{
       s:'kv',k:key,v:{
-        id:env.id,from:env.from,from_key:pin.fingerprint,manifest,attachment:n.attachments[0],index:0,order,state:'pending'
+        id:env.id,from:env.from,from_key:pin.fingerprint,manifest,attachment:n.attachments[0],index:0,order,state:'pending',...(page?{conv:page.conv,first:page.first,last:page.last}:{})
       }
     },{s:'kv',k:'history-archive/in-order',v:order}];
     ops.checks=checks;
-    ops.archivePending=!prior?.retained;
+    // A page part (Go admitHistoryArchive) is catalogued and acknowledged at
+    // once: its ciphertext stays on the Hub until this device scrolls back,
+    // and the source's window is not held hostage to unread pages.
+    ops.archivePending=!page&&!prior?.retained;
     ops.archive=true;
     return ops;
   }
@@ -324,11 +327,27 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
       }
     }
   }
+  // Go archivePagesReady: requested pages, then any part already started (a
+  // restart mid-page finishes it), eager parts, then a chat's newest page,
+  // newer than every page already in (judged by range: a held descriptor can
+  // be admitted after an older one). Live messages never hide recent history.
+  // Telegram getHistory loads older text only when the view asks
+  // for it (td MessagesManager get_history_impl).
+  async function pageWanted(job,all){
+    if(!job.conv)return true;
+    if((e.deletedAt?.get(job.conv)||0)>=job.last)return false;
+    if(job.requested||job.retained||job.index>0)return true;
+    return !all.some(j=>j.conv===job.conv&&(j.state==='done'||j.state==='gone')&&j.last>=job.last);
+  }
   async function importPass(){
     await sweepVersion1();
-    for(let job of (await e.store.prefix('kv',incoming)).sort((a,b)=>(a.order??0)-(b.order??0)||a.id.localeCompare(b.id))){
+    const all=(await e.store.prefix('kv',incoming)).sort((a,b)=>(a.order??0)-(b.order??0)||a.id.localeCompare(b.id));
+    const rank=j=>j.conv&&j.requested?0:j.retained||j.index>0?1:!j.conv?2:3;
+    all.sort((a,b)=>rank(a)-rank(b)||(a.conv&&b.conv?(b.last-a.last):0));
+    for(let job of all){
       if(e.closing)return;
-      if(job.state==='done')continue;
+      if(job.state==='done'||job.state==='gone')continue;
+      if(!await pageWanted(job,(await e.store.prefix('kv',incoming)).filter(j=>j.conv)))continue;
       const startIndex=job.index;
       let published=startIndex,publishedAt=0;
       try{
@@ -337,13 +356,25 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
         let retained=await e.store.get('files','archive/'+job.id),chunk=null;
         if(!retained){
           if(!e.connected)return;
-          const ct=await e.getBytes('/v1/blobs/'+job.attachment.blob.id+'/data',job.attachment.blob.size);
+          let ct;
+          try{ct=await e.getBytes('/v1/blobs/'+job.attachment.blob.id+'/data',job.attachment.blob.size);}
+          catch(error){
+            // A page whose ciphertext the Hub no longer holds is terminal:
+            // the chat shows "unavailable" instead of retrying forever.
+            if(job.conv&&error?.status===404){
+              const current=await e.store.get('kv',incoming+job.id);
+              if(current)await e.store.write([{s:'kv',k:incoming+job.id,v:{...current,state:'gone',requested:false,error:'gone'}}],[{s:'kv',k:incoming+job.id,v:current}]);
+              e.changed(true);
+              continue;
+            }
+            throw error;
+          }
           // Both hashes/decryption must pass before the descriptor can be acked.
           chunk=await parseArchivePart(await wire.decryptFile(ct,job.attachment,e.keys),job.manifest.count);
           await authority(job.manifest,job.from,job.from_key,checks);
           const current=await e.groupRead(checks,'kv',incoming+job.id);
           job={
-            ...current,retained:true,state:'importing'
+            ...current,retained:true,state:'importing',error:''
           };
           await e.store.write([{
             s:'files',k:'archive/'+job.id,v:{
@@ -351,11 +382,11 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
             }
           },{
             s:'kv',k:incoming+job.id,v:job
-          },{
+          },...(job.conv?[]:[{
             s:'receipts',k:job.id,v:{
               id:job.id,state:'delivered'
             }
-          }],checks);
+          }])],checks);
           retained={
             ct
           };

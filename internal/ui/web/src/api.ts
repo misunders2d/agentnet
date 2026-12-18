@@ -80,6 +80,8 @@ export function api(host: Host) {
     // group_ref (an invite's exact history) costs a group selection: read only where it is used.
     dm: (id: string, opts?: { groupRefs?: boolean }) => get<T.DMThread>(q("/api/dm", { id, group_refs: opts?.groupRefs ? "1" : "0" })),
     setConversationResources: (change: T.ConversationResourcesChange) => post<T.ConversationResources>("/api/dm/resources", change),
+    // One older history page from the Hub (MEL-646): answers the chat's page state at once.
+    olderHistory: (id: string) => post<{ history_older: string }>("/api/dm/history/older", { id }),
     approvals: () => get<T.ApprovalsView>("/api/approvals"),
     thread: (id: string) => get<T.Thread>(q("/api/thread", { id })),
     refresh: (id: string) => post<T.Presence>("/api/refresh", { id }),

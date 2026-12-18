@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -221,6 +222,31 @@ UPDATE outbox SET state='not_delivered', error='not delivered: replaced by a ver
 UPDATE history_catchup SET context_done=0, context_pos='';
 UPDATE history_archive_jobs SET done=1 WHERE done=0;`
 
+// historyPagesSchema catalogs on-demand pages (MEL-646): a page's job names
+// its conversation and send-time range, and is imported only while that chat
+// has nothing to show or when the reader asked for it (requested). Its
+// state names its chat's view ("vc:"+conv) only, never the chat list. A page the
+// Hub no longer serves ends done with pos 0 and a kept error: no retry loop.
+const historyPageGone = "gone: "
+
+// historyCopySentTS is a staged history copy's original send second, from the
+// row it copies (history_copies.carrier): a page's catalog range. Zero for a
+// copy of any other kind.
+const historyCopySentTS = `coalesce((SELECT CASE h.source_dir WHEN 'in' THEN (SELECT i.ts FROM inbox i WHERE i.id=h.source_id) ELSE (SELECT s.created_at FROM outbox s WHERE s.id=h.source_id) END FROM history_copies h INDEXED BY history_copies_carrier WHERE h.carrier=o.id LIMIT 1),0)`
+
+const historyPagesSchema = `CREATE INDEX history_copies_carrier ON history_copies(carrier);
+ALTER TABLE history_archive_jobs ADD COLUMN conv TEXT NOT NULL DEFAULT '';
+ALTER TABLE history_archive_jobs ADD COLUMN first_ts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE history_archive_jobs ADD COLUMN last_ts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE history_archive_jobs ADD COLUMN requested INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX history_archive_jobs_conv ON history_archive_jobs(conv,done,last_ts) WHERE conv<>'';
+CREATE TRIGGER history_pages_view_in AFTER INSERT ON history_archive_jobs WHEN NEW.conv<>'' BEGIN
+ INSERT INTO view_dirty SELECT 'vc:'||NEW.conv,(SELECT max(seq)+1 FROM view_dirty) WHERE 1 ON CONFLICT DO UPDATE SET seq=excluded.seq;
+END;
+CREATE TRIGGER history_pages_view_set AFTER UPDATE ON history_archive_jobs WHEN NEW.conv<>'' BEGIN
+ INSERT INTO view_dirty SELECT 'vc:'||NEW.conv,(SELECT max(seq)+1 FROM view_dirty) WHERE 1 ON CONFLICT DO UPDATE SET seq=excluded.seq;
+END;`
+
 const archiveInFlight = `('archive_uploading','queued','waiting','custody')`
 
 // archivePack packs staged children into parts for each device whose window
@@ -248,7 +274,13 @@ func (a *Agent) archivePack(ctx context.Context) error {
 		// a part that cannot be full yet (embedded structural files make a
 		// part slightly larger than its envelopes, so this may wait one
 		// part longer, never pack early).
-		waiting := t.inFlight > 0 && staged < protocol.MaxHistoryArchiveEntries && size < protocol.MaxHistoryArchivePlaintext
+		// A page (MEL-646) is full at its conversation's end, so only fewer
+		// rows than one page can be known not to fill a part yet.
+		minEntries, minBytes := protocol.MaxHistoryPageEntries, protocol.MaxHistoryPagePlaintext
+		if a.eagerHistory {
+			minEntries, minBytes = protocol.MaxHistoryArchiveEntries, protocol.MaxHistoryArchivePlaintext
+		}
+		waiting := t.inFlight > 0 && staged < minEntries && size < minBytes
 		if t.inFlight < protocol.HistoryArchiveWindow && !waiting {
 			targets = append(targets, t)
 		}
@@ -275,7 +307,7 @@ func (a *Agent) archivePack(ctx context.Context) error {
 // A staged child is already exact signed ciphertext, committed with its
 // source cursor. A crash before packing discovers it here; no source is lost.
 func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight int) (err error) {
-	rows, err := a.store.db.Query(`SELECT o.envelope,o.recipient_fp,coalesce(o.conv,''),coalesce(o.sub,''),coalesce(o.body,''),coalesce(o.required_cap,''),coalesce(m.required_cap,''),(o.mention_cap OR coalesce(m.mention_cap,0)),(o.organization_cap OR coalesce(m.organization_cap,0)),(o.shared_title_cap OR coalesce(m.shared_title_cap,0)),(o.resources_cap OR coalesce(m.resources_cap,0)),(o.topic_resources_cap OR coalesce(m.topic_resources_cap,0)),(o.revision_files_cap OR (coalesce(o.body,'')='' AND coalesce(m.revision_files_cap,0))) FROM outbox o LEFT JOIN history_archive_entries e ON e.child=o.id LEFT JOIN outbox m ON m.id=e.manifest WHERE o.state=? AND o.recipient=? AND o.recipient_fp=? AND (e.child IS NULL OR m.state IN ('expired','failed','not_delivered')) ORDER BY o.rowid LIMIT ?`, archiveStaged, address, fp, protocol.MaxHistoryArchiveEntries)
+	rows, err := a.store.db.Query(`SELECT o.envelope,o.recipient_fp,coalesce(o.conv,''),coalesce(o.sub,''),coalesce(o.body,''),coalesce(o.required_cap,''),coalesce(m.required_cap,''),(o.mention_cap OR coalesce(m.mention_cap,0)),(o.organization_cap OR coalesce(m.organization_cap,0)),(o.shared_title_cap OR coalesce(m.shared_title_cap,0)),(o.resources_cap OR coalesce(m.resources_cap,0)),(o.topic_resources_cap OR coalesce(m.topic_resources_cap,0)),(o.revision_files_cap OR (coalesce(o.body,'')='' AND coalesce(m.revision_files_cap,0))),`+historyCopySentTS+` FROM outbox o LEFT JOIN history_archive_entries e ON e.child=o.id LEFT JOIN outbox m ON m.id=e.manifest WHERE o.state=? AND o.recipient=? AND o.recipient_fp=? AND (e.child IS NULL OR m.state IN ('expired','failed','not_delivered')) ORDER BY o.rowid LIMIT ?`, archiveStaged, address, fp, protocol.MaxHistoryArchiveEntries)
 	if err != nil {
 		return err
 	}
@@ -289,12 +321,15 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 		steer                         bool
 		guestAgent                    bool
 		mention, organization         bool
+		conv                          string
+		ts                            int64 // signed send second of a page-eligible history copy
+		page                          bool  // plain history text that may wait on the Hub (MEL-646)
 	}
 	var selectedRows []selected
 	for rows.Next() {
 		var raw, conv, sub, body, childRequired, manifestRequired string
 		var r selected
-		if err = rows.Scan(&raw, &r.fp, &conv, &sub, &body, &childRequired, &manifestRequired, &r.mention, &r.organization, &r.sharedTitle, &r.resources, &r.topicResources, &r.revisionFiles); err != nil {
+		if err = rows.Scan(&raw, &r.fp, &conv, &sub, &body, &childRequired, &manifestRequired, &r.mention, &r.organization, &r.sharedTitle, &r.resources, &r.topicResources, &r.revisionFiles, &r.ts); err != nil {
 			break
 		}
 		if err = json.Unmarshal([]byte(raw), &r.env); err != nil {
@@ -350,6 +385,12 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 				r.proactive = envelope.ProactiveAgent(item.inner(conv))
 			}
 		}
+		r.conv = conv
+		// A plain copy keeps no local body: delivery needs nothing but ha2 for
+		// it (insertCopies). Copies whose delivery reads their item stay eager.
+		r.page = !a.eagerHistory && sub == envelope.SubHistory && body == "" && conv != "" && r.ts > 0 && len(r.env.Blobs) == 0 && childRequired == "" && manifestRequired == "" &&
+			!r.proactive && !r.snapshot && !r.steer && !r.guestAgent && !r.conversationAudience && !r.mention && !r.organization &&
+			!r.sharedTitle && !r.resources && !r.topicResources && !r.revisionFiles
 		selectedRows = append(selectedRows, r)
 	}
 	rowErr := rows.Err()
@@ -390,6 +431,15 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 	chunk := envelope.HistoryArchiveChunk{V: envelope.HistoryArchiveChunkVersion}
 	packed := make([]selected, 0, len(selectedRows))
 	full := len(selectedRows) == protocol.MaxHistoryArchiveEntries
+	// Plain history text goes as small pages of one conversation each
+	// (MEL-646); everything else (proofs, contexts, sync state, carried
+	// files, extension copies) in eager parts as before.
+	page := first.page
+	maxEntries, maxBytes := protocol.MaxHistoryArchiveEntries, protocol.MaxHistoryArchivePlaintext
+	if page {
+		maxEntries, maxBytes = protocol.MaxHistoryPageEntries, protocol.MaxHistoryPagePlaintext
+	}
+	var firstTS, lastTS int64
 	required := protocol.CapHistoryArchive
 	snapshotExtension := false
 	conversationAudienceExtension := false
@@ -400,6 +450,10 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 	sharedTitleExtension, resourcesExtension, topicResourcesExtension, revisionFilesExtension := false, false, false, false
 	for _, r := range selectedRows {
 		if r.env.To != dev.Address || r.fp != dev.Fingerprint() {
+			break
+		}
+		if page && (!r.page || r.conv != first.conv) || !page && r.page || len(chunk.Entries) == maxEntries {
+			full = true // a page or eager part ends where its kind or conversation does
 			break
 		}
 		entry := envelope.HistoryArchiveEntry{Envelope: r.env, Blobs: []envelope.HistoryArchiveBlob{}}
@@ -421,7 +475,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 		if len(chunk.Entries) > 0 {
 			n++
 		}
-		if chunkBytes+n > protocol.MaxHistoryArchivePlaintext {
+		if chunkBytes+n > maxBytes {
 			if len(chunk.Entries) == 0 {
 				return fmt.Errorf("archive record %s exceeds the bounded chunk", r.env.ID)
 			}
@@ -430,6 +484,12 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 		}
 		chunkBytes += n
 		chunk.Entries = append(chunk.Entries, entry)
+		if page && (firstTS == 0 || r.ts < firstTS) {
+			firstTS = r.ts
+		}
+		if page && r.ts > lastTS {
+			lastTS = r.ts
+		}
 		packed = append(packed, r)
 		steerExtension = steerExtension || r.steer
 		guestAgentExtension = guestAgentExtension || r.guestAgent
@@ -462,6 +522,21 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 		// or the next producer commit wakes packing again.
 		return nil
 	}
+	if page && !full {
+		// A chat's first page goes at once (its newest messages: first useful
+		// content). Later pages are packed full, or at the chat's end or when
+		// catch-up has finished staging, so scrolling back fetches a page,
+		// not the few rows one paced catch-up turn staged. The next producer
+		// commit, or catch-up's final one, wakes packing again.
+		var wait bool
+		if err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM history_jobs WHERE device=? AND fingerprint=? AND state='running') AND EXISTS(SELECT 1 FROM outbox c WHERE c.conv=? AND c.recipient=? AND c.recipient_fp=? AND c.sub='history' AND c.state IN ('archive_staged','archive_accepted') AND EXISTS(SELECT 1 FROM history_archive_entries e WHERE e.child=c.id))`,
+			dev.Address, dev.Fingerprint(), first.conv, dev.Address, dev.Fingerprint()).Scan(&wait); err != nil {
+			return err
+		}
+		if wait {
+			return nil
+		}
+	}
 	data, err := envelope.EncodeHistoryArchivePart(chunk)
 	if err != nil {
 		return err
@@ -470,7 +545,13 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 	if err != nil {
 		return err
 	}
-	att, err := a.spoolReader("agentnet-history-v2.json.gz", bytes.NewReader(data), recipient)
+	name := "agentnet-history-v2.json.gz"
+	if page {
+		if name, err = protocol.HistoryPageName(protocol.HistoryPage{Conv: first.conv, First: firstTS, Last: lastTS}); err != nil {
+			return err
+		}
+	}
+	att, err := a.spoolReader(name, bytes.NewReader(data), recipient)
 	if err != nil {
 		return err
 	}
@@ -614,18 +695,61 @@ func (a *Agent) admitHistoryArchive(ctx context.Context, env envelope.Envelope, 
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if _, err = a.store.db.Exec(`INSERT INTO history_archive_jobs(id,envelope,source_fp) VALUES(?,?,?)`, env.ID, string(raw), source.Fingerprint()); err != nil {
+	page, isPage := protocol.ParseHistoryPageName(in.Attachments[0].Name)
+	if !isPage {
+		if _, err = a.store.db.Exec(`INSERT INTO history_archive_jobs(id,envelope,source_fp) VALUES(?,?,?)`, env.ID, string(raw), source.Fingerprint()); err != nil {
+			return err
+		}
+		a.convWork.due(convHistory)
+		a.kickNow()
+		return nil
+	}
+	// An on-demand page is cataloged and its descriptor acknowledged now, so
+	// the source's window never waits for a page nobody has scrolled to. The
+	// receipt proves this device stored the descriptor; the ciphertext stays
+	// in the Hub's custody until the chat needs it (archiveImportStep).
+	tx, err := a.store.db.Begin()
+	if err != nil {
 		return err
 	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`INSERT INTO history_archive_jobs(id,envelope,source_fp,conv,first_ts,last_ts) VALUES(?,?,?,?,?,?)`, env.ID, string(raw), source.Fingerprint(), page.Conv, page.First, page.Last); err != nil {
+		return err
+	}
+	if err = receiptCarrier(tx, env.ID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`DELETE FROM quarantine WHERE id=?`, env.ID); err != nil {
+		return err
+	}
+	if err = a.store.done(tx.Commit()); err != nil {
+		return err
+	}
+	a.postOutboxBackground()
+	a.noteStoredChange()
 	a.convWork.due(convHistory)
 	a.kickNow()
 	return nil
 }
 
+// archivePagesReady selects the next import: pages a reader asked for, then
+// any part already started (a restart mid-page finishes it), eager parts, and
+// a chat's newest page: one newer than every page already in. Pages arrive
+// newest first, but a held descriptor can be admitted after an older one, so
+// "newest" is judged by range, not arrival. Live messages never hide recent
+// history. Other pages wait on the Hub until the reader scrolls there.
+const archivePagesReady = `SELECT id,envelope,source_fp,retained,pos,conv FROM history_archive_jobs j WHERE done=0 AND error='' AND (conv='' OR NOT ` + historyPageDeleted + ` AND (requested=1 OR retained=1 OR pos>0 OR
+ NOT EXISTS(SELECT 1 FROM history_archive_jobs p WHERE p.conv=j.conv AND p.done=1 AND p.last_ts>=j.last_ts))) ORDER BY requested DESC,retained DESC,conv<>'',last_ts DESC,rowid LIMIT 1`
+
+// historyPageDeleted: every turn of page j predates its chat's deletion here,
+// so admission would only erase them again (eraseLateIn). Such a page is
+// never fetched, nor offered as older history.
+const historyPageDeleted = `EXISTS(SELECT 1 FROM conv_deleted_at d WHERE d.conv=j.conv AND j.last_ts<=d.at)`
+
 func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
-	var id, raw, fp string
+	var id, raw, fp, conv string
 	var retained, pos int
-	err := a.store.db.QueryRow(`SELECT id,envelope,source_fp,retained,pos FROM history_archive_jobs WHERE done=0 AND error='' ORDER BY rowid LIMIT 1`).Scan(&id, &raw, &fp, &retained, &pos)
+	err := a.store.db.QueryRow(archivePagesReady).Scan(&id, &raw, &fp, &retained, &pos, &conv)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -661,6 +785,16 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 	f := FileInfo{BlobID: att.Blob.ID, Name: att.Name, Size: att.Size, SHA256: att.SHA256, ctSize: att.Blob.Size, ctSHA256: att.Blob.SHA256}
 	if retained == 0 {
 		if err = a.fetchCiphertext(ctx, f); err != nil {
+			var he *HubError
+			if conv != "" && errors.As(err, &he) && he.Status == http.StatusNotFound {
+				// The Hub no longer has this page (an operator's cleanup).
+				// Terminal: the chat says so instead of retrying forever.
+				if _, e := a.store.db.Exec(`UPDATE history_archive_jobs SET done=1,requested=0,error=? WHERE id=?`, historyPageGone+err.Error(), id); e != nil {
+					return false, e
+				}
+				a.noteStoredChange()
+				return true, nil
+			}
 			return failed(err)
 		}
 		// Cache existence alone is insufficient: detect later corruption too.

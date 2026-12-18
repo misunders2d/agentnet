@@ -1,5 +1,54 @@
 # Next-release interaction coverage and responsiveness
 
+## MEL-646 older messages from the server, MEL-942 reconnect, December 18, 2026
+
+Counterpart: Telegram loads a chat's newest messages first and asks the
+server for an older slice only when the reader nears the top (TDLib
+`MessagesManager::get_history_impl` behind `getChatHistory`; Telegram
+Desktop `HistoryWidget::preloadHistoryIfNeeded` /
+`preloadHistoryByScroll`, already recorded below at `5ff61571`). AgentNet
+reuses its signed, end-to-end encrypted history archive parts and Hub blobs:
+plain history text is packed as pages of one chat (at most 200 messages,
+1 MiB), and the page's chat and send-time range ride in the descriptor's
+encrypted attachment name, so no capability or protocol version changes and
+older readers import pages as ordinary parts. The receiver records and
+acknowledges a page at once; the ciphertext stays on the Hub, so a page is
+readable while every other device is offline. Only a chat's newest page
+(newer than every page already in, whatever order descriptors were admitted
+in) is fetched without asking; older pages come one per request. Live
+messages never wait for this and never hide recent history.
+
+| Control | Immediate local change | Completion | Failure | Evidence |
+|---|---|---|---|---|
+| Scroll to the top / **Earlier messages** row (`data-part="older-history"`) | row shows "Loading earlier messages…" on input, before the request returns | one page of older messages lands above the anchor through the usual change events; the row returns to Earlier messages or disappears when none is left | "Couldn't load earlier messages" with **Try again** (retries the same page) | Go `TestHistoryPagesOnDemandWithSourceOffline`, `…LateImportKeepsReadStateScopeAndRestart`; browser `TestBrowserHistoryPages`. Rendered Comic timing **not yet measured** (needs the Playwright rendered suite; this worktree lacks `web/node_modules`) |
+| Open a chat whose first screen is not full | auto-asks once, same Loading row | as above | as above | `Conversation.timeline.tsx` effect; rendered check outstanding |
+| Page the server no longer holds | — | row says the earlier messages are unavailable; no retry loop | — | `TestHistoryPagesDeletedChatAndGonePage`, `TestBrowserHistoryPages` |
+
+Reconnect with a large backlog (`TestReconnectBacklogKeepsLiveMessagesForeground`,
+ThinkPad, real Hub and daemons in process, one chat, live message sent by a
+person every ~100 ms during catch-up and measured to the phone's store):
+
+| Backlog | First useful message (chat's newest) | Live lag while draining p50 / p95 / max | Idle live lag p50 / max | Bulk drain | Parts |
+|---|---|---|---|---|---|
+| 600 | 283 ms | 14 / 19 / 66 ms (n=39) | 21 / 23 ms | 4.6 s | 2, 200, 200, 198 |
+| 6000 | 2.8 s | 19 / 48 / 257 ms (n=511) | 26 / 32 ms | 1 min 15 s | 3, then 29 × 200, 197 |
+
+The first useful message grows with the backlog (283 ms at 600, 2.8 s at
+6000) while live lag does not; the cause is not yet profiled (unverified:
+the source's work before its first page). Recorded for follow-up, not tuned. Live delivery stays in the foreground; the existing catch-up pacing is
+unchanged because the measurement does not warrant tuning. Bulk
+drain is the source's catch-up of every copy and is reported separately. A
+chat's first page is sent at once, however small (first useful content);
+later pages are packed full or at the chat's end.
+
+Limits: the receiver checks a continuity family's primary chat only; a Go
+source writes pages, a browser source still packs ordinary parts (the
+browser receiver reads pages); pages whose send-time ranges tie within one
+second are judged equal, so a burst larger than one page inside one second
+can leave its newest rows behind the Earlier messages row; manual Hub
+cleanup (`Cleanup`, default 30 days) can remove a page not yet fetched, which
+then shows as unavailable. Physical phone verification is outstanding.
+
 ## Browser history catch-up, December 17, 2026
 
 Reuses the TDLib `03220f6b` catch-up slices and live interleave recorded

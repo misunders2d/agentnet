@@ -1180,7 +1180,8 @@ type HistoryJob struct {
 	DeliveryKnown bool   `json:"delivery_known"`
 	Queued        int    `json:"queued"`
 	Custody       int    `json:"custody"`
-	Retained      int    `json:"retained"` // archive ciphertext stored on the destination; import is not proven
+	Retained      int    `json:"retained"`            // archive ciphertext stored on the destination; import is not proven
+	OnServer      int    `json:"on_server,omitempty"` // in older-history pages the destination catalogued: ciphertext kept by the Hub until it scrolls there (MEL-646)
 	Delivered     int    `json:"delivered"`
 	Blocked       int    `json:"blocked"`
 	Deferred      int    `json:"deferred"`
@@ -1276,11 +1277,27 @@ func (a *Agent) HistoryProgress() ([]HistoryJob, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A page's descriptor is acknowledged when catalogued, before any fetch:
+	// its copies are on the Hub, not on the device (MEL-646).
+	for i := range out {
+		var n int
+		if err := a.store.db.QueryRow(historyPageCopies, fingerprints[i]).Scan(&n); err != nil {
+			return nil, err
+		}
+		n = min(n, out[i].Retained)
+		out[i].Retained -= n
+		out[i].OnServer += n
+	}
 	if err = a.allDeviceHistoryProgress(out, fingerprints); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
+
+// historyPageCopies counts one device's history copies accepted in pages
+// (their part's file is named by protocol.HistoryPageName).
+const historyPageCopies = `SELECT count(*) FROM outbox o JOIN history_archive_entries e ON e.child=o.id JOIN sent_attachments s ON s.message_id=e.manifest
+ WHERE o.state='archive_accepted' AND o.recipient_fp=? AND o.sub='history' AND s.name LIKE 'agentnet-history-page.%'`
 
 func addHistoryCopyState(j *HistoryJob, state string, count int) {
 	switch state {

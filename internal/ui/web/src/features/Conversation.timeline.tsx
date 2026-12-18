@@ -184,9 +184,26 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     if (next) { e.preventDefault(); next.focus(); }
   };
 
+  // Older history waiting on the Hub (MEL-646): one page per chat at a time,
+  // asked when the reader nears the oldest kept message, as Telegram's
+  // preloadHistoryIfNeeded asks getHistory. The row says so at once
+  // (Loading), then the chat's own view replaces it when the page lands.
+  const served = ctx.dm?.history_older || "";
+  const [asked, setAsked] = useState<{ state: string; from: string } | null>(null);
+  const olderState = asked && asked.from === served ? asked.state : served;
+  const asking = useRef(false);
+  const askOlder = useCallback(() => {
+    if (asking.current || (served !== "available" && served !== "failed")) return;
+    asking.current = true;
+    setAsked({ state: "loading", from: served });
+    store.api.olderHistory(ctx.conv)
+      .then(r => setAsked({ state: r.history_older, from: served }))
+      .catch(() => setAsked({ state: "failed", from: served }))
+      .finally(() => { asking.current = false; });
+  }, [served, ctx.conv]);
   const earlier = (event?: { detail: number }) => {
     releaseEntry();
-    if (!from) return;
+    if (!from) { if (olderState === "available") askOlder(); return; }
     if (prependAnchor.current) {
       if (!event || !("pending" in prependAnchor.current)) return;
       clearPendingPrepend();
@@ -210,7 +227,15 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     if (row) prependAnchor.current = { row, top: row.getBoundingClientRect().top,
       focus: event?.detail === 0 && from <= step };
     setFirst(groups[Math.max(0, from - step)].key);
+    // Prefetch the next Hub page while the last kept page is being revealed.
+    if (from - step <= 0 && olderState === "available") askOlder();
   };
+  // A chat whose kept messages do not fill the view asks for the next Hub page
+  // itself: no scroll can reach the edge (Telegram's preload on open).
+  useEffect(() => {
+    const el = box.current;
+    if (from === 0 && olderState === "available" && el && el.scrollHeight <= el.clientHeight + 80) askOlder();
+  }, [from, olderState, items.length, askOlder]);
   const later = (event: { detail: number }) => {
     releaseEntry();
     if (!hasLater) return;
@@ -449,7 +474,9 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
         <div ref={inner} role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages" data-part="timeline" onKeyDownCapture={keyboard} className="mx-auto flex min-h-full w-full max-w-[var(--an-timeline-max,800px)] flex-col justify-end pb-6 pt-3 data-[rail=pad]:pl-10 [&>[data-mid]]:[contain:layout_style] [&>[data-send-group]]:[contain:layout_style]"
           style={reserve || hasLater ? { paddingBottom: reserve + (hasLater ? 80 : 24) } : undefined}>
           {items.length === 0 && empty}
-          {from > 0 ? <button type="button" onClick={earlier} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Earlier messages</button> : items.length > 0 && start}
+          {from > 0 ? <button type="button" onClick={earlier} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Earlier messages</button>
+            : olderState ? <OlderHistoryRow state={olderState} onAsk={askOlder} />
+            : items.length > 0 && start}
           {begin > 0 && visible[0]?.type !== "day" && groups[from] && <DayChip label={dayLabel(groups[from].m.at)} />}
           {visible.map((it) =>
             it.type === "day" ? <DayChip key={it.key} label={it.label} />
@@ -763,4 +790,13 @@ export function EmptyTimeline({ title, to }: { title: string; to: string }) {
       <p className="mt-1 text-[15px] text-text-2">{to}</p>
     </div>
   );
+}
+
+/** Older history on the Hub (MEL-646): fetch, its progress, retry, or why none. */
+function OlderHistoryRow({ state, onAsk }: { state: string; onAsk: () => void }) {
+  if (state === "loading") return <p role="status" data-part="older-history" data-state="loading" className="mx-auto min-h-11 px-4 py-3 text-sm text-muted">Loading earlier messages…</p>;
+  if (state === "unavailable") return <p role="status" data-part="older-history" data-state="unavailable" className="mx-auto min-h-11 px-4 py-3 text-sm text-muted">Earlier messages are no longer on the server.</p>;
+  if (state === "failed") return <p role="status" data-part="older-history" data-state="failed" className="mx-auto flex min-h-11 items-center gap-2 px-4 text-sm">Couldn't load earlier messages.
+    <button type="button" onClick={onAsk} className="min-h-11 px-2 font-semibold underline">Try again</button></p>;
+  return <button type="button" data-part="older-history" data-state="available" onClick={onAsk} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Earlier messages</button>;
 }

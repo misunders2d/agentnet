@@ -348,6 +348,7 @@ type HistoryCopy struct {
 	Queued        int    `json:"queued"`
 	Custody       int    `json:"custody"`
 	Retained      int    `json:"retained,omitempty"`
+	OnServer      int    `json:"on_server,omitempty"` // in older-history pages kept by the Hub until that device scrolls to them
 	Delivered     int    `json:"delivered"`
 	Blocked       int    `json:"blocked"`
 	Deferred      int    `json:"deferred"`
@@ -523,6 +524,7 @@ type DMThread struct {
 	Messages        []DMMessage                   `json:"messages"`
 	Scope           []string                      `json:"scope,omitempty"` // the change-event keys this view depends on (GET /events "scope")
 	Older           bool                          `json:"older,omitempty"` // a page (DMPage): earlier messages are not in it
+	HistoryOlder    string                        `json:"history_older,omitempty"`
 	Newer           bool                          `json:"newer,omitempty"` // a page: later messages are not in it
 	Agents          []AgentView                   `json:"agents"`          // agents invited into it, oldest first
 	Guests          []GuestView                   `json:"guests,omitempty"`

@@ -2665,6 +2665,20 @@ export const HistoryArchiveMaxBytes=16<<20,HistoryArchiveMaxPart=16<<20,HistoryA
 // its receipt each commit one IndexedDB transaction over every child, and
 // live sends queue behind it. Receivers still accept HistoryArchiveMaxEntries.
 export const HistoryArchivePackEntries=500;
+// Go protocol.ParseHistoryPageName: an on-demand page part names its one chat
+// and send-time range in the signed, encrypted attachment name. Not a page
+// (or malformed): null, and the part is imported eagerly as before.
+export function parseHistoryPageName(name){
+ const pre="agentnet-history-page.",suf=".json.gz";
+ if(typeof name!=="string"||name.length>512||!name.startsWith(pre)||!name.endsWith(suf))return null;
+ const raw=name.slice(pre.length,name.length-suf.length);
+ if(!/^[A-Za-z0-9_-]*$/.test(raw)||raw.length%4===1)return null;
+ try{
+  const p=strictRecord(fromUTF8.decode(Uint8Array.from(unb64url(raw),(c)=>c.charCodeAt(0))),512,"history page",{conv:"string",first:"int",last:"int"});
+  if(!p.conv||utf8.encode(p.conv).length>256||p.first<1||p.last<p.first)return null;
+  return p;
+ }catch{return null;}
+}
 export function parseHistoryArchive(json){
  const r=strictRecord(json,4096,"history archive",{v:"int",person:"string",roster:"string",count:"int",format:"string"});
  if(r.v!==1||!validID(r.person)||!validHash(r.roster)||r.count<1||r.count>HistoryArchiveMaxEntries||r.format!==HistoryArchiveFormat)throw Error("invalid history archive manifest");return r;

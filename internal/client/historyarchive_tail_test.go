@@ -65,6 +65,7 @@ func importedTailRemainsBounded(t *testing.T, direct bool) {
 	}
 	runOwnCaps(t, phone)()
 	a := w.alice
+	a.eagerHistory = true // eager parts; on-demand pages: historypages_test.go
 	t.Cleanup(func() { logReplicationFailure(t, a, "laptop"); logReplicationFailure(t, phone, "phone") })
 	stop := runAgent(t, a)
 	third, awaited, _ := linkPhone(t, a, "third-device")

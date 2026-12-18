@@ -1,7 +1,10 @@
 package protocol
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -45,4 +48,58 @@ func ParseHistoryArchive(data []byte) (HistoryArchive, error) {
 		return r, errors.New("history archive: invalid owner, format or count")
 	}
 	return r, nil
+}
+
+// On-demand history pages (MEL-646). A page is an ordinary version 1 archive
+// part of plain history text from one conversation, at most
+// MaxHistoryPageEntries entries and MaxHistoryPagePlaintext bytes. Its
+// conversation and the signed send seconds of its oldest and newest entries
+// ride in the part's attachment name, inside the signed and encrypted
+// descriptor: no reader validates that name, so a reader that does not know
+// pages imports the part eagerly as before, and no capability is spent (every
+// advertised slot is taken, MaxAdvertisedCaps). A reader that knows pages
+// catalogs the page and acknowledges its descriptor at once, leaving the
+// ciphertext on the Hub until the chat needs it, as Telegram fetches a
+// getHistory page only when the chat view asks for one.
+const (
+	MaxHistoryPageEntries   = 200
+	MaxHistoryPagePlaintext = 1 << 20
+	historyPagePrefix       = "agentnet-history-page."
+	historyPageSuffix       = ".json.gz"
+)
+
+// HistoryPage is a page's catalog entry, as its attachment name carries it.
+type HistoryPage struct {
+	Conv  string `json:"conv"`
+	First int64  `json:"first"`
+	Last  int64  `json:"last"`
+}
+
+func (p HistoryPage) valid() bool {
+	return p.Conv != "" && len(p.Conv) <= 256 && utf8.ValidString(p.Conv) && p.First > 0 && p.Last >= p.First
+}
+
+// HistoryPageName is the attachment name of a page part.
+func HistoryPageName(p HistoryPage) (string, error) {
+	if !p.valid() {
+		return "", errors.New("history page: invalid range")
+	}
+	data, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	return historyPagePrefix + base64.RawURLEncoding.EncodeToString(data) + historyPageSuffix, nil
+}
+
+// ParseHistoryPageName reads a page part's attachment name; ok is false for
+// an eager part's name ("agentnet-history-v2.json.gz") or any other name.
+func ParseHistoryPageName(name string) (p HistoryPage, ok bool) {
+	if !strings.HasPrefix(name, historyPagePrefix) || !strings.HasSuffix(name, historyPageSuffix) || len(name) > 512 {
+		return p, false
+	}
+	data, err := base64.RawURLEncoding.DecodeString(strings.TrimSuffix(strings.TrimPrefix(name, historyPagePrefix), historyPageSuffix))
+	if err != nil || decodeStrictJSON(data, &p) != nil || !p.valid() {
+		return HistoryPage{}, false
+	}
+	return p, true
 }

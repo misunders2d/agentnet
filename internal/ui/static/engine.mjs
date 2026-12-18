@@ -2162,6 +2162,33 @@ export class Engine {
   admitDirectTopicSync(n,env,pin,admission) { return this.directTopics().admit(n,env,pin,admission); }
 
   archives() { return this.archiveHelper ||= historyArchive(this,Hold,StoreConflict,retryable); }
+  // Go Agent.OlderHistory / RequestOlderHistory (historypages.go): the state of
+  // this chat's on-demand pages (MEL-646) kept on the Hub, and the reader's
+  // request for the next older one. A page wholly before the chat's deletion
+  // is not offered.
+  async olderPages(conv){
+    const cut=this.deletedAt?.get(conv)||0,jobs=(await this.store.prefix("kv","history-archive/in/")).filter(j=>j.conv===conv);
+    return {pending:jobs.filter(j=>j.state!=="done"&&j.state!=="gone"&&j.last>cut),gone:jobs.some(j=>j.state==="gone"&&j.last>cut)};
+  }
+  async olderHistoryField(conv){
+    const {pending,gone}=await this.olderPages(conv);
+    const state=pending.some(j=>j.requested&&j.error)?"failed":pending.some(j=>j.requested)?"loading":pending.length?"available":gone?"unavailable":"";
+    return state?{history_older:state}:{};
+  }
+  async requestOlderHistory(conv){
+    if(typeof conv!=="string"||!conv)throw Error("Older history needs a chat id.");
+    if(!await this.groupRecord(conv))conv=(await this.continuityDMs(conv))[0]?.id||conv; // the id dm() shows
+    const {pending}=await this.olderPages(conv),retry=pending.find(j=>j.requested&&j.error);
+    const job=retry||(pending.some(j=>j.requested)?null:pending.sort((a,b)=>b.last-a.last)[0]);
+    if(job){
+      const key="history-archive/in/"+job.id;
+      try{await this.store.write([{s:"kv",k:key,v:{...job,requested:true,error:""}}],[{s:"kv",k:key,v:job}]);}
+      catch(error){if(!(error instanceof StoreConflict))throw error;}
+      this.changed(true);
+      this.archives().wake().catch(()=>{});
+    }
+    return {history_older:(await this.olderHistoryField(conv)).history_older||""};
+  }
 
   async historyBook() {
     return (await this.store.get("kv", "history")) || {};
@@ -6449,7 +6476,7 @@ export class Engine {
     const humanHosts=[...humans.values()].map(i=>i.host);
     const resources=role==="member"&&!frozen?await this.conversationResources(conv):undefined;
     const noAdmin=role==="member"&&!frozen&&await this.groupAdminsGone(packet.state);
-    return {id:conv,kind:"group",title:packet.state.title,peer:{label:packet.state.title,address:"",state:""},role,members,frozen,...(noAdmin?{no_admin:true}:{}),...(resources?{resources}:{}),created:iso(packet.root.created*1000),mine:packet.root.creator.address===this.address,agents:[...agentCards.values()],guests:infos.filter(i=>i.role==="human").map(i=>this.guestView(i,role==="member")),audience_pending:infos.some(i=>i.role==="human"&&i.state==="active"&&i.held),messages:await Promise.all(messages.map(async m=>{
+    return {...(list?{}:await this.olderHistoryField(conv)),id:conv,kind:"group",title:packet.state.title,peer:{label:packet.state.title,address:"",state:""},role,members,frozen,...(noAdmin?{no_admin:true}:{}),...(resources?{resources}:{}),created:iso(packet.root.created*1000),mine:packet.root.creator.address===this.address,agents:[...agentCards.values()],guests:infos.filter(i=>i.role==="human").map(i=>this.guestView(i,role==="member")),audience_pending:infos.some(i=>i.role==="human"&&i.state==="active"&&i.held),messages:await Promise.all(messages.map(async m=>{
       const {here,out,event,fp,targetPerson,named,view,attachments}=basis(m),ev=m.sub==="event"?this.eventFields(m.body,members,humanHosts):null;
       view.can=view.deleted||event||m.excerpt_pid||frozen||role!=="member"?[]:["react",...(targetPerson===this.me.person?["edit","delete"]:[])];
       const exec=m.target&&["question","task"].includes(m.kind)?this.execOn(named.filter(x=>x.sub===wire.SubStatus&&x.from===m.target.address),m.target.address,answered.has((m.pid||"")+"/lid/"+m.lid)||answered.has((m.pid||"")+"/id/"+m.id)):null;
@@ -12533,7 +12560,7 @@ export class Engine {
     const shownReply = linkReplies(msgs, this.fp);
     const answered = new Set(msgs.filter((r) => r.fp && replyCloses(r)).map((r) => shownReply(r.reply_to)));
     const pinned = (read.persons).filter((p) => p.state === "pinned"); // names for a record's author (liveagent.go dmPeople.known)
-    return { id, peer: this.personView(peer), ...(member ? {} : { members: originals.map(p => this.personView(p)) }), role: member ? "member" : guests.some(p => p.host_here) ? "human_guest" : "visitor", guests, audience_pending: guests.some(p => p.audience_pending), created: iso(c.created * 1000), mine: c.creator === this.address,
+    return { ...(await this.olderHistoryField(id)), id, peer: this.personView(peer), ...(member ? {} : { members: originals.map(p => this.personView(p)) }), role: member ? "member" : guests.some(p => p.host_here) ? "human_guest" : "visitor", guests, audience_pending: guests.some(p => p.audience_pending), created: iso(c.created * 1000), mine: c.creator === this.address,
       frozen: peer && peer.state === "conflict" ? peer.address + " published a different person record than the one kept here, so this conversation is frozen: nothing more is sent in it." : await this.deletedAccount(peer) ? deletedAccountFrozen : "",
       agents: infos.filter(p => p.role !== "human").map((info) => { const view = this.withInviteDecision(this.agentView(info, msgs, peer), read.inbox, read.outbox); if (!member) { view.can_ask = guestActive && view.can_ask; view.can_dismiss = false; if (view.can_ask) view.state_text = "In this conversation, on " + info.host.address + ". Ask it with @mention; its owner's permissions decide whether it runs."; } return view; }), // an accepted guest addresses active assistants under their owners' permissions
       messages: await Promise.all(msgs.map(async (m) => {
@@ -15350,6 +15377,7 @@ export class Engine {
       return {...view,scope,seq}; }
     case "/api/thread": { const seq=this.seq,thread=await this.thread(u.searchParams.get("id"));if(this.seq!==seq)delete thread.peer_topics;return {...thread,seq}; }
     case "/api/dm/new": return { id: await this.newDM(body.address) };
+    case "/api/dm/history/older": if(body===undefined)throw Error("Older history requires POST.");return this.requestOlderHistory(body.id);
     case "/api/dm/send": return this.sendDM(body);
     case "/api/dm/resources": if(body===undefined)throw Error("Resources mutation requires POST.");return this.setConversationResources(body);
     case "/api/conversation/delete": return this.deleteConversation(body);

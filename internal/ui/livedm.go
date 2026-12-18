@@ -665,6 +665,19 @@ func (l *Live) NewDM(address string) (string, error) {
 	return id, nil
 }
 
+// RequestOlderHistory implements OlderHistoryPages.
+func (l *Live) RequestOlderHistory(id string) (string, error) {
+	resolved, err := l.a.ContinuityConversation(id)
+	if err != nil {
+		return "", err
+	}
+	older, err := l.a.RequestOlderHistory(resolved)
+	if err != nil {
+		return "", err
+	}
+	return older.State, nil
+}
+
 // DM implements Persons.
 func (l *Live) DM(id string) (DMThread, error) { return l.DMPage(id, DMPage{GroupRefs: true}) }
 
@@ -935,6 +948,11 @@ func (l *Live) dmPage(id string, page DMPage, fresh bool) (DMThread, error) {
 		linkReplies(msgs, t.Messages)
 		t.Messages = withQueuedSends(t.Messages, waiting, l.a.Address)
 		t.Agents = l.agentViews(infos, people, msgs)
+		older, err := l.a.OlderHistory(id)
+		if err != nil {
+			return DMThread{}, err
+		}
+		t.HistoryOlder = older.State
 		return t, nil
 	}
 	return DMThread{}, NotFound("no conversation with that id")

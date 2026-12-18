@@ -61,6 +61,9 @@ func archiveFixture(t *testing.T, n int) (*world, *Agent, *Agent, string) {
 	if err := phone.store.pin(a.Self()); err != nil {
 		t.Fatal(err)
 	}
+	// These tests pin eager parts (non-page copies, legacy sources);
+	// historypages_test.go turns pages back on.
+	a.eagerHistory = true
 	return w, a, phone, conv
 }
 

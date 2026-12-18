@@ -97,6 +97,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/dm/new", s.newDM)
 	mux.HandleFunc("POST /api/dm/send", s.sendDM)
 	mux.HandleFunc("POST /api/dm/resources", s.setDMResources)
+	mux.HandleFunc("POST /api/dm/history/older", s.requestOlderHistory)
 	mux.HandleFunc("POST /api/dm/agent/invite", s.inviteAgent)
 	mux.HandleFunc("POST /api/dm/agent/decide", s.decideAgent)
 	mux.HandleFunc("POST /api/dm/agent/dismiss", s.dismissAgent)
@@ -939,6 +940,28 @@ func (s *Server) setDMResources(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, resources)
+}
+
+// requestOlderHistory asks for one older history page of a chat (MEL-646).
+// It answers with the chat's page state at once; nothing waits on the Hub.
+func (s *Server) requestOlderHistory(w http.ResponseWriter, r *http.Request) {
+	var v struct {
+		ID string `json:"id"`
+	}
+	if !readJSON(w, r, &v) {
+		return
+	}
+	p, ok := s.p.(OlderHistoryPages)
+	if !ok {
+		writeJSON(w, map[string]string{"history_older": ""})
+		return
+	}
+	state, err := p.RequestOlderHistory(v.ID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]string{"history_older": state})
 }
 
 func (s *Server) newDM(w http.ResponseWriter, r *http.Request) {

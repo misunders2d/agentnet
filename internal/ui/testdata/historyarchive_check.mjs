@@ -56,4 +56,7 @@ const v1=await compressPart(encoded({...chunk,v:1}));await assert.rejects(()=>pa
 assert.throws(()=>wire.parseHistoryArchive(JSON.stringify({v:1,person:wire.newID(),roster:'a'.repeat(64),count:1,format:'agentnet-history-v1'})));checks++;
 assert.throws(()=>wire.parseHistoryArchive(JSON.stringify({v:1,person:wire.newID(),roster:'a'.repeat(64),count:wire.HistoryArchiveMaxEntries+1,format:wire.HistoryArchiveFormat})));checks++;
 wire.parseHistoryArchive(JSON.stringify({v:1,person:wire.newID(),roster:'a'.repeat(64),count:wire.HistoryArchiveMaxEntries,format:wire.HistoryArchiveFormat}));checks++;
+// On-demand page catalog names (Go protocol TestHistoryPageName's vector).
+assert.deepEqual(wire.parseHistoryPageName('agentnet-history-page.eyJjb252IjoiYzEvw6kiLCJmaXJzdCI6NSwibGFzdCI6OX0.json.gz'),{conv:'c1/é',first:5,last:9});checks++;
+for(const bad of ['agentnet-history-v2.json.gz','agentnet-history-page..json.gz','agentnet-history-page.eyJjb252IjoiYzEiLCJmaXJzdCI6NSwibGFzdCI6NH0.json.gz','agentnet-history-page.eyJjb252IjoiYzEiLCJmaXJzdCI6NSwibGFzdCI6OSwieCI6MX0.json.gz','agentnet-history-page.eyJjb252IjoiIiwiZmlyc3QiOjUsImxhc3QiOjl9.json.gz','agentnet-history-page.'+'A'.repeat(600)+'.json.gz',undefined]){assert.equal(wire.parseHistoryPageName(bad),null,String(bad));checks++;}
 console.log('Archive strict shape, bounds, compression and original signature checks',checks);

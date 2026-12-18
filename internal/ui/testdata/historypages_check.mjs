@@ -1,0 +1,116 @@
+// Browser receiver for on-demand history pages (MEL-646).
+const assert={ok:(x,m)=>{if(!x)throw Error(m)}};
+import {Engine,memoryStore,openIDB} from '../static/engine.mjs';
+import * as wire from '../static/wire.mjs';
+const browser=false,fetched=[];
+let checks=0;const check=(x,m)=>{assert.ok(x,m);checks++;};
+const blobs=new Map(),pubs=new Map(),chains=new Map(),profiles=new Map(),engines=[];
+const json=(v,status=200)=>new Response(v==null?null:JSON.stringify(v),{status});
+const fetch=async(url,o={})=>{
+ const u=new URL(url),p=u.pathname;
+ // Blob state replies carry no bytes, as the relay's do.
+ const state=({bytes,...b})=>json(b);
+ if(p==='/v1/blobs'){const b=JSON.parse(o.body);blobs.set(b.id,{...b,received:0,state:'uploading',bytes:new Uint8Array(b.size)});return state(blobs.get(b.id));}
+ if(p.startsWith('/v1/blobs/')){const id=p.split('/')[3],b=blobs.get(id);if(p.endsWith('/data')){fetched.push(id);if(!b)return json({error:'not found'},404);return new Response(b.bytes);}if(o.method==='PUT'){const bytes=new Uint8Array(o.body);b.bytes.set(bytes,Number(u.searchParams.get('offset')));b.received+=bytes.length;}if(p.endsWith('/complete'))b.state='stored';return state(b);}
+ if(p==='/v1/version')return json({features:['env2','env3','person2','caps','notify1']});
+ if(p.endsWith('/profile'))return json(profiles.get(p.slice(11,-8)));
+ if(p.startsWith('/v1/persons/')&&p.endsWith('/chain'))return json({records:chains.get(p.slice(12,-6)).filter(r=>r.seq>Number(u.searchParams.get('after'))),more:false});
+ if(/^\/v1\/agents\/[^/]+\/[^/]+$/.test(p))return json({public:JSON.parse(wire.marshalPublic(pubs.get(p.slice(11))))});
+ if(p==='/v1/messages')return json({state:'custody'});
+ if(p.endsWith('/wait'))return json({state:'custody'});
+ if(p.endsWith('/ack'))return json(null,204);
+ throw Error('Unexpected synthetic route '+p);
+};
+const archiveCaps=[wire.CapEnv2,wire.CapPerson,wire.CapRootSync,wire.CapReadSync,wire.CapRoom,wire.CapOwnSyncV2,wire.CapOwnSyncV3,wire.CapControl,wire.CapHistoryArchive];
+async function caps(e,names=archiveCaps){
+ const session=wire.newID();profiles.set(e.address,{person:JSON.parse(wire.rosterJSON(e.roster)),sessions:[session],caps:[JSON.parse(wire.capsJSON(await wire.newCaps(e.keys,e.address,session,names)))],live:true});
+}
+async function device(address){
+ const name='archive-pages-'+wire.newID(),store=browser?await openIDB(name):memoryStore(),e=new Engine({store,base:'https://synthetic.invalid',fetch});e.fixtureStoreName=name;engines.push(e);
+ e.keys=await wire.newKeys();e.address=address;e.pub=await wire.publicEntry(e.keys,address);e.fp=await wire.fingerprint(e.pub);e.connected=false;pubs.set(address,e.pub);return e;
+}
+async function person(address){
+ const e=await device(address);e.roster=await wire.newRoster(e.keys,address,address.split('/')[0]);e.me=await e.personRecord([e.roster],'self',null);
+ chains.set(e.me.person,[JSON.parse(wire.rosterJSON(e.roster))]);
+ await e.store.write([{s:'kv',k:'identity',v:{keys:e.keys,address,fingerprint:e.fp}},{s:'kv',k:'person',v:e.me}]);await e.pinDevices(e.me);await caps(e);return e;
+}
+async function sibling(owner,address){
+ const e=await device(address),join=await wire.joinConsent(e.keys,address,owner.me.person,owner.me.seq+1,owner.me.hash);
+ const humans=[...await wire.rosterHumans(owner.roster),e.fp];
+ const next=await wire.nextRoster(owner.keys,owner.address,owner.roster,[...owner.me.devices.map(d=>pubs.get(d.address)),e.pub],join,owner.roster.label,humans);
+ const steps=[...await Promise.all(chains.get(owner.me.person).map(r=>wire.parseRoster(r))),next];
+ owner.roster=next;owner.me=await owner.personRecord(steps,'self',owner.me);e.roster=next;e.me=await e.personRecord(steps,'self',null);
+ chains.set(owner.me.person,steps.map(r=>JSON.parse(wire.rosterJSON(r))));
+ await owner.store.write([{s:'kv',k:'person',v:owner.me}]);await owner.pinDevices(owner.me);
+ await e.store.write([{s:'kv',k:'person',v:e.me},{s:'kv',k:'identity',v:{keys:e.keys,address,fingerprint:e.fp}}]);await e.pinDevices(e.me);await caps(e);await caps(owner);return e;
+}
+
+// On-demand history pages (MEL-646) at a browser receiver: a Go source names a
+// page's chat and send-time range in the signed descriptor's attachment name.
+// The browser catalogs and acknowledges a page at once, fetches only the
+// newest page of a chat with nothing to show, fetches one older page per
+// request, never fetches a deleted chat's pages, and shows a page the Hub no
+// longer holds as unavailable. Synthetic relay; real seals and ciphertext.
+const desk=await person('pages/desk'),phone=await sibling(desk,'pages/phone'),peer=await person('pages-peer/desk');
+for(const e of [desk,phone])await e.store.write([{s:'persons',k:peer.me.person,v:{...peer.me,state:'pinned'}},{s:'pins',k:peer.address,v:{address:peer.address,json:wire.marshalPublic(peer.pub),fingerprint:peer.fp,pending:null}}]);
+const ops=[];
+for(let j=0;j<3;j++){const id=wire.newID(),m={id,from:desk.address,to:peer.address,ts:j+1,kind:'message',body:'paged '+j,attachments:[]};ops.push({s:'outbox',k:id,v:{...m,v:1,at:(j+1)*1000,fp:peer.fp,envelope:await wire.seal(m,desk.keys,peer.pub),state:'delivered'}});}
+await desk.store.write(ops);
+desk.connected=true;
+const settle=async e=>{for(let i=0;i<64;i++){const active=[e.historyRun,e.archiveRun,e.importRun,e.outboxPass,e.syncOutboxPass].filter(Boolean);if(!active.length)return;await Promise.all(active);}throw Error('workers did not settle');};
+for(let i=0;i<8;i++){await desk.runHistory();await settle(desk);}
+const part=(await desk.store.outboxSub(wire.SubHistoryArchive)).find(r=>r.state==='custody');
+check(part,'source uploaded one part to reuse as page ciphertext');
+const sealed=JSON.parse(part.envelope),opened=await wire.open(part.envelope,phone.keys,phone.address,desk.pub);
+const pageName=p=>'agentnet-history-page.'+wire.b64(new TextEncoder().encode(JSON.stringify(p))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')+'.json.gz';
+const descriptor=async(conv,first,last,attachment=opened.attachments[0])=>{
+ const id=wire.newID(),data=await wire.seal({v:2,id,from:desk.address,to:phone.address,ts:sealed.ts,kind:'message',sub:wire.SubHistoryArchive,replica:true,body:opened.body,attachments:[{...attachment,name:pageName({conv,first,last})}]},desk.keys,phone.pub);
+ return {id,data};
+};
+const job=id=>phone.store.get('kv','history-archive/in/'+id);
+const receipt=id=>phone.store.get('receipts',id);
+phone.connected=true;
+const step=async()=>{await phone.archives().wake();await settle(phone);};
+// Pages normally arrive newest first, but a held descriptor can be admitted
+// after an older one: the newest page by range still comes eagerly.
+const mid=await descriptor('chat-a',2,2),newest=await descriptor('chat-a',3,3),oldest=await descriptor('chat-a',1,1);
+await phone.admit(mid.data,wire.parseEnvelope(mid.data));
+check((await receipt(mid.id))?.state==='delivered'&&!(await job(mid.id)).retained,'a page is acknowledged at admission, before its ciphertext is fetched');
+check((await job(mid.id)).conv==='chat-a'&&(await job(mid.id)).last===2,'page catalogued with its chat and range');
+await step();
+check(fetched.length===1&&(await job(mid.id)).state==='done','the only page of an empty chat comes eagerly');
+await phone.admit(newest.data,wire.parseEnvelope(newest.data));await step();
+check(fetched.length===2&&(await job(newest.id)).state==='done','a newer page admitted later still comes eagerly');
+await phone.admit(oldest.data,wire.parseEnvelope(oldest.data));await step();
+check(fetched.length===2&&(await job(oldest.id)).state!=='done','an older page waits on the Hub');
+check((await phone.olderHistoryField('chat-a')).history_older==='available','older history offered');
+const asked=await phone.requestOlderHistory('chat-a');
+check(asked.history_older==='loading'&&(await job(oldest.id)).requested===true,'request answers loading at once and marks the newest waiting page');
+await step();
+check(fetched.length===3&&(await job(oldest.id)).state==='done','one request fetches exactly one page');
+check(!(await phone.olderHistoryField('chat-a')).history_older,'nothing older left');
+const older=await descriptor('chat-a',1,1);await phone.admit(older.data,wire.parseEnvelope(older.data));await step();
+check(fetched.length===3&&(await phone.olderHistoryField('chat-a')).history_older==='available','a page no newer than one already in waits');
+// A chat deleted after its pages: nothing is offered or fetched.
+(phone.deletedAt||=new Map()).set('chat-a',10); // as loadErased keeps it after a delete
+check(!(await phone.olderHistoryField('chat-a')).history_older,'deleted chat offers no older history');
+await phone.requestOlderHistory('chat-a');await phone.archives().wake();await settle(phone);
+check(fetched.length===3&&!(await job(older.id)).requested,'deleted chat fetches nothing');
+// A chat listed late (no messages yet): only its newest page comes eagerly.
+await phone.store.write([{s:'inbox',k:'live-late',v:{id:'live-late',conv:'chat-late',from:peer.address,to:phone.address,ts:99,kind:'message',body:'live first',state:'new'}}]); // a live message that came first does not hide recent history
+const lateNew=await descriptor('chat-late',2,3),lateOld=await descriptor('chat-late',1,1);
+// A Go source sends a chat's pages newest first (recent-first catch-up).
+for(const d of [lateNew,lateOld])await phone.admit(d.data,wire.parseEnvelope(d.data));
+await phone.archives().wake();await settle(phone);
+check(fetched.length===4&&(await job(lateNew.id)).state==='done'&&(await job(lateOld.id)).state!=='done','late-listed chat fetches its newest page only');
+// The Hub no longer holds a page: unavailable, no retry loop.
+const gone=await descriptor('chat-gone',1,2,{...opened.attachments[0],blob:{...opened.attachments[0].blob,id:wire.newID()}});
+await phone.admit(gone.data,wire.parseEnvelope(gone.data));
+await phone.archives().wake();await settle(phone);
+const goneFetches=fetched.length;
+await phone.archives().wake();await settle(phone);
+check((await job(gone.id)).state==='gone'&&fetched.length===goneFetches,'a page gone from the Hub ends without retry');
+check((await phone.olderHistoryField('chat-gone')).history_older==='unavailable','gone page shows unavailable');
+// An eager part (no page name) keeps the retained-before-ack contract.
+check(opened.attachments[0].name==='agentnet-history-v2.json.gz'&&wire.parseHistoryPageName(opened.attachments[0].name)===null,'legacy part name is not a page');
+console.log('history pages browser receiver checks',checks);

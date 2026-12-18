@@ -72,6 +72,7 @@ a contract: AgentNet keeps them on the same elements, and
 | `topic-bar` | Its topics bar |
 | `topic-needs-bar` | Pending decisions in the open topic, with actions available to the current user |
 | `timeline` | The message log |
+| `older-history` | The row at the top of the message log for older messages still on the server (`data-state`: available, loading, failed, unavailable) |
 | `message-rail` | The rail of message ticks at the log's left edge (fine pointer, 640px and wider) |
 | `message-rail-line` | The rail at rest: a thin line, its child segment over the messages in view; `data-open` while the ladder is open |
 | `message-rail-ticks` | Its one button: pointer height or arrow keys choose a tick (`data-rail-tick`, lit with `data-in-view`), click/Enter/Space jump |
