@@ -671,7 +671,7 @@ func TestHistoryArchiveBlockedUploadDoesNotBlockSamePhoneLive(t *testing.T) {
 }
 
 func TestHistoryArchiveDescriptorNoIOUntilCiphertextRetained(t *testing.T) {
-	_, a, phone, _ := archiveFixture(t, 3)
+	_, a, phone, conv := archiveFixture(t, 3)
 	if _, err := a.pageByHand(tctx(t), phone.Self()); err != nil {
 		t.Fatal(err)
 	}
@@ -682,6 +682,19 @@ func TestHistoryArchiveDescriptorNoIOUntilCiphertextRetained(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := archiveDescriptor(t, a)
+	var raw string
+	if err := a.store.db.QueryRow(`SELECT o.envelope FROM history_archive_entries e JOIN outbox o ON o.id=e.child WHERE e.manifest=? LIMIT 1`, env.ID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var child envelope.Envelope
+	if err := json.Unmarshal([]byte(raw), &child); err != nil {
+		t.Fatal(err)
+	}
+	// The Hub now holds the exact recipient's encrypted part. An offline
+	// source must not be needed when that recipient finally fetches it.
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
 	base := phone.hub.http.Transport
 	phone.hub.http.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("synthetic network blocked") })
 	if err := phone.storeReceived(tctx(t), env); err != nil {
@@ -705,6 +718,9 @@ func TestHistoryArchiveDescriptorNoIOUntilCiphertextRetained(t *testing.T) {
 	if _, err := phone.archiveImportStep(tctx(t)); err != nil {
 		t.Fatal(err)
 	}
+	if got := inboxCount(t, phone, "conv=? AND body LIKE 'row-%'", conv); got != 3 {
+		t.Fatalf("Hub import with source closed stored %d of 3 messages", got)
+	}
 	if err := phone.storeReceived(tctx(t), env); err != nil {
 		t.Fatal(err)
 	}
@@ -714,14 +730,6 @@ func TestHistoryArchiveDescriptorNoIOUntilCiphertextRetained(t *testing.T) {
 	}
 	if _, err := os.Stat(phone.downloadPath(env.Blobs[0].ID)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("completed archive ciphertext retained", err)
-	}
-	var raw string
-	if err := a.store.db.QueryRow(`SELECT o.envelope FROM history_archive_entries e JOIN outbox o ON o.id=e.child WHERE e.manifest=? LIMIT 1`, env.ID).Scan(&raw); err != nil {
-		t.Fatal(err)
-	}
-	var child envelope.Envelope
-	if err := json.Unmarshal([]byte(raw), &child); err != nil {
-		t.Fatal(err)
 	}
 	tampered := child
 	tampered.CT = append([]byte(nil), child.CT...)

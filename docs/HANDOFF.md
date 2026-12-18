@@ -42,10 +42,15 @@ servers use the command line.
 - Interaction acceptance evidence (controls, latency, platforms) is kept in
   [INTERACTION_COVERAGE.md](INTERACTION_COVERAGE.md).
 
-The next release after v0.11.33 requires newest-first offline delivery, stable
-sent-time display order, and older text fetched over the network only when
-requested by scrolling. Verify bounded background work, retained data and
-real-phone catch-up before publication. The release scope is tracked together in
+The next release after v0.11.33 requires newest-first offline delivery and
+stable sent-time display order. Show cached chats immediately. As the reader
+approaches older history, fetch a small end-to-end encrypted page from the
+existing Hub. A page already uploaded for the exact authorized recipient
+must remain accessible while the source devices are offline. History transfer
+must yield to live delivery and interactive work. Verify immediate local
+feedback for every interaction with cold and warm views, normal and 10×
+history, and concurrent catch-up. Measure relay completion separately and
+verify on a real phone before publication. The release scope is tracked in
 [MEL-942](https://linear.app/mellanni/issue/MEL-942),
 [MEL-941](https://linear.app/mellanni/issue/MEL-941),
 [MEL-646](https://linear.app/mellanni/issue/MEL-646), and
