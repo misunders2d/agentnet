@@ -159,6 +159,11 @@ func TestHistoryForwardsStaleFan(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	// The same message directly, later: it takes the history copy's place.
+	var histMS int64
+	if err := phone.store.db.QueryRow(`SELECT received_ms FROM inbox WHERE lid = ?`, stale.LID).Scan(&histMS); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
 	direct := stale
 	direct.ID = protocol.NewID()
 	if err := phone.verifyAndStore(tctx(t), craft(t, w.bob, phone, direct)); err != nil {
@@ -167,6 +172,11 @@ func TestHistoryForwardsStaleFan(t *testing.T) {
 	msgs, _ := phone.ConversationMessages(conv)
 	if len(msgs) != 2 || msgs[1].History || msgs[1].Key != w.bob.Self().Fingerprint() {
 		t.Fatalf("after the direct copy: %+v", msgs)
+	}
+	// MEL-941: the direct copy keeps the place the history copy had here.
+	var directMS int64
+	if err := phone.store.db.QueryRow(`SELECT received_ms FROM inbox WHERE id = ?`, direct.ID).Scan(&directMS); err != nil || directMS != histMS {
+		t.Fatalf("direct copy arrival %d, history copy %d: %v", directMS, histMS, err)
 	}
 	if n := inboxCount(t, phone, `lid = ?`, stale.LID); n != 1 {
 		t.Fatalf("%d rows for one message", n)

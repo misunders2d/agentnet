@@ -447,6 +447,12 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
    await st.write([{s:'inbox',k:b.id,v:b}]);
    const ordered=await st.historyRows('inbox',{conv,reverse:true}),arrivals=await st.historyRows('inbox',{arrival:true});
    check(ordered.map(r=>r.id).join()===a.id+','+b.id&&arrivals.map(r=>r.id).join()===a.id+','+b.id,'upgraded bounded indexes separate display order from late acceptance order');
+   // MEL-942 ranked backfill pages one conversation newest to oldest below a
+   // cursor, never reaching into another conversation's rows.
+   const otherConv=conv<'~'?conv+'~':'0'+conv,c={id:wire.newID(),lid:wire.newID(),conv:otherConv,at:150,kind:'message',body:'another chat'};await st.write([{s:'inbox',k:c.id,v:c}]);
+   const below=await st.historyRows('inbox',{conv,after:ordered[0].history_pos,reverse:true}),aboveB=await st.historyRows('inbox',{conv,after:ordered[1].history_pos});
+   check(below.map(r=>r.id).join()===b.id&&aboveB.map(r=>r.id).join()===a.id,'conversation history pages continue from a cursor within that conversation');
+   await st.write([{s:'inbox',k:c.id,v:undefined}]);
    const stored=await st.get('inbox',a.id),before=await st.get('kv','history-arrival');await st.write([{s:'inbox',k:a.id,v:{...stored,read:true}}]);
    check(await st.get('kv','history-arrival')===before&&(await st.get('inbox',a.id)).history_arrival===stored.history_arrival,'read-state update preserves original durable arrival');
    const rejected={...a,id:wire.newID(),lid:wire.newID()};let conflict=false;

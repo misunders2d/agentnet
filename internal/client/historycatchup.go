@@ -185,6 +185,53 @@ func storeRead(err error) error {
 	return historyStoreRead{err}
 }
 
+// historyConvOrder ranks the conversations catch-up copies, most recently
+// active first, from each one's newest row on the existing (conv, time)
+// indexes: one seek per conversation, never a sort of every message.
+func (a *Agent) historyConvOrder() (string, error) {
+	rows, err := a.store.db.Query(`SELECT c.id FROM (SELECT id FROM conversations UNION SELECT conv FROM group_context UNION SELECT conv FROM group_proof_roots) c
+		ORDER BY max(coalesce((SELECT max(received_ms) FROM inbox WHERE conv=c.id AND local=0),0), coalesce((SELECT max(created_ms) FROM outbox WHERE conv=c.id),0)) DESC, c.id`)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return "", err
+		}
+		ids = append(ids, id)
+	}
+	return strings.Join(ids, ","), rows.Err()
+}
+
+func historyOrderConvs(order string) []string {
+	if order == "" || order == "," {
+		return nil
+	}
+	return strings.Split(order, ",")
+}
+
+// historyPageCopied reports whether every row of a page is already in this
+// device's copy ledger: the recent phase sent it moments ago.
+func (a *Agent) historyPageCopied(dev identity.Public, page []historySourceRow) (bool, error) {
+	if len(page) == 0 {
+		return false, nil
+	}
+	for _, r := range page {
+		var one int
+		err := a.store.db.QueryRow(`SELECT 1 FROM history_copies WHERE recipient_fp=? AND conv=? AND author=? AND lid=?`, dev.Fingerprint(), r.conv, r.key, r.in.LID).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 func (a *Agent) historyCatchupState(dev identity.Public) (historyCatchupProgress, error) {
 	var p historyCatchupProgress
 	var raw string
@@ -514,11 +561,6 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 	if err != nil {
 		return false, err
 	}
-	if p.phase == "older" {
-		// A saved ascending cursor cannot bound a descending scan. The
-		// copy ledger skips settled originals when the scan restarts.
-		p.phase, p.pos = "backfill", historyPos{}
-	}
 	var repairMore, repairSeeded bool
 	if !full {
 		repairMore, repairSeeded, err = a.repairLifecycleHistory(dev)
@@ -595,6 +637,25 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		a.convWork.mu.Unlock()
 	}
 	before := p
+	if p.phase == "older" {
+		// A saved ascending cursor cannot bound a descending scan. The
+		// copy ledger skips settled originals when the scan restarts.
+		p.phase, p.pos = "backfill", historyPos{}
+	}
+	if (p.phase == "recent" || p.phase == "backfill") && p.pos.Order == "" && !full {
+		// Rank the conversations once, most recently active first (MEL-942):
+		// the chats a returning device opens first get their pages first.
+		// A job saved by an earlier release restarts its walk here; the copy
+		// ledger skips what it already sent.
+		order, e := a.historyConvOrder()
+		if e != nil {
+			return false, e
+		}
+		p.pos = historyPos{Order: order}
+		if order == "" {
+			p.pos.Order = ","
+		}
+	}
 	var items []historySourceRow
 	var contextConvs []string
 	if !p.contextDone && !full {
@@ -636,21 +697,17 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 	}
 	// Visit one bounded newest page per conversation using its existing
 	// timestamp index, never repeatedly rank the whole message corpus.
+	ranked := historyOrderConvs(p.pos.Order)
 	if p.phase == "recent" && !full {
 		for conversations := 0; conversations < limit; conversations++ {
-			// The next conversation comes from the conversation lists the source
-			// rows are restricted to: ranking the whole corpus to find it read
-			// every outbox envelope once per conversation per page.
-			var next string
-			e := a.store.db.QueryRow(`SELECT id FROM (SELECT id FROM conversations UNION SELECT conv FROM group_context UNION SELECT conv FROM group_proof_roots) WHERE id>? ORDER BY id LIMIT 1`, p.pos.Conv).Scan(&next)
-			if errors.Is(e, sql.ErrNoRows) {
+			// The next conversation is the next one in the order ranked when
+			// the job began: most recently active first.
+			if p.pos.Rank >= len(ranked) {
 				p.phase = "backfill"
-				p.pos = historyPos{}
+				p.pos = historyPos{Order: p.pos.Order}
 				break
 			}
-			if e != nil {
-				return false, e
-			}
+			next := ranked[p.pos.Rank]
 			page, e := a.ownHistorySourceRows(a.store.db, dev, "conv=? AND arrival<=? AND outseq<=?", "ms DESC,id DESC", limit, next, p.inbox, p.outbox)
 			if e != nil {
 				return false, e
@@ -660,7 +717,7 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 				break
 			}
 			items = append(items, page...)
-			p.pos = historyPos{Conv: next}
+			p.pos = historyPos{Conv: next, Order: p.pos.Order, Rank: p.pos.Rank + 1}
 			// At most one full page, or up to 50 sparse conversations, per pass.
 			if len(items)-len(tail) >= limit {
 				more = true
@@ -672,23 +729,43 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		}
 	}
 	if p.phase == "backfill" && !full {
-		filter, args := "arrival<=? AND outseq<=?", []any{p.inbox, p.outbox}
-		if p.pos.Conv != "" {
-			filter += " AND (conv,ms,id)<(?,?,?)"
-			args = append(args, p.pos.Conv, p.pos.Ms, p.pos.ID)
+		// Each conversation in rank order, newest to oldest below its recent
+		// page. A page the recent phase already copied whole is passed over
+		// within this turn instead of spending one (bounded).
+		for skips := 0; p.phase == "backfill" && len(items)-len(tail) < limit && skips < historyPage; {
+			if p.pos.Rank >= len(ranked) {
+				p.phase = "done"
+				break
+			}
+			conv := ranked[p.pos.Rank]
+			filter, args := "conv=? AND arrival<=? AND outseq<=?", []any{conv, p.inbox, p.outbox}
+			if p.pos.Conv == conv {
+				filter += " AND (ms,id)<(?,?)"
+				args = append(args, p.pos.Ms, p.pos.ID)
+			}
+			want := limit - (len(items) - len(tail))
+			page, e := a.ownHistorySourceRows(a.store.db, dev, filter, "ms DESC,id DESC", want, args...)
+			if e != nil {
+				return false, e
+			}
+			if len(page) < want {
+				p.pos = historyPos{Order: p.pos.Order, Rank: p.pos.Rank + 1}
+			} else {
+				last := page[len(page)-1].pos
+				p.pos = historyPos{Conv: conv, Ms: last.Ms, ID: last.ID, Order: p.pos.Order, Rank: p.pos.Rank}
+			}
+			copied, e := a.historyPageCopied(dev, page)
+			if e != nil {
+				return false, e
+			}
+			if copied {
+				skips++
+				continue
+			}
+			items = append(items, page...)
 		}
-		page, e := a.ownHistorySourceRows(a.store.db, dev, filter, "conv DESC,ms DESC,id DESC", limit, args...)
-		if e != nil {
-			return false, e
-		}
-		items = append(items, page...)
-		if len(page) > 0 {
-			p.pos = page[len(page)-1].pos
-		}
-		if len(page) == limit {
+		if p.phase == "backfill" {
 			more = true
-		} else {
-			p.phase = "done"
 		}
 	}
 	fromSweep := map[string]bool{}

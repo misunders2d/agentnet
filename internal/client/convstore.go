@@ -229,7 +229,8 @@ func addConvInboxTx(tx *sql.Tx, st txStmts, in envelope.Inner, verifiedBy, state
 	var histRead sql.NullInt64
 	var histReaders sql.NullString
 	var histHash string
-	switch err := tx.QueryRow(`SELECT id, read_at, send_group, send_group_conflict, edit_readers, coalesce(content_hash,'') FROM inbox WHERE verified_by IS NULL AND claimed_fp = ? AND lid = ?`, verifiedBy, in.LID).Scan(&histID, &histRead, &histGroup, &histGroupConflict, &histReaders, &histHash); {
+	var histAt, histMS int64
+	switch err := tx.QueryRow(`SELECT id, read_at, send_group, send_group_conflict, edit_readers, coalesce(content_hash,''), received_at, coalesce(received_ms, received_at*1000) FROM inbox WHERE verified_by IS NULL AND claimed_fp = ? AND lid = ?`, verifiedBy, in.LID).Scan(&histID, &histRead, &histGroup, &histGroupConflict, &histReaders, &histHash, &histAt, &histMS); {
 	case err == nil:
 		if _, err := tx.Exec(`DELETE FROM attachments WHERE message_id = ?`, histID); err != nil {
 			return "", false, err
@@ -274,6 +275,12 @@ func addConvInboxTx(tx *sql.Tx, st txStmts, in envelope.Inner, verifiedBy, state
 		return "", false, err
 	}
 	now := time.Now()
+	// The direct copy takes the history copy's place, never now: its local
+	// arrival stays where this chat already showed it (MEL-941).
+	recvAt, recvMS := now.Unix(), now.UnixMilli()
+	if histID != "" && histMS > 0 && histMS < recvMS {
+		recvAt, recvMS = histAt, histMS
+	}
 	// A request for this device's agent is told where it stands from its
 	// admission (statusDue), not only once it is claimed: until then its
 	// requester and their other devices had no word that it waits here.
@@ -304,8 +311,8 @@ func addConvInboxTx(tx *sql.Tx, st txStmts, in envelope.Inner, verifiedBy, state
 		topic, topic_event, quote, topic_done)
 		VALUES(?, ?, ?, ?, ?, nullif(?, ''), ?, nullif(?, ''), nullif(?, ''), ?, ?, ?, ?, nullif(?, ''), ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, nullif(?, ''), ?, ?, nullif(?, ''),nullif(?,''), ?,
 		nullif(?,''), nullif(?,''), nullif(?,''), ?)`,
-		in.ID, in.From, in.TS, in.Kind, in.Body, in.ReplyTo, now.Unix(), in.Session, in.Status, state, verifiedBy,
-		in.Conv, in.LID, in.Sub, in.Replica, in.Origin, in.Emotion, targetJSON(in.Target), hash, now.UnixMilli(), in.PID, refID, refFP, in.AgentID, receiverRouteJSON(in.ReceiverRoute), due,
+		in.ID, in.From, in.TS, in.Kind, in.Body, in.ReplyTo, recvAt, in.Session, in.Status, state, verifiedBy,
+		in.Conv, in.LID, in.Sub, in.Replica, in.Origin, in.Emotion, targetJSON(in.Target), hash, recvMS, in.PID, refID, refFP, in.AgentID, receiverRouteJSON(in.ReceiverRoute), due,
 		in.Topic, topicEventJSON(in.TopicEvent), in.Quote, in.TopicDone)
 	if err != nil {
 		return "", false, err

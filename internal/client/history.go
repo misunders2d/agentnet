@@ -695,6 +695,11 @@ type historyPos struct {
 	Conv string `json:"conv"`
 	Ms   int64  `json:"ms"`
 	ID   string `json:"id"`
+	// Catch-up only (MEL-942): the conversations ranked once by latest
+	// activity, comma-joined, and the rank being copied. Kept as one string
+	// so progress stays a comparable value.
+	Order string `json:"order,omitempty"`
+	Rank  int    `json:"rank,omitempty"`
 }
 
 const historyPage = 50

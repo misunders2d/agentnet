@@ -520,7 +520,7 @@ func (a *Agent) MessagingConversationMessages(conv string) ([]ConvMessage, error
 		return nil, e
 	}
 	out = append(out, notices...)
-	sortChatTurns(out)
+	sortChatDisplay(out)
 	return out, nil
 }
 

@@ -91,7 +91,7 @@ const name='receive-resilience-'+wire.newID(),r=relay();let kept;
 // older transfer, then keeps advancing the old page.
 {
  const e=await engine('receive-priority-'+wire.newID(),relay().fetch),at=e.now();
- const keep=async(id,time)=>{const [,envelope]=await seal('message',id,id);await e.store.write([{s:'kv',k:'receive-pending/'+id,v:{id,address:phone.address,fingerprint:phone.fp,envelope,at:time}}]);};
+ const keep=async(id,time)=>{const [,envelope]=await seal('message',id,id);await e.store.write([{s:'kv',k:'receive-pending/'+id,v:{id,address:phone.address,fingerprint:phone.fp,envelope,at:time,ts:wire.parseEnvelope(envelope).ts}}]);};
  const old=Array.from({length:20},(_,i)=>(i+1).toString(16).padStart(32,'0')),fresh='e'.repeat(32),later='f'.repeat(32);
  for(const id of old)await keep(id,at);
  await keep(fresh,at+1);
@@ -112,6 +112,17 @@ const name='receive-resilience-'+wire.newID(),r=relay();let kept;
   check(seen.indexOf(later)===seen.indexOf(old[3])+1,'fresh arrival gets the next turn during a backlog sweep');
   check(seen.includes(old[0])&&seen.includes(old[19])&&new Set(seen).size===22&&!await e.receiveStatus(),'the backlog drains through the saved cursor and wrap');
  }finally{release();await run;e.stop();}
+}
+// MEL-942: a newest-first relay backlog arrives here newest first, so local
+// arrival inverts send order. The kept row sent last gets the next turn even
+// when an older-sent copy arrived after it.
+{
+ const e=await engine('receive-sent-order-'+wire.newID(),relay().fetch),at=e.now();
+ const keep=async(id,time,ts)=>{const [,envelope]=await seal('message',id,id);await e.store.write([{s:'kv',k:'receive-pending/'+id,v:{id,address:phone.address,fingerprint:phone.fp,envelope,at:time,ts}}]);};
+ const today='a'.repeat(32),weekOld='b'.repeat(32);
+ await keep(today,at,2_000_000_000);await keep(weekOld,at+5,2_000_000_000-7*86400);
+ check((await e.store.recentReceives(phone.address,phone.fp))[0]==='receive-pending/'+today,'kept receive ranked by signed send time, not local arrival');
+ e.stop();
 }
 if(typeof window!=='undefined'){
  const name='receive-upgrade-'+wire.newID(),id=wire.newID(),key='receive-pending/'+id;

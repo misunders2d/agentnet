@@ -105,6 +105,9 @@ const burstFirst = 1000, burstMost = 8000, burstQuiet = 250;
 // recovery wakes retry it at most receiveErrorTries times per page load.
 const receiveErrorTries = 3;
 const receivePendingPrefix = "receive-pending/";
+// pendingSent is a kept envelope's signed send second (0 when unreadable),
+// the order its retry takes: newest sent first.
+const pendingSent = raw => { try { const ts = JSON.parse(raw)?.ts; return Number.isSafeInteger(ts) ? ts : 0; } catch { return 0; } };
 const receivePageSize = 16;
 const receivePrioritySize = 8;
 // Events read ahead of the one being admitted, so a heartbeat behind a
@@ -162,7 +165,7 @@ const controlRef=row=>row?.control&&typeof row.ref?.id==="string"&&typeof row.re
 export async function openIDB(name = "agentnet") {
   let onBlocked, refused = false;
   const blocked = new Promise((_, rej) => { onBlocked = () => { refused = true; rej(new Error("storage is blocked by another tab")); }; });
-  const opening = openDB(name, 13, { // 13: pending receive arrival order; 12: controls by exact target; 11: unpacked archive children by destination; 10: exact transfer originals and source metadata; 9: direct-thread peer projection; 5: continuous direct-thread source journal; 6: rows by conversation; 7: pending outbox state indexes; 8: unstarted inbox state and active report status indexes
+  const opening = openDB(name, 14, { // 14: pending receive signed send order; 13: pending receive arrival order; 12: controls by exact target; 11: unpacked archive children by destination; 10: exact transfer originals and source metadata; 9: direct-thread peer projection; 5: continuous direct-thread source journal; 6: rows by conversation; 7: pending outbox state indexes; 8: unstarted inbox state and active report status indexes
     async upgrade(d,oldVersion,newVersion,tx) {
       for (const s of stores) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s);
       if(oldVersion<4) {
@@ -186,6 +189,9 @@ export async function openIDB(name = "agentnet") {
       if(oldVersion<11){const outbox=tx.objectStore("outbox");outbox.createIndex("archive_pending","archive_pending");for(let c=await outbox.index("state").openCursor("archive_staged");c;c=await c.continue())await c.update(archiveIndexed(c.value,c.primaryKey));}
       if(oldVersion<12)for(const name of ["inbox","outbox"]){const store=tx.objectStore(name);store.createIndex("control_ref","control_ref");for(let c=await store.openCursor();c;c=await c.continue()){const ref=controlRef(c.value);if(ref)await c.update({...c.value,control_ref:ref});}}
       if(oldVersion<13)tx.objectStore("kv").createIndex("receive_arrival",["address","fingerprint","at"]);
+      // Kept ciphertext is retried newest sent first (MEL-942): the relay now
+      // delivers a reconnect backlog newest first, so local arrival inverts it.
+      if(oldVersion<14){const kv=tx.objectStore("kv");kv.createIndex("receive_sent",["address","fingerprint","ts","at"]);for(let c=await kv.openCursor(IDBKeyRange.bound(receivePendingPrefix,receivePendingPrefix+"\uffff"));c;c=await c.continue())if(c.value&&typeof c.value==="object"&&!Number.isFinite(c.value.ts))await c.update({...c.value,ts:pendingSent(c.value.envelope)});}
 
     },
     blocked: onBlocked,
@@ -206,11 +212,11 @@ export async function openIDB(name = "agentnet") {
     // after returns up to n values whose keys follow k, in key order ("" is the start).
     after: (s, k, n) => db.getAll(s, k === "" ? null : IDBKeyRange.lowerBound(k, true), n),
     keysAfter: (s,k,n) => db.getAllKeys(s,k === "" ? null : IDBKeyRange.lowerBound(k,true),n),
-    async recentReceives(address, fp) {
-      const range=IDBKeyRange.bound([address,fp,0],[address,fp,[]]),keys=[];
+    async recentReceives(address, fp, skip=new Set()) {
+      const range=IDBKeyRange.bound([address,fp,-Infinity,-Infinity],[address,fp,Infinity,Infinity]),keys=[];
       const tx=db.transaction("kv");
-      for(let c=await tx.store.index("receive_arrival").openKeyCursor(range,"prev");c;c=await c.continue()){
-        if(typeof c.primaryKey!=="string"||!c.primaryKey.startsWith(receivePendingPrefix))continue;
+      for(let c=await tx.store.index("receive_sent").openKeyCursor(range,"prev");c;c=await c.continue()){
+        if(typeof c.primaryKey!=="string"||!c.primaryKey.startsWith(receivePendingPrefix)||skip.has(c.primaryKey))continue;
         keys.push(c.primaryKey);
         if(keys.length===receivePrioritySize)break;
       }
@@ -250,7 +256,7 @@ export async function openIDB(name = "agentnet") {
     async historyRows(s,{after=null,conv="",reverse=false,arrival=false,ceiling=Number.MAX_SAFE_INTEGER,limit=historyPage}={}) {
       let range;
       if(arrival) {if((after||0)>=ceiling)return [];range=IDBKeyRange.bound(after||0,ceiling,true,false);}
-      else if(conv)range=IDBKeyRange.bound([conv],[conv,[]]);
+      else if(conv)range=after?(reverse?IDBKeyRange.bound([conv],after,false,true):IDBKeyRange.bound(after,[conv,[]],true,false)):IDBKeyRange.bound([conv],[conv,[]]);
       else if(after)range=reverse?IDBKeyRange.upperBound(after,true):IDBKeyRange.lowerBound(after,true);
       const tx=db.transaction(s),rows=[];
       for(let c=await tx.store.index(arrival?"history_arrival":"history_pos").openCursor(range,reverse?"prev":"next");c&&rows.length<limit;c=await c.continue())rows.push(c.value);
@@ -325,8 +331,8 @@ export function memoryStore() {
     all: async (s) => [...data[s].values()].map((v) => structuredClone(v)),
     after: async (s, k, n) => [...data[s].keys()].filter((x) => x > k).sort().slice(0, n).map((x) => structuredClone(data[s].get(x))),
     keysAfter: async (s,k,n) => [...data[s].keys()].filter(x=>x>k).sort().slice(0,n),
-    recentReceives: async (address,fp) => [...data.kv].filter(([k,v])=>k.startsWith(receivePendingPrefix)&&v.address===address&&v.fingerprint===fp&&Number.isFinite(v.at)&&v.at>=0)
-      .sort(([ak,a],[bk,b])=>b.at-a.at||bk.localeCompare(ak)).slice(0,receivePrioritySize).map(([k])=>k),
+    recentReceives: async (address,fp,skip=new Set()) => [...data.kv].filter(([k,v])=>k.startsWith(receivePendingPrefix)&&!skip.has(k)&&v.address===address&&v.fingerprint===fp&&Number.isFinite(v.ts)&&Number.isFinite(v.at))
+      .sort(([ak,a],[bk,b])=>b.ts-a.ts||b.at-a.at||bk.localeCompare(ak)).slice(0,receivePrioritySize).map(([k])=>k),
     prefix: async (s, p) => [...data[s].keys()].filter((x) => x.startsWith(p)).sort().map((x) => structuredClone(data[s].get(x))),
     outboxStates:async(states,to="")=>[...data.outbox.values()].filter(r=>states.includes(r.state)&&(!to||r.to===to)).map(r=>structuredClone(r)),
     inboxStates:async states=>[...data.inbox.values()].filter(r=>states.includes(r.state)).map(r=>structuredClone(r)),
@@ -959,6 +965,10 @@ export function chatTopicRedirects(msgs) { return applyTopicOrganization(msgs,ch
 const chatSent=m=>m.ts || (m.envelope?wire.parseEnvelope(m.envelope).ts:Math.floor((m.at||0)/1000));
 const chatDepths=g=>{const aliases=new Map();for(const m of g){if(m.id)aliases.set(m.id,m.lid);for(const c of m.copies||[])if(c.id)aliases.set(c.id,m.lid);}const by=new Map(g.map(m=>[m.lid,{...m,reply_to:aliases.get(m.reply_to)||m.reply_to}])),depths=new Map();const depth=(id,seen)=>{if(depths.has(id))return depths.get(id);const m=by.get(id);if(!m||seen.has(id))return 0;seen.add(id);const d=by.has(m.reply_to)?1+depth(m.reply_to,seen):0;seen.delete(id);depths.set(id,d);return d;};for(const m of g)depth(m.lid,new Set());return depths;};
 const sortChatTurns=g=>{const d=chatDepths(g);return g.sort((a,b)=>chatSent(a)===chatSent(b)&&d.get(a.lid)!==d.get(b.lid)?d.get(a.lid)-d.get(b.lid):chatOrder(a,b));};
+// The order a chat shows: signed send second, a reply below its parent, this
+// device's arrival within one second, then the logical id (MEL-941). Late,
+// history and newest-first catch-up copies take their sent place.
+const sortChatDisplay=g=>{const d=chatDepths(g),sent=new Map(g.map(m=>[m,chatSent(m)]));return g.sort((a,b)=>sent.get(a)-sent.get(b)||(d.get(a.lid)||0)-(d.get(b.lid)||0)||(a.at||0)-(b.at||0)||String(a.lid||a.id||"").localeCompare(String(b.lid||b.id||"")));};
 const sortChatEvents=g=>{const d=chatDepths(g);return g.sort((a,b)=>d.get(a.lid)-d.get(b.lid)||chatOrder(a,b));};
 const chatOrder=(a,b)=>chatSent(a)-chatSent(b)||(a.lid<b.lid?-1:a.lid>b.lid?1:0);
 export function summarizeChatTopics(conv,msgs,locals=new Map(),now=Math.floor(Date.now()/1000),assigned=null) {
@@ -3462,19 +3472,34 @@ export class Engine {
       const c=groups[0];sweep.contextAfter=c.id;
       try{await context(c);await clear("context/"+c.id);}catch(e){if(e instanceof StoreConflict)throw e;await pending({tuple:"context/"+c.id,conv:c.id},"proof_pending");}
     }
+    // Conversations are ranked once, most recently active first (MEL-942):
+    // the chats a returning device opens first get their pages first. A job
+    // saved before the ranking restarts its walk; the copy ledger skips what
+    // it already sent.
+    if(available&&!Array.isArray(p.convs)&&(p.stage==="recent"||p.stage==="backfill")) {
+      const latest=async id=>Math.max(0,...(await Promise.all(["inbox","outbox"].map(s=>this.store.historyRows(s,{conv:id,reverse:true,limit:1})))).flat().map(r=>r.at||0));
+      const ranked=await Promise.all([...convs.keys()].map(async id=>[id,await latest(id)]));
+      p.convs=ranked.sort((a,b)=>b[1]-a[1]||(a[0]<b[0]?-1:a[0]>b[0]?1:0)).map(([id])=>id);p.rank=0;p.older=null;
+    }
     if(available&&p.stage==="recent") {
-      const id=[...convs.keys()].sort().find(id=>id>p.recent);
+      while(p.rank<p.convs.length&&!convs.has(p.convs[p.rank]))p.rank++;
+      const id=p.convs[p.rank];
       if(id) {
         const c=convs.get(id);
         try{await context(c);await clear("context/"+id);}catch(e){if(e instanceof StoreConflict)throw e;await pending({tuple:"context/"+id,conv:id},"proof_pending");}
         for(const {m,here} of await sourcePage({conv:id,reverse:true}))await queue(m,here);
-        p.recent=id;
-      } else p.stage="backfill";
+        p.recent=id;p.rank++;
+      } else {p.stage="backfill";p.rank=0;p.older=null;}
     } else if(available&&p.stage==="backfill") {
-      const page=await sourcePage({after:p.older,reverse:true});
-      for(const {m,here} of page)if(here?m.at<=p.started:m.history_arrival<=p.ceiling)await queue(m,here);
-      if(page.length)p.older=page.at(-1).m.history_pos;
-      if(page.length<historyPage)p.stage="tail";
+      // Each conversation in rank order, newest to oldest.
+      while(p.rank<p.convs.length&&!convs.has(p.convs[p.rank]))p.rank++;
+      const id=p.convs[p.rank];
+      if(!id)p.stage="tail";
+      else {
+        const page=await sourcePage({conv:id,after:p.older,reverse:true});
+        for(const {m,here} of page)if(here?m.at<=p.started:m.history_arrival<=p.ceiling)await queue(m,here);
+        if(page.length<historyPage){p.rank++;p.older=null;}else p.older=page.at(-1).m.history_pos;
+      }
     }
     let pendingMore=false;
     if(!sweep.done) {
@@ -4354,7 +4379,7 @@ export class Engine {
     const family=await this.continuityDMs(id,read?.convs,aliases), rows=[], target=await this.localCurrentDM(id,read?.convs,aliases);
     rows.push(...await this.continuityNotices(family[0]?.id||id,family,read));
     for(const c of family.length?family:[{id}])rows.push(...(await this.convMessages(c.id,inbox,outbox,read)).map(m=>c.id===target?m:{...m,other_dm:true})); // only the current DM's messages can be shared by an invitation
-    return sortChatTurns([...new Map(rows.map(m=>[m.id,m])).values()]);
+    return sortChatDisplay([...new Map(rows.map(m=>[m.id,m])).values()]);
   }
 
   async syncContinuityGroups() {
@@ -6385,7 +6410,7 @@ export class Engine {
     const visitorPIDs=new Set(infos.filter(i=>i.external&&i.host?.address===this.address&&i.host.fingerprint===this.fp).map(i=>i.pid));
     const parts=new Map(infos.map(i=>[i.pid,i])),humans=new Map(infos.filter(i=>i.role==="human").map(i=>[i.pid,i]));
     const seenEvents=new Set();
-    const messages=sortChatTurns([...list||await this.convMessages(conv,inbox,outbox,read),...await this.continuityNotices(conv,[],read)])
+    const messages=sortChatDisplay([...list||await this.convMessages(conv,inbox,outbox,read),...await this.continuityNotices(conv,[],read)])
       .filter(m=>role==="member"||role==="former_member"||visitorPIDs.has(m.pid||m.excerpt_pid)||m.human?.audience.some(s=>visitorPIDs.has(s.pid)))
       .filter(m=>groupTimelineEvent(m,humans,seenEvents)),shownReply=linkReplies(messages,this.fp);
     const personLabel=pid=>pid===this.me.person?"You":members.find(p=>p.person===pid)?.label||"Someone";
@@ -8366,7 +8391,7 @@ export class Engine {
         // First-time discovery can wait for a network deadline. Retain its
         // exact ciphertext before waking the existing serial retry pass;
         // cached-key inline replies need not wait behind that discovery.
-        await this.store.write([{s:"kv",k:key,v:{id:env.id,address:this.address,fingerprint:this.fp,envelope:data,at:this.now()}}], [{s:"kv",k:key,v:pending}]);
+        await this.store.write([{s:"kv",k:key,v:{id:env.id,address:this.address,fingerprint:this.fp,envelope:data,at:this.now(),ts:pendingSent(data)}}], [{s:"kv",k:key,v:pending}]);
         wake = true;
         return;
       }
@@ -8374,7 +8399,7 @@ export class Engine {
         await this.onMessage(data, {[relayIngress]:env.id,localOnly:mayDefer&&!retry,checks:[],state:{deferred:false}});
       } catch (e) {
         if (!mayDefer) throw e;
-        const record = {id:env.id,address:this.address,fingerprint:this.fp,envelope:data,at:this.now()};
+        const record = {id:env.id,address:this.address,fingerprint:this.fp,envelope:data,at:this.now(),ts:pendingSent(data)};
         if (retryable(e)) {
           if (!pending) await this.store.write([{s:"kv",k:key,v:record}], [{s:"kv",k:key,v:pending}]);
           if (!retry) wake = true;
@@ -8410,7 +8435,7 @@ export class Engine {
       if(original&&Number.isSafeInteger(row.at)&&row.at>0&&row.at<=8640000000000000) {
         const previous=await this.store.get("inbox",env.id);
         checks.push({s:"inbox",k:env.id,v:previous});
-        if(!previous)original.v.at=row.at;
+        if(!previous)original.v.at=Math.min(original.v.at||row.at,row.at);
       }
       checks.push({s:"kv",k:key,v:row});ops.push({s:"kv",k:key,v:undefined},{s:"kv",k:"receive-error/"+env.id,v:undefined});
     }
@@ -8460,11 +8485,15 @@ export class Engine {
           progress=false;remaining=receivePageSize;
           // Give fresh arrivals the next turn, then advance the durable
           // backlog cursor. Both orders share one bounded attempt budget.
+          // Give the newest sent row the next turn (MEL-942: ranked by signed
+          // send time, not local arrival, which a newest-first relay backlog
+          // inverts), then advance the durable backlog cursor. Both orders
+          // share one bounded attempt budget, so old rows still drain.
           for (const key of keys) {
             if(stopped())return;
             if(!remaining)break;
             if(remaining>1){
-              const recent=(await this.store.recentReceives(this.address,this.fp)).find(k=>!tried.has(k));
+              const recent=(await this.store.recentReceives(this.address,this.fp,tried))[0];
               if(recent&&await retry(recent))progress=true;
             }
             if(await retry(key))progress=true;
@@ -8773,6 +8802,9 @@ export class Engine {
       ...(n.receiver_route ? { receiver_route: n.receiver_route } : {}),
       status: n.status || "", ...(n.human?{human:n.human}:{}), // captured public consent remains available to later resolution
       attachments: n.attachments.length ? n.attachments : undefined };
+    // A copy received directly takes its history copy's place, never now: its
+    // local arrival stays where this chat already showed it (MEL-941).
+    if (n.lid && n.sub !== "history") { const prior = await this.store.get("lids", pin.fingerprint + "/" + n.lid); if (prior?.history) { const old = await this.store.get("inbox", prior.id); if (Number.isSafeInteger(old?.at) && old.at > 0 && old.at < base.at) base.at = old.at; } }
     if (n.v === 1) {
       if (await this.blockedDevice(env.from, pin.fingerprint)) throw new Hold("blocked", "sender is blocked");
       await this.checkDeviceAgent(n, env.from, pin.fingerprint);
@@ -10224,7 +10256,7 @@ export class Engine {
       return { ...m, ...h, id: m.id, at: h.ts * 1000, sub: "", fp: "", excerpt_pid: m.pid, claimed_key: h.from_key,
         attachments: m.attachments, history: true, synced_from: m.from, replica: true, state: "" };
     });
-    return [...received, ...sent].filter(m=>!wire.topicRename(m.topic_event)&&!wire.conversationResources(m.topic_event)).sort((a, b) => a.at - b.at);
+    return sortChatDisplay([...received, ...sent].filter(m=>!wire.topicRename(m.topic_event)&&!wire.conversationResources(m.topic_event)));
   }
 
   // ---- the optional Google Drive space of a conversation (MEL-490)

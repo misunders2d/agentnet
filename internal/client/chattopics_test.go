@@ -41,6 +41,38 @@ func TestMessagingConversationPlacesLateMessageBySendTime(t *testing.T) {
 	}
 }
 
+// A quick burst within one signed second keeps the order it arrived in here,
+// whatever its random logical ids (MEL-941 deterministic tie-break).
+func TestMessagingConversationKeepsSameSecondBurstOrder(t *testing.T) {
+	w := newWorld(t, "")
+	persons(t, w.alice, w.bob)
+	runAgent(t, w.alice)
+	runAgent(t, w.bob)
+	conv := newDM(t, w.alice, w.bob)
+	_, root := rootOf(t, w.alice, conv)
+	sent := time.Now().Unix()
+	want := []string{"one", "two", "three", "four", "five"}
+	for _, body := range want {
+		env := craft(t, w.alice, w.bob, envelope.Inner{
+			Kind: envelope.KindMessage, Body: body, TS: sent,
+			Conv: conv, Root: root, LID: protocol.NewID(), Origin: envelope.OriginUI,
+		})
+		if err := w.bob.verifyAndStore(tctx(t), env); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+	msgs, err := w.bob.MessagingConversationMessages(conv)
+	if err != nil || len(msgs) != len(want) {
+		t.Fatalf("projected %d messages: %v", len(msgs), err)
+	}
+	for i, m := range msgs {
+		if m.Body != want[i] {
+			t.Fatalf("same-second burst reordered at %d: %q", i, m.Body)
+		}
+	}
+}
+
 func TestChatTopicVectors(t *testing.T) {
 	b, err := os.ReadFile("testdata/topic_vectors.json")
 	if err != nil {

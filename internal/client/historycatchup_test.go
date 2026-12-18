@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -939,5 +942,66 @@ func TestHistoryCatchupHeldRetrySurvivesFailedPage(t *testing.T) {
 	}
 	if len(items) != 3 || !bodies["lands with the repair"] || !bodies["row-000"] {
 		t.Fatalf("after the failed page: %+v", items)
+	}
+}
+
+// MEL-942: a returning linked device gets the most recently active chat's
+// newest page first, whatever the conversation ids' alphabetical order.
+func TestHistoryCatchupVisitsRecentlyActiveConversationFirst(t *testing.T) {
+	w := newWorld(t, "")
+	carol := mustJoin(t, filepath.Join(t.TempDir(), "carol"), w.aliceInvites("carol"), "desk")
+	stop := runAgent(t, w.alice)
+	runAgent(t, w.bob)
+	runAgent(t, carol)
+	persons(t, w.alice, w.bob, carol)
+	convs := map[string]*Agent{newDM(t, w.bob, w.alice): w.bob, newDM(t, carol, w.alice): carol}
+	stop()
+	ids := slices.Sorted(maps.Keys(convs))
+	quiet, active := ids[0], ids[1] // the alphabetically first chat is the quiet one
+	for conv, peer := range convs {
+		_, root := rootOf(t, peer, conv)
+		base := int64(1000)
+		if conv == active {
+			base = 900000
+		}
+		for i := range 3 {
+			env := craft(t, peer, w.alice, envelope.Inner{Kind: envelope.KindMessage, Body: fmt.Sprintf("%s-%d", conv[:6], i), Conv: conv, Root: root, LID: protocol.NewID(), Origin: envelope.OriginUI})
+			if err := w.alice.verifyAndStore(tctx(t), env); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.alice.store.db.Exec(`UPDATE inbox SET received_ms=? WHERE id=?`, base+int64(i), env.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	stop = runAgent(t, w.alice)
+	phone, awaited, _ := linkPhone(t, w.alice, "catchup-phone")
+	request := pendingLink(t, w.alice)
+	stop()
+	if err := w.alice.DecideLink(tctx(t), request.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if result := <-awaited; result.err != nil {
+		t.Fatal(result.err)
+	}
+	if _, err := w.alice.store.db.Exec(`DELETE FROM outbox WHERE recipient=? AND sub='history'`, phone.Address); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.alice.store.db.Exec(`DELETE FROM history_catchup WHERE device=?`, phone.Address); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.alice.store.db.Exec(`DELETE FROM history_copies WHERE recipient_fp=?`, phone.Self().Fingerprint()); err != nil {
+		t.Fatal(err)
+	}
+	w.alice.convWork.historyLimit.Store(2) // one conversation's page per turn
+	if _, err := w.alice.pageByHand(tctx(t), phone.Self()); err != nil {
+		t.Fatal(err)
+	}
+	var first string
+	if err := w.alice.store.db.QueryRow(`SELECT conv FROM outbox WHERE recipient=? AND sub='history' AND conv IN (?,?) ORDER BY rowid LIMIT 1`, phone.Address, quiet, active).Scan(&first); err != nil {
+		t.Fatal(err)
+	}
+	if first != active {
+		t.Fatalf("catch-up began with the quiet chat %s, not the active %s", first, active)
 	}
 }

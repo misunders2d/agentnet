@@ -100,7 +100,7 @@ for(const mode of ['disk-failure','stop','close']){
  assert.equal(await e.store.get('held',id),undefined);
  assert.equal(await e.store.get('receipts',id),undefined,'retention is not admission or receipt');
  const pending=await e.store.get('kv',prefix+id);
- assert.deepEqual(Object.keys(pending).sort(),['address','at','envelope','fingerprint','id']);
+ assert.deepEqual(Object.keys(pending).sort(),['address','at','envelope','fingerprint','id','ts']);assert.equal(pending.ts,JSON.parse(pending.envelope).ts,'kept receive records its signed send second (MEL-942)');
  assert.equal(pending.envelope,raw,'only exact encrypted carrier is retained');
  const reply=await envelope(fresh);await e.dispatch('message',reply);
  const replyID=wire.parseEnvelope(reply).id;

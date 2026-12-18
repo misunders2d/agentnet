@@ -227,6 +227,13 @@ for(const mode of ['control','history','replica','device-history','excerpt','exi
  }
  const shown=await e.messagingMessages(conv,await st.all('inbox'),await st.all('outbox'));
  assert.deepEqual(shown.map(m=>m.body),['late old message','current'],'visible chat follows the signed order on newest-first delivery');checks++;
+ // A quick burst within one signed second keeps its arrival order here,
+ // whatever its random logical ids (MEL-941 deterministic tie-break).
+ let clock=1000;e.now=()=>clock+=7;
+ const burst=['b1','b2','b3','b4','b5'];
+ for(const body of burst)await e.dispatch('message',await wire.seal({v:2,id:wire.newID(),from:fresh.address,to:phone.address,ts:30,kind:'message',body,conv,root:wire.rootJSON(root),lid:wire.newID()},fresh.keys,phone.pub));
+ const again=await e.messagingMessages(conv,await st.all('inbox'),await st.all('outbox'));
+ assert.deepEqual(again.map(m=>m.body),['late old message','current',...burst],'same-second burst keeps its order');checks++;
  await e.close();
 }
 const result={ok:true,checks,storage:typeof window==='undefined'?'memory unit only':'IndexedDB'};

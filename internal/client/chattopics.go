@@ -759,6 +759,29 @@ func sortChatTurns(g []ConvMessage) {
 		return cmp.Or(a.LID, a.ID) < cmp.Or(b.LID, b.ID)
 	})
 }
+
+// sortChatDisplay is the order a chat shows its turns in: signed send time
+// (seconds), a reply below its parent, then this device's arrival for turns
+// sent within one second (a sender's quick burst keeps its order), then the
+// logical id. Arrival never moves a turn to another second: late, history and
+// newest-first catch-up copies take their sent place (MEL-941).
+func sortChatDisplay(g []ConvMessage) {
+	depth := chatDepths(g)
+	sort.SliceStable(g, func(i, j int) bool {
+		a, b := g[i], g[j]
+		at, bt := cmp.Or(a.Sent, a.At), cmp.Or(b.Sent, b.At)
+		if at != bt {
+			return at < bt
+		}
+		if depth[a.LID] != depth[b.LID] {
+			return depth[a.LID] < depth[b.LID]
+		}
+		if a.AtMS != b.AtMS {
+			return a.AtMS < b.AtMS
+		}
+		return cmp.Or(a.LID, a.ID) < cmp.Or(b.LID, b.ID)
+	})
+}
 func sortChatEvents(g []ConvMessage) {
 	depth := chatDepths(g)
 	sort.Slice(g, func(i, j int) bool {

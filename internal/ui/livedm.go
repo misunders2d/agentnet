@@ -1050,7 +1050,9 @@ func pageOrder(shown []client.ConvMessage, queued []client.ScheduledSend) []page
 	order := make([]pageSlot, len(shown))
 	at := make([]time.Time, len(shown))
 	for i := range shown {
-		order[i], at[i] = pageSlot{i, -1}, time.Unix(shown[i].At, 0)
+		// The chat is in signed send order (MEL-941); a waiting message is
+		// placed by the same clock, not by when a late copy arrived here.
+		order[i], at[i] = pageSlot{i, -1}, time.Unix(cmp.Or(shown[i].Sent, shown[i].At), 0)
 	}
 	for q, s := range queued {
 		if slices.ContainsFunc(shown, func(m client.ConvMessage) bool { return m.Dir == "out" && m.LID == s.ID }) {
