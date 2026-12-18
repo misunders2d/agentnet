@@ -763,12 +763,15 @@ func (a *Agent) admitHistoryArchive(ctx context.Context, env envelope.Envelope, 
 }
 
 // archivePagesReady selects the next import: pages a reader asked for, then
-// any part already started (a restart mid-page finishes it; a page's kept
-// ciphertext alone is not a start, archivePageToKeep), eager parts, and
+// any part already started (a restart mid-page finishes it; a page's
+// ciphertext kept here by an earlier build alone is not a start), eager
+// parts, and
 // a chat's newest page: one newer than every page already in. Pages arrive
 // newest first, but a held descriptor can be admitted after an older one, so
 // "newest" is judged by range, not arrival. Live messages never hide recent
-// history. Other pages wait on the Hub until the reader scrolls there.
+// history. Other pages wait on the Hub until the reader scrolls there: the
+// Hub keeps them past delivery for this device (pageAttachments), so nothing
+// is fetched ahead of a request.
 const archivePagesReady = `SELECT id,envelope,source_fp,retained,pos,conv FROM history_archive_jobs j WHERE done=0 AND error='' AND (conv='' OR NOT ` + historyPageDeleted + ` AND (requested=1 OR pos>0 OR
  NOT EXISTS(SELECT 1 FROM history_archive_jobs p WHERE p.conv=j.conv AND p.done=1 AND p.last_ts>=j.last_ts))) ORDER BY requested DESC,pos>0 OR conv='' AND retained=1 DESC,conv<>'',last_ts DESC,rowid LIMIT 1`
 
@@ -787,22 +790,14 @@ func (a *Agent) pageSourceGone(address, fp string) bool {
 	return err == nil && ok && !me.has(address, fp)
 }
 
-// archivePageToKeep: a catalogued page whose ciphertext is not yet kept on
-// this device, newest first. Its descriptor was acknowledged when catalogued
-// (the Hub's sync window cannot wait for a reader to scroll), so to the Hub
-// it is delivered, and an operator's `hub cleanup --delivered-older-than`
-// may remove its ciphertext. Once nothing waits to be imported, each page's
-// ciphertext is fetched and kept, still encrypted, so the page survives that
-// cleanup and its source's absence; its import still waits for the chat.
-const archivePageToKeep = `SELECT id,envelope,source_fp,retained,pos,conv FROM history_archive_jobs j WHERE done=0 AND error='' AND retained=0 AND conv<>'' AND NOT ` + historyPageDeleted + ` ORDER BY last_ts DESC,rowid LIMIT 1`
-
 // historyPageDeleted: every turn of page j predates its chat's deletion here,
 // so admission would only erase them again (eraseLateIn). Such a page is
 // never fetched, nor offered as older history.
 const historyPageDeleted = `EXISTS(SELECT 1 FROM conv_deleted_at d WHERE d.conv=j.conv AND j.last_ts<=d.at)`
 
-// archiveKeptToDrop: kept page ciphertext no longer wanted here, because
-// its chat was deleted past it or the page ended unavailable.
+// archiveKeptToDrop: page ciphertext an earlier build kept on this device
+// ahead of a request, no longer wanted here, because its chat was deleted
+// past it or the page ended unavailable.
 const archiveKeptToDrop = `SELECT id,envelope FROM history_archive_jobs j WHERE retained=1 AND conv<>'' AND (done=1 AND error LIKE '` + historyPageGone + `%' OR done=0 AND ` + historyPageDeleted + `)`
 
 // dropKeptPages removes kept ciphertext that will never be imported.
@@ -847,13 +842,7 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 	_ = a.dropKeptPages() // best effort: a file it cannot remove now is tried again next step, never blocking imports
 	var id, raw, fp, conv string
 	var retained, pos int
-	keepOnly := false
 	err := a.store.db.QueryRow(archivePagesReady).Scan(&id, &raw, &fp, &retained, &pos, &conv)
-	if errors.Is(err, sql.ErrNoRows) {
-		// Nothing to import: keep the next waiting page's ciphertext here.
-		keepOnly = true
-		err = a.store.db.QueryRow(archivePageToKeep).Scan(&id, &raw, &fp, &retained, &pos, &conv)
-	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -880,6 +869,7 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 		if _, e := a.store.db.Exec(`UPDATE history_archive_jobs SET done=1,requested=0,error=? WHERE id=?`, historyPageGone+err.Error(), id); e != nil {
 			return false, e
 		}
+		a.postReceiptsBackground()
 		a.noteStoredChange()
 		return true, nil
 	}
@@ -912,6 +902,7 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 				if _, e := a.store.db.Exec(`UPDATE history_archive_jobs SET done=1,requested=0,error=? WHERE id=?`, historyPageGone+err.Error(), id); e != nil {
 					return false, e
 				}
+				a.postReceiptsBackground()
 				a.noteStoredChange()
 				return true, nil
 			}
@@ -943,10 +934,6 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 			return failed(e)
 		}
 		a.postOutboxBackground() // only the descriptor's durably retained ciphertext is acknowledged
-	}
-	if keepOnly {
-		a.noteStoredChange()
-		return true, nil // imported later, when its chat needs it
 	}
 	dir := filepath.Join(a.home, "opened")
 	if err = secfile.EnsureDir(dir); err != nil {
@@ -1059,6 +1046,9 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 	_, err = a.store.db.Exec(`UPDATE history_archive_jobs SET pos=?,done=?,error='' WHERE id=?`, pos, pos == len(chunk.Entries), id)
 	if err != nil {
 		return false, err
+	}
+	if conv != "" && pos == len(chunk.Entries) {
+		a.postReceiptsBackground() // its release, queued with done (historyPageKeepSchema)
 	}
 	a.noteStoredChange()
 	// This part may hold the proofs, contexts or originals that turns held

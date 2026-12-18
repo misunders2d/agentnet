@@ -111,12 +111,12 @@ func runHub(ctx context.Context, args []string) error {
 		for _, row := range []struct {
 			name string
 			a    hub.Amount
-		}{{"undelivered (kept)", u.Undelivered}, {"delivered", u.Delivered}, {"never attached", u.Unattached}, {"unfinished uploads", u.Uploading}} {
+		}{{"undelivered (kept)", u.Undelivered}, {"kept for reader", u.Kept}, {"delivered", u.Delivered}, {"never attached", u.Unattached}, {"unfinished uploads", u.Uploading}} {
 			fmt.Printf("%-20s %6d files %12d bytes\n", row.name, row.a.Files, row.a.Bytes)
 		}
 		return nil
 	case "cleanup":
-		delivered := fs.Duration("delivered-older-than", 30*24*time.Hour, "remove attachments of messages delivered longer ago (recipients must have downloaded them)")
+		delivered := fs.Duration("delivered-older-than", 30*24*time.Hour, "remove attachments of messages delivered longer ago (recipients must have downloaded them; history pages a device still keeps for later are spared)")
 		unattached := fs.Duration("unattached-older-than", 24*time.Hour, "remove completed uploads never attached to a message")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
@@ -131,7 +131,7 @@ func runHub(ctx context.Context, args []string) error {
 		defer m.Close()
 		r, err := m.Cleanup(*delivered, *unattached, 24*time.Hour)
 		if err == nil || r.Files > 0 {
-			fmt.Printf("removed %d files, %d bytes; undelivered attachments are never removed\n", r.Files, r.Bytes)
+			fmt.Printf("removed %d files, %d bytes; undelivered and kept-for-reader attachments are never removed\n", r.Files, r.Bytes)
 		}
 		return err
 	case "backup":

@@ -53,9 +53,30 @@ family's primary chat only; a Go
 source writes pages, a browser source still packs ordinary parts (the
 browser receiver reads pages); pages whose send-time ranges tie within one
 second are judged equal, so a burst larger than one page inside one second
-can leave its newest rows behind the Earlier messages row; manual Hub
-cleanup (`Cleanup`, default 30 days) can remove a page not yet fetched, which
-then shows as unavailable. Physical phone verification is outstanding.
+can leave its newest rows behind the Earlier messages row. Physical phone
+verification is outstanding.
+
+Retention (December 19, 2026). A reader fetches no page body ahead of a
+request: the descriptor ack asks the Hub to keep the page
+(`?attachments=keep`) and the reader releases it after import, when it
+ends unavailable or when its chat is deleted (docs/DECISIONS.md, MEL-646
+follow-up). Evidence on ThinkPad: Go `TestHistoryPagesHubKeepsThroughCleanup`
+(real Hub, 650 rows, source closed: 1 body before any scroll, 0 on return,
+1 after one scroll, exactly the newest waiting page; Hub stopped and
+`Cleanup` run with the reader closed keeps every waiting page and removes
+the imported one; a release or the chat's deletion lets the next cleanup
+remove them), `TestHistoryPagesReleaseFollowsImport` (keep in flight while
+the page imports, restart, interim plain acks),
+`TestHistoryPagesKeptFileLostOrGone` (an interim device-kept page imports
+with no fetch), `TestHistoryPagesGroupProofsWakeHeldTurns` (running daemon,
+held group turns appear once proofs import, no manual retry); Hub
+`TestKeptAttachmentsBoundAndReleased`, `TestKeptAttachmentsAfterPlainAck`;
+browser `TestBrowserHistoryPages` (2 bodies for two newest pages, none for
+an older one before a request, one after; keep and release acks sent).
+Limits: an older Hub ignores keep, so its cleanup can still remove a waiting
+page (then unavailable); a lost reader never revoked keeps its pages on the
+Hub inside the quota; the browser check uses a synthetic relay (the Hub
+side is the Go test above).
 
 ## Browser history catch-up, December 17, 2026
 

@@ -306,8 +306,11 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
     ops.checks=checks;
     // A page part (Go admitHistoryArchive) is catalogued and acknowledged at
     // once: its ciphertext stays on the Hub until this device scrolls back,
-    // and the source's window is not held hostage to unread pages.
+    // and the source's window is not held hostage to unread pages. The ack
+    // asks the Hub to keep it past delivery (Go pageAttachments), or releases
+    // a page already imported, unavailable or deleted past here.
     ops.archivePending=!page&&!prior?.retained;
+    if(page)ops.archiveAttachments=prior&&(prior.state==='done'||prior.state==='gone'||prior.released||(e.deletedAt?.get(page.conv)||0)>=page.last)?'release':'keep';
     ops.archive=true;
     return ops;
   }
@@ -362,17 +365,24 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
   function pageWanted(job,newest){
     if(!job.conv)return true;
     if((e.deletedAt?.get(job.conv)||0)>=job.last)return false;
-    if(job.requested||job.index>0)return true; // kept ciphertext alone is not a start (keepPages)
+    if(job.requested||job.index>0)return true; // ciphertext kept here by an earlier build alone is not a start
     return !(newest.get(job.conv)>=job.last);
   }
   const ended=(newest,j)=>{if(j?.conv&&(j.state==='done'||j.state==='gone'))newest.set(j.conv,Math.max(newest.get(j.conv)??-Infinity,j.last));};
-  // Go dropKeptPages: kept page ciphertext that will never be imported (its
-  // chat was deleted past it, or the page ended unavailable) is removed.
+  // Go dropKeptPages: page ciphertext an earlier build kept here ahead of a
+  // request that will never be imported (its chat was deleted past it, or
+  // the page ended unavailable) is removed. A page deleted past here is
+  // released on the Hub once (Go historyPageKeepSchema).
   async function dropKept(){
     for(const job of await e.store.prefix('kv',incoming)){
-      if(!job.conv||!job.retained||job.state==='done')continue;
-      if(job.state!=='gone'&&(e.deletedAt?.get(job.conv)||0)<job.last)continue;
-      try{await e.store.write([{s:'kv',k:incoming+job.id,v:{...job,retained:false}},{s:'files',k:'archive/'+job.id,v:undefined}],[{s:'kv',k:incoming+job.id,v:job}]);}
+      if(!job.conv||job.state==='done')continue;
+      const release=!job.released&&job.state!=='gone'&&(e.deletedAt?.get(job.conv)||0)>=job.last;
+      if(!release&&!job.retained)continue;
+      if(!release&&job.state!=='gone'&&(e.deletedAt?.get(job.conv)||0)<job.last)continue;
+      try{
+        await e.store.write([{s:'kv',k:incoming+job.id,v:{...job,retained:false,...(release?{released:true}:{})}},{s:'files',k:'archive/'+job.id,v:undefined},...(release?[releaseOp(job)]:[])],[{s:'kv',k:incoming+job.id,v:job}]);
+        if(release)e.flushReceipts().catch(()=>{});
+      }
       catch(error){if(!(error instanceof StoreConflict))throw error;}
     }
   }
@@ -402,7 +412,8 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
             // the chat shows "unavailable" instead of retrying forever.
             if(job.conv&&error?.status===404){
               const current=await e.store.get('kv',incoming+job.id);
-              if(current)await e.store.write([{s:'kv',k:incoming+job.id,v:{...current,state:'gone',requested:false,error:'gone'}}],[{s:'kv',k:incoming+job.id,v:current}]);
+              if(current)await e.store.write([{s:'kv',k:incoming+job.id,v:{...current,state:'gone',requested:false,error:'gone'}},releaseOp(current)],[{s:'kv',k:incoming+job.id,v:current}]);
+              e.flushReceipts().catch(()=>{});
               e.changed(true);
               continue;
             }
@@ -453,7 +464,8 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
         // (removed, revoked or re-keyed) can never be admitted: unavailable.
         const own=current?.conv&&await e.store.get('kv','person');
         if(own&&!own.devices?.some(d=>d.address===current.from&&d.fingerprint===current.from_key)){
-          await e.store.write([{s:'kv',k:incoming+job.id,v:{...current,state:'gone',requested:false,error:'gone'}}]);
+          await e.store.write([{s:'kv',k:incoming+job.id,v:{...current,state:'gone',requested:false,error:'gone'}},releaseOp(current)]);
+          e.flushReceipts().catch(()=>{});
           e.changed(true);
           continue;
         }
@@ -468,49 +480,10 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
         if(job?.index>startIndex&&!e.closing)e.retryHeld().catch(()=>{});
       }
     }
-    await keepPages();
   }
-  // Go archivePageToKeep: a page's descriptor is acknowledged when catalogued
-  // (the relay's sync window cannot wait for a reader to scroll), so to the
-  // relay it is delivered and `hub cleanup --delivered-older-than` may remove
-  // its ciphertext. Once nothing waits to be imported, each waiting page's
-  // ciphertext is fetched and kept here, still encrypted, so the page
-  // survives that cleanup and its source's absence; its import still waits.
-  async function keepPages(){
-    const waiting=(await e.store.prefix('kv',incoming)).filter(j=>j.conv&&!j.retained&&j.state!=='done'&&j.state!=='gone'&&!j.error&&(e.deletedAt?.get(j.conv)||0)<j.last).sort((a,b)=>b.last-a.last||a.id.localeCompare(b.id));
-    for(const job of waiting){
-      if(e.closing||!e.connected)return;
-      try{
-        const checks=[];
-        await authority(job.manifest,job.from,job.from_key,checks);
-        let ct;
-        try{ct=await e.getBytes('/v1/blobs/'+job.attachment.blob.id+'/data',job.attachment.blob.size);}
-        catch(error){
-          if(error?.status===404){
-            const current=await e.store.get('kv',incoming+job.id);
-            if(current)await e.store.write([{s:'kv',k:incoming+job.id,v:{...current,state:'gone',requested:false,error:'gone'}}],[{s:'kv',k:incoming+job.id,v:current}]);
-            e.changed(true);
-            continue;
-          }
-          throw error;
-        }
-        await parseArchivePart(await wire.decryptFile(ct,job.attachment,e.keys),job.manifest.count); // keep only a page this device can read
-        await authority(job.manifest,job.from,job.from_key,checks);
-        const current=await e.groupRead(checks,'kv',incoming+job.id);
-        if(!current||current.retained||current.state==='done'||current.state==='gone')continue;
-        await e.store.write([{s:'files',k:'archive/'+job.id,v:{ct}},{s:'kv',k:incoming+job.id,v:{...current,retained:true}}],checks);
-      }catch(error){
-        if(error instanceof StoreConflict)continue;
-        // Left for a later pass (the next wake); a request still fetches it.
-        const own=await e.store.get('kv','person');
-        if(!own?.devices?.some(d=>d.address===job.from&&d.fingerprint===job.from_key)){
-          const current=await e.store.get('kv',incoming+job.id);
-          if(current)await e.store.write([{s:'kv',k:incoming+job.id,v:{...current,state:'gone',requested:false,error:'gone'}}]);
-          e.changed(true);
-        }
-      }
-    }
-  }
+  // releaseOp: the delivered ack that releases page job's ciphertext on the
+  // Hub (Go pageAttachments): written with the change that ends its wait.
+  const releaseOp=job=>({s:'receipts',k:job.id,v:{id:job.id,state:'delivered',attachments:'release'}});
   async function importEntry(job,entry){
     const data=JSON.stringify(entry.envelope),env=wire.parseEnvelope(data),checks=[];
     await authority(job.manifest,job.from,job.from_key,checks);

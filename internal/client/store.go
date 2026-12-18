@@ -331,7 +331,7 @@ CREATE TABLE reported(
 CREATE INDEX outbox_conv_lid ON outbox(conv, lid);
 `, historyReceiptSchema, deviceHistorySchema, proposalChoiceSchema, receiptGenerationSchema, requestFollowupSchema, answeredConversationStatusSchema, modelReportSchema, heldCopySchema, retainedConversationStatusSchema, heldLogicalSchema, waitingConversationStatusSchema, topicMarkSyncSchema, skippedCopySchema, historyArchiveSchema, `
 ALTER TABLE quarantine ADD COLUMN relay_ingress INTEGER NOT NULL DEFAULT 0;
-`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema, carrierStateSchema, chatDeliveryEditSchema, followupAdmissionSchema, queuedReplyParentSchema, queuedNewTopicSchema, erasedLookupSchema, localDetailSchema, idleLookupSchema, archiveCoverSchema, topicResourcesSchema, idleLookupV2Schema, revisionFilesSchema, groupEditReadersSchema, historyPagesSchema}
+`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema, carrierStateSchema, chatDeliveryEditSchema, followupAdmissionSchema, queuedReplyParentSchema, queuedNewTopicSchema, erasedLookupSchema, localDetailSchema, idleLookupSchema, archiveCoverSchema, topicResourcesSchema, idleLookupV2Schema, revisionFilesSchema, groupEditReadersSchema, historyPagesSchema, historyPageKeepSchema}
 
 // unsentReceipts runs on every wake. Without these it read all three tables
 // whole (about 96 ms on 200k rows, 0.02 ms with them).
@@ -1223,11 +1223,12 @@ func (s *store) promote(in envelope.Inner, verifiedBy string) error {
 type receipt struct {
 	id, state, table string
 	generation       int64
+	attachments      string // protocol.AckKeep or AckRelease for an on-demand page (pageAttachments), else ""
 }
 
 // unsentReceipts lists dispositions not yet acknowledged to the Hub.
 func (s *store) unsentReceipts() ([]receipt, error) {
-	rows, err := s.db.Query(`SELECT id, ?, 'inbox', receipt_gen FROM inbox WHERE acked = 0 AND id NOT IN (SELECT id FROM history_archive_children) UNION ALL SELECT id, ?, 'quarantine', receipt_gen FROM quarantine WHERE acked = 0 AND id NOT IN (SELECT id FROM history_archive_children) UNION ALL SELECT id, ?, 'history_receipts', receipt_gen FROM history_receipts WHERE acked = 0 AND id NOT IN (SELECT id FROM history_archive_children)`,
+	rows, err := s.db.Query(`SELECT id, ?, 'inbox', receipt_gen, '' FROM inbox WHERE acked = 0 AND id NOT IN (SELECT id FROM history_archive_children) UNION ALL SELECT id, ?, 'quarantine', receipt_gen, '' FROM quarantine WHERE acked = 0 AND id NOT IN (SELECT id FROM history_archive_children) UNION ALL SELECT r.id, ?, 'history_receipts', r.receipt_gen, `+pageAttachments+` FROM history_receipts r WHERE r.acked = 0 AND r.id NOT IN (SELECT id FROM history_archive_children)`,
 		protocol.StateDelivered, protocol.StateQuarantined, protocol.StateDelivered)
 	if err != nil {
 		return nil, err
@@ -1236,7 +1237,7 @@ func (s *store) unsentReceipts() ([]receipt, error) {
 	var out []receipt
 	for rows.Next() {
 		var r receipt
-		if err := rows.Scan(&r.id, &r.state, &r.table, &r.generation); err != nil {
+		if err := rows.Scan(&r.id, &r.state, &r.table, &r.generation, &r.attachments); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

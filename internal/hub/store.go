@@ -147,7 +147,7 @@ CREATE TABLE realm(
   CHECK ((initialized = 0 AND realm_id IS NULL) OR
          (initialized = 1 AND realm_id IS NOT NULL)));
 INSERT INTO realm(id, initialized) VALUES(1, 0);
-`, TeamSchema, driveStorageSchema, GroupHubSchema, agentCatalogSchema, receiptSchema, workspaceSchema, deviceAdminSchema, inviteHintsSchema, googleSchema, deviceAdminNoticeSchema, updateSchema, messageLaneSchema, revokedCustodyRepairSchema, groupInvitationFenceSchema, attachmentDriveSchema, storageQuotaSchema, groupAdminRequestSchema, attachmentAlertSchema}
+`, TeamSchema, driveStorageSchema, GroupHubSchema, agentCatalogSchema, receiptSchema, workspaceSchema, deviceAdminSchema, inviteHintsSchema, googleSchema, deviceAdminNoticeSchema, updateSchema, messageLaneSchema, revokedCustodyRepairSchema, groupInvitationFenceSchema, attachmentDriveSchema, storageQuotaSchema, groupAdminRequestSchema, attachmentAlertSchema, keptAttachmentsSchema}
 
 const messageLaneSchema = `
 ALTER TABLE messages ADD COLUMN lane TEXT NOT NULL DEFAULT 'live' CHECK (lane IN ('live','sync'));
@@ -726,7 +726,9 @@ func (s *store) messageState(id, requester string) (sender, recipient, state str
 // setDisposition records the recipient's receipt. custody may become
 // delivered or quarantined, quarantined may become delivered, and delivered
 // is final, so repeated or reordered acks cannot downgrade a message.
-func (s *store) setDisposition(id, recipient, state string) (current, sender string, changed bool, err error) {
+// A delivered ack may also keep or release the message's attachments
+// (keepAttachments), in the same transaction.
+func (s *store) setDisposition(id, recipient, state string, attachments ...string) (current, sender string, changed bool, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return
@@ -760,6 +762,11 @@ func (s *store) setDisposition(id, recipient, state string) (current, sender str
 	if changed {
 		_, err = tx.Exec(`INSERT INTO receipts(sender,id,state,seq) SELECT ?,?,?,coalesce(max(seq),0)+1 FROM receipts WHERE sender=?`, sender, id, current, sender)
 		if err != nil {
+			return
+		}
+	}
+	if len(attachments) == 1 && attachments[0] != "" && state == protocol.StateDelivered {
+		if err = keepAttachments(tx, id, recipient, attachments[0]); err != nil {
 			return
 		}
 	}

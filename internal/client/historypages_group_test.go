@@ -181,6 +181,51 @@ func TestHistoryPagesGroupBeforeProofs(t *testing.T) {
 	}
 }
 
+// TestHistoryPagesGroupProofsWakeHeldTurns: with the reader's daemon running,
+// group turns of a page imported before their proofs appear once the eager
+// part with the proofs is imported: that import wakes the held-turn retry
+// (convRetry) by itself, with no request or manual retry.
+func TestHistoryPagesGroupProofsWakeHeldTurns(t *testing.T) {
+	const rows, per = 10, 4
+	a, phone, conv, descriptors := groupPagesFixture(t, rows, per)
+	var pages, eager []envelope.Envelope
+	for _, env := range descriptors {
+		if _, ok := pageOf(t, a, phone, env); ok {
+			pages = append(pages, env)
+		} else {
+			eager = append(eager, env)
+		}
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, env := range pages {
+		if err := phone.storeReceived(tctx(t), env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drainPages(t, phone)
+	for i := 0; i < len(pages); i++ {
+		if _, err := phone.RequestOlderHistory(conv); err != nil {
+			t.Fatal(err)
+		}
+		drainPages(t, phone)
+	}
+	var held int
+	if err := phone.store.db.QueryRow(`SELECT count(*) FROM quarantine`).Scan(&held); err != nil || held == 0 || len(groupShown(t, phone, conv)) != 0 {
+		t.Fatalf("before proofs: %d held, %d shown: %v", held, len(groupShown(t, phone, conv)), err)
+	}
+	runAgent(t, phone) // its start-up retry finds no proofs yet
+	for _, env := range eager {
+		if err := phone.storeReceived(tctx(t), env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventually(t, "held group turns shown once their proofs are imported", func() bool {
+		return len(groupShown(t, phone, conv)) == rows
+	})
+}
+
 // TestHistoryPagesGroupKeyChangeRecovery: while the source device's key is in
 // question (a different key offered, not yet decided) a kept group page is
 // not imported and does not end: asking says failed. Once the person keeps

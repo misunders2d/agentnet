@@ -15,7 +15,9 @@
 //     pictures.
 //   - groups.go, group*.go, teams.go: groups and teams.
 //   - blobs.go, storage*.go, attachmentdrive*.go, drivestorage.go:
-//     ciphertext storage, quotas and Google Drive attachment storage.
+//     ciphertext storage, quotas and Google Drive attachment storage;
+//     keptattachments.go: history pages a reader asked the Hub to keep
+//     past delivery until it releases them.
 //   - release.go, update.go: the admin's release recommendation and the
 //     latest-only policy that suspends outdated devices after grace (HTTP
 //     426 update_required).

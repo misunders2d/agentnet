@@ -23,19 +23,42 @@ parts, packed first; a page's group turns are admitted against them, held
 or chat instead of ending there, so carriers staged between turns do not cut
 a chat into short pages. Custody: because the descriptor is acknowledged at
 catalog time (the relay's sync window of 8 cannot wait for a reader to
-scroll), the relay counts the page delivered and `hub cleanup
---delivered-older-than` (default 720h) may remove its ciphertext; the source
-never learns and nothing would restage it. So a reader now keeps each
-waiting page's ciphertext, still encrypted and not imported, once nothing
-waits to be imported; import still waits for the chat. Kept ciphertext
-is removed when the chat is deleted past the page or the page ends
-unavailable, and fetched again if lost from the device. Limit: a page the
-relay removed before the reader kept it (reader offline past the cleanup
-age) still ends unavailable with no restaging; a reversible alternative is
-a reader-to-source restage request over own-device sync (new message
-kind), or relay cleanup sparing never-fetched replica attachments (relay
-schema). Source progress still says "on server" for catalogued pages: the
-source cannot tell kept from imported.
+scroll), the relay counts the page delivered, and `hub cleanup
+--delivered-older-than` (default 720h) could remove its ciphertext while
+source and reader are offline.
+
+Follow-up (2026-12-19, supersedes the reader-side keep of the same day):
+the Hub keeps a waiting page instead. The interim reader fetched and kept
+every waiting page's ciphertext once idle (~645 KB for 400 tiny rows) and
+still lost pages cleaned up while it was offline; that prefetch is removed
+on Go and browser readers. Now the reader's descriptor ack carries a signed
+query parameter, `POST /v1/messages/{id}/ack?attachments=keep`; the Hub
+marks that message's own attachments kept (new `blobs.kept`: 0 ordinary,
+1 kept, 2 released) only for a sync-lane copy whose sender and recipient
+are current devices of the same person, addressed by the blob ids in the
+stored envelope (no scan), owner = sender, recipient = caller. The ack
+stays final and still clears streaming custody. Cleanup spares kept blobs
+while their recipient is unrevoked; the existing quota counts them. The
+reader sends `?attachments=release` once the page is imported, ends
+unavailable, or its chat is deleted past it (Go: triggers on
+`history_archive_jobs.done` and `conv_deleted_at` reset the receipt in the
+same transaction; the keep/release value is derived from the catalog when
+sent; browser: a receipt row written with the change). A fetch never
+releases. Released is final, so a late, repeated or replayed keep cannot
+pin storage again; another device's ack touches nothing (404). Chat ids,
+text and page ranges stay inside the encrypted descriptor.
+
+Compatibility: an older Hub ignores the parameter (its strict JSON body is
+unchanged), so it behaves as before: cleanup can remove a waiting page,
+which then ends unavailable. An older reader sends plain acks: no keep, as
+before. Pages an interim build catalogued are acknowledged once more with
+keep after upgrade (cheap; no body fetched); pages it already kept on the
+device still import from that copy. Rolling the Hub binary back needs a
+backup from before the upgrade: the schema step is refused by older Hubs.
+Remaining limit: a lost reader that is never revoked or removed keeps its
+waiting pages on the Hub indefinitely, inside the quota; removing or
+revoking that device releases them at the next cleanup. Source progress
+still says "on server" for catalogued pages.
 
 ## 2026-12-11 — trust the live push stream's member list for send currency
 
