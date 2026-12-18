@@ -57,7 +57,10 @@ func (m *Maintenance) Close() error {
 // Usage is attachment storage by kind; sizes are ciphertext bytes.
 type Usage struct {
 	Undelivered, Delivered, Unattached, Uploading Amount
-	Quota                                         int64 `json:"-"`
+	// Kept: delivered attachments their recipient asked the Hub to keep
+	// until it fetches them (keptattachments.go); Cleanup spares them.
+	Kept  Amount `json:"kept"`
+	Quota int64  `json:"-"`
 }
 
 // Amount is a count of files and their total size.
@@ -84,7 +87,8 @@ func (m *Maintenance) Usage() (Usage, error) {
 		args  []any
 	}{
 		{&u.Undelivered, `b.state = ? AND m.state = ?`, []any{protocol.BlobStored, protocol.StateCustody}},
-		{&u.Delivered, `b.state = ? AND m.state IN (?, ?, ?)`, []any{protocol.BlobStored, protocol.StateDelivered, protocol.StateQuarantined, protocol.StateExpired}},
+		{&u.Delivered, `b.state = ? AND m.state IN (?, ?, ?) AND NOT ` + keptForReader, []any{protocol.BlobStored, protocol.StateDelivered, protocol.StateQuarantined, protocol.StateExpired}},
+		{&u.Kept, `b.state = ? AND m.state IN (?, ?, ?) AND ` + keptForReader, []any{protocol.BlobStored, protocol.StateDelivered, protocol.StateQuarantined, protocol.StateExpired}},
 		{&u.Unattached, `b.state = ? AND b.message_id IS NULL`, []any{protocol.BlobStored}},
 		{&u.Uploading, `b.state != ?`, []any{protocol.BlobStored}},
 	}
@@ -97,14 +101,15 @@ func (m *Maintenance) Usage() (Usage, error) {
 }
 
 // Cleanup removes attachments of messages delivered (or expired) more than
-// delivered ago, completed uploads never attached to a message after
+// delivered ago, except those still kept for a current recipient
+// (keptForReader), completed uploads never attached to a message after
 // unattached, and idle unfinished uploads after uploadTTL. Files are removed
 // before their rows, so an interrupted cleanup leaves only counted rows to
 // retry. It returns what was removed.
 func (m *Maintenance) Cleanup(delivered, unattached, uploadTTL time.Duration) (Amount, error) {
 	now := time.Now()
 	rows, err := m.store.db.Query(`SELECT b.id, b.size FROM blobs b LEFT JOIN messages m ON m.id = b.message_id
-		WHERE (b.state = ? AND m.state IN (?, ?, ?) AND coalesce(m.delivered_at, m.created_at) < ?)
+		WHERE (b.state = ? AND m.state IN (?, ?, ?) AND coalesce(m.delivered_at, m.created_at) < ? AND NOT `+keptForReader+`)
 		   OR (b.state = ? AND b.message_id IS NULL AND b.updated_at < ?)
 		   OR (b.state != ? AND b.updated_at < ?)`,
 		protocol.BlobStored, protocol.StateDelivered, protocol.StateQuarantined, protocol.StateExpired, now.Add(-delivered).Unix(),
@@ -156,6 +161,11 @@ func (m *Maintenance) Cleanup(delivered, unattached, uploadTTL time.Duration) (A
 	}
 	return removed, nil
 }
+
+// keptForReader: blob b is kept for its recipient (keptattachments.go), which
+// is still an enrolled, unrevoked device. A revoked or removed reader (its
+// custody expires, deviceexpiry) or a deleted person releases its keep.
+const keptForReader = `(b.kept = 1 AND EXISTS(SELECT 1 FROM agents r WHERE r.address = b.recipient AND r.revoked_at IS NULL))`
 
 // backupSkip lists files that are not part of a backup.
 func backupSkip(name string) bool {

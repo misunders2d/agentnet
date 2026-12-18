@@ -353,7 +353,12 @@ func (h *Hub) handleAck(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "", "ack state must be delivered or quarantined")
 		return
 	}
-	state, sender, changed, err := h.store.setDisposition(r.PathValue("id"), caller, req.State)
+	attachments, err := ackAttachments(r.URL.RawQuery) // signed with the path
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "", err.Error())
+		return
+	}
+	state, sender, changed, err := h.store.setDisposition(r.PathValue("id"), caller, req.State, attachments)
 	if errors.Is(err, errRevoked) {
 		writeError(w, http.StatusForbidden, protocol.CodeRevoked, err.Error())
 		return

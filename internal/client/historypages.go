@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
 // On-demand history pages (MEL-646). A linked device that reads hp1 receives
@@ -15,6 +17,32 @@ import (
 // when the chat view needs one (td/telegram/MessagesManager.cpp
 // get_history_impl; Telegram Desktop HistoryWidget::preloadHistoryIfNeeded).
 // The source may be offline: the Hub serves the page to its exact recipient.
+
+// pageAttachments: what a page descriptor's delivered ack (r: its
+// history_receipts row) says about the page's ciphertext on the Hub. Waiting
+// to be read, the Hub keeps it past delivery (protocol.AckKeep), so `hub
+// cleanup` cannot remove it while this device or the source is offline;
+// once imported, ended unavailable or deleted past, this device releases it
+// (protocol.AckRelease). Derived from the catalog at send time, so a receipt
+// reset (historyPageKeepSchema's triggers, resendReceipt) sends the current
+// one; a fetch alone never releases. Not a page: an ordinary ack.
+const pageAttachments = `coalesce((SELECT CASE WHEN j.done=0 AND NOT ` + historyPageDeleted + ` THEN '` + protocol.AckKeep + `' ELSE '` + protocol.AckRelease + `' END FROM history_archive_jobs j WHERE j.id=r.id AND j.conv<>''),'')`
+
+// historyPageKeepSchema queues a page's release with the change that ends its
+// wait, in that change's transaction: its import finishing or the page
+// ending unavailable (done), or its chat deleted past it. Pages an earlier
+// build catalogued with a plain ack are acknowledged once more, now with
+// keep; their ciphertext is not fetched ahead of a request.
+const historyPageKeepSchema = `CREATE TRIGGER history_pages_release_ended AFTER UPDATE OF done ON history_archive_jobs WHEN NEW.conv<>'' AND NEW.done=1 AND OLD.done=0 BEGIN
+ UPDATE history_receipts SET acked=0 WHERE id=NEW.id;
+END;
+CREATE TRIGGER history_pages_release_deleted AFTER INSERT ON conv_deleted_at BEGIN
+ UPDATE history_receipts SET acked=0 WHERE id IN (SELECT id FROM history_archive_jobs WHERE conv=NEW.conv AND done=0 AND last_ts<=NEW.at);
+END;
+CREATE TRIGGER history_pages_release_deleted_more AFTER UPDATE OF at ON conv_deleted_at WHEN NEW.at>OLD.at BEGIN
+ UPDATE history_receipts SET acked=0 WHERE id IN (SELECT id FROM history_archive_jobs WHERE conv=NEW.conv AND done=0 AND last_ts>OLD.at AND last_ts<=NEW.at);
+END;
+UPDATE history_receipts SET acked=0 WHERE acked=1 AND id IN (SELECT id FROM history_archive_jobs WHERE conv<>'' AND done=0);`
 
 // Older-history states a chat view shows above its oldest message.
 const (

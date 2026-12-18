@@ -100,6 +100,7 @@ func TestHistoryPagesGroupSourceOffline(t *testing.T) {
 		}
 	}
 	drainPages(t, phone)
+	pagesWaitKept(t, phone, conv)
 	first := groupShown(t, phone, conv)
 	if len(first) == 0 || len(first) > per || first[len(first)-1] != fmt.Sprintf("grp-%03d", rows-1) {
 		t.Fatalf("eager import showed %v; want only the newest page", first)
@@ -178,6 +179,60 @@ func TestHistoryPagesGroupBeforeProofs(t *testing.T) {
 	}
 	if got := groupShown(t, phone, conv); len(got) != rows {
 		t.Fatalf("after proofs %d of %d group turns shown: %v", len(got), rows, got)
+	}
+}
+
+// TestHistoryPagesGroupProofsWakeHeldTurns: group turns of a page imported
+// before their proofs appear once the eager part with the proofs is
+// imported: that import itself makes the held-turn retry due (convRetry), and
+// the daemon's ordinary upkeep pass (convSync, run on its next kick) shows
+// them; no request and no manual retry. (A running daemon would also pull
+// this fixture's unrelated live copies from the Hub.)
+func TestHistoryPagesGroupProofsWakeHeldTurns(t *testing.T) {
+	const rows, per = 10, 4
+	a, phone, conv, descriptors := groupPagesFixture(t, rows, per)
+	var pages, eager []envelope.Envelope
+	for _, env := range descriptors {
+		if _, ok := pageOf(t, a, phone, env); ok {
+			pages = append(pages, env)
+		} else {
+			eager = append(eager, env)
+		}
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, env := range pages {
+		if err := phone.storeReceived(tctx(t), env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drainPages(t, phone)
+	for i := 0; i < len(pages); i++ {
+		if _, err := phone.RequestOlderHistory(conv); err != nil {
+			t.Fatal(err)
+		}
+		drainPages(t, phone)
+	}
+	var held int
+	if err := phone.store.db.QueryRow(`SELECT count(*) FROM quarantine`).Scan(&held); err != nil || held == 0 || len(groupShown(t, phone, conv)) != 0 {
+		t.Fatalf("before proofs: %d held, %d shown: %v", held, len(groupShown(t, phone, conv)), err)
+	}
+	phone.convWork.take() // nothing due before the proofs arrive
+	for _, env := range eager {
+		if err := phone.storeReceived(tctx(t), env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drainPages(t, phone)
+	if phone.convWork.bits.Load()&convRetry == 0 {
+		t.Fatalf("importing the proofs left no held-turn retry due: %#x", phone.convWork.bits.Load())
+	}
+	for i := 0; i < 8 && phone.convWork.bits.Load() != 0; i++ {
+		phone.convSync(tctx(t))
+	}
+	if got := groupShown(t, phone, conv); len(got) != rows {
+		t.Fatalf("after the upkeep pass %d of %d group turns shown: %v", len(got), rows, got)
 	}
 }
 
@@ -458,6 +513,7 @@ func TestHistoryPagesGroupTopic(t *testing.T) {
 		}
 	}
 	drainPages(t, phone)
+	pagesWaitKept(t, phone, conv)
 	for i := 0; i < rows; i++ {
 		if older, err := phone.OlderHistory(conv); err != nil || older.State != OlderHistoryAvailable {
 			break

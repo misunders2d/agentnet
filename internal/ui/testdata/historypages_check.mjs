@@ -2,7 +2,7 @@
 const assert={ok:(x,m)=>{if(!x)throw Error(m)}};
 import {Engine,memoryStore,openIDB} from '../static/engine.mjs';
 import * as wire from '../static/wire.mjs';
-const browser=false,fetched=[];
+const browser=false,fetched=[],acks=[];
 let checks=0;const check=(x,m)=>{assert.ok(x,m);checks++;};
 const blobs=new Map(),pubs=new Map(),chains=new Map(),profiles=new Map(),engines=[];
 const json=(v,status=200)=>new Response(v==null?null:JSON.stringify(v),{status});
@@ -18,7 +18,12 @@ const fetch=async(url,o={})=>{
  if(/^\/v1\/agents\/[^/]+\/[^/]+$/.test(p))return json({public:JSON.parse(wire.marshalPublic(pubs.get(p.slice(11))))});
  if(p==='/v1/messages')return json({state:'custody'});
  if(p.endsWith('/wait'))return json({state:'custody'});
- if(p.endsWith('/ack'))return json(null,204);
+ if(p.endsWith('/ack')){
+  // As the Hub's ackAttachments: only attachments=keep|release, once, alone.
+  const keys=[...u.searchParams.keys()],v=u.searchParams.getAll('attachments');
+  if(keys.length&&(keys.length!==1||v.length!==1||!['keep','release'].includes(v[0])))return json({error:'attachments must be keep or release, once'},400);
+  acks.push(p.split('/')[3]+':'+(v[0]||''));return json(null,204);
+ }
  throw Error('Unexpected synthetic route '+p);
 };
 const archiveCaps=[wire.CapEnv2,wire.CapPerson,wire.CapRootSync,wire.CapReadSync,wire.CapRoom,wire.CapOwnSyncV2,wire.CapOwnSyncV3,wire.CapControl,wire.CapHistoryArchive];
@@ -50,14 +55,17 @@ async function sibling(owner,address){
 // The browser catalogs and acknowledges a page at once, fetches only the
 // newest page of a chat with nothing to show, fetches one older page per
 // request, never fetches a deleted chat's pages, and shows a page the Hub no
-// longer holds as unavailable. Synthetic relay; real seals and ciphertext.
+// longer holds as unavailable. Its acks ask the relay to keep a waiting
+// page (?attachments=keep) and release it once imported, unavailable or
+// deleted past; nothing is fetched ahead of a request. Synthetic relay; real
+// seals and ciphertext.
 const desk=await person('pages/desk'),phone=await sibling(desk,'pages/phone'),peer=await person('pages-peer/desk');
 for(const e of [desk,phone])await e.store.write([{s:'persons',k:peer.me.person,v:{...peer.me,state:'pinned'}},{s:'pins',k:peer.address,v:{address:peer.address,json:wire.marshalPublic(peer.pub),fingerprint:peer.fp,pending:null}}]);
 const ops=[];
 for(let j=0;j<3;j++){const id=wire.newID(),m={id,from:desk.address,to:peer.address,ts:j+1,kind:'message',body:'paged '+j,attachments:[]};ops.push({s:'outbox',k:id,v:{...m,v:1,at:(j+1)*1000,fp:peer.fp,envelope:await wire.seal(m,desk.keys,peer.pub),state:'delivered'}});}
 await desk.store.write(ops);
 desk.connected=true;
-const settle=async e=>{for(let i=0;i<64;i++){const active=[e.historyRun,e.archiveRun,e.importRun,e.outboxPass,e.syncOutboxPass].filter(Boolean);if(!active.length)return;await Promise.all(active);}throw Error('workers did not settle');};
+const settle=async e=>{for(let i=0;i<64;i++){const active=[e.historyRun,e.archiveRun,e.importRun,e.outboxPass,e.syncOutboxPass,e.receiptsRun].filter(Boolean);if(!active.length)return;await Promise.all(active);}throw Error('workers did not settle');};
 for(let i=0;i<8;i++){await desk.runHistory();await settle(desk);}
 const part=(await desk.store.outboxSub(wire.SubHistoryArchive)).find(r=>r.state==='custody');
 check(part,'source uploaded one part to reuse as page ciphertext');
@@ -69,53 +77,58 @@ const descriptor=async(conv,first,last,attachment=opened.attachments[0])=>{
 };
 const job=id=>phone.store.get('kv','history-archive/in/'+id);
 const receipt=id=>phone.store.get('receipts',id);
+const acked=(id,what)=>acks.includes(id+':'+what);
 phone.connected=true;
-const step=async()=>{await phone.archives().wake();await settle(phone);};
+const step=async()=>{await phone.archives().wake();await settle(phone);await phone.flushReceipts();}; // receipts go with the next receive batch
 // Pages normally arrive newest first, but a held descriptor can be admitted
 // after an older one: the newest page by range still comes eagerly.
 const mid=await descriptor('chat-a',2,2),newest=await descriptor('chat-a',3,3),oldest=await descriptor('chat-a',1,1);
 await phone.admit(mid.data,wire.parseEnvelope(mid.data));
-check((await receipt(mid.id))?.state==='delivered'&&!(await job(mid.id)).retained,'a page is acknowledged at admission, before its ciphertext is fetched');
+check((await receipt(mid.id))?.state==='delivered'&&(await receipt(mid.id))?.attachments==='keep'&&!(await job(mid.id)).retained,'a page is acknowledged at admission with keep, before its ciphertext is fetched');
 check((await job(mid.id)).conv==='chat-a'&&(await job(mid.id)).last===2,'page catalogued with its chat and range');
 await step();
 check(fetched.length===1&&(await job(mid.id)).state==='done','the only page of an empty chat comes eagerly');
+check(acked(mid.id,'keep')&&acked(mid.id,'release'),'its keep went to the relay, then its release once imported');
 await phone.admit(newest.data,wire.parseEnvelope(newest.data));await step();
 check(fetched.length===2&&(await job(newest.id)).state==='done','a newer page admitted later still comes eagerly');
-await phone.admit(oldest.data,wire.parseEnvelope(oldest.data));await step();
-// Its ciphertext is kept here at once (still encrypted), so the relay's
-// cleanup of delivered attachments cannot strand it; its import still waits.
-check(fetched.length===3&&(await job(oldest.id)).state!=='done'&&(await job(oldest.id)).retained===true,'an older page is kept, not imported');
+await phone.admit(oldest.data,wire.parseEnvelope(oldest.data));await step();await step();
+// The relay keeps its ciphertext for this device (keep ack); nothing is
+// fetched before the reader scrolls there.
+check(fetched.length===2&&(await job(oldest.id)).state!=='done'&&!(await job(oldest.id)).retained&&acked(oldest.id,'keep')&&!acked(oldest.id,'release'),'an older page waits on the relay, kept, not fetched');
 check((await phone.olderHistoryField('chat-a')).history_older==='available','older history offered');
 const asked=await phone.requestOlderHistory('chat-a');
 check(asked.history_older==='loading'&&(await job(oldest.id)).requested===true,'request answers loading at once and marks the newest waiting page');
 await step();
-check(fetched.length===3&&(await job(oldest.id)).state==='done','one request imports exactly one page, from its kept ciphertext');
+check(fetched.length===3&&(await job(oldest.id)).state==='done'&&acked(oldest.id,'release'),'one request fetches and imports exactly one page, then releases it');
 check(!(await phone.olderHistoryField('chat-a')).history_older,'nothing older left');
 const older=await descriptor('chat-a',1,1);await phone.admit(older.data,wire.parseEnvelope(older.data));await step();
-check(fetched.length===4&&(await phone.olderHistoryField('chat-a')).history_older==='available'&&(await job(older.id)).state!=='done','a page no newer than one already in waits (kept)');
-// A chat deleted after its pages: nothing is offered or fetched.
-check(!!(await phone.store.get('files','archive/'+older.id)),'older page kept before the deletion');
+check(fetched.length===3&&(await phone.olderHistoryField('chat-a')).history_older==='available'&&(await job(older.id)).state!=='done','a page no newer than one already in waits on the relay');
+// A chat deleted after its pages: nothing is offered or fetched; the relay
+// is told to release the waiting page.
+// An earlier build kept this page's ciphertext here ahead of a request.
+await phone.store.write([{s:'files',k:'archive/'+older.id,v:{ct:blobs.get(opened.attachments[0].blob.id).bytes}},{s:'kv',k:'history-archive/in/'+older.id,v:{...await job(older.id),retained:true}}]);
 await phone.loadErased(); // as the engine's start does
 await phone.store.write([...phone.deletedAtOp('chat-a',10)]);await phone.loadErased(); // what a delete here or a synced one writes
 await settle(phone); // no explicit wake: the deletion itself sweeps kept pages
 check(!(await phone.store.get('files','archive/'+older.id))&&!(await job(older.id)).retained,'a deletion removes its kept page ciphertext at once');
+check((await job(older.id)).released===true&&acked(older.id,'release'),'a deletion releases its waiting page on the relay');
 check(!(await phone.olderHistoryField('chat-a')).history_older,'deleted chat offers no older history');
 await phone.requestOlderHistory('chat-a');await phone.archives().wake();await settle(phone);
-check(fetched.length===4&&!(await job(older.id)).requested,'deleted chat fetches nothing');
+check(fetched.length===3&&!(await job(older.id)).requested,'deleted chat fetches nothing');
 // A chat listed late (no messages yet): only its newest page comes eagerly.
 await phone.store.write([{s:'inbox',k:'live-late',v:{id:'live-late',conv:'chat-late',from:peer.address,to:phone.address,ts:99,kind:'message',body:'live first',state:'new'}}]); // a live message that came first does not hide recent history
 const lateNew=await descriptor('chat-late',2,3),lateOld=await descriptor('chat-late',1,1);
 // A Go source sends a chat's pages newest first (recent-first catch-up).
 for(const d of [lateNew,lateOld])await phone.admit(d.data,wire.parseEnvelope(d.data));
 await phone.archives().wake();await settle(phone);
-check(fetched.length===6&&(await job(lateNew.id)).state==='done'&&(await job(lateOld.id)).state!=='done'&&(await job(lateOld.id)).retained===true,'late-listed chat imports its newest page only, keeping the older one');
+check(fetched.length===4&&(await job(lateNew.id)).state==='done'&&(await job(lateOld.id)).state!=='done'&&!(await job(lateOld.id)).retained,'late-listed chat fetches and imports its newest page only; the older one waits on the relay');
 // The Hub no longer holds a page: unavailable, no retry loop.
 const gone=await descriptor('chat-gone',1,2,{...opened.attachments[0],blob:{...opened.attachments[0].blob,id:wire.newID()}});
 await phone.admit(gone.data,wire.parseEnvelope(gone.data));
 await phone.archives().wake();await settle(phone);
 const goneFetches=fetched.length;
 await phone.archives().wake();await settle(phone);
-check((await job(gone.id)).state==='gone'&&fetched.length===goneFetches,'a page gone from the Hub ends without retry');
+check((await job(gone.id)).state==='gone'&&fetched.length===goneFetches&&acked(gone.id,'release'),'a page gone from the Hub ends without retry and is released');
 check((await phone.olderHistoryField('chat-gone')).history_older==='unavailable','gone page shows unavailable');
 // A page whose writer has since left this person ends unavailable.
 const orphan=await descriptor('chat-orphan',1,2);
@@ -127,13 +140,14 @@ check((await job(orphan.id)).state==='gone'&&(await phone.olderHistoryField('cha
 await phone.archives().wake();await settle(phone);
 check(!(await phone.store.get('files','archive/'+orphan.id))&&!(await job(orphan.id)).retained,'an unavailable page keeps no ciphertext');
 await phone.store.write([{s:'kv',k:'person',v:ownRecord}]);
-// A kept page survives the relay's cleanup: once its ciphertext is gone from
-// the relay, asking still imports it from this device's kept copy.
+// A page an earlier build kept on this device imports from that copy, with
+// no fetch, even once the relay no longer holds it.
 const keptNew=await descriptor('chat-kept',2,2),keptOld=await descriptor('chat-kept',1,1);
 for(const d of [keptNew,keptOld])await phone.admit(d.data,wire.parseEnvelope(d.data));
 await phone.archives().wake();await settle(phone);
-check((await job(keptOld.id)).retained===true&&(await job(keptOld.id)).state!=='done','older page kept before cleanup');
 const keptBlob=blobs.get(opened.attachments[0].blob.id);
+await phone.store.write([{s:'files',k:'archive/'+keptOld.id,v:{ct:keptBlob.bytes}},{s:'kv',k:'history-archive/in/'+keptOld.id,v:{...await job(keptOld.id),retained:true}}]);
+check((await job(keptOld.id)).state!=='done','older page kept here by an earlier build, not imported');
 blobs.delete(opened.attachments[0].blob.id); // hub cleanup --delivered-older-than
 const keptFetches=fetched.length;
 await phone.requestOlderHistory('chat-kept');await phone.archives().wake();await settle(phone);
@@ -153,4 +167,16 @@ await phone.requestOlderHistory('chat-key');await phone.archives().wake();await 
 check((await job(keyOld.id)).state==='done','after the pinned key is kept the page imports');
 // An eager part (no page name) keeps the retained-before-ack contract.
 check(opened.attachments[0].name==='agentnet-history-v2.json.gz'&&wire.parseHistoryPageName(opened.attachments[0].name)===null,'legacy part name is not a page');
+// A waiting page an earlier build catalogued (plain ack, no keep marker) is
+// acknowledged once more with keep; its body is not fetched.
+const interimNew=await descriptor('chat-interim',2,2),interimOld=await descriptor('chat-interim',1,1);
+for(const d of [interimNew,interimOld])await phone.admit(d.data,wire.parseEnvelope(d.data));
+await step();
+const {keep:_,...interimJob}=await job(interimOld.id);
+await phone.store.write([{s:'kv',k:'history-archive/in/'+interimOld.id,v:interimJob}]);
+const interimFetches=fetched.length,interimAcks=acks.filter(a=>a===interimOld.id+':keep').length;
+await step();
+check((await job(interimOld.id)).keep===true&&acks.filter(a=>a===interimOld.id+':keep').length===interimAcks+1&&fetched.length===interimFetches,'an interim waiting page is acknowledged once more with keep, not fetched');
+await step();
+check(acks.filter(a=>a===interimOld.id+':keep').length===interimAcks+1,'that keep is sent once');
 console.log('history pages browser receiver checks',checks);

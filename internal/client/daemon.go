@@ -789,7 +789,11 @@ func (a *Agent) ackPage(ctx context.Context, page []receipt) ([]receipt, error) 
 		}
 		wg.Go(func() {
 			defer func() { <-lanes }()
-			err := a.hub.do(ctx, "POST", "/v1/messages/"+url.PathEscape(r.id)+"/ack", protocol.AckRequest{State: r.state}, nil)
+			path := "/v1/messages/" + url.PathEscape(r.id) + "/ack"
+			if r.attachments != "" { // an older Hub ignores it: an ordinary ack
+				path += "?" + protocol.AckAttachmentsQuery + "=" + r.attachments
+			}
+			err := a.hub.do(ctx, "POST", path, protocol.AckRequest{State: r.state}, nil)
 			var he *HubError
 			if errors.As(err, &he) && he.Status == 404 {
 				err = nil // the Hub no longer holds it; nothing to report

@@ -441,11 +441,14 @@ Maintenance commands need the Hub stopped (they share its lock and refuse
 to run beside it):
 
 ```sh
-agentnet hub storage --data DIR      # undelivered (kept) / delivered / never attached / unfinished
+agentnet hub storage --data DIR      # undelivered (kept) / kept for reader / delivered / never attached / unfinished
 agentnet hub cleanup --data DIR --delivered-older-than 720h --unattached-older-than 24h
 ```
 
-Cleanup never removes attachments of undelivered messages. Removing
+Cleanup never removes attachments of undelivered messages, nor older
+history pages a current device asked the Hub to keep until it reads or
+discards them (released when that device reads them, deletes the chat, or is
+removed or revoked). Removing
 delivered attachments means recipients who have not downloaded them yet can
 no longer do so; choose the age accordingly. Unfinished uploads are also
 removed automatically after `--upload-ttl`. On a laptop, with the daemon

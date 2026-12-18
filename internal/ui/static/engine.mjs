@@ -8645,7 +8645,7 @@ export class Engine {
       // The relay accepts quarantined -> delivered only after normal admission
       // has stored the message. Persist that upgrade with removal of the hold.
       if (fromHeld) ops.push({ s: "held", k: env.id, v: undefined });
-      if(!ops.archivePending&&!await this.store.get("kv","archive-child/"+env.id))ops.push({ s: "receipts", k: env.id, v: { id: env.id, state: "delivered" } });
+      if(!ops.archivePending&&!await this.store.get("kv","archive-child/"+env.id))ops.push({ s: "receipts", k: env.id, v: { id: env.id, state: "delivered", ...(ops.archiveAttachments ? { attachments: ops.archiveAttachments } : {}) } });
       // An own-device sync record stores no inbox row. Like a group carrier it
       // keeps that it was admitted past its receipt's flush: a relay's
       // re-delivery is receipted again, never applied again (client
@@ -8741,8 +8741,12 @@ export class Engine {
     const key="history-archive/in/"+job.id,current=await this.groupRead(verify,"kv",key);
     if(!current||current.index!==job.index)return;
     ops.push({s:"kv",k:"archive-child/"+env.id,v:{archive:job.id,from:job.from,from_key:job.from_key}},{s:"kv",k:key,v:{...current,index:job.index+1,state:job.index+1===job.manifest.count?"done":"importing",error:""}});
-    if(job.index+1===job.manifest.count)ops.push({s:"files",k:"archive/"+job.id,v:undefined});
+    const last=job.index+1===job.manifest.count;
+    if(last)ops.push({s:"files",k:"archive/"+job.id,v:undefined});
+    // An imported page releases its ciphertext on the relay (Go historyPageKeepSchema).
+    if(last&&job.conv)ops.push({s:"receipts",k:job.id,v:{id:job.id,state:"delivered",attachments:"release"}});
     await this.store.write(ops,verify);
+    if(last&&job.conv)this.flushReceipts().catch(()=>{});
     if(ops.some(o=>o.s==="erased"))await this.loadErased();
   }
 
@@ -9501,7 +9505,8 @@ export class Engine {
         while (!kept && next < rows.length) {
           const r = rows[next++];
           try {
-            await this.call("POST", "/v1/messages/" + r.id + "/ack", { state: r.state });
+            // A page's keep or release (historyarchive admit); an older relay ignores it.
+            await this.call("POST", "/v1/messages/" + r.id + "/ack" + (r.attachments ? "?attachments=" + r.attachments : ""), { state: r.state });
           } catch (e) {
             if (!(e instanceof HubError && e.status === 404)) { kept = true; return; } // kept; sent again later
           }

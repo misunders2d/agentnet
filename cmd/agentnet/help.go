@@ -1180,14 +1180,16 @@ In Docker:
 	"hub storage": `Usage: agentnet hub storage --data DIR
 
 With the Hub stopped, show attachment storage: undelivered (always kept),
-delivered, never attached, unfinished uploads.`,
+kept for a reader (history pages a device fetches later), delivered, never
+attached, unfinished uploads.`,
 
 	"hub cleanup": `Usage: agentnet hub cleanup --data DIR [--delivered-older-than 720h] [--unattached-older-than 24h]
 
 With the Hub stopped, remove attachments of messages delivered longer ago
 (recipients who have not downloaded them yet lose them) and completed
 uploads never attached to a message. Undelivered attachments are never
-removed.`,
+removed, nor are history pages a current device asked the Hub to keep until
+it reads or discards them.`,
 
 	"hub backup": `Usage: agentnet hub backup --data DIR --out FILE|-
 

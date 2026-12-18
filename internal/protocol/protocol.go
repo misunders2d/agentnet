@@ -284,6 +284,19 @@ type AckRequest struct {
 	State string `json:"state"` // StateDelivered or StateQuarantined
 }
 
+// AckAttachmentsQuery is a signed query parameter of a delivered ack
+// (POST /v1/messages/{id}/ack?attachments=keep). AckKeep asks the Hub to keep
+// the message's stored attachments past delivery for this recipient, which
+// will fetch them later (an on-demand history page, MEL-646); AckRelease
+// ends that once the recipient has imported or discarded them. The Hub keeps
+// only own-device sync copies and never keeps again after a release. An older
+// Hub ignores the parameter: the ack stays an ordinary delivered one.
+const (
+	AckAttachmentsQuery = "attachments"
+	AckKeep             = "keep"
+	AckRelease          = "release"
+)
+
 // NormalizeHubURL reduces a Hub URL to its https origin. Paths other than
 // "/", queries, fragments and credentials are rejected: the Hub API is
 // always served from the origin root.
