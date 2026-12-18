@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
+	"github.com/misunders2d/agentnet/internal/identity"
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
@@ -170,5 +171,67 @@ func TestHistoryPagesGroupBeforeProofs(t *testing.T) {
 	}
 	if got := groupShown(t, phone, conv); len(got) != rows {
 		t.Fatalf("after proofs %d of %d group turns shown: %v", len(got), rows, got)
+	}
+}
+
+// TestHistoryPagesGroupKeyChangeRecovery: while the source device's key is in
+// question (a different key offered, not yet decided) a kept group page is
+// not imported and does not end: asking says failed. Once the person keeps
+// the pinned key, asking again imports it. A page from a device that has
+// left the person instead ends unavailable (TestHistoryPagesSourceRevoked...).
+func TestHistoryPagesGroupKeyChangeRecovery(t *testing.T) {
+	const rows, per = 10, 4
+	a, phone, conv, descriptors := groupPagesFixture(t, rows, per)
+	source := a.Address
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, env := range descriptors {
+		if err := phone.storeReceived(tctx(t), env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drainPages(t, phone)
+	before := len(groupShown(t, phone, conv))
+	if before == 0 || before >= rows {
+		t.Fatalf("newest group page: %d of %d shown", before, rows)
+	}
+	replacement, err := identity.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := phone.store.setPending(replacement.Public(source)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := phone.RequestOlderHistory(conv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := phone.archiveImportStep(tctx(t)); err == nil {
+		t.Fatal("a page from a source whose key is in question was imported")
+	}
+	if got, err := phone.OlderHistory(conv); err != nil || got.State != OlderHistoryFailed {
+		t.Fatalf("key in question: %+v %v", got, err)
+	}
+	if n := len(groupShown(t, phone, conv)); n != before {
+		t.Fatalf("key in question imported %d group turns", n-before)
+	}
+	// The person keeps the pinned key: the same page imports on request.
+	if _, err := phone.store.db.Exec(`UPDATE peers SET pending=NULL WHERE address=?`, source); err != nil {
+		t.Fatal(err)
+	}
+	for got := before; got < rows; {
+		if older, err := phone.RequestOlderHistory(conv); err != nil || older.State != OlderHistoryLoading {
+			t.Fatalf("after recovery: %+v %v", older, err)
+		}
+		drainPages(t, phone)
+		next := len(groupShown(t, phone, conv))
+		if next <= got {
+			t.Fatal("a request after recovery imported nothing")
+		}
+		got = next
+	}
+	var held int
+	if err := phone.store.db.QueryRow(`SELECT count(*) FROM quarantine`).Scan(&held); err != nil || held != 0 {
+		t.Fatalf("%d group children held after recovery: %v", held, err)
 	}
 }
