@@ -84,7 +84,8 @@ run_client_batch() {
 }
 
 run_client() {
-	local k=$1 n=$2 bin=${AGENTNET_RACE_CLIENT_BIN:-} pkg='' list assignment problems tests watchdog=() direct=1
+	local k=$1 n=$2 bin=${AGENTNET_RACE_CLIENT_BIN:-} pkg='' list assignment problems tests direct=1
+	local watchdog=(timeout -s QUIT -k 5s 660s)
 	# The prebuilt binary needs an outer watchdog (GNU timeout). Where there is
 	# none (stock macOS), go test lists and runs instead, with its own deadline.
 	if ! command -v timeout >/dev/null; then
@@ -107,7 +108,6 @@ run_client() {
 		# discovery cannot outlive it.
 		PATH="$(go env GOROOT)/bin:$PATH"
 		export PATH
-		watchdog=(timeout -s QUIT -k 5s 660s)
 		list=$(cd internal/client && "${watchdog[@]}" "$bin" -test.list '.*' </dev/null)
 	else
 		bin=''
