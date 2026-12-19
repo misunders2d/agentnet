@@ -395,12 +395,14 @@ try {
    (opts.selftest||selectHandler.test(opts.select.el.getAttribute('data-an-control')||''))?opts.select:null;
   const field=edit||select;
   const real=HTMLElement.prototype.click,picked=[],log=globalThis.__anFiredLog,firedAt=globalThis.__anFiredAt,before={fired:log.length,api:reports.apiCalls.length};
-  if(!field){
+  const bubble=opts.context,context=bubble?.closest('[data-an-control*="onContextMenu"]');
+  if(!field&&!context){
    HTMLElement.prototype.click=function(){picked.push(this);};
    try{action();}finally{HTMLElement.prototype.click=real;}
   }
   const mixed=log.length!==before.fired||reports.apiCalls.length!==before.api;
-  const el=field?.el||(picked.length===1?picked[0]:null),control_id=el?.getAttribute('data-an-control')||null;
+  const twice=opts.double&&picked.length===2&&picked[0]===picked[1];
+  const el=field?.el||context||(picked.length===1||twice?picked[0]:null),control_id=el?.getAttribute('data-an-control')||null;
   const t=record.trusted={assertion_kind:'named-expectation',action_id:record.id,vector:p1||'baseline',expected:record.expected,state_path:suite+'/'+(p1||'baseline')+'/'+record.id,control_id,picked:picked.length,mixed_synthetic:mixed,seq:null,dispatch_ok:null,dispatch_error:null,predicate_error:null,expected_at_input:null,true_before_input:false,is_trusted:false,target_match:false,input_event:null,input_at:null,request_at:null,ack_at:null,first_true_at:null,visible_at:null,input_to_visible_ms:null,request_to_visible_ms:null,handler_fired:false,handler_at:null,ignored_events:0,status:'unbound'};
   if(!control_id||mixed){t.reason=opts.select?'native select has no own tagged change handler':text?'text field has no supported native text input with its own tagged edit handler':mixed?'action had synthetic side effects besides the click':picked.length>1?'ambiguous: several elements clicked':picked.length?'clicked element has no own data-an-control (a wrapper tag does not count)':'action is not an element click';for(const p of picked)real.call(p);return;}
   if(edit)Object.assign(t,{assertion_kind:'named-text',edit_at:null,field_visible:false,field_matches:false,intervening_inputs:0});
@@ -482,7 +484,7 @@ try {
   // clock there, but require the browser's trusted click on that exact input,
   // plus its tagged handler and the same visible predicate as direct clicks.
   const labelTarget=el.matches('input.sr-only:is([type="radio"],[type="checkbox"])')&&el.closest('label');
-  const viaLabel=labelTarget?.control===el,hit=viaLabel?labelTarget:el;
+  const viaLabel=labelTarget?.control===el,hit=context?bubble:viaLabel?labelTarget:el;
   const forwarded=e=>{
    if(e.isTrusted&&e.target===el&&t.input_at!==null&&hit.control===el){
     t.target_match=true;t.label_activation_at=performance.now();
@@ -501,22 +503,23 @@ try {
   // a picker must never count as the click that made the selection.
   const hoverClick=/[\/,]onClick(?=[,#])/.test(control_id)&&/[\/,]on(?:MouseMove|PointerEnter)(?=[,#])/.test(control_id);
   const grid=control_id==='agentnet:internal/ui/web/src/features/Emoji.tsx#keys/button/#1';
-  const exactClick=!field&&!submit&&(hoverClick||grid);
+  const exactClick=!field&&!submit&&(context||hoverClick||grid);
+  const activationType=context?'contextmenu':'click',handlerName=context?'onContextMenu':'onClick';
   let pressed;
   const captureClick=e=>{
-   if(t.input_at!==null&&e.isTrusted&&e.composedPath().includes(el)){
-    pressed=e;t.activation_at=performance.now();
+   if(t.input_at!==null&&e.isTrusted&&e.composedPath().includes(hit)&&(!context||e.button===2)){
+    pressed=e;t.activation_at=performance.now();t.activation_type=e.type;
    }
   };
   if(exactClick){
-   el.addEventListener('click',captureClick,true);active.listeners++;
+   el.addEventListener(activationType,captureClick,true);active.listeners++;
    // frimousse 0.4.0 forwards its gridcell's click through Picker.Root.
    const picker='agentnet:internal/ui/web/src/features/Emoji.tsx#keys/Picker.Root/onEmojiSelect,onKeyDown#1';
    const glyph=grid&&el.matches('button[role=gridcell][frimousse-emoji]')&&el.closest('[data-an-control="'+picker+'"]')&&el.textContent.trim();
    observeOwnHandler=(id,event)=>{
     if(!pressed?.eventPhase)return;
     if(grid?glyph&&id===picker+'#onEmojiSelect'&&event?.emoji===glyph:
-       id===control_id+'#onClick'&&(event?.nativeEvent??event)===pressed&&event.currentTarget===el){
+       id===control_id+'#'+handlerName&&(event?.nativeEvent??event)===pressed&&event.currentTarget===el){
      t.activation_handler=id;t.handler_fired=true;t.handler_at??=performance.now();
     }
    };
@@ -573,7 +576,7 @@ try {
     if(!matches||e.type!=='beforeinput'||el.value===edit.value||!visibleField(el)){t.ignored_events++;return;}
    }else{
     if(t.input_at!==null)return;
-    if(!e.isTrusted||!e.composedPath().includes(hit)){t.ignored_events++;return;}
+    if(!e.isTrusted||!e.composedPath().includes(hit)||context&&(e.type!=='pointerdown'||e.button!==2)){t.ignored_events++;return;}
    }
    t.expected_at_input=truth();if(own)t.own_at_input=ownTruth();if(transitionState)t.primitive_at_input=transitionState();t.input_at=field?at:performance.now();t.input_ts=e.timeStamp;t.is_trusted=true;t.target_match=!viaLabel;t.input_event=e.type;
   };
@@ -583,12 +586,12 @@ try {
    // self-tests: before a real action an untrusted document pointerdown is itself an outside press.
    if(opts.selftest){document.documentElement.dispatchEvent(new Event('pointerdown',{bubbles:true}));if(opts.untrustedOnTarget)el.dispatchEvent(new Event('pointerdown',{bubbles:true,composed:true}));}
    opts.syntheticEdit?.();opts.syntheticSelect?.();
-   window.__anNamedReply=null;target.setAttribute('data-an-named-target',String(seq));if(opts.selftest&&opts.intervene)opts.intervene.setAttribute('data-an-named-intervene',String(seq));t.request_at=performance.now();window.__anNamedRequest={seq,vector:t.vector,action_id:record.id,control_id,intervene:!!(opts.selftest&&opts.intervene),...(edit&&{text:{value:edit.value,focusOnly:!!(opts.selftest&&opts.syntheticEdit)}}),...(select&&{selectKeys:keys})};
+   window.__anNamedReply=null;target.setAttribute('data-an-named-target',String(seq));if(opts.selftest&&opts.intervene)opts.intervene.setAttribute('data-an-named-intervene',String(seq));t.request_at=performance.now();window.__anNamedRequest={seq,context:!!context,double:!!twice,vector:t.vector,action_id:record.id,control_id,intervene:!!(opts.selftest&&opts.intervene),...(edit&&{text:{value:edit.value,focusOnly:!!(opts.selftest&&opts.syntheticEdit)}}),...(select&&{selectKeys:keys})};
    const end=performance.now()+5000;while(window.__anNamedReply?.seq!==seq&&performance.now()<end)await pause(5);
    const reply=window.__anNamedReply?.seq===seq?window.__anNamedReply:null;t.ack_at=reply?performance.now():null;t.dispatch_ok=!!reply?.ok;t.dispatch_error=reply?reply.error||null:'no driver acknowledgement within 5 s';
   }finally{
    if(field||submit||exactClick)observeOwnHandler=undefined;
-   if(exactClick){el.removeEventListener('click',captureClick,true);active.listeners--;}
+   if(exactClick){el.removeEventListener(activationType,captureClick,true);active.listeners--;}
    if(submit){el.removeEventListener('click',activation,true);active.listeners--;}
    if(viaLabel){el.removeEventListener('click',forwarded,true);active.listeners--;}
    if(!field)for(const type of types){document.removeEventListener(type,listen,true);active.listeners--;}window.__anNamedRequest=null;window.__anNamedReply=null;target.removeAttribute('data-an-named-target');opts.intervene?.removeAttribute('data-an-named-intervene');if(timeline?.stop&&seq===timeline.startSeq+1){timeline.stop();t.timeline=timeline;}}
@@ -1159,6 +1162,12 @@ try {
   const active=(selector,box=scope())=>[...box.querySelectorAll(selector)].find(e=>shown(e)&&!e.closest('[data-ending-style]'));
   const control=(name,box=scope())=>[...box.querySelectorAll('button,[role="button"],[role="menuitem"]')].find(e=>shown(e)&&!e.closest('[data-ending-style]')&&(typeof name==='string'?label(e)===name:name.test(label(e))));
   const sheet=title=>[...scope().querySelectorAll('[role="dialog"],[role="alertdialog"]')].find(e=>shown(e)&&!e.closest('[data-ending-style]')&&[...e.querySelectorAll('h1,h2,h3')].some(h=>h.textContent===title));
+  // Right-click the requested bubble. Only its own row's context handler
+  // for that exact browser event can qualify, never a hover or a sibling.
+  const sheetAction=name=>[...scope().querySelectorAll('[role="dialog"]')].filter(shown).map(d=>control(name,d)).find(Boolean);
+  const contextMenu=(id,bubble,expected,description)=>measure(id,
+   ()=>bubble.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})),
+   expected,description,expected,{context:bubble});
   const tap=async(id,el,expected,description,complete=expected)=>{assert(el,'Missing control '+id);el.scrollIntoView({block:'nearest'});await frame();await measure(id,()=>el.click(),expected,description,complete);};
   const fill=async(id,el,value,expected,description,complete)=>{assert(el,'Missing input '+id);el.scrollIntoView({block:'nearest'});await frame();await measureText(id,el,value,expected,description,complete);};
   // Both dialogs default to a time based on the clock. Measure an actual edit.
@@ -1196,7 +1205,7 @@ try {
     await tap('topics.bulk-archive-cancel',control('Cancel',all()),()=>!control('Confirm',all())&&!!control('Archive',all()),'Cancel leaves selection and dispatches nothing');
     assert(portable.bulk.length===0&&view.topics.every(t=>t.state==='active'),'cancel changed topic state or dispatched a batch');
     await tap('topics.bulk-archive-review-again',control('Archive',all()),()=>!!control('Confirm',all()),'same exact reviewed selection offered again');
-    const archive=control('Confirm',all());archive.scrollIntoView({block:'nearest'});await frame();await measure('topics.bulk-archive-confirm',()=>{archive.click();archive.click();},()=>archive.disabled&&label(archive)==='Archiving 2…','immediate captured batch pending; duplicate activation dispatches once',()=>portable.bulk.length===1&&!control('Confirm',all())&&!all().textContent.includes('2 selected')&&view.topics.filter(t=>['1'.repeat(32),'2'.repeat(32)].includes(t.id)).every(t=>t.state==='archived'));
+    const archive=control('Confirm',all());archive.scrollIntoView({block:'nearest'});await frame();await measure('topics.bulk-archive-confirm',()=>{archive.click();archive.click();},()=>archive.disabled&&label(archive)==='Archiving 2…','immediate captured batch pending; duplicate activation dispatches once',()=>portable.bulk.length===1&&!control('Confirm',all())&&!all().textContent.includes('2 selected')&&view.topics.filter(t=>['1'.repeat(32),'2'.repeat(32)].includes(t.id)).every(t=>t.state==='archived'),{double:true});
     assert(!control('Undo',all()),'All topics must not offer pseudo-Undo after dispatch');
     await closeSheet('topics.bulk-after-confirm-close','All topics');assert(portable.bulk.length===1,'closing dispatched the already confirmed batch again');
     await openAll('topics.bulk-reopen');await tap('topics.bulk-archived-filter',control(/^Archived/,all()),()=>!!all().querySelector('ul[aria-label="Archived topics"]'),'exact archived batch visible after host result');await choose(1);await choose(2);
@@ -1221,8 +1230,8 @@ try {
        &&!timeline.querySelector('[data-mid="'+directTopics[1].id+'"]');
      };
      const bubble=root.querySelector('[data-mid="'+original+'"] [data-message-bubble]');assert(bubble,'actual direct original visible');
-     await measure('topics.direct-actions',()=>bubble.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})),()=>!!control('Select'),'direct original actions visible');
-     await tap('topics.direct-select',control('Select'),()=>!!control('Move to topic'),'direct original selected');await retire();
+     await contextMenu('topics.direct-actions',bubble,()=>!!sheetAction('Select'),'direct original actions visible');
+     await tap('topics.direct-select',sheetAction('Select'),()=>!!control('Move to topic'),'direct original selected');await retire();
      await tap('topics.direct-organize-open',control('Move to topic'),()=>!!sheet('Move selected messages'),'direct move sheet visible');
      let d=()=>sheet('Move selected messages'),select=d().querySelector('select');await fill('topics.direct-destination',select,'2'.repeat(32),()=>select.value==='2'.repeat(32),'same concrete agent destination selected');
      assert(!d().textContent.includes('Other agent topic'),'different agent cannot become destination');
@@ -1232,10 +1241,10 @@ try {
      let undo=control('Undo move',d());await tap('topics.direct-undo-complete',undo,()=>undo.disabled,'Undo submission visible',()=>!d()&&op.undone&&directMessages.find(m=>m.id===original).placement===original&&sourceRestored());await retire();
      // MEL-910: "Move to topic…" in the message's own menu: the same review with exactly this message and no selection mode;
      // a refused move keeps it in its topic, the retry moves only it, and undo returns it.
-     await measure('topics.direct-move-one-actions',()=>root.querySelector('[data-mid="'+original+'"] [data-message-bubble]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})),()=>!!control('Move to topic…'),'direct original offers Move to topic…');
+     await contextMenu('topics.direct-move-one-actions',root.querySelector('[data-mid="'+original+'"] [data-message-bubble]'),()=>!!sheetAction('Move to topic…'),'direct original offers Move to topic…');
      assert(!control('Make a topic'),'Make a topic replaced by Move to topic…');
      assert(parseFloat(getComputedStyle(control('Move to topic…')).minHeight)===44,'message sheet uses 44 px rows');
-     await tap('topics.direct-move-one-open',control('Move to topic…'),()=>!!sheet('Move selected messages'),'single-message move sheet visible');await retire();
+     await tap('topics.direct-move-one-open',sheetAction('Move to topic…'),()=>!!sheet('Move selected messages'),'single-message move sheet visible');await retire();
      assert(!control('Stop selecting')&&!control('Move to topic'),'single-message move leaves selection mode off');assert(d().textContent.includes('1 message selected'),'single move names exactly one message');
      select=d().querySelector('select');await fill('topics.direct-move-one-destination',select,'2'.repeat(32),()=>select.value==='2'.repeat(32),'same concrete agent destination selected');
      await tap('topics.direct-move-one-review',control('Review move',d()),()=>label(control(/Checking|Review move/,d())).includes('Checking'),'review request busy',()=>d().textContent.includes('Move 1 message to “Portable Pi 2”?'));
@@ -1299,8 +1308,8 @@ try {
    await tap('compose.portable-topic-list',control(/^All topics/),()=>!!sheet('All topics'),'normal scoped topic chooser visible');
    await tap('compose.portable-topic-select',control(/^Portable schedule scope,/,sheet('All topics')),()=>!sheet('All topics')&&!!root.querySelector('[data-topic="'+ '1'.repeat(32)+'"][aria-current="true"]'),'exact existing schedule topic selected');await retire();
    const source=view.messages.at(-1),bubble=root.querySelector('[data-mid="'+source.id+'"] [data-message-bubble]');
-   await measure('compose.portable-reply-actions',()=>bubble.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})),()=>!!control('Reply'),'normal exact source actions visible');
-   await tap('compose.portable-reply',control('Reply'),()=>!!control('Cancel reply'),'exact source reply chip retained');await retire();
+   await contextMenu('compose.portable-reply-actions',bubble,()=>!!sheetAction('Reply'),'normal exact source actions visible');
+   await tap('compose.portable-reply',sheetAction('Reply'),()=>!!control('Cancel reply'),'exact source reply chip retained');await retire();
    const retainedField=()=>root.querySelector('[data-part="composer-field"] textarea');
    const body='Portable uncertain same-ID schedule';await fill('compose.portable-schedule-draft',text(),body);
    const file=new File(['portable same file bytes'],'portable-proof.txt',{type:'text/plain'}),fileDigest=await fileHash(file);
@@ -1515,8 +1524,8 @@ try {
    view.agents=[{pid,agent_id:catalog.agents[0].record.id,host:{...me,address:overview.me.address,fingerprint:overview.me.fingerprint},state:'active',state_text:'Active',can_ask:true,can_decide:false,can_dismiss:true,host_here:true,inviter:me,invited:now,tasks_from:[],shared:[],missing:0,held:0}];
    view.messages.push({id:original,lid:original,dir:'out',from:overview.me.address,kind:'question',body:'Fixture original budget request',pid,target:{address:overview.me.address,fingerprint:overview.me.fingerprint,agent_id:catalog.agents[0].record.id},exec:{state:'answered',host:overview.me.address,attempt:1},at:now,can:[],actions:[],reactions:[]},{id:answer,lid:answer,dir:'in',from:overview.me.address,kind:'answer',verified_agent:true,body:'Fixture which approved budget?',reply_to:original,pid,at:now,can:[],actions:[],reactions:[]});emit();
    const answerRow=()=>root.querySelector('[data-mid="'+answer+'"]');await until(answerRow,'exact ordinary clarification row');await fill('compose.clear-before-reply',text(),'');
-   await measure('compose.clarification-actions',()=>answerRow().querySelector('[data-message-bubble]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})),()=>!!control('Reply'),'exact clarification reply action visible');
-   await tap('compose.clarification-reply',control('Reply'),()=>!!control('Cancel reply')&&!!control(/^Don’t ask /)&&!!control(/^Ask /),'reply chip binds exact clarification and its agent');await retire();
+   await contextMenu('compose.clarification-actions',answerRow().querySelector('[data-message-bubble]'),()=>!!sheetAction('Reply'),'exact clarification reply action visible');
+   await tap('compose.clarification-reply',sheetAction('Reply'),()=>!!control('Cancel reply')&&!!control(/^Don’t ask /)&&!!control(/^Ask /),'reply chip binds exact clarification and its agent');await retire();
    assert(text().value==='','Reply selects the agent without a manual tag in the draft');
    await fill('compose.clarification-answer',text(),'Use the approved budget');
    const followups=reports.apiCalls.filter(c=>c.path==='/api/request/followup').length,fresh=()=>reports.apiCalls.filter(c=>c.path==='/api/dm/send'||c.path==='/api/dm/agent/ask').length,newWork=fresh();
@@ -1954,8 +1963,8 @@ try {
    if(host.platform==='daemon')await tap('files.picture-native-open-refused',control('Open in default app'),brief(()=>!!control('Opening…')),'native open trigger pending',()=>visibleText('Synthetic native image open refused; no external app launched'));
    const viewer=[...scope().querySelectorAll('[role="dialog"]')].find(d=>d.querySelector('output[aria-label="Zoom level"]'));await tap('files.picture-close',control('Close',viewer),()=>!active('[role="region"][aria-label="Image: drag to pan, pinch or scroll to zoom"]'),'exact picture viewer closed');await retire();
    const bubble=root.querySelector('[data-mid="'+fileID+'"] [data-message-bubble]');
-   await measure('assign.actions-open',()=>bubble.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})),()=>!!control('Assign to your agent…'),'exact source actions visible');
-   await tap('assign.preview-open',control('Assign to your agent…'),()=>!!sheet('Assign to your agent'),'assignment preview names source and exact target choice');await retire();
+   await contextMenu('assign.actions-open',bubble,()=>!!sheetAction('Assign to your agent…'),'exact source actions visible');
+   await tap('assign.preview-open',sheetAction('Assign to your agent…'),()=>!!sheet('Assign to your agent'),'assignment preview names source and exact target choice');await retire();
    const assign=()=>sheet('Assign to your agent');await until(()=>assign().querySelector('select')?.options.length>1,'exact own agent options');
    assert(assign().textContent.includes(fileMessage.body)&&assign().textContent.includes('fixture-preview.md'),'assignment source text/files missing');
    const assignmentHost=host.platform==='daemon'?overview.me.address:overview.agent_devices[0],assignmentAgent=host.platform==='daemon'?catalog.agents[0].record.id:'7'.repeat(32);await fill('assign.target',assign().querySelector('select'),assignmentHost+'#'+assignmentAgent);

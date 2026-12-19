@@ -107,13 +107,18 @@ async function driverCase(options={}){
    assert.deepEqual(n.rows.filter(x=>x.qualified).map(x=>x.control_id),[ids[0],ids[6],ids[0]]);assert.equal(n.unbound,1);assert.equal(n.bound,17);checks++;
    const hover='agentnet:internal/ui/web/src/X.tsx#option/li/onMouseMove,onClick#1',grid='agentnet:internal/ui/web/src/features/Emoji.tsx#keys/button/#1';
    const pick='agentnet:internal/ui/web/src/features/Emoji.tsx#keys/Picker.Root/onEmojiSelect,onKeyDown#1#onEmojiSelect';
-   fs.writeFileSync(path.join(dir,'inv.json'),JSON.stringify({controls:[hover,grid].map(definition_id=>({definition_id,population:'comic-react',source_ref:{path:'internal/ui/web/src/X.tsx',line:1}}))}));
+   const menu='agentnet:internal/ui/web/src/X.tsx#message/div/onPointerEnter,onClick,onContextMenu#1';
+   const context=(handler,extra={})=>row(menu,30,{input_event:'pointerdown',activation_type:'contextmenu',activation_handler:handler,activation_at:101,handler_at:102,ack_at:112,...extra});
+   fs.writeFileSync(path.join(dir,'inv.json'),JSON.stringify({controls:[hover,grid,menu].map(definition_id=>({definition_id,population:'comic-react',source_ref:{path:'internal/ui/web/src/X.tsx',line:1}}))}));
    const click=(id,handler,at=101)=>row(id,30,{activation_handler:handler,activation_at:at,handler_at:102,ack_at:112});
    fs.writeFileSync(path.join(dir,'runner.log'),report(0,[click(hover,hover+'#onClick'),click(hover,hover+'#onMouseMove'),
-    click(grid,pick),click(grid,pick,99),click(grid,pick,103),click(grid,hover+'#onClick'),row(grid,30)]));
+    click(grid,pick),click(grid,pick,99),click(grid,pick,103),click(grid,hover+'#onClick'),row(grid,30),
+    context(menu+'#onContextMenu'),context(menu+'#onClick'),context(hover+'#onContextMenu'),
+    context(menu+'#onContextMenu',{input_event:'keydown'}),context(menu+'#onContextMenu',{activation_type:'click'}),
+    context(menu+'#onContextMenu',{target_match:false})]));
    cp.execFileSync(process.execPath,[path.join(__dirname,'interaction_inventory_reconcile.cjs'),path.join(dir,'inv.json'),path.join(dir,'runner.log'),path.join(dir,'out.json')],{stdio:'ignore'});
    const clicks=JSON.parse(fs.readFileSync(path.join(dir,'out.json'),'utf8')).comic_react.named_expectations.rows;
-   assert.deepEqual(clicks.map(x=>x.qualified),[true,false,true,false,false,false,false],'require the click or exact emoji callback during that activation');
+   assert.deepEqual(clicks.map(x=>x.qualified),[true,false,true,false,false,false,false,true,false,false,false,false,false],'require the precise click, context menu or emoji callback during that activation');
    checks+=clicks.length;
    const field='agentnet:internal/ui/web/src/X.tsx#editor/textarea/onChange,onKeyDown#1';
    fs.writeFileSync(path.join(dir,'inv.json'),JSON.stringify({controls:[{definition_id:field,population:'comic-react',source_ref:{path:'internal/ui/web/src/X.tsx',line:1}}]}));

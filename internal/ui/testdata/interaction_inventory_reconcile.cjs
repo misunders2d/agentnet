@@ -17,8 +17,11 @@ const submitOK=x=>x.assertion_kind==='named-submit'&&formIDs.has(x.form_id)&&sub
  x.activation_at<=x.handler_at&&x.handler_at<=x.ack_at;
 const clickOK=x=>{
  const grid=x.control_id==='agentnet:internal/ui/web/src/features/Emoji.tsx#keys/button/#1';
- if(!grid&&(!/[\/,]onClick(?=[,#])/.test(x.control_id)||!/[\/,]on(?:MouseMove|PointerEnter)(?=[,#])/.test(x.control_id)))return true;
- const handler=grid?'agentnet:internal/ui/web/src/features/Emoji.tsx#keys/Picker.Root/onEmojiSelect,onKeyDown#1#onEmojiSelect':x.control_id+'#onClick';
+ const context=x.activation_type==='contextmenu';
+ if(!context&&x.activation_handler?.endsWith('#onContextMenu'))return false;
+ if(context&&(!/[\/,]onContextMenu(?=[,#])/.test(x.control_id)||x.input_event!=='pointerdown'))return false;
+ if(!context&&!grid&&(!/[\/,]onClick(?=[,#])/.test(x.control_id)||!/[\/,]on(?:MouseMove|PointerEnter)(?=[,#])/.test(x.control_id)))return true;
+ const handler=grid?'agentnet:internal/ui/web/src/features/Emoji.tsx#keys/Picker.Root/onEmojiSelect,onKeyDown#1#onEmojiSelect':x.control_id+(context?'#onContextMenu':'#onClick');
  return x.activation_handler===handler&&[x.activation_at,x.ack_at].every(Number.isFinite)&&x.input_at<=x.activation_at&&x.activation_at<=x.handler_at&&x.handler_at<=x.ack_at;
 };
 const namedOK=x=>clickOK(x)&&x.assertion_kind==='named-expectation'&&x.form_id===undefined&&!selectIDs.has(x.control_id)&&x.input_event!=='beforeinput'&&x.input_event!=='input'&&x.edit_at===undefined&&namedHandlerOK(x);
