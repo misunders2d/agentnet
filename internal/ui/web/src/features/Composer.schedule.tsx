@@ -135,7 +135,7 @@ export function ScheduleDialogs({pane,onPane,conv,dm,capture,reason,page=false,r
   }
   const previous = slot?.attempt;
   const same = !!previous && !!snapshot && previous.payload.body===snapshot.body && previous.draft.text===snapshot.draft.text && previous.payload.topic===(snapshot.draft.topic || "") && previous.payload.reply_to===snapshot.draft.replyTo && localScheduleTime(new Date(previous.payload.due))===due && JSON.stringify(previous.payload.audience)===JSON.stringify(audience) && previous.files.length===(snapshot.draft.files || []).length && previous.files.every((f,i)=>f.file===snapshot.draft.files?.[i].file);
-  const localTimezone = timezone();
+  const localTimezone = pane ? timezone() : ""; // read only while shown: not on every keystroke
   const matches = (row:T.ScheduledSend) => !query.trim() || (chatTitle(row)+" "+maskSpoilers(shownWithoutMarker(row.body))+" "+(row.files || []).map(f=>f.name).join(" ")).toLowerCase().includes(query.trim().toLowerCase());
   // Moving a keyed DOM row can still drop native input focus. Keep its place
   // while an editor is open; new pending rows append until the edit closes.

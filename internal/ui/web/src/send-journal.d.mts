@@ -23,7 +23,7 @@ export function savedSendDrafts(storage: Storage, draftsKey: string): {
  flush():void;
  prepare(id:string,conv:string,owner:SavedDraftOwner,draft:SavedDraftText & {files?:unknown[]},revision:string):SavedSendDraft;
  pending(id:string,conv:string,owner:SavedDraftOwner):SavedSendDraft|undefined;
- entries(owner:SavedDraftOwner):SavedSendDraft[];
+ entries(owner:SavedDraftOwner,views?:Record<string,{messages?:readonly {id:string;lid?:string}[]|null}>):SavedSendDraft[];
  restore(id:string,conv:string,owner:SavedDraftOwner):{draft:SavedDraftText;revision:string}|undefined;
  release(id:string,conv:string,owner:SavedDraftOwner):void;
  replaced():{conversation:string;revision:string;draft:SavedDraftText}[];

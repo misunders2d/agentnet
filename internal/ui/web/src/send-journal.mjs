@@ -20,6 +20,9 @@ const changed = new Set();
 export function onJournalChange(fn) { changed.add(fn); return () => { changed.delete(fn); }; }
 function write(storage, workspace, entries) {
   storage.setItem(key(workspace), JSON.stringify(entries));
+  notifyJournal();
+}
+function notifyJournal() {
   // A listener's failure is its own: the journal is already written.
   for (const fn of [...changed]) { try { fn(); } catch (_) { /* the listener's own */ } }
 }
@@ -110,6 +113,7 @@ export function savedSendDrafts(storage, draftsKey) {
     const text = JSON.stringify(d);
     for (const k of keysWith(replacedPrefix + conv + ".")) { try { if (JSON.stringify(JSON.parse(storage.getItem(replacedPrefix + conv + "." + k)).draft) === text) return true; } catch { /* a damaged copy is not a match */ } }
     storage.setItem(replacedPrefix + conv + "." + r.revision, JSON.stringify({version: 1, conversation: conv, draft: d, revision: r.revision}));
+    notifyJournal();
     return true;
   };
   const pendingKey = id => pendingPrefix + id;
@@ -117,11 +121,6 @@ export function savedSendDrafts(storage, draftsKey) {
     const out=[];
     for(let i=0;i<storage.length;i++){const k=storage.key(i);if(k?.startsWith(prefix))out.push(k.slice(prefix.length));}
     return out;
-  };
-  const map = () => {
-    const value = JSON.parse(storage.getItem(draftsKey) || "{}");
-    if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("Saved drafts are damaged. Your current draft was kept.");
-    return value;
   };
   const legacyRevision = raw => "legacy:"+JSON.stringify(raw ?? null);
   // An older version rewrites the whole map from its own memory, without
@@ -135,8 +134,16 @@ export function savedSendDrafts(storage, draftsKey) {
   // reload while that older write is still the last one keeps the same rule.
   let olderLive = false;
   const olderKey = draftsKey + ".older-seen.v1";
-  const olderSeen = () => {if(olderLive)return true;try{const m=storage.getItem(draftsKey);return m!==null && storage.getItem(olderKey)===m;}catch{return false;}};
-  const olderWroteLast = values => !olderSeen() && storage.getItem(draftsKey)!==null && !Object.values(values).some(v => v && typeof v === "object" && typeof v[revisionField] === "string");
+  // Bind the sighting and all per-chat choices to the same map text.
+  // A mirror round takes a fresh snapshot even if the previous one just ran.
+  const map = () => {
+    const raw = storage.getItem(draftsKey), values = JSON.parse(raw || "{}");
+    if (!values || typeof values !== "object" || Array.isArray(values)) throw Error("Saved drafts are damaged. Your current draft was kept.");
+    let seen = olderLive;
+    if (!seen && raw !== null) try { seen = storage.getItem(olderKey) === raw; } catch { /* no sighting */ }
+    const legacy = raw !== null && !Object.values(values).some(v => typeof v?.[revisionField] === "string");
+    return {raw, values, seen, legacy, older: legacy && !seen};
+  };
   const ownRecord = conv => {
     const raw=storage.getItem(recordKey(conv));
     if(raw===null)return;
@@ -144,15 +151,15 @@ export function savedSendDrafts(storage, draftsKey) {
     if(!validDraft(r) || typeof r[revisionField]!=="string")throw Error("This saved draft is damaged. It was not replaced.");
     return {draft:scalarDraft(r),revision:r[revisionField],write:typeof r[writeField]==="string"?r[writeField]:undefined};
   };
-  const recordSpeaks = (conv,values) => {
+  const recordSpeaks = (conv,{values,seen,older}) => {
     const raw=values[conv];
-    if(olderSeen() && storage.getItem(recordKey(conv))!==null)return true;
-    return typeof raw?.[revisionField]==="string" || raw===undefined && !olderWroteLast(values);
+    if(seen && storage.getItem(recordKey(conv))!==null)return true;
+    return typeof raw?.[revisionField]==="string" || raw===undefined && !older;
   };
-  const base = (conv, values = map()) => {
-    const raw = values[conv];
+  const base = (conv, snapshot) => {
+    const raw = snapshot.values[conv];
     if (raw !== undefined && !validDraft(raw)) throw Error("This saved draft is damaged. It was not replaced.");
-    if (recordSpeaks(conv,values)) {
+    if (recordSpeaks(conv,snapshot)) {
       const r=ownRecord(conv);if(r)return r;
       // This version's map entry without its record is an undone write, never a draft.
       // Entries adopted from an older version carry a "legacy:" revision instead.
@@ -169,7 +176,7 @@ export function savedSendDrafts(storage, draftsKey) {
     if(r?.version===1 && r.conversation===conv && (!owner || sameOwner(r.owner,owner)) && validDraft(r.draft) &&
       r.expected===current.revision && r.cleared===JSON.stringify(scalarDraft(current.draft)) && typeof r.write==="string" && r.write===current.write && typeof r.revision==="string") return {draft:scalarDraft(r.draft),revision:r.revision};
   };
-  const effective = (conv,values,owner) => {const current=base(conv,values);return restoredOver(conv,current,owner) || current;};
+  const effective = (conv,snapshot,owner) => {const current=base(conv,snapshot);return restoredOver(conv,current,owner) || current;};
   // Rebuild the older versions' map from the records. Each round reads storage
   // afresh, so a whole-map write from another window that landed meanwhile is
   // repaired on the next round instead of standing. The last step is always a
@@ -178,7 +185,7 @@ export function savedSendDrafts(storage, draftsKey) {
   const rounds = 8;
   const project = (own,pending) => {
     for(let round=0;round<=rounds;round++){
-      const values=map(),older=olderWroteLast(values),next={};
+      const snapshot=map(), {values,older,seen}=snapshot, next={};
       for(const conv of new Set([...Object.keys(values),...keysWith(recordPrefix),...(pending?[own]:[])])){
         const raw=values[conv];
         if(raw!==undefined && !validDraft(raw))throw Error("This saved draft is damaged. It was not replaced.");
@@ -186,14 +193,14 @@ export function savedSendDrafts(storage, draftsKey) {
         const mine=conv===own && (pending || ownRecord(conv));
         if(mine)value=restoredOver(conv,mine)||mine;
         else{
-          if(!olderSeen() && !(typeof raw?.[revisionField]==="string" || raw===undefined && !older)){
+          if(!seen && !(typeof raw?.[revisionField]==="string" || raw===undefined && !older)){
             // Kept first; if that fails (quota, damage) the record stays and this call fails.
             let gone;try{gone=keepReplaced(conv,raw);}catch{throw Error("A draft an older AgentNet version replaced could not be kept. It was not removed.");}
             if(gone)storage.removeItem(recordKey(conv));
           }
           if(raw===undefined && older)continue;
           // A damaged record stays as it is for repair; it never blocks other chats.
-          try{value=effective(conv,values);}catch{if(raw!==undefined)next[conv]=raw;continue;}
+          try{value=effective(conv,snapshot);}catch{if(raw!==undefined)next[conv]=raw;continue;}
         }
         next[conv]={...scalarDraft(value.draft),[revisionField]:value.revision};
       }
@@ -243,26 +250,26 @@ export function savedSendDrafts(storage, draftsKey) {
   };
   // Without an owner (a cold load, before identity is known) a restoration applies as it
   // already does in the older versions' map; with one, it must be that owner's.
-  const read = (conv,owner) => {const values=map(),current=base(conv,values);return restoredOver(conv,current,owner) || current;};
+  const read = (conv,owner) => effective(conv,map(),owner);
   return {
     read,
     all(owner) {
-      const values=map(),convs=new Set(Object.keys(values));
-      if(!olderWroteLast(values))for(const conv of keysWith(recordPrefix))convs.add(conv);
-      return Object.fromEntries([...convs].map(conv=>[conv,read(conv,owner)]));
+      const snapshot=map(), convs=new Set(Object.keys(snapshot.values));
+      if(!snapshot.older)for(const conv of keysWith(recordPrefix))convs.add(conv);
+      return Object.fromEntries([...convs].map(conv=>[conv,effective(conv,snapshot,owner)]));
     },
     // `later` (told of a mirror that failed then) lets the mirror wait.
     write(conv,draft,revision=token(),later) {
       if(!validDraft(draft))throw Error("Cannot save an incomplete draft.");
       if(due && due.conv!==conv)flush();
-      let values=map(); // a damaged map is kept, never replaced
+      let snapshot=map(); // a damaged map is kept, never replaced
       // An older version wrote the map last: adopt its edits and deletions into
       // the map first, so this record can never later look superseded by them.
-      if(olderWroteLast(values)){project();values=map();}
+      if(snapshot.older){project();snapshot=map();}
       storage.setItem(recordKey(conv),JSON.stringify({...scalarDraft(draft),[revisionField]:revision,[writeField]:token()}));
       // Only a map already holding this chat's revision leaves its record in
       // charge; before that it must learn of the record now.
-      if(later && typeof values[conv]?.[revisionField]==="string")mirrorLater(conv,later);
+      if(later && typeof snapshot.values[conv]?.[revisionField]==="string")mirrorLater(conv,later);
       else{cancelDue();mirror(conv);}
       // A restoration bound to an earlier revision stays inert; it is never removed here.
       return revision;
@@ -277,7 +284,9 @@ export function savedSendDrafts(storage, draftsKey) {
           throw Error("This send ID already belongs to another original draft.");
         return old;
       }
-      storage.setItem(pendingKey(id),JSON.stringify(r));return r;
+      storage.setItem(pendingKey(id),JSON.stringify(r));
+      notifyJournal();
+      return r;
     },
     pending(id,conv,owner) {
       const r=pending(id);
@@ -285,10 +294,22 @@ export function savedSendDrafts(storage, draftsKey) {
       if(r.conversation!==conv || !sameOwner(r.owner,owner))throw Error("Original draft belongs to another conversation or identity. The message was kept.");
       return clone(r);
     },
-    entries(owner) {
-      const ids=[];
-      for(let i=0;i<storage.length;i++){const k=storage.key(i);if(k?.startsWith(pendingPrefix))ids.push(k.slice(pendingPrefix.length));}
-      return ids.flatMap(id=>{try{const r=pending(id);return sameOwner(r.owner,owner)?[clone(r)]:[];}catch{return [];}});
+    entries(owner,views) {
+      const entries = keysWith(pendingPrefix).flatMap(id=>{
+        try { const r=pending(id); return sameOwner(r.owner,owner) ? [r] : []; }
+        catch { return []; }
+      });
+      if (!views || !entries.length) return entries;
+      // Only index retained IDs. A long loaded chat then takes one pass and
+      // cannot hide a matching ID in a different chat or erase the original.
+      const unseen = new Map(entries.map(r=>[r.id,r.conversation]));
+      for (const conv of new Set(unseen.values())) {
+        for (const {id,lid} of views[conv]?.messages || []) {
+          if (unseen.get(id) === conv) unseen.delete(id);
+          if (lid && unseen.get(lid) === conv) unseen.delete(lid);
+        }
+      }
+      return entries.filter(r=>unseen.has(r.id));
     },
     restore(id,conv,owner) {
       const r=this.pending(id,conv,owner);
@@ -311,7 +332,9 @@ export function savedSendDrafts(storage, draftsKey) {
       return current.revision===overlay.revision ? current : undefined;
     },
     release(id,conv,owner) {
-      if(this.pending(id,conv,owner))storage.removeItem(pendingKey(id));
+      if (!this.pending(id,conv,owner)) return;
+      storage.removeItem(pendingKey(id));
+      notifyJournal();
     },
     // Drafts an older version replaced here, kept for Saved messages.
     replaced() {
@@ -321,7 +344,7 @@ export function savedSendDrafts(storage, draftsKey) {
         catch { return []; }
       });
     },
-    releaseReplaced(conv, revision) { storage.removeItem(replacedPrefix + conv + "." + revision); },
+    releaseReplaced(conv, revision) { storage.removeItem(replacedPrefix + conv + "." + revision); notifyJournal(); },
     nextRevision:token,
     flush,
     // Called for another tab's storage change: true once an older version's
@@ -329,8 +352,8 @@ export function savedSendDrafts(storage, draftsKey) {
     olderWriterSeen() {
       // This page holds the one-window lock, so any map write another tab reports
       // without revisions, an empty one included, is an older version's.
-      try{const raw=storage.getItem(draftsKey),values=map();
-        if(raw!==null && !Object.values(values).some(v=>v&&typeof v==="object"&&typeof v[revisionField]==="string")){olderLive=true;try{storage.setItem(olderKey,raw);}catch{ /* this page still knows */ }}
+      try{const {raw,legacy}=map();
+        if(legacy){olderLive=true;try{storage.setItem(olderKey,raw);}catch{ /* this page still knows */ }}
       }catch{ /* a damaged map is reported by reads */ }
       return olderLive;
     },

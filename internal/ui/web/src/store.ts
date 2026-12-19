@@ -2403,11 +2403,9 @@ export class Store {
   keptOriginals(): (SavedSendDraft & {state:"offer"|"check";replaced?:boolean})[] {
     const owner=this.draftOwner();if(!owner||!this.alive)return [];
     let retry:Set<string>;try{retry=new Set(readPending(savedStorage(),this.host.workspace.id).map(e=>e.id));}catch{return [];}
-    const sends=this.savedDrafts.entries(owner).flatMap(r=>{
+    const sends=this.savedDrafts.entries(owner,this.state.views).flatMap(r=>{
       if(this.sends.has(r.id)||retry.has(r.id))return [];
-      const view=this.state.views[r.conversation];
-      if(view?.messages?.some(m=>m.id===r.id||("lid" in m && m.lid===r.id)))return [];
-      return [{...r,state:view?"offer" as const:"check" as const}];
+      return [{...r,state:this.state.views[r.conversation]?"offer" as const:"check" as const}];
     });
     // Drafts an older AgentNet version replaced in this workspace's storage (shown
     // only to its current verified identity, like the drafts themselves).

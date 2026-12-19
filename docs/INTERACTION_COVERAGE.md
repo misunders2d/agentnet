@@ -51,6 +51,40 @@ answered after 1,127–1,132 ms and the confirmed row appeared after
 1,134–1,145 ms. Normal runs measured 4–19 ms and 39–77 ms respectively
 for feedback and the confirmed row. The slower host is deliberate.
 
+### Typing, Send and saved work
+
+Comic and Office keep the Telegram Web A `f67a408` flow above. The text
+of a draft saves at input. Only changes to retained sends, the current
+identity or a loaded chat need to update the recovery banner. A reload
+after an older tab wrote drafts reads the map and its matching sighting
+once, down from 69 reads for 32 chats. Every mirror round still takes a
+fresh snapshot. An original remains recoverable if its ID appears only
+in another chat.
+
+In `TestComposerLatencyRendered`, real Chromium keys with 100 other
+drafts and 0 or 40 retained originals used no storage key scans (previously
+206–288 per key), up to two reads and one write. In all 24 writable
+combinations the pending bubble appeared and the field cleared in 70–464 ms
+at 4× CPU slowdown. A double tap or double Enter took 56–156 ms and posted once.
+Success, refusal and a lost answer preserved the next draft. Retry used
+the same ID. The other eight cases checked a read-only device conversation
+kept the draft and posted nothing. The fixture used both skins at 1280
+and 390 px, 1,000 messages, sync every 250 ms, and a held synthetic host.
+
+A separate 390 px Comic DM check matched the actual text-area pixels
+before and after 12 spaced keys, eight during sync. Median and maximum
+were 28 and 63 ms in headed Chromium on a private Wayland display, 29
+and 296 ms headless. Rapid typing event timings in the matrix were more
+variable (up to 968 ms at 390 px). Neither check measures a physical phone.
+
+### Native chat refresh during receipt processing
+
+An ACK and its retry generation only track local transport work. They
+previously marked the chat dirty again. `TestViewDirtyNamesTheScopeOfEveryWrite`
+checks that confirmation, reset and a generation change alone leave the
+chat alone. A simultaneous content edit still refreshes it.
+`TestViewInboxUpdateColumns` checks every inbox column against the trigger.
+
 ### Browser reconnect and paging
 
 The newest-first and on-demand history flows below also apply to the

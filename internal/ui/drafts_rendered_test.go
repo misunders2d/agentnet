@@ -29,3 +29,14 @@ func TestRapidRemoteAskFeedbackRendered(t *testing.T) {
 	t.Setenv("AGENTNET_SCREENSHOTS", privateScreenshots(t))
 	t.Log(browserCheck(t, "testdata/chattopics_rendered.cjs"))
 }
+
+// The actual Composer in Comic and Office, typed with trusted keys and sent
+// while the host holds every send and pushes changes, in long DM, group,
+// topic and device chats with kept originals and saved drafts in other
+// chats. A keystroke must scan no saved storage; Send must show the pending
+// bubble and clear the field, keep the newer draft through success, refusal
+// and a lost answer, send a doubled Send once and retry under the same ID.
+func TestComposerLatencyRendered(t *testing.T) {
+	privateScreenshots(t)
+	t.Log(browserCheck(t, "testdata/composer_latency_rendered.cjs"))
+}

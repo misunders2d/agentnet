@@ -531,3 +531,68 @@ test("leaving the page mirrors at once, and a mirror that fails then is told, ne
   assert.match(told.message,/saved here, but older versions/);assert.equal(w.saved.read(conv,owner).draft.text,"abcd");
  }finally{globalThis.addEventListener=was.a;globalThis.removeEventListener=was.r;globalThis.document=was.d;}
 });
+
+test("typing and sends read the whole saved-drafts map a bounded number of times, however many chats keep drafts",()=>{
+ const key="agentnet.messenger.drafts.w",hex=i=>i.toString(16).padStart(32,"0");
+ const reads=n=>{
+  const data=new Map(),map={};let whole=0;
+  const s={get length(){return data.size;},key:i=>[...data.keys()][i]??null,getItem:k=>{if(k===key)whole++;return data.get(k)??null;},setItem:(k,v)=>data.set(k,String(v)),removeItem:k=>data.delete(k)};
+  for(let i=0;i<n;i++){const c=hex(i+1),r={text:"Saved "+i,__an_draft_revision:hex(i+500)};data.set(key+".draft.v1."+c,JSON.stringify({...r,__an_draft_write:hex(i+900)}));map[c]=r;}
+  data.set(key,JSON.stringify(map));
+  const d=savedSendDrafts(s,key),out={};
+  whole=0;d.write("chat",{text:"T"},undefined,()=>{});out.first=whole;    // a new draft: its map entry is written now
+  whole=0;d.write("chat",{text:"Ty"},undefined,()=>{});out.key=whole;     // later keys wait for the pause
+  whole=0;d.flush();out.pause=whole;
+  whole=0;d.write("chat",{text:""});out.clear=whole;                      // a send clears at once
+  whole=0;const all=d.all();out.all=whole;
+  assert.equal(Object.keys(all).filter(c=>all[c].draft.text).length,n,"every saved chat is read");assert.equal(all["chat"]?.draft.text||"","","the cleared draft stays cleared");
+  return out;
+ };
+ const few=reads(3),many=reads(200);
+ assert.deepEqual(many,few,"map reads do not grow with saved chats: "+JSON.stringify({few,many}));
+ for(const [step,n] of Object.entries(many))assert.ok(n<=8,step+" reads the map "+n+" times");
+});
+
+test("recovery notices follow retained work without firing on typing or failed storage", () => {
+ const w=draftWorld(), counts=[];
+ const off=onJournalChange(()=>counts.push(w.saved.entries(owner).length));
+ try {
+  w.saved.write(conv,{text:"h"});
+  w.saved.write(conv,{text:"hi"});
+  w.saved.release(send,conv,owner);
+  w.saved.release(send,conv,owner);
+  w.fault(k=>k.includes(".send-recovery."));
+  assert.throws(()=>w.saved.prepare(send,conv,owner,originalDraft,w.revision));
+  w.fault(null);
+  w.saved.prepare(send,conv,owner,originalDraft,w.revision);
+  w.saved.prepare(send,conv,owner,originalDraft,w.revision);
+  assert.deepEqual(counts,[0,1]);
+ } finally { off(); }
+});
+
+test("a reload after seeing an older writer reads the shared map once for all chats", () => {
+ const w=draftWorld(),old={};
+ for(let i=0;i<32;i++) {
+  old["chat"+i]={text:"old"};
+  w.saved.write("chat"+i,{text:"here"+i});
+ }
+ w.storage.setItem(draftKey,JSON.stringify(old));
+ assert.ok(w.saved.olderWriterSeen());
+ const read=w.storage.getItem;let maps=0;
+ w.storage.getItem=k=>{if(k===draftKey||k===draftKey+".older-seen.v1")maps++;return read(k);};
+ const all=savedSendDrafts(w.storage,draftKey).all(owner);
+ for(let i=0;i<32;i++)assert.equal(all["chat"+i].draft.text,"here"+i);
+ assert.equal(maps,2,"one map and its exact sighting");
+});
+
+test("only a loaded message in its own chat hides a retained original", () => {
+ const w=draftWorld(), other="0".repeat(32), more="1".repeat(32);
+ w.saved.prepare(other,"elsewhere",owner,originalDraft,w.revision);
+ w.saved.prepare(more,conv,owner,originalDraft,w.revision);
+ let passes=0;
+ const views={[conv]:{get messages(){passes++;return [{id:other},{id:"remote",lid:send},{id:more}];}}};
+ assert.deepEqual(w.saved.entries(owner,views).map(r=>r.id),[other]);
+ assert.equal(passes,1);
+ assert.equal(w.saved.entries(owner).length,3);
+ assert.equal(w.saved.entries(owner,{}).length,3);
+});

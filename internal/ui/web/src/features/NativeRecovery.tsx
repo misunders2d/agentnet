@@ -21,18 +21,29 @@ export function NativeRecovery() {
   const [pending, setPending] = useState<JournalEntry[]>([]), [problem, setProblem] = useState("");
   const [open, setOpen] = useState(false), [busy, setBusy] = useState("");
   const [errors, setErrors] = useState<Record<string,string>>({});
-  // Original text kept from a send that never completed here (for example a
-  // cancelled message whose draft could not be restored before a restart).
-  useStore(store,s=>s.views);useStore(store,s=>s.drafts);const [,setTick]=useState(0);
-  const kept=store.keptOriginals();
+  // The banner depends on saved sends and whether a loaded chat already
+  // shows them. An ordinary keystroke changes neither.
+  useStore(store, s => s.views);
+  useStore(store, s => s.overview?.me?.fingerprint);
+  const [,setTick] = useState(0);
+  const kept = store.keptOriginals();
   useEffect(() => {
-    if (!native) return;
-    let alive=true;
-    if (workspace === "default") native.legacyDrafts().then(v=>{if(alive)setLegacy(v.drafts);},()=>{if(alive)setProblem("Could not read saved preview drafts. They remain on this device.");});
-    const refresh=()=>{try {setPending(readPending(savedStorage(),workspace).filter(e=>recovered.has(e.id)||e.error));}catch{setProblem("Saved sends could not be read. They remain on this device.");}};
-    refresh(); const off=onJournalChange(refresh);
-    return()=>{alive=false;off();};
-  },[native,workspace,recovered]);
+    let alive = true;
+    if (native && workspace === "default") native.legacyDrafts().then(v=>{if(alive)setLegacy(v.drafts);},()=>{if(alive)setProblem("Could not read saved preview drafts. They remain on this device.");});
+    const refresh = () => {
+      setTick(t => t + 1);
+      if (native) try {setPending(readPending(savedStorage(),workspace).filter(e=>recovered.has(e.id)||e.error));}
+      catch {setProblem("Saved sends could not be read. They remain on this device.");}
+    };
+    const changed = ({key}: StorageEvent) => {
+      if (key === null || key.includes(".send-recovery.v1.") || key.includes(".replaced.v1.") ||
+          key === "agentnet.android.send-journal.v1." + workspace) refresh();
+    };
+    const off = onJournalChange(refresh);
+    window.addEventListener("storage", changed);
+    if (native) refresh();
+    return () => { alive = false; off(); window.removeEventListener("storage", changed); };
+  }, [native,workspace,recovered]);
   const empty = !kept.length && (!native || (!legacy.length && !pending.length && !problem));
   // A read-only window (saved-storage.ts) shows saved items to read and copy, never to send, restore or discard.
   const ro = savedReadOnly();
@@ -103,10 +114,10 @@ export function NativeRecovery() {
         {k.state==="check" && <p className="mb-2 text-[14px] text-muted">{k.replaced ? "Open the chat first to put it back." : "Open the chat first, so AgentNet can check this message wasn’t sent."}</p>}
         <div className="flex flex-wrap gap-2">
           {ro && k.state==="offer" ? null : k.state==="offer"
-            ? <Button size="sm" variant="outline" disabled={!!busy} onClick={()=>void run(k.id,async()=>{store.putBackKept(k.id,k.conversation);setTick(t=>t+1);store.toast("Text is back in the draft.","ok");})}>Put back in draft</Button>
+            ? <Button size="sm" variant="outline" disabled={!!busy} onClick={()=>void run(k.id,async()=>{store.putBackKept(k.id,k.conversation);store.toast("Text is back in the draft.","ok");})}>Put back in draft</Button>
             : <Button size="sm" variant="outline" disabled={!!busy} onClick={()=>void run(k.id,async()=>{const dm=!!store.get().overview?.dms?.some(d=>d.id===k.conversation);await store.open({kind:dm?"dm":"thread",id:k.conversation});setOpen(false);})}>Open chat</Button>}
           <Button size="sm" variant="ghost" onClick={()=>void copyText(k.draft.text, store.host.android).then(ok=>store.toast(ok?"Copied":"Couldn’t copy here",ok?"ok":"error"))}>Copy text</Button>
-          {!ro && <Button size="sm" variant="ghost" disabled={!!busy} onClick={()=>void run(k.id,async()=>{store.discardKept(k.id,k.conversation);setTick(t=>t+1);})}>Discard</Button>}
+          {!ro && <Button size="sm" variant="ghost" disabled={!!busy} onClick={()=>void run(k.id,async()=>{store.discardKept(k.id,k.conversation);})}>Discard</Button>}
         </div>
         {errors[k.id] && <p role="alert" className="mt-2 text-danger [overflow-wrap:anywhere]">{errors[k.id]}</p>}
       </section>)}
