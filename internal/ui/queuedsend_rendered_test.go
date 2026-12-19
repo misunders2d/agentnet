@@ -71,7 +71,7 @@ func TestQueuedSendRendered(t *testing.T) {
 					return
 				}
 				switch {
-				case strings.HasPrefix(r.URL.Path, "/v1/persons/"):
+				case strings.HasPrefix(r.URL.Path, "/v1/persons/"), r.URL.Path == "/v1/stream":
 					for held.Load() {
 						time.Sleep(20 * time.Millisecond)
 					}
@@ -82,6 +82,7 @@ func TestQueuedSendRendered(t *testing.T) {
 				}
 			})
 			defer hub.SetHold(nil)
+			bob.NetworkChanged() // Invalidate live roster currency and keep the stream from restoring it.
 			// A row that really stopped: what a refusal leaves, in the store's own
 			// shape. It is the worker's next row, not its current one, so no
 			// attempt races this write.
@@ -97,8 +98,18 @@ func TestQueuedSendRendered(t *testing.T) {
 					if _, e := alice.SendConv(ctx, conv, client.ConvOutgoing{Body: "later inbound"}); e != nil {
 						http.Error(w, e.Error(), 500)
 					}
+				case "/__test/state":
+					var id, state string
+					query := r.URL.Query()
+					if err := side.QueryRow(`SELECT id, state FROM scheduled_sends
+						WHERE conv=? AND immediate=1 AND (id=? OR (body=? AND ?=''))`,
+						conv, query.Get("id"), query.Get("body"), query.Get("id")).Scan(&id, &state); err != nil {
+						http.Error(w, "no durable queue row", 409)
+						return
+					}
+					_, _ = w.Write([]byte(id + " " + state))
 				case "/__test/stop":
-					res, e := side.Exec(`UPDATE scheduled_sends SET state='needs_review',detail='This person cannot receive messages now.',diagnostic='GET https://hub.example/v1/persons/abc/chain?after=1: refused',rev=rev+1 WHERE body=? AND immediate=1 AND state='pending'`, r.URL.Query().Get("body"))
+					res, e := side.Exec(`UPDATE scheduled_sends SET state='needs_review',detail='This person cannot receive messages now.',diagnostic='GET https://hub.example/v1/persons/abc/chain?after=1: refused',rev=rev+1 WHERE conv=? AND body=? AND immediate=1 AND state='pending'`, conv, r.URL.Query().Get("body"))
 					n := int64(0)
 					if e == nil {
 						n, e = res.RowsAffected()

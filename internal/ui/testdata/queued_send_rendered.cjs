@@ -20,6 +20,17 @@ const BUDGET=1000;
   const control=async path=>{const r=await page.request.get(url.origin+path);assert.ok(r.ok(),path+': '+await r.text());};
   const timed=async(name,act,check)=>{const t0=Date.now();await act();await check(BUDGET);const took=Date.now()-t0;timings[name]=took;assert.ok(took<BUDGET,name+' took '+took+' ms');};
   const row=text=>root.locator('[data-mid]').filter({hasText:text});
+  const queueRow=async (key,query)=>{
+    const response=await page.request.get(url.origin+'/__test/state?'+key+'='+encodeURIComponent(query));
+    assert.ok(response.ok(),'missing durable queue row for '+query);
+    return (await response.text()).split(" ");
+  };
+  const waiting=async(text,timeout)=>{
+    await row(text).locator('[data-local-send="waiting"] [data-send-discard]').waitFor({timeout});
+    const [id,state]=await queueRow('body',text);
+    assert.match(state,/^(pending|dispatching)$/);
+    return id;
+  };
   const value=()=>field.inputValue();
   let order=[];
   const read=async()=>{order=await root.locator('[data-mid]').allTextContents();};
@@ -31,7 +42,7 @@ const BUDGET=1000;
   await field.fill('kept through a stall');
   await timed('send-visible',()=>send.click(),async b=>{await row('kept through a stall').first().waitFor({timeout:b});});
   assert.equal(await value(),'','composer cleared');
-  await page.waitForTimeout(1500);
+  await waiting('kept through a stall',10000);
   assert.equal(await row('kept through a stall').count(),1,'one row while the request is held');
   assert.equal(await value(),'','no text handed back while waiting');
   await noRequestWords();
@@ -43,8 +54,13 @@ const BUDGET=1000;
 
   // Cancel is the person's own act: gone at once, nothing else moved, a newer draft untouched.
   const discard=row('cancel this one').locator('[data-send-discard]');
-  await discard.waitFor({timeout:10000});
+  const cancelledID=await waiting('cancel this one',10000);
   await timed('cancel-gone',()=>discard.click(),async b=>{await row('cancel this one').first().waitFor({state:'detached',timeout:b});});
+  const deadline=Date.now()+10000;
+  while((await queueRow('id',cancelledID))[1]!=='cancelled'){
+    assert.ok(Date.now()<deadline,'optimistic removal never became a durable cancellation');
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
   assert.equal(await row('kept through a stall').count(),1);
   assert.equal(await value(),'draft stays','a newer draft is not overwritten');
   await field.fill('');
@@ -53,7 +69,7 @@ const BUDGET=1000;
   await field.fill('stopped then retried');
   await send.click();
   await row('stopped then retried').first().waitFor({timeout:BUDGET});
-  await page.waitForTimeout(400);
+  await waiting('stopped then retried',10000);
   await control('/__test/stop?body='+encodeURIComponent('stopped then retried'));
   const stopped=row('stopped then retried');
   await stopped.locator('[data-local-send="stopped"]').first().waitFor({timeout:10000});
@@ -97,6 +113,8 @@ const BUDGET=1000;
   await read();
   assert.ok(at('kept through a stall')<at('later inbound'),'place kept after reload');
   await noRequestWords();
+
+  assert.equal(await row('cancel this one').count(),0,'cancelled row stays gone after reload');
 
   // The connection answers: the same rows settle, once each, in the same place.
   await control('/__test/open');
