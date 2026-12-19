@@ -53,7 +53,11 @@ func newCheckpoints(writer *sql.DB, path string) *Checkpoints {
 // Changed samples the WAL only on writes. Concurrent hints coalesce and
 // never wait for a checkpoint, a reader, or a timer.
 func (c *Checkpoints) Changed() {
-	if c == nil || c.changes.Add(1)%16 != 0 || !c.mu.TryLock() {
+	if c == nil {
+		return
+	}
+	hint := c.changes.Add(1)
+	if hint%16 != 0 || !c.mu.TryLock() {
 		return
 	}
 	if c.db == nil {
@@ -62,11 +66,17 @@ func (c *Checkpoints) Changed() {
 	}
 	go func() {
 		defer c.mu.Unlock()
-		var busy, frames, copied int
-		// Use outstanding frames, not the size of the reusable WAL file.
-		if c.db.QueryRow("PRAGMA main.wal_checkpoint(NOOP)").Scan(&busy, &frames, &copied) == nil && busy == 0 && frames-copied >= c.frames {
-			// A partial or busy pass leaves work for the next hint or SQLite.
-			_, _ = c.db.Exec("PRAGMA main.wal_checkpoint(PASSIVE)")
+		// SQLite can rewind only a fully copied WAL. Even a small tail
+		// keeps the foreground auto-checkpoint approaching. Take at most
+		// one extra pass for writes that arrived during the first copy.
+		for range 2 {
+			var busy, frames, copied int
+			if c.db.QueryRow("PRAGMA main.wal_checkpoint(NOOP)").Scan(&busy, &frames, &copied) != nil || busy != 0 || frames < c.frames || frames <= copied {
+				return
+			}
+			if _, err := c.db.Exec("PRAGMA main.wal_checkpoint(PASSIVE)"); err != nil || hint == c.changes.Load() {
+				return
+			}
 		}
 	}()
 }

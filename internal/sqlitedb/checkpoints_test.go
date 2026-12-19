@@ -66,3 +66,65 @@ func TestBackgroundCheckpointKeepsWriterFree(t *testing.T) {
 		c.Changed()
 	}
 }
+
+// A reader can keep the last frame pinned while an otherwise large
+// checkpoint runs. Once it leaves, finish that tail before the next writer
+// reaches SQLite's automatic threshold.
+func TestBackgroundCheckpointFinishesPinnedTail(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tail.db")
+	d, err := Open(path, []string{"CREATE TABLE turns(n INTEGER PRIMARY KEY)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	c := newCheckpoints(d, path)
+	if c == nil {
+		t.Fatal("maintenance handle missing")
+	}
+	defer c.Close()
+	c.frames = 3
+	read, err := OpenReader(path, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close()
+	for range c.frames {
+		if _, err := d.Exec("INSERT INTO turns DEFAULT VALUES"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lease, err := read.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Rollback()
+	var n int
+	if err := lease.QueryRow("SELECT count(*) FROM turns").Scan(&n); err != nil || n != c.frames {
+		t.Fatalf("reader: %d rows, %v", n, err)
+	}
+	if _, err := d.Exec("INSERT INTO turns DEFAULT VALUES"); err != nil {
+		t.Fatal(err)
+	}
+	pending := func() int {
+		t.Helper()
+		for range 16 {
+			c.Changed()
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		var busy, frames, copied int
+		if err := d.QueryRow("PRAGMA main.wal_checkpoint(NOOP)").Scan(&busy, &frames, &copied); err != nil || busy != 0 {
+			t.Fatalf("checkpoint busy=%d error=%v", busy, err)
+		}
+		return frames - copied
+	}
+	if got := pending(); got != 1 {
+		t.Fatalf("expected one pinned frame, got %d", got)
+	}
+	if err := lease.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if got := pending(); got != 0 {
+		t.Fatalf("unpinned frames left to the foreground writer: %d", got)
+	}
+}
