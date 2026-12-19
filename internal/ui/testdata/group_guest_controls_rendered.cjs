@@ -1908,11 +1908,14 @@ if(process.env.AGENTNET_FOLLOWUP_REGRESSION==='1'){
    await page.evaluate(()=>{fixture.followupStageFailure=true;fixture.followupFailed=true;});
    await form.locator('[data-part="send"]').click();await page.getByText(/Synthetic second stage failure/).first().waitFor();
    assert.deepEqual(await calls(),[],'second stage failure sends no steering');assert.match(await page.locator('#skin').evaluate(e=>e.shadowRoot.innerText||e.shadowRoot.textContent),/terms.md/,'original files stay with the exact retry');
-   const firstStage=await page.evaluate(()=>fixture.followupStages[0].id);
+   const failedStage=await page.evaluate(()=>fixture.followupStages[0].id);
+   assert.deepEqual(await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/upload/discard').map(r=>r.body.ids)),[[failedStage]],'partial staging failure releases the unused native slot');
    await field.fill('A newer draft during the staged-file retry');
    await page.getByRole('button',{name:/Retry/}).first().click();await page.waitForFunction(()=>fixture.requests.filter(r=>r.path==='/api/request/followup').length===1);
-   const stagedCall=(await calls())[0];assert.equal(stagedCall.body.files[0],firstStage,'prepared first file is retained across the second-file failure');
-   assert.equal(await page.evaluate(()=>fixture.followupStages.length),2);assert.equal(await field.inputValue(),'A newer draft during the staged-file retry');
+   const stagedCall=(await calls())[0],retryStages=(await page.evaluate(()=>fixture.followupStages)).slice(1);
+   assert.deepEqual(stagedCall.body.files,retryStages.map(f=>f.id),'retry submits fresh stages in attachment order');
+   assert.deepEqual(retryStages.map(f=>[f.name,f.text]),[['terms.md','English terminology'],['fail-second.md','later file']],'retry preserves both original files');
+   assert.match(stagedCall.body.body,/A staged correction$/);assert.equal(await field.inputValue(),'A newer draft during the staged-file retry');
    await choose(' Use English instead');
    await form.locator('input[type=file]').setInputFiles({name:'terms.md',mimeType:'text/markdown',buffer:Buffer.from('English terminology')});
    await page.evaluate(()=>fixture.followupFailed=false);
