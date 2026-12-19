@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime/trace"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,16 +72,70 @@ func TestMEL942ProbeTrace(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer trace.Stop()
-	TestMEL942ProbeLegs(t)
+	t.Setenv("AGENTNET_PROBE_NORMAL", "")
+	mel942Legs(t)
+	t.Errorf("probe: forced failure so go test prints the logs")
+}
+
+var mel942Hub = func(t *testing.T, dir, phone string) {
+	matches, _ := filepath.Glob(filepath.Join(dir, "*.db"))
+	for _, m := range matches {
+		db, err := sqlitedb.OpenReader(m, 1)
+		if err != nil {
+			t.Logf("MEL-942 probe hub db %s: %v", m, err)
+			continue
+		}
+		rows, err := db.Query(`SELECT sender, recipient, count(*) FROM messages GROUP BY sender, recipient ORDER BY 3 DESC`)
+		if err != nil {
+			t.Logf("MEL-942 probe hub db %s: %v", m, err)
+			db.Close()
+			continue
+		}
+		for rows.Next() {
+			var s, r string
+			var n int
+			rows.Scan(&s, &r, &n)
+			t.Logf("MEL-942 probe hub messages %s -> %s: %d", s, r, n)
+		}
+		rows.Close()
+		var receipts, blobs int
+		db.QueryRow(`SELECT count(*) FROM receipts`).Scan(&receipts)
+		db.QueryRow(`SELECT count(*) FROM blobs`).Scan(&blobs)
+		t.Logf("MEL-942 probe hub %s receipts %d blobs %d", filepath.Base(m), receipts, blobs)
+		db.Close()
+	}
 }
 
 var mel942Leg func(k int, leg string, d time.Duration, state string)
 
 // TestMEL942ProbeLegs splits each live message's lag into the send leg
 // (bob's SendConv: local store plus the Hub post) and the rest (Hub stream
-// to the phone's store), and fails on purpose so go test prints the logs.
+// to the phone's store), once with every store syncing its commits and once
+// per store with that store alone skipping its sync, and fails on purpose so
+// go test prints the logs.
 func TestMEL942ProbeLegs(t *testing.T) {
-	type rec struct{ send, total time.Duration; state string }
+	variants := []string{"", "hub", "phone", "alice", "bob", "hub,phone,alice,bob"}
+	if v := os.Getenv("AGENTNET_PROBE_VARIANTS"); v != "" {
+		variants = strings.Split(v, ";")
+	}
+	for _, v := range variants {
+		name := v
+		if name == "" {
+			name = "all-full"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AGENTNET_PROBE_NORMAL", v)
+			mel942Legs(t)
+		})
+	}
+	t.Errorf("probe: forced failure so go test prints the logs")
+}
+
+func mel942Legs(t *testing.T) {
+	type rec struct {
+		send, total time.Duration
+		state       string
+	}
 	recs := map[int]*rec{}
 	mel942Leg = func(k int, leg string, d time.Duration, state string) {
 		r := recs[k]
@@ -94,31 +149,39 @@ func TestMEL942ProbeLegs(t *testing.T) {
 			r.total = d
 		}
 	}
-	defer func() { mel942Leg = nil }()
+	t.Cleanup(func() {
+		mel942Leg = nil
+		var keys []int
+		for k := range recs {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		var sends, rests, idleSends, idleRests []time.Duration
+		for _, k := range keys {
+			r := recs[k]
+			if r.total == 0 {
+				continue
+			}
+			if k < 1000 {
+				sends, rests = append(sends, r.send), append(rests, r.total-r.send)
+			} else {
+				idleSends, idleRests = append(idleSends, r.send), append(idleRests, r.total-r.send)
+			}
+			if r.total > 700*time.Millisecond {
+				t.Logf("MEL-942 probe live-%d total %v send %v (%s) rest %v", k, r.total.Round(time.Millisecond), r.send.Round(time.Millisecond), r.state, (r.total - r.send).Round(time.Millisecond))
+			}
+		}
+		q := func(d []time.Duration, f float64) time.Duration {
+			s := slices.Clone(d)
+			slices.Sort(s)
+			if len(s) == 0 {
+				return 0
+			}
+			return s[min(len(s)-1, int(f*float64(len(s))))].Round(time.Millisecond)
+		}
+		t.Logf("MEL-942 probe [%s] legs while draining (n=%d): send p50 %v p95 %v max %v; rest p50 %v p95 %v max %v; idle send p50 %v max %v rest p50 %v max %v",
+			os.Getenv("AGENTNET_PROBE_NORMAL"), len(sends), q(sends, .5), q(sends, .95), q(sends, 1), q(rests, .5), q(rests, .95), q(rests, 1), q(idleSends, .5), q(idleSends, 1), q(idleRests, .5), q(idleRests, 1))
+		t.Errorf("probe: forced failure so go test prints the logs")
+	})
 	TestReconnectBacklogKeepsLiveMessagesForeground(t)
-	var keys []int
-	for k := range recs {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	var sends, rests []time.Duration
-	for _, k := range keys {
-		r := recs[k]
-		if k < 1000 {
-			sends, rests = append(sends, r.send), append(rests, r.total-r.send)
-		}
-		if r.total > 400*time.Millisecond || k >= 1000 {
-			t.Logf("MEL-942 probe live-%d total %v send %v (%s) rest %v", k, r.total.Round(time.Millisecond), r.send.Round(time.Millisecond), r.state, (r.total - r.send).Round(time.Millisecond))
-		}
-	}
-	q := func(d []time.Duration, f float64) time.Duration {
-		s := slices.Clone(d)
-		slices.Sort(s)
-		if len(s) == 0 {
-			return 0
-		}
-		return s[min(len(s)-1, int(f*float64(len(s))))].Round(time.Millisecond)
-	}
-	t.Logf("MEL-942 probe legs while draining: send p50 %v p95 %v max %v; rest p50 %v p95 %v max %v", q(sends, .5), q(sends, .95), q(sends, 1), q(rests, .5), q(rests, .95), q(rests, 1))
-	t.Errorf("probe: forced failure so go test prints the logs")
 }

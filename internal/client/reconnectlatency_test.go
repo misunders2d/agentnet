@@ -125,6 +125,9 @@ func TestReconnectBacklogKeepsLiveMessagesForeground(t *testing.T) {
 	t.Logf("MEL-942 reconnect backlog %d rows (eager parts only: %v): first useful message %v; live lag while draining p50 %v p95 %v max %v (n=%d); idle p50 %v max %v; bulk drain %v; parts %v; phone shows %d rows (older on server)",
 		rows, w.alice.eagerHistory, firstUseful.Round(time.Millisecond), p(during, .5).Round(time.Millisecond), p(during, .95).Round(time.Millisecond), p(during, 1).Round(time.Millisecond), len(during),
 		p(after, .5).Round(time.Millisecond), p(after, 1).Round(time.Millisecond), drained.Round(time.Millisecond), parts, shown)
+	if mel942Hub != nil {
+		mel942Hub(t, w.hub.Dir, phone.Address)
+	}
 	// The acceptance bound is local feedback under 1100 ms; a live message
 	// crossing the Hub twice gets the same ceiling while history drains.
 	if max := p(during, 1); max > 1100*time.Millisecond {
