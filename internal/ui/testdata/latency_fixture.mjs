@@ -403,7 +403,7 @@ try {
  // Self-tests in this real page, with real driver input: pass, untrusted-on-target, true before
  // input, wrong target, visible before handler, and (first vector) a retained dispatch error.
  const namedSelfTests=async()=>{
-  const box=document.createElement('div');box.style.cssText='position:fixed;left:0;top:0;z-index:2147483647;display:flex;gap:4px;background:#fff';shadow.appendChild(box);
+  const box=document.createElement('div');box.style.cssText='position:fixed;left:0;top:0;z-index:2147483647;display:flex;max-width:100vw;flex-wrap:wrap;gap:4px;background:#fff';shadow.appendChild(box);
   const mk=(id,hidden)=>{const b=document.createElement('button');b.textContent=id;b.setAttribute('data-an-control','agentnet:selftest#'+id);b.style.cssText='width:56px;height:32px'+(hidden?';display:none':'');box.appendChild(b);return b;},out=document.createElement('output');box.appendChild(out);
   const run=async(id,el,expected,opts={})=>{const record={id:'selftest.'+id,expected:id};try{await namedDispatch(()=>el.click(),record,expected,{...opts,selftest:true});if(opts.settle){const end=performance.now()+opts.settle;while(record.trusted.first_true_at===null&&performance.now()<end)await pause(10);}namedFinish(record,performance.now());}catch(e){if(record.trusted)record.trusted.threw=String(e.message).slice(0,300);}finally{if(record.trusted?.stop){record.trusted.stop();delete record.trusted.stop;}}if(record.trusted){record.trusted.request_cleared=window.__anNamedRequest===null&&!shadow.querySelector('[data-an-named-target]');record.trusted.cleanup_ok=active.listeners===0&&active.observers===0;if(opts.expect)record.trusted.selftest_expect=opts.expect;(reports.namedSelfTests||=[]).push(record.trusted);}};
   try{
