@@ -13,8 +13,8 @@ import (
 // unread_dirty does for unread numbers: "c:"+conv, "p:"+peer for a direct peer's
 // device threads, "h" for history copying's progress, "*" for all.
 //
-// Scoping is the only filter, and it leans one way: a table whose scope is not
-// plain marks everything. A missed scope would show old state; an extra one only
+// A table whose scope is not plain marks everything. Transport receipt
+// markers have no presentation. A missed scope would show old state; an extra one only
 // rebuilds. Copies between devices (viewCarrierSubs) are no chat's rows: a whole
 // catch-up marks only "h".
 const viewCarrierSubs = `('model-sync','device-history','device-file','topic-sync','topic-state-sync','direct-topic-sync','invitation-sync','reminder-sync','read-sync','root-sync','history-archive','drive-space')`
@@ -105,6 +105,23 @@ INSERT INTO view_dirty(key,seq) VALUES('*',1);
 	viewTable("device_jobs", "device_history_jobs", viewFixedKey("h")) +
 	viewTable("device_pending", "device_history_pending", viewFixedKey("h")) +
 	viewTable("device_copies", "device_history_copies", viewFixedKey("h"))
+
+// ACK retries and confirmation change only acked and receipt_gen. They do
+// not change a message, its read state or a visible delivery receipt. Limit
+// the trigger by updated columns so a mixed edit still refreshes both scopes.
+// TestViewInboxUpdateColumns keeps this list in step with the schema.
+const viewInboxColumns = "id,sender,ts,kind,body,reply_to,received_at,read_at,session,state,status,responder," +
+	"result_id,detail,notified,arrival,session_ref,review_sent,verified_by,conv,lid,sub," +
+	"replica,origin,emotion,target,content_hash,attempts,last_attempt_at,received_ms,pid," +
+	"local,claimed_fp,via,ref_id,ref_fp,agent_id,executor,group_admission,receiver_route," +
+	"human,status_due,run_pgid,run_start,quote,topic_done,topic,topic_event,send_group," +
+	"send_group_conflict,group_history,request_followup,agent_context,steering_parent," +
+	"steering_attempt,queued_followup_parent,queued_followup_attempt,local_detail," +
+	"edit_readers"
+
+var viewInboxReceiptSchema = "DROP TRIGGER view_inbox_set;\n" +
+	viewTrigger("inbox_set", "AFTER UPDATE OF "+viewInboxColumns+" ON inbox", "NOT "+viewCarrier("NEW"),
+		unreadRowKey("OLD", "sender"), unreadRowKey("NEW", "sender"), unreadHistoryKey("in", "NEW.id"))
 
 // ViewDirtySince returns the scopes whose list summaries may have changed after
 // mark, and the next mark. A summary read after this call is at least as new as

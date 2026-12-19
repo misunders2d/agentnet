@@ -36,6 +36,10 @@ func TestViewDirtyNamesTheScopeOfEveryWrite(t *testing.T) {
 	}{
 		// A row received moves the arrival count, which history progress reads.
 		{"chat message", inbox + `('i1','s',1,'message','b',1,'C1',NULL)`, "c:C1 h"},
+		{"receipt confirmed", `UPDATE inbox SET acked=1 WHERE id='i1'`, ""},
+		{"receipt retry", `UPDATE inbox SET acked=0 WHERE id='i1'`, ""},
+		{"receipt generation", `UPDATE inbox SET receipt_gen=receipt_gen+1 WHERE id='i1'`, ""},
+		{"receipt with changed message", `UPDATE inbox SET acked=1,body='edited' WHERE id='i1'`, "c:C1"},
 		{"read", `UPDATE inbox SET read_at=2 WHERE id='i1'`, "c:C1"},
 		{"moved", `UPDATE inbox SET conv='C2' WHERE id='i1'`, "c:C1 c:C2"},
 		{"deleted", `DELETE FROM inbox WHERE id='i1'`, "c:C2"},
@@ -165,5 +169,27 @@ func TestViewDirtyStartsWithEverythingOnAnUpgrade(t *testing.T) {
 	}
 	if keys, _, _ = a.ViewDirtySince(mark); !slices.Equal(keys, []string{"c:C1"}) {
 		t.Fatalf("a later write marks %v", keys)
+	}
+}
+
+// Name every inbox field other than transport-only acknowledgment markers.
+// A later migration must decide explicitly whether a new field affects a view.
+func TestViewInboxUpdateColumns(t *testing.T) {
+	s, err := openStore(filepath.Join(t.TempDir(), "agent.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	var want string
+	if err := s.db.QueryRow(`SELECT group_concat(name,',') FROM (SELECT name FROM pragma_table_xinfo('inbox')
+		WHERE name NOT IN ('acked','receipt_gen') ORDER BY cid)`).Scan(&want); err != nil {
+		t.Fatal(err)
+	}
+	var trigger string
+	if err := s.db.QueryRow(`SELECT sql FROM sqlite_master WHERE name='view_inbox_set'`).Scan(&trigger); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(trigger, "AFTER UPDATE OF "+want+" ON inbox") {
+		t.Errorf("expected the visible inbox fields in the update trigger: %s", want)
 	}
 }
