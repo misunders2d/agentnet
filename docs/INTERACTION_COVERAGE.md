@@ -53,6 +53,19 @@ catch-up slice references below still apply. Bulk drain measures the
 source's catch-up of every copy. A chat's first page ships immediately,
 and later pages are packed full or at the chat's end.
 
+Buffered Go receipt events now share one durable commit, including their
+stream cursor. The rollback regression checks that a failed receipt in the
+middle leaves every receipt and the cursor unchanged for replay.
+On `b27d9577`, the 600-row ThinkPad tmpfs run passed with 307 ms to the
+newest message and 79 ms maximum live lag. On the ThinkPad SSD, the
+6,000-row run reached the newest message in 354 ms but hit 1.693 s maximum
+live lag. A traced SSD rerun also exceeded the 1.1 s bound and showed
+overlapping disk waits in client outbox and receipt commits, Hub message
+and ack commits, and archive spooling. The same Windows fixture and disk
+failed three of five 600-row runs, with maxima of 2.051 s, 3.841 s and
+9.422 s. The release latency gate remains open.
+[Windows CI](https://github.com/misunders2d/agentnet/actions/runs/50474897966)
+
 Go and browser sources both page group and topic turns. Group proofs,
 contexts and copies with embedded files travel in eager parts.
 Pages are selected per chat, so a topic can fetch a page whose turns
