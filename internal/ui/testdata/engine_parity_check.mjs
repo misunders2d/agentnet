@@ -59,7 +59,9 @@ assert.deepEqual(open.scope,['c:'+a],'an open chat says which keys it shows');
 assert(Number.isSafeInteger(open.seq)&&open.messages.length>0);
 // real paths: a sent copy's receipt belongs to its chat
 const row=(await store.byConv('outbox',a)).find(r=>!r.control);await store.write([{s:'outbox',k:row.id,v:{...row,state:'custody'}}]);
-clearTimeout(e.burst.quiet);e.burst.gap=0;e.burst.pending=false;told.length=0;
+assert.equal(e.burst.timer,null,'the local flush cancels the pending arrival timer');
+e.burst.told=-Infinity; // idle again, before a new receipt burst
+told.length=0;
 await e.dispatch('receipt',JSON.stringify({id:row.id,state:'delivered',seq:1}));
 assert.deepEqual(told.pop(),['c:'+a],'a receipt touches its own chat');
 await e.dispatch('receipt',JSON.stringify({id:'f'.repeat(32),state:'delivered',seq:2}));e.tell();

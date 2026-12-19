@@ -124,6 +124,14 @@ the upgrade explicitly. After it closed, retry preserved the catalog.
 The test covers another connection's updates, deletion boundaries and a
 single warm catalog scan. These are local test measurements.
 
+A local edit or navigation no longer consumes the first arrival's instant
+refresh. A local action that actually flushes queued arrivals still
+advances the 250 ms catch-up cadence. `TestBrowserEngineParity` checks
+this boundary, scoped chat sets and broad changes. A failed on-demand
+page stays retryable on an ordinary background wake in the native core
+as it already did in the browser. A reader's explicit retry clears the
+error for that request. The 650-message fixture uses a simulated outage.
+
 ### Cached browser startup
 
 The cached-first flow uses the same local-first approach as Telegram
@@ -149,6 +157,14 @@ of 100 messages, the latter was 306 and 308 ms. `TestBrowserConvIndexRealIndexed
 checks missing, interleaved and dense marks in the requested order, including
 duplicate keys. A single read transaction covers the bounded key probe and
 value reads. This does not establish physical Safari startup time.
+
+A further three alternating held-relay runs compared `a3dfd6b9` with
+one signed-root parse per DM view and one lookup per visible topic
+message. On the same synthetic 5,000-message chat the newest message
+appeared 503, 516 and 561 ms after a tap before the change, and 394,
+405 and 446 ms after. The root check no longer scales with the number
+of messages. `TestBrowserMessengerFieldsEngine` checks the action lists
+and root reads. This remains a whole-chat IndexedDB read.
 
 ## MEL-646 older messages from the server, MEL-942 reconnect, December 18, 2026
 

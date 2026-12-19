@@ -3,10 +3,13 @@ import {loadComicStore} from './comic_store_vm.mjs';
 
 const Store=loadComicStore();
 const store=Object.create(Store.prototype);
+let cancelled=0;
+store.landing={cancel(){cancelled++;}};
 store.state={drafts:{}};
 store.set=patch=>Object.assign(store.state,patch);
 const conv='chat',topic='warehouse';
 store.openInvite(conv);
+assert.equal(cancelled,1,'opening the invitation cancels a pending navigation');
 assert.equal(store.state.invite.topic,'','Main flow never defaults to all topics');
 store.state.drafts[conv]={text:'',topic};
 for(const selected of [undefined,['inside','outside']]){

@@ -1297,10 +1297,12 @@ export class Engine {
     if (this.erased.size) this.scheduleErase(); // a change may end work an erased turn's text was kept for
   }
 
-  tell() {
+  tell(arrival = false) {
+    // A local action alone must not delay the first incoming message.
+    // A local action flushing a queued arrival counts as that arrival.
+    if (arrival || this.burst.timer !== null) this.burst.told = performance.now();
     clearTimeout(this.burst.timer);
     this.burst.timer = null;
-    this.burst.told = performance.now();
     const keys = this.burst.keys ? [...this.burst.keys] : undefined;
     this.burst.keys = undefined; // none since this telling
     for (const f of this.listeners) {
@@ -1311,7 +1313,7 @@ export class Engine {
   arrived() {
     const b = this.burst;
     const wait = arrivalRefresh - (performance.now() - b.told);
-    if (wait <= 0) this.tell();
+    if (wait <= 0) this.tell(true);
     else b.timer ??= setTimeout(() => this.tell(), wait);
   }
 
