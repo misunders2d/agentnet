@@ -9,6 +9,21 @@ const seen=new Set(reports.flatMap(r=>r.seenControls||[])),fired=new Set(reports
 // Named-expectation rows qualify only on their own evidence; generic trusted rows stay diagnostic.
 const namedHandlerOK=x=>typeof x.control_id==='string'&&x.predicate_error==null&&x.is_trusted===true&&x.target_match===true&&x.dispatch_ok===true&&x.mixed_synthetic===false&&x.expected_at_input===false&&x.true_before_input===false&&x.handler_fired===true&&[x.input_at,x.visible_at,x.input_to_visible_ms,x.handler_at].every(Number.isFinite)&&x.handler_at>=x.input_at&&x.handler_at<=x.visible_at&&(x.label_activation_at===undefined||Number.isFinite(x.label_activation_at)&&x.label_activation_at>=x.input_at&&x.label_activation_at<=x.handler_at)&&Math.abs(x.visible_at-x.input_at-x.input_to_visible_ms)<1e-6&&x.input_to_visible_ms>=0&&x.input_to_visible_ms<1000;
 const selectIDs=new Set(inventory.controls.filter(r=>r.population==='comic-react'&&r.element==='select'&&r.handlers?.includes('onChange')).map(r=>r.definition_id));
+const fileIDs=new Set(inventory.controls.filter(r=>r.population==='comic-react'&&r.element==='input'&&
+ r.handlers?.includes('onChange')&&/\btype="file"/.test(r.node?.attrs||'')).map(r=>r.definition_id));
+const fileNames=new Map([
+ ['compose.portable-file',['portable-proof.txt']],
+ ['media.photo-select',['fixture-photo.png']],
+ ['media.video-select',['fixture-video.mp4','fixture-video.webm']],
+ ['media.unsupported-select',['fixture-unsupported.mp4']],
+]);
+const fileOK=(x,action,report)=>report.engine==='chromium'&&x.assertion_kind==='named-file'&&
+ x.status==='executed-pass'&&x.action_id===action.id&&fileIDs.has(x.control_id)&&
+ x.control_id.endsWith('/Composer.tsx#candidate/input/onChange#1')&&namedHandlerOK(x)&&
+ x.input_event==='change'&&x.first_true_at===x.visible_at&&x.preexisting===false&&
+ x.intervening_inputs===0&&x.file_identity===true&&Number.isSafeInteger(x.file_size)&&x.file_size>0&&
+ fileNames.get(action.id)?.includes(x.file_name)===true&&[x.request_at,x.ack_at].every(Number.isFinite)&&
+ x.request_at<=x.input_at&&x.handler_at<=x.ack_at;
 const calendarTypes=new Map(inventory.controls.filter(r=>r.population==='comic-react'&&r.element==='input'&&r.handlers?.includes('onChange'))
  .map(r=>[r.definition_id,r.node?.attrs?.match(/\btype="(date|time)"/)?.[1]]).filter(([,type])=>type));
 const formIDs=new Set(inventory.controls.filter(r=>r.population==='comic-react'&&r.element==='form'&&r.handlers?.includes('onSubmit')).map(r=>r.definition_id));
@@ -26,8 +41,8 @@ const clickOK=x=>{
  const handler=grid?'agentnet:internal/ui/web/src/features/Emoji.tsx#keys/Picker.Root/onEmojiSelect,onKeyDown#1#onEmojiSelect':x.control_id+(context?'#onContextMenu':'#onClick');
  return x.activation_handler===handler&&[x.activation_at,x.ack_at].every(Number.isFinite)&&x.input_at<=x.activation_at&&x.activation_at<=x.handler_at&&x.handler_at<=x.ack_at;
 };
-const namedOK=x=>clickOK(x)&&x.assertion_kind==='named-expectation'&&x.form_id===undefined&&!selectIDs.has(x.control_id)&&!calendarTypes.has(x.control_id)&&x.input_event!=='beforeinput'&&x.input_event!=='input'&&x.edit_at===undefined&&namedHandlerOK(x);
-const textOK=x=>x.assertion_kind==='named-text'&&!selectIDs.has(x.control_id)&&!calendarTypes.has(x.control_id)&&namedHandlerOK(x)&&x.input_event==='beforeinput'&&
+const namedOK=x=>clickOK(x)&&x.assertion_kind==='named-expectation'&&x.form_id===undefined&&!fileIDs.has(x.control_id)&&!selectIDs.has(x.control_id)&&!calendarTypes.has(x.control_id)&&x.input_event!=='beforeinput'&&x.input_event!=='input'&&x.edit_at===undefined&&namedHandlerOK(x);
+const textOK=x=>x.assertion_kind==='named-text'&&!fileIDs.has(x.control_id)&&!selectIDs.has(x.control_id)&&!calendarTypes.has(x.control_id)&&namedHandlerOK(x)&&x.input_event==='beforeinput'&&
  /[\/,]on(?:Change|Input)(?=[,#])/.test(x.control_id)&&Number.isFinite(x.edit_at)&&
  x.edit_at>=x.input_at&&x.edit_at<=x.handler_at&&x.first_true_at===x.visible_at&&
  x.field_visible===true&&x.field_matches===true&&x.intervening_inputs===0;
@@ -70,7 +85,7 @@ const transitionOK=(x,kind)=>{
  return true;
 };
 const primitiveOK=x=>{const b=PRIMITIVE_BINDINGS[x.control_id];return !!b&&x.assertion_kind==='primitive-'+b[1]&&x.primitive===b[0]&&x.primitive_kind===b[1]&&x.primitive_binding_ok===true&&transitionOK(x,b[1])&&x.predicate_error==null&&x.is_trusted===true&&x.target_match===true&&x.dispatch_ok===true&&x.mixed_synthetic===false&&x.expected_at_input===false&&x.own_at_input===false&&x.true_before_input===false&&x.intervening_inputs===0&&(b[1]==='open'?x.owned_popup_preexisting===false:x.unrelated_changes===0)&&[x.input_at,x.first_true_at,x.visible_at,x.input_to_visible_ms].every(Number.isFinite)&&x.visible_at===x.first_true_at&&Math.abs(x.visible_at-x.input_at-x.input_to_visible_ms)<1e-6&&x.input_to_visible_ms>=0&&x.input_to_visible_ms<1000;};
-const named=reports.flatMap(r=>(r.actions||[]).filter(a=>a.trusted).map(a=>({...a.trusted,cell:[r.writeDelayMs?'held':'normal',r.suite,r.viewport?r.viewport.width+'x'+r.viewport.height:'?',r.engine||'?'].join('/'),qualified:namedOK(a.trusted)||submitOK(a.trusted)||textOK(a.trusted)||selectOK(a.trusted)||calendarOK(a.trusted)||primitiveOK(a.trusted)})));
+const named=reports.flatMap(r=>(r.actions||[]).filter(a=>a.trusted).map(a=>({...a.trusted,cell:[r.writeDelayMs?'held':'normal',r.suite,r.viewport?r.viewport.width+'x'+r.viewport.height:'?',r.engine||'?'].join('/'),qualified:namedOK(a.trusted)||submitOK(a.trusted)||textOK(a.trusted)||selectOK(a.trusted)||calendarOK(a.trusted)||fileOK(a.trusted,a,r)||primitiveOK(a.trusted)})));
 const namedRows=id=>named.filter(x=>x.control_id===id);
 const trusted=reports.flatMap(r=>r.trusted_interactions||[]), scopedFiles=(process.env.AGENTNET_INTERACTION_SCOPE_FILES||'').split(',').filter(Boolean), rows=inventory.controls.filter(x=>x.population==='comic-react'), byFile=new Map();for(const row of rows){const key=row.source_ref.path;(byFile.get(key)||byFile.set(key,[]).get(key)).push(row);}
 const attempts=id=>trusted.filter(x=>x.control_id===id), executed=id=>attempts(id).some(x=>x.status==='executed-pass'), failed=id=>!executed(id)&&attempts(id).some(x=>['executed-fail','failed'].includes(x.status)), unreachableRow=id=>!executed(id)&&!failed(id)&&attempts(id).some(x=>['unreachable','not_run'].includes(x.status)), dimensions=(id)=>{const a=attempts(id),seenKinds=new Set(a.map(x=>x.input_kind));return{normal_history:'not_run',history_10x:'not_run',cold:'not_run',warm:a.length?'run':'not_run',sync:'not_run',offline:'not_run',failing_backend:'not_run',touch:seenKinds.has('tap')?'run':'not_run',keyboard:seenKinds.has('keyboard')?'run':'not_run',platform_apply:'not_run',native_db_sync_contention:'not_run'};};

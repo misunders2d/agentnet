@@ -386,6 +386,74 @@ try {
   const fromStart=to<=options.length-1-to,steps=fromStart?to:options.length-1-to;
   return ['Space',fromStart?'Home':'End',...Array(steps).fill(fromStart?'ArrowDown':'ArrowUp'),'Enter'];
  };
+ const namedFileDispatch=async(action,record,expected,file)=>{
+  const picker=root.querySelector('input[type=file]');
+  const opener=root.querySelector('button[aria-label="Attach a file"]');
+  const control_id=picker?.getAttribute('data-an-control');
+  const t=record.trusted={assertion_kind:'named-file',action_id:record.id,control_id,status:'unbound'};
+  if(query.get('namedFiles')!=='1'||!control_id?.endsWith('/Composer.tsx#candidate/input/onChange#1')||!opener){
+   t.reason='no Chromium file chooser driver or own tagged composer picker';
+   action();return;
+  }
+  const seq=globalThis.__anNamedSeq=(globalThis.__anNamedSeq||0)+1;
+  const filesRoot=picker.getRootNode();
+  const bytes=Array.from(new Uint8Array(await file.arrayBuffer()));
+  Object.assign(t,{input_event:'change',is_trusted:false,target_match:false,mixed_synthetic:false,
+   handler_fired:false,file_name:file.name,file_size:file.size,preexisting:picker.files.length!==0||!!expected(),
+   intervening_inputs:0,predicate_error:null,true_before_input:false,first_true_at:null});
+  let selected,change,stop=false;
+  const sample=()=>{
+   if(stop||t.first_true_at!==null)return;
+   if(t.handler_fired&&expected()){t.first_true_at=performance.now();return;}
+   requestAnimationFrame(sample);
+  };
+  const listen=e=>{
+   if(!e.isTrusted)t.mixed_synthetic=true;
+   const files=picker.files;
+   if(!e.isTrusted||e.composedPath()[0]!==picker||files.length!==1||
+      files[0].name!==file.name||files[0].size!==file.size){t.intervening_inputs++;return;}
+   if(e.type==='input'&&!selected){
+    selected=files[0];return;
+   }
+   if(e.type!=='change'||change||files[0]!==selected){t.intervening_inputs++;return;}
+   change=e;
+   Object.assign(t,{input_at:performance.now(),is_trusted:true,target_match:true,expected_at_input:!!expected()});
+  };
+  for(const type of ['input','change'])filesRoot.addEventListener(type,listen,true);
+  observeOwnHandler=(id,event)=>{
+   if(change&&event?.nativeEvent===change&&event.currentTarget===picker&&id===control_id+'#onChange'){
+    t.handler_fired=true;t.handler_at=performance.now();
+   }
+  };
+  try{
+   opener.setAttribute('data-an-named-target',String(seq));
+   picker.setAttribute('data-an-file-picker',String(seq));
+   window.__anNamedReply=null;
+   t.request_at=performance.now();
+   window.__anNamedRequest={seq,action_id:record.id,file:{name:file.name,bytes}};
+   requestAnimationFrame(sample);
+   await until(()=>window.__anNamedReply?.seq===seq,'file chooser acknowledgement',5000);
+   t.ack_at=performance.now();
+   t.dispatch_ok=window.__anNamedReply.ok;
+   assert(t.dispatch_ok,window.__anNamedReply.error||'file chooser dispatch failed');
+   t.file_identity=!!selected&&await fileHash(selected)===await fileHash(file);
+   await until(()=>t.first_true_at!==null,'fresh selected file preview',1500);
+   t.visible_at=t.first_true_at;
+   t.input_to_visible_ms=t.visible_at-t.input_at;
+   const pass=!t.preexisting&&t.is_trusted&&t.target_match&&!t.mixed_synthetic&&!t.intervening_inputs&&
+    !t.expected_at_input&&t.handler_fired&&t.handler_at<=t.ack_at&&t.file_identity&&
+    t.input_to_visible_ms>=0&&t.input_to_visible_ms<1100;
+   t.status=pass?'executed-pass':'executed-fail';
+   assert(pass,'exact trusted file selection and fresh visible preview within 1100 ms');
+  }catch(error){
+   t.status='executed-fail';t.reason=String(error.message||error);throw error;
+  }finally{
+   stop=true;observeOwnHandler=undefined;
+   for(const type of ['input','change'])filesRoot.removeEventListener(type,listen,true);
+   window.__anNamedRequest=null;window.__anNamedReply=null;
+   opener.removeAttribute('data-an-named-target');picker.removeAttribute('data-an-file-picker');
+  }
+ };
  const namedDispatch=async(action,record,expected,opts={})=>{
   if(!named){action();return;}
   const text=opts.text,fieldID=text?.el.getAttribute('data-an-control');
@@ -916,10 +984,10 @@ try {
   let seenAt;const mutations=new MutationObserver(list=>{const now=performance.now();if(record.firstMutationMs===undefined)record.firstMutationMs=now-record.start;if(record.firstStructuralMs===undefined&&list.some(m=>m.type!=='attributes'))record.firstStructuralMs=now-record.start;if(expected.brief&&seenAt===undefined){try{if(probe())seenAt=now;}catch{}}});mutations.observe(writeDelay?shadow:root,{subtree:true,childList:true,attributes:true,characterData:true});
   record.feedbackProbeMs=0;record.feedbackProbeMaxMs=0;
   const probe=()=>{const start=performance.now();try{return expected();}finally{const elapsed=performance.now()-start;record.feedbackProbeMs+=elapsed;record.feedbackProbeMaxMs=Math.max(record.feedbackProbeMaxMs,elapsed);}};
-  try{await namedDispatch(action,record,expected,opts);record.dispatchMs=performance.now()-record.start;queueMicrotask(()=>{record.microtaskMs=performance.now()-record.start;});
+  try{if(named&&opts.file)await namedFileDispatch(action,record,opts.fileVisible||expected,opts.file);else await namedDispatch(action,record,expected,opts);record.dispatchMs=performance.now()-record.start;queueMicrotask(()=>{record.microtaskMs=performance.now()-record.start;});
    const trusted=record.trusted,needsObserved=trusted?.primitive||['named-text','named-select'].includes(trusted?.assertion_kind)||trusted?.assertion_kind==='named-calendar'&&trusted.status!=='unbound';
    await until(()=>trusted?.first_true_at!=null||(!needsObserved||trusted.input_at!=null&&performance.now()-trusted.input_at>=1000)&&(seenAt!==undefined||probe()),id+' visible feedback',3000+writeDelay*6);
-   {const visibleAt=seenAt??performance.now();record.feedbackMs=visibleAt-record.start;namedFinish(record,visibleAt);}performance.mark('latency:'+id+':feedback');
+   {const visibleAt=seenAt??performance.now();record.feedbackMs=trusted?.assertion_kind==='named-file'&&trusted.status==='executed-pass'?trusted.input_to_visible_ms:visibleAt-record.start;if(trusted?.assertion_kind==='named-file'&&trusted.status==='executed-pass')record.input='trusted change';namedFinish(record,visibleAt);}performance.mark('latency:'+id+':feedback');
    if((trusted?.assertion_kind==='named-select'||trusted?.assertion_kind==='named-calendar'&&trusted.status!=='unbound')&&trusted.status!=='executed-pass')reports.feedbackFailures.push(id+': '+trusted.reason);
    await until(complete,id+' completed visible state',3000+writeDelay*6);record.visibleMs=performance.now()-record.start;await frame();await frame();assert(complete(),id+' state lost before paint opportunity');record.paintMs=performance.now()-record.start;
    if(reports.hostCalls)record.hostResults=reports.hostCalls.slice(record.hostStart).map(c=>({...c,startMs:c.start-record.start,resultMs:c.result===undefined?null:c.result-record.start}));
@@ -1369,7 +1437,7 @@ try {
    const retainedField=()=>root.querySelector('[data-part="composer-field"] textarea');
    const body='Portable uncertain same-ID schedule';await fill('compose.portable-schedule-draft',text(),body);
    const file=new File(['portable same file bytes'],'portable-proof.txt',{type:'text/plain'}),fileDigest=await fileHash(file);
-   await measure('compose.portable-file',()=>{const el=root.querySelector('input[type=file]'),transfer=new DataTransfer();transfer.items.add(file);Object.defineProperty(el,'files',{configurable:true,value:transfer.files});el.dispatchEvent(new Event('change',{bubbles:true}));},()=>!!root.querySelector('[aria-label="Remove portable-proof.txt"]'),'real invented File retained in normal composer');
+   await measure('compose.portable-file',()=>{const el=root.querySelector('input[type=file]'),transfer=new DataTransfer();transfer.items.add(file);Object.defineProperty(el,'files',{configurable:true,value:transfer.files});el.dispatchEvent(new Event('change',{bubbles:true}));},()=>!!root.querySelector('[aria-label="Remove portable-proof.txt"]'),'real invented File retained in normal composer',undefined,{file,fileVisible:()=>shown(root.querySelector('[aria-label="Remove portable-proof.txt"]'))});
    const mobile=host.platform==='android',scheduleWrites=()=>reports.apiCalls.filter(c=>c.method==='write'&&c.path.startsWith('/api/schedule/')),ordinarySends=()=>reports.apiCalls.filter(c=>c.method==='write'&&['/api/send','/api/dm/send'].includes(c.path));
    if(mobile){
     const reason='File scheduling is unavailable in this mobile interface. Remove the files to schedule text.';
@@ -1958,13 +2026,14 @@ try {
    assert(reports.mediaInputs[1].sha256===selectedSource.sha256&&video.size===selectedSource.size,'selected real source original bytes changed');
    const pick=file=>{const el=active('input[type="file"]')||root.querySelector('input[type="file"]');assert(el,'file picker missing');const transfer=new DataTransfer();transfer.items.add(file);Object.defineProperty(el,'files',{configurable:true,value:transfer.files});el.dispatchEvent(new Event('change',{bubbles:true}));};
    const tray=()=>active('ul[aria-label="Files to send"]'),row=()=>tray()?.querySelector('li'),busy=()=>!!control('Cancel preparation',tray()||root);
-   await measure('media.photo-select',()=>pick(photo),()=>!!tray()&&!!row()?.querySelector('img'),'real selected photo preview visible');
+   const filePreview=(file,selector)=>shown(row()?.querySelector(selector))&&shown(control('Remove '+file.name,row()));
+   await measure('media.photo-select',()=>pick(photo),()=>!!tray()&&!!row()?.querySelector('img'),'real selected photo preview visible',undefined,{file:photo,fileVisible:()=>filePreview(photo,'img')});
    await tap('media.photo-smaller',control('Smaller photo',row()),()=>busy()||row()?.textContent.includes('JPEG'),'accurate preparation feedback or completed photo result',()=>!busy()&&row()?.textContent.includes('JPEG'));
    const changed=await(await fetch(row().querySelector('img').src)).blob();reports.photoPrepared={type:changed.type,size:changed.size,sha256:await fileHash(changed)};assert(changed.type==='image/jpeg'&&changed.size<photo.size*.9,'photo preparation did not produce bounded JPEG');
    await tap('media.photo-original',control('Original file',row()),()=>control('Original file',row())?.getAttribute('aria-pressed')==='true'&&row()?.textContent.includes('Original'),'explicit original choice restored');
    const restored=await(await fetch(row().querySelector('img').src)).blob();assert(await fileHash(restored)===reports.mediaInputs[0].sha256,'photo original bytes changed');
    await tap('media.photo-remove',control('Remove fixture-photo.png'),()=>!tray(),'selected photo removed');
-   await measure('media.video-select',()=>pick(video),()=>!!row()?.querySelector('video'),'real selected video preview visible');
+   await measure('media.video-select',()=>pick(video),()=>!!row()?.querySelector('video'),'real selected video preview visible',undefined,{file:video,fileVisible:()=>filePreview(video,'video')});
    const preview=row().querySelector('video');
    try{await until(()=>preview.readyState>=1,'actual video metadata');}catch(e){
     reports.videoMetadataFailure={readyState:preview.readyState,networkState:preview.networkState,errorCode:preview.error?.code??null,errorMessage:(preview.error?.message||'').slice(0,500),currentSrcScheme:preview.currentSrc.match(/^([a-z][a-z0-9+.-]*):/i)?.[1]||'',duration:Number.isFinite(preview.duration)?preview.duration:String(preview.duration),width:preview.videoWidth,height:preview.videoHeight};
@@ -1990,7 +2059,7 @@ try {
    await fill('media.original-send-text',text(),'Exact original video');
    await tap('media.original-send',control('Send'),()=>!tray(),'composer hands off exact original',()=>staged.length===1&&view.messages.some(m=>m.body==='Exact original video'));
    assert(staged[0].sha256===reports.mediaInputs[1].sha256&&staged[0].size===video.size&&staged[0].type===video.type,'sent video changed exact original');
-   const broken=new File([new Uint8Array([1,2,3,4])],'fixture-unsupported.mp4',{type:'video/mp4'});await measure('media.unsupported-select',()=>pick(broken),()=>!!tray(),'unsupported real File retained in tray');
+   const broken=new File([new Uint8Array([1,2,3,4])],'fixture-unsupported.mp4',{type:'video/mp4'});await measure('media.unsupported-select',()=>pick(broken),()=>!!tray(),'unsupported real File retained in tray',undefined,{file:broken,fileVisible:()=>filePreview(broken,'video')});
    const beforeUnsupported=row().querySelector('[role="status"]').textContent;await tap('media.unsupported-prepare',control('Smaller video',row()),()=>busy()||row()?.querySelector('[role="status"]')?.textContent!==beforeUnsupported,'unsupported processing progress or explicit fallback visible',()=>!busy()&&row()?.querySelector('[role="status"]')?.textContent!==beforeUnsupported&&row()?.textContent.toLowerCase().includes('original'));
    const unsupported=await(await fetch(row().querySelector('video').src)).blob();assert(await fileHash(unsupported)===await fileHash(broken),'unsupported fallback original changed');await tap('media.unsupported-remove',control('Remove fixture-unsupported.mp4'),()=>!tray(),'unsupported selection removed');
    // Incoming/readable file presentation uses real bytes through Host.file.

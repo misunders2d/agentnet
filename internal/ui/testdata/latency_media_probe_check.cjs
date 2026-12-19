@@ -160,6 +160,26 @@ async function driverCase(options={}){
    assert.deepEqual(choices.map(x=>x.qualified),[true,true,...badChoices.map(()=>false),false],
     'named select requires a trusted change on the exact source control, owning handler and fresh visible value within the bound');
    checks+=choices.length;
+   const picker='agentnet:internal/ui/web/src/features/Composer.tsx#candidate/input/onChange#1';
+   const fileDefinition={...definition,definition_id:picker,element:'input',node:{attrs:'type="file" hidden'}};
+   fs.writeFileSync(path.join(dir,'inv.json'),JSON.stringify({controls:[fileDefinition]}));
+   const fileChoice=(extra={})=>({...row(picker,30,{assertion_kind:'named-file',status:'executed-pass',
+    action_id:'media.photo-select',input_event:'change',request_at:95,ack_at:110,first_true_at:130,
+    preexisting:false,intervening_inputs:0,file_identity:true,file_name:'fixture-photo.png',file_size:42,...extra}),
+    id:'media.photo-select'});
+   const badFiles=[
+    {is_trusted:false},{target_match:false},{mixed_synthetic:true},{preexisting:true},{handler_fired:false},
+    {expected_at_input:true},{true_before_input:true},{intervening_inputs:1},{file_identity:false},
+    {file_name:'wrong.png'},{file_size:0},{control_id:select},{action_id:'media.video-select'},
+    {input_event:'input'},{handler_at:111},{first_true_at:null},{status:'unbound'},
+    {assertion_kind:'named-expectation'},{input_to_visible_ms:1000,visible_at:1100,first_true_at:1100},
+   ];
+   fs.writeFileSync(path.join(dir,'runner.log'),report(0,[fileChoice(),...badFiles.map(fileChoice)])+'\n'+
+    report(0,[fileChoice()]).replace('"chromium"','"webkit"'));
+   cp.execFileSync(process.execPath,[path.join(__dirname,'interaction_inventory_reconcile.cjs'),path.join(dir,'inv.json'),path.join(dir,'runner.log'),path.join(dir,'out.json')],{stdio:'ignore'});
+   const fileRows=JSON.parse(fs.readFileSync(path.join(dir,'out.json'),'utf8')).comic_react.named_expectations.rows;
+   assert.deepEqual(fileRows.map(x=>x.qualified),[true,...badFiles.map(()=>false),false]);
+   checks+=fileRows.length;
    const calendar=field.replace('textarea','input');
    fs.writeFileSync(path.join(dir,'inv.json'),JSON.stringify({controls:[{...definition,definition_id:calendar,
     element:'input',node:{attrs:' type="time"'}}]}));
