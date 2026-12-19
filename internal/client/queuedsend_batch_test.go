@@ -238,6 +238,49 @@ func TestQueuedBatchRechecksKeyAtCommit(t *testing.T) {
 	}
 }
 
+// If retiring a queue row fails, neither that send nor a checked prefix
+// can escape the transaction. A restart can replay the same accepted IDs.
+func TestQueuedBatchCleanupRollback(t *testing.T) {
+	w, _, _, _ := groupTurnsFixture(t)
+	a := w.alice
+	dm := newDM(t, a, w.bob)
+	a.queued.Lock()
+	a.queued.closed = true
+	a.queued.Unlock()
+	for _, body := range []string{"first", "second"} {
+		if _, err := a.QueueSend(ScheduledSendInput{ID: protocol.NewID(), Conv: dm, Body: body}, "", 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := a.nextQueuedSends(dm)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("queued: %d %v", len(rows), err)
+	}
+	if _, err := a.store.db.Exec(`CREATE TRIGGER fail_cleanup BEFORE DELETE ON scheduled_sends
+		WHEN old.body='second' BEGIN SELECT RAISE(ABORT,'failed cleanup'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if out, wait := a.drainQueued(withRoundTrips(tctx(t)), rows); len(out) != 0 || !wait {
+		t.Fatal("reported a send before committing its batch")
+	}
+	for _, r := range rows {
+		if queuedLIDCopies(t, a, r.ID) != 0 || queuedRow(t, a, r.ID).State != ScheduledDispatching {
+			t.Fatal("failed cleanup left a partial send")
+		}
+	}
+	if _, err := a.store.db.Exec("DROP TRIGGER fail_cleanup"); err != nil {
+		t.Fatal(err)
+	}
+	if out, wait := a.drainQueued(withRoundTrips(tctx(t)), rows); len(out) != 2 || wait {
+		t.Fatal("batch did not resume")
+	}
+	for _, r := range rows {
+		if _, found, err := a.ScheduledSend(r.ID); err != nil || found || queuedLIDCopies(t, a, r.ID) != 1 {
+			t.Fatalf("expected a single stored copy and no remaining queue entry for %s", r.ID)
+		}
+	}
+}
+
 // An attempt that runs out while a later message is checked still stores
 // the messages checked before it, in order; the rest waits for the next.
 func TestQueuedBatchKeepsCheckedPrefixWhenAttemptEnds(t *testing.T) {
@@ -266,11 +309,19 @@ func TestQueuedBatchKeepsCheckedPrefixWhenAttemptEnds(t *testing.T) {
 		}
 	}
 	defer func() { drainStep = nil }()
-	_, waiting := w.alice.drainQueued(ctx, rows)
+	outcomes, waiting := w.alice.drainQueued(ctx, rows)
 	if !waiting {
 		t.Fatal("the chat does not wait for message 21")
 	}
+	for _, outcome := range outcomes {
+		if outcome.row.State == ScheduledSent && !outcome.cleaned {
+			t.Fatal("committed batch still needs a separate cleanup transaction")
+		}
+	}
 	for i, id := range ids[:20] {
+		if _, found, err := w.alice.ScheduledSend(id); err != nil || found {
+			t.Fatalf("committed message %d still in queue: found=%t err=%v", i+1, found, err)
+		}
 		if queuedLIDCopies(t, w.alice, id) == 0 {
 			t.Fatalf("checked message %d dropped with the attempt", i+1)
 		}

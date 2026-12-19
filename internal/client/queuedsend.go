@@ -60,10 +60,11 @@ type QueuedSendResult struct {
 }
 
 type queuedOutcome struct {
-	id   string
-	row  ScheduledSend
-	sent *ConvSent
-	err  error
+	id      string
+	row     ScheduledSend
+	sent    *ConvSent
+	err     error
+	cleaned bool
 }
 
 type queuedSends struct {
@@ -844,7 +845,7 @@ func (a *Agent) queuedWorker(ctx context.Context, conv string, wake chan struct{
 		var sent []any
 		for _, o := range outcomes {
 			q.settle(o.id, o)
-			if o.row.State == ScheduledSent {
+			if o.row.State == ScheduledSent && !o.cleaned {
 				sent = append(sent, o.id)
 			}
 		}
@@ -1053,6 +1054,10 @@ func (a *Agent) storeSendBatch(b *sendBatch) ([]queuedOutcome, bool) {
 			if failed = r.store(tx); failed != nil {
 				_, err = tx.Exec(`ROLLBACK TO queued_send`)
 				kept = i
+			} else {
+				// Outbox now holds the original admission. Remove the row
+				// under the same savepoint and commit as the guarded send.
+				_, err = tx.Exec(`DELETE FROM scheduled_sends WHERE id=? AND immediate=1 AND state='sent'`, r.row.ID)
 			}
 		}
 		if err == nil {
@@ -1072,7 +1077,7 @@ func (a *Agent) storeSendBatch(b *sendBatch) ([]queuedOutcome, bool) {
 	var out []queuedOutcome
 	for _, r := range b.rows[:kept] {
 		r.row.State = ScheduledSent
-		out = append(out, queuedOutcome{id: r.row.ID, row: r.row, sent: &r.sent})
+		out = append(out, queuedOutcome{id: r.row.ID, row: r.row, sent: &r.sent, cleaned: true})
 	}
 	if kept > 0 { // one change and one wake of the sender for the batch
 		a.noteStoredChange()
