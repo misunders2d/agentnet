@@ -331,7 +331,17 @@ CREATE TABLE reported(
 CREATE INDEX outbox_conv_lid ON outbox(conv, lid);
 `, historyReceiptSchema, deviceHistorySchema, proposalChoiceSchema, receiptGenerationSchema, requestFollowupSchema, answeredConversationStatusSchema, modelReportSchema, heldCopySchema, retainedConversationStatusSchema, heldLogicalSchema, waitingConversationStatusSchema, topicMarkSyncSchema, skippedCopySchema, historyArchiveSchema, `
 ALTER TABLE quarantine ADD COLUMN relay_ingress INTEGER NOT NULL DEFAULT 0;
-`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema, carrierStateSchema, chatDeliveryEditSchema, followupAdmissionSchema, queuedReplyParentSchema, queuedNewTopicSchema, erasedLookupSchema, localDetailSchema, idleLookupSchema, archiveCoverSchema, topicResourcesSchema, idleLookupV2Schema, revisionFilesSchema, groupEditReadersSchema, historyPagesSchema, historyPageKeepSchema, outboxCatchupIndexSchema, viewInboxReceiptSchema}
+`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema, carrierStateSchema, chatDeliveryEditSchema, followupAdmissionSchema, queuedReplyParentSchema, queuedNewTopicSchema, erasedLookupSchema, localDetailSchema, idleLookupSchema, archiveCoverSchema, topicResourcesSchema, idleLookupV2Schema, revisionFilesSchema, groupEditReadersSchema, historyPagesSchema, historyPageKeepSchema, outboxCatchupIndexSchema, viewInboxReceiptSchema, receiptLocalitySchema}
+
+// Each partial index contains just pending receipts. All entries have
+// the same flag, so SQLite walks nearby rowids together instead of random
+// message IDs. Each ACK page then rewrites fewer inbox and index pages.
+const receiptLocalitySchema = `DROP INDEX inbox_unacked;
+CREATE INDEX inbox_unacked ON inbox(acked) WHERE acked = 0;
+DROP INDEX quarantine_unacked;
+CREATE INDEX quarantine_unacked ON quarantine(acked) WHERE acked = 0;
+DROP INDEX history_receipts_unacked;
+CREATE INDEX history_receipts_unacked ON history_receipts(acked) WHERE acked = 0;`
 
 // unsentReceipts runs on every wake. Without these it read all three tables
 // whole (about 96 ms on 200k rows, 0.02 ms with them).

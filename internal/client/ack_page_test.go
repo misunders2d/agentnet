@@ -2,12 +2,57 @@ package client
 
 import (
 	"net/http"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/misunders2d/agentnet/internal/protocol"
+	"github.com/misunders2d/agentnet/internal/sqlitedb"
 )
+
+// The two halves of the inbox have interleaved IDs. An ID-ordered scan
+// would dirty the same database pages again on the second ACK.
+func TestReceiptPageLocalityAfterUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "client.db")
+	db, err := sqlitedb.Open(path, schema[:slices.Index(schema, receiptLocalitySchema)])
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size = protocol.MaxAckPage
+	_, err = db.Exec(`WITH RECURSIVE n(x) AS (SELECT 0 UNION ALL SELECT x+1 FROM n WHERE x+1 < ?)
+		INSERT INTO inbox(id,sender,ts,kind,body,received_at,acked)
+		SELECT printf('%031x%d',x%?,x/?),'a/b',x,'message','queued',x,0 FROM n`, 2*size, size, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	rows, err := s.unsentReceipts()
+	if err != nil || len(rows) != 2*size {
+		t.Fatalf("pending after upgrade: %d, %v", len(rows), err)
+	}
+	for page := range slices.Chunk(rows, size) {
+		for _, r := range page {
+			if r.id[31] != page[0].id[31] {
+				t.Fatal("one ACK page spans both halves of the inbox")
+			}
+		}
+		if err := s.markAcked(page...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if pending, err := s.unsentReceipts(); err != nil || len(pending) != 0 {
+		t.Fatalf("pending after ACK: %d, %v", len(pending), err)
+	}
+}
 
 func TestAckPageBoundsAndNewerReceipt(t *testing.T) {
 	w := newWorld(t, "")
