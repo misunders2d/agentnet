@@ -331,7 +331,7 @@ CREATE TABLE reported(
 CREATE INDEX outbox_conv_lid ON outbox(conv, lid);
 `, historyReceiptSchema, deviceHistorySchema, proposalChoiceSchema, receiptGenerationSchema, requestFollowupSchema, answeredConversationStatusSchema, modelReportSchema, heldCopySchema, retainedConversationStatusSchema, heldLogicalSchema, waitingConversationStatusSchema, topicMarkSyncSchema, skippedCopySchema, historyArchiveSchema, `
 ALTER TABLE quarantine ADD COLUMN relay_ingress INTEGER NOT NULL DEFAULT 0;
-`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema, carrierStateSchema, chatDeliveryEditSchema, followupAdmissionSchema, queuedReplyParentSchema, queuedNewTopicSchema, erasedLookupSchema, localDetailSchema, idleLookupSchema, archiveCoverSchema, topicResourcesSchema, idleLookupV2Schema, revisionFilesSchema, groupEditReadersSchema, historyPagesSchema, historyPageKeepSchema}
+`, deviceHistoryOriginalPeerSchema, groupPublicationBindingSchema, agentActionSchema, nativeApprovalSchema, attentionMarkSchema, sharedTopicTitleSchema, scheduledSendSchema, conversationResourcesSchema, directTopicSchema, reminderSyncSchema, sendRetryProofSchema, topicTransferSchema, steeringLifecycleSchema, helperWaitSchema, outboxLogicalIDSchema, outboxConvSubSchema, unreadDirtySchema, continuityGenerationSchema, queuedSendSchema, viewDirtySchema, proposalLookupSchema, unackedReceiptSchema, topicLookupSchema, groupCarrierLapseSchema, ViewCoverSchema, queuedFollowupSchema, blockSyncSchema, requestEditIndex, claudeChatSchema, codexChatSchema, historySourceSchema, historySourcePickSchema, historyArchiveV2Schema, convDeletedAtSchema, deletedAccountSchema, requestRetractionSchema, carrierStateSchema, chatDeliveryEditSchema, followupAdmissionSchema, queuedReplyParentSchema, queuedNewTopicSchema, erasedLookupSchema, localDetailSchema, idleLookupSchema, archiveCoverSchema, topicResourcesSchema, idleLookupV2Schema, revisionFilesSchema, groupEditReadersSchema, historyPagesSchema, historyPageKeepSchema, outboxCatchupIndexSchema}
 
 // unsentReceipts runs on every wake. Without these it read all three tables
 // whole (about 96 ms on 200k rows, 0.02 ms with them).
@@ -380,6 +380,20 @@ const outboxConvSubSchema = `CREATE INDEX outbox_conv_sub ON outbox(conv, create
 // inbox_conv_lid also serves rows without a conversation (conv IS NULL).
 const erasedLookupSchema = `CREATE INDEX inbox_conv_lid ON inbox(conv, lid);
 CREATE INDEX outbox_history_conv ON outbox(conv) WHERE sub = 'history' AND body <> '';`
+
+// A single (lid, conv) tree serves both logical-ID and per-chat lookups.
+// Keep copies for the same peer, chat and second together before their
+// random IDs. The carrier ID is unique, so one covering probe serves read
+// marks and both history ledgers, including the original recipient checks.
+const outboxCatchupIndexSchema = `DROP INDEX outbox_links;
+CREATE INDEX outbox_links ON outbox(recipient, conv, created_at, id, reply_to);
+DROP INDEX outbox_conv_lid;
+DROP INDEX outbox_lid;
+CREATE INDEX outbox_lid ON outbox(lid, conv);
+DROP INDEX outbox_history_state;
+DROP INDEX outbox_device_history_state;
+DROP INDEX outbox_carrier_state;
+CREATE INDEX outbox_carrier_state ON outbox(id, state, sub, recipient, recipient_fp);`
 
 // Lookups a catch-up repeats while the page is open, measured on the owner's
 // 589 MB store (409 MB outbox, 86k rows; ThinkPad idle at 25% CPU, December

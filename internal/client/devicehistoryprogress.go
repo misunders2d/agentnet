@@ -3,11 +3,11 @@ package client
 import "database/sql"
 
 // deviceHistoryCopyStates counts every direct-history job's copies by carrier
-// state in one carrier-ordered pass over outbox_device_history_state (MEL-928).
+// state in one carrier-ordered pass over outbox_carrier_state (MEL-928).
 const deviceHistoryCopyStates = `WITH ordered AS MATERIALIZED (
  SELECT j.device,c.recipient_fp,c.carrier FROM device_history_copies c JOIN device_history_jobs j ON j.fingerprint=c.recipient_fp ORDER BY c.carrier
 )
-SELECT c.device,c.recipient_fp,coalesce(o.state,''),count(*) FROM ordered c LEFT JOIN outbox o INDEXED BY outbox_device_history_state ON o.id=c.carrier AND o.recipient=c.device AND o.recipient_fp=c.recipient_fp AND o.sub='device-history' GROUP BY c.device,c.recipient_fp,o.state`
+SELECT c.device,c.recipient_fp,coalesce(o.state,''),count(*) FROM ordered c LEFT JOIN outbox o INDEXED BY outbox_carrier_state ON o.id=c.carrier AND o.recipient=c.device AND o.recipient_fp=c.recipient_fp AND o.sub='device-history' GROUP BY c.device,c.recipient_fp,o.state`
 
 // Add the direct ledger without interpreting queue completion as receipt or
 // recipient rendering. Existing rooted conversation cursors stay untouched.

@@ -89,22 +89,9 @@ func TestHistoryDedupIndexUpgrade(t *testing.T) {
 		t.Fatalf("upgrade changed logical controls: before=%d after=%d err=%v", len(before), len(after), err)
 	}
 	t.Logf("%d recipient copies / %d logical controls: old=%s indexed=%s", turns*copies, turns, beforeTime, time.Since(start))
-	rows, err := s.db.Query(`EXPLAIN QUERY PLAN SELECT min(rowid) FROM outbox WHERE conv=? AND lid=?`, "busy", "logical-010")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	indexed := false
-	for rows.Next() {
-		var id, parent, unused int
-		var detail string
-		if err = rows.Scan(&id, &parent, &unused, &detail); err != nil {
-			t.Fatal(err)
-		}
-		indexed = indexed || strings.Contains(detail, "outbox_conv_lid") && strings.Contains(detail, "conv=? AND lid=?")
-	}
-	if err = rows.Err(); err != nil || !indexed {
-		t.Fatalf("dedup lacks indexed conv/lid lookup: indexed=%v err=%v", indexed, err)
+	plan := queryPlan(t, s.db.reads, recordedQuery{`SELECT min(rowid) FROM outbox WHERE conv=? AND lid=?`, []any{"busy", "logical-010"}})
+	if !strings.Contains(plan, "SEARCH outbox USING COVERING INDEX outbox_lid (lid=? AND conv=?)") {
+		t.Fatalf("dedup lacks indexed conv/lid lookup: %s", plan)
 	}
 }
 

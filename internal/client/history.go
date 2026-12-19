@@ -1187,7 +1187,7 @@ type HistoryJob struct {
 }
 
 // historyCopyStates counts every history job's copies by carrier state in one
-// carrier-ordered pass over outbox_history_state, avoiding per-job random page
+// carrier-ordered pass over outbox_carrier_state, avoiding per-job random page
 // thrashing on SQLite's 2 MB cache (MEL-928). Classify accepted pages
 // here: a superseded carrier must not turn an unrelated copy into an
 // on-server one. A page receipt only proves cataloguing (MEL-646).
@@ -1198,7 +1198,7 @@ SELECT h.device,h.recipient_fp,CASE WHEN o.state='archive_accepted' AND EXISTS(
  SELECT 1 FROM history_archive_entries e JOIN sent_attachments s ON s.message_id=e.manifest
  WHERE e.child=h.carrier AND s.name LIKE 'agentnet-history-page.%'
 ) THEN 'archive_page' ELSE coalesce(o.state,'') END AS location,count(*)
-FROM ordered h LEFT JOIN outbox o INDEXED BY outbox_history_state
+FROM ordered h LEFT JOIN outbox o INDEXED BY outbox_carrier_state
  ON o.id=h.carrier AND o.recipient=h.device AND o.recipient_fp=h.recipient_fp AND o.sub='history'
 GROUP BY h.device,h.recipient_fp,location`
 

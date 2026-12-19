@@ -56,8 +56,8 @@ func TestIdleLookupPlans(t *testing.T) {
 			args        []any
 			want        string
 		}{
-			{"HistoryProgress", historyCopyStates, nil, "COVERING INDEX outbox_history_state"},
-			{"deviceHistoryProgress", deviceHistoryCopyStates, nil, "COVERING INDEX outbox_device_history_state"},
+			{"HistoryProgress", historyCopyStates, nil, "SEARCH o USING COVERING INDEX outbox_carrier_state (id=?)"},
+			{"deviceHistoryProgress", deviceHistoryCopyStates, nil, "SEARCH o USING COVERING INDEX outbox_carrier_state (id=?)"},
 			{"convControls", convControlsSQL(convControlsIn, convControlsOut), []any{"c1", "self", "fp", "c1"}, "SEARCH o USING INDEX outbox_conv_ref (conv=? AND ref_id>?)"},
 			{"reply receiver", replyReceiverWaiting, []any{"b"}, "SEARCH o USING INDEX outbox_reply_receiver (reply_receiver=?)"},
 			{"syncWindow", syncWindowQuery, []any{"peer/x", "f", "peer/x", "f"}, "COVERING INDEX outbox_archive_staged"},
