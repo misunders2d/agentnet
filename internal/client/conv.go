@@ -68,17 +68,12 @@ type convWork struct {
 	// cannot read it now (or is suspended); the next member list, which
 	// says when that device reconnects or updates, looks again.
 	readerWait       atomic.Bool
-	historyLimit     atomic.Int64 // rows in the next catch-up page; 0: historyPage
+	historyLimit     atomic.Int64 // rows in the next catch-up page; 0: historyPageStart
 	historyNotBefore atomic.Int64 // unix nanos: no history turn before this
 	historyCost      atomic.Int64 // nanos the last history turn took
-	// The last catch-up page's size and cost, and what a page costs whatever
-	// its size, learned from two pages of different sizes (under mu).
-	historyLastRows  int
-	historyLastTook  time.Duration
-	historyFixedCost time.Duration
-	sweepRestarted   time.Time // when deferred history last restarted (mu)
-	sweepPending     bool      // evidence arrived during the wait (mu)
-	upkeepClean      bool      // pure-store upkeep clean at upkeepVersion (mu; historyupkeep.go)
+	sweepRestarted   time.Time    // when deferred history last restarted (mu)
+	sweepPending     bool         // evidence arrived during the wait (mu)
+	upkeepClean      bool         // pure-store upkeep clean at upkeepVersion (mu; historyupkeep.go)
 	upkeepVersion    storeVersion
 	directClean      bool // direct history clean at directVersion (mu; historyupkeep.go)
 	directVersion    storeVersion
@@ -2120,7 +2115,7 @@ func (a *Agent) ownDevices() map[string]bool {
 }
 
 // Background catch-up never holds the spool lock or a core for long: a page's
-// size follows what the last page cost, and the next turn rests as long as the
+// size follows what its rows cost, and the next turn rests as long as the
 // last one worked. Real sends and the page wait for the same lock and database
 // connection; "the next page follows at once" froze the app on 2026-11-04.
 const (
@@ -2136,22 +2131,6 @@ func (w *convWork) historyPageLimit() int {
 		return int(n)
 	}
 	return historyPageStart
-}
-
-// historyFixed records a catch-up page of rows that took took and returns
-// what a page costs whatever its size: part of a page (its transaction, scans
-// and window) does not shrink with fewer rows, and charging it to the rows
-// pinned pages at one row on a slow device. Two pages of different sizes
-// separate it: took = fixed + rows*perRow. Until then it is zero.
-func (w *convWork) historyFixed(rows int, took time.Duration) time.Duration {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.historyLastRows > 0 && rows > 0 && rows != w.historyLastRows {
-		perRow := max((took-w.historyLastTook)/time.Duration(rows-w.historyLastRows), 0)
-		w.historyFixedCost = min(max(took-perRow*time.Duration(rows), 0), took, w.historyLastTook)
-	}
-	w.historyLastRows, w.historyLastTook = rows, took
-	return w.historyFixedCost
 }
 
 func nextHistoryLimit(limit int, took time.Duration) int {

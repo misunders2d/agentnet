@@ -28,6 +28,42 @@ func TestHistoryPageFollowsItsCost(t *testing.T) {
 	}
 }
 
+// Shrinking the next page cannot shorten the wait for an unrelated writer.
+// The turn still rests for its full elapsed time (tested separately below).
+func TestHistoryPageIgnoresWriterQueueTime(t *testing.T) {
+	w, phone, _, _ := historyCatchupFixture(t, 16)
+	a := w.alice
+	dev := phone.Self()
+	if more, err := a.historyCatchupPage(t.Context(), dev); err != nil || !more {
+		t.Fatalf("first page: more=%v err=%v", more, err)
+	}
+	db := a.store.db.DB
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	const limit = 4
+	a.convWork.historyLimit.Store(limit)
+	before := db.Stats().WaitCount
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.historyCatchupPage(t.Context(), dev)
+		done <- err
+	}()
+	eventually(t, "history waiting for the writer", func() bool { return db.Stats().WaitCount > before })
+	time.Sleep(2 * historyPageBudget)
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if after := a.convWork.historyPageLimit(); after < limit {
+		t.Fatalf("writer queue shrank a cheap page from %d rows to %d", limit, after)
+	}
+}
+
 func TestHistoryRestFollowsTheTurnsCost(t *testing.T) {
 	var w convWork
 	if rest := w.historyRest(3*time.Second, false); rest != 0 || w.historyNotBefore.Load() != 0 {
