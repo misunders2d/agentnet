@@ -63,8 +63,19 @@ live lag. A traced SSD rerun also exceeded the 1.1 s bound and showed
 overlapping disk waits in client outbox and receipt commits, Hub message
 and ack commits, and archive spooling. The same Windows fixture and disk
 failed three of five 600-row runs, with maxima of 2.051 s, 3.841 s and
-9.422 s. The release latency gate remains open.
-[Windows CI](https://github.com/misunders2d/agentnet/actions/runs/50474897966)
+9.422 s. [Windows CI](https://github.com/misunders2d/agentnet/actions/runs/50474897966)
+
+An isolated Hub acknowledgment batching candidate (`c8256a1a`) reduced
+acknowledgment commits about 2.2× on the ThinkPad SSD. All three 6,000-row
+runs still exceeded 1.1 s, as did two of five 600-row runs on Windows
+(1.113 s and 8.062 s). The candidate stays on its own branch.
+[Candidate Windows CI](https://github.com/misunders2d/agentnet/actions/runs/50477932673)
+
+A separate ThinkPad SSD probe kept the 6,000-row fixture and used the
+app's `QueueSend` entry point. The receiver stored the newest history
+message in 499 ms and measured live delivery at 51 ms p50, 125 ms p95,
+and 1.443 s maximum. Both send paths therefore miss the live-delivery
+gate under disk-backed catch-up. The qualification test is unchanged.
 
 Go and browser sources both page group and topic turns. Group proofs,
 contexts and copies with embedded files travel in eager parts.
