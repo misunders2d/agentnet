@@ -966,14 +966,29 @@ const chatSent=m=>m.ts || (m.envelope?wire.parseEnvelope(m.envelope).ts:Math.flo
 const chatDepths=g=>{const aliases=new Map();for(const m of g){if(m.id)aliases.set(m.id,m.lid);for(const c of m.copies||[])if(c.id)aliases.set(c.id,m.lid);}const by=new Map(g.map(m=>[m.lid,{...m,reply_to:aliases.get(m.reply_to)||m.reply_to}])),depths=new Map();const depth=(id,seen)=>{if(depths.has(id))return depths.get(id);const m=by.get(id);if(!m||seen.has(id))return 0;seen.add(id);const d=by.has(m.reply_to)?1+depth(m.reply_to,seen):0;seen.delete(id);depths.set(id,d);return d;};for(const m of g)depth(m.lid,new Set());return depths;};
 const sortChatTurns=g=>{const d=chatDepths(g);return g.sort((a,b)=>chatSent(a)===chatSent(b)&&d.get(a.lid)!==d.get(b.lid)?d.get(a.lid)-d.get(b.lid):chatOrder(a,b));};
 // Received turns take their signed send second. Local turns keep their
-// acceptance second when their queued send finishes (MEL-941).
+// acceptance second when their queued send finishes (MEL-941). Within a
+// second, keep arrival order except where a reply needs its parent first.
 const sortChatDisplay = messages => {
-  const depth = chatDepths(messages);
   const second = new Map(messages.map(m => [m, m.copies?.length && m.at ? Math.floor(m.at / 1000) : chatSent(m)]));
-  return messages.sort((a, b) => second.get(a) - second.get(b) ||
-    (depth.get(a.lid) || 0) - (depth.get(b.lid) || 0) ||
+  messages.sort((a, b) => second.get(a) - second.get(b) ||
     (a.at || 0) - (b.at || 0) ||
     String(a.lid || a.id || "").localeCompare(String(b.lid || b.id || "")));
+  const byID = new Map();
+  for (const [i, m] of messages.entries()) {
+    byID.set(m.lid, i);
+    byID.set(m.id, i);
+    for (const copy of m.copies || []) byID.set(copy.id, i);
+  }
+  const ordered = [], seen = new Set();
+  const appendTurn = i => {
+    if (seen.has(i)) return;
+    seen.add(i);
+    const m = messages[i], parent = byID.get(m.reply_to);
+    if (m.reply_to && parent !== undefined && second.get(messages[parent]) === second.get(m)) appendTurn(parent);
+    ordered.push(m);
+  };
+  messages.forEach((_, i) => appendTurn(i));
+  return ordered;
 };
 const sortChatEvents=g=>{const d=chatDepths(g);return g.sort((a,b)=>d.get(a.lid)-d.get(b.lid)||chatOrder(a,b));};
 const chatOrder=(a,b)=>chatSent(a)-chatSent(b)||(a.lid<b.lid?-1:a.lid>b.lid?1:0);

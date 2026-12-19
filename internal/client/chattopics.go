@@ -762,10 +762,9 @@ func sortChatTurns(g []ConvMessage) {
 
 // sortChatDisplay uses the signed send second for received turns (MEL-941)
 // and the local acceptance second for turns composed on this device. A
-// delayed queued send keeps the place the reader already saw. Inside that
-// second, put parents before replies, then use local arrival order.
+// delayed queued send keeps the place the reader already saw. Within a
+// second, keep arrival order except where a reply needs its parent first.
 func sortChatDisplay(g []ConvMessage) {
-	depth := chatDepths(g)
 	second := func(m ConvMessage) int64 {
 		if m.Dir == "out" && m.Via == "" && m.At != 0 {
 			return m.At
@@ -778,14 +777,37 @@ func sortChatDisplay(g []ConvMessage) {
 		if at != bt {
 			return at < bt
 		}
-		if depth[a.LID] != depth[b.LID] {
-			return depth[a.LID] < depth[b.LID]
-		}
 		if a.AtMS != b.AtMS {
 			return a.AtMS < b.AtMS
 		}
 		return cmp.Or(a.LID, a.ID) < cmp.Or(b.LID, b.ID)
 	})
+	byID := make(map[string]int, len(g))
+	for i, m := range g {
+		byID[m.LID] = i
+		byID[m.ID] = i
+		for _, c := range m.Copies {
+			byID[c.ID] = i
+		}
+	}
+	ordered := make([]ConvMessage, 0, len(g))
+	seen := make([]bool, len(g))
+	var appendTurn func(int)
+	appendTurn = func(i int) {
+		if seen[i] {
+			return
+		}
+		seen[i] = true
+		m := g[i]
+		if p, ok := byID[m.ReplyTo]; m.ReplyTo != "" && ok && second(g[p]) == second(m) {
+			appendTurn(p)
+		}
+		ordered = append(ordered, m)
+	}
+	for i := range g {
+		appendTurn(i)
+	}
+	copy(g, ordered)
 }
 func sortChatEvents(g []ConvMessage) {
 	depth := chatDepths(g)

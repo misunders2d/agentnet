@@ -85,6 +85,21 @@ func TestChatDisplayKeepsLocallyAcceptedTurnInPlace(t *testing.T) {
 	}
 }
 
+func TestChatDisplayKeepsUnrelatedNewerMessageAfterReply(t *testing.T) {
+	messages := []ConvMessage{
+		{LID: "reply", ReplyTo: "parent-copy", Sent: 42, AtMS: 42100},
+		{LID: "root", Sent: 42, AtMS: 42150},
+		{LID: "parent", ReplyTo: "root", Copies: []ConvCopy{{ID: "parent-copy"}}, Sent: 42, AtMS: 42200},
+		{LID: "newest", Sent: 42, AtMS: 42300},
+	}
+	sortChatDisplay(messages)
+	for i, want := range []string{"root", "parent", "reply", "newest"} {
+		if messages[i].LID != want {
+			t.Fatalf("display row %d = %q, want %q", i, messages[i].LID, want)
+		}
+	}
+}
+
 func TestChatTopicVectors(t *testing.T) {
 	b, err := os.ReadFile("testdata/topic_vectors.json")
 	if err != nil {

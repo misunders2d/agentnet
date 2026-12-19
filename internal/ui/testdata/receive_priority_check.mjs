@@ -234,6 +234,12 @@ for(const mode of ['control','history','replica','device-history','excerpt','exi
  for(const body of burst)await e.dispatch('message',await wire.seal({v:2,id:wire.newID(),from:fresh.address,to:phone.address,ts:30,kind:'message',body,conv,root:wire.rootJSON(root),lid:wire.newID()},fresh.keys,phone.pub));
  const again=await e.messagingMessages(conv,await st.all('inbox'),await st.all('outbox'));
  assert.deepEqual(again.map(m=>m.body),['late old message','current',...burst],'same-second burst keeps its order');checks++;
+ for(const [body,reply_to] of [['reply',again.at(-1).id],['newest',undefined]]) {
+  const raw=await wire.seal({v:2,id:wire.newID(),from:fresh.address,to:phone.address,ts:30,kind:'message',body,conv,root:wire.rootJSON(root),lid:wire.newID(),...(reply_to?{reply_to}:{})},fresh.keys,phone.pub);
+  await e.dispatch('message',raw);
+ }
+ const withReply=await e.messagingMessages(conv,await st.all('inbox'),await st.all('outbox'));
+ assert.deepEqual(withReply.slice(-3).map(m=>m.body),['b5','reply','newest'],'an earlier reply does not take the latest position');checks++;
  await e.close();
 }
 const result={ok:true,checks,storage:typeof window==='undefined'?'memory unit only':'IndexedDB'};
