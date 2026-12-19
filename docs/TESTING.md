@@ -131,7 +131,7 @@ the same workload, durability and 1,100 ms live-delivery bound.
 ## Work done once per run
 
 - `TestUIResponsivenessRendered` runs its held-write pass (every write held
-  1100 ms, suites `actions,outbox,permissions`) after the normal pass unless
+  1100 ms, suites `actions,outbox,permissions,storage`) after the normal pass unless
   `AGENTNET_LATENCY_HELD` says otherwise. desktop.yml runs the normal pass per
   workload group with `separate`, then the held-write pass once per OS with
   `only` (once per paint mode on a `paint_diagnostic` run), and fails unless that run's
