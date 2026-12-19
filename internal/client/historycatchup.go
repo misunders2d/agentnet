@@ -551,9 +551,9 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		return false, err
 	}
 	defer release()
-	limit := a.convWork.historyPageLimit()
-	learned := limit
-	room, e := syncWindowRoom(a.store.db, dev)
+	learned := a.convWork.historyPageLimit()
+	limit := min(learned, historyPage)
+	room, e := syncWindowRoom(a.store.db, dev, archive)
 	if e != nil {
 		return false, e
 	}
@@ -665,10 +665,11 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 	// historyTurn still charges the full elapsed time to the next rest.
 	started := time.Now()
 	var blocked time.Duration
+	sourceLimit, ceiling := limit, historyPage
 	defer func() {
-		took := time.Since(started) - blocked
-		next := nextHistoryLimit(limit, took)
-		if limit < learned && took <= historyPageBudget {
+		elapsed := time.Since(started)
+		next := nextHistoryLimit(sourceLimit, ceiling, elapsed, blocked)
+		if sourceLimit < learned && elapsed-blocked <= historyPageBudget {
 			next = max(next, learned) // the window, not this page's cost, made it small
 		}
 		a.convWork.historyLimit.Store(int64(next))
@@ -746,10 +747,15 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		}
 	}
 	if p.phase == "backfill" && !full {
+		// Only a cold archive scan can grow. The arrival tail, context,
+		// recent and deferred reads keep their ordinary page limit.
+		if room > historyPage && len(tail) < limit && len(contextConvs) == 0 {
+			sourceLimit, ceiling = min(learned, room), archiveBackfillPage
+		}
 		// Each conversation in rank order, newest to oldest below its recent
 		// page. A page the recent phase already copied whole is passed over
 		// within this turn instead of spending one (bounded).
-		for skips := 0; p.phase == "backfill" && len(items)-len(tail) < limit && skips < historyPage; {
+		for skips := 0; p.phase == "backfill" && len(items)-len(tail) < sourceLimit && skips < historyPage; {
 			if p.pos.Rank >= len(ranked) {
 				// A conversation listed after the ranking was taken (a group
 				// whose context arrived meanwhile) is walked before finishing.
@@ -770,7 +776,7 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 				filter += " AND (ms,id)<(?,?)"
 				args = append(args, p.pos.Ms, p.pos.ID)
 			}
-			want := limit - (len(items) - len(tail))
+			want := sourceLimit - (len(items) - len(tail))
 			page, e := a.ownHistorySourceRows(a.store.db, dev, filter, "ms DESC,id DESC", want, args...)
 			if e != nil {
 				return false, e

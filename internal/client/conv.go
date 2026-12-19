@@ -2133,12 +2133,13 @@ func (w *convWork) historyPageLimit() int {
 	return historyPageStart
 }
 
-func nextHistoryLimit(limit int, took time.Duration) int {
+func nextHistoryLimit(limit, ceiling int, elapsed, blocked time.Duration) int {
+	took := elapsed - blocked
 	switch {
 	case took > historyPageBudget:
 		return max(int(int64(limit)*int64(historyPageBudget)/int64(took)), 1)
 	case took < historyPageBudget/2:
-		return min(limit*2, historyPage)
+		return min(limit*2, ceiling)
 	}
 	return limit
 }

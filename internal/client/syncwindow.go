@@ -39,9 +39,12 @@ func syncStateWindowFull(q dbq, dev identity.Public, prepared ...[]outCopy) (boo
 	return syncPendingFull(q, dev, true, prepared...)
 }
 
-// syncWindowRoom is how many more cold copies this device's window takes now.
-// A paced page never overshoots it: the bound does not depend on a page's size.
-func syncWindowRoom(q dbq, dev identity.Public) (int, error) {
+// Older archived copies go straight to staging. With no competing live
+// copies, two ordinary source pages can share the writer and durable commit.
+// The staging window and the in-flight part limit stay unchanged.
+const archiveBackfillPage = 2 * historyPage
+
+func syncWindowRoom(q dbq, dev identity.Public, archive bool) (int, error) {
 	if revoked, err := revokedDeviceKnown(q, dev.Address, dev.Fingerprint()); err != nil || revoked {
 		return 0, err
 	}
@@ -49,7 +52,11 @@ func syncWindowRoom(q dbq, dev identity.Public) (int, error) {
 	if err := q.QueryRow(syncWindowQuery, dev.Address, dev.Fingerprint(), dev.Address, dev.Fingerprint()).Scan(&live, &staged); err != nil {
 		return 0, err
 	}
-	return max(min(historyPage-live, historyArchiveStage-staged), 0), nil
+	room := historyPage - live
+	if archive && live == 0 {
+		room = archiveBackfillPage
+	}
+	return max(min(room, historyArchiveStage-staged), 0), nil
 }
 
 func syncPendingFull(q dbq, dev identity.Public, stateOnly bool, prepared ...[]outCopy) (bool, error) {

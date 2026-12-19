@@ -416,7 +416,8 @@ func TestHistoryArchiveTenThousandSourcesBoundedNewestFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.pageByHand(tctx(t), phone.Self()); err != nil {
+	a.convWork.historyLimit.Store(archiveBackfillPage)
+	if _, err = a.historyCatchupPage(tctx(t), phone.Self()); err != nil {
 		t.Fatal(err)
 	}
 	var count int
@@ -426,14 +427,22 @@ func TestHistoryArchiveTenThousandSourcesBoundedNewestFirst(t *testing.T) {
 	if count < 1 || count > historyPage {
 		t.Fatalf("prebuilt corpus instead of one source page: %d", count)
 	}
-	// Paced pages fill one whole archive part, and stop there, before any is packed.
+	// Even with room for two pages, recent stays small. The older scan
+	// can combine pages, but still stops exactly at one staged part.
+	combined := false
 	for range historyArchiveStage/historyPage + 2 {
-		if _, err = a.pageByHand(tctx(t), phone.Self()); err != nil {
+		before := count
+		a.convWork.historyLimit.Store(archiveBackfillPage)
+		if _, err = a.historyCatchupPage(tctx(t), phone.Self()); err != nil {
 			t.Fatal(err)
 		}
+		if err = a.store.db.QueryRow(`SELECT count(*) FROM outbox WHERE state=?`, archiveStaged).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		combined = combined || count-before > historyPage
 	}
-	if err = a.store.db.QueryRow(`SELECT count(*) FROM outbox WHERE state=?`, archiveStaged).Scan(&count); err != nil || count != historyArchiveStage {
-		t.Fatalf("paced corpus did not fill exactly one part: %d %v", count, err)
+	if !combined || count != historyArchiveStage {
+		t.Fatalf("paced corpus combined=%t, staged=%d, want exactly one part", combined, count)
 	}
 	if err = a.archivePack(tctx(t)); err != nil {
 		t.Fatal(err)

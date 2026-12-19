@@ -6,6 +6,17 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- After reconnecting, see recent messages first. Earlier messages load
+  on demand from encrypted pages on the Hub, even when the original
+  device is offline. New arrivals follow signed send order (MEL-941,
+  MEL-942, MEL-646, MEL-546).
+- Jump straight to a notification in a long chat without drawing all
+  the messages in between. Typing no longer scans every saved draft.
+- Open text previews immediately and retry a failed read in place.
+  A photo loading during a tap no longer pulls the button away.
+- See a pending change when muting a chat, choosing a default agent,
+  changing permissions or managing storage. Failed changes explain
+  what happened and leave the controls ready to retry.
 - Long chats, long reply chains and repeated corrections no longer stop
   an authorized request before it reaches the agent. The native agent
   manages its context. Earlier failed requests stay stopped (MEL-939).

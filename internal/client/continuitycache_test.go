@@ -135,7 +135,7 @@ func TestRememberedSignatureGrantsNoAuthority(t *testing.T) {
 		}
 	}
 	remembered()
-	if room, err := syncWindowRoom(a.store.db, key); err != nil || room == 0 {
+	if room, err := syncWindowRoom(a.store.db, key, true); err != nil || room == 0 {
 		t.Fatalf("a current device has no room: %d %v", room, err)
 	}
 	if err := a.Revoke(tctx(t), phone.Address); err != nil {
@@ -151,7 +151,7 @@ func TestRememberedSignatureGrantsNoAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	remembered() // the signature is still good: that is all this says
-	if room, err := syncWindowRoom(a.store.db, key); err != nil || room != 0 {
+	if room, err := syncWindowRoom(a.store.db, key, true); err != nil || room != 0 {
 		t.Fatalf("a revoked device still has room: %d %v", room, err)
 	}
 	tx, err := a.store.db.Begin()

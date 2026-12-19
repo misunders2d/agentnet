@@ -103,6 +103,36 @@ checks that confirmation, reset and a generation change alone leave the
 chat alone. A simultaneous content edit still refreshes it.
 `TestViewInboxUpdateColumns` checks every inbox column against the trigger.
 
+### Live delivery during an archive transfer, December 19
+
+These changes reuse TDLib `03220f6b`'s bounded receipt batches
+(`SessionConnection.cpp:897–910`), durable local send and yield between
+catch-up slices (`UpdatesManager.cpp:2165–2180`). The Hub shares a
+SQLite FULL commit between up to eight already queued ordinary writes.
+The first write starts without a batching timer. Each request keeps its
+own validation and rollback. The stream and success response follow
+commit. Text sent by the immediate queue removes the admitted prefix in
+the same transaction as its outbox rows. Unchecked and failed work stays
+queued. Mixed dispositions use separate receipt batches. Attachments
+that require individual retention decisions keep their individual path.
+
+The sender sizes the next history slice from row work. Waiting for a
+writer and syncing a commit still count towards the rest between turns.
+A cheap backfill can combine two 50-row slices when the device supports
+archives and no individual copies are waiting. Live arrivals, recent
+history, context and deferred reads retain the ordinary limit. A full
+arrival page takes priority. The archive staging limit remains one
+200-entry part. The source index skips replication carriers while the
+full logical-ID index and lookup behavior are unchanged.
+
+On the ThinkPad, two 6,000-row BTRFS runs before the larger slices
+drained in 36.3–36.4 s. A trial with the larger slices took 24.2–24.8 s.
+The first integrated run took 26.9 s with a 37 ms median and 89 ms p95.
+Its 1,249 ms maximum failed the 1,100 ms ceiling. In a separate Windows
+diagnostic, long database flushes coincided with delayed commits in
+several stores. A 5,380 ms maximum also failed. These results motivate
+the change and do not establish release qualification.
+
 ### Browser reconnect and paging
 
 The newest-first and on-demand history flows below also apply to the

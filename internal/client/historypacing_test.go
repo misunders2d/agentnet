@@ -22,10 +22,42 @@ func TestHistoryPageFollowsItsCost(t *testing.T) {
 		{10, 200 * time.Millisecond, 10},
 		{1, time.Minute, 1},
 	} {
-		if got := nextHistoryLimit(c.limit, c.took); got != c.want {
-			t.Fatalf("limit %d took %v: got %d, want %d", c.limit, c.took, got, c.want)
+		for _, blocked := range []time.Duration{0, 2 * time.Second} {
+			if got := nextHistoryLimit(c.limit, historyPage, c.took+blocked, blocked); got != c.want {
+				t.Fatalf("limit %d work %v blocked %v: got %d, want %d", c.limit, c.took, blocked, got, c.want)
+			}
 		}
 	}
+	if n := nextHistoryLimit(historyPage, archiveBackfillPage, historyPageBudget/4, 0); n != archiveBackfillPage {
+		t.Fatalf("cheap backfill stayed at %d rows", n)
+	}
+	if n := nextHistoryLimit(archiveBackfillPage, archiveBackfillPage, 2*historyPageBudget, 0); n != historyPage {
+		t.Fatalf("slow backfill kept %d rows", n)
+	}
+}
+
+func TestArchiveBackfillYieldsToCompetingCopies(t *testing.T) {
+	_, a, phone, _ := archiveFixture(t, 1)
+	dev := phone.Self()
+	check := func(archive bool, want int) {
+		t.Helper()
+		if got, err := syncWindowRoom(a.store.db, dev, archive); err != nil || got != want {
+			t.Fatalf("archive=%t room=%d want %d: %v", archive, got, want, err)
+		}
+	}
+	check(false, historyPage)
+	check(true, archiveBackfillPage)
+	if _, err := a.pageByHand(t.Context(), dev); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := a.store.db.Exec(`UPDATE outbox SET state='queued' WHERE id=(
+		SELECT id FROM outbox WHERE recipient=? AND state=? LIMIT 1)`, dev.Address, archiveStaged); err != nil {
+		t.Fatal(err)
+	} else if n, _ := changed.RowsAffected(); n != 1 {
+		t.Fatal("missing archive copy")
+	}
+	check(true, historyPage-1)
+	check(false, historyPage-1)
 }
 
 // Shrinking the next page cannot shorten the wait for an unrelated writer.
@@ -47,20 +79,31 @@ func TestHistoryPageIgnoresWriterQueueTime(t *testing.T) {
 	a.convWork.historyLimit.Store(limit)
 	before := db.Stats().WaitCount
 	done := make(chan error, 1)
+	started := time.Now()
 	go func() {
 		_, err := a.historyCatchupPage(t.Context(), dev)
 		done <- err
 	}()
 	eventually(t, "history waiting for the writer", func() bool { return db.Stats().WaitCount > before })
+	held := time.Now()
 	time.Sleep(2 * historyPageBudget)
+	wait := time.Since(held)
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if after := a.convWork.historyPageLimit(); after < limit {
-		t.Fatalf("writer queue shrank a cheap page from %d rows to %d", limit, after)
+	// Under -race even four signed rows can exceed the budget on their
+	// own. Only subtract the interval we know was spent waiting. Setup
+	// and the commit make this an upper bound on the work of this page.
+	work := time.Since(started) - wait
+	minimum := limit
+	if work > historyPageBudget {
+		minimum = max(1, int(limit*historyPageBudget/work))
+	}
+	if after := a.convWork.historyPageLimit(); after < minimum {
+		t.Fatalf("writer queue shrank %d rows to %d, work at most %v, wait %v", limit, after, work, wait)
 	}
 }
 
