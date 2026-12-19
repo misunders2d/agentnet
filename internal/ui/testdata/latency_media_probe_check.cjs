@@ -160,6 +160,28 @@ async function driverCase(options={}){
    assert.deepEqual(choices.map(x=>x.qualified),[true,true,...badChoices.map(()=>false),false],
     'named select requires a trusted change on the exact source control, owning handler and fresh visible value within the bound');
    checks+=choices.length;
+   const calendar=field.replace('textarea','input');
+   fs.writeFileSync(path.join(dir,'inv.json'),JSON.stringify({controls:[{...definition,definition_id:calendar,
+    element:'input',node:{attrs:' type="time"'}}]}));
+   const dateEdit=extra=>row(calendar,30,{assertion_kind:'named-calendar',status:'executed-pass',
+    input_event:'keydown',request_at:95,change_at:102,trusted_change:true,calendar_event:'input',calendar_handler_event:'input',
+    handler_at:102,ack_at:110,first_true_at:130,request_to_visible_ms:35,calendar_type:'time',
+    calendar_from:'08:00',calendar_value:'09:30',calendar_to:'09:30',
+    field_visible:true,field_matches:true,intervening_inputs:0,...extra});
+   const badCalendar=[
+    {status:'unbound'},{is_trusted:false},{trusted_change:false},{target_match:false},{mixed_synthetic:true},
+    {field_visible:false},{expected_at_input:true},{true_before_input:true},{handler_fired:false},
+    {calendar_handler_event:'click'},{calendar_from:'09:30'},{calendar_to:'09:31'},{calendar_type:'date'},
+    {change_at:null},{change_at:99},{ack_at:101},{intervening_inputs:1},{control_id:select},
+    {assertion_kind:'named-expectation'},{assertion_kind:'named-text',input_event:'beforeinput',edit_at:101},
+    {first_true_at:1100,visible_at:1100,input_to_visible_ms:1000,request_to_visible_ms:1005},
+   ];
+   fs.writeFileSync(path.join(dir,'runner.log'),report(0,[dateEdit(),...badCalendar.map(dateEdit)]));
+   cp.execFileSync(process.execPath,[path.join(__dirname,'interaction_inventory_reconcile.cjs'),path.join(dir,'inv.json'),path.join(dir,'runner.log'),path.join(dir,'out.json')],{stdio:'ignore'});
+   const calendarRows=JSON.parse(fs.readFileSync(path.join(dir,'out.json'),'utf8')).comic_react.named_expectations.rows;
+   assert.deepEqual(calendarRows.map(x=>x.qualified),[true,...badCalendar.map(()=>false)],
+    'calendar qualification requires exact native edit, owning handler and fresh visible value within the bound');
+   checks+=calendarRows.length;
    const form='agentnet:internal/ui/web/src/X.tsx#save/form/onSubmit#1',button='agentnet:internal/ui/web/src/X.tsx#save/Button/#1';
    fs.writeFileSync(path.join(dir,'inv.json'),JSON.stringify({controls:[form,button].map((definition_id,i)=>({
     population:'comic-react',definition_id,element:i?'Button':'form',handlers:i?[]:['onSubmit'],source_ref:{path:'internal/ui/web/src/X.tsx',line:i+1}}))}));

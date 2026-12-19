@@ -393,7 +393,9 @@ try {
   const edit=editable&&fieldID&&(opts.selftest||textHandler.test(fieldID))?text:null;
   const select=opts.select?.el.matches('select:not([multiple])')&&
    (opts.selftest||selectHandler.test(opts.select.el.getAttribute('data-an-control')||''))?opts.select:null;
-  const field=edit||select;
+  const calendar=text?.calendar&&fieldID&&textHandler.test(fieldID)&&
+   text.el.matches('input[type="date"],input[type="time"]')?text:null;
+  const field=edit||select||calendar;
   const real=HTMLElement.prototype.click,picked=[],log=globalThis.__anFiredLog,firedAt=globalThis.__anFiredAt,before={fired:log.length,api:reports.apiCalls.length};
   const bubble=opts.context,context=bubble?.closest('[data-an-control*="onContextMenu"]');
   if(!field&&!context){
@@ -404,8 +406,11 @@ try {
   const twice=opts.double&&picked.length===2&&picked[0]===picked[1];
   const el=field?.el||context||(picked.length===1||twice?picked[0]:null),control_id=el?.getAttribute('data-an-control')||null;
   const t=record.trusted={assertion_kind:'named-expectation',action_id:record.id,vector:p1||'baseline',expected:record.expected,state_path:suite+'/'+(p1||'baseline')+'/'+record.id,control_id,picked:picked.length,mixed_synthetic:mixed,seq:null,dispatch_ok:null,dispatch_error:null,predicate_error:null,expected_at_input:null,true_before_input:false,is_trusted:false,target_match:false,input_event:null,input_at:null,request_at:null,ack_at:null,first_true_at:null,visible_at:null,input_to_visible_ms:null,request_to_visible_ms:null,handler_fired:false,handler_at:null,ignored_events:0,status:'unbound'};
-  if(!control_id||mixed){t.reason=opts.select?'native select has no own tagged change handler':text?'text field has no supported native text input with its own tagged edit handler':mixed?'action had synthetic side effects besides the click':picked.length>1?'ambiguous: several elements clicked':picked.length?'clicked element has no own data-an-control (a wrapper tag does not count)':'action is not an element click';for(const p of picked)real.call(p);return;}
+  if(!control_id||mixed){t.reason=text?.calendar?'calendar field has no own tagged change handler':opts.select?'native select has no own tagged change handler':text?'text field has no supported native text input with its own tagged edit handler':mixed?'action had synthetic side effects besides the click':picked.length>1?'ambiguous: several elements clicked':picked.length?'clicked element has no own data-an-control (a wrapper tag does not count)':'action is not an element click';for(const p of picked)real.call(p);return;}
   if(edit)Object.assign(t,{assertion_kind:'named-text',edit_at:null,field_visible:false,field_matches:false,intervening_inputs:0});
+  if(calendar)Object.assign(t,{assertion_kind:'named-calendar',calendar_type:el.type,
+   calendar_from:el.value,calendar_value:calendar.value,calendar_to:null,change_at:null,calendar_handler_event:null,
+   trusted_change:false,calendar_event:null,field_visible:false,field_matches:false,intervening_inputs:0});
   const keys=select?selectKeys(el,select.value):null;
   if(select)Object.assign(t,{assertion_kind:'named-select',change_at:null,trusted_change:false,
    selected_from:el.value,selected_at_input:null,selected_value:select.value,selected_to:null,
@@ -467,6 +472,10 @@ try {
     if(t.edit_at===null||el.value!==edit.value||!visibleField(el))return;
     t.field_visible=true;t.field_matches=true;
    }
+   if(calendar){
+    if(t.change_at===null||el.value!==calendar.value||!visibleField(el))return;
+    t.calendar_to=el.value;t.field_visible=true;t.field_matches=true;
+   }
    if(select){
     if(t.change_at===null||el.value!==select.value||!el.selectedOptions[0]?.label.trim()||!visibleField(el))return;
     t.selected_to=el.value;t.field_visible=true;t.field_matches=true;
@@ -476,8 +485,8 @@ try {
   sample();const obs=new MutationObserver(sample);obs.observe(shadow,{subtree:true,childList:true,attributes:true,characterData:true});active.observers++;
   let polling=true;const poll=()=>{if(!polling)return;sample();requestAnimationFrame(poll);};requestAnimationFrame(poll);
   // Trusted input after the matching one and before the first own transition counts as intervening.
-  const types=select?['keydown','pointerdown','input','change']:edit?['beforeinput','input']:['pointerdown','mousedown','touchstart','keydown'],after=e=>{if(!own||!e.isTrusted||t.input_at===null||t.first_true_at!==null||e.timeStamp<t.input_ts)return;if(!e.composedPath().includes(el)||e.type===t.input_event&&e.timeStamp>t.input_ts)t.intervening_inputs++;};
-  const eventRoot=type=>select&&['input','change'].includes(type)?rootNode:document;
+  const types=calendar?['keydown','keyup','pointerdown','input','change']:select?['keydown','pointerdown','input','change']:edit?['beforeinput','input']:['pointerdown','mousedown','touchstart','keydown'],after=e=>{if(!own||!e.isTrusted||t.input_at===null||t.first_true_at!==null||e.timeStamp<t.input_ts)return;if(!e.composedPath().includes(el)||e.type===t.input_event&&e.timeStamp>t.input_ts)t.intervening_inputs++;};
+  const eventRoot=type=>(select||calendar)&&['input','change'].includes(type)?rootNode:document;
   if(!field)for(const type of types){document.addEventListener(type,after,true);active.listeners++;}
   let stopped=false;t.stop=()=>{if(stopped)return;stopped=true;polling=false;obs.disconnect();active.observers--;for(const type of types){eventRoot(type).removeEventListener(type,field?listen:after,true);active.listeners--;}};
   // The visible control for a visually hidden choice is its label. Start the
@@ -540,16 +549,54 @@ try {
   let fieldEvent;
   const editType=edit?.value===''?'deleteContentBackward':'insertText';
   if(field)observeOwnHandler=(id,event)=>{
-   if(fieldEvent&&(event?.nativeEvent??event)===fieldEvent&&event.currentTarget===el&&
+   const native=event?.nativeEvent??event;
+   if(fieldEvent&&native===fieldEvent&&event.currentTarget===el&&
       (id===control_id+'#onChange'||edit&&(id===control_id||id===control_id+'#onInput'))){
     t.handler_fired=true;t.handler_at??=performance.now();
+    if(calendar)t.calendar_handler_event??=native.type;
    }
   };
   const exactSelect=e=>e.isTrusted&&e.composedPath()[0]===el&&
    rootNode.activeElement===el&&!el.matches(':disabled')&&visibleField(el);
-  let nextKey=0;
+  // A day-only increment can keep the rest of the date in range throughout.
+  const calendarKeys=!calendar?null:el.type==='date'?
+   (el.value.slice(0,8)===calendar.value.slice(0,8)&&Number(calendar.value.slice(8))-Number(el.value.slice(8))===1?
+    ['ArrowRight','ArrowUp']:[...calendar.value.slice(5).replace('-','')+calendar.value.slice(0,4)]):
+   [...String(Number(calendar.value.slice(0,2))%12||12).padStart(2,'0')+calendar.value.slice(3,5)+
+    (Number(calendar.value.slice(0,2))<12?'a':'p')];
+  let nextKey=0,calendarKey=null,calendarCompanion=null;
   const listen=e=>{
    const at=performance.now();
+   if(calendar){
+    const exact=exactSelect(e);
+    if(!e.isTrusted&&['input','change'].includes(e.type))t.mixed_synthetic=true;
+    if(t.request_at===null||e.timeStamp<t.request_at){t.ignored_events++;return;}
+    if(exact&&e.type==='keydown'&&!e.repeat&&calendarKey===null&&e.key===calendarKeys[nextKey]&&
+       (nextKey>0||el.value===t.calendar_from&&el.value!==calendar.value)){
+     calendarKey=e.key;nextKey++;
+     if(t.input_at===null){
+      t.expected_at_input=truth();t.input_at=at;t.input_ts=e.timeStamp;
+      t.is_trusted=true;t.target_match=true;t.input_event=e.type;
+     }else if(t.change_at!==null)t.intervening_inputs++;
+    }else if(exact&&e.type==='keyup'&&e.key===calendarKey){
+     calendarKey=null;calendarCompanion=null;
+    }else if(calendarKey!==null&&e.isTrusted&&e.type==='change'&&
+             e.composedPath()[0]===el&&calendarCompanion===el.value){
+     // Some segments move focus during input. A trailing change on that same
+     // edit is redundant. It cannot establish a value or handler by itself here.
+     calendarCompanion=null;
+    }else if(exact&&calendarKey!==null&&['input','change'].includes(e.type)&&t.change_at===null){
+     if(e.type==='input')calendarCompanion=el.value;
+     if(el.value===calendar.value){
+      fieldEvent=e;t.change_at=at;t.trusted_change=true;t.calendar_event=e.type;
+     }
+    }else if(t.input_at!==null){
+     t.intervening_inputs++;
+     if((t.calendar_unexpected??=[]).length<8)t.calendar_unexpected.push({type:e.type,key:e.key,
+      exact,trusted:e.isTrusted,same_target:e.composedPath()[0]===el,value:el.value});
+    }else t.ignored_events++;
+    return;
+   }
    if(select){
     if(!e.isTrusted&&['input','change'].includes(e.type))t.mixed_synthetic=true;
     const exact=exactSelect(e);
@@ -586,7 +633,7 @@ try {
    // self-tests: before a real action an untrusted document pointerdown is itself an outside press.
    if(opts.selftest){document.documentElement.dispatchEvent(new Event('pointerdown',{bubbles:true}));if(opts.untrustedOnTarget)el.dispatchEvent(new Event('pointerdown',{bubbles:true,composed:true}));}
    opts.syntheticEdit?.();opts.syntheticSelect?.();
-   window.__anNamedReply=null;target.setAttribute('data-an-named-target',String(seq));if(opts.selftest&&opts.intervene)opts.intervene.setAttribute('data-an-named-intervene',String(seq));t.request_at=performance.now();window.__anNamedRequest={seq,context:!!context,double:!!twice,vector:t.vector,action_id:record.id,control_id,intervene:!!(opts.selftest&&opts.intervene),...(edit&&{text:{value:edit.value,focusOnly:!!(opts.selftest&&opts.syntheticEdit)}}),...(select&&{selectKeys:keys})};
+   window.__anNamedReply=null;target.setAttribute('data-an-named-target',String(seq));if(opts.selftest&&opts.intervene)opts.intervene.setAttribute('data-an-named-intervene',String(seq));t.request_at=performance.now();window.__anNamedRequest={seq,context:!!context,double:!!twice,vector:t.vector,action_id:record.id,control_id,intervene:!!(opts.selftest&&opts.intervene),...(edit&&{text:{value:edit.value,focusOnly:!!(opts.selftest&&opts.syntheticEdit)}}),...(select&&{selectKeys:keys}),...(calendar&&{calendar:{keys:calendarKeys,value:calendar.value,type:el.type}})};
    const end=performance.now()+5000;while(window.__anNamedReply?.seq!==seq&&performance.now()<end)await pause(5);
    const reply=window.__anNamedReply?.seq===seq?window.__anNamedReply:null;t.ack_at=reply?performance.now():null;t.dispatch_ok=!!reply?.ok;t.dispatch_error=reply?reply.error||null:'no driver acknowledgement within 5 s';
   }finally{
@@ -597,11 +644,17 @@ try {
    if(!field)for(const type of types){document.removeEventListener(type,listen,true);active.listeners--;}window.__anNamedRequest=null;window.__anNamedReply=null;target.removeAttribute('data-an-named-target');opts.intervene?.removeAttribute('data-an-named-intervene');if(timeline?.stop&&seq===timeline.startSeq+1){timeline.stop();t.timeline=timeline;}}
   // The owning handler must have run by the driver's completed-input acknowledgement.
   if(!field&&!submit&&!exactClick){const i=log.slice(t.fired_from).findIndex(x=>x===control_id||x.startsWith(control_id+'#'));if(i>=0){t.handler_fired=true;t.handler_at=firedAt[t.fired_from+i]??null;}}
+  if(calendar&&(!t.dispatch_ok||t.change_at===null)){
+   t.stop();delete t.stop;t.status='unbound';
+   t.reason=t.dispatch_error||'native keyboard edit did not emit the exact trusted calendar change';
+   record.input='synthetic fallback after unqualified native calendar attempt';action();return;
+  }
+  if(calendar&&(!visibleField(el)||el.value!==calendar.value))t.intervening_inputs++;
   if(!t.dispatch_ok||t.input_at===null){t.stop();delete t.stop;t.status='executed-fail';t.reason=!t.dispatch_ok?'driver dispatch failed: '+t.dispatch_error:'no matching trusted input on the exact target';if(opts.expectFailure)return;globalThis.__anNamedStop=true;throw Error('named dispatch stopped the cell at '+record.id+' (seq '+seq+'): '+t.reason);}
  };
  const namedFinish=(record,visibleAt)=>{
   const t=record.trusted;if(!t||!t.stop)return;t.stop();delete t.stop;
-  const text=t.assertion_kind==='named-text',select=t.assertion_kind==='named-select',submit=t.assertion_kind==='named-submit',v=t.first_true_at??(text||select||submit?null:visibleAt);
+  const text=t.assertion_kind==='named-text',select=t.assertion_kind==='named-select',calendar=t.assertion_kind==='named-calendar',submit=t.assertion_kind==='named-submit',v=t.first_true_at??(text||select||calendar||submit?null:visibleAt);
   t.visible_at=v;t.input_to_visible_ms=v===null?null:v-t.input_at;t.request_to_visible_ms=v===null?null:v-t.request_at;
   record.input='trusted '+t.input_event;record.syntheticRequestToVisibleMs=record.feedbackMs;record.feedbackMs=t.input_to_visible_ms;
   delete t.unrelatedAt;delete t.input_ts;
@@ -617,7 +670,7 @@ try {
    (t.label_activation_at===undefined||Number.isFinite(t.label_activation_at)&&t.label_activation_at>=t.input_at&&t.label_activation_at<=t.handler_at);
   const textOK=!text||Number.isFinite(v)&&t.field_visible&&t.field_matches&&
    t.intervening_inputs===0&&Number.isFinite(t.edit_at)&&t.edit_at>=t.input_at&&t.edit_at<=t.handler_at;
-  const selectOK=!select||Number.isFinite(v)&&t.field_visible&&t.field_matches&&t.trusted_change&&
+  const selectOK=!(select||calendar)||Number.isFinite(v)&&t.field_visible&&t.field_matches&&t.trusted_change&&
    t.intervening_inputs===0&&Number.isFinite(t.change_at)&&t.change_at>=t.input_at&&t.change_at<=t.handler_at;
   const submitOK=!submit||Number.isFinite(v)&&t.trusted_submit&&Number.isFinite(t.activation_at)&&
    t.input_at<=t.activation_at&&t.activation_at<=t.handler_at&&t.handler_at<=t.ack_at;
@@ -864,10 +917,10 @@ try {
   record.feedbackProbeMs=0;record.feedbackProbeMaxMs=0;
   const probe=()=>{const start=performance.now();try{return expected();}finally{const elapsed=performance.now()-start;record.feedbackProbeMs+=elapsed;record.feedbackProbeMaxMs=Math.max(record.feedbackProbeMaxMs,elapsed);}};
   try{await namedDispatch(action,record,expected,opts);record.dispatchMs=performance.now()-record.start;queueMicrotask(()=>{record.microtaskMs=performance.now()-record.start;});
-   const trusted=record.trusted,needsObserved=trusted?.primitive||['named-text','named-select'].includes(trusted?.assertion_kind);
+   const trusted=record.trusted,needsObserved=trusted?.primitive||['named-text','named-select'].includes(trusted?.assertion_kind)||trusted?.assertion_kind==='named-calendar'&&trusted.status!=='unbound';
    await until(()=>trusted?.first_true_at!=null||(!needsObserved||trusted.input_at!=null&&performance.now()-trusted.input_at>=1000)&&(seenAt!==undefined||probe()),id+' visible feedback',3000+writeDelay*6);
    {const visibleAt=seenAt??performance.now();record.feedbackMs=visibleAt-record.start;namedFinish(record,visibleAt);}performance.mark('latency:'+id+':feedback');
-   if(trusted?.assertion_kind==='named-select'&&trusted.status!=='executed-pass')reports.feedbackFailures.push(id+': '+trusted.reason);
+   if((trusted?.assertion_kind==='named-select'||trusted?.assertion_kind==='named-calendar'&&trusted.status!=='unbound')&&trusted.status!=='executed-pass')reports.feedbackFailures.push(id+': '+trusted.reason);
    await until(complete,id+' completed visible state',3000+writeDelay*6);record.visibleMs=performance.now()-record.start;await frame();await frame();assert(complete(),id+' state lost before paint opportunity');record.paintMs=performance.now()-record.start;
    if(reports.hostCalls)record.hostResults=reports.hostCalls.slice(record.hostStart).map(c=>({...c,startMs:c.start-record.start,resultMs:c.result===undefined?null:c.result-record.start}));
    record.api=reports.apiCalls.slice(record.apiStart).map(c=>({path:c.path,method:c.method,startMs:c.start-record.start,resultMs:c.result===undefined?null:c.result-record.start,ok:c.ok??null}));
@@ -882,7 +935,10 @@ try {
  };
  const measureText=(id,el,value,expected=()=>el.value===value,description,complete=expected)=>{
   const select=el instanceof HTMLSelectElement;
-  return measure(id,()=>input(el,value),expected,description||(select?'exact selected option visible':'exact edited field value visible'),complete,{[select?'select':'text']:{el,value}});
+  return measure(id,()=>input(el,value),expected,description||(select?'exact selected option visible':'exact edited field value visible'),complete,{[select?'select':'text']:{el,value,calendar:[
+   'groups.history-since-time','compose.portable-send-date','compose.portable-send-time',
+   'outbox.portable-custom-time','outbox.portable-calendar-date',
+  ].includes(id)}});
  };
  // Each vector uses this same page and driver. Exercise every driver self-test
  // once per page, before the first action. All product vectors still run.
