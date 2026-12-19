@@ -683,3 +683,22 @@ func TestBusyOnlyForLocks(t *testing.T) {
 		t.Fatal("text alone is busy")
 	}
 }
+
+func TestCheckpointWindowKeepsEveryCommitDurable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "checkpoint.db")
+	for range 2 {
+		db, err := Open(path, v1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := freshCount(t, db, "PRAGMA page_size")
+		frames := freshCount(t, db, "PRAGMA wal_autocheckpoint")
+		synchronous := freshCount(t, db, "PRAGMA synchronous")
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if frames != min(4096, (16<<20)/page) || synchronous != 2 {
+			t.Fatalf("page bytes %d, checkpoint frames %d, synchronous %d (want FULL)", page, frames, synchronous)
+		}
+	}
+}

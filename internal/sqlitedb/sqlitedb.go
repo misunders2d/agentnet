@@ -68,6 +68,20 @@ func Open(path string, steps []string) (*sql.DB, error) {
 			return nil, err
 		}
 	}
+	// During catch-up the same index pages change many times. Let them
+	// coalesce in the WAL before copying them back on the writer. The
+	// threshold is at most 16 MiB of pages, not a cap on an active WAL.
+	// FULL still syncs every commit. A replacement connection can safely
+	// fall back to SQLite's smaller default.
+	var pageSize int
+	if err = db.QueryRow("PRAGMA page_size").Scan(&pageSize); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err = db.Exec(fmt.Sprintf("PRAGMA wal_autocheckpoint=%d", min(4096, (16<<20)/pageSize))); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
 }
 
