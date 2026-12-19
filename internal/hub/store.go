@@ -230,6 +230,7 @@ type store struct {
 	reads         *sql.DB
 	noncesPruned  atomic.Int64 // unix time useNonce last deleted expired nonces
 	messageWrites messageWriteQueue
+	checkpoints   *sqlitedb.Checkpoints
 }
 
 func openStore(path string) (*store, error) {
@@ -243,7 +244,7 @@ func openStore(path string) (*store, error) {
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	return &store{db: db, reads: reads}, nil
+	return &store{db: db, reads: reads, checkpoints: sqlitedb.BackgroundCheckpoints(db, path)}, nil
 }
 
 func (s *store) reader() *sql.DB {
@@ -255,7 +256,7 @@ func (s *store) reader() *sql.DB {
 
 func (s *store) close() error {
 	if s.reads != nil {
-		return errors.Join(s.reads.Close(), s.db.Close())
+		return errors.Join(s.checkpoints.Close(), s.reads.Close(), s.db.Close())
 	}
 	return s.db.Close()
 }

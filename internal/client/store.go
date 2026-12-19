@@ -464,7 +464,8 @@ type store struct {
 // deeper than they did on the single connection before.
 type storeDB struct {
 	*sql.DB
-	reads *sql.DB
+	reads       *sql.DB
+	checkpoints *sqlitedb.Checkpoints
 
 	hotMu sync.Mutex
 	hots  map[string]*sql.Stmt
@@ -562,7 +563,7 @@ func (d *storeDB) Close() error {
 	}
 	d.hots = nil
 	d.hotMu.Unlock()
-	err := d.DB.Close()
+	err := errors.Join(d.checkpoints.Close(), d.DB.Close())
 	if d.reads != d.DB {
 		err = errors.Join(err, d.reads.Close())
 	}
@@ -587,7 +588,7 @@ func openStore(path string) (*store, error) {
 		reads.Close()
 		return nil, err
 	}
-	s := &store{db: &storeDB{DB: writer, reads: reads}}
+	s := &store{db: &storeDB{DB: writer, reads: reads, checkpoints: sqlitedb.BackgroundCheckpoints(writer, path)}}
 	s.continuityDirty.Store(true)
 	return s, nil
 }

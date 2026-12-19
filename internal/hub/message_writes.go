@@ -40,6 +40,9 @@ func (s *store) writeMessage(share bool, apply func(*sql.Tx) error) error {
 	if lead || <-job.turn {
 		s.commitWaitingMessages()
 	}
+	if job.err == nil {
+		s.checkpoints.Changed()
+	}
 	return job.err
 }
 

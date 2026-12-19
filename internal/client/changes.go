@@ -107,6 +107,9 @@ func (a *Agent) noteStoredChange() {
 
 // changed tells the store's owner that local state changed.
 func (s *store) changed() {
+	if s.db != nil {
+		s.db.checkpoints.Changed()
+	}
 	if f := s.committed.Load(); f != nil {
 		(*f)()
 	}
