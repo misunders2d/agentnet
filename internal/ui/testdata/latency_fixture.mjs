@@ -472,6 +472,89 @@ try {
    opener.removeAttribute('data-an-named-target');picker.removeAttribute('data-an-file-picker');
   }
  };
+ // Chromium named wheel (namedWheel=1, set by the driver only for Chromium
+ // without touch): one real upward wheel over the exact scroller, then the
+ // browser's own scroll of that scroller must reach its tagged onScroll before
+ // the predicate turns true. Scripted scroll events, other scrolled elements
+ // and any other trusted input in the window disqualify the row; there is no
+ // synthetic fallback and no fallback visible time.
+ const namedWheelDispatch=async(record,expected,opts)=>{
+  const el=opts.el,control_id=el?.getAttribute('data-an-control')||null,rootNode=el?.getRootNode();
+  const t=record.trusted={assertion_kind:'named-wheel',action_id:record.id,vector:p1||'baseline',expected:record.expected,
+   state_path:suite+'/'+(p1||'baseline')+'/'+record.id,control_id,input_event:null,handler_event:null,seq:null,
+   dispatch_ok:null,dispatch_error:null,predicate_error:null,is_trusted:false,target_match:false,mixed_synthetic:false,
+   intervening_inputs:0,other_scrolls:0,ignored_events:0,expected_at_input:null,true_before_input:false,
+   requested_delta_y:opts.deltaY,wheel_delta_y:null,wheel_delta_mode:null,scroll_from:null,scroll_at_input:null,
+   scroll_at_handler:null,request_at:null,input_at:null,ack_at:null,handler_fired:false,handler_at:null,
+   first_true_at:null,visible_at:null,input_to_visible_ms:null,request_to_visible_ms:null,own_scrolls:[],status:'unbound'};
+  if(query.get('namedWheel')!=='1'||!/[\/,]onScroll(?=[,#])/.test(control_id||'')||!(opts.deltaY<0))
+   throw Error('named wheel needs the Chromium wheel driver, a tagged onScroll scroller and an upward delta');
+  const seq=t.seq=globalThis.__anNamedSeq=(globalThis.__anNamedSeq||0)+1;
+  const truth=()=>{try{return !!expected();}catch(e){t.predicate_error??=String(e?.message||e).slice(0,300);return false;}};
+  const sample=()=>{
+   if(t.first_true_at!==null)return;
+   const e=truth();
+   if(t.input_at===null){if(e)t.true_before_input=true;return;}
+   if(e)t.first_true_at=performance.now();
+  };
+  // Chromium may scroll on the compositor before the main-thread wheel event,
+  // so upward travel is measured from the position at request.
+  let wheelSeen=false;const settledAt=()=>t.first_true_at===null;
+  const wheelInput=e=>{
+   if(!e.isTrusted){if(t.input_at!==null&&settledAt())t.mixed_synthetic=true;else t.ignored_events++;return;}
+   if(t.request_at===null||e.timeStamp<t.request_at){t.ignored_events++;return;}
+   wheelSeen=true;
+   if(t.input_at!==null){if(settledAt())t.intervening_inputs++;return;}
+   if(!e.composedPath().includes(el)||!(e.deltaY<0)){t.intervening_inputs++;return;}
+   Object.assign(t,{expected_at_input:truth(),input_at:performance.now(),is_trusted:true,target_match:true,
+    input_event:e.type,wheel_delta_y:e.deltaY,wheel_delta_mode:e.deltaMode,scroll_at_input:el.scrollTop});
+  };
+  const otherInput=e=>{if(e.isTrusted&&t.input_at!==null&&settledAt())t.intervening_inputs++;};
+  // Scroll does not bubble or cross the shadow boundary: watch both trees in capture.
+  const scrolled=e=>{
+   if(t.input_at===null||!settledAt())return;
+   if(!e.isTrusted){t.mixed_synthetic=true;return;}
+   if(e.target!==el)t.other_scrolls++;
+  };
+  const others=['pointerdown','mousedown','touchstart','keydown'];
+  const on=(node,type,fn)=>node.addEventListener(type,fn,{capture:true,passive:true});
+  const off=(node,type,fn)=>node.removeEventListener(type,fn,true);
+  on(document,'wheel',wheelInput);for(const type of others)on(document,type,otherInput);
+  on(rootNode,'scroll',scrolled);if(rootNode!==document)on(document,'scroll',scrolled);
+  observeOwnHandler=(id,event)=>{
+   const native=event?.nativeEvent??event;
+   if(id!==control_id+'#onScroll'||t.input_at===null||!native?.isTrusted||native.type!=='scroll'||
+      native.target!==el||event.currentTarget!==el)return;
+   const top=el.scrollTop;
+   if(t.own_scrolls.length<40)t.own_scrolls.push({at:performance.now(),scroll_top:top,anchor_top:opts.anchor?.()??null,revealed:truth()});
+   // Credit only travel the wheel itself can explain: above the request position, at most its delta.
+   if(!t.handler_fired&&top<t.scroll_from&&top>=t.scroll_from+t.wheel_delta_y-1){t.handler_fired=true;t.handler_at=performance.now();t.handler_event='scroll';t.scroll_at_handler=top;}
+  };
+  const obs=new MutationObserver(sample);obs.observe(shadow,{subtree:true,childList:true,attributes:true,characterData:true});
+  let polling=true;const poll=()=>{if(!polling)return;sample();requestAnimationFrame(poll);};
+  let stopped=false;t.stop=()=>{if(stopped)return;stopped=true;polling=false;obs.disconnect();observeOwnHandler=undefined;
+   off(document,'wheel',wheelInput);for(const type of others)off(document,type,otherInput);
+   off(rootNode,'scroll',scrolled);if(rootNode!==document)off(document,'scroll',scrolled);};
+  const target=opts.retarget||el;
+  try{
+   sample();requestAnimationFrame(poll);
+   if(opts.selftest)el.dispatchEvent(new WheelEvent('wheel',{deltaY:-120,bubbles:true,composed:true}));
+   opts.scripted?.();
+   window.__anNamedReply=null;target.setAttribute('data-an-named-target',String(seq));
+   t.scroll_from=el.scrollTop;t.request_at=performance.now();
+   window.__anNamedRequest={seq,action_id:record.id,control_id,vector:t.vector,wheel:{deltaY:opts.deltaY}};
+   const end=performance.now()+5000;while(window.__anNamedReply?.seq!==seq&&performance.now()<end)await pause(5);
+   const reply=window.__anNamedReply?.seq===seq?window.__anNamedReply:null;
+   t.ack_at=reply?performance.now():null;t.dispatch_ok=!!reply?.ok;t.dispatch_error=reply?reply.error||null:'no driver acknowledgement within 5 s';
+   // The driver acknowledges once Chromium accepted the wheel; its event may land just after.
+   if(t.dispatch_ok){const by=performance.now()+1000;while(!wheelSeen&&performance.now()<by)await pause(5);}
+  }finally{
+   window.__anNamedRequest=null;window.__anNamedReply=null;target.removeAttribute('data-an-named-target');
+  }
+  if(!t.dispatch_ok||t.input_at===null){t.stop();delete t.stop;t.status='executed-fail';
+   t.reason=!t.dispatch_ok?'driver dispatch failed: '+t.dispatch_error:'no matching trusted upward wheel on the exact scroller';
+   if(opts.expectFailure)return;globalThis.__anNamedStop=true;throw Error('named wheel stopped the cell at '+record.id+' (seq '+seq+'): '+t.reason);}
+ };
  const namedDispatch=async(action,record,expected,opts={})=>{
   if(!named){action();return;}
   const text=opts.text,fieldID=text?.el.getAttribute('data-an-control');
@@ -741,6 +824,20 @@ try {
  };
  const namedFinish=(record,visibleAt)=>{
   const t=record.trusted;if(!t||!t.stop)return;t.stop();delete t.stop;
+  if(t.assertion_kind==='named-wheel'){
+   // Own observed transition only: no fallback visible time.
+   const v=t.visible_at=t.first_true_at;t.input_to_visible_ms=v===null?null:v-t.input_at;t.request_to_visible_ms=v===null?null:v-t.request_at;
+   record.input='trusted wheel';record.syntheticRequestToVisibleMs=record.feedbackMs;record.feedbackMs=t.input_to_visible_ms;
+   const ms=t.input_to_visible_ms,handlerOK=t.handler_fired&&Number.isFinite(t.handler_at)&&t.handler_at>=t.input_at&&v!==null&&t.handler_at<=v;
+   const pass=t.predicate_error===null&&t.is_trusted&&t.target_match&&t.dispatch_ok&&!t.mixed_synthetic&&t.expected_at_input===false&&
+    !t.true_before_input&&t.intervening_inputs===0&&t.other_scrolls===0&&t.wheel_delta_y<0&&handlerOK&&t.scroll_at_handler<t.scroll_from&&t.scroll_at_handler>=t.scroll_from+t.wheel_delta_y-1&&ms>=0&&ms<1100;
+   t.status=pass?'executed-pass':'executed-fail';
+   t.reason=pass?'fresh rows after a trusted upward wheel and the scroller\'s own trusted onScroll':t.predicate_error!==null?'predicate error: '+t.predicate_error:
+    t.true_before_input||t.expected_at_input?'expected state true before the matching trusted wheel':t.mixed_synthetic?'scripted wheel or scroll event inside the measured window':
+    t.intervening_inputs?'intervening trusted input before the visible change':t.other_scrolls?'another element scrolled inside the measured window':
+    !t.handler_fired?'the scroller\'s own onScroll did not run from an upward trusted scroll':v===null?'fresh rows not observed':!handlerOK?'visible change before the owning onScroll ran':'input-to-visible not under 1100 ms';
+   return;
+  }
   const text=t.assertion_kind==='named-text',select=t.assertion_kind==='named-select',calendar=t.assertion_kind==='named-calendar',submit=t.assertion_kind==='named-submit',v=t.first_true_at??(text||select||calendar||submit?null:visibleAt);
   t.visible_at=v;t.input_to_visible_ms=v===null?null:v-t.input_at;t.request_to_visible_ms=v===null?null:v-t.request_at;
   record.input='trusted '+t.input_event;record.syntheticRequestToVisibleMs=record.feedbackMs;record.feedbackMs=t.input_to_visible_ms;
@@ -988,6 +1085,33 @@ try {
     },'fail',missing);
     await prun('prim-throws',c=>{const t=trig(c,'prim-throws'),m=pop(c,'menu');t.addEventListener('click',()=>openOn(t,m));return{el:t,expected:()=>{throw Error('selftest primitive predicate exception');}};},'fail');
    }
+   // Wheel kind (Chromium driver, history suite only): pass despite an untrusted
+   // wheel on the target; a scripted scroll plus untrusted wheel while the real
+   // wheel lands on another scroller; a trusted scroll with no tagged own
+   // handler; and a real wheel on a pane that cannot scroll up, whose own
+   // handler is reached only by a dispatched scroll event.
+   if(query.get('namedWheel')==='1'&&suite==='history'){
+    const pane=id=>{const d=document.createElement('div'),inner=document.createElement('div');d.style.cssText='width:56px;height:32px;overflow-y:auto';inner.style.height='400px';d.append(inner);d.setAttribute('data-an-control','agentnet:selftest#'+id+'/div/onWheel,onScroll#1');box.appendChild(d);d.scrollTop=300;return d;};
+    const wheelRun=async(id,el,opts={})=>{const record={id:'selftest.'+id,expected:id};try{await namedWheelDispatch(record,()=>out.textContent===id,{el,deltaY:-120,selftest:true,...opts});const end=performance.now()+1200;while(record.trusted.stop&&record.trusted.first_true_at===null&&performance.now()<end)await pause(10);namedFinish(record,performance.now());}catch(e){if(record.trusted)record.trusted.threw=String(e.message).slice(0,300);}finally{if(record.trusted?.stop){record.trusted.stop();delete record.trusted.stop;}}
+     const t=record.trusted;t.request_cleared=window.__anNamedRequest===null&&!shadow.querySelector('[data-an-named-target]');t.cleanup_ok=observeOwnHandler===undefined;(reports.namedSelfTests||=[]).push(t);return t;};
+    const own=(el,id)=>el.addEventListener('scroll',__anTrack(el.getAttribute('data-an-control')+'#onScroll',()=>{if(el.scrollTop<300)out.textContent=id;}));
+    const good=pane('wheel-pass'),other=pane('wheel-other'),scripted=pane('wheel-scripted'),bare=pane('wheel-unhandled'),stuck=pane('wheel-dispatched');
+    stuck.style.overscrollBehavior='contain';stuck.scrollTop=0;
+    stuck.addEventListener('scroll',__anTrack(stuck.getAttribute('data-an-control')+'#onScroll',e=>{if(!e.isTrusted)out.textContent='wheel-dispatched';}));
+    stuck.addEventListener('wheel',e=>{if(e.isTrusted)stuck.dispatchEvent(new Event('scroll'));},{passive:true});
+    own(good,'wheel-pass');own(scripted,'wheel-scripted');bare.addEventListener('scroll',()=>{if(bare.scrollTop<300)out.textContent='wheel-unhandled';});
+    await frame();await frame();
+    const pass=await wheelRun('wheel-pass',good);
+    const forged=await wheelRun('wheel-scripted',scripted,{retarget:other,expectFailure:true,scripted:()=>{scripted.scrollTop=250;}});
+    const unhandled=await wheelRun('wheel-unhandled',bare);
+    const dispatched=await wheelRun('wheel-dispatched',stuck);
+    assert(pass.status==='executed-pass'&&pass.ignored_events>=1&&pass.handler_fired&&pass.cleanup_ok&&pass.request_cleared&&
+     forged.status==='executed-fail'&&forged.input_at===null&&!forged.handler_fired&&forged.cleanup_ok&&
+     unhandled.status==='executed-fail'&&!unhandled.handler_fired&&unhandled.cleanup_ok&&
+     dispatched.status==='executed-fail'&&dispatched.input_at!==null&&dispatched.mixed_synthetic&&!dispatched.handler_fired&&dispatched.cleanup_ok,
+     'named wheel self-tests require a trusted wheel on the exact scroller and its own onScroll; scripted scroll, untrusted wheel and other scrollers never qualify');
+    for(const d of [good,other,scripted,bare,stuck])d.remove();
+   }
    // Exact-reply predicate negatives (no input): wrong sender, prefix body, two chips, and duplicate first lines.
    {const chipBox=(who,line)=>{const d=document.createElement('div'),i=document.createElement('div'),t=document.createElement('p'),b=document.createElement('p');t.textContent=who;b.textContent=line;i.append(t,b);d.append(i);return d;};
     const box2=(...c)=>{const d=document.createElement('div');d.append(...c);return d;},exp={who:'yourself',line:'Retained message 400'};
@@ -1025,11 +1149,11 @@ try {
   let seenAt;const mutations=new MutationObserver(list=>{const now=performance.now();if(record.firstMutationMs===undefined)record.firstMutationMs=now-record.start;if(record.firstStructuralMs===undefined&&list.some(m=>m.type!=='attributes'))record.firstStructuralMs=now-record.start;if(expected.brief&&seenAt===undefined){try{if(probe())seenAt=now;}catch{}}});mutations.observe(writeDelay?shadow:root,{subtree:true,childList:true,attributes:true,characterData:true});
   record.feedbackProbeMs=0;record.feedbackProbeMaxMs=0;
   const probe=()=>{const start=performance.now();try{return expected();}finally{const elapsed=performance.now()-start;record.feedbackProbeMs+=elapsed;record.feedbackProbeMaxMs=Math.max(record.feedbackProbeMaxMs,elapsed);}};
-  try{if(named&&opts.file)await namedFileDispatch(action,record,opts.fileVisible||expected,opts.file);else await namedDispatch(action,record,expected,opts);record.dispatchMs=performance.now()-record.start;queueMicrotask(()=>{record.microtaskMs=performance.now()-record.start;});
-   const trusted=record.trusted,needsObserved=trusted?.primitive||['named-text','named-select'].includes(trusted?.assertion_kind)||trusted?.assertion_kind==='named-calendar'&&trusted.status!=='unbound';
+  try{if(named&&opts.file)await namedFileDispatch(action,record,opts.fileVisible||expected,opts.file);else if(named&&opts.wheel)await namedWheelDispatch(record,expected,opts.wheel);else await namedDispatch(action,record,expected,opts);record.dispatchMs=performance.now()-record.start;queueMicrotask(()=>{record.microtaskMs=performance.now()-record.start;});
+   const trusted=record.trusted,needsObserved=trusted?.primitive||['named-text','named-select','named-wheel'].includes(trusted?.assertion_kind)||trusted?.assertion_kind==='named-calendar'&&trusted.status!=='unbound';
    await until(()=>trusted?.first_true_at!=null||(!needsObserved||trusted.input_at!=null&&performance.now()-trusted.input_at>=1000)&&(seenAt!==undefined||probe()),id+' visible feedback',3000+writeDelay*6);
    {const visibleAt=seenAt??performance.now();record.feedbackMs=trusted?.assertion_kind==='named-file'&&trusted.status==='executed-pass'?trusted.input_to_visible_ms:visibleAt-record.start;if(trusted?.assertion_kind==='named-file'&&trusted.status==='executed-pass')record.input='trusted change';namedFinish(record,visibleAt);}performance.mark('latency:'+id+':feedback');
-   if((trusted?.assertion_kind==='named-select'||trusted?.assertion_kind==='named-calendar'&&trusted.status!=='unbound')&&trusted.status!=='executed-pass')reports.feedbackFailures.push(id+': '+trusted.reason);
+   if((['named-select','named-wheel'].includes(trusted?.assertion_kind)||trusted?.assertion_kind==='named-calendar'&&trusted.status!=='unbound')&&trusted.status!=='executed-pass')reports.feedbackFailures.push(id+': '+trusted.reason);
    await until(complete,id+' completed visible state',3000+writeDelay*6);record.visibleMs=performance.now()-record.start;await frame();await frame();assert(complete(),id+' state lost before paint opportunity');record.paintMs=performance.now()-record.start;
    if(reports.hostCalls)record.hostResults=reports.hostCalls.slice(record.hostStart).map(c=>({...c,startMs:c.start-record.start,resultMs:c.result===undefined?null:c.result-record.start}));
    record.api=reports.apiCalls.slice(record.apiStart).map(c=>({path:c.path,method:c.method,startMs:c.start-record.start,resultMs:c.result===undefined?null:c.result-record.start,ok:c.ok??null}));
@@ -1173,10 +1297,36 @@ try {
  assert(!findRow(view.messages[0].id),'old history mounted eagerly');
  // Ordinary backward scrolling prepends history without counting own old
  // rows as arrivals or moving the visible anchor.
- const scroller=scroll();scroller.scrollTop=40;
- const anchorRow=rows().find(r=>r.getBoundingClientRect().bottom>scroller.getBoundingClientRect().top),anchorTop=anchorRow.getBoundingClientRect().top;
+ // Chromium named runs (namedWheel) reach the reveal by one real upward wheel
+ // on this exact scroller; every other run keeps the scripted scroll event.
+ const scroller=scroll(),wheelID=scroller.getAttribute('data-an-control')||'';
+ const wheel=named&&query.get('namedWheel')==='1'&&/[\/,]onScroll(?=[,#])/.test(wheelID);
+ let wheelDelta=0;
+ if(wheel){
+  // Park above the upward preload band (Conversation.timeline.tsx onScroll:
+  // max(80, min(0.75 * clientHeight, 480))) so positioning reveals nothing,
+  // then wheel into the band's middle: inside it and still above 0.
+  const band=Math.max(80,Math.min(Math.round(scroller.clientHeight*.75),480)),park=band+200;
+  assert(scroller.scrollHeight-scroller.clientHeight>park,'history too short to park above the preload band');
+  const before=rows().length,fired=globalThis.__anFiredLog.length;scroller.scrollTop=park;
+  await until(()=>globalThis.__anFiredLog.slice(fired).includes(wheelID+'#onScroll'),'parking scroll handled',2000);await frame();await frame();
+  assert(rows().length===before&&Math.abs(scroller.scrollTop-park)<1,'parking above the preload band revealed history');
+  wheelDelta=-(park-Math.round(band/2));reports.prependWheelSetup={band,park,deltaY:wheelDelta,clientHeight:scroller.clientHeight,scrollHeight:scroller.scrollHeight};
+ }else scroller.scrollTop=40;
+ const anchorRow=rows().find(r=>r.getBoundingClientRect().bottom>scroller.getBoundingClientRect().top);let anchorTop=anchorRow.getBoundingClientRect().top;
  historySnapshot=()=>({at:performance.now(),anchor:anchorRow.dataset.mid,connected:anchorRow.isConnected,sameTimeline:timeline()?.contains(anchorRow),anchorTop:anchorRow.getBoundingClientRect().top,scrollTop:scroller.scrollTop,scrollHeight:scroller.scrollHeight,viewport:scroller.getBoundingClientRect().toJSON()});
- const initial=rows().length;await measure('history.scroll-prepend',()=>scroller.dispatchEvent(new Event('scroll')),()=>rows().length>initial,'older message rows appear');
+ // Fresh: rows not mounted before input, all above the first row mounted then.
+ const initial=rows().length,initialIds=new Set(rows().map(r=>r.dataset.mid)),firstInitial=rows()[0];
+ const olderRows=()=>{const now=rows(),fresh=now.filter(r=>!initialIds.has(r.dataset.mid));return now.length>initial&&fresh.length>0&&anchorRow.isConnected&&firstInitial.isConnected&&fresh.every(r=>!!(r.compareDocumentPosition(firstInitial)&Node.DOCUMENT_POSITION_FOLLOWING));};
+ await measure('history.scroll-prepend',()=>scroller.dispatchEvent(new Event('scroll')),olderRows,'fresh older message rows appear above the rows mounted before input',olderRows,wheel?{wheel:{el:scroller,deltaY:wheelDelta,anchor:()=>anchorRow.getBoundingClientRect().top}}:{});
+ if(wheel){
+  // Real wheel travel moves the anchor by design: hold the reading position
+  // the scroller had at its last own scroll before the reveal committed.
+  const own=reports.actions.at(-1).trusted.own_scrolls,ref=own.filter(x=>!x.revealed).at(-1);
+  assert(ref&&Number.isFinite(ref.anchor_top),'no own scroll before the wheel reveal');
+  reports.prependWheel={ownScrolls:own.length,preRevealScrolls:own.filter(x=>!x.revealed).length,travelPx:ref.anchor_top-anchorTop,referenceScrollTop:ref.scroll_top};
+  anchorTop=ref.anchor_top;
+ }
  reports.prependDrift=Math.abs(anchorRow.getBoundingClientRect().top-anchorTop);
  assert(reports.prependDrift<2,'older reveal moved reading anchor');
  assert(![...root.querySelectorAll('button')].some(b=>/\d+ new/.test(b.textContent)),'old rows counted as incoming');
