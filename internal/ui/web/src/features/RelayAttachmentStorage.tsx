@@ -4,7 +4,7 @@ import type { Host } from "../host";
 import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { Details, Fact } from "../ui/Details";
-import { canUseStorageAction, disconnectReason, migrationCounts, readRelayStorage, storageBroken, storageBytes, storageFiles, storageLine, storageMemberLine, storageTitle, type RelayStorageAction, type RelayStorageStatus } from "./RelayAttachmentStorage.model";
+import { boundedStorage, StorageTimeout, canUseStorageAction, disconnectReason, migrationCounts, readRelayStorage, storageBroken, storageBytes, storageFiles, storageLine, storageMemberLine, storageTitle, type RelayStorageAction, type RelayStorageStatus } from "./RelayAttachmentStorage.model";
 
 const endpoint = "/api/storage/attachments";
 const active = () => true;
@@ -16,29 +16,17 @@ const active = () => true;
 // answered, or an action or host change made it stale: under steady events
 // every read still lands.
 const maxReads = 2;
-// A read with no answer after this releases the card: the core's own relay
-// call is bounded at 20 s, so a longer wait means no answer will come.
-export const relayStorageReadBound = 30_000;
-class ReadBound extends Error {}
 function readFailure(e: unknown): string {
-  if (e instanceof ReadBound) return "No answer about workspace attachments yet. Refresh to try again.";
+  if (e instanceof StorageTimeout) return "No answer about workspace attachments yet. Refresh to try again.";
   if (requestFailed(e)) return "Workspace attachment status couldn’t be read just now. Refresh to try again.";
   return errorText(e);
 }
 // A change with no answer may or may not have happened: say so, never "done".
 function actionFailure(e: unknown): string {
-  if (e instanceof ReadBound) return "No answer about this change yet. Refresh to see whether it happened.";
+  if (e instanceof StorageTimeout) return "No answer about this change yet. Refresh to see whether it happened.";
   if (requestFailed(e)) return "This change couldn’t be confirmed. Refresh to see whether it happened.";
   return errorText(e);
 }
-// host.api takes no AbortSignal (the skin contract), so a call past the bound
-// keeps running in the host; its late answer is ignored.
-function bounded<T>(work: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const bound = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new ReadBound()), relayStorageReadBound); });
-  return Promise.race([work, bound]).finally(() => clearTimeout(timer));
-}
-
 /** All calls remain bound to the captured workspace host. No Google transport,
  *  tokens, per-user consent, polling or direct fetch lives in this component. */
 export function RelayAttachmentStorage({ host, isActive = active }: { host: Host; isActive?: () => boolean }) {
@@ -62,7 +50,7 @@ export function RelayAttachmentStorage({ host, isActive = active }: { host: Host
     mine.running++; mine.again = false;
     void (async () => {
       try {
-        const next = readRelayStorage(await bounded(host.api(endpoint)));
+        const next = readRelayStorage(await boundedStorage(host.api(endpoint)));
         if (!current()) return;
         mine.floor = request;
         known.current = next; setStatus(next); setError("");
@@ -114,7 +102,7 @@ export function RelayAttachmentStorage({ host, isActive = active }: { host: Host
     acting.current = true; lane.current.floor = reads.current; lane.current.pressed = Infinity; setBusy(action); setLoading(false); setError(""); setActionError(""); setConfirm(null);
     if (action === "connect") setConsent("");
     try {
-      const next = readRelayStorage(await bounded(host.api(endpoint, { action, ...(action === "connect" ? {} : { confirm: true }) })), action === "connect");
+      const next = readRelayStorage(await boundedStorage(host.api(endpoint, { action, ...(action === "connect" ? {} : { confirm: true }) })), action === "connect");
       if (!current()) return;
       known.current = next; setStatus(next);
       setConsent(action === "connect" ? next.consent_url || "" : "");
@@ -166,7 +154,7 @@ export function RelayAttachmentStorage({ host, isActive = active }: { host: Host
       {status?.can_admin && <div className="flex flex-wrap gap-2">
         {status.configured && !consent && <Button variant={status.connected && !broken ? "ghost" : undefined} disabled={locked || !canUseStorageAction(status, "connect")} onClick={() => void run("connect")}>{busy === "connect" ? "Starting connection…" : status.connected ? "Reconnect Google Drive" : "Connect Google Drive"}</Button>}
         {status.connected && status.local.files > 0 && status.state !== "needs_reconnect" && <Button disabled={locked || !canUseStorageAction(status, "move")} onClick={() => setConfirm("move")}>{busy === "move" ? "Starting move…" : status.state === "offline" ? "Retry moving attachments…" : "Move existing attachments…"}</Button>}
-        {status.connected && !blockedReason && <Button variant="ghost" disabled={locked || !canUseStorageAction(status, "disconnect")} onClick={() => setConfirm("disconnect")}>Disconnect Drive…</Button>}
+        {status.connected && !blockedReason && <Button variant="ghost" disabled={locked || !canUseStorageAction(status, "disconnect")} onClick={() => setConfirm("disconnect")}>{busy === "disconnect" ? "Disconnecting…" : "Disconnect Drive…"}</Button>}
       </div>}
       {status?.can_admin && blockedReason && <p id="relay-disconnect-reason" className="text-[14px] text-muted">{blockedReason}</p>}
       {status?.can_admin && <Details label="Details">

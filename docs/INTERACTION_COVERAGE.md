@@ -51,6 +51,24 @@ answered after 1,127–1,132 ms and the confirmed row appeared after
 1,134–1,145 ms. Normal runs measured 4–19 ms and 39–77 ms respectively
 for feedback and the confirmed row. The slower host is deliberate.
 
+### Relay storage and quota
+
+The held-write workload now includes Storage. Comic and Office use the
+same pending and reconciliation pattern as the Telegram Web A flow above.
+Reviewing a move or disconnect closes the sheet on confirmation. The
+card says Starting move or Disconnecting until the relay replies. A refusal
+leaves Drive connected and enables retry. A quota review stays open and
+shows Saving without a previous success notice. After 30 seconds without
+an answer it allows Cancel and warns that the change may still apply.
+A late answer refreshes usage only.
+
+At 1440, 390 and 320 px in Chromium, 63 trusted actions in the Comic
+Storage workload met the bound. The two Drive actions and quota save
+showed pending in 2.6–14.5 ms and the held synthetic result in
+1,175–1,204 ms. `TestRelayAttachmentStorageRendered` and
+`TestStorageManagementRendered` check reversal, retry and the silent
+host case with a simulated clock. No live storage setting was changed.
+
 ### Typing, Send and saved work
 
 Comic and Office keep the Telegram Web A `f67a408` flow above. The text

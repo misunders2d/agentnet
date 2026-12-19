@@ -4,7 +4,7 @@ import { useApp } from "../context";
 import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { Hint } from "./Settings.parts";
-import { storageBytes, storageFiles } from "./RelayAttachmentStorage.model";
+import { boundedStorage, StorageTimeout, storageBytes, storageFiles } from "./RelayAttachmentStorage.model";
 
 export function DeviceCacheControls({ onChange }: { onChange: () => void }) {
   const store = useApp();
@@ -74,16 +74,26 @@ export function RelayQuotaControls({ usage, onChange }: { usage: T.HubStorage; o
   const used = usage.global ? usage.global.stored.reserved_bytes + usage.global.incomplete.reserved_bytes : 0;
   const save = async () => {
     if (!valid || busy) return;
-    setBusy(true); setError("");
-    try { await store.api.changeStorageQuota(next); if (store.isActive()) { setConfirm(false); setNotice("Relay quota saved."); onChange(); } }
-    catch (e) { if (store.isActive()) setError(errorText(e)); }
-    if (store.isActive()) setBusy(false);
+    // A new save never shows the previous one's "saved" beside its own pending state.
+    setBusy(true); setError(""); setNotice("");
+    let write: Promise<T.StorageSummary> | undefined;
+    try {
+      write = store.api.changeStorageQuota(next);
+      await boundedStorage(write);
+      if (store.isActive()) { setConfirm(false); setNotice("Relay quota saved."); onChange(); }
+    } catch (e) {
+      // Only refresh usage on a late result. A newer review may already be open.
+      if (e instanceof StorageTimeout) void write?.then(() => { if (store.isActive()) onChange(); }, () => {});
+      if (store.isActive()) setError(e instanceof StorageTimeout ? "No answer about this quota change yet. It may still apply. Check the relay quota before trying again." : errorText(e));
+    } finally {
+      if (store.isActive()) setBusy(false);
+    }
   };
   if (!usage.can_change_quota) return <Hint>Only a server admin can change the relay quota. Connecting Drive does not increase this limit.</Hint>;
   return <div className="space-y-2 border-t border-hairline pt-3">
     <form onSubmit={e => { e.preventDefault(); if (valid) setConfirm(true); }} className="flex flex-wrap items-end gap-3">
       <label className="block min-w-0 flex-1 text-[14px] font-semibold">Relay quota (GiB)
-        <input aria-invalid={!valid} type="text" inputMode="decimal" value={value} onChange={e => { setValue(e.target.value); setError(""); }} className="mt-1 h-11 w-full rounded-xl stroke bg-surface px-3 text-[16px] text-ink" />
+        <input aria-invalid={!valid} type="text" inputMode="decimal" value={value} onChange={e => { setValue(e.target.value); setError(""); setNotice(""); }} className="mt-1 h-11 w-full rounded-xl stroke bg-surface px-3 text-[16px] text-ink" />
       </label>
       <Button type="submit" disabled={!valid || busy || next === usage.quota_bytes}>Review limit…</Button>
     </form>

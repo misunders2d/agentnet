@@ -173,7 +173,7 @@ func TestUIResponsivenessRendered(t *testing.T) {
 			slow := exec.CommandContext(t.Context(), "node", "testdata/latency_rendered_check.cjs")
 			suites := os.Getenv("AGENTNET_LATENCY_WRITE_SUITES")
 			if suites == "" {
-				suites = "actions,outbox,permissions"
+				suites = "actions,outbox,permissions,storage"
 			}
 			slow.Env = append(os.Environ(), "LATENCY_URL="+ts.URL+"/latency?run=chromium-slow-writes", "LATENCY_TOKEN="+testToken, "AGENTNET_LATENCY_WRITE_DELAY=1100", "AGENTNET_LATENCY_SUITES="+suites)
 			if out, err := slow.CombinedOutput(); err != nil {

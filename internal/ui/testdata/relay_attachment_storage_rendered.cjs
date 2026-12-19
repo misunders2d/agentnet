@@ -28,7 +28,11 @@ function makeHost(id){return {platform:fixture.platform,listen(fn){listeners.add
  if(body.action==='move'){fixture.status={...fixture.status,state:'migrating',migration:{running:true,files:0,bytes:0,total_files:fixture.status.local.files,total_bytes:fixture.status.local.bytes}};return structuredClone(fixture.status);}
  if(body.action==='disconnect'){if(fixture.status.remote_only_files)throw Error('Remote-only copies still exist');fixture.status={...fixture.status,connected:false,state:'local'};return structuredClone(fixture.status);}
  throw Error('Unknown action');};
- if(fixture.deferAction){fixture.deferAction=false;const result=response();return new Promise(resolve=>fixture.resolveAction=()=>resolve(result));}return response();
+ if(fixture.deferAction){fixture.deferAction=false;const result=response();return new Promise(resolve=>fixture.resolveAction=()=>resolve(result));}
+ // A held write answers only when the test settles it: with the relay's
+ // refusal (fixture.refuse) or its normal answer, like a slow relay.
+ if(fixture.holdAction){fixture.holdAction=false;return new Promise((resolve,reject)=>fixture.settleAction=refusal=>{fixture.settleAction=null;if(refusal)reject(Error(refusal));else{try{resolve(response());}catch(e){reject(e);}}});}
+ return response();
  }};}
 let host=makeHost('one');
 // Stable activity callback prevents a fixture rerender from creating an
@@ -297,6 +301,81 @@ async function burstAndFailures(browser, origin) {
   console.log(`390 light burst PASS (Refresh feedback ${Math.round(feedback)} ms): real fetch failure is named truthfully, 300 change events → 2 reads + 1 follow-up, steady events still land reads and return Refresh, Refresh stays usable, clears the error at once and retries; a silent read ends at the 30 s bound; Refresh over hung reads owns its own result; no follow-up after a workspace change; silent/failed actions release the card and keep their message (${skin})`);
 }
 
+// Held relay writes (the latency fixture's 1100 ms write hold): Move and
+// Disconnect each show their own pending state at once, before the relay
+// answers; a refusal then names the relay's reason, keeps the connection and
+// its files, and leaves the action ready to try again. Nothing claims the
+// move started or the Drive was disconnected before the relay says so.
+async function heldActions(browser, origin) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 900 }, reducedMotion: 'reduce' }), page = await context.newPage(), errors = [];
+  page.setDefaultTimeout(5000);
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.goto(origin + '/?theme=light');
+  const panel = page.locator('[data-part="relay-attachment-storage"]');
+  await page.evaluate(() => fixture.set({ ...fixture.base(), connected: true, state: 'connected' }));
+  await panel.getByText('Google Drive connected', { exact: true }).waitFor();
+  const button = name => panel.getByRole('button', { name, exact: true });
+  await button('Move existing attachments…').waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll('button')].find(e => e.textContent === 'Move existing attachments…')?.disabled === false);
+  // Time from the confirming press to the pending state, with the write still held.
+  const press = (dialogTitle, confirmName, pending) => page.evaluate(([dialogTitle, confirmName, pending]) => new Promise((resolve, reject) => {
+    const card = document.querySelector('[data-part="relay-attachment-storage"]');
+    const dialog = [...document.querySelectorAll('[role="dialog"]')].find(d => d.textContent.includes(dialogTitle));
+    const confirm = dialog && [...dialog.querySelectorAll('button')].find(e => e.textContent === confirmName);
+    if (!confirm) { reject(Error('missing ' + confirmName)); return; }
+    const shown = () => { const b = [...card.querySelectorAll('button')].find(e => e.textContent === pending); return !!b && b.disabled && !card.querySelector('[role="alert"]'); };
+    const started = performance.now();
+    const watch = new MutationObserver(() => { if (shown()) { watch.disconnect(); clearTimeout(bound); resolve(performance.now() - started); } });
+    const bound = setTimeout(() => { watch.disconnect(); reject(Error(`no "${pending}" within 3000 ms; card: ${card.innerText.replace(/\s+/g, ' ')}`)); }, 3000);
+    watch.observe(card, { subtree: true, childList: true, characterData: true, attributes: true });
+    confirm.click();
+  }), [dialogTitle, confirmName, pending]);
+  const rows = [];
+  for (const [action, opener, dialogTitle, confirmName, pending, refusal] of [
+    ['move', 'Move existing attachments…', 'Move existing relay attachments?', 'Move attachments', 'Starting move…', 'Synthetic Drive move unavailable; real relay/Google authorization required'],
+    ['disconnect', 'Disconnect Drive…', 'Disconnect this relay’s Drive?', 'Disconnect Drive', 'Disconnecting…', 'Synthetic Drive disconnect unavailable; real relay/Google authorization required'],
+  ]) {
+    const before = await page.evaluate(() => fixture.calls.filter(c => c.body).length);
+    await button(opener).click();
+    await page.getByRole('dialog', { name: dialogTitle, exact: true }).waitFor();
+    await page.evaluate(() => { fixture.holdAction = true; fixture.settleAction = null; });
+    const local = await press(dialogTitle, confirmName, pending);
+    assert.ok(local < 1100, `${action} pending feedback ${local} ms`);
+    await page.waitForFunction(() => typeof fixture.settleAction === 'function');
+    // Still held: pending only. No refusal, no progress, no disconnected state, no second write.
+    await page.getByRole('dialog', { name: dialogTitle, exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await panel.getByRole('alert').count(), 0, 'no refusal before the relay answers');
+    assert.equal(await panel.getByRole('progressbar').count(), 0, 'no migration claimed while held');
+    await panel.getByText('Google Drive connected', { exact: true }).waitFor();
+    assert.equal(await button('Refresh storage status').isDisabled(), true, 'the card is locked while its change is pending');
+    assert.equal(await page.evaluate(() => fixture.calls.filter(c => c.body).length), before + 1, 'one write per press');
+    assert.deepEqual(await page.evaluate(() => fixture.calls.filter(c => c.body).at(-1).body), { action, confirm: true });
+    // The relay refuses: its reason, the connection kept, the action back.
+    await page.evaluate(refusal => fixture.settleAction(refusal), refusal);
+    await panel.getByRole('alert').getByText(refusal, { exact: true }).waitFor();
+    await panel.getByText('Google Drive connected', { exact: true }).waitFor();
+    assert.equal(await panel.getByRole('progressbar').count(), 0);
+    await button(opener).waitFor();
+    assert.equal(await button(opener).isDisabled(), false, `${action} can be tried again`);
+    assert.equal(await button(pending).count(), 0);
+    rows.push(`${action} pending ${Math.round(local)} ms, refusal shown after relay answer`);
+  }
+  // Retry after the refusal succeeds and clears the old error at once.
+  await button('Disconnect Drive…').click();
+  await page.getByRole('dialog', { name: 'Disconnect this relay’s Drive?', exact: true }).waitFor();
+  await page.evaluate(() => { fixture.holdAction = true; fixture.settleAction = null; });
+  await press('Disconnect this relay’s Drive?', 'Disconnect Drive', 'Disconnecting…');
+  assert.equal(await panel.getByRole('alert').count(), 0, 'a new attempt removes the old refusal at once');
+  await page.waitForFunction(() => typeof fixture.settleAction === 'function');
+  await page.evaluate(() => fixture.settleAction());
+  await panel.getByText('Attachments stored on this relay', { exact: true }).waitFor();
+  assert.equal(await panel.getByRole('alert').count(), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+  console.log(`${skin} 390 light held writes PASS: ${rows.join('; ')}; retry disconnects only after the relay answers`);
+}
+
 (async () => {
   let browser;
   try {
@@ -304,6 +383,7 @@ async function burstAndFailures(browser, origin) {
     const origin = 'http://127.0.0.1:' + server.address().port;
     browser = await chromium.launch({ headless: true, executablePath: process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium' });
     await burstAndFailures(browser, origin);
+    await heldActions(browser, origin);
     const focused = process.env.AGENTNET_RELAY_STORAGE_FOCUS === 'move';
     const memberOnly = process.env.AGENTNET_RELAY_STORAGE_FOCUS === 'member';
     const views = focused || memberOnly ? [[1280, 'dark'], [390, 'light']] : [1280, 390, 320].flatMap(width => ['light', 'dark'].map(theme => [width, theme]));

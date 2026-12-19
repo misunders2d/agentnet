@@ -171,3 +171,12 @@ export function disconnectReason(status: RelayStorageStatus): string {
   if (status.remote.files > 0) return `Disconnect is unavailable: ${storageFiles(status.remote.files)} retained in Drive still need this account for access or cleanup, even when local copies exist.`;
   return "";
 }
+
+// The core bounds relay calls at 20 s. Free a silent card or dialog at 30 s.
+// host.api has no AbortSignal, so a late write may still apply.
+export class StorageTimeout extends Error {}
+export function boundedStorage<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new StorageTimeout()), 30_000); });
+  return Promise.race([work, bound]).finally(() => clearTimeout(timer));
+}
