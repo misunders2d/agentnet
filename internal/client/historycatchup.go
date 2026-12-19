@@ -299,7 +299,11 @@ func historyCopyHash(c outCopy) (string, error) {
 	if err := decodeStrict([]byte(c.in.Body), &item); err != nil {
 		return "", err
 	}
-	return historyCopyDigest(historyRef(c.in.Conv, item).Hash, item.Ref), nil
+	return historyItemDigest(c.in.Conv, item), nil
+}
+
+func historyItemDigest(conv string, item HistoryItem) string {
+	return historyCopyDigest(historyRef(conv, item).Hash, item.Ref)
 }
 
 func historyCopyDigest(content string, ref *envelope.Ref) string {
@@ -316,11 +320,7 @@ func historyCopyPresent(q dbq, dev identity.Public, c outCopy) (bool, error) {
 	if err := decodeStrict([]byte(c.in.Body), &item); err != nil {
 		return false, err
 	}
-	hash, err := historyCopyHash(c)
-	if err != nil {
-		return false, err
-	}
-	return historyCopyPresentHash(q, dev, c, item, hash)
+	return historyCopyPresentHash(q, dev, c, item, historyItemDigest(c.in.Conv, item))
 }
 
 func historyCopyPresentHash(q dbq, dev identity.Public, c outCopy, item HistoryItem, hash string) (bool, error) {
@@ -1092,10 +1092,7 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			return e
 		}
 		logicalID := it.conv + "/" + item.FromKey + "/" + item.LID
-		hash, e := historyCopyHash(*c)
-		if e != nil {
-			return e
-		}
+		hash := historyItemDigest(c.in.Conv, item)
 		if prior, ok := logical[logicalID]; ok {
 			if prior != hash {
 				return fmt.Errorf("%w: page logical duplicate", errHistoryCatchupConflict)
@@ -1122,7 +1119,7 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			done[id] = true
 			return nil
 		}
-		present, e := historyCopyPresent(a.store.db, dev, *c)
+		present, e := historyCopyPresentHash(a.store.db, dev, *c, item, hash)
 		if e != nil {
 			return e
 		}
@@ -1306,21 +1303,22 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		return false, err
 	}
 	var freshCopies []outCopy
+	var statements txStmts
+	if len(copies) > 1 {
+		statements = txStmts{}
+	}
 	for _, c := range copies {
-		present, e := historyCopyPresent(tx, dev, c)
+		var item HistoryItem
+		if e := decodeStrict([]byte(c.in.Body), &item); e != nil {
+			return false, e
+		}
+		hash := historyItemDigest(c.in.Conv, item)
+		present, e := historyCopyPresentHash(tx, dev, c, item, hash)
 		if e != nil {
 			return false, e
 		}
-		var item HistoryItem
-		if e = decodeStrict([]byte(c.in.Body), &item); e != nil {
-			return false, e
-		}
 		if !present {
-			hash, e := historyCopyHash(c)
-			if e != nil {
-				return false, e
-			}
-			if _, e = tx.Exec(`INSERT INTO history_copies(recipient_fp,conv,author,lid,hash,carrier,source_dir,source_id) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(recipient_fp,conv,author,lid) DO UPDATE SET carrier=excluded.carrier`, dev.Fingerprint(), c.in.Conv, item.FromKey, item.LID, hash, c.env.ID, sourceByCopy[c.env.ID].dir, sourceByCopy[c.env.ID].in.ID); e != nil {
+			if _, e = statements.exec(tx, `INSERT INTO history_copies(recipient_fp,conv,author,lid,hash,carrier,source_dir,source_id) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(recipient_fp,conv,author,lid) DO UPDATE SET carrier=excluded.carrier`, dev.Fingerprint(), c.in.Conv, item.FromKey, item.LID, hash, c.env.ID, sourceByCopy[c.env.ID].dir, sourceByCopy[c.env.ID].in.ID); e != nil {
 				return false, e
 			}
 			freshCopies = append(freshCopies, c)

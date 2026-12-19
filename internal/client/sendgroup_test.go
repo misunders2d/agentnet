@@ -263,3 +263,43 @@ func TestSendGroupMigrationLegacyRemainsUngrouped(t *testing.T) {
 		t.Fatal("legacy room implies optional grouping")
 	}
 }
+
+// A retained history page can contain both live copies and old rows. Route
+// each from the insert itself, without rewriting every encrypted envelope.
+func TestHistoryCopyFlagsAtInsert(t *testing.T) {
+	s, err := openStore(filepath.Join(t.TempDir(), "agent.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`CREATE TRIGGER no_extra_copy_write BEFORE UPDATE OF wire_send_group,replication_live ON outbox BEGIN SELECT raise(ABORT,'second write'); END`); err != nil {
+		t.Fatal(err)
+	}
+	var copies []outCopy
+	for i := 0; i < 4; i++ {
+		item := groupRequestFixture()
+		if i&1 == 0 {
+			item.SendGroup = ""
+		}
+		raw, err := json.Marshal(itemOf(item, "source", 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := protocol.NewID()
+		copies = append(copies, outCopy{env: envelope.Envelope{ID: id, To: "peer/phone", Kind: envelope.KindMessage}, in: envelope.Inner{Kind: envelope.KindMessage, Conv: item.Conv, LID: item.LID, Sub: envelope.SubHistory, Body: string(raw)}, state: stateQueued, live: i&2 != 0})
+	}
+	if err = insertCopies(tx, copies); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range copies {
+		var live, grouped bool
+		if err = tx.QueryRow(`SELECT replication_live,wire_send_group FROM outbox WHERE id=?`, c.env.ID).Scan(&live, &grouped); err != nil || live != c.live || grouped != (i&1 != 0) {
+			t.Fatalf("copy %d: live=%t grouped=%t error=%v", i, live, grouped, err)
+		}
+	}
+}

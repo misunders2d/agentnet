@@ -263,40 +263,45 @@ func insertCopies(tx *sql.Tx, copies []outCopy) error {
 		if err != nil {
 			return err
 		}
-		if !derived && c.in.Sub == envelope.SubHistory {
-			if _, err = topicCopy(tx, c.in.Conv, c.in.PID, c.in.Sub, c.in.Body, "", &derived); err != nil {
+		var item HistoryItem
+		var inner envelope.Inner
+		var scoped bool
+		if c.in.Sub == envelope.SubHistory {
+			if err = json.Unmarshal([]byte(c.in.Body), &item); err != nil {
+				return err
+			}
+			inner = item.inner(c.in.Conv)
+			if scoped, err = topicCopy(tx, c.in.Conv, c.in.PID, c.in.Sub, c.in.Body, "", &derived); err != nil {
 				return err
 			}
 		}
 		c.required = guestAgentRequirement(c.required, derived)
 		data, _ := json.Marshal(c.env)
 		body := ""
-		if c.in.Human != nil && c.in.Human.ConversationAudience() || c.in.Sub == envelope.SubHistory && conversationAudienceCopy(c.in.Sub, c.in.Body, "") || c.required == protocol.CapTopicContext || c.required == protocol.CapModelSync || c.required == protocol.CapModelSyncV2 || c.required == protocol.CapGroup || c.required == protocol.CapReadSync || c.required == protocol.CapReadSyncV2 || c.required == protocol.CapOwnSyncV2 || c.required == protocol.CapOwnSyncV3 || c.required == protocol.CapDirectTopicSync || c.required == protocol.CapTopicStateSync || c.required == protocol.CapTopicStateSyncV2 || c.required == protocol.CapReminderSync || c.required == protocol.CapReminderSyncV2 {
+		if c.in.Human != nil && c.in.Human.ConversationAudience() || item.Human != nil && item.Human.ConversationAudience() || c.required == protocol.CapTopicContext || c.required == protocol.CapModelSync || c.required == protocol.CapModelSyncV2 || c.required == protocol.CapGroup || c.required == protocol.CapReadSync || c.required == protocol.CapReadSyncV2 || c.required == protocol.CapOwnSyncV2 || c.required == protocol.CapOwnSyncV3 || c.required == protocol.CapDirectTopicSync || c.required == protocol.CapTopicStateSync || c.required == protocol.CapTopicStateSyncV2 || c.required == protocol.CapReminderSync || c.required == protocol.CapReminderSyncV2 {
 			body = c.in.Body
 		} else if c.in.Sub == envelope.SubHistory {
-			var item HistoryItem
-			if err := json.Unmarshal([]byte(c.in.Body), &item); err != nil {
-				return err
-			}
-			room, err := roomCopy(tx, c.in.Conv, c.in.Sub, c.in.Body, "")
+			room, err := roomCopy(tx, c.in.Conv, item.Sub, item.Body, humanJSON(item.Human))
 			if err != nil {
 				return err
 			}
-			scoped, err := topicCopy(tx, c.in.Conv, c.in.PID, c.in.Sub, c.in.Body, "")
-			if err != nil {
-				return err
-			}
-			if _, assistant := historyAssistant(c.in.Body, c.in.Conv); envelope.ProactiveAgent(item.inner(c.in.Conv)) || envelope.TopicOrganization(item.TopicEvent) || envelope.TopicMetadata(item.TopicEvent) || item.Followup != nil || item.ReceiverRoute != nil || assistant || room || scoped || (item.Sub == envelope.SubRevision && envelope.RevisionHasFiles(item.Body)) { // delivery reads the item's own requirement
+			if envelope.ProactiveAgent(inner) || envelope.TopicOrganization(item.TopicEvent) || envelope.TopicMetadata(item.TopicEvent) || item.Followup != nil || item.ReceiverRoute != nil || envelope.AssistantReaction(inner) || room || scoped || (item.Sub == envelope.SubRevision && envelope.RevisionHasFiles(item.Body)) { // delivery reads the item's own requirement
 				body = c.in.Body
 			}
 		}
 		// Inert sync records without uploads cannot be retracted or
 		// retried as failed storage sends. They need no handover marker.
 		untracked := c.env.Kind == envelope.KindMessage && isSyncSub(c.in.Sub) && len(c.env.Blobs) == 0
-		if _, err := st.exec(tx, `INSERT INTO outbox(id, recipient, body, envelope, state, created_at, conv, lid, kind, created_ms, sub, required_cap,recipient_fp,group_admission,handover_started)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?, ''),nullif(?,''),nullif(?,''),CASE WHEN ? THEN NULL ELSE 0 END)`,
-			c.env.ID, c.env.To, body, string(data), c.state, now.Unix(), c.in.Conv, c.in.LID, c.in.Kind, now.UnixMilli(), c.in.Sub, copyRequirement(c), c.recipientFP, c.groupAdmission, untracked); err != nil {
+		if _, err := st.exec(tx, `INSERT INTO outbox(id, recipient, body, envelope, state, created_at, conv, lid, kind, created_ms, sub, required_cap,recipient_fp,group_admission,handover_started,replication_live,wire_send_group)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?, ''),nullif(?,''),nullif(?,''),CASE WHEN ? THEN NULL ELSE 0 END,?,?)`,
+			c.env.ID, c.env.To, body, string(data), c.state, now.Unix(), c.in.Conv, c.in.LID, c.in.Kind, now.UnixMilli(), c.in.Sub, copyRequirement(c), c.recipientFP, c.groupAdmission, untracked, c.live, item.SendGroup != ""); err != nil {
 			return err
+		}
+		// The three reader checks below all inspect the carried message.
+		// Keep the outer edit audience, which belongs to the sealed carrier.
+		if c.in.Sub == envelope.SubHistory {
+			inner.EditReaders = c.in.EditReaders
+			c.in = inner
 		}
 		if err := storeSharedTopicRequirement(tx, c); err != nil {
 			return err
@@ -307,19 +312,6 @@ func insertCopies(tx *sql.Tx, copies []outCopy) error {
 		if err := storeAgentActionRequirements(tx, c); err != nil {
 			return err
 		}
-		if c.live {
-			if _, err := tx.Exec(`UPDATE outbox SET replication_live=1 WHERE id=?`, c.env.ID); err != nil {
-				return err
-			}
-		}
-		var h HistoryItem
-		if c.in.Sub == envelope.SubHistory {
-			_ = json.Unmarshal([]byte(c.in.Body), &h)
-		}
-		if _, err := tx.Exec(`UPDATE outbox SET wire_send_group=? WHERE id=?`, h.SendGroup != "", c.env.ID); err != nil {
-			return err
-		}
-
 	}
 	return nil
 }
