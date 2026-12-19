@@ -30,6 +30,9 @@ type Proc struct {
 	requests []string    // "AGENT METHOD /path" of every request, in arrival order
 	arrived  []time.Time // when each arrived
 	hold     func(*http.Request)
+
+	// Probe, TEMPORARY MEL-942: sees every finished request.
+	Probe func(req string, arrived, done time.Time)
 }
 
 // SetHold makes the Hub call hold with every later request before handling
@@ -92,7 +95,11 @@ func (p *Proc) wrap(delay func() time.Duration, next http.Handler) http.Handler 
 				return
 			}
 		}
+		start := time.Now()
 		next.ServeHTTP(w, r)
+		if f := p.Probe; f != nil {
+			f(r.Header.Get(protocol.HeaderAgent)+" "+r.Method+" "+r.URL.Path, start, time.Now())
+		}
 	})
 }
 

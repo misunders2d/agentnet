@@ -8,6 +8,7 @@ import (
 	"runtime/trace"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -106,6 +107,25 @@ var mel942Hub = func(t *testing.T, dir, phone string) {
 	}
 }
 
+func mel942Outbox(t *testing.T, alice, phone *Agent) {
+	for _, a := range []*Agent{alice, phone} {
+		rows, err := a.store.db.Query(`SELECT recipient, coalesce(sub,''), kind, state, count(*) FROM outbox GROUP BY 1,2,3,4 ORDER BY 5 DESC LIMIT 12`)
+		if err != nil {
+			t.Logf("MEL-942 probe outbox %s: %v", a.Address, err)
+			continue
+		}
+		for rows.Next() {
+			var r, sub, kind, state string
+			var n int
+			rows.Scan(&r, &sub, &kind, &state, &n)
+			t.Logf("MEL-942 probe outbox %s -> %s sub=%q kind=%s state=%s: %d", a.Address, r, sub, kind, state, n)
+		}
+		rows.Close()
+	}
+}
+
+var mel942World func(w *world)
+
 var mel942Leg func(k int, leg string, d time.Duration, state string)
 
 // TestMEL942ProbeLegs splits each live message's lag into the send leg
@@ -114,7 +134,7 @@ var mel942Leg func(k int, leg string, d time.Duration, state string)
 // per store with that store alone skipping its sync, and fails on purpose so
 // go test prints the logs.
 func TestMEL942ProbeLegs(t *testing.T) {
-	variants := []string{"", "hub", "phone", "alice", "bob", "hub,phone,alice,bob"}
+	variants := []string{"", ""}
 	if v := os.Getenv("AGENTNET_PROBE_VARIANTS"); v != "" {
 		variants = strings.Split(v, ";")
 	}
@@ -135,8 +155,22 @@ func mel942Legs(t *testing.T) {
 	type rec struct {
 		send, total time.Duration
 		state       string
+		at          time.Time
 	}
+	type hreq struct {
+		req           string
+		arrived, done time.Time
+	}
+	var mu sync.Mutex
+	var hreqs []hreq
 	recs := map[int]*rec{}
+	mel942World = func(w *world) {
+		w.hub.Probe = func(req string, arrived, done time.Time) {
+			mu.Lock()
+			hreqs = append(hreqs, hreq{req, arrived, done})
+			mu.Unlock()
+		}
+	}
 	mel942Leg = func(k int, leg string, d time.Duration, state string) {
 		r := recs[k]
 		if r == nil {
@@ -144,13 +178,13 @@ func mel942Legs(t *testing.T) {
 			recs[k] = r
 		}
 		if leg == "send" {
-			r.send, r.state = d, state
+			r.send, r.state, r.at = d, state, time.Now().Add(-d)
 		} else {
 			r.total = d
 		}
 	}
 	t.Cleanup(func() {
-		mel942Leg = nil
+		mel942Leg, mel942World = nil, nil
 		var keys []int
 		for k := range recs {
 			keys = append(keys, k)
@@ -167,8 +201,18 @@ func mel942Legs(t *testing.T) {
 			} else {
 				idleSends, idleRests = append(idleSends, r.send), append(idleRests, r.total-r.send)
 			}
-			if r.total > 700*time.Millisecond {
+			if r.total > 600*time.Millisecond || (k >= 195 && k <= 203) {
 				t.Logf("MEL-942 probe live-%d total %v send %v (%s) rest %v", k, r.total.Round(time.Millisecond), r.send.Round(time.Millisecond), r.state, (r.total - r.send).Round(time.Millisecond))
+				if r.send > 300*time.Millisecond {
+					end := r.at.Add(r.total)
+					mu.Lock()
+					for _, h := range hreqs {
+						if h.done.After(r.at) && h.arrived.Before(end) && h.done.Sub(h.arrived) > 20*time.Millisecond || strings.HasPrefix(h.req, "bob/") && h.done.After(r.at) && h.arrived.Before(end) {
+							t.Logf("MEL-942 probe   hub %s arrived +%v took %v", h.req, h.arrived.Sub(r.at).Round(time.Millisecond), h.done.Sub(h.arrived).Round(time.Millisecond))
+						}
+					}
+					mu.Unlock()
+				}
 			}
 		}
 		q := func(d []time.Duration, f float64) time.Duration {

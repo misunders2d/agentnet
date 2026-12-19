@@ -27,6 +27,9 @@ func TestReconnectBacklogKeepsLiveMessagesForeground(t *testing.T) {
 		rows = v
 	}
 	w, phone, conv, _ := historyCatchupFixture(t, rows)
+	if mel942World != nil {
+		mel942World(w)
+	}
 	// A real chat's messages are spread over time; the fixture's are all sent
 	// within a second or two. The page catalog ranges come from these.
 	if _, err := w.alice.store.db.Exec(`UPDATE inbox SET ts=ts-10*(?-CAST(substr(body,5) AS INTEGER)) WHERE conv=? AND body LIKE 'row-%'`, rows, conv); err != nil {
@@ -127,6 +130,7 @@ func TestReconnectBacklogKeepsLiveMessagesForeground(t *testing.T) {
 		p(after, .5).Round(time.Millisecond), p(after, 1).Round(time.Millisecond), drained.Round(time.Millisecond), parts, shown)
 	if mel942Hub != nil {
 		mel942Hub(t, w.hub.Dir, phone.Address)
+		mel942Outbox(t, w.alice, phone)
 	}
 	// The acceptance bound is local feedback under 1100 ms; a live message
 	// crossing the Hub twice gets the same ceiling while history drains.
