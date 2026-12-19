@@ -20,7 +20,24 @@ import (
 // TestMEL942ProbeCommitLatency is the control: one store's single-row
 // commits on this machine's temp disk, FULL and NORMAL, alone.
 func TestMEL942ProbeCommitLatency(t *testing.T) {
-	db, err := sqlitedb.Open(filepath.Join(t.TempDir(), "c.db"), []string{`CREATE TABLE r(id INTEGER PRIMARY KEY, v TEXT)`})
+	dirs := []string{t.TempDir()}
+	if alt := os.Getenv("RUNNER_TEMP"); alt != "" {
+		d, err := os.MkdirTemp(alt, "mel942-commit-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(d)
+		dirs = append(dirs, d)
+	}
+	for _, dir := range dirs {
+		t.Logf("MEL-942 probe commit dir %s", dir)
+		mel942Commits(t, dir)
+	}
+	t.Errorf("probe: forced failure so go test prints the logs")
+}
+
+func mel942Commits(t *testing.T, dir string) {
+	db, err := sqlitedb.Open(filepath.Join(dir, "c.db"), []string{`CREATE TABLE r(id INTEGER PRIMARY KEY, v TEXT)`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +70,6 @@ func TestMEL942ProbeCommitLatency(t *testing.T) {
 	}
 	slices.Sort(d)
 	t.Logf("MEL-942 probe sleep(5ms) p50 %v max %v", d[len(d)/2], d[len(d)-1])
-	t.Errorf("probe: forced failure so go test prints the logs")
 }
 
 // TestMEL942ProbeTrace runs the reconnect measurement under an execution
@@ -126,6 +142,23 @@ func mel942Outbox(t *testing.T, alice, phone *Agent) {
 	}
 }
 
+// mel942Dir puts role's store on AGENTNET_PROBE_ALTDIR (another disk) when
+// AGENTNET_PROBE_ALT lists it; otherwise t.TempDir().
+func mel942Dir(t *testing.T, role string) string {
+	alt := os.Getenv("AGENTNET_PROBE_ALTDIR")
+	for _, r := range strings.Split(os.Getenv("AGENTNET_PROBE_ALT"), ",") {
+		if r == role && alt != "" {
+			d, err := os.MkdirTemp(alt, "mel942-"+role+"-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.RemoveAll(d) })
+			return d
+		}
+	}
+	return t.TempDir()
+}
+
 var mel942World func(w *world)
 
 var mel942Leg func(k int, leg string, d time.Duration, state string)
@@ -136,17 +169,21 @@ var mel942Leg func(k int, leg string, d time.Duration, state string)
 // per store with that store alone skipping its sync, and fails on purpose so
 // go test prints the logs.
 func TestMEL942ProbeLegs(t *testing.T) {
-	variants := []string{"", ""}
+	variants := []string{"", "hub,alice,bob,phone", "bob", "phone", "bob,hub"}
 	if v := os.Getenv("AGENTNET_PROBE_VARIANTS"); v != "" {
 		variants = strings.Split(v, ";")
 	}
+	if alt := os.Getenv("RUNNER_TEMP"); alt != "" && os.Getenv("AGENTNET_PROBE_ALTDIR") == "" {
+		t.Setenv("AGENTNET_PROBE_ALTDIR", alt)
+	}
+	t.Logf("MEL-942 probe temp %s alt %s", os.TempDir(), os.Getenv("AGENTNET_PROBE_ALTDIR"))
 	for _, v := range variants {
 		name := v
 		if name == "" {
-			name = "all-full"
+			name = "all-C"
 		}
 		t.Run(name, func(t *testing.T) {
-			t.Setenv("AGENTNET_PROBE_NORMAL", v)
+			t.Setenv("AGENTNET_PROBE_ALT", v)
 			mel942Legs(t)
 		})
 	}
@@ -226,8 +263,8 @@ func mel942Legs(t *testing.T) {
 			}
 			return s[min(len(s)-1, int(f*float64(len(s))))].Round(time.Millisecond)
 		}
-		t.Logf("MEL-942 probe [%s] legs while draining (n=%d): send p50 %v p95 %v max %v; rest p50 %v p95 %v max %v; idle send p50 %v max %v rest p50 %v max %v",
-			os.Getenv("AGENTNET_PROBE_NORMAL"), len(sends), q(sends, .5), q(sends, .95), q(sends, 1), q(rests, .5), q(rests, .95), q(rests, 1), q(idleSends, .5), q(idleSends, 1), q(idleRests, .5), q(idleRests, 1))
+		t.Logf("MEL-942 probe alt=[%s] [%s] legs while draining (n=%d): send p50 %v p95 %v max %v; rest p50 %v p95 %v max %v; idle send p50 %v max %v rest p50 %v max %v",
+			os.Getenv("AGENTNET_PROBE_ALT"), os.Getenv("AGENTNET_PROBE_NORMAL"), len(sends), q(sends, .5), q(sends, .95), q(sends, 1), q(rests, .5), q(rests, .95), q(rests, 1), q(idleSends, .5), q(idleSends, 1), q(idleRests, .5), q(idleRests, 1))
 		t.Errorf("probe: forced failure so go test prints the logs")
 	})
 	TestReconnectBacklogKeepsLiveMessagesForeground(t)

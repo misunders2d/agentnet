@@ -87,7 +87,7 @@ func linkPhone(t *testing.T, at *Agent, name string) (phone *Agent, awaited chan
 	if err != nil {
 		t.Fatal(err)
 	}
-	home := t.TempDir()
+	home := mel942Dir(t, "phone")
 	seedFixtureStore(t, home)
 	phone, err = JoinAndLink(tctx(t), home, o.Code, name)
 	if err != nil {
