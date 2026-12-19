@@ -699,13 +699,19 @@ func addConvOutboxTx(tx *sql.Tx, copies []outCopy, local envelope.Inner, claim f
 		if in.Kind == envelope.KindMessage && in.Sub == "" && in.LID == lid {
 			queuedReply, queuedNewTopic = admission.replyTo, admission.newTopic
 		}
+		// A plain text DM has no pre-handover cancellation or file retry.
+		// Leave its marker unknown, never a false proof that it wasn't sent.
+		// Only a known DM qualifies. Group removal still needs the fence.
+		textDM := env.Kind == envelope.KindMessage && in.Kind == env.Kind && in.Sub == "" &&
+			in.PID == "" && in.Human == nil && in.Target == nil && in.ReceiverRoute == nil && len(env.Blobs) == 0
 		// One statement per copy: each further update of the row ran the
 		// outbox triggers again.
-		if _, err := tx.Exec(`INSERT INTO outbox(id, recipient, body, envelope, state, error, created_at, reply_to, status, conv, lid, kind, origin, emotion, target, created_ms, pid, sub, ref_id, ref_fp, agent_id, required_cap, recipient_fp,group_admission,send_group,wire_send_group,topic,topic_event,quote,topic_done,recipient_person,queued_reply_to,queued_new_topic)
-			VALUES(?, ?, ?, ?, ?, nullif(?, ''), ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, nullif(?, ''), nullif(?, ''), ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''),nullif(?,''),?,?,nullif(?,''),nullif(?,''),nullif(?,''),?,(SELECT person FROM person_devices WHERE address=?),?,?)`,
+		if _, err := tx.Exec(`INSERT INTO outbox(id, recipient, body, envelope, state, error, created_at, reply_to, status, conv, lid, kind, origin, emotion, target, created_ms, pid, sub, ref_id, ref_fp, agent_id, required_cap, recipient_fp,group_admission,send_group,wire_send_group,topic,topic_event,quote,topic_done,recipient_person,queued_reply_to,queued_new_topic,handover_started)
+			VALUES(?, ?, ?, ?, ?, nullif(?, ''), ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, nullif(?, ''), nullif(?, ''), ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''),nullif(?,''),?,?,nullif(?,''),nullif(?,''),nullif(?,''),?,(SELECT person FROM person_devices WHERE address=?),?,?,
+			CASE WHEN ? AND EXISTS(SELECT 1 FROM conversations WHERE id=? AND kind='dm') THEN NULL ELSE 0 END)`,
 			env.ID, env.To, in.Body, string(data), c.state, c.why, at.Unix(), in.ReplyTo, in.Status, in.Conv, in.LID,
 			in.Kind, in.Origin, in.Emotion, targetJSON(in.Target), at.UnixMilli(), in.PID, in.Sub, refID, refFP, in.AgentID, copyRequirement(c), c.recipientFP, c.groupAdmission,
-			local.SendGroup, in.SendGroup != "", in.Topic, topicEventJSON(in.TopicEvent), in.Quote, in.TopicDone, env.To, queuedReply, queuedNewTopic); err != nil {
+			local.SendGroup, in.SendGroup != "", in.Topic, topicEventJSON(in.TopicEvent), in.Quote, in.TopicDone, env.To, queuedReply, queuedNewTopic, textDM, in.Conv); err != nil {
 			return err
 		}
 		if err := storeSharedTopicRequirement(tx, c); err != nil {

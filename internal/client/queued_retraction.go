@@ -7,7 +7,8 @@ import (
 )
 
 // Old queued rows cannot prove whether a previous handover was attempted.
-// New rows start at zero; one is recorded before the final network request.
+// Tracked rows start at zero. One is recorded before the final network
+// request. NULL never proves a row was withheld, including untracked copies.
 const queuedRetractionSchema = `
 ALTER TABLE outbox ADD COLUMN handover_started INTEGER DEFAULT 0;
 ALTER TABLE outbox ADD COLUMN send_stopped INTEGER NOT NULL DEFAULT 0;
@@ -60,40 +61,38 @@ func (a *Agent) beginHandover(env envelope.Envelope) (bool, error) {
 	}
 	defer tx.Rollback()
 	var state, conv, lid, sub string
-	var stopped bool
-	if err = tx.QueryRow(`SELECT state,coalesce(conv,''),coalesce(lid,''),coalesce(sub,''),send_stopped FROM outbox WHERE id=?`, env.ID).Scan(&state, &conv, &lid, &sub, &stopped); err != nil {
+	var stopped, needsMarker bool
+	if err = tx.QueryRow(`SELECT state,coalesce(conv,''),coalesce(lid,''),coalesce(sub,''),send_stopped,handover_started IS 0 FROM outbox WHERE id=?`, env.ID).Scan(&state, &conv, &lid, &sub, &stopped, &needsMarker); err != nil {
 		return false, err
 	}
 	if stopped || state == stateNotDelivered {
 		return false, nil
 	}
-	if env.Kind != envelope.KindQuestion && env.Kind != envelope.KindTask || sub != "" {
-		_, err = tx.Exec(`UPDATE outbox SET handover_started=1 WHERE id=? AND send_stopped=0`, env.ID)
+	if (env.Kind == envelope.KindQuestion || env.Kind == envelope.KindTask) && sub == "" {
+		ref := ControlRef{Conv: conv, ID: env.ID, Fingerprint: a.Self().Fingerprint()}
+		if conv != "" {
+			ref.ID = lid
+		}
+		var remoteConv, remoteID string
+		e := tx.QueryRow(`SELECT conv,request_ref FROM reply_receivers WHERE json_extract(receiver,'$.remote.route.delegation_id')=? AND json_extract(receiver,'$.remote.request.from_key')=?`, env.ID, ref.Fingerprint).Scan(&remoteConv, &remoteID)
+		if e == nil {
+			ref.Conv, ref.ID = remoteConv, remoteID
+		} else if e != sql.ErrNoRows {
+			return false, e
+		}
+		retracted, err := retractedRefChecked(tx, ref.Conv, ref.ID, ref.Fingerprint)
 		if err != nil {
 			return false, err
 		}
-		return true, a.store.done(tx.Commit())
-	}
-	ref := ControlRef{Conv: conv, ID: env.ID, Fingerprint: a.Self().Fingerprint()}
-	if conv != "" {
-		ref.ID = lid
-	}
-	var remoteConv, remoteID string
-	e := tx.QueryRow(`SELECT conv,request_ref FROM reply_receivers WHERE json_extract(receiver,'$.remote.route.delegation_id')=? AND json_extract(receiver,'$.remote.request.from_key')=?`, env.ID, ref.Fingerprint).Scan(&remoteConv, &remoteID)
-	if e == nil {
-		ref.Conv, ref.ID = remoteConv, remoteID
-	} else if e != sql.ErrNoRows {
-		return false, e
-	}
-	retracted, err := retractedRefChecked(tx, ref.Conv, ref.ID, ref.Fingerprint)
-	if err != nil {
-		return false, err
-	}
-	if retracted {
-		if err = stopRequestRows(tx, ref, ref.Fingerprint); err != nil {
-			return false, err
+		if retracted {
+			if err = stopRequestRows(tx, ref, ref.Fingerprint); err != nil {
+				return false, err
+			}
+			return false, a.store.done(tx.Commit())
 		}
-		return false, a.store.done(tx.Commit())
+	}
+	if !needsMarker {
+		return true, nil // the deferred rollback releases the read-only transaction
 	}
 	_, err = tx.Exec(`UPDATE outbox SET handover_started=1 WHERE id=? AND send_stopped=0`, env.ID)
 	if err != nil {

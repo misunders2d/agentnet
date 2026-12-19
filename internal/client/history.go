@@ -290,9 +290,12 @@ func insertCopies(tx *sql.Tx, copies []outCopy) error {
 				body = c.in.Body
 			}
 		}
-		if _, err := st.exec(tx, `INSERT INTO outbox(id, recipient, body, envelope, state, created_at, conv, lid, kind, created_ms, sub, required_cap,recipient_fp,group_admission)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?, ''),nullif(?,''),nullif(?,''))`,
-			c.env.ID, c.env.To, body, string(data), c.state, now.Unix(), c.in.Conv, c.in.LID, c.in.Kind, now.UnixMilli(), c.in.Sub, copyRequirement(c), c.recipientFP, c.groupAdmission); err != nil {
+		// Inert sync records without uploads cannot be retracted or
+		// retried as failed storage sends. They need no handover marker.
+		untracked := c.env.Kind == envelope.KindMessage && isSyncSub(c.in.Sub) && len(c.env.Blobs) == 0
+		if _, err := st.exec(tx, `INSERT INTO outbox(id, recipient, body, envelope, state, created_at, conv, lid, kind, created_ms, sub, required_cap,recipient_fp,group_admission,handover_started)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?, ''),nullif(?,''),nullif(?,''),CASE WHEN ? THEN NULL ELSE 0 END)`,
+			c.env.ID, c.env.To, body, string(data), c.state, now.Unix(), c.in.Conv, c.in.LID, c.in.Kind, now.UnixMilli(), c.in.Sub, copyRequirement(c), c.recipientFP, c.groupAdmission, untracked); err != nil {
 			return err
 		}
 		if err := storeSharedTopicRequirement(tx, c); err != nil {

@@ -388,3 +388,94 @@ func TestQueuedRequestRetractionLookupFailureStopsHandover(t *testing.T) {
 		t.Fatal("failed evidence lookup recorded permission to hand over")
 	}
 }
+
+// Plain DM text and inert sync need no proof of cancellation, but a stopped
+// row must still never leave. Requests, group sends and uploads retain
+// the first durable marker. An unknown chat cannot bypass admission.
+func TestHandoverWritesOnlyForTrackedCopies(t *testing.T) {
+	w := newWorld(t, "")
+	a := w.alice
+	db := a.store.db
+	if _, err := db.Exec(`INSERT INTO conversations(id,root,kind,peer,pinned_at) VALUES('dm','{}','dm','peer',1),('group','{}','group','peer',1)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, conv, kind, sub string
+		file, track           bool
+	}{
+		{"plain", "dm", envelope.KindMessage, "", false, false},
+		{"sync", "dm", envelope.KindMessage, envelope.SubReadSync, false, false},
+		{"group", "group", envelope.KindMessage, "", false, true},
+		{"missing", "unknown", envelope.KindMessage, "", false, true},
+		{"file", "dm", envelope.KindMessage, "", true, true},
+		{"ask", "dm", envelope.KindQuestion, "", false, true},
+		{"task", "dm", envelope.KindTask, "", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := envelope.Envelope{ID: protocol.NewID(), Kind: tc.kind, From: a.Address, To: w.bob.Address}
+			if tc.file {
+				env.Blobs = []envelope.Blob{{ID: protocol.NewID()}}
+			}
+			in := envelope.Inner{ID: env.ID, LID: protocol.NewID(), Conv: tc.conv, Kind: env.Kind, Sub: tc.sub, From: env.From, To: env.To}
+			copies := []outCopy{{in: in, env: env, state: stateQueued}}
+			if tc.sub != "" {
+				tx, err := db.Begin()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tx.Rollback()
+				if err = insertCopies(tx, copies); err != nil {
+					t.Fatal(err)
+				}
+				if err = tx.Commit(); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := a.store.addConvOutbox(copies, envelope.Inner{}, nil, ""); tc.conv == "unknown" {
+				if err == nil {
+					t.Fatal("stored send without a conversation")
+				}
+				if allowed, e := a.beginHandover(env); e == nil || allowed {
+					t.Fatalf("missing handover %t: %v", allowed, e)
+				}
+				return
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			check := func(want int) {
+				t.Helper()
+				var n int
+				if err := db.QueryRow(`SELECT coalesce(handover_started,-1) FROM outbox WHERE id=?`, env.ID).Scan(&n); err != nil || n != want {
+					t.Fatalf("marker %d, want %d: %v", n, want, err)
+				}
+			}
+			marker := -1
+			if tc.track {
+				marker = 0
+			}
+			check(marker)
+			for attempt := 0; attempt < 2; attempt++ {
+				before, ok := a.store.version()
+				if !ok {
+					t.Fatal("missing store version")
+				}
+				if allowed, err := a.beginHandover(env); err != nil || !allowed {
+					t.Fatalf("handover %t: %v", allowed, err)
+				}
+				after, ok := a.store.version()
+				if !ok || (after != before) != (tc.track && attempt == 0) {
+					t.Fatalf("unexpected writes at attempt %d: %v -> %v", attempt, before, after)
+				}
+				if tc.track {
+					marker = 1
+				}
+				check(marker)
+			}
+			if _, err := db.Exec(`UPDATE outbox SET send_stopped=1 WHERE id=?`, env.ID); err != nil {
+				t.Fatal(err)
+			}
+			if allowed, err := a.beginHandover(env); err != nil || allowed {
+				t.Fatalf("stopped handover %t: %v", allowed, err)
+			}
+		})
+	}
+}
