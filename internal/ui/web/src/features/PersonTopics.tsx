@@ -46,7 +46,12 @@ export function PersonTopics({ dm, main, onMain }: { dm: T.DMThread; main: strin
  const currentViews:Record<string,T.DMThread>={...views};
  for(const r of roots){
   if(r.id===dm.id)currentViews[r.id]=dm;
-  else {const cached=storeViews[r.id] as T.DMThread|undefined;if(cached&&(!currentViews[r.id]||(cached.seq||0)>=(currentViews[r.id].seq||0)))currentViews[r.id]=cached;}
+  else {
+   // A sibling read answered for the latest summary. Only a strictly
+   // newer store view can displace it, especially on hosts without seq.
+   const cached=storeViews[r.id] as T.DMThread|undefined;
+   if(cached&&(!currentViews[r.id]||(cached.seq||0)>(currentViews[r.id].seq||0)))currentViews[r.id]=cached;
+  }
  }
  const entries=personTopicEntries(roots,currentViews,main);
  const current=entries.find(e=>e.conv===dm.id&&e.topic===(draft?.topic||""));
