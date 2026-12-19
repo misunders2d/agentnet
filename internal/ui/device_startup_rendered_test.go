@@ -22,9 +22,8 @@ func TestBrowserNotificationViewUsesCachedSupport(t *testing.T) {
 // A browser device shows its saved chats within bounds with the relay held or
 // refused; with the skin catalog or Comic's document rules (fonts) held, both
 // adopted when they arrive later; with the catalog and Comic's own manifest
-// both answering after the loader's wait for the catalog (a slow link opens
-// the page later, never fails it); and with an arrival told while Comic's
-// first overview still loads, which Comic then shows.
+// both answering after the bundled entry starts loading; and with an
+// arrival told during Comic's first overview, which Comic then shows.
 func TestDeviceCachedStartupRendered(t *testing.T) {
 	if os.Getenv("AGENTNET_PLAYWRIGHT") == "" {
 		t.Skip("opt-in: set AGENTNET_PLAYWRIGHT to an installed playwright-core")

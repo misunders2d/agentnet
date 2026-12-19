@@ -28,14 +28,11 @@
 
   // ---- what the page waits for, and how long
   //
-  // A stalled connection or proxy can hold one request without failing it.
-  // The page never waits on such a request forever for something it can
-  // open without: the list of skins (CATALOG_WAIT, from its request; Comic's
-  // own manifest is then asked for from its fixed path, and whichever of the
-  // two answers first opens the page) and a skin's fonts (DOCUMENT_WAIT; the
-  // skin then shows in fallback fonts). Neither request is cancelled: what
-  // arrives late is still used. A late answer is never a failure by itself.
-  const CATALOG_WAIT = 1500, DOCUMENT_WAIT = 1500, LATE = Symbol("late");
+  // Start the catalog with the host modules. If the catalog and the
+  // selected built-in manifest both stall, only the two packages shipped
+  // with this host have pinned launch paths. Late catalogs and fonts still
+  // take effect. Never guess the entry or trust of an installed skin.
+  const CATALOG_WAIT = 100, MANIFEST_WAIT = 100, DOCUMENT_WAIT = 100, LATE = Symbol("late");
   const within = (promise, ms) => {
     let timer;
     return Promise.race([promise, new Promise((resolve) => { timer = setTimeout(resolve, ms, LATE); })]).finally(() => clearTimeout(timer));
@@ -526,9 +523,14 @@
       });
       own.catch(() => { /* seen by Promise.any, or the list answered */ });
       // Both failed: the list's own failure says why, as before.
-      const first = await Promise.any([catalog.then((list) => ({ list })), own.then((list) => ({ list, own: true }))]).catch((e) => { throw e.errors[0]; });
-      offered = first.list;
-      if (first.own) {
+      const first = await within(Promise.any([catalog.then((list) => ({ list })), own.then((list) => ({ list, own: true }))]), MANIFEST_WAIT)
+        .catch((e) => { throw e.errors[0]; });
+      // TestBuiltinSkinCatalog pins these fields for both built-in packages.
+      offered = first === LATE ? [{
+        id: builtin, name: builtin === HOME ? "Comic" : "Office", api: 1,
+        entry: "entry.mjs", style: "style.css", document: "document.css",
+      }] : first.list;
+      if (first === LATE || first.own) {
         fallback = true;
         catalog.then((list) => { offered = list; return refreshSkins(); }).catch(() => { /* the built-in skin stays open */ });
       }
@@ -581,6 +583,7 @@
     // Versions a gallery update replaced, except the one this page opens.
     if (localSkins) localSkins.prune(selected.local ? [selected.digest] : []).catch(() => { /* next open */ });
     let base = selected.local ? "/local-skins/" + selected.digest + "/" : "/assets/skins/" + selected.id + "/";
+    let documentReady;
     if (selected.document) {
       // A failure seen before the skin mounts stops it, as always; the rules
       // arriving after DOCUMENT_WAIT are adopted then, and a late failure
@@ -589,8 +592,7 @@
       const rules = loadDocumentRules(base + selected.document, base).then((sheet) => {
         if (selected === opening) useDocumentRules(sheet);
       });
-      rules.catch(() => { /* seen by within, or the fallback fonts stay */ });
-      await within(rules, DOCUMENT_WAIT);
+      documentReady = within(rules, DOCUMENT_WAIT);
     }
     page.replaceChildren();
     surface = page.attachShadow({ mode: "open" });
@@ -606,6 +608,7 @@
       [, sheet] = await Promise.all([
         link("/assets/skin-base.css", surface),
         selected.style ? link(base + selected.style, surface) : null,
+        documentReady,
       ]);
       module = await import(entry);
     } finally {

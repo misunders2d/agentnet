@@ -14,10 +14,11 @@ const origin = new URL(target).origin;
   const browser = await chromium.launch({ headless: true, executablePath: process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium' });
   const lines = [];
   // One fresh profile per case; anything outside this program fails (offline).
-  const open = async ({ storage = {}, width = 1280, height = 800, scheme = 'light', touch = false, catalog = null, catalogOffline = false, url = target } = {}) => {
+  const open = async ({ storage = {}, width = 1280, height = 800, scheme = 'light', touch = false, catalog = null, catalogOffline = false, stalled = false, url = target } = {}) => {
     const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, hasTouch: touch, isMobile: touch });
     const outside = [];
     await ctx.route((u) => u.origin !== origin, (route) => { outside.push(route.request().url()); return route.abort(); });
+    if (stalled) await ctx.route(/\/assets\/skins\/(index|(?:office|comic)\/skin)\.json$/, () => {}); // neither metadata request completes
     if (catalogOffline) await ctx.route(/\/assets\/skins\/index\.json$/, (route) => route.abort());
     if (catalog) await ctx.route(/\/assets\/skins\/index\.json$/, async (route) => { const r = await route.fetch(); await route.fulfill({ response: r, json: catalog(await r.json()) }); });
     await ctx.addInitScript((s) => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); } }, storage);
@@ -250,11 +251,14 @@ const origin = new URL(target).origin;
     lines.push('choosing Comic on a new profile is recorded and kept');
     await chose.ctx.close();
     for (const [storage, want] of [[{}, ["office", null]], [{ "agentnet.skin": "comic" }, ["comic", "comic"]]]) {
-      const c = await open({ storage, catalogOffline: true });
-      const s = await state(c.page);
-      assert.deepEqual([s.skin, s.saved], want, "offline catalog preserves the intended built-in skin");
-      assert.deepEqual(c.errors, []);
-      await c.ctx.close();
+      for (const condition of [{ catalogOffline: true }, { stalled: true }]) {
+        const c = await open({ storage, ...condition });
+        const s = await state(c.page);
+        assert.deepEqual([s.skin, s.saved], want, "unavailable metadata preserves the intended built-in skin");
+        assert.deepEqual(c.errors, []);
+        assert.deepEqual(c.outside, []);
+        await c.ctx.close();
+      }
     }
     const officeLink = new URL(target);
     officeLink.searchParams.set("skin", "local:office");

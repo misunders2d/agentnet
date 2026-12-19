@@ -28,7 +28,7 @@ const modes={
  // an installed skin the late catalog lists. Comic opens from its fixed path.
  'catalog-held':{relay:'held',hold:'/assets/skins/index.json',saved:'later'},
  // The catalog and Comic's own manifest each answer 1.8 s after their request:
- // past the loader's wait for the catalog, which still opens the page.
+ // the package can open from its pinned paths before either answers.
  'catalog-slow':{relay:'held',slow:{'/assets/skins/index.json':1800,'/assets/skins/comic/skin.json':1800}},
  // Comic's document rules (fonts) never answer until released.
  'document-held':{relay:'held',hold:'/assets/skins/comic/document.css'},
@@ -142,7 +142,11 @@ async function historyPaths(page, base, context, local) {
     }
     seen.assets.push(url.pathname);
     if (url.pathname === spec.hold && !seen.released) { seen.holding.push(url.pathname); holding.push(route); return; } // suspended until released below
-    if (spec.slow?.[url.pathname]) await new Promise(resolve => setTimeout(resolve, spec.slow[url.pathname])); // answered late
+    if (spec.slow?.[url.pathname]) {
+     await new Promise(resolve => setTimeout(resolve, spec.slow[url.pathname]));
+     seen.slowAnswered = true;
+    }
+    if (spec.slow && url.pathname === '/assets/skins/comic/entry.mjs') seen.entryBeforeManifests = !seen.slowAnswered;
     try {
      const response = await route.fetch({url:local + url.pathname + url.search});
      await route.fulfill({response});
@@ -155,7 +159,7 @@ async function historyPaths(page, base, context, local) {
    await page.goto(base + '/seed');
    await page.waitForFunction(() => window.seeded, undefined, {timeout:10000});
    assert.equal(errors.length, 0, 'seeding: ' + errors.join('\n'));
-   if (spec.saved) await page.evaluate(s => localStorage.setItem('agentnet.skin', s), spec.saved);
+   await page.evaluate(s => localStorage.setItem('agentnet.skin', s), spec.saved || 'comic');
    const started = Date.now();
    await page.goto(base + '/', {waitUntil:'domcontentloaded'});
    // The saved chat in the Chats list, with its newest saved message as preview.
@@ -163,8 +167,16 @@ async function historyPaths(page, base, context, local) {
    // Comic catches a failed overview and shows "Your chats didn't load", so an
    // engine exception is no pageerror: a timeout names any failed stage.
    const explain = async error => { const failed = await page.evaluate(() => (window.stage || []).filter(s => s.event === 'error')).catch(() => []); throw failed.length ? new Error('startup stage failed: ' + JSON.stringify(failed)) : error; };
+   // Locator retries add their own backoff. Inspect the actual visible row on each frame.
+   const firstChatListMs = Math.round(await (await page.waitForFunction(body => {
+    const root = document.getElementById('skin')?.shadowRoot;
+    const row = root && [...root.querySelectorAll('button,[role=button]')].find(el =>
+     el.textContent.includes('Saved colleague') && el.textContent.includes(body) && el.getBoundingClientRect().height);
+    if (!row) return false;
+    const r = row.getBoundingClientRect();
+    return row.contains(root.elementFromPoint(r.left+r.width/2,r.top+r.height/2)) && performance.now();
+   }, newestBody, {timeout:5000,polling:'raf'}).catch(explain)).jsonValue());
    await chat.waitFor({timeout:5000}).catch(explain);
-   const firstChatListMs = Date.now() - started;
    assert.equal(errors.length, 0, 'chat list: ' + errors.join('\n'));
    await chat.tap();
    const shown = await (await page.waitForFunction(newestInView, [newestID, newestBody], {timeout:5000}).catch(explain)).jsonValue();
@@ -190,11 +202,10 @@ async function historyPaths(page, base, context, local) {
     late.arrivedAt = Math.round(arrivedAt);
    }
    if (spec.slow) {
-    // The loader's wait for the catalog passed (Comic's manifest was asked
-    // for), and the late catalog, which answered first, opened the page:
-    // Comic is saved as the person's choice, as on any load with the list.
+    assert.ok(seen.entryBeforeManifests, 'saved chat startup waited for remote skin metadata');
+    await page.waitForFunction(() => window.agentnet.skins.some(s => s.id === 'comic' && s.files?.length), undefined, {timeout:5000});
     assert.ok(relay.assets.includes('/assets/skins/comic/skin.json'), 'Comic asked for from its fixed path: ' + JSON.stringify(relay.assets));
-    await page.waitForFunction(() => localStorage.getItem('agentnet.skin') === 'comic', undefined, {timeout:5000}).catch(() => { throw new Error('not opened from the late catalog'); });
+    assert.equal(await page.evaluate(() => localStorage.getItem('agentnet.skin')), 'comic', 'late catalog keeps Comic');
     late.slow = spec.slow;
    }
    if (spec.hold) {

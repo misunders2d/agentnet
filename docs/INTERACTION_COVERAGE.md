@@ -72,6 +72,32 @@ the upgrade explicitly. After it closed, retry preserved the catalog.
 The test covers another connection's updates, deletion boundaries and a
 single warm catalog scan. These are local test measurements.
 
+### Cached browser startup
+
+The cached-first flow uses the same local-first approach as Telegram
+Web A `f67a408` and AgentNet's existing package host. Local chats are usable
+while the relay is unavailable. A late skin list updates the chooser.
+Only Comic and Office have fixed, tested package paths. A delay cannot
+authorize an installed package. Late document rules still supply fonts.
+
+In Chromium at 390 × 844 with 500 saved messages, the same animation-frame
+probe measured the first visible, hittable chat row. With both manifests
+delayed by 1.8 seconds the row took 2,299 ms before and 653 ms after.
+Holding the catalog alone gave 2,074 and 550 ms. Holding document rules
+gave 2,066 and 364 ms. These are single local runs, with a synthetic
+device and real IndexedDB. `TestDeviceCachedStartupRendered` checks that
+the entry starts before both late answers and the late catalog loads.
+`TestOfficeDefaultRendered` checks a fresh profile and a saved Comic
+choice when both requests hang.
+
+In six alternating runs per build with 5,000 saved messages and a held
+or refused relay, the median attention read fell from 84 to 9 ms.
+The median tap to newest message fell from 646 to 588 ms. For 50 chats
+of 100 messages, the latter was 306 and 308 ms. `TestBrowserConvIndexRealIndexedDB`
+checks missing, interleaved and dense marks in the requested order, including
+duplicate keys. A single read transaction covers the bounded key probe and
+value reads. This does not establish physical Safari startup time.
+
 ## MEL-646 older messages from the server, MEL-942 reconnect, December 18, 2026
 
 Counterpart: Telegram loads a chat's newest messages first and asks the

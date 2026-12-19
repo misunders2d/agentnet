@@ -62,13 +62,14 @@ The UI host (`internal/ui/static/loader.js`) does the same for every skin:
 
 1. reads the catalog (`/assets/skins/index.json`: the built-in packages first,
    then installed ones) and the packages stored in this browser. When the
-   catalog fails or has not answered within 1.5 seconds of its request, the
-   host also asks for Comic's manifest from its fixed built-in path
-   (`/assets/skins/comic/skin.json`) and opens with whichever of the two
-   answers first; lateness alone never fails the page. Comic opened from its
-   own manifest is trusted by the host's list as always; a saved choice is
-   then kept for the next load, and the catalog fills `host.skins` if it
-   arrives later;
+   catalog fails or takes more than 100 ms, the host also asks for the
+   selected built-in manifest at its fixed path. Office is the fresh choice.
+   Comic is the fallback for a package that requires the catalog. The first
+   valid answer wins. If both requests are still pending after a further
+   100 ms, the host knows the entry, style and document paths of its own
+   two packages. It can open that built-in skin and fill `host.skins` when
+   the catalog arrives. The saved choice survives and an installed package
+   still needs its manifest and exact trust decision.
 2. picks the skin: `?skin=<id>`, else the one chosen before in this browser,
    else Office (Comic when the catalog has no Office). Only a skin someone
    chose is recorded: a browser that never chose keeps no saved skin, and a
@@ -318,10 +319,9 @@ Browsers ignore `@font-face` and `@property` inside a shadow tree. A package
 that needs them declares a `document` stylesheet: the host reads it, keeps
 **only** its `@font-face` and `@property` rules, resolves every `url()`
 against the file and drops a rule whose URL leaves the package, and adopts
-the result at document level before mounting. A stalled request holds the
-mount for at most 1.5 seconds: the skin then shows in fallback fonts and the
-rules are adopted when they arrive (a failure seen before mounting still stops
-the skin). Anything else in that file is ignored. Comic declares its Onest and Rubik faces and Tailwind's registered
+the result at document level. The request runs alongside the stylesheets
+and entry preload. For up to 100 ms, an error stops the mount. After that
+the skin can open in fallback fonts and adopt the rules when they arrive. Anything else in that file is ignored. Comic declares its Onest and Rubik faces and Tailwind's registered
 properties this way.
 
 ### The root and its styles
