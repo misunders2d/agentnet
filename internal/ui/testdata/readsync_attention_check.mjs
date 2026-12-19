@@ -290,7 +290,7 @@ const ownDirect=await a.sendV1({to:b.address,kind:'question',body:'Own direct qu
 let ownDirectView=(await a.thread(ownDirect.id)).messages.find(m=>m.id===ownDirect.id);check(ownDirectView.unread&&ownDirectView.attention,'actual outgoing direct row resolves local author despite recipient fp metadata');
 await a.api('/api/act',{do:'read',ids:[ownDirect.id],attention:{[ownDirect.id]:ownDirectView.attention}});await a.readSyncRun;await drainAttention(a);check(!(await a.thread(ownDirect.id)).messages.find(m=>m.id===ownDirect.id).unread,'outgoing direct exact generation clears');
 // Provider/replica operations must not scan all history once per reference.
-await a.readSyncRun;const cost={},snapshots={},originals={},titleBatches=[];
+await a.readSyncRun;const cost={},snapshots={},originals={},titleBatches=[],pinBatches=[];
 // This fixture has one named DM topic and a group containing Main only.
 const titleTopics=new Map([[conv,[siblingRow.topic]],[group,[]]]),titleKeys=new Map();
 for(const [id,topics] of titleTopics){
@@ -307,21 +307,24 @@ for(const name of ['all','prefix','byConv','get','getMany']){
   if(name==='prefix'||name==='byConv')bump('rows:'+key,result.length);
   if(name==='getMany'){
    const keys=args[1],kinds=new Set(keys.map(k=>k.startsWith('attention/'+a.me.person+'/')?'attention':k.startsWith('topic/')||k.startsWith('topic-shared-title/')?'titles':'unexpected'));
-   const kind=args[0]==='kv'&&keys.length&&kinds.size===1?[...kinds][0]:'unexpected',loaded=result.filter(Boolean).length;
+   const kind=keys.length&&args[0]==='pins'?'pins':args[0]==='kv'&&keys.length&&kinds.size===1?[...kinds][0]:'unexpected',loaded=result.filter(Boolean).length;
    bump('batches');bump('requested',keys.length);bump('loaded',loaded);
    bump(kind+'Batches');bump(kind+'Requested',keys.length);bump(kind+'Loaded',loaded);
    if(kind==='titles')titleBatches.push([...keys].sort());
+   if(kind==='pins')pinBatches.push([...keys].sort());
    if(kind==='unexpected')cost.unexpectedNamespaces=[...(cost.unexpectedNamespaces||[]),[...kinds].sort()];
   }
   return result;
  };
 }
-const reset=()=>{for(const k of Object.keys(cost))delete cost[k];titleBatches.length=0;};
+const reset=()=>{for(const k of Object.keys(cost))delete cost[k];titleBatches.length=0;pinBatches.length=0;};
 const capture=name=>{
  snapshots[name]={...cost};console.log('attention namespace cost',name,JSON.stringify(snapshots[name]));
  check(!cost.unexpectedBatches,'no unexpected, empty or mixed namespace batch is hidden');
- check((cost.batches||0)===(cost.attentionBatches||0)+(cost.titlesBatches||0),'total batch count includes attention and title work');
- check((cost.requested||0)===(cost.attentionRequested||0)+(cost.titlesRequested||0)&&(cost.loaded||0)===(cost.attentionLoaded||0)+(cost.titlesLoaded||0),'total requested/loaded keys include both namespaces');
+ assert.deepEqual(pinBatches,name==='overview'?[[b.address]]:[],'only overview batches the eligible peer pin');
+ for(const metric of ['Batches','Requested','Loaded']){
+  check((cost[metric.toLowerCase()]||0)===['attention','titles','pins'].reduce((sum,kind)=>sum+(cost[kind+metric]||0),0),'total '+metric.toLowerCase()+' includes every expected namespace');
+ }
 };
 const checkTitles=ids=>{
  check(titleBatches.length===ids.length,'one title batch per expected conversation');

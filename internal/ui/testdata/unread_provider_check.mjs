@@ -13,9 +13,14 @@ const add=(scope,topic='',fields={})=>{const id=(++serial).toString(16).padStart
 add(conv);add(conv);add(conv,'a'.repeat(32));for(let i=0;i<3;i++)add(conv,'b'.repeat(32));for(let i=0;i<4;i++)add(group);
 // The guest/selected projection omits this raw row. It must never become Review.
 add(group,'',{id:'f'.repeat(32),hidden:true});
-const read=()=>({attention:new Map(),fpPersons:new Map(),persons:[{person:peer,label:'Peer',devices:[]}],inbox:[],outbox:[],convs:[{id:conv,peer,root:JSON.stringify(root),created:1,creator:e.address}],groups:[{root:JSON.stringify(groupRoot),context:JSON.stringify({root:groupRoot,state}),records:[]}]});
+await e.store.write([
+ {s:'persons',k:peer,v:{person:peer,label:'Peer',devices:[]}},
+ {s:'convs',k:conv,v:{id:conv,peer,root:JSON.stringify(root),created:1,creator:e.address}},
+ {s:'kv',k:'group/'+group,v:{root:JSON.stringify(groupRoot),context:JSON.stringify({root:groupRoot,state}),records:[]}},
+]);
+const readView=e.readView.bind(e);
 const presented=scope=>rows.get(scope).filter(m=>!m.hidden).map(m=>({...m,at:new Date(m.at).toISOString()}));
-Object.assign(e,{readView:async()=>{reads++;return read();},personView:p=>p,peerWordsFn:async()=>a=>a,ownNeedsYouReports:async()=>new Map(),participationsOf:async()=>[],oneRowPerRecord:async m=>m,needsYouOf(){},erasedConv:()=>false,lastEvent:()=>undefined,
+Object.assign(e,{readView:async()=>{reads++;return readView();},personView:p=>p,peerWordsFn:async()=>a=>a,ownNeedsYouReports:async()=>new Map(),participationsOf:async()=>[],oneRowPerRecord:async m=>m,needsYouOf(){},erasedConv:()=>false,lastEvent:()=>undefined,
  convMessages:async id=>{loads++;return rows.get(id);},attentionFields:m=>({unread:!!m.unread}),groupThread:async id=>({role:'human_guest',members:[],messages:presented(id)}),historyBook:async()=>({}),linkRequests:async()=>[],modelReports:async()=>[],receiveStatus:async()=>({}),activeReportItems:async()=>[],deviceAdminReview:async()=>[],notifyView:async()=>({enabled:false,mutes}),groupInvitations:async()=>[]});
 for(const archived of [true,false]){const o=await e.overview(archived);assert.equal(o.unread_total,10,'all scopes exactly once');assert.equal(o.alert_total,6,'only local conversation mutes affect alerts');assert(!('unread_rows' in o),'overview remains scalar');}
 const originalKey=e.unreadIndex.rows.find(r=>r.id===rows.get(conv)[0].id).key;rows.get(conv)[0].id='e'.repeat(32);e.changed();await e.overview(false);assert.equal(e.unreadIndex.rows.find(r=>r.id==='e'.repeat(32)).key,originalKey,'selected carrier changes retain logical identity');
