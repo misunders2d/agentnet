@@ -157,6 +157,7 @@ jobs:
           # that need a Linux build without race (scripts/native-linux-client-tests.txt),
           # beside the other packages. Focused dispatch keeps the whole package.
           AGENTNET_CLIENT_NARROWED: ${{ matrix.os == 'ubuntu-latest' }}
+          AGENTNET_PROBE_DIR: ${{ runner.temp }}/mel942-probe
         run: |
           read -r -a packages <<< "$AGENTNET_TEST_PACKAGES"
           narrowed=false
@@ -177,6 +178,14 @@ jobs:
             cat "$client_log"
           fi
           exit "$status"
+      - name: MEL-942 probe artifacts (temporary)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mel942-probe-${{ matrix.os }}
+          path: ${{ runner.temp }}/mel942-probe
+          if-no-files-found: ignore
+          retention-days: 3
   # Browser-rendered checks on each OS, in parallel with the native test step
   # (each half took about 15-20 minutes in one job).
   native-rendered:
