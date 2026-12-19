@@ -43,7 +43,8 @@ export function convKey(o: NonNullable<Open>, views: Record<string, View>): stri
 export function Conversation({ o }: { o: NonNullable<Open> }) {
   const views = useStore(useApp(), (s) => s.views);
   const key = convKey(o, views);
-  const ready = !!views[o.id];
+  const verifying = useStore(useApp(), (s) => s.verifying && s.open === o);
+  const ready = !verifying && !!views[o.id];
   return (
     <Swap id={ready ? key : key + ":opening"} className="flex min-h-0 min-w-0 flex-1 flex-col" side="flex min-h-0 min-w-0 flex-1 flex-col" enter="" leave="an-ready-out" ms={MOTION.ready} label="opening">
       {ready ? <OpenView open={o} /> : <Loading o={o} />}

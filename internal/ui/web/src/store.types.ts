@@ -116,6 +116,7 @@ export interface State {
   tab: Tab;
   overview: T.Overview | null;
   open: Open;
+  verifying?: boolean;         // exact link or Review read in progress, no cached audience yet
   pending: Open;               // selected destination whose messages are still loading
   views: Record<string, View>; // the last loaded view of recently opened conversations, by id
   dm: T.DMThread | null;

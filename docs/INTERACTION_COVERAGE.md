@@ -1,5 +1,25 @@
 # Next-release interaction coverage and responsiveness
 
+## Immediate feedback during sync, December 19, 2026
+
+Comic and Office reuse Telegram Web A `f67a408` (apply locally, request,
+reconcile), the per-chat mute flow in agentnet-skins `9d9bab5`, and the
+existing exact message destination and viewport read checks. With the
+host held, mute, default selection and Review navigation previously
+left their original state on screen for more than five seconds.
+
+| Input | At input | Confirmation or recovery | Evidence |
+|---|---|---|---|
+| Chat menu → Mute notifications / Turn notifications on | The header says Muting or Unmuting and the menu reverses. | One write at a time per chat. The confirmed value survives a failed refresh. A refusal restores the current setting and explains why. A newer tap still takes effect. | `TestInstantFeedbackRendered`, 37–135 ms |
+| Agents → Use as default | The Default tag moves and the summary names the pending choice. | The host's selected agent wins. Switching tabs keeps the pending choice. A refusal restores the confirmed tag. | `TestInstantFeedbackRendered`, 35–60 ms |
+| Review → Unread message | The chat header replaces Review while one exact read checks the bound message. | Only a matching author, logical ID and location may open. Failure returns to Review. Back discards a late answer. | `TestInstantFeedbackRendered`, 37–50 ms |
+| Open exact topic or device thread link | Show its destination while checking availability locally. | Only the verified destination may change the draft or visit. A later tab selection wins. | `TestConversationLinkStore`, `TestConversationLinksRendered`, `TestInstantFeedbackRendered` |
+
+Times above are Chromium input to visible DOM in a held-host fixture at
+390 and 1280 px on ThinkPad. Unrelated controls responded in 40–52 ms.
+These tests also exercised refusals, stale reads and repeated input.
+They do not measure real relay confirmation or physical device rendering.
+
 ## MEL-646 older messages from the server, MEL-942 reconnect, December 18, 2026
 
 Counterpart: Telegram loads a chat's newest messages first and asks the

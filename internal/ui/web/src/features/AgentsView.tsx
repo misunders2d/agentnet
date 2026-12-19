@@ -2,7 +2,7 @@
 // without asking you) and other people's agents seen in your chats. It says
 // only what the daemon proves: a program is installed, never that it is
 // signed in or working; a permission holds only as the server lists it.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Switch } from "@base-ui/react/switch";
 import { IconChevronRight, IconDevices, IconPlus, IconSettings } from "@tabler/icons-react";
 import { errorText, type T } from "../api";
@@ -25,47 +25,66 @@ import { eventKind } from "./Message.model";
 
 type Load<V> = { v?: V; error?: string };
 
-// The last answers per store: coming back to the tab shows them at once
-// (no placeholder, nothing moving) while they are asked for again.
-const lastData = new WeakMap<object, { responder: Load<T.ResponderView>; catalog: Load<T.AgentCatalogView> }>();
+// One cache per mounted workspace. Switching tabs keeps both the last
+// confirmed answers and an in-flight choice. An earlier read can never
+// replace the host's answer to a later change.
+type AgentData = { responder: Load<T.ResponderView>; catalog: Load<T.AgentCatalogView>; making: string };
+function agentData(store: Store) {
+  let value: AgentData = { responder: {}, catalog: {}, making: "" };
+  let generation = 0;
+  const listeners = new Set<() => void>();
+  function set(patch: Partial<AgentData>) {
+    value = { ...value, ...patch };
+    for (const fn of listeners) fn();
+  }
+  function refresh() {
+    const read = ++generation;
+    const current = () => read === generation && store.isActive();
+    void store.api.responder().then(
+      v => current() && set({ responder: { v } }),
+      e => current() && !value.responder.v && set({ responder: { error: errorText(e) } }));
+    void store.api.agents().then(
+      v => current() && set({ catalog: { v } }),
+      e => current() && !value.catalog.v && set({ catalog: { error: errorText(e) } }));
+  }
+  function saved(v: T.ResponderView) {
+    ++generation;
+    const c = value.catalog.v;
+    const catalog = c?.agents ? { v: { ...c, agents: c.agents.map(a => ({
+      ...a, default: !v.manual && a.record.host === c.host && a.record.id === v.agent_id,
+    })) } } : value.catalog;
+    set({ responder: { v }, catalog, making: "" });
+  }
+  async function makeDefault(a: T.CatalogAgent) {
+    if (value.making) return;
+    set({ making: a.record.id });
+    const r = await store.run(api => api.setResponder({ agent_id: a.record.id, manual: false, harness: "", dir: "" }));
+    if (!store.isActive()) return;
+    if (!r) { set({ making: "" }); return; }
+    saved(r);
+    store.toast(a.record.label + " answers requests that don’t name an agent.", "ok");
+  }
+  return { saved, makeDefault, refresh, get: () => value,
+    subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; } };
+}
+const lastData = new WeakMap<Store, ReturnType<typeof agentData>>();
+function dataFor(store: Store) {
+  let data = lastData.get(store);
+  if (!data) { data = agentData(store); lastData.set(store, data); }
+  return data;
+}
 
-/** warmAgentData asks once, early, for what the Agents tab shows, so even
- *  its first visit draws complete (nothing moves in after it). */
 export function warmAgentData(store: Store) {
   warmGrants(store);
-  if (store.host.platform !== "daemon" || lastData.has(store)) return;
-  Promise.allSettled([store.api.responder(), store.api.agents()]).then(([r, c]) => {
-    if (lastData.has(store)) return; // the tab answered first
-    lastData.set(store, {
-      responder: r.status === "fulfilled" ? { v: r.value } : { error: errorText(r.reason) },
-      catalog: c.status === "fulfilled" ? { v: c.value } : { error: errorText(c.reason) },
-    });
-  });
+  if (store.host.platform === "daemon" && !lastData.has(store)) dataFor(store).refresh();
 }
 
 function useAgentData(o: T.Overview | null) {
-  const store = useApp();
+  const store = useApp(), data = dataFor(store);
   const browser = store.host.platform !== "daemon";
-  const last = lastData.get(store);
-  const [responder, setResponder] = useState<Load<T.ResponderView>>(last?.responder ?? {});
-  const [catalog, setCatalog] = useState<Load<T.AgentCatalogView>>(last?.catalog ?? {});
-  const responderRead = useRef(0), catalogRead = useRef(0);
-  useEffect(() => { lastData.set(store, { responder, catalog }); }, [responder, catalog]);
-  const seq = o?.seq;
-  useEffect(() => {
-    if (browser || !o) return;
-    let alive = true;
-    const request = ++responderRead.current;
-    store.api.responder().then((v) => alive && request === responderRead.current && setResponder({ v }), (e) => alive && request === responderRead.current && setResponder({ error: errorText(e) }));
-    const listRead = ++catalogRead.current;
-    store.api.agents().then((v) => alive && listRead === catalogRead.current && setCatalog({ v }), (e) => alive && listRead === catalogRead.current && setCatalog({ error: errorText(e) }));
-    return () => { alive = false; };
-  }, [seq, browser]);
-  // The write returns its confirmed view. Reopening must not use the old
-  // default while a redundant read catches up, or discard the next choice.
-  const rereadResponder = (v: T.ResponderView) => { ++responderRead.current; setResponder({ v }); };
-  const rereadCatalog = () => { const listRead = ++catalogRead.current; return store.api.agents().then((v) => { if (listRead === catalogRead.current) setCatalog({ v }); }, () => {}); };
-  return { browser, responder, catalog, rereadResponder, rereadCatalog };
+  const snapshot = useSyncExternalStore(data.subscribe, data.get);
+  useEffect(() => { if (o && !browser) data.refresh(); }, [data, o?.seq, browser]);
+  return { ...snapshot, browser, saved: data.saved, makeDefault: data.makeDefault };
 }
 
 export function AgentsView() {
@@ -73,6 +92,7 @@ export function AgentsView() {
   const o = useStore(store, (s) => s.overview);
   const data = useAgentData(o);
   const grants = useGrants();
+  const pending = data.making && data.catalog.v?.agents?.find(a => a.record.id === data.making && a.record.host === o?.me.address)?.record.label;
   if (!o) return <div className="px-4 pt-5" aria-busy="true"><div className="h-7 w-28 rounded-lg bg-sunken" /><div className="mt-6 h-40 rounded-2xl border-[1.5px] border-hairline motion-safe:animate-pulse" /></div>;
   return (
     <div className="pb-10">
@@ -81,8 +101,8 @@ export function AgentsView() {
       </header>
 
       <Section title="Your agents">
-        {data.browser ? <BrowserNote /> : <MyAgent o={o} r={data.responder} onSaved={data.rereadResponder} />}
-        {!data.browser && <NamedAgents o={o} catalog={data.catalog} onDefault={async (v) => { data.rereadResponder(v); await data.rereadCatalog(); }} />}
+        {data.browser ? <BrowserNote /> : <MyAgent o={o} r={data.responder} onSaved={data.saved} saving={pending || (data.making ? "agent" : "")} />}
+        {!data.browser && <NamedAgents o={o} catalog={data.catalog} making={data.making} makeDefault={data.makeDefault} />}
         <OwnAgentChats overview={o} includeLocal={false} />
       </Section>
 
@@ -106,14 +126,14 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 // ---- this computer's agent ----------------------------------------------------
 
-function MyAgent({ o, r, onSaved }: { o: T.Overview; r: Load<T.ResponderView>; onSaved: (view: T.ResponderView) => void }) {
+function MyAgent({ o, r, onSaved, saving }: { o: T.Overview; r: Load<T.ResponderView>; saving: string; onSaved: (view: T.ResponderView) => void }) {
   const [editing,setEditing]=useState(false),v=r.v;
   return <div className="space-y-2 rounded-xl bg-surface p-3 stroke">
     <p className="font-semibold">Default for requests without an agent</p>
-    <p className="text-[14px] text-text-2">{v?.harness&&!v.manual?capital(v.harness)+" · "+niceDevice(o.me.address):"Questions and tasks wait for you."}</p>
-    {v?.problem&&<p className="text-[14px] text-muted">{v.problem}</p>}
+    <p className="text-[14px] text-text-2">{saving ? "Saving " + saving + "…" : v?.harness&&!v.manual?capital(v.harness)+" · "+niceDevice(o.me.address):"Questions and tasks wait for you."}</p>
+    {!saving&&v?.problem&&<p className="text-[14px] text-muted">{v.problem}</p>}
     {r.error&&<p role="alert">{r.error}</p>}
-    {v&&!editing&&<Button size="sm" variant="outline" onClick={()=>setEditing(true)}>Change default setting</Button>}
+    {v&&!editing&&<Button size="sm" variant="outline" disabled={!!saving} onClick={()=>setEditing(true)}>Change default setting</Button>}
     {v&&editing&&<DefaultAgentChoice view={v} inline saved={value=>{onSaved(value);setEditing(false);}} onCancel={()=>setEditing(false)}/>}
   </div>;
 }
@@ -132,17 +152,15 @@ function BrowserNote() {
 
 // ---- named agents on this computer ------------------------------------------------
 
-function NamedAgents({ o, catalog, onDefault }: { o: T.Overview; catalog: Load<T.AgentCatalogView>; onDefault?: (v: T.ResponderView) => Promise<void> }) {
+function NamedAgents({ o, catalog, making = "", makeDefault }: {
+  o: T.Overview; catalog: Load<T.AgentCatalogView>; making?: string; makeDefault?: (a: T.CatalogAgent) => Promise<void>;
+}) {
   const store = useApp();
   const [sheet, setSheet] = useState<null | { agent?: T.CatalogAgent }>(null);
   const [off, setOff] = useState<T.CatalogAgent | null>(null);
   const [unshared, setUnshared] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const connect = useRef<HTMLButtonElement>(null);
-  // "Use as default" moves the Default tag at input; other agents' buttons
-  // wait, so one choice is in flight. A refusal puts the tag back (its toast
-  // says why); a success keeps it until the confirmed list is read again.
-  const [making, setMaking] = useState("");
   const c = catalog.v;
   if (catalog.error) return <p className="px-1 text-[14px] text-muted">Agents aren’t available here: {catalog.error}</p>;
   if (!c?.local) return null;
@@ -168,18 +186,10 @@ function NamedAgents({ o, catalog, onDefault }: { o: T.Overview; catalog: Load<T
       ? change({ action: "update", id: sheet.agent.record.id, harness: s.harness, dir: s.dir }, sheet.agent.record.label + " is on.")
       : change({ action: "create", label: s.label, harness: s.harness, dir: s.dir }, s.label + " is ready.");
   };
-  const makeDefault = async (a: T.CatalogAgent) => {
-    if (making) return;
-    setMaking(a.record.id);
-    try {
-      const r = await store.run((api) => api.setResponder({ agent_id: a.record.id, manual: false, harness: "", dir: "" }));
-      if (r && store.isActive()) { store.toast(a.record.label + " answers requests that don’t name an agent.", "ok"); await onDefault?.(r); }
-    } finally { setMaking(""); }
-  };
   return (
     <>
       {agents.map((a) => <NamedAgent key={a.record.id} a={a} label={concreteAgentLabel(a.record,agents)} o={o} onToggle={(on) => (on ? setSheet({ agent: a }) : setOff(a))}
-        isDefault={making ? making === a.record.id : !!a.default} saving={making === a.record.id} onDefault={making ? undefined : () => void makeDefault(a)} />)}
+        isDefault={making ? making === a.record.id : !!a.default} saving={making === a.record.id} onDefault={making || !makeDefault ? undefined : () => void makeDefault(a)} />)}
       {unshared && (
         <p className="flex flex-wrap items-center gap-x-3 rounded-2xl bg-guest-bg px-3.5 py-2 text-[14px] font-semibold text-guest-ink">
           Saved here, but others can’t see the change yet.
@@ -207,7 +217,7 @@ function NamedAgent({ a, label, o, onToggle, isDefault = !!a.default, saving = f
       <div className="flex items-center gap-3">
         <AgentAvatar seed={a.record.id} size={40} mood={a.enabled && r?.ready ? "neutral" : "asleep"} />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2"><p title={label} className="min-w-0 truncate text-[16px] font-bold leading-tight">{label}</p>{isDefault&&<Tag className="shrink-0">Default</Tag>}{saving&&<span role="status" className="shrink-0 text-[14px] text-muted">Saving…</span>}</div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p title={label} className="min-w-0 truncate text-[16px] font-bold leading-tight">{label}</p>{isDefault&&<Tag className="shrink-0">Default</Tag>}{saving&&<span role="status" className="shrink-0 text-[14px] text-muted">Saving…</span>}</div>
           <p className="pt-1 flex items-start gap-1.5 text-[14px] text-text-2"><span className="shrink-0 pt-1"><Dot tone={!a.enabled ? "off" : r?.ready ? "ok" : "bad"} /></span><span className="min-w-0 [overflow-wrap:anywhere]">{status} · {niceDevice(a.record.host)}</span></p>
         </div>
         <label className="flex min-h-11 shrink-0 cursor-pointer items-center gap-2 pl-2">

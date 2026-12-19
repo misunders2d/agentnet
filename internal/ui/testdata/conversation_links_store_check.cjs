@@ -1,8 +1,11 @@
 // Run against an esbuild bundle of the actual Comic Store, not a copied model.
 const assert=require('node:assert/strict');
 const {File}=require('node:buffer');
-global.localStorage={getItem:()=>null,setItem:()=>{}};
-global.document={visibilityState:'visible',hasFocus:()=>false};
+const records=new Map();
+global.localStorage={getItem:k=>records.get(k)??null,setItem:(k,v)=>records.set(k,String(v)),
+ removeItem:k=>records.delete(k),get length(){return records.size;},key:i=>[...records.keys()][i]??null};
+global.document={visibilityState:'visible',hasFocus:()=>false,addEventListener(){},removeEventListener(){}};
+global.window={localStorage,addEventListener(){},removeEventListener(){}};
 const {Store}=require(process.argv[2]);
 const conv='b'.repeat(64),topic='c'.repeat(32),root='d'.repeat(32),saved={};
 let view={id:conv,role:'member',topics:[{id:topic}],messages:[]};

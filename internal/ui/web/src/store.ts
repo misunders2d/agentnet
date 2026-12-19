@@ -15,7 +15,9 @@ import { currentCatalogAgents, directChatKey, messageTarget, latestReviewReport 
 import { mainPreferences, personRoots } from "./person-topics.mjs";
 import { skin as brand } from "./skin/brand";
 import { share } from "./structural";
-import { scheduleSaves, type ScheduleSave } from "./schedule-saves"; import { chatMutes } from "./chat-mutes";
+import { scheduleSaves, type ScheduleSave } from "./schedule-saves";
+import { chatMutes } from "./chat-mutes";
+import { exactLanding } from "./exact-landing";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
 import { replyText } from "./reply-quote.mjs";
 import { canRetireMessageChange, messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, queuedRev, type MessageChange } from "./message-changes";
@@ -108,7 +110,12 @@ export class Store {
   private personRenameState?: { source: State; value: State };
   private reminderOverviewCache?: { source: T.Overview; changes: State["reminderChanges"]; value: T.Overview };
   private reactionSequence = 0;
-  private reacting = new Map<string, { pending: PendingReaction; work: Promise<{ note: string } | undefined> }>(); readonly mutes = chatMutes({ alive: () => this.alive, get: () => this.state, set: p => this.set(p), api: () => this.api, refetch: () => this.refetch(), toast: (t, k) => this.toast(t, k), errorText });
+  private reacting = new Map<string, { pending: PendingReaction; work: Promise<{ note: string } | undefined> }>();
+  readonly mutes = chatMutes({
+    alive: () => this.alive, get: () => this.state, set: p => this.set(p), api: () => this.api,
+    reconcile: () => { ++this.overviewRequest; void this.load(false); },
+    toast: (text, tone) => this.toast(text, tone), errorText,
+  });
   private dismissSequence = 0;
   private dismissing = new Map<string, { intent: string; token: number; work: Promise<{ note: string }> }>();
   private dismissOverview?: { source: T.Overview; pending: State["dismissPending"]; value: T.Overview };
@@ -131,7 +138,17 @@ export class Store {
   private messageRefresh: { target: MessageLanding["target"]; again: boolean; manual: boolean; promise: Promise<void> } | null = null;
   private alive = true;
   private unreadReturn: Open = null;
-  private unreadLanding = 0;
+  private landing = exactLanding({
+    cached: id => this.state.views[id],
+    api: () => this.api, self: () => this.state.overview?.me.fingerprint,
+    publish: () => { for (const fn of this.subs) fn(); },
+    enter: ({ open, row, topic }, view) => {
+      this.unreadReturn = row ? open : null;
+      if (!row && open.kind === "dm") this.setDraft(open.id, { ...this.draft(open.id), topic: topic === "main" ? "" : topic, newTopic: false });
+      this.beginReadVisit(view);
+      this.set({ ...this.viewPatch(open, view, this.state.open?.id === open.id), open, pending: null, tab: "chats" });
+    },
+  });
   private chooseMain: ReturnType<typeof mainPreferences>;
   private hiddenChange = false;
   private mobileHidden = () => this.host.platform === "android" &&
@@ -188,7 +205,8 @@ export class Store {
   }
 
   // ---- subscription
-  get = () => {
+  get = () => this.landing.present(this.presentState());
+  private presentState() {
     const s = this.presentWorkspaceRename(this.presentPersonRename(this.presentGroupChanges(this.presentGroupDecisions(this.presentDeviceDecisions(this.presentPicture(this.presentReminders(this.presentMessages(this.presentReads(this.presentTopics())))))))));
     if (!Object.keys(s.dismissPending).length) return s;
     if (this.dismissState?.source === s) return this.dismissState.value;
@@ -1165,7 +1183,7 @@ export class Store {
     const messageChanges = { ...this.state.messageChanges }; delete messageChanges[key];
     this.set({ messageChanges });
   }
-  get returningToReview() { return !!this.state.open && this.unreadReturn === this.state.open; }
+  get returningToReview() { return this.landing.active ? this.landing.review : !!this.state.open && this.unreadReturn === this.state.open; }
   subscribe = (fn: () => void) => { this.subs.add(fn); return () => this.subs.delete(fn); };
   private set(patch: Partial<State>) {
     if (!this.alive) return;
@@ -1256,7 +1274,7 @@ export class Store {
 
   stop() {
     window.removeEventListener("storage", this.draftStorageChanged);
-    ++this.unreadLanding;this.unreadReturn=null;
+    this.unreadReturn=null;
     this.dismissMessageLanding();
     // A native grant belongs to this renderer. Keep an interrupted draft
     // truthful on workspace/skin return; late reads cannot reactivate it.
@@ -1265,7 +1283,7 @@ export class Store {
     }
     const saved=this.host.workspaces?.state?.(this.host.workspace.id);
     if(saved)saved.comicDrafts={handle:this.host.workspace.handle,drafts:this.state.drafts,draftWrites:this.draftWrites,open:this.state.open,dm:this.state.dm,thread:this.state.thread,tab:this.state.tab};
-    this.alive = false;this.savedDrafts.flush();
+    this.alive = false;this.landing.cancel(false);this.savedDrafts.flush();
     if (this.host.platform === "android") {
       document.removeEventListener("visibilitychange", this.mobileVisible);
       this.offNativeVisibility?.(); this.offNativeVisibility = undefined;
@@ -1275,7 +1293,7 @@ export class Store {
     for (const work of [this.reacting, this.dismissing, this.deviceDecisionWork, this.deviceRemovalWork, this.agentDismissalWork, this.groupDecisionWork,
       this.groupChangeWork, this.teamChangeWork, this.dmStartWork, this.invitationWork, this.messageWork]) work.clear();
     this.pictureWork = this.teamCreationWork = this.groupCreationWork = this.personRenameWork = this.personCreationWork = this.workspaceRenameWork = this.googleAccessWork = undefined;
-    this.sends.dispose(); this.mutes.dispose();
+    this.sends.dispose();
     this.scheduled.dispose();
     this.stopListen?.();
     this.stopListen = null;
@@ -1679,7 +1697,7 @@ export class Store {
   // A new destination appears on input; cached content is shown immediately,
   // otherwise its header/loading view appears while the exact request runs.
   async open(o: Open) {
-    ++this.unreadLanding;this.unreadReturn=null;this.savedDrafts.flush();this.namesRead.clear();
+    this.unreadReturn=null;this.savedDrafts.flush();this.namesRead.clear();
     this.dismissMessageLanding();
     if (!o) { this.close(); return; }
     if (!o.focus) o = { ...o, unread: true };
@@ -1710,7 +1728,7 @@ export class Store {
   // Topic/count entry uses the loaded conversation, with no history lookup.
   // Explicit reply/search/notification focus is kept by their ordinary paths.
   async openUnread(o: NonNullable<Open>, topic = "") {
-    ++this.unreadLanding;this.unreadReturn=null;
+    this.unreadReturn=null;
     if (o.kind === "dm") this.setDraft(o.id, { ...this.draft(o.id), topic: topic || undefined, newTopic: false }, true);
     const next = { ...o, unread: true, focusSeq: ++this.focusSeq };
     if (this.state.open?.id === o.id && this.state.open.kind === o.kind && this.state.views[o.id] && !this.state.pending && !this.readAcknowledged.entering) {
@@ -1719,46 +1737,21 @@ export class Store {
     } else await this.open(next);
   }
 
-  // Review already binds the exact local scope: one GET, no overview search,
-  // remote refresh, or action. Only the existing viewport can acknowledge it.
   async openUnreadRow(row: T.UnreadRow): Promise<boolean> {
-    const request=++this.unreadLanding,previous=this.state.open,pending=this.state.pending,tab=this.state.tab;
-    const current=()=>this.alive&&request===this.unreadLanding&&this.state.open===previous&&this.state.pending===pending&&this.state.tab===tab;
-    try{
-      const chat=row.kind==="chat";
-      if((!chat&&row.kind!=="device")||!row.id||!row.author||!row.lid||(chat?!row.conv:!row.peer||!row.thread))throw Error("That unread destination is no longer available.");
-      const view:View=chat?await this.api.dm(row.conv!):await this.api.thread(row.thread!);
-      if(!current())return false;
-      const message=(view.messages||[]).find(m=>m.id===row.id&&m.dir===row.dir);
-      const author=message&&(chat?(message as T.DMMessage).send_group_author||(message as T.DMMessage).claimed_key:(message as T.Message).from_key||(row.dir==="out"?this.state.overview?.me.fingerprint:undefined));
-      if(view.id!==(chat?row.conv:row.thread)||(!chat&&(view as T.Thread).peer!==row.peer)||!message||message.deleted||(chat?!author||author!==row.author:!!author&&author!==row.author)||((message as T.DMMessage).lid||message.id)!==row.lid||(chat&&((message as T.DMMessage).topic||"")!==(row.topic||"")))throw Error("That unread message changed or is no longer available here. Refresh Review and choose it again.");
-      this.dismissMessageLanding();
-      const o:NonNullable<Open>=chat?{kind:"dm",id:row.conv!,focus:row.id,focusSeq:++this.focusSeq}:{kind:"thread",id:row.thread!,peer:row.peer,focus:row.id,focusSeq:++this.focusSeq};
-      this.beginReadVisit(view);
-      this.unreadReturn=o;
-      this.set({...this.viewPatch(o,view,this.state.open?.id===o.id),open:o,pending:null,tab:"chats"});
-      return true;
-    }catch(error){if(current())this.toast(errorText(error),"error");return false;}
+    const chat = row.kind === "chat";
+    if ((!chat && row.kind !== "device") || !row.id || !row.author || !row.lid || (chat ? !row.conv : !row.peer || !row.thread)) {
+      this.toast("That unread destination is no longer available.", "error"); return false;
+    }
+    if (this.state.messageLanding) this.dismissMessageLanding();
+    const focus = { focus: row.id, focusSeq: ++this.focusSeq };
+    const open: NonNullable<Open> = chat ? { kind: "dm", id: row.conv!, ...focus } : { kind: "thread", id: row.thread!, peer: row.peer, ...focus };
+    try { return await this.landing.start({ open, row }); }
+    catch (error) { this.toast(errorText(error), "error"); return false; }
   }
 
-  // viewPatch: the state that shows o with view v (null: not loaded yet).
-  async openLinkTarget(id: string, kind: 'topic' | 'thread', context?: OpenContext) {
-    ++this.unreadLanding;this.unreadReturn=null;
+  async openLinkTarget(id: string, kind: "topic" | "thread", context?: OpenContext) {
     this.dismissMessageLanding();
-    const view=kind==='topic'?await this.api.dm(id):await this.api.thread(id);
-    if(!this.alive||view.id!==id)throw new Error('That exact conversation is not available on this device.');
-    if(kind==='topic'){
-      const dm=view as T.DMThread, topic=context?.topic;
-      if(dm.frozen||(topic!=='main'&&!dm.topics?.some(t=>t.id===topic))||(topic==='main'&&(dm.role==='visitor'||dm.role==='human_guest')&&!dm.main_topic))throw new Error('That exact topic is not available on this device.');
-      this.setDraft(id,{...this.draft(id),topic:topic==='main'?'':topic,newTopic:false});
-    }else{
-      const thread=view as T.Thread;
-      if(thread.topic?.id!==id||!thread.messages?.some(m=>m.id===id&&!m.deleted))throw new Error('That exact conversation root is not available on this device.');
-    }
-    const o: NonNullable<Open>=kind==='topic'?{kind:'dm',id}:{kind:'thread',id,peer:(view as T.Thread).peer};
-    this.beginReadVisit(view);
-    this.set({...this.viewPatch(o,view,this.state.open?.id===id),open:o,pending:null,tab:'chats'});
-    // Link landing never invokes ordinary open's remote history refresh.
+    await this.landing.start({ open: { kind: kind === "topic" ? "dm" : "thread", id }, topic: context?.topic });
   }
 
   private viewPatch(o: NonNullable<Open>, v: View | null, same: boolean): Partial<State> {
@@ -1826,7 +1819,7 @@ export class Store {
   }
 
   showTab(tab: Tab, section = "") {
-    ++this.unreadLanding;this.unreadReturn=null;
+    this.unreadReturn=null;
     this.dismissMessageLanding();
     const previous = this.state.tab;
     this.set({ tab, section });
@@ -1857,7 +1850,7 @@ export class Store {
     await this.retryMessageLanding();
   }
 
-  dismissMessageLanding() { if (this.state.messageLanding) this.set({ messageLanding: null }); }
+  dismissMessageLanding() { this.landing.cancel(); if (this.state.messageLanding) this.set({ messageLanding: null }); }
 
   retryMessageLanding(automatic = false): Promise<void> {
     const landing = this.state.messageLanding;
@@ -1961,7 +1954,8 @@ export class Store {
   // close leaves the conversation; its view stays remembered (a phone
   // slides it away, and opening it again is instant).
   close() {
-    ++this.unreadLanding;const review=this.returningToReview;this.unreadReturn=null;this.savedDrafts.flush();
+    if (this.landing.active) { this.landing.cancel(); return; }
+    const review=this.returningToReview;this.unreadReturn=null;this.savedDrafts.flush();
     this.dismissMessageLanding();
     if (this.state.open) this.refreshed.delete(this.state.open.id);
     this.beginReadVisit();
@@ -2097,6 +2091,7 @@ export class Store {
   }
 
   private markOpenRead() {
+    if (this.landing.active) return;
     const o = this.state.open;
     if (!this.alive || !o || this.state.tab !== "chats" || o.kind === "dm" && o.focus && o.focusSeq !== this.topicFocusSeq) return;
     if (this.state.pending && this.state.pending !== o) return;

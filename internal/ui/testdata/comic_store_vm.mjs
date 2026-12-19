@@ -17,6 +17,7 @@ import * as topicChanges from '../web/src/topic-changes.ts';
 import * as invitationSends from '../web/src/invitation-sends.ts';
 import * as readVisit from '../web/src/read-visit.ts';
 import * as dismissProjection from '../web/src/dismiss-projection.ts';
+import { exactLanding } from '../web/src/exact-landing.ts';
 import { chatMutes } from '../web/src/chat-mutes.ts';
 import { registerYouTubeMarkedFallback } from './youtube_marked_fixture.mjs';
 
@@ -58,7 +59,7 @@ const baseBindings = {
   ...editAttachments,
   ...topicChanges,
   ...invitationSends,
-  chatMutes,
+  exactLanding, chatMutes,
   api,
   errorText,
   pendingSends,

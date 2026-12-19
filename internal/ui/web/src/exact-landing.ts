@@ -1,0 +1,84 @@
+// Review and conversation links bind an exact destination. Show its chat
+// header now, but keep the prior visit and draft intact until one local
+// read proves the requested audience, message or topic. No history refresh.
+import type { Api, T } from "./api";
+import type { Open, State, View } from "./store.types";
+
+type Destination = NonNullable<Open>;
+type Binding = { open: Destination; row?: T.UnreadRow; topic?: string };
+
+function checkRow(view: View, row: T.UnreadRow, self?: string) {
+  const message = view.messages?.find(m => m.id === row.id && m.dir === row.dir);
+  const chat = row.kind === "chat", dm = message as T.DMMessage | undefined;
+  const author = chat ? dm?.send_group_author || dm?.claimed_key
+    : (message as T.Message | undefined)?.from_key || (row.dir === "out" ? self : undefined);
+  if (!message || message.deleted || (dm?.lid || message.id) !== row.lid ||
+    (chat ? author !== row.author || (dm?.topic || "") !== (row.topic || "")
+      : (view as T.Thread).peer !== row.peer || !!author && author !== row.author))
+    throw Error("That unread message changed or is no longer available here. Refresh Review and choose it again.");
+}
+
+function checkLink(view: View, { open, topic }: Binding) {
+  if (open.kind === "dm") {
+    const dm = view as T.DMThread;
+    if (dm.frozen || (topic !== "main" && !dm.topics?.some(t => t.id === topic)) ||
+        (topic === "main" && (dm.role === "visitor" || dm.role === "human_guest") && !dm.main_topic))
+      throw Error("That exact topic is not available on this device.");
+  } else {
+    const thread = view as T.Thread;
+    if (thread.topic?.id !== open.id || !thread.messages?.some(m => m.id === open.id && !m.deleted))
+      throw Error("That exact conversation root is not available on this device.");
+    return { ...open, peer: thread.peer };
+  }
+  return open;
+}
+
+export function exactLanding(d: {
+  api: () => Api;
+  cached: (id: string) => View | undefined;
+  self: () => string | undefined;
+  publish: () => void;
+  enter: (binding: Binding, view: View) => void;
+}) {
+  let pending: Binding | undefined;
+  let shown: { source: State; value: State } | undefined;
+  const clear = () => { pending = shown = undefined; };
+  return {
+    get active() { return !!pending; },
+    get review() { return !!pending?.row; },
+    cancel(publish = true) { if (pending) { clear(); if (publish) d.publish(); } },
+    present(s: State): State {
+      if (!pending) return s;
+      if (shown?.source === s) return shown.value;
+      const open = pending.open;
+      const value: State = { ...s, verifying: true, open, pending: open, tab: "chats", dm: null, thread: null, typing: null };
+      shown = { source: s, value };
+      return value;
+    },
+    async start(binding: Binding) {
+      const { open, row } = binding;
+      if (row && pending?.row && pending.row.key === row.key && pending.open.id === open.id && pending.open.focus === open.focus) return false;
+      pending = binding;
+      shown = undefined;
+      d.publish();
+      let view: View, target = open;
+      try {
+        view = await (open.kind === "dm" ? d.api().dm(open.id) : d.api().thread(open.id));
+        if (pending !== binding) return false;
+        if (view.id !== open.id) throw Error("That exact conversation is not available on this device.");
+        const cached = d.cached(open.id);
+        if (cached && typeof view.seq === "number" && (cached.seq || 0) > view.seq) view = cached;
+        if (row) checkRow(view, row, d.self());
+        else target = checkLink(view, binding);
+      } catch (e) {
+        if (pending !== binding) return false;
+        clear();
+        d.publish();
+        throw e;
+      }
+      clear();
+      d.enter({ ...binding, open: target }, view);
+      return true;
+    },
+  };
+}

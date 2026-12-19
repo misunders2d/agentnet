@@ -11,7 +11,7 @@ import (
 // as default change on screen at input while the write is held; one mute
 // request per chat runs at a time in input order; a stale overview cannot
 // undo a pending choice; a failure restores the current state and says why.
-// Review's unread row shows Opening… at input while the chat's read is held.
+// Review and exact links show the destination while checking the bound row.
 func TestInstantFeedbackRendered(t *testing.T) {
 	if os.Getenv("AGENTNET_PLAYWRIGHT") == "" {
 		t.Skip("set AGENTNET_PLAYWRIGHT for rendered instant-feedback checks")

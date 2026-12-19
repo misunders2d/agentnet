@@ -35,15 +35,23 @@ func TestConversationLinkStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	for _, pair := range [][2]string{{"web/src/store.ts", "store.ts"}, {"web/src/schedule-saves.ts", "schedule-saves.ts"}, {"web/src/features/Composer.schedule-model.ts", "features/Composer.schedule-model.ts"}, {"web/src/structural.ts", "structural.ts"}, {"web/src/api.ts", "api.ts"}, {"web/src/model.ts", "model.ts"}, {"web/src/linkText.ts", "linkText.ts"}, {"web/src/spoilers.mjs", "spoilers.mjs"}, {"web/src/runningDetail.ts", "runningDetail.ts"}, {"web/src/requestResult.ts", "requestResult.ts"}, {"web/src/skin/brand.tsx", "skin/brand.tsx"}, {"static/optimistic.mjs", "optimistic.mjs"}, {"skins/shared/person-topics.mjs", "person-topics.mjs"}, {"skins/shared/collective-mentions.mjs", "collective-mentions.mjs"}} {
+	// Match the build's source tree. A handpicked module list silently
+	// drifted as the Store split work into smaller files.
+	if err := os.CopyFS(dir, os.DirFS("web/src")); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{
+		{"static/optimistic.mjs", "optimistic.mjs"},
+		{"static/pictures.mjs", "pictures.mjs"},
+		{"skins/shared/person-topics.mjs", "person-topics.mjs"},
+		{"skins/shared/collective-mentions.mjs", "collective-mentions.mjs"},
+		{"skins/shared/reaction-preferences.mjs", "reaction-preferences.mjs"},
+	} {
 		b, err := os.ReadFile(pair[0])
 		if err != nil {
 			t.Fatal(err)
 		}
 		dest := filepath.Join(dir, pair[1])
-		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
-			t.Fatal(err)
-		}
 		if err := os.WriteFile(dest, b, 0600); err != nil {
 			t.Fatal(err)
 		}
