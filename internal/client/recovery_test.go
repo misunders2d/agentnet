@@ -117,9 +117,9 @@ type world struct {
 
 func newWorld(t *testing.T, publicURL string) *world {
 	t.Helper()
-	dir := filepath.Join(mel942Dir(t, "hub"), "hub")
+	dir := filepath.Join(t.TempDir(), "hub")
 	w := &world{hub: testhub.Start(t, dir, "127.0.0.1:0", publicURL)}
-	w.alice = mustJoin(t, filepath.Join(mel942Dir(t, "alice"), "alice"), testhub.BootstrapCode(t, dir), "alice")
+	w.alice = mustJoin(t, filepath.Join(t.TempDir(), "alice"), testhub.BootstrapCode(t, dir), "alice")
 	w.aliceInvites = func(label string) string {
 		code, err := w.alice.Invite(tctx(t), label, time.Hour, false)
 		if err != nil {
@@ -127,7 +127,7 @@ func newWorld(t *testing.T, publicURL string) *world {
 		}
 		return code
 	}
-	w.bobHome = filepath.Join(mel942Dir(t, "bob"), "bob")
+	w.bobHome = filepath.Join(t.TempDir(), "bob")
 	w.bob = mustJoin(t, w.bobHome, w.aliceInvites("bob"), "laptop")
 	return w
 }

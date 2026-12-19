@@ -226,7 +226,6 @@ var (
 )
 
 type store struct {
-	path         string // TEMPORARY MEL-942 probe
 	db           *sql.DB
 	noncesPruned atomic.Int64 // unix time useNonce last deleted expired nonces
 }
@@ -236,7 +235,7 @@ func openStore(path string) (*store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &store{path: path, db: db}, nil
+	return &store{db: db}, nil
 }
 
 type agent struct {
@@ -551,12 +550,8 @@ func (s *store) useNonce(agent, nonce string, now time.Time) (fresh bool, err er
 	if _, err := conn.ExecContext(ctx, `PRAGMA synchronous=NORMAL`); err != nil {
 		return false, err
 	}
-	restore := "FULL"
-	if sqlitedb.ProbeNormal(s.path) {
-		restore = "NORMAL"
-	}
 	defer func() {
-		if _, e := conn.ExecContext(ctx, `PRAGMA synchronous=`+restore); e != nil {
+		if _, e := conn.ExecContext(ctx, `PRAGMA synchronous=FULL`); e != nil {
 			conn.Raw(func(any) error { return driver.ErrBadConn })
 			fresh, err = false, e
 		}

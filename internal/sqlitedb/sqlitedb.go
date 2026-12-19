@@ -38,12 +38,7 @@ func Open(path string, steps []string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	params := "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate"
-	if ProbeNormal(path) { // TEMPORARY MEL-942 probe
-		params += "&_pragma=synchronous(NORMAL)"
-		fmt.Fprintf(os.Stderr, "MEL-942 probe synchronous=NORMAL for %s\n", path)
-	}
-	dsn, err := FileURI(path, params)
+	dsn, err := FileURI(path, "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
@@ -295,29 +290,4 @@ func validateSnapshot(path string, version int) error {
 		return errors.New("SQLite integrity check failed")
 	}
 	return nil
-}
-
-// ProbeNormal is a TEMPORARY MEL-942 probe: AGENTNET_PROBE_NORMAL lists the
-// roles (hub, alice, bob, phone) whose store skips its commit sync.
-func ProbeNormal(path string) bool {
-	v := os.Getenv("AGENTNET_PROBE_NORMAL")
-	if v == "" {
-		return false
-	}
-	p := filepath.ToSlash(path)
-	role := "phone"
-	switch {
-	case strings.HasSuffix(p, "/hub/hub.db"):
-		role = "hub"
-	case strings.Contains(p, "/alice/"):
-		role = "alice"
-	case strings.Contains(p, "/bob"):
-		role = "bob"
-	}
-	for _, r := range strings.Split(v, ",") {
-		if r == role {
-			return true
-		}
-	}
-	return false
 }

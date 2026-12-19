@@ -27,9 +27,6 @@ func TestReconnectBacklogKeepsLiveMessagesForeground(t *testing.T) {
 		rows = v
 	}
 	w, phone, conv, _ := historyCatchupFixture(t, rows)
-	if mel942World != nil {
-		mel942World(w)
-	}
 	// A real chat's messages are spread over time; the fixture's are all sent
 	// within a second or two. The page catalog ranges come from these.
 	if _, err := w.alice.store.db.Exec(`UPDATE inbox SET ts=ts-10*(?-CAST(substr(body,5) AS INTEGER)) WHERE conv=? AND body LIKE 'row-%'`, rows, conv); err != nil {
@@ -50,13 +47,8 @@ func TestReconnectBacklogKeepsLiveMessagesForeground(t *testing.T) {
 		t.Helper()
 		body := fmt.Sprintf("live-%d", k)
 		sent := time.Now()
-		sentRes, err := w.bob.SendConv(tctx(t), conv, ConvOutgoing{Kind: envelope.KindMessage, Origin: envelope.OriginUI, Body: body})
-		if err != nil {
+		if _, err := w.bob.SendConv(tctx(t), conv, ConvOutgoing{Kind: envelope.KindMessage, Origin: envelope.OriginUI, Body: body}); err != nil {
 			t.Fatal(err)
-		}
-		if mel942Leg != nil {
-			mel942Leg(k, "send", time.Since(sent), sentRes.State)
-			defer func() { mel942Leg(k, "total", time.Since(sent), "") }()
 		}
 		deadline := sent.Add(15 * time.Second)
 		for inboxCount(t, phone, "conv=? AND body=?", conv, body) == 0 {
@@ -128,10 +120,6 @@ func TestReconnectBacklogKeepsLiveMessagesForeground(t *testing.T) {
 	t.Logf("MEL-942 reconnect backlog %d rows (eager parts only: %v): first useful message %v; live lag while draining p50 %v p95 %v max %v (n=%d); idle p50 %v max %v; bulk drain %v; parts %v; phone shows %d rows (older on server)",
 		rows, w.alice.eagerHistory, firstUseful.Round(time.Millisecond), p(during, .5).Round(time.Millisecond), p(during, .95).Round(time.Millisecond), p(during, 1).Round(time.Millisecond), len(during),
 		p(after, .5).Round(time.Millisecond), p(after, 1).Round(time.Millisecond), drained.Round(time.Millisecond), parts, shown)
-	if mel942Hub != nil {
-		mel942Hub(t, w.hub.Dir, phone.Address)
-		mel942Outbox(t, w.alice, phone)
-	}
 	// The acceptance bound is local feedback under 1100 ms; a live message
 	// crossing the Hub twice gets the same ceiling while history drains.
 	if max := p(during, 1); max > 1100*time.Millisecond {
