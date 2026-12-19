@@ -1013,7 +1013,16 @@ try {
    // MEL-820: separate Date and Time fields, shortcuts, and a live summary beside the invite action.
    const summary=()=>invite().querySelector('[data-invite-summary]'),bringButton=()=>[...invite().querySelectorAll('button')].find(b=>/(Invite|Bring|Share more) /.test(label(b))&&!/Invite selected team people/.test(label(b)));
    const dateField=invite().querySelector('input[placeholder="YYYY-MM-DD"]'),timeField=invite().querySelector('input[type="time"]');assert(dateField&&timeField&&invite().textContent.includes('Your time zone:'),'labelled Date, Time and time zone');
-   for(const name of ['Last hour','Today','Yesterday']){const quick=control(name,invite());await tap('groups.history-since-'+name.toLowerCase().replace(' ','-'),quick,()=>quick.getAttribute('aria-pressed')==='true'&&dateField.value.length===10&&/^Shares /.test(summary()?.textContent||''),name+' cutoff in the fields and the summary');}
+   for(const name of ['Last hour','Today','Yesterday']){
+    const quick=control(name,invite());
+    // Last hour and Today can select the same minute at 01:00. Measure
+    // the shortcut from a different cutoff so its effect is observable.
+    if(quick.getAttribute('aria-pressed')==='true'){
+     control(name==='Yesterday'?'Today':'Yesterday',invite()).click();
+     await until(()=>quick.getAttribute('aria-pressed')==='false','different history cutoff selected');
+    }
+    await tap('groups.history-since-'+name.toLowerCase().replace(' ','-'),quick,()=>quick.getAttribute('aria-pressed')==='true'&&dateField.value.length===10&&/^Shares /.test(summary()?.textContent||''),name+' cutoff in the fields and the summary');
+   }
    await fill('groups.history-since-time',timeField,'09:30',()=>timeField.value==='09:30'&&/^Shares /.test(summary()?.textContent||''),'manual time edit kept and summarized');
    await fill('groups.history-since-future',dateField,'2999-01-01',()=>summary()?.getAttribute('role')==='alert'&&/future/.test(summary().textContent)&&!!bringButton()?.disabled,'future cutoff explained and the invitation blocked');
    await fill('groups.history-since-invalid',dateField,'2026-02-30',()=>/don’t exist/.test(summary()?.textContent||'')&&!!bringButton()?.disabled,'impossible date explained and the invitation blocked');
