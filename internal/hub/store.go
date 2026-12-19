@@ -227,7 +227,8 @@ var (
 
 type store struct {
 	db           *sql.DB
-	noncesPruned atomic.Int64 // unix time useNonce last deleted expired nonces
+	dispositions dispositionQueue // concurrent receipts share one commit
+	noncesPruned atomic.Int64     // unix time useNonce last deleted expired nonces
 }
 
 func openStore(path string) (*store, error) {
@@ -727,50 +728,56 @@ func (s *store) messageState(id, requester string) (sender, recipient, state str
 // delivered or quarantined, quarantined may become delivered, and delivered
 // is final, so repeated or reordered acks cannot downgrade a message.
 // A delivered ack may also keep or release the message's attachments
-// (keepAttachments), in the same transaction.
+// (keepAttachments), in the same transaction. Concurrent receipts share one
+// commit (dispositionbatch.go); each still applies alone and answers only
+// after its commit.
 func (s *store) setDisposition(id, recipient, state string, attachments ...string) (current, sender string, changed bool, err error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return
+	keep := ""
+	if len(attachments) == 1 {
+		keep = attachments[0]
 	}
-	defer tx.Rollback()
+	r := s.dispositions.apply(s.db, dispositionRequest{id: id, recipient: recipient, state: state, attachments: keep})
+	return r.current, r.sender, r.changed, r.err
+}
+
+// setDispositionTx is one receipt inside tx; the caller commits.
+func setDispositionTx(tx *sql.Tx, req dispositionRequest) (r dispositionResult) {
+	id, recipient, state := req.id, req.recipient, req.state
 	var revoked sql.NullInt64
-	if err = tx.QueryRow(`SELECT revoked_at FROM agents WHERE address=?`, recipient).Scan(&revoked); err != nil {
+	if r.err = tx.QueryRow(`SELECT revoked_at FROM agents WHERE address=?`, recipient).Scan(&revoked); r.err != nil {
 		return
 	}
 	if revoked.Valid {
-		err = errRevoked
+		r.err = errRevoked
 		return
 	}
 
 	res, err := tx.Exec(`UPDATE messages SET state = ?, delivered_at = coalesce(delivered_at, ?) WHERE id = ? AND recipient = ? AND (state = ? OR (state = ? AND ? = ?))`, state, time.Now().Unix(), id, recipient, protocol.StateCustody, protocol.StateQuarantined, state, protocol.StateDelivered)
 	if err != nil {
+		r.err = err
 		return
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
+		r.err = err
 		return
 	}
-	changed = n == 1
-	err = tx.QueryRow(`SELECT state, sender FROM messages WHERE id = ? AND recipient = ?`, id, recipient).Scan(&current, &sender)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = errNotFound
+	r.changed = n == 1
+	r.err = tx.QueryRow(`SELECT state, sender FROM messages WHERE id = ? AND recipient = ?`, id, recipient).Scan(&r.current, &r.sender)
+	if errors.Is(r.err, sql.ErrNoRows) {
+		r.err = errNotFound
 	}
-	if err != nil {
+	if r.err != nil {
 		return
 	}
-	if changed {
-		_, err = tx.Exec(`INSERT INTO receipts(sender,id,state,seq) SELECT ?,?,?,coalesce(max(seq),0)+1 FROM receipts WHERE sender=?`, sender, id, current, sender)
-		if err != nil {
+	if r.changed {
+		if _, r.err = tx.Exec(`INSERT INTO receipts(sender,id,state,seq) SELECT ?,?,?,coalesce(max(seq),0)+1 FROM receipts WHERE sender=?`, r.sender, id, r.current, r.sender); r.err != nil {
 			return
 		}
 	}
-	if len(attachments) == 1 && attachments[0] != "" && state == protocol.StateDelivered {
-		if err = keepAttachments(tx, id, recipient, attachments[0]); err != nil {
-			return
-		}
+	if req.attachments != "" && state == protocol.StateDelivered {
+		r.err = keepAttachments(tx, id, recipient, req.attachments)
 	}
-	err = tx.Commit()
 	return
 }
 
