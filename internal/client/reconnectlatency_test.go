@@ -22,6 +22,8 @@ func TestReconnectBacklogKeepsLiveMessagesForeground(t *testing.T) {
 	if raceOn {
 		t.Skip("timing measurement; the race detector slows every path ~10x")
 	}
+	t.Setenv("AGENTNET_PROBE_NOTAIL", "1") // TEMPORARY MEL-942 probe
+	t.Cleanup(func() { t.Error("MEL-942 probe: tail copies suppressed; forced failure prints the numbers") })
 	rows := 600
 	if v, err := strconv.Atoi(os.Getenv("AGENTNET_RECONNECT_ROWS")); err == nil && v > 0 {
 		rows = v

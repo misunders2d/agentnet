@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -706,6 +707,9 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 	tail, err := a.ownHistorySourceRows(a.store.db, dev, "dir='in' AND arrival>? AND arrival<=?", "arrival", limit, p.tail, tailCeiling)
 	if err != nil {
 		return false, err
+	}
+	if os.Getenv("AGENTNET_PROBE_NOTAIL") != "" { // TEMPORARY MEL-942 probe: no per-arrival copies
+		tail = tail[:0]
 	}
 	items = append(items, tail...)
 	if len(tail) == limit {
