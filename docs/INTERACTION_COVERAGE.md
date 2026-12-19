@@ -238,6 +238,13 @@ the loading text. An actual failure keeps Try again. No retry or polling
 was added. The fixture covers all three directory conditions, refusal,
 retry and a late reply after the page arrives.
 
+On the T3 Android 16 emulator, build `24c251d9` repeated that sequence
+with 650 messages. Two initial body fetches brought the recent window.
+One swipe after the source stopped fetched one more page. Latest
+returned to the new live message. After the relay stopped, the queue
+still contained zero pending pages at Back and on reopening at row 201.
+Another swipe queued exactly one page and showed the connection wait.
+
 ### Open a file while another picture loads
 
 Text previews use the same immediate viewer as CSV and PDF. The viewer

@@ -57,7 +57,7 @@ and fix reproducible failures. Every required test still gates publication.
   measured weights in `scripts/race-client-weights.tsv` (refresh them from
   recent main runs when a shard nears the bound). Every shard derives the
   whole assignment and fails unless each listed test has exactly one shard.
-  Shards 2, 5, 6, 7, 11, 12, 16, 21 and 25 split that assignment into two
+  Shards 1, 2, 5, 6, 7, 10, 11, 12, 13, 16, 18, 21 and 25 split that assignment into two
   sequential batches after reaching the package deadline in qualification.
   Each batch keeps the same 600-second timeout and every assigned test runs once.
   CI's race-build job compiles that binary once for the 28 race-client jobs
