@@ -56,5 +56,34 @@ await guarded([{s:'inbox',k:id(3)}],'a removed row of the conversation fails it'
 await guarded([{s:'inbox',k:id(5),v:{...inbox[2],conv:convA}}],'a row moving into the conversation fails it');
 await guarded([{s:'outbox',k:id(9),v:{...outbox[0],body:'edited sent'}}],'a changed sent row of the conversation fails it');
 await guarded([{s:'outbox',k:id(9),v:{...outbox[0],body:'edited sent',state:'delivered'}}],'delivery progress of a sent row never fails it',false);
+// Real IndexedDB used to do one read per message even when every
+// attention register was absent. Count requests and verify exact reads in
+// dense, sparse, interleaved and unusually crowded key ranges.
+if(realIDB){
+ const prefix='attention/'+id(1)+'/'+convA+'/',keys=Array.from({length:128},(_,i)=>prefix+id(i*2));
+ const requested=[...keys].reverse().concat(keys[1]);
+ const put=rows=>st.write(rows.map(k=>({s:'kv',k,v:{key:k}})));
+ const probe=async(present,gets,all)=>{
+  const methods=['get','getAll','getAllKeys'],proto=IDBObjectStore.prototype;
+  const original=methods.map(k=>proto[k]),calls={get:[],getAll:[],getAllKeys:[]};
+  let values;
+  try{
+   for(const [i,k] of methods.entries())proto[k]=function(...args){
+    if(this.name==='kv')calls[k].push(args);
+    return original[i].apply(this,args);
+   };
+   values=await st.getMany('kv',requested);
+  }finally{methods.forEach((k,i)=>{proto[k]=original[i];});}
+  assert.deepEqual(values,requested.map(k=>present.has(k)?{key:k}:undefined),'requested order, repeats and absence');checks++;
+  check(calls.getAllKeys.length===1&&calls.getAllKeys[0][1]===keys.length+1,'only a bounded key probe');
+  check(calls.get.length===gets&&calls.getAll.length===all,'only exact point reads or one safe range read');
+  check(calls.get.every(([k])=>requested.includes(k)),'an unrelated synced mark is never loaded');
+ };
+ await probe(new Set(),0,0);
+ const some=keys.filter((_,i)=>i%3===0);
+ await put(some);await probe(new Set(some),0,1);
+ await put([prefix+id(1)]);await probe(new Set(some),some.length,0);
+ await put(keys);await probe(new Set(keys),requested.length,0);
+}
 console.log('conv index PASS: '+checks+' checks ('+(realIDB?'IndexedDB upgrade':'memory')+')');
 st.close();if(realIDB){await new Promise(r=>{const q=indexedDB.deleteDatabase(name);q.onsuccess=q.onerror=r;});window.convIndexResult={ok:true,checks,storage:'IndexedDB'};}

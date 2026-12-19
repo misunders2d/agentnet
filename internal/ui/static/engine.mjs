@@ -208,7 +208,28 @@ export async function openIDB(name = "agentnet") {
     get: (s, k) => db.get(s, k),
     has: async(s,k)=>(await db.getKey(s,k))!==undefined,
     async getMany(s, keys) {
-      const tx=db.transaction(s),values=await Promise.all(keys.map(key=>tx.store.get(key)));await tx.done;return values;
+      const tx = db.transaction(s);
+      // A large saved conversation can have thousands of absent attention
+      // registers. Probe a bounded set of keys in this same snapshot before
+      // issuing one request per row. Never load an unrelated register.
+      if (s === "kv" && keys.length >= 64 && keys.every(k => typeof k === "string" && k.startsWith("attention/"))) {
+        const wanted = new Set(keys);
+        let lo = keys[0], hi = lo;
+        for (const k of wanted) { if (k < lo) lo = k; if (k > hi) hi = k; }
+        const range = IDBKeyRange.bound(lo, hi);
+        const present = await tx.store.getAllKeys(range, wanted.size + 1);
+        if (present.length <= wanted.size) {
+          const hits = present.filter(k => wanted.has(k));
+          const values = !hits.length ? [] : hits.length === present.length
+            ? await tx.store.getAll(range) : await Promise.all(hits.map(k => tx.store.get(k)));
+          await tx.done;
+          const found = new Map(hits.map((k,i) => [k,values[i]]));
+          return keys.map(k => found.get(k));
+        }
+      }
+      const values = await Promise.all(keys.map(k => tx.store.get(k)));
+      await tx.done;
+      return values;
     },
     all: (s) => db.getAll(s),
     // after returns up to n values whose keys follow k, in key order ("" is the start).
