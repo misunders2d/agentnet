@@ -114,12 +114,23 @@ async function since(page,type,act,cond,arg){
    if(phone){
     // Touch and narrow: no rail, no reserved column, no page overflow.
     assert.equal(await rail.isVisible(),false,'rail hidden at '+width);
+    assert.equal(await rail.locator('[data-rail-tick]').count(),0,'hidden rail should build no ticks');
     assert.equal(await log.getAttribute('data-rail'),null,'no rail padding on a phone');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'no horizontal overflow');
     if(evidence&&history==='normal')await page.screenshot({path:path.join(evidence,'rail-'+skin+'-'+width+'.png')});
     assert.deepEqual(errors,[]);results.push({...row,rail:'hidden'});console.log(JSON.stringify({...row,rail:'hidden',result:'PASS'}));await context.close();continue;
    }
    await ticks.waitFor();
+   await page.locator('[data-rail-tick][data-in-view=true]').first().waitFor({state:'attached'});
+   if(history==='10x'){
+    // A fine-pointer window can narrow and widen without reopening the chat.
+    await page.setViewportSize({width:590,height:900});
+    await rail.waitFor({state:'hidden'});
+    await page.waitForFunction(()=>!document.querySelector('#skin').shadowRoot.querySelector('[data-rail-tick]'));
+    await page.setViewportSize({width,height:900});
+    await ticks.waitFor();
+    await page.locator('[data-rail-tick][data-in-view=true]').first().waitFor({state:'attached'});
+   }
    const geo=await page.evaluate(()=>{const s=document.querySelector('#skin').shadowRoot,r=s.querySelector('[data-part=message-rail-ticks]').getBoundingClientRect(),bubbles=[...s.querySelectorAll('[data-part=bubble]')].map(b=>b.getBoundingClientRect().left),ticks=s.querySelectorAll('[data-rail-tick]').length,log=s.querySelector('[data-part=timeline]'),box=log.parentElement;
     return {right:r.right,height:r.height,firstBubble:Math.min(...bubbles),ticks,pad:log.dataset.rail||'',overflow:box.scrollWidth>box.clientWidth};});
    assert(geo.right<=geo.firstBubble,'rail stays clear of message bubbles: '+JSON.stringify(geo));

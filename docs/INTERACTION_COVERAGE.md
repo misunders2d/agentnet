@@ -216,6 +216,31 @@ at either landing. The test approaches both gaps, checks less than 2 px
 of drift, then deletes and moves boundary rows. Draft, tab stop, visited
 rows and uniqueness are checked separately. These are local fixtures.
 
+### Message rail and wheel input during catch-up, December 19
+
+The rail keeps the T3 Code `03e9365d` pointer and keyboard mapping
+described below. A zero-height rail now leaves the resize target in place
+without building ticks or observing rows. Visible strips reuse their
+positions and message IDs during hover. In Chromium at 390 px the old
+rail built 6,400 hidden ticks for 6,400 messages. The new one built zero.
+Across six local page loads per build split between Comic and Office,
+the median first animation frame with a mounted row was 320 ms before
+and 298 ms after. At 640 messages it was 269 and 267 ms. This includes
+fixture startup. It does not time screen presentation on a physical phone.
+`TestMessageRailRendered` also checks a wide window after narrowing and
+widening, including the lit final strip, hover, keyboard and pointer jumps.
+
+For the Telegram Desktop scroll path above, the tagged Chromium history
+workload puts a real upward wheel over the timeline. Its own scroll
+handler must run and older rows must appear above the retained rows.
+At 1440 and 390 px with 400 and 4,000 rows, the four runs took 72–76 ms
+from driver request and 38–43 ms from the browser event timestamp to the
+observed change. The two intervals include different amounts of input
+dispatch. Only Chromium mouse input has this proof. The reconciler keeps
+history scales and repeated runs separate. A failed run still blocks
+the definition. An earlier 4,000-row desktop run on the prior rail hit
+the 20-second workload limit at press 47. No timeout was raised.
+
 ### Back after reading earlier messages, December 19
 
 Keep the same Telegram Desktop scroll preloading rule above. Only the

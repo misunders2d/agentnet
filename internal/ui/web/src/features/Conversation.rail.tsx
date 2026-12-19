@@ -36,7 +36,7 @@ const GUTTER = 44;     // px the rail needs left of the message column
 const PREVIEW = 1500;  // characters of a message read for its card
 
 export const railMarks = (n: number, height: number) =>
-  height <= 0 ? n : Math.min(n, Math.max(2, Math.floor(height / MIN_STRIP) + 1));
+  height <= 0 ? 0 : Math.min(n, Math.max(2, Math.floor(height / MIN_STRIP) + 1));
 export const railMarkOf = (i: number, n: number, marks: number) =>
   marks >= n ? i : Math.round((i / (n - 1)) * (marks - 1));
 const percent = (i: number, n: number) => (n <= 1 ? 0 : (Math.max(0, Math.min(i, n - 1)) / (n - 1)) * 100);
@@ -84,7 +84,15 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
   const current = useRef<number | null>(null);
   const paint = useRef(() => {});
   const n = items.length;
-  const marks = railMarks(n, height);
+  // The CSS-hidden rail has no height on touch and narrow screens. Keep
+  // its resize target, but build no ticks or row observer until it appears.
+  const marks = n < MIN_ITEMS ? 0 : railMarks(n, height);
+  const ticks = useMemo(() => {
+    if (!marks) return [];
+    const groups: string[][] = Array.from({ length: marks }, () => []);
+    items.forEach((m, i) => groups[railMarkOf(i, items.length, marks)].push(m.id));
+    return groups.map(ids => ids.join(" "));
+  }, [items, marks]);
   const at = active !== null && active < n ? active : null;
   const shown = useMemo(() => at === null ? null : card(items, at, ctx), [items, at, ctx]);
 
@@ -118,7 +126,7 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
   // through a render, and nothing is measured on scroll.
   useEffect(() => {
     const root = box.current, column = log.current;
-    if (!root || !column || n < MIN_ITEMS) return;
+    if (!root || !column || !marks) return;
     const index = new Map(items.map((m, i) => [m.id, i]));
     const visible = new Set<number>(), rows = new Map<Element, number>();
     let frame: number | undefined, scan: number | undefined;
@@ -163,8 +171,8 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
       if (scan !== undefined) cancelAnimationFrame(scan);
       paint.current = () => {};
     };
-  }, [items, box, log]);
-  useLayoutEffect(() => { paint.current(); }, [marks]);
+  }, [items, box, log, marks > 0]);
+  useLayoutEffect(() => { strips.current.length = marks; paint.current(); }, [marks]);
 
   if (n < MIN_ITEMS) return <div ref={rail} hidden />;
 
@@ -183,9 +191,6 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
   const wheel = (e: WheelEvent) => { const el = box.current; if (el) el.scrollTop += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * el.clientHeight : e.deltaY; };
   const activeMark = at === null ? null : railMarkOf(at, n, marks);
   const open = at !== null;
-  const groups: AnyMsg[][] = Array.from({ length: marks }, () => []);
-  for (let i = 0; i < n; i++) groups[railMarkOf(i, n, marks)].push(items[i]);
-  strips.current.length = marks;
 
   return (
     <div ref={rail} data-part="message-rail" className="pointer-events-none absolute inset-y-0 left-2 z-20 hidden w-8 sm:[@media(pointer:fine)]:block" onWheel={wheel}>
@@ -206,11 +211,11 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
             <span ref={segment} className="absolute inset-x-0 -translate-y-0.5 rounded-full bg-ink/70" />
           </span>
           <span aria-hidden="true" className={"pointer-events-none absolute inset-x-0 inset-y-2 transition-opacity duration-150 motion-reduce:transition-none " + (open ? "opacity-100" : "opacity-0")}>
-            {groups.map((g, j) => {
+            {ticks.map((ids, j) => {
               const d = activeMark === null ? null : Math.abs(j - activeMark);
               return (
                 // Only transform and opacity change: lit strips flip on every scroll.
-                <span key={g[0]?.id ?? j} data-rail-tick={g.map(m => m.id).join(" ")} data-active={d === 0 ? "true" : undefined}
+                <span key={j} data-rail-tick={ids} data-active={d === 0 ? "true" : undefined}
                   ref={el => { strips.current[j] = el; }}
                   className={"absolute left-1 h-0.5 w-5 origin-left -translate-y-1/2 rounded-full bg-muted/45 transition-transform duration-150 motion-reduce:transition-none after:absolute after:inset-0 after:rounded-full after:bg-ink after:opacity-0 after:transition-opacity after:duration-150 after:motion-reduce:transition-none data-[in-view=true]:after:opacity-80 data-[active=true]:after:opacity-100 " +
                     (d === 0 ? "scale-x-100" : d === 1 ? "scale-x-[0.75]" : "scale-x-[0.5] [&[data-in-view=true]]:scale-x-[0.8]")}
