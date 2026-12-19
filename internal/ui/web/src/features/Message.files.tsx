@@ -927,6 +927,8 @@ function VideoFile({ m, f, inViewer = false, bare = false }: { m: AnyMsg; f: Fil
 const rowButton = "-my-1 flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1 text-left hover:bg-sunken/60 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
 const rowLabel = (text: string) => <span aria-hidden="true" className="inline-flex min-h-11 shrink-0 items-center rounded-full bg-surface px-4 text-[15px] font-semibold text-ink stroke shadow-pop-sm max-sm:hidden">{text}</span>;
 
+type TextPreview = { phase: "loading" } | { phase: "ready"; text: string; url: string } | { phase: "failed"; error: string; url?: string };
+
 function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: AnyMsg; f: FileItem; wrapName?: boolean; bare?: boolean; music?: boolean }) {
   const store = useApp();
   const hasPerson = useStore(store, s => s.overview?.person?.state === "self");
@@ -934,13 +936,20 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
   const load = useFileBytes();
   const [busy, setBusy] = useState(false);
   const [pictureURL, setPictureURL] = useState("");
-  const [preview, setPreview] = useState<{ text: string; url: string } | null>(null);
+  // The text viewer opens at the tap, as the CSV and PDF viewers do
+  // (Message.files.preview.tsx): a loading line, then the text, or the
+  // reason it can't show with Retry when the read failed. Each open has its
+  // own number: a read that finishes after its viewer closed, another open
+  // or another file changes nothing.
+  const [preview, setPreview] = useState<TextPreview | null>(null);
   const previewMounted = useRef(false);
+  const previewSeq = useRef(0);
   if (preview !== null) previewMounted.current = true;
   const fileKey = pictureKey(m, f);
   const viewer = viewerKind(f.name);
   const [viewing, setViewing] = useState(false);
-  useEffect(() => { setPreview(null); setPictureURL(""); setViewing(false); }, [fileKey]);
+  useEffect(() => { previewSeq.current++; setPreview(null); setPictureURL(""); setViewing(false); setBusy(false); }, [fileKey]);
+  useEffect(() => () => { previewSeq.current++; }, []);
   const st = standing(m, f);
   const download = useDownload(m, f);
   const waits = st === "open" && download.phase !== "here";
@@ -949,6 +958,7 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
     : svgName.test(f.name) ? IconFileTypeSvg : /\.(txt|md|json|log|docx?)$/i.test(f.name) ? IconFileText : IconFile;
   const svgNote = svgName.test(f.name) && (f.size > SVG_PICTURE_LIMIT ? "too large to show (over 1 MiB)" : svgProblems.get(fileKey));
 
+  const closeText = () => { previewSeq.current++; setPreview(null); setBusy(false); };
   const open = async () => {
     setBusy(true);
     try { const opened = await load(m, f); if (opened.picture) setPictureURL(opened.picture); save(opened.url, f.name, portal); }
@@ -961,14 +971,19 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
     setBusy(false);
   };
   const showText = async () => {
+    const seq = ++previewSeq.current;
     setBusy(true);
+    setPreview({ phase: "loading" });
+    let url: string | undefined;
     try {
       const opened = await load(m, f);
+      url = opened.url;
       const text = previewText(f.name, opened.bytes);
-      if (store.isActive()) setPreview({ text, url: opened.url });
-    } catch (e) { if (store.isActive()) store.toast("Couldn’t preview " + f.name + ": " + errorText(e), "error"); }
-    finally { if (store.isActive()) setBusy(false); }
+      if (seq === previewSeq.current && store.isActive()) setPreview({ phase: "ready", text, url });
+    } catch (e) { if (seq === previewSeq.current && store.isActive()) setPreview({ phase: "failed", error: "Couldn’t preview " + f.name + ": " + errorText(e), url }); }
+    finally { if (seq === previewSeq.current && store.isActive()) setBusy(false); }
   };
+  const previewURL = preview && preview.phase !== "loading" ? preview.url : undefined;
 
   const previewable = st === "open" && !waits && (!!viewer || (textPreviewName(f.name) && f.size <= TEXT_PREVIEW_LIMIT));
   // An HTML file's row opens the sandboxed viewer (Message.files.html.tsx).
@@ -1003,11 +1018,9 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
         <button type="button" onClick={open} disabled={busy} aria-label={"Download " + f.name}
           className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken disabled:opacity-50"><IconDownload size={20} /></button>
       )}
-      {previewMounted.current && <Sheet open={preview !== null} onOpenChange={(open) => { if (!open) setPreview(null); }} title={f.name} description={bytes(f.size)} wide
-        footer={<Button variant="act" disabled={!preview} onClick={() => preview && save(preview.url, f.name, portal)}>Download</Button>}>
-        {/\.md$/i.test(f.name)
-          ? <Markdown spoilers="literal" text={preview?.text || ""} className="text-[14px] leading-relaxed" />
-          : <pre className="whitespace-pre-wrap break-words text-[14px] [overflow-wrap:anywhere]">{preview?.text}</pre>}
+      {previewMounted.current && <Sheet open={preview !== null} onOpenChange={(open) => { if (!open) closeText(); }} title={f.name} description={bytes(f.size)} wide
+        footer={<Button variant="act" disabled={!preview} onClick={() => { if (previewURL) save(previewURL, f.name, portal); else void open(); }}>Download</Button>}>
+        <TextPreviewBody name={f.name} preview={preview} retry={() => void showText()} />
       </Sheet>}
       {viewing && viewer && <FilePreview key={fileKey} cacheKey={fileKey} kind={viewer} name={f.name} size={f.size} load={() => load(m, f)}
         onDownload={url => { if (url) save(url, f.name, portal); else void open(); }} onClose={() => setViewing(false)} />}
@@ -1020,4 +1033,21 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
     </div>
   );
   return waits ? <div className="min-w-0 space-y-1.5">{row}<DownloadState f={f} d={download} /></div> : row;
+}
+
+// The text viewer's body: loading, the text (Markdown only for .md, through
+// the safe renderer), or the reason; Retry only when the read failed.
+function TextPreviewBody({ name, preview, retry }: { name: string; preview: TextPreview | null; retry: () => void }) {
+  return (
+    <div data-file-viewer="text" data-phase={preview?.phase}>
+      {preview?.phase === "loading" && <p role="status" className="flex items-center gap-2 py-6 text-[14px] text-text-2"><IconLoader2 size={18} className="animate-spin motion-reduce:animate-none" />Opening {name}…</p>}
+      {preview?.phase === "failed" && <div className="flex flex-wrap items-center gap-2">
+        <p role="alert" className="rounded-xl bg-sunken p-3 text-[14px] text-text-2">{preview.error}</p>
+        {!preview.url && <Button className="min-h-11" aria-label={"Retry preview " + name} onClick={retry}>Retry</Button>}
+      </div>}
+      {preview?.phase === "ready" && (/\.md$/i.test(name)
+        ? <Markdown spoilers="literal" text={preview.text} className="text-[14px] leading-relaxed" />
+        : <pre className="whitespace-pre-wrap break-words text-[14px] [overflow-wrap:anywhere]">{preview.text}</pre>)}
+    </div>
+  );
 }

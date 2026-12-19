@@ -53,6 +53,9 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   const initialFocus = useRef(focus);
   const [reserve, setReserve] = useState(0);
   const atBottom = useRef(!focus && !unread);
+  // A photo can decode between pointerdown and click. Do not move the
+  // pressed control out from under the pointer to follow the new bottom.
+  const press = useRef<{ id: number; follow: boolean } | null>(null);
   const seen = useRef<Set<string> | null>(null);
   const [fresh, setFresh] = useState(0);
   const [far, setFar] = useState(false);
@@ -337,7 +340,8 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
       releaseEntry();
       if (hasLater) { setFirst(groups[Math.max(0, groups.length - INITIAL_PAGE)].key); setThrough(undefined); setRequested({ id: messages.at(-1)!.id, focus, seq: focusSeq, visit: readVisit }); }
       atBottom.current = true;
-      el.scrollTo({ top: el.scrollHeight, behavior: reduced() ? "auto" : "smooth" });
+      if (press.current) press.current.follow = true;
+      else el.scrollTo({ top: el.scrollHeight, behavior: reduced() ? "auto" : "smooth" });
     }
     else setFresh((n) => n + added.filter((m) => !ev(m)).length);
   }, [messages, items, first, through, target, readVisit, unread, focus]);
@@ -368,12 +372,30 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     const el = box.current, content = inner.current;
     if (!el || !content) return;
     const needsAnchor = !CSS.supports("overflow-anchor", "auto");
+    const hold = (e: PointerEvent) => {
+      if (e.isPrimary && e.button === 0 && e.target instanceof Element && e.target.closest("button,a,[role=button]"))
+        press.current = { id: e.pointerId, follow: false };
+    };
+    const release = (e: PointerEvent | FocusEvent) => {
+      const held = press.current;
+      if (!held || ("pointerId" in e && e.pointerId !== held.id)) return;
+      press.current = null;
+      // Let the native click, a scroll or navigation take precedence.
+      if (held.follow) requestAnimationFrame(() => {
+        if (el.isConnected && !press.current && atBottom.current) el.scrollTop = el.scrollHeight;
+      });
+    };
+    el.addEventListener("pointerdown", hold, true);
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+    window.addEventListener("blur", release);
     const ro = new ResizeObserver(() => {
       if (entryAnchor.current?.row.isConnected) {
         placeEntry(el);
       } else if (atBottom.current) {
         readingAnchor.current = null;
-        el.scrollTop = el.scrollHeight;
+        if (press.current) press.current.follow = true;
+        else el.scrollTop = el.scrollHeight;
       } else if (needsAnchor) {
         const saved = readingAnchor.current;
         // The visibility observer already measured this one reading row.
@@ -391,6 +413,10 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     ro.observe(el);
     return () => {
       ro.disconnect();
+      el.removeEventListener("pointerdown", hold, true);
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", release, true);
+      window.removeEventListener("blur", release);
       if (prependAnchor.current && "pending" in prependAnchor.current && prependAnchor.current.frame !== undefined) {
         cancelAnimationFrame(prependAnchor.current.frame);
         prependAnchor.current = null;

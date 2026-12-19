@@ -59,7 +59,7 @@ try {
  const cacheFiles=[{id:'1'.repeat(32),sha256:'2'.repeat(64),size:1024},{id:'3'.repeat(32),sha256:'4'.repeat(64),size:2048}];
  const bucket={files:2,reserved_bytes:3072,recorded_received_bytes:3072};
  const storage={local:{scope:'daemon',complete:true,known:{files:2,bytes:3072},areas:[],files:[]},remote:{status:'available',usage:{quota_bytes:1073741824,max_file_bytes:104857600,upload_idle_ttl_seconds:3600,location:'fixture relay',policy:{delivered_attachments:'retained',undelivered_attachments:'retained',unattached_attachments:'retained',message_envelopes:'retained',incomplete_uploads:'bounded',manual_delivered_age_default_seconds:86400,manual_unattached_age_default_seconds:86400},can_change_quota:true,own:{stored:bucket,incomplete:{...bucket,files:0,reserved_bytes:0}},global:{stored:bucket,incomplete:{...bucket,files:0,reserved_bytes:0}}}}};
- const presentationFiles=new Map();reports.fileCalls=[];reports.assignmentAttempts=[];let bigFetch=null;
+ const presentationFiles=new Map();let failReadOnce;reports.fileCalls=[];reports.assignmentAttempts=[];let bigFetch=null;
  reports.proposalAttempts=[];reports.ownerDecisionAttempts=[];reports.presentationFailures=[];
  let simulatedSetup=false,setupReceipt=false,setupPublishes=0,missingFolderMode=false;
  let reviewedSetup;
@@ -240,7 +240,7 @@ try {
    if(body!==undefined)return {};
    return {};
   }};
- if(extended)host.file=async(id,index,dir)=>{const call={id,index,dir,start:performance.now()};reports.fileCalls.push(call);await pause(50);const bytes=presentationFiles.get(id+':'+index);assert(bytes,'unknown invented attachment');call.result=performance.now();call.sha256=await fileHash(new Blob([bytes]));return{bytes:bytes.slice()};};
+ if(extended)host.file=async(id,index,dir)=>{const call={id,index,dir,start:performance.now()};reports.fileCalls.push(call);await pause(50);if(failReadOnce===id+':'+index){failReadOnce=undefined;throw Error('Synthetic file read interrupted');}const bytes=presentationFiles.get(id+':'+index);assert(bytes,'unknown invented attachment');call.result=performance.now();call.sha256=await fileHash(new Blob([bytes]));return{bytes:bytes.slice()};};
  if(extended)host.stage=async file=>{const item={name:file.name,type:file.type,size:file.size,sha256:await fileHash(file)};staged.push(item);return 'fixture-staged-'+staged.length;};
  if(suite==='workspaces'){
   const memberships=[{...host.workspace,endpoint:location.origin,address:overview.me.address,handle:'fixture-active'},{id:'other',name:'Fixture other',state:'enrolled',endpoint:'https://fixture.invalid',address:'fixture/other',handle:'fixture-other'}],disconnected=[{id:'closed',name:'Fixture closed',state:'disconnected',endpoint:'https://fixture.invalid',address:'fixture/closed'}],subscribers=new Set(),bags={};let selectedWorkspace=host.workspace.id;
@@ -2102,13 +2102,20 @@ try {
    presentationFiles.set(fileID+':0',md);presentationFiles.set(fileID+':1',new Uint8Array(await photo.arrayBuffer()));presentationFiles.set(fileID+':2',binary);
    fileMessage.attachments=[{index:0,name:'fixture-preview.md',size:md.length,openable:true},{index:1,name:'fixture-picture.png',size:photo.size,openable:true},{index:2,name:'fixture-binary.txt',size:binary.length,openable:true}];emit();
    const textPreview=()=>sheet('fixture-preview.md'),textOpen=()=>control('Preview fixture-preview.md');await until(textOpen,'actual attachment preview offered');
-   let open=textOpen();await tap('files.text-preview',open,brief(()=>open.disabled),'text preview read pending',()=>!!textPreview()&&textPreview().textContent.includes('Exact private original text.'));
+   const opening=name=>sheet(name)?.querySelector('[role=status]')?.textContent.includes('Opening '+name+'…');
+   await tap('files.text-preview',textOpen(),brief(()=>opening('fixture-preview.md')),'the pending viewer opens for the selected file',()=>!!textPreview()&&textPreview().textContent.includes('Exact private original text.'));
    assert(textPreview().querySelector('strong')?.textContent==='original','Markdown preview must render exact received text');
    await closeSheet('files.text-close','fixture-preview.md');
+   failReadOnce=fileID+':0';
+   const retryPreview=()=>control('Retry preview fixture-preview.md');
+   await tap('files.text-interrupted',textOpen(),brief(()=>opening('fixture-preview.md')),'the viewer opens before the interrupted read returns',()=>!!retryPreview()&&textPreview()?.querySelector('[role=alert]')?.textContent.includes('Synthetic file read interrupted'));
+   await tap('files.text-retry',retryPreview(),brief(()=>opening('fixture-preview.md')),'the viewer retries the same file',()=>textPreview()?.querySelector('strong')?.textContent==='original'&&!retryPreview()&&!textPreview().querySelector('[role=alert]'));
+   await closeSheet('files.retry-close','fixture-preview.md');
    const download=control('Download fixture-preview.md');await tap('files.download-intent',download,brief(()=>download.disabled),'download decrypt/read pending',()=>!download.disabled&&reports.downloadIntents.some(d=>d.name==='fixture-preview.md'));
    const handed=reports.downloadIntents.find(d=>d.name==='fixture-preview.md'),handedBytes=new Uint8Array(await(await fetch(handed.url)).arrayBuffer());assert(handedBytes.length===md.length&&handedBytes.every((v,i)=>v===md[i]),'download intent changed exact original bytes');reports.downloadOriginal={id:fileID,index:0,dir:fileMessage.dir,name:handed.name,sha256:await fileHash(new Blob([handedBytes])),exactBytes:true,providerWrite:'not_executed',claim:host.platform==='android'?'link bytes verified; native export and cancellation require instrumentation proof':'owned download-link intent captured; no OS save dialog or persisted-file claim'};
-   let brokenPreview=control('Preview fixture-binary.txt');await tap('files.binary-preview-refused',brokenPreview,brief(()=>brokenPreview.disabled),'binary preview read pending',()=>!brokenPreview.disabled&&visibleText('Couldn’t preview fixture-binary.txt:'));
-   assert(!sheet('fixture-binary.txt'),'invalid text bytes must not open as text');
+   await tap('files.binary-preview-refused',control('Preview fixture-binary.txt'),brief(()=>opening('fixture-binary.txt')),'the viewer checks the selected file before showing text',()=>sheet('fixture-binary.txt')?.querySelector('[role=alert]')?.textContent.includes('Couldn’t preview fixture-binary.txt:'));
+   assert(!sheet('fixture-binary.txt').querySelector('pre')&&!control('Retry preview fixture-binary.txt')&&!!sheetAction('Download'),'binary content offers Download without text or read retry');
+   await closeSheet('files.binary-preview-close','fixture-binary.txt');
    const picture=control('Open picture fixture-picture.png');await until(()=>picture?.querySelector('img')?.complete&&picture.querySelector('img').naturalWidth>0,'real picture thumbnail decoded');
    await tap('files.picture-open',picture,()=>!!active('[role="region"][aria-label="Image: drag to pan, pinch or scroll to zoom"]'),'exact original picture viewer visible');
    const zoom=()=>active('output[aria-label="Zoom level"]'),z=zoom().textContent;await tap('files.picture-zoom-in',control('Zoom in'),()=>zoom()?.textContent!==z,'viewer zoom level changed');
