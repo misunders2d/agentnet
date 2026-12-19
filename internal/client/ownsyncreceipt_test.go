@@ -47,7 +47,9 @@ func (r ackRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
 		var ack protocol.AckRequest
 		json.Unmarshal(body, &ack)
 		r.log.mu.Lock()
-		r.log.state[strings.TrimSuffix(id, "/ack")] = append(r.log.state[strings.TrimSuffix(id, "/ack")], ack.State)
+		for _, receiptID := range append([]string{strings.TrimSuffix(id, "/ack")}, ack.Also...) {
+			r.log.state[receiptID] = append(r.log.state[receiptID], ack.State)
+		}
 		r.log.mu.Unlock()
 	}
 	return resp, err

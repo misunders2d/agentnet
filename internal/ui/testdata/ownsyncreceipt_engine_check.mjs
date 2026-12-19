@@ -3,7 +3,7 @@
 // did past the receipt's flush: a relay's re-delivery is receipted again,
 // never admitted or applied a second time (client store.seen).
 import assert from 'node:assert/strict';
-import {Engine,memoryStore} from '../static/engine.mjs';
+import {Engine,memoryStore,HubError} from '../static/engine.mjs';
 import * as wire from '../static/wire.mjs';
 let checks=0;const check=(x,m)=>{assert.ok(x,m);checks++;};
 const pubs=new Map(),chains=new Map(),profiles=new Map(),acks=[];
@@ -98,4 +98,35 @@ await a.syncInvitations();
 row=await receive(wire.SubInvitationSync);await again(row,p.invitationViewKey(a.fp,id));
 
 check(acks.every(x=>x.state==='delivered'),'no carrier was ever receipted as anything but delivered');
+// A receipt can be upgraded while the Hub commits the page. Only the
+// unchanged rows may disappear, and a legacy response covers just one ID.
+{
+ const e=new Engine({store:memoryStore(),base:'https://synthetic.invalid',fetch});
+ e.featureList=['ack-page1'];
+ const fill=async rows=>e.store.write(rows.map(v=>({s:'receipts',k:v.id,v})));
+ const rows=Array.from({length:201},()=>({id:wire.newID(),state:'quarantined'}));
+ await fill(rows);
+ let upgraded,held=true;
+ const posts=[];
+ e.call=async(method,path,body)=>{
+  const ids=[path.slice(13,45),...(body.also||[])];
+  posts.push({ids,path,body});
+  if(held)throw new HubError(503,'','busy');
+  if(!upgraded){upgraded=ids[1];await fill([{id:upgraded,state:'delivered'}]);}
+  return {processed:ids};
+ };
+ await e.flushReceipts();
+ check(posts.length===1&&posts[0].ids.length===100&&(await e.store.all('receipts')).length===201,'failed page kept intact');
+ held=false;await e.flushReceipts();
+ check(!(await e.store.all('receipts')).length&&posts.some(p=>p.body.state==='delivered'&&p.ids.includes(upgraded)),'the newer receipt survived the older page confirmation');
+ check(posts.every(p=>p.ids.length<=100&&new Set(p.ids).size===p.ids.length),'bounded receipt pages without duplicates');
+ const direct=rows.slice(0,3);await fill(direct);
+ const attempts=[];
+ e.call=async(method,path,body)=>{attempts.push({path,body});return {id:path.slice(13,45),state:body.state};};
+ await e.flushReceipts();
+ check(attempts.length===4&&attempts[0].body.also?.length===2&&direct.every(r=>attempts.some(a=>!a.body.also&&a.path.includes(r.id))),'an individual response cannot retire the remaining IDs');
+ attempts.length=0;await fill([{...rows[0],state:'delivered',attachments:'keep'},{...rows[1],state:'delivered'}]);
+ await e.flushReceipts();
+ check(attempts.length===2&&attempts.every(a=>!a.body.also)&&attempts.some(a=>a.path.endsWith('/ack?attachments=keep')),'attachment retention stays individual');
+}
 console.log('own sync receipt browser checks',checks);

@@ -358,6 +358,14 @@ func (h *Hub) handleAck(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "", err.Error())
 		return
 	}
+	if len(req.Also) != 0 {
+		if attachments != "" || len(req.Also) >= protocol.MaxAckPage {
+			writeError(w, http.StatusBadRequest, "", "invalid receipt page")
+			return
+		}
+		h.ackPage(w, caller, req.State, append([]string{r.PathValue("id")}, req.Also...))
+		return
+	}
 	state, sender, changed, err := h.store.setDisposition(r.PathValue("id"), caller, req.State, attachments)
 	if errors.Is(err, errRevoked) {
 		writeError(w, http.StatusForbidden, protocol.CodeRevoked, err.Error())

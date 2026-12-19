@@ -279,9 +279,21 @@ const (
 	StateExpired     = "expired"     // addressed to a session that ended before delivery
 )
 
+const (
+	FeatureAckPage = "ack-page1" // same-state receipts on the signed message ACK
+	MaxAckPage     = 100         // including the path ID
+)
+
 // AckRequest is the recipient's disposition of a pushed message.
 type AckRequest struct {
-	State string `json:"state"` // StateDelivered or StateQuarantined
+	State string   `json:"state"`          // StateDelivered or StateQuarantined
+	Also  []string `json:"also,omitempty"` // no attachment retention changes in a page
+}
+
+// AckPageResult confirms processing in request order. Missing custody is a
+// no-op, like an individual 404. It does not prove delivery of any message.
+type AckPageResult struct {
+	Processed []string `json:"processed"`
 }
 
 // AckAttachmentsQuery is a signed query parameter of a delivered ack

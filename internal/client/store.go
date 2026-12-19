@@ -1279,6 +1279,10 @@ func (s *store) markAcked(rs ...receipt) error {
 		return err
 	}
 	defer tx.Rollback()
+	var stmts txStmts
+	if len(rs) > 1 {
+		stmts = txStmts{}
+	}
 	for _, r := range rs {
 		switch r.table {
 		case "inbox", "history_receipts":
@@ -1292,7 +1296,7 @@ func (s *store) markAcked(rs ...receipt) error {
 		default:
 			return errors.New("unknown receipt source")
 		}
-		if _, err := tx.Exec(`UPDATE `+r.table+` SET acked = 1 WHERE id = ? AND receipt_gen = ?`, r.id, r.generation); err != nil {
+		if _, err := stmts.exec(tx, `UPDATE `+r.table+` SET acked = 1 WHERE id = ? AND receipt_gen = ?`, r.id, r.generation); err != nil {
 			return err
 		}
 	}

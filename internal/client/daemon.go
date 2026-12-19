@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -691,12 +692,9 @@ func (a *Agent) admissionFailed(ctx context.Context, env envelope.Envelope, err 
 
 // Receipts go in pages, as TDLib acknowledges up to 100 ids at a time
 // (mtproto/SessionConnection.cpp MAX_UNACKED_PACKETS): each page is sent,
-// then marked acknowledged in one transaction. Until the Hub takes a page in
-// one request, ackPage sends receiptLanes per-message acks at once.
-const (
-	receiptPage  = 100
-	receiptLanes = 8
-)
+// then marked acknowledged in one transaction. Old Hubs and attachment
+// instructions still use up to receiptLanes individual requests at once.
+const receiptLanes = 8
 
 // flushReceipts sends every stored disposition the Hub has not acknowledged.
 func (a *Agent) flushReceipts(ctx context.Context) error {
@@ -711,7 +709,10 @@ func (a *Agent) flushReceipts(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for page := range slices.Chunk(pending, receiptPage) {
+	if len(pending) > protocol.MaxAckPage {
+		ctx = withRoundTrips(ctx) // reuse the capability lookup even without a stream
+	}
+	for page := range slices.Chunk(pending, protocol.MaxAckPage) {
 		acked, err := a.ackPage(ctx, page)
 		if e := a.store.markAcked(acked...); err == nil {
 			err = e
@@ -723,9 +724,32 @@ func (a *Agent) flushReceipts(ctx context.Context) error {
 	return nil
 }
 
-// ackPage tells the Hub one page of dispositions and returns those it took.
-// It is the one place a page-at-once Hub route would replace.
+// One signed request covers an ordinary page. Never infer acceptance of
+// the other IDs from the first one's status, even across a Hub downgrade.
 func (a *Agent) ackPage(ctx context.Context, page []receipt) ([]receipt, error) {
+	if len(page) > 1 && !slices.ContainsFunc(page, func(r receipt) bool { return r.attachments != "" || r.state != page[0].state }) {
+		if features, _ := a.relayFeatures(ctx); slices.Contains(features, protocol.FeatureAckPage) {
+			ids := make([]string, len(page))
+			for i, r := range page {
+				ids[i] = r.id
+			}
+			req := protocol.AckRequest{State: page[0].state, Also: ids[1:]}
+			var result protocol.AckPageResult
+			err := a.hub.do(ctx, "POST", "/v1/messages/"+url.PathEscape(ids[0])+"/ack", req, &result)
+			if err == nil && slices.Equal(result.Processed, ids) {
+				return page, nil
+			}
+			var he *HubError
+			if err != nil && !(errors.As(err, &he) && (he.Status == http.StatusBadRequest || he.Status == http.StatusNotFound)) {
+				return nil, err
+			}
+			// The endpoint may have reverted to handling just one ID.
+		}
+	}
+	return a.ackIndividually(ctx, page)
+}
+
+func (a *Agent) ackIndividually(ctx context.Context, page []receipt) ([]receipt, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var (

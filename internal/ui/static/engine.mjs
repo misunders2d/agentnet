@@ -96,7 +96,7 @@ const clockOff = e => e instanceof HubError && (e.reason === "clock_ahead" || e.
 // (MEL-546). Bound parallel receipts and coalesce view updates. Fix the
 // refresh deadline when work first arrives so continuous catch-up cannot
 // postpone the view of a committed turn.
-const receiptWidth = 8;
+const receiptWidth = 8, receiptPage = 100; // protocol.MaxAckPage
 const arrivalRefresh = 250;
 // A received envelope whose admission fails unexpectedly (neither a hold
 // nor an unreachable server) is set aside under receive-error/ beside its
@@ -9539,11 +9539,28 @@ export class Engine {
     this.carrierReceiptRepairDone=done;return !done;
   }
 
+  // Batch only ordinary same-state receipts. A bare success for the first
+  // ID never covers the rest, including if the Hub has just downgraded.
+  async ackReceiptPage(rows) {
+    if (rows.length < 2 || !this.featureList?.includes("ack-page1") ||
+        rows.some(r => r.attachments || r.state !== rows[0].state)) return false;
+    const ids = rows.map(r => r.id);
+    try {
+      const result = await this.call("POST", "/v1/messages/" + ids[0] + "/ack", {state: rows[0].state, also: ids.slice(1)});
+      return Array.isArray(result?.processed) && result.processed.length === ids.length &&
+        result.processed.every((id, i) => id === ids[i]);
+    } catch (e) {
+      if (e instanceof HubError && (e.status === 400 || e.status === 404)) return false;
+      throw e;
+    }
+  }
+
   async receiptPasses() {
     while (this.receiptsAgain) {
       this.receiptsAgain = false;
       if(await this.repairCarrierReceiptsPage())this.receiptsAgain=true;
-      const rows = await this.store.all("receipts"), sent = [];
+      const rows = await this.store.after("receipts", "", receiptPage), sent = [];
+      if (rows.length === receiptPage) this.receiptsAgain = true;
       let next = 0, kept = false;
       const send = async () => {
         while (!kept && next < rows.length) {
@@ -9557,7 +9574,11 @@ export class Engine {
           sent.push(r);
         }
       };
-      await Promise.all(Array.from({ length: Math.min(receiptWidth, rows.length) }, send));
+      let batched;
+      try { batched = await this.ackReceiptPage(rows); }
+      catch { return; } // all kept for retry
+      if (batched) sent.push(...rows);
+      else await Promise.all(Array.from({ length: Math.min(receiptWidth, rows.length) }, send));
       if (sent.length) {
         try {
           await this.store.write(sent.map((r) => ({ s: "receipts", k: r.id, v: undefined })), sent.map((r) => ({ s: "receipts", k: r.id, v: r })));
