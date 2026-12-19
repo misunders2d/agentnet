@@ -827,20 +827,23 @@ func (s *store) setUploadStored(blobID string) error {
 
 // releaseUploads forgets a message's uploads once the Hub holds the message.
 func (s *store) releaseUploads(messageID string) error {
-	_, err := s.db.Exec(`DELETE FROM uploads WHERE message_id = ?`, messageID)
+	_, err := s.db.Exec(deleteUploads, messageID)
 	return err
 }
+
+const deleteUploads = `DELETE FROM uploads WHERE message_id = ?`
+
+const updateOutboxState = `UPDATE outbox SET state = ?1, error = nullif(?2, ''), path = coalesce(nullif(?3, ''), path)
+		WHERE id = ?4 AND NOT (state = 'not_delivered' AND ?1 IN ('queued','waiting','failed'))
+		AND NOT (state IN ('delivered','expired') AND ?1 <> state)
+		AND NOT (state='quarantined' AND ?1 NOT IN ('quarantined','delivered'))`
 
 // setOutboxState records what became of a sent message. An output held back
 // here (not_delivered) never goes back to be sent (queued, waiting) or
 // failed; that it was handed over after all (a hand-over already under way)
 // is recorded as reported.
 func (s *store) setOutboxState(id, state, errText, path string) error {
-	_, err := s.db.execHot(`UPDATE outbox SET state = ?, error = nullif(?, ''), path = coalesce(nullif(?, ''), path)
-		WHERE id = ? AND NOT (state = ? AND ? IN (?, ?, ?))
-		AND NOT (state IN ('delivered','expired') AND ? <> state)
-		AND NOT (state='quarantined' AND ? NOT IN ('quarantined','delivered'))`,
-		state, errText, path, id, stateNotDelivered, state, stateQueued, stateConvWaiting, stateFailed, state, state)
+	_, err := s.db.execHot(updateOutboxState, state, errText, path, id)
 	return s.done(err)
 }
 

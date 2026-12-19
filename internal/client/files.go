@@ -355,13 +355,38 @@ func localOnlyCopy(c outCopy) bool {
 	return c.state == protocol.StateDelivered && c.in.To == c.in.From
 }
 
-func (a *Agent) releaseSpool(env envelope.Envelope) {
+func (a *Agent) removeSpoolFiles(env envelope.Envelope) {
 	for _, b := range env.Blobs {
 		os.Remove(a.spoolPath(b.ID))
 	}
+}
+
+func (a *Agent) releaseSpool(env envelope.Envelope) {
+	a.removeSpoolFiles(env)
 	if err := a.store.releaseUploads(env.ID); err != nil {
 		a.Logf("uploads: %v", err)
 	}
+}
+
+// Keep upload retirement and the receipt in one FULL commit. Cleanup is
+// best effort: a cleanup failure must not discard a valid handover.
+func (a *Agent) recordFileHandover(id, state, path string) error {
+	db := a.store.db
+	update := db.hot(updateOutboxState)
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(deleteUploads, id); err != nil {
+		tx.Rollback()
+		a.Logf("uploads: %v", err)
+		return a.store.setOutboxState(id, state, "", path)
+	}
+	if _, err = execHot(tx, update, updateOutboxState, state, "", path, id); err != nil {
+		return err
+	}
+	return a.store.done(tx.Commit())
 }
 
 // ErrExists means a download target already exists and overwrite was not asked for.

@@ -965,12 +965,18 @@ func (a *Agent) spoolLockPath() string { return filepath.Join(a.home, "spool.loc
 // handedOver records who now holds the message, then frees the spool: the
 // receipt is persisted before the sender's own copy of the files goes.
 func (a *Agent) handedOver(env envelope.Envelope, state, path string) (SendResult, error) {
-	if err := a.store.setOutboxState(env.ID, state, "", path); err != nil {
+	var err error
+	if len(env.Blobs) == 0 {
+		err = a.store.setOutboxState(env.ID, state, "", path)
+	} else {
+		err = a.recordFileHandover(env.ID, state, path)
+	}
+	if err != nil {
 		return SendResult{}, err
 	}
 	a.sendRetry.succeeded()
 	if len(env.Blobs) != 0 {
-		a.releaseSpool(env)
+		a.removeSpoolFiles(env)
 	}
 	return SendResult{ID: env.ID, State: state, Path: path}, nil
 }
