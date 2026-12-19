@@ -420,30 +420,33 @@ var errOrganizationGrantProof = errors.New("organization waits for its inviter's
 // human signer can publish an ordinary signed share; no private invite is sent.
 // This is a negative selector, never authority. Counted share rows suppress
 // already disclosed refs; only a missing exact ref reaches full verification.
-// Conversation indexes bound the move scan once per authored conversation,
-// rather than once per participation, and no body is decoded in Go on no-op wakes.
-const organizationGrantCandidatesSQL = `WITH invitations AS MATERIALIZED (
- SELECT conv,pid,hash,event FROM participation_events WHERE type='invite' AND author=?
- AND json_extract(event,'$.author.address')=? AND json_type(event,'$.group')='object'
- AND json_array_length(json_extract(event,'$.grant'))>0
+// Find undisclosed refs before looking for retained moves. Fully disclosed
+// conversations skip history entirely, and other conversations scan once.
+const organizationGrantCandidatesSQL = `WITH outstanding AS MATERIALIZED (
+ SELECT i.conv,i.pid,json_extract(grant.value,'$.lid') AS lid,
+ json_extract(grant.value,'$.fingerprint') AS fingerprint
+ FROM participation_events i JOIN json_each(i.event,'$.grant') grant
+ WHERE i.type='invite' AND i.author=?
+ AND json_extract(i.event,'$.author.address')=? AND json_type(i.event,'$.group')='object'
+ AND json_array_length(json_extract(i.event,'$.grant'))>0
+ AND NOT EXISTS (
+  SELECT 1 FROM participation_events s JOIN room_membership_events counted ON counted.hash=s.hash
+  JOIN json_each(s.event,'$.grant') disclosed
+  WHERE s.conv=i.conv AND s.pid=i.pid AND s.type='share' AND s.prev=i.hash
+  AND json_extract(disclosed.value,'$.lid')=json_extract(grant.value,'$.lid')
+  AND json_extract(disclosed.value,'$.fingerprint')=json_extract(grant.value,'$.fingerprint')
+ )
 ), moves AS MATERIALIZED (
- SELECT m.conv,m.pid,m.topic_event FROM (SELECT DISTINCT conv FROM invitations) c
+ SELECT m.conv,m.pid,m.topic_event FROM (SELECT DISTINCT conv FROM outstanding) c
  JOIN inbox m ON m.conv=c.conv WHERE m.origin='agent:organization' AND m.topic_event IS NOT NULL
  UNION
- SELECT m.conv,m.pid,m.topic_event FROM (SELECT DISTINCT conv FROM invitations) c
+ SELECT m.conv,m.pid,m.topic_event FROM (SELECT DISTINCT conv FROM outstanding) c
  JOIN outbox m ON m.conv=c.conv WHERE m.origin='agent:organization' AND m.topic_event IS NOT NULL
 )
-SELECT DISTINCT i.conv,i.pid FROM moves m JOIN invitations i ON i.conv=m.conv AND i.pid=m.pid
-JOIN json_each(m.topic_event,'$.moves') move JOIN json_each(i.event,'$.grant') grant
- ON json_extract(move.value,'$.lid')=json_extract(grant.value,'$.lid')
- AND json_extract(move.value,'$.author')=json_extract(grant.value,'$.fingerprint')
-WHERE NOT EXISTS (
- SELECT 1 FROM participation_events s JOIN room_membership_events counted ON counted.hash=s.hash
- JOIN json_each(s.event,'$.grant') disclosed
- WHERE s.conv=i.conv AND s.pid=i.pid AND s.type='share' AND s.prev=i.hash
- AND json_extract(disclosed.value,'$.lid')=json_extract(grant.value,'$.lid')
- AND json_extract(disclosed.value,'$.fingerprint')=json_extract(grant.value,'$.fingerprint')
-)`
+SELECT DISTINCT i.conv,i.pid FROM moves m JOIN outstanding i ON i.conv=m.conv AND i.pid=m.pid
+JOIN json_each(m.topic_event,'$.moves') move
+ ON json_extract(move.value,'$.lid')=i.lid
+ AND json_extract(move.value,'$.author')=i.fingerprint`
 
 func (a *Agent) discloseOrganizationGrants(ctx context.Context) int {
 	rows, err := a.store.db.Query(organizationGrantCandidatesSQL, a.Self().Fingerprint(), a.Address)
