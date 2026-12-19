@@ -90,6 +90,30 @@ type historyTransientLimitErr struct{}
 func (historyTransientLimitErr) Error() string { return ErrGroupContextPending.Error() }
 func (historyTransientLimitErr) Unwrap() error { return ErrGroupContextPending }
 
+// Check for source rows once, without the spool lock or the writer. An
+// unrelated outbox write invalidates the clean-pass cache but cannot create
+// a reminder, a read mark, etc. Legacy rows are sources too. Topic marks
+// always run because they record a one-time seed even on an empty store.
+type upkeepSources struct {
+	roots, reads, invitations, titles, locations, reminders, blocks, placements, models bool
+}
+
+func (s *store) upkeepSources() (upkeepSources, error) {
+	var u upkeepSources
+	err := s.db.QueryRow(`SELECT
+ EXISTS(SELECT 1 FROM conversations),
+ EXISTS(SELECT 1 FROM read_marks) OR EXISTS(SELECT 1 FROM attention_marks),
+ EXISTS(SELECT 1 FROM group_invitations) OR EXISTS(SELECT 1 FROM own_invitation_views),
+ EXISTS(SELECT 1 FROM topic_titles) OR EXISTS(SELECT 1 FROM topic_state),
+ EXISTS(SELECT 1 FROM topic_locations),
+ EXISTS(SELECT 1 FROM reminder_marks) OR EXISTS(SELECT 1 FROM reminders),
+ EXISTS(SELECT 1 FROM person_blocks),
+ EXISTS(SELECT 1 FROM direct_topic_placements),
+ EXISTS(SELECT 1 FROM agent_models)`).Scan(&u.roots, &u.reads, &u.invitations, &u.titles,
+		&u.locations, &u.reminders, &u.blocks, &u.placements, &u.models)
+	return u, err
+}
+
 // runHistoryUpkeep runs historyTurn's pure-store upkeep syncs, skipping them
 // when a prior pass completed cleanly (more=false, err=nil) and neither
 // total_changes() nor PRAGMA data_version moved since (MEL-928).
@@ -102,23 +126,28 @@ func (a *Agent) runHistoryUpkeep() bool {
 	if skip {
 		return false
 	}
+	sources, probeErr := a.store.upkeepSources()
 	steps := []struct {
-		label string
-		fn    func() (bool, error)
+		present bool
+		label   string
+		fn      func() (bool, error)
 	}{
-		{"copying conversation roots", a.syncRoots},
-		{"copying read state", a.syncReadMarks},
-		{"copying invitation views", a.syncInvitations},
-		{"copying topic titles", a.syncTopicTitles},
-		{"copying topic locations", a.syncTopicLocations},
-		{"copying topic marks", a.syncTopicMarks},
-		{"copying reminders", a.syncReminders},
-		{"copying blocks", a.syncBlocks},
-		{"copying direct topic placements", a.syncDirectTopics},
-		{"copying model reports", a.syncModelReports},
+		{sources.roots, "copying conversation roots", a.syncRoots},
+		{sources.reads, "copying read state", a.syncReadMarks},
+		{sources.invitations, "copying invitation views", a.syncInvitations},
+		{sources.titles, "copying topic titles", a.syncTopicTitles},
+		{sources.locations, "copying topic locations", a.syncTopicLocations},
+		{true, "copying topic marks", a.syncTopicMarks},
+		{sources.reminders, "copying reminders", a.syncReminders},
+		{sources.blocks, "copying blocks", a.syncBlocks},
+		{sources.placements, "copying direct topic placements", a.syncDirectTopics},
+		{sources.models, "copying model reports", a.syncModelReports},
 	}
 	anyMore, anyErr := false, false
 	for _, s := range steps {
+		if probeErr == nil && !s.present {
+			continue
+		}
 		more, err := s.fn()
 		if err != nil {
 			a.Logf("%s: %v", s.label, err)

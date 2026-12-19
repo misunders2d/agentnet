@@ -437,3 +437,51 @@ func TestDirectHistoryUpkeepRetriesWhenReaderBecomesCapable(t *testing.T) {
 		t.Fatal("runDirectHistoryUpkeep skipped newly capable reader on unchanged store")
 	}
 }
+
+// A missing input can skip its sweep only when neither a current register nor
+// its legacy source is present. A write between passes must be visible.
+func TestHistoryUpkeepInputs(t *testing.T) {
+	s, err := openStore(filepath.Join(t.TempDir(), "agent.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	check := func(table string, want upkeepSources) {
+		t.Helper()
+		if got, err := s.upkeepSources(); err != nil || got != want {
+			t.Fatalf("sources after %s: %+v, want %+v, err %v", table, got, want, err)
+		}
+	}
+	check("open", upkeepSources{})
+	for _, tc := range []struct {
+		table, values string
+		want          upkeepSources
+	}{
+		{"conversations", "('c','{}','dm','peer',1)", upkeepSources{roots: true}},
+		{"read_marks", "('me','c','fp','id')", upkeepSources{reads: true}},
+		{"attention_marks", "('me','c','fp','id','read',1,'writer')", upkeepSources{reads: true}},
+		{"own_invitation_views", "('i','self','fp',1,'{}')", upkeepSources{invitations: true}},
+		{"group_invitations", "('i','out','c','p','a','f','{}','pending',NULL)", upkeepSources{invitations: true}},
+		{"topic_titles", "('me','c','t','title',1,'writer')", upkeepSources{titles: true}},
+		{"topic_state", "('peer','t','title',NULL,NULL,NULL,1)", upkeepSources{titles: true}},
+		{"topic_locations", "('me','c','t','{}')", upkeepSources{locations: true}},
+		{"reminder_marks", "('me','c','fp','id',1,'pending',1,'writer')", upkeepSources{reminders: true}},
+		{"reminders", "(message,due_at,state,rev,created_at,updated_at) VALUES ('id',1,'pending',1,1,1)", upkeepSources{reminders: true}},
+		{"person_blocks", "('me','p',1,1,'writer')", upkeepSources{blocks: true}},
+		{"direct_topic_placements", "('me','peer','id','author','t',1,'writer',0,'','','')", upkeepSources{placements: true}},
+		{"agent_models", "('key','id','{}',1)", upkeepSources{models: true}},
+	} {
+		values := tc.values
+		if tc.table != "reminders" {
+			values = "VALUES " + values
+		}
+		if _, err := s.db.Exec("INSERT INTO " + tc.table + " " + values); err != nil {
+			t.Fatalf("%s: %v", tc.table, err)
+		}
+		check(tc.table, tc.want)
+		if _, err := s.db.Exec("DELETE FROM " + tc.table); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("remove", upkeepSources{})
+}
