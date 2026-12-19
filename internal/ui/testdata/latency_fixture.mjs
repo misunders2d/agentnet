@@ -333,8 +333,9 @@ try {
   // Native <details>/<summary> (Message.actions.tsx:392-394): summary activation toggles its parent details' open state (HTML spec).
   'agentnet:internal/ui/web/src/features/Message.actions.tsx#DetailsSheet/summary/#1':{primitive:'details/summary',kind:'toggle'},
   // RadioRoot.mjs:108-131,148-174,198-220 renders a span and its adjacent hidden input.
-  // The span forwards activation to that input; RadioGroup.mjs:75-80 calls DefaultAgentChoice's onValueChange.
+  // The span forwards activation to that input. RadioGroup.mjs calls the group's onValueChange.
   'agentnet:internal/ui/web/src/features/DefaultAgent.tsx#Choice/Radio.Root/#1':{primitive:'Radio.Root',kind:'select'},
+  'agentnet:internal/ui/web/src/features/Settings.appearance.tsx#pick/Radio.Root/#1':{primitive:'Radio.Root',kind:'select'},
   // CollapsibleTrigger.mjs:44-52 calls useCollapsibleRoot.mjs:32-39 and exposes the open panel id only
   // while expanded. Root/panel data-open and data-closed, and trigger data-panel-open, come from
   // collapsibleOpenStateMapping.mjs. CollapsiblePanel.mjs:107-109 may unmount the closed panel.
@@ -342,7 +343,7 @@ try {
  };
  const radioState=(el,input,group)=>{
   if(!group||!el.isConnected||!el.matches('span[role="radio"]')||el.closest('[role="radiogroup"]')!==group||
-     !el.parentElement.matches('label')||el.nextElementSibling!==input||!input?.matches('input[type="radio"][aria-hidden="true"]'))return null;
+     el.closest('label')?.control!==input||el.nextElementSibling!==input||!input?.matches('input[type="radio"][aria-hidden="true"]'))return null;
   const checked=input.checked;
   return el.getAttribute('aria-checked')===String(checked)&&el.hasAttribute('data-checked')===checked&&
    el.hasAttribute('data-unchecked')!==checked?(checked?'checked':'unchecked'):null;
@@ -929,6 +930,16 @@ try {
      target.el.addEventListener('click',()=>target.mark(true));
      return{el:target.el,expected:()=>target.el.getAttribute('aria-checked')==='true'};
     },'fail',missing);
+    await prun('prim-radio-wrong-label',c=>{
+     const target=radio(c,'prim-radio-wrong-label'),other=radio(c,'prim-radio-other-label');
+     const otherInput=other.el.nextElementSibling;
+     otherInput.id='prim-radio-foreign-input';
+     target.el.addEventListener('click',()=>{
+      target.el.closest('label').htmlFor=otherInput.id;
+      target.select();
+     });
+     return{el:target.el,expected:()=>target.el.getAttribute('aria-checked')==='true'};
+    },'fail',missing);
     await prun('prim-radio-synthetic',c=>{
      const target=radio(c,'prim-radio-synthetic');
      target.el.addEventListener('pointerdown',e=>{if(!e.isTrusted)target.select();});
@@ -1269,7 +1280,14 @@ try {
    for(const name of ['Share when I’m typing','Show when people are typing']){const toggle=scope().querySelector('[role="switch"][aria-label="'+name+'"]');if(toggle){await until(()=>!toggle.disabled,'typing setting loaded');const before=toggle.getAttribute('aria-checked');toggle.scrollIntoView({block:'center'});await frame();await measure('settings.typing.'+name,()=>toggle.click(),()=>toggle.getAttribute('aria-checked')!==before,'switch checked value changes',()=>visibleText('Saved on this device.'));}}
   }
   if(name==='Appearance'){
-   for(const choice of ['dark','light','system']){const radio=scope().querySelector('[role="radio"][value="'+choice+'"],input[type="radio"][value="'+choice+'"]');if(radio)await measure('appearance.'+choice,()=>radio.click(),()=>radio.getAttribute('aria-checked')==='true'||radio.checked,'selected '+choice+' radio is checked');}
+   for(const choice of ['dark','light','system']){
+    const input=scope().querySelector('[aria-labelledby="appearance-theme"][role="radiogroup"] input[type="radio"][value="'+choice+'"]');
+    const radio=input?.previousElementSibling;
+    assert(radio?.matches('[role="radio"]')&&radio.closest('label')?.control===input,'missing theme radio '+choice);
+    const dark=choice==='dark'||choice==='system'&&matchMedia('(prefers-color-scheme: dark)').matches;
+    radio.scrollIntoView({block:'nearest'});await frame();
+    await measure('appearance.'+choice,()=>radio.click(),()=>radio.getAttribute('aria-checked')==='true'&&input.checked&&root.dataset.theme===(dark?'dark':'light'),'selected '+choice+' radio is checked and its palette is applied');
+   }
   }
   if(name==='Storage'){
    await until(()=>visibleText('Storage couldn’t be read just now.'),'safe storage error');

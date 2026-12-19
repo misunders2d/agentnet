@@ -80,6 +80,7 @@ const PRIMITIVE_BINDINGS={
  'agentnet:internal/ui/web/src/features/Message.tsx#needsHumanDetail/summary/#2':['details/summary','toggle'],
  'agentnet:internal/ui/web/src/features/Message.actions.tsx#Toolbar/Menu.Trigger/#1':['Menu.Trigger','open'],'agentnet:internal/ui/web/src/features/Message.actions.tsx#Toolbar/button/#1':['Popover.Trigger','open'],'agentnet:internal/ui/web/src/ui/Sheet.tsx#Sheet/Dialog.Close/#1':['Dialog.Close','close'],'agentnet:internal/ui/web/src/features/Message.actions.tsx#Confirm/Button/#1':['Dialog.Close','close'],'agentnet:internal/ui/web/src/features/Message.reactions.tsx#AddReaction/button/#1':['Popover.Trigger','open'],'agentnet:internal/ui/web/src/features/Message.actions.tsx#DetailsSheet/summary/#1':['details/summary','toggle'],
  'agentnet:internal/ui/web/src/features/DefaultAgent.tsx#Choice/Radio.Root/#1':['Radio.Root','select'],
+ 'agentnet:internal/ui/web/src/features/Settings.appearance.tsx#pick/Radio.Root/#1':['Radio.Root','select'],
  'agentnet:internal/ui/web/src/ui/Details.tsx#Details/Collapsible.Trigger/#1':['Collapsible.Trigger','disclose']};
 const transitionOK=(x,kind)=>{
  if(kind==='select')return x.primitive_from==='unchecked'&&x.primitive_at_input==='unchecked'&&x.primitive_to==='checked';
