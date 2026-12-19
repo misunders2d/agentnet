@@ -65,13 +65,13 @@ func (a *Agent) OlderHistory(conv string) (OlderHistory, error) {
 	if conv == "" {
 		return OlderHistory{}, nil
 	}
-	var pending, requested int
+	var pending, requested bool
 	var failure, gone sql.NullString
 	err := a.store.db.QueryRow(`SELECT
- (SELECT count(*) FROM history_archive_jobs j WHERE conv=? AND done=0 AND NOT `+historyPageDeleted+`),
- (SELECT count(*) FROM history_archive_jobs j WHERE conv=? AND done=0 AND requested=1 AND NOT `+historyPageDeleted+`),
- (SELECT error FROM history_archive_jobs j WHERE conv=? AND done=0 AND requested=1 AND error<>'' AND NOT `+historyPageDeleted+` LIMIT 1),
- (SELECT error FROM history_archive_jobs WHERE conv=? AND done=1 AND error LIKE ? LIMIT 1)`,
+ EXISTS(SELECT 1 FROM history_archive_jobs j WHERE conv<>'' AND conv=? AND done=0 AND NOT `+historyPageDeleted+`),
+ EXISTS(SELECT 1 FROM history_archive_jobs j WHERE conv<>'' AND conv=? AND done=0 AND requested=1 AND NOT `+historyPageDeleted+`),
+ (SELECT error FROM history_archive_jobs j WHERE conv<>'' AND conv=? AND done=0 AND requested=1 AND error<>'' AND NOT `+historyPageDeleted+` LIMIT 1),
+ (SELECT error FROM history_archive_jobs WHERE conv<>'' AND conv=? AND done=1 AND error LIKE ? LIMIT 1)`,
 		conv, conv, conv, conv, historyPageGone+"%").Scan(&pending, &requested, &failure, &gone)
 	if err != nil {
 		return OlderHistory{}, err
@@ -79,9 +79,9 @@ func (a *Agent) OlderHistory(conv string) (OlderHistory, error) {
 	switch {
 	case failure.Valid:
 		return OlderHistory{State: OlderHistoryFailed, Error: failure.String}, nil
-	case requested > 0:
+	case requested:
 		return OlderHistory{State: OlderHistoryLoading}, nil
-	case pending > 0:
+	case pending:
 		return OlderHistory{State: OlderHistoryAvailable}, nil
 	case gone.Valid:
 		return OlderHistory{State: OlderHistoryUnavailable, Error: strings.TrimPrefix(gone.String, historyPageGone)}, nil
@@ -102,12 +102,12 @@ func (a *Agent) RequestOlderHistory(conv string) (OlderHistory, error) {
 		return OlderHistory{}, err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE history_archive_jobs SET error='' WHERE conv=? AND done=0 AND requested=1`, conv)
+	res, err := tx.Exec(`UPDATE history_archive_jobs SET error='' WHERE conv<>'' AND conv=? AND done=0 AND requested=1`, conv)
 	if err != nil {
 		return OlderHistory{}, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		if _, err = tx.Exec(`UPDATE history_archive_jobs SET requested=1,error='' WHERE id=(SELECT id FROM history_archive_jobs j WHERE conv=? AND done=0 AND NOT `+historyPageDeleted+` ORDER BY last_ts DESC,rowid LIMIT 1)`, conv); err != nil {
+		if _, err = tx.Exec(`UPDATE history_archive_jobs SET requested=1,error='' WHERE id=(SELECT id FROM history_archive_jobs j WHERE conv<>'' AND conv=? AND done=0 AND NOT `+historyPageDeleted+` ORDER BY last_ts DESC,rowid LIMIT 1)`, conv); err != nil {
 			return OlderHistory{}, err
 		}
 	}

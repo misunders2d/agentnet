@@ -1,6 +1,7 @@
 package client
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -76,5 +77,95 @@ func TestHistoryArchivePendingJobsIndexedAfterCompletedHistory(t *testing.T) {
 	var completed int
 	if err = db.QueryRow(`SELECT count(*) FROM history_archive_jobs WHERE done=1`).Scan(&completed); err != nil || completed != 10001 {
 		t.Fatalf("wake reset changed completed jobs: %d %v", completed, err)
+	}
+}
+
+// Every delivered receipt checks for archived files, including ordinary
+// messages. The lookup must start with that one manifest, and a text page
+// must never visit the writer once per child to delete nonexistent uploads.
+func TestArchiveReceiptOnlyReleasesItsFiles(t *testing.T) {
+	home := t.TempDir()
+	s, err := openStore(filepath.Join(home, "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	a := &Agent{store: s, home: home, Logf: t.Logf}
+	if err := os.Mkdir(filepath.Join(home, "spool"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"file", "other"} {
+		if err := os.WriteFile(a.spoolPath(name), []byte("encrypted"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`
+INSERT INTO outbox(id,recipient,body,envelope,state,created_at) VALUES
+ ('text','peer/x','','{"id":"text"}','archive_accepted',1),
+ ('file','peer/x','','{"id":"file","blobs":[{"id":"file"}]}','archive_accepted',1),
+ ('other','peer/x','','{"id":"other","blobs":[{"id":"other"}]}','archive_accepted',1);
+INSERT INTO history_archive_entries(child,manifest) VALUES ('text','page'),('file','page'),('other','other-page');
+INSERT INTO uploads(blob_id,message_id,state) VALUES ('file','file','stored'),('other','other','stored')`); err != nil {
+		t.Fatal(err)
+	}
+	var query string
+	var deletes int
+	trace := func(q string) {
+		if strings.Contains(q, "history_archive_entries") {
+			query = q
+		}
+		if strings.HasPrefix(q, "DELETE FROM uploads") {
+			deletes++
+		}
+	}
+	s.db.trace.Store(&trace)
+	if err := a.releaseAcceptedArchiveSpool("page"); err != nil {
+		t.Fatal(err)
+	}
+	s.db.trace.Store(nil)
+	if deletes != 1 {
+		t.Errorf("one file to release, got %d upload deletes", deletes)
+	}
+	if _, err := os.Stat(a.spoolPath("file")); !os.IsNotExist(err) {
+		t.Errorf("accepted file still spooled: %v", err)
+	}
+	if _, err := os.Stat(a.spoolPath("other")); err != nil {
+		t.Fatal(err)
+	}
+	var remaining string
+	if err := s.db.QueryRow("SELECT group_concat(message_id) FROM uploads").Scan(&remaining); err != nil || remaining != "other" {
+		t.Fatalf("remaining uploads %q, %v", remaining, err)
+	}
+	plan := queryPlan(t, s.db.reads, recordedQuery{query, []any{"page", archiveAccepted, 100}})
+	if !strings.Contains(plan, "history_archive_manifest (manifest=?)") || strings.Contains(plan, "outbox_pending_exact (state=?)") {
+		t.Errorf("receipt searches unrelated history:\n%s", plan)
+	}
+}
+
+func TestHistoryPageLookupsUseChatIndex(t *testing.T) {
+	s, err := openStore(filepath.Join(t.TempDir(), "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	a := &Agent{store: s}
+	var state string
+	trace := func(q string) { state = q }
+	s.db.trace.Store(&trace)
+	if _, err := a.OlderHistory("chat"); err != nil {
+		t.Fatal(err)
+	}
+	s.db.trace.Store(nil)
+	for _, check := range []struct {
+		sql   string
+		args  []any
+		seeks int
+	}{
+		{state, []any{"chat", "chat", "chat", "chat", historyPageGone + "%"}, 4},
+		{archivePagesReady, []any{200}, 2},
+	} {
+		if plan := queryPlan(t, s.db.reads, recordedQuery{check.sql, check.args}); strings.Count(plan, "history_archive_jobs_conv (conv=? AND done=?") < check.seeks {
+			t.Errorf("history looks outside the selected chat:\n%s", plan)
+		}
 	}
 }

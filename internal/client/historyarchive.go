@@ -64,7 +64,12 @@ func stageArchiveCopies(copies []outCopy) {
 }
 
 func (a *Agent) releaseAcceptedArchiveSpool(manifest string) error {
-	rows, err := a.store.db.Query(`SELECT o.envelope FROM history_archive_entries e JOIN outbox o ON o.id=e.child WHERE e.manifest=? AND o.state=? LIMIT ?`, manifest, archiveAccepted, protocol.MaxHistoryArchiveEntries)
+	// Even an ordinary receipt comes here. Start at its manifest, never
+	// at every accepted copy. A text page has no spool or upload rows.
+	rows, err := a.store.db.Query(`SELECT o.envelope FROM history_archive_entries e
+		CROSS JOIN outbox o ON o.id=e.child
+		WHERE e.manifest=? AND o.state=? AND json_array_length(o.envelope,'$.blobs')>0 LIMIT ?`,
+		manifest, archiveAccepted, protocol.MaxHistoryArchiveEntries)
 	if err != nil {
 		return err
 	}
@@ -782,12 +787,15 @@ func (a *Agent) admitHistoryArchive(ctx context.Context, env envelope.Envelope, 
 // reader scrolls there: the Hub keeps them past delivery for this device
 // (pageAttachments), so nothing older is fetched ahead of a request.
 const archivePagesReady = `SELECT id,envelope,source_fp,retained,pos,conv FROM history_archive_jobs j WHERE done=0 AND error='' AND (conv='' OR NOT ` + historyPageDeleted + ` AND (requested=1 OR pos>0 OR
- ` + historyPageShown + ` < ?1)) ORDER BY requested DESC,pos>0 OR conv='' AND retained=1 DESC,conv<>'',EXISTS(SELECT 1 FROM history_archive_jobs p WHERE p.conv=j.conv AND p.done=1),last_ts DESC,rowid LIMIT 1`
+ ` + historyPageShown + ` < ?1)) ORDER BY requested DESC,pos>0 OR conv='' AND retained=1 DESC,conv<>'',EXISTS(SELECT 1 FROM history_archive_jobs p WHERE p.conv<>'' AND p.conv=j.conv AND p.done=1),last_ts DESC,rowid LIMIT 1`
 
 // historyPageShown: rows of j's chat already imported from pages at or above
 // j's newest second. A finished page's pos is its row count; one that ended
 // unavailable, or whose count is unknown (pos 0), counts as ?1: full.
-const historyPageShown = `(SELECT coalesce(sum(CASE WHEN p.pos=0 OR p.error LIKE '` + historyPageGone + `%' THEN ?1 ELSE p.pos END),0) FROM history_archive_jobs p WHERE p.conv=j.conv AND p.done=1 AND p.last_ts>=j.last_ts)`
+// Each match contributes at least one row, so the first ?1 matches suffice.
+// Exclude empty conv explicitly so a correlated query uses the partial chat index.
+const historyPageShown = `(SELECT coalesce(sum(CASE WHEN p.pos=0 OR p.error LIKE '` + historyPageGone + `%' THEN ?1 ELSE p.pos END),0) FROM
+ (SELECT pos,error FROM history_archive_jobs WHERE conv<>'' AND conv=j.conv AND done=1 AND last_ts>=j.last_ts LIMIT ?1) p)`
 
 // pageSourceGone: the device that wrote a page is no longer one of this
 // person's devices under that key (removed or revoked). A pending key change
