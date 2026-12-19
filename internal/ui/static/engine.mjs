@@ -965,10 +965,16 @@ export function chatTopicRedirects(msgs) { return applyTopicOrganization(msgs,ch
 const chatSent=m=>m.ts || (m.envelope?wire.parseEnvelope(m.envelope).ts:Math.floor((m.at||0)/1000));
 const chatDepths=g=>{const aliases=new Map();for(const m of g){if(m.id)aliases.set(m.id,m.lid);for(const c of m.copies||[])if(c.id)aliases.set(c.id,m.lid);}const by=new Map(g.map(m=>[m.lid,{...m,reply_to:aliases.get(m.reply_to)||m.reply_to}])),depths=new Map();const depth=(id,seen)=>{if(depths.has(id))return depths.get(id);const m=by.get(id);if(!m||seen.has(id))return 0;seen.add(id);const d=by.has(m.reply_to)?1+depth(m.reply_to,seen):0;seen.delete(id);depths.set(id,d);return d;};for(const m of g)depth(m.lid,new Set());return depths;};
 const sortChatTurns=g=>{const d=chatDepths(g);return g.sort((a,b)=>chatSent(a)===chatSent(b)&&d.get(a.lid)!==d.get(b.lid)?d.get(a.lid)-d.get(b.lid):chatOrder(a,b));};
-// The order a chat shows: signed send second, a reply below its parent, this
-// device's arrival within one second, then the logical id (MEL-941). Late,
-// history and newest-first catch-up copies take their sent place.
-const sortChatDisplay=g=>{const d=chatDepths(g),sent=new Map(g.map(m=>[m,chatSent(m)]));return g.sort((a,b)=>sent.get(a)-sent.get(b)||(d.get(a.lid)||0)-(d.get(b.lid)||0)||(a.at||0)-(b.at||0)||String(a.lid||a.id||"").localeCompare(String(b.lid||b.id||"")));};
+// Received turns take their signed send second. Local turns keep their
+// acceptance second when their queued send finishes (MEL-941).
+const sortChatDisplay = messages => {
+  const depth = chatDepths(messages);
+  const second = new Map(messages.map(m => [m, m.copies?.length && m.at ? Math.floor(m.at / 1000) : chatSent(m)]));
+  return messages.sort((a, b) => second.get(a) - second.get(b) ||
+    (depth.get(a.lid) || 0) - (depth.get(b.lid) || 0) ||
+    (a.at || 0) - (b.at || 0) ||
+    String(a.lid || a.id || "").localeCompare(String(b.lid || b.id || "")));
+};
 const sortChatEvents=g=>{const d=chatDepths(g);return g.sort((a,b)=>d.get(a.lid)-d.get(b.lid)||chatOrder(a,b));};
 const chatOrder=(a,b)=>chatSent(a)-chatSent(b)||(a.lid<b.lid?-1:a.lid>b.lid?1:0);
 export function summarizeChatTopics(conv,msgs,locals=new Map(),now=Math.floor(Date.now()/1000),assigned=null) {

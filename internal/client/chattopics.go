@@ -760,16 +760,21 @@ func sortChatTurns(g []ConvMessage) {
 	})
 }
 
-// sortChatDisplay is the order a chat shows its turns in: signed send time
-// (seconds), a reply below its parent, then this device's arrival for turns
-// sent within one second (a sender's quick burst keeps its order), then the
-// logical id. Arrival never moves a turn to another second: late, history and
-// newest-first catch-up copies take their sent place (MEL-941).
+// sortChatDisplay uses the signed send second for received turns (MEL-941)
+// and the local acceptance second for turns composed on this device. A
+// delayed queued send keeps the place the reader already saw. Inside that
+// second, put parents before replies, then use local arrival order.
 func sortChatDisplay(g []ConvMessage) {
 	depth := chatDepths(g)
+	second := func(m ConvMessage) int64 {
+		if m.Dir == "out" && m.Via == "" && m.At != 0 {
+			return m.At
+		}
+		return cmp.Or(m.Sent, m.At)
+	}
 	sort.SliceStable(g, func(i, j int) bool {
 		a, b := g[i], g[j]
-		at, bt := cmp.Or(a.Sent, a.At), cmp.Or(b.Sent, b.At)
+		at, bt := second(a), second(b)
 		if at != bt {
 			return at < bt
 		}

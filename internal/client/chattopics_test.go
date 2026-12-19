@@ -73,6 +73,18 @@ func TestMessagingConversationKeepsSameSecondBurstOrder(t *testing.T) {
 	}
 }
 
+func TestChatDisplayKeepsLocallyAcceptedTurnInPlace(t *testing.T) {
+	messages := []ConvMessage{
+		{LID: "local", Dir: "out", At: 1, AtMS: 1000, Sent: 4},
+		{LID: "remote", Dir: "in", At: 3, AtMS: 3000, Sent: 2},
+		{LID: "linked", Dir: "out", Via: "self/phone", At: 5, AtMS: 5000, Sent: 3},
+	}
+	sortChatDisplay(messages)
+	if messages[0].LID != "local" || messages[1].LID != "remote" || messages[2].LID != "linked" {
+		t.Fatalf("wrong display order: %q, %q, %q", messages[0].LID, messages[1].LID, messages[2].LID)
+	}
+}
+
 func TestChatTopicVectors(t *testing.T) {
 	b, err := os.ReadFile("testdata/topic_vectors.json")
 	if err != nil {
