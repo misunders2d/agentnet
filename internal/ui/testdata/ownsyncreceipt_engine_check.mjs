@@ -128,5 +128,31 @@ check(acks.every(x=>x.state==='delivered'),'no carrier was ever receipted as any
  attempts.length=0;await fill([{...rows[0],state:'delivered',attachments:'keep'},{...rows[1],state:'delivered'}]);
  await e.flushReceipts();
  check(attempts.length===2&&attempts.every(a=>!a.body.also)&&attempts.some(a=>a.path.endsWith('/ack?attachments=keep')),'attachment retention stays individual');
+ const mixed=rows.slice(0,100).map((r,i)=>({...r,state:i===1||i===3?'quarantined':'delivered',
+   ...(i===2||i===4?{attachments:i===2?'keep':'release'}:{})}));
+ await fill(mixed);posts.length=0;
+ e.call=async(method,path,body)=>{
+  const ids=[path.slice(13,45),...(body.also||[])];
+  posts.push({ids,path,body});return {processed:ids};
+ };
+ await e.flushReceipts();
+ check(posts.length===4&&posts.flatMap(p=>p.ids).length===100&&!(await e.store.all('receipts')).length,
+   'one page per disposition and two separate attachment instructions, got '+posts.length+' requests');
+ check(mixed.every(r=>posts.some(p=>p.ids.includes(r.id)&&p.body.state===r.state&&
+   (r.attachments?p.ids.length===1&&p.path.endsWith('?attachments='+r.attachments):!p.path.includes('?')))),
+   'every disposition and attachment instruction stayed on its own ID');
+ await fill(mixed);
+ const send=e.call;
+ let confirmed;
+ e.call=async(...args)=>{
+  if(confirmed)throw new HubError(503,'','second response lost');
+  const result=await send(...args);confirmed=new Set(result.processed);return result;
+ };
+ await e.flushReceipts();
+ const pending=await e.store.all('receipts');
+ check(confirmed.size+pending.length===mixed.length&&pending.every(r=>!confirmed.has(r.id)),
+   'only the confirmed group was retired after a partial failure');
+ e.call=send;await e.flushReceipts();
+ check(!(await e.store.all('receipts')).length,'remaining dispositions retried');
 }
 console.log('own sync receipt browser checks',checks);

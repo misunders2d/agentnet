@@ -9585,10 +9585,27 @@ export class Engine {
       if(await this.repairCarrierReceiptsPage())this.receiptsAgain=true;
       const rows = await this.store.after("receipts", "", receiptPage), sent = [];
       if (rows.length === receiptPage) this.receiptsAgain = true;
-      let next = 0, kept = false;
+      // A page can hold both dispositions and individual retention requests.
+      // Keep the exact successful rows for the guarded local commit below.
+      let next = 0, kept = false, singles = rows;
+      if (rows.length > 1 && this.featureList?.includes("ack-page1")) {
+        const groups = new Map();
+        singles = [];
+        for (const r of rows) {
+          if (r.attachments) { singles.push(r); continue; }
+          if (!groups.has(r.state)) groups.set(r.state, []);
+          groups.get(r.state).push(r);
+        }
+        for (const group of groups.values()) {
+          try {
+            if (await this.ackReceiptPage(group)) sent.push(...group);
+            else singles.push(...group);
+          } catch { kept = true; break; }
+        }
+      }
       const send = async () => {
-        while (!kept && next < rows.length) {
-          const r = rows[next++];
+        while (!kept && next < singles.length) {
+          const r = singles[next++];
           try {
             // A page's keep or release (historyarchive admit); an older relay ignores it.
             await this.call("POST", "/v1/messages/" + r.id + "/ack" + (r.attachments ? "?attachments=" + r.attachments : ""), { state: r.state });
@@ -9598,11 +9615,7 @@ export class Engine {
           sent.push(r);
         }
       };
-      let batched;
-      try { batched = await this.ackReceiptPage(rows); }
-      catch { return; } // all kept for retry
-      if (batched) sent.push(...rows);
-      else await Promise.all(Array.from({ length: Math.min(receiptWidth, rows.length) }, send));
+      if (!kept && singles.length) await Promise.all(Array.from({ length: Math.min(receiptWidth, singles.length) }, send));
       if (sent.length) {
         try {
           await this.store.write(sent.map((r) => ({ s: "receipts", k: r.id, v: undefined })), sent.map((r) => ({ s: "receipts", k: r.id, v: r })));

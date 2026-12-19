@@ -54,6 +54,49 @@ func TestReceiptPageLocalityAfterUpgrade(t *testing.T) {
 	}
 }
 
+func TestAckPageMixedDispositions(t *testing.T) {
+	w := newWorld(t, "")
+	page := make([]receipt, protocol.MaxAckPage)
+	for i := range page {
+		page[i] = receipt{id: protocol.NewID(), state: protocol.StateDelivered}
+	}
+	page[1].state, page[3].state = protocol.StateQuarantined, protocol.StateQuarantined
+	page[2].attachments, page[4].attachments = protocol.AckKeep, protocol.AckRelease
+	var mu sync.Mutex
+	var posts int
+	files := make(map[string]string)
+	w.hub.SetHold(func(r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/ack") {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		posts++
+		if disposition := r.URL.Query().Get(protocol.AckAttachmentsQuery); disposition != "" {
+			files[r.URL.Path] = disposition
+		}
+	})
+	acked, err := w.alice.ackPage(tctx(t), page)
+	w.hub.SetHold(nil)
+	if err != nil || len(acked) != len(page) {
+		t.Fatalf("acked %d of %d: %v", len(acked), len(page), err)
+	}
+	mu.Lock()
+	if posts != 4 || len(files) != 2 || files["/v1/messages/"+page[2].id+"/ack"] != protocol.AckKeep || files["/v1/messages/"+page[4].id+"/ack"] != protocol.AckRelease {
+		t.Errorf("got %d requests and %d attachment instructions, want two ordinary pages and two separate instructions", posts, len(files))
+	}
+	mu.Unlock()
+	// Losing the second response must preserve the first group's proof
+	// without claiming the quarantines or either attachment instruction.
+	injectFaults(w.alice).add("POST", "/v1/messages/"+page[1].id+"/ack", 1, true)
+	got, err := w.alice.ackPage(tctx(t), page)
+	if err == nil || len(got) != len(page)-4 || slices.ContainsFunc(got, func(r receipt) bool {
+		return r.state != protocol.StateDelivered || r.attachments != ""
+	}) {
+		t.Fatalf("after losing the second answer: %d confirmed, %v", len(got), err)
+	}
+}
+
 func TestAckPageBoundsAndNewerReceipt(t *testing.T) {
 	w := newWorld(t, "")
 	a := w.alice

@@ -724,27 +724,61 @@ func (a *Agent) flushReceipts(ctx context.Context) error {
 	return nil
 }
 
-// One signed request covers an ordinary page. Never infer acceptance of
-// the other IDs from the first one's status, even across a Hub downgrade.
+// A retained file or a quarantined message must not turn the whole page
+// into individual requests. Keep one local commit for the successful rows.
 func (a *Agent) ackPage(ctx context.Context, page []receipt) ([]receipt, error) {
-	if len(page) > 1 && !slices.ContainsFunc(page, func(r receipt) bool { return r.attachments != "" || r.state != page[0].state }) {
-		if features, _ := a.relayFeatures(ctx); slices.Contains(features, protocol.FeatureAckPage) {
-			ids := make([]string, len(page))
-			for i, r := range page {
-				ids[i] = r.id
-			}
-			req := protocol.AckRequest{State: page[0].state, Also: ids[1:]}
-			var result protocol.AckPageResult
-			err := a.hub.do(ctx, "POST", "/v1/messages/"+url.PathEscape(ids[0])+"/ack", req, &result)
-			if err == nil && slices.Equal(result.Processed, ids) {
-				return page, nil
-			}
-			var he *HubError
-			if err != nil && !(errors.As(err, &he) && (he.Status == http.StatusBadRequest || he.Status == http.StatusNotFound)) {
-				return nil, err
-			}
-			// The endpoint may have reverted to handling just one ID.
+	if len(page) < 2 || !slices.ContainsFunc(page, func(r receipt) bool { return r.attachments == "" }) {
+		return a.ackIndividually(ctx, page)
+	}
+	if features, _ := a.relayFeatures(ctx); !slices.Contains(features, protocol.FeatureAckPage) {
+		return a.ackIndividually(ctx, page)
+	}
+	if !slices.ContainsFunc(page, func(r receipt) bool { return r.attachments != "" || r.state != page[0].state }) {
+		return a.ackGroup(ctx, page)
+	}
+	var delivered, held, files, acked []receipt
+	for _, r := range page {
+		switch {
+		case r.attachments != "":
+			files = append(files, r)
+		case r.state == protocol.StateQuarantined:
+			held = append(held, r)
+		default:
+			delivered = append(delivered, r)
 		}
+	}
+	for _, group := range [][]receipt{delivered, held, files} {
+		if len(group) == 0 {
+			continue
+		}
+		done, err := a.ackGroup(ctx, group)
+		acked = append(acked, done...)
+		if err != nil {
+			return acked, err
+		}
+	}
+	return acked, nil
+}
+
+// One signed request covers an ordinary same-state group. Never infer
+// acceptance of other IDs from the first one's status after a Hub downgrade.
+func (a *Agent) ackGroup(ctx context.Context, page []receipt) ([]receipt, error) {
+	if len(page) > 1 && page[0].attachments == "" {
+		ids := make([]string, len(page))
+		for i, r := range page {
+			ids[i] = r.id
+		}
+		req := protocol.AckRequest{State: page[0].state, Also: ids[1:]}
+		var result protocol.AckPageResult
+		err := a.hub.do(ctx, "POST", "/v1/messages/"+url.PathEscape(ids[0])+"/ack", req, &result)
+		if err == nil && slices.Equal(result.Processed, ids) {
+			return page, nil
+		}
+		var he *HubError
+		if err != nil && !(errors.As(err, &he) && (he.Status == http.StatusBadRequest || he.Status == http.StatusNotFound)) {
+			return nil, err
+		}
+		// The endpoint may have reverted to handling just one ID.
 	}
 	return a.ackIndividually(ctx, page)
 }
