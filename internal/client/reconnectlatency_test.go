@@ -47,8 +47,13 @@ func TestReconnectBacklogKeepsLiveMessagesForeground(t *testing.T) {
 		t.Helper()
 		body := fmt.Sprintf("live-%d", k)
 		sent := time.Now()
-		if _, err := w.bob.SendConv(tctx(t), conv, ConvOutgoing{Kind: envelope.KindMessage, Origin: envelope.OriginUI, Body: body}); err != nil {
+		sentRes, err := w.bob.SendConv(tctx(t), conv, ConvOutgoing{Kind: envelope.KindMessage, Origin: envelope.OriginUI, Body: body})
+		if err != nil {
 			t.Fatal(err)
+		}
+		if mel942Leg != nil {
+			mel942Leg(k, "send", time.Since(sent), sentRes.State)
+			defer func() { mel942Leg(k, "total", time.Since(sent), "") }()
 		}
 		deadline := sent.Add(15 * time.Second)
 		for inboxCount(t, phone, "conv=? AND body=?", conv, body) == 0 {

@@ -49,6 +49,7 @@ func TestMEL942ProbeCommitLatency(t *testing.T) {
 	}
 	slices.Sort(d)
 	t.Logf("MEL-942 probe sleep(5ms) p50 %v max %v", d[len(d)/2], d[len(d)-1])
+	t.Errorf("probe: forced failure so go test prints the logs")
 }
 
 // TestMEL942ProbeTrace runs the reconnect measurement under an execution
@@ -70,5 +71,54 @@ func TestMEL942ProbeTrace(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer trace.Stop()
+	TestMEL942ProbeLegs(t)
+}
+
+var mel942Leg func(k int, leg string, d time.Duration, state string)
+
+// TestMEL942ProbeLegs splits each live message's lag into the send leg
+// (bob's SendConv: local store plus the Hub post) and the rest (Hub stream
+// to the phone's store), and fails on purpose so go test prints the logs.
+func TestMEL942ProbeLegs(t *testing.T) {
+	type rec struct{ send, total time.Duration; state string }
+	recs := map[int]*rec{}
+	mel942Leg = func(k int, leg string, d time.Duration, state string) {
+		r := recs[k]
+		if r == nil {
+			r = &rec{}
+			recs[k] = r
+		}
+		if leg == "send" {
+			r.send, r.state = d, state
+		} else {
+			r.total = d
+		}
+	}
+	defer func() { mel942Leg = nil }()
 	TestReconnectBacklogKeepsLiveMessagesForeground(t)
+	var keys []int
+	for k := range recs {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	var sends, rests []time.Duration
+	for _, k := range keys {
+		r := recs[k]
+		if k < 1000 {
+			sends, rests = append(sends, r.send), append(rests, r.total-r.send)
+		}
+		if r.total > 400*time.Millisecond || k >= 1000 {
+			t.Logf("MEL-942 probe live-%d total %v send %v (%s) rest %v", k, r.total.Round(time.Millisecond), r.send.Round(time.Millisecond), r.state, (r.total - r.send).Round(time.Millisecond))
+		}
+	}
+	q := func(d []time.Duration, f float64) time.Duration {
+		s := slices.Clone(d)
+		slices.Sort(s)
+		if len(s) == 0 {
+			return 0
+		}
+		return s[min(len(s)-1, int(f*float64(len(s))))].Round(time.Millisecond)
+	}
+	t.Logf("MEL-942 probe legs while draining: send p50 %v p95 %v max %v; rest p50 %v p95 %v max %v", q(sends, .5), q(sends, .95), q(sends, 1), q(rests, .5), q(rests, .95), q(rests, 1))
+	t.Errorf("probe: forced failure so go test prints the logs")
 }
