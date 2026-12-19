@@ -72,10 +72,51 @@ try {
     assert.equal(model.fullStamp(cases[2][0].toISOString()), native({dateStyle: 'full', timeStyle: 'short'}).format(cases[2][0]));
     assert.equal(model.fullStamp('not a date'), '');
   }
+
+  // List times (chat rows, topics) and day dividers: the same text as the
+  // per-call locale formatting they had, with one formatter per form in a
+  // render batch, so a list of chats does not build one per row on each push.
+  const nativeDate = Date.prototype.toLocaleDateString;
+  let dateCalls = 0;
+  Date.prototype.toLocaleDateString = function (...args) { dateCalls++; return nativeDate.apply(this, args); };
+  const oldWhen = s => {
+    if (!s) return '';
+    const d = new Date(s), now = new Date();
+    if (d.toDateString() === now.toDateString()) return previous(d);
+    const days = (now.getTime() - d.getTime()) / 86400000;
+    if (days < 6) return nativeDate.call(d, [], { weekday: 'short' });
+    return nativeDate.call(d, [], { month: 'short', day: 'numeric' });
+  };
+  const oldDay = s => {
+    const d = new Date(s), now = new Date();
+    if (d.toDateString() === now.toDateString()) return 'Today';
+    const y = new Date(now); y.setDate(now.getDate() - 1);
+    if (d.toDateString() === y.toDateString()) return 'Yesterday';
+    return nativeDate.call(d, [], { weekday: 'long', month: 'short', day: 'numeric' });
+  };
+  try {
+    for (const zone of ['UTC', 'America/New_York', 'Europe/Kyiv', 'Pacific/Auckland']) {
+      await Promise.resolve();
+      process.env.TZ = zone;
+      const ago = h => new Date(Date.now() - h * 3600000).toISOString();
+      const list = [ago(0), ago(26), ago(24 * 3), ago(24 * 5.9), ago(24 * 6.1), ago(24 * 40), ago(24 * 400)];
+      const before = constructions, beforeDate = dateCalls;
+      for (let i = 0; i < 200; i++) for (const s of list) {
+        assert.equal(model.when(s), oldWhen(s), `${zone}: list time ${s}`);
+        assert.equal(model.dayLabel(s), oldDay(s), `${zone}: day divider ${s}`);
+      }
+      assert.equal(dateCalls - beforeDate, 0, `${zone}: valid list times and dividers build no per-row locale formatter`);
+      assert(constructions - before <= 4, `${zone}: one formatter per list form in a batch, not per row: ${constructions - before}`);
+    }
+    await Promise.resolve();
+    assert.equal(model.when(''), '');
+    assert.equal(model.when('not a date'), oldWhen('not a date'), 'an invalid list time keeps its old text');
+    assert.equal(model.dayLabel('not a date'), oldDay('not a date'), 'an invalid day divider keeps its old text');
+  } finally { Date.prototype.toLocaleDateString = nativeDate; }
 } finally {
   Intl.DateTimeFormat = NativeFormat;
   Date.prototype.toLocaleTimeString = nativeTime;
   if (oldZone === undefined) delete process.env.TZ;
   else process.env.TZ = oldZone;
 }
-console.log("PASS actual Comic clock: valid/invalid output, five changing device zones, DST, shared batch cost and later-work refresh; message stamps by day, week, date and year");
+console.log("PASS actual Comic clock: valid/invalid output, five changing device zones, DST, shared batch cost and later-work refresh; message stamps by day, week, date and year; list times and day dividers by batch");

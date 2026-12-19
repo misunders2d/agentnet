@@ -583,8 +583,10 @@ export const when = (s: string) => {
   const d = new Date(s), now = new Date();
   if (d.toDateString() === now.toDateString()) return timeOf(s);
   const days = (now.getTime() - d.getTime()) / 86400000;
-  if (days < 6) return d.toLocaleDateString([], { weekday: "short" });
-  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+  // A list row each: one formatter per render batch (stamp's), not per row.
+  if (!Number.isFinite(days)) return d.toLocaleDateString([], { month: "short", day: "numeric" });
+  if (days < 6) return stampFormat("weekday", { weekday: "short" }).format(d);
+  return stampFormat("day", { month: "short", day: "numeric" }).format(d);
 };
 
 export const dayLabel = (s: string) => {
@@ -592,7 +594,8 @@ export const dayLabel = (s: string) => {
   if (d.toDateString() === now.toDateString()) return "Today";
   const y = new Date(now); y.setDate(now.getDate() - 1);
   if (d.toDateString() === y.toDateString()) return "Yesterday";
-  return d.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+  const options = { weekday: "long", month: "short", day: "numeric" } as const;
+  return Number.isFinite(d.getTime()) ? stampFormat("dayLabel", options).format(d) : d.toLocaleDateString([], options);
 };
 
 export const size = (n: number) => n < 1024 ? n + " B" : n < 1 << 20 ? (n / 1024).toFixed(1) + " KB" : (n / (1 << 20)).toFixed(1) + " MB";
