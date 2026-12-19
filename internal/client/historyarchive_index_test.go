@@ -169,3 +169,62 @@ func TestHistoryPageLookupsUseChatIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryPageFillingSkipsOnlyPartialTextAfterTheFirst(t *testing.T) {
+	s, err := openStore(filepath.Join(t.TempDir(), "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	exec := func(query string) {
+		t.Helper()
+		if _, err := s.db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO history_jobs(device,fingerprint,pos,convs_total,state,created_at,updated_at) VALUES('own/dev','fp','',1,'running',1,1);
+INSERT INTO outbox(id,recipient,recipient_fp,conv,sub,body,envelope,state,created_at) VALUES
+ ('original','peer','p','chat','','','{}','delivered',1),
+ ('a','own/dev','fp','chat','history','','{}','archive_staged',1),
+ ('b','own/dev','fp','chat','history','','{}','archive_staged',1);
+INSERT INTO history_copies(recipient_fp,conv,author,lid,hash,carrier,source_dir,source_id) VALUES
+ ('fp','chat','p','a','h','a','out','original'),('fp','chat','p','b','h','b','out','original')`)
+	check := func(name string, want bool) {
+		t.Helper()
+		var wait bool
+		if err := s.db.QueryRow(fillingArchivePage, "own/dev", "fp", archiveStaged).Scan(&wait); err != nil || wait != want {
+			t.Fatalf("%s: waiting=%v, want %v: %v", name, wait, want, err)
+		}
+	}
+	check("newest", false)
+	exec(`INSERT INTO outbox(id,recipient,recipient_fp,conv,sub,body,envelope,state,created_at) VALUES
+ ('first','own/dev','fp','chat','history','','{}','archive_accepted',1);
+INSERT INTO history_archive_entries(child,manifest) VALUES('first','first-part')`)
+	check("more coming", true)
+	var decoded bool
+	trace := func(sql string) { decoded = decoded || strings.Contains(sql, "SELECT o.envelope,o.recipient_fp") }
+	s.db.trace.Store(&trace)
+	a := &Agent{store: s}
+	if err := a.archivePack(tctx(t)); err != nil || decoded {
+		t.Fatalf("packing page still growing: decoded=%v, err=%v", decoded, err)
+	}
+	s.db.trace.Store(nil)
+	exec(`UPDATE outbox SET conv='other' WHERE id='b'`)
+	check("next chat", false)
+	exec(`UPDATE outbox SET conv='chat',envelope='{"blobs":[{}]}' WHERE id='b'`)
+	check("structural file", false)
+	exec(`UPDATE outbox SET envelope='{}' WHERE id='b'; UPDATE outbox SET created_at=0 WHERE id='original'`)
+	check("missing source time", false)
+	exec(`UPDATE outbox SET created_at=1 WHERE id='original'; UPDATE history_jobs SET state='done'`)
+	check("last page", false)
+	// A copy changed after packing must not be bound to the old ciphertext.
+	for _, raw := range []string{`{"id":"changed"}`, "{}"} {
+		res, err := s.db.Exec(bindArchiveChild, "next-part", "b", archiveStaged, "own/dev", "fp", raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := res.RowsAffected(); err != nil || (n == 1) != (raw == "{}") {
+			t.Fatalf("bound %d rows for %s: %v", n, raw, err)
+		}
+	}
+}

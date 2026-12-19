@@ -264,19 +264,33 @@ func (a *Agent) historyPageEntries() int {
 
 const archiveInFlight = `('archive_uploading','queued','waiting','custody')`
 
+const packableChildren = ` FROM outbox o LEFT JOIN history_archive_entries e ON e.child=o.id LEFT JOIN outbox m ON m.id=e.manifest
+ WHERE o.state=? AND (e.child IS NULL OR m.state IN ('expired','failed','not_delivered'))`
+
+// A producer turn often adds just a few rows. Don't read and decode a whole
+// growing page on each wake. Only a single chat's subsequent, partial text
+// page may wait. The first page, other chats and structural rows go through.
+const fillingArchivePage = `SELECT EXISTS(SELECT 1 FROM history_jobs WHERE device=?1 AND fingerprint=?2 AND state='running')
+ AND EXISTS(SELECT 1 FROM outbox c WHERE c.recipient=?1 AND c.recipient_fp=?2 AND c.sub='history'
+ AND c.state IN ('archive_staged','archive_accepted') AND c.conv=(
+   SELECT min(o.conv)` + packableChildren + ` AND o.recipient=?1 AND o.recipient_fp=?2
+   HAVING min(o.conv)=max(o.conv) AND min(` + historyCopySentTS + `)>0 AND max(coalesce(json_array_length(o.envelope,'$.blobs'),0))=0)
+ AND EXISTS(SELECT 1 FROM history_archive_entries e WHERE e.child=c.id))`
+
 // archivePack packs staged children into parts for each device whose window
 // has room. A part is packed when it is full (entries or bytes), or when the
 // device has no part in flight, so the newest page goes at once and the last
 // partial part follows its predecessors; meanwhile production fills the next
 // part instead of each small page becoming its own round trip.
 func (a *Agent) archivePack(ctx context.Context) error {
-	rows, err := a.store.db.Query(`SELECT o.recipient,o.recipient_fp,(SELECT count(*) FROM outbox live WHERE live.recipient=o.recipient AND live.recipient_fp=o.recipient_fp AND live.sub=? AND live.state IN `+archiveInFlight+`),count(*),sum(length(o.envelope)),sum(o.sub='history' AND coalesce(o.conv,'')<>''),sum(CASE WHEN o.sub='history' AND coalesce(o.conv,'')<>'' THEN length(o.envelope) ELSE 0 END) FROM outbox o LEFT JOIN history_archive_entries e ON e.child=o.id LEFT JOIN outbox m ON m.id=e.manifest WHERE o.state=? AND (e.child IS NULL OR m.state IN ('expired','failed','not_delivered')) AND NOT EXISTS(SELECT 1 FROM history_archive_export_errors x WHERE x.recipient=o.recipient AND x.recipient_fp=o.recipient_fp) GROUP BY o.recipient,o.recipient_fp ORDER BY min(o.rowid)`, envelope.SubHistoryArchive, archiveStaged)
+	rows, err := a.store.db.Query(`SELECT o.recipient,o.recipient_fp,(SELECT count(*) FROM outbox live WHERE live.recipient=o.recipient AND live.recipient_fp=o.recipient_fp AND live.sub=? AND live.state IN `+archiveInFlight+`),count(*),sum(length(CAST(o.envelope AS BLOB))),sum(o.sub='history' AND coalesce(o.conv,'')<>''),sum(CASE WHEN o.sub='history' AND coalesce(o.conv,'')<>'' THEN length(CAST(o.envelope AS BLOB)) ELSE 0 END)`+packableChildren+` AND NOT EXISTS(SELECT 1 FROM history_archive_export_errors x WHERE x.recipient=o.recipient AND x.recipient_fp=o.recipient_fp) GROUP BY o.recipient,o.recipient_fp ORDER BY min(o.rowid)`, envelope.SubHistoryArchive, archiveStaged)
 	if err != nil {
 		return err
 	}
 	type target struct {
 		address, fp string
 		inFlight    int
+		partial     bool
 	}
 	var targets []target
 	for rows.Next() {
@@ -297,6 +311,10 @@ func (a *Agent) archivePack(ctx context.Context) error {
 		waiting := t.inFlight > 0 && staged-chat < protocol.MaxHistoryArchiveEntries && size-chatSize < protocol.MaxHistoryArchivePlaintext &&
 			(chat == 0 || chat < a.historyPageEntries() && chatSize < protocol.MaxHistoryPagePlaintext)
 		if t.inFlight < protocol.HistoryArchiveWindow && !waiting {
+			// Include the chunk and per-entry JSON wrappers. A byte-full
+			// page must go through even below the entry count limit.
+			wrapped := size + len(`{"v":2,"entries":[]}`) + staged*len(`{"envelope":,"blobs":[]},`)
+			t.partial = staged == chat && staged < a.historyPageEntries() && wrapped < protocol.MaxHistoryPagePlaintext
 			targets = append(targets, t)
 		}
 	}
@@ -307,7 +325,7 @@ func (a *Agent) archivePack(ctx context.Context) error {
 	}
 	var first error
 	for _, t := range targets {
-		if err := a.archivePackFor(ctx, t.address, t.fp, t.inFlight); err != nil {
+		if err := a.archivePackFor(ctx, t.address, t.fp, t.inFlight, t.partial); err != nil {
 			if ctx.Err() != nil {
 				return err
 			}
@@ -319,10 +337,20 @@ func (a *Agent) archivePack(ctx context.Context) error {
 	return first
 }
 
+const bindArchiveChild = `INSERT INTO history_archive_entries(child,manifest)
+ SELECT id,? FROM outbox WHERE id=? AND state=? AND recipient=? AND recipient_fp=? AND envelope=?
+ ON CONFLICT(child) DO UPDATE SET manifest=excluded.manifest`
+
 // A staged child is already exact signed ciphertext, committed with its
 // source cursor. A crash before packing discovers it here; no source is lost.
-func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight int) (err error) {
-	rows, err := a.store.db.Query(`SELECT o.envelope,o.recipient_fp,coalesce(o.conv,''),coalesce(o.sub,''),coalesce(o.body,''),coalesce(o.required_cap,''),coalesce(m.required_cap,''),(o.mention_cap OR coalesce(m.mention_cap,0)),(o.organization_cap OR coalesce(m.organization_cap,0)),(o.shared_title_cap OR coalesce(m.shared_title_cap,0)),(o.resources_cap OR coalesce(m.resources_cap,0)),(o.topic_resources_cap OR coalesce(m.topic_resources_cap,0)),(o.revision_files_cap OR (coalesce(o.body,'')='' AND coalesce(m.revision_files_cap,0))),`+historyCopySentTS+` FROM outbox o LEFT JOIN history_archive_entries e ON e.child=o.id LEFT JOIN outbox m ON m.id=e.manifest WHERE o.state=? AND o.recipient=? AND o.recipient_fp=? AND (e.child IS NULL OR m.state IN ('expired','failed','not_delivered')) ORDER BY o.rowid LIMIT ?`, archiveStaged, address, fp, protocol.MaxHistoryArchiveEntries)
+func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight int, partial bool) (err error) {
+	if partial {
+		var filling bool
+		if err = a.store.db.QueryRow(fillingArchivePage, address, fp, archiveStaged).Scan(&filling); err != nil || filling {
+			return err
+		}
+	}
+	rows, err := a.store.db.Query(`SELECT o.envelope,o.recipient_fp,coalesce(o.conv,''),coalesce(o.sub,''),coalesce(o.body,''),coalesce(o.required_cap,''),coalesce(m.required_cap,''),(o.mention_cap OR coalesce(m.mention_cap,0)),(o.organization_cap OR coalesce(m.organization_cap,0)),(o.shared_title_cap OR coalesce(m.shared_title_cap,0)),(o.resources_cap OR coalesce(m.resources_cap,0)),(o.topic_resources_cap OR coalesce(m.topic_resources_cap,0)),(o.revision_files_cap OR (coalesce(o.body,'')='' AND coalesce(m.revision_files_cap,0))),`+historyCopySentTS+packableChildren+` AND o.recipient=? AND o.recipient_fp=? ORDER BY o.rowid LIMIT ?`, archiveStaged, address, fp, protocol.MaxHistoryArchiveEntries)
 	if err != nil {
 		return err
 	}
@@ -330,7 +358,7 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 		sharedTitle, resources        bool
 		topicResources, revisionFiles bool
 		env                           envelope.Envelope
-		fp                            string
+		raw, fp                       string
 		proactive, snapshot           bool
 		conversationAudience          bool
 		steer                         bool
@@ -342,12 +370,12 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 	}
 	var selectedRows []selected
 	for rows.Next() {
-		var raw, conv, sub, body, childRequired, manifestRequired string
+		var conv, sub, body, childRequired, manifestRequired string
 		var r selected
-		if err = rows.Scan(&raw, &r.fp, &conv, &sub, &body, &childRequired, &manifestRequired, &r.mention, &r.organization, &r.sharedTitle, &r.resources, &r.topicResources, &r.revisionFiles, &r.ts); err != nil {
+		if err = rows.Scan(&r.raw, &r.fp, &conv, &sub, &body, &childRequired, &manifestRequired, &r.mention, &r.organization, &r.sharedTitle, &r.resources, &r.topicResources, &r.revisionFiles, &r.ts); err != nil {
 			break
 		}
-		if err = json.Unmarshal([]byte(raw), &r.env); err != nil {
+		if err = json.Unmarshal([]byte(r.raw), &r.env); err != nil {
 			break
 		}
 		// Repacking retained ciphertext inherits both the child's own stored
@@ -618,21 +646,6 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 	if err = currentDeliveryRecipient(tx, dev.Address, dev.Fingerprint()); err != nil {
 		return err
 	}
-	for _, entry := range chunk.Entries {
-		var raw string
-		if err = tx.QueryRow(`SELECT envelope FROM outbox WHERE id=? AND state=? AND recipient=? AND recipient_fp=?`, entry.Envelope.ID, archiveStaged, dev.Address, dev.Fingerprint()).Scan(&raw); err != nil {
-			return err
-		}
-		want, _ := json.Marshal(entry.Envelope)
-		var stored envelope.Envelope
-		if json.Unmarshal([]byte(raw), &stored) != nil {
-			return errors.New("archive staged ciphertext changed")
-		}
-		actual, _ := json.Marshal(stored)
-		if string(actual) != string(want) {
-			return errors.New("archive staged ciphertext changed")
-		}
-	}
 	if err = insertCopies(tx, []outCopy{{env: env, in: in, state: archiveUploading, required: required, recipientFP: dev.Fingerprint(), mentionCap: mentionExtension, organizationCap: organizationExtension, sharedTitleCap: sharedTitleExtension, resourcesCap: resourcesExtension, topicResourcesCap: topicResourcesExtension, revisionFilesCap: revisionFilesExtension}}); err != nil {
 		return err
 	}
@@ -647,9 +660,16 @@ func (a *Agent) archivePackFor(ctx context.Context, address, fp string, inFlight
 	if _, err = tx.Exec(`INSERT INTO uploads(blob_id,message_id,state) VALUES(?,?,?)`, att.Blob.ID, env.ID, protocol.BlobUploading); err != nil {
 		return err
 	}
+	// Bind only the exact staged bytes we decoded above, in the same
+	// transaction as the manifest. A changed child rolls back the whole part.
+	st := txStmts{}
 	for i, entry := range chunk.Entries {
-		if _, err = tx.Exec(`INSERT INTO history_archive_entries(child,manifest) VALUES(?,?) ON CONFLICT(child) DO UPDATE SET manifest=excluded.manifest`, entry.Envelope.ID, env.ID); err != nil {
-			return err
+		res, e := st.exec(tx, bindArchiveChild, env.ID, entry.Envelope.ID, archiveStaged, dev.Address, dev.Fingerprint(), packed[i].raw)
+		if e != nil {
+			return e
+		}
+		if n, e := res.RowsAffected(); e != nil || n != 1 {
+			return errors.Join(e, errors.New("archive staged ciphertext changed"))
 		}
 		if packed[i].revisionFiles {
 			if _, err = tx.Exec(`UPDATE outbox SET revision_files_cap=1 WHERE id=? AND revision_files_cap=0`, entry.Envelope.ID); err != nil {

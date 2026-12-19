@@ -1193,11 +1193,19 @@ type HistoryJob struct {
 
 // historyCopyStates counts every history job's copies by carrier state in one
 // carrier-ordered pass over outbox_history_state, avoiding per-job random page
-// thrashing on SQLite's 2 MB cache (MEL-928).
+// thrashing on SQLite's 2 MB cache (MEL-928). Classify accepted pages
+// here: a superseded carrier must not turn an unrelated copy into an
+// on-server one. A page receipt only proves cataloguing (MEL-646).
 const historyCopyStates = `WITH ordered AS MATERIALIZED (
  SELECT j.device,h.recipient_fp,h.carrier FROM history_copies h JOIN history_jobs j ON j.fingerprint=h.recipient_fp ORDER BY h.carrier
 )
-SELECT h.device,h.recipient_fp,coalesce(o.state,''),count(*) FROM ordered h LEFT JOIN outbox o INDEXED BY outbox_history_state ON o.id=h.carrier AND o.recipient=h.device AND o.recipient_fp=h.recipient_fp AND o.sub='history' GROUP BY h.device,h.recipient_fp,o.state`
+SELECT h.device,h.recipient_fp,CASE WHEN o.state='archive_accepted' AND EXISTS(
+ SELECT 1 FROM history_archive_entries e JOIN sent_attachments s ON s.message_id=e.manifest
+ WHERE e.child=h.carrier AND s.name LIKE 'agentnet-history-page.%'
+) THEN 'archive_page' ELSE coalesce(o.state,'') END AS location,count(*)
+FROM ordered h LEFT JOIN outbox o INDEXED BY outbox_history_state
+ ON o.id=h.carrier AND o.recipient=h.device AND o.recipient_fp=h.recipient_fp AND o.sub='history'
+GROUP BY h.device,h.recipient_fp,location`
 
 // HistoryProgress lists the history snapshots this device sends or sent.
 // Queued pages still go out through the outbox: "done" means all is
@@ -1281,27 +1289,11 @@ func (a *Agent) HistoryProgress() ([]HistoryJob, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A page's descriptor is acknowledged when catalogued, before any fetch:
-	// its copies are on the Hub, not on the device (MEL-646).
-	for i := range out {
-		var n int
-		if err := a.store.db.QueryRow(historyPageCopies, fingerprints[i]).Scan(&n); err != nil {
-			return nil, err
-		}
-		n = min(n, out[i].Retained)
-		out[i].Retained -= n
-		out[i].OnServer += n
-	}
 	if err = a.allDeviceHistoryProgress(out, fingerprints); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
-
-// historyPageCopies counts one device's history copies accepted in pages
-// (their part's file is named by protocol.HistoryPageName).
-const historyPageCopies = `SELECT count(*) FROM outbox o JOIN history_archive_entries e ON e.child=o.id JOIN sent_attachments s ON s.message_id=e.manifest
- WHERE o.state='archive_accepted' AND o.recipient_fp=? AND o.sub='history' AND s.name LIKE 'agentnet-history-page.%'`
 
 func addHistoryCopyState(j *HistoryJob, state string, count int) {
 	switch state {
@@ -1311,6 +1303,8 @@ func addHistoryCopyState(j *HistoryJob, state string, count int) {
 		j.Custody += count
 	case archiveAccepted:
 		j.Retained += count
+	case "archive_page":
+		j.OnServer += count
 	case "delivered":
 		j.Delivered += count
 	default:
