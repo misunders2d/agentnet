@@ -132,8 +132,10 @@ export function ImageViewer({ src, blob, nativeCopy, name, imageKey, loadFailed,
   const step = (delta: -1 | 1) => {
     navigation?.step(delta);
   };
+  // The full-screen viewer has no backdrop. The picture editor opens
+  // beside it in the portal, so its controls are outside this popup.
   return (
-    <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }} modal="trap-focus">
+    <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }} modal="trap-focus" disablePointerDismissal>
       <Dialog.Portal container={portal}>
         <Dialog.Popup {...modal} finalFocus={() => opener.isConnected ? opener : undefined}
           onKeyDown={e => {

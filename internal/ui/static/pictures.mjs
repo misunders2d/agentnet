@@ -205,6 +205,9 @@ export function openPictureEditor({into, save, src="", current=""}) {
       } catch(e) { if(!closed){error.textContent=e.message||"Picture was not saved.";draw();} }
       finally { busy=false;if(!closed){accept.disabled=input.disabled=choose.disabled=cancel.disabled=false;enabled();} }
     };
+    // Keep Escape in the native dialog. A viewer listening on the document
+    // would close itself and prevent the browser's dialog cancel event.
+    dialog.addEventListener("keydown",e=>{if(e.key==="Escape")e.stopPropagation();});
     cancel.onclick=()=>{if(!busy)dialog.close();};dialog.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
     const opener=into.getRootNode().activeElement||document.activeElement; // focus inside the skin's shadow root
     dialog.addEventListener("close",()=>{closed=true;image=null;if(owned)URL.revokeObjectURL(owned);dialog.remove();resolve(false);if(opener?.isConnected)opener.focus();},{once:true});

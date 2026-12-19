@@ -198,6 +198,18 @@ async function runtimeTrial(page,cdp,{url,suite,width,height,touch}){const disco
     for(const textarea of copy.querySelectorAll('textarea'))textarea.textContent='';
     return copy.innerHTML.slice(-16000);
    },namedTrusted);report.failureScroll=await page.evaluate(()=>({x:scrollX,y:scrollY,body:document.body.getBoundingClientRect().toJSON(),scrolling:document.scrollingElement?.scrollTop}));report.failureGeometry=await page.evaluate(()=>[...document.querySelector('#fixture').shadowRoot.querySelectorAll('h2,h3,button,input')].filter(e=>e.getClientRects().length).map(e=>({tag:e.tagName,label:e.getAttribute('aria-label')||e.textContent,disabled:e.disabled,top:e.getBoundingClientRect().top,bottom:e.getBoundingClientRect().bottom})).filter(e=>/Choose your agents|Check the changes|Review changes|Apply changes|Back|Set up Codex|Your agents|Connect an agent|Change default setting/.test(e.label)));}
+   if(namedTrusted&&suite==='media'&&!trustedFiles.length&&!runtimeCrawl){
+    const cropOwners=trustedInventory?.controls.filter(row=>row.kind==='native-property-handler'&&row.source_ref.path==='internal/ui/static/pictures.mjs');
+    if(cropOwners?.length){
+     for(const [action,owner] of [['zoom','more'],['reset','reset'],['cancel','cancel']]){
+      const id='files.crop-'+action;
+      const expected=cropOwners.find(row=>row.element===owner)?.definition_id;
+      const proof=report.actions?.find(row=>row.id===id)?.trusted;
+      if(!expected||proof?.control_id!==expected||proof.status!=='executed-pass')
+       errors.push(id+': missing exact trusted crop handler and visible result');
+     }
+    }
+   }
    const candidate={platform:process.platform,engine:name,suite,report,driverErrors:errors};
    if(isWindowsMediaCandidate(candidate)&&!mediaProbe){try{mediaProbe=await runMediaProbe(browser);}catch(e){mediaProbe={probeError:String(e.stack||e)};}}
    const unsupported=classifyWindowsMedia({...candidate,probe:mediaProbe});

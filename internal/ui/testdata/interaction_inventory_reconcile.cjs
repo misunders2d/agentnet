@@ -32,12 +32,15 @@ const submitOK=x=>x.assertion_kind==='named-submit'&&formIDs.has(x.form_id)&&sub
  x.trusted_submit===true&&namedHandlerOK(x)&&x.first_true_at===x.visible_at&&
  [x.activation_at,x.ack_at].every(Number.isFinite)&&x.input_at<=x.activation_at&&
  x.activation_at<=x.handler_at&&x.handler_at<=x.ack_at;
+const pictureClicks=new Set(inventory.controls.filter(r=>r.population==='comic-react'&&r.kind==='native-property-handler'&&r.source_ref.path==='internal/ui/static/pictures.mjs').map(r=>r.definition_id));
 const clickOK=x=>{
+ const picture=pictureClicks.has(x.control_id);
+ if(picture&&x.activation_type!=='click')return false;
  const grid=x.control_id==='agentnet:internal/ui/web/src/features/Emoji.tsx#keys/button/#1';
  const context=x.activation_type==='contextmenu';
  if(!context&&x.activation_handler?.endsWith('#onContextMenu'))return false;
  if(context&&(!/[\/,]onContextMenu(?=[,#])/.test(x.control_id)||x.input_event!=='pointerdown'))return false;
- if(!context&&!grid&&(!/[\/,]onClick(?=[,#])/.test(x.control_id)||!/[\/,]on(?:MouseMove|PointerEnter)(?=[,#])/.test(x.control_id)))return true;
+ if(!picture&&!context&&!grid&&(!/[\/,]onClick(?=[,#])/.test(x.control_id)||!/[\/,]on(?:MouseMove|PointerEnter)(?=[,#])/.test(x.control_id)))return true;
  const handler=grid?'agentnet:internal/ui/web/src/features/Emoji.tsx#keys/Picker.Root/onEmojiSelect,onKeyDown#1#onEmojiSelect':x.control_id+(context?'#onContextMenu':'#onClick');
  return x.activation_handler===handler&&[x.activation_at,x.ack_at].every(Number.isFinite)&&x.input_at<=x.activation_at&&x.activation_at<=x.handler_at&&x.handler_at<=x.ack_at;
 };

@@ -114,7 +114,16 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
    // Comic exposes an image thumbnail.
    const openPicture=p.getByRole('button',{name:'Open picture avatar.png',exact:true});
    await openPicture.click();
-   await p.getByRole('button',{name:'Use as my picture',exact:true}).click();await dialog.waitFor();await shot('chat-picture');
+   const usePicture=p.getByRole('button',{name:'Use as my picture',exact:true});
+   for(const dismiss of ['Cancel','Escape']){
+    await usePicture.click();await dialog.waitFor();
+    await dialog.getByRole('button',{name:'Zoom in',exact:true}).click();
+    if(dismiss==='Escape')await p.keyboard.press('Escape');
+    else await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+    await dialog.waitFor({state:'hidden'});
+    assert(await usePicture.isVisible(),dismiss+' closes the crop only');
+   }
+   await usePicture.click();await dialog.waitFor();await shot('chat-picture');
    await dialog.getByRole('button',{name:'Save picture',exact:true}).click();await dialog.waitFor({state:'hidden'});
    const used=await (await ctx.request.get(new URL(process.argv[2]).origin+'/api/overview')).json();assert(used.person.picture,'chat image selected by person');
    assert.deepEqual(errors,[],skin+' errors');console.log(`P22 ${skin} ${phone?'phone':'desktop'} PASS`);await ctx.close();

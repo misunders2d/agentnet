@@ -580,7 +580,8 @@ try {
   // a picker must never count as the click that made the selection.
   const hoverClick=/[\/,]onClick(?=[,#])/.test(control_id)&&/[\/,]on(?:MouseMove|PointerEnter)(?=[,#])/.test(control_id);
   const grid=control_id==='agentnet:internal/ui/web/src/features/Emoji.tsx#keys/button/#1';
-  const exactClick=!field&&!submit&&(context||hoverClick||grid);
+  const pictureClick=/^agentnet:internal\/ui\/static\/pictures\.mjs#openPictureEditor\/(more|reset|cancel)\/onClick#1$/.test(control_id);
+  const exactClick=!field&&!submit&&(context||hoverClick||grid||pictureClick);
   const activationType=context?'contextmenu':'click',handlerName=context?'onContextMenu':'onClick';
   let pressed;
   const captureClick=e=>{
@@ -753,6 +754,18 @@ try {
   const run=async(id,el,expected,opts={})=>{const record={id:'selftest.'+id,expected:id};try{await namedDispatch(()=>opts.text?input(el,opts.text.value):el.click(),record,expected,{...opts,selftest:true});if(opts.settle){const end=performance.now()+opts.settle;while(record.trusted.first_true_at===null&&performance.now()<end)await pause(10);}namedFinish(record,performance.now());}catch(e){if(record.trusted)record.trusted.threw=String(e.message).slice(0,300);}finally{if(record.trusted?.stop){record.trusted.stop();delete record.trusted.stop;}}if(record.trusted){record.trusted.request_cleared=window.__anNamedRequest===null&&!shadow.querySelector('[data-an-named-target]');record.trusted.cleanup_ok=active.listeners===0&&active.observers===0;if(opts.expect)record.trusted.selftest_expect=opts.expect;(reports.namedSelfTests||=[]).push(record.trusted);}return record.trusted;};
   try{
    const pass=mk('pass');pass.addEventListener('click',__anTrack('agentnet:selftest#pass#onClick',()=>{out.textContent='pass';}));await run('pass',pass,()=>out.textContent==='pass',{untrustedOnTarget:true});
+   for(const wrongOwner of [false,true]){
+    const name=wrongOwner?'picture-wrong-owner':'picture-own-listener';
+    const btn=mk(name),owner=wrongOwner?box:btn;
+    const id='agentnet:internal/ui/static/pictures.mjs#openPictureEditor/more/onClick#1';
+    btn.setAttribute('data-an-control',id);
+    owner.onclick=__anTrack(id+'#onClick',()=>{out.textContent=name;});
+    const proof=await run(name,btn,()=>out.textContent===name);
+    assert(out.textContent===name&&proof.is_trusted&&proof.target_match&&
+     proof.handler_fired===!wrongOwner&&proof.status===(wrongOwner?'executed-fail':'executed-pass'),
+     'a picture handler must run on the exact clicked button');
+    owner.onclick=null;btn.remove();
+   }
    const before=mk('before');before.addEventListener('click',__anTrack('agentnet:selftest#before#onClick',()=>{}));await run('before',before,()=>true);
    const wrong=mk('wrong'),other=document.createElement('button');other.textContent='other';other.style.cssText='width:56px;height:32px';box.appendChild(other);wrong.addEventListener('click',__anTrack('agentnet:selftest#wrong#onClick',()=>{out.textContent='wrong';}));await run('wrong',wrong,()=>out.textContent==='wrong',{retarget:other,expectFailure:true});
    const early=mk('early');early.addEventListener('pointerdown',()=>{out.textContent='early';});early.addEventListener('click',__anTrack('agentnet:selftest#early#onClick',()=>{}));await run('early',early,()=>out.textContent==='early');
@@ -2083,8 +2096,12 @@ try {
    const zoom=()=>active('output[aria-label="Zoom level"]'),z=zoom().textContent;await tap('files.picture-zoom-in',control('Zoom in'),()=>zoom()?.textContent!==z,'viewer zoom level changed');
    const enlarged=zoom().textContent;await tap('files.picture-fit',control('Fit'),()=>zoom()?.textContent!==enlarged,'viewer fit restored');
    const crop=()=>active('dialog[aria-label="Your profile picture"][open]');await tap('files.picture-use-as-profile',control('Use as my picture'),()=>!!crop(),'real received picture crop editor visible',()=>!!crop()?.querySelector('canvas[aria-label="Picture crop preview"]')&&!control('Save picture',crop()).disabled);
-   const cropZoom=crop().querySelector('output[aria-label="Zoom level"]'),beforeCrop=cropZoom.textContent;await tap('files.crop-zoom',control('Zoom in',crop()),()=>cropZoom.textContent!==beforeCrop,'real crop zoom level changed');await tap('files.crop-reset',control('Reset',crop()),()=>cropZoom.textContent===beforeCrop,'exact original crop framing restored');
-   await tap('files.crop-cancel',control('Cancel',crop()),()=>!crop(),'profile crop cancelled; original picture viewer retained');assert(active('[role="region"][aria-label="Image: drag to pan, pinch or scroll to zoom"]')&&!reports.apiCalls.some(c=>c.method==='write'&&c.path==='/api/person/picture'),'crop cancel must not save a profile picture');
+   const cropZoom=crop().querySelector('output[aria-label="Zoom level"]'),beforeCrop=cropZoom.textContent;await tap('files.crop-zoom',control('Zoom in',crop()),()=>onScreen(cropZoom)&&cropZoom.textContent==='115%','real crop zoom level changed');await tap('files.crop-reset',control('Reset',crop()),()=>onScreen(cropZoom)&&cropZoom.textContent===beforeCrop,'exact original crop framing restored');
+   const pictureWrites=()=>reports.apiCalls.filter(c=>c.method==='write'&&c.path==='/api/person/picture').length;
+   const writesBeforeCancel=pictureWrites();
+   const originalViewer=()=>active('[role="region"][aria-label="Image: drag to pan, pinch or scroll to zoom"]');
+   await tap('files.crop-cancel',control('Cancel',crop()),()=>!crop(),'profile crop cancelled; original picture viewer retained',()=>!crop()&&!!originalViewer());
+   assert(pictureWrites()===writesBeforeCancel,'crop cancel must not save a profile picture');
    if(host.platform==='daemon')await tap('files.picture-native-open-refused',control('Open in default app'),brief(()=>!!control('Opening…')),'native open trigger pending',()=>visibleText('Synthetic native image open refused; no external app launched'));
    const viewer=[...scope().querySelectorAll('[role="dialog"]')].find(d=>d.querySelector('output[aria-label="Zoom level"]'));await tap('files.picture-close',control('Close',viewer),()=>!active('[role="region"][aria-label="Image: drag to pan, pinch or scroll to zoom"]'),'exact picture viewer closed');await retire();
    const bubble=root.querySelector('[data-mid="'+fileID+'"] [data-message-bubble]');
