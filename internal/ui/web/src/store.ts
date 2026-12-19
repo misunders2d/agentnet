@@ -15,7 +15,7 @@ import { currentCatalogAgents, directChatKey, messageTarget, latestReviewReport 
 import { mainPreferences, personRoots } from "./person-topics.mjs";
 import { skin as brand } from "./skin/brand";
 import { share } from "./structural";
-import { scheduleSaves, type ScheduleSave } from "./schedule-saves";
+import { scheduleSaves, type ScheduleSave } from "./schedule-saves"; import { chatMutes } from "./chat-mutes";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
 import { replyText } from "./reply-quote.mjs";
 import { canRetireMessageChange, messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, queuedRev, type MessageChange } from "./message-changes";
@@ -108,7 +108,7 @@ export class Store {
   private personRenameState?: { source: State; value: State };
   private reminderOverviewCache?: { source: T.Overview; changes: State["reminderChanges"]; value: T.Overview };
   private reactionSequence = 0;
-  private reacting = new Map<string, { pending: PendingReaction; work: Promise<{ note: string } | undefined> }>();
+  private reacting = new Map<string, { pending: PendingReaction; work: Promise<{ note: string } | undefined> }>(); readonly mutes = chatMutes({ alive: () => this.alive, get: () => this.state, set: p => this.set(p), api: () => this.api, refetch: () => this.refetch(), toast: (t, k) => this.toast(t, k), errorText });
   private dismissSequence = 0;
   private dismissing = new Map<string, { intent: string; token: number; work: Promise<{ note: string }> }>();
   private dismissOverview?: { source: T.Overview; pending: State["dismissPending"]; value: T.Overview };
@@ -175,7 +175,7 @@ export class Store {
       (conv, message, prior) => this.captureQueuedSendDraft(conv, message as NonNullable<T.DMThread["messages"]>[number], prior as PendingSendDraft | undefined),
       (id, conv) => this.releaseSendDraft(id, conv));
     this.state = {
-      tab: "chats", overview: null, open: null, pending: null, views: {}, dm: null, thread: null, typing: null, invitations: [], attentionReplies: {}, reactionPending: {}, dismissPending: {}, messageChanges: {}, reminderChanges: {}, blockPending: {},
+      tab: "chats", overview: null, open: null, pending: null, views: {}, dm: null, thread: null, typing: null, invitations: [], attentionReplies: {}, reactionPending: {}, dismissPending: {}, messageChanges: {}, reminderChanges: {}, blockPending: {}, muteChanges: {},
       conn: "loading", version: "", newVersion: "", unsent: false, drafts: this.loadDrafts(), scheduleSaves:{}, toasts: [], working: false, messageLanding: null, loadError: "", groupContextPending: "", invite: null, topicBusy: {}, topicPreviews: {}, panel: false, section: "", agentNames: {}, readVisit: null, contentRevision: 0,
     };
     const saved=host.workspaces?.state?.(host.workspace.id)?.comicDrafts as {handle?:string;open:Open;dm:T.DMThread|null;thread:T.Thread|null;tab:State['tab'];draftWrites?:Map<string,string>}|undefined;
@@ -1275,7 +1275,7 @@ export class Store {
     for (const work of [this.reacting, this.dismissing, this.deviceDecisionWork, this.deviceRemovalWork, this.agentDismissalWork, this.groupDecisionWork,
       this.groupChangeWork, this.teamChangeWork, this.dmStartWork, this.invitationWork, this.messageWork]) work.clear();
     this.pictureWork = this.teamCreationWork = this.groupCreationWork = this.personRenameWork = this.personCreationWork = this.workspaceRenameWork = this.googleAccessWork = undefined;
-    this.sends.dispose();
+    this.sends.dispose(); this.mutes.dispose();
     this.scheduled.dispose();
     this.stopListen?.();
     this.stopListen = null;

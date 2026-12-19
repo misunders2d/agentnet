@@ -200,7 +200,10 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
   }
 
   const notify = overview?.notify;
-  const muted = !!t && !!notify && (notify.mutes || []).includes(t.id);
+  const muteChange = useStore(store, s => t ? s.muteChanges[t.id] : undefined);
+  const muted = !!t && !!notify && (muteChange ? muteChange.muted : (notify.mutes || []).includes(t.id));
+  // Shown in the header while the menu is closed: pending, then the state.
+  const muteWords = !t || !notify?.available ? "" : muteChange ? muteChange.muted ? "Muting…" : "Unmuting…" : muted ? "Muted" : "";
   // A device chat's row holds every topic with that peer: "Delete chat"
   // removes all of them. One topic is never deleted, only archived or marked
   // done (owner, 2026-11-27; docs/DECISIONS.md).
@@ -232,10 +235,11 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
         {avatar}
         <span className="min-w-0">
           <span className={"block truncate font-display font-bold leading-tight " + (wide ? "text-[22px]" : "text-[18px]")}>{title || " "}</span>
-          {sub && (
+          {(sub || muteWords) && (
             <span className="flex items-center gap-1.5 truncate text-[14px] text-text-2" title={online != null ? presenceTitle : undefined}>
               {online != null && <span aria-hidden="true" className={"size-2 shrink-0 rounded-full " + (online ? "bg-online" : "[box-shadow:inset_0_0_0_1.5px_var(--an-muted)]")} />}
-              <span className="truncate">{sub}</span>
+              {muteWords && <span data-mute={muteChange ? "pending" : "muted"} className="flex shrink-0 items-center gap-1"><IconBellOff size={14} aria-hidden="true" />{muteWords}</span>}
+              {sub && <span className="truncate">{sub}</span>}
             </span>
           )}
         </span>
@@ -264,7 +268,7 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
               {onContinue && <Menu.Item className={item} onClick={onContinue}>Continue topic elsewhere…</Menu.Item>}
               {t?.peer.person && <Menu.Item className={item} onClick={() => setSpace(true)}><IconUsers size={20} />Project space</Menu.Item>}
               {t && notify?.available && (
-                <Menu.Item className={item} onClick={() => void store.run((a) => a.notify("mute", { conv: t.id, muted: !muted }), muted ? "Notifications on for this chat" : "This chat won’t notify you")}>
+                <Menu.Item className={item} onClick={() => store.mutes.set(t.id, !muted)}>
                   {muted ? <IconBell size={20} /> : <IconBellOff size={20} />}{muted ? "Turn notifications on" : "Mute notifications"}
                 </Menu.Item>
               )}

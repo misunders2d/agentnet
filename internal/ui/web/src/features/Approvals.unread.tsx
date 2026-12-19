@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useAgentNames, useApp } from "../context";
 import { useStore } from "../store";
 import type { T } from "../api";
@@ -19,6 +19,14 @@ export function UnreadReview(){
  },store.unreadReviewSize,store.unreadReview);
  useEffect(()=>{if(page.rows.length)store.unreadReviewSize=page.rows.length;},[page.rows.length]);
  const stable=useSteadyChoices(page.rows,key,"review-unread");
+ // The chosen row says Opening… at input: the exact chat is read (one GET)
+ // before it opens, and a slow read must not look like an ignored tap.
+ const [opening,setOpening]=useState("");
+ const open=(r:T.UnreadRow)=>{
+  if(opening===r.key)return;
+  setOpening(r.key);stable.release();
+  void Promise.resolve(store.openUnreadRow(r)).finally(()=>setOpening(o=>o===r.key?"":o));
+ };
  const scope=(r:T.UnreadRow)=>{
   if(r.kind==="device"){
    const thread=overview?.threads?.find(t=>t.id===r.thread&&t.peer===r.peer);
@@ -38,9 +46,9 @@ export function UnreadReview(){
    {page.loaded&&!page.error&&!page.rows.length&&<p role="status" className="pt-2 text-[14px] text-text-2">No unread messages.</p>}
    <ul {...stable.bind} aria-label="Unread messages" aria-busy={page.loading} className="mt-2 flex flex-col gap-1">
     {stable.choices.map(({row:r,present})=><li key={r.key} data-unread-key={r.key}>
-     <button type="button" aria-disabled={!present} onClick={()=>{if(present){stable.release();void store.openUnreadRow(r);}}} aria-label={scope(r)+", "+r.label+", "+r.preview+(present?". Open message.":". No longer unread.")}
+     <button type="button" aria-disabled={!present} aria-busy={opening===r.key} onClick={()=>{if(present)open(r);}} aria-label={scope(r)+", "+r.label+", "+r.preview+(present?". Open message.":". No longer unread.")}
       className={"flex min-h-11 w-full flex-col gap-1 rounded-2xl px-3 py-3 text-left "+(present?"bg-surface hover:bg-sunken":"bg-sunken text-muted")}>
-      <span className="flex min-w-0 items-center gap-2"><span className="min-w-0 flex-1 truncate text-[14px] font-bold">{scope(r)}</span><time dateTime={r.at} className="shrink-0 text-[13px] text-muted tnum">{when(r.at)}</time></span>
+      <span className="flex min-w-0 items-center gap-2"><span className="min-w-0 flex-1 truncate text-[14px] font-bold">{scope(r)}</span>{opening===r.key?<span role="status" className="shrink-0 text-[14px] font-semibold text-text-2">Opening…</span>:<time dateTime={r.at} className="shrink-0 text-[13px] text-muted tnum">{when(r.at)}</time>}</span>
       <span className="text-[14px] font-semibold text-text-2">{r.dir==="out"?"You":r.label}</span>
       <span className="text-[14px] [overflow-wrap:anywhere]">{present?r.preview||"Attachment": "No longer unread"}</span>
      </button>

@@ -49,7 +49,7 @@ function useAgentData(o: T.Overview | null) {
   const last = lastData.get(store);
   const [responder, setResponder] = useState<Load<T.ResponderView>>(last?.responder ?? {});
   const [catalog, setCatalog] = useState<Load<T.AgentCatalogView>>(last?.catalog ?? {});
-  const responderRead = useRef(0);
+  const responderRead = useRef(0), catalogRead = useRef(0);
   useEffect(() => { lastData.set(store, { responder, catalog }); }, [responder, catalog]);
   const seq = o?.seq;
   useEffect(() => {
@@ -57,13 +57,15 @@ function useAgentData(o: T.Overview | null) {
     let alive = true;
     const request = ++responderRead.current;
     store.api.responder().then((v) => alive && request === responderRead.current && setResponder({ v }), (e) => alive && request === responderRead.current && setResponder({ error: errorText(e) }));
-    store.api.agents().then((v) => alive && setCatalog({ v }), (e) => alive && setCatalog({ error: errorText(e) }));
+    const listRead = ++catalogRead.current;
+    store.api.agents().then((v) => alive && listRead === catalogRead.current && setCatalog({ v }), (e) => alive && listRead === catalogRead.current && setCatalog({ error: errorText(e) }));
     return () => { alive = false; };
   }, [seq, browser]);
   // The write returns its confirmed view. Reopening must not use the old
   // default while a redundant read catches up, or discard the next choice.
   const rereadResponder = (v: T.ResponderView) => { ++responderRead.current; setResponder({ v }); };
-  return { browser, responder, catalog, rereadResponder };
+  const rereadCatalog = () => { const listRead = ++catalogRead.current; return store.api.agents().then((v) => { if (listRead === catalogRead.current) setCatalog({ v }); }, () => {}); };
+  return { browser, responder, catalog, rereadResponder, rereadCatalog };
 }
 
 export function AgentsView() {
@@ -80,7 +82,7 @@ export function AgentsView() {
 
       <Section title="Your agents">
         {data.browser ? <BrowserNote /> : <MyAgent o={o} r={data.responder} onSaved={data.rereadResponder} />}
-        {!data.browser && <NamedAgents o={o} catalog={data.catalog} />}
+        {!data.browser && <NamedAgents o={o} catalog={data.catalog} onDefault={async (v) => { data.rereadResponder(v); await data.rereadCatalog(); }} />}
         <OwnAgentChats overview={o} includeLocal={false} />
       </Section>
 
@@ -130,13 +132,17 @@ function BrowserNote() {
 
 // ---- named agents on this computer ------------------------------------------------
 
-function NamedAgents({ o, catalog }: { o: T.Overview; catalog: Load<T.AgentCatalogView> }) {
+function NamedAgents({ o, catalog, onDefault }: { o: T.Overview; catalog: Load<T.AgentCatalogView>; onDefault?: (v: T.ResponderView) => Promise<void> }) {
   const store = useApp();
   const [sheet, setSheet] = useState<null | { agent?: T.CatalogAgent }>(null);
   const [off, setOff] = useState<T.CatalogAgent | null>(null);
   const [unshared, setUnshared] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const connect = useRef<HTMLButtonElement>(null);
+  // "Use as default" moves the Default tag at input; other agents' buttons
+  // wait, so one choice is in flight. A refusal puts the tag back (its toast
+  // says why); a success keeps it until the confirmed list is read again.
+  const [making, setMaking] = useState("");
   const c = catalog.v;
   if (catalog.error) return <p className="px-1 text-[14px] text-muted">Agents aren’t available here: {catalog.error}</p>;
   if (!c?.local) return null;
@@ -162,9 +168,18 @@ function NamedAgents({ o, catalog }: { o: T.Overview; catalog: Load<T.AgentCatal
       ? change({ action: "update", id: sheet.agent.record.id, harness: s.harness, dir: s.dir }, sheet.agent.record.label + " is on.")
       : change({ action: "create", label: s.label, harness: s.harness, dir: s.dir }, s.label + " is ready.");
   };
+  const makeDefault = async (a: T.CatalogAgent) => {
+    if (making) return;
+    setMaking(a.record.id);
+    try {
+      const r = await store.run((api) => api.setResponder({ agent_id: a.record.id, manual: false, harness: "", dir: "" }));
+      if (r && store.isActive()) { store.toast(a.record.label + " answers requests that don’t name an agent.", "ok"); await onDefault?.(r); }
+    } finally { setMaking(""); }
+  };
   return (
     <>
-      {agents.map((a) => <NamedAgent key={a.record.id} a={a} label={concreteAgentLabel(a.record,agents)} o={o} onToggle={(on) => (on ? setSheet({ agent: a }) : setOff(a))} />)}
+      {agents.map((a) => <NamedAgent key={a.record.id} a={a} label={concreteAgentLabel(a.record,agents)} o={o} onToggle={(on) => (on ? setSheet({ agent: a }) : setOff(a))}
+        isDefault={making ? making === a.record.id : !!a.default} saving={making === a.record.id} onDefault={making ? undefined : () => void makeDefault(a)} />)}
       {unshared && (
         <p className="flex flex-wrap items-center gap-x-3 rounded-2xl bg-guest-bg px-3.5 py-2 text-[14px] font-semibold text-guest-ink">
           Saved here, but others can’t see the change yet.
@@ -183,7 +198,7 @@ function NamedAgents({ o, catalog }: { o: T.Overview; catalog: Load<T.AgentCatal
   );
 }
 
-function NamedAgent({ a, label, o, onToggle }: { a: T.CatalogAgent; label:string; o: T.Overview; onToggle: (on: boolean) => void }) {
+function NamedAgent({ a, label, o, onToggle, isDefault = !!a.default, saving = false, onDefault }: { a: T.CatalogAgent; label:string; o: T.Overview; onToggle: (on: boolean) => void; isDefault?: boolean; saving?: boolean; onDefault?: () => void }) {
   const r = a.responder;
   const chats = (o.person?.agents || []).filter((x) => x.address === o.me.address && x.agent_id === a.record.id).flatMap((x) => x.dms || []).filter((d) => d.state === "active");
   const status = !a.enabled ? "Turned off" : !r ? "On" : r.ready ? capital(r.harness || "") + " · Ready" : capital(r.harness || "") + " · Not ready";
@@ -192,7 +207,7 @@ function NamedAgent({ a, label, o, onToggle }: { a: T.CatalogAgent; label:string
       <div className="flex items-center gap-3">
         <AgentAvatar seed={a.record.id} size={40} mood={a.enabled && r?.ready ? "neutral" : "asleep"} />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2"><p title={label} className="min-w-0 truncate text-[16px] font-bold leading-tight">{label}</p>{a.default&&<Tag className="shrink-0">Default</Tag>}</div>
+          <div className="flex items-center gap-2"><p title={label} className="min-w-0 truncate text-[16px] font-bold leading-tight">{label}</p>{isDefault&&<Tag className="shrink-0">Default</Tag>}{saving&&<span role="status" className="shrink-0 text-[14px] text-muted">Saving…</span>}</div>
           <p className="pt-1 flex items-start gap-1.5 text-[14px] text-text-2"><span className="shrink-0 pt-1"><Dot tone={!a.enabled ? "off" : r?.ready ? "ok" : "bad"} /></span><span className="min-w-0 [overflow-wrap:anywhere]">{status} · {niceDevice(a.record.host)}</span></p>
         </div>
         <label className="flex min-h-11 shrink-0 cursor-pointer items-center gap-2 pl-2">
@@ -208,7 +223,7 @@ function NamedAgent({ a, label, o, onToggle }: { a: T.CatalogAgent; label:string
       {chats.length > 0 && <Chats o={o} dms={chats} />}
       <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 [&>button]:max-w-full [&>button]:[overflow-wrap:anywhere]">
         <AgentChatButton target={{host:a.record.host,agentId:a.record.id,harness:a.record.harness,hostKey:a.record.host_key,label,local:true,unavailable:!a.enabled || !r?.ready ? "This agent is not ready" : undefined}} />
-        {a.enabled&&!a.default&&<MakeDefault id={a.record.id}/>}
+        {a.enabled&&!isDefault&&<Button size="sm" variant="ghost" disabled={!onDefault} onClick={onDefault}>Use as default</Button>}
       </div>
       {r && (
         <Details>
@@ -222,7 +237,6 @@ function NamedAgent({ a, label, o, onToggle }: { a: T.CatalogAgent; label:string
 
 // ---- your other devices -------------------------------------------------------------
 
-function MakeDefault({id}:{id:string}){const store=useApp();return <Button size="sm" variant="ghost" onClick={()=>void store.run(a=>a.setResponder({agent_id:id,manual:false,harness:"",dir:""}))}>Use as default</Button>;}
 
 // Your agents on your other devices that this one talks with. A device that
 // only sends reports here is not one: it is in ReportsNote.
