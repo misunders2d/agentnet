@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/client"
+	"github.com/misunders2d/agentnet/internal/protocol"
 	"github.com/misunders2d/agentnet/internal/testhub"
 )
 
@@ -40,6 +41,13 @@ func TestBrowserEngineBacklogCatchUpFiles(t *testing.T) {
 }
 
 func backlogCatchUp(t *testing.T, n int, files bool) {
+	t.Run("paged", func(t *testing.T) { backlogCatchUpMode(t, n, files, false) })
+	if os.Getenv("AGENTNET_BACKLOG_RTT") == "" {
+		t.Run("legacy", func(t *testing.T) { backlogCatchUpMode(t, n, files, true) })
+	}
+}
+
+func backlogCatchUpMode(t *testing.T, n int, files, legacy bool) {
 	t.Setenv("AGENTNET_NOTIFY", "off")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -55,7 +63,7 @@ func backlogCatchUp(t *testing.T, n int, files bool) {
 		t.Fatal(err)
 	}
 	w := startEngineNode(t, dir)
-	w.ok(map[string]any{"op": "init", "base": "https://" + h.Addr})
+	w.ok(map[string]any{"op": "init", "base": "https://" + h.Addr, "legacyAcks": legacy})
 	code, err := alice.Invite(ctx, "dana", time.Hour, false)
 	if err != nil {
 		t.Fatal(err)
@@ -147,8 +155,8 @@ func backlogCatchUp(t *testing.T, n int, files bool) {
 	}
 	sort.Strings(shapes)
 	scans := st["scans"].(map[string]any)
-	t.Logf("backlog %d (%d files) over %d held: stored in %v, all acknowledged and kept in %v; %d requests (%v receipts at once), %v store reads (%v rows: %v), %v writes, %v page changes, %v page reads, %v pushed\n%s",
-		n, want, before, stored.Round(time.Millisecond), acked.Round(time.Millisecond), total, st["acksAtOnce"], st["reads"], st["rows"], scans, st["writes"], st["changed"], st["renders"], st["pushed"], strings.Join(shapes, "\n"))
+	t.Logf("backlog %d (%d files) over %d held: stored in %v, all acknowledged and kept in %v; %d requests (up to %v concurrent ACK requests, %v receipts per request), %v store reads (%v rows: %v), %v writes, %v page changes, %v page reads, %v pushed\n%s",
+		n, want, before, stored.Round(time.Millisecond), acked.Round(time.Millisecond), total, st["acksAtOnce"], st["maxAckIDs"], st["reads"], st["rows"], scans, st["writes"], st["changed"], st["renders"], st["pushed"], strings.Join(shapes, "\n"))
 	// Nothing lost or stored twice; the relay holds nothing more: Alice
 	// sees every message delivered.
 	if got := count("inbox"); got != before+n {
@@ -169,8 +177,20 @@ func backlogCatchUp(t *testing.T, n int, files bool) {
 	if p := int(st["pushed"].(float64)); p != n {
 		t.Errorf("the relay pushed %d messages for a backlog of %d", p, n)
 	}
-	if a := int(st["acksAtOnce"].(float64)); !measure && a < 4 {
-		t.Errorf("receipts went one round trip after another (at most %d at once)", a)
+	if !measure {
+		posts, _ := req["POST /v1/messages/:id/ack"].(float64)
+		width := int(st["maxAckIDs"].(float64))
+		if ids := int(st["ackIDs"].(float64)); ids != n {
+			t.Errorf("posted %d receipt IDs for %d messages", ids, n)
+		}
+		if legacy {
+			if a := int(st["acksAtOnce"].(float64)); a < 4 || width != 1 || int(posts) != n {
+				t.Errorf("legacy relay got %.0f requests, up to %d concurrent, %d IDs per request", posts, a, width)
+			}
+		} else if width < 4 || width > protocol.MaxAckPage || int(posts) > 1+(n+protocol.MaxAckPage-1)/protocol.MaxAckPage {
+			// Only the first request can have started before the full backlog was stored.
+			t.Errorf("paged relay got %.0f requests for %d messages, widest page %d", posts, n, width)
+		}
 	}
 	// Files arriving slowly can end one burst and start another. Each quiet
 	// gap permits a final notification and the next burst's first one; the

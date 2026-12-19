@@ -77,11 +77,12 @@ function dropX25519Store(st) {
 // and path shape, store reads and writes, and page changes. latency delays
 // every request as a phone's network does; writeDelay every store write as
 // a phone's strict IndexedDB commit does.
-const stats = { req: {}, reads: 0, rows: 0, scans: {}, writes: 0, changed: 0, renders: 0, pushed: 0, acking: 0, acksAtOnce: 0 };
+const stats = { req: {}, reads: 0, rows: 0, scans: {}, writes: 0, changed: 0, renders: 0, pushed: 0, acking: 0, acksAtOnce: 0, ackIDs: 0, maxAckIDs: 0 };
 const scanned = (s, v) => { stats.reads++; stats.rows += v.length; stats.scans[s] = (stats.scans[s] || 0) + v.length; return v; };
 let latency = 0, writeDelay = 0;
 let conflictSend = "", sendConflicts = 0;
 let ackGate = null; // holdAcks: receipts wait here until released
+let legacyAcks = false;
 // page stands in for an open skin: on a change it reads the overview and
 // the open DM again, one read at a time (a change meanwhile reads again
 // once), as the Classic skin's refetch does.
@@ -161,10 +162,20 @@ async function fetchImpl(url, opts = {}) {
   const shape = (opts.method || "GET") + " " + u.pathname.replace(/[0-9a-f]{32,}/g, ":id");
   stats.req[shape] = (stats.req[shape] || 0) + 1;
   if (shape.endsWith("/ack") && shape.startsWith("POST /v1/messages/")) { // receipts sent at once, at most
+    const body = JSON.parse(typeof opts.body === "string" ? opts.body : new TextDecoder().decode(opts.body));
+    const ids = 1 + (body.also?.length || 0);
+    stats.ackIDs += ids;
+    stats.maxAckIDs = Math.max(stats.maxAckIDs, ids);
     stats.acksAtOnce = Math.max(stats.acksAtOnce, ++stats.acking);
     try { if (ackGate) await ackGate.held; if (latency) await sleep(latency); return await fetchNet(url, opts); } finally { stats.acking--; }
   }
   if (latency) await sleep(latency);
+  if (legacyAcks && shape === "GET /v1/version") {
+    const response = await fetchNet(url, opts);
+    if (!response.ok) return response;
+    const version = await response.json();
+    return json({ ...version, features: version.features.filter(f => f !== "ack-page1") });
+  }
   if ((opts.method || "GET") === "GET" && u.pathname.startsWith("/v1/messages/")) receiptReads++;
   for (const [person, f] of forged) {
     if (u.pathname === "/v1/persons/" + person + "/chain") return json({ records: [JSON.parse(f.record)], more: false });
@@ -204,6 +215,7 @@ const fakePush = { supported: () => true, subscribed: 0,
 async function handle(req) {
   switch (req.op) {
   case "init":
+    legacyAcks = !!req.legacyAcks;
     if (req.notify) notifyCalls = [];
     if (req.appleWebKit) { appleEd25519 = true; store = counted(dropX25519Store(raw)); }
     engine = counting(new Engine({ store, base: req.base, fetch: fetchImpl, push: fakePush }));
@@ -552,7 +564,7 @@ async function handle(req) {
     return {};
   case "stats": { // what was counted since the last reset; latency and writeDelay are set for what follows
     const out = structuredClone(stats);
-    if (req.reset) Object.assign(stats, { req: {}, reads: 0, rows: 0, scans: {}, writes: 0, changed: 0, renders: 0, pushed: 0, acksAtOnce: stats.acking }); // acking: those under way
+    if (req.reset) Object.assign(stats, { req: {}, reads: 0, rows: 0, scans: {}, writes: 0, changed: 0, renders: 0, pushed: 0, acksAtOnce: stats.acking, ackIDs: 0, maxAckIDs: 0 }); // acking: those under way
     if (req.latency !== undefined) latency = req.latency;
     if (req.writeDelay !== undefined) writeDelay = req.writeDelay;
     if (req.page !== undefined) pageConv = req.page;
