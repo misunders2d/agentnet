@@ -111,3 +111,41 @@ func TestHistorySourcePageReadsOneSnapshot(t *testing.T) {
 		t.Fatalf("removed=%v rows=%d err=%v: the page must come from the snapshot it was picked in", removed, len(rows), err)
 	}
 }
+
+// Rechecking a page must neither walk the roster once per row nor let a
+// self-delivery with the same ID stand in for a removed source.
+func TestHistorySourceCommitChecksOnePageAndBothDirections(t *testing.T) {
+	w, phone, conv, ids := historyCatchupFixture(t, 3)
+	a := w.alice
+	tx, err := a.store.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO outbox(id,recipient,body,envelope,state,created_at,conv,lid,kind,created_ms)
+ VALUES(?,?,'self','{}','delivered',1,?,'out-self','message',1)`, ids[0], a.Address, conv); err != nil {
+		t.Fatal(err)
+	}
+	sources, err := a.ownHistorySourceRows(tx, phone.Self(), "conv=?", "id", 10, conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	picks := 0
+	betweenHistoryPickAndRead = func() { picks++ }
+	defer func() { betweenHistoryPickAndRead = func() {} }()
+	rows, err := a.currentHistorySources(tx, phone.Self(), sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, out := historySourceKey{"in", ids[0]}, historySourceKey{"out", ids[0]}
+	if picks != 1 || rows[in] == nil || rows[out] == nil || rows[in].in.Body != "row-000" || rows[out].in.Body != "self" || len(rows) != len(sources) {
+		t.Fatalf("rechecked %d/%d sources in %d pages, in=%v out=%v", len(rows), len(sources), picks, rows[in] != nil, rows[out] != nil)
+	}
+	if _, err := tx.Exec("UPDATE inbox SET local=1 WHERE id=?", ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = a.currentHistorySources(tx, phone.Self(), sources)
+	if err != nil || rows[in] != nil || rows[out] == nil || len(rows) != len(sources)-1 {
+		t.Fatalf("removed source or unrelated row changed: %d/%d, %v", len(rows), len(sources), err)
+	}
+}

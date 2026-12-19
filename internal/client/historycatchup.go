@@ -1258,20 +1258,21 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 	}
 	// Sources and progress share the transaction with each encrypted copy. A
 	// deletion or replacement during preparation cancels this whole page.
+	rechecked, err := a.currentHistorySources(tx, dev, sources)
+	if err != nil {
+		return false, err
+	}
 	for i, it := range sources {
-		current, e := a.ownHistorySourceRows(tx, dev, "dir=? AND id=?", "conv,ms,id", 1, it.dir, it.in.ID)
-		if e != nil {
-			return false, e
-		}
-		if len(current) != 1 {
+		current := rechecked[historySourceKey{it.dir, it.in.ID}]
+		if current == nil {
 			return false, ErrGroupHistoryUnavailable
 		}
 		raw, _ := json.Marshal(it.in)
-		fresh, _ := json.Marshal(current[0].in)
-		if it.key != current[0].key || !bytes.Equal(raw, fresh) {
+		fresh, _ := json.Marshal(current.in)
+		if it.key != current.key || !bytes.Equal(raw, fresh) {
 			return false, fmt.Errorf("%w: transaction source row", errHistoryCatchupConflict)
 		}
-		item, e := a.historySourceItem(tx, current[0])
+		item, e := a.historySourceItem(tx, *current)
 		if e != nil {
 			return false, e
 		}

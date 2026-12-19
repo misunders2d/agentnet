@@ -253,6 +253,10 @@ func (a *Agent) historyCopyWith(to identity.Public, conv string, raw []byte, ite
 
 // insertCopies stores history copies in the outbox, within tx.
 func insertCopies(tx *sql.Tx, copies []outCopy) error {
+	var st txStmts
+	if len(copies) > 1 {
+		st = txStmts{}
+	}
 	now := time.Now()
 	for _, c := range copies {
 		derived, err := guestAgentCopy(nil, c.in.Conv, c.in.PID, c.in.Sub, c.in.Body, humanJSON(c.in.Human))
@@ -286,7 +290,7 @@ func insertCopies(tx *sql.Tx, copies []outCopy) error {
 				body = c.in.Body
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO outbox(id, recipient, body, envelope, state, created_at, conv, lid, kind, created_ms, sub, required_cap,recipient_fp,group_admission)
+		if _, err := st.exec(tx, `INSERT INTO outbox(id, recipient, body, envelope, state, created_at, conv, lid, kind, created_ms, sub, required_cap,recipient_fp,group_admission)
 			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?, ''),nullif(?,''),nullif(?,''))`,
 			c.env.ID, c.env.To, body, string(data), c.state, now.Unix(), c.in.Conv, c.in.LID, c.in.Kind, now.UnixMilli(), c.in.Sub, copyRequirement(c), c.recipientFP, c.groupAdmission); err != nil {
 			return err

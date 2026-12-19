@@ -13,6 +13,8 @@ import (
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
+type historySourceKey struct{ dir, id string }
+
 type historySourceRow struct {
 	conv, dir, key  string
 	in              envelope.Inner
@@ -34,6 +36,29 @@ func (a *Agent) ownHistorySourceRows(q dbq, dev identity.Public, filter, order s
 		return nil, err
 	}
 	return a.historySourceRowsMode(q, true, filter, order, limit, args...)
+}
+
+// currentHistorySources reads the bounded copy set with one roster check and
+// one source page in the commit transaction. An ID may occur on both sides
+// of a self-send. Neither side may replace the other or crowd out another ID.
+func (a *Agent) currentHistorySources(tx *sql.Tx, dev identity.Public, sources []historySourceRow) (map[historySourceKey]*historySourceRow, error) {
+	if len(sources) == 0 {
+		return nil, nil
+	}
+	ids := make([]any, len(sources))
+	for i := range sources {
+		ids[i] = sources[i].in.ID
+	}
+	filter := "id IN (?" + strings.Repeat(",?", len(ids)-1) + ")"
+	rows, err := a.ownHistorySourceRows(tx, dev, filter, "id", 2*len(ids), ids...)
+	if err != nil {
+		return nil, err
+	}
+	current := make(map[historySourceKey]*historySourceRow, len(rows))
+	for i := range rows {
+		current[historySourceKey{rows[i].dir, rows[i].in.ID}] = &rows[i]
+	}
+	return current, nil
 }
 
 // Legacy own history permits ordinary inert rows, never the erased human
@@ -127,11 +152,10 @@ func (a *Agent) historySourceRowsMode(q dbq, own bool, filter, order string, lim
 	if err != nil {
 		return nil, storeRead(err)
 	}
-	type key struct{ dir, id string }
-	rank := map[key]int{}
+	rank := map[historySourceKey]int{}
 	var ids []any
 	for picked.Next() {
-		var k key
+		var k historySourceKey
 		if err = picked.Scan(&k.dir, &k.id); err != nil {
 			picked.Close()
 			return nil, storeRead(err)
@@ -188,7 +212,7 @@ func (a *Agent) historySourceRowsMode(q dbq, own bool, filter, order string, lim
 		in.Conv = it.conv
 		it.pos.Conv = it.conv
 		it.pos.ID = in.ID
-		if _, ok := rank[key{it.dir, in.ID}]; ok {
+		if _, ok := rank[historySourceKey{it.dir, in.ID}]; ok {
 			items = append(items, it)
 		}
 	}
@@ -200,7 +224,9 @@ func (a *Agent) historySourceRowsMode(q dbq, own bool, filter, order string, lim
 	if len(items) != len(rank) {
 		return nil, errHistorySourceMoved
 	}
-	slices.SortFunc(items, func(x, y historySourceRow) int { return rank[key{x.dir, x.in.ID}] - rank[key{y.dir, y.in.ID}] })
+	slices.SortFunc(items, func(x, y historySourceRow) int {
+		return rank[historySourceKey{x.dir, x.in.ID}] - rank[historySourceKey{y.dir, y.in.ID}]
+	})
 	return items, nil
 }
 
