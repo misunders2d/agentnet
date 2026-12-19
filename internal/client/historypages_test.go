@@ -353,6 +353,14 @@ func TestHistoryPagesLateImportKeepsReadStateScopeAndRestart(t *testing.T) {
 	if got, err := phone.OlderHistory(conv); err != nil || got.State != OlderHistoryFailed {
 		t.Fatalf("failed fetch state: %+v %v", got, err)
 	}
+	// A normal daemon wake retries background imports, but reopening a
+	// cached chat must still see the failed manual request until asked again.
+	if err := phone.store.resetArchiveErrors(tctx(t), true); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := phone.OlderHistory(conv); err != nil || got.State != OlderHistoryFailed {
+		t.Fatalf("background wake changed the failed page state: %+v %v", got, err)
+	}
 	phone.hub.http.Transport = base
 	if got, err := phone.RequestOlderHistory(conv); err != nil || got.State != OlderHistoryLoading {
 		t.Fatalf("retry state: %+v %v", got, err)

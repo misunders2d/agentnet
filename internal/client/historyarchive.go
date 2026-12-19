@@ -1162,7 +1162,10 @@ func (a *Agent) archiveWake(parent context.Context, p *backgroundPosts, step fun
 	}()
 }
 
-const resetArchiveImportErrors = `UPDATE history_archive_jobs SET error='' WHERE done=0 AND error<>''`
+// A reader can retry a failed on-demand page through RequestOlderHistory.
+// Background wakes retry only imports that did not come from that request.
+const retryableArchiveImport = `done=0 AND error<>'' AND requested=0`
+const resetArchiveImportErrors = `UPDATE history_archive_jobs SET error='' WHERE ` + retryableArchiveImport
 
 func (s *store) resetArchiveErrors(ctx context.Context, importing bool) error {
 	// Ordinary push wakes usually have no errors to retry. Check on the
@@ -1170,7 +1173,7 @@ func (s *store) resetArchiveErrors(ctx context.Context, importing bool) error {
 	check := `SELECT EXISTS(SELECT 1 FROM history_archive_export_errors)`
 	reset := `DELETE FROM history_archive_export_errors`
 	if importing {
-		check = `SELECT EXISTS(SELECT 1 FROM history_archive_jobs WHERE done=0 AND error<>'')`
+		check = `SELECT EXISTS(SELECT 1 FROM history_archive_jobs WHERE ` + retryableArchiveImport + `)`
 		reset = resetArchiveImportErrors
 	}
 	var pending bool
