@@ -1104,11 +1104,10 @@ func (a *Agent) archiveWake(parent context.Context, p *backgroundPosts, step fun
 		defer cancel()
 		// Retry incomplete jobs only on an existing external wake, never
 		// immediately spin on the same unavailable blob or authority proof.
-		if p == &a.archiveImporting && ctx.Err() == nil {
-			a.store.db.Exec(`UPDATE history_archive_jobs SET error='' WHERE done=0`)
-		}
-		if p == &a.archivePosting && ctx.Err() == nil {
-			a.store.db.Exec(`DELETE FROM history_archive_export_errors`)
+		if p == &a.archiveImporting || p == &a.archivePosting {
+			if err := a.store.resetArchiveErrors(ctx, p == &a.archiveImporting); err != nil && ctx.Err() == nil {
+				a.Logf("history archive retry: %v", err)
+			}
 		}
 		for {
 			more, err := step(ctx)
@@ -1133,6 +1132,25 @@ func (a *Agent) archiveWake(parent context.Context, p *backgroundPosts, step fun
 			return
 		}
 	}()
+}
+
+const resetArchiveImportErrors = `UPDATE history_archive_jobs SET error='' WHERE done=0 AND error<>''`
+
+func (s *store) resetArchiveErrors(ctx context.Context, importing bool) error {
+	// Ordinary push wakes usually have no errors to retry. Check on the
+	// reader so those wakes don't queue or sync an unnecessary disk write.
+	check := `SELECT EXISTS(SELECT 1 FROM history_archive_export_errors)`
+	reset := `DELETE FROM history_archive_export_errors`
+	if importing {
+		check = `SELECT EXISTS(SELECT 1 FROM history_archive_jobs WHERE done=0 AND error<>'')`
+		reset = resetArchiveImportErrors
+	}
+	var pending bool
+	if err := s.db.QueryRowContext(ctx, check).Scan(&pending); err != nil || !pending {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, reset)
+	return err
 }
 func (a *Agent) stopArchivePosts() {
 	for _, p := range []*backgroundPosts{&a.archivePosting, &a.archiveImporting} {

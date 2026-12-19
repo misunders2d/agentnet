@@ -21,8 +21,7 @@ func TestHistoryArchivePendingJobsIndexedAfterCompletedHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	const selectPending = `SELECT id,envelope,source_fp,retained,pos FROM history_archive_jobs WHERE done=0 AND error='' ORDER BY rowid LIMIT 1`
-	const resetPending = `UPDATE history_archive_jobs SET error='' WHERE done=0`
-	for _, query := range []string{selectPending, resetPending} {
+	for _, query := range []string{selectPending, resetArchiveImportErrors} {
 		rows, err := db.Query("EXPLAIN QUERY PLAN " + query)
 		if err != nil {
 			t.Fatal(err)
@@ -66,8 +65,12 @@ func TestHistoryArchivePendingJobsIndexedAfterCompletedHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertFirst("second")
-	if _, err = db.Exec(resetPending); err != nil {
+	res, err := db.Exec(resetArchiveImportErrors)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("retry reset updated %d rows, want one failed job: %v", n, err)
 	}
 	assertFirst("failed")
 	var completed int

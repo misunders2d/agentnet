@@ -969,7 +969,9 @@ func (a *Agent) handedOver(env envelope.Envelope, state, path string) (SendResul
 		return SendResult{}, err
 	}
 	a.sendRetry.succeeded()
-	a.releaseSpool(env)
+	if len(env.Blobs) != 0 {
+		a.releaseSpool(env)
+	}
 	return SendResult{ID: env.ID, State: state, Path: path}, nil
 }
 
