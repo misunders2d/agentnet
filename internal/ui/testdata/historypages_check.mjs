@@ -2,7 +2,8 @@
 const assert={ok:(x,m)=>{if(!x)throw Error(m)}};
 import {Engine,memoryStore,openIDB} from '../static/engine.mjs';
 import * as wire from '../static/wire.mjs';
-const browser=false,fetched=[],acks=[];
+const browser=typeof window!=='undefined',fetched=[],acks=[];
+let holdPageFetch;
 let checks=0;const check=(x,m)=>{assert.ok(x,m);checks++;};
 const blobs=new Map(),pubs=new Map(),chains=new Map(),profiles=new Map(),engines=[];
 const json=(v,status=200)=>new Response(v==null?null:JSON.stringify(v),{status});
@@ -11,7 +12,7 @@ const fetch=async(url,o={})=>{
  // Blob state replies carry no bytes, as the relay's do.
  const state=({bytes,...b})=>json(b);
  if(p==='/v1/blobs'){const b=JSON.parse(o.body);blobs.set(b.id,{...b,received:0,state:'uploading',bytes:new Uint8Array(b.size)});return state(blobs.get(b.id));}
- if(p.startsWith('/v1/blobs/')){const id=p.split('/')[3],b=blobs.get(id);if(p.endsWith('/data')){fetched.push(id);if(!b)return json({error:'not found'},404);return new Response(b.bytes);}if(o.method==='PUT'){const bytes=new Uint8Array(o.body);b.bytes.set(bytes,Number(u.searchParams.get('offset')));b.received+=bytes.length;}if(p.endsWith('/complete'))b.state='stored';return state(b);}
+ if(p.startsWith('/v1/blobs/')){const id=p.split('/')[3],b=blobs.get(id);if(p.endsWith('/data')){fetched.push(id);if(holdPageFetch){const fail=await holdPageFetch();if(fail)return json({error:'temporarily unavailable'},503);}if(!b)return json({error:'not found'},404);return new Response(b.bytes);}if(o.method==='PUT'){const bytes=new Uint8Array(o.body);b.bytes.set(bytes,Number(u.searchParams.get('offset')));b.received+=bytes.length;}if(p.endsWith('/complete'))b.state='stored';return state(b);}
  if(p==='/v1/version')return json({features:['env2','env3','person2','caps','notify1']});
  if(p.endsWith('/profile'))return json(profiles.get(p.slice(11,-8)));
  if(p.startsWith('/v1/persons/')&&p.endsWith('/chain'))return json({records:chains.get(p.slice(12,-6)).filter(r=>r.seq>Number(u.searchParams.get('after'))),more:false});
@@ -203,4 +204,49 @@ for(const [conv,ranges] of [['chat-window',[[4,5],[3,4],[2,3],[1,2]]],['chat-sec
  check(fetched.length===before+4&&(await job(pages[3].id)).state==='done',conv+': one request fetches the next older page');
 }
 phone.historyPageEntries=3;
+if(browser){
+ const conv='chat-retry', recent=await descriptor(conv,2,2), older=await descriptor(conv,1,1);
+ const dm=await phone.api('/api/dm/new',{address:peer.address});
+ for(const d of [recent,older])await phone.admit(d.data,wire.parseEnvelope(d.data));
+ await step();
+ let enter,release;
+ const entered=new Promise(resolve=>enter=resolve),blocked=new Promise(resolve=>release=resolve);
+ holdPageFetch=()=>{enter();return blocked;};
+ let failedAt;
+ const unlisten=phone.listen(()=>phone.olderHistoryField(conv).then(field=>{
+  if(field.history_older==='failed')failedAt??=performance.now();
+ }));
+ const before=fetched.length, start=performance.now();
+ const loading=await phone.api('/api/dm/history/older',{id:conv});
+ const loadingMs=Math.round(performance.now()-start);
+ check(loading.history_older==='loading'&&loadingMs<1100,'the request returns loading before the blob replies');
+ await entered;
+ const navigateStart=performance.now(), openedDM=await phone.api('/api/dm?id='+dm.id+'&group_refs=0');
+ const navigateMs=Math.round(performance.now()-navigateStart);
+ check(openedDM.id===dm.id&&navigateMs<1100,'another chat opens while the page fetch is blocked');
+ check((await phone.requestOlderHistory(conv)).history_older==='loading'&&fetched.length===before+1,'repeated request does not fetch another page');
+ const sendID=wire.newID(),sendStart=performance.now();
+ await phone.api('/api/dm/send',{ id:sendID, conv:dm.id, body:'while history waits' });
+ const queuedMs=Math.round(performance.now()-sendStart);
+ const copies=await phone.store.transferOriginal('outbox',dm.id,sendID);
+ check(queuedMs<1100&&copies.some(row=>row.to===peer.address),'an unrelated DM queues durably while the page fetch is blocked');
+ // Let any already scheduled loading notification settle before the failure.
+ await new Promise(resolve=>setTimeout(resolve,350));
+ const failureStart=performance.now();
+ release(true);
+ await settle(phone);
+ for(let i=0;i<100&&!failedAt;i++)await new Promise(resolve=>setTimeout(resolve,10));
+ const failureMs=Math.round(failedAt-failureStart);
+ check(failureMs<1100,'a failed fetch must notify the view after the loading event');
+ check((await job(older.id)).index===0&&!acked(older.id,'release'),'temporary failure keeps the exact page without releasing it');
+ holdPageFetch=null;
+ await step();
+ check(fetched.length===before+1&&(await phone.olderHistoryField(conv)).history_older==='failed','unrelated wakes preserve the failed state until the reader retries');
+ await phone.requestOlderHistory(conv);await step();
+ const finished=await job(older.id),released=acked(older.id,'release');
+ check(fetched.length===before+2&&finished.state==='done'&&released,`retry fetches the same retained page and releases it after import (${fetched.length-before} fetches, ${finished.state}, release=${released})`);
+ unlisten();
+ for(const e of engines){await settle(e);await e.close();e.store.close();}
+ window.earlierHistoryFeedbackResult={ok:true,checks,loadingMs,navigateMs,queuedMs,failureMs};
+}
 console.log('history pages browser receiver checks',checks);

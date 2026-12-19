@@ -371,6 +371,7 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
   function pageWanted(job,shown){
     if(!job.conv)return true;
     if((e.deletedAt?.get(job.conv)||0)>=job.last)return false;
+    if(job.requested&&job.error)return false; // the reader's retry clears the error (Go RequestOlderHistory)
     if(job.requested||job.index>0)return true; // ciphertext kept here by an earlier build alone is not a start
     let rows=0;for(const [last,n] of shown.get(job.conv)||[])if(last>=job.last)rows+=n;
     return rows<windowRows();
@@ -474,21 +475,21 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
           await yieldTurn();
         }
       }catch{
-        const current=await e.store.get('kv',incoming+job.id);
+        const key=incoming+job.id,current=await e.store.get('kv',key);
+        if(!current||current.state==='done'||current.state==='gone'||current.released)continue;
         // Go pageSourceGone: a page whose writer has since left this person
         // (removed, revoked or re-keyed) can never be admitted: unavailable.
-        const own=current?.conv&&await e.store.get('kv','person');
-        if(own&&!own.devices?.some(d=>d.address===current.from&&d.fingerprint===current.from_key)){
-          await e.store.write([{s:'kv',k:incoming+job.id,v:{...current,state:'gone',requested:false,error:'gone'}},releaseOp(current)]);
-          e.flushReceipts().catch(()=>{});
-          e.changed(true);
-          continue;
+        const own=current.conv&&await e.store.get('kv','person');
+        const gone=own&&!own.devices?.some(d=>d.address===current.from&&d.fingerprint===current.from_key);
+        if(gone||current.error!=='import_pending'){
+          const next=gone?{...current,state:'gone',requested:false,error:'gone'}:{...current,error:'import_pending'};
+          const checks=[{s:'kv',k:key,v:current}];
+          if(gone)checks.push({s:'kv',k:'person',v:own});
+          try{await e.store.write([{s:'kv',k:key,v:next},...(gone?[releaseOp(current)]:[])],checks);}
+          catch(error){if(error instanceof StoreConflict)continue;throw error;}
+          if(gone)e.flushReceipts().catch(()=>{});
+          if(gone||current.requested)e.changed(true,current.conv);
         }
-        if(current)await e.store.write([{
-          s:'kv',k:incoming+job.id,v:{
-            ...current,error:'import_pending'
-          }
-        }]);
       }finally{
         if(job?.conv)ended(shown,await e.store.get('kv',incoming+job.id));
         if(job?.index>published)e.changed(true);

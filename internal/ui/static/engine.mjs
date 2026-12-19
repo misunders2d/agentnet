@@ -93,12 +93,11 @@ const linkTTL = 9 * 60;
 const clockOffWords = "Your device's clock is off. Turn on automatic date & time, then try again.";
 const clockOff = e => e instanceof HubError && (e.reason === "clock_ahead" || e.status === 401 && e.message === "request time outside allowed clock skew");
 // A phone opened after hours closed catches up on hundreds of messages
-// (MEL-546). receiptWidth bounds the receipts sent at once; arrivals tell
-// the page at once when they start, then at gaps from burstFirst doubling
-// to burstMost while they keep coming, and once burstQuiet ms after the
-// last, instead of after every message.
+// (MEL-546). Bound parallel receipts and coalesce view updates. Fix the
+// refresh deadline when work first arrives so continuous catch-up cannot
+// postpone the view of a committed turn.
 const receiptWidth = 8;
-const burstFirst = 1000, burstMost = 8000, burstQuiet = 250;
+const arrivalRefresh = 250;
 // A received envelope whose admission fails unexpectedly (neither a hold
 // nor an unreachable server) is set aside under receive-error/ beside its
 // exact ciphertext: no receipt, the stream goes on, and the existing
@@ -1181,7 +1180,7 @@ export class Engine {
     this.notKept = new Map(); // received file blob id -> why its ciphertext is not kept here (gone, full, large)
     this.fetching = new Map(); // "ct/" + blob id -> the one fetch of it under way
     this.erased = new Set(); // erased turn names (conv|key|lid), as the erased store holds them
-    this.burst = { gap: 0, told: 0, pending: false, quiet: null }; // arrivals told to the page (changed)
+    this.burst = { told: -Infinity, timer: null }; // arrivals told to the page (changed)
     this.keepQueue = []; this.keepScan = false; // received files to keep here (keepFiles)
     this.retractionCache = null; // { mark, rows }: the retractions held, as of the store's retractionMark
   }
@@ -1245,12 +1244,10 @@ export class Engine {
   }
 
   // changed tells the page something changed. An arrival (a message or
-  // receipt the stream brought) is told at once when arrivals start, then
-  // at growing gaps while they keep coming, and once when they stop: a
-  // catch-up of hundreds of messages had the page read every view again
-  // after each one (MEL-546). Anything else is told at once. conv: the one
-  // conversation all of it shows in, so an open other chat is not read again
-  // (the daemon's "c:" keys); without it the page reads everything again.
+  // receipt the stream brought) is told at once after an idle period and
+  // at a fixed cadence during catch-up (MEL-546). Local changes are told
+  // at once. conv names the changed chat (the daemon's "c:" keys) so an
+  // open unrelated chat does not have to refresh.
   changed(arrival = false, conv = "") {
     this.seq++;
     const b = this.burst;
@@ -1265,8 +1262,9 @@ export class Engine {
   }
 
   tell() {
-    this.burst.pending = false;
-    this.burst.told = Date.now(); // pacing for the page, not a protocol time
+    clearTimeout(this.burst.timer);
+    this.burst.timer = null;
+    this.burst.told = performance.now();
     const keys = this.burst.keys ? [...this.burst.keys] : undefined;
     this.burst.keys = undefined; // none since this telling
     for (const f of this.listeners) {
@@ -1276,11 +1274,9 @@ export class Engine {
 
   arrived() {
     const b = this.burst;
-    clearTimeout(b.quiet);
-    b.quiet = setTimeout(() => { b.quiet = null; b.gap = 0; if (b.pending) this.tell(); }, burstQuiet);
-    if (!b.gap) { b.gap = burstFirst; return this.tell(); }
-    if (Date.now() - b.told >= b.gap) { b.gap = Math.min(2 * b.gap, burstMost); return this.tell(); }
-    b.pending = true;
+    const wait = arrivalRefresh - (performance.now() - b.told);
+    if (wait <= 0) this.tell();
+    else b.timer ??= setTimeout(() => this.tell(), wait);
   }
 
   // ---- the relay
@@ -2203,9 +2199,11 @@ export class Engine {
     const job=retry||(pending.some(j=>j.requested)?null:pending.sort((a,b)=>b.last-a.last)[0]);
     if(job){
       const key="history-archive/in/"+job.id;
-      try{await this.store.write([{s:"kv",k:key,v:{...job,requested:true,error:""}}],[{s:"kv",k:key,v:job}]);}
+      try{
+        await this.store.write([{s:"kv",k:key,v:{...job,requested:true,error:""}}],[{s:"kv",k:key,v:job}]);
+        this.changed(false,conv);
+      }
       catch(error){if(!(error instanceof StoreConflict))throw error;}
-      this.changed(true);
       this.archives().wake().catch(()=>{});
     }
     return {history_older:(await this.olderHistoryField(conv)).history_older||""};

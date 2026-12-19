@@ -39,8 +39,22 @@ export function projectDeviceThreads({ inbox, outbox }, { address, fingerprint, 
     ...outbox.filter(m => m.v === 1 && !m.aside && !erased(m)).map(m => ({ ...m, dir: deviceHistoryDirection(m, 'out', m.from || address), peer: threadPeer(m, 'outbox'), author_fp: fingerprint })),
   ];
   const byID = new Map(msgs.map(m => [m.id, m])), parent = new Map(msgs.map(m => [m.id, m.id]));
+  const replies = new Map();
   for(const m of msgs){const meta=m.device_history;m.from ||= m.stored_in?m.peer:address;m.original_recipient=meta?.recipient||(m.stored_in?address:m.to);m.original_recipient_key=meta?.recipient_key||(m.stored_in?fingerprint:m.recipient_fp||m.fp);m.peer_key=m.stored_in?m.author_fp:m.recipient_fp||m.fp;m.destination=directDestination(m);}
-  for(const m of msgs){if(!m.destination?.host||m.destination.fingerprint)continue;const keys=new Set(msgs.filter(child=>child.reply_to===m.id&&(["answer","result"].includes(child.kind)||child.status==="progress")&&child.destination?.host===m.destination.host&&child.destination.agent_id===m.destination.agent_id&&child.destination.fingerprint).map(child=>child.destination.fingerprint));if(keys.size===1)m.destination={...m.destination,fingerprint:[...keys][0]};}
+  for (const m of msgs) {
+    if (!m.reply_to || !(["answer", "result"].includes(m.kind) || m.status === "progress")) continue;
+    let children = replies.get(m.reply_to);
+    if (!children) replies.set(m.reply_to, children = []);
+    children.push(m);
+  }
+  for (const m of msgs) {
+    if (!m.destination?.host || m.destination.fingerprint) continue;
+    const keys = new Set();
+    for (const { destination } of replies.get(m.id) || []) {
+      if (destination?.host === m.destination.host && destination.agent_id === m.destination.agent_id && destination.fingerprint) keys.add(destination.fingerprint);
+    }
+    if (keys.size === 1) m.destination = { ...m.destination, fingerprint: keys.values().next().value };
+  }
   const resolve=(m,seen=new Set())=>{if(!m||seen.has(m.id))return null;seen.add(m.id);return m.destination||=(resolve(byID.get(m.reply_to),seen));};
   for(const m of msgs)resolve(m);
   const find = x => {
@@ -54,11 +68,10 @@ export function projectDeviceThreads({ inbox, outbox }, { address, fingerprint, 
   const groups = new Map();
   // Self-delivery retains both transport copies. Present the sent row once,
   // as the native client does; its ID also reconciles optimistic send previews.
-  const selfDelivered = m => m.stored_in && outbox.some(o => o.id === m.id && (m.author_fp === o.author_fp || m.from === (o.from || address) || m.fp === fingerprint));
-  // Self-delivery retains both transport copies. Present the sent row once,
-  // as the native client does; its ID also reconciles optimistic send previews.
+  const sentByID = new Map(outbox.map(m => [m.id, m]));
   for (const m of msgs) {
-    if (selfDelivered(m)) continue;
+    const sent = m.stored_in && sentByID.get(m.id);
+    if (sent && (m.author_fp === sent.author_fp || m.from === (sent.from || address) || m.fp === fingerprint)) continue;
     const root = find(m.id);
     let group = groups.get(root);
     if (!group) groups.set(root, group = []);

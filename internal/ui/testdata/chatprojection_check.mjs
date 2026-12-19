@@ -31,6 +31,28 @@ await store.write([{s:'inbox',k:answer,v:{...await store.get('inbox',answer),dev
 check((await readThreadRows(store,id)).inbox.length===1,'native original ignores stale peer metadata');
 await store.write([{s:'inbox',k:'imported',v:{v:1,id:'imported',from:'owner/phone',history:true,replica:true,at:4000,kind:'question',device_history:{peer,direction:'out'}}}]);
 check((await store.byThreadPeer('inbox',peer)).some(m=>m.id==='imported'),'imported own-history uses its verified projected peer');
+
+const shared=engine.address, key='b'.repeat(64), host={host:peer,fingerprint:key,agent_id:''};
+const sample=(id,fields={})=>({v:1,id,at:1000,kind:'message',...fields});
+await store.write([
+ {s:'outbox',k:'self',v:sample('self',{from:shared,to:shared,fp:engine.fp})},
+ {s:'inbox',k:'self',v:sample('self',{from:shared,fp:engine.fp})},
+ {s:'outbox',k:'collision',v:sample('collision',{from:shared,to:shared,fp:engine.fp})},
+ {s:'inbox',k:'collision',v:sample('collision',{from:peer,fp:key})},
+ {s:'outbox',k:'legacy',v:sample('legacy',{to:peer,kind:'question',destination:{...host,fingerprint:''}})},
+ {s:'inbox',k:'legacy-status',v:sample('legacy-status',{from:peer,fp:key,kind:'answer',reply_to:'legacy',destination:host})},
+ {s:'outbox',k:'ambiguous',v:sample('ambiguous',{to:peer,kind:'question',destination:{...host,fingerprint:''}})},
+ {s:'inbox',k:'ambiguous-first',v:sample('ambiguous-first',{from:peer,fp:key,kind:'result',reply_to:'ambiguous',destination:host})},
+ {s:'inbox',k:'ambiguous-second',v:sample('ambiguous-second',{from:peer,fp:key,kind:'message',status:'progress',reply_to:'ambiguous',destination:{...host,fingerprint:'c'.repeat(64)}})},
+]);
+const relevant=await readThreadRows(store,'legacy');
+for(const table of ['inbox','outbox'])relevant[table].push(...(await store.byThreadPeer(table,shared)));
+const saved=projectDeviceThreads(relevant,{address:shared,fingerprint:engine.fp,erased:()=>false}).flat();
+check(saved.filter(m=>m.id==='self').length===1,'own transport copies appear once');
+check(saved.filter(m=>m.id==='collision').length===2,'an unrelated original with the same ID stays visible');
+check(saved.find(m=>m.id==='legacy').destination.fingerprint===key,'the exact legacy result identifies the host key');
+check(saved.find(m=>m.id==='ambiguous').destination.fingerprint==='','conflicting legacy results do not select a host key');
+
 const chain=Array.from({length:30000},(_,i)=>({v:1,id:String(i),from:peer,at:i,reply_to:i?String(i-1):'',kind:'message'}));
 const chainStart=performance.now(),groups=projectDeviceThreads({inbox:chain,outbox:[]},{address:engine.address,fingerprint:engine.fp,erased:()=>false}),chainMS=performance.now()-chainStart;
 check(groups.length===1&&groups[0].length===chain.length,'long reply chain grouped once without copying each bucket');
