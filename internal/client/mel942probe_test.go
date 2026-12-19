@@ -221,6 +221,7 @@ func mel942Legs(t *testing.T) {
 			r.send, r.state, r.at = d, state, time.Now().Add(-d)
 		} else {
 			r.total = d
+			trace.Log(context.Background(), "mel942rest", fmt.Sprintf("%d %d", k, (d - r.send).Nanoseconds()))
 		}
 	}
 	t.Cleanup(func() {
