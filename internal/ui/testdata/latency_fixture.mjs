@@ -1179,9 +1179,15 @@ try {
     assert(!control(/^Turn (on|off) (automatic answers|tasks without asking)/)&&!control('Stop automatic answers')&&!control('Allow future tasks'),'browser must not offer local execution grants');
     assert(JSON.stringify(grants)===JSON.stringify(before)&&grantWrites()===writes,'browser permission presentation mutated native grants');
     reports.permissionPresentation={nativeControls:false,grantWrites:0,grantsUnchanged:true,receivingComputerRequired:true};
-   }else for(const [id,target,confirm,done]of [['questions-off',/^Turn off automatic answers for Vitalii/,'Stop automatic answers',()=>grants.questions.length===0],['questions-on',/^Turn on automatic answers for Vitalii/,'Answer automatically',()=>grants.questions.length===1],['own-tasks-on',/^Turn on tasks without asking for My devices/,'Allow future tasks',()=>grants.tasks.length===1],['own-tasks-off',/^Turn off tasks without asking for My devices/,'Remove permission',()=>grants.tasks.length===0]]){
+   }else for(const [id,target,confirm,pending,result,done] of [
+    ['questions-off',/^Turn off automatic answers for Vitalii/,'Stop automatic answers',/^Turning off automatic answers for Vitalii/,/^Turn on automatic answers for Vitalii/,()=>grants.questions.length===0],
+    ['questions-on',/^Turn on automatic answers for Vitalii/,'Answer automatically',/^Turning on automatic answers for Vitalii/,/^Turn off automatic answers for Vitalii/,()=>grants.questions.length===1],
+    ['own-tasks-on',/^Turn on tasks without asking for My devices/,'Allow future tasks',/^Allowing tasks without asking for My devices/,/^Turn off tasks without asking for My devices/,()=>grants.tasks.length===1],
+    ['own-tasks-off',/^Turn off tasks without asking for My devices/,'Remove permission',/^Removing task permission for My devices/,/^Turn on tasks without asking for My devices/,()=>grants.tasks.length===0]
+   ]){
     await tap('permissions.review-'+id,control(target),()=>!!control(confirm),'explicit scoped grant confirmation visible');
-    await tap('permissions.confirm-'+id,control(confirm),()=>done()&&!control(confirm),'exact grant change reflected after API result');await retire();
+    const confirmed=()=>done()&&!control(confirm)&&!!control(result)&&!control(result).disabled;
+    await tap('permissions.confirm-'+id,control(confirm),brief(()=>control(pending)?.disabled||confirmed()),'saving that permission or confirmed row visible',confirmed);await retire();
    }
   }
   if(suite==='agents'){

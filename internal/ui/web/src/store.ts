@@ -139,8 +139,7 @@ export class Store {
   private alive = true;
   private unreadReturn: Open = null;
   private landing = exactLanding({
-    cached: id => this.state.views[id],
-    api: () => this.api, self: () => this.state.overview?.me.fingerprint,
+    api: () => this.api, cached: id => this.state.views[id], self: () => this.state.overview?.me.fingerprint,
     publish: () => { for (const fn of this.subs) fn(); },
     enter: ({ open, row, topic }, view) => {
       this.unreadReturn = row ? open : null;
@@ -367,9 +366,16 @@ export class Store {
     if (!this.personRenameWork && this.state.personRename?.request === request && this.state.personRename.error) this.set({ personRename: undefined });
   }
 
+  async makeService() {
+    if (this.state.serviceSaving || this.state.personCreation || this.state.overview?.role !== "unset") return;
+    this.set({ serviceSaving: true });
+    try { await this.run(api => api.serviceRole(), "This computer is a service or bot.", "wait"); }
+    finally { this.set({ serviceSaving: false }); }
+  }
+
   private createPerson(label: string, calls: Api): ReturnType<Api["createPerson"]> {
     const o = this.state.overview;
-    if (!this.alive || !o?.persons || o.person || o.role !== "unset" || o.link?.state === "pending") return Promise.reject(Error("Person setup is no longer available on this device."));
+    if (!this.alive || this.state.serviceSaving || !o?.persons || o.person || o.role !== "unset" || o.link?.state === "pending") return Promise.reject(Error("Person setup is no longer available on this device."));
     if (this.personCreationWork) return this.state.personCreation?.request.label === label ? this.personCreationWork : Promise.reject(Error("Wait for the current person setup to finish."));
     const old = this.state.personCreation;
     if (old?.saved) return old.request.label === label ? Promise.resolve(old.saved) : Promise.reject(Error("Check the saved person before trying setup again."));
@@ -2632,15 +2638,14 @@ export class Store {
     }
   }
 
-  async run<R>(fn: (a: Api) => Promise<R>, ok?: string): Promise<R | undefined> {
+  async run<R>(fn: (a: Api) => Promise<R>, ok?: string, refresh?: "wait"): Promise<R | undefined> {
     try {
       const r = await fn(this.api);
       if (this.alive && ok) this.toast(ok, "ok");
-      if (this.alive) void this.refetch();
+      if (this.alive) { const read = this.refetch(); if (refresh === "wait") await read; }
       return r;
     } catch (e) {
-      // A workspace being left or replaced answers its old view this way:
-      // the host remounts the interface, so there is nothing to tell.
+      // A disconnected workspace remounts without its old view.
       if (this.alive && errorText(e) !== "stale or disconnected workspace") this.toast(errorText(e), "error");
       return undefined;
     }

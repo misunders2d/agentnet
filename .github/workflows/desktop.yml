@@ -166,7 +166,7 @@ jobs:
               if ! AGENTNET_LATENCY_HELD=separate go test ./internal/ui -run '^TestUIResponsivenessRendered$' -count=1 -timeout 600s -v 2>&1 | tee "$evidence/browser-$mode-$suites.log"; then failed=1; fi
             done
             # Required once per OS and mode, also for focused workloads: every
-            # write held 1100 ms (suites actions,outbox), same engines and viewports.
+            # write held 1100 ms (suites actions,outbox,permissions), same engines and viewports.
             held_log="$evidence/browser-$mode-held-writes.log"
             if ! AGENTNET_LATENCY_HELD=only AGENTNET_LATENCY_ENGINES=chromium,firefox,webkit AGENTNET_LATENCY_VIEWPORTS=1440x960,390x844 \
               go test ./internal/ui -run '^TestUIResponsivenessRendered$' -count=1 -timeout 600s -v 2>&1 | tee "$held_log"; then failed=1; fi

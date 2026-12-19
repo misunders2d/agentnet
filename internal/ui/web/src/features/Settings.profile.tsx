@@ -81,10 +81,11 @@ export function ProfileSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingE
 function ServiceRole() {
   const store = useApp();
   const [open, setOpen] = useState(false);
+  const saving = useStore(store, s => s.serviceSaving);
   return <div className="mt-4">
-    <Button variant="outline" onClick={() => setOpen(true)}>It is a service or bot…</Button>
+    <Button variant="outline" disabled={saving} aria-busy={saving || undefined} onClick={() => setOpen(true)}>{saving ? "Saving as a service or bot…" : "It is a service or bot…"}</Button>
     <Confirm open={open} onOpenChange={setOpen} title="A service or bot" ok="It is a service or bot" danger={false}
-      onOk={() => store.run((a) => a.serviceRole(), "This computer is a service or bot.")}>
+      onOk={() => void store.makeService()}>
       <p>This computer has no person. Nobody writes personal chats as a human here, or asks others to trust it as one. It keeps its device conversations and invitations.</p>
       <p className="mt-2">Choose this for a server, automation or bot.</p>
     </Confirm>
@@ -164,6 +165,7 @@ function Rename({ person }: { person: T.PersonView }) {
 function CreatePerson() {
   const store = useApp();
   const pending = useStore(store, s => s.personCreation);
+  const serviceSaving = useStore(store, s => s.serviceSaving);
   const offline = useStore(store, s => s.conn !== "live");
   const [name, setName] = useState("");
   const [checking, setChecking] = useState(false);
@@ -172,7 +174,7 @@ function CreatePerson() {
   const submit = (label: string) => { void store.api.createPerson(label).catch(() => {}); };
   const create = (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || pending || offline) return;
+    if (!name.trim() || pending || offline || serviceSaving) return;
     submit(name.trim());
   };
   return (
@@ -191,7 +193,7 @@ function CreatePerson() {
           <label htmlFor="settings-new-name" className="block font-semibold">Your name</label>
           <input id="settings-new-name" className={input} value={name} maxLength={64} autoComplete="name" placeholder="What people call you" onChange={(e) => setName(e.target.value)} />
           <Hint>It’s the name people see. It isn’t checked, so it proves nothing on its own.</Hint>
-          <Button type="submit" variant="act" size="lg" disabled={!name.trim() || offline}>Set up my person</Button>
+          <Button type="submit" variant="act" size="lg" disabled={!name.trim() || offline || serviceSaving}>Set up my person</Button>
         </form>}
       </Card>
       <Hint className="px-1">Already use AgentNet on another device? Add this one from there instead (You → Your devices → Add a device), so you’re one person everywhere.</Hint>

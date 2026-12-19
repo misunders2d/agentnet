@@ -49,7 +49,7 @@ function TrustFixture(){
  f.changeTrust=(peer,pending)=>setThread({...thread,peer,key:{...thread.key,pending}});
  React.useLayoutEffect(()=>{
   if(!open)return;
-  const button=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Trust the new identity');
+  const button=[...document.querySelectorAll('button')].find(b=>['Trust the new identity','Trusting…'].includes(b.textContent.trim()));
   const checkbox=document.querySelector('[role="dialog"] input[type="checkbox"]');
   f.trustCommits.push({peer:thread.peer,key:thread.key.pending,disabled:button?.disabled,checked:checkbox?.checked});
  },[open,thread]);
@@ -165,12 +165,17 @@ function measureEdit(page, id, event, selector, condition = 'visible', key) {
    await compare.click();commit=await change('fixture/b','');assert.equal(commit.disabled,true,'absent pending key invalidates comparison');assert.equal(commit.checked,false);
    commit=await change('fixture/b','key-c');assert.equal(commit.disabled,true);await compare.click();
    await sheet.getByRole('button',{name:'Not now',exact:true}).click();await sheet.waitFor({state:'hidden'});await page.getByRole('button',{name:'Compare identity',exact:true}).click();await sheet.waitFor();assert.equal(await trust.isDisabled(),true,'reopening requires comparison again');
-   await compare.click();await trust.click();await page.waitForFunction(()=>fixture.writes.length===1);assert.equal(await trust.isDisabled(),true);
-   commit=await change('fixture/b','key-d');assert.equal(commit.disabled,true);await compare.click();assert.equal(await trust.isDisabled(),true,'a pending trust action cannot be duplicated after a key change');
+   const trusting=sheet.getByRole('button',{name:'Trusting…',exact:true}),t0=Date.now();
+   await compare.click();await trust.click();await trusting.waitFor();const shown=Date.now()-t0;assert.ok(shown<1100,'Trusting… took '+shown+'ms');await page.waitForFunction(()=>fixture.writes.length===1);assert.equal(await trusting.isDisabled(),true);
+   if(evidence)await page.screenshot({path:path.join(evidence,'trust-pending-'+width+'.png')});
+   commit=await change('fixture/b','key-d');assert.equal(commit.disabled,true);await compare.click();assert.equal(await trusting.isDisabled(),true,'a pending trust action cannot be duplicated after a key change');
    assert.deepEqual(await page.evaluate(()=>fixture.writes.map(x=>x.b)),[{do:'trust',id:'fixture/b',key:'key-c'}],'submit only the explicitly compared peer/key');
    await page.evaluate(()=>fixture.finish(0));await sheet.waitFor({state:'hidden'});await page.getByRole('button',{name:'Compare identity',exact:true}).click();await sheet.waitFor();assert.equal(await trust.isDisabled(),true);await compare.click();await trust.click();await page.waitForFunction(()=>fixture.writes.length===2);
-   assert.deepEqual(await page.evaluate(()=>fixture.writes.map(x=>x.b)),[{do:'trust',id:'fixture/b',key:'key-c'},{do:'trust',id:'fixture/b',key:'key-d'}]);await page.evaluate(()=>fixture.finish(1));await sheet.waitFor({state:'hidden'});
-   assert.deepEqual(errors,[]);console.log(JSON.stringify({width,changedKey:true,returnedKey:true,changedPeer:true,absentKey:true,reopened:true,pendingNoDuplicate:true,exactComparedSubmission:true,liveTrust:false}));await page.close();
+   assert.deepEqual(await page.evaluate(()=>fixture.writes.map(x=>x.b)),[{do:'trust',id:'fixture/b',key:'key-c'},{do:'trust',id:'fixture/b',key:'key-d'}]);
+   // A refusal keeps the sheet and restores the button for a retry; nothing reads as trusted.
+   await page.evaluate(()=>fixture.finish(1,true));await trust.waitFor();assert.equal(await trust.isEnabled(),true,'refusal restores Trust');assert.equal(await sheet.isVisible(),true);
+   await trust.click();await page.waitForFunction(()=>fixture.writes.length===3);await page.evaluate(()=>fixture.finish(2));await sheet.waitFor({state:'hidden'});
+   assert.deepEqual(errors,[]);console.log(JSON.stringify({width,changedKey:true,returnedKey:true,changedPeer:true,absentKey:true,reopened:true,pendingNoDuplicate:true,trustingMs:shown,refusalRestores:true,exactComparedSubmission:true,liveTrust:false}));await page.close();
   }
   console.log('trust comparison rendered PASS');return;
  }

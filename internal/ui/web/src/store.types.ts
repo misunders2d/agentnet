@@ -149,6 +149,7 @@ export interface State {
   muteChanges: Record<string, { muted: boolean }>; // conversation -> chosen mute, shown before the host confirms
   pictureChange?: { person: T.PersonView; seq: number; png: string; saved?: T.PersonView };
   personRename?: { request: { person: string; original: string; label: string }; saved?: T.PersonView; error?: string };
+  serviceSaving?: boolean;
   personCreation?: { request: { address: string; fingerprint: string; label: string }; saved?: { person: T.PersonView; note: string }; error?: string };
   workspaceRename?: { request: { address: string; fingerprint: string; person?: string; original: string; name: string }; saved?: T.WorkspaceInfoView; error?: string };
   googleAccessChange?: { request: { address: string; fingerprint: string; person?: string; change: T.GoogleAccessChange }; saved?: boolean; error?: string };

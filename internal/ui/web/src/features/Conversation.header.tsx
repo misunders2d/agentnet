@@ -20,7 +20,8 @@ import { RemindSheet, latestReceived } from "./Reminders";
 import { ReportSheet } from "./Report";
 import { BlockConfirm, useBlocked } from "./Block";
 import { groupRights, useGroupChange } from "./GroupAdmin";
-import { DeviceGrantConfirm, type GrantChange } from "./Trust";
+import { DeviceGrantConfirm, grantSaving, type GrantChange } from "./Trust";
+import { useGrantUpdates } from "./AgentsView.grants";
 import { agentLabel, eventKind, hostOf, roomTitle, threadAgentName, type Ctx } from "./Message.model";
 import { usePortal } from "../owned";
 import { ProjectSpaceSheet } from "./Drive";
@@ -153,6 +154,7 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
   const [block, setBlock] = useState(false);
   const blocked = useBlocked(dmPeer?.person);
   const [grant, setGrant] = useState<GrantChange | null>(null);
+  const grantSave = useGrantUpdates(), savingWords = th ? Object.entries(grantSave.saving).filter(([k]) => [th.peer, th.question_target, th.task_target].some(p => p && k.startsWith(p + " "))).map(([, c]) => grantSaving[c]).join(" · ") : "";
   const [space, setSpace] = useState(false);
   const rights = groupRights(t, overview);
   const change = useGroupChange(t);
@@ -235,11 +237,12 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
         {avatar}
         <span className="min-w-0">
           <span className={"block truncate font-display font-bold leading-tight " + (wide ? "text-[22px]" : "text-[18px]")}>{title || " "}</span>
-          {(sub || muteWords) && (
+          {(sub || muteWords || savingWords) && (
             <span className="flex items-center gap-1.5 truncate text-[14px] text-text-2" title={online != null ? presenceTitle : undefined}>
               {online != null && <span aria-hidden="true" className={"size-2 shrink-0 rounded-full " + (online ? "bg-online" : "[box-shadow:inset_0_0_0_1.5px_var(--an-muted)]")} />}
               {muteWords && <span data-mute={muteChange ? "pending" : "muted"} className="flex shrink-0 items-center gap-1"><IconBellOff size={14} aria-hidden="true" />{muteWords}</span>}
-              {sub && <span className="truncate">{sub}</span>}
+              {savingWords && <span data-grant="pending" className="truncate">{savingWords}</span>}
+              {sub && !savingWords && <span className="truncate">{sub}</span>}
             </span>
           )}
         </span>
@@ -298,7 +301,7 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
       {dmPeer?.person && <BlockConfirm person={dmPeer.person} name={personName(dmPeer)} open={block} onOpenChange={setBlock} />}
       {report !== null && dmPeer && <ReportSheet open={report} onOpenChange={setReport} subject={{ name: personName(dmPeer), address: dmPeer.address, person: dmPeer.person }} />}
       {remind !== null && latest && <RemindSheet open={remind} onOpenChange={setRemind} m={latest} r={latestReminder} />}
-      {grants && th && <DeviceGrantConfirm change={grant} onClose={() => setGrant(null)} peer={grant === "revoke_tasks" ? (th.task_target || th.peer) : grant === "unapprove" ? (th.question_target || th.peer) : th.peer} thread={th} />}
+      {grants && th && <DeviceGrantConfirm change={grant} onClose={() => setGrant(null)} onSave={grantSave.save} peer={grant === "revoke_tasks" ? (th.task_target || th.peer) : grant === "unapprove" ? (th.question_target || th.peer) : th.peer} thread={th} />}
       <Confirm open={del} onOpenChange={o => { if (!o) setDel(false); }} ok="Delete" onOk={remove}
         title={th ? "Delete this whole chat from your devices?" : "Delete this conversation from your devices?"}>
         {th ? <p>{chatTopics(chatKey, overview)} here and, once they connect and update, on your other linked devices.{deviceKeeper(th.peer, overview)} A new message starts the chat again.</p> : <>
@@ -343,9 +346,9 @@ export function GuestBar({ thread, helpers: hs, onDismissed }: { thread: T.DMThr
   useEffect(() => {
     if (!pending || !store.isActive() || store.get().open?.id !== thread.id || store.get().pending) return;
     const current = (pending.agent ? thread.agents : thread.guests)?.find(p => p.pid === pending.pid);
-    if (current?.state !== "dismissed") return;
+    if (current?.state === "active" || current?.state === "invited") return;
     setPending(null);
-    onDismissed(pending);
+    if (current?.state === "dismissed") onDismissed(pending);
   }, [thread, pending, onDismissed]);
   if (!hs.length) return null;
   if (hs.length > 1) {
@@ -366,8 +369,9 @@ export function GuestBar({ thread, helpers: hs, onDismissed }: { thread: T.DMThr
     if (!store.isActive() || selected?.kind !== "dm" || selected.id !== thread.id) return;
     setPending(h);
     const r = await h.dismiss();
-    if (r === undefined) setPending(null);
-    else if (store.get().open === selected) await store.refreshOpen();
+    if (r === undefined || (store.get().open === selected && !await store.refreshOpen())) {
+      setPending(current => current === h ? null : current);
+    }
   };
   return (
     <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-2.5 border-b-[1.5px] border-outline bg-guest-bg py-0.5 pl-3 pr-2">

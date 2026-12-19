@@ -18,7 +18,8 @@ host, including its documented additions (`onSkinsChange`,
 | File | What it owns |
 |---|---|
 | `api.ts`, `api.gen.ts` | every route, typed; `errorText` |
-| `store.ts` | overview (`/api/overview?topics=1`: archived topics counted, not listed), the open conversation, connection, drafts, toasts, tab, invite sheet, room panel; `store.run(fn, okText)` performs an action and reports failure in words |
+| `store.ts` | overview (`/api/overview?topics=1`: archived topics counted, not listed), the open conversation, connection, drafts, toasts, tab, invite sheet, room panel; `store.run(fn, okText)` performs an action and reports failure in words. The optional third argument `"wait"` waits for its usual refresh. `makeService()` keeps conflicting profile choices disabled during the write and refresh. |
+| `features/Trust.tsx`, `features/AgentsView.grants.tsx` | Each store shares pending changes by peer and permission, and a single latest permissions read for the current overview. The host confirms identity and grants. |
 | `chat-mutes.ts` | `store.mutes.set(conv, muted)` shows a pending choice in `state.muteChanges`. Writes proceed in input order per chat. Only a successful response updates the confirmed setting. |
 | `exact-landing.ts` | `openUnreadRow` and `openLinkTarget` show the destination header immediately. While `state.verifying` is true, hide cached content and keep the previous draft and read visit intact. Back or new navigation cancels the binding. |
 | `read-visit.ts` | the open conversation's read visit as host-free transitions on the store's one record (`readAcknowledged`; host calls stay in `store.ts`): `readKey`, `readScope`, `topicRows`, `newVisit`, `armEntry`, `enterScope`, `clearScope`, `shownVisit`, `reportVisible`, `readable`, type `ReadVisit`. Imports nothing, never `store.ts` or `api.ts` (`TestNodeReadVisitImportsNoStoreOrAPI`); checked in Node by `read-visit.test.mjs` (`TestNodeModuleChecks`) |

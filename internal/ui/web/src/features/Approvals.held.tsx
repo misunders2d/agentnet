@@ -51,7 +51,7 @@ async function archiveHeld(store: Store, rows: T.QuarantineItem[]) {
 
 export function HeldBack({ o, diagnostics = false }: { o: T.Overview; diagnostics?: boolean }) {
   const store = useApp();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(""); // the archive button pressed: "all", a group key or a notice ID
   const [visible, setVisible] = useState(12);
   const decisionPeers = heldDecisionPeers(o, store.host.platform === "daemon");
   const canDecide = (q: T.QuarantineItem) => q.code === "key_changed" && decisionPeers.has(q.peer);
@@ -65,22 +65,22 @@ export function HeldBack({ o, diagnostics = false }: { o: T.Overview; diagnostic
   const backgrounds = [...groups].filter(([, rows]) => !canDecide(rows[0]));
   const decisions = [...groups].filter(([, rows]) => canDecide(rows[0]));
   const archiveable = items.filter(q => q.can_archive);
-  const archive = async (rows: T.QuarantineItem[]) => {
+  const archive = async (rows: T.QuarantineItem[], key: string) => {
     if (busy) return;
-    setBusy(true);
-    try { await archiveHeld(store, rows); } finally { setBusy(false); }
+    setBusy(key);
+    try { await archiveHeld(store, rows); } finally { setBusy(""); }
   };
   if (!items.length) return null;
   const copies = backgrounds.reduce((n, [, rows]) => n + heldCopies(rows), 0);
   return (
     <section className={diagnostics ? "min-w-0 pt-3" : "px-4 pt-6"} aria-labelledby={diagnostics ? "sync-diagnostics" : "oks-heldback"}>
       <h2 id={diagnostics ? "sync-diagnostics" : "oks-heldback"} className="text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">{diagnostics ? "Sync diagnostics" : "Held back"}</h2>
-      {decisions.length > 0 && <ul className="flex flex-col gap-3 pt-3">{decisions.slice(0, visible).map(([key, rows]) => rows.length === 1 ? <HeldRow key={key} q={rows[0]} o={o} /> : <HeldGroup key={key} rows={rows} o={o} busy={busy} onArchive={archive} />)}</ul>}
+      {decisions.length > 0 && <ul className="flex flex-col gap-3 pt-3">{decisions.slice(0, visible).map(([key, rows]) => rows.length === 1 ? <HeldRow key={key} q={rows[0]} o={o} /> : <HeldGroup key={key} id={key} rows={rows} o={o} busy={busy} onArchive={archive} />)}</ul>}
       {backgrounds.length > 0 && <details className="mt-3 rounded-2xl bg-surface p-3.5 stroke">
         <summary className="cursor-pointer font-bold">Retained sync records <span className="font-normal text-text-2">· {plural(backgrounds.length, "group", "groups")}</span></summary>
         <p className="pt-1 text-[14px] text-text-2">{plural(copies, "copy", "copies")} waiting for verification or blocked by a recorded check. These are diagnostic records, not approval requests. They stay retained; nothing in them runs.</p>
-        {archiveable.length > 0 && <><Button size="sm" variant="outline" className="mt-2" disabled={busy} onClick={() => void archive(archiveable)}>{busy ? "Archiving…" : archiveable.length === 1 ? "Archive 1 notice" : "Archive all " + archiveable.length + " notices"}</Button><p className="mt-1 text-[14px] text-muted">Hides these notices here; it repairs nothing. Checks continue for pending context; nothing is accepted or run. New or changed notices remain visible.</p></>}
-        <ul className="flex flex-col gap-3 pt-3">{backgrounds.slice(0, visible).map(([key, rows]) => <HeldGroup key={key} rows={rows} o={o} busy={busy} onArchive={archive} />)}</ul>
+        {archiveable.length > 0 && <><Button size="sm" variant="outline" className="mt-2" disabled={!!busy} onClick={() => void archive(archiveable, "all")}>{busy === "all" ? "Archiving…" : archiveable.length === 1 ? "Archive 1 notice" : "Archive all " + archiveable.length + " notices"}</Button><p className="mt-1 text-[14px] text-muted">Hides these notices here; it repairs nothing. Checks continue for pending context; nothing is accepted or run. New or changed notices remain visible.</p></>}
+        <ul className="flex flex-col gap-3 pt-3">{backgrounds.slice(0, visible).map(([key, rows]) => <HeldGroup key={key} id={key} rows={rows} o={o} busy={busy} onArchive={archive} />)}</ul>
       </details>}
       {Math.max(backgrounds.length, decisions.length) > visible && <Button className="mt-3" size="sm" variant="ghost" onClick={() => setVisible(n => n + 12)}>Show more problems</Button>}
     </section>
@@ -91,7 +91,7 @@ export function HeldBack({ o, diagnostics = false }: { o: T.Overview; diagnostic
 // and every notice behind "Show copies" (time, ID, size, record, and its
 // folded re-sent copies), or every message behind "Show messages" for a
 // group of trust decisions.
-function HeldGroup({ rows, o, busy, onArchive }: { rows: T.QuarantineItem[]; o: T.Overview; busy?: boolean; onArchive?: (rows: T.QuarantineItem[]) => Promise<void> }) {
+function HeldGroup({ id, rows, o, busy = "", onArchive }: { id: string; rows: T.QuarantineItem[]; o: T.Overview; busy?: string; onArchive?: (rows: T.QuarantineItem[], key: string) => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const [visible, setVisible] = useState(20);
   const store = useApp();
@@ -104,9 +104,9 @@ function HeldGroup({ rows, o, busy, onArchive }: { rows: T.QuarantineItem[]; o: 
     {first.recovery && <p className="mt-1 text-[14px] text-muted">{first.recovery}</p>}
     <details className="mt-2" onToggle={e => setOpen(e.currentTarget.open)}>
       <summary className="cursor-pointer text-[14px] font-bold text-text-2">Show {noun} ({heldCopies(rows)})</summary>
-      {open && <><ul className="mt-2 flex flex-col gap-2">{rows.slice(0, visible).map(q => quiet ? <li key={q.id} className="min-w-0 text-[14px] text-muted"><time dateTime={q.at}>{when(q.at)}</time>{q.size ? " · " + size(q.size) : ""}{q.logical ? " · record " + q.logical.slice(0, 8) : ""}{q.copies ? " · re-sent " + plural(q.copies, "more time", "more times") + (q.last_at ? ", last " + when(q.last_at) : "") : ""}<span className="block break-all font-mono">{q.id}</span>{q.can_archive && onArchive && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void onArchive([q])}>Archive notice</Button>}</li> : <HeldRow key={q.id} q={q} o={o} />)}</ul>{rows.length > visible && <Button className="mt-2" size="sm" variant="ghost" onClick={() => setVisible(n => n + 20)}>Show more {noun} ({rows.length - visible})</Button>}</>}
+      {open && <><ul className="mt-2 flex flex-col gap-2">{rows.slice(0, visible).map(q => quiet ? <li key={q.id} className="min-w-0 text-[14px] text-muted"><time dateTime={q.at}>{when(q.at)}</time>{q.size ? " · " + size(q.size) : ""}{q.logical ? " · record " + q.logical.slice(0, 8) : ""}{q.copies ? " · re-sent " + plural(q.copies, "more time", "more times") + (q.last_at ? ", last " + when(q.last_at) : "") : ""}<span className="block break-all font-mono">{q.id}</span>{q.can_archive && onArchive && <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void onArchive([q], q.id)}>{busy === q.id ? "Archiving…" : "Archive notice"}</Button>}</li> : <HeldRow key={q.id} q={q} o={o} />)}</ul>{rows.length > visible && <Button className="mt-2" size="sm" variant="ghost" onClick={() => setVisible(n => n + 20)}>Show more {noun} ({rows.length - visible})</Button>}</>}
     </details>
-    {onArchive && archiveable.length > 0 && <Button size="sm" variant="ghost" className="mt-2" disabled={busy} onClick={() => void onArchive(archiveable)}>{archiveable.length === 1 ? "Archive this notice" : "Archive these " + archiveable.length + " notices"}</Button>}
+    {onArchive && archiveable.length > 0 && <Button size="sm" variant="ghost" className="mt-2" disabled={!!busy} onClick={() => void onArchive(archiveable, id)}>{busy === id ? "Archiving…" : archiveable.length === 1 ? "Archive this notice" : "Archive these " + archiveable.length + " notices"}</Button>}
   </li>;
 }
 
@@ -115,7 +115,7 @@ function HeldRow({ q, o }: { q: T.QuarantineItem; o: T.Overview }) {
   const browser = store.host.platform !== "daemon";
   const [thread, setThread] = useState<T.Thread | null>(null);
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"" | "check" | "archive">("");
   const verified = holdVerified(q);
   const p = verified ? personOf(q.peer, o) : undefined;
   const name = nameOf(q.peer, o);
@@ -124,7 +124,7 @@ function HeldRow({ q, o }: { q: T.QuarantineItem; o: T.Overview }) {
   const canTrust = q.code === "key_changed" && !browser && !!conv;
   const check = async () => {
     if (!conv) return;
-    setBusy(true);
+    setBusy("check");
     try {
       const t = await store.api.thread(conv.id);
       if (!t.key.pending) store.toast("Its identity is already trusted here.", "ok");
@@ -132,16 +132,16 @@ function HeldRow({ q, o }: { q: T.QuarantineItem; o: T.Overview }) {
     } catch (e) {
       store.toast(errorText(e), "error");
     }
-    setBusy(false);
+    setBusy("");
   };
   const archive = async () => {
-    setBusy(true);
+    setBusy("archive");
     try {
       const result = await store.api.act({ do: "archive_held_batch", held: [{ id: q.id, reason: q.notice_reason || q.code, detail_code: q.detail_code || "" }] });
       store.toast(result.note || "Notice archived on this device.");
       await store.refetch();
     } catch (e) { store.toast(errorText(e), "error"); }
-    finally { setBusy(false); }
+    finally { setBusy(""); }
   };
   return (
     <li className="flex gap-3 rounded-2xl bg-surface p-3.5 stroke">
@@ -154,8 +154,8 @@ function HeldRow({ q, o }: { q: T.QuarantineItem; o: T.Overview }) {
         </p>
         <p className="mt-0.5 text-[14px] text-text-2">{q.detail || holdSentence(q.code || "", name, browser)}</p>
         {q.recovery && <p className="mt-1 text-[14px] text-text-2">{q.recovery}</p>}
-        {q.can_archive && <Button size="sm" variant="outline" className="mt-2" disabled={busy} onClick={() => void archive()}>Archive notice</Button>}
-        {canTrust && <Button size="sm" variant="act" className="mt-2" disabled={busy} onClick={() => void check()}>Check and trust…</Button>}
+        {q.can_archive && <Button size="sm" variant="outline" className="mt-2" disabled={!!busy} onClick={() => void archive()}>{busy === "archive" ? "Archiving…" : "Archive notice"}</Button>}
+        {canTrust && <Button size="sm" variant="act" className="mt-2" disabled={!!busy} onClick={() => void check()}>{busy === "check" ? "Checking…" : "Check and trust…"}</Button>}
       </div>
       {thread && <TrustSheet open={open} onOpenChange={setOpen} thread={thread} />}
     </li>

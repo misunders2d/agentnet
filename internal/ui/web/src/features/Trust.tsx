@@ -7,7 +7,7 @@
 // automatically, and running its tasks without asking, are this computer's
 // own permissions (act approve, unapprove, grant_tasks, revoke_tasks); they change
 // nothing already running.
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { IconCheck, IconShieldExclamation } from "@tabler/icons-react";
 import type { Api, T } from "../api";
 import { useApp } from "../context";
@@ -43,7 +43,7 @@ export function TrustSheet({ open, onOpenChange, thread }: { open: boolean; onOp
       description="Its AgentNet identity changed. That happens when AgentNet is set up again, or when someone pretends to be them."
       footer={
         <div className="flex flex-col gap-2">
-          <Button variant="act" size="lg" disabled={!same || busy || !expect} onClick={() => void trust()}>Trust the new identity</Button>
+          <Button variant="act" size="lg" disabled={!same || busy || !expect} aria-busy={busy || undefined} onClick={() => void trust()}>{busy ? "Trusting…" : "Trust the new identity"}</Button>
           <Button variant="ghost" size="lg" onClick={() => onOpenChange(false)}>Not now</Button>
         </div>
       }>
@@ -109,9 +109,50 @@ const grantActs: Record<GrantChange, (peer: string) => (a: Api) => Promise<unkno
   revoke_tasks: (peer) => (a) => a.act({ do: "revoke_tasks", id: peer }),
 };
 
+/** What the control that asked says while a change is being saved. */
+export const grantSaving: Record<GrantChange, string> = {
+  approve: "Turning on automatic answers…", unapprove: "Turning off automatic answers…",
+  grant_tasks: "Allowing tasks without asking…", revoke_tasks: "Removing task permission…",
+};
+
+// Permission changes being saved, per store: every screen showing that
+// permission (Permissions, a device chat's header) says so, also after it
+// is left and opened again while the write runs.
+const grantSaves = new WeakMap<object, { saving: Record<string, GrantChange>; subs: Set<() => void> }>();
+const savesOf = (store: object) => grantSaves.get(store) || grantSaves.set(store, { saving: {}, subs: new Set() }).get(store)!;
+
+/** useGrantSave: one request per permission, shown as saving from the
+ *  confirmation until the saved state is read back (reread: what the asking
+ *  screen lists). A refusal clears it at once with its reason. Nothing reads
+ *  as changed before the computer says so. */
+export function useGrantSave(reread?: (before: T.Overview | null) => Promise<unknown>) {
+  const store = useApp();
+  const saves = savesOf(store);
+  const saving = useSyncExternalStore((f) => { saves.subs.add(f); return () => { saves.subs.delete(f); }; }, () => saves.saving);
+  const set = (key: string, change?: GrantChange) => {
+    const { [key]: _, ...rest } = saves.saving;
+    saves.saving = change ? { ...rest, [key]: change } : rest;
+    for (const f of saves.subs) f();
+  };
+  const save = async (change: GrantChange, peer: string, done: string) => {
+    const key = grantKey(peer, change);
+    if (!peer || saves.saving[key]) return;
+    set(key, change);
+    try {
+      const before = store.get().overview;
+      if (await store.run(grantActs[change](peer), done, "wait") !== undefined) await reread?.(before);
+    } finally { set(key); }
+  };
+  return { saving, save };
+}
+
+/** grantKey names one permission: a peer's automatic answers or its tasks. */
+export const grantKey = (peer: string, change: GrantChange) => peer + (change === "approve" || change === "unapprove" ? " questions" : " tasks");
+
 /** DeviceGrantConfirm: turn automatic answers on or off for a device, or stop
- *  running its tasks without asking, after saying what that means. */
-export function DeviceGrantConfirm({ change, onClose, peer, inherited = false }: { change: GrantChange | null; onClose: () => void; peer: string; inherited?: boolean; thread?: { task_grant?: string } }) {
+ *  running its tasks without asking, after saying what that means. The
+ *  confirmation closes at once; onSave (useGrantSave) shows the saving. */
+export function DeviceGrantConfirm({ change, onClose, onSave, peer, inherited = false }: { change: GrantChange | null; onClose: () => void; onSave: (change: GrantChange, peer: string, done: string) => void; peer: string; inherited?: boolean; thread?: { task_grant?: string } }) {
   const store = useApp();
   const o = useStore(store, (s) => s.overview);
   const person = [o?.person, ...(o?.people || [])].find((p) => p?.person === peer);
@@ -119,8 +160,7 @@ export function DeviceGrantConfirm({ change, onClose, peer, inherited = false }:
   const who = own ? "your devices" : person?.label || deviceWords(peer, o);
   const possessive = own ? "your devices’" : who + "’s";
   const host = o ? deviceWords(o.me.address, o) : "this computer";
-  const [shown, setShown] = useState<GrantChange>(change || "approve");
-  useEffect(() => { if (change) setShown(change); }, [change]);
+  const shown = change || "approve";
   const text: Record<GrantChange, { title: string; ok: string; done: string; body: ReactNode; danger: boolean }> = {
     approve: {
       title: "Answer " + possessive + " questions automatically?", ok: "Answer automatically", danger: false,
@@ -153,7 +193,7 @@ export function DeviceGrantConfirm({ change, onClose, peer, inherited = false }:
   } : text[shown];
   return (
     <Confirm open={!!change} onOpenChange={(v) => { if (!v) onClose(); }} title={capital(w.title)} ok={w.ok} danger={w.danger}
-      onOk={() => void store.run(grantActs[shown](peer), w.done)}>
+      onOk={() => change && onSave(change, peer, w.done)}>
       {w.body}
     </Confirm>
   );

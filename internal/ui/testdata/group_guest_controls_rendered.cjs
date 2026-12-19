@@ -466,6 +466,11 @@ if(variant.startsWith('continuation-')&&['/api/act','/api/operator/decide'].incl
 }
 if(variant==='phone-rejoin'&&p==='/api/dm/agent/dismiss'){
  if(body.pid!=='old-agent')throw Error('Unexpected dismissal identity');
+ if(fixture.leftBeforeDismiss){
+  Object.assign(fixture.thread.agents[0],{state:'left',state_text:'Left',can_dismiss:false,can_ask:false});
+  window.rejoinFixture('active',false);fixture.thread.agents[1].can_dismiss=true;
+  return structuredClone(fixture.thread.agents[0]);
+ }
  Object.assign(fixture.thread.agents[0],{state:'dismissed',state_text:'Dismissed',can_dismiss:false,can_ask:false});
  return structuredClone(fixture.thread.agents[0]);
 }
@@ -1346,6 +1351,17 @@ if(process.env.AGENTNET_PHONE_REJOIN_REGRESSION==='1'){
    await page.getByRole('status').filter({hasText:'left · dismissed by you'}).waitFor();
    assert.equal(premature,0,'enqueue response must not claim dismissal before the exact conversation refresh');
    assert.equal(pending,1,'held authority read keeps truthful visible dismissal feedback');
+  }finally{await context.close();}
+ }
+ {
+  const {page,context}=await openCase('phone-rejoin');
+  try{
+   await page.evaluate(()=>fixture.leftBeforeDismiss=true);
+   await page.getByRole('button',{name:'Dismiss',exact:true}).click();
+   await page.waitForFunction(()=>fixture.thread.agents.length===2);
+   await settle(page);
+   assert.equal(await page.getByRole('button',{name:'Dismiss',exact:true}).count(),1,'a new participation can be dismissed even if the old one left independently');
+   assert.equal(await page.getByRole('status').filter({hasText:'left · dismissed by you'}).count(),0,'leaving independently is not a confirmed dismissal');
   }finally{await context.close();}
  }
  for(const mode of ['navigate-loaded','navigate-pending','navigate-error','update-active','update-invited','click-active','click-invited','ended','key','name','host','error']){

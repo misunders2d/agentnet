@@ -20,6 +20,37 @@ Times above are Chromium input to visible DOM in a held-host fixture at
 These tests also exercised refusals, stale reads and repeated input.
 They do not measure real relay confirmation or physical device rendering.
 
+### Permissions, trust and guest controls
+
+The same local update and reconciliation flow applies to restricted actions.
+Only the host can grant access. Comic and Office keep the existing confirmation
+and switch the specific control to its pending state on input.
+
+| Input | At input | Confirmation or recovery |
+|---|---|---|
+| Permissions → automatic answers on/off, tasks on/off, separate permission removal | Disable only that pending grant and show Saving. A matching device header names the pending action. | Read the saved list before enabling the row. A refusal restores it with the reason. |
+| Device header → automatic answers or task permission | Show the requested change in the header. | The matching Permissions row stays busy across navigation until readback. |
+| Trust the new identity | Show Trusting and prevent a second request. | Refusal keeps the comparison open for retry. |
+| Settings → service or bot | Show Saving as a service or bot and disable conflicting person setup. | Show the service card only after a saved role is read. Refusal restores setup. |
+| Held back → archive group or copy, check changed identity | Show Archiving or Checking on the selected control. | Refresh the retained records or show the identity comparison. A refused write leaves the notice available. |
+| Chat → Dismiss | Keep Dismissing on the selected participation. | Only the exact dismissed record triggers the dismissal notice. An independent departure releases the control for the next guest. |
+
+`TestTrustPermissionRendered` in Chromium at 1280 and 390 px used real
+pointer and keyboard input. Pending changes took 31–81 ms, unrelated
+controls 26–99 ms. Removing the outgoing confirmation fade reduced the
+next Comic click from 233–237 to 27–31 ms. Escape restored focus and sent
+no write. Changing tabs kept the pending choice. One successful change
+read the overview and grants once each. The fixture covers automatic
+answers from both locations, own tasks, service setup and grouped archive.
+`TestTrustComparisonRendered` covers trust refusal. `TestComicPhoneRejoinRendered`
+covers the pending dismissal and independent departure.
+
+In the permissions latency fixture at 1440 and 390 px, four grant toggles
+with 1,100 ms held writes showed feedback in 3–16 ms. The synthetic host
+answered after 1,127–1,132 ms and the confirmed row appeared after
+1,134–1,145 ms. Normal runs measured 4–19 ms and 39–77 ms respectively
+for feedback and the confirmed row. The slower host is deliberate.
+
 ### Browser reconnect and paging
 
 The newest-first and on-demand history flows below also apply to the
