@@ -29,7 +29,7 @@ try {
  // notification routing; the toy provider's dm0001 is not a valid target.
  overview.dms[0].id=view.id='c'.repeat(64);
  overview.demo=false;overview.review=[];overview.needs_you=[];overview.quarantine=[];overview.held=[];overview.threads=[];overview.topics=[];
- const historyScale=Number(query.get('historyScale')||1);
+ const historyScale=Number(query.get('historyScale')||seed.historyScale||1);
  assert(historyScale===1||historyScale===10,'History scale must be 1 or 10');
  reports.historyScale=historyScale;
  const historyCount=400*(extended?1:historyScale),boundary=historyCount-25;

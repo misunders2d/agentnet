@@ -139,6 +139,12 @@ the same workload, durability and 1,100 ms live-delivery bound.
   its matching inventory. The fixture records the scale and the row count
   revealed by each explicit press. Count a press from its click, since
   scrolling the button into view can trigger a separate preload.
+  The Go workflow's `tenfold_history` input uses that same scale in the
+  desktop shells, browsers and exported Android fixture. Run it with
+  `platform_only` and `interaction_qualification` after the normal pass.
+  The reports must record `historyScale: 10` in that run. This changes
+  synthetic UI history only. The real reconnect fixture has its own
+  `reconnect_rows` setting.
 - `TestUIResponsivenessRendered` runs its held-write pass (every write held
   1100 ms, suites `actions,outbox,permissions,storage`) after the normal pass unless
   `AGENTNET_LATENCY_HELD` says otherwise. desktop.yml runs the normal pass per

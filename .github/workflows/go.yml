@@ -70,6 +70,10 @@ on:
         description: 'Also measure all shared GUI workloads in the desktop builds'
         type: boolean
         default: false
+      tenfold_history:
+        description: 'Measure the shared desktop and Android workloads with ten times the history'
+        type: boolean
+        default: false
       windows_task_probe:
         description: "Run only the native Windows Task Scheduler tests (the probe's private task, and the task agentnet for the update switch; both removed afterwards)"
         type: boolean
@@ -525,6 +529,7 @@ jobs:
       version: ${{ inputs.candidate_version || '' }}
       os: ${{ inputs.desktop_os || '' }}
       interaction_suites: ${{ inputs.interaction_suites || '' }}
+      tenfold_history: ${{ inputs.tenfold_history || false }}
       native_profile: ${{ inputs.native_profile || false }}
       paint_diagnostic: ${{ inputs.paint_diagnostic || false }}
       interaction_qualification: ${{ inputs.interaction_qualification || false }}
@@ -548,6 +553,7 @@ jobs:
     with:
       version: ${{ inputs.candidate_version || '' }}
       latency_suites: ${{ inputs.android_suites || '' }}
+      tenfold_history: ${{ inputs.tenfold_history || false }}
     secrets:
       ANDROID_PREVIEW_KEYSTORE_BASE64: ${{ secrets.ANDROID_PREVIEW_KEYSTORE_BASE64 }}
   windows-task-probe:

@@ -14,6 +14,10 @@ on:
         description: Optional comma-separated affected workloads; empty keeps all workloads
         type: string
         default: ''
+      tenfold_history:
+        description: 'Exercise the shared workloads with ten times the history'
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       version:
@@ -25,6 +29,9 @@ on:
       latency_suites:
         type: string
         default: ''
+      tenfold_history:
+        type: boolean
+        default: false
     secrets:
       ANDROID_PREVIEW_KEYSTORE_BASE64:
         required: true
@@ -96,6 +103,8 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=AgentNet CI fixture' -noprompt
           ./gradlew --no-daemon --max-workers=2 :app:testReleaseUnitTest :app:lintRelease :app:bundleRelease
       - name: export identical shared UI timing workloads
+        env:
+          AGENTNET_LATENCY_HISTORY_SCALE: ${{ inputs.tenfold_history && '10' || '1' }}
         run: |
           export AGENTNET_LATENCY_EXPORT="$RUNNER_TEMP/android-latency"
           go test ./internal/ui -run '^TestUIResponsivenessRendered$' -count=1 -timeout 180s -v

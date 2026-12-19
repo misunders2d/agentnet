@@ -48,7 +48,17 @@ func TestUIResponsivenessRendered(t *testing.T) {
 	}
 	overview, _ := f.Overview()
 	view, _ := f.DM(conv)
-	seed, err := json.Marshal(map[string]any{"overview": overview, "view": view})
+	// Android loads the exported seed and desktop shells use the same bytes.
+	// Neither goes through the Playwright driver's URL options.
+	scale := 1
+	switch os.Getenv("AGENTNET_LATENCY_HISTORY_SCALE") {
+	case "", "1":
+	case "10":
+		scale = 10
+	default:
+		t.Fatal("AGENTNET_LATENCY_HISTORY_SCALE must be 1 or 10")
+	}
+	seed, err := json.Marshal(map[string]any{"overview": overview, "view": view, "historyScale": scale})
 	if err != nil {
 		t.Fatal(err)
 	}
