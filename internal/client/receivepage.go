@@ -3,8 +3,10 @@ package client
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/identity"
@@ -232,4 +234,65 @@ func (c txStmts) exec(tx *sql.Tx, query string, args ...any) (sql.Result, error)
 		c[query] = st
 	}
 	return st.Exec(args...)
+}
+
+func (a *Agent) readDeliveryStream(ctx context.Context, body io.Reader, touch func()) (bool, error) {
+	// Commit contiguous messages or receipts a page at a time. Flush when
+	// the reader runs out of buffered events or changes event type.
+	var page []envelope.Envelope
+	var receipts []protocol.ReceiptEvent
+	flushMessages := func() error {
+		if len(page) == 0 {
+			return nil
+		}
+		envs := page
+		page = nil
+		defer a.kickNow() // one receipt pass for the page
+		return a.receivePage(ctx, envs)
+	}
+	flushReceipts := func() error {
+		if len(receipts) == 0 {
+			return nil
+		}
+		pending := receipts
+		receipts = nil
+		return a.receiveReceiptPage(pending)
+	}
+	flush := func() error {
+		if err := flushMessages(); err != nil {
+			return err
+		}
+		return flushReceipts()
+	}
+	return readStream(body, touch, func(event, data string) error {
+		if event == "receipt" {
+			if err := flushMessages(); err != nil {
+				return err
+			}
+			a.updateServed(event)
+			receipt, valid := a.decodeReceipt(data)
+			if !valid {
+				return nil
+			}
+			if receipts = append(receipts, receipt); len(receipts) == protocol.ReceiptBatch {
+				return flushReceipts()
+			}
+			return nil
+		}
+		if err := flushReceipts(); err != nil {
+			return err
+		}
+		var env envelope.Envelope
+		paged := event == "message" && json.Unmarshal([]byte(data), &env) == nil
+		if paged {
+			a.updateServed(event)
+			if page = append(page, env); len(page) < receivePageMax {
+				return nil
+			}
+		}
+		if err := flushMessages(); err != nil || paged {
+			return err
+		}
+		return a.dispatch(ctx, event, data)
+	}, flush)
 }

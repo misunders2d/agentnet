@@ -289,33 +289,7 @@ func (a *Agent) streamOnce(ctx context.Context) (healthy bool, err error) {
 	a.kickMu.Unlock()
 	a.kick()
 
-	// Messages are taken a page at a time (receivepage.go): what the reader
-	// has buffered, up to receivePageMax; anything else stores the page so
-	// far first, in stream order.
-	var page []envelope.Envelope
-	flush := func() error {
-		if len(page) == 0 {
-			return nil
-		}
-		envs := page
-		page = nil
-		defer a.kickNow() // one receipt pass for the page
-		return a.receivePage(ctx, envs)
-	}
-	return readStream(resp.Body, touch, func(event, data string) error {
-		var env envelope.Envelope
-		paged := event == "message" && json.Unmarshal([]byte(data), &env) == nil
-		if paged {
-			a.updateServed(event)
-			if page = append(page, env); len(page) < receivePageMax {
-				return nil
-			}
-		}
-		if err := flush(); err != nil || paged {
-			return err
-		}
-		return a.dispatch(ctx, event, data)
-	}, flush)
+	return a.readDeliveryStream(ctx, resp.Body, touch)
 }
 
 // readStream parses the push stream body with go-sse and hands each event
@@ -482,26 +456,8 @@ func (a *Agent) dispatch(ctx context.Context, event, data string) error {
 	case "relay_storage":
 		return a.onRelayStorageAlert([]byte(data))
 	case "receipt":
-		var receipt protocol.ReceiptEvent
-		if err := decodeStrict([]byte(data), &receipt); err != nil || !protocol.ValidID(receipt.ID) || receipt.Seq <= 0 || (receipt.State != protocol.StateDelivered && receipt.State != protocol.StateQuarantined && receipt.State != protocol.StateExpired) {
-			a.Logf("invalid receipt event ignored")
-			return nil
-		}
-		var resumes bool
-		if err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM outbox WHERE id=? AND sub IN `+syncSubs+` AND state IN ('queued','custody'))`, receipt.ID).Scan(&resumes); err != nil {
-			return err
-		}
-		if err := a.store.applyReceipt(receipt); err != nil {
-			return err
-		}
-		if receipt.State == protocol.StateDelivered {
-			if err := a.releaseAcceptedArchiveSpool(receipt.ID); err != nil {
-				return err
-			}
-		}
-		if resumes {
-			a.convWork.due(convHistory)
-			a.kickNow()
+		if receipt, valid := a.decodeReceipt(data); valid {
+			return a.receiveReceiptPage([]protocol.ReceiptEvent{receipt})
 		}
 		return nil
 	case "message":
