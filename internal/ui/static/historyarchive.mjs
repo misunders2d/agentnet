@@ -355,20 +355,27 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
     }
   }
   // Go archivePagesReady: requested pages, then any part already started (a
-  // restart mid-page finishes it), eager parts, then a chat's newest page,
-  // newer than every page already in (judged by range: a held descriptor can
-  // be admitted after an older one). Live messages never hide recent history.
+  // restart mid-page finishes it), eager parts, then a chat's recent window:
+  // its newest waiting page while fewer than one page of rows is imported at
+  // or above it (judged by send-second range, ties counting as recent: a held
+  // descriptor can be admitted after an older one). A source's first page
+  // can be a sliver (whatever its first paced turns staged), so the window is
+  // topped up page by page, newest first, as TDLib asks getChatHistory again
+  // when it returns fewer messages than asked. A gone page, or a finished one
+  // of unknown size, counts as full. Live messages never hide recent history.
   // Telegram getHistory loads older text only when the view asks
   // for it (td MessagesManager get_history_impl).
-  // newest: each chat's latest finished page, kept current through the pass
-  // (one read of the catalog per pass, not per page).
-  function pageWanted(job,newest){
+  // shown: each chat's finished pages as [last, rows], kept current through
+  // the pass (one read of the catalog per pass, not per page).
+  const windowRows=()=>e.historyPageEntries>0&&e.historyPageEntries<wire.HistoryPageEntries?e.historyPageEntries:wire.HistoryPageEntries;
+  function pageWanted(job,shown){
     if(!job.conv)return true;
     if((e.deletedAt?.get(job.conv)||0)>=job.last)return false;
     if(job.requested||job.index>0)return true; // ciphertext kept here by an earlier build alone is not a start
-    return !(newest.get(job.conv)>=job.last);
+    let rows=0;for(const [last,n] of shown.get(job.conv)||[])if(last>=job.last)rows+=n;
+    return rows<windowRows();
   }
-  const ended=(newest,j)=>{if(j?.conv&&(j.state==='done'||j.state==='gone'))newest.set(j.conv,Math.max(newest.get(j.conv)??-Infinity,j.last));};
+  const ended=(shown,j)=>{if(j?.conv&&(j.state==='done'||j.state==='gone')){const list=shown.get(j.conv)||[];if(!list.some(x=>x[2]===j.id))list.push([j.last,j.state==='gone'||!(j.index>0)?windowRows():j.index,j.id]);shown.set(j.conv,list);}};
   // Go dropKeptPages: page ciphertext an earlier build kept here ahead of a
   // request that will never be imported (its chat was deleted past it, or
   // the page ended unavailable) is removed. A page deleted past here is
@@ -397,13 +404,14 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
     await sweepVersion1();
     await dropKept();
     const all=(await e.store.prefix('kv',incoming)).sort((a,b)=>(a.order??0)-(b.order??0)||a.id.localeCompare(b.id));
-    const rank=j=>j.conv&&j.requested?0:!j.conv&&j.retained||j.index>0?1:!j.conv?2:3;
+    const shown=new Map();for(const j of all)ended(shown,j);
+    // A chat with nothing imported yet goes before another chat's top-up.
+    const rank=j=>j.conv&&j.requested?0:!j.conv&&j.retained||j.index>0?1:!j.conv?2:shown.has(j.conv)?4:3;
     all.sort((a,b)=>rank(a)-rank(b)||(a.conv&&b.conv?(b.last-a.last):0));
-    const newest=new Map();for(const j of all)ended(newest,j);
     for(let job of all){
       if(e.closing)return;
       if(job.state==='done'||job.state==='gone')continue;
-      if(!pageWanted(job,newest))continue;
+      if(!pageWanted(job,shown))continue;
       const startIndex=job.index;
       let published=startIndex,publishedAt=0;
       try{
@@ -482,7 +490,7 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
           }
         }]);
       }finally{
-        if(job?.conv)ended(newest,await e.store.get('kv',incoming+job.id));
+        if(job?.conv)ended(shown,await e.store.get('kv',incoming+job.id));
         if(job?.index>published)e.changed(true);
         if(job?.index>startIndex&&!e.closing)e.retryHeld().catch(()=>{});
       }
