@@ -143,7 +143,11 @@ function SinceFields({ since, onSince, onFocus }: { since: string; onSince: (v: 
 function Option({ on, onSelect, label, children, wide }: { on: boolean; onSelect: () => void; label: string; children: ReactNode; wide?: boolean }) {
   return (
     // The whole card selects its mode; the radio inside keeps keyboard and screen reader semantics.
-    <div onClick={onSelect}
+    <div onClick={e => {
+      // A label also forwards a click to the radio. Let its change handler
+      // select once. The step buttons select their mode themselves.
+      if (!(e.target as Element).closest("label,button")) onSelect();
+    }}
       className={"relative min-w-0 cursor-pointer rounded-2xl stroke px-3 py-2.5 transition-[background-color,box-shadow,transform] duration-200 ease-out-soft has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-agent-ink "
         + (wide ? "col-span-2 " : "") + (on ? "bg-act text-act-ink shadow-pop" : "bg-surface hover:bg-sunken")}>
       <label className="flex cursor-pointer items-center gap-1.5 text-[14px] font-extrabold leading-tight">

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { errorText, type T } from "../api";
 import { useApp } from "../context";
 import { Button } from "../ui/Button";
@@ -14,7 +14,12 @@ export function DeviceCacheControls({ onChange }: { onChange: () => void }) {
   const [error, setError] = useState("");
   const [stopping, setStopping] = useState(false);
   const stop = useRef(false), mounted = useRef(true);
+  const result = useRef<HTMLParagraphElement>(null);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; stop.current = true; }; }, []);
+  // Closing the sheet can leave the result below the viewport on phones.
+  useLayoutEffect(() => {
+    if (notice) result.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [notice]);
   const active = () => mounted.current && store.isActive();
   const preview = async () => {
     setBusy("Checking received cache…"); setNotice(""); setError("");
@@ -44,7 +49,7 @@ export function DeviceCacheControls({ onChange }: { onChange: () => void }) {
   return <div className="space-y-2 pt-3">
     <Button variant="outline" disabled={!!busy} onClick={() => void preview()}>{busy || "Free up space…"}</Button>
     <Hint>Clears received files you can download again: each is removed only after its full server copy is verified. Unsent files and files held only here stay.</Hint>
-    {notice && <p role="status" className="text-[14px] text-text-2">{notice}</p>}
+    {notice && <p ref={result} role="status" className="scroll-mb-2 text-[14px] text-text-2">{notice}</p>}
     {error && <p role="alert" className="text-[14px] text-danger">{error}</p>}
     <Sheet open={selection !== null} onOpenChange={open => { if (!open) { if (busy) requestStop(); else setSelection(null); } }}
       title="Clear this received cache?" description="Only the reviewed files on this device are selected."

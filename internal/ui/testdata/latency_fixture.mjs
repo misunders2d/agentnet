@@ -414,8 +414,19 @@ try {
   const types=['pointerdown','mousedown','touchstart','keydown'],after=e=>{if(!own||!e.isTrusted||t.input_at===null||t.first_true_at!==null||e.timeStamp<t.input_ts)return;if(!e.composedPath().includes(el)||e.type===t.input_event&&e.timeStamp>t.input_ts)t.intervening_inputs++;};
   for(const type of types){document.addEventListener(type,after,true);active.listeners++;}
   let stopped=false;t.stop=()=>{if(stopped)return;stopped=true;polling=false;obs.disconnect();active.observers--;for(const type of types){document.removeEventListener(type,after,true);active.listeners--;}};
-  const listen=e=>{if(t.input_at!==null)return;if(!e.isTrusted||!e.composedPath().includes(el)){t.ignored_events++;return;}t.expected_at_input=truth();if(own)t.own_at_input=ownTruth();if(transitionState)t.primitive_at_input=transitionState();t.input_at=performance.now();t.input_ts=e.timeStamp;t.is_trusted=true;t.target_match=true;t.input_event=e.type;};
-  const target=opts.retarget||el;for(const type of types){document.addEventListener(type,listen,true);active.listeners++;}
+  // The visible control for a visually hidden choice is its label. Start the
+  // clock there, but require the browser's trusted click on that exact input,
+  // plus its tagged handler and the same visible predicate as direct clicks.
+  const labelTarget=el.matches('input.sr-only:is([type="radio"],[type="checkbox"])')&&el.closest('label');
+  const viaLabel=labelTarget?.control===el,hit=viaLabel?labelTarget:el;
+  const forwarded=e=>{
+   if(e.isTrusted&&e.target===el&&t.input_at!==null&&hit.control===el){
+    t.target_match=true;t.label_activation_at=performance.now();
+   }
+  };
+  if(viaLabel){t.label_activation_at=null;el.addEventListener('click',forwarded,true);active.listeners++;}
+  const listen=e=>{if(t.input_at!==null)return;if(!e.isTrusted||!e.composedPath().includes(hit)){t.ignored_events++;return;}t.expected_at_input=truth();if(own)t.own_at_input=ownTruth();if(transitionState)t.primitive_at_input=transitionState();t.input_at=performance.now();t.input_ts=e.timeStamp;t.is_trusted=true;t.target_match=!viaLabel;t.input_event=e.type;};
+  const target=opts.retarget||hit;for(const type of types){document.addEventListener(type,listen,true);active.listeners++;}
   try{
    // Untrusted negative probes (unrelated target; optionally the exact target) run only in named
    // self-tests: before a real action an untrusted document pointerdown is itself an outside press.
@@ -423,7 +434,9 @@ try {
    window.__anNamedReply=null;target.setAttribute('data-an-named-target',String(seq));if(opts.selftest&&opts.intervene)opts.intervene.setAttribute('data-an-named-intervene',String(seq));t.request_at=performance.now();window.__anNamedRequest={seq,vector:t.vector,action_id:record.id,control_id,intervene:!!(opts.selftest&&opts.intervene)};
    const end=performance.now()+5000;while(window.__anNamedReply?.seq!==seq&&performance.now()<end)await pause(5);
    const reply=window.__anNamedReply?.seq===seq?window.__anNamedReply:null;t.ack_at=reply?performance.now():null;t.dispatch_ok=!!reply?.ok;t.dispatch_error=reply?reply.error||null:'no driver acknowledgement within 5 s';
-  }finally{for(const type of types){document.removeEventListener(type,listen,true);active.listeners--;}window.__anNamedRequest=null;window.__anNamedReply=null;target.removeAttribute('data-an-named-target');opts.intervene?.removeAttribute('data-an-named-intervene');if(timeline?.stop&&seq===timeline.startSeq+1){timeline.stop();t.timeline=timeline;}}
+  }finally{
+   if(viaLabel){el.removeEventListener('click',forwarded,true);active.listeners--;}
+   for(const type of types){document.removeEventListener(type,listen,true);active.listeners--;}window.__anNamedRequest=null;window.__anNamedReply=null;target.removeAttribute('data-an-named-target');opts.intervene?.removeAttribute('data-an-named-intervene');if(timeline?.stop&&seq===timeline.startSeq+1){timeline.stop();t.timeline=timeline;}}
   // The owning handler must have run by the driver's completed-input acknowledgement.
   const i=log.slice(t.fired_from).findIndex(x=>x===control_id||x.startsWith(control_id+'#'));if(i>=0){t.handler_fired=true;t.handler_at=firedAt[t.fired_from+i]??null;}
   if(!t.dispatch_ok||t.input_at===null){t.stop();delete t.stop;t.status='executed-fail';t.reason=!t.dispatch_ok?'driver dispatch failed: '+t.dispatch_error:'no matching trusted input on the exact target';if(opts.expectFailure)return;globalThis.__anNamedStop=true;throw Error('named dispatch stopped the cell at '+record.id+' (seq '+seq+'): '+t.reason);}
@@ -441,7 +454,8 @@ try {
    t.status=pass?'executed-pass':'executed-fail';t.reason=pass?'owned '+t.primitive+' state transition after matching trusted input':t.predicate_error!==null?'predicate error: '+t.predicate_error:!t.primitive_binding_ok?'primitive binding not proven on the exact element':t.true_before_input||t.expected_at_input||t.own_at_input?'expected or own state true before the matching trusted input':!baselineOK?'owned primitive baseline differed at input':!base?'trusted input/dispatch invariants failed':t.first_true_at===null?'owned primitive transition not observed':t.intervening_inputs?'intervening trusted input before the owned transition':t.primitive_kind!=='open'&&t.unrelated_changes?'another popup changed in place of the owned one':'input-to-visible not under 1100 ms';
    return;
   }
-  const ms=t.input_to_visible_ms,handlerOK=t.handler_fired&&Number.isFinite(t.handler_at)&&t.handler_at>=t.input_at&&t.handler_at<=v;
+  const ms=t.input_to_visible_ms,handlerOK=t.handler_fired&&Number.isFinite(t.handler_at)&&t.handler_at>=t.input_at&&t.handler_at<=v&&
+   (t.label_activation_at===undefined||Number.isFinite(t.label_activation_at)&&t.label_activation_at>=t.input_at&&t.label_activation_at<=t.handler_at);
   const pass=t.predicate_error===null&&t.is_trusted&&t.target_match&&t.dispatch_ok&&!t.mixed_synthetic&&t.expected_at_input===false&&!t.true_before_input&&handlerOK&&ms>=0&&ms<1100;
   t.status=pass?'executed-pass':'executed-fail';t.reason=pass?'explicit local predicate true after matching trusted input and owning handler':t.predicate_error!==null?'predicate error: '+t.predicate_error:t.true_before_input||t.expected_at_input?'expected state true before the matching trusted input':!t.handler_fired?'owning tagged handler did not run by input acknowledgement':!handlerOK?'visible change before the owning handler ran':'input-to-visible not under 1100 ms';
  };
@@ -460,6 +474,21 @@ try {
    // Transient local feedback that is gone before the driver's acknowledgement, through measure.
    const transient=mk('transient');transient.addEventListener('click',__anTrack('agentnet:selftest#transient#onClick',()=>{out.textContent='transient';setTimeout(()=>{out.textContent='';out.dataset.done='1';},0);}));
    await measure('selftest.transient',()=>transient.click(),()=>out.textContent==='transient','transient feedback before acknowledgement',()=>out.dataset.done==='1');{const a=reports.actions.pop();(reports.namedSelfTests||=[]).push({...a.trusted,measured_feedback_ms:a.feedbackMs,completed:a.stateVerified===true});}
+   // A visually hidden choice must really activate. A label click alone,
+   // even if its handler changes the expected text, cannot stand in for it.
+   for(const block of [false,true]){
+    const id=block?'label-blocked':'label-choice',lab=document.createElement('label'),choice=document.createElement('input');
+    choice.type='radio';choice.className='sr-only';choice.setAttribute('data-an-control','agentnet:selftest#'+id);
+    lab.append(choice,id);box.append(lab);
+    const mark=__anTrack('agentnet:selftest#'+id+'#onChange',()=>{out.textContent=id;});
+    choice.addEventListener('change',mark);
+    if(block)lab.addEventListener('click',e=>{e.preventDefault();mark();});
+    await run(id,choice,()=>out.textContent===id);
+    const proof=reports.namedSelfTests.at(-1);
+    assert(proof.status===(block?'executed-fail':'executed-pass')&&proof.target_match===!block&&
+      proof.cleanup_ok&&proof.request_cleared,'hidden choice must prove exact browser activation '+id);
+    lab.remove();
+   }
    // Library-primitive negatives: generic "a menu opened / a dialog closed" predicates hold in each, so only the
    // own-state ownership rule rejects them. Mock handlers are untagged, as the shipped primitives are.
    {const P={};let n=0;const sub=()=>{const d=document.createElement('div');box.appendChild(d);return d;};
@@ -593,7 +622,9 @@ try {
    record.stateVerified=true;record.feedbackBoundPassed=record.feedbackMs<1100;record.ok=record.feedbackBoundPassed;if(!record.feedbackBoundPassed)reports.feedbackFailures.push(id+' local feedback exceeds owner’s under-1100-ms bound');census();
   }finally{running=false;mutations.disconnect();if(record.trusted?.stop){record.trusted.stop();delete record.trusted.stop;}if(menuDiagnostic){clearInterval(menuTimer);sampleMenu();record.frameMaxMs=Math.max(0,...gaps);const sorted=[...gaps].sort((a,b)=>a-b);record.frameP95Ms=sorted[Math.min(sorted.length-1,Math.floor(sorted.length*.95))]||0;record.rafCount=rafCount;reports.firstMenuVisibility={samples:menuSamples,finalTimeline:document.timeline?.currentTime??null,rafCount,visibility:document.visibilityState};}if(menuObserver){rememberFrames(menuObserver.takeRecords());menuObserver.disconnect();}if(record.feedbackMs>=200||record.visibleMs>=500)record.longAnimationFrames=menuFrames;if(id==='message.menu-open-0'){reports.firstMenuPerformance={longAnimationFrameSupported:!!menuObserver,inputStart:record.start,frames:menuFrames,chunkResources:performance.getEntriesByType('resource').filter(r=>r.name.includes('/m/chunks/')).slice(-12).map(r=>({path:new URL(r.name).pathname,start:r.startTime,duration:r.duration,bytes:r.decodedBodySize}))};}delete record.apiStart;delete record.hostStart;reports.actions.push(record);}
  };
- if(named)await namedSelfTests();
+ // Each vector uses this same page and driver. Exercise every driver self-test
+ // once per page, before the first action. All product vectors still run.
+ if(named&&!p1)await namedSelfTests();
  const initialChat=()=>[...root.querySelectorAll('[data-part="chat-row"]')].find(b=>b.textContent.includes(p1==='direct'?'Portable Pi':'Vitalii')&&onScreen(b));
  await until(initialChat,'visible initial chat row');await frame();await frame();assert(initialChat(),'initial chat control disappeared before input');reports.initialControl={visible:true,paintOpportunityFrames:2,readyAtMs:performance.now(),fonts:document.fonts.status};
  if(suite==='actions'){
@@ -654,15 +685,16 @@ try {
   // Timeline navigation (Conversation.timeline.tsx:279-306,312,436-442), all on the exact rows:
   // Earlier messages adds an older page; ReplyQuote (Message.tsx:293-303) jumps to and flashes the exact parent;
   // Latest returns the action target into view for the delete flow.
-  {const C='agentnet:internal/ui/web/src/features/Conversation.timeline.tsx#jump/button/onClick#',ctl=id=>[...root.querySelectorAll('button')].find(b=>shown(b)&&b.getAttribute('data-an-control')===id);
+  {const ctl=text=>[...root.querySelectorAll('button[data-an-control]')].find(b=>shown(b)&&label(b)===text&&
+     b.dataset.anControl.startsWith('agentnet:internal/ui/web/src/features/Conversation.timeline.tsx#'));
    const mounted=()=>[...root.querySelectorAll('[data-mid]')].map(e=>view.messages.findIndex(m=>m.id===e.dataset.mid||m.lid===e.dataset.mid)).filter(i=>i>=0);
-   await settled();if(ctl(C+'1')){const min=Math.min(...mounted());await measure('history.earlier-page',()=>ctl(C+'1').click(),()=>Math.min(...mounted())<min,'an older page of exact messages appears above');}
+   await settled();if(ctl('Earlier messages')){const min=Math.min(...mounted());await measure('history.earlier-page',()=>ctl('Earlier messages').click(),()=>Math.min(...mounted())<min,'an older page of exact messages appears above');}
    const parentId=message.quote,qb=parentId&&row()&&[...row().querySelectorAll('button')].find(b=>b.getAttribute('data-an-control')==='agentnet:internal/ui/web/src/features/Message.tsx#ReplyQuote/button/onClick#1');
    if(qb){const pel=()=>root.querySelector('[data-message-ids~="'+CSS.escape(parentId)+'"]')||root.querySelector('[data-mid="'+CSS.escape(parentId)+'"]');
     const flashed=()=>{const e=pel();return !!e&&onScreen(e)&&e.getAnimations().some(a=>a.playState==='running'&&(a.effect?.getKeyframes?.()||[]).some(k=>'backgroundColor' in k));};
     await measure('message.reply-quote-jump',()=>qb.click(),flashed,'exact quoted parent placed on screen and flashed');
-    await until(()=>ctl(C+'3'),'latest control after the jump',3000);
-    await measure('history.latest',()=>ctl(C+'3').click(),()=>onScreen(row()),'latest messages with the action target back in view');await settled();}}
+    await until(()=>ctl('Latest'),'latest control after the jump',3000);
+    await measure('history.latest',()=>ctl('Latest').click(),()=>onScreen(row()),'latest messages with the action target back in view');await settled();}}
   await menu();await measure('message.delete-confirm',()=>item('Delete…').click(),()=>visibleText('Delete this message?'),'delete requires concrete confirmation');await settled();const confirm=[...scope().querySelectorAll('[role="alertdialog"]')].find(shown);await measure('message.delete-cancel',()=>[...confirm.querySelectorAll('button')].find(b=>label(b)==='Keep it').click(),()=>confirm.hasAttribute('data-ending-style')||!confirm.isConnected,'cancel starts closing',()=>!confirm.isConnected);assert(!message.deleted,'cancel deleted message');await menu();item('Delete…').click();await until(()=>visibleText('Delete this message?'),'second explicit delete confirmation');const deleting=[...scope().querySelectorAll('[role="alertdialog"]')].find(shown);await measure('message.delete',()=>item('Delete').click(),()=>deleting.hasAttribute('data-ending-style')||!deleting.isConnected,'explicit delete starts closing confirmation',()=>!!message.deleted&&row().textContent.includes('Message deleted'));
   // A deleted chat leaves the list and closes before the server answers, stays
   // gone with the answer held, and comes back with the reason when refused.
@@ -738,8 +770,16 @@ try {
  historySnapshot=undefined;
  // Explicit prepend fallback must also work with native anchoring disabled.
  scroller.style.overflowAnchor='none';
- const fallbackRow=rows().find(r=>r.getBoundingClientRect().bottom>scroller.getBoundingClientRect().top),fallbackTop=fallbackRow.getBoundingClientRect().top,n=rows().length;
- await measure('history.earlier-without-native-anchoring',()=>[...root.querySelectorAll('button')].find(b=>b.textContent==='Earlier messages').click(),()=>rows().length>n,'older rows appear without native scroll anchoring');
+ // A trusted click brings the button into view first. Capture the row at
+ // activation, before React prepends, in both the trusted and DOM runs.
+ const earlierButton=[...root.querySelectorAll('button')].find(b=>b.textContent==='Earlier messages'),n=rows().length;
+ let fallbackRow,fallbackTop;
+ earlierButton.addEventListener('click',()=>{
+  fallbackRow=rows().find(r=>r.getBoundingClientRect().bottom>scroller.getBoundingClientRect().top);
+  fallbackTop=fallbackRow.getBoundingClientRect().top;
+ },{capture:true,once:true});
+ await measure('history.earlier-without-native-anchoring',()=>earlierButton.click(),()=>rows().length>n,'older rows appear without native scroll anchoring');
+ assert(fallbackRow?.isConnected,'prepend lost the row at activation');
  reports.prependFallbackDrift=Math.abs(fallbackRow.getBoundingClientRect().top-fallbackTop);assert(reports.prependFallbackDrift<2,'prepend fallback moved anchor');scroller.style.removeProperty('overflow-anchor');
  let reveals=2;
  while(represented().length<view.messages.length){const n=represented().length;await measure('history.earlier-'+reveals,()=>[...root.querySelectorAll('button')].find(b=>b.textContent==='Earlier messages').click(),()=>represented().length>n,'additional retained rows appear');reveals++;}
@@ -971,7 +1011,12 @@ try {
      if(control('Back to chats')){control('Back to chats').click();await until(deviceRow,'phone: back to the chat list');}assert(deviceRow()&&otherRow(),'both agent rows of the device listed before the delete');
      chatDeleteFailure=true;let confirmChat=await askDeleteDeviceChat();
      assert(confirmChat.textContent.includes('This chat’s one topic is deleted')&&confirmChat.textContent.includes((peer.label||'').trim()+' keeps their copy.'),'device chat dialog states its topic count and who keeps a copy');
-     let closingText=null;await measure('topics.direct-chat-delete-refused',()=>{[...confirmChat.querySelectorAll('button')].find(b=>label(b)==='Delete').click();requestAnimationFrame(()=>{closingText=confirmChat.isConnected&&confirmChat.hasAttribute('data-ending-style')?confirmChat.textContent:'';});},brief(rowGone),'device chat row leaves before the refusal',()=>visibleText('Synthetic delete refusal')&&(innerWidth<1024?!!control('Back to chats'):!!deviceRow()));
+     const deleteButton=[...confirmChat.querySelectorAll('button')].find(b=>label(b)==='Delete');
+     let closingText=null;
+     deleteButton.addEventListener('click',()=>requestAnimationFrame(()=>{
+      closingText=confirmChat.isConnected&&confirmChat.hasAttribute('data-ending-style')?confirmChat.textContent:'';
+     }),{once:true});
+     await measure('topics.direct-chat-delete-refused',()=>deleteButton.click(),brief(rowGone),'device chat row leaves before the refusal',()=>visibleText('Synthetic delete refusal')&&(innerWidth<1024?!!control('Back to chats'):!!deviceRow()));
      assert(closingText&&closingText.includes('Delete this whole chat from your devices?')&&closingText.includes('This chat’s one topic is deleted'),'closing dialog kept its whole-chat wording: '+closingText);
      chatDeleteFailure=false;let releaseDeviceDelete;chatDeleteHold=new Promise(r=>releaseDeviceDelete=r);const waitingBefore=chatDeleteWaiting;confirmChat=await askDeleteDeviceChat();
      await measure('topics.direct-chat-delete',()=>[...confirmChat.querySelectorAll('button')].find(b=>label(b)==='Delete').click(),rowGone,'device chat row leaves and closes with the server answer held');
