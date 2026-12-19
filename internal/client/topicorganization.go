@@ -105,18 +105,21 @@ func topicOrganizationCopy(q dbq, id, sub, body string) (bool, error) {
 // A stale concurrent operation cannot overwrite an intervening assignment;
 // signed causal order and stable ties produce the same result on each reader.
 func applyTopicOrganization(msgs []ConvMessage, assigned map[string]string) map[string]string {
+	var events []ConvMessage
+	for i := range msgs {
+		m := &msgs[i]
+		if m.Sub == "" && envelope.TopicOrganization(m.TopicEvent) {
+			events = append(events, *m)
+		}
+	}
+	redirects := map[string]string{}
+	if len(events) == 0 {
+		return redirects
+	}
 	by := map[string]string{}
 	ambiguous := map[string]bool{}
-	var events []ConvMessage
 	for _, m := range msgs {
-		if m.Sub != "" {
-			continue
-		}
-		if envelope.TopicOrganization(m.TopicEvent) {
-			events = append(events, m)
-			continue
-		}
-		if m.TopicEvent != nil {
+		if m.Sub != "" || m.TopicEvent != nil {
 			continue
 		}
 		key := m.Key
@@ -129,7 +132,6 @@ func applyTopicOrganization(msgs []ConvMessage, assigned map[string]string) map[
 		by[m.LID] = key
 	}
 	sortChatEvents(events)
-	redirects := map[string]string{}
 	for _, m := range events {
 		e := m.TopicEvent
 		if e.Merge != "" {
@@ -158,11 +160,9 @@ func applyTopicOrganization(msgs []ConvMessage, assigned map[string]string) map[
 }
 
 func ChatTopicRedirects(msgs []ConvMessage) map[string]string {
-	originals := make([]ConvMessage, 0, len(msgs))
-	for _, m := range msgs {
-		if !envelope.TopicOrganization(m.TopicEvent) {
-			originals = append(originals, m)
-		}
+	originals := chatTopicOriginals(msgs)
+	if len(originals) == len(msgs) {
+		return map[string]string{}
 	}
 	return applyTopicOrganization(msgs, ChatTopicAssignments(originals))
 }

@@ -147,6 +147,10 @@ func (a *Agent) peerThreadGroups(peer string) ([][]string, map[string]threadRow,
 	if err != nil {
 		return nil, nil, err
 	}
+	return a.peerThreadGroupsFromLinks(peer, all)
+}
+
+func (a *Agent) peerThreadGroupsFromLinks(peer string, all []link) ([][]string, map[string]threadRow, error) {
 	rows, err := a.store.threadRows(peer, a.Address, a.Self().Fingerprint())
 	if err != nil {
 		return nil, nil, err

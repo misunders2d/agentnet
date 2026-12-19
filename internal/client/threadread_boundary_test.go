@@ -65,10 +65,13 @@ func TestDisplayThreadKeepsFilesAtBatchBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	groupReads := 0
+	groupReads, linkReads := 0, 0
 	trace := func(query string) {
 		if strings.HasPrefix(query, "SELECT id, kind, state, read_at IS NULL, coalesce(reply_to") {
 			groupReads++
+		}
+		if query == peerLinksQuery {
+			linkReads++
 		}
 	}
 	s.db.trace.Store(&trace)
@@ -77,7 +80,7 @@ func TestDisplayThreadKeepsFilesAtBatchBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if groupReads != 1 || !reflect.DeepEqual(gotView, view) || !reflect.DeepEqual(gotTopic, wantTopic) || !reflect.DeepEqual(counts, wantCounts) {
-		t.Fatalf("combined thread must match separate views with one grouping, got %d grouping reads", groupReads)
+	if groupReads != 1 || linkReads != 1 || !reflect.DeepEqual(gotView, view) || !reflect.DeepEqual(gotTopic, wantTopic) || !reflect.DeepEqual(counts, wantCounts) {
+		t.Fatalf("combined thread must match separate views with one grouping and one link read, got %d grouping reads and %d link reads", groupReads, linkReads)
 	}
 }

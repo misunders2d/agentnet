@@ -566,16 +566,29 @@ func previewMessageID(shown []client.ConvMessage, last client.ConvMessage) strin
 // participation record gets its own row only as dmPeople.eventShown says
 // (one row per signed record, a held invitation standing for its own
 // public scope), every turn its row. The chat list's lines and count are
-// the timeline's.
+// the timeline's. The result is read-only and can share msgs when all rows show.
 func shownRows(msgs []client.ConvMessage, people dmPeople) []client.ConvMessage {
-	seen := map[string]bool{}
-	for _, m := range msgs { // a held invitation stands for its own public scope
-		if ev, err := protocol.ParseParticipationEvent([]byte(m.Body)); m.Sub == envelope.SubEvent && err == nil && ev.Type == protocol.EventInvite {
+	var seen map[string]bool
+	first := len(msgs)
+	for i := range msgs { // a held invitation stands for its own public scope
+		m := &msgs[i]
+		if m.Sub != envelope.SubEvent {
+			continue
+		}
+		if seen == nil {
+			seen = map[string]bool{}
+			first = i
+		}
+		if ev, err := protocol.ParseParticipationEvent([]byte(m.Body)); err == nil && ev.Type == protocol.EventInvite {
 			seen["invite/"+ev.PID] = true
 		}
 	}
-	var out []client.ConvMessage
-	for _, m := range msgs {
+	if seen == nil {
+		return msgs
+	}
+	out := make([]client.ConvMessage, first, len(msgs))
+	copy(out, msgs[:first])
+	for _, m := range msgs[first:] {
 		if m.Sub == envelope.SubEvent && !people.eventShown(m, seen) {
 			continue
 		}
@@ -835,7 +848,7 @@ func (l *Live) dmPage(id string, page DMPage, fresh bool) (DMThread, error) {
 		}
 		start, end := pageBounds(len(order), anchor, unread, page)
 		t.Older, t.Newer = start > 0, end < len(order)
-		var rows []client.ConvMessage
+		rows := make([]client.ConvMessage, 0, end-start)
 		var waiting []client.ScheduledSend
 		for _, o := range order[start:end] {
 			if o.row < 0 {

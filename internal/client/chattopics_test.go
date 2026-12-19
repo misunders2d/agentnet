@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
 	"testing"
@@ -11,6 +12,45 @@ import (
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
+
+func BenchmarkChatTopicAssignmentsReplyChain(b *testing.B) {
+	for _, n := range []int{640, 6400} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			msgs := make([]ConvMessage, n)
+			for i := range msgs {
+				msgs[i] = ConvMessage{LID: fmt.Sprintf("logical-%d", i), ID: fmt.Sprintf("copy-%d", i)}
+				if i > 0 {
+					msgs[i].ReplyTo = msgs[i-1].ID
+				}
+			}
+			msgs[0].Topic = "first-topic"
+			b.ReportAllocs()
+			for b.Loop() {
+				if got := ChatTopicAssignments(msgs); len(got) != n || got[msgs[n-1].LID] != "first-topic" {
+					b.Fatalf("reply chain does not inherit the topic: %d assignments", len(got))
+				}
+			}
+		})
+	}
+}
+
+func TestChatTopicAssignmentsResolvesOriginalAncestry(t *testing.T) {
+	msgs := []ConvMessage{
+		{LID: "leaf", ReplyTo: "parent-copy"},
+		{LID: "parent", ReplyTo: "root", Copies: []ConvCopy{{ID: "parent-copy"}}},
+		{LID: "root"},
+		{LID: "promotion", Topic: "root", TopicEvent: &envelope.TopicEvent{Action: "create"}},
+		{LID: "explicit", Topic: "other", ReplyTo: "parent"},
+		{LID: "broken", ReplyTo: "missing"},
+		{LID: "cycle-a", ReplyTo: "cycle-b-copy"},
+		{LID: "cycle-b", ID: "cycle-b-copy", ReplyTo: "cycle-a"},
+		{LID: "cycle-descendant", ReplyTo: "cycle-b"},
+	}
+	want := map[string]string{"leaf": "root", "parent": "root", "root": "root", "promotion": "root", "explicit": "other"}
+	if got := ChatTopicAssignments(msgs); !reflect.DeepEqual(got, want) {
+		t.Fatalf("assignments got %v want %v", got, want)
+	}
+}
 
 func TestMessagingConversationPlacesLateMessageBySendTime(t *testing.T) {
 	w := newWorld(t, "")

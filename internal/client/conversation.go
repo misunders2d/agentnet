@@ -103,51 +103,33 @@ func (a *Agent) conversation(id string, offset, limit int, projectAttention, dis
 	}
 	// Find the conversation from ids and links alone (covering indexes, no
 	// bodies), then load full messages only for the requested page.
-	links, err := a.store.peerLinks(peer)
+	allLinks, err := a.store.peerLinks(peer)
 	if err != nil {
 		return Conversation{}, err
 	}
-	if links, err = a.store.withoutErased(peer, a.Self().Fingerprint(), links); err != nil { // a deleted thread is gone (convclear.go)
+	links, err := a.store.withoutErased(peer, a.Self().Fingerprint(), allLinks) // a deleted thread is gone (convclear.go)
+	if err != nil {
 		return Conversation{}, err
 	}
 	byID := map[string]link{}
-	children := map[string][]string{}
 	for _, l := range links {
 		byID[l.id] = l
-		if l.replyTo != "" {
-			children[l.replyTo] = append(children[l.replyTo], l.id)
-		}
 	}
 	if _, ok := byID[id]; !ok {
 		return Conversation{}, ErrNoMessage
 	}
-	// Walk links both ways from id; the visited set ends cycles.
-	seen := map[string]bool{id: true}
-	order := []string{id}
-	for i := 0; i < len(order); i++ {
-		l := byID[order[i]]
-		next := children[l.id]
-		if _, ok := byID[l.replyTo]; ok {
-			next = append(next, l.replyTo)
-		}
-		for _, n := range next {
-			if !seen[n] {
-				seen[n] = true
-				order = append(order, n)
-			}
-		}
-	}
+	var order []string
 	if display {
-		groups, rows, e := a.peerThreadGroups(peer)
+		groups, rows, e := a.peerThreadGroupsFromLinks(peer, allLinks)
 		if e != nil {
 			return Conversation{}, e
 		}
-		order = nil
+	selectGroup:
 		for _, g := range groups {
 			for _, m := range g {
 				if m == id {
 					order = g
-					break
+					break selectGroup
 				}
 			}
 		}
@@ -160,6 +142,8 @@ func (a *Agent) conversation(id string, offset, limit int, projectAttention, dis
 				return Conversation{}, err
 			}
 		}
+	} else {
+		order = replyThread(id, links, byID)
 	}
 	sortThread(order, byID)
 	c := Conversation{Peer: peer, Total: len(order), Offset: min(max(offset, 0), len(order))}
@@ -243,6 +227,32 @@ func (a *Agent) conversation(id string, offset, limit int, projectAttention, dis
 		err = a.projectDirectAttention(c.Messages)
 	}
 	return c, err
+}
+
+// replyThread walks both ways from id. The visited set ends cycles.
+func replyThread(id string, links []link, byID map[string]link) []string {
+	children := map[string][]string{}
+	for _, l := range links {
+		if l.replyTo != "" {
+			children[l.replyTo] = append(children[l.replyTo], l.id)
+		}
+	}
+	seen := map[string]bool{id: true}
+	order := []string{id}
+	for i := 0; i < len(order); i++ {
+		l := byID[order[i]]
+		next := children[l.id]
+		if _, ok := byID[l.replyTo]; ok {
+			next = append(next, l.replyTo)
+		}
+		for _, n := range next {
+			if !seen[n] {
+				seen[n] = true
+				order = append(order, n)
+			}
+		}
+	}
+	return order
 }
 
 // sortThread orders one thread's messages oldest first. Times have whole

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,7 +36,7 @@ func topicEventJSON(e *envelope.TopicEvent) string {
 // win; a promotion seeds one message and its reply descendants. Cycles and
 // unknown parents cannot join unrelated messages. IDs are logical, never copies.
 func ChatTopicAssignments(msgs []ConvMessage) map[string]string {
-	by := map[string]ConvMessage{}
+	by := make(map[string]*ConvMessage, len(msgs))
 	promoted := map[string]bool{}
 	aliases := map[string]string{}
 	for _, m := range msgs {
@@ -48,7 +49,8 @@ func ChatTopicAssignments(msgs []ConvMessage) map[string]string {
 			}
 		}
 	}
-	for _, m := range msgs {
+	for i := range msgs {
+		m := &msgs[i]
 		if m.Sub == "" {
 			by[m.LID] = m
 		}
@@ -57,28 +59,40 @@ func ChatTopicAssignments(msgs []ConvMessage) map[string]string {
 		}
 	}
 	assigned := map[string]string{}
+	// Resolve each reply reference once, including missing or cyclic ancestry.
+	// The raw reference is the key because an alias is translated once per hop.
+	resolved := make(map[string]string, len(msgs))
+	var path []string
 	for _, m := range msgs {
-		id := m.LID
-		seen := map[string]bool{}
-		cur := id
-		for cur != "" && !seen[cur] {
-			seen[cur] = true
-			if lid := aliases[cur]; lid != "" {
-				cur = lid
+		path = path[:0]
+		topic := ""
+		for ref := m.LID; ref != ""; {
+			if got, ok := resolved[ref]; ok {
+				topic = got
+				break
 			}
-			r, ok := by[cur]
-			if !ok {
+			resolved[ref] = "" // a revisit on this path is a cycle
+			path = append(path, ref)
+			lid := cmp.Or(aliases[ref], ref)
+			r := by[lid]
+			if r == nil {
 				break
 			}
 			if r.Topic != "" {
-				assigned[id] = r.Topic
+				topic = r.Topic
 				break
 			}
-			if promoted[cur] {
-				assigned[id] = cur
+			if promoted[lid] {
+				topic = lid
 				break
 			}
-			cur = r.ReplyTo
+			ref = r.ReplyTo
+		}
+		if topic != "" {
+			for _, ref := range path {
+				resolved[ref] = topic
+			}
+			assigned[m.LID] = topic
 		}
 	}
 	applyTopicOrganization(msgs, assigned)
@@ -193,14 +207,10 @@ func summarizeChatTopicView(conv string, msgs []ConvMessage, locals map[string]t
 	// label or the earlier source messages now displayed in the destination.
 	originals := msgs
 	if !main {
-		originals = make([]ConvMessage, 0, len(msgs))
-		for _, m := range msgs {
-			if !envelope.TopicOrganization(m.TopicEvent) {
-				originals = append(originals, m)
-			}
-		}
+		originals = chatTopicOriginals(msgs)
 	}
 	var anchors map[string]ConvMessage
+	var redirects map[string]string
 	if !main && len(originals) != len(msgs) {
 		anchors = map[string]ConvMessage{}
 		originalAssigned := ChatTopicAssignments(originals)
@@ -214,6 +224,7 @@ func summarizeChatTopicView(conv string, msgs []ConvMessage, locals map[string]t
 			sortChatTurns(g)
 			anchors[topic] = g[0]
 		}
+		redirects = applyTopicOrganization(msgs, originalAssigned)
 	}
 	groups := map[string][]ConvMessage{}
 	events := map[string][]ConvMessage{}
@@ -358,12 +369,9 @@ func summarizeChatTopicView(conv string, msgs []ConvMessage, locals map[string]t
 		}
 		out = append(out, t)
 	}
-	if !main {
-		var previous []ThreadSummary
-		for source, destination := range ChatTopicRedirects(msgs) {
-			if previous == nil {
-				previous = summarizeChatTopics(conv, originals, locals, now)
-			}
+	if len(redirects) > 0 {
+		previous := summarizeChatTopics(conv, originals, locals, now)
+		for source, destination := range redirects {
 			found := false
 			for i := range out {
 				if out[i].ID == source {
@@ -391,6 +399,24 @@ func summarizeChatTopicView(conv string, msgs []ConvMessage, locals map[string]t
 	}
 	sortTopics(out)
 	return out
+}
+
+// Ordinary histories can be read directly. A move needs the original turns
+// before placement, with their existing order and copies kept intact.
+func chatTopicOriginals(msgs []ConvMessage) []ConvMessage {
+	isOrganization := func(m ConvMessage) bool { return envelope.TopicOrganization(m.TopicEvent) }
+	first := slices.IndexFunc(msgs, isOrganization)
+	if first < 0 {
+		return msgs
+	}
+	originals := make([]ConvMessage, first, len(msgs)-1)
+	copy(originals, msgs[:first])
+	for _, m := range msgs[first+1:] {
+		if !isOrganization(m) {
+			originals = append(originals, m)
+		}
+	}
+	return originals
 }
 
 func (a *Agent) outgoingTopic(conv, topic, reply string) (string, error) {
