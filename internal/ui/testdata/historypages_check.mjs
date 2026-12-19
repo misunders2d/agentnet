@@ -79,6 +79,9 @@ const job=id=>phone.store.get('kv','history-archive/in/'+id);
 const receipt=id=>phone.store.get('receipts',id);
 const acked=(id,what)=>acks.includes(id+':'+what);
 phone.connected=true;
+// Each page here reuses one 3-row part; the phone's recent window is one
+// such page (Go historyPageEntries, lowered as Go tests lower it).
+phone.historyPageEntries=3;
 const step=async()=>{await phone.archives().wake();await settle(phone);await phone.flushReceipts();}; // receipts go with the next receive batch
 // Pages normally arrive newest first, but a held descriptor can be admitted
 // after an older one: the newest page by range still comes eagerly.
@@ -179,4 +182,25 @@ await step();
 check((await job(interimOld.id)).keep===true&&acks.filter(a=>a===interimOld.id+':keep').length===interimAcks+1&&fetched.length===interimFetches,'an interim waiting page is acknowledged once more with keep, not fetched');
 await step();
 check(acks.filter(a=>a===interimOld.id+':keep').length===interimAcks+1,'that keep is sent once');
+// Recent window (Go TestHistoryPagesRecentWindow): a source's first page can
+// be a sliver, and the chat's next newest rows come in the next page, older
+// or in the same second. With nothing asked, the window is topped up page
+// by page, newest first, until one page of rows (7 here) is in; older pages
+// wait on the relay. Distinct seconds and one shared second alike.
+phone.historyPageEntries=7;
+await step(); // other chats' waiting pages that a 7-row window now wants come first
+for(const [conv,ranges] of [['chat-window',[[4,5],[3,4],[2,3],[1,2]]],['chat-second',[[5,5],[5,5],[5,5],[5,5]]]]){
+ const pages=[];for(const [first,last] of ranges)pages.push(await descriptor(conv,first,last));
+ const before=fetched.length;
+ for(const d of pages)await phone.admit(d.data,wire.parseEnvelope(d.data));
+ await step();
+ const states=await Promise.all(pages.map(async d=>(await job(d.id)).state));
+ check(fetched.length===before+3&&states.slice(0,3).every(x=>x==='done'),conv+': the newest pages come until the window holds 7 rows (3+3+3): '+states+', '+(fetched.length-before)+' fetched');
+ check(states[3]!=='done'&&!(await job(pages[3].id)).retained&&acked(pages[3].id,'keep')&&(await phone.olderHistoryField(conv)).history_older==='available',conv+': the page past the window waits on the relay, kept');
+ await step();
+ check(fetched.length===before+3,conv+': nothing more is fetched without a request');
+ await phone.requestOlderHistory(conv);await step();
+ check(fetched.length===before+4&&(await job(pages[3].id)).state==='done',conv+': one request fetches the next older page');
+}
+phone.historyPageEntries=3;
 console.log('history pages browser receiver checks',checks);

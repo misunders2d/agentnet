@@ -162,8 +162,8 @@ func TestHistoryPagesOnDemandWithSourceOffline(t *testing.T) {
 	shown := func() int { return inboxCount(t, phone, "conv=? AND body LIKE 'row-%'", conv) }
 	drain()
 	first := shown()
-	if first == 0 || first > protocol.MaxHistoryPageEntries {
-		t.Fatalf("eager import stored %d rows; want exactly the newest page", first)
+	if recentWindow(t, phone, conv, rows); first == 0 || first >= 2*protocol.MaxHistoryPageEntries {
+		t.Fatalf("eager import stored %d rows; want the recent window", first)
 	}
 	var newest string
 	if err := phone.store.db.QueryRow(`SELECT body FROM inbox WHERE conv=? AND body LIKE 'row-%' ORDER BY body DESC LIMIT 1`, conv).Scan(&newest); err != nil || newest != "row-449" {
@@ -263,6 +263,38 @@ func keptFiles(t *testing.T, phone *Agent, conv string) map[string]string {
 	return files
 }
 
+// recentWindow checks that phone imported conv's recent window without
+// asking (archivePagesReady): its newest pages until at least one page of
+// rows (or every row there is), and no page past the one that filled it.
+// It returns how many pages that took.
+func recentWindow(t *testing.T, phone *Agent, conv string, total int) int {
+	t.Helper()
+	rows, err := phone.store.db.Query(`SELECT pos FROM history_archive_jobs WHERE conv=? AND done=1 AND error='' ORDER BY last_ts DESC,rowid`, conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var counts []int
+	for rows.Next() {
+		var n int
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		counts = append(counts, n)
+	}
+	rows.Close()
+	window, shown := min(phone.historyPageEntries(), total), 0
+	for i, n := range counts {
+		if shown >= window {
+			t.Fatalf("pages imported without a request: %v; page %d came after %d of %d rows were in", counts, i, shown, window)
+		}
+		shown += n
+	}
+	if shown < window {
+		t.Fatalf("pages imported without a request: %v (%d rows); want a recent window of %d", counts, shown, window)
+	}
+	return len(counts)
+}
+
 func drainPages(t *testing.T, phone *Agent) {
 	t.Helper()
 	for i := 0; i < 20; i++ {
@@ -281,7 +313,7 @@ func drainPages(t *testing.T, phone *Agent) {
 // another chat's pages, survives a restart without duplicates, and a failed
 // fetch says so and retries the same page.
 func TestHistoryPagesLateImportKeepsReadStateScopeAndRestart(t *testing.T) {
-	const rows = 450
+	const rows = 650
 	phone, conv, marks := onDemandPhone(t, rows)
 	me, ok, err := phone.Person()
 	if err != nil || !ok {
@@ -635,10 +667,11 @@ func TestHistoryPagesHubKeepsThroughCleanup(t *testing.T) {
 	if err := phone.store.db.QueryRow(`SELECT count(*) FROM history_archive_jobs WHERE conv=? AND done=0`, conv).Scan(&waiting); err != nil || waiting < 2 {
 		t.Fatalf("%d pages wait: %v", waiting, err)
 	}
-	// Before any scroll: one body, the newest page; nothing fetched ahead.
+	// Before any scroll: the recent window's bodies (newest pages to one
+	// page of rows); nothing older fetched ahead.
 	drainPages(t, phone)
-	if got := bodyFetches(w, phone.Address); got != 1 {
-		t.Fatalf("%d page bodies fetched before any scroll; want only the newest", got)
+	if got, want := bodyFetches(w, phone.Address), recentWindow(t, phone, conv, rows); got != want {
+		t.Fatalf("%d page bodies fetched before any scroll; want the %d of the recent window", got, want)
 	}
 	if err := phone.flushReceipts(tctx(t)); err != nil {
 		t.Fatal(err)
@@ -875,7 +908,7 @@ func keepLocally(t *testing.T, phone *Agent, id string) {
 // fetched again on request instead of failing, and one that ends unavailable
 // leaves no ciphertext behind.
 func TestHistoryPagesKeptFileLostOrGone(t *testing.T) {
-	w, phone, conv, _ := onDemandWorld(t, 650)
+	w, phone, conv, _ := onDemandWorld(t, 700)
 	var ids []string
 	rows, err := phone.store.db.Query(`SELECT id FROM history_archive_jobs WHERE conv=? AND done=0 ORDER BY last_ts DESC`, conv)
 	if err != nil {

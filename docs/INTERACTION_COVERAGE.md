@@ -13,9 +13,10 @@ plain history text is packed as pages of one chat (at most 200 messages,
 encrypted attachment name, so no capability or protocol version changes and
 older readers import pages as ordinary parts. The receiver records and
 acknowledges a page at once; the ciphertext stays on the Hub, so a page is
-readable while every other device is offline. Only a chat's newest page
-(newer than every page already in, whatever order descriptors were admitted
-in) is fetched without asking; older pages come one per request. Live
+readable while every other device is offline. Without asking, a reader
+fetches only a chat's recent window: its newest pages, judged by range
+(whatever order descriptors were admitted in, ties counting as recent),
+until one page of rows (200) is in; older pages come one per request. Live
 messages never wait for this and never hide recent history.
 
 | Control | Immediate local change | Completion | Failure | Evidence |
@@ -64,7 +65,8 @@ request. The descriptor ack asks the Hub to keep the page
 (`?attachments=keep`) and the reader releases it after import, when it
 ends unavailable or when its chat is deleted (docs/DECISIONS.md, MEL-646
 follow-up). Evidence on ThinkPad: Go `TestHistoryPagesHubKeepsThroughCleanup`
-(real Hub, 650 rows, source closed: 1 body before any scroll, 0 on return,
+(real Hub, 650 rows, source closed: before any scroll, exactly the recent
+window's page bodies, 0 on return,
 1 after one scroll, exactly the newest waiting page; Hub stopped and
 `Cleanup` run with the reader closed keeps every waiting page and removes
 the imported one; a release or the chat's deletion lets the next cleanup
@@ -75,11 +77,33 @@ with no fetch), `TestHistoryPagesGroupProofsWakeHeldTurns` (running daemon,
 held group turns appear once proofs import, no manual retry); Hub
 `TestKeptAttachmentsBoundAndReleased`, `TestKeptAttachmentsAfterPlainAck`;
 browser `TestBrowserHistoryPages` (2 bodies for two newest pages, none for
-an older one before a request, one after; keep and release acks sent).
+an older one before a request, one after; keep and release acks sent;
+recent-window top-up in distinct and shared seconds).
 Limits: an older Hub ignores keep, so its cleanup can still remove a waiting
 page (then unavailable); a lost reader never revoked keeps its pages on the
 Hub inside the quota; the browser check uses a synthetic relay (the Hub
 side is the Go test above).
+
+Recent window (December 19, 2026; candidate run 50411877427, macOS
+client shard 1). A newly linked device missed a recent host answer
+(`TestAgentTurnsComeOnlyFromTheExactHost`) and recent named-agent requests
+and replies (`TestNamedAgentExecutedRequestAuthorship/member_linked_history`);
+both reproduced on ThinkPad. Cause: a source's first page of a chat goes at
+once with whatever its first paced catch-up turns staged (here 6 newest
+rows plus 3 older rows they depend on; no deferred refs), and the next
+newest rows went in the next page, whose range was older or tied in the
+same second. The reader fetched only a page newer than every imported one,
+so they waited for a scroll. Now Go `archivePagesReady` and the browser
+`pageWanted` top a chat up page by page, newest first, while fewer than one
+page of rows is imported at or above the candidate, as TDLib
+`getChatHistory` may return fewer messages than asked and is asked again
+(td_api.tl). A gone page, or a finished one of unknown size, counts as
+full; a chat with nothing imported goes before another chat's top-up.
+Evidence: the two tests above now pass; `TestHistoryPagesRecentWindow`
+(tiny first page, distinct and shared seconds, gone/unknown pages, newer
+late page, chat priority); `TestBrowserHistoryPages` recent-window segment;
+`TestHistoryPages*` with the bound (bodies before a scroll equal the recent
+window's pages, 0 on return, 1 per scroll, cleanup keeps waiting pages).
 
 ## Browser history catch-up, December 17, 2026
 

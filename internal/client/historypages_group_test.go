@@ -44,6 +44,7 @@ func groupPagesFixtureWith(t *testing.T, per int, send func(a *Agent, conv strin
 	eventually(t, "source selects archive reader", func() bool { return a.archivesFor(tctx(t), phone.Self()) })
 	a.eagerHistory = false
 	a.pageEntries = per
+	phone.pageEntries = per // its recent window: one page of rows
 	return a, phone, conv, pageDescriptors(t, a, phone)
 }
 

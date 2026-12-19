@@ -61,6 +61,15 @@ waiting pages on the Hub indefinitely, inside the quota; removing or
 revoking that device releases them at the next cleanup. Source progress
 still says "on server" for catalogued pages.
 
+Follow-up (2026-12-19, recent window): "a chat's newest page at once" is
+now "a chat's recent window at once": newest pages, ties counting as
+recent, until one page of rows (200) is imported at or above the next
+candidate; older pages still one per request. A source's first page can be
+a sliver of the recent rows (its first paced catch-up turns), so the single
+newest page missed recent turns on a new device (release-blocking CI run
+50411877427). Go and browser readers alike; no wire, source or schema
+change. Evidence: docs/INTERACTION_COVERAGE.md.
+
 ## 2026-12-11 — trust the live push stream's member list for send currency
 
 Owner decision ("yes to both"). For sends it supersedes the 2026-10-31 rule

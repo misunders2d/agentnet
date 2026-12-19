@@ -247,7 +247,9 @@ CREATE TRIGGER history_pages_view_set AFTER UPDATE ON history_archive_jobs WHEN 
  INSERT INTO view_dirty SELECT 'vc:'||NEW.conv,(SELECT max(seq)+1 FROM view_dirty) WHERE 1 ON CONFLICT DO UPDATE SET seq=excluded.seq;
 END;`
 
-// historyPageEntries bounds a page's turns (tests may lower it).
+// historyPageEntries bounds a page's turns at a source and the recent
+// window a reader imports without asking (archivePagesReady); tests may
+// lower it.
 func (a *Agent) historyPageEntries() int {
 	if a.pageEntries > 0 && a.pageEntries < protocol.MaxHistoryPageEntries {
 		return a.pageEntries
@@ -765,15 +767,27 @@ func (a *Agent) admitHistoryArchive(ctx context.Context, env envelope.Envelope, 
 // archivePagesReady selects the next import: pages a reader asked for, then
 // any part already started (a restart mid-page finishes it; a page's
 // ciphertext kept here by an earlier build alone is not a start), eager
-// parts, and
-// a chat's newest page: one newer than every page already in. Pages arrive
-// newest first, but a held descriptor can be admitted after an older one, so
-// "newest" is judged by range, not arrival. Live messages never hide recent
-// history. Other pages wait on the Hub until the reader scrolls there: the
-// Hub keeps them past delivery for this device (pageAttachments), so nothing
-// is fetched ahead of a request.
+// parts, and then a chat's recent window: its newest waiting page while fewer
+// than one page of rows (? : historyPageEntries) is imported at or above it.
+// "Newest" is judged by signed send-second range, not arrival (a held
+// descriptor can be admitted after an older one), and ties count as recent.
+// The source's first page goes at once with whatever its first paced turns
+// staged (a few rows, plus older rows those depend on), so a single newest
+// page can be a sliver of the recent window; like TDLib's getChatHistory,
+// which may return fewer messages than asked and is asked again, the window
+// is topped up page by page to one page of rows, newest first. A page that
+// ended unavailable counts as full (no 404 cascade). A chat that has nothing
+// imported yet goes before another chat's top-up. Live messages never wait
+// for this or hide recent history. Older pages wait on the Hub until the
+// reader scrolls there: the Hub keeps them past delivery for this device
+// (pageAttachments), so nothing older is fetched ahead of a request.
 const archivePagesReady = `SELECT id,envelope,source_fp,retained,pos,conv FROM history_archive_jobs j WHERE done=0 AND error='' AND (conv='' OR NOT ` + historyPageDeleted + ` AND (requested=1 OR pos>0 OR
- NOT EXISTS(SELECT 1 FROM history_archive_jobs p WHERE p.conv=j.conv AND p.done=1 AND p.last_ts>=j.last_ts))) ORDER BY requested DESC,pos>0 OR conv='' AND retained=1 DESC,conv<>'',last_ts DESC,rowid LIMIT 1`
+ ` + historyPageShown + ` < ?1)) ORDER BY requested DESC,pos>0 OR conv='' AND retained=1 DESC,conv<>'',EXISTS(SELECT 1 FROM history_archive_jobs p WHERE p.conv=j.conv AND p.done=1),last_ts DESC,rowid LIMIT 1`
+
+// historyPageShown: rows of j's chat already imported from pages at or above
+// j's newest second. A finished page's pos is its row count; one that ended
+// unavailable, or whose count is unknown (pos 0), counts as ?1: full.
+const historyPageShown = `(SELECT coalesce(sum(CASE WHEN p.pos=0 OR p.error LIKE '` + historyPageGone + `%' THEN ?1 ELSE p.pos END),0) FROM history_archive_jobs p WHERE p.conv=j.conv AND p.done=1 AND p.last_ts>=j.last_ts)`
 
 // pageSourceGone: the device that wrote a page is no longer one of this
 // person's devices under that key (removed or revoked). A pending key change
@@ -842,7 +856,7 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 	_ = a.dropKeptPages() // best effort: a file it cannot remove now is tried again next step, never blocking imports
 	var id, raw, fp, conv string
 	var retained, pos int
-	err := a.store.db.QueryRow(archivePagesReady).Scan(&id, &raw, &fp, &retained, &pos, &conv)
+	err := a.store.db.QueryRow(archivePagesReady, a.historyPageEntries()).Scan(&id, &raw, &fp, &retained, &pos, &conv)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
