@@ -19,9 +19,13 @@ func TestOrganizationGrantRetrySkipsFullyDisclosedHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Expose a repeated table scan without writing large message bodies.
+	if _, err := s.db.reads.Exec("PRAGMA cache_size=-64"); err != nil {
+		t.Fatal(err)
+	}
 	exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<4000)
 		INSERT INTO inbox(id,sender,ts,kind,body,received_at,state,conv,acked)
-		SELECT 'syn-'||i,'syn/peer',1,'message',hex(zeroblob(2300)),1,'received','syn-conv',1 FROM n`)
+		SELECT 'syn-'||i,'syn/peer',1,'message',hex(zeroblob(48)),1,'received','syn-conv',1 FROM n`)
 	exec(`INSERT INTO outbox(id,recipient,recipient_fp,body,envelope,state,created_at,conv,sub)
 		SELECT id,'syn/peer','fp',body,'{}','delivered',1,conv,'history' FROM inbox`)
 	exec(`UPDATE inbox SET origin='agent:organization',pid='pid',
