@@ -9,7 +9,13 @@ const seen=new Set(reports.flatMap(r=>r.seenControls||[])),fired=new Set(reports
 // Named-expectation rows qualify only on their own evidence; generic trusted rows stay diagnostic.
 const namedHandlerOK=x=>typeof x.control_id==='string'&&x.predicate_error==null&&x.is_trusted===true&&x.target_match===true&&x.dispatch_ok===true&&x.mixed_synthetic===false&&x.expected_at_input===false&&x.true_before_input===false&&x.handler_fired===true&&[x.input_at,x.visible_at,x.input_to_visible_ms,x.handler_at].every(Number.isFinite)&&x.handler_at>=x.input_at&&x.handler_at<=x.visible_at&&(x.label_activation_at===undefined||Number.isFinite(x.label_activation_at)&&x.label_activation_at>=x.input_at&&x.label_activation_at<=x.handler_at)&&Math.abs(x.visible_at-x.input_at-x.input_to_visible_ms)<1e-6&&x.input_to_visible_ms>=0&&x.input_to_visible_ms<1000;
 const selectIDs=new Set(inventory.controls.filter(r=>r.population==='comic-react'&&r.element==='select'&&r.handlers?.includes('onChange')).map(r=>r.definition_id));
-const namedOK=x=>x.assertion_kind==='named-expectation'&&!selectIDs.has(x.control_id)&&x.input_event!=='beforeinput'&&x.input_event!=='input'&&x.edit_at===undefined&&namedHandlerOK(x);
+const formIDs=new Set(inventory.controls.filter(r=>r.population==='comic-react'&&r.element==='form'&&r.handlers?.includes('onSubmit')).map(r=>r.definition_id));
+const submitIDs=new Set(inventory.controls.filter(r=>r.population==='comic-react'&&/^(?:Button|button)$/.test(r.element)).map(r=>r.definition_id));
+const submitOK=x=>x.assertion_kind==='named-submit'&&formIDs.has(x.form_id)&&submitIDs.has(x.control_id)&&
+ x.trusted_submit===true&&namedHandlerOK(x)&&x.first_true_at===x.visible_at&&
+ [x.activation_at,x.ack_at].every(Number.isFinite)&&x.input_at<=x.activation_at&&
+ x.activation_at<=x.handler_at&&x.handler_at<=x.ack_at;
+const namedOK=x=>x.assertion_kind==='named-expectation'&&x.form_id===undefined&&!selectIDs.has(x.control_id)&&x.input_event!=='beforeinput'&&x.input_event!=='input'&&x.edit_at===undefined&&namedHandlerOK(x);
 const textOK=x=>x.assertion_kind==='named-text'&&!selectIDs.has(x.control_id)&&namedHandlerOK(x)&&x.input_event==='beforeinput'&&
  /[\/,]on(?:Change|Input)(?=[,#])/.test(x.control_id)&&Number.isFinite(x.edit_at)&&
  x.edit_at>=x.input_at&&x.edit_at<=x.handler_at&&x.first_true_at===x.visible_at&&
@@ -23,17 +29,27 @@ const selectOK=x=>x.assertion_kind==='named-select'&&selectIDs.has(x.control_id)
  x.field_visible===true&&x.field_matches===true&&x.intervening_inputs===0;
 // Library-primitive rows: a separate kind, only for source-attributed bindings (see latency_fixture.mjs PRIMITIVES),
 // qualified by the owned primitive's own state transition; they never borrow handler evidence.
-const PRIMITIVE_BINDINGS={'agentnet:internal/ui/web/src/features/Message.actions.tsx#Toolbar/Menu.Trigger/#1':['Menu.Trigger','open'],'agentnet:internal/ui/web/src/features/Message.actions.tsx#Toolbar/button/#1':['Popover.Trigger','open'],'agentnet:internal/ui/web/src/ui/Sheet.tsx#Sheet/Dialog.Close/#1':['Dialog.Close','close'],'agentnet:internal/ui/web/src/features/Message.actions.tsx#Confirm/Button/#1':['Dialog.Close','close'],'agentnet:internal/ui/web/src/features/Message.reactions.tsx#AddReaction/button/#1':['Popover.Trigger','open'],'agentnet:internal/ui/web/src/features/Message.actions.tsx#DetailsSheet/summary/#1':['details/summary','toggle'],
+const PRIMITIVE_BINDINGS={
+ 'agentnet:internal/ui/web/src/features/Conversation.topics.tsx#leaveNew/Menu.Trigger/#1':['Menu.Trigger','open'],
+ 'agentnet:internal/ui/web/src/features/GroupAdmin.tsx#MemberMenu/Menu.Trigger/#1':['Menu.Trigger','open'],
+ 'agentnet:internal/ui/web/src/features/PersonTopics.tsx#hiddenNeeds/Menu.Trigger/#1':['Menu.Trigger','open'],
+ 'agentnet:internal/ui/web/src/features/Conversation.alltopics.tsx#f/Dialog.Close/#1':['Dialog.Close','close'],
+ 'agentnet:internal/ui/web/src/features/Conversation.alltopics.tsx#f/Dialog.Close/#2':['Dialog.Close','close'],
+ 'agentnet:internal/ui/web/src/features/Approvals.reports.tsx#native/Collapsible.Trigger/#1':['Collapsible.Trigger','disclose'],
+ 'agentnet:internal/ui/web/src/features/Approvals.card.tsx#ProposalConfirmation/summary/#1':['details/summary','toggle'],
+ 'agentnet:internal/ui/web/src/features/Composer.schedule.tsx#renderRow/summary/#1':['details/summary','toggle'],
+ 'agentnet:internal/ui/web/src/features/Message.tsx#needsHumanDetail/summary/#2':['details/summary','toggle'],
+ 'agentnet:internal/ui/web/src/features/Message.actions.tsx#Toolbar/Menu.Trigger/#1':['Menu.Trigger','open'],'agentnet:internal/ui/web/src/features/Message.actions.tsx#Toolbar/button/#1':['Popover.Trigger','open'],'agentnet:internal/ui/web/src/ui/Sheet.tsx#Sheet/Dialog.Close/#1':['Dialog.Close','close'],'agentnet:internal/ui/web/src/features/Message.actions.tsx#Confirm/Button/#1':['Dialog.Close','close'],'agentnet:internal/ui/web/src/features/Message.reactions.tsx#AddReaction/button/#1':['Popover.Trigger','open'],'agentnet:internal/ui/web/src/features/Message.actions.tsx#DetailsSheet/summary/#1':['details/summary','toggle'],
  'agentnet:internal/ui/web/src/features/DefaultAgent.tsx#Choice/Radio.Root/#1':['Radio.Root','select'],
  'agentnet:internal/ui/web/src/ui/Details.tsx#Details/Collapsible.Trigger/#1':['Collapsible.Trigger','disclose']};
 const transitionOK=(x,kind)=>{
  if(kind==='select')return x.primitive_from==='unchecked'&&x.primitive_at_input==='unchecked'&&x.primitive_to==='checked';
- if(kind==='disclose')return x.primitive_at_input===x.primitive_from&&(
+ if(kind==='disclose'||kind==='toggle')return x.primitive_at_input===x.primitive_from&&(
   x.primitive_from==='collapsed'&&x.primitive_to==='expanded'||x.primitive_from==='expanded'&&x.primitive_to==='collapsed');
  return true;
 };
 const primitiveOK=x=>{const b=PRIMITIVE_BINDINGS[x.control_id];return !!b&&x.assertion_kind==='primitive-'+b[1]&&x.primitive===b[0]&&x.primitive_kind===b[1]&&x.primitive_binding_ok===true&&transitionOK(x,b[1])&&x.predicate_error==null&&x.is_trusted===true&&x.target_match===true&&x.dispatch_ok===true&&x.mixed_synthetic===false&&x.expected_at_input===false&&x.own_at_input===false&&x.true_before_input===false&&x.intervening_inputs===0&&(b[1]==='open'?x.owned_popup_preexisting===false:x.unrelated_changes===0)&&[x.input_at,x.first_true_at,x.visible_at,x.input_to_visible_ms].every(Number.isFinite)&&x.visible_at===x.first_true_at&&Math.abs(x.visible_at-x.input_at-x.input_to_visible_ms)<1e-6&&x.input_to_visible_ms>=0&&x.input_to_visible_ms<1000;};
-const named=reports.flatMap(r=>(r.actions||[]).filter(a=>a.trusted).map(a=>({...a.trusted,cell:[r.writeDelayMs?'held':'normal',r.suite,r.viewport?r.viewport.width+'x'+r.viewport.height:'?',r.engine||'?'].join('/'),qualified:namedOK(a.trusted)||textOK(a.trusted)||selectOK(a.trusted)||primitiveOK(a.trusted)})));
+const named=reports.flatMap(r=>(r.actions||[]).filter(a=>a.trusted).map(a=>({...a.trusted,cell:[r.writeDelayMs?'held':'normal',r.suite,r.viewport?r.viewport.width+'x'+r.viewport.height:'?',r.engine||'?'].join('/'),qualified:namedOK(a.trusted)||submitOK(a.trusted)||textOK(a.trusted)||selectOK(a.trusted)||primitiveOK(a.trusted)})));
 const namedRows=id=>named.filter(x=>x.control_id===id);
 const trusted=reports.flatMap(r=>r.trusted_interactions||[]), scopedFiles=(process.env.AGENTNET_INTERACTION_SCOPE_FILES||'').split(',').filter(Boolean), rows=inventory.controls.filter(x=>x.population==='comic-react'), byFile=new Map();for(const row of rows){const key=row.source_ref.path;(byFile.get(key)||byFile.set(key,[]).get(key)).push(row);}
 const attempts=id=>trusted.filter(x=>x.control_id===id), executed=id=>attempts(id).some(x=>x.status==='executed-pass'), failed=id=>!executed(id)&&attempts(id).some(x=>['executed-fail','failed'].includes(x.status)), unreachableRow=id=>!executed(id)&&!failed(id)&&attempts(id).some(x=>['unreachable','not_run'].includes(x.status)), dimensions=(id)=>{const a=attempts(id),seenKinds=new Set(a.map(x=>x.input_kind));return{normal_history:'not_run',history_10x:'not_run',cold:'not_run',warm:a.length?'run':'not_run',sync:'not_run',offline:'not_run',failing_backend:'not_run',touch:seenKinds.has('tap')?'run':'not_run',keyboard:seenKinds.has('keyboard')?'run':'not_run',platform_apply:'not_run',native_db_sync_contention:'not_run'};};

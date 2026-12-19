@@ -9,8 +9,8 @@ const brief=f=>Object.assign(f,{brief:true});
 async function runVector(p1=''){
 const reports={actions:[],apiCalls:[],seenControls:[],firedControlIds:[],untaggedInteractive:[],pageErrors:[],feedbackFailures:[],inputDispatch:new URL(location.href).searchParams.get('named')==='1'?'trusted Playwright input on exact named targets where bound; synthetic DOM otherwise (excludes OS input dispatch)':'synthetic DOM events (excludes OS input dispatch)',viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio},userAgent:navigator.userAgent,hardwareConcurrency:navigator.hardwareConcurrency,nativeScrollAnchoring:CSS.supports('overflow-anchor','auto'),reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches};
 const trackedHandlers=new WeakMap();
-let observeFieldHandler;
-globalThis.__anTrack=(id,fn)=>{if(typeof fn!=='function')return fn;let ids=trackedHandlers.get(fn);if(!ids){ids=new Map();trackedHandlers.set(fn,ids);}let wrapped=ids.get(id);if(!wrapped){wrapped=function(...args){(globalThis.__anFiredLog||=[]).push(id);(globalThis.__anFiredAt||=[]).push(performance.now());if(!reports.firedControlIds.includes(id))reports.firedControlIds.push(id);observeFieldHandler?.(id,args[0]);return fn.apply(this,args);};ids.set(id,wrapped);}return wrapped;};
+let observeOwnHandler;
+globalThis.__anTrack=(id,fn)=>{if(typeof fn!=='function')return fn;let ids=trackedHandlers.get(fn);if(!ids){ids=new Map();trackedHandlers.set(fn,ids);}let wrapped=ids.get(id);if(!wrapped){wrapped=function(...args){(globalThis.__anFiredLog||=[]).push(id);(globalThis.__anFiredAt||=[]).push(performance.now());if(!reports.firedControlIds.includes(id))reports.firedControlIds.push(id);observeOwnHandler?.(id,args[0]);return fn.apply(this,args);};ids.set(id,wrapped);}return wrapped;};
 globalThis.__anFiredControlIds=reports.firedControlIds;
 if(!globalThis.__anFiredLog){globalThis.__anFiredLog=[];globalThis.__anFiredAt=[];}
 globalThis.__anTrustedApiCalls=reports.apiCalls;
@@ -314,6 +314,15 @@ try {
  // close: Dialog.Close onClick -> store.setOpen(false) (DialogClose.mjs:39,46) for the Dialog.Popup it is rendered in
  //   (Sheet.tsx:25-39; Message.actions.tsx:247-254 role alertdialog; DialogPopup.mjs:43,67-70, useRenderDialogRoot.mjs:29); that popup loses data-open and gains data-closed (dialog/utils/stateAttributesMapping.mjs:9-11 -> popupStateMapping) or unmounts.
  const PRIMITIVES={
+  'agentnet:internal/ui/web/src/features/Conversation.topics.tsx#leaveNew/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
+  'agentnet:internal/ui/web/src/features/GroupAdmin.tsx#MemberMenu/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
+  'agentnet:internal/ui/web/src/features/PersonTopics.tsx#hiddenNeeds/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
+  'agentnet:internal/ui/web/src/features/Conversation.alltopics.tsx#f/Dialog.Close/#1':{primitive:'Dialog.Close',kind:'close'},
+  'agentnet:internal/ui/web/src/features/Conversation.alltopics.tsx#f/Dialog.Close/#2':{primitive:'Dialog.Close',kind:'close'},
+  'agentnet:internal/ui/web/src/features/Approvals.reports.tsx#native/Collapsible.Trigger/#1':{primitive:'Collapsible.Trigger',kind:'disclose'},
+  'agentnet:internal/ui/web/src/features/Approvals.card.tsx#ProposalConfirmation/summary/#1':{primitive:'details/summary',kind:'toggle'},
+  'agentnet:internal/ui/web/src/features/Composer.schedule.tsx#renderRow/summary/#1':{primitive:'details/summary',kind:'toggle'},
+  'agentnet:internal/ui/web/src/features/Message.tsx#needsHumanDetail/summary/#2':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Message.actions.tsx#Toolbar/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
   'agentnet:internal/ui/web/src/features/Message.actions.tsx#Toolbar/button/#1':{primitive:'Popover.Trigger',kind:'open',haspopup:'dialog',role:'dialog'},
   'agentnet:internal/ui/web/src/ui/Sheet.tsx#Sheet/Dialog.Close/#1':{primitive:'Dialog.Close',kind:'close'},
@@ -412,12 +421,14 @@ try {
     const popupOf=()=>{const id=el.getAttribute('aria-controls');return id&&rootNode.getElementById?rootNode.getElementById(id):null;};
     own=()=>{if(el.getAttribute('aria-expanded')!=='true'||!el.hasAttribute('data-popup-open'))return false;const p=popupOf();if(!p||!p.isConnected||p.getAttribute('role')!==prim.role||!p.hasAttribute('data-open')||p.hidden)return false;t.owned_popup_role=p.getAttribute('role');t.owned_popup_preexisting=pre.has(p);return !pre.has(p);};
     t.unrelatedAt=()=>{const now=openSet(),p=popupOf();return [...now].filter(x=>x!==p&&!pre.has(x)).length+[...pre].filter(x=>!now.has(x)).length;};
-   }else if(prim.kind==='toggle'){
-    const box=el.tagName==='SUMMARY'&&el.parentElement?.tagName==='DETAILS'?el.parentElement:null,others=[...rootNode.querySelectorAll('details')].filter(d=>d!==box),was=others.map(d=>d.open);
-    t.primitive_binding_ok=!!box&&!box.open&&box.firstElementChild===el;t.owned_popup_role='details';
-    own=()=>box.open;t.unrelatedAt=()=>others.filter((d,i)=>d.open!==was[i]).length;
-   }else if(prim.kind==='select'||prim.kind==='disclose'){
-    if(prim.kind==='select'){
+   }else if(prim.kind==='select'||prim.kind==='disclose'||prim.kind==='toggle'){
+    if(prim.kind==='toggle'){
+     const box=el.tagName==='SUMMARY'&&el.parentElement?.tagName==='DETAILS'?el.parentElement:null;
+     const others=[...rootNode.querySelectorAll('details')].filter(d=>d!==box),was=others.map(d=>d.open);
+     transitionState=()=>box?.isConnected&&box.firstElementChild===el?(box.open?'expanded':'collapsed'):null;
+     t.owned_popup_role='details';
+     t.unrelatedAt=()=>others.filter((d,i)=>d.open!==was[i]).length;
+    }else if(prim.kind==='select'){
      const input=el.nextElementSibling,group=el.closest('[role="radiogroup"]');
      transitionState=()=>radioState(el,input,group);
     }else{
@@ -433,7 +444,7 @@ try {
     t.primitive_binding_ok=prim.kind==='select'?from==='unchecked':from!==null;
     Object.assign(t,{primitive_from:from,primitive_at_input:null,primitive_to:null});
     own=()=>transitionState()===nextState&&shown(el);
-    t.unrelatedAt=()=>{const now=openSet();return [...pre].filter(p=>!now.has(p)).length+[...now].filter(p=>!pre.has(p)).length;};
+    t.unrelatedAt??=()=>{const now=openSet();return [...pre].filter(p=>!now.has(p)).length+[...now].filter(p=>!pre.has(p)).length;};
    }else{
     t.primitive_binding_ok=!!owner&&pre.has(owner);t.owned_popup_role=owner?.getAttribute('role')||null;
     own=()=>!owner.isConnected||owner.hidden||!owner.hasAttribute('data-open')&&owner.hasAttribute('data-closed');
@@ -477,11 +488,30 @@ try {
    }
   };
   if(viaLabel){t.label_activation_at=null;el.addEventListener('click',forwarded,true);active.listeners++;}
+  // A submit button may live outside its form. Follow the browser's
+  // association and require that form's own handler with this submitter.
+  const form=el.matches('button[type="submit"]')&&el.form;
+  const ownerId=form&&form.getAttribute('data-an-control');
+  const submit=ownerId&&/\/form\/(?:[^#]*,)?onSubmit(?=[,#])/.test(ownerId);
+  const activation=e=>{
+   if(e.isTrusted&&e.composedPath().includes(el)&&t.input_at!==null&&el.form===form)t.activation_at=performance.now();
+  };
+  if(submit){
+   Object.assign(t,{assertion_kind:'named-submit',form_id:ownerId,activation_at:null,trusted_submit:false});
+   el.addEventListener('click',activation,true);active.listeners++;
+   observeOwnHandler=(id,event)=>{
+    const native=event?.nativeEvent??event;
+    if(id===ownerId+'#onSubmit'&&native?.type==='submit'&&native.isTrusted&&event.currentTarget===form&&
+       native.target===form&&native.submitter===el&&el.form===form&&t.activation_at!==null){
+     t.trusted_submit=true;t.handler_fired=true;t.handler_at??=performance.now();
+    }
+   };
+  }
   // Correlate the owning handler with the same browser event, even when another
   // instance of the control shares its inventory ID.
   let fieldEvent;
   const editType=edit?.value===''?'deleteContentBackward':'insertText';
-  if(field)observeFieldHandler=(id,event)=>{
+  if(field)observeOwnHandler=(id,event)=>{
    if(fieldEvent&&(event?.nativeEvent??event)===fieldEvent&&event.currentTarget===el&&
       (id===control_id+'#onChange'||edit&&(id===control_id||id===control_id+'#onInput'))){
     t.handler_fired=true;t.handler_at??=performance.now();
@@ -532,16 +562,17 @@ try {
    const end=performance.now()+5000;while(window.__anNamedReply?.seq!==seq&&performance.now()<end)await pause(5);
    const reply=window.__anNamedReply?.seq===seq?window.__anNamedReply:null;t.ack_at=reply?performance.now():null;t.dispatch_ok=!!reply?.ok;t.dispatch_error=reply?reply.error||null:'no driver acknowledgement within 5 s';
   }finally{
-   if(field)observeFieldHandler=undefined;
+   if(field||submit)observeOwnHandler=undefined;
+   if(submit){el.removeEventListener('click',activation,true);active.listeners--;}
    if(viaLabel){el.removeEventListener('click',forwarded,true);active.listeners--;}
    if(!field)for(const type of types){document.removeEventListener(type,listen,true);active.listeners--;}window.__anNamedRequest=null;window.__anNamedReply=null;target.removeAttribute('data-an-named-target');opts.intervene?.removeAttribute('data-an-named-intervene');if(timeline?.stop&&seq===timeline.startSeq+1){timeline.stop();t.timeline=timeline;}}
   // The owning handler must have run by the driver's completed-input acknowledgement.
-  if(!field){const i=log.slice(t.fired_from).findIndex(x=>x===control_id||x.startsWith(control_id+'#'));if(i>=0){t.handler_fired=true;t.handler_at=firedAt[t.fired_from+i]??null;}}
+  if(!field&&!submit){const i=log.slice(t.fired_from).findIndex(x=>x===control_id||x.startsWith(control_id+'#'));if(i>=0){t.handler_fired=true;t.handler_at=firedAt[t.fired_from+i]??null;}}
   if(!t.dispatch_ok||t.input_at===null){t.stop();delete t.stop;t.status='executed-fail';t.reason=!t.dispatch_ok?'driver dispatch failed: '+t.dispatch_error:'no matching trusted input on the exact target';if(opts.expectFailure)return;globalThis.__anNamedStop=true;throw Error('named dispatch stopped the cell at '+record.id+' (seq '+seq+'): '+t.reason);}
  };
  const namedFinish=(record,visibleAt)=>{
   const t=record.trusted;if(!t||!t.stop)return;t.stop();delete t.stop;
-  const text=t.assertion_kind==='named-text',select=t.assertion_kind==='named-select',v=t.first_true_at??(text||select?null:visibleAt);
+  const text=t.assertion_kind==='named-text',select=t.assertion_kind==='named-select',submit=t.assertion_kind==='named-submit',v=t.first_true_at??(text||select||submit?null:visibleAt);
   t.visible_at=v;t.input_to_visible_ms=v===null?null:v-t.input_at;t.request_to_visible_ms=v===null?null:v-t.request_at;
   record.input='trusted '+t.input_event;record.syntheticRequestToVisibleMs=record.feedbackMs;record.feedbackMs=t.input_to_visible_ms;
   delete t.unrelatedAt;delete t.input_ts;
@@ -559,8 +590,10 @@ try {
    t.intervening_inputs===0&&Number.isFinite(t.edit_at)&&t.edit_at>=t.input_at&&t.edit_at<=t.handler_at;
   const selectOK=!select||Number.isFinite(v)&&t.field_visible&&t.field_matches&&t.trusted_change&&
    t.intervening_inputs===0&&Number.isFinite(t.change_at)&&t.change_at>=t.input_at&&t.change_at<=t.handler_at;
-  const pass=t.predicate_error===null&&t.is_trusted&&t.target_match&&t.dispatch_ok&&!t.mixed_synthetic&&t.expected_at_input===false&&!t.true_before_input&&handlerOK&&textOK&&selectOK&&ms>=0&&ms<1100;
-  t.status=pass?'executed-pass':'executed-fail';t.reason=pass?'explicit local predicate true after matching trusted input and owning handler':t.predicate_error!==null?'predicate error: '+t.predicate_error:t.true_before_input||t.expected_at_input?'expected state true before the matching trusted input':!t.handler_fired?'owning tagged handler did not run by input acknowledgement':!textOK?'no exact, uninterrupted visible field edit':!selectOK?'no exact, uninterrupted visible native selection':!handlerOK?'visible change before the owning handler ran':'input-to-visible not under 1100 ms';
+  const submitOK=!submit||Number.isFinite(v)&&t.trusted_submit&&Number.isFinite(t.activation_at)&&
+   t.input_at<=t.activation_at&&t.activation_at<=t.handler_at&&t.handler_at<=t.ack_at;
+  const pass=t.predicate_error===null&&t.is_trusted&&t.target_match&&t.dispatch_ok&&!t.mixed_synthetic&&t.expected_at_input===false&&!t.true_before_input&&handlerOK&&textOK&&selectOK&&submitOK&&ms>=0&&ms<1100;
+  t.status=pass?'executed-pass':'executed-fail';t.reason=pass?'explicit local predicate true after matching trusted input and owning handler':t.predicate_error!==null?'predicate error: '+t.predicate_error:t.true_before_input||t.expected_at_input?'expected state true before the matching trusted input':!t.handler_fired?'owning tagged handler did not run by input acknowledgement':!submitOK?'unproven form submission':!textOK?'no exact, uninterrupted visible field edit':!selectOK?'no exact, uninterrupted visible native selection':!handlerOK?'visible change before the owning handler ran':'input-to-visible not under 1100 ms';
  };
  // Self-tests in this real page, with real driver input: pass, untrusted-on-target, true before
  // input, wrong target, visible before handler, and (first vector) a retained dispatch error.
@@ -651,6 +684,23 @@ try {
       proof.cleanup_ok&&proof.request_cleared,'hidden choice must prove exact browser activation '+id);
     lab.remove();
    }
+   // Exact external submitter, another button on the same form and a synthetic submit.
+   for(const mode of ['exact','other','synthetic']){
+    const id='submit-'+mode,form=document.createElement('form'),button=mk(id),other=document.createElement('button');
+    form.id=id;form.dataset.anControl='agentnet:selftest#'+id+'/form/onSubmit#1';
+    form.appendChild(other);box.appendChild(form);button.type='submit';button.setAttribute('form',id);
+    form.addEventListener('submit',__anTrack(form.dataset.anControl+'#onSubmit',e=>{e.preventDefault();out.textContent=id;}));
+    if(mode!=='exact')button.addEventListener('click',e=>{
+     e.preventDefault();
+     if(mode==='other')form.requestSubmit(other);
+     else form.dispatchEvent(new SubmitEvent('submit',{submitter:button,cancelable:true}));
+    });
+    await run(id,button,()=>out.textContent===id);
+    const proof=reports.namedSelfTests.at(-1);
+    assert(proof.assertion_kind==='named-submit'&&proof.status===(mode==='exact'?'executed-pass':'executed-fail')&&
+      proof.cleanup_ok&&proof.request_cleared,'exact form submitter required '+id+' '+proof.reason);
+    button.remove();form.remove();
+   }
    // Library-primitive negatives: generic "a menu opened / a dialog closed" predicates hold in each, so only the
    // own-state ownership rule rejects them. Mock handlers are untagged, as the shipped primitives are.
    {const P={};let n=0;const sub=()=>{const d=document.createElement('div');box.appendChild(d);return d;};
@@ -679,6 +729,7 @@ try {
     await prun('prim-intervening',c=>{const t=trig(c,'prim-intervening'),m=pop(c,'menu'),o=document.createElement('button');o.textContent='other';o.style.cssText='width:56px;height:32px';c.appendChild(o);t.addEventListener('click',()=>setTimeout(()=>openOn(t,m),300));return{el:t,expected:anyMenu(c),intervene:o};},'fail',{settle:1000});
     const det=(c,id)=>{const d=document.createElement('details'),s=document.createElement('summary');s.textContent=id;s.setAttribute('data-an-control','agentnet:selftest#'+id);s.style.cssText='display:block;width:120px;height:32px';d.appendChild(s);d.appendChild(document.createElement('p')).textContent='x';c.appendChild(d);P['agentnet:selftest#'+id]={primitive:'details/summary',kind:'toggle'};return{d,s};};
     await prun('prim-toggle-pass',c=>{const{d,s}=det(c,'prim-toggle-pass');return{el:s,expected:()=>d.open};},'pass');
+    await prun('prim-toggle-close',c=>{const{d,s}=det(c,'prim-toggle-close');d.open=true;return{el:s,expected:()=>!d.open};},'pass');
     await prun('prim-toggle-wrong',c=>{const{s}=det(c,'prim-toggle-wrong'),o=document.createElement('details');c.appendChild(o);s.addEventListener('click',e=>{e.preventDefault();o.open=true;});return{el:s,expected:()=>o.open};},'fail');
     const missing={ownedReason:'owned primitive transition not observed'};
     const radio=(c,id)=>{
