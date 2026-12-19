@@ -25,6 +25,7 @@ import { agentLabel, agentOf, ev, isRequest, isThreadMsg, threadAgentName, whoWr
 type Item =
   | { type: "day"; key: string; label: string }
   | { type: "new"; key: string }
+  | { type: "gap"; key: string; index: number }
   | { type: "msg"; key: string; m: AnyMsg; first: boolean; last: boolean; status: boolean; compact: boolean; targets?: AnyMsg[] };
 
 const RUN = 5 * 60e3;
@@ -33,6 +34,7 @@ const INITIAL_PAGE = 24; // a few screens; explicit history reveals retain the 8
 const SCROLL_HISTORY_MIN = 8; // viewport-relative scroll prepend lower bound for tall/rich rows (MEL-931)
 const SCROLL_HISTORY_PAGE = 16; // upper bound for short-message chats; explicit Earlier keeps HISTORY_PAGE
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+type Gap = [string, string];
 type ReadingAnchor = { row: HTMLElement; offset: number; scrollTop: number };
 type PrependAnchor =
   | { row: HTMLElement; top: number; focus: boolean }
@@ -71,8 +73,8 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   const groups = useMemo(() => items.filter((it): it is Extract<Item, { type: "msg" }> => it.type === "msg"), [items]);
   const [first, setFirst] = useState(() => groups[Math.max(0, groups.length - INITIAL_PAGE)]?.key);
   const [through, setThrough] = useState<string>();
-  // Rows a later jump has not mounted yet: [first unmounted, first mounted after it).
-  const [gaps, setGaps] = useState<[string, string][]>([]);
+  // Between two opened pages, [first unmounted, first mounted after it).
+  const [gaps, setGaps] = useState<Gap[]>([]);
   const retained = useRef<string[]>([]);
   const prependAnchor = useRef<PrependAnchor | null>(null);
   const clearPendingPrepend = () => {
@@ -112,10 +114,8 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     // An old entry target must not mount every newer row just to reveal it.
     // Keep the existing page size, with explicit access to subsequent pages.
     if (!seen.current && focus === initialFocus.current) { if (wanted + INITIAL_PAGE < groups.length) setThrough(groups[wanted + INITIAL_PAGE - 1].key); }
-    // A later jump (a notification or quoted message) keeps what is open:
-    // the target's page mounts in this frame, the rows between it and the
-    // opened history follow one page per frame, never all in one frame.
-    else if (wanted + INITIAL_PAGE < opened) { const gap: [string, string] = [groups[wanted + INITIAL_PAGE].key, groups[opened].key]; setGaps(g => [gap, ...g]); }
+    // Later jumps keep what was already opened. Only mount the target page.
+    else if (wanted + INITIAL_PAGE < opened) { const gap: Gap = [groups[wanted + INITIAL_PAGE].key, groups[opened].key]; setGaps(g => [gap, ...g]); }
   }
   let to = through ? groups.findIndex(it => it.key === through) + 1 : groups.length;
   if (through && !to) {
@@ -123,23 +123,72 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     const last = retained.current.filter(key => keys.has(key)).at(-1);
     to = last ? groups.findIndex(it => it.key === last) + 1 : Math.min(groups.length, from + HISTORY_PAGE);
   }
-  if (wanted >= to) { to = Math.min(groups.length, wanted + HISTORY_PAGE); setThrough(to < groups.length ? groups[to - 1].key : undefined); }
-  const hasLater = to < groups.length;
-  let begin = groups.length ? items.indexOf(groups[from]) : 0;
-  while (begin > 0 && items[begin - 1].type !== "msg") begin--;
-  let finish = hasLater ? items.indexOf(groups[to]) : items.length;
-  while (hasLater && finish > begin && items[finish - 1].type !== "msg") finish--;
-  let visible = items.slice(begin, finish);
-  if (gaps.length) {
-    const skipped = new Set<string>();
-    for (const [start, end] of gaps) {
-      const a = groups.findIndex(it => it.key === start), b = groups.findIndex(it => it.key === end);
-      if (a >= 0 && b > a) for (let i = a; i < b; i++) skipped.add(groups[i].key);
+  if (wanted >= to) {
+    const start = Math.max(to, wanted - INITIAL_PAGE / 2);
+    if (start > to) {
+      const gap: Gap = [groups[to].key, groups[start].key];
+      setGaps(g => [...g, gap]);
     }
-    // A day or "new" line goes with the message after it.
-    let hide = false;
-    visible = visible.reduceRight<Item[]>((kept, it) => { if (it.type === "msg") hide = skipped.has(it.key); if (!hide) kept.push(it); return kept; }, []).reverse();
+    to = Math.min(groups.length, start + INITIAL_PAGE);
+    setThrough(to < groups.length ? groups[to - 1].key : undefined);
   }
+  const hasLater = to < groups.length;
+  // Keep the day and unread dividers with their following message group.
+  const boundary = (i: number) => {
+    if (i >= groups.length) return items.length;
+    let j = items.indexOf(groups[i]);
+    while (j > 0 && items[j - 1].type !== "msg") j--;
+    return j;
+  };
+  const begin = boundary(from);
+  const visible = items.slice(begin, boundary(to));
+  const ranges = useMemo(() => {
+    if (!gaps.length) return [];
+    const positions = new Map(groups.map((g, i) => [g.key, i]));
+    const prior = retained.current;
+    const position = (key: string) => {
+      const found = positions.get(key);
+      let i = prior.indexOf(key);
+      if (i < 0) return found ?? -1;
+      // If sync deleted or moved this boundary, keep the gap beside its
+      // surviving neighbours. A single reordered neighbour is not enough
+      // to drag a boundary across another page.
+      const left = positions.get(prior[i - 1]);
+      while (++i < prior.length) {
+        const right = positions.get(prior[i]);
+        if (right === undefined) continue;
+        if (found === undefined) return right;
+        if (left !== undefined && left < right && (found < left || found > right)) return right;
+        return found;
+      }
+      return found ?? -1;
+    };
+    // Only ordered, disjoint gaps may cut the projection. If a whole
+    // neighbouring page vanished, show its rows rather than cutting twice.
+    let end = from - 1;
+    return gaps.map(([a, b]) => [position(a), position(b)]).filter(([a, b]) => {
+      if (a <= end || b <= a || b >= to) return false;
+      end = b;
+      return true;
+    });
+  }, [groups, gaps, from, to]);
+  const reveal = (index: number, start: number, end: number) => {
+    const [a, b] = ranges[index];
+    const rest: Gap[] = [];
+    if (a < start) rest.push([groups[a].key, groups[start].key]);
+    if (end < b) rest.push([groups[end].key, groups[b].key]);
+    setGaps([...gaps.slice(0, index), ...rest, ...gaps.slice(index + 1)]);
+  };
+  let repair = ranges.length !== gaps.length;
+  for (let i = ranges.length - 1; i >= 0; i--) {
+    const [a, b] = ranges[i];
+    if (gaps[i][0] !== groups[a].key || gaps[i][1] !== groups[b].key) repair = true;
+    if (wanted >= a && wanted < b)
+      reveal(i, Math.max(a, wanted - INITIAL_PAGE / 2), Math.min(b, wanted + INITIAL_PAGE / 2));
+    const cut = boundary(a);
+    visible.splice(cut - begin, boundary(b) - cut, { type: "gap", key: "gap:" + groups[a].key, index: i });
+  }
+  if (repair) setGaps(ranges.map(([a, b]) => [groups[a].key, groups[b].key]));
   // One "now" per message projection, as the day dividers: a new message
   // re-dates "Today"/"Yesterday"; redraws and typing reformat nothing.
   const now = useMemo(() => new Date(), [messages]);
@@ -214,10 +263,10 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   const earlier = (event?: { detail: number }, prefetch = true) => {
     releaseEntry();
     if (!from) { if (olderState === "available") askOlder(); return; }
-    if (prependAnchor.current) {
-      if (!event || !("pending" in prependAnchor.current)) return;
-      clearPendingPrepend();
-    }
+    if (prependAnchor.current && !event) return;
+    // Bringing the button into view can schedule a scroll preload in
+    // this same frame. The explicit click still opens a full page.
+    if (event) clearPendingPrepend();
     // Scroll-driven reveals target ~2.5 viewports within [SCROLL_HISTORY_MIN,
     // SCROLL_HISTORY_PAGE] (like Telegram Desktop's viewport-relative history
     // preloading) so tall/rich rows stay within a single frame budget on
@@ -338,13 +387,13 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     if (!added.length) return;
     if (atBottom.current || added.some((m) => whoWrote(m, ctx).mine)) {
       releaseEntry();
-      if (hasLater) { setFirst(groups[Math.max(0, groups.length - INITIAL_PAGE)].key); setThrough(undefined); setRequested({ id: messages.at(-1)!.id, focus, seq: focusSeq, visit: readVisit }); }
+      if (hasLater) { setGaps([]); setFirst(groups[Math.max(0, groups.length - INITIAL_PAGE)].key); setThrough(undefined); setRequested({ id: messages.at(-1)!.id, focus, seq: focusSeq, visit: readVisit }); }
       atBottom.current = true;
       if (press.current) press.current.follow = true;
       else el.scrollTo({ top: el.scrollHeight, behavior: reduced() ? "auto" : "smooth" });
     }
     else setFresh((n) => n + added.filter((m) => !ev(m)).length);
-  }, [messages, items, first, through, target, readVisit, unread, focus]);
+  }, [messages, items, first, through, gaps, target, readVisit, unread, focus]);
 
   useLayoutEffect(() => {
     const page = requestedPage.current, el = box.current;
@@ -434,16 +483,30 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   }, [reserve]);
 
   const reportSeen = useSeen(ctx, messages, atBottom);
-  // Mount the next page of a gap each frame; a gap whose rows changed mounts whole.
+  // Preload at either edge, as for Earlier. A distant notification must
+  // leave the intervening history idle until the reader approaches it.
   useEffect(() => {
-    if (!gaps.length) return;
-    const frame = requestAnimationFrame(() => setGaps(([[start, end], ...rest]) => {
-      const a = groups.findIndex(it => it.key === start), b = groups.findIndex(it => it.key === end);
-      return a < 0 || b < 0 || a + INITIAL_PAGE >= b ? rest : [[groups[a + INITIAL_PAGE].key, end], ...rest];
-    }));
-    return () => cancelAnimationFrame(frame);
-  }, [gaps, groups]);
-  const visibleRows = useVisibleRows(box, inner, ctx, messages, readVisit, first, (through || "") + " " + gaps.map(g => g[0]).join(" "), reserve, readingAnchor, atBottom);
+    const root = box.current, log = inner.current;
+    if (!gaps.length || !root || !log) return;
+    let active = true;
+    const observer = new IntersectionObserver(entries => {
+      const entry = entries.find(e => e.isIntersecting);
+      if (!active || !entry || !entry.target.isConnected) return;
+      const i = Number((entry.target as HTMLElement).dataset.historyGap);
+      const [a, b] = ranges[i];
+      const viewport = root.getBoundingClientRect();
+      const above = entry.boundingClientRect.top < viewport.top + viewport.height / 2;
+      if (above) {
+        const row = log.querySelector<HTMLElement>('[data-mid="' + CSS.escape(groups[b].m.id) + '"]');
+        if (row && !prependAnchor.current) prependAnchor.current = { row, top: row.getBoundingClientRect().top, focus: false };
+        reveal(i, Math.max(a, b - SCROLL_HISTORY_PAGE), b);
+      } else reveal(i, a, Math.min(b, a + SCROLL_HISTORY_PAGE));
+      active = false;
+    }, { root, rootMargin: "400px 0px" });
+    for (const el of log.querySelectorAll("[data-history-gap]")) observer.observe(el);
+    return () => { active = false; observer.disconnect(); };
+  }, [gaps, groups, first, through]);
+  const visibleRows = useVisibleRows(box, inner, ctx, messages, readVisit, first, (through || "") + " " + gaps.join(" "), reserve, readingAnchor, atBottom);
 
   const onScroll = () => {
     visibleRows.current();
@@ -473,7 +536,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     if (top < preload && !atBottom.current && !entryAnchor.current) earlier();
     if (atBottom.current) { if (fresh) setFresh(0); reportSeen(); }
   };
-  const down = () => { releaseEntry(); clearPendingPrepend(); if (hasLater) { setFirst(groups[Math.max(0, groups.length - INITIAL_PAGE)].key); setThrough(undefined); setRequested({ id: messages.at(-1)!.id, focus, seq: focusSeq, visit: readVisit }); } const el = box.current; // A far jump (another page, or several screens away) lands at once; a short one glides.
+  const down = () => { releaseEntry(); clearPendingPrepend(); if (hasLater) { setGaps([]); setFirst(groups[Math.max(0, groups.length - INITIAL_PAGE)].key); setThrough(undefined); setRequested({ id: messages.at(-1)!.id, focus, seq: focusSeq, visit: readVisit }); } const el = box.current; // A far jump (another page, or several screens away) lands at once; a short one glides.
     const far = !!el && (hasLater || el.scrollHeight - el.scrollTop - el.clientHeight > 2 * el.clientHeight);
     el?.scrollTo({ top: el.scrollHeight, behavior: reduced() || far ? "auto" : "smooth" }); setFresh(0); };
   const jump = useCallback((id: string) => {
@@ -518,6 +581,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
           {visible.map((it) =>
             it.type === "day" ? <DayChip key={it.key} label={it.label} />
               : it.type === "new" ? <NewLine key={it.key} />
+                : it.type === "gap" ? <div key={it.key} data-history-gap={it.index} className="py-3 text-center text-sm text-text-2">Loading messages…</div>
                 : it.targets ? <div key={it.key} data-send-group={isThreadMsg(it.m) ? undefined : it.m.send_group} className="mt-3 rounded-2xl border border-outline/20 py-2">
                     <MessageView m={it.m} targets={it.targets} ctx={ctx} all={messages}
                       first={it.first} last={it.last} grouped onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}

@@ -166,6 +166,45 @@ appeared 503, 516 and 561 ms after a tap before the change, and 394,
 of messages. `TestBrowserMessengerFieldsEngine` checks the action lists
 and root reads. This remains a whole-chat IndexedDB read.
 
+### Navigate a long conversation while history arrives, December 19
+
+The timeline follows Telegram Desktop `5ff61571`'s
+`HistoryWidget::preloadHistoryByScroll` and TDLib `03220f6b`'s exact
+local message lookup. A notification or reply opens a small window at
+its target. Previously opened rows stay mounted. Scrolling towards a gap
+reveals the adjacent rows and keeps the reading position. An explicit
+**Earlier messages** press takes priority over automatic preloading
+and reveals up to 80 groups. Automatic preloading alone gave some presses
+only 16 groups. The signed order and read-visibility rules still apply.
+
+In `TestTimelineNavigationRendered`, jumping from the first of 4,000
+messages to 3,992 previously drew all 4,000 and took 1,279 ms. A subsequent
+order correction could draw 2,077. With the gaps in place, Chromium at
+1440 and 390 px showed 3,992 and then 2,000 in 15–65 ms from pointer down
+to a visible row on an animation frame. At most 101 rows were mounted
+at either landing. The test approaches both gaps, checks less than 2 px
+of drift, then deletes and moves boundary rows. Draft, tab stop, visited
+rows and uniqueness are checked separately. These are local fixtures.
+
+### Open a file while another picture loads
+
+Text previews use the same immediate viewer as CSV and PDF. The viewer
+names the file while the read runs. Closing it discards late answers.
+A read failure offers **Retry**. Binary data shows the reason and keeps
+**Download** available. The loaded bytes stay unchanged. In the picture
+viewer, cancel or Escape now closes just the crop editor. No photo save
+is sent on cancel. Loading another photo during a press defers following
+the bottom until release, so the pressed control stays under the pointer.
+
+`TestFileChipTextPreviewRendered` held the read for 1.6 s at 390 and
+1440 px, closed before completion, downloaded another file, retried a
+failed read and checked the original bytes. The delayed photo used to
+move Preview by 341 px. The regression allows less than 2 px and checks
+bottom following after release. In a tagged Chromium run the opening
+state appeared in 9–10 ms and retry in 2–3 ms. `TestPersonPictureRendered`
+checks cancellation returns to the viewer. Zoom, reset and cancel took
+0.8–5.3 ms with trusted input. These times exclude the OS file picker.
+
 ## MEL-646 older messages from the server, MEL-942 reconnect, December 18, 2026
 
 Counterpart: Telegram loads a chat's newest messages first and asks the

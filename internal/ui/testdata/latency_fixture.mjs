@@ -29,17 +29,21 @@ try {
  // notification routing; the toy provider's dm0001 is not a valid target.
  overview.dms[0].id=view.id='c'.repeat(64);
  overview.demo=false;overview.review=[];overview.needs_you=[];overview.quarantine=[];overview.held=[];overview.threads=[];overview.topics=[];
+ const historyScale=Number(query.get('historyScale')||1);
+ assert(historyScale===1||historyScale===10,'History scale must be 1 or 10');
+ reports.historyScale=historyScale;
+ const historyCount=400*(extended?1:historyScale),boundary=historyCount-25;
  const writeDelay=Number(query.get('writeDelay')||0);assert(Number.isInteger(writeDelay)&&writeDelay>=0&&writeDelay<=2500,'Invalid bounded write delay');reports.writeDelayMs=writeDelay;
  const chatLoadDelay=Number(query.get('chatLoadDelay')||15);assert(Number.isInteger(chatLoadDelay)&&chatLoadDelay>=15&&chatLoadDelay<=1500,'Invalid bounded chat load delay');reports.chatLoadDelayMs=chatLoadDelay;
  const peopleCount=Number(query.get('people')||1000);assert(Number.isInteger(peopleCount)&&peopleCount>=1&&peopleCount<=1000,'Invalid bounded fixture roster');
  const peers=Array.from({length:peopleCount},(_,i)=>({person:'fixture-person-'+i,label:'Person '+i,address:'fixture-'+i+'/laptop',state:'pinned',devices:[{address:'fixture-'+i+'/laptop',name:'Laptop',human:true}]}));
  overview.people=[...overview.people,...peers];overview.directory={status:'listed',members:peers.map(p=>({address:p.address,presence:'connected',joined:1}))};
- view.messages=Array.from({length:400},(_,i)=>({id:(i+1).toString(16).padStart(32,'0'),lid:(i+1).toString(16).padStart(32,'0'),dir:i%2?'out':'in',from:i%2?overview.me.address:view.peer.address,kind:'message',body:'Retained message '+(i+1),state:'delivered',delivery:'delivered',origin:'ui',at:new Date(Date.now()-(400-i)*1000).toISOString(),can:[],actions:[],reactions:[],unread:false}));
+ view.messages=Array.from({length:historyCount},(_,i)=>({id:(i+1).toString(16).padStart(32,'0'),lid:(i+1).toString(16).padStart(32,'0'),dir:i%2?'out':'in',from:i%2?overview.me.address:view.peer.address,kind:'message',body:'Retained message '+(i+1),state:'delivered',delivery:'delivered',origin:'ui',at:new Date(Date.now()-(historyCount-i)*1000).toISOString(),can:[],actions:[],reactions:[],unread:false}));
  if((trustedFile==='Approvals.card.tsx'||query.get('runtimeWide')==='1')&&suite==='actions')view.messages.push({id:'a'.repeat(32),lid:'a'.repeat(32),dir:'in',from:view.peer.address,kind:'task',body:'Fixture approval request with enough detail to reveal the full request card and its controls.',state:'awaiting',delivery:'delivered',origin:'ui',at:new Date().toISOString(),can:[],actions:['accept','decline','reply','accept_always','approve','resolve'],reactions:[],unread:false,exec:{state:'awaiting',host:view.peer.address,at:1}});
  // One human send at the initial window boundary has two distinct targets.
- for(const i of [375,376])Object.assign(view.messages[i],{kind:'question',dir:'out',from:overview.me.address,body:'Grouped boundary request',send_group:'a'.repeat(32),send_group_author:'b'.repeat(64),pid:(i+1).toString(16).padStart(32,'0')});
- view.messages[399].quote=view.messages[0].id;
- if(suite==='unread'){for(const i of [0,340,350]){view.messages[i].unread=true;view.messages[i].dir='in';view.messages[i].from=view.peer.address;}overview.dms[0].unread=3;view.main_topic={unread:3};}
+ if(!extended)for(const i of [boundary,boundary+1])Object.assign(view.messages[i],{kind:'question',dir:'out',from:overview.me.address,body:'Grouped boundary request',send_group:'a'.repeat(32),send_group_author:'b'.repeat(64),pid:(i+1).toString(16).padStart(32,'0')});
+ view.messages[historyCount-1].quote=view.messages[0].id;
+ if(suite==='unread'){for(const i of [0,historyCount-60,historyCount-50]){view.messages[i].unread=true;view.messages[i].dir='in';view.messages[i].from=view.peer.address;}overview.dms[0].unread=3;view.main_topic={unread:3};}
  if(suite==='actions')view.messages.at(-1).can=['react','edit','delete'];
  overview.remind=true;overview.reminders=[];overview.schedules=true;
 
@@ -69,7 +73,7 @@ try {
  const staged=[];reports.files=staged;
  const fileHash=async f=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await Blob.prototype.arrayBuffer.call(f)))).map(b=>b.toString(16).padStart(2,'0')).join('');
  if(extended){
-  view.messages=view.messages.slice(-4);delete view.messages.at(-1).quote;
+  view.messages=view.messages.slice(-4*historyScale);delete view.messages.at(-1).quote;
   overview.person.state='self';overview.role='person';overview.groups=true;overview.persons=true;overview.topic_list=true;
   overview.directory.current=true;overview.files={max_count:8,max_file:100*1024*1024,max_message:100*1024*1024};
   view.members=[{...me,admin:true},peer];view.agents=[];view.guests=[];view.role='member';view.topics=[];
@@ -291,7 +295,20 @@ try {
  /* Census rows dedupe on the full key; a long key (a control's text can be a whole people list, 29 KB seen) is
  emitted as its first 160 characters plus length and FNV-1a hash, numbered if two different keys still meet. */
  const censusSeen=new Set(),censusNames=new Map(),censusName=full=>{let name=full;if(full.length>200){let h=0x811c9dc5;for(let i=0;i<full.length;i++){h^=full.charCodeAt(i);h=Math.imul(h,16777619)>>>0;}name=full.slice(0,160)+'\u2026['+full.length+' chars fnv1a:'+h.toString(16).padStart(8,'0')+']';}let out=name;for(let n=2;censusNames.has(out)&&censusNames.get(out)!==full;n++)out=name+'#'+n;censusNames.set(out,full);return out;};
- const census=()=>{for(const el of [...scope().querySelectorAll('button,input,textarea,select,summary,a[href],[role],[tabindex]')].filter(el=>shown(el)&&(el.matches('button,input,textarea,select,summary,a[href],[tabindex]')||/^(button|link|menuitem|menuitemcheckbox|menuitemradio|tab|switch|radio|checkbox|combobox|textbox|option|slider|spinbutton|treeitem)$/.test(el.getAttribute('role')||'')))){const id=el.getAttribute('data-an-control'),key=el.tagName.toLowerCase()+':'+(el.getAttribute('type')||el.getAttribute('role')||'')+':'+label(el);if(id){if(!reports.seenControls.includes(id))reports.seenControls.push(id);}else{const nearest=el.closest('[data-an-control]')?.getAttribute('data-an-control')||null,seen=key+'\u0000'+nearest;if(!censusSeen.has(seen)){censusSeen.add(seen);reports.untaggedInteractive.push({element:censusName(key),nearest_control:nearest});}}}};
+ // A row enters the inventory once, on its first visible occurrence.
+ // Do not force geometry/style reads for thousands of already counted rows.
+ const counted=new Set(),controls='button,input,textarea,select,summary,a[href],[tabindex]';
+ const census=()=>{
+  for(const el of scope().querySelectorAll(controls+',[role]')){
+   const id=el.getAttribute('data-an-control');
+   if(id&&counted.has(id))continue;
+   if(!el.matches(controls)&&!/^(button|link|menuitem|menuitemcheckbox|menuitemradio|tab|switch|radio|checkbox|combobox|textbox|option|slider|spinbutton|treeitem)$/.test(el.getAttribute('role')||''))continue;
+   if(id){if(shown(el)){counted.add(id);reports.seenControls.push(id);}continue;}
+   const key=el.tagName.toLowerCase()+':'+(el.getAttribute('type')||el.getAttribute('role')||'')+':'+label(el);
+   const nearest=el.closest('[data-an-control]')?.getAttribute('data-an-control')||null,seen=key+'\u0000'+nearest;
+   if(!censusSeen.has(seen)&&shown(el)){censusSeen.add(seen);reports.untaggedInteractive.push({element:censusName(key),nearest_control:nearest});}
+  }
+ };
  // Named trusted mode drives the exact clicked element or explicitly supplied text field.
  // The action's own predicate decides. Mixed, untagged and ambiguous actions stay synthetic.
  const named=query.get('named')==='1';
@@ -1148,10 +1165,10 @@ try {
  reports.initialMounted=rows().length;reports.initialGroups=groupCount();
  assert(groupCount()<=80,'initial history must mount at most 80 complete groups');
  const grouped=timeline().querySelector('[data-send-group]');
- assert(grouped?.querySelector('[data-message-ids]')?.getAttribute('data-message-ids')===view.messages.slice(375,377).map(m=>m.id).join(' '),'window split one explicit send');
+ assert(grouped?.querySelector('[data-message-ids]')?.getAttribute('data-message-ids')===view.messages.slice(boundary,boundary+2).map(m=>m.id).join(' '),'window split one explicit send');
  const outcomes=grouped.querySelector('[data-agent-outcomes]');
  await measure('history.group-outcomes-open',()=>outcomes.querySelector('summary').click(),()=>outcomes.querySelectorAll('[data-send-target]').length===2,'both exact outcomes available in the grouped message');
- assert([...outcomes.querySelectorAll('[data-send-target]')].map(el=>el.getAttribute('data-send-target')).join(' ')===view.messages.slice(375,377).map(m=>m.pid).join(' '),'grouped outcomes changed target identity');
+ assert([...outcomes.querySelectorAll('[data-send-target]')].map(el=>el.getAttribute('data-send-target')).join(' ')===view.messages.slice(boundary,boundary+2).map(m=>m.pid).join(' '),'grouped outcomes changed target identity');
  await measure('history.group-outcomes-close',()=>outcomes.querySelector('summary').click(),()=>!outcomes.open,'outcome details close without dropping grouped targets');
  assert(!findRow(view.messages[0].id),'old history mounted eagerly');
  // Ordinary backward scrolling prepends history without counting own old
@@ -1182,18 +1199,35 @@ try {
  scroller.style.overflowAnchor='none';
  // A trusted click brings the button into view first. Capture the row at
  // activation, before React prepends, in both the trusted and DOM runs.
- const earlierButton=[...root.querySelectorAll('button')].find(b=>b.textContent==='Earlier messages'),n=rows().length;
- let fallbackRow,fallbackTop;
+ const earlierButton=[...root.querySelectorAll('button')].find(b=>b.textContent==='Earlier messages');
+ let fallbackRow,fallbackTop,n;
  earlierButton.addEventListener('click',()=>{
+  n=rows().length;
   fallbackRow=rows().find(r=>r.getBoundingClientRect().bottom>scroller.getBoundingClientRect().top);
   fallbackTop=fallbackRow.getBoundingClientRect().top;
  },{capture:true,once:true});
- await measure('history.earlier-without-native-anchoring',()=>earlierButton.click(),()=>rows().length>n,'older rows appear without native scroll anchoring');
+ await measure('history.earlier-without-native-anchoring',()=>earlierButton.click(),()=>n!==undefined&&rows().length>n,'older rows appear without native scroll anchoring');
  assert(fallbackRow?.isConnected,'prepend lost the row at activation');
  reports.prependFallbackDrift=Math.abs(fallbackRow.getBoundingClientRect().top-fallbackTop);assert(reports.prependFallbackDrift<2,'prepend fallback moved anchor');scroller.style.removeProperty('overflow-anchor');
  let reveals=2;
- while(represented().length<view.messages.length){const n=represented().length;await measure('history.earlier-'+reveals,()=>[...root.querySelectorAll('button')].find(b=>b.textContent==='Earlier messages').click(),()=>represented().length>n,'additional retained rows appear');reveals++;}
- assert(represented().length===view.messages.length&&new Set(represented()).size===view.messages.length,'history gap or duplicate');reports.olderReveals=reveals;
+ // Scrolling the control into view can preload another page before the
+ // click. Only the next change from the actual click earns feedback.
+ const firstMounted=()=>timeline().querySelector('[data-mid]');
+ const ranks=new Map(view.messages.map((m,i)=>[m.id,i]));
+ reports.earlierPages=[];
+ while(firstMounted()?.dataset.mid!==view.messages[0].id){
+  const button=timeline().querySelector('button');
+  assert(button?.textContent==='Earlier messages','missing earlier page');
+  let before;
+  button.addEventListener('click',()=>{before=firstMounted();},{capture:true,once:true});
+  await measure('history.earlier-'+reveals,()=>button.click(),()=>!!before&&before.isConnected&&firstMounted()!==before,'additional retained rows appear');
+  const at=ranks.get(before.dataset.mid),delta=at-ranks.get(firstMounted().dataset.mid);
+  reports.earlierPages.push(delta);
+  assert(delta>=Math.min(at,80),'explicit Earlier click revealed only '+delta+' messages at '+at);
+  reveals++;
+ }
+ const all=represented();
+ assert(all.length===view.messages.length&&new Set(all).size===view.messages.length&&all.every((id,i)=>id===view.messages[i].id),'history gap, duplicate or reordering');reports.olderReveals=reveals;
  // A normal scroll must not measure every already revealed row.
  scroller.scrollTop=Math.max(100,scroller.scrollHeight-scroller.clientHeight-200);await frame();await frame();
  const rectMethod=Element.prototype.getBoundingClientRect;let scrollGeometryReads=0;
@@ -1210,16 +1244,17 @@ try {
  await until(()=>!root.querySelector('[data-part="timeline"]'),'departed pane retired');
  [...root.querySelectorAll('button')].find(b=>b.textContent.includes('Vitalii')).click();await until(()=>rows().length>0,'reopen history');
  assert(groupCount()<=80,'reopen mounted all history');
- await measure('history.notification-exact-target',()=>openTarget(view.messages[200].id,'message',{conv:view.id}),()=>!!findRow(view.messages[200].id),'exact previously unmounted notification target appears');
- const exact=findRow(view.messages[200].id),rect=exact.getBoundingClientRect(),bounds=scroll().getBoundingClientRect();
+ await measure('history.notification-exact-target',()=>openTarget(view.messages[historyCount/2].id,'message',{conv:view.id}),()=>!!findRow(view.messages[historyCount/2].id),'exact previously unmounted notification target appears');
+ const exact=findRow(view.messages[historyCount/2].id),rect=exact.getBoundingClientRect(),bounds=scroll().getBoundingClientRect();
  assert(rect.bottom>bounds.top&&rect.top<bounds.bottom,'exact notification target not scrolled into view');
  assert(!findRow(view.messages[0].id),'notification unnecessarily mounted oldest history');
- const quote=[...findRow(view.messages[399].id).querySelectorAll('button')].find(b=>b.textContent.includes('Retained message 1'));
+ const quote=[...findRow(view.messages[historyCount-1].id).querySelectorAll('button')].find(b=>b.textContent.includes('Retained message 1'));
  assert(quote,'reply metadata lost its unmounted parent');await measure('history.quote-exact-parent',()=>quote.click(),()=>!!findRow(view.messages[0].id),'exact previously unmounted quoted parent appears');
  const parent=findRow(view.messages[0].id),parentRect=parent.getBoundingClientRect();assert(parentRect.bottom>scroll().getBoundingClientRect().top&&parentRect.top<scroll().getBoundingClientRect().bottom,'reply target not visible');
  reports.exactTargets=true;
  const expandedRows=rows().length;
- await openTarget(view.messages[350].id,'message',{conv:view.id});await frame();await frame();
+ const laterID=view.messages[historyCount-50].id;
+ await measure('history.notification-return',()=>openTarget(laterID,'message',{conv:view.id}),()=>onScreen(findRow(laterID)),'exact later notification appears while its earlier parent remains mounted');await frame();await frame();
  reports.monotonicTargets=!!findRow(view.messages[0].id)&&rows().length>=expandedRows;
  reports.targetRows={expanded:expandedRows,later:rows().length};
  assert(reports.scrollGeometryReads<=10&&reports.monotonicTargets,'ordinary scroll cost or later target collapsed revealed history');
@@ -1238,7 +1273,7 @@ try {
  start=performance.now();await measureText('composer.type',box,'Immediate local preview',()=>box.value==='Immediate local preview'&&[...root.querySelectorAll('button')].some(b=>/^Send/.test(b.getAttribute('aria-label')||'')&&!b.disabled),'draft text visible and React send control enabled');
  reports.typingPaintMs=Math.round(performance.now()-start);
  const send=[...root.querySelectorAll('button')].find(b=>/^Send/.test(b.getAttribute('aria-label')||''));assert(send,'send control missing');
- await measure('composer.send',()=>send.click(),()=>root.textContent.includes('Immediate local preview')&&box.value==='','draft cleared and exact local message visible',()=>view.messages.length===402&&[...root.querySelectorAll('[data-part="message"]')].some(m=>m.textContent.includes('Immediate local preview')&&m.textContent.includes('Delivered')));
+ await measure('composer.send',()=>send.click(),()=>root.textContent.includes('Immediate local preview')&&box.value==='','draft cleared and exact local message visible',()=>view.messages.length===historyCount+2&&[...root.querySelectorAll('[data-part="message"]')].some(m=>m.textContent.includes('Immediate local preview')&&m.textContent.includes('Delivered')));
  reports.optimisticMs=Math.round(reports.actions.at(-1).feedbackMs);reports.storedDisplayMs=Math.round(reports.actions.at(-1).visibleMs);
  held=null;release();await pause(100);
  // A changed reaction/body must survive object sharing; a later unchanged
@@ -1248,7 +1283,7 @@ try {
  gaps.sort((a,b)=>a-b);reports.frameP95Ms=Math.round(gaps[Math.floor(gaps.length*.95)]*10)/10;
  }
  if(suite==='unread'){
-  const first=view.messages[0],later=[view.messages[340],view.messages[350]];
+  const first=view.messages[0],later=[view.messages[historyCount-60],view.messages[historyCount-50]];
   const target=()=>root.querySelector('[data-mid="'+first.id+'"]');
   await measure('unread.normal-row-open',()=>[...root.querySelectorAll('[data-part="chat-row"]')].find(b=>b.textContent.includes('Vitalii')).click(),()=>onScreen(root.querySelector('section[aria-busy="true"]'))||onScreen(target()),'opening progress or first unread visible',()=>onScreen(target()));
   const divider=root.querySelector('[role="separator"][aria-label="Unread messages"]');assert(onScreen(divider),'first unread divider not visible');
@@ -2282,7 +2317,7 @@ try {
  assert(reports.presentationFailures.length===0,'Presentation failures: '+reports.presentationFailures.map(x=>x.id+': '+x.error).join('; '));
  if(extended)assert(reports.actions.length>0,'extended workload has no measured actions');
  reports.hostPlatform=host.platform;reports.coverageClaim='Only named actions and seen-control census; unvisited source/role/state cells remain open';
- reports.people=peers.length;reports.retainedMessages=extended?view.messages.length:400;reports.counts=counts;
+ reports.people=peers.length;reports.retainedMessages=extended?view.messages.length:historyCount;reports.counts=counts;
  const percentile=(values,p)=>{const sorted=[...values].sort((a,b)=>a-b);return sorted.length?sorted[Math.min(sorted.length-1,Math.ceil(sorted.length*p)-1)]:null;};
  reports.families={};for(const family of new Set(reports.actions.map(a=>a.id.split('.')[0]))){const actions=reports.actions.filter(a=>a.id.split('.')[0]===family&&(a.ok||a.stateVerified));const values=actions.map(a=>a.feedbackMs);reports.families[family]={samples:values.length,p50:percentile(values,.5),p95:percentile(values,.95),max:values.length?Math.max(...values):null};}
  reports.routineOver200ms=reports.actions.filter(a=>(a.ok||a.stateVerified)&&a.feedbackMs>200&&!a.id.startsWith('presence.')&&!a.id.startsWith('sync.')).map(({id,feedbackMs,visibleMs,paintMs,frameMaxMs})=>({id,feedbackMs,visibleMs,paintMs,frameMaxMs}));

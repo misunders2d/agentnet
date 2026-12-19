@@ -13,12 +13,18 @@ const entry=`
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
 import {Store} from './src/store';import {StoreContext} from './src/context';import {OwnedContext} from './src/owned';import {Timeline} from './src/features/Conversation.timeline';
 const root=document.getElementById('root'),app=document.getElementById('app'),portals=document.getElementById('portals'),id=n=>String(n).padStart(32,'0');
-window.fixture={renders:[]};const count=Number(new URL(location).searchParams.get('count'))||100;
+window.fixture={renders:[]};const query=new URL(location).searchParams,count=Number(query.get('count'))||100;
 const messages=Array.from({length:count},(_,i)=>({id:id(i+1),lid:id(i+1),dir:'out',from:'self/laptop',kind:'message',body:'Retained message '+(i+1),at:new Date(1793016000000+i*60000).toISOString(),can:['react'],reactions:[]}));
 messages.at(-1).quote=id(count-12);
 const overview={me:{address:'self/laptop'},person:{person:'self',label:'Me'},people:[],reminders:[]},dm={id:'chat',kind:'dm',peer:{person:'peer',label:'Peer'},messages,agents:[],guests:[]},ctx={conv:'chat',dm,thread:null,overview,names:{},canReply:true};
 const store=new Store({platform:'daemon',workspace:{id:'navigation',state:'enrolled'},async api(){return{};}}),select=()=>{};
-function App(){const [focus,setFocus]=useState(id(count)),[seq,setSeq]=useState(0),[visit,setVisit]=useState({scope:'first'});return <div className="flex h-full flex-col"><nav><button onClick={()=>{setFocus(id(count-8));setSeq(s=>s+1);}}>Notification</button><button onClick={()=>{setVisit({scope:'new'});setFocus(id(count));setSeq(s=>s+1);}}>New visit</button></nav><Timeline ctx={ctx} messages={messages} focus={focus} focusSeq={seq} readVisit={visit} selected={null} onSelect={select} empty={null}/><form data-conv="chat"><textarea aria-label="Draft"/></form></div>}
+function App(){const [rows,setRows]=useState(messages);
+fixture.move=(n,before)=>setRows(list=>{
+ const copy=[...list], [row]=copy.splice(copy.findIndex(m=>m.id===id(n)),1);
+ copy.splice(copy.findIndex(m=>m.id===id(before)),0,row);
+ return copy;
+});
+fixture.remove=ids=>setRows(list=>list.filter(m=>!ids.includes(Number(m.id))));const [focus,setFocus]=useState(id(query.has('old')?1:count)),[seq,setSeq]=useState(0),[visit,setVisit]=useState({scope:'first'});return <div className="flex h-full flex-col"><nav><button onClick={()=>{setFocus(id(count-8));setSeq(s=>s+1);}}>Notification</button><button onClick={()=>{setFocus(id(count/2));setSeq(s=>s+1);}}>Middle</button><button onClick={()=>{setVisit({scope:'new'});setFocus(id(count));setSeq(s=>s+1);}}>New visit</button></nav><Timeline ctx={ctx} messages={rows} focus={focus} focusSeq={seq} readVisit={visit} selected={null} onSelect={select} empty={null}/><form data-conv="chat"><textarea aria-label="Draft"/></form></div>}
 createRoot(app).render(<OwnedContext.Provider value={{root,app,portals}}><StoreContext.Provider value={store}><App/></StoreContext.Provider></OwnedContext.Provider>);
 `;
 const js=require(path.join(web,'node_modules/esbuild')).buildSync({stdin:{contents:entry,resolveDir:work,loader:'tsx'},bundle:true,format:'esm',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},write:false}).outputFiles[0].text;
@@ -45,5 +51,76 @@ const server=http.createServer((q,r)=>{if(q.url==='/entry.mjs'){r.setHeader('Con
   await measure('new-visit',()=>page.getByRole('button',{name:'New visit',exact:true}).click(),count,2);
   await measure('quote-after-new-visit',()=>row(count).getByRole('button',{name:new RegExp('Retained message '+(count-12)+'$')}).click(),count-12,4);
   await page.getByRole('textbox',{name:'Draft'}).fill('Keep typing');assert.equal(await page.getByRole('textbox',{name:'Draft'}).inputValue(),'Keep typing');assert.deepEqual(errors,[]);await page.close();
+ }
+ // A notification from an old reading position and a second exact jump
+ // inside the intervening history must both land in the first visible page.
+ for(const width of [1440,390]){
+  const count=4000,page=await browser.newPage({viewport:{width,height:900},reducedMotion:'reduce'}),errors=[];
+  page.on('pageerror',e=>errors.push(String(e)));page.setDefaultTimeout(5000);
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?old=1&count='+count);
+  const row=n=>page.locator('[data-mid="'+String(n).padStart(32,'0')+'"]');
+  await row(1).waitFor();
+  assert.ok(await page.locator('[data-mid]').count()<=80);
+  for(const [name,n] of [['Notification',count-8],['Middle',count/2]]){
+   const control=page.getByRole('button',{name,exact:true});
+   await control.evaluate(button=>button.addEventListener('pointerdown',e=>{if(e.isTrusted)window.started=e.timeStamp;},{once:true}));
+   await control.click();
+   const sample=await page.evaluate(id=>new Promise(resolve=>{
+    const box=document.querySelector('[data-part="timeline"]').parentElement;
+    function frame(){
+     const r=document.querySelector('[data-mid="'+id+'"]')?.getBoundingClientRect(),b=box.getBoundingClientRect();
+     const ms=performance.now()-window.started,visible=!!r&&r.bottom>b.top&&r.top<b.bottom;
+     if(visible||ms>=1100)resolve({visible,ms,mounted:document.querySelectorAll('[data-mid]').length});else requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+   }),String(n).padStart(32,'0'));
+   console.log(JSON.stringify({width,count,name,...sample}));
+   assert.ok(sample.visible&&sample.ms<1100&&sample.mounted<=240,'distant jump '+JSON.stringify(sample));
+   assert.equal(await row(1).count(),1,'previously revealed message retained');
+   assert.equal(await row(count-8).count(),1);
+   assert.equal(await row(n).locator('[data-message-bubble]').getAttribute('tabindex'),'0');
+  }
+  await page.getByRole('textbox',{name:'Draft'}).pressSequentially('Hello');
+  assert.equal(await page.getByRole('textbox',{name:'Draft'}).inputValue(),'Hello');
+  const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))));
+  const edges=()=>page.evaluate(()=>{
+   const entries=[...document.querySelectorAll('[data-mid],[data-history-gap]')];
+   return entries.flatMap((e,i)=>e.hasAttribute('data-history-gap')?[[Number(entries[i-1].dataset.mid),Number(entries[i+1].dataset.mid)]]:[]);
+  });
+  await settle();
+  assert.equal((await edges()).length,2);
+  for(const above of [true,false]){
+   // Approach each gap from the middle page. Reveal the adjacent row on
+   // the correct side, keeping the already visible reading position still.
+   const index=above?0:1,[a,b]=(await edges())[index],anchor=above?b:a;
+   const before=await page.locator('[data-history-gap]').nth(index).evaluate((gap,{above,anchor})=>{
+    const log=gap.closest('[data-part=timeline]'),box=log.parentElement;
+    box.scrollTop+=gap.getBoundingClientRect().top-box.getBoundingClientRect().top-(above?10:box.clientHeight-40);
+    return log.querySelector('[data-mid="'+String(anchor).padStart(32,'0')+'"]').getBoundingClientRect().top;
+   },{above,anchor});
+   await row(above?b-1:a+1).waitFor({state:'attached'});await settle();
+   const after=await row(anchor).evaluate(el=>el.getBoundingClientRect().top);
+   assert.ok(Math.abs(after-before)<2,'jump page drifted '+(after-before));
+  }
+  const [a,b]=(await edges())[0];
+  // A synced removal of either edge must not expand the entire gap.
+  await page.evaluate(ids=>fixture.remove(ids),[a+1,b]);await row(b).waitFor({state:'detached'});await settle();
+  await page.getByRole('textbox',{name:'Draft'}).press('!');
+  await page.getByRole('button',{name:'Middle',exact:true}).click();await settle();
+  const kept=await page.locator('[data-mid]').evaluateAll(els=>els.map(el=>Number(el.dataset.mid)));
+  assert.ok(kept.length<=240,'intervening history grew without input: '+kept.length);
+  assert.equal((await edges()).length,2);
+  assert.ok(kept.every((id,i)=>i===0||id>kept[i-1]),'duplicate or reordered row');
+  // A newly resolved order can move a boundary into another unloaded page.
+  // The row moved, not the intervening pages.
+  const [[left],[right,last]]=await edges();
+  await page.evaluate(([n,to])=>fixture.move(n,to),[left+2,Math.floor((right+last)/2)]);
+  await settle();
+  const moved=await page.locator('[data-mid]').evaluateAll(els=>els.map(el=>Number(el.dataset.mid)));
+  assert.ok(moved.length<=240,'order update materialized '+moved.length+' rows');
+  assert.ok(kept.every(n=>moved.includes(n)),'order update hid a visited row');
+  assert.equal(new Set(moved).size,moved.length,'duplicate across reordered gaps');
+  assert.equal(await page.getByRole('textbox',{name:'Draft'}).inputValue(),'Hello!');
+  assert.deepEqual(errors,[]);await page.close();
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r));fs.rmSync(work,{recursive:true,force:true});}})().catch(e=>{console.error(e.stack);process.exitCode=1});

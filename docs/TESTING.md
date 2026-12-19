@@ -130,6 +130,15 @@ the same workload, durability and 1,100 ms live-delivery bound.
 
 ## Work done once per run
 
+- For retained history, set `AGENTNET_LATENCY_HISTORY_SCALE=10` with
+  `AGENTNET_LATENCY_SUITES=history,unread` in the normal
+  `TestUIResponsivenessRendered` invocation. This exercises 4,000 messages
+  instead of 400, including every page back to the beginning, order, anchor,
+  notification return and send. Scale 1 is the default. For tagged Chromium
+  input use `AGENTNET_NAMED_TRUSTED=1` with a fresh instrumented bundle and
+  its matching inventory. The fixture records the scale and the row count
+  revealed by each explicit press. Count a press from its click, since
+  scrolling the button into view can trigger a separate preload.
 - `TestUIResponsivenessRendered` runs its held-write pass (every write held
   1100 ms, suites `actions,outbox,permissions,storage`) after the normal pass unless
   `AGENTNET_LATENCY_HELD` says otherwise. desktop.yml runs the normal pass per
