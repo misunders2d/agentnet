@@ -36,19 +36,20 @@ func topicEventJSON(e *envelope.TopicEvent) string {
 // win; a promotion seeds one message and its reply descendants. Cycles and
 // unknown parents cannot join unrelated messages. IDs are logical, never copies.
 func ChatTopicAssignments(msgs []ConvMessage) map[string]string {
-	by := make(map[string]*ConvMessage, len(msgs))
-	promoted := map[string]bool{}
-	aliases := map[string]string{}
-	for _, m := range msgs {
-		if m.ID != "" {
-			aliases[m.ID] = m.LID
-		}
-		for _, copy := range m.Copies {
-			if copy.ID != "" {
-				aliases[copy.ID] = m.LID
-			}
+	// Without a topic or placement event no reply can acquire one.
+	hasTopics := false
+	for i := range msgs {
+		if msgs[i].Topic != "" || msgs[i].TopicEvent != nil {
+			hasTopics = true
+			break
 		}
 	}
+	if !hasTopics {
+		return map[string]string{}
+	}
+	by := make(map[string]*ConvMessage, len(msgs))
+	promoted := map[string]bool{}
+	aliases := chatAliases(msgs)
 	for i := range msgs {
 		m := &msgs[i]
 		if m.Sub == "" {
@@ -226,20 +227,35 @@ func summarizeChatTopicView(conv string, msgs []ConvMessage, locals map[string]t
 		}
 		redirects = applyTopicOrganization(msgs, originalAssigned)
 	}
-	groups := map[string][]ConvMessage{}
+	// Count before copying. Growing a slice of full messages for every
+	// topic moved the same history several times on each view refresh.
+	counts := map[string]int{}
 	events := map[string][]ConvMessage{}
-	for _, m := range msgs {
+	for i := range msgs {
+		m := &msgs[i]
 		if m.Sub != "" {
 			continue
 		}
 		if m.TopicEvent != nil {
 			if !main {
-				events[m.Topic] = append(events[m.Topic], m)
+				events[m.Topic] = append(events[m.Topic], *m)
 			}
 			continue
 		}
-		if topic := assigned[m.LID]; main && topic == "" || !main && topic != "" {
-			groups[topic] = append(groups[topic], m)
+		if topic := assigned[m.LID]; main == (topic == "") {
+			counts[topic]++
+		}
+	}
+	groups := make(map[string][]ConvMessage, len(counts))
+	for id, n := range counts {
+		groups[id] = make([]ConvMessage, 0, n)
+	}
+	if len(groups) != 0 {
+		for i := range msgs {
+			m := &msgs[i]
+			if id := assigned[m.LID]; m.Sub == "" && m.TopicEvent == nil && groups[id] != nil {
+				groups[id] = append(groups[id], *m)
+			}
 		}
 	}
 	out := []ThreadSummary{}
@@ -249,17 +265,7 @@ func summarizeChatTopicView(conv string, msgs []ConvMessage, locals map[string]t
 		if anchor, ok := anchors[id]; ok {
 			first = anchor
 		}
-		aliases := map[string]string{}
-		for _, m := range g {
-			if m.ID != "" {
-				aliases[m.ID] = m.LID
-			}
-			for _, c := range m.Copies {
-				if c.ID != "" {
-					aliases[c.ID] = m.LID
-				}
-			}
-		}
+		aliases := replyAliases(g)
 		facts := make([]threadRow, len(g))
 		for i, m := range g {
 			if parent := aliases[m.ReplyTo]; parent != "" {
@@ -725,13 +731,27 @@ func sortUnreadTopics(ts []ThreadSummary) {
 	sort.Slice(ts, func(i, j int) bool { return unreadTopicBefore(ts[i], ts[j]) })
 }
 
-// Within equal signed seconds, parents precede replies. Shared actions are
-// causally ordered even across clock skew: every new action names the last
-// action this author held. Concurrent branches have a stable signed tie.
-func chatDepths(g []ConvMessage) map[string]int {
-	by := map[string]ConvMessage{}
-	aliases := map[string]string{}
-	for _, m := range g {
+func hasChatReplies(g []ConvMessage) bool {
+	for i := range g {
+		if g[i].ReplyTo != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// The common no-replies case needs no alias or depth maps.
+func replyAliases(g []ConvMessage) map[string]string {
+	if !hasChatReplies(g) {
+		return nil
+	}
+	return chatAliases(g)
+}
+
+func chatAliases(g []ConvMessage) map[string]string {
+	aliases := make(map[string]string, len(g))
+	for i := range g {
+		m := &g[i]
 		if m.ID != "" {
 			aliases[m.ID] = m.LID
 		}
@@ -741,40 +761,47 @@ func chatDepths(g []ConvMessage) map[string]int {
 			}
 		}
 	}
-	for _, m := range g {
-		if parent := aliases[m.ReplyTo]; parent != "" {
-			m.ReplyTo = parent
-		}
-		by[m.LID] = m
+	return aliases
+}
+
+// Within equal signed seconds, parents precede replies. Shared actions are
+// causally ordered even across clock skew: every new action names the last
+// action this author held. Concurrent branches have a stable signed tie.
+func chatDepths(g []ConvMessage) map[string]int {
+	aliases := replyAliases(g)
+	if aliases == nil {
+		return nil
 	}
-	depths := map[string]int{}
-	var depth func(string, map[string]bool) int
-	depth = func(id string, seen map[string]bool) int {
+	parent := make(map[string]string, len(g))
+	for i := range g {
+		m := &g[i]
+		parent[m.LID] = cmp.Or(aliases[m.ReplyTo], m.ReplyTo)
+	}
+	depths := make(map[string]int, len(parent))
+	var depth func(string) int
+	depth = func(id string) int {
 		if d, ok := depths[id]; ok {
-			return d
+			return max(0, d) // a back-edge to a row in progress ends a cycle
 		}
-		m, ok := by[id]
-		if !ok || seen[id] {
-			return 0
-		}
-		seen[id] = true
+		depths[id] = -1
 		d := 0
-		if _, ok := by[m.ReplyTo]; ok {
-			d = 1 + depth(m.ReplyTo, seen)
+		if p := parent[id]; p != "" {
+			if _, ok := parent[p]; ok {
+				d = 1 + depth(p)
+			}
 		}
-		delete(seen, id)
 		depths[id] = d
 		return d
 	}
-	for _, m := range g {
-		depth(m.LID, map[string]bool{})
+	for i := range g {
+		depth(g[i].LID)
 	}
 	return depths
 }
 func sortChatTurns(g []ConvMessage) {
 	depth := chatDepths(g)
 	sort.SliceStable(g, func(i, j int) bool {
-		a, b := g[i], g[j]
+		a, b := &g[i], &g[j]
 		at, bt := cmp.Or(a.Sent, a.At), cmp.Or(b.Sent, b.At)
 		if at != bt {
 			return at < bt
@@ -786,20 +813,20 @@ func sortChatTurns(g []ConvMessage) {
 	})
 }
 
-// sortChatDisplay uses the signed send second for received turns (MEL-941)
-// and the local acceptance second for turns composed on this device. A
-// delayed queued send keeps the place the reader already saw. Within a
-// second, keep arrival order except where a reply needs its parent first.
-func sortChatDisplay(g []ConvMessage) {
-	second := func(m ConvMessage) int64 {
-		if m.Dir == "out" && m.Via == "" && m.At != 0 {
-			return m.At
-		}
-		return cmp.Or(m.Sent, m.At)
+// DisplaySecond keeps a local send at acceptance, even if delivery was
+// delayed. Received turns use their signed send second (MEL-941).
+func (m *ConvMessage) DisplaySecond() int64 {
+	if m.Dir == "out" && m.Via == "" && m.At != 0 {
+		return m.At
 	}
+	return cmp.Or(m.Sent, m.At)
+}
+
+// Within a second, keep arrival order except where a reply needs its parent first.
+func sortChatDisplay(g []ConvMessage) {
 	sort.SliceStable(g, func(i, j int) bool {
-		a, b := g[i], g[j]
-		at, bt := second(a), second(b)
+		a, b := &g[i], &g[j]
+		at, bt := a.DisplaySecond(), b.DisplaySecond()
 		if at != bt {
 			return at < bt
 		}
@@ -808,6 +835,9 @@ func sortChatDisplay(g []ConvMessage) {
 		}
 		return cmp.Or(a.LID, a.ID) < cmp.Or(b.LID, b.ID)
 	})
+	if !hasChatReplies(g) {
+		return
+	}
 	byID := make(map[string]int, len(g))
 	for i, m := range g {
 		byID[m.LID] = i
@@ -824,11 +854,11 @@ func sortChatDisplay(g []ConvMessage) {
 			return
 		}
 		seen[i] = true
-		m := g[i]
-		if p, ok := byID[m.ReplyTo]; m.ReplyTo != "" && ok && second(g[p]) == second(m) {
+		m := &g[i]
+		if p, ok := byID[m.ReplyTo]; m.ReplyTo != "" && ok && g[p].DisplaySecond() == m.DisplaySecond() {
 			appendTurn(p)
 		}
-		ordered = append(ordered, m)
+		ordered = append(ordered, *m)
 	}
 	for i := range g {
 		appendTurn(i)

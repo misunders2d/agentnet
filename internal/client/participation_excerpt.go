@@ -73,7 +73,8 @@ func excerptReplyParent(q dbq, conv, ref string) (parent string, known bool, err
 // This computed view preserves the original PID, separately from grant scope,
 // and labels authorship as a forwarder's claim rather than a verified key.
 func (a *Agent) showExcerpts(rows []ConvMessage) []ConvMessage {
-	out := make([]ConvMessage, 0, len(rows))
+	// The caller owns these freshly read rows. Compact them in place.
+	out := rows[:0]
 	for _, msg := range rows {
 		if msg.Sub != envelope.SubExcerpt {
 			out = append(out, msg)
@@ -108,6 +109,7 @@ func (a *Agent) showExcerpts(rows []ConvMessage) []ConvMessage {
 		}
 		out = append(out, msg)
 	}
+	clear(rows[len(out):])
 	return out
 }
 

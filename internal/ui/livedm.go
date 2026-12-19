@@ -607,6 +607,9 @@ func shownRows(msgs []client.ConvMessage, people dmPeople) []client.ConvMessage 
 // unique per sender key only: one that two keys used here names no one
 // message, so a reply naming it stays as sent.
 func linkReplies(msgs []client.ConvMessage, out []DMMessage) {
+	if !slices.ContainsFunc(out, func(m DMMessage) bool { return m.ReplyTo != "" || m.Quote != "" }) {
+		return
+	}
 	keyOf, twice := map[string]string{}, map[string]bool{} // logical id → the key that sent it; ones two keys used
 	for _, m := range msgs {
 		key := cmp.Or(m.Key, m.Claimed)
@@ -628,6 +631,9 @@ func linkReplies(msgs []client.ConvMessage, out []DMMessage) {
 		shown[m.ID] = m.ID
 	}
 	for i := range out {
+		if out[i].QueuedSend != nil {
+			continue // the local draft retains its exact references
+		}
 		if id, ok := shown[out[i].ReplyTo]; ok {
 			out[i].ReplyTo = id
 		}
@@ -848,17 +854,16 @@ func (l *Live) dmPage(id string, page DMPage, fresh bool) (DMThread, error) {
 		}
 		start, end := pageBounds(len(order), anchor, unread, page)
 		t.Older, t.Newer = start > 0, end < len(order)
-		rows := make([]client.ConvMessage, 0, end-start)
-		var waiting []client.ScheduledSend
+		t.Messages = make([]DMMessage, 0, end-start)
 		for _, o := range order[start:end] {
 			if o.row < 0 {
-				waiting = append(waiting, queued[o.queued])
-			} else {
-				rows = append(rows, shown[o.row])
+				t.Messages = append(t.Messages, queuedMessage(queued[o.queued], l.a.Address))
+				continue
 			}
-		}
-		rows = l.a.FilesNow(rows) // a kept projection's files as they stand now
-		for _, m := range rows {
+			m := shown[o.row]
+			if len(m.Attachments) != 0 {
+				m.Attachments = l.a.FilesNow(m)
+			}
 			dm := DMMessage{SendGroup: m.SendGroup, SendGroupAuthor: cmp.Or(m.Key, m.Claimed), Status: m.Status(), Topic: assigned[m.LID], TopicEvent: m.TopicEvent, ID: m.ID, LID: m.LID, AgentID: m.AgentID, Target: m.Target, Dir: m.Dir, From: m.From, Kind: m.Kind, Body: m.Body, ReplyTo: m.ReplyTo, Quote: m.Quote, SentAt: shownSent(time.Unix(m.Sent, 0), time.Unix(m.At, 0)), Delivery: m.Delivery,
 				Origin: m.Origin, State: m.State, StateText: DMStateText(m.Dir, m.Kind, m.State, words(laggingCopy(m, c.Peer.Address)), m.Detail),
 				Detail: m.Detail, SendStopped: m.SendStopped, DeliveryUncertain: m.DeliveryUncertain, JobDetail: m.JobDetail, At: time.Unix(m.At, 0), Unread: m.Unread, Attention: m.Attention, Replica: m.Replica, OtherDM: m.OtherDM, PID: m.PID, Attachments: fileViews(m.Attachments), Via: m.Via, Copies: copyViews(m.Copies), SyncedFrom: syncedFrom(m), Controls: m.Controls, Exec: m.Exec}
@@ -959,7 +964,6 @@ func (l *Live) dmPage(id string, page DMPage, fresh bool) (DMThread, error) {
 			t.Messages = append(t.Messages, dm)
 		}
 		linkReplies(msgs, t.Messages)
-		t.Messages = withQueuedSends(t.Messages, waiting, l.a.Address)
 		t.Agents = l.agentViews(infos, people, msgs)
 		older, err := l.a.OlderHistory(id)
 		if err != nil {
@@ -1036,59 +1040,59 @@ func (l *Live) queueDM(d DMDraft, body string, files []client.OutgoingFile, rece
 	return Sent{LID: id, ID: id, State: "queued", Detail: res.Row.Detail}, true, nil
 }
 
-// withQueuedSends shows messages accepted here and not yet stored for sending
+// queuedMessage shows messages accepted here and not yet stored for sending
 // in their place in the chat, so a reload or restart keeps them in view. A
 // yet-unsent message keeps the position it took when accepted, and a failed
 // one keeps it too (TDLib, MessagesManager.cpp at 4c6377aa: fail_send_message).
-func withQueuedSends(rows []DMMessage, queued []client.ScheduledSend, self string) []DMMessage {
-	for _, s := range queued {
-		if slices.ContainsFunc(rows, func(m DMMessage) bool { return m.Dir == "out" && m.LID == s.ID }) {
-			continue
-		}
-		m := DMMessage{ID: s.ID, LID: s.ID, Dir: "out", From: self, Kind: KindMessage, Body: s.Body, ReplyTo: s.ReplyTo, Quote: s.Quote,
-			Origin: envelope.OriginUI, Topic: s.Topic, PID: s.Audience.AuthorPID, At: s.Created, State: "queued", StateText: "Sending…", Detail: s.Detail,
-			QueuedSend: &QueuedSendView{State: s.State, Rev: s.Rev, Diagnostic: s.Diagnostic}}
-		if s.Ask != nil { // a kept ask shows as the request it is, to its agent
-			m.Kind, m.PID = s.Ask.Kind, s.Ask.PID
-		} else {
-			// A yet-unsent message is edited and deleted in place: the queue
-			// row changes (EditQueuedSend, DeleteQueuedSend), or, once stored
-			// meanwhile, the sent message does (Revise, Retract).
-			m.Can = []string{client.CanEdit, client.CanDelete}
-		}
-		if s.State == client.ScheduledNeedsReview {
-			m.State, m.StateText = "failed", s.Detail
-		}
-		for i, f := range s.Files {
-			m.Attachments = append(m.Attachments, FileView{Index: i, Name: f.Name, Size: f.Size})
-		}
-		at := len(rows)
-		for at > 0 && rows[at-1].At.After(m.At) {
-			at--
-		}
-		rows = slices.Insert(rows, at, m)
+func queuedMessage(s client.ScheduledSend, self string) DMMessage {
+	m := DMMessage{ID: s.ID, LID: s.ID, Dir: "out", From: self, Kind: KindMessage, Body: s.Body, ReplyTo: s.ReplyTo, Quote: s.Quote,
+		Origin: envelope.OriginUI, Topic: s.Topic, PID: s.Audience.AuthorPID, At: s.Created, State: "queued", StateText: "Sending…", Detail: s.Detail,
+		QueuedSend: &QueuedSendView{State: s.State, Rev: s.Rev, Diagnostic: s.Diagnostic}}
+	if s.Ask != nil { // a kept ask shows as the request it is, to its agent
+		m.Kind, m.PID = s.Ask.Kind, s.Ask.PID
+	} else {
+		// A yet-unsent message is edited and deleted in place: the queue
+		// row changes (EditQueuedSend, DeleteQueuedSend), or, once stored
+		// meanwhile, the sent message does (Revise, Retract).
+		m.Can = []string{client.CanEdit, client.CanDelete}
 	}
-	return rows
+	if s.State == client.ScheduledNeedsReview {
+		m.State, m.StateText = "failed", s.Detail
+	}
+	for i, f := range s.Files {
+		m.Attachments = append(m.Attachments, FileView{Index: i, Name: f.Name, Size: f.Size})
+	}
+	return m
 }
 
 // pageSlot is one row of a chat page: shown[row], or queued[queued] when row
 // is negative.
 type pageSlot struct{ row, queued int }
 
-// pageOrder is the chat's rows with the messages waiting to go placed as
-// withQueuedSends places them, so pageBounds counts both.
+// pageOrder places waiting messages once, before pagination. The same
+// slots drive both the page bounds and the rows the reader sees.
 func pageOrder(shown []client.ConvMessage, queued []client.ScheduledSend) []pageSlot {
-	order := make([]pageSlot, len(shown))
-	at := make([]time.Time, len(shown))
+	order := make([]pageSlot, len(shown), len(shown)+len(queued))
 	for i := range shown {
-		// The chat is in signed send order (MEL-941); a waiting message is
-		// placed by the same clock, not by when a late copy arrived here.
-		order[i], at[i] = pageSlot{i, -1}, time.Unix(cmp.Or(shown[i].Sent, shown[i].At), 0)
+		order[i] = pageSlot{i, -1}
+	}
+	if len(queued) == 0 {
+		return order
+	}
+	at := make([]time.Time, len(shown), cap(order))
+	sent := make(map[string]bool)
+	for i := range shown {
+		m := &shown[i]
+		if m.Dir == "out" {
+			sent[m.LID] = true
+		}
+		at[i] = time.Unix(m.DisplaySecond(), 0)
 	}
 	for q, s := range queued {
-		if slices.ContainsFunc(shown, func(m client.ConvMessage) bool { return m.Dir == "out" && m.LID == s.ID }) {
+		if sent[s.ID] {
 			continue
 		}
+		sent[s.ID] = true
 		i := len(order)
 		for i > 0 && at[i-1].After(s.Created) {
 			i--

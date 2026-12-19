@@ -680,3 +680,22 @@ func TestChatMainPreferencesAndExactErasure(t *testing.T) {
 		t.Fatalf("new Main hidden by deleted archive: %+v", v)
 	}
 }
+
+func TestChatDepthsKeepAliasesCyclesAndInput(t *testing.T) {
+	msgs := []ConvMessage{
+		{LID: "a", ID: "a1", Copies: []ConvCopy{{ID: "a2"}}},
+		{LID: "b", ID: "b1", ReplyTo: "a2"},
+		{LID: "c", ID: "c1", ReplyTo: "b1"},
+		{LID: "d", ID: "d1", ReplyTo: "e"},
+		{LID: "e", ID: "e1", ReplyTo: "d"},
+		{LID: "f", ID: "f1", ReplyTo: "absent"},
+	}
+	depths := chatDepths(msgs)
+	want := map[string]int{"a": 0, "b": 1, "c": 2, "d": 2, "e": 1, "f": 0}
+	if !reflect.DeepEqual(depths, want) || msgs[1].ReplyTo != "a2" {
+		t.Fatalf("depths %v, reply %q", depths, msgs[1].ReplyTo)
+	}
+	if alias := replyAliases(msgs[:1]); alias != nil {
+		t.Fatal("no reply in the page requires alias resolution")
+	}
+}

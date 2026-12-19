@@ -54,7 +54,7 @@ func (l *Live) React(x ControlAction) (string, error) {
 }
 
 // queuedControl reports whether x may name an own message accepted here and
-// not stored yet (withQueuedSends shows it under its logical id).
+// not stored yet (queuedMessage shows it under its logical id).
 func queuedControl(x ControlAction) bool {
 	return x.Conv != "" && x.Dir == "out" && protocol.ValidID(x.ID)
 }

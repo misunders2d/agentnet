@@ -1051,8 +1051,10 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ConvMessage
-	sent := map[string]int{} // logical id of a message sent here: its index in out
+	// Scan already takes the address of each message. Grow a slice of
+	// those pointers and allocate the final value slice just once.
+	var scanned []*ConvMessage
+	sent := map[string]int{} // logical id of a message sent here: its index in scanned
 	for rows.Next() {
 		var m ConvMessage
 		var target, to, person, topicEvent string
@@ -1083,33 +1085,33 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 			}
 			c := ConvCopy{ID: m.ID, To: to, State: m.State, Detail: m.Detail, Own: own[to], Person: person, SendStopped: m.SendStopped, DeliveryUncertain: m.DeliveryUncertain, Suspended: suspended[to]}
 			if i, ok := sent[m.LID]; ok {
-				out[i].SendStopped = out[i].SendStopped || m.SendStopped
-				out[i].DeliveryUncertain = out[i].DeliveryUncertain || m.DeliveryUncertain
-				out[i].Copies = append(out[i].Copies, c)
+				scanned[i].SendStopped = scanned[i].SendStopped || m.SendStopped
+				scanned[i].DeliveryUncertain = scanned[i].DeliveryUncertain || m.DeliveryUncertain
+				scanned[i].Copies = append(scanned[i].Copies, c)
 				// The local job belongs to one copy. Keep its full result and
 				// actionable id even when another copy sorted first.
 				if m.Job != "" {
-					out[i].ID, out[i].Job, out[i].JobDetail, out[i].JobAttempt = m.ID, m.Job, m.JobDetail, m.JobAttempt
-					out[i].humanRaw = m.humanRaw
+					scanned[i].ID, scanned[i].Job, scanned[i].JobDetail, scanned[i].JobAttempt = m.ID, m.Job, m.JobDetail, m.JobAttempt
+					scanned[i].humanRaw = m.humanRaw
 				}
-				if rank(c.State) < rank(out[i].State) {
-					out[i].State, out[i].Detail = c.State, c.Detail
+				if rank(c.State) < rank(scanned[i].State) {
+					scanned[i].State, scanned[i].Detail = c.State, c.Detail
 				}
 				// Its id is a copy to someone else when there is one, so a
 				// status of the id shown is about them, never about one of
 				// this person's own devices.
-				if out[i].Job == "" && !c.Own && out[i].Copies[0].Own && out[i].ID == out[i].Copies[0].ID {
-					out[i].ID = c.ID
-					out[i].humanRaw = m.humanRaw
+				if scanned[i].Job == "" && !c.Own && scanned[i].Copies[0].Own && scanned[i].ID == scanned[i].Copies[0].ID {
+					scanned[i].ID = c.ID
+					scanned[i].humanRaw = m.humanRaw
 				}
 				continue
 			}
 			m.Copies = []ConvCopy{c}
-			sent[m.LID] = len(out)
+			sent[m.LID] = len(scanned)
 		case own[m.From]:
 			m.Dir, m.Via = "out", m.From
 		}
-		out = append(out, m)
+		scanned = append(scanned, &m)
 	}
 	fileKey := func(m ConvMessage) string {
 		if m.Via != "" {
@@ -1121,6 +1123,13 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 		return nil, err
 	}
 	rows.Close()
+	var out []ConvMessage
+	if len(scanned) != 0 {
+		out = make([]ConvMessage, len(scanned))
+		for i, m := range scanned {
+			out[i] = *m
+		}
+	}
 	// The devices a message sent here was not sealed for at all: listed
 	// with it, and the first of another person's names its state.
 	// A warm turn's candidates (Only) skip the room-wide reads: undelivered

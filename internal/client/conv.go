@@ -503,6 +503,11 @@ func (a *Agent) MessagingConversationMessages(conv string) ([]ConvMessage, error
 		if e = a.projectConvAttention(row.ID, msgs); e != nil {
 			return nil, e
 		}
+		if out == nil {
+			// Project the first conversation into its own storage. Only a
+			// linked predecessor or a notice can require more capacity.
+			out = msgs[:0]
+		}
 		for _, m := range msgs {
 			if !envelope.TopicMetadata(m.TopicEvent) && !seen[m.ID] {
 				seen[m.ID] = true

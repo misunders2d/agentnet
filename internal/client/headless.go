@@ -81,14 +81,18 @@ func (e *ExecView) settle(connected bool, answerStatus string, answerAt int64, n
 	e.Stale = !connected || (e.State == stateRunning && now-e.At > int64(ExecRunningMaxAge/time.Second))
 }
 
-// Resettled is a kept copy of a chat's messages as of now: whether each
-// request's report is old news depends on its host being connected and on the
-// clock (settle), which no store write marks. The kept rows are not changed.
+// Resettled returns a read-only view. Only chats with execution reports
+// need a copy: their staleness also depends on the clock and host connection.
 func (a *Agent) Resettled(msgs []ConvMessage) []ConvMessage {
-	out := slices.Clone(msgs)
+	out := msgs
 	now := time.Now().Unix()
-	for i := range out {
-		if e := out[i].Exec; e != nil {
+	copied := false
+	for i := range msgs {
+		if e := msgs[i].Exec; e != nil {
+			if !copied {
+				out = slices.Clone(msgs)
+				copied = true
+			}
 			c := *e
 			revoked := c.State == "unavailable" && c.Stale // projectRevokedExec: a stored fact
 			c.Stale = revoked || !a.hostConnected(c.Host) || (c.State == stateRunning && now-c.At > int64(ExecRunningMaxAge/time.Second))

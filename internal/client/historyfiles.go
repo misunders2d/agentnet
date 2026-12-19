@@ -728,26 +728,17 @@ func (a *Agent) markOpenable(files []FileInfo, sent bool) {
 	}
 }
 
-// FilesNow fills again what msgs' files show from outside their chat's
-// mark: a kept or fetched copy here, a fetch running, a relay that dropped
-// the file. A kept projection (ui chatMessages) serves its page through it.
-func (a *Agent) FilesNow(msgs []ConvMessage) []ConvMessage {
-	out := slices.Clone(msgs)
-	for i := range out {
-		if len(out[i].Attachments) == 0 {
-			continue
+// FilesNow refreshes file availability for one visible message without
+// changing its cached attachments or copying other messages in the page.
+func (a *Agent) FilesNow(m ConvMessage) []FileInfo {
+	files := slices.Clone(m.Attachments)
+	for j := range files {
+		if !strings.HasPrefix(files[j].BlobID, historyBlob) { // a history file's availability is stored (file_requests)
+			files[j].Fetch, files[j].Availability = "", ""
 		}
-		files := slices.Clone(out[i].Attachments)
-		sent := out[i].Dir == "out" && out[i].Via == ""
-		for j := range files {
-			if !strings.HasPrefix(files[j].BlobID, historyBlob) { // a history file's availability is stored (file_requests)
-				files[j].Fetch, files[j].Availability = "", ""
-			}
-		}
-		a.markOpenable(files, sent)
-		out[i].Attachments = files
 	}
-	return out
+	a.markOpenable(files, m.Dir == "out" && m.Via == "")
+	return files
 }
 
 // prefetchFiles fetches (and keeps) the ciphertext of one received file

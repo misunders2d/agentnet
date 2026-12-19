@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -305,9 +306,10 @@ func TestSentenceKeepsRequestTextOutAndStaysTrue(t *testing.T) {
 // A send stored between the thread's two reads is in both: one row, the stored one.
 func TestQueuedRowStoredMeanwhileIsShownOnce(t *testing.T) {
 	at := time.Now()
-	rows := []DMMessage{{ID: "copy", LID: "lid", Dir: "out", Body: "stored", At: at}}
-	got := withQueuedSends(rows, []client.ScheduledSend{{ID: "lid", Body: "stored", Created: at}, {ID: "other", Body: "waits", Created: at}}, "me")
-	if len(got) != 2 || got[0].ID != "copy" || got[1].ID != "other" {
+	rows := []client.ConvMessage{{ID: "copy", LID: "lid", Dir: "out", Body: "stored", At: at.Unix()}}
+	queued := []client.ScheduledSend{{ID: "lid", Body: "stored", Created: at}, {ID: "other", Body: "waits", Created: at}}
+	got := pageOrder(rows, queued)
+	if len(got) != 2 || got[0].row != 0 || got[1].queued != 1 || queuedMessage(queued[got[1].queued], "me").ID != "other" {
 		t.Fatalf("rows: %+v", got)
 	}
 }
@@ -447,5 +449,30 @@ func storedSend(t *testing.T, l *Live, conv string, sent Sent) Sent {
 			t.Fatalf("message %s in %s was not stored: %+v", sent.LID, conv, queuedRowsOf(t, l, conv, sent.LID))
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// Page bounds and the rendered rows must agree even when local acceptance,
+// the signed send second and arrival are far apart during reconnect.
+func TestQueuedPageUsesDisplayOrderOnce(t *testing.T) {
+	shown := []client.ConvMessage{
+		{ID: "local", LID: "local", Dir: "out", At: 10, Sent: 70},
+		{ID: "received", LID: "received", Dir: "in", At: 80, Sent: 30},
+		{ID: "own", LID: "own", Dir: "out", Via: "me/phone", At: 90, Sent: 50},
+	}
+	waiting := []client.ScheduledSend{
+		{ID: "one", Created: time.Unix(20, 0)},
+		{ID: "two", Created: time.Unix(40, 0), State: client.ScheduledNeedsReview, Detail: "retry"},
+		{ID: "one", Created: time.Unix(60, 0)},
+		{ID: "local", Created: time.Unix(65, 0)},
+	}
+	got := pageOrder(shown, waiting)
+	want := []pageSlot{{0, -1}, {-1, 0}, {1, -1}, {-1, 1}, {2, -1}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("display order: got %v, want %v", got, want)
+	}
+	failed := queuedMessage(waiting[got[3].queued], "me")
+	if failed.ID != "two" || failed.State != "failed" || failed.StateText != "retry" {
+		t.Fatalf("failed message moved or lost its retry state: %+v", failed)
 	}
 }
