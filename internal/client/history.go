@@ -1186,21 +1186,26 @@ type HistoryJob struct {
 	Deferred      int    `json:"deferred"`
 }
 
-// historyCopyStates counts every history job's copies by carrier state in one
-// carrier-ordered pass over outbox_carrier_state, avoiding per-job random page
-// thrashing on SQLite's 2 MB cache (MEL-928). Classify accepted pages
-// here: a superseded carrier must not turn an unrelated copy into an
-// on-server one. A page receipt only proves cataloguing (MEL-646).
+// Scan the copy ledger in table order, then sort just the job and carrier
+// IDs so the covering outbox lookups stay local on large stores (MEL-928).
+// Group by the job rowid so SQLite never sorts copies by delivery state.
 const historyCopyStates = `WITH ordered AS MATERIALIZED (
- SELECT j.device,h.recipient_fp,h.carrier FROM history_copies h JOIN history_jobs j ON j.fingerprint=h.recipient_fp ORDER BY h.carrier
+ SELECT j.rowid job,h.carrier FROM history_copies h NOT INDEXED
+ JOIN history_jobs j ON j.fingerprint=h.recipient_fp ORDER BY h.carrier
 )
-SELECT h.device,h.recipient_fp,CASE WHEN o.state='archive_accepted' AND EXISTS(
+SELECT j.device,j.fingerprint,count(*),
+ count(*) FILTER (WHERE o.state IN ('queued','waiting','archive_staged')),
+ count(*) FILTER (WHERE o.state='custody'),
+ count(*) FILTER (WHERE o.state='delivered'),
+ count(*) FILTER (WHERE o.state='archive_accepted'),
+ count(*) FILTER (WHERE o.state='archive_accepted' AND EXISTS(
  SELECT 1 FROM history_archive_entries e JOIN sent_attachments s ON s.message_id=e.manifest
  WHERE e.child=h.carrier AND s.name LIKE 'agentnet-history-page.%'
-) THEN 'archive_page' ELSE coalesce(o.state,'') END AS location,count(*)
-FROM ordered h LEFT JOIN outbox o INDEXED BY outbox_carrier_state
- ON o.id=h.carrier AND o.recipient=h.device AND o.recipient_fp=h.recipient_fp AND o.sub='history'
-GROUP BY h.device,h.recipient_fp,location`
+ ))
+FROM ordered h CROSS JOIN history_jobs j ON j.rowid=h.job
+LEFT JOIN outbox o INDEXED BY outbox_carrier_state
+ ON o.id=h.carrier AND o.recipient=j.device AND o.recipient_fp=j.fingerprint AND o.sub='history'
+GROUP BY h.job`
 
 // HistoryProgress lists the history snapshots this device sends or sent.
 // Queued pages still go out through the outbox: "done" means all is
@@ -1269,14 +1274,22 @@ func (a *Agent) HistoryProgress() ([]HistoryJob, error) {
 		return nil, err
 	}
 	for counts.Next() {
-		var device, fp, state string
-		var count int
-		if err := counts.Scan(&device, &fp, &state, &count); err != nil {
+		var device, fp string
+		var total, queued, custody, delivered, archived, onServer int
+		if err := counts.Scan(&device, &fp, &total, &queued, &custody, &delivered, &archived, &onServer); err != nil {
 			counts.Close()
 			return nil, err
 		}
 		for _, idx := range indexByKey[jobKey{device, fp}] {
-			addHistoryCopyState(&out[idx], state, count)
+			j := &out[idx]
+			j.Queued += queued
+			j.Custody += custody
+			j.Delivered += delivered
+			// A page receipt proves cataloguing. Eager archives retain ciphertext.
+			j.OnServer += onServer
+			j.Retained += archived - onServer
+			// This includes copies with no matching carrier.
+			j.Blocked += total - queued - custody - delivered - archived
 		}
 	}
 	err = counts.Err()
