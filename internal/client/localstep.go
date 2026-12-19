@@ -24,6 +24,10 @@ WHEN NEW.local_detail <> '' AND (NEW.state <> 'running' OR NEW.attempts <> OLD.a
 BEGIN UPDATE inbox SET local_detail = '' WHERE id = NEW.id; END;
 `
 
+// The view trigger needs the column name to notice a changed step. Only
+// LocalRunDetail reads its value, for this device's own screen.
+const localStepColumn = "local_detail"
+
 const (
 	nativeStepMax    = 180  // runes shown
 	nativeStepScan   = 4000 // bytes examined; the rest is never shown

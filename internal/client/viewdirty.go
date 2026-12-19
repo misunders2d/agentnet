@@ -116,8 +116,8 @@ const viewInboxColumns = "id,sender,ts,kind,body,reply_to,received_at,read_at,se
 	"local,claimed_fp,via,ref_id,ref_fp,agent_id,executor,group_admission,receiver_route," +
 	"human,status_due,run_pgid,run_start,quote,topic_done,topic,topic_event,send_group," +
 	"send_group_conflict,group_history,request_followup,agent_context,steering_parent," +
-	"steering_attempt,queued_followup_parent,queued_followup_attempt,local_detail," +
-	"edit_readers"
+	"steering_attempt,queued_followup_parent,queued_followup_attempt," +
+	localStepColumn + ",edit_readers"
 
 var viewInboxReceiptSchema = "DROP TRIGGER view_inbox_set;\n" +
 	viewTrigger("inbox_set", "AFTER UPDATE OF "+viewInboxColumns+" ON inbox", "NOT "+viewCarrier("NEW"),
