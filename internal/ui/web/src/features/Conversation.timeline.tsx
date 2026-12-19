@@ -8,6 +8,7 @@ import { currentNativeActivity } from "./NativeActivity.model";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { IconArrowDown, IconMessageCircle } from "@tabler/icons-react";
 import { useApp } from "../context";
+import { useLeaving } from "../ui/Motion";
 import { useStore } from "../store";
 import type { ReadVisit } from "../read-visit";
 import { agentName, dayLabel, messageTarget, stamp, timeOf } from "../model";
@@ -62,6 +63,9 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   const [fresh, setFresh] = useState(0);
   const [far, setFar] = useState(false);
   const store = useApp();
+  // Back can reset scrollTop while the old card slides away. That scroll
+  // is not a request to preload the preceding history page.
+  const leaving = useLeaving();
   // A cached copy shows while the fresh one loads (no read visit yet): its own
   // first unread places the entry now; the visit's value replaces it (MEL-775).
   const cachedUnread = useMemo(() => readVisit || focus ? undefined :
@@ -244,6 +248,9 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   const oldest = ctx.dm?.messages?.[0]?.id;
   const [asked, setAsked] = useState<{ state: string; from: string; oldest?: string } | null>(null);
   const olderState = asked && asked.from === served && asked.oldest === oldest ? asked.state : served;
+  const directory = ctx.overview?.directory;
+  // Older Hubs never publish a directory, even with a live stream.
+  const waiting = directory?.current === false && directory.status !== "not_listed";
   const asking = useRef(false);
   const requestedPage = useRef<{ oldest?: string } | null>(null);
   const askOlder = useCallback(() => {
@@ -570,12 +577,12 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   return (
     <div className="relative min-h-0 flex-1">
       <MessageRail items={railItems} ctx={ctx} box={box} log={inner} onSelect={railJump} />
-      <div ref={box} onWheel={releaseEntry} onTouchMove={releaseEntry} onPointerDown={releaseEntry} onKeyDown={releaseEntry} onScroll={onScroll} className="dots h-full overflow-y-auto overscroll-contain">
+      <div ref={box} onWheel={releaseEntry} onTouchMove={releaseEntry} onPointerDown={releaseEntry} onKeyDown={releaseEntry} onScroll={leaving ? undefined : onScroll} className="dots h-full overflow-y-auto overscroll-contain">
         <div ref={inner} role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages" data-part="timeline" onKeyDownCapture={keyboard} className="mx-auto flex min-h-full w-full max-w-[var(--an-timeline-max,800px)] flex-col justify-end pb-6 pt-3 data-[rail=pad]:pl-10 [&>[data-mid]]:[contain:layout_style] [&>[data-send-group]]:[contain:layout_style]"
           style={reserve || hasLater ? { paddingBottom: reserve + (hasLater ? 80 : 24) } : undefined}>
           {items.length === 0 && empty}
           {from > 0 ? <button type="button" onClick={earlier} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Earlier messages</button>
-            : olderState ? <OlderHistoryRow state={olderState} waiting={ctx.overview?.directory?.current === false} onAsk={askOlder} />
+            : olderState ? <OlderHistoryRow state={olderState} waiting={waiting} onAsk={askOlder} />
             : items.length > 0 && start}
           {begin > 0 && visible[0]?.type !== "day" && groups[from] && <DayChip label={dayLabel(groups[from].m.at)} />}
           {visible.map((it) =>

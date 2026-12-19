@@ -6,23 +6,45 @@ fs.cpSync(path.join(web,'src'),path.join(work,'src'),{recursive:true});
 for(const[a,b]of Object.entries({'optimistic.mjs':'static/optimistic.mjs','pictures.mjs':'static/pictures.mjs','person-topics.mjs':'skins/shared/person-topics.mjs','reaction-preferences.mjs':'skins/shared/reaction-preferences.mjs','collective-mentions.mjs':'skins/shared/collective-mentions.mjs','drive-space.mjs':'skins/shared/drivespace.mjs','drive-setup.mjs':'skins/shared/drivespace-setup.mjs'}))fs.copyFileSync(path.resolve(web,'../',b),path.join(work,'src',a));
 fs.symlinkSync(path.join(web,'node_modules'),path.join(work,'node_modules'),'dir');
 const entry=`import React,{useSyncExternalStore} from 'react';import {createRoot} from 'react-dom/client';
-import {Store} from './src/store';import {StoreContext} from './src/context';import {OwnedContext} from './src/owned';import {Timeline} from './src/features/Conversation.timeline';
-const root=document.getElementById('root'),app=document.getElementById('app'),portals=document.getElementById('portals'),q=new URL(location).searchParams,count=Number(q.get('count'))||5,none=q.has('none'),rich=q.has('rich'),id=n=>String(n).padStart(32,'0'),conv='c'.repeat(64),fp='11111111-11111111-11111111-11111111',first=count>5?count-40:1;
+import {Store} from './src/store';import {StoreContext} from './src/context';import {OwnedContext} from './src/owned';import {Timeline} from './src/features/Conversation.timeline';import { App as Comic } from './src/App';
+const root=document.getElementById('root'),app=document.getElementById('app'),portals=document.getElementById('portals'),q=new URL(location).searchParams,count=Number(q.get('count'))||5,none=q.has('none'),rich=q.has('rich'),id=n=>String(n).padStart(32,'0'),conv='c'.repeat(64),fp='11111111-11111111-11111111-11111111',first=q.has('card')?1:count>5?count-40:1;
 const richAtt=new Set(Array.from({length:37},(_,k)=>Math.round(k*(count-1)/36)));
-const messages=Array.from({length:count},(_,i)=>({id:id(i+1),lid:id(i+1),dir:rich&&i%2?'out':'in',from:rich&&i%2?'self/laptop':'peer/laptop',claimed_key:fp,kind:'message',body:rich?('Message **'+(i+1)+'** with *formatted* markdown and \`code\`.'+(i%2===0?'\\n\\n- Bullet A for row '+(i+1)+'\\n- Bullet B with [link](https://example.com/'+(i+1)+')':'')):i+1===first&&count>5?Array.from({length:90},(_,n)=>'Tall unread paragraph '+n).join('\\n\\n'):'Message '+(i+1),at:new Date(1793016000000+i*60000).toISOString(),unread:!none&&i+1>=first,...(!none&&i+1>=first?{attention:{rev:1,writer:fp}}:{}),...(rich&&i>2&&i%3===0?{quote:id(i-1),reply_to:id(i-1)}:{}),...(rich&&richAtt.has(i)?{attachments:[{index:0,name:i%2===0?'photo-'+(i+1)+'.png':'report-'+(i+1)+'.pdf',size:124000,openable:true}]}:{}),can:['react','reply'],reactions:[]}));
-const overview={seq:1,version:'test',me:{address:'self/laptop'},person:{person:'self',label:'Me'},people:[],reminders:[],threads:[],dms:[{id:conv,unread:messages.filter(m=>m.unread).length}],unread_total:messages.filter(m=>m.unread).length,alert_total:messages.filter(m=>m.unread).length};
+const messages=Array.from({length:count},(_,i)=>({id:id(i+1),lid:id(i+1),dir:rich&&i%2?'out':'in',from:rich&&i%2?'self/laptop':'peer/laptop',claimed_key:fp,kind:'message',body:rich?('Message **'+(i+1)+'** with *formatted* markdown and \`code\`.'+(i%2===0?'\\n\\n- Bullet A for row '+(i+1)+'\\n- Bullet B with [link](https://example.com/'+(i+1)+')':'')):i+1===first&&count>5&&!q.has('card')?Array.from({length:90},(_,n)=>'Tall unread paragraph '+n).join('\\n\\n'):'Message '+(i+1),at:new Date(1793016000000+i*60000).toISOString(),unread:!none&&i+1>=first,...(!none&&i+1>=first?{attention:{rev:1,writer:fp}}:{}),...(rich&&i>2&&i%3===0?{quote:id(i-1),reply_to:id(i-1)}:{}),...(rich&&richAtt.has(i)?{attachments:[{index:0,name:i%2===0?'photo-'+(i+1)+'.png':'report-'+(i+1)+'.pdf',size:124000,openable:true}]}:{}),can:['react','reply'],reactions:[]}));
+const overview={seq:1,version:'test',me:{address:'self/laptop'},person:{person:'self',label:'Me'},people:[],reminders:[],threads:[],dms:[{id:conv,kind:'dm',peer:{person:'peer',label:'Peer'},unread:messages.filter(m=>m.unread).length}],unread_total:messages.filter(m=>m.unread).length,alert_total:messages.filter(m=>m.unread).length};
 let listener,olderState=q.has('network')?'available':'';window.fixture={messages,requests:[],older:[],id,first,conv,
- async connected(current){overview.directory={current};overview.seq++;await store.refetch();},
+ async connected(current,status='listed'){overview.directory={current,status};overview.seq++;await store.refetch();},
  async landOlder(){messages.unshift({id:id(0),lid:id(0),dir:'in',from:'peer/laptop',kind:'message',body:'Earlier from Hub',at:'2026-10-01T00:00:00Z',can:[],reactions:[]});overview.seq++;await store.refetch();},
  commit(index){const req=this.requests[index];for(const m of messages)if(req.body.ids.includes(m.id)&&JSON.stringify(req.body.attention?.[m.id])===JSON.stringify(m.attention)){m.unread=false;delete m.attention;}overview.seq++;overview.dms[0].unread=messages.filter(m=>m.unread).length;overview.unread_total=overview.alert_total=overview.dms[0].unread;req.resolve({});},reject(index){this.requests[index].reject(Error('Invented read failure'));},async refresh(){await store.refetch();},async backlog(){messages.push({id:id(count+1),lid:id(count+1),dir:'in',kind:'message',body:'Catch-up row',at:new Date().toISOString(),unread:true,attention:{rev:9,writer:fp}});overview.seq++;overview.dms[0].unread++;overview.unread_total++;overview.alert_total++;await store.refetch();}};
 const store=new Store({platform:'android',android:{visible:()=>true,onVisibility:()=>()=>{}},workspace:{id:'read-scroll',state:'enrolled'},listen(fn){listener=fn;return()=>{};},async file(){return new Promise(()=>{});},async api(p,b){if(p.startsWith('/api/overview'))return structuredClone(overview);if(p.startsWith('/api/dm?'))return{id:conv,seq:overview.seq,kind:'dm',peer:{person:'peer',label:'Peer'},history_older:olderState,messages:structuredClone(messages),agents:[],guests:[]};if(p==='/api/dm/history/older')return new Promise((resolve,reject)=>fixture.older.push({body:b,resolve,reject}));if(p==='/api/act'&&b.do==='read')return new Promise((resolve,reject)=>fixture.requests.push({body:b,resolve,reject}));if(p.startsWith('/api/agents'))return{agents:[]};return{};}});fixture.store=store;
 fixture.open=()=>{fixture.input=performance.now();fixture.feedback=null;store.open({kind:'dm',id:conv});requestAnimationFrame(function measure(){const box=document.querySelector('[data-part="timeline"]')?.parentElement,bar=box?.querySelector('[aria-label="Unread messages"]');const placed=box&&(none?box.scrollHeight-box.scrollTop-box.clientHeight<2:bar&&Math.abs(bar.getBoundingClientRect().top-box.getBoundingClientRect().top)<2);if((count>5?placed:box&&store.get().dm?.messages.every(m=>!m.unread)))fixture.feedback=performance.now()-fixture.input;else requestAnimationFrame(measure);});};
 function App(){const s=useSyncExternalStore(store.subscribe,store.get),ctx={conv,dm:s.dm,thread:null,overview:s.overview,names:{},canReply:true};const [clicks,setClicks]=React.useState(0);return <div className="flex h-full flex-col"><nav><button onClick={fixture.open}>Open</button><button onClick={()=>{store.close();}}>Close</button><button onClick={()=>store.open({kind:'dm',id:conv,focus:id(first+2)})}>Exact</button><button onClick={()=>setClicks(c=>c+1)}>In-page ping {clicks}</button><input aria-label="In-page draft" /><span data-badge>{s.overview?.dms?.[0]?.unread}</span><span data-total>{s.overview?.unread_total}</span></nav>{s.dm&&<Timeline key={s.readVisit?.scope} ctx={ctx} messages={s.dm.messages} focus={s.open?.focus} unread readVisit={s.readVisit} selected={null} onSelect={()=>{}} empty={null}/>}<div data-errors>{s.toasts.map(t=>t.text).join(' ')}</div></div>}
-await store.start();createRoot(app).render(<OwnedContext.Provider value={{root,app,portals}}><StoreContext.Provider value={store}><App/></StoreContext.Provider></OwnedContext.Provider>);`;
+await store.start();createRoot(app).render(<OwnedContext.Provider value={{root,app,portals}}><StoreContext.Provider value={store}>{q.has('card')?<Comic/>:<App/>}</StoreContext.Provider></OwnedContext.Provider>);`;
 const js=require(path.join(web,'node_modules/esbuild')).buildSync({stdin:{contents:entry,resolveDir:work,loader:'tsx'},bundle:true,format:'esm',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},write:false}).outputFiles[0].text,css=fs.readFileSync(path.resolve(web,'../static/skins/comic/style.css'));
 const server=http.createServer((q,r)=>{if(q.url==='/entry.mjs'){r.setHeader('Content-Type','text/javascript');return r.end(js);}if(q.url==='/style.css'){r.setHeader('Content-Type','text/css');return r.end(css);}r.setHeader('Content-Type','text/html');r.end('<!doctype html><title>Read and scroll regression</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><style>body{margin:0}#root,#app{height:100vh}nav{padding:12px}nav button{min-height:44px;margin-right:20px}</style><div id="root" class="an-root"><div id="app" class="an-app"></div><div id="portals"></div></div><script type="module" src="/entry.mjs"></script>');});
 (async()=>{let browser;try{await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await browserType.launch(engineName==='chromium'?{headless:true,executablePath:process.env.AGENTNET_CHROMIUM}:{headless:true});
  const base='http://127.0.0.1:'+server.address().port;
+ // Back retains the outgoing phone card through its animation. Resetting
+ // the scroll position of that inert card must not queue another Hub page.
+ {
+  const page=await browser.newPage({viewport:{width:390,height:844},reducedMotion:'no-preference'}),errors=[];
+  page.on('pageerror',err=>errors.push(String(err)));
+  await page.goto(base+'/?card&network&count=449');
+  const chat=page.getByRole('button',{name:/Peer.*unread/}),card=page.locator('[data-card]');
+  await chat.click();
+  await card.locator('[data-mid="'+String(1).padStart(32,'0')+'"]').waitFor();
+  await card.getByRole('button',{name:'Latest',exact:true}).click();
+  await card.locator('[data-mid="'+String(449).padStart(32,'0')+'"]').waitFor();
+  assert.equal(await page.evaluate(()=>fixture.older.length),0,'no implicit history at Latest');
+  await card.getByRole('button',{name:'Back to chats',exact:true}).click();
+  await card.waitFor({state:'detached'});
+  assert.equal(await page.evaluate(()=>fixture.older.length),0,'Back must not queue an older page');
+  await chat.click();
+  await card.getByRole('button',{name:'Latest',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>fixture.older.length),0,'reopening must not queue an older page');
+  assert.deepEqual(errors,[]);
+  console.log('Back after Latest keeps older history on demand');
+  await page.close();
+ }
  for(const width of [1440,390]){
   for(const count of [1,20]){
    const page=await browser.newPage({viewport:{width,height:700},reducedMotion:'reduce'}),errors=[];
@@ -45,6 +67,8 @@ const server=http.createServer((q,r)=>{if(q.url==='/entry.mjs'){r.setHeader('Con
    assert.equal(await page.evaluate(()=>fixture.older.length),1);
    await page.getByRole('button',{name:'In-page ping 0'}).click();
    await page.getByRole('button',{name:'In-page ping 1'}).waitFor();
+   await page.evaluate(()=>fixture.connected(false,'not_listed'));
+   assert.match(await row.innerText(),/Loading earlier messages/);
    await page.evaluate(()=>fixture.connected(false));
    assert.match(await row.innerText(),/Waiting for connection/);
    await page.evaluate(()=>fixture.older[0].reject(Error('Invented page failure')));

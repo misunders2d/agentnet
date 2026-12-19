@@ -216,6 +216,28 @@ at either landing. The test approaches both gaps, checks less than 2 px
 of drift, then deletes and moves boundary rows. Draft, tab stop, visited
 rows and uniqueness are checked separately. These are local fixtures.
 
+### Back after reading earlier messages, December 19
+
+Keep the same Telegram Desktop scroll preloading rule above. Only the
+active reader asks for a page. On Android 16 with 650 synthetic messages,
+the first unread row was 401. A swipe fetched one encrypted page after
+the source went offline. Latest showed row 649 and a new live message.
+With the relay then stopped, the local queue was empty before Back and
+had an extra page request immediately after Back, before reopening.
+The old card was still mounted during its exit. Its scroll position reset
+to zero and the scroll handler treated that as a request for more history.
+
+The exiting card now detaches that handler. In Chromium at 390 px,
+`TestReadScrollRendered` drives the phone card from unread to Latest,
+Back and reopen. The previous build queued one extra request. The new
+one queues none. An intentional swipe or Earlier messages still loads a
+page. A durable pending request shows “Waiting for connection to load
+earlier messages…” when the directory is stale. A current connection
+restores the loading text. Older relays without directory support retain
+the loading text. An actual failure keeps Try again. No retry or polling
+was added. The fixture covers all three directory conditions, refusal,
+retry and a late reply after the page arrives.
+
 ### Open a file while another picture loads
 
 Text previews use the same immediate viewer as CSV and PDF. The viewer
