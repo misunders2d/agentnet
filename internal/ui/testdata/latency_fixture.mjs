@@ -314,6 +314,7 @@ try {
  // close: Dialog.Close onClick -> store.setOpen(false) (DialogClose.mjs:39,46) for the Dialog.Popup it is rendered in
  //   (Sheet.tsx:25-39; Message.actions.tsx:247-254 role alertdialog; DialogPopup.mjs:43,67-70, useRenderDialogRoot.mjs:29); that popup loses data-open and gains data-closed (dialog/utils/stateAttributesMapping.mjs:9-11 -> popupStateMapping) or unmounts.
  const PRIMITIVES={
+  'agentnet:internal/ui/web/src/ui/ImageViewer.tsx#step/Dialog.Close/#1':{primitive:'Dialog.Close',kind:'close'},
   'agentnet:internal/ui/web/src/features/Conversation.topics.tsx#leaveNew/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
   'agentnet:internal/ui/web/src/features/GroupAdmin.tsx#MemberMenu/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
   'agentnet:internal/ui/web/src/features/PersonTopics.tsx#hiddenNeeds/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
@@ -496,6 +497,30 @@ try {
   const activation=e=>{
    if(e.isTrusted&&e.composedPath().includes(el)&&t.input_at!==null&&el.form===form)t.activation_at=performance.now();
   };
+  // The driver moves the pointer before pressing. A hover that just warmed
+  // a picker must never count as the click that made the selection.
+  const hoverClick=/[\/,]onClick(?=[,#])/.test(control_id)&&/[\/,]on(?:MouseMove|PointerEnter)(?=[,#])/.test(control_id);
+  const grid=control_id==='agentnet:internal/ui/web/src/features/Emoji.tsx#keys/button/#1';
+  const exactClick=!field&&!submit&&(hoverClick||grid);
+  let pressed;
+  const captureClick=e=>{
+   if(t.input_at!==null&&e.isTrusted&&e.composedPath().includes(el)){
+    pressed=e;t.activation_at=performance.now();
+   }
+  };
+  if(exactClick){
+   el.addEventListener('click',captureClick,true);active.listeners++;
+   // frimousse 0.4.0 forwards its gridcell's click through Picker.Root.
+   const picker='agentnet:internal/ui/web/src/features/Emoji.tsx#keys/Picker.Root/onEmojiSelect,onKeyDown#1';
+   const glyph=grid&&el.matches('button[role=gridcell][frimousse-emoji]')&&el.closest('[data-an-control="'+picker+'"]')&&el.textContent.trim();
+   observeOwnHandler=(id,event)=>{
+    if(!pressed?.eventPhase)return;
+    if(grid?glyph&&id===picker+'#onEmojiSelect'&&event?.emoji===glyph:
+       id===control_id+'#onClick'&&(event?.nativeEvent??event)===pressed&&event.currentTarget===el){
+     t.activation_handler=id;t.handler_fired=true;t.handler_at??=performance.now();
+    }
+   };
+  }
   if(submit){
    Object.assign(t,{assertion_kind:'named-submit',form_id:ownerId,activation_at:null,trusted_submit:false});
    el.addEventListener('click',activation,true);active.listeners++;
@@ -562,12 +587,13 @@ try {
    const end=performance.now()+5000;while(window.__anNamedReply?.seq!==seq&&performance.now()<end)await pause(5);
    const reply=window.__anNamedReply?.seq===seq?window.__anNamedReply:null;t.ack_at=reply?performance.now():null;t.dispatch_ok=!!reply?.ok;t.dispatch_error=reply?reply.error||null:'no driver acknowledgement within 5 s';
   }finally{
-   if(field||submit)observeOwnHandler=undefined;
+   if(field||submit||exactClick)observeOwnHandler=undefined;
+   if(exactClick){el.removeEventListener('click',captureClick,true);active.listeners--;}
    if(submit){el.removeEventListener('click',activation,true);active.listeners--;}
    if(viaLabel){el.removeEventListener('click',forwarded,true);active.listeners--;}
    if(!field)for(const type of types){document.removeEventListener(type,listen,true);active.listeners--;}window.__anNamedRequest=null;window.__anNamedReply=null;target.removeAttribute('data-an-named-target');opts.intervene?.removeAttribute('data-an-named-intervene');if(timeline?.stop&&seq===timeline.startSeq+1){timeline.stop();t.timeline=timeline;}}
   // The owning handler must have run by the driver's completed-input acknowledgement.
-  if(!field&&!submit){const i=log.slice(t.fired_from).findIndex(x=>x===control_id||x.startsWith(control_id+'#'));if(i>=0){t.handler_fired=true;t.handler_at=firedAt[t.fired_from+i]??null;}}
+  if(!field&&!submit&&!exactClick){const i=log.slice(t.fired_from).findIndex(x=>x===control_id||x.startsWith(control_id+'#'));if(i>=0){t.handler_fired=true;t.handler_at=firedAt[t.fired_from+i]??null;}}
   if(!t.dispatch_ok||t.input_at===null){t.stop();delete t.stop;t.status='executed-fail';t.reason=!t.dispatch_ok?'driver dispatch failed: '+t.dispatch_error:'no matching trusted input on the exact target';if(opts.expectFailure)return;globalThis.__anNamedStop=true;throw Error('named dispatch stopped the cell at '+record.id+' (seq '+seq+'): '+t.reason);}
  };
  const namedFinish=(record,visibleAt)=>{
@@ -607,6 +633,18 @@ try {
    const wrong=mk('wrong'),other=document.createElement('button');other.textContent='other';other.style.cssText='width:56px;height:32px';box.appendChild(other);wrong.addEventListener('click',__anTrack('agentnet:selftest#wrong#onClick',()=>{out.textContent='wrong';}));await run('wrong',wrong,()=>out.textContent==='wrong',{retarget:other,expectFailure:true});
    const early=mk('early');early.addEventListener('pointerdown',()=>{out.textContent='early';});early.addEventListener('click',__anTrack('agentnet:selftest#early#onClick',()=>{}));await run('early',early,()=>out.textContent==='early');
    const throws=mk('throws');throws.addEventListener('click',__anTrack('agentnet:selftest#throws#onClick',()=>{}));await run('throws',throws,()=>{throw Error('selftest predicate exception');});
+   for(const handled of [true,false]){
+    const name=handled?'click-after-hover':'hover-only',btn=mk(name),id='agentnet:selftest#'+name+'/button/onMouseMove,onClick#1';
+    btn.setAttribute('data-an-control',id);
+    const hover=__anTrack(id+'#onMouseMove',()=>{});
+    btn.addEventListener('pointerdown',hover);
+    const change=()=>{out.textContent=name;};
+    btn.addEventListener('click',handled?__anTrack(id+'#onClick',change):change);
+    await run(name,btn,()=>out.textContent===name);
+    const proof=reports.namedSelfTests.at(-1);
+    assert(proof.status===(handled?'executed-pass':'executed-fail')&&proof.handler_fired===handled&&proof.cleanup_ok&&proof.request_cleared,'hover cannot stand in for a click '+name);
+    btn.remove();
+   }
    const textField=(id,handle)=>{
     const el=document.createElement('input'),tag='agentnet:selftest#'+id;
     el.setAttribute('data-an-control',tag);el.style.cssText='width:80px;height:32px';el.value='initial';box.appendChild(el);
@@ -1454,7 +1492,8 @@ try {
    await retire();await tap('compose.emoji-open',control('Emoji'),()=>!!control('Skin tone'),'emoji picker visible');await retire();
    await tap('compose.emoji-tone-open',control('Skin tone'),()=>!!active('[role="radiogroup"][aria-label="Skin tone"]'),'emoji tone choices visible');
    await tap('compose.emoji-tone',control('medium'),()=>!active('[role="radiogroup"][aria-label="Skin tone"]'),'tone chosen and tone selector closed');
-   await until(()=>active('[role="gridcell"]'),'actual emoji grid loaded after tone selection');const emoji=active('[role="gridcell"]'),beforeEmoji=text().value;await tap('compose.emoji-pick',emoji,()=>!control('Skin tone')&&text().value!==beforeEmoji,'picked emoji visible in draft');await retire();
+   await until(()=>active('[role="gridcell"]'),'actual emoji grid loaded after tone selection');const emoji=active('[role="gridcell"]'),beforeEmoji=text().value,glyph=emoji.textContent.trim();
+   await tap('compose.emoji-pick',emoji,()=>!!glyph&&!control('Skin tone')&&text().value.length===beforeEmoji.length+glyph.length&&text().value.replace(glyph,'')===beforeEmoji,'exact picked emoji inserted into draft');await retire();
    await plus('compose.plus-schedule');await tap('compose.schedule-open',control(/^Schedule…/),()=>!!sheet('Schedule message'),'schedule review visible');await retire();
    const scheduleDialog=sheet('Schedule message'),due=scheduleDialog.querySelector('input[type="datetime-local"]');if(due)await fill('compose.schedule-time',due,new Date(Date.now()+2*86400000).toISOString().slice(0,16));
    const save=control('Save schedule',scheduleDialog),scheduleSaved=()=>schedules.length===3&&!sheet('Schedule message');

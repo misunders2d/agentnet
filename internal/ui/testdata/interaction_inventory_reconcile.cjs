@@ -15,7 +15,13 @@ const submitOK=x=>x.assertion_kind==='named-submit'&&formIDs.has(x.form_id)&&sub
  x.trusted_submit===true&&namedHandlerOK(x)&&x.first_true_at===x.visible_at&&
  [x.activation_at,x.ack_at].every(Number.isFinite)&&x.input_at<=x.activation_at&&
  x.activation_at<=x.handler_at&&x.handler_at<=x.ack_at;
-const namedOK=x=>x.assertion_kind==='named-expectation'&&x.form_id===undefined&&!selectIDs.has(x.control_id)&&x.input_event!=='beforeinput'&&x.input_event!=='input'&&x.edit_at===undefined&&namedHandlerOK(x);
+const clickOK=x=>{
+ const grid=x.control_id==='agentnet:internal/ui/web/src/features/Emoji.tsx#keys/button/#1';
+ if(!grid&&(!/[\/,]onClick(?=[,#])/.test(x.control_id)||!/[\/,]on(?:MouseMove|PointerEnter)(?=[,#])/.test(x.control_id)))return true;
+ const handler=grid?'agentnet:internal/ui/web/src/features/Emoji.tsx#keys/Picker.Root/onEmojiSelect,onKeyDown#1#onEmojiSelect':x.control_id+'#onClick';
+ return x.activation_handler===handler&&[x.activation_at,x.ack_at].every(Number.isFinite)&&x.input_at<=x.activation_at&&x.activation_at<=x.handler_at&&x.handler_at<=x.ack_at;
+};
+const namedOK=x=>clickOK(x)&&x.assertion_kind==='named-expectation'&&x.form_id===undefined&&!selectIDs.has(x.control_id)&&x.input_event!=='beforeinput'&&x.input_event!=='input'&&x.edit_at===undefined&&namedHandlerOK(x);
 const textOK=x=>x.assertion_kind==='named-text'&&!selectIDs.has(x.control_id)&&namedHandlerOK(x)&&x.input_event==='beforeinput'&&
  /[\/,]on(?:Change|Input)(?=[,#])/.test(x.control_id)&&Number.isFinite(x.edit_at)&&
  x.edit_at>=x.input_at&&x.edit_at<=x.handler_at&&x.first_true_at===x.visible_at&&
@@ -30,6 +36,7 @@ const selectOK=x=>x.assertion_kind==='named-select'&&selectIDs.has(x.control_id)
 // Library-primitive rows: a separate kind, only for source-attributed bindings (see latency_fixture.mjs PRIMITIVES),
 // qualified by the owned primitive's own state transition; they never borrow handler evidence.
 const PRIMITIVE_BINDINGS={
+ 'agentnet:internal/ui/web/src/ui/ImageViewer.tsx#step/Dialog.Close/#1':['Dialog.Close','close'],
  'agentnet:internal/ui/web/src/features/Conversation.topics.tsx#leaveNew/Menu.Trigger/#1':['Menu.Trigger','open'],
  'agentnet:internal/ui/web/src/features/GroupAdmin.tsx#MemberMenu/Menu.Trigger/#1':['Menu.Trigger','open'],
  'agentnet:internal/ui/web/src/features/PersonTopics.tsx#hiddenNeeds/Menu.Trigger/#1':['Menu.Trigger','open'],
