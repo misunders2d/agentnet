@@ -465,7 +465,7 @@ func TestUpgradeRepairsEveryRevokedCustodyOnce(t *testing.T) {
 		if err != nil || changed {
 			t.Fatalf("expired state flipped: %v %v", changed, err)
 		}
-		repaired.db.Close()
+		repaired.close()
 	}
 }
 

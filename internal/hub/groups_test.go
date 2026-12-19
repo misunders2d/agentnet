@@ -86,7 +86,7 @@ func TestGroupJournalCASAuthorityAndDurability(t *testing.T) {
 	if reopenErr != nil {
 		t.Fatal(reopenErr)
 	}
-	defer reopened.db.Close()
+	defer reopened.close()
 	recovered, recoverErr := reopened.groupChain(a.addr, root.Conv, root.Bootstrap, -1)
 	if recoverErr != nil {
 		t.Fatal(recoverErr)

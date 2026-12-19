@@ -71,15 +71,16 @@ func addDeviceAdminNotice(tx *sql.Tx, person, device, by string, admin bool) err
 // Each connection replays bounded batches. Clients durably deduplicate by
 // id, including dismissed rows, so reconnect/restart never restores a note.
 func (s *store) deviceAdminNotices(address string, after int64) ([]protocol.DeviceAdminNotice, error) {
-	a, err := rawAgentIn(s.db, address)
+	reader := s.reader()
+	a, err := rawAgentIn(reader, address)
 	if err != nil {
 		return nil, err
 	}
-	_, current, err := currentPersonDevice(s.db, a)
+	_, current, err := currentPersonDevice(reader, a)
 	if err != nil || !current {
 		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT seq,id,person,device,by_device,admin,at FROM device_admin_notices WHERE recipient=? AND fingerprint=? AND person=? AND seq>? ORDER BY seq LIMIT 100`, address, a.Public.Fingerprint(), a.Person, after)
+	rows, err := reader.Query(`SELECT seq,id,person,device,by_device,admin,at FROM device_admin_notices WHERE recipient=? AND fingerprint=? AND person=? AND seq>? ORDER BY seq LIMIT 100`, address, a.Public.Fingerprint(), a.Person, after)
 	if err != nil {
 		return nil, err
 	}

@@ -49,7 +49,7 @@ func OpenMaintenance(dir string) (*Maintenance, error) {
 
 // Close releases the directory.
 func (m *Maintenance) Close() error {
-	err := m.store.db.Close()
+	err := m.store.close()
 	m.unlock()
 	return err
 }

@@ -406,7 +406,7 @@ func (h *Hub) Close() error {
 		h.graceEnd.Stop()
 	}
 	h.updateMu.Unlock()
-	err := h.store.db.Close()
+	err := h.store.close()
 	h.unlock()
 	return err
 }

@@ -206,7 +206,7 @@ func TestRealmCorruptPersistedIdentityRefusesWithoutReplacement(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer st.db.Close()
+			defer st.close()
 			if bad == "missing-row" {
 				var n int
 				if err := st.db.QueryRow(`SELECT count(*) FROM realm`).Scan(&n); err != nil || n != 0 {
@@ -227,7 +227,7 @@ func TestRealmInitializationRecoversUncommittedFirstRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	defer st.close()
 	tx, err := st.db.Begin()
 	if err != nil {
 		t.Fatal(err)

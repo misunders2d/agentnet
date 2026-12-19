@@ -146,7 +146,7 @@ func TestGroupInvitationFenceOfflineOriginAndLegacy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer reopened.db.Close()
+			defer reopened.close()
 			err = reopened.cancelGroupInvitation(phoneID.Public(phone.addr), c, realm)
 			if cancelFirst && err != nil || !cancelFirst && !errors.Is(err, errGroupInvitationPublished) {
 				t.Fatalf("restart/replay outcome %v", err)

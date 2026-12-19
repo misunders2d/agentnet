@@ -227,6 +227,7 @@ var (
 
 type store struct {
 	db           *sql.DB
+	reads        *sql.DB
 	noncesPruned atomic.Int64 // unix time useNonce last deleted expired nonces
 }
 
@@ -235,7 +236,27 @@ func openStore(path string) (*store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &store{db: db}, nil
+	// A write waiting for disk sync must not hold stream reads. The reader
+	// sees committed WAL rows; transactions that change custody use db.
+	reads, err := sqlitedb.OpenReader(path, 1)
+	if err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	return &store{db: db, reads: reads}, nil
+}
+
+func (s *store) reader() *sql.DB {
+	if s.reads == nil { // fixtures opening an old schema directly
+		return s.db
+	}
+	return s.reads
+}
+
+func (s *store) close() error {
+	if s.reads != nil {
+		return errors.Join(s.reads.Close(), s.db.Close())
+	}
+	return s.db.Close()
 }
 
 type agent struct {
@@ -250,7 +271,7 @@ type agent struct {
 	grantedBy     string
 }
 
-func (s *store) agent(address string) (agent, error) { return agentIn(s.db, address) }
+func (s *store) agent(address string) (agent, error) { return agentIn(s.reader(), address) }
 
 func agentIn(q interface {
 	QueryRow(string, ...any) *sql.Row
@@ -660,7 +681,7 @@ type pending struct {
 // watermark lets the stream distinguish reconnect catch-up from new traffic.
 func (s *store) custodyWatermark() (int64, error) {
 	var seq int64
-	err := s.db.QueryRow(`SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='messages'),0)`).Scan(&seq)
+	err := s.reader().QueryRow(`SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='messages'),0)`).Scan(&seq)
 	return seq, err
 }
 
@@ -673,7 +694,7 @@ func (s *store) pendingInOrder(recipient, session, lane string, cursor int64, li
 	if reverse {
 		seek, order = "seq<=?", "seq DESC"
 	}
-	rows, err := s.db.Query(`SELECT seq,id,envelope FROM messages
+	rows, err := s.reader().Query(`SELECT seq,id,envelope FROM messages
 		WHERE recipient=? AND state=? AND lane=? AND `+seek+` AND (session IS NULL OR session=? OR fallback=1)
 		ORDER BY `+order+` LIMIT ?`, recipient, protocol.StateCustody, lane, cursor, session, limit)
 	if err != nil {
@@ -694,7 +715,7 @@ func (s *store) pendingInOrder(recipient, session, lane string, cursor int64, li
 // pendingFor lists undelivered messages for one connection of recipient:
 // those for the agent, for this session, or for any session with fallback.
 func (s *store) pendingFor(recipient, session string, afterSeq int64) ([]pending, error) {
-	rows, err := s.db.Query(`SELECT seq, envelope FROM messages
+	rows, err := s.reader().Query(`SELECT seq, envelope FROM messages
 		WHERE recipient = ? AND state = ? AND seq > ? AND (session IS NULL OR session = ? OR fallback = 1)
 		ORDER BY seq LIMIT 100`,
 		recipient, protocol.StateCustody, afterSeq, session)
@@ -715,7 +736,7 @@ func (s *store) pendingFor(recipient, session string, afterSeq int64) ([]pending
 
 // messageState returns the state of a message visible to its sender or recipient.
 func (s *store) messageState(id, requester string) (sender, recipient, state string, err error) {
-	err = s.db.QueryRow(`SELECT sender, recipient, state FROM messages WHERE id = ? AND (sender = ? OR recipient = ?)`,
+	err = s.reader().QueryRow(`SELECT sender, recipient, state FROM messages WHERE id = ? AND (sender = ? OR recipient = ?)`,
 		id, requester, requester).Scan(&sender, &recipient, &state)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = errNotFound
@@ -959,11 +980,11 @@ UPDATE messages SET state='expired' WHERE state='custody' AND
 const receiptSchema = `CREATE TABLE receipts(seq INTEGER NOT NULL, sender TEXT NOT NULL, id TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(sender,seq));`
 
 func (s *store) receiptMax(sender string) (n int64, err error) {
-	err = s.db.QueryRow(`SELECT coalesce(max(seq),0) FROM receipts WHERE sender=?`, sender).Scan(&n)
+	err = s.reader().QueryRow(`SELECT coalesce(max(seq),0) FROM receipts WHERE sender=?`, sender).Scan(&n)
 	return
 }
 func (s *store) receiptsFor(sender string, cursor int64) ([]protocol.ReceiptEvent, error) {
-	rows, err := s.db.Query(`SELECT id,state,seq FROM receipts WHERE sender=? AND seq>? ORDER BY seq LIMIT ?`, sender, cursor, protocol.ReceiptBatch)
+	rows, err := s.reader().Query(`SELECT id,state,seq FROM receipts WHERE sender=? AND seq>? ORDER BY seq LIMIT ?`, sender, cursor, protocol.ReceiptBatch)
 	if err != nil {
 		return nil, err
 	}

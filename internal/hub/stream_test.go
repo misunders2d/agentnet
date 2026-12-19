@@ -3,6 +3,7 @@ package hub
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,60 @@ import (
 
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
+
+func TestStreamReadsCommittedStateWhileWriterIsHeld(t *testing.T) {
+	h, _, _ := testHub(t)
+	alice, bob := enroll(t, h, "alice"), enroll(t, h, "bob")
+	id := sendMessage(t, h, alice, bob)
+	if _, err := h.store.agent(bob.addr); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := h.store.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE messages SET state='delivered' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`INSERT INTO receipts(sender,id,state,seq) VALUES(?,?,'delivered',1)`, alice.addr, id); err != nil {
+		t.Fatal(err)
+	}
+	checked := make(chan error, 1)
+	go func() {
+		_, err := h.store.agent(bob.addr)
+		if err != nil {
+			checked <- err
+			return
+		}
+		rows, err := h.store.pendingForLane(bob.addr, "", protocol.MessageLaneLive, 0, 100)
+		if err != nil || len(rows) != 1 || rows[0].ID != id {
+			checked <- fmt.Errorf("pending reads during write: %v, %v", rows, err)
+			return
+		}
+		receipts, err := h.store.receiptsFor(alice.addr, 0)
+		if err != nil || len(receipts) != 0 {
+			checked <- fmt.Errorf("receipts during write: %v, %v", receipts, err)
+			return
+		}
+		checked <- nil
+	}()
+	select {
+	case err := <-checked:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("stream reads waited for the writer")
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	receipts, err := h.store.receiptsFor(alice.addr, 0)
+	if err != nil || len(receipts) != 1 || receipts[0].ID != id || receipts[0].State != protocol.StateDelivered {
+		t.Fatalf("receipts after commit: %v, %v", receipts, err)
+	}
+}
 
 // An HTTP/2 push stream stays open while idle for longer than the per-write
 // timeout: the deadline bounds each write, not the quiet time between them.
