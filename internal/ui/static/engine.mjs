@@ -12448,7 +12448,7 @@ export class Engine {
       if (!member && allParts.some(p => p.role === "human" && p.host?.address === this.address && p.host.fingerprint === this.fp))
         msgs = msgs.filter(m => m.sub !== "event" || allParts.some(p => p.pid === m.pid && (p.role !== "human" ? !!p.decision : p.host?.address === this.address && p.host.fingerprint === this.fp || p.decision && ["active", "dismissed"].includes(p.state))));
       msgs = await this.oneRowPerRecord(msgs, new Map(allParts.filter(p => p.role === "human").map(p => [p.pid, p])));
-      this.needsYouOf(c.id, participations, msgs, inbox.filter((r) => r.control && r.conv === c.id), needsYou, heldTurns, words, privateReports, read);
+      this.needsYouOf(c.id, participations, msgs, (read.byConv.inbox.get(c.id)||[]).filter(r=>r.control), needsYou, heldTurns, words, privateReports, read);
       if (this.erasedConv(c.id) && !msgs.some((m) => !m.sub)) continue; // deleted here, and no later turn: not listed until one comes
       for (const info of participations.filter(p => p.role !== "human")) {
         if (!info.host) continue;
@@ -12507,7 +12507,7 @@ export class Engine {
         }
       }
       const parts=await this.participationsOf({id:conv,kind:"group",root:g.root},read).catch(()=>[]),last=visible.length?this.lastEvent(visible.at(-1),view.members):undefined;
-      this.needsYouOf(conv,parts,visible,inbox.filter(r=>r.control&&r.conv===conv),needsYou,heldTurns,words,privateReports,read);
+      this.needsYouOf(conv,parts,visible,(read.byConv.inbox.get(conv)||[]).filter(r=>r.control),needsYou,heldTurns,words,privateReports,read);
       const hiddenHere=this.erasedConv(conv)&&!visible.some(m=>!m.sub);
       // By the signed root and the person's own admission only: a pending context or another member's display proof never moves it; a removal does.
       if(packet.root.title==="My agents"&&this.me&&(aliases.get(packet.root.creator?.person)||packet.root.creator?.person)===(aliases.get(this.me.person)||this.me.person)&&view.role!=="former_member"&&await this.logicalGroupMember(packet,this.me.person)){
@@ -14326,6 +14326,7 @@ export class Engine {
     if(view?.parts.has(c.id))return view.parts.get(c.id);
     const resolve=async()=>{
       const evs=view?await this.convEvents(c.id,undefined,undefined,view):null;
+      if (evs?.length === 0) return []; // No participation to resolve in this presentation snapshot.
       const m=await this.dmMembers(c,evs,[],null,null,view),events=evs||await this.convEvents(c.id);
       const waiting=(view?.outbox||await this.store.all("outbox")).filter(r=>r.conv===c.id&&r.state==="waiting"&&wire.steerRequirementBase(r.required_cap)===wire.CapHumanParticipation&&r.detail?.startsWith("peer_update: ")),persons=[this.me,...(view?.persons||await this.store.all("persons"))].filter(Boolean);
       return Promise.all([...new Set(events.map((x) => x.e.pid))].map(async pid=>{const p=await this.closedParticipation(c,pid,events,m,this.resolveAgent(pid,events,m),view);p.needs_update=[...new Set(waiting.filter(r=>r.pid===pid).map(r=>persons.find(p=>p.devices.some(d=>d.address===r.to))?.label||"Someone"))];return p;}));
@@ -14845,16 +14846,10 @@ export class Engine {
 
   // Current verified chat members and active participant hosts may alert.
   // Unknown requests and pending invitations add no sender; mutes stay per chat.
-  async notifySenders(st, view = null) {
-    const eligible = new Set(), exact = new Map(), chats = [];
-    for (const c of await this.store.all("convs")) {
-      if (c.kind === "group") continue;
-      const root = wire.parseRoot(c.root);
-      if (!root.members.some(m => m.person === this.me?.person)) continue;
-      const p = await this.store.get("persons", c.peer);
-      if (p?.state === "pinned") { eligible.add(p.person); chats.push(c); }
-    }
-    for (const g of await this.store.prefix("kv","group/")) if (g?.root && g.context && Array.isArray(g.records)) {
+  async notifySenders(st, view = null, dms = null) {
+    const chats = dms ? dms.slice() : await this.memberNotifyChats(view);
+    const eligible = new Set(chats.map(c => c.peer)), exact = new Map();
+    for (const g of view?.groups || await this.store.prefix("kv","group/")) if (g?.root && g.context && Array.isArray(g.records)) {
       try {
         const conv = wire.parseGroupContext(g.context).state.conv, packet = await this.groupCurrentState(conv);
         if (!wire.groupMember(packet.state, this.me?.person)) continue;
@@ -14862,12 +14857,12 @@ export class Engine {
         chats.push({id:conv,kind:"group",root:g.root});
       } catch (_) { /* unavailable/current membership is not a notification grant */ }
     }
-    for (const p of await this.store.all("persons")) {
-      if (!eligible.has(p.person) || p.state === "conflict") continue;
-      for (const d of p.devices) {
-        const pin = await this.store.get("pins", d.address);
-        if (pin && !pin.pending && pin.fingerprint === d.fingerprint) exact.set(d.address, {address:d.address,fingerprint:d.fingerprint});
-      }
+    const people = view?.persons || await this.store.all("persons");
+    const devices = people.filter(p => eligible.has(p.person) && p.state !== "conflict").flatMap(p => p.devices);
+    const pins = devices.length ? await this.store.getMany("pins", devices.map(d => d.address)) : [];
+    for (const [i,d] of devices.entries()) {
+      const pin = pins[i];
+      if (pin && !pin.pending && pin.fingerprint === d.fingerprint) exact.set(d.address, {address:d.address,fingerprint:d.fingerprint});
     }
     for (const c of chats) {
       try {
@@ -14928,17 +14923,20 @@ export class Engine {
     if (st.enabled || st.synced < st.rev) await this.syncNotify();
   }
 
-  async memberNotifyChats() {
+  async memberNotifyChats(view = null) {
     const chats = [];
-    for (const c of await this.store.all("convs")) {
+    const pinned = view && new Set(view.persons.filter(p => p.state === "pinned").map(p => p.person));
+    for (const c of view?.convs || await this.store.all("convs")) {
       if (c.kind === "group" || !c.root || !wire.parseRoot(c.root).members.some(m => m.person === this.me?.person)) continue;
-      if ((await this.store.get("persons", c.peer))?.state === "pinned") chats.push(c);
+      if (pinned ? pinned.has(c.peer) : (await this.store.get("persons", c.peer))?.state === "pinned") chats.push(c);
     }
     return chats;
   }
 
-  async effectiveNotifyMutes(st) {
-    const chats = await this.memberNotifyChats(), quiet = new Set(chats.filter(c => st.mutes.includes(c.id)).map(c => c.peer));
+  async effectiveNotifyMutes(st, chats = null) {
+    if (!st.mutes.length) return [];
+    chats ||= await this.memberNotifyChats();
+    const quiet = new Set(chats.filter(c => st.mutes.includes(c.id)).map(c => c.peer));
     return [...new Set([...st.mutes, ...chats.filter(c => quiet.has(c.peer)).map(c => c.id)])];
   }
 
@@ -14987,6 +14985,7 @@ export class Engine {
   // notifyView is what the page shows about notifications.
   async notifyView(view = null) {
     const st = await this.notifyState();
+    const chats = await this.memberNotifyChats(view);
     // Chat reads must not await notification capability or realm probes.
     // Actions and connection recovery still verify support through notifyInfo.
     const unsupported = this.featureList && !this.featureList.includes("notify1");
@@ -14995,7 +14994,7 @@ export class Engine {
     const supported = !!(this.push && this.push.supported());
     return { available: !!info && supported, enabled: st.enabled, pending: st.synced < st.rev,
       reason: !info ? checked ? "Your server does not send notifications." : "Notification support has not been checked yet." : !supported ? "This browser cannot show notifications for AgentNet here." : "",
-      mutes: await this.effectiveNotifyMutes(st), allowed: (await this.notifySenders(st, view)).map((s) => s.address) };
+      mutes: await this.effectiveNotifyMutes(st, chats), allowed: (await this.notifySenders(st, view, chats)).map((s) => s.address) };
   }
 
   // openFile fetches a received file's ciphertext, and returns it decrypted
