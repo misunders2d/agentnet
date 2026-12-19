@@ -56,7 +56,21 @@ async function noHorizontalScroll(target, label) {
       await turn.getByText(tail,{exact:false}).first().waitFor();
       const normalize=s=>s.replace(/\s+/g,' ').trim();
       assert(normalize(await turn.innerText()).includes(normalize(full)),skin+': full Markdown content remains readable');
-      for(const gone of ['Ask again','Mark as handled','Run it again'])assert.equal(await p.getByRole('button',{name:gone,exact:true}).count(),0,skin+': no '+gone);
+      for(const gone of ['Ask again','Run it again'])assert.equal(await p.getByRole('button',{name:gone,exact:true}).count(),0,skin+': no '+gone);
+      // MEL-930. Only the host fixture supplies the resolve action. A
+      // linked phone can reply but cannot dismiss the host's decision.
+      const handled={name:'Mark as handled',exact:true};
+      assert.equal(await p.getByRole('button',handled).count(),mode==='phone'?0:1,skin+': exact resolve scope');
+      if(mode==='desktop'){
+        const dismiss=turn.getByRole('button',handled);
+        await dismiss.click();
+        const dialog=p.getByRole('dialog',{name:'Mark as handled?',exact:true});
+        await dialog.waitFor();
+        assert.match(await dialog.innerText(),/No reply is sent and the request is not run again/);
+        await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+        await dialog.waitFor({state:'hidden'});
+        assert(await dismiss.isVisible(),skin+': cancel keeps the request actionable');
+      }
       const page=await p.evaluate(()=>document.querySelector('#skin').shadowRoot.textContent);
       for(const gone of ['couldn’t finish','needs your attention','For a native permission','waits for you','Open it on'])assert(!page.includes(gone),skin+': removed '+gone);
       await turn.getByRole('button',{name:'Reply',exact:true}).waitFor();
@@ -67,5 +81,5 @@ async function noHorizontalScroll(target, label) {
       await ctx.close();
     }
   } finally {await browser.close();}
-  console.log('P13 rendered PASS '+mode+': Comic, Review clear, full agent message in chat, Reply only, overflow');
+  console.log('P13 rendered PASS '+mode+': Comic, Review clear, full agent message in chat, Reply, scoped resolution, overflow');
 })().catch(e=>{console.error(e);process.exit(1);});
