@@ -6261,7 +6261,8 @@ export class Engine {
     read ||= await this.readView(view.id);
     const msgs=await this.convMessages(view.id,read.inbox,read.outbox,read),shown=new Set(view.messages.map(m=>m.lid)),visible=msgs.filter(m=>shown.has(m.lid)),assigned=chatTopicAssignments(visible);
     Object.assign(view,await this.chatTopicSummaries(view.id,visible,read,assigned));
-    for(const m of view.messages){m.topic=assigned.get(m.lid)||"";const raw=visible.find(r=>r.lid===m.lid);if(raw?.topic_event)m.topic_event=raw.topic_event;if(wire.topicOrganization(raw?.topic_event))m.body=await this.topicOrganizationNotice(view.id,raw.topic,view.topics.find(t=>t.id===raw.topic)?.title);}
+    const rawByLid=new Map();for(const r of visible)if(!rawByLid.has(r.lid))rawByLid.set(r.lid,r); // the first row per lid, as find gave, without a scan per message
+    for(const m of view.messages){m.topic=assigned.get(m.lid)||"";const raw=rawByLid.get(m.lid);if(raw?.topic_event)m.topic_event=raw.topic_event;if(wire.topicOrganization(raw?.topic_event))m.body=await this.topicOrganizationNotice(view.id,raw.topic,view.topics.find(t=>t.id===raw.topic)?.title);}
     return view;
   }
   async chatTopicList(q) {
@@ -12635,10 +12636,12 @@ export class Engine {
       const targetPerson = await this.personOfFp(targetFp, read);
       const rel = this.controlsNaming(read, familyIDs, targetFp, m.lid).filter((x) => x.sub !== wire.SubDecision);
       const view = this.controlsOn(rel, targetPerson, (x) => x.person || "", personLabel, (p) => p === (this.me && this.me.person), undefined, (pid) => parts.get(pid)?.host?.label || ""); // client: the participation host's label
-      view.can = view.deleted || !wire.rootMember(wire.parseRoot(c.root), this.me?.person) ? [] : ["react", ...((await mine()) ? ["edit", "delete"] : [])];
+      view.can = view.deleted || !member ? [] : ["react", ...((await mine()) ? ["edit", "delete"] : [])];
       const attachments = view.deleted ? (m.attachments || []) : this.resolveRevisionAttachments(m.attachments || [], here, rel, targetPerson, (x) => x.person || "", m).files;
       return { view, attachments };
     };
+    // One strict parse of this conversation's signed root per view: every
+    // message's actions read the same membership (was parsed per message).
     const member = !!wire.rootMember(wire.parseRoot(c.root), this.me?.person);
     // A guest sees its own participation, and others only once accepted: a
     // shared invitation alone stays inert proof (livehuman.go guestViews).

@@ -187,4 +187,25 @@ const shown = (view, body) => view.messages.find((m) => m.body === body);
   e.stop();
 }
 
+// An open chat reads its signed root's membership once per view, not once
+// per message (5,000 saved messages re-parsed it 5,000 times), and every
+// message still offers the member's actions: react, and edit/delete on own.
+{
+  const f = await fixture(), {e, store} = f;
+  const rootReads = async () => {
+    const read = await e.readView(f.conv);
+    let n = 0;
+    read.convs = read.convs.map(c => c.id !== f.conv ? c : new Proxy(c, {get: (t, k) => { if (k === "root") n++; return t[k]; }}));
+    return {view: await e.dm(f.conv, read), n};
+  };
+  const write = async count => { const ops = []; for (let i = 0; i < count; i++) { const k = id(); ops.push(i % 2 ? {s:"outbox",k,v:sent(f,{id:k,lid:k,body:"own "+k,to:f.peerAddress})} : {s:"inbox",k,v:received(f,{id:k,lid:k,body:"peer "+k})}); } await store.write(ops); };
+  await write(2);
+  const few = await rootReads();
+  await write(40);
+  const many = await rootReads();
+  check(many.view.messages.length === 42 && few.n === many.n, "root reads do not grow with messages: " + few.n + " for 2, " + many.n + " for 42");
+  check(many.view.messages.every(m => JSON.stringify(m.can) === JSON.stringify(m.body.startsWith("own ") ? ["react","edit","delete"] : ["react"])), "a member reacts to every message and edits or deletes only own");
+  e.stop();
+}
+
 console.log("PASS messenger fields engine checks: " + checks);
