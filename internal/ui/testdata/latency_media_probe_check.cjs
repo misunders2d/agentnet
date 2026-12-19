@@ -122,6 +122,29 @@ async function driverCase(options={}){
    const edits=JSON.parse(fs.readFileSync(path.join(dir,'out.json'),'utf8')).comic_react.named_expectations.rows;
    assert.deepEqual(edits.map(x=>x.qualified),[true,...rejected.map(()=>false)],'named text requires an exact trusted edit, owning handler, fresh visible result and unchanged bound');
    checks+=edits.length;
+   const select='agentnet:internal/ui/web/src/X.tsx#editor/select/onChange#1';
+   const definition={definition_id:select,population:'comic-react',element:'select',handlers:['onChange'],source_ref:{path:'internal/ui/web/src/X.tsx',line:2}};
+   fs.writeFileSync(path.join(dir,'inv.json'),JSON.stringify({controls:[definition]}));
+   const choice=(extra={})=>row(select,30,{assertion_kind:'named-select',input_event:'keydown',
+    request_at:95,change_at:101,trusted_change:true,handler_at:102,ack_at:110,
+    first_true_at:130,request_to_visible_ms:35,field_visible:true,field_matches:true,
+    selected_from:'',selected_at_input:'',selected_value:'target',selected_to:'target',intervening_inputs:0,...extra});
+   const badChoices=[
+    {is_trusted:false},{trusted_change:false},{target_match:false},{mixed_synthetic:true},{handler_fired:false},
+    {field_visible:false},{field_matches:false},{expected_at_input:true},{true_before_input:true},
+    {input_event:'change'},{change_at:null},{change_at:99},{change_at:103},{first_true_at:null},
+    {request_at:101},{ack_at:null},{ack_at:101},{request_to_visible_ms:36},
+    {selected_from:'target',selected_at_input:'target'},{selected_at_input:'stale'},{selected_to:'wrong'},
+    {intervening_inputs:1},{dispatch_ok:false},{predicate_error:'boom'},{assertion_kind:'named-expectation'},
+    {assertion_kind:'named-text',input_event:'beforeinput',edit_at:101},{control_id:field},
+    {first_true_at:1100,visible_at:1100,input_to_visible_ms:1000,request_to_visible_ms:1005},
+   ];
+   fs.writeFileSync(path.join(dir,'runner.log'),report(0,[choice(),choice({selected_from:'target',selected_at_input:'target',selected_value:'',selected_to:''}),...badChoices.map(choice),row(select,30,{assertion_kind:'generic'})]));
+   cp.execFileSync(process.execPath,[path.join(__dirname,'interaction_inventory_reconcile.cjs'),path.join(dir,'inv.json'),path.join(dir,'runner.log'),path.join(dir,'out.json')],{stdio:'ignore'});
+   const choices=JSON.parse(fs.readFileSync(path.join(dir,'out.json'),'utf8')).comic_react.named_expectations.rows;
+   assert.deepEqual(choices.map(x=>x.qualified),[true,true,...badChoices.map(()=>false),false],
+    'named select requires a trusted change on the exact source control, owning handler and fresh visible value within the bound');
+   checks+=choices.length;
   }finally{fs.rmSync(dir,{recursive:true,force:true});}}
  // Library-primitive rows qualify only for source-attributed bindings, from the owned primitive's own transition.
  {const os=require('node:os'),cp=require('node:child_process'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'prim-'));

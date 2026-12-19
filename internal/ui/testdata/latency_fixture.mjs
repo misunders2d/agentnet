@@ -9,8 +9,8 @@ const brief=f=>Object.assign(f,{brief:true});
 async function runVector(p1=''){
 const reports={actions:[],apiCalls:[],seenControls:[],firedControlIds:[],untaggedInteractive:[],pageErrors:[],feedbackFailures:[],inputDispatch:new URL(location.href).searchParams.get('named')==='1'?'trusted Playwright input on exact named targets where bound; synthetic DOM otherwise (excludes OS input dispatch)':'synthetic DOM events (excludes OS input dispatch)',viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio},userAgent:navigator.userAgent,hardwareConcurrency:navigator.hardwareConcurrency,nativeScrollAnchoring:CSS.supports('overflow-anchor','auto'),reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches};
 const trackedHandlers=new WeakMap();
-let observeTextHandler;
-globalThis.__anTrack=(id,fn)=>{if(typeof fn!=='function')return fn;let ids=trackedHandlers.get(fn);if(!ids){ids=new Map();trackedHandlers.set(fn,ids);}let wrapped=ids.get(id);if(!wrapped){wrapped=function(...args){(globalThis.__anFiredLog||=[]).push(id);(globalThis.__anFiredAt||=[]).push(performance.now());if(!reports.firedControlIds.includes(id))reports.firedControlIds.push(id);observeTextHandler?.(id,args[0]);return fn.apply(this,args);};ids.set(id,wrapped);}return wrapped;};
+let observeFieldHandler;
+globalThis.__anTrack=(id,fn)=>{if(typeof fn!=='function')return fn;let ids=trackedHandlers.get(fn);if(!ids){ids=new Map();trackedHandlers.set(fn,ids);}let wrapped=ids.get(id);if(!wrapped){wrapped=function(...args){(globalThis.__anFiredLog||=[]).push(id);(globalThis.__anFiredAt||=[]).push(performance.now());if(!reports.firedControlIds.includes(id))reports.firedControlIds.push(id);observeFieldHandler?.(id,args[0]);return fn.apply(this,args);};ids.set(id,wrapped);}return wrapped;};
 globalThis.__anFiredControlIds=reports.firedControlIds;
 if(!globalThis.__anFiredLog){globalThis.__anFiredLog=[];globalThis.__anFiredAt=[];}
 globalThis.__anTrustedApiCalls=reports.apiCalls;
@@ -363,21 +363,41 @@ try {
   return el.getRootNode().elementFromPoint((Math.max(0,left)+Math.min(innerWidth,right))/2,
    (Math.max(0,top)+Math.min(innerHeight,bottom))/2)===el;
  };
+ const selectHandler=/\/select\/(?:[^#]*,)?onChange(?=[,#])/;
+ const selectKeys=(el,value)=>{
+  const options=[...el.options].filter(o=>!o.matches(':disabled')&&!o.hidden&&!o.closest('optgroup[hidden]'));
+  const from=options.indexOf(el.selectedOptions[0]),to=options.findIndex(o=>o.value===value);
+  if(to<0||from===to)return [];
+  if(to===0)return ['Home'];
+  if(to===options.length-1)return ['End'];
+  if(to===from+1)return ['ArrowDown'];
+  if(to===from-1)return ['ArrowUp'];
+  // Navigate inside the native popup so intermediate options never commit.
+  const fromStart=to<=options.length-1-to,steps=fromStart?to:options.length-1-to;
+  return ['Space',fromStart?'Home':'End',...Array(steps).fill(fromStart?'ArrowDown':'ArrowUp'),'Enter'];
+ };
  const namedDispatch=async(action,record,expected,opts={})=>{
   if(!named){action();return;}
   const text=opts.text,fieldID=text?.el.getAttribute('data-an-control');
   const editable=text?.el.matches('textarea,input:is([type="text"],[type="search"],[type="number"],[type="url"],[type="email"],[type="tel"],:not([type]))');
   const edit=editable&&fieldID&&(opts.selftest||textHandler.test(fieldID))?text:null;
+  const select=opts.select?.el.matches('select:not([multiple])')&&
+   (opts.selftest||selectHandler.test(opts.select.el.getAttribute('data-an-control')||''))?opts.select:null;
+  const field=edit||select;
   const real=HTMLElement.prototype.click,picked=[],log=globalThis.__anFiredLog,firedAt=globalThis.__anFiredAt,before={fired:log.length,api:reports.apiCalls.length};
-  if(!edit){
+  if(!field){
    HTMLElement.prototype.click=function(){picked.push(this);};
    try{action();}finally{HTMLElement.prototype.click=real;}
   }
   const mixed=log.length!==before.fired||reports.apiCalls.length!==before.api;
-  const el=edit?.el||(picked.length===1?picked[0]:null),control_id=el?.getAttribute('data-an-control')||null;
+  const el=field?.el||(picked.length===1?picked[0]:null),control_id=el?.getAttribute('data-an-control')||null;
   const t=record.trusted={assertion_kind:'named-expectation',action_id:record.id,vector:p1||'baseline',expected:record.expected,state_path:suite+'/'+(p1||'baseline')+'/'+record.id,control_id,picked:picked.length,mixed_synthetic:mixed,seq:null,dispatch_ok:null,dispatch_error:null,predicate_error:null,expected_at_input:null,true_before_input:false,is_trusted:false,target_match:false,input_event:null,input_at:null,request_at:null,ack_at:null,first_true_at:null,visible_at:null,input_to_visible_ms:null,request_to_visible_ms:null,handler_fired:false,handler_at:null,ignored_events:0,status:'unbound'};
-  if(!control_id||mixed){t.reason=text?'text field has no supported native text input with its own tagged edit handler':mixed?'action had synthetic side effects besides the click':picked.length>1?'ambiguous: several elements clicked':picked.length?'clicked element has no own data-an-control (a wrapper tag does not count)':'action is not an element click';for(const p of picked)real.call(p);return;}
+  if(!control_id||mixed){t.reason=opts.select?'native select has no own tagged change handler':text?'text field has no supported native text input with its own tagged edit handler':mixed?'action had synthetic side effects besides the click':picked.length>1?'ambiguous: several elements clicked':picked.length?'clicked element has no own data-an-control (a wrapper tag does not count)':'action is not an element click';for(const p of picked)real.call(p);return;}
   if(edit)Object.assign(t,{assertion_kind:'named-text',edit_at:null,field_visible:false,field_matches:false,intervening_inputs:0});
+  const keys=select?selectKeys(el,select.value):null;
+  if(select)Object.assign(t,{assertion_kind:'named-select',change_at:null,trusted_change:false,
+   selected_from:el.value,selected_at_input:null,selected_value:select.value,selected_to:null,
+   field_visible:false,field_matches:false,intervening_inputs:0});
   // One page-wide request identity across vectors; the driver answers each exact seq.
   const seq=globalThis.__anNamedSeq=(globalThis.__anNamedSeq||0)+1;t.seq=seq;t.fired_from=log.length;
   if(!timeline&&/\/Menu\.Trigger\//.test(control_id))timelineStart(seq,el);
@@ -433,14 +453,19 @@ try {
     if(t.edit_at===null||el.value!==edit.value||!visibleField(el))return;
     t.field_visible=true;t.field_matches=true;
    }
+   if(select){
+    if(t.change_at===null||el.value!==select.value||!el.selectedOptions[0]?.label.trim()||!visibleField(el))return;
+    t.selected_to=el.value;t.field_visible=true;t.field_matches=true;
+   }
    t.first_true_at=performance.now();if(transitionState)t.primitive_to=nextState;if(own)t.unrelated_changes=t.unrelatedAt();
   };
   sample();const obs=new MutationObserver(sample);obs.observe(shadow,{subtree:true,childList:true,attributes:true,characterData:true});active.observers++;
   let polling=true;const poll=()=>{if(!polling)return;sample();requestAnimationFrame(poll);};requestAnimationFrame(poll);
   // Trusted input after the matching one and before the first own transition counts as intervening.
-  const types=edit?['beforeinput','input']:['pointerdown','mousedown','touchstart','keydown'],after=e=>{if(!own||!e.isTrusted||t.input_at===null||t.first_true_at!==null||e.timeStamp<t.input_ts)return;if(!e.composedPath().includes(el)||e.type===t.input_event&&e.timeStamp>t.input_ts)t.intervening_inputs++;};
-  if(!edit)for(const type of types){document.addEventListener(type,after,true);active.listeners++;}
-  let stopped=false;t.stop=()=>{if(stopped)return;stopped=true;polling=false;obs.disconnect();active.observers--;for(const type of types){document.removeEventListener(type,edit?listen:after,true);active.listeners--;}};
+  const types=select?['keydown','pointerdown','input','change']:edit?['beforeinput','input']:['pointerdown','mousedown','touchstart','keydown'],after=e=>{if(!own||!e.isTrusted||t.input_at===null||t.first_true_at!==null||e.timeStamp<t.input_ts)return;if(!e.composedPath().includes(el)||e.type===t.input_event&&e.timeStamp>t.input_ts)t.intervening_inputs++;};
+  const eventRoot=type=>select&&['input','change'].includes(type)?rootNode:document;
+  if(!field)for(const type of types){document.addEventListener(type,after,true);active.listeners++;}
+  let stopped=false;t.stop=()=>{if(stopped)return;stopped=true;polling=false;obs.disconnect();active.observers--;for(const type of types){eventRoot(type).removeEventListener(type,field?listen:after,true);active.listeners--;}};
   // The visible control for a visually hidden choice is its label. Start the
   // clock there, but require the browser's trusted click on that exact input,
   // plus its tagged handler and the same visible predicate as direct clicks.
@@ -454,20 +479,39 @@ try {
   if(viaLabel){t.label_activation_at=null;el.addEventListener('click',forwarded,true);active.listeners++;}
   // Correlate the owning handler with the same browser event, even when another
   // instance of the control shares its inventory ID.
-  let editEvent;
+  let fieldEvent;
   const editType=edit?.value===''?'deleteContentBackward':'insertText';
-  if(edit)observeTextHandler=(id,event)=>{
-   if(editEvent&&(event?.nativeEvent??event)===editEvent&&event.currentTarget===el&&
-      (id===control_id||id===control_id+'#onChange'||id===control_id+'#onInput')){
+  if(field)observeFieldHandler=(id,event)=>{
+   if(fieldEvent&&(event?.nativeEvent??event)===fieldEvent&&event.currentTarget===el&&
+      (id===control_id+'#onChange'||edit&&(id===control_id||id===control_id+'#onInput'))){
     t.handler_fired=true;t.handler_at??=performance.now();
    }
   };
+  const exactSelect=e=>e.isTrusted&&e.composedPath()[0]===el&&
+   rootNode.activeElement===el&&!el.matches(':disabled')&&visibleField(el);
+  let nextKey=0;
   const listen=e=>{
    const at=performance.now();
-   if(edit){
+   if(select){
+    if(!e.isTrusted&&['input','change'].includes(e.type))t.mixed_synthetic=true;
+    const exact=exactSelect(e);
+    if(t.input_at!==null){
+     if(e.type==='change'&&exact&&t.change_at===null&&el.value===select.value){
+      fieldEvent=e;t.change_at=at;t.trusted_change=true;
+     }else if(e.type==='keydown'&&exact&&(keys[nextKey]==='Space'?' ':keys[nextKey])===e.key){
+      nextKey++;
+     }else if(e.type!=='input'||!exact||t.change_at!==null||el.value!==select.value){
+      t.intervening_inputs++;
+     }
+     return;
+    }
+    if(!exact||e.type!=='keydown'||(keys[0]==='Space'?' ':keys[0])!==e.key||
+       el.value!==t.selected_from||el.value===select.value){t.ignored_events++;return;}
+    nextKey++;t.selected_at_input=el.value;
+   }else if(edit){
     const matches=e.isTrusted&&e.composedPath()[0]===el&&e.inputType===editType;
     if(t.input_at!==null){
-     if(matches&&e.type==='input'&&t.edit_at===null&&el.value===edit.value){editEvent=e;t.edit_at=performance.now();}
+     if(matches&&e.type==='input'&&t.edit_at===null&&el.value===edit.value){fieldEvent=e;t.edit_at=performance.now();}
      else {t.intervening_inputs++;if(!e.isTrusted)t.mixed_synthetic=true;}
      return;
     }
@@ -476,28 +520,28 @@ try {
     if(t.input_at!==null)return;
     if(!e.isTrusted||!e.composedPath().includes(hit)){t.ignored_events++;return;}
    }
-   t.expected_at_input=truth();if(own)t.own_at_input=ownTruth();if(transitionState)t.primitive_at_input=transitionState();t.input_at=edit?at:performance.now();t.input_ts=e.timeStamp;t.is_trusted=true;t.target_match=!viaLabel;t.input_event=e.type;
+   t.expected_at_input=truth();if(own)t.own_at_input=ownTruth();if(transitionState)t.primitive_at_input=transitionState();t.input_at=field?at:performance.now();t.input_ts=e.timeStamp;t.is_trusted=true;t.target_match=!viaLabel;t.input_event=e.type;
   };
-  const target=opts.retarget||hit;for(const type of types){document.addEventListener(type,listen,true);active.listeners++;}
+  const target=opts.retarget||hit;for(const type of types){eventRoot(type).addEventListener(type,listen,true);active.listeners++;}
   try{
    // Untrusted negative probes (unrelated target; optionally the exact target) run only in named
    // self-tests: before a real action an untrusted document pointerdown is itself an outside press.
    if(opts.selftest){document.documentElement.dispatchEvent(new Event('pointerdown',{bubbles:true}));if(opts.untrustedOnTarget)el.dispatchEvent(new Event('pointerdown',{bubbles:true,composed:true}));}
-   opts.syntheticEdit?.();
-   window.__anNamedReply=null;target.setAttribute('data-an-named-target',String(seq));if(opts.selftest&&opts.intervene)opts.intervene.setAttribute('data-an-named-intervene',String(seq));t.request_at=performance.now();window.__anNamedRequest={seq,vector:t.vector,action_id:record.id,control_id,intervene:!!(opts.selftest&&opts.intervene),...(edit&&{text:{value:edit.value,focusOnly:!!(opts.selftest&&opts.syntheticEdit)}})};
+   opts.syntheticEdit?.();opts.syntheticSelect?.();
+   window.__anNamedReply=null;target.setAttribute('data-an-named-target',String(seq));if(opts.selftest&&opts.intervene)opts.intervene.setAttribute('data-an-named-intervene',String(seq));t.request_at=performance.now();window.__anNamedRequest={seq,vector:t.vector,action_id:record.id,control_id,intervene:!!(opts.selftest&&opts.intervene),...(edit&&{text:{value:edit.value,focusOnly:!!(opts.selftest&&opts.syntheticEdit)}}),...(select&&{selectKeys:keys})};
    const end=performance.now()+5000;while(window.__anNamedReply?.seq!==seq&&performance.now()<end)await pause(5);
    const reply=window.__anNamedReply?.seq===seq?window.__anNamedReply:null;t.ack_at=reply?performance.now():null;t.dispatch_ok=!!reply?.ok;t.dispatch_error=reply?reply.error||null:'no driver acknowledgement within 5 s';
   }finally{
-   if(edit)observeTextHandler=undefined;
+   if(field)observeFieldHandler=undefined;
    if(viaLabel){el.removeEventListener('click',forwarded,true);active.listeners--;}
-   if(!edit)for(const type of types){document.removeEventListener(type,listen,true);active.listeners--;}window.__anNamedRequest=null;window.__anNamedReply=null;target.removeAttribute('data-an-named-target');opts.intervene?.removeAttribute('data-an-named-intervene');if(timeline?.stop&&seq===timeline.startSeq+1){timeline.stop();t.timeline=timeline;}}
+   if(!field)for(const type of types){document.removeEventListener(type,listen,true);active.listeners--;}window.__anNamedRequest=null;window.__anNamedReply=null;target.removeAttribute('data-an-named-target');opts.intervene?.removeAttribute('data-an-named-intervene');if(timeline?.stop&&seq===timeline.startSeq+1){timeline.stop();t.timeline=timeline;}}
   // The owning handler must have run by the driver's completed-input acknowledgement.
-  if(!edit){const i=log.slice(t.fired_from).findIndex(x=>x===control_id||x.startsWith(control_id+'#'));if(i>=0){t.handler_fired=true;t.handler_at=firedAt[t.fired_from+i]??null;}}
+  if(!field){const i=log.slice(t.fired_from).findIndex(x=>x===control_id||x.startsWith(control_id+'#'));if(i>=0){t.handler_fired=true;t.handler_at=firedAt[t.fired_from+i]??null;}}
   if(!t.dispatch_ok||t.input_at===null){t.stop();delete t.stop;t.status='executed-fail';t.reason=!t.dispatch_ok?'driver dispatch failed: '+t.dispatch_error:'no matching trusted input on the exact target';if(opts.expectFailure)return;globalThis.__anNamedStop=true;throw Error('named dispatch stopped the cell at '+record.id+' (seq '+seq+'): '+t.reason);}
  };
  const namedFinish=(record,visibleAt)=>{
   const t=record.trusted;if(!t||!t.stop)return;t.stop();delete t.stop;
-  const text=t.assertion_kind==='named-text',v=t.first_true_at??(text?null:visibleAt);
+  const text=t.assertion_kind==='named-text',select=t.assertion_kind==='named-select',v=t.first_true_at??(text||select?null:visibleAt);
   t.visible_at=v;t.input_to_visible_ms=v===null?null:v-t.input_at;t.request_to_visible_ms=v===null?null:v-t.request_at;
   record.input='trusted '+t.input_event;record.syntheticRequestToVisibleMs=record.feedbackMs;record.feedbackMs=t.input_to_visible_ms;
   delete t.unrelatedAt;delete t.input_ts;
@@ -513,8 +557,10 @@ try {
    (t.label_activation_at===undefined||Number.isFinite(t.label_activation_at)&&t.label_activation_at>=t.input_at&&t.label_activation_at<=t.handler_at);
   const textOK=!text||Number.isFinite(v)&&t.field_visible&&t.field_matches&&
    t.intervening_inputs===0&&Number.isFinite(t.edit_at)&&t.edit_at>=t.input_at&&t.edit_at<=t.handler_at;
-  const pass=t.predicate_error===null&&t.is_trusted&&t.target_match&&t.dispatch_ok&&!t.mixed_synthetic&&t.expected_at_input===false&&!t.true_before_input&&handlerOK&&textOK&&ms>=0&&ms<1100;
-  t.status=pass?'executed-pass':'executed-fail';t.reason=pass?'explicit local predicate true after matching trusted input and owning handler':t.predicate_error!==null?'predicate error: '+t.predicate_error:t.true_before_input||t.expected_at_input?'expected state true before the matching trusted input':!t.handler_fired?'owning tagged handler did not run by input acknowledgement':!textOK?'no exact, uninterrupted visible field edit':!handlerOK?'visible change before the owning handler ran':'input-to-visible not under 1100 ms';
+  const selectOK=!select||Number.isFinite(v)&&t.field_visible&&t.field_matches&&t.trusted_change&&
+   t.intervening_inputs===0&&Number.isFinite(t.change_at)&&t.change_at>=t.input_at&&t.change_at<=t.handler_at;
+  const pass=t.predicate_error===null&&t.is_trusted&&t.target_match&&t.dispatch_ok&&!t.mixed_synthetic&&t.expected_at_input===false&&!t.true_before_input&&handlerOK&&textOK&&selectOK&&ms>=0&&ms<1100;
+  t.status=pass?'executed-pass':'executed-fail';t.reason=pass?'explicit local predicate true after matching trusted input and owning handler':t.predicate_error!==null?'predicate error: '+t.predicate_error:t.true_before_input||t.expected_at_input?'expected state true before the matching trusted input':!t.handler_fired?'owning tagged handler did not run by input acknowledgement':!textOK?'no exact, uninterrupted visible field edit':!selectOK?'no exact, uninterrupted visible native selection':!handlerOK?'visible change before the owning handler ran':'input-to-visible not under 1100 ms';
  };
  // Self-tests in this real page, with real driver input: pass, untrusted-on-target, true before
  // input, wrong target, visible before handler, and (first vector) a retained dispatch error.
@@ -557,6 +603,36 @@ try {
     stale?.expected_at_input===true&&stale.true_before_input&&hiddenEdit?.field_visible===false&&
     [misdirected,forged,unhandled,stale,hiddenEdit].every(x=>x?.status==='executed-fail'&&x.cleanup_ok&&x.request_cleared),
     'named text self-tests must prove exact trusted entry and reject synthetic, wrong-target, unhandled, stale and hidden edits');
+   const choice=(id,handle)=>{
+    const el=document.createElement('select'),tag='agentnet:selftest#'+id;
+    el.setAttribute('data-an-control',tag);
+    for(const value of ['initial','first','target','last'])el.add(new Option(value,value));
+    box.appendChild(el);
+    if(handle)el.addEventListener('change',__anTrack(tag+'#onChange',handle));
+    return el;
+   };
+   const choose=(id,el,expected,opts={})=>run('select-'+id,el,expected,
+    {select:{el,value:'target'},expectFailure:true,...opts});
+   const selected=choice('select-pass',()=>{out.textContent='selected';});
+   const changed=await choose('pass',selected,()=>out.textContent==='selected');
+   const wrongSelect=choice('select-wrong',()=>{}),otherSelect=choice('select-wrong',()=>{out.textContent='other select';});
+   const wrongChoice=await choose('wrong',wrongSelect,()=>out.textContent==='other select',{retarget:otherSelect});
+   const fake=choice('select-synthetic',()=>{out.textContent='synthetic select';});
+   const forgedChoice=await choose('synthetic',fake,()=>out.textContent==='synthetic select',{syntheticSelect:()=>input(fake,'target')});
+   const staleSelect=choice('select-stale',()=>{});
+   const staleChoice=await choose('stale',staleSelect,()=>true);
+   const hiddenSelect=choice('select-hidden',()=>{hiddenSelect.hidden=true;});
+   const hiddenChoice=await choose('hidden',hiddenSelect,()=>hiddenSelect.value==='target');
+   const noChangeHandler=choice('select-no-handler');
+   const unhandledChoice=await choose('no-handler',noChangeHandler,()=>noChangeHandler.value==='target');
+   assert(changed?.status==='executed-pass'&&changed.trusted_change&&changed.selected_to==='target'&&
+    wrongChoice?.dispatch_ok&&wrongChoice.input_at===null&&otherSelect.value==='target'&&
+    forgedChoice?.mixed_synthetic&&forgedChoice.input_at===null&&fake.value==='target'&&
+    staleChoice?.expected_at_input&&staleChoice.true_before_input&&
+    hiddenChoice?.trusted_change&&!hiddenChoice.field_visible&&
+    unhandledChoice?.trusted_change&&unhandledChoice.field_visible&&!unhandledChoice.handler_fired&&
+    [wrongChoice,forgedChoice,staleChoice,hiddenChoice,unhandledChoice].every(x=>x?.status==='executed-fail'&&x.cleanup_ok&&x.request_cleared),
+    'named select self-tests require an exact trusted change and reject wrong, synthetic, stale, hidden and unhandled selections');
    // Transient local feedback that is gone before the driver's acknowledgement, through measure.
    const transient=mk('transient');transient.addEventListener('click',__anTrack('agentnet:selftest#transient#onClick',()=>{out.textContent='transient';setTimeout(()=>{out.textContent='';out.dataset.done='1';},0);}));
    await measure('selftest.transient',()=>transient.click(),()=>out.textContent==='transient','transient feedback before acknowledgement',()=>out.dataset.done==='1');{const a=reports.actions.pop();(reports.namedSelfTests||=[]).push({...a.trusted,measured_feedback_ms:a.feedbackMs,completed:a.stateVerified===true});}
@@ -696,9 +772,10 @@ try {
   record.feedbackProbeMs=0;record.feedbackProbeMaxMs=0;
   const probe=()=>{const start=performance.now();try{return expected();}finally{const elapsed=performance.now()-start;record.feedbackProbeMs+=elapsed;record.feedbackProbeMaxMs=Math.max(record.feedbackProbeMaxMs,elapsed);}};
   try{await namedDispatch(action,record,expected,opts);record.dispatchMs=performance.now()-record.start;queueMicrotask(()=>{record.microtaskMs=performance.now()-record.start;});
-   const trusted=record.trusted,needsObserved=trusted?.primitive||trusted?.assertion_kind==='named-text';
+   const trusted=record.trusted,needsObserved=trusted?.primitive||['named-text','named-select'].includes(trusted?.assertion_kind);
    await until(()=>trusted?.first_true_at!=null||(!needsObserved||trusted.input_at!=null&&performance.now()-trusted.input_at>=1000)&&(seenAt!==undefined||probe()),id+' visible feedback',3000+writeDelay*6);
    {const visibleAt=seenAt??performance.now();record.feedbackMs=visibleAt-record.start;namedFinish(record,visibleAt);}performance.mark('latency:'+id+':feedback');
+   if(trusted?.assertion_kind==='named-select'&&trusted.status!=='executed-pass')reports.feedbackFailures.push(id+': '+trusted.reason);
    await until(complete,id+' completed visible state',3000+writeDelay*6);record.visibleMs=performance.now()-record.start;await frame();await frame();assert(complete(),id+' state lost before paint opportunity');record.paintMs=performance.now()-record.start;
    if(reports.hostCalls)record.hostResults=reports.hostCalls.slice(record.hostStart).map(c=>({...c,startMs:c.start-record.start,resultMs:c.result===undefined?null:c.result-record.start}));
    record.api=reports.apiCalls.slice(record.apiStart).map(c=>({path:c.path,method:c.method,startMs:c.start-record.start,resultMs:c.result===undefined?null:c.result-record.start,ok:c.ok??null}));
@@ -711,8 +788,10 @@ try {
    record.stateVerified=true;record.feedbackBoundPassed=Number.isFinite(record.feedbackMs)&&record.feedbackMs<1100;record.ok=record.feedbackBoundPassed;if(!record.feedbackBoundPassed)reports.feedbackFailures.push(id+' local feedback exceeds owner’s under-1100-ms bound');census();
   }finally{running=false;mutations.disconnect();if(record.trusted?.stop){record.trusted.stop();delete record.trusted.stop;}if(menuDiagnostic){clearInterval(menuTimer);sampleMenu();record.frameMaxMs=Math.max(0,...gaps);const sorted=[...gaps].sort((a,b)=>a-b);record.frameP95Ms=sorted[Math.min(sorted.length-1,Math.floor(sorted.length*.95))]||0;record.rafCount=rafCount;reports.firstMenuVisibility={samples:menuSamples,finalTimeline:document.timeline?.currentTime??null,rafCount,visibility:document.visibilityState};}if(menuObserver){rememberFrames(menuObserver.takeRecords());menuObserver.disconnect();}if(record.feedbackMs>=200||record.visibleMs>=500)record.longAnimationFrames=menuFrames;if(id==='message.menu-open-0'){reports.firstMenuPerformance={longAnimationFrameSupported:!!menuObserver,inputStart:record.start,frames:menuFrames,chunkResources:performance.getEntriesByType('resource').filter(r=>r.name.includes('/m/chunks/')).slice(-12).map(r=>({path:new URL(r.name).pathname,start:r.startTime,duration:r.duration,bytes:r.decodedBodySize}))};}delete record.apiStart;delete record.hostStart;reports.actions.push(record);}
  };
- const measureText=(id,el,value,expected=()=>el.value===value,description='exact edited field value visible',complete=expected)=>
-  measure(id,()=>input(el,value),expected,description,complete,{text:{el,value}});
+ const measureText=(id,el,value,expected=()=>el.value===value,description,complete=expected)=>{
+  const select=el instanceof HTMLSelectElement;
+  return measure(id,()=>input(el,value),expected,description||(select?'exact selected option visible':'exact edited field value visible'),complete,{[select?'select':'text']:{el,value}});
+ };
  // Each vector uses this same page and driver. Exercise every driver self-test
  // once per page, before the first action. All product vectors still run.
  if(named&&!p1)await namedSelfTests();
@@ -1521,6 +1600,9 @@ try {
    await fill('teams.create-name',fields()[0],'Fixture new list');
    await tap('teams.create',control('Create list'),()=>onScreen(active('section[aria-label="Pending people list"]'))||!!sheet('Fixture new list'),'named pending list appears before its background creation completes',()=>!!sheet('Fixture new list'));
    const nativeChoices=label=>[...d().querySelector('select[aria-label="'+label+'"]').options].map(o=>[o.value,o.label]);
+   const choosePerson=(id,el,value)=>fill(id,el,value,
+    ()=>el.value===value&&control('Add person',d())?.disabled===(value===''),
+    value?'exact person selected and Add person enabled':'person prompt restored and Add person disabled');
    // Independent expected original order from the invented seed, before the
    // current bounded picker is read. Includes prompts and all eligible rows.
    const reference={people:[['','Choose a person'],[peer.person,peer.label],...peers.map(p=>[p.person,p.label])],devices:[['','This device'],...(me.devices||[]).filter(d=>d.address!==overview.me.address).map(d=>[d.address,me.label+' · '+(d.name||d.address)]),...(peer.devices||[]).map(d=>[d.address,peer.label+' · '+(d.name||d.address)]),...peers.map(p=>[p.address,p.label+' · Laptop'])]};
@@ -1538,7 +1620,8 @@ try {
      await fill('teams.proof-tail-label-'+noun,search,peers.at(-1).label,()=>search.value===peers.at(-1).label&&select().options.length===2&&select().options[1].value===tail,'same tail person found by full label');
      await fill('teams.proof-tail-address-'+noun,search,peers.at(-1).address,()=>search.value===peers.at(-1).address&&select().options.length===2&&select().options[1].value===tail,'same tail person found by device address');
     }
-    await fill('teams.proof-tail-select-'+noun,select(),tail);
+    const choose=noun==='people'?choosePerson:fill;
+    await choose('teams.proof-tail-select-'+noun,select(),tail);
     await fill('teams.proof-keep-selected-'+noun,search,'no matching fixture identity',()=>search.value==='no matching fixture identity'&&select().value===tail&&select().options.length===2,'selected exact identity survives a different query');
     assert(select().selectedOptions[0].value===tail,'query changed selected exact identity');
 
@@ -1552,7 +1635,7 @@ try {
     }
     const actual=nativeChoices(label);assert(JSON.stringify(actual)===JSON.stringify(expected),'complete original '+noun+' choices/order/labels changed');
     reports.rosterProof[noun]={tail,selected:select().value,pages,totalOptions:actual.length,exactOriginalChoices:true,sameSearchToggle:control('Search all '+noun,d())===searchToggle};
-    await fill('teams.roster-reset-'+noun,select(),'');
+    await choose('teams.roster-reset-'+noun,select(),'');
    };
    await testRoster('Person','people',peers.at(-1).person,reference.people);
    await testRoster('Agent’s device','devices',peers.at(-1).address,reference.devices);
@@ -1575,7 +1658,7 @@ try {
    const disabledObserver=new MutationObserver(()=>{if(activePendingField.disabled){reports.rosterProof.pendingControls=[...activePendingField.querySelectorAll('input,select,button')].map(e=>({tag:e.tagName,label:e.getAttribute('aria-label')||e.textContent.slice(0,60),disabled:e.matches(':disabled')}));reports.rosterProof.pendingAllDisabled=reports.rosterProof.pendingControls.every(e=>e.disabled);}});
    disabledObserver.observe(activePendingField,{attributes:true,attributeFilter:['disabled']});
 
-   const person=d().querySelector('select[aria-label="Person"]');await fill('teams.add-person-choice',person,peer.person);
+   const person=d().querySelector('select[aria-label="Person"]');await choosePerson('teams.add-person-choice',person,peer.person);
    await tap('teams.add-person',control('Add person',d()),()=>!!d()?.querySelector('section[aria-label^="Pending change to "]')||teams.teams[1].members.includes(peer.person),'selected person appears pending before the list write',()=>teams.teams[1].members.includes(peer.person)&&d().textContent.includes('Vitalii'));
    assert(reports.rosterProof.pendingAllDisabled,'new search/select/more controls not disabled with pending API');disabledObserver.disconnect();
    await tap('teams.proof-close-pending-search',control('Close people search',d()),()=>!d().querySelector('input[type="search"]')&&shadow.activeElement===control('Search all people',d()),'search closed after pending result to exact focused opener');
@@ -1583,7 +1666,7 @@ try {
    // Closing then returns to the unchanged, useful native chooser.
    const membersBeforeShrink=[...editedTeam.members],shrinkPerson=peers[0].person,writesBeforeShrink=reports.apiCalls.filter(c=>c.method==='write').length;
    await tap('teams.shrink-search-open',control('Search all people',d()),()=>!!d().querySelector('input[type="search"]'),'search open before invented incoming roster shrinks');
-   const shrinkSelect=d().querySelector('select[aria-label="Person"]');await fill('teams.shrink-selection',shrinkSelect,shrinkPerson);
+   const shrinkSelect=d().querySelector('select[aria-label="Person"]');await choosePerson('teams.shrink-selection',shrinkSelect,shrinkPerson);
    editedTeam.members=[...membersBeforeShrink,...peers.slice(39).map(p=>p.person)];emit();
    await until(()=>shrinkSelect.options.length===40&&!control(/^Show more people/,d())&&!!control('Close people search',d()),'incoming host roster leaves39 exact candidates while search stays open');
    assert(shrinkSelect.value===shrinkPerson,'incoming roster changed the still-eligible exact selection');
@@ -1592,12 +1675,15 @@ try {
    reports.rosterShrink={candidateCount:39,nativeOptions:40,nativeChooserPreserved:true,focused:true,visible:onScreen(shrinkSelect),rect:shrinkSelect.getBoundingClientRect().toJSON(),toggleAbsent:true,selected:shrinkSelect.value,hostUpdateInvented:true};
    editedTeam.members=membersBeforeShrink;emit();await until(()=>!!control('Search all people',d()),'original host roster restored');
    assert(JSON.stringify(editedTeam.members)===JSON.stringify(membersBeforeShrink)&&shrinkSelect.value===shrinkPerson&&reports.apiCalls.filter(c=>c.method==='write').length===writesBeforeShrink,'shrink proof changed original members/selection or issued a write');
-   await fill('teams.shrink-selection-reset',shrinkSelect,'');
+   await choosePerson('teams.shrink-selection-reset',shrinkSelect,'');
    await tap('teams.manager-review',control('Make manager',member()),()=>!!control('Confirm change'),'exact person manager-role confirmation');
    await tap('teams.manager-add',control('Confirm change'),()=>!!d()?.querySelector('section[aria-label^="Pending change to "]')||teams.teams[1].managers.includes(peer.person),'requested manager role appears pending',()=>teams.teams[1].managers.includes(peer.person)&&member().textContent.includes('Manager'));await retire();
    await tap('teams.manager-remove-review',control('Take manager role',member()),()=>!!control('Confirm change'),'exact manager removal confirmation');
    await tap('teams.manager-remove',control('Confirm change'),()=>!!d()?.querySelector('section[aria-label^="Pending change to "]')||!teams.teams[1].managers.includes(peer.person),'manager removal appears pending',()=>!teams.teams[1].managers.includes(peer.person)&&!!control('Make manager',member()));await retire();
-   await until(()=>!d().querySelector('select[aria-label="Agent"]').disabled,'current agent catalog for list');await fill('teams.agent-choice',d().querySelector('select[aria-label="Agent"]'),catalog.agents[0].record.id);
+   const agentSelect=d().querySelector('select[aria-label="Agent"]'),agentID=catalog.agents[0].record.id;
+   await until(()=>!agentSelect.disabled,'current agent catalog for list');
+   await fill('teams.agent-choice',agentSelect,agentID,
+    ()=>agentSelect.value===agentID&&control('Add agent',d())?.disabled===false,'exact agent selected and Add agent enabled');
    await tap('teams.agent-add',control('Add agent',d()),()=>!!d()?.querySelector('section[aria-label^="Pending change to "]')||teams.teams[1].agents.length===1,'exact agent appears pending without granting execution',()=>teams.teams[1].agents.length===1&&d().textContent.includes('Fixture Codex'));
    }
    if(teamsPart!=='list'){
@@ -1920,7 +2006,10 @@ try {
    await tap('notifications.disable',toggle(),()=>toggle()?.getAttribute('aria-disabled')==='true'||toggle()?.getAttribute('aria-checked')==='false','notification preference saving or off feedback',()=>overview.notify.enabled===false&&toggle()?.getAttribute('aria-checked')==='false');
    notificationFailure=true;await tap('notifications.enable-error',toggle(),brief(()=>toggle()?.getAttribute('aria-disabled')==='true'),'accurate pending before preference failure',()=>visibleText('Synthetic notification preference unavailable')&&toggle()?.getAttribute('aria-checked')==='false');notificationFailure=false;
    await tap('notifications.enable-retry',toggle(),()=>toggle()?.getAttribute('aria-disabled')==='true'||toggle()?.getAttribute('aria-checked')==='true','notification preference saving or on feedback',()=>overview.notify.enabled===true&&toggle()?.getAttribute('aria-checked')==='true');
-   const preview=active('#notification-preview');for(const value of ['hidden','sender','full',''])await fill('notifications.preview-'+(value||'default'),preview,value,()=>preview.value===value&&overview.notify.preview===value,'preview choice saved without enabling or requesting native permission');
+   const preview=active('#notification-preview');
+   for(const value of ['hidden','sender','full',''])await fill('notifications.preview-'+(value||'default'),preview,value,
+    ()=>preview.value===value,'exact preview choice visible without requesting native permission',
+    ()=>preview.value===value&&overview.notify.preview===value&&!preview.disabled);
 
   }
  }
