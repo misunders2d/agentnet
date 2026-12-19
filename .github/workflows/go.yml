@@ -17,6 +17,11 @@ on:
         description: "Repeat a focused native selection while investigating an intermittent failure"
         type: string
         default: '1'
+      reconnect_rows:
+        description: 'History rows for a focused TestReconnectBacklogKeepsLiveMessagesForeground run'
+        type: choice
+        options: ['600', '6000']
+        default: '600'
       race_shards:
         description: 'Run only these race shards (JSON array, e.g. ["client-0","client-6"]); empty uses the full workflow'
         type: string
@@ -146,6 +151,7 @@ jobs:
           AGENTNET_TEST_PACKAGES: ${{ inputs.test_packages || './...' }}
           AGENTNET_TEST_RUN: ${{ inputs.test_run || '.' }}
           AGENTNET_TEST_COUNT: ${{ inputs.test_count || '1' }}
+          RECONNECT_ROWS: ${{ inputs.reconnect_rows }}
           AGENTNET_FULL_NATIVE: ${{ !inputs.test_packages && !inputs.test_run }}
           AGENTNET_REQUIRE_COMPAT: ${{ startsWith(matrix.os, 'ubuntu') && '1' || '' }}
           AGENTNET_COMPAT_CACHE: ${{ runner.temp }}/agentnet-compat
@@ -171,7 +177,13 @@ jobs:
             client=$!
           fi
           status=0
-          go test -count="$AGENTNET_TEST_COUNT" -timeout 1800s -run "$AGENTNET_TEST_RUN" "${packages[@]}" || status=$?
+          # Keep the duration for every repeat, including successful ones.
+          detail=()
+          if [[ "$AGENTNET_TEST_RUN" == '^TestReconnectBacklogKeepsLiveMessagesForeground$' ]]; then
+            detail=(-v)
+            [[ "$RECONNECT_ROWS" != 6000 ]] || export AGENTNET_RECONNECT_ROWS=6000
+          fi
+          go test "${detail[@]}" -count="$AGENTNET_TEST_COUNT" -timeout 1800s -run "$AGENTNET_TEST_RUN" "${packages[@]}" || status=$?
           if [[ "$narrowed" == true ]]; then
             wait "$client" || status=$?
             cat "$client_log"

@@ -121,6 +121,13 @@ and fix reproducible failures. Every required test still gates publication.
   Add a focused regression for every bug. Tests that need a real model or
   infrastructure are opt-in (`AGENTNET_LIVE=claude`, `scripts/hub-container-test.sh`).
 
+For a focused native reconnect measurement, set `test_packages` to
+`./internal/client` and `test_run` to
+`^TestReconnectBacklogKeepsLiveMessagesForeground$` in the Go workflow.
+This exact selection prints every repeat's measurements. The default
+is 600 rows. For 10× history select `reconnect_rows=6000`. Both use
+the same workload, durability and 1,100 ms live-delivery bound.
+
 ## Work done once per run
 
 - `TestUIResponsivenessRendered` runs its held-write pass (every write held
