@@ -122,7 +122,7 @@ func (a *Agent) historySourceRowsMode(q dbq, own bool, filter, order string, lim
 		    FROM inbox WHERE conv IS NOT NULL AND local = 0 AND coalesce(sub, '') NOT IN ('root-sync', 'history', 'clear', 'group-proof', 'group-context', 'group-invite', 'group-consent', 'group-withdrawal')
 		     AND ` + inVisible
 	visibleOut := `
-		    FROM outbox o WHERE o.conv IS NOT NULL AND coalesce(o.sub, '') NOT IN ('root-sync', 'history', 'file', 'clear', 'group-proof', 'group-context', 'group-invite', 'group-consent', 'group-withdrawal')
+		    FROM outbox o WHERE o.conv IS NOT NULL AND ` + historySourceOutboxSub + `
 		     AND o.rowid = (SELECT min(rowid) FROM outbox f WHERE f.conv = o.conv AND f.lid = o.lid) AND ` + outVisible
 	listed := ` WHERE +conv IN (SELECT id FROM conversations UNION SELECT conv FROM group_context UNION SELECT conv FROM group_proof_roots)`
 	// Each side takes its own first page in the requested order before the
@@ -240,6 +240,14 @@ var betweenHistoryPickAndRead = func() {}
 // from the table row behind its inline envelope (owner's store: the busiest
 // chat's page 40 MB -> 8 MB, an older-history page 75 MB -> 17 MB).
 const historySourceSchema = `CREATE INDEX outbox_history_source ON outbox(conv, created_ms, sub, lid, pid, id, topic, topic_event);`
+
+// Keep this predicate fixed: the appended migration and source picker share it
+// so SQLite can use the covering index without indexing replication carriers.
+const historySourceOutboxSub = "coalesce(sub, '') NOT IN ('root-sync', 'history', 'file', 'clear', 'group-proof', 'group-context', 'group-invite', 'group-consent', 'group-withdrawal')"
+
+const sparseHistorySourceSchema = `DROP INDEX outbox_history_source;
+CREATE INDEX outbox_history_source ON outbox(conv, created_ms, sub, lid, pid, id, topic, topic_event)
+WHERE ` + historySourceOutboxSub + `;`
 
 // The received side of a history page walks one of these to its limit: by
 // conversation and time (newest page per chat, older pages forward), or by
