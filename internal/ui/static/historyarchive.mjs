@@ -365,28 +365,41 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
   // of unknown size, counts as full. Live messages never hide recent history.
   // Telegram getHistory loads older text only when the view asks
   // for it (td MessagesManager get_history_impl).
-  // shown: each chat's finished pages as [last, rows], kept current through
-  // the pass (one read of the catalog per pass, not per page).
   const windowRows=()=>e.historyPageEntries>0&&e.historyPageEntries<wire.HistoryPageEntries?e.historyPageEntries:wire.HistoryPageEntries;
   function pageWanted(job,shown){
     if(!job.conv)return true;
     if((e.deletedAt?.get(job.conv)||0)>=job.last)return false;
     if(job.requested&&job.error)return false; // the reader's retry clears the error (Go RequestOlderHistory)
     if(job.requested||job.index>0)return true; // ciphertext kept here by an earlier build alone is not a start
-    let rows=0;for(const [last,n] of shown.get(job.conv)||[])if(last>=job.last)rows+=n;
-    return rows<windowRows();
+    return (shown.get(job.conv)?.fullAt||0)<job.last;
   }
-  const ended=(shown,j)=>{if(j?.conv&&(j.state==='done'||j.state==='gone')){const list=shown.get(j.conv)||[];if(!list.some(x=>x[2]===j.id))list.push([j.last,j.state==='gone'||!(j.index>0)?windowRows():j.index,j.id]);shown.set(j.conv,list);}};
+  // Keep only the newest finished pages needed to fill a chat's window.
+  // A page at the cutoff sees the full window too, including same-second ties.
+  function ended(shown,j,limit){
+    if(!j?.conv||(j.state!=='done'&&j.state!=='gone'))return;
+    let recent=shown.get(j.conv);
+    if(!recent)shown.set(j.conv,recent={pages:[],fullAt:0});
+    if(recent.fullAt>=j.last)return;
+    recent.pages.push([j.last,j.state==='gone'||!(j.index>0)?limit:j.index]);
+    recent.pages.sort((a,b)=>b[0]-a[0]);
+    let rows=0;
+    const full=recent.pages.findIndex(([,n])=>(rows+=n)>=limit);
+    if(full<0)return;
+    recent.fullAt=recent.pages[full][0];
+    recent.pages.length=full+1;
+  }
   // Go dropKeptPages: page ciphertext an earlier build kept here ahead of a
   // request that will never be imported (its chat was deleted past it, or
   // the page ended unavailable) is removed. A page deleted past here is
   // released on the Hub once (Go historyPageKeepSchema). A waiting page an
   // earlier build catalogued with a plain ack is acknowledged once more with
   // keep (Go historyPageKeepSchema's last step); nothing is fetched.
-  async function dropKept(){
-    for(const job of await e.store.prefix('kv',incoming)){
+  async function dropKept(jobs){
+    let mightHaveChanged=false;
+    for(const job of jobs){
       if(!job.conv||job.state==='done')continue;
       if(!job.keep&&!job.released&&job.state!=='gone'&&(e.deletedAt?.get(job.conv)||0)<job.last){
+        mightHaveChanged=true;
         try{await e.store.write([{s:'kv',k:incoming+job.id,v:{...job,keep:true}},{s:'receipts',k:job.id,v:{id:job.id,state:'delivered',attachments:'keep'}}],[{s:'kv',k:incoming+job.id,v:job}]);e.flushReceipts().catch(()=>{});}
         catch(error){if(!(error instanceof StoreConflict))throw error;}
         continue;
@@ -394,24 +407,30 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
       const release=!job.released&&job.state!=='gone'&&(e.deletedAt?.get(job.conv)||0)>=job.last;
       if(!release&&!job.retained)continue;
       if(!release&&job.state!=='gone'&&(e.deletedAt?.get(job.conv)||0)<job.last)continue;
+      mightHaveChanged=true;
       try{
         await e.store.write([{s:'kv',k:incoming+job.id,v:{...job,retained:false,...(release?{released:true}:{})}},{s:'files',k:'archive/'+job.id,v:undefined},...(release?[releaseOp(job)]:[])],[{s:'kv',k:incoming+job.id,v:job}]);
         if(release)e.flushReceipts().catch(()=>{});
       }
       catch(error){if(!(error instanceof StoreConflict))throw error;}
     }
+    return mightHaveChanged;
   }
   async function importPass(){
     await sweepVersion1();
-    await dropKept();
-    const all=(await e.store.prefix('kv',incoming)).sort((a,b)=>(a.order??0)-(b.order??0)||a.id.localeCompare(b.id));
-    const shown=new Map();for(const j of all)ended(shown,j);
+    let all=await e.store.prefix('kv',incoming);
+    if(await dropKept(all))all=await e.store.prefix('kv',incoming);
+    const shown=new Map(),limit=windowRows(),waiting=[];
+    for(const j of all){
+      if(j.state==='done'||j.state==='gone')ended(shown,j,limit);
+      else waiting.push(j);
+    }
     // A chat with nothing imported yet goes before another chat's top-up.
     const rank=j=>j.conv&&j.requested?0:!j.conv&&j.retained||j.index>0?1:!j.conv?2:shown.has(j.conv)?4:3;
-    all.sort((a,b)=>rank(a)-rank(b)||(a.conv&&b.conv?(b.last-a.last):0));
-    for(let job of all){
+    waiting.sort((a,b)=>(a.order??0)-(b.order??0)||a.id.localeCompare(b.id));
+    waiting.sort((a,b)=>rank(a)-rank(b)||(a.conv&&b.conv?b.last-a.last:0));
+    for(let job of waiting){
       if(e.closing)return;
-      if(job.state==='done'||job.state==='gone')continue;
       if(!pageWanted(job,shown))continue;
       const startIndex=job.index;
       let published=startIndex,publishedAt=0;
@@ -491,7 +510,7 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
           if(gone||current.requested)e.changed(true,current.conv);
         }
       }finally{
-        if(job?.conv)ended(shown,await e.store.get('kv',incoming+job.id));
+        if(job?.conv)ended(shown,await e.store.get('kv',incoming+job.id),limit);
         if(job?.index>published)e.changed(true);
         if(job?.index>startIndex&&!e.closing)e.retryHeld().catch(()=>{});
       }

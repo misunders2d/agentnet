@@ -144,6 +144,8 @@ const archivePendingRange=(to,fp)=>IDBKeyRange.bound([to,fp],[to,fp,[]]);
 const archiveIndexed=(row,key)=>{const value={...row};if(value.state==="archive_staged"&&!value.archive_chunk&&value.to&&value.recipient_fp)value.archive_pending=[value.to,value.recipient_fp,value.send_order??value.at??0,key];else delete value.archive_pending;return value;};
 const archivePendingOf=(r,to,fp)=>r.archive_pending?.[0]===to&&r.archive_pending?.[1]===fp;
 const archivePendingOrder=(a,b)=>a.archive_pending[2]-b.archive_pending[2]||(a.archive_pending[3]<b.archive_pending[3]?-1:a.archive_pending[3]>b.archive_pending[3]?1:0);
+const incomingArchivePrefix="history-archive/in/";
+const olderPageStates=["pending","importing","gone"];
 // Receipt states are monotonic: a stale refresh or late POST response never
 // regresses delivered/expired/not_delivered (or quarantined to custody).
 const outStateProtected=(cur,next)=>["delivered","expired","not_delivered"].includes(cur)||cur==="quarantined"&&next!=="delivered"||cur==="custody"&&!["custody","delivered","quarantined","expired"].includes(next);
@@ -164,7 +166,7 @@ const controlRef=row=>row?.control&&typeof row.ref?.id==="string"&&typeof row.re
 export async function openIDB(name = "agentnet") {
   let onBlocked, refused = false;
   const blocked = new Promise((_, rej) => { onBlocked = () => { refused = true; rej(new Error("storage is blocked by another tab")); }; });
-  const opening = openDB(name, 14, { // 14: pending receive signed send order; 13: pending receive arrival order; 12: controls by exact target; 11: unpacked archive children by destination; 10: exact transfer originals and source metadata; 9: direct-thread peer projection; 5: continuous direct-thread source journal; 6: rows by conversation; 7: pending outbox state indexes; 8: unstarted inbox state and active report status indexes
+  const opening = openDB(name, 15, { // 15: older history by chat and state; 14: pending receive signed send order; 13: pending receive arrival order; 12: controls by exact target; 11: unpacked archive children by destination; 10: exact transfer originals and source metadata; 9: direct-thread peer projection; 5: continuous direct-thread source journal; 6: rows by conversation; 7: pending outbox state indexes; 8: unstarted inbox state and active report status indexes
     async upgrade(d,oldVersion,newVersion,tx) {
       for (const s of stores) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s);
       if(oldVersion<4) {
@@ -191,6 +193,7 @@ export async function openIDB(name = "agentnet") {
       // Kept ciphertext is retried newest sent first (MEL-942): the relay now
       // delivers a reconnect backlog newest first, so local arrival inverts it.
       if(oldVersion<14){const kv=tx.objectStore("kv");kv.createIndex("receive_sent",["address","fingerprint","ts","at"]);for(let c=await kv.openCursor(IDBKeyRange.bound(receivePendingPrefix,receivePendingPrefix+"\uffff"));c;c=await c.continue())if(c.value&&typeof c.value==="object"&&!Number.isFinite(c.value.ts))await c.update({...c.value,ts:pendingSent(c.value.envelope)});}
+      if(oldVersion<15)tx.objectStore("kv").createIndex("older_history",["conv","state","last"]);
 
     },
     blocked: onBlocked,
@@ -224,6 +227,17 @@ export async function openIDB(name = "agentnet") {
     },
     // prefix returns the values whose keys start with p, in key order.
     prefix: (s, p) => db.getAll(s, IDBKeyRange.bound(p, p + "\uffff")),
+    async olderPageJobs(conv,cut){
+      const tx=db.transaction("kv"),index=tx.store.index("older_history");
+      const groups=await Promise.all(olderPageStates.map(async state=>{
+        const range=IDBKeyRange.bound([conv,state,cut],[conv,state,Infinity],true);
+        const [keys,jobs]=await Promise.all([index.getAllKeys(range),index.getAll(range)]);
+        // Other KV values may have the same fields.
+        return jobs.filter((_,i)=>typeof keys[i]==="string"&&keys[i].startsWith(incomingArchivePrefix));
+      }));
+      await tx.done;
+      return groups.flat();
+    },
     async outboxStates(states,to="") {
       const tx=db.transaction("outbox"),rows=[];
       for(const state of states)rows.push(...await tx.store.index(to?"recipient_state":"state").getAll(to?[to,state]:state));
@@ -333,6 +347,7 @@ export function memoryStore() {
     recentReceives: async (address,fp,skip=new Set()) => [...data.kv].filter(([k,v])=>k.startsWith(receivePendingPrefix)&&!skip.has(k)&&v.address===address&&v.fingerprint===fp&&Number.isFinite(v.ts)&&Number.isFinite(v.at))
       .sort(([ak,a],[bk,b])=>b.ts-a.ts||b.at-a.at||bk.localeCompare(ak)).slice(0,receivePrioritySize).map(([k])=>k),
     prefix: async (s, p) => [...data[s].keys()].filter((x) => x.startsWith(p)).sort().map((x) => structuredClone(data[s].get(x))),
+    olderPageJobs: async (conv,cut) => [...data.kv].filter(([key,j])=>key.startsWith(incomingArchivePrefix)&&j.conv===conv&&j.last>cut&&olderPageStates.includes(j.state)).map(([,j])=>structuredClone(j)),
     outboxStates:async(states,to="")=>[...data.outbox.values()].filter(r=>states.includes(r.state)&&(!to||r.to===to)).map(r=>structuredClone(r)),
     inboxStates:async states=>[...data.inbox.values()].filter(r=>states.includes(r.state)).map(r=>structuredClone(r)),
     archivePending:async(to,fp,n)=>[...data.outbox.values()].filter(r=>archivePendingOf(r,to,fp)).sort(archivePendingOrder).slice(0,n).map(r=>structuredClone(r)),
@@ -2184,8 +2199,10 @@ export class Engine {
   // request for the next older one. A page wholly before the chat's deletion
   // is not offered.
   async olderPages(conv){
-    const cut=this.deletedAt?.get(conv)||0,jobs=(await this.store.prefix("kv","history-archive/in/")).filter(j=>j.conv===conv);
-    return {pending:jobs.filter(j=>j.state!=="done"&&j.state!=="gone"&&j.last>cut),gone:jobs.some(j=>j.state==="gone"&&j.last>cut)};
+    const cut=this.deletedAt?.get(conv)||0,jobs=await this.store.olderPageJobs(conv,cut);
+    const pending=[];let gone=false;
+    for(const j of jobs)if(j.state==="gone")gone=true;else pending.push(j);
+    return {pending,gone};
   }
   async olderHistoryField(conv){
     const {pending,gone}=await this.olderPages(conv);
@@ -2195,10 +2212,18 @@ export class Engine {
   async requestOlderHistory(conv){
     if(typeof conv!=="string"||!conv)throw Error("Older history needs a chat id.");
     if(!await this.groupRecord(conv))conv=(await this.continuityDMs(conv))[0]?.id||conv; // the id dm() shows
-    const {pending}=await this.olderPages(conv),retry=pending.find(j=>j.requested&&j.error);
-    const job=retry||(pending.some(j=>j.requested)?null:pending.sort((a,b)=>b.last-a.last)[0]);
+    const {pending}=await this.olderPages(conv);
+    let requested=false,retry=null,newest=null;
+    for(const j of pending){
+      if(j.requested){
+        requested=true;
+        if(j.error&&(!retry||j.id<retry.id))retry=j;
+      }
+      if(!newest||j.last>newest.last||j.last===newest.last&&j.id<newest.id)newest=j;
+    }
+    const job=retry||(requested?null:newest);
     if(job){
-      const key="history-archive/in/"+job.id;
+      const key=incomingArchivePrefix+job.id;
       try{
         await this.store.write([{s:"kv",k:key,v:{...job,requested:true,error:""}}],[{s:"kv",k:key,v:job}]);
         this.changed(false,conv);

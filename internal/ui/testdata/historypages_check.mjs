@@ -204,6 +204,53 @@ for(const [conv,ranges] of [['chat-window',[[4,5],[3,4],[2,3],[1,2]]],['chat-sec
  check(fetched.length===before+4&&(await job(pages[3].id)).state==='done',conv+': one request fetches the next older page');
 }
 phone.historyPageEntries=3;
+
+// Add the index to a v14 catalog and check both the hot read and a warm pass.
+async function checkLargeCatalog(){
+ const name='archive-catalog-'+wire.newID(),prefix='history-archive/in/';
+ const waiting={id:'waiting',conv:'selected',last:5,index:0,state:'pending',keep:true,requested:true,error:'import_pending'};
+ const old=await new Promise((resolve,reject)=>{
+  const req=indexedDB.open(name,14);
+  req.onupgradeneeded=()=>{
+   const kv=req.result.createObjectStore('kv');
+   for(let i=0;i<1024;i++){
+    const done='done-'+i,older='older-'+i;
+    kv.put({id:done,conv:'busy',last:1025+i,index:200,state:'done'},prefix+done);
+    kv.put({id:older,conv:'busy',last:i+1,index:0,state:'pending',keep:true},prefix+older);
+   }
+   kv.put(waiting,prefix+waiting.id);
+   kv.put({id:'gone',conv:'selected',last:4,state:'gone'},prefix+'gone');
+   kv.put({id:'other-kv',conv:'selected',last:6,state:'pending'},'unrelated-record');
+  };
+  req.onerror=()=>reject(req.error);
+  req.onsuccess=()=>resolve(req.result);
+ });
+ // While an old tab is open the new tab gets a clear refusal. Its retry must keep the rows.
+ try{
+  const blocked=await openIDB(name).then(db=>{db.close();return '';},err=>err.message);
+  check(blocked==='storage is blocked by another tab','an open old tab reports the blocked upgrade');
+ }finally{old.close();}
+ const store=await openIDB(name),catalog=new Engine({store});
+ const second=await openIDB(name);
+ try{
+  let scans=0,attempts=0;
+  const readPrefix=store.prefix;
+  store.prefix=(s,key)=>{if(s==='kv'&&key===prefix)scans++;return readPrefix(s,key);};
+  catalog.archiveSwept=true;
+  catalog.readSyncAuthority=async()=>{attempts++;throw Error('unexpected archive import');};
+  check((await catalog.olderHistoryField('selected')).history_older==='failed'&&scans===0,'index finds a v14 failed request without reading the full catalog');
+  const passes=await catalog.archives().wake();
+  check(passes.every(result=>result.status==='fulfilled')&&scans===1&&attempts===0,'a warm pass reads the catalog once and skips older pages behind a full recent window');
+  await second.write([{s:'kv',k:prefix+waiting.id,v:{...waiting,state:'done'}}]);
+  check((await catalog.olderHistoryField('selected')).history_older==='unavailable','index sees committed state from another connection and ignores unrelated KV records');
+  catalog.deletedAt=new Map([['selected',4]]);
+  check(!(await catalog.olderHistoryField('selected')).history_older&&scans===1,'indexed views exclude pages at the deletion cutoff');
+ }finally{
+  second.close();
+  store.close();
+ }
+}
+
 if(browser){
  const conv='chat-retry', recent=await descriptor(conv,2,2), older=await descriptor(conv,1,1);
  const dm=await phone.api('/api/dm/new',{address:peer.address});
@@ -246,6 +293,7 @@ if(browser){
  const finished=await job(older.id),released=acked(older.id,'release');
  check(fetched.length===before+2&&finished.state==='done'&&released,`retry fetches the same retained page and releases it after import (${fetched.length-before} fetches, ${finished.state}, release=${released})`);
  unlisten();
+ await checkLargeCatalog();
  for(const e of engines){await settle(e);await e.close();e.store.close();}
  window.earlierHistoryFeedbackResult={ok:true,checks,loadingMs,navigateMs,queuedMs,failureMs};
 }

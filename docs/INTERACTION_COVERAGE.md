@@ -20,6 +20,27 @@ Times above are Chromium input to visible DOM in a held-host fixture at
 These tests also exercised refusals, stale reads and repeated input.
 They do not measure real relay confirmation or physical device rendering.
 
+### Browser reconnect and paging
+
+The newest-first and on-demand history flows below also apply to the
+browser. While the receiver is catching up, publish committed changes in
+short slices. A chat reads its pending or unavailable pages from a
+conversation and state index in IndexedDB v15. Each archive pass keeps
+only enough completed pages per chat to cover the recent window.
+For 10,000 completed and 10,000 waiting synthetic pages, three warm
+Chromium passes fell from 1,000–1,193 to 225–283 ms. An unrelated chat's
+lookup fell from 186–226 to 1–7 ms.
+
+In Chromium with real IndexedDB, `TestBrowserCatchupFeedbackRealIndexedDB`
+showed the committed turn after 240 ms during a 42-turn backlog (previously
+1,797 ms). In `TestBrowserEarlierHistoryRetryFeedbackRealIndexedDB` a held
+fetch returned loading in 5 ms, another chat opened in 6 ms, a send queued
+in 13 ms and a failed fetch was reported in 4 ms. The retry imported the
+same retained page and released it after commit. An old connection blocked
+the upgrade explicitly. After it closed, retry preserved the catalog.
+The test covers another connection's updates, deletion boundaries and a
+single warm catalog scan. These are local test measurements.
+
 ## MEL-646 older messages from the server, MEL-942 reconnect, December 18, 2026
 
 Counterpart: Telegram loads a chat's newest messages first and asks the
