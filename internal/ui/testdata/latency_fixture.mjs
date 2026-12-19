@@ -323,6 +323,32 @@ try {
   'agentnet:internal/ui/web/src/features/Message.reactions.tsx#AddReaction/button/#1':{primitive:'Popover.Trigger',kind:'open',haspopup:'dialog',role:'dialog'},
   // Native <details>/<summary> (Message.actions.tsx:392-394): summary activation toggles its parent details' open state (HTML spec).
   'agentnet:internal/ui/web/src/features/Message.actions.tsx#DetailsSheet/summary/#1':{primitive:'details/summary',kind:'toggle'},
+  // RadioRoot.mjs:108-131,148-174,198-220 renders a span and its adjacent hidden input.
+  // The span forwards activation to that input; RadioGroup.mjs:75-80 calls DefaultAgentChoice's onValueChange.
+  'agentnet:internal/ui/web/src/features/DefaultAgent.tsx#Choice/Radio.Root/#1':{primitive:'Radio.Root',kind:'select'},
+  // CollapsibleTrigger.mjs:44-52 calls useCollapsibleRoot.mjs:32-39 and exposes the open panel id only
+  // while expanded. Root/panel data-open and data-closed, and trigger data-panel-open, come from
+  // collapsibleOpenStateMapping.mjs. CollapsiblePanel.mjs:107-109 may unmount the closed panel.
+  'agentnet:internal/ui/web/src/ui/Details.tsx#Details/Collapsible.Trigger/#1':{primitive:'Collapsible.Trigger',kind:'disclose'},
+ };
+ const radioState=(el,input,group)=>{
+  if(!group||!el.isConnected||!el.matches('span[role="radio"]')||el.closest('[role="radiogroup"]')!==group||
+     !el.parentElement.matches('label')||el.nextElementSibling!==input||!input?.matches('input[type="radio"][aria-hidden="true"]'))return null;
+  const checked=input.checked;
+  return el.getAttribute('aria-checked')===String(checked)&&el.hasAttribute('data-checked')===checked&&
+   el.hasAttribute('data-unchecked')!==checked?(checked?'checked':'unchecked'):null;
+ };
+ const disclosureState=(el,owner,previousPanel)=>{
+  if(!el.isConnected||!el.matches('button')||el.parentElement!==owner||owner?.firstElementChild!==el||!owner.matches('div'))return null;
+  const link=el.getAttribute('aria-controls'),panel=el.nextElementSibling;
+  if(el.getAttribute('aria-expanded')==='true'&&el.hasAttribute('data-panel-open')&&
+     owner.matches('[data-open]:not([data-closed])')&&link&&panel?.matches('div[data-open]:not([data-closed])')&&
+     el.getRootNode().getElementById(link)===panel&&shown(panel))return 'expanded';
+  if(el.getAttribute('aria-expanded')==='false'&&!el.hasAttribute('data-panel-open')&&link===null&&
+     owner.matches('[data-closed]:not([data-open])')&&
+     (!panel||panel.matches('div[data-closed]:not([data-open])')&&!shown(panel))&&
+     (!previousPanel||panel===previousPanel||!panel&&!previousPanel.isConnected&&!el.getRootNode().getElementById(previousPanel.id)))return 'collapsed';
+  return null;
  };
  const POPUPS='[role="menu"],[role="dialog"],[role="alertdialog"]';
  const active=globalThis.__anNamedActive||={listeners:0,observers:0};
@@ -338,7 +364,7 @@ try {
   // One page-wide request identity across vectors; the driver answers each exact seq.
   const seq=globalThis.__anNamedSeq=(globalThis.__anNamedSeq||0)+1;t.seq=seq;t.fired_from=log.length;
   if(!timeline&&/\/Menu\.Trigger\//.test(control_id))timelineStart(seq,el);
-  const prim=(opts.primitives||PRIMITIVES)[control_id]||null,rootNode=el.getRootNode();let own=null;
+  const prim=(opts.primitives||PRIMITIVES)[control_id]||null,rootNode=el.getRootNode();let own=null,transitionState=null,nextState=null;
   if(prim){
    // Separate evidence kind: no tagged handler exists; the shipped primitive's own state is the proof.
    const openSet=()=>new Set([...rootNode.querySelectorAll(POPUPS)].filter(p=>p.hasAttribute('data-open')&&!p.hidden));
@@ -353,6 +379,24 @@ try {
     const box=el.tagName==='SUMMARY'&&el.parentElement?.tagName==='DETAILS'?el.parentElement:null,others=[...rootNode.querySelectorAll('details')].filter(d=>d!==box),was=others.map(d=>d.open);
     t.primitive_binding_ok=!!box&&!box.open&&box.firstElementChild===el;t.owned_popup_role='details';
     own=()=>box.open;t.unrelatedAt=()=>others.filter((d,i)=>d.open!==was[i]).length;
+   }else if(prim.kind==='select'||prim.kind==='disclose'){
+    if(prim.kind==='select'){
+     const input=el.nextElementSibling,group=el.closest('[role="radiogroup"]');
+     transitionState=()=>radioState(el,input,group);
+    }else{
+     const disclosure=el.parentElement,previousPanel=el.getAttribute('aria-expanded')==='true'?el.nextElementSibling:null;
+     const alreadyOpen=new Set(rootNode.querySelectorAll('div[data-open]'));
+     transitionState=()=>{
+      const state=disclosureState(el,disclosure,previousPanel);
+      return state==='expanded'&&!previousPanel&&alreadyOpen.has(el.nextElementSibling)?null:state;
+     };
+    }
+    const from=transitionState();
+    nextState=prim.kind==='select'?'checked':from==='collapsed'?'expanded':'collapsed';
+    t.primitive_binding_ok=prim.kind==='select'?from==='unchecked':from!==null;
+    Object.assign(t,{primitive_from:from,primitive_at_input:null,primitive_to:null});
+    own=()=>transitionState()===nextState&&shown(el);
+    t.unrelatedAt=()=>{const now=openSet();return [...pre].filter(p=>!now.has(p)).length+[...now].filter(p=>!pre.has(p)).length;};
    }else{
     t.primitive_binding_ok=!!owner&&pre.has(owner);t.owned_popup_role=owner?.getAttribute('role')||null;
     own=()=>!owner.isConnected||owner.hidden||!owner.hasAttribute('data-open')&&owner.hasAttribute('data-closed');
@@ -363,14 +407,14 @@ try {
   const ownTruth=()=>{if(!own)return true;try{return own();}catch(e){t.predicate_error??='own-state: '+String(e?.message||e).slice(0,280);return false;}};
   const truth=()=>{try{return !!expected();}catch(e){t.predicate_error??=String(e?.message||e).slice(0,300);return false;}};
   // Before input any truth (app predicate, or the primitive's own state) fails; after it both must hold.
-  const sample=()=>{if(t.first_true_at!==null)return;const e=truth(),o=own?ownTruth():e;if(t.input_at===null){if(e||own&&o)t.true_before_input=true;}else if(e&&o){t.first_true_at=performance.now();if(own)t.unrelated_changes=t.unrelatedAt();}};
+  const sample=()=>{if(t.first_true_at!==null)return;const e=truth(),o=own?ownTruth():e;if(t.input_at===null){if(e||own&&o)t.true_before_input=true;}else if(e&&o){t.first_true_at=performance.now();if(transitionState)t.primitive_to=nextState;if(own)t.unrelated_changes=t.unrelatedAt();}};
   sample();const obs=new MutationObserver(sample);obs.observe(shadow,{subtree:true,childList:true,attributes:true,characterData:true});active.observers++;
   let polling=true;const poll=()=>{if(!polling)return;sample();requestAnimationFrame(poll);};requestAnimationFrame(poll);
   // Trusted input after the matching one and before the first own transition counts as intervening.
   const types=['pointerdown','mousedown','touchstart','keydown'],after=e=>{if(!own||!e.isTrusted||t.input_at===null||t.first_true_at!==null||e.timeStamp<t.input_ts)return;if(!e.composedPath().includes(el)||e.type===t.input_event&&e.timeStamp>t.input_ts)t.intervening_inputs++;};
   for(const type of types){document.addEventListener(type,after,true);active.listeners++;}
   let stopped=false;t.stop=()=>{if(stopped)return;stopped=true;polling=false;obs.disconnect();active.observers--;for(const type of types){document.removeEventListener(type,after,true);active.listeners--;}};
-  const listen=e=>{if(t.input_at!==null)return;if(!e.isTrusted||!e.composedPath().includes(el)){t.ignored_events++;return;}t.expected_at_input=truth();if(own)t.own_at_input=ownTruth();t.input_at=performance.now();t.input_ts=e.timeStamp;t.is_trusted=true;t.target_match=true;t.input_event=e.type;};
+  const listen=e=>{if(t.input_at!==null)return;if(!e.isTrusted||!e.composedPath().includes(el)){t.ignored_events++;return;}t.expected_at_input=truth();if(own)t.own_at_input=ownTruth();if(transitionState)t.primitive_at_input=transitionState();t.input_at=performance.now();t.input_ts=e.timeStamp;t.is_trusted=true;t.target_match=true;t.input_event=e.type;};
   const target=opts.retarget||el;for(const type of types){document.addEventListener(type,listen,true);active.listeners++;}
   try{
    // Untrusted negative probes (unrelated target; optionally the exact target) run only in named
@@ -392,8 +436,9 @@ try {
   if(t.primitive){
    // Primitive rows never borrow a handler event: own-state transition only, with no fallback visible time.
    const ms=t.input_to_visible_ms,base=t.predicate_error===null&&t.is_trusted&&t.target_match&&t.dispatch_ok&&!t.mixed_synthetic&&t.expected_at_input===false&&t.own_at_input===false&&!t.true_before_input;
-   const pass=base&&t.primitive_binding_ok===true&&t.first_true_at!==null&&t.intervening_inputs===0&&(t.primitive_kind==='open'||t.unrelated_changes===0)&&ms>=0&&ms<1100;
-   t.status=pass?'executed-pass':'executed-fail';t.reason=pass?'owned '+t.primitive+' state transition after matching trusted input':t.predicate_error!==null?'predicate error: '+t.predicate_error:!t.primitive_binding_ok?'primitive binding not proven on the exact element':t.true_before_input||t.expected_at_input||t.own_at_input?'expected or own state true before the matching trusted input':!base?'trusted input/dispatch invariants failed':t.first_true_at===null?'owned primitive transition not observed':t.intervening_inputs?'intervening trusted input before the owned transition':t.primitive_kind!=='open'&&t.unrelated_changes?'another popup changed in place of the owned one':'input-to-visible not under 1100 ms';
+   const baselineOK=t.primitive_from===undefined||t.primitive_at_input===t.primitive_from;
+   const pass=base&&t.primitive_binding_ok===true&&baselineOK&&t.first_true_at!==null&&t.intervening_inputs===0&&(t.primitive_kind==='open'||t.unrelated_changes===0)&&ms>=0&&ms<1100;
+   t.status=pass?'executed-pass':'executed-fail';t.reason=pass?'owned '+t.primitive+' state transition after matching trusted input':t.predicate_error!==null?'predicate error: '+t.predicate_error:!t.primitive_binding_ok?'primitive binding not proven on the exact element':t.true_before_input||t.expected_at_input||t.own_at_input?'expected or own state true before the matching trusted input':!baselineOK?'owned primitive baseline differed at input':!base?'trusted input/dispatch invariants failed':t.first_true_at===null?'owned primitive transition not observed':t.intervening_inputs?'intervening trusted input before the owned transition':t.primitive_kind!=='open'&&t.unrelated_changes?'another popup changed in place of the owned one':'input-to-visible not under 1100 ms';
    return;
   }
   const ms=t.input_to_visible_ms,handlerOK=t.handler_fired&&Number.isFinite(t.handler_at)&&t.handler_at>=t.input_at&&t.handler_at<=v;
@@ -424,7 +469,13 @@ try {
     const closeD=d=>{d.removeAttribute('data-open');d.setAttribute('data-closed','');};
     const closer=(c,id,d)=>{const b=mk(id);d.appendChild(b);P['agentnet:selftest#'+id]={primitive:'Dialog.Close',kind:'close'};return b;};
     const anyMenu=c=>()=>!!c.querySelector('[role="menu"][data-open]'),fewerDialogs=(c,k)=>()=>c.querySelectorAll('[role="dialog"][data-open]').length<k;
-    const prun=async(id,build,expect,extra={})=>{const c=sub();try{const{el,expected,intervene}=build(c);await run(id,el,expected,{primitives:P,expect,intervene,...extra});}finally{c.remove();}};
+    const prun=async(id,build,expect,extra={})=>{const c=sub();try{const{el,expected,intervene}=build(c);await run(id,el,expected,{primitives:P,expect,intervene,...extra});
+     if(extra.ownedReason){
+      const row=reports.namedSelfTests.at(-1);
+      assert(row.action_id==='selftest.'+id&&row.is_trusted&&row.dispatch_ok&&row.primitive_binding_ok&&expected(),id+' reached the predicate on the bound target');
+      assert(row.status==='executed-'+expect&&row.reason===extra.ownedReason&&row.cleanup_ok&&row.request_cleared,id+' ownership verdict: '+row.reason);
+     }
+    }finally{c.remove();}};
     await prun('prim-open-pass',c=>{const t=trig(c,'prim-open-pass'),m=pop(c,'menu');t.addEventListener('click',()=>openOn(t,m));return{el:t,expected:anyMenu(c)};},'pass');
     await prun('prim-close-pass',c=>{const d=pop(c,'dialog',true),b=closer(c,'prim-close-pass',d);b.addEventListener('click',()=>closeD(d));return{el:b,expected:fewerDialogs(c,1)};},'pass');
     await prun('prim-wrong-trigger',c=>{const t=trig(c,'prim-wrong-trigger'),t2=trig(c,'prim-wrong-trigger-other'),m=pop(c,'menu');t.addEventListener('click',()=>openOn(t2,m));return{el:t,expected:anyMenu(c)};},'fail');
@@ -438,6 +489,58 @@ try {
     const det=(c,id)=>{const d=document.createElement('details'),s=document.createElement('summary');s.textContent=id;s.setAttribute('data-an-control','agentnet:selftest#'+id);s.style.cssText='display:block;width:120px;height:32px';d.appendChild(s);d.appendChild(document.createElement('p')).textContent='x';c.appendChild(d);P['agentnet:selftest#'+id]={primitive:'details/summary',kind:'toggle'};return{d,s};};
     await prun('prim-toggle-pass',c=>{const{d,s}=det(c,'prim-toggle-pass');return{el:s,expected:()=>d.open};},'pass');
     await prun('prim-toggle-wrong',c=>{const{s}=det(c,'prim-toggle-wrong'),o=document.createElement('details');c.appendChild(o);s.addEventListener('click',e=>{e.preventDefault();o.open=true;});return{el:s,expected:()=>o.open};},'fail');
+    const missing={ownedReason:'owned primitive transition not observed'};
+    const radio=(c,id)=>{
+     const label=document.createElement('label'),el=document.createElement('span'),input=document.createElement('input');
+     el.setAttribute('data-an-control','agentnet:selftest#'+id);el.setAttribute('role','radio');el.textContent='Radio';
+     el.style.cssText='display:block;width:64px;height:32px';input.type='radio';input.hidden=true;input.setAttribute('aria-hidden','true');
+     label.append(el,input);c.setAttribute('role','radiogroup');c.append(label);
+     // Like Radio.Root, suppress the label's default activation of the hidden input.
+     el.addEventListener('click',e=>e.preventDefault());
+     P['agentnet:selftest#'+id]={primitive:'Radio.Root',kind:'select'};
+     const mark=checked=>{el.setAttribute('aria-checked',String(checked));el.toggleAttribute('data-checked',checked);el.toggleAttribute('data-unchecked',!checked);};
+     mark(false);
+     return{el,mark,select:()=>{input.checked=true;mark(true);}};
+    };
+    await prun('prim-radio-neighbor',c=>{
+     const target=radio(c,'prim-radio-neighbor'),other=radio(c,'prim-radio-other');
+     target.el.addEventListener('click',other.select);
+     return{el:target.el,expected:()=>other.el.getAttribute('aria-checked')==='true'};
+    },'fail',missing);
+    await prun('prim-radio-aria-only',c=>{
+     const target=radio(c,'prim-radio-aria-only');
+     target.el.addEventListener('click',()=>target.mark(true));
+     return{el:target.el,expected:()=>target.el.getAttribute('aria-checked')==='true'};
+    },'fail',missing);
+    await prun('prim-radio-synthetic',c=>{
+     const target=radio(c,'prim-radio-synthetic');
+     target.el.addEventListener('pointerdown',e=>{if(!e.isTrusted)target.select();});
+     return{el:target.el,expected:()=>target.el.getAttribute('aria-checked')==='true'};
+    },'fail',{untrustedOnTarget:true,ownedReason:'expected or own state true before the matching trusted input'});
+    const disclosure=(c,id)=>{
+     const owner=document.createElement('div'),el=mk(id),panel=document.createElement('div');
+     owner.append(el);c.append(owner);panel.id='an-selftest-panel-'+(++n);panel.textContent='Panel';
+     P['agentnet:selftest#'+id]={primitive:'Collapsible.Trigger',kind:'disclose'};
+     const mark=(open,link=panel.id)=>{
+      el.setAttribute('aria-expanded',String(open));el.toggleAttribute('data-panel-open',open);
+      owner.toggleAttribute('data-open',open);owner.toggleAttribute('data-closed',!open);
+      if(open)el.setAttribute('aria-controls',link);else el.removeAttribute('aria-controls');
+     };
+     const expand=()=>{panel.setAttribute('data-open','');owner.append(panel);mark(true);};
+     mark(false);
+     return{el,mark,expand,collapse:()=>{panel.remove();mark(false);},panel};
+    };
+    await prun('prim-disclosure-wrong-panel',c=>{
+     const target=disclosure(c,'prim-disclosure-wrong-panel'),other=disclosure(c,'prim-disclosure-other-panel');
+     target.el.addEventListener('click',()=>{other.expand();target.mark(true,other.panel.id);});
+     return{el:target.el,expected:()=>target.el.getAttribute('aria-expanded')==='true'};
+    },'fail',missing);
+    await prun('prim-disclosure-wrong-collapse',c=>{
+     const target=disclosure(c,'prim-disclosure-wrong-collapse'),other=disclosure(c,'prim-disclosure-other-collapse');
+     target.expand();other.expand();
+     target.el.addEventListener('click',()=>{other.collapse();target.mark(false);});
+     return{el:target.el,expected:()=>target.el.getAttribute('aria-expanded')==='false'};
+    },'fail',missing);
     await prun('prim-throws',c=>{const t=trig(c,'prim-throws'),m=pop(c,'menu');t.addEventListener('click',()=>openOn(t,m));return{el:t,expected:()=>{throw Error('selftest primitive predicate exception');}};},'fail');
    }
    // Exact-reply predicate negatives (no input): wrong sender, prefix body, two chips, and duplicate first lines.

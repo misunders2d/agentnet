@@ -126,6 +126,25 @@ async function driverCase(options={}){
    // Exclusive dispositions: a generic diagnostic pass (Y) neither qualifies nor leaves not_executed; totals reconcile per definition and per cell.
    assert.deepEqual([t.inventory,t.within_bound,t.failed,t.not_executed,t.generic_diagnostic_pass],[6,1,4,1,1]);assert.equal(t.within_bound+t.failed+t.not_executed,t.inventory);
    const d=n.cells[0].definitions;assert.deepEqual([d.within_bound,d.failed,d.not_executed],[1,4,1]);checks++;
+   const radio='agentnet:internal/ui/web/src/features/DefaultAgent.tsx#Choice/Radio.Root/#1';
+   const disclosure='agentnet:internal/ui/web/src/ui/Details.tsx#Details/Collapsible.Trigger/#1';
+   fs.writeFileSync(path.join(dir,'inv.json'),JSON.stringify({controls:[radio,disclosure].map(id=>({definition_id:id,population:'comic-react',source_ref:{path:id.split('#')[0].replace('agentnet:',''),line:1}}))}));
+   const select=extra=>prim(radio,'Radio.Root','select',20,{primitive_from:'unchecked',primitive_at_input:'unchecked',primitive_to:'checked',...extra});
+   const disclose=(from,to,extra)=>prim(disclosure,'Collapsible.Trigger','disclose',20,{primitive_from:from,primitive_at_input:from,primitive_to:to,...extra});
+   const rejected=[
+    select({primitive_from:undefined}),select({primitive_at_input:undefined}),select({primitive_to:undefined}),
+    select({primitive_at_input:'checked'}),select({primitive_to:'unchecked'}),select({mixed_synthetic:true}),
+    disclose('expanded','expanded'),disclose('collapsed','collapsed'),disclose('expanded','collapsed',{primitive_at_input:'collapsed'}),
+    disclose('collapsed','expanded',{primitive_binding_ok:false}),disclose('expanded','collapsed',{intervening_inputs:1}),
+    disclose('expanded','collapsed',{unrelated_changes:1}),disclose('collapsed','expanded',{first_true_at:null}),
+    disclose('collapsed','expanded',{first_true_at:1100,visible_at:1100,input_to_visible_ms:1000}),
+    disclose('expanded','collapsed',{primitive:'Radio.Root',handler_fired:true,handler_at:110}),
+   ];
+   fs.writeFileSync(path.join(dir,'runner.log'),report([select(),disclose('collapsed','expanded'),disclose('expanded','collapsed'),...rejected]));
+   cp.execFileSync(process.execPath,[path.join(__dirname,'interaction_inventory_reconcile.cjs'),path.join(dir,'inv.json'),path.join(dir,'runner.log'),path.join(dir,'out.json')],{stdio:'ignore'});
+   const ownRows=JSON.parse(fs.readFileSync(path.join(dir,'out.json'),'utf8')).comic_react.named_expectations.rows;
+   assert.deepEqual(ownRows.map(x=>x.qualified),[true,true,true,...rejected.map(()=>false)],'radio selection and both disclosure directions require their own exact before/after evidence');
+   checks+=ownRows.length;
   }finally{fs.rmSync(dir,{recursive:true,force:true});}}
  console.log('PASS '+checks+' media probe identity/transport/guard/driver and rendered-verdict, named-expectation and library-primitive checks; raw failures retained, one probe reused, no skip-as-pass');
 })().catch(e=>{console.error(e.stack);process.exitCode=1;});
