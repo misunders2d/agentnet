@@ -12,6 +12,7 @@ const richAtt=new Set(Array.from({length:37},(_,k)=>Math.round(k*(count-1)/36)))
 const messages=Array.from({length:count},(_,i)=>({id:id(i+1),lid:id(i+1),dir:rich&&i%2?'out':'in',from:rich&&i%2?'self/laptop':'peer/laptop',claimed_key:fp,kind:'message',body:rich?('Message **'+(i+1)+'** with *formatted* markdown and \`code\`.'+(i%2===0?'\\n\\n- Bullet A for row '+(i+1)+'\\n- Bullet B with [link](https://example.com/'+(i+1)+')':'')):i+1===first&&count>5?Array.from({length:90},(_,n)=>'Tall unread paragraph '+n).join('\\n\\n'):'Message '+(i+1),at:new Date(1793016000000+i*60000).toISOString(),unread:!none&&i+1>=first,...(!none&&i+1>=first?{attention:{rev:1,writer:fp}}:{}),...(rich&&i>2&&i%3===0?{quote:id(i-1),reply_to:id(i-1)}:{}),...(rich&&richAtt.has(i)?{attachments:[{index:0,name:i%2===0?'photo-'+(i+1)+'.png':'report-'+(i+1)+'.pdf',size:124000,openable:true}]}:{}),can:['react','reply'],reactions:[]}));
 const overview={seq:1,version:'test',me:{address:'self/laptop'},person:{person:'self',label:'Me'},people:[],reminders:[],threads:[],dms:[{id:conv,unread:messages.filter(m=>m.unread).length}],unread_total:messages.filter(m=>m.unread).length,alert_total:messages.filter(m=>m.unread).length};
 let listener,olderState=q.has('network')?'available':'';window.fixture={messages,requests:[],older:[],id,first,conv,
+ async connected(current){overview.directory={current};overview.seq++;await store.refetch();},
  async landOlder(){messages.unshift({id:id(0),lid:id(0),dir:'in',from:'peer/laptop',kind:'message',body:'Earlier from Hub',at:'2026-10-01T00:00:00Z',can:[],reactions:[]});overview.seq++;await store.refetch();},
  commit(index){const req=this.requests[index];for(const m of messages)if(req.body.ids.includes(m.id)&&JSON.stringify(req.body.attention?.[m.id])===JSON.stringify(m.attention)){m.unread=false;delete m.attention;}overview.seq++;overview.dms[0].unread=messages.filter(m=>m.unread).length;overview.unread_total=overview.alert_total=overview.dms[0].unread;req.resolve({});},reject(index){this.requests[index].reject(Error('Invented read failure'));},async refresh(){await store.refetch();},async backlog(){messages.push({id:id(count+1),lid:id(count+1),dir:'in',kind:'message',body:'Catch-up row',at:new Date().toISOString(),unread:true,attention:{rev:9,writer:fp}});overview.seq++;overview.dms[0].unread++;overview.unread_total++;overview.alert_total++;await store.refetch();}};
 const store=new Store({platform:'android',android:{visible:()=>true,onVisibility:()=>()=>{}},workspace:{id:'read-scroll',state:'enrolled'},listen(fn){listener=fn;return()=>{};},async file(){return new Promise(()=>{});},async api(p,b){if(p.startsWith('/api/overview'))return structuredClone(overview);if(p.startsWith('/api/dm?'))return{id:conv,seq:overview.seq,kind:'dm',peer:{person:'peer',label:'Peer'},history_older:olderState,messages:structuredClone(messages),agents:[],guests:[]};if(p==='/api/dm/history/older')return new Promise((resolve,reject)=>fixture.older.push({body:b,resolve,reject}));if(p==='/api/act'&&b.do==='read')return new Promise((resolve,reject)=>fixture.requests.push({body:b,resolve,reject}));if(p.startsWith('/api/agents'))return{agents:[]};return{};}});fixture.store=store;
@@ -44,9 +45,13 @@ const server=http.createServer((q,r)=>{if(q.url==='/entry.mjs'){r.setHeader('Con
    assert.equal(await page.evaluate(()=>fixture.older.length),1);
    await page.getByRole('button',{name:'In-page ping 0'}).click();
    await page.getByRole('button',{name:'In-page ping 1'}).waitFor();
+   await page.evaluate(()=>fixture.connected(false));
+   assert.match(await row.innerText(),/Waiting for connection/);
    await page.evaluate(()=>fixture.older[0].reject(Error('Invented page failure')));
    const retry=row.getByRole('button',{name:'Try again'});
    await retry.waitFor();await retry.click();
+   await row.filter({hasText:'Waiting for connection'}).waitFor();
+   await page.evaluate(()=>fixture.connected(true));
    await row.filter({hasText:'Loading earlier messages'}).waitFor();
    assert.equal(await page.evaluate(()=>fixture.older.length),2);
    const anchor=timeline.locator('[data-mid]').first(),oldTop=await anchor.evaluate(el=>el.getBoundingClientRect().top);

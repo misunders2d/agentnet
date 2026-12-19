@@ -575,7 +575,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
           style={reserve || hasLater ? { paddingBottom: reserve + (hasLater ? 80 : 24) } : undefined}>
           {items.length === 0 && empty}
           {from > 0 ? <button type="button" onClick={earlier} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Earlier messages</button>
-            : olderState ? <OlderHistoryRow state={olderState} onAsk={askOlder} />
+            : olderState ? <OlderHistoryRow state={olderState} waiting={ctx.overview?.directory?.current === false} onAsk={askOlder} />
             : items.length > 0 && start}
           {begin > 0 && visible[0]?.type !== "day" && groups[from] && <DayChip label={dayLabel(groups[from].m.at)} />}
           {visible.map((it) =>
@@ -894,8 +894,8 @@ export function EmptyTimeline({ title, to }: { title: string; to: string }) {
 }
 
 /** Older history on the Hub (MEL-646): fetch, its progress, retry, or why none. */
-function OlderHistoryRow({ state, onAsk }: { state: string; onAsk: () => void }) {
-  if (state === "loading") return <p role="status" data-part="older-history" data-state="loading" className="mx-auto min-h-11 px-4 py-3 text-sm text-muted">Loading earlier messages…</p>;
+function OlderHistoryRow({ state, waiting, onAsk }: { state: string; waiting: boolean; onAsk: () => void }) {
+  if (state === "loading") return <p role="status" data-part="older-history" data-state="loading" className="mx-auto min-h-11 px-4 py-3 text-sm text-muted">{waiting ? "Waiting for connection to load earlier messages…" : "Loading earlier messages…"}</p>;
   if (state === "unavailable") return <p role="status" data-part="older-history" data-state="unavailable" className="mx-auto min-h-11 px-4 py-3 text-sm text-muted">Earlier messages are no longer on the server.</p>;
   if (state === "failed") return <p role="status" data-part="older-history" data-state="failed" className="mx-auto flex min-h-11 items-center gap-2 px-4 text-sm">Couldn't load earlier messages.
     <button type="button" onClick={onAsk} className="min-h-11 px-2 font-semibold underline">Try again</button></p>;
