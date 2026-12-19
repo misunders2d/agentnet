@@ -226,9 +226,10 @@ var (
 )
 
 type store struct {
-	db           *sql.DB
-	reads        *sql.DB
-	noncesPruned atomic.Int64 // unix time useNonce last deleted expired nonces
+	db            *sql.DB
+	reads         *sql.DB
+	noncesPruned  atomic.Int64 // unix time useNonce last deleted expired nonces
+	messageWrites messageWriteQueue
 }
 
 func openStore(path string) (*store, error) {
@@ -600,14 +601,21 @@ func (s *store) putMessage(env envelope.Envelope, canonical []byte, senderFP str
 	if len(lane) != 0 && (len(lane) != 1 || lane[0] != protocol.MessageLaneLive && lane[0] != protocol.MessageLaneSync) {
 		return "", errors.New("invalid message lane")
 	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
+	// Keep session routing, attachments and sync uploads on their own
+	// transactions. A live request may share a commit with ordinary receipts.
+	share := len(lane) == 1 && lane[0] == protocol.MessageLaneLive && env.Session == "" && len(env.Blobs) == 0
+	var state string
+	err := s.writeMessage(share, func(tx *sql.Tx) (err error) {
+		state, err = putMessageIn(tx, env, canonical, senderFP, now, lane)
+		return err
+	})
+	return state, err
+}
+
+func putMessageIn(tx *sql.Tx, env envelope.Envelope, canonical []byte, senderFP string, now time.Time, lane []string) (string, error) {
 	var existing []byte
 	var state string
-	err = tx.QueryRow(`SELECT envelope, state FROM messages WHERE id = ?`, env.ID).Scan(&existing, &state)
+	err := tx.QueryRow(`SELECT envelope, state FROM messages WHERE id = ?`, env.ID).Scan(&existing, &state)
 	if err == nil {
 		if string(existing) != string(canonical) {
 			return "", errIDConflict
@@ -620,7 +628,6 @@ func (s *store) putMessage(env envelope.Envelope, canonical []byte, senderFP str
 				protocol.MessageLaneSync, env.ID, env.From, env.To, protocol.StateCustody, protocol.MessageLaneLive); err != nil {
 				return "", err
 			}
-			return state, tx.Commit()
 		}
 		return state, nil
 	}
@@ -668,7 +675,7 @@ func (s *store) putMessage(env envelope.Envelope, canonical []byte, senderFP str
 			return "", err
 		}
 	}
-	return protocol.StateCustody, tx.Commit()
+	return protocol.StateCustody, nil
 }
 
 type pending struct {
@@ -750,11 +757,15 @@ func (s *store) messageState(id, requester string) (sender, recipient, state str
 // A delivered ack may also keep or release the message's attachments
 // (keepAttachments), in the same transaction.
 func (s *store) setDisposition(id, recipient, state string, attachments ...string) (current, sender string, changed bool, err error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return
-	}
-	defer tx.Rollback()
+	share := len(attachments) != 1 || attachments[0] == ""
+	err = s.writeMessage(share, func(tx *sql.Tx) (err error) {
+		current, sender, changed, err = setDispositionIn(tx, id, recipient, state, attachments)
+		return err
+	})
+	return
+}
+
+func setDispositionIn(tx *sql.Tx, id, recipient, state string, attachments []string) (current, sender string, changed bool, err error) {
 	var revoked sql.NullInt64
 	if err = tx.QueryRow(`SELECT revoked_at FROM agents WHERE address=?`, recipient).Scan(&revoked); err != nil {
 		return
@@ -791,7 +802,6 @@ func (s *store) setDisposition(id, recipient, state string, attachments ...strin
 			return
 		}
 	}
-	err = tx.Commit()
 	return
 }
 
