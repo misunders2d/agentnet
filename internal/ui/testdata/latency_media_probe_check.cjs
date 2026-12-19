@@ -105,6 +105,14 @@ async function driverCase(options={}){
    // Only a: 999.9 ms passes in both observed cells. g passes once and fails held (1000.1): not certified.
    assert.equal(t.within_bound,1,'only every-row-qualified definitions count');assert.equal(t.named_attempted,9);assert.equal(t.named_failed,8,'generic-kind rows never qualify');assert.equal(out.comic_react.named_expectations.rows.filter(x=>x.control_id===ids[8]&&x.qualified).length,0,'pre-input truth, missing ack, mixed side effects, predicate errors and handler outside input..visible never qualify');assert.equal(out.comic_react.named_expectations.cells.length,2,'every observed cell is listed');
    assert.deepEqual(n.rows.filter(x=>x.qualified).map(x=>x.control_id),[ids[0],ids[6],ids[0]]);assert.equal(n.unbound,1);assert.equal(n.bound,17);checks++;
+   const sample=(historyScale,ms)=>JSON.stringify({...JSON.parse(report(0,[row(ids[0],ms)])),historyScale});
+   fs.writeFileSync(path.join(dir,'runner.log'),[sample(1,10),sample(10,1001),sample(1,1200)].join('\n'));
+   cp.execFileSync(process.execPath,[path.join(__dirname,'interaction_inventory_reconcile.cjs'),path.join(dir,'inv.json'),path.join(dir,'runner.log'),path.join(dir,'out.json')],{stdio:'ignore'});
+   const mixed=JSON.parse(fs.readFileSync(path.join(dir,'out.json'),'utf8')).comic_react;
+   const cells=mixed.named_expectations.cells;
+   assert.notEqual(cells[0].cell,cells[1].cell);assert.equal(cells[0].cell,cells[2].cell);
+   assert.deepEqual(cells.map(c=>[c.definitions.within_bound,c.definitions.failed]),[[1,0],[0,1],[0,1]]);
+   assert.equal(mixed.total.failed,1);assert.equal(mixed.total.within_bound,0);checks+=5;
    const hover='agentnet:internal/ui/web/src/X.tsx#option/li/onMouseMove,onClick#1',grid='agentnet:internal/ui/web/src/features/Emoji.tsx#keys/button/#1';
    const pick='agentnet:internal/ui/web/src/features/Emoji.tsx#keys/Picker.Root/onEmojiSelect,onKeyDown#1#onEmojiSelect';
    const menu='agentnet:internal/ui/web/src/X.tsx#message/div/onPointerEnter,onClick,onContextMenu#1';

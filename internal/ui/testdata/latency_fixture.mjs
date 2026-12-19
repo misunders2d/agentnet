@@ -506,7 +506,8 @@ try {
    wheelSeen=true;
    if(t.input_at!==null){if(settledAt())t.intervening_inputs++;return;}
    if(!e.composedPath().includes(el)||!(e.deltaY<0)){t.intervening_inputs++;return;}
-   Object.assign(t,{expected_at_input:truth(),input_at:performance.now(),is_trusted:true,target_match:true,
+   // The event timestamp includes time queued before the main thread handles the wheel.
+   Object.assign(t,{expected_at_input:truth(),input_at:e.timeStamp,is_trusted:true,target_match:true,
     input_event:e.type,wheel_delta_y:e.deltaY,wheel_delta_mode:e.deltaMode,scroll_at_input:el.scrollTop});
   };
   const otherInput=e=>{if(e.isTrusted&&t.input_at!==null&&settledAt())t.intervening_inputs++;};
@@ -830,12 +831,12 @@ try {
    record.input='trusted wheel';record.syntheticRequestToVisibleMs=record.feedbackMs;record.feedbackMs=t.input_to_visible_ms;
    const ms=t.input_to_visible_ms,handlerOK=t.handler_fired&&Number.isFinite(t.handler_at)&&t.handler_at>=t.input_at&&v!==null&&t.handler_at<=v;
    const pass=t.predicate_error===null&&t.is_trusted&&t.target_match&&t.dispatch_ok&&!t.mixed_synthetic&&t.expected_at_input===false&&
-    !t.true_before_input&&t.intervening_inputs===0&&t.other_scrolls===0&&t.wheel_delta_y<0&&handlerOK&&t.scroll_at_handler<t.scroll_from&&t.scroll_at_handler>=t.scroll_from+t.wheel_delta_y-1&&ms>=0&&ms<1100;
+    !t.true_before_input&&t.intervening_inputs===0&&t.other_scrolls===0&&t.wheel_delta_y<0&&t.wheel_delta_mode===0&&t.request_to_visible_ms<1100&&handlerOK&&t.scroll_at_handler<t.scroll_from&&t.scroll_at_handler>=t.scroll_from+t.wheel_delta_y-1&&ms>=0&&ms<1100;
    t.status=pass?'executed-pass':'executed-fail';
    t.reason=pass?'fresh rows after a trusted upward wheel and the scroller\'s own trusted onScroll':t.predicate_error!==null?'predicate error: '+t.predicate_error:
     t.true_before_input||t.expected_at_input?'expected state true before the matching trusted wheel':t.mixed_synthetic?'scripted wheel or scroll event inside the measured window':
     t.intervening_inputs?'intervening trusted input before the visible change':t.other_scrolls?'another element scrolled inside the measured window':
-    !t.handler_fired?'the scroller\'s own onScroll did not run from an upward trusted scroll':v===null?'fresh rows not observed':!handlerOK?'visible change before the owning onScroll ran':'input-to-visible not under 1100 ms';
+    t.request_to_visible_ms>=1100?'wheel request took at least 1100 ms':!t.handler_fired?'the scroller\'s own onScroll did not run from an upward trusted scroll':v===null?'fresh rows not observed':!handlerOK?'visible change before the owning onScroll ran':'input-to-visible not under 1100 ms';
    return;
   }
   const text=t.assertion_kind==='named-text',select=t.assertion_kind==='named-select',calendar=t.assertion_kind==='named-calendar',submit=t.assertion_kind==='named-submit',v=t.first_true_at??(text||select||calendar||submit?null:visibleAt);
