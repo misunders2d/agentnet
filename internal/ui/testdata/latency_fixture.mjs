@@ -9,7 +9,8 @@ const brief=f=>Object.assign(f,{brief:true});
 async function runVector(p1=''){
 const reports={actions:[],apiCalls:[],seenControls:[],firedControlIds:[],untaggedInteractive:[],pageErrors:[],feedbackFailures:[],inputDispatch:new URL(location.href).searchParams.get('named')==='1'?'trusted Playwright input on exact named targets where bound; synthetic DOM otherwise (excludes OS input dispatch)':'synthetic DOM events (excludes OS input dispatch)',viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio},userAgent:navigator.userAgent,hardwareConcurrency:navigator.hardwareConcurrency,nativeScrollAnchoring:CSS.supports('overflow-anchor','auto'),reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches};
 const trackedHandlers=new WeakMap();
-globalThis.__anTrack=(id,fn)=>{if(typeof fn!=='function')return fn;let ids=trackedHandlers.get(fn);if(!ids){ids=new Map();trackedHandlers.set(fn,ids);}let wrapped=ids.get(id);if(!wrapped){wrapped=function(...args){(globalThis.__anFiredLog||=[]).push(id);(globalThis.__anFiredAt||=[]).push(performance.now());if(!reports.firedControlIds.includes(id))reports.firedControlIds.push(id);return fn.apply(this,args);};ids.set(id,wrapped);}return wrapped;};
+let observeTextHandler;
+globalThis.__anTrack=(id,fn)=>{if(typeof fn!=='function')return fn;let ids=trackedHandlers.get(fn);if(!ids){ids=new Map();trackedHandlers.set(fn,ids);}let wrapped=ids.get(id);if(!wrapped){wrapped=function(...args){(globalThis.__anFiredLog||=[]).push(id);(globalThis.__anFiredAt||=[]).push(performance.now());if(!reports.firedControlIds.includes(id))reports.firedControlIds.push(id);observeTextHandler?.(id,args[0]);return fn.apply(this,args);};ids.set(id,wrapped);}return wrapped;};
 globalThis.__anFiredControlIds=reports.firedControlIds;
 if(!globalThis.__anFiredLog){globalThis.__anFiredLog=[];globalThis.__anFiredAt=[];}
 globalThis.__anTrustedApiCalls=reports.apiCalls;
@@ -291,10 +292,8 @@ try {
  emitted as its first 160 characters plus length and FNV-1a hash, numbered if two different keys still meet. */
  const censusSeen=new Set(),censusNames=new Map(),censusName=full=>{let name=full;if(full.length>200){let h=0x811c9dc5;for(let i=0;i<full.length;i++){h^=full.charCodeAt(i);h=Math.imul(h,16777619)>>>0;}name=full.slice(0,160)+'\u2026['+full.length+' chars fnv1a:'+h.toString(16).padStart(8,'0')+']';}let out=name;for(let n=2;censusNames.has(out)&&censusNames.get(out)!==full;n++)out=name+'#'+n;censusNames.set(out,full);return out;};
  const census=()=>{for(const el of [...scope().querySelectorAll('button,input,textarea,select,summary,a[href],[role],[tabindex]')].filter(el=>shown(el)&&(el.matches('button,input,textarea,select,summary,a[href],[tabindex]')||/^(button|link|menuitem|menuitemcheckbox|menuitemradio|tab|switch|radio|checkbox|combobox|textbox|option|slider|spinbutton|treeitem)$/.test(el.getAttribute('role')||'')))){const id=el.getAttribute('data-an-control'),key=el.tagName.toLowerCase()+':'+(el.getAttribute('type')||el.getAttribute('role')||'')+':'+label(el);if(id){if(!reports.seenControls.includes(id))reports.seenControls.push(id);}else{const nearest=el.closest('[data-an-control]')?.getAttribute('data-an-control')||null,seen=key+'\u0000'+nearest;if(!censusSeen.has(seen)){censusSeen.add(seen);reports.untaggedInteractive.push({element:censusName(key),nearest_control:nearest});}}}};
- // Named-expectation trusted mode (named=1): the fixture's own action picks the element
- // (its el.click()); the driver gives that exact element real input and acknowledges it, and
- // this action's own explicit local predicate decides. Non-click, mixed, untagged,
- // wrapper-tagged and ambiguous actions stay synthetic and unqualified.
+ // Named trusted mode drives the exact clicked element or explicitly supplied text field.
+ // The action's own predicate decides. Mixed, untagged and ambiguous actions stay synthetic.
  const named=query.get('named')==='1';
  // Diagnostic timeline (named mode): from a Menu.Trigger request through the next request,
  // trigger/popup state and trusted input metadata only (tag/role/control/state/time), capped.
@@ -352,15 +351,33 @@ try {
  };
  const POPUPS='[role="menu"],[role="dialog"],[role="alertdialog"]';
  const active=globalThis.__anNamedActive||={listeners:0,observers:0};
+ const textHandler=/(?:^|[\/,])on(?:Change|Input)(?=[,#]|$)/;
+ const input=(el,value)=>{
+  const proto=el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:el instanceof HTMLSelectElement?HTMLSelectElement.prototype:HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto,'value').set.call(el,value);
+  el.dispatchEvent(new Event(el instanceof HTMLSelectElement?'change':'input',{bubbles:true}));
+ };
+ const visibleField=el=>{
+  if(!onScreen(el)||el.closest('[aria-hidden="true"]'))return false;
+  const {left,right,top,bottom}=el.getBoundingClientRect();
+  return el.getRootNode().elementFromPoint((Math.max(0,left)+Math.min(innerWidth,right))/2,
+   (Math.max(0,top)+Math.min(innerHeight,bottom))/2)===el;
+ };
  const namedDispatch=async(action,record,expected,opts={})=>{
   if(!named){action();return;}
+  const text=opts.text,fieldID=text?.el.getAttribute('data-an-control');
+  const editable=text?.el.matches('textarea,input:is([type="text"],[type="search"],[type="number"],[type="url"],[type="email"],[type="tel"],:not([type]))');
+  const edit=editable&&fieldID&&(opts.selftest||textHandler.test(fieldID))?text:null;
   const real=HTMLElement.prototype.click,picked=[],log=globalThis.__anFiredLog,firedAt=globalThis.__anFiredAt,before={fired:log.length,api:reports.apiCalls.length};
-  HTMLElement.prototype.click=function(){picked.push(this);};
-  try{action();}finally{HTMLElement.prototype.click=real;}
+  if(!edit){
+   HTMLElement.prototype.click=function(){picked.push(this);};
+   try{action();}finally{HTMLElement.prototype.click=real;}
+  }
   const mixed=log.length!==before.fired||reports.apiCalls.length!==before.api;
-  const el=picked.length===1?picked[0]:null,control_id=el?.getAttribute('data-an-control')||null;
+  const el=edit?.el||(picked.length===1?picked[0]:null),control_id=el?.getAttribute('data-an-control')||null;
   const t=record.trusted={assertion_kind:'named-expectation',action_id:record.id,vector:p1||'baseline',expected:record.expected,state_path:suite+'/'+(p1||'baseline')+'/'+record.id,control_id,picked:picked.length,mixed_synthetic:mixed,seq:null,dispatch_ok:null,dispatch_error:null,predicate_error:null,expected_at_input:null,true_before_input:false,is_trusted:false,target_match:false,input_event:null,input_at:null,request_at:null,ack_at:null,first_true_at:null,visible_at:null,input_to_visible_ms:null,request_to_visible_ms:null,handler_fired:false,handler_at:null,ignored_events:0,status:'unbound'};
-  if(!control_id||mixed){t.reason=mixed?'action had synthetic side effects besides the click':picked.length>1?'ambiguous: several elements clicked':picked.length?'clicked element has no own data-an-control (a wrapper tag does not count)':'action is not an element click';for(const p of picked)real.call(p);return;}
+  if(!control_id||mixed){t.reason=text?'text field has no supported native text input with its own tagged edit handler':mixed?'action had synthetic side effects besides the click':picked.length>1?'ambiguous: several elements clicked':picked.length?'clicked element has no own data-an-control (a wrapper tag does not count)':'action is not an element click';for(const p of picked)real.call(p);return;}
+  if(edit)Object.assign(t,{assertion_kind:'named-text',edit_at:null,field_visible:false,field_matches:false,intervening_inputs:0});
   // One page-wide request identity across vectors; the driver answers each exact seq.
   const seq=globalThis.__anNamedSeq=(globalThis.__anNamedSeq||0)+1;t.seq=seq;t.fired_from=log.length;
   if(!timeline&&/\/Menu\.Trigger\//.test(control_id))timelineStart(seq,el);
@@ -407,13 +424,23 @@ try {
   const ownTruth=()=>{if(!own)return true;try{return own();}catch(e){t.predicate_error??='own-state: '+String(e?.message||e).slice(0,280);return false;}};
   const truth=()=>{try{return !!expected();}catch(e){t.predicate_error??=String(e?.message||e).slice(0,300);return false;}};
   // Before input any truth (app predicate, or the primitive's own state) fails; after it both must hold.
-  const sample=()=>{if(t.first_true_at!==null)return;const e=truth(),o=own?ownTruth():e;if(t.input_at===null){if(e||own&&o)t.true_before_input=true;}else if(e&&o){t.first_true_at=performance.now();if(transitionState)t.primitive_to=nextState;if(own)t.unrelated_changes=t.unrelatedAt();}};
+  const sample=()=>{
+   if(t.first_true_at!==null)return;
+   const e=truth(),o=own?ownTruth():e;
+   if(t.input_at===null){if(e||own&&o)t.true_before_input=true;return;}
+   if(!e||!o)return;
+   if(edit){
+    if(t.edit_at===null||el.value!==edit.value||!visibleField(el))return;
+    t.field_visible=true;t.field_matches=true;
+   }
+   t.first_true_at=performance.now();if(transitionState)t.primitive_to=nextState;if(own)t.unrelated_changes=t.unrelatedAt();
+  };
   sample();const obs=new MutationObserver(sample);obs.observe(shadow,{subtree:true,childList:true,attributes:true,characterData:true});active.observers++;
   let polling=true;const poll=()=>{if(!polling)return;sample();requestAnimationFrame(poll);};requestAnimationFrame(poll);
   // Trusted input after the matching one and before the first own transition counts as intervening.
-  const types=['pointerdown','mousedown','touchstart','keydown'],after=e=>{if(!own||!e.isTrusted||t.input_at===null||t.first_true_at!==null||e.timeStamp<t.input_ts)return;if(!e.composedPath().includes(el)||e.type===t.input_event&&e.timeStamp>t.input_ts)t.intervening_inputs++;};
-  for(const type of types){document.addEventListener(type,after,true);active.listeners++;}
-  let stopped=false;t.stop=()=>{if(stopped)return;stopped=true;polling=false;obs.disconnect();active.observers--;for(const type of types){document.removeEventListener(type,after,true);active.listeners--;}};
+  const types=edit?['beforeinput','input']:['pointerdown','mousedown','touchstart','keydown'],after=e=>{if(!own||!e.isTrusted||t.input_at===null||t.first_true_at!==null||e.timeStamp<t.input_ts)return;if(!e.composedPath().includes(el)||e.type===t.input_event&&e.timeStamp>t.input_ts)t.intervening_inputs++;};
+  if(!edit)for(const type of types){document.addEventListener(type,after,true);active.listeners++;}
+  let stopped=false;t.stop=()=>{if(stopped)return;stopped=true;polling=false;obs.disconnect();active.observers--;for(const type of types){document.removeEventListener(type,edit?listen:after,true);active.listeners--;}};
   // The visible control for a visually hidden choice is its label. Start the
   // clock there, but require the browser's trusted click on that exact input,
   // plus its tagged handler and the same visible predicate as direct clicks.
@@ -425,25 +452,53 @@ try {
    }
   };
   if(viaLabel){t.label_activation_at=null;el.addEventListener('click',forwarded,true);active.listeners++;}
-  const listen=e=>{if(t.input_at!==null)return;if(!e.isTrusted||!e.composedPath().includes(hit)){t.ignored_events++;return;}t.expected_at_input=truth();if(own)t.own_at_input=ownTruth();if(transitionState)t.primitive_at_input=transitionState();t.input_at=performance.now();t.input_ts=e.timeStamp;t.is_trusted=true;t.target_match=!viaLabel;t.input_event=e.type;};
+  // Correlate the owning handler with the same browser event, even when another
+  // instance of the control shares its inventory ID.
+  let editEvent;
+  const editType=edit?.value===''?'deleteContentBackward':'insertText';
+  if(edit)observeTextHandler=(id,event)=>{
+   if(editEvent&&(event?.nativeEvent??event)===editEvent&&event.currentTarget===el&&
+      (id===control_id||id===control_id+'#onChange'||id===control_id+'#onInput')){
+    t.handler_fired=true;t.handler_at??=performance.now();
+   }
+  };
+  const listen=e=>{
+   const at=performance.now();
+   if(edit){
+    const matches=e.isTrusted&&e.composedPath()[0]===el&&e.inputType===editType;
+    if(t.input_at!==null){
+     if(matches&&e.type==='input'&&t.edit_at===null&&el.value===edit.value){editEvent=e;t.edit_at=performance.now();}
+     else {t.intervening_inputs++;if(!e.isTrusted)t.mixed_synthetic=true;}
+     return;
+    }
+    if(!matches||e.type!=='beforeinput'||el.value===edit.value||!visibleField(el)){t.ignored_events++;return;}
+   }else{
+    if(t.input_at!==null)return;
+    if(!e.isTrusted||!e.composedPath().includes(hit)){t.ignored_events++;return;}
+   }
+   t.expected_at_input=truth();if(own)t.own_at_input=ownTruth();if(transitionState)t.primitive_at_input=transitionState();t.input_at=edit?at:performance.now();t.input_ts=e.timeStamp;t.is_trusted=true;t.target_match=!viaLabel;t.input_event=e.type;
+  };
   const target=opts.retarget||hit;for(const type of types){document.addEventListener(type,listen,true);active.listeners++;}
   try{
    // Untrusted negative probes (unrelated target; optionally the exact target) run only in named
    // self-tests: before a real action an untrusted document pointerdown is itself an outside press.
    if(opts.selftest){document.documentElement.dispatchEvent(new Event('pointerdown',{bubbles:true}));if(opts.untrustedOnTarget)el.dispatchEvent(new Event('pointerdown',{bubbles:true,composed:true}));}
-   window.__anNamedReply=null;target.setAttribute('data-an-named-target',String(seq));if(opts.selftest&&opts.intervene)opts.intervene.setAttribute('data-an-named-intervene',String(seq));t.request_at=performance.now();window.__anNamedRequest={seq,vector:t.vector,action_id:record.id,control_id,intervene:!!(opts.selftest&&opts.intervene)};
+   opts.syntheticEdit?.();
+   window.__anNamedReply=null;target.setAttribute('data-an-named-target',String(seq));if(opts.selftest&&opts.intervene)opts.intervene.setAttribute('data-an-named-intervene',String(seq));t.request_at=performance.now();window.__anNamedRequest={seq,vector:t.vector,action_id:record.id,control_id,intervene:!!(opts.selftest&&opts.intervene),...(edit&&{text:{value:edit.value,focusOnly:!!(opts.selftest&&opts.syntheticEdit)}})};
    const end=performance.now()+5000;while(window.__anNamedReply?.seq!==seq&&performance.now()<end)await pause(5);
    const reply=window.__anNamedReply?.seq===seq?window.__anNamedReply:null;t.ack_at=reply?performance.now():null;t.dispatch_ok=!!reply?.ok;t.dispatch_error=reply?reply.error||null:'no driver acknowledgement within 5 s';
   }finally{
+   if(edit)observeTextHandler=undefined;
    if(viaLabel){el.removeEventListener('click',forwarded,true);active.listeners--;}
-   for(const type of types){document.removeEventListener(type,listen,true);active.listeners--;}window.__anNamedRequest=null;window.__anNamedReply=null;target.removeAttribute('data-an-named-target');opts.intervene?.removeAttribute('data-an-named-intervene');if(timeline?.stop&&seq===timeline.startSeq+1){timeline.stop();t.timeline=timeline;}}
+   if(!edit)for(const type of types){document.removeEventListener(type,listen,true);active.listeners--;}window.__anNamedRequest=null;window.__anNamedReply=null;target.removeAttribute('data-an-named-target');opts.intervene?.removeAttribute('data-an-named-intervene');if(timeline?.stop&&seq===timeline.startSeq+1){timeline.stop();t.timeline=timeline;}}
   // The owning handler must have run by the driver's completed-input acknowledgement.
-  const i=log.slice(t.fired_from).findIndex(x=>x===control_id||x.startsWith(control_id+'#'));if(i>=0){t.handler_fired=true;t.handler_at=firedAt[t.fired_from+i]??null;}
+  if(!edit){const i=log.slice(t.fired_from).findIndex(x=>x===control_id||x.startsWith(control_id+'#'));if(i>=0){t.handler_fired=true;t.handler_at=firedAt[t.fired_from+i]??null;}}
   if(!t.dispatch_ok||t.input_at===null){t.stop();delete t.stop;t.status='executed-fail';t.reason=!t.dispatch_ok?'driver dispatch failed: '+t.dispatch_error:'no matching trusted input on the exact target';if(opts.expectFailure)return;globalThis.__anNamedStop=true;throw Error('named dispatch stopped the cell at '+record.id+' (seq '+seq+'): '+t.reason);}
  };
  const namedFinish=(record,visibleAt)=>{
   const t=record.trusted;if(!t||!t.stop)return;t.stop();delete t.stop;
-  const v=t.first_true_at??visibleAt;t.visible_at=v;t.input_to_visible_ms=v-t.input_at;t.request_to_visible_ms=v-t.request_at;
+  const text=t.assertion_kind==='named-text',v=t.first_true_at??(text?null:visibleAt);
+  t.visible_at=v;t.input_to_visible_ms=v===null?null:v-t.input_at;t.request_to_visible_ms=v===null?null:v-t.request_at;
   record.input='trusted '+t.input_event;record.syntheticRequestToVisibleMs=record.feedbackMs;record.feedbackMs=t.input_to_visible_ms;
   delete t.unrelatedAt;delete t.input_ts;
   if(t.primitive){
@@ -456,21 +511,52 @@ try {
   }
   const ms=t.input_to_visible_ms,handlerOK=t.handler_fired&&Number.isFinite(t.handler_at)&&t.handler_at>=t.input_at&&t.handler_at<=v&&
    (t.label_activation_at===undefined||Number.isFinite(t.label_activation_at)&&t.label_activation_at>=t.input_at&&t.label_activation_at<=t.handler_at);
-  const pass=t.predicate_error===null&&t.is_trusted&&t.target_match&&t.dispatch_ok&&!t.mixed_synthetic&&t.expected_at_input===false&&!t.true_before_input&&handlerOK&&ms>=0&&ms<1100;
-  t.status=pass?'executed-pass':'executed-fail';t.reason=pass?'explicit local predicate true after matching trusted input and owning handler':t.predicate_error!==null?'predicate error: '+t.predicate_error:t.true_before_input||t.expected_at_input?'expected state true before the matching trusted input':!t.handler_fired?'owning tagged handler did not run by input acknowledgement':!handlerOK?'visible change before the owning handler ran':'input-to-visible not under 1100 ms';
+  const textOK=!text||Number.isFinite(v)&&t.field_visible&&t.field_matches&&
+   t.intervening_inputs===0&&Number.isFinite(t.edit_at)&&t.edit_at>=t.input_at&&t.edit_at<=t.handler_at;
+  const pass=t.predicate_error===null&&t.is_trusted&&t.target_match&&t.dispatch_ok&&!t.mixed_synthetic&&t.expected_at_input===false&&!t.true_before_input&&handlerOK&&textOK&&ms>=0&&ms<1100;
+  t.status=pass?'executed-pass':'executed-fail';t.reason=pass?'explicit local predicate true after matching trusted input and owning handler':t.predicate_error!==null?'predicate error: '+t.predicate_error:t.true_before_input||t.expected_at_input?'expected state true before the matching trusted input':!t.handler_fired?'owning tagged handler did not run by input acknowledgement':!textOK?'no exact, uninterrupted visible field edit':!handlerOK?'visible change before the owning handler ran':'input-to-visible not under 1100 ms';
  };
  // Self-tests in this real page, with real driver input: pass, untrusted-on-target, true before
  // input, wrong target, visible before handler, and (first vector) a retained dispatch error.
  const namedSelfTests=async()=>{
   const box=document.createElement('div');box.style.cssText='position:fixed;left:0;top:0;z-index:2147483647;display:flex;max-width:100vw;flex-wrap:wrap;gap:4px;background:#fff';shadow.appendChild(box);
   const mk=(id,hidden)=>{const b=document.createElement('button');b.textContent=id;b.setAttribute('data-an-control','agentnet:selftest#'+id);b.style.cssText='width:56px;height:32px'+(hidden?';display:none':'');box.appendChild(b);return b;},out=document.createElement('output');box.appendChild(out);
-  const run=async(id,el,expected,opts={})=>{const record={id:'selftest.'+id,expected:id};try{await namedDispatch(()=>el.click(),record,expected,{...opts,selftest:true});if(opts.settle){const end=performance.now()+opts.settle;while(record.trusted.first_true_at===null&&performance.now()<end)await pause(10);}namedFinish(record,performance.now());}catch(e){if(record.trusted)record.trusted.threw=String(e.message).slice(0,300);}finally{if(record.trusted?.stop){record.trusted.stop();delete record.trusted.stop;}}if(record.trusted){record.trusted.request_cleared=window.__anNamedRequest===null&&!shadow.querySelector('[data-an-named-target]');record.trusted.cleanup_ok=active.listeners===0&&active.observers===0;if(opts.expect)record.trusted.selftest_expect=opts.expect;(reports.namedSelfTests||=[]).push(record.trusted);}};
+  const run=async(id,el,expected,opts={})=>{const record={id:'selftest.'+id,expected:id};try{await namedDispatch(()=>opts.text?input(el,opts.text.value):el.click(),record,expected,{...opts,selftest:true});if(opts.settle){const end=performance.now()+opts.settle;while(record.trusted.first_true_at===null&&performance.now()<end)await pause(10);}namedFinish(record,performance.now());}catch(e){if(record.trusted)record.trusted.threw=String(e.message).slice(0,300);}finally{if(record.trusted?.stop){record.trusted.stop();delete record.trusted.stop;}}if(record.trusted){record.trusted.request_cleared=window.__anNamedRequest===null&&!shadow.querySelector('[data-an-named-target]');record.trusted.cleanup_ok=active.listeners===0&&active.observers===0;if(opts.expect)record.trusted.selftest_expect=opts.expect;(reports.namedSelfTests||=[]).push(record.trusted);}return record.trusted;};
   try{
    const pass=mk('pass');pass.addEventListener('click',__anTrack('agentnet:selftest#pass#onClick',()=>{out.textContent='pass';}));await run('pass',pass,()=>out.textContent==='pass',{untrustedOnTarget:true});
    const before=mk('before');before.addEventListener('click',__anTrack('agentnet:selftest#before#onClick',()=>{}));await run('before',before,()=>true);
    const wrong=mk('wrong'),other=document.createElement('button');other.textContent='other';other.style.cssText='width:56px;height:32px';box.appendChild(other);wrong.addEventListener('click',__anTrack('agentnet:selftest#wrong#onClick',()=>{out.textContent='wrong';}));await run('wrong',wrong,()=>out.textContent==='wrong',{retarget:other,expectFailure:true});
    const early=mk('early');early.addEventListener('pointerdown',()=>{out.textContent='early';});early.addEventListener('click',__anTrack('agentnet:selftest#early#onClick',()=>{}));await run('early',early,()=>out.textContent==='early');
    const throws=mk('throws');throws.addEventListener('click',__anTrack('agentnet:selftest#throws#onClick',()=>{}));await run('throws',throws,()=>{throw Error('selftest predicate exception');});
+   const textField=(id,handle)=>{
+    const el=document.createElement('input'),tag='agentnet:selftest#'+id;
+    el.setAttribute('data-an-control',tag);el.style.cssText='width:80px;height:32px';el.value='initial';box.appendChild(el);
+    if(handle)el.addEventListener('input',__anTrack(tag+'#onInput',handle));
+    return el;
+   };
+   const enter=async(id,el,value,expected,opts={})=>run('text-'+id,el,expected,{text:{el,value},expectFailure:true,...opts});
+   const passText=textField('text-pass',()=>{out.textContent='edited';});
+   const edited=await enter('pass',passText,'replacement',()=>out.textContent==='edited');
+   const cleared=await enter('clear',passText,'',()=>passText.value==='');
+   const wrongText=textField('text-wrong',()=>{}),sameDefinition=textField('text-wrong',()=>{out.textContent='wrong field';});
+   const misdirected=await enter('wrong',wrongText,'replacement',()=>out.textContent==='wrong field',{retarget:sameDefinition});
+   const syntheticText=textField('text-synthetic',()=>{out.textContent='synthetic';});
+   const forged=await enter('synthetic',syntheticText,'replacement',()=>out.textContent==='synthetic',{syntheticEdit:()=>{
+    syntheticText.dispatchEvent(new InputEvent('beforeinput',{bubbles:true,composed:true,inputType:'insertText'}));
+    input(syntheticText,'replacement');
+   }});
+   const noHandler=textField('text-no-handler');
+   const unhandled=await enter('no-handler',noHandler,'replacement',()=>noHandler.value==='replacement');
+   const staleText=textField('text-stale',()=>{});
+   const stale=await enter('stale',staleText,'replacement',()=>true);
+   const hiddenText=textField('text-hidden',()=>{hiddenText.hidden=true;});
+   const hiddenEdit=await enter('hidden',hiddenText,'replacement',()=>hiddenText.value==='replacement');
+   assert([edited,cleared].every(x=>x?.status==='executed-pass')&&
+    [misdirected,forged].every(x=>x?.dispatch_ok===true&&x.input_at===null&&x.ignored_events>0)&&
+    unhandled?.first_true_at!==null&&!unhandled?.handler_fired&&
+    stale?.expected_at_input===true&&stale.true_before_input&&hiddenEdit?.field_visible===false&&
+    [misdirected,forged,unhandled,stale,hiddenEdit].every(x=>x?.status==='executed-fail'&&x.cleanup_ok&&x.request_cleared),
+    'named text self-tests must prove exact trusted entry and reject synthetic, wrong-target, unhandled, stale and hidden edits');
    // Transient local feedback that is gone before the driver's acknowledgement, through measure.
    const transient=mk('transient');transient.addEventListener('click',__anTrack('agentnet:selftest#transient#onClick',()=>{out.textContent='transient';setTimeout(()=>{out.textContent='';out.dataset.done='1';},0);}));
    await measure('selftest.transient',()=>transient.click(),()=>out.textContent==='transient','transient feedback before acknowledgement',()=>out.dataset.done==='1');{const a=reports.actions.pop();(reports.namedSelfTests||=[]).push({...a.trusted,measured_feedback_ms:a.feedbackMs,completed:a.stateVerified===true});}
@@ -582,7 +668,7 @@ try {
    if(!globalThis.__anNamedErrorTested){globalThis.__anNamedErrorTested=true;const hidden=mk('error',true);let clicked=false;hidden.addEventListener('click',__anTrack('agentnet:selftest#error#onClick',()=>{clicked=true;}));await run('error',hidden,()=>false);const row=reports.namedSelfTests.at(-1);row.synthetic_click_after_failure=clicked;row.stop_flag=globalThis.__anNamedStop===true;globalThis.__anNamedStop=false;}
   }finally{box.remove();}
  };
- const measure=async(id,action,expected,description,complete=expected)=>{
+ const measure=async(id,action,expected,description,complete=expected,opts={})=>{
   if(query.get('runtimeWide')==='1'){if(await trustedCheckpoint('measure',id))return;}
   window.latencyProgress={active:id,reports};census();assert(!expected(),id+' expected visible state already true before input');const record={id,expected:description,input:'synthetic DOM',start:performance.now(),apiStart:reports.apiCalls.length,hostStart:reports.hostCalls?.length||0},gaps=[];performance.mark('latency:'+id+':input');let running=true,last=record.start,rafCount=0;
   const menuFrames=[],menuSamples=[];
@@ -609,7 +695,10 @@ try {
   let seenAt;const mutations=new MutationObserver(list=>{const now=performance.now();if(record.firstMutationMs===undefined)record.firstMutationMs=now-record.start;if(record.firstStructuralMs===undefined&&list.some(m=>m.type!=='attributes'))record.firstStructuralMs=now-record.start;if(expected.brief&&seenAt===undefined){try{if(probe())seenAt=now;}catch{}}});mutations.observe(writeDelay?shadow:root,{subtree:true,childList:true,attributes:true,characterData:true});
   record.feedbackProbeMs=0;record.feedbackProbeMaxMs=0;
   const probe=()=>{const start=performance.now();try{return expected();}finally{const elapsed=performance.now()-start;record.feedbackProbeMs+=elapsed;record.feedbackProbeMaxMs=Math.max(record.feedbackProbeMaxMs,elapsed);}};
-  try{await namedDispatch(action,record,expected);record.dispatchMs=performance.now()-record.start;queueMicrotask(()=>{record.microtaskMs=performance.now()-record.start;});await until(()=>record.trusted?.primitive?record.trusted.first_true_at!=null||record.trusted.input_at!=null&&performance.now()-record.trusted.input_at>=1000&&(seenAt!==undefined||probe()):seenAt!==undefined||record.trusted?.first_true_at!=null||probe(),id+' visible feedback',3000+writeDelay*6);{const visibleAt=seenAt??performance.now();record.feedbackMs=visibleAt-record.start;namedFinish(record,visibleAt);}performance.mark('latency:'+id+':feedback');
+  try{await namedDispatch(action,record,expected,opts);record.dispatchMs=performance.now()-record.start;queueMicrotask(()=>{record.microtaskMs=performance.now()-record.start;});
+   const trusted=record.trusted,needsObserved=trusted?.primitive||trusted?.assertion_kind==='named-text';
+   await until(()=>trusted?.first_true_at!=null||(!needsObserved||trusted.input_at!=null&&performance.now()-trusted.input_at>=1000)&&(seenAt!==undefined||probe()),id+' visible feedback',3000+writeDelay*6);
+   {const visibleAt=seenAt??performance.now();record.feedbackMs=visibleAt-record.start;namedFinish(record,visibleAt);}performance.mark('latency:'+id+':feedback');
    await until(complete,id+' completed visible state',3000+writeDelay*6);record.visibleMs=performance.now()-record.start;await frame();await frame();assert(complete(),id+' state lost before paint opportunity');record.paintMs=performance.now()-record.start;
    if(reports.hostCalls)record.hostResults=reports.hostCalls.slice(record.hostStart).map(c=>({...c,startMs:c.start-record.start,resultMs:c.result===undefined?null:c.result-record.start}));
    record.api=reports.apiCalls.slice(record.apiStart).map(c=>({path:c.path,method:c.method,startMs:c.start-record.start,resultMs:c.result===undefined?null:c.result-record.start,ok:c.ok??null}));
@@ -619,9 +708,11 @@ try {
    if(writeDelay){const started=record.api.filter(c=>c.method==='write');if(started.length)(reports.writeRows||=[]).push({id,writes:started.map(c=>c.path),firstWriteStartMs:Math.min(...started.map(c=>c.startMs)),firstMutationMs:record.firstMutationMs??null,firstStructuralMs:record.firstStructuralMs??null,feedbackMs:record.feedbackMs});}
    record.projectionResultMs=projections.length?Math.max(...projections.map(c=>c.resultMs)):null;
    record.frameMaxMs=Math.max(0,...gaps);record.frameP95Ms=gaps.sort((a,b)=>a-b)[Math.min(gaps.length-1,Math.floor(gaps.length*.95))]||0;
-   record.stateVerified=true;record.feedbackBoundPassed=record.feedbackMs<1100;record.ok=record.feedbackBoundPassed;if(!record.feedbackBoundPassed)reports.feedbackFailures.push(id+' local feedback exceeds owner’s under-1100-ms bound');census();
+   record.stateVerified=true;record.feedbackBoundPassed=Number.isFinite(record.feedbackMs)&&record.feedbackMs<1100;record.ok=record.feedbackBoundPassed;if(!record.feedbackBoundPassed)reports.feedbackFailures.push(id+' local feedback exceeds owner’s under-1100-ms bound');census();
   }finally{running=false;mutations.disconnect();if(record.trusted?.stop){record.trusted.stop();delete record.trusted.stop;}if(menuDiagnostic){clearInterval(menuTimer);sampleMenu();record.frameMaxMs=Math.max(0,...gaps);const sorted=[...gaps].sort((a,b)=>a-b);record.frameP95Ms=sorted[Math.min(sorted.length-1,Math.floor(sorted.length*.95))]||0;record.rafCount=rafCount;reports.firstMenuVisibility={samples:menuSamples,finalTimeline:document.timeline?.currentTime??null,rafCount,visibility:document.visibilityState};}if(menuObserver){rememberFrames(menuObserver.takeRecords());menuObserver.disconnect();}if(record.feedbackMs>=200||record.visibleMs>=500)record.longAnimationFrames=menuFrames;if(id==='message.menu-open-0'){reports.firstMenuPerformance={longAnimationFrameSupported:!!menuObserver,inputStart:record.start,frames:menuFrames,chunkResources:performance.getEntriesByType('resource').filter(r=>r.name.includes('/m/chunks/')).slice(-12).map(r=>({path:new URL(r.name).pathname,start:r.startTime,duration:r.duration,bytes:r.decodedBodySize}))};}delete record.apiStart;delete record.hostStart;reports.actions.push(record);}
  };
+ const measureText=(id,el,value,expected=()=>el.value===value,description='exact edited field value visible',complete=expected)=>
+  measure(id,()=>input(el,value),expected,description,complete,{text:{el,value}});
  // Each vector uses this same page and driver. Exercise every driver self-test
  // once per page, before the first action. All product vectors still run.
  if(named&&!p1)await namedSelfTests();
@@ -666,8 +757,8 @@ try {
   // Toolbar Reply (Message.actions.tsx:57 onClick=acts.reply -> Message.tsx:103 draft.replyTo) shows the Composer ReplyChip
   // (Composer.tsx:825-829, Composer.parts.tsx:58-63 <p> title). Absent Reply (can.reply false) stays unexecuted, never passed.
   {await settled();const reply=row().querySelector('button[aria-label="Reply"]');const exp={who:message.dir==='out'&&!message.excerpt_pid&&!message.verified_agent?'yourself':null,line:lineOf(message.text||message.body)};const chip=()=>{const c=replyChipFor(scope(),exp);return c&&onScreen(c)?c:null;};if(reply&&exp.who&&uniqueLine(view.messages,message)){await measure('message.reply',()=>reply.click(),()=>!!chip(),'reply chip names this exact message (sender and unique first line) above the composer');const cancel=[...chip().querySelectorAll('button')].find(b=>['Cancel reply','Don’t answer it here'].includes(label(b)));assert(cancel,'reply chip cancel control');await measure('message.reply-cancel',()=>cancel.click(),()=>!chip()&&!visibleText('Replying to ')&&!visibleText('Answering '),'reply chip removed; original composer');}}
-  await menu();await measure('message.edit-open',()=>item('Edit').click(),()=>onScreen(row().querySelector('textarea[aria-label="New text"]')),'inline editor visible');await settled();const edit=row().querySelector('textarea');const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;
-  await measure('message.edit-text',()=>{set.call(edit,'Edited exact action target');edit.dispatchEvent(new Event('input',{bubbles:true}));},()=>edit.value==='Edited exact action target','edited text visible');await measure('message.edit-save',()=>[...row().querySelectorAll('button')].find(b=>label(b)==='Save').click(),()=>!row().querySelector('textarea')&&row().textContent.includes('Edited exact action target'),'authoritative edited text replaces editor',()=>message.body==='Edited exact action target'&&!row().querySelector('textarea'));
+  await menu();await measure('message.edit-open',()=>item('Edit').click(),()=>onScreen(row().querySelector('textarea[aria-label="New text"]')),'inline editor visible');await settled();const edit=row().querySelector('textarea');
+  await measureText('message.edit-text',edit,'Edited exact action target',()=>edit.value==='Edited exact action target','edited text visible');await measure('message.edit-save',()=>[...row().querySelectorAll('button')].find(b=>label(b)==='Save').click(),()=>!row().querySelector('textarea')&&row().textContent.includes('Edited exact action target'),'authoritative edited text replaces editor',()=>message.body==='Edited exact action target'&&!row().querySelector('textarea'));
   await menu();await measure('message.details-open',()=>item('Details').click(),()=>visibleText('Message details'),'exact message details visible');await settled();const detail=[...scope().querySelectorAll('[role="dialog"]')].find(d=>d.textContent.includes('Message details'));assert(detail.textContent.includes(message.id),'details wrong ID');{const sm=detail.querySelector('details>summary');if(sm){const box=sm.parentElement;await measure('message.details-technical',()=>sm.click(),()=>box.open&&onScreen(box.querySelector('dl')),'technical details expanded in this sheet');}}await measure('message.details-close',()=>detail.querySelector('button[aria-label="Close"]').click(),()=>detail.hasAttribute('data-ending-style')||!detail.isConnected,'details closing feedback',()=>!detail.isConnected);
   for(const admin of [false,true]){overview.role=admin?'admin':'member';Object.assign(message,{state:'failed',delivery:'failed',detail:'send_error:relay_quota: Synthetic producer reason.',state_text:'Not sent'});emit();await until(()=>row().querySelector('[data-send-error="relay_quota"]'),'producer error projection');const error=row().querySelector('[data-send-error="relay_quota"]');assert(!![...error.querySelectorAll('button')].find(b=>label(b)==='Open Storage')===admin,'admin/member storage action mismatch');await measure('retry.exact-'+(admin?'admin':'member'),()=>[...error.querySelectorAll('button')].find(b=>label(b)==='Retry this message').click(),()=>!!error.querySelector('button:disabled'),'retry visibly pending',()=>!row().querySelector('[data-send-error]')&&message.state==='queued');}
   await menu();await measure('message.copy-feedback',()=>item('Copy text').click(),()=>visibleText('Copied')||visibleText('Couldn’t copy here'),'clipboard outcome visible; OS clipboard persistence is separate');assert(visibleText('Couldn’t copy here')&&reports.copyAttempts.at(-1).text===message.body,'copy presentation must preserve exact original and surface synthetic refusal');reports.clipboardOutcome='synthetic refusal; OS clipboard untouched';await settled();
@@ -825,7 +916,7 @@ try {
  reports.activeEditMs=Math.round(performance.now()-start);assert(held,'overview was not held');
  assert(root.querySelector('[data-mid="'+view.messages[0].id+'"]')===bubble,'unchanged bubble node lost');
  const box=root.querySelector('textarea'),setValue=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;
- start=performance.now();await measure('composer.type',()=>{setValue.call(box,'Immediate local preview');box.dispatchEvent(new Event('input',{bubbles:true}));},()=>box.value==='Immediate local preview'&&[...root.querySelectorAll('button')].some(b=>/^Send/.test(b.getAttribute('aria-label')||'')&&!b.disabled),'draft text visible and React send control enabled');
+ start=performance.now();await measureText('composer.type',box,'Immediate local preview',()=>box.value==='Immediate local preview'&&[...root.querySelectorAll('button')].some(b=>/^Send/.test(b.getAttribute('aria-label')||'')&&!b.disabled),'draft text visible and React send control enabled');
  reports.typingPaintMs=Math.round(performance.now()-start);
  const send=[...root.querySelectorAll('button')].find(b=>/^Send/.test(b.getAttribute('aria-label')||''));assert(send,'send control missing');
  await measure('composer.send',()=>send.click(),()=>root.textContent.includes('Immediate local preview')&&box.value==='','draft cleared and exact local message visible',()=>view.messages.length===402&&[...root.querySelectorAll('[data-part="message"]')].some(m=>m.textContent.includes('Immediate local preview')&&m.textContent.includes('Delivered')));
@@ -882,7 +973,7 @@ try {
  await nav('Chats',()=>[...root.querySelectorAll('[data-part="list"]')].some(onScreen));
  const chatSearch=()=>[...scope().querySelectorAll('[data-part="list"] input[type="search"]')].find(onScreen);
  const searchButton=button('Search chats');if(searchButton)await measure('search.open',()=>searchButton.click(),()=>!!chatSearch(),'chat search field visible in the active list');
- const search=chatSearch();if(search){const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;await measure('search.no-results',()=>{set.call(search,'No such synthetic person');search.dispatchEvent(new Event('input',{bubbles:true}));},()=>visibleText('Nothing matches'),'visible empty search result');await measure('search.clear',()=>button('Clear search').click(),()=>search.value===''&&buttons().some(b=>label(b).includes('Vitalii')),'search cleared and original chat row visible');}
+ const search=chatSearch();if(search){await measureText('search.no-results',search,'No such synthetic person',()=>visibleText('Nothing matches'),'visible empty search result');await measure('search.clear',()=>button('Clear search').click(),()=>search.value===''&&buttons().some(b=>label(b).includes('Vitalii')),'search cleared and original chat row visible');}
  const fresh=button('New')||button('New chat');assert(fresh,'New chat control missing');
  if((trustedFile==='NewChat.tsx'||query.get('runtimeWide')==='1')&&(trustedID.includes('#NewChatButton/')||query.get('runtimeWide')==='1')&&await trustedCheckpoint('new-chat-trigger','navigation/chat-list/new-chat-trigger-visible'))return {ok:true,...reports};
  await measure('new-chat.open',()=>fresh.click(),()=>onScreen(scope().querySelector('[role="dialog"]')),'new chat dialog visible on screen');
@@ -890,8 +981,8 @@ try {
  const dialog=()=>scope().querySelector('[role="dialog"]'),personRows=()=>[...dialog().querySelectorAll('li')].filter(el=>el.textContent.includes('Person '));
  if(peopleCount>40){assert(personRows().length<=40,'new-chat initial directory render is unbounded');const before=personRows().length;await measure('new-chat.reveal',()=>button(/^Show more people/).click(),()=>personRows().length>before,'next directory page rendered');assert(personRows().length-before<=40,'directory reveal exceeds one bounded page');}
  const q=dialog().querySelector('input[type="search"]');assert(q,'new chat search missing');
- const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set,wanted=peers.at(-1).label;
- await measure('new-chat.search-last-person',()=>{set.call(q,wanted);q.dispatchEvent(new Event('input',{bubbles:true}));},()=>q.value===wanted&&personRows().some(el=>el.textContent.includes(wanted))&&personRows().length===1,'last roster person found beyond first page, unrelated rows removed');
+ const wanted=peers.at(-1).label;
+ await measureText('new-chat.search-last-person',q,wanted,()=>q.value===wanted&&personRows().some(el=>el.textContent.includes(wanted)&&(!named||onScreen(el)))&&personRows().length===1,'last roster person found beyond first page, unrelated rows removed');
  await measure('new-chat.clear-resets-page',()=>{[...dialog().querySelectorAll('button')].find(b=>label(b)==='Clear search').click();},()=>q.value===''&&personRows().length>1,'query cleared and initial directory page restored');assert(personRows().length<=40,'clearing directory search did not reset page bound');
  const close=button('Close');assert(close,'New chat close control missing');const closing=dialog();await measure('new-chat.close',()=>close.click(),()=>closing.hasAttribute('data-ending-style')||!closing.isConnected,'closing transition begins visibly',()=>!dialog());
 
@@ -901,8 +992,7 @@ try {
   const control=(name,box=scope())=>[...box.querySelectorAll('button,[role="button"],[role="menuitem"]')].find(e=>shown(e)&&!e.closest('[data-ending-style]')&&(typeof name==='string'?label(e)===name:name.test(label(e))));
   const sheet=title=>[...scope().querySelectorAll('[role="dialog"],[role="alertdialog"]')].find(e=>shown(e)&&!e.closest('[data-ending-style]')&&[...e.querySelectorAll('h1,h2,h3')].some(h=>h.textContent===title));
   const tap=async(id,el,expected,description,complete=expected)=>{assert(el,'Missing control '+id);el.scrollIntoView({block:'nearest'});await frame();await measure(id,()=>el.click(),expected,description,complete);};
-  const input=(el,value)=>{assert(el,'Missing input');Object.getOwnPropertyDescriptor(el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:el instanceof HTMLSelectElement?HTMLSelectElement.prototype:HTMLInputElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event(el instanceof HTMLSelectElement?'change':'input',{bubbles:true}));};
-  const fill=async(id,el,value,expected=()=>el.value===value,description='exact edited field value visible',complete=expected)=>{assert(el,'Missing input '+id);el.scrollIntoView({block:'nearest'});await frame();await measure(id,()=>input(el,value),expected,description,complete);};
+  const fill=async(id,el,value,expected,description,complete)=>{assert(el,'Missing input '+id);el.scrollIntoView({block:'nearest'});await frame();await measureText(id,el,value,expected,description,complete);};
   // Both dialogs default to a time based on the clock. Measure an actual edit.
   const editedTime=field=>field.value==='10:30'?'10:31':'10:30';
   const retire=()=>until(()=>!scope().querySelector('[data-ending-style]'),'previous transient retires');
@@ -1788,7 +1878,7 @@ try {
 
    const quota=[...scope().querySelectorAll('label')].find(l=>l.textContent.includes('Relay quota (GiB)'))?.querySelector('input');
    await fill('storage.invalid-quota',quota,'0',()=>quota.getAttribute('aria-invalid')==='true'&&control('Review limit…')?.disabled,'invalid quota visibly refused');
-   await fill('storage.quota-edit',quota,'2',()=>!control('Review limit…')?.disabled,'valid reviewed quota enabled');
+   await fill('storage.quota-edit',quota,'2',()=>control('Review limit…')?.disabled===false,'valid reviewed quota enabled');
    await tap('storage.quota-review',control('Review limit…'),()=>!!sheet('Change everyone’s relay quota?'),'shared quota confirmation visible');
    await tap('storage.quota-save',control('Save relay quota'),()=>storage.remote.usage.quota_bytes===2147483648&&!sheet('Change everyone’s relay quota?')&&[...scope().querySelectorAll('label')].find(l=>l.textContent.includes('Relay quota (GiB)'))?.querySelector('input')?.value==='2','synthetic admin quota saved after explicit confirmation');await retire();
    await tap('storage.cache-review',control('Free up space…'),()=>!!sheet('Clear this received cache?'),'captured received cache selection visible');

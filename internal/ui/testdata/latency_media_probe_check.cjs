@@ -105,6 +105,23 @@ async function driverCase(options={}){
    // Only a: 999.9 ms passes in both observed cells. g passes once and fails held (1000.1): not certified.
    assert.equal(t.within_bound,1,'only every-row-qualified definitions count');assert.equal(t.named_attempted,9);assert.equal(t.named_failed,8,'generic-kind rows never qualify');assert.equal(out.comic_react.named_expectations.rows.filter(x=>x.control_id===ids[8]&&x.qualified).length,0,'pre-input truth, missing ack, mixed side effects, predicate errors and handler outside input..visible never qualify');assert.equal(out.comic_react.named_expectations.cells.length,2,'every observed cell is listed');
    assert.deepEqual(n.rows.filter(x=>x.qualified).map(x=>x.control_id),[ids[0],ids[6],ids[0]]);assert.equal(n.unbound,1);assert.equal(n.bound,17);checks++;
+   const field='agentnet:internal/ui/web/src/X.tsx#editor/textarea/onChange,onKeyDown#1';
+   fs.writeFileSync(path.join(dir,'inv.json'),JSON.stringify({controls:[{definition_id:field,population:'comic-react',source_ref:{path:'internal/ui/web/src/X.tsx',line:1}}]}));
+   const edit=(extra={})=>row(field,30,{assertion_kind:'named-text',input_event:'beforeinput',edit_at:101,
+    handler_at:102,first_true_at:130,field_visible:true,field_matches:true,intervening_inputs:0,...extra});
+   const rejected=[
+    {is_trusted:false},{target_match:false},{mixed_synthetic:true},{handler_fired:false},
+    {field_visible:false},{field_matches:false},{expected_at_input:true},{true_before_input:true},
+    {input_event:'input'},{edit_at:undefined},{edit_at:99},{edit_at:103},{first_true_at:null},
+    {intervening_inputs:1},{dispatch_ok:false},{predicate_error:'boom'},
+    {assertion_kind:'named-expectation'},{assertion_kind:'named-expectation',input_event:'click'},
+    {control_id:ids[0]},{first_true_at:1100,visible_at:1100,input_to_visible_ms:1000},
+   ];
+   fs.writeFileSync(path.join(dir,'runner.log'),report(0,[edit(),...rejected.map(edit)]));
+   cp.execFileSync(process.execPath,[path.join(__dirname,'interaction_inventory_reconcile.cjs'),path.join(dir,'inv.json'),path.join(dir,'runner.log'),path.join(dir,'out.json')],{stdio:'ignore'});
+   const edits=JSON.parse(fs.readFileSync(path.join(dir,'out.json'),'utf8')).comic_react.named_expectations.rows;
+   assert.deepEqual(edits.map(x=>x.qualified),[true,...rejected.map(()=>false)],'named text requires an exact trusted edit, owning handler, fresh visible result and unchanged bound');
+   checks+=edits.length;
   }finally{fs.rmSync(dir,{recursive:true,force:true});}}
  // Library-primitive rows qualify only for source-attributed bindings, from the owned primitive's own transition.
  {const os=require('node:os'),cp=require('node:child_process'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'prim-'));
