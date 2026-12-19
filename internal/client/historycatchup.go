@@ -907,7 +907,7 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		return stamp, err
 	}
 	prep := newHistoryPrepCache()
-	verBefore, verOK := a.store.version()
+	verBefore, verOK := a.store.idleVersion()
 	a.convWork.mu.Lock()
 	memo := a.convWork.sweepMemoFor(dev.Address, dev.Fingerprint(), verBefore, verOK)
 	a.convWork.mu.Unlock()
@@ -1481,6 +1481,11 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 	}
 	prepared = kept
 	if len(carriers)+len(freshCopies) > 0 {
+		// A live arrival can leave as soon as its copy is durable, while
+		// the same sync turn continues with the remaining housekeeping.
+		if len(liveConvs) != 0 && a.pacedSync() {
+			a.postOutboxBackground()
+		}
 		a.kickNow()
 	}
 	return more, nil

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
+	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
 // Old queued rows cannot prove whether a previous handover was attempted.
@@ -55,6 +56,19 @@ func (a *Agent) stopRetractedRequests(ref ControlRef) error {
 // before a crash is checked again here, using its already verified authority.
 // Nothing here recalls a handover that may already have reached another host.
 func (a *Agent) beginHandover(env envelope.Envelope) (bool, error) {
+	// Only a file-free DM or inert sync copy with no cancellation marker
+	// can use a reader. It cannot be a request or a removable group send.
+	// All other copies still check their fences under the writer below.
+	if env.Kind == envelope.KindMessage && len(env.Blobs) == 0 {
+		var stopped bool
+		err := a.store.db.QueryRow(`SELECT send_stopped OR state=? FROM outbox
+		 WHERE id=? AND handover_started IS NULL AND (sub IN `+syncSubs+`
+		 OR (coalesce(sub,'')='' AND EXISTS (SELECT 1 FROM conversations WHERE id=outbox.conv AND kind=?)))`,
+			stateNotDelivered, env.ID, protocol.ConvKindDM).Scan(&stopped)
+		if err != sql.ErrNoRows {
+			return err == nil && !stopped, err
+		}
+	}
 	tx, err := a.store.db.Begin()
 	if err != nil {
 		return false, err

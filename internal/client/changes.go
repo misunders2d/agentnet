@@ -130,15 +130,19 @@ type storeVersion struct {
 	dataVer int64
 }
 
+// A cache lookup must not queue behind a committing writer. A miss runs
+// the usual checks. Revalidation of a cache hit still uses version directly.
+func (s *store) idleVersion() (storeVersion, bool) {
+	if s.db.DB.Stats().InUse != 0 {
+		return storeVersion{}, false
+	}
+	return s.version()
+}
+
 func (s *store) version() (storeVersion, bool) {
 	var v storeVersion
-	if s.db.DB.QueryRow(`SELECT total_changes()`).Scan(&v.changes) != nil {
-		return v, false
-	}
-	if s.db.DB.QueryRow(`PRAGMA data_version`).Scan(&v.dataVer) != nil {
-		return v, false
-	}
-	return v, true
+	err := s.db.DB.QueryRow(`SELECT total_changes(),data_version FROM pragma_data_version`).Scan(&v.changes, &v.dataVer)
+	return v, err == nil
 }
 
 // done signals a change when err is nil and returns err.

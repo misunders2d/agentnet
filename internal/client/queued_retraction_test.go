@@ -453,6 +453,33 @@ func TestHandoverWritesOnlyForTrackedCopies(t *testing.T) {
 				marker = 0
 			}
 			check(marker)
+			if !tc.track {
+				// A receipt or archive commit can be stalled on a different row.
+				tx, err := db.Begin()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tx.Rollback()
+				if _, ok := a.store.idleVersion(); ok {
+					t.Fatal("reused the cache during a write")
+				}
+				got := make(chan bool, 1)
+				go func() {
+					allowed, e := a.beginHandover(env)
+					got <- allowed && e == nil
+				}()
+				select {
+				case allowed := <-got:
+					if !allowed {
+						t.Fatal("untracked copy unavailable")
+					}
+				case <-time.After(time.Second):
+					t.Fatal("untracked copy waited for an unrelated writer")
+				}
+				if err = tx.Rollback(); err != nil {
+					t.Fatal(err)
+				}
+			}
 			for attempt := 0; attempt < 2; attempt++ {
 				before, ok := a.store.version()
 				if !ok {

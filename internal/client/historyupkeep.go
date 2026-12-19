@@ -95,7 +95,7 @@ func (historyTransientLimitErr) Unwrap() error { return ErrGroupContextPending }
 // total_changes() nor PRAGMA data_version moved since (MEL-928).
 func (a *Agent) runHistoryUpkeep() bool {
 	w := &a.convWork
-	verBefore, verOK := a.store.version()
+	verBefore, verOK := a.store.idleVersion()
 	w.mu.Lock()
 	skip := verOK && w.upkeepClean && w.upkeepVersion == verBefore
 	w.mu.Unlock()
@@ -127,7 +127,7 @@ func (a *Agent) runHistoryUpkeep() bool {
 		}
 		anyMore = anyMore || more
 	}
-	verAfter, afterOK := a.store.version()
+	verAfter, afterOK := a.store.idleVersion()
 	w.mu.Lock()
 	if !anyMore && !anyErr && verOK && afterOK && verBefore == verAfter {
 		w.upkeepClean, w.upkeepVersion = true, verAfter
@@ -142,7 +142,7 @@ func (a *Agent) runHistoryUpkeep() bool {
 // clean-skip guard, while still honoring deferred-sweep resets (historyDeferred == nil).
 func (a *Agent) runDirectHistoryUpkeep() bool {
 	w := &a.convWork
-	verBefore, verOK := a.store.version()
+	verBefore, verOK := a.store.idleVersion()
 	w.mu.Lock()
 	skip := verOK && w.directClean && w.directVersion == verBefore && w.historyDeferred != nil
 	w.mu.Unlock()
@@ -153,7 +153,7 @@ func (a *Agent) runDirectHistoryUpkeep() bool {
 	if err != nil {
 		a.Logf("copying direct history: %v", err)
 	}
-	verAfter, afterOK := a.store.version()
+	verAfter, afterOK := a.store.idleVersion()
 	w.mu.Lock()
 	if !direct && !deferredReader && err == nil && verOK && afterOK && verBefore == verAfter && w.historyDeferred != nil {
 		w.directClean, w.directVersion = true, verAfter
