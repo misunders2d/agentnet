@@ -3,6 +3,8 @@ package client
 // TEMPORARY MEL-942 diagnosis probe; not for merge.
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime/trace"
@@ -178,6 +180,7 @@ func mel942Legs(t *testing.T) {
 			recs[k] = r
 		}
 		if leg == "send" {
+			trace.Log(context.Background(), "mel942send", fmt.Sprintf("%d %d", k, d.Nanoseconds()))
 			r.send, r.state, r.at = d, state, time.Now().Add(-d)
 		} else {
 			r.total = d
