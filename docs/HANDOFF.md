@@ -50,7 +50,8 @@ must remain accessible while the source devices are offline. History transfer
 must yield to live delivery and interactive work. Verify immediate local
 feedback for every interaction with cold and warm views, normal and 10×
 history, and concurrent catch-up. Measure relay completion separately and
-verify on a real phone before publication. The release scope is tracked in
+verify Android reconnect in the T3 Device emulator before publication.
+The release scope is tracked in
 [MEL-942](https://linear.app/mellanni/issue/MEL-942),
 [MEL-941](https://linear.app/mellanni/issue/MEL-941),
 [MEL-646](https://linear.app/mellanni/issue/MEL-646), and

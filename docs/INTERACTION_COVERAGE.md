@@ -58,7 +58,15 @@ contexts and copies with embedded files travel in eager parts.
 Pages are selected per chat, so a topic can fetch a page whose turns
 belong to other topics in that chat. Pages whose send-time ranges tie
 within one second are judged equal. The receiver checks the primary
-chat of a continuity family. Physical phone verification is outstanding.
+chat of a continuity family.
+
+The T3 Device Android 16 reconnect check passed on ThinkPad. A disposable
+linked Android app built from `45297f4b` reconnected to a local Hub with
+650 synthetic history messages and displayed the latest message and a new
+live message. The Hub served two encrypted page bodies for the recent
+window. After the history source shut down, one upward swipe made the
+Hub serve exactly one more page body, and earlier rows appeared in the
+Android WebView.
 
 Retention (December 19, 2026). A reader fetches older page bodies on
 request. The descriptor ack asks the Hub to keep the page
