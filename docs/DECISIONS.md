@@ -1524,3 +1524,24 @@ row in `scripts/race-client-weights.tsv`; wired the five previously unscheduled
 Playwright tests whose names omit `Rendered` into `.github/workflows/rendered-nightly.yml`.
 
 
+
+## December 20, 2026 — plain, calmer interface (owner answers to the design review)
+
+Owner answers (2026-12-20) to the design review of every skin:
+
+- **Four places, not six.** Chats, Agents, Requests, Settings. Outbox
+  (scheduled, drafts, reminders) becomes a filter inside Chats; Review is
+  renamed Requests and lists only decisions waiting for this person (no
+  duplicate Unread list, no informational notices; running work stays in
+  its chat). The avatar opens the profile, not a second Settings entry.
+- **One Permissions screen.** Settings → Permissions is the only place that
+  explains and changes who may use your agents, in two plain controls
+  (answer questions automatically for…, run tasks without asking for…).
+  The Agents page shows one line linking there. Grants, roster and key
+  checks are unchanged: presentation only.
+- **Calmer chat by default.** The formatting bar is hidden until the person
+  presses Aa (as on phones already). The topics bar is hidden while a chat
+  has only its main topic; New topic stays reachable from the chat menu.
+- Topic names are unchanged this round (no rename of "Main"/"Main flow").
+- Everywhere: say what the person can do in one line; proofs, device and
+  key detail go behind Details (the Message details pattern).
