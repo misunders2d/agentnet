@@ -1,5 +1,37 @@
 # Next-release interaction coverage and responsiveness
 
+## History resume, browser senders and invitation review, December 20, 2026
+
+MEL-942 continues the TDLib `get_history_impl` and Desktop `5ff61571`
+newest-first flow below. The sender stays in the recent phase while
+filling the first window. Removing an optional window counter halfway
+through a synthetic Go job had left one of six rows behind. The normal
+and interrupted runs of `TestHistoryCatchupFillsRecentWindowsBeforeDeepHistory`
+now both reach the same six rows in alternating chat order. This
+exercises lost optional state, not a database downgrade. One indexed
+batch checks the exact copy ledger for a settled page. In the synthetic
+`BenchmarkHistoryPageCopied` (50 × 200), a settled turn took 37 ms and
+3.21 MB allocated, compared with 214 ms and 9.12 MB (local Linux,
+GOMAXPROCS 3 and 4 respectively). A missing row still requires work.
+
+The six-chat SSD check below passed twice after combining both changes.
+All six windows filled in 8.28 and 6.87 s. The live turns took 365 and
+291 ms. Each of 12 offline older requests added exactly 200 rows in
+345–557 ms. Other tests ran concurrently.
+
+In the browser `TestBrowserHistoryCatchupFillsWindows` uses actual seals,
+packing and receipt handling with synthetic delivery. For three 300-row
+DMs the last chat reached its newest 200 at copy 600, previously 800.
+Live, interrupted, older-cursor, short-chat and per-message fallback
+checks passed. A second pass is useful only when at least two chats
+filled a small page. Browser timing on a physical device is unverified.
+
+For Review, the same scoped-read rule as TDLib `03220f6b` keeps verified
+membership inside one read transaction. Each invitation still resolves
+its own events and host evidence. A synthetic group with 301 declined,
+12 open and one invalid invitation averaged 53 ms over five reads,
+previously 162 ms. `TestHostInvitesGroupHistory` covers the projection.
+
 ## Recent messages in several chats, December 20, 2026
 
 MEL-942 extends the existing newest-first walk (TDLib
