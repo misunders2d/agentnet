@@ -190,6 +190,9 @@ export function TopicBar({ thread,dm }: { thread?: T.Thread;dm?:T.DMThread }) {
   const mainTopic = dm?.main_topic ? { ...topicOf({ ...dm.main_topic, conv: dm.id }), root: true } : null;
   const mainMark = mainTopic ? topicMark(mainTopic) : null;
   const openNeedsTopic = dm ? (!topic && !fresh ? mainTopic : open) : open;
+  // A person chat with only its main topic shows no bar: New topic is in the
+  // chat menu until a second topic exists (owner, 2026-12-20).
+  if (dm && total === 0 && !topic && !fresh) return <TopicNeedsBar topic={openNeedsTopic} dm={dm} thread={thread} />;
 
   return (
     <>

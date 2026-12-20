@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
 import {
   IconChevronLeft, IconDotsVertical, IconUserPlus, IconUsers, IconBell, IconBellOff, IconTrash, IconHandStop, IconFlag,
-  IconAlarm, IconPencil, IconDoorExit, IconMessageCheck, IconMessagePause, IconBoltOff, IconBan,
+  IconAlarm, IconPencil, IconDoorExit, IconMessageCheck, IconMessagePause, IconBoltOff, IconBan, IconPlus,
 } from "@tabler/icons-react";
 import type { Api, T } from "../api";
 import { useApp } from "../context";
@@ -256,6 +256,8 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
           <Menu.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={12} className="z-50">
             <Menu.Popup className="max-h-[var(--available-height,calc(100dvh_-_24px))] overflow-y-auto overscroll-contain min-w-60 rounded-2xl bg-surface p-1.5 text-ink outline-none stroke shadow-pop transition-[opacity,scale] duration-150 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
               {t && <Menu.Item className={item} onClick={() => store.setPanel(true)}><IconUsers size={20} />In this chat</Menu.Item>}
+              {/* The topics bar is hidden while there is only the main topic (owner, 2026-12-20). */}
+              {t && !(t.topics?.length) && !t.frozen && t.role !== "former_member" && <Menu.Item className={item} onClick={() => store.setDraft(t.id, { ...store.draft(t.id), newTopic: true, replyTo: undefined })}><IconPlus size={20} />New topic</Menu.Item>}
               {store.host.linkTo && <>
                 <Menu.Item className={item} onClick={()=>void copyLink('main')}>Copy chat link</Menu.Item>
                 {t && <Menu.Item className={item} onClick={()=>void copyLink(currentTopic)}>Copy topic link</Menu.Item>}

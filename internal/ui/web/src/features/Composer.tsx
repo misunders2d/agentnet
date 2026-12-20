@@ -65,10 +65,11 @@ const sameQuote = (a: Draft, b: Draft) => JSON.stringify(draftQuote(a) || null) 
 
 const EMPTY: Draft = { text: "" };
 type SendPreview = { file: File; stage?: unknown };
-// Whether the desktop formatting strip shows above the draft: open unless
-// this device's person closed it (a convenience, kept on this device only).
+// Whether the desktop formatting strip shows above the draft: closed until
+// this device's person opens it with Aa, as on a phone and in Slack/Telegram
+// (owner, 2026-12-20; kept on this device only).
 const formatKey = brand.storage + ".composer-formatting";
-const formatShown = () => { try { return localStorage.getItem(formatKey) !== "closed"; } catch { return true; } };
+const formatShown = () => { try { return localStorage.getItem(formatKey) === "open"; } catch { return false; } };
 // A short window (a landscape phone, a small laptop pane) has no room for the
 // strip above the draft: there, as on a phone, Aa swaps it into the tools row.
 const shortQuery = "(max-height: 560px)";
