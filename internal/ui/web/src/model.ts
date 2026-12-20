@@ -204,6 +204,46 @@ export const personName = (p: T.PersonView | undefined | null) => (p && (p.label
 export const owner = (p: T.PersonView | undefined | null, me?: T.PersonView | null) =>
   p && me && p.person && p.person === me.person ? "Your" : personName(p) + "’s";
 
+/** Current directory presence for one overview. A connected duplicate wins. */
+export function directoryPresence(directory: T.Overview["directory"] | undefined) {
+  const byAddress = new Map<string, boolean>();
+  if (directory?.current) {
+    for (const member of directory.members || []) {
+      byAddress.set(member.address, byAddress.get(member.address) === true || member.presence === "connected");
+    }
+  }
+  return (addresses: string[]): boolean | null => {
+    let listed = false;
+    for (const address of addresses) {
+      const online = byAddress.get(address);
+      if (online) return true;
+      if (online === false) listed = true;
+    }
+    return listed ? false : null;
+  };
+}
+
+/** New chat and search choose the same existing conversation for a person. */
+export function preferredDMs(dms: T.Overview["dms"]) {
+  // Prefer existing history over a newer empty root, as the chat list does.
+  // Keep every separate signed conversation reachable from its chooser.
+  const chats = (dms || []).filter((d) => d.kind !== "group" && (!d.role || d.role === "member"))
+    .sort((a, b) => Number(b.count > 0) - Number(a.count > 0) || Number(!!a.frozen) - Number(!!b.frozen) || (b.last_at || "").localeCompare(a.last_at || ""));
+  const byPerson = new Map<string, string>();
+  const byAddress = new Map<string, number>();
+  for (const [rank, { id, peer }] of chats.entries()) {
+    if (peer.person && !byPerson.has(peer.person)) byPerson.set(peer.person, id);
+    if (!byAddress.has(peer.address)) byAddress.set(peer.address, rank);
+  }
+  return (p: T.PersonView) => {
+    if (p.person) return byPerson.get(p.person);
+    // Legacy contacts match any device, in chat preference order.
+    let rank = byAddress.get(p.address) ?? chats.length;
+    for (const device of p.devices || []) rank = Math.min(rank, byAddress.get(device.address) ?? chats.length);
+    return chats[rank]?.id;
+  };
+}
+
 export function chatList(o: T.Overview | null, agentNames: Record<string, string>): ChatItem[] {
   if (!o) return [];
   const items: ChatItem[] = [];
@@ -216,7 +256,9 @@ export function chatList(o: T.Overview | null, agentNames: Record<string, string
     // group human DMs: matching display names never merge identities.
     const person = d.kind !== "group" && (!d.role || d.role === "member") && d.peer.person;
     const key = person ? "person:" + person : "dm:" + d.id;
-    chats.set(key, [...(chats.get(key) || []), d]);
+    const roots = chats.get(key);
+    if (roots) roots.push(d);
+    else chats.set(key, [d]);
   }
   for (const [key, conversations] of chats) {
     conversations.sort((a, b) => (b.last_at || "").localeCompare(a.last_at || "") || a.id.localeCompare(b.id));
@@ -248,9 +290,12 @@ export function chatList(o: T.Overview | null, agentNames: Record<string, string
   const byPeer = new Map<string, T.ThreadSummary[]>();
   for (const t of o.threads || []) {
     if (t.notice_only) continue; // another computer's reports: shown under OKs, not as a chat
-    const key=directChatKey(t); byPeer.set(key, [...(byPeer.get(key) || []), t]);
+    const key = directChatKey(t), threads = byPeer.get(key);
+    if (threads) threads.push(t);
+    else byPeer.set(key, [t]);
   }
   const counts = new Map((o.topics || []).map((c) => [directChatKey(c.latest), c]));
+  let people: ReturnType<typeof indexPeople> | undefined;
   for (const key of new Set([...byPeer.keys(), ...counts.keys()])) {
     const summaries=byPeer.get(key)||[], c=counts.get(key), binding=summaries[0]||c?.latest; if(!binding)continue; const peer=binding.peer;
     const ts = summaries.map(topicOf).sort(newestFirst);
@@ -260,7 +305,8 @@ export function chatList(o: T.Overview | null, agentNames: Record<string, string
     // not an active chat: the row's device is its agent's host, else the peer,
     // so an agent hosted here that it asked stays a current agent row.
     if(removedDevice(binding.agent_id||binding.agent_legacy?binding.agent_host||peer:peer,o))continue;
-    const row = threadRow(peer, o, agentNames,binding); // an agent only where one runs (MEL-529)
+    const bound = binding.agent_host && (binding.agent_id || binding.agent_legacy);
+    const row = threadRow(peer, o, agentNames, binding, bound ? undefined : (people ??= indexPeople(o))); // an agent only where one runs (MEL-529)
     if(row.kind==="agent"&&!currentAgentTarget(binding.agent_id,binding.agent_host||peer,binding.agent_key,agentNames))continue;
     items.push({
       key: "agent:" + key,
@@ -359,19 +405,40 @@ export interface DeviceWho {
   name: string;                // "You", "Vitalii", or the device when no person is known
 }
 
+const normalizedLabel = (p: T.PersonView) => (p.label || "").trim().toLowerCase();
+
+function indexPeople(o: T.Overview) {
+  const byAddress = new Map<string, T.PersonView>();
+  const byLabel = new Map<string, T.PersonView[]>();
+  for (const person of [o.person, ...(o.people || [])]) {
+    if (!person) continue;
+    for (const address of [person.address, ...(person.devices || []).map((device) => device.address)]) {
+      if (!byAddress.has(address)) byAddress.set(address, person);
+    }
+    const label = normalizedLabel(person);
+    if (!label) continue;
+    const matches = byLabel.get(label);
+    if (matches) matches.push(person);
+    else byLabel.set(label, [person]);
+  }
+  return { byAddress, byLabel };
+}
+
 /** deviceWho says whose a device is: this one, another of yours, another
  *  person's, or unknown. A person's name gets the key's first group when it
  *  is also another person's (or yours), or when the server only lists them. */
-export function deviceWho(address: string, o: T.Overview | null | undefined): DeviceWho {
+export function deviceWho(address: string, o: T.Overview | null | undefined, people?: ReturnType<typeof indexPeople>): DeviceWho {
   const device = niceDevice(address), agent = runsAgent(address, o);
   if (o && address === o.me.address) return { relation: "this", agent, person: o.person || null, device, verified: true, short: "", name: "You" };
-  const p = deviceOwner(address, o || null);
+  const p = people ? people.byAddress.get(address) : deviceOwner(address, o || null);
   if (!p) return { relation: "unknown", agent, person: null, device, verified: false, short: "", name: device || "Someone" };
   if (o?.person && (p === o.person || (!!p.person && p.person === o.person.person))) return { relation: "own", agent, person: p, device, verified: true, short: "", name: "You" };
   const verified = p.state !== "listed";
-  const label = (p.label || "").trim().toLowerCase();
+  const label = normalizedLabel(p);
   const same = (x: T.PersonView) => (!!x.person && x.person === p.person) || x.address === p.address;
-  const clash = !!label && [o?.person, ...(o?.people || [])].some((x) => !!x && !same(x) && (x.label || "").trim().toLowerCase() === label);
+  const clash = !!label && (people
+    ? people.byLabel.get(label)?.some((x) => !same(x))
+    : [o?.person, ...(o?.people || [])].some((x) => !!x && !same(x) && normalizedLabel(x) === label));
   const fp = (p.devices || []).find((d) => d.address === address)?.fingerprint || (p.address === address ? p.fingerprint : "") || "";
   return { relation: "person", agent, person: p, device, verified, short: clash || !verified ? shortKey(fp) : "", name: personName(p) };
 }
@@ -389,11 +456,11 @@ export interface ThreadRow { kind: "agent" | "person"; title: string; subtitle: 
  *    this computer's agent, asked from there ("Your agent" · "On this computer · asked from your Pixel");
  *  - another device of yours otherwise: "Your Pixel";
  *  - another person's device that runs none: that person ("Vitalii" · "from Phone"). */
-export function threadRow(peer: string, o: T.Overview | null | undefined, names: Record<string, string>, binding?:T.ThreadSummary): ThreadRow {
+export function threadRow(peer: string, o: T.Overview | null | undefined, names: Record<string, string>, binding?: T.ThreadSummary, people?: ReturnType<typeof indexPeople>): ThreadRow {
   if(binding?.agent_host&&(binding.agent_id||binding.agent_legacy)){const host=binding.agent_host;return {kind:"agent",title:binding.agent_id?concreteAgentName(binding.agent_id,names):"Agent history",subtitle:"on "+niceDevice(host)+(binding.agent_legacy?" · original agent unknown":""),seed:binding.agent_id||host,local:host===o?.me.address};}
   const gone = removedDevice(peer, o);
   if (gone) return { kind: "person", title: owner(gone, o?.person) + " " + niceDevice(peer), subtitle: "Removed device", seed: peer, local: false };
-  const w = deviceWho(peer, o), me = o?.person;
+  const w = deviceWho(peer, o, people), me = o?.person;
   if (w.agent) {
     if (!w.person) return { kind: "agent", title: w.device || "Agent", subtitle: "Agent · not linked to a person", seed: peer, local: false };
     return { kind: "agent", title: agentName(undefined, names, { ...w.person, address: peer }, me) + (w.short ? " · " + w.short : ""), subtitle: "on " + w.device, seed: peer, local: false };

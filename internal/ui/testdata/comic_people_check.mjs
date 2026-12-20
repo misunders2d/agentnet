@@ -164,3 +164,45 @@ const ps = m.participants({ peer:vitalii, agents }, o, names).filter(p => p.kind
 assert.deepEqual(ps.map(p => [p.pid,p.name]), [["mine-pid","Your Codex · Laptop"],["their-pid","Vitalii’s Codex · Desk"]]);
 const two = m.participants({ peer:vitalii, agents:[{ pid:"a", agent_id:"mine", host:me, state:"active" }, { pid:"b", agent_id:"mine2", host:{ ...me, address:"admin/bezos" }, state:"active" }] }, o, { mine:"Pi", mine2:"Pi" }).filter(p => p.kind === "guest-agent");
 assert.deepEqual(two.map(p => p.name), ["Your Pi · Laptop", "Your Pi · Bezos"], "two own agents of one name differ by device");
+
+// Indexed projection has the same labels as single-row resolution, including
+// first-owner precedence, equivalent records, and a distinct look-alike.
+const alias = { ...vitalii, address: "vitalii/other", label: " VITALII " };
+const duplicate = { ...bohdan, address: "vitalii/phone" };
+const lookalike = { ...fake, label: " vitalii " };
+const peers = ["vitalii/phone", "vitalii/other", "missing/phone", "admin/pixel"];
+for (const people of [[vitalii, alias, duplicate], [vitalii, alias, duplicate, lookalike]]) {
+  const threads = peers.map((peer, i) => ({ id: String(i), peer, last_at: "", count: 1 }));
+  const overview = { ...laptop(false), people, threads };
+  assert.deepEqual(m.chatList(overview, {}).map(row => row.title),
+    threads.map(thread => m.threadRow(thread.peer, overview, {}, thread).title));
+}
+
+const directory = { current: true, members: [
+  { address: "vitalii/desk", presence: "offline" },
+  { address: "vitalii/desk", presence: "connected" },
+  { address: "vitalii/desk", presence: "offline" },
+  { address: "vitalii/phone", presence: "offline" },
+] };
+const online = m.directoryPresence(directory);
+assert.equal(online(["vitalii/phone", "vitalii/desk"]), true);
+assert.equal(online(["missing/phone", "vitalii/phone"]), false);
+assert.equal(online(["missing/phone"]), null);
+assert.equal(online([]), null);
+assert.equal(m.directoryPresence({ ...directory, current: false })(["vitalii/desk"]), null);
+
+const otherDevice = { ...bohdan, address: bohdan.devices[1].address };
+const existing = m.preferredDMs([
+  { id: "group", kind: "group", peer: bohdan, count: 4, last_at: "2026-12-20" },
+  { id: "guest", role: "guest", peer: bohdan, count: 4, last_at: "2026-12-20" },
+  { id: "empty", peer: bohdan, count: 0, last_at: "2026-12-20" },
+  { id: "frozen", peer: bohdan, count: 2, last_at: "2026-12-19", frozen: true },
+  { id: "older", peer: bohdan, count: 2, last_at: "2026-12-17" },
+  { id: "newer", peer: otherDevice, count: 2, last_at: "2026-12-18" },
+  { id: "tie", peer: bohdan, count: 2, last_at: "2026-12-18" },
+  { id: "same-person", peer: alias, count: 1 },
+]);
+assert.equal(existing(bohdan), "newer", "rank by conversation before device order, keeping the first tie");
+assert.equal(existing({ ...bohdan, devices: [] }), "tie");
+assert.equal(existing({ ...bohdan, person: "someone-else" }), undefined, "a known identity never falls back to a shared address");
+assert.equal(existing(vitalii), "same-person");

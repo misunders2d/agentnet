@@ -7,15 +7,6 @@ import { deviceKind, when } from "../model";
 import { AgentAvatar, GroupAvatar, PersonAvatar, type Mood } from "../ui/Avatar";
 import type { ListItem } from "./ChatList.words";
 
-/** presence is what the server's current member list says about any of
- *  these devices: connected or not, or null when the list does not say now. */
-export function presence(o: T.Overview | null, addresses: string[]): boolean | null {
-  const d = o?.directory;
-  if (!d || !d.current) return null;
-  const listed = (d.members || []).filter((m) => addresses.includes(m.address));
-  return listed.length ? listed.some((m) => m.presence === "connected") : null;
-}
-
 /** groupFaces: the members a group's avatar shows, others before you, so it
  *  never looks like a single person's chat. */
 function groupFaces(summary: T.DMSummary | undefined, me: string | undefined, item: ListItem): string[] {
@@ -26,8 +17,8 @@ function groupFaces(summary: T.DMSummary | undefined, me: string | undefined, it
   return all.length >= 2 ? all : [item.title];
 }
 
-export function ChatRow({ item, summary, overview, selected, wide, onOpen }: {
-  item: ListItem; summary?: T.DMSummary; overview: T.Overview | null; selected: boolean; wide: boolean; onOpen: () => void;
+export function ChatRow({ item, summary, overview, onlineFor, selected, wide, onOpen }: {
+  item: ListItem; summary?: T.DMSummary; overview: T.Overview | null; onlineFor: (addresses: string[]) => boolean | null; selected: boolean; wide: boolean; onOpen: () => void;
 }) {
   const me = overview?.person?.person;
   const unread = item.unread > 0;
@@ -40,7 +31,7 @@ export function ChatRow({ item, summary, overview, selected, wide, onOpen }: {
   const face = wide ? 40 : 48;
   const avatar = item.kind === "agent" ? <AgentAvatar seed={item.avatarSeed} size={face} mood={mood} device={deviceKind(item.avatarSeed)} />
     : item.kind === "group" ? <GroupAvatar names={groupFaces(summary, me, item)} seed={item.avatarSeed} size={face} />
-    : <PersonAvatar name={item.title} seed={item.avatarSeed} size={face} online={presence(overview, peerDevices)} />;
+    : <PersonAvatar name={item.title} seed={item.avatarSeed} size={face} online={onlineFor(peerDevices)} />;
   const subtitle = guestHere ? "You’re a guest here" : item.kind === "agent" || item.open.kind === "thread" ? item.subtitle || "" : ""; // a device thread says whose device it is
 
   // Phones show one screen at a time: only the desktop column marks the open chat; a

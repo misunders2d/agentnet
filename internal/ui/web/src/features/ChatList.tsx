@@ -6,7 +6,7 @@ import { IconChevronRight, IconRobot, IconSearch, IconX } from "@tabler/icons-re
 import { useAgentNames, useApp, useWide } from "../context";
 import { useStore, type Open } from "../store";
 import type { T } from "../api";
-import { Reason, TOPICS, askerWords, convTitle, currentAgentTarget, decidable, firstLine, personOf, senderOf, type ChatItem } from "../model";
+import { Reason, TOPICS, askerWords, convTitle, currentAgentTarget, decidable, directoryPresence, firstLine, personOf, senderOf, type ChatItem } from "../model";
 import { useNeedsYou } from "./Approvals";
 import { ChatRow } from "./ChatList.row";
 import { chatItems, personAt } from "./ChatList.words";
@@ -88,6 +88,8 @@ export function ChatList() {
   const items = useMemo(() => chatItems(overview, agentNames), [overview, agentNames]);
   const threads = useMemo(() => new Map((overview?.threads || []).map((t) => [t.id, t])), [overview]);
   const summaries = useMemo(() => new Map((overview?.dms || []).map((d) => [d.id, d])), [overview]);
+  const directory = overview?.directory;
+  const onlineFor = useMemo(() => directoryPresence(directory), [directory]);
   const kinds = new Set(items.map((i) => i.kind));
   const shownFilters = kinds.size > 1 ? filters.filter((f) => f.id === "all" || kinds.has(f.id)) : [];
   const q = query.trim();
@@ -124,7 +126,7 @@ export function ChatList() {
   };
   const row = (i: ChatItem, overview: T.Overview) => (
     <li key={i.key} onPointerDown={(e) => ahead(i.open, e)} onPointerEnter={(e) => ahead(i.open, e)} onPointerLeave={() => leave(i.open)} className={wide ? "" : "relative [&+&]:before:absolute [&+&]:before:top-0 [&+&]:before:right-4 [&+&]:before:left-[76px] [&+&]:before:border-t [&+&]:before:border-hairline"}>
-      <ChatRow item={i} summary={summaries.get(i.open.id)} overview={overview} wide={wide}
+      <ChatRow item={i} summary={summaries.get(i.open.id)} overview={overview} onlineFor={onlineFor} wide={wide}
         selected={!!lit && (lit.id === i.open.id || !!i.conversations?.some((c) => c.id === lit.id))}
         onOpen={() => void store.openChat(i.open)} />
     </li>
@@ -333,7 +335,7 @@ function NeedsYouBanner({ overview: o, agentNames }: { overview: T.Overview; age
 /** SearchExtras: people with no chat yet who match, so a search can start one. */
 function SearchExtras({ query, overview, none }: { query: string; overview: T.Overview; none: boolean }) {
   const starting = useStartChat();
-  const { people, server } = candidates(overview);
+  const { people, server } = useMemo(() => candidates(overview), [overview]);
   const fresh = people.concat(server).filter((c) => !c.chat && matches(query, c.name));
   if (starting.pending) return <div className="p-3"><StartingChat flow={starting} /></div>;
   if (!fresh.length) return none ? (

@@ -7,12 +7,11 @@ import { IconArrowLeft, IconMessagePlus, IconPencil, IconSearch, IconUsersPlus, 
 import { useAgentNames, useApp, useWide } from "../context";
 import { useStore } from "../store";
 import { errorText, type T } from "../api";
-import { deviceKind, niceDevice, personName } from "../model";
+import { deviceKind, directoryPresence, niceDevice, personName, preferredDMs } from "../model";
 import { Sheet } from "../ui/Sheet";
 import { Button, IconButton } from "../ui/Button";
 import { AgentAvatar, PersonAvatar } from "../ui/Avatar";
 import { Tag } from "../ui/Tag";
-import { presence } from "./ChatList.row";
 import { chatItems, type ListItem } from "./ChatList.words";
 import { OwnAgentChats } from "./AgentChat";
 import { TeamPeople } from "./Teams";
@@ -35,19 +34,15 @@ export interface Candidate {
 export function candidates(o: T.Overview | null): { people: Candidate[]; server: Candidate[] } {
   if (!o || !o.persons || !o.person) return { people: [], server: [] };
   const known = new Set<string>((o.person.devices || []).map((d) => d.address).concat(o.person.address));
-  // Prefer existing history over a newer empty root, as the chat list does.
-  // Keep every separate signed conversation reachable from its chooser.
-  const chats = (o.dms || []).filter((d) => d.kind !== "group" && (!d.role || d.role === "member"))
-    .sort((a, b) => Number(b.count > 0) - Number(a.count > 0) || Number(!!a.frozen) - Number(!!b.frozen) || (b.last_at || "").localeCompare(a.last_at || ""));
-  const reaches = (d: T.DMSummary, p: T.PersonView) => p.person ? d.peer.person === p.person
-    : [p.address, ...(p.devices || []).map((x) => x.address)].includes(d.peer.address);
+  const onlineFor = directoryPresence(o.directory);
+  const chatFor = preferredDMs(o.dms);
   const people = (o.people || []).map((p): Candidate => {
     const devices = (p.devices || []).map((d) => d.address);
     for (const a of devices.concat(p.address)) known.add(a);
     return {
       key: "p:" + (p.person || p.address), name: personName(p), email: p.email, address: p.address, seed: p.person || p.address,
-      online: presence(o, devices.length ? devices : [p.address]), checked: p.state === "pinned", conflict: p.state === "conflict", serverOnly: false,
-      chat: chats.find((d) => reaches(d, p))?.id,
+      online: onlineFor(devices.length ? devices : [p.address]), checked: p.state === "pinned", conflict: p.state === "conflict", serverOnly: false,
+      chat: chatFor(p),
     };
   }).sort((a, b) => Number(!!b.chat) - Number(!!a.chat) || a.name.localeCompare(b.name));
   const d = o.directory;

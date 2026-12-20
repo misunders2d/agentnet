@@ -1,5 +1,31 @@
 # Next-release interaction coverage and responsiveness
 
+## Chat list, search and New chat, December 20, 2026
+
+Comic and Office retain the local list and immediate navigation flow from
+Telegram Web A `f67a408`. Each directory snapshot supplies a device lookup.
+The first matching person still owns a shared address for display. A known
+person matches a DM by identity only. For older contacts without a person
+ID, New chat chooses by conversation rank across all their devices.
+Separate signed conversations stay accessible. No index survives its input.
+
+In Node with 1,200 synthetic people, median list projection fell from
+47.98 to 11.78 ms and presence lookup across those rows from 71.13 to
+0.30 ms. A separate New chat test with two devices per contact fell from
+62.93 to 1.96 ms. Its 100-person case fell from 0.67 to 0.18 ms. Reversing
+the directory and DM order, stale membership and duplicate addresses were
+checked against the prior results or in `TestComicPeopleModel`. These are
+model costs. The rebuilt skins passed the rendered people, group, picker,
+Office-default and skin-contract checks in local Chromium.
+
+On the earlier `916a8693` host path, a 1.8 s held read for a chat with
+20,000 messages left the named header and placeholders visible within
+12–37 ms of trusted input in Chromium. The 12 cases covered DMs, groups
+and agent threads in both skins at 1440 and 390 px. Other controls took
+12–70 ms. No messages were marked read during the hold. Switching before
+release showed no abandoned content. Newest rows appeared 135–282 ms
+after release for chats still open. This used synthetic host responses.
+
 ## Choices during a slow save, December 20, 2026
 
 The same local choice and reconciliation flow from Telegram Web A
