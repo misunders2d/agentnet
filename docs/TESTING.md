@@ -130,6 +130,10 @@ the same workload, durability and 1,100 ms live-delivery bound.
 
 ## Work done once per run
 
+- For menu preferences, batch sharing and Requests decisions, use
+  `chatmenu,messageactions,requestdetails` in `interaction_suites` and
+  `android_suites`. The desktop workflow runs the separate held-write
+  checks as well. Android uses the same synthetic inputs in its WebView.
 - For retained history, set `AGENTNET_LATENCY_HISTORY_SCALE=10` with
   `AGENTNET_LATENCY_SUITES=history,unread` in the normal
   `TestUIResponsivenessRendered` invocation. This exercises 4,000 messages

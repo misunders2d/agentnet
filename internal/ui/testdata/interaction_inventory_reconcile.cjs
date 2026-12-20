@@ -89,6 +89,8 @@ const PRIMITIVE_BINDINGS={
  'agentnet:internal/ui/web/src/features/Approvals.reports.tsx#native/Collapsible.Trigger/#1':['Collapsible.Trigger','disclose'],
  'agentnet:internal/ui/web/src/features/Approvals.sheets.tsx#Details/Collapsible.Trigger/#1':['Collapsible.Trigger','disclose'],
  'agentnet:internal/ui/web/src/features/Approvals.card.tsx#ProposalConfirmation/summary/#1':['details/summary','toggle'],
+ 'agentnet:internal/ui/web/src/features/Approvals.held.tsx#archiveable/summary/#1':['details/summary','toggle'],
+ 'agentnet:internal/ui/web/src/features/Approvals.held.tsx#copies/summary/#1':['details/summary','toggle'],
  'agentnet:internal/ui/web/src/features/Conversation.import.tsx#audienceLabel/summary/#1':['details/summary','toggle'],
  'agentnet:internal/ui/web/src/features/Composer.schedule.tsx#renderRow/summary/#1':['details/summary','toggle'],
  'agentnet:internal/ui/web/src/features/Message.tsx#needsHumanDetail/summary/#2':['details/summary','toggle'],

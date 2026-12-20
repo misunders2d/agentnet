@@ -116,6 +116,11 @@ try {
    overview.review=[{id:'3'.repeat(32),peer:overview.me.address,kind:'message',notice:true,reason:'device_admin',why:'Fixture company settings access changed',excerpt:'',at:now}];
    overview.threads=[{id:'7'.repeat(32),peer:peer.address,title:'Fixture device thread',last:'',last_at:now,count:1}];
    overview.quarantine=[{id:'6'.repeat(32),peer:peer.address,code:'key_changed',reason:'key_changed',notice_reason:'key_changed',detail:'Fixture held message from a changed identity',recovery:'',at:now,can_archive:true,sender_verified:true}];
+   for(let i=0;i<22;i++){
+    const code=i===21?'invalid':'proof_pending';
+    overview.quarantine.push({id:(i+1).toString(16).padStart(32,'0'),peer:peer.address,code,notice_reason:code,
+     detail:code==='invalid'?'Fixture rejected record':'Fixture missing chat context',at:new Date(Date.parse(now)-1000*(i+1)).toISOString(),can_archive:true});
+   }
   }
  }
  // Private portable vectors; protocol-shaped invented records only.
@@ -214,7 +219,12 @@ try {
     if(suite==='requestdetails'&&p==='/api/groups/admin-requests'){await pause(25);const a=overview.group_admin_asks.find(a=>a.conv===body.conv&&a.person.person===body.person);assert(a&&a.bootstrap===body.bootstrap&&typeof body.approve==='boolean','exact group admin decision');if(adminRefusals){adminRefusals--;throw Error('Synthetic relay refusal: an admin can still use AgentNet');}overview.group_admin_asks=overview.group_admin_asks.filter(x=>x!==a);emit();return{recorded:true};}
     if(suite==='requestdetails'&&p==='/api/thread'){await pause(25);assert(u.searchParams.get('id')==='7'.repeat(32),'exact held device thread');return{id:'7'.repeat(32),peer:peer.address,key:{pending:false},approved:true,task_grant:'',messages:[]};}
     if(suite==='requestdetails'&&p==='/api/act'&&body?.do==='resolve'){await pause(25);assert(body.id==='3'.repeat(32),'exact notice hidden');overview.review=overview.review.filter(r=>r.id!==body.id);emit();return{note:'Fixture notice hidden'};}
-    if(suite==='requestdetails'&&p==='/api/act'&&body?.do==='archive_held_batch'){await pause(25);assert(body.held?.length===1&&body.held[0].id==='6'.repeat(32)&&body.held[0].reason==='key_changed','exact held notice archived');overview.quarantine=[];emit();return{note:'Archived 1 notices on this device.'};}
+    if(suite==='requestdetails'&&p==='/api/act'&&body?.do==='archive_held_batch'){
+     await pause(25);
+     const ids=new Set(body.held.map(ref=>ref.id));
+     assert(ids.size&&ids.size===body.held.length&&body.held.every(ref=>overview.quarantine.some(q=>q.id===ref.id&&ref.reason===q.notice_reason&&ref.detail_code==='')),'exact retained IDs and reasons');
+     overview.quarantine=overview.quarantine.filter(q=>!ids.has(q.id));emit();return{note:'Archived '+ids.size+' notices on this device.'};
+    }
     if(p==='/api/groups/decide'){await pause(25);overview.group_invitations=overview.group_invitations.filter(g=>g.id!==body.id);emit();return{recorded:true};}
     if(p==='/api/person/label'){if(trustedBackend==='delayed')await pause(1200);else await pause(25);if(trustedBackend==='failing')throw Error('Synthetic profile save unavailable');me.label=body.label;emit();return clone(me);}
     if(p==='/api/get-app')return{detected:'linux',platforms:[{id:'linux',label:'Linux',url:'https://fixture.invalid/linux'},{id:'macos',label:'macOS',url:'https://fixture.invalid/mac'},{id:'windows',label:'Windows',url:'https://fixture.invalid/windows'}]};
@@ -406,6 +416,8 @@ try {
   'agentnet:internal/ui/web/src/features/Approvals.reports.tsx#native/Collapsible.Trigger/#1':{primitive:'Collapsible.Trigger',kind:'disclose'},
   'agentnet:internal/ui/web/src/features/Approvals.sheets.tsx#Details/Collapsible.Trigger/#1':{primitive:'Collapsible.Trigger',kind:'disclose'},
   'agentnet:internal/ui/web/src/features/Approvals.card.tsx#ProposalConfirmation/summary/#1':{primitive:'details/summary',kind:'toggle'},
+  'agentnet:internal/ui/web/src/features/Approvals.held.tsx#archiveable/summary/#1':{primitive:'details/summary',kind:'toggle'},
+  'agentnet:internal/ui/web/src/features/Approvals.held.tsx#copies/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Composer.schedule.tsx#renderRow/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Message.tsx#needsHumanDetail/summary/#2':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Message.actions.tsx#Toolbar/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
@@ -2753,9 +2765,30 @@ try {
    await tap('requestdetails.notice-hide',control('Hide notice',notice()),brief(()=>!notice()),'hidden notice leaves attention at input',()=>!notice()&&visibleText('Notice hidden on this device')&&overview.review.length===0);
    assert(reports.apiCalls.filter(c=>c.request?.do==='resolve').length===1&&reports.apiCalls.find(c=>c.request?.do==='resolve').request.id==='3'.repeat(32),'one exact notice resolve');
    const heldRow=()=>[...root.querySelectorAll('section[aria-labelledby="oks-heldback"] li')].find(shown);
-   assert(heldRow()?.textContent.includes('Fixture held message from a changed identity'),'held changed-identity decision missing');
-   await tap('requestdetails.held-check',control('Check and trust…',heldRow()),brief(()=>control('Checking…',heldRow())?.disabled===true),'identity check pending at input',()=>visibleText('Its identity is already trusted here.')&&!!control('Check and trust…',heldRow()));
-   await tap('requestdetails.held-archive',control('Archive notice',heldRow()),brief(()=>control('Archiving…',heldRow())?.disabled===true),'exact held notice shows Archiving… at input',()=>!heldRow()&&overview.quarantine.length===0);
+   if(host.platform==='daemon'){
+    assert(heldRow()?.textContent.includes('Fixture held message from a changed identity'),'held changed-identity decision missing');
+    await tap('requestdetails.held-check',control('Check and trust…',heldRow()),brief(()=>control('Checking…',heldRow())?.disabled===true),'identity check pending at input',()=>visibleText('Its identity is already trusted here.')&&!!control('Check and trust…',heldRow()));
+    await tap('requestdetails.held-archive',control('Archive notice',heldRow()),brief(()=>control('Archiving…',heldRow())?.disabled===true),'exact held notice shows Archiving… at input',()=>!heldRow()&&!overview.quarantine.some(q=>q.id==='6'.repeat(32)));
+   }else assert(!heldRow()&&!control('Check and trust…'),'browser and Android never offer a local trust decision');
+   await settings('About');
+   const technical=control('Technical details'),diagnostics=()=>active('section[aria-labelledby="sync-diagnostics"]');
+   await tap('requestdetails.technical',technical,()=>technical.getAttribute('aria-expanded')==='true'&&!!diagnostics(),'technical details expose the retained records');
+   const records=diagnostics().querySelector('details'),group=()=>[...records.querySelectorAll('li')].find(li=>li.textContent.includes('Fixture missing chat context'));
+   await tap('requestdetails.retained',records.querySelector('summary'),()=>records.open&&!!group()&&shown(group()),'retained records include the pending context group');
+   assert(!control('Check and trust…',records),'diagnostics must never grant trust');
+   const copies=group().querySelector('details'),listed=()=>copies.querySelectorAll('li');
+   await tap('requestdetails.copies',copies.querySelector('summary'),()=>copies.open&&listed().length===20,'first twenty individual retained copies');
+   await tap('requestdetails.more-copies',control('Show more copies (1)',copies),()=>listed().length===21&&!control(/^Show more copies/,copies),'last retained copy appears');
+   const last=listed()[20],lastID=(21).toString(16).padStart(32,'0'),archived=()=>reports.apiCalls.filter(c=>c.request?.do==='archive_held_batch').at(-1)?.request.held;
+   assert(last.textContent.includes(lastID),'expected final notice in time order');
+   await tap('requestdetails.copy-archive',control('Archive notice',last),brief(()=>control('Archiving…',last)?.disabled===true),'only the exact copy being archived is pending',
+    ()=>listed().length===20&&!copies.textContent.includes(lastID)&&archived()?.length===1&&archived()[0].id===lastID);
+   await tap('requestdetails.group-archive',control('Archive these 20 notices',group()),brief(()=>control('Archiving…',group())?.disabled===true),'the selected group is pending',
+    ()=>!group()&&archived()?.length===20&&overview.quarantine.every(q=>q.code!=='proof_pending'));
+   const left=overview.quarantine.map(q=>q.id);
+   assert(left.length===(host.platform==='daemon'?1:2)&&left.includes((22).toString(16).padStart(32,'0')),'unrelated retained records did not survive');
+   await tap('requestdetails.all-archive',control(/^Archive (1 notice|all 2 notices)$/,records),brief(()=>control('Archiving…',records)?.disabled===true),'remaining notices pending before archive confirmation',
+    ()=>!diagnostics()&&!overview.quarantine.length&&archived()?.length===left.length&&archived().every(ref=>left.includes(ref.id)));
   }
   if(suite==='storage'){
    await settings('Storage');await until(()=>control('Free up space…'),'storage loaded');

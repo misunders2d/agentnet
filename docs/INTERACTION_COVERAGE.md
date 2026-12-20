@@ -1,5 +1,28 @@
 # Next-release interaction coverage and responsiveness
 
+## Request decisions and retained records, December 20, 2026
+
+The `requestdetails` workload exercises a refused decline and checks
+that only the affected request returns. It checks the exact person and
+device behind Details, cancels without writing, approves the same
+person and hides a separate notice by ID. Only the desktop daemon
+offers the changed-key trust decision. It reports that an identity
+is already trusted only after checking it. A browser or Android host
+must keep that decision out of Requests.
+
+Settings → About → Technical details exposes retained records. The
+workload opens the last of 21 records, archives one, archives its
+remaining group and verifies unrelated notices survive. Only then
+does it archive the remaining notices. The fixture verifies IDs,
+reasons, pending states and final removal. It never grants trust.
+
+On the `38f12b87` UI, untagged Chromium, Firefox and WebKit at 1440
+and 390 px passed all 204 browser actions, normal history with both
+ordinary and delayed responses. Maximum local feedback was 29 ms.
+Tagged Chromium at 1440, 390, 360 and 320 px also exercised the desktop
+decision with normal history and both write conditions. The 152
+actions took at most 19 ms to respond. These use synthetic data.
+
 ## Read each original history item once per check, December 20, 2026
 
 MEL-942 keeps the TDLib newest-first walk and the existing separate
