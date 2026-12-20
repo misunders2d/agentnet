@@ -715,7 +715,7 @@ try {
  await nav('Agents',()=>visibleText('Agents'));
  await nav('Review',()=>visibleText('Requests'),'Requests');
  {const chats=button(/^Chats/);assert(chats,'Missing navigation Chats');chats.click();await frame();}
- await nav('Outbox',()=>visibleText('Outbox'),/^Outbox\b/);
+ await nav('Outbox',()=>!!root.querySelector('section[aria-label="Outbox"]'),/^Outbox\b/); // a Chats filter (owner, 2026-12-20)
  for(const name of ['Drafts','Reminders','Scheduled'])await measure('outbox.'+name.toLowerCase(),()=>button(name).click(),()=>button(name)?.getAttribute('aria-current')==='page','selected '+name+' section is current');
  }
  if(suite==='settings'){
@@ -737,7 +737,7 @@ try {
  }
  }
  if(suite==='navigation'){
- await nav('Chats',()=>[...root.querySelectorAll('[data-part="list"]')].some(onScreen));
+ await nav('Chats',()=>[...root.querySelectorAll('[data-part="list"]')].some(onScreen)&&!root.querySelector('section[aria-label="Outbox"]'));
  const chatSearch=()=>[...scope().querySelectorAll('[data-part="list"] input[type="search"]')].find(onScreen);
  const searchButton=button('Search chats');if(searchButton)await measure('search.open',()=>searchButton.click(),()=>!!chatSearch(),'chat search field visible in the active list');
  const search=chatSearch();if(search){const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;await measure('search.no-results',()=>{set.call(search,'No such synthetic person');search.dispatchEvent(new Event('input',{bubbles:true}));},()=>visibleText('Nothing matches'),'visible empty search result');await measure('search.clear',()=>button('Clear search').click(),()=>search.value===''&&buttons().some(b=>label(b).includes('Vitalii')),'search cleared and original chat row visible');}

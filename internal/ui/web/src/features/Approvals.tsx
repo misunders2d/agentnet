@@ -21,11 +21,11 @@ import { Button } from "../ui/Button";
 import { Tag } from "../ui/Tag";
 import { ScreenTitle } from "./Approvals.title";
 import { ConfirmSheet, Details, Row } from "./Approvals.sheets";
-import { Reports } from "./Approvals.reports";
+import { Reports, nativeReport, reportNotices } from "./Approvals.reports";
 import { Body, Card, OpenCard, Landing, kindTag, useLand, useOpen } from "./Approvals.parts";
 import { ConvRow } from "./Approvals.conv";
 import { HeldBack, heldDecisionPeers } from "./Approvals.held";
-import { capital, decidable, inSentence, isSelfConsent, nameOf, whyWords } from "./Approvals.words";
+import { capital, decidable, inSentence, nameOf, whyWords } from "./Approvals.words";
 import { DeviceDecisions } from "./DeviceDecisions";
 import { GroupDecisions } from "./GroupDecisions";
 
@@ -111,8 +111,11 @@ export function OksView() {
   const names = useAgentNames();
   const count = needsYouCount(o, store.host.platform === "daemon");
 
+  // Requests lists only what this person decides here (owner, 2026-12-20).
+  // Requests decided on another device stay in their chats; other computers'
+  // reports are on the Agents page. Questions asked of this person stay: here
+  // is where they are answered in the chat or marked as handled.
   const items: Item[] = [];
-  const elsewhere: T.ConvItem[] = [];
   const working: T.ConvItem[] = [];
   const workingReviews = (o?.review || []).filter(isWorkingReview).sort(newestFirst);
   if (o) {
@@ -121,7 +124,7 @@ export function OksView() {
       if (c.reason === "agent_needs_human") continue; // the agent's own chat message, never a Review card
       if (isWorkingItem(c) || isRunningElsewhere(c)) working.push(c); // running: listed apart with Stop, not counted
       else if (c.stale) continue; // its host's word is not current: nothing to decide, so not a request (owner, 2026-12-20: Requests lists only decisions)
-      else if (c.decide_on) elsewhere.push(c); // decided on another device: listed apart, not counted
+      else if (c.decide_on) continue; // decided on another device: in its chat, not here
       else items.push({ key: "n:" + c.conv + ":" + (c.id || c.pid), at: c.at, node: <ConvRow c={c} o={o} /> });
     }
     for (const r of (o.review || []).filter((r) => r.reason === "relay_storage")) items.push({ key: "rs:" + r.id, at: r.at, node: <RelayStorageRow r={r} /> });
@@ -129,15 +132,13 @@ export function OksView() {
     for (const l of deviceAsks(o)) items.push({ key: "d:" + l.id, at: l.requested_at, node: <DeviceRow l={l} /> });
     for (const a of groupAdminAsks(o)) items.push({ key: "a:" + a.conv + ":" + a.person.person, at: a.created, node: <GroupAdminRow a={a} /> });
     items.sort(newestFirst);
-    elsewhere.sort(newestFirst);
     working.sort(newestFirst);
   }
   const held = [...(o?.held || [])].sort(newestFirst);
   const security = (o?.review || []).filter((r) => r.reason === "device_admin").sort(newestFirst);
-  // A report listing only agents' needs_human results duplicates their chat messages.
-  const onlyAgentMessages = (r: T.ReviewItem) => !!r.report?.items?.length && r.report.items.every(x => !x.native && x.state === "needs_human");
-  const notices = (o?.review || []).filter((r) => r.notice && !isSelfConsent(r) && r.reason !== "device_admin" && r.reason !== "relay_storage" && !onlyAgentMessages(r));
-  const keys = [...items.map((i) => i.key), ...working.map((c) => "w:" + c.conv + ":" + c.id), ...workingReviews.map((r) => "w:r:" + r.id), ...held.map((c) => "h:" + c.conv + ":" + c.id), ...elsewhere.map((c) => "e:" + c.conv + ":" + (c.id || c.pid)), ...security.map((r) => "a:" + r.id)];
+  // Your own agents' native permission requests are decisions; other reports are not.
+  const notices = reportNotices(o).filter(nativeReport);
+  const keys = [...items.map((i) => i.key), ...working.map((c) => "w:" + c.conv + ":" + c.id), ...workingReviews.map((r) => "w:r:" + r.id), ...held.map((c) => "h:" + c.conv + ":" + c.id), ...security.map((r) => "a:" + r.id)];
   const { root, title, land } = useLanding(keys.join("\n"));
 
   if (!o) return loadError ? <Failed text={loadError} retry={() => store.retryNow()} /> : <Loading />;
@@ -159,7 +160,7 @@ export function OksView() {
             {items.map((i) => <Listed key={i.key} k={i.key} land={land}>{i.node}</Listed>)}
           </ul>
         </div>
-      ) : !dismissing && !deviceDecisions && !groupDecisions && !held.length && !elsewhere.length && !working.length && !workingReviews.length && <AllClear />}
+      ) : !dismissing && !deviceDecisions && !groupDecisions && !held.length && !working.length && !workingReviews.length && !notices.length && <AllClear />}
       {(working.length > 0 || workingReviews.length > 0) && (
         <section className="px-4 pt-6" aria-labelledby="oks-working">
           <h2 id="oks-working" className="text-[14px] font-semibold text-muted">Running now</h2>
@@ -176,15 +177,6 @@ export function OksView() {
           <p className="pt-1 text-[14px] text-text-2">Answer them in the chat if you want to. Nothing runs them.</p>
           <ul className="flex flex-col gap-3 pt-3">
             {held.map((c) => { const k = "h:" + c.conv + ":" + c.id; return <Listed key={k} k={k} land={land}><ConvRow c={c} o={o} /></Listed>; })}
-          </ul>
-        </section>
-      )}
-      {elsewhere.length > 0 && (
-        <section className="px-4 pt-6" aria-labelledby="oks-elsewhere">
-          <h2 id="oks-elsewhere" className="text-[14px] font-semibold text-muted">Decided on your other devices</h2>
-          <p className="pt-1 text-[14px] text-text-2">Your agent runs on another of your devices, so you decide these there.</p>
-          <ul className="flex flex-col gap-3 pt-3">
-            {elsewhere.map((c) => { const k = "e:" + c.conv + ":" + (c.id || c.pid); return <Listed key={k} k={k} land={land}><ConvRow c={c} o={o} /></Listed>; })}
           </ul>
         </section>
       )}

@@ -39,7 +39,7 @@ for (const tab of ['agents','oks','outbox','chats','settings']) {
   const tree = shell.Desktop({tab, oks:2, overview, store, main:page});
   const main = named(tree, 'main')[0], aside = named(tree, 'aside');
   assert(main, tab + ' has a workspace');
-  if (['agents','oks','outbox'].includes(tab)) {
+  if (['agents','oks'].includes(tab)) {
     assert.equal(aside.length, 0, tab + ' is not squeezed into the chat-list column');
     assert.equal(named(main, 'CurrentPage').length, 1, tab + ' occupies the main pane');
     assert.equal(named(main, 'Conversation').length, 0, tab + ' does not show an unrelated chat');
@@ -49,8 +49,8 @@ for (const tab of ['agents','oks','outbox','chats','settings']) {
     assert.equal(aside[0].props['data-part'], 'list-panel');
     assert.equal(named(aside[0], 'ListResizer').length + nodes(aside[0]).filter(n => typeof n.tag === 'function' && n.tag.name === 'ListResizer').length, 1, tab + ' list can be resized');
     assert.equal(named(aside[0], 'CurrentPage').length, 1);
-    if (tab === 'chats') {
-      assert.strictEqual(named(main, 'Conversation')[0].props.o, open, 'Chats restores the exact open conversation');
+    if (tab === 'chats' || tab === 'outbox') { // Outbox is a Chats filter (owner, 2026-12-20)
+      assert.strictEqual(named(main, 'Conversation')[0].props.o, open, tab + ' keeps the exact open conversation');
       assert.equal(named(main, 'RoomPanel').length, 1);
     } else {
       assert.equal(named(main, 'SettingsPane').length, 1, 'Settings keeps details in the main pane');

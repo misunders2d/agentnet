@@ -1116,8 +1116,9 @@ if(process.env.AGENTNET_REPORT_HISTORY_REGRESSION==='1'){
   await original.locator('[data-agent-needs-you]').getByRole('button',{name:'Reply',exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>fixture.thread.messages.find(m=>m.id==='3'.repeat(32)).exec.state),'needs_human','same-outcome follow-up success cannot invent an exact resolution');
   if(width===390)await page.getByRole('button',{name:'Back to chats',exact:true}).click();
-  await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:/^Requests/}).click();
-  await page.getByRole('heading',{name:'Requests',exact:true}).waitFor();
+  // Other computers' reports are on the Agents page; Requests lists only decisions (owner, 2026-12-20).
+  await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:/^Agents/}).click();
+  await page.getByRole('heading',{name:'Agents',exact:true}).waitFor();
   const reports=page.locator('div').filter({has:page.getByRole('button',{name:/^Reports from other computers/})}).last();
   for(const mode of ['active','confirmed','refused','new-attempt','empty-iso','empty-tie']){
    await page.evaluate(mode=>{setReportHistory(mode);reloadFixture();},mode);

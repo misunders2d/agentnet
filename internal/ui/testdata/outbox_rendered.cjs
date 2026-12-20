@@ -167,7 +167,7 @@ const settle=async page=>{
         assert(boxes.every((b,i)=>b.height>=44&&b.width>=48&&b.x>=0&&b.right<=width+1&&(!i||b.x>=boxes[i-1].right-1)),'four phone tabs fit without overlap');
       }
       {const ob=page.getByRole('button',{name:/^Outbox\b/});if(!await ob.isVisible())await nav.getByRole('button',{name:/^Chats/}).click();await ob.click();}
-      let outbox=page.getByRole('region',{name:'Outbox',exact:true});await outbox.getByRole('heading',{name:'Outbox',exact:true}).waitFor();
+      let outbox=page.getByRole('region',{name:'Outbox',exact:true});await outbox.getByRole('heading',{name:'Outbox',exact:true}).waitFor({state:'attached'});
       const sections=()=>outbox.getByRole('navigation',{name:'Outbox',exact:true});
       const reminderTab=()=>sections().getByRole('button',{name:/^Reminders\b/});
       await reminderTab().getByText('3 due',{exact:true}).waitFor();
@@ -178,7 +178,9 @@ const settle=async page=>{
       await sections().getByRole('button',{name:'Scheduled',exact:true}).focus();await page.keyboard.press('Enter');
       await settle(page);
       assert.equal(await page.getByRole('dialog').count(),0,'Outbox is a page, not a chat modal');
-      const bounds=await outbox.boundingBox();assert(bounds.width>(width===1280?700:330),'Outbox uses the available page width');
+      const bounds=await outbox.boundingBox();assert(bounds.width>(width===1280?280:330),'Outbox uses the available width');
+      if(width===1280){const col=await page.locator('[data-part="list-panel"]').boundingBox();assert(bounds.x>=col.x-1&&bounds.x+bounds.width<=col.x+col.width+1,'Outbox is a filter inside the Chats column '+JSON.stringify({bounds,col}));}
+      assert.equal(await page.getByRole('button',{name:/^Outbox\b/}).getAttribute('aria-pressed'),'true','the Outbox filter is selected');
       const active=()=>outbox.getByRole('region',{name:'Active scheduled messages',exact:true});
       await active().getByRole('article').last().waitFor();assert.equal(await active().getByRole('article').count(),20);
       assert.equal(await outbox.getByRole('textbox',{name:'Scheduled message text',exact:true}).count(),0,'twenty rows do not mount twenty editors');

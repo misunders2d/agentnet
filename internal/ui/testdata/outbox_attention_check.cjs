@@ -62,8 +62,9 @@ for (const overview of [null, undefined, {}, { remind: false, reminders: [remind
   assert.deepEqual(JSON.parse(JSON.stringify(model.outboxAttention(overview))), { scheduled: 0, drafts: 0, reminders: 0, total: 0 });
 }
 assert.deepEqual(JSON.parse(JSON.stringify(model.outboxAttention({ remind: true, reminders: [reminder(true), reminder(false), reminder(true)] }))), { scheduled: 0, drafts: 0, reminders: 2, total: 2 });
-// Outbox opens from the Chats header on phone and desktop alike (owner, 2026-12-20): one button, the shared source.
+// Outbox is a filter inside Chats on phone and desktop alike (owner, 2026-12-20), counted from the shared source.
 const list = fs.readFileSync(path.join(sourceRoot, 'features/ChatList.tsx'), 'utf8');
-assert.equal((list.match(/outboxAttention\(overview\)\.total/g) || []).length, 1, 'the Chats header Outbox button uses the shared source');
-assert.equal((list.match(/<OutboxButton overview=\{overview\} \/>/g) || []).length, 2, 'phone and desktop Chats headers both show it');
-console.log('PASS actual Outbox attention: shared Chats-header source; zero/one/many and future/unsupported cases; empty selected pane; exact section callback; accessible labels/current section; no draft unread');
+assert.equal((list.match(/outboxAttention\(overview\)\.total/g) || []).length, 1, 'the Chats Outbox filter uses the shared source');
+assert.equal((list.match(/data-part="outbox-open"/g) || []).length, 2, 'phone chip and desktop tab both offer the Outbox filter');
+assert.equal((list.match(/<Outbox embedded \/>/g) || []).length, 1, 'Outbox shows inside the chat list');
+console.log('PASS actual Outbox attention: shared Chats-filter source; zero/one/many and future/unsupported cases; empty selected pane; exact section callback; accessible labels/current section; no draft unread');

@@ -60,7 +60,7 @@ a contract: AgentNet keeps them on the same elements, and
 | `list-panel` | The desktop list column (`data-hidden` while its rail item hides it; width from `--an-list-width`) |
 | `list-resize` | Its separator: drag, arrow keys (Shift for bigger steps), Home/End, double-click to reset |
 | `list-title` | Its heading (`words.chats`) |
-| `outbox-open` | The Chats header's Outbox button (scheduled messages, drafts, reminders); its badge counts due reminders |
+| `outbox-open` | The Outbox filter inside Chats (scheduled messages, drafts, reminders): a chip on phones, a tab beside Grouped/Recent on desktops; its badge counts due reminders |
 | `chat-row` | One chat in the list (`data-kind`: agent, group, person…; `data-unread` when unread) |
 | `chat-title-line` | The row's first line: title, then time |
 | `chat-title` | The chat's name |

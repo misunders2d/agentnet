@@ -21,6 +21,7 @@ import { AgentAvatar, PersonAvatar } from "../ui/Avatar";
 import { Button, IconButton } from "../ui/Button";
 import { words } from "../skin/brand";
 import { outboxAttention } from "../outbox-attention";
+import { Outbox } from "./Outbox";
 
 type Filter = "all" | ChatItem["kind"];
 const filters: { id: Filter; label: string }[] = [
@@ -49,6 +50,7 @@ export function ChatList() {
   const loadError = useStore(store, (s) => s.loadError);
   const open = useStore(store, (s) => s.open);
   const pending = useStore(store, (s) => s.pending);
+  const tab = useStore(store, (s) => s.tab);
   // The chosen row lights up at once (on a phone too, while its chat loads).
   const lit = wide ? pending ?? open : pending;
   const agentNames = useAgentNames();
@@ -92,6 +94,22 @@ export function ChatList() {
   const kinds = new Set(items.map((i) => i.kind));
   const shownFilters = kinds.size > 1 ? filters.filter((f) => f.id === "all" || kinds.has(f.id)) : [];
   const q = query.trim();
+  // Outbox is a filter of Chats (owner, 2026-12-20): scheduled messages,
+  // drafts and reminders. A search always looks through the chats.
+  const outbox = tab === "outbox" && !q;
+  const due = outboxAttention(overview).total;
+  const toChats = () => { if (tab === "outbox") store.showTab("chats"); };
+  const outboxChip = (
+    <button type="button" aria-pressed={outbox} data-part="outbox-open" onClick={() => store.showTab("outbox")}
+      aria-label={"Outbox" + (due ? ", " + due + " " + (due === 1 ? "reminder" : "reminders") + " due" : "")}
+      title="Scheduled messages, drafts and reminders" className="group min-w-11 shrink-0 py-1 lg:py-1.5">
+      <span className={"flex h-9 min-w-11 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 text-[14px] font-extrabold stroke transition-colors duration-200 ease-out-soft lg:h-8 @max-[20rem]:px-0.5 "
+        + (outbox ? "bg-ink text-canvas" : "bg-surface text-ink group-hover:bg-sunken")}>
+        <IconClock size={16} stroke={2.2} aria-hidden="true" className="@max-[20rem]:hidden" />Outbox
+        {due > 0 && <span aria-hidden="true" className="min-w-5 rounded-full bg-danger px-1 text-center text-[13px] font-bold leading-5 text-on-danger tnum">{due}</span>}
+      </span>
+    </button>
+  );
   const grouped = wide && mode === "grouped" && !q && kinds.size > 1;
   const active: Filter = wide && mode === "grouped" || filter === "all" || !kinds.has(filter) ? "all" : filter;
   const shown = items.filter((i) => (active === "all" || i.kind === active)
@@ -134,7 +152,7 @@ export function ChatList() {
   return (
     <section aria-label="Chats" data-part="list" className="pb-8 lg:pb-4">
       {wide ? (
-        <div className="flex items-center justify-between gap-3 px-3 pt-3.5">{title}<span className="flex items-center gap-2"><OutboxButton overview={overview} /><NewChatButton /></span></div>
+        <div className="flex items-center justify-between gap-3 px-3 pt-3.5">{title}<NewChatButton /></div>
       ) : (
         <>
           <div className="flex items-center gap-2 px-4 pt-3">
@@ -142,7 +160,6 @@ export function ChatList() {
             <span className="flex-1" />
             <IconButton label="Search chats" onClick={() => { setSearching(true); requestAnimationFrame(() => search.current?.focus()); }}
               aria-expanded={showSearch} className="bg-surface stroke"><IconSearch size={20} stroke={2.2} /></IconButton>
-            <OutboxButton overview={overview} />
             <NewChatButton />
           </div>
           <div className="flex items-end justify-between px-4 pt-5">
@@ -190,35 +207,58 @@ export function ChatList() {
 
       {!overview ? (loadError ? <LoadFailed text={loadError} /> : <Skeleton />) : (
         <>
-          {!q && <NeedsYouBanner overview={overview} agentNames={agentNames} />}
-          {!q && <GroupInvitations />}
-          {!q && <GroupChanges />}
-          {!q&&savedAgentHistory&&<p className="px-4 pt-3 text-[14px] text-muted">Saved agent history is available in Search chats.</p>}
-          {overview.persons && !overview.person && <NoName />}
-          {wide && !q && kinds.size > 1 && (
+          {!q && !outbox && <NeedsYouBanner overview={overview} agentNames={agentNames} />}
+          {!q && !outbox && <GroupInvitations />}
+          {!q && !outbox && <GroupChanges />}
+          {!q&&!outbox&&savedAgentHistory&&<p className="px-4 pt-3 text-[14px] text-muted">Saved agent history is available in Search chats.</p>}
+          {overview.persons && !overview.person && !outbox && <NoName />}
+          {wide && !q && (
             <div role="group" aria-label="Chat list layout" className="mx-3 mt-2 flex gap-4 border-b border-hairline px-1">
-              {(["grouped", "recent"] as const).map((option) => (
-                <button key={option} type="button" aria-pressed={mode === option} onClick={() => chooseMode(option)}
-                  className={"-mb-px min-h-11 fine-only:min-h-8 border-b-2 px-0.5 text-[14px] font-semibold focus-visible:outline-2 focus-visible:outline-agent-ink "
-                    + (mode === option ? "border-ink text-ink" : "border-transparent text-text-2 hover:text-ink")}>
-                  {option === "grouped" ? "Grouped" : "Recent"}
-                </button>
-              ))}
+              {(kinds.size > 1 ? ["grouped", "recent"] as const : ["all"] as const).map((option) => {
+                const on = !outbox && (option === "all" || mode === option);
+                return (
+                  <button key={option} type="button" aria-pressed={on} onClick={() => { if (option !== "all") chooseMode(option); toChats(); }}
+                    className={"-mb-px min-h-11 fine-only:min-h-8 border-b-2 px-0.5 text-[14px] font-semibold focus-visible:outline-2 focus-visible:outline-agent-ink "
+                      + (on ? "border-ink text-ink" : "border-transparent text-text-2 hover:text-ink")}>
+                    {option === "grouped" ? "Grouped" : option === "recent" ? "Recent" : "All"}
+                  </button>
+                );
+              })}
+              <button type="button" aria-pressed={outbox} data-part="outbox-open" onClick={() => store.showTab("outbox")}
+                aria-label={"Outbox" + (due ? ", " + due + " " + (due === 1 ? "reminder" : "reminders") + " due" : "")} title="Scheduled messages, drafts and reminders"
+                className={"-mb-px ml-auto flex min-h-11 items-center gap-1 fine-only:min-h-8 border-b-2 px-0.5 text-[14px] font-semibold focus-visible:outline-2 focus-visible:outline-agent-ink "
+                  + (outbox ? "border-ink text-ink" : "border-transparent text-text-2 hover:text-ink")}>
+                Outbox{due > 0 && <span aria-hidden="true" className="min-w-5 rounded-full bg-danger px-1 text-center text-[13px] font-bold leading-5 text-on-danger tnum">{due}</span>}
+              </button>
             </div>
           )}
-          {shownFilters.length > 0 && !(wide && mode === "grouped") && chatsShown && (
-            <div role="group" aria-label="Show" className="flex gap-1 px-4 pt-4 lg:px-3 lg:pt-2.5 @max-[20rem]:gap-0.5 @max-[20rem]:px-1">
-              {shownFilters.map((f) => (
-                <button key={f.id} type="button" aria-pressed={active === f.id} onClick={() => setFilter(f.id)} className="group min-w-11 shrink-0 py-1 lg:py-1.5">
-                  <span className={"flex h-9 min-w-11 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 text-[14px] font-extrabold stroke transition-colors duration-200 ease-out-soft lg:h-8 @max-[20rem]:px-0.5 "
-                    + (active === f.id ? "bg-ink text-canvas" : "bg-surface text-ink group-hover:bg-sunken")}>
+          {!wide && (!q || shownFilters.length > 0 && chatsShown) && (
+            <div role="group" aria-label="Show" className="flex gap-1 overflow-x-auto px-4 pt-4 [scrollbar-width:none] @max-[20rem]:gap-0.5 @max-[20rem]:px-1">
+              {(shownFilters.length ? shownFilters : filters.slice(0, 1)).map((f) => (
+                <button key={f.id} type="button" aria-pressed={!outbox && active === f.id} onClick={() => { setFilter(f.id); toChats(); }} className="group min-w-11 shrink-0 py-1">
+                  <span className={"flex h-9 min-w-11 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 text-[14px] font-extrabold stroke transition-colors duration-200 ease-out-soft @max-[20rem]:px-0.5 "
+                    + (!outbox && active === f.id ? "bg-ink text-canvas" : "bg-surface text-ink group-hover:bg-sunken")}>
                     {f.id === "agent" && <IconRobot size={16} stroke={2.2} aria-hidden="true" className="@max-[20rem]:hidden" />}{f.label}
+                  </span>
+                </button>
+              ))}
+              {!q && outboxChip}
+            </div>
+          )}
+          {wide && shownFilters.length > 0 && mode !== "grouped" && chatsShown && !outbox && (
+            <div role="group" aria-label="Show" className="flex gap-1 px-3 pt-2.5">
+              {shownFilters.map((f) => (
+                <button key={f.id} type="button" aria-pressed={active === f.id} onClick={() => setFilter(f.id)} className="group min-w-11 shrink-0 py-1.5">
+                  <span className={"flex h-8 min-w-11 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 text-[14px] font-extrabold stroke transition-colors duration-200 ease-out-soft "
+                    + (active === f.id ? "bg-ink text-canvas" : "bg-surface text-ink group-hover:bg-sunken")}>
+                    {f.id === "agent" && <IconRobot size={16} stroke={2.2} aria-hidden="true" />}{f.label}
                   </span>
                 </button>
               ))}
             </div>
           )}
-          {chatsShown && shown.length > 0 && (
+          {outbox && <Outbox embedded />}
+          {!outbox && chatsShown && shown.length > 0 && (
             <ul ref={results} className={"pt-2 " + (wide ? "flex flex-col gap-0.5 px-1.5" : "")} aria-label={q ? "Matching chats" : "Chats"}
               onKeyDown={e => {
                 if (!q || e.defaultPrevented || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
@@ -249,7 +289,7 @@ export function ChatList() {
               }) : shown.map((i) => row(i, overview))}
             </ul>
           )}
-          {!q && !items.length && overview.person && <NoChats />}
+          {!q && !outbox && !items.length && overview.person && <NoChats />}
           {q && chatsShown && overview.topic_list && <TopicResults query={q} onCount={setTopicHits} />}
           {q && chatsShown && <SearchExtras query={q} overview={overview} none={!shown.length && !topicHits && found.done && !found.count} />}
           {q && (
@@ -403,18 +443,5 @@ function Skeleton() {
         </li>
       ))}
     </ul>
-  );
-}
-
-/** OutboxButton: scheduled messages, drafts and reminders, opened from Chats
- *  (no separate tab: owner, 2026-12-20). Due reminders show as its badge. */
-function OutboxButton({ overview }: { overview: T.Overview | null }) {
-  const store = useApp();
-  const due = outboxAttention(overview).total;
-  return (
-    <IconButton label={"Outbox" + (due ? ", " + due + " " + (due === 1 ? "reminder" : "reminders") + " due" : "")}
-      title="Outbox: scheduled messages, drafts and reminders" badge={due || undefined} data-part="outbox-open" onClick={() => store.showTab("outbox")} className="bg-surface stroke">
-      <IconClock size={20} stroke={2.2} />
-    </IconButton>
   );
 }

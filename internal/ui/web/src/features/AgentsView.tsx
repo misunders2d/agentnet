@@ -4,7 +4,7 @@
 // signed in or working; a permission holds only as the server lists it.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Switch } from "@base-ui/react/switch";
-import { IconChevronRight, IconDevices, IconPlus, IconSettings } from "@tabler/icons-react";
+import { IconChevronRight, IconPlus, IconSettings } from "@tabler/icons-react";
 import { errorText, type T } from "../api";
 import { useAgentNames, useApp } from "../context";
 import { concreteAgentLabel, currentAgentTarget, currentCatalogAgents, agentName, agentWhere, deviceKind, niceDevice, personName } from "../model";
@@ -14,13 +14,14 @@ import { Button } from "../ui/Button";
 import { Tag } from "../ui/Tag";
 import { ScreenTitle } from "./Approvals.title";
 import { ConfirmSheet, Details, Row } from "./Approvals.sheets";
-import { capital, deviceWords, isMine } from "./Approvals.words";
+import { capital, isMine } from "./Approvals.words";
 import { AgentSheet, type AgentSetup } from "./AgentsView.forms";
 import { AgentChatButton, OwnAgentChats } from "./AgentChat";
 import { AgentModelReport } from "./AgentModelReport";
 import { AssistantSetup } from "./AssistantSetup";
 import { DefaultAgentChoice } from "./DefaultAgent";
-import { latestThreads, PermissionsLine, useGrants, warmGrants } from "./AgentsView.grants";
+import { PermissionsLine, useGrants, warmGrants } from "./AgentsView.grants";
+import { Reports, nativeReport, reportNotices } from "./Approvals.reports";
 import { eventKind } from "./Message.model";
 
 type Load<V> = { v?: V; error?: string };
@@ -71,6 +72,8 @@ export function AgentsView() {
   const o = useStore(store, (s) => s.overview);
   const data = useAgentData(o);
   const grants = useGrants();
+  // Kept here: a refused dismiss brings the reports back with their retry showing.
+  const [reportsOpen, setReportsOpen] = useState<boolean>();
   if (!o) return <div className="px-4 pt-5" aria-busy="true"><div className="h-7 w-28 rounded-lg bg-sunken" /><div className="mt-6 h-40 rounded-2xl border-[1.5px] border-hairline motion-safe:animate-pulse" /></div>;
   return (
     <div className="pb-10">
@@ -84,7 +87,7 @@ export function AgentsView() {
         <OwnAgentChats overview={o} includeLocal={false} quiet />
       </Section>
 
-      <ReportsNote o={o} />
+      <ReportsNote o={o} open={reportsOpen} onOpenChange={setReportsOpen} />
 
       {!data.browser && <Section title="Permissions"><PermissionsLine grants={grants} /></Section>}
 
@@ -231,24 +234,12 @@ function MakeDefault({id}:{id:string}){const store=useApp();return <Button size=
 
 // Your agents on your other devices that this one talks with. A device that
 // only sends reports here is not one: it is in ReportsNote.
-// ReportsNote: devices that tell this one when something waits for a person
-// there. Their reports are in Review; deciding happens on that device.
-function ReportsNote({ o }: { o: T.Overview }) {
-  const store = useApp();
-  const from = latestThreads(o).filter((t) => t.notice_only).map((t) => capital(deviceWords(t.peer, o)));
-  if (!from.length) return null;
-  const who = from.length === 1 ? from[0] + " tells" : from.slice(0, -1).join(", ") + " and " + from[from.length - 1] + " tell";
-  return (
-    <Section title="Reports">
-      <article className="flex items-start gap-3 rounded-2xl border-[1.5px] border-dashed border-ink/30 px-4 py-3">
-        <IconDevices size={22} className="mt-0.5 shrink-0 text-text-2" aria-hidden="true" />
-        <div className="min-w-0 flex-1">
-          <p className="text-[15px] text-text-2">{who} this computer when something waits for a person there. The reports show in Requests; you decide on that device.</p>
-          <Button variant="outline" size="sm" className="mt-2" onClick={() => store.showTab("oks")}>See them in Requests</Button>
-        </div>
-      </article>
-    </Section>
-  );
+// ReportsNote: what other computers report waits for a person there. Nothing
+// to decide here, so it lives with the agents, not in Requests (owner, 2026-12-20).
+function ReportsNote({ o, open, onOpenChange }: { o: T.Overview; open?: boolean; onOpenChange: (open: boolean) => void }) {
+  const notices = reportNotices(o).filter((r) => !nativeReport(r));
+  if (!notices.length) return null;
+  return <Reports notices={notices} o={o} open={open} onOpenChange={onOpenChange} />;
 }
 
 // ---- other people's agents -------------------------------------------------------------

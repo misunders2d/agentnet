@@ -22,12 +22,12 @@ const {chromium} = require(process.env.AGENTNET_PLAYWRIGHT);
     assert.equal(await card(':stale-request').count(), 0, 'a stale word is no request');
     assert.equal(await p.locator('#oks-unreported').count(), 0, 'no informational No result list');
     assert.equal(await running.getByText(/Decide on/).count(), 0, 'running is no decision');
-    // Current awaiting: decided on the laptop.
-    await card(':awaiting-request').getByText(/^Decide on your laptop/i).waitFor();
+    // Current awaiting, decided on the laptop: nothing to decide here, so it stays in its chat (owner, 2026-12-20).
+    assert.equal(await card(':awaiting-request').count(), 0, 'a request decided on another device is not listed here');
     assert.match(await p.locator('header').first().textContent(), /Requests/);
     assert.equal(await p.getByText(/things? needs? you/).count(), 0, 'nothing is counted as needing this device');
     // A suspended device's copy says so; the headline is everyone else's.
-    await card(':awaiting-request').click();
+    await running.click();
     const bubble = p.locator('[data-mid="tolerance-msg"]');
     await bubble.waitFor();
     await p.getByText(/Delivered · Bob’s phone is suspended until it updates AgentNet/).first().waitFor();

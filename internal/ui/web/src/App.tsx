@@ -17,7 +17,6 @@ import { Settings, SettingsPane } from "./features/Settings";
 import { WorkspaceCoin } from "./features/WorkspaceSwitcher";
 import { ConnectionBanner } from "./features/Status";
 import { NativeRecovery } from "./features/NativeRecovery";
-import { Outbox } from "./features/Outbox";
 import { skin } from "./skin/brand";
 
 const tabs: { id: Tab; label: string; icon: typeof IconMessageCircle }[] = [
@@ -26,8 +25,8 @@ const tabs: { id: Tab; label: string; icon: typeof IconMessageCircle }[] = [
   { id: "oks", label: "Requests", icon: IconCircleCheck },
 ];
 // Four places (owner, 2026-12-20): Chats, Agents, Requests, Settings.
-// Scheduled, drafts and reminders (the "outbox" tab) open from Chats and
-// keep Chats lit.
+// Scheduled, drafts and reminders (the "outbox" tab) are a filter inside
+// Chats (owner choice, 2026-12-20) and keep Chats lit.
 const lit = (tab: Tab): Tab => tab === "outbox" ? "chats" : tab;
 
 /** chatsUnread: the Chats item's badge (MEL-889), from the totals behind the
@@ -61,7 +60,7 @@ export function App() {
   const ready = !!overview;
   useEffect(() => { if (ready) warmAgentData(store); }, [ready]);
 
-  const main = tab === "outbox" ? <Outbox /> : tab === "agents" ? <AgentsView /> : tab === "oks" ? <OksView /> : tab === "settings" ? <Settings /> : <ChatList />;
+  const main = tab === "agents" ? <AgentsView /> : tab === "oks" ? <OksView /> : tab === "settings" ? <Settings /> : <ChatList />;
   // Phone: an open conversation is a card pushed over the tabs from the
   // right; Back pulls it away. The tabs stay drawn under it only while it
   // moves. Another topic of the same agent is the same card; another
@@ -139,7 +138,7 @@ function PhoneTabs({ tab, oks, overview, store, main, scroll }: { tab: Tab; oks:
       <>
         <ConnectionBanner />
         <NativeRecovery />
-        <Swap id={tab} className="min-h-0 flex-1 overflow-clip" side="h-full" {...pages} ms={MOTION.page} label="tab">
+        <Swap id={lit(tab)} className="min-h-0 flex-1 overflow-clip" side="h-full" {...pages} ms={MOTION.page} label="tab">
           <div ref={box} className="h-full overflow-y-auto" onScroll={(e) => { if (tab === "chats") scroll.current = e.currentTarget.scrollTop; }}>{main}</div>
         </Swap>
         <nav aria-label="Main" data-part="tabs" className="grid grid-cols-4 border-t-[1.5px] border-outline bg-surface pb-[env(safe-area-inset-bottom)]">
@@ -188,7 +187,7 @@ function Desktop({ tab, oks, overview, store, main }: { tab: Tab; oks: number; o
   const settings = tab === "settings";
   // Lists use the side column. Setup and review are tasks in the workspace,
   // with room to read and act; the current chat stays remembered in the store.
-  const workspace = tab === "agents" || tab === "oks" || tab === "outbox";
+  const workspace = tab === "agents" || tab === "oks";
   const pages = usePages(tab);
   const [list, setListState] = useState(savedList);
   const setList = (next: { width: number; hidden: boolean }) => { setListState(next); saveList(next); };
@@ -236,7 +235,7 @@ function Desktop({ tab, oks, overview, store, main }: { tab: Tab; oks: number; o
         className={"relative min-h-0 min-w-0 overflow-hidden bg-[var(--an-sidebar,var(--an-canvas))] " + (hidden ? "" : "border-r-[1.5px] border-outline")}>
         {/* The list keeps its own width while the column is hidden, so nothing inside reflows. */}
         <div className="@container h-full" style={{ width: hidden ? list.width : undefined }}>
-          <Swap id={tab} className="h-full overflow-clip" side="h-full overflow-y-auto" {...pages} ms={MOTION.page} label="list">{main}</Swap>
+          <Swap id={lit(tab)} className="h-full overflow-clip" side="h-full overflow-y-auto" {...pages} ms={MOTION.page} label="list">{main}</Swap>
         </div>
         {!hidden && <ListResizer width={list.width} grid={grid} onWidth={(width) => setList({ ...list, width })} />}
       </aside>}
@@ -247,7 +246,7 @@ function Desktop({ tab, oks, overview, store, main }: { tab: Tab; oks: number; o
           <Swap id={pane} className="flex min-h-0 flex-1 flex-col" side="flex min-h-0 flex-1 flex-col" enter="an-pane-in" leave="an-pane-out" ms={MOTION.pane} label="pane">
             {workspace ? (
               <div data-workspace={tab} className="min-h-0 flex-1 overflow-y-auto">
-                <div className={tab === "outbox" ? "" : "@container mx-auto w-full max-w-[832px] lg:px-4 lg:pt-3"}>{main}</div>
+                <div className="@container mx-auto w-full max-w-[832px] lg:px-4 lg:pt-3">{main}</div>
               </div>
             ) : settings ? <SettingsPane /> : open ? <Conversation o={open} /> : <NothingOpen />}
           </Swap>

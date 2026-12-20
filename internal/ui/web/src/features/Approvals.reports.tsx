@@ -14,7 +14,7 @@ import { useRetainedText } from "../retained-text";
 import { latestReviewReport, ownReportResolution, when } from "../model";
 import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
-import { capital, deviceWords, kindWord } from "./Approvals.words";
+import { capital, deviceWords, isSelfConsent, kindWord } from "./Approvals.words";
 import { ResolveOwnRequest } from "./RequestResolution";
 import { AttentionReplyStatus } from "./Approvals.sheets";
 import { useStore, type AttentionReplyTarget } from "../store";
@@ -61,6 +61,16 @@ export function decidersWords(report: T.Report | undefined, host: string, o: T.O
   const list = names.length === 1 ? names[0] : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
   return list + (names.length === 1 ? " decides" : " decide") + " these from their devices.";
 }
+
+/** reportNotices: what other computers reported, minus self-consent, device
+ *  admin and storage rows (their own cards) and reports that only repeat an
+ *  agent's chat messages. */
+export function reportNotices(o: T.Overview | null): T.ReviewItem[] {
+  const onlyAgentMessages = (r: T.ReviewItem) => !!r.report?.items?.length && r.report.items.every(x => !x.native && x.state === "needs_human");
+  return (o?.review || []).filter((r) => r.notice && !isSelfConsent(r) && r.reason !== "device_admin" && r.reason !== "relay_storage" && !onlyAgentMessages(r));
+}
+/** A report with a native item waits for this person's own answer: a decision. */
+export const nativeReport = (r: T.ReviewItem) => !!r.report?.items?.some(x => x.native);
 
 export function Reports({ notices, o, open, onOpenChange }: { notices: T.ReviewItem[]; o: T.Overview; open?: boolean; onOpenChange?: (open: boolean) => void }) {
   const hosts = [...new Set(notices.map((n) => n.peer))];

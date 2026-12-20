@@ -1530,8 +1530,10 @@ Playwright tests whose names omit `Rendered` into `.github/workflows/rendered-ni
 Owner answers (2026-12-20) to the design review of every skin:
 
 - **Four places, not six.** Chats, Agents, Requests, Settings. Outbox
-  (scheduled, drafts, reminders) opens from a clock button in the Chats
-  header, with its due-reminder badge; Review is
+  (scheduled, drafts, reminders) is a filter inside Chats, as the owner
+  chose: a chip after All/People/Agents/Groups on phones, a tab after
+  Grouped/Recent on desktops, with its due-reminder badge; it shows in the
+  chat list and a search always looks through chats. Review is
   renamed Requests and lists only decisions waiting for this person (no
   duplicate Unread list, no informational notices; device-admin security
   notices stay). Work already running is listed apart under "Running now",
@@ -1566,10 +1568,13 @@ Owner answers (2026-12-20) to the design review of every skin:
   only for the same host key, and waits for the store's shared My agents read
   (a room still loading is not "no chat"; a failed read says so). The Agents
   line counts standing grants on this computer, one verified person once.
-  Requests drops the stale "No result reported" list (nothing to decide);
-  items you decide on your other devices and questions asked of you stay,
-  as decisions and requests that are yours, and reports from other computers
-  stay because they carry exact native and remote approvals. The in-chat
+  Requests drops the stale "No result reported" list (nothing to decide).
+  Owner follow-up, same day ("did you do what I asked?"): Requests follows
+  "only decisions" strictly. Requests decided on another of your devices
+  stay in their chats; other computers' reports move to the Agents page;
+  your own agents' native permission requests stay (they are decisions).
+  "Asked of you" stays: it is the only place a question asked of you can be
+  marked as handled, so removing it would drop a feature. The in-chat
   menu's "Answer their questions automatically…" stays: a contextual action
   through the same confirmation, not a second explanation. Storage sizes keep
   KB/MB words on 1024-based values, as file managers show.

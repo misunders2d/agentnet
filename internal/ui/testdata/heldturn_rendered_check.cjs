@@ -54,6 +54,8 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
     // Background records are diagnostics, never an approval or archive chore.
     assert.equal(await p.getByText('Chat sync needs attention',{exact:false}).count(),0,'background status is absent from OKs');
     assert.equal(await p.getByRole('button',{name:'Archive this notice',exact:true}).count(),0,'background notices are not tasks in OKs');
+    // Other computers' reports are on the Agents page (owner, 2026-12-20).
+    await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:/^Agents/}).click();
     await p.getByRole('button',{name:/Reports from other computers/}).click();
     const dismiss=p.getByRole('button',{name:'Dismiss this report',exact:true});await dismiss.click();
     await p.getByText('Synthetic dismissal failed',{exact:false}).filter({visible:true}).waitFor();
@@ -65,6 +67,7 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
     // its comparison sheet never trusts the key or runs received content.
     const trustCard=p.locator('li').filter({hasText:'Exact synthetic changed key requires comparison'}).last();
     await p.getByRole('status').filter({hasText:'Dismissed here'}).waitFor({state:'hidden',timeout:15000}); // that notice sits over this button at this width
+    await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:/^Requests/}).click();
     await trustCard.getByRole('button',{name:'Check and trust…',exact:true}).click();
     const trust=p.getByRole('dialog').filter({hasText:'New code'});await trust.waitFor();
     assert.equal(await trust.getByRole('button',{name:'Trust the new identity',exact:true}).isDisabled(),true);
