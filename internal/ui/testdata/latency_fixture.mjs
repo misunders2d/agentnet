@@ -19,7 +19,7 @@ try {
  const query=new URL(location.href).searchParams,token=query.get('token'),trustedFile=query.get('trustedFile')||'',trustedID=query.get('trustedID')||'',trustedBackend=query.get('runtimeWide')==='1'?'':query.get('trustedBackend')||'';
  const trustedCheckpoint=async(name,path)=>{if(query.get('runtimeWide')==='1')path=`${suite}/${p1||'baseline'}/${path}`;if(query.get('runtimeWide')==='1')(window.__runtimeStates||=[]).push(path);if(query.get('trusted')!=='1')return false;if(query.get('runtimeWide')==='1'&&query.get('runtimeState')!==path)return false;reports.trusted_checkpoint=name;reports.trusted_state_path=path;window.__agentnetTrustedCheckpoint={name,file:trustedFile,control_id:trustedID,state_path:path};await new Promise(resolve=>{window.__agentnetTrustedResume=resolve;});reports.trusted_interactions=window.__anTrustedInteractions||[];return true;};
  const paintDiagnostic=query.get('paintDiagnostic')||'';assert(['','baseline','motion','flat','no-background','no-shadow','no-radius','no-filter','no-scrim'].includes(paintDiagnostic),'Invalid paint diagnostic');if(paintDiagnostic)reports.paintDiagnostic=paintDiagnostic;
- const suite=window.__agentnetLatencySuite||query.get('suite')||'history',teamsPart=query.get('teamsPart')||'';assert(!teamsPart||suite==='teams'&&['list','group'].includes(teamsPart),'Invalid Teams page partition');reports.suite=suite;if(teamsPart)reports.teamsPart=teamsPart;reports.portableVector=p1;const extraSuites=['chatmenu','topics','groups','compose','media','video','review','outbox','agents','teams','profile','storage','workspaces','permissions'];const extended=extraSuites.includes(suite);assert(['history','navigation','settings','unread','actions','messageactions',...extraSuites].includes(suite),'Unknown timing workload');
+ const suite=window.__agentnetLatencySuite||query.get('suite')||'history',teamsPart=query.get('teamsPart')||'';assert(!teamsPart||suite==='teams'&&['list','group'].includes(teamsPart),'Invalid Teams page partition');reports.suite=suite;if(teamsPart)reports.teamsPart=teamsPart;reports.portableVector=p1;const extraSuites=['chatmenu','topics','groups','compose','media','video','review','outbox','agents','teams','profile','storage','workspaces','permissions','requestdetails'];const extended=extraSuites.includes(suite);assert(['history','navigation','settings','unread','actions','messageactions',...extraSuites].includes(suite),'Unknown timing workload');
  if(token)await fetch('/?t='+encodeURIComponent(token));
  const read=async path=>{const r=await fetch(path);if(!r.ok)throw Error('Fixture read HTTP '+r.status);return r.json();};
  const seed=window.__agentnetLatencyInput||await read('/latency-input.json');
@@ -108,6 +108,15 @@ try {
    overview.links=[0,1].map(i=>({id:String(i+4).repeat(32),name:'Fixture review phone '+i,address:'fixture/review-'+i,fingerprint:'9'.repeat(64),state:'pending',requested_at:now,expires:future}));
    reports.nativeAuthority='presentation + invented response only; no native tool executed';
   }
+  if(suite==='requestdetails'){
+   // Requests decisions absent from the review suite: relay group-admin asks
+   // (refused, reviewed, approved), a company-settings notice and one held
+   // changed-identity message. Invented records only; nothing native runs.
+   overview.group_admin_asks=[0,1].map(i=>({conv:String(i+5).repeat(64),bootstrap:String(i+3).repeat(64),person:{person:'fixture-admin-ask-'+i,label:'Fixture admin ask '+i,address:'fixture-admin-'+i+'/laptop',email:'admin'+i+'@fixture.invalid',devices:[]},created:now}));
+   overview.review=[{id:'3'.repeat(32),peer:overview.me.address,kind:'message',notice:true,reason:'device_admin',why:'Fixture company settings access changed',excerpt:'',at:now}];
+   overview.threads=[{id:'7'.repeat(32),peer:peer.address,title:'Fixture device thread',last:'',last_at:now,count:1}];
+   overview.quarantine=[{id:'6'.repeat(32),peer:peer.address,code:'key_changed',reason:'key_changed',notice_reason:'key_changed',detail:'Fixture held message from a changed identity',recovery:'',at:now,can_archive:true,sender_verified:true}];
+  }
  }
  // Private portable vectors; protocol-shaped invented records only.
  const portable={ops:new Map(),topicReads:[],dmReads:[],scheduleCreates:[],scheduleLost:false,bulk:[]};
@@ -141,7 +150,7 @@ try {
  const contributionPath='/api/history/contribution/';
  const contributionRequests=[];
  if(suite==='messageactions'){overview.groups=true;overview.dms.push(destination);}
- let held,release,typing=false,seq=100,reactionFailure=false,unreadHold=null,unreadFailure=false;let organizationRefusal=false;let chatDeleteHold=null,chatDeleteFailure=false,chatDeleteRefusals=0,chatDeleteWaiting=0;
+ let adminRefusals=0;let held,release,typing=false,seq=100,reactionFailure=false,unreadHold=null,unreadFailure=false;let organizationRefusal=false;let chatDeleteHold=null,chatDeleteFailure=false,chatDeleteRefusals=0,chatDeleteWaiting=0;
  let typingPreferences={send:false,show:true};
  const counts={overview:0,dm:0,typing:0,catalogs:0},listeners=new Set();
  const emit=hint=>{seq++;for(const fn of listeners)fn({type:'change',seq,...(hint?{hint}:{})});};
@@ -202,6 +211,10 @@ try {
     if(p==='/api/groups/manage'){await pause(25);assert(body.conv===view.id,'exact group');const m=view.members.find(m=>m.person===body.person);if(body.action==='rename'){view.title=overview.dms[0].title=body.title;}else if(body.action==='promote')m.admin=true;else if(body.action==='demote')m.admin=false;else if(body.action==='remove')view.members=view.members.filter(m=>m.person!==body.person);else if(body.action==='leave'){view.role='left';overview.dms=[];}emit();return{queued:false};}
     if(p==='/api/request/followup'){await pause(25);assert(body.conv===view.id&&body.ref.id==='a'.repeat(32)&&body.ref.fingerprint===overview.me.fingerprint&&body.attempt===0,'tagged reply exact stored parent binding');view.messages.push({...body,lid:body.id,kind:'question',pid:'b'.repeat(32),from:overview.me.address,dir:'out',at:new Date().toISOString(),state:'queued',can:[],actions:[],reactions:[]});emit();return{note:'Reply queued in the original request context.'};}
     if(p==='/api/operator/decide'){await pause(25);if(nativeFailure){nativeFailure=false;throw Error('Synthetic native callback response unavailable');}return{note:'Fixture response saved; native result unknown'};}
+    if(suite==='requestdetails'&&p==='/api/groups/admin-requests'){await pause(25);const a=overview.group_admin_asks.find(a=>a.conv===body.conv&&a.person.person===body.person);assert(a&&a.bootstrap===body.bootstrap&&typeof body.approve==='boolean','exact group admin decision');if(adminRefusals){adminRefusals--;throw Error('Synthetic relay refusal: an admin can still use AgentNet');}overview.group_admin_asks=overview.group_admin_asks.filter(x=>x!==a);emit();return{recorded:true};}
+    if(suite==='requestdetails'&&p==='/api/thread'){await pause(25);assert(u.searchParams.get('id')==='7'.repeat(32),'exact held device thread');return{id:'7'.repeat(32),peer:peer.address,key:{pending:false},approved:true,task_grant:'',messages:[]};}
+    if(suite==='requestdetails'&&p==='/api/act'&&body?.do==='resolve'){await pause(25);assert(body.id==='3'.repeat(32),'exact notice hidden');overview.review=overview.review.filter(r=>r.id!==body.id);emit();return{note:'Fixture notice hidden'};}
+    if(suite==='requestdetails'&&p==='/api/act'&&body?.do==='archive_held_batch'){await pause(25);assert(body.held?.length===1&&body.held[0].id==='6'.repeat(32)&&body.held[0].reason==='key_changed','exact held notice archived');overview.quarantine=[];emit();return{note:'Archived 1 notices on this device.'};}
     if(p==='/api/groups/decide'){await pause(25);overview.group_invitations=overview.group_invitations.filter(g=>g.id!==body.id);emit();return{recorded:true};}
     if(p==='/api/person/label'){if(trustedBackend==='delayed')await pause(1200);else await pause(25);if(trustedBackend==='failing')throw Error('Synthetic profile save unavailable');me.label=body.label;emit();return clone(me);}
     if(p==='/api/get-app')return{detected:'linux',platforms:[{id:'linux',label:'Linux',url:'https://fixture.invalid/linux'},{id:'macos',label:'macOS',url:'https://fixture.invalid/mac'},{id:'windows',label:'Windows',url:'https://fixture.invalid/windows'}]};
@@ -2718,6 +2731,28 @@ try {
    assert(reports.ownerDecisionAttempts.at(-1).id===request.id&&request.state==='awaiting','refusal must leave exact request awaiting');
    reports.proposalPresentation={attempts:clone(reports.proposalAttempts),nativeEffects:false,refusedOnly:true};reports.ownerDecisionPresentation={attempts:clone(reports.ownerDecisionAttempts),nativeEffects:false,standingGrantWrites:0};
 
+  }
+  if(suite==='requestdetails'){
+   const card=title=>[...root.querySelectorAll('article')].find(a=>shown(a)&&a.textContent.includes(title)),ask=i=>card('Fixture admin ask '+i+' asks');
+   await tap('requestdetails.open',button(/^Requests/),()=>[...scope().querySelectorAll('h1,h2')].some(h=>h.textContent==='Requests'&&onScreen(h))&&!!ask(0)&&!!ask(1),'Requests heading and both exact group admin asks visible');
+   const adminCalls=()=>reports.apiCalls.filter(c=>c.path==='/api/groups/admin-requests');
+   // A refused decision leaves at input, then returns with the relay's reason.
+   adminRefusals=1;
+   await tap('requestdetails.admin-decline-refused',control('Decline',ask(1)),brief(()=>!ask(1)&&!!ask(0)),'declined ask leaves attention at input, other ask stays',()=>!!ask(1)&&onScreen(ask(1).querySelector('[role=alert]'))&&ask(1).querySelector('[role=alert]').textContent.includes('Synthetic relay refusal'));
+   assert(adminCalls().length===1&&adminCalls()[0].request.approve===false&&adminCalls()[0].request.person==='fixture-admin-ask-1'&&overview.group_admin_asks.length===2,'refused decline must name exact ask and keep it');
+   const title='Make Fixture admin ask 1 the group’s admin?';
+   await tap('requestdetails.admin-review',control('Make admin',ask(1)),()=>!!sheet(title),'confirmation names exact member');
+   assert(sheet(title).textContent.includes('The relay refuses this if an admin can still use AgentNet'),'confirmation must state relay refusal condition');
+   await closeSheet('requestdetails.admin-review-cancel',title);assert(adminCalls().length===1&&!!ask(1),'cancel sent a decision or dropped the ask');
+   await tap('requestdetails.admin-review-again',control('Make admin',ask(1)),()=>!!sheet(title),'same confirmation reopened');
+   await tap('requestdetails.admin-approve',control('Make admin',sheet(title)),brief(()=>!ask(1)&&!!ask(0)),'approved ask leaves attention at input, other ask stays',()=>!ask(1)&&!!ask(0)&&overview.group_admin_asks.length===1);
+   assert(adminCalls().length===2&&adminCalls()[1].request.approve===true&&adminCalls()[1].request.person==='fixture-admin-ask-1','approval must name exact ask');await retire();
+   const notice=()=>card('Fixture company settings access changed');
+   await tap('requestdetails.notice-hide',control('Hide notice',notice()),brief(()=>!notice()),'hidden notice leaves attention at input',()=>!notice()&&visibleText('Notice hidden on this device'));
+   const heldRow=()=>[...root.querySelectorAll('section[aria-labelledby="oks-heldback"] li')].find(shown);
+   assert(heldRow()?.textContent.includes('Fixture held message from a changed identity'),'held changed-identity decision missing');
+   await tap('requestdetails.held-check',control('Check and trust…',heldRow()),brief(()=>control('Checking…',heldRow())?.disabled===true),'identity check pending at input',()=>visibleText('Its identity is already trusted here.')&&!!control('Check and trust…',heldRow()));
+   await tap('requestdetails.held-archive',control('Archive notice',heldRow()),brief(()=>control('Archiving…',heldRow())?.disabled===true),'exact held notice shows Archiving… at input',()=>!heldRow()&&overview.quarantine.length===0);
   }
   if(suite==='storage'){
    await settings('Storage');await until(()=>control('Free up space…'),'storage loaded');
