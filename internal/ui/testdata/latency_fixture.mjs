@@ -95,6 +95,8 @@ try {
   if(suite==='agents')overview.model_reports=[{host:overview.me.address,host_key:overview.me.fingerprint,agent_id:'1'.repeat(32),model:'Fixture reported model',reasoning:'fixture reasoning',harness:'codex',executor:'a'.repeat(64),at:9007199254740991,revision:1},{host:overview.me.address,host_key:overview.me.fingerprint,agent_id:'',model:'RETIRED_MODEL_MUST_STAY_HIDDEN',harness:'codex',executor:'b'.repeat(64),at:1,revision:1}];
   if(suite==='permissions'){grants.questions=[{person:peer.person,label:peer.label,address:peer.address,status:'active'}];overview.threads=[{id:'7'.repeat(32),peer:peer.address,title:'Fixture saved conversation',last:'Fixture context',last_at:now,count:1}];}
   if(suite==='review'){
+   // One ordinary unread conversation must stay in Chats during decisions.
+   overview.dms[0].unread=overview.alert_total=overview.unread_total=1;
    const native={token:'3'.repeat(32),harness:'codex',host:overview.me.address,request:'1'.repeat(32),key:overview.me.fingerprint,attempt:1,method:'item/commandExecution/requestApproval',thread:'fixture-thread',turn:'fixture-turn',item:'fixture-item',operation:'printf fixture',cwd:'/fixture',choices:['allow','deny','cancel'],expires:0};
    overview.review=[{id:'2'.repeat(32),peer:overview.me.address,kind:'message',notice:true,why:'Native input',excerpt:'1 request reported',at:now,report:{host:overview.me.address,at:now,items:[{id:native.request,key:native.key,kind:'question',state:'running',blocker:'needs_human',attempt:1,actionable:false,native}]}}];
    overview.group_invitations=[0,1].map(i=>({id:String(i+7).repeat(32),conv:view.id,direction:'in',status:'pending',title:'Fixture invitation '+i,inviter:peer.person,target:me.person,history:[]}));
@@ -1131,7 +1133,9 @@ try {
  };
  const measure=async(id,action,expected,description,complete=expected,opts={})=>{
   if(query.get('runtimeWide')==='1'){if(await trustedCheckpoint('measure',id))return;}
-  window.latencyProgress={active:id,reports};census();assert(!expected(),id+' expected visible state already true before input');const record={id,expected:description,input:'synthetic DOM',start:performance.now(),apiStart:reports.apiCalls.length,hostStart:reports.hostCalls?.length||0},gaps=[];performance.mark('latency:'+id+':input');let running=true,last=record.start,rafCount=0;
+  window.latencyProgress={active:id,reports};
+  if(!opts.contiguousPage||query.get('runtimeWide')==='1')census();
+  assert(!expected(),id+' expected visible state already true before input');const record={id,expected:description,input:'synthetic DOM',start:performance.now(),apiStart:reports.apiCalls.length,hostStart:reports.hostCalls?.length||0},gaps=[];performance.mark('latency:'+id+':input');let running=true,last=record.start,rafCount=0;
   const menuFrames=[],menuSamples=[];
   const menuDiagnostic=id==='message.menu-open-0';
   const firstHiddenAncestor=el=>{
@@ -1369,20 +1373,26 @@ try {
  let reveals=2;
  // Scrolling the control into view can preload another page before the
  // click. Only the next change from the actual click earns feedback.
- const firstMounted=()=>timeline().querySelector('[data-mid]');
+ // Keep the active timeline during this contiguous loop. Each press ends
+ // with a full control census, also the next press's starting state until
+ // we yield to the browser. A runtime checkpoint can interrupt that handoff.
+ const retained=timeline();
+ const firstMounted=()=>retained.querySelector('[data-mid]');
  const ranks=new Map(view.messages.map((m,i)=>[m.id,i]));
  reports.earlierPages=[];
  while(firstMounted()?.dataset.mid!==view.messages[0].id){
-  const button=timeline().querySelector('button');
-  assert(button?.textContent==='Earlier messages','missing earlier page');
+  const button=retained.querySelector('button');
+  assert(retained.isConnected&&retained.parentElement===scroller&&!retained.closest('[inert]')&&button?.textContent==='Earlier messages','missing earlier page');
   let before;
   button.addEventListener('click',()=>{before=firstMounted();},{capture:true,once:true});
-  await measure('history.earlier-'+reveals,()=>button.click(),()=>!!before&&before.isConnected&&firstMounted()!==before,'additional retained rows appear');
+  const prepended=()=>!!before&&before.isConnected&&firstMounted()!==before;
+  await measure('history.earlier-'+reveals,()=>button.click(),prepended,'additional retained rows appear',prepended,{contiguousPage:reveals>2});
   const at=ranks.get(before.dataset.mid),delta=at-ranks.get(firstMounted().dataset.mid);
   reports.earlierPages.push(delta);
   assert(delta>=Math.min(at,80),'explicit Earlier click revealed only '+delta+' messages at '+at);
   reveals++;
  }
+ assert(timeline()===retained,'earlier messages replaced the active timeline');
  const all=represented();
  assert(all.length===view.messages.length&&new Set(all).size===view.messages.length&&all.every((id,i)=>id===view.messages[i].id),'history gap, duplicate or reordering');reports.olderReveals=reveals;
  // A normal scroll must not measure every already revealed row.
@@ -1524,7 +1534,7 @@ try {
   const closeSheet=async(id,title)=>{const d=sheet(title);assert(d,'Missing sheet '+title);await tap(id,control('Close',d)||control('Cancel',d)||control('Done',d)||control('Back to the conversation',d),()=>d.hasAttribute('data-ending-style')||!d.isConnected,'exact sheet starts closing',()=>!d.isConnected);await retire();};
   const settings=async(name,title=name)=>{
    if(active('[data-settings-back]')&&!visibleText(title))await tap('settings.back-before-'+name,active('[data-settings-back]'),()=>!!control(/^Your devices/),'settings list visible before selecting another section');
-   if(!control(/^Your devices/))await tap('settings.enter-'+suite,button(innerWidth>=1024?'Settings':/You$/),()=>!!control(/^Your devices/),'settings section list visible');
+   if(!control(/^Your devices/))await tap('settings.enter-'+suite,button('Settings'),()=>!!control(/^Your devices/),'settings section list visible');
    if(!visibleText(title)){const b=name==='Profile'?buttons().find(b=>!b.closest('nav')&&[...b.querySelectorAll('span')].some(s=>s.textContent===me.label)):control(new RegExp('^'+name));await tap('settings.section-'+name.toLowerCase().replaceAll(' ','-'),b,()=>visibleText(title),'exact '+title+' heading visible');}
   };
   const chat=async()=>{
@@ -1864,7 +1874,7 @@ try {
    if(innerWidth<1024)await tap('compose.back-to-chats',control('Back to chats'),()=>!!initialChat(),'chat list visible with draft retained');
    await tap('compose.open-outbox',button(/^Outbox\b/),()=>!!active('section[aria-label="Outbox"]'),'outbox visible');
    await tap('compose.drafts-tab',control(/^Drafts/),()=>!!active('section[aria-label="Drafts"]'),'draft section visible');
-   const draftButton=control(/Retained outbox draft/);await tap('compose.draft-restore',draftButton,()=>onScreen(text())&&text().value==='Retained outbox draft','exact original conversation draft restored');
+   const draftButton=control(/Retained outbox draft/);await tap('compose.draft-restore',draftButton,()=>!active('section[aria-label="Outbox"]')&&onScreen(text())&&text().value==='Retained outbox draft','outbox closes and the exact original draft is visible in the chat');
    await tap('compose.returning-guest-panel',control(/Who’s in this chat/),()=>!!sheet('In this chat')||!!active('aside[aria-label="In this chat"]'),'current chat participation visible');
    await tap('compose.returning-preselected',control('Invite again'),()=>!!sheet('Bring someone in'),'returning guest invitation visible',()=>sheet('Bring someone in')?.querySelector('input[name="invite-who"]:checked')?.value==='p:'+peers.at(-1).person);
    const returning=sheet('Bring someone in'),who=returning.querySelector('input[name="invite-who"]:checked');assert(who?.value==='p:'+peers.at(-1).person,'returning out-of-page person rebound');assert(returning.querySelectorAll('input[name="invite-who"][value^="p:"]').length<=41,'preselected appended beyond bounded people page');reports.preselectedOutOfPage={key:who.value,checked:who.checked,count:returning.querySelectorAll('input[name="invite-who"][value^="p:"]').length};
@@ -2376,7 +2386,9 @@ try {
    reports.mediaProcessing='Photo conversion is actual CPU work and reported separately; video cancellation/unsupported choice measures UI. Actual codec output/audio/orientation/deadline qualification remains earlier media evidence.';
   }
   if(suite==='review'){
-   await tap('review.open',button(/^Review/),()=>!!active('section[aria-label="Codex native request"]'),'native request presentation visible');
+   await tap('review.open',button(/^Requests/),()=>[...scope().querySelectorAll('h1,h2')].some(h=>h.textContent==='Requests'&&onScreen(h))&&!!active('section[aria-label="Codex native request"]'),'Requests heading visible and native decision available');
+   const unreadChats=()=>active('nav[aria-label="Main"] button[aria-description="1 unread"]');
+   assert(onScreen(unreadChats())&&unreadChats().querySelector('[data-part="chats-unread"]')?.textContent==='1'&&!active('#review-unread-title')&&!active('[data-unread-key]'),'ordinary unread belongs in Chats, outside Requests');
    const card=active('section[aria-label="Codex native request"]');assert(card.textContent.includes('printf fixture'),'native card exact operation missing');
    const pendingResponse=text=>{const el=control(text,active('section[aria-label="Codex native request"]'));return el?.disabled===true&&onScreen(el);};
    const deny=control('Deny this action',card);assert(deny,'Missing control review.native-deny');deny.scrollIntoView({block:'nearest'});await frame();
@@ -2396,7 +2408,7 @@ try {
    const collapse=control(/^Requests from your agents/);await tap('review.report-collapse',collapse,()=>collapse.getAttribute('aria-expanded')==='false','native request reports collapsed');
    await tap('review.report-expand',collapse,()=>collapse.getAttribute('aria-expanded')==='true'&&!!active('section[aria-label="Codex native request"]'),'native request report restored');
    const details=active('details');if(details)await tap('review.report-details',details.querySelector('summary'),()=>details.open,'report details expanded');
-   await tap('review.return-chats',button('Chats'),()=>!!initialChat(),'normal chat list restored for exact proposed-task review');await chat();
+   await tap('review.return-chats',unreadChats(),()=>!!initialChat(),'normal chat list restored for exact proposed-task review');await chat();
    const proposal={...clone(view.messages[0]),id:'a'.repeat(32),lid:'a'.repeat(32),dir:'in',from:peer.address,kind:'answer',body:'Review the exact fixture release notes.\nKeep original provenance.',state:'proposal',can:[],actions:['do_it'],at:now};view.messages.push(proposal);emit();
    const proposalRow=()=>root.querySelector('[data-mid="'+proposal.id+'"]');await until(()=>proposalRow()&&control('Do it',proposalRow()),'exact suggested task offered');
    await tap('proposal.change-open',control('Change…',proposalRow()),()=>!!sheet('Change suggested task'),'exact suggestion editor visible');

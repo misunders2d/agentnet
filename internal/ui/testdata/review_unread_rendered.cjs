@@ -1,5 +1,5 @@
-// Real React/Chromium: retained Review presentation during slow, stale and
-// failing requests. Fictional messages only; no native reads or user workspace.
+// Isolated kit regression for retained unread choices during slow, stale
+// and failing reads. The shipping Requests tab excludes ordinary unreads.
 const assert=require('node:assert/strict'),fs=require('node:fs'),http=require('node:http'),path=require('node:path');
 const esbuild=require('../web/node_modules/esbuild');
 (async()=>{

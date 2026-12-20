@@ -1,5 +1,41 @@
 # Next-release interaction coverage and responsiveness
 
+## Four destinations and New chat, December 20, 2026
+
+The combined candidate at `95b7e295` includes app PR #140. Chats, Agents,
+Requests and Settings are the main destinations. Outbox is inside Chats.
+The rendered fixture verifies that opening a draft leaves Outbox, even
+when its text is already visible in the desktop composer. An ordinary
+unread stays on Chats while Requests shows decisions. The isolated
+unread-row tests cover a kit caller and earn no live Requests coverage.
+
+New chat reuses the 300 ms double-click interval in [Telegram Web A
+`f67a408`](https://github.com/Ajaxy/telegram-tt/blob/f67a40879a7d78c2683ec5a296cf55bc22417d56/src/util/captureEvents.ts#L226).
+Here the second press must cross a step within 8 px to be ignored. The
+first press runs immediately. Keyboard input stays independent.
+`TestNewChatRendered` and `TestNewGroupRendered` covered repeated presses
+over the new target at 1440 and 390 px. Before the change a second press
+could cancel the selection or deselect an invitee. In Chromium on Linux,
+the picker and chat search showed feedback in 27–44 ms.
+
+The Linux Chromium run with normal synthetic history passed 41 cases in
+17 suites. Its slowest local change took 259 ms. Of 1,478 observations,
+1,468 had exact trusted input evidence for 260 of 1,245 Comic candidate
+definitions. Ten observations of fixture focus, notifications, typing
+bursts and sync have no trusted credit. The remaining 985 definitions
+still need evidence or a verified reachability decision. In a separate
+10× WebKit run on Linux, retaining the active timeline between Earlier
+presses and sharing the adjacent control census reduced total test time
+from 20.03 to 17.71 s. Both runs checked the same 61 actions and complete
+message order. Those times include the test driver.
+
+**Publication remains blocked.** In the [Windows 6,000-row reconnect
+run](https://github.com/misunders2d/agentnet/actions/runs/50647593134)
+at `c9c5aa64`, history was still incomplete after three minutes. Of 557
+live deliveries, seven exceeded 1.1 s. Median, p95 and worst delivery
+were 150, 331 and 5,647 ms. Two Linux SSD runs peaked at 1,123 and 937 ms.
+These measure arrival at a second device. Sender feedback is timed separately.
+
 ## Simultaneous chat and list reads, December 20, 2026
 
 MEL-942 applies the existing TDLib `03220f6b` shared chat projection

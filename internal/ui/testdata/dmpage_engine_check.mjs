@@ -6,11 +6,19 @@ const rows = Array.from({length: 8}, (_, i) => ({
   id: "id" + i, lid: "lid" + i, unread: i === 2,
   reply_to: i === 2 ? "id0" : "",
 }));
-const read = {convs: []};
 engine.seq = 5;
-engine.readView = async () => read;
-engine.viewAliases = async () => new Map();
-engine.continuityDMs = async id => id === "dm" ? [{id: "previous"}] : [];
+// Exercise the directory snapshot used for both row selection and change scope.
+const convs = [
+  {id: "previous", peer: "old", created: 1},
+  {id: "dm", peer: "current", created: 2},
+  {id: "group", kind: "group", created: 3},
+];
+const empty = async () => [];
+engine.store = {
+  all: async name => name === "convs" ? convs : [],
+  get: async () => undefined, byConv: empty, prefix: empty, inboxStatus: empty, outboxSub: empty,
+};
+engine.logicalPersons = async () => new Map([["old", "current"]]);
 engine.dm = async (id, snapshot, groupRefs) => ({
   id, kind: id, messages: rows.map(m => ({...m, ...(groupRefs ? {group_ref: m.id} : {})})),
 });

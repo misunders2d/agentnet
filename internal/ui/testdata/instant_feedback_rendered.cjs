@@ -190,8 +190,8 @@ const calls=page=>page.evaluate(()=>fixture.calls.map(c=>c.p+' '+JSON.stringify(
   assert.equal((await calls(page)).length,2);
 
   await clearToasts();
-  // The real conversation header replaces Review while the exact GET
-  // waits, even if an old copy is cached. It cannot display or read it.
+  // This isolated unread-row caller tests the kit's exact landing contract.
+  // Requests no longer mounts this row. A stale copy must stay hidden and unread.
   await page.getByRole('button',{name:'Show review'}).click();
   const row=page.locator('[data-unread-key="k1"] button');await row.waitFor();
   const opening=page.locator('section[aria-busy=true]').getByText('Dan',{exact:true});
