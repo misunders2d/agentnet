@@ -79,6 +79,8 @@ const bottom={current:false},seen={current:null};let scheduled=0,resize;
 const globals={CSS,window,press:{current:null},gaps:[],requested:undefined,firstUnread:undefined,entryAnchor:{current:null},lastScrollTop:{current:null},releaseEntry(){},placeEntry(){},hasLater:false,to:0,through:undefined,readingAnchor:{current:null},box:{current:el},inner:{current:{}},unread:true,focus:undefined,readVisit:{},retained:{current:[]},groups:[],from:0,prependAnchor:{current:null},seen,messages:[{id:'read'}],target:undefined,atBottom:bottom,items:[],first:undefined,ctx:{},flash:()=>false,whoWrote:()=>({mine:false}),ev:()=>false,setFresh(){},reduced:()=>true,useLayoutEffect:fn=>fn(),visibleRows:{current:()=>scheduled++}};
 runInNewContext(stripTypeScriptTypes(source.slice(entryStart,entryEnd)),globals);assert.equal(bottom.current,true,'no-target unread entry follows bottom even before a scroll event');
 const scrollStart=source.indexOf('  const onScroll ='),scrollEnd=source.indexOf('  const down =',scrollStart);
+globals.earlierFocused={current:false};
+globals.earlierButton={current:null};
 const onScroll=runInNewContext(stripTypeScriptTypes(source.slice(scrollStart,scrollEnd))+'\nonScroll',{...globals,setFar(){},fresh:0,earlier(){},reportSeen(){}});onScroll();assert.equal(scheduled,1,'existing scroll schedules current member evaluation');
 const resizeStart=source.indexOf('  useEffect(() => {\n    const el = box.current, content = inner.current;'),resizeEnd=source.indexOf('\n  // While a snackbar',resizeStart);
 runInNewContext(stripTypeScriptTypes(source.slice(resizeStart,resizeEnd)),{...globals,useEffect:fn=>fn(),ResizeObserver:class{constructor(fn){resize=fn;}observe(){}disconnect(){}}});el.scrollHeight=80;resize();assert.equal(el.scrollTop,80);assert.equal(scheduled,2,'existing content/box resize schedules evaluation');
@@ -101,8 +103,13 @@ assert.equal(guardGlobals.lastScrollTop.current,2200,'stale pre-jump scroll even
 staleTop=2180;guardScroll();
 assert.equal(guardGlobals.prependAnchor.current,null,'landed scrollTop clears pending-jump guard');
 assert.equal(guardGlobals.lastScrollTop.current,2180);
+guardGlobals.earlierFocused.current=true;
+guardGlobals.earlierButton.current={matches:selector=>selector===':focus'};
 staleTop=40;guardScroll();
-assert.equal(earlierCalls,1,'normal top preload resumes once jump lands');
+assert.equal(earlierCalls,0,'scrolling Earlier into keyboard focus does not activate it');
+guardGlobals.earlierFocused.current=false;
+guardScroll();
+assert.equal(earlierCalls,1,'normal top preload resumes once the reader scrolls');
 // If an engine drops the jump entirely, two animation frames clear the guard so top never stalls.
 staleTop=400;guardGlobals.prependAnchor.current={row:anchorRow,top:-150,focus:false};
 runInNewContext(stripTypeScriptTypes(source.slice(entryStart,entryEnd)),guardGlobals);

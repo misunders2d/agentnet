@@ -146,13 +146,19 @@ for (const action of ['edit','delete']) {
  }};
  const store=new Store(host);await store.start();await store.open({kind:'dm',id:conv});holdRead=true;
  const run=()=>action==='edit'?store.api.edit({...control,text:'Changed'}):store.api.retract(control);
- const work=run();assert.equal(run(),work,'same exact pending action shares one write');
+ // Async journal errors must reject both callers. Promise wrappers can
+ // differ, but both must wait for the very same write and response.
+ const work=run();let settled=false;
+ const duplicate=run().finally(()=>{settled=true;});
  const shown=store.get().dm.messages[0];assert.equal(action==='edit'?shown.text:shown.deleted,action==='edit'?'Changed':true);
  assert.equal(shown._change.status,'pending');assert.equal(m.body,'Original');assert.equal(m.revision,1,'local display is not persistence');
  const messages=store.get().dm.messages;
  store.setDraft(conv,{text:'Typing while pending'});
  assert.equal(store.get().dm.messages,messages,'draft input must not rebuild the pending timeline');
- write.release();await work;assert.equal(calls,1);assert.equal(store.get().dm.messages[0]._change.status,'saved');
+ await pause(0);assert.equal(calls,1);assert.equal(settled,false,'duplicate waits for the held write');
+ write.release();const [result,again]=await Promise.all([work,duplicate]);
+ assert.equal(result.note,'Stored');assert.equal(again,result,'duplicate gets the same write result');
+ assert.equal(calls,1);assert.equal(store.get().dm.messages[0]._change.status,'saved');
  read.release();await store.refreshOpen();assert.equal(store.get().dm.messages[0]._change,undefined);assert.equal(store.get().dm.messages[0].revision,2);
  store.stop();console.log(action+' local feedback before blocked write/read; exact single persistence PASS');
 }
@@ -165,7 +171,8 @@ for(const changed of [false,true]){
   if(path.startsWith('/api/agents'))return {agents:[]};return {};
  }};
  const store=new Store(host);await store.start();await store.open({kind:'dm',id:conv});
- const work=store.api.edit({conv,id,dir:'out',text:'Attempted'});const failure=assert.rejects(work,/Refused/);
+ const attempt=()=>store.api.edit({conv,id,dir:'out',text:'Attempted'});
+ const failure=Promise.all([assert.rejects(attempt(),/Refused/),assert.rejects(attempt(),/Refused/)]);
  if(changed){m={...m,body:'Newer linked edit',revision:3};await store.refreshOpen();assert.equal(store.get().dm.messages[0].body,m.body);
   await assert.rejects(store.api.edit({conv,id,dir:'out',text:'Another edit'}),/previous message change is still pending/,'newer sync must not turn a different pending edit into success');
  }
