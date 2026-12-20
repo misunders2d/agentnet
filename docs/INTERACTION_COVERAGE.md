@@ -11,7 +11,7 @@ The requested action changes at input. Only the host can confirm it.
 | Create or turn on an agent | The sheet names the agent and requested change. | The host confirms the setup. A refusal leaves the editor available. An old save cannot dismiss a reopened editor. |
 | Turn off | The selected row says Turning off. Its switch and default choice wait. | Concurrent changes on other rows keep their own state. A refusal restores just that switch and reports the reason. |
 | Use as current or disable a saved setup | The button names the pending change. | The setup list updates from the host. Local selection and catalog publication are separate writes. |
-| Respond to a native request | The card names the approval, denial, cancellation or answer being sent. | A lost answer offers retry with the original payload and ID. A saved answer does not prove completion. |
+| Respond to a native request | The pressed button names the approval, denial, cancellation or answer being sent. | A lost answer offers retry with the original payload and ID. A saved answer does not prove completion. |
 | Approve or refuse a device | The request leaves active attention and appears under pending decisions. | A refusal restores current attention unless a newer decision superseded it. |
 | Reopen a topic | The closed state leaves immediately while the save is pending. | The authoritative projection restores or confirms the change. |
 
@@ -25,6 +25,12 @@ completed outcome. `TestInstantFeedbackRendered` exercised two independent
 turn-offs, tab changes and one refusal. `TestDeviceDecisionsRendered` and
 `TestLocalChangesRendered` exercised rejection and newer state. The platform
 workflow runs held workloads in separate groups and requires their PASS lines.
+
+On Android WebView and Chromium at 320 × 592, the previous denial status
+fell below the visible card. With the label on the pressed button, all 93
+Review rows passed in Chromium at 320, 390 and 1440 px with writes held.
+Trusted input to pending denial, approval or retry took 1.3–3.5 ms.
+The simulated results took 1188–1411 ms.
 
 ## Browser projection and quiet client work, December 20, 2026
 
@@ -68,8 +74,12 @@ delivery flow. In the five loopback Go and Node backlog cases a reconnect
 after acknowledgements, with one new turn waiting, produced exactly one
 stream delivery, admission attempt, inbox write and receipt ID. The turn
 was stored and acknowledged in 113–119 ms. Cases covered groups and DMs,
-including files and both DM acknowledgement forms. Lost acknowledgement
-recovery and physical phone timings are separate.
+including files and both DM acknowledgement forms. When the first DM
+acknowledgement was deliberately dropped, the Hub replayed that turn
+alongside a new one. Only the new turn entered admission or wrote the
+inbox. The old file had one initial fetch and none on replay. Both turns
+appeared once in the conversation view and both receipts cleared in
+220–223 ms in the integrated loopback run. Physical phone timing is open.
 
 The sender queues a one-blob archive descriptor and its upload proof in
 one durable commit. If queueing fails, retry uses the already uploaded
