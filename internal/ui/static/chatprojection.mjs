@@ -89,7 +89,7 @@ export function projectDeviceThreads({ inbox, outbox }, { address, fingerprint, 
 
 export async function readChatView(store, { me, fingerprint }, conv = null, listRead = null) {
   const messages = async name => {
-    if (conv === null) return store.all(name);
+    if (conv === null) return (listRead && (await listRead)?.[name]) || store.all(name);
     const ids = Array.isArray(conv) ? conv : [conv];
     // A simultaneous list read has already grouped the rows in primary
     // key order. Keep the selected family only, in the same order as byConv.

@@ -17,6 +17,23 @@ With 2,500 in each direction the list took 594–599 ms before and
 `TestBrowserConvIndexRealIndexedDB` checks an older control, both repairs
 on the same row, an idempotent reload and no whole-outbox read on load.
 
+The saved device now starts its normal two message reads while loading
+the skin. This reuses the local list path below (TDLib `03220f6b`).
+Only the tab holding the exclusive device lock can reuse the results.
+The first overview consumes them once, and still reads current membership
+and attention. An intervening write, read failure, stop or two seconds
+without a list discards the preparation. Joining a device skips it.
+`TestBrowserMessengerFieldsEngine` and `TestDeviceBootstrapLocalFirst`
+check those read boundaries and independent chat access. Cached startup,
+workspace reconnect and real IndexedDB projection and recovery passed.
+
+In a second pair of held-relay Chromium comparisons in opposite orders,
+5,000 mixed rows took 670–788 ms before and 438–468 ms with overlap.
+At 500 they took 427–568 and 378–390 ms. At 20,000 they took 1,246–1,344
+and 1,114–1,229 ms, still over 1,100 ms from navigation. The selected
+chat heading appeared within 15 ms of the tap and the newest row in
+463–470 ms at 20,000. These are synthetic phone-width browser timings.
+
 ## Reply and quote lookup on browser devices, December 20, 2026
 
 The local reply flow from Telegram Web A `f67a408` and AgentNet's native

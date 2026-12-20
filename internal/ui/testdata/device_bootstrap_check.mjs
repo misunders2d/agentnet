@@ -25,6 +25,7 @@ const fetch=async(url,options)=>{
 class Engine {
  constructor(options){Object.assign(this,options);this.address='me/phone';}
  async load(){return true;}
+ prepareList(){assert(this.running && !loaded, 'start the list while loading the skin');this.prepared=true;}
  start(){this.running=true;registered=true;}stop(){}async close(){}api(){return Promise.resolve({cached:'chat'});}listen(){return()=>{};}driveService(){}
  resume(){this.resumes=(this.resumes||0)+1;}
 }
@@ -38,7 +39,7 @@ engine.start=function(){this.running=true;this.stream=this.fetch(home+'/v1/strea
 engine.changed=()=>changes++;
 const starting=context.bootstrap(engine);
 await Promise.race([starting,pause(150).then(()=>{throw Error('cached default view waited for secondary CSP HEAD');})]);
-assert(loaded&&engine.running,'default engine and loader are available');
+assert(loaded&&engine.running&&engine.prepared,'default engine, message read and loader are available');
 assert.equal(window.agentnetWorkspaces.shell.active,'default');
 await engine.stream;assert.equal(streamCalls,1,'realm guard validated before default stream');
 await entered;assert(!registered,'secondary must wait for CSP');

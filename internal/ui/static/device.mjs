@@ -408,6 +408,7 @@ async function start(engine, joinedNow) {
     }
   });
   engine.start();
+  if (!joinedNow) engine.prepareList();
   window.addEventListener("online", () => engine.online());
   window.addEventListener("offline", () => engine.offline());
   // A phone suspends this page in the background; shown again, every

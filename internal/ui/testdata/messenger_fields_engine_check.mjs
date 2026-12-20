@@ -297,4 +297,49 @@ const shown = (view, body) => view.messages.find((m) => m.body === body);
   e.stop();
 }
 
+// The saved-device list can overlap the skin load, but a new message or
+// failure before the first list must never freeze an obsolete snapshot.
+{
+  const f = await fixture(), {e, store} = f, all = store.all;
+  const reads = [];
+  let fail = false, release;
+  const hold = new Promise(resolve => { release = resolve; });
+  store.all = async name => {
+    if (name === "inbox" || name === "outbox") reads.push(name);
+    const rows = await all(name);
+    if (name === "inbox") {
+      if (fail) throw Error("startup read interrupted");
+      await hold;
+    }
+    return rows;
+  };
+  e.prepareList();
+  check(!reads.length, "no startup read without the exclusive device lock");
+  store.messageMark = 0;
+  e.prepareList();
+  e.prepareList();
+  assert.deepEqual(reads, ["inbox", "outbox"]);
+  await e.api("/api/dm?id=" + f.conv + "&group_refs=0");
+  const first = e.overview();
+  release();
+  await first;
+  check(reads.length === 2, "first overview shares the startup read, independent chat is scoped");
+  await e.overview();
+  check(reads.length === 4, "startup read is consumed once");
+  e.prepareList();
+  const k = id();
+  store.messageMark++;
+  await store.write([{s:"inbox", k, v:received(f, {id:k, lid:k, conv:f.conv, body:"during startup"})}]);
+  const current = async () => (await e.overview()).dms.find(d => d.id === f.conv).last;
+  check(await current() === "during startup" && reads.length === 8, "an intervening write invalidates both startup reads");
+  fail = true;
+  e.prepareList();
+  await Promise.resolve();
+  fail = false;
+  check(await current() === "during startup" && reads.length === 12, "failed preparation falls back to storage");
+  e.prepareList();
+  e.stop();
+  check(!e.preparedList, "shutdown drops unused history");
+}
+
 console.log("PASS messenger fields engine checks: " + checks);

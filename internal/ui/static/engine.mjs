@@ -9924,6 +9924,7 @@ export class Engine {
   }
 
   stop() {
+    this.takePreparedList();
     if(this.reminderTimer!=null)this.scheduleClearTimeout(this.reminderTimer);this.reminderTimer=null;
     this.scheduledEpoch++;if(this.scheduledTimer!=null)this.scheduleClearTimeout(this.scheduledTimer);this.scheduledTimer=null;
     if(this.scheduledResume){for(const event of ["focus","online"])globalThis.removeEventListener?.(event,this.scheduledResume);globalThis.document?.removeEventListener("visibilitychange",this.scheduledResume);this.scheduledResume=null;}
@@ -12483,6 +12484,26 @@ export class Engine {
     return this.attentionSnapshot(await readChatView(this.store,{me:this.me,fingerprint:this.fp},family?.length?family.map(c=>c.id):conv,listRead));
   }
 
+  // Overlap the first message read with loading the skin. Only the device
+  // lock holder can tell if any rows changed before the list is requested.
+  prepareList() {
+    const mark = this.store.messageMark;
+    if (mark === undefined || this.preparedList) return;
+    const rows = Promise.all([this.store.all("inbox"), this.store.all("outbox")])
+      .then(([inbox, outbox]) => ({inbox, outbox}), () => null);
+    // A stalled loader or a skin without an overview must not retain history.
+    const timer = setTimeout(() => { this.preparedList = null; }, 2000);
+    this.preparedList = {mark, rows, timer};
+  }
+
+  takePreparedList() {
+    const first = this.preparedList;
+    if (!first) return null;
+    this.preparedList = null;
+    clearTimeout(first.timer);
+    return first.mark === this.store.messageMark ? first.rows : null;
+  }
+
   async overview(listArchived = true) {
     const seq=this.seq;
     if(this.unreadBuild?.seq===seq&&this.unreadBuild.mode===listArchived)return this.unreadBuild.promise;
@@ -12490,7 +12511,7 @@ export class Engine {
     // Later requests do not wait for this list to finish.
     this.listRows = null;
     const mark = this.store.messageMark;
-    const read=this.readView();
+    const read=this.readView(null, this.takePreparedList());
     const task={seq,mode:listArchived,read,promise:this.buildOverview(listArchived,seq,read)};
     this.unreadBuild=task;
     queueMicrotask(()=>{task.read=null;});
