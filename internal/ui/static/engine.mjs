@@ -275,6 +275,28 @@ export async function openIDB(name = "agentnet", lock, onUpgrade) {
       for(const state of states)rows.push(...await tx.store.index(to?"recipient_state":"state").getAll(to?[to,state]:state));
       await tx.done;return rows;
     },
+    // A status refresh needs IDs, not the bodies of every sent message.
+    // Both indexes enumerate matching primary keys in the same order.
+    async custodyIDs(conv, limit) {
+      const tx = db.transaction("outbox"), state = tx.store.index("state"), chat = tx.store.index("conv");
+      const pending = await state.count("custody");
+      let ids = [];
+      if (pending && pending <= limit) {
+        ids = (await state.getAll("custody")).filter(m => m.conv === conv).map(m => m.id);
+      } else if (pending) {
+        // Cap work in a small chat even if other chats have a large backlog.
+        const size = await chat.count(conv);
+        if (pending > 8 * size) {
+          ids = (await chat.getAll(conv)).filter(m => m.state === "custody").map(m => m.id);
+        } else {
+          const [sent, waiting] = await Promise.all([chat.getAllKeys(conv), state.getAllKeys("custody")]);
+          const match = new Set(waiting);
+          ids = sent.filter(id => match.has(id));
+        }
+      }
+      await tx.done;
+      return ids.slice(-limit);
+    },
     async inboxStates(states) {
       const tx=db.transaction("inbox"),rows=[];
       for(const state of states)rows.push(...await tx.store.index("state").getAll(state));
@@ -398,6 +420,7 @@ export function memoryStore() {
     prefix: async (s, p) => [...data[s].keys()].filter((x) => x.startsWith(p)).sort().map((x) => structuredClone(data[s].get(x))),
     olderPageJobs: async (conv,cut) => [...data.kv].filter(([key,j])=>key.startsWith(incomingArchivePrefix)&&j.conv===conv&&j.last>cut&&olderPageStates.includes(j.state)).map(([,j])=>structuredClone(j)),
     outboxStates:async(states,to="")=>[...data.outbox.values()].filter(r=>states.includes(r.state)&&(!to||r.to===to)).map(r=>structuredClone(r)),
+    custodyIDs:async(conv,limit)=>[...data.outbox.values()].filter(m=>m.conv===conv&&m.state==="custody").map(m=>m.id).sort().slice(-limit),
     inboxStates:async states=>[...data.inbox.values()].filter(r=>states.includes(r.state)).map(r=>structuredClone(r)),
     archivePending:async(to,fp,n)=>[...data.outbox.values()].filter(r=>archivePendingOf(r,to,fp)).sort(archivePendingOrder).slice(0,n).map(r=>structuredClone(r)),
     archivePendingCount:async(to,fp)=>[...data.outbox.values()].filter(r=>archivePendingOf(r,to,fp)).length,
@@ -15399,24 +15422,22 @@ export class Engine {
   // refreshDM asks once, when a DM is opened, about messages the server
   // still holds, and says what is known about the person's computer.
   async refreshDM(id) {
-    const out = (await this.store.byConv("outbox",id)).filter((m) => m.state === "custody").slice(-20);
-    for (const m of out) {
-      try {
-        const r = await this.call("GET", "/v1/messages/" + m.id);
-        if (r && r.state) await this.setOutState(m.id, r.state);
-      } catch (e) { /* unknown stays unknown */ }
-    }
-    return { text: "" };
+    return this.refreshCustody(await this.store.custodyIDs(id, 20));
   }
 
   // refreshThread asks once, when a device conversation is opened, about
   // its messages the server still holds.
   async refreshThread(id) {
-    const g = (await this.v1Threads()).find((x) => x.some((m) => m.id === id)) || [];
-    for (const m of g.filter((x) => x.dir === "out" && x.state === "custody").slice(-20)) {
+    const rows = await readThreadRows(this.store, id);
+    const g = (await this.v1Threads(rows)).find(x => x.some(m => m.id === id)) || [];
+    return this.refreshCustody(g.filter(m => m.dir === "out" && m.state === "custody").slice(-20).map(m => m.id));
+  }
+
+  async refreshCustody(ids) {
+    for (const id of ids) {
       try {
-        const r = await this.call("GET", "/v1/messages/" + m.id);
-        if (r && r.state) await this.setOutState(m.id, r.state);
+        const r = await this.call("GET", "/v1/messages/" + id);
+        if (r && r.state) await this.setOutState(id, r.state);
       } catch (e) { /* unknown stays unknown */ }
     }
     return { text: "" };

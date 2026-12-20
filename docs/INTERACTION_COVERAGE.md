@@ -25,6 +25,26 @@ with another file. The second trusted Send displayed in 8–21 ms in
 focused 390 px reruns. Edit and delete used the Store methods. Native
 Android timing requires a separate run.
 
+## Receipt checks after opening a browser chat, December 20, 2026
+
+The one-shot receipt refresh keeps the same last 20 custody IDs in
+primary-key order, the existing status endpoint and the no-downgrade rule.
+It uses the state and conversation indexes already on the device. With
+few outstanding receipts it reads just those rows. For larger sets it
+matches keys, falling back to a scoped chat read if the other backlog
+would dominate. Device threads reuse the same peer query as the open
+thread. This follows the scoped read path below (TDLib `03220f6b`).
+
+In six alternating Chromium reads of 10,000 synthetic outgoing messages
+with 1 KiB each of text and envelope, median selection took 413 ms before
+and 0.25 ms after with none pending, 393 and 0.4 ms with one, and 394 and
+25 ms with 1,200. A 100-row chat with 25,000 outstanding elsewhere took
+4.3 and 4.6 ms. Responses were simulated. These timings exclude network
+latency. `TestBrowserConvIndexRealIndexedDB` compares exact requests and
+checks body reads. `TestBrowserChatProjectionRealIndexedDB` rejects an
+unscoped device refresh over 20,000 unrelated rows. `TestSendSpeed`
+checks an intervening final delivery against a late custody response.
+
 ## Browser startup with both sent and received messages, December 20, 2026
 
 MEL-546 keeps the existing local-first opening and durable replay flow.

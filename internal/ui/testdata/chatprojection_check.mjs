@@ -23,6 +23,16 @@ const started=performance.now(),view=await engine.thread(id),threadMS=performanc
 check(view.peer===peer&&view.messages.length===2,'selected thread ignores unrelated history');
 check(view.messages.find(m=>m.id===id).edited&&view.messages.find(m=>m.id===id).text==='edited question','selected thread applies its same-peer revision');
 const rows=await readThreadRows(store,id);check(rows.inbox.length===1&&rows.outbox.length===2,'thread index includes same-peer controls');
+// Opening a stored answer also triggers the one-shot delivery refresh.
+// It must use the same scoped rows as the thread, even with a large archive.
+{
+ const original=await store.get('outbox',id),called=[],call=engine.call;
+ await store.write([{s:'outbox',k:id,v:{...original,state:'custody'}}]);
+ engine.call=async(method,path)=>{called.push([method,path]);return null;};
+ try{await engine.refreshThread(answer);}finally{engine.call=call;}
+ check(called.length===1&&called[0][0]==='GET'&&called[0][1]==='/v1/messages/'+id,'refresh follows only the selected answer to its outgoing parent');
+ await store.write([{s:'outbox',k:id,v:original}]);
+}
 const dmStart=performance.now(),dm=await readChatView(store,{me:null,fingerprint:engine.fp},conv),dmMS=performance.now()-dmStart;
 check(dm.inbox.length===1&&dm.outbox.length===0&&dm.inbox[0].id==='dm','DM query loads only selected message rows');
 // A metadata change updates the peer index in the same transaction; original

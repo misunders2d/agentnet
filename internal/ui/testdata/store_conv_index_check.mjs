@@ -145,6 +145,34 @@ if(realIDB){
  await put([prefix+id(1)]);await probe(new Set(some),some.length,0);
  await put(keys);await probe(new Set(keys),requested.length,0);
 }
+// Refresh on open asks for the same final 20 custody IDs in primary-key
+// order. No delivered bodies should cross the IndexedDB boundary in a
+// large settled chat, and other conversations can never gain a lookup.
+{
+ const chat='4'.repeat(64),peer='5'.repeat(64),tiny='6'.repeat(64);
+ const write=async(base,n,c,state)=>st.write(Array.from({length:n},(_,i)=>{
+  const v=row(base+n-i,c,{state});return {s:'outbox',k:v.id,v};
+ }));
+ const probe=async(c,allowBodies=false)=>{
+  const expected=(await st.byConv('outbox',c)).filter(r=>r.state==='custody').slice(-20).map(r=>r.id);
+  const get=realIDB&&IDBIndex.prototype.getAll,paths=[],call=e.call;
+  if(realIDB)IDBIndex.prototype.getAll=function(...args){
+   if(this.objectStore.name==='outbox'&&!allowBodies)check(this.name==='state'&&args[0]==='custody','no full chat body read');
+   return get.apply(this,args);
+  };
+  try{
+   e.call=async(method,path)=>{paths.push([method,path]);return null;};
+   await e.refreshDM(c);
+  }finally{e.call=call;if(realIDB)IDBIndex.prototype.getAll=get;}
+  assert.deepEqual(paths,expected.map(k=>['GET','/v1/messages/'+k]));
+ };
+ await write(3000,200,chat,'delivered');await probe(chat);
+ await write(5000,1,chat,'custody');await probe(chat);
+ await write(4000,48,chat,'custody');await write(6000,51,peer,'custody');
+ await probe(chat);
+ await write(7000,1,tiny,'custody');await probe(tiny,true);
+ await probe('7'.repeat(64),true);
+}
 if (realIDB) {
   check(st.messageMark === undefined, "a store without the device lock cannot reuse rows");
   const lockedName = name + "-locked";
