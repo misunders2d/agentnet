@@ -34,6 +34,24 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
   await page.getByRole('button',{name:'Switch pane'}).click();
   await page.locator('[data-swap-side="current"] [data-pane="first"]').waitFor();
   assert.deepEqual(await original.evaluate(el=>[el.isConnected,el.scrollTop,!!el.closest('[inert]')]),[true,1756,false],'return during exit lost the reading position');
+  if(width===390){
+   // A phone card sits outside Swap. Hold its exit while checking both
+   // sides of the long-log cutoff and the same scroller on quick return.
+   const result=await page.evaluate(async()=>{
+    const card=document.createElement('div'),scroll=document.createElement('div'),log=document.createElement('div');
+    card.dataset.card='';scroll.style.cssText='height:360px;overflow:auto';log.dataset.part='timeline';
+    log.innerHTML='<p>Retained message</p>'.repeat(500);
+    scroll.append(log);card.append(scroll);document.getElementById('app').prepend(card);
+    scroll.scrollTop=1756;card.inert=true;
+    const short=getComputedStyle(card).visibility;
+    log.append(log.firstChild.cloneNode(true));
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const style=getComputedStyle(card),skipped=style.display==='none'||style.contentVisibility==='hidden';
+    card.inert=false;const restored=scroll.scrollTop;card.remove();
+    return {short,skipped,restored};
+   });
+   assert.deepEqual(result,{short:'visible',skipped:true,restored:1756},'long phone exit must skip layout and retain the reading position');
+  }
   console.log(JSON.stringify({width,reducedMotion,pausedNavigationVisible:true}));await page.close();
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r));}})().catch(e=>{console.error(e.stack);process.exitCode=1});

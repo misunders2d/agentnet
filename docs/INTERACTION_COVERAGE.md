@@ -30,6 +30,14 @@ and the old log was inert or gone, plus two animation frames, WebKit
 took 113 and 139 ms, Chromium 234 and 250 ms, Firefox 511 and 285 ms.
 This check exercises host navigation. It gets no trusted-input credit.
 
+Android WebView took 1,663 ms to leave the same expanded chat.
+Long outgoing phone cards now skip layout of the inert contents while
+keeping the original scroll container. With Chromium slowed 6× only for
+the exit at 390 px, the same check went from 1,363 to 256 ms. The phone
+regression in `TestPaneEntranceRendered` also checks the 500-child cutoff
+and restores the same offset after a 501-child exit in Chromium, Firefox
+and WebKit. The throttled measurement is a local reproduction.
+
 App #140 also moved the phone unread badge beside the icon. Comic and
 Office passed the `99+` overlap check at 411, 390, 360 and 320 px.
 The Office header check now measures the card with the requested DM
