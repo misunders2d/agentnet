@@ -39,7 +39,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
    await page.getByRole('button',{name:/^Permissions/}).click();
    const off=page.getByRole('button',{name:'Turn off automatic answers for Sergey',exact:true});await off.waitFor();
    await page.getByRole('button',{name:'Turn off tasks without asking for Sergey',exact:true}).waitFor();
-   assert(await page.getByText('All their devices',{exact:true}).count()>=2,'canonical person grants shown');
+   assert(await page.getByText('All their verified devices',{exact:true}).count()>=2,'canonical person grants shown');
    if(process.env.AGENTNET_SCREENSHOTS)await page.screenshot({path:path.join(process.env.AGENTNET_SCREENSHOTS,'p7-permissions-'+width+'.png')});
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'permissions horizontal overflow');
    await page.getByRole('button',{name:'In a terminal',exact:true}).click();
