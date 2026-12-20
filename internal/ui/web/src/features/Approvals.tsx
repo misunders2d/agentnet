@@ -219,13 +219,15 @@ export function OksView() {
 
 function DeviceAdminRow({ r }: { r: T.ReviewItem }) {
   const store = useApp(), land = useLand();
-  const [busy, setBusy] = useState(false);
+  const hiding = useRef(false);
   return <article className="rounded-2xl border-[1.5px] border-ink/15 bg-sunken p-3.5">
     <Body at={r.at} title={r.why}>
-      <Button variant="ghost" size="sm" disabled={busy} onClick={async () => {
-        setBusy(true);
-        await store.run(api => api.act({ do: "resolve", id: r.id }), "Notice hidden on this device. Company settings access is unchanged.");
-        setBusy(false); land();
+      <Button variant="ghost" size="sm" onClick={async () => {
+        if (hiding.current) return;
+        hiding.current = true;
+        land();
+        await store.run(api => api.act({ do: "resolve", id: r.id }), "Notice hidden on this device.");
+        hiding.current = false;
       }}>Hide notice</Button>
     </Body>
   </article>;

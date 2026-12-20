@@ -1,9 +1,17 @@
 package ui
 
 import (
+	"os"
 	"os/exec"
 	"testing"
 )
+
+func TestDeviceAdminNoticeRendered(t *testing.T) {
+	if os.Getenv("AGENTNET_PLAYWRIGHT") == "" {
+		t.Skip("set AGENTNET_PLAYWRIGHT for rendered device admin notices")
+	}
+	t.Log(browserCheck(t, "testdata/device_admin_notice_rendered.cjs"))
+}
 
 func TestBrowserDeviceAdminNotice(t *testing.T) {
 	node, err := exec.LookPath("node")

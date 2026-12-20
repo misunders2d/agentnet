@@ -91,7 +91,13 @@ export function projectDismissedOverview(
   );
   const needs = (o.needs_you || []).filter((r) => !hidden.has(JSON.stringify(r)));
   const held = (o.held || []).filter((r) => !hidden.has(JSON.stringify(r)));
-  const review = (o.review || []).filter((r) => !hidden.has(JSON.stringify(r)));
+  const review = (o.review || []).filter((r) => {
+    const row = JSON.stringify(r);
+    // A device admin notice is one immutable event. An unrelated overview
+    // revision cannot supersede dismissal of that exact notice.
+    return !hidden.has(row) && !(r.reason === "device_admin" &&
+      dismissPending[r.id]?.rows.includes(row));
+  });
   if (
     needs.length === (o.needs_you || []).length &&
     held.length === (o.held || []).length &&
@@ -333,7 +339,9 @@ export function pruneDismissPending(
     if (!p.saved) continue;
     const now = captureDismiss(id, overview, views);
     const oldOverview =
-      now.seq <= p.seq && now.rows.some((r) => p.rows.includes(r));
+      (now.seq <= p.seq && now.rows.some((r) => p.rows.includes(r))) ||
+      overview?.review?.some((r) => r.reason === "device_admin" &&
+        r.id === id && p.rows.includes(JSON.stringify(r)));
     const oldView =
       Object.entries(now.views).some(
         ([key, v]) =>
