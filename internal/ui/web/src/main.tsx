@@ -27,6 +27,15 @@ function HostControlsClaim({ host, root }: { host: Host; root: HTMLElement }) {
 export async function mount(root: HTMLElement, host: Host): Promise<void> {
   root.classList.add("an-root");
   root.lang = navigator.language || "en";
+  // Firefox on Windows resolves its first monospace family synchronously
+  // through the browser process. Do that before startup work there can
+  // stall the first review sheet. FontFaceSet.load alone left this cold.
+  if (!live && /Windows.*Firefox\//.test(navigator.userAgent)) {
+    try {
+      const ctx = document.createElement("canvas").getContext("2d");
+      if (ctx) { ctx.font = "14px monospace"; ctx.measureText("0"); }
+    } catch { /* Font warm-up is optional if canvas is unavailable. */ }
+  }
   const app = document.createElement("div");
   app.className = "an-app relative"; // the frame's box: as tall as root (styles.css)
   const portals = document.createElement("div");
