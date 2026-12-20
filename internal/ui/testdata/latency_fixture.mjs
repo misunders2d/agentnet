@@ -19,7 +19,7 @@ try {
  const query=new URL(location.href).searchParams,token=query.get('token'),trustedFile=query.get('trustedFile')||'',trustedID=query.get('trustedID')||'',trustedBackend=query.get('runtimeWide')==='1'?'':query.get('trustedBackend')||'';
  const trustedCheckpoint=async(name,path)=>{if(query.get('runtimeWide')==='1')path=`${suite}/${p1||'baseline'}/${path}`;if(query.get('runtimeWide')==='1')(window.__runtimeStates||=[]).push(path);if(query.get('trusted')!=='1')return false;if(query.get('runtimeWide')==='1'&&query.get('runtimeState')!==path)return false;reports.trusted_checkpoint=name;reports.trusted_state_path=path;window.__agentnetTrustedCheckpoint={name,file:trustedFile,control_id:trustedID,state_path:path};await new Promise(resolve=>{window.__agentnetTrustedResume=resolve;});reports.trusted_interactions=window.__anTrustedInteractions||[];return true;};
  const paintDiagnostic=query.get('paintDiagnostic')||'';assert(['','baseline','motion','flat','no-background','no-shadow','no-radius','no-filter','no-scrim'].includes(paintDiagnostic),'Invalid paint diagnostic');if(paintDiagnostic)reports.paintDiagnostic=paintDiagnostic;
- const suite=window.__agentnetLatencySuite||query.get('suite')||'history',teamsPart=query.get('teamsPart')||'';assert(!teamsPart||suite==='teams'&&['list','group'].includes(teamsPart),'Invalid Teams page partition');reports.suite=suite;if(teamsPart)reports.teamsPart=teamsPart;reports.portableVector=p1;const extraSuites=['chatmenu','topics','groups','compose','media','video','review','outbox','agents','teams','profile','storage','workspaces','permissions','requestdetails'];const extended=extraSuites.includes(suite);assert(['history','navigation','settings','unread','actions','messageactions',...extraSuites].includes(suite),'Unknown timing workload');
+ const suite=window.__agentnetLatencySuite||query.get('suite')||'history',teamsPart=query.get('teamsPart')||'';assert(!teamsPart||suite==='teams'&&['list','group'].includes(teamsPart),'Invalid Teams page partition');reports.suite=suite;if(teamsPart)reports.teamsPart=teamsPart;reports.portableVector=p1;const extraSuites=['chatmenu','topics','groups','compose','media','video','review','outbox','scheduleedit','agents','teams','profile','storage','workspaces','permissions','requestdetails'];const extended=extraSuites.includes(suite);assert(['history','navigation','settings','unread','actions','messageactions',...extraSuites].includes(suite),'Unknown timing workload');
  if(token)await fetch('/?t='+encodeURIComponent(token));
  const read=async path=>{const r=await fetch(path);if(!r.ok)throw Error('Fixture read HTTP '+r.status);return r.json();};
  const seed=window.__agentnetLatencyInput||await read('/latency-input.json');
@@ -71,7 +71,7 @@ try {
  reports.proposalAttempts=[];reports.ownerDecisionAttempts=[];reports.presentationFailures=[];
  let simulatedSetup=false,setupReceipt=false,setupPublishes=0,missingFolderMode=false;
  let reviewedSetup;
- let scheduleListFailure=false,nativeFailure=false,notificationFailure=false,storageOffline=false,cacheOffline=false,cacheHold=false,releaseCache,workspaceInfo={name:'Fixture workspace',server:'Fixture server',can_rename:true};
+ let audienceReview="",scheduleEditRefusal=false,scheduleListFailure=false,nativeFailure=false,notificationFailure=false,storageOffline=false,cacheOffline=false,cacheHold=false,releaseCache,workspaceInfo={name:'Fixture workspace',server:'Fixture server',can_rename:true};
  if(suite==='workspaces')overview.workspace={name:workspaceInfo.name,server:workspaceInfo.server};
  const relayStorage={can_admin:true,configured:true,connected:true,state:'connected',local:{files:2,bytes:3072},remote:{files:0,bytes:0},pending:{files:2,bytes:3072},remote_only_files:0,migration:{running:false,files:0,bytes:0,total_files:0,total_bytes:0}};
  const staged=[];reports.files=staged;
@@ -208,7 +208,11 @@ try {
     if(p==='/api/assistant-setup'){await pause(25);if(body?.action==='review')reviewedSetup=clone(body);if(body?.action==='apply'){assert(reviewedSetup&&body.review_id==='fixture-review'&&JSON.stringify(body.harnesses)===JSON.stringify(reviewedSetup.harnesses),'setup Apply must match the exact reviewed token and harnesses');reports.setupApplyReview={review_id:body.review_id,harnesses:clone(body.harnesses),reviewMatched:true,nativeEffects:false};if(!simulatedSetup)throw Error('Synthetic native setup refused; real harness configuration required');setupReceipt=true;}return{local:true,review_id:body?.action==='review'?'fixture-review':'',harnesses:[{id:'codex',label:'Codex',detected:true,configured:setupReceipt,registered:setupReceipt,supported:true,state:setupReceipt?'connected':'needs_setup',note:'Invented native setup presentation',change:'Update fixture hooks',target:'/fixture/settings'},{id:'pi',label:'Pi',detected:true,configured:true,registered:setupReceipt,supported:true,state:setupReceipt?'connected':'needs_activation',note:'Invented setup status'},...(missingFolderMode?[{id:'claude',label:'Claude',detected:true,configured:false,registered:false,supported:true,state:'needs_setup',note:'Invented detected Claude without chosen folder'}]:[])]};}
     if(p==='/api/schedules'&&!body&&scheduleListFailure)throw Error('Synthetic list unavailable');
     if(p==='/api/schedules')return body?{}:u.searchParams.has('id')?clone(schedules.find(s=>s.id===u.searchParams.get('id'))):clone(u.searchParams.get('all')==='1'?[...schedules,historySchedule]:schedules);
-    if(p==='/api/schedule/audience')return{persons:[me.person,peer.person],pids:[]};
+    if(p==='/api/schedule/audience'){
+     if(audienceReview){await pause(writeDelay||90);if(audienceReview==='refuse')throw Error('Synthetic audience offline');}
+     return{persons:[me.person,peer.person],pids:[]};
+    }
+    if(suite==='scheduleedit'&&p==='/api/schedule/edit'&&scheduleEditRefusal)throw Error('Synthetic stale schedule revision');
     if(p.startsWith('/api/schedule/')){await pause(25);let row=schedules.find(s=>s.id===body.id);if(p.endsWith('/create')){row={...body,rev:1,state:'pending',files:body.files||[]};schedules.push(row);}else{assert(row&&row.rev===body.rev,'schedule exact revision');if(p.endsWith('/edit'))Object.assign(row,body,{rev:row.rev+1});if(p.endsWith('/cancel'))row.state='cancelled';if(p.endsWith('/send_now'))row.state='sent';}emit();return clone(row);}
     if(p.startsWith('/api/remind')){await pause(25);const row=overview.reminders.find(r=>r.message===body.id);if(p==='/api/remind'){assert(row,'exact reminder');row.due=new Date(body.due*1000).toISOString();row.overdue=false;}else overview.reminders=overview.reminders.filter(r=>r.message!==body.id);emit();return{note:'Fixture reminder changed',reminder:row};}
     if(p.startsWith('/api/topic/')){await pause(25);const t=view.topics.find(t=>t.id===body.id);if(p.endsWith('/rename')){assert(t,'exact topic rename');t.title=body.title;t.renamed=!!body.title;}else if(p.endsWith('/done'))t.state='done';else if(p.endsWith('/archive'))t.state='archived';else if(p.endsWith('/reopen'))t.state='active';else if(p.endsWith('/delete'))view.topics=view.topics.filter(t=>t.id!==body.id);else throw Error('Unimplemented fixture topic route '+p);emit();return{note:'Fixture topic changed'};}
@@ -1252,6 +1256,7 @@ try {
   const select=el instanceof HTMLSelectElement;
   return measure(id,()=>input(el,value),expected,description||(select?'exact selected option visible':'exact edited field value visible'),complete,{[select?'select':'text']:{el,value,calendar:[
    'groups.history-since-time','compose.portable-send-date','compose.portable-send-time',
+   'scheduleedit.date','scheduleedit.time','scheduleedit.past-date','scheduleedit.retry-date','scheduleedit.retry-time',
    'outbox.portable-custom-time','outbox.portable-calendar-date',
   ].includes(id)}});
  };
@@ -2198,6 +2203,58 @@ try {
    await tap('compose.clarification-send',control(/^Ask /),()=>text().value===''&&!!root.querySelector('[data-part="timeline"]')?.textContent.includes('Use the approved budget'),'captured reply leaves composer and exact followup row appears',()=>reports.apiCalls.filter(c=>c.path==='/api/request/followup'&&c.ok===true).length===followups+1&&fresh()===newWork&&visibleText('Reply queued in the original request context.'));
    reports.taggedReply={parent:original,answer,pid,attempt:0,binding:'Reply ancestry, no manual tag',authority:'invented host shape assertion; signed claim/native execution requires provider journey'};
 
+  }
+  if(suite==='scheduleedit'){
+   await chat();
+   await fill('scheduleedit.draft',text(),'Unsent schedule fixture draft');
+   await plus('scheduleedit.menu');
+   await tap('scheduleedit.open',control(/^Schedule…/),()=>!!sheet('Schedule message'),'composer schedule sheet visible');await retire();
+   const list=()=>active('section[aria-label="Scheduled messages"]'), target=schedules[0], original=clone(target), sibling=clone(schedules[1]);
+   await tap('scheduleedit.list',control('Scheduled messages',sheet('Schedule message')),()=>!!list(),'composer schedule list visible');
+   const row=()=>[...list()?.querySelectorAll('article')||[]].find(a=>a.textContent.includes(original.body));
+   const action=name=>row()&&control(name,row()), field=name=>row()?.querySelector('[aria-label="'+name+'"]');
+   const status=message=>onScreen(row()?.querySelector('[role="status"]'))&&row().querySelector('[role="status"]').textContent===message;
+   const edit=id=>tap(id,action('Edit schedule'),()=>onScreen(action('Close details'))&&action('Close details').getAttribute('aria-expanded')==='true'&&!!field('Scheduled message text'),'exact schedule row visibly expands');
+   const writes=()=>reports.apiCalls.filter(c=>c.method==='write'&&c.path.startsWith('/api/schedule/'));
+   const setDate=(id,date)=>fill(id,field('Reschedule date'),date);
+   const save=()=>action('Save schedule changes');
+   const dueDate=new Date(Date.now()+4*86400000), date=[dueDate.getFullYear(),String(dueDate.getMonth()+1).padStart(2,'0'),String(dueDate.getDate()).padStart(2,'0')].join('-');
+   await until(()=>action('Edit schedule'),'fixture row loaded');
+   await edit('scheduleedit.edit');
+   await setDate('scheduleedit.past-date','2021-01-17');
+   const invalidNotice='Choose a date and time in the future. No change was saved.';
+   await tap('scheduleedit.invalid-save',save(),()=>visibleText(invalidNotice),'past date refused locally');
+   assert(writes().length===0&&target.rev===original.rev&&field('Reschedule date').value==='2021-01-17','invalid save retains the edited date without a write');
+   await setDate('scheduleedit.date',date);
+   assert(!row().textContent.includes(invalidNotice),'editing the date clears the old error');
+   const time=editedTime(field('Reschedule time'));
+   await fill('scheduleedit.time',field('Reschedule time'),time);
+   const due=new Date(date+'T'+time).toISOString();
+   const checking=()=>onScreen(action('Checking audience…'))&&action('Checking audience…').disabled&&!action('Confirm reviewed audience');
+   audienceReview='refuse';
+   await tap('scheduleedit.review-refused',action('Review audience'),brief(checking),'checking the audience, no confirmation yet',
+    ()=>visibleText('The current audience could not be verified.')&&!!action('Review audience')&&!action('Confirm reviewed audience'));
+   assert(!writes().length,'a failed audience read never edits the schedule');
+   audienceReview='retry';
+   await tap('scheduleedit.review',action('Review audience'),brief(checking),'retry checks the audience before offering confirmation',()=>onScreen(action('Confirm reviewed audience')));
+   audienceReview='';
+   await tap('scheduleedit.confirm',action('Confirm reviewed audience'),()=>visibleText('New audience explicitly confirmed:')&&!action('Confirm reviewed audience'),'reviewed audience explicitly confirmed locally');
+   const pendingSave=brief(()=>status('Saving…')&&row()?.querySelector('time')?.dateTime===due&&target.rev===original.rev);
+   const refused=()=>list()?.textContent.includes('The action was not confirmed or the revision changed.')&&row()?.querySelector('time')?.dateTime===original.due&&!!action('Edit schedule');
+   scheduleEditRefusal=true;
+   await tap('scheduleedit.save-refused',save(),pendingSave,'new time shown while the edit is pending',refused);
+   scheduleEditRefusal=false;
+   assert(target.rev===original.rev&&writes().length===1&&writes()[0].ok===false,'refusal preserves saved revision');
+   await edit('scheduleedit.reopen');
+   await setDate('scheduleedit.retry-date',date);
+   await fill('scheduleedit.retry-time',field('Reschedule time'),time);
+   await tap('scheduleedit.save',save(),pendingSave,'new time shown before edit completion',()=>target.rev===original.rev+1&&target.due===due&&!row()?.querySelector('[role="status"]')&&row()?.querySelector('time')?.dateTime===due);
+   assert(JSON.stringify(target.audience)===JSON.stringify(original.audience),'rescheduling preserves saved audience');
+   await edit('scheduleedit.reopen-cancel');
+   await tap('scheduleedit.cancel',action('Cancel schedule'),brief(()=>status('Cancelling…')&&target.state==='pending'),'exact row shows cancellation before completion',()=>target.state==='cancelled'&&!row());
+   assert(writes().map(c=>c.path).join(',')==='/api/schedule/edit,/api/schedule/edit,/api/schedule/cancel'&&writes().every((c,i)=>c.request.id===target.id&&c.request.rev===original.rev+(i===2?1:0)),'exact schedule revisions written');
+   assert(JSON.stringify(schedules[1])===JSON.stringify(sibling),'sibling schedule retained');
+   assert(!reports.apiCalls.some(c=>c.method==='write'&&/\/(?:send|send_now)$/.test(c.path)),'no ordinary or scheduled sends');
   }
   if(suite==='outbox'&&!p1){
    await tap('outbox.open',button(/^Outbox\b/),()=>!!active('section[aria-label="Outbox"]'),'outbox page visible');

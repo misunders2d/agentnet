@@ -1,5 +1,27 @@
 # Next-release interaction coverage and responsiveness
 
+## Editing a scheduled message on a short screen, December 20, 2026
+
+A real Save click on a past date left the refusal above the visible
+part of the 390 px editor. An invalid edit now keeps the inputs and
+shows the correction beside Save, scrolling only as far as needed.
+Removing the last file and all text explains what is missing. Checking
+the audience replaces any previous review with “Checking audience…”.
+A failed lookup offers another check and leaves the saved recipients
+alone. Only explicit confirmation includes a new audience in an edit.
+
+This keeps the existing TDLib scheduled edit and cancel flow. The
+device shows the exact pending change before the reply and reconciles
+with the saved revision. The `scheduleedit` workload checks an invalid
+date, failed audience lookup, retry, refusal, saving and cancellation.
+It checks the sibling row and unsent draft too. On rebuilt Comic in
+Chromium, 154 actions at 1440, 390, 360 and 320 px passed with normal
+history, immediate replies and writes held for 1,100 ms. Maximum local
+feedback was 52 ms. These timings use a synthetic host.
+`TestScheduleLiveRendered` also passed with real Go clients and Hub
+on Linux, including a push during editing and exact attachment and
+recipient checks.
+
 ## Request decisions and retained records, December 20, 2026
 
 The `requestdetails` workload exercises a refused decline and checks
