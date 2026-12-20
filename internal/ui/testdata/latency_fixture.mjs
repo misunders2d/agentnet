@@ -404,6 +404,7 @@ try {
   'agentnet:internal/ui/web/src/features/TextFormatting.tsx#controls/Button/#1':{primitive:'Dialog.Close',kind:'close'},
   'agentnet:internal/ui/web/src/features/Conversation.alltopics.tsx#f/Dialog.Close/#2':{primitive:'Dialog.Close',kind:'close'},
   'agentnet:internal/ui/web/src/features/Approvals.reports.tsx#native/Collapsible.Trigger/#1':{primitive:'Collapsible.Trigger',kind:'disclose'},
+  'agentnet:internal/ui/web/src/features/Approvals.sheets.tsx#Details/Collapsible.Trigger/#1':{primitive:'Collapsible.Trigger',kind:'disclose'},
   'agentnet:internal/ui/web/src/features/Approvals.card.tsx#ProposalConfirmation/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Composer.schedule.tsx#renderRow/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Message.tsx#needsHumanDetail/summary/#2':{primitive:'details/summary',kind:'toggle'},
@@ -2743,12 +2744,14 @@ try {
    const title='Make Fixture admin ask 1 the group’s admin?';
    await tap('requestdetails.admin-review',control('Make admin',ask(1)),()=>!!sheet(title),'confirmation names exact member');
    assert(sheet(title).textContent.includes('The relay refuses this if an admin can still use AgentNet'),'confirmation must state relay refusal condition');
-   await closeSheet('requestdetails.admin-review-cancel',title);assert(adminCalls().length===1&&!!ask(1),'cancel sent a decision or dropped the ask');
+   const facts=control('Details',sheet(title));await tap('requestdetails.admin-details',facts,()=>facts.getAttribute('aria-expanded')==='true'&&sheet(title).textContent.includes('admin1@fixture.invalid')&&sheet(title).textContent.includes('fixture-admin-1/laptop'),'exact member email and device disclosed');
+   {const d=sheet(title);await tap('requestdetails.admin-review-cancel',control('Cancel',d),()=>d.hasAttribute('data-ending-style')||!d.isConnected,'confirmation closes from its own Cancel',()=>!d.isConnected);await retire();}assert(adminCalls().length===1&&!!ask(1),'cancel sent a decision or dropped the ask');
    await tap('requestdetails.admin-review-again',control('Make admin',ask(1)),()=>!!sheet(title),'same confirmation reopened');
    await tap('requestdetails.admin-approve',control('Make admin',sheet(title)),brief(()=>!ask(1)&&!!ask(0)),'approved ask leaves attention at input, other ask stays',()=>!ask(1)&&!!ask(0)&&overview.group_admin_asks.length===1);
    assert(adminCalls().length===2&&adminCalls()[1].request.approve===true&&adminCalls()[1].request.person==='fixture-admin-ask-1','approval must name exact ask');await retire();
    const notice=()=>card('Fixture company settings access changed');
-   await tap('requestdetails.notice-hide',control('Hide notice',notice()),brief(()=>!notice()),'hidden notice leaves attention at input',()=>!notice()&&visibleText('Notice hidden on this device'));
+   await tap('requestdetails.notice-hide',control('Hide notice',notice()),brief(()=>!notice()),'hidden notice leaves attention at input',()=>!notice()&&visibleText('Notice hidden on this device')&&overview.review.length===0);
+   assert(reports.apiCalls.filter(c=>c.request?.do==='resolve').length===1&&reports.apiCalls.find(c=>c.request?.do==='resolve').request.id==='3'.repeat(32),'one exact notice resolve');
    const heldRow=()=>[...root.querySelectorAll('section[aria-labelledby="oks-heldback"] li')].find(shown);
    assert(heldRow()?.textContent.includes('Fixture held message from a changed identity'),'held changed-identity decision missing');
    await tap('requestdetails.held-check',control('Check and trust…',heldRow()),brief(()=>control('Checking…',heldRow())?.disabled===true),'identity check pending at input',()=>visibleText('Its identity is already trusted here.')&&!!control('Check and trust…',heldRow()));
