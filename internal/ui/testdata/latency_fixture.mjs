@@ -19,7 +19,7 @@ try {
  const query=new URL(location.href).searchParams,token=query.get('token'),trustedFile=query.get('trustedFile')||'',trustedID=query.get('trustedID')||'',trustedBackend=query.get('runtimeWide')==='1'?'':query.get('trustedBackend')||'';
  const trustedCheckpoint=async(name,path)=>{if(query.get('runtimeWide')==='1')path=`${suite}/${p1||'baseline'}/${path}`;if(query.get('runtimeWide')==='1')(window.__runtimeStates||=[]).push(path);if(query.get('trusted')!=='1')return false;if(query.get('runtimeWide')==='1'&&query.get('runtimeState')!==path)return false;reports.trusted_checkpoint=name;reports.trusted_state_path=path;window.__agentnetTrustedCheckpoint={name,file:trustedFile,control_id:trustedID,state_path:path};await new Promise(resolve=>{window.__agentnetTrustedResume=resolve;});reports.trusted_interactions=window.__anTrustedInteractions||[];return true;};
  const paintDiagnostic=query.get('paintDiagnostic')||'';assert(['','baseline','motion','flat','no-background','no-shadow','no-radius','no-filter','no-scrim'].includes(paintDiagnostic),'Invalid paint diagnostic');if(paintDiagnostic)reports.paintDiagnostic=paintDiagnostic;
- const suite=window.__agentnetLatencySuite||query.get('suite')||'history',teamsPart=query.get('teamsPart')||'';assert(!teamsPart||suite==='teams'&&['list','group'].includes(teamsPart),'Invalid Teams page partition');reports.suite=suite;if(teamsPart)reports.teamsPart=teamsPart;reports.portableVector=p1;const extraSuites=['chatmenu','topics','groups','compose','media','video','review','outbox','agents','teams','profile','storage','workspaces','permissions'];const extended=extraSuites.includes(suite);assert(['history','navigation','settings','unread','actions',...extraSuites].includes(suite),'Unknown timing workload');
+ const suite=window.__agentnetLatencySuite||query.get('suite')||'history',teamsPart=query.get('teamsPart')||'';assert(!teamsPart||suite==='teams'&&['list','group'].includes(teamsPart),'Invalid Teams page partition');reports.suite=suite;if(teamsPart)reports.teamsPart=teamsPart;reports.portableVector=p1;const extraSuites=['chatmenu','topics','groups','compose','media','video','review','outbox','agents','teams','profile','storage','workspaces','permissions'];const extended=extraSuites.includes(suite);assert(['history','navigation','settings','unread','actions','messageactions',...extraSuites].includes(suite),'Unknown timing workload');
  if(token)await fetch('/?t='+encodeURIComponent(token));
  const read=async path=>{const r=await fetch(path);if(!r.ok)throw Error('Fixture read HTTP '+r.status);return r.json();};
  const seed=window.__agentnetLatencyInput||await read('/latency-input.json');
@@ -282,6 +282,11 @@ try {
  const clipboardDescriptor=Object.getOwnPropertyDescriptor(navigator,'clipboard');reports.copyAttempts=[];Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{reports.copyAttempts.push({text,nativeEffect:false});throw Error('Synthetic clipboard refusal');}}});
  const originalAPI=host.api;
  // Each unread mark answers as the scenario it was sent in: the slow-server wait below must not let a later step's hold or refusal decide it.
+ const messageBatch=view.messages.slice(-2);
+ const destination={...overview.dms[0],id:'b'.repeat(64),kind:'group',title:'Fixture history destination',unread:0};
+ const contributionPath='/api/history/contribution/';
+ const contributionRequests=[];
+ if(suite==='messageactions'){overview.groups=true;overview.dms.push(destination);}
  const unreadIssued=new WeakMap();
  host.api=async(path,body)=>{
   const call={path,method:body===undefined?'read':'write',start:performance.now()};if(extended&&body!==undefined)call.request=clone(body);reports.apiCalls.push(call);
@@ -290,7 +295,17 @@ try {
   // A slow server must not delay what the person sees: every write waits here.
   // The cache clear below is released by hand, so it must reach the fixture first.
   if(writeDelay&&body!==undefined&&path!=='/api/storage/cache')await new Promise(r=>setTimeout(r,writeDelay));
-  try{const result=await originalAPI(path,body);call.result=performance.now();call.ok=true;return result;}
+  try{
+   let result;
+   if(suite==='messageactions'&&path.startsWith('/api/dm?')&&new URL(path,location.href).searchParams.get('id')===destination.id){
+    result={...destination,messages:[],topics:[]};
+   }else if(suite==='messageactions'&&path.startsWith(contributionPath)){
+    contributionRequests.push({path,body:clone(body)});
+    await pause(150);
+    if(path===contributionPath+'apply')throw Error('Synthetic share refused');
+    assert(path===contributionPath+'preview','unexpected contribution operation');
+    result={...body,audience:[],items:messageBatch.map(m=>({id:m.id})),body:messageBatch.map(m=>m.body).join('\n\n')};
+   }else result=await originalAPI(path,body);call.result=performance.now();call.ok=true;return result;}
   catch(e){call.result=performance.now();call.ok=false;throw e;}
  };
  const legacyDraftKey='agentnet.messenger.drafts.latency',legacyDraftBefore=localStorage.getItem(legacyDraftKey),isolateDrafts=['compose','media'].includes(suite);
@@ -361,6 +376,7 @@ try {
  // close: Dialog.Close onClick -> store.setOpen(false) (DialogClose.mjs:39,46) for the Dialog.Popup it is rendered in
  //   (Sheet.tsx:25-39; Message.actions.tsx:247-254 role alertdialog; DialogPopup.mjs:43,67-70, useRenderDialogRoot.mjs:29); that popup loses data-open and gains data-closed (dialog/utils/stateAttributesMapping.mjs:9-11 -> popupStateMapping) or unmounts.
  const PRIMITIVES={
+  'agentnet:internal/ui/web/src/features/Conversation.import.tsx#audienceLabel/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/ui/ImageViewer.tsx#step/Dialog.Close/#1':{primitive:'Dialog.Close',kind:'close'},
   'agentnet:internal/ui/web/src/features/Conversation.header.tsx#copyLink/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
   'agentnet:internal/ui/web/src/features/Conversation.topics.tsx#leaveNew/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
@@ -1215,6 +1231,56 @@ try {
  if(named&&!p1)await namedSelfTests();
  const initialChat=()=>[...root.querySelectorAll('[data-part="chat-row"]')].find(b=>b.textContent.includes(p1==='direct'?'Portable Pi':'Vitalii')&&onScreen(b));
  await until(initialChat,'visible initial chat row');await frame();await frame();assert(initialChat(),'initial chat control disappeared before input');reports.initialControl={visible:true,paintOpportunityFrames:2,readyAtMs:performance.now(),fonts:document.fonts.status};
+ if(suite==='messageactions'){
+  const [older,newer]=messageBatch;
+  const row=m=>root.querySelector('[data-mid="'+m.id+'"]');
+  const bubble=m=>row(m)?.querySelector('[data-message-bubble]');
+  const selected=m=>bubble(m)?.classList.contains('ring-agent-ink');
+  const bar=()=>root.querySelector('[data-message-selection]');
+  const count=n=>bar()?.querySelector('[aria-live]')?.textContent===n+' messages selected';
+  const sheet=()=>[...scope().querySelectorAll('[role="dialog"]')].find(d=>shown(d)&&['Destination group','Who can receive this history'].some(t=>d.textContent.includes(t)));
+  const inSheet=name=>[...(sheet()?.querySelectorAll('button')||[])].find(b=>label(b)===name&&shown(b));
+  await measure('messageactions.open',()=>initialChat().click(),()=>onScreen(bubble(newer)),'exact source message visible');
+  const startSelection=async()=>{
+   bubble(newer).dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
+   const more=()=>row(newer).querySelector('button:is([aria-label="More actions"],[aria-label="Message actions"])');
+   await until(more,'source message menu trigger');more().focus();
+   const selectAction=()=>[...scope().querySelectorAll('button,[role="menuitem"]')].find(e=>shown(e)&&label(e)==='Select');
+   await measure('messageactions.menu',()=>more().click(),()=>onScreen(selectAction()),'exact message menu exposes Select');
+   selectAction().click();
+   await until(()=>selected(newer)&&shown(bar())&&!scope().querySelector('[data-ending-style]'),'initial selection and menu retired');
+  };
+  await startSelection();
+  const toggle=()=>bubble(older).parentElement.closest('[data-an-control*="onClick"]');
+  assert(toggle(),'missing tagged message selection target');
+  await measure('messageactions.select-second',()=>toggle().click(),()=>count(2)&&selected(older)&&selected(newer),'both exact messages selected');
+  await measure('messageactions.deselect-second',()=>toggle().click(),()=>!selected(older)&&selected(newer)&&bar()?.textContent.includes('1 message selected'),'only the original remains selected');
+  toggle().click();await until(()=>count(2),'restore batch');
+  await measure('messageactions.continue-group',()=>button('Continue in a group').click(),()=>onScreen(sheet())&&sheet().textContent.includes('2 selected messages'),'share dialog shows two selected messages');
+  const firstSheet=sheet();
+  await measure('messageactions.cancel-share',()=>inSheet('Cancel').click(),()=>!shown(firstSheet)&&count(2)&&selected(older)&&selected(newer),'cancel restores the exact selection',()=>!firstSheet.isConnected&&count(2));
+  assert(!contributionRequests.length,'cancel dispatched a contribution');
+  button('Continue in a group').click();await until(()=>shown(sheet()),'share sheet reopened');
+  const select=sheet().querySelector('select');
+  await measure('messageactions.destination',()=>{select.value=destination.id;select.dispatchEvent(new Event('change',{bubbles:true}));},
+   ()=>select.value===destination.id,'exact destination group selected',()=>select.value===destination.id&&!!inSheet('Review history and audience')&&!inSheet('Review history and audience').disabled,{select:{el:select,value:destination.id}});
+  const bothTexts=()=>!!sheet()&&messageBatch.every(m=>sheet().textContent.includes(m.body));
+  await measure('messageactions.review',()=>inSheet('Review history and audience').click(),()=>!!inSheet('Checking…')?.disabled,'review visibly checks selected history',bothTexts);
+  const preview=contributionRequests[0]?.body;
+  assert(preview?.source===view.id&&preview.destination===destination.id&&preview.ids.length===2&&messageBatch.every(m=>preview.ids.includes(m.id)),'wrong history preview scope');
+  const history=sheet().querySelector('details');
+  const historyToggle=history.querySelector('summary');
+  await measure('messageactions.collapse-history',()=>historyToggle.click(),()=>!history.open&&onScreen(historyToggle),'reviewed history collapses in place');
+  await measure('messageactions.expand-history',()=>historyToggle.click(),()=>history.open&&onScreen(historyToggle)&&bothTexts(),'same two reviewed messages are expanded again');
+  await measure('messageactions.share-refused',()=>inSheet('Share selected history').click(),()=>!!inSheet('Sharing…')?.disabled&&!!inSheet('Cancel')?.disabled,
+   'share in flight with cancel disabled',()=>!!inSheet('Retry this share')&&visibleText('Synthetic share refused')&&bothTexts());
+  assert(contributionRequests.length===2&&JSON.stringify(contributionRequests[1].body.ids)===JSON.stringify(preview.ids),'apply changed the reviewed message IDs or repeated the write');
+  inSheet('Cancel').click();await until(()=>!sheet()&&count(2)&&selected(older)&&selected(newer),'refusal leaves source selection intact');
+  const invite=()=>[...scope().querySelectorAll('[role="dialog"]')].find(d=>onScreen(d)&&d.querySelector('h2')?.textContent==='Bring someone in');
+  await measure('messageactions.batch-invite',()=>[...bar().querySelectorAll('button')].find(b=>label(b)==='Bring someone in').click(),()=>!!invite()&&!bar(),'batch invite opens and exits message selection');
+  assert(!reports.apiCalls.some(c=>c.path.endsWith('/invite'))&&contributionRequests.length===2,'opening batch invite or cancelling share dispatched a mutation');
+  reports.contributionRequests=contributionRequests;
+ }
  if(suite==='actions'){
   const message=view.messages.at(-1);let target=message.id;const row=()=>root.querySelector('[data-mid="'+target+'"]'),pending=()=>row()?.querySelector('[data-reaction-pending="true"]');
   await measure('navigation.actions-dm',()=>[...root.querySelectorAll('[data-part="chat-row"]')].find(b=>b.textContent.includes('Vitalii')).click(),()=>onScreen(root.querySelector('section[aria-busy="true"]'))||onScreen(row()),'opening feedback or exact action target visible',()=>onScreen(row()));

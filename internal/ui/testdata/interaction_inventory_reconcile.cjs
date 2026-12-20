@@ -88,6 +88,7 @@ const PRIMITIVE_BINDINGS={
  'agentnet:internal/ui/web/src/features/Conversation.alltopics.tsx#f/Dialog.Close/#2':['Dialog.Close','close'],
  'agentnet:internal/ui/web/src/features/Approvals.reports.tsx#native/Collapsible.Trigger/#1':['Collapsible.Trigger','disclose'],
  'agentnet:internal/ui/web/src/features/Approvals.card.tsx#ProposalConfirmation/summary/#1':['details/summary','toggle'],
+ 'agentnet:internal/ui/web/src/features/Conversation.import.tsx#audienceLabel/summary/#1':['details/summary','toggle'],
  'agentnet:internal/ui/web/src/features/Composer.schedule.tsx#renderRow/summary/#1':['details/summary','toggle'],
  'agentnet:internal/ui/web/src/features/Message.tsx#needsHumanDetail/summary/#2':['details/summary','toggle'],
  'agentnet:internal/ui/web/src/features/Message.actions.tsx#Toolbar/Menu.Trigger/#1':['Menu.Trigger','open'],'agentnet:internal/ui/web/src/features/Message.actions.tsx#Toolbar/button/#1':['Popover.Trigger','open'],'agentnet:internal/ui/web/src/ui/Sheet.tsx#Sheet/Dialog.Close/#1':['Dialog.Close','close'],'agentnet:internal/ui/web/src/features/Message.actions.tsx#Confirm/Button/#1':['Dialog.Close','close'],'agentnet:internal/ui/web/src/features/Message.reactions.tsx#AddReaction/button/#1':['Popover.Trigger','open'],'agentnet:internal/ui/web/src/features/Message.actions.tsx#DetailsSheet/summary/#1':['details/summary','toggle'],
