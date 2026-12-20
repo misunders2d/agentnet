@@ -1034,7 +1034,7 @@ if(process.env.AGENTNET_ATTENTION_LABELS==='1'){
   assert.deepEqual(await page.evaluate(()=>fixture.thread.messages.filter(m=>['held-question','needs-person'].includes(m.id)).map(m=>({id:m.id,state:m.state,actions:m.actions}))),[{id:'held-question',state:'held',actions:['accept','decline','approve']},{id:'needs-person',state:'needs_human',actions:['resolve','accept','reply']}],'request states and actual actions stay exact');
  }finally{await context.close();}
  // Kept from the retired v32 journey: Mark unread by keyboard returns focus to
- // its exact trigger, and Earlier messages keeps focus while history prepends.
+ // its exact trigger, and Earlier messages passes focus to the retained reading row.
  {const {page,context}=await openCase('v32-attention');
  try{
   const id=(180).toString(16).padStart(32,'0'),row=page.locator('[data-mid="'+id+'"]');await row.scrollIntoViewIfNeeded();let menu;const b=row.getByRole('button',{name:width===390?'Message actions':'More actions',exact:true});
@@ -1042,15 +1042,24 @@ if(process.env.AGENTNET_ATTENTION_LABELS==='1'){
   else{await row.hover();await b.focus();await b.press('Enter');menu=page.getByRole('menu');}
   const item=menu.getByRole(width===390?'button':'menuitem',{name:'Mark unread',exact:true});await item.focus();await item.press('Enter');await menu.waitFor({state:'hidden'});await settle(page);
   assert(await b.evaluate(e=>e===e.getRootNode().activeElement),'closing keyboard Mark unread returns to its exact trigger');
-  const first=()=>page.locator('[data-mid]').first().getAttribute('data-mid'),changedFrom=id=>page.waitForFunction(id=>document.querySelector('#skin').shadowRoot.querySelector('[data-mid]')?.getAttribute('data-mid')!==id,id);
-  const earlier=page.getByRole('button',{name:'Earlier messages',exact:true}),top=await first();await earlier.focus();await changedFrom(top);await settle(page);
-  assert(await earlier.evaluate(e=>e===e.getRootNode().activeElement),'Earlier retains focus while more history remains');
-  while(await page.locator('[data-mid]').count()<100){const prev=await first();await earlier.press('Enter');await changedFrom(prev);await settle(page);assert(await earlier.evaluate(e=>e===e.getRootNode().activeElement),'Earlier retains focus before final page');}
-  const retained=page.locator('[data-mid]').first(),retainedID=await retained.getAttribute('data-mid'),beforeY=(await retained.boundingBox()).y;
-  await earlier.press('Enter');await changedFrom(retainedID);await settle(page);assert.equal(await earlier.count(),0);
-  const after=await page.locator('#skin').evaluate(e=>{const a=e.shadowRoot.activeElement;return a&&{tag:a.tagName,html:a.outerHTML};});
-  assert(after&&after.tag==='DIV'&&after.html.includes('data-mid="'+retainedID+'"'),'final Earlier activation focuses its retained visible row');
-  assert(Math.abs((await page.locator('[data-mid="'+retainedID+'"]').boundingBox()).y-beforeY)<=2,'final reveal retains scroll position');
+  const rows=page.locator('[data-mid]'),earlier=page.getByRole('button',{name:'Earlier messages',exact:true});
+  // Focus alone must not scroll the button away. Enter reveals one full
+  // page and hands focus to the same reading anchor, including on the last page.
+  let count=await rows.count();
+  assert(count>0&&count<100,'both a full page and a final partial page are available');
+  while(count<180){
+   const top=await rows.first().getAttribute('data-mid');
+   await earlier.focus();await settle(page);
+   assert.equal(await rows.first().getAttribute('data-mid'),top,'focus does not reveal a page');
+   assert(await earlier.evaluate(e=>e.matches(':focus')&&e.getBoundingClientRect().top>=0&&e.getBoundingClientRect().bottom<=innerHeight),'Earlier stays visible and focused');
+   const retained=page.locator('[data-mid="'+top+'"]'),beforeY=(await retained.boundingBox()).y;
+   await page.keyboard.press('Enter');await settle(page);
+   count=Math.min(180,count+80);
+   assert.equal(await rows.count(),count,'Enter reveals one page in this topic');
+   assert(await retained.evaluate(e=>e===e.getRootNode().activeElement),'Earlier focuses the retained reading row');
+   assert(Math.abs((await retained.boundingBox()).y-beforeY)<=2,'reveal retains scroll position');
+  }
+  assert.equal(await earlier.count(),0);
  }finally{await context.close();}}
  continue;
 }
