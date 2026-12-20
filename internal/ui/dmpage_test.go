@@ -47,3 +47,7 @@ func TestDMPageBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserEngineDMPage(t *testing.T) {
+	runNodeCheck(t, "testdata/dmpage_engine_check.mjs")
+}

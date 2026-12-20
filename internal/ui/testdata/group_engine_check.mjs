@@ -721,6 +721,11 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
   await w.receive(pv['p6-answer']);
   p6=await w.e.groupThread(conv);
   check(p6.messages.some(m=>m.body==='P6 verified agent answer'&&m.verified_agent&&m.reply_to===q.id),'captured group answer read and correlated');
+  const route='/api/dm?id='+conv, full=await w.e.api(route);
+  const answer=full.messages.find(m=>m.body==='P6 verified agent answer');
+  const page=await w.e.api(route+'&limit=1&from='+answer.id);
+  check(page.messages.length===1&&page.messages[0].reply_to===q.id&&page.messages[0].verified_agent,'one-row group page retains the verified reply to an earlier message');
+  check(JSON.stringify(page.main_topic)===JSON.stringify(full.main_topic)&&JSON.stringify(page.topics)===JSON.stringify(full.topics),'group page retains complete topic summaries');
   await w.receive(pv['p6-wrong-correlation']);check((await w.st.get('held',pv['p6-wrong-correlation'].inner.id))?.reason==='invalid','output to a different agent request rejected');
   await w.receive(pv['p6-wrong-author']);check((await w.st.get('held',pv['p6-wrong-author'].inner.id))?.reason==='invalid','claimed asking agent does not replace exact host author');
   await w.receive(pv['p6-share']);check((await w.e.agentConv(pv['p6-target'])).info.grant.length===1,'signed sharing adds exact grant without a second membership');

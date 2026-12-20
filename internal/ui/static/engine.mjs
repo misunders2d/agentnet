@@ -14,7 +14,7 @@
 
 import * as wire from "./wire.mjs";
 import { maskSpoilers } from "./spoilers.mjs";
-import { threadIndexed, readThreadRows, projectDeviceThreads, readChatView, replyTopics, chatDepths } from "./chatprojection.mjs";
+import { threadIndexed, readThreadRows, projectDeviceThreads, readChatView, replyTopics, chatDepths, dmPageQuery, dmPageWindow } from "./chatprojection.mjs";
 import { contributionPreview, contributionApply, contributionRecheck } from "./historycontribution.mjs";
 import {deviceHistory,deviceHistoryDirection,deviceHistoryPeer,directHistoryRow} from "./devicehistory.mjs";
 import {directTopics} from "./directtopics.mjs";
@@ -6281,10 +6281,12 @@ export class Engine {
     return {topics,...(main_topic?{main_topic}:{})};
   }
 
-  async decorateChatTopics(view,read=null) {
+  async decorateChatTopics(view,read=null,page=null) {
     read ||= await this.readView(view.id);
     const msgs=await this.convMessages(view.id,read.inbox,read.outbox,read),shown=new Set(view.messages.map(m=>m.lid)),visible=msgs.filter(m=>shown.has(m.lid)),assigned=chatTopicAssignments(visible);
     Object.assign(view,await this.chatTopicSummaries(view.id,visible,read,assigned));
+    // Topic assignments and summaries use the whole visible chat. Decorate only returned rows.
+    if (page?.limit) dmPageWindow(view,page);
     const rawByLid=new Map();for(const r of visible)if(!rawByLid.has(r.lid))rawByLid.set(r.lid,r); // the first row per lid, as find gave, without a scan per message
     for(const m of view.messages){m.topic=assigned.get(m.lid)||"";const raw=rawByLid.get(m.lid);if(raw?.topic_event)m.topic_event=raw.topic_event;if(wire.topicOrganization(raw?.topic_event))m.body=await this.topicOrganizationNotice(view.id,raw.topic,view.topics.find(t=>t.id===raw.topic)?.title);}
     return view;
@@ -15504,7 +15506,10 @@ export class Engine {
     case "/api/typing/preferences": return this.setTypingPreferences(body);
     case "/api/overview": return this.overview(u.searchParams.get("topics") !== "1");
     case "/api/unread": return this.unreadPage(u.searchParams);
-    case "/api/dm": { const seq=this.seq,id=u.searchParams.get("id"),read=await this.readView(id);const view=await this.decorateChatTopics(await this.dm(id,read,u.searchParams.get("group_refs")!=="0"),read);
+    case "/api/dm": {
+      const page = dmPageQuery(u.searchParams);
+      const seq=this.seq,id=u.searchParams.get("id"),read=await this.readView(id);
+      const view=await this.decorateChatTopics(await this.dm(id,read,u.searchParams.get("group_refs")!=="0"),read,page);
       // The "c:" keys this view shows (changed): its own and, for a person who signed in again, their earlier DMs'.
       const scope=[...new Set([id,...(await this.continuityDMs(id,read.convs,await this.viewAliases(read))).map(c=>c.id)])].map(c=>"c:"+c);
       return {...view,scope,seq}; }

@@ -205,6 +205,23 @@ const shown = (view, body) => view.messages.find((m) => m.body === body);
   const many = await rootReads();
   check(many.view.messages.length === 42 && few.n === many.n, "root reads do not grow with messages: " + few.n + " for 2, " + many.n + " for 42");
   check(many.view.messages.every(m => JSON.stringify(m.can) === JSON.stringify(m.body.startsWith("own ") ? ["react","edit","delete"] : ["react"])), "a member reacts to every message and edits or deletes only own");
+
+  const route = "/api/dm?id=" + f.conv;
+  const full = await e.api(route), latest = await e.api(route + "&limit=7");
+  assert.deepEqual(latest.messages, full.messages.slice(-7));
+  assert.deepEqual(latest.main_topic, full.main_topic);
+  check(latest.older && !latest.newer, "latest page ends at the newest saved message");
+  const anchor = full.messages[5];
+  const around = await e.api(route + "&limit=7&from=" + anchor.lid + "&offset=-3");
+  assert.deepEqual(around.messages, full.messages.slice(2, 9));
+  check(around.older && around.newer, "an anchored page has more rows on both sides");
+  const unread = full.messages.find((m,i) => i >= 10 && m.body.startsWith("peer "));
+  const raw = await store.get("inbox", unread.id);
+  await store.write([{s:"inbox",k:unread.id,v:{...raw, read:false}}]);
+  const changed = await e.api(route), opened = await e.api(route + "&limit=7");
+  const at = changed.messages.findIndex(m => m.unread);
+  check(at >= 10 && at < 35, "first unread is inside the retained conversation");
+  assert.deepEqual(opened.messages, changed.messages.slice(at - 3, at + 4));
   e.stop();
 }
 

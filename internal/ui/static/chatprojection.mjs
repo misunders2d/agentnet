@@ -177,3 +177,37 @@ export function chatDepths(rows) {
   }
   return depths;
 }
+
+// Keep paging aligned with ui.dmPageOf and ui.pageBounds.
+export function dmPageQuery(query) {
+  const integer = name => {
+    const value = query.get(name) || "0";
+    if (!/^[+-]?\d+$/.test(value) || !Number.isSafeInteger(Number(value))) throw Error("bad " + name);
+    return Number(value);
+  };
+  const limit = integer("limit"), offset = integer("offset"), from = query.get("from") || "";
+  if (limit < 0 || limit > 100 || offset > 0 || offset < -99 ||
+      (limit > 0 && limit < -offset) || (!limit && (from || offset))) throw Error("bad page");
+  return {limit, offset, from};
+}
+
+// TDLib getChatHistory bounds, applied in AgentNet's existing display order.
+export function dmPageWindow(view, {limit, offset, from}) {
+  const rows = view.messages;
+  let anchor = rows.length - 1;
+  if (from) {
+    while (anchor >= 0 && rows[anchor].id !== from && rows[anchor].lid !== from) anchor--;
+    if (anchor < 0) throw Error("no message with that id in this chat");
+  } else {
+    const unread = rows.findIndex(m => m.unread);
+    if (unread >= 0 && unread < rows.length - limit) {
+      anchor = unread;
+      offset = -Math.floor(limit / 2);
+    }
+  }
+  const end = Math.min(rows.length, anchor - offset + 1);
+  const start = Math.max(0, end - limit);
+  view.messages = rows.slice(start, end);
+  if (start > 0) view.older = true;
+  if (end < rows.length) view.newer = true;
+}
