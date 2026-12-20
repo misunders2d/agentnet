@@ -844,6 +844,7 @@ const verifiedAgent = (m, info, from, fp) => !m.excerpt_pid && !!m.pid && agentT
 // this device's key, for rows it sent): one that two keys used names no
 // one message, so a reply naming it stays as sent.
 const linkReplies = (msgs, self) => {
+  if (!msgs.some(m => m.reply_to || m.quote)) return () => "";
   const keyOf = new Map(), twice = new Set(), shown = new Map();
   for (const m of msgs) {
     const key = m.fp || m.claimed_key || self;
@@ -1054,10 +1055,12 @@ const sortChatTurns=g=>{const d=chatDepths(g);return g.sort((a,b)=>chatSent(a)==
 // acceptance second when their queued send finishes (MEL-941). Within a
 // second, keep arrival order except where a reply needs its parent first.
 const sortChatDisplay = messages => {
-  const second = new Map(messages.map(m => [m, m.copies?.length && m.at ? Math.floor(m.at / 1000) : chatSent(m)]));
+  const second = new Map();
+  for (const m of messages) second.set(m, m.copies?.length && m.at ? Math.floor(m.at / 1000) : chatSent(m));
   messages.sort((a, b) => second.get(a) - second.get(b) ||
     (a.at || 0) - (b.at || 0) ||
     String(a.lid || a.id || "").localeCompare(String(b.lid || b.id || "")));
+  if (!messages.some(m => m.reply_to)) return messages;
   const byID = new Map();
   for (const [i, m] of messages.entries()) {
     byID.set(m.lid, i);
@@ -2664,10 +2667,9 @@ export class Engine {
     const ref={conv:m.conv||"",fingerprint:m.claimed_key||m.author_fp||m.key||(here?this.fp:m.fp||this.fp),lid:m.conv?(m.lid||m.id):m.id};
     return wire.validFingerprint(ref.fingerprint)&&wire.validID(ref.lid)?ref:null;
   }
-  async attentionSnapshot(view) {
+  async attentionSnapshot(view, selected = null) {
     if(view.attention)return view;
     const own=await this.store.get("kv","person");view.attentionOwner=own;
-    const selected=view.attentionTarget?projectDeviceThreads(view,{address:this.address,fingerprint:this.fp,erased:row=>this.erasedRow(row),placements:await this.directPlacements(view)}).find(g=>g.some(m=>m.id===view.attentionTarget)):null;
     const refs=selected?selected.map(m=>this.attentionRef(m)):[...view.inbox.map(m=>this.attentionRef(m)),...view.outbox.map(m=>this.attentionRef(m,true))];
     const keys=own?[...new Set(refs.filter(Boolean).map(ref=>this.attentionKey(own.person,ref)))]:[];
     // One indexed KV transaction for this admitted snapshot, including absent
@@ -5974,8 +5976,10 @@ export class Engine {
   async v1Threads(view = null) {
     if(view?.attentionThreads)return view.attentionThreads;
     if(!view){const [inbox,outbox]=await Promise.all([this.store.all("inbox"),this.store.all("outbox")]);view={inbox,outbox};}
-    await this.attentionSnapshot(view);
     const groups=projectDeviceThreads(view,{address:this.address,fingerprint:this.fp,erased:row=>this.erasedRow(row),placements:await this.directPlacements(view)});
+    // Resolve the selected thread and its attention from this same projection.
+    const selected = view.attentionTarget ? groups.find(g => g.some(m => m.id === view.attentionTarget)) : null;
+    await this.attentionSnapshot(view, selected);
     // The same admitted executor reports drive both cards and topic pending state.
     // Index once: unrelated messages and long reply chains do not multiply scans.
     const statuses=new Map(),textControls=new Map(),heldTurns=groups.flat(),allReplies=new Set(heldTurns.filter(m=>m.dir==="in"&&m.reply_to&&m.status!==wire.StatusProgress).map(m=>m.peer+"/"+m.reply_to)),finalReplies=new Map();
@@ -6014,6 +6018,7 @@ export class Engine {
         row.key=unreadKey(row);view.unreadDeviceRows.push(row);
       }
     }
+    if (view.attentionTarget) view.attentionThreads = groups;
     return groups;
   }
 
@@ -10449,6 +10454,8 @@ export class Engine {
   // message sent here once, with its copies, its state the least advanced
   // copy's.
   async convMessages(convId, inbox, outbox, view = null) {
+    const already = view?.canonicalRows?.get(convId);
+    if (already) return already;
     const people=[this.me,...(view?.persons||await this.store.all("persons"))].filter(Boolean);
     const personOf = address => people.find(p=>p.devices?.some(d=>d.address===address))?.person || "";
     if(view){inbox=view.byConv.inbox.get(convId)||[];outbox=view.byConv.outbox.get(convId)||[];}
@@ -10472,7 +10479,9 @@ export class Engine {
       return { ...m, ...h, id: m.id, at: h.ts * 1000, sub: "", fp: "", excerpt_pid: m.pid, claimed_key: h.from_key,
         attachments: m.attachments, history: true, synced_from: m.from, replica: true, state: "" };
     });
-    return sortChatDisplay([...received, ...sent].filter(m=>!wire.topicRename(m.topic_event)&&!wire.conversationResources(m.topic_event)));
+    const rows = sortChatDisplay([...received, ...sent].filter(m=>!wire.topicRename(m.topic_event)&&!wire.conversationResources(m.topic_event)));
+    view?.canonicalRows?.set(convId, rows);
+    return rows;
   }
 
   // ---- the optional Google Drive space of a conversation (MEL-490)
@@ -12750,6 +12759,9 @@ export class Engine {
 
   async dm(id, read = null, groupRefs = true) {
     read ||= await this.readView(id);
+    // This open's chat, topic summaries and attention share the same
+    // underlying copies. Keep separate rows for each linked conversation.
+    read.canonicalRows ||= new Map();
     if(await this.groupRecord(id))return this.groupThread(id,read,true,{groupRefs});
     const aliases=await this.viewAliases(read),family=await this.continuityDMs(id,read.convs,aliases);
     id=family[0]?.id||id;
@@ -15375,7 +15387,7 @@ export class Engine {
       const reads=new Map();
       for(const id of Object.keys(attention))if(!resolved.has(id)){
         const source=await this.groupRead(checks,"inbox",id)||await this.groupRead(checks,"outbox",id);if(!source)throw Error("Selected message is unavailable.");
-        const scope=source.conv||"direct/"+(source.thread_peer||""),read=reads.get(scope)||(source.conv?await this.readView(source.conv):await this.attentionSnapshot(Object.assign(await readThreadRows(this.store,id),{attentionTarget:id})));reads.set(scope,read);
+        const scope=source.conv||"direct/"+(source.thread_peer||""),read=reads.get(scope)||(source.conv?await this.readView(source.conv):await readThreadRows(this.store, id));reads.set(scope,read);
         for(const [key,ref] of await this.attentionActionScope(id,checks,read))resolved.set(key,ref);
       }
     }
@@ -15405,7 +15417,7 @@ export class Engine {
 
   async attentionActionScope(anchor,checks,shared=null) {
     const initial=await this.groupRead(checks,"inbox",anchor)||await this.groupRead(checks,"outbox",anchor);if(!initial)throw Error("Selected message is unavailable.");
-    const conv=initial.conv||"",read=shared||(conv?await this.readView(conv):await this.attentionSnapshot(Object.assign(await readThreadRows(this.store,anchor),{attentionTarget:anchor}))),scope=conv?{conv}:{thread_peer:initial.thread_peer};
+    const conv=initial.conv||"",read=shared||(conv?await this.readView(conv):await readThreadRows(this.store, anchor)),scope=conv?{conv}:{thread_peer:initial.thread_peer};
     read.attentionGuarded ||= new Set();
     if(!read.attentionGuarded.has(conv)){
       await this.authorityRows(scope,checks,read);read.attentionGuarded.add(conv);
@@ -15417,11 +15429,13 @@ export class Engine {
     if(!view){view=conv?await this.decorateChatTopics(await this.dm(conv,read),read):await this.thread(anchor,read);if(conv)read.attentionActionViews.set(conv,view);}
     if(view.frozen)throw Error("Selected conversation is frozen.");
     const head=view.messages.find(m=>m.id===anchor);if(!head||head.deleted||head.event||head.topic_event)throw Error("Selected message is unavailable.");
-    read.attentionCanonical ||= new Map();
-    if(!conv&&!read.attentionThreads)read.attentionThreads=await this.v1Threads(read);
-    let raw=read.attentionCanonical.get(conv);
-    if(!raw){raw=conv?await this.convMessages(conv,read.inbox,read.outbox,read):read.attentionThreads.flat();read.attentionCanonical.set(conv,raw);}
-    const byID=new Map(raw.map(m=>[m.id,m])),resolved=new Map();
+    // One snapshot per conversation or device peer for this read action.
+    if (!read.attentionByID) {
+      const groups = conv ? [await this.convMessages(conv, read.inbox, read.outbox, read)] : read.attentionThreads;
+      read.attentionByID = new Map();
+      for (const group of groups) for (const m of group) read.attentionByID.set(m.id, m);
+    }
+    const byID = read.attentionByID, resolved = new Map();
     for(const displayed of view.messages){
       const ref=this.attentionRef(byID.get(displayed.id));
       if(ref&&!displayed.deleted&&!displayed.event&&!displayed.topic_event&&(displayed.topic||"")===(head.topic||""))resolved.set(displayed.id,ref);

@@ -221,7 +221,16 @@ const shown = (view, body) => view.messages.find((m) => m.body === body);
   check(many.view.messages.every(m => JSON.stringify(m.can) === JSON.stringify(m.body.startsWith("own ") ? ["react","edit","delete"] : ["react"])), "a member reacts to every message and edits or deletes only own");
 
   const route = "/api/dm?id=" + f.conv;
+  const read = await e.readView(f.conv);
+  const conversation = await e.dm(f.conv, read);
+  const get = read.byConv.outbox.get.bind(read.byConv.outbox);
+  read.byConv.outbox.get = id => {
+    assert.notEqual(id, f.conv, "topic decoration must reuse this read's grouped copies");
+    return get(id);
+  };
+  const decorated = await e.decorateChatTopics(conversation, read);
   const full = await e.api(route), latest = await e.api(route + "&limit=7");
+  assert.deepEqual(decorated.messages, full.messages);
   assert.deepEqual(latest.messages, full.messages.slice(-7));
   assert.deepEqual(latest.main_topic, full.main_topic);
   check(latest.older && !latest.newer, "latest page ends at the newest saved message");

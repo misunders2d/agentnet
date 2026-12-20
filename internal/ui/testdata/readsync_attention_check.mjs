@@ -288,7 +288,14 @@ const winnerState=a.fp>p.fp?'read':'unread',am=await a.store.get('kv',a.attentio
 // Actual direct producer stores the recipient fp; attention keeps the author fp.
 const ownDirect=await a.sendV1({to:b.address,kind:'question',body:'Own direct question',files:[]});await a.api('/api/act',{do:'unread',id:ownDirect.id,ids:[ownDirect.id]});await a.readSyncRun;await drainAttention(a);
 let ownDirectView=(await a.thread(ownDirect.id)).messages.find(m=>m.id===ownDirect.id);check(ownDirectView.unread&&ownDirectView.attention,'actual outgoing direct row resolves local author despite recipient fp metadata');
-await a.api('/api/act',{do:'read',ids:[ownDirect.id],attention:{[ownDirect.id]:ownDirectView.attention}});await a.readSyncRun;await drainAttention(a);check(!(await a.thread(ownDirect.id)).messages.find(m=>m.id===ownDirect.id).unread,'outgoing direct exact generation clears');
+const getPlacements=a.directPlacements;let projections=0;
+a.directPlacements=function(view){if(view?.attentionTarget===ownDirect.id)projections++;return getPlacements.call(this,view);};
+try {
+ await a.api('/api/act',{do:'read',ids:[ownDirect.id],attention:{[ownDirect.id]:ownDirectView.attention}});
+} finally { a.directPlacements=getPlacements; }
+assert.equal(projections,1,'reading an exact device generation projects that thread once');
+await a.readSyncRun;await drainAttention(a);
+check(!(await a.thread(ownDirect.id)).messages.find(m=>m.id===ownDirect.id).unread,'outgoing direct exact generation clears');
 // Provider/replica operations must not scan all history once per reference.
 await a.readSyncRun;const cost={},snapshots={},originals={},titleBatches=[],pinBatches=[];
 // This fixture has one named DM topic and a group containing Main only.
