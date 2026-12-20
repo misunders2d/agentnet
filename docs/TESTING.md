@@ -151,6 +151,11 @@ are unchanged.
   checks, membership decisions and Profile recovery, including refused edits.
 - Use `threadchoices,identitychoices,htmlchoices` for device-chat permissions,
   workspace access and navigation through a group of HTML attachments.
+- Use `soundchoices` for the Windows sound card with a synthetic host.
+  Preview never plays real audio. The narrow view must show the pending
+  state, exact refusal and successful retry. The Android HTML file case
+  checks its offline-only controls and cancels the native export after
+  verifying the filename, MIME type and original bytes.
 - Put new opt-in scenarios in `internal/ui/testdata/latency_cases/<suite>.mjs`.
   Before `// --- actions ---`, set up synthetic data and any host overrides.
   After that line use the fixture's measures and visible predicates. The

@@ -38,6 +38,7 @@ async function dispatchNamedCalendar(page,target,{type,keys,value}){
 }
 const namedFileNames={
  'compose.portable-file':['portable-proof.txt'],
+ 'soundchoices.wav':['Audio.wav'],
  'media.photo-select':['fixture-photo.png'],
  'media.video-select':['fixture-video.mp4','fixture-video.webm'],
  'media.unsupported-select':['fixture-unsupported.mp4'],

@@ -608,12 +608,13 @@ try {
   return ['Space',fromStart?'Home':'End',...Array(steps).fill(fromStart?'ArrowDown':'ArrowUp'),'Enter'];
  };
  const namedFileDispatch=async(action,record,expected,file)=>{
-  const picker=root.querySelector('input[type=file]');
-  const opener=root.querySelector('button[aria-label="Attach a file"]');
+  const sound=record.id==='soundchoices.wav';
+  const picker=root.querySelector(sound?'section[aria-labelledby="windows-sound-title"] input[type=file]':'input[type=file]');
+  const opener=sound?buttons().find(e=>label(e)==='Choose WAV file'):root.querySelector('button[aria-label="Attach a file"]');
   const control_id=picker?.getAttribute('data-an-control');
   const t=record.trusted={assertion_kind:'named-file',action_id:record.id,control_id,status:'unbound'};
-  if(query.get('namedFiles')!=='1'||!control_id?.endsWith('/Composer.tsx#candidate/input/onChange#1')||!opener){
-   t.reason='no Chromium file chooser driver or own tagged composer picker';
+  if(query.get('namedFiles')!=='1'||!control_id?.endsWith(sound?'/Settings.sound.tsx#submit/input/onChange#1':'/Composer.tsx#candidate/input/onChange#1')||!opener){
+   t.reason='no Chromium file chooser driver or own tagged picker';
    action();return;
   }
   const seq=globalThis.__anNamedSeq=(globalThis.__anNamedSeq||0)+1;
@@ -892,7 +893,7 @@ try {
   // Only the subsequent click can count as activation.
   const preludesClick=/[\/,]onClick(?=[,#])/.test(control_id)&&/[\/,]on(?:MouseMove|PointerEnter|Focus)(?=[,#])/.test(control_id);
   const grid=control_id==='agentnet:internal/ui/web/src/features/Emoji.tsx#EmojiCell/button/#1';
-  const pictureClick=/^agentnet:internal\/ui\/static\/pictures\.mjs#openPictureEditor\/(more|reset|cancel)\/onClick#1$/.test(control_id);
+  const pictureClick=/^agentnet:internal\/ui\/static\/pictures\.mjs#openPictureEditor\/(less|more|reset|cancel|accept)\/onClick#1$/.test(control_id);
   const exactClick=!field&&!submit&&(context||preludesClick||grid||pictureClick);
   const activationType=context?'contextmenu':'click',handlerName=context?'onContextMenu':'onClick';
   let pressed;

@@ -848,7 +848,9 @@ class UpdaterInstrumentation : Instrumentation() {
         val saveProof = java.util.concurrent.atomic.AtomicReference<JSONObject>()
         val stagedExport = java.util.concurrent.atomic.AtomicReference<File>()
         val savingField = MainActivity::class.java.getDeclaredField("saving").apply { isAccessible = true }
-        val saveMonitor = if (latencySuite == "media") object : Instrumentation.ActivityMonitor() {
+        val htmlFile = latencySuite == "htmlchoices"
+        val exportName = if (htmlFile) "fixture-report.html" else "fixture-preview.md"
+        val saveMonitor = if (latencySuite == "media" || htmlFile) object : Instrumentation.ActivityMonitor() {
             override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
                 if (intent.action != Intent.ACTION_CREATE_DOCUMENT) return null
                 saveAttempts.incrementAndGet()
@@ -859,7 +861,9 @@ class UpdaterInstrumentation : Instrumentation() {
                 try {
                     val ready = checkNotNull(savingField.get(activity) as? ExportTransfer.Ready)
                     stagedExport.set(ready.file)
-                    val expected = "# Fixture text preview\n\nExact private **original** text.".toByteArray(Charsets.UTF_8)
+                    val expected = (if (htmlFile)
+                        """<!doctype html><title>Fixture report</title><p style="color:#246">Fixture report</p>"""
+                    else "# Fixture text preview\n\nExact private **original** text.").toByteArray(Charsets.UTF_8)
                     proof.put("stagedExactBytes", ready.file.length() == expected.size.toLong() && ready.file.readBytes().contentEquals(expected))
                         .put("stagedName", ready.name).put("stagedMime", ready.mime)
                 } catch (e: Exception) { proof.put("captureError", e.javaClass.simpleName) }
@@ -930,9 +934,9 @@ class UpdaterInstrumentation : Instrumentation() {
                 nativeSaveValid = saveFinished && saveMonitor.hits == 1 && saveAttempts.get() == 1 &&
                     !proof.has("captureError") && proof.optBoolean("stagedExactBytes") &&
                     proof.optString("action") == Intent.ACTION_CREATE_DOCUMENT &&
-                    proof.optString("name") == "fixture-preview.md" && proof.optBoolean("openable") &&
+                    proof.optString("name") == exportName && proof.optBoolean("openable") &&
                     proof.optString("mime") == "application/octet-stream" &&
-                    proof.optString("stagedName") == "fixture-preview.md" &&
+                    proof.optString("stagedName") == exportName &&
                     proof.optString("stagedMime") == "application/octet-stream"
                 measured.put("androidDownloadCancellation", proof.put("attempts", saveAttempts.get())
                     .put("monitorHits", saveMonitor.hits).put("cancelledAndTemporaryRemoved", saveFinished)

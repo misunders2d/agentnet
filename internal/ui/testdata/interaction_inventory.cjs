@@ -93,13 +93,17 @@ async function scanner(){return import(pathToFileURL(path.join(typeScriptRoot,'d
 // assignments in the copied editor, and fail closed if the source drifts.
 const picturePath='internal/ui/static/pictures.mjs';
 const pictureClicks={
+ less:'()=>change(crop.zoom/1.15)',
  more:'()=>change(crop.zoom*1.15)',
  reset:'center',
  cancel:'()=>{if(!busy)dialog.close();}',
 };
 function pictureRows(text){
  const editor=text.indexOf('export function openPictureEditor(');
- return finalize(Object.entries(pictureClicks).map(([element,handler])=>{
+ const accept=text.match(/^    accept\.onclick=(async\(\)=>\{\n[\s\S]*?^    \});$/m)?.[1];
+ if(!accept||!accept.includes('await save(data)')||text.indexOf('accept.onclick=')!==text.lastIndexOf('accept.onclick='))
+  throw Error('Cannot bind picture editor save');
+ return finalize(Object.entries({...pictureClicks,accept}).map(([element,handler])=>{
   const assignment=element+'.onclick='+handler+';';
   const at=text.indexOf(assignment);
   if(editor<0||at<editor||text.indexOf(assignment,at+1)!==-1)

@@ -20,13 +20,14 @@ const fileIDs=new Set(inventory.controls.filter(r=>r.population==='comic-react'&
  r.handlers?.includes('onChange')&&/\btype="file"/.test(r.node?.attrs||'')).map(r=>r.definition_id));
 const fileNames=new Map([
  ['compose.portable-file',['portable-proof.txt']],
+ ['soundchoices.wav',['Audio.wav']],
  ['media.photo-select',['fixture-photo.png']],
  ['media.video-select',['fixture-video.mp4','fixture-video.webm']],
  ['media.unsupported-select',['fixture-unsupported.mp4']],
 ]);
 const fileOK=(x,action,report)=>report.engine==='chromium'&&x.assertion_kind==='named-file'&&
  x.status==='executed-pass'&&x.action_id===action.id&&fileIDs.has(x.control_id)&&
- x.control_id.endsWith('/Composer.tsx#candidate/input/onChange#1')&&namedHandlerOK(x)&&
+ x.control_id.endsWith(action.id==='soundchoices.wav'?'/Settings.sound.tsx#submit/input/onChange#1':'/Composer.tsx#candidate/input/onChange#1')&&namedHandlerOK(x)&&
  x.input_event==='change'&&x.first_true_at===x.visible_at&&x.preexisting===false&&
  x.intervening_inputs===0&&x.file_identity===true&&Number.isSafeInteger(x.file_size)&&x.file_size>0&&
  fileNames.get(action.id)?.includes(x.file_name)===true&&[x.request_at,x.ack_at].every(Number.isFinite)&&

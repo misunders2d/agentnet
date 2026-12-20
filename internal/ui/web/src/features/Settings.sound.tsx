@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type NotificationSound, errorText } from "../api";
 import { useApp } from "../context";
 import { Card, GroupLabel, Hint, Toggle } from "./Settings.parts";
@@ -24,6 +24,12 @@ export function WindowsNotificationSound() {
   const [status, setStatus] = useState(""), [error, setError] = useState("");
   const working = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
+  const feedback = useRef<HTMLParagraphElement>(null);
+  // On narrow screens the actions wrap and the result starts below the fold.
+  // Reveal once on input. A late response must not pull the user back.
+  useLayoutEffect(() => {
+    if (pending) feedback.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [pending]);
   useEffect(() => {
     let mounted = true;
     api.notificationSound().then(value => {
@@ -40,6 +46,7 @@ export function WindowsNotificationSound() {
   const choose = (picked: File | undefined) => {
     if (!picked) return;
     if (picked.size === 0 || picked.size > maxSoundFile || !/\.wav$/i.test(picked.name)) {
+      setStatus("");
       setError("Choose a WAV file up to 1 MiB.");
       return;
     }
@@ -109,7 +116,7 @@ export function WindowsNotificationSound() {
           <Button disabled={pending || !changed || !usable} onClick={() => void submit(false)}>Save sound settings</Button>
         </div>
       </> : !error && <p role="status" className="text-sm">Loading sound settings…</p>}
-      {status && <p role="status" className="text-sm text-muted">{status}</p>}
+      {status && <p ref={feedback} role="status" className="text-sm text-muted">{status}</p>}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     </Card>
   </section>;

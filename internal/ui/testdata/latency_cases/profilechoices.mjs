@@ -1,7 +1,10 @@
 // Synthetic profile only: no account, picture, device link, approval or relay is touched.
 // The outer logger holds each write (normal pass: none) and records ok/failed; this layer refuses once on request.
 const pcRefuse={setup:0,service:0,label:0,picture:0,remove:0,decide:0,link:0},pcLag={picture:false,remove:false},pcAPI=host.api,pcLink='6'.repeat(32);
-me.picture='fixture-old';me.picture_url=(()=>{const c=document.createElement('canvas');c.width=c.height=32;const x=c.getContext('2d');x.fillStyle='#3a8f6b';x.fillRect(0,0,32,32);x.fillStyle='#ffd43b';x.fillRect(8,8,16,16);return c.toDataURL('image/png');})();
+// The native host permits local blob images. It rejects data URLs.
+let pcURL;
+const pcPicture=blob=>{if(pcURL)URL.revokeObjectURL(pcURL);pcURL=URL.createObjectURL(blob);return pcURL;};
+me.picture='fixture-old';me.picture_url=pcPicture(await new Promise(resolve=>{const c=document.createElement('canvas');c.width=c.height=32;const x=c.getContext('2d');x.fillStyle='#3a8f6b';x.fillRect(0,0,32,32);x.fillStyle='#ffd43b';x.fillRect(8,8,16,16);c.toBlob(resolve,'image/png');}));
 me.devices=[{address:overview.me.address,name:'Fixture laptop',fingerprint:overview.me.fingerprint,this:true},{address:'fixture/phone',name:'Fixture phone',fingerprint:'7'.repeat(64),this:false}];
 overview.links=[{id:pcLink,name:'Fixture incoming phone',address:'fixture/new-phone',fingerprint:'8'.repeat(64),state:'pending',requested_at:now,expires:future}];
 // Starts without a person (role unset); setup creates the person that the rest of the suite edits.
@@ -11,7 +14,7 @@ host.api=async(path,body)=>{
  if(body!==undefined&&path==='/api/person/label'){await pause(25);if(pcRefuse.label){pcRefuse.label--;throw Error('Synthetic name refused; label unchanged');}me.label=body.label;emit();return clone(me);}
  if(body!==undefined&&path==='/api/person/picture'){await pause(25);if(pcRefuse.picture){pcRefuse.picture--;throw Error(body.png?'Synthetic picture refused; picture unchanged':'Synthetic removal refused; picture kept');}
   if(pcLag.picture){assert(!body.png,'only removal lags');return{...clone(me),picture:undefined,picture_url:undefined};}
-  if(body.png){me.picture='fixture-new';me.picture_url='data:image/png;base64,'+body.png;}else{delete me.picture;delete me.picture_url;}emit();return clone(me);}
+  if(body.png){me.picture='fixture-new';me.picture_url=pcPicture(new Blob([Uint8Array.from(atob(body.png),c=>c.charCodeAt(0))],{type:'image/png'}));}else{delete me.picture;delete me.picture_url;}emit();return clone(me);}
  if(body!==undefined&&path==='/api/device/service'){await pause(25);assert(pcRefuse.service,'service role must only be refused in this suite');pcRefuse.service--;throw Error('Synthetic service choice refused; still unset');}
  // Lag: the server answers before its next overview shows the change (no push), as a late-landing save does.
  if(body!==undefined&&path==='/api/device/remove'){await pause(25);if(pcRefuse.remove){pcRefuse.remove--;throw Error('Synthetic removal refused; device kept');}assert(body.address==='fixture/phone'&&pcLag.remove,'exact lagging device removal');return{note:'Fixture device removal stored'};}
@@ -80,6 +83,9 @@ await tap('profilechoices.name-check',control('Check name status',review()),()=>
 const editor=()=>active('dialog[aria-label="Your profile picture"][open]'),pictureStatus=()=>[...scope().querySelectorAll('[role="status"]')].find(e=>onScreen(e)&&/^(Saving|Removing) picture…$|^Picture change saved/.test(e.textContent));
 const pictures=()=>pcWrites('/api/person/picture').map(c=>(c.request.png?'save':'remove')+':'+c.ok).join();
 await tap('profilechoices.picture-choose',control('Choose picture'),()=>!!editor(),'picture editor open',()=>!!editor()&&!!editor().querySelector('canvas[aria-label="Picture crop preview"]')&&control('Save picture',editor())?.disabled===false&&!pictures());
+const level=editor().querySelector('output[aria-label="Zoom level"]'),originalLevel=level.textContent;
+await tap('profilechoices.zoom-in',control('Zoom in',editor()),()=>level.textContent!==originalLevel&&!control('Zoom out',editor()).disabled,'profile crop magnified');
+await tap('profilechoices.zoom-out',control('Zoom out',editor()),()=>level.textContent===originalLevel&&control('Zoom out',editor()).disabled,'profile crop restored at minimum zoom');
 const savingPicture=brief(()=>!!editor()&&editor().querySelector('[role="alert"]')?.textContent==='Saving…'&&control('Save picture',editor())?.disabled===true&&control('Cancel',editor())?.disabled===true&&pcRunning('/api/person/picture'));
 pcRefuse.picture=1;await tap('profilechoices.picture-save-refused',control('Save picture',editor()),savingPicture,'exact picture save pending inside the open editor',
  ()=>!!editor()&&editor().querySelector('[role="alert"]')?.textContent==='Synthetic picture refused; picture unchanged'&&control('Save picture',editor())?.disabled===false&&control('Cancel',editor())?.disabled===false&&pictures()==='save:false'&&me.picture==='fixture-old');
@@ -91,7 +97,7 @@ pcRefuse.picture=1;await tap('profilechoices.picture-remove-refused',control('Re
 pcLag.picture=true;await tap('profilechoices.picture-remove',control('Remove picture'),removing,'removal retry pending at input',
  ()=>pictureStatus()?.textContent==='Picture change saved; checking current state…'&&!!control('Check picture status')&&visibleText('Picture removed.')&&me.picture==='fixture-new'&&pictures()==='save:false,save:true,remove:false,remove:true');
 // The saved removal reaches the server's overview later without a push; Check picture status reads it.
-pcLag.picture=false;delete me.picture;delete me.picture_url;
+pcLag.picture=false;delete me.picture;delete me.picture_url;URL.revokeObjectURL(pcURL);
 await tap('profilechoices.picture-check',control('Check picture status'),()=>!pictureStatus()&&!control('Check picture status')&&!control('Remove picture'),'current picture state read: saved notice and Remove leave',
  ()=>!pictureStatus()&&!control('Remove picture')&&control('Choose picture')?.disabled===false&&pcWrites('/api/person/picture').length===4);
 await settings('Your devices');
