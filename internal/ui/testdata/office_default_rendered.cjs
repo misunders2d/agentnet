@@ -184,9 +184,11 @@ const origin = new URL(target).origin;
       lines.push(view.tag + ' Office message column ' + JSON.stringify(col));
       // MEL-834: a short topic's tab stays snug; the header is 52px and every
       // enabled button in it keeps a 44px target (the DM's title too, below).
-      const chrome = () => fresh.page.evaluate(() => {
-        const sr = document.getElementById('skin').shadowRoot, box = (el) => el.getBoundingClientRect(), head = sr.querySelector('[data-part=conversation-head]');
-        const tab = [...sr.querySelectorAll('[data-part=topic-bar] [data-topic]')].find((el) => el.textContent.includes('хеллоу!'));
+      // The outgoing card can still be mounted during a phone transition.
+      // Measure the header containing the control we just opened.
+      const chrome = (header = fresh.page.locator('[data-part=conversation-head]')) => header.evaluate((head) => {
+        const sr = head.getRootNode(), box = (el) => el.getBoundingClientRect();
+        const tab = [...sr.querySelectorAll('[data-part=topic-bar] [data-topic]')].find((el) => !el.closest('[inert]') && el.textContent.includes('хеллоу!'));
         return { head: box(head).height, tab: tab && box(tab).width, buttons: [...head.querySelectorAll('button:enabled')].map((b) => [b.getAttribute('aria-label') || b.textContent.trim(), Math.round(box(b).width), Math.round(box(b).height)]) };
       });
       const fits = (c) => c.head <= 52 && c.buttons.length && c.buttons.every(([, w, h]) => w >= 44 && h >= 44);
@@ -199,8 +201,9 @@ const origin = new URL(target).origin;
       if (shots) await fresh.page.locator('[data-part=composer-field]').screenshot({ path: path.join(shots, 'office-composer-' + view.tag + '.png') });
       if (view.touch) await fresh.page.getByRole('button', { name: 'Back to chats' }).tap();
       await fresh.page.locator('[data-part=chat-row]').filter({ hasText: 'Dana' }).first().click();
-      await fresh.page.getByRole('button', { name: /Who’s in this chat/ }).waitFor();
-      const dmChrome = await chrome();
+      const title = fresh.page.getByRole('button', { name: /Dana.*Who’s in this chat/ });
+      await title.waitFor();
+      const dmChrome = await chrome(fresh.page.locator('[data-part=conversation-head]').filter({ has: title }));
       assert(fits(dmChrome) && dmChrome.buttons.some(([name]) => /Who’s in this chat/.test(name)), view.tag + ' Office DM header ' + JSON.stringify(dmChrome));
       lines.push(view.tag + ' Office DM header ' + JSON.stringify(dmChrome));
       assert.deepEqual(fresh.errors, [], view.tag + ' fresh errors');

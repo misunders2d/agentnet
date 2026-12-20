@@ -1,5 +1,32 @@
 # Next-release interaction coverage and responsiveness
 
+## Browser message refresh during catch-up, December 20, 2026
+
+At `f2e79732`, the device holding the exclusive browser lock reuses the
+raw message list and its conversation index. This extends the scoped chat
+projection used for TDLib `03220f6b` below. The only new bookkeeping is a
+bounded set of changed keys for each store and weak references to the last
+read. The reader fetches committed values. It never trusts a proposed write.
+An unrecognized primary key, more than 256 changes, collection of the old
+rows or a missing lock sends the reader back to storage. Each view still
+reads current membership and attention. No authority check uses the cache.
+
+In headless Chromium with real IndexedDB, a held relay and a synthetic
+20,000-message chat, the driver inserted five new messages per condition.
+Timing ran from the local write through a frame with the exact message row
+visible. While a second chat gained a message every 100 ms, median and
+worst times went from 1,848 and 2,218 ms to 288 and 415 ms. While unscoped
+preference changes fired every 200 ms, they went from 2,348 and 3,141 ms to
+262 and 854 ms. The worst typing and scroll samples in the latter run were
+17 and 70 ms. The baseline scroll maximum was 17 ms. These are small local
+samples, with no claim about delivery, physical phones or cold-start parity.
+
+`TestBrowserConvIndexRealIndexedDB` checks key order, cross-chat moves,
+conflicts, deletions, older primary keys, overflow and a new write during
+an earlier read. `TestBrowserMessengerFieldsEngine` checks independent chat
+reads, a preference refresh, new messages before notification, and fallback
+when the previous list is gone.
+
 ## Four destinations and New chat, December 20, 2026
 
 The combined candidate at `95b7e295` includes app PR #140. Chats, Agents,
