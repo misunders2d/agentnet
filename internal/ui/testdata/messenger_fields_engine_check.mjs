@@ -202,7 +202,21 @@ const shown = (view, body) => view.messages.find((m) => m.body === body);
   await write(2);
   const few = await rootReads();
   await write(40);
+  // A plain read message needs no asynchronous file or proposal work.
+  // In the list only the first and last previews need controls resolved.
+  const calls = {};
+  for (const name of ["formatAttachments", "proposalActions", "proposalProvenance", "controlsOn"]) {
+    const original = e[name];
+    calls[name] = 0;
+    e[name] = function(...args) { calls[name]++; return original.apply(this, args); };
+  }
   const many = await rootReads();
+  check(!calls.formatAttachments && !calls.proposalActions && !calls.proposalProvenance,
+    "plain messages skip empty file and proposal work: " + JSON.stringify(calls));
+  calls.controlsOn = 0;
+  const list = (await e.overview(false)).dms.find(row => row.id === f.conv);
+  check(list.count === 42 && list.unread === 0 && calls.controlsOn <= 2,
+    "only previews need controls in a read chat: " + calls.controlsOn);
   check(many.view.messages.length === 42 && few.n === many.n, "root reads do not grow with messages: " + few.n + " for 2, " + many.n + " for 42");
   check(many.view.messages.every(m => JSON.stringify(m.can) === JSON.stringify(m.body.startsWith("own ") ? ["react","edit","delete"] : ["react"])), "a member reacts to every message and edits or deletes only own");
 
@@ -340,6 +354,40 @@ const shown = (view, body) => view.messages.find((m) => m.body === body);
   e.prepareList();
   e.stop();
   check(!e.preparedList, "shutdown drops unused history");
+}
+
+// The chat list resolves edits, retractions and attention only for rows it
+// shows: unread rows and the first and last previews. Read middle rows are
+// skipped, yet counts, previews and unread rows match the open chat,
+// including attention marks on read or own rows and a repeated id.
+{
+  const f = await fixture(), { e, store } = f, rows = [], at = (i) => now - 100000 + i * 1000;
+  const inRow = (i, fields) => { const k = id(); rows.push({ s: "inbox", k, v: received(f, { id: k, lid: k, body: "in " + i, at: at(i), ts: Math.floor(at(i) / 1000), ...fields }) }); return k; };
+  const outRow = (i) => { const k = id(); rows.push({ s: "outbox", k, v: sent(f, { id: k, lid: k, body: "out " + i, at: at(i), to: f.peerAddress }) }); return k; };
+  const control = (ref, sub, payload, i) => { const k = id(); rows.push({ s: "inbox", k, v: { id: k, v: 3, control: true, conv: f.conv, from: f.peerAddress, fp: f.peer.fingerprint, person: f.peer.person, kind: "message", sub, ref: { id: ref, fingerprint: f.peer.fingerprint }, body: JSON.stringify(payload), at: at(i) + 1 } }); };
+  const first = inRow(0), readEdited = inRow(1), unreadEdited = inRow(2, { read: false }), unreadGone = inRow(3, { read: false }), marked = inRow(4), own = outRow(5);
+  const twin = id(); rows.push({ s: "inbox", k: twin, v: received(f, { id: twin, lid: twin, body: "twin", at: at(6), ts: Math.floor(at(6) / 1000) }) }, { s: "inbox", k: id(), v: received(f, { id: twin, lid: twin, body: "twin", at: at(6), ts: Math.floor(at(6) / 1000), read: false }) });
+  for (let i = 7; i < 40; i++) inRow(i, { read: i % 3 !== 0 });
+  const last = inRow(40);
+  control(first, wire.SubRevision, { rev: 1, text: "first, edited" }, 0);
+  control(readEdited, wire.SubRevision, { rev: 1, text: "read, edited" }, 1);
+  control(unreadEdited, wire.SubRevision, { rev: 1, text: "unread, edited" }, 2);
+  control(unreadGone, wire.SubRetraction, {}, 3);
+  control(last, wire.SubRetraction, {}, 40);
+  for (const [lid, fingerprint] of [[marked, f.peer.fingerprint], [own, e.fp]]) {
+    const ref = { conv: f.conv, fingerprint, lid }, key = e.attentionKey(e.me.person, ref);
+    rows.push({ s: "kv", k: key, v: { key, owner: e.me.person, ref, state: "unread", rev: 1, writer: e.fp } });
+  }
+  await store.write(rows);
+  const open = (await e.dm(f.conv)).messages, d = (await e.overview(false)).dms.find((x) => x.id === f.conv);
+  const want = open.filter((m) => m.unread && !m.deleted);
+  check(d.unread === want.length && d.unread === 15, "list unread equals the open chat's: " + d.unread + " vs " + want.length);
+  check(d.title === "first, edited" && d.last === "Message deleted", "first and last previews resolve edit and retraction: " + d.title + " / " + d.last);
+  const page = await e.unreadPage(new URLSearchParams("limit=100")), listed = page.rows.filter((r) => r.conv === f.conv);
+  check(listed.length === d.unread && !listed.some((r) => r.id === unreadGone), "unread rows exclude the retracted unread message");
+  check([marked, own, twin].every((k) => listed.some((r) => r.id === k)), "attention marks on read and own rows, and the later unread copy, are listed");
+  check(listed.find((r) => r.id === unreadEdited)?.preview === "unread, edited", "an unread row previews its edit");
+  e.stop();
 }
 
 console.log("PASS messenger fields engine checks: " + checks);

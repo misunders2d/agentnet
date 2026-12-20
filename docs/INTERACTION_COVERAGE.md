@@ -1,5 +1,25 @@
 # Next-release interaction coverage and responsiveness
 
+## Browser chat previews and held requests, December 20, 2026
+
+MEL-942 reuses the scoped views below (TDLib `03220f6b`). The list still
+checks attention on every message, including marks on sent messages. Only
+unread rows and the first and last previews need edits and attachments
+resolved. A held request checks the latest qualifying human reply written
+after arrival or at the same time, excluding the request itself. The list
+uses the same count as Review. Opening an ordinary message uses its
+resolved author once and skips empty file and proposal work.
+
+In Chromium, 16 alternating warm samples per build on one synthetic
+in-memory conversation returned identical DM JSON. Median projection
+fell from 62 to 45 ms at 5,000 rows and from 288 to 209 ms at 20,000.
+This excludes database reads and rendering. In a separate Node probe,
+the answer search over 6,000 rows with 60 waiting fell from 2.1 to
+0.38 ms. With all 6,000 waiting it fell from 182 to 0.24 ms.
+`TestBrowserEngineHeldTurns` compares the old rule and counts row visits.
+`TestBrowserMessengerFieldsEngine` checks the list against the open chat,
+including retractions, marked messages, edits and permissions.
+
 ## Android follow-on messages, December 20, 2026
 
 Holding native admission blocked the next Send, Attach and formatting

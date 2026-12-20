@@ -6594,7 +6594,7 @@ export class Engine {
       const here=!m.fp&&!m.history,event=m.sub==="continuity"?m.body:m.sub==="event"?this.eventText(m.body,null,members,humans.get(m.pid)||false,{originals:members,member:role==="member"}):"",fp=m.fp||m.claimed_key||this.fp;
       const targetPerson=read.fpPersons.get(fp)||"",named=this.controlsNaming(read,only,fp,m.lid);
       const view=event||m.excerpt_pid?{can:[],reactions:[]}:this.controlsOn(named.filter(x=>x.sub!==wire.SubDecision),targetPerson,x=>x.person||"",personLabel,p=>p===this.me.person,undefined,pid=>parts.get(pid)?.host?.label||"");
-      const attachments=event||m.excerpt_pid||view.deleted?(m.attachments||[]):this.resolveRevisionAttachments(m.attachments||[],here,named,targetPerson,x=>x.person||"",m).files;
+      const attachments=event||m.excerpt_pid||view.deleted||(!named.length&&!m.attachments?.length)?(m.attachments||[]):this.resolveRevisionAttachments(m.attachments||[],here,named,targetPerson,x=>x.person||"",m).files;
       return {here,out:here||!!m.own,event,fp,targetPerson,named,view,attachments};
     };
     if(list)return {members,role,frozen,messages:messages.map(m=>{const {here,out,event,view,attachments}=basis(m);return {id:m.id,lid:m.lid,dir:out?"out":"in",from:here?this.address:m.from,body:event?"":m.body,event,at:iso(m.at),send_group_author:here?this.fp:m.fp||m.claimed_key||"",attachments,...this.attentionFields(m,read,out),...view};})};
@@ -6627,7 +6627,7 @@ export class Engine {
       const {here,out,event,fp,targetPerson,named,view,attachments}=basis(m),ev=m.sub==="event"?this.eventFields(m.body,members,humanHosts):null;
       view.can=view.deleted||event||m.excerpt_pid||frozen||role!=="member"?[]:["react",...(targetPerson===this.me.person?["edit","delete"]:[])];
       const exec=m.target&&["question","task"].includes(m.kind)?this.execOn(named.filter(x=>x.sub===wire.SubStatus&&x.from===m.target.address),m.target.address,answered.has((m.pid||"")+"/lid/"+m.lid)||answered.has((m.pid||"")+"/id/"+m.id)):null;
-      return {id:m.id,lid:m.lid,dir:out?"out":"in",from:here?this.address:m.from,kind:m.kind,status:m.status||"",actions:await this.proposalActions(m),proposal:await this.proposalProvenance(m,read),body:event?"":m.body,event,...(ev&&ev.type?{event_type:ev.type,event_by:ev.by}:{}),pid:m.pid||"",...(m.human?.author_pid?{agent_author_pid:m.human.author_pid}:{}),...(m.target?{target:m.target,to:m.target.address}:{}),...(m.agent_id?{agent_id:m.agent_id}:{}),...(m.excerpt_pid?{excerpt_pid:m.excerpt_pid}:{}),reply_to:shownReply(m.reply_to),quote:shownReply(m.quote),sent_at:sentAt(m),delivery:m.delivery||"",at:iso(m.at),send_group:m.send_group_conflict?"":m.send_group||"",send_group_author:here?this.fp:m.fp||m.claimed_key||"",origin:m.origin||"",verified_agent:verifiedAgent(m,parts.get(m.human&&wire.agentAuthor(m.human)?m.human.author_pid:m.pid),here?this.address:m.from,fp),job_detail:this.needsYouText(m,privateReports),state:m.state||"",...this.cancellationView(m),state_text:event?"":here?this.outStateText(m,m.state==="not_delivered"&&m.lagging?words(m.lagging):"the group"):"",detail:m.detail||"",...this.attentionFields(m,read,out),replica:!!m.replica,synced_from:m.history?m.synced_from:"",claimed_key:m.claimed_key||"",via:m.own&&!m.history?m.from:"",copies:here?this.shownCopies(m.copies,read.persons):undefined,group_ref:groupRefs&&!frozen&&role==="member"&&m.kind==="message"&&!m.sub&&!m.pid&&!m.excerpt_pid?{lid:m.lid,author:m.claimed_key||m.fp||this.fp,hash:await wire.groupHistoryContentHash(conv,m)}:undefined,...view,...(exec?{exec,stop:await this.stopOf(m,fp,exec),...(this.continuationOf(m,fp,exec)?{continuation:await this.handledOf(this.continuationOf(m,fp,exec)),actions:["continue"]}:{})}:{}),attachments:await this.formatAttachments(attachments,here,true) };
+      return {id:m.id,lid:m.lid,dir:out?"out":"in",from:here?this.address:m.from,kind:m.kind,status:m.status||"",actions:m.status===wire.StatusProposal?await this.proposalActions(m):[],proposal:m.kind==="task"?await this.proposalProvenance(m,read):undefined,body:event?"":m.body,event,...(ev&&ev.type?{event_type:ev.type,event_by:ev.by}:{}),pid:m.pid||"",...(m.human?.author_pid?{agent_author_pid:m.human.author_pid}:{}),...(m.target?{target:m.target,to:m.target.address}:{}),...(m.agent_id?{agent_id:m.agent_id}:{}),...(m.excerpt_pid?{excerpt_pid:m.excerpt_pid}:{}),reply_to:shownReply(m.reply_to),quote:shownReply(m.quote),sent_at:sentAt(m),delivery:m.delivery||"",at:iso(m.at),send_group:m.send_group_conflict?"":m.send_group||"",send_group_author:here?this.fp:m.fp||m.claimed_key||"",origin:m.origin||"",verified_agent:verifiedAgent(m,parts.get(m.human&&wire.agentAuthor(m.human)?m.human.author_pid:m.pid),here?this.address:m.from,fp),job_detail:this.needsYouText(m,privateReports),state:m.state||"",...this.cancellationView(m),state_text:event?"":here?this.outStateText(m,m.state==="not_delivered"&&m.lagging?words(m.lagging):"the group"):"",detail:m.detail||"",...this.attentionFields(m,read,out),replica:!!m.replica,synced_from:m.history?m.synced_from:"",claimed_key:m.claimed_key||"",via:m.own&&!m.history?m.from:"",copies:here?this.shownCopies(m.copies,read.persons):undefined,group_ref:groupRefs&&!frozen&&role==="member"&&m.kind==="message"&&!m.sub&&!m.pid&&!m.excerpt_pid?{lid:m.lid,author:m.claimed_key||m.fp||this.fp,hash:await wire.groupHistoryContentHash(conv,m)}:undefined,...view,...(exec?{exec,stop:await this.stopOf(m,fp,exec),...(this.continuationOf(m,fp,exec)?{continuation:await this.handledOf(this.continuationOf(m,fp,exec)),actions:["continue"]}:{})}:{}),attachments:attachments.length?await this.formatAttachments(attachments,here,true):[] };
     }))};
   }
 
@@ -12004,6 +12004,7 @@ export class Engine {
   // author(c) is a control's author identity (a key in a device thread, a
   // person in a conversation), targetAuthor the target's.
   controlsOn(ctls, targetAuthor, author, who, mineIs, idOf = (a) => a, hostLabel) {
+    if (ctls.length === 0) return {};
     const byAuthorEmoji = new Map(), assistants = new Map();
     const edits = new Map();
     let rev = null, fileRev = null, deleted = false;
@@ -12589,26 +12590,34 @@ export class Engine {
         l.dms.push({ conv: c.id, pid: info.pid, state: info.state });
         links.set(info.host.person, ls);
       }
-      // The same resolved revisions, retractions and attention as the open
-      // conversation (dm), without building its view.
-      const ids = new Set(family.map(f => f.id));
-      const presented = new Map(msgs.map(m => {
-        const here = !m.fp && !m.excerpt_pid, out = here || !!m.own, fp = here ? this.fp : m.fp, event = ["event", "continuity"].includes(m.sub);
+      // Only previews and unread rows need the open chat's presentation.
+      // Any row (including our own) can have an explicit unread mark.
+      // As before, a repeated id takes its last value at its first position.
+      const ids = new Set(family.map(f => f.id)), raw = new Map();
+      for (const m of msgs) raw.set(m.id, m);
+      const firstID = msgs[0]?.id, lastID = msgs.at(-1)?.id, previews = new Map(), unreadShown = [];
+      for (const m of raw.values()) {
+        const here = !m.fp && !m.excerpt_pid, out = here || !!m.own;
+        const preview = m.id === firstID || m.id === lastID, attention = this.attentionFields(m, read, out);
+        if (!preview && !attention.unread) continue;
+        const fp = here ? this.fp : m.fp, event = m.sub === "event" || m.sub === "continuity";
         const rel = event || m.excerpt_pid ? [] : this.controlsNaming(read, ids, fp, m.lid).filter(x => x.sub !== wire.SubDecision);
         const targetPerson = read.fpPersons.get(fp) || "";
         const { deleted, edited, text } = event || m.excerpt_pid ? {} : this.controlsOn(rel, targetPerson, x => x.person || "", () => "", () => false);
         const attachments = event || m.excerpt_pid || deleted ? (m.attachments || []) : this.resolveRevisionAttachments(m.attachments || [], here, rel, targetPerson, x => x.person || "", m).files;
-        return [m.id, { id: m.id, lid: m.lid, dir: out ? "out" : "in", from: here ? this.address : m.from, at: iso(m.at), body: event ? "" : m.body, send_group_author: here ? this.fp : m.fp || m.claimed_key || "", attachments, deleted, edited, text, ...this.attentionFields(m, read, out) }];
-      }));
-      if(collectUnread&&[...presented.values()].some(m=>m.unread&&!m.deleted)){
-        const full=msgs,assigned=chatTopicAssignments(full),raw=new Map(full.map(m=>[m.id,m])),topics=(await this.chatTopicSummaries(c.id,full,read,assigned)).topics,titles=new Map(topics.map(t=>[t.id,t.title]));
-        for(const m of presented.values())if(m.unread&&!m.deleted){
+        const shown = { id: m.id, lid: m.lid, dir: out ? "out" : "in", from: here ? this.address : m.from, at: iso(m.at), body: event ? "" : m.body, send_group_author: here ? this.fp : m.fp || m.claimed_key || "", attachments, deleted, edited, text, ...attention };
+        if (preview) previews.set(m.id, shown);
+        if (attention.unread && !deleted) unreadShown.push(shown);
+      }
+      if(collectUnread&&unreadShown.length){
+        const full=msgs,assigned=chatTopicAssignments(full),topics=(await this.chatTopicSummaries(c.id,full,read,assigned)).topics,titles=new Map(topics.map(t=>[t.id,t.title]));
+        for(const m of unreadShown){
           const original=raw.get(m.id)||{},row={kind:"chat",conv:c.id,topic:assigned.get(m.lid)||"",topic_title:titles.get(assigned.get(m.lid))||"",id:m.id,lid:m.lid||m.id,author:m.send_group_author||original.fp||original.claimed_key||this.fp,dir:m.dir,at:m.at,label:firstLine(m.from||this.address),preview:unreadPreview(m)};
           row.key=unreadKey(row);unreadRows.push(row);
         }
       }
       const line = (m) => {
-        const p = presented.get(m.id);
+        const p = previews.get(m.id);
         if (p?.deleted) return "Message deleted";
         if (p?.edited) return !p.text && (p.attachments || []).length ? "📎 " + p.attachments.map((a) => wire.safeName(a.name)).join(", ") : bodyPreview(p.text || "");
         if (m.sub === "event") return this.eventText(m.body, peer, null, participations.find(x => x.pid === m.pid && x.role === "human") || false, { originals, member });
@@ -12620,7 +12629,7 @@ export class Engine {
         title: msgs[0] ? line(msgs[0]) : "", last: msgs.length ? wire.topicOrganization(msgs.at(-1).topic_event)?await this.topicOrganizationNotice(c.id,msgs.at(-1).topic):line(msgs.at(-1)) : "",
         ...(msgs.length ? {last_id:previewMessageID(msgs,msgs.at(-1))} : {}),
         last_at: iso(msgs.length ? msgs[msgs.length - 1].at : c.created * 1000),
-        unread: [...presented.values()].filter(m=>m.unread&&!m.deleted).length, held: heldCount,
+        unread: unreadShown.length, held: heldCount,
         waiting: msgs.filter((m) => !!m.to && (m.delivery || m.state) === "waiting").length,
         guests: participations.filter((p) => p.state === "active").length, decide: 0, // who is present to help; decisions counted below
         ...(last ? { last_event: last } : {}) });
@@ -12753,10 +12762,6 @@ export class Engine {
     const familyIDs=new Set(family.map(c=>c.id));
     const myLabel = this.me && this.me.label ? this.me.label : "You";
     const personLabel = (pid) => (pid === (this.me && this.me.person) ? myLabel : peer && pid === peer.person ? peer.label : "someone");
-    const controlsOf = (m, here) => {
-      const targetFp = here ? this.fp : m.fp, mineAuthor = async () => (await this.personOfFp(targetFp, read)) === (this.me && this.me.person);
-      return { targetFp, mine: mineAuthor };
-    };
     const execView = async (m, here) => {
       if (!m.target || (m.kind !== "question" && m.kind !== "task")) return {};
       const e = this.execOn(this.controlsNaming(read, familyIDs, here ? this.fp : m.fp, m.lid).filter((x) => x.sub === wire.SubStatus && x.from === m.target.address), m.target.address, answered.has(m.id));
@@ -12764,13 +12769,12 @@ export class Engine {
       return e ? { exec: e, stop:await this.stopOf(m,here?this.fp:m.fp,e), ...(continuation?{continuation,actions:["continue"]}:{}) } : {};
     };
     const infos = await this.messagingParticipationsOf(c, read), parts = new Map(infos.map((p) => [p.pid, p]));
-    const ctlView = async (m, here) => {
-      const { targetFp, mine } = controlsOf(m, here);
-      const targetPerson = await this.personOfFp(targetFp, read);
+    const ctlView = (m, here) => {
+      const targetFp = here ? this.fp : m.fp, targetPerson = read.fpPersons.get(targetFp) || "";
       const rel = this.controlsNaming(read, familyIDs, targetFp, m.lid).filter((x) => x.sub !== wire.SubDecision);
       const view = this.controlsOn(rel, targetPerson, (x) => x.person || "", personLabel, (p) => p === (this.me && this.me.person), undefined, (pid) => parts.get(pid)?.host?.label || ""); // client: the participation host's label
-      view.can = view.deleted || !member ? [] : ["react", ...((await mine()) ? ["edit", "delete"] : [])];
-      const attachments = view.deleted ? (m.attachments || []) : this.resolveRevisionAttachments(m.attachments || [], here, rel, targetPerson, (x) => x.person || "", m).files;
+      view.can = view.deleted || !member ? [] : ["react", ...(targetPerson === this.me?.person ? ["edit", "delete"] : [])];
+      const attachments = view.deleted || (!rel.length && !m.attachments?.length) ? (m.attachments || []) : this.resolveRevisionAttachments(m.attachments || [], here, rel, targetPerson, (x) => x.person || "", m).files;
       return { view, attachments };
     };
     // One strict parse of this conversation's signed root per view: every
@@ -12800,8 +12804,8 @@ export class Engine {
         const event = m.sub === "continuity" ? m.body : m.sub === "event" ? this.eventText(m.body, peer, null, humans.get(m.pid) || false, { originals, member }) : "";
         const ev = m.sub === "event" ? this.eventFields(m.body, [peer, ...originals], pinned) : null;
         const agentAuthor = m.human && wire.agentAuthor(m.human) ? m.human.author_pid : "";
-        const ctl = event ? { view: {}, attachments: m.attachments || [] } : m.excerpt_pid ? { view: { can: [], reactions: [] }, attachments: m.attachments || [] } : await ctlView(m, here);
-        return { id: m.id, lid: m.lid, dir: out ? "out" : "in", from: here ? this.address : m.from, kind: m.kind, status: m.status || "", actions: await this.proposalActions(m), proposal:await this.proposalProvenance(m, read), body: event ? "" : m.body, reply_to: shownReply(m.reply_to),quote:shownReply(m.quote),sent_at:sentAt(m),delivery:m.delivery||"",
+        const ctl = event ? { view: {}, attachments: m.attachments || [] } : m.excerpt_pid ? { view: { can: [], reactions: [] }, attachments: m.attachments || [] } : ctlView(m, here);
+        return { id: m.id, lid: m.lid, dir: out ? "out" : "in", from: here ? this.address : m.from, kind: m.kind, status: m.status || "", actions: m.status === wire.StatusProposal ? await this.proposalActions(m) : [], proposal: m.kind === "task" ? await this.proposalProvenance(m, read) : undefined, body: event ? "" : m.body, reply_to: shownReply(m.reply_to),quote:shownReply(m.quote),sent_at:sentAt(m),delivery:m.delivery||"",
           ...(ev && ev.type ? { event_type: ev.type, event_by: ev.by } : {}),
           ...(m.agent_id ? { agent_id: m.agent_id } : {}), ...(m.target ? { target: m.target } : {}),
           send_group:m.send_group_conflict?"":m.send_group||"", send_group_author:here?this.fp:m.fp||m.claimed_key||"", origin: m.origin || "", ...(agentAuthor ? { agent_author_pid: agentAuthor } : {}), verified_agent: verifiedAgent(m, parts.get(agentAuthor || m.pid), here ? this.address : m.from, here ? this.fp : m.fp),
@@ -12810,8 +12814,8 @@ export class Engine {
           pid: m.pid || "", to: m.target ? m.target.address : "", event, via: m.own && !m.history ? m.from : "", copies: here ? this.shownCopies(m.copies, read.persons) : undefined,
           ...(m.excerpt_pid ? { excerpt_pid: m.excerpt_pid, claimed_key: m.claimed_key } : {}),
           synced_from: m.history ? m.synced_from : "",
-          attachments: await this.formatAttachments(ctl.attachments, here, true),
-          ...ctl.view, ...(event || m.excerpt_pid ? {} : await execView(m, here)),
+          attachments: ctl.attachments.length ? await this.formatAttachments(ctl.attachments, here, true) : [],
+          ...ctl.view, ...(event || m.excerpt_pid || !m.target ? {} : await execView(m, here)),
           state_text: event ? "" : here ? this.outStateText(m, words(m.lagging || (peer ? peer.address : ""))) : state === "conv_held" ? "Held for you: nothing runs it. Answer here if you want to." : state === "manual" ? "Replied by hand" : "" };
       })) };
   }
