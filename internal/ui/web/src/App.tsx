@@ -153,7 +153,7 @@ function PhoneTabs({ tab, oks, overview, store, main, scroll }: { tab: Tab; oks:
               {t.id === "oks" && oks > 0 && <span className="absolute right-[22%] top-1 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-on-danger text-[13px] font-bold tnum">{oks}</span>}
             </button>
           ))}
-          <button type="button" onClick={() => store.showTab("settings")} aria-current={tab === "settings" ? "page" : undefined}
+          <button type="button" onClick={() => store.showTab("settings", tab === "settings" ? "list" : "")} aria-current={tab === "settings" ? "page" : undefined}
             className={"flex min-h-14 flex-col items-center justify-center gap-0.5 text-[14px] font-semibold " + (tab === "settings" ? "text-ink" : "text-muted")}>
             <span className={"grid h-7 w-12 place-items-center rounded-full " + (tab === "settings" ? "bg-act text-act-ink stroke" : "")}><IconSettings size={20} stroke={2} /></span>
             Settings

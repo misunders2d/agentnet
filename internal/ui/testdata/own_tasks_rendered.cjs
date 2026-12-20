@@ -45,9 +45,8 @@ const server=http.createServer((req,res)=>{
   for(const width of [1280,390]){
    const context=await browser.newContext({viewport:{width,height:1000}}),page=await context.newPage(),errors=[];page.setDefaultTimeout(8000);
    await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());page.on('pageerror',e=>errors.push(String(e)));
-   const settings=async()=>{await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('button',{name:/^Permissions/}).click();};
+   const settings=async()=>{await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('button',{name:/^Permissions/}).click();await page.getByRole('button',{name:'More detail',exact:true}).click();}; // fine print folds under More detail (owner, 2026-12-20)
    await page.goto(origin);await page.waitForFunction(()=>window.ready);await settings();
-   await page.getByRole('button',{name:'More detail',exact:true}).click(); // fine print folds under More detail (owner, 2026-12-20)
    const inventory=page.getByRole('list',{name:'Your devices and current permissions'});
    await inventory.waitFor();assert.equal(await page.getByText('Your own phones and computers never need asking.',{exact:true}).count(),1);assert.equal(await inventory.getByRole('listitem').count(),3,'all own devices shown before a separate grant is removed');
    await page.getByRole('button',{name:'Remove separate permission for Your Phone',exact:true}).click();
@@ -80,8 +79,9 @@ const server=http.createServer((req,res)=>{
    await page.getByRole('alertdialog').waitFor({state:'hidden'});
    await page.evaluate(async()=>{await document.fonts.ready;const root=document.querySelector('#skin').shadowRoot;await Promise.all(root.getAnimations({subtree:true}).filter(a=>a.effect.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})));});
    if(process.env.AGENTNET_SCREENSHOTS){fs.mkdirSync(process.env.AGENTNET_SCREENSHOTS,{recursive:true,mode:0o700});await page.screenshot({path:path.join(process.env.AGENTNET_SCREENSHOTS,'own-tasks-'+width+'.png')});}
-   await page.goto(origin+'/?browser=1');await page.waitForFunction(()=>window.ready);await settings();
-   await page.getByText('This browser runs nothing. Permissions belong to the computer that runs your agent.').waitFor();
+   await page.goto(origin+'/?browser=1');await page.waitForFunction(()=>window.ready);
+   await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('button',{name:/^Permissions/}).click();
+   await page.getByText('Permissions are set on the computer that runs your agents.').waitFor();
    assert.equal(await page.getByRole('button',{name:/tasks without asking/}).count(),0,'no unsupported browser action');
    assert.deepEqual(errors,[]);await context.close();console.log('Own task permissions',width,'PASS');
   }

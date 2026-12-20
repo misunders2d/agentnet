@@ -83,6 +83,7 @@ export function Settings() {
   useEffect(() => {
     if (!asked) return;
     if (isId(asked)) { deskSet({ id: asked, asked: desk.asked + 1 }); setOpen(asked); }
+    else if (asked === "list" && open) { back.current = open; setOpen(null); } // the active tab tapped again: back to the list
     store.showTab("settings");
   }, [asked]);
 
@@ -99,14 +100,14 @@ export function Settings() {
       <div className="min-h-full">
         <div className="sticky top-0 z-10 border-b-[1.5px] border-outline bg-canvas px-2 py-1.5 lg:border-b">
           <button data-settings-back type="button" onClick={() => { back.current = open; setOpen(null); }} className="inline-flex min-h-11 items-center gap-0.5 rounded-full pl-1 pr-3 font-semibold hover:bg-sunken">
-            <IconChevronLeft size={22} aria-hidden="true" />{wide ? "Settings" : "You"}
+            <IconChevronLeft size={22} aria-hidden="true" />Settings
           </button>
         </div>
         <div className="@container mx-auto max-w-xl px-4 pb-10 pt-4"><View titleRef={title} /></div>
       </div>
     );
   }
-  return <List onPick={setOpen} rows={rows.current} title={wide ? "Settings" : "You"} />;
+  return <List onPick={setOpen} rows={rows.current} title="Settings" />;
 }
 
 /** SettingsPane is the open section, for the desktop's main column. */
