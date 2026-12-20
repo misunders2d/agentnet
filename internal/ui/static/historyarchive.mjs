@@ -181,7 +181,7 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
         // last partial part after its predecessors); otherwise production
         // keeps filling it instead of each page making its own round trip.
         let outstanding=(await e.store.prefix('kv',outgoing)).filter(j=>j.to===dev.address&&j.recipient_fp===dev.fingerprint&&['prepared','published'].includes(j.state)).length;
-        const pageEntries=e.historyPageEntries>0&&e.historyPageEntries<wire.HistoryPageEntries?e.historyPageEntries:wire.HistoryPageEntries;
+        const pageEntries=windowRows();
         while(pending>0&&outstanding<wire.HistoryArchiveWindow){
           if(outstanding>0&&pending<pageEntries)break; // cannot be full yet
           rows=await e.store.archivePending(dev.address,dev.fingerprint,wire.HistoryArchivePackEntries);
@@ -598,7 +598,14 @@ export function historyArchive(e,Hold,StoreConflict,retryable){
     wake().catch(()=>{
     });
   }
+  // On-demand page parts (MEL-646) reach dev: catch-up then fills each
+  // chat's first window before its ordinary walk (MEL-942). Unproven support
+  // keeps the ordinary order.
+  async function onDemand(dev){
+    if(e.eagerHistory)return false;
+    try{return await supported(dev);}catch{return false;}
+  }
   return {
-    prepare,admit,gate,wake,receipt
+    prepare,admit,gate,wake,receipt,onDemand,windowRows
   };
 }

@@ -3632,7 +3632,7 @@ export class Engine {
     if(tail.length<historyPage)p.tail=ceiling;
     const sourcePage=async options=>{
       const rows=[...(await this.store.historyRows("inbox",options)).map(m=>({m,here:false})),...(await this.store.historyRows("outbox",options)).map(m=>({m,here:true}))];
-      rows.sort((a,b)=>historyOrder(a.m.history_pos,b.m.history_pos)*(options.reverse?-1:1));return rows.slice(0,historyPage);
+      rows.sort((a,b)=>historyOrder(a.m.history_pos,b.m.history_pos)*(options.reverse?-1:1));return rows.slice(0,options.limit??historyPage);
     };
     // The existing carrier repair also covers quiet groups and completed jobs.
     // Advance once per group per external wake, including unavailable groups.
@@ -3651,14 +3651,36 @@ export class Engine {
       p.convs=ranked.sort((a,b)=>b[1]-a[1]||(a[0]<b[0]?-1:a[0]>b[0]?1:0)).map(([id])=>id);p.rank=0;p.older=null;
     }
     if(available&&p.stage==="recent") {
-      while(p.rank<p.convs.length&&!convs.has(p.convs[p.rank]))p.rank++;
+      // With on-demand pages (Go parity), a second recent pass fills each
+      // chat, in rank order, to its first window (wire.HistoryPageEntries
+      // newest rows) before the ordinary walk: p.window counts what is left
+      // of the current chat's window. Each chat's fill starts at its newest
+      // row, so the copy ledger skips what the first pass sent; the ordinary
+      // walk starts again at rank 0 and skips the filled windows the same
+      // way. Kept in this stage, an older reader of this progress (no
+      // p.window) only repeats recent pages before its full walk.
+      const fill=this.archives().windowRows();
+      while(p.rank<p.convs.length&&!convs.has(p.convs[p.rank])){p.rank++;if(p.window!=null){p.older=null;p.window=fill;}}
       const id=p.convs[p.rank];
-      if(id) {
+      if(id&&p.window!=null) {
+        const limit=Math.min(historyPage,p.window);
+        const page=await sourcePage({conv:id,after:p.older,reverse:true,limit});
+        for(const {m,here} of page)if(here?m.at<=p.started:m.history_arrival<=p.ceiling){await queue(m,here);p.window--;} // later arrivals are the tail's
+        if(page.length<limit||p.window<=0){p.rank++;p.older=null;p.window=fill;}else p.older=page.at(-1).m.history_pos;
+      } else if(id) {
         const c=convs.get(id);
         try{await context(c);await clear("context/"+id);}catch(e){if(e instanceof StoreConflict)throw e;await pending({tuple:"context/"+id,conv:id},"proof_pending");}
-        for(const {m,here} of await sourcePage({conv:id,reverse:true}))await queue(m,here);
+        const page=await sourcePage({conv:id,reverse:true});
+        for(const {m,here} of page)await queue(m,here);
+        // The ordinary walk already serves the only long chat first
+        // when every other chat fitted in its initial page.
+        if(page.length===historyPage)p.deep=(p.deep||0)+1;
         p.recent=id;p.rank++;
-      } else {p.stage="backfill";p.rank=0;p.older=null;}
+      } else {
+        if(p.window==null&&fill>historyPage&&p.deep>1&&await this.archives().onDemand(dev))p.window=fill;
+        else {p.stage="backfill";delete p.window;}
+        p.rank=0;p.older=null;delete p.deep;
+      }
     } else if(available&&p.stage==="backfill") {
       // Each conversation in rank order, newest to oldest.
       while(p.rank<p.convs.length&&!convs.has(p.convs[p.rank]))p.rank++;
