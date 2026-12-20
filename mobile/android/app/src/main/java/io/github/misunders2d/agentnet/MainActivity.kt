@@ -16,6 +16,7 @@ import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowInsetsAnimation
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -288,6 +289,11 @@ class MainActivity : Activity() {
         fullscreen = saved
         decor.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         if (Build.VERSION.SDK_INT >= 30) {
+            // Keep the two directions of the bar animation on the UI thread.
+            // A quick Back can otherwise race a queued hide completion.
+            contentFrame?.setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                override fun onProgress(insets: WindowInsets, runningAnimations: List<WindowInsetsAnimation>) = insets
+            })
             window.insetsController?.apply {
                 systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 hide(WindowInsets.Type.systemBars())
@@ -320,6 +326,7 @@ class MainActivity : Activity() {
                     if (hidden != 0) hide(hidden)
                     if (visible != 0) show(visible)
                 }
+                contentFrame?.setWindowInsetsAnimationCallback(null)
             } else {
                 window.setFlags(saved.flags,
                     WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN)

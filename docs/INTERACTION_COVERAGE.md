@@ -73,6 +73,26 @@ The separate Android 16 emulator passed 32 old-build Back cycles and
 Those checks exercised the app callback and window, without a real video
 decoder. They do not explain the intermittent Android 15 failure.
 
+Run 50673906267 reproduced the missing bars on Android 15. With the same
+API 35 Google APIs image and animations disabled as in CI, three local
+stress runs failed on cycles 6, 5 and 5. Twice the bars stayed visible
+on entry. Once both stayed hidden after Back.
+
+Android 15's [insets animation worker](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/view/InsetsAnimationThreadControlRunner.java#L74-L82)
+posts completion to the UI thread. The [controller](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/view/InsetsController.java#L1979-L1992)
+uses that worker when the view tree has no animation callback. While
+fullscreen, the host frame now participates in that animation and passes
+insets through unchanged. This keeps Back and the bar transitions on the
+same thread. The callback is removed when the host restores the bars.
+
+The same Android 15 stress test passed two runs of 48 Back and 48
+immediate pause/resume cycles with the change. The shorter regression
+checks eight cycles against the initial window state. It passed once
+then failed on the second cycle on the previous app, and passed twice
+on the changed app with animations disabled. It also passed with normal
+animations on Android 15. These are owned WebView
+callback and window tests. Media decoding is checked separately.
+
 ## Return to the newest message, December 20, 2026
 
 MEL-646 keeps Telegram Desktop `5ff61571`'s scroll preload and AgentNet's

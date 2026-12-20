@@ -657,8 +657,6 @@ class UpdaterInstrumentation : Instrumentation() {
         var chrome: android.webkit.WebChromeClient? = null
         runOnMainSync { chrome = web.webChromeClient }
         val client = checkNotNull(chrome)
-        var firstHidden = 0; var secondHidden = 0; var rejectedReentry = 0
-        val first = android.view.View(activity)
         var oldUi = 0; var oldFlags = 0; var oldBehavior = 0; var oldStatus = true; var oldNavigation = true
         runOnMainSync {
             val decor = activity.window.decorView
@@ -670,35 +668,7 @@ class UpdaterInstrumentation : Instrumentation() {
                 oldStatus = decor.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.statusBars()) ?: true
                 oldNavigation = decor.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.navigationBars()) ?: true
             }
-            client.onShowCustomView(first, android.webkit.WebChromeClient.CustomViewCallback {
-                firstHidden++
-                client.onHideCustomView() // duplicate/reentrant hide
-                client.onShowCustomView(android.view.View(activity), android.webkit.WebChromeClient.CustomViewCallback { rejectedReentry++ })
-            })
-            check(first.parent === decor && first.layoutParams.width == -1 && first.layoutParams.height == -1)
-            client.onShowCustomView(android.view.View(activity), android.webkit.WebChromeClient.CustomViewCallback { secondHidden++ })
-            check(secondHidden == 1 && first.parent === decor)
         }
-        if (android.os.Build.VERSION.SDK_INT >= 30) waitFor("Fullscreen bars did not hide") {
-            var hidden = false
-            runOnMainSync { val insets = activity.window.decorView.rootWindowInsets; hidden = insets != null && !insets.isVisible(android.view.WindowInsets.Type.statusBars()) && !insets.isVisible(android.view.WindowInsets.Type.navigationBars()) }
-            hidden
-        } else runOnMainSync {
-            @Suppress("DEPRECATION")
-            check(activity.window.decorView.systemUiVisibility and android.view.View.SYSTEM_UI_FLAG_FULLSCREEN != 0)
-        }
-        runOnMainSync {
-            val decor = activity.window.decorView
-            @Suppress("DEPRECATION")
-            activity.onBackPressed()
-            check(first.parent == null && firstHidden == 1 && rejectedReentry == 1)
-            client.onHideCustomView(); check(firstHidden == 1)
-            @Suppress("DEPRECATION")
-            check(decor.systemUiVisibility == oldUi)
-            check(activity.window.attributes.flags == oldFlags)
-            if (android.os.Build.VERSION.SDK_INT >= 30) check(activity.window.insetsController?.systemBarsBehavior == oldBehavior)
-        }
-        check(javascript(web, "window.__fullscreenBackCalls") == "0" && !activity.isFinishing) { "Fullscreen Back reached page navigation" }
         fun checkBars(after: String) {
             if (Build.VERSION.SDK_INT < 30) return
             waitFor("Original system bars not restored after $after (status=$oldStatus navigation=$oldNavigation)") {
@@ -711,17 +681,54 @@ class UpdaterInstrumentation : Instrumentation() {
                 restored
             }
         }
-        checkBars("Back")
-        var pausedHidden = 0; val paused = android.view.View(activity)
-        runOnMainSync {
-            client.onShowCustomView(paused, android.webkit.WebChromeClient.CustomViewCallback { pausedHidden++ })
-            callActivityOnPause(activity)
-            check(paused.parent == null && pausedHidden == 1)
-            client.onHideCustomView(); check(pausedHidden == 1)
-            callActivityOnResume(activity)
+        // A previous animation can finish after the next opposite request.
+        // Check repeated transitions against the same initial bar state.
+        repeat(if (Build.VERSION.SDK_INT >= 30) 8 else 1) { cycle ->
+            var firstHidden = 0; var secondHidden = 0; var rejectedReentry = 0
+            val first = android.view.View(activity)
+            runOnMainSync {
+                val decor = activity.window.decorView
+                client.onShowCustomView(first, android.webkit.WebChromeClient.CustomViewCallback {
+                    firstHidden++
+                    client.onHideCustomView() // duplicate/reentrant hide
+                    client.onShowCustomView(android.view.View(activity), android.webkit.WebChromeClient.CustomViewCallback { rejectedReentry++ })
+                })
+                check(first.parent === decor && first.layoutParams.width == -1 && first.layoutParams.height == -1)
+                client.onShowCustomView(android.view.View(activity), android.webkit.WebChromeClient.CustomViewCallback { secondHidden++ })
+                check(secondHidden == 1 && first.parent === decor)
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 30) waitFor("Fullscreen bars did not hide on cycle $cycle") {
+                var hidden = false
+                runOnMainSync { val insets = activity.window.decorView.rootWindowInsets; hidden = insets != null && !insets.isVisible(android.view.WindowInsets.Type.statusBars()) && !insets.isVisible(android.view.WindowInsets.Type.navigationBars()) }
+                hidden
+            } else runOnMainSync {
+                @Suppress("DEPRECATION")
+                check(activity.window.decorView.systemUiVisibility and android.view.View.SYSTEM_UI_FLAG_FULLSCREEN != 0)
+            }
+            runOnMainSync {
+                val decor = activity.window.decorView
+                @Suppress("DEPRECATION")
+                activity.onBackPressed()
+                check(first.parent == null && firstHidden == 1 && rejectedReentry == 1)
+                client.onHideCustomView(); check(firstHidden == 1)
+                @Suppress("DEPRECATION")
+                check(decor.systemUiVisibility == oldUi)
+                check(activity.window.attributes.flags == oldFlags)
+                if (android.os.Build.VERSION.SDK_INT >= 30) check(activity.window.insetsController?.systemBarsBehavior == oldBehavior)
+            }
+            check(javascript(web, "window.__fullscreenBackCalls") == "0" && !activity.isFinishing) { "Fullscreen Back reached page navigation" }
+            checkBars("Back on cycle $cycle")
+            var pausedHidden = 0; val paused = android.view.View(activity)
+            runOnMainSync {
+                client.onShowCustomView(paused, android.webkit.WebChromeClient.CustomViewCallback { pausedHidden++ })
+                callActivityOnPause(activity)
+                check(paused.parent == null && pausedHidden == 1)
+                client.onHideCustomView(); check(pausedHidden == 1)
+                callActivityOnResume(activity)
+            }
+            // Pause tears down fullscreen immediately, even mid-transition.
+            checkBars("pause and resume on cycle $cycle")
         }
-        // Pause tears down fullscreen immediately, even mid-transition.
-        checkBars("pause and resume")
         var destroyedHidden = 0; val last = android.view.View(activity)
         runOnMainSync {
             client.onShowCustomView(last, android.webkit.WebChromeClient.CustomViewCallback { destroyedHidden++ })
