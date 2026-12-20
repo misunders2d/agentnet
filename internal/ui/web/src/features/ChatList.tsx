@@ -2,7 +2,7 @@
 // newest first, with what waits for them on top. Phones show it as the
 // Chats tab; desktops keep it as the middle column beside the open chat.
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { IconChevronRight, IconRobot, IconSearch, IconX } from "@tabler/icons-react";
+import { IconChevronRight, IconClock, IconRobot, IconSearch, IconX } from "@tabler/icons-react";
 import { useAgentNames, useApp, useWide } from "../context";
 import { useStore, type Open } from "../store";
 import type { T } from "../api";
@@ -20,6 +20,7 @@ import { WorkspacePill } from "./WorkspaceSwitcher";
 import { AgentAvatar, PersonAvatar } from "../ui/Avatar";
 import { Button, IconButton } from "../ui/Button";
 import { words } from "../skin/brand";
+import { outboxAttention } from "../outbox-attention";
 
 type Filter = "all" | ChatItem["kind"];
 const filters: { id: Filter; label: string }[] = [
@@ -133,7 +134,7 @@ export function ChatList() {
   return (
     <section aria-label="Chats" data-part="list" className="pb-8 lg:pb-4">
       {wide ? (
-        <div className="flex items-center justify-between gap-3 px-3 pt-3.5">{title}<NewChatButton /></div>
+        <div className="flex items-center justify-between gap-3 px-3 pt-3.5">{title}<span className="flex items-center gap-2"><OutboxButton overview={overview} /><NewChatButton /></span></div>
       ) : (
         <>
           <div className="flex items-center gap-2 px-4 pt-3">
@@ -141,6 +142,7 @@ export function ChatList() {
             <span className="flex-1" />
             <IconButton label="Search chats" onClick={() => { setSearching(true); requestAnimationFrame(() => search.current?.focus()); }}
               aria-expanded={showSearch} className="bg-surface stroke"><IconSearch size={20} stroke={2.2} /></IconButton>
+            <OutboxButton overview={overview} />
             <NewChatButton />
           </div>
           <div className="flex items-end justify-between px-4 pt-5">
@@ -401,5 +403,18 @@ function Skeleton() {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** OutboxButton: scheduled messages, drafts and reminders, opened from Chats
+ *  (no separate tab: owner, 2026-12-20). Due reminders show as its badge. */
+function OutboxButton({ overview }: { overview: T.Overview | null }) {
+  const store = useApp();
+  const due = outboxAttention(overview).total;
+  return (
+    <IconButton label={"Scheduled, drafts and reminders" + (due ? ", " + due + " " + (due === 1 ? "reminder" : "reminders") + " due" : "")}
+      title="Scheduled, drafts and reminders" badge={due || undefined} data-part="outbox-open" onClick={() => store.showTab("outbox")} className="bg-surface stroke">
+      <IconClock size={20} stroke={2.2} />
+    </IconButton>
   );
 }

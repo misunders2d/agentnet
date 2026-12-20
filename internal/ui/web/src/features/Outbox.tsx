@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { IconChevronLeft } from "@tabler/icons-react";
 import { useApp } from "../context";
 import { useStore } from "../store";
 import { outboxAttention } from "../outbox-attention";
@@ -22,8 +23,9 @@ export function Outbox() {
   const current = sections.find(s => s === section) || "scheduled";
   const attention = outboxAttention(overview);
   return <section aria-label="Outbox" className="mx-auto w-full max-w-4xl px-4 py-5 sm:px-6">
-    <h1 className="font-display text-3xl font-extrabold tracking-tight">Outbox</h1>
-    <p className="mt-2 text-sm text-text-2">Scheduled messages, unfinished drafts and personal reminders on this device.</p>
+    <button type="button" onClick={() => store.showTab("chats")} className="-ml-2 mb-2 inline-flex min-h-11 items-center gap-1 rounded-full px-2 text-[15px] font-semibold text-text-2 hover:bg-sunken"><IconChevronLeft size={20} aria-hidden="true" />Chats</button>
+    <h1 className="font-display text-3xl font-extrabold tracking-tight">Scheduled, drafts and reminders</h1>
+    <p className="mt-2 text-sm text-text-2">Messages waiting to send, unfinished drafts and your reminders, on this device.</p>
     <nav aria-label="Outbox" className="my-4 flex flex-wrap gap-2">
       {sections.map(s => <Button key={s} variant={s === current ? "outline" : "ghost"} aria-current={s === current ? "page" : undefined}
         aria-label={attention[s] ? `${titles[s]}, ${attention[s]} ${attention[s] === 1 ? "reminder" : "reminders"} due` : undefined}

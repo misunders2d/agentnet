@@ -1530,10 +1530,12 @@ Playwright tests whose names omit `Rendered` into `.github/workflows/rendered-ni
 Owner answers (2026-12-20) to the design review of every skin:
 
 - **Four places, not six.** Chats, Agents, Requests, Settings. Outbox
-  (scheduled, drafts, reminders) becomes a filter inside Chats; Review is
+  (scheduled, drafts, reminders) opens from a clock button in the Chats
+  header, with its due-reminder badge; Review is
   renamed Requests and lists only decisions waiting for this person (no
   duplicate Unread list, no informational notices; running work stays in
-  its chat). The avatar opens the profile, not a second Settings entry.
+  its chat; device-admin security notices stay). The rail's separate
+  avatar button is removed: Profile is the first item in Settings.
 - **One Permissions screen.** Settings → Permissions is the only place that
   explains and changes who may use your agents, in two plain controls
   (answer questions automatically for…, run tasks without asking for…).
