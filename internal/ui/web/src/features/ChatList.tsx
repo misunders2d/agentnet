@@ -337,7 +337,7 @@ function SearchExtras({ query, overview, none }: { query: string; overview: T.Ov
   const starting = useStartChat();
   const { people, server } = useMemo(() => candidates(overview), [overview]);
   const fresh = people.concat(server).filter((c) => !c.chat && matches(query, c.name));
-  if (starting.pending) return <div className="p-3"><StartingChat flow={starting} /></div>;
+  if (starting.pending) return <div onClickCapture={starting.onStepClick} className="p-3"><StartingChat flow={starting} /></div>;
   if (!fresh.length) return none ? (
     <div className="px-6 py-8 text-center">
       <p className="font-display text-[20px] font-bold [overflow-wrap:anywhere]">Nothing matches “{query}”</p>
@@ -345,7 +345,7 @@ function SearchExtras({ query, overview, none }: { query: string; overview: T.Ov
     </div>
   ) : null;
   return (
-    <div className="px-2 pt-4 lg:px-1">
+    <div onClickCapture={starting.onStepClick} className="px-2 pt-4 lg:px-1">
       <h2 className="px-4 pb-1 text-[14px] font-extrabold uppercase tracking-[.08em] text-muted lg:px-3">Start a new chat</h2>
       <ul className="px-2">
         {fresh.map((c) => (

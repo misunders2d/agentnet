@@ -7,7 +7,7 @@ import React,{useState} from 'react';import {createRoot} from 'react-dom/client'
 import {Store,useStore} from './src/store';import {StoreContext} from './src/context';import {OwnedContext} from './src/owned';
 import {NewChatButton} from './src/features/NewChat';import {ChatList} from './src/features/ChatList';
 const root=document.getElementById('root'),app=document.getElementById('app'),portals=document.getElementById('portals'),mode=new URL(location).searchParams.get('mode');
-const people=['Bob','Carol'].map(n=>({person:n.toLowerCase(),label:'Fixture '+n,state:'pinned',address:n.toLowerCase()+'/laptop',devices:[]}));
+const people=['Bob','Carol',...(new URL(location).searchParams.has('many')?Array.from({length:24},(_,i)=>'P'+String(i).padStart(2,'0')):[])].map(n=>({person:n.toLowerCase(),label:'Fixture '+n,state:'pinned',address:n.toLowerCase()+'/laptop',devices:[]}));
 const overview={seq:1,version:'fixture',role:'person',groups:true,persons:true,me:{address:'self/laptop'},person:{person:'self',label:'Fixture owner',state:'self',address:'self/laptop',devices:[]},people,dms:[],threads:[],needs_you:[]};
 const f=window.fixture={writes:[],threads:{}};
 const host={platform:'daemon',workspace:{id:'new-chat',state:'enrolled'},listen(){return()=>{}},async api(p,b){
@@ -56,6 +56,39 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
   if(scope==='unmount'){await page.evaluate(()=>fixture.mount(false));await page.getByText('Picker unmounted',{exact:true}).waitFor()}
   if(scope==='stopped')await page.evaluate(()=>fixture.store.stop());await page.evaluate(()=>fixture.finish(0));await page.waitForTimeout(40);assert.equal(await page.evaluate(()=>fixture.store.get().open?.id||null),scope==='navigation'?'elsewhere':null,'late '+scope+' create cannot navigate');await page.close();
  }
- console.log(JSON.stringify({ok:true,reports,scope:'actual New picker and chat-search result, held creation/failure/exact retry/Back/dedup, newer target, owner/navigation/close/unmount/stop; native transport mocked'}));
+ // Repeated input at one point: the card that replaces a row or retry keeps the sheet's height, so the
+ // second click or tap lands on blank space, not Back (phone) or the backdrop (desktop) that cancels it.
+ for(const [width,touch] of [[1440,false],[390,true]]){
+  const context=await browser.newContext({viewport:{width,height:844},hasTouch:touch,isMobile:touch}),page=await context.newPage();page.setDefaultTimeout(5000);
+  const twice=async locator=>{const b=await locator.boundingBox(),x=b.x+Math.min(60,b.width/2),y=b.y+b.height/2;if(touch){await page.touchscreen.tap(x,y);await page.waitForTimeout(120);await page.touchscreen.tap(x,y)}else await page.mouse.dblclick(x,y);await page.waitForTimeout(150)};
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?mode=picker&many=1');await page.getByRole('button',{name:'New',exact:true}).click();
+  const row=page.locator('[data-new-chat-choice]').filter({hasText:'Fixture P20'});await row.scrollIntoViewIfNeeded();await twice(row);const pending=region(page,'P20');
+  assert.equal(await pending.count(),1,'repeated pick keeps the starting card '+width);assert.equal(await page.evaluate(()=>fixture.writes.length),1);
+  await page.evaluate(()=>fixture.finish(0,true));await pending.getByRole('alert').waitFor();await twice(pending.getByRole('button',{name:'Try starting chat again',exact:true}));
+  assert.equal(await pending.getByRole('status').count(),1,'repeated retry keeps the starting card '+width);assert.equal(await page.evaluate(()=>fixture.writes.length),2);assert.equal(await page.getByRole('dialog',{name:'New chat',exact:true}).count(),1);
+  for (const mode of ['picker','search']) {
+   await setup(page,mode);
+   const field=mode==='picker'?page.getByPlaceholder('Search people',{exact:true}):page.getByPlaceholder('Search people, agents, groups',{exact:true});
+   await field.fill('Fixture Bob');
+   const bob=page.locator('[data-new-chat-choice]').filter({hasText:'Fixture Bob'});
+   await twice(bob);
+   assert.equal(await region(page).count(),1,mode+' repeated Bob must not cancel '+width);
+   await twice(region(page).getByRole('button',{name:'Back to people',exact:true}));
+   assert.equal(await bob.count(),1,mode+' repeated Back must return to the list '+width);
+   assert.deepEqual(await page.evaluate(()=>fixture.writes.map(w=>w.b.address)),['bob/laptop'],mode+' no accidental add '+width);
+   await bob.press('Enter');
+   await region(page).waitFor();
+   assert.equal(await page.evaluate(()=>fixture.writes.length),1,mode+' keyboard pick shares the held request');
+   await page.evaluate(()=>fixture.finish(0));
+   await page.waitForFunction(()=>fixture.store.get().open?.id==='chat-0');
+  }
+  await setup(page,'picker');
+  await page.getByRole('button',{name:/New group/}).click();
+  await twice(page.getByRole('button',{name:'Back to people',exact:true}));
+  assert.equal(await page.getByRole('dialog',{name:'New chat',exact:true}).count(),1,'Back from group details returns to picker');
+  assert.equal(await page.evaluate(()=>fixture.writes.length),0,'no person chosen when returning from group details');
+  reports.push({width,touch,repeatedInput:'kept'});await context.close();
+ }
+ console.log(JSON.stringify({ok:true,reports,scope:'actual New picker and chat-search result, repeated pick/retry at one point, held creation/failure/exact retry/Back/dedup, newer target, owner/navigation/close/unmount/stop; native transport mocked'}));
  }finally{await browser?.close();await new Promise(r=>server.close(r));fs.rmSync(work,{recursive:true,force:true})}
 })().catch(e=>{console.error(e.stack);process.exitCode=1});

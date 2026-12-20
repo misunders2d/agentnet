@@ -2,7 +2,7 @@
 // here come first; others the server lists are offered too, said plainly
 // to be unchecked (starting a chat checks who they are). A group starts
 // with a name; its creator then brings people in, and each one accepts.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type RefObject } from "react";
 import { IconArrowLeft, IconMessagePlus, IconPencil, IconSearch, IconUsersPlus, IconX } from "@tabler/icons-react";
 import { useAgentNames, useApp, useWide } from "../context";
 import { useStore } from "../store";
@@ -70,6 +70,27 @@ export const matches = (q: string, ...words: (string | undefined)[]) => {
   return !n || words.some((w) => (w || "").toLowerCase().includes(n));
 };
 
+// A quick second press can land on Back, a different person or a checkbox
+// where the previous button was. Use Telegram Web A's 300 ms double-click
+// window only across steps, within the same 8 px as message touch gestures.
+// No delay for a first click, a different position or keyboard activation.
+function useStepClick(step: string) {
+  const last = useRef<{ step: string; x: number; y: number; at: number } | null>(null);
+  return (e: MouseEvent) => {
+    const prev = last.current;
+    const down = e.type === "pointerdown";
+    if (!down) last.current = null;
+    if (!down && !e.detail) return;
+    const { clientX: x, clientY: y, timeStamp: at } = e;
+    if (prev && step !== prev.step && at - prev.at < 300 && Math.hypot(x - prev.x, y - prev.y) <= 8) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (!down && e.target instanceof Element && e.target.closest("button")) last.current = { step, x, y, at };
+  };
+}
+
 /** Show the exact destination before native identity checks/create complete. */
 export function useStartChat(active = true, onStarted?: () => void) {
   const store = useApp();
@@ -99,7 +120,8 @@ export function useStartChat(active = true, onStarted?: () => void) {
       if (request.current === flight && flight.current()) { request.current.failed = true; setPending({ candidate, error: errorText(error) }); }
     } finally { if (store.isActive()) void store.refetch(); }
   };
-  return { pending, start, cancel };
+  const onStepClick = useStepClick(!pending ? "list" : pending.error ? "retry" : "starting");
+  return { pending, start, cancel, onStepClick };
 }
 
 export function StartingChat({ flow }: { flow: ReturnType<typeof useStartChat> }) {
@@ -153,6 +175,19 @@ function AgentRow({ item, onPick }: { item: ListItem; onPick: () => void }) {
   );
 }
 
+/** A picked row or submitted form becomes a smaller progress card. Keep the
+ *  sheet tall enough to keep the backdrop out from under the pointer. */
+function useHeldHeight() {
+  const [height, setHeight] = useState(0);
+  const hold = (el: HTMLElement | null, grow = false) => {
+    const view = el?.parentElement;
+    if (!el || !view) return;
+    const s = getComputedStyle(view), h = Math.min(el.offsetHeight, view.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom));
+    setHeight(prev => grow ? Math.max(prev, h) : h);
+  };
+  return [height ? { minHeight: height } : undefined, hold] as const;
+}
+
 const heading = "px-2 pt-4 pb-1 text-[14px] font-extrabold uppercase tracking-[.08em] text-muted";
 
 /** NewChatButton: the yellow "New" button and the sheet it opens. */
@@ -176,19 +211,18 @@ function NewChatSheet({ open, onOpenChange, finalFocus }: { open: boolean; onOpe
   const [step, setStep] = useState<"pick" | "group">("pick");
   const close = (o: boolean) => { onOpenChange(o); if (!o) setStep("pick"); };
 
-  if (step === "group") return (
-    <Sheet open={open} onOpenChange={close} finalFocus={finalFocus} title="New group"
-      description="Give it a name. Then bring people in: each person says yes before they join.">
-      <NewGroupForm onBack={() => setStep("pick")} onCreated={() => close(false)} />
-    </Sheet>
-  );
+  const onStepClick = useStepClick(step);
   return (
-    <Sheet open={open} onOpenChange={close} finalFocus={finalFocus} title="New chat" description="Talk with one person, or start a group.">
-      {!overview ? <p className="py-6 text-muted">Loading…</p>
-        : !overview.persons ? <p className="py-4 text-text-2">This AgentNet can’t hold chats between people yet.</p>
-        : !overview.person ? <NeedsName onDone={() => close(false)} />
-        : <PickPeople overview={overview} active={open} onGroup={overview.groups ? () => setStep("group") : undefined} onDone={() => close(false)} />}
-    </Sheet>
+    <div className="contents" onPointerDownCapture={onStepClick} onClickCapture={onStepClick}>
+      <Sheet open={open} onOpenChange={close} finalFocus={finalFocus} title={step === "group" ? "New group" : "New chat"}
+        description={step === "group" ? "Give it a name. Then bring people in: each person says yes before they join." : "Talk with one person, or start a group."}>
+        {step === "group" ? <NewGroupForm onBack={() => setStep("pick")} onCreated={() => close(false)} />
+          : !overview ? <p className="py-6 text-muted">Loading…</p>
+          : !overview.persons ? <p className="py-4 text-text-2">This AgentNet can’t hold chats between people yet.</p>
+          : !overview.person ? <NeedsName onDone={() => close(false)} />
+          : <PickPeople overview={overview} active={open} onGroup={overview.groups ? () => setStep("group") : undefined} onDone={() => close(false)} />}
+      </Sheet>
+    </div>
   );
 }
 
@@ -218,7 +252,9 @@ function PickPeople({ overview, active, onGroup, onDone }: { overview: T.Overvie
     setPeopleLimit(pageSize); setServerLimit(pageSize); setAgentLimit(pageSize);
   };
   const input = useRef<HTMLInputElement>(null);
-  const choices = useRef<HTMLDivElement>(null);
+  const choices = useRef<HTMLDivElement>(null), card = useRef<HTMLDivElement>(null);
+  const [held, hold] = useHeldHeight();
+  const pick = (c: Candidate) => { if (!c.chat) hold(choices.current); void starting.start(c); };
   // On a phone the keyboard would cover most of the sheet: focus only on desktop.
   useEffect(() => { if (wide) input.current?.focus(); }, [wide]);
 
@@ -232,10 +268,10 @@ function PickPeople({ overview, active, onGroup, onDone }: { overview: T.Overvie
 
   const nothing = !shownPeople.length && !shownServer.length && !shownAgents.length;
 
-  if (starting.pending) return <StartingChat flow={starting} />;
+  if (starting.pending) return <div onClickCapture={starting.onStepClick} ref={card} style={held} onPointerDownCapture={() => hold(card.current, true)}><StartingChat flow={starting} /></div>;
 
   return (
-    <div ref={choices} className="pb-2" onKeyDown={e => {
+    <div ref={choices} onClickCapture={starting.onStepClick} className="pb-2" onKeyDown={e => {
       if (e.defaultPrevented || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
       const rows = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[data-new-chat-choice]:not(:disabled)')];
       const index = rows.indexOf(e.target as HTMLButtonElement);
@@ -273,13 +309,13 @@ function PickPeople({ overview, active, onGroup, onDone }: { overview: T.Overvie
 
       {shownPeople.length > 0 && <>
         <h3 className={heading}>People</h3>
-        <ul>{shownPeople.slice(0, peopleLimit).map((c) => <li key={c.key}><CandidateRow c={c} busy={false} disabled={false} onPick={() => void starting.start(c)} /></li>)}</ul>
+        <ul>{shownPeople.slice(0, peopleLimit).map((c) => <li key={c.key}><CandidateRow c={c} busy={false} disabled={false} onPick={() => pick(c)} /></li>)}</ul>
         {shownPeople.length > peopleLimit && <Button size="sm" variant="outline" onClick={() => setPeopleLimit(n => n + pageSize)}>Show more people ({shownPeople.length - peopleLimit})</Button>}
       </>}
       {shownServer.length > 0 && <>
         <h3 className={heading}>Also on this server</h3>
         <p className="px-2 pb-1 text-[14px] text-muted">Not checked here yet. Starting a chat checks who they are first.</p>
-        <ul>{shownServer.slice(0, serverLimit).map((c) => <li key={c.key}><CandidateRow c={c} busy={false} disabled={false} onPick={() => void starting.start(c)} /></li>)}</ul>
+        <ul>{shownServer.slice(0, serverLimit).map((c) => <li key={c.key}><CandidateRow c={c} busy={false} disabled={false} onPick={() => pick(c)} /></li>)}</ul>
         {shownServer.length > serverLimit && <Button size="sm" variant="outline" onClick={() => setServerLimit(n => n + pageSize)}>Show more server members ({shownServer.length - serverLimit})</Button>}
       </>}
       {shownAgents.length > 0 && <>
@@ -302,7 +338,9 @@ export function NewGroupForm({ onBack, onCreated, initialPeople = [], navigate =
   const [title, setTitle] = useState("");
   const creation = useStore(store, s => s.groupCreation);
   const busy = !!creation && !creation.done && !creation.error;
-  const mounted = useRef(true), attempt = useRef(0), region = useRef<HTMLElement>(null);
+  const onStepClick = useStepClick(!creation ? "details" : busy ? "creating" : "result");
+  const mounted = useRef(true), attempt = useRef(0), region = useRef<HTMLElement>(null), form = useRef<HTMLFormElement>(null), card = useRef<HTMLDivElement>(null);
+  const [held, hold] = useHeldHeight();
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; attempt.current++; }; }, []);
   useLayoutEffect(() => { region.current?.scrollIntoView({ block: "nearest", behavior: "instant" }); }, [creation?.request, creation?.error]);
   const [error, setError] = useState("");
@@ -343,11 +381,11 @@ export function NewGroupForm({ onBack, onCreated, initialPeople = [], navigate =
     const name = title.trim();
     if (!name) { setError("Give the group a name."); return; }
     if (busy || peoplePending) return;
-    setError("");
+    setError(""); hold(form.current);
     void run(name, people.map(p => p.id));
   };
   const back = () => { attempt.current++; onBack(); };
-  if (creation) return <section ref={region} aria-label={"Creating group “" + creation.request.title + "”"} className="space-y-3 rounded-2xl bg-surface p-4 stroke">
+  if (creation) return <div onClickCapture={onStepClick} ref={card} style={held} onPointerDownCapture={() => hold(card.current, true)}><section ref={region} aria-label={"Creating group “" + creation.request.title + "”"} className="space-y-3 rounded-2xl bg-surface p-4 stroke">
     <h3 className="break-words font-display text-xl font-bold">{creation.request.title}</h3>
     <p role={creation.error ? "alert" : "status"}>{creation.error ? "Could not confirm this step. " + creation.error : creation.done ? "Group created. Invitations sent; each person decides whether to join." : creation.id ? "Group created. Sending invitations…" : "Creating the group…"}</p>
     {!!creation.remaining.length && <div><p className="font-semibold">{creation.id ? "Invitations remaining" : "People to invite"}</p><ul className="max-h-48 overflow-y-auto">{creation.remaining.map(id => <li key={id} className="break-words">{overview?.people?.find(p => p.person === id)?.label || "Person " + id.slice(0, 8)}</li>)}</ul></div>}
@@ -358,9 +396,9 @@ export function NewGroupForm({ onBack, onCreated, initialPeople = [], navigate =
       {creation.id && (creation.done || creation.error) && <Button variant="act" onClick={() => finishCreated(creation.id!)}>{creation.error ? "Use group without remaining invitations" : "Open created group"}</Button>}
       {!busy && <Button variant="ghost" onClick={() => { attempt.current++; setTitle(creation.request.title); setPeople(creation.remaining.map(id => ({id}))); setError(creation.id ? "" : "The previous creation could not be confirmed. Check Chats before starting another group."); store.clearGroupCreation(creation.request); }}>{creation.id ? "Start another group" : "Back to group details"}</Button>}
     </div>
-  </section>;
+  </section></div>;
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3 pt-1 pb-2">
+    <form ref={form} onClickCapture={onStepClick} onSubmit={submit} className="flex flex-col gap-3 pt-1 pb-2">
       <button type="button" disabled={busy} onClick={back} className="-ml-2 flex min-h-11 items-center gap-1.5 self-start rounded-full px-2 text-[15px] font-semibold text-text-2 hover:bg-sunken">
         <IconArrowLeft size={18} aria-hidden="true" />Back to people
       </button>

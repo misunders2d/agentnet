@@ -75,6 +75,28 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
   }
   await page.close();
  }
- console.log(JSON.stringify({ok:true,reports,scope:'actual NewGroupForm, held creation and invites, Back/Close/reopen with retained remaining people, duplicate input, explicit retries, guarded callbacks/navigation, owner/stop boundaries; synthetic native transport'}));
+ // Repeated input on Create group: the creating card keeps the form's height, so the second click or tap
+ // lands on blank space, not Back (phone) or the backdrop (desktop) that leaves the creation view.
+ for(const [width,touch] of [[1440,false],[390,true]]){
+  const context=await browser.newContext({viewport:{width,height:844},hasTouch:touch,isMobile:touch}),page=await context.newPage();
+  const twice=async button=>{
+   await button.scrollIntoViewIfNeeded();const b=await button.boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2;
+   if(touch){await page.touchscreen.tap(x,y);await page.waitForTimeout(120);await page.touchscreen.tap(x,y)}else await page.mouse.dblclick(x,y);await page.waitForTimeout(150);
+  };
+  for(const which of ['Back to group details','Start another group']){
+   await setup(page,false);
+   await twice(page.getByRole('button',{name:'Create group',exact:true}));
+   assert.equal(await region(page).count(),1,'repeated Create group keeps the creating card '+width);assert.equal(await page.evaluate(()=>fixture.creates.length),1);
+   await page.evaluate(fail=>fixture.finishCreate(0,fail),which==='Back to group details');
+   if(which==='Start another group'){await page.waitForFunction(()=>fixture.invites.length===1);await page.evaluate(()=>fixture.finishInvite(0,true))}
+   await region(page).getByRole('alert').waitFor();
+   await twice(region(page).getByRole('button',{name:which,exact:true}));
+   await page.getByRole('textbox',{name:'Group name',exact:true}).waitFor();
+   assert.deepEqual(await page.getByRole('checkbox').evaluateAll(els=>els.map(el=>el.checked)),[true,true],which+' must preserve both recipients '+width);
+   assert.equal(await page.evaluate(()=>fixture.creates.length),1);
+  }
+  reports.push({width,touch,repeatedInput:'kept'});await context.close();
+ }
+ console.log(JSON.stringify({ok:true,reports,scope:'actual NewGroupForm, repeated Create group at one point, held creation and invites, Back/Close/reopen with retained remaining people, duplicate input, explicit retries, guarded callbacks/navigation, owner/stop boundaries; synthetic native transport'}));
  }finally{await browser?.close();await new Promise(r=>server.close(r));fs.rmSync(work,{recursive:true,force:true})}
 })().catch(e=>{console.error(e.stack);process.exitCode=1});
