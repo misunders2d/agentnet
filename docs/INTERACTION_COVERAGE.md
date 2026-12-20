@@ -1,5 +1,23 @@
 # Next-release interaction coverage and responsiveness
 
+## Chats, group creation and invitations, December 20, 2026
+
+The named navigation fixture for app #140 adds one group alongside the
+existing DM and checks which rows remain after each layout, section
+and filter change. It also checks phone search cancellation and the
+People lists destination. Following the existing Telegram Web A
+`f67a408` local choice and reconciliation flow, a refused group creation
+shows its review immediately, retains the name and member, retries only
+on request and sends no invitations. Join and No thanks replace only
+the selected invitation with the pending choice before the reply.
+
+At 1440, 390, 360 and 320 px with normal and 10× history, Chromium
+qualified 536 of 536 navigation actions, including delayed writes.
+The 300 added actions showed local feedback in 1.1–29.5 ms. With writes
+held for 1,100 ms, the latest result appeared at 1,489.1 ms. Across the
+combined named runs, 286 of 1,245 Comic definitions now have a timed
+result. These tests use real input and a synthetic host.
+
 ## Formatting and emoji, December 20, 2026
 
 The named Composer check exercises the existing Telegram Web A
@@ -27,6 +45,10 @@ fullscreen Back and resume. In the separate Windows Firefox 10× browser
 run with held writes the first emoji click took 1,232 ms at 1440 px,
 including 1,215 ms to dispatch. The three smaller widths took 49–53 ms.
 Profiling runs did not reproduce that delay. Its cause remains open.
+In run 50673906267 Windows passed the 10× Composer suite in WebView2
+and the three browser engines. Firefox took 29–49 ms to open the picker
+with and without delayed writes. Android passed the 45 Composer actions
+but failed the separate fullscreen system bar check after Back.
 
 With the relay held and 20,000 mixed sent and received messages saved in
 IndexedDB, Chromium at 390 px showed the list in 847, 810, 879 and 882 ms

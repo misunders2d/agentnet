@@ -35,6 +35,10 @@ try {
  const historyCount=400*(extended?1:historyScale),boundary=historyCount-25;
  const writeDelay=Number(query.get('writeDelay')||0);assert(Number.isInteger(writeDelay)&&writeDelay>=0&&writeDelay<=2500,'Invalid bounded write delay');reports.writeDelayMs=writeDelay;
  const chatLoadDelay=Number(query.get('chatLoadDelay')||15);assert(Number.isInteger(chatLoadDelay)&&chatLoadDelay>=15&&chatLoadDelay<=1500,'Invalid bounded chat load delay');reports.chatLoadDelayMs=chatLoadDelay;
+ if(suite==='navigation'&&query.get('named')==='1'){
+  overview.groups=true;
+  overview.dms.push({...overview.dms[0],peer:{label:'',devices:[]},unread:0,id:'b'.repeat(64),kind:'group',title:'Navigation project',created:'2026-01-01T00:00:00Z',role:'member',count:1,last:'Project notes'});
+ }
  const peopleCount=Number(query.get('people')||1000);assert(Number.isInteger(peopleCount)&&peopleCount>=1&&peopleCount<=1000,'Invalid bounded fixture roster');
  const peers=Array.from({length:peopleCount},(_,i)=>({person:'fixture-person-'+i,label:'Person '+i,address:'fixture-'+i+'/laptop',state:'pinned',devices:[{address:'fixture-'+i+'/laptop',name:'Laptop',human:true}]}));
  overview.people=[...overview.people,...peers];overview.directory={status:'listed',members:peers.map(p=>({address:p.address,presence:'connected',joined:1}))};
@@ -234,6 +238,13 @@ try {
     // A whole device chat: every topic of that one row (peer and concrete agent), none of another row's.
     if(body.chat){assert(p1==='direct'&&body.peer===peer.address&&directTopics.some(t=>t.id===body.thread&&t.agent_id===binding.agent_id),'whole chat delete names its exact row');directMessages=directMessages.filter(m=>directTopics.find(t=>t.id===m.placement)?.agent_id!==binding.agent_id);updateDirect();overview.topics=overview.topics.filter(s=>s.total);seq++;emit();return{note:''};}
     overview.dms=overview.dms.filter(d=>d.id!==body.conv);seq++;emit();return{note:''};}
+   if(path==='/api/groups/decide'&&suite==='navigation'){
+    const i=body.accept?0:1;assert(body.id===String(i+7).repeat(32)&&overview.group_invitations.some(g=>g.id===body.id),'exact invitation decision');
+    await pause(100);overview.group_invitations=overview.group_invitations.filter(g=>g.id!==body.id);emit();return{recorded:true};
+   }
+   if(path==='/api/groups/new'&&suite==='navigation'){
+    assert(body.title==='Design team','create exact named group');await pause(100);throw Error('Fixture group creation refused');
+   }
    if(path==='/api/refresh')return {};
    if(path.startsWith('/api/agents')){counts.catalogs++;return{host:overview.me.address,local:true,agents:[],sessions:[]};}
    if(path==='/api/responder')return{manual:true,harness:'',dir:'',available:[],setup:{tools:[]}};
@@ -1522,9 +1533,32 @@ try {
  }
  if(suite==='navigation'){
  await nav('Chats',()=>[...root.querySelectorAll('[data-part="list"]')].some(onScreen)&&!root.querySelector('section[aria-label="Outbox"]'));
+ if(named){
+  const list=()=>[...root.querySelectorAll('[data-part="list"]')].find(onScreen);
+  const has=name=>[...list().querySelectorAll('[data-part="chat-row"]')].some(row=>shown(row)&&row.textContent.includes(name));
+  const group=name=>list().querySelector('[role="group"][aria-label="'+name+'"]');
+  const change=async(name,choice,expected,detail)=>{
+   const option=()=>[...group(name).querySelectorAll('button')].find(b=>label(b)===choice);
+   assert(option()?.getAttribute('aria-pressed')==='false',choice+' available and not selected');
+   await measure('chats.'+choice.toLowerCase(),()=>option().click(),()=>option()?.getAttribute('aria-pressed')==='true'&&expected(),detail);
+  };
+  const section=()=>list().querySelector('[aria-controls="chat-section-group"]');
+  const mixed=()=>has('Vitalii')&&has('Navigation project');
+  if(group('Chat list layout')){
+   for(const expand of [false,true]){
+    await measure('chats.'+(expand?'expand':'collapse')+'-groups',()=>section().click(),()=>section()?.getAttribute('aria-expanded')===String(expand)&&has('Navigation project')===expand&&has('Vitalii'),'toggle only the Groups section');
+   }
+   await change('Chat list layout','Recent',()=>!section()&&mixed(),'single list retains both chats');
+  }
+  await change('Show','People',()=>has('Vitalii')&&!has('Navigation project'),'People hides the group');
+  await change('Show','Groups',()=>has('Navigation project')&&!has('Vitalii'),'Groups hides the DM');
+  await change('Show','All',mixed,'All restores the DM and group');
+  if(group('Chat list layout'))await change('Chat list layout','Grouped',()=>section()?.getAttribute('aria-expanded')==='true'&&mixed(),'both chats return to their sections');
+ }
  const chatSearch=()=>[...scope().querySelectorAll('[data-part="list"] input[type="search"]')].find(onScreen);
  const searchButton=button('Search chats');if(searchButton)await measure('search.open',()=>searchButton.click(),()=>!!chatSearch(),'chat search field visible in the active list');
  const search=chatSearch();if(search){await measureText('search.no-results',search,'No such synthetic person',()=>visibleText('Nothing matches'),'visible empty search result');await measure('search.clear',()=>button('Clear search').click(),()=>search.value===''&&buttons().some(b=>label(b).includes('Vitalii')),'search cleared and original chat row visible');}
+ if(named&&searchButton)await measure('search.cancel',()=>button('Cancel').click(),()=>!chatSearch()&&onScreen(button('Search chats')),'phone returns to chats with search closed');
  const fresh=button('New')||button('New chat');assert(fresh,'New chat control missing');
  if((trustedFile==='NewChat.tsx'||query.get('runtimeWide')==='1')&&(trustedID.includes('#NewChatButton/')||query.get('runtimeWide')==='1')&&await trustedCheckpoint('new-chat-trigger','navigation/chat-list/new-chat-trigger-visible'))return {ok:true,...reports};
  await measure('new-chat.open',()=>fresh.click(),()=>onScreen(scope().querySelector('[role="dialog"]')),'new chat dialog visible on screen');
@@ -1535,7 +1569,45 @@ try {
  const wanted=peers.at(-1).label;
  await measureText('new-chat.search-last-person',q,wanted,()=>q.value===wanted&&personRows().some(el=>el.textContent.includes(wanted)&&(!named||onScreen(el)))&&personRows().length===1,'last roster person found beyond first page, unrelated rows removed');
  await measure('new-chat.clear-resets-page',()=>{[...dialog().querySelectorAll('button')].find(b=>label(b)==='Clear search').click();},()=>q.value===''&&personRows().length>1,'query cleared and initial directory page restored');assert(personRows().length<=40,'clearing directory search did not reset page bound');
+ if(named){
+  const find=name=>[...dialog().querySelectorAll('button')].find(b=>label(b).startsWith(name));
+  const groupName=()=>dialog().querySelector('form input:not([type])'),create=()=>find('Create group');
+  await measure('new-chat.group',()=>find('New group').click(),()=>onScreen(groupName())&&create()?.disabled,'name field visible, creation blocked without a name');
+  await measureText('new-chat.group-name',groupName(),'Design team',()=>groupName().value==='Design team'&&create()?.disabled===false,'name shown and Create group enabled');
+  const choice=()=>[...dialog().querySelectorAll('fieldset label')].find(l=>l.textContent.trim()==='Person 0')?.querySelector('input');
+  const remove=()=>find('Remove Person 0');
+  await measure('new-chat.group-select',()=>choice().click(),()=>choice()?.checked&&onScreen(remove()),'selected person added above the roster');
+  await measure('new-chat.group-remove',()=>remove().click(),()=>!remove()&&choice()?.checked===false,'removal clears only the selected chip and its exact checkbox');
+  await measure('new-chat.group-reselect',()=>choice().click(),()=>choice()?.checked&&onScreen(remove()),'person restored before creation');
+  const createCount=()=>reports.apiCalls.filter(c=>c.path==='/api/groups/new').length;
+  const pending=brief(()=>[...dialog().querySelectorAll('[role="status"]')].some(el=>el.textContent==='Creating the group…'&&onScreen(el)));
+  const refused=()=>[...dialog().querySelectorAll('[role="alert"]')].some(el=>el.textContent.includes('Fixture group creation refused')&&onScreen(el))&&!!find('Try creating this group again');
+  await measure('new-chat.group-create',()=>create().click(),pending,'creation review replaces form until refusal',refused);
+  assert(createCount()===1,'only one create on first attempt');
+  await measure('new-chat.group-retry',()=>find('Try creating this group again').click(),pending,'retry clears the error until the new refusal arrives',refused);
+  assert(createCount()===2&&!reports.apiCalls.some(c=>c.path==='/api/groups/invite'),'only one retry and no invitations');
+  await measure('new-chat.group-details',()=>find('Back to group details').click(),()=>groupName()?.value==='Design team'&&create()?.disabled===false&&choice()?.checked&&onScreen(remove())&&onScreen(groupName()),'name and selected person restored for correction');
+  await measure('new-chat.group-back',()=>find('Back to people').click(),()=>!groupName()&&onScreen(find('New group'))&&personRows().length>1,'people restored without creating a group');
+ }
  const close=button('Close');assert(close,'New chat close control missing');const closing=dialog();await measure('new-chat.close',()=>close.click(),()=>closing.hasAttribute('data-ending-style')||!closing.isConnected,'closing transition begins visibly',()=>!dialog());
+ if(named){
+  const invitations=[0,1].map(i=>({id:String(i+7).repeat(32),conv:String(i+7).repeat(64),direction:'in',status:'pending',title:'Project '+i,inviter:peers[0].address,target:overview.person.person,history:[]}));
+  overview.group_invitations=invitations;emit();
+  const card=i=>[...root.querySelectorAll('article')].find(el=>shown(el)&&el.querySelector('h3')?.textContent===invitations[i].title);
+  await until(()=>card(0)&&button('1 more invitation'),'Chats shows the first invitation and the remaining count');
+  assert(!card(1),'second invitation starts collapsed');
+  await measure('chats.more-invitations',()=>button('1 more invitation').click(),()=>card(0)&&onScreen(card(1))&&!button('1 more invitation'),'second invitation revealed without losing the first');
+  for(const [i,decision] of ['Join','No thanks'].entries()){
+   const decisionRow=()=>[...root.querySelectorAll('section[aria-label="Pending group decisions"] [role="status"]')].find(el=>el.textContent.includes((i?'You declined':'You chose to join')+' “'+invitations[i].title+'”'));
+   const saved=()=>!overview.group_invitations.includes(invitations[i]);
+   await measure(i?'chats.decline':'chats.join',()=>[...card(i).querySelectorAll('button')].find(b=>label(b)===decision).click(),
+    brief(()=>!card(i)&&onScreen(decisionRow())&&!saved()),'exact invitation replaced by pending choice',
+    ()=>saved()&&!card(i)&&!decisionRow()&&(i?!card(0):!!card(1)));
+  }
+  assert(reports.apiCalls.filter(c=>c.path==='/api/groups/decide').length===2,'one decision per invitation');
+  await measure('new-chat.reopen',()=>(button('New')||button('New chat')).click(),()=>onScreen(dialog()),'New chat opens again');
+  await measure('new-chat.people-lists',()=>[...dialog().querySelectorAll('button')].find(b=>label(b)==='People lists').click(),()=>visibleText('People & agent lists')&&!dialog(),'people lists screen replaces the sheet');
+ }
 
  }
  if(extended){
