@@ -156,6 +156,20 @@ func captureReminders(tx *sql.Tx, owner, fp string) (bool, error) {
 	}
 	return reconciled || changed || projected, nil
 }
+
+// Probe both indexes for a logical ID before applying the exact owner and
+// legacy-ID checks. A missing local message is retried on every change.
+// Arguments are logical ID, conversation, author and own fingerprint.
+const reminderOriginalSQL = `SELECT id FROM (
+  SELECT id FROM inbox
+    WHERE (lid=?1 OR id=?1) AND coalesce(nullif(lid,''),id)=?1
+      AND coalesce(conv,'')=?2 AND coalesce(verified_by,claimed_fp,'')=?3 AND local=0
+  UNION ALL
+  SELECT id FROM outbox
+    WHERE (lid=?1 OR id=?1) AND coalesce(nullif(lid,''),id)=?1
+      AND coalesce(conv,'')=?2 AND ?3=?4 AND coalesce(sub,'')=''
+) ORDER BY id LIMIT 1`
+
 func projectReminders(tx *sql.Tx, owner, fp string) (bool, error) {
 	rows, err := tx.Query(`SELECT conv,fingerprint,lid,due,state,revision,writer FROM reminder_marks WHERE owner=?`, owner)
 	if err != nil {
@@ -183,7 +197,7 @@ func projectReminders(tx *sql.Tx, owner, fp string) (bool, error) {
 		// Prefer an existing local reminder so a second physical copy cannot alert twice.
 		err = tx.QueryRow(`SELECT message FROM reminders WHERE coalesce(conv,'')=? AND fingerprint=? AND lid=? ORDER BY message LIMIT 1`, m.Conv, m.Fingerprint, m.LID).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
-			err = tx.QueryRow(`SELECT id FROM (SELECT id FROM inbox WHERE coalesce(conv,'')=? AND coalesce(verified_by,claimed_fp,'')=? AND coalesce(nullif(lid,''),id)=? AND local=0 UNION ALL SELECT id FROM outbox WHERE coalesce(conv,'')=? AND ?=? AND coalesce(nullif(lid,''),id)=? AND coalesce(sub,'')='') ORDER BY id LIMIT 1`, m.Conv, m.Fingerprint, m.LID, m.Conv, m.Fingerprint, fp, m.LID).Scan(&id)
+			err = tx.QueryRow(reminderOriginalSQL, m.LID, m.Conv, m.Fingerprint, fp).Scan(&id)
 		}
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
