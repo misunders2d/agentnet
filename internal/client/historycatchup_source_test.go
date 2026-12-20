@@ -2,7 +2,9 @@ package client
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 )
@@ -123,5 +125,80 @@ func TestHistoryCatchupIntentionalExclusionDoesNotStayDeferred(t *testing.T) {
 		if item.LID == sent.LID {
 			t.Fatal("retracted original copied")
 		}
+	}
+}
+
+func TestHistoryCatchupIdleGroupHold(t *testing.T) {
+	_, a, phone, packet := groupHistoryLinkedFixture(t)
+	dev := phone.Self()
+	sent, err := a.SendConv(tctx(t), packet.State.Conv, ConvOutgoing{Body: "idle hold fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drain := func() {
+		t.Helper()
+		for i := 0; i < 20; i++ {
+			more, err := a.pageByHand(tctx(t), dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !more {
+				return
+			}
+		}
+		t.Fatal("history did not settle")
+	}
+	wakes := func(label string, maxChecks int64) {
+		t.Helper()
+		const n = 5
+		before, started := a.convWork.historyChecks.Load(), time.Now()
+		for i := 0; i < n; i++ {
+			if more, err := a.pageByHand(tctx(t), dev); more || err != nil {
+				t.Fatalf("idle wake %d: more=%v err=%v", i, more, err)
+			}
+		}
+		checks := a.convWork.historyChecks.Load() - before
+		t.Logf("%s: %d wakes in %v, %d held checks", label, n, time.Since(started), checks)
+		if checks > maxChecks {
+			t.Fatalf("%s: ran %d held checks, want at most %d", label, checks, maxChecks)
+		}
+	}
+	drain()
+	wakes("settled", 0)
+	var carrier, hash, source string
+	if err := a.store.db.QueryRow("SELECT carrier,hash,source_id FROM history_copies WHERE recipient_fp=? AND lid=?", dev.Fingerprint(), sent.LID).Scan(&carrier, &hash, &source); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := a.store.db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("UPDATE outbox SET state='expired' WHERE id=?", carrier)
+	exec("UPDATE history_copies SET hash='conflicting hash' WHERE carrier=?", carrier)
+	a.restartDeferredHistory(time.Now())
+	drain()
+	key := "out/" + source
+	if a.convWork.historyHeld[dev.Fingerprint()][key] == nil {
+		t.Fatal("group source was not held")
+	}
+	// An independent writer does not advance our connection's total_changes.
+	other, err := openStore(filepath.Join(a.home, "agent.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.db.Close()
+	wakes("held", 1)
+	if _, err := other.db.Exec("UPDATE history_copies SET hash=? WHERE carrier=?", hash, carrier); err != nil {
+		t.Fatal(err)
+	}
+	drain()
+	if a.convWork.historyHeld[dev.Fingerprint()][key] != nil {
+		t.Fatal("late ledger repair did not release the hold")
+	}
+	var replacement string
+	if err := a.store.db.QueryRow("SELECT carrier FROM history_copies WHERE recipient_fp=? AND lid=?", dev.Fingerprint(), sent.LID).Scan(&replacement); err != nil || replacement == carrier {
+		t.Fatalf("late repair did not replace the expired carrier: %v", err)
 	}
 }

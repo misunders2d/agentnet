@@ -90,6 +90,10 @@ type historyLedgerConflict struct {
 	conv, author, lid string
 	ledger, source    string // the retained and the current copy hash
 	dir, id, row      string
+	// The last store version at which the watched rows were unchanged.
+	// This only suppresses a retry probe, never admission or author checks.
+	checkedVersion storeVersion
+	versionKnown   bool
 	// retry: an evidence restart (restartDeferredHistory) asks for one more
 	// try, since a copy's hash can depend on rows besides its source (under
 	// convWork.mu). repeat: that try met the very same conflict again, so it
@@ -619,9 +623,17 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 	// reaches the ref.
 	// Dependents sharing a conflicting source and ledger entry check it once.
 	checked := map[string]bool{}
+	var version storeVersion
+	var versionKnown bool
+	if len(held) != 0 && !repairSeeded {
+		version, versionKnown = a.store.idleVersion()
+	}
 	for ref, c := range held {
 		if retryHeld[ref] || repairSeeded {
 			retryHeld[ref] = true
+			continue
+		}
+		if versionKnown && c.versionKnown && c.checkedVersion == version {
 			continue
 		}
 		watch := c.watchKey()
@@ -642,6 +654,11 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			held[ref] = &retry
 			retryHeld[ref] = true
 			sweep = historyDeferredScan{}
+		} else if versionKnown {
+			unchanged := *c
+			unchanged.checkedVersion = version
+			unchanged.versionKnown = true
+			held[ref] = &unchanged
 		}
 	}
 
