@@ -1,6 +1,8 @@
 package client
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -49,25 +51,47 @@ func roomPayloadFixture(t testing.TB) (*store, GroupContext) {
 
 func BenchmarkRoomMembershipPayload(b *testing.B) {
 	s, packet := roomPayloadFixture(b)
-	tx, err := s.db.Begin()
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer tx.Rollback()
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if p, err := groupDeliveryPayloads(tx, packet); err != nil || len(p) != 5 {
-			b.Fatalf("payloads=%d err=%v", len(p), err)
+	run := func(b *testing.B, q dbq) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if p, err := groupDeliveryPayloads(q, packet); err != nil || len(p) != 5 {
+				b.Fatalf("payloads=%d err=%v", len(p), err)
+			}
 		}
 	}
+	b.Run("prepare", func(b *testing.B) { run(b, s.db) })
+	b.Run("commit", func(b *testing.B) {
+		tx, err := s.db.Begin()
+		if err != nil {
+			b.Fatal(err)
+		}
+		defer tx.Rollback()
+		run(b, tx)
+	})
+}
+
+type countedRoomSnapshots struct {
+	*storeDB
+	snapshots int
+}
+
+func (db *countedRoomSnapshots) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
+	if opts != nil && opts.ReadOnly {
+		db.snapshots++
+	}
+	return db.storeDB.BeginTx(ctx, opts)
 }
 
 func TestRoomMembershipPayloadSnapshot(t *testing.T) {
 	s, packet := roomPayloadFixture(t)
-	want, err := groupDeliveryPayloads(s.db, packet)
+	db := &countedRoomSnapshots{storeDB: s.db}
+	want, err := groupDeliveryPayloads(db, packet)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if db.snapshots != 1 {
+		t.Fatalf("one read snapshot per proof, got %d", db.snapshots)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -86,9 +110,12 @@ func TestRoomMembershipPayloadSnapshot(t *testing.T) {
 	// again by the next proof operation.
 	m := dmMembers{group: &packet}
 	q := &countedControlReads{dbq: tx, persons: map[string]int{}}
-	var index map[string]bool
+	index, err := readRoomMembershipIndex(q, packet.State.Conv)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 3; i++ {
-		if err := m.loadHostsIn(q, nil, &index); err != nil {
+		if err := m.loadHostsIn(q, nil, index); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -12,7 +12,12 @@ import (
 
 // Forward only signed membership metadata, never past message bodies or local
 // permission grants. The current-context carrier binds its exact new admission.
-func roomMembershipProof(q dbq, packet GroupContext) ([]protocol.ParticipationEvent, error) {
+func roomMembershipProof(source dbq, packet GroupContext) ([]protocol.ParticipationEvent, error) {
+	q, closeReads, err := hostEvidenceReads(source)
+	if err != nil {
+		return nil, err
+	}
+	defer closeReads()
 	members := packet.State.EffectiveMembers(packet.Withdrawals)
 	var roster []protocol.ConvMember
 	for _, p := range members {
@@ -42,11 +47,14 @@ func roomMembershipProof(q dbq, packet GroupContext) ([]protocol.ParticipationEv
 	if err != nil {
 		return nil, err
 	}
-	// Each PID reads the same counted-event index in a transaction. Plain
-	// database callers still open a fresh host-evidence snapshot per PID.
-	var index *map[string]bool
-	if _, ok := q.(*sql.Tx); ok {
-		index = new(map[string]bool)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	// Only the room-wide counted hashes are common. Reconstruct host and
+	// membership authority separately for every participation.
+	index, err := readRoomMembershipIndex(q, packet.State.Conv)
+	if err != nil {
+		return nil, err
 	}
 	var proof []protocol.ParticipationEvent
 	for _, pid := range ids {

@@ -21,13 +21,17 @@ import (
 // External hosts are separate from member persons: their keys never become
 // asker, invite, dismiss, TaskKeys or Fan authority.
 func (m *dmMembers) loadHosts(q dbq, events []protocol.ParticipationEvent) error {
-	return m.loadHostsIn(q, events, nil)
+	reads, closeReads, err := hostEvidenceReads(q)
+	if err != nil {
+		return err
+	}
+	defer closeReads()
+	return m.loadHostsIn(reads, events, nil)
 }
 
-// roomIndex may be shared only by calls using the same transaction and room.
-func (m *dmMembers) loadHostsIn(q dbq, events []protocol.ParticipationEvent, roomIndex *map[string]bool) error {
-	// Reconstruct host evidence once inside this fresh operation. No person,
-	// roster or chain result survives the call or replaces a later fence.
+// One host check or one complete room proof reads a consistent snapshot.
+// A caller's transaction stays its own, including the final write-time check.
+func hostEvidenceReads(q dbq) (*preparedReads, func(), error) {
 	source := q
 	for {
 		switch reads := source.(type) {
@@ -40,19 +44,28 @@ func (m *dmMembers) loadHostsIn(q dbq, events []protocol.ParticipationEvent, roo
 		}
 	}
 unwrapped:
+	var tx *sql.Tx
 	if db, ok := source.(interface {
 		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
 	}); ok {
-		tx, err := db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+		var err error
+		tx, err = db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
-		defer tx.Rollback()
 		q = tx
 	}
 	reads := prepareReads(q)
-	defer reads.close()
-	q = reads
+	return reads, func() {
+		reads.close()
+		if tx != nil {
+			tx.Rollback()
+		}
+	}, nil
+}
+
+// roomIndex may be shared only by calls using the same transaction and room.
+func (m *dmMembers) loadHostsIn(q dbq, events []protocol.ParticipationEvent, roomIndex map[string]bool) error {
 	type hostEvidence struct {
 		person personRow
 		chain  map[string]bool
@@ -99,18 +112,14 @@ unwrapped:
 	m.roomEvents = nil
 	m.roomAuthors = map[string]personRow{}
 	if m.group != nil {
-		if roomIndex != nil && *roomIndex != nil {
-			m.roomEvents = *roomIndex
-		} else {
-			index, err := readRoomMembershipIndex(q, m.group.State.Conv)
+		if roomIndex == nil {
+			var err error
+			roomIndex, err = readRoomMembershipIndex(q, m.group.State.Conv)
 			if err != nil {
 				return err
 			}
-			m.roomEvents = index
-			if roomIndex != nil {
-				*roomIndex = index
-			}
 		}
+		m.roomEvents = roomIndex
 		for _, ev := range events {
 			if !m.roomEvents[ev.Hash()] {
 				continue
