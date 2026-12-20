@@ -13,7 +13,7 @@ const {chromium} = require(process.env.AGENTNET_PLAYWRIGHT);
     p.on('pageerror', e=>errors.push(String(e)));
     await p.goto(process.argv[2]);
     await p.goto(new URL(process.argv[2]).origin+'/?skin=comic');
-    await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:/^Review/}).click();
+    await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:/^Requests/}).click();
     const card = id => p.locator('[data-card$="'+id+'"]');
     // Stale: listed apart as no result, never a decision.
     const stale = card(':stale-request');

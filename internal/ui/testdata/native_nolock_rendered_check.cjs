@@ -361,7 +361,7 @@ let current = null; // the page under check, for a failure screenshot
         const back = first.getByRole('button', {name: 'Back to chats', exact: true}).last();
         await back.waitFor(); results.item4_back = {names: await first.getByRole('button').allInnerTexts().catch(() => null)}; await back.click(); }
       const nav = first.getByRole('navigation', {name: 'Main', exact: true});
-      await nav.getByRole('button', {name: 'Outbox', exact: true}).click();
+      {const ob=page.getByRole('button',{name:/^Outbox\b/});if(!await ob.isVisible())await nav.getByRole('button',{name:/^Chats/}).click();await ob.click();}
       const editing = first.getByRole('article').filter({hasText: 'scheduled words'});
       await editing.getByRole('button', {name: 'Edit schedule', exact: true}).click();
       await first.getByRole('textbox', {name: 'Scheduled message text', exact: true}).fill('edited in read-only');

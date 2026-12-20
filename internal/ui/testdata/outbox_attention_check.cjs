@@ -23,7 +23,7 @@ const modelFile = path.join(sourceRoot, 'outbox-attention.ts');
 const model = fs.existsSync(modelFile) ? load('outbox-attention.ts') : {};
 const { Outbox } = load('features/Outbox.tsx', {
   ...model, useApp: () => store, useStore: (_store, select) => select(state),
-  useState: value => [value, () => {}], Button: 'Button', ScheduleDialogs: 'ScheduleDialogs', DraftsView: 'DraftsView', Reminders: 'Reminders',
+  useState: value => [value, () => {}], Button: 'Button', IconChevronLeft: 'IconChevronLeft', ScheduleDialogs: 'ScheduleDialogs', DraftsView: 'DraftsView', Reminders: 'Reminders',
 });
 const reminder = overdue => ({ message: 'reminder', due: '2030-01-01T00:00:00Z', overdue });
 function render(count, { section = 'scheduled', remind = true, future = 0 } = {}) {
@@ -62,6 +62,8 @@ for (const overview of [null, undefined, {}, { remind: false, reminders: [remind
   assert.deepEqual(JSON.parse(JSON.stringify(model.outboxAttention(overview))), { scheduled: 0, drafts: 0, reminders: 0, total: 0 });
 }
 assert.deepEqual(JSON.parse(JSON.stringify(model.outboxAttention({ remind: true, reminders: [reminder(true), reminder(false), reminder(true)] }))), { scheduled: 0, drafts: 0, reminders: 2, total: 2 });
-const app = fs.readFileSync(path.join(sourceRoot, 'App.tsx'), 'utf8');
-assert.equal((app.match(/outboxAttention\(overview\)\.total/g) || []).length, 2, 'phone and desktop navigation both use the shared source');
-console.log('PASS actual Outbox attention: shared rail/mobile source; zero/one/many and future/unsupported cases; empty selected pane; exact section callback; accessible labels/current section; no draft unread');
+// Outbox opens from the Chats header on phone and desktop alike (owner, 2026-12-20): one button, the shared source.
+const list = fs.readFileSync(path.join(sourceRoot, 'features/ChatList.tsx'), 'utf8');
+assert.equal((list.match(/outboxAttention\(overview\)\.total/g) || []).length, 1, 'the Chats header Outbox button uses the shared source');
+assert.equal((list.match(/<OutboxButton overview=\{overview\} \/>/g) || []).length, 2, 'phone and desktop Chats headers both show it');
+console.log('PASS actual Outbox attention: shared Chats-header source; zero/one/many and future/unsupported cases; empty selected pane; exact section callback; accessible labels/current section; no draft unread');

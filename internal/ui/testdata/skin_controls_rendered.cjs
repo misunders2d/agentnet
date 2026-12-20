@@ -77,7 +77,7 @@ const server=http.createServer((req,res)=>{
    await composer.getByRole('button',{name:'Cancel reply',exact:true}).waitFor();await field.fill('Chosen quoted send');await composer.getByRole('button',{name:/^Send/}).click();await page.waitForFunction(()=>posts.length===2);
    assert.deepEqual(await page.evaluate(()=>({quote:posts[1].body.quote,reply:posts[1].body.reply_to})),{quote:'1'.repeat(32),reply:'1'.repeat(32)},'explicit Reply preserves one quote and exact correlation');
    if(width<1024)await app.getByRole('button',{name:'Back to chats',exact:true}).click();
-   await app.getByRole('button',{name:width>=1024?'Settings':'You',exact:true}).click();await app.getByRole('button',{name:/^Appearance/}).click();
+   await app.getByRole('button',{name:'Settings',exact:true}).click();await app.getByRole('button',{name:/^Appearance/}).click();
   }else{
    if(skin==='holonet'){assert.equal(await app.locator('.crew-console').isVisible(),false,'crew sidebar starts collapsed');await app.locator('#crew-toggle').click();await app.locator('#crew-drawer').waitFor();await snap('crew-open');await app.locator('#crew-close').click();assert.equal(await app.locator('.crew-console').isVisible(),false);}
    const all=app.locator('#topics-bar button').filter({hasText:/^All/}).first();if(await all.count()){await all.click();await app.getByRole('dialog',{name:'All topics',exact:true}).waitFor();await app.getByRole('button',{name:'Close',exact:true}).click();}

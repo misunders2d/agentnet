@@ -35,11 +35,11 @@ const assert=require('node:assert/strict'),path=require('node:path');
   const acts=await (await context.request.get(origin+'/p7/actions')).json();assert.equal(acts.at(-1).id,process.env.P7_PERSON,skin+width+': exact person ID');
   if(skin==='comic'){
    if(width<700)await page.getByRole('button',{name:/Back to chats/}).click();
-   await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:width<700?'You':'Settings',exact:true}).click();
+   await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:'Settings',exact:true}).click();
    await page.getByRole('button',{name:/^Permissions/}).click();
    const off=page.getByRole('button',{name:'Turn off automatic answers for Sergey',exact:true});await off.waitFor();
    await page.getByRole('button',{name:'Turn off tasks without asking for Sergey',exact:true}).waitFor();
-   assert(await page.getByText('All current and future verified devices',{exact:true}).count()>=2,'canonical person grants shown');
+   assert(await page.getByText('All their devices',{exact:true}).count()>=2,'canonical person grants shown');
    if(process.env.AGENTNET_SCREENSHOTS)await page.screenshot({path:path.join(process.env.AGENTNET_SCREENSHOTS,'p7-permissions-'+width+'.png')});
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'permissions horizontal overflow');
    await page.getByRole('button',{name:'In a terminal',exact:true}).click();

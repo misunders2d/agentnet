@@ -412,8 +412,8 @@ function OutboxButton({ overview }: { overview: T.Overview | null }) {
   const store = useApp();
   const due = outboxAttention(overview).total;
   return (
-    <IconButton label={"Scheduled, drafts and reminders" + (due ? ", " + due + " " + (due === 1 ? "reminder" : "reminders") + " due" : "")}
-      title="Scheduled, drafts and reminders" badge={due || undefined} data-part="outbox-open" onClick={() => store.showTab("outbox")} className="bg-surface stroke">
+    <IconButton label={"Outbox" + (due ? ", " + due + " " + (due === 1 ? "reminder" : "reminders") + " due" : "")}
+      title="Outbox: scheduled messages, drafts and reminders" badge={due || undefined} data-part="outbox-open" onClick={() => store.showTab("outbox")} className="bg-surface stroke">
       <IconClock size={20} stroke={2.2} />
     </IconButton>
   );

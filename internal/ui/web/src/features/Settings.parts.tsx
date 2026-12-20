@@ -61,6 +61,9 @@ export function Toggle({ checked, onChange, disabled, label }: { checked: boolea
 
 export { Details, Fact } from "../ui/Details";
 
+/** hereWord names the device this page runs on in plain words: a phone app is never "this browser". */
+export const hereWord = (platform: Host["platform"]) => platform === "android" ? "this phone" : platform === "daemon" ? "this computer" : "this browser";
+
 /** copyText puts text on the clipboard; false when the browser refuses.
  *  Android's WebView needs the host's native clipboard action. */
 export async function copyText(text: string, android?: Host["android"]): Promise<boolean> {

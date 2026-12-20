@@ -34,7 +34,7 @@ export const IconButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTM
       <button ref={ref} type={type} aria-label={label} title={label} {...rest}
         className={"relative inline-grid place-items-center size-11 rounded-full text-ink hover:bg-sunken disabled:opacity-40 " + className}>
         {children}
-        {!!badge && <span className="absolute -top-0.5 -right-0.5 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-on-danger text-[13px] font-bold tnum">{badge > 99 ? "99+" : badge}</span>}
+        {!!badge && <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-on-danger text-[13px] font-bold tnum">{badge > 99 ? "99+" : badge}</span>}
       </button>
     );
   });

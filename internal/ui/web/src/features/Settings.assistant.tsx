@@ -57,7 +57,7 @@ function Status({ view, me }: { view: T.ResponderView; me?: T.PersonView }) {
   const found = (view.harnesses || []).some((x) => x.name === h && x.found);
   let face: ReactNode, title: string, sub: string, tone: "ok" | "danger" | "surface";
   if (!view.chosen) { face = myFace; title = "Nobody answers yet"; sub = "Questions and tasks wait for you until you choose below."; tone = "surface"; }
-  else if (view.manual) { face = myFace; title = "You answer yourself"; sub = "Questions and tasks wait for you in Review."; tone = "surface"; }
+  else if (view.manual) { face = myFace; title = "You answer yourself"; sub = "Questions and tasks wait for you in Requests."; tone = "surface"; }
   else if (view.ready) { face = <AgentAvatar seed={h} size={56} mood="done" device="laptop" />; title = harnessName(h) + " answers for you"; sub = "Installed here, and its folder exists. That doesn’t check its sign-in."; tone = "ok"; }
   else { face = <AgentAvatar seed={h} size={56} mood="waiting" device="laptop" />; title = harnessName(h) + " can’t start"; sub = !found ? harnessName(h) + " isn’t installed where AgentNet can find it. Until it is, questions and tasks fail." : "Its folder doesn’t exist. Until it does, questions and tasks fail."; tone = "danger"; }
   return (
@@ -124,7 +124,7 @@ export function PermissionsSection({ titleRef }: { titleRef?: React.Ref<HTMLHead
       <PageHead title="Permissions" titleRef={titleRef} lead="Who your agents help without asking you first. Anyone else waits for your OK in Requests." />
       <div className="space-y-6">
         {isBrowser(store.host.platform, o) ? (
-          <Hint className="px-1">This browser runs nothing. Permissions belong to the computer that runs your agent.</Hint>
+          <Hint className="px-1">Permissions are set on the computer that runs your agents.</Hint>
         ) : (
           <section aria-labelledby="permissions-now">
             <h2 id="permissions-now" className="sr-only">Permissions now</h2>

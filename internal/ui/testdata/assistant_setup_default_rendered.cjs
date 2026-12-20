@@ -151,7 +151,7 @@ const server = http.createServer((req, res) => {
       assert.equal(await page.evaluate(()=>fixture.responder.agent_id),ids.pi,'default points to the exact existing Pi ID');
       assert.equal(await yours.locator('article').count(),3,'default changes never add a second identity for a harness');
       await shot('existing-default');
-      await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: width < 700 ? 'You' : 'Settings', exact: true }).click();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name:'Settings', exact: true }).click();
       await page.getByRole('button', {name: /^Coding agents/}).click();
       await page.getByRole('heading', {name:'Coding agents',exact:true}).waitFor();
       await shot('settings');

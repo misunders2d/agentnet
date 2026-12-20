@@ -74,7 +74,7 @@ async function checkReviewHistory(page,width,nav,shots){
   fixture.overview.review=[{id,peer:host,kind:'question',reason:'needs_human',why:message.detail,at:message.at}];
   fixture.reviewHistory=continuation;fixture.change();
  });
- await nav.getByRole('button',{name:/^Review/}).click();
+ await nav.getByRole('button',{name:/^Requests/}).click();
  await page.getByRole('button',{name:/\. Review it\.$/}).click();
  const conversation=page.locator('[data-part="conversation"]');
  const recovery=conversation.getByRole('region',{name:'Agent history',exact:true});await recovery.waitFor();
@@ -216,13 +216,13 @@ async function checkPanelLayout(page,width,nav,shots){
  await capture('original-draft');
  await backToLists();await nav.getByRole('button',{name:'Agents',exact:true}).click();await workspace('agents');
  await page.evaluate(()=>{fixture.overview.review=[{id:fixture.panelChat,peer:fixture.local,agent_id:fixture.localID,kind:'question',reason:'held',excerpt:'Original panel message',why:'Synthetic decision for the exact retained conversation',at:'2026-10-06T10:00:00Z',notice:false}];fixture.change();});
- await nav.getByRole('button',{name:/^Review/}).click();
- await page.getByRole('heading',{name:'Review',exact:true}).waitFor();await workspace('oks');
+ await nav.getByRole('button',{name:/^Requests/}).click();
+ await page.getByRole('heading',{name:'Requests',exact:true}).waitFor();await workspace('oks');
  const waiting=page.getByRole('list',{name:'Waiting for you',exact:true});await waiting.waitFor();
  await capture('review');
  await waiting.getByRole('button',{name:/\. Review it\.$/}).click();await originalDraft();
 
- await backToLists();await nav.getByRole('button',{name:width>=1024?'Settings':'You',exact:true}).click();
+ await backToLists();await nav.getByRole('button',{name:'Settings',exact:true}).click();
  const devices=page.getByRole('button',{name:/^Your devices/});await devices.click();
  await page.getByRole('heading',{name:'Your devices',exact:true}).waitFor();
  if(width>=1024){assert.equal(await page.locator('aside').count(),1,'Settings retains its compact index');assert.equal(await devices.getAttribute('aria-current'),'page');}
@@ -268,7 +268,11 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0
    if(process.env.AGENTNET_REVIEW_HISTORY){await checkReviewHistory(page,width,nav,shots);assert.deepEqual(errors,[]);await context.close();continue;}
    if(process.env.AGENTNET_REMOVED_PERMISSIONS){
     for(let attempt=0;attempt<2;attempt++){
-     if(attempt){await page.reload();await page.waitForFunction(()=>window.ready);await page.getByRole('navigation',{name:'Main'}).getByRole('button',{name:'Agents',exact:true}).click();}
+     if(attempt){await page.reload();await page.waitForFunction(()=>window.ready);}
+     // Permissions are changed in one place, Settings → Permissions (owner, 2026-12-20); the Agents page links there.
+     await page.getByRole('navigation',{name:'Main'}).getByRole('button',{name:'Agents',exact:true}).click();
+     await page.getByRole('button',{name:'Change who can use your agents',exact:true}).click();
+     await page.getByRole('button',{name:'More detail',exact:true}).click();
      const devices=page.getByRole('list',{name:'Your devices and current permissions'});
      await devices.getByText(/Android phone 3/i).waitFor();
      await page.getByRole('button',{name:/Turn on automatic answers for .*Bob/i}).waitFor();

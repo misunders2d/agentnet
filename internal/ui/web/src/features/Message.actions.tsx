@@ -12,7 +12,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import {
   IconArrowBackUp, IconCopy, IconQuote, IconDots, IconPencil, IconTrash, IconInfoCircle, IconMoodSmile, IconSquareCheck,
-  IconChecks, IconCheck, IconClock, IconAlertTriangle, IconChevronDown, IconAlarm, IconFlag, IconArrowsMove, IconLink,
+  IconChecks, IconCheck, IconClock, IconAlertTriangle, IconChevronDown, IconAlarm, IconFlag, IconArrowsMove, IconLink, IconMail, IconMailDown, IconRobot,
 } from "@tabler/icons-react";
 import { useApp } from "../context";
 import { discardRetainedText, useRetainedText } from "../retained-text";
@@ -112,13 +112,13 @@ function Items({ can, acts, m, render }: { can: Can; acts: Acts; m: AnyMsg; rend
     <>
       {text && render(<IconCopy size={20} />, "Copy text", acts.copy)}
       {links.map(l => render(<IconLink size={20} />, links.length === 1 ? "Copy link" : "Copy link: " + linkLabel(l.label), () => acts.copyLink!(l.href), false, l.href))}
-      {acts.unread && render(<IconClock size={20} />, "Mark unread", acts.unread)}
-      {acts.unreadFrom && render(<IconClock size={20} />, "Mark unread from here", acts.unreadFrom)}
-      {acts.assign && render(<IconSquareCheck size={20} />, "Assign to your agent…", acts.assign)}
+      {can.edit && render(<IconPencil size={20} />, "Edit", acts.edit)}
+      {acts.unread && render(<IconMail size={20} />, "Mark unread", acts.unread)}
+      {acts.unreadFrom && render(<IconMailDown size={20} />, "Mark unread from here", acts.unreadFrom)}
+      {acts.assign && render(<IconRobot size={20} />, "Assign to your agent…", acts.assign)}
       {can.select && acts.move && render(<IconArrowsMove size={20} />, "Move to topic…", acts.move)}
       {can.select && acts.select && render(<IconSquareCheck size={20} />, "Select", acts.select)}
       {can.remind && acts.remind && render(<IconAlarm size={20} />, acts.reminded ? "Change reminder…" : "Remind me…", acts.remind)}
-      {can.edit && render(<IconPencil size={20} />, "Edit", acts.edit)}
       {render(<IconInfoCircle size={20} />, acts.detailsLabel || "Details", acts.details)}
       {acts.report && render(<IconFlag size={20} />, "Report…", acts.report, true)}
       {can.del && render(<IconTrash size={20} />, "Delete…", acts.del, true)}

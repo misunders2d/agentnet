@@ -32,7 +32,7 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
     await route.fulfill({json:{id:trustThread,peer:trustPeer,key:{pinned:'22222222-22222222-22222222-22222222',pending:pendingKey},messages:[]}});
    });
    if(process.env.AGENTNET_HELD_ASSETS){const path=require('node:path'),dir=process.env.AGENTNET_HELD_ASSETS;await p.route('**/assets/skins/comic/**',async route=>{const rel=new URL(route.request().url()).pathname.split('/assets/skins/comic/')[1];if(!rel||rel.includes('..'))throw Error('Invalid fixture asset path');const file=path.join(dir,rel);if(fs.existsSync(file))return route.fulfill({path:file,contentType:rel.endsWith('.mjs')?'text/javascript':rel.endsWith('.css')?'text/css':undefined});await route.continue();});}
-   const open=async()=>{await p.goto(process.argv[2]);await p.goto(new URL(process.argv[2]).origin+'/?skin='+skin);await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:/^Review/}).click();};
+   const open=async()=>{await p.goto(process.argv[2]);await p.goto(new URL(process.argv[2]).origin+'/?skin='+skin);await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:/^Requests/}).click();};
    await open();
    const card=p.locator('li').filter({hasText:'Synthetic first human question'}).filter({has:p.getByRole('button',{name:'Mark as handled',exact:true})}).last();
    await card.getByRole('button',{name:'Mark as handled',exact:true}).waitFor();
@@ -76,7 +76,7 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
     await trustCard.waitFor({state:'hidden'});
     assert.deepEqual(posted.filter(a=>a.do==='archive_held_batch').at(-1),{do:'archive_held_batch',held:[{id:'changed-key-notice',reason:'key_changed',detail_code:''}]});
     // Invalid/pending records live in Settings diagnostics, not approval cards.
-    await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:width>=1024?'Settings':'You',exact:true}).click();
+    await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:'Settings',exact:true}).click();
     await p.getByRole('button',{name:/^About/}).click();
     await p.getByText('Technical details',{exact:true}).click();
     await p.getByText(/^Retained sync records/).click();

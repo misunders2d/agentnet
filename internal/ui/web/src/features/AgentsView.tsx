@@ -119,12 +119,12 @@ function MyAgent({ o, r, onSaved }: { o: T.Overview; r: Load<T.ResponderView>; o
 
 function BrowserNote() {
   const store = useApp();
+  // A phone or browser asks agents; computers run them (design review 2026-12-20: one quiet line, no competing primary).
   return (
-    <article className="rounded-2xl bg-surface p-4 stroke">
-      <p className="font-bold">This browser doesn’t run agents</p>
-      <p className="pt-1 text-[15px] text-text-2">Set up an agent in AgentNet on the computer where it runs. Requests sent to this browser wait for you.</p>
-      <Button variant="act" className="mt-3" onClick={() => store.showTab("settings", "assistant")}>Connect an agent on your computer</Button>
-    </article>
+    <p className="flex flex-wrap items-center gap-x-2 px-1 text-[15px] text-text-2" data-part="agents-elsewhere">
+      Your agents run on your computers. Ask them from here.
+      <Button size="sm" variant="ghost" className="underline decoration-ink/30 underline-offset-4" onClick={() => store.showTab("settings", "assistant")}>Set up an agent</Button>
+    </p>
   );
 }
 
@@ -238,8 +238,8 @@ function ReportsNote({ o }: { o: T.Overview }) {
       <article className="flex items-start gap-3 rounded-2xl border-[1.5px] border-dashed border-ink/30 px-4 py-3">
         <IconDevices size={22} className="mt-0.5 shrink-0 text-text-2" aria-hidden="true" />
         <div className="min-w-0 flex-1">
-          <p className="text-[15px] text-text-2">{who} this computer when something waits for a person there. The reports show in Review; you decide on that device.</p>
-          <Button variant="outline" size="sm" className="mt-2" onClick={() => store.showTab("oks")}>See them in Review</Button>
+          <p className="text-[15px] text-text-2">{who} this computer when something waits for a person there. The reports show in Requests; you decide on that device.</p>
+          <Button variant="outline" size="sm" className="mt-2" onClick={() => store.showTab("oks")}>See them in Requests</Button>
         </div>
       </article>
     </Section>

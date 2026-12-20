@@ -45,10 +45,11 @@ const server=http.createServer((req,res)=>{
   for(const width of [1280,390]){
    const context=await browser.newContext({viewport:{width,height:1000}}),page=await context.newPage(),errors=[];page.setDefaultTimeout(8000);
    await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());page.on('pageerror',e=>errors.push(String(e)));
-   const settings=async()=>{await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:width<700?'You':'Settings',exact:true}).click();await page.getByRole('button',{name:/^Permissions/}).click();};
+   const settings=async()=>{await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('button',{name:/^Permissions/}).click();};
    await page.goto(origin);await page.waitForFunction(()=>window.ready);await settings();
+   await page.getByRole('button',{name:'More detail',exact:true}).click(); // fine print folds under More detail (owner, 2026-12-20)
    const inventory=page.getByRole('list',{name:'Your devices and current permissions'});
-   await inventory.waitFor();assert.equal(await page.getByText('Invitations, questions and tasks from your personal devices never need another AgentNet approval.',{exact:true}).count(),1);assert.equal(await inventory.getByRole('listitem').count(),3,'all own devices shown before a separate grant is removed');
+   await inventory.waitFor();assert.equal(await page.getByText('Your own phones and computers never need asking.',{exact:true}).count(),1);assert.equal(await inventory.getByRole('listitem').count(),3,'all own devices shown before a separate grant is removed');
    await page.getByRole('button',{name:'Remove separate permission for Your Phone',exact:true}).click();
    await page.getByText(/Removing this separate permission does not turn off/).waitFor();
    await page.getByRole('button',{name:'Remove separate permission',exact:true}).click();

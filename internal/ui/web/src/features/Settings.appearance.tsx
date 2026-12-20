@@ -15,7 +15,7 @@ import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { Tag } from "../ui/Tag";
 import { SkinGallery } from "./Settings.gallery";
-import { Card, GroupLabel, Hint, PageHead } from "./Settings.parts";
+import { Card, GroupLabel, Hint, hereWord, PageHead } from "./Settings.parts";
 import { Mark, skin as brand } from "../skin/brand";
 
 export type { Theme };
@@ -70,10 +70,10 @@ function Preview({ t }: { t: "light" | "dark" }) {
 }
 
 
-const skinWords = (s: SkinEntry) =>
+const skinWords = (s: SkinEntry, here: string) =>
   isHere(s.id) ? brand.blurb
     : s.builtin ? "Built into AgentNet."
-    : s.local ? "Stored in this browser. It can read your chats and act as you."
+    : s.local ? "Stored on " + here + ". It can read your chats and act as you."
     : "Installed on this computer. It can read your chats and act as you.";
 
 export function AppearanceSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingElement> }) {
@@ -90,7 +90,7 @@ export function AppearanceSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadi
 
   return (
     <>
-      <PageHead title="Appearance" titleRef={titleRef} lead="How AgentNet looks here. Only this browser remembers it." />
+      <PageHead title="Appearance" titleRef={titleRef} lead={"How AgentNet looks here. Only " + hereWord(host.platform) + " remembers it."} />
       <div className="space-y-6">
         <section aria-labelledby="appearance-theme">
           <GroupLabel id="appearance-theme">Theme</GroupLabel>
@@ -123,8 +123,8 @@ export function AppearanceSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadi
                 <div key={s.id} className="flex min-h-16 items-center gap-3 px-4 py-3">
                   {here ? <Mark /> : <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-xl stroke bg-sunken text-ink"><IconBrush size={22} /></span>}
                   <div className="min-w-0 flex-1">
-                    <p className="flex flex-wrap items-center gap-2 font-semibold">{s.name}{here && <Tag tone="ok">In use</Tag>}{s.local && <Tag>This browser</Tag>}</p>
-                    <Hint>{skinWords(s)}</Hint>
+                    <p className="flex flex-wrap items-center gap-2 font-semibold">{s.name}{here && <Tag tone="ok">In use</Tag>}{s.local && <Tag>{hereWord(host.platform).replace(/^t/, "T")}</Tag>}</p>
+                    <Hint>{skinWords(s, hereWord(host.platform))}</Hint>
                   </div>
                   {!here && <Button size="sm" onClick={() => setTarget(s)} aria-label={"Use " + s.name}>Use</Button>}
                 </div>

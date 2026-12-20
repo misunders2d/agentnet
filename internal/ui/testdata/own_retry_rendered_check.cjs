@@ -26,7 +26,7 @@ async function settle(p){await p.evaluate(async()=>{await document.fonts.ready;c
       // Comic keeps these records in Settings → About → Technical details,
       // not OKs: neither is a decision (a0f3a1c7, e2bebdb2).
       const nav=p.getByRole('navigation',{name:'Main'});
-      await nav.getByRole('button',{name:process.env.RETRY_MODE==='phone'?'You':'Settings',exact:true}).click();
+      await nav.getByRole('button',{name:'Settings',exact:true}).click();
       await p.getByRole('button',{name:/^About/}).click();
       await p.getByRole('button',{name:'Technical details',exact:true}).click();
       const held=p.getByRole('region',{name:'Sync diagnostics',exact:true});
@@ -37,13 +37,13 @@ async function settle(p){await p.evaluate(async()=>{await document.fonts.ready;c
       await held.locator('li').filter({hasText:/couldn.t be checked/}).waitFor();
       await settle(p);
       if(state==='cancelled'&&process.env.AGENTNET_SCREENSHOTS){fs.mkdirSync(process.env.AGENTNET_SCREENSHOTS,{recursive:true});await p.screenshot({path:process.env.AGENTNET_SCREENSHOTS+'/held-'+process.env.RETRY_MODE+'-'+skin+'.png'});}
-      await nav.getByRole('button',{name:/^Review/}).click();
-      await p.getByRole('heading',{name:'Review',exact:true}).first().waitFor();
+      await nav.getByRole('button',{name:/^Requests/}).click();
+      await p.getByRole('heading',{name:'Requests',exact:true}).first().waitFor();
       // Settings stays drawn (inert) while it slides away; then OKs is alone.
       const records=p.getByText(/failed a check and was kept out|couldn.t be (verified|checked)/).filter({visible:true});
       await records.first().waitFor({state:'hidden'});
       assert.equal(await records.count(),0,skin+': held records are not OKs');
-      if(state==='interrupted'){await p.getByRole('button',{name:'Run it again',exact:true}).waitFor();assert.equal(await p.getByText(/Answered only if you allow it/).count(),0);}await p.getByRole('button',{name:/Open it in the chat/}).first().click();
+      if(state==='interrupted'){await p.getByRole('button',{name:'Run it again',exact:true}).waitFor();assert.equal(await p.getByText(/Answered only if you allow it/).count(),0);}if(state==='running'){assert.equal(await p.getByRole('button',{name:/Open it in the chat/}).count(),0,skin+': running work stays in its chat, not Requests');await nav.getByRole('button',{name:/^Chats/}).click();await p.locator('[data-part="chat-row"]').first().click();}else await p.getByRole('button',{name:/Open it in the chat/}).first().click();
       const row=p.locator('[data-mid="needs-request"]');
       await row.waitFor();
       // Comic folds a stopped request into one row that opens on demand (7269ac32).

@@ -57,15 +57,15 @@ for (const tab of ['agents','oks','outbox','chats','settings']) {
       assert.equal(named(main, 'Conversation').length, 0);
     }
   }
-  const outbox = named(tree, 'button').find(node => node.props['aria-label']?.startsWith('Outbox,'));
-  assert.equal(outbox.props['aria-label'], 'Outbox, 1 reminder due');
+  // Outbox opens from the Chats header, not the rail (owner, 2026-12-20).
+  assert.equal(named(tree, 'button').filter(node => node.props['aria-label']?.startsWith('Outbox')).length, 0, 'no Outbox rail item');
   assert.strictEqual(store.state.open, open);
   assert.strictEqual(store.state.drafts[open.id], draft);
   assert.strictEqual(draft.files[0].file, file, 'navigation leaves original File identity intact');
   const phone = shell.PhoneTabs({tab, oks:2, overview, store, main:page, scroll:{current:0}});
   assert.equal(named(phone, 'CurrentPage').length, 1);
   assert.equal(named(phone, 'nav').length, 1, 'phone retains bottom navigation');
-  assert.equal(named(phone, 'button').find(node => node.props['aria-label']?.startsWith('Outbox,')).props['aria-label'], 'Outbox, 1 reminder due');
+  assert.equal(named(phone, 'nav')[0] && named(named(phone, 'nav')[0], 'button').length, 4, 'phone has four main tabs');
 }
 
 // A long concrete name cannot clip its default badge or alter its chat target.

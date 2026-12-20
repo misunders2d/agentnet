@@ -1010,9 +1010,9 @@ if(process.env.AGENTNET_ATTENTION_LABELS==='1'){
   // card: only the held question counts as attention here.
   const banner=page.getByRole('button',{name:/^1 needs attention/});await banner.waitFor();
   assert.match(await page.locator('[data-part="chat-row"]').first().innerText(),/Needs attention/,'sidebar keeps the held question');
-  await nav.getByRole('button',{name:/^Review/}).click();
-  await page.getByRole('heading',{name:'Review',exact:true}).waitFor();await settle(page);
-  assert.equal(await page.getByRole('heading',{name:'Review',exact:true}).locator('..').getByText('1 needs attention',{exact:true}).count(),1,'same aggregate count in existing destination');
+  await nav.getByRole('button',{name:/^Requests/}).click();
+  await page.getByRole('heading',{name:'Requests',exact:true}).waitFor();await settle(page);
+  assert.equal(await page.getByRole('heading',{name:'Requests',exact:true}).locator('..').getByText('1 needs attention',{exact:true}).count(),1,'same aggregate count in existing destination');
   assert.equal(await page.locator('[data-open]').filter({hasText:'Review carrier handoff'}).count(),0,'no needs-attention card in Review');
   await page.locator('[data-open]').filter({hasText:'Which carrier should we use?'}).click();
   const consent=page.locator('[data-mid="held-question"]');await consent.waitFor();
@@ -1068,7 +1068,7 @@ if(process.env.AGENTNET_GUEST_INLINE==='1'){
   await banner.getByText('It joins only when you say so',{exact:true}).waitFor();assert.match(await banner.innerText(),/invited .+ into/,'Agent invitation retains its original wording');
   assert.equal(await banner.locator('[data-size="40"]').count(),0,'Agent invitation retains robot avatar');
   await page.evaluate(()=>{fixture.overview.needs_you[0].role='human';reloadFixture();});await banner.getByText('Join when ready',{exact:true}).waitFor();
-  await page.getByRole('button',{name:/^Review/}).click();
+  await page.getByRole('button',{name:/^Requests/}).click();
   await page.getByRole('button',{name:'Join conversation',exact:true}).waitFor({state:'visible'});
   assert.equal(await page.getByRole('button',{name:'Join conversation',exact:true}).count(),1,'One authoritative invitation in OKs');
   await page.evaluate(()=>openGroup());await inline.waitFor();
@@ -1081,7 +1081,7 @@ if(process.env.AGENTNET_GUEST_INLINE==='1'){
   assert.deepEqual(await decisions(),[{pid:'human-invite',accept:true}],'Double click sends one exact guest decision');
   await page.evaluate(()=>finishInlineDecision());await inline.waitFor({state:'hidden'});
   if(width<1024)await page.getByRole('button',{name:'Back to chats',exact:true}).click();
-  await page.getByRole('button',{name:/^Review/}).click();assert.equal(await page.getByRole('button',{name:'Join conversation',exact:true}).count(),0,'Resolution removes the same OKs item');
+  await page.getByRole('button',{name:/^Requests/}).click();assert.equal(await page.getByRole('button',{name:'Join conversation',exact:true}).count(),0,'Resolution removes the same OKs item');
   await page.evaluate(()=>openGroup());await page.evaluate(()=>setInlineInvitation('invited',true,'fresh-human-invite'));await inline.waitFor();
   const decline=inline.getByRole('button',{name:'Decline',exact:true});await decline.focus();await page.keyboard.press('Enter');await page.waitForFunction(()=>fixture.requests.filter(r=>r.path==='/api/dm/guest/decide').length===2);await page.evaluate(()=>finishInlineDecision());await inline.waitFor({state:'hidden'});
   assert.deepEqual(await decisions(),[{pid:'human-invite',accept:true},{pid:'fresh-human-invite',accept:false}],'Fresh invitation has exact keyboard Decline');
@@ -1116,8 +1116,8 @@ if(process.env.AGENTNET_REPORT_HISTORY_REGRESSION==='1'){
   await original.locator('[data-agent-needs-you]').getByRole('button',{name:'Reply',exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>fixture.thread.messages.find(m=>m.id==='3'.repeat(32)).exec.state),'needs_human','same-outcome follow-up success cannot invent an exact resolution');
   if(width===390)await page.getByRole('button',{name:'Back to chats',exact:true}).click();
-  await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:/^Review/}).click();
-  await page.getByRole('heading',{name:'Review',exact:true}).waitFor();
+  await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:/^Requests/}).click();
+  await page.getByRole('heading',{name:'Requests',exact:true}).waitFor();
   const reports=page.locator('div').filter({has:page.getByRole('button',{name:/^Reports from other computers/})}).last();
   for(const mode of ['active','confirmed','refused','new-attempt','empty-iso','empty-tie']){
    await page.evaluate(mode=>{setReportHistory(mode);reloadFixture();},mode);
@@ -1560,7 +1560,7 @@ if(process.env.AGENTNET_HELD_FLOOD_REGRESSION==='1'){
  const {page,context}=await openCase('held-flood');
  try{
   if(width===390)await page.getByRole('button',{name:'Back to chats',exact:true}).click();
-  await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:/^Review/}).click();
+  await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:/^Requests/}).click();
   const decisions=page.getByRole('region',{name:'Held back',exact:true});await decisions.waitFor();
   // Different messages from a changed key are never "one record re-sent".
   const decision=decisions.locator('li').filter({hasText:'3 held messages · Cora’s Windows'});
@@ -1571,7 +1571,7 @@ if(process.env.AGENTNET_HELD_FLOOD_REGRESSION==='1'){
   await decision.locator('summary').filter({hasText:'Show messages (3)'}).click();
   assert.equal(await decisions.getByText(/Your device Bezos re-sent/).count(),0,'passive sync records stay out of OKs');
   const nav=page.getByRole('navigation',{name:'Main',exact:true});
-  await nav.getByRole('button',{name:width<700?'You':'Settings',exact:true}).click();
+  await nav.getByRole('button',{name:'Settings',exact:true}).click();
   await page.getByRole('button',{name:/^About/}).click();
   await page.getByRole('button',{name:'Technical details',exact:true}).click();
   const held=page.getByRole('region',{name:'Sync diagnostics',exact:true});await held.waitFor();
@@ -2001,7 +2001,7 @@ if(process.env.AGENTNET_LEGACY_LIST_REGRESSION==='1'){
  const {page,context}=await openCase('team-legacy');
  try{
   if(width===390)await page.getByRole('button',{name:'Back to chats',exact:true}).click();
-  await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:width===1280?'Settings':'You',exact:true}).click();
+  await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:'Settings',exact:true}).click();
   await page.getByRole('button',{name:'People lists',exact:true}).click();
   const reads=await page.evaluate(()=>fixture.requests.filter(r=>r.path.startsWith('/api/agents')).length);
   await page.getByRole('button',{name:/Retained legacy/}).click();
@@ -2041,7 +2041,7 @@ if(process.env.AGENTNET_TEAM_EDIT_REGRESSION==='1'){
  try{
   if(skin==='comic'){
    if(width===390)await page.getByRole('button',{name:'Back to chats',exact:true}).click();
-   await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:width===1280?'Settings':'You',exact:true}).click();
+   await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:'Settings',exact:true}).click();
    await page.getByRole('button',{name:'People lists',exact:true}).click();
    await page.getByLabel('New list name',{exact:true}).fill('Warehouse');
    await page.getByRole('button',{name:'Create list',exact:true}).click();
@@ -2087,7 +2087,7 @@ if(process.env.AGENTNET_TERMINAL_CARD==='1'){
 if(process.env.AGENTNET_GUEST_OKS==='1'){
  const {page,context}=await openCase('guest-oks');
  try{
-  await page.getByRole('button',{name:/^Review/}).click();
+  await page.getByRole('button',{name:/^Requests/}).click();
   await page.getByRole('button',{name:'Join conversation',exact:true}).waitFor();
   const decline=page.getByRole('button',{name:'No thanks',exact:true});await decline.click();
   await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/dm/guest/decide'));
@@ -2388,9 +2388,9 @@ if(process.env.AGENTNET_HELDBACK_REGRESSION==='1'){
   if(skin==='comic'){
    if(width===390)await page.getByRole('button',{name:'Back to chats',exact:true}).click();
    const nav=page.getByRole('navigation',{name:'Main',exact:true});
-   await nav.getByRole('button',{name:/^Review/}).click();
+   await nav.getByRole('button',{name:/^Requests/}).click();
    assert.equal(await page.getByRole('region',{name:'Held back',exact:true}).count(),0,'unknown classification offers no supported decision and stays in diagnostics');
-   await nav.getByRole('button',{name:width<700?'You':'Settings',exact:true}).click();
+   await nav.getByRole('button',{name:'Settings',exact:true}).click();
    await page.getByRole('button',{name:/^About/}).click();
    await page.getByRole('button',{name:'Technical details',exact:true}).click();
   }
@@ -2445,9 +2445,9 @@ if(process.env.AGENTNET_DELIVERY_STOP_REGRESSION==='1'){
     const {page,context}=await openCase('oks');
     if(skin==='comic'){
       if(width===390)await page.getByRole('button',{name:'Back to chats',exact:true}).click();
-      await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:/^Review/}).click();
+      await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:/^Requests/}).click();
     }
-    await page.getByRole('heading',{name:'Review',exact:true}).waitFor();
+    await page.getByRole('heading',{name:'Requests',exact:true}).waitFor();
     assert.equal(await page.getByText(/FINAL_REASON_MARKER|Read the agent’s whole message/).count(),0,'needs_human result is no Review card');
     if(skin==='comic'){await page.locator('[data-open]').filter({hasText:'Which carrier should we use?'}).click();await page.locator('[data-mid="held-question"]').waitFor();await page.getByRole('navigation',{name:'Topics',exact:true}).getByRole('button',{name:/^All/}).click();await page.getByRole('dialog',{name:'All topics',exact:true}).getByRole('button',{name:/Carrier review/}).click();}
     const region=page.locator('[data-mid="needs-person"] [data-agent-needs-you]');
@@ -2478,11 +2478,11 @@ if(process.env.AGENTNET_DELIVERY_STOP_REGRESSION==='1'){
    }
    if(process.env.AGENTNET_DIRECT_REVIEW_REGRESSION==='1'){
     const {page,context}=await openCase('device-oks');const request='7'.repeat(32),body='Check Orchard warehouse inventory';
-    const activity=async()=>{const back=page.getByRole('button',{name:'Back to chats',exact:true});if(width===390&&await back.isVisible())await back.click();await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:/^Review/}).click();};
+    const activity=async()=>{const back=page.getByRole('button',{name:'Back to chats',exact:true});if(width===390&&await back.isVisible())await back.click();await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:/^Requests/}).click();};
     const waiting=page.getByRole('list',{name:'Waiting for you',exact:true});
     const working=page.getByRole('list',{name:'Working',exact:true});
     await activity();await waiting.getByRole('button').filter({hasText:body}).waitFor();
-    if(skin==='comic'){await page.locator('header').filter({has:page.getByRole('heading',{name:'Review',exact:true})}).getByText('1 needs attention',{exact:true}).waitFor();assert.equal(await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:/^Review/}).getByText('1',{exact:true}).count(),1,'Direct held request counts in OK badge');}
+    if(skin==='comic'){await page.locator('header').filter({has:page.getByRole('heading',{name:'Requests',exact:true})}).getByText('1 needs attention',{exact:true}).waitFor();assert.equal(await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:/^Requests/}).getByText('1',{exact:true}).count(),1,'Direct held request counts in OK badge');}
     if(skin==='comic'){
      await waiting.getByRole('button',{name:/^Brin asked .+ something\. Review it\.$/}).waitFor();
      await waiting.getByRole('button',{name:'Allow once',exact:true}).waitFor();
@@ -2511,7 +2511,7 @@ if(process.env.AGENTNET_DELIVERY_STOP_REGRESSION==='1'){
     }
     await page.evaluate(()=>setDeviceState('running'));await working.getByRole('button').filter({hasText:body}).waitFor();assert.equal(await waiting.getByRole('button').filter({hasText:body}).count(),0,'Running review[] request leaves decision list');
     if(skin==='comic')assert.equal(await working.getByRole('button',{name:'Allow once',exact:true}).count(),0,'Running requests offer no approval');
-    if(skin==='comic'){assert.equal(await page.locator('header').filter({has:page.getByRole('heading',{name:'Review',exact:true})}).getByText('1 needs attention',{exact:true}).count(),0);assert.equal(await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:/^Review/}).getByText('1',{exact:true}).count(),0,'Working review[] request clears OK badge');}
+    if(skin==='comic'){assert.equal(await page.locator('header').filter({has:page.getByRole('heading',{name:'Requests',exact:true})}).getByText('1 needs attention',{exact:true}).count(),0);assert.equal(await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:/^Requests/}).getByText('1',{exact:true}).count(),0,'Working review[] request clears OK badge');}
     assert(!/needs your (OK|decision)|Waiting for approval/.test(await working.innerText()),'Working row uses no approval claim');assert(!/\[object HTML/.test(await working.innerText()),'Working row renders peer name rather than DOM string');assert(!/Already running\s*·\s*Already running/.test(await working.innerText()),'Working status is not duplicated');assert.match(await working.innerText(),/Working|Already running/);await settle(page);const listShot=path.join(evidence,skin+'-direct-review-working-'+width+'.png');await page.screenshot({path:listShot});shots.push(listShot);
     await page.evaluate(()=>openOtherDevice());const unrelated=page.locator('[data-mid="'+'8'.repeat(32)+'"]');await unrelated.waitFor();assert((await unrelated.innerText()).includes('Different device thread'));await activity();
     await working.locator('button').filter({hasText:body}).first().click();const focused=page.locator('[data-mid="'+request+'"]');
@@ -2524,7 +2524,7 @@ if(process.env.AGENTNET_DELIVERY_STOP_REGRESSION==='1'){
    }
    if(process.env.AGENTNET_NOTIFY_REGRESSION==='1'){
     const {page,context}=await openCase('notifications');if(width===390)await page.getByRole('button',{name:'Back to chats',exact:true}).click();
-    await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:width===1280?'Settings':'You',exact:true}).click();await page.getByRole('button',{name:/^Notifications/}).click();
+    await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('button',{name:/^Notifications/}).click();
     assert.equal(await page.getByRole('switch',{name:/Allow alerts from/}).count(),0,'No global people allow list');
     assert.equal(await page.getByText(/Conversation overrides/).count(),0,'No global conversation override list');
     await page.getByText('Chats notify you unless muted.',{exact:false}).waitFor();
@@ -2548,7 +2548,7 @@ if(process.env.AGENTNET_DELIVERY_STOP_REGRESSION==='1'){
     await page.locator('form[aria-label="Write a message"] input[type=file]').setInputFiles({name:'draft.txt',mimeType:'text/plain',buffer:Buffer.from('synthetic unsent file')});await page.getByRole('list',{name:'Files to send'}).waitFor();
     await page.getByRole('navigation',{name:'Topics',exact:true}).getByRole('button',{name:/^All/}).click();
     await page.getByRole('dialog',{name:'All topics',exact:true}).getByRole('button',{name:/Carrier review/}).click();assert.equal(await page.locator('[data-mid="main-note"]').count(),0);
-    const oks=async()=>{if(width===390)await page.getByRole('button',{name:'Back to chats',exact:true}).click();await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:/^Review/}).click();await page.getByRole('heading',{name:'Review',exact:true}).locator('..').getByText('1 needs attention',{exact:true}).waitFor();};
+    const oks=async()=>{if(width===390)await page.getByRole('button',{name:'Back to chats',exact:true}).click();await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:/^Requests/}).click();await page.getByRole('heading',{name:'Requests',exact:true}).locator('..').getByText('1 needs attention',{exact:true}).waitFor();};
     if(width===390)await page.getByRole('button',{name:'Back to chats',exact:true}).click();const brinRow=page.locator('[data-part="chat-row"]').filter({has:page.getByText('Brin',{exact:true})});await brinRow.getByText('Needs attention',{exact:true}).waitFor();if(width===390)await brinRow.click();await oks();const waiting=page.getByRole('list',{name:'Waiting for you',exact:true}),working=page.getByRole('list',{name:'Working',exact:true});
     assert.equal(await waiting.locator('[data-open]').count(),1,'Running request does not count as an OK; a needs_human result is a chat message');assert.equal(await working.locator('[data-open]').count(),1);assert(!/Runs only if|Answered only if/.test(await working.innerText()),'Running row has no approval wording');await working.getByRole('button',{name:'Stop',exact:true}).waitFor();
     assert.doesNotMatch(await waiting.innerText(),/Review carrier handoff|FINAL_REASON_MARKER|Read the agent’s whole message/,'needs_human result is no Review card');

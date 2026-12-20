@@ -4,6 +4,7 @@ import { AgentModelReport } from "./AgentModelReport";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorText, type Api, type T } from "../api";
 import { useAgentNames, useApp } from "../context";
+import { useStore } from "../store";
 import { agentHistoryThread, concreteAgentLabel, concreteAgentName, currentCatalogAgents, MY_AGENTS, myAgentsRoomId, niceDevice, runsAgent, threadAgentHost } from "../model";
 import { sendID } from "../optimistic.mjs";
 import { Button } from "../ui/Button";
@@ -110,10 +111,25 @@ export async function checkAgentChatTarget(api: Api, target: AgentChatTarget, pl
   }
 }
 
-export function AgentChatButton({target, onStarted}: {target: AgentChatTarget; onStarted?: () => void}) {
+/** The topic of the My agents room where this exact agent already works. */
+function agentTopic(room: T.DMThread | T.Thread | null | undefined, target: AgentChatTarget): string | undefined {
+  if (!room || !("agents" in room)) return undefined;
+  return (room.agents || []).find(a => a.topic && a.host.address === target.host && a.agent_id === target.agentId && a.state === "active")?.topic;
+}
+
+/** Chat with an agent opens its existing chat when there is one (owner design
+ *  review, 2026-12-20); only a first chat asks for the opening message. */
+export function AgentChatButton({target, onStarted, room}: {target: AgentChatTarget; onStarted?: () => void; room?: {id: string; view: T.DMThread | T.Thread | null}}) {
+  const store = useApp();
   const [open, setOpen] = useState(false);
+  const topic = room ? agentTopic(room.view, target) : undefined;
+  const click = () => {
+    if (!room || !topic) { setOpen(true); return; }
+    onStarted?.(); store.showTab("chats");
+    void store.openUnread({ kind: "dm", id: room.id }, topic);
+  };
   return <>
-    <Button data-new-chat-choice size="sm" variant="act" disabled={!!target.unavailable} title={target.unavailable} onClick={() => setOpen(true)}>
+    <Button data-new-chat-choice size="sm" variant="act" disabled={!!target.unavailable} title={target.unavailable} onClick={click}>
       Chat with {target.label}
     </Button>
     <Sheet open={open} onOpenChange={setOpen} title={"Chat with " + target.label} description={"On " + niceDevice(target.host)}>
@@ -157,7 +173,7 @@ function AgentChatForm({target, onStarted}: {target: AgentChatTarget; onStarted:
         try {
           await checkAgentChatTarget(store.api, target, store.host.platform);
           const agent = await ownAgentTopic(store.api, target, room, t);
-          if (agent.state !== "active") throw Error(target.label + " joins your " + MY_AGENTS + " room when its computer connects. Retry then");
+          if (agent.state !== "active") throw Error(target.label + " isn’t connected yet. Retry when its computer is on.");
           store.sends.finish(sid, await store.api.askAgent({ id: sid, pid: agent.pid, kind: "question", body, topic: t }));
           void store.refetch();
         } catch (e) { store.sends.fail(sid, errorText(e)); }
@@ -186,12 +202,22 @@ export function OwnAgentChats({overview:o, includeLocal = true, query = "", onSt
     ownAgentChatTargets(store.api, o, includeLocal && store.host.platform === "daemon").then(v => {if (alive) setData(v);});
     return () => {alive = false;};
   }, [store, o.seq, includeLocal]);
+  // The My agents room, to open an agent's existing chat at once.
+  const roomId = myAgentsRoomId(o), cached = useStore(store, s => roomId ? s.views[roomId] : undefined);
+  const [fetched, setFetched] = useState<T.DMThread | null>(null);
+  useEffect(() => {
+    if (!roomId || cached) return;
+    let alive = true;
+    store.api.dm(roomId).then(v => { if (alive) setFetched(v); }, () => {});
+    return () => { alive = false; };
+  }, [store, roomId, !!cached, o.seq]);
+  const room = roomId ? { id: roomId, view: cached || fetched } : undefined;
   if (!data) return <p className="text-[14px] text-muted">Reading your agents…</p>;
   const targets = data.targets.filter(t => !query || (t.label + " " + niceDevice(t.host)).toLowerCase().includes(query.toLowerCase()));
   return <div className="space-y-2">
     {targets.map(t => <div key={t.host + "#" + (t.agentId || "")} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface p-3 stroke">
       <div className="min-w-0 flex-1 basis-40"><p className="font-semibold">{t.label}</p><p className="text-[14px] text-muted">On {niceDevice(t.host)}{t.unavailable ? " · " + t.unavailable : ""}</p></div>
-      <AgentChatButton target={t} onStarted={onStarted} />
+      <AgentChatButton target={t} onStarted={onStarted} room={room} />
       <div className="w-full"><AgentModelReport overview={o} host={t.host} agentId={t.agentId} /></div>
     </div>)}
     {data.problems.map((p,i) => <p key={i} className="text-[14px] text-muted">Agent list unavailable: {p}</p>)}
