@@ -307,15 +307,23 @@ class MainActivity : Activity() {
         hidingFullscreen = true
         try {
             (saved.view.parent as? ViewGroup)?.removeView(saved.view)
-            window.setFlags(saved.flags,
-                WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN)
-            window.decorView.systemUiVisibility = saved.systemUi
             if (Build.VERSION.SDK_INT >= 30) {
                 window.insetsController?.apply {
                     systemBarsBehavior = saved.barsBehavior
-                    if (saved.statusVisible) show(WindowInsets.Type.statusBars()) else hide(WindowInsets.Type.statusBars())
-                    if (saved.navigationVisible) show(WindowInsets.Type.navigationBars()) else hide(WindowInsets.Type.navigationBars())
+                    // Back can interrupt the shared hide animation. Restore
+                    // both bars in one request when they started together.
+                    val status = WindowInsets.Type.statusBars()
+                    val navigation = WindowInsets.Type.navigationBars()
+                    val visible = (if (saved.statusVisible) status else 0) or
+                        (if (saved.navigationVisible) navigation else 0)
+                    val hidden = (status or navigation) and visible.inv()
+                    if (hidden != 0) hide(hidden)
+                    if (visible != 0) show(visible)
                 }
+            } else {
+                window.setFlags(saved.flags,
+                    WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN)
+                window.decorView.systemUiVisibility = saved.systemUi
             }
             contentFrame?.requestApplyInsets()
             saved.callback.onCustomViewHidden()

@@ -1,5 +1,23 @@
 # Next-release interaction coverage and responsiveness
 
+## Restore Android system bars after fullscreen video, December 20, 2026
+
+Android 15 run 50665825202 failed to restore the original status and
+navigation bars after Back. The activity hid both at once and restored
+them separately, also writing legacy flags on modern Android. The
+[Android 15 inset controller](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/view/InsetsController.java#L1556-L1565)
+cancels an animation on overlapping types. Following the
+[Android fullscreen flow](https://developer.android.com/develop/ui/views/layout/immersive),
+the activity now restores bars sharing a state in one request and uses
+legacy flags only below API 30. A differently hidden bar stays hidden.
+The owned component test checks restoration after Back and again after
+immediate pause and resume. Failures report actual and expected visibility.
+
+The separate Android 16 emulator passed 32 old-build Back cycles and
+32 new-build Back cycles, including 16 new-build pause and resume cycles.
+Those checks exercised the app callback and window, without a real video
+decoder. They do not explain the intermittent Android 15 failure.
+
 ## Return to the newest message, December 20, 2026
 
 MEL-646 keeps Telegram Desktop `5ff61571`'s scroll preload and AgentNet's

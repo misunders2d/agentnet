@@ -538,6 +538,10 @@ class UpdaterInstrumentation : Instrumentation() {
                 runOnMainSync {
                     diagnostic.put("hostTotal", indicatorTotalField.getLong(app.host))
                         .put("hostPartial", indicatorPartialField.getBoolean(app.host))
+                    if (Build.VERSION.SDK_INT >= 30) activity.window.decorView.rootWindowInsets?.let {
+                        diagnostic.put("statusVisible", it.isVisible(android.view.WindowInsets.Type.statusBars()))
+                            .put("navigationVisible", it.isVisible(android.view.WindowInsets.Type.navigationBars()))
+                    }
                 }
                 val counts = org.json.JSONArray()
                 eligible().forEach { counts.put(JSONObject().put("id", it.id).put("number", it.notification.number)) }
@@ -695,11 +699,19 @@ class UpdaterInstrumentation : Instrumentation() {
             if (android.os.Build.VERSION.SDK_INT >= 30) check(activity.window.insetsController?.systemBarsBehavior == oldBehavior)
         }
         check(javascript(web, "window.__fullscreenBackCalls") == "0" && !activity.isFinishing) { "Fullscreen Back reached page navigation" }
-        if (android.os.Build.VERSION.SDK_INT >= 30) waitFor("Original system bars not restored") {
-            var restored = false
-            runOnMainSync { val insets = activity.window.decorView.rootWindowInsets; restored = insets != null && insets.isVisible(android.view.WindowInsets.Type.statusBars()) == oldStatus && insets.isVisible(android.view.WindowInsets.Type.navigationBars()) == oldNavigation }
-            restored
+        fun checkBars(after: String) {
+            if (Build.VERSION.SDK_INT < 30) return
+            waitFor("Original system bars not restored after $after (status=$oldStatus navigation=$oldNavigation)") {
+                var restored = false
+                runOnMainSync {
+                    val insets = activity.window.decorView.rootWindowInsets
+                    restored = insets != null && insets.isVisible(android.view.WindowInsets.Type.statusBars()) == oldStatus &&
+                        insets.isVisible(android.view.WindowInsets.Type.navigationBars()) == oldNavigation
+                }
+                restored
+            }
         }
+        checkBars("Back")
         var pausedHidden = 0; val paused = android.view.View(activity)
         runOnMainSync {
             client.onShowCustomView(paused, android.webkit.WebChromeClient.CustomViewCallback { pausedHidden++ })
@@ -708,6 +720,8 @@ class UpdaterInstrumentation : Instrumentation() {
             client.onHideCustomView(); check(pausedHidden == 1)
             callActivityOnResume(activity)
         }
+        // Pause tears down fullscreen immediately, even mid-transition.
+        checkBars("pause and resume")
         var destroyedHidden = 0; val last = android.view.View(activity)
         runOnMainSync {
             client.onShowCustomView(last, android.webkit.WebChromeClient.CustomViewCallback { destroyedHidden++ })
