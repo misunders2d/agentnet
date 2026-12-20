@@ -2,6 +2,7 @@ package client
 
 import (
 	"errors"
+
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
@@ -30,14 +31,26 @@ func directGroupDestination(ids []string, rows map[string]threadRow) (DirectDest
 func resolveDirectDestinations(rows map[string]threadRow) {
 	// Older sent rows can lack recipient_fp. An admitted exact reply may
 	// establish that original exchange's host key; current pins never do.
+	var replies map[string][]string
 	for id, r := range rows {
 		if r.destination.Host == "" || r.destination.Fingerprint != "" {
 			continue
 		}
+		if replies == nil {
+			// Build this index only for a legacy exchange. Keep row IDs so
+			// the lookup sees the same admitted keys as the original walk.
+			replies = make(map[string][]string)
+			for key, child := range rows {
+				if child.replyTo != "" && (child.kind == "answer" || child.kind == "result" || child.status == "progress") {
+					replies[child.replyTo] = append(replies[child.replyTo], key)
+				}
+			}
+		}
 		candidate := ""
 		ambiguous := false
-		for _, child := range rows {
-			if child.replyTo != id || child.destination.Host != r.destination.Host || child.destination.AgentID != r.destination.AgentID || child.destination.Fingerprint == "" || !(child.kind == "answer" || child.kind == "result" || child.status == "progress") {
+		for _, key := range replies[id] {
+			child := rows[key]
+			if child.destination.Host != r.destination.Host || child.destination.AgentID != r.destination.AgentID || child.destination.Fingerprint == "" {
 				continue
 			}
 			if candidate != "" && candidate != child.destination.Fingerprint {
@@ -50,21 +63,29 @@ func resolveDirectDestinations(rows map[string]threadRow) {
 			rows[id] = r
 		}
 	}
-	var resolve func(string, map[string]bool) DirectDestination
-	resolve = func(id string, seen map[string]bool) DirectDestination {
-		r, ok := rows[id]
-		if !ok || seen[id] {
-			return DirectDestination{}
+	// Follow each reply edge once. A walked row without a host either
+	// leads to a missing root or closes a cycle, so it stays unresolved.
+	walked := make(map[string]bool)
+	var path []string
+	for id, r := range rows {
+		if r.destination.Host != "" || walked[id] {
+			continue
 		}
-		seen[id] = true
-		if r.destination.Host != "" {
-			return r.destination
+		path = path[:0]
+		ok := true
+		for ok && r.destination.Host == "" && !walked[id] {
+			walked[id] = true
+			path = append(path, id)
+			id = r.replyTo
+			r, ok = rows[id]
 		}
-		r.destination = resolve(r.replyTo, seen)
-		rows[id] = r
-		return r.destination
-	}
-	for id := range rows {
-		resolve(id, map[string]bool{})
+		if r.destination.Host == "" {
+			continue
+		}
+		for _, key := range path {
+			child := rows[key]
+			child.destination = r.destination
+			rows[key] = child
+		}
 	}
 }
