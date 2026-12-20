@@ -38,6 +38,14 @@ regression in `TestPaneEntranceRendered` also checks the 500-child cutoff
 and restores the same offset after a 501-child exit in Chromium, Firefox
 and WebKit. The throttled measurement is a local reproduction.
 
+Firefox on Windows took 1,278 ms at 1440 px. On desktop the outgoing
+pane already has no interaction or animation to show. Skipping its
+contents and hiding the pane with opacity avoids propagating inherited
+visibility to the whole log. With the same 4,000 rows at 1440 px, Linux
+Firefox took 450–566 ms before and 217 ms on the rebuilt style.
+The test holds the cleanup timer and checks that the outgoing side is
+inert and skips rendering, then reopens it at the same scroll offset.
+
 App #140 also moved the phone unread badge beside the icon. Comic and
 Office passed the `99+` overlap check at 411, 390, 360 and 320 px.
 The Office header check now measures the card with the requested DM

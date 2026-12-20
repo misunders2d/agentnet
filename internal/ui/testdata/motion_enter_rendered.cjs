@@ -31,6 +31,10 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
   const started=Date.now();await page.getByRole('button',{name:'Switch pane'}).click();
   await page.waitForFunction(()=>{const old=document.querySelector('[data-swap-side="leaving"]'),now=document.querySelector('[data-swap-side="current"] h1');if(!old||!now)return false;const rect=now.getBoundingClientRect(),style=getComputedStyle(old);return now.textContent==='Pane second'&&rect.left<innerWidth&&rect.right>0&&rect.top<innerHeight&&rect.bottom>0&&(style.visibility==='hidden'||style.display==='none'||style.opacity==='0');},null,{polling:10,timeout:500});
   assert(Date.now()-started<500,'new navigation must be visible while animation and cleanup wait');assert.equal(await page.locator('[data-swap-side="leaving"]').count(),1,'cleanup timer must still be held');
+  assert(await original.evaluate(el=>{
+   const side=el.closest('[data-swap-side="leaving"]'),s=getComputedStyle(side);
+   return side.inert&&(s.display==='none'||(s.contentVisibility==='hidden'&&s.opacity==='0'));
+  }),'departing pane must skip rendering and stay inert until cleanup');
   await page.getByRole('button',{name:'Switch pane'}).click();
   await page.locator('[data-swap-side="current"] [data-pane="first"]').waitFor();
   assert.deepEqual(await original.evaluate(el=>[el.isConnected,el.scrollTop,!!el.closest('[inert]')]),[true,1756,false],'return during exit lost the reading position');

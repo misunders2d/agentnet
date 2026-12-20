@@ -84,7 +84,9 @@
    motion entrance movement is disabled. Selected content is visible before
    animation frames or departing-layer cleanup. */
 @layer components {
-  .an-swap-gone { visibility: hidden; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: var(--an-canvas); }
+  /* Only the selected side paints. Avoid changing inherited visibility
+     on thousands of message descendants in an already inert pane. */
+  .an-swap-gone { position: absolute; inset: 0; pointer-events: none; opacity: 0; content-visibility: hidden; animation: none !important; }
   /* A long phone log can take over a second to lay out just to slide
      away. Keep its scroll container for a quick return, skip its contents.
      WebKit also needs display:none, which loses the position in Firefox. */
