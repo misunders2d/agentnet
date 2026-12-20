@@ -1,5 +1,32 @@
 # Next-release interaction coverage and responsiveness
 
+## Reconnect and notification of new messages, December 20, 2026
+
+MEL-546 and MEL-942 reuse the existing TDLib `03220f6b` push and bounded
+delivery flow. In the five loopback Go and Node backlog cases a reconnect
+after acknowledgements, with one new turn waiting, produced exactly one
+stream delivery, admission attempt, inbox write and receipt ID. The turn
+was stored and acknowledged in 113–119 ms. Cases covered groups and DMs,
+including files and both DM acknowledgement forms. Lost acknowledgement
+recovery and physical phone timings are separate.
+
+The sender queues a one-blob archive descriptor and its upload proof in
+one durable commit. If queueing fails, retry uses the already uploaded
+blob and the same descriptor. The network handover fence stays in place.
+The reader and history recovery look up each unique carrier ID once
+then check its actual state from the same covering index. In a synthetic
+30,000-carrier store with 5,000 read marks, the read sync sweep took
+33–35 ms. The warm history seed query over 12,000 copies went from
+37.0 to 14.5 ms median across eight paired runs. Storage uses SQLite FULL.
+`TestReadSyncBoundedBatchRecovery` checks the plan and delivery recovery.
+
+In a 6,000-row sync run on native Windows at `682f245d`, first useful
+history took 1.358 s and live delivery p50/p95/max was 135/252/769 ms
+across 386 sends. Linux ext4 peaks were 144 and 140 ms. Three Linux btrfs
+runs peaked at 1,414, 372 and 745 ms. A separate traced 1,255 ms stall
+overlapped slow log syncs in all four stores. The 1,100 ms limit remains
+unchanged. These timings measure delivery and leave the outliers open.
+
 ## Keyboard setup and recent agent choices, December 20, 2026
 
 Comic and Office share the setup controls. Using the local response then

@@ -1500,8 +1500,9 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 }
 
 // historySeedDeferred probes each retained copy's carrier by the state index
-// alone (outbox_carrier_state), never reading its envelope.
-const historySeedDeferred = `INSERT OR IGNORE INTO history_deferred(recipient_fp,dir,id) SELECT h.recipient_fp,h.source_dir,h.source_id FROM history_copies h WHERE h.recipient_fp=? AND NOT EXISTS(SELECT 1 FROM outbox o INDEXED BY outbox_carrier_state WHERE o.id=h.carrier AND o.state IN ('queued','waiting','custody','delivered','quarantined','archive_staged','archive_accepted'))`
+// alone (outbox_carrier_state), never reading its envelope. As in
+// readMarksPending, +state checks the one matching ID without a seek per state.
+const historySeedDeferred = `INSERT OR IGNORE INTO history_deferred(recipient_fp,dir,id) SELECT h.recipient_fp,h.source_dir,h.source_id FROM history_copies h WHERE h.recipient_fp=? AND NOT EXISTS(SELECT 1 FROM outbox o INDEXED BY outbox_carrier_state WHERE o.id=h.carrier AND +o.state IN ('queued','waiting','custody','delivered','quarantined','archive_staged','archive_accepted'))`
 
 // noteHistorySweep remembers a committed page's sweep place and held refs.
 func (a *Agent) noteHistorySweep(dev identity.Public, sweep historyDeferredScan, held map[string]*historyLedgerConflict) {
