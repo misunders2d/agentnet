@@ -40,6 +40,10 @@ function chatsUnread(o: T.Overview | null): { count: number; dot: boolean; label
   return all > 0 ? { count: 0, dot: true, label: "Unread in muted chats" } : { count: 0, dot: false };
 }
 
+/** tabBadgeAt: a phone tab's badge starts just right of its 20px icon and
+ *  grows rightward, so even "99+" never covers the icon on compact phones. */
+const tabBadgeAt = "left-[calc(50%+10px)] top-0.5";
+
 /** ChatsBadge: the Review badge's shape with the count, or a small dot. */
 function ChatsBadge({ u, at }: { u: ReturnType<typeof chatsUnread>; at: string }) {
   if (u.count > 0) return <span data-part="chats-unread" aria-hidden="true" className={"absolute " + at + " min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-on-danger text-[13px] font-bold tnum"}>{u.count > 99 ? "99+" : u.count}</span>;
@@ -147,8 +151,8 @@ function PhoneTabs({ tab, oks, overview, store, main, scroll }: { tab: Tab; oks:
               className={"relative flex min-h-14 flex-col items-center justify-center gap-0.5 text-[14px] font-semibold " + (lit(tab) === t.id ? "text-ink" : "text-muted")}>
               <span className={"grid h-7 w-12 place-items-center rounded-full " + (lit(tab) === t.id ? "bg-act text-act-ink stroke" : "")}><t.icon size={20} stroke={2} /></span>
               {t.label}
-              {t.id === "chats" && <ChatsBadge u={unread} at="right-[22%] top-1" />}
-              {t.id === "oks" && oks > 0 && <span className="absolute right-[22%] top-1 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-on-danger text-[13px] font-bold tnum">{oks}</span>}
+              {t.id === "chats" && <ChatsBadge u={unread} at={tabBadgeAt} />}
+              {t.id === "oks" && oks > 0 && <span className={"absolute " + tabBadgeAt + " min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-on-danger text-[13px] font-bold tnum"}>{oks}</span>}
             </button>
           ))}
           <button type="button" onClick={() => store.showTab("settings", tab === "settings" ? "list" : "")} aria-current={tab === "settings" ? "page" : undefined}
