@@ -154,7 +154,11 @@ adb -s "$serial" shell pm grant "$package" android.permission.POST_NOTIFICATIONS
 for suite in "${suites[@]}"; do
   stop_fixture
   for file in latency-fixture.mjs latency-input.json; do
-    adb -s "$serial" push "$RUNNER_TEMP/android-latency/$file" "$app_data/cache/$file"
+    source_file="$RUNNER_TEMP/android-latency/$file"
+    if [[ $file == latency-fixture.mjs && -f $RUNNER_TEMP/android-latency/latency-fixture-$suite.mjs ]]; then
+      source_file="$RUNNER_TEMP/android-latency/latency-fixture-$suite.mjs"
+    fi
+    adb -s "$serial" push "$source_file" "$app_data/cache/$file"
     adb -s "$serial" shell chown "$app_uid:$app_uid" "$app_data/cache/$file"
     adb -s "$serial" shell chmod 600 "$app_data/cache/$file"
   done

@@ -62,15 +62,19 @@ func TestUIResponsivenessRendered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	scripts := latencyScripts(t)
 	if dir := os.Getenv("AGENTNET_LATENCY_EXPORT"); dir != "" {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
-		fixture, err := os.ReadFile("testdata/latency_fixture.mjs")
-		if err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "latency-input.json"), seed, 0600); err != nil {
 			t.Fatal(err)
 		}
-		for name, data := range map[string][]byte{"latency-input.json": seed, "latency-fixture.mjs": fixture} {
+		for suite, data := range scripts {
+			name := "latency-fixture.mjs"
+			if suite != "" {
+				name = "latency-fixture-" + suite + ".mjs"
+			}
 			if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -113,14 +117,24 @@ func TestUIResponsivenessRendered(t *testing.T) {
 		if r.URL.Query().Get("token") == testToken {
 			http.SetCookie(w, &http.Cookie{Name: cookieName, Value: testToken, Path: "/", HttpOnly: true})
 		}
+		// Only fixture names checked at load time can enter the script URL.
+		suite := r.URL.Query().Get("suite")
+		if scripts[suite] == nil {
+			suite = ""
+		}
 		w.Header().Set("Content-Type", "text/html")
 		// The standalone page needs Comic's document rules. An injected fixture
 		// (Android) uses the rules already provided by the app's page.
-		w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AgentNet responsiveness fixture</title><link rel="stylesheet" href="/assets/skins/comic/document.css"><style>html,body,#fixture{margin:0;width:100%;height:100%}</style><div id="fixture"></div><script type="module" src="/latency-check.js"></script>`))
+		w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AgentNet responsiveness fixture</title><link rel="stylesheet" href="/assets/skins/comic/document.css"><style>html,body,#fixture{margin:0;width:100%;height:100%}</style><div id="fixture"></div><script type="module" src="/latency-check.js?suite=` + suite + `"></script>`))
 	})
 	mux.HandleFunc("GET /latency-check.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript")
-		http.ServeFile(w, r, "testdata/latency_fixture.mjs")
+		script := scripts[r.URL.Query().Get("suite")]
+		if script == nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(script)
 	})
 	mux.HandleFunc("GET /latency-input.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

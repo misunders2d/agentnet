@@ -138,6 +138,12 @@ the same workload, durability and 1,100 ms live-delivery bound.
   workspace management use `invitechoices,workspacechoices`. The desktop
   workflow runs the separate held-write checks as well. Android uses the
   same synthetic inputs in its WebView.
+- Put new opt-in scenarios in `internal/ui/testdata/latency_cases/<suite>.mjs`.
+  Before `// --- actions ---`, set up synthetic data and any host overrides.
+  After that line use the fixture's measures and visible predicates. The
+  runner includes just that scenario before mounting and inside the existing
+  action helpers. Android receives the same assembled script with the same
+  512 KiB limit. Keep the approved suite names in both platform runners.
 - For retained history, set `AGENTNET_LATENCY_HISTORY_SCALE=10` with
   `AGENTNET_LATENCY_SUITES=history,unread` in the normal
   `TestUIResponsivenessRendered` invocation. This exercises 4,000 messages
