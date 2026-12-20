@@ -19,7 +19,7 @@ try {
  const query=new URL(location.href).searchParams,token=query.get('token'),trustedFile=query.get('trustedFile')||'',trustedID=query.get('trustedID')||'',trustedBackend=query.get('runtimeWide')==='1'?'':query.get('trustedBackend')||'';
  const trustedCheckpoint=async(name,path)=>{if(query.get('runtimeWide')==='1')path=`${suite}/${p1||'baseline'}/${path}`;if(query.get('runtimeWide')==='1')(window.__runtimeStates||=[]).push(path);if(query.get('trusted')!=='1')return false;if(query.get('runtimeWide')==='1'&&query.get('runtimeState')!==path)return false;reports.trusted_checkpoint=name;reports.trusted_state_path=path;window.__agentnetTrustedCheckpoint={name,file:trustedFile,control_id:trustedID,state_path:path};await new Promise(resolve=>{window.__agentnetTrustedResume=resolve;});reports.trusted_interactions=window.__anTrustedInteractions||[];return true;};
  const paintDiagnostic=query.get('paintDiagnostic')||'';assert(['','baseline','motion','flat','no-background','no-shadow','no-radius','no-filter','no-scrim'].includes(paintDiagnostic),'Invalid paint diagnostic');if(paintDiagnostic)reports.paintDiagnostic=paintDiagnostic;
- const suite=window.__agentnetLatencySuite||query.get('suite')||'history',teamsPart=query.get('teamsPart')||'';assert(!teamsPart||suite==='teams'&&['list','group'].includes(teamsPart),'Invalid Teams page partition');reports.suite=suite;if(teamsPart)reports.teamsPart=teamsPart;reports.portableVector=p1;const extraSuites=['chatmenu','topics','groups','compose','media','video','review','outbox','scheduleedit','agents','teams','profile','storage','workspaces','permissions','requestdetails','topicdetails'];const extended=extraSuites.includes(suite);assert(['history','navigation','settings','unread','actions','messageactions',...extraSuites].includes(suite),'Unknown timing workload');
+ const suite=window.__agentnetLatencySuite||query.get('suite')||'history',teamsPart=query.get('teamsPart')||'';assert(!teamsPart||suite==='teams'&&['list','group'].includes(teamsPart),'Invalid Teams page partition');reports.suite=suite;if(teamsPart)reports.teamsPart=teamsPart;reports.portableVector=p1;const extraSuites=['chatmenu','topics','groups','compose','media','video','review','outbox','scheduleedit','agents','teams','profile','storage','workspaces','permissions','requestdetails','topicdetails','requestcards','transferdetails'];const extended=extraSuites.includes(suite);assert(['history','navigation','settings','unread','actions','messageactions',...extraSuites].includes(suite),'Unknown timing workload');
  if(token)await fetch('/?t='+encodeURIComponent(token));
  const read=async path=>{const r=await fetch(path);if(!r.ok)throw Error('Fixture read HTTP '+r.status);return r.json();};
  const seed=window.__agentnetLatencyInput||await read('/latency-input.json');
@@ -76,6 +76,8 @@ try {
  const relayStorage={can_admin:true,configured:true,connected:true,state:'connected',local:{files:2,bytes:3072},remote:{files:0,bytes:0},pending:{files:2,bytes:3072},remote_only_files:0,migration:{running:false,files:0,bytes:0,total_files:0,total_bytes:0}};
  const staged=[];reports.files=staged;
  const fileHash=async f=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await Blob.prototype.arrayBuffer.call(f)))).map(b=>b.toString(16).padStart(2,'0')).join('');
+ const cardRequests={};
+ let refuseCardResolve=true;
  if(extended){
   view.messages=view.messages.slice(-4*historyScale);delete view.messages.at(-1).quote;
   overview.person.state='self';overview.role='person';overview.groups=true;overview.persons=true;overview.topic_list=true;
@@ -114,6 +116,19 @@ try {
    overview.links=[0,1].map(i=>({id:String(i+4).repeat(32),name:'Fixture review phone '+i,address:'fixture/review-'+i,fingerprint:'9'.repeat(64),state:'pending',requested_at:now,expires:future}));
    reports.nativeAuthority='presentation + invented response only; no native tool executed';
   }
+  if(suite==='requestcards'){
+   for(const [digit,state,action,body] of [
+    ['a','interrupted','resolve','Fixture interrupted request'],
+    ['b','running','cancel','Fixture running request'],
+    ['c','interrupted','resolve','Fixture second interrupted request'],
+   ]){
+    const id=digit.repeat(32);
+    const request={...clone(view.messages[0]),id,lid:id,dir:'in',from:peer.address,kind:'task',body,state,actions:state==='interrupted'?['accept',action]:[action],at:now};
+    cardRequests[digit]=request;
+    view.messages.push(request);
+    overview.needs_you.push({id,conv:view.id,peer:peer.address,kind:'task',reason:'agent_'+state,why:'',excerpt:body,actions:state==='interrupted'?['accept',action]:[action],at:now});
+   }
+  }
   if(suite==='requestdetails'){
    // Requests decisions absent from the review suite: relay group-admin asks
    // (refused, reviewed, approved), a company-settings notice and one held
@@ -129,6 +144,55 @@ try {
    }
   }
  }
+ // Continue whole topic (Conversation.transfer.tsx): the source DM's main flow,
+ // an exact destination group with one active topic, and a chat whose read is
+ // refused. Invented records; quotation parts are only counted, never sent.
+ const transfer=suite==='transferdetails'?{
+  dest:{id:'e'.repeat(64),kind:'group',title:'Fixture transfer destination',peer,role:'member',count:0,unread:0},
+  other:{id:'f'.repeat(64),kind:'group',title:'Fixture unreadable chat',peer,role:'member',count:0,unread:0},
+  topics:[{id:'2'.repeat(32),conv:'e'.repeat(64),title:'Fixture destination topic',renamed:true,state:'active',last:'',last_at:now,count:0,unread:0},{id:'3'.repeat(32),conv:'e'.repeat(64),title:'Fixture finished topic',renamed:true,state:'done',last:'',last_at:now,count:0,unread:0}],
+  recipients:Array.from({length:18},(_,i)=>({person:'fixture-recipient-'+i,address:'recipient'+(i+1)+'/desk',fingerprint:'99999999-99999999-99999999-'+String(i).padStart(8,'0'),label:'Recipient '+(i+1),role:'member'})),
+  requests:[],applied:[],messages:[],refuse:{preview:false,apply:false,cancel:false},hold:null,release:null,held:false,review:null,pointer:null,reviews:0}:null;
+ if(transfer)overview.dms.push(transfer.dest,transfer.other);
+ const transferHeader=()=>clone({...transfer.review,audience:transfer.recipients.slice(0,16),audience_total:transfer.recipients.length,audience_next:16});
+ const transferAPI=async(p,u,b)=>{
+  const t=transfer;t.requests.push({path:p,body:clone(b??null)});
+  const scoped=b&&Object.keys(b).length===2&&b.source===view.id&&b.topic==='';
+  if(p==='/api/dm'){await pause(chatLoadDelay);if(u.searchParams.get('id')===t.other.id)throw Error('Synthetic chat unreadable here');return clone({...view,id:t.dest.id,kind:'group',title:t.dest.title,role:'member',members:[me,peer],agents:[],guests:[],topics:t.topics,messages:t.messages});}
+  if(p==='/api/topic/transfer/location'){await pause(25);return scoped&&t.pointer?clone(t.pointer):null;}
+  if(p==='/api/topic/transfer/status'){assert(scoped,'exact snapshot status scope');await pause(25);return t.review&&transferHeader();}
+  if(p==='/api/topic/transfer/preview'){
+   assert(b.source===view.id&&b.topic===''&&!b.peer&&!b.thread,'review names the exact source topic');await pause(50);
+   if(t.refuse.preview){t.refuse.preview=false;throw Error('Synthetic review refused; nothing was reviewed');}
+   t.reviews++;t.review={...clone(b),id:String(t.reviews*2+2).repeat(32),token:String(t.reviews*2+3).repeat(64),created_at:now,cutoff:1,total_items:12,total_batches:2,total_files:1,total_bytes:4096,cursor:0,state:'review',audience_pending:false};return transferHeader();
+  }
+  const r=t.review;assert(r&&b.id===r.id&&b.token===r.token,'exact reviewed snapshot '+p);
+  if(p==='/api/topic/transfer/page'){
+   await pause(50);
+   if(b.audience_after!==undefined){assert(Object.keys(b).length===3&&[0,16].includes(b.audience_after),'exact recipients page');return{id:r.id,token:r.token,after:0,next:0,done:false,items:[],body:'',audience:clone(t.recipients.slice(b.audience_after,b.audience_after+16)),audience_total:t.recipients.length,audience_next:b.audience_after+16<t.recipients.length?b.audience_after+16:0};}
+   assert(Object.keys(b).length===3&&Number.isInteger(b.after)&&b.after>=0&&b.after<r.total_batches,'exact quotation part');
+   return{id:r.id,token:r.token,after:b.after,next:b.after+1,done:b.after===r.total_batches-1,items:[{id:'8'.repeat(32),lid:'8'.repeat(32),author:'22222222-22222222-22222222-22222222',hash:'6'.repeat(64),from:peer.address,sent_at:now,body:'Source quotation '+(b.after+1),files:[]}],body:'Fixture snapshot part '+(b.after+1)+'\n\n> Retained source message.'};
+  }
+  if(p==='/api/topic/transfer/apply'){
+   assert(Object.keys(b).length===3,'apply names only the snapshot and its cursor');await pause(25);
+   if(t.refuse.apply){t.refuse.apply=false;throw Error('Synthetic queue refused; no part was queued');}
+   if(t.hold){const h=t.hold;t.hold=null;t.held=true;await h;t.held=false;}
+   if(r.state==='canceled')return transferHeader();
+   assert(b.cursor===r.cursor&&r.cursor<r.total_batches,'parts queue in order, once each');t.applied.push(b.cursor);r.cursor++;r.state=r.cursor===r.total_batches?'queued':'partial';
+   if(r.state==='queued'){
+    t.pointer={scope:view.id,topic:'',destination:r.destination,destination_topic:r.destination_topic||'',operation:r.id,at:1,writer:overview.me.fingerprint||'',revision:1,available:true};
+    t.messages=[{id:r.id,lid:r.id,dir:'out',from:overview.me.address,kind:'message',body:'Fixture continued quotation',state:'queued',delivery:'queued',origin:'ui',at:now,topic:r.destination_topic||'',can:[],actions:[],reactions:[]}];
+    if(r.destination_topic)t.topics[0].count=1;emit();
+   }
+   return transferHeader();
+  }
+  if(p==='/api/topic/transfer/cancel'){
+   assert(Object.keys(b).length===2,'cancel names only the snapshot');await pause(50);
+   if(t.refuse.cancel){t.refuse.cancel=false;throw Error('Synthetic cancel refused; remaining parts unchanged');}
+   r.state='canceled';return transferHeader();
+  }
+  throw Error('Unexpected topic transfer request '+p);
+ };
  // Private portable vectors; protocol-shaped invented records only.
  const portable={ops:new Map(),topicReads:[],dmReads:[],scheduleCreates:[],scheduleLost:false,bulk:[]};
  const secondConv='d'.repeat(64),sourceID='4'.repeat(32),destinationID='5'.repeat(32);
@@ -170,6 +234,7 @@ try {
   async api(path,body){
    if(extended){
     const u=new URL(path,location.href),p=u.pathname;
+    if(transfer&&(p.startsWith('/api/topic/transfer/')||p==='/api/dm'&&[transfer.dest.id,transfer.other.id].includes(u.searchParams.get('id'))))return transferAPI(p,u,body);
     // Assign asks in a new topic of the My agents room (MEL-713): a fixture room for that alone.
     if(p==='/api/groups/new'&&body?.title==='My agents'){await pause(25);reports.assignmentRoom={id:'a'.repeat(64),agents:[]};return{id:reports.assignmentRoom.id};}
     if(reports.assignmentRoom&&p==='/api/dm'&&u.searchParams.get('id')===reports.assignmentRoom.id)return clone({id:reports.assignmentRoom.id,kind:'group',title:'My agents',role:'admin',mine:true,members:[],peer:me,created:'2026-10-01T00:00:00Z',agents:reports.assignmentRoom.agents,topics:[],messages:[]});
@@ -227,6 +292,18 @@ try {
     if(p==='/api/groups/manage'){await pause(25);assert(body.conv===view.id,'exact group');const m=view.members.find(m=>m.person===body.person);if(body.action==='rename'){view.title=overview.dms[0].title=body.title;}else if(body.action==='promote')m.admin=true;else if(body.action==='demote')m.admin=false;else if(body.action==='remove')view.members=view.members.filter(m=>m.person!==body.person);else if(body.action==='leave'){view.role='left';overview.dms=[];}emit();return{queued:false};}
     if(p==='/api/request/followup'){await pause(25);assert(body.conv===view.id&&body.ref.id==='a'.repeat(32)&&body.ref.fingerprint===overview.me.fingerprint&&body.attempt===0,'tagged reply exact stored parent binding');view.messages.push({...body,lid:body.id,kind:'question',pid:'b'.repeat(32),from:overview.me.address,dir:'out',at:new Date().toISOString(),state:'queued',can:[],actions:[],reactions:[]});emit();return{note:'Reply queued in the original request context.'};}
     if(p==='/api/operator/decide'){await pause(25);if(nativeFailure){nativeFailure=false;throw Error('Synthetic native callback response unavailable');}return{note:'Fixture response saved; native result unknown'};}
+    if(suite==='requestcards'&&p==='/api/act'&&body?.do!=='read'){
+     const request=Object.values(cardRequests).find(m=>m.id===body.id);
+     assert(request&&request.actions.includes(body.do)&&Object.keys(body).sort().join(',')==='do,id','exact request-card decision');
+     reports.ownerDecisionAttempts.push(clone(body));
+     await pause(25);
+     if(request===cardRequests.c&&refuseCardResolve){refuseCardResolve=false;throw Error('Synthetic request-card decision refused');}
+     request.state=body.do==='cancel'?'cancelled':'resolved';
+     request.actions=[];
+     overview.needs_you=overview.needs_you.filter(r=>r.id!==request.id);
+     emit();
+     return{note:'Fixture request-card decision recorded'};
+    }
     if(suite==='requestdetails'&&p==='/api/groups/admin-requests'){await pause(25);const a=overview.group_admin_asks.find(a=>a.conv===body.conv&&a.person.person===body.person);assert(a&&a.bootstrap===body.bootstrap&&typeof body.approve==='boolean','exact group admin decision');if(adminRefusals){adminRefusals--;throw Error('Synthetic relay refusal: an admin can still use AgentNet');}overview.group_admin_asks=overview.group_admin_asks.filter(x=>x!==a);emit();return{recorded:true};}
     if(suite==='requestdetails'&&p==='/api/thread'){await pause(25);assert(u.searchParams.get('id')==='7'.repeat(32),'exact held device thread');return{id:'7'.repeat(32),peer:peer.address,key:{pending:false},approved:true,task_grant:'',messages:[]};}
     if(suite==='requestdetails'&&p==='/api/act'&&body?.do==='resolve'){await pause(25);assert(body.id==='3'.repeat(32),'exact notice hidden');overview.review=overview.review.filter(r=>r.id!==body.id);emit();return{note:'Fixture notice hidden'};}
@@ -427,6 +504,7 @@ try {
   'agentnet:internal/ui/web/src/features/Conversation.alltopics.tsx#f/Dialog.Close/#2':{primitive:'Dialog.Close',kind:'close'},
   'agentnet:internal/ui/web/src/features/Approvals.reports.tsx#native/Collapsible.Trigger/#1':{primitive:'Collapsible.Trigger',kind:'disclose'},
   'agentnet:internal/ui/web/src/features/Approvals.sheets.tsx#Details/Collapsible.Trigger/#1':{primitive:'Collapsible.Trigger',kind:'disclose'},
+  'agentnet:internal/ui/web/src/features/Approvals.card.tsx#dismiss/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Approvals.card.tsx#ProposalConfirmation/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Approvals.held.tsx#archiveable/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Approvals.held.tsx#copies/summary/#1':{primitive:'details/summary',kind:'toggle'},
@@ -2810,6 +2888,59 @@ try {
    reports.proposalPresentation={attempts:clone(reports.proposalAttempts),nativeEffects:false,refusedOnly:true};reports.ownerDecisionPresentation={attempts:clone(reports.ownerDecisionAttempts),nativeEffects:false,standingGrantWrites:0};
 
   }
+  if(suite==='requestcards'){
+   const row=m=>root.querySelector('[data-mid="'+m.id+'"]');
+   const card=m=>[...root.querySelectorAll('article')].find(a=>a.querySelector("[data-open]")&&a.textContent.includes(m.body));
+   const openSheet=async(id,button,title)=>tap(id,button,()=>onScreen(sheet(title)),'exact '+title+' confirmation visible');
+   const cancel=async(id,title)=>{
+    const d=sheet(title),writes=reports.ownerDecisionAttempts.length;
+    await tap(id,control('Cancel',d),()=>d.hasAttribute('data-ending-style')||!d.isConnected,'confirmation starts closing',()=>!d.isConnected);
+    await retire();
+    assert(reports.ownerDecisionAttempts.length===writes,'Cancel sent a request-card decision');
+   };
+   const handled='Mark as handled?',mark='Mark as handled';
+   await chat();
+   const interrupted=cardRequests.a;
+   const disclosure=()=>row(interrupted)?.querySelector('[data-terminal-request]');
+   await until(()=>!!disclosure(),'exact interrupted request');
+   await tap('requestcards.chat-disclose',disclosure().querySelector('summary'),()=>disclosure().open&&shown(control(mark,disclosure())),'interrupted request shows its handling action');
+   await openSheet('requestcards.chat-handle-open',control(mark,disclosure()),handled);
+   await cancel('requestcards.chat-handle-back',handled);
+   await openSheet('requestcards.chat-handle-reopen',control(mark,disclosure()),handled);
+   await tap('requestcards.chat-handle-confirm',control(mark,sheet(handled)),
+    brief(()=>onScreen(row(interrupted)?.querySelector('[data-dismiss-pending]'))),
+    'exact interrupted card shows handling feedback',
+    ()=>interrupted.state==='resolved'&&!!row(interrupted)&&!row(interrupted).querySelector('[data-dismiss-pending]')&&!disclosure()&&!sheet(handled));
+   await retire();
+
+   if(innerWidth<1024)await tap('requestcards.back-to-chats',control('Back to chats'),()=>!!initialChat(),'phone chat list visible before Requests');
+   const second=cardRequests.c,running=cardRequests.b;
+   await tap('requestcards.open',button(/^Requests/),()=>!!card(second)&&onScreen(card(running)),'Requests shows exact interrupted and running cards');
+   await openSheet('requestcards.list-handle-open',control(mark,card(second)),handled);
+   await cancel('requestcards.list-handle-back',handled);
+   await openSheet('requestcards.list-handle-reopen',control(mark,card(second)),handled);
+   await tap('requestcards.list-handle-refused',control(mark,sheet(handled)),
+    brief(()=>!card(second)&&!!card(running)),'only the selected request leaves attention immediately',
+    ()=>!!card(second)&&control(mark,card(second))?.disabled===false&&!!card(running)&&visibleText('Synthetic request-card decision refused'));
+   await retire();
+   await openSheet('requestcards.list-handle-retry',control(mark,card(second)),handled);
+   await tap('requestcards.list-handle-confirm',control(mark,sheet(handled)),
+    brief(()=>!card(second)&&!!card(running)),'retried request leaves attention immediately',
+    ()=>second.state==='resolved'&&!card(second)&&!!card(running)&&!sheet(handled));
+   await retire();
+
+   const stop='Stop this request?';
+   await openSheet('requestcards.list-stop-open',control('Stop',card(running)),stop);
+   await cancel('requestcards.list-stop-back',stop);
+   await openSheet('requestcards.list-stop-reopen',control('Stop',card(running)),stop);
+   const d=sheet(stop);
+   await tap('requestcards.list-stop-confirm',control('Stop',d),
+    brief(()=>!card(running)||control('Stop',card(running))?.disabled===true&&(d.hasAttribute('data-ending-style')||!d.isConnected)),
+    'exact running request becomes non-actionable and confirmation closes',
+    ()=>running.state==='cancelled'&&!card(running)&&!d.isConnected);
+   const expected=[['resolve',interrupted.id],['resolve',second.id],['resolve',second.id],['cancel',running.id]];
+   assert(JSON.stringify(reports.ownerDecisionAttempts.map(a=>[a.do,a.id]))===JSON.stringify(expected),'only exact decisions were attempted, including the explicit retry');
+  }
   if(suite==='requestdetails'){
    const card=title=>[...root.querySelectorAll('article')].find(a=>shown(a)&&a.textContent.includes(title)),ask=i=>card('Fixture admin ask '+i+' asks');
    await tap('requestdetails.open',button(/^Requests/),()=>[...scope().querySelectorAll('h1,h2')].some(h=>h.textContent==='Requests'&&onScreen(h))&&!!ask(0)&&!!ask(1),'Requests heading and both exact group admin asks visible');
@@ -2885,6 +3016,99 @@ try {
    await closeSheet('topicdetails.merge-cancel','Merge this topic');assert(reports.apiCalls.filter(c=>c.path.includes('/organization/')).length===m0,'cancelled merge wrote');
    const main=()=>bar()?.querySelector('button[aria-pressed]');
    await tap('topicdetails.main',main(),()=>main()?.getAttribute('aria-pressed')==='true','main chip chosen at input',()=>main()?.getAttribute('aria-pressed')==='true'&&!cur());
+  }
+  if(suite==='transferdetails'){
+   // Continue whole topic: every reachable choice, preview page, pause, refusal and
+   // retry. Pending feedback, the exact request and the confirmed result are separate.
+   const T=transfer,sheetTitle='Continue whole topic',d=()=>sheet(sheetTitle),inD=name=>d()&&control(name,d());
+   const textIn=s=>!!d()&&d().textContent.includes(s),status=s=>!!d()&&[...d().querySelectorAll('[role="status"]')].some(e=>shown(e)&&e.textContent===s);
+   const alertIn=s=>!!d()&&[...d().querySelectorAll('[role="alert"]')].some(e=>shown(e)&&e.textContent.includes(s));
+   const selects=()=>d()?[...d().querySelectorAll('select')]:[],titleField=()=>d()?.querySelector('input:not([type="checkbox"])'),confirm=()=>d()?.querySelector('input[type="checkbox"]');
+   const footerClose=()=>d()&&[...d().querySelectorAll('button:not([aria-label])')].find(b=>shown(b)&&label(b)==='Close');
+   const calls=path=>T.requests.filter(r=>r.path===path),preview='/api/topic/transfer/preview',apply='/api/topic/transfer/apply',cancel='/api/topic/transfer/cancel';
+   const conversation=title=>root.querySelector('[data-part="conversation"][aria-label="'+title+'"]');
+   const ready=title=>onScreen(conversation(title)?.querySelector('[data-part="timeline"]'));
+   const opening=title=>[...root.querySelectorAll('section[aria-busy="true"]')].some(x=>x.getAttribute('aria-label')==='Opening '+title&&onScreen(x));
+   const topicOpen=()=>!!conversation(T.dest.title)?.querySelector('[data-topic="'+'2'.repeat(32)+'"][aria-current="true"]');
+   const banner=()=>[...root.querySelectorAll('[role="status"]')].find(e=>onScreen(e)&&e.textContent.startsWith('This topic’s snapshot continued in another chat.'));
+   const pending='0 of 2 parts queued. Closing pauses the remaining parts; reopen here to resume.',paused='1 of 2 parts queued. Closing pauses the remaining parts; reopen here to resume.',queued='All quotation parts queued. Delivery follows each message’s status.';
+   const reviewed=()=>textIn('12 source messages · 1 files · 2 quotation parts')&&textIn('Who can receive this snapshot (18)')&&textIn('Recipient 16 (recipient16/desk) · member');
+   const closing=dd=>()=>dd.hasAttribute('data-ending-style')||!dd.isConnected;
+   const noTransferWrites=()=>!calls(preview).length&&!calls(apply).length&&!calls(cancel).length;
+   await chat();
+   const header=()=>active('[data-part="conversation"] header');
+   const open=async(key,complete,description)=>{
+    await retire();
+    const more=control('More',header());
+    await tap('transferdetails.'+key+'-menu',more,()=>more.getAttribute('aria-expanded')==='true'&&onScreen(control('Continue topic elsewhere…')),'current chat menu offers whole-topic continuation');
+    await tap('transferdetails.'+key,control('Continue topic elsewhere…'),()=>!!d()&&!control('Continue topic elsewhere…'),'whole-topic sheet replaces the menu at input',()=>!status('Reading saved snapshot…')&&complete());
+   };
+   const empty=()=>selects().length===1&&selects()[0].value===''&&inD('Review whole topic')?.disabled===true;
+   await open('open-empty',empty);
+   {const dd=d();await tap('transferdetails.dismiss',dd.querySelector('button[aria-label="Close"]'),closing(dd),'sheet starts closing from its own close control',()=>!dd.isConnected);await retire();}
+   assert(noTransferWrites(),'opening and dismissing reviewed, queued or canceled nothing');
+   await open('open',empty);
+   await fill('transferdetails.destination-refused',selects()[0],T.other.id,()=>selects()[0]?.value===T.other.id&&(status('Reading the chat…')||alertIn('Synthetic chat unreadable here')),'exact chosen chat shows its own read state at input',
+    ()=>alertIn('Synthetic chat unreadable here')&&selects().length===1&&inD('Review whole topic')?.disabled===true);
+   const topicValues=()=>selects()[1]?[...selects()[1].options].map(o=>o.value).join():'';
+   await fill('transferdetails.destination',selects()[0],T.dest.id,()=>selects()[0]?.value===T.dest.id&&!alertIn('Synthetic chat unreadable here'),'exact destination selected; previous read error cleared at input',
+    ()=>topicValues()===',new,'+'2'.repeat(32)&&inD('Review whole topic')?.disabled===false);
+   await fill('transferdetails.topic-new',selects()[1],'new',()=>selects()[1]?.value==='new'&&onScreen(titleField())&&inD('Review whole topic')?.disabled===true,'new topic asks for its name; review waits for it');
+   await fill('transferdetails.topic-title',titleField(),'Fixture continued topic',()=>titleField()?.value==='Fixture continued topic'&&inD('Review whole topic')?.disabled===false,'named new topic enables review');
+   await fill('transferdetails.topic-main',selects()[1],'',()=>selects()[1]?.value===''&&!titleField()&&inD('Review whole topic')?.disabled===false,'main flow drops the topic name');
+   await fill('transferdetails.topic-existing',selects()[1],'2'.repeat(32),()=>selects()[1]?.value==='2'.repeat(32)&&!titleField()&&inD('Review whole topic')?.disabled===false,'exact active destination topic chosen');
+   assert(noTransferWrites(),'choices are local until review');
+   T.refuse.preview=true;
+   await tap('transferdetails.review-refused',inD('Review whole topic'),brief(()=>inD('Reviewing…')?.disabled===true&&d().querySelector('fieldset')?.disabled===true),'review pending at input; choices locked',
+    ()=>alertIn('Synthetic review refused')&&inD('Review whole topic')?.disabled===false&&selects()[1]?.value==='2'.repeat(32)&&!T.review);
+   const exact=JSON.stringify({source:view.id,topic:'',destination:T.dest.id,destination_topic:'2'.repeat(32)});
+   assert(calls(preview).length===1&&JSON.stringify(calls(preview)[0].body)===exact,'review names the exact source, destination chat and topic: '+JSON.stringify(calls(preview)));
+   await tap('transferdetails.review',inD('Review whole topic'),brief(()=>inD('Reviewing…')?.disabled===true&&!alertIn('Synthetic review refused')),'retry pending at input; previous refusal cleared',
+    ()=>reviewed()&&textIn('Quotation preview 1 of 2')&&textIn('Fixture snapshot part 1')&&status(pending)&&inD('Continue with this snapshot')?.disabled===true);
+   assert(calls(preview).length===2&&JSON.stringify(calls(preview)[1].body)===exact&&!calls(apply).length,'retry repeats the identical review once and queues nothing');
+   await tap('transferdetails.recipients-next',inD('Next recipients'),brief(()=>inD('Next recipients')?.disabled===true&&!!d().querySelector('ul[aria-busy="true"]')),'recipients list shows its read at input',
+    ()=>textIn('Recipient 17 (recipient17/desk) · member')&&textIn('Recipient 18 (recipient18/desk) · member')&&!textIn('Recipient 1 (recipient1/desk)')&&inD('Previous recipients')?.disabled===false);
+   await tap('transferdetails.recipients-previous',inD('Previous recipients'),brief(()=>inD('Previous recipients')?.disabled===true&&!!d().querySelector('ul[aria-busy="true"]')),'recipients list shows its read at input',
+    ()=>textIn('Recipient 1 (recipient1/desk) · member')&&!textIn('Recipient 17 (')&&inD('Previous recipients')?.disabled===true);
+   await tap('transferdetails.part-next',inD('Next part'),brief(()=>status('Reading part 2 of 2…')),'exact next part read at input',
+    ()=>textIn('Quotation preview 2 of 2')&&textIn('Fixture snapshot part 2')&&inD('Next part')?.disabled===true&&inD('Previous part')?.disabled===false);
+   await tap('transferdetails.part-previous',inD('Previous part'),brief(()=>status('Reading part 1 of 2…')),'exact previous part read at input',
+    ()=>textIn('Quotation preview 1 of 2')&&textIn('Fixture snapshot part 1')&&inD('Previous part')?.disabled===true);
+   await tap('transferdetails.confirm',confirm(),()=>confirm()?.checked===true&&inD('Continue with this snapshot')?.disabled===false,'reviewed confirmation enables continuing');
+   T.refuse.apply=true;
+   await tap('transferdetails.apply-refused',inD('Continue with this snapshot'),brief(()=>inD('Queuing…')?.disabled===true&&!!inD('Pause and close')),'queuing pending at input; closing would pause',
+    ()=>alertIn('Synthetic queue refused')&&inD('Continue with this snapshot')?.disabled===false&&status(pending)&&!T.applied.length);
+   T.hold=new Promise(r=>{T.release=r;});
+   await tap('transferdetails.apply',inD('Continue with this snapshot'),()=>inD('Queuing…')?.disabled===true&&!!inD('Pause and close')&&!alertIn('Synthetic queue refused'),'queuing pending at input; previous refusal cleared',
+    ()=>T.held&&inD('Queuing…')?.disabled===true&&status(pending));
+   {const dd=d();await tap('transferdetails.pause',inD('Pause and close'),closing(dd),'closing at input pauses the remaining parts',()=>!dd.isConnected);await retire();}
+   T.release();await until(()=>!T.held&&T.review.cursor===1,'part in flight answered');await pause(300);
+   assert(T.applied.join()==='0'&&calls(apply).length===2&&T.review.state==='partial','pause stops before the next part: '+JSON.stringify(calls(apply).map(c=>c.body)));
+   await open('resume-open',()=>status(paused)&&inD('Resume this snapshot')?.disabled===true&&textIn('Quotation preview 2 of 2'),'saved partial snapshot reopens');
+   T.refuse.cancel=true;
+   await tap('transferdetails.cancel-refused',inD('Cancel remaining'),brief(()=>inD('Canceling…')?.disabled===true),'cancel pending at input',
+    ()=>alertIn('Synthetic cancel refused')&&inD('Cancel remaining')?.disabled===false&&!textIn('Canceled.')&&status(paused)&&T.review.state==='partial');
+   await tap('transferdetails.resume-confirm',confirm(),()=>confirm()?.checked===true&&inD('Resume this snapshot')?.disabled===false,'reviewed confirmation enables resuming');
+   await tap('transferdetails.resume',inD('Resume this snapshot'),brief(()=>inD('Queuing…')?.disabled===true&&!alertIn('Synthetic cancel refused')),'remaining part queuing at input; previous refusal cleared',
+    ()=>status(queued)&&!!inD('Open destination')&&!inD('Cancel remaining')&&!confirm());
+   assert(T.applied.join()==='0,1'&&calls(cancel).length===1&&T.review.state==='queued'&&T.messages.length===1&&T.messages.every(m=>m.state==='queued'&&m.delivery==='queued'),'each part queued once; queued is not reported as delivered');
+   {const dd=d();await tap('transferdetails.open-destination',inD('Open destination'),()=>closing(dd)()&&(opening(T.dest.title)||ready(T.dest.title)||!!conversation(T.dest.title)),'sheet closes and the exact destination opens at input',
+    ()=>!dd.isConnected&&ready(T.dest.title)&&topicOpen()&&!!conversation(T.dest.title)?.textContent.includes('Fixture continued quotation'));await retire();}
+   if(!initialChat()&&control('Back to chats'))await tap('transferdetails.back',control('Back to chats'),()=>!!initialChat(),'chat list visible');
+   await tap('transferdetails.source-reopen',initialChat(),()=>opening(peer.label)||ready(peer.label),'exact source conversation opening at input',()=>ready(peer.label)&&!!banner()&&!!control('Open destination',banner()));
+   await open('done-open',()=>status(queued)&&!!inD('Choose a fresh snapshot')&&!!inD('Open destination'),'queued snapshot reopens as done');
+   await tap('transferdetails.fresh',inD('Choose a fresh snapshot'),()=>selects()[0]?.value===T.dest.id&&!textIn('Quotation preview')&&!!inD('Review whole topic'),'fresh choice replaces the finished review locally');
+   assert(calls(preview).length===2,'fresh choice reviews nothing by itself');
+   await until(()=>selects().length===2&&inD('Review whole topic')?.disabled===false,'destination chat read for the fresh choice');
+   await tap('transferdetails.review-fresh',inD('Review whole topic'),brief(()=>inD('Reviewing…')?.disabled===true),'fresh review pending at input',()=>reviewed()&&textIn('Quotation preview 1 of 2')&&status(pending)&&T.review.id==='6'.repeat(32));
+   assert(calls(preview).length===3&&JSON.stringify(calls(preview)[2].body)===JSON.stringify({source:view.id,topic:'',destination:T.dest.id}),'fresh review names the exact destination main flow');
+   await tap('transferdetails.cancel',inD('Cancel remaining'),brief(()=>inD('Canceling…')?.disabled===true),'cancel pending at input',
+    ()=>status('Canceled. 0 already queued parts keep their delivery status.')&&!inD('Cancel remaining')&&!inD('Continue with this snapshot')&&!confirm());
+   assert(calls(cancel).length===2&&calls(cancel)[1].body.id==='6'.repeat(32)&&T.applied.join()==='0,1','cancel names only the fresh snapshot and queues nothing');
+   {const dd=d();await tap('transferdetails.close',footerClose(),closing(dd),'sheet starts closing from its footer Close',()=>!dd.isConnected);await retire();}
+   await tap('transferdetails.banner-destination',control('Open destination',banner()),()=>opening(T.dest.title)||ready(T.dest.title)||!!conversation(T.dest.title),'private location opens the exact destination at input',()=>ready(T.dest.title)&&topicOpen()&&!!conversation(T.dest.title)?.textContent.includes('Fixture continued quotation'));
+   assert(calls(apply).length===3&&calls(preview).length===3&&calls(cancel).length===2,'no extra transfer writes');
+   assert(calls('/api/topic/transfer/location').length&&calls('/api/topic/transfer/location').every(c=>Object.keys(c.body).length===2&&(c.body.source===view.id&&c.body.topic===''||c.body.source===T.dest.id&&['','2'.repeat(32)].includes(c.body.topic)))&&calls('/api/topic/transfer/location').some(c=>c.body.source===view.id),'location lookups name only one chat topic each: '+JSON.stringify(calls('/api/topic/transfer/location').map(c=>c.body)));
   }
   if(suite==='storage'){
    await settings('Storage');await until(()=>control('Free up space…'),'storage loaded');

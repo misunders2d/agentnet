@@ -32,13 +32,21 @@ export function ApprovalCard({ message, dm, thread, compact, content }: { messag
   const o = useStore(store, (s) => s.overview);
   const dismiss = useStore(store, () => store.pendingDismiss(message, dm || thread));
   const names = useAgentNames();
-  if (dismiss) return <p role="status" data-dismiss-pending className="mx-auto py-2 text-center text-[14px] text-muted">
+  // An expanded card can be taller than the phone. When it collapses,
+  // reveal the result of this tap once, never a dismiss from another view.
+  const revealPending = useRef(false);
+  if (dismiss) return <p ref={node => {
+    if (node && revealPending.current) {
+      revealPending.current = false;
+      node.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }
+  }} role="status" data-dismiss-pending className="mx-auto py-2 text-center text-[14px] text-muted">
     {dismiss.saved ? "Marked as handled. No reply was sent." : "Marking as handled…"}
   </p>;
   if ((message.actions || []).includes("do_it")) return <ProposalConfirmation m={message}/>;
   const phase = phaseOf(message);
   if (phase) {
-    const card = <OwnerCard m={message} dm={dm} thread={thread} o={o} names={names} phase={phase} />;
+    const card = <OwnerCard revealPending={revealPending} m={message} dm={dm} thread={thread} o={o} names={names} phase={phase} />;
     if (compact || phase === "stopped") {
       const agent = myAgent(message, names, o, dm);
       const state = message.dir === "in" ? message.state : message.exec?.state;
@@ -126,11 +134,11 @@ function WaitingLine({ m, o }: { m: Req; o: T.Overview | null }) {
 
 // ---- the owner's card -------------------------------------------------------
 
-interface Props { m: Req; dm?: T.DMThread | null; thread?: T.Thread | null; o: T.Overview | null; names: Record<string, string>; phase: Phase }
+interface Props { m: Req; dm?: T.DMThread | null; thread?: T.Thread | null; o: T.Overview | null; names: Record<string, string>; phase: Phase; revealPending: { current: boolean } }
 
 type Sheet = null | "always" | "approve" | "decline" | "stop" | "close";
 
-function OwnerCard({ m, dm, thread, o, names, phase }: Props) {
+function OwnerCard({ m, dm, thread, o, names, phase, revealPending }: Props) {
   const store = useApp();
   const { root } = useOwned();
   const [busy, setBusy] = useState("");
@@ -152,6 +160,7 @@ function OwnerCard({ m, dm, thread, o, names, phase }: Props) {
   const permissionName = permissionPerson ? personName(permissionPerson) : asker.name;
   const permissionTarget = permissionPerson?.person || m.from;
   const act = async (a: T.Action, ok: string) => {
+    if (a.do === "resolve") revealPending.current = true;
     setBusy(a.do);
     const result = await store.run((api) => api.act(a), ok);
     setBusy("");

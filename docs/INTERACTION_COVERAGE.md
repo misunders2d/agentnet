@@ -1,5 +1,34 @@
 # Next-release interaction coverage and responsiveness
 
+## Request cards and continuing a topic elsewhere, December 20, 2026
+
+At 320 and 360 px, confirming Mark as handled on a tall interrupted
+request collapsed its card above the visible log. The request changed,
+but the reader could see neither the old card nor its replacement.
+The card now reveals its own replacement once on confirmation. A synced
+dismissal from elsewhere leaves the scroll position alone. This follows
+the Telegram Web A local change and reconciliation flow (`f67a408`,
+`actions/api/reactions.ts`) already used by the store. Marking a request
+handled sends no reply. Refusal restores the exact request.
+
+In the Chromium Comic fixture, `requestcards` verified 284 inputs at
+1440, 390, 360 and 320 px, ordinary and delayed writes, normal and 10×
+history. The slowest feedback took 25.4 ms. The checks include opening
+and backing out of confirmations, refusing and retrying the same
+request, and stopping a running request.
+
+In the same four widths with normal history, `transferdetails` verified
+294 inputs including delayed writes. Local feedback took at most 42.8 ms.
+It checks the destination topic, both recipient and quotation pages,
+partial progress after pause, refusal, resume without requeuing part one,
+and cancellation. Each Open destination control must show the exact
+destination and topic. A queued quotation has no delivery claim.
+
+With production bundles on Chromium, Firefox and WebKit at 1440 and
+390 px, both suites passed 648 actions including delayed writes.
+Feedback took at most 62 ms. The slowest final result took 2,314 ms
+with writes delayed. All backend responses here are synthetic.
+
 ## Topic menu, title, reopening and merge review, December 20, 2026
 
 The `topicdetails` workload opens the actual chip when it fits. On a
