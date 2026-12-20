@@ -274,7 +274,13 @@ try {
  reports.workspaceIsolation={id:host.workspace.id,legacyPoisoned:isolateDrafts,isolatedFromLegacy:host.workspace.id!=='latency'};
  const ResizeObserverBefore=window.ResizeObserver;let historySnapshot;
  if(suite==='history')window.ResizeObserver=class extends ResizeObserverBefore{constructor(callback){super((entries,observer)=>{const before=historySnapshot?.();callback(entries,observer);if(before)(reports.historyResizeLog||=[]).push({at:performance.now(),before,after:historySnapshot(),targets:entries.map(e=>({part:e.target.dataset.part,height:e.contentRect.height}))});});}};
- const shadow=document.querySelector('#fixture').attachShadow({mode:'open'}),link=document.createElement('link');link.rel='stylesheet';link.href='/assets/skins/comic/style.css';shadow.append(link);
+ const shadow=document.querySelector('#fixture').attachShadow({mode:'open'}),link=document.createElement('link');link.rel='stylesheet';link.href='/assets/skins/comic/style.css';
+ // Match loader.js. Scrolling an unstyled document before mount finishes
+ // can leave the actual Review scroller at the top after layout changes.
+ await new Promise((resolve,reject)=>{
+  link.onload=resolve;link.onerror=()=>reject(Error('Could not load Comic stylesheet'));
+  shadow.append(link);
+ });
  // Diagnostic paint subtraction isolates renderer cost; it never qualifies the shipping UI.
  if(paintDiagnostic==='motion'||paintDiagnostic==='flat'){const style=document.createElement('style');style.textContent='*,*::before,*::after{animation:none!important;transition:none!important}'+(paintDiagnostic==='flat'?'*,*::before,*::after{box-shadow:none!important;filter:none!important;backdrop-filter:none!important;background-image:none!important;border-radius:0!important}':'');shadow.append(style);}
  if(paintDiagnostic==='no-background'||paintDiagnostic==='no-shadow'){const style=document.createElement('style');style.textContent=paintDiagnostic==='no-background'?'*,*::before,*::after{background-image:none!important}':'*,*::before,*::after{box-shadow:none!important}';shadow.append(style);}
@@ -2372,7 +2378,9 @@ try {
    await tap('review.open',button(/^Review/),()=>!!active('section[aria-label="Codex native request"]'),'native request presentation visible');
    const card=active('section[aria-label="Codex native request"]');assert(card.textContent.includes('printf fixture'),'native card exact operation missing');
    const pendingResponse=text=>{const el=control(text,active('section[aria-label="Codex native request"]'));return el?.disabled===true&&onScreen(el);};
-   await tap('review.native-deny',control('Deny this action',card),brief(()=>pendingResponse('Sending denial…')),'invented callback response saved, native result explicitly pending',()=>card.textContent.includes('Response saved.'));
+   const deny=control('Deny this action',card);assert(deny,'Missing control review.native-deny');deny.scrollIntoView({block:'nearest'});await frame();
+   assert(onScreen(deny),'native deny control visible before input');
+   await measure('review.native-deny',()=>deny.click(),brief(()=>pendingResponse('Sending denial…')),'invented callback response saved, native result explicitly pending',()=>card.textContent.includes('Response saved.'));
    assert(!card.textContent.includes('completed successfully'),'invented callback claimed execution');
    const report=overview.review[0].report,renew=()=>{report.items[0].native.token='4'.repeat(32);emit();};renew();await until(()=>!!control('Allow this action')&&!control('Allow this action').disabled,'new exact native token controls');nativeFailure=true;
    await tap('review.native-allow-error',control('Allow this action'),brief(()=>pendingResponse('Sending approval…')),'lost callback response exposes same-ID retry',()=>control('Retry response')?.disabled===false&&visibleText('Synthetic native callback response unavailable'));
