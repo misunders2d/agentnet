@@ -77,10 +77,12 @@ export function ContributeHistory({ dm, ids, names, onClose, onDone }: {
     const known = a.role === "agent" && target?.agents?.find(v => v.pid === a.pid && v.host.address === a.address && v.host.fingerprint === a.fingerprint);
     return known ? agentName(known.agent_id, names, known.host, overview?.person) + " · " + niceDevice(a.address) : a.label || a.address;
   };
-  return <Sheet open onOpenChange={open => { if (!open && !busy) onClose(); }} title={creating ? "Create a destination group" : "Continue in a group"}
+  // Only a share in flight holds the sheet; a slow review read never does, and
+  // its late answer is dropped by current().
+  return <Sheet open onOpenChange={open => { if (!open && !(busy && locked)) onClose(); }} title={creating ? "Create a destination group" : "Continue in a group"}
     description={ids.length + (ids.length === 1 ? " selected message" : " selected messages")}
     footer={!creating && <div className="flex flex-wrap justify-end gap-2">
-      <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
+      <Button variant="ghost" disabled={busy && locked} onClick={onClose}>Cancel</Button>
       {review ? <Button variant="act" disabled={busy} onClick={() => void apply()}>{busy ? "Sharing…" : locked ? "Retry this share" : "Share selected history"}</Button>
         : <Button variant="act" disabled={busy || !target || !ids.length || !!problem || topic === "new" && !title.trim()} onClick={() => void prepare()}>{busy ? "Checking…" : "Review history and audience"}</Button>}
     </div>}>

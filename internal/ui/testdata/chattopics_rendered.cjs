@@ -70,6 +70,8 @@ window.replyStop=(state,refused='',execAttempt=2)=>{const m=thread.messages[0],r
 window.resolvePending=()=>{topics[0].pending_ids=[];topics[0].pending=topics[0].waiting=false;changed?.({type:'change',seq:++overview.seq});};
 const host={version:1,platform:'daemon',workspace:{id:'default',name:'P11 local fixture',endpoint:location.origin,address:me.address,realm:'',state:'enrolled'},workspaces:null,skins:[],onSkinsChange(){return()=>{};},onOpen(fn){open=fn;},listen(fn){changed=fn;return()=>{};},stage:async()=>{throw Error('No fixture files');},file:async()=>{throw Error('No fixture files');},api:async(p,body)=>{
  fixture.requests.push({path:p,body});const url=new URL(p,location.origin);
+ // A held review read; its late answer keeps the fixture's operation numbering.
+ if(fixture.holdPreview&&p==='/api/history/contribution/preview'){const n=fixture.previews;await fixture.holdPreview;fixture.holdPreview=null;fixture.previews=n-1;}
  if(stopMode&&p==='/api/operator/decide'){sessionStorage.setItem('stopQueued','1');if(stopResultMode){sessionStorage.setItem('stopDecision',body.send_id);sessionStorage.setItem('stopDecisionCount',String(Number(sessionStorage.getItem('stopDecisionCount')||0)+1));}thread.messages[0].stop.pending=true;changed?.({type:'change',seq:++overview.seq});return {note:'Stop queued; host offline.'};}
  if(p.startsWith('/api/overview'))return structuredClone(overview);
  if(rapidAskRows&&p.startsWith('/api/agents'))return {host:peer.address,local:false,agents:[{record:{id:rapidAgent,host:peer.address,host_key:peer.fingerprint,label:'Fixture Pi',harness:'pi'},enabled:true}],sessions:[]};
@@ -373,7 +375,12 @@ const server = http.createServer((req, res) => {
           await page.locator('[data-mid="'+ '1'.repeat(32)+'"]').click();await page.getByText('2 messages selected',{exact:true}).waitFor();
           const launch=async()=>{await page.getByRole('button',{name:'Continue in a group',exact:true}).click();return page.getByRole('dialog',{name:'Continue in a group',exact:true});};
           const choose=async sheet=>{const select=sheet.getByRole('combobox',{name:'Destination group',exact:true});assert.equal(await select.getByRole('option',{name:'Frozen archive',exact:true}).count(),0);await select.selectOption('d'.repeat(64));await sheet.getByRole('combobox',{name:'Destination topic',exact:true}).selectOption('5'.repeat(32));assert(await sheet.getByRole('checkbox',{name:'terms.md',exact:true}).isChecked());assert(await sheet.getByRole('checkbox',{name:/unavailable.md/}).isDisabled());};
-          let sheet=await launch();await choose(sheet);await sheet.getByRole('button',{name:'Review history and audience',exact:true}).click();
+          // A slow review read shows its own state at once and never holds the sheet open; its late answer is dropped.
+          let sheet=await launch();await choose(sheet);await page.evaluate(()=>{fixture.holdPreview=new Promise(r=>fixture.releasePreview=r);});
+          const checkingStarted=Date.now();await sheet.getByRole('button',{name:'Review history and audience',exact:true}).click();await sheet.getByRole('button',{name:'Checking…',exact:true}).waitFor();const checkingMs=Date.now()-checkingStarted;assert(checkingMs<1100,tag+': review read feedback '+checkingMs+'ms');
+          await sheet.getByRole('button',{name:'Cancel',exact:true}).click();await sheet.waitFor({state:'hidden'});await page.evaluate(()=>fixture.releasePreview());await page.waitForFunction(()=>!fixture.holdPreview);await page.waitForTimeout(100);
+          assert.equal(await page.getByRole('dialog',{name:'Continue in a group',exact:true}).count(),0,tag+': late review answer reopens nothing');console.log(JSON.stringify({tag,historyReviewFeedbackMs:checkingMs}));
+          sheet=await launch();await choose(sheet);await sheet.getByRole('button',{name:'Review history and audience',exact:true}).click();
           await sheet.getByText('Share with “Launch review”',{exact:true}).waitFor();
           const audience=sheet.getByRole('region',{name:'Reviewed audience',exact:true});assert.match(await audience.innerText(),/Sergey.*member/s);assert.match(await audience.innerText(),/Vitalii’s Analyst.*agent/s);assert.match(await audience.innerText(),/Vitalii’s Reviewer.*agent/s);assert.equal(await audience.getByRole('listitem').count(),4,'Distinct same-host agents both remain in reviewed audience');
           assert.match(await sheet.innerText(),/terms.md.*included/s);await shot('history-review');
