@@ -12579,7 +12579,7 @@ export class Engine {
       if (!member && allParts.some(p => p.role === "human" && p.host?.address === this.address && p.host.fingerprint === this.fp))
         msgs = msgs.filter(m => m.sub !== "event" || allParts.some(p => p.pid === m.pid && (p.role !== "human" ? !!p.decision : p.host?.address === this.address && p.host.fingerprint === this.fp || p.decision && ["active", "dismissed"].includes(p.state))));
       msgs = await this.oneRowPerRecord(msgs, new Map(allParts.filter(p => p.role === "human").map(p => [p.pid, p])));
-      this.needsYouOf(c.id, participations, msgs, (read.byConv.inbox.get(c.id)||[]).filter(r=>r.control), needsYou, heldTurns, words, privateReports, read);
+      const heldCount = this.needsYouOf(c.id, participations, msgs, (read.byConv.inbox.get(c.id)||[]).filter(r=>r.control), needsYou, heldTurns, words, privateReports, read);
       if (this.erasedConv(c.id) && !msgs.some((m) => !m.sub)) continue; // deleted here, and no later turn: not listed until one comes
       for (const info of participations.filter(p => p.role !== "human")) {
         if (!info.host) continue;
@@ -12620,7 +12620,7 @@ export class Engine {
         title: msgs[0] ? line(msgs[0]) : "", last: msgs.length ? wire.topicOrganization(msgs.at(-1).topic_event)?await this.topicOrganizationNotice(c.id,msgs.at(-1).topic):line(msgs.at(-1)) : "",
         ...(msgs.length ? {last_id:previewMessageID(msgs,msgs.at(-1))} : {}),
         last_at: iso(msgs.length ? msgs[msgs.length - 1].at : c.created * 1000),
-        unread: [...presented.values()].filter(m=>m.unread&&!m.deleted).length, held: msgs.filter((m) => this.heldOpen(m, msgs) && !this.retractedInView(m,read)).length,
+        unread: [...presented.values()].filter(m=>m.unread&&!m.deleted).length, held: heldCount,
         waiting: msgs.filter((m) => !!m.to && (m.delivery || m.state) === "waiting").length,
         guests: participations.filter((p) => p.state === "active").length, decide: 0, // who is present to help; decisions counted below
         ...(last ? { last_event: last } : {}) });
@@ -12787,6 +12787,7 @@ export class Engine {
     const originals = member ? [] : [...(await this.dmMembers(c, null, [], null, null, read)).values()];
     const humans = new Map([...parts].filter(([, p]) => p.role === "human"));
     msgs = await this.oneRowPerRecord(msgs, humans);
+    const heldOpen = this.heldOpenIn(msgs);
     const shownReply = linkReplies(msgs, this.fp);
     const answered = new Set(msgs.filter((r) => r.fp && replyCloses(r)).map((r) => shownReply(r.reply_to)));
     const pinned = (read.persons).filter((p) => p.state === "pinned"); // names for a record's author (liveagent.go dmPeople.known)
@@ -12795,7 +12796,7 @@ export class Engine {
       agents: infos.filter(p => p.role !== "human").map((info) => { const view = this.withInviteDecision(this.agentView(info, msgs, peer), read.inbox, read.outbox); if (!member) { view.can_ask = guestActive && view.can_ask; view.can_dismiss = false; if (view.can_ask) view.state_text = "In this conversation, on " + info.host.address + ". Ask it with @mention; its owner's permissions decide whether it runs."; } return view; }), // an accepted guest addresses active assistants under their owners' permissions
       messages: await Promise.all(msgs.map(async (m) => {
         const here = !m.fp && !m.excerpt_pid, out = here || !!m.own; // claimed excerpts have no verified original author key
-        const state = m.state === "conv_held" && !this.heldOpen(m, msgs) ? "manual" : m.state; // answered here (client.turnClosesHeld)
+        const state = m.state === "conv_held" && !heldOpen(m) ? "manual" : m.state; // answered here (client.turnClosesHeld)
         const event = m.sub === "continuity" ? m.body : m.sub === "event" ? this.eventText(m.body, peer, null, humans.get(m.pid) || false, { originals, member }) : "";
         const ev = m.sub === "event" ? this.eventFields(m.body, [peer, ...originals], pinned) : null;
         const agentAuthor = m.human && wire.agentAuthor(m.human) ? m.human.author_pid : "";
@@ -14467,19 +14468,38 @@ export class Engine {
   }
   async agentsOf(c, view = null) { return (await this.participationsOf(c,view)).filter(p => p.role !== "human"); }
 
-  // heldOpen: whether turn m, held for the person (conv_held: nothing runs
-  // it), still waits for them. The person's own turn in the same
-  // conversation, from this browser or another device of theirs, answers
-  // it if written once m had reached this browser, as client.turnClosesHeld
-  // closes it there (state manual): one written earlier and delivered late
-  // does not. A turn sent here was written when it was stored (at); one
-  // from another device at the start of the second that device stamped
-  // (ts). A request to an agent, an agent's output, a control or a record
-  // answers nothing.
-  heldOpen(m, msgs) {
+  // A person's own turn closes a held turn if written at or after the
+  // held turn reached this browser (client.turnClosesHeld). Linked turns
+  // use the device's stamped second, local turns use their stored time.
+  heldOpenIn(msgs) {
+    const answers = (x) => (x.own || !x.fp && !x.excerpt_pid) && !x.sub && !x.target &&
+      !String(x.origin || "").startsWith("agent:");
     const wrote = (x) => x.fp && Number.isSafeInteger(x.ts) ? x.ts * 1000 : x.at;
-    return m.state === "conv_held" && !msgs.some((x) => x !== m && (x.own || !x.fp && !x.excerpt_pid) && !x.sub && !x.target &&
-      !String(x.origin || "").startsWith("agent:") && wrote(x) >= m.at);
+    let indexed = false, legacyTime = false, latest, runnerUp;
+    return (m) => {
+      if (m.state !== "conv_held") return false;
+      if (!indexed) {
+        indexed = true;
+        // Keep two distinct objects so a candidate cannot answer itself.
+        for (const x of msgs) {
+          if (!answers(x)) continue;
+          const at = wrote(x);
+          if (typeof at !== "number") { legacyTime = true; break; }
+          if (Number.isNaN(at) || latest === x || runnerUp === x) continue;
+          if (!latest || at > wrote(latest)) {
+            runnerUp = latest;
+            latest = x;
+          } else if (!runnerUp || at > wrote(runnerUp)) {
+            runnerUp = x;
+          }
+        }
+      }
+      // Preserve JS comparison semantics for nonnumeric timestamps.
+      if (legacyTime || typeof m.at !== "number")
+        return !msgs.some((x) => x !== m && answers(x) && wrote(x) >= m.at);
+      const answer = latest === m ? runnerUp : latest;
+      return !answer || !(wrote(answer) >= m.at);
+    };
   }
 
   // needsYouOf adds what waits for this person in conversation conv
@@ -14514,9 +14534,10 @@ export class Engine {
       needsYou.push({ reason: "agent_invite", conv, pid: info.pid, peer: info.inviter ? info.inviter.address : "", why: sent ? words(info.host.address) + " did not apply your decision: " + sent.refused : (info.inviter ? info.inviter.label : "Someone") + " invited your agent on " + words(info.host.address) + (decidable ? ". Nothing runs unless you accept." : ". Decide there: this browser runs no agent."),
         excerpt: firstLine(info.note), at: first ? iso(first.at) : isoClaim(info.invited) || iso(this.now()), ...(decidable ? { actions: ["accept", "decline"] } : { decide_on: info.host.address }) });
     }
+    const start = held.length, heldOpen = this.heldOpenIn(msgs);
     for (const m of msgs) {
       if (m.state === "conv_held") {
-        if (this.heldOpen(m, msgs) && !this.retractedInView(m,read)) held.push({ reason: "person_turn", actions: ["resolve"], conv, ...(m.pid ? { pid: m.pid } : {}), id: m.id, peer: m.from, kind: m.kind, why: "Held for you: nothing runs it. Answer here if you want to.", excerpt: firstLine(maskSpoilers(m.body || "")), at: iso(m.at), ...(m.read ? {} : { unread: true }) });
+        if (heldOpen(m) && !this.retractedInView(m,read)) held.push({ reason: "person_turn", actions: ["resolve"], conv, ...(m.pid ? { pid: m.pid } : {}), id: m.id, peer: m.from, kind: m.kind, why: "Held for you: nothing runs it. Answer here if you want to.", excerpt: firstLine(maskSpoilers(m.body || "")), at: iso(m.at), ...(m.read ? {} : { unread: true }) });
         continue;
       }
       const info = m.pid && m.target && ["question", "task"].includes(m.kind) ? infos.find((p) => p.pid === m.pid) : null;
@@ -14534,6 +14555,7 @@ export class Engine {
       needsYou.push({ reason: { awaiting: "agent_awaiting", needs_human: "agent_needs_human", interrupted: "agent_interrupted", running: "agent_running" }[e.state], conv, pid: m.pid, id: m.id, target:m.target, peer: here ? this.address : m.from, kind: m.kind,
         why, excerpt: firstLine(maskSpoilers(m.body || "")), at: iso(m.at), decide_on: e.host, ...(e.stale ? { stale: true } : {}), ...(!e.stale && this.continuationOf(m,fp,e)?{continuation:this.continuationOf(m,fp,e),actions:["continue"]}:{}) });
     }
+    return held.length - start;
   }
 
   // hostStateWords is what is known of a request's host device that has no
