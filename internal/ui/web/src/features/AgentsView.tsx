@@ -107,7 +107,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 function MyAgent({ o, r, onSaved }: { o: T.Overview; r: Load<T.ResponderView>; onSaved: (view: T.ResponderView) => void }) {
   const [editing,setEditing]=useState(false),v=r.v;
   // One line, not a card of its own (design review 2026-12-20); the choice opens full width below it.
-  return <div className="space-y-2 px-1">
+  return <div className="space-y-2">
     <div className="flex flex-wrap items-center gap-x-2 text-[15px]">
       <span className="text-text-2 after:content-[':']">Default for requests without an agent</span>
       <span className="font-semibold">{v?.harness&&!v.manual?capital(v.harness)+" · "+niceDevice(o.me.address):"Questions and tasks wait for you."}</span>

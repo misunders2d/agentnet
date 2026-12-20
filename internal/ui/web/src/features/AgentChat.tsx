@@ -232,7 +232,7 @@ export function OwnAgentChats({overview:o, includeLocal = true, query = "", onSt
     {targets.map(t => <div key={t.host + "#" + (t.agentId || "")} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface p-3 stroke">
       <div className="min-w-0 flex-1 basis-40"><p className="font-semibold">{t.label}</p><p className="text-[14px] text-muted">On {niceDevice(t.host)}{t.unavailable ? " · " + t.unavailable : ""}</p></div>
       <AgentChatButton target={t} onStarted={onStarted} room={room} variant={quiet ? "outline" : "act"} />
-      <div className="w-full"><AgentModelReport overview={o} host={t.host} agentId={t.agentId} quiet={quiet} /></div>
+      <div className="w-full empty:hidden"><AgentModelReport overview={o} host={t.host} agentId={t.agentId} quiet={quiet} /></div>
     </div>)}
     {data.problems.map((p,i) => <p key={i} className="text-[14px] text-muted">Agent list unavailable: {p}</p>)}
   </div>;

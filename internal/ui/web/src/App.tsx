@@ -220,7 +220,7 @@ function Desktop({ tab, oks, overview, store, main }: { tab: Tab; oks: number; o
         {tabs.map((t) => (
           <button key={t.id} type="button" onClick={() => choose(t.id)} aria-current={lit(tab) === t.id ? "page" : undefined} {...toggleProps(t.id)}
             aria-description={t.id === "chats" ? unread.label : undefined}
-            className={"relative flex w-[68px] flex-col items-center gap-0.5 rounded-2xl py-1.5 text-[14px] font-semibold " + (lit(tab) === t.id ? "bg-act text-act-ink" : "text-rail-ink/80 hover:bg-rail-ink/10")}>
+            className={"relative flex w-[72px] flex-col items-center gap-0.5 rounded-2xl py-1.5 text-[14px] font-semibold " + (lit(tab) === t.id ? "bg-act text-act-ink" : "text-rail-ink/80 hover:bg-rail-ink/10")}>
             <t.icon size={22} stroke={2} />{t.label}
             {t.id === "chats" && <ChatsBadge u={unread} at="right-0.5 top-0.5" />}
             {t.id === "oks" && oks > 0 && <span className="absolute right-0.5 top-0.5 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-on-danger text-[13px] font-bold tnum">{oks}</span>}
@@ -228,7 +228,7 @@ function Desktop({ tab, oks, overview, store, main }: { tab: Tab; oks: number; o
         ))}
         <div className="flex-1" />
         <button type="button" onClick={() => choose("settings")} aria-current={tab === "settings" ? "page" : undefined} {...toggleProps("settings")}
-          className={"flex w-[68px] flex-col items-center gap-0.5 rounded-2xl py-1.5 text-[14px] font-semibold " + (tab === "settings" ? "bg-act text-act-ink" : "text-rail-ink/80 hover:bg-rail-ink/10")}>
+          className={"flex w-[72px] flex-col items-center gap-0.5 rounded-2xl py-1.5 text-[14px] font-semibold " + (tab === "settings" ? "bg-act text-act-ink" : "text-rail-ink/80 hover:bg-rail-ink/10")}>
           <IconSettings size={22} stroke={2} />Settings
         </button>
       </nav>

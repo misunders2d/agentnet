@@ -145,7 +145,7 @@ export function PermissionsLine({ grants }: { grants: Grant[] | null }) {
   const others = new Set((grants || []).filter((g) => g !== own && !g.ownDevice && live(g)).map((g) => g.person || g.peer));
   const who = !grants ? "Checking…" : others.size === 0 ? "Only you" : others.size === 1 ? "You and 1 other" : "You and " + others.size + " others";
   return (
-    <p className="flex flex-wrap items-center gap-x-2 px-1 text-[15px]" data-part="permissions-line">
+    <p className="flex flex-wrap items-center gap-x-2 text-[15px]" data-part="permissions-line">
       <span className="text-text-2">Who can use your agents without asking:</span>
       <span className="font-semibold" aria-busy={!grants || undefined}>{who}</span>
       <Button size="sm" variant="ghost" className="underline decoration-ink/30 underline-offset-4" onClick={() => store.showTab("settings", "permissions")} aria-label="Change who can use your agents">Change</Button>

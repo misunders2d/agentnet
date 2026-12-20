@@ -1560,7 +1560,8 @@ Owner answers (2026-12-20) to the design review of every skin:
   outside the Comic sticker; weights 400/500/600/700 only; one New-messages
   divider colour; outline instead of filled buttons where a page offers
   several of the same action; the wide rail is 76 px so its labels fit at
-  the 14 px floor (1024 − 80 − 440 still leaves a 480 px chat).
+  the 14 px floor (at 1024 px, 1024 − 76 − 440 = 508 px for the list, above
+  its 480 px maximum).
 
 ## December 20, 2026 — the skin collection keeps Classic and Pulp
 
