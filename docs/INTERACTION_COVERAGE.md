@@ -1,5 +1,22 @@
 # Next-release interaction coverage and responsiveness
 
+## Browser startup with both sent and received messages, December 20, 2026
+
+MEL-546 keeps the existing local-first opening and durable replay flow.
+An old control may have cached the recipient as its author and a send
+refused before custody may need retry after updating. Startup now looks
+up these two sets separately using the existing control and state indexes.
+The same sealed copy, cancellation and file checks still apply.
+
+Two Chromium pairs in opposite orders with a held relay and 10,000 messages
+in each direction measured 355–392 ms for device load before the change
+and 6–10 ms after. The first usable chat row took 1,401–1,580 ms before
+and 1,097–1,192 ms after. The larger result remains over the bound.
+With 2,500 in each direction the list took 594–599 ms before and
+587–592 ms after. Timing starts at navigation and excludes fixture setup.
+`TestBrowserConvIndexRealIndexedDB` checks an older control, both repairs
+on the same row, an idempotent reload and no whole-outbox read on load.
+
 ## Reply and quote lookup on browser devices, December 20, 2026
 
 The local reply flow from Telegram Web A `f67a408` and AgentNet's native

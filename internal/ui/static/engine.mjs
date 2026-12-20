@@ -284,6 +284,7 @@ export async function openIDB(name = "agentnet", lock, onUpgrade) {
     archivePendingCount:(to,fp)=>db.countFromIndex("outbox","archive_pending",archivePendingRange(to,fp)),
     inboxStatus:status=>db.getAllFromIndex("inbox","status",status),
     outboxSub:sub=>db.getAllFromIndex("outbox","sub",sub),
+    outboxControls:()=>db.getAllFromIndex("outbox","control_ref"),
     demotionRows:()=>db.getAllFromIndex("outbox","lane_demote","sync"),
     // byConv returns the inbox or outbox rows of one conversation, in key order.
     byConv: (s, conv) => db.getAllFromIndex(s, "conv", conv),
@@ -402,6 +403,7 @@ export function memoryStore() {
     archivePendingCount:async(to,fp)=>[...data.outbox.values()].filter(r=>archivePendingOf(r,to,fp)).length,
     inboxStatus:async status=>[...data.inbox.values()].filter(r=>r.status===status).map(r=>structuredClone(r)),
     outboxSub:async sub=>[...data.outbox.values()].filter(r=>r.sub===sub).map(r=>structuredClone(r)),
+    outboxControls:async()=>[...data.outbox.values()].filter(r=>r.control_ref).map(r=>structuredClone(r)),
     demotionRows:async()=>[...data.outbox.values()].filter(r=>r.lane_demote==="sync").map(r=>structuredClone(r)),
     transferTopic:async(s,conv,topic)=>[...data[s].values()].filter(r=>r.transfer_topic?.[0]===conv&&r.transfer_topic?.[1]===topic).map(r=>structuredClone(r)),
     replyRows:async ref=>[...data.inbox.values(),...data.outbox.values()].filter(r=>r.id===ref||r.lid===ref).map(r=>structuredClone(r)),
@@ -1286,11 +1288,10 @@ export class Engine {
     this.heldHistoryRecovery = !!id && this.me?.state === "self" && !(await this.store.get("kv", "held-group-history-recovery-v1"));
     this.heldLifecycleHistoryRecovery = !!id && this.me?.state === "self" && !(await this.store.get("kv", "held-dm-lifecycle-recovery-v1"));
     this.heldRosterPrefixRecovery = !!id && this.me?.state === "self" && !(await this.store.get("kv", "held-roster-prefix-recovery-v1"));
-    const outbox = id ? await this.store.all("outbox") : [];
     // Older DM control copies cached their recipient as the author.
     // These locally signed rows belong to this person; retain their wire bytes.
     if (id && this.me) {
-      const rows = outbox.filter(r => r.control && r.conv && r.to && r.fp === this.fp && r.person !== this.me.person);
+      const rows = (await this.store.outboxControls()).filter(r => r.control && r.conv && r.to && r.fp === this.fp && r.person !== this.me.person);
       if (rows.length) try {
         await this.store.write(rows.map(r => ({s:"outbox",k:r.id,v:{...r,person:this.me.person}})), rows.map(r => ({s:"outbox",k:r.id,v:r})));
       } catch (e) { if (e instanceof StoreConflict) return this.load(); throw e; }
@@ -1301,7 +1302,7 @@ export class Engine {
     // envelope again (nothing runs again); a person's cancellation stays,
     // and so does a copy whose files are no longer kept here.
     if (id) {
-      const refused = outbox.filter(r => r.state === "failed" && r.detail === "update_required" && !r.delivery_cancelled && !r.receiver_redacted && (r.files || []).every(f => f.uploaded || f.ct));
+      const refused = (await this.store.outboxStates(["failed"])).filter(r => r.detail === "update_required" && !r.delivery_cancelled && !r.receiver_redacted && (r.files || []).every(f => f.uploaded || f.ct));
       if (refused.length) try {
         await this.store.write(refused.map(r => ({s:"outbox",k:r.id,v:{...r,state:"queued",detail:""}})), refused.map(r => ({s:"outbox",k:r.id,v:r})));
       } catch (e) { if (e instanceof StoreConflict) return this.load(); throw e; }

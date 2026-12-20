@@ -9,12 +9,16 @@ const assert=typeof window==='undefined'?(await import('node:assert/strict')).de
  rejects:async(fn,re)=>{try{await fn();}catch(e){if(re.test(e.message))return;throw e;}throw Error('Expected rejection '+re);},
 };
 import {Engine,memoryStore,openIDB} from '../static/engine.mjs';
+import * as wire from '../static/wire.mjs';
 const realIDB=typeof window!=='undefined';let checks=0;
 const check=(x,m)=>{assert.ok(x,m);checks++;};
 const convA='a'.repeat(64),convB='b'.repeat(64),id=n=>n.toString(16).padStart(32,'0');
 const row=(n,conv,extra={})=>({id:id(n),lid:id(n),conv,at:1000+n,ts:1,kind:'message',body:'generated '+n,fp:'f'.repeat(64),...extra});
 const inbox=[row(3,convA),row(1,convA),row(5,convB),row(2,convA,{sub:'event',state:'held',status:'review_notice'}),row(4,convB),{id:id(6),v:1,at:7,kind:'message',body:'device thread'}];
-const outbox=[row(9,convA,{to:'peer/desk',state:'custody'}),row(8,convB,{to:'peer/desk',state:'delivered'})];
+const keys=await wire.newKeys(),address='self/phone',fingerprint=await wire.fingerprint(await wire.publicEntry(keys,address));
+const legacy=row(8,convB,{to:'peer/desk',state:'failed',detail:'update_required',envelope:'same sealed bytes',
+  fp:fingerprint,control:true,aside:true,sub:wire.SubReaction,person:'peer',ref:{id:id(5),fingerprint}});
+const outbox=[row(9,convA,{to:'peer/desk',state:'custody'}),legacy];
 const name='conv-index-'+Math.random().toString(16).slice(2);
 let st;
 if(realIDB) {
@@ -32,6 +36,7 @@ if(realIDB) {
 } else {st=memoryStore();await st.write([...inbox.map(r=>({s:'inbox',k:r.id,v:r})),...outbox.map(r=>({s:'outbox',k:r.id,v:r}))]);}
 check((await st.inboxStates(['held'])).map(r=>r.id).join()===id(2),'state index selects persisted pending row without historical messages');
 check((await st.inboxStatus('review_notice')).map(r=>r.id).join()===id(2),'status index selects persisted report rows without historical scan');
+check((await st.outboxControls()).map(r=>r.id).join()===legacy.id,'control index finds pre-upgrade copies for repair');
 assert.deepEqual((await st.byConv('inbox',convA)).map(r=>r.id),[id(1),id(2),id(3)],'one conversation, existing rows, key order');checks++;
 assert.deepEqual((await st.byConv('outbox',convB)).map(r=>r.id),[id(8)]);checks++;
 check((await st.byConv('inbox','c'.repeat(64))).length===0,'unknown conversation reads nothing');
@@ -98,6 +103,18 @@ await guarded([{s:'outbox',k:id(9),v:{...outbox[0],body:'edited sent',state:'del
   check(await view.groupReply(convA,id(110),false)===id(110),'optional missing reference kept');
   await assert.rejects(()=>view.groupReply(convA,id(110)),/not kept/);
  }finally{st.all=all;st.byConv=scoped;}
+}
+// An older control can need both startup repairs. Neither one should
+// materialize the outbox, and retry must keep the new local author.
+{
+ await st.write([{s:'kv',k:'identity',v:{keys,address,fingerprint}},{s:'kv',k:'person',v:{person:'self'}},
+   {s:'outbox',k:legacy.id,v:legacy}]);
+ st.all=async s=>{if(s==='outbox')throw Error('startup read the entire outbox');return all(s);};
+ try{
+  await e.load();await e.load();
+  const fixed=await st.get('outbox',legacy.id);
+  check(fixed.person==='self'&&fixed.state==='queued'&&fixed.detail===''&&fixed.envelope===legacy.envelope,'exact local author and retry repairs survive restart');
+ }finally{st.all=all;}
 }
 // Real IndexedDB used to do one read per message even when every
 // attention register was absent. Count requests and verify exact reads in
