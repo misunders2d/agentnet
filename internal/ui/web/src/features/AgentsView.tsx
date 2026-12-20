@@ -234,8 +234,9 @@ function MakeDefault({id}:{id:string}){const store=useApp();return <Button size=
 
 // Your agents on your other devices that this one talks with. A device that
 // only sends reports here is not one: it is in ReportsNote.
-// ReportsNote: what other computers report waits for a person there. Nothing
-// to decide here, so it lives with the agents, not in Requests (owner, 2026-12-20).
+// ReportsNote: what other computers report waits for a person there, when
+// this device decides none of it; those live with the agents, not in Requests
+// (owner, 2026-12-20). Reports this device can act on stay in Requests.
 function ReportsNote({ o, open, onOpenChange }: { o: T.Overview; open?: boolean; onOpenChange: (open: boolean) => void }) {
   const notices = reportNotices(o).filter((r) => !nativeReport(r));
   if (!notices.length) return null;

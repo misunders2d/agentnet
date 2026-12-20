@@ -103,7 +103,7 @@ export function ChatList() {
     <button type="button" aria-pressed={outbox} data-part="outbox-open" onClick={() => store.showTab("outbox")}
       aria-label={"Outbox" + (due ? ", " + due + " " + (due === 1 ? "reminder" : "reminders") + " due" : "")}
       title="Scheduled messages, drafts and reminders" className="group min-w-11 shrink-0 py-1 lg:py-1.5">
-      <span className={"flex h-9 min-w-11 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 text-[14px] font-extrabold stroke transition-colors duration-200 ease-out-soft lg:h-8 @max-[20rem]:px-0.5 "
+      <span className={"flex h-9 min-w-11 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 text-[14px] font-bold stroke transition-colors duration-200 ease-out-soft lg:h-8 @max-[20rem]:px-0.5 "
         + (outbox ? "bg-ink text-canvas" : "bg-surface text-ink group-hover:bg-sunken")}>
         <IconClock size={16} stroke={2.2} aria-hidden="true" className="@max-[20rem]:hidden" />Outbox
         {due > 0 && <span aria-hidden="true" className="min-w-5 rounded-full bg-danger px-1 text-center text-[13px] font-bold leading-5 text-on-danger tnum">{due}</span>}
@@ -198,7 +198,7 @@ export function ChatList() {
         <div role="group" aria-label="Search in" className="flex gap-2 overflow-x-auto px-4 pt-3 [scrollbar-width:none] lg:px-3 lg:pt-2">
           {searchScopes.map((f) => (
             <button key={f.id} type="button" aria-pressed={scope === f.id} onClick={() => setScope(f.id)} className="group flex min-h-11 min-w-11 shrink-0 items-center fine-only:min-h-9">
-              <span className={"flex h-8 min-w-11 items-center justify-center rounded-full px-3 text-[14px] font-extrabold stroke transition-colors duration-200 ease-out-soft "
+              <span className={"flex h-8 min-w-11 items-center justify-center rounded-full px-3 text-[14px] font-bold stroke transition-colors duration-200 ease-out-soft "
                 + (scope === f.id ? "bg-ink text-canvas" : "bg-surface text-ink group-hover:bg-sunken")}>{f.label}</span>
             </button>
           ))}
@@ -233,10 +233,10 @@ export function ChatList() {
             </div>
           )}
           {!wide && (!q || shownFilters.length > 0 && chatsShown) && (
-            <div role="group" aria-label="Show" className="flex gap-1 overflow-x-auto px-4 pt-4 [scrollbar-width:none] @max-[20rem]:gap-0.5 @max-[20rem]:px-1">
+            <div role="group" aria-label="Show" className="flex flex-wrap gap-x-1 px-4 pt-4 @max-[20rem]:gap-x-0.5 @max-[20rem]:px-1">
               {(shownFilters.length ? shownFilters : filters.slice(0, 1)).map((f) => (
                 <button key={f.id} type="button" aria-pressed={!outbox && active === f.id} onClick={() => { setFilter(f.id); toChats(); }} className="group min-w-11 shrink-0 py-1">
-                  <span className={"flex h-9 min-w-11 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 text-[14px] font-extrabold stroke transition-colors duration-200 ease-out-soft @max-[20rem]:px-0.5 "
+                  <span className={"flex h-9 min-w-11 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 text-[14px] font-bold stroke transition-colors duration-200 ease-out-soft @max-[20rem]:px-0.5 "
                     + (!outbox && active === f.id ? "bg-ink text-canvas" : "bg-surface text-ink group-hover:bg-sunken")}>
                     {f.id === "agent" && <IconRobot size={16} stroke={2.2} aria-hidden="true" className="@max-[20rem]:hidden" />}{f.label}
                   </span>
@@ -249,7 +249,7 @@ export function ChatList() {
             <div role="group" aria-label="Show" className="flex gap-1 px-3 pt-2.5">
               {shownFilters.map((f) => (
                 <button key={f.id} type="button" aria-pressed={active === f.id} onClick={() => setFilter(f.id)} className="group min-w-11 shrink-0 py-1.5">
-                  <span className={"flex h-8 min-w-11 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 text-[14px] font-extrabold stroke transition-colors duration-200 ease-out-soft "
+                  <span className={"flex h-8 min-w-11 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 text-[14px] font-bold stroke transition-colors duration-200 ease-out-soft "
                     + (active === f.id ? "bg-ink text-canvas" : "bg-surface text-ink group-hover:bg-sunken")}>
                     {f.id === "agent" && <IconRobot size={16} stroke={2.2} aria-hidden="true" />}{f.label}
                   </span>

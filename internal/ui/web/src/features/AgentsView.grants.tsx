@@ -145,7 +145,7 @@ export function PermissionsLine({ grants }: { grants: Grant[] | null }) {
   // hold a grant. Your own devices never count, paused grants do not allow,
   // and an agent's accepted chat invitation is separate (Codex review, 2026-12-20).
   const personOf = new Map<string, string>();
-  for (const p of o?.people || []) for (const d of p.devices || []) if (p.person) personOf.set(d.address, p.person);
+  for (const p of [...(o?.person ? [o.person] : []), ...(o?.people || [])]) for (const d of p.devices || []) if (p.person) personOf.set(d.address, p.person);
   const live = (g: Grant) => g.approved && (!g.questionStatus || g.questionStatus === "active") || g.tasks === "active" || g.nativeTasks === "active";
   const others = new Set((grants || []).filter((g) => !g.ownDevice && live(g)).map((g) => g.person || personOf.get(g.peer) || g.peer).filter((k) => k !== me));
   const who = !grants ? "Checking…" : others.size === 0 ? "Only you" : others.size === 1 ? "You and 1 other" : "You and " + others.size + " others";

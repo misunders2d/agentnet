@@ -69,8 +69,9 @@ export function reportNotices(o: T.Overview | null): T.ReviewItem[] {
   const onlyAgentMessages = (r: T.ReviewItem) => !!r.report?.items?.length && r.report.items.every(x => !x.native && x.state === "needs_human");
   return (o?.review || []).filter((r) => r.notice && !isSelfConsent(r) && r.reason !== "device_admin" && r.reason !== "relay_storage" && !onlyAgentMessages(r));
 }
-/** A report with a native item waits for this person's own answer: a decision. */
-export const nativeReport = (r: T.ReviewItem) => !!r.report?.items?.some(x => x.native);
+/** A report with a native or actionable item waits for this person's own
+ *  answer: a decision, listed in Requests. The rest go to the Agents page. */
+export const nativeReport = (r: T.ReviewItem) => !!r.report?.items?.some(x => x.native || x.actionable);
 
 export function Reports({ notices, o, open, onOpenChange }: { notices: T.ReviewItem[]; o: T.Overview; open?: boolean; onOpenChange?: (open: boolean) => void }) {
   const hosts = [...new Set(notices.map((n) => n.peer))];

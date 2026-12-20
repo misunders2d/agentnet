@@ -183,10 +183,8 @@ export function Reminders() {
   const shown = sorted.filter(r => !query.trim() || (r.title+" "+reminderFrom(r,o,names)).toLowerCase().includes(query.trim().toLowerCase()));
   return (
     <section aria-labelledby="outbox-reminders">
-      <h2 id="outbox-reminders" className="flex items-center gap-1.5 pb-2 text-sm font-bold">
-        <IconAlarm size={15} aria-hidden="true" />Reminders
-        {due > 0 && <span className="rounded-full bg-act px-2 py-px text-[13px] tracking-normal text-act-ink stroke tnum">{due} due</span>}
-      </h2>
+      {/* The Outbox tab above already says Reminders and its due count: the heading is for screen readers. */}
+      <h2 id="outbox-reminders" className="sr-only">Reminders{due > 0 ? ", " + due + " due" : ""}</h2>
       <p className="mb-3 text-sm text-text-2">Only you are reminded. Nothing is sent. Open a reminder to see its original message.</p>
       {Object.keys(changes).map(message => <ReminderChangeStatus key={message} message={message} />)}
       {!!rs.length&&<label className="block text-sm font-semibold">Find reminders<input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Message or sender" className="my-2 block min-h-11 w-full rounded-xl border border-outline bg-surface px-3 text-[16px] outline-none focus-visible:outline-3 focus-visible:outline-agent-ink"/></label>}

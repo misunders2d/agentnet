@@ -1571,8 +1571,11 @@ Owner answers (2026-12-20) to the design review of every skin:
   Requests drops the stale "No result reported" list (nothing to decide).
   Owner follow-up, same day ("did you do what I asked?"): Requests follows
   "only decisions" strictly. Requests decided on another of your devices
-  stay in their chats; other computers' reports move to the Agents page;
-  your own agents' native permission requests stay (they are decisions).
+  stay in their chats; other computers' informational reports move to the
+  Agents page; reports with a request you can decide from here, and your
+  own agents' native permission requests, stay (they are decisions; agy
+  cross-check, same day). Opening Outbox also reopens a collapsed chat list,
+  and Outbox's search box shows only when there is something to search.
   "Asked of you" stays: it is the only place a question asked of you can be
   marked as handled, so removing it would drop a feature. The in-chat
   menu's "Answer their questions automatically…" stays: a contextual action
@@ -1584,6 +1587,9 @@ Owner answers (2026-12-20) to the design review of every skin:
 Owner, 2026-12-20: "let's remove holonet and zoom, we'll focus on just
 classic, comic and pulp", and "Keep Office (default)". Comic and Office stay
 bundled, Office stays the default; the agentnet-skins collection drops the
-Holonet and Zoom packages and keeps Classic and Pulp. An installed Zoom or
+Holonet and Zoom packages and keeps Classic and Pulp. Classic follows the
+same plain-interface answers (agentnet-skins PR 27): Outbox is a chat-list
+filter, Activity is called Requests, an empty topics bar shows only New
+topic, and the composer drops the "nothing runs it" hints. An installed Zoom or
 Holonet package on someone's computer keeps working as any installed skin;
 only the collection and its gallery stop shipping them.

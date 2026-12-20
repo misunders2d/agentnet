@@ -193,9 +193,11 @@ function Desktop({ tab, oks, overview, store, main }: { tab: Tab; oks: number; o
   const setList = (next: { width: number; hidden: boolean }) => { setListState(next); saveList(next); };
   const grid = useRef<HTMLDivElement>(null);
   const hidden = !workspace && list.hidden;
+  // Outbox lives in the chat list (owner, 2026-12-20): opening it shows a hidden list.
+  useEffect(() => { if (tab === "outbox" && list.hidden) setList({ ...list, hidden: false }); }, [tab]);
   // Ctrl K (⌘K) finds a chat: a hidden chat list comes back for it.
   useEffect(() => {
-    if (!hidden || tab !== "chats") return;
+    if (!hidden || lit(tab) !== "chats") return;
     const on = (e: globalThis.KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") setList({ ...list, hidden: false }); };
     window.addEventListener("keydown", on, true);
     return () => window.removeEventListener("keydown", on, true);
