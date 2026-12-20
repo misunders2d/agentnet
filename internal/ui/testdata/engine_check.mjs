@@ -77,7 +77,7 @@ function dropX25519Store(st) {
 // and path shape, store reads and writes, and page changes. latency delays
 // every request as a phone's network does; writeDelay every store write as
 // a phone's strict IndexedDB commit does.
-const stats = { req: {}, reads: 0, rows: 0, scans: {}, writes: 0, changed: 0, renders: 0, pushed: 0, acking: 0, acksAtOnce: 0, ackIDs: 0, maxAckIDs: 0 };
+const stats = { req: {}, reads: 0, rows: 0, scans: {}, writes: 0, changed: 0, renders: 0, pushed: 0, admitInner: 0, inboxWrites: 0, acking: 0, acksAtOnce: 0, ackIDs: 0, maxAckIDs: 0 };
 const scanned = (s, v) => { stats.reads++; stats.rows += v.length; stats.scans[s] = (stats.scans[s] || 0) + v.length; return v; };
 let latency = 0, writeDelay = 0;
 let conflictSend = "", sendConflicts = 0;
@@ -95,8 +95,21 @@ async function pageRefetch() {
   } catch (e) { /* the next change reads again */ } finally { pageBusy = false; }
 }
 const onChange = () => { stats.changed++; if (pageConv) pageRefetch(); };
-// counting is the engine with the messages its stream pushes counted.
-const counting = (e) => { const d = e.dispatch.bind(e); e.dispatch = (event, data) => { if (event === "message") stats.pushed++; return d(event, data); }; e.listen(onChange); return e; };
+// Count stream deliveries and attempts that reach ordinary admission.
+const counting = (e) => {
+  const dispatch = e.dispatch.bind(e);
+  e.dispatch = (event, data) => {
+    if (event === "message") stats.pushed++;
+    return dispatch(event, data);
+  };
+  const admitInner = e.admitInner.bind(e);
+  e.admitInner = (...args) => {
+    stats.admitInner++;
+    return admitInner(...args);
+  };
+  e.listen(onChange);
+  return e;
+};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const counted = (st) => ({ ...st,
   all: async (s) => scanned(s, await st.all(s)),
@@ -112,7 +125,8 @@ const counted = (st) => ({ ...st,
       // The real checked write must abort before any send is committed.
       await st.write([{s:"kv", k:key, v:[]}]);
     }
-    return st.write(ops, checks);
+    await st.write(ops, checks);
+    stats.inboxWrites += ops.filter(o => o.s === "inbox" && o.v !== undefined).length;
   } });
 const raw = memoryStore(); // the test's own reads (count) are not counted
 let store = counted(raw);
@@ -564,7 +578,7 @@ async function handle(req) {
     return {};
   case "stats": { // what was counted since the last reset; latency and writeDelay are set for what follows
     const out = structuredClone(stats);
-    if (req.reset) Object.assign(stats, { req: {}, reads: 0, rows: 0, scans: {}, writes: 0, changed: 0, renders: 0, pushed: 0, acksAtOnce: stats.acking, ackIDs: 0, maxAckIDs: 0 }); // acking: those under way
+    if (req.reset) Object.assign(stats, { req: {}, reads: 0, rows: 0, scans: {}, writes: 0, changed: 0, renders: 0, pushed: 0, admitInner: 0, inboxWrites: 0, acksAtOnce: stats.acking, ackIDs: 0, maxAckIDs: 0 }); // acking: those under way
     if (req.latency !== undefined) latency = req.latency;
     if (req.writeDelay !== undefined) writeDelay = req.writeDelay;
     if (req.page !== undefined) pageConv = req.page;

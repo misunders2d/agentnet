@@ -202,6 +202,9 @@ func backlogCatchUpMode(t *testing.T, n int, files, legacy bool) {
 	if rows, _ := scans["inbox"].(float64); page == "" && int(rows) > 5*(before+n) {
 		t.Errorf("catching up read %v inbox rows for %d held: every message held was read again per message", rows, before+n)
 	}
+	if !measure {
+		checkBacklogReconnect(t, ctx, w, alice, conv, files)
+	}
 }
 
 func envInt(name string, def int) int {
@@ -347,4 +350,64 @@ func TestBrowserEngineGroupBacklogMeasure(t *testing.T) {
 	sort.Strings(shapes)
 	t.Logf("group backlog %d over %d held: stored in %v, all acknowledged in %v; %v receipts at once, %v store reads (%v rows: %v), %v writes, %v page changes, %v page reads, %v pushed; inbox %d\n%s",
 		n, before, stored.Round(time.Millisecond), acked.Round(time.Millisecond), st["acksAtOnce"], st["reads"], st["rows"], st["scans"], st["writes"], st["changed"], st["renders"], st["pushed"], count("inbox"), strings.Join(shapes, "\n"))
+	w.until("Alice sees the group backlog delivered", func() bool {
+		rows, err := alice.ConversationMessages(conv)
+		if err != nil {
+			return false
+		}
+		delivered := 0
+		for _, row := range rows {
+			if strings.HasPrefix(row.Body, "group backlog ") && row.Delivery == "delivered" {
+				delivered++
+			}
+		}
+		return delivered == n
+	})
+	checkBacklogReconnect(t, ctx, w, alice, conv, false)
+}
+
+// Queue a fresh turn while disconnected. Once Alice sees it delivered, the
+// new stream must have transferred and admitted exactly that turn.
+func checkBacklogReconnect(t *testing.T, ctx context.Context, w *engineNode, alice *client.Agent, conv string, files bool) {
+	t.Helper()
+	w.ok(map[string]any{"op": "stopStream"})
+	count := func(store string) int {
+		return int(w.ok(map[string]any{"op": "count", "store": store})["n"].(float64))
+	}
+	before, kept := count("inbox"), count("files")
+	out := client.ConvOutgoing{Body: "fresh reconnect delta"}
+	wantFiles := 0
+	if files {
+		out.Files = []client.OutgoingFile{{Path: goFile(t, "delta.txt", []byte("fresh reconnect file"))}}
+		wantFiles = 1
+	}
+	sent, err := alice.SendConv(ctx, conv, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.ok(map[string]any{"op": "stats", "reset": true})
+	start := time.Now()
+	w.ok(map[string]any{"op": "start"})
+	w.until("the fresh delta is acknowledged and kept", func() bool {
+		rows, err := alice.ConversationMessages(conv)
+		if err != nil {
+			return false
+		}
+		for _, row := range rows {
+			if row.LID == sent.LID && row.Delivery == "delivered" {
+				return count("receipts") == 0 && count("files") == kept+wantFiles
+			}
+		}
+		return false
+	})
+	st := w.ok(map[string]any{"op": "stats"})
+	for _, key := range []string{"pushed", "admitInner", "inboxWrites", "ackIDs"} {
+		if st[key] != float64(1) {
+			t.Errorf("reconnect %s = %v, want 1", key, st[key])
+		}
+	}
+	if got := count("inbox") - before; got != 1 {
+		t.Errorf("reconnect added %d inbox rows, want 1", got)
+	}
+	t.Logf("reconnect delta acknowledged and kept in %v", time.Since(start).Round(time.Millisecond))
 }
