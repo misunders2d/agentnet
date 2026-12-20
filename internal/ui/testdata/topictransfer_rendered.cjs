@@ -64,9 +64,9 @@ async function slow(browser,base){
   assert.equal(await sheet.getByRole('alert').count(),0,tag+': old destination error cleared');assert(await btn('Review whole topic').isDisabled());await release('/api/dm');await sheet.getByLabel('Destination topic').waitFor();
   // Preview write, then a failing first part read: no endless reading status.
   await hold('/api/topic/transfer/preview');await hold('/api/topic/transfer/page',{fail:'Synthetic part read failed.'});
-  await feedback('review',()=>btn('Review whole topic').tap(),btn('Reviewing…'));await release('/api/topic/transfer/preview');
+  await feedback('review',()=>btn('Review whole topic').tap(),btn('Reviewing…'));assert.equal(await btn('Pause and close').count(),0,tag+': a review has nothing to pause');await release('/api/topic/transfer/preview');
   await sheet.getByRole('status').filter({hasText:'Reading exact source references…'}).waitFor();assert.equal(await btn('Continue with this snapshot').isDisabled(),true);
-  await release('/api/topic/transfer/page');await sheet.getByRole('alert').filter({hasText:'Synthetic part read failed.'}).waitFor();await sheet.getByText('This part was not read. Close and reopen to read it again.').waitFor();
+  await release('/api/topic/transfer/page');await sheet.getByRole('alert').filter({hasText:'Synthetic part read failed.'}).waitFor();await sheet.getByText('This part was not read. Close and reopen to read it again.').waitFor();await page.screenshot({path:path.join(evidence,'slow-'+skin+'-'+kind+'-failed.png')});
   assert.equal(await sheet.getByRole('status').filter({hasText:'Reading exact source references…'}).count(),0,tag+': failed read stops claiming progress');
   await btn('Close').tap();await sheet.waitFor({state:'hidden'});sheet=await launch();await sheet.getByText('Shared snapshot part 1',{exact:false}).waitFor();
   // Held part and recipient reads: each shows its own target at once; the write controls stay as they were.
@@ -76,18 +76,28 @@ async function slow(browser,base){
   assert.equal(await btn('Queuing…').count(),0,tag+': a read never claims queuing');assert.equal(await btn('Pause and close').count(),0,tag+': a read never says pause');
   assert.equal(await btn('Continue with this snapshot').isEnabled(),true,tag+': write control stays usable during reads');assert.equal(await btn('Choose a fresh snapshot').count(),1);
   assert(await btn('Next part').isDisabled()&&await btn('Next recipients').isDisabled(),tag+': a held read cannot be sent twice');
+  await page.screenshot({path:path.join(evidence,'slow-'+skin+'-'+kind+'-reading.png')});
   await release('audience');await sheet.getByText('Recipient 17 (recipient17/desk) · member',{exact:true}).waitFor();await release('/api/topic/transfer/page');await sheet.getByText('Shared snapshot part 2',{exact:false}).waitFor();
+  // Failed part and recipient reads restore what was shown and re-enable their pagers.
+  await hold('/api/topic/transfer/page',{fail:'Synthetic part read failed.'});await btn('Previous part').tap();await sheet.getByText('Quotation preview 1 of 2',{exact:true}).waitFor();await release('/api/topic/transfer/page');
+  await sheet.getByRole('alert').filter({hasText:'Synthetic part read failed.'}).waitFor();await sheet.getByText('Quotation preview 2 of 2',{exact:true}).waitFor();assert(await btn('Previous part').isEnabled());await sheet.getByText('Shared snapshot part 2',{exact:false}).waitFor();
+  await hold('audience',{fail:'Synthetic recipients read failed.'});await btn('Previous recipients').tap();await release('audience');await sheet.getByRole('alert').filter({hasText:'Synthetic recipients read failed.'}).waitFor();
+  await sheet.getByText('Recipient 17 (recipient17/desk) · member',{exact:true}).waitFor();assert(await btn('Previous recipients').isEnabled(),tag+': recipients pager usable after failure');
   // A late part answer for a replaced snapshot never lands.
   await hold('/api/topic/transfer/page');await btn('Previous part').tap();await sheet.getByText('Quotation preview 1 of 2',{exact:true}).waitFor();
   await btn('Choose a fresh snapshot').tap();await dest.waitFor();await release('/api/topic/transfer/page');await page.waitForTimeout(100);
   assert.equal(await sheet.getByRole('alert').count(),0);assert.equal(await sheet.getByText('Quotation preview',{exact:false}).count(),0,tag+': stale part stays dropped');
+  await hold('/api/topic/transfer/preview',{fail:'Synthetic review failed.'});await btn('Review whole topic').tap();await release('/api/topic/transfer/preview');await sheet.getByRole('alert').filter({hasText:'Synthetic review failed.'}).waitFor();
   await btn('Review whole topic').tap();await sheet.getByText('Shared snapshot part 1',{exact:false}).waitFor();await sheet.getByLabel('I reviewed the audience and the whole-topic snapshot.').tap();
+  // A failed cancel restores the controls; nothing claims canceled.
+  await hold('/api/topic/transfer/cancel',{fail:'Synthetic cancel failed.'});await btn('Cancel remaining').tap();await btn('Canceling…').waitFor();await page.screenshot({path:path.join(evidence,'slow-'+skin+'-'+kind+'-canceling.png')});await release('/api/topic/transfer/cancel');
+  await sheet.getByRole('alert').filter({hasText:'Synthetic cancel failed.'}).waitFor();assert(await btn('Cancel remaining').isEnabled()&&await btn('Continue with this snapshot').isEnabled(),tag+': controls back after failed cancel');assert.equal(await sheet.getByText('Canceled.',{exact:false}).count(),0);
   // A part answer that arrives after Cancel never revives the canceled snapshot.
   await hold('/api/topic/transfer/apply',{late:true});await feedback('continue',()=>btn('Continue with this snapshot').tap(),btn('Queuing…'));await btn('Pause and close').waitFor();
   await page.waitForFunction(()=>fixture.held['/api/topic/transfer/apply'].started);
   await hold('/api/topic/transfer/cancel');const before=await count('/api/topic/transfer/cancel');
   await feedback('cancel',()=>btn('Cancel remaining').tap(),btn('Canceling…'));await btn('Canceling…').evaluate(b=>{b.click();b.click();});assert(await btn('Queuing…').isDisabled());
-  await release('/api/topic/transfer/cancel');await sheet.getByText('Canceled. 1 already queued parts keep their delivery status.',{exact:true}).waitFor();
+  await release('/api/topic/transfer/cancel');await sheet.getByText('Canceled. 1 already queued parts keep their delivery status.',{exact:true}).waitFor();assert.equal(await btn('Pause and close').count(),0,tag+': nothing left to pause once canceled');
   await release('/api/topic/transfer/apply');await btn('Close').waitFor();await page.waitForTimeout(100);
   assert.equal(await count('/api/topic/transfer/cancel')-before,1,tag+': one cancel request');assert.equal(await count('/api/topic/transfer/apply'),1,tag+': loop stopped after cancel');
   assert.equal(await sheet.getByText('Canceled.',{exact:false}).count(),1,tag+': late part answer did not revive the snapshot');assert.equal(await btn('Resume this snapshot').count(),0);
