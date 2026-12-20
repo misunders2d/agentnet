@@ -53,6 +53,7 @@ function TransferTopic({ scope, onClose }: { scope: TopicTransferScope; onClose:
   // its own target at once, and only the newest read for this review lands.
   const [partAt, setPartAt] = useState<number | null>(null), [audienceAt, setAudienceAt] = useState<number | null>(null), [canceling, setCanceling] = useState(false);
   const running = useRef(false), partSeq = useRef(0), audienceSeq = useRef(0);
+  const cancelRequest = useRef<TopicTransferReview | null>(null);
   const chats = (overview?.dms || []).filter(d => d.id !== scope.source && (!d.kind || d.kind === "dm" || d.kind === "group"));
   useEffect(() => {
     let active = true;
@@ -65,10 +66,10 @@ function TransferTopic({ scope, onClose }: { scope: TopicTransferScope; onClose:
     return () => {active = false;};
   }, [store, destination]);
   useEffect(() => {
-    setPage(null);
+    setPage(null);setPartAt(null);setAudienceAt(null);setCanceling(false);
     setAudience(review?.audience || []);setAudienceOffset(0);setAudienceNext(review?.audience_next || 0);
     if (review?.id && review.total_batches) void show(Math.min(review.cursor, review.total_batches - 1));
-    return () => {partSeq.current++;audienceSeq.current++;setPartAt(null);setAudienceAt(null);setCanceling(false);};
+    return () => {partSeq.current++;audienceSeq.current++;cancelRequest.current = null;};
   }, [store, review?.id]);
   const close = () => {running.current = false;onClose();};
   async function preview() {
@@ -98,8 +99,21 @@ function TransferTopic({ scope, onClose }: { scope: TopicTransferScope; onClose:
     } catch(e) {setError(errorText(e));} finally {running.current = false;setBusy(false);}
   }
   async function cancel() {
-    if (!review || canceling) return;running.current = false;setCanceling(true);setError("");
-    try {const v = await store.api.cancelTopicTransfer({id: review.id, token: review.token});setReview(r => r?.id === v.id ? v : r);}catch(e) {setError(errorText(e));}finally {setCanceling(false);}
+    if (!review || cancelRequest.current) return;
+    running.current = false;
+    cancelRequest.current = review;
+    setCanceling(true);setError("");
+    try {
+      const result = await store.api.cancelTopicTransfer({id: review.id, token: review.token});
+      if (cancelRequest.current === review) settle(result);
+    } catch (e) {
+      if (cancelRequest.current === review) setError(errorText(e));
+    } finally {
+      if (cancelRequest.current === review) {
+        cancelRequest.current = null;
+        setCanceling(false);
+      }
+    }
   }
   const done = review?.state === "queued", canceled = review?.state === "canceled";
   return <Sheet open onOpenChange={v => {if (!v) close();}} title="Continue whole topic" description="Review a finite snapshot and its audience before continuing in another chat." wide footer={<div className="flex flex-wrap justify-end gap-2">
@@ -119,10 +133,13 @@ function TransferTopic({ scope, onClose }: { scope: TopicTransferScope; onClose:
       </fieldset> : <>
         <p className="font-semibold">{review.total_items} source messages · {review.total_files} files · {review.total_batches} quotation parts</p>
         <section aria-label="Reviewed audience" className="rounded-xl bg-surface p-3 stroke"><p className="font-semibold">Who can receive this snapshot ({review.audience_total || review.audience.length})</p><ul aria-busy={audienceAt !== null} className={"mt-2 max-h-36 overflow-auto space-y-1 text-[14px]" + (audienceAt !== null ? " opacity-60" : "")}>{audience.map((a, i) => <li key={i} className="break-words">{a.label || a.address}{a.label && a.label !== a.address ? ` (${a.address})` : ""} · {a.role}</li>)}</ul>{(review.audience_total || review.audience.length)>16 && <div className="mt-2 flex justify-between gap-2"><Button variant="ghost" size="sm" disabled={audienceAt!==null||audienceOffset===0} onClick={()=>void showAudience(Math.max(0,audienceOffset-16))}>Previous recipients</Button><Button variant="ghost" size="sm" disabled={audienceAt!==null||!audienceNext} onClick={()=>void showAudience(audienceNext)}>Next recipients</Button></div>}{audienceAt !== null && <p role="status" className="mt-2 text-[14px]">Reading recipients…</p>}<p className="mt-2 text-[14px] text-text-2">Current members and following guests/helpers shown. Pending invitees excluded; later access follows normal invitations.</p></section>
-        <section aria-label="Snapshot preview" className="rounded-xl bg-surface p-3 stroke"><p className="font-semibold">Quotation preview {partAt !== null ? partAt + 1 : page ? page.after + 1 : ""} of {review.total_batches}</p>{partAt !== null && <p role="status" className="text-[14px]">Reading exact source references…</p>}{page ? <><div aria-busy={partAt !== null} className={"mt-2 max-h-56 overflow-auto" + (partAt !== null ? " opacity-60" : "")}><Markdown text={page.body} /></div>{page.items.flatMap(m => m.files).map((f, i) => <p key={i} className="mt-2 text-[14px]">{f.name} · {f.unsupported || (f.available ? "included" : "unavailable — acquire this exact source file before continuing")}</p>)}<div className="mt-2 flex justify-between gap-2"><Button variant="ghost" size="sm" disabled={partAt !== null || page.after === 0} onClick={() => void show(page.after - 1)}>Previous part</Button><Button variant="ghost" size="sm" disabled={partAt !== null || page.done} onClick={() => void show(page.next)}>Next part</Button></div></> : partAt === null && !!error && <p className="mt-2 text-[14px] text-text-2">This part was not read. Close and reopen to read it again.</p>}</section>
+        <section aria-label="Snapshot preview" className="rounded-xl bg-surface p-3 stroke">
+          <p className="font-semibold">Quotation preview{page && ` ${page.after + 1} of ${review.total_batches}`}</p>
+          {partAt !== null && <p role="status" className="text-[14px]">{page ? `Reading part ${partAt + 1} of ${review.total_batches}…` : "Reading exact source references…"}</p>}
+          {page ? <><div aria-busy={partAt !== null} className={"mt-2 max-h-56 overflow-auto" + (partAt !== null ? " opacity-60" : "")}><Markdown text={page.body} /></div>{page.items.flatMap(m => m.files).map((f, i) => <p key={i} className="mt-2 text-[14px]">{f.name} · {f.unsupported || (f.available ? "included" : "unavailable — acquire this exact source file before continuing")}</p>)}<div className="mt-2 flex justify-between gap-2"><Button variant="ghost" size="sm" disabled={partAt !== null || page.after === 0} onClick={() => void show(page.after - 1)}>Previous part</Button><Button variant="ghost" size="sm" disabled={partAt !== null || page.done} onClick={() => void show(page.next)}>Next part</Button></div></> : partAt === null && !!error && <p className="mt-2 text-[14px] text-text-2">This part was not read. Close and reopen to read it again.</p>}</section>
         <p role="status" className="font-semibold">{done ? "All quotation parts queued. Delivery follows each message’s status." : canceled ? `Canceled. ${review.cursor} already queued parts keep their delivery status.` : `${review.cursor} of ${review.total_batches} parts queued. Closing pauses the remaining parts; reopen here to resume.`}</p>
         {!done && !canceled && <label className="flex min-h-11 items-center gap-2 text-[14px]"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />I reviewed the audience and the whole-topic snapshot.</label>}
-        {!busy && <Button variant="ghost" onClick={() => {setReview(null);setPage(null);setConfirmed(false);}}>Choose a fresh snapshot</Button>}
+        {!busy && <Button variant="ghost" onClick={() => {cancelRequest.current = null;setReview(null);setPage(null);setConfirmed(false);setError("");}}>Choose a fresh snapshot</Button>}
       </>}
       {error && <p role="alert" className="text-danger">{error}</p>}
     </div>
