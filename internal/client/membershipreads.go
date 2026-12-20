@@ -22,7 +22,14 @@ func prepareMembershipReads(q dbq) (dbq, func()) {
 	if !ok {
 		return q, func() {}
 	}
-	m := &membershipReads{dbq: q, prepare: p.Prepare, stmts: map[string]*sql.Stmt{}}
+	prepare := p.Prepare
+	if d, ok := q.(*storeDB); ok {
+		// The store's plain reads go to its reader (storeDB.Query); the
+		// embedded Prepare is the writer's, where every DM member lookup of a
+		// send queued behind sync's commits before the message was saved.
+		prepare = d.reads.Prepare
+	}
+	m := &membershipReads{dbq: q, prepare: prepare, stmts: map[string]*sql.Stmt{}}
 	return m, func() {
 		for _, stmt := range m.stmts {
 			stmt.Close()

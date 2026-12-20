@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
 // A chat's projection reads beside a held write: sync, catch-up and sends take
@@ -108,5 +110,65 @@ func TestReaderPoolIsOneConnection(t *testing.T) {
 	}
 	if n := s.db.reads.Stats().OpenConnections; n != 1 {
 		t.Fatalf("reader opened %d connections at open, want 1 ready", n)
+	}
+}
+
+// A DM send's member lookups read beside a held write: only its save waits
+// for the writer. Their prepared statements once took the writer, so a send
+// queued behind each commit of a sync burst before it was stored (MEL-942).
+func TestDMSendLooksUpMembersBesideAHeldWrite(t *testing.T) {
+	w, conv := scheduledWorld(t)
+	a := w.alice
+	if _, err := a.SendConv(tctx(t), conv, ConvOutgoing{Body: "before the held write"}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := a.store.db.DB.Begin() // immediate, so the writer is held
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+
+	// Reach the INSERT through actual DM membership and scheduled audience
+	// reads. Only the save can wait. Keep a single writer held throughout.
+	reached := make(chan struct{}, 1)
+	scheduledInsertStep = func(string) { reached <- struct{}{} }
+	t.Cleanup(func() { scheduledInsertStep = nil })
+	done := make(chan error, 1)
+	go func() {
+		if _, err := a.dmMembers(conv); err != nil {
+			done <- err
+			return
+		}
+		if _, err := a.ownHumanPID(conv, ""); err != nil {
+			done <- err
+			return
+		}
+		if _, err := a.livePlan(tctx(t), conv, "", "", ""); err != nil {
+			done <- err
+			return
+		}
+		_, err := a.QueueSend(ScheduledSendInput{ID: protocol.NewID(), Conv: conv, Body: "beside a held write"}, "", 0)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("queued send ended before its save: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("DM membership or audience read waited behind the writer")
+	case <-reached:
+	}
+	if rows, err := a.QueuedSends(conv); err != nil || len(rows) != 0 {
+		t.Fatalf("uncommitted send appeared in the chat: %d rows, %v", len(rows), err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("queued send did not finish after releasing the writer")
 	}
 }
