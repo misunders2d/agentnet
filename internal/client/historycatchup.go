@@ -738,17 +738,20 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 	// Visit one bounded newest page per conversation using its existing
 	// timestamp index, never repeatedly rank the whole message corpus.
 	ranked := historyOrderConvs(p.pos.Order)
-	if p.phase == "recent" && !full {
+	if p.phase == "recent" && !full && p.pos.Window == 0 {
 		for conversations := 0; conversations < limit; conversations++ {
 			// The next conversation is the next one in the order ranked when
 			// the job began: most recently active first.
 			if p.pos.Rank >= len(ranked) {
-				p.phase = "backfill"
 				p.pos = historyPos{Order: p.pos.Order}
 				// First show a few rows of every chat. Then fill their recent
 				// windows in the same order before any chat's deep history.
+				// Stay in recent until all windows commit. A cursor without
+				// the optional window hint must still walk every chat in full.
 				if archive && !a.eagerHistory && len(ranked) > 1 {
 					p.pos.Window = a.historyPageEntries()
+				} else {
+					p.phase = "backfill"
 				}
 				break
 			}
@@ -773,7 +776,7 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			}
 		}
 	}
-	if p.phase == "backfill" && !full {
+	if !full && (p.phase == "backfill" || p.pos.Window > 0) {
 		// Only a cold archive scan can grow. The arrival tail, context,
 		// recent and deferred reads keep their ordinary page limit.
 		if room > historyPage && len(tail) < limit && len(contextConvs) == 0 {
@@ -786,11 +789,12 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		// Each conversation in rank order, newest to oldest below its recent
 		// page. A page the recent phase already copied whole is passed over
 		// within this turn instead of spending one (bounded).
-		for skips := 0; p.phase == "backfill" && len(items)-len(tail) < sourceLimit && skips < historyPage; {
+		for skips := 0; len(items)-len(tail) < sourceLimit && skips < historyPage; {
 			if p.pos.Rank >= len(ranked) {
 				if p.pos.Window > 0 {
 					// Start deep history after the window copies commit.
 					// The exact copy ledger skips the rows already staged.
+					p.phase = "backfill"
 					p.pos = historyPos{Order: p.pos.Order}
 					break
 				}
@@ -848,7 +852,7 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			}
 			items = append(items, page...)
 		}
-		if p.phase == "backfill" {
+		if p.phase != "done" {
 			more = true
 		}
 	}

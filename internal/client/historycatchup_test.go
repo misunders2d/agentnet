@@ -1018,12 +1018,18 @@ func TestHistoryCatchupVisitsRecentlyActiveConversationFirst(t *testing.T) {
 // page of the quieter chat must precede the active chat's deep history.
 // Each turn reloads the persisted cursor and uses the real copy ledger.
 func TestHistoryCatchupFillsRecentWindowsBeforeDeepHistory(t *testing.T) {
+	t.Run("resume", func(t *testing.T) { historyWindows(t, false) })
+	t.Run("lost hint", func(t *testing.T) { historyWindows(t, true) })
+}
+
+func historyWindows(t *testing.T, loseHint bool) {
 	w, phone, quiet, active := recentFirstWorld(t)
 	a, dev, ctx := w.alice, phone.Self(), tctx(t)
 	stop := runPublished(t, phone)
 	eventually(t, "sender selects signed archive reader", func() bool { return a.archivesFor(ctx, dev) })
 	stop()
 	a.pageEntries = 2
+	restarted := false
 	for range 20 {
 		a.convWork.historyLimit.Store(1)
 		more, err := a.historyCatchupPage(ctx, dev)
@@ -1033,10 +1039,24 @@ func TestHistoryCatchupFillsRecentWindowsBeforeDeepHistory(t *testing.T) {
 		if !more {
 			break
 		}
+		// Interrupt the fill between chats. Losing only the optional
+		// window hint may cause a rescan but cannot skip a chat's tail.
+		if loseHint && !restarted {
+			result, err := a.store.db.Exec(`UPDATE history_catchup SET pos=json_remove(pos,'$.window')
+				WHERE device=? AND json_extract(pos,'$.rank')=1 AND json_extract(pos,'$.window')=2`, dev.Address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n, err := result.RowsAffected()
+			if err != nil {
+				t.Fatal(err)
+			}
+			restarted = n == 1
+		}
 	}
 	progress, err := a.historyCatchupState(dev)
-	if err != nil || progress.phase != "done" {
-		t.Fatalf("history walk did not finish: %+v %v", progress, err)
+	if err != nil || restarted != loseHint || progress.phase != "done" {
+		t.Fatalf("history walk did not resume and finish: %+v %v", progress, err)
 	}
 	var order string
 	if err := a.store.db.QueryRow(`SELECT group_concat(CASE conv WHEN ? THEN 'A' ELSE 'Q' END,'' ORDER BY rowid)
