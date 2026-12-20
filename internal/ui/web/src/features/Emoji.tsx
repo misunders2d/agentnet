@@ -3,7 +3,7 @@
 // and the quick reactions row used on messages.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Menu } from "@base-ui/react/menu";
-import { EmojiPicker as Picker, defaultEmojiDataResolver, useSkinTone, type EmojiData, type EmojiDataResolver, type SkinTone } from "frimousse";
+import { EmojiPicker as Picker, defaultEmojiDataResolver, useSkinTone, type EmojiData, type EmojiDataResolver, type EmojiPickerListComponents, type SkinTone } from "frimousse";
 import { IconChevronDown, IconDots, IconMoodPlus, IconSearch, IconX } from "@tabler/icons-react";
 import { usePortal } from "../owned";
 import { reactionChoices } from "../reaction-preferences.mjs";
@@ -30,6 +30,22 @@ function savedTone(): SkinTone {
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 interface Section { label: string; emoji: string; row: number }
+
+// frimousse uses these as component types. Defining them per render
+// replaced the pressed cell before its click when the picker refreshed.
+const listParts: EmojiPickerListComponents = {
+  CategoryHeader: ({ category, ...props }) => (
+    <div {...props} className="bg-surface/95 px-3 pt-2.5 pb-1 text-[14px] font-semibold text-muted">{category.label}</div>
+  ),
+  Row: ({ children, ...props }) => <div {...props} className="px-2">{children}</div>,
+  Emoji: function EmojiCell({ emoji, ...props }) {
+    return (
+      <button {...props} className="grid h-11 w-[calc(100%/var(--frimousse-list-columns))] shrink-0 place-items-center rounded-xl data-[active]:bg-sunken">
+        <span className="text-[26px] leading-none transition-transform duration-150 [[data-active]>&]:scale-115 motion-reduce:scale-100!">{emoji.emoji}</span>
+      </button>
+    );
+  },
+};
 
 /** sections places each category the way frimousse lays out its list: a
  *  header, then its emoji in rows of `columns`. */
@@ -166,17 +182,7 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
         <Picker.Empty className="absolute inset-0 grid place-items-center px-6 text-center text-[14px] text-muted">
           {({ search }) => failed ? "Emoji couldn’t be loaded here. You can still type them with your keyboard." : <>No emoji for “{search}”.</>}
         </Picker.Empty>
-        <Picker.List className="select-none pb-2" components={{
-          CategoryHeader: ({ category, ...props }) => (
-            <div {...props} className="bg-surface/95 px-3 pt-2.5 pb-1 text-[14px] font-semibold text-muted">{category.label}</div>
-          ),
-          Row: ({ children, ...props }) => <div {...props} className="px-2">{children}</div>,
-          Emoji: ({ emoji, ...props }) => (
-            <button {...props} className="grid h-11 w-[calc(100%/var(--frimousse-list-columns))] shrink-0 place-items-center rounded-xl data-[active]:bg-sunken">
-              <span className="text-[26px] leading-none transition-transform duration-150 [[data-active]>&]:scale-115 motion-reduce:scale-100!">{emoji.emoji}</span>
-            </button>
-          ),
-        }} />
+        <Picker.List className="select-none pb-2" components={listParts} />
       </Picker.Viewport>
 
       <div className="flex h-12 shrink-0 items-center gap-2.5 border-t border-hairline px-3.5 [@media(max-height:480px)]:hidden" aria-hidden="true">

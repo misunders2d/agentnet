@@ -1,5 +1,21 @@
 # Next-release interaction coverage and responsiveness
 
+## Keep an emoji press through a refresh, December 20, 2026
+
+Comic and Office keep the existing frimousse picker and the Telegram
+Web A `f67a408` local composer flow. React was replacing the whole
+grid when the picker redrew, even if the glyph stayed the same. The
+three grid components now keep their identity. No wait or retry was added.
+
+In Chromium with writes held for 1.1 s, toggling the tone menu over a
+loaded grid detached the original cell at 390, 360 and 320 px before the
+fix. After the fix the same cells survived at all three widths and 1440 px.
+The tagged test matched a trusted click on each cell with the picker's
+selection callback and the exact glyph inserted into the current draft.
+Feedback took 6.4–9.9 ms. The browser runner observed completion in
+68.5–76.5 ms. Picking a glyph needs no server write. The reaction
+preference and pending reaction tests also passed.
+
 ## Chat list, search and New chat, December 20, 2026
 
 Comic and Office retain the local list and immediate navigation flow from

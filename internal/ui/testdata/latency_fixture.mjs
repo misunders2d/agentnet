@@ -681,7 +681,7 @@ try {
   // The driver moves the pointer before pressing. A hover that just warmed
   // a picker must never count as the click that made the selection.
   const hoverClick=/[\/,]onClick(?=[,#])/.test(control_id)&&/[\/,]on(?:MouseMove|PointerEnter)(?=[,#])/.test(control_id);
-  const grid=control_id==='agentnet:internal/ui/web/src/features/Emoji.tsx#keys/button/#1';
+  const grid=control_id==='agentnet:internal/ui/web/src/features/Emoji.tsx#EmojiCell/button/#1';
   const pictureClick=/^agentnet:internal\/ui\/static\/pictures\.mjs#openPictureEditor\/(more|reset|cancel)\/onClick#1$/.test(control_id);
   const exactClick=!field&&!submit&&(context||hoverClick||grid||pictureClick);
   const activationType=context?'contextmenu':'click',handlerName=context?'onContextMenu':'onClick';
@@ -1843,6 +1843,10 @@ try {
    await tap('compose.emoji-tone-open',control('Skin tone'),()=>!!active('[role="radiogroup"][aria-label="Skin tone"]'),'emoji tone choices visible');
    await tap('compose.emoji-tone',control('medium'),()=>!active('[role="radiogroup"][aria-label="Skin tone"]'),'tone chosen and tone selector closed');
    await until(()=>active('[role="gridcell"]'),'actual emoji grid loaded after tone selection');const emoji=active('[role="gridcell"]'),beforeEmoji=text().value,glyph=emoji.textContent.trim();
+   const tones=()=>!!active('[role="radiogroup"][aria-label="Skin tone"]');
+   await tap('compose.emoji-tone-reopen',control('Skin tone'),tones,'tone choices reopen over the loaded grid');
+   await tap('compose.emoji-tone-close',control('Skin tone'),()=>!tones(),'tone choices close again');
+   assert(emoji.isConnected&&active('[role="gridcell"]')===emoji,'emoji cells survive a picker re-render, so a press keeps its target');
    await tap('compose.emoji-pick',emoji,()=>!!glyph&&!control('Skin tone')&&text().value.length===beforeEmoji.length+glyph.length&&text().value.replace(glyph,'')===beforeEmoji,'exact picked emoji inserted into draft');await retire();
    await plus('compose.plus-schedule');await tap('compose.schedule-open',control(/^Schedule…/),()=>!!sheet('Schedule message'),'schedule review visible');await retire();
    const scheduleDialog=sheet('Schedule message'),due=scheduleDialog.querySelector('input[type="datetime-local"]');if(due)await fill('compose.schedule-time',due,new Date(Date.now()+2*86400000).toISOString().slice(0,16));

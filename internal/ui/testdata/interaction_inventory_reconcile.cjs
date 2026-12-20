@@ -36,7 +36,7 @@ const pictureClicks=new Set(inventory.controls.filter(r=>r.population==='comic-r
 const clickOK=x=>{
  const picture=pictureClicks.has(x.control_id);
  if(picture&&x.activation_type!=='click')return false;
- const grid=x.control_id==='agentnet:internal/ui/web/src/features/Emoji.tsx#keys/button/#1';
+ const grid=x.control_id==='agentnet:internal/ui/web/src/features/Emoji.tsx#EmojiCell/button/#1';
  const context=x.activation_type==='contextmenu';
  if(!context&&x.activation_handler?.endsWith('#onContextMenu'))return false;
  if(context&&(!/[\/,]onContextMenu(?=[,#])/.test(x.control_id)||x.input_event!=='pointerdown'))return false;

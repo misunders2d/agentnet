@@ -113,7 +113,7 @@ async function driverCase(options={}){
    assert.notEqual(cells[0].cell,cells[1].cell);assert.equal(cells[0].cell,cells[2].cell);
    assert.deepEqual(cells.map(c=>[c.definitions.within_bound,c.definitions.failed]),[[1,0],[0,1],[0,1]]);
    assert.equal(mixed.total.failed,1);assert.equal(mixed.total.within_bound,0);checks+=5;
-   const hover='agentnet:internal/ui/web/src/X.tsx#option/li/onMouseMove,onClick#1',grid='agentnet:internal/ui/web/src/features/Emoji.tsx#keys/button/#1';
+   const hover='agentnet:internal/ui/web/src/X.tsx#option/li/onMouseMove,onClick#1',grid='agentnet:internal/ui/web/src/features/Emoji.tsx#EmojiCell/button/#1';
    const pick='agentnet:internal/ui/web/src/features/Emoji.tsx#keys/Picker.Root/onEmojiSelect,onKeyDown#1#onEmojiSelect';
    const menu='agentnet:internal/ui/web/src/X.tsx#message/div/onPointerEnter,onClick,onContextMenu#1';
    const context=(handler,extra={})=>row(menu,30,{input_event:'pointerdown',activation_type:'contextmenu',activation_handler:handler,activation_at:101,handler_at:102,ack_at:112,...extra});
