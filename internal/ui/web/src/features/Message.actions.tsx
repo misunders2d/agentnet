@@ -520,7 +520,7 @@ export function DetailsSheet({ open, onOpenChange, m, ctx, who }: { open: boolea
       <div className="flex flex-col gap-4 pb-2">
         {m.dir === "out" && copies.length > 0 && (
           <section>
-            <h3 className="mb-1.5 text-[14px] font-bold uppercase tracking-wide text-muted">Where it is</h3>
+            <h3 className="mb-1.5 text-[14px] font-semibold text-muted">Where it is</h3>
             <ul className="divide-y divide-hairline rounded-2xl bg-surface stroke">
               {copies.map((c) => (
                 <li key={c.to} className="flex items-center gap-3 px-3.5 py-2.5">
@@ -540,13 +540,13 @@ export function DetailsSheet({ open, onOpenChange, m, ctx, who }: { open: boolea
         {m.dir === "in" && <p className="text-[15px]">From {who}, as their AgentNet says.</p>}
         {m.edited && !m.deleted && (
           <section>
-            <h3 className="mb-1.5 text-[14px] font-bold uppercase tracking-wide text-muted">Before it was edited</h3>
+            <h3 className="mb-1.5 text-[14px] font-semibold text-muted">Before it was edited</h3>
             <p className="whitespace-pre-wrap rounded-2xl bg-surface px-3.5 py-2.5 stroke [overflow-wrap:anywhere]">{plain(m.body)}</p>
           </section>
         )}
         {m.deleted && isRequest(m) && m.body && (
           <section>
-            <h3 className="mb-1.5 text-[14px] font-bold uppercase tracking-wide text-muted">What was sent to the agent</h3>
+            <h3 className="mb-1.5 text-[14px] font-semibold text-muted">What was sent to the agent</h3>
             <p className="whitespace-pre-wrap rounded-2xl bg-surface px-3.5 py-2.5 stroke [overflow-wrap:anywhere]">{plain(m.body)}</p>
           </section>
         )}

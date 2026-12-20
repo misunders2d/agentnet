@@ -137,7 +137,7 @@ function List({ selected, onPick, rows, title, desktop }: { selected?: Id; onPic
           className="press mb-4 flex w-full items-center gap-3 rounded-2xl stroke bg-act p-3 text-left text-act-ink shadow-pop">
           <Tile color="#FFFFFF" size={44}><DeviceGlyph name={requests[0].name} size={24} /></Tile>
           <span className="min-w-0 flex-1">
-            <span className="block text-[14px] font-bold uppercase tracking-[0.08em]">Needs your OK</span>
+            <span className="block text-[14px] font-semibold">Needs your OK</span>
             <span className="line-clamp-2 block font-semibold leading-snug">{requests.length === 1 ? "“" + requests[0].name + "” asks to join as you" : requests.length + " devices ask to join as you"}</span>
           </span>
           <span className="grid size-10 shrink-0 place-items-center rounded-full bg-on-fill text-white"><IconChevronRight size={20} aria-hidden="true" /></span>
@@ -164,7 +164,7 @@ function ProfileRow({ o, selected, onPick, rowRef, desktop }: { o: T.Overview | 
   const sub = !o ? "" : p ? (devices.length === 1 ? "On 1 device" : "On " + devices.length + " devices · " + devices.map((d) => niceDevice(d.name)).join(", "))
     : o.link?.state === "pending" ? "Waiting for your other device" : o.role === "service" ? "A service, with no person" : "Set up your person";
   return (
-    <button ref={rowRef} type="button" onClick={onPick} aria-current={selected ? "page" : undefined}
+    <button ref={rowRef} type="button" data-part="settings-row" onClick={onPick} aria-current={selected ? "page" : undefined}
       className={"flex w-full items-center gap-3 rounded-xl stroke text-left " + (desktop ? "p-3 " : "p-4 ") + (selected ? "bg-surface shadow-pop-sm" : desktop ? "bg-surface/60 hover:bg-surface" : "bg-surface active:bg-sunken")}>
       <PersonAvatar name={p?.label || "You"} seed={p?.person || o?.me.address || "me"} size={desktop ? 40 : 48} />
       <span className="min-w-0 flex-1">
@@ -204,7 +204,7 @@ function Row({ id, o, selected, desktop, first, onPick, rowRef }: { id: RowId; o
     ? "rounded-xl border-[1px] " + (selected ? "border-outline bg-surface" : "border-transparent hover:bg-sunken")
     : (first ? "" : "border-t border-hairline ") + "active:bg-sunken";
   return (
-    <button ref={rowRef} type="button" onClick={onPick} aria-current={selected ? "page" : undefined}
+    <button ref={rowRef} type="button" data-part="settings-row" onClick={onPick} aria-current={selected ? "page" : undefined}
       className={"flex w-full items-center gap-3 px-3 text-left " + (desktop ? "min-h-12 py-1.5 " : "min-h-14 py-2 ") + look}>
       <Tile color={s.color}>{s.icon}</Tile>
       <span className="min-w-0 flex-1 truncate font-semibold">{s.label}</span>

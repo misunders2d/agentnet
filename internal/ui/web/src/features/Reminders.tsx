@@ -99,7 +99,7 @@ export function RemindSheet({ open, onOpenChange, m, r }: { open: boolean; onOpe
       }>
       {r && <p className="mb-2 text-[14px] text-text-2">Now {r.overdue ? "due since " : "set for "}{dueText(r.due)}.</p>}
       <fieldset className="flex flex-col gap-1">
-        <legend className="mb-1 text-[14px] font-extrabold uppercase tracking-wide text-muted">When</legend>
+        <legend className="mb-1 text-[14px] font-semibold text-muted">When</legend>
         {times.map((t, i) => choice(i, t.label, dueText(t.at)))}
         {choice("custom", "At a time I choose")}
         <div className="ml-9 mt-1 flex max-w-sm flex-col gap-3 sm:flex-row">

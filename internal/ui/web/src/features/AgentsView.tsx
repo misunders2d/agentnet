@@ -96,7 +96,7 @@ export function AgentsView() {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mt-5 px-4" aria-label={title}>
-      <h2 className="pb-2 text-[14px] font-extrabold uppercase tracking-[0.07em] text-muted">{title}</h2>
+      <h2 className="pb-2 text-[14px] font-semibold text-muted">{title}</h2>
       <div className="flex min-w-0 flex-col gap-2">{children}</div>
     </section>
   );
@@ -106,12 +106,15 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 function MyAgent({ o, r, onSaved }: { o: T.Overview; r: Load<T.ResponderView>; onSaved: (view: T.ResponderView) => void }) {
   const [editing,setEditing]=useState(false),v=r.v;
-  return <div className="space-y-2 rounded-xl bg-surface p-3 stroke">
-    <p className="font-semibold">Default for requests without an agent</p>
-    <p className="text-[14px] text-text-2">{v?.harness&&!v.manual?capital(v.harness)+" · "+niceDevice(o.me.address):"Questions and tasks wait for you."}</p>
+  // One line, not a card of its own (design review 2026-12-20); the choice opens full width below it.
+  return <div className="space-y-2 px-1">
+    <div className="flex flex-wrap items-center gap-x-2 text-[15px]">
+      <span className="text-text-2">Default for requests without an agent</span>
+      <span className="font-semibold">{v?.harness&&!v.manual?capital(v.harness)+" · "+niceDevice(o.me.address):"Questions and tasks wait for you."}</span>
+      {v&&!editing&&<Button size="sm" variant="ghost" aria-label="Change default setting" className="min-h-11 underline decoration-ink/30 underline-offset-4" onClick={()=>setEditing(true)}>Change</Button>}
+    </div>
     {v?.problem&&<p className="text-[14px] text-muted">{v.problem}</p>}
     {r.error&&<p role="alert">{r.error}</p>}
-    {v&&!editing&&<Button size="sm" variant="outline" onClick={()=>setEditing(true)}>Change default setting</Button>}
     {v&&editing&&<DefaultAgentChoice view={v} inline saved={value=>{onSaved(value);setEditing(false);}} onCancel={()=>setEditing(false)}/>}
   </div>;
 }
@@ -186,13 +189,15 @@ function NamedAgents({ o, catalog }: { o: T.Overview; catalog: Load<T.AgentCatal
 function NamedAgent({ a, label, o, onToggle }: { a: T.CatalogAgent; label:string; o: T.Overview; onToggle: (on: boolean) => void }) {
   const r = a.responder;
   const chats = (o.person?.agents || []).filter((x) => x.address === o.me.address && x.agent_id === a.record.id).flatMap((x) => x.dms || []).filter((d) => d.state === "active");
-  const status = !a.enabled ? "Turned off" : !r ? "On" : r.ready ? capital(r.harness || "") + " · Ready" : capital(r.harness || "") + " · Not ready";
+  // The program's name only when the agent's own name doesn't already say it.
+  const program = r?.harness && r.harness.toLowerCase() !== label.toLowerCase() ? capital(r.harness) + " · " : "";
+  const status = !a.enabled ? "Turned off" : !r ? "On" : r.ready ? program + "Ready" : program + "Not ready";
   return (
     <article className="rounded-xl bg-surface p-3 stroke">
       <div className="flex items-center gap-3">
         <AgentAvatar seed={a.record.id} size={40} mood={a.enabled && r?.ready ? "neutral" : "asleep"} />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2"><p title={label} className="min-w-0 truncate text-[16px] font-bold leading-tight">{label}</p>{a.default&&<Tag className="shrink-0">Default</Tag>}</div>
+          <div className="flex items-center gap-2"><p title={label} className="min-w-0 truncate text-[16px] font-bold leading-tight">{label}</p>{a.default&&<span className="shrink-0 text-[14px] text-muted">Default</span>}</div>
           <p className="pt-1 flex items-start gap-1.5 text-[14px] text-text-2"><span className="shrink-0 pt-1"><Dot tone={!a.enabled ? "off" : r?.ready ? "ok" : "bad"} /></span><span className="min-w-0 [overflow-wrap:anywhere]">{status} · {niceDevice(a.record.host)}</span></p>
         </div>
         <label className="flex min-h-11 shrink-0 cursor-pointer items-center gap-2 pl-2">
@@ -203,11 +208,11 @@ function NamedAgent({ a, label, o, onToggle }: { a: T.CatalogAgent; label:string
           </Switch.Root>
         </label>
       </div>
-      <AgentModelReport overview={o} host={a.record.host} agentId={a.record.id} />
+      <AgentModelReport overview={o} host={a.record.host} agentId={a.record.id} quiet />
       {a.enabled && r && !r.ready && r.problem && <p className="pt-2 text-[14px] text-danger">{r.problem}</p>}
       {chats.length > 0 && <Chats o={o} dms={chats} />}
       <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 [&>button]:max-w-full [&>button]:[overflow-wrap:anywhere]">
-        <AgentChatButton target={{host:a.record.host,agentId:a.record.id,harness:a.record.harness,hostKey:a.record.host_key,label,local:true,unavailable:!a.enabled || !r?.ready ? "This agent is not ready" : undefined}} />
+        <AgentChatButton variant="outline" target={{host:a.record.host,agentId:a.record.id,harness:a.record.harness,hostKey:a.record.host_key,label,local:true,unavailable:!a.enabled || !r?.ready ? "This agent is not ready" : undefined}} />
         {a.enabled&&!a.default&&<MakeDefault id={a.record.id}/>}
       </div>
       {r && (

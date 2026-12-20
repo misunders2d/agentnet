@@ -31,7 +31,7 @@ export function TopicResults({ query, onCount }: { query: string; onCount: (n: n
   for (const t of hits.topics) if (!agents.has(t.peer) && removedDevice(t.peer, overview)) agents.set(t.peer, threadRow(t.peer, overview, names).title); // history, not listed
   return (
     <div className="px-2 pt-4 lg:px-1">
-      <h2 className="px-4 pb-1 text-[14px] font-extrabold uppercase tracking-[.08em] text-muted lg:px-3">
+      <h2 className="px-4 pb-1 text-[14px] font-semibold text-muted lg:px-3">
         Topics{hits && hits.matched > hits.topics.length ? " · " + hits.topics.length + " of " + hits.matched : ""}
       </h2>
       {failed && <p role="alert" className="px-4 text-[14px] text-danger lg:px-3">Topics couldn’t be searched: {failed} <Button size="sm" onClick={page.retry}>Try again</Button></p>}

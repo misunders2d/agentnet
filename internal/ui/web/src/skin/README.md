@@ -97,6 +97,8 @@ a contract: AgentNet keeps them on the same elements, and
 | `screen-title` | The Requests and Agents screens' heading (its stripe is `--an-title-stripe`) |
 | `attention-banner` | The "needs attention" card at the top of Chats (opens Requests) |
 | `attention-count` | Its count label ("2 need attention") |
+| `day-divider` | The day label between messages (Today, Yesterday, a date) |
+| `settings-row` | A row of the Settings list (Profile and each section); `aria-current=page` marks the open one on a wide screen |
 | `settings-tile` | A Settings section's coloured icon tile (its colour is the `--tile` property) |
 | `card-chevron` | The round chevron that ends an openable Requests card |
 

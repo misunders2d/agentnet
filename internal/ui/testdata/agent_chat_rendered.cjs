@@ -301,8 +301,8 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0
    if(process.env.AGENTNET_MODEL_REPORT){
     await settle(page);
     await yours.getByText(/^Last reported model: gpt-6.1-sol/).waitFor();await yours.getByText(/^Last reported model: Claude Opus 4.6/).waitFor();
-    assert.equal(await localCard.getByText(/Model and reasoning not reported/).count(),1,'named identity never borrows default model');
-    const modelRows=yours.locator('[data-agent-model]');assert.equal(await modelRows.count(),3,'metadata belongs only to the three currently usable identities');
+    assert.equal(await localCard.locator('[data-agent-model]').count(),0,'named identity never borrows default model: the Agents page says nothing until its own report');
+    const modelRows=yours.locator('[data-agent-model]');assert.equal(await modelRows.count(),2,'metadata belongs only to the currently usable identities that reported one');
     assert.equal(await modelRows.locator('time').count(),2,'reported values retain timestamps');
     for(const row of await modelRows.all()){const b=await row.boundingBox();if(!b||b.x<0||b.x+b.width>width+1)await page.screenshot({path:path.join(evidence,'model-overflow-'+width+'.png')});assert(b&&b.x>=0&&b.x+b.width<=width+1,'metadata fits desktop/mobile card '+JSON.stringify({b,width,text:await row.innerText()}));}
     assert.equal(await yours.getByRole('combobox',{name:/model/i}).count(),0,'read-only model visibility');

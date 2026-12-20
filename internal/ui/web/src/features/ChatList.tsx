@@ -196,11 +196,11 @@ export function ChatList() {
           {!q&&savedAgentHistory&&<p className="px-4 pt-3 text-[14px] text-muted">Saved agent history is available in Search chats.</p>}
           {overview.persons && !overview.person && <NoName />}
           {wide && !q && kinds.size > 1 && (
-            <div role="group" aria-label="Chat list layout" className="mx-3 mt-2.5 flex gap-1 rounded-lg bg-sunken p-0.5">
+            <div role="group" aria-label="Chat list layout" className="mx-3 mt-2 flex gap-4 border-b border-hairline px-1">
               {(["grouped", "recent"] as const).map((option) => (
                 <button key={option} type="button" aria-pressed={mode === option} onClick={() => chooseMode(option)}
-                  className={"min-h-8 flex-1 rounded-md px-2 text-[14px] font-semibold focus-visible:outline-2 focus-visible:outline-agent-ink "
-                    + (mode === option ? "bg-surface text-ink stroke" : "text-text-2 hover:text-ink")}>
+                  className={"-mb-px min-h-11 fine-only:min-h-8 border-b-2 px-0.5 text-[14px] font-semibold focus-visible:outline-2 focus-visible:outline-agent-ink "
+                    + (mode === option ? "border-ink text-ink" : "border-transparent text-text-2 hover:text-ink")}>
                   {option === "grouped" ? "Grouped" : "Recent"}
                 </button>
               ))}
@@ -241,7 +241,7 @@ export function ChatList() {
                       className="flex min-h-9 w-full items-center gap-2 rounded-md px-2.5 text-left text-[14px] font-bold text-text-2 hover:bg-sunken focus-visible:outline-2 focus-visible:outline-agent-ink">
                       <IconChevronRight size={14} aria-hidden="true" className={closed ? "" : "rotate-90"} />
                       {label}
-                      {unreadCount > 0 && <span className="ml-auto tabular-nums">{unreadCount}<span className="sr-only"> unread</span></span>}
+                      {closed && unreadCount > 0 && <span className="ml-auto tabular-nums">{unreadCount}<span className="sr-only"> unread</span></span>}
                     </button>
                     <ul id={sectionId} aria-label={label} hidden={closed} className="space-y-0.5">{chats.map((i) => row(i, overview))}</ul>
                   </li>
@@ -346,7 +346,7 @@ function SearchExtras({ query, overview, none }: { query: string; overview: T.Ov
   ) : null;
   return (
     <div className="px-2 pt-4 lg:px-1">
-      <h2 className="px-4 pb-1 text-[14px] font-extrabold uppercase tracking-[.08em] text-muted lg:px-3">Start a new chat</h2>
+      <h2 className="px-4 pb-1 text-[14px] font-semibold text-muted lg:px-3">Start a new chat</h2>
       <ul className="px-2">
         {fresh.map((c) => (
           <li key={c.key}><CandidateRow c={c} busy={false} disabled={false}

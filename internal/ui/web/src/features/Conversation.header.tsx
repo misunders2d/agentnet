@@ -235,7 +235,6 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
           <span className={"block truncate font-display font-bold leading-tight " + (wide ? "text-[22px]" : "text-[18px]")}>{title || " "}</span>
           {sub && (
             <span className="flex items-center gap-1.5 truncate text-[14px] text-text-2" title={online != null ? presenceTitle : undefined}>
-              {online != null && <span aria-hidden="true" className={"size-2 shrink-0 rounded-full " + (online ? "bg-online" : "[box-shadow:inset_0_0_0_1.5px_var(--an-muted)]")} />}
               <span className="truncate">{sub}</span>
             </span>
           )}
@@ -246,8 +245,8 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
       {t && <ConversationLinks key={t.id} thread={t} topic={currentTopic} />}
 
       {canInvite && (wide
-        ? <Button variant="act" icon={<IconUserPlus size={20} />} onClick={() => store.openInvite(ctx.conv)} className="shrink-0">Bring in</Button>
-        : <IconButton label="Bring someone in" onClick={() => store.openInvite(ctx.conv)} className="shrink-0 bg-act text-act-ink stroke hover:bg-act"><IconUserPlus size={21} /></IconButton>)}
+        ? <Button variant="outline" icon={<IconUserPlus size={20} />} onClick={() => store.openInvite(ctx.conv)} className="shrink-0">Bring in</Button>
+        : <IconButton label="Bring someone in" onClick={() => store.openInvite(ctx.conv)} className="shrink-0 bg-surface stroke"><IconUserPlus size={21} /></IconButton>)}
 
       <Menu.Root modal={false}>
         <Menu.Trigger aria-label="More" title="More" className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken data-[popup-open]:bg-sunken">

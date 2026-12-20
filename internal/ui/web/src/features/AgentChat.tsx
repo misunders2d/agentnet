@@ -138,7 +138,7 @@ function useMyAgentsRoom(skip = false): { id: string; view: T.DMThread | T.Threa
 
 /** Chat with an agent opens its existing chat when there is one (owner design
  *  review, 2026-12-20); only a first chat asks for the opening message. */
-export function AgentChatButton({target, onStarted, room, fresh}: {target: AgentChatTarget; onStarted?: () => void; room?: {id: string; view: T.DMThread | T.Thread | null}; fresh?: boolean}) {
+export function AgentChatButton({target, onStarted, room, fresh, variant = "act"}: {target: AgentChatTarget; onStarted?: () => void; room?: {id: string; view: T.DMThread | T.Thread | null}; fresh?: boolean; variant?: "act" | "outline"}) {
   const store = useApp();
   const [open, setOpen] = useState(false);
   const own = useMyAgentsRoom(!!room || !!fresh);
@@ -151,7 +151,7 @@ export function AgentChatButton({target, onStarted, room, fresh}: {target: Agent
     void store.openUnread({ kind: "dm", id: room.id }, topic);
   };
   return <>
-    <Button data-new-chat-choice size="sm" variant="act" disabled={!!target.unavailable} title={target.unavailable} onClick={click}>
+    <Button data-new-chat-choice size="sm" variant={variant} disabled={!!target.unavailable} title={target.unavailable} onClick={click}>
       Chat with {target.label}
     </Button>
     <Sheet open={open} onOpenChange={setOpen} title={"Chat with " + target.label} description={"On " + niceDevice(target.host)}>

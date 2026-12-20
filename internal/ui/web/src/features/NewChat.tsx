@@ -158,7 +158,7 @@ function AgentRow({ item, onPick }: { item: ListItem; onPick: () => void }) {
   );
 }
 
-const heading = "px-2 pt-4 pb-1 text-[14px] font-extrabold uppercase tracking-[.08em] text-muted";
+const heading = "px-2 pt-4 pb-1 text-[14px] font-semibold text-muted";
 
 /** NewChatButton: the yellow "New" button and the sheet it opens. */
 export function NewChatButton({ size = "md" }: { size?: "md" | "lg" }) {

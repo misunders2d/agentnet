@@ -174,7 +174,7 @@ export function Checklist({ list, t, o, names, selected, onToggle, onClear }: {
   return (
     <div className="fade-in mt-3 rounded-2xl border-[1.5px] border-hairline bg-surface p-1.5">
       <div className="flex items-center justify-between px-2 pb-1 pt-0.5">
-        <span className="text-[14px] font-extrabold uppercase tracking-wide text-muted">Pick messages</span>
+        <span className="text-[14px] font-semibold text-muted">Pick messages</span>
         {selected.size > 0 && <button type="button" onClick={onClear} className="min-h-11 rounded-full px-3 text-[14px] font-bold text-text-2 hover:bg-sunken">Clear</button>}
       </div>
       {list.length > rows.length && (
@@ -215,7 +215,7 @@ export function Preview({ who, shared, after, t, o, names, gapless, limit }: {
   return (
     <section aria-label={who + " will see"} className="mt-3 rounded-2xl border-2 border-dashed border-outline/35 bg-surface/70 px-3 py-2.5">
       <div className="mb-1.5 flex items-baseline justify-between gap-3">
-        <h4 className="truncate text-[14px] font-extrabold uppercase tracking-wide text-text-2">{who} will see</h4>
+        <h4 className="truncate text-[14px] font-semibold text-text-2">{who} will see</h4>
         {range && <span className="shrink-0 text-[13px] font-bold text-muted tnum">{range}</span>}
       </div>
       {limit && <p className="mb-1.5 text-[14px] font-semibold text-approval-ink">{limit}</p>}

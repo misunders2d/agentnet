@@ -19,7 +19,7 @@ export function PersonAvatar({ name, seed, size = 40, online, guest, me }: { nam
   const picture = avatarPicture(overview, seed, name);
   const [failed, setFailed] = useState("");
   const bg = PEOPLE[hue(seed)];
-  const fs = Math.round(size * 0.4);
+  const fs = Math.max(12, Math.round(size * 0.4)); // initials stay readable on small stacked avatars
   return (
     <span className="relative inline-flex shrink-0" aria-hidden="true" data-size={size}>
       <span className={"grid place-items-center rounded-md font-display font-semibold text-on-fill select-none stroke" + (guest ? " [outline:2px_dashed_var(--an-guest)] outline-offset-2" : "")}

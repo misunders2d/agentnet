@@ -1219,7 +1219,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       </div>
 
       {/* One frame: (desktop formatting), the full-width draft, then the flat tools row. */}
-      <div data-part="composer-field" className="relative min-w-0 rounded-2xl bg-canvas stroke transition-shadow duration-200 focus-within:[box-shadow:0_0_0_3px_color-mix(in_srgb,var(--an-agent-ink)_30%,transparent)]">
+      <div data-part="composer-field" className="relative min-w-0 rounded-2xl bg-canvas stroke transition-shadow duration-200 focus-within:[box-shadow:0_0_0_3px_color-mix(in_srgb,var(--an-agent-ink)_18%,transparent)]">
         {!inline && formatOpen && strip("flex flex-wrap items-center gap-0.5 border-b border-hairline px-1.5 py-1")}
         {formatting.controls(<Field ref={field} mirror={mirror} wide={wide} text={text} spans={spans} value={text} placeholder={placeholder} aria-label={placeholder}
           enterKeyHint={wide ? "send" : "enter"} autoComplete="off" spellCheck

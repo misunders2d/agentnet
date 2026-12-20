@@ -86,7 +86,7 @@ export function Details({ children, label = "Details" }: { children: ReactNode; 
 export function Row({ k, children }: { k: string; children: ReactNode }) {
   return (
     <div className="py-1">
-      <dt className="text-[14px] font-extrabold uppercase tracking-[0.05em] text-muted">{k}</dt>
+      <dt className="text-[14px] font-semibold text-muted">{k}</dt>
       <dd className="text-[15px] [overflow-wrap:anywhere]">{children}</dd>
     </div>
   );
