@@ -242,6 +242,9 @@ const shown = (view, body) => view.messages.find((m) => m.body === body);
   const [,joined] = await Promise.all([e.api(list), e.api(chat)]);
   assert.deepEqual(joined, expected);
   check(!shown(joined, "unrelated") && !scoped.length, "one read of the rows on a paired refresh");
+  assert.deepEqual(await e.api(chat), expected);
+  check(scoped.length === 2, "without an exclusive device lock every later tap reads the index");
+  scoped.length = 0;
 
   let release;
   const pause = new Promise(resolve => { release = resolve; });
@@ -263,6 +266,34 @@ const shown = (view, body) => view.messages.find((m) => m.body === body);
   const [failed, fallback] = await Promise.allSettled([e.api(list), e.api(chat)]);
   check(failed.status === "rejected" && fallback.status === "fulfilled" && shown(fallback.value, "later"),
     "a failed list read leaves scoped chat retrieval available");
+  store.all = all;
+  // Emulate the exclusive device tab. Retain one strong reference for the
+  // reuse check so the test does not depend on the garbage collector.
+  store.messageMark = 0;
+  const uncached = await e.api(chat);
+  await e.api(list);
+  const rows = e.listRows.rows.deref();
+  scoped.length = 0;
+  assert.deepEqual(await e.api(chat), uncached);
+  check(rows && !scoped.length, "first tap uses unchanged list rows");
+  await e.api(chat);
+  check(scoped.length === 2, "the next tap reads current storage");
+
+  const fresh = async (change, why) => {
+    await e.api(list);
+    scoped.length = 0;
+    await change();
+    const result = await e.api(chat);
+    check(scoped.length === 2, why);
+    return result;
+  };
+  await fresh(() => e.changed(), "a new sequence bypasses the finished list");
+  await fresh(() => { e.listRows.rows = {deref:()=>undefined}; }, "collected rows fall back to the index");
+  const latest = await fresh(async () => {
+    store.messageMark++;
+    await add("new before notification");
+  }, "a message write invalidates the saved list before change notification");
+  check(shown(latest, "new before notification"), "the first open sees the new message");
   e.stop();
 }
 

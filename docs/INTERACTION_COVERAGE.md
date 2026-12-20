@@ -72,8 +72,8 @@ projection probe. `TestBrowserTopicsMatchGo` covers deep history.
 
 When one sync event refreshes the list and open chat together, the browser
 uses the list's selected conversation rows once, following the same scoped
-update rule from TDLib `03220f6b`. A later open or new sequence reads
-independently. A failed list read falls back to the conversation index.
+update rule from TDLib `03220f6b`. An independent open never waits for
+an unfinished list. A failed list read falls back to the conversation index.
 `TestBrowserMessengerFieldsEngine` and `TestBrowserReadSyncAttention`
 check isolation, failure, and identical DM and signed group results.
 In Chromium with real IndexedDB at 390 × 844, six interleaved warm samples
@@ -81,6 +81,22 @@ per build gave median chat API times of 350 → 204 ms at 5000 messages and
 1463 → 848 ms at 20000. With 100 selected and 9000 unrelated rows the
 median was 264 → 263 ms. All paired responses matched byte for byte.
 These are synthetic API measurements, excluding rendering.
+
+The first tap in the browser tab holding the exclusive workspace lock can
+also use the completed list's raw message rows. A weak reference makes this
+one use optional. A new UI sequence or an inbox or outbox write invalidates
+the rows. The tap reads membership and attention again. Later taps, actions
+and stores without the lock read independently. The real IndexedDB test
+`TestBrowserConvIndexRealIndexedDB` checks invalidation on write, including
+before the first await and on deletion. The messenger fields test checks
+one use, changed sequence, collection and a message arriving before notice.
+
+In three interleaved Chromium runs per build with synthetic data on real
+IndexedDB and an unanswered relay, the named shell appeared in 15–16 ms
+at 390 × 844. At 20,000 messages the median tap to newest visible message
+went from 1,006 to 360 ms and the second read from 705 to 37 ms. At 5,000,
+the median tap to newest went from 417 to 303 ms. Cold launch to the list
+still took 1,092–1,271 ms at 20,000. Collection can forfeit the speedup.
 
 Go membership lookups use the existing reader before a DM write. In the
 held-writer diagnostic the number of writer acquisitions fell from 10 to 1

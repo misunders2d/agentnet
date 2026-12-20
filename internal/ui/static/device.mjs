@@ -272,7 +272,7 @@ async function main() {
       show("AgentNet", "AgentNet is already open in another tab or window. Use that one: this one stays idle, so nothing is sent or received twice.");
       return;
     }
-    await run(link);
+    await run(link, lock);
     await new Promise(() => {}); // the lock is held while this tab is open
   });
 }
@@ -322,10 +322,10 @@ function showEndedLink(engine, link, mounted) {
     error, go);
 }
 
-async function run(link) {
+async function run(link, lock) {
   let store;
   try {
-    store = await openIDB();
+    store = await openIDB("agentnet", lock);
     await probeStore(store);
   } catch (e) {
     show("AgentNet", "This browser cannot save chats for this site, so AgentNet cannot run here. Private windows and blocked site data can do this: open the link in a regular window.",

@@ -265,7 +265,7 @@ export class BrowserMemberships {
    let store;
    try{
     if(!lock)throw new Error("Workspace already open in another window");
-    store=await this.openIDB(names.database);
+    store=await this.openIDB(names.database,lock);
     const scopedFetch=workspaceRealmFetch(this.fetcher,base,record,()=>this.save(),error=>{
      run.engine?.stop();const entry=this.shell.members.get(record.id);if(entry)entry.blockedError=error;
     });

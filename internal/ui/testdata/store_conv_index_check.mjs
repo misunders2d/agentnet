@@ -85,5 +85,31 @@ if(realIDB){
  await put([prefix+id(1)]);await probe(new Set(some),some.length,0);
  await put(keys);await probe(new Set(keys),requested.length,0);
 }
+if (realIDB) {
+  check(st.messageMark === undefined, "a store without the device lock cannot reuse rows");
+  const lockedName = name + "-locked";
+  await navigator.locks.request(lockedName, async lock => {
+    const held = await openIDB(lockedName, lock);
+    try {
+      const before = held.messageMark;
+      const write = held.write([{s:"inbox", k:id(1), v:row(1,convA)}]);
+      check(held.messageMark !== before, "opening an inbox writer invalidates rows before returning");
+      await write;
+      const after = held.messageMark;
+      await held.write([{s:"kv", k:"unrelated", v:true}]);
+      check(held.messageMark === after, "an unrelated preference keeps the rows valid");
+      await held.write([{s:"outbox", k:id(9), v:outbox[0]}]);
+      check(held.messageMark !== after, "outbox changes also invalidate the list");
+      const sent = held.messageMark;
+      await held.write([{s:"inbox", k:id(1)}]);
+      check(held.messageMark !== sent, "deletions invalidate the list");
+    } finally { held.close(); }
+  });
+  await new Promise((resolve,reject) => {
+    const q=indexedDB.deleteDatabase(lockedName);
+    q.onsuccess=resolve;
+    q.onerror=()=>reject(q.error);
+  });
+}
 console.log('conv index PASS: '+checks+' checks ('+(realIDB?'IndexedDB upgrade':'memory')+')');
 st.close();if(realIDB){await new Promise(r=>{const q=indexedDB.deleteDatabase(name);q.onsuccess=q.onerror=r;});window.convIndexResult={ok:true,checks,storage:'IndexedDB'};}
