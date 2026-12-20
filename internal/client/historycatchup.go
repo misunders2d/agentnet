@@ -238,14 +238,36 @@ func (a *Agent) historyPageCopied(dev identity.Public, page []historySourceRow) 
 	if len(page) == 0 {
 		return false, nil
 	}
-	for _, r := range page {
-		var one int
-		err := a.store.db.QueryRow(`SELECT 1 FROM history_copies WHERE recipient_fp=? AND conv=? AND author=? AND lid=?`, dev.Fingerprint(), r.conv, r.key, r.in.LID).Scan(&one)
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
+	fp := dev.Fingerprint()
+	first := page[0]
+	var one int
+	err := a.store.db.QueryRow(`SELECT 1 FROM history_copies WHERE recipient_fp=? AND conv=? AND author=? AND lid=?`, fp, first.conv, first.key, first.in.LID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+
+	// New pages usually miss on the first row. Only build a batch after
+	// a hit. Keep each probe below SQLite's traditional 999 parameter cap.
+	for batch := range slices.Chunk(page[1:], archiveBackfillPage) {
+		args := make([]any, 0, 3*len(batch)+1)
+		for _, r := range batch {
+			args = append(args, r.conv, r.key, r.in.LID)
 		}
-		if err != nil {
+		query := `WITH source(conv,author,lid) AS (VALUES ` +
+			strings.Repeat(`(?,?,?),`, len(batch)-1) + `(?,?,?))
+			SELECT EXISTS(SELECT 1 FROM source WHERE NOT EXISTS (
+				SELECT 1 FROM history_copies h WHERE h.recipient_fp=?
+				AND h.conv=source.conv AND h.author=source.author AND h.lid=source.lid
+			))`
+		var missing bool
+		if err := a.store.db.QueryRow(query, append(args, fp)...).Scan(&missing); err != nil {
 			return false, err
+		}
+		if missing {
+			return false, nil
 		}
 	}
 	return true, nil
