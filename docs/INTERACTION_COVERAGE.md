@@ -1,5 +1,38 @@
 # Next-release interaction coverage and responsiveness
 
+## Formatting and emoji, December 20, 2026
+
+The named Composer check exercises the existing Telegram Web A
+`f67a408` local draft flow and the frimousse picker in the layout from
+app #140. It checks the exact selection after each style, clearing a
+style, link cancellation and application, category changes and overflow,
+an empty search result and closing and reopening with the draft intact.
+The link dialog renders its close action through a Button. The check
+ties that button to the open dialog and requires the dialog to close.
+
+Against the tagged Comic build of `a9deeedf`, Chromium ran 1,052 named
+actions at 1440, 390, 360 and 320 px with normal and 10× history, with
+and without held writes. All qualified. The 352 formatting steps showed
+feedback in 1.5–12.2 ms and the 88 extra picker steps in 1.9–45.6 ms.
+The longest waits for their visible results were 77 and 119.2 ms.
+Across the combined named runs, 4,349 of 4,369 action rows qualified.
+Twenty rows for focus setup, notification navigation and simulated
+updates remain unbound. Repeated rows cover 270 of 1,245 candidate Comic
+definitions. The remaining 975 have no qualifying result in this set.
+
+Runs 50669583979 and 50668919142 exercised the untagged apps at normal
+and 10× history. The five affected desktop suites passed on Linux,
+Windows and macOS. Six Android 15 suites passed at both scales, including
+fullscreen Back and resume. In the separate Windows Firefox 10× browser
+run with held writes the first emoji click took 1,232 ms at 1440 px,
+including 1,215 ms to dispatch. The three smaller widths took 49–53 ms.
+Profiling runs did not reproduce that delay. Its cause remains open.
+
+With the relay held and 20,000 mixed sent and received messages saved in
+IndexedDB, Chromium at 390 px showed the list in 847, 810, 879 and 882 ms
+on four cold starts. Earlier loaded-host runs exceeded 1,100 ms. These
+local measurements do not establish results on every device.
+
 ## Restore Android system bars after fullscreen video, December 20, 2026
 
 Android 15 run 50665825202 failed to restore the original status and

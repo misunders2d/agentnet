@@ -343,7 +343,10 @@ try {
   'agentnet:internal/ui/web/src/features/Conversation.topics.tsx#leaveNew/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
   'agentnet:internal/ui/web/src/features/GroupAdmin.tsx#MemberMenu/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
   'agentnet:internal/ui/web/src/features/PersonTopics.tsx#hiddenNeeds/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
+  'agentnet:internal/ui/web/src/features/Emoji.tsx#tab/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
   'agentnet:internal/ui/web/src/features/Conversation.alltopics.tsx#f/Dialog.Close/#1':{primitive:'Dialog.Close',kind:'close'},
+  // Dialog.Close renders the Cancel Button. Its concrete tag owns the close.
+  'agentnet:internal/ui/web/src/features/TextFormatting.tsx#controls/Button/#1':{primitive:'Dialog.Close',kind:'close'},
   'agentnet:internal/ui/web/src/features/Conversation.alltopics.tsx#f/Dialog.Close/#2':{primitive:'Dialog.Close',kind:'close'},
   'agentnet:internal/ui/web/src/features/Approvals.reports.tsx#native/Collapsible.Trigger/#1':{primitive:'Collapsible.Trigger',kind:'disclose'},
   'agentnet:internal/ui/web/src/features/Approvals.card.tsx#ProposalConfirmation/summary/#1':{primitive:'details/summary',kind:'toggle'},
@@ -1833,14 +1836,33 @@ try {
   }
   if(suite==='compose'&&!p1){
    await chat();await fill('compose.draft-text',text(),'Fixture draft');
-   if(host.platform==='android'){
-    const field=text();
+   if(host.platform==='android'||named){
+    const field=text(),format=named?'compose.format-':'compose.android-format-';
     // Aa ("Formatting") swaps the phone tools for the strip; the selection stays.
-    await measure('compose.android-format-selection',()=>field.setSelectionRange(0,7),()=>control('Formatting')?.getAttribute('aria-expanded')==='false'&&field.selectionEnd===7,'selection kept beside the Formatting toggle');
-    await tap('compose.android-format-open',control('Formatting'),()=>!!control('Bold')&&field.selectionStart===0&&field.selectionEnd===7,'formatting strip visible, selection kept');
-    await tap('compose.android-format-apply',control('Bold'),()=>field.value==='**Fixture** draft','formatted selection visible in the draft');
-    await tap('compose.android-format-close',control('Formatting'),()=>control('Formatting')?.getAttribute('aria-expanded')==='false'&&!!control('Attach a file'),'tools back in place of the strip');
-    await retire();await fill('compose.android-format-reset',field,'Fixture draft');
+    if(named){ // Select the same range as fixture setup. Only the real button presses earn credit.
+     field.setSelectionRange(0,7);await frame();
+     assert(control('Formatting')?.getAttribute('aria-expanded')==='false'&&field.selectionStart===0&&field.selectionEnd===7,'draft selected with the strip collapsed');
+    }else await measure('compose.android-format-selection',()=>field.setSelectionRange(0,7),()=>control('Formatting')?.getAttribute('aria-expanded')==='false'&&field.selectionEnd===7,'selection kept beside the Formatting toggle');
+    await tap(format+'open',control('Formatting'),()=>!!control('Bold')&&field.selectionStart===0&&field.selectionEnd===7,'formatting strip visible, selection kept');
+    await tap(format+'apply',control('Bold'),()=>field.value==='**Fixture** draft','formatted selection visible in the draft');
+    if(named){
+     const clear=id=>tap(format+'clear-'+id,control('Clear formatting'),()=>field.value==='Fixture draft','selected text kept without its formatting');
+     await clear('bold');
+     for(const [style,open,close=open] of [['Italic','*'],['Underline','^^'],['Strikethrough','~~'],['Monospace','`'],['Hidden text','||'],['Quote','> ','']]){
+      const key=style.toLowerCase().replace(' ','-');
+      await tap(format+key,control(style),()=>field.value===open+'Fixture'+close+' draft',style+' applied to selected text');
+      await clear(key);
+     }
+     const link=()=>sheet('Add link'),url=()=>active('input[aria-label="Link URL"]');
+     const openLink=id=>tap(format+id,control('Link'),()=>onScreen(url())&&control('Apply link',link())?.disabled,'link URL editor visible without a valid URL');
+     await openLink('link');
+     await tap(format+'cancel-link',control('Cancel',link()),()=>!link()&&field.value==='Fixture draft','cancel returns to the unmodified draft');
+     await retire();await openLink('link-again');
+     await fill(format+'url',url(),'https://example.test/link',()=>url().value==='https://example.test/link'&&!control('Apply link',link()).disabled,'URL enables the selected link');
+     await tap(format+'apply-link',control('Apply link',link()),()=>!link()&&field.value==='[Fixture](<https://example.test/link>) draft','link applied to the original selection');
+    }
+    await tap(format+'close',control('Formatting'),()=>control('Formatting')?.getAttribute('aria-expanded')==='false'&&!!control('Attach a file'),'tools back in place of the strip');
+    await retire();await fill(format+'reset',field,'Fixture draft');
     if(window.__agentnetNativeInput===true){
      // Real taps from UpdaterInstrumentation (screen points, soft keyboard up):
      // Aa keeps the draft focused/selected, Send in place, and opens visibly
@@ -1876,6 +1898,24 @@ try {
    await tap('compose.mention-open',control('Mention someone'),()=>!!active('[role="listbox"]'),'mention choices visible');
    const option=active('[role="option"]');if(option)await tap('compose.mention-pick',option,()=>text().value.includes('@'),'selected mention inserted in draft');
    await retire();await tap('compose.emoji-open',control('Emoji'),()=>!!control('Skin tone'),'emoji picker visible');await retire();
+   if(named){
+    const draft=text().value,search=active('input[aria-label="Search emoji"]');
+    const tabs=()=>active('[role="tablist"][aria-label="Emoji categories"]');
+    await until(()=>tabs()&&active('[role="gridcell"]'),'ready to browse emoji categories');
+    const category=tabs().querySelector('[role="tab"][aria-selected="false"]');
+    await tap('compose.emoji-category',category,()=>category.getAttribute('aria-selected')==='true'&&onScreen(category),'chosen emoji category becomes active');
+    const more=control('More categories');
+    if(innerWidth<=390)assert(more,'narrow picker keeps overflow categories reachable');
+    if(more){
+     await tap('compose.emoji-more',more,()=>more.getAttribute('aria-expanded')==='true'&&onScreen(active('[role="menuitem"]')),'remaining emoji categories visible');
+     const item=active('[role="menuitem"]'),chosen=item.lastElementChild.textContent;
+     await tap('compose.emoji-hidden-category',item,()=>label(more)==='More categories, now '+chosen&&!active('[role="menuitem"]'),'chosen category replaces the overflow icon');
+     await retire();
+    }
+    await fill('compose.emoji-search',search,'zzqq',()=>search.value==='zzqq'&&!tabs()&&active('[frimousse-empty]')?.textContent==='No emoji for “zzqq”.'&&onScreen(active('[frimousse-empty]')),'picker shows no matches for the exact new search');
+    await tap('compose.emoji-close',control('Close emoji'),()=>!control('Skin tone')&&text()?.value===draft,'picker closes and keeps the draft unchanged');
+    await retire();await tap('compose.emoji-reopen',control('Emoji'),()=>!!tabs()&&active('input[aria-label="Search emoji"]')?.value==='','picker reopens on categories with search cleared');
+   }
    await tap('compose.emoji-tone-open',control('Skin tone'),()=>!!active('[role="radiogroup"][aria-label="Skin tone"]'),'emoji tone choices visible');
    await tap('compose.emoji-tone',control('medium'),()=>!active('[role="radiogroup"][aria-label="Skin tone"]'),'tone chosen and tone selector closed');
    await until(()=>active('[role="gridcell"]'),'actual emoji grid loaded after tone selection');const emoji=active('[role="gridcell"]'),beforeEmoji=text().value,glyph=emoji.textContent.trim();
