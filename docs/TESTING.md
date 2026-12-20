@@ -55,10 +55,10 @@ and fix reproducible failures. Every required test still gates publication.
   (`AGENTNET_RACE_CLIENT_BIN`, else the script compiles it), list the tests
   from it, and assign them longest-first to the least-loaded shard by the
   measured weights in `scripts/race-client-weights.tsv` (refresh them from
-  recent main runs when a shard nears the bound). Every shard derives the
+  recent complete race jobs when a shard nears the bound). Every shard derives the
   whole assignment and fails unless each listed test has exactly one shard.
-  Shards 1, 2, 5, 6, 7, 10, 11, 12, 13, 16, 18, 21 and 25 split that assignment into two
-  sequential batches after reaching the package deadline in qualification.
+  All 28 client shards split their descending assignment into alternating
+  sequential batches. New tests can move long history cases to any shard.
   Each batch keeps the same 600-second timeout and every assigned test runs once.
   CI's race-build job compiles that binary once for the 28 race-client jobs
   (kept 30 days, so a failed shard can be rerun); the race job runs `pkgs`,

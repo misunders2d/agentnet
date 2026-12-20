@@ -155,8 +155,10 @@ run_client() {
 		return
 	fi
 	echo "shard client-$k of $n: $(wc -l <<<"$tests") of $(wc -l <<<"$list") tests, $(awk -F'\t' 'NR==FNR { if ($0 !~ /^#/ && NF==2) w[$1]=$2; next } { s += ($0 in w) ? w[$0] : 10000 } END { printf "%d", s/1000 }' scripts/race-client-weights.tsv - <<<"$tests") s by weight"
-	case "$n/$k" in
-	28/1|28/2|28/5|28/6|28/7|28/10|28/11|28/12|28/13|28/16|28/18|28/21|28/25)
+	# The 28-way assignment moves as new tests arrive. Every shard can
+	# receive a long history test. Keep the same package bound on each half.
+	case "$n" in
+	28)
 		# The assignment is already in descending weight order. Alternate
 		# the tests to balance both batches and retain the full assignment.
 		local failed=0
