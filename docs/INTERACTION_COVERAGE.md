@@ -1,5 +1,30 @@
 # Next-release interaction coverage and responsiveness
 
+## Recent messages in several chats, December 20, 2026
+
+MEL-942 extends the existing newest-first walk (TDLib
+`get_history_impl`, Desktop `5ff61571`). A Go source sends a small batch
+per ranked conversation, then fills each on-demand reader's first
+200 source rows before continuing into deep history. A reader can still
+need an older dependency or proof. Live arrivals keep their separate
+first turn. The cursor and copy ledger commit together. A saved backfill
+without a remaining window keeps its previous meaning. Empty chats
+count toward the same 50-skip budget as copied pages.
+
+With 6,000 signed turns across six DMs, a fresh linked Go reader, real
+loopback Hub and Linux Btrfs SSD, all six recent windows filled in
+5.37 and 9.06 s, compared with 19.70 s in the control. All newest rows
+arrived in 1.59 and 3.15 s (control 1.30 s), so these runs show no
+improvement in time to first message. The source produced the same 36
+parts. A live turn during each run took 123 and 540 ms. With the source
+offline, each of 12 older-page requests added exactly 200 messages in
+246–363 ms. These are synthetic measurements, separate from the
+continuous live-traffic and native platform gates.
+
+`TestHistoryCatchupFillsRecentWindowsBeforeDeepHistory` pins copy
+order across saved turns. `TestHistoryCatchupBoundsEmptyConversations`
+resumes a pre-window cursor after 50 chats have lost their source rows.
+
 ## Browser lists with many saved chats, December 20, 2026
 
 MEL-942 keeps the per-view reads used for TDLib-style scoped history

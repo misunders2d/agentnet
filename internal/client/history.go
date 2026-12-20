@@ -699,6 +699,9 @@ type historyPos struct {
 	// so progress stays a comparable value.
 	Order string `json:"order,omitempty"`
 	Rank  int    `json:"rank,omitempty"`
+	// Remaining source rows in this chat's first full window. Zero during
+	// the ordinary walk of older pages and for cursors from older builds.
+	Window int `json:"window,omitempty"`
 }
 
 const historyPage = 50

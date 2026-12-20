@@ -723,6 +723,11 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			if p.pos.Rank >= len(ranked) {
 				p.phase = "backfill"
 				p.pos = historyPos{Order: p.pos.Order}
+				// First show a few rows of every chat. Then fill their recent
+				// windows in the same order before any chat's deep history.
+				if archive && !a.eagerHistory && len(ranked) > 1 {
+					p.pos.Window = a.historyPageEntries()
+				}
 				break
 			}
 			next := ranked[p.pos.Rank]
@@ -761,6 +766,12 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		// within this turn instead of spending one (bounded).
 		for skips := 0; p.phase == "backfill" && len(items)-len(tail) < sourceLimit && skips < historyPage; {
 			if p.pos.Rank >= len(ranked) {
+				if p.pos.Window > 0 {
+					// Start deep history after the window copies commit.
+					// The exact copy ledger skips the rows already staged.
+					p.pos = historyPos{Order: p.pos.Order}
+					break
+				}
 				// A conversation listed after the ranking was taken (a group
 				// whose context arrived meanwhile) is walked before finishing.
 				late, e := a.historyLateConvs(ranked)
@@ -781,15 +792,29 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 				args = append(args, p.pos.Ms, p.pos.ID)
 			}
 			want := sourceLimit - (len(items) - len(tail))
+			if p.pos.Window > 0 {
+				want = min(want, p.pos.Window)
+			}
 			page, e := a.ownHistorySourceRows(a.store.db, dev, filter, "ms DESC,id DESC", want, args...)
 			if e != nil {
 				return false, e
 			}
-			if len(page) < want {
+			if len(page) < want || len(page) == p.pos.Window {
+				window := p.pos.Window > 0
 				p.pos = historyPos{Order: p.pos.Order, Rank: p.pos.Rank + 1}
+				if window {
+					p.pos.Window = a.historyPageEntries()
+				}
 			} else {
 				last := page[len(page)-1].pos
-				p.pos = historyPos{Conv: conv, Ms: last.Ms, ID: last.ID, Order: p.pos.Order, Rank: p.pos.Rank}
+				p.pos.Conv, p.pos.Ms, p.pos.ID = conv, last.Ms, last.ID
+				if p.pos.Window > 0 {
+					p.pos.Window -= len(page)
+				}
+			}
+			if len(page) == 0 {
+				skips++ // empty chats count against the same budget as settled pages
+				continue
 			}
 			copied, e := a.historyPageCopied(dev, page)
 			if e != nil {

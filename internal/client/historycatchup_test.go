@@ -1014,6 +1014,74 @@ func TestHistoryCatchupVisitsRecentlyActiveConversationFirst(t *testing.T) {
 	}
 }
 
+// Even if the first pass can afford just one row per chat, the next
+// page of the quieter chat must precede the active chat's deep history.
+// Each turn reloads the persisted cursor and uses the real copy ledger.
+func TestHistoryCatchupFillsRecentWindowsBeforeDeepHistory(t *testing.T) {
+	w, phone, quiet, active := recentFirstWorld(t)
+	a, dev, ctx := w.alice, phone.Self(), tctx(t)
+	stop := runPublished(t, phone)
+	eventually(t, "sender selects signed archive reader", func() bool { return a.archivesFor(ctx, dev) })
+	stop()
+	a.pageEntries = 2
+	for range 20 {
+		a.convWork.historyLimit.Store(1)
+		more, err := a.historyCatchupPage(ctx, dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !more {
+			break
+		}
+	}
+	progress, err := a.historyCatchupState(dev)
+	if err != nil || progress.phase != "done" {
+		t.Fatalf("history walk did not finish: %+v %v", progress, err)
+	}
+	var order string
+	if err := a.store.db.QueryRow(`SELECT group_concat(CASE conv WHEN ? THEN 'A' ELSE 'Q' END,'' ORDER BY rowid)
+		FROM outbox WHERE recipient=? AND sub='history' AND conv IN (?,?)`, active, phone.Address, active, quiet).Scan(&order); err != nil {
+		t.Fatal(err)
+	}
+	if order != "AQAQAQ" {
+		t.Fatalf("active/quiet copy order %s, want AQAQAQ", order)
+	}
+}
+
+// Resume a backfill saved by an older build after the reader has already
+// received or removed all the history in its first fifty chats.
+func TestHistoryCatchupBoundsEmptyConversations(t *testing.T) {
+	w, phone, conv, _ := historyCatchupFixture(t, 1)
+	a, dev := w.alice, phone.Self()
+	if _, err := a.historyCatchupState(dev); err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, historyPage)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("%064x", i+1)
+	}
+	raw, err := json.Marshal(historyPos{Order: strings.Join(append(ids, conv), ",")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.db.Exec(`UPDATE history_catchup SET phase='backfill',pos=? WHERE device=?`, string(raw), dev.Address); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.pageByHand(tctx(t), dev); err != nil {
+		t.Fatal(err)
+	}
+	p, err := a.historyCatchupState(dev)
+	if err != nil || p.phase != "backfill" || p.pos.Rank != historyPage {
+		t.Fatalf("did not yield after %d empty chats: phase=%s rank=%d err=%v", historyPage, p.phase, p.pos.Rank, err)
+	}
+	if _, err := a.pageByHand(tctx(t), dev); err != nil {
+		t.Fatal(err)
+	}
+	if got := historyCopiedItems(t, a, phone); len(got) != 1 || got[0].Body != "row-000" {
+		t.Fatalf("expected the remaining chat exactly once, got %d copies", len(got))
+	}
+}
+
 // A conversation listed only after catch-up ranked the chats (a group whose
 // context arrived meanwhile) is still copied before catch-up finishes.
 func TestHistoryCatchupWalksConversationListedLate(t *testing.T) {
