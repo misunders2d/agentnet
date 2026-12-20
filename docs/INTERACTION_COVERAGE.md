@@ -1,5 +1,30 @@
 # Next-release interaction coverage and responsiveness
 
+## MEL-942 history copies during reconnect, December 21, 2026
+
+The TDLib newest-first walk (`get_history_impl`, Desktop `5ff61571`)
+still yields to live work. Within one page already ready to write,
+the client now inserts up to 16 copies in each SQL statement. It adds
+no wait, new transaction or schema. Reader requirements still use the
+carried message and the sealed edit audience. The same transaction
+owns page progress, rollback and retry. A duplicate in the second
+statement proved the first 16 rows roll back with the page. Replaying
+the clean page retained the order and flags of all 35 copies. Focused
+tests passed with both SQLite drivers and with Go's race detector.
+
+In the synthetic 6,000-row Windows test on the system disk, two runs
+with single inserts took up to 1,183 and 1,661 ms to deliver live
+messages. The grouped statement trial delivered 362, 340 and 200 live
+messages with maxima of 648, 603 and 518 ms and p95 of 275, 288 and
+278 ms. Time to the first useful history message was 1,133, 1,332
+and 1,174 ms. Live delivery and startup are separate measurements.
+The 1,100 ms live limit and FULL commits stayed in place.
+
+On a Linux Btrfs SSD the first two grouped runs had spikes of 1,228
+and 1,126 ms. Two isolated repeats between single-insert controls
+peaked at 959 and 259 ms with p95 of 83 and 67 ms. These local
+measurements do not establish a bound on other disks.
+
 ## Request cards and continuing a topic elsewhere, December 20, 2026
 
 At 320 and 360 px, confirming Mark as handled on a tall interrupted

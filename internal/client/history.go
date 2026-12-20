@@ -6,11 +6,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/misunders2d/agentnet/internal/lockfile"
+	"strings"
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/identity"
+	"github.com/misunders2d/agentnet/internal/lockfile"
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
@@ -253,12 +254,26 @@ func (a *Agent) historyCopyWith(to identity.Public, conv string, raw []byte, ite
 
 // insertCopies stores history copies in the outbox, within tx.
 func insertCopies(tx *sql.Tx, copies []outCopy) error {
+	// One statement per row spills the same SQLite statement-journal
+	// pages repeatedly during backfill. Group only copies already in this
+	// transaction, in order. Sixteen rows use 272 SQL parameters.
+	const batchSize = 16
+	const insert = `INSERT INTO outbox(id, recipient, body, envelope, state, created_at, conv, lid, kind, created_ms, sub, required_cap,recipient_fp,group_admission,handover_started,replication_live,wire_send_group)
+			VALUES`
+	const row = `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?, ''),nullif(?,''),nullif(?,''),CASE WHEN ? THEN NULL ELSE 0 END,?,?)`
+
 	var st txStmts
+	var one [1]outCopy
+	checks := one[:0]
 	if len(copies) > 1 {
+		checks = make([]outCopy, 0, min(len(copies), batchSize))
+	}
+	if len(copies) >= 2*batchSize {
 		st = txStmts{}
 	}
+	args := make([]any, 0, 17*min(len(copies), batchSize))
 	now := time.Now()
-	for _, c := range copies {
+	for i, c := range copies {
 		derived, err := guestAgentCopy(nil, c.in.Conv, c.in.PID, c.in.Sub, c.in.Body, humanJSON(c.in.Human))
 		if err != nil {
 			return err
@@ -292,26 +307,37 @@ func insertCopies(tx *sql.Tx, copies []outCopy) error {
 		// Inert sync records without uploads cannot be retracted or
 		// retried as failed storage sends. They need no handover marker.
 		untracked := c.env.Kind == envelope.KindMessage && isSyncSub(c.in.Sub) && len(c.env.Blobs) == 0
-		if _, err := st.exec(tx, `INSERT INTO outbox(id, recipient, body, envelope, state, created_at, conv, lid, kind, created_ms, sub, required_cap,recipient_fp,group_admission,handover_started,replication_live,wire_send_group)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?, ''),nullif(?,''),nullif(?,''),CASE WHEN ? THEN NULL ELSE 0 END,?,?)`,
-			c.env.ID, c.env.To, body, string(data), c.state, now.Unix(), c.in.Conv, c.in.LID, c.in.Kind, now.UnixMilli(), c.in.Sub, copyRequirement(c), c.recipientFP, c.groupAdmission, untracked, c.live, item.SendGroup != ""); err != nil {
-			return err
-		}
+		args = append(args,
+			c.env.ID, c.env.To, body, string(data), c.state, now.Unix(), c.in.Conv, c.in.LID, c.in.Kind, now.UnixMilli(), c.in.Sub, copyRequirement(c), c.recipientFP, c.groupAdmission, untracked, c.live, item.SendGroup != "")
 		// The three reader checks below all inspect the carried message.
 		// Keep the outer edit audience, which belongs to the sealed carrier.
 		if c.in.Sub == envelope.SubHistory {
 			inner.EditReaders = c.in.EditReaders
 			c.in = inner
 		}
-		if err := storeSharedTopicRequirement(tx, c); err != nil {
+		checks = append(checks, c)
+		if len(checks) < batchSize && i+1 < len(copies) {
+			continue
+		}
+		query := insert + row
+		if len(checks) > 1 {
+			query += strings.Repeat(","+row, len(checks)-1)
+		}
+		if _, err := st.exec(tx, query, args...); err != nil {
 			return err
 		}
-		if err := storeRevisionFilesCap(tx, c); err != nil {
-			return err
+		for _, c := range checks {
+			if err := storeSharedTopicRequirement(tx, c); err != nil {
+				return err
+			}
+			if err := storeRevisionFilesCap(tx, c); err != nil {
+				return err
+			}
+			if err := storeAgentActionRequirements(tx, c); err != nil {
+				return err
+			}
 		}
-		if err := storeAgentActionRequirements(tx, c); err != nil {
-			return err
-		}
+		args, checks = args[:0], checks[:0]
 	}
 	return nil
 }

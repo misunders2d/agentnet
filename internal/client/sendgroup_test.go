@@ -281,7 +281,7 @@ func TestHistoryCopyFlagsAtInsert(t *testing.T) {
 		t.Fatal(err)
 	}
 	var copies []outCopy
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 35; i++ {
 		item := groupRequestFixture()
 		if i&1 == 0 {
 			item.SendGroup = ""
@@ -293,13 +293,43 @@ func TestHistoryCopyFlagsAtInsert(t *testing.T) {
 		id := protocol.NewID()
 		copies = append(copies, outCopy{env: envelope.Envelope{ID: id, To: "peer/phone", Kind: envelope.KindMessage}, in: envelope.Inner{Kind: envelope.KindMessage, Conv: item.Conv, LID: item.LID, Sub: envelope.SubHistory, Body: string(raw)}, state: stateQueued, live: i&2 != 0})
 	}
+	// A conflict after the first statement must still allow the whole
+	// page to roll back without exposing any of its earlier rows.
+	if _, err = tx.Exec("SAVEPOINT page"); err != nil {
+		t.Fatal(err)
+	}
+	if err = insertCopies(tx, append(copies[:17:17], copies[0])); err == nil {
+		t.Fatal("duplicate carrier accepted")
+	}
+	var first int
+	if err = tx.QueryRow("SELECT count(*) FROM outbox").Scan(&first); err != nil || first != 16 {
+		t.Fatalf("failed second statement left %d rows, want the first 16: %v", first, err)
+	}
+	if _, err = tx.Exec("ROLLBACK TO page"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec("RELEASE page"); err != nil {
+		t.Fatal(err)
+	}
 	if err = insertCopies(tx, copies); err != nil {
 		t.Fatal(err)
 	}
+	// Two full 16-row statements and a three-row tail, without a
+	// follow-up UPDATE. SQLite excludes trigger side effects from changes().
+	var tail int
+	if err = tx.QueryRow("SELECT changes()").Scan(&tail); err != nil || tail != 3 {
+		t.Fatalf("last statement changed %d rows, want 3: %v", tail, err)
+	}
+	var prev int64
 	for i, c := range copies {
 		var live, grouped bool
-		if err = tx.QueryRow(`SELECT replication_live,wire_send_group FROM outbox WHERE id=?`, c.env.ID).Scan(&live, &grouped); err != nil || live != c.live || grouped != (i&1 != 0) {
+		var row int64
+		if err = tx.QueryRow(`SELECT rowid,replication_live,wire_send_group FROM outbox WHERE id=?`, c.env.ID).Scan(&row, &live, &grouped); err != nil || live != c.live || grouped != (i&1 != 0) {
 			t.Fatalf("copy %d: live=%t grouped=%t error=%v", i, live, grouped, err)
 		}
+		if row <= prev || c.in.Sub != envelope.SubHistory {
+			t.Fatalf("copy %d: order or caller's carrier changed", i)
+		}
+		prev = row
 	}
 }
