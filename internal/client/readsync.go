@@ -101,9 +101,11 @@ func ownSyncAuthority(q dbq, r protocol.ReadSync, from, fromFP, to, toFP string,
 // carrier. It runs per reader on every sync turn, so each carrier probe reads
 // the state index only, never the carrier's envelope (outbox_carrier_state).
 // An expired carrier or a newly linked reader has no usable carrier, so its
-// marks come back here without any extra bookkeeping.
-const readMarksPending = `SELECT m.conv AS conv,m.fingerprint AS fingerprint,m.lid AS lid,m.state,m.revision,m.writer,0 AS priority FROM attention_marks m WHERE m.owner=? AND NOT ? AND NOT EXISTS(SELECT 1 FROM attention_mark_copies c JOIN outbox o INDEXED BY outbox_carrier_state ON o.id=c.carrier WHERE c.owner=m.owner AND c.recipient_fp=? AND c.conv=m.conv AND c.fingerprint=m.fingerprint AND c.lid=m.lid AND c.revision=m.revision AND c.writer=m.writer AND o.state IN ('queued','waiting','custody','delivered','quarantined'))
- UNION ALL SELECT r.conv,r.fingerprint,r.lid,'',0,'',1 FROM read_marks r WHERE r.owner=? AND NOT EXISTS(SELECT 1 FROM read_mark_copies c JOIN outbox o INDEXED BY outbox_carrier_state ON o.id=c.carrier WHERE c.owner=r.owner AND c.recipient_fp=? AND c.conv=r.conv AND c.fingerprint=r.fingerprint AND c.lid=r.lid AND o.state IN ('queued','waiting','custody','delivered','quarantined')) ORDER BY priority,conv,fingerprint,lid LIMIT ?`
+// marks come back here without any extra bookkeeping. Carrier IDs are unique.
+// Unary + keeps SQLite from turning the state filter into multiple seeks
+// for the same ID. The covering index supplies the state after one seek.
+const readMarksPending = `SELECT m.conv AS conv,m.fingerprint AS fingerprint,m.lid AS lid,m.state,m.revision,m.writer,0 AS priority FROM attention_marks m WHERE m.owner=? AND NOT ? AND NOT EXISTS(SELECT 1 FROM attention_mark_copies c JOIN outbox o INDEXED BY outbox_carrier_state ON o.id=c.carrier WHERE c.owner=m.owner AND c.recipient_fp=? AND c.conv=m.conv AND c.fingerprint=m.fingerprint AND c.lid=m.lid AND c.revision=m.revision AND c.writer=m.writer AND +o.state IN ('queued','waiting','custody','delivered','quarantined'))
+ UNION ALL SELECT r.conv,r.fingerprint,r.lid,'',0,'',1 FROM read_marks r WHERE r.owner=? AND NOT EXISTS(SELECT 1 FROM read_mark_copies c JOIN outbox o INDEXED BY outbox_carrier_state ON o.id=c.carrier WHERE c.owner=r.owner AND c.recipient_fp=? AND c.conv=r.conv AND c.fingerprint=r.fingerprint AND c.lid=r.lid AND +o.state IN ('queued','waiting','custody','delivered','quarantined')) ORDER BY priority,conv,fingerprint,lid LIMIT ?`
 
 func (a *Agent) syncReadMarks() (bool, error) {
 	release, err := lockfile.Wait(a.spoolLockPath())

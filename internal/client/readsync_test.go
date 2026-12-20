@@ -280,6 +280,9 @@ func TestReadSyncBoundedBatchRecovery(t *testing.T) {
 		if strings.Contains(all, "SCAN o") || strings.Contains(all, "USING INDEX sqlite_autoindex_outbox_1") || !strings.Contains(all, "COVERING INDEX outbox_carrier_state") {
 			t.Fatalf("%s reads carrier rows: %s", name, all)
 		}
+		if name == "read marks" && strings.Count(all, "outbox_carrier_state (id=?)") != 2 {
+			t.Fatalf("%s should seek by carrier ID alone in both branches: %s", name, all)
+		}
 	}
 	// Unchanged turns queue nothing more.
 	for i := 0; i < 2; i++ {
