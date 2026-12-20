@@ -363,7 +363,7 @@ function Fact({ icon, k, children }: { icon: ReactNode; k: string; children: Rea
   return (
     <div className="grid grid-cols-[20px_64px_minmax(0,1fr)] items-start gap-x-2 border-b-2 border-dashed border-ink/15 py-2">
       <span className="mt-0.5 text-text-2" aria-hidden="true">{icon}</span>
-      <dt className="pt-0.5 text-[14px] font-extrabold uppercase tracking-[0.05em] text-muted">{k}</dt>
+      <dt className="pt-0.5 text-[14px] font-semibold text-muted">{k}</dt>
       <dd className="text-[15px] font-medium leading-snug [overflow-wrap:anywhere]">{children}</dd>
     </div>
   );

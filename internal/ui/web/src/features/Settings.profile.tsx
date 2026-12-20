@@ -213,7 +213,7 @@ export function DevicesSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingE
   if (!p) return (
     <>
       <PageHead title="Your devices" titleRef={titleRef} />
-      <Card className="p-4"><p>Set up your person first (You → Profile). Then you can use AgentNet as yourself on your phone and other computers.</p></Card>
+      <Card className="p-4"><p>Set up your person first (Settings → Profile). Then you can use AgentNet as yourself on your phone and other computers.</p></Card>
     </>
   );
   const devices = devicesOf(p);
@@ -303,7 +303,7 @@ function DeviceRequest({ link }: { link: T.LinkRequest }) {
   return (
     <section aria-label={"New device " + link.name} className="overflow-hidden rounded-2xl stroke bg-surface shadow-pop">
       <div className="flex items-center justify-between gap-3 border-b-[1.5px] border-outline bg-act px-4 py-2 text-act-ink lg:border-b">
-        <span className="rounded-md bg-surface px-2 py-0.5 text-[14px] font-bold uppercase tracking-[0.08em] text-ink stroke">Needs your OK</span>
+        <span className="rounded-md bg-surface px-2 py-0.5 text-[14px] font-semibold text-ink stroke">Needs your OK</span>
         <span className="text-[14px] font-semibold tnum">asked {timeOf(link.requested_at)}</span>
       </div>
       <div className="p-4">

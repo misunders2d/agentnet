@@ -1594,3 +1594,72 @@ row in `scripts/race-client-weights.tsv`; wired the five previously unscheduled
 Playwright tests whose names omit `Rendered` into `.github/workflows/rendered-nightly.yml`.
 
 
+
+## December 20, 2026 — plain, calmer interface (owner answers to the design review)
+
+Owner answers (2026-12-20) to the design review of every skin:
+
+- **Four places, not six.** Chats, Agents, Requests, Settings. Outbox
+  (scheduled, drafts, reminders) is a filter inside Chats, as the owner
+  chose: a chip after All/People/Agents/Groups on phones, a tab after
+  Grouped/Recent on desktops, with its due-reminder badge; it shows in the
+  chat list and a search always looks through chats. Review is
+  renamed Requests and lists only decisions waiting for this person (no
+  duplicate Unread list, no informational notices; device-admin security
+  notices stay). Work already running is listed apart under "Running now",
+  uncounted, so it can still be stopped from one place (cross-model review
+  with agy, 2026-12-20: removing that Stop surface was not part of the
+  owner's answer). The rail's separate
+  avatar button is removed: Profile is the first item in Settings.
+- **One Permissions screen.** Settings → Permissions is the only place that
+  explains and changes who may use your agents, in two plain controls
+  (answer questions automatically for…, run tasks without asking for…).
+  The Agents page shows one line linking there. Grants, roster and key
+  checks are unchanged: presentation only.
+- **Calmer chat by default.** The formatting bar is hidden until the person
+  presses Aa (as on phones already). The topics bar is hidden while a chat
+  has only its main topic; New topic stays reachable from the chat menu.
+- Topic names are unchanged this round (no rename of "Main"/"Main flow").
+- Everywhere: say what the person can do in one line; proofs, device and
+  key detail go behind Details (the Message details pattern).
+- Cross-model review notes (agy, 2026-12-20): the hidden topics bar applies
+  to person chats too; the Agents-page permissions line counts only live
+  grants to other people; a chat header says "Connecting…" while this
+  device's own link to the server is not current; Mark unread stays on
+  every message. A future jargon check should lint only default-visible
+  copy, not text behind Details.
+- **Calmer type** (agreed with agy, 2026-12-20): no bold all-caps labels
+  outside the Comic sticker; weights 400/500/600/700 only; one New-messages
+  divider colour; outline instead of filled buttons where a page offers
+  several of the same action; the wide rail is 76 px so its labels fit at
+  the 14 px floor (at 1024 px, 1024 − 76 − 440 = 508 px for the list, above
+  its 480 px maximum).
+- Codex review of the branch (2026-12-20): Chat with reopens an agent's chat
+  only for the same host key, and waits for the store's shared My agents read
+  (a room still loading is not "no chat"; a failed read says so). The Agents
+  line counts standing grants on this computer, one verified person once.
+  Requests drops the stale "No result reported" list (nothing to decide).
+  Owner follow-up, same day ("did you do what I asked?"): Requests follows
+  "only decisions" strictly. Requests decided on another of your devices
+  stay in their chats; other computers' informational reports move to the
+  Agents page; reports with a request you can decide from here, and your
+  own agents' native permission requests, stay (they are decisions; agy
+  cross-check, same day). Opening Outbox also reopens a collapsed chat list,
+  and Outbox's search box shows only when there is something to search.
+  "Asked of you" stays: it is the only place a question asked of you can be
+  marked as handled, so removing it would drop a feature. The in-chat
+  menu's "Answer their questions automatically…" stays: a contextual action
+  through the same confirmation, not a second explanation. Storage sizes keep
+  KB/MB words on 1024-based values, as file managers show.
+
+## December 20, 2026 — the skin collection keeps Classic and Pulp
+
+Owner, 2026-12-20: "let's remove holonet and zoom, we'll focus on just
+classic, comic and pulp", and "Keep Office (default)". Comic and Office stay
+bundled, Office stays the default; the agentnet-skins collection drops the
+Holonet and Zoom packages and keeps Classic and Pulp. Classic follows the
+same plain-interface answers (agentnet-skins PR 27): Outbox is a chat-list
+filter, Activity is called Requests, an empty topics bar shows only New
+topic, and the composer drops the "nothing runs it" hints. An installed Zoom or
+Holonet package on someone's computer keeps working as any installed skin;
+only the collection and its gallery stop shipping them.

@@ -4,7 +4,7 @@
 // signed in or working; a permission holds only as the server lists it.
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Switch } from "@base-ui/react/switch";
-import { IconChevronRight, IconDevices, IconPlus, IconSettings } from "@tabler/icons-react";
+import { IconChevronRight, IconPlus, IconSettings } from "@tabler/icons-react";
 import { errorText, type T } from "../api";
 import { useAgentNames, useApp } from "../context";
 import { concreteAgentLabel, currentAgentTarget, currentCatalogAgents, agentName, agentWhere, deviceKind, niceDevice, personName } from "../model";
@@ -14,13 +14,14 @@ import { Button } from "../ui/Button";
 import { Tag } from "../ui/Tag";
 import { ScreenTitle } from "./Approvals.title";
 import { ConfirmSheet, Details, Row } from "./Approvals.sheets";
-import { capital, deviceWords, isMine } from "./Approvals.words";
+import { capital, isMine } from "./Approvals.words";
 import { AgentSheet, type AgentSetup } from "./AgentsView.forms";
 import { AgentChatButton, OwnAgentChats } from "./AgentChat";
 import { AgentModelReport } from "./AgentModelReport";
 import { AssistantSetup } from "./AssistantSetup";
 import { DefaultAgentChoice } from "./DefaultAgent";
-import { latestThreads, Permissions, useGrants, warmGrants } from "./AgentsView.grants";
+import { PermissionsLine, useGrants, warmGrants } from "./AgentsView.grants";
+import { Reports, nativeReport, reportNotices } from "./Approvals.reports";
 import { eventKind } from "./Message.model";
 
 type Load<V> = { v?: V; error?: string };
@@ -99,6 +100,8 @@ export function AgentsView() {
   const data = useAgentData(o);
   const grants = useGrants();
   const pending = data.making && data.catalog.v?.agents?.find(a => a.record.id === data.making && a.record.host === o?.me.address)?.record.label;
+  // Kept here: a refused dismiss brings the reports back with their retry showing.
+  const [reportsOpen, setReportsOpen] = useState<boolean>();
   if (!o) return <div className="px-4 pt-5" aria-busy="true"><div className="h-7 w-28 rounded-lg bg-sunken" /><div className="mt-6 h-40 rounded-2xl border-[1.5px] border-hairline motion-safe:animate-pulse" /></div>;
   return (
     <div className="pb-10">
@@ -109,12 +112,12 @@ export function AgentsView() {
       <Section title="Your agents">
         {data.browser ? <BrowserNote /> : <MyAgent o={o} r={data.responder} onSaved={data.saved} saving={pending || (data.making ? "agent" : "")} />}
         {!data.browser && <NamedAgents o={o} data={data} />}
-        <OwnAgentChats overview={o} includeLocal={false} />
+        <OwnAgentChats overview={o} includeLocal={false} quiet />
       </Section>
 
-      <ReportsNote o={o} />
+      <ReportsNote o={o} open={reportsOpen} onOpenChange={setReportsOpen} />
 
-      {!data.browser && <Section title="Permissions"><Permissions grants={grants} /></Section>}
+      {!data.browser && <Section title="Permissions"><PermissionsLine grants={grants} /></Section>}
 
       <Section title="Other people’s agents"><Others o={o} /></Section>
     </div>
@@ -124,7 +127,7 @@ export function AgentsView() {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mt-5 px-4" aria-label={title}>
-      <h2 className="pb-2 text-[14px] font-extrabold uppercase tracking-[0.07em] text-muted">{title}</h2>
+      <h2 className="pb-2 text-[14px] font-semibold text-muted">{title}</h2>
       <div className="flex min-w-0 flex-col gap-2">{children}</div>
     </section>
   );
@@ -134,12 +137,15 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 function MyAgent({ o, r, onSaved, saving }: { o: T.Overview; r: Load<T.ResponderView>; saving: string; onSaved: (view: T.ResponderView) => void }) {
   const [editing,setEditing]=useState(false),v=r.v;
-  return <div className="space-y-2 rounded-xl bg-surface p-3 stroke">
-    <p className="font-semibold">Default for requests without an agent</p>
-    <p className="text-[14px] text-text-2">{saving ? "Saving " + saving + "…" : v?.harness&&!v.manual?capital(v.harness)+" · "+niceDevice(o.me.address):"Questions and tasks wait for you."}</p>
+  // One line, not a card of its own (design review 2026-12-20); the choice opens full width below it.
+  return <div className="space-y-2">
+    <div className="flex flex-wrap items-center gap-x-2 text-[15px]">
+      <span className="text-text-2 after:content-[':']">Default for requests without an agent</span>
+      <span className="font-semibold">{saving ? "Saving " + saving + "…" : v?.harness&&!v.manual?capital(v.harness)+" · "+niceDevice(o.me.address):"Questions and tasks wait for you."}</span>
+      {v&&!editing&&<Button size="sm" variant="ghost" disabled={!!saving} aria-label="Change default setting" className="min-h-11 underline decoration-ink/30 underline-offset-4" onClick={()=>setEditing(true)}>Change</Button>}
+    </div>
     {!saving&&v?.problem&&<p className="text-[14px] text-muted">{v.problem}</p>}
     {r.error&&<p role="alert">{r.error}</p>}
-    {v&&!editing&&<Button size="sm" variant="outline" disabled={!!saving} onClick={()=>setEditing(true)}>Change default setting</Button>}
     {v&&editing&&<DefaultAgentChoice view={v} inline saved={value=>{onSaved(value);setEditing(false);}} onCancel={()=>setEditing(false)}/>}
   </div>;
 }
@@ -147,12 +153,12 @@ function MyAgent({ o, r, onSaved, saving }: { o: T.Overview; r: Load<T.Responder
 
 function BrowserNote() {
   const store = useApp();
+  // A phone or browser asks agents; computers run them (design review 2026-12-20: one quiet line, no competing primary).
   return (
-    <article className="rounded-2xl bg-surface p-4 stroke">
-      <p className="font-bold">This browser doesn’t run agents</p>
-      <p className="pt-1 text-[15px] text-text-2">Set up an agent in AgentNet on the computer where it runs. Requests sent to this browser wait for you.</p>
-      <Button variant="act" className="mt-3" onClick={() => store.showTab("settings", "assistant")}>Connect an agent on your computer</Button>
-    </article>
+    <p className="flex flex-wrap items-center gap-x-2 px-1 text-[15px] text-text-2" data-part="agents-elsewhere">
+      Your agents run on your computers. Ask them from here.
+      <Button size="sm" variant="ghost" className="underline decoration-ink/30 underline-offset-4" onClick={() => store.showTab("settings", "assistant")}>Connect an agent on your computer</Button>
+    </p>
   );
 }
 
@@ -221,13 +227,15 @@ function NamedAgents({ o, data }: { o: T.Overview; data: ReturnType<typeof useAg
 function NamedAgent({ a, label, o, onToggle, isDefault = !!a.default, saving = "", onDefault }: { a: T.CatalogAgent; label:string; o: T.Overview; onToggle: (on: boolean) => void; isDefault?: boolean; saving?: string; onDefault?: () => void }) {
   const r = a.responder;
   const chats = (o.person?.agents || []).filter((x) => x.address === o.me.address && x.agent_id === a.record.id).flatMap((x) => x.dms || []).filter((d) => d.state === "active");
-  const status = !a.enabled ? "Turned off" : !r ? "On" : r.ready ? capital(r.harness || "") + " · Ready" : capital(r.harness || "") + " · Not ready";
+  // The program's name only when the agent's own name doesn't already say it.
+  const program = r?.harness && r.harness.toLowerCase() !== label.toLowerCase() ? capital(r.harness) + " · " : "";
+  const status = !a.enabled ? "Turned off" : !r ? "On" : r.ready ? program + "Ready" : program + "Not ready";
   return (
     <article className="rounded-xl bg-surface p-3 stroke">
       <div className="flex items-center gap-3">
         <AgentAvatar seed={a.record.id} size={40} mood={a.enabled && r?.ready ? "neutral" : "asleep"} />
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p title={label} className="min-w-0 truncate text-[16px] font-bold leading-tight">{label}</p>{isDefault&&<Tag className="shrink-0">Default</Tag>}{saving&&<span role="status" className="shrink-0 text-[14px] text-muted">{saving}</span>}</div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p title={label} className="min-w-0 truncate text-[16px] font-bold leading-tight">{label}</p>{isDefault&&<span className="shrink-0 text-[14px] text-muted">Default</span>}{saving&&<span role="status" className="shrink-0 text-[14px] text-muted">{saving}</span>}</div>
           <p className="pt-1 flex items-start gap-1.5 text-[14px] text-text-2"><span className="shrink-0 pt-1"><Dot tone={!a.enabled ? "off" : r?.ready ? "ok" : "bad"} /></span><span className="min-w-0 [overflow-wrap:anywhere]">{status} · {niceDevice(a.record.host)}</span></p>
         </div>
         <label className="flex min-h-11 shrink-0 cursor-pointer items-center gap-2 pl-2">
@@ -238,11 +246,11 @@ function NamedAgent({ a, label, o, onToggle, isDefault = !!a.default, saving = "
           </Switch.Root>
         </label>
       </div>
-      <AgentModelReport overview={o} host={a.record.host} agentId={a.record.id} />
+      <AgentModelReport overview={o} host={a.record.host} agentId={a.record.id} quiet />
       {a.enabled && r && !r.ready && r.problem && <p className="pt-2 text-[14px] text-danger">{r.problem}</p>}
       {chats.length > 0 && <Chats o={o} dms={chats} />}
       <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 [&>button]:max-w-full [&>button]:[overflow-wrap:anywhere]">
-        <AgentChatButton target={{host:a.record.host,agentId:a.record.id,harness:a.record.harness,hostKey:a.record.host_key,label,local:true,unavailable:!a.enabled || !r?.ready ? "This agent is not ready" : undefined}} />
+        <AgentChatButton variant="outline" target={{host:a.record.host,agentId:a.record.id,harness:a.record.harness,hostKey:a.record.host_key,label,local:true,unavailable:!a.enabled || !r?.ready ? "This agent is not ready" : undefined}} />
         {a.enabled&&!isDefault&&<Button size="sm" variant="ghost" disabled={!!saving||!onDefault} onClick={onDefault}>Use as default</Button>}
       </div>
       {r && (
@@ -260,24 +268,13 @@ function NamedAgent({ a, label, o, onToggle, isDefault = !!a.default, saving = "
 
 // Your agents on your other devices that this one talks with. A device that
 // only sends reports here is not one: it is in ReportsNote.
-// ReportsNote: devices that tell this one when something waits for a person
-// there. Their reports are in Review; deciding happens on that device.
-function ReportsNote({ o }: { o: T.Overview }) {
-  const store = useApp();
-  const from = latestThreads(o).filter((t) => t.notice_only).map((t) => capital(deviceWords(t.peer, o)));
-  if (!from.length) return null;
-  const who = from.length === 1 ? from[0] + " tells" : from.slice(0, -1).join(", ") + " and " + from[from.length - 1] + " tell";
-  return (
-    <Section title="Reports">
-      <article className="flex items-start gap-3 rounded-2xl border-[1.5px] border-dashed border-ink/30 px-4 py-3">
-        <IconDevices size={22} className="mt-0.5 shrink-0 text-text-2" aria-hidden="true" />
-        <div className="min-w-0 flex-1">
-          <p className="text-[15px] text-text-2">{who} this computer when something waits for a person there. The reports show in Review; you decide on that device.</p>
-          <Button variant="outline" size="sm" className="mt-2" onClick={() => store.showTab("oks")}>See them in Review</Button>
-        </div>
-      </article>
-    </Section>
-  );
+// ReportsNote: what other computers report waits for a person there, when
+// this device decides none of it; those live with the agents, not in Requests
+// (owner, 2026-12-20). Reports this device can act on stay in Requests.
+function ReportsNote({ o, open, onOpenChange }: { o: T.Overview; open?: boolean; onOpenChange: (open: boolean) => void }) {
+  const notices = reportNotices(o).filter((r) => !nativeReport(r));
+  if (!notices.length) return null;
+  return <Reports notices={notices} o={o} open={open} onOpenChange={onOpenChange} />;
 }
 
 // ---- other people's agents -------------------------------------------------------------

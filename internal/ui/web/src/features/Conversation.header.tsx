@@ -6,12 +6,12 @@ import { useEffect, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
 import {
   IconChevronLeft, IconDotsVertical, IconUserPlus, IconUsers, IconBell, IconBellOff, IconTrash, IconHandStop, IconFlag,
-  IconAlarm, IconPencil, IconDoorExit, IconMessageCheck, IconMessagePause, IconBoltOff, IconBan,
+  IconAlarm, IconPencil, IconDoorExit, IconMessageCheck, IconMessagePause, IconBoltOff, IconBan, IconPlus,
 } from "@tabler/icons-react";
 import type { Api, T } from "../api";
 import { useApp } from "../context";
 import { useStore } from "../store";
-import { deviceKind, deviceOwner, directChatKey, niceDevice, personName, removedDevice, threadRow, reminderOf, timeOf, type DeviceKind } from "../model";
+import { deviceKind, deviceOwner, directChatKey, personName, removedDevice, threadRow, reminderOf, timeOf, type DeviceKind } from "../model";
 import { AgentAvatar, GroupAvatar, PersonAvatar } from "../ui/Avatar";
 import { Button, IconButton } from "../ui/Button";
 import { Tag } from "../ui/Tag";
@@ -109,10 +109,11 @@ function HelperTag({ h }: { h: Helper }) {
 export function presence(addresses: string[], o: T.Overview | null): { online: boolean | null; text: string } {
   const d = o?.directory;
   if (!d || d.status !== "listed") return { online: null, text: "" };
-  if (!d.current) return { online: null, text: "Connection not known now" };
+  // Not current: this device's own link to the server is (re)connecting, so nobody's presence is known.
+  if (!d.current) return { online: null, text: "Connecting…" };
   const seen = addresses.map((a) => ({ a, p: (d.members || []).find((m) => m.address === a)?.presence })).filter((x) => x.p);
   const on = seen.find((x) => x.p === "connected");
-  if (on) return { online: true, text: "Online · " + niceDevice(on.a) };
+  if (on) return { online: true, text: "Online" }; // a person is online; which device is a detail (design review 2026-12-20)
   if (seen.some((x) => x.p === "reconnecting")) return { online: false, text: "Reconnecting" };
   return seen.length ? { online: false, text: "Offline" } : { online: null, text: "" };
 }
@@ -226,7 +227,7 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
           actions, the rest in the overflow menu) never pushes an action off
           screen: the title gives way and truncates. */}
       {!wide && (
-        <button type="button" onClick={() => store.close()} aria-label={store.returningToReview ? "Back to Review" : "Back to chats"} title={store.returningToReview ? "Back to Review" : "Back to chats"}
+        <button type="button" onClick={() => store.close()} aria-label={store.returningToReview ? "Back to Requests" : "Back to chats"} title={store.returningToReview ? "Back to Requests" : "Back to chats"}
           className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken">
           <IconChevronLeft size={26} stroke={2.2} />
         </button>
@@ -239,7 +240,6 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
           <span className={"block truncate font-display font-bold leading-tight " + (wide ? "text-[22px]" : "text-[18px]")}>{title || " "}</span>
           {(sub || muteWords || savingWords) && (
             <span className="flex items-center gap-1.5 truncate text-[14px] text-text-2" title={online != null ? presenceTitle : undefined}>
-              {online != null && <span aria-hidden="true" className={"size-2 shrink-0 rounded-full " + (online ? "bg-online" : "[box-shadow:inset_0_0_0_1.5px_var(--an-muted)]")} />}
               {muteWords && <span data-mute={muteChange ? "pending" : "muted"} className="flex shrink-0 items-center gap-1"><IconBellOff size={14} aria-hidden="true" />{muteWords}</span>}
               {savingWords && <span data-grant="pending" className="truncate">{savingWords}</span>}
               {sub && !savingWords && <span className="truncate">{sub}</span>}
@@ -252,8 +252,8 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
       {t && <ConversationLinks key={t.id} thread={t} topic={currentTopic} />}
 
       {canInvite && (wide
-        ? <Button variant="act" icon={<IconUserPlus size={20} />} onClick={() => store.openInvite(ctx.conv)} className="shrink-0">Bring in</Button>
-        : <IconButton label="Bring someone in" onClick={() => store.openInvite(ctx.conv)} className="shrink-0 bg-act text-act-ink stroke hover:bg-act"><IconUserPlus size={21} /></IconButton>)}
+        ? <Button variant="outline" icon={<IconUserPlus size={20} />} onClick={() => store.openInvite(ctx.conv)} className="shrink-0">Bring in</Button>
+        : <IconButton label="Bring someone in" onClick={() => store.openInvite(ctx.conv)} className="shrink-0 bg-surface stroke"><IconUserPlus size={21} /></IconButton>)}
 
       <Menu.Root modal={false}>
         <Menu.Trigger aria-label="More" title="More" className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken data-[popup-open]:bg-sunken">
@@ -263,6 +263,8 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
           <Menu.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={12} className="z-50">
             <Menu.Popup className="max-h-[var(--available-height,calc(100dvh_-_24px))] overflow-y-auto overscroll-contain min-w-60 rounded-2xl bg-surface p-1.5 text-ink outline-none stroke shadow-pop transition-[opacity,scale] duration-150 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
               {t && <Menu.Item className={item} onClick={() => store.setPanel(true)}><IconUsers size={20} />In this chat</Menu.Item>}
+              {/* The topics bar is hidden while there is only the main topic (owner, 2026-12-20). */}
+              {t && !(t.topics?.length) && !t.frozen && t.role !== "former_member" && <Menu.Item className={item} onClick={() => store.setDraft(t.id, { ...store.draft(t.id), newTopic: true, replyTo: undefined })}><IconPlus size={20} />New topic</Menu.Item>}
               {store.host.linkTo && <>
                 <Menu.Item className={item} onClick={()=>void copyLink('main')}>Copy chat link</Menu.Item>
                 {t && <Menu.Item className={item} onClick={()=>void copyLink(currentTopic)}>Copy topic link</Menu.Item>}

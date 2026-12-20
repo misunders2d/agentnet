@@ -83,7 +83,7 @@ export function MessageResults({ query, scope, onState }: {
   if (scope === "all" && settled && !page.error && !page.rows.length) return null; // the list says "Nothing matches" when nothing does
   return (
     <div className="px-2 pt-4 lg:px-1" data-part="message-results">
-      <h2 className="px-4 pb-1 text-[14px] font-extrabold uppercase tracking-[.08em] text-muted lg:px-3">{heading}</h2>
+      <h2 className="px-4 pb-1 text-[14px] font-semibold text-muted lg:px-3">{heading}</h2>
       {page.error && <p role="alert" className="px-4 text-[14px] text-danger lg:px-3">Messages couldn’t be searched: {page.error} <Button size="sm" onClick={page.retry}>Try again</Button></p>}
       {!page.error && page.loading && !page.rows.length && <p role="status" className="px-4 py-2 text-[14px] text-text-2 lg:px-3">Searching messages…</p>}
       {!page.error && settled && !page.rows.length && (

@@ -44,7 +44,7 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
   const started=Date.now();await page.mouse.click(point.x,point.y);await pending.waitFor({timeout:500});
   const input=await page.evaluate(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return{...fixture.input,feedbackAt:performance.now()}});
   const feedbackMs=Date.now()-started;assert(input.trusted,'the exact invitation receives trusted input');assert(feedbackMs<500,JSON.stringify({width,view,feedbackMs,input}));
-  if(view==='review')assert.equal(await page.getByRole('heading',{name:'Review',exact:true}).evaluate(e=>e===document.activeElement),true,'immediate removal lands keyboard focus before the reply');
+  if(view==='review')assert.equal(await page.getByRole('heading',{name:'Requests',exact:true}).evaluate(e=>e===document.activeElement),true,'immediate removal lands keyboard focus before the reply');
   if(process.env.AGENTNET_GROUP_DECISION_EVIDENCE)await page.screenshot({path:process.env.AGENTNET_GROUP_DECISION_EVIDENCE+'-pending-'+view+'-'+width+'.png',fullPage:true});
   assert.equal(await refuse().count(),0);assert.equal(await page.getByLabel('Needs attention').textContent(),'0');assert.equal(await page.evaluate(()=>fixture.store.get().overview.dms.length),0,'local choice grants no group membership');assert.equal(await page.evaluate(()=>fixture.store.hasUnsent()),true);
   assert.equal(await page.evaluate(()=>{const a=fixture.store.api.decideGroup('invite-one',false),b=fixture.store.api.decideGroup('invite-one',false);a.catch(()=>{});b.catch(()=>{});return a===b}),true);assert.equal(await page.evaluate(()=>fixture.writes.length),1);

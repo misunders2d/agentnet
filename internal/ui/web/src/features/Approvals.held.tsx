@@ -74,7 +74,7 @@ export function HeldBack({ o, diagnostics = false }: { o: T.Overview; diagnostic
   const copies = backgrounds.reduce((n, [, rows]) => n + heldCopies(rows), 0);
   return (
     <section className={diagnostics ? "min-w-0 pt-3" : "px-4 pt-6"} aria-labelledby={diagnostics ? "sync-diagnostics" : "oks-heldback"}>
-      <h2 id={diagnostics ? "sync-diagnostics" : "oks-heldback"} className="text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">{diagnostics ? "Sync diagnostics" : "Held back"}</h2>
+      <h2 id={diagnostics ? "sync-diagnostics" : "oks-heldback"} className="text-[14px] font-semibold text-muted">{diagnostics ? "Sync diagnostics" : "Held back"}</h2>
       {decisions.length > 0 && <ul className="flex flex-col gap-3 pt-3">{decisions.slice(0, visible).map(([key, rows]) => rows.length === 1 ? <HeldRow key={key} q={rows[0]} o={o} /> : <HeldGroup key={key} id={key} rows={rows} o={o} busy={busy} onArchive={archive} />)}</ul>}
       {backgrounds.length > 0 && <details className="mt-3 rounded-2xl bg-surface p-3.5 stroke">
         <summary className="cursor-pointer font-bold">Retained sync records <span className="font-normal text-text-2">· {plural(backgrounds.length, "group", "groups")}</span></summary>

@@ -41,8 +41,8 @@ async function noHorizontalScroll(target, label) {
       await p.goto(process.argv[2]);
       await p.goto(new URL(process.argv[2]).origin+'/?skin='+skin);
       // The agent's needs_human result is no Review card: Review is clear.
-      await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:/^Review/}).click();
-      await p.getByRole('heading',{name:'Review',exact:true}).waitFor();
+      await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:/^Requests/}).click();
+      await p.getByRole('heading',{name:'Requests',exact:true}).waitFor();
       assert.equal(await p.locator('summary').filter({hasText:'Read the agent’s whole message'}).count(),0,skin+': no needs-attention card');
       assert.equal(await p.locator('[data-open]').filter({hasText:'Original request'}).count(),0,skin+': not listed in Review');
       await snap('oks-clear');

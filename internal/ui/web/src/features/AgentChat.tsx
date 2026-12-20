@@ -4,6 +4,7 @@ import { AgentModelReport } from "./AgentModelReport";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorText, type Api, type T } from "../api";
 import { useAgentNames, useApp } from "../context";
+import { useStore } from "../store";
 import { agentHistoryThread, concreteAgentLabel, concreteAgentName, currentCatalogAgents, MY_AGENTS, myAgentsRoomId, niceDevice, runsAgent, threadAgentHost } from "../model";
 import { sendID } from "../optimistic.mjs";
 import { Button } from "../ui/Button";
@@ -110,10 +111,47 @@ export async function checkAgentChatTarget(api: Api, target: AgentChatTarget, pl
   }
 }
 
-export function AgentChatButton({target, onStarted}: {target: AgentChatTarget; onStarted?: () => void}) {
+/** The topic of the My agents room where this exact agent already works. */
+function agentTopic(room: T.DMThread | T.Thread | null | undefined, target: AgentChatTarget): string | undefined {
+  if (!room || !("agents" in room)) return undefined;
+  const topics = new Map((room.topics || []).map(t => [t.id, t]));
+  // The newest open topic where this exact agent is active: never a done or archived one.
+  return (room.agents || []).filter(a => a.topic && a.host.address === target.host && (!target.hostKey || a.host.fingerprint === target.hostKey) && a.agent_id === target.agentId && a.state === "active")
+    .map(a => topics.get(a.topic!)).filter((t): t is T.ThreadSummary => !!t && t.state !== "done" && t.state !== "archived")
+    .sort((a, b) => (b.last_at || "").localeCompare(a.last_at || ""))[0]?.id;
+}
+
+/** useMyAgentsRoom: the person's My agents room, read through the store's
+ *  shared prefetch (one request for every button, kept live in the store). */
+function useMyAgentsRoom(skip = false): { id: string; view: T.DMThread | T.Thread | null } | undefined {
+  const store = useApp();
+  const roomId = useStore(store, s => myAgentsRoomId(s.overview)), cached = useStore(store, s => roomId ? s.views[roomId] : undefined);
+  useEffect(() => { if (!skip && roomId && !cached) void store.prefetch({ kind: "dm", id: roomId }); }, [store, roomId, !!cached, skip]);
+  return roomId ? { id: roomId, view: cached || null } : undefined;
+}
+
+/** Chat with an agent opens its existing chat when there is one (owner design
+ *  review, 2026-12-20); only a first chat asks for the opening message. */
+export function AgentChatButton({target, onStarted, room, fresh, variant = "act"}: {target: AgentChatTarget; onStarted?: () => void; room?: {id: string; view: T.DMThread | T.Thread | null}; fresh?: boolean; variant?: "act" | "outline"}) {
+  const store = useApp();
   const [open, setOpen] = useState(false);
+  const own = useMyAgentsRoom(!!room || !!fresh);
+  room = room || own;
+  // fresh: an explicit new chat (old history's recovery choices), never the existing one.
+  const topic = room && !fresh ? agentTopic(room.view, target) : undefined;
+  const go = (id: string, t: string) => { onStarted?.(); store.showTab("chats"); void store.openUnread({ kind: "dm", id }, t); };
+  const click = async () => {
+    if (!room || fresh) { setOpen(true); return; }
+    if (topic) { go(room.id, topic); return; }
+    if (room.view) { setOpen(true); return; }
+    // Still loading: a room not read yet is not "no chat" (Codex review, 2026-12-20).
+    const view = await store.prefetch({ kind: "dm", id: room.id });
+    if (!view) { store.toast("Couldn't check your agent chats. Try again.", "error"); return; }
+    const t = agentTopic(view, target);
+    if (t) go(room.id, t); else setOpen(true);
+  };
   return <>
-    <Button data-new-chat-choice size="sm" variant="act" disabled={!!target.unavailable} title={target.unavailable} onClick={() => setOpen(true)}>
+    <Button data-new-chat-choice size="sm" variant={variant} disabled={!!target.unavailable} title={target.unavailable} onClick={click}>
       Chat with {target.label}
     </Button>
     <Sheet open={open} onOpenChange={setOpen} title={"Chat with " + target.label} description={"On " + niceDevice(target.host)}>
@@ -132,7 +170,7 @@ export function AgentHistoryRecovery({thread,overview}:{thread:T.Thread;overview
   const targets:AgentChatTarget[]=own?Object.keys(names).filter(id=>/^[a-f0-9]{32}$/.test(id)&&names[id+"#current"]==="true"&&names[id+"#host"]===host&&names[id+"#host_key"]===ownKey(overview,host)).map(id=>({host,agentId:id,hostKey:names[id+"#host_key"],harness:names[id+"#harness"],label:concreteAgentName(id,names),local:host===overview.me.address})).filter(t=>!t.local||store.host.platform==="daemon"):[];
   return <section aria-label="Agent history" className="shrink-0 border-b border-outline bg-surface px-4 py-3">
     <p className="text-[14px] text-muted">This is saved agent history. Its messages, draft and files stay here. For new work, choose a configured agent below.</p>
-    <div className="mt-2 flex flex-wrap gap-2">{targets.length?targets.map(target=><AgentChatButton key={target.agentId} target={target}/>):<Button size="sm" variant="outline" onClick={()=>store.showTab("agents")}>Open Agents</Button>}</div>
+    <div className="mt-2 flex flex-wrap gap-2">{targets.length?targets.map(target=><AgentChatButton key={target.agentId} target={target} fresh/>):<Button size="sm" variant="outline" onClick={()=>store.showTab("agents")}>Open Agents</Button>}</div>
   </section>;
 }
 
@@ -157,7 +195,7 @@ function AgentChatForm({target, onStarted}: {target: AgentChatTarget; onStarted:
         try {
           await checkAgentChatTarget(store.api, target, store.host.platform);
           const agent = await ownAgentTopic(store.api, target, room, t);
-          if (agent.state !== "active") throw Error(target.label + " joins your " + MY_AGENTS + " room when its computer connects. Retry then");
+          if (agent.state !== "active") throw Error(target.label + " isn’t connected yet. Retry when its computer is on.");
           store.sends.finish(sid, await store.api.askAgent({ id: sid, pid: agent.pid, kind: "question", body, topic: t }));
           void store.refetch();
         } catch (e) { store.sends.fail(sid, errorText(e)); }
@@ -179,20 +217,22 @@ function AgentChatForm({target, onStarted}: {target: AgentChatTarget; onStarted:
 }
 
 /** Current own-device catalogs, independent of whether a conversation exists. */
-export function OwnAgentChats({overview:o, includeLocal = true, query = "", onStarted}: {overview:T.Overview; includeLocal?:boolean; query?:string; onStarted?:()=>void}) {
+/** quiet: the Agents page — outline Chat buttons beside its one primary, and no unreported-model sentence. */
+export function OwnAgentChats({overview:o, includeLocal = true, query = "", onStarted, quiet = false}: {overview:T.Overview; includeLocal?:boolean; query?:string; onStarted?:()=>void; quiet?:boolean}) {
   const store = useApp(), [data, setData] = useState<{targets:AgentChatTarget[]; problems:string[]} | null>(null);
   useEffect(() => {
     let alive = true;
     ownAgentChatTargets(store.api, o, includeLocal && store.host.platform === "daemon").then(v => {if (alive) setData(v);});
     return () => {alive = false;};
   }, [store, o.seq, includeLocal]);
+  const room = useMyAgentsRoom(); // read once here, shared by every button below
   if (!data) return <p className="text-[14px] text-muted">Reading your agents…</p>;
   const targets = data.targets.filter(t => !query || (t.label + " " + niceDevice(t.host)).toLowerCase().includes(query.toLowerCase()));
   return <div className="space-y-2">
     {targets.map(t => <div key={t.host + "#" + (t.agentId || "")} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface p-3 stroke">
       <div className="min-w-0 flex-1 basis-40"><p className="font-semibold">{t.label}</p><p className="text-[14px] text-muted">On {niceDevice(t.host)}{t.unavailable ? " · " + t.unavailable : ""}</p></div>
-      <AgentChatButton target={t} onStarted={onStarted} />
-      <div className="w-full"><AgentModelReport overview={o} host={t.host} agentId={t.agentId} /></div>
+      <AgentChatButton target={t} onStarted={onStarted} room={room} variant={quiet ? "outline" : "act"} />
+      <div className="w-full empty:hidden"><AgentModelReport overview={o} host={t.host} agentId={t.agentId} quiet={quiet} /></div>
     </div>)}
     {data.problems.map((p,i) => <p key={i} className="text-[14px] text-muted">Agent list unavailable: {p}</p>)}
   </div>;

@@ -12,7 +12,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import {
   IconArrowBackUp, IconCopy, IconQuote, IconDots, IconPencil, IconTrash, IconInfoCircle, IconMoodSmile, IconSquareCheck,
-  IconChecks, IconCheck, IconClock, IconAlertTriangle, IconChevronDown, IconAlarm, IconFlag, IconArrowsMove, IconLink,
+  IconChecks, IconCheck, IconClock, IconAlertTriangle, IconChevronDown, IconAlarm, IconFlag, IconArrowsMove, IconLink, IconMail, IconMailDown, IconRobot,
 } from "@tabler/icons-react";
 import { useApp } from "../context";
 import { discardRetainedText, useRetainedText } from "../retained-text";
@@ -112,13 +112,13 @@ function Items({ can, acts, m, render }: { can: Can; acts: Acts; m: AnyMsg; rend
     <>
       {text && render(<IconCopy size={20} />, "Copy text", acts.copy)}
       {links.map(l => render(<IconLink size={20} />, links.length === 1 ? "Copy link" : "Copy link: " + linkLabel(l.label), () => acts.copyLink!(l.href), false, l.href))}
-      {acts.unread && render(<IconClock size={20} />, "Mark unread", acts.unread)}
-      {acts.unreadFrom && render(<IconClock size={20} />, "Mark unread from here", acts.unreadFrom)}
-      {acts.assign && render(<IconSquareCheck size={20} />, "Assign to your agent…", acts.assign)}
+      {can.edit && render(<IconPencil size={20} />, "Edit", acts.edit)}
+      {acts.unread && render(<IconMail size={20} />, "Mark unread", acts.unread)}
+      {acts.unreadFrom && render(<IconMailDown size={20} />, "Mark unread from here", acts.unreadFrom)}
+      {acts.assign && render(<IconRobot size={20} />, "Assign to your agent…", acts.assign)}
       {can.select && acts.move && render(<IconArrowsMove size={20} />, "Move to topic…", acts.move)}
       {can.select && acts.select && render(<IconSquareCheck size={20} />, "Select", acts.select)}
       {can.remind && acts.remind && render(<IconAlarm size={20} />, acts.reminded ? "Change reminder…" : "Remind me…", acts.remind)}
-      {can.edit && render(<IconPencil size={20} />, "Edit", acts.edit)}
       {render(<IconInfoCircle size={20} />, acts.detailsLabel || "Details", acts.details)}
       {acts.report && render(<IconFlag size={20} />, "Report…", acts.report, true)}
       {can.del && render(<IconTrash size={20} />, "Delete…", acts.del, true)}
@@ -520,7 +520,7 @@ export function DetailsSheet({ open, onOpenChange, m, ctx, who }: { open: boolea
       <div className="flex flex-col gap-4 pb-2">
         {m.dir === "out" && copies.length > 0 && (
           <section>
-            <h3 className="mb-1.5 text-[14px] font-bold uppercase tracking-wide text-muted">Where it is</h3>
+            <h3 className="mb-1.5 text-[14px] font-semibold text-muted">Where it is</h3>
             <ul className="divide-y divide-hairline rounded-2xl bg-surface stroke">
               {copies.map((c) => (
                 <li key={c.to} className="flex items-center gap-3 px-3.5 py-2.5">
@@ -540,13 +540,13 @@ export function DetailsSheet({ open, onOpenChange, m, ctx, who }: { open: boolea
         {m.dir === "in" && <p className="text-[15px]">From {who}, as their AgentNet says.</p>}
         {m.edited && !m.deleted && (
           <section>
-            <h3 className="mb-1.5 text-[14px] font-bold uppercase tracking-wide text-muted">Before it was edited</h3>
+            <h3 className="mb-1.5 text-[14px] font-semibold text-muted">Before it was edited</h3>
             <p className="whitespace-pre-wrap rounded-2xl bg-surface px-3.5 py-2.5 stroke [overflow-wrap:anywhere]">{plain(m.body)}</p>
           </section>
         )}
         {m.deleted && isRequest(m) && m.body && (
           <section>
-            <h3 className="mb-1.5 text-[14px] font-bold uppercase tracking-wide text-muted">What was sent to the agent</h3>
+            <h3 className="mb-1.5 text-[14px] font-semibold text-muted">What was sent to the agent</h3>
             <p className="whitespace-pre-wrap rounded-2xl bg-surface px-3.5 py-2.5 stroke [overflow-wrap:anywhere]">{plain(m.body)}</p>
           </section>
         )}

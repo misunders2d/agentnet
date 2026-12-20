@@ -16,7 +16,7 @@ async function opened(page){await page.waitForFunction(()=>window.mel736Open.fee
   await page.getByText(/^Bohdan signed in again/).waitFor();const open=await opened(page);assert(open<1000,`open ${open}ms`);
   assert.equal(await page.getByText(/^Bohdan signed in again/).count(),1);await page.locator('[data-part="message"]').filter({hasText:'Current device message'}).first().waitFor();
   const back=page.getByRole('button',{name:'Back to chats',exact:true});
-  if(await back.isVisible())await back.click();else{await page.getByRole('button',{name:'Outbox',exact:true}).click();await page.getByRole('button',{name:'Chats',exact:true}).first().click();}
+  if(await back.isVisible())await back.click();else{await page.getByRole('button',{name:/^Outbox\b/}).click();await page.getByRole('button',{name:'Chats',exact:true}).first().click();}
   await armOpen(page);await page.locator('section[aria-label="Chats"]').getByRole('button',{name:/Bohdan/}).first().click();await page.getByText(/^Bohdan signed in again/).waitFor();const warm=await opened(page);assert(warm<1000,`warm open ${warm}ms`);
   await page.getByRole('textbox').last().fill('Continuity queued reply');
   // Measure from the actual input event, independently of Playwright's

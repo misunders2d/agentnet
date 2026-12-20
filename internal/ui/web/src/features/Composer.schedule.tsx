@@ -232,7 +232,7 @@ export function ScheduleDialogs({pane,onPane,conv,dm,capture,reason,page=false,r
       {forgetting&&<div className="mt-3"><p>It may already be scheduled. Check Scheduled messages before saving again.</p><Button size="sm" variant="danger" disabled={busy||slot.status==="saving"} onClick={()=>{store.forgetScheduleSave(conv,slot.id);setForgetting(false);setFound(null);}}>Forget unconfirmed save</Button></div>}
     </div>}
     {pane==="list" && <div className="space-y-3 pt-3">
-      {page&&<><p className="text-sm text-text-2">{runningCopy}</p><label className="block text-sm font-semibold">Find scheduled messages<input type="search" className={input} value={query} onChange={e=>setQuery(e.target.value)} placeholder="Chat, message or attachment"/></label></>}
+      {page&&<><p className="text-sm text-text-2">{runningCopy}</p>{(activeRows.length>0||historyOpen&&historyRows.length>0||!!query)&&<label className="block text-sm font-semibold">Find scheduled messages<input type="search" className={input} value={query} onChange={e=>setQuery(e.target.value)} placeholder="Chat, message or attachment"/></label>}</>}
       {loading && <p role="status">Loading scheduled messages…</p>}
       <p className="text-sm text-text-2">This device · Local timezone: {localTimezone}</p>
       {!loading&&!activeRows.length&&<p>{page?"No scheduled messages pending on this device.":"No scheduled messages pending in this chat on this device."}</p>}

@@ -46,7 +46,7 @@ export function ChatRow({ item, summary, overview, onlineFor, selected, wide, on
         <span className="flex items-baseline gap-2" data-part="chat-title-line">
           <span data-part="chat-title" className={"truncate text-[16.5px] leading-tight tracking-[-.01em] lg:text-[16px] " + (item.frozen ? "font-bold text-text-2" : "font-extrabold")}>{item.title}</span>
           {item.guests > 0 && <span className="shrink-0 text-[14px] font-bold text-guest-ink">+{item.guests} {item.guests === 1 ? "guest" : "guests"}</span>}
-          <time dateTime={item.lastAt} data-part="chat-time" className={"ml-auto shrink-0 text-[13px] tnum " + (unread ? "font-extrabold text-ink" : "font-semibold text-muted")}>{when(item.lastAt)}</time>
+          <time dateTime={item.lastAt} data-part="chat-time" className={"ml-auto shrink-0 text-[13px] tnum " + (unread ? "font-semibold text-ink" : "text-muted")}>{when(item.lastAt)}</time>
         </span>
         {(subtitle || item.note || item.needsYou > 0 || item.held > 0 || item.keyChanged) && (
           <span className="mt-1 flex min-w-0 items-center gap-2">
@@ -79,7 +79,7 @@ export function ChatRow({ item, summary, overview, onlineFor, selected, wide, on
             </span>
           )}
           {unread && (
-            <span data-part="unread" className="grid h-[22px] min-w-[22px] shrink-0 place-items-center rounded-full bg-ink px-1.5 text-[13px] font-extrabold text-canvas tnum">
+            <span data-part="unread" className="grid h-[22px] min-w-[22px] shrink-0 place-items-center rounded-full bg-ink px-1.5 text-[13px] font-semibold text-canvas tnum">
               {item.unread > 99 ? "99+" : item.unread}<span className="sr-only"> unread</span>
             </span>
           )}
@@ -92,7 +92,7 @@ export function ChatRow({ item, summary, overview, onlineFor, selected, wide, on
 function LastLine({ item, unread }: { item: ListItem; unread: boolean }) {
   const text = item.last || (item.kind === "group" ? "No messages yet" : "Nothing said yet");
   // Who came or left reads quieter than what people said.
-  const tone = unread ? "font-semibold text-ink" : item.event ? "text-muted" : "text-text-2";
+  const tone = unread ? "text-ink" : item.event ? "text-muted" : "text-text-2";
   return (
     <span data-part="chat-preview" className="flex min-w-0 flex-1 items-center gap-1.5 text-[14.5px] leading-snug lg:text-[14px]">
       {item.working && (

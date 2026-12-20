@@ -792,7 +792,7 @@ function flash(box: HTMLElement, id: string, smooth: boolean) {
 function DayChip({ label }: { label: string }) {
   return (
     <div className="my-3 flex justify-center" role="separator" aria-label={label}>
-      <span className="rounded-full bg-surface px-3 py-1 text-[14px] font-bold text-text-2 stroke">{label}</span>
+      <span data-part="day-divider" className="rounded-full bg-surface px-3 py-1 text-[14px] font-semibold text-text-2 stroke">{label}</span>
     </div>
   );
 }
@@ -800,9 +800,10 @@ function DayChip({ label }: { label: string }) {
 function NewLine() {
   return (
     <div className="my-2 flex items-center gap-2 px-4" role="separator" aria-label="Unread messages">
-      <span className="h-px flex-1 bg-danger/50" />
-      <span className="text-[14px] font-bold uppercase tracking-wide text-danger">Unread</span>
-      <span className="h-px flex-1 bg-danger/50" />
+      {/* Not red: red is for failures. Agent ink keeps 4.5:1 in every built-in theme. */}
+      <span className="h-px flex-1 bg-agent-ink/40" />
+      <span className="text-[14px] font-semibold text-agent-ink">New messages</span>
+      <span className="h-px flex-1 bg-agent-ink/40" />
     </div>
   );
 }

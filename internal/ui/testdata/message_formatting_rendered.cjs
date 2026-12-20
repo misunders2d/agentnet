@@ -71,7 +71,7 @@ const operations = [
       // Composer layout: one frame with the draft full width above flat tools;
       // Aa swaps the phone tools for the formatting strip without moving Send
       // or losing the field's focus and selection; the desktop strip shows by
-      // default and its closed/open choice survives a remount on this device.
+      // only after Aa (closed by default) and its choice survives a remount on this device.
       if (!base && count === 40) {
         const frame = page.locator('[data-part="composer-field"]');
         const aa = composerAa;
@@ -203,7 +203,9 @@ const operations = [
           assert.equal(await field.inputValue(), 'sample', 'refused clock keeps the draft');
         } else {
           const above = async () => (await strip.boundingBox()).y < (await field.boundingBox()).y;
-          assert.equal(await aa.getAttribute('aria-expanded'), 'true', 'desktop formatting open by default');
+          assert.equal(await aa.getAttribute('aria-expanded'), 'false', 'desktop formatting closed by default (owner 2026-12-20)');
+          assert.equal(await strip.count(), 0, 'no strip until Aa');
+          await measure('desktop Aa open', () => aa.click(), strip);
           assert(await above(), 'strip sits above the draft');
           await select(field, 0);
           await mark();

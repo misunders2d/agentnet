@@ -57,9 +57,9 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
    const shot=async name=>{if(process.env.AGENTNET_SCREENSHOTS){fs.mkdirSync(process.env.AGENTNET_SCREENSHOTS,{recursive:true});await p.screenshot({path:process.env.AGENTNET_SCREENSHOTS+`/p22-${skin}-${phone?'phone':'desktop'}-${name}.png`});}};
    const profile=async()=>{
     if(phone) {
-     await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:'You',exact:true}).click();
+     await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:'Settings',exact:true}).click();
      await p.getByRole('button',{name:/^Alice\b.*On 1 device/}).click();
-    }else await p.getByRole('button',{name:'You: profile and devices'}).click();
+    }else await p.getByRole('button',{name:'Settings',exact:true}).click();
    };
    await profile();
    const dialog=p.getByRole('dialog',{name:'Your profile picture'});

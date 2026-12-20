@@ -29,7 +29,7 @@ Read the area's doc before changing it. `focus X` is `scripts/test-focus.sh X`;
 
 Docs are under `docs/`; Go paths under `internal/`. The retired bundled app
 (`internal/ui/static/app.js` and its siblings) has been removed; Classic and
-Zoom live in `agentnet-skins`, and `internal/arch_test.go` keeps it out.
+Pulp live in `agentnet-skins`, and `internal/arch_test.go` keeps it out.
 
 
 ## Product rules that code must keep

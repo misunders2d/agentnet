@@ -39,7 +39,7 @@ for (const tab of ['agents','oks','outbox','chats','settings']) {
   const tree = shell.Desktop({tab, oks:2, overview, store, main:page});
   const main = named(tree, 'main')[0], aside = named(tree, 'aside');
   assert(main, tab + ' has a workspace');
-  if (['agents','oks','outbox'].includes(tab)) {
+  if (['agents','oks'].includes(tab)) {
     assert.equal(aside.length, 0, tab + ' is not squeezed into the chat-list column');
     assert.equal(named(main, 'CurrentPage').length, 1, tab + ' occupies the main pane');
     assert.equal(named(main, 'Conversation').length, 0, tab + ' does not show an unrelated chat');
@@ -49,23 +49,23 @@ for (const tab of ['agents','oks','outbox','chats','settings']) {
     assert.equal(aside[0].props['data-part'], 'list-panel');
     assert.equal(named(aside[0], 'ListResizer').length + nodes(aside[0]).filter(n => typeof n.tag === 'function' && n.tag.name === 'ListResizer').length, 1, tab + ' list can be resized');
     assert.equal(named(aside[0], 'CurrentPage').length, 1);
-    if (tab === 'chats') {
-      assert.strictEqual(named(main, 'Conversation')[0].props.o, open, 'Chats restores the exact open conversation');
+    if (tab === 'chats' || tab === 'outbox') { // Outbox is a Chats filter (owner, 2026-12-20)
+      assert.strictEqual(named(main, 'Conversation')[0].props.o, open, tab + ' keeps the exact open conversation');
       assert.equal(named(main, 'RoomPanel').length, 1);
     } else {
       assert.equal(named(main, 'SettingsPane').length, 1, 'Settings keeps details in the main pane');
       assert.equal(named(main, 'Conversation').length, 0);
     }
   }
-  const outbox = named(tree, 'button').find(node => node.props['aria-label']?.startsWith('Outbox,'));
-  assert.equal(outbox.props['aria-label'], 'Outbox, 1 reminder due');
+  // Outbox opens from the Chats header, not the rail (owner, 2026-12-20).
+  assert.equal(named(tree, 'button').filter(node => node.props['aria-label']?.startsWith('Outbox')).length, 0, 'no Outbox rail item');
   assert.strictEqual(store.state.open, open);
   assert.strictEqual(store.state.drafts[open.id], draft);
   assert.strictEqual(draft.files[0].file, file, 'navigation leaves original File identity intact');
   const phone = shell.PhoneTabs({tab, oks:2, overview, store, main:page, scroll:{current:0}});
   assert.equal(named(phone, 'CurrentPage').length, 1);
   assert.equal(named(phone, 'nav').length, 1, 'phone retains bottom navigation');
-  assert.equal(named(phone, 'button').find(node => node.props['aria-label']?.startsWith('Outbox,')).props['aria-label'], 'Outbox, 1 reminder due');
+  assert.equal(named(phone, 'nav')[0] && named(named(phone, 'nav')[0], 'button').length, 4, 'phone has four main tabs');
 }
 
 // A long concrete name cannot clip its default badge or alter its chat target.
@@ -79,8 +79,9 @@ const row = agents.NamedAgent({a:{record, enabled:true, default:true, responder:
 const name = named(row, 'p').find(node => node.props.title === record.label);
 assert(name, 'long name retains its full tooltip');
 const nameLine = nodes(row).find(node => node.props?.children?.includes(name));
-assert.equal(named(nameLine, 'Tag').length, 1, 'Default is beside the truncated name');
-assert(!nameLine.props.className.includes('truncate'), 'the name cannot clip the Default badge');
-assert(named(nameLine, 'Tag')[0].props.className.includes('shrink-0'), 'Default keeps its readable width');
+const defaultWord = named(nameLine, 'span').filter(node => [].concat(node.props.children).join('') === 'Default');
+assert.equal(defaultWord.length, 1, 'Default is beside the truncated name');
+assert(!nameLine.props.className.includes('truncate'), 'the name cannot clip the Default word');
+assert(defaultWord[0].props.className.includes('shrink-0'), 'Default keeps its readable width');
 assert.deepEqual({...named(row, 'AgentChatButton')[0].props.target}, {host:record.host,agentId:record.id,harness:record.harness,hostKey:record.host_key,label:record.label,local:true,unavailable:undefined});
 console.log('panel layout component check PASS: desktop task panes, split lists/settings, phone tabs, exact open/draft/File state and long agent names');

@@ -24,12 +24,12 @@ const settle=async p=>p.evaluate(async()=>{await document.fonts.ready;const root
     await p.goto(process.argv[2]);await p.goto(new URL(process.argv[2]).origin+'/?skin='+skin);
     if(skin==='comic'){
      const nav=p.getByRole('navigation',{name:'Main'});
-     await nav.getByRole('button',{name:/^Review/}).click();
+     await nav.getByRole('button',{name:/^Requests/}).click();
      assert.equal(await p.getByText('Synthetic changed device key',{exact:false}).filter({visible:true}).count(),0,'phone has no unsupported trust decision');
      assert.equal(await p.getByText('Chat sync needs attention',{exact:false}).count(),0,'passive sync is not an OK');
      assert.equal(await p.getByText('Synthetic missing chat context',{exact:false}).count(),0,'pending context is absent from OKs');
      assert.equal(await p.getByRole('button',{name:/Archive/}).count(),0,'no archive chore in OKs');
-     await nav.getByRole('button',{name:width<700?'You':'Settings',exact:true}).click();
+     await nav.getByRole('button',{name:'Settings',exact:true}).click();
      await p.getByRole('button',{name:/^About/}).click();
      await p.getByRole('button',{name:'Technical details',exact:true}).click();
      await p.locator('summary').filter({hasText:'Retained sync records'}).click();

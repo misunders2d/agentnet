@@ -46,7 +46,7 @@ async function releaseChecks(browser) {
     const nav = () => page.getByRole('navigation',{name:'Main',exact:true});
     const about = async () => {
       if(skin==='comic'){
-        await openSection(nav().getByRole('button',{name:width===390?'You':'Settings',exact:true}));
+        await openSection(nav().getByRole('button',{name:'Settings',exact:true}));
         await page.getByRole('button',{name:/^About/}).click();
       }
     };
@@ -111,10 +111,10 @@ async function releaseChecks(browser) {
           await about();
         }else if(leave==='tab'){
           if(skin==='comic'){
-            if(width===390)await page.getByRole('button',{name:'You',exact:true}).first().click();
+            if(width===390)await page.getByRole('button',{name:'Settings',exact:true}).first().click();
             await page.getByRole('button',{name:/^Appearance/}).click();
             await page.getByRole('heading',{name:'Appearance',exact:true}).waitFor();
-            if(width===390)await page.getByRole('button',{name:'You',exact:true}).first().click();
+            if(width===390)await page.getByRole('button',{name:'Settings',exact:true}).first().click();
             await page.getByRole('button',{name:/^About/}).click();
           }
         }else {await close();await about();}

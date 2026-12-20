@@ -74,7 +74,7 @@ async function checkReviewHistory(page,width,nav,shots){
   fixture.overview.review=[{id,peer:host,kind:'question',reason:'needs_human',why:message.detail,at:message.at}];
   fixture.reviewHistory=continuation;fixture.change();
  });
- await nav.getByRole('button',{name:/^Review/}).click();
+ await nav.getByRole('button',{name:/^Requests/}).click();
  await page.getByRole('button',{name:/\. Review it\.$/}).click();
  const conversation=page.locator('[data-part="conversation"]');
  const recovery=conversation.getByRole('region',{name:'Agent history',exact:true});await recovery.waitFor();
@@ -232,13 +232,13 @@ async function checkPanelLayout(page,width,nav,shots){
  await capture('original-draft');
  await backToLists();await nav.getByRole('button',{name:'Agents',exact:true}).click();await workspace('agents');
  await page.evaluate(()=>{fixture.overview.review=[{id:fixture.panelChat,peer:fixture.local,agent_id:fixture.localID,kind:'question',reason:'held',excerpt:'Original panel message',why:'Synthetic decision for the exact retained conversation',at:'2026-10-06T10:00:00Z',notice:false}];fixture.change();});
- await nav.getByRole('button',{name:/^Review/}).click();
- await page.getByRole('heading',{name:'Review',exact:true}).waitFor();await workspace('oks');
+ await nav.getByRole('button',{name:/^Requests/}).click();
+ await page.getByRole('heading',{name:'Requests',exact:true}).waitFor();await workspace('oks');
  const waiting=page.getByRole('list',{name:'Waiting for you',exact:true});await waiting.waitFor();
  await capture('review');
  await waiting.getByRole('button',{name:/\. Review it\.$/}).click();await originalDraft();
 
- await backToLists();await nav.getByRole('button',{name:width>=1024?'Settings':'You',exact:true}).click();
+ await backToLists();await nav.getByRole('button',{name:'Settings',exact:true}).click();
  const devices=page.getByRole('button',{name:/^Your devices/});await devices.click();
  await page.getByRole('heading',{name:'Your devices',exact:true}).waitFor();
  if(width>=1024){assert.equal(await page.locator('aside').count(),1,'Settings retains its compact index');assert.equal(await devices.getAttribute('aria-current'),'page');}
@@ -284,7 +284,11 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0
    if(process.env.AGENTNET_REVIEW_HISTORY){await checkReviewHistory(page,width,nav,shots);assert.deepEqual(errors,[]);await context.close();continue;}
    if(process.env.AGENTNET_REMOVED_PERMISSIONS){
     for(let attempt=0;attempt<2;attempt++){
-     if(attempt){await page.reload();await page.waitForFunction(()=>window.ready);await page.getByRole('navigation',{name:'Main'}).getByRole('button',{name:'Agents',exact:true}).click();}
+     if(attempt){await page.reload();await page.waitForFunction(()=>window.ready);}
+     // Permissions are changed in one place, Settings → Permissions (owner, 2026-12-20); the Agents page links there.
+     await page.getByRole('navigation',{name:'Main'}).getByRole('button',{name:'Agents',exact:true}).click();
+     await page.getByRole('button',{name:'Change who can use your agents',exact:true}).click();
+     await page.getByRole('button',{name:'More detail',exact:true}).click();
      const devices=page.getByRole('list',{name:'Your devices and current permissions'});
      await devices.getByText(/Android phone 3/i).waitFor();
      await page.getByRole('button',{name:/Turn on automatic answers for .*Bob/i}).waitFor();
@@ -306,15 +310,15 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0
    await yours.getByText('Default for requests without an agent',{exact:true}).waitFor({timeout:2000});
    await yours.getByRole('button',{name:'Change default setting',exact:true}).waitFor();
    const localCard=yours.locator('article').filter({has:page.getByRole('button',{name:'Chat with Pi',exact:true})});
-   await localCard.getByText(/^Pi · Ready · Laptop$/).waitFor();
+   await localCard.getByText(/^Ready · Laptop$/).waitFor();
    const localLast=await page.getByRole('button',{name:'Chat with Pi',exact:true}).boundingBox(),remoteFirst=await page.getByRole('button',{name:'Chat with Zenbook agent · Claude',exact:true}).boundingBox();
    assert(localLast && remoteFirst && localLast.y<remoteFirst.y,'local managed agents stay together before other-device agents');
    assert.equal(await page.getByRole('button',{name:'Chat with Your agent',exact:true}).count(),0,'no generic default chat is fabricated');assert.deepEqual(await sent(),[],'discovery must send nothing');
    if(process.env.AGENTNET_MODEL_REPORT){
     await settle(page);
     await yours.getByText(/^Last reported model: gpt-6.1-sol/).waitFor();await yours.getByText(/^Last reported model: Claude Opus 4.6/).waitFor();
-    assert.equal(await localCard.getByText(/Model and reasoning not reported/).count(),1,'named identity never borrows default model');
-    const modelRows=yours.locator('[data-agent-model]');assert.equal(await modelRows.count(),3,'metadata belongs only to the three currently usable identities');
+    assert.equal(await localCard.locator('[data-agent-model]').count(),0,'named identity never borrows default model: the Agents page says nothing until its own report');
+    const modelRows=yours.locator('[data-agent-model]');assert.equal(await modelRows.count(),2,'metadata belongs only to the currently usable identities that reported one');
     assert.equal(await modelRows.locator('time').count(),2,'reported values retain timestamps');
     for(const row of await modelRows.all()){const b=await row.boundingBox();if(!b||b.x<0||b.x+b.width>width+1)await page.screenshot({path:path.join(evidence,'model-overflow-'+width+'.png')});assert(b&&b.x>=0&&b.x+b.width<=width+1,'metadata fits desktop/mobile card '+JSON.stringify({b,width,text:await row.innerText()}));}
     assert.equal(await yours.getByRole('combobox',{name:/model/i}).count(),0,'read-only model visibility');

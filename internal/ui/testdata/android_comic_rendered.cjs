@@ -116,8 +116,8 @@ const fs = require('node:fs');
       await back(); await page.locator('section[aria-label="Chats"]').waitFor();
 
       // The actual mobile tab navigation, without a replacement Kotlin menu.
-      const nav=page.locator('nav').filter({has:page.getByRole('button',{name:'You',exact:true})}).last();
-      await nav.getByRole('button',{name:'You',exact:true}).click();
+      const nav=page.locator('nav').filter({has:page.getByRole('button',{name:'Settings',exact:true})}).last();
+      await nav.getByRole('button',{name:'Settings',exact:true}).click();
       await page.getByRole('button',{name:/About/}).first().click();
       await page.getByRole('heading',{name:'Update this phone',exact:true}).waitFor();
       await page.getByRole('button',{name:'Check for updates',exact:true}).click();
@@ -212,7 +212,7 @@ const fs = require('node:fs');
       await back();
       await page.locator('section[aria-label="Chats"]').waitFor();
       // Badge text is part of the tab's accessible name (for example, "OKs 3").
-      const oks=nav.getByRole('button',{name:/^Review(?:\s|$)/});
+      const oks=nav.getByRole('button',{name:/^Requests(?:\s|$)/});
       console.log(`${width}px OKs control: ${await oks.ariaSnapshot()}`);
       await oks.click();
       await snap('oks');
@@ -259,7 +259,7 @@ const fs = require('node:fs');
       });
       await page.reload();
       await page.getByText('The receiving connection stopped. Your saved chats are still here.',{exact:true}).waitFor();
-      await nav.getByRole('button',{name:'You',exact:true}).click();
+      await nav.getByRole('button',{name:'Settings',exact:true}).click();
       await page.getByRole('button',{name:/Waiting for your other device/}).click();
       await page.getByText('Waiting for approval on Linux laptop.',{exact:true}).waitFor();
       await page.getByText(/You → Your devices and approve this device/).waitFor();

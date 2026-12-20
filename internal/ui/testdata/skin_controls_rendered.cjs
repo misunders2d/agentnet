@@ -9,7 +9,7 @@ const at='2026-10-15T10:00:00Z',message=(id,body,extra={})=>({id,lid:id,body,fro
 window.view={id:'c'.repeat(64),kind:'dm',role:'member',peer,created:at,mine:true,agents:[],guests:[{pid:'guest-current',host:{...peer,label:'Cedar',person:'cedar',address:'cedar/office'},inviter:me,host_here:false,state:'active',state_text:'Active guest',shared:[],can_end:true}],topics:[],messages:[message('1'.repeat(32),'Parent anchor'),message('2'.repeat(32),'Ordinary correlated turn',{reply_to:'1'.repeat(32)}),message('3'.repeat(32),'Separated agent report',{kind:'answer',verified_agent:true,reply_to:'1'.repeat(32)}),message('4'.repeat(32),'Intentional quote',{reply_to:'1'.repeat(32),quote:'1'.repeat(32)})]};
 window.overview={seq:1,topic_list:true,me:{...me,agent:false},person:me,persons:true,people:[peer],peers:[],threads:[],review:[],links:[],held:[],needs_you:[],reminders:[],group_invitations:[],quarantine:[],dms:[{id:view.id,peer,count:4,unread:0,last_at:at}],directory:{current:true,members:[]},agent_devices:[],files:{max_file:1048576,max_count:8}};window.posts=[];
 let open,changed;
-const skins=['comic','classic','holonet','zoom','office','pulp'].map(id=>({id,name:id[0].toUpperCase()+id.slice(1),api:1}));
+const skins=['comic','classic','office','pulp'].map(id=>({id,name:id[0].toUpperCase()+id.slice(1),api:1}));
 const host={version:1,platform:'daemon',workspace:{id:'default',address:me.address,name:'Fixture',endpoint:location.origin,realm:''},workspaces:null,skins,onSkinsChange:()=>()=>{},onOpen(fn){open=fn;},listen(fn){changed=fn;return()=>{};},selectSkin(id){window.chosen=id;},api:async(p,body)=>{
  if(p.startsWith('/api/overview'))return structuredClone(overview);
  if(p.startsWith('/api/dm?'))return structuredClone(view);
@@ -34,7 +34,7 @@ const server=http.createServer((req,res)=>{
  let f;
  const m=/^\/skins\/([^/]+)\/(.+)$/.exec(p);
  if(m){
-  if(['classic','holonet','zoom'].includes(m[1])){
+  if(['classic'].includes(m[1])){
    if(m[2]==='skin.json')f=path.join(collection,'skins',m[1],'skin.json');
    else if(m[2]==='manifest.mjs'){res.setHeader('Content-Type','text/javascript');res.end('export default '+fs.readFileSync(path.join(collection,'skins',m[1],'skin.json'),'utf8'));return;}
    else f=path.join(collection,'skins',m[1],'src',m[2]);
@@ -48,7 +48,7 @@ const server=http.createServer((req,res)=>{
 (async()=>{let browser;try{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
  browser=await chromium.launch({headless:true,executablePath:process.env.AGENTNET_CHROMIUM});
- for(const skin of (process.env.AGENTNET_TEST_SKINS||(process.env.AGENTNET_COLLECTION_SOURCE?'comic,classic,holonet,zoom,office,pulp':'comic')).split(','))for(const width of [1280,390]){
+ for(const skin of (process.env.AGENTNET_TEST_SKINS||(process.env.AGENTNET_COLLECTION_SOURCE?'comic,classic,office,pulp':'comic')).split(','))for(const width of [1280,390]){
   const phone=width<1024,context=await browser.newContext({viewport:{width,height:844},isMobile:phone,hasTouch:phone,reducedMotion:'reduce'}),page=await context.newPage(),errors=[];page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.stack));
   await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
   await page.goto(origin+'/?skin='+skin);await page.waitForFunction(()=>window.ready);await page.evaluate(()=>openChat());await page.locator('#skin').getByText('Intentional quote',{exact:false}).first().waitFor();if(skin!=='comic')await page.waitForFunction(()=>bar.element.shadowRoot.querySelector('.launcher').hidden);
@@ -63,7 +63,8 @@ const server=http.createServer((req,res)=>{
    if(width>=1024){await app.locator('aside[aria-label="In this chat"]').waitFor();await snap('panel-open');await app.getByRole('button',{name:'Close panel',exact:true}).click();}
    else{await app.getByRole('dialog',{name:'In this chat',exact:true}).waitFor();await snap('panel-open');await app.getByRole('button',{name:'Close',exact:true}).click();}
    assert.equal(await app.locator('aside[aria-label="In this chat"]').count(),0);
-   await app.getByRole('button',{name:/^All topics/}).click();await app.getByRole('dialog',{name:'All topics',exact:true}).waitFor();await snap('all-topics');await app.getByRole('button',{name:width>=1024?'Close':'Back to the conversation',exact:true}).click();
+   // A chat with only its main topic shows no topics bar (design review 2026-12-20); New topic is in the chat menu.
+   assert.equal(await app.locator('[data-part="topic-bar"]').count(),0,skin+': no topics bar before a second topic');
    const row=id=>app.locator('[data-mid="'+id.repeat(32)+'"]');
    assert.equal(await row('2').getByRole('button').filter({hasText:'Parent anchor'}).count(),0,'ordinary correlation is not a quote');
    assert.equal(await row('4').getByRole('button').filter({hasText:'Parent anchor'}).count(),1,'intentional quote appears once');
@@ -77,7 +78,7 @@ const server=http.createServer((req,res)=>{
    await composer.getByRole('button',{name:'Cancel reply',exact:true}).waitFor();await field.fill('Chosen quoted send');await composer.getByRole('button',{name:/^Send/}).click();await page.waitForFunction(()=>posts.length===2);
    assert.deepEqual(await page.evaluate(()=>({quote:posts[1].body.quote,reply:posts[1].body.reply_to})),{quote:'1'.repeat(32),reply:'1'.repeat(32)},'explicit Reply preserves one quote and exact correlation');
    if(width<1024)await app.getByRole('button',{name:'Back to chats',exact:true}).click();
-   await app.getByRole('button',{name:width>=1024?'Settings':'You',exact:true}).click();await app.getByRole('button',{name:/^Appearance/}).click();
+   await app.getByRole('button',{name:'Settings',exact:true}).click();await app.getByRole('button',{name:/^Appearance/}).click();
   }else{
    if(skin==='holonet'){assert.equal(await app.locator('.crew-console').isVisible(),false,'crew sidebar starts collapsed');await app.locator('#crew-toggle').click();await app.locator('#crew-drawer').waitFor();await snap('crew-open');await app.locator('#crew-close').click();assert.equal(await app.locator('.crew-console').isVisible(),false);}
    const all=app.locator('#topics-bar button').filter({hasText:/^All/}).first();if(await all.count()){await all.click();await app.getByRole('dialog',{name:'All topics',exact:true}).waitFor();await app.getByRole('button',{name:'Close',exact:true}).click();}

@@ -69,7 +69,7 @@ export function TrustSheet({ open, onOpenChange, thread }: { open: boolean; onOp
 function Code({ label, value, muted }: { label: string; value: string; muted?: boolean }) {
   return (
     <div className={"rounded-2xl px-3.5 py-2.5 " + (muted ? "bg-sunken" : "bg-surface stroke")}>
-      <dt className="text-[14px] font-extrabold uppercase tracking-[0.05em] text-muted">{label}</dt>
+      <dt className="text-[14px] font-semibold text-muted">{label}</dt>
       <dd className={"font-mono text-[17px] tracking-wide [overflow-wrap:anywhere] " + (muted ? "text-text-2" : "font-bold text-ink")}>{value}</dd>
     </div>
   );

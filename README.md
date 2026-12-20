@@ -188,8 +188,9 @@ AgentNet's whole interface is a **skin**: the layout, navigation, conversations,
 settings and interactions. Skins use the same AgentNet underneath, so choosing
 another one keeps your conversations, identity and permissions.
 
-The app includes **Comic**, its own skin. **Classic** and **Zoom** are skin
-packages in the agentnet-skins collection, installed like any other skin.
+The app includes **Comic** and **Office** (the default, Comic with a calmer
+look). **Classic** and **Pulp** are skin packages in the agentnet-skins
+collection, installed like any other skin.
 Choose one under **Settings → Appearance → Skin**. You and your colleagues can use different
 skins in the same workspace.
 
@@ -199,8 +200,7 @@ rebuild AgentNet, and the company does not need to change its server for
 your personal choice.
 
 The separate [agentnet-skins collection](https://github.com/misunders2d/agentnet-skins)
-is the home for examples and new designs, starting with **Holonet**, a
-Star Wars–inspired spacecraft console. It includes a reusable starting point
+is the home for examples and new designs. It includes a reusable starting point
 and common build and compatibility checks, so each new skin does not have
 to rediscover how AgentNet works. The
 [skin contract](docs/UI_SKINS.md) defines the portable interface.
@@ -547,7 +547,7 @@ for that browser only. Keep files owned by the serving user and not writable
 by other users. Reserved IDs, declared-file limits and digest-bound trust
 apply. A changed package requires renewed trust; skins are not sandboxed.
 
-Comic's source lives in `internal/ui/web`; the Classic and Zoom packages live
+Comic's source lives in `internal/ui/web`; the Classic and Pulp packages live
 in the agentnet-skins collection. The creator workflow
 must run contract validation and actual host/browser journeys, not just
 compile CSS. Compatibility with the host does not prove the skin's code is

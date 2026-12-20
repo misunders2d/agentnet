@@ -60,6 +60,7 @@ a contract: AgentNet keeps them on the same elements, and
 | `list-panel` | The desktop list column (`data-hidden` while its rail item hides it; width from `--an-list-width`) |
 | `list-resize` | Its separator: drag, arrow keys (Shift for bigger steps), Home/End, double-click to reset |
 | `list-title` | Its heading (`words.chats`) |
+| `outbox-open` | The Outbox filter inside Chats (scheduled messages, drafts, reminders): a chip on phones, a tab beside Grouped/Recent on desktops; its badge counts due reminders |
 | `chat-row` | One chat in the list (`data-kind`: agent, group, person…; `data-unread` when unread) |
 | `chat-title-line` | The row's first line: title, then time |
 | `chat-title` | The chat's name |
@@ -92,11 +93,15 @@ a contract: AgentNet keeps them on the same elements, and
 | `request` | A request card (`data-tone`: act, work, quiet) |
 | `relay-attachment-storage` | Relay-wide attachment storage status and admin controls |
 | `relay-storage-facts` | Its plain facts while Drive is connected (account, Drive space, files) |
-| `screen-title` | The Review and Agents screens' heading (its stripe is `--an-title-stripe`) |
-| `attention-banner` | The "needs attention" card at the top of Chats (opens Review) |
+| `agents-elsewhere` | The Agents screen's line on a phone or browser: agents run on your computers |
+| `permissions-line` | The Agents screen's one line about who may use your agents, linking to Settings → Permissions |
+| `screen-title` | The Requests and Agents screens' heading (its stripe is `--an-title-stripe`) |
+| `attention-banner` | The "needs attention" card at the top of Chats (opens Requests) |
 | `attention-count` | Its count label ("2 need attention") |
+| `day-divider` | The day label between messages (Today, Yesterday, a date) |
+| `settings-row` | A row of the Settings list (Profile and each section); `aria-current=page` marks the open one on a wide screen |
 | `settings-tile` | A Settings section's coloured icon tile (its colour is the `--tile` property) |
-| `card-chevron` | The round chevron that ends an openable Review card |
+| `card-chevron` | The round chevron that ends an openable Requests card |
 
 The shared sender supports photo/video preparation and exact-original files.
 Video codecs are loaded from the package's lazy `m/chunks/*.mjs` files only when

@@ -7,7 +7,7 @@ const http = require('node:http');
 const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
 const assets = path.resolve(__dirname, '../static');
 const collection = process.env.AGENTNET_DROP_SKINS;
-const skins = collection ? ['comic', 'classic', 'zoom', 'holonet'] : ['comic'];
+const skins = collection ? ['comic', 'classic'] : ['comic'];
 const boot = `
 const source='c'.repeat(64),other='d'.repeat(64),skin=new URL(location).searchParams.get('skin'),nativeMode=new URL(location).searchParams.has('native'),nativeListeners=new Set();
 const me={person:'a'.repeat(32),label:'Atlas',address:'atlas/laptop',fingerprint:'11111111-11111111-11111111-11111111',state:'self',devices:[]};
@@ -33,7 +33,7 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   if (url.pathname === '/') { res.setHeader('Content-Type', 'text/html'); return res.end('<!doctype html><title>File drop fixture</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}#skin{height:100dvh}</style><div id="skin"></div><script type="module" src="/boot.mjs"></script>'); }
   if (url.pathname === '/boot.mjs') { res.setHeader('Content-Type', 'text/javascript'); return res.end(boot); }
-  const match = url.pathname.match(/^\/skin\/(comic|classic|zoom|holonet)\/(.+)$/);
+  const match = url.pathname.match(/^\/skin\/(comic|classic)\/(.+)$/);
   if (!match) { res.writeHead(404); return res.end(); }
   const root = match[1] === 'comic' ? path.join(assets, 'skins/comic') : path.join(collection, match[1]);
   const file = path.resolve(root, match[2]);

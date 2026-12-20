@@ -27,7 +27,7 @@ async function noAddresses(p, name, what) {
 }
 
 async function openReminders(p) {
-  await p.getByRole('navigation', { name: 'Main', exact: true }).getByRole('button', { name: /^Outbox\b/ }).click();
+  { const ob = p.getByRole('button', { name: /^Outbox\b/ }); if (!await ob.isVisible()) await p.getByRole('navigation', { name: 'Main', exact: true }).getByRole('button', { name: /^Chats/ }).click(); await ob.click(); }
   await p.getByRole('navigation', { name: 'Outbox', exact: true }).getByRole('button', { name: /^Reminders\b/ }).click();
   const list = p.locator('section[aria-labelledby="outbox-reminders"]');
   await list.waitFor(T);
@@ -108,7 +108,7 @@ async function desktop(browser) {
   assert.equal(await list.getByRole('button', { name: /^Reminder done:/ }).count(), 0, name + ': no reminders remain');
 
   // Automatic answers, turned on before they ask, and off again.
-  await p.getByRole('button', { name: 'You: profile and devices' }).click();
+  await p.getByRole('button', { name: 'Settings', exact: true }).click();
   await p.getByRole('button', { name: /^Permissions/ }).click();
   await p.getByRole('button', { name: 'Turn on automatic answers for Laptop' }).click();
   const ask = p.getByRole('alertdialog', { name: 'Answer Laptop’s questions automatically?' });
@@ -135,7 +135,7 @@ async function desktop(browser) {
   await snap('typing');
   await p.reload();
   await p.waitForSelector('section[aria-label="Chats"]', T);
-  await p.getByRole('button', { name: 'You: profile and devices' }).click();
+  await p.getByRole('button', { name: 'Settings', exact: true }).click();
   await p.getByRole('button', { name: /^Notifications/ }).click();
   await ready(was === 'true' ? 'false' : 'true'); // kept after a reload
   await p.getByRole('switch', { name: 'Share when I’m typing' }).click();

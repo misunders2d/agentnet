@@ -126,7 +126,7 @@ Key files inside the large packages:
 | `internal/ui/web/src/store.ts` | Comic's app state |
 
 The retired bundled app (`internal/ui/static/app.js`, `lenses.js`, `app.css`,
-`default.html`) has been removed; Classic and Zoom live as packages in
+`default.html`) has been removed; Classic and Pulp live as packages in
 `agentnet-skins`, and tests keep it absent from the served bundle.
 
 ## Working here

@@ -9,7 +9,7 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
   page.setDefaultTimeout(7000);
   try {
   await page.goto(process.argv[2]);
-  await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:width<700?'You':'Settings',exact:true}).click();
+  await page.getByRole('navigation',{name:'Main',exact:true}).getByRole('button',{name:'Settings',exact:true}).click();
   await page.getByRole('button',{name:/^Your devices/}).click();
   const remove=page.getByRole('button',{name:'Remove Phone',exact:true});
   await remove.waitFor();

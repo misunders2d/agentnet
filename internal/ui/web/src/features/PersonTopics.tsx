@@ -91,6 +91,9 @@ export function PersonTopics({ dm, main, onMain }: { dm: T.DMThread; main: strin
  const phoneButton=wide?"":"min-h-11 min-w-11 ";
  // Same width rule as the agent topic bar: a wide screen caps the open topic's chip.
  const width={maxWidth:wide?TOPICS.chipMaxWidth:undefined};
+ // Same rule as the agent topic bar: a person chat with only its main topic
+ // shows no bar. New topic is in the chat's ⋮ menu (Conversation.header).
+ if(selectedMain&&!(dm.topics?.length)&&roots.length<=1)return <TopicNeedsBar topic={mainTopic} dm={dm} />;
  return <>
   <nav aria-label="Topics" data-part="topic-bar" className={"flex min-w-0 items-center gap-2 border-b border-hairline bg-canvas "+(wide?"px-4 py-2":"px-3")}>
    <button type="button" aria-pressed={selectedMain} aria-label={["Main",mainMark?.word,mainUnread?mainUnread+" unread":""].filter(Boolean).join(", ")} onClick={onMain} className={chip+"inline-flex shrink-0 items-center gap-1.5 "+(selectedMain?"bg-ink text-canvas":"bg-surface")}>{mainTopic&&<TopicMark t={mainTopic} compact onInk={selectedMain} />}Main{mainUnread>0&&<span aria-hidden="true" className="grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[13px] font-bold text-on-danger tnum">{mainUnread}</span>}</button>

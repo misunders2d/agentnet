@@ -3,7 +3,7 @@
 // "In this chat" panel. Phones show one of these at a time: a conversation
 // is a card pushed over the tabs. How each change moves: ui/Motion.tsx.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
-import { IconMessageCircle, IconRobot, IconCircleCheck, IconSettings, IconInbox } from "@tabler/icons-react";
+import { IconMessageCircle, IconRobot, IconCircleCheck, IconSettings } from "@tabler/icons-react";
 import type { T } from "./api";
 import { useApp, useWide } from "./context";
 import { useStore, type Open, type Store, type Tab } from "./store";
@@ -16,18 +16,18 @@ import { AgentsView, warmAgentData } from "./features/AgentsView";
 import { Settings, SettingsPane } from "./features/Settings";
 import { WorkspaceCoin } from "./features/WorkspaceSwitcher";
 import { ConnectionBanner } from "./features/Status";
-import { PersonAvatar } from "./ui/Avatar";
 import { NativeRecovery } from "./features/NativeRecovery";
-import { Outbox } from "./features/Outbox";
-import { outboxAttention } from "./outbox-attention";
 import { skin } from "./skin/brand";
 
 const tabs: { id: Tab; label: string; icon: typeof IconMessageCircle }[] = [
   { id: "chats", label: "Chats", icon: IconMessageCircle },
   { id: "agents", label: "Agents", icon: IconRobot },
-  { id: "oks", label: "Review", icon: IconCircleCheck },
-  { id: "outbox", label: "Outbox", icon: IconInbox },
+  { id: "oks", label: "Requests", icon: IconCircleCheck },
 ];
+// Four places (owner, 2026-12-20): Chats, Agents, Requests, Settings.
+// Scheduled, drafts and reminders (the "outbox" tab) are a filter inside
+// Chats (owner choice, 2026-12-20) and keep Chats lit.
+const lit = (tab: Tab): Tab => tab === "outbox" ? "chats" : tab;
 
 /** chatsUnread: the Chats item's badge (MEL-889), from the totals behind the
  *  app badge: the count of unread in chats that are not muted, else a dot
@@ -59,7 +59,7 @@ export function App() {
   const ready = !!overview;
   useEffect(() => { if (ready) warmAgentData(store); }, [ready]);
 
-  const main = tab === "outbox" ? <Outbox /> : tab === "agents" ? <AgentsView /> : tab === "oks" ? <OksView /> : tab === "settings" ? <Settings /> : <ChatList />;
+  const main = tab === "agents" ? <AgentsView /> : tab === "oks" ? <OksView /> : tab === "settings" ? <Settings /> : <ChatList />;
   // Phone: an open conversation is a card pushed over the tabs from the
   // right; Back pulls it away. The tabs stay drawn under it only while it
   // moves. Another topic of the same agent is the same card; another
@@ -120,7 +120,7 @@ function useBelow(o: Open, key: string, leaving: boolean): { key: string; o: Non
 
 // usePages: the tabs are pages in their order (Chats, Agents, OKs,
 // Settings): a later tab slides in from the right, an earlier one from the left.
-const order: Record<Tab, number> = { chats: 0, agents: 1, oks: 2, outbox: 3, settings: 4 };
+const order: Record<Tab, number> = { chats: 0, outbox: 0.5, agents: 1, oks: 2, settings: 4 };
 function usePages(tab: Tab): { enter: string; leave: string } {
   const [st, setSt] = useState({ tab, next: true });
   if (st.tab !== tab) setSt({ tab, next: order[tab] > order[st.tab] });
@@ -128,7 +128,6 @@ function usePages(tab: Tab): { enter: string; leave: string } {
 }
 
 function PhoneTabs({ tab, oks, overview, store, main, scroll }: { tab: Tab; oks: number; overview: T.Overview | null; store: Store; main: ReactNode; scroll: RefObject<number> }) {
-  const due = outboxAttention(overview).total;
   const unread = chatsUnread(overview);
   // The tab's own scroll position comes back with it (it was unmounted under the open conversation).
   const box = useRef<HTMLDivElement>(null);
@@ -138,26 +137,24 @@ function PhoneTabs({ tab, oks, overview, store, main, scroll }: { tab: Tab; oks:
       <>
         <ConnectionBanner />
         <NativeRecovery />
-        <Swap id={tab} className="min-h-0 flex-1 overflow-clip" side="h-full" {...pages} ms={MOTION.page} label="tab">
+        <Swap id={lit(tab)} className="min-h-0 flex-1 overflow-clip" side="h-full" {...pages} ms={MOTION.page} label="tab">
           <div ref={box} className="h-full overflow-y-auto" onScroll={(e) => { if (tab === "chats") scroll.current = e.currentTarget.scrollTop; }}>{main}</div>
         </Swap>
-        <nav aria-label="Main" data-part="tabs" className="grid grid-cols-5 border-t-[1.5px] border-outline bg-surface pb-[env(safe-area-inset-bottom)]">
+        <nav aria-label="Main" data-part="tabs" className="grid grid-cols-4 border-t-[1.5px] border-outline bg-surface pb-[env(safe-area-inset-bottom)]">
           {tabs.map((t) => (
-            <button key={t.id} type="button" onClick={() => store.showTab(t.id)} aria-current={tab === t.id ? "page" : undefined}
-              aria-label={t.id === "outbox" && due ? "Outbox, "+due+" "+(due === 1 ? "reminder" : "reminders")+" due" : undefined}
+            <button key={t.id} type="button" onClick={() => store.showTab(t.id)} aria-current={lit(tab) === t.id ? "page" : undefined}
               aria-description={t.id === "chats" ? unread.label : undefined}
-              className={"relative flex min-h-14 flex-col items-center justify-center gap-0.5 text-[14px] font-semibold " + (tab === t.id ? "text-ink" : "text-muted")}>
-              <span className={"grid h-7 w-12 place-items-center rounded-full " + (tab === t.id ? "bg-act text-act-ink stroke" : "")}><t.icon size={20} stroke={2} /></span>
+              className={"relative flex min-h-14 flex-col items-center justify-center gap-0.5 text-[14px] font-semibold " + (lit(tab) === t.id ? "text-ink" : "text-muted")}>
+              <span className={"grid h-7 w-12 place-items-center rounded-full " + (lit(tab) === t.id ? "bg-act text-act-ink stroke" : "")}><t.icon size={20} stroke={2} /></span>
               {t.label}
               {t.id === "chats" && <ChatsBadge u={unread} at="right-[22%] top-1" />}
               {t.id === "oks" && oks > 0 && <span className="absolute right-[22%] top-1 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-on-danger text-[13px] font-bold tnum">{oks}</span>}
-              {t.id === "outbox" && due > 0 && <span aria-hidden="true" className="absolute right-[22%] top-1 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-on-danger text-[13px] font-bold tnum">{due}</span>}
             </button>
           ))}
-          <button type="button" onClick={() => store.showTab("settings")} aria-current={tab === "settings" ? "page" : undefined}
+          <button type="button" onClick={() => store.showTab("settings", tab === "settings" ? "list" : "")} aria-current={tab === "settings" ? "page" : undefined}
             className={"flex min-h-14 flex-col items-center justify-center gap-0.5 text-[14px] font-semibold " + (tab === "settings" ? "text-ink" : "text-muted")}>
-            <PersonAvatar name={overview?.person?.label || "Me"} seed={overview?.person?.person || "me"} size={28} />
-            You
+            <span className={"grid h-7 w-12 place-items-center rounded-full " + (tab === "settings" ? "bg-act text-act-ink stroke" : "")}><IconSettings size={20} stroke={2} /></span>
+            Settings
           </button>
         </nav>
       </>
@@ -170,7 +167,7 @@ function PhoneTabs({ tab, oks, overview, store, main, scroll }: { tab: Tab; oks:
 // LIST.conversation. Clicking the active Chats or Settings rail item hides it
 // and shows it again; the column stays mounted while hidden, so its scroll,
 // search and the open conversation beside it are kept.
-export const LIST = { min: 240, max: 480, initial: 320, conversation: 440, rail: 68 };
+export const LIST = { min: 240, max: 480, initial: 320, conversation: 440, rail: 76 };
 const listKey = skin.storage + ".list";
 const clampList = (w: number) => Math.round(Math.min(LIST.max, Math.max(LIST.min, Number.isFinite(w) ? w : LIST.initial)));
 /** listRoom: the widest the column may be in a window this wide. */
@@ -183,21 +180,22 @@ function saveList(v: { width: number; hidden: boolean }) { try { localStorage.se
 const listTabs: Tab[] = ["chats", "settings"];
 
 function Desktop({ tab, oks, overview, store, main }: { tab: Tab; oks: number; overview: T.Overview | null; store: Store; main: ReactNode }) {
-  const due = outboxAttention(overview).total;
   const unread = chatsUnread(overview);
   const open = useStore(store, (s) => s.open);
   const settings = tab === "settings";
   // Lists use the side column. Setup and review are tasks in the workspace,
   // with room to read and act; the current chat stays remembered in the store.
-  const workspace = tab === "agents" || tab === "oks" || tab === "outbox";
+  const workspace = tab === "agents" || tab === "oks";
   const pages = usePages(tab);
   const [list, setListState] = useState(savedList);
   const setList = (next: { width: number; hidden: boolean }) => { setListState(next); saveList(next); };
   const grid = useRef<HTMLDivElement>(null);
   const hidden = !workspace && list.hidden;
+  // Outbox lives in the chat list (owner, 2026-12-20): opening it shows a hidden list.
+  useEffect(() => { if (tab === "outbox" && list.hidden) setList({ ...list, hidden: false }); }, [tab]);
   // Ctrl K (⌘K) finds a chat: a hidden chat list comes back for it.
   useEffect(() => {
-    if (!hidden || tab !== "chats") return;
+    if (!hidden || lit(tab) !== "chats") return;
     const on = (e: globalThis.KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") setList({ ...list, hidden: false }); };
     window.addEventListener("keydown", on, true);
     return () => window.removeEventListener("keydown", on, true);
@@ -219,28 +217,25 @@ function Desktop({ tab, oks, overview, store, main }: { tab: Tab; oks: number; o
       <nav aria-label="Main" data-part="rail" className="flex flex-col items-center gap-1.5 border-r-[1.5px] border-outline bg-rail py-3 text-rail-ink">
         <WorkspaceCoin />
         {tabs.map((t) => (
-          <button key={t.id} type="button" onClick={() => choose(t.id)} aria-current={tab === t.id ? "page" : undefined} {...toggleProps(t.id)}
-            aria-label={t.id === "outbox" && due ? "Outbox, "+due+" "+(due === 1 ? "reminder" : "reminders")+" due" : undefined}
+          <button key={t.id} type="button" onClick={() => choose(t.id)} aria-current={lit(tab) === t.id ? "page" : undefined} {...toggleProps(t.id)}
             aria-description={t.id === "chats" ? unread.label : undefined}
-            className={"relative flex w-16 flex-col items-center gap-0.5 rounded-2xl py-1.5 text-[14px] font-semibold " + (tab === t.id ? "bg-act text-act-ink" : "text-rail-ink/80 hover:bg-rail-ink/10")}>
+            className={"relative flex w-[72px] flex-col items-center gap-0.5 rounded-2xl py-1.5 text-[14px] font-semibold " + (lit(tab) === t.id ? "bg-act text-act-ink" : "text-rail-ink/80 hover:bg-rail-ink/10")}>
             <t.icon size={22} stroke={2} />{t.label}
             {t.id === "chats" && <ChatsBadge u={unread} at="right-0.5 top-0.5" />}
             {t.id === "oks" && oks > 0 && <span className="absolute right-0.5 top-0.5 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-on-danger text-[13px] font-bold tnum">{oks}</span>}
-            {t.id === "outbox" && due > 0 && <span aria-hidden="true" className="absolute right-0.5 top-0.5 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-on-danger text-[13px] font-bold tnum">{due}</span>}
           </button>
         ))}
         <div className="flex-1" />
         <button type="button" onClick={() => choose("settings")} aria-current={tab === "settings" ? "page" : undefined} {...toggleProps("settings")}
-          className={"flex w-16 flex-col items-center gap-0.5 rounded-2xl py-1.5 text-[14px] font-semibold " + (tab === "settings" ? "bg-act text-act-ink" : "text-rail-ink/80 hover:bg-rail-ink/10")}>
+          className={"flex w-[72px] flex-col items-center gap-0.5 rounded-2xl py-1.5 text-[14px] font-semibold " + (tab === "settings" ? "bg-act text-act-ink" : "text-rail-ink/80 hover:bg-rail-ink/10")}>
           <IconSettings size={22} stroke={2} />Settings
         </button>
-        <button type="button" aria-label="You: profile and devices" onClick={() => { if (list.hidden) setList({ ...list, hidden: false }); store.showTab("settings", "profile"); }} className="grid size-11 place-items-center rounded-full"><PersonAvatar name={overview?.person?.label || "Me"} seed={overview?.person?.person || "me"} size={40} /></button>
       </nav>
       {!workspace && <aside id="an-list-column" data-part="list-panel" data-hidden={hidden ? "" : undefined} inert={hidden} aria-hidden={hidden || undefined}
         className={"relative min-h-0 min-w-0 overflow-hidden bg-[var(--an-sidebar,var(--an-canvas))] " + (hidden ? "" : "border-r-[1.5px] border-outline")}>
         {/* The list keeps its own width while the column is hidden, so nothing inside reflows. */}
         <div className="@container h-full" style={{ width: hidden ? list.width : undefined }}>
-          <Swap id={tab} className="h-full overflow-clip" side="h-full overflow-y-auto" {...pages} ms={MOTION.page} label="list">{main}</Swap>
+          <Swap id={lit(tab)} className="h-full overflow-clip" side="h-full overflow-y-auto" {...pages} ms={MOTION.page} label="list">{main}</Swap>
         </div>
         {!hidden && <ListResizer width={list.width} grid={grid} onWidth={(width) => setList({ ...list, width })} />}
       </aside>}
@@ -251,7 +246,7 @@ function Desktop({ tab, oks, overview, store, main }: { tab: Tab; oks: number; o
           <Swap id={pane} className="flex min-h-0 flex-1 flex-col" side="flex min-h-0 flex-1 flex-col" enter="an-pane-in" leave="an-pane-out" ms={MOTION.pane} label="pane">
             {workspace ? (
               <div data-workspace={tab} className="min-h-0 flex-1 overflow-y-auto">
-                <div className={tab === "outbox" ? "" : "@container mx-auto w-full max-w-[832px] lg:px-4 lg:pt-3"}>{main}</div>
+                <div className="@container mx-auto w-full max-w-[832px] lg:px-4 lg:pt-3">{main}</div>
               </div>
             ) : settings ? <SettingsPane /> : open ? <Conversation o={open} /> : <NothingOpen />}
           </Swap>

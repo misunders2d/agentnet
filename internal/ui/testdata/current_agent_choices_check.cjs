@@ -21,7 +21,7 @@ let remoteAgents=[],reads=[],states=[],currentStore;
 const api={agents:async address=>{reads.push(address);return {host:address||host,local:!address,agents:address?remoteAgents:local};},overview:async()=>overview};
 let stateIndex=0;
 const hooks={useEffect:()=>{},useRef:value=>({current:value}),useState:value=>[states[stateIndex++]??value,()=>{}],useApp:()=>currentStore,useAgentNames:()=>currentStore?.state.agentNames||{}};
-const chat=load('features/AgentChat.tsx',{...model,...hooks,errorText:e=>e.message||String(e),Button:'Button',Sheet:'Sheet',AgentModelReport:'AgentModelReport',sendID:()=>assert.fail('rendering must not generate a send')});
+const chat=load('features/AgentChat.tsx',{useStore:(_s,f)=>f({views:{}}),...model,...hooks,errorText:e=>e.message||String(e),Button:'Button',Sheet:'Sheet',AgentModelReport:'AgentModelReport',sendID:()=>assert.fail('rendering must not generate a send')});
 (async()=>{
  const targets=await chat.ownAgentChatTargets(api,overview,true);
  assert.deepEqual(Array.from(targets.targets.map(t=>t.agentId)),[pi],'disabled old Pi and unusable Codex are not current chat choices');

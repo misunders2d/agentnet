@@ -32,7 +32,7 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
     await route.fulfill({json:{id:trustThread,peer:trustPeer,key:{pinned:'22222222-22222222-22222222-22222222',pending:pendingKey},messages:[]}});
    });
    if(process.env.AGENTNET_HELD_ASSETS){const path=require('node:path'),dir=process.env.AGENTNET_HELD_ASSETS;await p.route('**/assets/skins/comic/**',async route=>{const rel=new URL(route.request().url()).pathname.split('/assets/skins/comic/')[1];if(!rel||rel.includes('..'))throw Error('Invalid fixture asset path');const file=path.join(dir,rel);if(fs.existsSync(file))return route.fulfill({path:file,contentType:rel.endsWith('.mjs')?'text/javascript':rel.endsWith('.css')?'text/css':undefined});await route.continue();});}
-   const open=async()=>{await p.goto(process.argv[2]);await p.goto(new URL(process.argv[2]).origin+'/?skin='+skin);await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:/^Review/}).click();};
+   const open=async()=>{await p.goto(process.argv[2]);await p.goto(new URL(process.argv[2]).origin+'/?skin='+skin);await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:/^Requests/}).click();};
    await open();
    const card=p.locator('li').filter({hasText:'Synthetic first human question'}).filter({has:p.getByRole('button',{name:'Mark as handled',exact:true})}).last();
    await card.getByRole('button',{name:'Mark as handled',exact:true}).waitFor();
@@ -54,6 +54,8 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
     // Background records are diagnostics, never an approval or archive chore.
     assert.equal(await p.getByText('Chat sync needs attention',{exact:false}).count(),0,'background status is absent from OKs');
     assert.equal(await p.getByRole('button',{name:'Archive this notice',exact:true}).count(),0,'background notices are not tasks in OKs');
+    // Other computers' reports are on the Agents page (owner, 2026-12-20).
+    await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:/^Agents/}).click();
     await p.getByRole('button',{name:/Reports from other computers/}).click();
     const dismiss=p.getByRole('button',{name:'Dismiss this report',exact:true});await dismiss.click();
     await p.getByText('Synthetic dismissal failed',{exact:false}).filter({visible:true}).waitFor();
@@ -65,6 +67,7 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
     // its comparison sheet never trusts the key or runs received content.
     const trustCard=p.locator('li').filter({hasText:'Exact synthetic changed key requires comparison'}).last();
     await p.getByRole('status').filter({hasText:'Dismissed here'}).waitFor({state:'hidden',timeout:15000}); // that notice sits over this button at this width
+    await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:/^Requests/}).click();
     await trustCard.getByRole('button',{name:'Check and trust…',exact:true}).click();
     const trust=p.getByRole('dialog').filter({hasText:'New code'});await trust.waitFor();
     assert.equal(await trust.getByRole('button',{name:'Trust the new identity',exact:true}).isDisabled(),true);
@@ -76,7 +79,7 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
     await trustCard.waitFor({state:'hidden'});
     assert.deepEqual(posted.filter(a=>a.do==='archive_held_batch').at(-1),{do:'archive_held_batch',held:[{id:'changed-key-notice',reason:'key_changed',detail_code:''}]});
     // Invalid/pending records live in Settings diagnostics, not approval cards.
-    await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:width>=1024?'Settings':'You',exact:true}).click();
+    await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:'Settings',exact:true}).click();
     await p.getByRole('button',{name:/^About/}).click();
     await p.getByText('Technical details',{exact:true}).click();
     await p.getByText(/^Retained sync records/).click();

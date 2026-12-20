@@ -472,7 +472,7 @@ function Candidates({ list, chosen, onChoose, note, loading, query, total }: {
   );
 }
 
-const Section = ({ children }: { children: string }) => <h4 className="mt-2 px-1 text-[14px] font-extrabold uppercase tracking-wide text-muted first:mt-0">{children}</h4>;
+const Section = ({ children }: { children: string }) => <h4 className="mt-2 px-1 text-[14px] font-semibold text-muted first:mt-0">{children}</h4>;
 
 function Row({ c, on, onChoose }: { c: Candidate; on: boolean; onChoose: (key: string) => void }) {
   const off = !!c.unavailable;

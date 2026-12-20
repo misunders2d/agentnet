@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { IconChevronLeft } from "@tabler/icons-react";
 import { useApp } from "../context";
 import { useStore } from "../store";
 import { outboxAttention } from "../outbox-attention";
@@ -11,7 +12,7 @@ const sections = ["scheduled", "drafts", "reminders"] as const;
 const titles = { scheduled: "Scheduled", drafts: "Drafts", reminders: "Reminders" };
 
 /** A workspace's locally held work. Visiting this page never sends anything. */
-export function Outbox() {
+export function Outbox({ embedded = false }: { embedded?: boolean } = {}) {
   const store = useApp();
   const section = useStore(store, s => s.section);
   const overview = useStore(store, s => s.overview);
@@ -21,11 +22,16 @@ export function Outbox() {
   const unresolved = Object.values(saves).filter(s=>s.status === "saving" || s.status === "uncertain");
   const current = sections.find(s => s === section) || "scheduled";
   const attention = outboxAttention(overview);
-  return <section aria-label="Outbox" className="mx-auto w-full max-w-4xl px-4 py-5 sm:px-6">
-    <h1 className="font-display text-3xl font-extrabold tracking-tight">Outbox</h1>
-    <p className="mt-2 text-sm text-text-2">Scheduled messages, unfinished drafts and personal reminders on this device.</p>
-    <nav aria-label="Outbox" className="my-4 flex flex-wrap gap-2">
-      {sections.map(s => <Button key={s} variant={s === current ? "outline" : "ghost"} aria-current={s === current ? "page" : undefined}
+  // Inside Chats it is one of the list's filters (owner, 2026-12-20): no
+  // page title or way back of its own; the Chats filters are right above.
+  return <section aria-label="Outbox" className={embedded ? "w-full px-4 pb-5 pt-1 lg:px-3" : "mx-auto w-full max-w-4xl px-4 py-5 sm:px-6"}>
+    {embedded ? <h2 className="sr-only">Outbox</h2> : <>
+      <button type="button" onClick={() => store.showTab("chats")} className="-ml-2 mb-2 inline-flex min-h-11 items-center gap-1 rounded-full px-2 text-[15px] font-semibold text-text-2 hover:bg-sunken"><IconChevronLeft size={20} aria-hidden="true" />Chats</button>
+      <h1 className="font-display text-3xl font-extrabold tracking-tight">Outbox</h1>
+      <p className="mt-2 text-sm text-text-2">Scheduled messages, unfinished drafts and your personal reminders.</p>
+    </>}
+    <nav aria-label="Outbox" className={embedded ? "my-3 flex flex-wrap gap-1" : "my-4 flex flex-wrap gap-2"}>
+      {sections.map(s => <Button key={s} size={embedded ? "sm" : undefined} variant={s === current ? "outline" : "ghost"} aria-current={s === current ? "page" : undefined}
         aria-label={attention[s] ? `${titles[s]}, ${attention[s]} ${attention[s] === 1 ? "reminder" : "reminders"} due` : undefined}
         onClick={() => store.showTab("outbox", s)}>
         {titles[s]}

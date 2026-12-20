@@ -135,7 +135,7 @@ const T = { timeout: 15000 }, shots = process.env.AGENTNET_SCREENSHOTS || '';
         const overflowing = await scope.evaluate(el => [el, ...el.querySelectorAll('*')].filter(x => x.clientWidth > 0 && x.scrollWidth > x.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(x).overflowX)).map(x => x.tagName + '.' + x.className));
         assert.deepEqual(overflowing, [], `${name}: horizontal scroll`);
       };
-      const settings = () => p.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^You/ });
+      const settings = () => p.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Settings/ });
       await settings().click();
       // Profile is the initial desktop section; phone opens it from the row.
       if (width < 1024) await p.getByRole('button', { name: /You.*Set up your person/ }).click();

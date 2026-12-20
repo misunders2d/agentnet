@@ -353,7 +353,7 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function Label({ n, children }: { n?: number; children: string }) {
   return (
-    <h3 className="mb-1 mt-4 flex items-center gap-2 text-[14px] font-extrabold uppercase tracking-wide text-text-2">
+    <h3 className="mb-1 mt-4 flex items-center gap-2 text-[14px] font-semibold text-text-2">
       {children}
       {n != null && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-sunken px-1.5 text-[13px] tracking-normal text-ink tnum">{n}</span>}
     </h3>

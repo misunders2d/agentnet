@@ -156,30 +156,31 @@ const settle=async page=>{
         for(const row of await scope.all()){const b=await row.boundingBox();assert(b&&b.x>=-1&&b.x+b.width<=width+1,'Outbox row fits viewport '+JSON.stringify(b));}
       };
       const shot=async name=>{await settle(page);const f=path.join(evidence,'comic-outbox-'+name+'-'+width+'.png');await page.screenshot({path:f});return f;};
-      await nav.getByRole('button',{name:/^Outbox\b/}).waitFor();
-      const dueTab=nav.getByRole('button',{name:'Outbox, 3 reminders due',exact:true});await dueTab.waitFor();
+      await page.getByRole('button',{name:/^Outbox\b/}).waitFor(); // Outbox opens from the Chats header (owner, 2026-12-20)
+      const dueTab=page.getByRole('button',{name:'Outbox, 3 reminders due',exact:true});await dueTab.waitFor();
       assert.equal(await dueTab.locator('span[aria-hidden="true"]').innerText(),'3','due reminders remain visible from main navigation');
       assert.equal(await page.getByRole('heading',{name:/^Reminders\b/}).count(),0,'personal reminders are absent from Chats');
       assert.equal(await page.getByText(/^Reminder 00 —/).count(),0);
       if(width===390){
-        assert.equal(await nav.getByRole('button').count(),5,'phone retains five main tabs');
+        assert.equal(await nav.getByRole('button').count(),4,'phone has four main tabs');
         const boxes=await nav.getByRole('button').evaluateAll(ns=>ns.map(n=>{const b=n.getBoundingClientRect();return{x:b.x,right:b.right,width:b.width,height:b.height};}));
-        assert(boxes.every((b,i)=>b.height>=44&&b.width>=48&&b.x>=0&&b.right<=width+1&&(!i||b.x>=boxes[i-1].right-1)),'five phone tabs fit without overlap');
+        assert(boxes.every((b,i)=>b.height>=44&&b.width>=48&&b.x>=0&&b.right<=width+1&&(!i||b.x>=boxes[i-1].right-1)),'four phone tabs fit without overlap');
       }
-      await nav.getByRole('button',{name:/^Outbox\b/}).click();
-      let outbox=page.getByRole('region',{name:'Outbox',exact:true});await outbox.getByRole('heading',{name:'Outbox',exact:true}).waitFor();
+      {const ob=page.getByRole('button',{name:/^Outbox\b/});if(!await ob.isVisible())await nav.getByRole('button',{name:/^Chats/}).click();await ob.click();}
+      let outbox=page.getByRole('region',{name:'Outbox',exact:true});await outbox.getByRole('heading',{name:'Outbox',exact:true}).waitFor({state:'attached'});
       const sections=()=>outbox.getByRole('navigation',{name:'Outbox',exact:true});
       const reminderTab=()=>sections().getByRole('button',{name:/^Reminders\b/});
       await reminderTab().getByText('3 due',{exact:true}).waitFor();
       assert.equal(await reminderTab().getAttribute('aria-label'),'Reminders, 3 reminders due','active Scheduled pane identifies the attention section');
-      assert.equal(await nav.getByRole('button',{name:'Outbox, 3 reminders due',exact:true}).count(),1,'section and rail share the same attention count');
       assert.equal(await sections().getByRole('button',{name:'Drafts',exact:true}).locator('[aria-hidden=\"true\"]').count(),0,'drafts do not invent unread attention');
       await reminderTab().focus();await page.keyboard.press('Enter');
       await outbox.getByRole('region',{name:/^Reminders\b/}).waitFor();
       await sections().getByRole('button',{name:'Scheduled',exact:true}).focus();await page.keyboard.press('Enter');
       await settle(page);
       assert.equal(await page.getByRole('dialog').count(),0,'Outbox is a page, not a chat modal');
-      const bounds=await outbox.boundingBox();assert(bounds.width>(width===1280?700:330),'Outbox uses the available page width');
+      const bounds=await outbox.boundingBox();assert(bounds.width>(width===1280?280:330),'Outbox uses the available width');
+      if(width===1280){const col=await page.locator('[data-part="list-panel"]').boundingBox();assert(bounds.x>=col.x-1&&bounds.x+bounds.width<=col.x+col.width+1,'Outbox is a filter inside the Chats column '+JSON.stringify({bounds,col}));}
+      assert.equal(await page.getByRole('button',{name:/^Outbox\b/}).getAttribute('aria-pressed'),'true','the Outbox filter is selected');
       const active=()=>outbox.getByRole('region',{name:'Active scheduled messages',exact:true});
       await active().getByRole('article').last().waitFor();assert.equal(await active().getByRole('article').count(),20);
       assert.equal(await outbox.getByRole('textbox',{name:'Scheduled message text',exact:true}).count(),0,'twenty rows do not mount twenty editors');
@@ -249,9 +250,6 @@ const settle=async page=>{
         const remaining=2-n;
         await personal.getByRole('listitem').filter({hasText:'Reminder '+String(n).padStart(2,'0')+' —'}).getByRole('button',{name:/^Reminder done:/}).click();
         await page.waitForFunction(()=>typeof fixture.finishReminder==='function');
-        const tab=nav.getByRole('button',{name:remaining?'Outbox, '+remaining+' '+(remaining===1?'reminder':'reminders')+' due':'Outbox',exact:true});await tab.waitFor();
-        if(remaining)assert.equal(await tab.locator('span[aria-hidden="true"]').innerText(),String(remaining));
-        else assert.equal(await tab.locator('span[aria-hidden="true"]').count(),0,'last Done clears the badge');
         assert.equal(await personal.getByRole('listitem').count(),19-n,'each exact Done removes only its reminder');
         assert.equal(await reminderTab().getAttribute('aria-label'),remaining?'Reminders, '+remaining+' '+(remaining===1?'reminder':'reminders')+' due':null,'tab count follows the same committed snapshot as the rail');
         assert.equal(await page.evaluate(()=>typeof fixture.finishReminder),'function','badge updates through push while action response is pending');
@@ -262,6 +260,8 @@ const settle=async page=>{
       assert.equal(await page.evaluate(()=>fixture.reminderPushes),3);assert.equal(await personal.getByRole('listitem').count(),17);
       assert.equal((await posts()).filter(r=>!['/api/schedule/edit','/api/remind/done'].includes(r.path)).length,0,'Done never dispatches messages or work');
       await shot('reminders-cleared');
+      // The Chats header's Outbox button shares the count: the last Done clears its badge.
+      await nav.getByRole('button',{name:/^Chats/}).click();{const cleared=page.getByRole('button',{name:'Outbox',exact:true});await cleared.waitFor();assert.equal(await cleared.locator('span[aria-hidden="true"]').count(),0,'last Done clears the badge');await cleared.click();}await outbox.getByRole('heading',{name:'Outbox',exact:true}).waitFor();
 
       await sections().getByRole('button',{name:'Drafts',exact:true}).click();
       let drafts=outbox.getByRole('region',{name:'Drafts',exact:true});await drafts.getByRole('listitem').last().waitFor();assert.equal(await drafts.getByRole('listitem').count(),4);
@@ -279,7 +279,7 @@ const settle=async page=>{
         if(d.agent)assert.match(await conversation.innerText(),new RegExp(d.agent),'concrete addressed agent is retained');
         assert.deepEqual(await posts(),beforeResume,'opening a draft never posts or dispatches work');
         if(width===390){await page.getByRole('button',{name:'Back to chats',exact:true}).click();await settle(page);}
-        await nav.getByRole('button',{name:/^Outbox\b/}).click();outbox=page.getByRole('region',{name:'Outbox',exact:true});await outbox.getByRole('heading',{name:'Outbox',exact:true}).waitFor();
+        {const ob=page.getByRole('button',{name:/^Outbox\b/});if(!await ob.isVisible())await nav.getByRole('button',{name:/^Chats/}).click();await ob.click();}outbox=page.getByRole('region',{name:'Outbox',exact:true});await outbox.getByRole('heading',{name:'Outbox',exact:true}).waitFor();
         await sections().getByRole('button',{name:'Drafts',exact:true}).click();drafts=outbox.getByRole('region',{name:'Drafts',exact:true});await drafts.getByRole('listitem').last().waitFor();assert.equal(await drafts.getByRole('listitem').count(),4,'resume retains every stored draft');
       }
       const state=await page.evaluate(async()=>{

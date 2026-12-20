@@ -43,7 +43,7 @@ labels. Passing compatibility tests does not establish a successful design.
   (`internal/ui/skins/office/overlay`), built by the same `web/build.sh` into
   `internal/ui/static/skins/office/`. Files byte-identical to Comic's
   (emoji data, fonts, shared chunks) are embedded once.
-- **Classic**, **Zoom**, **Pulp** and the others are packages in the
+- **Classic** and **Pulp** are packages in the
   [agentnet-skins](https://github.com/misunders2d/agentnet-skins) collection,
   installed like any other skin.
 - Installed skins: packages placed next to the program (below), and
@@ -918,7 +918,7 @@ types are the Go structs in `internal/ui/*.go`, generated into
   remain personal. Admitted changes converge by revision and original writer;
   a stale rename is refused for explicit retry. Renaming changes no topic ID,
   access, message, status or read state. Comic implements these controls
-  through Host API v1 only, as do Classic and Zoom in the agentnet-skins
+  through Host API v1 only, as does Classic in the agentnet-skins
   collection.
 - Shared group links use the optional `resources` projection on `GET /api/dm`:
   `{links:[{name,url}],topics?:{<topic id>:[{name,url}]},topic_meta?:{<topic id>:{rev,writer?,lid?}},rev,writer,lid}`.
@@ -1325,7 +1325,7 @@ trust records (`agentnet.skin`, `agentnet.skin.package`,
 `agentnet.skin.trusted.<id>`). Comic, built in, uses
 `agentnet.messenger.*` for drafts, main-flow choices, emoji skin tone and
 reaction usage (the main-flow choices and reaction usage are shared with
-Classic and Zoom in the agentnet-skins collection, which copy the same
+Classic in the agentnet-skins collection, which copies the same
 modules), `agentnet.theme`, and on Android
 `agentnet.android.send-journal.v1.<workspace>` for sends saved across the
 app being closed; its bundled emoji picker caches its data under
@@ -1339,9 +1339,9 @@ helpers the built-in skins use are copied into the package at build time:
 picture editor, paste), `internal/ui/static/optimistic.mjs` (pending-send
 previews that agree across skins), and from `internal/ui/skins/shared/` the
 presentation-only Drive panels (`drivespace.mjs`, `drivespace-setup.mjs`,
-`drivespace.css`) and the topic, mention and reaction modules. (Classic and
-Zoom in the agentnet-skins collection also carry their own Connect-an-agent
-panel and QR encoder.) Keep their
+`drivespace.css`) and the topic, mention and reaction modules. (Classic in the
+agentnet-skins collection also carries its own Connect-an-agent panel and
+QR encoder.) Keep their
 licenses and take them from the AgentNet release named in `agentnet`.
 `internal/ui/static/drivespace*.mjs` and `assistant-setup.mjs` are the
 host's own modules: never copy them into a skin.
@@ -1413,8 +1413,8 @@ There are three ways to make a skin, from the least work to the most:
   related variables. Pulp in the agentnet-skins collection is one.
 - **A standalone skin**: your own interface on the host API, in any toolchain
   whose output is ES modules and CSS. `examples/skins/notebook/` is a plain
-  starting point with no build step; Holonet, Classic and Zoom in the
-  collection are larger ones.
+  starting point with no build step; Classic in the
+  collection is a larger one.
 
 The [agentnet-skins](https://github.com/misunders2d/agentnet-skins)
 collection scaffolds all three (`npm run new-skin`), builds, tests and

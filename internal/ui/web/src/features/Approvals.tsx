@@ -1,4 +1,3 @@
-import { UnreadReview } from "./Approvals.unread";
 import { LocalStep, NativeActivity } from "./NativeActivity";
 import { incomingGroupInvites } from "./RoomPanel.model";
 // Review: unresolved work and decisions needing this person, newest first,
@@ -22,11 +21,11 @@ import { Button } from "../ui/Button";
 import { Tag } from "../ui/Tag";
 import { ScreenTitle } from "./Approvals.title";
 import { ConfirmSheet, Details, Row } from "./Approvals.sheets";
-import { Reports } from "./Approvals.reports";
+import { Reports, nativeReport, reportNotices } from "./Approvals.reports";
 import { Body, Card, OpenCard, Landing, kindTag, useLand, useOpen } from "./Approvals.parts";
-import { ConvRow, SelfConsentRow } from "./Approvals.conv";
+import { ConvRow } from "./Approvals.conv";
 import { HeldBack, heldDecisionPeers } from "./Approvals.held";
-import { capital, decidable, inSentence, isSelfConsent, nameOf, whyWords } from "./Approvals.words";
+import { capital, decidable, inSentence, nameOf, whyWords } from "./Approvals.words";
 import { DeviceDecisions } from "./DeviceDecisions";
 import { GroupDecisions } from "./GroupDecisions";
 
@@ -112,18 +111,20 @@ export function OksView() {
   const names = useAgentNames();
   const count = needsYouCount(o, store.host.platform === "daemon");
 
+  // Requests lists only what this person decides here (owner, 2026-12-20).
+  // Requests decided on another device stay in their chats; other computers'
+  // reports are on the Agents page. Questions asked of this person stay: here
+  // is where they are answered in the chat or marked as handled.
   const items: Item[] = [];
-  const elsewhere: T.ConvItem[] = [];
-  const unreported: T.ConvItem[] = [];
   const working: T.ConvItem[] = [];
   const workingReviews = (o?.review || []).filter(isWorkingReview).sort(newestFirst);
   if (o) {
     for (const r of reviewAsks(o)) items.push({ key: "r:" + r.id, at: r.at, node: <ReviewRow r={r} o={o} names={names} /> });
     for (const c of o.needs_you || []) {
       if (c.reason === "agent_needs_human") continue; // the agent's own chat message, never a Review card
-      if (isWorkingItem(c) || isRunningElsewhere(c)) working.push(c);
-      else if (c.stale) unreported.push(c); // its host's word is not current: nothing to decide, not counted
-      else if (c.decide_on) elsewhere.push(c); // decided on another device: listed apart, not counted
+      if (isWorkingItem(c) || isRunningElsewhere(c)) working.push(c); // running: listed apart with Stop, not counted
+      else if (c.stale) continue; // its host's word is not current: nothing to decide, so not a request (owner, 2026-12-20: Requests lists only decisions)
+      else if (c.decide_on) continue; // decided on another device: in its chat, not here
       else items.push({ key: "n:" + c.conv + ":" + (c.id || c.pid), at: c.at, node: <ConvRow c={c} o={o} /> });
     }
     for (const r of (o.review || []).filter((r) => r.reason === "relay_storage")) items.push({ key: "rs:" + r.id, at: r.at, node: <RelayStorageRow r={r} /> });
@@ -131,17 +132,13 @@ export function OksView() {
     for (const l of deviceAsks(o)) items.push({ key: "d:" + l.id, at: l.requested_at, node: <DeviceRow l={l} /> });
     for (const a of groupAdminAsks(o)) items.push({ key: "a:" + a.conv + ":" + a.person.person, at: a.created, node: <GroupAdminRow a={a} /> });
     items.sort(newestFirst);
-    elsewhere.sort(newestFirst);
-    unreported.sort(newestFirst);
     working.sort(newestFirst);
   }
   const held = [...(o?.held || [])].sort(newestFirst);
-  const joined = (o?.review || []).filter(isSelfConsent).sort(newestFirst);
   const security = (o?.review || []).filter((r) => r.reason === "device_admin").sort(newestFirst);
-  // A report listing only agents' needs_human results duplicates their chat messages.
-  const onlyAgentMessages = (r: T.ReviewItem) => !!r.report?.items?.length && r.report.items.every(x => !x.native && x.state === "needs_human");
-  const notices = (o?.review || []).filter((r) => r.notice && !isSelfConsent(r) && r.reason !== "device_admin" && r.reason !== "relay_storage" && !onlyAgentMessages(r));
-  const keys = [...items.map((i) => i.key), ...working.map((c) => "w:" + c.conv + ":" + c.id), ...workingReviews.map((r) => "w:r:" + r.id), ...held.map((c) => "h:" + c.conv + ":" + c.id), ...elsewhere.map((c) => "e:" + c.conv + ":" + (c.id || c.pid)), ...unreported.map((c) => "u:" + c.conv + ":" + c.id), ...joined.map((r) => "s:" + r.id), ...security.map((r) => "a:" + r.id)];
+  // Your own agents' native permission requests are decisions; other reports are not.
+  const notices = reportNotices(o).filter(nativeReport);
+  const keys = [...items.map((i) => i.key), ...working.map((c) => "w:" + c.conv + ":" + c.id), ...workingReviews.map((r) => "w:r:" + r.id), ...held.map((c) => "h:" + c.conv + ":" + c.id), ...security.map((r) => "a:" + r.id)];
   const { root, title, land } = useLanding(keys.join("\n"));
 
   if (!o) return loadError ? <Failed text={loadError} retry={() => store.retryNow()} /> : <Loading />;
@@ -149,10 +146,9 @@ export function OksView() {
   return (
     <div ref={root} className="pb-8">
       <header className="px-4 pt-5 pb-1">
-        <ScreenTitle ref={title}>Review</ScreenTitle>
+        <ScreenTitle ref={title}>Requests</ScreenTitle>
         {count > 0 && <p className="pt-2 text-[15px] font-semibold text-text-2 tnum">{count === 1 ? "1 needs attention" : count + " need attention"}</p>}
       </header>
-      <UnreadReview />
       {deviceDecisions > 0 && <div className="px-4 pt-3"><DeviceDecisions /></div>}
       {groupDecisions > 0 && <div className="px-4 pt-3"><GroupDecisions /></div>}
       {dismissing > 0 && <p role="status" data-dismiss-pending className="px-4 pt-3 text-[14px] text-text-2">
@@ -164,12 +160,12 @@ export function OksView() {
             {items.map((i) => <Listed key={i.key} k={i.key} land={land}>{i.node}</Listed>)}
           </ul>
         </div>
-      ) : !dismissing && !deviceDecisions && !groupDecisions && !held.length && !elsewhere.length && !unreported.length && !working.length && !workingReviews.length && <AllClear />}
+      ) : !dismissing && !deviceDecisions && !groupDecisions && !held.length && !working.length && !workingReviews.length && !notices.length && <AllClear />}
       {(working.length > 0 || workingReviews.length > 0) && (
         <section className="px-4 pt-6" aria-labelledby="oks-working">
-          <h2 id="oks-working" className="text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">Working</h2>
-          <p className="pt-1 text-[14px] text-text-2">These requests are already running. Stop them here if needed.</p>
-          <ul className="flex flex-col gap-3 pt-3" aria-label="Working">
+          <h2 id="oks-working" className="text-[14px] font-semibold text-muted">Running now</h2>
+          <p className="pt-1 text-[14px] text-text-2">Already started. Stop one here if needed.</p>
+          <ul className="flex flex-col gap-3 pt-3" aria-label="Running now">
             {working.map((c) => { const k = "w:" + c.conv + ":" + c.id; return <Listed key={k} k={k} land={land}><ConvRow c={c} o={o} /></Listed>; })}
             {workingReviews.map((r) => { const k = "w:r:" + r.id; return <Listed key={k} k={k} land={land}><ReviewRow r={r} o={o} names={names} /></Listed>; })}
           </ul>
@@ -177,37 +173,18 @@ export function OksView() {
       )}
       {held.length > 0 && (
         <section className="px-4 pt-6" aria-labelledby="oks-held">
-          <h2 id="oks-held" className="text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">Asked of you</h2>
+          <h2 id="oks-held" className="text-[14px] font-semibold text-muted">Asked of you</h2>
           <p className="pt-1 text-[14px] text-text-2">Answer them in the chat if you want to. Nothing runs them.</p>
           <ul className="flex flex-col gap-3 pt-3">
             {held.map((c) => { const k = "h:" + c.conv + ":" + c.id; return <Listed key={k} k={k} land={land}><ConvRow c={c} o={o} /></Listed>; })}
           </ul>
         </section>
       )}
-      {elsewhere.length > 0 && (
-        <section className="px-4 pt-6" aria-labelledby="oks-elsewhere">
-          <h2 id="oks-elsewhere" className="text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">Decided on your other devices</h2>
-          <p className="pt-1 text-[14px] text-text-2">Your agent runs on another of your devices, so you decide these there.</p>
-          <ul className="flex flex-col gap-3 pt-3">
-            {elsewhere.map((c) => { const k = "e:" + c.conv + ":" + (c.id || c.pid); return <Listed key={k} k={k} land={land}><ConvRow c={c} o={o} /></Listed>; })}
-          </ul>
-        </section>
-      )}
-      {unreported.length > 0 && (
-        <section className="px-4 pt-6" aria-labelledby="oks-unreported">
-          <h2 id="oks-unreported" className="text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">No result reported</h2>
-          <p className="pt-1 text-[14px] text-text-2">The device of yours that runs these has reported nothing current about them. Nothing is decided or run again from here.</p>
-          <ul className="flex flex-col gap-3 pt-3">
-            {unreported.map((c) => { const k = "u:" + c.conv + ":" + c.id; return <Listed key={k} k={k} land={land}><ConvRow c={c} o={o} /></Listed>; })}
-          </ul>
-        </section>
-      )}
-      {(joined.length > 0 || security.length > 0) && (
+      {security.length > 0 && (
         <section className="px-4 pt-6" aria-labelledby="oks-notices">
-          <h2 id="oks-notices" className="text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">Just so you know</h2>
+          <h2 id="oks-notices" className="text-[14px] font-semibold text-muted">Account security</h2>
           <ul className="flex flex-col gap-3 pt-3">
             {security.map((r) => <Listed key={"a:" + r.id} k={"a:" + r.id} land={land}><DeviceAdminRow r={r} /></Listed>)}
-            {joined.map((r) => <Listed key={"s:" + r.id} k={"s:" + r.id} land={land}><SelfConsentRow r={r} o={o} names={names} /></Listed>)}
           </ul>
         </section>
       )}

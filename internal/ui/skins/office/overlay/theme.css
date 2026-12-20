@@ -200,7 +200,7 @@
   .office-request-act { border-left-color: var(--office-edge-act); }
   .office-request-work { border-left-color: var(--office-edge-work); }
   .office-request-head { padding: 7px 14px 6px; border-bottom: 1px solid var(--an-hairline); background: var(--an-sunken); }
-  .office-request-label { font-size: 14px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--an-text-2); }
+  .office-request-label { font-size: 14px; font-weight: 600; color: var(--an-text-2); }
   .office-request-act .office-request-label { color: var(--an-approval-ink); }
   .office-request-work .office-request-label { color: var(--an-agent-ink); }
   .office-request-time { font-size: 13px; font-weight: 500; color: var(--an-muted); font-variant-numeric: tabular-nums; }
@@ -214,3 +214,13 @@
   [data-part=attention-count] { transform: none; background: var(--an-sunken); color: var(--an-approval-ink); border-color: var(--an-hairline); }
   [data-part=settings-tile] { background: var(--an-sunken); color: var(--an-text-2); border-color: var(--an-hairline); }
   [data-part=card-chevron] { background: transparent; color: var(--an-muted); }
+
+/* ---- calmer type and fewer marks (design review with agy, 2026-12-20) ----
+   Three weights: 400 body, 600 names and labels, 700 titles; Comic's 800 is 700 here. */
+  .an-root .font-extrabold { font-weight: 700; }
+  /* A day is a plain line of text, not a pill. */
+  [data-part=day-divider] { background: transparent; border-color: transparent; color: var(--an-muted); }
+  /* The open Settings section, marked like the open chat. */
+  @media (min-width: 1024px) {
+    .an-root button[data-part=settings-row][aria-current=page] { background: var(--office-selected); border-color: transparent; box-shadow: inset 3px 0 0 var(--office-edge-work); }
+  }

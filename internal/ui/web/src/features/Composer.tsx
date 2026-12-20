@@ -65,10 +65,11 @@ const sameQuote = (a: Draft, b: Draft) => JSON.stringify(draftQuote(a) || null) 
 
 const EMPTY: Draft = { text: "" };
 type SendPreview = { file: File; stage?: unknown };
-// Whether the desktop formatting strip shows above the draft: open unless
-// this device's person closed it (a convenience, kept on this device only).
+// Whether the desktop formatting strip shows above the draft: closed until
+// this device's person opens it with Aa, as on a phone and in Slack/Telegram
+// (owner, 2026-12-20; kept on this device only).
 const formatKey = brand.storage + ".composer-formatting";
-const formatShown = () => { try { return localStorage.getItem(formatKey) !== "closed"; } catch { return true; } };
+const formatShown = () => { try { return localStorage.getItem(formatKey) === "open"; } catch { return false; } };
 // A short window (a landscape phone, a small laptop pane) has no room for the
 // strip above the draft: there, as on a phone, Aa swaps it into the tools row.
 const shortQuery = "(max-height: 560px)";
@@ -1190,9 +1191,9 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       {/* What this message carries (reply, files, who it asks, recipients, status). In a short
           window it scrolls within a bounded height, so the draft and Send stay on screen. */}
       <div className="[@media(max-height:560px)]:max-h-[24dvh] [@media(max-height:560px)]:overflow-y-auto [@media(max-height:560px)]:overscroll-contain">
-      {missingReply && <ReplyChip title="Reply unavailable" text="Your draft is kept. Choose another message or cancel this reply." cancel="Cancel unavailable reply"
+      {missingReply && <ReplyChip title="Reply unavailable" text="" note="Your draft is kept. Choose another message or cancel this reply." cancel="Cancel unavailable reply"
         onCancel={() => { write({ ...latest(), replyTo: undefined, quote: undefined }); focusField(); }} />}
-      {missingTopic && <ReplyChip title="Topic unavailable" text="Your draft is kept. Choose a topic above, or return to Main." cancel="Move draft to Main"
+      {missingTopic && <ReplyChip title="Topic unavailable" text="" note="Your draft is kept. Choose a topic above, or return to Main." cancel="Move draft to Main"
         onCancel={() => { write({ ...latest(), topic: undefined, newTopic: false, replyTo: undefined, quote: undefined }); focusField(); }} />}
       {replyMsg && (target.kind === "answer"
         ? <ReplyChip title={"Answering " + replyMsg.who} text={replyMsg.text} cancel="Don’t answer it here"
@@ -1247,7 +1248,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       </div>
 
       {/* One frame: (desktop formatting), the full-width draft, then the flat tools row. */}
-      <div data-part="composer-field" className="relative min-w-0 rounded-2xl bg-canvas stroke transition-shadow duration-200 focus-within:[box-shadow:0_0_0_3px_color-mix(in_srgb,var(--an-agent-ink)_30%,transparent)]">
+      <div data-part="composer-field" className="relative min-w-0 rounded-2xl bg-canvas stroke transition-shadow duration-200 focus-within:[box-shadow:0_0_0_3px_color-mix(in_srgb,var(--an-agent-ink)_18%,transparent)]">
         {!inline && formatOpen && strip("flex flex-wrap items-center gap-0.5 border-b border-hairline px-1.5 py-1")}
         {formatting.controls(<Field ref={field} mirror={mirror} wide={wide} text={text} spans={spans} value={text} placeholder={placeholder} aria-label={placeholder}
           enterKeyHint={wide ? "send" : "enter"} autoComplete="off" spellCheck

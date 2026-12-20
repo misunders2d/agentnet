@@ -138,7 +138,7 @@ const origin = new URL(target).origin;
     });
     const tools = frame.locator('[data-part=composer-tools]');
     const before = (await tools.boundingBox()).height;
-    if (touch) await toggle.tap();
+    if (touch) await toggle.tap(); else await toggle.click(); // closed by default (owner 2026-12-20)
     await strip.waitFor();
     const m = await measure();
     assert.deepEqual(m.draft, ['16px', '24px'], 'draft text and line height ' + JSON.stringify(m));

@@ -19,7 +19,7 @@ export function Card({ children, className = "", tone = "surface" }: { children:
 
 /** GroupLabel: the small capitals over a group ("MEMBERS" in the room panel). */
 export function GroupLabel({ children, id }: { children: ReactNode; id?: string }) {
-  return <h3 id={id} className="mb-2 px-1 text-[14px] font-bold uppercase tracking-[0.06em] text-muted">{children}</h3>;
+  return <h3 id={id} className="mb-2 px-1 text-[14px] font-semibold text-muted">{children}</h3>;
 }
 
 /** Tile: a section's coloured sticker icon. Pastels with ink, in both themes (like avatars). */
@@ -60,6 +60,9 @@ export function Toggle({ checked, onChange, disabled, label }: { checked: boolea
 }
 
 export { Details, Fact } from "../ui/Details";
+
+/** hereWord names the device this page runs on in plain words: a phone app is never "this browser". */
+export const hereWord = (platform: Host["platform"]) => platform === "android" ? "this phone" : platform === "daemon" ? "this computer" : "this browser";
 
 /** copyText puts text on the clipboard; false when the browser refuses.
  *  Android's WebView needs the host's native clipboard action. */
