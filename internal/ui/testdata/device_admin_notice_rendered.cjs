@@ -53,11 +53,15 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
   const hide=page.getByRole('button',{name:'Hide notice',exact:true});
   const old=page.getByText('Previous access notice',{exact:true});
   const pending=page.locator('[data-dismiss-pending]');
-  const start=Date.now();
+  await hide.evaluate(button=>button.addEventListener('pointerdown',e=>{
+   if(e.isTrusted)fixture.start=performance.now();
+  },{once:true}));
   await hide.click();
   await old.waitFor({state:'detached',timeout:1100});
   await pending.waitFor();
-  const feedbackMs=Date.now()-start;
+  const feedbackMs=await page.evaluate(()=>new Promise(resolve=>{
+   requestAnimationFrame(()=>setTimeout(()=>resolve(performance.now()-fixture.start),0));
+  }));
   assert(feedbackMs<1100,'input to pending feedback: '+feedbackMs);
   await page.getByRole('button',{name:'Unrelated 0'}).click();
   await page.getByRole('button',{name:'Unrelated 1'}).waitFor();
@@ -87,7 +91,7 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
    await fixture.refresh({advance:true});
    fixture.writes[2].resolve({note:'Saved'});
   });
-  await page.getByText('Notice hidden on this device.',{exact:true}).waitFor();
+  await page.getByText('Notice hidden on this device. Company settings access is unchanged.',{exact:true}).waitFor();
   await pending.waitFor({state:'detached'});
   assert.equal(await hide.count(),0,'confirmation does not reveal a stale notice');
   await page.evaluate(()=>fixture.refresh({advance:true,clear:true}));

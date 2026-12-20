@@ -226,7 +226,7 @@ function DeviceAdminRow({ r }: { r: T.ReviewItem }) {
         if (hiding.current) return;
         hiding.current = true;
         land();
-        await store.run(api => api.act({ do: "resolve", id: r.id }), "Notice hidden on this device.");
+        await store.run(api => api.act({ do: "resolve", id: r.id }), "Notice hidden on this device. Company settings access is unchanged.");
         hiding.current = false;
       }}>Hide notice</Button>
     </Body>
