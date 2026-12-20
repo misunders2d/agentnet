@@ -78,7 +78,7 @@ async function check(page, touch) {
   try {
     await page.goto(process.argv[2]);
     const nav = page.getByRole('navigation', { name: 'Main', exact: true });
-    await press(button(touch ? 'You' : 'Settings', nav));
+    await press(button('Settings', nav));
     await press(button('Storage'));
     await button('Move existing attachments…').waitFor();
     const dialog = page.getByRole('dialog', { name: 'Clear this received cache?' });
