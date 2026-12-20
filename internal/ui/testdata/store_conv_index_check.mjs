@@ -22,9 +22,13 @@ if(realIDB) {
  const old=await new Promise((resolve,reject)=>{const q=indexedDB.open(name,5);q.onupgradeneeded=()=>{const d=q.result;for(const s of ['kv','pins','persons','convs','inbox','outbox','held','lids','receipts','files','erased'])d.createObjectStore(s);
   for(const s of ['inbox','outbox']){const o=q.transaction.objectStore(s);o.createIndex('history_pos','history_pos');o.createIndex('device_arrival','device_arrival');if(s==='inbox')o.createIndex('history_arrival','history_arrival');}};q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});
  await new Promise((resolve,reject)=>{const tx=old.transaction(['inbox','outbox'],'readwrite');for(const r of inbox)tx.objectStore('inbox').put(r,r.id);for(const r of outbox)tx.objectStore('outbox').put(r,r.id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});
- old.close();st=await openIDB(name);
+ let updates=0;
+ old.close();st=await openIDB(name,undefined,()=>updates++);
+ check(updates===1,'upgrading a saved database announces the update');
+ const current=await openIDB(name,undefined,()=>updates++);current.close();
+ check(updates===1,'opening an up-to-date database does not announce an update');
  const v=await new Promise((resolve,reject)=>{const q=indexedDB.open(name);q.onsuccess=()=>{const d=q.result,info={version:d.version,indexes:['inbox','outbox'].map(s=>[...d.transaction(s).objectStore(s).indexNames].sort().join())};d.close();resolve(info);};q.onerror=()=>reject(q.error);});
- check(v.version===15&&v.indexes[0]==='control_ref,conv,device_arrival,history_arrival,history_pos,state,status,thread_peer,transfer_lid,transfer_meta,transfer_topic'&&v.indexes[1]==='archive_pending,control_ref,conv,device_arrival,history_pos,lane_demote,recipient_state,state,sub,thread_peer,transfer_lid,transfer_meta,transfer_topic','existing v5 database gains conversation and pending-state indexes without losing history: '+JSON.stringify(v));
+ check(v.version===16&&v.indexes[0]==='control_ref,conv,device_arrival,history_arrival,history_pos,lid,state,status,thread_peer,transfer_lid,transfer_meta,transfer_topic'&&v.indexes[1]==='archive_pending,control_ref,conv,device_arrival,history_pos,lane_demote,lid,recipient_state,state,sub,thread_peer,transfer_lid,transfer_meta,transfer_topic','existing v5 database gains conversation and pending-state indexes without losing history: '+JSON.stringify(v));
 } else {st=memoryStore();await st.write([...inbox.map(r=>({s:'inbox',k:r.id,v:r})),...outbox.map(r=>({s:'outbox',k:r.id,v:r}))]);}
 check((await st.inboxStates(['held'])).map(r=>r.id).join()===id(2),'state index selects persisted pending row without historical messages');
 check((await st.inboxStatus('review_notice')).map(r=>r.id).join()===id(2),'status index selects persisted report rows without historical scan');
@@ -56,6 +60,45 @@ await guarded([{s:'inbox',k:id(3)}],'a removed row of the conversation fails it'
 await guarded([{s:'inbox',k:id(5),v:{...inbox[2],conv:convA}}],'a row moving into the conversation fails it');
 await guarded([{s:'outbox',k:id(9),v:{...outbox[0],body:'edited sent'}}],'a changed sent row of the conversation fails it');
 await guarded([{s:'outbox',k:id(9),v:{...outbox[0],body:'edited sent',state:'delivered'}}],'delivery progress of a sent row never fails it',false);
+// A reply can name a physical copy or any copy's logical ID. Both
+// namespaces are global, even if a local match was already found.
+{
+ const parent=row(100,convA,{lid:id(101)}), peer=row(102,convA,{lid:parent.lid,to:'peer/desk'});
+ const save=(s,v)=>st.write([{s,k:v.id,v}]), remove=(s,k)=>st.write([{s,k}]);
+ const view=new Engine({store:st,base:'https://isolated.invalid',fetch:async()=>{throw Error('no network');}});
+ const scoped=st.byConv;let pageReads=0;
+ st.all=async s=>{if(['inbox','outbox'].includes(s))throw Error('reply read the entire '+s);return all(s);};
+ st.byConv=(s,conv)=>{pageReads++;check(conv===convA,'only scan the requested chat for excerpts');return scoped(s,conv);};
+ try{
+  check(await view.groupReply(convA,id(1))===id(1),'reply to a pre-upgrade inbox row');
+  check(await view.groupReply(convA,id(9))===id(9),'reply to a pre-upgrade outbox row');
+  await save('inbox',parent);await save('outbox',peer);
+  for(const ref of [parent.id,parent.lid,peer.id])check(await view.groupReply(convA,ref)===parent.lid,'all exact copies use the same logical parent');
+  await save('outbox',row(103,convB,{lid:parent.id}));
+  await assert.rejects(()=>view.groupReply(convA,parent.id),/ambiguous/);
+  await remove('outbox',id(103));
+  await save('outbox',row(101,convB,{lid:parent.lid}));
+  await assert.rejects(()=>view.groupReply(convA,parent.lid),/ambiguous/);
+  view.continuityDMs=async()=>[{id:convA},{id:convB}];
+  check(await view.logicalReply(convA,parent.lid,true,'Conversation',true)===parent.lid,'verified DM continuity still permits copies in both chats');
+  await save('outbox',row(101,convA,{lid:id(104)}));
+  await assert.rejects(()=>view.groupReply(convA,parent.lid),/ambiguous/);
+  await save('outbox',row(101,convB,{control:true}));
+  await save('inbox',row(105,convB,{aside:true,lid:parent.lid}));
+  check(await view.groupReply(convA,parent.lid)===parent.lid&&pageReads===0,'no chat scan on a hit, even with unrelated controls and asides');
+  const fingerprint=Array(4).fill('eeeeeeee').join('-'),lid=id(106),pid=id(107);
+  const excerpt=row(108,convA,{sub:'excerpt',pid,body:JSON.stringify({v:1,from:'peer/desk',lid,id:id(109),kind:'message',from_key:fingerprint,ts:10,body:'selected'})});
+  await save('inbox',excerpt);
+  const grant=[];view.agentConv=async()=>({info:{grant}});
+  await assert.rejects(()=>view.groupReply(convA,lid),/exact signed grant/);
+  grant.push({fingerprint,lid});view.isRetracted=async()=>false;
+  for(const ref of [lid,excerpt.id])check(await view.groupReply(convA,ref)===lid,'selected context needs its verified grant');
+  view.isRetracted=async()=>true;
+  await assert.rejects(()=>view.groupReply(convA,lid),/deleted selected context/);
+  check(await view.groupReply(convA,id(110),false)===id(110),'optional missing reference kept');
+  await assert.rejects(()=>view.groupReply(convA,id(110)),/not kept/);
+ }finally{st.all=all;st.byConv=scoped;}
+}
 // Real IndexedDB used to do one read per message even when every
 // attention register was absent. Count requests and verify exact reads in
 // dense, sparse, interleaved and unusually crowded key ranges.

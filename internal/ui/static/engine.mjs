@@ -163,11 +163,17 @@ const controlRef=row=>row?.control&&typeof row.ref?.id==="string"&&typeof row.re
 // before: idb only reports "blocked", so the open is raced against that
 // report, and a connection that completes after the refusal is closed at
 // once, never left open.
-export async function openIDB(name = "agentnet", lock) {
+export async function openIDB(name = "agentnet", lock, onUpgrade) {
   let onBlocked, refused = false;
-  const blocked = new Promise((_, rej) => { onBlocked = () => { refused = true; rej(new Error("storage is blocked by another tab")); }; });
-  const opening = openDB(name, 15, { // 15: older history by chat and state; 14: pending receive signed send order; 13: pending receive arrival order; 12: controls by exact target; 11: unpacked archive children by destination; 10: exact transfer originals and source metadata; 9: direct-thread peer projection; 5: continuous direct-thread source journal; 6: rows by conversation; 7: pending outbox state indexes; 8: unstarted inbox state and active report status indexes
+  const blocked = new Promise((_, reject) => {
+    onBlocked = () => {
+      refused = true;
+      reject(Object.assign(new Error("storage is blocked by another tab"), { upgradeBlocked: true }));
+    };
+  });
+  const opening = openDB(name, 16, { // 16: global reply aliases; 15: older history by chat and state; 14: pending receive signed send order; 13: pending receive arrival order; 12: controls by exact target; 11: unpacked archive children by destination; 10: exact transfer originals and source metadata; 9: direct-thread peer projection; 5: continuous direct-thread source journal; 6: rows by conversation; 7: pending outbox state indexes; 8: unstarted inbox state and active report status indexes
     async upgrade(d,oldVersion,newVersion,tx) {
+      if (oldVersion && !refused) onUpgrade?.();
       for (const s of stores) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s);
       if(oldVersion<4) {
         let arrival=0;
@@ -194,6 +200,7 @@ export async function openIDB(name = "agentnet", lock) {
       // delivers a reconnect backlog newest first, so local arrival inverts it.
       if(oldVersion<14){const kv=tx.objectStore("kv");kv.createIndex("receive_sent",["address","fingerprint","ts","at"]);for(let c=await kv.openCursor(IDBKeyRange.bound(receivePendingPrefix,receivePendingPrefix+"\uffff"));c;c=await c.continue())if(c.value&&typeof c.value==="object"&&!Number.isFinite(c.value.ts))await c.update({...c.value,ts:pendingSent(c.value.envelope)});}
       if(oldVersion<15)tx.objectStore("kv").createIndex("older_history",["conv","state","last"]);
+      if(oldVersion<16)for(const s of ["inbox","outbox"])tx.objectStore(s).createIndex("lid","lid");
 
     },
     blocked: onBlocked,
@@ -280,6 +287,19 @@ export async function openIDB(name = "agentnet", lock) {
     demotionRows:()=>db.getAllFromIndex("outbox","lane_demote","sync"),
     // byConv returns the inbox or outbox rows of one conversation, in key order.
     byConv: (s, conv) => db.getAllFromIndex(s, "conv", conv),
+    // Physical IDs are the primary keys. Read both namespaces in one
+    // snapshot, including other chats so an ambiguous parent stays invalid.
+    async replyRows(ref) {
+      const names=["inbox","outbox"],tx=db.transaction(names);
+      const rows=await Promise.all(names.map(async name=>{
+        const store=tx.objectStore(name);
+        const [copy,logical]=await Promise.all([store.get(ref),store.index("lid").getAll(ref)]);
+        if(copy?.id===ref&&copy.lid!==ref)logical.push(copy);
+        return logical;
+      }));
+      await tx.done;
+      return rows.flat();
+    },
     transferOriginal: (s,conv,lid) => db.getAllFromIndex(s,"transfer_lid",[conv,lid]),
     transferTopic: (s,conv,topic) => db.getAllFromIndex(s,"transfer_topic",[conv,topic]),
     transferMeta: (s,scope) => db.getAllFromIndex(s,"transfer_meta",scope),
@@ -384,6 +404,7 @@ export function memoryStore() {
     outboxSub:async sub=>[...data.outbox.values()].filter(r=>r.sub===sub).map(r=>structuredClone(r)),
     demotionRows:async()=>[...data.outbox.values()].filter(r=>r.lane_demote==="sync").map(r=>structuredClone(r)),
     transferTopic:async(s,conv,topic)=>[...data[s].values()].filter(r=>r.transfer_topic?.[0]===conv&&r.transfer_topic?.[1]===topic).map(r=>structuredClone(r)),
+    replyRows:async ref=>[...data.inbox.values(),...data.outbox.values()].filter(r=>r.id===ref||r.lid===ref).map(r=>structuredClone(r)),
     transferOriginal:async(s,conv,lid)=>[...data[s].values()].filter(r=>r.transfer_lid?.[0]===conv&&r.transfer_lid?.[1]===lid).map(r=>structuredClone(r)),
     transferMeta:async(s,scope)=>[...data[s].values()].filter(r=>r.transfer_meta===scope).map(r=>structuredClone(r)),
     controlRows:async(s,conv,ref)=>[...data[s].values()].filter(r=>r.control_ref?.[0]===conv&&r.control_ref[1]===ref.id&&r.control_ref[2]===ref.fingerprint).map(r=>structuredClone(r)),
@@ -7418,12 +7439,12 @@ export class Engine {
   // multi-device audience keeps the LID, never the replier's own copy id.
   async logicalReply(conv, ref, required=true, what="Group", continuity=false) {
     if(!ref) return "";
-    const source=[...(await this.store.all("inbox")),...(await this.store.all("outbox"))];
-    const rows=source.filter(m=>!m.control&&!m.aside&&m.sub!=="excerpt"&&(m.id===ref||m.lid===ref));
+    if(typeof ref!=="string")throw Error("Invalid reply reference.");
+    const rows=(await this.store.replyRows(ref)).filter(m=>!m.control&&!m.aside&&m.sub!=="excerpt");
     const lids=new Set(rows.map(m=>m.lid));
     const allowed=new Set(what==="Conversation"&&continuity?(await this.continuityDMs(conv)).map(c=>c.id):[conv]);
     if(rows.some(m=>!allowed.has(m.conv))||lids.size>1) throw Error(what+" reply names an ambiguous parent or another conversation.");
-    if(!rows.length) {const selected=await this.excerptReplyParent(conv,ref,source);if(selected)return selected;if(!required&&wire.validID(ref))return ref;throw Error("That "+what.toLowerCase()+" parent is not kept here.");}
+    if(!rows.length) {const selected=await this.excerptReplyParent(conv,ref);if(selected)return selected;if(!required&&wire.validID(ref))return ref;throw Error("That "+what.toLowerCase()+" parent is not kept here.");}
     return rows[0].lid || rows[0].id;
   }
 
@@ -12866,9 +12887,10 @@ export class Engine {
   }
   // A selected excerpt is displayed under its original LID. Only an already
   // admitted carrier with an exact signed grant may supply that reply alias.
-  async excerptReplyParent(conv,ref,rows) {
+  async excerptReplyParent(conv,ref) {
+    const rows=await Promise.all(["inbox","outbox"].map(s=>this.store.byConv(s,conv)));
     let parent=null,author="";
-    for(const r of rows) {
+    for(const r of rows.flat()) {
       if(r.to||r.conv!==conv||r.sub!=="excerpt")continue;
       const item=wire.parseHistory(r.body);
       if(r.id!==ref&&item.lid!==ref)continue;

@@ -325,9 +325,13 @@ function showEndedLink(engine, link, mounted) {
 async function run(link, lock) {
   let store;
   try {
-    store = await openIDB("agentnet", lock);
+    store = await openIDB("agentnet", lock, () => show("AgentNet", "Preparing saved chats for this update…"));
     await probeStore(store);
   } catch (e) {
+    if (e.upgradeBlocked) {
+      show("AgentNet", "Another tab is keeping your saved chats open. Close the other AgentNet tab, then reload this page to finish the update.");
+      return;
+    }
     show("AgentNet", "This browser cannot save chats for this site, so AgentNet cannot run here. Private windows and blocked site data can do this: open the link in a regular window.",
       el("p", { class: "hint" }, "(" + e.message + ")"));
     return;

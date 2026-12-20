@@ -226,11 +226,13 @@ async function checkLargeCatalog(){
   req.onsuccess=()=>resolve(req.result);
  });
  // While an old tab is open the new tab gets a clear refusal. Its retry must keep the rows.
+ let lateUpgrade=false;
  try{
-  const blocked=await openIDB(name).then(db=>{db.close();return '';},err=>err.message);
-  check(blocked==='storage is blocked by another tab','an open old tab reports the blocked upgrade');
+  const blocked=await openIDB(name,undefined,()=>{lateUpgrade=true;}).then(db=>{db.close();return null;},err=>err);
+  check(blocked?.upgradeBlocked&&blocked.message==='storage is blocked by another tab','an open old tab reports the blocked upgrade');
  }finally{old.close();}
  const store=await openIDB(name),catalog=new Engine({store});
+ check(!lateUpgrade,'a late unblocked upgrade leaves the original refusal visible');
  const second=await openIDB(name);
  try{
   let scans=0,attempts=0;

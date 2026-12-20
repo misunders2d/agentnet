@@ -1,5 +1,29 @@
 # Next-release interaction coverage and responsiveness
 
+## Reply and quote lookup on browser devices, December 20, 2026
+
+The local reply flow from Telegram Web A `f67a408` and AgentNet's native
+`humanReplyParent` use the retained parent. IndexedDB v16 adds a logical
+ID index to each message store. One transaction checks both physical keys
+and both logical indexes. A hit in another chat still counts when checking
+ambiguity. Missing parents check only the current chat for granted excerpts.
+Identity continuity, exact grants and deleted context keep their own checks.
+
+In headless Chromium with 50,000 synthetic 1 KiB messages and 102 rows
+in the target chat, median physical and logical lookups fell from 2,107
+and 2,135 ms to 0.2 and 0.3 ms. A miss took 4.1 ms instead of 1,972 ms.
+There were five timed samples before and 25 after. A miss can still read
+a whole large chat. The v15 to v16 upgrade took 2.59 s once. A strict
+100-row update took 5.5 ms before and 6.1 ms after in this run.
+
+A separate phone-width Chromium run seeded 5,000 saved messages with
+v0.11.33 (v13). With the relay held, the update notice appeared at 160 ms
+and the first usable chat row at 810 ms from page load. An old tab holding
+the database produced instructions at 147 ms. After closing that tab,
+the newest saved message reopened offline. `TestBrowserConvIndexRealIndexedDB`
+and `TestBrowserEarlierHistoryRetryFeedbackRealIndexedDB` cover old rows,
+collisions, scoped fallback and blocked upgrades. Physical Safari is unverified.
+
 ## Group membership during browser catch-up, December 20, 2026
 
 MEL-942 keeps the bounded delivery flow from TDLib `03220f6b`. Within
