@@ -13,6 +13,14 @@ view.messages.push({
 }, stored);
 overview.role = 'admin';
 const recoveryText = 'Fixture preserved draft after restart';
+// Android keeps an uncertain send in its device journal. Its retry lives in
+// Saved messages, never on an inline row that could duplicate a native write.
+const journalRetry = host.platform === 'android';
+if (journalRetry) host.android = {
+  visible: () => true, onVisibility: () => () => {},
+  notificationStatus: async () => ({granted: true, app_granted: true}),
+  connection: async () => ({enabled: true}),
+};
 localStorage.setItem('agentnet.messenger.drafts.' + host.workspace.id + '.replaced.v1.' + view.id + '.fixture',
   JSON.stringify({version: 1, conversation: view.id, draft: {text: recoveryText}, revision: 'fixture'}));
 const deliveryAPI = host.api;
@@ -67,12 +75,15 @@ await until(queued, 'exact stored original shows queued');
 await openDetails('deliverychoices.queued-details', queued());
 
 const local = value => rowFor(value)?.querySelector('[data-local-send]');
+const recovery = () => sheet('Saved messages');
+const savedPair = () => control(/^Saved messages \(2\) · Review$/);
 const stage = async value => {
   await fill('deliverychoices.type-' + value.split(' ').at(-1), text(), value);
   await tap('deliverychoices.send-' + value.split(' ').at(-1), control('Send'),
     brief(() => onScreen(local(value)) && local(value).dataset.localSend === 'waiting' && text().value === ''),
     'exact original appears pending and leaves the composer before submission returns',
-    () => onScreen(local(value)) && local(value).dataset.localSend === 'stopped' &&
+    () => (journalRetry ? !local(value) && onScreen(savedPair()) && visibleText('Send not confirmed. Saved on this phone') :
+      onScreen(local(value)) && local(value).dataset.localSend === 'stopped') &&
       sendWrites().at(-1)?.ok === false && sendWrites().at(-1).request.body === value);
 };
 const original = 'Fixture local original';
@@ -82,28 +93,42 @@ await tap('deliverychoices.local-diagnostic', diagnostic()?.querySelector('summa
     diagnostic().textContent.includes('Fixture queue diagnostic'),
   'technical error expands under the exact retained text');
 await stage(original);
-await tap('deliverychoices.local-retry', local(original)?.querySelector('[data-send-retry]'),
-  brief(() => local(original)?.dataset.localSend === 'waiting' &&
-    sendWrites().length === 2 && sendWrites()[1].ok === undefined),
-  'retry shows the same message pending before storage confirms',
-  () => !local(original) && sendWrites()[1]?.ok === true &&
-    rowFor(original)?.textContent.includes('Delivered') &&
-    localAttempts[0].id === localAttempts[1].id && localAttempts[1].body === original);
-const discarded = 'Fixture local discarded';
-await stage(discarded);
-await tap('deliverychoices.local-discard', local(discarded)?.querySelector('[data-send-discard]'),
-  () => !rowFor(discarded), 'discard removes the exact failed original immediately',
-  () => !rowFor(discarded) && text().value === '' && sendWrites().length === 3 &&
-    !view.messages.some(m => m.body === discarded));
-
-const recovery = () => sheet('Saved messages');
+if (journalRetry) {
+  const entry = () => [...(recovery()?.querySelectorAll('section') || [])].find(el => el.textContent.includes(original));
+  await tap('deliverychoices.review-uncertain', savedPair(),
+    () => onScreen(entry()) && entry().textContent.includes('Send not yet confirmed'),
+    'Saved messages shows the original separately from the older draft');
+  await tap('deliverychoices.retry-uncertain', control('Retry saved send', entry()),
+    brief(() => control('Retrying…', entry())?.disabled && !sendWrites()[1]?.ok),
+    'the same saved send is checking for native admission',
+    () => !entry() && sendWrites().length === 2 && sendWrites()[1].ok &&
+      localAttempts[0].id === localAttempts[1].id && localAttempts[1].body === original &&
+      view.messages.filter(m => m.lid === localAttempts[0].id && m.body === original).length === 1 &&
+      visibleText(recoveryText));
+  await closeSheet('deliverychoices.close-uncertain', 'Saved messages');
+} else {
+  await tap('deliverychoices.local-retry', local(original)?.querySelector('[data-send-retry]'),
+    brief(() => local(original)?.dataset.localSend === 'waiting' &&
+      sendWrites().length === 2 && sendWrites()[1].ok === undefined),
+    'retry shows the same message pending before storage confirms',
+    () => !local(original) && sendWrites()[1]?.ok === true &&
+      rowFor(original)?.textContent.includes('Delivered') &&
+      localAttempts[0].id === localAttempts[1].id && localAttempts[1].body === original);
+  const discarded = 'Fixture local discarded';
+  await stage(discarded);
+  await tap('deliverychoices.local-discard', local(discarded)?.querySelector('[data-send-discard]'),
+    () => !rowFor(discarded), 'discard removes the exact failed original immediately',
+    () => !rowFor(discarded) && text().value === '' && sendWrites().length === 3 &&
+      !view.messages.some(m => m.body === discarded));
+}
+const attempts = journalRetry ? 2 : 3;
 await tap('deliverychoices.review-saved', control(/^Saved messages \(1\) · Review$/),
   () => onScreen(recovery()) && visibleText(recoveryText),
   'review shows exact preserved text');
 await tap('deliverychoices.restore-draft', control('Put back in draft', recovery()),
   () => onScreen(text()) && text().value === recoveryText,
   'restores preserved text as an editable draft',
-  () => !recovery() && text().value === recoveryText && sendWrites().length === 3 &&
+  () => !recovery() && text().value === recoveryText && sendWrites().length === attempts &&
     !view.messages.some(m => m.body === recoveryText));
 await retire();
 
@@ -117,10 +142,10 @@ const storagePage = () => !scope().querySelector('[data-card]:not([inert])') &&
 await tap('deliverychoices.open-storage', control('Open Storage', error()),
   storagePage, 'Storage opens from the exact failed message',
   () => storagePage() && retryWrites().length === 2 &&
-    sendWrites().length === 3);
+    sendWrites().length === attempts);
 await until(() => !scope().querySelector('[data-card]'), 'previous phone card retires');
 const draftBack = () => onScreen(text()) && text().value === recoveryText;
 await tap('deliverychoices.return-with-draft', control(/^Chats\b/),
   draftBack, 'Chats returns to the same conversation and restored text',
   () => draftBack() && onScreen(error()) && retryWrites().length === 2 &&
-    sendWrites().length === 3 && !view.messages.some(m => m.body === recoveryText));
+    sendWrites().length === attempts && !view.messages.some(m => m.body === recoveryText));

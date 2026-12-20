@@ -16,7 +16,9 @@ export function useTeams(enabled = true) {
   const [view, setView] = useState<T.TeamsView | null>(null);
   const [error, setError] = useState("");
   const seq = useRef(0);
-  const reload = async () => {
+  const [checking, setChecking] = useState(false);
+  const reload = async (manual = false) => {
+    if (manual) setChecking(true);
     const n = ++seq.current;
     try { const v = await store.api.teams(); if (n === seq.current && store.isActive()) { setView(v); setError(""); store.confirmTeamCreation(v); store.confirmTeamChanges(v); } }
     catch (e) {
@@ -24,6 +26,9 @@ export function useTeams(enabled = true) {
       const detail = errorText(e), unsupported = /not found|404/i.test(detail);
       setError(unsupported ? "" : detail);
       setView((v) => ({ ...v, tags: v?.tags || false, legacy_add: v?.legacy_add || false, status: unsupported ? "unsupported" : "unavailable", current: false, reason: detail, teams: v?.teams || [], at: v?.at || "", truncated: v?.truncated || false }));
+    } finally {
+      // A newer sync read can supersede a manual check. Only its result settles the list.
+      if (n === seq.current) setChecking(false);
     }
   };
   useEffect(() => {
@@ -32,7 +37,7 @@ export function useTeams(enabled = true) {
     const stop = store.host.listen((e) => { if (e.type === "change") void reload(); });
     return () => { ++seq.current; stop(); };
   }, [store, enabled]);
-  return { view, error, reload };
+  return { view, error, reload, checking };
 }
 
 const personLabel = (o: T.Overview | null, id: string) => o?.person?.person === id ? (o.person.label + " (you)")
@@ -49,7 +54,8 @@ export function TeamsSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingEle
   const store = useApp();
   const o = useStore(store, (s) => s.overview);
   const permissions = useLoad(() => store.api.workspace(), [o?.seq]);
-  const { view, error, reload } = useTeams();
+  const { view, error, reload, checking } = useTeams();
+  const check = () => reload(true);
   const [query, setQuery] = useState("");
   const [name, setName] = useState("");
   const [chosen, setChosen] = useState<string | null>(null);
@@ -116,12 +122,12 @@ export function TeamsSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingEle
     <div className="space-y-3">
       <TeamStatus view={view} />
       {error && <p role="alert" className="text-danger">{error}</p>}
-      {Object.entries(changes || {}).filter(([id]) => id !== team?.id).map(([id, p]) => <TeamChangeCard key={id} pending={p} reveal={!team} check={reload} retry={() => act(p.change)} />)}
+      {Object.entries(changes || {}).filter(([id]) => id !== team?.id).map(([id, p]) => <TeamChangeCard key={id} pending={p} reveal={!team} checking={checking} check={check} retry={() => act(p.change)} />)}
       {creation && <section aria-label="Pending people list"><Card className="p-3">
         <p className="break-words font-bold">{creation.change.name}</p>
         <p role={creation.error ? "alert" : "status"} className="mt-1 text-sm text-muted">{creation.error ? "Could not confirm this list. " + creation.error : creation.saved ? "List saved; checking the current list…" : "Creating this list…"}</p>
         {creation.error && <Hint>Check the current lists before retrying; the first attempt may have saved.</Hint>}
-        {(creation.saved || creation.error) && <Button size="sm" variant="ghost" onClick={() => void reload()}>Check people lists</Button>}
+        {(creation.saved || creation.error) && <Button size="sm" variant="ghost" disabled={checking} onClick={check}>{checking ? "Checking lists…" : "Check people lists"}</Button>}
         {creation.error && <Button size="sm" variant="ghost" onClick={() => void act(creation.change)}>Try creating list again</Button>}
       </Card></section>}
       {o?.person && view && view.status !== "unsupported" && <form onSubmit={create} className="space-y-2">
@@ -138,12 +144,12 @@ export function TeamsSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingEle
         </button>
       </Card>)}
       {view && !view.teams?.length && view.status !== "unsupported" && <Hint>No people lists yet.</Hint>}
-      <Button variant="outline" onClick={() => void reload()}>Read lists again</Button>
+      <Button variant="outline" disabled={checking} onClick={check}>{checking ? "Checking lists…" : "Read lists again"}</Button>
     </div>
     <Sheet open={!!team} onOpenChange={(v) => { if (!v) choose(null); }} title={team?.name || "People list"}>
       {team && <div className="space-y-3">
         <TeamStatus view={view} />
-        {pending && <TeamChangeCard pending={pending} check={reload} retry={() => act(pending.change)} />}
+        {pending && <TeamChangeCard pending={pending} checking={checking} check={check} retry={() => act(pending.change)} />}
         {team.conflict && <Hint>Frozen: nothing changes until the conflicting signed record is resolved on the server.</Hint>}
         <TeamTargets team={team} legacyAdd={!!view?.legacy_add} busy={busy} pending={pending} act={act} />
         <ul aria-label="Members" className="space-y-3">
@@ -181,7 +187,7 @@ export function TeamsSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingEle
 }
 
 type PendingTeamChange = NonNullable<State["teamChanges"]>[string];
-function TeamChangeCard({ pending: p, reveal = true, check, retry }: { pending: PendingTeamChange; reveal?: boolean; check: () => Promise<void>; retry: () => Promise<void> }) {
+function TeamChangeCard({ pending: p, reveal = true, checking, check, retry }: { pending: PendingTeamChange; reveal?: boolean; checking: boolean; check: () => Promise<void>; retry: () => Promise<void> }) {
   const store = useApp(), o = useStore(store, s => s.overview), c = p.change;
   const region = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -198,7 +204,7 @@ function TeamChangeCard({ pending: p, reveal = true, check, retry }: { pending: 
     <p className="font-bold">{action[c.op] || "Change list"} · {p.original.name}</p>
     <p role={p.error ? "alert" : "status"} className="mt-1 text-sm text-muted">{p.error ? "Could not confirm this list change. " + p.error : p.saved ? "List change saved; checking current state…" : "Saving list change…"}</p>
     <Hint>List membership and permissions change after verification.</Hint>
-    {(p.saved || p.error) && <Button variant="ghost" size="sm" onClick={() => void check()}>Check list change</Button>}
+    {(p.saved || p.error) && <Button variant="ghost" size="sm" disabled={checking} onClick={check}>{checking ? "Checking lists…" : "Check list change"}</Button>}
     {p.error && <Button variant="ghost" size="sm" onClick={() => void retry()}>Retry list change</Button>}
   </Card></section>;
 }

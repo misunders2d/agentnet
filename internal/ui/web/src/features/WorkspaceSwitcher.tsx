@@ -157,8 +157,10 @@ function WorkspaceControl({ variant }: { variant: "coin" | "pill" }) {
             {letters}
           </Popover.Trigger>
           <Popover.Portal container={portal}>
-            <Popover.Positioner side="right" align="start" sideOffset={14} collisionPadding={12} className="z-40">
-              <Popover.Popup className="w-[340px] origin-[var(--transform-origin)] rounded-3xl bg-canvas p-3 text-ink outline-none stroke shadow-pop transition-[opacity,scale] duration-200 ease-out-soft data-[ending-style]:scale-95 data-[ending-style]:opacity-0 motion-reduce:duration-100 motion-reduce:data-[ending-style]:scale-100 motion-reduce:data-[starting-style]:scale-100">
+            {/* This trigger stays at the top of the desktop rail. Late membership
+                rows scroll inside the popup, without repositioning its anchor. */}
+            <Popover.Positioner disableAnchorTracking side="right" align="start" sideOffset={14} collisionPadding={12} className="z-40">
+              <Popover.Popup className="w-[340px] max-h-[var(--available-height,calc(100dvh_-_24px))] overflow-y-auto overscroll-contain origin-[var(--transform-origin)] rounded-3xl bg-canvas p-3 text-ink outline-none stroke shadow-pop transition-[opacity,scale] duration-200 ease-out-soft data-[ending-style]:scale-95 data-[ending-style]:opacity-0 motion-reduce:duration-100 motion-reduce:data-[ending-style]:scale-100 motion-reduce:data-[starting-style]:scale-100">
                 <Popover.Title className="px-2 pt-1 pb-2 font-display text-[22px] font-extrabold leading-tight">Workspaces</Popover.Title>
                 {menuBody}
               </Popover.Popup>

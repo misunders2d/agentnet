@@ -94,7 +94,7 @@ export async function mount(root: HTMLElement, host: Host): Promise<void> {
       (el.isContentEditable || el.matches('input, textarea, select, [role="textbox"]')))) return;
     const focused = path[0] instanceof Element ? path[0].closest('[data-status-popup]') : null;
     const dismiss = focused?.querySelector<HTMLButtonElement>('button[data-status-dismiss]') ??
-      [...app.querySelectorAll<HTMLButtonElement>('button[data-status-dismiss]')].at(-1);
+      app.querySelector<HTMLButtonElement>('button[data-status-dismiss]');
     if (dismiss) { event.preventDefault(); dismiss.click(); }
   };
   window.addEventListener("keydown", dismissOnEscape);

@@ -8,8 +8,10 @@ view.topics=[{id:linkTopic,conv:view.id,title:'Listing images',renamed:true,stat
 view.messages.push({...view.messages[0],id:'d'.repeat(32),lid:'d'.repeat(32),topic:linkTopic,body:'Listing images message'});
 const resources=view.resources={links:[drive],topics:{[linkTopic]:[repo,only]},topic_meta:{[linkTopic]:{rev:2,writer:linkWriter}},rev:3,writer:linkWriter};
 const linkBaseAPI=host.api;
-let refuseLinkSave=false;
+let refuseLinkSave=false,holdLinkRead=false,linkReadStarted=false,releaseLinkRead;
+const linkGate=new Promise(resolve=>{releaseLinkRead=resolve;});
 host.api=async(path,body)=>{
+ if(holdLinkRead&&path.startsWith('/api/dm?')){linkReadStarted=true;await linkGate;}
  if(path!=='/api/dm/resources')return linkBaseAPI(path,body);
  assert(body.conv===view.id&&(!body.topic||body.topic===linkTopic),'exact link destination');
  if(!writeDelay)await pause(65);
@@ -62,10 +64,13 @@ await fill(id('url'),urls()[1],spec.url,()=>urls()[1]?.value===spec.url&&names()
 refuseLinkSave=true;
 await btn('topic-refused','Save topic links',pending(spec),'replacement visible while the topic save is pending',
  ()=>result(1,false,linkTopic,2,topicDraft)&&inSection(only,'This topic’s links')&&!anchor(spec)&&alertHas('Synthetic link save refusal'));
+holdLinkRead=true;
 await btn('retry','Retry',pending(spec),'same replacement returns while retry is pending',
  ()=>result(2,true,linkTopic,2,topicDraft)&&inSection(spec,'This topic’s links')&&!anchor(only)&&!key('Retry')&&same(resources.topics[linkTopic],topicDraft));
 
+await until(()=>linkReadStarted,'confirmed save refresh started');
 await edit('group-edit',()=>radio(0)?.checked&&names()[1]?.value===spec.name);
+holdLinkRead=false;releaseLinkRead();
 await tap(id('group-scope'),radio(1),()=>radio(1)?.checked&&names()[0]?.value===drive.name,'group draft selects the group revision');
 const calendar=resourceLink('Calendar','calendar');
 await fill(id('group-name'),names()[0],calendar.name);

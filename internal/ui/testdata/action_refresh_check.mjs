@@ -113,14 +113,14 @@ for(const target of ['current-thread','same-peer-other-thread']){
  const selected={kind:'dm',id:conv},states=[],g={key:'guest',kind:'guest',pid:'g',name:'Ann'},agent={key:'agent',kind:'agent',pid:'p',name:'Pi'};
  let calls=0,snacks=0;
  const store={get:()=>({open:selected,pending:null}),isActive:()=>true,api:{endGuest:async()=>{calls++;return {}; },dismissAgent:async()=>{calls++;return {}; }},run:fn=>fn(),refreshOpen:async()=>{throw Error('room refresh failed');}};
- const useRoomAction=Function('useApp','useState','useRef','callName','cap',hook+';return useRoomAction;')(()=>store,()=>['',s=>states.push(s)],v=>({current:v}),n=>n,n=>n);
+ const useRoomAction=Function('useApp','useState','useRef','callName','cap',hook+';return useRoomAction;')(()=>store,init=>[typeof init==='function'?init():init,s=>states.push(s)],v=>({current:v}),n=>n,n=>n);
  const action=useRoomAction(conv,()=>snacks++);
  await assert.rejects(action.act(g,'dismiss'),/room refresh failed/);
- assert.equal(states.at(-1),'','room refresh failure clears visible busy state');assert.equal(snacks,0);
- store.refreshOpen=async()=>false;await action.act(g,'dismiss');assert.equal(states.at(-1),'');assert.equal(snacks,0,'failed API refresh result never offers Undo');
+ assert.equal(states.at(-1).size,0,'room refresh failure clears visible busy state');assert.equal(snacks,0);
+ store.refreshOpen=async()=>false;await action.act(g,'dismiss');assert.equal(states.at(-1).size,0);assert.equal(snacks,0,'failed API refresh result never offers Undo');
  const dm=gate();store.refreshOpen=()=>dm.promise;
  const retry=action.act(g,'dismiss');await pause(0);await action.act(g,'dismiss');assert.equal(calls,3,'pending guard survives selected refresh and rejects duplicate');
- dm.release(true);await retry;assert.equal(states.at(-1),'');assert.equal(snacks,1,'retry succeeds after failure cleared guard');
+ dm.release(true);await retry;assert.equal(states.at(-1).size,0);assert.equal(snacks,1,'retry succeeds after failure cleared guard');
  // An agent's dismissal never takes the room's lock: its card waits on its
  // own store entry (agent_dismissal_rendered.cjs), so a held room reload
  // neither blocks the next dismissal nor shows the room busy.
@@ -129,7 +129,20 @@ for(const target of ['current-thread','same-peer-other-thread']){
  const held=gate();store.refreshOpen=()=>held.promise;
  const first=action.act(agent,'dismiss');await pause(0);const second=action.act(g,'dismiss');await pause(0);
  assert.equal(calls,6,'the room stays usable while an agent dismissal waits for its reload');assert.equal(states.length,marks+1,'only the guest action shows the room busy');
- held.release(true);await first;await second;assert.equal(snacks,3);assert.equal(states.at(-1),'');
+ held.release(true);await first;await second;assert.equal(snacks,3);assert.equal(states.at(-1).size,0);
+ // A row may already have left the room while its final read is in flight.
+ // The next participant must still accept a decision immediately.
+ const gateA=gate(),gateB=gate();let refresh=0;
+ store.refreshOpen=()=>++refresh===1?gateA.promise:gateB.promise;
+ const before=calls,other={...g,key:'second',pid:'b'};
+ const a=action.act(g,'cancel');await pause(0);
+ const b=action.act(other,'cancel');await pause(0);
+ assert.equal(calls,before+2,'a pending room refresh cannot swallow another row’s action');
+ assert.deepEqual([...states.at(-1)],[[g.key,'cancel'],[other.key,'cancel']]);
+ gateB.release(true);await b;
+ assert.deepEqual([...states.at(-1)],[[g.key,'cancel']],'only the second control settled');
+ await action.act(g,'cancel');assert.equal(calls,before+2,'the first participant retains its duplicate guard');
+ gateA.release(true);await a;
  console.log('RoomPanel failure cleanup and duplicate guard PASS');
 }
 

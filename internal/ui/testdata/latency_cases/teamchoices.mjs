@@ -6,9 +6,11 @@ primary.agents=[targetAgent,otherAgent];
 const legacy={...clone(primary),id:'7'.repeat(32),version:1,name:'Legacy fixture list',members:[peer.person],agents:[],managers:[peer.person],member:false,manager:false};
 teams.teams.push(legacy);
 const baseTeamAPI=host.api;
+let checkLists=false;
 let selectionMode='refuse', rejectJoin=true, rejectCreate=true, releaseSelection;
 const createdName='Fixture recreated list';
 host.api=async(path,body)=>{
+ if(path==='/api/teams'&&checkLists)await pause(writeDelay||90);
  if(path==='/api/teams/snapshot'){
   assert(body.teams.length===1&&body.teams[0]===primary.id,'snapshot names the exact list');
   const mode=selectionMode;
@@ -47,6 +49,18 @@ await settings('People lists','People & agent lists');
 const requests=path=>reports.apiCalls.filter(c=>c.path===path);
 const snapshots=()=>requests('/api/teams/snapshot');
 const changes=()=>requests('/api/team');
+const check=async(id,label,region=scope)=>{
+ const reads=requests('/api/teams').length,before=changes().length;
+ checkLists=true;
+ try{
+  await tap('teamchoices.'+id,control(label,region()),
+   brief(()=>control('Checking lists…',region())?.disabled===true&&!requests('/api/teams').at(-1)?.result),
+   'read-only list check starts on the pressed control',
+   ()=>control(label,region())?.disabled===false&&requests('/api/teams').length===reads+1&&
+    requests('/api/teams').at(-1).ok&&changes().length===before);
+ }finally{checkLists=false;}
+};
+await check('read-again','Read lists again');
 const chooseList=async(id,name)=>tap(id,control(new RegExp('^'+name)),()=>!!sheet(name),'exact list opens');
 await chooseList('teamchoices.open','Fixture list');
 const group=()=>sheet('New group'), chips=()=>group()?.querySelector('[aria-label="Selected people"]');
@@ -85,6 +99,7 @@ const membership=(op,ok,count)=>changes().length===count&&changes().at(-1)?.requ
 const joining=brief(()=>!!control('Joining…',detail())&&card()?.textContent.includes('Saving list change'));
 await tap('teamchoices.join-refused',control('Join list',detail()),joining,'exact list shows joining',()=>membership('join',false,1)&&card()?.textContent.includes('Synthetic membership refused')&&!legacy.member&&legacy.members.join()===peer.person);
 await retire();
+await check('check-membership','Check list change',card);
 await tap('teamchoices.join-retry',control('Retry list change',card()),joining,'retry shows joining',()=>membership('join',true,2)&&!card()&&legacy.members.join()===[peer.person,me.person].join()&&!!control('Leave list',detail()));
 await tap('teamchoices.leave',control('Leave list',detail()),brief(()=>!detail()&&!!card()?.textContent.includes('Leave list')),'detail closes and exact leave is pending',()=>membership('leave',true,3)&&!card()&&legacy.members.join()===peer.person&&!!control(/^Legacy fixture list/));
 await retire();
@@ -108,5 +123,6 @@ const creating=brief(()=>creation()?.querySelector('[role="status"]')?.textConte
 await fill('teamchoices.create-draft',createField(),createdName,()=>control('Create list')?.disabled===false,'exact name enables list creation');
 await tap('teamchoices.create-refused',control('Create list'),creating,'exact draft shows pending creation',
  ()=>changes().length===5&&changes()[4].ok===false&&creation()?.querySelector('[role="alert"]')?.textContent.includes('Synthetic list creation refused')&&!teams.teams.some(t=>t.name===createdName));
+await check('check-creation','Check people lists',creation);
 await tap('teamchoices.create-retry',control('Try creating list again',creation()),creating,'same name shows pending creation again',
  ()=>changes().length===6&&changes()[5].ok===true&&teams.teams.filter(t=>t.name===createdName).length===1&&!!sheet(createdName)&&!creation());

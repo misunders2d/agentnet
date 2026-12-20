@@ -62,7 +62,16 @@ wcRefusals.reconnect=1;await tap('workspacechoices.reconnect-refused',rb('Fixtur
  ()=>{const a=alertOf('Couldn’t reconnect: Synthetic relay unreachable; saved identity retained');return !!a&&a.closest('li')?.textContent.includes('Fixture closed')&&rb('Fixture closed')?.disabled===false&&!ws.has('wc-closed')&&calls('workspace.reconnect').map(c=>c.request.id+':'+c.ok).join()==='wc-closed:false';});
 d=menu();await tap('workspacechoices.reconnect',rb('Fixture closed'),reconnecting,'reconnect retry pending at input',
  ()=>!d.isConnected&&ws.has('wc-closed')&&ws.active()===here&&!reports.workspaceSelects.includes('wc-closed')&&visibleText('Reconnected Fixture closed. Its chats and keys are back.')&&calls('workspace.reconnect').map(c=>c.request.id+':'+c.ok).join()==='wc-closed:false,wc-closed:true');
-await openMenu('workspacechoices.join-menu');
+// The disconnected list arrives after the popup opens. The last action must
+// remain reachable without shifting the app or moving the top-left trigger.
+const tallMenu=innerWidth>=1024;
+if(tallMenu)for(let i=0;i<16;i++)gone.push({id:'saved-'+i,name:'Saved '+i,state:'disconnected',endpoint:'https://saved.fixture.invalid',address:'fixture/saved-'+i});
+await openMenu('workspacechoices.join-menu','Fixture',tallMenu?()=>!!rb('Saved 15'):undefined);
+if(tallMenu){
+ const popup=menu(),box=popup.getBoundingClientRect();
+ assert(box.top>=0&&box.bottom<=innerHeight&&popup.scrollHeight>popup.clientHeight,
+   'long workspace switcher scrolls inside the viewport');
+}
 await tap('workspacechoices.join-open',control('Join a workspace…'),()=>!!sheet('Join a workspace'),'invitation form visible',()=>!!sheet('Join a workspace')&&!menu());
 const js=()=>sheet('Join a workspace'),joining=brief(()=>!!js()&&control('Joining…',js())?.disabled===true&&running('workspace.join'));
 await fill('workspacechoices.join-invite',js().querySelector('textarea'),'https://joined.fixture.invalid/#agentnet-invite-v1:fixture-token');

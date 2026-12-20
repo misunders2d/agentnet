@@ -89,6 +89,8 @@ const calendarOK=x=>x.assertion_kind==='named-calendar'&&x.status==='executed-pa
 const PRIMITIVE_BINDINGS={
  'agentnet:internal/ui/web/src/features/WorkspaceSwitcher.tsx#refresh/Popover.Trigger/#1':['Popover.Trigger','open'],
  'agentnet:internal/ui/web/src/ui/ImageViewer.tsx#step/Dialog.Close/#1':['Dialog.Close','close'],
+ 'agentnet:internal/ui/web/src/features/Message.files.html.tsx#step/Menu.Trigger/#1':['Menu.Trigger','open'],
+ 'agentnet:internal/ui/web/src/features/Message.files.html.tsx#step/Dialog.Close/#1':['Dialog.Close','close'],
  'agentnet:internal/ui/web/src/features/Conversation.header.tsx#copyLink/Menu.Trigger/#1':['Menu.Trigger','open'],
  'agentnet:internal/ui/web/src/features/Conversation.topics.tsx#leaveNew/Menu.Trigger/#1':['Menu.Trigger','open'],
  'agentnet:internal/ui/web/src/features/GroupAdmin.tsx#MemberMenu/Menu.Trigger/#1':['Menu.Trigger','open'],

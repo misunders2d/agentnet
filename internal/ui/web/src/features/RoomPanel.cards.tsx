@@ -37,8 +37,8 @@ function GuestAvatar({ g, size, mood, past }: { g: Guest; size: 32 | 40; mood?: 
 // The agent's own dismissal, while it runs; other cards stay usable.
 const useDismissing = (g: Guest) => useStore(useApp(), s => g.kind === "agent" && !!s.agentDismissals?.[g.pid]);
 
-/** busyWith: what of g the room is doing now (useRoomAction's "accept <key>"), or "". */
-export const busyWith = (busy: string, g: Guest) => { const i = busy.indexOf(" "); return i > 0 && busy.slice(i + 1) === g.key ? busy.slice(0, i) : ""; };
+/** The action in flight for this participant, if any. */
+export const busyWith = (busy: ReadonlyMap<string, string>, g: Guest) => busy.get(g.key) || "";
 
 /** PendingCard: an invitation that waits for its host (or for the invited person). */
 export function PendingCard({ g, t, busy, onAct }: { g: Guest; t: T.DMThread; busy: string; onAct: Act }) {

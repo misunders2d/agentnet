@@ -158,8 +158,8 @@ function GroupInviteCard({ invite: i }: { invite: GroupInvite }) {
 function useRoomAction(conv: string, onDismissed?: (s: Snack) => void, sheet?: { current: HTMLDivElement | null }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const store = useApp();
-  const [busy, setBusy] = useState("");
-  const pending = useRef(false);
+  const [busy, setBusy] = useState(() => new Map<string, string>());
+  const pending = useRef(busy);
   // act runs one decision or dismissal; the change stream then redraws the room.
   const act: Act = async (g, what) => {
     const selected = store.get().open;
@@ -185,10 +185,12 @@ function useRoomAction(conv: string, onDismissed?: (s: Snack) => void, sheet?: {
       if (what === "dismiss" && current()) onDismissed?.({ name: g.name, kind: g.kind, who: g.who, pid: g.pid, id: Date.now() });
       return;
     }
-    if (pending.current) return;
-    pending.current = true;
+    // Keep the duplicate guard through this participant's refresh. A different
+    // invitation may become actionable before the first read finishes.
+    if (pending.current.has(g.key)) return;
+    pending.current = new Map(pending.current).set(g.key, what);
+    setBusy(pending.current);
     const current = () => store.isActive() && store.get().open === selected && !store.get().pending;
-    setBusy(what + " " + g.key);
     const api = store.api;
     const name = callName(g.name);
     // Your own agent on another of your devices: the decision is sent there (MEL-864).
@@ -209,8 +211,9 @@ function useRoomAction(conv: string, onDismissed?: (s: Snack) => void, sheet?: {
       if (ok !== undefined && current() && !await store.refreshOpen()) return;
       if (ok && current() && what === "dismiss") onDismissed?.({ name: g.name, kind: g.kind, who: g.who, pid: g.kind === "agent" ? g.pid : undefined, id: Date.now() });
     } finally {
-      pending.current = false;
-      setBusy("");
+      pending.current = new Map(pending.current);
+      pending.current.delete(g.key);
+      setBusy(pending.current);
     }
   };
 

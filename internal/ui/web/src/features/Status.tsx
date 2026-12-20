@@ -109,17 +109,8 @@ export function Toasts() {
   const notice = "flex max-w-md items-center gap-2 rounded-2xl stroke pl-4 pr-1 py-1 text-sm font-semibold shadow-pop";
   return (
     <div aria-live="polite" className="pointer-events-none absolute inset-x-0 top-[min(9rem,20%)] z-[60] flex max-h-[30%] flex-col items-center gap-2 overflow-y-auto px-4 pb-2">
-      {working && <div role="status" data-working data-status-popup className={notice + " pop-in bg-surface text-ink"}>
-        <span>Working on it…</span>
-        <IconButton label="Dismiss working status" data-status-dismiss className="pointer-events-auto shrink-0" onClick={() => store.dismissWorking()}><IconX size={18} aria-hidden="true" /></IconButton>
-      </div>}
-      {landing && (
-        <div role="status" data-status-popup aria-busy={landing.busy} className={notice + " w-full flex-wrap bg-surface text-ink"}>
-          <span className="min-w-0 flex-1 basis-48 wrap-anywhere">{landing.error || "Opening the notified message…"}</span>
-          {!landing.busy && <Button size="sm" variant="outline" className="pointer-events-auto" onClick={() => void store.retryMessageLanding()}>Try again</Button>}
-          <Button size="sm" variant="outline" data-status-dismiss className="pointer-events-auto" onClick={() => store.dismissMessageLanding()}>Dismiss</Button>
-        </div>
-      )}
+      {/* The newest result must fit on short screens even during a burst of errors.
+          Escape uses this same order unless the reader focused a specific notice. */}
       {toasts.map((t) => (
         <div key={t.id} role={t.tone === "error" ? "alert" : "status"} data-status-popup
           className={notice + " pop-in " + (t.tone === "error" ? "bg-danger-bg text-danger" : t.tone === "ok" ? "bg-ok-bg text-ok-ink" : "bg-surface text-ink")}>
@@ -127,6 +118,17 @@ export function Toasts() {
           <IconButton label="Dismiss status" data-status-dismiss className="pointer-events-auto shrink-0" onClick={() => store.dismissToast(t.id)}><IconX size={18} aria-hidden="true" /></IconButton>
         </div>
       ))}
+      {landing && (
+        <div role="status" data-status-popup aria-busy={landing.busy} className={notice + " w-full flex-wrap bg-surface text-ink"}>
+          <span className="min-w-0 flex-1 basis-48 wrap-anywhere">{landing.error || "Opening the notified message…"}</span>
+          {!landing.busy && <Button size="sm" variant="outline" className="pointer-events-auto" onClick={() => void store.retryMessageLanding()}>Try again</Button>}
+          <Button size="sm" variant="outline" data-status-dismiss className="pointer-events-auto" onClick={() => store.dismissMessageLanding()}>Dismiss</Button>
+        </div>
+      )}
+      {working && <div role="status" data-working data-status-popup className={notice + " pop-in bg-surface text-ink"}>
+        <span>Working on it…</span>
+        <IconButton label="Dismiss working status" data-status-dismiss className="pointer-events-auto shrink-0" onClick={() => store.dismissWorking()}><IconX size={18} aria-hidden="true" /></IconButton>
+      </div>}
     </div>
   );
 }

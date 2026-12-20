@@ -13,11 +13,12 @@ type ScopeMeta = { rev: number; writer: string };
 // (Main and every topic, every legacy link), otherwise one exact topic id
 // (MEL-914). Scope and pinned topic are captured when editing starts so moving
 // topics never saves into another topic.
-type Draft = { base: ScopeMeta; baseLinks: T.ResourceLink[]; scope: string; topic: string; links: T.ResourceLink[] };
+type Draft = { base: ScopeMeta; baseLinks: T.ResourceLink[]; scope: string; topic: string; links: T.ResourceLink[]; editingSave?: number };
 
 type PendingSave = {
   links: T.ResourceLink[];
   base: ScopeMeta;
+  accepted?: ScopeMeta;
   status: "saving" | "saved" | "failed";
   error: string;
   gen: number;
@@ -76,20 +77,27 @@ export function ConversationLinks({ thread, topic }: { thread: T.DMThread; topic
   const inTopic = topicID.test(topic);
   const groupPending = pending[""];
   const topicPending = inTopic ? pending[topic] : undefined;
-  const visibleLinks = (scope: string) => {
+  // The write returns the exact saved scope before the next chat read. Edit
+  // the links on screen with that revision. A different push takes precedence.
+  const localSave = (scope: string) => {
     const p = pending[scope];
-    if (p && (p.status === "saving" || p.status === "saved")) return p.links;
-    return scopeLinks(resources, scope);
+    if (!p || p.status === "failed") return;
+    if (p.status === "saving") return p;
+    const cur = scopeMeta(resources, scope);
+    if (cur.rev === p.base.rev && cur.writer === p.base.writer) return p;
   };
+  const visibleLinks = (scope: string) => localSave(scope)?.links ?? scopeLinks(resources, scope);
+  const visibleMeta = (scope: string) => localSave(scope)?.accepted ?? scopeMeta(resources, scope);
   const groupLinks = visibleLinks("");
   const topicLinks = inTopic ? visibleLinks(topic) : [];
   const editable = !thread.frozen;
-  const draftMeta = draft ? scopeMeta(resources, draft.scope) : null;
+  const draftMeta = draft ? visibleMeta(draft.scope) : null;
   const changed = !!draft && !!draftMeta && (draft.base.rev !== draftMeta.rev || draft.base.writer !== draftMeta.writer);
   const topicTitle = (id: string) => thread.topics?.find(t => t.id === id)?.title || "this topic";
   const edit = (scope = inTopic ? topic : "", pinned = inTopic ? topic : "", seedLinks?: T.ResourceLink[], seedBase?: ScopeMeta) => {
-    const currentLinks = scopeLinks(resources, scope);
-    setDraft({ base: seedBase ?? scopeMeta(resources, scope), baseLinks: currentLinks, scope, topic: pinned, links: seedLinks ?? currentLinks });
+    const currentLinks = visibleLinks(scope), saving = localSave(scope);
+    setDraft({ base: seedBase ?? saving?.accepted ?? saving?.base ?? scopeMeta(resources, scope), baseLinks: currentLinks, scope, topic: pinned, links: seedLinks ?? currentLinks,
+      editingSave: !seedBase && saving?.status === "saving" ? saving.gen : undefined });
     setError("");
   };
   const modified = !!draft && JSON.stringify(draft.links) !== JSON.stringify(draft.baseLinks);
@@ -107,9 +115,11 @@ export function ConversationLinks({ thread, topic }: { thread: T.DMThread; topic
     setDraft(null);
     setError("");
     setPending(prev => ({ ...prev, [scope]: { links, base, status: "saving", error: "", gen } }));
-    void api.setConversationResources({ conv: convID, ...(scope ? { topic: scope } : {}), links, rev: base.rev, writer: base.writer }).then(() => {
+    void api.setConversationResources({ conv: convID, ...(scope ? { topic: scope } : {}), links, rev: base.rev, writer: base.writer }).then(result => {
       if (!store.isActive() || convRef.current !== convID) return;
-      setPending(prev => prev[scope]?.gen === gen ? { ...prev, [scope]: { ...prev[scope], status: "saved" } } : prev);
+      const accepted = scopeMeta(result, scope), savedLinks = scopeLinks(result, scope);
+      setPending(prev => prev[scope]?.gen === gen ? { ...prev, [scope]: { ...prev[scope], status: "saved", links: savedLinks, accepted } } : prev);
+      setDraft(d => d?.editingSave === gen ? { ...d, base: accepted, baseLinks: savedLinks, editingSave: undefined } : d);
       store.toast(scope ? "Topic links saved." : "Group links saved.", "ok");
       void store.refetch();
     }, e => {

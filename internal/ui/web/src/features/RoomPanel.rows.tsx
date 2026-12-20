@@ -36,7 +36,7 @@ export function rowLine(g: Guest): string {
 
 /** GuestRow is one agent or guest; g may stand for several topic
  *  participations of the same agent (g.parts, RoomPanel.model byAgent). */
-export function GuestRow({ g, t, busy, onAct }: { g: Guest; t: T.DMThread; busy: string; onAct: Act }) {
+export function GuestRow({ g, t, busy, onAct }: { g: Guest; t: T.DMThread; busy: ReadonlyMap<string, string>; onAct: Act }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const parts = g.parts || [g];

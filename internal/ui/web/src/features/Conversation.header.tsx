@@ -260,7 +260,7 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
           <IconDotsVertical size={22} />
         </Menu.Trigger>
         <Menu.Portal container={portal}>
-          <Menu.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={12} className="z-50">
+          <Menu.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={12} className="z-[70]">
             <Menu.Popup className="max-h-[var(--available-height,calc(100dvh_-_24px))] overflow-y-auto overscroll-contain min-w-60 rounded-2xl bg-surface p-1.5 text-ink outline-none stroke shadow-pop transition-[opacity,scale] duration-150 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
               {t && <Menu.Item className={item} onClick={() => store.setPanel(true)}><IconUsers size={20} />In this chat</Menu.Item>}
               {/* The topics bar is hidden while there is only the main topic (owner, 2026-12-20). */}

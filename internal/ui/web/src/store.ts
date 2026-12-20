@@ -2555,7 +2555,7 @@ export class Store {
 
   toast(text: string, tone?: Toast["tone"], subject?: Toast["subject"]) {
     const id = ++this.toastSeq;
-    this.set({ toasts: [...(subject ? this.state.toasts.filter(t => t.subject !== subject) : this.state.toasts), { id, text, tone, subject }] });
+    this.set({ toasts: [{ id, text, tone, subject }, ...(subject ? this.state.toasts.filter(t => t.subject !== subject) : this.state.toasts)] });
     setTimeout(() => this.dismissToast(id), tone === "error" ? 7000 : 3500);
   }
 

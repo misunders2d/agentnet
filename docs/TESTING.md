@@ -147,6 +147,10 @@ are unchanged.
   for inline clarification, group links, failed sends, Storage, guest
   decisions and answers to native form requests.
   Check that returning from Storage leaves restored text in the composer.
+- Use `contactchoices,teamchoices,profilechoices` for contact pagination, list
+  checks, membership decisions and Profile recovery, including refused edits.
+- Use `threadchoices,identitychoices,htmlchoices` for device-chat permissions,
+  workspace access and navigation through a group of HTML attachments.
 - Put new opt-in scenarios in `internal/ui/testdata/latency_cases/<suite>.mjs`.
   Before `// --- actions ---`, set up synthetic data and any host overrides.
   After that line use the fixture's measures and visible predicates. The

@@ -58,11 +58,7 @@ const copy=async(name,label,topic)=>{
  if(topic!== 'main'){
   const r=target.getBoundingClientRect();
   const hit=scope().elementFromPoint(r.x+r.width/2,r.y+r.height/2);
-  if(hit?.closest('[data-status-popup]')?.textContent==='Link copied'){
-   reports.feedbackFailures.push('threadchoices.copy-topic: previous copy toast intercepts the exact topic link control');
-   await dismissStatus('clear-chat-copy','Link copied');
-   if(!menuItem(label))await menu(name+'-after-dismiss',label);
-  }
+  assert(!hit?.closest('[data-status-popup]'),'previous copy status stays below the topic link control');
  }
  await step(name,menuItem(label),()=>copiedLink===expected&&!menuItem(label),'menu closes and the exact scoped link reaches fixture clipboard',()=>copiedLink===expected&&visibleText('Link copied'));
 };
