@@ -10,6 +10,7 @@ const assert=typeof window==='undefined'?(await import('node:assert/strict')).de
 };
 import {Engine,memoryStore,openIDB} from '../static/engine.mjs';
 import * as wire from '../static/wire.mjs';
+import {listMessages, readChatView} from '../static/chatprojection.mjs';
 const realIDB=typeof window!=='undefined';let checks=0;
 const check=(x,m)=>{assert.ok(x,m);checks++;};
 const convA='a'.repeat(64),convB='b'.repeat(64),id=n=>n.toString(16).padStart(32,'0');
@@ -191,6 +192,56 @@ if (realIDB) {
       const sent = held.messageMark;
       await held.write([{s:"inbox", k:id(1)}]);
       check(held.messageMark !== sent, "deletions invalidate the list");
+
+      const put = (n, conv, body) => ({s:"inbox",k:id(n),v:row(n,conv,{body})});
+      await held.write([put(2,convA,"old"),put(4,convA,"unchanged"),put(6,convA,"removed")]);
+      const all=held.all, original=await listMessages(held, "inbox");
+      const page = await readChatView(held, {}), scoped = held.byConv;
+      held.byConv=async ()=>{ throw Error("a warm chat must use the list index"); };
+      const reads=[];
+      held.all=async s=>{ if (s==="inbox" || s==="outbox") reads.push(s); return all(s); };
+      // A list requested behind a pending transaction must see stored values
+      // in key order. The older list can still be rendering concurrently.
+      const writing=held.write([put(7,convB,"last"),put(1,convA,"first"),put(2,convB,"edit"),
+        {s:"inbox",k:id(6)},put(3,convB,"middle")]);
+      const family=await readChatView(held, {}, [convA,convB]);
+      assert.deepEqual(family.inbox,[...await scoped("inbox",convA),...await scoped("inbox",convB)]);
+      assert.deepEqual(page.inbox.map(m=>m.body),["old","unchanged","removed"]);
+      held.byConv=scoped;
+      const updated=await listMessages(held, "inbox");
+      await writing;
+      assert.deepEqual(updated,await all("inbox"));
+      assert.deepEqual(original.map(m=>m.body),["old","unchanged","removed"]);
+      check(!reads.length && updated[3]===original[1],"only changed keys read back");
+      await held.write([{s:"kv",k:"unrelated",v:false}]);
+      check(updated===await listMessages(held, "inbox"),"preferences keep the saved rows");
+      await assert.rejects(()=>held.write([put(2,convB,"refused")],[{s:"kv",k:"unrelated",v:true}]),conflict);
+      const refused=await listMessages(held, "inbox");
+      assert.deepEqual(refused,await all("inbox"));
+      // A later write can commit while an older read is returning its result.
+      // The reader must not clear that write's invalidation.
+      const readMany=held.getMany;
+      held.getMany=async (...args)=>{
+        const result=await readMany(...args);
+        await held.write([put(2,convA,"newer")]);
+        return result;
+      };
+      await held.write([put(2,convA,"before")]);
+      const prior=await listMessages(held, "inbox");
+      held.getMany=readMany;
+      const current=await listMessages(held, "inbox");
+      check(refused[1].body==="edit" && prior[1].body==="before" && current[1].body==="newer",
+        "a late list read preserves the next write");
+      // Legacy keys can differ from their value's id. A fresh read preserves
+      // these rows even when a new record has that same id.
+      await held.write([{s:"outbox",k:"legacy",v:outbox[0]}]);
+      await listMessages(held, "outbox");
+      await held.write([{s:"outbox",k:outbox[0].id,v:outbox[0]}]);
+      assert.deepEqual(await listMessages(held, "outbox"),await all("outbox"));
+      assert.deepEqual(reads,["outbox","outbox"]);
+      await held.write(Array.from({length:257},(_,i)=>({s:"inbox",k:id(1000+i)})));
+      assert.deepEqual(await listMessages(held, "inbox"),await all("inbox"));
+      assert.deepEqual(reads,["outbox","outbox","inbox"]);
     } finally { held.close(); }
   });
   await new Promise((resolve,reject) => {

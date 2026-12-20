@@ -14,7 +14,7 @@
 
 import * as wire from "./wire.mjs";
 import { maskSpoilers } from "./spoilers.mjs";
-import { threadIndexed, readThreadRows, projectDeviceThreads, readChatView, readListMetadata, replyTopics, chatDepths, dmPageQuery, dmPageWindow } from "./chatprojection.mjs";
+import { threadIndexed, readThreadRows, projectDeviceThreads, readChatView, listMessages, messageListReads, readListMetadata, replyTopics, chatDepths, dmPageQuery, dmPageWindow } from "./chatprojection.mjs";
 import { contributionPreview, contributionApply, contributionRecheck } from "./historycontribution.mjs";
 import {deviceHistory,deviceHistoryDirection,deviceHistoryPeer,directHistoryRow} from "./devicehistory.mjs";
 import {directTopics} from "./directtopics.mjs";
@@ -210,8 +210,10 @@ export async function openIDB(name = "agentnet", lock, onUpgrade) {
   // Only the tab holding this device's exclusive lock owns every writer.
   // Other handles must always go back to IndexedDB for a later read.
   const exclusive = lock?.mode === "exclusive" && lock.name === (name === "agentnet" ? "agentnet-device" : name);
+  const messages = exclusive && typeof WeakRef === "function" ? messageListReads(db) : null;
   let retractionMark = 0, messageMark = 0;
   return {
+    messageLists: messages,
     get messageMark() { return exclusive ? messageMark : undefined; },
     // retractionMark changes after every write that may change the
     // retractions held (Engine.retractions keeps them between such writes).
@@ -347,7 +349,10 @@ export async function openIDB(name = "agentnet", lock, onUpgrade) {
       const tx = db.transaction([...new Set(names)], "readwrite", { durability: "strict" });
       // Invalidate before yielding. Later reads queue behind this transaction
       // even when the engine has not published its next UI change yet.
-      if (exclusive && (names.includes("inbox") || names.includes("outbox"))) messageMark++;
+      if (exclusive && (names.includes("inbox") || names.includes("outbox"))) {
+        messageMark++;
+        messages?.writing(ops);
+      }
       try {
         for (const c of checks) {
           if (c.control_ref) {
@@ -397,7 +402,7 @@ export async function openIDB(name = "agentnet", lock, onUpgrade) {
       await tx.done;
       if (retractionWrite(ops)) retractionMark++;
     },
-    close: () => { messageMark++; db.close(); },
+    close: () => { messageMark++; messages?.clear(); db.close(); },
   };
 }
 
@@ -12532,7 +12537,7 @@ export class Engine {
 
   // One presentation operation shares its saved rows. Actions and admission
   // never use this view: their current reads and transaction checks stay intact.
-  async readView(conv = null, listRead = null, saved = null) {
+  async readView(conv = null, listRead = null) {
     // Use the same records to choose this chat's roots and to display them.
     // Never carry a directory from a previous read into the next one.
     let directory;
@@ -12543,10 +12548,6 @@ export class Engine {
       directory = { convs, persons, aliases, family };
       if (family.length) conv = family.map(c => c.id);
     }
-    if (saved && saved.seq === this.seq && saved.mark === this.store.messageMark) {
-      const byConv = saved.rows.deref();
-      if (byConv) listRead = Promise.resolve({byConv});
-    }
     return this.attentionSnapshot(await readChatView(this.store,{me:this.me,fingerprint:this.fp},conv,listRead,directory));
   }
 
@@ -12555,7 +12556,7 @@ export class Engine {
   prepareList() {
     const mark = this.store.messageMark;
     if (mark === undefined || this.preparedList) return;
-    const rows = Promise.all([this.store.all("inbox"), this.store.all("outbox")])
+    const rows = Promise.all([listMessages(this.store, "inbox"), listMessages(this.store, "outbox")])
       .then(([inbox, outbox]) => ({inbox, outbox}), () => null);
     // A stalled loader or a skin without an overview must not retain history.
     const timer = setTimeout(() => { this.preparedList = null; }, 2000);
@@ -12575,20 +12576,12 @@ export class Engine {
     if(this.unreadBuild?.seq===seq&&this.unreadBuild.mode===listArchived)return this.unreadBuild.promise;
     // Store.refetch starts the list and open chat in one synchronous turn.
     // Later requests do not wait for this list to finish.
-    this.listRows = null;
-    const mark = this.store.messageMark;
     const read=this.readView(null, this.takePreparedList());
     const task={seq,mode:listArchived,read,promise:this.buildOverview(listArchived,seq,read)};
     this.unreadBuild=task;
     queueMicrotask(()=>{task.read=null;});
     try {
-      const result = await task.promise;
-      // The first tap can reuse the finished list's raw rows without
-      // keeping history alive. Membership and attention are always read anew.
-      if (mark !== undefined && typeof WeakRef === "function" && this.unreadBuild === task) {
-        this.listRows = {seq, mark, rows: new WeakRef((await read).byConv)};
-      }
-      return result;
+      return await task.promise;
     } finally { if (this.unreadBuild === task) this.unreadBuild = null; }
   }
 
@@ -15680,9 +15673,7 @@ export class Engine {
     case "/api/dm": {
       const page = dmPageQuery(u.searchParams);
       const seq=this.seq,id=u.searchParams.get("id"),list=this.unreadBuild;
-      const saved = this.listRows;
-      this.listRows = null;
-      const read=await this.readView(id,list && list.seq===seq ? list.read : null,saved);
+      const read=await this.readView(id,list && list.seq===seq ? list.read : null);
       const view=await this.decorateChatTopics(await this.dm(id,read,u.searchParams.get("group_refs")!=="0"),read,page);
       // The "c:" keys this view shows (changed): its own and, for a person who signed in again, their earlier DMs'.
       const scope = [...new Set([id, ...(read.family || []).map(c => c.id)])].map(c => "c:" + c);

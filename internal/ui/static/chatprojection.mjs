@@ -101,14 +101,99 @@ export function projectDeviceThreads({ inbox, outbox }, { address, fingerprint, 
   return [...assigned.values()].map(g=>{g.sort(chronological);const k=g[0].peer+"/"+g[0].display_topic,root=held.get(k),topic=synthetic.has(k)||root?.display_topic===g[0].display_topic?g[0].display_topic:g[0].id;for(const m of g){m.organized=dirty.has(m.peer+"/"+m.display_topic);m.display_topic=topic;}return g;});
 }
 
+function groupMessages(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    let messages = groups.get(row.conv);
+    if (!messages) groups.set(row.conv, messages = []);
+    messages.push(row);
+  }
+  return groups;
+}
+
+// Both inputs are in primary-key order. Do not mutate a snapshot still
+// in use by another reader. A moved message leaves its previous chat.
+function mergeMessages(rows, keys, values, conv) {
+  if (!keys.length) return rows;
+  const updated = [];
+  let i = 0;
+  for (const [j, key] of keys.entries()) {
+    while (i < rows.length && rows[i].id < key) updated.push(rows[i++]);
+    if (rows[i]?.id === key) i++;
+    const value = values[j];
+    if (value !== undefined && (conv === undefined || value.conv === conv)) updated.push(value);
+  }
+  while (i < rows.length) updated.push(rows[i++]);
+  return updated;
+}
+
+// Only the exclusive device tab can account for every write. Reuse just
+// the list's raw rows and conversation index while they remain in memory.
+// Authority, membership and attention are always checked separately.
+export function messageListReads(db) {
+  const latest = new Map(), groups = new WeakMap();
+  async function read(store, name, ids) {
+    const last = latest.get(name), rows = last?.rows?.deref();
+    const index = ids && rows && groups.get(rows);
+    if (ids && !index) return null; // cold chat: use the database index
+    if (!ids && rows && !last.keys.size) return rows;
+    // Only a full list consumes the dirty keys. Register it before yielding
+    // so a concurrent write always invalidates the next snapshot.
+    const next = ids ? null : {keys: new Set()};
+    if (next) latest.set(name, next);
+    if (rows) {
+      // Re-read committed data, never proposed writes. This also handles
+      // transaction aborts and rows normalized by the store.
+      const keys = [...last.keys].sort(), values = keys.length ? await store.getMany(name, keys) : [];
+      if (values.every((row, i) => row === undefined || row.id === keys[i])) {
+        if (ids) return ids.flatMap(id => mergeMessages(index.get(id) || [], keys, values, id));
+        const updated = mergeMessages(rows, keys, values);
+        next.rows = new WeakRef(updated);
+        return updated;
+      }
+      if (ids) return null;
+    }
+    // A legacy primary key can differ from the message ID. Never patch
+    // such a list by ID. Start both requests together under the device lock.
+    const [all, keys] = await Promise.all([store.all(name), db.getAllKeys(name)]);
+    if (all.length === keys.length && all.every((r,i) => typeof keys[i] === "string" && r.id === keys[i]))
+      next.rows = new WeakRef(all);
+    return all;
+  }
+  return {
+    read,
+    index(rows) {
+      if (!groups.has(rows)) groups.set(rows, groupMessages(rows));
+      return groups.get(rows);
+    },
+    writing(ops) {
+      for (const {s, k} of ops) {
+        const last = latest.get(s);
+        if (!last) continue;
+        if (typeof k !== "string" || last.keys.size >= 256) latest.delete(s);
+        else last.keys.add(k);
+      }
+    },
+    clear() { latest.clear(); },
+  };
+}
+
+export function listMessages(store, name) {
+  return store.messageLists ? store.messageLists.read(store, name) : store.all(name);
+}
+
 export async function readChatView(store, { me, fingerprint }, conv = null, listRead = null, directory = null) {
   const messages = async name => {
-    if (conv === null) return (listRead && (await listRead)?.[name]) || store.all(name);
+    if (conv === null) return (listRead && (await listRead)?.[name]) || listMessages(store, name);
     const ids = Array.isArray(conv) ? conv : [conv];
     // A simultaneous list read has already grouped the rows in primary
     // key order. Keep the selected family only, in the same order as byConv.
     const list = listRead && await listRead.catch(() => null);
     if (list) return ids.flatMap(id => list.byConv[name].get(id) || []);
+    if (store.messageLists) {
+      const recent = await store.messageLists.read(store, name, ids);
+      if (recent) return recent;
+    }
     return (await Promise.all(ids.map(id => store.byConv(name, id)))).flat();
   };
   const [incoming, outgoing, persons, convs, groups, reports, decisions] = await Promise.all([
@@ -120,12 +205,8 @@ export async function readChatView(store, { me, fingerprint }, conv = null, list
   const unique = rows => [...new Map(rows.map(r => [r.id, r])).values()];
   const inbox = reports.length ? unique([...incoming, ...reports]) : incoming;
   const outbox = decisions.length ? unique([...outgoing, ...decisions]) : outgoing;
-  const byConv = { inbox: new Map(), outbox: new Map() }, fpPersons = new Map();
-  for (const [name, rows] of [['inbox', inbox], ['outbox', outbox]]) for (const row of rows) {
-    let selected = byConv[name].get(row.conv);
-    if (!selected) byConv[name].set(row.conv, selected = []);
-    selected.push(row);
-  }
+  const index = conv === null && store.messageLists ? store.messageLists.index : groupMessages;
+  const byConv = { inbox:index(inbox), outbox:index(outbox) }, fpPersons = new Map();
   for (const person of [me, ...persons].filter(Boolean)) for (const device of person.known || person.devices || [])
     if (!fpPersons.has(device.fingerprint)) fpPersons.set(device.fingerprint, person.person);
   if (me) fpPersons.set(fingerprint, me.person);

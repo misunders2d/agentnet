@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { Engine, memoryStore } from "../static/engine.mjs";
 import * as wire from "../static/wire.mjs";
+import { messageListReads, listMessages } from "../static/chatprojection.mjs";
 
 let serial = 1, checks = 0;
 const id = () => (serial++).toString(16).padStart(32, "0"), now = 1790000000123;
@@ -290,33 +291,28 @@ const shown = (view, body) => view.messages.find((m) => m.body === body);
   check(failed.status === "rejected" && fallback.status === "fulfilled" && shown(fallback.value, "later"),
     "a failed list read leaves scoped chat retrieval available");
   store.all = all;
-  // Emulate the exclusive device tab. Retain one strong reference for the
-  // reuse check so the test does not depend on the garbage collector.
-  store.messageMark = 0;
+  // Emulate the exclusive device tab with the same message-list reader.
+  // Hold the raw rows for the duration of the test, independent of GC.
   const uncached = await e.api(chat);
+  const lists = messageListReads({getAllKeys: async name => (await all(name)).map(r=>r.id)});
+  store.messageLists = lists;
+  const write = store.write;
+  store.write = (ops, checks) => { lists.writing(ops); return write(ops, checks); };
+  const rows = await Promise.all(["inbox","outbox"].map(name=>listMessages(store, name)));
   await e.api(list);
-  const rows = e.listRows.rows.deref();
   scoped.length = 0;
   assert.deepEqual(await e.api(chat), uncached);
-  check(rows && !scoped.length, "first tap uses unchanged list rows");
-  await e.api(chat);
-  check(scoped.length === 2, "the next tap reads current storage");
-
-  const fresh = async (change, why) => {
-    await e.api(list);
-    scoped.length = 0;
-    await change();
-    const result = await e.api(chat);
-    check(scoped.length === 2, why);
-    return result;
-  };
-  await fresh(() => e.changed(), "a new sequence bypasses the finished list");
-  await fresh(() => { e.listRows.rows = {deref:()=>undefined}; }, "collected rows fall back to the index");
-  const latest = await fresh(async () => {
-    store.messageMark++;
-    await add("new before notification");
-  }, "a message write invalidates the saved list before change notification");
-  check(shown(latest, "new before notification"), "the first open sees the new message");
+  check(!scoped.length, "first tap uses unchanged list rows");
+  e.changed();
+  const refreshed = await e.api(chat);
+  check(refreshed.seq === e.seq && !scoped.length, "a preference refresh keeps only current raw messages");
+  await add("new before notification");
+  const latest = await e.api(chat);
+  check(!scoped.length && shown(latest, "new before notification"), "the new message appears even before notification");
+  check(!rows[0].some(r=>r.body==="new before notification"), "earlier reads stay untouched");
+  lists.clear();
+  assert.deepEqual(await e.api(chat), latest);
+  check(scoped.length === 2, "a discarded list falls back to the conversation index");
   e.stop();
 }
 
