@@ -23,6 +23,10 @@ func storedHuman(q dbq, dir, id string) (*envelope.HumanTurn, error) {
 	if err := q.QueryRow(`SELECT coalesce(human,'') FROM `+table+` WHERE id=?`, id).Scan(&raw); err != nil {
 		return nil, err
 	}
+	return decodeStoredHuman(raw)
+}
+
+func decodeStoredHuman(raw string) (*envelope.HumanTurn, error) {
 	if raw == "" {
 		return nil, nil
 	}

@@ -140,6 +140,10 @@ func storedRequestFollowup(q dbq, dir, id string) (*envelope.FollowupRef, error)
 	if err := q.QueryRow("SELECT request_followup FROM "+table+" WHERE id=?", id).Scan(&raw); err != nil {
 		return nil, err
 	}
+	return decodeStoredFollowup(raw)
+}
+
+func decodeStoredFollowup(raw sql.NullString) (*envelope.FollowupRef, error) {
 	if !raw.Valid {
 		return nil, nil
 	}

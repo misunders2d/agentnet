@@ -530,50 +530,63 @@ func (a *Agent) checkHistoryCopies(q dbq, copies []outCopy) error {
 // Read only this immutable source and its exact attachment/authority metadata.
 // The same reads run inside the queue transaction before publishing a copy.
 func (a *Agent) historySourceItem(q dbq, it historySourceRow) (HistoryItem, error) {
-	table, messages := "attachments", "inbox"
+	// A plain incoming turn needs one indexed lookup. Outgoing routes still
+	// come from the origin binding, never a same-ID inbox row.
+	table, messages, route := "attachments", "inbox", "receiver_route"
 	if it.dir == "out" {
-		table, messages = "sent_attachments", "outbox"
+		table, messages, route = "sent_attachments", "outbox", "NULL"
+	} else if it.dir != "in" {
+		return HistoryItem{}, errors.New("invalid history source direction")
 	}
-	var topicEvent string
-	if err := q.QueryRow("SELECT coalesce(quote,''),coalesce(topic,''),coalesce(topic_event,''),topic_done FROM "+messages+" WHERE id=?", it.in.ID).Scan(&it.in.Quote, &it.in.Topic, &topicEvent, &it.in.TopicDone); err != nil {
+	var topicEvent, human string
+	var followup, received sql.NullString
+	var files bool
+	err := q.QueryRow(`SELECT coalesce(quote,''),coalesce(topic,''),coalesce(topic_event,''),topic_done,
+ request_followup,send_group,coalesce(human,''),`+route+`,
+ EXISTS(SELECT 1 FROM `+table+` WHERE message_id=`+messages+`.id)
+ FROM `+messages+` WHERE id=?`, it.in.ID).Scan(&it.in.Quote, &it.in.Topic, &topicEvent, &it.in.TopicDone,
+		&followup, &it.in.SendGroup, &human, &received, &files)
+	if err != nil {
 		return HistoryItem{}, storeRead(err)
 	}
 	it.in.TopicEvent = nil
 	if topicEvent != "" {
-		if err := json.Unmarshal([]byte(topicEvent), &it.in.TopicEvent); err != nil {
+		if err = json.Unmarshal([]byte(topicEvent), &it.in.TopicEvent); err != nil {
 			return HistoryItem{}, err
 		}
 	}
-	rows, err := q.Query("SELECT name,size,sha256 FROM "+table+" WHERE message_id=? ORDER BY rowid", it.in.ID)
-	if err != nil {
-		return HistoryItem{}, storeRead(err)
-	}
-	for rows.Next() {
-		var att envelope.Attachment
-		if err = rows.Scan(&att.Name, &att.Size, &att.SHA256); err != nil {
-			rows.Close()
+	if files {
+		rows, err := q.Query("SELECT name,size,sha256 FROM "+table+" WHERE message_id=? ORDER BY rowid", it.in.ID)
+		if err != nil {
 			return HistoryItem{}, storeRead(err)
 		}
-		it.in.Attachments = append(it.in.Attachments, att)
+		for rows.Next() {
+			var att envelope.Attachment
+			if err = rows.Scan(&att.Name, &att.Size, &att.SHA256); err != nil {
+				rows.Close()
+				return HistoryItem{}, storeRead(err)
+			}
+			it.in.Attachments = append(it.in.Attachments, att)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return HistoryItem{}, storeRead(err)
+		}
 	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return HistoryItem{}, storeRead(err)
-	}
-	it.in.Followup, err = storedRequestFollowup(q, it.dir, it.in.ID)
+	it.in.Followup, err = decodeStoredFollowup(followup)
 	if err != nil {
 		return HistoryItem{}, err
 	}
-	it.in.ReceiverRoute, err = receiverStoredRoute(q, it.dir, it.in.ID)
+	if it.dir == "in" {
+		it.in.ReceiverRoute, err = decodeReceivedRoute(received)
+	} else {
+		it.in.ReceiverRoute, err = receiverStoredRoute(q, it.dir, it.in.ID)
+	}
 	if err != nil {
 		return HistoryItem{}, err
 	}
-	it.in.SendGroup, err = storedSendGroup(q, it.dir, it.in.ID)
-	if err != nil {
-		return HistoryItem{}, err
-	}
-	it.in.Human, err = storedHuman(q, it.dir, it.in.ID)
+	it.in.Human, err = decodeStoredHuman(human)
 	if err != nil {
 		return HistoryItem{}, err
 	}

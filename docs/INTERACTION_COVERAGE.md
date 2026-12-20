@@ -1,5 +1,22 @@
 # Next-release interaction coverage and responsiveness
 
+## Read each original history item once per check, December 20, 2026
+
+MEL-942 keeps the TDLib newest-first walk and the existing separate
+commit-time check. Within each check, one source lookup now includes
+the quote, topic, sender's audience, follow-up, receiver route, send
+group and whether files exist. Only rows with files fetch the ordered
+manifests. An outgoing route still requires the exact origin binding.
+
+The previous code made six queries per plain incoming message.
+`TestHistorySourceItemSingleRead` checks one, changes the source and
+verifies the next read sees the new values and both files in the
+original order. Malformed metadata is still refused. On Linux, two
+bracketed 10,000-read pairs on synthetic SQLite stores took 51.1–51.5
+µs per lookup before and 19.5–21.2 µs after. Allocations fell from
+128 to 40. All 54 focused history and receiver tests passed. The
+lookup benchmark measures neither disk synchronization nor live delivery.
+
 ## Batch selection and history sharing, December 20, 2026
 
 The `messageactions` workload at `38f12b87` follows the existing group

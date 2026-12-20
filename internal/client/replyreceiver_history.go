@@ -23,14 +23,7 @@ func receiverStoredRoute(q dbq, dir, id string) (*envelope.ReceiverRoute, error)
 		if err := q.QueryRow(`SELECT receiver_route FROM inbox WHERE id=?`, id).Scan(&raw); err != nil {
 			return nil, err
 		}
-		if !raw.Valid || raw.String == "" {
-			return nil, nil
-		}
-		var route envelope.ReceiverRoute
-		if err := json.Unmarshal([]byte(raw.String), &route); err != nil {
-			return nil, err
-		}
-		return &route, route.Validate()
+		return decodeReceivedRoute(raw)
 	}
 	if dir != "out" {
 		return nil, errors.New("receiver history requires exact source direction")
@@ -41,6 +34,17 @@ func receiverStoredRoute(q dbq, dir, id string) (*envelope.ReceiverRoute, error)
 	}
 	route := b.remote.Route
 	route.Op = "request"
+	return &route, route.Validate()
+}
+
+func decodeReceivedRoute(raw sql.NullString) (*envelope.ReceiverRoute, error) {
+	if !raw.Valid || raw.String == "" {
+		return nil, nil
+	}
+	var route envelope.ReceiverRoute
+	if err := json.Unmarshal([]byte(raw.String), &route); err != nil {
+		return nil, err
+	}
 	return &route, route.Validate()
 }
 
