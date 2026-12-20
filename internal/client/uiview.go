@@ -1,6 +1,8 @@
 package client
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -541,13 +543,19 @@ func (s *store) convReview(where string, args ...any) ([]ConvReview, error) {
 // time its first record naming this host reached this device: the time an
 // inviter writes into it (ParticipationInfo.Invited) is only its claim.
 func (a *Agent) hostInvites() ([]ConvReview, error) {
+	tx, err := a.store.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
 	// This device's invitations, and those of this person's agents on their
 	// other devices, decided from here too (MEL-864; OwnAgentElsewhere).
 	mine := a.Address
-	if me, ok, e := a.Person(); e == nil && ok && me.Person != "" {
-		mine = me.Person
+	if me, ok, e := selfPersonIn(tx, a.Address); e == nil && ok && me.info.Person != "" {
+		mine = me.info.Person
 	}
-	rows, err := a.store.db.Query(`SELECT conv, pid, min(received_at) FROM participation_events WHERE type IN (?, ?) AND (json_extract(event, '$.host.address') = ? OR json_extract(event, '$.host.person') = ?)
+	rows, err := tx.Query(`SELECT conv, pid, min(received_at) FROM participation_events WHERE type IN (?, ?) AND (json_extract(event, '$.host.address') = ? OR json_extract(event, '$.host.person') = ?)
 		GROUP BY conv, pid ORDER BY min(received_at), conv, pid`, protocol.EventInvite, protocol.EventScope, a.Address, mine)
 	if err != nil {
 		return nil, err
@@ -569,9 +577,32 @@ func (a *Agent) hostInvites() ([]ConvReview, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	var out []ConvReview
+	// Reuse the conversation's verified membership only inside this snapshot.
+	// Every PID still resolves its own events and proofs, including held and
+	// historical decisions. loadHosts extends chains with PID-specific hosts.
+	type membership struct {
+		m   dmMembers
+		err error
+	}
+	type pending struct {
+		info ParticipationInfo
+		at   int64
+	}
+	byConv := make(map[string]membership)
+	var waiting []pending
 	for _, n := range all {
-		info, err := a.participation(n.conv, n.pid)
+		entry, ok := byConv[n.conv]
+		if !ok {
+			entry.m, entry.err = membersIn(tx, n.conv)
+			byConv[n.conv] = entry
+		}
+		info, err := ParticipationInfo{}, entry.err
+		if err == nil {
+			m := entry.m
+			m.hosts = nil
+			m.chains = cloneChains(m.chains)
+			info, err = participationIn(tx, n.conv, n.pid, m, a.Address)
+		}
 		if errors.Is(err, ErrNoParticipation) || errors.Is(err, ErrGroupContextPending) {
 			continue
 		}
@@ -579,8 +610,19 @@ func (a *Agent) hostInvites() ([]ConvReview, error) {
 			a.Logf("needs-you: invitation %s of %s left out: %v", n.pid, n.conv, err)
 			continue
 		}
+		if info.State == PartInvited {
+			waiting = append(waiting, pending{info, n.at})
+		}
+	}
+	// Remote decision and linked-device presentation use their normal reads.
+	if err := tx.Rollback(); err != nil {
+		return nil, err
+	}
+	var out []ConvReview
+	for _, invite := range waiting {
+		info := invite.info
 		elsewhere := !info.HostHere && a.OwnAgentElsewhere(info) // decided from here, run there (MEL-864)
-		if !info.HostHere && !elsewhere || info.State != PartInvited || info.OwnerInvited || info.Role == protocol.RoleHuman && info.Held != 0 {
+		if !info.HostHere && !elsewhere || info.OwnerInvited || info.Role == protocol.RoleHuman && info.Held != 0 {
 			continue
 		}
 		detail := info.Inviter.Label + " invited your agent. Nothing runs unless you accept."
@@ -603,7 +645,7 @@ func (a *Agent) hostInvites() ([]ConvReview, error) {
 			detail = info.Inviter.Label + " invited you to join this conversation as a guest."
 		}
 		out = append(out, ConvReview{Reason: ReviewInvite, Role: info.Role, Conv: info.Conv, PID: info.PID, From: info.Inviter.Address,
-			Body: info.Note, Detail: detail, At: time.Unix(n.at, 0)})
+			Body: info.Note, Detail: detail, At: time.Unix(invite.at, 0)})
 	}
 	return out, nil
 }
