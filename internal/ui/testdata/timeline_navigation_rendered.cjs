@@ -5,7 +5,8 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT),web=path.resolve(__dir
 fs.cpSync(path.join(web,'src'),path.join(work,'src'),{recursive:true});
 const aliases={'optimistic.mjs':'static/optimistic.mjs','pictures.mjs':'static/pictures.mjs','person-topics.mjs':'skins/shared/person-topics.mjs','reaction-preferences.mjs':'skins/shared/reaction-preferences.mjs','collective-mentions.mjs':'skins/shared/collective-mentions.mjs','drive-space.mjs':'skins/shared/drivespace.mjs','drive-setup.mjs':'skins/shared/drivespace-setup.mjs'};
 for(const [a,b]of Object.entries(aliases))fs.copyFileSync(path.resolve(web,'../',b),path.join(work,'src',a));
-fs.symlinkSync(path.join(web,'node_modules'),path.join(work,'node_modules'),'dir');
+const deps=process.env.AGENTNET_WEB_DEPS || path.join(web,'node_modules');
+fs.symlinkSync(deps,path.join(work,'node_modules'),'dir');
 const message=path.join(work,'src/features/Message.tsx'),original=fs.readFileSync(message,'utf8'),needle='function MessageView(p: MessageProps) {';
 assert(original.includes(needle));fs.writeFileSync(message,original.replace(needle,needle+' window.fixture.renders.push(p.m.id);'));
 if(process.env.AGENTNET_TIMELINE_BASELINE)fs.copyFileSync(process.env.AGENTNET_TIMELINE_BASELINE,path.join(work,'src/features/Conversation.timeline.tsx'));
@@ -27,10 +28,56 @@ fixture.move=(n,before)=>setRows(list=>{
 fixture.remove=ids=>setRows(list=>list.filter(m=>!ids.includes(Number(m.id))));const [focus,setFocus]=useState(id(query.has('old')?1:count)),[seq,setSeq]=useState(0),[visit,setVisit]=useState({scope:'first'});return <div className="flex h-full flex-col"><nav><button onClick={()=>{setFocus(id(count-8));setSeq(s=>s+1);}}>Notification</button><button onClick={()=>{setFocus(id(count/2));setSeq(s=>s+1);}}>Middle</button><button onClick={()=>{setVisit({scope:'new'});setFocus(id(count));setSeq(s=>s+1);}}>New visit</button></nav><Timeline ctx={ctx} messages={rows} focus={focus} focusSeq={seq} readVisit={visit} selected={null} onSelect={select} empty={null}/><form data-conv="chat"><textarea aria-label="Draft"/></form></div>}
 createRoot(app).render(<OwnedContext.Provider value={{root,app,portals}}><StoreContext.Provider value={store}><App/></StoreContext.Provider></OwnedContext.Provider>);
 `;
-const js=require(path.join(web,'node_modules/esbuild')).buildSync({stdin:{contents:entry,resolveDir:work,loader:'tsx'},bundle:true,format:'esm',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},write:false}).outputFiles[0].text;
-const css=fs.readFileSync(path.resolve(web,'../static/skins/comic/style.css'));
-const server=http.createServer((q,r)=>{if(q.url==='/entry.mjs'){r.setHeader('Content-Type','text/javascript');return r.end(js)}if(q.url==='/style.css'){r.setHeader('Content-Type','text/css');return r.end(css)}r.setHeader('Content-Type','text/html');r.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><style>body{margin:0}#root,#app{height:100vh}nav,form{padding:12px}nav button{min-height:44px;margin-right:20px}</style><div id="root" class="an-root"><div id="app" class="an-app"></div><div id="portals"></div></div><script type="module" src="/entry.mjs"></script>')});
-(async()=>{let browser;try{await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await chromium.launch({headless:true});
+const js=require(path.join(deps,'esbuild')).buildSync({stdin:{contents:entry,resolveDir:work,loader:'tsx'},bundle:true,format:'esm',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},write:false}).outputFiles[0].text;
+const styles=Object.fromEntries(['comic','office'].map(skin=>[skin,fs.readFileSync(path.resolve(web,'../static/skins',skin,'style.css'))]));
+const server=http.createServer((q,r)=>{if(q.url==='/entry.mjs'){r.setHeader('Content-Type','text/javascript');return r.end(js)}if(q.url==='/style.css'||q.url==='/office.css'){r.setHeader('Content-Type','text/css');return r.end(styles[q.url==='/office.css'?'office':'comic'])}r.setHeader('Content-Type','text/html');r.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><link rel="stylesheet" href="/'+(q.url.includes('skin=office')?'office.css':'style.css')+'"><style>body{margin:0}#root,#app{height:100vh}nav,form{padding:12px}nav button{min-height:44px;margin-right:20px}</style><div id="root" class="an-root"><div id="app" class="an-app"></div><div id="portals"></div></div><script type="module" src="/entry.mjs"></script>')});
+(async()=>{let browser;try{await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await chromium.launch({headless:true,executablePath:process.env.AGENTNET_CHROMIUM});
+ const failures=[];
+ for(const skin of ['comic','office'])for(const width of [1440,390])for(const key of ['Tab','Shift+Tab']){
+  const page=await browser.newPage({viewport:{width,height:900},reducedMotion:'reduce'});
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?count=256&skin='+skin);
+  const earlier=page.getByRole('button',{name:'Earlier messages',exact:true});
+  await earlier.waitFor({state:'attached'});
+  const sample=()=>page.evaluate(async()=>{
+   for(let frame=0;frame<5;frame++)await new Promise(requestAnimationFrame);
+   const log=document.querySelector('[data-part=timeline]'),box=log.parentElement;
+   const button=[...log.querySelectorAll('button')].find(el=>el.textContent==='Earlier messages');
+   const r=button.getBoundingClientRect(), b=box.getBoundingClientRect();
+   const rows=[...log.querySelectorAll('[data-mid]')];
+   return {ids:rows.map(el=>el.dataset.mid),top:box.scrollTop,buttonTop:r.top-b.top,
+    visible:r.top>=b.top-1&&r.bottom<=b.bottom+1,focused:document.activeElement===button,
+    anchorFocused:document.activeElement===rows.at(-24),
+    rowTop:rows.at(-24).getBoundingClientRect().top-b.top};
+  });
+  if(key==='Shift+Tab')await page.getByRole('textbox',{name:'Draft'}).click();
+  const initial=await sample();
+  for(let n=0;n<12;n++){
+   await page.keyboard.press(key);
+   if(await earlier.evaluate(el=>document.activeElement===el))break;
+  }
+  const focused=await sample();
+  await page.keyboard.press(key==='Tab'?'Enter':'Space');
+  const activated=await sample();
+  console.log(JSON.stringify({skin,width,key,...Object.fromEntries(
+   Object.entries({initial,focused,activated}).map(([name,{ids,...geometry}])=>[name,{count:ids.length,...geometry}]))}));
+  try{
+   assert.equal(initial.ids.length,24);
+   assert.ok(focused.focused&&focused.visible,'focused Earlier messages must stay visible');
+   assert.ok(!initial.visible&&focused.top<initial.top,'native focus should scroll the button into view');
+   assert.deepEqual(focused.ids,initial.ids,'focus alone must not prepend');
+   assert.equal(activated.ids.length,104,'activation must prepend exactly 80 rows');
+   assert.deepEqual(activated.ids.slice(-24),initial.ids,'existing messages must stay in order');
+   assert.ok(activated.anchorFocused&&activated.rowTop>=0,'focus must follow the visible reading anchor');
+   assert.ok(Math.abs(activated.rowTop-focused.rowTop)<2,'activation must preserve the reading anchor');
+   await page.mouse.move(width/2,450);
+   await page.mouse.wheel(0,-activated.top);
+   const wheel=await sample();
+   assert.ok(wheel.ids.length>104&&wheel.ids.length<=120,'wheel must still preload a small page');
+  }catch(error){failures.push(skin+' '+width+' '+key+': '+error.message);}
+  await page.close();
+ }
+ assert.deepEqual(failures,[]);
+ if(process.env.AGENTNET_EARLIER_KEYBOARD_ONLY)return;
  for(const width of [1440,390])for(const count of [100,1000]){
   const page=await browser.newPage({viewport:{width,height:900},reducedMotion:'reduce'}),errors=[];page.on('pageerror',e=>errors.push(String(e)));page.setDefaultTimeout(5000);
   await page.goto('http://127.0.0.1:'+server.address().port+'/?count='+count);

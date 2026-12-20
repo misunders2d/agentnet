@@ -89,6 +89,9 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   };
   const readingAnchor = useRef<ReadingAnchor | null>(null);
   const entryAnchor = useRef<ReadingAnchor | null>(null);
+  const earlierButton = useRef<HTMLButtonElement>(null);
+  const earlierFocused = useRef(false);
+  const releaseFocusScroll = () => { earlierFocused.current = false; releaseEntry(); };
   const lastScrollTop = useRef<number | null>(null);
   const releaseEntry = () => { entryAnchor.current = null; };
   const placeEntry = (el: HTMLElement) => {
@@ -235,6 +238,11 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     if ([...row.querySelectorAll<HTMLElement>(selector)].some(b => b !== el && focusable(b) && !!(el.compareDocumentPosition(b) & following))) return;
     const composer = root.querySelector<HTMLTextAreaElement>('form[data-conv="' + CSS.escape(ctx.conv) + '"] textarea');
     if (!e.shiftKey && composer && !composer.disabled && !composer.closest("[inert]")) { e.preventDefault(); focusComposer(root, ctx.conv); return; }
+    if (e.shiftKey && earlierButton.current) {
+      e.preventDefault();
+      earlierButton.current.focus();
+      return;
+    }
     const outside = [...root.querySelectorAll<HTMLElement>(selector)].filter(b => !log.contains(b) && focusable(b) && !!(el.compareDocumentPosition(b) & following));
     const next = e.shiftKey ? outside.at(-1) : outside[0];
     if (next) { e.preventDefault(); next.focus(); }
@@ -291,7 +299,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     // intersecting members, never the loaded history.
     const row = inner.current?.querySelector<HTMLElement>("[data-mid]");
     if (row) prependAnchor.current = { row, top: row.getBoundingClientRect().top,
-      focus: event?.detail === 0 && from <= step };
+      focus: event?.detail === 0 };
     setFirst(groups[Math.max(0, from - step)].key);
     // Prefetch the next Hub page while the last kept page is being revealed.
     if (prefetch && from - step <= 0 && olderState === "available") askOlder();
@@ -538,9 +546,11 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     setFar(gap > 600);
     // Preload ahead of the top edge while scrolling upward (like Telegram
     // Desktop's preloadHistoryByScroll) so wheel input does not hit scrollTop 0,
-    // while keeping the 80px edge trigger for direct top jumps and focus.
+    // while keeping the 80px edge trigger for direct top jumps. Focusing
+    // Earlier scrolls it into view so the user can explicitly open a page.
     const preload = prevTop !== null && top < prevTop ? Math.max(80, Math.min(Math.round(el.clientHeight * 0.75), 480)) : 80;
-    if (top < preload && !atBottom.current && !entryAnchor.current) earlier();
+    if (top < preload && !atBottom.current && !entryAnchor.current &&
+        (!earlierFocused.current || !earlierButton.current?.matches(":focus"))) earlier();
     if (atBottom.current) { if (fresh) setFresh(0); reportSeen(); }
   };
   const down = () => { releaseEntry(); clearPendingPrepend(); if (hasLater) { setGaps([]); setFirst(groups[Math.max(0, groups.length - INITIAL_PAGE)].key); setThrough(undefined); setRequested({ id: messages.at(-1)!.id, focus, seq: focusSeq, visit: readVisit }); } const el = box.current; // A far jump (another page, or several screens away) lands at once; a short one glides.
@@ -577,11 +587,11 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   return (
     <div className="relative min-h-0 flex-1">
       <MessageRail items={railItems} ctx={ctx} box={box} log={inner} onSelect={railJump} />
-      <div ref={box} onWheel={releaseEntry} onTouchMove={releaseEntry} onPointerDown={releaseEntry} onKeyDown={releaseEntry} onScroll={leaving ? undefined : onScroll} className="dots h-full overflow-y-auto overscroll-contain">
+      <div ref={box} onWheel={releaseFocusScroll} onTouchMove={releaseFocusScroll} onPointerDown={releaseEntry} onKeyDown={releaseEntry} onScroll={leaving ? undefined : onScroll} className="dots h-full overflow-y-auto overscroll-contain">
         <div ref={inner} role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages" data-part="timeline" onKeyDownCapture={keyboard} className="mx-auto flex min-h-full w-full max-w-[var(--an-timeline-max,800px)] flex-col justify-end pb-6 pt-3 data-[rail=pad]:pl-10 [&>[data-mid]]:[contain:layout_style] [&>[data-send-group]]:[contain:layout_style]"
           style={reserve || hasLater ? { paddingBottom: reserve + (hasLater ? 80 : 24) } : undefined}>
           {items.length === 0 && empty}
-          {from > 0 ? <button type="button" onClick={earlier} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Earlier messages</button>
+          {from > 0 ? <button type="button" ref={earlierButton} onFocus={() => { earlierFocused.current = true; }} onClick={earlier} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Earlier messages</button>
             : olderState ? <OlderHistoryRow state={olderState} waiting={waiting} onAsk={askOlder} />
             : items.length > 0 && start}
           {begin > 0 && visible[0]?.type !== "day" && groups[from] && <DayChip label={dayLabel(groups[from].m.at)} />}

@@ -2455,9 +2455,12 @@ try {
    if(innerWidth<1024)await tap('workspaces.back',active('[data-settings-back]'),()=>!!control(/^About/),'settings list visible');
    await settings('About');const details=control('Technical details');await tap('about.technical-details',details,()=>details.getAttribute('aria-expanded')==='true','technical details expanded');
    await settings('Notifications');const toggle=()=>active('[role="switch"][aria-label="Notifications"]');
-   await tap('notifications.disable',toggle(),()=>toggle()?.getAttribute('aria-disabled')==='true'||toggle()?.getAttribute('aria-checked')==='false','notification preference saving or off feedback',()=>overview.notify.enabled===false&&toggle()?.getAttribute('aria-checked')==='false');
-   notificationFailure=true;await tap('notifications.enable-error',toggle(),brief(()=>toggle()?.getAttribute('aria-disabled')==='true'),'accurate pending before preference failure',()=>visibleText('Synthetic notification preference unavailable')&&toggle()?.getAttribute('aria-checked')==='false');notificationFailure=false;
-   await tap('notifications.enable-retry',toggle(),()=>toggle()?.getAttribute('aria-disabled')==='true'||toggle()?.getAttribute('aria-checked')==='true','notification preference saving or on feedback',()=>overview.notify.enabled===true&&toggle()?.getAttribute('aria-checked')==='true');
+   // The switch shows the new setting optimistically. A reply can
+   // arrive before the next overview makes the controls usable again.
+   const notificationReady=()=>toggle()?.getAttribute('aria-disabled')!=='true'&&active('#notification-preview')?.disabled===false;
+   await tap('notifications.disable',toggle(),()=>toggle()?.getAttribute('aria-disabled')==='true'||toggle()?.getAttribute('aria-checked')==='false','notification preference saving or off feedback',()=>overview.notify.enabled===false&&toggle()?.getAttribute('aria-checked')==='false'&&notificationReady());
+   notificationFailure=true;await tap('notifications.enable-error',toggle(),brief(()=>toggle()?.getAttribute('aria-disabled')==='true'),'accurate pending before preference failure',()=>visibleText('Synthetic notification preference unavailable')&&toggle()?.getAttribute('aria-checked')==='false'&&notificationReady());notificationFailure=false;
+   await tap('notifications.enable-retry',toggle(),()=>toggle()?.getAttribute('aria-disabled')==='true'||toggle()?.getAttribute('aria-checked')==='true','notification preference saving or on feedback',()=>overview.notify.enabled===true&&toggle()?.getAttribute('aria-checked')==='true'&&notificationReady());
    const preview=active('#notification-preview');
    for(const value of ['hidden','sender','full',''])await fill('notifications.preview-'+(value||'default'),preview,value,
     ()=>preview.value===value,'exact preview choice visible without requesting native permission',

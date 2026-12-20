@@ -53,7 +53,6 @@ export function App() {
   const open = useStore(store, (s) => s.open);
   const overview = useStore(store, (s) => s.overview);
   const oks = useNeedsYou();
-  const views = useStore(store, (s) => s.views);
 
   // What the Agents tab shows is read once, as soon as there is an overview,
   // so even its first visit draws complete.
@@ -67,7 +66,7 @@ export function App() {
   // conversation (a notification, a link) is a new card pushed over the
   // one that was open, which stays under it until it has arrived.
   const card = usePresence(wide || tab === "outbox" ? null : open, MOTION.pop);
-  const cardKey = card.shown ? convKey(card.shown, views) : "";
+  const cardKey = card.shown ? convKey(card.shown) : "";
   const below = useBelow(card.shown, cardKey, card.leaving);
   const arrived = useSettled(card.shown && !card.leaving ? cardKey : "", MOTION.push);
   const listScroll = useRef(0);
@@ -187,7 +186,6 @@ function Desktop({ tab, oks, overview, store, main }: { tab: Tab; oks: number; o
   const due = outboxAttention(overview).total;
   const unread = chatsUnread(overview);
   const open = useStore(store, (s) => s.open);
-  const views = useStore(store, (s) => s.views);
   const settings = tab === "settings";
   // Lists use the side column. Setup and review are tasks in the workspace,
   // with room to read and act; the current chat stays remembered in the store.
@@ -213,7 +211,7 @@ function Desktop({ tab, oks, overview, store, main }: { tab: Tab; oks: number; o
     ? { "aria-expanded": !list.hidden, "aria-controls": "an-list-column", title: (list.hidden ? "Show the " : "Hide the ") + (id === "settings" ? "settings list" : "chat list") } : {};
   // The main pane moves when its workspace or conversation changes.
   // Topics of one agent are one pane.
-  const pane = workspace ? tab : settings ? "settings" : open ? convKey(open, views) : "none";
+  const pane = workspace ? tab : settings ? "settings" : open ? convKey(open) : "none";
   const columns = workspace ? LIST.rail + "px minmax(0,1fr)"
     : LIST.rail + "px " + (hidden ? "0px" : "clamp(" + LIST.min + "px, var(--an-list-width), max(" + LIST.min + "px, min(" + LIST.max + "px, 100vw - " + (LIST.rail + LIST.conversation) + "px)))") + " minmax(0,1fr)";
   return (

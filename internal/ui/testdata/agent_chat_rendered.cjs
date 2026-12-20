@@ -101,17 +101,33 @@ async function checkReviewHistory(page,width,nav,shots){
  assert.match(body.send_id,/^[a-f0-9]{32}$/);
  assert.deepEqual(body,{host:expected.host,id:expected.id,key:expected.key,attempt:expected.attempt,action:'continue',expect:'needs_human',text:'Use the recorded delivery date.',send_id:body.send_id,report:''});
  assert.equal(await page.evaluate(()=>fixture.threads[fixture.legacyHistory].messages[0].exec.state),'needs_human','queueing an answer does not claim the host completed it');
- // Whatever actions the server lists, no rerun or close control appears.
+ // Whatever actions the server lists, no rerun control appears. MEL-930:
+ // only an advertised resolve offers exactly one inline Mark as handled.
  for(const variant of [{actions:['resolve']},{actions:['accept']},{actions:['reply','accept','resolve']}]){
   await page.evaluate(variant=>{const m=fixture.threads[fixture.legacyHistory].messages[0];delete m.continuation;m.actions=variant.actions;fixture.change();},variant);
   await card.getByText('Exact original clarification for the retained request.',{exact:false}).waitFor();
-  for(const gone of ['Mark as handled','Ask again','Run it again','couldn’t finish'])assert.ok(!(await shown()).includes(gone),variant.actions+': removed '+gone);
+  const close=conversation.getByRole('button',{name:'Mark as handled',exact:true}),closes=variant.actions.includes('resolve');
+  if(closes)await close.waitFor();
+  assert.equal(await close.count(),closes?1:0,variant.actions+': Mark as handled only for an advertised resolve');
+  for(const gone of ['Ask again','Run it again','couldn’t finish'])assert.ok(!(await shown()).includes(gone),variant.actions+': removed '+gone);
  }
  assert.equal(await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/send').length),0,'history and exact continuation never start a replacement conversation');
  assert.equal(await page.evaluate(()=>fixture.staged.length),0,'original history File is never staged for a continuation');
  assert(!await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),'combined history request fits viewport');
  await page.evaluate(()=>fixture.unmount());
  assert.deepEqual(await page.evaluate(async()=>{const d=fixture.bag.comicDrafts.drafts[fixture.legacyHistory];return {text:d.text,sameFile:d.files[0].file===fixture.historyFile,bytes:await d.files[0].file.text()};}),{text:'Keep this original history draft',sameFile:true,bytes:'Original retained draft bytes'},'exact request Reply preserves the original history draft and File object');
+}
+// A conversation link opens its exact chat once: verification entering must
+// not re-key the pane/card and swap the same chat over itself (b6ea06a0).
+async function openPanelChatOnce(page,unknownAgent=false){
+ // unknownAgent: no overview row or cached view names the thread's agent yet,
+ // as for a link opened before the overview arrives.
+ if(unknownAgent){
+  const reads=await page.evaluate(()=>{const n=fixture.requests.filter(r=>r.path.startsWith('/api/overview')).length;fixture.overview.threads=fixture.overview.threads.filter(t=>t.id!==fixture.panelChat);fixture.change();return n;});
+  await page.waitForFunction(n=>fixture.requests.filter(r=>r.path.startsWith('/api/overview')).length>n,reads);await settle(page);
+ }
+ const most=await page.evaluate(async()=>{const root=document.querySelector('#skin').shadowRoot,sel='[data-part="composer"][data-conv="'+fixture.panelChat+'"]';let most=0;const t0=performance.now();fixture.openThread(fixture.panelChat);while(performance.now()-t0<900){most=Math.max(most,root.querySelectorAll(sel).length);await new Promise(requestAnimationFrame);}return most;});
+ assert.equal(most,1,'link-opened chat is drawn once across the pane/card swap window');
 }
 async function checkComposerResize(page,width,shots){
  const field=page.locator('form[data-part="composer"] textarea').filter({visible:true});
@@ -212,7 +228,7 @@ async function checkPanelLayout(page,width,nav,shots){
  await page.getByRole('button',{name:'Connect an agent',exact:true}).waitFor();
  assert.equal(await page.getByRole('heading',{name:'Choose your agents',exact:true}).count(),0,'setup Back returns to the agent list');
 
- await page.evaluate(()=>fixture.openThread(fixture.panelChat));await originalDraft();
+ await openPanelChatOnce(page);await originalDraft();
  await capture('original-draft');
  await backToLists();await nav.getByRole('button',{name:'Agents',exact:true}).click();await workspace('agents');
  await page.evaluate(()=>{fixture.overview.review=[{id:fixture.panelChat,peer:fixture.local,agent_id:fixture.localID,kind:'question',reason:'held',excerpt:'Original panel message',why:'Synthetic decision for the exact retained conversation',at:'2026-10-06T10:00:00Z',notice:false}];fixture.change();});
@@ -250,7 +266,7 @@ async function checkPanelLayout(page,width,nav,shots){
  await page.evaluate(()=>{fixture.savedPanelThreads=fixture.overview.threads;fixture.overview.threads=[];fixture.overview.review=[];fixture.change();});
  try{await chats.getByRole('heading',{name:'No chats yet',exact:true}).waitFor();await capture('chats-empty');}
  finally{await page.evaluate(()=>{fixture.overview.threads=fixture.savedPanelThreads;delete fixture.savedPanelThreads;fixture.change();});}
- await page.evaluate(()=>fixture.openThread(fixture.panelChat));await originalDraft();await capture('restored-draft');
+ await openPanelChatOnce(page);await originalDraft();await capture('restored-draft');
  assert.equal(await page.evaluate(()=>fixture.requests.filter(r=>r.body!==undefined&&r.path!=='/api/refresh'&&!(r.path==='/api/act'&&r.body.do==='read')&&!(r.path==='/api/topic/transfer/location'&&Object.keys(r.body).sort().join(',')==='peer,thread'&&r.body.peer===fixture.local&&r.body.thread===fixture.panelChat)).length),0,'browsing panels sends no work, setup changes, permission grants or file stages');
 }
 const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0.0.1');if(u.pathname==='/'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}#skin{height:100dvh}</style><div id="skin"></div><script type="module" src="/boot.mjs"></script>');return;}if(u.pathname==='/boot.mjs'){res.setHeader('Content-Type','text/javascript');res.end(boot);return;}if(u.pathname==='/send-journal.mjs'){res.setHeader('Content-Type','text/javascript');res.end(sendJournal);return;}if(u.pathname.startsWith('/assets/')){const file=path.resolve(root,'.'+u.pathname.slice(7));if(file.startsWith(root+path.sep)&&fs.existsSync(file)&&fs.statSync(file).isFile()){res.setHeader('Content-Type',file.endsWith('.mjs')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.json')?'application/json':file.endsWith('.woff2')?'font/woff2':'application/octet-stream');res.end(fs.readFileSync(file));return;}}res.statusCode=404;res.end('fixture route missing');});
@@ -305,7 +321,7 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0
    }
 
    await settle(page);const agentsShot=path.join(evidence,'comic-agent-list-'+width+'.png');await page.screenshot({path:agentsShot});shots.push(agentsShot);
-   if(resizeMode){await page.evaluate(()=>fixture.openThread(fixture.panelChat));await checkComposerResize(page,width,shots);assert.deepEqual(errors,[]);await context.close();continue;}
+   if(resizeMode){await openPanelChatOnce(page,true);await checkComposerResize(page,width,shots);assert.deepEqual(errors,[]);await context.close();continue;}
    if(panelMode){
     await checkPanelLayout(page,width,nav,shots);
     assert.deepEqual(errors,[]);await page.evaluate(()=>fixture.unmount());

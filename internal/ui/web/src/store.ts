@@ -1708,11 +1708,7 @@ export class Store {
     if (!o) { this.close(); return; }
     if (!o.focus) o = { ...o, unread: true };
     if (o.focus || o.kind === "dm" && o.preview) o = { ...o, focusSeq: ++this.focusSeq };
-    if (o.kind === "thread" && !o.peer) {
-      const id = o.id;
-      const peer = (this.state.views[id] as T.Thread | undefined)?.peer || (this.state.overview?.threads || []).find((t) => t.id === id)?.peer;
-      if (peer) o = { ...o, peer };
-    }
+    if (o.kind === "thread" && !o.peer) o = { ...o, peer: this.threadPeer(o.id) };
     const cur = this.state.open;
     const cached = this.state.views[o.id];
     const differentPending = this.state.pending && (this.state.pending.kind !== o.kind || this.state.pending.id !== o.id);
@@ -1755,9 +1751,13 @@ export class Store {
     catch (error) { this.toast(errorText(error), "error"); return false; }
   }
 
+  private threadPeer(id: string) {
+    return (this.state.views[id] as T.Thread | undefined)?.peer || this.state.overview?.threads?.find(t => t.id === id)?.peer;
+  }
+
   async openLinkTarget(id: string, kind: "topic" | "thread", context?: OpenContext) {
     this.dismissMessageLanding();
-    await this.landing.start({ open: { kind: kind === "topic" ? "dm" : "thread", id }, topic: context?.topic });
+    await this.landing.start({ open: kind === "topic" ? { kind: "dm", id } : { kind, id, peer: this.threadPeer(id) }, topic: context?.topic });
   }
 
   private viewPatch(o: NonNullable<Open>, v: View | null, same: boolean): Partial<State> {

@@ -64,7 +64,17 @@ async function settle(p){await p.evaluate(async()=>{await document.fonts.ready;a
      const expected=state==='running'?'Stop':state==='interrupted'?'Run it again':state==='awaiting'?'Allow once':null;
      if(expected)await row.getByRole('button',{name:expected,exact:true}).waitFor();
      if(state==='interrupted')await row.getByRole('button',{name:'Mark as handled',exact:true}).waitFor();
-     if(state==='needs_human')assert.equal(await row.getByRole('button',{name:/^(Mark as handled|Ask again)$/}).count(),0,'needs_human result offers no close or rerun control');
+     if(state==='needs_human'){
+      // MEL-930: an advertised resolve closes the needs_human request inline
+      // without a reply or rerun; nothing offers to run it again.
+      assert.equal(await row.getByRole('button',{name:/^(Ask again|Run it again)$/}).count(),0,'needs_human result offers no rerun control');
+      const close=row.getByRole('button',{name:'Mark as handled',exact:true});
+      assert.equal(await close.count(),1,'advertised resolve offers exactly one close control');
+      await close.click();
+      const response=p.waitForResponse(r=>r.url().endsWith('/api/act')&&r.request().postDataJSON()?.do==='resolve');
+      await root.getByRole('dialog').getByRole('button',{name:'Mark as handled',exact:true}).click();await response;
+      assert.deepEqual(posted.map(x=>[x.do,x.id]),[['resolve','approved']],'close targets the confirmed request only, never a rerun or the proposal');
+     }
      if(state==='running'){
       await row.getByRole('button',{name:expected,exact:true}).click();
       const response=p.waitForResponse(r=>r.url().endsWith('/api/act')&&r.request().postDataJSON()?.do==='cancel');

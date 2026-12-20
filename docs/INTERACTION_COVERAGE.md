@@ -1,5 +1,37 @@
 # Next-release interaction coverage and responsiveness
 
+## Opening a chat once and reading earlier messages, December 20, 2026
+
+Comic and Office reuse Telegram Web A `f67a408` local updates
+and reconciliation flow. The pane gets its key on input, using the known
+agent or the thread ID. Receiving the exact root verifies the destination
+and fills that pane. It used to animate a second copy of the chat over the
+first. `TestComicPanelLayoutRendered` and `TestComposerResizeRendered`
+check every frame for one composer, including a link opened before the
+agent appeared in the overview. Neither the phone nor desktop shell needs
+to subscribe to every incoming chat view to choose that key.
+
+For MEL-646, wheel and touch scrolling retain Telegram Desktop `5ff61571`
+edge preloading. A focus scroll from Tab or Shift+Tab now leaves **Earlier
+messages** in view. Enter or Space adds 80 rows and puts focus on the
+reading anchor. `TestTimelineNavigationRendered` verified both directions in
+Comic and Office at 1440 and 390 px. Chromium with touch emulation at
+390 × 844 and 10× history completed 50 page presses with zero anchor drift.
+The slowest of the 61 actions took 88.2 ms to show feedback. The separate
+mouse history and workspace runs at 1440 and 390 px used normal history
+and peaked at 42 ms across 90 actions. A preference is ready for the next
+action only once the control accepts input again.
+
+The integrated Chromium checks also re-ran the previously failing paths.
+`TestQueuedSendRendered` delayed roster freshness, showed the queued send
+in 138–272 ms and removed it on Cancel in 49–50 ms. The exact row stayed
+cancelled across reload. `TestTextPreviewRendered` opened the viewer in
+34–244 ms, waited separately for content and checked the original bytes
+after a decoding error. Review offers Mark as handled only for an explicit
+host resolve action. Follow-up retry retains both files and the newer draft
+after releasing temporary staging slots. These runs used synthetic data
+and do not qualify physical devices or all controls.
+
 ## Immediate feedback during sync, December 19, 2026
 
 Comic and Office reuse Telegram Web A `f67a408` (apply locally, request,

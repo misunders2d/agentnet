@@ -73,6 +73,11 @@ async function pressEarlier(page,seq,touch){
   const targets=root.querySelectorAll('[data-an-named-target="'+seq+'"]');
   const button=targets[0];
   if(targets.length!==1||button.disabled||button.textContent!=='Earlier messages')throw Error('Earlier button unavailable');
+  // Reveal the explicit page control through its focus path. A direct
+  // scroll near the edge preloads history and moves the button before
+  // touch dispatch. The wheel scenario measures that path separately.
+  button.focus({preventScroll:true});
+  if(root.activeElement!==button)throw Error('Earlier button not focused');
   button.scrollIntoView({block:'nearest',behavior:'instant'});
   const r=button.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
   if(!button.contains(root.elementFromPoint(x,y)))throw Error('Earlier button obscured');

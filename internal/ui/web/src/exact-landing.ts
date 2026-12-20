@@ -28,9 +28,7 @@ function checkLink(view: View, { open, topic }: Binding) {
     const thread = view as T.Thread;
     if (thread.topic?.id !== open.id || !thread.messages?.some(m => m.id === open.id && !m.deleted))
       throw Error("That exact conversation root is not available on this device.");
-    return { ...open, peer: thread.peer };
   }
-  return open;
 }
 
 export function exactLanding(d: {
@@ -61,7 +59,7 @@ export function exactLanding(d: {
       pending = binding;
       shown = undefined;
       d.publish();
-      let view: View, target = open;
+      let view: View;
       try {
         view = await (open.kind === "dm" ? d.api().dm(open.id) : d.api().thread(open.id));
         if (pending !== binding) return false;
@@ -69,7 +67,7 @@ export function exactLanding(d: {
         const cached = d.cached(open.id);
         if (cached && typeof view.seq === "number" && (cached.seq || 0) > view.seq) view = cached;
         if (row) checkRow(view, row, d.self());
-        else target = checkLink(view, binding);
+        else checkLink(view, binding);
       } catch (e) {
         if (pending !== binding) return false;
         clear();
@@ -77,7 +75,7 @@ export function exactLanding(d: {
         throw e;
       }
       clear();
-      d.enter({ ...binding, open: target }, view);
+      d.enter(binding, view);
       return true;
     },
   };

@@ -78,7 +78,7 @@ func TestTextPreviewRendered(t *testing.T) {
 	})
 	ts.Start()
 	defer ts.Close()
-	browserCheck(t, "testdata/text_preview_rendered_check.cjs", ts.URL+"/?t="+testToken)
+	t.Log(browserCheck(t, "testdata/text_preview_rendered_check.cjs", ts.URL+"/?t="+testToken))
 	if f.reads.Load() != 10 {
 		t.Fatalf("explicit fetch count: %d, want 10 across desktop and phone", f.reads.Load())
 	}
