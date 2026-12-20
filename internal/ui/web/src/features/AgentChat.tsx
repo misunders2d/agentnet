@@ -116,24 +116,18 @@ function agentTopic(room: T.DMThread | T.Thread | null | undefined, target: Agen
   if (!room || !("agents" in room)) return undefined;
   const topics = new Map((room.topics || []).map(t => [t.id, t]));
   // The newest open topic where this exact agent is active: never a done or archived one.
-  return (room.agents || []).filter(a => a.topic && a.host.address === target.host && a.agent_id === target.agentId && a.state === "active")
+  return (room.agents || []).filter(a => a.topic && a.host.address === target.host && (!target.hostKey || a.host.fingerprint === target.hostKey) && a.agent_id === target.agentId && a.state === "active")
     .map(a => topics.get(a.topic!)).filter((t): t is T.ThreadSummary => !!t && t.state !== "done" && t.state !== "archived")
     .sort((a, b) => (b.last_at || "").localeCompare(a.last_at || ""))[0]?.id;
 }
 
-/** useMyAgentsRoom: the person's My agents room view, cached or read once, to open an agent's existing chat at once. */
+/** useMyAgentsRoom: the person's My agents room, read through the store's
+ *  shared prefetch (one request for every button, kept live in the store). */
 function useMyAgentsRoom(skip = false): { id: string; view: T.DMThread | T.Thread | null } | undefined {
   const store = useApp();
   const roomId = useStore(store, s => myAgentsRoomId(s.overview)), cached = useStore(store, s => roomId ? s.views[roomId] : undefined);
-  const seq = useStore(store, s => s.overview?.seq);
-  const [fetched, setFetched] = useState<T.DMThread | null>(null);
-  useEffect(() => {
-    if (skip || !roomId || cached) return;
-    let alive = true;
-    store.api.dm(roomId).then(v => { if (alive) setFetched(v); }, () => {});
-    return () => { alive = false; };
-  }, [store, roomId, !!cached, seq, skip]);
-  return roomId ? { id: roomId, view: cached || fetched } : undefined;
+  useEffect(() => { if (!skip && roomId && !cached) void store.prefetch({ kind: "dm", id: roomId }); }, [store, roomId, !!cached, skip]);
+  return roomId ? { id: roomId, view: cached || null } : undefined;
 }
 
 /** Chat with an agent opens its existing chat when there is one (owner design
@@ -145,10 +139,16 @@ export function AgentChatButton({target, onStarted, room, fresh, variant = "act"
   room = room || own;
   // fresh: an explicit new chat (old history's recovery choices), never the existing one.
   const topic = room && !fresh ? agentTopic(room.view, target) : undefined;
-  const click = () => {
-    if (!room || !topic) { setOpen(true); return; }
-    onStarted?.(); store.showTab("chats");
-    void store.openUnread({ kind: "dm", id: room.id }, topic);
+  const go = (id: string, t: string) => { onStarted?.(); store.showTab("chats"); void store.openUnread({ kind: "dm", id }, t); };
+  const click = async () => {
+    if (!room || fresh) { setOpen(true); return; }
+    if (topic) { go(room.id, topic); return; }
+    if (room.view) { setOpen(true); return; }
+    // Still loading: a room not read yet is not "no chat" (Codex review, 2026-12-20).
+    const view = await store.prefetch({ kind: "dm", id: room.id });
+    if (!view) { store.toast("Couldn't check your agent chats. Try again.", "error"); return; }
+    const t = agentTopic(view, target);
+    if (t) go(room.id, t); else setOpen(true);
   };
   return <>
     <Button data-new-chat-choice size="sm" variant={variant} disabled={!!target.unavailable} title={target.unavailable} onClick={click}>

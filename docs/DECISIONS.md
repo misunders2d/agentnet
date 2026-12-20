@@ -1562,6 +1562,17 @@ Owner answers (2026-12-20) to the design review of every skin:
   several of the same action; the wide rail is 76 px so its labels fit at
   the 14 px floor (at 1024 px, 1024 − 76 − 440 = 508 px for the list, above
   its 480 px maximum).
+- Codex review of the branch (2026-12-20): Chat with reopens an agent's chat
+  only for the same host key, and waits for the store's shared My agents read
+  (a room still loading is not "no chat"; a failed read says so). The Agents
+  line counts standing grants on this computer, one verified person once.
+  Requests drops the stale "No result reported" list (nothing to decide);
+  items you decide on your other devices and questions asked of you stay,
+  as decisions and requests that are yours, and reports from other computers
+  stay because they carry exact native and remote approvals. The in-chat
+  menu's "Answer their questions automatically…" stays: a contextual action
+  through the same confirmation, not a second explanation. Storage sizes keep
+  KB/MB words on 1024-based values, as file managers show.
 
 ## December 20, 2026 — the skin collection keeps Classic and Pulp
 

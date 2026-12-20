@@ -15,23 +15,19 @@ const {chromium} = require(process.env.AGENTNET_PLAYWRIGHT);
     await p.goto(new URL(process.argv[2]).origin+'/?skin=comic');
     await p.getByRole('navigation',{name:'Main'}).getByRole('button',{name:/^Requests/}).click();
     const card = id => p.locator('[data-card$="'+id+'"]');
-    // Stale: listed apart as no result, never a decision.
-    const stale = card(':stale-request');
-    await stale.waitFor();
-    assert.equal(await p.locator('#oks-unreported').textContent(), 'No result reported');
-    assert.equal((await stale.locator('[data-unreported]').textContent()).trim(), 'No result reported · your laptop is suspended until it updates AgentNet');
-    assert.equal(await stale.getByText(/Decide on/).count(), 0, 'a stale word is no decision');
-    assert.equal(await stale.getByText('No result', {exact:true}).count(), 1, 'tagged as no result');
     // Running: work, never a decision.
     const running = card(':running-request');
     await running.getByText(/^Running on your laptop\./i).waitFor();
+    // Stale: nothing to decide, so not listed in Requests at all (owner, 2026-12-20: only decisions).
+    assert.equal(await card(':stale-request').count(), 0, 'a stale word is no request');
+    assert.equal(await p.locator('#oks-unreported').count(), 0, 'no informational No result list');
     assert.equal(await running.getByText(/Decide on/).count(), 0, 'running is no decision');
     // Current awaiting: decided on the laptop.
     await card(':awaiting-request').getByText(/^Decide on your laptop/i).waitFor();
     assert.match(await p.locator('header').first().textContent(), /Requests/);
     assert.equal(await p.getByText(/things? needs? you/).count(), 0, 'nothing is counted as needing this device');
     // A suspended device's copy says so; the headline is everyone else's.
-    await card(':stale-request').click();
+    await card(':awaiting-request').click();
     const bubble = p.locator('[data-mid="tolerance-msg"]');
     await bubble.waitFor();
     await p.getByText(/Delivered · Bob’s phone is suspended until it updates AgentNet/).first().waitFor();
@@ -54,5 +50,5 @@ const {chromium} = require(process.env.AGENTNET_PLAYWRIGHT);
     assert.deepEqual(errors, [], 'runtime errors');
     await ctx.close();
   } finally { await browser.close(); }
-  console.log('peer tolerance rendered PASS: stale words read as no result, running as work, a current one as a decision; a suspended device named on its copy; a device not sent to named, never delivered');
+  console.log('peer tolerance rendered PASS: stale words are not requests, running as work, a current one as a decision; a suspended device named on its copy; a device not sent to named, never delivered');
 })().catch(e=>{console.error(e);process.exit(1);});

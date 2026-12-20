@@ -110,9 +110,9 @@ export function Permissions({ grants }: { grants: Grant[] | null }) {
   const ownQ = own ? [{ key:own.peer, name:"My agents", note:"Your agents on your other computers · " + (own.approved ? (own.questionStatus && own.questionStatus !== "active" ? "Paused: " + own.questionStatus : "On") : "Off"), on:own.approved, run:() => setChange({what:own.approved ? "unapprove" : "approve", g:own}) }] : [];
   const ownT = own ? [{ key:own.peer, name:"My devices", note:"Your agents on your other computers · " + (own.tasks ? (own.tasks === "active" ? "On" : "Paused: " + own.tasks) : "Off"), on:!!own.tasks, run:() => setChange({what:own.tasks ? "revoke_tasks" : "grant_tasks", g:own}) }] : [];
   const qRows = [...ownQ,
-    ...answers.map((g) => ({ key: g.peer, name: name(g), note: g.person ? (g.questionStatus === "active" ? "All their devices" : "Paused: " + g.questionStatus) : separateNote(g, "questions"), separate:g.ownDevice?.questions === "person" || g.ownDevice?.questions === "own", on: true, run: () => setChange({ what: "unapprove", g }) })),
+    ...answers.map((g) => ({ key: g.peer, name: name(g), note: g.questionStatus && g.questionStatus !== "active" ? "Paused: " + g.questionStatus : g.person ? "All their verified devices" : separateNote(g, "questions"), separate:g.ownDevice?.questions === "person" || g.ownDevice?.questions === "own", on: true, run: () => setChange({ what: "unapprove", g }) })),
     ...others.map((g) => ({ key: g.peer, name: name(g), note: "Asks you first", on: false, run: () => setChange({ what: "approve", g }) }))];
-  const tRows = [...ownT, ...tasks.filter((g) => g !== own).map((g) => ({ key: g.peer, name: name(g), note: g.tasks === "active" ? (g.person ? "All their devices" : separateNote(g, "tasks")) : "Paused: " + g.tasks, separate:g.ownDevice?.tasks === "person" || g.ownDevice?.tasks === "own", on: true, run: () => setChange({ what: "revoke_tasks", g }) }))];
+  const tRows = [...ownT, ...tasks.filter((g) => g !== own).map((g) => ({ key: g.peer, name: name(g), note: g.tasks === "active" ? (g.person ? "All their verified devices" : separateNote(g, "tasks")) : "Paused: " + g.tasks, separate:g.ownDevice?.tasks === "person" || g.ownDevice?.tasks === "own", on: true, run: () => setChange({ what: "revoke_tasks", g }) }))];
   return (
     <article className="rounded-2xl bg-surface p-4 stroke">
       <Grants title="Answer questions automatically for" empty="Only you. Everyone else’s questions wait for you in Requests." what="automatic answers" rows={qRows} />
@@ -120,7 +120,7 @@ export function Permissions({ grants }: { grants: Grant[] | null }) {
       <Grants title="Run tasks without asking for" empty="Only you. Other people’s tasks wait for your OK in Requests." what="tasks without asking" rows={tRows} />
       {native.length > 0 && <h3 className="pt-3 font-bold">Allowed by device trust</h3>}
       {native.length > 0 && <ul aria-label="Tasks allowed by device trust">{native.map((g) => <li key={g.peer} className="pt-2 text-[14px]"><span className="font-semibold">{name(g)}</span><span className="block text-[14px] text-muted">{g.nativeTasks === "active" ? "Direct tasks allowed" : "Direct tasks paused: " + g.nativeTasks}. Managed through this computer’s device trust.</span></li>)}</ul>}
-      <p className="pt-3 text-[14px] text-text-2">Your own phones and computers never need asking.</p>
+      <p className="pt-3 text-[14px] text-text-2">Your own verified phones and computers never need asking.</p>
       <Details label="More detail">
         <div className="space-y-2 pt-1 text-[14px] text-muted">
           <p>These permissions are for {host}. Other computers that run your agents keep their own.</p>
@@ -139,14 +139,19 @@ export function Permissions({ grants }: { grants: Grant[] | null }) {
 export function PermissionsLine({ grants }: { grants: Grant[] | null }) {
   const store = useApp();
   const o = useStore(store, (s) => s.overview);
-  const own = grants?.find((g) => g.person && g.person === o?.person?.person);
-  // Only standing grants that hold now, for other people or devices: your own devices never count, paused grants do not allow.
+  const me = o?.person?.person;
+  // Standing grants on this computer that hold now, for other people or
+  // devices; one verified person counts once however many of their devices
+  // hold a grant. Your own devices never count, paused grants do not allow,
+  // and an agent's accepted chat invitation is separate (Codex review, 2026-12-20).
+  const personOf = new Map<string, string>();
+  for (const p of o?.people || []) for (const d of p.devices || []) if (p.person) personOf.set(d.address, p.person);
   const live = (g: Grant) => g.approved && (!g.questionStatus || g.questionStatus === "active") || g.tasks === "active" || g.nativeTasks === "active";
-  const others = new Set((grants || []).filter((g) => g !== own && !g.ownDevice && live(g)).map((g) => g.person || g.peer));
+  const others = new Set((grants || []).filter((g) => !g.ownDevice && live(g)).map((g) => g.person || personOf.get(g.peer) || g.peer).filter((k) => k !== me));
   const who = !grants ? "Checking…" : others.size === 0 ? "Only you" : others.size === 1 ? "You and 1 other" : "You and " + others.size + " others";
   return (
     <p className="flex flex-wrap items-center gap-x-2 text-[15px]" data-part="permissions-line">
-      <span className="text-text-2">Who can use your agents without asking:</span>
+      <span className="text-text-2">Allowed without asking on this computer:</span>
       <span className="font-semibold" aria-busy={!grants || undefined}>{who}</span>
       <Button size="sm" variant="ghost" className="underline decoration-ink/30 underline-offset-4" onClick={() => store.showTab("settings", "permissions")} aria-label="Change who can use your agents">Change</Button>
     </p>

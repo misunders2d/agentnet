@@ -9,7 +9,7 @@ const at='2026-10-15T10:00:00Z',message=(id,body,extra={})=>({id,lid:id,body,fro
 window.view={id:'c'.repeat(64),kind:'dm',role:'member',peer,created:at,mine:true,agents:[],guests:[{pid:'guest-current',host:{...peer,label:'Cedar',person:'cedar',address:'cedar/office'},inviter:me,host_here:false,state:'active',state_text:'Active guest',shared:[],can_end:true}],topics:[],messages:[message('1'.repeat(32),'Parent anchor'),message('2'.repeat(32),'Ordinary correlated turn',{reply_to:'1'.repeat(32)}),message('3'.repeat(32),'Separated agent report',{kind:'answer',verified_agent:true,reply_to:'1'.repeat(32)}),message('4'.repeat(32),'Intentional quote',{reply_to:'1'.repeat(32),quote:'1'.repeat(32)})]};
 window.overview={seq:1,topic_list:true,me:{...me,agent:false},person:me,persons:true,people:[peer],peers:[],threads:[],review:[],links:[],held:[],needs_you:[],reminders:[],group_invitations:[],quarantine:[],dms:[{id:view.id,peer,count:4,unread:0,last_at:at}],directory:{current:true,members:[]},agent_devices:[],files:{max_file:1048576,max_count:8}};window.posts=[];
 let open,changed;
-const skins=['comic','classic','holonet','zoom','office','pulp'].map(id=>({id,name:id[0].toUpperCase()+id.slice(1),api:1}));
+const skins=['comic','classic','office','pulp'].map(id=>({id,name:id[0].toUpperCase()+id.slice(1),api:1}));
 const host={version:1,platform:'daemon',workspace:{id:'default',address:me.address,name:'Fixture',endpoint:location.origin,realm:''},workspaces:null,skins,onSkinsChange:()=>()=>{},onOpen(fn){open=fn;},listen(fn){changed=fn;return()=>{};},selectSkin(id){window.chosen=id;},api:async(p,body)=>{
  if(p.startsWith('/api/overview'))return structuredClone(overview);
  if(p.startsWith('/api/dm?'))return structuredClone(view);
@@ -34,7 +34,7 @@ const server=http.createServer((req,res)=>{
  let f;
  const m=/^\/skins\/([^/]+)\/(.+)$/.exec(p);
  if(m){
-  if(['classic','holonet','zoom'].includes(m[1])){
+  if(['classic'].includes(m[1])){
    if(m[2]==='skin.json')f=path.join(collection,'skins',m[1],'skin.json');
    else if(m[2]==='manifest.mjs'){res.setHeader('Content-Type','text/javascript');res.end('export default '+fs.readFileSync(path.join(collection,'skins',m[1],'skin.json'),'utf8'));return;}
    else f=path.join(collection,'skins',m[1],'src',m[2]);
@@ -48,7 +48,7 @@ const server=http.createServer((req,res)=>{
 (async()=>{let browser;try{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
  browser=await chromium.launch({headless:true,executablePath:process.env.AGENTNET_CHROMIUM});
- for(const skin of (process.env.AGENTNET_TEST_SKINS||(process.env.AGENTNET_COLLECTION_SOURCE?'comic,classic,holonet,zoom,office,pulp':'comic')).split(','))for(const width of [1280,390]){
+ for(const skin of (process.env.AGENTNET_TEST_SKINS||(process.env.AGENTNET_COLLECTION_SOURCE?'comic,classic,office,pulp':'comic')).split(','))for(const width of [1280,390]){
   const phone=width<1024,context=await browser.newContext({viewport:{width,height:844},isMobile:phone,hasTouch:phone,reducedMotion:'reduce'}),page=await context.newPage(),errors=[];page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.stack));
   await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
   await page.goto(origin+'/?skin='+skin);await page.waitForFunction(()=>window.ready);await page.evaluate(()=>openChat());await page.locator('#skin').getByText('Intentional quote',{exact:false}).first().waitFor();if(skin!=='comic')await page.waitForFunction(()=>bar.element.shadowRoot.querySelector('.launcher').hidden);
