@@ -37,6 +37,13 @@ async function check(browser, phone, times) {
     await p.getByRole('button', { name: /^Bob/ }).first().click();
     const preview = name => p.getByRole('button', { name: 'Preview ' + name, exact: true });
     await preview('held.md').waitFor();
+    // The chat pane slides in (an-nudge-in, an-push-in). A click retried
+    // during that motion makes Playwright force a scroll alignment, which may
+    // leave the timeline at its top; wait until the row is still, as a
+    // person's tap would.
+    await (await preview('held.md').elementHandle()).waitForElementState('stable');
+    const scroller = await p.getByRole('log', { name: 'Messages' }).evaluateHandle(log => log.parentElement);
+    assert.ok(await scroller.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 2), 'the chat opens at its latest message');
 
     // 1. A read held past the bound: the viewer and its loading line show at the tap.
     times.open.push(await timed(() => preview('held.md').click(), viewer(p, 'held.md').getByRole('status').filter({ hasText: 'Opening held.md…' })));
@@ -78,8 +85,15 @@ async function check(browser, phone, times) {
 
     {
       const near = preview('near.md');
-      await near.scrollIntoViewIfNeeded();
+      // Earlier steps may leave the reader above the bottom; the timeline
+      // then rightly keeps that position. This step follows the bottom, so
+      // reach it with the wheel, as a reader would.
+      const area = await scroller.boundingBox();
+      await p.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+      await p.mouse.wheel(0, 5000);
+      await p.waitForFunction(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 2, scroller, { timeout: 5000 });
       const before = await near.boundingBox();
+      assert.ok(before.y >= area.y && before.y + before.height <= area.y + area.height, 'Preview near.md is in view at the bottom');
       // Catch even a brief collapse between insertion and decode.
       const picture = p.getByRole('button', { name: 'Open picture adjacent.png' });
       await picture.evaluate((box, nearEl) => {
