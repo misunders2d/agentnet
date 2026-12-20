@@ -21,6 +21,11 @@ import (
 // External hosts are separate from member persons: their keys never become
 // asker, invite, dismiss, TaskKeys or Fan authority.
 func (m *dmMembers) loadHosts(q dbq, events []protocol.ParticipationEvent) error {
+	return m.loadHostsIn(q, events, nil)
+}
+
+// roomIndex may be shared only by calls using the same transaction and room.
+func (m *dmMembers) loadHostsIn(q dbq, events []protocol.ParticipationEvent, roomIndex *map[string]bool) error {
 	// Reconstruct host evidence once inside this fresh operation. No person,
 	// roster or chain result survives the call or replaces a later fence.
 	source := q
@@ -91,25 +96,20 @@ unwrapped:
 	} else {
 		clear(m.hosts)
 	}
-	m.roomEvents = map[string]bool{}
+	m.roomEvents = nil
 	m.roomAuthors = map[string]personRow{}
 	if m.group != nil {
-		rows, err := q.Query(`SELECT hash FROM room_membership_events WHERE conv=?`, m.group.State.Conv)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var h string
-			if err = rows.Scan(&h); err != nil {
-				rows.Close()
+		if roomIndex != nil && *roomIndex != nil {
+			m.roomEvents = *roomIndex
+		} else {
+			index, err := readRoomMembershipIndex(q, m.group.State.Conv)
+			if err != nil {
 				return err
 			}
-			m.roomEvents[h] = true
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
+			m.roomEvents = index
+			if roomIndex != nil {
+				*roomIndex = index
+			}
 		}
 		for _, ev := range events {
 			if !m.roomEvents[ev.Hash()] {
@@ -184,6 +184,28 @@ unwrapped:
 		}
 	}
 	return m.loadDepartedTaskKeys(q, events)
+}
+
+func readRoomMembershipIndex(q dbq, conv string) (map[string]bool, error) {
+	index := map[string]bool{}
+	rows, err := q.Query(`SELECT hash FROM room_membership_events WHERE conv=?`, conv)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var h string
+		if err = rows.Scan(&h); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		index[h] = true
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	return index, nil
 }
 
 func externalDM(root protocol.ConvRoot) bool {

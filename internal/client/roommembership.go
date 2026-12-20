@@ -42,13 +42,22 @@ func roomMembershipProof(q dbq, packet GroupContext) ([]protocol.ParticipationEv
 	if err != nil {
 		return nil, err
 	}
+	// Each PID reads the same counted-event index in a transaction. Plain
+	// database callers still open a fresh host-evidence snapshot per PID.
+	loadHosts := m.loadHosts
+	if _, ok := q.(*sql.Tx); ok {
+		var index map[string]bool
+		loadHosts = func(q dbq, events []protocol.ParticipationEvent) error {
+			return m.loadHostsIn(q, events, &index)
+		}
+	}
 	var proof []protocol.ParticipationEvent
 	for _, pid := range ids {
 		evs, e := participationEventsIn(q, packet.State.Conv, pid)
 		if e != nil {
 			return nil, e
 		}
-		if e = m.loadHosts(q, evs); e != nil {
+		if e = loadHosts(q, evs); e != nil {
 			return nil, e
 		}
 		p := resolve(packet.State.Conv, pid, evs, m)
