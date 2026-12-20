@@ -1,5 +1,28 @@
 # Next-release interaction coverage and responsiveness
 
+## Browser lists with many saved chats, December 20, 2026
+
+MEL-942 keeps the per-view reads used for TDLib-style scoped history
+(`03220f6b`). Both list and open read one directory each. A list groups
+only the roots joined by a recovered person, then reads membership and
+account state in two batches. No directory survives the view. Writes
+still check current proof and their exact storage guards.
+
+In four alternating Chromium runs per build at 390 × 844, with real
+IndexedDB and the relay held, a cold list of 1,000 chats with five
+messages each took 1,049–1,342 ms at `ec18a8e1` and 661–753 ms after.
+A trusted tap put the chat title on screen in 88–122 ms and the log in
+177–234 ms. For one chat with 5,000 rows the list times overlapped.
+Synthetic data, local Linux, no physical-device claim.
+
+`TestBrowserMessengerFieldsEngine` checks 20 independent roots,
+a subsequent account change and the membership guard. The old list
+made 40 serial metadata reads and 60 family searches for those roots.
+`TestMEL736OneBrowserParity` checks actual recovered roots,
+`TestBrowserConversationDeletionMatchesGo` their shared deletion,
+and `TestBrowserConvIndexRealIndexedDB` sparse and interleaved
+membership, deleted-account and attention keys.
+
 ## Device replies, chat reads and slow controls, December 20, 2026
 
 MEL-942 keeps the scoped thread read (TDLib `03220f6b`) and resolves each

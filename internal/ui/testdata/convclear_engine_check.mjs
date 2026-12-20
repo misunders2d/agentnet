@@ -321,8 +321,10 @@ assert.deepEqual((await a.overview()).removed_devices, [{ address: tablet.addres
   const w3 = await world(), { alice: a3, bob: b3 } = w3;
   const first = await a3.newDM(b3.address), rec = await a3.store.get('convs', first), later = wire.newID().padEnd(64, '0').slice(0, 64);
   await a3.store.write([{ s: 'convs', k: later, v: { ...rec, id: later, created: rec.created + 1 } }]);
-  const real = a3.continuityDMs.bind(a3); // the family as a recovered person's (personcontinuity covers how it forms)
-  a3.continuityDMs = async (id, convs = null, aliases = null) => [first, later].includes(id) ? (convs || await a3.store.all('convs')).filter((c) => [first, later].includes(c.id)).sort((x, y) => x.created - y.created) : real(id, convs, aliases);
+  // Supply the recovered alias, then exercise the real grouping for the
+  // list, deletion and reopen. Person continuity tests verify the proof.
+  const people = a3.logicalPersons.bind(a3), previous = wire.newID();
+  a3.logicalPersons = async persons => (await people(persons)).set(previous, rec.peer);
   check((await a3.overview()).dms.filter((d) => [first, later].includes(d.id)).length === 1, 'the recovered person\'s empty chat is one listed row');
   await a3.api('/api/conversation/delete', { conv: first });
   const markers = (await a3.store.all('erased')).filter((r) => [first, later].includes(r.conv));

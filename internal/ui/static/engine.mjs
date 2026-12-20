@@ -14,7 +14,7 @@
 
 import * as wire from "./wire.mjs";
 import { maskSpoilers } from "./spoilers.mjs";
-import { threadIndexed, readThreadRows, projectDeviceThreads, readChatView, replyTopics, chatDepths, dmPageQuery, dmPageWindow } from "./chatprojection.mjs";
+import { threadIndexed, readThreadRows, projectDeviceThreads, readChatView, readListMetadata, replyTopics, chatDepths, dmPageQuery, dmPageWindow } from "./chatprojection.mjs";
 import { contributionPreview, contributionApply, contributionRecheck } from "./historycontribution.mjs";
 import {deviceHistory,deviceHistoryDirection,deviceHistoryPeer,directHistoryRow} from "./devicehistory.mjs";
 import {directTopics} from "./directtopics.mjs";
@@ -220,10 +220,9 @@ export async function openIDB(name = "agentnet", lock, onUpgrade) {
     has: async(s,k)=>(await db.getKey(s,k))!==undefined,
     async getMany(s, keys) {
       const tx = db.transaction(s);
-      // A large saved conversation can have thousands of absent attention
-      // registers. Probe a bounded set of keys in this same snapshot before
-      // issuing one request per row. Never load an unrelated register.
-      if (s === "kv" && keys.length >= 64 && keys.every(k => typeof k === "string" && k.startsWith("attention/"))) {
+      // Most list and attention keys are absent. Probe a bounded range of
+      // keys in this same snapshot first. Never load unrelated values.
+      if (s === "kv" && keys.length >= 64 && keys.every(k => typeof k === "string" && /^(attention|room-memberships|deleted-account)\//.test(k))) {
         const wanted = new Set(keys);
         let lo = keys[0], hi = lo;
         for (const k of wanted) { if (k < lo) lo = k; if (k > hi) hi = k; }
@@ -4433,8 +4432,9 @@ export class Engine {
 
   // Messaging equivalence only. Signed roots, history grants and native
   // authority retain their exact original person IDs.
-  async logicalPersons() {
-    const people=[...new Map([...await this.store.all("persons"),this.me].filter(Boolean).map(p=>[p.person,p])).values()], aliases=new Map(people.map(p=>[p.person,p.person])), emails=new Map();
+  async logicalPersons(persons = null) {
+    persons ||= await this.store.all("persons");
+    const people=[...new Map([...persons,this.me].filter(Boolean).map(p=>[p.person,p])).values()], aliases=new Map(people.map(p=>[p.person,p.person])), emails=new Map();
     if(!people.some(p=>p.email))return aliases;
     const heads=new Map((await this.store.prefix("kv","continuity-head/")).map(h=>[h.person,h.hash]));
     if(!heads.size)return aliases;
@@ -4451,7 +4451,7 @@ export class Engine {
   }
 
   // One read view's aliases, resolved once (presentation only).
-  viewAliases(view) { return view.aliases ||= this.logicalPersons(); }
+  viewAliases(view) { return view.aliases ||= this.logicalPersons(view.persons); }
 
   async refreshContinuity() {
     if(this.continuityRefreshTask){this.continuityRefreshAgain=true;return this.continuityRefreshTask;}
@@ -4502,16 +4502,17 @@ export class Engine {
 
   // The DM a chat's actions act on: a person who signed in again keeps one
   // chat under an earlier DM's id; their current DM here, or "" when none.
-  async localCurrentDM(id, convs=null, aliases=null) {
+  async localCurrentDM(id, family=null, aliases=null) {
     aliases ||= await this.logicalPersons();
-    const family=await this.continuityDMs(id,convs,aliases);if(family.length<2)return id;
+    family ||= await this.continuityDMs(id, null, aliases);
+    if (family.length < 2) return id;
     const peer=aliases.get(family[0].peer)||family[0].peer;
     return family.find(c=>c.peer===peer)?.id||"";
   }
   // Participations of every DM a chat shows, so an agent brought into the
   // current DM is listed in a chat opened under an earlier DM's id.
-  async messagingParticipationsOf(c, view=null) {
-    const family=await this.continuityDMs(c.id,view?.convs,view&&await this.viewAliases(view));if(family.length<2)return this.participationsOf(c,view);
+  async messagingParticipationsOf(c, view, family) {
+    if(family.length<2)return this.participationsOf(c,view);
     const out=[];for(const f of family)out.push(...await this.participationsOf(f,view));return out;
   }
   async currentDM(id) {
@@ -4546,9 +4547,10 @@ export class Engine {
     return (await Promise.all([...ids].map(id=>view?.byConv&&!targets.size?view.byConv.inbox.get(id)||[]:this.store.byConv("inbox",id)))).flat().filter(r=>r.local&&r.sub==="continuity");
   }
 
-  async messagingMessages(id,inbox,outbox,read) {
+  async messagingMessages(id,inbox,outbox,read,family=null) {
     const aliases=read?await this.viewAliases(read):await this.logicalPersons();
-    const family=await this.continuityDMs(id,read?.convs,aliases), rows=[], target=await this.localCurrentDM(id,read?.convs,aliases);
+    family ||= await this.continuityDMs(id, read?.convs, aliases);
+    const rows=[], target=await this.localCurrentDM(id,family,aliases);
     rows.push(...await this.continuityNotices(family[0]?.id||id,family,read));
     for(const c of family.length?family:[{id}])rows.push(...(await this.convMessages(c.id,inbox,outbox,read)).map(m=>c.id===target?m:{...m,other_dm:true})); // only the current DM's messages can be shared by an invitation
     return sortChatDisplay([...new Map(rows.map(m=>[m.id,m])).values()]);
@@ -12509,12 +12511,21 @@ export class Engine {
   // One presentation operation shares its saved rows. Actions and admission
   // never use this view: their current reads and transaction checks stay intact.
   async readView(conv = null, listRead = null, saved = null) {
-    const family=conv===null?null:await this.continuityDMs(conv);
+    // Use the same records to choose this chat's roots and to display them.
+    // Never carry a directory from a previous read into the next one.
+    let directory;
+    if (conv !== null) {
+      const [convs, persons] = await Promise.all([this.store.all("convs"), this.store.all("persons")]);
+      const aliases = await this.logicalPersons(persons);
+      const family = await this.continuityDMs(conv, convs, aliases);
+      directory = { convs, persons, aliases, family };
+      if (family.length) conv = family.map(c => c.id);
+    }
     if (saved && saved.seq === this.seq && saved.mark === this.store.messageMark) {
       const byConv = saved.rows.deref();
       if (byConv) listRead = Promise.resolve({byConv});
     }
-    return this.attentionSnapshot(await readChatView(this.store,{me:this.me,fingerprint:this.fp},family?.length?family.map(c=>c.id):conv,listRead));
+    return this.attentionSnapshot(await readChatView(this.store,{me:this.me,fingerprint:this.fp},conv,listRead,directory));
   }
 
   // Overlap the first message read with loading the skin. Only the device
@@ -12561,12 +12572,14 @@ export class Engine {
 
   async buildOverview(listArchived, capturedSeq, reading) {
     const read=await reading, persons=read.persons,aliases=await this.viewAliases(read);
+    const { peers, recovered, deleted, memberships } = await readListMetadata(this.store, read, aliases);
+    read.roomMemberships = memberships;
     const notify=await this.notifyView(read),mutes=new Set(notify?.mutes||[]),unreadRows=[],collectUnread=this.unreadIndex?.seq!==capturedSeq;
     const people = persons.filter(p=>(aliases.get(p.person)||p.person)===p.person).map((p) => this.personView(p));
     const listedSeen = new Set();
     for (const m of this.members.list) {
       const l = m.person && this.listed && this.listed.get(m.person.hash);
-      if (!l || listedSeen.has(l.person) || persons.some((p) => p.person === l.person)) continue;
+      if (!l || listedSeen.has(l.person) || peers.has(l.person)) continue;
       listedSeen.add(l.person);
       people.push({ label: l.label, ...(l.picture ? { picture: l.picture, picture_url: this.pictureURL(l.picture) } : {}), address: l.devices[0].address, state: "listed",
         devices: l.devices.map((d) => ({ address: d.address, name: d.address.split("/")[1], fingerprint: d.fingerprint })) });
@@ -12580,11 +12593,11 @@ export class Engine {
     const needsYou = [], heldTurns = []; // what waits for this person (client.PageReview), by conversation
     const seenContinuity=new Set();
     for (const c of read.convs) {
-      const family=await this.continuityDMs(c.id,read.convs,aliases),view=family[0]?.id||c.id;
+      const key=aliases.get(c.peer)||c.peer, family=c.kind==="group"?[c]:recovered.get(key)||[c], view=family[0].id;
       if(seenContinuity.has(view))continue;seenContinuity.add(view);
-      const peer = persons.find((p) => p.person === (aliases.get(c.peer)||c.peer));
-      let msgs = (await this.messagingMessages(c.id, inbox, outbox, read));
-      const participations = await this.participationsOf(c, read), allParts = family.length > 1 ? await this.messagingParticipationsOf(c, read) : participations, member = !!wire.rootMember(wire.parseRoot(c.root), this.me?.person);
+      const peer = peers.get(key);
+      let msgs = (await this.messagingMessages(c.id, inbox, outbox, read, family));
+      const participations = await this.participationsOf(c, read), allParts = family.length > 1 ? await this.messagingParticipationsOf(c, read, family) : participations, member = !!wire.rootMember(wire.parseRoot(c.root), this.me?.person);
       const originals = member ? [] : [...(await this.dmMembers(c, null, [], null, null, read)).values()];
       if (!member && allParts.some(p => p.role === "human" && p.host?.address === this.address && p.host.fingerprint === this.fp))
         msgs = msgs.filter(m => m.sub !== "event" || allParts.some(p => p.pid === m.pid && (p.role !== "human" ? !!p.decision : p.host?.address === this.address && p.host.fingerprint === this.fp || p.decision && ["active", "dismissed"].includes(p.state))));
@@ -12634,7 +12647,7 @@ export class Engine {
         return bodyPreview(m.body);
       };
       const last = msgs.length ? this.lastEvent(msgs.at(-1), [peer, ...originals], pinned) : undefined;
-      dms.push({ id: view, ...(await this.deletedAccount(peer) ? { frozen: deletedAccountFrozen } : {}), peer: this.personView(peer), ...(member ? {} : { members: originals.map(p => this.personView(p)) }), role: member ? "member" : participations.some(p => p.role === "human" && p.host?.address === this.address && p.host.fingerprint === this.fp) ? "human_guest" : "visitor", created: iso(c.created * 1000), mine: c.creator === this.address, count: msgs.length,
+      dms.push({ id: view, ...(deleted.get(key) ? { frozen: deletedAccountFrozen } : {}), peer: this.personView(peer), ...(member ? {} : { members: originals.map(p => this.personView(p)) }), role: member ? "member" : participations.some(p => p.role === "human" && p.host?.address === this.address && p.host.fingerprint === this.fp) ? "human_guest" : "visitor", created: iso(c.created * 1000), mine: c.creator === this.address, count: msgs.length,
         title: msgs[0] ? line(msgs[0]) : "", last: msgs.length ? wire.topicOrganization(msgs.at(-1).topic_event)?await this.topicOrganizationNotice(c.id,msgs.at(-1).topic):line(msgs.at(-1)) : "",
         ...(msgs.length ? {last_id:previewMessageID(msgs,msgs.at(-1))} : {}),
         last_at: iso(msgs.length ? msgs[msgs.length - 1].at : c.created * 1000),
@@ -12763,14 +12776,15 @@ export class Engine {
     // underlying copies. Keep separate rows for each linked conversation.
     read.canonicalRows ||= new Map();
     if(await this.groupRecord(id))return this.groupThread(id,read,true,{groupRefs});
-    const aliases=await this.viewAliases(read),family=await this.continuityDMs(id,read.convs,aliases);
+    const aliases = await this.viewAliases(read);
+    const family = read.family?.some(c => c.id === id) ? read.family : await this.continuityDMs(id, read.convs, aliases);
     id=family[0]?.id||id;
     const c = read.convs.find(c=>c.id===id);
     if (!c) throw new Error("No conversation with that id.");
     const peer = read.persons.find(p=>p.person===(aliases.get(c.peer)||c.peer));
     const inbox = read.inbox, outbox = read.outbox;
     const privateReports = await this.ownNeedsYouReports(inbox, outbox);
-    let msgs = (await this.messagingMessages(id, inbox, outbox, read));
+    let msgs = (await this.messagingMessages(id, inbox, outbox, read, family));
     const familyIDs=new Set(family.map(c=>c.id));
     const myLabel = this.me && this.me.label ? this.me.label : "You";
     const personLabel = (pid) => (pid === (this.me && this.me.person) ? myLabel : peer && pid === peer.person ? peer.label : "someone");
@@ -12780,7 +12794,7 @@ export class Engine {
       const continuation=await this.handledOf(this.continuationOf(m,here?this.fp:m.fp,e));
       return e ? { exec: e, stop:await this.stopOf(m,here?this.fp:m.fp,e), ...(continuation?{continuation,actions:["continue"]}:{}) } : {};
     };
-    const infos = await this.messagingParticipationsOf(c, read), parts = new Map(infos.map((p) => [p.pid, p]));
+    const infos = await this.messagingParticipationsOf(c, read, family), parts = new Map(infos.map((p) => [p.pid, p]));
     const ctlView = (m, here) => {
       const targetFp = here ? this.fp : m.fp, targetPerson = read.fpPersons.get(targetFp) || "";
       const rel = this.controlsNaming(read, familyIDs, targetFp, m.lid).filter((x) => x.sub !== wire.SubDecision);
@@ -14361,7 +14375,9 @@ export class Engine {
     // newly arriving ones. Ordinary messages without proof cannot change it.
     const rows = (await this.authorityRows({ conv, participation: true }, checks, view)).sort((a, b) => a.at - b.at);
     const out = [], seen = new Set();
-    for(const raw of await this.groupRead(checks||[],"kv","room-memberships/"+conv)||[]) { const e=wire.parseEvent(raw), hash=await wire.eventHash(e);if((!pid||e.pid===pid)&&!seen.has(hash)){seen.add(hash);out.push({e,hash});} }
+    const saved = !checks && view?.roomMemberships?.has(conv)
+      ? view.roomMemberships.get(conv) : await this.groupRead(checks||[],"kv","room-memberships/"+conv);
+    for(const raw of saved||[]) { const e=wire.parseEvent(raw), hash=await wire.eventHash(e);if((!pid||e.pid===pid)&&!seen.has(hash)){seen.add(hash);out.push({e,hash});} }
     for (const m of rows) {
       try {
         const events = [...(m.sub === "event" ? [wire.parseEvent(m.body)] : []), ...(m.human ? wire.parseHumanTurn(m.human).proof : [])];
@@ -15647,7 +15663,7 @@ export class Engine {
       const read=await this.readView(id,list && list.seq===seq ? list.read : null,saved);
       const view=await this.decorateChatTopics(await this.dm(id,read,u.searchParams.get("group_refs")!=="0"),read,page);
       // The "c:" keys this view shows (changed): its own and, for a person who signed in again, their earlier DMs'.
-      const scope=[...new Set([id,...(await this.continuityDMs(id,read.convs,await this.viewAliases(read))).map(c=>c.id)])].map(c=>"c:"+c);
+      const scope = [...new Set([id, ...(read.family || []).map(c => c.id)])].map(c => "c:" + c);
       return {...view,scope,seq}; }
     case "/api/thread": { const seq=this.seq,thread=await this.thread(u.searchParams.get("id"));if(this.seq!==seq)delete thread.peer_topics;return {...thread,seq}; }
     case "/api/dm/new": return { id: await this.newDM(body.address) };

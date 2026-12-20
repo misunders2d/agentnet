@@ -313,7 +313,9 @@ for(const name of ['all','prefix','byConv','get','getMany']){
   const result=await originals[name](...args);
   if(name==='prefix'||name==='byConv')bump('rows:'+key,result.length);
   if(name==='getMany'){
-   const keys=args[1],kinds=new Set(keys.map(k=>k.startsWith('attention/'+a.me.person+'/')?'attention':k.startsWith('topic/')||k.startsWith('topic-shared-title/')?'titles':'unexpected'));
+   const keys=args[1],kinds=new Set(keys.map(k=>k.startsWith('attention/'+a.me.person+'/')?'attention':
+    k==='deleted-account/'+b.me.person?'deleted':k==='room-memberships/'+conv?'membership':
+    k.startsWith('topic/')||k.startsWith('topic-shared-title/')?'titles':'unexpected'));
    const kind=keys.length&&args[0]==='pins'?'pins':args[0]==='kv'&&keys.length&&kinds.size===1?[...kinds][0]:'unexpected',loaded=result.filter(Boolean).length;
    bump('batches');bump('requested',keys.length);bump('loaded',loaded);
    bump(kind+'Batches');bump(kind+'Requested',keys.length);bump(kind+'Loaded',loaded);
@@ -329,8 +331,12 @@ const capture=name=>{
  snapshots[name]={...cost};console.log('attention namespace cost',name,JSON.stringify(snapshots[name]));
  check(!cost.unexpectedBatches,'no unexpected, empty or mixed namespace batch is hidden');
  assert.deepEqual(pinBatches,name==='overview'?[[b.address]]:[],'only overview batches the eligible peer pin');
+ for(const kind of ['deleted','membership']){
+  const count=name==='overview'?1:0;
+  check((cost[kind+'Batches']||0)===count&&(cost[kind+'Requested']||0)===count,'only overview batches the exact '+kind+' key once');
+ }
  for(const metric of ['Batches','Requested','Loaded']){
-  check((cost[metric.toLowerCase()]||0)===['attention','titles','pins'].reduce((sum,kind)=>sum+(cost[kind+metric]||0),0),'total '+metric.toLowerCase()+' includes every expected namespace');
+  check((cost[metric.toLowerCase()]||0)===['attention','titles','pins','deleted','membership'].reduce((sum,kind)=>sum+(cost[kind+metric]||0),0),'total '+metric.toLowerCase()+' includes every expected namespace');
  }
 };
 const checkTitles=ids=>{

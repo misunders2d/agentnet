@@ -399,4 +399,48 @@ const shown = (view, body) => view.messages.find((m) => m.body === body);
   e.stop();
 }
 
+// Unrelated roots to one unrecovered person are still distinct DMs.
+// The list shouldn't search the whole directory or wait on a transaction
+// for each chat. Opening a DM and authority checks must use fresh state.
+{
+  const { e, store, conv, peer } = await fixture();
+  const ids = [conv], ops = [];
+  for (let i = 1; i < 20; i++) {
+    const root = await wire.newRoot(e.keys, { person: e.me.person, roster: e.me.hash, address: e.address, fingerprint: e.fp }, { person: peer.person, roster: peer.hash });
+    const id = await wire.rootID(root);
+    ops.push({ s: "convs", k: id, v: { id, root: wire.rootJSON(root), peer: peer.person, created: root.created, creator: e.address } });
+    ids.push(id);
+  }
+  await store.write(ops);
+  const get = store.get.bind(store), family = e.continuityDMs.bind(e);
+  const all = store.all.bind(store);
+  let singles = 0, scans = 0, people = 0, chats = 0;
+  store.all = s => {
+    if (s === "persons") people++;
+    if (s === "convs") chats++;
+    return all(s);
+  };
+  store.get = (s, k) => {
+    if (s === "kv" && /^(deleted-account|room-memberships)\//.test(k)) singles++;
+    return get(s, k);
+  };
+  e.continuityDMs = (...args) => { scans++; return family(...args); };
+  const first = await e.overview(false);
+  assert.deepEqual(first.dms.map(d => d.id).sort(), ids.sort());
+  check(first.dms.every(d => !d.frozen), "separate chats start unfrozen");
+  check(people === 1 && chats === 1, "one directory snapshot per list");
+  check(singles <= 1 && scans <= 1, "chat list should batch metadata and resolve DM families once, got " + singles + " single reads and " + scans + " scans");
+  await store.write([{ s: "kv", k: "deleted-account/" + peer.person, v: { type: "deleted-account", person: peer.person } }]);
+  e.changed();
+  const next = await e.overview(false);
+  check(next.dms.length === ids.length && next.dms.every(d => d.frozen), "account change visible on next list");
+  people = chats = 0;
+  check((await e.dm(conv)).frozen === next.dms[0].frozen, "open view agrees on account status");
+  check(people === 1 && chats === 1, "one directory snapshot per chat");
+  const checks = [];
+  await e.convEvents(conv, checks);
+  check(checks.some(c => c.s === "kv" && c.k === "room-memberships/" + conv), "authority validation retains its read guard");
+  e.stop();
+}
+
 console.log("PASS messenger fields engine checks: " + checks);

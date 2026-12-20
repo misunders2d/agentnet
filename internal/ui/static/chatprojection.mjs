@@ -101,7 +101,7 @@ export function projectDeviceThreads({ inbox, outbox }, { address, fingerprint, 
   return [...assigned.values()].map(g=>{g.sort(chronological);const k=g[0].peer+"/"+g[0].display_topic,root=held.get(k),topic=synthetic.has(k)||root?.display_topic===g[0].display_topic?g[0].display_topic:g[0].id;for(const m of g){m.organized=dirty.has(m.peer+"/"+m.display_topic);m.display_topic=topic;}return g;});
 }
 
-export async function readChatView(store, { me, fingerprint }, conv = null, listRead = null) {
+export async function readChatView(store, { me, fingerprint }, conv = null, listRead = null, directory = null) {
   const messages = async name => {
     if (conv === null) return (listRead && (await listRead)?.[name]) || store.all(name);
     const ids = Array.isArray(conv) ? conv : [conv];
@@ -113,7 +113,7 @@ export async function readChatView(store, { me, fingerprint }, conv = null, list
   };
   const [incoming, outgoing, persons, convs, groups, reports, decisions] = await Promise.all([
     messages('inbox'), messages('outbox'),
-    store.all('persons'), store.all('convs'), store.prefix('kv', 'group/'),
+    directory?.persons || store.all('persons'), directory?.convs || store.all('convs'), store.prefix('kv', 'group/'),
     conv === null ? [] : store.inboxStatus('review_notice'),
     conv === null ? [] : store.outboxSub('decision'),
   ]);
@@ -129,7 +129,40 @@ export async function readChatView(store, { me, fingerprint }, conv = null, list
   for (const person of [me, ...persons].filter(Boolean)) for (const device of person.known || person.devices || [])
     if (!fpPersons.has(device.fingerprint)) fpPersons.set(device.fingerprint, person.person);
   if (me) fpPersons.set(fingerprint, me.person);
-  return { inbox, outbox, persons, convs, groups, byConv, fpPersons, parts: new Map() };
+  return { inbox, outbox, persons, convs, aliases: directory?.aliases, family: directory?.family, groups, byConv, fpPersons, parts: new Map() };
+}
+
+// Group only conversations joined by a recovered identity. Ordinary roots
+// to the same person stay separate. Match continuityDMs' oldest root first.
+function recoveredDMs(convs, aliases) {
+  const byPeer = new Map();
+  for (const [from, to] of aliases) if (from !== to) byPeer.set(to, []);
+  if (byPeer.size) {
+    for (const c of convs) if (c.kind !== 'group') byPeer.get(aliases.get(c.peer) || c.peer)?.push(c);
+    for (const family of byPeer.values()) family.sort((a, b) => a.created - b.created || a.id.localeCompare(b.id));
+  }
+  return byPeer;
+}
+
+// List presentation only. A write must still check current membership,
+// including an absent value, against the store.
+export async function readListMetadata(store, { convs, persons }, aliases) {
+  const peers = new Map(persons.map(p => [p.person, p]));
+  const keys = new Set();
+  for (const c of convs) {
+    const peer = aliases.get(c.peer) || c.peer;
+    if (peers.has(peer)) keys.add(peer);
+  }
+  async function lookup(prefix, ids) {
+    if (!ids.length) return new Map();
+    const values = await store.getMany('kv', ids.map(id => prefix + id));
+    return new Map(ids.map((id, i) => [id, values[i]]));
+  }
+  const [deleted, memberships] = await Promise.all([
+    lookup('deleted-account/', [...keys]),
+    lookup('room-memberships/', convs.map(c => c.id)),
+  ]);
+  return { peers, recovered: recoveredDMs(convs, aliases), deleted, memberships };
 }
 
 // A reply may name the local logical ID or any physical copy in this view.
