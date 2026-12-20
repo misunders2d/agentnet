@@ -30,7 +30,7 @@ servers use the command line.
 
 ## Current state
 
-- Releases: the newest tag here is `v0.11.17`; check `git tag` and the
+- The latest release is `v0.11.33`. Check `git tag` and the
   [releases page](https://github.com/misunders2d/agentnet/releases). Work
   merged since the last release is listed under "Unreleased" in
   [CHANGELOG.md](../CHANGELOG.md).

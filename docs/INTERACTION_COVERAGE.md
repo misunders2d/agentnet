@@ -1,5 +1,59 @@
 # Next-release interaction coverage and responsiveness
 
+## Group history, helper waits and chat navigation, December 20, 2026
+
+MEL-942 continues the scoped reads from TDLib `03220f6b`. In a 324 s
+sample of the installed v0.11.33 client, 1,662 of 5,018 user CPU stacks
+included a history page, 594 a room membership proof and 832 a parked
+helper checking for a reply. The stacks overlap. Only CPU call counts
+were collected. We have no corresponding installed candidate profile.
+
+- With 128 participations and four proof pages, preparing a room packet
+  opened 128 read snapshots. The packet now reads one consistent snapshot
+  and one counted-event index. Each participation still resolves its own
+  hosts. The write transaction rebuilds evidence independently.
+  `BenchmarkRoomMembershipPayload` on Linux with `GOMAXPROCS=3`,
+  three 400 ms samples each, measured median preparation at 19.96 ms
+  before and 4.24 ms after, with allocations falling from 5.14 MB to
+  1.68 MB. `TestRoomMembershipPayloadSnapshot` checks the read count,
+  payload equality, and fresh membership evidence on the next check.
+- With 6,000 unrelated messages, a parked helper check took 65–76 ms
+  before and 0.84–0.97 ms after in a synthetic Linux store. The check
+  follows the logical request and its copies. Excerpts use a sparse index
+  because their original reply is inside the admitted body.
+  `TestAwaitReplyCopySelection` checks copies, erasure and the query plan.
+  `TestSparseHistorySourceUpgradeAndWrites` retains the v0.11.33 excerpt
+  through upgrade and reopen. `TestOwnHumanStopParkedForHelpers` now
+  verifies that the request is actually waiting before Stop.
+
+For MEL-646 the existing reading anchor and message rail stay in place.
+Earlier no longer scans every mounted row twice per press.
+`TestMessageRailRendered` and `TestComicVisibleUnreadRows` exercise
+moves, removal, redisplay and stale callbacks. Linux Chromium with
+10× history at 390 px completed 50 touch presses with a peak of 89 ms
+across the history workload. All 41 desktop and compact mouse cases
+passed. The tagged run matched 1,558 of 1,568 action observations to
+258 of 1,234 candidate Comic definitions. Ten observations used fixture
+focus, notifications, typing bursts or simulated sync. They receive no
+trusted input credit. The separate delayed-write run matched all 271
+observations for actions, outbox, permissions and storage with a 251 ms
+peak. These are synthetic host tests. Complete control coverage stays open.
+
+Windows Firefox had blocked on first monospace resolution in Review.
+Measuring a digit during mount cost 4–17 ms in cold diagnostics.
+In [Windows run 50640290039](https://github.com/misunders2d/agentnet/actions/runs/50640290039)
+at `7c4332bc`, first Review feedback at 10× took 56 ms at 1440 px and
+35 ms at 390 px in both normal and held-write passes. The earlier
+desktop-width failures were 1,135 and 1,206 ms. These timings cover the
+first visible response, including the local change before the write.
+
+`TestMixedVersion` passed with the actual v0.11.33 tag at `8b1c8005`.
+The 6,000-row native Windows reconnect on the default volume at that
+revision [failed](https://github.com/misunders2d/agentnet/actions/runs/50641481987).
+Live p50/p95/max were 187/958/9,141 ms with 292 messages, first useful
+history took 1.374 s and bulk completion took 139.109 s. The UI results
+above do not clear this delivery failure.
+
 ## History resume, browser senders and invitation review, December 20, 2026
 
 MEL-942 continues the TDLib `get_history_impl` and Desktop `5ff61571`
@@ -1037,7 +1091,7 @@ Counterpart and reuse:
 - Adaptation to Comic's in-memory timeline (`Conversation.timeline.tsx`, no backend pagination / `MEL-646` rewrite):
   - An upward scroll loads about 2.5 viewports of history, between 8 and 16 groups per batch. The **Earlier messages** button and keyboard still load 80. Preloading starts within 75% of a viewport of the top edge, clamped to 80–480 px. Direct jumps and focus retain the 80 px trigger.
   - WebKit sometimes returns the old offset immediately after an anchor adjustment. Keep the intended offset until the jump lands or two animation frames pass. This avoids loading a second batch for the same wheel movement. Explicit navigation clears the guard.
-  - `useVisibleRows` retains one persistent `IntersectionObserver` across `first`/`through` window changes and observes only newly mounted rows instead of disconnecting, emitting `publish([])`, and re-observing every mounted row on each prepend.
+  - `useVisibleRows` keeps its `IntersectionObserver` as the window changes. After the initial scan, child-list records identify mounted, moved and removed rows. A delayed callback cannot restore a row that left the log.
   - `FileChip` (`Message.files.tsx`) mounts its preview `<Sheet>` lazily on first open (matching `Message.tsx` sheets) rather than mounting a closed dialog per attachment row; `referenceParent` and `adjacentMessage` (`Message.model.ts`, `Message.tsx`) use the existing `WeakMap` `msgIndex(all)` in `O(1)` instead of `O(N)` scans per mounted row.
 
 | Control or state | Immediate local feedback | Confirmed / failed | Check |

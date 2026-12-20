@@ -28,6 +28,11 @@ func TestSparseHistorySourceUpgradeAndWrites(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		if _, err := db.Exec(`INSERT INTO inbox(id,lid,sender,verified_by,kind,body,ts,received_at,received_ms,conv,state,sub)
+			VALUES('shared','old','person/phone','key','message','{}',1,1,1,'conv','','excerpt'),
+			      ('plain','new','person/phone','key','message','text',2,2,2,'conv','','')`); err != nil {
+			t.Fatal(err)
+		}
 		if err := db.Close(); err != nil {
 			t.Fatal(err)
 		}
@@ -40,6 +45,13 @@ func TestSparseHistorySourceUpgradeAndWrites(t *testing.T) {
 			err = db.QueryRow(`SELECT count(*), sum(`+historySourceOutboxSub+`) FROM outbox`).Scan(&all, &visible)
 			if err != nil || all != 4 || visible != 3 {
 				t.Fatalf("rows after upgrade/reopen: all=%d visible=%d err=%v", all, visible, err)
+			}
+			if slices.Contains(steps, replyExcerptSchema) {
+				var id string
+				err = db.QueryRow(`SELECT id FROM inbox INDEXED BY inbox_conv_excerpt WHERE conv='conv' AND sub='excerpt'`).Scan(&id)
+				if err != nil || id != "shared" {
+					t.Fatalf("pre-upgrade excerpt after reopen: id=%q err=%v", id, err)
+				}
 			}
 			if err := db.Close(); err != nil {
 				t.Fatal(err)
