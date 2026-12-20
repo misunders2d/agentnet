@@ -12442,21 +12442,26 @@ export class Engine {
 
   // One presentation operation shares its saved rows. Actions and admission
   // never use this view: their current reads and transaction checks stay intact.
-  async readView(conv = null) {
+  async readView(conv = null, listRead = null) {
     const family=conv===null?null:await this.continuityDMs(conv);
-    return this.attentionSnapshot(await readChatView(this.store,{me:this.me,fingerprint:this.fp},family?.length?family.map(c=>c.id):conv));
+    return this.attentionSnapshot(await readChatView(this.store,{me:this.me,fingerprint:this.fp},family?.length?family.map(c=>c.id):conv,listRead));
   }
 
   async overview(listArchived = true) {
     const seq=this.seq;
     if(this.unreadBuild?.seq===seq&&this.unreadBuild.mode===listArchived)return this.unreadBuild.promise;
-    const task={seq,mode:listArchived,promise:this.buildOverview(listArchived,seq)};
+    // Store.refetch starts the list and open chat in one synchronous turn.
+    // Only those paired views share rows. Later requests and all actions
+    // retain independent reads, even if the list is still being built.
+    const read=this.readView();
+    const task={seq,mode:listArchived,read,promise:this.buildOverview(listArchived,seq,read)};
     this.unreadBuild=task;
+    queueMicrotask(()=>{task.read=null;});
     try{return await task.promise;}finally{if(this.unreadBuild===task)this.unreadBuild=null;}
   }
 
-  async buildOverview(listArchived = true, capturedSeq = this.seq) {
-    const read=await this.readView(), persons=read.persons,aliases=await this.viewAliases(read);
+  async buildOverview(listArchived, capturedSeq, reading) {
+    const read=await reading, persons=read.persons,aliases=await this.viewAliases(read);
     const notify=await this.notifyView(read),mutes=new Set(notify?.mutes||[]),unreadRows=[],collectUnread=this.unreadIndex?.seq!==capturedSeq;
     const people = persons.filter(p=>(aliases.get(p.person)||p.person)===p.person).map((p) => this.personView(p));
     const listedSeen = new Set();
@@ -15508,7 +15513,8 @@ export class Engine {
     case "/api/unread": return this.unreadPage(u.searchParams);
     case "/api/dm": {
       const page = dmPageQuery(u.searchParams);
-      const seq=this.seq,id=u.searchParams.get("id"),read=await this.readView(id);
+      const seq=this.seq,id=u.searchParams.get("id"),list=this.unreadBuild;
+      const read=await this.readView(id,list && list.seq===seq ? list.read : null);
       const view=await this.decorateChatTopics(await this.dm(id,read,u.searchParams.get("group_refs")!=="0"),read,page);
       // The "c:" keys this view shows (changed): its own and, for a person who signed in again, their earlier DMs'.
       const scope=[...new Set([id,...(await this.continuityDMs(id,read.convs,await this.viewAliases(read))).map(c=>c.id)])].map(c=>"c:"+c);

@@ -336,6 +336,13 @@ const measuredDM=await a.api('/api/dm?id='+conv);capture('dm');check(cost.attent
 const observed=measuredDM.messages.find(m=>m.id===incoming.id).attention;await a.markRead([incoming.id],{[incoming.id]:{rev:observed.rev,writer:observed.writer===a.fp?p.fp:a.fp}});await a.readSyncRun;capture('singleChatCAS');check(cost.attentionBatches===1&&!cost['all:inbox']&&!cost['all:outbox'],'single-chat attention CAS reads only its conversation snapshot');checkTitles([conv]);reset();
 await a.thread(directID);capture('direct');check(cost.attentionBatches===1&&cost.attentionRequested===1&&cost.attentionLoaded===1,'direct view loads only its admitted ref instead of all owner attention');checkTitles([]);reset();
 await a.overview();capture('overview');check(cost.attentionBatches===1,'one attention register snapshot shared by overview/group/threads/counts');checkTitles([conv,group]);reset();
+// A joined sync refresh must preserve every signed group action, topic,
+// decision and unread generation supplied by a standalone open.
+const groupRoute='/api/dm?id='+group, independent=await a.api(groupRoute);reset();
+const [,joinedGroup]=await Promise.all([a.api('/api/overview?topics=1'),a.api(groupRoute)]);
+assert.deepEqual(joinedGroup,independent);checks++;
+for(const kind of ['inbox','outbox'])check(cost['all:'+kind]===1&&!cost['byConv:'+kind], 'paired group and overview read '+kind+' once');
+reset();
 const refs=Array.from({length:64},()=>({...ref,lid:wire.newID(),state:'unread',rev:1,writer:p.fp}));await receive(await seal(p,refs,a),a);await a.readSyncRun;capture('admit64');
 check(!cost['all:kv']&&(cost['all:inbox']||0)<=2,'64 marks do not rescan all inbox/KV per reference');reset();
 await a.syncReadMarks();capture('sync');check(!cost['all:kv']&&!cost['all:inbox'],'recovery wake reuses latest/copy prefixes without whole-history scans');

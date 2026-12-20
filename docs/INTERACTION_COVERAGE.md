@@ -38,6 +38,18 @@ once and orders deep chains without recursive calls. A synthetic
 6400-message linked topic went from 1563–1688 ms to 8 ms in the local
 projection probe. `TestBrowserTopicsMatchGo` covers deep history.
 
+When one sync event refreshes the list and open chat together, the browser
+uses the list's selected conversation rows once, following the same scoped
+update rule from TDLib `03220f6b`. A later open or new sequence reads
+independently. A failed list read falls back to the conversation index.
+`TestBrowserMessengerFieldsEngine` and `TestBrowserReadSyncAttention`
+check isolation, failure, and identical DM and signed group results.
+In Chromium with real IndexedDB at 390 × 844, six interleaved warm samples
+per build gave median chat API times of 350 → 204 ms at 5000 messages and
+1463 → 848 ms at 20000. With 100 selected and 9000 unrelated rows the
+median was 264 → 263 ms. All paired responses matched byte for byte.
+These are synthetic API measurements, excluding rendering.
+
 Go membership lookups use the existing reader before a DM write. In the
 held-writer diagnostic the number of writer acquisitions fell from 10 to 1
 for QueueSend and from 19 to 1 for SendConv. The durable save remains.

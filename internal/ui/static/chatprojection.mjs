@@ -87,10 +87,18 @@ export function projectDeviceThreads({ inbox, outbox }, { address, fingerprint, 
   return [...assigned.values()].map(g=>{g.sort(chronological);const k=g[0].peer+"/"+g[0].display_topic,root=held.get(k),topic=synthetic.has(k)||root?.display_topic===g[0].display_topic?g[0].display_topic:g[0].id;for(const m of g){m.organized=dirty.has(m.peer+"/"+m.display_topic);m.display_topic=topic;}return g;});
 }
 
-export async function readChatView(store, { me, fingerprint }, conv = null) {
+export async function readChatView(store, { me, fingerprint }, conv = null, listRead = null) {
+  const messages = async name => {
+    if (conv === null) return store.all(name);
+    const ids = Array.isArray(conv) ? conv : [conv];
+    // A simultaneous list read has already grouped the rows in primary
+    // key order. Keep the selected family only, in the same order as byConv.
+    const list = listRead && await listRead.catch(() => null);
+    if (list) return ids.flatMap(id => list.byConv[name].get(id) || []);
+    return (await Promise.all(ids.map(id => store.byConv(name, id)))).flat();
+  };
   const [incoming, outgoing, persons, convs, groups, reports, decisions] = await Promise.all([
-    conv === null ? store.all('inbox') : Promise.all((Array.isArray(conv)?conv:[conv]).map(id=>store.byConv('inbox',id))).then(rows=>rows.flat()),
-    conv === null ? store.all('outbox') : Promise.all((Array.isArray(conv)?conv:[conv]).map(id=>store.byConv('outbox',id))).then(rows=>rows.flat()),
+    messages('inbox'), messages('outbox'),
     store.all('persons'), store.all('convs'), store.prefix('kv', 'group/'),
     conv === null ? [] : store.inboxStatus('review_notice'),
     conv === null ? [] : store.outboxSub('decision'),

@@ -225,4 +225,45 @@ const shown = (view, body) => view.messages.find((m) => m.body === body);
   e.stop();
 }
 
+// A sync update refreshes the list and the open chat together. A later read
+// or a different sequence must still hit the exact conversation index.
+{
+  const f = await fixture(), {e, store} = f;
+  const list = "/api/overview?topics=1", chat = "/api/dm?id=" + f.conv + "&group_refs=0";
+  const add = async (body, conv = f.conv) => {
+    const k = id();
+    await store.write([{s:"inbox", k, v:received(f, {id:k,lid:k,conv,body})}]);
+  };
+  await add("selected");
+  await add("unrelated", "f".repeat(64));
+  const expected = await e.api(chat);
+  const scoped = [], byConv = store.byConv, all = store.all;
+  store.byConv = async (s, c) => { scoped.push(s); return byConv(s, c); };
+  const [,joined] = await Promise.all([e.api(list), e.api(chat)]);
+  assert.deepEqual(joined, expected);
+  check(!shown(joined, "unrelated") && !scoped.length, "one read of the rows on a paired refresh");
+
+  let release;
+  const pause = new Promise(resolve => { release = resolve; });
+  store.all = async s => { const rows = await all(s); if (s === "inbox") await pause; return rows; };
+  const previous = e.api(list);
+  await add("later");
+  const next = await e.api(chat);
+  check(shown(next, "later") && scoped.length === 2, "a later read is independent of a blocked list");
+  release();
+  await previous;
+
+  store.all = all;
+  scoped.length = 0;
+  const stale = e.api(list);
+  e.changed();
+  await Promise.all([stale, e.api(chat)]);
+  check(scoped.length === 2, "a newer change in the same turn cannot join an old list");
+  store.all = async s => { if (s === "inbox") throw Error("list unavailable"); return all(s); };
+  const [failed, fallback] = await Promise.allSettled([e.api(list), e.api(chat)]);
+  check(failed.status === "rejected" && fallback.status === "fulfilled" && shown(fallback.value, "later"),
+    "a failed list read leaves scoped chat retrieval available");
+  e.stop();
+}
+
 console.log("PASS messenger fields engine checks: " + checks);
