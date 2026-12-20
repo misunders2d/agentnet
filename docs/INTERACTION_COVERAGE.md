@@ -18,6 +18,17 @@ read left it visible. The host received exactly Block followed by Unblock
 and finished unblocked. Separate refusal and retry checks passed, as did
 the Comic and Office mute paths in `TestInstantFeedbackRendered`.
 
+The `chatmenu` workload also checks review and cancellation without a
+write, a refused mute and retry, both Unblock buttons, and draft recovery
+after starting and cancelling the first topic. At `38f12b87` all 624
+tagged Chromium actions matched their exact target across 1440, 390, 360
+and 320 px, at both history scales, with and without delayed writes.
+Input to local feedback took 0.9–40.6 ms. Each untagged browser ran 156
+actions at 1440 and 390 px with normal history and both write conditions.
+Worst local feedback was 32.3 ms in Chromium, 47 ms in Firefox and 58 ms
+in WebKit. These are synthetic host runs. No reports or invitations left
+the fixture.
+
 ## Chats, group creation and invitations, December 20, 2026
 
 The named navigation fixture for app #140 adds one group alongside the

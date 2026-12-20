@@ -19,7 +19,7 @@ try {
  const query=new URL(location.href).searchParams,token=query.get('token'),trustedFile=query.get('trustedFile')||'',trustedID=query.get('trustedID')||'',trustedBackend=query.get('runtimeWide')==='1'?'':query.get('trustedBackend')||'';
  const trustedCheckpoint=async(name,path)=>{if(query.get('runtimeWide')==='1')path=`${suite}/${p1||'baseline'}/${path}`;if(query.get('runtimeWide')==='1')(window.__runtimeStates||=[]).push(path);if(query.get('trusted')!=='1')return false;if(query.get('runtimeWide')==='1'&&query.get('runtimeState')!==path)return false;reports.trusted_checkpoint=name;reports.trusted_state_path=path;window.__agentnetTrustedCheckpoint={name,file:trustedFile,control_id:trustedID,state_path:path};await new Promise(resolve=>{window.__agentnetTrustedResume=resolve;});reports.trusted_interactions=window.__anTrustedInteractions||[];return true;};
  const paintDiagnostic=query.get('paintDiagnostic')||'';assert(['','baseline','motion','flat','no-background','no-shadow','no-radius','no-filter','no-scrim'].includes(paintDiagnostic),'Invalid paint diagnostic');if(paintDiagnostic)reports.paintDiagnostic=paintDiagnostic;
- const suite=window.__agentnetLatencySuite||query.get('suite')||'history',teamsPart=query.get('teamsPart')||'';assert(!teamsPart||suite==='teams'&&['list','group'].includes(teamsPart),'Invalid Teams page partition');reports.suite=suite;if(teamsPart)reports.teamsPart=teamsPart;reports.portableVector=p1;const extraSuites=['topics','groups','compose','media','video','review','outbox','agents','teams','profile','storage','workspaces','permissions'];const extended=extraSuites.includes(suite);assert(['history','navigation','settings','unread','actions',...extraSuites].includes(suite),'Unknown timing workload');
+ const suite=window.__agentnetLatencySuite||query.get('suite')||'history',teamsPart=query.get('teamsPart')||'';assert(!teamsPart||suite==='teams'&&['list','group'].includes(teamsPart),'Invalid Teams page partition');reports.suite=suite;if(teamsPart)reports.teamsPart=teamsPart;reports.portableVector=p1;const extraSuites=['chatmenu','topics','groups','compose','media','video','review','outbox','agents','teams','profile','storage','workspaces','permissions'];const extended=extraSuites.includes(suite);assert(['history','navigation','settings','unread','actions',...extraSuites].includes(suite),'Unknown timing workload');
  if(token)await fetch('/?t='+encodeURIComponent(token));
  const read=async path=>{const r=await fetch(path);if(!r.ok)throw Error('Fixture read HTTP '+r.status);return r.json();};
  const seed=window.__agentnetLatencyInput||await read('/latency-input.json');
@@ -82,6 +82,7 @@ try {
   overview.directory.current=true;overview.files={max_count:8,max_file:100*1024*1024,max_message:100*1024*1024};
   view.members=[{...me,admin:true},peer];view.agents=[];view.guests=[];view.role='member';view.topics=[];
   overview.notify={available:true,native:true,enabled:true,preview:'',preview_default:'full'};
+  if(suite==='chatmenu'){overview.block=true;overview.blocked=[];}
   if(suite==='topics'){
    view.kind=overview.dms[0].kind='group';view.title=overview.dms[0].title='Vitalii topics';
    view.topics=['active','done','archived'].map((state,i)=>({id:String(i+1).repeat(32),conv:view.id,title:'Fixture '+state,renamed:true,state,last:'Topic '+state,last_at:now,count:1,unread:0}));
@@ -202,6 +203,16 @@ try {
     if(p==='/api/device/link'){await pause(25);return{url:'https://fixture.invalid/one-use-only',expires:future};}
     if(p==='/api/device/decide'){await pause(25);overview.links=overview.links.filter(l=>l.id!==body.id);emit();return{note:'Fixture device decision stored'};}
     if(p==='/api/device/remove'){await pause(25);me.devices=me.devices.filter(d=>d.address!==body.address);emit();return{note:'Fixture device removed'};}
+    if(p==='/api/notify/mute'){
+     assert(body.conv===view.id&&typeof body.muted==='boolean','notification change for the visible chat only');
+     await pause(35);
+     if(notificationFailure)throw Error('Synthetic mute refused');
+     overview.notify.mutes=body.muted?[body.conv]:[];emit();return{note:'Fixture chat preference updated'};
+    }
+    if(p==='/api/person/block'){
+     assert(body.person===peer.person&&typeof body.blocked==='boolean','block for the exact chosen person');
+     await pause(35);overview.blocked=body.blocked?[body.person]:[];emit();return {...body,note:'Fixture block updated'};
+    }
     if(p.startsWith('/api/notify/')){await pause(25);if(notificationFailure)throw Error('Synthetic notification preference unavailable');if(p.endsWith('/enable'))overview.notify.enabled=true;if(p.endsWith('/disable'))overview.notify.enabled=false;if(p.endsWith('/preview'))overview.notify.preview=body.preview;emit();return{note:'Fixture notification preference saved'};}
     if(p==='/api/workspace')return clone(workspaceInfo);
     if(p==='/api/workspace/name'){await pause(25);workspaceInfo.name=body.name;overview.workspace={name:workspaceInfo.name,server:workspaceInfo.server};emit();return clone(workspaceInfo);}
@@ -351,6 +362,7 @@ try {
  //   (Sheet.tsx:25-39; Message.actions.tsx:247-254 role alertdialog; DialogPopup.mjs:43,67-70, useRenderDialogRoot.mjs:29); that popup loses data-open and gains data-closed (dialog/utils/stateAttributesMapping.mjs:9-11 -> popupStateMapping) or unmounts.
  const PRIMITIVES={
   'agentnet:internal/ui/web/src/ui/ImageViewer.tsx#step/Dialog.Close/#1':{primitive:'Dialog.Close',kind:'close'},
+  'agentnet:internal/ui/web/src/features/Conversation.header.tsx#copyLink/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
   'agentnet:internal/ui/web/src/features/Conversation.topics.tsx#leaveNew/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
   'agentnet:internal/ui/web/src/features/GroupAdmin.tsx#MemberMenu/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
   'agentnet:internal/ui/web/src/features/PersonTopics.tsx#hiddenNeeds/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
@@ -1625,7 +1637,7 @@ try {
   // Both dialogs default to a time based on the clock. Measure an actual edit.
   const editedTime=field=>field.value==='10:30'?'10:31':'10:30';
   const retire=()=>until(()=>!scope().querySelector('[data-ending-style]'),'previous transient retires');
-  const closeSheet=async(id,title)=>{const d=sheet(title);assert(d,'Missing sheet '+title);await tap(id,control('Close',d)||control('Cancel',d)||control('Done',d)||control('Back to the conversation',d),()=>d.hasAttribute('data-ending-style')||!d.isConnected,'exact sheet starts closing',()=>!d.isConnected);await retire();};
+  const closeSheet=async(id,title)=>{const d=sheet(title);assert(d,'Missing sheet '+title);await tap(id,control('Close',d)||control('Cancel',d)||control('Done',d)||control('Back to the conversation',d)||control('Keep it',d),()=>d.hasAttribute('data-ending-style')||!d.isConnected,'exact sheet starts closing',()=>!d.isConnected);await retire();};
   const settings=async(name,title=name)=>{
    if(active('[data-settings-back]')&&!visibleText(title))await tap('settings.back-before-'+name,active('[data-settings-back]'),()=>!!control(/^Your devices/),'settings list visible before selecting another section');
    if(!control(/^Your devices/))await tap('settings.enter-'+suite,button('Settings'),()=>!!control(/^Your devices/),'settings section list visible');
@@ -1645,6 +1657,57 @@ try {
   // Schedule: the desktop Send menu's chevron; on a phone, the clock button itself.
   const wideComposer=innerWidth>=1024,more=()=>control('More send options');
   const plus=async id=>{await retire();if(wideComposer)await tap(id,more(),()=>!!control(/^Schedule…/),'send menu choices visible');};
+  if(suite==='chatmenu'){
+   await chat();
+   const header=()=>active('[data-part="conversation"] header');
+   const open=async key=>{
+    await retire();
+    const more=control('More',header());
+    await tap('chatmenu.'+key+'-open',more,()=>more.getAttribute('aria-expanded')==='true'&&onScreen(control('In this chat')),'the current chat menu opens beside its trigger');
+   };
+   await open('members');
+   await tap('chatmenu.members',control('In this chat'),()=>!!sheet('In this chat')||onScreen(active('aside[aria-label="In this chat"]')),'members of this conversation visible');
+   if(sheet('In this chat'))await closeSheet('chatmenu.members-close','In this chat');
+   else await tap('chatmenu.members-close',control('Close panel'),()=>!active('aside[aria-label="In this chat"]'),'member panel closed');
+   await fill('chatmenu.draft',text(),'Retain this draft',()=>text()?.value==='Retain this draft','new draft on the current chat');
+   await open('topic');
+   await tap('chatmenu.topic',control('New topic'),()=>onScreen(control('Keep this conversation'))&&text()?.value==='Retain this draft','first topic can be started from More without losing the draft');
+   await tap('chatmenu.topic-cancel',control('Keep this conversation'),()=>!control('Keep this conversation')&&text()?.value==='Retain this draft','draft returns to the main conversation');
+   const muted=()=>header()?.querySelector('[data-mute]')?.textContent;
+   for(const [id,enable,fail] of [['mute-refused',true,true],['mute',true,false],['unmute',false,false]]){
+    notificationFailure=fail;
+    await open(id);
+    await tap('chatmenu.'+id,control(enable?'Mute notifications':'Turn notifications on'),
+     brief(()=>muted()===(enable?'Muting…':'Unmuting…')&&!active('[role="menu"]')),'pending choice replaces the menu on the exact chat',
+     ()=>fail?!muted()&&visibleText('Synthetic mute refused'):enable?muted()==='Muted':!muted()&&visibleText('Notifications on for this chat'));
+    assert(Boolean(overview.notify.mutes?.includes(view.id))===(enable&&!fail),'resolved chat notification state');
+   }
+   for(const [key,option,title] of [
+    ['space','Project space','Project space'],['reminder','Remind me about this chat…','Remind me later'],
+    ['report','Report '+peer.label+'…','Report '+peer.label],['delete','Delete conversation…','Delete this conversation from your devices?'],
+    ['block-review','Block '+peer.label+'…','Block '+peer.label+'?']]){
+    await open(key);
+    await tap('chatmenu.'+key,control(option),()=>onScreen(sheet(title)),'review '+title+' before any write');
+    if(key==='report'){
+     const field=sheet(title).querySelector('textarea');
+     await fill('chatmenu.report-note',field,'Fixture note only',()=>field.value==='Fixture note only','report note stays editable before sending');
+    }
+    await closeSheet('chatmenu.'+key+'-cancel',title);
+   }
+   assert(reports.apiCalls.filter(c=>c.method==='write'&&c.path==='/api/notify/mute').length===3,'one mute change per tap');
+   assert(!reports.apiCalls.some(c=>c.method==='write'&&/report|delete|remind|block/.test(c.path)),'discarded reviews make no changes');
+   for(const key of ['bar','menu']){
+    await open('block-'+key);
+    const blockTitle='Block '+peer.label+'?';
+    await tap('chatmenu.block-person-'+key,control('Block '+peer.label+'…'),()=>onScreen(sheet(blockTitle)),'reopen block confirmation for this person');
+    await tap('chatmenu.block-confirm-'+key,control('Block',sheet(blockTitle)),brief(()=>!text()&&visibleText('Blocking '+peer.label+'…')),'block takes the composer’s place while saving',()=>visibleText('You blocked '+peer.label+'.')&&!!control('Unblock'));
+    await retire();
+    if(key==='menu')await open('unblock');
+    const restored=()=>onScreen(text())&&text()?.value==='Retain this draft';
+    await tap('chatmenu.unblock-'+key,control(key==='menu'?'Unblock '+peer.label:'Unblock'),restored,'composer and previous draft available at once',()=>restored()&&!overview.blocked.length&&visibleText('Unblocked '+peer.label));
+   }
+   assert(!overview.blocked.length&&reports.apiCalls.filter(c=>c.path==='/api/person/block').length===4,'one block and one unblock committed per path');
+  }
   if(suite==='topics'&&['direct','personal','bulk'].includes(p1)){
    await chat();
    const all=()=>sheet('All topics'),openAll=async(id,complete=()=>!!all())=>tap(id,control(/^All topics/),()=>!!all(),'All topics dialog visible',complete);
