@@ -8,6 +8,10 @@ import (
 	"sync/atomic"
 )
 
+// Workspaces share a disk. Do not start several slow database flushes at
+// once. This only arbitrates optional background work, never a commit.
+var backgroundCopy sync.Mutex
+
 // Checkpoints moves the database-page copies off the foreground writer on
 // Windows. The WAL is still synced on each commit. SQLite's automatic
 // checkpoint stays enabled as a backstop for missed hints and other writers.
@@ -16,6 +20,7 @@ type Checkpoints struct {
 	mu      sync.Mutex
 	db      *sql.DB
 	frames  int
+	pinned  bool
 }
 
 // BackgroundCheckpoints is optional maintenance for stores opened by Open.
@@ -66,15 +71,22 @@ func (c *Checkpoints) Changed() {
 	}
 	go func() {
 		defer c.mu.Unlock()
-		// SQLite can rewind only a fully copied WAL. Even a small tail
-		// keeps the foreground auto-checkpoint approaching. Take at most
-		// one extra pass for writes that arrived during the first copy.
+		// During a burst, charge only new frames to the next copy. A
+		// previously pinned tail still gets a chance on the next hint.
 		for range 2 {
 			var busy, frames, copied int
 			if c.db.QueryRow("PRAGMA main.wal_checkpoint(NOOP)").Scan(&busy, &frames, &copied) != nil || busy != 0 || frames < c.frames || frames <= copied {
 				return
 			}
-			if _, err := c.db.Exec("PRAGMA main.wal_checkpoint(PASSIVE)"); err != nil || hint == c.changes.Load() {
+			if (!c.pinned && frames-copied < c.frames) || !backgroundCopy.TryLock() {
+				return
+			}
+			hint = c.changes.Load()
+			var n, done int
+			err := c.db.QueryRow("PRAGMA main.wal_checkpoint(PASSIVE)").Scan(&busy, &n, &done)
+			backgroundCopy.Unlock()
+			c.pinned = err == nil && n > done
+			if err != nil || busy != 0 || done <= copied || hint == c.changes.Load() {
 				return
 			}
 		}
