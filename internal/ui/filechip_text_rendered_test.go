@@ -34,7 +34,7 @@ func newChipTextFixture() *chipTextFixture {
 var chipTextFiles = map[string][]string{
 	"chip-held":  {"held.md", "other.txt"},
 	"chip-flaky": {"flaky.md"},
-	"chip-photo": {"near.md", "tall.png"},
+	"chip-photo": {"near.md", "adjacent.png"},
 }
 
 func (f *chipTextFixture) DM(id string) (DMThread, error) {
@@ -61,9 +61,15 @@ func (f *chipTextFixture) OpenFile(ctx context.Context, dir, id string, index in
 	n := f.reads[name]
 	f.mu.Unlock()
 	switch name {
-	case "tall.png":
+	case "adjacent.png":
 		var b bytes.Buffer
-		if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 300, 900))); err != nil {
+		// Portrait expands the box, landscape shrinks it. The test opens
+		// independent phone and desktop contexts in that order.
+		size := image.Rect(0, 0, 300, 900)
+		if n == 2 {
+			size = image.Rect(0, 0, 900, 150)
+		}
+		if err := png.Encode(&b, image.NewRGBA(size)); err != nil {
 			return nil, "", err
 		}
 		return io.NopCloser(&b), name, nil

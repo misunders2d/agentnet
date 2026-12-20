@@ -6,7 +6,7 @@
 // (a PNG drawn from it, never the SVG itself: Message.files.svg.ts); CSV and PDF open
 // in a viewer from Preview (Message.files.preview.tsx); HTML opens only in the
 // sandboxed viewer (Message.files.html.tsx), never in this page.
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { IconDownload, IconFile, IconFileText, IconFileZip, IconFileTypePdf, IconFileTypeCsv, IconFileTypeSvg, IconPhoto, IconCloudDownload, IconMovie, IconPlayerPlayFilled, IconLoader2, IconMusic } from "@tabler/icons-react";
 import { errorText, type Api, type FileProgress } from "../api";
 import { useStore } from "../store";
@@ -590,8 +590,12 @@ function MediaGallery({ m, f, inAlbum, opener, onClose, navigation }: {
       {drive}</>} />;
 }
 
+// A timeline may defer the resize until a pressed control receives its click.
+export const PictureLayout = createContext<(apply: () => void) => void>(apply => apply());
+
 function Picture({ m, f, onFailed, onOpen }: { m: AnyMsg; f: FileItem; onFailed: (notPicture: boolean) => void; onOpen: (opener: HTMLButtonElement) => void }) {
   const store = useApp();
+  const layout = useContext(PictureLayout);
   const box = useRef<HTMLButtonElement>(null);
   const key = pictureKey(m, f);
   const known = pictures.get(key);
@@ -620,21 +624,24 @@ function Picture({ m, f, onFailed, onOpen }: { m: AnyMsg; f: FileItem; onFailed:
   // aspect ratio, bounded by the conversation and viewport.
   // The fetch above already waits until the picture is near the screen, so
   // the img loads at once (a lazy img could stay unloaded when it replaces
-  // an album tile that already had the picture).
+  // an album tile that already had the picture). The placeholder keeps its
+  // size until the img has loaded: dropping it at the url collapsed the box
+  // until decode, moving the rows around it, even under a pressed pointer.
+  const sized = shown || !!preview;
   return (
     <div className="min-w-0 space-y-1">
       <button ref={box} type="button" onClick={e => { if (url) onOpen(e.currentTarget); }} aria-label={"Open picture " + f.name} title={"Open full image: " + f.name}
         className="relative flex max-w-full items-center justify-center overflow-hidden rounded-xl border border-outline/30 bg-sunken"
         aria-busy={local || undefined}
-        style={url || preview ? { width: "fit-content" } : { width: "min(360px, 100%)", aspectRatio: "4 / 3" }}>
+        style={sized ? { width: "fit-content" } : { width: "min(360px, 100%)", aspectRatio: "4 / 3" }}>
         {preview && <img src={preview} alt={url ? "" : f.name} aria-hidden={url ? true : undefined} data-local-preview decoding="async"
           onError={e => { e.currentTarget.hidden = true; }} className="block h-auto max-h-[min(60dvh,480px)] w-auto max-w-full object-contain" />}
         {url && <img src={url} alt={f.name} onLoad={({ currentTarget: image }) => {
           const cached = pictures.get(key);
           if (cached?.url === url) cached.ratio = image.naturalWidth / image.naturalHeight;
-          setShown(true);
+          if (!shown) layout(() => setShown(true));
         }} onError={() => onFailed(false)} decoding="async"
-          className={(preview ? "absolute inset-0 size-full object-contain " : "block h-auto max-h-[min(60dvh,480px)] w-auto max-w-full object-contain transition-opacity duration-200 motion-reduce:transition-none ") + (shown ? "opacity-100" : "opacity-0")} />}
+          className={(preview || !shown ? "absolute inset-0 size-full object-contain " : "block h-auto max-h-[min(60dvh,480px)] w-auto max-w-full object-contain ") + (preview ? "" : "transition-opacity duration-200 motion-reduce:transition-none ") + (shown ? "opacity-100" : "opacity-0")} />}
         {!shown && !preview && <span className="absolute inset-0 grid place-items-center text-muted"><IconPhoto size={28} stroke={1.6} className="animate-pulse motion-reduce:animate-none" /></span>}
       </button>
       {!isThreadMsg(m) && <SaveToDrive m={m} index={f.index} />}

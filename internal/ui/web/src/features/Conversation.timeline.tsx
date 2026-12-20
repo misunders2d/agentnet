@@ -20,6 +20,7 @@ import { StopOwnRequest } from "./RequestResolution";
 import { useOwned } from "../owned";
 import { focusComposer } from "./Composer.focus";
 import { MessageView } from "./Message";
+import { PictureLayout } from "./Message.files";
 import { MessageRail } from "./Conversation.rail";
 import { agentLabel, agentOf, ev, isRequest, isThreadMsg, threadAgentName, whoWrote, working, terminalStopLabel, type AnyMsg, type Ctx } from "./Message.model";
 
@@ -58,7 +59,13 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   const atBottom = useRef(!focus && !unread);
   // A photo can decode between pointerdown and click. Do not move the
   // pressed control out from under the pointer to follow the new bottom.
-  const press = useRef<{ id: number; follow: boolean } | null>(null);
+  const press = useRef<{ id: number; follow: boolean; pictures?: (() => void)[] } | null>(null);
+  // Shrinking the scroll range can move the control even without a scroll
+  // request. Keep the old picture bounds through the native click.
+  const layoutPicture = useCallback((apply: () => void) => {
+    if (press.current) (press.current.pictures ??= []).push(apply);
+    else apply();
+  }, []);
   const seen = useRef<Set<string> | null>(null);
   const [fresh, setFresh] = useState(0);
   const [far, setFar] = useState(false);
@@ -437,16 +444,19 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     if (!el || !content) return;
     const needsAnchor = !CSS.supports("overflow-anchor", "auto");
     const hold = (e: PointerEvent) => {
-      if (e.isPrimary && e.button === 0 && e.target instanceof Element && e.target.closest("button,a,[role=button]"))
-        press.current = { id: e.pointerId, follow: false };
+      if (e.isPrimary && e.button === 0 && e.target instanceof Element && e.target.closest("button,a,[role=button]")) {
+        if (press.current) press.current.id = e.pointerId;
+        else press.current = { id: e.pointerId, follow: false };
+      }
     };
     const release = (e: PointerEvent | FocusEvent) => {
       const held = press.current;
       if (!held || ("pointerId" in e && e.pointerId !== held.id)) return;
       press.current = null;
       // Let the native click, a scroll or navigation take precedence.
-      if (held.follow) requestAnimationFrame(() => {
-        if (el.isConnected && !press.current && atBottom.current) el.scrollTop = el.scrollHeight;
+      if (held.follow || held.pictures) requestAnimationFrame(() => {
+        held.pictures?.forEach(layoutPicture);
+        if (held.follow && el.isConnected && !press.current && atBottom.current) el.scrollTop = el.scrollHeight;
       });
     };
     el.addEventListener("pointerdown", hold, true);
@@ -595,6 +605,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
             : olderState ? <OlderHistoryRow state={olderState} waiting={waiting} onAsk={askOlder} />
             : items.length > 0 && start}
           {begin > 0 && visible[0]?.type !== "day" && groups[from] && <DayChip label={dayLabel(groups[from].m.at)} />}
+          <PictureLayout.Provider value={layoutPicture}>
           {visible.map((it) =>
             it.type === "day" ? <DayChip key={it.key} label={it.label} />
               : it.type === "new" ? <NewLine key={it.key} />
@@ -606,6 +617,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
                   </div>
                 : <MessageView key={it.key} m={it.m} ctx={ctx} all={messages} first={it.first} last={it.last} status={it.status} compact={it.compact} onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
                     selecting={!!selected} selected={!!selected?.includes(it.m.id)} onSelect={onSelect} onMove={onMove} />)}
+          </PictureLayout.Provider>
           {hasLater && <button type="button" onClick={later} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Later messages</button>}
           {items.length > 0 && !hasLater && end}
           <Activity ctx={ctx} messages={messages} />

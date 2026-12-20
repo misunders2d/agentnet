@@ -479,6 +479,16 @@ state appeared in 9–10 ms and retry in 2–3 ms. `TestPersonPictureRendered`
 checks cancellation returns to the viewer. Zoom, reset and cancel took
 0.8–5.3 ms with trusted input. These times exclude the OS file picker.
 
+December 20 follow-up. The bottom guard alone missed two cases. The
+thumbnail could collapse from 148 to 2 px before decode. Even after
+retaining its placeholder, a wide photo could shorten the scroll range
+and move Preview by 91 px. Comic and Office use the same timeline press
+guard for both changes. The image still decodes during the press. Only
+its resize waits for release, cancellation or loss of focus. The rendered
+Chromium test holds a real mouse press through portrait and landscape
+decode, checks both the picture and Preview stay within 2 px, then
+requires the original viewer, the final image shape and the latest row.
+
 ## MEL-646 older messages from the server, MEL-942 reconnect, December 18, 2026
 
 Counterpart: Telegram loads a chat's newest messages first and asks the

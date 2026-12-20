@@ -29,12 +29,10 @@ async function check(browser, phone, times) {
   try {
     const p = await ctx.newPage(), errors = [];
     p.on('pageerror', e => errors.push(String(e)));
-    // Decode a real tall image while an adjacent file button is pressed.
+    // Decode portrait and landscape pictures during a press.
     let release;
-    if (phone) {
-      const gate = new Promise(resolve => { release = resolve; });
-      await p.route('**/api/files/chip-photo/1*', async route => { await gate; await route.continue(); });
-    }
+    const gate = new Promise(resolve => { release = resolve; });
+    await p.route('**/api/files/chip-photo/1*', async route => { await gate; await route.continue(); });
     await p.goto(url.href);
     await p.getByRole('button', { name: /^Bob/ }).first().click();
     const preview = name => p.getByRole('button', { name: 'Preview ' + name, exact: true });
@@ -78,21 +76,46 @@ async function check(browser, phone, times) {
     await p.keyboard.press('Escape');
     await viewer(p, 'flaky.md').waitFor({ state: 'hidden' });
 
-    if (phone) {
+    {
       const near = preview('near.md');
       await near.scrollIntoViewIfNeeded();
       const before = await near.boundingBox();
+      // Catch even a brief collapse between insertion and decode.
+      const picture = p.getByRole('button', { name: 'Open picture adjacent.png' });
+      await picture.evaluate((box, nearEl) => {
+        const press = window.__chipPress = { boxChange: 0, boxStart: box.getBoundingClientRect().height, nearStart: nearEl.getBoundingClientRect().top, nearMoved: 0, samples: 0 };
+        const sample = () => {
+          press.samples++;
+          press.boxChange = Math.max(press.boxChange, Math.abs(box.getBoundingClientRect().height - press.boxStart));
+          press.nearMoved = Math.max(press.nearMoved, Math.abs(nearEl.getBoundingClientRect().top - press.nearStart));
+        };
+        const mo = new MutationObserver(sample), ro = new ResizeObserver(sample);
+        mo.observe(box, { childList: true, subtree: true, attributes: true });
+        ro.observe(box);
+        box.addEventListener('load', sample, true);
+        press.stop = () => { mo.disconnect(); ro.disconnect(); box.removeEventListener('load', sample, true); };
+      }, await near.elementHandle());
       await p.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
       await p.mouse.down();
       release();
-      await p.getByRole('button', { name: 'Open picture tall.png' }).locator('img').evaluate(img => img.decode(), null, { timeout: 5000 });
+      await picture.locator('img').evaluate(img => img.decode(), null, { timeout: 5000 });
       await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const during = await near.boundingBox();
+      await shot(p, 'pressed-photo');
+      const press = await p.evaluate(() => { const r = window.__chipPress; r.stop(); delete r.stop; return r; });
       await p.mouse.up();
+      assert.ok(press.samples > 0, 'no change of the picture was sampled while pressed');
+      assert.ok(press.boxChange < 2, 'the picture resized by ' + press.boxChange + ' px during the press');
+      assert.ok(press.nearMoved < 2, 'Preview moved ' + press.nearMoved + ' px under the pressed pointer as the picture loaded');
       assert.ok(Math.abs(before.y - during.y) < 2, 'Preview moved under the pointer from ' + before.y + ' to ' + during.y);
       await viewer(p, 'near.md').locator('strong', { hasText: 'original' }).waitFor({ timeout: 5000 });
       await p.keyboard.press('Escape');
       await viewer(p, 'near.md').waitFor({ state: 'hidden' });
+      await picture.locator('img').evaluate(img => {
+        if (getComputedStyle(img).position === 'absolute') throw Error('picture never left its placeholder');
+      });
+      const after = await picture.boundingBox();
+      assert.ok(phone ? after.height > press.boxStart : after.height < press.boxStart, 'the picture must acquire its final shape after release');
       await p.getByRole('log', { name: 'Messages' }).evaluate(log => {
         const el = log.parentElement;
         if (el.scrollHeight - el.clientHeight - el.scrollTop > 2) throw Error('lost bottom after release');
