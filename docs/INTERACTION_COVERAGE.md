@@ -70,6 +70,16 @@ Feedback took 6.4–9.9 ms. The browser runner observed completion in
 68.5–76.5 ms. Picking a glyph needs no server write. The reaction
 preference and pending reaction tests also passed.
 
+Installed hosts now prepare the bundled Twemoji font alongside the existing
+emoji data on composer focus or hover. Both run in the background. Browser
+devices still load the font on demand. Skins without Twemoji keep the system
+font. In six cold picker opens per build on Linux WebKit with a simulated
+installed host, the median first frame callback moved from 168 to 111 ms
+and the first grid from 220 to 142 ms. With emoji data held for 250 ms the
+picker opened in 72 ms and populated in 349–362 ms. The Chromium held-write
+pass covered 191 composer actions across five cells. Native macOS timing
+needs a separate run.
+
 ## Chat list, search and New chat, December 20, 2026
 
 Comic and Office retain the local list and immediate navigation flow from

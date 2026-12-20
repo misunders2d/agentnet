@@ -313,13 +313,15 @@ export function QuickReactions({ onPick, onMore, chosen = [] }: { onPick: (emoji
   );
 }
 
-/** useEmojiPreload starts loading emoji data before the picker opens (the
- *  first open is then instant). */
-export function useEmojiPreload(when: boolean) {
+/** Native hosts already have the font. Focusing a browser draft should
+ *  not fetch a second asset over the network before the first emoji. */
+export function useEmojiPreload(when: boolean, localAssets: boolean) {
   useEffect(() => {
     if (!when) return;
     const c = new AbortController();
-    Promise.resolve(defaultEmojiDataResolver("en", { emojibaseUrl: emojiBase, emojiVersion: emojiVersion(), signal: c.signal })).catch(() => {});
+    const version = emojiVersion();
+    if (localAssets && version !== undefined) void document.fonts.load("26px Twemoji", "✋").catch(() => {});
+    Promise.resolve(defaultEmojiDataResolver("en", { emojibaseUrl: emojiBase, emojiVersion: version, signal: c.signal })).catch(() => {});
     return () => c.abort();
-  }, [when]);
+  }, [when, localAssets]);
 }
