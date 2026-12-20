@@ -1,9 +1,10 @@
 package client
 
 import (
+	"testing"
+
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
-	"testing"
 )
 
 func TestTopicGuestTwoOwnersCapturedAudience(t *testing.T) {
@@ -28,7 +29,12 @@ func TestTopicGuestTwoOwnersCapturedAudience(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		eventually(t, "child active at original member", func() bool { return stateAt(t, w.alice, child.PID).Claimable() })
+		// Acceptance can arrive before the guest-authored public scope.
+		// Alice needs both to include this child in a captured audience.
+		eventually(t, "child active with public scope at original member", func() bool {
+			info := stateAt(t, w.alice, child.PID)
+			return info.Claimable() && info.Scope != ""
+		})
 	}
 	h, e := w.alice.livePlan(tctx(t), conv, "", "", topic)
 	if e != nil {
