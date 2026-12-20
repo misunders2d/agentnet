@@ -19,7 +19,7 @@ try {
  const query=new URL(location.href).searchParams,token=query.get('token'),trustedFile=query.get('trustedFile')||'',trustedID=query.get('trustedID')||'',trustedBackend=query.get('runtimeWide')==='1'?'':query.get('trustedBackend')||'';
  const trustedCheckpoint=async(name,path)=>{if(query.get('runtimeWide')==='1')path=`${suite}/${p1||'baseline'}/${path}`;if(query.get('runtimeWide')==='1')(window.__runtimeStates||=[]).push(path);if(query.get('trusted')!=='1')return false;if(query.get('runtimeWide')==='1'&&query.get('runtimeState')!==path)return false;reports.trusted_checkpoint=name;reports.trusted_state_path=path;window.__agentnetTrustedCheckpoint={name,file:trustedFile,control_id:trustedID,state_path:path};await new Promise(resolve=>{window.__agentnetTrustedResume=resolve;});reports.trusted_interactions=window.__anTrustedInteractions||[];return true;};
  const paintDiagnostic=query.get('paintDiagnostic')||'';assert(['','baseline','motion','flat','no-background','no-shadow','no-radius','no-filter','no-scrim'].includes(paintDiagnostic),'Invalid paint diagnostic');if(paintDiagnostic)reports.paintDiagnostic=paintDiagnostic;
- const suite=window.__agentnetLatencySuite||query.get('suite')||'history',teamsPart=query.get('teamsPart')||'';assert(!teamsPart||suite==='teams'&&['list','group'].includes(teamsPart),'Invalid Teams page partition');reports.suite=suite;if(teamsPart)reports.teamsPart=teamsPart;reports.portableVector=p1;const extraSuites=['chatmenu','topics','groups','compose','media','video','review','outbox','scheduleedit','agents','teams','profile','storage','workspaces','permissions','requestdetails'];const extended=extraSuites.includes(suite);assert(['history','navigation','settings','unread','actions','messageactions',...extraSuites].includes(suite),'Unknown timing workload');
+ const suite=window.__agentnetLatencySuite||query.get('suite')||'history',teamsPart=query.get('teamsPart')||'';assert(!teamsPart||suite==='teams'&&['list','group'].includes(teamsPart),'Invalid Teams page partition');reports.suite=suite;if(teamsPart)reports.teamsPart=teamsPart;reports.portableVector=p1;const extraSuites=['chatmenu','topics','groups','compose','media','video','review','outbox','scheduleedit','agents','teams','profile','storage','workspaces','permissions','requestdetails','topicdetails'];const extended=extraSuites.includes(suite);assert(['history','navigation','settings','unread','actions','messageactions',...extraSuites].includes(suite),'Unknown timing workload');
  if(token)await fetch('/?t='+encodeURIComponent(token));
  const read=async path=>{const r=await fetch(path);if(!r.ok)throw Error('Fixture read HTTP '+r.status);return r.json();};
  const seed=window.__agentnetLatencyInput||await read('/latency-input.json');
@@ -86,6 +86,12 @@ try {
   if(suite==='topics'){
    view.kind=overview.dms[0].kind='group';view.title=overview.dms[0].title='Vitalii topics';
    view.topics=['active','done','archived'].map((state,i)=>({id:String(i+1).repeat(32),conv:view.id,title:'Fixture '+state,renamed:true,state,last:'Topic '+state,last_at:now,count:1,unread:0}));
+   for(const [i,t] of view.topics.entries())view.messages.push({...view.messages[0],id:(20+i).toString(16).padStart(32,'0'),lid:(20+i).toString(16).padStart(32,'0'),topic:t.id,body:'Content '+t.title});
+  }
+  if(suite==='topicdetails'){
+   // Topic chip, menu and merge-sheet controls the topics suite leaves untouched. Invented records only.
+   view.kind=overview.dms[0].kind='group';view.title=overview.dms[0].title='Vitalii topic details';
+   view.topics=['active','active'].map((state,i)=>({id:String(i+1).repeat(32),conv:view.id,title:'Fixture named '+i,auto_title:'Fixture first line '+i,renamed:true,state,last:'Topic '+i,last_at:now,count:1,unread:0}));
    for(const [i,t] of view.topics.entries())view.messages.push({...view.messages[0],id:(20+i).toString(16).padStart(32,'0'),lid:(20+i).toString(16).padStart(32,'0'),topic:t.id,body:'Content '+t.title});
   }
   if(suite==='groups'){view.kind=overview.dms[0].kind='group';view.title=overview.dms[0].title='Vitalii launch';view.members=[{...me,admin:true},{...peer,admin:false}];}
@@ -155,7 +161,7 @@ try {
  const contributionPath='/api/history/contribution/';
  const contributionRequests=[];
  if(suite==='messageactions'){overview.groups=true;overview.dms.push(destination);}
- let adminRefusals=0;let held,release,typing=false,seq=100,reactionFailure=false,unreadHold=null,unreadFailure=false;let organizationRefusal=false;let chatDeleteHold=null,chatDeleteFailure=false,chatDeleteRefusals=0,chatDeleteWaiting=0;
+ let adminRefusals=0,topicRefusals=0;let held,release,typing=false,seq=100,reactionFailure=false,unreadHold=null,unreadFailure=false;let organizationRefusal=false;let chatDeleteHold=null,chatDeleteFailure=false,chatDeleteRefusals=0,chatDeleteWaiting=0;
  let typingPreferences={send:false,show:true};
  const counts={overview:0,dm:0,typing:0,catalogs:0},listeners=new Set();
  const emit=hint=>{seq++;for(const fn of listeners)fn({type:'change',seq,...(hint?{hint}:{})});};
@@ -215,6 +221,7 @@ try {
     if(suite==='scheduleedit'&&p==='/api/schedule/edit'&&scheduleEditRefusal)throw Error('Synthetic stale schedule revision');
     if(p.startsWith('/api/schedule/')){await pause(25);let row=schedules.find(s=>s.id===body.id);if(p.endsWith('/create')){row={...body,rev:1,state:'pending',files:body.files||[]};schedules.push(row);}else{assert(row&&row.rev===body.rev,'schedule exact revision');if(p.endsWith('/edit'))Object.assign(row,body,{rev:row.rev+1});if(p.endsWith('/cancel'))row.state='cancelled';if(p.endsWith('/send_now'))row.state='sent';}emit();return clone(row);}
     if(p.startsWith('/api/remind')){await pause(25);const row=overview.reminders.find(r=>r.message===body.id);if(p==='/api/remind'){assert(row,'exact reminder');row.due=new Date(body.due*1000).toISOString();row.overdue=false;}else overview.reminders=overview.reminders.filter(r=>r.message!==body.id);emit();return{note:'Fixture reminder changed',reminder:row};}
+    if(suite==='topicdetails'&&/^\/api\/topic\/(rename|done|reopen)$/.test(p)){const t=view.topics.find(t=>t.id===body.id);assert(t&&body.conv===view.id,'exact topicdetails topic');if(topicRefusals){await pause(25);topicRefusals--;throw Error('Synthetic relay refusal: topic change not recorded');}if(p.endsWith('/rename')&&!body.title){await pause(25);t.title=t.auto_title;t.renamed=false;emit();return{note:'Fixture topic name reset'};}}
     if(p.startsWith('/api/topic/')){await pause(25);const t=view.topics.find(t=>t.id===body.id);if(p.endsWith('/rename')){assert(t,'exact topic rename');t.title=body.title;t.renamed=!!body.title;}else if(p.endsWith('/done'))t.state='done';else if(p.endsWith('/archive'))t.state='archived';else if(p.endsWith('/reopen'))t.state='active';else if(p.endsWith('/delete'))view.topics=view.topics.filter(t=>t.id!==body.id);else throw Error('Unimplemented fixture topic route '+p);emit();return{note:'Fixture topic changed'};}
     if(p==='/api/topics')return{topics:clone(view.topics.filter(t=>(!u.searchParams.get('state')||t.state===u.searchParams.get('state'))&&(!u.searchParams.get('q')||t.title.toLowerCase().includes(u.searchParams.get('q').toLowerCase())))),matched:view.topics.length};
     if(p==='/api/groups/manage'){await pause(25);assert(body.conv===view.id,'exact group');const m=view.members.find(m=>m.person===body.person);if(body.action==='rename'){view.title=overview.dms[0].title=body.title;}else if(body.action==='promote')m.admin=true;else if(body.action==='demote')m.admin=false;else if(body.action==='remove')view.members=view.members.filter(m=>m.person!==body.person);else if(body.action==='leave'){view.role='left';overview.dms=[];}emit();return{queued:false};}
@@ -406,6 +413,7 @@ try {
  // close: Dialog.Close onClick -> store.setOpen(false) (DialogClose.mjs:39,46) for the Dialog.Popup it is rendered in
  //   (Sheet.tsx:25-39; Message.actions.tsx:247-254 role alertdialog; DialogPopup.mjs:43,67-70, useRenderDialogRoot.mjs:29); that popup loses data-open and gains data-closed (dialog/utils/stateAttributesMapping.mjs:9-11 -> popupStateMapping) or unmounts.
  const PRIMITIVES={
+  'agentnet:internal/ui/web/src/features/Conversation.organize.tsx#undo/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Conversation.import.tsx#audienceLabel/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/ui/ImageViewer.tsx#step/Dialog.Close/#1':{primitive:'Dialog.Close',kind:'close'},
   'agentnet:internal/ui/web/src/features/Conversation.header.tsx#copyLink/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
@@ -2846,6 +2854,37 @@ try {
    assert(left.length===(host.platform==='daemon'?1:2)&&left.includes((22).toString(16).padStart(32,'0')),'unrelated retained records did not survive');
    await tap('requestdetails.all-archive',control(/^Archive (1 notice|all 2 notices)$/,records),brief(()=>control('Archiving…',records)?.disabled===true),'remaining notices pending before archive confirmation',
     ()=>!diagnostics()&&!overview.quarantine.length&&archived()?.length===left.length&&archived().every(ref=>left.includes(ref.id)));
+  }
+  if(suite==='topicdetails'){
+   await chat();const [t0]=view.topics,bar=()=>active('[data-part="topic-bar"]'),chip=()=>bar()?.querySelector('[data-topic="'+t0.id+'"]'),cur=()=>bar()?.querySelector('[data-topic="'+t0.id+'"][aria-current="true"]');
+   const menu=()=>[...scope().querySelectorAll('[role="menu"]')].find(shown),item=name=>menu()&&control(name,menu()),openMenu=async(id,name)=>{await retire();await tap(id,cur(),()=>!!item(name),'open topic menu offers '+name);};
+   const writes=()=>reports.apiCalls.filter(c=>c.method==='write'&&/^\/api\/topic\/(rename|done|reopen)$/.test(c.path)).length;
+   // A chip leaves an unsent New topic intent and opens its topic: lit at input, current once loaded.
+   // A phone bar without room shows no other chip (Conversation.topics.tsx room/compact): open it from All topics.
+   if(!chip()){reports.topicChipUnreachable=innerWidth;await tap('topicdetails.all-open',control(/^All topics \(/),()=>!!sheet('All topics'),'all topics dialog visible');await tap('topicdetails.select',control(/^Fixture named 0,/,sheet('All topics')),()=>!sheet('All topics')&&/bg-ink/.test(chip()?.className||''),'chosen topic lit at input',()=>!!cur());}
+   else{await tap('topicdetails.new-intent',control('New topic'),()=>control('New topic')?.getAttribute('aria-pressed')==='true','new-topic intent selected');
+   await tap('topicdetails.chip-open',chip(),()=>control('New topic')?.getAttribute('aria-pressed')==='false'&&/bg-ink/.test(chip()?.className||''),'intent discarded and chosen chip lit at input',()=>!!cur()&&control('New topic')?.getAttribute('aria-pressed')==='false');}await retire();
+   await openMenu('topicdetails.menu-all-open','All topics');
+   await tap('topicdetails.menu-all',item('All topics'),()=>!!sheet('All topics'),'all topics dialog from the topic menu');await closeSheet('topicdetails.all-close','All topics');
+   await openMenu('topicdetails.menu-rename','Rename…');await tap('topicdetails.rename-open',item('Rename…'),()=>!!sheet('Rename topic'),'rename sheet visible');
+   assert(visibleText('Its first message: “Fixture first line 0”'),'automatic title not offered');const w0=writes();
+   await tap('topicdetails.rename-reset',control(/^Use (its first message|automatic title for everyone)$/,sheet('Rename topic')),()=>!sheet('Rename topic'),'rename sheet leaves at input',()=>!t0.renamed&&label(cur()).includes('Fixture first line 0'));
+   assert(writes()===w0+1&&reports.apiCalls.filter(c=>c.path==='/api/topic/rename').at(-1).request.title==='','reset must send one empty-title rename');
+   await openMenu('topicdetails.menu-done','Mark done');await tap('topicdetails.mark-done',item('Mark done'),brief(()=>visibleText('Saving change…')),'pending change visible at input',()=>t0.state==='done'&&!!cur());
+   // A refused reopen shows the pending change at input, then the relay's reason; the topic stays done.
+   topicRefusals=1;await openMenu('topicdetails.menu-reopen-refused','Reopen');
+   await tap('topicdetails.reopen-refused',item('Reopen'),brief(()=>visibleText('Saving change…')),'pending change visible at input',()=>visibleText('Synthetic relay refusal')&&t0.state==='done'&&!visibleText('Saving change…'));
+   await openMenu('topicdetails.menu-reopen','Reopen');
+   await tap('topicdetails.reopen',item('Reopen'),brief(()=>visibleText('Saving change…')),'pending change visible at input',()=>t0.state==='active'&&!visibleText('Saving change…'));
+   // Merge review: new topic name and the selected-messages disclosure; Cancel writes nothing.
+   const m0=reports.apiCalls.filter(c=>c.path.includes('/organization/')).length;
+   await openMenu('topicdetails.menu-merge','Merge into another topic…');await tap('topicdetails.merge-open',item('Merge into another topic…'),()=>!!sheet('Merge this topic'),'merge sheet visible');
+   const ms=()=>sheet('Merge this topic');
+   await fill('topicdetails.merge-name',ms().querySelector('label input'),'Fixture merged',()=>ms().querySelector('label input').value==='Fixture merged'&&control('Review move',ms())?.disabled===false,'typed name enables Review move');
+   const det=ms().querySelector('details');await tap('topicdetails.merge-selected',det.querySelector('summary'),()=>det.open&&det.textContent.includes('Content Fixture named 0'),'selected originals disclosed');
+   await closeSheet('topicdetails.merge-cancel','Merge this topic');assert(reports.apiCalls.filter(c=>c.path.includes('/organization/')).length===m0,'cancelled merge wrote');
+   const main=()=>bar()?.querySelector('button[aria-pressed]');
+   await tap('topicdetails.main',main(),()=>main()?.getAttribute('aria-pressed')==='true','main chip chosen at input',()=>main()?.getAttribute('aria-pressed')==='true'&&!cur());
   }
   if(suite==='storage'){
    await settings('Storage');await until(()=>control('Free up space…'),'storage loaded');

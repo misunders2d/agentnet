@@ -1,5 +1,23 @@
 # Next-release interaction coverage and responsiveness
 
+## Topic menu, title, reopening and merge review, December 20, 2026
+
+The `topicdetails` workload opens the actual chip when it fits. On a
+short bar it uses All topics. It checks resetting a shared title,
+marking a topic done, reopening after a refusal, and returning to Main.
+The merge review checks the edited name and its selected messages.
+Cancel must leave the original topic untouched and make no merge call.
+
+In Chromium on Comic, at 1440, 390, 360 and 320 px with normal history
+and synthetic writes both ordinary and delayed, 168 inputs had verified
+targets and feedback within 33 ms. The chip that clears a New topic
+choice was exercised at 1440 px only. The short bar offers the list.
+The title sheet closes before confirmation. The test separately checks
+the resulting title. It does not count closing as a confirmed rename.
+The scheduled edit checks also passed 234 actions in untagged Chromium,
+Firefox and WebKit at 1440 and 390 px, including slow writes. Maximum
+local feedback there was 58 ms.
+
 ## Editing a scheduled message on a short screen, December 20, 2026
 
 A real Save click on a past date left the refusal above the visible
