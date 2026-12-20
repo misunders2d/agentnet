@@ -148,9 +148,12 @@ the same workload, durability and 1,100 ms live-delivery bound.
 - `TestUIResponsivenessRendered` runs its held-write pass (every write held
   1100 ms, suites `actions,outbox,permissions,storage`) after the normal pass unless
   `AGENTNET_LATENCY_HELD` says otherwise. desktop.yml runs the normal pass per
-  workload group with `separate`, then the held-write pass once per OS with
-  `only` (once per paint mode on a `paint_diagnostic` run), and fails unless that run's
-  `--- PASS: TestUIResponsivenessRendered/held-writes` line is present. `off`
+  workload group with `separate`, then runs the default held pass plus the
+  remaining workloads with `only` and `AGENTNET_LATENCY_WRITE_SUITES`.
+  It uses the daemon UI fixture for local agents and permissions. Focused runs
+  retain the default held group and exercise the requested suites. Each OS and
+  paint mode requires every group's
+  `--- PASS: TestUIResponsivenessRendered/held-writes` line. `off`
   is a diagnostic normal-only run, reported as a skip. Unknown values fail.
 - The Back guard's traversal model (`testdata/browserback_traversal.cjs`, Node
   with a modelled browser) is `TestBrowserBackTraversalModel`: no browser, so

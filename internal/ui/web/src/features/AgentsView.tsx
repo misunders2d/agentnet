@@ -28,9 +28,9 @@ type Load<V> = { v?: V; error?: string };
 // One cache per mounted workspace. Switching tabs keeps both the last
 // confirmed answers and an in-flight choice. An earlier read can never
 // replace the host's answer to a later change.
-type AgentData = { responder: Load<T.ResponderView>; catalog: Load<T.AgentCatalogView>; making: string };
+type AgentData = { responder: Load<T.ResponderView>; catalog: Load<T.AgentCatalogView>; making: string; turningOff: string[] };
 function agentData(store: Store) {
-  let value: AgentData = { responder: {}, catalog: {}, making: "" };
+  let value: AgentData = { responder: {}, catalog: {}, making: "", turningOff: [] };
   let generation = 0;
   const listeners = new Set<() => void>();
   function set(patch: Partial<AgentData>) {
@@ -56,7 +56,7 @@ function agentData(store: Store) {
     set({ responder: { v }, catalog, making: "" });
   }
   async function makeDefault(a: T.CatalogAgent) {
-    if (value.making) return;
+    if (value.making || value.turningOff.includes(a.record.id)) return;
     set({ making: a.record.id });
     const r = await store.run(api => api.setResponder({ agent_id: a.record.id, manual: false, harness: "", dir: "" }));
     if (!store.isActive()) return;
@@ -64,7 +64,13 @@ function agentData(store: Store) {
     saved(r);
     store.toast(a.record.label + " answers requests that don’t name an agent.", "ok", "responder");
   }
-  return { saved, makeDefault, refresh, get: () => value,
+  async function turnOff(id: string, write: () => Promise<boolean>) {
+    if (value.making === id || value.turningOff.includes(id)) return;
+    set({ turningOff: [...value.turningOff, id] });
+    try { await write(); }
+    finally { set({ turningOff: value.turningOff.filter(other => other !== id) }); }
+  }
+  return { saved, makeDefault, turnOff, refresh, get: () => value,
     subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; } };
 }
 const lastData = new WeakMap<Store, ReturnType<typeof agentData>>();
@@ -84,7 +90,7 @@ function useAgentData(o: T.Overview | null) {
   const browser = store.host.platform !== "daemon";
   const snapshot = useSyncExternalStore(data.subscribe, data.get);
   useEffect(() => { if (o && !browser) data.refresh(); }, [data, o?.seq, browser]);
-  return { ...snapshot, browser, saved: data.saved, makeDefault: data.makeDefault };
+  return { ...snapshot, browser, saved: data.saved, makeDefault: data.makeDefault, turnOff: data.turnOff };
 }
 
 export function AgentsView() {
@@ -102,7 +108,7 @@ export function AgentsView() {
 
       <Section title="Your agents">
         {data.browser ? <BrowserNote /> : <MyAgent o={o} r={data.responder} onSaved={data.saved} saving={pending || (data.making ? "agent" : "")} />}
-        {!data.browser && <NamedAgents o={o} catalog={data.catalog} making={data.making} makeDefault={data.makeDefault} />}
+        {!data.browser && <NamedAgents o={o} data={data} />}
         <OwnAgentChats overview={o} includeLocal={false} />
       </Section>
 
@@ -152,9 +158,8 @@ function BrowserNote() {
 
 // ---- named agents on this computer ------------------------------------------------
 
-function NamedAgents({ o, catalog, making = "", makeDefault }: {
-  o: T.Overview; catalog: Load<T.AgentCatalogView>; making?: string; makeDefault?: (a: T.CatalogAgent) => Promise<void>;
-}) {
+function NamedAgents({ o, data }: { o: T.Overview; data: ReturnType<typeof useAgentData> }) {
+  const { catalog, making, makeDefault, turningOff } = data;
   const store = useApp();
   const [sheet, setSheet] = useState<null | { agent?: T.CatalogAgent }>(null);
   const [off, setOff] = useState<T.CatalogAgent | null>(null);
@@ -189,7 +194,7 @@ function NamedAgents({ o, catalog, making = "", makeDefault }: {
   return (
     <>
       {agents.map((a) => <NamedAgent key={a.record.id} a={a} label={concreteAgentLabel(a.record,agents)} o={o} onToggle={(on) => (on ? setSheet({ agent: a }) : setOff(a))}
-        isDefault={making ? making === a.record.id : !!a.default} saving={making === a.record.id} onDefault={making || !makeDefault ? undefined : () => void makeDefault(a)} />)}
+        isDefault={making ? making === a.record.id : !!a.default} saving={turningOff.includes(a.record.id) ? "Turning off…" : making === a.record.id ? "Saving…" : ""} onDefault={making ? undefined : () => void makeDefault(a)} />)}
       {unshared && (
         <p className="flex flex-wrap items-center gap-x-3 rounded-2xl bg-guest-bg px-3.5 py-2 text-[14px] font-semibold text-guest-ink">
           Saved here, but others can’t see the change yet.
@@ -200,15 +205,20 @@ function NamedAgents({ o, catalog, making = "", makeDefault }: {
         <Button ref={connect} variant="act" size="sm" icon={<IconPlus size={18} />} onClick={() => setConnecting(true)}>Connect an agent</Button>
         {available.length>0&&<Button variant="outline" size="sm" onClick={() => setSheet({})}>New agent</Button>}
       </div>
-      {(sheet?.agent||available.length>0)&&<AgentSheet open={!!sheet} onOpenChange={(v) => !v && setSheet(null)} harnesses={sheet?.agent?editable:available} agent={sheet?.agent} onSave={save} />}
+      {/* The catalog can fill the last slot before create returns. Keep that
+          sheet mounted until its own save settles or the user closes it. */}
+      {(sheet||available.length>0)&&<AgentSheet open={!!sheet} onOpenChange={(v) => !v && setSheet(null)} harnesses={sheet?.agent?editable:available} agent={sheet?.agent} onSave={save} />}
       <ConfirmSheet open={!!off} onOpenChange={(v) => !v && setOff(null)} title={"Turn off " + (off?.record.label || "") + "?"}
         body={"It stops taking questions and tasks on this computer. Earlier messages stay. You can turn it on again."+(off?.default?" Requests that don't name an agent will wait for you. Turning it on again won't restore the default; choose this agent as the default again when you want it to answer those requests.":"")}
-        confirm="Turn off" tone="danger" onConfirm={() => void change({ action: "disable", id: off!.record.id }, (off?.record.label || "It") + " is off.")} />
+        confirm="Turn off" tone="danger" onConfirm={() => {
+          const { id, label } = off!.record;
+          return data.turnOff(id, () => change({ action: "disable", id }, (label || "It") + " is off."));
+        }} />
     </>
   );
 }
 
-function NamedAgent({ a, label, o, onToggle, isDefault = !!a.default, saving = false, onDefault }: { a: T.CatalogAgent; label:string; o: T.Overview; onToggle: (on: boolean) => void; isDefault?: boolean; saving?: boolean; onDefault?: () => void }) {
+function NamedAgent({ a, label, o, onToggle, isDefault = !!a.default, saving = "", onDefault }: { a: T.CatalogAgent; label:string; o: T.Overview; onToggle: (on: boolean) => void; isDefault?: boolean; saving?: string; onDefault?: () => void }) {
   const r = a.responder;
   const chats = (o.person?.agents || []).filter((x) => x.address === o.me.address && x.agent_id === a.record.id).flatMap((x) => x.dms || []).filter((d) => d.state === "active");
   const status = !a.enabled ? "Turned off" : !r ? "On" : r.ready ? capital(r.harness || "") + " · Ready" : capital(r.harness || "") + " · Not ready";
@@ -217,12 +227,12 @@ function NamedAgent({ a, label, o, onToggle, isDefault = !!a.default, saving = f
       <div className="flex items-center gap-3">
         <AgentAvatar seed={a.record.id} size={40} mood={a.enabled && r?.ready ? "neutral" : "asleep"} />
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p title={label} className="min-w-0 truncate text-[16px] font-bold leading-tight">{label}</p>{isDefault&&<Tag className="shrink-0">Default</Tag>}{saving&&<span role="status" className="shrink-0 text-[14px] text-muted">Saving…</span>}</div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p title={label} className="min-w-0 truncate text-[16px] font-bold leading-tight">{label}</p>{isDefault&&<Tag className="shrink-0">Default</Tag>}{saving&&<span role="status" className="shrink-0 text-[14px] text-muted">{saving}</span>}</div>
           <p className="pt-1 flex items-start gap-1.5 text-[14px] text-text-2"><span className="shrink-0 pt-1"><Dot tone={!a.enabled ? "off" : r?.ready ? "ok" : "bad"} /></span><span className="min-w-0 [overflow-wrap:anywhere]">{status} · {niceDevice(a.record.host)}</span></p>
         </div>
         <label className="flex min-h-11 shrink-0 cursor-pointer items-center gap-2 pl-2">
           <span className="sr-only">{a.record.label} is {a.enabled ? "on" : "off"}</span>
-          <Switch.Root checked={a.enabled} onCheckedChange={(on) => onToggle(on)}
+          <Switch.Root checked={a.enabled} disabled={!!saving} onCheckedChange={(on) => onToggle(on)}
             className="relative flex h-7 w-12 shrink-0 items-center rounded-full bg-sunken p-0.5 stroke transition-colors duration-200 ease-out-soft data-[checked]:bg-ok-ink before:absolute before:-inset-2 before:content-['']">
             <Switch.Thumb className="size-5 rounded-full bg-surface stroke transition-transform duration-200 ease-out-soft motion-reduce:transition-none data-[checked]:translate-x-5" />
           </Switch.Root>
@@ -233,7 +243,7 @@ function NamedAgent({ a, label, o, onToggle, isDefault = !!a.default, saving = f
       {chats.length > 0 && <Chats o={o} dms={chats} />}
       <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 [&>button]:max-w-full [&>button]:[overflow-wrap:anywhere]">
         <AgentChatButton target={{host:a.record.host,agentId:a.record.id,harness:a.record.harness,hostKey:a.record.host_key,label,local:true,unavailable:!a.enabled || !r?.ready ? "This agent is not ready" : undefined}} />
-        {a.enabled&&!isDefault&&<Button size="sm" variant="ghost" disabled={!onDefault} onClick={onDefault}>Use as default</Button>}
+        {a.enabled&&!isDefault&&<Button size="sm" variant="ghost" disabled={!!saving||!onDefault} onClick={onDefault}>Use as default</Button>}
       </div>
       {r && (
         <Details>

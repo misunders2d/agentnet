@@ -28,6 +28,10 @@ export function NativeRequest({ n, report, result }: { n: T.NativeRequest; repor
   const decided = !!result && !result.refused;
   const disabled = busy || sent || expired || decided;
   const formReady = (n.questions || []).every(q => !!answers[q.id]?.trim()) && (n.fields || []).every(f => !f.required || Object.hasOwn(values, f.id));
+  const pendingChoice = busy && prepared.current?.choice;
+  const pendingText = pendingChoice === "allow" ? "Sending approval response…"
+    : pendingChoice === "deny" ? "Sending denial response…"
+    : pendingChoice === "cancel" ? "Sending cancellation response…" : "Sending native answer…";
   const submit = async (choice: string) => {
     if (disabled || sending.current || choice === "submit" && !formReady) return;
     if (prepared.current && prepared.current.choice !== choice) return;
@@ -64,8 +68,9 @@ export function NativeRequest({ n, report, result }: { n: T.NativeRequest; repor
       </select> : <input aria-label={f.title || f.id} value={String(values[f.id] || "")} disabled={disabled || !!prepared.current} className="w-full rounded-lg border border-hairline bg-surface p-2" onChange={e => setValues({ ...values, [f.id]: e.target.value })} />}
     </label>)}
     <div className="flex flex-wrap gap-2">{(n.choices || []).map(choice => <Button key={choice} size="sm" variant={choice === "allow" || choice === "submit" ? "act" : "outline"} disabled={disabled || !!prepared.current && prepared.current.choice !== choice || choice === "submit" && !formReady} onClick={() => void submit(choice)}>
-      {busy ? "Sending…" : prepared.current?.choice === choice && !sent ? "Retry response" : ({ allow: "Allow this action", deny: "Deny this action", cancel: "Cancel", submit: "Send native answer" } as Record<string, string>)[choice] || choice}
+      {!busy && prepared.current?.choice === choice && !sent ? "Retry response" : ({ allow: "Allow this action", deny: "Deny this action", cancel: "Cancel", submit: "Send native answer" } as Record<string, string>)[choice] || choice}
     </Button>)}</div>
+    {pendingChoice && <p role="status" className="text-[14px]">{pendingText}</p>}
     {(expired || sent || decided) && <p role="status" className="text-[14px]">{expired ? "This native request has expired. No response can be applied to it." : "Response saved. The host will report the native result; saved does not mean completed."}</p>}
     {result?.refused && <p role="alert" className="text-[14px] text-danger">Not applied: {result.refused}</p>}
   </section>;

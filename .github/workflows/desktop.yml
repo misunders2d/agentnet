@@ -166,19 +166,38 @@ jobs:
               export AGENTNET_LATENCY_EVIDENCE="$evidence/browser-$mode-$suites.png"
               export AGENTNET_LATENCY_ENGINES=chromium,firefox,webkit
               export AGENTNET_LATENCY_VIEWPORTS=1440x960,390x844
-              # The held-write pass runs once per mode below, not once per group.
               if ! AGENTNET_LATENCY_HELD=separate go test ./internal/ui -run '^TestUIResponsivenessRendered$' -count=1 -timeout 600s -v 2>&1 | tee "$evidence/browser-$mode-$suites.log"; then failed=1; fi
             done
-            # Required once per OS and mode, also for focused workloads: every
-            # write held 1100 ms (suites actions,outbox,permissions,storage), same engines and viewports.
-            held_log="$evidence/browser-$mode-held-writes.log"
-            if ! AGENTNET_LATENCY_HELD=only AGENTNET_LATENCY_ENGINES=chromium,firefox,webkit AGENTNET_LATENCY_VIEWPORTS=1440x960,390x844 \
-              go test ./internal/ui -run '^TestUIResponsivenessRendered$' -count=1 -timeout 600s -v 2>&1 | tee "$held_log"; then failed=1; fi
-            # A skip or "no tests to run" also exits 0: only its PASS line counts.
-            if ! grep -q -- '--- PASS: TestUIResponsivenessRendered/held-writes ' "$held_log"; then
-              echo "held-write pass did not pass in mode $mode" >&2
-              failed=1
+            # Keep the original held pass on every invocation. Split additional
+            # workloads at their existing deadline. Browser devices offer no
+            # local agents or native grants, so also exercise the daemon UI.
+            held_groups=(actions,outbox,permissions,storage)
+            if [[ -z "$REQUESTED_INTERACTION_SUITES" ]]; then
+              held_groups+=(history,navigation,settings,unread topics groups,compose media review,profile teams workspaces agents,permissions)
+            else
+              for suites in "${groups[@]}"; do
+                case "$suites" in
+                  actions|outbox|storage) ;;
+                  *) held_groups+=("$suites") ;;
+                esac
+              done
             fi
+            for suites in "${held_groups[@]}"; do
+              platform=browser
+              case "$suites" in agents|permissions|agents,permissions) platform=daemon ;; esac
+              held_log="$evidence/$platform-$mode-held-$suites.log"
+              if ! AGENTNET_LATENCY_HELD=only AGENTNET_LATENCY_HOST_PLATFORM="$platform" \
+                AGENTNET_LATENCY_WRITE_SUITES="$suites" AGENTNET_LATENCY_LOG_SLOW=1 LATENCY_EVIDENCE="${held_log%.log}.png" \
+                go test ./internal/ui -run '^TestUIResponsivenessRendered$' -count=1 -timeout 600s -v >"$held_log" 2>&1; then
+                tail -c 2000 "$held_log"
+                failed=1
+              fi
+              # A skip or "no tests to run" also exits 0.
+              if ! grep -- '--- PASS: TestUIResponsivenessRendered/held-writes ' "$held_log"; then
+                echo "Held writes failed for $platform $mode $suites" >&2
+                failed=1
+              fi
+            done
           done
           exit "$failed"
       - name: retain interaction timings and screenshots

@@ -23,8 +23,8 @@ const msg='e'.repeat(32),dm={seq:1,id:conv,kind:'dm',peer:person('dan','Dan','da
 const unreadRow={key:'k1',kind:'chat',conv,id:msg,lid:msg,author:'dan-key',dir:'in',at:'2026-12-19T10:00:00Z',label:'Dan',preview:'Unread hello'};
 const rec=(id,label,harness)=>({v:1,id,host:'bea/laptop',host_key:'bea-key',label,ts:1,harness});
 const catalog=()=>({host:'bea/laptop',local:true,harnesses:[{name:'claude',found:true},{name:'codex',found:true}],
- agents:[{record:rec('a1','Claude here','claude'),enabled:true,default:f.def==='a1',responder:{harness:'claude',ready:true,dir:'/work'}},
-  {record:rec('a2','Codex here','codex'),enabled:true,default:f.def==='a2',responder:{harness:'codex',ready:true,dir:'/work'}}]});
+ agents:[{record:rec('a1','Claude here','claude'),enabled:f.off!=='a1',default:f.def==='a1',responder:{harness:'claude',ready:true,dir:'/work'}},
+  {record:rec('a2','Codex here','codex'),enabled:f.off!=='a2',default:f.def==='a2',responder:{harness:'codex',ready:true,dir:'/work'}}]});
 const responder=()=>({agent_id:f.def,chosen:true,manual:false,harness:f.def==='a1'?'claude':'codex',dir:'/work',harnesses:[]});
 const write=async(p,b,apply)=>{f.calls.push({p,b:structuredClone(b)});if(f.hold)await new Promise(r=>f.held.push(r));if(f.fail||f.failOne){f.failOne=false;throw Error('Invented relay refusal');}apply();f.seq++;};
 const host={platform:'daemon',workspace:{id:'quick',state:'enrolled'},listen(){return()=>{}},async api(p,b){
@@ -33,6 +33,10 @@ const host={platform:'daemon',workspace:{id:'quick',state:'enrolled'},listen(){r
  if(p.startsWith('/api/unread'))return {seq:f.seq,rows:[structuredClone(unreadRow)],total:1};
  if(p==='/api/notify/mute'){await write(p,b,()=>{f.mutes=b.muted?[...new Set([...f.mutes,b.conv])]:f.mutes.filter(x=>x!==b.conv);});return {note:'Saved.'};}
  if(p==='/api/responder'&&b){await write(p,b,()=>{f.def=b.agent_id;});return responder();}
+ if(p==='/api/agents'&&b?.action==='disable'){
+  await write(p,b,()=>{f.off=b.id;});
+  return {saved:true,published:true,agent:catalog().agents.find(a=>a.record.id===b.id)};
+ }
  if(f.failAgents&&(p==='/api/responder'||p.startsWith('/api/agents')))throw Error('Invented agents outage');
  if(p==='/api/responder')return responder();
  if(p.startsWith('/api/agents'))return catalog();
@@ -157,6 +161,33 @@ const calls=page=>page.evaluate(()=>fixture.calls.map(c=>c.p+' '+JSON.stringify(
   await card('Codex here').getByText('Default',{exact:true}).waitFor();
   await card('Claude here').getByRole('button',{name:'Use as default'}).waitFor();
   await page.evaluate(()=>{fixture.fail=false;});
+
+  // Two different agents can be turned off without losing either pending
+  // choice. A refusal only returns its own row to the confirmed state.
+  await clearToasts();
+  await page.evaluate(()=>{fixture.calls=[];fixture.hold=true;});
+  const turningOff=label=>card(label).getByText('Turning off…',{exact:true});
+  for(const label of ['Codex here','Claude here']){
+    await card(label).getByRole('switch').click();
+    await timed('turn off '+label,()=>page.getByRole('button',{name:'Turn off',exact:true}).click(),()=>turningOff(label).waitFor());
+    assert(await card(label).getByRole('switch').isDisabled());
+    assert.equal(await card(label).getByRole('switch').getAttribute('aria-checked'),'true');
+  }
+  await roundTrip();
+  await turningOff('Codex here').waitFor();
+  await turningOff('Claude here').waitFor();
+  assert(await card('Claude here').getByRole('button',{name:'Use as default'}).isDisabled());
+  assert.deepEqual(await page.evaluate(()=>fixture.calls.map(c=>[c.b.action,c.b.id])),[['disable','a2'],['disable','a1']]);
+  await page.evaluate(()=>{fixture.failOne=true;fixture.held.shift()();});
+  await page.getByText('Invented relay refusal',{exact:true}).waitFor();
+  assert.equal(await turningOff('Codex here').count(),0);
+  assert(await card('Codex here').getByRole('switch').isEnabled());
+  assert.equal(await card('Codex here').getByRole('switch').getAttribute('aria-checked'),'true');
+  await turningOff('Claude here').waitFor();
+  await page.evaluate(()=>fixture.release());
+  await turningOff('Claude here').waitFor({state:'detached'});
+  await page.getByText('Claude here is off.',{exact:true}).waitFor();
+  assert.equal((await calls(page)).length,2);
 
   await clearToasts();
   // The real conversation header replaces Review while the exact GET

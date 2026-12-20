@@ -20,8 +20,8 @@ import (
 // shell's WebKitGTK. All data and actions belong to an invented local host.
 //
 // AGENTNET_LATENCY_HELD chooses the browser passes. Unset: the normal pass,
-// then the held-write pass. "only": the held-write pass alone; CI runs it once
-// per OS and mode as its own required invocation and requires its PASS line.
+// then the held-write pass. "only": the held-write pass alone for a selected
+// group. CI requires the PASS line from each group on each OS and mode.
 // "separate": the normal pass alone, for CI's group runs beside that
 // invocation. "off": diagnostic normal-only run, reported as a skip.
 func TestUIResponsivenessRendered(t *testing.T) {

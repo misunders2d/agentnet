@@ -1,7 +1,7 @@
 // Setting up a named agent on this computer: its name (new agents only:
 // a saved name is signed and does not change here), the program it runs
 // and the folder it works in. Saving runs nothing.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { T } from "../api";
 import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
@@ -16,18 +16,26 @@ export function AgentSheet({ open, onOpenChange, harnesses, agent, onSave }: {
   const [harness, setHarness] = useState("");
   const [dir, setDir] = useState("");
   const [busy, setBusy] = useState(false);
+  const session = useRef(0);
   useEffect(() => {
     if (!open) return;
     setLabel(""); setBusy(false);
     setHarness(agent?.responder?.harness || harnesses.find((h) => h.found)?.name || "");
     setDir(agent?.responder?.dir || "");
+    return () => { session.current++; };
   }, [open]);
   const absolute = dir.trim().startsWith("/") || /^[A-Za-z]:\\/.test(dir.trim());
   const ready = (!!agent || !!label.trim()) && !!harness && absolute;
   const save = async () => {
+    if (busy || !ready) return;
+    const opened = session.current;
     setBusy(true);
-    if (await onSave({ label: label.trim(), harness, dir: dir.trim() })) onOpenChange(false);
-    setBusy(false);
+    try {
+      const saved = await onSave({ label: label.trim(), harness, dir: dir.trim() });
+      if (saved && opened === session.current) onOpenChange(false);
+    } finally {
+      if (opened === session.current) setBusy(false);
+    }
   };
   const found = harnesses.filter((h) => h.found);
   return (
@@ -35,16 +43,16 @@ export function AgentSheet({ open, onOpenChange, harnesses, agent, onSave }: {
       description={agent ? "Choose what it runs and where it works." : "Give it a name, the program it runs and the folder it works in."}
       footer={
         <div className="flex flex-col gap-2">
-          <Button variant="act" size="lg" disabled={!ready || busy} onClick={save}>{busy ? "Saving…" : agent ? "Turn on" : "Create agent"}</Button>
+          <Button variant="act" size="lg" disabled={!ready || busy} onClick={save}>{busy ? (agent ? "Turning on " + agent.record.label + "…" : "Creating " + label.trim() + "…") : agent ? "Turn on" : "Create agent"}</Button>
           <Button variant="ghost" size="lg" onClick={() => onOpenChange(false)}>Cancel</Button>
         </div>
       }>
       {!agent && <>
         <label htmlFor="agent-name" className="block text-[14px] font-bold">Name</label>
-        <input id="agent-name" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={64} autoComplete="off" placeholder="e.g. Stocky"
+        <input id="agent-name" disabled={busy} value={label} onChange={(e) => setLabel(e.target.value)} maxLength={64} autoComplete="off" placeholder="e.g. Stocky"
           className="mt-1.5 min-h-12 w-full rounded-2xl bg-surface stroke px-3.5 text-[16px] outline-none focus-visible:ring-2 focus-visible:ring-agent-ink" />
       </>}
-      <fieldset className={agent ? "" : "mt-5"}>
+      <fieldset disabled={busy} className={agent ? "" : "mt-5"}>
         <legend className="text-[14px] font-bold">Program</legend>
         {!found.length && <p className="pt-1 text-[14px] text-danger">No supported program was found on this computer.</p>}
         <div className="mt-1.5 flex flex-col gap-2">

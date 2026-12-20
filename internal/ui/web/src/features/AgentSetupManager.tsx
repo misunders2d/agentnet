@@ -17,9 +17,9 @@ export function AgentSetupManager({catalog,onSaved}:{catalog:T.AgentCatalogView|
   if(!entries.length)return null;
   const groups=new Map<string,T.CatalogAgent[]>();
   for(const a of entries){const h=a.record.harness||"";groups.set(h,[...(groups.get(h)||[]),a]);}
-  const perform=async(id:string,action:()=>Promise<T.AgentCatalogChangeResult>)=>{
+  const perform=async(id:string,action:()=>Promise<T.AgentCatalogChangeResult>,kind="")=>{
     if(busy||!store.isActive())return false;
-    setBusy(id);setError("");
+    setBusy(kind+":"+id);setError("");
     try{
       const result=await action();
       if(!store.isActive())return false;
@@ -33,7 +33,7 @@ export function AgentSetupManager({catalog,onSaved}:{catalog:T.AgentCatalogView|
   const current=(a:T.CatalogAgent)=>perform(a.record.id,async()=>{
     await store.api.setResponder({agent_id:a.record.id,manual:false,harness:"",dir:""});
     return store.api.changeAgents({action:"publish"});
-  });
+  },"current");
   const selected=entries.find(a=>a.record.id===editing?.record.id);
   const harnesses=(catalog.harnesses||[]).filter(h=>h.found&&(!entries.some(a=>a.enabled&&a.record.id!==selected?.record.id&&a.record.harness===h.name)||h.name===selected?.record.harness))
     .sort((a,b)=>Number(b.name===selected?.record.harness)-Number(a.name===selected?.record.harness));
@@ -55,8 +55,8 @@ export function AgentSetupManager({catalog,onSaved}:{catalog:T.AgentCatalogView|
         {a.responder?.problem&&<p className="text-danger">{a.responder.problem}</p>}
         <div className="mt-2 flex flex-wrap gap-2">
           {a.enabled&&<>
-            <Button size="sm" variant="outline" disabled={!!busy||a.default&&agents.filter(x=>x.enabled).length===1} onClick={()=>void current(a)}>Use as current</Button>
-            <Button size="sm" variant="ghost" disabled={!!busy} onClick={()=>void perform(a.record.id,()=>store.api.changeAgents({action:"disable",id:a.record.id}))}>Disable</Button>
+            <Button size="sm" variant="outline" disabled={!!busy||a.default&&agents.filter(x=>x.enabled).length===1} onClick={()=>void current(a)}>{busy==="current:"+a.record.id?"Making this one current…":"Use as current"}</Button>
+            <Button size="sm" variant="ghost" disabled={!!busy} onClick={()=>void perform(a.record.id,()=>store.api.changeAgents({action:"disable",id:a.record.id}),"disable")}>{busy==="disable:"+a.record.id?"Disabling…":"Disable"}</Button>
           </>}
           {(!a.enabled||!a.responder?.ready)&&<Button size="sm" variant="outline" disabled={!!busy} onClick={()=>{setError("");setEditing(a);}}>Repair or enable</Button>}
         </div>

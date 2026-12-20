@@ -1,5 +1,54 @@
 # Next-release interaction coverage and responsiveness
 
+## Choices during a slow save, December 20, 2026
+
+The same local choice and reconciliation flow from Telegram Web A
+`f67a408` applies to agent setup, native answers and device decisions.
+The requested action changes at input. Only the host can confirm it.
+
+| Action | Feedback | Confirmation and recovery |
+|---|---|---|
+| Create or turn on an agent | The sheet names the agent and requested change. | The host confirms the setup. A refusal leaves the editor available. An old save cannot dismiss a reopened editor. |
+| Turn off | The selected row says Turning off. Its switch and default choice wait. | Concurrent changes on other rows keep their own state. A refusal restores just that switch and reports the reason. |
+| Use as current or disable a saved setup | The button names the pending change. | The setup list updates from the host. Local selection and catalog publication are separate writes. |
+| Respond to a native request | The card names the approval, denial, cancellation or answer being sent. | A lost answer offers retry with the original payload and ID. A saved answer does not prove completion. |
+| Approve or refuse a device | The request leaves active attention and appears under pending decisions. | A refusal restores current attention unless a newer decision superseded it. |
+| Reopen a topic | The closed state leaves immediately while the save is pending. | The authoritative projection restores or confirms the change. |
+
+The tagged Chromium runs for agents, review, profile and topics used
+1440 and 390 px, with 320 and 360 px too for topics. For 17 actions
+(36 samples in each pass) the trusted pointer event to visible feedback
+took 1.5–14.9 ms normally and 1.4–13.2 ms with each write held 1100 ms.
+The longest held completion took 2358 ms. These are synthetic host timings.
+The fixture now checks the local state first and still requires the exact
+completed outcome. `TestInstantFeedbackRendered` exercised two independent
+turn-offs, tab changes and one refusal. `TestDeviceDecisionsRendered` and
+`TestLocalChangesRendered` exercised rejection and newer state. The platform
+workflow runs held workloads in separate groups and requires their PASS lines.
+
+## Browser projection and quiet client work, December 20, 2026
+
+MEL-646 reuses the existing TDLib `03220f6b` and Telegram Desktop
+`5ff61571` history windows. The browser DM route now supports the same
+bound, anchor and offset as Go. A 50-row response from a synthetic
+20,000-row chat was 34–41 KB instead of 13.7 MB. It still reads the chat
+for ordering, topic summaries and the first unread anchor. Unbounded
+callers still receive the full history. The browser resolves reply chains
+once and orders deep chains without recursive calls. A synthetic
+6400-message linked topic went from 1563–1688 ms to 8 ms in the local
+projection probe. `TestBrowserTopicsMatchGo` covers deep history.
+
+Go membership lookups use the existing reader before a DM write. In the
+held-writer diagnostic the number of writer acquisitions fell from 10 to 1
+for QueueSend and from 19 to 1 for SendConv. The durable save remains.
+In 10 synthetic scheduler checks with 8000 ordinary inbox rows, the sparse
+receiver setup index reduced logical reads from 56.9 MB to 24.7 KB.
+A missing local message for a synced reminder now uses the logical and
+physical ID indexes, then checks the author and conversation. In a synthetic
+6000-in, 6000-out store the lookup went from about 25 MB to 116 bytes of
+logical reads per check. Neither probe identifies the cause of CPU use on
+an installed device.
+
 ## Reconnect and notification of new messages, December 20, 2026
 
 MEL-546 and MEL-942 reuse the existing TDLib `03220f6b` push and bounded
