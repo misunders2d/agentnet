@@ -364,44 +364,81 @@ func (l *Live) chatMessages(conv string, fresh bool) (msgs []client.ConvMessage,
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	l.msgsMu.Lock()
-	kept, ok := l.msgs[conv]
-	if ok {
-		l.msgsUsed++
-		kept.used = l.msgsUsed
-		l.msgs[conv] = kept
-	}
-	l.msgsMu.Unlock()
-	if fresh || !ok || kept.rev != rev || kept.seq != seq {
-		if dmProjected != nil && !fresh {
-			dmProjected(conv)
-		}
+	if fresh {
 		msgs, err := l.a.MessagingConversationMessages(conv)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		if fresh {
-			return msgs, client.ChatTopicAssignments(msgs), scope, nil
-		}
-		kept = keptMessages{rev: rev, seq: seq, msgs: msgs, assigned: client.ChatTopicAssignments(msgs)}
-		l.msgsMu.Lock()
-		for k, v := range l.msgs { // an older revision serves no one again
-			if v.rev < rev {
-				delete(l.msgs, k)
-			}
-		}
-		if l.msgs == nil {
-			l.msgs = map[string]keptMessages{}
-		}
-		if old := l.msgs[conv]; old.rev < rev || old.rev == rev && old.seq <= seq {
-			l.msgsUsed++
-			kept.used = l.msgsUsed
-			l.msgs[conv] = kept
-		}
-		l.evictKept(conv)
-		l.msgsMu.Unlock()
+		return msgs, client.ChatTopicAssignments(msgs), scope, nil
+	}
+	kept, err := l.keptChat(chatMark{conv, rev, seq})
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	return l.a.Resettled(kept.msgs), kept.assigned, scope, nil
+}
+
+type chatMark struct {
+	conv string
+	rev  uint64
+	seq  int64
+}
+
+// The overview and open chat often miss together on the same push. Join
+// only that exact read. A newer mark or another chat never waits for it.
+func (l *Live) keptChat(key chatMark) (keptMessages, error) {
+	l.msgsMu.Lock()
+	if kept, ok := l.msgs[key.conv]; ok && kept.rev == key.rev && kept.seq == key.seq {
+		l.msgsUsed++
+		kept.used = l.msgsUsed
+		l.msgs[key.conv] = kept
+		l.msgsMu.Unlock()
+		return kept, nil
+	}
+	read := l.projecting[key]
+	if read == nil {
+		if l.projecting == nil {
+			l.projecting = make(map[chatMark]func() (keptMessages, error))
+		}
+		read = sync.OnceValues(func() (keptMessages, error) { return l.projectChat(key) })
+		l.projecting[key] = read
+	}
+	l.msgsMu.Unlock()
+	return read()
+}
+
+func (l *Live) projectChat(key chatMark) (keptMessages, error) {
+	defer func() {
+		l.msgsMu.Lock()
+		delete(l.projecting, key)
+		l.msgsMu.Unlock()
+	}()
+	conv := key.conv
+	if dmProjected != nil {
+		dmProjected(conv)
+	}
+	msgs, err := l.a.MessagingConversationMessages(conv)
+	if err != nil {
+		return keptMessages{}, err
+	}
+	kept := keptMessages{rev: key.rev, seq: key.seq, msgs: msgs, assigned: client.ChatTopicAssignments(msgs)}
+	l.msgsMu.Lock()
+	defer l.msgsMu.Unlock()
+	for k, v := range l.msgs {
+		if v.rev < key.rev {
+			delete(l.msgs, k)
+		}
+	}
+	if l.msgs == nil {
+		l.msgs = map[string]keptMessages{}
+	}
+	if old := l.msgs[conv]; old.rev < key.rev || old.rev == key.rev && old.seq <= key.seq {
+		l.msgsUsed++
+		kept.used = l.msgsUsed
+		l.msgs[conv] = kept
+	}
+	l.evictKept(conv)
+	return kept, nil
 }
 
 // evictKept drops the least recently read projections past keptChats,

@@ -1,5 +1,30 @@
 # Next-release interaction coverage and responsiveness
 
+## Simultaneous chat and list reads, December 20, 2026
+
+MEL-942 applies the existing TDLib `03220f6b` shared chat projection
+to two reads arriving together. The list and open chat share the in-progress
+read only at the same conversation, revision and store mark. The view still
+settles time and connection state on each read. A fresh comparison bypasses
+sharing. `TestConcurrentChatProjection` reproduced nine builds for one mark
+before the fix and now checks one, including independent later marks while
+the old read is held.
+
+With 6,400 synthetic messages on Linux, concurrent Overview and DMPage
+after a store change took 179 and 194 ms median before, 111 and 117 ms
+after (two sets each of eight warm pairs, `GOMAXPROCS=3`). Median bytes
+allocated per pair fell from 48.1 MB to 30.4 MB. When the list could
+already reuse its summary, both paths built the chat just once.
+
+In separate Chromium runs at 390 px, the loopback peer sent new messages
+to that same chat every 250 ms plus send time, while the server held two
+outgoing requests for 1.6 s each. Duplicate builds fell from 11–16 to zero
+per run across three runs each. After the change the destination appeared
+in 27–31 ms and pending messages in 37–60 ms, timed through the next
+animation frame and task. Both messages reached the peer once and the
+next draft survived. Tail timings varied. These are local browser and Go
+measurements with synthetic history.
+
 ## Group history, helper waits and chat navigation, December 20, 2026
 
 MEL-942 continues the scoped reads from TDLib `03220f6b`. In a 324 s

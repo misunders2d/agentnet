@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -135,6 +137,66 @@ func TestDMGroupRefsOnlyWhenAsked(t *testing.T) {
 		if status != http.StatusOK || strings.Contains(string(body), `"group_ref":`) != c.refs {
 			t.Errorf("GET%s: status=%d, group refs want %v", c.query, status, c.refs)
 		}
+	}
+}
+
+// The open chat and list row usually read the same push at once. A fresh
+// comparison still needs an independent read, even while the first is busy.
+func TestConcurrentChatProjection(t *testing.T) {
+	live, _, db, packet, _ := dmProjectionFixture(t)
+	conv := packet.State.Conv
+	var builds atomic.Int32
+	entered, release := make(chan struct{}), make(chan struct{})
+	dmProjected = func(id string) {
+		if id == conv && builds.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+	}
+	var readers sync.WaitGroup
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer func() { unblock(); readers.Wait(); dmProjected = nil }()
+	read := func(fresh bool) {
+		msgs, _, _, err := live.chatMessages(conv, fresh)
+		if err != nil || len(msgs) == 0 {
+			t.Errorf("read fresh=%t: %d rows, error %v", fresh, len(msgs), err)
+		}
+	}
+	readers.Go(func() { read(false) })
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first projection did not start")
+	}
+	for range 8 {
+		readers.Go(func() { read(false) })
+	}
+	independent := func(why string, fresh bool) {
+		t.Helper()
+		done := make(chan struct{})
+		readers.Go(func() { read(fresh); close(done) })
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s waited for the first projection", why)
+		}
+	}
+	independent("fresh read", true)
+	if n := builds.Load(); n != 1 {
+		t.Fatalf("built the same chat at one mark %d times", n)
+	}
+	// The trigger advances the mark even without a change notification.
+	if _, err := db.Exec("UPDATE inbox SET read_at=received_ms WHERE conv=?", conv); err != nil {
+		t.Fatal(err)
+	}
+	independent("newer store mark", false)
+	live.a.NoteChange()
+	independent("newer unscoped revision", false)
+	unblock()
+	readers.Wait()
+	read(false) // the tardy first read cannot displace the last
+	if n := builds.Load(); n != 3 || len(live.projecting) != 0 {
+		t.Fatalf("got %d projections for three marks and %d still busy", n, len(live.projecting))
 	}
 }
 

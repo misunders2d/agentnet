@@ -46,6 +46,7 @@ type Live struct {
 	historyDirty   bool
 	historyWake    atomic.Bool
 	msgsMu         sync.Mutex
+	projecting     map[chatMark]func() (keptMessages, error)
 	msgs           map[string]keptMessages // each chat's projected messages at one content revision (livedm.go)
 	lastOpen       string                  // the chat DMPage read last: the one a read mark is for (markRead)
 	msgsUsed       uint64                  // the kept projections' read clock (keptChats)
