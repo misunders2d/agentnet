@@ -1162,9 +1162,9 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       {/* What this message carries (reply, files, who it asks, recipients, status). In a short
           window it scrolls within a bounded height, so the draft and Send stay on screen. */}
       <div className="[@media(max-height:560px)]:max-h-[24dvh] [@media(max-height:560px)]:overflow-y-auto [@media(max-height:560px)]:overscroll-contain">
-      {missingReply && <ReplyChip title="Reply unavailable" text="Your draft is kept. Choose another message or cancel this reply." cancel="Cancel unavailable reply"
+      {missingReply && <ReplyChip title="Reply unavailable" text="" note="Your draft is kept. Choose another message or cancel this reply." cancel="Cancel unavailable reply"
         onCancel={() => { write({ ...latest(), replyTo: undefined, quote: undefined }); focusField(); }} />}
-      {missingTopic && <ReplyChip title="Topic unavailable" text="Your draft is kept. Choose a topic above, or return to Main." cancel="Move draft to Main"
+      {missingTopic && <ReplyChip title="Topic unavailable" text="" note="Your draft is kept. Choose a topic above, or return to Main." cancel="Move draft to Main"
         onCancel={() => { write({ ...latest(), topic: undefined, newTopic: false, replyTo: undefined, quote: undefined }); focusField(); }} />}
       {replyMsg && (target.kind === "answer"
         ? <ReplyChip title={"Answering " + replyMsg.who} text={replyMsg.text} cancel="Don’t answer it here"

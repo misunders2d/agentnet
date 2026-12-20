@@ -156,7 +156,8 @@ const server = http.createServer((req, res) => {
       page.on('pageerror', e => errors.push(tag + ': ' + e.stack));if(process.env.AGENTNET_ALL_STATUS_SEARCH==='1'){page.on('console',m=>{if(m.type()==='error')errors.push(tag+': '+m.text());});page.on('response',r=>{if(r.status()>=400)errors.push(tag+': HTTP '+r.status()+' '+r.url());});}
       const shot = async name => { await page.waitForTimeout(400); await page.screenshot({ path: path.join(evidence, tag + '-' + name + '.png') }); };
       const changed = () => page.evaluate(() => fixture.requests.filter(r => r.path.startsWith('/api/topic/') && r.path !== '/api/topic/transfer/location'));
-      const all = () => page.getByRole('button', { name: process.env.P11_HISTORY_IMPORT_ONLY ? /^All topics/ : /^All(?: topics| \d|$)/ }).first();
+      // The chat list has its own All filter now; All topics lives in the topic bar.
+      const all = () => page.locator('[data-part="topic-bar"]').getByRole('button', { name: process.env.P11_HISTORY_IMPORT_ONLY ? /^All topics/ : /^All(?: topics| \d|$)/ }).first();
       try {
         await page.goto(origin + '/?skin=' + skin + '&kind=' + kind + '&rapidAskRows=' + rows);
         await page.waitForFunction(() => window.ready); await page.evaluate(() => openChat());
