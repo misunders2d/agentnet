@@ -20,7 +20,7 @@ import { AgentChatButton, OwnAgentChats } from "./AgentChat";
 import { AgentModelReport } from "./AgentModelReport";
 import { AssistantSetup } from "./AssistantSetup";
 import { DefaultAgentChoice } from "./DefaultAgent";
-import { latestThreads, Permissions, useGrants, warmGrants } from "./AgentsView.grants";
+import { latestThreads, PermissionsLine, useGrants, warmGrants } from "./AgentsView.grants";
 import { eventKind } from "./Message.model";
 
 type Load<V> = { v?: V; error?: string };
@@ -86,7 +86,7 @@ export function AgentsView() {
 
       <ReportsNote o={o} />
 
-      {!data.browser && <Section title="Permissions"><Permissions grants={grants} /></Section>}
+      {!data.browser && <Section title="Permissions"><PermissionsLine grants={grants} /></Section>}
 
       <Section title="Other people’s agents"><Others o={o} /></Section>
     </div>
