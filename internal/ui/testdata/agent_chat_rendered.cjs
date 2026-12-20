@@ -294,7 +294,7 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0
    await yours.getByText('Default for requests without an agent',{exact:true}).waitFor({timeout:2000});
    await yours.getByRole('button',{name:'Change default setting',exact:true}).waitFor();
    const localCard=yours.locator('article').filter({has:page.getByRole('button',{name:'Chat with Pi',exact:true})});
-   await localCard.getByText(/^Pi · Ready · Laptop$/).waitFor();
+   await localCard.getByText(/^Ready · Laptop$/).waitFor();
    const localLast=await page.getByRole('button',{name:'Chat with Pi',exact:true}).boundingBox(),remoteFirst=await page.getByRole('button',{name:'Chat with Zenbook agent · Claude',exact:true}).boundingBox();
    assert(localLast && remoteFirst && localLast.y<remoteFirst.y,'local managed agents stay together before other-device agents');
    assert.equal(await page.getByRole('button',{name:'Chat with Your agent',exact:true}).count(),0,'no generic default chat is fabricated');assert.deepEqual(await sent(),[],'discovery must send nothing');

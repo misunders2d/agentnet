@@ -1556,3 +1556,17 @@ Owner answers (2026-12-20) to the design review of every skin:
   device's own link to the server is not current; Mark unread stays on
   every message. A future jargon check should lint only default-visible
   copy, not text behind Details.
+- **Calmer type** (agreed with agy, 2026-12-20): no bold all-caps labels
+  outside the Comic sticker; weights 400/500/600/700 only; one New-messages
+  divider colour; outline instead of filled buttons where a page offers
+  several of the same action; the wide rail is 76 px so its labels fit at
+  the 14 px floor (1024 − 80 − 440 still leaves a 480 px chat).
+
+## December 20, 2026 — the skin collection keeps Classic and Pulp
+
+Owner, 2026-12-20: "let's remove holonet and zoom, we'll focus on just
+classic, comic and pulp", and "Keep Office (default)". Comic and Office stay
+bundled, Office stays the default; the agentnet-skins collection drops the
+Holonet and Zoom packages and keeps Classic and Pulp. An installed Zoom or
+Holonet package on someone's computer keeps working as any installed skin;
+only the collection and its gallery stop shipping them.

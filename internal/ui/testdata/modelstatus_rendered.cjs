@@ -45,7 +45,7 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0
    await settle(page);
    assert.equal(await page.getByText('RETIRED_MODEL_SHOULD_NOT_RENDER',{exact:false}).count(),0,'legacy empty-ID report never appears as the current configured agent');
    const visibleRows=page.locator('[data-agent-model]:visible');assert(await visibleRows.count()>=2,'private model rows are discoverable '+JSON.stringify({skin,width,mobileBrowser,count:await visibleRows.count()}));
-   assert(await page.getByText(/Model and reasoning not reported/).count()>=1,'absent reports remain unknown');
+   assert.equal(await page.getByText(/Model and reasoning not reported/).count(),0,'the Agents page says nothing for an unreported model (design review 2026-12-20), and invents none');
    assert.match(await page.locator('[data-agent-model]').filter({hasText:'Last reported model: gpt-6.1-sol'}).first().innerText(),/Timestamp unavailable/,'signed timestamp beyond Date range never crashes UI');
    assert.equal(await page.getByRole('combobox',{name:/model/i}).count(),0,'metadata is readonly');
    assert(!await page.evaluate(()=>fixture.requests.some(r=>r.body!==undefined)),'opening model status never calls native model/tools or changes settings');

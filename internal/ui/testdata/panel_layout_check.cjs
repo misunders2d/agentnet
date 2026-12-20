@@ -79,8 +79,9 @@ const row = agents.NamedAgent({a:{record, enabled:true, default:true, responder:
 const name = named(row, 'p').find(node => node.props.title === record.label);
 assert(name, 'long name retains its full tooltip');
 const nameLine = nodes(row).find(node => node.props?.children?.includes(name));
-assert.equal(named(nameLine, 'Tag').length, 1, 'Default is beside the truncated name');
-assert(!nameLine.props.className.includes('truncate'), 'the name cannot clip the Default badge');
-assert(named(nameLine, 'Tag')[0].props.className.includes('shrink-0'), 'Default keeps its readable width');
+const defaultWord = named(nameLine, 'span').filter(node => [].concat(node.props.children).join('') === 'Default');
+assert.equal(defaultWord.length, 1, 'Default is beside the truncated name');
+assert(!nameLine.props.className.includes('truncate'), 'the name cannot clip the Default word');
+assert(defaultWord[0].props.className.includes('shrink-0'), 'Default keeps its readable width');
 assert.deepEqual({...named(row, 'AgentChatButton')[0].props.target}, {host:record.host,agentId:record.id,harness:record.harness,hostKey:record.host_key,label:record.label,local:true,unavailable:undefined});
 console.log('panel layout component check PASS: desktop task panes, split lists/settings, phone tabs, exact open/draft/File state and long agent names');

@@ -84,7 +84,7 @@ const server = http.createServer((req, res) => {
 
       // The default is a setting on an existing concrete row, with no extra chat.
       const yours = page.getByRole('region', { name: 'Your agents', exact: true });
-      const card = yours.getByText('Default for requests without an agent', {exact:true}).locator('..');
+      const card = yours.getByText('Default for requests without an agent', {exact:true}).locator('../..'); // the one-line setting and the choice that opens under it
       await yours.locator('article').filter({hasText:'Codex'}).filter({hasText:'Default'}).getByText('Default',{exact:true}).waitFor();
       assert.equal(await yours.locator('article').count(),3,'only one usable agent per harness is listed');
       assert.equal(await card.getByRole('button',{name:/Chat/}).count(),0,'default setting has no phantom chat');

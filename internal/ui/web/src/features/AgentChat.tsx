@@ -217,7 +217,8 @@ function AgentChatForm({target, onStarted}: {target: AgentChatTarget; onStarted:
 }
 
 /** Current own-device catalogs, independent of whether a conversation exists. */
-export function OwnAgentChats({overview:o, includeLocal = true, query = "", onStarted}: {overview:T.Overview; includeLocal?:boolean; query?:string; onStarted?:()=>void}) {
+/** quiet: the Agents page — outline Chat buttons beside its one primary, and no unreported-model sentence. */
+export function OwnAgentChats({overview:o, includeLocal = true, query = "", onStarted, quiet = false}: {overview:T.Overview; includeLocal?:boolean; query?:string; onStarted?:()=>void; quiet?:boolean}) {
   const store = useApp(), [data, setData] = useState<{targets:AgentChatTarget[]; problems:string[]} | null>(null);
   useEffect(() => {
     let alive = true;
@@ -230,8 +231,8 @@ export function OwnAgentChats({overview:o, includeLocal = true, query = "", onSt
   return <div className="space-y-2">
     {targets.map(t => <div key={t.host + "#" + (t.agentId || "")} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface p-3 stroke">
       <div className="min-w-0 flex-1 basis-40"><p className="font-semibold">{t.label}</p><p className="text-[14px] text-muted">On {niceDevice(t.host)}{t.unavailable ? " · " + t.unavailable : ""}</p></div>
-      <AgentChatButton target={t} onStarted={onStarted} room={room} />
-      <div className="w-full"><AgentModelReport overview={o} host={t.host} agentId={t.agentId} /></div>
+      <AgentChatButton target={t} onStarted={onStarted} room={room} variant={quiet ? "outline" : "act"} />
+      <div className="w-full"><AgentModelReport overview={o} host={t.host} agentId={t.agentId} quiet={quiet} /></div>
     </div>)}
     {data.problems.map((p,i) => <p key={i} className="text-[14px] text-muted">Agent list unavailable: {p}</p>)}
   </div>;

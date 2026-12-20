@@ -81,7 +81,7 @@ export function AgentsView() {
       <Section title="Your agents">
         {data.browser ? <BrowserNote /> : <MyAgent o={o} r={data.responder} onSaved={data.rereadResponder} />}
         {!data.browser && <NamedAgents o={o} catalog={data.catalog} />}
-        <OwnAgentChats overview={o} includeLocal={false} />
+        <OwnAgentChats overview={o} includeLocal={false} quiet />
       </Section>
 
       <ReportsNote o={o} />
@@ -109,7 +109,7 @@ function MyAgent({ o, r, onSaved }: { o: T.Overview; r: Load<T.ResponderView>; o
   // One line, not a card of its own (design review 2026-12-20); the choice opens full width below it.
   return <div className="space-y-2 px-1">
     <div className="flex flex-wrap items-center gap-x-2 text-[15px]">
-      <span className="text-text-2">Default for requests without an agent</span>
+      <span className="text-text-2 after:content-[':']">Default for requests without an agent</span>
       <span className="font-semibold">{v?.harness&&!v.manual?capital(v.harness)+" · "+niceDevice(o.me.address):"Questions and tasks wait for you."}</span>
       {v&&!editing&&<Button size="sm" variant="ghost" aria-label="Change default setting" className="min-h-11 underline decoration-ink/30 underline-offset-4" onClick={()=>setEditing(true)}>Change</Button>}
     </div>

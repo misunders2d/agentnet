@@ -34,7 +34,7 @@ const shots = process.env.AGENTNET_SCREENSHOTS;
       const grouped = layout.getByRole('button', {name: 'Grouped'});
       const recent = layout.getByRole('button', {name: 'Recent'});
       const groups = page.getByRole('list', {name: 'Groups', exact: true});
-      const groupHeader = page.getByRole('button', {name: /^Groups 2 unread$/});
+      const groupHeader = page.getByRole('button', {name: /^Groups( 2 unread)?$/}); // the count shows only while collapsed
       const dms = page.getByRole('list', {name: 'DMs', exact: true});
       const agentsList = page.getByRole('list', {name: 'Agents', exact: true});
       await groups.getByText('Ops group', {exact:true}).waitFor();
@@ -77,9 +77,9 @@ const shots = process.env.AGENTNET_SCREENSHOTS;
       await timed('key-shift-left', () => page.keyboard.press('Shift+ArrowLeft'), async () => (await sep.getAttribute('aria-valuenow')) === '288');
       await timed('key-home', () => page.keyboard.press('Home'), async () => (await sep.getAttribute('aria-valuenow')) === '240' && Math.round((await aside.boundingBox()).width) === 240);
       const max = Number(await sep.getAttribute('aria-valuemax'));
-      assert.equal(max, Math.max(240, Math.min(480, width - 68 - 440)), tag + ': bound keeps 440px for the conversation');
+      assert.equal(max, Math.max(240, Math.min(480, width - 76 - 440)), tag + ': bound keeps 440px for the conversation');
       await timed('key-end', () => page.keyboard.press('End'), async () => Number(await sep.getAttribute('aria-valuenow')) === max);
-      assert.ok(width - 68 - (await aside.boundingBox()).width >= 440, tag + ': conversation keeps its room');
+      assert.ok(width - 76 - (await aside.boundingBox()).width >= 440, tag + ': conversation keeps its room');
       // Mouse: drag the edge left 100px, and past the lower bound.
       const box = await sep.boundingBox();
       await page.mouse.move(box.x + box.width / 2, box.y + 200);

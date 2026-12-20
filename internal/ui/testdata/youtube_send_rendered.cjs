@@ -9,6 +9,13 @@ const id = 'M7lc1UVf-VE';
 const link = 'https://youtu.be/' + id;
 const title = 'Ocean waves & cliffs';
 const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
+// With only the main topic the topics bar is hidden (design review 2026-12-20); New topic is then in the chat's More menu.
+async function newTopic(page) {
+  const bar = page.getByRole('button', { name: /New topic/ }).first();
+  if (await bar.isVisible()) return bar.click();
+  await page.getByRole('button', { name: 'More', exact: true }).first().click();
+  await page.getByRole('menuitem', { name: 'New topic' }).click();
+}
 
 (async () => {
   const start = new URL(process.argv[2]);
@@ -166,7 +173,7 @@ const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
 
     // 6. A new topic in the group.
     behavior = 'slow';
-    await page.getByRole('button', { name: /New topic/ }).first().click();
+    await newTopic(page);
     await field.click();
     await field.pressSequentially('topic video ');
     await paste(link);
@@ -347,7 +354,7 @@ const thumbnail = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
 
       // A new topic in the group (last: the fixture keeps no topics).
       await open(/^My agents/);
-      await page.getByRole('button', { name: /New topic/ }).first().click();
+      await newTopic(page);
       await field.click();
       await field.pressSequentially('android topic ');
       await paste(link);

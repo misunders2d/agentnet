@@ -222,5 +222,5 @@
   [data-part=day-divider] { background: transparent; border-color: transparent; color: var(--an-muted); }
   /* The open Settings section, marked like the open chat. */
   @media (min-width: 1024px) {
-    [data-part=settings-row][aria-current=page] { background: var(--office-selected); border-color: transparent; box-shadow: inset 3px 0 0 var(--office-edge-work); }
+    .an-root button[data-part=settings-row][aria-current=page] { background: var(--office-selected); border-color: transparent; box-shadow: inset 3px 0 0 var(--office-edge-work); }
   }
