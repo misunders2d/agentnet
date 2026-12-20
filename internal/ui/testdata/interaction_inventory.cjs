@@ -138,7 +138,10 @@ async function jsxSourceNodes(list){
    const source=program.getSourceFile(file),text=fs.readFileSync(file,'utf8');
    if(!source||source.getFullText()!==text)throw Error('JSX parser source mismatch: '+file);
    const nodes=[];
-   function visit(n){
+   function visit(n,selectStart){
+    if(n.kind===SyntaxKind.JsxElement&&n.openingElement.tagName.getText(source)==='select'){
+     selectStart=n.openingElement.getStart(source);
+    }
     if(n.kind===SyntaxKind.JsxOpeningElement||n.kind===SyntaxKind.JsxSelfClosingElement){
      const start=n.getStart(source),tagEnd=n.attributes.pos,end=n.end;
      const ownAttrs=n.attributes.properties.filter(a=>a.kind===SyntaxKind.JsxAttribute).flatMap(a=>{
@@ -147,10 +150,12 @@ async function jsxSourceNodes(list){
       const valueStart=a.initializer?.getStart(source)??a.end,valueEnd=a.initializer?.end??a.end;
       return[{name,value:text.slice(valueStart,valueEnd),start:a.getStart(source),valueStart,valueEnd}];
      });
-     nodes.push({start,tag:n.tagName.getText(source),tagEnd,end,attrs:text.slice(tagEnd,end-1),attrsStart:tagEnd,ownAttrs,
+     const tag=n.tagName.getText(source);
+     nodes.push({start,tag,tagEnd,end,attrs:text.slice(tagEnd,end-1),attrsStart:tagEnd,ownAttrs,
+      selectStart:tag==='option'?selectStart:undefined,
       opaqueSpreads:n.attributes.properties.filter(a=>a.kind===SyntaxKind.JsxSpreadAttribute).length});
     }
-    n.forEachChild(child=>{visit(child);});
+    n.forEachChild(child=>{visit(child,selectStart);});
    }
    visit(source);result.set(file,nodes.sort((a,b)=>a.start-b.start));
   }

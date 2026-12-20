@@ -1,5 +1,20 @@
 # Next-release interaction coverage and responsiveness
 
+## Native choices and form submission, December 21, 2026
+
+The Chromium runner now records which option the keyboard selected,
+which tagged select owned it and which option remained visible after
+the change. A form must receive the exact button as its native submitter
+and run its tagged submit handler. Each input still has one timing.
+A click or a matching label alone cannot qualify a submission.
+
+Across the Teams, message actions, transfer, topics, media and workspace
+cases, 1,610 inputs passed in 32 ordinary and held-write runs. The
+slowest local response was 91.5 ms. This includes 116 selections
+covering 16 option definitions and 40 submissions covering eight
+forms. Older reports without these fields get no additional credit.
+These are synthetic Chromium results for the exercised controls only.
+
 ## MEL-942 Windows delivery during catch-up, December 21, 2026
 
 Two integrated 6,000-message runs on the Windows system disk

@@ -3,6 +3,7 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),asse
 const {jsxSourceNodes,attrs,tag}=require('./interaction_inventory.cjs');
 async function main(){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'agr-jsx-source-')),sources={
+  choices:`const v=<><select>{rows.map(x=><option>{x}</option>)}</select><select><optgroup><option/></optgroup></select><option/></>`,
   nested:`const v=<Sheet onOpenChange={close} footer={<div><Button onClick={() => save('')}>Reset</Button><Button type="submit" form="rename-topic">Save</Button></div>}><input onChange={edit}/></Sheet>;`,
   conditional:`const v=<><Timeline onSelect={select} footer={left && (<div><Button onClick={bringBack}>Bring back</Button></div>)} /><button onClick={next}>Next</button></>;`,
   strings:`const v=<Field<Value> title={"<button onClick={fake}>"} onChange={update} footer={<div>Don't <Button onClick={real}>go</Button></div>} />;`,
@@ -33,6 +34,10 @@ async function main(){
   check('template literals comments and nested braces preserve only real ownership',()=>{
    const ns=nodes('literals');assert.deepEqual(ns.map(n=>n.tag),['Box','button']);assert.deepEqual(attrs(ns[0]),[]);
    const a=attrs(ns[1])[0];assert.equal(a.name,'onClick');assert.equal(sources.literals.slice(a.valueStart,a.valueEnd),a.value);
+  });
+  check('each option belongs to its enclosing select, including mapped children',()=>{
+   const [first,a,second,group,b,orphan]=nodes('choices');
+   assert.deepEqual([a.selectStart,b.selectStart,orphan.selectStart],[first.start,second.start,undefined]);
   });
   check('opaque spreads remain explicit without fabricated handlers',()=>{
    const ns=nodes('spreads');assert.deepEqual(ns.map(n=>n.tag),['Box','button']);
@@ -96,7 +101,7 @@ async function main(){
       assert.equal((a.value.match(/globalThis\.__anTrack/g)||[]).length,1);assert(a.value.includes('/'+before[i].tag+'/'));
      }
     }
-    const text=fs.readFileSync(file,'utf8'),expected={nested:4,conditional:3,strings:2,literals:1,spreads:1}[path.basename(file,'.tsx')];
+    const text=fs.readFileSync(file,'utf8'),expected={choices:5,nested:4,conditional:3,strings:2,literals:1,spreads:1}[path.basename(file,'.tsx')];
     assert.equal((text.match(/ data-an-control=/g)||[]).length,expected,'no false-positive control tags: '+file);
     if(file.endsWith('strings.tsx'))assert(text.includes('<Field<Value> data-an-control='));
    }

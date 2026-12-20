@@ -170,6 +170,22 @@ async function driverCase(options={}){
    assert.deepEqual(choices.map(x=>x.qualified),[true,true,...badChoices.map(()=>false),false],
     'named select requires a trusted change on the exact source control, owning handler and fresh visible value within the bound');
    checks+=choices.length;
+   const option='agentnet:internal/ui/web/src/X.tsx#editor/option/#1';
+   const other=option.slice(0,-1)+'2';
+   const optionDefinition=(id,start)=>({...definition,definition_id:id,element:'option',handlers:[],node:{selectStart:start}});
+   fs.writeFileSync(path.join(dir,'inv.json'),JSON.stringify({controls:[
+    {...definition,node:{start:11}},optionDefinition(option,11),optionDefinition(other,45)]}));
+   const attempts=[{},{option_visible:other},{option_visible:null},{option_value:'previous'},
+    {option_at_change:other,option_visible:other},{status:'executed-fail'},{trusted_change:false},{field_visible:false},
+    {handler_fired:false},{option_at_change:null,option_control_id:option}];
+   fs.writeFileSync(path.join(dir,'runner.log'),report(0,attempts.map(a=>choice({
+    status:'executed-pass',option_at_change:option,option_visible:option,option_value:'target',...a}))));
+   cp.execFileSync(process.execPath,[path.join(__dirname,'interaction_inventory_reconcile.cjs'),path.join(dir,'inv.json'),path.join(dir,'runner.log'),path.join(dir,'out.json')],{stdio:'ignore'});
+   const chosen=JSON.parse(fs.readFileSync(path.join(dir,'out.json'),'utf8')).comic_react;
+   assert.deepEqual(chosen.named_expectations.rows.map(x=>x.option_control_id),attempts.map((_,i)=>i===0?option:null));
+   assert.equal(chosen.total.within_bound,1,'only the exact surviving option qualifies, one failed field prevents field qualification');
+   assert.equal(chosen.total.not_executed,1,'another field’s option stays unmeasured');
+   checks+=attempts.length;
    const picker='agentnet:internal/ui/web/src/features/Composer.tsx#candidate/input/onChange#1';
    const fileDefinition={...definition,definition_id:picker,element:'input',node:{attrs:'type="file" hidden'}};
    fs.writeFileSync(path.join(dir,'inv.json'),JSON.stringify({controls:[fileDefinition]}));
@@ -215,14 +231,15 @@ async function driverCase(options={}){
    const form='agentnet:internal/ui/web/src/X.tsx#save/form/onSubmit#1',button='agentnet:internal/ui/web/src/X.tsx#save/Button/#1';
    fs.writeFileSync(path.join(dir,'inv.json'),JSON.stringify({controls:[form,button].map((definition_id,i)=>({
     population:'comic-react',definition_id,element:i?'Button':'form',handlers:i?[]:['onSubmit'],source_ref:{path:'internal/ui/web/src/X.tsx',line:i+1}}))}));
-   const submit=extra=>row(button,30,{assertion_kind:'named-submit',form_id:form,trusted_submit:true,activation_at:101,handler_at:102,ack_at:110,first_true_at:130,...extra});
-   const badSubmits=[{form_id:'wrong'},{control_id:form},{is_trusted:false},{target_match:false},{trusted_submit:false},
+   const submit=extra=>row(button,30,{assertion_kind:'named-submit',status:'executed-pass',form_id:form,trusted_submit:true,activation_at:101,handler_at:102,ack_at:110,first_true_at:130,...extra});
+   const badSubmits=[{form_id:'wrong',form_control_id:form},{status:'executed-fail'},{control_id:form},{is_trusted:false},{target_match:false},{trusted_submit:false},
     {handler_fired:false},{activation_at:null},{activation_at:99},{activation_at:104},{ack_at:101},{first_true_at:null},
     {assertion_kind:'named-expectation'}];
    fs.writeFileSync(path.join(dir,'runner.log'),report(0,[submit(),...badSubmits.map(submit)]));
    cp.execFileSync(process.execPath,[path.join(__dirname,'interaction_inventory_reconcile.cjs'),path.join(dir,'inv.json'),path.join(dir,'runner.log'),path.join(dir,'out.json')],{stdio:'ignore'});
    const submits=JSON.parse(fs.readFileSync(path.join(dir,'out.json'),'utf8')).comic_react.named_expectations.rows;
    assert.deepEqual(submits.map(x=>x.qualified),[true,...badSubmits.map(()=>false)],'exact button, form and handler required');
+   assert.deepEqual(submits.map(x=>x.form_control_id),[form,...badSubmits.map(()=>null)],'only the proven form receives a binding');
    checks+=submits.length;
   }finally{fs.rmSync(dir,{recursive:true,force:true});}}
  // Library-primitive rows qualify only for source-attributed bindings, from the owned primitive's own transition.

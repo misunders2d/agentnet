@@ -782,6 +782,7 @@ try {
    calendar_from:el.value,calendar_value:calendar.value,calendar_to:null,change_at:null,calendar_handler_event:null,
    trusted_change:false,calendar_event:null,field_visible:false,field_matches:false,intervening_inputs:0});
   const keys=select?selectKeys(el,select.value):null;
+  let chosenOption;
   if(select)Object.assign(t,{assertion_kind:'named-select',change_at:null,trusted_change:false,
    selected_from:el.value,selected_at_input:null,selected_value:select.value,selected_to:null,
    field_visible:false,field_matches:false,intervening_inputs:0});
@@ -848,6 +849,12 @@ try {
    }
    if(select){
     if(t.change_at===null||el.value!==select.value||!el.selectedOptions[0]?.label.trim()||!visibleField(el))return;
+    // One native selection can identify both the handler and the actual
+    // option. A replaced node with the same value only proves the field.
+    if(chosenOption&&chosenOption===el.selectedOptions[0]&&chosenOption.closest('select')===el){
+     t.option_visible=chosenOption.getAttribute('data-an-control');
+     t.option_value=chosenOption.value;
+    }
     t.selected_to=el.value;t.field_visible=true;t.field_matches=true;
    }
    t.first_true_at=performance.now();if(transitionState)t.primitive_to=nextState;if(own)t.unrelated_changes=t.unrelatedAt();
@@ -974,6 +981,10 @@ try {
     if(t.input_at!==null){
      if(e.type==='change'&&exact&&t.change_at===null&&el.value===select.value){
       fieldEvent=e;t.change_at=at;t.trusted_change=true;
+      const item=el.selectedOptions[0];
+      if(item?.label.trim()&&!item.hidden&&!item.matches(':disabled')&&!item.closest('optgroup[hidden]')){
+       chosenOption=item;t.option_at_change=item.getAttribute('data-an-control');
+      }
      }else if(e.type==='keydown'&&exact&&(keys[nextKey]==='Space'?' ':keys[nextKey])===e.key){
       nextKey++;
      }else if(e.type!=='input'||!exact||t.change_at!==null||el.value!==select.value){
@@ -1130,7 +1141,9 @@ try {
    const choice=(id,handle)=>{
     const el=document.createElement('select'),tag='agentnet:selftest#'+id;
     el.setAttribute('data-an-control',tag);
-    for(const value of ['initial','first','target','last'])el.add(new Option(value,value));
+    for(const value of ['initial','first','target','last']){
+     const opt=new Option(value,value);opt.setAttribute('data-an-control',tag+'-'+value);el.add(opt);
+    }
     box.appendChild(el);
     if(handle)el.addEventListener('change',__anTrack(tag+'#onChange',handle));
     return el;
@@ -1150,6 +1163,7 @@ try {
    const noChangeHandler=choice('select-no-handler');
    const unhandledChoice=await choose('no-handler',noChangeHandler,()=>noChangeHandler.value==='target');
    assert(changed?.status==='executed-pass'&&changed.trusted_change&&changed.selected_to==='target'&&
+    changed.option_at_change==='agentnet:selftest#select-pass-target'&&changed.option_visible===changed.option_at_change&&changed.option_value==='target'&&
     wrongChoice?.dispatch_ok&&wrongChoice.input_at===null&&otherSelect.value==='target'&&
     forgedChoice?.mixed_synthetic&&forgedChoice.input_at===null&&fake.value==='target'&&
     staleChoice?.expected_at_input&&staleChoice.true_before_input&&
