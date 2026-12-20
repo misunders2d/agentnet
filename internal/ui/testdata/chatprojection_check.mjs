@@ -66,6 +66,23 @@ check(saved.find(m=>m.id==='ambiguous').destination.fingerprint==='','conflictin
 const chain=Array.from({length:30000},(_,i)=>({v:1,id:String(i),from:peer,at:i,reply_to:i?String(i-1):'',kind:'message'}));
 const chainStart=performance.now(),groups=projectDeviceThreads({inbox:chain,outbox:[]},{address:engine.address,fingerprint:engine.fp,erased:()=>false}),chainMS=performance.now()-chainStart;
 check(groups.length===1&&groups[0].length===chain.length,'long reply chain grouped once without copying each bucket');
+// Plain replies under a deleted first message have no destination. Newest-first
+// rows once overflowed the stack; oldest-first rows re-walked the chain per reply.
+let orphanMS=0;
+for(const newest of [true,false]){
+ const orphan=Array.from({length:20000},(_,i)=>({v:1,id:'o'+i,from:peer,fp:'b'.repeat(64),at:i,reply_to:i?'o'+(i-1):'',kind:'message'}));
+ if(newest)orphan.reverse();
+ const start=performance.now(),projected=projectDeviceThreads({inbox:orphan,outbox:[]},{address:engine.address,fingerprint:engine.fp,erased:m=>m.id==='o0'}),ms=performance.now()-start;orphanMS=Math.max(orphanMS,ms);
+ check(projected.length===1&&projected[0].length===orphan.length-1&&projected[0].every(m=>m.destination===null),'replies under a deleted root stay one thread without a destination');
+ check(ms<5000,'deleted-root chain resolves in linear time ('+Math.round(ms)+' ms)');
+}
+// A colliding peer row with a repeated ID ends the walk and inherits nothing;
+// the other row of the cycle still resolves through its own walk.
+for(const extra of [[{v:1,id:'ca',kind:'question',to:peer,recipient_fp:'b'.repeat(64),at:3}],[{v:1,id:'ca',reply_to:'cq',kind:'message',to:peer,at:3},{v:1,id:'cq',kind:'question',to:peer,recipient_fp:'b'.repeat(64),at:0}]]){
+ const looped=[{v:1,id:'ca',reply_to:'cb',kind:'message',from:peer,fp:'b'.repeat(64),at:1},{v:1,id:'cb',reply_to:'ca',kind:'message',from:peer,fp:'b'.repeat(64),at:2}];
+ const rows=projectDeviceThreads({inbox:looped,outbox:extra},{address:engine.address,fingerprint:engine.fp,erased:()=>false}).flat();
+ check(rows.find(m=>m.id==='ca'&&m.stored_in).destination===null&&rows.find(m=>m.id==='cb').destination?.fingerprint==='b'.repeat(64),'a repeated ID never lends the colliding row a destination');
+}
 store.close();if(browser)await new Promise((resolve,reject)=>{const r=indexedDB.deleteDatabase(name);r.onsuccess=resolve;r.onerror=()=>reject(r.error);});
-const result={ok:true,checks,unrelated:20000,thread_ms:threadMS,dm_ms:dmMS,chain_ms:chainMS};
+const result={ok:true,checks,unrelated:20000,thread_ms:threadMS,dm_ms:dmMS,chain_ms:chainMS,orphan_ms:orphanMS};
 if(browser)window.chatProjectionResult=result;else console.log(JSON.stringify(result));

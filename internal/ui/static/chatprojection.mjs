@@ -55,8 +55,22 @@ export function projectDeviceThreads({ inbox, outbox }, { address, fingerprint, 
     }
     if (keys.size === 1) m.destination = { ...m.destination, fingerprint: keys.values().next().value };
   }
-  const resolve=(m,seen=new Set())=>{if(!m||seen.has(m.id))return null;seen.add(m.id);return m.destination||=(resolve(byID.get(m.reply_to),seen));};
-  for(const m of msgs)resolve(m);
+  // A reply inherits its nearest ancestor's destination. Walk iteratively, as
+  // chatDepths does: newest-first rows can nest thousands deep. A missing
+  // parent (erased, other peer) or a cycle resolves to null; remember that so
+  // a long chain under a deleted root is not walked again for every reply.
+  // A repeated ID ends the walk as before. Self-delivery and collisions keep
+  // two rows with one ID, so only a true row cycle is remembered as null.
+  const unresolved=new Set(),path=[];
+  for(const start of msgs){
+    path.length=0;
+    let m=start;
+    const seen=new Set();
+    while(m&&!m.destination&&!seen.has(m.id)&&!unresolved.has(m)){seen.add(m.id);path.push(m);m=byID.get(m.reply_to);}
+    const repeated=!!m&&seen.has(m.id),found=repeated?null:m?.destination||null;
+    const remember=!found&&(!repeated||path.includes(m));
+    for(const p of path){p.destination=found;if(remember)unresolved.add(p);}
+  }
   const find = x => {
     while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); }
     return x;
