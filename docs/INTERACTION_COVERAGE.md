@@ -1,5 +1,61 @@
 # Next-release interaction coverage and responsiveness
 
+## Device replies, chat reads and slow controls, December 20, 2026
+
+MEL-942 keeps the scoped thread read (TDLib `03220f6b`) and resolves each
+reply path once per view. Missing ancestors and loops confer no destination.
+A legacy outgoing request can recover its missing recipient key only from
+matching admitted replies that agree. The next read can use a restored
+ancestor. No index or cached destination survives the read.
+
+- On Linux, two SQLite reads of the same synthetic 6,400-reply thread
+  with a missing root returned byte-identical `DisplayThread` JSON.
+  The old reads took 4.35 and 4.55 s, the new reads 184 and 193 ms.
+  `BenchmarkResolveDirectDestinations` isolates just the walk. The missing
+  root case went from about 1.75 GB allocated per call to about 0.54 MB.
+  `TestDirectDestinationReplyWalk` checks cycles, ambiguous replies,
+  restoration and allocations. Five related tests passed under race.
+- Browser recursion could exhaust the stack at 12,000 replies.
+  `TestBrowserChatProjectionRealIndexedDB` measured 91 ms for a 30,000-row
+  chain and 67 ms for 20,000 orphan rows in Chromium. These are projection
+  times, excluding screen paint. Browser DMs also reuse physical-copy
+  grouping for topics within one read. Nine warm in-memory samples per
+  build gave median 53.1 to 48.4 ms at 5,000 rows and 203.1 to 149.7 ms
+  at 20,000. Two cold IndexedDB opens per build showed no consistent
+  improvement. The 20,000-row candidate list took 1,065 and 1,158 ms.
+  `TestBrowserReadSyncAttention` and `TestBrowserMessengerFieldsEngine`
+  check the shared projections, identity and read marks.
+
+The following controls follow the existing Telegram Web A `f67a408`
+flow. Apply the intended change locally and reconcile the answer for
+that item. Hide removes the device notice immediately. Refusal restores
+the same notice without undoing newer input. A topic transfer keeps the
+visible part and its label together during a read. A late cancellation
+belongs to the old transfer even after choosing a fresh one.
+`TestDeviceAdminNoticeRendered` measured 27 ms to hide. In
+`TestTopicTransferSlowRendered`, held and refused requests in Comic and
+Office at 390 px gave 4–73 ms local feedback across DMs, groups and
+device threads. The ordinary transfer and history contribution tests
+also passed. These tests use synthetic responses in Chromium.
+
+## Local sends during real synchronization, December 20, 2026
+
+At `f817bf11`, a private Chromium probe used the actual Go HTTP server,
+two synthetic users, SQLite and a loopback Hub. Another conversation
+sent a change every 250 ms between calls. Sixteen runs covered Comic and Office at
+1280 and 390 px, 640 and 6,400 stored DM rows, and normal or 1.6 s held
+send requests. Each run sent two messages, checked both once at the
+recipient and kept a third draft. The seeded history used repeated row
+shapes. This is local integration evidence, excluding Internet transit.
+
+The named chat appeared in the DOM 12–28 ms after input, or 26–142 ms
+including an animation frame and following task. The pending bubble and
+cleared field took 29–69 ms including that frame check, 43–122 ms from
+driver input. The slowest observed key took 105 ms rounded up. Delivery
+appeared after 131–544 ms normally and 1.73–3.33 s with held requests.
+Frame callbacks do not prove physical presentation. These runs cover
+the listed actions only.
+
 ## Browser chat previews and held requests, December 20, 2026
 
 MEL-942 reuses the scoped views below (TDLib `03220f6b`). The list still
