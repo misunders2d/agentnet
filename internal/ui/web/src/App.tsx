@@ -69,7 +69,9 @@ export function App() {
   // moves. Another topic of the same agent is the same card; another
   // conversation (a notification, a link) is a new card pushed over the
   // one that was open, which stays under it until it has arrived.
-  const card = usePresence(wide || tab === "outbox" ? null : open, MOTION.pop);
+  // A chat can open Settings (for example after a quota refusal).
+  // Keep the selection for the return trip, but uncover the destination.
+  const card = usePresence(!wide && tab === "chats" ? open : null, MOTION.pop);
   const cardKey = card.shown ? convKey(card.shown) : "";
   const below = useBelow(card.shown, cardKey, card.leaving);
   const arrived = useSettled(card.shown && !card.leaving ? cardKey : "", MOTION.push);

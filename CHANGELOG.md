@@ -6,6 +6,12 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- Chats, Agents, Requests and Settings are the four main destinations.
+  Open Outbox from the clock in Chats. Requests shows decisions that
+  need you. Ordinary unread messages stay in Chats.
+- On phones, Open Storage after a refused upload now brings Settings
+  into view. Return to Chats to find the same draft. A refused guest
+  dismissal now shows the reason inside the guest list.
 - After reconnecting, see recent messages first. Earlier messages load
   on demand from encrypted pages on the Hub, even when the original
   device is offline. New arrivals follow signed send order (MEL-941,

@@ -58,9 +58,14 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
   // The second answers first; the others keep waiting.
   await page.evaluate(()=>fixture.finish('agent-two'));await page.getByRole('status').filter({hasText:'left · dismissed by you'}).waitFor();assert.equal(await waiting().count(),2,'the other dismissals still show their wait');
   // A refusal restores only its own control, with the reason.
-  await page.evaluate(()=>fixture.finish('agent-three',true));await dismiss().waitFor();assert.equal(await dismiss().count(),1);assert.match(await page.locator('[data-errors]').textContent(),/Invented dismissal refusal/);assert.equal(await waiting().count(),1);
+  await page.evaluate(()=>fixture.finish('agent-three',true));await dismiss().waitFor();assert.equal(await dismiss().count(),1);assert.equal(await waiting().count(),1);
+  const alert=draft?page.locator('[data-errors]'):page.getByRole('dialog',{name:'In this chat'}).getByRole('alert');
+  await alert.filter({hasText:'Invented dismissal refusal'}).waitFor({state:'visible'});
+  assert.equal(await alert.evaluate(el=>!!el.closest('[inert]')),false,'the reason is in the interactive view');
+  if(!draft)assert.equal(await page.locator('[data-errors]').textContent(),'','no hidden duplicate behind the room sheet');
   // Ended elsewhere meanwhile: a late refusal cannot bring its control back.
   await page.evaluate(()=>fixture.elsewhere('agent-one'));await page.evaluate(()=>fixture.finish('agent-one',true));await page.waitForTimeout(30);assert.equal(await waiting().count(),0);assert.equal(await dismiss().count(),1,'only the refused agent offers Dismiss again');
+  if(!draft)assert.equal(await alert.locator('p').count(),1,'late refusal for a departed agent leaves only the still-active agent’s error');
   assert.equal(await page.evaluate(()=>fixture.unsent()),false,'nothing waits once every dismissal answered');
   if(process.env.AGENTNET_AGENT_DISMISSAL_EVIDENCE)await page.screenshot({path:process.env.AGENTNET_AGENT_DISMISSAL_EVIDENCE+'-settled-'+width+'.png',fullPage:true});
   if(draft)assert.equal(await page.getByRole('textbox',{name:'Unrelated draft'}).inputValue(),'Retain while dismissals run');assert.deepEqual(errors,[]);

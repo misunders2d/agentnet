@@ -155,7 +155,8 @@ function GroupInviteCard({ invite: i }: { invite: GroupInvite }) {
 }
 
 // The chat and optional room panel use the same exact participation action.
-function useRoomAction(conv: string, onDismissed?: (s: Snack) => void) {
+function useRoomAction(conv: string, onDismissed?: (s: Snack) => void, sheet?: { current: HTMLDivElement | null }) {
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const store = useApp();
   const [busy, setBusy] = useState("");
   const pending = useRef(false);
@@ -163,6 +164,14 @@ function useRoomAction(conv: string, onDismissed?: (s: Snack) => void) {
   const act: Act = async (g, what) => {
     const selected = store.get().open;
     if (!store.isActive() || selected?.kind !== "dm" || selected.id !== conv || store.get().pending) return;
+    // The phone sheet makes the app's toasts inert. If the reader left
+    // this room while the request ran, fall back to the usual notice.
+    if (sheet && errors[g.key]) setErrors(old => { const next = { ...old }; delete next[g.key]; return next; });
+    const showError = sheet ? (message: string) => {
+      if (!sheet.current?.isConnected || !store.get().panel || store.get().open !== selected) return false;
+      setErrors(old => ({ ...old, [g.key]: message }));
+      return true;
+    } : undefined;
     // An agent's dismissal waits on its own control (store agentDismissals),
     // never on the room: the next one can go at once, as tdesktop's
     // kickParticipant. Its notice still waits for the refreshed room.
@@ -171,7 +180,7 @@ function useRoomAction(conv: string, onDismissed?: (s: Snack) => void) {
       // One row may stand for several topic invitations of the same agent: end them all.
       // Filter only grouped rows: a plain Guest may carry no `can` (action refresh fixture).
       const parts = g.parts ? g.parts.filter((p) => p.can.dismiss) : [g];
-      const ok = await store.run(() => Promise.all((parts.length ? parts : [g]).map((p) => store.api.dismissAgent(p.pid))), what === "cancel" ? "Invitation cancelled" : undefined);
+      const ok = await store.run(() => Promise.all((parts.length ? parts : [g]).map((p) => store.api.dismissAgent(p.pid))), what === "cancel" ? "Invitation cancelled" : undefined, undefined, showError);
       if (ok === undefined || !current() || !await store.refreshOpen()) return;
       if (what === "dismiss" && current()) onDismissed?.({ name: g.name, kind: g.kind, who: g.who, pid: g.pid, id: Date.now() });
       return;
@@ -195,6 +204,7 @@ function useRoomAction(conv: string, onDismissed?: (s: Snack) => void) {
           : g.kind === "agent" ? api.dismissAgent(g.pid) : api.endGuest(g.pid),
         what === "accept" ? (g.kind === "agent" ? (remote ? "Sent to your other device. " + cap(name) + " joins once that device confirms" : cap(name) + " joined — it sees only what was shared with it") : "You joined — you’ll see new messages while you’re here")
           : what === "decline" ? (remote ? "Sent to your other device. It declines there" : "Declined. Nothing was shared.") : what === "cancel" ? "Invitation cancelled" : what === "leave" ? "You left. What you saw stays with you." : undefined,
+        undefined, showError,
       );
       if (ok !== undefined && current() && !await store.refreshOpen()) return;
       if (ok && current() && what === "dismiss") onDismissed?.({ name: g.name, kind: g.kind, who: g.who, pid: g.kind === "agent" ? g.pid : undefined, id: Date.now() });
@@ -204,7 +214,7 @@ function useRoomAction(conv: string, onDismissed?: (s: Snack) => void) {
     }
   };
 
-  return { busy, act };
+  return { busy, act, errors };
 }
 
 /** Decisions stay in the conversation even when its room panel is closed. */
@@ -229,8 +239,12 @@ function RoomBody({ t, onDismissed }: { t: T.DMThread; onDismissed: (s: Snack) =
   const o = useStore(store, (s) => s.overview);
   const names = useAgentNames();
   const r = room(t, o, names);
-  const { busy, act } = useRoomAction(t.id, onDismissed);
+  const body = useRef<HTMLDivElement>(null);
+  const { busy, act, errors } = useRoomAction(t.id, onDismissed, wide ? undefined : body);
 
+  // Different dismissals may finish out of order. A synced departure
+  // removes only its own refusal, even if a late request then fails.
+  const failed = Object.keys(errors).length ? [...r.guests, ...r.invited].filter(g => errors[g.key]) : [];
   const currentTopic = useStore(store, (s) => s.drafts[t.id]?.topic || "");
   const invitable = canBringIn(t, currentTopic);
   const rights = groupRights(t, o);
@@ -250,7 +264,10 @@ function RoomBody({ t, onDismissed }: { t: T.DMThread; onDismissed: (s: Snack) =
       onBringBack={canReturn ? () => bringIn(store, t, wide, g.who, g.joined ? g.endedAt : undefined, agent ? g.pid : undefined, agent) : undefined} />;
   };
   return (
-    <div className="relative flex flex-col pb-2">
+    <div ref={body} className="relative flex flex-col pb-2">
+      {failed.length > 0 && <div role="alert" className="sticky top-0 z-10 max-h-[25dvh] overflow-y-auto bg-surface py-2 text-sm font-semibold text-danger">
+        {failed.map(g => <p key={g.key}>{g.name} · {errors[g.key]}</p>)}
+      </div>}
       <GroupChanges conv={t.id} />
       <Label n={r.members.length}>Members</Label>
       <ul className="flex flex-col">

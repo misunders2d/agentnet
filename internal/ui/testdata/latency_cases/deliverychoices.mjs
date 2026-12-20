@@ -106,14 +106,21 @@ await tap('deliverychoices.restore-draft', control('Put back in draft', recovery
   () => !recovery() && text().value === recoveryText && sendWrites().length === 3 &&
     !view.messages.some(m => m.body === recoveryText));
 await retire();
-await fill('deliverychoices.clear-restored-draft', text(), '');
+
 
 Object.assign(stored, {state: 'failed', delivery: 'failed',
   detail: 'send_error:relay_quota: Fixture relay refused custody.', state_text: 'Not sent'});
 emit();
 await until(error, 'restored synthetic relay failure for storage navigation');
-const storagePage = () => visibleText('What AgentNet keeps and where.');
+const storagePage = () => !scope().querySelector('[data-card]:not([inert])') &&
+  visibleText('What AgentNet keeps and where.');
 await tap('deliverychoices.open-storage', control('Open Storage', error()),
   storagePage, 'Storage opens from the exact failed message',
   () => storagePage() && retryWrites().length === 2 &&
     sendWrites().length === 3);
+await until(() => !scope().querySelector('[data-card]'), 'previous phone card retires');
+const draftBack = () => onScreen(text()) && text().value === recoveryText;
+await tap('deliverychoices.return-with-draft', control(/^Chats\b/),
+  draftBack, 'Chats returns to the same conversation and restored text',
+  () => draftBack() && onScreen(error()) && retryWrites().length === 2 &&
+    sendWrites().length === 3 && !view.messages.some(m => m.body === recoveryText));

@@ -75,6 +75,7 @@ await roomTap('dismiss-retry',inRow(guest,'Dismiss'),
  'same guest dismissal is pending after retry',
  ()=>!row(guest)&&!!past(guest,'dismissed by you'));
 checkCalls(guest,[false,true]);
+if (sheet('In this chat')) assert(!refusal?.isConnected, 'retry clears the previous guest refusal inside the sheet');
 
 await roomTap('expand-your-guest-row',row(joining)?.querySelector('button[aria-expanded]'),()=>onScreen(inRow(joining,'Leave')),
  'joined guest row exposes its leave control');

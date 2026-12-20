@@ -143,6 +143,10 @@ are unchanged.
   workspace management use `invitechoices,workspacechoices`. The desktop
   workflow runs the separate held-write checks as well. Android uses the
   same synthetic inputs in its WebView.
+- Use `messagechoices,linkchoices,deliverychoices,roomchoices,nativechoices`
+  for inline clarification, group links, failed sends, Storage, guest
+  decisions and answers to native form requests.
+  Check that returning from Storage leaves restored text in the composer.
 - Put new opt-in scenarios in `internal/ui/testdata/latency_cases/<suite>.mjs`.
   Before `// --- actions ---`, set up synthetic data and any host overrides.
   After that line use the fixture's measures and visible predicates. The

@@ -1,5 +1,32 @@
 # Next-release interaction coverage and responsiveness
 
+## Failed sends, guests and native answers, December 21, 2026
+
+On phones, Open Storage after a quota refusal changed tabs but left the
+conversation over Settings. The phone now shows the existing chat card
+only in Chats. Returning restores the exact conversation and draft. The
+test first failed at the Storage tap on the previous bundle. It now
+checks the return trip and the number of sends and retries.
+
+The phone room sheet also covered a refused guest dismissal. A refusal
+now names the affected guest inside the active sheet. Each dismissal
+keeps its own outcome. A retry or a synchronized departure clears only
+that guest’s error. Leaving the room before the response restores the
+usual notice. This reuses Telegram Desktop `5ff61571` per-participant
+removal and Telegram Web A `f67a408` immediate local changes followed
+by reconciliation. It changes no membership or permission checks.
+
+In Chromium at 1440 and 390 px, three overlapping dismissals responded
+in 37–55 ms. A refusal in the phone dialog remained visible after
+another agent left. The first combined 320/360/390/1440 px pass for
+room actions, send recovery, inline answers and group links qualified
+584 inputs across normal and held writes. The slowest local change took
+20.5 ms. Held results took up to 1,609 ms. The separate native form
+pass qualified 160 inputs across both history scales and write modes.
+Local feedback peaked at 19.9 ms. A lost answer kept its exact token,
+values and send ID for retry. These are synthetic host results. No
+native operation was authorized or run.
+
 ## Native choices and form submission, December 21, 2026
 
 The Chromium runner now records which option the keyboard selected,

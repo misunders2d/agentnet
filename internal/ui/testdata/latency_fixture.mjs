@@ -539,6 +539,7 @@ try {
   'agentnet:internal/ui/web/src/features/Approvals.held.tsx#archiveable/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Approvals.held.tsx#copies/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Composer.schedule.tsx#renderRow/summary/#1':{primitive:'details/summary',kind:'toggle'},
+  'agentnet:internal/ui/web/src/features/Message.tsx#run/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Message.tsx#needsHumanDetail/summary/#2':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Message.actions.tsx#Toolbar/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
   'agentnet:internal/ui/web/src/features/WorkspaceSwitcher.tsx#refresh/Popover.Trigger/#1':{primitive:'Popover.Trigger',kind:'open',haspopup:'dialog',role:'dialog'},

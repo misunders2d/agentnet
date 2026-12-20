@@ -2620,15 +2620,15 @@ export class Store {
 
   // run performs one action and reports its failure in words; the change
   // stream then brings what it changed.
-  async run<R>(fn: (a: Api) => Promise<R>, ok?: string, refresh?: "wait"): Promise<R | undefined> {
+  async run<R>(fn: (a: Api) => Promise<R>, ok?: string, refresh?: "wait", showError?: (message: string) => boolean): Promise<R | undefined> {
     try {
       const r = await fn(this.api);
       if (this.alive && ok) this.toast(ok, "ok");
       if (this.alive) { const read = this.refetch(); if (refresh === "wait") await read; }
       return r;
     } catch (e) {
-      // A disconnected workspace remounts without its old view.
-      if (this.alive && errorText(e) !== "stale or disconnected workspace") this.toast(errorText(e), "error");
+      const message = errorText(e);
+      if (this.alive && message !== "stale or disconnected workspace" && !showError?.(message)) this.toast(message, "error");
       return undefined;
     }
   }
