@@ -85,6 +85,12 @@
    animation frames or departing-layer cleanup. */
 @layer components {
   .an-swap-gone { visibility: hidden; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: var(--an-canvas); }
+  /* WebKit spent over a second laying out a departing 4,000-row log.
+     Skip the hidden side and the phone slide-out for long histories.
+     Firefox loses the scroll position on a quick return with display:none. */
+  @supports (-webkit-nbsp-mode: space) {
+    .an-swap-gone, [data-card][inert]:has([data-part=timeline] > :nth-child(501)) { display: none !important; }
+  }
   .an-pane-in { animation: an-nudge-in 220ms var(--ease-out-soft) both; }
   /* What leaves is gone quickly (90-100 ms) so the two never sit muddled
      over each other; what arrives keeps moving a little longer. */

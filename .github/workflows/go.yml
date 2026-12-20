@@ -301,7 +301,7 @@ jobs:
           go test -count=1 -timeout 300s -v ./internal/ui -run '^TestBrowserBackRendered$'
           if [ "$RUNNER_OS" = Linux ]; then
             "$tooling/node_modules/.bin/playwright" install --with-deps firefox
-            AGENTNET_INTERACTION_ENGINE=firefox go test -count=1 -timeout 300s -v ./internal/ui -run '^TestBrowserBackRendered$'
+            AGENTNET_INTERACTION_ENGINE=firefox go test -count=1 -timeout 300s -v ./internal/ui -run '^Test(BrowserBack|PaneEntrance)Rendered$'
           fi
       - name: inline video and audio on Linux Chromium
         if: ${{ runner.os == 'Linux' && !inputs.test_run && (!inputs.test_packages || contains(inputs.test_packages, './...') || contains(inputs.test_packages, 'internal/ui')) }}
@@ -338,7 +338,7 @@ jobs:
           export AGENTNET_PLAYWRIGHT="$RUNNER_TEMP/agentnet-interaction-regressions/node_modules/playwright"
           export AGENTNET_INTERACTION_ENGINE=webkit
           export AGENTNET_INTERACTION_HEADED=1
-          go test -count=1 -timeout 300s -run '^TestBrowserBackRendered$' -v ./internal/ui
+          go test -count=1 -timeout 300s -run '^Test(BrowserBack|PaneEntrance)Rendered$' -v ./internal/ui
       - name: retain macOS control evidence
         if: ${{ always() && runner.os == 'macOS' }}
         uses: actions/upload-artifact@v4

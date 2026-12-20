@@ -15,6 +15,21 @@ took 78 ms at 1440 px and 77 ms at 390 px. Both runs checked message
 order, reading position and the bottom pin after a resize. These are
 synthetic scroll measurements on Linux.
 
+Closing that chat through the host's return-to-Chats action stalled
+WebKit for another 1,213 ms at 1440 px and 1,370 ms at 390 px. WebKit
+now skips layout of the hidden outgoing pane. Phone cards with over
+500 timeline children skip their outgoing animation there too. Applying
+the same change to Firefox lost the reading position on a quick return.
+`TestPaneEntranceRendered` now holds cleanup and reopens the same scrolled
+element. Chromium, Firefox and WebKit retained the 1,756 px offset at
+both widths, with normal and reduced motion.
+
+With 10× history, all six Linux engine and viewport combinations passed
+the same 61 actions. From host activation until Chats had a visible row
+and the old log was inert or gone, plus two animation frames, WebKit
+took 113 and 139 ms, Chromium 234 and 250 ms, Firefox 511 and 285 ms.
+This check exercises host navigation. It gets no trusted-input credit.
+
 App #140 also moved the phone unread badge beside the icon. Comic and
 Office passed the `99+` overlap check at 411, 390, 360 and 320 px.
 The Office header check now measures the card with the requested DM

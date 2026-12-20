@@ -1413,7 +1413,12 @@ try {
  if(above)above.style.minHeight='400px';await frame();await frame();reports.bottomResizeGap=Math.abs(scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop);assert(reports.bottomResizeGap<2,'late height change lost bottom pin');
  // Reopen resets the local window. An exact notification expands before
  // scrolling, and Reply still resolves an older unmounted parent.
+ const closeStart=performance.now();
  openTarget('','channel');
+ await until(()=>initialChat()&&(!retained.isConnected||retained.closest('[inert]')),'chat list after long history');
+ await frame();await frame();
+ reports.historyCloseMs=performance.now()-closeStart;
+ assert(reports.historyCloseMs<1100,'leaving long history took '+reports.historyCloseMs+'ms');
  // Swap deliberately retains this exact pane (and its window) if reopened
  // during exit. Wait for retirement before asserting a fresh mount.
  await until(()=>!root.querySelector('[data-part="timeline"]'),'departed pane retired');

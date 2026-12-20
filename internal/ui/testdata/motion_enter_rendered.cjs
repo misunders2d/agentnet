@@ -1,7 +1,7 @@
 // Real Swap and shipping CSS: settle existing entrance animations without a
 // computed-animation scan; keep later arrivals and continuous activity alive.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
-const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT),web=path.resolve(__dirname,'../web');
+const engine=require(process.env.AGENTNET_PLAYWRIGHT)[process.env.AGENTNET_INTERACTION_ENGINE||'chromium'],web=path.resolve(__dirname,'../web');
 const entry=`
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {Swap,useLeaving} from './src/ui/Motion';
 const original=Element.prototype.getAnimations;window.animationScans=0;Element.prototype.getAnimations=function(...args){window.animationScans++;return original.apply(this,args)};
@@ -13,7 +13,7 @@ createRoot(document.getElementById('app')).render(<App/>);
 const js=require(path.join(web,'node_modules/esbuild')).buildSync({stdin:{contents:entry,resolveDir:web,loader:'tsx'},bundle:true,format:'esm',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},write:false}).outputFiles[0].text;
 const css=fs.readFileSync(path.resolve(web,'../static/skins/comic/style.css'));
 const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHeader('Content-Type','text/javascript');return res.end(js)}if(req.url==='/style.css'){res.setHeader('Content-Type','text/css');return res.end(css)}res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><style>html,body{margin:0}#app{height:100vh}body.hold [data-swap] *{animation-play-state:paused!important}</style><script>if(location.search.includes("paused"))document.documentElement.className="paused"</script><div class="an-root"><div id="app" class="an-app"></div></div><script type="module" src="/entry.mjs"></script>')});
-(async()=>{let browser;try{await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await chromium.launch({headless:true});
+(async()=>{let browser;try{await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await engine.launch({headless:process.env.AGENTNET_INTERACTION_HEADED!=='1'});
  for(const width of [1440,390])for(const reducedMotion of ['no-preference','reduce']){
   const page=await browser.newPage({viewport:{width,height:900},reducedMotion});const errors=[];page.on('pageerror',e=>errors.push(String(e)));page.setDefaultTimeout(5000);
   await page.goto('http://127.0.0.1:'+server.address().port);await page.getByRole('button',{name:'Switch pane'}).click();const current=page.locator('[data-swap-side="current"] [data-pane="second"]');await current.waitFor();
@@ -25,9 +25,15 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
   if(reducedMotion==='no-preference')assert.equal(await current.locator('.working-dot').evaluate(n=>getComputedStyle(n).animationIterationCount),'infinite','working activity remains active');
   assert.deepEqual(errors,[]);console.log(JSON.stringify({width,reducedMotion,existingEntranceSettled:true,laterEntrancePreserved:true,animationScans:await page.evaluate(()=>window.animationScans)}));
   await page.goto('http://127.0.0.1:'+server.address().port+'/?paused');await page.evaluate(()=>document.body.classList.add('hold'));
+  const original=await page.locator('[data-pane="first"]').elementHandle();
+  await original.evaluate(el=>{el.style.height='360px';el.style.overflow='auto';el.scrollTop=1756;});
+  assert.equal(await original.evaluate(el=>el.scrollTop),1756);
   const started=Date.now();await page.getByRole('button',{name:'Switch pane'}).click();
   await page.waitForFunction(()=>{const old=document.querySelector('[data-swap-side="leaving"]'),now=document.querySelector('[data-swap-side="current"] h1');if(!old||!now)return false;const rect=now.getBoundingClientRect(),style=getComputedStyle(old);return now.textContent==='Pane second'&&rect.left<innerWidth&&rect.right>0&&rect.top<innerHeight&&rect.bottom>0&&(style.visibility==='hidden'||style.display==='none'||style.opacity==='0');},null,{polling:10,timeout:500});
   assert(Date.now()-started<500,'new navigation must be visible while animation and cleanup wait');assert.equal(await page.locator('[data-swap-side="leaving"]').count(),1,'cleanup timer must still be held');
+  await page.getByRole('button',{name:'Switch pane'}).click();
+  await page.locator('[data-swap-side="current"] [data-pane="first"]').waitFor();
+  assert.deepEqual(await original.evaluate(el=>[el.isConnected,el.scrollTop,!!el.closest('[inert]')]),[true,1756,false],'return during exit lost the reading position');
   console.log(JSON.stringify({width,reducedMotion,pausedNavigationVisible:true}));await page.close();
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r));}})().catch(e=>{console.error(e.stack);process.exitCode=1});
