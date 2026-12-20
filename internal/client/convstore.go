@@ -959,25 +959,37 @@ type contextMessageSelection struct {
 	Invite   string
 	Decision string
 	After    int64 // earliest original native outbox acceptance; no cross-table comparison
-	// Only, when set, narrows the rows read to a warm turn's candidates
-	// (promptwarm.go); authority is still checked per row.
+	// Only narrows reads to one warm turn or one awaited request.
+	// Authority is still checked per row.
 	Only *contextOnly
 }
 
 // contextOnly names candidate rows by index: received rows by physical id,
 // sent messages by logical id (every copy).
-type contextOnly struct{ In, Out []string }
+type contextOnly struct {
+	In, Out  []string
+	awaitLID string // instead of explicit IDs, use the reply links in answerwait.go
+}
 
 func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, selection ...*contextMessageSelection) ([]ConvMessage, error) {
 	// Scope narrows candidate bodies, but never excludes a previously supplied
 	// ref: verified revisions/deletions must be projected before deduplication.
-	scoped := len(selection) > 0 && selection[0] != nil
-	partial := scoped && selection[0].Partial
+	var selected *contextMessageSelection
+	var candidates *contextOnly
+	if len(selection) > 0 && selection[0] != nil {
+		selected = selection[0]
+		candidates = selected.Only
+	}
+	wait := candidates != nil && candidates.awaitLID != ""
+	scoped := selected != nil && !wait
+	partial := scoped && selected.Partial
 	cursorIn, cursorOut := "", ""
 	prefix, join, liveIn, liveOut := "", "", "0", "0"
 	var args []any
-	if scoped {
-		selected := selection[0]
+	if wait {
+		prefix = replyParents
+		args = append(args, conv, candidates.awaitLID)
+	} else if scoped {
 		prefix = `WITH context_scope AS (SELECT ? AS reader_pid,? AS invite,? AS decision,? AS after) `
 		join = ` CROSS JOIN context_scope c`
 		args = append(args, selected.PID, selected.Invite, selected.Decision, selected.After)
@@ -999,7 +1011,6 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 	}
 	args = append(args, conv)
 	if partial {
-		selected := selection[0]
 		granted, _ := json.Marshal(selected.Grant)
 		cursorIn = ` AND (` + liveIn + ` OR i.pid=? OR EXISTS(SELECT 1 FROM room_context r WHERE r.conv=i.conv AND r.pid=? AND r.lid=i.lid AND r.fingerprint=i.verified_by)
 		 OR EXISTS(SELECT 1 FROM json_each(?) x WHERE json_extract(x.value,'$.lid')=coalesce(i.lid,i.id) AND json_extract(x.value,'$.fingerprint')=coalesce(i.verified_by,i.claimed_fp,'')))`
@@ -1010,10 +1021,12 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 	onlyIn, onlyOut := "", ""
 	convIn := "conv = ?"
 	var onlyInIDs, onlyOutIDs []byte
-	if scoped && selection[0].Only != nil {
+	if wait {
+		convIn, onlyIn, onlyOut = "+conv = ?", replyIn, replyOut
+	} else if candidates != nil {
 		// Probes of the primary key and outbox_lid, never a conversation scan.
-		onlyInIDs, _ = json.Marshal(append([]string{}, selection[0].Only.In...))
-		onlyOutIDs, _ = json.Marshal(append([]string{}, selection[0].Only.Out...))
+		onlyInIDs, _ = json.Marshal(append([]string{}, candidates.In...))
+		onlyOutIDs, _ = json.Marshal(append([]string{}, candidates.Out...))
 		onlyIn, onlyOut = ` AND i.id IN (SELECT value FROM json_each(?))`, ` AND o.lid IN (SELECT value FROM json_each(?))`
 		convIn = "+conv = ?" // the conversation index would scan the room
 		args = append(args, string(onlyInIDs))
@@ -1024,11 +1037,10 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 	}
 	args = append(args, conv, selfFP)
 	if partial {
-		selected := selection[0]
 		granted, _ := json.Marshal(selected.Grant)
 		args = append(args, selfFP, selected.PID, selected.PID, selfFP, string(granted), selfFP)
 	}
-	if onlyOut != "" {
+	if onlyOutIDs != nil {
 		args = append(args, string(onlyOutIDs))
 	}
 	persons, err := s.devicePersons()
@@ -1140,9 +1152,11 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 	// with it, and the first of another person's names its state.
 	// A warm turn's candidates (Only) skip the room-wide reads: undelivered
 	// copies are display only, and files are read per candidate.
-	only := scoped && selection[0].Only != nil
+	only := candidates != nil
 	skipped := map[string][]ConvCopy{}
-	if !only {
+	if wait {
+		skipped, err = s.skippedCopies(conv, candidates.awaitLID)
+	} else if !only {
 		skipped, err = s.skippedCopies(conv, "")
 	}
 	if err != nil {

@@ -47,7 +47,11 @@ func addSkippedCopies(tx *sql.Tx, conv, lid string, skipped []ConvCopy) error {
 // skippedCopies lists the skipped devices of conv's messages sent here by
 // logical id (lid "": all of them), in the order they were recorded.
 func (s *store) skippedCopies(conv, lid string) (map[string][]ConvCopy, error) {
-	rows, err := s.db.Query(`SELECT lid, id, recipient, person, detail FROM skipped_copies WHERE (?1 = '' OR conv = ?1) AND (?2 = '' OR lid = ?2) ORDER BY created_ms, rowid`, conv, lid)
+	where := `(?1 = '' OR conv = ?1) AND (?2 = '' OR lid = ?2)`
+	if conv != "" && lid != "" {
+		where = `conv = ?1 AND lid = ?2` // exact reply wait, uses skipped_copies_lid
+	}
+	rows, err := s.db.Query(`SELECT lid, id, recipient, person, detail FROM skipped_copies WHERE `+where+` ORDER BY created_ms, rowid`, conv, lid)
 	if err != nil {
 		return nil, err
 	}

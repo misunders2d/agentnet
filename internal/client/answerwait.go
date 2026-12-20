@@ -190,18 +190,44 @@ func (a *Agent) legacyReply(id, from string) (*AwaitedAnswer, *ExecView, error) 
 	return nil, nil, nil
 }
 
+// Most conversations contain no excerpt. Keep that exception off the
+// full inbox path on every worker wake, including for pre-upgrade rows.
+const replyExcerptSchema = `CREATE INDEX inbox_conv_excerpt ON inbox(conv,id) WHERE sub='excerpt';`
+
+// An answer may name the request's logical ID or any of its physical
+// copies, including a local-only job. Read the candidate rows in the
+// same statement as the request. This selects no winner: projection
+// still checks erasure, controls, authorship, and the exact shown copies.
+// Excerpts carry the original reply inside the admitted body.
+const replyParents = `WITH asked(chat,lid) AS (VALUES (?,?)), parents(id) AS (
+	SELECT lid FROM asked
+	UNION ALL SELECT id FROM asked a JOIN outbox o ON o.conv=a.chat AND o.lid=a.lid
+	UNION ALL SELECT id FROM asked a JOIN inbox i ON i.conv=a.chat AND i.lid=a.lid AND i.local=1
+	UNION ALL SELECT id FROM asked a JOIN skipped_copies c ON c.conv=a.chat AND c.lid=a.lid
+) `
+
+const replyIn = ` AND i.id IN (
+	SELECT id FROM inbox WHERE +conv=(SELECT chat FROM asked) AND reply_to IN parents AND kind IN ('answer','result')
+	UNION ALL SELECT id FROM inbox WHERE conv=(SELECT chat FROM asked) AND sub='excerpt'
+)`
+
+const replyOut = ` AND o.lid IN (
+	SELECT lid FROM asked
+	UNION ALL SELECT lid FROM outbox WHERE +conv=(SELECT chat FROM asked) AND reply_to IN parents AND kind IN ('answer','result')
+)`
+
 // convReply is legacyReply for conversation request lid: the answer its
 // target sent (an agent's, through its participation), or for a request to
 // the conversation's people, the first answer from one of them; else where
 // the request stands (its host's status, or this device's own job).
 func (a *Agent) convReply(conv, lid string) (*AwaitedAnswer, *ExecView, error) {
-	msgs, err := a.ConversationMessages(conv)
+	msgs, err := a.conversationMessages(conv, "", &contextMessageSelection{Only: &contextOnly{awaitLID: lid}})
 	if err != nil {
 		return nil, nil, err
 	}
 	var request *ConvMessage
 	for i := range msgs {
-		if msgs[i].Dir == "out" && msgs[i].Via == "" && msgs[i].LID == lid && msgs[i].Sub == "" {
+		if msgs[i].Dir == "out" && msgs[i].Via == "" && msgs[i].LID == lid && msgs[i].Sub == "" && !envelope.TopicMetadata(msgs[i].TopicEvent) {
 			request = &msgs[i]
 			break
 		}
@@ -235,7 +261,7 @@ func (a *Agent) convReply(conv, lid string) (*AwaitedAnswer, *ExecView, error) {
 	}
 	for i := range msgs {
 		m := &msgs[i]
-		if m.Sub != "" || m.Kind != envelope.KindAnswer && m.Kind != envelope.KindResult || !ids[m.ReplyTo] || m.Deleted {
+		if m.Sub != "" || m.Kind != envelope.KindAnswer && m.Kind != envelope.KindResult || !ids[m.ReplyTo] || m.Deleted || envelope.TopicMetadata(m.TopicEvent) {
 			continue
 		}
 		if request.Target != nil {

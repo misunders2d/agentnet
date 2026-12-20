@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -248,5 +249,66 @@ func TestAwaitReplyConversation(t *testing.T) {
 	r, err := w.alice.AwaitReply(tctx(t), q.ID, 30*time.Second, nil)
 	if err != nil || r.Answer == nil || r.Answer.Kind != envelope.KindAnswer || r.Answer.From != w.bob.Address || r.Answer.Body != "the deploy failed at step 3" {
 		t.Fatalf("wait %+v %v", r.Answer, err)
+	}
+}
+
+// A wait wakes for unrelated activity, including background history. It
+// must not rebuild the room, or lose answers to non-primary copies.
+func TestAwaitReplyCopySelection(t *testing.T) {
+	w := newWorld(t, "")
+	a, b := w.alice, w.bob
+	stop, stopB := runAgent(t, a), runAgent(t, b)
+	persons(t, a, b)
+	conv := newDM(t, a, b)
+	stop()
+	stopB()
+	db := a.store.db
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"first", "second"} {
+		exec(`INSERT INTO outbox(id,lid,recipient,kind,body,envelope,state,created_at,created_ms,conv)
+			VALUES(?,'ask',?,'question','question','{"ts":1}','delivered',1,1000,?)`, id, "bob/"+id, conv)
+	}
+	answer := func(chat, id, parent string, ms int) {
+		exec(`INSERT INTO inbox(id,lid,sender,verified_by,kind,body,reply_to,ts,received_at,received_ms,conv,state)
+			VALUES(?,?,?,?,'answer',?,?,1,1,?,?,'')`, id, id, b.Address, b.Self().Fingerprint(), id, parent, ms, chat)
+	}
+	answer("elsewhere", "other-chat", "ask", 2000)
+	answer(conv, "other-request", "another", 3000)
+	answer(conv, "physical", "second", 4000)
+	answer(conv, "logical", "ask", 5000)
+	var query atomic.Pointer[string]
+	record := func(q string) {
+		if strings.Contains(q, "FROM outbox o LEFT JOIN inbox j") {
+			query.Store(&q)
+		}
+	}
+	db.trace.Store(&record)
+	defer db.trace.Store(nil)
+	check := func(want string) {
+		t.Helper()
+		got, status, err := a.convReply(conv, "ask")
+		if err != nil || status != nil || want == "" && got != nil || want != "" && (got == nil || got.Body != want) {
+			t.Fatalf("want %q, answer=%+v status=%+v err=%v", want, got, status, err)
+		}
+	}
+	for _, id := range []string{"physical", "logical"} {
+		check(id)
+		exec(`INSERT INTO conv_erased(conv,key,lid,deletion) VALUES(?,?,?,'clear')`, conv, b.Self().Fingerprint(), id)
+	}
+	check("")
+	if query.Load() == nil {
+		t.Fatal("missing request projection")
+	}
+	q := *query.Load()
+	plan := queryPlan(t, db.reads, recordedQuery{q, make([]any, strings.Count(q, "?"))})
+	for _, index := range []string{"inbox_reply_to", "outbox_reply_to", "inbox_conv_excerpt", "skipped_copies_lid"} {
+		if !strings.Contains(plan, index) || scansInOrOut.MatchString(plan) {
+			t.Fatalf("unbounded wait or missing %s:\n%s", index, plan)
+		}
 	}
 }

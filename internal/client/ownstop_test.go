@@ -232,8 +232,12 @@ func TestOwnHumanStopParkedForHelpers(t *testing.T) {
 	// Its run ended; it waits for other agents' results (helperwait.go).
 	// One ask to another agent is still out, with no answer or status yet.
 	child := protocol.NewID()
-	if _, err = w.alice.store.db.Exec(`INSERT INTO outbox(id,recipient,body,envelope,state,created_at,conv,lid) VALUES(?,?,'part','',?,unixepoch(),?,?)`, child, w.bob.Address, "queued", protocol.NewID(), child); err != nil {
+	if _, err = w.alice.store.db.Exec(`INSERT INTO outbox(id,recipient,body,envelope,state,created_at,created_ms,conv,lid,kind)
+		VALUES(?,?,'part','{"ts":1}','custody',unixepoch(),unixepoch()*1000,?,?,'question')`, child, w.bob.Address, protocol.NewID(), child); err != nil {
 		t.Fatal(err)
+	}
+	if outcome, done, err := w.alice.helperOutcome(child); err != nil || done || outcome != "" {
+		t.Fatalf("helper must be waiting for a reply: %q, done=%t, err=%v", outcome, done, err)
 	}
 	if _, err = w.alice.store.db.Exec(`INSERT INTO request_waits(request,child,attempt) VALUES(?,?,1)`, q.ID, child); err != nil {
 		t.Fatal(err)
