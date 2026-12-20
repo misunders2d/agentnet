@@ -6743,3 +6743,24 @@ note using the existing notification component. `TestEditAttachmentsRendered`
 checks that the warning stays visible after the saved message refreshes.
 Local Chromium passed on Comic and Office at 1440×900 and 390×900. File
 changes appeared in 42–55 ms and clearing a caption took 37–61 ms.
+
+## Plain, calmer interface (design review, December 20, 2026) — unreleased
+
+Owner answers recorded in docs/DECISIONS.md (December 20, 2026). Each changed
+control keeps its existing handler, state owner and immediate local change;
+only placement and words change.
+
+| Interaction | Change | Local feedback | Tests |
+|---|---|---|---|
+| Main navigation | Four places: Chats, Agents, Requests (was Review), Settings (phone tab was You). Inventory IDs `navigation.review`, `navigation.outbox`, `navigation.you` are unchanged | Same tab switch | `TestUIResponsivenessRendered`, `TestComicPanelLayout`, `TestComicParityRoutes` |
+| Outbox | Opens from the clock button in the Chats header (`data-part="outbox-open"`), which carries the due-reminder count; "‹ Chats" returns | Same Outbox view | `TestComicOutboxRendered`, `TestComicOutboxAttention`, latency `navigation.outbox` |
+| Requests | Decisions only, counted; work already running is listed apart under "Running now" (uncounted) with its Stop; no Unread list or informational notices | Unchanged rows and actions | `TestOwnRetryRendered`, group guest direct-review checks |
+| Permissions | One screen in Settings → Permissions; the Agents page shows "Who can use your agents without asking" with Change; device detail behind More detail | Same grant controls | `TestOwnTaskPermissionsRendered`, `TestAgentChatStarterRendered`, `TestP7PersonApprovalsRendered` |
+| Chat with an agent | Opens the agent's newest open topic in My agents when one exists; a first chat, or an old history's recovery choice, asks for the opening message | Opens the chat at once (cached room, read once otherwise) | `TestAgentChatStarterRendered`, `TestCurrentAgentChoices` |
+| Formatting strip, topics bar | Strip hidden until Aa; a chat with only its main topic (agent, group or person) shows no topics bar; New topic is in the chat menu | Unchanged | `TestMessageFormattingRendered`, `TestOfficeDefaultRendered`, person topics checks |
+| Presence line | "Online" without a device name; "Connecting…" while this device's link to the server is not current | Text only | `TestComicParityRoutes` |
+
+Reused flows: existing tab, sheet and Details components; no new state or
+requests apart from one cached My agents room read. Not verified here: the
+installed Tauri/WebView2 apps, Android, and the agentnet-skins gallery skins
+(the skins gate runs before release).

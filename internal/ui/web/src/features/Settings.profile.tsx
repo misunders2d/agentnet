@@ -211,7 +211,7 @@ export function DevicesSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingE
   if (!p) return (
     <>
       <PageHead title="Your devices" titleRef={titleRef} />
-      <Card className="p-4"><p>Set up your person first (You → Profile). Then you can use AgentNet as yourself on your phone and other computers.</p></Card>
+      <Card className="p-4"><p>Set up your person first (Settings → Profile). Then you can use AgentNet as yourself on your phone and other computers.</p></Card>
     </>
   );
   const devices = devicesOf(p);

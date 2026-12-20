@@ -114,15 +114,37 @@ export async function checkAgentChatTarget(api: Api, target: AgentChatTarget, pl
 /** The topic of the My agents room where this exact agent already works. */
 function agentTopic(room: T.DMThread | T.Thread | null | undefined, target: AgentChatTarget): string | undefined {
   if (!room || !("agents" in room)) return undefined;
-  return (room.agents || []).find(a => a.topic && a.host.address === target.host && a.agent_id === target.agentId && a.state === "active")?.topic;
+  const topics = new Map((room.topics || []).map(t => [t.id, t]));
+  // The newest open topic where this exact agent is active: never a done or archived one.
+  return (room.agents || []).filter(a => a.topic && a.host.address === target.host && a.agent_id === target.agentId && a.state === "active")
+    .map(a => topics.get(a.topic!)).filter((t): t is T.ThreadSummary => !!t && t.state !== "done" && t.state !== "archived")
+    .sort((a, b) => (b.last_at || "").localeCompare(a.last_at || ""))[0]?.id;
+}
+
+/** useMyAgentsRoom: the person's My agents room view, cached or read once, to open an agent's existing chat at once. */
+function useMyAgentsRoom(skip = false): { id: string; view: T.DMThread | T.Thread | null } | undefined {
+  const store = useApp();
+  const roomId = useStore(store, s => myAgentsRoomId(s.overview)), cached = useStore(store, s => roomId ? s.views[roomId] : undefined);
+  const seq = useStore(store, s => s.overview?.seq);
+  const [fetched, setFetched] = useState<T.DMThread | null>(null);
+  useEffect(() => {
+    if (skip || !roomId || cached) return;
+    let alive = true;
+    store.api.dm(roomId).then(v => { if (alive) setFetched(v); }, () => {});
+    return () => { alive = false; };
+  }, [store, roomId, !!cached, seq, skip]);
+  return roomId ? { id: roomId, view: cached || fetched } : undefined;
 }
 
 /** Chat with an agent opens its existing chat when there is one (owner design
  *  review, 2026-12-20); only a first chat asks for the opening message. */
-export function AgentChatButton({target, onStarted, room}: {target: AgentChatTarget; onStarted?: () => void; room?: {id: string; view: T.DMThread | T.Thread | null}}) {
+export function AgentChatButton({target, onStarted, room, fresh}: {target: AgentChatTarget; onStarted?: () => void; room?: {id: string; view: T.DMThread | T.Thread | null}; fresh?: boolean}) {
   const store = useApp();
   const [open, setOpen] = useState(false);
-  const topic = room ? agentTopic(room.view, target) : undefined;
+  const own = useMyAgentsRoom(!!room || !!fresh);
+  room = room || own;
+  // fresh: an explicit new chat (old history's recovery choices), never the existing one.
+  const topic = room && !fresh ? agentTopic(room.view, target) : undefined;
   const click = () => {
     if (!room || !topic) { setOpen(true); return; }
     onStarted?.(); store.showTab("chats");
@@ -148,7 +170,7 @@ export function AgentHistoryRecovery({thread,overview}:{thread:T.Thread;overview
   const targets:AgentChatTarget[]=own?Object.keys(names).filter(id=>/^[a-f0-9]{32}$/.test(id)&&names[id+"#current"]==="true"&&names[id+"#host"]===host&&names[id+"#host_key"]===ownKey(overview,host)).map(id=>({host,agentId:id,hostKey:names[id+"#host_key"],harness:names[id+"#harness"],label:concreteAgentName(id,names),local:host===overview.me.address})).filter(t=>!t.local||store.host.platform==="daemon"):[];
   return <section aria-label="Agent history" className="shrink-0 border-b border-outline bg-surface px-4 py-3">
     <p className="text-[14px] text-muted">This is saved agent history. Its messages, draft and files stay here. For new work, choose a configured agent below.</p>
-    <div className="mt-2 flex flex-wrap gap-2">{targets.length?targets.map(target=><AgentChatButton key={target.agentId} target={target}/>):<Button size="sm" variant="outline" onClick={()=>store.showTab("agents")}>Open Agents</Button>}</div>
+    <div className="mt-2 flex flex-wrap gap-2">{targets.length?targets.map(target=><AgentChatButton key={target.agentId} target={target} fresh/>):<Button size="sm" variant="outline" onClick={()=>store.showTab("agents")}>Open Agents</Button>}</div>
   </section>;
 }
 
@@ -202,16 +224,7 @@ export function OwnAgentChats({overview:o, includeLocal = true, query = "", onSt
     ownAgentChatTargets(store.api, o, includeLocal && store.host.platform === "daemon").then(v => {if (alive) setData(v);});
     return () => {alive = false;};
   }, [store, o.seq, includeLocal]);
-  // The My agents room, to open an agent's existing chat at once.
-  const roomId = myAgentsRoomId(o), cached = useStore(store, s => roomId ? s.views[roomId] : undefined);
-  const [fetched, setFetched] = useState<T.DMThread | null>(null);
-  useEffect(() => {
-    if (!roomId || cached) return;
-    let alive = true;
-    store.api.dm(roomId).then(v => { if (alive) setFetched(v); }, () => {});
-    return () => { alive = false; };
-  }, [store, roomId, !!cached, o.seq]);
-  const room = roomId ? { id: roomId, view: cached || fetched } : undefined;
+  const room = useMyAgentsRoom(); // read once here, shared by every button below
   if (!data) return <p className="text-[14px] text-muted">Reading your agents…</p>;
   const targets = data.targets.filter(t => !query || (t.label + " " + niceDevice(t.host)).toLowerCase().includes(query.toLowerCase()));
   return <div className="space-y-2">

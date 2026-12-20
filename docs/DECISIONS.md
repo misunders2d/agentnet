@@ -1533,8 +1533,11 @@ Owner answers (2026-12-20) to the design review of every skin:
   (scheduled, drafts, reminders) opens from a clock button in the Chats
   header, with its due-reminder badge; Review is
   renamed Requests and lists only decisions waiting for this person (no
-  duplicate Unread list, no informational notices; running work stays in
-  its chat; device-admin security notices stay). The rail's separate
+  duplicate Unread list, no informational notices; device-admin security
+  notices stay). Work already running is listed apart under "Running now",
+  uncounted, so it can still be stopped from one place (cross-model review
+  with agy, 2026-12-20: removing that Stop surface was not part of the
+  owner's answer). The rail's separate
   avatar button is removed: Profile is the first item in Settings.
 - **One Permissions screen.** Settings → Permissions is the only place that
   explains and changes who may use your agents, in two plain controls
@@ -1547,3 +1550,9 @@ Owner answers (2026-12-20) to the design review of every skin:
 - Topic names are unchanged this round (no rename of "Main"/"Main flow").
 - Everywhere: say what the person can do in one line; proofs, device and
   key detail go behind Details (the Message details pattern).
+- Cross-model review notes (agy, 2026-12-20): the hidden topics bar applies
+  to person chats too; the Agents-page permissions line counts only live
+  grants to other people; a chat header says "Connecting…" while this
+  device's own link to the server is not current; Mark unread stays on
+  every message. A future jargon check should lint only default-visible
+  copy, not text behind Details.

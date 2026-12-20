@@ -108,8 +108,8 @@ function HelperTag({ h }: { h: Helper }) {
 export function presence(addresses: string[], o: T.Overview | null): { online: boolean | null; text: string } {
   const d = o?.directory;
   if (!d || d.status !== "listed") return { online: null, text: "" };
-  // Not current: this device is offline, and the connection banner says so; no second, vaguer line here.
-  if (!d.current) return { online: null, text: "" };
+  // Not current: this device's own link to the server is (re)connecting, so nobody's presence is known.
+  if (!d.current) return { online: null, text: "Connecting…" };
   const seen = addresses.map((a) => ({ a, p: (d.members || []).find((m) => m.address === a)?.presence })).filter((x) => x.p);
   const on = seen.find((x) => x.p === "connected");
   if (on) return { online: true, text: "Online" }; // a person is online; which device is a detail (design review 2026-12-20)
@@ -222,7 +222,7 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
           actions, the rest in the overflow menu) never pushes an action off
           screen: the title gives way and truncates. */}
       {!wide && (
-        <button type="button" onClick={() => store.close()} aria-label={store.returningToReview ? "Back to Review" : "Back to chats"} title={store.returningToReview ? "Back to Review" : "Back to chats"}
+        <button type="button" onClick={() => store.close()} aria-label={store.returningToReview ? "Back to Requests" : "Back to chats"} title={store.returningToReview ? "Back to Requests" : "Back to chats"}
           className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken">
           <IconChevronLeft size={26} stroke={2.2} />
         </button>

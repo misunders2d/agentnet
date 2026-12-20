@@ -129,7 +129,6 @@ export function PermissionsSection({ titleRef }: { titleRef?: React.Ref<HTMLHead
           <section aria-labelledby="permissions-now">
             <h2 id="permissions-now" className="sr-only">Permissions now</h2>
             <Permissions grants={grants} />
-            <Hint className="mt-2 px-1">Saved person and advanced device permissions appear here, including those granted in a terminal.</Hint>
             <Details label="In a terminal" className="px-1">
               <div className="space-y-2 pt-1">
                 <Command cmd="agentnet approvals" what="Who’s approved, and whether it still holds" onCopied={copied} />

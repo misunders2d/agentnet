@@ -114,11 +114,13 @@ export function OksView() {
   const items: Item[] = [];
   const elsewhere: T.ConvItem[] = [];
   const unreported: T.ConvItem[] = [];
+  const working: T.ConvItem[] = [];
+  const workingReviews = (o?.review || []).filter(isWorkingReview).sort(newestFirst);
   if (o) {
     for (const r of reviewAsks(o)) items.push({ key: "r:" + r.id, at: r.at, node: <ReviewRow r={r} o={o} names={names} /> });
     for (const c of o.needs_you || []) {
       if (c.reason === "agent_needs_human") continue; // the agent's own chat message, never a Review card
-      if (isWorkingItem(c) || isRunningElsewhere(c)) continue; // running: shown in its chat with Stop
+      if (isWorkingItem(c) || isRunningElsewhere(c)) working.push(c); // running: listed apart with Stop, not counted
       else if (c.stale) unreported.push(c); // its host's word is not current: nothing to decide, not counted
       else if (c.decide_on) elsewhere.push(c); // decided on another device: listed apart, not counted
       else items.push({ key: "n:" + c.conv + ":" + (c.id || c.pid), at: c.at, node: <ConvRow c={c} o={o} /> });
@@ -130,13 +132,14 @@ export function OksView() {
     items.sort(newestFirst);
     elsewhere.sort(newestFirst);
     unreported.sort(newestFirst);
+    working.sort(newestFirst);
   }
   const held = [...(o?.held || [])].sort(newestFirst);
   const security = (o?.review || []).filter((r) => r.reason === "device_admin").sort(newestFirst);
   // A report listing only agents' needs_human results duplicates their chat messages.
   const onlyAgentMessages = (r: T.ReviewItem) => !!r.report?.items?.length && r.report.items.every(x => !x.native && x.state === "needs_human");
   const notices = (o?.review || []).filter((r) => r.notice && !isSelfConsent(r) && r.reason !== "device_admin" && r.reason !== "relay_storage" && !onlyAgentMessages(r));
-  const keys = [...items.map((i) => i.key), ...held.map((c) => "h:" + c.conv + ":" + c.id), ...elsewhere.map((c) => "e:" + c.conv + ":" + (c.id || c.pid)), ...unreported.map((c) => "u:" + c.conv + ":" + c.id), ...security.map((r) => "a:" + r.id)];
+  const keys = [...items.map((i) => i.key), ...working.map((c) => "w:" + c.conv + ":" + c.id), ...workingReviews.map((r) => "w:r:" + r.id), ...held.map((c) => "h:" + c.conv + ":" + c.id), ...elsewhere.map((c) => "e:" + c.conv + ":" + (c.id || c.pid)), ...unreported.map((c) => "u:" + c.conv + ":" + c.id), ...security.map((r) => "a:" + r.id)];
   const { root, title, land } = useLanding(keys.join("\n"));
 
   if (!o) return loadError ? <Failed text={loadError} retry={() => store.retryNow()} /> : <Loading />;
@@ -158,8 +161,17 @@ export function OksView() {
             {items.map((i) => <Listed key={i.key} k={i.key} land={land}>{i.node}</Listed>)}
           </ul>
         </div>
-      ) : !dismissing && !deviceDecisions && !groupDecisions && !held.length && !elsewhere.length && !unreported.length && <AllClear />}
-      {/* Running work stays in its chat, with its Stop button (owner, 2026-12-20). */}
+      ) : !dismissing && !deviceDecisions && !groupDecisions && !held.length && !elsewhere.length && !unreported.length && !working.length && !workingReviews.length && <AllClear />}
+      {(working.length > 0 || workingReviews.length > 0) && (
+        <section className="px-4 pt-6" aria-labelledby="oks-working">
+          <h2 id="oks-working" className="text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">Running now</h2>
+          <p className="pt-1 text-[14px] text-text-2">Already started. Stop one here if needed.</p>
+          <ul className="flex flex-col gap-3 pt-3" aria-label="Running now">
+            {working.map((c) => { const k = "w:" + c.conv + ":" + c.id; return <Listed key={k} k={k} land={land}><ConvRow c={c} o={o} /></Listed>; })}
+            {workingReviews.map((r) => { const k = "w:r:" + r.id; return <Listed key={k} k={k} land={land}><ReviewRow r={r} o={o} names={names} /></Listed>; })}
+          </ul>
+        </section>
+      )}
       {held.length > 0 && (
         <section className="px-4 pt-6" aria-labelledby="oks-held">
           <h2 id="oks-held" className="text-[14px] font-extrabold uppercase tracking-[.08em] text-muted">Asked of you</h2>

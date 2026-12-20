@@ -710,15 +710,16 @@ try {
  // Every step below asserts its actual changed UI before recording frame/paint
  // opportunities. Empty/error states remain explicitly named, never counted
  // as timing proof for an unvisited mutation or permission dialog.
- const nav=async(name,expected)=>{const b=name==='You'?button(/You$/):button(name);assert(b,'Missing navigation '+name);await measure('navigation.'+name.toLowerCase(),()=>b.click(),expected,'selected '+name+' page visible');};
+ const nav=async(name,expected,shown=name)=>{const b=button(shown);assert(b,'Missing navigation '+name);await measure('navigation.'+name.toLowerCase(),()=>b.click(),expected,'selected '+name+' page visible');};
  if(suite==='navigation'){
  await nav('Agents',()=>visibleText('Agents'));
- await nav('Review',()=>visibleText('Review'));
- await nav('Outbox',()=>visibleText('Outbox'));
+ await nav('Review',()=>visibleText('Requests'),'Requests');
+ {const chats=button(/^Chats/);assert(chats,'Missing navigation Chats');chats.click();await frame();}
+ await nav('Outbox',()=>visibleText('Outbox'),/^Outbox\b/);
  for(const name of ['Drafts','Reminders','Scheduled'])await measure('outbox.'+name.toLowerCase(),()=>button(name).click(),()=>button(name)?.getAttribute('aria-current')==='page','selected '+name+' section is current');
  }
  if(suite==='settings'){
- await nav(innerWidth>=1024?'Settings':'You',()=>visibleText(innerWidth>=1024?'Settings':'You'));
+ await nav(innerWidth>=1024?'Settings':'You',()=>visibleText('Settings'),'Settings');
  const sections=[['Your devices','Your devices'],['Coding agents','Coding agents'],['Permissions','Permissions'],['People lists','People & agent lists'],['Notifications','Notifications'],['Appearance','Appearance'],['Workspaces','Workspaces'],['Storage','Storage'],['About','About']];
  for(const [name,title]of sections){
   const b=button(new RegExp('^'+name));assert(b,'Missing settings row '+name);

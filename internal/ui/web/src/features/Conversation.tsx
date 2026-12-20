@@ -186,7 +186,7 @@ function Loading({ o }: { o: NonNullable<Open> }) {
     <section aria-busy="true" aria-label={item ? "Opening " + item.title : "Opening conversation"} className="flex min-h-0 flex-1 flex-col bg-canvas">
       <header className={"flex shrink-0 items-center border-b-[1.5px] border-outline bg-surface " + (wide ? "h-[76px] gap-2 px-5" : "min-h-14 gap-1 px-1")}>
         {!wide && (
-          <button type="button" onClick={() => store.close()} aria-label={store.returningToReview ? "Back to Review" : "Back to chats"} className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken">
+          <button type="button" onClick={() => store.close()} aria-label={store.returningToReview ? "Back to Requests" : "Back to chats"} className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken">
             <IconChevronLeft size={26} stroke={2.2} />
           </button>
         )}

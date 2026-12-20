@@ -326,7 +326,7 @@ function NeedsYouBanner({ overview: o, agentNames }: { overview: T.Overview; age
           <span className="mt-0.5 block truncate text-[14px] font-semibold">{named.line}</span>
         </span>
         <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-on-fill text-white"><IconChevronRight size={22} stroke={2.6} /></span>
-        <span className="sr-only">Review</span>
+        <span className="sr-only">Open</span>
       </button>
     </div>
   );

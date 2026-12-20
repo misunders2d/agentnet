@@ -43,7 +43,7 @@ async function settle(p){await p.evaluate(async()=>{await document.fonts.ready;c
       const records=p.getByText(/failed a check and was kept out|couldn.t be (verified|checked)/).filter({visible:true});
       await records.first().waitFor({state:'hidden'});
       assert.equal(await records.count(),0,skin+': held records are not OKs');
-      if(state==='interrupted'){await p.getByRole('button',{name:'Run it again',exact:true}).waitFor();assert.equal(await p.getByText(/Answered only if you allow it/).count(),0);}if(state==='running'){assert.equal(await p.getByRole('button',{name:/Open it in the chat/}).count(),0,skin+': running work stays in its chat, not Requests');await nav.getByRole('button',{name:/^Chats/}).click();await p.locator('[data-part="chat-row"]').first().click();}else await p.getByRole('button',{name:/Open it in the chat/}).first().click();
+      if(state==='interrupted'){await p.getByRole('button',{name:'Run it again',exact:true}).waitFor();assert.equal(await p.getByText(/Answered only if you allow it/).count(),0);}await p.getByRole('button',{name:/Open it in the chat/}).first().click();
       const row=p.locator('[data-mid="needs-request"]');
       await row.waitFor();
       // Comic folds a stopped request into one row that opens on demand (7269ac32).

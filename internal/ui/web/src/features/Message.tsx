@@ -127,9 +127,8 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
     remind: !targets && live && !!ctx.overview?.remind,
   };
   const acts: Acts = {
-    // Your own message is never unread to you (design review 2026-12-20).
-    unread: attention && !who.mine ? () => { void store.markUnread(m.id); } : undefined,
-    unreadFrom: attention && !who.mine ? () => { void store.markUnread(m.id, true); } : undefined,
+    unread: attention ? () => { void store.markUnread(m.id); } : undefined,
+    unreadFrom: attention ? () => { void store.markUnread(m.id, true); } : undefined,
     assign: !targets && live && ctx.overview?.person?.state === "self" ? () => setAssign(true) : undefined,
     report: !targets && live && !who.mine && m.dir !== "out" ? () => setReport(true) : undefined,
     move: onMove && (() => onMove(m.id)),

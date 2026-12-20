@@ -123,7 +123,7 @@ function BrowserNote() {
   return (
     <p className="flex flex-wrap items-center gap-x-2 px-1 text-[15px] text-text-2" data-part="agents-elsewhere">
       Your agents run on your computers. Ask them from here.
-      <Button size="sm" variant="ghost" className="underline decoration-ink/30 underline-offset-4" onClick={() => store.showTab("settings", "assistant")}>Set up an agent</Button>
+      <Button size="sm" variant="ghost" className="underline decoration-ink/30 underline-offset-4" onClick={() => store.showTab("settings", "assistant")}>Connect an agent on your computer</Button>
     </p>
   );
 }

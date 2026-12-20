@@ -63,7 +63,8 @@ const server=http.createServer((req,res)=>{
    if(width>=1024){await app.locator('aside[aria-label="In this chat"]').waitFor();await snap('panel-open');await app.getByRole('button',{name:'Close panel',exact:true}).click();}
    else{await app.getByRole('dialog',{name:'In this chat',exact:true}).waitFor();await snap('panel-open');await app.getByRole('button',{name:'Close',exact:true}).click();}
    assert.equal(await app.locator('aside[aria-label="In this chat"]').count(),0);
-   await app.getByRole('button',{name:/^All topics/}).click();await app.getByRole('dialog',{name:'All topics',exact:true}).waitFor();await snap('all-topics');await app.getByRole('button',{name:width>=1024?'Close':'Back to the conversation',exact:true}).click();
+   // A chat with only its main topic shows no topics bar (design review 2026-12-20); New topic is in the chat menu.
+   assert.equal(await app.locator('[data-part="topic-bar"]').count(),0,skin+': no topics bar before a second topic');
    const row=id=>app.locator('[data-mid="'+id.repeat(32)+'"]');
    assert.equal(await row('2').getByRole('button').filter({hasText:'Parent anchor'}).count(),0,'ordinary correlation is not a quote');
    assert.equal(await row('4').getByRole('button').filter({hasText:'Parent anchor'}).count(),1,'intentional quote appears once');
