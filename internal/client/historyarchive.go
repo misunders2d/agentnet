@@ -152,7 +152,11 @@ func (a *Agent) archiveStep(ctx context.Context) (more bool, err error) {
 		if err = historyRecoveryCurrent(a.store.db, a.Self(), dev); err != nil {
 			return false, err
 		}
-		if err = a.uploadAll(ctx, env); err != nil {
+		if len(env.Blobs) != 1 {
+			return false, errors.New("archive descriptor must reference one blob")
+		}
+		blob := env.Blobs[0]
+		if _, err = a.uploadToHub(ctx, env.To, blob); err != nil {
 			return false, err
 		}
 		// Only the already-uploaded small descriptor becomes sendable.
@@ -175,13 +179,8 @@ func (a *Agent) archiveStep(ctx context.Context) (more bool, err error) {
 		if err = historyRecoveryCurrent(a.store.db, a.Self(), current); err != nil {
 			return false, err
 		}
-		result, e := a.store.db.Exec(`UPDATE outbox SET state=? WHERE id=? AND state=? AND recipient_fp=?`, stateQueued, env.ID, archiveUploading, recipientFP)
-		err = e
-		if err != nil {
+		if err = a.store.queueUploadedArchive(ctx, env.ID, recipientFP, blob.ID); err != nil {
 			return false, err
-		}
-		if changed, e := result.RowsAffected(); e != nil || changed != 1 {
-			return false, fmt.Errorf("archive upload transition changed %d rows: %v", changed, e)
 		}
 		a.noteStoredChange()
 		a.kickNow()
@@ -191,6 +190,33 @@ func (a *Agent) archiveStep(ctx context.Context) (more bool, err error) {
 	}
 	var isolated *isolatedArchivePackError
 	return more || errors.As(packErr, &isolated), packErr
+}
+
+// queueUploadedArchive records relay storage and makes the descriptor sendable
+// in one commit. The sender still fences handover before sending it.
+func (s *store) queueUploadedArchive(ctx context.Context, id, recipientFP, blobID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Old clients may have recorded storage just before a crash. The
+	// descriptor must still own this exact upload until relay custody.
+	result, err := tx.Exec(`UPDATE uploads SET state=? WHERE blob_id=? AND message_id=?`, protocol.BlobStored, blobID, id)
+	if err != nil {
+		return err
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed != 1 {
+		return fmt.Errorf("archive blob transition changed %d rows: %v", changed, err)
+	}
+	result, err = tx.Exec(`UPDATE outbox SET state=? WHERE id=? AND state=? AND recipient_fp=?`, stateQueued, id, archiveUploading, recipientFP)
+	if err != nil {
+		return err
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed != 1 {
+		return fmt.Errorf("archive upload transition changed %d rows: %v", changed, err)
+	}
+	return tx.Commit()
 }
 
 // archiveInFlight lists the archive descriptor states that hold a part of a

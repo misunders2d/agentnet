@@ -196,21 +196,30 @@ func openRegular(path string) (*os.File, os.FileInfo, error) {
 // uploadAll sends every attachment of env the Hub does not hold yet.
 func (a *Agent) uploadAll(ctx context.Context, env envelope.Envelope) error {
 	for _, b := range env.Blobs {
-		done, err := a.store.uploadStored(b.ID)
+		uploaded, err := a.uploadToHub(ctx, env.To, b)
 		if err != nil {
 			return err
 		}
-		if done {
-			continue
-		}
-		if err := a.upload(ctx, a.hub, "/v1/blobs", env.To, b); err != nil {
-			return fmt.Errorf("attachment upload: %w", err)
-		}
-		if err := a.store.setUploadStored(b.ID); err != nil {
-			return err
+		if uploaded {
+			if err := a.store.setUploadStored(b.ID); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+// uploadToHub reports whether the caller needs to record storage. Ordinary
+// files checkpoint individually. A one-blob archive can do it when queued.
+func (a *Agent) uploadToHub(ctx context.Context, to string, b envelope.Blob) (bool, error) {
+	stored, err := a.store.uploadStored(b.ID)
+	if stored || err != nil {
+		return false, err
+	}
+	if err := a.upload(ctx, a.hub, "/v1/blobs", to, b); err != nil {
+		return false, fmt.Errorf("attachment upload: %w", err)
+	}
+	return true, nil
 }
 
 // upload resumes from wherever the receiving side's copy ends (the Hub, or a

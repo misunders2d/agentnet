@@ -763,3 +763,66 @@ func TestHistoryArchiveDescriptorNoIOUntilCiphertextRetained(t *testing.T) {
 	}
 	t.Fatal("actual exact child relay arrival remained ACK-suppressed")
 }
+
+func TestHistoryArchiveUploadQueueRollback(t *testing.T) {
+	_, a, phone, _ := archiveFixture(t, 3)
+	ctx := tctx(t)
+	if _, err := a.pageByHand(ctx, phone.Self()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.archivePack(ctx); err != nil {
+		t.Fatal(err)
+	}
+	env := archiveDescriptor(t, a)
+	if len(env.Blobs) != 1 {
+		t.Fatalf("got %d archive blobs", len(env.Blobs))
+	}
+	blobID := env.Blobs[0].ID
+	check := func(wantMessage, wantUpload string) {
+		t.Helper()
+		var message, upload string
+		err := a.store.db.QueryRow(`SELECT o.state,u.state FROM outbox o JOIN uploads u ON o.id=u.message_id
+			WHERE o.id=? AND u.blob_id=?`, env.ID, blobID).Scan(&message, &upload)
+		if err != nil || message != wantMessage || upload != wantUpload {
+			t.Fatalf("descriptor and upload = %q, %q, %v; want %q, %q", message, upload, err, wantMessage, wantUpload)
+		}
+	}
+	// Neither a stopped/rekeyed recipient nor a missing upload may
+	// advance just one of the two rows.
+	if err := a.store.queueUploadedArchive(ctx, env.ID, "wrong", blobID); err == nil {
+		t.Fatal("changed recipient queued")
+	}
+	if err := a.store.queueUploadedArchive(ctx, env.ID, phone.Self().Fingerprint(), protocol.NewID()); err == nil {
+		t.Fatal("missing upload queued")
+	}
+	check(archiveUploading, protocol.BlobUploading)
+	if _, err := a.store.db.Exec(`CREATE TRIGGER fail_archive_queue BEFORE UPDATE OF state ON outbox
+		WHEN OLD.state='archive_uploading' AND NEW.state='queued'
+		BEGIN SELECT RAISE(ABORT, 'synthetic archive queue failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.archiveStep(ctx); err == nil || !strings.Contains(err.Error(), "synthetic archive queue failure") {
+		t.Fatalf("archive step error = %v", err)
+	}
+	check(archiveUploading, protocol.BlobUploading)
+	if _, err := a.store.db.Exec("DROP TRIGGER fail_archive_queue"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.store.resetArchiveErrors(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	// The relay already has the ciphertext. Retry must resume from its
+	// reserve response and publish the original descriptor without a PUT.
+	base := a.hub.http.Transport
+	a.hub.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/blobs/") {
+			t.Error("retry sent already stored ciphertext")
+		}
+		return base.RoundTrip(r)
+	})
+	defer func() { a.hub.http.Transport = base }()
+	if _, err := a.archiveStep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(stateQueued, protocol.BlobStored)
+}
