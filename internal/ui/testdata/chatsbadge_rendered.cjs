@@ -35,6 +35,22 @@ const act = (page, what, ids) => page.evaluate(async ([what, ids]) => (await fet
       await badge.waitFor({ timeout: 5000 });
       assert.equal((await badge.innerText()).trim(), '3', tag + ': count of unmuted unread');
       assert.equal(await chats.getAttribute('aria-description'), '3 unread', tag + ': spoken count, name still Chats');
+      if (phone) {
+        // Even "99+" sits beside the tab's icon, never over it, down to a 320px phone
+        // (inside its own tab from 360px; at 320px it may reach the tab's empty edge).
+        for (const w of [411, 390, 360, 320]) {
+          await page.setViewportSize({ width: w, height });
+          const g = await badge.evaluate((b) => {
+            const text = b.textContent; b.textContent = '99+';
+            const r = (n) => n.getBoundingClientRect(), icon = r(b.parentElement.querySelector('svg')), mark = r(b), tab = r(b.parentElement);
+            b.textContent = text;
+            return { iconRight: icon.right, iconTop: icon.top, badgeLeft: mark.left, badgeRight: mark.right, tabRight: tab.right };
+          });
+          assert.ok(g.badgeLeft >= g.iconRight - 0.5, tag + ' at ' + w + 'px: 99+ badge clear of the icon ' + JSON.stringify(g));
+          if (w >= 360) assert.ok(g.badgeRight <= g.tabRight, tag + ' at ' + w + 'px: 99+ badge inside its tab ' + JSON.stringify(g));
+        }
+        await page.setViewportSize({ width, height });
+      }
       if (!phone) {
         await chats.click(); // show the list again to open Bob
         // Desktop keeps the rail in view: input to the count becoming the
