@@ -1,5 +1,18 @@
 # Next-release interaction coverage and responsiveness
 
+## Group membership during browser catch-up, December 20, 2026
+
+MEL-942 keeps the bounded delivery flow from TDLib `03220f6b`. Within
+each membership check, the browser uses the same person mapping to
+select members and resolve a recovered identity. Each subsequent check
+still reads current data. No roster or permission is cached across checks.
+
+For 120 synthetic group messages with one earlier item held, the Node
+receiver read 858 person rows instead of 1,338. Total store reads fell
+from 1,860 to 1,380. All 120 pushes were acknowledged without fetching
+another page. This measures work saved, not end-to-end latency.
+`TestMEL736OneBrowserParity` checks recovery and counts the person reads.
+
 ## Keep an emoji press through a refresh, December 20, 2026
 
 Comic and Office keep the existing frimousse picker and the Telegram
@@ -155,6 +168,15 @@ across 386 sends. Linux ext4 peaks were 144 and 140 ms. Three Linux btrfs
 runs peaked at 1,414, 372 and 745 ms. A separate traced 1,255 ms stall
 overlapped slow log syncs in all four stores. The 1,100 ms limit remains
 unchanged. These timings measure delivery and leave the outliers open.
+
+Two more native Windows jobs used identical copies of that test on both
+volumes of each runner. With C first at `0d23409f`, live delivery peaked
+at 6,600 ms on C and 152 ms on D. With D first at `49552e60`, the peaks
+were 248 ms on D and 2,646 ms on C. First useful history took 800 ms on D
+and 10.44 s on C in the second job. Separate runs of 160 durable 4 KiB
+writes before and after that test had medians of 0.19–0.21 ms on D and
+2.59–2.65 ms on C. Storage latency matters. Neither fast-volume pass
+clears the failures on the default volume. SQLite still uses FULL.
 
 ## Keyboard setup and recent agent choices, December 20, 2026
 

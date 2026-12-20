@@ -274,7 +274,15 @@ async function handle(req) {
     e.directory=async()=>({revoked:true,fingerprint:old.devices[0].fingerprint});await e.continuityHead(old);assert((await e.logicalPersons()).get(old.person)===third.person,"directory retry failed");
     const m=p=>({person:p.person,roster:p.hash,admission:{conv:"",realm:"",person:p.person,roster:p.hash,seq:0,prev:"",history:[],by:""}}),packet={state:{members:[m(old),m(third)]},withdrawals:[]};
     assert((await e.logicalGroupMembers(packet)).length===1,"hand-added group duplicates");
-    const current=await e.groupPeople(packet);assert(current.length===1&&current[0].person===third.person&&current[0].devices[0].fingerprint===third.fingerprint,"group uses recovered device");packet.state.members=[];assert((await e.logicalGroupMembers(packet)).length===0,"removed group resurrected");
+    const all=mem.all;let personScans=0;
+    mem.all=s=>{if(s==="persons")personScans++;return all(s);};
+    const selected=await e.logicalGroupMember(packet,old.person);
+    assert(selected?.person===third.person&&personScans===1,"recover membership from one person snapshot");
+    const current=await e.groupPeople(packet);
+    mem.all=all;
+    assert(personScans===2,"audience must take exactly one fresh person snapshot");
+    assert(current.length===1&&current[0].person===third.person&&current[0].devices[0].fingerprint===third.fingerprint,"group uses recovered device");
+    packet.state.members=[];assert((await e.logicalGroupMembers(packet)).length===0,"removed group resurrected");
     for(const withdrawal of [false,true]){
       const conv="0".repeat(64),realm=wire.newID(),member=(p,seq)=>({...m(p),admission:{...m(p).admission,conv,realm,seq}}),ma=member(old,0),mb=member(next,1);
       const initial={conv,realm,seq:0,members:[ma]},restored={conv,realm,seq:1,members:[ma,mb]},removed={conv,realm,seq:2,members:[ma]};

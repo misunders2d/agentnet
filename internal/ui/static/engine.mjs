@@ -4525,8 +4525,11 @@ export class Engine {
     }
   }
 
-  async logicalGroupMembers(packet) {
-    const aliases=await this.logicalPersons(),logical=person=>aliases.get(person)||person,selected=new Map(),blockedThrough=new Map();
+  async logicalGroupMembers(packet, aliases = null) {
+    // One resolution must use the same person mapping for both selection
+    // and lookup. Later checks take their own current snapshot.
+    aliases ??= await this.logicalPersons();
+    const logical=person=>aliases.get(person)||person,selected=new Map(),blockedThrough=new Map();
     const withdrawals=(packet.withdrawals||[]).filter(w=>w.conv===packet.state.conv&&w.realm===packet.state.realm),withdrawn=new Set(withdrawals.map(w=>w.person+"/"+w.admission)),withdrawnPeople=new Set(withdrawals.map(w=>w.person));
     const block=(person,seq)=>{const id=logical(person);if(!blockedThrough.has(id)||seq>blockedThrough.get(id))blockedThrough.set(id,seq);};
     // Verified proof is ordered. Removal blocks the entire family at that
@@ -4546,7 +4549,7 @@ export class Engine {
 
   async logicalGroupMember(packet,person) {
     const aliases=await this.logicalPersons(),id=aliases.get(person)||person;
-    return (await this.logicalGroupMembers(packet)).find(m=>(aliases.get(m.person)||m.person)===id);
+    return (await this.logicalGroupMembers(packet,aliases)).find(m=>(aliases.get(m.person)||m.person)===id);
   }
 
   // releaseConflictHolds moves what was held as an identity conflict from a
@@ -6588,7 +6591,7 @@ export class Engine {
   // one person's lost, changed or revoked device never stalls a chat).
   async groupPeople(packet, checks = [], frozen = null) {
     const out=[],aliases=await this.logicalPersons();
-    for(const m of await this.logicalGroupMembers(packet)){
+    for(const m of await this.logicalGroupMembers(packet,aliases)){
       const old=await this.groupRead(checks,m.person===this.me?.person?"kv":"persons",m.person===this.me?.person?"person":m.person);
       if(frozen&&old?.state==="conflict"&&m.person!==this.me?.person){frozen.push(old);continue;}
       if(!old||old.state==="conflict"||!old.hashes?.includes(m.roster))throw new Hold("proof_pending","Group signed member identity is not kept here.");
