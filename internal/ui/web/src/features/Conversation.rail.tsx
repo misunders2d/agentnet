@@ -35,6 +35,12 @@ const MIN_ITEMS = 2;
 const GUTTER = 44;     // px the rail needs left of the message column
 const PREVIEW = 1500;  // characters of a message read for its card
 
+/** The message rows ([data-mid]) a node is or contains, for mutation records. */
+export const rowsWithin = (node: Node): HTMLElement[] => {
+  if (!(node instanceof HTMLElement)) return [];
+  const rows = [...node.querySelectorAll<HTMLElement>("[data-mid]")];
+  return node.matches("[data-mid]") ? [node, ...rows] : rows;
+};
 export const railMarks = (n: number, height: number) =>
   height <= 0 ? 0 : Math.min(n, Math.max(2, Math.floor(height / MIN_STRIP) + 1));
 export const railMarkOf = (i: number, n: number, marks: number) =>
@@ -129,7 +135,7 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
     if (!root || !column || !marks) return;
     const index = new Map(items.map((m, i) => [m.id, i]));
     const visible = new Set<number>(), rows = new Map<Element, number>();
-    let frame: number | undefined, scan: number | undefined;
+    let frame: number | undefined;
     const draw = () => {
       frame = undefined;
       const count = strips.current.length, lit = new Set<number>();
@@ -153,22 +159,31 @@ export const MessageRail = memo(function MessageRail({ items, ctx, box, log, onS
       }
       paint.current();
     }, { root });
-    const watch = () => {
-      scan = undefined;
-      for (const [row, i] of rows) if (!row.isConnected) { io.unobserve(row); rows.delete(row); visible.delete(i); }
-      for (const row of column.querySelectorAll<HTMLElement>("[data-mid]")) {
-        const i = index.get(row.dataset.mid || "");
-        if (i !== undefined && !rows.has(row)) { rows.set(row, i); io.observe(row); }
-      }
-      paint.current();
+    const add = (row: HTMLElement) => {
+      const i = index.get(row.dataset.mid || "");
+      if (i !== undefined && column.contains(row) && !rows.has(row)) { rows.set(row, i); io.observe(row); }
     };
-    const mo = new MutationObserver(() => { if (scan === undefined) scan = requestAnimationFrame(watch); });
-    mo.observe(column, { childList: true });
-    watch();
+    const drop = (row: HTMLElement) => {
+      const i = rows.get(row);
+      if (i === undefined || column.contains(row)) return;
+      io.unobserve(row);
+      rows.delete(row);
+      if (visible.delete(i)) paint.current();
+    };
+    // A page of older rows touches only the rows it adds or removes: the
+    // mutation records name them, so a prepend never rescans the retained log.
+    const mo = new MutationObserver(records => {
+      for (const r of records) {
+        for (const n of r.removedNodes) rowsWithin(n).forEach(drop);
+        for (const n of r.addedNodes) rowsWithin(n).forEach(add);
+      }
+    });
+    mo.observe(column, { childList: true, subtree: true });
+    rowsWithin(column).forEach(add);
+    paint.current();
     return () => {
       mo.disconnect(); io.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
-      if (scan !== undefined) cancelAnimationFrame(scan);
       paint.current = () => {};
     };
   }, [items, box, log, marks > 0]);

@@ -14,41 +14,55 @@ class Events {
 // This VM models the native scroll-anchoring branch used by Chromium. Its
 // fixture IDs are already valid CSS identifiers.
 const CSS={supports:(property,value)=>property==='overflow-anchor'&&value==='auto',escape:value=>String(value)};
-const window=new Events(),document=new Events(),observers=[],reports=[],native=new Set(),frames=new Map();
+const window=new Events(),document=new Events(),observers=[],mutations=[],reports=[],native=new Set(),frames=new Map();
 document.visibilityState='visible';let focused=true,nativeVisible=true,frameID=0,cursor=0,pending=[],cells=[],rects=0,rootRects=0,rootHeight=1000;
 document.hasFocus=()=>focused;
 const raf=fn=>{frames.set(++frameID,fn);return frameID;},flush=()=>{const batch=[...frames.values()];frames.clear();batch.forEach(fn=>fn());};
 class Observer {
  constructor(callback,options){this.callback=callback;this.options=options;this.rows=[];observers.push(this);}
  observe(row){this.rows.push(row);}
+ unobserve(row){this.rows=this.rows.filter(r=>r!==row);}
  disconnect(){this.disconnected=true;}
  emit(row,show=true){this.callback([{target:row,isIntersecting:show,intersectionRect:{width:show?50:0,height:show?1:0}}]);}
 }
+// Row membership arrives as mutation records, as the browser delivers them after a commit.
+class Mutations {
+ constructor(callback){this.callback=callback;mutations.push(this);}
+ observe(target,options){this.target=target;this.options=options;}
+ disconnect(){this.disconnected=true;}
+ emit(addedNodes=[],removedNodes=[]){this.callback([{addedNodes,removedNodes}]);}
+}
 const rectangle=(top,height,left=0,width=100)=>({top,bottom:top+height,left,right:left+width,width,height});
-const row=(id,top,height)=>({dataset:{mid:id},rect:rectangle(top,height),getBoundingClientRect(){rects++;return this.rect;}});
+const row=(id,top,height)=>({isConnected:true,dataset:{mid:id},rect:rectangle(top,height),getBoundingClientRect(){rects++;return this.rect;}});
 const messages=[{id:'earlier',unread:true},{id:'short',unread:true},{id:'tall',unread:true},...Array.from({length:2000},(_,i)=>({id:'off'+i,unread:true}))];
 const rows=[row('short',999,100),row('tall',999,5000),...messages.slice(3).map(m=>row(m.id,10000,100)),row('foreign',0,100)];
-const box={current:{getBoundingClientRect(){rootRects++;return rectangle(0,rootHeight);}}},inner={current:{querySelectorAll:()=>rows}};
+const box={current:{getBoundingClientRect(){rootRects++;return rectangle(0,rootHeight);}}},inner={current:{querySelectorAll:()=>rows,contains:r=>rows.includes(r)}};
 let visit={scope:'exact-entry'},reserve=0;
 const store={host:{platform:'android',android:{visible:()=>nativeVisible,onVisibility:f=>{native.add(f);return()=>native.delete(f);}}},reportVisible:(v,ms)=>reports.push({visit:v,ids:Array.from(ms,m=>m.id)})};
-const useVisibleRows=runInNewContext(hook+'\nuseVisibleRows',{window,document,CSS,IntersectionObserver:Observer,requestAnimationFrame:raf,cancelAnimationFrame:id=>frames.delete(id),useApp:()=>store,
+const useVisibleRows=runInNewContext(hook+'\nuseVisibleRows',{window,document,CSS,IntersectionObserver:Observer,MutationObserver:Mutations,rowsWithin:node=>node===inner.current?rows:[node],requestAnimationFrame:raf,cancelAnimationFrame:id=>frames.delete(id),useApp:()=>store,
  useRef:init=>{const i=cursor++;return cells[i]||(cells[i]={current:init});},
  useEffect:(fn,deps)=>{const i=cursor++,had=cells[i];if(!had||deps.some((d,j)=>d!==had.deps[j]))pending.push(()=>{had?.cleanup?.();cells[i]={deps,cleanup:fn()};});}});
 let schedule;
-let firstKey='short',throughKey=undefined;
-const render=()=>{cursor=0;pending=[];schedule=useVisibleRows(box,inner,{conv:'chat'},messages,visit,firstKey,throughKey,reserve,{current:null},{current:false});pending.forEach(fn=>fn());};
+const render=()=>{cursor=0;pending=[];schedule=useVisibleRows(box,inner,{conv:'chat'},messages,visit,reserve,{current:null},{current:false});pending.forEach(fn=>fn());};
 render();
 const ids=()=>reports.at(-1)?.ids||[];
 assert.equal(observers.length,1,'one timeline observer');assert.equal(observers[0].options.root,box.current);
 assert.deepEqual(observers[0].rows,rows.slice(0,-1),'only mounted canonical rows observed');
+assert.equal(mutations.length,1,'one membership observer');assert.equal(mutations[0].target,inner.current);assert.ok(mutations[0].options.childList&&mutations[0].options.subtree,'membership watches the whole log');
 // Window expansion (prepend) must reuse the same observer and observe only newly mounted rows.
 const prepended=row('earlier',-200,100);rows.unshift(prepended);
-firstKey='earlier';const beforePrependReports=reports.length;render();
+const beforePrependReports=reports.length;render();mutations[0].emit([prepended]);
 assert.equal(observers.length,1,'prepend retains existing membership observer');
 assert.equal(reports.length,beforePrependReports,'prepend does not transiently clear visible rows');
 assert.equal(observers[0].rows.filter(r=>r===prepended).length,1,'newly mounted row observed once');
 assert.equal(observers[0].rows.filter(r=>r===rows[1]).length,1,'existing row is not re-observed on prepend');
-rows.shift();observers[0].rows.pop();firstKey='short';render();
+mutations[0].emit([prepended],[prepended]);
+assert.equal(observers[0].rows.filter(r=>r===prepended).length,1,'moving a row within the log keeps it observed once');
+rows.shift();mutations[0].emit([],[prepended]);render();
+assert.ok(!observers[0].rows.includes(prepended),'a connected row moved outside the log is no longer tracked');
+prepended.rect=rectangle(0,100);observers[0].emit(prepended);flush();
+assert.deepEqual(ids(),[],'late intersection of removed row cannot mark it read');
+assert.equal(mutations.length,1,'paging keeps the membership observer');
 observers[0].emit(rows[0]);flush();assert.deepEqual(ids(),[],'one pixel of a short row is not seen');
 rows[0].rect=rectangle(950,100);schedule.current();schedule.current();assert.equal(frames.size,1,'scroll coalesces once per frame');flush();assert.deepEqual(ids(),['short'],'half a short row is seen');
 const stable=reports.length;schedule.current();flush();assert.equal(reports.length,stable,'unchanged visible set is not reported again');
@@ -70,7 +84,7 @@ document.visibilityState='visible';document.fire('visibilitychange');assert.equa
 nativeVisible=false;for(const f of native)f(false);assert.deepEqual(ids(),[]);const paused=reports.length;observers[1].emit(rows[1]);flush();assert.equal(reports.length,paused,'native pause fences old membership');
 nativeVisible=true;for(const f of native)f(true);assert.equal(observers.length,3);observers[2].emit(rows[0]);schedule.current();const oldFrame=[...frames.values()][0],oldSchedule=schedule.current;visit={scope:'next-entry'};render();oldFrame();oldSchedule();flush();assert.equal(ids().length,0,'old visit frame/scheduler cannot report');
 const current=observers.at(-1);current.emit(rows[0]);flush();assert.equal(reports.at(-1).visit,visit);assert.deepEqual(ids(),['short']);schedule.current();const unmounted=[...frames.values()][0];for(const c of cells)c?.cleanup?.();assert.equal(frames.size,0);const done=reports.length;unmounted();current.emit(rows[0]);assert.equal(reports.length,done,'unmounted callbacks cannot report');
-assert.equal(native.size,0);assert.equal([...window.listeners.values()].reduce((n,s)=>n+s.size,0),0);assert.equal([...document.listeners.values()].reduce((n,s)=>n+s.size,0),0);
+assert.equal(native.size,0);assert.ok(mutations.every(m=>m.disconnected),'unmount disconnects membership');assert.equal([...window.listeners.values()].reduce((n,s)=>n+s.size,0),0);assert.equal([...document.listeners.values()].reduce((n,s)=>n+s.size,0),0);
 
 // Execute the existing no-target entry, scroll and resize callbacks themselves.
 const entryStart=source.indexOf('  useLayoutEffect(() => {',source.indexOf('  // Open at the bottom')),entryEnd=source.indexOf('\n  useLayoutEffect(() => {',entryStart+1);

@@ -21,7 +21,7 @@ import { useOwned } from "../owned";
 import { focusComposer } from "./Composer.focus";
 import { MessageView } from "./Message";
 import { PictureLayout } from "./Message.files";
-import { MessageRail } from "./Conversation.rail";
+import { MessageRail, rowsWithin } from "./Conversation.rail";
 import { agentLabel, agentOf, ev, isRequest, isThreadMsg, threadAgentName, whoWrote, working, terminalStopLabel, type AnyMsg, type Ctx } from "./Message.model";
 
 type Item =
@@ -531,7 +531,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     for (const el of log.querySelectorAll("[data-history-gap]")) observer.observe(el);
     return () => { active = false; observer.disconnect(); };
   }, [gaps, groups, first, through]);
-  const visibleRows = useVisibleRows(box, inner, ctx, messages, readVisit, first, (through || "") + " " + gaps.join(" "), reserve, readingAnchor, atBottom);
+  const visibleRows = useVisibleRows(box, inner, ctx, messages, readVisit, reserve, readingAnchor, atBottom);
 
   const onScroll = () => {
     visibleRows.current();
@@ -636,15 +636,14 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
 
 // One threshold-0 membership observer. A frame measures only its current
 // canonical members and root, so even arbitrarily tall rows can become seen.
-function useVisibleRows(box: RefObject<HTMLDivElement | null>, inner: RefObject<HTMLDivElement | null>, ctx: Ctx, messages: AnyMsg[], visit: ReadVisit | null, first: string | undefined, through: string | undefined, reserve: number, anchor: RefObject<ReadingAnchor | null>, atBottom: RefObject<boolean>) {
+function useVisibleRows(box: RefObject<HTMLDivElement | null>, inner: RefObject<HTMLDivElement | null>, ctx: Ctx, messages: AnyMsg[], visit: ReadVisit | null, reserve: number, anchor: RefObject<ReadingAnchor | null>, atBottom: RefObject<boolean>) {
   const store = useApp();
   const request = useRef<() => void>(() => {});
-  const syncRows = useRef<() => void>(() => {});
   const reserved = useRef(reserve);
   reserved.current = reserve;
   useEffect(() => {
     if (!visit || !box.current || !inner.current) return;
-    const root = box.current;
+    const root = box.current, log = inner.current;
     const needsAnchor = !CSS.supports("overflow-anchor", "auto");
     const byID = new Map(messages.map(m => [m.id, m]));
     const shown = new Map<Element, AnyMsg[]>();
@@ -687,25 +686,27 @@ function useVisibleRows(box: RefObject<HTMLDivElement | null>, inner: RefObject<
       });
     };
     request.current = schedule;
-    const sync = () => {
-      if (!alive || !observer || !inner.current) return;
-      const mounted = new Set<Element>();
-      for (const row of inner.current.querySelectorAll<HTMLElement>("[data-mid]")) {
-        if (!byID.has(row.dataset.mid || "")) continue;
-        mounted.add(row);
-        if (!observed.has(row)) { observed.add(row); observer.observe(row); }
-      }
+    const add = (row: HTMLElement) => {
+      if (!observer || !log.contains(row) || observed.has(row) || !byID.has(row.dataset.mid || "")) return;
+      observed.add(row); observer.observe(row);
+    };
+    // Membership follows the mutation records: revealing a page observes
+    // only its own rows and never rescans the rows already retained.
+    const track = (records: MutationRecord[]) => {
+      if (!alive || !observer) return;
       let removed = false;
-      for (const row of [...observed]) {
-        if (!mounted.has(row)) {
-          observed.delete(row);
+      for (const r of records) {
+        for (const n of r.removedNodes) for (const row of rowsWithin(n)) {
+          if (log.contains(row) || !observed.delete(row)) continue;
           if (shown.delete(row)) removed = true;
-          observer.unobserve?.(row);
+          observer.unobserve(row);
         }
+        for (const n of r.addedNodes) rowsWithin(n).forEach(add);
       }
       if (removed) schedule();
     };
-    syncRows.current = sync;
+    const membership = new MutationObserver(track);
+    membership.observe(log, { childList: true, subtree: true });
     const restart = () => {
       const current = ++epoch;
       cancel(); observer?.disconnect(); observer = undefined; shown.clear(); observed.clear(); publish([]);
@@ -714,13 +715,14 @@ function useVisibleRows(box: RefObject<HTMLDivElement | null>, inner: RefObject<
         if (!alive || current !== epoch) return;
         for (const e of entries) {
           const row = e.target as HTMLElement;
+          if (!observed.has(row)) continue; // late entry after removal
           const represented = (row.dataset.messageIds || row.dataset.mid || "").split(" ").map(id => byID.get(id)).filter((m): m is AnyMsg => !!m);
           if (represented.length && e.isIntersecting && e.intersectionRect.width > 0 && e.intersectionRect.height > 0) shown.set(e.target, represented);
           else shown.delete(e.target);
         }
         schedule();
       }, { root, threshold: 0 });
-      sync();
+      rowsWithin(log).forEach(add);
     };
     restart();
     window.addEventListener("focus", restart);
@@ -728,16 +730,14 @@ function useVisibleRows(box: RefObject<HTMLDivElement | null>, inner: RefObject<
     document.addEventListener("visibilitychange", restart);
     const off = store.host.platform === "android" ? store.host.android?.onVisibility(restart) : undefined;
     return () => {
-      alive = false; ++epoch; cancel(); observer?.disconnect(); observer = undefined; shown.clear(); observed.clear(); publish([]);
+      alive = false; ++epoch; cancel(); membership.disconnect(); observer?.disconnect(); observer = undefined; shown.clear(); observed.clear(); publish([]);
       if (request.current === schedule) request.current = () => {};
-      if (syncRows.current === sync) syncRows.current = () => {};
       window.removeEventListener("focus", restart);
       window.removeEventListener("blur", restart);
       document.removeEventListener("visibilitychange", restart);
       off?.();
     };
   }, [store, ctx.conv, messages, visit]);
-  useEffect(() => { syncRows.current(); }, [first, through]);
   useEffect(() => { request.current(); }, [reserve]);
   return request;
 }

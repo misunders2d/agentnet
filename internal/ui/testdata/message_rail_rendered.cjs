@@ -211,6 +211,27 @@ async function since(page,type,act,cond,arg){
     row[name]=(await text()).slice(0,60);
     if(evidence&&history==='normal')await page.screenshot({path:path.join(evidence,'rail-'+skin+'-'+width+'-'+name+'.png')});
    }
+   if(history==='10x'){
+    // MEL-942: each Earlier page observes only the rows it adds. No press
+    // rescans every retained row, and the rail still lights revealed rows.
+    await page.locator('[data-part=chat-row]').filter({hasText:'Casey'}).first().click();
+    await page.locator('[data-part=timeline] [data-mid="'+hex(count)+'"]').waitFor();
+    await page.waitForFunction(()=>document.querySelector('#skin').shadowRoot.querySelectorAll('[data-part=timeline]').length===1);
+    await page.locator('[data-rail-tick][data-in-view=true]').first().waitFor({state:'attached'});
+    await page.evaluate(()=>{const s=document.querySelector('#skin').shadowRoot,qsa=Element.prototype.querySelectorAll;window.railRescans=0;window.railQsa=qsa;
+     Element.prototype.querySelectorAll=function(sel){const log=s.querySelector('[data-part=timeline]');if(String(sel).includes('data-mid')&&log&&(this===log||this.contains(log)))window.railRescans++;return qsa.call(this,sel);};});
+    const mounted=()=>page.evaluate(()=>document.querySelector('#skin').shadowRoot.querySelectorAll('[data-part=timeline] [data-mid]').length);
+    const before=await mounted();
+    for(let k=0;k<5;k++){const n=await mounted();await page.locator('[data-part=timeline] > button',{hasText:'Earlier messages'}).click();await page.waitForFunction(n=>document.querySelector('#skin').shadowRoot.querySelectorAll('[data-part=timeline] [data-mid]').length>n,n);await frames(page);}
+    row.earlierRows=(await mounted())-before;
+    row.earlierRescans=await page.evaluate(()=>{Element.prototype.querySelectorAll=window.railQsa;return window.railRescans;});
+    assert(row.earlierRows>=5*80,'five Earlier presses reveal five pages: '+row.earlierRows);
+    assert.equal(row.earlierRescans,0,'an Earlier press rescanned every retained row');
+    await page.evaluate(()=>document.querySelector('#skin').shadowRoot.querySelector('[data-part=timeline] [data-mid]').scrollIntoView({block:'start'}));
+    await page.waitForFunction(()=>{const s=document.querySelector('#skin').shadowRoot,b=s.querySelector('[data-part=timeline]').parentElement.getBoundingClientRect();
+     const top=[...s.querySelectorAll('[data-part=timeline] [data-mid]')].find(r=>{const x=r.getBoundingClientRect();return x.bottom>b.top&&x.top<b.bottom;});
+     return !!top&&[...s.querySelectorAll('[data-rail-tick][data-in-view=true]')].some(t=>t.dataset.railTick.split(' ').includes(top.dataset.mid));});
+   }
    assert.deepEqual(errors,[]);
    results.push(row);console.log(JSON.stringify({...row,result:'PASS'}));
    await context.close();
