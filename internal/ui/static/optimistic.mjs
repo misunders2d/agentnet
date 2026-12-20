@@ -137,13 +137,22 @@ export function pendingSends(host, changed = () => {}, restoreDraft, captureQueu
     intend(id, change) {
       const x = ledger.get(id);
       if (!x || x.submitted || x.done || x.failed) return false;
+      x.amend?.(change);
       x.intent = {action: change.action, text: change.text}; return true;
+    },
+    // A journaled phone message may still be waiting for an earlier send.
+    // Make edits durable until the actual native submission starts.
+    waiting(id, amend) {
+      const x = ledger.get(id);
+      if (!x || x.submitted || x.done || x.failed) return;
+      x.amend = amend;
+      return x.intent;
     },
     // submit: the composer is about to submit this send; returns the change
     // it must apply first. An edit becomes the row's own words at once.
     submit(id) {
       const x = ledger.get(id); if (!x) return undefined;
-      x.submitted = true;
+      x.submitted = true; x.amend = undefined;
       const intent = x.intent;
       if (intent?.action === 'edit' && typeof intent.text === 'string') { x.m = { ...x.m, body: intent.text }; notify(); }
       return intent;

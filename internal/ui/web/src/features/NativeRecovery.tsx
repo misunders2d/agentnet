@@ -16,7 +16,9 @@ export function NativeRecovery() {
   const store = useApp(), native = store.host.android, workspace = store.host.workspace.id;
   const [legacy, setLegacy] = useState<{key:string;value:string}[]>([]);
   const [recovered] = useState(() => {
-    try { return new Set(native ? readPending(savedStorage(), workspace).map(e=>e.id) : []); } catch { return new Set<string>(); }
+    // A card or skin can remount while the same device is still sending.
+    // Only a recovered journal or an explicit failure needs a Retry action.
+    try { return new Set(native ? readPending(savedStorage(), workspace).filter(e=>!store.sends.has(e.id)).map(e=>e.id) : []); } catch { return new Set<string>(); }
   });
   const [pending, setPending] = useState<JournalEntry[]>([]), [problem, setProblem] = useState("");
   const [open, setOpen] = useState(false), [busy, setBusy] = useState("");

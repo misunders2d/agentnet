@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readPending, saveBatch, attachPreviews, acknowledge, recordFailure, onJournalChange, savedSendDrafts } from "./send-journal.mjs";
+import { readPending, saveBatch, amendWaiting, attachPreviews, acknowledge, recordFailure, onJournalChange, savedSendDrafts } from "./send-journal.mjs";
 const storage = () => { const data = new Map(); return { getItem:k=>data.get(k) ?? null,setItem:(k,v)=>data.set(k,v) }; };
 const entry = (id="a".repeat(32), pid="agent-one") => ({id,conversation:"chat",endpoint:"/api/dm/agent/ask",request:{id,pid,body:"same text",kind:"question",topic:"topic",files:["stage-exact"]},createdAt:"2026-10-10T12:00:00Z"});
 test("crash after gesture retains exact request and staged IDs without replay",()=>{const s=storage(),original=entry();saveBatch(s,"one",[original]);original.request.files[0]="changed";const recovered=readPending(s,"one");assert.equal(recovered[0].request.files[0],"stage-exact");assert.deepEqual(readPending(s,"two"),[]);recordFailure(s,"one",original.id,"Missing staged file");assert.equal(readPending(s,"one")[0].request.body,"same text");assert.equal(readPending(s,"one")[0].error,"Missing staged file");});
@@ -9,6 +9,26 @@ test("same ID cannot replace frozen audience/body/kind/reply or attachment inten
 test("storage failure is observable before caller clears draft or starts send",()=>{const s=storage();s.setItem=()=>{throw Error("quota")};let cleared=false,submitted=false;assert.throws(()=>{saveBatch(s,"one",[entry()]);cleared=true;submitted=true;});assert.equal(cleared,false);assert.equal(submitted,false);});
 test("corrupt and action-authority entries fail closed",()=>{const s=storage();assert.throws(()=>saveBatch(s,"one",[{...entry(),endpoint:"/api/act",request:{do:"approve",send_id:"a".repeat(32)}}]));s.setItem("agentnet.android.send-journal.v1.one","broken");assert.throws(()=>readPending(s,"one"));});
 test("change notices reach this package's listeners only, and a failing listener cannot undo a write",()=>{const s=storage();let seen=0;const off=onJournalChange(()=>{seen++;});const bad=onJournalChange(()=>{throw Error("listener");});saveBatch(s,"one",[entry()]);assert.equal(seen,1);assert.equal(readPending(s,"one").length,1,"written despite a failing listener");acknowledge(s,"one","a".repeat(32));assert.equal(seen,2);off();bad();saveBatch(s,"one",[entry()]);assert.equal(seen,2,"unsubscribed");});
+
+test("amend only a matching unsubmitted message and drop its old preview", () => {
+ const s=storage(), id="5".repeat(32), msg={id,conversation:"chat",endpoint:"/api/dm/send",
+   request:{id,conv:"chat",body:"first",files:["stage"],reply_to:"reply",preview_file:"old-link"}};
+ const ask=entry(), edit={action:"edit",text:"second"};
+ saveBatch(s,"one",[msg,ask]);
+ assert.throws(()=>amendWaiting(s,"one",ask,edit),/changed/);
+ assert.throws(()=>amendWaiting(s,"two",msg,edit),/changed/);
+ const old=structuredClone(msg);
+ assert.deepEqual(amendWaiting(s,"one",msg,edit),["old-link"]);
+ assert.deepEqual(msg.request,{id,conv:"chat",body:"second",files:["stage"],reply_to:"reply"});
+ assert.deepEqual(readPending(s,"one"),[msg,ask]);
+ assert.throws(()=>amendWaiting(s,"one",old,{action:"delete"}),/changed/);
+ assert.deepEqual(amendWaiting(s,"one",msg,{action:"delete"}),["stage"]);
+ assert.deepEqual(readPending(s,"one"),[ask]);
+ saveBatch(s,"one",[msg]);
+ recordFailure(s,"one",id,"response lost");
+ assert.throws(()=>amendWaiting(s,"one",msg,edit),/changed/);
+ assert.equal(readPending(s,"one")[1].error,"response lost");
+});
 
 test("bound follow-up journal preserves exact original and send identity after a crash",()=>{
  const s=storage(),a={...entry(),endpoint:"/api/request/followup",request:{id:"a".repeat(32),conv:"c".repeat(64),ref:{id:"b".repeat(32),fingerprint:"bbbbbbbb-bbbbbbbb-bbbbbbbb-bbbbbbbb"},body:"Use English",files:["saved-stage"]}};

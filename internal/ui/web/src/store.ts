@@ -1062,7 +1062,7 @@ export class Store {
     return value;
   }
 
-  private changeMessage(action: MessageChange["action"], control: T.ControlAction, calls: Api, edit?: EditSubmission): Promise<{ note: string; cancelled?: boolean }> {
+  private async changeMessage(action: MessageChange["action"], control: T.ControlAction, calls: Api, edit?: EditSubmission): Promise<{ note: string; cancelled?: boolean }> {
     if (!this.alive) return Promise.reject(Error("stale or disconnected workspace"));
     const key = messageChangeKey(control), prior = this.messageWork.get(key), sig = editChangeSignature(control, edit);
     const selected = this.state.open, view = control.conv || (selected?.kind === "thread" ? selected.id : "");

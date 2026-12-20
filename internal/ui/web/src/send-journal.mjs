@@ -41,6 +41,27 @@ export function saveBatch(storage, workspace, entries) {
   write(storage, workspace, pending);
   return added; // only these new records belong to an aborted preparation
 }
+
+// Only a live, unsubmitted ordinary chat send may change. Compare the whole
+// request before touching storage. Never rewrite a retry or change a target.
+export function amendWaiting(storage, workspace, entry, change) {
+  const pending = readPending(storage, workspace), saved = pending.find(e => e.id === entry.id);
+  if (!saved || saved.error !== undefined || saved.endpoint !== "/api/dm/send" ||
+      saved.endpoint !== entry.endpoint || saved.conversation !== entry.conversation ||
+      JSON.stringify(saved.request) !== JSON.stringify(entry.request))
+    throw Error("This saved message changed. Review it in Saved messages.");
+  const {preview_file, ...request} = saved.request;
+  const unused = preview_file ? [preview_file] : [];
+  if (change.action === "delete") {
+    write(storage, workspace, pending.filter(e => e !== saved));
+    return unused.concat(request.files || []);
+  }
+  if (change.action !== "edit" || typeof change.text !== "string") throw Error("Missing message edit.");
+  saved.request = {...request, body: change.text};
+  write(storage, workspace, pending);
+  entry.request = saved.request;
+  return unused;
+}
 // A link preview found after Send joins its batch's requests in one write,
 // before any of them is submitted, so each submit still matches its record.
 // Answers and device sends take no preview; a request that already failed or

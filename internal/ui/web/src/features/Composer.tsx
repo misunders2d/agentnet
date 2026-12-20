@@ -1,5 +1,5 @@
 import { Button } from "../ui/Button";
-import { saveBatch, attachPreviews, acknowledge, recordFailure, type JournalEntry } from "../send-journal.mjs";
+import { saveBatch, amendWaiting, attachPreviews, acknowledge, recordFailure, type JournalEntry } from "../send-journal.mjs";
 import { savedStorage, savedReadOnly, readOnlyTitle, readOnlyDetail } from "../saved-storage";
 import { sendID } from "../optimistic.mjs";
 import { pastePictures, pasteTable } from "../pictures.mjs";
@@ -825,7 +825,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     const previewWait = here && target.kind !== "answer" ? takePreview(body, captured.files || []) : undefined;
     const sent = captured.files || [];
     const plans: {entry: JournalEntry; to: Target; followup?: ComposerFollowup}[] = [];
-    const edited = new Set<string>(); // requests sent with words edited while their files staged
+    const edited = new Set<string>(); // never send a preview of superseded text
+    let amendmentError: Error | undefined; // only a single ordinary message can be edited
     androidPreparing.current.add(c);
     setBusy(b=>({...b,[c]:"Preparing send…"}));
     // The _local Sending… rows (with their pictures) show at once, before any
@@ -902,7 +903,19 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       const withdrawn = new Set<string>();
       plans.forEach((p, index) => {
         if (!store.sends.has(p.entry.id)) return;
-        const intent = store.sends.submit?.(p.entry.id);
+        const intent = p.entry.endpoint !== "/api/dm/send" ? store.sends.submit(p.entry.id) :
+          store.sends.waiting(p.entry.id, change => {
+            try {
+              const unused = amendWaiting(savedStorage(), workspace, p.entry, change);
+              edited.add(p.entry.id);
+              amendmentError = undefined;
+              if (unused.length) void store.api.discard(unused).catch(() => {});
+            } catch (e) {
+              // Never post the superseded words if the journal refused an edit.
+              amendmentError = Error("Send stopped. Could not update the saved message: " + errorText(e));
+              throw amendmentError;
+            }
+          });
         if (intent?.action === "delete") {
           withdrawn.add(p.entry.id);
           const unused = index === 0 ? [] : staged[index]; // the first request's stages go with its draft below
@@ -958,13 +971,24 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       setNotice({conv:c,text:"Send was not submitted. Your draft is kept: "+errorText(e),refresh:(e as Error).name==="ComposerRecovery"});
       setBusy(({[c]:_,...rest})=>rest);androidPreparing.current.delete(c);return;
     }
-    setBusy(b=>({...b,[c]:"Submitting…"}));setNotice(null);typing.stop();
+    // Once journaled, independent chat turns free the composer. Answers,
+    // steering and device turns still depend on the previous native result.
+    const early = plans.every(p => !p.followup && (p.entry.endpoint === "/api/dm/send" || p.entry.endpoint === "/api/dm/agent/ask"));
+    const turn = store.sends.ready(plans[0].entry.id); // one gate: a fan-out's targets still go together
+    if (early) {setBusy(({[c]:_,...rest})=>rest);androidPreparing.current.delete(c);}
+    else setBusy(b=>({...b,[c]:"Submitting…"}));
+    setNotice(null);typing.stop();
     const submit = async (entry: JournalEntry): Promise<void> => {
       let result: T.Sent & {note?:string};
       const since = store.changeSeq;
       try {
-        // Busy and the per-conversation preparation guard serialize this
-        // composer's gestures. The local Sending… preview is not native admission.
+        if (entry.endpoint === "/api/dm/send") {
+          if (amendmentError) throw amendmentError;
+          if (store.sends.submit(entry.id)?.action === "delete") {
+            store.sends.withdraw(entry.id);
+            return;
+          }
+        }
         result = await host.api<T.Sent & {note?:string}>(entry.endpoint,entry.request);
       } catch(e) {
         const why=errorText(e);
@@ -1008,17 +1032,22 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
           if (!made.includes(staged)) made.push(staged);
           stages[p.entry.id] = staged;
         }
-        if (carriers.length) attachPreviews(savedStorage(), workspace, stages);
-        for (const p of carriers) p.entry.request.preview_file = stages[p.entry.id];
+        // The message may have changed while its preview was staging.
+        const current = carriers.filter(p => !edited.has(p.entry.id));
+        for (const id of edited) delete stages[id];
+        if (current.length) attachPreviews(savedStorage(), workspace, stages);
+        for (const p of current) p.entry.request.preview_file = stages[p.entry.id];
         made.splice(0, made.length, ...made.filter(stage => !Object.values(stages).includes(stage)));
       } catch { /* sent as journaled */ }
       if (made.length) void store.api.discard(made).catch(() => {});
     }
+    await turn;
     await Promise.all(plans.map(p=>submit(p.entry)));
     // Each request retains its original stage IDs even after failure. A missing
     // stage is a visible retry refusal, never a newly staged replacement intent.
     for (const f of sent) f.staged=undefined;
-    forgetStaged(c,sent);releaseFiles(sent);androidPreparing.current.delete(c);setBusy(({[c]:_,...rest})=>rest);
+    forgetStaged(c,sent);releaseFiles(sent);
+    if (!early) {androidPreparing.current.delete(c);setBusy(({[c]:_,...rest})=>rest);}
   }
 
   function keepStaged(c: string, key: string, id: string) {

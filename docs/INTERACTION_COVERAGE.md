@@ -1,5 +1,30 @@
 # Next-release interaction coverage and responsiveness
 
+## Android follow-on messages, December 20, 2026
+
+Holding native admission blocked the next Send, Attach and formatting
+controls on Android. Comic and Office now use their existing local send
+ledger and ordering gate (Telegram Web A `f67a408`). An ordinary chat
+message or agent question frees the composer once its exact request and
+staged files are journaled. A later turn shows immediately but waits for
+earlier sends in that chat before posting. The targets of one group ask
+still post together. Answers, steering and device threads keep their
+existing dependency on the prior result.
+
+An edit before submission changes the matched ordinary request and drops
+its obsolete link preview. Delete removes the request before it can post.
+A failed amendment stops submission. A remounted recovery banner cannot
+retry an active send. After a lost answer, Retry still checks native
+storage and preserves the request ID.
+
+`TestAndroidSendPendingRendered` passed 31 simulated Android-host cases
+in Chromium at 390 and 1280 px, including a first send held for at least
+1.6 s, ordinary and group sends, a reply to a pending parent, edits,
+withdrawal, storage refusal, navigation, lost answers and a newer draft
+with another file. The second trusted Send displayed in 8–21 ms in
+focused 390 px reruns. Edit and delete used the Store methods. Native
+Android timing requires a separate run.
+
 ## Browser startup with both sent and received messages, December 20, 2026
 
 MEL-546 keeps the existing local-first opening and durable replay flow.
