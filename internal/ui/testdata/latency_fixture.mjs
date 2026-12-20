@@ -2012,8 +2012,13 @@ try {
    // Exercise the returned-result presentation with an explicitly simulated
    // host receipt. No program settings, harness or signed catalog is changed.
    simulatedSetup=true;
-   await tap('agents.simulated-result-open',control('Connect an agent'),()=>!!active('section[aria-label="Set up your agents"]'),'same local setup chooser reopened for invented result presentation');await until(()=>control('Review changes'),'simulated result chooser ready');
-   const nextReview=control('Review changes');nextReview.scrollIntoView({block:'nearest'});await frame();await measure('agents.simulated-review',()=>{nextReview.focus({preventScroll:true});nextReview.click();},brief(()=>onScreen(control('Reading changes…'))&&!control('Apply changes')),'Review changes shows Reading changes…; exact reviewed simulated step visible before separately scrolled Apply',reviewHeadingShown);
+   await tap('agents.simulated-result-open',control('Connect an agent'),()=>!!active('section[aria-label="Set up your agents"]'),'same local setup chooser reopened for invented result presentation');
+   // The new step focuses its heading. Scrolling first lets that focus
+   // undo the scroll and a scripted click can then hit an offscreen button.
+   await until(()=>shadow.activeElement?.matches('h3')&&shadow.activeElement.textContent==='Choose your agents'&&onScreen(shadow.activeElement)&&control('Review changes'),'simulated result chooser focused');
+   const nextReview=control('Review changes');nextReview.scrollIntoView({block:'nearest'});await frame();
+   assert(onScreen(nextReview),'simulated review control visible before input');
+   await measure('agents.simulated-review',()=>{nextReview.focus({preventScroll:true});nextReview.click();},brief(()=>onScreen(control('Reading changes…'))&&!control('Apply changes')),'Review changes shows Reading changes…; exact reviewed simulated step visible before separately scrolled Apply',reviewHeadingShown);
    const apply=control('Apply changes');await tap('agents.simulated-apply',apply,brief(()=>!!control('Applying…')),'native-setup request pending; result host is explicitly invented',()=>visibleText('Agent setup saved')&&!!control('Share again'));
    const savedHeading=[...root.querySelectorAll('h3')].find(h=>h.textContent==='Agent setup saved');assert(onScreen(savedHeading)&&shadow.activeElement===savedHeading,'saved result must focus its exact visible heading');reports.setupSavedScreen={heading:savedHeading.getBoundingClientRect().toJSON(),focused:true,receiptInvented:true};
    assert(setupPublishes===1&&catalog.agents.map(a=>a.record.id).join(',')===['1'.repeat(32),'5'.repeat(32)].join(','),'simulated setup must reuse exact original agent IDs');

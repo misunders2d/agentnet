@@ -256,7 +256,13 @@ async function runtimeTrial(page,cdp,{url,suite,width,height,touch}){const disco
    const execution=unsupported?'not_executed':report.ok&&!errors.length&&!report.pageErrors?.length&&measured?(report.paintDiagnostic?'diagnostic':'executed_pass'):'failed';qualificationCounts[execution]++;
    console.log(JSON.stringify({engine:name,engineVersion:browser.version(),runnerOS:process.platform,...report,driverPageErrors:errors,execution,...(mediaProbe?{independentMediaProbe:mediaProbe}:{}),...(unsupported?{unsupportedTestPort:unsupported}:{})}));
    if(execution==='failed')failures.push(name+'/'+suite+'/'+width+(teamsPart?'/'+teamsPart:'')+': '+(report.error||[...(report.pageErrors||[]),...errors].join(';')));
-   }catch(e){qualificationCounts.failed++;failures.push(name+'/'+suite+'/'+width+(teamsPart?'/'+teamsPart:'')+': '+e.message);console.log(JSON.stringify({engine:name,suite,viewport:{width,height},ok:false,execution:'failed',driverError:String(e),progress:await page.evaluate(()=>window.latencyProgress).catch(()=>null)}));}finally{await context.close();}
+   }catch(e){
+    qualificationCounts.failed++;
+    failures.push(name+'/'+suite+'/'+width+(teamsPart?'/'+teamsPart:'')+': '+e.message);
+    // Startup can fail before the first timed action sets latencyProgress.
+    const progress=await page.evaluate(()=>window.latencyProgress??{readyState:document.readyState,mounted:!!document.querySelector('#fixture')?.shadowRoot?.firstElementChild}).catch(()=>null);
+    console.log(JSON.stringify({engine:name,suite,teamsPart,viewport:{width,height},ok:false,execution:'failed',driverError:String(e),driverPageErrors:errors,progress}));
+   }finally{await context.close();}
    }
   }}}finally{await browser.close();}
  }
