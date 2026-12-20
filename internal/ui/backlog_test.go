@@ -204,6 +204,9 @@ func backlogCatchUpMode(t *testing.T, n int, files, legacy bool) {
 	}
 	if !measure {
 		checkBacklogReconnect(t, ctx, w, alice, conv, files)
+		if files {
+			checkBacklogLostACK(t, ctx, w, alice, conv)
+		}
 	}
 }
 
@@ -410,4 +413,90 @@ func checkBacklogReconnect(t *testing.T, ctx context.Context, w *engineNode, ali
 		t.Errorf("reconnect added %d inbox rows, want 1", got)
 	}
 	t.Logf("reconnect delta acknowledged and kept in %v", time.Since(start).Round(time.Millisecond))
+}
+
+// Lose the old turn's ACK before it reaches the relay. Hold ACKs on the
+// next stream until the Hub has actually replayed that turn and sent the
+// fresh one. Otherwise a receipt flush on connect can win the race.
+func checkBacklogLostACK(t *testing.T, ctx context.Context, w *engineNode, alice *client.Agent, conv string) {
+	t.Helper()
+	count := func(store string) int {
+		return int(w.ok(map[string]any{"op": "count", "store": store})["n"].(float64))
+	}
+	const oldBody, freshBody = "stored before lost ACK", "fresh after lost ACK"
+	before, kept := count("inbox"), count("files")
+	w.ok(map[string]any{"op": "stats", "reset": true})
+	w.ok(map[string]any{"op": "dropAcks", "on": true})
+	old, err := alice.SendConv(ctx, conv, client.ConvOutgoing{
+		Body: oldBody, Files: []client.OutgoingFile{{Path: goFile(t, "lost-ack.txt", []byte("keep once"))}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.until("old turn stored with its file and an attempted ACK", func() bool {
+		st := w.ok(map[string]any{"op": "stats"})
+		return st["ackIDs"].(float64) >= 1 && count("receipts") == 1 &&
+			count("inbox") == before+1 && count("files") == kept+1
+	})
+	w.ok(map[string]any{"op": "stopStream"})
+	rows, err := alice.ConversationMessages(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.LID == old.LID && row.Delivery == "delivered" {
+			t.Fatal("old ACK reached the relay before reconnect")
+		}
+	}
+	initial := w.ok(map[string]any{"op": "stats", "reset": true})
+	if got := initial["req"].(map[string]any)["GET /v1/blobs/:id/data"]; got != float64(1) {
+		t.Fatalf("initial file retrievals = %v, want 1", got)
+	}
+	w.ok(map[string]any{"op": "holdAcks", "on": true})
+	w.ok(map[string]any{"op": "dropAcks", "on": false})
+	fresh, err := alice.SendConv(ctx, conv, client.ConvOutgoing{Body: freshBody})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	w.ok(map[string]any{"op": "start"})
+	w.until("both turns pushed and the fresh turn admitted with ACKs held", func() bool {
+		st := w.ok(map[string]any{"op": "stats"})
+		return st["pushed"].(float64) >= 2 && count("inbox") == before+2 && count("receipts") == 2
+	})
+	stored := time.Since(start)
+	w.ok(map[string]any{"op": "holdAcks", "on": false})
+	w.until("both turns delivered and both receipts cleared", func() bool {
+		rows, err := alice.ConversationMessages(conv)
+		if err != nil {
+			return false
+		}
+		delivered := 0
+		for _, row := range rows {
+			if (row.LID == old.LID || row.LID == fresh.LID) && row.Delivery == "delivered" {
+				delivered++
+			}
+		}
+		return delivered == 2 && count("receipts") == 0
+	})
+	view := w.api("/api/dm?id="+conv, nil)
+	visible := map[string]int{}
+	for _, message := range view["messages"].([]any) {
+		body, _ := message.(map[string]any)["body"].(string)
+		visible[body]++
+	}
+	if visible[oldBody] != 1 || visible[freshBody] != 1 || count("inbox") != before+2 || count("files") != kept+1 {
+		t.Fatalf("lost ACK reconnect: visible old=%d fresh=%d, inbox delta=%d, file delta=%d", visible[oldBody], visible[freshBody], count("inbox")-before, count("files")-kept)
+	}
+	st := w.ok(map[string]any{"op": "stats"})
+	for key, want := range map[string]float64{"pushed": 2, "admitInner": 1, "inboxWrites": 1, "ackIDs": 2} {
+		if st[key] != want {
+			t.Errorf("lost ACK reconnect %s = %v, want %v", key, st[key], want)
+		}
+	}
+	if got := st["req"].(map[string]any)["GET /v1/blobs/:id/data"]; got != nil {
+		t.Errorf("reconnect fetched the old file %v times, want 0", got)
+	}
+	t.Logf("lost ACK reconnect: stored in %v, completed in %v, dropped ACK IDs=%v, replay stats=%v",
+		stored.Round(time.Millisecond), time.Since(start).Round(time.Millisecond), initial["ackIDs"], st)
 }

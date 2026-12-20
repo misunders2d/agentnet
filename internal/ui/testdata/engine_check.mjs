@@ -81,6 +81,7 @@ const stats = { req: {}, reads: 0, rows: 0, scans: {}, writes: 0, changed: 0, re
 const scanned = (s, v) => { stats.reads++; stats.rows += v.length; stats.scans[s] = (stats.scans[s] || 0) + v.length; return v; };
 let latency = 0, writeDelay = 0;
 let conflictSend = "", sendConflicts = 0;
+let dropAcks = false;
 let ackGate = null; // holdAcks: receipts wait here until released
 let legacyAcks = false;
 // page stands in for an open skin: on a change it reads the overview and
@@ -181,7 +182,7 @@ async function fetchImpl(url, opts = {}) {
     stats.ackIDs += ids;
     stats.maxAckIDs = Math.max(stats.maxAckIDs, ids);
     stats.acksAtOnce = Math.max(stats.acksAtOnce, ++stats.acking);
-    try { if (ackGate) await ackGate.held; if (latency) await sleep(latency); return await fetchNet(url, opts); } finally { stats.acking--; }
+    try { if (dropAcks) throw Error("Synthetic ACK lost before reaching relay"); if (ackGate) await ackGate.held; if (latency) await sleep(latency); return await fetchNet(url, opts); } finally { stats.acking--; }
   }
   if (latency) await sleep(latency);
   if (legacyAcks && shape === "GET /v1/version") {
@@ -572,6 +573,9 @@ async function handle(req) {
     return {};
   }
   case "receiptReads": return { count: receiptReads };
+  case "dropAcks":
+    dropAcks = req.on;
+    return {};
   case "holdAcks": // receipts wait until released (on: false)
     if (req.on && !ackGate) { let open; ackGate = { held: new Promise((r) => { open = r; }) }; ackGate.open = open; }
     if (!req.on && ackGate) { ackGate.open(); ackGate = null; }
