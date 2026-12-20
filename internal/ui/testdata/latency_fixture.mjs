@@ -678,12 +678,12 @@ try {
   const activation=e=>{
    if(e.isTrusted&&e.composedPath().includes(el)&&t.input_at!==null&&el.form===form)t.activation_at=performance.now();
   };
-  // The driver moves the pointer before pressing. A hover that just warmed
-  // a picker must never count as the click that made the selection.
-  const hoverClick=/[\/,]onClick(?=[,#])/.test(control_id)&&/[\/,]on(?:MouseMove|PointerEnter)(?=[,#])/.test(control_id);
+  // The driver may hover a picker or focus Earlier messages before pressing.
+  // Only the subsequent click can count as activation.
+  const preludesClick=/[\/,]onClick(?=[,#])/.test(control_id)&&/[\/,]on(?:MouseMove|PointerEnter|Focus)(?=[,#])/.test(control_id);
   const grid=control_id==='agentnet:internal/ui/web/src/features/Emoji.tsx#EmojiCell/button/#1';
   const pictureClick=/^agentnet:internal\/ui\/static\/pictures\.mjs#openPictureEditor\/(more|reset|cancel)\/onClick#1$/.test(control_id);
-  const exactClick=!field&&!submit&&(context||hoverClick||grid||pictureClick);
+  const exactClick=!field&&!submit&&(context||preludesClick||grid||pictureClick);
   const activationType=context?'contextmenu':'click',handlerName=context?'onContextMenu':'onClick';
   let pressed;
   const captureClick=e=>{
@@ -2020,9 +2020,10 @@ try {
    // The new step focuses its heading. Scrolling first lets that focus
    // undo the scroll and a scripted click can then hit an offscreen button.
    await until(()=>shadow.activeElement?.matches('h3')&&shadow.activeElement.textContent==='Choose your agents'&&onScreen(shadow.activeElement)&&control('Review changes'),'simulated result chooser focused');
-   const nextReview=control('Review changes');nextReview.scrollIntoView({block:'nearest'});await frame();
-   assert(onScreen(nextReview),'simulated review control visible before input');
-   await measure('agents.simulated-review',()=>{nextReview.focus({preventScroll:true});nextReview.click();},brief(()=>onScreen(control('Reading changes…'))&&!control('Apply changes')),'Review changes shows Reading changes…; exact reviewed simulated step visible before separately scrolled Apply',reviewHeadingShown);
+   await frame();
+   const nextReview=control('Review changes');nextReview.focus();nextReview.scrollIntoView({block:'center',behavior:'instant'});await frame();
+   assert(shadow.activeElement===nextReview&&onScreen(nextReview)&&!nextReview.disabled,'simulated review control focused and visible before input');
+   await measure('agents.simulated-review',()=>nextReview.click(),brief(()=>onScreen(control('Reading changes…'))&&!control('Apply changes')),'Review changes shows Reading changes…; exact reviewed simulated step visible before separately scrolled Apply',reviewHeadingShown);
    const apply=control('Apply changes');await tap('agents.simulated-apply',apply,brief(()=>!!control('Applying…')),'native-setup request pending; result host is explicitly invented',()=>visibleText('Agent setup saved')&&!!control('Share again'));
    const savedHeading=[...root.querySelectorAll('h3')].find(h=>h.textContent==='Agent setup saved');assert(onScreen(savedHeading)&&shadow.activeElement===savedHeading,'saved result must focus its exact visible heading');reports.setupSavedScreen={heading:savedHeading.getBoundingClientRect().toJSON(),focused:true,receiptInvented:true};
    assert(setupPublishes===1&&catalog.agents.map(a=>a.record.id).join(',')===['1'.repeat(32),'5'.repeat(32)].join(','),'simulated setup must reuse exact original agent IDs');

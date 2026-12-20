@@ -40,7 +40,7 @@ const clickOK=x=>{
  const context=x.activation_type==='contextmenu';
  if(!context&&x.activation_handler?.endsWith('#onContextMenu'))return false;
  if(context&&(!/[\/,]onContextMenu(?=[,#])/.test(x.control_id)||x.input_event!=='pointerdown'))return false;
- if(!picture&&!context&&!grid&&(!/[\/,]onClick(?=[,#])/.test(x.control_id)||!/[\/,]on(?:MouseMove|PointerEnter)(?=[,#])/.test(x.control_id)))return true;
+ if(!picture&&!context&&!grid&&(!/[\/,]onClick(?=[,#])/.test(x.control_id)||!/[\/,]on(?:MouseMove|PointerEnter|Focus)(?=[,#])/.test(x.control_id)))return true;
  const handler=grid?'agentnet:internal/ui/web/src/features/Emoji.tsx#keys/Picker.Root/onEmojiSelect,onKeyDown#1#onEmojiSelect':x.control_id+(context?'#onContextMenu':'#onClick');
  return x.activation_handler===handler&&[x.activation_at,x.ack_at].every(Number.isFinite)&&x.input_at<=x.activation_at&&x.activation_at<=x.handler_at&&x.handler_at<=x.ack_at;
 };
