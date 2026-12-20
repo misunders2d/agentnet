@@ -1,7 +1,8 @@
 // MEL-915 in Chromium on Comic and Office: the chat filter pills (All, People, Agents,
-// Groups) all fit inside their row, with nothing clipped, at the desktop list's
-// own widths (first, narrowest, widest) and on phones; each keeps its target
-// size and filters the list when pressed.
+// Groups, and on phones Outbox, which is a Chats filter since 2026-12-20) all fit
+// inside their row, with nothing clipped, at the desktop list's own widths (first,
+// narrowest, widest) and on phones; a row too narrow for one line wraps to a second.
+// Each keeps its target size and filters the list when pressed.
 // Classic scrollbars are kept on (Playwright hides them): they take 15px of the
 // list column on a real Linux or Windows desktop.
 //   node filter_pills_rendered.cjs DAEMON_URL_WITH_TOKEN [SKIN]
@@ -48,10 +49,13 @@ const wanted = ['All', 'People', 'Agents', 'Groups'];
       const n = (x) => x.toFixed(1);
       console.log(tag + ': row ' + n(m.box.left) + '..' + n(m.box.right) + ' scroll/client ' + m.scroll + '/' + m.client + ' scrollbar ' + m.bar + ' lines ' + lines + ' | '
         + m.pills.map((p) => p.label + ' ' + n(p.pill.left) + '..' + n(p.pill.right) + ' (' + n(p.target.width) + 'x' + n(p.target.height) + ')').join(', '));
-      ok(JSON.stringify(m.pills.map((p) => p.label)) === JSON.stringify(wanted), 'pills are ' + m.pills.map((p) => p.label));
+      const expect = width >= 1024 ? wanted : [...wanted, 'Outbox']; // desktops keep Outbox as a list tab
+      ok(JSON.stringify(m.pills.map((p) => p.label)) === JSON.stringify(expect), 'pills are ' + m.pills.map((p) => p.label));
       ok(m.scroll <= m.client, 'the row overflows (' + m.scroll + ' > ' + m.client + ')');
       ok(m.box.right <= width, 'the row leaves the screen');
-      ok(lines === 1, lines + ' lines, expected one');
+      // One line when the pills fit; a second line only when they cannot.
+      const need = m.pills.reduce((w, p) => w + p.target.width, 0) + 4 * (m.pills.length - 1);
+      ok(lines === 1 || lines === 2 && need > m.inner.right - m.inner.left, lines + ' lines for ' + n(need) + 'px of pills in ' + n(m.inner.right - m.inner.left) + 'px');
       const least = touch ? 44 : 32;
       for (const p of m.pills) {
         ok(p.pill.left >= m.inner.left - 0.5 && p.pill.right <= m.inner.right + 0.5, p.label + ' is clipped: ' + n(p.pill.left) + '..' + n(p.pill.right) + ' outside ' + n(m.inner.left) + '..' + n(m.inner.right));

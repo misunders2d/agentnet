@@ -59,7 +59,7 @@ export function ProfileSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingE
       {own ? (
         <Card className="p-4">
           <p className="font-semibold">{approver ? `Waiting for approval on ${niceDevice(approver)}.` : own}</p>
-          {approver && <Hint className="mt-2">On that device, open AgentNet → You → Your devices and approve this device. Keep AgentNet open and up to date there.</Hint>}
+          {approver && <Hint className="mt-2">On that device, open AgentNet → Settings → Your devices and approve this device. Keep AgentNet open and up to date there.</Hint>}
           {o.link?.state === "pending" && o.link.expires && <Hint className="mt-2">Approval window ends at {timeOf(o.link.expires)}.</Hint>}
           {o.link?.state === "pending" && <Hint className="mt-2">Lost your other devices? Ask your workspace admin to reset your access.</Hint>}
           {o.link?.detail && <Hint className="mt-1">{o.link.detail}</Hint>}
@@ -196,7 +196,7 @@ function CreatePerson() {
           <Button type="submit" variant="act" size="lg" disabled={!name.trim() || offline || serviceSaving}>Set up my person</Button>
         </form>}
       </Card>
-      <Hint className="px-1">Already use AgentNet on another device? Add this one from there instead (You → Your devices → Add a device), so you’re one person everywhere.</Hint>
+      <Hint className="px-1">Already use AgentNet on another device? Add this one from there instead (Settings → Your devices → Add a device), so you’re one person everywhere.</Hint>
     </div>
   );
 }

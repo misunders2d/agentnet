@@ -65,7 +65,9 @@ const fs = require('node:fs');
       };
       const back=async()=>assert.equal(await page.evaluate(()=>window.agentnetNativeBack()),true);
       await page.getByRole('list',{name:'Chats',exact:true}).getByRole('button').filter({hasText:'Vitalii'}).first().waitFor();
-      assert.equal(await page.getByRole('group',{name:'Show',exact:true}).count(),0,'a single-kind chat list avoids redundant filters');
+      // A single-kind chat list still offers All and the Outbox filter (Outbox lives in Chats).
+      {const show=page.getByRole('group',{name:'Show',exact:true});await show.waitFor();
+       assert.deepEqual(await show.getByRole('button').evaluateAll(bs=>bs.map(b=>[b.textContent.trim(),b.getAttribute('aria-pressed')])),[['All','true'],['Outbox','false']],'single-kind list shows exactly All (selected) and Outbox');}
       await snap('chats'); await fits('chats');
       // Open the wrapper's real Vitalii DM through its actual phone chat row.
       await page.getByRole('list',{name:'Chats',exact:true}).getByRole('button').filter({hasText:'Vitalii'}).first().click();
@@ -262,7 +264,7 @@ const fs = require('node:fs');
       await nav.getByRole('button',{name:'Settings',exact:true}).click();
       await page.getByRole('button',{name:/Waiting for your other device/}).click();
       await page.getByText('Waiting for approval on Linux laptop.',{exact:true}).waitFor();
-      await page.getByText(/You → Your devices and approve this device/).waitFor();
+      await page.getByText(/Settings → Your devices and approve this device/).waitFor();assert.equal(await page.getByText(/You → Your devices/).count(),0,'no guidance names the removed You tab');
       await page.getByText(/Approval window ends at/).waitFor();
       await fits('link source and transport failure');
       await snap('link-source');

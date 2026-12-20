@@ -248,12 +248,13 @@ export function ChatList() {
             </div>
           )}
           {wide && shownFilters.length > 0 && mode !== "grouped" && chatsShown && !outbox && (
-            <div role="group" aria-label="Show" className="flex gap-1 px-3 pt-2.5">
+            // A narrow desktop column wraps the filters instead of clipping them.
+            <div role="group" aria-label="Show" className="flex flex-wrap gap-x-1 px-3 pt-2.5 @max-[20rem]:gap-x-0.5 @max-[20rem]:px-1">
               {shownFilters.map((f) => (
                 <button key={f.id} type="button" aria-pressed={active === f.id} onClick={() => setFilter(f.id)} className="group min-w-11 shrink-0 py-1.5">
-                  <span className={"flex h-8 min-w-11 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 text-[14px] font-bold stroke transition-colors duration-200 ease-out-soft "
+                  <span className={"flex h-8 min-w-11 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 text-[14px] font-bold stroke transition-colors duration-200 ease-out-soft @max-[20rem]:px-0.5 "
                     + (active === f.id ? "bg-ink text-canvas" : "bg-surface text-ink group-hover:bg-sunken")}>
-                    {f.id === "agent" && <IconRobot size={16} stroke={2.2} aria-hidden="true" />}{f.label}
+                    {f.id === "agent" && <IconRobot size={16} stroke={2.2} aria-hidden="true" className="@max-[20rem]:hidden" />}{f.label}
                   </span>
                 </button>
               ))}
