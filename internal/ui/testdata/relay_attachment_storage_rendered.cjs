@@ -106,7 +106,7 @@ async function stateTour(page, panel, set, width, theme) {
   assert.equal(await headline().getAttribute('data-tone'), 'plain');
   const facts = panel.locator('[data-part="relay-storage-facts"]');
   assert.match(await facts.innerText(), /synthetic-admin@example\.invalid/);
-  assert.match(await facts.innerText(), /1 KiB of 4 KiB used/);
+  assert.match(await facts.innerText(), /1 KB of 4 KB used/);
   assert.match(await facts.innerText(), /All attachments are stored safely/);
   assert.equal(await reconnect.isDisabled(), false, 'Reconnect stays available while healthy');
   assert.equal(await panel.getByRole('button', { name: 'Disconnect Drive…', exact: true }).isDisabled(), false, 'safe Disconnect is offered');
@@ -347,7 +347,7 @@ async function burstAndFailures(browser, origin) {
           assert.equal(await panel.getByRole('button').count(), 1, 'member has refresh only');
           assert.equal(await panel.getByRole('link').count(), 0, 'member never receives a setup or consent link');
           assert.equal(await panel.getByRole('progressbar').count(), 0);
-          assert.doesNotMatch(await panel.innerText(), /PRIVATE_|\b(?:0|123|45|78) (?:files|B)|KiB|Local relay copies|In Google Drive|Not yet in Drive|Last move/);
+          assert.doesNotMatch(await panel.innerText(), /PRIVATE_|\b(?:0|123|45|78) (?:files|B)|KB|Local relay copies|In Google Drive|Not yet in Drive|Last move/);
           assert.equal(await panel.getByRole('button', { name: 'Refresh storage status', exact: true }).isDisabled(), false);
         }
         await panel.getByRole('button', { name: 'Refresh storage status', exact: true }).focus();

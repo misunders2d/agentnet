@@ -36,7 +36,7 @@ assert.equal(member.notice, undefined);
 assert.deepEqual([member.local, member.remote, member.pending], Array.from({ length: 3 }, () => ({ files: 0, bytes: 0 })));
 assert.equal(member.remote_only_files, 0);
 assert.deepEqual(member.migration, { running: false, files: 0, bytes: 0, total_files: 0, total_bytes: 0 });
-assert.equal(storageBytes(1024), '1 KiB'); assert.equal(storageBytes(0), '0 B');
+assert.equal(storageBytes(1024), '1 KB'); assert.equal(storageBytes(0), '0 B');
 // MEL-892/893: optional fields from newer relays, plain headlines, member lines.
 const full = readRelayStorage({ ...base(), state: 'offline', storage_full: true, consent_pending: false, drive_space: { used: 1024, limit: 4096 }, migration: { running: false, files: 2, bytes: 2, total_files: 1, total_bytes: 1, finished_at: 1700000000000 } });
 assert.equal(full.storage_full, true); assert.equal(full.consent_pending, false); assert.deepEqual(full.drive_space, { used: 1024, limit: 4096 }); assert.equal(full.migration.finished_at, 1700000000000);

@@ -59,8 +59,8 @@ const server=http.createServer((req,res)=>{
    assert.deepEqual(await page.evaluate(()=>fixture.actions),[{do:'unapprove',id:'alex/phone'}]);
    await page.evaluate(()=>{fixture.actions=[];});
    const on=()=>page.getByRole('button',{name:'Turn on tasks without asking for My devices',exact:true});
-   await on().waitFor();assert(await page.getByText(/Permissions on your Laptop/).count(),'receiving host named');
-   assert(await page.getByText(/All your verified devices, including phones/).count(),'verified scope');
+   await on().waitFor();assert(await page.getByText(/These permissions are for your Laptop/).count(),'receiving host named');
+   assert(await page.getByText(/Your own devices include phones and devices you link later/).count(),'verified scope');
    // An own device's native task consent is shown on that device's line (e2bebdb2), not as a separate permission.
    assert.equal(await inventory.getByText('Tasks: allowed by device trust',{exact:true}).count(),1,'native consent shown while off');
    await on().click();await page.getByRole('button',{name:'Allow future tasks',exact:true}).click();

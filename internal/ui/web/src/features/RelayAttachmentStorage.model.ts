@@ -107,7 +107,7 @@ export function canUseStorageAction(status: RelayStorageStatus, action: RelaySto
 
 export const storageFiles = (n: number) => n.toLocaleString() + (n === 1 ? " file" : " files");
 export function storageBytes(n: number): string {
-  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"]; // everyday words (design review 2026-12-20); still 1024-based, as file managers show
   let index = 0;
   while (n >= 1024 && index < units.length - 1) { n /= 1024; index++; }
   return n.toLocaleString(undefined, { maximumFractionDigits: index ? 1 : 0 }) + " " + units[index];

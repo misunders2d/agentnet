@@ -11,7 +11,7 @@ import {
 import type { Api, T } from "../api";
 import { useApp } from "../context";
 import { useStore } from "../store";
-import { deviceKind, deviceOwner, directChatKey, niceDevice, personName, removedDevice, threadRow, reminderOf, timeOf, type DeviceKind } from "../model";
+import { deviceKind, deviceOwner, directChatKey, personName, removedDevice, threadRow, reminderOf, timeOf, type DeviceKind } from "../model";
 import { AgentAvatar, GroupAvatar, PersonAvatar } from "../ui/Avatar";
 import { Button, IconButton } from "../ui/Button";
 import { Tag } from "../ui/Tag";
@@ -108,10 +108,11 @@ function HelperTag({ h }: { h: Helper }) {
 export function presence(addresses: string[], o: T.Overview | null): { online: boolean | null; text: string } {
   const d = o?.directory;
   if (!d || d.status !== "listed") return { online: null, text: "" };
-  if (!d.current) return { online: null, text: "Connection not known now" };
+  // Not current: this device is offline, and the connection banner says so; no second, vaguer line here.
+  if (!d.current) return { online: null, text: "" };
   const seen = addresses.map((a) => ({ a, p: (d.members || []).find((m) => m.address === a)?.presence })).filter((x) => x.p);
   const on = seen.find((x) => x.p === "connected");
-  if (on) return { online: true, text: "Online · " + niceDevice(on.a) };
+  if (on) return { online: true, text: "Online" }; // a person is online; which device is a detail (design review 2026-12-20)
   if (seen.some((x) => x.p === "reconnecting")) return { online: false, text: "Reconnecting" };
   return seen.length ? { online: false, text: "Offline" } : { online: null, text: "" };
 }
