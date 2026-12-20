@@ -33,6 +33,18 @@ took 78 ms at 1440 px and 77 ms at 390 px. Both runs checked message
 order, reading position and the bottom pin after a resize. These are
 synthetic scroll measurements on Linux.
 
+At 1440 px the 10× macOS WebKit run reached the last action but missed
+the 20 s report deadline. With the same 4,000 messages on Linux WebKit,
+the layout forced by reading the scroll offset after inserting rows
+took 3.62 s cumulatively. Ordinary messages and send groups now have
+the log's explicit content width and keep their natural height. The
+same instrumented reads took 3.04 s. In separate uninstrumented runs,
+the repeated Earlier messages sequence took 6.33 s before and 5.95 s
+after. These are single-run comparisons. The test retains all 50
+presses and checks width and sizing alongside exact order, anchor and
+bottom-pin checks. At 10× both widths passed all 61 actions on Linux
+in Chromium, Firefox and WebKit. No timing limit changed.
+
 Closing that chat through the host's return-to-Chats action stalled
 WebKit for another 1,213 ms at 1440 px and 1,370 ms at 390 px. WebKit
 now skips layout of the hidden outgoing pane. Phone cards with over

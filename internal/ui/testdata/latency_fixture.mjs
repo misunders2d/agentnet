@@ -1395,6 +1395,12 @@ try {
  assert(timeline()===retained,'earlier messages replaced the active timeline');
  const all=represented();
  assert(all.length===view.messages.length&&new Set(all).size===view.messages.length&&all.every((id,i)=>id===view.messages[i].id),'history gap, duplicate or reordering');reports.olderReveals=reveals;
+ // Ordinary messages and batches keep the same available width and natural
+ // height even after 50 prepends. A shrinking flex item forces another sizing pass.
+ const logStyle=getComputedStyle(retained),lineWidth=retained.clientWidth-parseFloat(logStyle.paddingLeft)-parseFloat(logStyle.paddingRight);
+ for(const row of [retained.querySelector(':scope > [data-part="message"]'),grouped]){
+  assert(row?.parentElement===retained&&Math.abs(row.offsetWidth-lineWidth)<2&&getComputedStyle(row).flexShrink==='0','retained history row no longer fills the log at its natural height');
+ }
  // A normal scroll must not measure every already revealed row.
  scroller.scrollTop=Math.max(100,scroller.scrollHeight-scroller.clientHeight-200);await frame();await frame();
  const rectMethod=Element.prototype.getBoundingClientRect;let scrollGeometryReads=0;

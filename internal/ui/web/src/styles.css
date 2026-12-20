@@ -60,6 +60,12 @@
   /* Repeated gradient texture stalls WebKit's first narrow chat paint.
      Keep the existing surface colour; decoration must not delay navigation. */
   .dots { background-image: none; }
+  /* Messages fill the log and keep their natural height. Explicit sizing
+     avoids remeasuring old flex items on each WebKit history prepend. */
+  [data-part=timeline] > :is([data-part=message], [data-send-group]) {
+    width: 100%;
+    flex: none;
+  }
   .press { transition: transform 120ms var(--ease-out-soft), box-shadow 120ms var(--ease-out-soft); }
   .press:active { transform: translate(2px, 2px); box-shadow: none; }
   .pop-in { animation: pop-in 320ms var(--ease-pop) both; }
