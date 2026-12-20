@@ -65,8 +65,12 @@ function contentType(filePath) {
       if (msg.type() === "error") consoleErrors.push(msg.text());
     });
 
-    await page.goto(origin + "/", { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => typeof window.runEditAttachmentsIDBCheck === "function", undefined, { timeout: 10000 });
+    // The page loads one deferred module. A failed import never installs
+    // the entry point. Report the actual resource instead of polling for it.
+    page.on("requestfailed", r => pageErrors.push(r.url() + " " + r.failure()?.errorText));
+    page.on("response", r => { if (!r.ok()) pageErrors.push(r.url() + " " + r.status()); });
+    await page.goto(origin + "/", { waitUntil: "domcontentloaded", timeout: 10000 });
+    assert.deepEqual([...pageErrors, ...consoleErrors], [], "fixture failed to load: " + [...pageErrors, ...consoleErrors].join("\n"));
     const summary = await page.evaluate(() => window.runEditAttachmentsIDBCheck());
 
     assert.deepEqual(pageErrors, [], "unexpected page errors: " + pageErrors.join("\n"));
