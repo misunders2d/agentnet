@@ -125,8 +125,13 @@ For a focused native reconnect measurement, set `test_packages` to
 `./internal/client` and `test_run` to
 `^TestReconnectBacklogKeepsLiveMessagesForeground$` in the Go workflow.
 This exact selection prints every repeat's measurements. The default
-is 600 rows. For 10× history select `reconnect_rows=6000`. Both use
-the same workload, durability and 1,100 ms live-delivery bound.
+is 600 rows. For 10× history select `reconnect_rows=6000`. Both report
+every run's count above the 1,100 ms live-delivery target. Only on
+Windows with exactly 6,000 rows the owner temporarily accepts live
+delivery up to 1,700 ms during catch-up (December 21, 2026). All other
+runs keep the 1,100 ms limit. The local feedback limit remains under
+1,100 ms on every platform. Workload, FULL durability and deadlines
+are unchanged.
 
 ## Work done once per run
 

@@ -1,5 +1,21 @@
 # Next-release interaction coverage and responsiveness
 
+## MEL-942 Windows delivery during catch-up, December 21, 2026
+
+Two integrated 6,000-message runs on the Windows system disk
+([50688522121](https://github.com/misunders2d/agentnet/actions/runs/50688522121))
+peaked at 1,734 and 1,720 ms. The 95th percentiles were 504 and
+582 ms. Grouping inserts helped in earlier runs but did not prevent
+these stalls. Moving SQLite temporary tables to memory in a separate
+trial also missed, peaking at 2,089 ms. That setting is unchanged.
+
+The owner temporarily accepted up to 1,700 ms for live delivery
+during this Windows 10× workload if both approaches fell short.
+Both integrated results above still fail. The test reports the count
+above 1,100 ms and compares unrounded durations with the applicable
+limit. All other live delivery limits, local UI feedback checks,
+deadlines and durability settings stay in place.
+
 ## Invitations and workspace controls, December 21, 2026
 
 A refused Leave operation previously showed its alert only in the inert
