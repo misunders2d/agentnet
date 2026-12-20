@@ -1022,10 +1022,24 @@ func TestRelayAttachmentDriveAlertPushesOptedInAdmins(t *testing.T) {
 	}
 	push := &fakePush{status: http.StatusCreated}
 	h.notifier.send = push.send
+	// Revoke the stored login through the synthetic provider. The production
+	// transition records both the incident and the state that keeps an empty
+	// worker pass from clearing it.
+	c, err := h.store.relayDriveConnection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Token.Expiry = time.Now().Add(-time.Hour)
+	if err := h.store.saveRelayDriveConnection(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	p.revokedRefresh = true
+	p.mu.Unlock()
+	if _, err := h.attachmentAccess(t.Context()); !errors.Is(err, gdrive.ErrConsent) {
+		t.Fatalf("revoked login: %v", err)
+	}
 	d := h.attachmentDrive
-	d.mu.Lock()
-	h.setDriveAlert("reconnect")
-	d.mu.Unlock()
 	now := time.Now().Add(2 * notifyGrace)
 	for _, m := range []member{a, b} {
 		if err := h.notifier.dispatch(t.Context(), m.addr, now); err != nil {
@@ -1035,12 +1049,12 @@ func TestRelayAttachmentDriveAlertPushesOptedInAdmins(t *testing.T) {
 	if calls := push.calls(); len(calls) != 1 || calls[0].payload.Notice != "relay_storage" || calls[0].topic != "" {
 		t.Fatalf("admin push (no Topic, so nothing replaces it offline): %+v", calls)
 	}
-	// A restart loads the saved incident: the same outage is not pushed again.
-	d.mu.Lock()
+	// Simulate reloading the persisted incident and verify deduplication.
 	var saved string
 	if err := h.store.db.QueryRow(`SELECT alert FROM relay_attachment_drive WHERE id=1`).Scan(&saved); err != nil || !strings.HasPrefix(saved, "reconnect:") {
 		t.Fatalf("saved alert %q %v", saved, err)
 	}
+	d.mu.Lock()
 	d.alert.Store(saved)
 	h.setDriveAlert("reconnect")
 	d.mu.Unlock()
