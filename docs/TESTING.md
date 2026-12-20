@@ -134,9 +134,10 @@ the same workload, durability and 1,100 ms live-delivery bound.
   `chatmenu,messageactions,requestdetails` in `interaction_suites` and
   `android_suites`. For editing scheduled messages and managing topics,
   use `scheduleedit,topicdetails`. For request cards and continuing a
-  topic elsewhere use `requestcards,transferdetails`. The desktop workflow
-  runs the separate held-write checks as well. Android uses the same
-  synthetic inputs in its WebView.
+  topic elsewhere use `requestcards,transferdetails`. For invitations and
+  workspace management use `invitechoices,workspacechoices`. The desktop
+  workflow runs the separate held-write checks as well. Android uses the
+  same synthetic inputs in its WebView.
 - For retained history, set `AGENTNET_LATENCY_HISTORY_SCALE=10` with
   `AGENTNET_LATENCY_SUITES=history,unread` in the normal
   `TestUIResponsivenessRendered` invocation. This exercises 4,000 messages

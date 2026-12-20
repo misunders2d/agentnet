@@ -1,5 +1,29 @@
 # Next-release interaction coverage and responsiveness
 
+## Invitations and workspace controls, December 21, 2026
+
+A refused Leave operation previously showed its alert only in the inert
+application behind the confirmation. The open sheet now shows the
+refusal with the exact workspace and a usable retry. The secondary
+button changes from Stay to Close during the request. Closing the sheet
+does not cancel the request. A late response cannot close a different
+workspace's dialog. Like the existing Rename and Join forms, this uses
+the pending change and reconciliation pattern from Telegram Web A
+`f67a408`. Only the host can confirm removal.
+
+The Comic Chromium test at 1440, 390, 360 and 320 px qualified 296
+workspace inputs with ordinary and held writes at normal history.
+The largest local response was 17.9 ms. It checks selection, rename,
+join, disconnect and reconnect against synthetic memberships, including
+refusal, retained state and retry. The refusal check failed before the
+change. No live membership was altered.
+
+At the same widths `invitechoices` qualified 464 inputs with ordinary
+and held writes across the normal and 10× fixture runs. The longest
+local response was 24.6 ms. Both use a controlled 24-message context
+to check the specific shared rows. The test checks the summary, dates,
+history failures and the final invitation audience separately.
+
 ## MEL-942 history copies during reconnect, December 21, 2026
 
 The TDLib newest-first walk (`get_history_impl`, Desktop `5ff61571`)

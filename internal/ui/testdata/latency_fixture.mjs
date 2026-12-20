@@ -19,7 +19,7 @@ try {
  const query=new URL(location.href).searchParams,token=query.get('token'),trustedFile=query.get('trustedFile')||'',trustedID=query.get('trustedID')||'',trustedBackend=query.get('runtimeWide')==='1'?'':query.get('trustedBackend')||'';
  const trustedCheckpoint=async(name,path)=>{if(query.get('runtimeWide')==='1')path=`${suite}/${p1||'baseline'}/${path}`;if(query.get('runtimeWide')==='1')(window.__runtimeStates||=[]).push(path);if(query.get('trusted')!=='1')return false;if(query.get('runtimeWide')==='1'&&query.get('runtimeState')!==path)return false;reports.trusted_checkpoint=name;reports.trusted_state_path=path;window.__agentnetTrustedCheckpoint={name,file:trustedFile,control_id:trustedID,state_path:path};await new Promise(resolve=>{window.__agentnetTrustedResume=resolve;});reports.trusted_interactions=window.__anTrustedInteractions||[];return true;};
  const paintDiagnostic=query.get('paintDiagnostic')||'';assert(['','baseline','motion','flat','no-background','no-shadow','no-radius','no-filter','no-scrim'].includes(paintDiagnostic),'Invalid paint diagnostic');if(paintDiagnostic)reports.paintDiagnostic=paintDiagnostic;
- const suite=window.__agentnetLatencySuite||query.get('suite')||'history',teamsPart=query.get('teamsPart')||'';assert(!teamsPart||suite==='teams'&&['list','group'].includes(teamsPart),'Invalid Teams page partition');reports.suite=suite;if(teamsPart)reports.teamsPart=teamsPart;reports.portableVector=p1;const extraSuites=['chatmenu','topics','groups','compose','media','video','review','outbox','scheduleedit','agents','teams','profile','storage','workspaces','permissions','requestdetails','topicdetails','requestcards','transferdetails'];const extended=extraSuites.includes(suite);assert(['history','navigation','settings','unread','actions','messageactions',...extraSuites].includes(suite),'Unknown timing workload');
+ const suite=window.__agentnetLatencySuite||query.get('suite')||'history',teamsPart=query.get('teamsPart')||'';assert(!teamsPart||suite==='teams'&&['list','group'].includes(teamsPart),'Invalid Teams page partition');reports.suite=suite;if(teamsPart)reports.teamsPart=teamsPart;reports.portableVector=p1;const extraSuites=['chatmenu','topics','groups','compose','media','video','review','outbox','scheduleedit','agents','teams','profile','storage','workspaces','permissions','requestdetails','topicdetails','requestcards','transferdetails','invitechoices','workspacechoices'];const extended=extraSuites.includes(suite);assert(['history','navigation','settings','unread','actions','messageactions',...extraSuites].includes(suite),'Unknown timing workload');
  if(token)await fetch('/?t='+encodeURIComponent(token));
  const read=async path=>{const r=await fetch(path);if(!r.ok)throw Error('Fixture read HTTP '+r.status);return r.json();};
  const seed=window.__agentnetLatencyInput||await read('/latency-input.json');
@@ -78,6 +78,7 @@ try {
  const fileHash=async f=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await Blob.prototype.arrayBuffer.call(f)))).map(b=>b.toString(16).padStart(2,'0')).join('');
  const cardRequests={};
  let refuseCardResolve=true;
+ let inviteAttempts=0,inviteRefReads=0;
  if(extended){
   view.messages=view.messages.slice(-4*historyScale);delete view.messages.at(-1).quote;
   overview.person.state='self';overview.role='person';overview.groups=true;overview.persons=true;overview.topic_list=true;
@@ -89,6 +90,15 @@ try {
    view.kind=overview.dms[0].kind='group';view.title=overview.dms[0].title='Vitalii topics';
    view.topics=['active','done','archived'].map((state,i)=>({id:String(i+1).repeat(32),conv:view.id,title:'Fixture '+state,renamed:true,state,last:'Topic '+state,last_at:now,count:1,unread:0}));
    for(const [i,t] of view.topics.entries())view.messages.push({...view.messages[0],id:(20+i).toString(16).padStart(32,'0'),lid:(20+i).toString(16).padStart(32,'0'),topic:t.id,body:'Content '+t.title});
+  }
+  if(suite==='invitechoices'){
+   view.kind=overview.dms[0].kind='group';
+   view.title=overview.dms[0].title='Vitalii invitation choices';
+   view.messages=Array.from({length:24},(_,i)=>{
+    const id=(200+i).toString(16).padStart(32,'0');
+    return {...view.messages[0],id,lid:id,topic:'',body:'Invitation context '+i,group_ref:{lid:id,author:me.fingerprint,hash:'8'.repeat(64)}};
+   });
+   view.messages[0].attachments=[{name:'fixture.txt',size:12,sha256:'1'.repeat(64)}];
   }
   if(suite==='topicdetails'){
    // Topic chip, menu and merge-sheet controls the topics suite leaves untouched. Invented records only.
@@ -225,7 +235,7 @@ try {
  const contributionPath='/api/history/contribution/';
  const contributionRequests=[];
  if(suite==='messageactions'){overview.groups=true;overview.dms.push(destination);}
- let adminRefusals=0,topicRefusals=0;let held,release,typing=false,seq=100,reactionFailure=false,unreadHold=null,unreadFailure=false;let organizationRefusal=false;let chatDeleteHold=null,chatDeleteFailure=false,chatDeleteRefusals=0,chatDeleteWaiting=0;
+ let adminRefusals=0,topicRefusals=0,wcRefusals={};let held,release,typing=false,seq=100,reactionFailure=false,unreadHold=null,unreadFailure=false;let organizationRefusal=false;let chatDeleteHold=null,chatDeleteFailure=false,chatDeleteRefusals=0,chatDeleteWaiting=0;
  let typingPreferences={send:false,show:true};
  const counts={overview:0,dm:0,typing:0,catalogs:0},listeners=new Set();
  const emit=hint=>{seq++;for(const fn of listeners)fn({type:'change',seq,...(hint?{hint}:{})});};
@@ -272,6 +282,25 @@ try {
     if(p==='/api/file/open-image'){await pause(50);assert(body.id&&body.index===1&&body.dir,'exact original native image request');throw Error('Synthetic native image open refused; no external app launched');}
     
     if(p==='/api/agents'){if(body){await pause(25);if(body.action==='publish'&&simulatedSetup){setupPublishes++;return{saved:true,published:setupPublishes>1,note:'Invented setup publication receipt; no signed catalog published'};}const a=catalog.agents.find(a=>a.record.id===body.id);if(body.action==='disable')a.enabled=false;else if(body.action==='update'){a.enabled=true;a.responder={...a.responder,harness:body.harness,dir:body.dir};}else if(body.action==='create')catalog.agents.push({record:{v:1,id:'5'.repeat(32),host:overview.me.address,host_key:overview.me.fingerprint,label:body.label,harness:body.harness,ts:2},enabled:true,responder:{...responder,harness:body.harness,dir:body.dir}});emit();return{saved:true,published:true,agent:a,note:'Fixture catalog saved'};}const remote=u.searchParams.get('host');if(suite==='media'&&overview.agent_devices.includes(remote))return{host:remote,local:false,agents:[{record:{v:1,id:'7'.repeat(32),host:remote,host_key:me.devices.find(d=>d.address===remote).fingerprint,label:'Fixture own remote',harness:'codex',ts:1},enabled:true}],harnesses:[]};return remote&&remote!==overview.me.address?{host:remote,local:false,agents:suite==='groups'&&overview.agent_devices.includes(remote)?[{record:{v:1,id:((overview.agent_devices.indexOf(remote)+100).toString(16).padStart(32,'0')),host:remote,host_key:'7'.repeat(64),label:'Fixture remote '+overview.agent_devices.indexOf(remote),harness:'codex',ts:1},enabled:true}]:[],harnesses:[]}:clone(catalog);}
+    if(suite==='invitechoices'&&p==='/api/dm'&&u.searchParams.get('group_refs')==='1'){
+     assert(u.searchParams.get('id')===view.id,'history lookup must target the reviewed group');
+     await pause(90);
+     if(++inviteRefReads===1)throw Error('Synthetic history reference lookup refused');
+     return clone(view);
+    }
+    if(suite==='invitechoices'&&p==='/api/groups/invitations')return clone(overview.group_invitations||[]);
+    if(suite==='invitechoices'&&p==='/api/groups/invite'){
+     const attempt=++inviteAttempts;
+     const expected=attempt<=2
+      ? {conv:view.id,person:peers[0].person,history:{refs:[view.messages[0].group_ref]}}
+      : {conv:view.id,person:peers[1].person,history:{}};
+     assert(attempt<=3&&JSON.stringify(body)===JSON.stringify(expected),'invitation must carry the exact reviewed person and group history references');
+     await pause(90);
+     if(attempt!==2)throw Error('Synthetic invitation refusal');
+     const invitation={id:'e'.repeat(32),conv:view.id,direction:'out',status:'pending',title:view.title,inviter:me.person,target:body.person,history:body.history.refs};
+     overview.group_invitations=[invitation];
+     emit();return clone(invitation);
+    }
     if(p==='/api/dm/guest/check')return{ready:true,needs_update:[],offline:[],text:''};
     if(p==='/api/responder'){if(body){await pause(25);const selected=body.agent_id&&catalog.agents.find(a=>a.record.id===body.agent_id);responder=selected?{...selected.responder,agent_id:selected.record.id,manual:false}:{...responder,...body};for(const a of catalog.agents)a.default=a.record.id===responder.agent_id;emit();}return clone(responder);}
     if(p==='/api/approvals')return clone(grants);
@@ -408,6 +437,21 @@ try {
    disconnect:id=>owned('workspace.disconnect',{id},async()=>{await pause(25);const w=memberships.find(w=>w.id===id);assert(id!==host.workspace.id,'cannot disconnect active fixture in this vector');memberships.splice(memberships.indexOf(w),1);disconnected.push({...w,state:'disconnected'});changed();}),
    disconnected:async()=>disconnected,join:body=>owned('workspace.join',body,async()=>{await pause(25);throw Error('Synthetic join refused; real server invitation verification required');}),reconnect:id=>owned('workspace.reconnect',{id},async()=>{await pause(25);throw Error('Synthetic reconnect unavailable; saved identity retained');})};
  }
+ if(suite==='workspacechoices'){
+  // Synthetic memberships only: no real workspace, account, relay or invitation is touched.
+  // Each write waits the held-write delay (normal pass: 25 ms) and can be refused once.
+  const memberships=[{...host.workspace,endpoint:location.origin,address:overview.me.address},{id:'wc-other',name:'Fixture other',hub_name:'Fixture other hub',state:'enrolled',endpoint:'https://other.fixture.invalid',address:'fixture/wc-other'},{id:'wc-leave',name:'Fixture leaving',state:'enrolled',endpoint:'https://leave.fixture.invalid',address:'fixture/wc-leave'}],gone=[{id:'wc-closed',name:'Fixture closed',state:'disconnected',endpoint:'https://closed.fixture.invalid',address:'fixture/wc-closed'}],bags={};
+  let selected=host.workspace.id;Object.assign(wcRefusals,{list:1,select:0,rename:0,disconnect:0,join:0,reconnect:0});reports.hostCalls=[];reports.workspaceSelects=[];
+  const refused=(kind,text)=>{if(wcRefusals[kind]){wcRefusals[kind]--;throw Object.assign(Error(text),kind==='join'?{retryID:'wc-join-retry'}:{});}};
+  const owned=async(name,body,run)=>{const c={name,request:clone(body),start:performance.now()};reports.hostCalls.push(c);try{await pause(writeDelay||25);const v=run();c.ok=true;return v;}catch(e){c.ok=false;c.error=e.message;throw e;}finally{c.result=performance.now();}};
+  host.workspaces={list:()=>memberships,active:()=>selected,has:id=>memberships.some(w=>w.id===id),onChange:()=>()=>{},state:id=>bags[id]||(bags[id]={}),
+   select:id=>{reports.workspaceSelects.push(id);refused('select','Synthetic switch refused; still on this workspace');assert(memberships.some(w=>w.id===id),'unknown fixture membership');selected=id;},
+   rename:(id,name)=>owned('workspace.rename',{id,name},()=>{refused('rename','Synthetic rename refused; label unchanged');const w=memberships.find(w=>w.id===id);assert(w,'exact renamed membership');w.name=name;return w;}),
+   disconnect:id=>owned('workspace.disconnect',{id},()=>{refused('disconnect','Synthetic leave refused; still a member');const i=memberships.findIndex(w=>w.id===id);assert(i>0&&id!==selected,'exact non-active membership left');const [w]=memberships.splice(i,1);gone.push({...w,state:'disconnected'});}),
+   disconnected:async()=>{await pause(25);refused('list','Synthetic left-workspace list unavailable');return clone(gone);},
+   join:body=>owned('workspace.join',body,()=>{refused('join','Synthetic invitation refused.');assert(/^agentnet-invite-v1:fixture-token(-2)?$/.test(body.invite)&&body.agent==='fixture-laptop'&&!body.name,'exact synthetic join body');const w={id:body.id||'wc-joined',name:'',hub_name:'Fixture joined',state:'enrolled',endpoint:'https://joined.fixture.invalid',address:'fixture/wc-joined'};assert(!memberships.some(m=>m.id===w.id),'join made a second membership');memberships.push(w);return{workspace:w};}),
+   reconnect:id=>owned('workspace.reconnect',{id},()=>{refused('reconnect','Synthetic relay unreachable; saved identity retained');const i=gone.findIndex(w=>w.id===id);assert(i>=0,'exact left membership');const [w]=gone.splice(i,1);memberships.push({...w,state:'enrolled'});})};
+ }
  const clipboardDescriptor=Object.getOwnPropertyDescriptor(navigator,'clipboard');reports.copyAttempts=[];Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{reports.copyAttempts.push({text,nativeEffect:false});throw Error('Synthetic clipboard refusal');}}});
  const originalAPI=host.api;
  // Each unread mark answers as the scenario it was sent in: the slow-server wait below must not let a later step's hold or refusal decide it.
@@ -511,6 +555,7 @@ try {
   'agentnet:internal/ui/web/src/features/Composer.schedule.tsx#renderRow/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Message.tsx#needsHumanDetail/summary/#2':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Message.actions.tsx#Toolbar/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
+  'agentnet:internal/ui/web/src/features/WorkspaceSwitcher.tsx#refresh/Popover.Trigger/#1':{primitive:'Popover.Trigger',kind:'open',haspopup:'dialog',role:'dialog'},
   'agentnet:internal/ui/web/src/features/Message.actions.tsx#Toolbar/button/#1':{primitive:'Popover.Trigger',kind:'open',haspopup:'dialog',role:'dialog'},
   'agentnet:internal/ui/web/src/ui/Sheet.tsx#Sheet/Dialog.Close/#1':{primitive:'Dialog.Close',kind:'close'},
   'agentnet:internal/ui/web/src/features/Message.actions.tsx#Confirm/Button/#1':{primitive:'Dialog.Close',kind:'close'},
@@ -2290,6 +2335,68 @@ try {
    reports.taggedReply={parent:original,answer,pid,attempt:0,binding:'Reply ancestry, no manual tag',authority:'invented host shape assertion; signed claim/native execution requires provider journey'};
 
   }
+  if(suite==='invitechoices'){
+   await chat();
+   const title='Bring someone in',dialog=()=>sheet(title);
+   const act=name=>dialog()&&control(name,dialog());
+   const find=selector=>dialog()?.querySelector(selector);
+   const card=pattern=>[...dialog().querySelectorAll('label')].find(l=>pattern.test(l.textContent));
+   const pick=(id,input,extra=()=>true)=>tap('invitechoices.'+id,input,()=>!!input?.checked&&extra(),'exact choice visibly selected');
+   const choice=(id,pattern,extra)=>pick(id,card(pattern)?.querySelector('input'),extra);
+   const open=id=>tap('invitechoices.'+id,control('Bring in')||control(title),()=>!!dialog(),'invitation dialog visible');
+   const summary=()=>find('[data-invite-summary]')?.textContent||'';
+   const submit=(i=0)=>act(new RegExp('Invite '+peers[i].label+' as a member$'));
+   const progress=()=>find('section[aria-label="Pending invitations"]');
+   const status=(heading,row,i=0)=>onScreen(progress()?.querySelector('h3'))&&progress().querySelector('h3')?.textContent===heading&&progress().querySelector('li')?.textContent===peers[i].label+' · '+row;
+   await open('open');
+   await until(()=>!!find('input[name="invite-scope"]'),'group invitation scope choices');
+   if(!card(/^Whole chat/)?.querySelector('input')?.checked)await choice('whole-chat',/^Whole chat/);
+   await choice('member',/^Add as a permanent member/);
+   const person=(i=0)=>find('input[value="p:'+peers[i].person+'"]');
+   await until(person,'exact directory person available');
+   await pick('person',person(),()=>!!submit());
+   const refError=()=>find('[role="alert"]')?.textContent.includes('Synthetic history reference lookup refused');
+   await until(()=>refError()&&submit()?.disabled,'reference refusal blocks the exact invitation');
+   await tap('invitechoices.retry-history',act('Try again'),brief(()=>!refError()&&dialog()?.textContent.includes('Checking which messages can be shared…')&&submit()?.disabled),'history lookup visibly pending',()=>!!act('More messages')&&submit()?.disabled===false);
+   assert(inviteRefReads===2,'one exact history lookup retry');
+   await tap('invitechoices.more-messages',act('More messages'),()=>summary().startsWith('Shares 15 earlier messages'),'exactly fifteen earlier messages in summary');
+   const preview=()=>find('section[aria-label$=" will see"]');
+   await tap('invitechoices.preview-more',act('+11 more'),()=>preview()?.querySelectorAll('li').length===15&&!act('+11 more'),'all fifteen reviewed lines revealed');
+   await choice('since',/^Share messages since$/);
+   const calendar=()=>find('input[aria-label="Calendar date"]');
+   await tap('invitechoices.calendar',act('Calendar'),()=>shown(calendar()),'calendar date control visible');
+   await choice('recent',/^Recent messages$/,()=>summary().startsWith('Shares 15 earlier messages'));
+   await choice('selected',/^Selected messages$/);
+   const earlier=()=>[...dialog().querySelectorAll('li label')].find(l=>[...l.querySelectorAll('span')].some(e=>e.textContent==='Invitation context 0'));
+   await tap('invitechoices.earlier',act('Show 4 earlier'),()=>!!earlier()&&!act('Show 4 earlier'),'oldest exact context can be selected');
+   await pick('pick-context',earlier()?.control,()=>preview()?.querySelector('li')?.textContent.includes('Invitation context 0')&&submit()?.disabled);
+   await tap('invitechoices.clear-context',act('Clear'),()=>!earlier()?.querySelector('input').checked&&summary()==='Shares no earlier messages.','selection and summary cleared');
+   await pick('repick-context',earlier()?.control,()=>submit()?.disabled);
+   await choice('share-file',/^Also share the 1 file on these messages$/,()=>submit()?.disabled===false);
+   assert(inviteAttempts===0,'review controls must not submit');
+   await tap('invitechoices.submit-refused',submit(),brief(()=>status('Sending invitations','Sending…')),'exact person shown as sending before refusal',
+    ()=>status('Invitations need review','Needs review')&&progress().querySelector('[role="alert"]')?.textContent.includes('Synthetic invitation refusal'));
+   assert(inviteAttempts===1&&!overview.group_invitations?.length,'refusal creates no confirmed invitation');
+   await tap('invitechoices.close-progress',act('Close invitation progress'),()=>!dialog(),'close the retained invitation progress');await retire();
+   await open('reopen-progress');
+   await until(()=>status('Invitations need review','Needs review'),'exact refusal retained after reopening');
+   await tap('invitechoices.retry',act('Retry this invitation'),brief(()=>status('Sending invitations','Sending…')),'exact person shown sending before confirmation',
+    ()=>status('Invitations submitted','Submitted')&&overview.group_invitations?.[0]?.target===peers[0].person);
+   assert(inviteAttempts===2,'exact reviewed target submitted once after refusal');
+   await tap('invitechoices.choose-another',act('Choose someone else'),()=>!progress()&&!!find('input[type="search"]'),'confirmed progress returns to the picker');
+   await until(()=>!!act('Done')&&person(1),'confirmed picker has Done and another candidate');
+   await choice('next-whole-chat',/^Whole chat/);
+   await choice('next-member',/^Add as a permanent member/);
+   await pick('second-person',person(1),()=>!!submit(1));
+   await until(()=>!!act('More messages')&&submit(1)?.disabled===false,'next person’s reviewed history is ready');
+   await choice('no-history',/^Selected messages$/,()=>summary()==='Shares no earlier messages.'&&submit(1)?.disabled===false);
+   await tap('invitechoices.submit-second-refused',submit(1),brief(()=>status('Sending invitations','Sending…',1)),'second person visibly sending',
+    ()=>status('Invitations need review','Needs review',1)&&progress().querySelector('[role="alert"]')?.textContent.includes('Synthetic invitation refusal'));
+   await tap('invitechoices.stop-remaining',act('Stop remaining invitations'),()=>!progress()&&!!act('Done'),'refused invitation removed from progress');
+   assert(inviteAttempts===3&&overview.group_invitations.length===1&&overview.group_invitations[0].target===peers[0].person,'stopping preserves only the confirmed first person');
+   await until(()=>!!act('Done'),'confirmed picker has Done');
+   await tap('invitechoices.done',act('Done'),()=>!dialog(),'confirmed invitation picker closes');await retire();
+  }
   if(suite==='scheduleedit'){
    await chat();
    await fill('scheduleedit.draft',text(),'Unsent schedule fixture draft');
@@ -3137,6 +3244,78 @@ try {
    await tap('storage.member-quota-refresh',control('Read again'),()=>onScreen(control('Reading…')),'member storage refresh feedback',()=>onScreen(control('Read again'))&&!control('Reading…')&&!control('Review limit…'));
    assert(!control('Review limit…'),'member quota controls exposed');
 
+  }
+  if(suite==='workspacechoices'){
+   // WorkspaceSwitcher: the rail coin (desktop) or the chat-list pill (phone), over synthetic memberships only.
+   // Input feedback and confirmed state are separate predicates; refusals keep the exact membership unchanged.
+   const ws=host.workspaces,here=host.workspace.id,calls=name=>reports.hostCalls.filter(c=>c.name===name),running=name=>{const c=calls(name).at(-1);return !!c&&c.result===undefined;};
+   const trigger=name=>control('Workspace: '+name+'. Switch or join another'),menu=()=>sheet('Workspaces');
+   const row=name=>{const m=menu();return m&&[...m.querySelectorAll('li')].find(li=>li.querySelector('.font-bold')?.textContent===name);},pick=name=>row(name)?.querySelector('button');
+   const alertOf=text=>[...scope().querySelectorAll('[role="alert"]')].find(el=>onScreen(el)&&el.textContent.includes(text));
+   // Toasts are pointer-transparent; their own Dismiss control is the hit-test target that proves nothing covers them.
+   const uncovered=el=>{if(!el)return false;const r=el.getBoundingClientRect(),hit=shadow.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!hit&&(hit===el||el.contains(hit));};
+   const closing=d=>()=>!!d&&(d.hasAttribute('data-ending-style')||!d.isConnected);
+   const openMenu=async(id,name='Fixture',complete)=>{await retire();await tap(id,trigger(name),()=>!!menu()&&pick(name)?.getAttribute('aria-current')==='true','workspace menu visible with '+name+' marked current',complete);};
+   await openMenu('workspacechoices.open','Fixture',()=>!!alertOf('Couldn’t list the workspaces you left: Synthetic left-workspace list unavailable')&&!row('Fixture closed')&&pick('Fixture other')?.disabled===false);
+   let d=menu();await tap('workspacechoices.pick-current',pick('Fixture'),closing(d),'menu leaves at input; current pick selects nothing',()=>!d.isConnected&&!reports.workspaceSelects.length&&ws.active()===here&&!!trigger('Fixture'));
+   await openMenu('workspacechoices.reopen-listed','Fixture',()=>!!row('Fixture closed')&&!alertOf('Couldn’t list the workspaces you left'));
+   wcRefusals.select=1;d=menu();
+   await tap('workspacechoices.switch-refused',pick('Fixture other'),closing(d),'menu leaves at input',()=>!d.isConnected&&!!alertOf('Synthetic switch refused; still on this workspace')&&ws.active()===here&&!!trigger('Fixture')&&reports.workspaceSelects.join()==='wc-other');
+   await openMenu('workspacechoices.reopen-switch');d=menu();
+   await tap('workspacechoices.switch',pick('Fixture other'),()=>closing(d)()&&!!trigger('Fixture other'),'menu leaves and coin names the exact chosen workspace at input',()=>!d.isConnected&&ws.active()==='wc-other'&&reports.workspaceSelects.join()==='wc-other,wc-other'&&!!trigger('Fixture other'));
+   await openMenu('workspacechoices.reopen-other','Fixture other',()=>pick('Fixture')?.getAttribute('aria-current')===null&&row('Fixture other')?.textContent.includes('You’re here'));d=menu();
+   await tap('workspacechoices.switch-back',pick('Fixture'),()=>closing(d)()&&!!trigger('Fixture'),'coin names the original workspace at input',()=>!d.isConnected&&ws.active()===here&&reports.workspaceSelects.join()==='wc-other,wc-other,'+here);
+   await openMenu('workspacechoices.rename-menu');
+   await tap('workspacechoices.rename-open',control('Rename Fixture other…'),()=>!!sheet('Rename Fixture other'),'rename sheet for the exact membership',()=>!!sheet('Rename Fixture other')&&!menu());
+   const rs=()=>sheet('Rename Fixture other')||sheet('Rename Fixture alias'),renamed=()=>ws.list().find(w=>w.id==='wc-other').name;
+   await fill('workspacechoices.rename-text',rs().querySelector('input'),'Fixture alias');
+   const savingName=brief(()=>control('Saving…',rs())?.disabled===true&&running('workspace.rename'));
+   wcRefusals.rename=1;await tap('workspacechoices.rename-refused',control('Save',rs()),savingName,'exact rename pending at input',
+    ()=>{const c=calls('workspace.rename');return c.length===1&&c[0].ok===false&&c[0].request.id==='wc-other'&&c[0].request.name==='Fixture alias'&&!!alertOf('Synthetic rename refused; label unchanged')&&control('Save',rs())?.disabled===false&&renamed()==='Fixture other';});
+   await tap('workspacechoices.rename-save',control('Save',rs()),brief(()=>control('Saving…',rs())?.disabled===true&&running('workspace.rename')),'rename retry pending at input',
+    ()=>!rs()&&calls('workspace.rename').at(-1).ok===true&&renamed()==='Fixture alias'&&visibleText('Renamed to Fixture alias on this device.'));
+   await openMenu('workspacechoices.own-name-menu');
+   await tap('workspacechoices.own-name-open',control('Rename Fixture alias…'),()=>!!sheet('Rename Fixture alias'),'rename sheet for the renamed membership');
+   const os=sheet('Rename Fixture alias');
+   await tap('workspacechoices.own-name',control('Use the workspace’s own name',os),brief(()=>control('Saving…',os)?.disabled===true&&running('workspace.rename')),'clearing the label pending at input',
+    ()=>!sheet('Rename Fixture alias')&&calls('workspace.rename').at(-1).request.name===''&&renamed()===''&&visibleText('Using the workspace’s own name, Fixture other hub.'));
+   const ls=()=>sheet('Leave Fixture leaving?'),leaveButton=()=>ls()&&control('Leave Fixture leaving',ls());
+   await openMenu('workspacechoices.leave-menu');
+   await tap('workspacechoices.leave-review',control('Leave Fixture leaving…'),()=>!!ls(),'leave review names the exact membership',()=>!!ls()&&visibleText('This device stops getting messages from Fixture leaving.')&&visibleText('To come back, reconnect it from the workspace menu'));
+   d=ls();await tap('workspacechoices.leave-stay',control('Stay',d),closing(d),'review leaves at input',()=>!d.isConnected&&!calls('workspace.disconnect').length&&ws.has('wc-leave'));
+   await openMenu('workspacechoices.leave-menu-again');
+   await tap('workspacechoices.leave-review-again',control('Leave Fixture leaving…'),()=>!!ls(),'leave review again for the exact membership');
+   const leaving=brief(()=>!!ls()&&control('Leaving…',ls())?.disabled===true&&running('workspace.disconnect'));
+   await tap('workspacechoices.leave',leaveButton(),leaving,'exact leave pending at input',
+    ()=>!ls()&&!ws.has('wc-leave')&&visibleText('You left Fixture leaving.')&&calls('workspace.disconnect').map(c=>c.request.id+':'+c.ok).join()==='wc-leave:true'&&ws.active()===here);
+   const rb=name=>menu()&&control('Reconnect '+name,menu());
+   await openMenu('workspacechoices.reconnect-menu','Fixture',()=>!!rb('Fixture closed')&&!!rb('Fixture leaving')&&!control('Leave Fixture leaving…'));
+   const reconnecting=brief(()=>rb('Fixture closed')?.textContent.includes('Reconnecting…')&&rb('Fixture closed').disabled&&rb('Fixture leaving')?.disabled&&!rb('Fixture leaving').textContent.includes('Reconnecting…')&&running('workspace.reconnect'));
+   wcRefusals.reconnect=1;await tap('workspacechoices.reconnect-refused',rb('Fixture closed'),reconnecting,'only the exact row reconnecting at input',
+    ()=>{const a=alertOf('Couldn’t reconnect: Synthetic relay unreachable; saved identity retained');return !!a&&a.closest('li')?.textContent.includes('Fixture closed')&&rb('Fixture closed')?.disabled===false&&!ws.has('wc-closed')&&calls('workspace.reconnect').map(c=>c.request.id+':'+c.ok).join()==='wc-closed:false';});
+   d=menu();await tap('workspacechoices.reconnect',rb('Fixture closed'),reconnecting,'reconnect retry pending at input',
+    ()=>!d.isConnected&&ws.has('wc-closed')&&ws.active()===here&&!reports.workspaceSelects.includes('wc-closed')&&visibleText('Reconnected Fixture closed. Its chats and keys are back.')&&calls('workspace.reconnect').map(c=>c.request.id+':'+c.ok).join()==='wc-closed:false,wc-closed:true');
+   await openMenu('workspacechoices.join-menu');
+   await tap('workspacechoices.join-open',control('Join a workspace…'),()=>!!sheet('Join a workspace'),'invitation form visible',()=>!!sheet('Join a workspace')&&!menu());
+   const js=()=>sheet('Join a workspace'),joining=brief(()=>!!js()&&control('Joining…',js())?.disabled===true&&running('workspace.join'));
+   await fill('workspacechoices.join-invite',js().querySelector('textarea'),'https://joined.fixture.invalid/#agentnet-invite-v1:fixture-token');
+   await fill('workspacechoices.join-device',js().querySelector('input[placeholder="laptop"]'),'fixture-laptop');
+   wcRefusals.join=1;await tap('workspacechoices.join-refused',control('Join',js()),joining,'exact join pending at input',
+    ()=>{const c=calls('workspace.join'),a=alertOf('Synthetic invitation refused.');return c.length===1&&c[0].ok===false&&c[0].request.invite==='agentnet-invite-v1:fixture-token'&&c[0].request.agent==='fixture-laptop'&&!('id' in c[0].request)&&!!a&&a.textContent.includes('it continues this same join')&&control('Join',js())?.disabled===false&&ws.list().length===3;});
+   await fill('workspacechoices.join-invite-new',js().querySelector('textarea'),'agentnet-invite-v1:fixture-token-2');
+   await tap('workspacechoices.join',control('Join',js()),joining,'join retry pending at input',
+    ()=>{const c=calls('workspace.join');return c.length===2&&c[1].ok===true&&c[1].request.id==='wc-join-retry'&&c[1].request.invite==='agentnet-invite-v1:fixture-token-2'&&!!sheet('You joined Fixture joined')&&ws.list().filter(w=>w.id==='wc-join-retry').length===1&&ws.active()===here;});
+   d=sheet('You joined Fixture joined');await tap('workspacechoices.join-stay',control('Stay here',d),closing(d),'joined sheet leaves at input; nothing selected',()=>!d.isConnected&&ws.active()===here&&!reports.workspaceSelects.includes('wc-join-retry')&&!!trigger('Fixture'));
+   // The review remains modal on refusal. The reason and retry must be reachable inside it.
+   // A toast under the inert application root cannot report a refusal to the open sheet.
+   await openMenu('workspacechoices.leave-refused-menu');
+   await tap('workspacechoices.leave-refused-review',control('Leave Fixture other hub…'),()=>!!sheet('Leave Fixture other hub?'),'leave review names the exact membership');
+   const lo=()=>sheet('Leave Fixture other hub?'),leaveOther=()=>lo()&&control('Leave Fixture other hub',lo());
+   wcRefusals.disconnect=1;await tap('workspacechoices.leave-refused',leaveOther(),brief(()=>!!lo()&&control('Leaving…',lo())?.disabled===true&&running('workspace.disconnect')),'exact leave pending at input',
+    ()=>{const a=alertOf('Synthetic leave refused; still a member');return !!a&&lo()?.contains(a)&&!a.closest('[inert]')&&uncovered(a)&&uncovered(leaveOther())&&leaveOther()?.disabled===false&&ws.has('wc-other')&&calls('workspace.disconnect').map(c=>c.request.id+':'+c.ok).join()==='wc-leave:true,wc-other:false';});
+   await tap('workspacechoices.leave-retry',leaveOther(),brief(()=>!!lo()&&!lo().querySelector('[role="alert"]')&&control('Leaving…',lo())?.disabled===true&&running('workspace.disconnect')),'retry clears the old refusal and shows the new attempt before the result',
+    ()=>!lo()&&!ws.has('wc-other')&&ws.active()===here&&visibleText('You left Fixture other hub.')&&calls('workspace.disconnect').map(c=>c.request.id+':'+c.ok).join()==='wc-leave:true,wc-other:false,wc-other:true');
+   assert(reports.hostCalls.every(c=>c.result!==undefined&&['workspace.rename','workspace.disconnect','workspace.join','workspace.reconnect'].includes(c.name)),'workspacechoices: only finished synthetic host calls');
   }
   if(suite==='workspaces'){
    await settings('Workspaces');await until(()=>control('Save for everyone'),'workspace information loaded');

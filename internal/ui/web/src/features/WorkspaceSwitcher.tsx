@@ -5,7 +5,7 @@
 // interface over the chosen one, so nothing here can act on another
 // workspace by accident. Hidden when the host has no workspace list.
 import { Popover } from "@base-ui/react/popover";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { IconCheck, IconChevronDown, IconDoorExit, IconPencil, IconPlus, IconCircleCheck, IconPlugConnected } from "@tabler/icons-react";
 import { useApp } from "../context";
 import { useStore } from "../store";
@@ -406,32 +406,45 @@ export function RenameSheet({ target, onClose, onRenamed, ws }: { target: Worksp
  *  on a host that cannot leave one. */
 export function LeaveSheet({ target: workspace, onClose, onLeft, ws }: { target: Workspace | null; onClose: () => void; onLeft?: () => void; ws?: Memberships | null }) {
   const store = useApp();
-  const [busy, setBusy] = useState(false);
+  const [leaving, setLeaving] = useState("");
+  const [error, setError] = useState("");
+  const current = useRef(workspace?.id);
+  useLayoutEffect(() => {
+    current.current = workspace?.id;
+    setError("");
+  }, [workspace?.id]);
   const memberships = ws || store.host.workspaces;
   if (!memberships?.disconnect) return null;
   const disconnect = memberships.disconnect.bind(memberships);
   const label = workspace ? workspaceLabel(workspace) : "";
   const leave = async () => {
-    if (!workspace) return;
-    setBusy(true);
+    if (!workspace || leaving) return;
+    setLeaving(workspace.id);
+    setError("");
     try {
       // Leaving the workspace shown now makes the host switch and remount;
       // leaving another one only shortens the list.
       await disconnect(workspace.id);
       store.toast("You left " + label + ".", "ok");
       onLeft?.();
-      onClose();
+      if (current.current === workspace.id) onClose();
     } catch (e) {
-      store.toast(errorText(e), "error");
+      // A modal makes the main app and its toasts inert.
+      if (current.current === workspace.id) setError(errorText(e));
+      else store.toast(errorText(e), "error");
     }
-    setBusy(false);
+    setLeaving("");
   };
+  const busy = leaving === workspace?.id;
   return (
     <Sheet open={!!workspace} onOpenChange={(o) => { if (!o) onClose(); }} title={"Leave " + label + "?"}
-      footer={<div className="flex flex-col gap-2 sm:flex-row-reverse">
-        <Button variant="danger" size="lg" onClick={leave} disabled={busy}>{busy ? "Leaving…" : "Leave " + label}</Button>
-        <Button variant="outline" size="lg" onClick={onClose}>Stay</Button>
-      </div>}>
+      footer={<>
+        {error && <p role="alert" className="mb-2 max-h-[25dvh] overflow-auto rounded-xl bg-danger-bg px-3 py-2.5 text-[15px] font-semibold text-danger">{error}</p>}
+        <div className="flex flex-col gap-2 sm:flex-row-reverse">
+          <Button variant="danger" size="lg" onClick={leave} disabled={!!leaving}>{busy ? "Leaving…" : "Leave " + label}</Button>
+          <Button variant="outline" size="lg" onClick={onClose}>{busy ? "Close" : "Stay"}</Button>
+        </div>
+      </>}>
       <div className="flex flex-col gap-3 text-text-2">
         <p>This device stops getting messages from {label}.</p>
         <p>Your chats and keys for it stay on this device, and nothing is removed on that server.</p>

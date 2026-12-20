@@ -77,6 +77,7 @@ const calendarOK=x=>x.assertion_kind==='named-calendar'&&x.status==='executed-pa
 // Library-primitive rows: a separate kind, only for source-attributed bindings (see latency_fixture.mjs PRIMITIVES),
 // qualified by the owned primitive's own state transition; they never borrow handler evidence.
 const PRIMITIVE_BINDINGS={
+ 'agentnet:internal/ui/web/src/features/WorkspaceSwitcher.tsx#refresh/Popover.Trigger/#1':['Popover.Trigger','open'],
  'agentnet:internal/ui/web/src/ui/ImageViewer.tsx#step/Dialog.Close/#1':['Dialog.Close','close'],
  'agentnet:internal/ui/web/src/features/Conversation.header.tsx#copyLink/Menu.Trigger/#1':['Menu.Trigger','open'],
  'agentnet:internal/ui/web/src/features/Conversation.topics.tsx#leaveNew/Menu.Trigger/#1':['Menu.Trigger','open'],
