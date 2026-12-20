@@ -1,5 +1,23 @@
 # Next-release interaction coverage and responsiveness
 
+## Batch selection and history sharing, December 20, 2026
+
+The `messageactions` workload at `38f12b87` follows the existing group
+history review. It selects and deselects exact messages, cancels an
+invitation, restores the pair and switches from a new topic back to the
+main group. No abandoned title reaches preview. The two original texts
+remain visible after refusal. Retry submits the identical reviewed
+request exactly once and opens the intended destination after the
+synthetic host reports it queued.
+
+All 352 tagged Chromium actions matched their controls at 1440, 390,
+360 and 320 px, with normal and 10× history and both normal and delayed
+writes. Input to local feedback took 0.7–96.6 ms. Untagged Chromium,
+Firefox and WebKit passed the same 22 actions at 1440 and 390 px with
+normal history and both write conditions, at most 124 ms. These checks
+establish local behavior with a synthetic host. They do not establish
+delivery to another device.
+
 ## Undo a block during a slow save, December 20, 2026
 
 At `02d4b278` a slow Block overtook a later Unblock. The composer

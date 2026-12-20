@@ -18,7 +18,7 @@ on:
         type: string
         default: ''
       interaction_suites:
-        description: 'Optional comma-separated affected workloads; empty retains all seventeen'
+        description: 'Optional comma-separated affected workloads; empty keeps every workload'
         type: string
         default: ''
       native_profile:
@@ -128,12 +128,12 @@ jobs:
             fi
           fi
           # Split added workloads rather than increasing any existing bound.
-          groups=(history,navigation,settings,unread,actions topics,groups,compose,media review,outbox,agents,teams profile,storage,workspaces,permissions)
+          groups=(history,navigation,settings,unread,actions topics,groups,compose,media review,outbox,agents,teams profile,storage,workspaces,permissions chatmenu,messageactions)
           if [[ -n "$REQUESTED_INTERACTION_SUITES" ]]; then
             IFS=, read -r -a groups <<< "$REQUESTED_INTERACTION_SUITES"
             for suites in "${groups[@]}"; do
               case "$suites" in
-                history|navigation|settings|unread|actions|topics|groups|compose|media|review|outbox|agents|teams|profile|storage|workspaces|permissions) ;;
+                history|navigation|settings|unread|actions|topics|groups|compose|media|review|outbox|agents|teams|profile|storage|workspaces|permissions|chatmenu|messageactions) ;;
                 *) echo "Unknown interaction workload: $suites" >&2; exit 1 ;;
               esac
             done
@@ -173,7 +173,7 @@ jobs:
             # local agents or native grants, so also exercise the daemon UI.
             held_groups=(actions,outbox,permissions,storage)
             if [[ -z "$REQUESTED_INTERACTION_SUITES" ]]; then
-              held_groups+=(history,navigation,settings,unread topics groups,compose media review,profile teams workspaces agents,permissions)
+              held_groups+=(history,navigation,settings,unread topics groups,compose media review,profile teams workspaces agents,permissions chatmenu,messageactions)
             else
               for suites in "${groups[@]}"; do
                 case "$suites" in

@@ -43,7 +43,7 @@ on:
         type: boolean
         default: false
       interaction_suites:
-        description: 'Optional comma-separated affected desktop workloads; empty retains all seventeen'
+        description: 'Optional comma-separated affected desktop workloads; empty keeps every workload'
         type: string
         default: ''
       native_profile:

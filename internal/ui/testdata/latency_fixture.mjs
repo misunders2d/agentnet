@@ -136,6 +136,11 @@ try {
  }
  if(p1==='bulk')for(const [i,t]of view.topics.entries())Object.assign(t,{state:'active',title:'Portable bulk '+(i+1),renamed:true,count:1});
 
+ const messageBatch=view.messages.slice(-2);
+ const destination={...overview.dms[0],id:'b'.repeat(64),kind:'group',title:'Fixture history destination',unread:0};
+ const contributionPath='/api/history/contribution/';
+ const contributionRequests=[];
+ if(suite==='messageactions'){overview.groups=true;overview.dms.push(destination);}
  let held,release,typing=false,seq=100,reactionFailure=false,unreadHold=null,unreadFailure=false;let organizationRefusal=false;let chatDeleteHold=null,chatDeleteFailure=false,chatDeleteRefusals=0,chatDeleteWaiting=0;
  let typingPreferences={send:false,show:true};
  const counts={overview:0,dm:0,typing:0,catalogs:0},listeners=new Set();
@@ -229,6 +234,19 @@ try {
      if(body.do==='native_reply')return{note:'Response saved'};
     }
    }
+   if(suite==='messageactions'){
+    if(path.startsWith('/api/dm?')&&new URL(path,location.href).searchParams.get('id')===destination.id)
+     return {...view,id:destination.id,kind:destination.kind,title:destination.title,messages:[],topics:[],members:[me,peer],agents:[],guests:[],role:"member"};
+    if(path.startsWith(contributionPath)){
+     contributionRequests.push({path,body:clone(body)});
+     await pause(150);
+     if(path===contributionPath+'preview')
+      return {...body,audience:[],items:messageBatch.map(m=>({id:m.id})),body:messageBatch.map(m=>m.body).join('\n\n')};
+     assert(path===contributionPath+'apply','unexpected contribution operation');
+     if(contributionRequests.length===2)throw Error('Synthetic share refused');
+     return {id:'f'.repeat(32),state:'queued'};
+    }
+   }
    if(path.startsWith('/api/overview')){counts.overview++;const result=structuredClone({...overview,seq});if(held)await held;return result;}
    if(path.startsWith('/api/dm?')){counts.dm++;await pause(chatLoadDelay);return structuredClone(view);}
    if(path.startsWith('/api/typing/preferences')){await pause(25);typingPreferences={...body};return typingPreferences;}
@@ -282,11 +300,6 @@ try {
  const clipboardDescriptor=Object.getOwnPropertyDescriptor(navigator,'clipboard');reports.copyAttempts=[];Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{reports.copyAttempts.push({text,nativeEffect:false});throw Error('Synthetic clipboard refusal');}}});
  const originalAPI=host.api;
  // Each unread mark answers as the scenario it was sent in: the slow-server wait below must not let a later step's hold or refusal decide it.
- const messageBatch=view.messages.slice(-2);
- const destination={...overview.dms[0],id:'b'.repeat(64),kind:'group',title:'Fixture history destination',unread:0};
- const contributionPath='/api/history/contribution/';
- const contributionRequests=[];
- if(suite==='messageactions'){overview.groups=true;overview.dms.push(destination);}
  const unreadIssued=new WeakMap();
  host.api=async(path,body)=>{
   const call={path,method:body===undefined?'read':'write',start:performance.now()};if(extended&&body!==undefined)call.request=clone(body);reports.apiCalls.push(call);
@@ -295,17 +308,7 @@ try {
   // A slow server must not delay what the person sees: every write waits here.
   // The cache clear below is released by hand, so it must reach the fixture first.
   if(writeDelay&&body!==undefined&&path!=='/api/storage/cache')await new Promise(r=>setTimeout(r,writeDelay));
-  try{
-   let result;
-   if(suite==='messageactions'&&path.startsWith('/api/dm?')&&new URL(path,location.href).searchParams.get('id')===destination.id){
-    result={...destination,messages:[],topics:[]};
-   }else if(suite==='messageactions'&&path.startsWith(contributionPath)){
-    contributionRequests.push({path,body:clone(body)});
-    await pause(150);
-    if(path===contributionPath+'apply')throw Error('Synthetic share refused');
-    assert(path===contributionPath+'preview','unexpected contribution operation');
-    result={...body,audience:[],items:messageBatch.map(m=>({id:m.id})),body:messageBatch.map(m=>m.body).join('\n\n')};
-   }else result=await originalAPI(path,body);call.result=performance.now();call.ok=true;return result;}
+  try{const result=await originalAPI(path,body);call.result=performance.now();call.ok=true;return result;}
   catch(e){call.result=performance.now();call.ok=false;throw e;}
  };
  const legacyDraftKey='agentnet.messenger.drafts.latency',legacyDraftBefore=localStorage.getItem(legacyDraftKey),isolateDrafts=['compose','media'].includes(suite);
@@ -1241,21 +1244,29 @@ try {
   const sheet=()=>[...scope().querySelectorAll('[role="dialog"]')].find(d=>shown(d)&&['Destination group','Who can receive this history'].some(t=>d.textContent.includes(t)));
   const inSheet=name=>[...(sheet()?.querySelectorAll('button')||[])].find(b=>label(b)===name&&shown(b));
   await measure('messageactions.open',()=>initialChat().click(),()=>onScreen(bubble(newer)),'exact source message visible');
-  const startSelection=async()=>{
+  const startSelection=async key=>{
    bubble(newer).dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
    const more=()=>row(newer).querySelector('button:is([aria-label="More actions"],[aria-label="Message actions"])');
    await until(more,'source message menu trigger');more().focus();
    const selectAction=()=>[...scope().querySelectorAll('button,[role="menuitem"]')].find(e=>shown(e)&&label(e)==='Select');
-   await measure('messageactions.menu',()=>more().click(),()=>onScreen(selectAction()),'exact message menu exposes Select');
-   selectAction().click();
-   await until(()=>selected(newer)&&shown(bar())&&!scope().querySelector('[data-ending-style]'),'initial selection and menu retired');
+   await measure('messageactions.menu-'+key,()=>more().click(),()=>onScreen(selectAction()),'exact message menu exposes Select');
+   await measure('messageactions.select-'+key,()=>selectAction().click(),()=>selected(newer)&&onScreen(bar()),'only the selected source message is checked');
+   await until(()=>!scope().querySelector('[data-ending-style]'),'initial menu retired');
   };
-  await startSelection();
-  const toggle=()=>bubble(older).parentElement.closest('[data-an-control*="onClick"]');
-  assert(toggle(),'missing tagged message selection target');
+  await startSelection("invite");
+  const toggle=()=>bubble(older).parentElement.closest('[data-an-control*="onClick"]')||bubble(older);
+  assert(toggle(),'missing message selection target');
   await measure('messageactions.select-second',()=>toggle().click(),()=>count(2)&&selected(older)&&selected(newer),'both exact messages selected');
   await measure('messageactions.deselect-second',()=>toggle().click(),()=>!selected(older)&&selected(newer)&&bar()?.textContent.includes('1 message selected'),'only the original remains selected');
-  toggle().click();await until(()=>count(2),'restore batch');
+  await measure('messageactions.restore-batch',()=>toggle().click(),()=>count(2)&&selected(older)&&selected(newer),'restore both original selections');
+  const invite=()=>[...scope().querySelectorAll('[role="dialog"]')].find(d=>onScreen(d)&&d.querySelector('h2')?.textContent==='Bring someone in');
+  await measure('messageactions.batch-invite',()=>[...bar().querySelectorAll('button')].find(b=>label(b)==='Bring someone in').click(),()=>!!invite()&&!bar(),'batch invite opens and exits message selection');
+  const cancelInvite=[...invite().querySelectorAll('button')].find(b=>label(b)==='Close');
+  await measure('messageactions.invite-close',()=>cancelInvite.click(),()=>!invite()&&!bar(),'invite discarded, no pending selection');
+  await until(()=>!scope().querySelector('[data-ending-style]'),'invite sheet retired');
+  assert(!reports.apiCalls.some(c=>c.path.endsWith('/invite'))&&!contributionRequests.length,'no invitation or share made');
+  await startSelection('share');
+  await measure('messageactions.select-for-share',()=>toggle().click(),()=>count(2)&&selected(older)&&selected(newer),'same two sources ready to review');
   await measure('messageactions.continue-group',()=>button('Continue in a group').click(),()=>onScreen(sheet())&&sheet().textContent.includes('2 selected messages'),'share dialog shows two selected messages');
   const firstSheet=sheet();
   await measure('messageactions.cancel-share',()=>inSheet('Cancel').click(),()=>!shown(firstSheet)&&count(2)&&selected(older)&&selected(newer),'cancel restores the exact selection',()=>!firstSheet.isConnected&&count(2));
@@ -1264,10 +1275,16 @@ try {
   const select=sheet().querySelector('select');
   await measure('messageactions.destination',()=>{select.value=destination.id;select.dispatchEvent(new Event('change',{bubbles:true}));},
    ()=>select.value===destination.id,'exact destination group selected',()=>select.value===destination.id&&!!inSheet('Review history and audience')&&!inSheet('Review history and audience').disabled,{select:{el:select,value:destination.id}});
+  const topic=sheet().querySelectorAll('select')[1],field=()=>sheet().querySelector('input:not([type="checkbox"])');
+  const pickTopic=(id,value,ready)=>measure('messageactions.'+id,()=>{topic.value=value;topic.dispatchEvent(new Event('change',{bubbles:true}));},
+   ()=>topic.value===value&&ready(),'destination topic and matching review controls change together',undefined,{select:{el:topic,value}});
+  await pickTopic('new-topic','new',()=>onScreen(field())&&inSheet('Review history and audience').disabled);
+  await measureText('messageactions.new-topic-title',field(),'Second review',()=>field()?.value==='Second review'&&!inSheet('Review history and audience').disabled,'nonempty topic title enables review');
+  await pickTopic('main-flow','',()=>!field()&&!inSheet('Review history and audience').disabled);
   const bothTexts=()=>!!sheet()&&messageBatch.every(m=>sheet().textContent.includes(m.body));
   await measure('messageactions.review',()=>inSheet('Review history and audience').click(),()=>!!inSheet('Checking…')?.disabled,'review visibly checks selected history',bothTexts);
   const preview=contributionRequests[0]?.body;
-  assert(preview?.source===view.id&&preview.destination===destination.id&&preview.ids.length===2&&messageBatch.every(m=>preview.ids.includes(m.id)),'wrong history preview scope');
+  assert(preview?.source===view.id&&!preview.topic&&!preview.new_topic&&!preview.title&&preview.destination===destination.id&&preview.ids.length===2&&messageBatch.every(m=>preview.ids.includes(m.id)),'wrong history preview scope');
   const history=sheet().querySelector('details');
   const historyToggle=history.querySelector('summary');
   await measure('messageactions.collapse-history',()=>historyToggle.click(),()=>!history.open&&onScreen(historyToggle),'reviewed history collapses in place');
@@ -1275,10 +1292,11 @@ try {
   await measure('messageactions.share-refused',()=>inSheet('Share selected history').click(),()=>!!inSheet('Sharing…')?.disabled&&!!inSheet('Cancel')?.disabled,
    'share in flight with cancel disabled',()=>!!inSheet('Retry this share')&&visibleText('Synthetic share refused')&&bothTexts());
   assert(contributionRequests.length===2&&JSON.stringify(contributionRequests[1].body.ids)===JSON.stringify(preview.ids),'apply changed the reviewed message IDs or repeated the write');
-  inSheet('Cancel').click();await until(()=>!sheet()&&count(2)&&selected(older)&&selected(newer),'refusal leaves source selection intact');
-  const invite=()=>[...scope().querySelectorAll('[role="dialog"]')].find(d=>onScreen(d)&&d.querySelector('h2')?.textContent==='Bring someone in');
-  await measure('messageactions.batch-invite',()=>[...bar().querySelectorAll('button')].find(b=>label(b)==='Bring someone in').click(),()=>!!invite()&&!bar(),'batch invite opens and exits message selection');
-  assert(!reports.apiCalls.some(c=>c.path.endsWith('/invite'))&&contributionRequests.length===2,'opening batch invite or cancelling share dispatched a mutation');
+  assert(count(2)&&selected(older)&&selected(newer),'refusal leaves source selection intact');
+  const openedDestination=()=>onScreen(root.querySelector('[data-part="conversation"][aria-label="'+destination.title+'"] [data-part="timeline"]'));
+  await measure('messageactions.retry',()=>inSheet('Retry this share').click(),()=>!!inSheet('Sharing…')?.disabled&&!visibleText('Synthetic share refused'),
+   'retry is pending, previous error cleared',()=>!sheet()&&openedDestination()&&visibleText('Selected history queued for the group.'));
+  assert(contributionRequests.length===3&&JSON.stringify(contributionRequests[2])===JSON.stringify(contributionRequests[1]),'retry must submit the identical review exactly once');
   reports.contributionRequests=contributionRequests;
  }
  if(suite==='actions'){
