@@ -27,6 +27,29 @@ for (const c of vectors.cases) {
   same(got, Object.fromEntries(Object.entries(c.want).filter(([, v]) => v !== '' && v !== undefined)), c.name);
 }
 
+// Backfill can arrive newest first, including a deep chain in a single
+// signed second. Each raw reply reference should be followed at most once.
+{
+  const size = 16000, topic = 'b'.repeat(32);
+  let hops = 0;
+  const turns = Array.from({ length: size }, (_, i) => ({
+    id: 'copy-' + i, lid: 'turn-' + i, conv: 'chat', kind: 'message', v: 2,
+    topic: i ? '' : topic, body: 'body-' + i, at: size - i, ts: 1,
+    get reply_to() { hops++; return i ? 'copy-' + (i - 1) : ''; },
+  }));
+  const head = chatTopicAssignments(turns.slice(0, 500));
+  check(head.size === 500 && hops <= 1000, 'topic ancestry re-visited ' + hops + ' times');
+  const backwards = turns.reverse(), assigned = chatTopicAssignments(backwards);
+  check(assigned.size === size && assigned.get('turn-15999') === topic, 'long physical-ID replies reach the original topic');
+  const [summary] = summarizeChatTopics('chat', backwards, new Map(), 10, assigned);
+  same([summary.title, summary.last, summary.count], ['body-0', 'body-15999', size], 'topic depth respects parent order');
+  const engine = new Engine({ store: memoryStore() });
+  const display = await engine.convMessages('chat', backwards, []);
+  check(display.length === size && display.every((m, i) => m.id === 'copy-' + i), 'deep same-second replies follow parents');
+  const loops = [{lid:'a',reply_to:'b'}, {lid:'b',reply_to:'a'}, {lid:'c',reply_to:'missing'}, {lid:'d',topic}];
+  same(Object.fromEntries(chatTopicAssignments(loops)), {d:topic}, 'cycles and missing ancestors never invent a topic');
+}
+
 // Optional DM/group topics use the same fixture data as Go.
 for(const c of vectors.chat_cases){
  const msgs=c.messages.map(m=>({...m,ts:m.sent,to:m.dir==='out'?'bob/desk':undefined,at:m.sent*1000}));

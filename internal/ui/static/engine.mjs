@@ -14,7 +14,7 @@
 
 import * as wire from "./wire.mjs";
 import { maskSpoilers } from "./spoilers.mjs";
-import { threadIndexed, readThreadRows, projectDeviceThreads, readChatView } from "./chatprojection.mjs";
+import { threadIndexed, readThreadRows, projectDeviceThreads, readChatView, replyTopics, chatDepths } from "./chatprojection.mjs";
 import { contributionPreview, contributionApply, contributionRecheck } from "./historycontribution.mjs";
 import {deviceHistory,deviceHistoryDirection,deviceHistoryPeer,directHistoryRow} from "./devicehistory.mjs";
 import {directTopics} from "./directtopics.mjs";
@@ -985,11 +985,9 @@ export function deriveTopic(g, local, now) {
 }
 // Conversation topics: main flow plus opt-in logical chains (client chattopics.go).
 export function chatTopicAssignments(msgs) {
- const by=new Map(msgs.filter(m=>!m.sub).map(m=>[m.lid,m])), promoted=new Set(msgs.filter(m=>m.topic_event?.action==="create").map(m=>m.topic)), assigned=new Map();
- const aliases=new Map();for(const m of msgs){if(m.id)aliases.set(m.id,m.lid);for(const c of m.copies||[])if(c.id)aliases.set(c.id,m.lid);}
- for(const m of msgs){let cur=m.lid;const seen=new Set();while(cur&&!seen.has(cur)){seen.add(cur);cur=aliases.get(cur)||cur;const r=by.get(cur);if(!r)break;if(r.topic){assigned.set(m.lid,r.topic);break;}if(promoted.has(cur)){assigned.set(m.lid,cur);break;}cur=r.reply_to;}}
- applyTopicOrganization(msgs,assigned);
- return assigned;
+  const assigned = replyTopics(msgs);
+  if (msgs.some(m => wire.topicOrganization(m.topic_event))) applyTopicOrganization(msgs, assigned);
+  return assigned;
 }
 function applyTopicOrganization(msgs,assigned) {
  const authors=new Map(),ambiguous=new Set();for(const m of msgs){if(m.sub||m.topic_event)continue;const key=m.key||m.fp||m.claimed_key||"";if(authors.has(m.lid)&&authors.get(m.lid)!==key)ambiguous.add(m.lid);authors.set(m.lid,key);}
@@ -998,7 +996,6 @@ function applyTopicOrganization(msgs,assigned) {
 }
 export function chatTopicRedirects(msgs) { return applyTopicOrganization(msgs,chatTopicAssignments(msgs.filter(m=>!wire.topicOrganization(m.topic_event)))); }
 const chatSent=m=>m.ts || (m.envelope?wire.parseEnvelope(m.envelope).ts:Math.floor((m.at||0)/1000));
-const chatDepths=g=>{const aliases=new Map();for(const m of g){if(m.id)aliases.set(m.id,m.lid);for(const c of m.copies||[])if(c.id)aliases.set(c.id,m.lid);}const by=new Map(g.map(m=>[m.lid,{...m,reply_to:aliases.get(m.reply_to)||m.reply_to}])),depths=new Map();const depth=(id,seen)=>{if(depths.has(id))return depths.get(id);const m=by.get(id);if(!m||seen.has(id))return 0;seen.add(id);const d=by.has(m.reply_to)?1+depth(m.reply_to,seen):0;seen.delete(id);depths.set(id,d);return d;};for(const m of g)depth(m.lid,new Set());return depths;};
 const sortChatTurns=g=>{const d=chatDepths(g);return g.sort((a,b)=>chatSent(a)===chatSent(b)&&d.get(a.lid)!==d.get(b.lid)?d.get(a.lid)-d.get(b.lid):chatOrder(a,b));};
 // Received turns take their signed send second. Local turns keep their
 // acceptance second when their queued send finishes (MEL-941). Within a
@@ -1014,15 +1011,18 @@ const sortChatDisplay = messages => {
     byID.set(m.id, i);
     for (const copy of m.copies || []) byID.set(copy.id, i);
   }
-  const ordered = [], seen = new Set();
-  const appendTurn = i => {
-    if (seen.has(i)) return;
-    seen.add(i);
-    const m = messages[i], parent = byID.get(m.reply_to);
-    if (m.reply_to && parent !== undefined && second.get(messages[parent]) === second.get(m)) appendTurn(parent);
-    ordered.push(m);
-  };
-  messages.forEach((_, i) => appendTurn(i));
+  const ordered = [], seen = new Uint8Array(messages.length), path = [];
+  for (let i = 0; i < messages.length; i++) {
+    let j = i;
+    while (!seen[j]) {
+      seen[j] = 1;
+      const m = messages[j], parent = byID.get(m.reply_to);
+      path.push(m);
+      if (!m.reply_to || parent === undefined || second.get(messages[parent]) !== second.get(m)) break;
+      j = parent;
+    }
+    while (path.length) ordered.push(path.pop());
+  }
   return ordered;
 };
 const sortChatEvents=g=>{const d=chatDepths(g);return g.sort((a,b)=>d.get(a.lid)-d.get(b.lid)||chatOrder(a,b));};
@@ -1051,8 +1051,30 @@ function summarizeChatTopicView(conv,msgs,locals,now,main,assigned=null) {
  // Keep the existing destination's original anchor across display moves,
  // including promoted reply chains; private labels never enter shared events.
  const originals=main?msgs:msgs.filter(m=>!wire.topicOrganization(m.topic_event)),anchors=new Map();
- if(!main&&originals.length!==msgs.length){const originalAssigned=chatTopicAssignments(originals),originalGroups=new Map();for(const m of originals){const id=originalAssigned.get(m.lid);if(id&&!m.sub&&!m.topic_event){if(!originalGroups.has(id))originalGroups.set(id,[]);originalGroups.get(id).push(m);}}for(const [id,g]of originalGroups)anchors.set(id,sortChatTurns(g)[0]);}
- for(const m of msgs){if(m.sub)continue;if(m.topic_event){if(!main)events.set(m.topic,[...(events.get(m.topic)||[]),m]);continue;}const id=assigned.get(m.lid)||"";if(main?!id:!!id)groups.set(id,[...(groups.get(id)||[]),m]);}
+ // Append to private lists. Copying the accumulated array per turn made a
+ // large chat with no separate topics quadratic even on an overview read.
+ const add = (index, id, m) => {
+   const rows = index.get(id);
+   if (rows) rows.push(m);
+   else index.set(id, [m]);
+ };
+ if (!main && originals.length !== msgs.length) {
+   const originalAssigned = chatTopicAssignments(originals), originalGroups = new Map();
+   for (const m of originals) {
+     const id = originalAssigned.get(m.lid);
+     if (id && !m.sub && !m.topic_event) add(originalGroups, id, m);
+   }
+   for (const [id, g] of originalGroups) anchors.set(id, sortChatTurns(g)[0]);
+ }
+ for (const m of msgs) {
+   if (m.sub) continue;
+   if (m.topic_event) {
+     if (!main) add(events, m.topic, m);
+     continue;
+   }
+   const id = assigned.get(m.lid) || "";
+   if (main ? !id : !!id) add(groups, id, m);
+ }
  for(const [id,g] of groups){sortChatTurns(g);const first=anchors.get(id)||g[0],last=g.at(-1),local=locals.get(conv+"/"+id)||{};let shared={},by="",autoTitle=bodyPreview(first.body),namedBy=null;
   const aliases=new Map();for(const m of g){if(m.id)aliases.set(m.id,m.lid);for(const c of m.copies||[])if(c.id)aliases.set(c.id,m.lid);}
   const facts=g.map(m=>{const job=m.job||"",state=job||m.state||"";return {id:m.lid,reply_to:aliases.get(m.reply_to)||m.reply_to||"",at:chatSent(m),kind:m.kind,status:m.status||"",topic_done:!!m.topic_done,in:!!job&&!m.to||["answer","result"].includes(m.kind),state,localJob:!!job,execState:m.exec?.state||"",execStale:!!m.exec?.stale,deleted:m.deleted};});

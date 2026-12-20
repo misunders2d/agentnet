@@ -109,3 +109,71 @@ export async function readChatView(store, { me, fingerprint }, conv = null) {
   if (me) fpPersons.set(fingerprint, me.person);
   return { inbox, outbox, persons, convs, groups, byConv, fpPersons, parts: new Map() };
 }
+
+// A reply may name the local logical ID or any physical copy in this view.
+// Preserve the existing last-match rule when resolving legacy references.
+function replyAliases(rows) {
+  const aliases = new Map();
+  for (const m of rows) {
+    if (m.id) aliases.set(m.id, m.lid);
+    for (const c of m.copies || []) if (c.id) aliases.set(c.id, m.lid);
+  }
+  return aliases;
+}
+
+// Same as client.ChatTopicAssignments before placement changes. Cache the raw
+// reference, since translating an alias twice can change which turn it names.
+export function replyTopics(rows) {
+  const assigned = new Map();
+  if (!rows.some(m => m.topic || m.topic_event)) return assigned;
+  const aliases = replyAliases(rows), by = new Map(), promoted = new Set();
+  for (const m of rows) {
+    if (!m.sub) by.set(m.lid, m);
+    if (m.topic_event?.action === 'create') promoted.add(m.topic);
+  }
+  const resolved = new Map(), path = [];
+  for (const m of rows) {
+    path.length = 0;
+    let topic = '';
+    for (let ref = m.lid; ref;) {
+      if (resolved.has(ref)) { topic = resolved.get(ref); break; }
+      // An unfinished reference on this walk is a cycle.
+      resolved.set(ref, '');
+      path.push(ref);
+      const lid = aliases.get(ref) || ref, parent = by.get(lid);
+      if (!parent) break;
+      if (parent.topic) { topic = parent.topic; break; }
+      if (promoted.has(lid)) { topic = lid; break; }
+      ref = parent.reply_to;
+    }
+    if (topic) {
+      for (const ref of path) resolved.set(ref, topic);
+      assigned.set(m.lid, topic);
+    }
+  }
+  return assigned;
+}
+
+// Newest-first delivery can put thousands of descendants before the first
+// parent. Walk iteratively, retaining the old depth-zero rule for cycles.
+export function chatDepths(rows) {
+  const aliases = replyAliases(rows), parents = new Map(), depths = new Map();
+  for (const m of rows) {
+    const ref = m.reply_to;
+    parents.set(m.lid, aliases.get(ref) || ref);
+  }
+  const path = [];
+  for (const m of rows) {
+    let ref = m.lid;
+    while (!depths.has(ref)) {
+      depths.set(ref, 0);
+      const parent = parents.get(ref);
+      if (!parents.has(parent)) break;
+      path.push(ref);
+      ref = parent;
+    }
+    let depth = depths.get(ref);
+    while (path.length) depths.set(path.pop(), ++depth);
+  }
+  return depths;
+}
