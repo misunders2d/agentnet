@@ -39,10 +39,11 @@ func syncStateWindowFull(q dbq, dev identity.Public, prepared ...[]outCopy) (boo
 	return syncPendingFull(q, dev, true, prepared...)
 }
 
-// Older archived copies go straight to staging. With no competing live
-// copies, two ordinary source pages can share the writer and durable commit.
-// The staging window and the in-flight part limit stay unchanged.
-const archiveBackfillPage = 2 * historyPage
+// With no live copies in flight, cheap backfill turns can grow to one
+// on-demand page. The existing dependency budget also covers the arrival
+// tail and any deferred sweep. Neither staging nor network windows grow.
+const historyCopyLimit = 4 * historyPage
+const archiveBackfillPage = min(protocol.MaxHistoryPageEntries, historyCopyLimit)
 
 func syncWindowRoom(q dbq, dev identity.Public, archive bool) (int, error) {
 	if revoked, err := revokedDeviceKnown(q, dev.Address, dev.Fingerprint()); err != nil || revoked {

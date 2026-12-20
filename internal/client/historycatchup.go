@@ -750,7 +750,11 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		// Only a cold archive scan can grow. The arrival tail, context,
 		// recent and deferred reads keep their ordinary page limit.
 		if room > historyPage && len(tail) < limit && len(contextConvs) == 0 {
-			sourceLimit, ceiling = min(learned, room), archiveBackfillPage
+			reserve := len(tail)
+			if !sweep.done {
+				reserve += limit
+			}
+			sourceLimit, ceiling = min(learned, room, historyCopyLimit-reserve), archiveBackfillPage
 		}
 		// Each conversation in rank order, newest to oldest below its recent
 		// page. A page the recent phase already copied whole is passed over
@@ -1143,7 +1147,14 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			done[id] = true
 			return nil
 		}
-		if len(visiting) > 64 || len(copies) >= 4*historyPage {
+		if len(visiting) > 64 {
+			return historyTransientLimitErr{}
+		}
+		if len(copies) >= historyCopyLimit {
+			// Dependencies may have spent the remaining budget. This turn
+			// made progress, so resume its spill on the next paced turn.
+			// A proof gap or cycle alone must still wait for new evidence.
+			sweep, more = historyDeferredScan{}, true
 			return historyTransientLimitErr{}
 		}
 		deps, e := a.historyDependencies(it, item)

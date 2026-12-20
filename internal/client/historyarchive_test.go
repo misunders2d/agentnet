@@ -393,6 +393,73 @@ func TestHistoryArchiveDoesNotBlockExactReadSync(t *testing.T) {
 	}
 }
 
+func seedArchiveSources(t *testing.T, a *Agent, conv string, n int) string {
+	t.Helper()
+	var original string
+	if err := a.store.db.QueryRow(`SELECT id FROM inbox WHERE conv=? AND body='row-000'`, conv).Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	// Synthetic accepted source rows in one transaction: this measures the
+	// selector without signing/encrypting the entire corpus first.
+	_, err := a.store.db.Exec(`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<?) INSERT INTO inbox(id,sender,ts,kind,body,received_at,conv,lid,origin,received_ms,verified_by) SELECT lower(hex(randomblob(16))),i.sender,i.ts,i.kind,'bulk-'||n.x,i.received_at,i.conv,lower(hex(randomblob(16))),i.origin,n.x+10000,i.verified_by FROM n JOIN inbox i ON i.id=?`, n, original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return original
+}
+
+// The newest walk and the first older page may overlap. Once past
+// that overlap, a live turn must not push an otherwise eligible row into
+// the deferred ledger until the next external wake.
+func TestHistoryArchiveBackfillLeavesRoomForLive(t *testing.T) {
+	t.Run("plain", func(t *testing.T) { backfillWithLive(t, false) })
+	t.Run("older dependency", func(t *testing.T) { backfillWithLive(t, true) })
+}
+
+func backfillWithLive(t *testing.T, reply bool) {
+	w, a, phone, conv := archiveFixture(t, 1)
+	a.stopBackgroundPosts()
+	a.stopArchivePosts()
+	dev := phone.Self()
+	original := seedArchiveSources(t, a, conv, 3*protocol.MaxHistoryPageEntries)
+	var parent string
+	if reply {
+		parent = original
+	}
+	step := func() {
+		t.Helper()
+		a.convWork.historyLimit.Store(protocol.MaxHistoryPageEntries)
+		if _, err := a.historyCatchupPage(tctx(t), dev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step()
+	step()
+	_, root := rootOf(t, w.bob, conv)
+	lid := protocol.NewID()
+	fresh := craft(t, w.bob, a, envelope.Inner{Kind: envelope.KindMessage, Body: "during backfill", Conv: conv, Root: root, LID: lid, ReplyTo: parent, Origin: envelope.OriginUI})
+	if err := a.verifyAndStore(tctx(t), fresh); err != nil {
+		t.Fatal(err)
+	}
+	step()
+	var live, deferred, total int
+	err := a.store.db.QueryRow(`SELECT count(*),count(*) FILTER (WHERE h.lid=? AND o.replication_live=1),
+ (SELECT count(*) FROM history_deferred WHERE recipient_fp=?) FROM history_copies h JOIN outbox o ON o.id=h.carrier WHERE h.recipient_fp=?`, lid, dev.Fingerprint(), dev.Fingerprint()).Scan(&total, &live, &deferred)
+	wantDeferred := 0
+	if reply {
+		wantDeferred = 1
+	} // the live dependency took one more copy than reserved
+	if err != nil || live != 1 || deferred != wantDeferred || total != 2*protocol.MaxHistoryPageEntries {
+		t.Fatalf("copies=%d live=%d deferred=%d err=%v", total, live, deferred, err)
+	}
+	if reply {
+		step() // no reconnect, change hint or minute timer
+		if err := a.store.db.QueryRow(`SELECT count(*) FROM history_deferred WHERE recipient_fp=?`, dev.Fingerprint()).Scan(&deferred); err != nil || deferred != 0 {
+			t.Fatalf("next turn left %d deferred: %v", deferred, err)
+		}
+	}
+}
+
 func TestHistoryArchiveTenThousandSourcesBoundedNewestFirst(t *testing.T) {
 	if raceOn {
 		// Its size is the protocol's part bound, so it cannot be scaled down:
@@ -406,16 +473,8 @@ func TestHistoryArchiveTenThousandSourcesBoundedNewestFirst(t *testing.T) {
 	// queued source wakes must not read the HTTP client concurrently.
 	a.stopBackgroundPosts()
 	a.stopArchivePosts()
-	var original string
-	if err := a.store.db.QueryRow(`SELECT id FROM inbox WHERE conv=? AND body='row-000'`, conv).Scan(&original); err != nil {
-		t.Fatal(err)
-	}
-	// Synthetic accepted source rows in one transaction: this measures the
-	// 10k-row selector without signing/encrypting the entire corpus first.
-	_, err := a.store.db.Exec(`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<10000) INSERT INTO inbox(id,sender,ts,kind,body,received_at,conv,lid,origin,received_ms,verified_by) SELECT lower(hex(randomblob(16))),i.sender,i.ts,i.kind,'bulk-'||n.x,i.received_at,i.conv,lower(hex(randomblob(16))),i.origin,n.x+10000,i.verified_by FROM n JOIN inbox i ON i.id=?`, original)
-	if err != nil {
-		t.Fatal(err)
-	}
+	seedArchiveSources(t, a, conv, 10000)
+	var err error
 	a.convWork.historyLimit.Store(archiveBackfillPage)
 	if _, err = a.historyCatchupPage(tctx(t), phone.Self()); err != nil {
 		t.Fatal(err)
@@ -427,7 +486,7 @@ func TestHistoryArchiveTenThousandSourcesBoundedNewestFirst(t *testing.T) {
 	if count < 1 || count > historyPage {
 		t.Fatalf("prebuilt corpus instead of one source page: %d", count)
 	}
-	// Even with room for two pages, recent stays small. The older scan
+	// Even with room for a full archive page, recent stays small. The older scan
 	// can combine pages, but still stops exactly at one staged part.
 	combined := false
 	for range historyArchiveStage/historyPage + 2 {

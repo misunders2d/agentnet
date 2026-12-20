@@ -28,10 +28,14 @@ func TestHistoryPageFollowsItsCost(t *testing.T) {
 			}
 		}
 	}
-	if n := nextHistoryLimit(historyPage, archiveBackfillPage, historyPageBudget/4, 0); n != archiveBackfillPage {
-		t.Fatalf("cheap backfill stayed at %d rows", n)
+	n := historyPage
+	for range 2 {
+		if got := nextHistoryLimit(n, archiveBackfillPage, historyPageBudget/4, 0); got != 2*n {
+			t.Fatalf("cheap backfill grew from %d to %d rows", n, got)
+		}
+		n *= 2
 	}
-	if n := nextHistoryLimit(archiveBackfillPage, archiveBackfillPage, 2*historyPageBudget, 0); n != historyPage {
+	if n := nextHistoryLimit(archiveBackfillPage, archiveBackfillPage, 2*historyPageBudget, 0); n != archiveBackfillPage/2 {
 		t.Fatalf("slow backfill kept %d rows", n)
 	}
 }
