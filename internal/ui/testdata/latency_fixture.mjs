@@ -1952,9 +1952,10 @@ try {
    await settings('Permissions');
    if(host.platform!=='daemon'){
     const before=clone(grants),grantWrites=()=>reports.apiCalls.filter(c=>c.method==='write'&&(c.path==='/api/approve'||c.path==='/api/act'&&['approve','unapprove','grant_tasks','revoke_tasks'].includes(c.request?.do))).length,writes=grantWrites();
-    const ownership=[...scope().querySelectorAll('p')].find(p=>p.textContent==='This browser runs nothing. Permissions belong to the computer that runs your agent.');assert(ownership,'exact permission ownership explanation exists');ownership.scrollIntoView({block:'center'});await frame();
-    assert(visibleText('This browser runs nothing. Permissions belong to the computer that runs your agent.'),'browser permission ownership explanation must be visible');
-    assert(!control(/^Turn (on|off) (automatic answers|tasks without asking)/)&&!control('Stop automatic answers')&&!control('Allow future tasks'),'browser must not offer local execution grants');
+    const computer='Permissions are set on the computer that runs your agents.';
+    const ownership=[...scope().querySelectorAll('p')].find(p=>p.textContent===computer);assert(ownership,'exact permission ownership explanation exists');ownership.scrollIntoView({block:'center'});await frame();
+    assert(onScreen(ownership),'permission ownership explanation must be visible');
+    assert(!scope().querySelector('#permissions-now')&&!control(/^Turn (on|off) (automatic answers|tasks without asking)/)&&!control('Stop automatic answers')&&!control('Allow future tasks'),'browser must not offer local execution grants');
     assert(JSON.stringify(grants)===JSON.stringify(before)&&grantWrites()===writes,'browser permission presentation mutated native grants');
     reports.permissionPresentation={nativeControls:false,grantWrites:0,grantsUnchanged:true,receivingComputerRequired:true};
    }else for(const [id,target,confirm,pending,result,done] of [
@@ -1971,7 +1972,7 @@ try {
   if(suite==='agents'){
    await tap('agents.open',button(/^Agents\b/),()=>visibleText('Your agents'),'agents page visible');
    if(host.platform!=='daemon'){
-    assert(visibleText('This browser doesn’t run agents')&&!control('Change default setting')&&!control('New agent'),'non-daemon host must not offer local agent configuration');
+    assert(visibleText('Your agents run on your computers. Ask them from here.')&&!control('Change default setting')&&!control('New agent'),'non-daemon host must not offer local agent configuration');
     await tap('agents.portable-setup-open',control('Connect an agent on your computer'),()=>!!active('section[aria-label="Connect an agent on your computer"]'),'remote setup instructions visible; native configuration is not offered here');
     const instruction=active('section[aria-label="Connect an agent on your computer"]');await until(()=>instruction.querySelector('details'),'invented published platform choices loaded');
     const systems=instruction.querySelector('details');await tap('agents.portable-systems',systems.querySelector('summary'),()=>systems.open,'other published installer link choices disclosed without navigation');
