@@ -623,12 +623,11 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
           <Activity ctx={ctx} messages={messages} />
         </div>
       </div>
-      {(fresh > 0 || far || hasLater) && (
-        <button type="button" onClick={down} style={reserve ? { bottom: reserve + 12 } : undefined}
-          className="pop-in absolute bottom-3 left-1/2 z-10 flex h-11 -translate-x-1/2 items-center gap-1.5 rounded-full bg-ink px-4 text-[14px] font-bold text-canvas shadow-pop-sm">
-          <IconArrowDown size={18} />{fresh > 0 ? fresh + " new" : "Latest"}
-        </button>
-      )}
+      {/* WebKit stalls removing this sibling of a long log on scroll. */}
+      <button type="button" hidden={!fresh && !far && !hasLater} onClick={down} style={reserve ? { bottom: reserve + 12 } : undefined}
+        className="pop-in absolute bottom-3 left-1/2 z-10 flex h-11 -translate-x-1/2 items-center gap-1.5 rounded-full bg-ink px-4 text-[14px] font-bold text-canvas shadow-pop-sm">
+        <IconArrowDown size={18} />{fresh > 0 ? fresh + " new" : "Latest"}
+      </button>
       {footer && <div ref={foot} className="absolute inset-x-3 bottom-3 z-20 mx-auto max-w-md">{footer}</div>}
     </div>
   );

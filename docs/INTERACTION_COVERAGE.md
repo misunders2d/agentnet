@@ -1,5 +1,25 @@
 # Next-release interaction coverage and responsiveness
 
+## Return to the newest message, December 20, 2026
+
+MEL-646 keeps Telegram Desktop `5ff61571`'s scroll preload and AgentNet's
+explicit page expansion. WebKit stalled as the jump button disappeared
+beside a long log. Keep the button mounted and hide it at the bottom.
+The history regression checks the same control remains attached with
+no layout box. It also times the scroll through two animation frames.
+
+On Linux Playwright WebKit with 10× history, the previous build took
+1,032 ms at 1440 px and failed the attachment check. The rebuilt Comic
+passed all 61 actions at both widths. Returning to the newest message
+took 78 ms at 1440 px and 77 ms at 390 px. Both runs checked message
+order, reading position and the bottom pin after a resize. These are
+synthetic scroll measurements on Linux.
+
+App #140 also moved the phone unread badge beside the icon. Comic and
+Office passed the `99+` overlap check at 411, 390, 360 and 320 px.
+The Office header check now measures the card with the requested DM
+title during transitions, keeping the 52 px header and 44 px targets.
+
 ## Browser message refresh during catch-up, December 20, 2026
 
 At `f2e79732`, the device holding the exclusive browser lock reuses the

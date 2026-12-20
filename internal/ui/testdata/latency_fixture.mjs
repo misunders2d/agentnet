@@ -1401,7 +1401,15 @@ try {
  Element.prototype.getBoundingClientRect=function(...args){scrollGeometryReads++;return rectMethod.apply(this,args);};
  try{for(let i=0;i<10;i++)scroller.dispatchEvent(new Event('scroll'));}finally{Element.prototype.getBoundingClientRect=rectMethod;}
  reports.scrollGeometryReads=scrollGeometryReads;
+ // Detaching the jump button at the bottom stalled WebKit for a second
+ // with 4,000 retained rows. It must stay mounted but leave the layout.
+ const jumpButton=scroller.parentElement.querySelector(':scope > button');
+ assert(jumpButton&&onScreen(jumpButton)&&/^(Latest|1 new)$/.test(label(jumpButton)),'missing jump to latest above the bottom');
+ const bottomStart=performance.now();
  scroller.scrollTop=scroller.scrollHeight;scroller.dispatchEvent(new Event('scroll'));await frame();await frame();
+ reports.returnToLatestMs=performance.now()-bottomStart;
+ assert(jumpButton.isConnected&&jumpButton.hidden&&!jumpButton.getClientRects().length,'jump button removed or still visible at the bottom');
+ assert(reports.returnToLatestMs<1100,'return to latest took '+reports.returnToLatestMs+'ms');
  if(above)above.style.minHeight='400px';await frame();await frame();reports.bottomResizeGap=Math.abs(scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop);assert(reports.bottomResizeGap<2,'late height change lost bottom pin');
  // Reopen resets the local window. An exact notification expands before
  // scrolling, and Reply still resolves an older unmounted parent.
