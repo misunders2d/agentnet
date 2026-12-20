@@ -149,6 +149,12 @@ func TestReceiverRouteMigrationAndQuietAttention(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer s.db.Close()
+	var planID, parent, unused int
+	var plan string
+	e = s.db.QueryRow("EXPLAIN QUERY PLAN "+receiverSetupQuery, stateNotRun, stateAwaiting, stateAccepted, statePending).Scan(&planID, &parent, &unused, &plan)
+	if e != nil || !strings.Contains(plan, "USING INDEX inbox_receiver_setup") {
+		t.Fatalf("receiver setup must skip ordinary inbox history: plan %q, error %v", plan, e)
+	}
 	var body string
 	var route sql.NullString
 	if e = s.db.QueryRow(`SELECT body,receiver_route FROM inbox WHERE id='legacy'`).Scan(&body, &route); e != nil || body != "legacy exact body" || route.Valid {

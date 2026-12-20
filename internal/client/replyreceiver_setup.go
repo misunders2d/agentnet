@@ -457,9 +457,17 @@ func (a *Agent) declineReceiverDelegation(ctx context.Context, in envelope.Inner
 	return a.deliver(ctx, env, nil)
 }
 
+const directReceiverRoute = `conv IS NULL AND receiver_route IS NOT NULL`
+
+const receiverSetupLookupSchema = `CREATE INDEX inbox_receiver_setup ON inbox(arrival) WHERE ` + directReceiverRoute
+
+// Use the sparse index in arrival order. The general inbox state and direct
+// indexes otherwise visit ordinary messages on every worker wake.
+const receiverSetupQuery = `SELECT id FROM inbox INDEXED BY inbox_receiver_setup WHERE ` + directReceiverRoute + ` AND json_extract(receiver_route,'$.op')!='request' AND state IN (?,?,?,?) ORDER BY arrival`
+
 // Existing push/worker wake drains setup without invoking a model or polling.
 func (a *Agent) drainReceiverSetups() {
-	rows, err := a.store.db.Query(`SELECT id FROM inbox WHERE conv IS NULL AND receiver_route IS NOT NULL AND json_extract(receiver_route,'$.op')!='request' AND state IN (?,?,?,?) ORDER BY arrival`, stateNotRun, stateAwaiting, stateAccepted, statePending)
+	rows, err := a.store.db.Query(receiverSetupQuery, stateNotRun, stateAwaiting, stateAccepted, statePending)
 	if err != nil {
 		return
 	}
