@@ -1,5 +1,23 @@
 # Next-release interaction coverage and responsiveness
 
+## Keyboard setup and recent agent choices, December 20, 2026
+
+Comic and Office share the setup controls. Using the local response then
+reconciliation pattern from Telegram Web A `f67a408`, the pressed button
+shows the pending action and ignores duplicate presses. A refused operation
+leaves keyboard focus available for retry. A completed step moves to its
+heading. A successful share removes its own trigger, so Done takes focus
+only if the reader was still there. A second confirmed default replaces
+the first confirmation on screen. Other notices and errors stay independent.
+
+`TestComicDefaultAgentSetupRendered` reproduced focus falling to the page
+and contradictory defaults. In Comic with Chromium at 1280 and 390 px,
+Enter to visible pending state took 3–10 ms for Find them, Check again,
+Review changes, Apply changes and the phone's Share again path. Delayed
+responses, duplicate Enter, refusal, retry, Tab and a deliberate focus
+move were checked separately. These timings measure the rendered controls
+in a synthetic setup, without running a real agent.
+
 ## Opening a chat once and reading earlier messages, December 20, 2026
 
 Comic and Office reuse Telegram Web A `f67a408` local updates

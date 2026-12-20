@@ -62,7 +62,7 @@ function agentData(store: Store) {
     if (!store.isActive()) return;
     if (!r) { set({ making: "" }); return; }
     saved(r);
-    store.toast(a.record.label + " answers requests that don’t name an agent.", "ok");
+    store.toast(a.record.label + " answers requests that don’t name an agent.", "ok", "responder");
   }
   return { saved, makeDefault, refresh, get: () => value,
     subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; } };

@@ -34,13 +34,14 @@ for(const a of fixture.catalog.agents)a.default=a===selected&&!body.manual;
 fixture.responder={...fixture.responder,...(selected?.responder||{}),chosen:true,manual:body.manual,agent_id:body.manual?'':selected.record.id,ready:!body.manual,harnesses:seed.responder.harnesses};fixture.overview.me.responder=fixture.responder.harness;fixture.overview.me.responder_dir=fixture.responder.dir;fixture.overview.seq++;return structuredClone(fixture.responder);}
 if(p==='/api/responder')return structuredClone(fixture.responder);
 if(p==='/api/agents'&&body){
-if(body.action==='publish')return {saved:true,published:true,note:''};
+if(body.action==='publish'){if(fixture.gate)await fixture.gate;return {saved:true,published:!fixture.publishBlocked,note:''};}
 if(fixture.managerMode){const a=fixture.catalog.agents.find(a=>a.record.id===body.id);if(!a)throw Error('fixture: manager must retain the exact existing ID');
 if(body.action==='disable'){a.enabled=false;a.responder=null;a.default=false;if(fixture.responder.agent_id===a.record.id)fixture.responder={...fixture.responder,agent_id:'',manual:true,ready:false};}
 else if(body.action==='update'){if(!body.harness||!body.dir?.startsWith('/'))throw Error('fixture: missing configuration must be entered explicitly');a.enabled=true;a.record.harness=body.harness;a.responder={chosen:true,manual:false,harness:body.harness,dir:body.dir,ready:true,harnesses:null};}
 else throw Error('fixture: management must not create a new identity');fixture.overview.seq++;return {saved:true,published:true,note:''};}
 throw Error('fixture: no agent change expected');}
 if(p.startsWith('/api/agents'))return structuredClone(fixture.catalog);
+if(p==='/api/assistant-setup'&&fixture.gate)await fixture.gate;
 if(p==='/api/assistant-setup')return {local:true,harnesses:structuredClone(fixture.tools),...(body?{review_id:'rev-1',note:''}:{})};
 if(p==='/api/folders')return {path:'/home/sergey/explicit-repair',parent:'/home/sergey',home:'/home/sergey',roots:['/'],dirs:[],truncated:false};
 if(p==='/api/groups/invitations')return [];if(p.startsWith('/api/typing/status'))return {send:false,scopes:[]};if(p.includes('/topics'))return {topics:[],placements:[]};if(p==='/api/permissions')return {questions:[],tasks:[]};return {};
@@ -65,7 +66,7 @@ const server = http.createServer((req, res) => {
 });
 
 (async () => {
-  let browser; const shots = [];
+  let browser; const shots = [], timings = [];
   try {
     await new Promise((r) => server.listen(0, '127.0.0.1', r)); const origin = 'http://127.0.0.1:' + server.address().port;
     browser = await chromium.launch({ headless: true, executablePath: process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium' });
@@ -119,6 +120,44 @@ const server = http.createServer((req, res) => {
       await shot('choose');
       { const f = path.join(evidence, 'default-agent-codex-' + width + '.png'); await codexItem.screenshot({ path: f }); shots.push(f); }
 
+      // Enter must not send a second request or drop focus on the page body.
+      const button = name => page.getByRole('button', {name, exact:true});
+      const focused = locator => locator.evaluate(el => el.matches(':focus'));
+      const pressHeld = async (name, pending, {fail=false, move=false}={}) => {
+        await page.evaluate(fail => {
+          fixture.gate = new Promise((resolve,reject) => { fixture.release = () => {
+            fixture.gate = null;
+            if (fail) reject(Error('fixture: setup status unavailable')); else resolve();
+          }; });
+        }, fail);
+        await button(name).focus();
+        const start = Date.now();
+        await page.keyboard.press('Enter'); await button(pending).waitFor();
+        const feedbackMs = Date.now() - start;
+        assert(feedbackMs < 1100, name + ' feedback took ' + feedbackMs + ' ms');
+        timings.push({width, name, feedbackMs});
+        await page.keyboard.press('Enter');
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+        assert(await focused(button(pending)), name + ' keeps focus while waiting');
+        assert(await button(pending).isDisabled(), name + ' announces busy');
+        const elsewhere = page.getByRole('navigation', {name:'Main'}).getByRole('button', {name:'Agents', exact:true});
+        if (move) await elsewhere.focus();
+        await page.evaluate(() => fixture.release());
+        if (fail) await page.getByRole('alert').filter({hasText:'setup status unavailable'}).waitFor();
+        if (fail || name === 'Check again') {
+          await button(name).waitFor();
+          assert(await focused(move ? elsewhere : button(name)), name + ' leaves focus where the reader put it');
+        }
+      };
+      const statusReads = () => page.evaluate(() => fixture.requests.filter(r => r.path === '/api/assistant-setup' && !r.body).length);
+      const beforeReads = await statusReads();
+      await pressHeld('Check again', 'Looking…');
+      await pressHeld('Check again', 'Looking…', {fail:true});
+      await pressHeld('Check again', 'Looking…', {move:true});
+      await page.getByRole('alert').waitFor({state:'detached'});
+      assert.equal(await statusReads() - beforeReads, 3, 'one status read per press during duplicate input');
+      assert.deepEqual(await requests('/api/assistant-setup'), [], 'Check again only reads');
+
       // Change the default agent right there: Claude, same folder.
       await def.getByRole('button', { name: 'Change default agent', exact: true }).click();
       await def.locator('label').filter({ hasText: 'Claude' }).filter({ hasText: 'Installed here' }).click();
@@ -129,15 +168,28 @@ const server = http.createServer((req, res) => {
       assert.match(await codexItem.innerText(), new RegExp(other), 'Codex keeps its exact identity after changing default harness');
 
       // Review keeps each current identity; applying creates no duplicate.
-      await page.getByRole('button', { name: 'Review changes', exact: true }).click();
+      await button('Check again').focus();
+      await page.keyboard.press('Tab');
+      assert(await focused(button('Review changes')), 'Tab reaches Review changes');
+      await pressHeld('Review changes', 'Reading changes…', {fail:true});
+      await page.keyboard.press('Enter');
       await page.getByRole('heading', { name: 'Check the changes', exact: true }).waitFor();
       const review = await page.getByRole('region', { name: 'Set up your agents', exact: true }).innerText();
       assert.match(review, /Existing setup: Codex/); assert.doesNotMatch(review, /Stays as it is: Zenbook|agents run Codex/);
       await shot('review');
-      await page.getByRole('button', { name: 'Apply changes', exact: true }).click();
+      if (width === 390) await page.evaluate(() => { fixture.publishBlocked = true; });
+      await pressHeld('Apply changes', 'Applying…');
       await page.getByRole('heading', { name: 'Agent setup saved', exact: true }).waitFor();
       assert.deepEqual((await requests('/api/agents')).map((b) => b.action), ['publish'], 'no agent is created, updated or turned off');
-      assert.deepEqual((await requests('/api/assistant-setup')).map(b=>b.action),['review','apply'],'review and apply each run once');
+      assert.deepEqual((await requests('/api/assistant-setup')).map(b=>b.action),['review','review','apply'],'one refused review, one retry, one apply');
+      if (width === 390) {
+        await pressHeld('Share again', 'Sharing…', {fail:true});
+        await page.evaluate(() => { fixture.publishBlocked = false; });
+        await page.keyboard.press('Enter');
+        await button('Share again').waitFor({state:'detached'});
+        assert(await focused(button('Done')), 'focus moves to Done after confirmed publication');
+        assert.deepEqual((await requests('/api/agents')).map(b=>b.action), ['publish','publish','publish']);
+      }
       const unchanged=await page.evaluate(()=>fixture.catalog.agents.filter(a=>Object.values(fixture.ids).slice(0,5).includes(a.record.id)).map(a=>({record:a.record,responder:a.responder})));
       assert.deepEqual(unchanged,catalog.agents.map(a=>({record:a.record,responder:a.record.id===ids.claude?{...a.responder,dir:other}:a.responder})),'only the explicitly changed Claude working folder differs; all original IDs and retired records remain');
 
@@ -150,6 +202,8 @@ const server = http.createServer((req, res) => {
       assert.deepEqual(await requests('/api/responder'),[{manual:false,harness:'claude',dir:other},{agent_id:ids.pi,manual:false,harness:'',dir:''}]);
       assert.equal(await page.evaluate(()=>fixture.responder.agent_id),ids.pi,'default points to the exact existing Pi ID');
       assert.equal(await yours.locator('article').count(),3,'default changes never add a second identity for a harness');
+      await page.getByRole('status').filter({hasText:'Pi answers requests'}).waitFor();
+      assert.equal(await page.getByRole('status').filter({hasText:'Claude answers for you'}).count(), 0, 'superseded default is no longer announced');
       await shot('existing-default');
       await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: width < 700 ? 'You' : 'Settings', exact: true }).click();
       await page.getByRole('button', {name: /^Coding agents/}).click();
@@ -165,7 +219,8 @@ const server = http.createServer((req, res) => {
           a.responder={chosen:true,manual:false,harness:'codex',dir:id===fixture.ids.zenbook?'/home/sergey/chosen-saved':'/home/sergey/older-saved',ready:true,harnesses:null};
         }
       });
-      await page.getByRole('button',{name:'Find them',exact:true}).click();
+      await pressHeld('Find them', 'Looking…', {fail:true});
+      await page.keyboard.press('Enter');
       await page.getByRole('heading',{name:'Choose your agents',exact:true}).waitFor();
       const manager=page.getByRole('button',{name:'Manage saved setups',exact:true});await manager.waitFor();
       const exact=page.locator('[data-agent-setup="'+ids.zenbook+'"]');
@@ -199,6 +254,6 @@ const server = http.createServer((req, res) => {
       await shot('saved-setup-manager');
       assert.deepEqual(errors, []);
     }
-    console.log(JSON.stringify({ ok: true, shots }));
+    console.log(JSON.stringify({ ok: true, timings, shots }));
   } finally { if (browser) await browser.close(); server.close(); }
 })().catch((e) => { console.error(e); process.exitCode = 1; });

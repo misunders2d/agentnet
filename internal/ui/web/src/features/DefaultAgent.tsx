@@ -51,7 +51,7 @@ export function DefaultAgentChoice({ view, saved, extra, inline = false, onCance
     const change: T.ResponderChange = choice === MANUAL ? { manual: true, harness: "", dir: "" } : { manual: false, harness: choice, dir: dir.trim() };
     const r = await store.run((a) => a.setResponder(change));
     setBusy(false);
-    if (r) { confirmedChoice(); confirmedDir(); store.toast(choice === MANUAL ? "Questions and tasks now wait for you." : harnessName(choice) + " answers for you from now on.", "ok"); saved(r); }
+    if (r) { confirmedChoice(); confirmedDir(); store.toast(choice === MANUAL ? "Questions and tasks now wait for you." : harnessName(choice) + " answers for you from now on.", "ok", "responder"); saved(r); }
   };
 
   if (busy) return <div role="status" className="rounded-xl bg-sunken p-4">

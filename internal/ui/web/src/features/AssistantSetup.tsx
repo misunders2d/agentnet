@@ -59,6 +59,7 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const alive = useRef(true);
+  const doneButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const errorBox = useRef<HTMLParagraphElement>(null);
   const moved = useRef(false);
@@ -147,15 +148,25 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
     }
   };
 
-  const share = async () => {
+  const share = async (event: React.MouseEvent<HTMLButtonElement>) => {
     if (busy) return;
+    const trigger = event.currentTarget;
     setBusy("share"); setError("");
     try {
       const r = await calls.changeAgents({ action: "publish" });
       if (!alive.current) return;
+      if (r.published && trigger.matches(":focus")) doneButton.current?.focus();
       setDone((d) => d && { ...d, shared: !!r.published }); setBusy("");
     } catch (e) { fail(e); }
   };
+
+  // Keep the pressed control in the tab order through errors and retries.
+  // Each handler ignores repeats. Other actions remain natively disabled.
+  const pending = (action: string, unavailable = false) => ({
+    disabled: unavailable || (!!busy && busy !== action),
+    "aria-disabled": busy === action || undefined,
+    className: "aria-disabled:pointer-events-none aria-disabled:bg-sunken aria-disabled:text-muted aria-disabled:shadow-none",
+  });
 
   const leave = () => { setError(""); setReview(null); if (onDone) onDone(); else setStage("home"); };
   const setPick = (id: string, p: AgentPick) => setPicks((m) => new Map(m).set(id, p));
@@ -191,7 +202,7 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
         {stage === "home" && <>
           <p className="text-[15px] text-text-2">Set up a Claude Code, Codex, Pi or OMP agent for chats, questions and approved tasks. It uses your own settings, skills, plugins and sign-in.</p>
           {o && <p className="text-[15px] text-text-2">{o.me.responder ? "Your default agent, used when a request names no agent, is " + harnessName(o.me.responder) + "." : "This computer has no default agent, so questions wait for you."} The next step shows it, and you can change it there.</p>}
-          <Button variant="act" disabled={!!busy} onClick={read}>{busy === "read" ? "Looking…" : "Find them"}</Button>
+          <Button variant="act" {...pending("read")} onClick={read}>{busy === "read" ? "Looking…" : "Find them"}</Button>
         </>}
 
         {stage === "choose" && <>
@@ -218,8 +229,8 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
           <Hint className="px-1">{picked.length} chosen. Setup gives nobody your history or permission to give tasks.</Hint>
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="ghost" disabled={!!busy} onClick={leave}>{onDone ? "Back" : "Cancel"}</Button>
-            <Button variant="outline" disabled={!!busy} onClick={read}>{busy === "read" ? "Looking…" : "Check again"}</Button>
-            <Button variant="act" disabled={!!busy || !picked.length} onClick={toReview}>{busy === "review" ? "Reading changes…" : "Review changes"}</Button>
+            <Button variant="outline" {...pending("read")} onClick={read}>{busy === "read" ? "Looking…" : "Check again"}</Button>
+            <Button variant="act" {...pending("review", !picked.length)} onClick={toReview}>{busy === "review" ? "Reading changes…" : "Review changes"}</Button>
           </div>
         </>}
 
@@ -239,7 +250,7 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
           {review.note && <Details><p>{review.note}</p></Details>}
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="ghost" disabled={!!busy} onClick={() => { setReview(null); setError(""); setStage("choose"); }}>Back</Button>
-            <Button variant="act" disabled={!!busy} onClick={apply}>{busy === "apply" ? "Applying…" : "Apply changes"}</Button>
+            <Button variant="act" {...pending("apply")} onClick={apply}>{busy === "apply" ? "Applying…" : "Apply changes"}</Button>
           </div>
         </>}
 
@@ -260,12 +271,12 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
           {done?.shared === false && (
             <p className="flex flex-wrap items-center gap-x-3 rounded-2xl bg-guest-bg px-3.5 py-2 text-[14px] font-semibold text-guest-ink">
               Saved here, but others can’t see {them(done.agents.length)} yet.
-              <button type="button" disabled={!!busy} className="min-h-11 font-bold underline underline-offset-2" onClick={share}>{busy === "share" ? "Sharing…" : "Share again"}</button>
+              <button type="button" aria-disabled={busy === "share" || undefined} className="min-h-11 font-bold underline underline-offset-2 aria-disabled:pointer-events-none" onClick={share}>{busy === "share" ? "Sharing…" : "Share again"}</button>
             </p>
           )}
           {view?.note && <Details><p>{view.note}</p></Details>}
           <div className="flex justify-end">
-            <Button variant="act" onClick={leave}>Done</Button>
+            <Button ref={doneButton} variant="act" onClick={leave}>Done</Button>
           </div>
         </>}
 
