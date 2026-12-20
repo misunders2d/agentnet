@@ -145,8 +145,8 @@ export interface State {
   dismissPending: Record<string, PendingDismiss>;
   messageChanges: Record<string, MessageChange>;
   reminderChanges: Record<string, ReminderChange>;
-  blockPending: Record<string, boolean>; // person -> blocked, shown before the host confirms
-  muteChanges: Record<string, { muted: boolean }>; // conversation -> chosen mute, shown before the host confirms
+  blockPending: Record<string, { enabled: boolean }>; // person -> blocked, shown before the host confirms
+  muteChanges: Record<string, { enabled: boolean }>; // conversation -> chosen mute, shown before the host confirms
   pictureChange?: { person: T.PersonView; seq: number; png: string; saved?: T.PersonView };
   personRename?: { request: { person: string; original: string; label: string }; saved?: T.PersonView; error?: string };
   serviceSaving?: boolean;

@@ -1,5 +1,23 @@
 # Next-release interaction coverage and responsiveness
 
+## Undo a block during a slow save, December 20, 2026
+
+At `02d4b278` a slow Block overtook a later Unblock. The composer
+returned, then the synthetic host ended with the person blocked.
+The existing Telegram Web A `f67a408` local change and reconciliation
+flow and the per-chat order from skins `9d9bab5` now cover both settings.
+Each person block and conversation mute has one writer. The latest tap
+changes the visible state immediately. A confirmation updates the value
+underneath that choice. A final refusal restores it and explains why.
+Only the host controls actual admission. The blocked bar says “Blocking…”
+until the host answers.
+
+In `TestBlockRendered` on Chromium at 1280 and 390 px, undoing a block
+while its write was held restored the composer in 40 and 27 ms. A stale
+read left it visible. The host received exactly Block followed by Unblock
+and finished unblocked. Separate refusal and retry checks passed, as did
+the Comic and Office mute paths in `TestInstantFeedbackRendered`.
+
 ## Chats, group creation and invitations, December 20, 2026
 
 The named navigation fixture for app #140 adds one group alongside the
@@ -92,6 +110,13 @@ then failed on the second cycle on the previous app, and passed twice
 on the changed app with animations disabled. It also passed with normal
 animations on Android 15. These are owned WebView
 callback and window tests. Media decoding is checked separately.
+
+Signed Android 15 runs at `02d4b278` passed with
+[normal history](https://github.com/misunders2d/agentnet/actions/runs/50676409946)
+and [10× history](https://github.com/misunders2d/agentnet/actions/runs/50676412568).
+Each upgrade preserved the checksum of 200 messages from v0.11.33.
+History, navigation, composition and video accounted for 79 and 124
+WebView actions, with worst local feedback 257.4 and 441.1 ms respectively.
 
 ## Return to the newest message, December 20, 2026
 

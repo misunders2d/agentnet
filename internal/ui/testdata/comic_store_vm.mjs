@@ -18,7 +18,7 @@ import * as invitationSends from '../web/src/invitation-sends.ts';
 import * as readVisit from '../web/src/read-visit.ts';
 import * as dismissProjection from '../web/src/dismiss-projection.ts';
 import { exactLanding } from '../web/src/exact-landing.ts';
-import { chatMutes } from '../web/src/chat-mutes.ts';
+import { chatPreferences } from '../web/src/chat-preferences.ts';
 import { registerYouTubeMarkedFallback } from './youtube_marked_fixture.mjs';
 
 const editURL = new URL('../web/src/edit-attachments.ts', import.meta.url).href;
@@ -59,7 +59,7 @@ const baseBindings = {
   ...editAttachments,
   ...topicChanges,
   ...invitationSends,
-  exactLanding, chatMutes,
+  exactLanding, chatPreferences,
   api,
   errorText,
   pendingSends,

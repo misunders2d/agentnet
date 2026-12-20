@@ -50,10 +50,10 @@ async function timed(page,label,act,done){const t0=Date.now();await act();await 
   if(shots)await page.screenshot({path:path.join(shots,'block-confirm-'+width+'.png')});
   // Held: the chat shows the block at once; a stale overview cannot undo it; other controls respond.
   await page.evaluate(()=>{fixture.hold=true;});
-  await timed(page,'block shown',()=>dialog.getByRole('button',{name:'Block'}).click(),()=>page.getByText('You blocked Dan. Their direct messages are hidden.',{exact:true}).waitFor());
+  await timed(page,'block shown',()=>dialog.getByRole('button',{name:'Block'}).click(),()=>page.getByText('Blocking Dan…',{exact:true}).waitFor());
   await dialog.waitFor({state:'hidden'});
   await page.evaluate(()=>{fixture.stale=true;return fixture.store.refetch();});
-  await page.getByText('You blocked Dan.',{exact:false}).waitFor();
+  await page.getByText('Blocking Dan…',{exact:true}).waitFor();
   await timed(page,'unrelated while held',()=>page.getByRole('button',{name:/^Unrelated/}).click(),()=>page.getByRole('button',{name:'Unrelated 1'}).waitFor());
   await page.evaluate(()=>{fixture.stale=false;fixture.release();});
   await page.getByText('Blocked Dan',{exact:true}).waitFor();
@@ -71,6 +71,22 @@ async function timed(page,label,act,done){const t0=Date.now();await act();await 
   await page.getByRole('button',{name:'Unblock'}).click();
   await page.getByText('Unblocked Dan',{exact:true}).waitFor();await page.getByLabel('Message Dan').waitFor();
   assert.deepEqual(await page.evaluate(()=>fixture.blocked),[]);
+  // Delayed first reply. The user's next choice wins even when the first
+  // write can't complete yet. Do not report a save before it is confirmed.
+  await page.evaluate(()=>{fixture.hold=true;fixture.calls=[];});
+  await page.getByRole('button',{name:'Block Dan…'}).click();
+  await dialog.getByRole('button',{name:'Block'}).click();
+  await page.waitForFunction(()=>fixture.held.length===1);
+  await page.evaluate(()=>{fixture.hold=false;});
+  await timed(page,'undo during block',()=>page.getByRole('button',{name:'Unblock'}).click(),()=>page.getByLabel('Message Dan').waitFor());
+  await page.evaluate(()=>fixture.store.refetch());
+  await page.getByLabel('Message Dan').waitFor();
+  assert.deepEqual(await page.evaluate(()=>fixture.calls.map(c=>c.blocked)),[true],'a later unblock cannot pass the blocked write');
+  await page.evaluate(()=>fixture.release());
+  await page.waitForFunction(()=>fixture.calls.length===2 && !('dan' in fixture.store.get().blockPending));
+  assert.deepEqual(await page.evaluate(()=>fixture.calls),[{person:'dan',blocked:true},{person:'dan',blocked:false}]);
+  assert.deepEqual(await page.evaluate(()=>fixture.blocked),[]);
+  await page.getByLabel('Message Dan').waitFor();
   assert.deepEqual(errors,[]);await page.close();
  }
  console.log('Block PASS '+timings.join(', '));

@@ -9,7 +9,7 @@ import { Confirm } from "./Message.actions";
 
 export function useBlocked(person?: string) {
   const store = useApp();
-  return useStore(store, s => !!person && (s.blockPending[person] ?? !!s.overview?.blocked?.includes(person)));
+  return useStore(store, s => !!person && (s.blockPending[person]?.enabled ?? !!s.overview?.blocked?.includes(person)));
 }
 
 export function BlockConfirm({ person, name, open, onOpenChange }: { person: string; name: string; open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -24,8 +24,9 @@ export function BlockConfirm({ person, name, open, onOpenChange }: { person: str
 // BlockedBar takes the composer's place in a chat with a blocked person.
 export function BlockedBar({ person, name }: { person: string; name: string }) {
   const store = useApp();
+  const pending = useStore(store, s => s.blockPending[person]?.enabled);
   return <div role="status" className="flex items-center gap-3 border-t border-hairline bg-surface px-4 py-3">
-    <p className="min-w-0 flex-1 text-[15px] text-text-2">You blocked {name}. Their direct messages are hidden.</p>
+    <p className="min-w-0 flex-1 text-[15px] text-text-2">{pending ? <>Blocking {name}…</> : <>You blocked {name}. Their direct messages are hidden.</>}</p>
     <Button size="sm" variant="act" onClick={() => void store.setBlocked(person, false, name)}>Unblock</Button>
   </div>;
 }

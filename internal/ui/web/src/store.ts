@@ -16,7 +16,7 @@ import { mainPreferences, personRoots } from "./person-topics.mjs";
 import { skin as brand } from "./skin/brand";
 import { share } from "./structural";
 import { scheduleSaves, type ScheduleSave } from "./schedule-saves";
-import { chatMutes } from "./chat-mutes";
+import { chatPreferences } from "./chat-preferences";
 import { exactLanding } from "./exact-landing";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
 import { replyText } from "./reply-quote.mjs";
@@ -111,11 +111,13 @@ export class Store {
   private reminderOverviewCache?: { source: T.Overview; changes: State["reminderChanges"]; value: T.Overview };
   private reactionSequence = 0;
   private reacting = new Map<string, { pending: PendingReaction; work: Promise<{ note: string } | undefined> }>();
-  readonly mutes = chatMutes({
+  private readonly preferences = chatPreferences({
     alive: () => this.alive, get: () => this.state, set: p => this.set(p), api: () => this.api,
     reconcile: () => { ++this.overviewRequest; void this.load(false); },
     toast: (text, tone) => this.toast(text, tone), errorText,
   });
+  readonly setBlocked = this.preferences.block;
+  readonly setMuted = this.preferences.mute;
   private dismissSequence = 0;
   private dismissing = new Map<string, { intent: string; token: number; work: Promise<{ note: string }> }>();
   private dismissOverview?: { source: T.Overview; pending: State["dismissPending"]; value: T.Overview };
@@ -2618,24 +2620,6 @@ export class Store {
 
   // run performs one action and reports its failure in words; the change
   // stream then brings what it changed.
-  // Block or unblock a person's direct messages (MEL-612). The chat changes at
-  // once; a failure restores it and says so.
-  async setBlocked(person: string, blocked: boolean, name: string) {
-    const pending = (p: Record<string, boolean>) => this.set({ blockPending: p });
-    pending({ ...this.state.blockPending, [person]: blocked });
-    try {
-      await this.api.setBlocked(person, blocked);
-      await this.refetch();
-      if (this.alive) this.toast((blocked ? "Blocked " : "Unblocked ") + name, "ok");
-    } catch (e) {
-      if (this.alive) this.toast((blocked ? "Could not block " : "Could not unblock ") + name + ": " + errorText(e), "error");
-    } finally {
-      if (this.alive && this.state.blockPending[person] === blocked) {
-        const p = { ...this.state.blockPending }; delete p[person]; pending(p);
-      }
-    }
-  }
-
   async run<R>(fn: (a: Api) => Promise<R>, ok?: string, refresh?: "wait"): Promise<R | undefined> {
     try {
       const r = await fn(this.api);
