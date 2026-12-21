@@ -153,16 +153,23 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  assert(words(stoppedArticle()).includes(noDevice),'a returned stopped row shows its latest reason');assert(!words(stoppedArticle()).includes(keyWords));
  assert(words(ph.get()).includes('This message still needs review. The list could not refresh.'));
  api.schedules=readSchedules;
- // MEL-951: a scheduled GIF or sticker reads as words in the row and as a
- // removable picture in the editor; changing the words keeps the exact item.
- const gif=pack.mediaPack.find(i=>i.kind==='gif');
- rows.unshift({...rows[2],id:'media',rev:1,state:'pending',detail:'',body:'Picture later\n\n'+pack.mediaText(gif),due:new Date(Date.UTC(2034,0,1)).toISOString()});revision++;ph.render();await drain();
+ // MEL-951: a scheduled GIF is a saved reference. Only stickers ship in the
+ // pack. Editing the caption keeps the GIF even after removing the sticker.
+ const gif=pack.savedItem('klipy/gif/high-five'),sticker=pack.mediaPack.find(i=>i.kind==='sticker');
+ const gifLine=pack.mediaText(gif),stickerLine=pack.mediaText(sticker);
+ rows.unshift({...rows[2],id:'media',rev:1,state:'pending',detail:'',body:'Picture later\n\n'+gifLine+'\n'+stickerLine,due:new Date(Date.UTC(2034,0,1)).toISOString()});revision++;ph.render();await drain();
  const search2=pn().find(n=>n.tag==='input'&&n.props.type==='search');search2.props.onChange({target:{value:'Picture later'}});await drain();
- assert(words(ph.get()).includes(gif.name+' GIF'));assert(!words(ph.get()).includes(gif.id),'no marker in the list');
+ const preview=words(ph.get());
+ assert(preview.includes('high five GIF')&&preview.includes(sticker.name+' sticker'));
+ assert(!preview.includes(gifLine)&&!preview.includes(stickerLine),'no marker in the list');
  pf('Button','Edit schedule').props.onClick();await drain();
- assert.equal(pf('textarea','Scheduled message text').props.value,'Picture later');assert.equal(pn().find(n=>n.tag==='MediaDraft').props.items[0].id,gif.id);
+ assert.equal(pf('textarea','Scheduled message text').props.value,'Picture later');
+ const mediaDraft=()=>pn().find(n=>n.tag==='MediaDraft').props;
+ assert.deepEqual(mediaDraft().items.map(item=>item.id),[gif.id,sticker.id]);
+ mediaDraft().onRemove(1);await drain();
+ assert.deepEqual(mediaDraft().items.map(item=>item.id),[gif.id]);
  pf('textarea','Scheduled message text').props.onChange({target:{value:'Picture later, edited'}});await drain();pf('Button','Save schedule changes').props.onClick();await drain();
- assert.equal(calls.filter(c=>c[0]==='edit').at(-1)[1].body,'Picture later, edited\n\n'+pack.mediaText(gif));
+ assert.equal(calls.filter(c=>c[0]==='edit').at(-1)[1].body,'Picture later, edited\n\n'+gifLine);
  const beforeLeave=calls.length;pageTab='chats';ph.render();await drain();revision++;ph.render();await drain();assert.equal(calls.length,beforeLeave,'leaving animation never fetches schedules after switching tabs');ph.stop();
  // Execute the original shared clearSent guard after the actual schedule scope/file guard.
  const composer=source('features/Composer.tsx'),fn=composer.match(/^  function clearSent\([\s\S]*?^  }/m)[0];
