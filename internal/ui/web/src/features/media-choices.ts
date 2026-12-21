@@ -9,6 +9,9 @@ type ChoiceStorage = () => Pick<Storage, "getItem" | "setItem">;
 export const choicesKey = "agentnet.messenger.media-choices.v1";
 export const mediaLimits = { favorites: 48, recent: 8 };
 const local: ChoiceStorage = () => localStorage;
+const heard = new Set<() => void>();
+/** onChoices: told after each change here, so the picker and the draft agree. */
+export const onChoices = (changed: () => void) => { heard.add(changed); return () => { heard.delete(changed); }; };
 let unsaved: MediaChoices | undefined; // what a refused write would have kept, for this visit
 
 const ids = (value: unknown, max: number) =>
@@ -25,6 +28,7 @@ export function readChoices(storage = local): MediaChoices {
 
 function save(next: MediaChoices, storage: ChoiceStorage) {
   try { storage().setItem(choicesKey, JSON.stringify(next)); unsaved = undefined; } catch { unsaved = next; }
+  heard.forEach((changed) => changed());
   return next;
 }
 

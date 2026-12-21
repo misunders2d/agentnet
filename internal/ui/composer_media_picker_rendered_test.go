@@ -17,6 +17,7 @@ import (
 // Synthetic chats for the GIF and sticker picker (MEL-951): a direct message
 // with a topic, and a group with an agent. Sends are recorded as they reach the
 // provider, and can be held or refused.
+// The page's own check picks the items, so nothing here names one.
 type mediaPickerFixture struct {
 	*pictureFixture
 	Participants
@@ -33,7 +34,7 @@ const (
 	mediaPickerAgent = "11111111111111111111111111111111"
 )
 
-func (f *mediaPickerFixture) reset() {
+func (f *mediaPickerFixture) reset(gif, sticker, listed string) {
 	f.lock.Lock()
 	defer f.lock.Unlock()
 	if f.hold != nil {
@@ -51,10 +52,10 @@ func (f *mediaPickerFixture) reset() {
 	f.messages = map[string][]DMMessage{
 		"picture-chat": {
 			topic,
-			row("m-mixed", "Before the picture\n😄 [GIF · Grin · an1/grin]\nAfter the picture"),
-			row("m-sticker", "🚀 [Sticker · Rocket · an1/rocket]"),
-			row("m-list", "- first\n- second\n\n🎯 [Sticker · Target · an1/target]"),
-			row("m-inert", "Inline 😄 [GIF · Grin · an1/grin] stays text\n\n```\n😄 [GIF · Grin · an1/grin]\n```\n\n> 😄 [GIF · Grin · an1/grin]\n\n😄 [GIF · Grin · an9/unknown]"),
+			row("m-mixed", "Before the picture\n"+gif+"\nAfter the picture"),
+			row("m-sticker", sticker),
+			row("m-list", "- first\n- second\n\n"+listed),
+			row("m-inert", "Inline "+gif+" stays text\n\n```\n"+gif+"\n```\n\n> "+gif+"\n\n😄 [GIF · Grin · an9/unknown]"),
 		},
 		mediaPickerGroup: {row("g-hello", "Hello group")},
 	}
@@ -149,7 +150,7 @@ func TestComposerMediaPickerRendered(t *testing.T) {
 		t.Skip("opt-in rendered GIF and sticker picker")
 	}
 	f := &mediaPickerFixture{pictureFixture: newPictureFixture()}
-	f.reset()
+	f.reset("", "", "")
 	ts := httptest.NewUnstartedServer(nil)
 	defer ts.Close()
 	app := New(f, ts.Listener.Addr().String(), testToken).Handler()
@@ -158,7 +159,8 @@ func TestComposerMediaPickerRendered(t *testing.T) {
 		if name, ok := strings.CutPrefix(r.URL.Path, "/fixture-media/"); ok {
 			switch name {
 			case "reset":
-				f.reset()
+				q := r.URL.Query()
+				f.reset(q.Get("gif"), q.Get("sticker"), q.Get("listed"))
 			case "hold":
 				f.lock.Lock()
 				f.hold = make(chan struct{})

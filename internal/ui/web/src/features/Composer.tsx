@@ -17,7 +17,7 @@ import { errorText, type T } from "../api";
 import { useAgentNames, useApp, useWide } from "../context";
 import { agentHistoryThread, agentName, deviceTarget, deviceWho, firstLine, niceDevice, participants, personName, scopeMatches, threadAgentHost, threadAgentKey, threadAgentID, threadAuthor, whoName } from "../model";
 import { useStore, type Draft, type StagedFile } from "../store";
-import { EmojiPicker, useEmojiPreload } from "./Emoji";
+import { useEmojiPreload } from "./Emoji";
 import { DropTarget, FilesTray, bytes, draftFiles, droppedDrafts, overLimit, releaseFiles, useFileDrop } from "./Composer.files";
 import type { DroppedFile } from "../host";
 import { agentTargets, spanAgentTargets, withoutAgents, candidates, decode, encode, guestAuthor, matches, plainAgentMention, shift, trigger, type Candidate, type PlainAgentMention, type Span } from "./Composer.mentions";
@@ -41,7 +41,7 @@ import { YouTubeDraftCard, useYouTubeDraft } from "./YouTubePreview";
 import { youtubeLinks } from "../youtube";
 import { inlineQuote, quotedBody, replyText } from "../reply-quote.mjs";
 import { previewText } from "../linkText";
-import { MediaPicker } from "./MediaPicker";
+import { ComposerPicker, pickerLabel, type PickerTab } from "./MediaPicker";
 import { MediaDraft } from "./PackMedia";
 import { joinMedia, mediaWords, splitMedia } from "./media-text.mjs";
 import type { MediaItem } from "./media-pack.mjs";
@@ -74,6 +74,7 @@ const readDraft = (s: string) => { const { typed, media } = splitMedia(s); retur
 const sentText = ({ text, spans, media }: ReturnType<typeof readDraft>) => joinMedia(encode(text, spans, true).trim(), media);
 
 const EMPTY: Draft = { text: "" };
+let mediaTab: PickerTab = "gif"; // GIFs or stickers, whichever was looked at last on this visit
 type SendPreview = { file: File; stage?: unknown };
 // Whether the desktop formatting strip shows above the draft: closed until
 // this device's person opens it with Aa, as on a phone and in Slack/Telegram
@@ -125,7 +126,9 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   const caretNext = useRef<number | null>(null);
   const composingRef = useRef<{ conv: string; text: string; spans: Span[]; agent?: string; draftText: string } | null>(null);
   const emojiButton = useRef<HTMLButtonElement>(null);
-  const [emojiHandle] = useState(() => Popover.createHandle()); // the smiley sits in the field, outside Popover.Root
+  const mediaButton = useRef<HTMLButtonElement>(null);
+  const pickerPopup = useRef<HTMLDivElement>(null);
+  const [pickerHandle] = useState(() => Popover.createHandle()); // its two buttons sit in the field, outside Popover.Root
   const androidPreparing = useRef(new Set<string>());
   const answering = useRef(new Set<string>());                        // requests this person chose to answer by hand
   const mediaJobs = useRef(new Map<string, { controller: AbortController; cancel: () => void }>());
@@ -140,10 +143,9 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   const [mentionRange, setMentionRange] = useState<{from: number; to: number} | null>(null);
   const [droppedAgent, setDroppedAgent] = useState<{ conv: string; name: string; draftText: string } | null>(null);
   useEffect(() => { setMentionRange(null); setDroppedAgent(null); composingRef.current = null; }, [conv]);
-  const [emojiOpen, setEmojiOpen] = useState(false);
-  const mediaButton = useRef<HTMLButtonElement>(null);
-  const [mediaHandle] = useState(() => Popover.createHandle());
-  const [mediaOpen, setMediaOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerTab, setPickerTab] = useState<PickerTab>("emoji");
+  const showTab = (tab: PickerTab) => { if (tab !== "emoji") mediaTab = tab; else setEmojiWarm(true); setPickerTab(tab); };
   const [emojiWarm, setEmojiWarm] = useState(false); // load emoji data before the first open
   const [schedulePane, setSchedulePane] = useState<SchedulePane>(null);
   const [audienceOpen, setAudienceOpen] = useState(false);
@@ -151,7 +153,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   const [phoneFormat, setPhoneFormat] = useState(false);        // phone/short: strip in place of the tools
   const short = useShort();
   useEffect(() => setPhoneFormat(false), [conv]);
-  useEffect(() => setMediaOpen(false), [conv]);
+  useEffect(() => setPickerOpen(false), [conv]);
   useEffect(() => setSchedulePane(null), [conv]);
   useEffect(() => setAudienceOpen(false), [conv]);
   const [zone, setZone] = useState<HTMLElement | null>(null);
@@ -453,7 +455,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   function chooseItem(item: MediaItem) {
     setNotice(null);
     setMedia([item]);
-    setMediaOpen(false);
+    setPickerOpen(false);
     announce(item.name + (item.kind === "gif" ? " GIF" : " sticker") + " added. Send when ready.");
   }
 
@@ -1306,11 +1308,11 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
               onMouseDown={keep} onClick={openMentions} className={toolButton}>
               <IconAt size={21} stroke={2.2} aria-hidden="true" />
             </button>}
-            <Popover.Trigger handle={emojiHandle} ref={emojiButton} aria-label="Emoji" title="Emoji" disabled={sending}
+            <Popover.Trigger handle={pickerHandle} ref={emojiButton} aria-label="Emoji" title="Emoji" disabled={sending}
               onMouseDown={keep} onPointerEnter={() => setEmojiWarm(true)} onClick={() => setEmojiWarm(true)} className={toolButton}>
               <IconMoodSmile size={21} stroke={2} aria-hidden="true" />
             </Popover.Trigger>
-            <Popover.Trigger handle={mediaHandle} ref={mediaButton} aria-label="GIFs and stickers" title="GIFs and stickers" disabled={sending}
+            <Popover.Trigger handle={pickerHandle} ref={mediaButton} aria-label="GIFs and stickers" title="GIFs and stickers" disabled={sending}
               onMouseDown={keep} className={toolButton}>
               <IconSticker2 size={21} stroke={2} aria-hidden="true" />
             </Popover.Trigger>
@@ -1331,24 +1333,18 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       <input ref={picker} type="file" multiple hidden tabIndex={-1} onChange={(e) => { addFiles([...(e.target.files || [])]); e.target.value = ""; }} />
       {dragRect && <DropTarget rect={dragRect} lim={lim} />}
 
-      <Popover.Root open={emojiOpen} onOpenChange={setEmojiOpen} handle={emojiHandle}>
+      {/* One panel for both buttons: the smiley opens its emoji, the sticker its GIFs or stickers. */}
+      <Popover.Root open={pickerOpen} handle={pickerHandle}
+        onOpenChange={(open, { trigger }) => { if (open) showTab(trigger === mediaButton.current ? mediaTab : "emoji"); setPickerOpen(open); }}>
         <Popover.Portal container={portal}>
           <Popover.Positioner anchor={emojiButton} side="top" align="end" sideOffset={12} collisionPadding={12} collisionAvoidance={{ fallbackAxisSide: "none" }} className="z-40">
-            <Popover.Popup finalFocus={field} aria-label="Emoji"
+            {/* On a phone the cursor stays out of the field after a GIF or sticker: the keyboard would cover the choice waiting for Send. */}
+            <Popover.Popup ref={pickerPopup} aria-label={pickerLabel(pickerTab)}
+              initialFocus={(how) => (how === "touch" ? pickerPopup.current : pickerPopup.current?.querySelector<HTMLElement>("input")) ?? true}
+              finalFocus={() => (pickerTab !== "emoji" && coarse() ? mediaButton.current : field.current)}
               className="origin-[var(--transform-origin)] outline-none transition-[transform,opacity] duration-200 ease-out-soft data-[ending-style]:scale-95 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
-              <EmojiPicker onPick={(e) => { insert(e); setEmojiOpen(false); }} onClose={() => setEmojiOpen(false)} />
-            </Popover.Popup>
-          </Popover.Positioner>
-        </Popover.Portal>
-      </Popover.Root>
-      <Popover.Root open={mediaOpen} onOpenChange={setMediaOpen} handle={mediaHandle}>
-        <Popover.Portal container={portal}>
-          <Popover.Positioner anchor={mediaButton} side="top" align="end" sideOffset={12} collisionPadding={12} className="z-40">
-            {/* On a phone the cursor stays out of the field: the keyboard would cover the choice waiting for Send. */}
-            <Popover.Popup finalFocus={() => (coarse() ? mediaButton.current : field.current)} aria-label="GIFs and stickers"
-              className="origin-[var(--transform-origin)] outline-none transition-[transform,opacity] duration-200 ease-out-soft data-[ending-style]:scale-95 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
-              <MediaPicker onPick={chooseItem} onClose={() => setMediaOpen(false)} fileWhy={fileWhy}
-                onFile={() => { setMediaOpen(false); if (!filesAllowed) refuse(fileWhy); else picker.current?.click(); }} />
+              <ComposerPicker tab={pickerTab} onTab={showTab} onEmoji={(e) => { insert(e); setPickerOpen(false); }} onPick={chooseItem} onClose={() => setPickerOpen(false)} fileWhy={fileWhy}
+                onFile={() => { setPickerOpen(false); if (!filesAllowed) refuse(fileWhy); else picker.current?.click(); }} />
             </Popover.Popup>
           </Popover.Positioner>
         </Popover.Portal>

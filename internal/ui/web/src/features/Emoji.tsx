@@ -65,8 +65,8 @@ function sizeNow(): Size {
 }
 const maxRecentRows = 5;
 /** A third of the rows in view, so most of the picker is there to browse. */
-function recentRows(height: number, dense: boolean) {
-  const rows = Math.floor((height - (dense ? 130 : 156) - 64) / (dense ? 36 : 44)); // less search, tabs, footer and two headings
+function recentRows(height: number, dense: boolean, footer: boolean) {
+  const rows = Math.floor((height - (dense ? 94 : 108) - (footer ? dense ? 36 : 48 : 0) - 64) / (dense ? 36 : 44)); // less search, tabs, footer and two headings
   return Math.max(1, Math.min(maxRecentRows, Math.round(rows / 3)));
 }
 
@@ -110,10 +110,15 @@ function sections(d: EmojiData, columns: number): Section[] {
   return out;
 }
 
+/** The composer's picker, with its tabs, is as large as the emoji picker alone. */
+export const pickerSize = "h-[min(886px,calc(var(--an-viewport-h,100dvh)_-_24px))] max-[480px]:h-[min(886px,70dvh,calc(var(--an-viewport-h,100dvh)_-_24px))] min-[480px]:fine-only:h-[min(740px,calc(var(--an-viewport-h,100dvh)_-_24px))] max-h-[var(--available-height,100dvh)] w-[min(452px,calc(100vw-24px))] min-[480px]:fine-only:w-[408px]";
+
 // The picker is never taller than what a phone's keyboard leaves visible
 // (--an-viewport-h, set by the host while the iOS keyboard covers the page;
 // docs/UI_SKINS.md), so its search field and its emoji both stay in view.
-export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => void; onClose?: () => void }) {
+// embedded: a tab of the composer's picker (MediaPicker.tsx). It fills the room
+// it is given; the tabs above take the footer's place, so it shows as many emoji.
+export function EmojiPicker({ onPick, onClose, embedded }: { onPick: (emoji: string) => void; onClose?: () => void; embedded?: boolean }) {
   const [data, setData] = useState<EmojiData | null>(null);
   const [failed, setFailed] = useState(false);
   const [tone, setTone] = useState<SkinTone>(savedTone);
@@ -135,14 +140,14 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
     const measure = () => {
       const now = sizeNow();
       setSize((was) => (was.dense === now.dense && was.columns === now.columns ? was : now));
-      setRows(recentRows(el.clientHeight, now.dense));
+      setRows(recentRows(el.clientHeight, now.dense, !embedded));
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     addEventListener("resize", measure);
     return () => { ro.disconnect(); removeEventListener("resize", measure); };
-  }, []);
+  }, [embedded]);
 
   // The default resolver fetches, caches and drops emoji this device cannot
   // draw. Frequently used shows at once, before the rest has loaded. A failed
@@ -206,7 +211,7 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
     <Picker.Root ref={root} data-dense={dense ? "" : undefined} locale="en" emojibaseUrl={frequent.length + (ready ? " and all" : "")} emojiVersion={version} resolveEmojiData={resolve} columns={columns} skinTone={tone}
       style={version ? { "--frimousse-emoji-font": emojiFont } as CSSProperties : undefined}
       onEmojiSelect={(e) => onPick(plain(e.emoji))} onKeyDown={keys} aria-label="Emoji"
-      className="flex h-[min(886px,calc(var(--an-viewport-h,100dvh)_-_24px))] max-[480px]:h-[min(886px,70dvh,calc(var(--an-viewport-h,100dvh)_-_24px))] data-dense:h-[min(740px,calc(var(--an-viewport-h,100dvh)_-_24px))] max-h-[var(--available-height,100dvh)] w-[min(452px,calc(100vw-24px))] data-dense:w-[408px] flex-col overflow-hidden rounded-2xl bg-surface text-ink stroke shadow-pop">
+      className={"flex flex-col " + (embedded ? "size-full" : "h-[min(886px,calc(var(--an-viewport-h,100dvh)_-_24px))] max-[480px]:h-[min(886px,70dvh,calc(var(--an-viewport-h,100dvh)_-_24px))] data-dense:h-[min(740px,calc(var(--an-viewport-h,100dvh)_-_24px))] max-h-[var(--available-height,100dvh)] w-[min(452px,calc(100vw-24px))] data-dense:w-[408px] overflow-hidden rounded-2xl bg-surface text-ink stroke shadow-pop")}>
       <div className="flex items-center gap-1.5 p-2 pb-1">
         <label className="flex h-11 in-data-dense:h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-canvas px-3.5 stroke focus-within:border-agent-ink">
           <IconSearch size={18} stroke={2.2} className="shrink-0 text-muted" aria-hidden="true" />
@@ -222,7 +227,7 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
       </div>
 
       {choosingTone ? <ToneRow tone={tone} onChoose={chooseTone} />
-        : !search && parts.length > 0 && <CategoryTabs parts={parts} current={current} onJump={jump} dense={dense} />}
+        : !search && parts.length > 0 && <CategoryTabs parts={parts} current={current} onJump={jump} dense={dense} brief={embedded} />}
 
       {/* At least a sticky category heading plus one whole 44px row, so a
           short space (the taller composer leaves less above a message) still
@@ -238,13 +243,13 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
         {!data && frequent.length > 0 && !search && <div className="px-3 text-[14px] text-muted">{failed ? notLoaded : loading}</div>}
       </Picker.Viewport>
 
-      <div className="flex h-12 in-data-dense:h-9 shrink-0 items-center gap-2.5 border-t border-hairline px-3.5 [@media(max-height:480px)]:hidden" aria-hidden="true">
+      {!embedded && <div className="flex h-12 in-data-dense:h-9 shrink-0 items-center gap-2.5 border-t border-hairline px-3.5 [@media(max-height:480px)]:hidden" aria-hidden="true">
         <Picker.ActiveEmoji>
           {({ emoji }) => emoji
             ? <><span className="text-[26px] in-data-dense:text-[24px] leading-none">{plain(emoji.emoji)}</span><span className="truncate text-[14px] font-semibold text-text-2 first-letter:uppercase">{nameOf(emoji.label)}</span></>
             : <span className="text-[14px] text-muted">Pick one, or search by name</span>}
         </Picker.ActiveEmoji>
-      </div>
+      </div>}
     </Picker.Root>
   );
 }
@@ -252,8 +257,9 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
 /** CategoryTabs: one tab per category while they all fit at 44px (36px with
  *  only fine pointers); when the
  *  picker is too narrow (phones), the last tabs move into a "More" menu, so
- *  nothing scrolls sideways and no tab is cut. */
-function CategoryTabs({ parts, current, onJump, dense }: { parts: Section[]; current: number; onJump: (i: number) => void; dense: boolean }) {
+ *  nothing scrolls sideways and no tab is cut. brief: under the composer's own
+ *  tabs, a very short window keeps the room for emoji. */
+function CategoryTabs({ parts, current, onJump, dense, brief }: { parts: Section[]; current: number; onJump: (i: number) => void; dense: boolean; brief?: boolean }) {
   const portal = usePortal();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [fit, setFit] = useState(parts.length);
@@ -275,7 +281,7 @@ function CategoryTabs({ parts, current, onJump, dense }: { parts: Section[]; cur
     + (on ? "" : "opacity-60 grayscale-[.6] hover:opacity-100 hover:grayscale-0");
   const bar = <span aria-hidden="true" className="absolute inset-x-2.5 bottom-0 h-[3px] rounded-full bg-ink" />;
   return (
-    <div ref={setBox} className="flex shrink-0 border-b border-hairline px-1">
+    <div ref={setBox} className={"flex shrink-0 border-b border-hairline px-1" + (brief ? " [@media(max-height:480px)]:hidden" : "")}>
       <div role="tablist" aria-label="Emoji categories" className="flex min-w-0 flex-[1_1_0]" style={{ flexGrow: shown }}>
         {parts.slice(0, shown).map((p, i) => (
           <button key={p.label} type="button" role="tab" aria-selected={i === current} aria-label={p.label} title={p.label} onClick={() => onJump(i)} className={tab(i === current)}>
