@@ -209,7 +209,8 @@ async function checkVideos(p, ctx, phone, base, errors, reads, probes) {
       for(let e=v;e;e=e.parentElement){
         if(e.matches('[data-swap-side],[data-card]')){
           const style=getComputedStyle(e);
-          levels.push({kind:e.hasAttribute('data-card')?'card':'swap',level:e.parentElement?.getAttribute('data-swap')||null,side:e.getAttribute('data-swap-side')||(e.getAttribute('aria-hidden')==='true'?'leaving':'current'),duration:style.animationDuration,animation:style.animationName});
+          levels.push({kind:e.hasAttribute('data-card')?'card':'swap',level:e.parentElement?.getAttribute('data-swap')||null,side:e.getAttribute('data-swap-side')||(e.getAttribute('aria-hidden')==='true'?'leaving':'current'),duration:style.animationDuration,animation:style.animationName,
+            retired:e.inert&&e.getAttribute('aria-hidden')==='true'&&style.opacity==='0'&&style.pointerEvents==='none'});
         }
       }
       const leaving=levels.find(e=>e.side==='leaving'),media=v.tagName==='VIDEO'?v:v.querySelector('video');
@@ -232,7 +233,12 @@ async function checkVideos(p, ctx, phone, base, errors, reads, probes) {
     // A second browser round trip can land after the same animation ends.
     const cleanInPhase=phase.paused===true&&phase.src===null;
     if(phase.phase!=='unmounted'){
-      assert(phase.durationMs>0&&phase.durationMs<=240,'existing leave duration: '+JSON.stringify(phase));
+      // Swap can retain an inert, invisible pane solely for cleanup. With
+      // no exit animation the first observation must already be clean.
+      const leaving=phase.levels.find(level=>level.side==='leaving');
+      if(phase.durationMs===0){
+        assert(leaving.retired&&leaving.animation==='none'&&cleanInPhase,'retired media must be clean immediately: '+JSON.stringify(phase));
+      }else assert(phase.durationMs>0&&phase.durationMs<=240,'existing leave duration: '+JSON.stringify(phase));
       if(!cleanInPhase){
         try{await p.waitForFunction(v=>!v.isConnected||(v.paused&&!v.hasAttribute('src')),node,{timeout:Math.ceil(phase.durationMs)});}catch(e){failure=String(e);}
       }

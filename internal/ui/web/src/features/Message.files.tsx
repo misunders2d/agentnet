@@ -1001,7 +1001,7 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
       <span className="min-w-0 flex-1">
         <span className={"block text-[14px] font-semibold " + (wrapName ? "[overflow-wrap:anywhere]" : "truncate")} title={f.name}>{f.name}</span>
         <span className={"block text-[14px] text-muted tnum" + (previewable || htmlRow ? " truncate" : "")}>
-          {bytes(f.size)}
+          {busy && st === "open" && !preview ? "Preparing download…" : bytes(f.size)}
           {st === "requested" && " · asked " + from + " for it"}
           {st === "gone" && " · not available here"}
           {st === "sent" && " · sent, not kept here"}
@@ -1034,7 +1034,7 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
       {hasPerson && pictureURL && <Button onClick={async () => { if (await openPictureEditor({ into: portal, src: pictureURL, save: png => store.api.setPersonPicture(png) })) await store.refetch(); }}>Use as my picture</Button>}
       {st === "request" && (
         <button type="button" onClick={ask} disabled={busy} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-[14px] font-semibold hover:bg-sunken disabled:opacity-50">
-          <IconCloudDownload size={18} />Get it
+          <IconCloudDownload size={18} />{busy ? "Asking…" : "Get it"}
         </button>
       )}
     </div>

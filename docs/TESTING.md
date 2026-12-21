@@ -161,6 +161,9 @@ are unchanged.
   device must never offer another computer’s local permission controls.
 - Run connectchoices, recoverychoices and reminderchoices to check failed initial reads, saved drafts, clipboard and delayed reminder confirmation. Use ordinary and held writes at both history scales.
 - Run formatchoices and picturechoices for desktop formatting, the touch editor, image navigation, zoom and download. Trusted Chromium also exercises double-click zoom and clipboard refusal.
+- Use guestchoices and reportchoices to verify pending invitation changes and each report decision, including refusal and retry.
+- Use filechoices for held audio reads, cancellation, replay, and an attachment request with refusal and retry. The media suite uses its selected decoder for both a chat video and an album.
+- Use systemchoices, searchchoices and adminchoices for workspace names, update and notification feedback, scoped search, group creation and group administration.
 - Put new opt-in scenarios in `internal/ui/testdata/latency_cases/<suite>.mjs`.
   Before `// --- actions ---`, set up synthetic data and any host overrides.
   After that line use the fixture's measures and visible predicates. The

@@ -10,6 +10,7 @@ import { Collapsible } from "@base-ui/react/collapsible";
 import { IconChevronDown, IconDevices } from "@tabler/icons-react";
 import type { T } from "../api";
 import { useApp } from "../context";
+import { pendingWrites } from "../pending-writes";
 import { useRetainedText } from "../retained-text";
 import { latestReviewReport, ownReportResolution, when } from "../model";
 import { Button } from "../ui/Button";
@@ -17,11 +18,20 @@ import { Sheet } from "../ui/Sheet";
 import { capital, deviceWords, isSelfConsent, kindWord } from "./Approvals.words";
 import { ResolveOwnRequest } from "./RequestResolution";
 import { AttentionReplyStatus } from "./Approvals.sheets";
-import { useStore, type AttentionReplyTarget } from "../store";
+import { useStore, type AttentionReplyTarget, type Store } from "../store";
 import { NativeRequest } from "./NativeRequest";
 
 type Item = T.ReportItem;
 type Decision = "accept" | "decline" | "reply" | "resolve" | "cancel";
+const useReportWrites = pendingWrites<Decision>();
+
+// A quick retry supersedes only the refusal of this particular action.
+function reportError(store: Store, key: string) {
+  const subject = `report:${key}` as const;
+  const previous = store.get().toasts.find(t => t.subject === subject);
+  if (previous) store.dismissToast(previous.id);
+  return (message: string) => { store.toast(message, "error", subject); return true; };
+}
 
 // What a device takes in each state it reports (client.admitDecision); it
 // still refuses anything no longer possible when the decision arrives.
@@ -112,7 +122,9 @@ function HostReport({ host, notices, o }: { host: string; notices: T.ReviewItem[
   const dismiss = async () => {
     setBusy(true);
     try {
-      for (const n of notices) if (!await store.run((api) => api.act({ do: "resolve", id: n.id }))) return;
+      for (const n of notices) {
+        if (!await store.run(api => api.act({ do: "resolve", id: n.id }), undefined, undefined, reportError(store, n.id))) return;
+      }
       store.toast("Dismissed here. A newer report from " + where + " shows again if requests still wait.", "ok");
     } finally { setBusy(false); }
   };
@@ -144,6 +156,8 @@ function ReportRow({ x, host, report, o }: { x: Item; host: string; report: T.Re
   const [replyChoice, setReplyChoice] = useState<{target: AttentionReplyTarget; version: string} | null>(null);
   const replyTarget = {host,id:x.id,key:x.key,attempt:x.attempt,action:"reply",expect:x.state,report:report.id};
   const replyVersion = store.attentionReplyVersion(replyTarget);
+  const key = store.attentionReplyKey(replyTarget);
+  const { saving, run } = useReportWrites(store, active => active[key]);
   const replySlot = useStore(store, () => store.attentionReply(x.actionable && (!x.result || x.result.refused) ? replyTarget : null, replyVersion));
   useEffect(() => { setPick(null); }, [host,report.id,x.key,x.attempt,x.state,replyVersion]);
   if (x.native) return <li><NativeRequest key={x.native.token} n={x.native} report={report.id} result={x.result} /></li>;
@@ -154,6 +168,14 @@ function ReportRow({ x, host, report, o }: { x: Item; host: string; report: T.Re
   // answer belongs in that conversation.
   const acts = x.actionable && !decided ? (byState[x.state] || []).filter((d) => !(x.conv && d === "reply")) : [];
   const again = ["interrupted", "failed", "cancelled"].includes(x.state);
+  const pending = !decided && saving;
+  const send = async (text: string) => {
+    if (!pick) return false;
+    if (pick === "reply") return replyChoice && store.submitAttentionReply(replyChoice.target, replyChoice.version, text);
+    return run(key, pick, () => store.run(api => api.decide({
+      host, id: x.id, key: x.key, action: pick, expect: x.state, attempt: x.attempt, text, report: report.id,
+    }), "Sent to " + deviceWords(host, o) + ".", "wait", reportError(store, key)));
+  };
   const from = x.from ? capital(deviceWords(x.from, o)) : "Someone";
   return (
     <li className="rounded-xl bg-sunken px-3 py-2.5">
@@ -168,12 +190,13 @@ function ReportRow({ x, host, report, o }: { x: Item; host: string; report: T.Re
         <p>Your agent suggested: {x.proposal.proposal}</p>
         <p>{deviceWords(x.proposal.confirmed_by, o)} {x.proposal.edited ? "edited and sent this task." : "chose Do it."} This uses only their usual task approval.</p>
       </details>}
-      {x.result && (
+      {x.result && !pending && (
         <p className={"mt-1 text-[14px] font-semibold " + (x.result.refused ? "text-danger" : "text-ok-ink")}>
           {x.result.refused ? "Not applied: " + x.result.refused : "Sent from here. Now it " + (stateWords[x.result.state] || "is " + x.result.state) + " there."}
         </p>
       )}
-      {replySlot ? <AttentionReplyStatus pending={replySlot} onRetry={() => store.retryAttentionReply(replyTarget, replyVersion)} /> : acts.length > 0 ? (
+      {pending ? <p role="status" className="mt-2 text-[14px] font-semibold">Sending decision…</p>
+      : replySlot ? <AttentionReplyStatus pending={replySlot} onRetry={() => store.retryAttentionReply(replyTarget, replyVersion)} /> : acts.length > 0 ? (
         <div className="mt-2 flex flex-wrap gap-2">
           {acts.map((d, i) => <Button key={d} size="sm" variant={i === 0 ? "act" : "outline"} onClick={() => { if(d === "reply") setReplyChoice({target:replyTarget,version:replyVersion}); setPick(d); }}>{label(d, again)}</Button>)}
         </div>
@@ -181,7 +204,7 @@ function ReportRow({ x, host, report, o }: { x: Item; host: string; report: T.Re
       <OperatorSheet open={!!pick} decision={pick} x={x} where={deviceWords(host, o)} again={again}
         draftKey={JSON.stringify(["operator", host, report.id, x.id, x.key, x.attempt, x.state, pick])}
         onOpenChange={(v) => { if (!v) setPick(null); }}
-        onSend={(text) => pick === "reply" ? replyChoice ? store.submitAttentionReply(replyChoice.target, replyChoice.version, text) : Promise.resolve(false) : store.run((api) => api.decide({ host, id: x.id, key: x.key, action: pick!, expect: x.state, attempt: x.attempt, text, report: report.id }), "Sent to " + deviceWords(host, o) + ".")} />
+        onSend={send} />
     </li>
   );
 }

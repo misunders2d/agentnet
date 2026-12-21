@@ -8,7 +8,8 @@ This record starts with v0.8.1; earlier releases remain on the
 
 - Try again reconnects immediately during a retry delay. Chats and
   Requests show the current attempt and explain a new failure.
-
+- When you decide a request on another device, the row shows that
+  the decision is sending. A refusal lets you retry with the same reason.
 - Decide on another guest while a room updates. Reopen a group or
   topic link immediately after saving and keep editing the saved version.
 - Reach the end of long workspace menus and see the latest settings

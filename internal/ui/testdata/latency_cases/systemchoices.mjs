@@ -80,11 +80,14 @@ await tap('systemchoices.dismiss-working',control('Dismiss working status',worki
  ()=>!working()&&nameWrite().length===1&&nameWrite()[0].result===undefined);
 releaseSystemName();
 const namePanel=()=>active('section[aria-label="Workspace name change"]');
+const nameReads=()=>reports.apiCalls.filter(c=>c.path==='/api/workspace');
+// A refusal and returning to the editor both trigger an access recheck.
+// A button enabled for a frame before that read starts isn't a final result.
 const nameRefused=attempt=>nameWrite().length===attempt&&nameWrite().at(-1).ok===false&&
+ nameReads().at(-1)?.start>=nameWrite().at(-1).result&&nameReads().at(-1).ok===true&&
  namePanel()?.textContent.includes('Synthetic shared rename refused')&&
  control('Retry workspace name',namePanel())?.disabled===false&&workspaceInfo.name==='Fixture workspace';
 await until(()=>nameRefused(1),'shared name refusal after dismiss');
-const nameReads=()=>reports.apiCalls.filter(c=>c.path==='/api/workspace');
 const readCount=nameReads().length;
 await tap('systemchoices.shared-check',control('Check workspace name',namePanel()),
  brief(()=>control('Checking workspace name…',namePanel())?.disabled===true&&nameReads().length===readCount+1),
@@ -92,7 +95,8 @@ await tap('systemchoices.shared-check',control('Check workspace name',namePanel(
  ()=>nameReads().at(-1)?.ok===true&&nameRefused(1)&&namePanel().textContent.includes('Current name: Fixture workspace'));
 await tap('systemchoices.shared-edit',control('Edit workspace name',namePanel()),
  ()=>!namePanel()&&nameInput()?.value==='Fixture shared label','editing restores the exact proposed name',
- ()=>!namePanel()&&nameInput()?.value==='Fixture shared label'&&nameWrite().length===1);
+ ()=>!namePanel()&&nameInput()?.value==='Fixture shared label'&&nameWrite().length===1&&
+ nameReads().length===readCount+2&&nameReads().at(-1).ok===true&&!control('Save for everyone').disabled);
 const sharedPending=attempt=>brief(()=>visibleText('Changing the name for everyone')&&
  namePanel()?.textContent.includes('Fixture shared label')&&nameWrite().length===attempt&&
  nameWrite().at(-1).request.name==='Fixture shared label'&&nameWrite().at(-1).result===undefined);

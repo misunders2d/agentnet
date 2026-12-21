@@ -539,6 +539,7 @@ try {
   'agentnet:internal/ui/web/src/features/Approvals.sheets.tsx#Details/Collapsible.Trigger/#1':{primitive:'Collapsible.Trigger',kind:'disclose'},
   'agentnet:internal/ui/web/src/features/Approvals.card.tsx#dismiss/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Reminders.tsx#past/summary/#1':{primitive:'details/summary',kind:'toggle'},
+  'agentnet:internal/ui/web/src/features/Approvals.reports.tsx#acts/summary/#2':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Message.tsx#needsHumanDetail/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Approvals.card.tsx#dismiss/summary/#2':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Approvals.card.tsx#ProposalConfirmation/summary/#1':{primitive:'details/summary',kind:'toggle'},
@@ -2912,7 +2913,10 @@ try {
    await tap('files.text-interrupted',textOpen(),brief(()=>opening('fixture-preview.md')),'the viewer opens before the interrupted read returns',()=>!!retryPreview()&&textPreview()?.querySelector('[role=alert]')?.textContent.includes('Synthetic file read interrupted'));
    await tap('files.text-retry',retryPreview(),brief(()=>opening('fixture-preview.md')),'the viewer retries the same file',()=>textPreview()?.querySelector('strong')?.textContent==='original'&&!retryPreview()&&!textPreview().querySelector('[role=alert]'));
    await closeSheet('files.retry-close','fixture-preview.md');
-   const download=control('Download fixture-preview.md');await tap('files.download-intent',download,brief(()=>download.disabled),'download decrypt/read pending',()=>!download.disabled&&reports.downloadIntents.some(d=>d.name==='fixture-preview.md'));
+   const download=control('Download fixture-preview.md');await tap('files.download-intent',download,brief(()=>{
+    const label=active('[title="fixture-preview.md"]')?.nextElementSibling;
+    return download.disabled&&onScreen(label)&&label.textContent==='Preparing download…';
+   }),'download decrypt/read pending',()=>!download.disabled&&reports.downloadIntents.some(d=>d.name==='fixture-preview.md'));
    const handed=reports.downloadIntents.find(d=>d.name==='fixture-preview.md'),handedBytes=new Uint8Array(await(await fetch(handed.url)).arrayBuffer());assert(handedBytes.length===md.length&&handedBytes.every((v,i)=>v===md[i]),'download intent changed exact original bytes');reports.downloadOriginal={id:fileID,index:0,dir:fileMessage.dir,name:handed.name,sha256:await fileHash(new Blob([handedBytes])),exactBytes:true,providerWrite:'not_executed',claim:host.platform==='android'?'link bytes verified; native export and cancellation require instrumentation proof':'owned download-link intent captured; no OS save dialog or persisted-file claim'};
    await tap('files.binary-preview-refused',control('Preview fixture-binary.txt'),brief(()=>opening('fixture-binary.txt')),'the viewer checks the selected file before showing text',()=>sheet('fixture-binary.txt')?.querySelector('[role=alert]')?.textContent.includes('Couldn’t preview fixture-binary.txt:'));
    assert(!sheet('fixture-binary.txt').querySelector('pre')&&!control('Retry preview fixture-binary.txt')&&!!sheetAction('Download'),'binary content offers Download without text or read retry');
@@ -2967,6 +2971,35 @@ try {
    reports.bigFileDownload={attempts:bigAttempts,progressRequests:steps.length,calls:bigCalls.length};bigFetch=null;
    reports.filePresentation={fileID,fileCalls:reports.fileCalls,assignmentNativeEffects:false,downloadNativeEffect:host.platform==='android'?'native export; provider cancelled by test monitor':false,providerWrite:'not_executed',originalBytesVerified:true};
 
+   // Reuse this engine's verified source for both the single video and the album.
+   const videoID='c'.repeat(32),albumID='d'.repeat(32);
+   const videoName='fixture-inline.'+selectedSource.container,albumName='fixture-album.'+selectedSource.container;
+   const clip=new Uint8Array(await video.arrayBuffer());
+   const movie=name=>({index:0,name,size:clip.length,openable:true});
+   const incoming=(id,attachments)=>({...clone(fileMessage),id,lid:id,dir:'in',from:peer.address,body:'',unread:false,attachments});
+   presentationFiles.set(videoID+':0',clip);
+   presentationFiles.set(albumID+':0',clip);
+   presentationFiles.set(albumID+':1',new Uint8Array(await photo.arrayBuffer()));
+   view.messages.push(incoming(videoID,[movie(videoName)]),incoming(albumID,[movie(albumName),{index:1,name:'fixture-album.png',size:photo.size,openable:true}]));
+   emit();
+   const inlinePlay=()=>control('Play video '+videoName);
+   const videoGroup=()=>active('[role="group"][aria-label="Video '+videoName+'"]');
+   const inlinePlayer=()=>videoGroup()?.querySelector('video');
+   const videoReady=el=>el?.readyState>=2&&el.videoWidth===selectedSource.width&&el.videoHeight===selectedSource.height;
+   await until(inlinePlay,'incoming video offers Play');
+   inlinePlay().scrollIntoView({block:'nearest'});
+   await until(()=>inlinePlay()?.getAttribute('data-poster')==='ready','poster read finishes before Play');
+   await tap('files.video-play',inlinePlay(),brief(()=>inlinePlay()?.getAttribute('aria-busy')==='true'&&!!control('Close video '+videoName)),
+    'video shows loading and Close immediately',()=>videoReady(inlinePlayer()));
+   await tap('files.video-close',control('Close video '+videoName),()=>!!inlinePlay()&&!inlinePlayer(),
+    'Close unloads decoded video and restores Play',()=>!!inlinePlay()&&!inlinePlayer()&&!control('Close video '+videoName));
+
+   const tile=()=>control('Open video '+albumName);
+   const albumVideo=()=>active('[role="dialog"] [role="group"][aria-label="Video '+albumName+'"]');
+   await until(tile,'album offers the exact video tile');
+   await tap('files.album-video',tile(),()=>!!albumVideo()&&!!control('Close video '+albumName,albumVideo()),
+    'album opens the selected video card while its read is pending',
+    ()=>videoReady(albumVideo()?.querySelector('video')));
    reports.mediaProcessing='Photo conversion is actual CPU work and reported separately; video cancellation/unsupported choice measures UI. Actual codec output/audio/orientation/deadline qualification remains earlier media evidence.';
   }
   if(suite==='review'){

@@ -7,10 +7,11 @@
 // automatically, and running its tasks without asking, are this computer's
 // own permissions (act approve, unapprove, grant_tasks, revoke_tasks); they change
 // nothing already running.
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { IconCheck, IconShieldExclamation } from "@tabler/icons-react";
 import type { Api, T } from "../api";
 import { useApp } from "../context";
+import { pendingWrites } from "../pending-writes";
 import { useStore } from "../store";
 import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
@@ -115,11 +116,7 @@ export const grantSaving: Record<GrantChange, string> = {
   grant_tasks: "Allowing tasks without asking…", revoke_tasks: "Removing task permission…",
 };
 
-// Permission changes being saved, per store: every screen showing that
-// permission (Permissions, a device chat's header) says so, also after it
-// is left and opened again while the write runs.
-const grantSaves = new WeakMap<object, { saving: Record<string, GrantChange>; subs: Set<() => void> }>();
-const savesOf = (store: object) => grantSaves.get(store) || grantSaves.set(store, { saving: {}, subs: new Set() }).get(store)!;
+const useGrantWrites = pendingWrites<GrantChange>();
 
 /** useGrantSave: one request per permission, shown as saving from the
  *  confirmation until the saved state is read back (reread: what the asking
@@ -127,21 +124,13 @@ const savesOf = (store: object) => grantSaves.get(store) || grantSaves.set(store
  *  as changed before the computer says so. */
 export function useGrantSave(reread?: (before: T.Overview | null) => Promise<unknown>) {
   const store = useApp();
-  const saves = savesOf(store);
-  const saving = useSyncExternalStore((f) => { saves.subs.add(f); return () => { saves.subs.delete(f); }; }, () => saves.saving);
-  const set = (key: string, change?: GrantChange) => {
-    const { [key]: _, ...rest } = saves.saving;
-    saves.saving = change ? { ...rest, [key]: change } : rest;
-    for (const f of saves.subs) f();
-  };
+  const { saving, run } = useGrantWrites(store, active => active);
   const save = async (change: GrantChange, peer: string, done: string) => {
-    const key = grantKey(peer, change);
-    if (!peer || saves.saving[key]) return;
-    set(key, change);
-    try {
+    if (!peer) return;
+    await run(grantKey(peer, change), change, async () => {
       const before = store.get().overview;
       if (await store.run(grantActs[change](peer), done, "wait") !== undefined) await reread?.(before);
-    } finally { set(key); }
+    });
   };
   return { saving, save };
 }

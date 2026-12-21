@@ -6,7 +6,7 @@ set -euo pipefail
 : "${RUNNER_TEMP:?}"
 : "${AGENTNET_ANDROID_FIXTURE_DIR:?}"
 # Optional affected-workload reruns retain the complete default qualification.
-all_suites=(history navigation settings unread actions topics groups compose review outbox agents teams profile storage workspaces permissions media video chatmenu messageactions requestdetails scheduleedit topicdetails requestcards transferdetails invitechoices workspacechoices messagechoices linkchoices deliverychoices roomchoices nativechoices contactchoices teamchoices profilechoices threadchoices identitychoices htmlchoices decisionchoices inlinechoices cardchoices connectchoices recoverychoices reminderchoices formatchoices picturechoices)
+all_suites=(history navigation settings unread actions topics groups compose review outbox agents teams profile storage workspaces permissions media video chatmenu messageactions requestdetails scheduleedit topicdetails requestcards transferdetails invitechoices workspacechoices messagechoices linkchoices deliverychoices roomchoices nativechoices contactchoices teamchoices profilechoices threadchoices identitychoices htmlchoices decisionchoices inlinechoices cardchoices connectchoices recoverychoices reminderchoices formatchoices picturechoices guestchoices reportchoices filechoices systemchoices searchchoices adminchoices)
 suites=("${all_suites[@]}")
 if [[ -n ${AGENTNET_ANDROID_LATENCY_SUITES:-} ]]; then
   selection=$AGENTNET_ANDROID_LATENCY_SUITES

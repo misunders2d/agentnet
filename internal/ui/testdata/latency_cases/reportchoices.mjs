@@ -79,16 +79,15 @@ await openChoice('decline-reopen',declineReport,'Decline there');
 assert(reportText('Decline there').value==='','Cancel discarded the earlier reason');
 await typeText('decline-reason','Decline there',reportReason);
 
-// The confirmation closes at input. Sample the row while its write is still held.
-const actionable=[];
-let watchedName='';
+// The exact request stays pending through the write, even on a retry.
+const pending=item=>rowSays(item,'Sending decision…')&&!reportRow(item).querySelector('button')&&!claimed(item);
 reportInFlight=item=>{
- assert(!claimed(item)||item===answerReport,'no result claimed while the write is held');
- if(item!==answerReport&&rowChoice(item,watchedName)?.disabled===false)actionable.push(item.excerpt);
+ if(item!==answerReport)assert(pending(item),'exact decision pending and no other choice offered');
 };
 const confirmReport=async(id,item,name,complete)=>{
- const dialog=sheet(name+'?');watchedName=name;
- await reportTap(id,control(name,dialog),()=>!dialog.isConnected,'exact confirmation closes with no result claimed',complete);
+ const dialog=sheet(name+'?');
+ await reportTap(id,control(name,dialog),brief(()=>pending(item)),
+  'the report replaces its actions with Sending decision before the reply',()=>!dialog.isConnected&&complete());
 };
 for(const [id,item,name,result] of [
  ['decline',declineReport,'Decline there','was declined'],
@@ -105,6 +104,7 @@ for(const [id,item,name,result] of [
  await confirmReport(id+'-retry',item,name,
   ()=>rowSays(item,'Sent from here. Now it '+result+' there.')&&!rowChoice(item,name));
  checkOutcomes(item,[false,true]);
+ assert(!visibleText(item.excerpt+' refused'),'retried decision retired its earlier refusal');
 }
 
 const answerStatus=(state,words)=>{
@@ -134,6 +134,4 @@ await reportTap('dismiss-refused',dismissButton(),dismissing,'exact report leave
  ()=>!marking()&&dismissButton()?.disabled===false&&!!reportRow(allowReport)&&visibleText('Fixture report dismissal refused')&&dismissals()==='[false]');
 await reportTap('dismiss-retry',dismissButton(),dismissing,'exact report leaves again while pending',
  ()=>!marking()&&!reportRow(allowReport)&&!dismissButton()&&dismissals()==='[false,true]');
-// A closed confirmation must leave its decision pending on the row: an unchanged,
-// enabled choice hides the held write and lets a second tap send it again.
-assert(!actionable.length,'decision still offered while its write was in flight: '+actionable.join(', '));
+assert(!visibleText('Fixture report dismissal refused'),'dismissal retry retired its earlier refusal');

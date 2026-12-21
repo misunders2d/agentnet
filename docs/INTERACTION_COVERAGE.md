@@ -1,5 +1,38 @@
 # Next-release interaction coverage and responsiveness
 
+## Report decisions and file requests, December 21, 2026
+
+The report confirmation closed while Allow, Decline, Stop and Ask again
+remained usable on the row. The row now replaces those choices with
+“Sending decision…” until the result arrives. The request is identified
+by workspace, device, request ID, key and attempt. The permission sheet
+and report use the same per-workspace guard. Each report row observes
+only its own pending change. A refusal restores the choices and keeps
+the decline reason. Retrying clears the refusal for just that request.
+This reuses the permission controls and Telegram Web A `f67a408`
+local change, request and reconciliation sequence. The receiving
+computer still decides whether the requested action is valid.
+
+The file button now says “Asking…” while the request is pending.
+Preparing a local download changes the file's size line until handoff.
+In Chromium, with real input and simulated responses, 320, 360, 390
+and 1440 px, ordinary and 10× history, normal and held writes gave
+the following results. The last column includes the 1,100 ms hold.
+
+| Action with refusal and retry | Input to pending | Slowest visible result |
+| --- | --- | --- |
+| Report decision | 2.5–7.6 ms | 1,273 ms |
+| Request a missing attachment | 1.3–9.6 ms | 1,191 ms |
+| Retract or refresh a group invitation | 1.5–5.3 ms | 1,284 ms |
+
+The media check reuses its decoded source for inline Play, Close and
+the album viewer. At 390 and 1440 px on both history sizes, Chromium
+showed the local change in 4.1–19.3 ms and the final state by 162 ms.
+The image viewer test previously required an exit animation even when
+the pane had already disappeared. For a zero-duration exit it now
+requires an inert, transparent pane that ignores input, with playback
+paused and the source removed on the first observation.
+
 ## Saved messages, reminders and the selected chat, December 21, 2026
 
 Saved messages now closes on Open chat. The selected chat opens while
@@ -133,6 +166,25 @@ Both integrated results above still fail. The test reports the count
 above 1,100 ms and compares unrounded durations with the applicable
 limit. All other live delivery limits, local UI feedback checks,
 deadlines and durability settings stay in place.
+
+The Windows worker now lets one optional database checkpoint run
+at a time per process. It copies an accumulated 8 MiB of new pages
+or revisits a previously blocked tail without making commits wait
+for its turn. SQLite still syncs the WAL on every FULL commit and
+keeps an automatic checkpoint as a backstop. Timing on shared disks
+varied. An [earlier run](https://github.com/misunders2d/agentnet/actions/runs/50698894987)
+with this policy reached 2,020 and 2,834 ms. In the
+[integrated run](https://github.com/misunders2d/agentnet/actions/runs/50702952196)
+at `4d1d3bb5`, 540 of 542 deliveries stayed within 1,100 ms.
+
+| 6,000 rows on Windows | First useful message | Live median | Live p95 | Live maximum | Drain |
+| --- | --- | --- | --- | --- | --- |
+| 336 live messages | 1,191 ms | 136 ms | 237 ms | 1,244 ms | 92.317 s |
+| 206 live messages | 1,022 ms | 148 ms | 255 ms | 1,634 ms | 58.562 s |
+
+These time a real signed send through admission on a linked client
+in the same Windows runner. They cannot guarantee a maximum on other
+disks. Both results used the temporary 1,700 ms allowance.
 
 ## Invitations and workspace controls, December 21, 2026
 

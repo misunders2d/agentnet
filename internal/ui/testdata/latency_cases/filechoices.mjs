@@ -74,59 +74,10 @@ await tap('filechoices.audio-close',close(),idle,'Close removes the decoded play
 host.file=originalFile;
 
 const get=()=>control('Get it');
-const requestPending=count=>brief(()=>get()?.disabled===true&&
+const requestPending=count=>brief(()=>control('Asking…')?.disabled===true&&!get()&&
  reports.apiCalls.filter(call=>call.path==='/api/file/request').length===count&&
  fileRequests.filter(attempt=>attempt.result!==undefined).length===count-1);
-await tap('filechoices.request-refused',get(),requestPending(1),'the exact Get it button disables while the request waits',
+await tap('filechoices.request-refused',get(),requestPending(1),'Get it shows Asking while the request waits',
  ()=>fileRequests.length===1&&fileRequests[0].result==='refused'&&get()?.disabled===false&&visibleText('Synthetic attachment request refused'));
-await tap('filechoices.request-retry',get(),requestPending(2),'retry disables the same file button before confirmation',
+await tap('filechoices.request-retry',get(),requestPending(2),'the same button shows Asking before confirmation',
  ()=>fileRequests.length===2&&fileRequests[1].result==='requested'&&!get()&&active('[title="'+remoteName+'"]')?.parentElement.textContent.includes('asked the device it came from for it'));
-
-const canvas=document.createElement('canvas');
-canvas.width=64;
-canvas.height=48;
-const context=canvas.getContext('2d');
-const stream=canvas.captureStream(25);
-const recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'});
-const chunks=[];
-const recorded=new Promise(resolve=>{
- recorder.ondataavailable=event=>chunks.push(event.data);
- recorder.onstop=()=>resolve(new Blob(chunks,{type:'video/webm'}));
-});
-recorder.start();
-for(const color of ['#369','#c63','#396']){
- context.fillStyle=color;
- context.fillRect(0,0,64,48);
- await pause(60);
-}
-recorder.stop();
-const clip=new Uint8Array(await (await recorded).arrayBuffer());
-stream.getTracks().forEach(track=>track.stop());
-const videoID='c'.repeat(32),albumID='d'.repeat(32),videoName='fixture-inline.webm',albumName='fixture-album.webm';
-presentationFiles.set(videoID+':0',clip);
-presentationFiles.set(albumID+':0',clip);
-const still=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
-presentationFiles.set(albumID+':1',new Uint8Array(await still.arrayBuffer()));
-const movie=name=>({index:0,name,size:clip.length,openable:true});
-addFile(videoID,movie(videoName));
-addFile(albumID,movie(albumName));
-view.messages.at(-1).attachments.push({index:1,name:'fixture-album.png',size:still.size,openable:true});
-emit();
-const inlinePlay=()=>control('Play video '+videoName);
-const videoGroup=()=>active('[role="group"][aria-label="Video '+videoName+'"]');
-const inlinePlayer=()=>videoGroup()?.querySelector('video');
-const videoReady=el=>el?.readyState>=2&&el.videoWidth===64&&el.videoHeight===48;
-await until(inlinePlay,'incoming video offers Play');
-inlinePlay().scrollIntoView({block:'nearest'});
-await until(()=>inlinePlay()?.getAttribute('data-poster')==='ready','poster read finishes before Play');
-await tap('filechoices.video-play',inlinePlay(),brief(()=>inlinePlay()?.getAttribute('aria-busy')==='true'&&!!control('Close video '+videoName)),
- 'video shows loading and Close immediately',()=>videoReady(inlinePlayer()));
-await tap('filechoices.video-close',control('Close video '+videoName),()=>!!inlinePlay()&&!inlinePlayer(),
- 'Close unloads decoded video and restores Play',()=>!!inlinePlay()&&!inlinePlayer()&&!control('Close video '+videoName));
-
-const tile=()=>control('Open video '+albumName);
-const albumVideo=()=>active('[role="dialog"] [role="group"][aria-label="Video '+albumName+'"]');
-await until(tile,'album offers the exact video tile');
-await tap('filechoices.album-video',tile(),()=>!!albumVideo()&&!!control('Close video '+albumName,albumVideo()),
- 'album opens the selected video card while its read is pending',
- ()=>videoReady(albumVideo()?.querySelector('video')));
