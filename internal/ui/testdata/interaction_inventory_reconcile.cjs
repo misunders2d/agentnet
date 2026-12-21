@@ -46,10 +46,12 @@ const clickOK=x=>{
  if(picture&&x.activation_type!=='click')return false;
  const grid=x.control_id==='agentnet:internal/ui/web/src/features/Emoji.tsx#EmojiCell/button/#1';
  const context=x.activation_type==='contextmenu';
+ const double=/[/,]onDoubleClick(?=[,#])/.test(x.control_id);
+ if(double!==(x.activation_type==='dblclick')||double&&x.input_event!=='pointerdown')return false;
  if(!context&&x.activation_handler?.endsWith('#onContextMenu'))return false;
  if(context&&(!/[\/,]onContextMenu(?=[,#])/.test(x.control_id)||x.input_event!=='pointerdown'))return false;
- if(!picture&&!context&&!grid&&(!/[\/,]onClick(?=[,#])/.test(x.control_id)||!/[\/,]on(?:MouseMove|PointerEnter|Focus)(?=[,#])/.test(x.control_id)))return true;
- const handler=grid?'agentnet:internal/ui/web/src/features/Emoji.tsx#keys/Picker.Root/onEmojiSelect,onKeyDown#1#onEmojiSelect':x.control_id+(context?'#onContextMenu':'#onClick');
+ if(!picture&&!context&&!double&&!grid&&(!/[\/,]onClick(?=[,#])/.test(x.control_id)||!/[\/,]on(?:MouseMove|PointerEnter|Focus)(?=[,#])/.test(x.control_id)))return true;
+ const handler=grid?'agentnet:internal/ui/web/src/features/Emoji.tsx#keys/Picker.Root/onEmojiSelect,onKeyDown#1#onEmojiSelect':x.control_id+(context?'#onContextMenu':double?'#onDoubleClick':'#onClick');
  return x.activation_handler===handler&&[x.activation_at,x.ack_at].every(Number.isFinite)&&x.input_at<=x.activation_at&&x.activation_at<=x.handler_at&&x.handler_at<=x.ack_at;
 };
 // Wheel rows: Chromium only, the one timeline scroller (its own onWheel and onScroll), a trusted upward wheel and
@@ -65,7 +67,7 @@ const namedOK=x=>!optionOwners.has(x.control_id)&&!wheelIDs.has(x.control_id)&&c
 const textOK=x=>x.assertion_kind==='named-text'&&!fileIDs.has(x.control_id)&&!selectIDs.has(x.control_id)&&!calendarTypes.has(x.control_id)&&namedHandlerOK(x)&&x.input_event==='beforeinput'&&
  /[\/,]on(?:Change|Input)(?=[,#])/.test(x.control_id)&&Number.isFinite(x.edit_at)&&
  x.edit_at>=x.input_at&&x.edit_at<=x.handler_at&&x.first_true_at===x.visible_at&&
- x.field_visible===true&&x.field_matches===true&&x.intervening_inputs===0;
+ x.field_visible===true&&x.field_matches===true&&x.intervening_inputs===0&&x.complete_multiline_input!==false;
 const selectOK=x=>x.assertion_kind==='named-select'&&selectIDs.has(x.control_id)&&namedHandlerOK(x)&&
  x.input_event==='keydown'&&x.trusted_change===true&&[x.request_at,x.change_at,x.ack_at,x.request_to_visible_ms].every(Number.isFinite)&&
  x.request_at<=x.input_at&&x.handler_at<=x.ack_at&&Math.abs(x.visible_at-x.request_at-x.request_to_visible_ms)<1e-6&&
@@ -91,6 +93,7 @@ const PRIMITIVE_BINDINGS={
  'agentnet:internal/ui/web/src/features/WorkspaceSwitcher.tsx#refresh/Popover.Trigger/#1':['Popover.Trigger','open'],
  'agentnet:internal/ui/web/src/ui/ImageViewer.tsx#step/Dialog.Close/#1':['Dialog.Close','close'],
  'agentnet:internal/ui/web/src/features/Message.files.html.tsx#step/Menu.Trigger/#1':['Menu.Trigger','open'],
+ 'agentnet:internal/ui/web/src/features/TextFormatting.tsx#controls/Menu.SubmenuTrigger/#1':['Menu.SubmenuTrigger','open'],
  'agentnet:internal/ui/web/src/features/Message.files.html.tsx#step/Dialog.Close/#1':['Dialog.Close','close'],
  'agentnet:internal/ui/web/src/features/Conversation.header.tsx#copyLink/Menu.Trigger/#1':['Menu.Trigger','open'],
  'agentnet:internal/ui/web/src/features/Conversation.topics.tsx#leaveNew/Menu.Trigger/#1':['Menu.Trigger','open'],
@@ -103,6 +106,8 @@ const PRIMITIVE_BINDINGS={
  'agentnet:internal/ui/web/src/features/Approvals.reports.tsx#native/Collapsible.Trigger/#1':['Collapsible.Trigger','disclose'],
  'agentnet:internal/ui/web/src/features/Approvals.sheets.tsx#Details/Collapsible.Trigger/#1':['Collapsible.Trigger','disclose'],
  'agentnet:internal/ui/web/src/features/Approvals.card.tsx#dismiss/summary/#1':['details/summary','toggle'],
+ 'agentnet:internal/ui/web/src/features/Reminders.tsx#past/summary/#1':['details/summary','toggle'],
+ 'agentnet:internal/ui/web/src/features/Message.tsx#needsHumanDetail/summary/#1':['details/summary','toggle'],
  'agentnet:internal/ui/web/src/features/Approvals.card.tsx#dismiss/summary/#2':['details/summary','toggle'],
  'agentnet:internal/ui/web/src/features/Approvals.card.tsx#ProposalConfirmation/summary/#1':['details/summary','toggle'],
  'agentnet:internal/ui/web/src/features/Approvals.held.tsx#archiveable/summary/#1':['details/summary','toggle'],

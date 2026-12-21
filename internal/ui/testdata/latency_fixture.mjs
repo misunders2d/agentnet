@@ -524,6 +524,7 @@ try {
   'agentnet:internal/ui/web/src/features/Conversation.import.tsx#audienceLabel/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/ui/ImageViewer.tsx#step/Dialog.Close/#1':{primitive:'Dialog.Close',kind:'close'},
   'agentnet:internal/ui/web/src/features/Message.files.html.tsx#step/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
+  'agentnet:internal/ui/web/src/features/TextFormatting.tsx#controls/Menu.SubmenuTrigger/#1':{primitive:'Menu.SubmenuTrigger',kind:'open',haspopup:'menu',role:'menu'},
   'agentnet:internal/ui/web/src/features/Message.files.html.tsx#step/Dialog.Close/#1':{primitive:'Dialog.Close',kind:'close'},
   'agentnet:internal/ui/web/src/features/Conversation.header.tsx#copyLink/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
   'agentnet:internal/ui/web/src/features/Conversation.topics.tsx#leaveNew/Menu.Trigger/#1':{primitive:'Menu.Trigger',kind:'open',haspopup:'menu',role:'menu'},
@@ -537,6 +538,8 @@ try {
   'agentnet:internal/ui/web/src/features/Approvals.reports.tsx#native/Collapsible.Trigger/#1':{primitive:'Collapsible.Trigger',kind:'disclose'},
   'agentnet:internal/ui/web/src/features/Approvals.sheets.tsx#Details/Collapsible.Trigger/#1':{primitive:'Collapsible.Trigger',kind:'disclose'},
   'agentnet:internal/ui/web/src/features/Approvals.card.tsx#dismiss/summary/#1':{primitive:'details/summary',kind:'toggle'},
+  'agentnet:internal/ui/web/src/features/Reminders.tsx#past/summary/#1':{primitive:'details/summary',kind:'toggle'},
+  'agentnet:internal/ui/web/src/features/Message.tsx#needsHumanDetail/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Approvals.card.tsx#dismiss/summary/#2':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Approvals.card.tsx#ProposalConfirmation/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Approvals.held.tsx#archiveable/summary/#1':{primitive:'details/summary',kind:'toggle'},
@@ -895,11 +898,15 @@ try {
   const preludesClick=/[\/,]onClick(?=[,#])/.test(control_id)&&/[\/,]on(?:MouseMove|PointerEnter|Focus)(?=[,#])/.test(control_id);
   const grid=control_id==='agentnet:internal/ui/web/src/features/Emoji.tsx#EmojiCell/button/#1';
   const pictureClick=/^agentnet:internal\/ui\/static\/pictures\.mjs#openPictureEditor\/(less|more|reset|cancel|accept)\/onClick#1$/.test(control_id);
-  const exactClick=!field&&!submit&&(context||preludesClick||grid||pictureClick);
-  const activationType=context?'contextmenu':'click',handlerName=context?'onContextMenu':'onClick';
+  // The viewer handles presses, drag and zoom on the same element. Only
+  // its trusted double-click can prove zoom, never the first pointerdown.
+  const doubleClick=twice&&/[/,]onDoubleClick(?=[,#])/.test(control_id);
+  const exactClick=!field&&!submit&&(context||doubleClick||preludesClick||grid||pictureClick);
+  const activationType=context?'contextmenu':doubleClick?'dblclick':'click';
+  const handlerName=context?'onContextMenu':doubleClick?'onDoubleClick':'onClick';
   let pressed;
   const captureClick=e=>{
-   if(t.input_at!==null&&e.isTrusted&&e.composedPath().includes(hit)&&(!context||e.button===2)){
+   if(t.input_at!==null&&e.isTrusted&&e.composedPath().includes(hit)&&(!context||e.button===2)&&(!doubleClick||e.button===0&&e.detail===2)){
     pressed=e;t.activation_at=performance.now();t.activation_type=e.type;
    }
   };
@@ -931,6 +938,10 @@ try {
   // instance of the control shares its inventory ID.
   let fieldEvent;
   const editType=edit?.value===''?'deleteContentBackward':'insertText';
+  // Chromium dispatches one beforeinput with the entire replacement, then
+  // an input for each line and separator. All carry the final field value.
+  const fragments=edit?.value?.includes('\n')?edit.value.split(/(\n)/):null;
+  let fragment=0;
   if(field)observeOwnHandler=(id,event)=>{
    const native=event?.nativeEvent??event;
    if(fieldEvent&&native===fieldEvent&&event.currentTarget===el&&
@@ -1003,11 +1014,15 @@ try {
    }else if(edit){
     const matches=e.isTrusted&&e.composedPath()[0]===el&&e.inputType===editType;
     if(t.input_at!==null){
-     if(matches&&e.type==='input'&&t.edit_at===null&&el.value===edit.value){fieldEvent=e;t.edit_at=performance.now();}
+     if(matches&&e.type==='input'&&el.value===edit.value&&
+        (fragments?fragment<fragments.length&&(fragments[fragment]==='\n'?e.data===null:e.data===fragments[fragment]):t.edit_at===null)){
+      if(fragments)fragment++;
+      if(t.edit_at===null){fieldEvent=e;t.edit_at=performance.now();}
+     }
      else {t.intervening_inputs++;if(!e.isTrusted)t.mixed_synthetic=true;}
      return;
     }
-    if(!matches||e.type!=='beforeinput'||el.value===edit.value||!visibleField(el)){t.ignored_events++;return;}
+    if(!matches||e.type!=='beforeinput'||fragments&&e.data!==edit.value||el.value===edit.value||!visibleField(el)){t.ignored_events++;return;}
    }else{
     if(t.input_at!==null)return;
     if(!e.isTrusted||!e.composedPath().includes(hit)||context&&(e.type!=='pointerdown'||e.button!==2)){t.ignored_events++;return;}
@@ -1030,6 +1045,7 @@ try {
    if(viaLabel){el.removeEventListener('click',forwarded,true);active.listeners--;}
    if(!field)for(const type of types){document.removeEventListener(type,listen,true);active.listeners--;}window.__anNamedRequest=null;window.__anNamedReply=null;target.removeAttribute('data-an-named-target');opts.intervene?.removeAttribute('data-an-named-intervene');if(timeline?.stop&&seq===timeline.startSeq+1){timeline.stop();t.timeline=timeline;}}
   // The owning handler must have run by the driver's completed-input acknowledgement.
+  if(fragments)t.complete_multiline_input=fragment===fragments.length;
   if(!field&&!submit&&!exactClick){const i=log.slice(t.fired_from).findIndex(x=>x===control_id||x.startsWith(control_id+'#'));if(i>=0){t.handler_fired=true;t.handler_at=firedAt[t.fired_from+i]??null;}}
   if(calendar&&(!t.dispatch_ok||t.change_at===null)){
    t.stop();delete t.stop;t.status='unbound';
@@ -1070,7 +1086,7 @@ try {
   const ms=t.input_to_visible_ms,handlerOK=t.handler_fired&&Number.isFinite(t.handler_at)&&t.handler_at>=t.input_at&&t.handler_at<=v&&
    (t.label_activation_at===undefined||Number.isFinite(t.label_activation_at)&&t.label_activation_at>=t.input_at&&t.label_activation_at<=t.handler_at);
   const textOK=!text||Number.isFinite(v)&&t.field_visible&&t.field_matches&&
-   t.intervening_inputs===0&&Number.isFinite(t.edit_at)&&t.edit_at>=t.input_at&&t.edit_at<=t.handler_at;
+   t.intervening_inputs===0&&t.complete_multiline_input!==false&&Number.isFinite(t.edit_at)&&t.edit_at>=t.input_at&&t.edit_at<=t.handler_at;
   const selectOK=!(select||calendar)||Number.isFinite(v)&&t.field_visible&&t.field_matches&&t.trusted_change&&
    t.intervening_inputs===0&&Number.isFinite(t.change_at)&&t.change_at>=t.input_at&&t.change_at<=t.handler_at;
   const submitOK=!submit||Number.isFinite(v)&&t.trusted_submit&&Number.isFinite(t.activation_at)&&

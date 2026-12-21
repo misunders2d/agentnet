@@ -11,6 +11,27 @@ import { Sheet } from "../ui/Sheet";
 import { Button } from "../ui/Button";
 import { copyText } from "./Settings.parts";
 
+// A short sheet may end at the button the reader just pressed.
+const revealResult = (node: HTMLElement | null) => node?.scrollIntoView({ block: "nearest", behavior: "instant" });
+
+// A modal makes background notices inert. Keep feedback with the exact
+// original being copied, including when the clipboard refuses the request.
+function CopySavedText({ text }: { text: string }) {
+  const store = useApp();
+  const [status, setStatus] = useState<"copying" | "copied" | "failed">();
+  const copy = async () => {
+    setStatus("copying");
+    setStatus(await copyText(text, store.host.android) ? "copied" : "failed");
+  };
+  return <div className="flex flex-wrap items-center gap-1">
+    <Button size="sm" variant="ghost" disabled={status === "copying"} onClick={() => void copy()}>
+      {status === "copying" ? "Copying…" : "Copy text"}
+    </Button>
+    {status === "copied" && <span ref={revealResult} role="status">Copied</span>}
+    {status === "failed" && <span ref={revealResult} role="alert" className="text-danger">Couldn’t copy here</span>}
+  </div>;
+}
+
 /** Appears only for actual saved work. Nothing retries merely by opening it. */
 export function NativeRecovery() {
   const store = useApp(), native = store.host.android, workspace = store.host.workspace.id;
@@ -91,7 +112,7 @@ export function NativeRecovery() {
           <p className="my-2 whitespace-pre-wrap break-words">{maskSpoilers(d?.body || "") || "This saved record could not be read. The original remains on this phone."}</p>
           {d?.request && <p className="mb-2 text-[14px] text-muted">Retry uses the same message ID and recipient. A message already in the outbox is not sent again.</p>}
           {d && !ro && <Button size="sm" variant="outline" disabled={!!busy} onClick={()=>void run(record.key,()=>restore(record))}>{busy===record.key?"Restoring…":d.request?"Retry saved send":"Restore draft"}</Button>}
-          {errors[record.key] && <p role="alert" className="mt-2 text-danger [overflow-wrap:anywhere]">{errors[record.key]}</p>}
+          {errors[record.key] && <p ref={revealResult} role="alert" className="mt-2 text-danger [overflow-wrap:anywhere]">{errors[record.key]}</p>}
         </section>;
       })}
       {pending.map(entry=><section key={entry.id} className="mb-3 rounded-2xl border border-hairline bg-surface p-4">
@@ -102,7 +123,7 @@ export function NativeRecovery() {
           try {const state=await submit(entry);acknowledge(savedStorage(),workspace,entry.id);store.toast(savedSendReceipt(state),"ok");}
           catch(e){recordFailure(savedStorage(),workspace,entry.id,errorText(e));throw e;}
         })}>{busy===entry.id?"Retrying…":"Retry saved send"}</Button>}
-        <Button size="sm" variant="ghost" onClick={()=>void copyText(maskSpoilers(String(entry.request.body||"")), store.host.android).then(ok=>store.toast(ok?"Copied":"Couldn’t copy here",ok?"ok":"error"))}>Copy text</Button></div>
+        <CopySavedText text={maskSpoilers(String(entry.request.body||""))} /></div>
         {(errors[entry.id]||entry.error) && <details className="mt-2 min-w-0 text-[14px] text-muted">
           <summary className="min-h-11 cursor-pointer py-3">Why sending wasn’t confirmed</summary>
           <p role="alert" className="[overflow-wrap:anywhere]">{errors[entry.id]||entry.error}</p>
@@ -117,11 +138,15 @@ export function NativeRecovery() {
         <div className="flex flex-wrap gap-2">
           {ro && k.state==="offer" ? null : k.state==="offer"
             ? <Button size="sm" variant="outline" disabled={!!busy} onClick={()=>void run(k.id,async()=>{store.putBackKept(k.id,k.conversation);store.toast("Text is back in the draft.","ok");})}>Put back in draft</Button>
-            : <Button size="sm" variant="outline" disabled={!!busy} onClick={()=>void run(k.id,async()=>{const dm=!!store.get().overview?.dms?.some(d=>d.id===k.conversation);await store.open({kind:dm?"dm":"thread",id:k.conversation});setOpen(false);})}>Open chat</Button>}
-          <Button size="sm" variant="ghost" onClick={()=>void copyText(k.draft.text, store.host.android).then(ok=>store.toast(ok?"Copied":"Couldn’t copy here",ok?"ok":"error"))}>Copy text</Button>
+            : <Button size="sm" variant="outline" disabled={!!busy} onClick={() => {
+              const dm = store.get().overview?.dms?.some(d => d.id === k.conversation);
+              setOpen(false);
+              void store.open({ kind: dm ? "dm" : "thread", id: k.conversation }).catch(e => store.toast(errorText(e), "error"));
+            }}>Open chat</Button>}
+          <CopySavedText text={k.draft.text} />
           {!ro && <Button size="sm" variant="ghost" disabled={!!busy} onClick={()=>void run(k.id,async()=>{store.discardKept(k.id,k.conversation);})}>Discard</Button>}
         </div>
-        {errors[k.id] && <p role="alert" className="mt-2 text-danger [overflow-wrap:anywhere]">{errors[k.id]}</p>}
+        {errors[k.id] && <p ref={revealResult} role="alert" className="mt-2 text-danger [overflow-wrap:anywhere]">{errors[k.id]}</p>}
       </section>)}
       {!legacy.length&&!pending.length&&!kept.length&&!problem&&<p>All saved messages have been recovered.</p>}
     </Sheet>

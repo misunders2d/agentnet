@@ -1611,8 +1611,7 @@ export class Store {
           this.set({ overview, reminderChanges });
           void this.refetch();
         } else {
-          this.set({ reminderChanges: { ...this.state.reminderChanges, [key]: { ...this.state.reminderChanges[key], status: "confirming" } } });
-          void this.confirmReminder(key);
+          void this.confirmReminder(key, true);
         }
         if (ok) this.toast("Reminder change saved", "ok");
         return result;
@@ -1628,12 +1627,14 @@ export class Store {
     return work;
   }
 
-  async confirmReminder(message: string) {
-    const change = this.state.reminderChanges[message];
-    if (change?.status !== "confirming") return;
+  async confirmReminder(message: string, afterSave = false) {
+    const old = this.state.reminderChanges[message];
+    if (!old || (afterSave ? old.status !== "saving" : old.status !== "confirming" || !old.error)) return;
+    const change = { ...old, status: "confirming" as const, error: undefined };
+    this.set({ reminderChanges: { ...this.state.reminderChanges, [message]: change } });
     try {
-      const applied = await this.reload(false, false);
-      if (applied && this.state.reminderChanges[message] === change) {
+      if (!await this.reload(false, false)) throw Error("The list changed. Check the reminder again.");
+      if (this.state.reminderChanges[message] === change) {
         const reminderChanges = { ...this.state.reminderChanges }; delete reminderChanges[message];
         this.set({ reminderChanges });
       }

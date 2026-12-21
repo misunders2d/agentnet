@@ -273,9 +273,9 @@ export function ReminderChangeStatus({ message }: { message: string }) {
   if (!p) return null;
   return <div data-reminder-change={message} role={p.status === "failed" ? "alert" : "status"} className="my-2 flex flex-wrap items-center gap-2 text-sm text-text-2">
     {p.intent.title && <span className="max-w-full truncate font-semibold">{firstLine(p.intent.title, REMIND.titleMax)}</span>}
-    <span>{p.status === "failed" ? "Reminder change failed: " + p.error : p.status === "confirming" ? "Reminder change saved; checking current state…" : p.intent.action === "set" ? "Saving reminder…" : "Removing reminder…"}</span>
+    <span>{p.status === "failed" ? "Reminder change failed: " + p.error : p.status === "confirming" ? (p.error ? "Reminder change saved." : "Reminder change saved; checking current state…") : p.intent.action === "set" ? "Saving reminder…" : "Removing reminder…"}</span>
     {p.status === "failed" && <><Button size="sm" onClick={() => void store.changeReminder(p.intent, "Reminder change saved")}>Retry reminder</Button><Button size="sm" variant="ghost" onClick={() => store.discardReminderError(message)}>Dismiss error</Button></>}
-    {p.status === "confirming" && <><span>{p.error}</span><Button size="sm" onClick={() => void store.confirmReminder(message)}>Check reminder</Button></>}
+    {p.status === "confirming" && p.error && <><span>{p.error}</span><Button size="sm" onClick={() => void store.confirmReminder(message)}>Check reminder</Button></>}
   </div>;
 }
 

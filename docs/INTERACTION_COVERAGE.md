@@ -1,5 +1,34 @@
 # Next-release interaction coverage and responsiveness
 
+## Saved messages, reminders and the selected chat, December 21, 2026
+
+Saved messages now closes on Open chat. The selected chat opens while
+its history is read. A clipboard refusal or a newer draft blocking
+restore appears with the saved text, in view even at 320 × 592. Copy
+can be tried again. A reminder check clears its previous error and
+disables resubmission during the read. A failed or superseded check
+offers another read without resending the completed reminder change.
+These reuse the local action and reconciliation from Telegram Web A
+`f67a408`, the existing chat landing view and the Storage sheet's
+nearest-edge reveal.
+
+Chromium with real input, normal and 10× history, ordinary and delayed
+writes, at 320, 360, 390 and 1440 px showed the following results.
+
+| Action | Local feedback | Result checked separately |
+| --- | --- | --- |
+| Open a saved chat | 4.9–13.7 ms | The exact chat loaded after the 1,400 ms delay. The newer draft survived. |
+| Restore over a newer draft | 14.4–18.3 ms | The refusal stayed in view and neither draft was lost. |
+| Copy a saved original | 0.8–2.7 ms | The simulated clipboard refused once and received the exact text on retry. |
+| Check reminder | 2.8–10.5 ms | The synthetic read confirmed the saved change without another write. |
+
+The request card fixture measured the complete timeline as the first
+response. One macOS WebKit run took 1,201 ms. The fixture now measures
+the exact destination header and the timeline containing the requested
+row separately, as other chat launches do. With reads held for 1,400 ms
+at 390 and 1440 px, Chromium showed the chosen thread or proposal chat
+in 6.1–10.8 ms and loaded the exact row by 1,711 ms.
+
 ## Retry during backoff, December 21, 2026
 
 Try again previously returned early while the connection was waiting

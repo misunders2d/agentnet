@@ -88,8 +88,8 @@ assert(JSON.stringify(writes()[1].request) === JSON.stringify(writes()[2].reques
 const reads = confirmationReads;
 const check = control('Check reminder', status(target));
 await tap('reminderchoices.check', check,
-  brief(() => confirmationReads === reads+1 && onScreen(status(target)) &&
-    (check.disabled || !statusShows(target, 'Fixture confirmation unavailable'))),
-  'exact reminder shows confirmation retry in progress instead of the idle error',
+  brief(() => confirmationReads === reads+1 && statusShows(target, 'checking current state…') &&
+    !control('Check reminder',status(target)) && !statusShows(target, 'Fixture confirmation unavailable')),
+  'exact reminder shows a fresh read in progress and clears the earlier error',
   () => !status(target) && !control('Done', domMessage(target.message)) &&
     confirmationReads === reads+1 && writes().length === 3 && retained(other));

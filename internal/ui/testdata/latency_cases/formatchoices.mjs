@@ -35,7 +35,7 @@ if(suite==='formatchoices'){
  const format=async(id,name,expected)=>{
   if(touch){
    await retire();
-   const wrapper=field.closest('[data-an-control*="TextFormatting.tsx"][data-an-control*="onContextMenu"]');
+   const wrapper=field.parentElement;
    assert(wrapper,'missing inline editor formatting wrapper');
    const trigger=()=>control('Formatting',wrapper);
    await until(()=>onScreen(trigger()),'Formatting button follows the exact inline editor selection');

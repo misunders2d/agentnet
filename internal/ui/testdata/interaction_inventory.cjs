@@ -8,7 +8,7 @@ const typeScriptRoot = path.join(root, 'internal/ui/web/node_modules/typescript'
 const skinsRoot = process.env.AGENTNET_SKINS_ROOT || '/media/misunderstood/DATA/projects/agentnet-skins';
 const ignored = new Set(['onLoad','onLoadedData','onLoadedMetadata','onCanPlay','onCanPlayThrough','onAnimationStart','onAnimationEnd','onAnimationIteration','onTransitionEnd']);
 const intrinsic = new Set(['a','button','input','textarea','select','summary','details','option']);
-const primitives = new Set(['Menu.Item','Menu.Trigger','Dialog.Close','Popover.Trigger','Collapsible.Trigger','Switch.Root','Radio.Root']);
+const primitives = new Set(['Menu.Item','Menu.Trigger','Menu.SubmenuTrigger','Dialog.Close','Popover.Trigger','Collapsible.Trigger','Switch.Root','Radio.Root']);
 const roles = new Set(['button','link','menuitem','menuitemcheckbox','menuitemradio','tab','switch','radio','checkbox','combobox','textbox','option','slider','spinbutton','treeitem']);
 const userEvents = new Set(['keydown','keyup','paste','drop','dragstart','dragover','dragend','contextmenu']);
 

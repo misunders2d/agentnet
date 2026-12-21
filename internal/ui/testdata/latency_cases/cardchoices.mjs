@@ -48,9 +48,14 @@ host.api=async(path,body)=>{
 // --- actions ---
 const cardTap=(id,...args)=>tap('cardchoices.'+id,...args);
 const threadRow=[...root.querySelectorAll('[data-part="chat-row"]')].find(el=>el.textContent.includes(cardTopic.last));
-await cardTap('open-thread',threadRow,()=>!!active('[data-part="timeline"]'),'exact direct thread timeline appears',
- ()=>!!root.querySelector('[data-mid="'+cardQuestion.id+'"]'));
 const row=m=>root.querySelector('[data-mid="'+m.id+'"]');
+const openCardChat=async(id,button,message)=>{
+ const title=button.querySelector('[data-part="chat-title"]').textContent.trim();
+ const opening=()=>[...root.querySelectorAll('section[aria-busy="true"]')].some(s=>s.getAttribute('aria-label')==='Opening '+title&&onScreen(s));
+ const ready=()=>onScreen(row(message)?.closest('[data-part="timeline"]'));
+ await cardTap(id,button,()=>opening()||ready(),'selected chat header appears, then its exact request loads',ready);
+};
+await openCardChat('open-thread',threadRow,cardQuestion);
 const choice=(m,name)=>row(m)&&control(name,row(m));
 const writeCalls=op=>reports.apiCalls.filter(c=>c.path==='/api/act'&&(!op||c.request?.do===op));
 await until(()=>choice(cardQuestion,'Show all of it'),'long question card visible');
@@ -119,7 +124,7 @@ if(innerWidth<1024){
 const proposalRow=()=>root.querySelector('[data-mid="'+cardProposal.id+'"]');
 const personal=[...root.querySelectorAll('[data-part="chat-row"]')].find(el=>
  el.textContent.includes(peer.label)&&!el.textContent.includes(cardTopic.last));
-await cardTap('open-proposal-chat',personal,()=>!!active('[data-part="timeline"]')&&!!proposalRow(),'exact proposal appears in its own chat');
+await openCardChat('open-proposal-chat',personal,cardProposal);
 const proposalTitle='Change suggested task';
 await cardTap('proposal-edit',control('Change…',proposalRow()),()=>onScreen(sheet(proposalTitle)),'exact proposal editor opens');
 const proposalDialog=sheet(proposalTitle);

@@ -159,6 +159,8 @@ are unchanged.
 - Use `decisionchoices,inlinechoices,cardchoices` to check invitations, exact
   replies and card decisions through a refusal and a retry. A portable
   device must never offer another computer’s local permission controls.
+- Run connectchoices, recoverychoices and reminderchoices to check failed initial reads, saved drafts, clipboard and delayed reminder confirmation. Use ordinary and held writes at both history scales.
+- Run formatchoices and picturechoices for desktop formatting, the touch editor, image navigation, zoom and download. Trusted Chromium also exercises double-click zoom and clipboard refusal.
 - Put new opt-in scenarios in `internal/ui/testdata/latency_cases/<suite>.mjs`.
   Before `// --- actions ---`, set up synthetic data and any host overrides.
   After that line use the fixture's measures and visible predicates. The

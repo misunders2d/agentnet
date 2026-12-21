@@ -13,7 +13,7 @@ const recoveryAPI = host.api;
 host.api = async (path, body) => {
   if (body === undefined && path.startsWith('/api/dm?') && new URL(path, location.href).searchParams.get('id') === savedConv) {
     // Slow history read: Open chat must still answer at input, not after history arrives.
-    await pause(400);
+    await pause(1400);
     return clone({...view, id: savedConv, peer: savedPeer, title: savedPeer.label, messages: view.messages.slice(-3)});
   }
   return recoveryAPI(path, body);
@@ -35,7 +35,7 @@ const draftNow = () => scope().querySelector('[data-part="composer-field"] texta
 const newer = 'Fixture newer draft typed after restart';
 await fill('recoverychoices.type-newer', text(), newer);
 await tap('recoverychoices.review', control(/^Saved messages \(3\) · Review$/),
-  () => onScreen(section(keptHere)) && onScreen(section(keptThere)) && !!section(keptLast),
+  () => onScreen(recovery()) && !!section(keptHere) && !!section(keptThere) && !!section(keptLast),
   'review lists every exact kept original',
   () => !!control('Put back in draft', section(keptHere)) && !!control('Open chat', section(keptThere)) &&
     !control('Put back in draft', section(keptThere)) && visibleText('Open the chat first to put it back.'));
@@ -62,30 +62,27 @@ await tap('recoverychoices.open-kept-chat', control('Open chat', section(keptThe
 await retire();
 
 await tap('recoverychoices.review-loaded', control(/^Saved messages \(2\) · Review$/),
-  () => onScreen(section(keptThere)), 'review shows the exact remaining kept originals',
+  () => onScreen(recovery()) && !!section(keptThere) && !!section(keptLast), 'review shows the exact remaining kept originals',
   () => !!control('Put back in draft', section(keptThere)) && !visibleText('Open the chat first to put it back.'));
-// Status toasts render visibly above the sheet, but the modal marks their layer inert:
-// the error is not announced and its Dismiss control cannot be hit (product defect,
-// reported to the coordinator). Visible feedback and the exposed, hittable toast are
-// separate predicates, so this step fails on its final predicate until that is fixed.
-const toastOf = value => [...scope().querySelectorAll('[data-status-popup]')].find(el => el.textContent.includes(value));
-const toastSeen = value => { const t = toastOf(value), r = t?.getBoundingClientRect();
-  return !!r?.width && r.bottom > 0 && r.top < innerHeight && getComputedStyle(t).visibility !== 'hidden'; };
-const toastUsable = value => {
-  const t = toastOf(value), x = t?.querySelector('[data-status-dismiss]'), r = x?.getBoundingClientRect();
-  if (!r?.width) return false;
-  const lid = t.closest('[inert]');
-  reports.recoveryToastLayer = lid ? 'inert' : t.closest('[aria-hidden="true"]') ? 'aria-hidden' : 'exposed';
-  reports.recoveryToastInertAncestor = lid && (lid.tagName.toLowerCase() + [...lid.attributes].map(a => ' ' + a.name + '="' + a.value.slice(0, 40) + '"').join(''));
-  reports.recoveryToastVisibleText = visibleText('Couldn’t copy here');
-  const hit = shadow.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-  return reports.recoveryToastLayer === 'exposed' && !!hit && x.contains(hit);
-};
 await tap('recoverychoices.put-back', control('Put back in draft', section(keptThere)),
   () => draftNow() === keptThere, 'kept original returns to the empty composer at input',
   () => draftNow() === keptThere && !keptRaw(savedConv, 'rc-there') && !section(keptThere) &&
     onScreen(section(keptLast)) && !!keptRaw(view.id, 'rc-last') && noWrites());
-await tap('recoverychoices.copy-kept', control('Copy text', section(keptLast)),
-  () => toastSeen('Couldn’t copy here'), 'synthetic clipboard refusal toast drawn at input',
-  () => (reports.recoveryCopyExact = reports.copyAttempts.at(-1)?.text === keptLast &&
-    !!keptRaw(view.id, 'rc-last') && draftNow() === keptThere) && toastUsable('Couldn’t copy here'));
+// The real clipboard stays untouched. Check the exact text on both attempts.
+const clip = navigator.clipboard;
+const copyAttempts = reports.copyAttempts;
+clip.writeText = async text => {
+  copyAttempts.push({text,nativeEffect:false});
+  await pause(writeDelay || 100);
+  if(copyAttempts.length===1)throw Error('Synthetic clipboard refusal');
+};
+const copyButton=()=>control('Copy text',section(keptLast));
+const copying=brief(()=>onScreen(control('Copying…',section(keptLast)))&&control('Copying…',section(keptLast)).disabled&&
+  !alertIn(section(keptLast),'Couldn’t copy here'));
+const preserved=()=>!!keptRaw(view.id,'rc-last')&&draftNow()===keptThere&&noWrites();
+await tap('recoverychoices.copy-kept',copyButton(),copying,'copy from the exact saved original starts in the sheet',
+  ()=>alertIn(section(keptLast),'Couldn’t copy here')&&copyButton()?.disabled===false&&
+    copyAttempts.length===1&&copyAttempts[0].text===keptLast&&preserved());
+await tap('recoverychoices.copy-retry',copyButton(),copying,'a new copy clears the previous error on input',
+  ()=>onScreen(section(keptLast).querySelector('[role="status"]'))&&section(keptLast).querySelector('[role="status"]').textContent==='Copied'&&
+    copyAttempts.length===2&&copyAttempts[1].text===keptLast&&preserved());
