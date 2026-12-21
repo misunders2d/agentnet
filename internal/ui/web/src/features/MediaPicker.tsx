@@ -49,9 +49,12 @@ export function ComposerPicker({ instant, tab: chosen, onTab, onEmoji, onPick, o
   }, [tab]);
   // Turning KLIPY on or off takes its button away: the search, or the tab, is next.
   const opened = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!opened.current) { opened.current = true; return; }
-    if ((root.current!.getRootNode() as Document | ShadowRoot).activeElement) return;
+    // A pointer press can leave focus on the popup itself. Keep focus on
+    // any surviving control, including a field being edited in another tab.
+    const active = (root.current!.getRootNode() as Document | ShadowRoot).activeElement;
+    if (active && active !== document.body && active !== root.current!.closest('[role="dialog"]')) return;
     (on && finePointer() && root.current!.querySelector<HTMLElement>(`[data-picker-pane="${tab}"] input`)
       || root.current!.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only that change

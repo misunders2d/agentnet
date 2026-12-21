@@ -193,6 +193,9 @@ export function EmojiPicker({ onPick, onClose, embedded }: { onPick: (emoji: str
     if (!m || !vp || search) return;
     let i = 0;
     while (i + 1 < parts.length && topOf(i + 1, m) <= vp.scrollTop + 1) i++;
+    // As in the sticker picker, a short last category can hit the bottom
+    // before its heading reaches the top. Keep the category the user chose.
+    if (current > i && current < parts.length && vp.scrollTop > 0 && vp.scrollTop + vp.clientHeight >= vp.scrollHeight - 1) i = current;
     const g = going.current;
     if (g && Date.now() < g.until && i !== g.to) return;
     going.current = null;

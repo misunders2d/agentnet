@@ -59,7 +59,16 @@ run_partition() {
 		return
 	fi
 	echo "shard $label of $n: $(echo "$tests" | wc -l) tests"
-	go test -race -json -count=1 -timeout 600s -run "^($(echo "$tests" | paste -sd'|' -))\$" "$package"
+	# Keep each UI assignment on its runner. Split its tests into two
+	# sequential batches so a slow fixture cannot consume both deadlines.
+	local batches=1 batch selected failed=0
+	if [[ $package == ./internal/ui ]]; then batches=2; fi
+	for ((batch=0; batch<batches; batch++)); do
+		selected=$(awk -v b="$batch" -v n="$batches" '(NR-1)%n==b' <<<"$tests")
+		[[ -n $selected ]] || continue
+		go test -race -json -count=1 -timeout 600s -run "^($(paste -sd'|' - <<<"$selected"))\$" "$package" || failed=1
+	done
+	return "$failed"
 }
 
 run_pkgs() {

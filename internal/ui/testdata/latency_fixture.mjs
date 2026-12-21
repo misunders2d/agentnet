@@ -2867,12 +2867,27 @@ try {
    const pick=file=>{const el=active('input[type="file"]')||root.querySelector('input[type="file"]');assert(el,'file picker missing');const transfer=new DataTransfer();transfer.items.add(file);Object.defineProperty(el,'files',{configurable:true,value:transfer.files});el.dispatchEvent(new Event('change',{bubbles:true}));};
    const tray=()=>active('ul[aria-label="Files to send"]'),row=()=>tray()?.querySelector('li'),busy=()=>!!control('Cancel preparation',tray()||root);
    const filePreview=(file,selector)=>shown(row()?.querySelector(selector))&&shown(control('Remove '+file.name,row()));
-   await measure('media.photo-select',()=>pick(photo),()=>!!tray()&&!!row()?.querySelector('img'),'real selected photo preview visible',undefined,{file:photo,fileVisible:()=>filePreview(photo,'img')});
-   await tap('media.photo-smaller',control('Smaller photo',row()),()=>busy()||row()?.textContent.includes('JPEG'),'accurate preparation feedback or completed photo result',()=>!busy()&&row()?.textContent.includes('JPEG'));
-   const changed=await(await fetch(row().querySelector('img').src)).blob();reports.photoPrepared={type:changed.type,size:changed.size,sha256:await fileHash(changed)};assert(changed.type==='image/jpeg'&&changed.size<photo.size*.9,'photo preparation did not produce bounded JPEG');
-   await tap('media.photo-original',control('Original file',row()),()=>control('Original file',row())?.getAttribute('aria-pressed')==='true'&&row()?.textContent.includes('Original'),'explicit original choice restored');
-   const restored=await(await fetch(row().querySelector('img').src)).blob();assert(await fileHash(restored)===reports.mediaInputs[0].sha256,'photo original bytes changed');
-   await tap('media.photo-remove',control('Remove fixture-photo.png'),()=>!tray(),'selected photo removed');
+   // With reduced motion LocalPicture paints a still. Check the bytes of
+   // the image actually drawn, never a re-encoded canvas or an empty frame.
+   const previewSelector='img,canvas[data-local-preview]',drawn=new WeakMap(),previewContext=CanvasRenderingContext2D.prototype,draw=previewContext.drawImage;
+   const photoSource=()=>{
+    const el=row()?.querySelector(previewSelector);
+    return shown(el)&&(el instanceof HTMLImageElement?(el.complete&&el.naturalWidth&&el.src):drawn.get(el));
+   };
+   const previewURL=async()=>{await until(photoSource,'decoded photo preview');return photoSource();};
+   try{
+    previewContext.drawImage=function(source,...rest){
+     const result=draw.call(this,source,...rest);
+     if(source instanceof HTMLImageElement&&this.canvas.hasAttribute('data-local-preview'))drawn.set(this.canvas,source.src);
+     return result;
+    };
+    await measure('media.photo-select',()=>pick(photo),()=>!!photoSource(),'real selected photo preview visible',undefined,{file:photo,fileVisible:()=>!!photoSource()&&filePreview(photo,previewSelector)});
+    await tap('media.photo-smaller',control('Smaller photo',row()),()=>busy()||row()?.textContent.includes('JPEG'),'accurate preparation feedback or completed photo result',()=>!busy()&&row()?.textContent.includes('JPEG'));
+    const changed=await(await fetch(await previewURL())).blob();reports.photoPrepared={type:changed.type,size:changed.size,sha256:await fileHash(changed)};assert(changed.type==='image/jpeg'&&changed.size<photo.size*.9,'photo preparation did not produce bounded JPEG');
+    await tap('media.photo-original',control('Original file',row()),()=>control('Original file',row())?.getAttribute('aria-pressed')==='true'&&row()?.textContent.includes('Original'),'explicit original choice restored');
+    const restored=await(await fetch(await previewURL())).blob();assert(await fileHash(restored)===reports.mediaInputs[0].sha256,'photo original bytes changed');
+    await tap('media.photo-remove',control('Remove fixture-photo.png'),()=>!tray(),'selected photo removed');
+   }finally{previewContext.drawImage=draw;}
    await measure('media.video-select',()=>pick(video),()=>!!row()?.querySelector('video'),'real selected video preview visible',undefined,{file:video,fileVisible:()=>filePreview(video,'video')});
    const preview=row().querySelector('video');
    try{await until(()=>preview.readyState>=1,'actual video metadata');}catch(e){

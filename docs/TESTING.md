@@ -42,7 +42,9 @@ and fix reproducible failures. Every required test still gates publication.
   then isolates `internal/ui` in three sequential partitions (owner-approved
   October 22, 2026). Focused reruns use `scripts/race-shard.sh pkgs`, `cmd-0`,
   `cmd-1`, `ui-0`, `ui-1` and `ui-2`; UI always has three partitions,
-  independent of the client count. The race suite does not run the
+  independent of the client count. Each UI runner takes alternating tests from
+  its partition in two sequential batches, each with the same 600-second
+  package limit. A failure in either fails the job. The race suite does not run the
   mixed-version tests (`TestMixedVersion`,
   `TestTopicStateActualOldWriterBacklog`): the native jobs run them on all
   three OSes and Linux requires them; their child programs are normal builds
@@ -74,7 +76,8 @@ and fix reproducible failures. Every required test still gates publication.
   stands for those six leaves and a repeated shard runs once, so `["others"]`
   still includes ui-1's Chrome check and `["others","ui-1"]` runs ui-1 once. CI's native job runs `go test` while
   `native-rendered` runs the browser-rendered checks on the same three OSes.
-  The saved-startup tests run in the second recovery group.
+  The rendered recovery tests run in three sequential groups at 600 seconds
+  each. The second includes saved startup and the third includes the pickers.
   `TestComposerLatencyRendered` uses one invocation per built-in skin
   with both widths and all chat and draft variants in each invocation.
   The older four/six/twelve/eighteen/twenty-four partitions outgrew that bound; do not reuse their

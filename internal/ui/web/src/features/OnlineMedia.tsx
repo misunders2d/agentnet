@@ -36,7 +36,10 @@ export function OnlineOffer({ klipy, told }: { klipy: Klipy; told?: boolean }) {
       <p>KLIPY sees your IP address and searches. It can link what you view to your IP and use it for ads. Shared clips load on tap. Chat text stays private.</p>
       {why && <p role="alert" className="mt-1 font-semibold">{why}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
-        <button type="button" className={button + "bg-act text-act-ink"} onClick={() => {
+        <button type="button" className={button + "bg-act text-act-ink"} onClick={(event) => {
+          // Some browsers leave focus on the previous tab after a pointer
+          // press. Own it before this button disappears and the picker restores it.
+          event.currentTarget.focus({preventScroll: true});
           try { klipy.consent(true); } catch (e) { setWhy(e instanceof Error ? e.message : String(e)); }
         }}>Enable KLIPY</button>
         <button type="button" className={button + "stroke hover:bg-surface"} onClick={() => { setAsked(false); setWhy(""); requestAnimationFrame(() => open.current?.focus()); }}>Cancel</button>

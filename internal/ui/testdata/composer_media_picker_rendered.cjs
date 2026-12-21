@@ -390,11 +390,18 @@ async function online(browser, skin, phone, picture, pack) {
 
     // On: words typed before are dropped, and only the tab in view asks.
     mode = 'hold';
+    // Some browsers leave focus on the popup or the tab when pressing a button.
+    if (skin === 'office') await named('Enable KLIPY').evaluate((button, touch) => {
+      const popup = button.closest('[role="dialog"]');
+      (touch ? popup : popup.querySelector('[data-picker-tab="gif"]')).focus({preventScroll: true});
+      button.addEventListener('mousedown', e => e.preventDefault(), {once: true});
+    }, phone);
     await named('Enable KLIPY').click();
     await section('Trending on KLIPY').getByText('Loading from KLIPY…').waitFor();
     assert.equal(await box.inputValue(), ''); assert.equal(await box.getAttribute('placeholder'), 'Search KLIPY');
     assert(await box.evaluate(el => { const c = document.createElement('canvas').getContext('2d'); c.font = getComputedStyle(el).font; return c.measureText(el.placeholder).width <= el.clientWidth; }), 'the whole placeholder shows');
-    await page.waitForFunction(want => { let a = document.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return (a?.getAttribute('aria-label') || a?.textContent) === want; }, phone ? 'GIFs' : 'Search KLIPY for GIFs');
+    const nextFocus = phone ? tab('GIFs') : box;
+    await page.waitForFunction(el => el.getRootNode().activeElement === el, await nextFocus.elementHandle());
     mode = 'ok'; held.splice(0).forEach(done => done());
     await tiles('Trending on KLIPY').nth(23).waitFor();
     assert.deepEqual(searches(), ['gifs trending 1']);

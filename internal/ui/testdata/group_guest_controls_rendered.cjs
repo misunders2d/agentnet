@@ -1307,12 +1307,28 @@ if(process.env.AGENTNET_EMOJI_LAYOUT==='1'){
    await cells.filter({hasText:'😆'}).click();await root.waitFor({state:'detached'});
    await page.waitForFunction(n=>fixture.requests.filter(r=>r.path==='/api/message/react').length>n,before);assert.equal((await lastReact()).emoji,'😆');
    await openReaction('earlier-16');await recent.filter({hasText:'👩🏽‍💻'}).click();await root.waitFor({state:'detached'});
+   // A platform with few supported flags cannot scroll the final header all the way up.
+   const reloadEmoji=async()=>{
+    await page.evaluate(()=>{for(const k of Object.keys(localStorage))if(k.startsWith('frimousse'))localStorage.removeItem(k);sessionStorage.clear();});
+    await page.reload();await page.waitForFunction(()=>window.ready);await page.evaluate(()=>openGroup());
+   };
+   await page.route('**/m/emoji/en/data.json*',async r=>{
+    const response=await r.fetch(),data=await response.json();let n=0;
+    await r.fulfill({response,json:data.filter(e=>e.group!==9||n++<45)});
+   });
+   await page.setViewportSize({width:1502,height:910});await reloadEmoji();await openReaction('context');
+   await flags.click();await settle(page);
+   const end=await root.locator('[frimousse-viewport]').evaluate(e=>e.scrollHeight-e.clientHeight-e.scrollTop);
+   assert(Math.abs(end)<=1,'The short category reached the bottom');
+   assert.equal(await flags.getAttribute('aria-selected'),'true','A short final category stays selected');
+   await tabs.getByRole('tab').first().click();await recent.first().waitFor();await close();
+   await page.unroute('**/m/emoji/en/data.json*');
+   await page.setViewportSize({width:1366,height:650});
    // While the emoji data is still loading, or after it failed, saved choices are already there to pick.
    for(const failing of [false,true]){
     let release;const held=new Promise(r=>{release=r;});
     await page.route('**/m/emoji/**',async r=>{if(failing)return r.abort();await held;return r.continue();});
-    await page.evaluate(()=>{for(const k of Object.keys(localStorage))if(k.startsWith('frimousse'))localStorage.removeItem(k);sessionStorage.clear();});
-    await page.reload();await page.waitForFunction(()=>window.ready);await page.evaluate(()=>openGroup());
+    await reloadEmoji();
     await page.getByRole('button',{name:'Emoji',exact:true}).click();await recent.first().waitFor();
     assert.equal(await cells.count(),30,'Only the saved choices so far');
     if(failing)await root.getByText(/^Emoji couldn’t be loaded here\./).waitFor();

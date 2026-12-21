@@ -1,5 +1,27 @@
 # Next-release interaction coverage and responsiveness
 
+## Picker focus, short categories and reduced motion, December 21, 2026
+
+MEL-951 and MEL-953 reuse the Telegram Desktop tab and section flows
+described below. On a device that can show only a few flags, the last
+heading can stop below the top of the grid. As in the sticker picker,
+the selected category stays active there. With 45 flags in the fixture,
+`TestEmojiPickerLayoutRendered` used to switch back to Symbols. It now
+keeps Flags selected and returns to Frequently used on request.
+
+`TestComposerMediaPickerRendered` also exercises a browser that leaves
+focus behind on a pointer press. Enabling KLIPY moves focus to the search
+field with a fine pointer and the active tab on touch. The mock provider
+still holds its response during the check. Both regressions reproduced
+in Linux Chromium and passed after the fixes in Comic and Office.
+
+The media check previously required an image element. Both Android
+emulator runs drew a still on a canvas for reduced motion. The fixture
+now checks the decoded source drawn there, the smaller JPEG and the
+restored original's hash. Linux Chromium passed at 1440, 390 and 320 px
+with normal and tenfold history, with reduced motion at 320 px. The
+synthetic photo selection showed a decoded preview in 15–20 ms.
+
 ## Corrections during a native run, December 21, 2026
 
 The correction still targets the exact running attempt (MEL-825 below).

@@ -211,13 +211,14 @@ async function runtimeTrial(page,cdp,{url,suite,width,height,touch}){const disco
   let mediaProbe; // One independent control pair per failing engine, reused across widths.
   try{for(const suite of (process.env.AGENTNET_LATENCY_SUITES||'history,navigation,settings,unread,actions').split(',')){
    const sizes=(process.env.AGENTNET_LATENCY_VIEWPORTS||'1440x960').split(',');
-   if(!runtimeCrawl&&['topics','compose','storage'].includes(suite))sizes.push('320x592');
+   if(!runtimeCrawl&&['topics','compose','storage','media'].includes(suite))sizes.push('320x592');
    if(!runtimeCrawl&&['topics','compose'].includes(suite))sizes.push('360x640');
    for(const size of new Set(sizes)){
    for(const teamsPart of suite==='teams'?['list','group']:['']){
    const [width,height]=size.split('x').map(Number);if(!(width>0&&height>0))throw Error('Invalid fixture viewport');
    const touch=process.env.AGENTNET_LATENCY_TOUCH==='1';
-   const context=await browser.newContext({viewport:{width,height},hasTouch:touch,...(touch&&name!=='firefox'?{isMobile:true}:{})}),page=await context.newPage(),errors=[];
+   const reducedMotion=suite==='media'&&size==='320x592'?'reduce':undefined;
+   const context=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion,...(touch&&name!=='firefox'?{isMobile:true}:{})}),page=await context.newPage(),errors=[];
    let trace;if(process.env.AGENTNET_LATENCY_PROFILE){if(name!=='chromium')throw Error('CDP profiling requires Chromium');trace=await context.newCDPSession(page);await trace.send('Profiler.enable');await trace.send('Profiler.start');await trace.send('Tracing.start',{categories:'devtools.timeline,v8,blink.user_timing',transferMode:'ReturnAsStream'});}
    page.on('pageerror',e=>errors.push(String(e)));
    const url=new URL(process.env.LATENCY_URL);url.searchParams.set('token',process.env.LATENCY_TOKEN);if(namedTrusted){url.searchParams.set('named','1');if(name==='chromium')url.searchParams.set('namedFiles','1');if(name==='chromium'&&!touch)url.searchParams.set('namedWheel','1');}url.searchParams.set('suite',suite);if(trustedFiles.length||runtimeCrawl){url.searchParams.set('trusted','1');if(trustedFiles.length)url.searchParams.set('trustedFile',trustedFiles[0]);if(runtimeCrawl)url.searchParams.set('runtimeCrawl','1');if(trustedBackend)url.searchParams.set('trustedBackend',trustedBackend);}if(process.env.AGENTNET_LATENCY_PAINT_DIAGNOSTIC)url.searchParams.set('paintDiagnostic',process.env.AGENTNET_LATENCY_PAINT_DIAGNOSTIC);if(process.env.AGENTNET_LATENCY_CHAT_DELAY)url.searchParams.set('chatLoadDelay',process.env.AGENTNET_LATENCY_CHAT_DELAY);if(process.env.AGENTNET_LATENCY_WRITE_DELAY)url.searchParams.set('writeDelay',process.env.AGENTNET_LATENCY_WRITE_DELAY);if(process.env.AGENTNET_LATENCY_PEOPLE)url.searchParams.set('people',process.env.AGENTNET_LATENCY_PEOPLE);url.searchParams.set('platform',process.env.AGENTNET_LATENCY_HOST_PLATFORM||'daemon');if(teamsPart)url.searchParams.set('teamsPart',teamsPart);

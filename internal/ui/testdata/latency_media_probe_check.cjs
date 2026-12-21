@@ -59,7 +59,7 @@ assert.equal(mediaResponse(bytes,'POST').status,405);checks++;
 
 async function driverCase(options={}){
  const log=[],errors=[];let probeCalls=0,closed=0,browserClosed=0;
- const engine=options.engine||'webkit',suite=options.suite||'media',platform=options.platform||'win32',widths=({topics:4,compose:4,storage:3})[suite]||2;
+ const engine=options.engine||'webkit',suite=options.suite||'media',platform=options.platform||'win32',widths=({topics:4,compose:4,storage:3,media:3})[suite]||2;
  const args=sample();if(options.report)args.report=options.report;options.mutate?.(args);
  const browser={version:()=> 'synthetic',close:async()=>{browserClosed++;},newContext:async config=>({close:async()=>{closed++;},newPage:async()=>({on:(name,fn)=>{if(options.driverError&&name==='pageerror')fn(Error('unrelated page error'));},goto:async()=>{},waitForFunction:async()=>{},evaluate:async fn=>{
   const text=String(fn);if(text.includes('window.latencyReport'))return{...clone(args.report),viewport:config.viewport};if(text.includes('innerHTML'))return 'raw original failure DOM';if(text.includes('querySelectorAll'))return[];return{};
@@ -72,7 +72,7 @@ async function driverCase(options={}){
  return{reports,counts,probeCalls,widths,exitCode:fakeProcess.exitCode,errors};
 }
 (async()=>{
- const allowed=await driverCase();assert.deepEqual(allowed.counts,{executed_pass:0,failed:0,not_executed:2,diagnostic:0});assert.equal(allowed.probeCalls,1,'same independent result reused across widths');assert.equal(allowed.exitCode,undefined);assert(allowed.reports.every(r=>r.execution==='not_executed'&&r.unsupportedTestPort.smoothnessQualified===false));checks++;
+ const allowed=await driverCase();assert.deepEqual(allowed.counts,{executed_pass:0,failed:0,not_executed:3,diagnostic:0});assert.equal(allowed.probeCalls,1,'same independent result reused across widths');assert.equal(allowed.exitCode,undefined);assert(allowed.reports.every(r=>r.execution==='not_executed'&&r.unsupportedTestPort.smoothnessQualified===false));checks++;
  for(const options of [{platform:'linux'},{platform:'darwin'},{engine:'chromium'},{engine:'firefox'},{suite:'topics'},{suite:'compose'},{suite:'outbox'},{driverError:true},{mutate:a=>a.report.pageErrors.push('fixture runtime error')},{mutate:a=>a.probe.blob.metadataOk=true},{mutate:a=>a.report.videoMetadataFailure.errorCode=3}]){
   const result=await driverCase(options);assert.equal(result.counts.failed,result.widths);assert.equal(result.counts.not_executed,0);assert.equal(result.exitCode,1,'all other UI failures remain fatal');checks++;
  }
