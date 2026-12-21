@@ -14,7 +14,7 @@
 // nothing: there it only
 // says where this is done.
 import { IconPlugConnected } from "@tabler/icons-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { errorText, type T } from "../api";
 import { useApp } from "../context";
 import { useStore } from "../store";
@@ -80,8 +80,9 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
       }).finally(() => { statusRead.current = false; });
     });
   }, [browser, calls, store]);
-  // A new step moves focus to its title, as the old setup did (not on first show).
-  useEffect(() => { if (moved.current) heading.current?.focus(); moved.current = true; }, [stage]);
+  // Each step owns its heading. Refocusing the previous node can leave
+  // the next title offscreen when Back didn't take focus itself.
+  useLayoutEffect(() => { if (moved.current) heading.current?.focus(); moved.current = true; }, [stage]);
 
   const fail = (e: unknown) => { if (alive.current) { setBusy(""); setError(errorText(e)); } };
 
@@ -175,7 +176,7 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
   const head = (title: string) => (
     <div className="flex items-start gap-3">
       <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-xl stroke bg-agent text-agent-ink"><IconPlugConnected size={22} /></span>
-      <h3 ref={heading} tabIndex={-1} className="min-w-0 flex-1 pt-1 font-display text-[20px] font-bold leading-tight outline-none">{title}</h3>
+      <h3 key={stage} ref={heading} tabIndex={-1} className="min-w-0 flex-1 pt-1 font-display text-[20px] font-bold leading-tight outline-none">{title}</h3>
     </div>
   );
 

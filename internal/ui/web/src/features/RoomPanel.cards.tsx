@@ -164,6 +164,8 @@ function SawList({ t, shared }: { t: T.DMThread; shared: T.DMMessage[] }) {
   );
 }
 
+const revealUpdateError = (node: HTMLParagraphElement | null) => node?.scrollIntoView({ block: "nearest", behavior: "instant" });
+
 function AskUpdate({ t, pid }: { t: T.DMThread; pid: string }) {
   const store = useApp(), o = useStore(store, s => s.overview);
   const guest = (t.guests || []).find(g => g.pid === pid);
@@ -182,6 +184,6 @@ function AskUpdate({ t, pid }: { t: T.DMThread; pid: string }) {
     address: p.address, chat: o ? preferredDMs(o.dms)(p) : undefined,
     member: p.person ? t.peer.person === p.person : t.peer.address === p.address,
   })}>{busy && pending.candidate.address === p.address ? "Opening chat…" : "Ask " + p.label + " to update"}</Button>)}
-    {pending?.error && <p role="alert" className="text-danger">{pending.error}</p>}
+    {pending?.error && <p ref={revealUpdateError} role="alert" className="text-danger">{pending.error}</p>}
   </>;
 }

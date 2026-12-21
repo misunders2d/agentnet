@@ -60,6 +60,8 @@ await chat();
 await showRoom('open-panel');
 const disclosure=[...roomPanel().querySelectorAll('summary')].find(el=>el.textContent==='About agents and guests here');
 assert(disclosure,'guest explanation disclosure exists');
+// Opening the last row must reveal its text even at the bottom of a short window.
+disclosure.scrollIntoView({block:'end',behavior:'instant'});
 await updateTap('about',disclosure,()=>disclosure.parentElement.open&&onScreen(disclosure.parentElement.querySelector('p')),'guest explanation is visible');
 await updateTap('about-close',disclosure,()=>!disclosure.parentElement.open,'guest explanation collapses');
 

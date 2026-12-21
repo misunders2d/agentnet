@@ -27,9 +27,12 @@ host.api=async(path,body)=>{
 };
 
 // --- actions ---
+// Returning to the list preserves its scroll position. The named section
+// can still be visible in a short window with its heading above the fold.
+const catalogVisible=()=>onScreen(active('section[aria-label="Your agents"]'));
 const openAgents=async id=>{
  if(!button(/^Agents\b/))await tap('agentmore.back-'+id,control('Back to chats'),()=>!!button(/^Agents\b/),'chat list and Agents navigation return');
- await tap('agentmore.'+id,button(/^Agents\b/),()=>visibleText('Your agents'),'Agents page visible');
+ await tap('agentmore.'+id,button(/^Agents\b/),catalogVisible,'Your agents section visible');
 };
 await openAgents('open');
 const ready=()=>[...root.querySelectorAll('[data-part="conversation"]')].some(
@@ -52,11 +55,17 @@ if(host.platform==='daemon'){
  await tap('agentmore.editor-cancel',control('Cancel',editor()),()=>!editor(),'New agent editor closes',()=>!editor()&&moreWrites.length===0);
  await retire();
  await tap('agentmore.connect',control('Connect an agent'),()=>onScreen(active('section[aria-label="Set up your agents"]')),'setup wizard visible');
- await until(()=>control('Review changes')?.disabled===false,'ready exact setup review');
+ const focusedStep=title=>shadow.activeElement?.matches('section[aria-label="Set up your agents"] h3')&&shadow.activeElement.textContent===title&&onScreen(shadow.activeElement);
+ await until(()=>focusedStep('Choose your agents')&&control('Review changes')?.disabled===false,'ready exact setup review');
  const setupPi=active('input[aria-label="Set up Pi"]');
- if(setupPi?.checked)await tap('agentmore.review-only-codex',setupPi,()=>onScreen(setupPi)&&!setupPi.checked,'only the configured exact Codex agent is selected');
- await tap('agentmore.review',control('Review changes'),brief(()=>onScreen(control('Reading changes…'))),'review read visibly pending',()=>!!control('Apply changes'));
- await tap('agentmore.review-back',control('Back'),()=>onScreen(active('section[aria-label="Set up your agents"] h3'))&&!!active('input[aria-label="Set up Codex"]')&&!control('Apply changes'),'review returns to visible choices without applying');
+ if(setupPi?.checked){
+  setupPi.scrollIntoView({block:'center',behavior:'instant'});
+  await frame();
+  assert(onScreen(setupPi),'Pi checkbox is visible before selecting the exact agent');
+  await tap('agentmore.review-only-codex',setupPi,()=>onScreen(setupPi)&&!setupPi.checked,'only the configured exact Codex agent is selected');
+ }
+ await tap('agentmore.review',control('Review changes'),brief(()=>onScreen(control('Reading changes…'))),'review read visibly pending',()=>focusedStep('Check the changes')&&!!control('Apply changes'));
+ await tap('agentmore.review-back',control('Back'),()=>focusedStep('Choose your agents')&&!!active('input[aria-label="Set up Codex"]')&&!control('Apply changes'),'review returns to focused visible choices without applying');
  assert(!reports.apiCalls.some(c=>c.request?.action==='apply'),'Back did not apply setup');
  await tap('agentmore.setup-exit',control('Back'),()=>!!control('New agent'),'setup returns to named agents');
  assert(!moreWrites.length,'cancelling and reviewing make no catalog writes');
@@ -94,4 +103,4 @@ emit();
 await tap('agentmore.requests',button(/^Requests/),()=>!!control(/Review it\.$/),'exact saved request shown in Requests');
 const recovery=()=>active('section[aria-label="Agent history"]');
 await tap('agentmore.saved-request',control(/Review it\.$/),()=>onScreen(recovery()),'saved request opens its history banner');
-await tap('agentmore.recovery-open-agents',control('Open Agents',recovery()),()=>visibleText('Your agents')&&!onScreen(recovery()),'fallback opens Agents from saved history');
+await tap('agentmore.recovery-open-agents',control('Open Agents',recovery()),()=>catalogVisible()&&!onScreen(recovery()),'fallback opens Agents from saved history');

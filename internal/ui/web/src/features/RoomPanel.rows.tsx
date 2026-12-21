@@ -107,7 +107,9 @@ function ScopeRow({ g, t, busy, onAct, many }: { g: Guest; t: T.DMThread; busy: 
 /** AboutAgents: the explanations every card used to repeat, said once. */
 export function AboutAgents() {
   return (
-    <details className="mt-3 text-[14px] leading-snug text-text-2">
+    <details className="mt-3 text-[14px] leading-snug text-text-2" onToggle={e => {
+      if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }}>
       <summary className="flex min-h-11 cursor-pointer items-center font-semibold">About agents and guests here</summary>
       <p className="mb-1.5">An agent invited into a topic takes part only in that topic; its owner decides what runs. It can be asked while here.</p>
       <p>Removing an agent or dismissing a guest stops new requests and messages; what was already shared stays with them.</p>
