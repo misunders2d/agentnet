@@ -22,12 +22,30 @@ applies only to that system's 6,000-row delivery test.
 
 ### Short windows and retries
 
+On Windows Firefox, Edit schedule took 1,333 and 1,501 ms in the
+[normal](https://github.com/misunders2d/agentnet/actions/runs/50720459205)
+and [10×](https://github.com/misunders2d/agentnet/actions/runs/50720462959)
+workloads. A [cold profile](https://github.com/misunders2d/agentnet/actions/runs/50724069084)
+placed 672 of 690 samples in Firefox's synchronous font lookup.
+The [font trace](https://github.com/misunders2d/agentnet/actions/runs/50726912933)
+identified Tahoma immediately after the stall in three launches.
+Comic and Office now resolve Tahoma with the existing Windows Firefox
+monospace lookup at mount. The editor and scheduling behavior are unchanged.
+
+In [six fresh launches](https://github.com/misunders2d/agentnet/actions/runs/50727481541)
+with the `bb6bf173` packages, a held write and a 1440 px window, Edit
+schedule showed feedback in 27–32 ms. The added lookup took 0–9 ms on
+five launches and 115 ms once. The full mount call took 10–126 ms.
+These instrumented times cover the call, not the whole page load.
+`TestScheduleLiveRendered` verified the edited send across a restart.
+
 At 1024 × 642 the guest explanation started at y=642. A failed
 chat open could likewise put the reason below the button. Both now
 use the same nearest-edge reveal as the new-chat panel. The setup
 wizard gives each step a distinct heading and focuses it before paint.
 Back previously left the focused heading 302 px above the 390 px view.
-The fixture waits for that focus before scrolling to the next choice.
+The fixture waits for the heading's focus frame before scrolling to
+the next choice, then checks that choice is in view before the timed tap.
 
 The host publishes one agent catalog. Its latest response replaces the
 previous status, using the same scoped notices as the default-agent
