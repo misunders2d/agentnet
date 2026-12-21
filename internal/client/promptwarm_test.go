@@ -24,7 +24,7 @@ type roomScans struct {
 	found []string
 }
 
-func watchRoomScans(a *Agent) *roomScans {
+func traceRoomScans(a *Agent) *roomScans {
 	s := &roomScans{}
 	f := func(q string) {
 		if !s.armed.Load() {
@@ -47,6 +47,11 @@ func watchRoomScans(a *Agent) *roomScans {
 		}
 	}
 	a.store.db.trace.Store(&f)
+	return s
+}
+
+func watchRoomScans(a *Agent) *roomScans {
+	s := traceRoomScans(a)
 	// Only a prompt's preparation: from the worker's selection to its
 	// context being ready.
 	logf := a.Logf

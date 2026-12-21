@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -276,6 +277,32 @@ func (a *Agent) directFollowupConsent(q dbq, j job, accepted bool) (bool, error)
 	return allowed, err
 }
 
+// Keep the original prompt's marks throughout the run. Only a native
+// acknowledgement advances the cursor, and files can become ready later,
+// including files on the parent whose text was supplied separately.
+func (a *Agent) nativeFollowupContext(parent job, cursor agentContextCursor, correction protocol.GrantRef) (ParticipationContext, error) {
+	info, m, err := a.requestContextWithMembers(parent)
+	if err != nil {
+		return ParticipationContext{}, err
+	}
+	ref := a.jobContextRef(parent)
+	var only *contextOnly
+	if parent.run != nil && parent.run.kept != nil && agentContextBytes <= 0 {
+		w := parent.run.kept
+		if w.checkBinding(parent, info, m) == nil {
+			refs := append(slices.Clone(info.Grant), ref)
+			candidates, _, _, err := a.warmCandidates(parent.Conv, w.marks, refs, w.pending)
+			switch {
+			case err == nil:
+				only = &candidates
+			case !errors.Is(err, errWarmStale):
+				return ParticipationContext{}, err
+			}
+		}
+	}
+	return a.selectAgentContextIn(info, only, "", agentContextBytes, cursor, &ref, &parent, nil, []protocol.GrantRef{correction})
+}
+
 func (a *Agent) watchNativeFollowups(ctx context.Context, parent job, bridge nativeFollowupBridge, processFinished <-chan struct{}) {
 	select {
 	case <-ctx.Done():
@@ -325,14 +352,8 @@ func (a *Agent) watchNativeFollowups(ctx context.Context, parent job, bridge nat
 				// without waiting for unrelated history or file staging.
 				text = "The author edited this exact current request. Use the revised request below in place of the original request text. Do not repeat already-completed effects. Native permissions remain unchanged.\n" + correction.Body
 			case parent.PID != "":
-				info, e := a.requestContextParticipation(parent)
-				parentRef := a.jobContextRef(parent)
-				excluded := []protocol.GrantRef{correctionRef}
-				if e == nil {
-					// Original text stays admitted once. Its currently permitted
-					// attachments can become ready after launch or initial omission.
-					refresh, e = a.agentContextForRun(info, "", agentContextBytes, cursor, &parentRef, &parent, excluded)
-				}
+				var e error
+				refresh, e = a.nativeFollowupContext(parent, cursor, correctionRef)
 				if e != nil {
 					_ = a.endJob(correction.ID, stateNeedHuman, "Fresh authorized conversation evidence could not be selected; nothing was sent into the native run", correction.nativeAttempt)
 					continue

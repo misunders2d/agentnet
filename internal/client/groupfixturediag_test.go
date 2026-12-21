@@ -30,13 +30,14 @@ func groupFixtureHeld(logf func(string, ...any), a *Agent) {
 	}
 }
 
-// groupFixtureWorkers logs where the receive, upkeep and send workers of
-// every agent in this test process wait now (parallel tests' too): a
-// request to the Hub that has not answered shows here, not in any state.
-func groupFixtureWorkers(logf func(string, ...any)) {
+// groupFixtureWorkers logs the selected workers before cleanup stops them.
+// Default to receive, upkeep and send workers for a group snapshot.
+func groupFixtureWorkers(logf func(string, ...any), workers ...string) {
 	buf := make([]byte, 1<<20)
 	buf = buf[:runtime.Stack(buf, true)]
-	workers := []string{".storeReceived(", ".recheckHeld(", ".convSync(", ".flushOutbox(", ".flushReceipts(", ".groupSync("}
+	if len(workers) == 0 {
+		workers = []string{".storeReceived(", ".recheckHeld(", ".convSync(", ".flushOutbox(", ".flushReceipts(", ".groupSync("}
+	}
 	var shown int
 	for _, stack := range strings.Split(string(buf), "\n\n") {
 		if !strings.Contains(stack, "agentnet/internal/client.") {
@@ -45,7 +46,10 @@ func groupFixtureWorkers(logf func(string, ...any)) {
 		for _, w := range workers {
 			if strings.Contains(stack, w) {
 				lines := strings.Split(stack, "\n")
-				logf("worker %s waiting:\n%s", strings.Trim(w, ".("), strings.Join(lines[:min(len(lines), 24)], "\n"))
+				if len(lines) > 24 { // Keep the caller even deep inside SQLite.
+					lines = append(append(lines[:12], "    ..."), lines[len(lines)-12:]...)
+				}
+				logf("worker %s waiting:\n%s", strings.Trim(w, ".("), strings.Join(lines, "\n"))
 				shown++
 				break
 			}

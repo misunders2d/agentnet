@@ -298,6 +298,8 @@ func TestUncappedAgentContextOver300Messages(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		scans := traceRoomScans(a)
+		scans.armed.Store(true)
 		first := handover(true)
 		if !strings.Contains(first, "LIVE_STEER_FRESH_321") {
 			t.Fatalf("first steer missing fresh evidence:\n%s", first)
@@ -323,6 +325,10 @@ func TestUncappedAgentContextOver300Messages(t *testing.T) {
 			t.Fatal(err)
 		}
 		third := handover(false)
+		scans.armed.Store(false)
+		if got := scans.take(); len(got) != 0 {
+			t.Fatalf("native follow-up over >300 messages read the whole room:\n%s", strings.Join(got, "\n"))
+		}
 		if !strings.Contains(third, "LIVE_STEER_UNACKED_322") {
 			t.Fatalf("third steer missing unacked fresh message:\n%s", third)
 		}

@@ -669,11 +669,8 @@ func (a *Agent) askerMention(j job, text string, always bool) string {
 // specific request. Preserve the exact request's topic and physical/logical
 // identity while reusing the normal current participation/context selectors.
 func (a *Agent) requestContextParticipation(j job) (ParticipationInfo, error) {
-	info, err := a.participation(j.Conv, j.PID)
-	if err != nil {
-		return info, err
-	}
-	return requestTopicIn(a.store.db, j, info)
+	info, _, err := a.requestContextWithMembers(j)
+	return info, err
 }
 
 func (a *Agent) jobContextRef(j job) protocol.GrantRef {

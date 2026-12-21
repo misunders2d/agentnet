@@ -1,5 +1,30 @@
 # Next-release interaction coverage and responsiveness
 
+## Corrections during a native run, December 21, 2026
+
+The correction still targets the exact running attempt (MEL-825 below).
+It now reuses the warm session's indexed reads from MEL-939. It checks
+messages since the original prompt, edits and deletions of older messages,
+new admissions, grants and deferred files, including the request's own.
+The native acknowledgement alone advances the delivery record. A stale
+binding or history position falls back to full selection. The final
+permission and attempt checks still run after staging.
+
+On Linux, `TestUncappedAgentContextOver300Messages/native_followup` caught
+four whole-room queries per correction at `4eb823e5` and zero after the
+change. `TestNativeRequestFollowupExactAdmission` checks the physical and
+logical ID indexes during the claim. The cursor tests cover edits to old
+and new messages, deletion, late files and a refused handover. The final
+follow-up case passed 18 times on Linux and seven times under the race
+detector (four local, three on an isolated Colab runtime). An earlier
+two-CPU Colab run sharing the machine with another test timed out twice
+in group setup and once during the final authority check.
+
+The Windows timeout showed a waiting correction. The Linux stress trace
+caught a later delay during context selection. The fixture now captures
+the live worker at the original three-second deadline. Neither test
+measures phone delivery.
+
 ## Group guest invitations, December 21, 2026
 
 Kept the queued invitation flow documented below under “Invitations return

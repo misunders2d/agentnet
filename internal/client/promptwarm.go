@@ -324,6 +324,30 @@ func warmPending(msgs []ConvMessage, delivered agentContextCursor) contextOnly {
 	return p
 }
 
+// Use the same members to resolve the participation and compare its binding.
+// Selection and the final native handover still check current authority.
+func (a *Agent) requestContextWithMembers(j job) (ParticipationInfo, dmMembers, error) {
+	m, err := a.dmMembers(j.Conv)
+	if err != nil {
+		return ParticipationInfo{}, m, err
+	}
+	info, err := participationIn(a.store.db, j.Conv, j.PID, m, a.Address)
+	if err == nil {
+		info, err = requestTopicIn(a.store.db, j, info)
+	}
+	return info, m, err
+}
+
+func (w *warmContext) checkBinding(j job, info ParticipationInfo, m dmMembers) error {
+	switch {
+	case w.conv != j.Conv || w.pid != j.PID || w.topic != *info.Topic:
+		return fmt.Errorf("%w: another chat, participation or topic", errWarmStale)
+	case w.binding != warmBinding(info, m):
+		return fmt.Errorf("%w: the participation or its members changed", errWarmStale)
+	}
+	return nil
+}
+
 // agentWarmPrompt is agentPrompt for the next turn of the warm session w
 // was taken from: errWarmStale when that session's context cannot be
 // continued, so the caller builds the cold prompt instead.
@@ -331,19 +355,12 @@ func (a *Agent) agentWarmPrompt(ctx context.Context, j job, r *Responder, lookup
 	if w == nil || j.run == nil {
 		return "", fmt.Errorf("%w: no context kept with the session", errWarmStale)
 	}
-	info, err := a.requestContextParticipation(j)
+	info, m, err := a.requestContextWithMembers(j)
 	if err != nil {
 		return "", err
 	}
-	m, err := a.dmMembers(j.Conv)
-	if err != nil {
+	if err := w.checkBinding(j, info, m); err != nil {
 		return "", err
-	}
-	switch {
-	case w.conv != j.Conv || w.pid != j.PID || w.topic != *info.Topic:
-		return "", fmt.Errorf("%w: another chat, participation or topic", errWarmStale)
-	case w.binding != warmBinding(info, m):
-		return "", fmt.Errorf("%w: the participation or its members changed", errWarmStale)
 	}
 	only, fresh, marks, err := a.warmCandidates(j.Conv, w.marks, info.Grant, w.pending)
 	if err != nil {

@@ -309,8 +309,11 @@ func cursorHandover(t *testing.T, a *Agent, parent job, ref envelope.Ref) func(b
 		select {
 		case m = <-messages:
 		case <-time.After(3 * time.Second):
+			// The general group snapshot runs after this watcher is stopped.
+			groupFixtureWorkers(t.Logf, ".watchNativeFollowups(")
 			state, err := a.store.jobState(id)
-			t.Fatalf("no owned native handover: context=%v correction=%s read=%v", ctx.Err(), state, err)
+			root, rootErr := a.store.jobState(parent.ID)
+			t.Fatalf("no owned native handover: context=%v correction=%s read=%v parent=%s read=%v", ctx.Err(), state, err, root, rootErr)
 		}
 		params := m["params"].(map[string]any)
 		if params["clientUserMessageId"] != id {
@@ -339,9 +342,21 @@ func cursorHandover(t *testing.T, a *Agent, parent job, ref envelope.Ref) func(b
 
 func TestNativeCursorReceivesVerifiedEditAndDeletion(t *testing.T) {
 	a, parent, ref := nativeFollowupFixture(t)
+	early, err := a.SendConv(tctx(t), parent.Conv, ConvOutgoing{Body: "BEFORE_PROMPT_OLD"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	parent.run = a.newRun(parent, false)
 	defer parent.run.remove()
-	if _, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", promptLead{}, tctx(t)); err != nil {
+	prompt, err := a.agentPrompt(parent, &Responder{Dir: t.TempDir()}, "", promptLead{}, tctx(t))
+	if err != nil || !strings.Contains(prompt, "BEFORE_PROMPT_OLD") {
+		t.Fatal("missing pre-launch message", err)
+	}
+	original, err := a.RefOf(parent.Conv, early.ID, "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.Revise(tctx(t), original, "BEFORE_PROMPT_REVISED"); err != nil {
 		t.Fatal(err)
 	}
 	baseline, err := a.SendConv(tctx(t), parent.Conv, ConvOutgoing{Body: "LIVE_BASELINE_OLD"})
@@ -349,8 +364,8 @@ func TestNativeCursorReceivesVerifiedEditAndDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	handover := cursorHandover(t, a, parent, ref)
-	if text := handover(true); !strings.Contains(text, "LIVE_BASELINE_OLD") {
-		t.Fatal("initial live baseline missing", text)
+	if text := handover(true); !strings.Contains(text, "LIVE_BASELINE_OLD") || !strings.Contains(text, "BEFORE_PROMPT_REVISED") || strings.Contains(text, "BEFORE_PROMPT_OLD") {
+		t.Fatal("expected the fresh message and the edit to the pre-launch message", text)
 	}
 	author, err := a.RefOf(parent.Conv, baseline.ID, "out")
 	if err != nil {
@@ -359,7 +374,7 @@ func TestNativeCursorReceivesVerifiedEditAndDeletion(t *testing.T) {
 	if _, err = a.Revise(tctx(t), author, "LIVE_BASELINE_VERIFIED_REVISION"); err != nil {
 		t.Fatal(err)
 	}
-	if text := handover(true); !strings.Contains(text, "LIVE_BASELINE_VERIFIED_REVISION") || strings.Contains(text, "LIVE_BASELINE_OLD") {
+	if text := handover(true); !strings.Contains(text, "LIVE_BASELINE_VERIFIED_REVISION") || strings.Contains(text, "LIVE_BASELINE_OLD") || strings.Contains(text, "BEFORE_PROMPT_REVISED") {
 		t.Fatal("verified author edit hidden by cursor", text)
 	}
 	if _, err = a.Retract(tctx(t), author, "superseded"); err != nil {

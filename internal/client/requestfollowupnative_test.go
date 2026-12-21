@@ -234,6 +234,22 @@ func TestGroupNativeFollowupResultBeforeConsumption(t *testing.T) {
 
 func TestNativeRequestFollowupExactAdmission(t *testing.T) {
 	a, parent, ref := nativeFollowupFixture(t)
+	t.Run("original by physical or logical ID", func(t *testing.T) {
+		q := &queryRecorder{storeDB: a.store.db}
+		if _, err := a.followupOriginal(q, parent.Conv, ref); err != nil {
+			t.Fatal(err)
+		}
+		for _, pick := range q.seen {
+			if strings.HasPrefix(pick.sql, "SELECT dir, id FROM") {
+				plan := queryPlan(t, a.store.db.DB, pick)
+				if !strings.Contains(plan, "outbox_lid (lid=?") || !strings.Contains(plan, "sqlite_autoindex_outbox_1 (id=?)") {
+					t.Fatalf("follow-up looks through other messages while claiming the correction:\n%s", plan)
+				}
+				return
+			}
+		}
+		t.Fatal("missing original request lookup")
+	})
 	id := protocol.NewID()
 	if _, err := a.QueueRequestFollowup(tctx(t), RequestFollowup{Conv: parent.Conv, Ref: ref, ID: id, Body: "Use English instead"}); err != nil {
 		t.Fatal(err)

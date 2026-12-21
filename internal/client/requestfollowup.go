@@ -170,7 +170,9 @@ func (a *Agent) followupOriginal(q dbq, conv string, ref envelope.Ref) (followup
 		}
 		result = followupOriginal{r.item, r.to, r.toKey}
 	} else {
-		rows, err := a.historySourceRows(q, "conv=? AND (id=? OR lid=?) AND verified_by=?", "dir,id", 3, conv, ref.ID, ref.ID, ref.Fingerprint)
+		// Keep the chat filter, but use the two ID indexes. Otherwise SQLite
+		// walks the chat's entire outbox while the native claim holds the writer.
+		rows, err := a.historySourceRows(q, "+conv=? AND (id=? OR lid=?) AND verified_by=?", "dir,id", 3, conv, ref.ID, ref.ID, ref.Fingerprint)
 		if err != nil {
 			return result, err
 		}
