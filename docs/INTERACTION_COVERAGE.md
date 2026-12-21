@@ -1,5 +1,46 @@
 # Next-release interaction coverage and responsiveness
 
+## GIFs, stickers and the shared picker, December 21, 2026
+
+MEL-951. Inspected Telegram Desktop `b85b8f67`, notably
+`chat_helpers/tabbed_selector.cpp` (the three tabs),
+`stickers_list_widget.cpp` (favorites, recent choices and named packs)
+and `gifs_list_widget.cpp` (saved mosaic, canceling stale searches and
+requesting the next page). Telegram's [GIF API](https://core.telegram.org/api/gifs)
+uses silent video too. Here the online GIF tab uses actual KLIPY clips,
+including animated WebP renditions. Animated emoji belong to sticker
+packs. No Telegram account, bot or Telegram media is bundled.
+
+- The local pack contains 48 stickers. Its manifest and licenses are in
+  `internal/ui/web/media-pack/`. The picker keeps at most 48 favorite IDs
+  and eight recent IDs per workspace and device. An empty ordinary chat
+  shows a pending send on selection, using the existing Web A `f67a408`
+  local change and reconciliation flow. A caption, reply, files, agent
+  target or new topic keeps the choice in the draft for explicit Send.
+- A relay starts with online content off. `TestKlipyRelayMember` and
+  `TestTypingHooksPendingStreamAndSignalAdmission` check what an ordinary
+  enrolled member receives on connection and loses on disconnect, and
+  the pending admission boundary. Only the device talks to KLIPY after
+  consent. Online messages carry a reference in the encrypted text.
+  A received reference requires a tap. Files use normal encrypted uploads.
+- `TestComposerMediaPickerRendered` (Comic and Office, Chromium desktop and
+  touch with reduced motion) covers navigation, focus, an observer held
+  back during keyboard selection, offline artwork, favorites, drafts,
+  destinations, retries and key removal. The mock provider holds or refuses
+  reads and sends. A retry changes to loading immediately. A late answer
+  cannot replace a newer draft. Local opens took 46–65 ms and online picks
+  to a pending bubble took 64–82 ms on this Linux run. Those times end
+  before delivery. `TestAnimatedImageRendered` checks motion, still frames,
+  the viewer, disabled autoplay and failure to draw a canvas.
+- A separate Chromium test with KLIPY's test service matched 24 IDs in
+  each of GIF search, trending GIFs, sticker search and trending stickers.
+  The two sampled GIF previews decoded to 23 and 24 frames. This measures
+  neither availability of saved IDs over time nor production approval.
+  A Linux WebKitGTK fixture selected animated and static local stickers in
+  both skins, kept a caption and sent nothing. It also decoded changing
+  GIF and WebP pixels. Installed mobile clients and live cross-device
+  delivery of online picks remain unverified.
+
 ## Late turns, ended helpers and chat order, December 21, 2026
 
 MEL-952. A browser device asks the relay for recent messages first, so a
@@ -43,6 +84,13 @@ The daemon still replays oldest first.
 | `TestLiveRecentFollowsSignedSend`, `TestChatActivityFollowsSignedSend` | pass |
 | `internal/hub` Notify and Push tests, `TestServiceWorker` | pass, synthetic push service |
 | Group carrier, history, receive and participation suites on real IndexedDB in Chromium | pass |
+
+In a 390 px Chromium replay with real IndexedDB and synthetic signed
+devices, three group turns entered storage in 20, 52 and 40 ms and were
+visible in 56, 220 and 114 ms. A delayed older DM entered in 8 ms. Recent
+kept the group first through replay and cold reopen. Each turn appeared
+once. `TestFirstUnreadTimelineRendered` covers the last row on a short
+unread landing.
 
 Not shown by these checks: an iPhone, a locked screen, Apple's push service or
 the build the reported phone ran. A push service accepting a push does not
@@ -8722,6 +8770,13 @@ and saved emoji being usable while the rest loads or after it fails.
 reaction checks. The layout test bounds input to visible grid at 1100 ms; in
 two local Chromium runs the opens took at most 504 ms (63–433 ms in the last).
 
-Not verified: WebKitGTK, WebView2, Android and physical devices, and 10× chat
-history. Pulp in agentnet-skins is built on Comic and needs a rebuild to get
-this; Classic has its own quick reactions and no full picker.
+In a 390×400 picker the grid could scroll under a stationary mouse and
+switch the highlighted reaction before Enter. `TestReactionPreferencesRendered`
+reproduced it. Moving the mouse now takes over from the keyboard. Scrolling
+alone preserves the keyboard selection. The rendered check and layout
+matrix passed after this change. Linux WebKitGTK against the built Comic
+and Office assets showed 50 frequent and 100 category cells in the first
+view at 1502×910 and 941×1026. Selecting the 50th cell reacted exactly
+once or inserted without sending, according to which picker was open.
+Pulp inherits the picker. Classic has a separate full list in the gallery.
+WebView2, Android, physical devices and the full 10× matrix remain unverified.

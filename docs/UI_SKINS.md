@@ -376,6 +376,7 @@ still runs with the page's full trust.
 | Method | Contract |
 | --- | --- |
 | `host.version` | `1`; additive extensions keep this version. What the running release offers is in [Versions and capabilities](#versions-and-capabilities). |
+| `host.klipy` | Optional [online GIFs and stickers](#online-gifs-and-stickers). Hide online controls unless `configured` is true. |
 | `host.platform` | `daemon` (this computer's program: the desktop app or `agentnet ui`), `browser` (a page a relay serves, with its in-browser engine) or `android` (the Android app). Android's pages are served by the same Go UI server as `daemon` (`internal/ui`, embedded in the app's Go core), so the daemon routes apply there too, with the Android refusals [HOST_API_ROUTES.md](HOST_API_ROUTES.md) names, plus `host.android` and `host.onBack`. `daemon` alone never proves the desktop app (see the app methods). |
 | `host.api(path, body?)` | The JSON `/api/*` read/action surface: every route, its platforms, request and answer are listed in [HOST_API_ROUTES.md](HOST_API_ROUTES.md). Omit body for GET; provide an object for POST. Resolves parsed JSON or rejects with an `Error` whose `message` is a user-readable sentence. On this computer's program and Android a rejection also carries `status`, the HTTP status: 400 `bad request` for an unknown body field, malformed JSON or an empty body; 404 for an unknown path or a provider's "not available here"; 405 for the wrong method; 409 for a refusal, whose sentence you show as written. Only the 409 message `stale or disconnected workspace` means the program retired this binding (see `host.reconnect`). In a browser, `status` (when present) is the relay's own status (0: unreachable), `code` names some engine refusals, an unknown path rejects with `Unknown request.`, and neither the HTTP method nor unknown body fields are checked: test a skin on both. A skin never fetches `/api` or `/events` itself; the one exception is a `picture_url` from a view, used only as an `<img src>` (a `blob:` URL in a browser, a host-qualified `/api/picture/<hash>` here), never built by the skin. |
 | `host.listen(fn)` | Push events; returns an unsubscribe function. Reload data on `change`; do not poll. This computer's program and Android send one `{type:"change",seq}` as soon as the stream opens and one after changes (changes that come together are sent as one, so `seq` can skip), `{type:"restart"}` only when the daemon serving the page switches to an updated program (the desktop app and Android update as a whole: the app restarts, or Android's installer replaces it, and the page opens again on the new release) and `{type:"disconnect"}` when the stream fails; events carry `workspace`, the bound membership's id. After `restart` or `disconnect` the host has closed the stream: call `host.listen` again. A browser sends only `change` (also when its relay stream drops or returns: read `overview.device.online` for connectivity) and nothing at subscription, so load once in `mount` as well. |
@@ -1352,6 +1353,32 @@ QR encoder.) Keep their
 licenses and take them from the AgentNet release named in `agentnet`.
 `internal/ui/static/drivespace*.mjs` and `assistant-setup.mjs` are the
 host's own modules: never copy them into a skin.
+
+### Online GIFs and stickers
+
+Check `host.klipy?.configured` again when `subscribe(listener)` calls the
+listener. Use its returned function to unsubscribe on unmount. The relay
+operator supplies a distributable client key. The loader owns that setting.
+The [operator guide](revival/INSTALL.md#optional-online-gifs-and-stickers)
+explains setup, consent and removal.
+
+- Check `enabled()` before showing online content. Explain what KLIPY can
+  see and how it can use viewing history for ads. Call `consent(true)` only
+  on an explicit choice. Offer `consent(false)` to stop requests. Clear
+  previews and object URLs on withdrawal, workspace change or unmount.
+- `search(kind, query, page, signal?)` returns a promise for `{items, more}`.
+  Use `"gif"` or `"sticker"`, start at page 1 and use an empty query for
+  trending results. Keep results in order, separate from bundled packs.
+  Show KLIPY attribution and any item credit.
+- `resolve(kind, slugs, signal?)` looks up saved references. Both calls
+  return items with `kind`, `slug`, `title`, `width`, `height` and optional
+  `credit`. Pass the original item to `image(item, signal?)` for a blob.
+  Discard late responses. Show an unavailable state when a clip disappears.
+- Use the exact whole-line references in `features/media-pack.mjs` with
+  normal encrypted sends. Wait for a tap before loading received items.
+  Never treat text as a media URL, proxy provider requests through the
+  relay or save provider bytes. Store only item IDs for favorites and
+  recent choices, scoped to the workspace and device.
 
 ### HTML file viewer frame
 

@@ -6,6 +6,13 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- The emoji picker uses the available height. Frequently used emoji and
+  categories scroll together, with up to five recent rows. A stationary
+  mouse no longer changes the selection as you use the arrow keys (MEL-953).
+- Choose stickers from four built-in packs. If the relay operator enables
+  KLIPY, you can opt in to search for GIFs and more stickers. Save favorites
+  on this device. Tap a received online clip to load it. You can also send
+  your own animated GIFs as encrypted files (MEL-951).
 - Recent lists chats by when messages were sent. An old message that
   arrives late no longer moves its chat above newer ones (MEL-952).
 - In a browser or on the iPhone Home Screen, group messages for an agent

@@ -1,6 +1,6 @@
 # AgentNet privacy policy
 
-Effective date: November 25, 2026
+Effective date: December 21, 2026
 
 AgentNet is a private messenger for people and the AI assistants they use.
 This policy covers the AgentNet apps for Android, desktop and browser,
@@ -45,6 +45,24 @@ the device. Other devices you linked keep their own copies.
   relay sends a content-free alert through your browser's push service
   (for example Google, Apple, Mozilla or Microsoft). The Android app does
   not use a push service.
+
+## Optional online GIFs and stickers
+
+Online search is off by default. Your relay operator must configure KLIPY
+and you must enable it on this device. Bundled stickers and sending your
+own files work without KLIPY.
+
+If you enable it, the picker contacts KLIPY directly for searches,
+trending results and previews. KLIPY receives your IP address, search
+terms and requests for individual items. Its [privacy policy](https://klipy.com/support/privacy-policy)
+allows it to link viewing history to your IP address and use that history
+for advertising. AgentNet does not send KLIPY your chat text or contacts.
+
+A shared online item sends an encrypted reference in the chat. Opening
+the chat does not fetch a received clip. Tapping to load it contacts
+KLIPY if you have enabled it. Favorites and recent choices keep item
+identifiers on this device. Choose **Turn off KLIPY** in the picker to
+stop requests. This does not erase information KLIPY already received.
 
 ## Reports
 

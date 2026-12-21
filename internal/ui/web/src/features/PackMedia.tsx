@@ -42,7 +42,7 @@ function Favorite({ item, overlay = false }: { item: MediaItem; overlay?: boolea
 export function usePackPicture(item: MediaItem | undefined, klipy?: Klipy, attempt = 0) {
   const id = item?.id, remote = item?.remote;
   const online = !!id?.startsWith("klipy/");
-  const [got, setGot] = useState<{ id: string; url: string | null; credit?: string }>();
+  const [got, setGot] = useState<{ id: string; attempt: number; url: string | null; credit?: string }>();
   useEffect(() => {
     if (!item || !id || online && !klipy) { setGot(undefined); return; }
     const controller = new AbortController(), { signal } = controller;
@@ -55,8 +55,8 @@ export function usePackPicture(item: MediaItem | undefined, klipy?: Klipy, attem
           if (signal.aborted || !klipy.enabled()) return;
           url = temporary = URL.createObjectURL(blob);
         } else url = await mediaURL(item);
-        if (!signal.aborted) setGot({ id, url, credit });
-      } catch { if (!signal.aborted) setGot({ id, url: null }); }
+        if (!signal.aborted) setGot({ id, attempt, url, credit });
+      } catch { if (!signal.aborted) setGot({ id, attempt, url: null }); }
     };
     void load();
     return () => {
@@ -64,7 +64,7 @@ export function usePackPicture(item: MediaItem | undefined, klipy?: Klipy, attem
       if (temporary) URL.revokeObjectURL(temporary);
     };
   }, [id, remote, online, klipy, attempt]);
-  return id && got?.id === id && (!online || klipy) ? got : {url: undefined, credit: undefined};
+  return id && got?.id === id && got.attempt === attempt && (!online || klipy) ? got : {url: undefined, credit: undefined};
 }
 
 /** PackMedia keeps one size from the first frame, so a chat never jumps when
@@ -96,7 +96,7 @@ function Picture({ item, small, sending, klipy }: PackProps & { klipy?: Klipy })
     {(!attempt || url === null) && (
       <button type="button" onClick={(e) => { e.stopPropagation(); setAttempt((n) => n + 1); }}
         className="grid size-full max-w-full place-items-center overflow-hidden rounded-xl bg-ink/[.06] p-2 text-center text-[14px] font-semibold">
-        <span className="min-w-0 max-w-full"><span className="block truncate">{mediaLabel(item)}</span><span className="block font-normal underline">{attempt ? "Show again" : "Load from KLIPY"}</span></span>
+        <span className="min-w-0 max-w-full"><span className="block truncate">{attempt && klipy ? "Couldn’t load from KLIPY" : mediaLabel(item)}</span><span className="block font-normal underline">{attempt ? "Show again" : "Load from KLIPY"}</span></span>
       </button>
     )}
     {!!attempt && url === undefined && klipy && <span role="status" className="grid size-full place-items-center rounded-xl bg-ink/[.06] text-sm">Loading…</span>}
@@ -107,7 +107,7 @@ function Picture({ item, small, sending, klipy }: PackProps & { klipy?: Klipy })
 }
 
 export function ProviderCredit({credit}: {credit?: string}) {
-  return <span className="pointer-events-none absolute bottom-1 left-1 max-w-[90%] truncate rounded bg-black/65 px-1 text-xs text-white" dir="auto">{credit ? "KLIPY · " + credit : "KLIPY"}</span>;
+  return <span className="pointer-events-none absolute bottom-1 left-1 max-w-[90%] truncate rounded bg-black/65 px-1 text-[14px] text-white" dir="auto">{credit ? "KLIPY · " + credit : "KLIPY"}</span>;
 }
 
 /** MediaDraft: what a pick added to this message, seen before it is sent. */

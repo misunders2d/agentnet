@@ -1451,9 +1451,18 @@ if(process.env.AGENTNET_REACTION_REGRESSION==='1'){
     await page.waitForFunction(emoji=>{const r=fixture.requests.filter(r=>r.path==='/api/message/react').at(-1);return r?.body.emoji===emoji&&!r.body.remove;},pointerEmoji);
     await full();
     await picker.getByRole('searchbox',{name:'Search emoji',exact:true}).focus();
-    await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowRight');
-    const activeMain=picker.locator('[frimousse-viewport] [frimousse-emoji][data-active]');await activeMain.waitFor();
+    // Keep the mouse parked as the keys scroll different cells beneath it.
+    // A browser can fire pointerout/over without any movement of the mouse.
+    const activeMain=picker.locator('[frimousse-viewport] [frimousse-emoji][data-active]');
+    await recent.nth(2).hover();
+    await activeMain.filter({hasText:many[2]}).waitFor();
+    await page.keyboard.press('ArrowRight');
+    for(let i=0;i<3;i++)await page.keyboard.press('ArrowDown');
+    const wanted=picker.locator('[role="row"][aria-rowindex="3"] [frimousse-emoji]').nth(3);
+    await settle(page);
+    assert.equal(await wanted.getAttribute('aria-selected'),'true','A stationary mouse cannot change the keyboard choice during a scroll');
     const keyboardEmoji=await completeMain(activeMain,'keyboard');
+    assert.equal(keyboardEmoji,await wanted.textContent());
     await page.keyboard.press('Enter');
     await page.waitForFunction(emoji=>{const r=fixture.requests.filter(r=>r.path==='/api/message/react').at(-1);return r?.body.emoji===emoji&&!r.body.remove;},keyboardEmoji);
     assert.equal(await page.getByRole('form',{name:'Write a message',exact:true}).getByRole('textbox').inputValue(),'👩🏽‍💻','Short-grid reactions retain the composer draft');

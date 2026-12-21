@@ -258,7 +258,8 @@ function Tile({ instant, live, klipy, id, item, one, reduced, active, favorite, 
       onPointerEnter={(e) => { if (e.pointerType === "mouse") setHot(true); }} onPointerLeave={() => setHot(false)}>
       <button type="button" data-media-tile={id} data-media-state={!url ? "loading" : still || !moves(item) ? "still" : "moving"} tabIndex={active ? 0 : -1} aria-label={item.name + " " + one}
         title={url === null ? "Try again" : (instant ? "Send " : "Add ") + item.name} aria-disabled={url === undefined}
-        onClick={() => { if (url) onPick(); else if (url === null) setAttempt(n => n + 1); }} onKeyDown={onMove} onFocus={() => { onFocus(); setHot(true); }} onBlur={() => setHot(false)}
+        onClick={() => { if (url) onPick(); else if (url === null) setAttempt(n => n + 1); }} onKeyDown={onMove}
+        onFocus={() => { onFocus(); setNear(true); setHot(true); }} onBlur={() => setHot(false)}
         className={"grid size-full place-items-center overflow-hidden [&_*]:pointer-events-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-agent-ink "
           + (gif ? "rounded-md bg-sunken" : "rounded-xl p-1 hover:bg-sunken")}>
         {url && near ? still ? <StillFrame src={url} alt="" className={picture} /> : <img src={url} alt="" draggable={false} decoding="async" className={picture} />

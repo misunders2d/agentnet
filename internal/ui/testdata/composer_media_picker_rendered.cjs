@@ -168,10 +168,24 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
       assert.equal(await tab('Emoji').getAttribute('aria-selected'), 'true');
       await page.keyboard.press('ArrowRight');
       assert.equal(await tab('Stickers').getAttribute('aria-selected'), 'true');
+      // Keyboard focus can beat the next IntersectionObserver delivery.
+      // A newly filtered local sticker must be ready even in that gap.
+      await page.evaluate(() => {
+        const Original = window.IntersectionObserver;
+        window.restoreObserver = () => { window.IntersectionObserver = Original; delete window.restoreObserver; };
+        window.IntersectionObserver = class extends Original {
+          constructor(callback, options) {
+            super(options?.root?.hasAttribute('data-media-list') ? () => {} : callback, options);
+          }
+        };
+      });
       await picker.getByRole('searchbox').fill(still.name);
       await picker.locator('[data-media-tile]').first().focus();
       await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowUp'); await page.keyboard.press('Home');
       for (const t = await tile(still).getAttribute('data-media-tile'); await picker.locator('[data-media-tile]:focus').getAttribute('data-media-tile') !== t;) await page.keyboard.press('ArrowRight');
+      await tile(still).locator('img').waitFor({timeout:1100});
+      assert.equal(await tile(still).getAttribute('aria-disabled'), 'false');
+      await page.evaluate(() => window.restoreObserver());
       await page.keyboard.press('Enter');
     }
     await panel.waitFor({state: 'detached'});
@@ -408,7 +422,13 @@ async function online(browser, skin, phone, picture, pack) {
     assert(!asked.includes('saved'), 'bringing received media into view makes no provider request');
     mode = 'fail'; await loadReceived.click();
     await received.getByText('Show again').waitFor();
-    mode = 'ok'; await received.getByText('Show again').click();
+    mode = 'hold';
+    const retryRequest = page.waitForRequest(r => new URL(r.url()).searchParams.get('slugs') === 'bird-8');
+    await received.getByText('Show again').click();
+    await retryRequest;
+    await received.getByText('Loading…').waitFor();
+    assert.equal(await received.getByText('Show again').count(), 0, 'retry cannot issue a duplicate while loading');
+    mode = 'ok'; held.splice(0).forEach(done => done());
     await received.locator('img,canvas').first().waitFor();
     await received.getByText('KLIPY · Test studio').waitFor();
     assert.equal(asked.filter(x => x === 'saved').length, 2, 'one lookup per explicit attempt');

@@ -77,12 +77,16 @@ const listParts: EmojiPickerListComponents = {
     <div {...props} className="flex h-8 items-end bg-surface/95 px-3 pb-1 text-[14px] font-semibold text-muted">{category.label}</div>
   ),
   Row: ({ children, ...props }) => <div {...props} className="px-2">{children}</div>,
-  Emoji: function EmojiCell({ emoji, onClick, ...props }) {
+  Emoji: function EmojiCell({ emoji, onClick, onPointerEnter, onPointerLeave, ...props }) {
     // The picker can open with an emoji under the pointer: the second click of
     // a double click on what opened it chooses nothing.
     const cell = { ...props, onClick: (e: MouseEvent<HTMLButtonElement>) => { if (e.detail < 2) onClick?.(e); } };
     return (
       <button {...cell} aria-label={nameOf(emoji.label)} data-recent={emoji.emoji.startsWith(recentMark) ? "" : undefined}
+        // Scrolling under a stationary mouse fires enter/leave. Only a real
+        // move should take the selection back from the arrow keys.
+        onPointerMove={e => { if (!emoji.isActive && e.pointerType !== "touch") onPointerEnter?.(e); }}
+        onPointerLeave={e => { if (emoji.isActive && !e.currentTarget.closest("[data-emoji-keys]")) onPointerLeave?.(e); }}
         className="grid h-11 in-data-dense:h-9 w-[calc(100%/var(--frimousse-list-columns))] shrink-0 place-items-center rounded-xl data-[active]:bg-sunken">
         <span className="text-[26px] in-data-dense:text-[24px] leading-none transition-transform duration-150 [[data-active]>&]:scale-115 motion-reduce:scale-100!">{plain(emoji.emoji)}</span>
       </button>
@@ -202,6 +206,7 @@ export function EmojiPicker({ onPick, onClose, embedded }: { onPick: (emoji: str
   };
 
   const keys = (e: KeyboardEvent) => {
+    if (e.key.startsWith("Arrow")) e.currentTarget.setAttribute("data-emoji-keys", "");
     if (e.key === "Escape" && onClose) { e.stopPropagation(); onClose(); }
   };
 
@@ -211,6 +216,7 @@ export function EmojiPicker({ onPick, onClose, embedded }: { onPick: (emoji: str
     <Picker.Root ref={root} data-dense={dense ? "" : undefined} locale="en" emojibaseUrl={frequent.length + (ready ? " and all" : "")} emojiVersion={version} resolveEmojiData={resolve} columns={columns} skinTone={tone}
       style={version ? { "--frimousse-emoji-font": emojiFont } as CSSProperties : undefined}
       onEmojiSelect={(e) => onPick(plain(e.emoji))} onKeyDown={keys} aria-label="Emoji"
+      onPointerMove={e => e.currentTarget.removeAttribute("data-emoji-keys")}
       className={"flex flex-col " + (embedded ? "size-full" : "h-[min(886px,calc(var(--an-viewport-h,100dvh)_-_24px))] max-[480px]:h-[min(886px,70dvh,calc(var(--an-viewport-h,100dvh)_-_24px))] data-dense:h-[min(740px,calc(var(--an-viewport-h,100dvh)_-_24px))] max-h-[var(--available-height,100dvh)] w-[min(452px,calc(100vw-24px))] data-dense:w-[408px] overflow-hidden rounded-2xl bg-surface text-ink stroke shadow-pop")}>
       <div className="flex items-center gap-1.5 p-2 pb-1">
         <label className="flex h-11 in-data-dense:h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-canvas px-3.5 stroke focus-within:border-agent-ink">
