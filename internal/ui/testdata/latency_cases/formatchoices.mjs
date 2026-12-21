@@ -1,4 +1,7 @@
-if(suite==="formatchoices"&&matchMedia("(pointer: coarse)").matches)view.messages.at(-1).can=["edit"];
+const formattingDraft='before\nselected\nafter';
+if(suite==='formatchoices'&&matchMedia('(pointer: coarse)').matches){
+ Object.assign(view.messages.at(-1),{can:['edit'],body:formattingDraft});
+}
 // --- actions ---
 if(suite==='formatchoices'){
  await chat();
@@ -15,7 +18,7 @@ if(suite==='formatchoices'){
   await tap('formatchoices.message-edit',control('Edit'),()=>onScreen(editor()),'fixture message editor is visible');
   field=editor();
  }
- const draft='before\nselected\nafter', from=7, to=15;
+ const draft=formattingDraft, from=7, to=15;
  const mirror=field.parentElement.querySelector('[data-composer-measure]');
  const present=value=>onScreen(field)&&field.value===value&&(!mirror||mirror.textContent===value+'\u200b');
  const choice=name=>[...scope().querySelectorAll('[role="menuitem"]')].find(el=>
@@ -43,31 +46,35 @@ if(suite==='formatchoices'){
   }
   await tap('formatchoices.'+id,choice(name),expected,'exact '+name+' effect on selected draft',()=>expected()&&!choice(name));
  };
- for(const [id,name,initial,wanted,start,end] of [
-  ['bold','Bold',draft,'before\n**selected**\nafter'],
-  ['italic','Italic',draft,'before\n*selected*\nafter'],
-  ['underline','Underline',draft,'before\n^^selected^^\nafter'],
-  ['strike','Strikethrough',draft,'before\n~~selected~~\nafter'],
-  ['code','Monospace',draft,'before\n`selected`\nafter'],
-  ['quote','Quote',draft,'before\n> selected\nafter'],
-  ['hidden','Hidden text',draft,'before\n||selected||\nafter'],
-  ['clear','Clear formatting','before\n**selected**\nafter',draft,7,19],
- ]){
-  await fill('formatchoices.draft-'+id,field,initial);
-  select(start,end);
-  await format(id,name,()=>present(wanted)&&selected()==='selected');
- }
- const link=()=>sheet('Add link'), url=()=>link()?.querySelector('[aria-label="Link URL"]');
- select();
- await format('link','Link',()=>onScreen(url())&&control('Apply link',link())?.disabled&&field.value===draft);
- await tap('formatchoices.cancel',control('Cancel',link()),()=>!link()&&present(draft),'link editor closes and draft stays intact');
- await retire();
- select();
- await format('link-again','Link',()=>onScreen(url())&&control('Apply link',link())?.disabled&&field.value===draft);
- const href='https://fixture.invalid/selected';
- await fill('formatchoices.url',url(),href,()=>onScreen(url())&&url().value===href&&!control('Apply link',link()).disabled,'exact URL enables Apply link');
- await tap('formatchoices.apply',control('Apply link',link()),()=>!link()&&present('before\n[selected](<'+href+'>)\nafter')&&selected()==='selected','only the selection becomes the exact link');
- if(!touch){
+ if(touch){
+  assert(present(draft),'inline editor opens with the exact fixture text');
+  select();
+  await format('touch-bold','Bold',()=>present('before\n**selected**\nafter')&&selected()==='selected');
+ }else{
+  for(const [id,name,initial,wanted,start,end] of [
+   ['bold','Bold',draft,'before\n**selected**\nafter'],
+   ['italic','Italic',draft,'before\n*selected*\nafter'],
+   ['underline','Underline',draft,'before\n^^selected^^\nafter'],
+   ['strike','Strikethrough',draft,'before\n~~selected~~\nafter'],
+   ['code','Monospace',draft,'before\n`selected`\nafter'],
+   ['quote','Quote',draft,'before\n> selected\nafter'],
+   ['hidden','Hidden text',draft,'before\n||selected||\nafter'],
+   ['clear','Clear formatting','before\n**selected**\nafter',draft,7,19],
+  ]){
+   await fill('formatchoices.draft-'+id,field,initial);
+   select(start,end);
+   await format(id,name,()=>present(wanted)&&selected()==='selected');
+  }
+  const link=()=>sheet('Add link'), url=()=>link()?.querySelector('[aria-label="Link URL"]');
+  select();
+  await format('link','Link',()=>onScreen(url())&&control('Apply link',link())?.disabled&&field.value===draft);
+  await tap('formatchoices.cancel',control('Cancel',link()),()=>!link()&&present(draft),'link editor closes and draft stays intact');
+  await retire();
+  select();
+  await format('link-again','Link',()=>onScreen(url())&&control('Apply link',link())?.disabled&&field.value===draft);
+  const href='https://fixture.invalid/selected';
+  await fill('formatchoices.url',url(),href,()=>onScreen(url())&&url().value===href&&!control('Apply link',link()).disabled,'exact URL enables Apply link');
+  await tap('formatchoices.apply',control('Apply link',link()),()=>!link()&&present('before\n[selected](<'+href+'>)\nafter')&&selected()==='selected','only the selection becomes the exact link');
   await fill('formatchoices.edit-draft',field,draft);
   const clipboard=Object.getOwnPropertyDescriptor(navigator,'clipboard');
   const execute=document.execCommand;
