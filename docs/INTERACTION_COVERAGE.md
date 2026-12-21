@@ -1,5 +1,24 @@
 # Next-release interaction coverage and responsiveness
 
+## Group guest invitations, December 21, 2026
+
+Kept the queued invitation flow documented below under “Invitations return
+before recipient delivery”. The Go sender now follows the browser's
+`sendExternal` at `b5665abe` for the invited device. It queues the signed
+invitation first, then the public proof and group context. Previously both
+could reach the guest before it had the invitation required to accept them.
+Existing members still get their context first. Delivery can still arrive
+out of order, so verification and retry stay in place.
+
+`TestRoomGroupQueuedVisitorInviteStoresEachEvent` and
+`TestConversationResourcesNewMember` caught the old queue order for agent
+and human guests. All 17 focused Linux tests passed, including reversed
+delivery, cancellation, restart and blocked relay tests. On two Colab CPUs,
+both resource cases passed eight times each in parallel without the race
+detector and once each in isolation with it. The fixture now waits for the
+guest's signed capability instead of updating four profiles. These runs did
+not measure Windows latency or change the 15-second invitation deadline.
+
 ## GIFs, stickers and the shared picker, December 21, 2026
 
 MEL-951. Inspected Telegram Desktop `b85b8f67`, notably

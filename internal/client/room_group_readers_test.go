@@ -185,8 +185,23 @@ func TestRoomGroupQueuedVisitorInviteStoresEachEvent(t *testing.T) {
 	if sends != 2 {
 		t.Fatalf("invite and scope sends stored: %d, want 2", sends)
 	}
+	checkVisitorBootstrapOrder(t, w.alice, dave.Address, visitor.PID)
 	eventually(t, "the queued visitor invite at its host", func() bool {
 		p, e := dave.Participation(visitor.PID)
 		return e == nil && p.State == PartInvited && p.External
 	})
+}
+
+// The visitor needs its invitation to admit the proof and the proof to
+// install the context. Check the actual per-recipient order in queuedWhere.
+func checkVisitorBootstrapOrder(t *testing.T, inviter *Agent, host, pid string) {
+	t.Helper()
+	var order string
+	err := inviter.store.db.QueryRow(`SELECT group_concat(sub, ',') FROM (
+		SELECT sub FROM outbox WHERE recipient=? AND pid=? AND
+			(sub IN ('group-proof','group-context') OR (sub='event' AND json_extract(body,'$.type')='invite'))
+		ORDER BY created_at,rowid)`, host, pid).Scan(&order)
+	if err != nil || order != "event,group-proof,group-context" {
+		t.Fatalf("visitor bootstrap order %q: %v", order, err)
+	}
 }

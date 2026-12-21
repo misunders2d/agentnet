@@ -332,15 +332,19 @@ func TestConversationResourcesNewMember(t *testing.T) {
 			})
 			guest := proofReader(t, w, "bootstrap-links-guest")
 			runAgent(t, guest)
-			for _, a := range []*Agent{w.alice, w.bob, carol, guest} {
-				roomReader(t, a)
-			}
+			// The members already advertised room support in groupTurnsFixture.
+			// Wait for the new guest instead of republishing all four profiles.
+			eventually(t, "guest advertises group participation", func() bool {
+				p, err := w.alice.peerProfile(tctx(t), guest.Address)
+				return err == nil && p.Supports(guest.Address, guest.Self().SignKey, protocol.CapGroupHumanParticipation)
+			})
 			inviteCtx, traceInvite := traceFixtureHTTP(t, tctx(t))
 			guestInvite, err := w.alice.InviteHuman(WithQueuedSend(inviteCtx, ""), conv, guest.Address, nil, "")
 			traceInvite(err)
 			if err != nil {
 				t.Fatal(err)
 			}
+			checkVisitorBootstrapOrder(t, w.alice, guest.Address, guestInvite.PID)
 			eventually(t, "bootstrap guest invitation", func() bool {
 				info, e := guest.Participation(guestInvite.PID)
 				return e == nil && info.State == PartInvited

@@ -975,8 +975,14 @@ func (a *Agent) sendExternalParticipation(ctx context.Context, root protocol.Con
 			if e != nil {
 				return ConvSent{}, e
 			}
-			// Context carriers use exact original public proof; no room turns.
-			copies = append(contextCopies, copies...)
+			// A visitor must have its signed invite before it can admit
+			// either carrier. Keep the host copy first, as in sendExternal
+			// in the browser. Members still get context before the event.
+			afterHost := 0
+			if copies[0].in.To == info.Host.Address {
+				afterHost = 1
+			}
+			copies = slices.Insert(copies, afterHost, contextCopies...)
 		}
 	}
 
