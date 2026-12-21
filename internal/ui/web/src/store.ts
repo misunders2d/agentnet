@@ -2050,9 +2050,10 @@ export class Store {
       if (groupPending && this.latestFetch.get(o.id) !== request) return false;
       if (!this.fetching.has(o.id) && !this.state.views[o.id]) this.latestFetch.delete(o.id);
       if (!wanted()) return false;
-      if (!this.state.views[o.id]) this.set({ pending: null, failedOpen: groupPending ? null : o });
+      const said = this.state.failedOpen === o; // later changes read it again: say it once
+      if (!this.state.views[o.id]) this.set({ pending: null, failedOpen: groupPending ? null : o, goneOpen: (e as { status?: number } | null)?.status === 404 });
       if (groupPending) { this.set({groupContextPending: o.id}); return false; }
-      this.toast(errorText(e), "error");
+      if (!said) this.toast(errorText(e), "error");
       return false;
     }
   }

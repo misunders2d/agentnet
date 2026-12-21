@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { IconChevronLeft } from "@tabler/icons-react";
+import { IconChevronLeft, IconClock } from "@tabler/icons-react";
 import { useApp } from "../context";
 import { useStore } from "../store";
 import { outboxAttention } from "../outbox-attention";
 import { Button } from "../ui/Button";
 import { ScheduleDialogs } from "./Composer.schedule";
 import { DraftsView } from "./Outbox.drafts";
+import { Empty, chatName } from "./Outbox.parts";
 import { Reminders } from "./Reminders";
 
 const sections = ["scheduled", "drafts", "reminders"] as const;
@@ -30,25 +31,26 @@ export function Outbox({ embedded = false }: { embedded?: boolean } = {}) {
       <h1 className="font-display text-3xl font-extrabold tracking-tight">Outbox</h1>
       <p className="mt-2 text-sm text-text-2">Scheduled messages, unfinished drafts and your personal reminders.</p>
     </>}
-    <nav aria-label="Outbox" className={embedded ? "my-3 flex flex-wrap gap-1" : "my-4 flex flex-wrap gap-2"}>
-      {sections.map(s => <Button key={s} size={embedded ? "sm" : undefined} variant={s === current ? "outline" : "ghost"} aria-current={s === current ? "page" : undefined}
+    <nav aria-label="Outbox" className={"my-3 flex gap-0.5 rounded-2xl bg-sunken p-0.5 @max-[17rem]:flex-wrap " + (embedded ? "" : "max-w-md")}>
+      {sections.map(s => <Button key={s} size={embedded ? "sm" : undefined} variant="ghost" aria-current={s === current ? "page" : undefined}
         aria-label={attention[s] ? `${titles[s]}, ${attention[s]} ${attention[s] === 1 ? "reminder" : "reminders"} due` : undefined}
-        onClick={() => store.showTab("outbox", s)}>
+        className={"min-w-0 flex-auto !rounded-xl !px-2 " + (s === current ? "bg-surface stroke hover:!bg-surface" : "text-text-2")}
+        onClick={() => { if (s !== current) store.showTab("outbox", s); }}>
         {titles[s]}
-        {attention[s] > 0 && <span data-outbox-attention={s} aria-hidden="true" className="whitespace-nowrap rounded-full bg-act px-2 py-px text-[13px] text-act-ink stroke tnum">{attention[s]} due</span>}
+        {attention[s] > 0 && <span data-outbox-attention={s} aria-hidden="true" className="min-w-5 rounded-full bg-danger px-1 text-center text-[13px] font-bold leading-5 text-on-danger tnum">{attention[s]}</span>}
       </Button>)}
     </nav>
     {current === "scheduled" ? overview?.schedules
       ? <>
-        {!!unresolved.length&&<section aria-label="Unconfirmed schedule saves" className="mb-4 rounded-xl bg-sunken p-3 text-sm">
-          <p className="font-semibold">Some saves need confirmation</p>
-          <p>Review the original save before scheduling the same message again.</p>
-          {unresolved.map(s=><div key={s.id} className="mt-2 flex items-center justify-between gap-2"><span className="min-w-0 truncate">{overview.dms?.find(d=>d.id===s.conv)?.title || "Chat "+s.conv.slice(0,8)}</span><Button size="sm" disabled={s.status === "saving"} onClick={()=>setRecovery(s.conv)}>{s.status === "saving" ? "Saving…" : "Review save"}</Button></div>)}
+        {!!unresolved.length&&<section aria-label="Unconfirmed schedule saves" className="mb-3 rounded-xl bg-sunken p-3 text-[14px]">
+          <p className="font-semibold">Not confirmed as saved</p>
+          <p className="text-text-2">Review these before scheduling the same message again.</p>
+          {unresolved.map(s=><div key={s.id} className="mt-2 flex items-center justify-between gap-2"><span className="min-w-0 truncate font-semibold">{chatName(s.conv, overview) || "Chat "+s.conv.slice(0,8)}</span><Button size="sm" disabled={s.status === "saving"} onClick={()=>setRecovery(s.conv)}>{s.status === "saving" ? "Saving…" : "Review save"}</Button></div>)}
         </section>}
         <ScheduleDialogs key={refresh} page pane="list" onPane={() => {}} conv="" reason="" capture={() => ({ draft: { text: "" }, body: "" })} />
         {recovery&&<ScheduleDialogs key={recovery} reviewOnly pane="create" onPane={pane=>{setRecovery("");if(pane==="list")setRefresh(n=>n+1);}} conv={recovery} reason="" capture={() => ({ draft: { text: "" }, body: "" })} />}
       </>
-      : <p className="py-5 text-text-2">Scheduled sending is unavailable on this host.</p>
+      : <Empty icon={<IconClock size={24} />} title="Scheduled sending is unavailable on this host." />
       : current === "drafts" ? <DraftsView /> : <Reminders />}
   </section>;
 }

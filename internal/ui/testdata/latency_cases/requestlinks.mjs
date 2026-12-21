@@ -40,7 +40,7 @@ await tap('requestlinks.return',button(/^Requests/),()=>onScreen(request()),'the
 const words=request().querySelector('details');
 await tap('requestlinks.message',words.querySelector('summary'),()=>words.open&&onScreen(words.querySelector('p'))&&
  words.querySelector('p').textContent===linkBody,'the full original request is disclosed');
-const opening=()=>active('section[aria-busy="true"][aria-label^="Opening "]');
+const opening=()=>active('section[aria-busy][aria-label^="Opening "]');
 await tap('requestlinks.thread',request().querySelector('[data-open]'),()=>onScreen(opening())&&linkReads===1,'destination appears during a stuck read');
 // Wait for the actual six-second slow-open affordance outside the input measurement.
 await until(()=>opening()&&control('Try again',opening()),'stalled thread offers retry',7100);

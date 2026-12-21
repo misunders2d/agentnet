@@ -33,7 +33,7 @@ function render(count, { section = 'scheduled', remind = true, future = 0 } = {}
 const sectionButtons = tree => nodes(tree).find(node => node.tag === 'nav').props.children;
 const button = (tree, title) => sectionButtons(tree).find(node => words(node).startsWith(title));
 let tree = render(3);
-assert.match(words(button(tree, 'Reminders')), /3 due/, 'Reminders identifies the source of the rail badge even when Scheduled is empty');
+assert.match(words(button(tree, 'Reminders')), /3$/, 'Reminders identifies the source of the rail badge even when Scheduled is empty');
 assert.equal(nodes(tree).filter(node => node.tag === 'ScheduleDialogs').length, 1, 'the selected empty Scheduled pane remains selected');
 assert.equal(button(tree, 'Scheduled').props['aria-current'], 'page');
 assert.equal(button(tree, 'Reminders').props['aria-label'], 'Reminders, 3 reminders due');

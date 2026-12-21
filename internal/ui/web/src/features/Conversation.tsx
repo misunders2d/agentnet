@@ -11,6 +11,7 @@ import { useStore, type Open } from "../store";
 import { MOTION, Swap, useLeaving } from "../ui/Motion";
 import { Button } from "../ui/Button";
 import { Composer } from "./Composer";
+import { SavedDraft } from "./Composer.saved";
 import { InviteSheet } from "./InviteSheet";
 import { bringIn, PendingInvitations, RoomSheet } from "./RoomPanel";
 import { agentRejoinState } from "./RoomPanel.model";
@@ -169,7 +170,7 @@ function Loading({ o }: { o: NonNullable<Open> }) {
   const overview = useStore(store, (s) => s.overview);
   const groupPending = useStore(store, (s) => s.groupContextPending === o.id);
   const names = useAgentNames();
-  const failed = useStore(store, s => s.failedOpen === o);
+  const failed = useStore(store, s => s.failedOpen === o), gone = useStore(store, s => s.failedOpen === o && !!s.goneOpen);
   const [phase, setPhase] = useState<"opening" | "slow" | "retry">("opening");
   useEffect(() => {
     if (phase === "slow" || failed) return;
@@ -186,7 +187,7 @@ function Loading({ o }: { o: NonNullable<Open> }) {
   // A sketch of a conversation: outlined bubbles, theirs and yours, with real contrast in both themes.
   const rows = [["w-40", false], ["w-56", true], ["w-32", false], ["w-64", false], ["w-44", true]] as const;
   return (
-    <section aria-busy="true" aria-label={item ? "Opening " + item.title : "Opening conversation"} className="flex min-h-0 flex-1 flex-col bg-canvas">
+    <section aria-busy={!failed} aria-label={item ? "Opening " + item.title : "Opening conversation"} className="flex min-h-0 flex-1 flex-col bg-canvas">
       <header className={"flex shrink-0 items-center border-b-[1.5px] border-outline bg-surface " + (wide ? "h-[76px] gap-2 px-5" : "min-h-14 gap-1 px-1")}>
         {!wide && (
           <button type="button" onClick={() => store.close()} aria-label={store.returningToReview ? "Back to Requests" : "Back to chats"} className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken">
@@ -205,30 +206,32 @@ function Loading({ o }: { o: NonNullable<Open> }) {
         </span>
       </header>
       <div className="dots flex flex-1 flex-col justify-end gap-3 px-4 pb-6 lg:px-6">
-        {rows.map(([w, mine], i) => (
+        {!failed && rows.map(([w, mine], i) => (
           <span key={i} data-skeleton style={{ animationDelay: i * 90 + "ms" }}
             className={"an-sketch h-10 rounded-[20px] border-[1.5px] border-outline/30 shadow-[2px_2px_0_0_rgb(27_21_48/.08)] " + w + (mine ? " self-end rounded-br-md bg-mine" : " rounded-bl-md bg-surface")} />
         ))}
         {groupPending && <p role="status" className="mt-2 self-center text-[14px] text-text-2">Updating verified group details. Sending is paused until verification finishes.</p>}
         {!groupPending && (phase !== "opening" || failed) && (
-          <p className="mt-2 self-center text-[14px] text-text-2">
-            {phase === "retry" && !failed ? "Trying again…" : <>
+          <p role="status" className="mt-2 self-center text-center text-[14px] text-text-2">
+            {gone ? "This conversation isn’t on this device." : phase === "retry" && !failed ? "Trying again…" : <>
               {failed ? "Couldn’t open this conversation." : "Still opening…"}{" "}
               <button type="button" onClick={() => { setPhase("retry"); void store.retryOpen(o); }} className="min-h-11 font-semibold text-agent-ink underline underline-offset-2">Try again</button>
             </>}
           </p>
         )}
       </div>
+      <SavedDraft conv={o.id} />
     </section>
   );
 }
 
 export function NothingOpen() {
+  const outbox = useStore(useApp(), s => s.tab === "outbox");
   return (
     <section className="dots flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-canvas p-8 text-center">
       <span className="grid size-20 place-items-center rounded-3xl bg-mine text-mine-ink stroke"><IconMessages size={40} /></span>
-      <p className="font-display text-[26px] font-extrabold">Pick a chat</p>
-      <p className="max-w-sm text-[15px] text-text-2">Your conversations with people and their agents open here.</p>
+      <p className="font-display text-[26px] font-extrabold">{outbox ? "Nothing open" : "Pick a chat"}</p>
+      <p className="max-w-sm text-[15px] text-text-2">{outbox ? "Pick a draft or a reminder to open its chat here." : "Your conversations with people and their agents open here."}</p>
     </section>
   );
 }

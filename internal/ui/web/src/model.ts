@@ -22,6 +22,15 @@ export function messageProof(view: { frozen?: string; messages?: (T.DMMessage | 
   return !m ? "unknown" : m.deleted ? "deleted" : "here";
 }
 
+const deletions = new WeakMap<object, Set<string>>();
+/** The deleted messages one loaded view holds: read once per version of it, for lists of many rows. */
+export function deletedIn(view: { messages?: (T.DMMessage | T.Message)[] | null } | undefined): Set<string> | undefined {
+  if (!view) return;
+  let ids = deletions.get(view);
+  if (!ids) deletions.set(view, ids = new Set((view.messages || []).filter(m => m.deleted).map(m => m.id)));
+  return ids;
+}
+
 export function concreteAgentLabel(record: {id:string;label:string;harness?:string}, _agents: {record:{id:string;label:string;harness?:string}}[] = []): string {
   const harness=({pi:"Pi",claude:"Claude",codex:"Codex",omp:"OMP",agy:"Antigravity","claude-chat":"Claude chat","codex-chat":"Codex Desktop chat"} as Record<string,string>)[record.harness||""]||record.harness||"";
   const label=harness ? record.label.toLowerCase()===harness.toLowerCase()?harness:record.label+" · "+harness : record.label+" · program unavailable";

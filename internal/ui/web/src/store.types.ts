@@ -122,6 +122,7 @@ export interface State {
   verifying?: boolean;         // exact link or Review read in progress, no cached audience yet
   pending: Open;               // selected destination whose messages are still loading
   failedOpen?: Open;           // only this visit's rejected read can expose immediate retry
+  goneOpen?: boolean;          // that read said this device has no such conversation: asking again changes nothing
   views: Record<string, View>; // the last loaded view of recently opened conversations, by id
   dm: T.DMThread | null;
   thread: T.Thread | null;

@@ -170,7 +170,7 @@ const settle=async page=>{
       let outbox=page.getByRole('region',{name:'Outbox',exact:true});await outbox.getByRole('heading',{name:'Outbox',exact:true}).waitFor({state:'attached'});
       const sections=()=>outbox.getByRole('navigation',{name:'Outbox',exact:true});
       const reminderTab=()=>sections().getByRole('button',{name:/^Reminders\b/});
-      await reminderTab().getByText('3 due',{exact:true}).waitFor();
+      await reminderTab().getByText('3',{exact:true}).waitFor();
       assert.equal(await reminderTab().getAttribute('aria-label'),'Reminders, 3 reminders due','active Scheduled pane identifies the attention section');
       assert.equal(await sections().getByRole('button',{name:'Drafts',exact:true}).locator('[aria-hidden=\"true\"]').count(),0,'drafts do not invent unread attention');
       await reminderTab().focus();await page.keyboard.press('Enter');
