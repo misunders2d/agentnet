@@ -101,8 +101,8 @@ if(host.platform==='daemon'){
   await openReplace('notifychoices.replace-open-'+id);
   const dialog=sheet(title);
   await tap('notifychoices.replace-'+id,control('Replace command',dialog),
-   brief(()=>(dialog.hasAttribute('data-ending-style')||!dialog.isConnected)&&replace()?.disabled===true&&notifyCalls.replace===attempt),
-   'close confirmation and disable replacement while the outcome is pending',
+   brief(()=>(dialog.hasAttribute('data-ending-style')||!dialog.isConnected)&&control('Replacing…')?.disabled===true&&notifyCalls.replace===attempt&&!visibleText('Synthetic replace refused')),
+   'close confirmation and show Replacing while the outcome is pending',
    ()=>!dialog.isConnected&&notifyCalls.replace===attempt&&
     (attempt===1?replace()?.disabled===false&&visibleText('Synthetic replace refused'):
      !replace()&&visibleText('Your tools can use this copy of AgentNet.')));

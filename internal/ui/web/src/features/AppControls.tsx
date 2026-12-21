@@ -1,5 +1,5 @@
 // Installed-app actions use the shell's host methods, never membership APIs.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useApp } from "../context";
 import { useStore } from "../store";
 import { errorText } from "../api";
@@ -16,6 +16,11 @@ export function AppControls({ command = false }: { command?: boolean }) {
   const [status, setStatus] = useState<AppStatus | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [message, setMessage] = useState("");
   const [replace, setReplace] = useState(false);
+  const refusal = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    // The command button can sit at the very bottom of a short window.
+    if (command && error) refusal.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [command, error]);
   const [unavailable, setUnavailable] = useState(false);
   const [checked, setChecked] = useState<AppUpdateCheck | null>(null);
   const [checking, setChecking] = useState(false), [checkError, setCheckError] = useState("");
@@ -90,7 +95,7 @@ export function AppControls({ command = false }: { command?: boolean }) {
       <Fact name="Location">{status.cli_path}</Fact>
       {status.cli_state === "installed" ? <Hint>Your tools can use this copy of AgentNet.</Hint> :
         status.cli_state === "custom" ? <><p>This command is your own build. Replace it with the app’s copy only if you choose.</p>
-          <Button disabled={busy || !host.appReplaceCommand} onClick={() => setReplace(true)}>Replace command…</Button></> : <p role="alert" className="text-danger">{status.cli_problem || "The AgentNet command could not be installed."}</p>}
+          <Button disabled={busy || !host.appReplaceCommand} onClick={() => setReplace(true)}>{busy ? "Replacing…" : "Replace command…"}</Button></> : <p role="alert" className="text-danger">{status.cli_problem || "The AgentNet command could not be installed."}</p>}
       <Confirm open={replace} onOpenChange={setReplace} title="Replace your AgentNet command?" ok="Replace command" onOk={() => void act(true)}>
         <p>Your tools will use the app’s version at {status.cli_path}. Your existing custom build at this location is replaced.</p>
       </Confirm>
@@ -112,6 +117,6 @@ export function AppControls({ command = false }: { command?: boolean }) {
       {message ? <p role="status">{message}</p> : status.update_result && (available && !android ?
         <Hint>Last update: {status.update_result}</Hint> : <p role="status">{status.update_result}</p>)}
     </>}
-    {error && <p role="alert" className="text-danger">{error}</p>}
+    {error && <p ref={refusal} role="alert" className="text-danger">{error}</p>}
   </Card>;
 }

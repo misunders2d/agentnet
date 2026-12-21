@@ -1,5 +1,20 @@
 # Next-release interaction coverage and responsiveness
 
+## Command replacement in short windows, December 21, 2026
+
+In a 1024 × 642 macOS app window, the Replace command button ended at
+the bottom edge. A refusal appeared below it, out of sight. Playwright
+WebKit reproduced this locally. Confirm now shows “Replacing…” and the
+same nearest-edge scroll used for Storage brings a refusal into view.
+Only the host response can change the installed command state. This
+follows the local pending and retry flow of Telegram Web A `f67a408`.
+
+The `notifychoices` case passed at that size in Chromium, WebKit and
+Firefox, normal and 10× history, ordinary and delayed callbacks. In 24
+attempts, feedback took 2.6–14 ms. Refusal or success appeared within
+1,116 ms including the 1,100 ms hold. Cancel sent no request. These
+callbacks never replace an installed command.
+
 ## Opening a reminder, December 21, 2026
 
 The original message now selects its conversation at input, using the
