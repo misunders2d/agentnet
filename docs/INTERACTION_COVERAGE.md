@@ -2,6 +2,21 @@
 
 ## Opening emoji and navigating past a long chat, December 21, 2026
 
+Closing the 4,000-message log in the Linux app still took 1,109 ms in
+[one run](https://github.com/misunders2d/agentnet/actions/runs/50894882615)
+and 767 ms in [another](https://github.com/misunders2d/agentnet/actions/runs/50896825762).
+The existing Telegram Desktop `5ff61571` paging and return behavior below
+stays intact. Plain sender names, single paragraphs and times without a
+delivery indicator now use one element each. The history test checks the
+quote boundary, time and outgoing delivery label as well as the exit time.
+
+In an isolated Linux Tauri WebKitGTK shell at 1,200 px, the same 4,000
+synthetic messages used 44,003 elements instead of 52,004. Exit took 666 ms
+before and 551 and 570 ms after. All 61 actions passed. In a separate probe
+holding the pane's cleanup timer, the retained chat returned in 978 ms
+with the same first visible message, 152,303 px scroll offset and draft.
+After cleanup, opening again mounts the normal recent window.
+
 MEL-951 and MEL-953 keep the Telegram picker flows described below.
 The Favorite button used a descendant selector that made WebKit check
 thousands of unrelated messages on a focus change. Even with the picker

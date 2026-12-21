@@ -75,6 +75,14 @@ function mediaLines(t: Tokens.Generic): (Token[] | MediaItem)[] | null {
 export const Markdown = memo(function Markdown({ text, mention, tail, className = "", spoilers = "mask", interactiveLinks = true, quoteRoot, media = "words" }: { text: string; mention?: RenderMention; tail?: ReactNode; className?: string; spoilers?: "mask" | "reveal" | "literal"; interactiveLinks?: boolean; quoteRoot?: boolean; media?: Media }) {
   const tokens = useMemo(() => markdownTokens(text, spoilers).filter((t) => t.type !== "space" && t.type !== "def"), [text, spoilers]);
   const end = tokens[tokens.length - 1];
+  // A one-paragraph message can be its own quote root. Keep the outer
+  // block for multiple paragraphs and lines that expand into pack media.
+  if (quoteRoot && tokens.length === 1 && end.type === "paragraph" &&
+      (spoilers === "literal" || !mediaLines(end))) {
+    return <InteractiveMarkdownLinks.Provider value={interactiveLinks}>
+      <p data-quote-root="" className={"flow-root min-w-0 break-words [overflow-wrap:anywhere] " + className}>{inline(end.tokens || [], mention)}{tail}</p>
+    </InteractiveMarkdownLinks.Provider>;
+  }
   const inlineEnd = !!end && ["paragraph", "text", "heading", "html"].includes(end.type);
   return (
     <InteractiveMarkdownLinks.Provider value={interactiveLinks}>

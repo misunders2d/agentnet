@@ -368,12 +368,16 @@ export function AgentNeedsHumanTurn({m, ctx, detail}: {m:AnyMsg; ctx:Ctx; detail
 }
 
 function NameLine({ m, who }: { m: AnyMsg; who: Who }) {
+  const fromBefore = excerpt(m);
+  const ink = "font-bold " + (who.agent ? "text-agent-ink" : "text-ink");
+  if (!who.guest && !who.sub && !fromBefore)
+    return <span className={"mb-1 max-w-full pl-1 text-[14px] leading-tight " + ink}>{who.name}</span>;
   return (
     <div className="mb-1 flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-1 text-[14px] leading-tight">
-      <span className={"font-bold " + (who.agent ? "text-agent-ink" : "text-ink")}>{who.name}</span>
+      <span className={ink}>{who.name}</span>
       {who.guest && <Tag tone="guest">Guest</Tag>}
       {who.sub && <span className="text-muted">{who.sub}</span>}
-      {excerpt(m) && <span className="text-muted">· from before you joined</span>}
+      {fromBefore && <span className="text-muted">· from before you joined</span>}
     </div>
   );
 }
@@ -388,10 +392,14 @@ function Meta({ m, who, shared, answered, formatTime }: { m: AnyMsg; who: Who; s
         : problem(s) && s !== "waiting" ? <IconAlertTriangle size={15} className="text-danger" />
           : (s === "queued" || s === "waiting") && !answered ? <IconClock size={14} />
             : null;
+  const at = m.sent_at || m.at;
+  const edited = m.edited && !m.deleted;
+  if (!tick && !edited)
+    return <time data-quote-skip="" className="float-right ml-2.5 mt-[7px] text-[13px] leading-none text-muted tnum" dateTime={at} title={fullStamp(at)}>{formatTime(at)}</time>;
   return (
     <span data-quote-skip="" className="float-right ml-2.5 mt-[0.5em] inline-flex items-center gap-1 text-[14px] leading-none text-muted">
-      {m.edited && !m.deleted && <span>edited</span>}
-      <time className="text-[13px] tnum" dateTime={m.sent_at || m.at} title={fullStamp(m.sent_at || m.at)}>{formatTime(m.sent_at || m.at)}</time>
+      {edited && <span>edited</span>}
+      <time className="text-[13px] tnum" dateTime={at} title={fullStamp(at)}>{formatTime(at)}</time>
       {tick && <span aria-hidden="true" className="-mr-0.5">{tick}</span>}
       {tick && <span className="sr-only">{m.delivery_uncertain ? "Delivery unconfirmed" : deliveryWord(s)}</span>}
     </span>

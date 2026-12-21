@@ -1703,6 +1703,13 @@ try {
  assert(timeline()===retained,'earlier messages replaced the active timeline');
  const all=represented();
  assert(all.length===view.messages.length&&new Set(all).size===view.messages.length&&all.every((id,i)=>id===view.messages[i].id),'history gap, duplicate or reordering');reports.olderReveals=reveals;
+ // Each extra wrapper here costs thousands of nodes on a long chat exit.
+ // The paragraph owns the quote range. The time remains outside a quote,
+ // and a sent message still carries its separate delivery status.
+ const plain=findRow(view.messages[0].id)?.querySelector('p[data-quote-root]');
+ const clock=plain?.querySelector(':scope > time[data-quote-skip]');
+ assert(plain?.textContent.includes(view.messages[0].body)&&clock?.dateTime===view.messages[0].at&&clock.textContent&&clock.title,'plain incoming text or its compact, non-quoted time was lost');
+ assert(findRow(view.messages[1].id)?.querySelector('[data-quote-skip] .sr-only')?.textContent.includes('Delivered'),'sent message lost its delivery status');
  // Ordinary messages and batches keep the same available width and natural
  // height even after 50 prepends. A shrinking flex item forces another sizing pass.
  const logStyle=getComputedStyle(retained),lineWidth=retained.clientWidth-parseFloat(logStyle.paddingLeft)-parseFloat(logStyle.paddingRight);
