@@ -57,7 +57,7 @@ func (f *mediaPickerFixture) reset(gif, sticker, listed string) {
 			row("m-list", "- first\n- second\n\n"+listed),
 			row("m-inert", "Inline "+gif+" stays text\n\n```\n"+gif+"\n```\n\n> "+gif+"\n\n😄 [GIF · Grin · an9/unknown]"),
 		},
-		mediaPickerGroup: {row("g-hello", "Hello group")},
+		mediaPickerGroup: {row("g-hello", sticker)},
 	}
 }
 

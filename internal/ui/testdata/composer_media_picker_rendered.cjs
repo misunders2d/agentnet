@@ -5,15 +5,16 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const {chromium} = require(process.env.AGENTNET_PLAYWRIGHT);
 const shots = process.env.AGENTNET_SCREENSHOTS;
+const mediaButton = /^(GIFs and stickers|Stickers)$/; // GIFs only where the relay has a key
 const start = new URL(process.argv[2]), skins = process.argv[3].split(',');
 
-// The items come from the pack itself: any catalog with two GIFs and two stickers will do.
+// The items come from the pack itself: any catalog with two
+// animated stickers and two others will do. This page has no KLIPY key, so there is no GIF tab.
 async function check(browser, skin, phone, {mediaPack, mediaText}) {
-  const gifs = mediaPack.filter(i => i.kind === 'gif'), stickers = mediaPack.filter(i => i.kind === 'sticker');
-  assert(gifs.length > 1 && stickers.length > 1, 'the pack has GIFs and stickers');
+  const stickers = mediaPack.filter(i => i.kind === 'sticker'), moving = stickers.filter(i => i.animated), quiet = stickers.filter(i => !i.animated);
+  assert(moving.length > 1 && quiet.length > 1 && stickers.length === mediaPack.length, 'the pack has animated and other stickers, and no GIFs');
   const words = i => (i.name + ' ' + i.keywords).toLowerCase().split(/\s+/), finds = (i, q) => q.toLowerCase().split(/\s+/).every(w => words(i).some(h => h.startsWith(w)));
-  const [clip, seen] = gifs, listed = stickers[0];
-  const still = stickers.findLast(i => i !== listed && !gifs.some(g => finds(g, i.name))); // found by its name among stickers only
+  const [clip, seen] = moving, listed = quiet[0], still = quiet.at(-1);
   const label = i => i.name + (i.kind === 'gif' ? ' GIF' : ' sticker'), exact = i => ({name: label(i), exact: true});
   const tag = skin + (phone ? '-phone' : '-desktop'), ms = {};
   const context = await browser.newContext({viewport: phone ? {width: 390, height: 844} : {width: 1440, height: 900},
@@ -40,9 +41,10 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
       if (phone && await back.isVisible()) await back.click();
       await page.getByRole('button', {name}).first().click();
     };
+    await page.getByRole('button', {name: /^Media group/}).first().filter({hasText: still.emoji + ' ' + label(still)}).waitFor(); // in words, in the list
     await open(/^Bob/);
     const composer = page.locator('form[data-part="composer"]'), field = composer.locator('textarea'), send = composer.locator('[data-part="send"]');
-    const button = composer.getByRole('button', {name: 'GIFs and stickers', exact: true}), panel = page.locator('[data-composer-picker]'), picker = panel.locator('[data-picker-pane]:not(.invisible)');
+    const button = composer.getByRole('button', {name: mediaButton}), panel = page.locator('[data-composer-picker]'), picker = panel.locator('[data-picker-pane]:not(.invisible)');
     const emoji = composer.getByRole('button', {name: 'Emoji', exact: true}), tab = name => panel.getByRole('tab', {name, exact: true});
     const focused = () => page.evaluate(() => { let a = document.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a?.getAttribute('aria-label') || a?.tagName; });
     const chip = composer.locator('[data-composer-media] [data-media-item]');
@@ -90,45 +92,34 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
     // One panel, three tabs; the two buttons are shortcuts into it.
     await field.fill('Release **done**');
     await timed('open', () => emoji.click(), panel);
-    assert.deepEqual(await panel.getByRole('tablist').first().getByRole('tab').allTextContents(), ['Emoji', 'Stickers', 'GIFs']);
+    assert.deepEqual(await panel.getByRole('tablist').first().getByRole('tab').allTextContents(), ['Emoji', 'Stickers']);
     await picker.locator('[role="row"] [frimousse-emoji]').first().waitFor();
     if (!phone) assert.equal(await focused(), 'Search emoji');
     const size = await panel.boundingBox(), view = page.viewportSize();
     assert(size.x >= 0 && size.x + size.width <= view.width && size.y >= 0 && size.y + size.height <= view.height, tag + ' picker inside ' + JSON.stringify(size));
     assert(size.height >= Math.min(view.height * .66, 700), tag + ' uses the height ' + JSON.stringify(size));
     await shot('emoji');
-    await timed('switch', () => tab('GIFs').click(), picker.getByRole('region', {name: 'All GIFs'}));
-    if (!phone) assert.equal(await focused(), 'Search GIFs');
+    const packs = [...new Set(stickers.map(i => i.pack || 'Stickers'))], first = picker.getByRole('region', {name: packs[0], exact: true});
+    await timed('switch', () => tab('Stickers').click(), first);
+    if (!phone) assert.equal(await focused(), 'Search Stickers');
     assert.equal(await panel.count(), 1); assert.deepEqual(await panel.boundingBox(), size, 'the panel never resizes between tabs');
     await emoji.click({force: true}); // its own button closes it, the other one changes the tab
     if (await panel.count()) await panel.waitFor({state: 'detached'});
     await emoji.click(); await picker.locator('[frimousse-root]').waitFor();
-    await button.click({force: true}); await picker.getByRole('region', {name: 'All GIFs'}).waitFor();
+    await button.click({force: true}); await first.waitFor();
     assert.equal(await panel.count(), 1);
+    assert.equal(await picker.getByText('Search online').count(), 0, 'without a key nothing online is offered');
 
-    // GIFs: rows that fill the width, each clip near its own shape, playing in view.
-    const state = phone ? 'still' : 'moving';
-    await picker.locator('[data-media-state="' + state + '"]').first().waitFor();
-    const mosaic = await picker.getByRole('region', {name: 'All GIFs'}).evaluate(region => {
-      const rows = new Map(), whole = region.getBoundingClientRect();
-      for (const el of region.querySelectorAll('[data-media-tile]')) { const r = el.getBoundingClientRect(), y = Math.round(r.top); rows.set(y, [...rows.get(y) || [], [Math.round(r.left - whole.left), Math.round(r.right - whole.left), Math.round(r.height)]]); }
-      return {width: Math.round(whole.width), rows: [...rows.values()]};
-    });
-    assert.equal(mosaic.rows.flat().length, gifs.length);
-    for (const row of mosaic.rows.slice(0, -1)) assert(row[0][0] === 0 && Math.abs(row.at(-1)[1] - mosaic.width) <= 1 && row.every(([l], i) => !i || l - row[i - 1][1] <= 4), tag + ' full rows ' + JSON.stringify(mosaic));
-    if (new Set(gifs.map(i => i.width / i.height)).size > 1) assert(new Set(mosaic.rows.flat().map(([l, r]) => r - l)).size > 1, 'widths follow the clips');
-    assert.equal(await picker.locator('[data-media-state="moving"]').count() > 0, !phone, 'reduced motion shows stills');
-    const star = item => picker.getByRole('button', {name: 'Favorite ' + item.name, exact: true, includeHidden: true});
-    if (!phone) { await panel.getByRole('tab', {name: 'GIFs'}).hover(); assert.equal(await star(clip).first().isVisible(), false, 'no star over a clip at rest'); }
-    await shot('gifs');
-
-    // Stickers: packs under their names, five across, and a strip that reaches each pack.
-    await tab('Stickers').click();
-    const packs = [...new Set(stickers.map(i => i.pack || 'Stickers'))];
+    // Stickers: packs under their names, five across, still until pointed at, and a strip that reaches each pack.
     assert.deepEqual(await picker.getByRole('region').evaluateAll(all => all.map(r => r.getAttribute('aria-label'))), packs);
-    const across = await picker.getByRole('region').first().evaluate(r => { const tops = [...r.querySelectorAll('[data-media-tile]')].map(t => Math.round(t.getBoundingClientRect().top)); return tops.filter(t => t === tops[0]).length; });
+    const across = await first.evaluate(r => { const tops = [...r.querySelectorAll('[data-media-tile]')].map(t => Math.round(t.getBoundingClientRect().top)); return tops.filter(t => t === tops[0]).length; });
     assert.equal(across, Math.min(5, stickers.filter(i => (i.pack || 'Stickers') === packs[0]).length));
-    await picker.locator('[data-media-state="still"]').first().waitFor();
+    await tile(clip).and(picker.locator('[data-media-state="still"]')).waitFor();
+    const star = item => picker.getByRole('button', {name: 'Favorite ' + item.name, exact: true, includeHidden: true});
+    if (!phone) {
+      await tab('Stickers').hover(); assert.equal(await star(clip).first().isVisible(), false, 'no star over a sticker at rest');
+      await tile(clip).hover(); await tile(clip).and(picker.locator('[data-media-state="moving"]')).waitFor(); await tab('Stickers').hover();
+    }
     await shot('stickers');
     if (packs.length > 1) {
       const strip = picker.getByRole('navigation', {name: 'Sticker packs'}).getByRole('button', {name: packs.at(-1), exact: true});
@@ -138,19 +129,15 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
     }
 
     // Search, favorite, choose. Choosing never sends.
-    await tab('GIFs').click();
     const search = picker.getByRole('searchbox'), results = picker.getByRole('region', {name: 'Results'});
     await timed('search', () => search.pressSequentially(clip.name), results);
-    assert.equal(await picker.locator('[data-media-tile]').count(), gifs.filter(i => finds(i, clip.name)).length);
+    assert.equal(await picker.locator('[data-media-tile]').count(), stickers.filter(i => finds(i, clip.name)).length);
     const favorites = picker.getByRole('region', {name: 'Favorites', exact: true});
     if (!phone) {
       await tile(clip).hover();
       await timed('favorite', () => star(clip).click(), picker.locator('[aria-pressed="true"]'));
     }
-    await search.fill(still.name);
-    await picker.getByRole('button', {name: /^Show \d+ in Stickers$/}).click();
-    await tile(still).waitFor();
-    await tab('GIFs').click();
+    await search.fill('zzz'); await picker.getByText('No sticker for “zzz”.').waitFor();
     await picker.getByRole('button', {name: 'Clear search', exact: true}).click();
     if (await picker.getByRole('group', {name: 'Search shortcuts'}).count()) {
       await picker.getByRole('group', {name: 'Search shortcuts'}).getByRole('button').first().click();
@@ -171,9 +158,11 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
 
     // Another choice takes its place; words go on around it; keyboard on a desktop.
     await openPicker();
-    if (phone) { await tab('Stickers').click(); await tile(still).click(); }
+    if (phone) await tile(still).click();
     else {
-      await tab('GIFs').focus(); await page.keyboard.press('ArrowLeft');
+      await tab('Stickers').focus(); await page.keyboard.press('ArrowLeft');
+      assert.equal(await tab('Emoji').getAttribute('aria-selected'), 'true');
+      await page.keyboard.press('ArrowRight');
       assert.equal(await tab('Stickers').getAttribute('aria-selected'), 'true');
       await picker.getByRole('searchbox').fill(still.name);
       await picker.locator('[data-media-tile]').first().focus();
@@ -215,12 +204,11 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
     assert.equal(sent.length, 1);
     assert.deepEqual([sent[0].body, sent[0].quote], ['Release **done** now\n\n' + mediaText(still), 'm-sticker']);
     assert.equal(await field.inputValue(), 'typed meanwhile');
-    await field.fill('');
+    await field.fill('Look');
 
-    // A picture alone can be sent; a refusal gives the same draft back.
+    // Beside typed words it waits for Send; a refusal gives the same draft back.
     await openPicker('Stickers');
     await picker.getByRole('region', {name: 'Recent', exact: true}).getByRole('button', exact(still)).waitFor();
-    await tab('GIFs').click();
     await tile(seen).first().click();
     await fixture('refuse');
     await send.click();
@@ -232,8 +220,7 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
     await page.locator('[data-from="me"] [data-media-item="' + seen.id + '"]').waitFor();
     await page.waitForTimeout(300);
     sent = await fixture('sent');
-    assert.equal(sent[1].body, mediaText(seen));
-    if (!phone) await page.getByRole('button', {name: /^Bob/}).first().filter({hasText: seen.emoji + ' ' + label(seen)}).waitFor();
+    assert.equal(sent[1].body, 'Look\n\n' + mediaText(seen));
 
     // Editing keeps the picture and offers only the words.
     const mine = page.locator('[data-from="me"]').filter({has: page.locator('[data-media-item="' + still.id + '"]')});
@@ -251,6 +238,7 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
     await openPicker();
     await favorites.getByRole('button', exact(clip)).waitFor();
     if (phone) {
+      await page.keyboard.press('Escape'); await field.fill('Words'); await openPicker();
       await favorites.getByRole('button', exact(clip)).click();
       await composer.getByRole('button', {name: 'Favorite ' + clip.name, exact: true}).click();
       await composer.getByRole('button', {name: 'Remove ' + clip.name, exact: true}).click();
@@ -297,18 +285,18 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
     await page.getByRole('button', {name: /^All topics/}).click();
     await page.getByRole('dialog', {name: 'All topics', exact: true}).getByRole('button', {name: /^Trip ideas/}).first().click();
     await page.getByRole('button', {name: /^Trip ideas, open topic/}).waitFor();
-    await openPicker(); await tile(clip).first().click();
+    await field.fill('For the trip'); await openPicker(); await tile(clip).first().click();
     await chip.waitFor(); await shot('topic');
     await send.click();
     await page.locator('[data-from="me"] [data-media-item="' + clip.id + '"]').first().waitFor();
     await page.waitForTimeout(300);
     sent = await fixture('sent');
-    assert.deepEqual([sent.at(-1).via, sent.at(-1).topic, sent.at(-1).body], ['dm', '2'.repeat(32), mediaText(clip)]);
+    assert.deepEqual([sent.at(-1).via, sent.at(-1).topic, sent.at(-1).body], ['dm', '2'.repeat(32), 'For the trip\n\n' + mediaText(clip)]);
 
     if (phone) { // the narrowest phones: the tools never cover Send
       await page.setViewportSize({width: 320, height: 640});
       const narrow = await composer.locator('[data-part="composer-tools"]').evaluate(row => {
-        const tools = row.querySelector('[aria-label="GIFs and stickers"]').parentElement.getBoundingClientRect();
+        const tools = row.querySelector('[aria-label="GIFs and stickers"], [aria-label="Stickers"]').parentElement.getBoundingClientRect();
         return {side: document.documentElement.scrollWidth <= innerWidth, clear: tools.right <= row.querySelector('[aria-label="Schedule…"]').getBoundingClientRect().left + 1};
       });
       assert(narrow.side && narrow.clear, tag + ' 320px tools ' + JSON.stringify(narrow));
@@ -319,14 +307,174 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
     }
     assert.deepEqual(errors, []); assert.deepEqual(outside, [], 'nothing outside this page is asked');
     console.log(JSON.stringify({tag, ms}));
-  } catch (error) { await shot('failed').catch(() => {}); error.message = tag + ': ' + error.message; throw error; }
+  } catch (error) { await shot('failed').catch(() => {}); error.message = tag + ': ' + error.message + ' ' + errors.join('; '); throw error; }
   finally { await context.close(); }
 }
 
+// KLIPY, with the real client and a made-up key: each request is answered here,
+// none leaves this computer. Nothing is asked before the person turns it on,
+// for a hidden tab, or for words typed before that.
+async function online(browser, skin, phone, picture, pack) {
+  const tag = skin + (phone ? '-phone' : '-desktop') + '-online';
+  const context = await browser.newContext({viewport: phone ? {width: 390, height: 844} : {width: 1440, height: 900}, hasTouch: phone, isMobile: phone,
+    reducedMotion: phone ? 'reduce' : 'no-preference', colorScheme: phone ? 'dark' : 'light'});
+  const page = await context.newPage(), asked = [], errors = [], held = [];
+  let mode = 'ok';
+  page.setDefaultTimeout(6000);
+  page.on('pageerror', error => errors.push(String(error)));
+  page.on('console', message => { if (/Content Security Policy/.test(message.text())) errors.push(message.text()); });
+  const cors = {'access-control-allow-origin': '*'};
+  let keyed = true; // the relay's key comes with the ordinary overview
+  await context.route('**/api/overview*', async route => {
+    const answer = await route.fetch();
+    await route.fulfill({response: answer, json: {...await answer.json(), ...(keyed ? {klipy_client_key: 'klipy_rendered_0000'} : {})}});
+  });
+  await context.route(/^https:\/\/static\d?\.klipy\.com\//, route => { asked.push('media'); return route.fulfill({contentType: 'image/webp', headers: cors, body: picture}); });
+  await context.route('https://api.klipy.com/**', async route => {
+    const url = new URL(route.request().url()), [, , , , kind, what] = url.pathname.split('/'), q = url.searchParams.get('q') || '', n = +url.searchParams.get('page');
+    const saved = url.searchParams.get('slugs')?.split(',');
+    asked.push(saved ? 'saved' : [kind, what, q, n].join(' ').replace('  ', ' '));
+    if (mode === 'hold') await new Promise(done => held.push(done));
+    if (mode === 'fail') return route.fulfill({status: 503, headers: cors, body: '{}'}).catch(() => {});
+    const data = q === 'nothing' ? [] : (saved || Array(24).fill()).map((slug, i) => { // the last of a page comes again on the next
+      const at = saved ? +slug.split('-')[1] : (n - 1) * 23 + i, file = {url: 'https://static.klipy.com/' + at + '.webp', width: [320, 200, 480][at % 3], height: 240};
+      return {slug: slug || (q || what) + '-' + at, title: saved ? slug.replace('-', ' ') : (q || 'Trend') + ' ' + at, type: kind.slice(0, -1), file: {sm: {webp: file}}};
+    });
+    return route.fulfill({contentType: 'application/json', headers: cors, body: JSON.stringify({result: true, data: {data, has_next: !!data.length && n < 3}})}).catch(() => {});
+  });
+  const shot = name => page.screenshot({path: path.join(shots, 'media-picker-' + tag + '-' + name + '.png')});
+  const searches = () => asked.filter(a => a !== 'media' && a !== 'saved');
+  try {
+    await context.request.get(start.origin + '/fixture-media/reset');
+    await page.goto(start.href);
+    if (skin !== 'comic') await page.goto(start.origin + '/?skin=' + skin);
+    await page.getByRole('button', {name: /^Bob/}).first().click();
+    const composer = page.locator('form[data-part="composer"]'), panel = page.locator('[data-composer-picker]'), picker = panel.locator('[data-picker-pane]:not(.invisible)');
+    const tab = name => panel.getByRole('tab', {name, exact: true}), named = name => picker.getByRole('button', {name, exact: true}), box = picker.getByRole('searchbox');
+    const section = name => picker.getByRole('region', {name, exact: true}), tiles = name => section(name).locator('[data-media-tile]');
+    const openPicker = async () => { await composer.getByRole('button', {name: mediaButton}).click(); await panel.waitFor(); };
+    const ids = name => tiles(name).evaluateAll(all => all.map(t => t.dataset.mediaTile.split('/').at(-1)));
+    await composer.locator('textarea').fill('A typed caption');
+
+    // Off: stickers work, the offer explains itself, and nothing is asked. GIFs have only the offer.
+    await openPicker(); await tab('Stickers').click();
+    await tiles(pack).first().waitFor();
+    assert.equal(await box.getAttribute('placeholder'), 'Search');
+    const notice = picker.getByText('KLIPY will see searches and media requests from this device, including when you view shared clips. It won’t receive your chats.', {exact: true});
+    await named('Search online').click(); await notice.waitFor(); await shot('notice');
+    await named('Cancel').click(); await named('Search online').waitFor();
+    await box.fill('only here'); await page.waitForTimeout(400);
+    await tab('GIFs').click(); await notice.waitFor();
+    await picker.getByText('GIFs come from KLIPY, which is off on this device.').waitFor();
+    assert.equal(await box.count(), 0); await shot('off');
+    assert.deepEqual(asked, [], 'nothing is asked before the choice');
+
+    // On: words typed before are dropped, and only the tab in view asks.
+    mode = 'hold';
+    await named('Enable KLIPY').click();
+    await section('Trending on KLIPY').getByText('Loading from KLIPY…').waitFor();
+    assert.equal(await box.inputValue(), ''); assert.equal(await box.getAttribute('placeholder'), 'Search KLIPY');
+    assert(await box.evaluate(el => { const c = document.createElement('canvas').getContext('2d'); c.font = getComputedStyle(el).font; return c.measureText(el.placeholder).width <= el.clientWidth; }), 'the whole placeholder shows');
+    await page.waitForFunction(want => { let a = document.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return (a?.getAttribute('aria-label') || a?.textContent) === want; }, phone ? 'GIFs' : 'Search KLIPY for GIFs');
+    mode = 'ok'; held.splice(0).forEach(done => done());
+    await tiles('Trending on KLIPY').nth(23).waitFor();
+    assert.deepEqual(searches(), ['gifs trending 1']);
+    await section('Trending on KLIPY').locator('[data-media-state="' + (phone ? 'still' : 'moving') + '"]').first().waitFor();
+    assert.deepEqual(await ids('Trending on KLIPY'), Array.from({length: 24}, (_, i) => 'trending-' + i), 'in KLIPY’s order');
+
+    // Rows that fill the width, each clip near its own shape; nothing plays for reduced motion.
+    const mosaic = await section('Trending on KLIPY').evaluate(region => {
+      const rows = new Map(), whole = region.getBoundingClientRect();
+      for (const el of region.querySelectorAll('[data-media-tile]')) { const r = el.getBoundingClientRect(), y = Math.round(r.top); rows.set(y, [...rows.get(y) || [], [Math.round(r.left - whole.left), Math.round(r.right - whole.left)]]); }
+      return {width: Math.round(whole.width), rows: [...rows.values()]};
+    });
+    for (const row of mosaic.rows.slice(0, -1)) assert(row.length > 1 && row[0][0] === 0 && Math.abs(row.at(-1)[1] - mosaic.width) <= 1 && row.every(([l], i) => !i || l - row[i - 1][1] <= 4), tag + ' full rows ' + JSON.stringify(mosaic));
+    assert(new Set(mosaic.rows.flat().map(([l, r]) => r - l)).size > 1, 'widths follow the clips');
+    assert.equal(await picker.locator('[data-media-state="moving"]').count() > 0, !phone);
+    await shot('trending');
+
+    // Typing settles into one search; the next page comes on scrolling, without repeats.
+    asked.length = 0;
+    await box.pressSequentially('cat', {delay: 30});
+    await tiles('From KLIPY').first().waitFor();
+    assert.deepEqual(searches(), ['gifs search cat 1']);
+    assert.equal(await picker.getByRole('region').last().getAttribute('aria-label'), 'From KLIPY');
+    await section('From KLIPY').locator('[data-media-tile]').last().scrollIntoViewIfNeeded();
+    await tiles('From KLIPY').nth(46).waitFor();
+    assert.deepEqual(searches(), ['gifs search cat 1', 'gifs search cat 2']);
+    const got = await ids('From KLIPY'); assert.equal(new Set(got).size, got.length);
+    await shot('results');
+    await named('Clear search').click(); await tiles('Trending on KLIPY').first().waitFor();
+    await box.fill('cat'); await tiles('From KLIPY').first().waitFor();
+    assert.equal((await ids('From KLIPY'))[0], 'cat-0', 'the same search again starts from its first page');
+
+    // The other tab asks only when it is shown; late answers to older words are dropped.
+    asked.length = 0; mode = 'hold';
+    await box.fill('slow');
+    await picker.getByText('Searching KLIPY…').waitFor(); await page.waitForTimeout(400);
+    mode = 'ok';
+    await box.fill('dog'); await section('From KLIPY').getByRole('button', {name: 'dog 0 GIF', exact: true}).waitFor();
+    held.splice(0).forEach(done => done()); await page.waitForTimeout(200);
+    assert((await ids('From KLIPY')).every(id => id.startsWith('dog-')));
+    assert.deepEqual(searches(), ['gifs search slow 1', 'gifs search dog 1']);
+    await tab('Stickers').click();
+    await section('From KLIPY').getByRole('button', {name: 'dog 0 sticker', exact: true}).waitFor();
+    assert.equal(searches()[2], 'stickers search dog 1'); assert(searches().slice(3).every(a => a === 'stickers search dog 2'), 'a page that fills the panel is enough');
+    await shot('stickers');
+
+    // Nothing found, and a failure that can be tried again.
+    await box.fill('nothing'); await picker.getByText('Nothing on KLIPY for “nothing”.').waitFor();
+    mode = 'fail'; await box.fill('broken');
+    await picker.getByText('KLIPY is temporarily unavailable. Try again shortly.').waitFor();
+    await shot('error');
+    mode = 'ok'; await named('Try again').click();
+    await tiles('From KLIPY').first().waitFor();
+
+    // A choice joins the draft with its caption and is remembered like any other.
+    await tab('GIFs').click(); await box.fill('bird');
+    const bird = {name: 'bird 1 GIF', exact: true};
+    await section('From KLIPY').getByRole('button', bird).click();
+    await panel.waitFor({state: 'detached'});
+    assert.equal(await composer.locator('[data-composer-media] [data-media-item]').getAttribute('data-media-item'), 'klipy/gif/bird-1');
+    assert.equal(await composer.locator('textarea').inputValue(), 'A typed caption');
+    await composer.getByRole('button', {name: 'Favorite bird 1', exact: true}).click();
+    await openPicker(); await tab('GIFs').click();
+    await section('Favorites').getByRole('button', bird).waitFor(); await section('Recent').getByRole('button', bird).waitFor();
+
+    // Off again, at once and for later visits.
+    await tiles('Trending on KLIPY').first().waitFor();
+    await named('Turn off KLIPY').click();
+    await section('Trending on KLIPY').waitFor({state: 'detached'}); await notice.waitFor();
+    assert.equal(await picker.locator('[data-media-tile]').count(), 0, 'KLIPY’s saved clips wait with it');
+    asked.length = 0;
+    await tab('Stickers').click();
+    await box.fill('later'); await page.waitForTimeout(500);
+    assert.deepEqual(asked, []);
+    await box.fill('');
+    if (phone) {
+      await page.setViewportSize({width: 320, height: 568});
+      await tab('GIFs').click(); await notice.waitFor(); await shot('narrow');
+      const fit = await panel.evaluate(el => { const all = [...el.querySelectorAll('[data-picker-pane]:not(.invisible) button')].map(b => b.getBoundingClientRect()).filter(b => b.width); return {side: el.getBoundingClientRect().right <= innerWidth, least: Math.min(...all.filter(b => b.height > 32).map(b => b.height))}; });
+      assert(fit.side && fit.least >= 44, tag + ' 320px ' + JSON.stringify(fit));
+    }
+    // The relay's owner takes the key away: GIFs leave the open picker, stickers stay.
+    await tab('GIFs').click(); await notice.waitFor();
+    keyed = false; await page.evaluate(() => window.agentnet.api('/api/overview?topics=1').then(() => {}));
+    await tab('GIFs').waitFor({state: 'detached'});
+    assert.equal(await tab('Stickers').getAttribute('aria-selected'), 'true');
+    await tiles(pack).first().waitFor(); assert.equal(await named('Search online').count(), 0);
+    assert.deepEqual(asked, []);
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify({tag}));
+  } catch (error) { await shot('failed').catch(() => {}); error.message = tag + ': ' + error.message + ' ' + errors.join('; ') + ' asked ' + JSON.stringify(searches()); throw error; }
+  finally { held.splice(0).forEach(done => done()); await context.close(); }
+}
+
 (async () => {
-  const pack = await import('../web/src/features/media-pack.mjs');
+  const pack = await import('../web/src/features/media-pack.mjs'), {mediaPackData} = await import('../web/src/features/media-pack-data.mjs');
+  const picture = Buffer.from(mediaPackData[pack.mediaPack.find(i => i.animated).src], 'base64');
   const browser = await chromium.launch({headless: true, executablePath: process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium', args: ['--disable-dev-shm-usage']});
-  try { for (const skin of skins) for (const phone of [false, true]) await check(browser, skin, phone, pack); }
+  try { for (const skin of skins) for (const phone of [false, true]) { await check(browser, skin, phone, pack); await online(browser, skin, phone, picture, pack.mediaPack.find(i => i.kind === 'sticker').pack || 'Stickers'); } }
   finally { await browser.close(); }
   console.log('composer media picker rendered PASS');
 })().catch(error => { console.error(error); process.exit(1); });

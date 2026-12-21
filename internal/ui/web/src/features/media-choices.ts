@@ -15,13 +15,13 @@ export const onChoices = (changed: () => void) => { heard.add(changed); return (
 let unsaved: MediaChoices | undefined; // what a refused write would have kept, for this visit
 
 const ids = (value: unknown, max: number) =>
-  Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === "string" && !!id && id.length <= 64))].slice(0, max) : [];
+  Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === "string" && !!id && id.length <= 150))].slice(0, max) : [];
 
 export function readChoices(storage = local): MediaChoices {
   if (unsaved) return unsaved;
   try {
     const raw = storage().getItem(choicesKey);
-    const saved = raw && raw.length <= 8192 ? JSON.parse(raw) as Partial<MediaChoices> | null : null;
+    const saved = raw && raw.length <= 16384 ? JSON.parse(raw) as Partial<MediaChoices> | null : null;
     return { favorites: ids(saved?.favorites, mediaLimits.favorites), recent: ids(saved?.recent, mediaLimits.recent) };
   } catch { return { favorites: [], recent: [] }; }
 }

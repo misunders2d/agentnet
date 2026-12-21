@@ -3,14 +3,17 @@
 // (chat_helpers/tabbed_selector.cpp, stickers_list_widget.cpp,
 // gifs_list_widget.cpp): search with a few shortcuts, sticker packs under their
 // names five across with a strip of packs below, and GIFs in justified rows
-// that keep each clip's own shape. Everything is in the package: a search asks
-// nobody. A GIF or sticker joins the draft; only Send sends it.
+// that keep each clip's own shape. Sticker packs come with the package and ask
+// nobody. GIFs, and more stickers, are KLIPY's: there only where the relay has a
+// key, and asked for only once the person turned it on (OnlineMedia.tsx). A GIF or sticker
+// joins the draft; only Send sends it.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { IconClock, IconConfetti, IconGif, IconHeart, IconMoodSad, IconMoodSmile, IconPhotoPlus, IconSearch, IconStar, IconStarFilled, IconThumbDown, IconThumbUp, IconX, type Icon } from "@tabler/icons-react";
+import { IconClock, IconConfetti, IconHeart, IconMoodSad, IconMoodSmile, IconPhotoPlus, IconSearch, IconStar, IconStarFilled, IconThumbDown, IconThumbUp, IconWorldSearch, IconX, type Icon } from "@tabler/icons-react";
 import { StillFrame, useReducedMotion } from "./AnimatedImage";
 import { EmojiPicker, pickerSize } from "./Emoji";
-import { mediaPack, mediaPackAttribution, type MediaItem, type MediaKind } from "./media-pack.mjs";
+import { mediaPack, mediaPackAttribution, savedItem, type MediaItem, type MediaKind } from "./media-pack.mjs";
 import { readChoices, recordRecent, searchMedia, toggleFavorite } from "./media-choices";
+import { OnlineOffer, OnlineStatus, useKlipy, useOnline, type Klipy } from "./OnlineMedia";
 import { moves, useFavorites, usePackURL } from "./PackMedia";
 
 export type PickerTab = "emoji" | MediaKind;
@@ -25,23 +28,37 @@ const shortcuts: { word: string; Icon: Icon }[] = [
 
 const finePointer = () => matchMedia("(pointer: fine) and (not (any-pointer: coarse))").matches;
 
-export function ComposerPicker({ tab, onTab, onEmoji, onPick, onClose, onFile, fileWhy }: {
+export function ComposerPicker({ tab: chosen, onTab, onEmoji, onPick, onClose, onFile, fileWhy }: {
   tab: PickerTab; onTab: (tab: PickerTab) => void; onEmoji: (emoji: string) => void; onPick: (item: MediaItem) => void;
   onClose: () => void; onFile: () => void; fileWhy?: string;
 }) {
+  const { klipy, on } = useKlipy();
+  const offered = klipy ? tabs : tabs.filter((t) => t.id !== "gif"), n = offered.length;
+  const tab = offered.some((t) => t.id === chosen) ? chosen : "sticker";
   // A visited tab stays as it was left, so going back to it is immediate.
   const [visited, setVisited] = useState<PickerTab[]>([tab]);
   if (!visited.includes(tab)) setVisited([...visited, tab]);
   const [search, setSearch] = useState("");
+  const [was, setWas] = useState(on);
+  if (was !== on) { setWas(on); if (on) setSearch(""); } // words typed before KLIPY was on were for this device only
   const root = useRef<HTMLDivElement>(null);
   const typing = useRef(false);
   useLayoutEffect(() => {
     if (typing.current) root.current?.querySelector<HTMLElement>(`[data-picker-pane="${tab}"] input`)?.focus();
     typing.current = false;
   }, [tab]);
+  // Turning KLIPY on or off takes its button away: the search, or the tab, is next.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!opened.current) { opened.current = true; return; }
+    if ((root.current!.getRootNode() as Document | ShadowRoot).activeElement) return;
+    (on && finePointer() && root.current!.querySelector<HTMLElement>(`[data-picker-pane="${tab}"] input`)
+      || root.current!.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only that change
+  }, [on, !klipy]);
   const go = (e: KeyboardEvent) => {
-    const at = tabs.findIndex((t) => t.id === tab);
-    const to = tabs[{ ArrowLeft: (at + 2) % 3, ArrowRight: (at + 1) % 3, Home: 0, End: 2 }[e.key] ?? -1];
+    const at = offered.findIndex((t) => t.id === tab);
+    const to = offered[{ ArrowLeft: (at + n - 1) % n, ArrowRight: (at + 1) % n, Home: 0, End: n - 1 }[e.key] ?? -1];
     if (!to) return;
     e.preventDefault();
     onTab(to.id);
@@ -49,8 +66,8 @@ export function ComposerPicker({ tab, onTab, onEmoji, onPick, onClose, onFile, f
   };
   return (
     <div ref={root} data-composer-picker={tab} className={"flex flex-col overflow-hidden rounded-2xl bg-surface text-ink stroke shadow-pop " + pickerSize}>
-      <div role="tablist" aria-label="Emoji, stickers and GIFs" onKeyDown={go} className="flex shrink-0 border-b border-hairline px-2">
-        {tabs.map((t) => (
+      <div role="tablist" aria-label={klipy ? "Emoji, stickers and GIFs" : "Emoji and stickers"} onKeyDown={go} className="flex shrink-0 border-b border-hairline px-2">
+        {offered.map((t) => (
           <button key={t.id} type="button" role="tab" data-picker-tab={t.id} aria-selected={t.id === tab} tabIndex={t.id === tab ? 0 : -1}
             onClick={(e) => { typing.current = e.detail > 0 && t.id !== tab && finePointer(); onTab(t.id); }}
             className={"relative h-11 min-w-0 flex-1 text-[15px] font-semibold fine-only:h-9 " + (t.id === tab ? "text-agent-ink" : "text-text-2 hover:text-ink")}>
@@ -60,10 +77,10 @@ export function ComposerPicker({ tab, onTab, onEmoji, onPick, onClose, onFile, f
         ))}
       </div>
       <div className="relative min-h-0 flex-1">
-        {tabs.filter((t) => visited.includes(t.id)).map((t) => (
+        {offered.filter((t) => visited.includes(t.id)).map((t) => (
           <div key={t.id} role="tabpanel" aria-label={t.label} data-picker-pane={t.id} className={"absolute inset-0 " + (t.id === tab ? "" : "invisible")}>
             {t.id === "emoji" ? <EmojiPicker embedded onPick={onEmoji} onClose={onClose} />
-              : <MediaPane kind={t.id} label={t.label} search={search} onSearch={setSearch} onOther={onTab} onPick={onPick} onClose={onClose} onFile={onFile} fileWhy={fileWhy} />}
+              : <MediaPane kind={t.id} live={t.id === tab} klipy={klipy} on={on} label={t.label} search={search} onSearch={setSearch} onPick={onPick} onClose={onClose} onFile={onFile} fileWhy={fileWhy} />}
           </div>
         ))}
       </div>
@@ -71,10 +88,10 @@ export function ComposerPicker({ tab, onTab, onEmoji, onPick, onClose, onFile, f
   );
 }
 
-interface Section { title: string; items: MediaItem[]; icon: ReactNode }
+interface Section { title: string; items: MediaItem[]; icon: ReactNode; online?: boolean }
 
-function MediaPane({ kind, label, search, onSearch, onOther, onPick, onClose, onFile, fileWhy }: {
-  kind: MediaKind; label: string; search: string; onSearch: (s: string) => void; onOther: (kind: MediaKind) => void;
+function MediaPane({ kind, live, klipy, on, label, search, onSearch, onPick, onClose, onFile, fileWhy }: {
+  kind: MediaKind; live: boolean; klipy?: Klipy; on: boolean; label: string; search: string; onSearch: (s: string) => void;
   onPick: (item: MediaItem) => void; onClose: () => void; onFile: () => void; fileWhy?: string;
 }) {
   const favorites = useFavorites();
@@ -83,26 +100,30 @@ function MediaPane({ kind, label, search, onSearch, onOther, onPick, onClose, on
   const [at, setAt] = useState(0);            // the section in view
   const reduced = useReducedMotion();
   const list = useRef<HTMLDivElement>(null);
-  const gif = kind === "gif", one = gif ? "GIF" : "sticker", asked = search.trim();
+  const gif = kind === "gif", one = gif ? "GIF" : "sticker";
   const all = useMemo(() => mediaPack.filter((item) => item.kind === kind), [kind]);
+  const searchable = on || all.length > 0, asked = searchable ? search.trim() : "";
+
+  const online = useOnline(klipy, on, live, kind, asked);
 
   const sections = useMemo((): Section[] => {
-    if (asked) return [{ title: "Results", items: searchMedia(all, asked), icon: null }];
-    const known = (ids: string[]) => ids.flatMap((id) => all.find((item) => item.id === id) || []);
+    const local = searchMedia(all, asked);
+    const klipySection: Section[] = on ? [{ title: asked ? "From KLIPY" : "Trending on KLIPY", items: online.items, online: true, icon: <IconWorldSearch size={20} aria-hidden="true" /> }] : [];
+    if (asked) return [{ title: "Results", items: local, icon: null }, ...klipySection];
+    const known = (ids: string[]) => ids.flatMap((id) => { const item = on || !id.startsWith("klipy/") ? savedItem(id) : undefined; return item?.kind === kind ? [item] : []; });
     const packs = new Map<string, MediaItem[]>();
-    for (const item of all) { const name = gif ? "All GIFs" : item.pack || "Stickers"; packs.set(name, [...packs.get(name) || [], item]); }
+    for (const item of local) { const name = item.pack || "Stickers"; packs.set(name, [...packs.get(name) || [], item]); }
     return [
       { title: "Favorites", items: known(favorites), icon: <IconStar size={20} aria-hidden="true" /> },
       { title: "Recent", items: known(recent).slice(0, gif ? 4 : 5), icon: <IconClock size={20} aria-hidden="true" /> },
-      ...[...packs].map(([title, items]) => ({ title, items, icon: gif ? <IconGif size={22} aria-hidden="true" /> : <PackIcon item={items[0]} /> })),
+      ...[...packs].map(([title, items]) => ({ title, items, icon: <PackIcon item={items[0]} /> })),
+      ...klipySection,
     ];
-  }, [all, asked, favorites, recent, gif]);
-  const shown = sections.filter((s) => s.items.length);
+  }, [all, asked, favorites, recent, gif, kind, on, online.items]);
+  const shown = sections.filter((s) => s.items.length || s.online);
   const keys = shown.flatMap((s) => s.items.map((item) => s.title + "/" + item.id));
   const active = keys.includes(current) ? current : keys[0];
-  const other: MediaKind = gif ? "sticker" : "gif";
-  const elsewhere = asked && !shown.length ? searchMedia(mediaPack.filter((item) => item.kind === other), asked).length : 0;
-  const offered = shortcuts.filter((s) => searchMedia(all, s.word).length);
+  const words = shortcuts.filter((s) => on || searchMedia(all, s.word).length);
 
   const look = (word: string) => { onSearch(word); setCurrent(""); setAt(0); list.current?.scrollTo({ top: 0 }); };
   const heads = () => [...list.current!.querySelectorAll<HTMLElement>("section")];
@@ -131,28 +152,33 @@ function MediaPane({ kind, label, search, onSearch, onOther, onPick, onClose, on
   return (
     <div data-media-picker={kind} className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-1 p-2 pb-1">
-        <div className="flex h-11 min-w-0 flex-1 items-center rounded-full bg-canvas pl-3.5 stroke focus-within:border-agent-ink fine-only:h-10">
+        {!searchable ? <span className="flex-1" /> : <div className="flex h-11 min-w-0 flex-1 items-center rounded-full bg-canvas pl-3.5 stroke focus-within:border-agent-ink fine-only:h-10">
           <IconSearch size={18} stroke={2.2} className="mr-2 shrink-0 text-muted" aria-hidden="true" />
-          <input type="search" value={search} onChange={(e) => look(e.target.value)} placeholder="Search" aria-label={"Search " + label}
-            autoComplete="off" style={{ fontSize: 16, outline: "none" }} className="h-full w-16 min-w-16 flex-1 bg-transparent placeholder:text-muted [&::-webkit-search-cancel-button]:hidden" />
+          <input type="search" value={search} onChange={(e) => look(e.target.value)} placeholder={on ? "Search KLIPY" : "Search"} aria-label={on ? "Search KLIPY for " + label : "Search " + label}
+            autoComplete="off" style={{ fontSize: 16, outline: "none" }} className={"h-full w-16 flex-1 bg-transparent placeholder:text-muted [&::-webkit-search-cancel-button]:hidden " + (on ? "min-w-28" : "min-w-16")} />
           {search ? <button type="button" aria-label="Clear search" title="Clear search" onClick={(e) => { look(""); e.currentTarget.parentElement!.querySelector("input")!.focus(); }}
               className="grid size-11 shrink-0 place-items-center rounded-full text-text-2 hover:bg-sunken fine-only:size-9"><IconX size={17} aria-hidden="true" /></button>
-            : offered.length > 0 && <div role="group" aria-label="Search shortcuts" className="flex min-w-0 overflow-x-auto overscroll-x-contain rounded-r-full pr-1 [scrollbar-width:none]">
-              {offered.map(({ word, Icon }) => (
+            : words.length > 0 && <div role="group" aria-label="Search shortcuts" className="flex min-w-0 overflow-x-auto overscroll-x-contain rounded-r-full pr-1 [scrollbar-width:none]">
+              {words.map(({ word, Icon }) => (
                 <button key={word} type="button" aria-label={"Search for " + word} title={word} onClick={() => look(word)}
                   className="grid size-11 shrink-0 place-items-center rounded-full text-text-2 hover:bg-sunken hover:text-ink fine-only:size-9"><Icon size={20} stroke={1.8} aria-hidden="true" /></button>
               ))}
             </div>}
-        </div>
+        </div>}
         <button type="button" onClick={onClose} aria-label={"Close " + label} title="Close" className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken fine-only:size-10">
           <IconX size={20} className="text-text-2" aria-hidden="true" />
         </button>
       </div>
 
+      {klipy && !on && !gif && <OnlineOffer klipy={klipy} />}
+
       <div ref={list} onScroll={scrolled} data-media-list="" className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-0.5 pb-2">
         {shown.map((s) => (
           <section key={s.title} aria-label={s.title}>
-            <h3 className={gif && shown.length === 1 && !asked ? "sr-only" : "truncate px-1 pt-1.5 pb-1 text-[14px] font-semibold text-muted"}>{s.title}</h3>
+            <div className="flex items-center gap-2 px-1 pt-1.5 pb-1 text-[14px] text-muted">
+              <h3 className="min-w-0 flex-1 truncate font-semibold">{s.title}</h3>
+              {s.online && <button type="button" onClick={() => klipy!.consent(false)} className="min-h-11 shrink-0 px-1 underline hover:text-ink fine-only:min-h-8">Turn off KLIPY</button>}
+            </div>
             <div className={gif ? "flex flex-wrap gap-[3px]" : "grid grid-cols-[repeat(auto-fill,minmax(4rem,1fr))] gap-1"}>
               {s.items.map((item) => {
                 const key = s.title + "/" + item.id;
@@ -161,12 +187,13 @@ function MediaPane({ kind, label, search, onSearch, onOther, onPick, onClose, on
               })}
               {gif && <span aria-hidden="true" className="h-0 grow-[3]" />}
             </div>
+            {s.online && <OnlineStatus results={online} live={live} query={asked} />}
           </section>
         ))}
-        {shown.length > 0 && !asked && <p className="px-1 pt-3 text-[14px] text-muted">{mediaPackAttribution.credit}</p>}
-        {!shown.length && <div role="status" className="grid h-full place-content-center justify-items-center gap-2 px-6 text-center text-[14px] text-text-2">
-          <p>{asked ? <>No {one} for “{asked}”.</> : <>No {label} here yet. You can add your own.</>}</p>
-          {elsewhere > 0 && <button type="button" onClick={() => onOther(other)} className="min-h-11 rounded-full px-4 font-semibold text-ink stroke hover:bg-sunken">Show {elsewhere} in {pickerLabel(other)}</button>}
+        {all.length > 0 && !asked && <p className="px-1 pt-3 text-[14px] text-muted">{mediaPackAttribution.credit}</p>}
+        {!shown.length && <div className="grid min-h-full place-content-center justify-items-center gap-2 px-2 text-center text-[14px] text-text-2">
+          <p role="status">{asked ? <>No {one} for “{asked}”.</> : <>GIFs come from KLIPY, which is off on this device.</>}</p>
+          {gif && klipy && !on && <OnlineOffer klipy={klipy} told />}
         </div>}
       </div>
 
@@ -196,9 +223,10 @@ function PackIcon({ item }: { item: MediaItem }) {
 
 // As in Telegram's rows, a clip about keeps its shape and the row is filled
 // (it asks for a little less than its 96px height needs, so narrow phones still
-// fit two). The picture is there only while its tile is in or near view. GIFs play in view;
-// a moving sticker plays under the pointer or the focus; neither does for a
-// person who asked for less motion.
+// fit two). The picture is there only while its tile is in or near view. GIFs
+// play in view; a moving sticker plays under the pointer or the focus; neither does for a
+// person who asked for less motion. Only the button takes the pointer: the still
+// gives way to the moving picture under it, which must not lose the click.
 function Tile({ id, item, one, reduced, active, favorite, onPick, onMove, onFocus, onFavorite }: {
   id: string; item: MediaItem; one: string; reduced: boolean; active: boolean; favorite: boolean;
   onPick: () => void; onMove: (e: KeyboardEvent<HTMLButtonElement>) => void; onFocus: () => void; onFavorite: () => void;
@@ -222,7 +250,7 @@ function Tile({ id, item, one, reduced, active, favorite, onPick, onMove, onFocu
       onPointerEnter={(e) => { if (e.pointerType === "mouse") setHot(true); }} onPointerLeave={() => setHot(false)}>
       <button type="button" data-media-tile={id} data-media-state={!url ? "loading" : still || !moves(item) ? "still" : "moving"} tabIndex={active ? 0 : -1} aria-label={item.name + " " + one} title={item.name}
         onClick={onPick} onKeyDown={onMove} onFocus={() => { onFocus(); setHot(true); }} onBlur={() => setHot(false)}
-        className={"grid size-full place-items-center overflow-hidden focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-agent-ink "
+        className={"grid size-full place-items-center overflow-hidden [&_*]:pointer-events-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-agent-ink "
           + (gif ? "rounded-md bg-sunken" : "rounded-xl p-1 hover:bg-sunken")}>
         {url && near ? still ? <StillFrame src={url} alt="" className={picture} /> : <img src={url} alt="" draggable={false} decoding="async" className={picture} />
           : url === null && <span className="px-1 text-center text-[14px] text-text-2">{item.name}</span>}
