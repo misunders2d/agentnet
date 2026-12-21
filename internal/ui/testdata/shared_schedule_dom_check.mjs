@@ -59,6 +59,7 @@ function fixture(options={}){
    if(lose){lose=false;throw Error('lost PRIVATE response');}return structuredClone(rows.get(body.id));
   }
   if(['/api/schedule/edit','/api/schedule/cancel','/api/schedule/send_now'].includes(url.pathname)){
+   if(options.holdAction)await options.holdAction;
    const row=rows.get(body.id);assert(row);assert.equal(body.rev,row.rev);
    if(conflict){conflict=false;row.rev++;throw Error('PRIVATE remote revision');}
    if(url.pathname.endsWith('/edit'))Object.assign(row,body);
@@ -66,7 +67,7 @@ function fixture(options={}){
   }
   throw Error('UNAUTHORIZED ROUTE '+path);
  };
- const controller=mountSchedule({root,host,owner:options.owner||'skin.a',context:()=>ctx,capture:c=>{assert.equal(c,ctx.conv);captures++;const d=drafts.get(c)||{text:'',files:[]};return {body:d.text,draft:d};},getDraft:c=>drafts.get(c)||{text:'',files:[]},setDraft:(c,d)=>{clears.push({conv:c,draft:d});drafts.set(c,d);options.onSetDraft?.();},audienceText:a=>[...(a.persons||[]),...(a.pids||[])].join(', ')||'No recipients',topicText:id=>id==='topic'?'Invoice review':'Named topic',subscribe:f=>{pushes.add(f);return()=>{off++;pushes.delete(f);};},isCurrent:()=>current,onBlockingChange:b=>blocks.push(b)});
+ const controller=mountSchedule({root,host,...(options.outbox&&{outboxRoot:root,...options.outbox}),owner:options.owner||'skin.a',context:()=>ctx,capture:c=>{assert.equal(c,ctx.conv);captures++;const d=drafts.get(c)||{text:'',files:[]};return {body:d.text,draft:d};},getDraft:c=>drafts.get(c)||{text:'',files:[]},setDraft:(c,d)=>{clears.push({conv:c,draft:d});drafts.set(c,d);options.onSetDraft?.();},audienceText:a=>[...(a.persons||[]),...(a.pids||[])].join(', ')||'No recipients',topicText:id=>id==='topic'?'Invoice review':'Named topic',subscribe:f=>{pushes.add(f);return()=>{off++;pushes.delete(f);};},isCurrent:()=>current,onBlockingChange:b=>blocks.push(b)});
  const button=(name,within=root)=>{const b=all(within).find(n=>n.tagName==='BUTTON'&&(n.textContent===name||n.getAttribute('aria-label')===name));assert(b,'missing button '+name+' in '+words(within));return b;};
  const click=async name=>{
   if(!all(root).some(n=>n.tagName==='BUTTON'&&n.textContent===name)&&(name==='Schedule message'||name==='Scheduled messages')){
@@ -83,6 +84,59 @@ const row=(state='pending',id='1'.repeat(32),rev=1)=>({id,conv,topic:'topic',bod
 const ambient=['window','document','fetch','IntersectionObserver','MutationObserver'];const descriptors=ambient.map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]);
 for(const key of ambient)Object.defineProperty(globalThis,key,{configurable:true,get(){throw Error('ambient '+key+' used');}});
 try{
+ // Closing the destination or choosing another tab retires even a request
+ // that later succeeds. The action guard belongs to one click, not a chat ID.
+ {
+  const held=deferred(),attempts=[],record={text:'my draft'};
+  const f=fixture({outbox:{
+   getDrafts:()=>[{key:conv,title:'Saved chat',text:record.text,record}],
+   resumeDraft:async(key,d,current)=>{assert.equal(key,conv);assert.equal(d,record);attempts.push(current);await held.promise;},
+   getReminderHistory:()=>[{chat:'Saved chat',deleted:true,title:'Deleted private words',when:'Monday',state:'done'}]
+  }});
+  await f.controller.openOutbox('drafts');
+  await f.click('Resume draft: Saved chat');
+  assert(attempts[0]());assert(words(f.root).includes('Opening draft in Saved chat'));
+  f.push();await tick();assert(attempts[0]());
+  await f.click('Back to Drafts');assert(!attempts[0]());
+  await f.click('Resume draft: Saved chat');assert(attempts[1]());
+  await f.click('Reminders');assert(!attempts[1]());
+  held.resolve();await tick();
+  assert(words(f.root).includes('Deleted message'));assert(!words(f.root).includes('Deleted private words'));
+  assert.equal(all(f.root).filter(n=>n.tagName==='DETAILS').flatMap(all).filter(n=>n.tagName==='BUTTON').length,0);
+  f.stop();checks++;
+ }
+ for(const [action,label,path]of [['Cancel schedule','Cancelling…','cancel'],['Send now','Preparing to send…','send_now'],['Save schedule changes','Saving changes…','edit']]){
+  const r=row(),held=deferred(),f=fixture({rows:new Map([[r.id,r]]),holdAction:held.promise,outbox:{getDrafts:()=>[{title:'Saved chat',text:'kept'}],resumeDraft:async()=>{}}});
+  await f.controller.openOutbox();await f.click('View scheduled message: Chat');
+  if(path==='edit'){await f.click('Edit schedule');f.input('Scheduled message text','changed');}
+  await f.click(action);f.button(action).click();assert(f.button(action).disabled);
+  assert(words(f.root).includes(label));assert.equal(count(f,'/api/schedule/'+path),1);assert.equal(r.state,'pending');
+  f.push();await tick();assert(words(f.root).includes(label));
+  await f.click('Drafts');assert(!f.button('Resume draft: Saved chat').disabled);
+  held.resolve();await tick();assert(words(f.root).includes('Saved chat'));assert(!words(f.root).includes(label));f.stop();checks++;
+ }
+ // A failed load does not prove that the list is empty.
+ {
+  const r=row();let calls=0;
+  const f=fixture({outbox:{},list:()=>{if(!calls++)throw Error('private');return [r];}});
+  await f.controller.openOutbox();
+  assert(!words(f.root).includes('No scheduled messages pending'));
+  await f.click('Try again');assert.equal(calls,2);
+  assert(f.button('View scheduled message: Chat'));assert(!words(f.root).includes('could not be loaded'));
+  f.stop();checks++;
+ }
+ // Switching tabs while an audience lookup is pending must not lock the
+ // reopened list or show a previous editor's approval.
+ {
+  const r=row(),held=deferred(),f=fixture({rows:new Map([[r.id,r]]),audience:()=>held.promise,outbox:{}});
+  await f.controller.openOutbox();await f.click('View scheduled message: Chat');await f.click('Edit schedule');
+  await f.click('Review audience');
+  assert(words(f.root).includes('Checking audience…'));
+  await f.click('Drafts');await f.click('Scheduled');await f.click('View scheduled message: Chat');await f.click('Edit schedule');
+  held.resolve({persons:['previous'],pids:[]});await tick();
+  assert(!words(f.root).includes('Confirm reviewed audience'));assert(!f.button('Review audience').disabled);
+  f.stop();checks++;
+ }
  // Public create API: native modal, explicit local/UTC time and verified ceiling.
  {
   const f=fixture();assert.equal(f.calls.length,0);assert.equal(f.captures,0);assert.deepEqual(f.blocks,[false]);f.push();await tick();assert.equal(f.calls.length,0);

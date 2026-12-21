@@ -12,7 +12,7 @@ const zone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
 const freezeAudience=a=>Object.freeze({...a,persons:Object.freeze([...(a.persons||[])]),pids:Object.freeze([...(a.pids||[])])});
 const defaultAudience=a=>[...(a.persons||[]).map(id=>'Verified participant ('+id.slice(0,8)+')'),...(a.pids||[]).map(id=>'Invited participant ('+id.slice(0,8)+')')].join(', ')||'No recipients';
 
-export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft,audienceText=defaultAudience,topicText=()=> 'Named topic',subscribe,isCurrent=()=>true,onBlockingChange,outboxRoot,onOutboxChange,chatText=()=> 'Chat',getDrafts=()=>[],resumeDraft,getReminders=()=>[],openOriginalSave}) {
+export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft,audienceText=defaultAudience,topicText=()=> 'Named topic',subscribe,isCurrent=()=>true,onBlockingChange,outboxRoot,onOutboxChange,chatText=()=> 'Chat',getDrafts=()=>[],resumeDraft,getReminders=()=>[],getReminderHistory=()=>[],openOriginalSave}) {
   if(typeof owner!=='string'||!owner)throw Error('Supply the creating skin draft namespace.');
   const doc=root.ownerDocument,win=doc.defaultView,handle=host.workspace.handle;
   const node=(tag,text='',props={})=>{const n=doc.createElement(tag);n.textContent=text;Object.assign(n,props);return n;};
@@ -26,7 +26,7 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
     fields.append(date,time);box.append(node('legend',label==='Send'?'When to send':'Change send time'),fields);if(pane!=='list')box.append(para('Local timezone: '+zone()));box.append(summary);return box;
   };
   let dead=false,pane=null,conv='',epoch=0,listRequest=0,busy=false,loading=false,notice='',snapshot=null,audience=null,due='',rows=[],selected=null,editBody='',editTime='',removeFiles=false,review=null,approved,found=null,forgetting=false,historyOpen=false,inOutbox=false,editing=false;
-  let lastBlocking,ledger,off,historyRows=[],historyLoaded=false,historyLoading=false,historyRequest=0,selectedReminder=null;
+  let lastBlocking,ledger,off,historyRows=[],historyLoaded=false,historyLoading=false,historyRequest=0,selectedReminder=null,opening=null,changing=null,checking=null,listFailed=false;
   const menu=node('div','',{className:'topics-actions'}),hint=para(''),dialog=node('dialog','',{className:'topics-list an-schedule-dialog'}),content=node('div');
   const heading=node('h2'),runtime=para(host.platform==='browser'
     ?'Keep this page open and online to send.'
@@ -80,7 +80,7 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
     if(repaint&&viewing()&&inOutbox&&pane!=='list'&&!busy)paint();
   }
   function close(){
-    const wasOutbox=inOutbox;inOutbox=false;
+    const wasOutbox=inOutbox;inOutbox=false;opening=null;checking=null;listFailed=false;
     epoch++;listRequest++;historyRequest++;pane=null;selected=null;selectedReminder=null;review=null;approved=undefined;rows=[];snapshot=null;audience=null;found=null;forgetting=false;loading=false;notice='';historyOpen=false;historyRows=[];historyLoaded=false;historyLoading=false;
     if(dialog.open)dialog.close();dialog.remove();content.replaceChildren();
     if(wasOutbox)onOutboxChange?.(false);
@@ -108,6 +108,7 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
   async function openOutbox(tab='list'){
     if(!active())return;
     const kind=tab==='scheduled'?'list':tab;if(!['list','drafts','reminders'].includes(kind))return;
+    opening=null;checking=null;listFailed=false;selectedReminder=null;
     if(!inOutbox)show(kind,true);
     else{epoch++;listRequest++;historyRequest++;pane=kind;selected=null;editing=false;review=null;approved=undefined;historyOpen=false;historyRows=[];historyLoaded=false;historyLoading=false;notice='';loading=false;paint();}
     if(kind==='list'){
@@ -117,16 +118,16 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
   }
   async function refresh(){
     if(!viewing()||pane!=='list')return;
-    const version=epoch,request=++listRequest,chat=conv;loading=true;if(!selected)paint();
+    const version=epoch,request=++listRequest,chat=conv;loading=true;listFailed=false;if(!selected)paint();
     try{const result=await host.api('/api/schedules?'+new URLSearchParams({...(!inOutbox?{conv:chat}:{}),all:inOutbox?'0':'1'}));if(viewing(version)&&request===listRequest){
       if(!selected)rows=result||[];
       else{
         const status=content.querySelector('[data-schedule-current]');
         const latest=(result||[]).find(row=>row.id===selected.id);
-        if(status)status.textContent=latest?(latest.state==='needs_review'?reviewReason(latest):states[latest.state]||'Unavailable'):'This schedule changed. Reopen Scheduled to see its status.';
+        if(status&&changing?.id!==selected.id)status.textContent=latest?(latest.state==='needs_review'?reviewReason(latest):states[latest.state]||'Unavailable'):'This schedule changed. Reopen Scheduled to see its status.';
       }
     }}
-    catch{if(viewing(version)&&request===listRequest)notice='Scheduled messages could not be loaded. Close and reopen to try again.';}
+    catch{if(viewing(version)&&request===listRequest)listFailed=true;}
     finally{if(viewing(version)&&request===listRequest){loading=false;if(!selected)paint();}}
   }
   async function loadHistory(){
@@ -146,7 +147,7 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
       if(viewing(version)){await openList();if(viewing())notice='Scheduled on this device. It has not been sent yet.';}
     }catch(error){
       const refused=scheduleRefused(error);ledger.settle(chat,attempt.payload.id,refused?'refused':'uncertain',refused?'Save refused. Your draft is kept. Review the chat, audience, time and attachments before a changed save.':'Save not confirmed. Retry this original same-ID save; it may already be scheduled.');
-    }finally{busy=false;if(viewing())paint();}
+    }finally{busy=false;if(viewing())paint();else update(false);}
   }
   function start(){
     if(!snapshot||!audience||busy||eligibility()||slot()&&slot().status!=='refused')return;
@@ -164,11 +165,11 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
       ledger.settle(chat,s.id,'uncertain',s.attempt?'Saved state found; confirm with same-ID save. The lookup alone cannot verify attachment contents and does not clear your draft.':'Saved state found. Compare it with your draft before explicitly finishing this review. Your draft is kept.');
       if(viewing(version))found=row;
     }catch{ledger.settle(chat,s.id,'uncertain','Saved state could not be confirmed. It may still be saved by an earlier request. This original intent is kept; no new ID was allocated.');}
-    finally{busy=false;if(viewing(version))paint();}
+    finally{busy=false;if(viewing())paint();else update(false);}
   }
-  async function action(run){
+  async function action(row,label,run){
     if(!viewing()||busy)return;
-    const version=epoch;busy=true;notice='';paint();
+    const version=epoch;changing={id:row.id,label};busy=true;notice='';paint();
     try{
       const returned=await run();
       if(viewing(version)){
@@ -176,15 +177,22 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
         selected=null;review=null;approved=undefined;await refresh();
       }
     }
-    catch{if(viewing(version)){selected=null;review=null;approved=undefined;await refresh();notice='The action was not confirmed or the revision changed. Review the refreshed list before trying again. No audience was changed automatically.';}}
-    finally{busy=false;if(viewing(version))paint();}
+    catch{if(viewing(version)){selected=null;review=null;approved=undefined;await refresh();if(viewing(version))notice='The action was not confirmed or the revision changed. Review the refreshed list before trying again. No audience was changed automatically.';}}
+    finally{
+      changing=null;busy=false;
+      if(viewing()&&pane==='list'&&!viewing(version))void refresh();
+      else if(viewing()&&pane==='list')paint();
+      else update(false);
+    }
   }
   async function reviewAudience(row){
     if(!viewing()||busy)return;
-    const version=epoch;busy=true;paint();
-    try{const a=await host.api('/api/schedule/audience?'+new URLSearchParams({conv:row.conv,topic:row.topic||''}));if(viewing(version)&&selected===row)review=freezeAudience(a);}
-    catch{if(viewing(version))notice='The current audience could not be verified. The saved audience is unchanged.';}
-    finally{busy=false;if(viewing(version))paint();}
+    const version=epoch,attempt={row};
+    checking=attempt;review=null;notice='';paint();
+    const current=()=>viewing(version)&&checking===attempt&&selected===row;
+    try{const a=await host.api('/api/schedule/audience?'+new URLSearchParams({conv:row.conv,topic:row.topic||''}));if(current())review=freezeAudience(a);}
+    catch{if(current())notice='The current audience could not be verified. The saved audience is unchanged.';}
+    finally{if(current()){checking=null;paint();}}
   }
   function paintSlot(s){
     const box=node('section');box.setAttribute('aria-label','Unconfirmed schedule save');
@@ -216,28 +224,43 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
     form.append(button(s?'Save changed schedule':'Save schedule',start,busy||loading||!audience||!!why));content.append(form);
   }
   function paintEdit(row,article){
+    const waiting=checking?.row===row;
     article.append(field('Scheduled message text','textarea',editBody,v=>{editBody=v;}),timeFields('Reschedule',editTime,v=>{editTime=v;}));
     if(row.files?.length){const label=node('label','Remove all attachments'),check=node('input','',{type:'checkbox',checked:removeFiles,disabled:busy});check.setAttribute('aria-label','Remove all attachments');check.onchange=()=>{removeFiles=check.checked;};label.append(check);article.append(label);}
-    article.append(para(approved?'New audience explicitly confirmed: '+audienceText(approved,row.conv):'Editing text or time keeps the saved audience ceiling and attachments unless explicitly removed.'),button('Review audience',()=>void reviewAudience(row),busy));
+    article.append(para(approved?'New audience explicitly confirmed: '+audienceText(approved,row.conv):'Editing text or time keeps the saved audience ceiling and attachments unless explicitly removed.'),button(waiting?'Checking audience…':'Review audience',()=>void reviewAudience(row),busy||waiting));
     if(review)article.append(para(audienceText(review,row.conv)),button('Confirm reviewed audience',()=>{approved=review;review=null;paint();},busy));
     article.append(button('Save schedule changes',()=>{
-      try{const change=scheduleEdit(row,editBody,scheduleDue(editTime),zone(),removeFiles,approved);void action(()=>host.api('/api/schedule/edit',change));}
+      try{const change=scheduleEdit(row,editBody,scheduleDue(editTime),zone(),removeFiles,approved);void action(row,'Saving changes…',()=>host.api('/api/schedule/edit',change));}
       catch{notice='Choose a future time and include a message or keep an attachment. No change was saved.';paint();}
-    },busy),button('Keep saved schedule',()=>{selected=null;review=null;approved=undefined;void refresh();},busy));
+    },busy||waiting),button('Keep saved schedule',()=>{checking=null;selected=null;review=null;approved=undefined;void refresh();},busy));
   }
-  async function resume(run){
-    if(!viewing()||busy||!run)return;
-    const version=epoch;busy=true;notice='';paint();
-    try{await run();if(viewing(version))close();}
-    catch{if(viewing(version))notice='That original destination could not be opened. The draft or reminder is kept.';}
-    finally{busy=false;if(viewing())paint();}
+  // An open belongs to this pane and this click. It never locks the writes
+  // or another tab. The adapter checks current() before applying a late view.
+  async function resume(label,run){
+    if(!viewing()||opening||!run)return;
+    const version=epoch,back=button('Back to '+(pane==='list'?'Scheduled':pane==='drafts'?'Drafts':'Reminders'),()=>{
+      if(current()){opening=null;paint();}
+    });
+    const current=()=>opening===back&&viewing(version);
+    opening=back;notice='';
+    const status=para(label,'status');
+    content.replaceChildren(status,back);back.focus?.();
+    try{
+      const result=await run(current);
+      if(!current())return;
+      if(result?.deleted)status.textContent='That message was deleted.';
+      else close();
+    }catch{
+      if(!current())return;
+      opening=null;notice='That original destination could not be opened. Try again when it is available.';paint();
+    }
   }
   function paintDrafts(){
     const drafts=getDrafts().filter(d=>d.text?.trim()||d.files?.length);
     content.append(para('Unsent on this device. Files held in this window are not a promise of attachment persistence after reload.'));
     if(!drafts.length)content.append(para('No unsent drafts on this device.'));
     for(const draft of drafts){
-      const article=node('article','',{className:'an-outbox-row'}),open=button('',()=>void resume(()=>resumeDraft?.(draft.key,draft.record)),busy||!resumeDraft);
+      const article=node('article','',{className:'an-outbox-row'}),open=button('',()=>void resume('Opening draft in '+draft.title+'…',current=>resumeDraft(draft.key,draft.record,current)),!resumeDraft);
       open.className+=' an-outbox-summary an-outbox-draft';open.setAttribute('aria-label','Resume draft: '+draft.title);
       open.append(node('strong',draft.title,{className:'an-outbox-chat'}),node('span',draft.text?.trim().slice(0,140)||'Attachment draft',{className:'an-outbox-preview'}),node('span',draft.detail||'Unsent draft',{className:'hint an-outbox-meta'}));
       if(draft.files?.length)open.append(node('span',draft.files.map(f=>typeof f==='string'?f:f.name).join(', '),{className:'an-outbox-files'}));
@@ -247,23 +270,36 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
   function paintReminders(){
     const reminders=getReminders();
     content.append(para('Personal reminders only. Nothing is sent.'));
-    if(!reminders.length)content.append(para('No pending reminders on this device.'));
+    if(!reminders.length)content.append(para('No pending reminders.'));
     for(const reminder of reminders){
-      const article=node('article','',{className:'an-outbox-row'}),open=button('',()=>{selectedReminder=reminder.id;paint();},busy);
+      const article=node('article','',{className:'an-outbox-row'}),open=button('',()=>{selectedReminder=reminder.id;notice='';paint();});
       open.className+=' an-outbox-summary';open.setAttribute('aria-label','View reminder: '+reminder.title);
       open.append(node('time',reminder.when,{className:'an-schedule-when'}),node('strong',reminder.chat||reminder.title,{className:'an-outbox-chat'}),node('span',reminder.title+(reminder.detail?' · '+reminder.detail:''),{className:'an-outbox-preview'}),node('span',reminder.overdue?'Due':'Pending',{className:'hint an-outbox-status'}));article.append(open);
       if(selectedReminder===reminder.id){
-        const detail=node('section','',{className:'an-schedule-detail'});detail.setAttribute('aria-label','Reminder details');detail.append(para(reminder.title),button('Open message',()=>void resume(reminder.open),busy));
-        for(const [label,run]of [['Change reminder',reminder.change],['Done',reminder.done],['Cancel reminder',reminder.cancel]])if(run)detail.append(button(label,()=>{if(!busy)Promise.resolve(run()).then(()=>{if(viewing())paint();},()=>{if(viewing()){notice='The reminder action was not confirmed. Refresh its current state before trying again.';paint();}});},busy));
-        detail.append(button('Close details',()=>{selectedReminder=null;paint();},busy));article.append(detail);
+        const detail=node('section','',{className:'an-schedule-detail'});detail.setAttribute('aria-label','Reminder details');detail.append(para(reminder.title),button('Open message',()=>void resume('Opening message in '+(reminder.chat||reminder.title)+'…',reminder.open),!reminder.open));
+        for(const [label,run]of [['Change reminder',reminder.change],['Done',reminder.done],['Cancel reminder',reminder.cancel]])if(run)detail.append(button(label,()=>{Promise.resolve(run()).then(()=>{if(viewing())paint();},()=>{if(viewing()){notice='The reminder action was not confirmed. Refresh its current state before trying again.';paint();}});}));
+        detail.append(button('Close details',()=>{selectedReminder=null;paint();}));article.append(detail);
       }
       content.append(article);
     }
+    const past=getReminderHistory();
+    if(!past.length)return;
+    const history=node('details','',{className:'an-schedule-history',open:historyOpen});
+    history.append(node('summary','History ('+past.length+')'));
+    history.ontoggle=()=>{if(history.isConnected)historyOpen=history.open;};
+    for(const r of past){
+      const row=r.deleted?node('div'):button('',()=>void resume('Opening message in '+r.chat+'…',r.open));
+      row.className+=' an-outbox-summary';
+      row.append(node('time',r.when,{className:'an-schedule-when'}),node('strong',r.chat,{className:'an-outbox-chat'}),
+        node('span',r.deleted?'Deleted message':r.title,{className:'an-outbox-preview'}),node('span',r.state==='done'?'Done':'Cancelled',{className:'an-outbox-status'}));
+      const article=node('article','',{className:'an-outbox-row'});article.append(row);history.append(article);
+    }
+    content.append(history);
   }
   function compactRow(row){
-    const article=node('article','',{className:'an-outbox-row'}),open=button('',()=>{selected=row;editing=false;notice='';paint();},busy);
+    const article=node('article','',{className:'an-outbox-row'}),open=button('',()=>{checking=null;selected=row;editing=false;notice='';paint();},busy);
     open.className+=' an-outbox-summary';open.setAttribute('aria-label','View scheduled message: '+chatText(row.conv));open.setAttribute('data-schedule-id',row.id);
-    open.append(node('time',new Date(row.due).toLocaleString([], {dateStyle:'medium',timeStyle:'short'}),{className:'an-schedule-when',dateTime:row.due}),node('strong',chatText(row.conv),{className:'an-outbox-chat'}),node('span',row.body?.slice(0,140)||'Attachment message',{className:'an-outbox-preview'}),node('span',states[row.state]||'Unavailable',{className:'hint an-outbox-status'}));
+    open.append(node('time',new Date(row.due).toLocaleString([], {dateStyle:'medium',timeStyle:'short'}),{className:'an-schedule-when',dateTime:row.due}),node('strong',chatText(row.conv),{className:'an-outbox-chat'}),node('span',row.body?.slice(0,140)||'Attachment message',{className:'an-outbox-preview'}),node('span',!selected&&changing?.id===row.id?changing.label:states[row.state]||'Unavailable',{className:'hint an-outbox-status'}));
     if(row.state==='needs_review'){
       const reason=reviewReason(row);
       open.setAttribute('aria-description',reason);
@@ -275,18 +311,18 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
       detail.append(para(original.body||'Attachment message'),para(original.topic?topicText(original.topic,original.conv):'Main flow'),para(audienceText(original.audience||{},original.conv)));
       for(const file of original.files||[])detail.append(para(file.name));
       if(original.timezone&&original.timezone!==zone())detail.append(para('Saved timezone: '+original.timezone));
-      const status=para(row.state==='needs_review'?reviewReason(row):states[row.state]||'Unavailable','status');
+      const status=para(changing?.id===row.id?changing.label:row.state==='needs_review'?reviewReason(row):states[row.state]||'Unavailable','status');
       status.setAttribute('data-schedule-current','');detail.append(status);
       if(mutable(original)){
         if(editing)paintEdit(original,detail);
-        else detail.append(button('Edit schedule',()=>{editing=true;editBody=original.body;editTime=localScheduleTime(new Date(original.due));removeFiles=false;review=null;approved=undefined;paint();},busy),button('Send now',()=>void action(()=>host.api('/api/schedule/send_now',{id:original.id,rev:original.rev})),busy),button('Cancel schedule',()=>void action(()=>host.api('/api/schedule/cancel',{id:original.id,rev:original.rev})),busy));
+        else detail.append(button('Edit schedule',()=>{editing=true;editBody=original.body;editTime=localScheduleTime(new Date(original.due));removeFiles=false;review=null;approved=undefined;paint();},busy),button('Send now',()=>void action(original,'Preparing to send…',()=>host.api('/api/schedule/send_now',{id:original.id,rev:original.rev})),busy),button('Cancel schedule',()=>void action(original,'Cancelling…',()=>host.api('/api/schedule/cancel',{id:original.id,rev:original.rev})),busy));
       }
-      detail.append(button('Close details',()=>{selected=null;editing=false;review=null;approved=undefined;void refresh();},busy));article.append(detail);
+      detail.append(button('Close details',()=>{checking=null;selected=null;editing=false;review=null;approved=undefined;void refresh();},busy));article.append(detail);
     }
     return article;
   }
   function paint(){
-    if(!viewing())return;
+    if(!viewing()||opening)return;
     update(false);createButton.setAttribute('aria-pressed',String(pane==='create'));listButton.setAttribute('aria-pressed',String(pane==='list'));for(const [key,b]of tabButtons)b.setAttribute('aria-pressed',String(pane===key));runtime.hidden=inOutbox&&pane!=='list';
     content.replaceChildren();if(notice)content.append(para(notice,'status'));
     if(inOutbox&&pane==='drafts'){paintDrafts();return;}
@@ -294,12 +330,13 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
     if(pane==='create')paintCreate();const s=slot();if(s)paintSlot(s);
     if(pane!=='list')return;
     if(loading)content.append(para('Loading scheduled messages…','status'));
+    if(listFailed)content.append(para(rows.length?'Could not refresh scheduled messages. Showing the last loaded list.':'Scheduled messages could not be loaded.','alert'),button('Try again',()=>void refresh()));
     content.append(para('On this device · Local timezone: '+zone()));
     if(inOutbox)for(const pending of Object.values(ledger.snapshot())){
-      const original=node('article','',{className:'an-outbox-row'});original.append(para(chatText(pending.conv)+' · '+(pending.status==='saving'?'Saving schedule':'Unconfirmed save')),button('Review original save',()=>void resume(()=>openOriginalSave?.(pending.conv)),busy||pending.status==='saving'||!openOriginalSave));content.append(original);
+      const original=node('article','',{className:'an-outbox-row'});original.append(para(chatText(pending.conv)+' · '+(pending.status==='saving'?'Saving schedule':'Unconfirmed save')),button('Review original save',()=>void resume('Opening saved schedule in '+chatText(pending.conv)+'…',current=>openOriginalSave(pending.conv,current)),busy||pending.status==='saving'||!openOriginalSave));content.append(original);
     }
     const history=inOutbox?historyRows:rows.filter(row=>row.state==='sent'||row.state==='cancelled'),current=rows.filter(row=>row.state!=='sent'&&row.state!=='cancelled');
-    if(!loading&&!current.length)content.append(para('No scheduled messages pending here on this device.'));
+    if(!loading&&!listFailed&&!current.length&&context().supported)content.append(para('No scheduled messages pending here on this device.'));
     const renderRow=row=>{
       const article=node('article','',{className:'an-schedule-row'});article.setAttribute('aria-label','Scheduled message: '+(states[row.state]||'Unavailable'));
       article.append(node('time',new Date(row.due).toLocaleString([], {dateStyle:'medium',timeStyle:'short'}),{className:'an-schedule-when',dateTime:row.due}),node('p',row.body||'Attachment message',{className:'an-schedule-preview'}),para(states[row.state]||'Unavailable'),para(row.topic?topicText(row.topic):'Main flow'));
@@ -308,10 +345,11 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
       if(row.timezone&&row.timezone!==zone())recipients.append(para('Saved timezone: '+row.timezone));
       article.append(recipients);
       if(row.state==='needs_review')article.append(para(reviewReason(row)));
+      if(changing?.id===row.id)article.append(para(changing.label,'status'));
       if(row.state==='dispatching')article.append(para('Preparing to send. Delivery is confirmed separately.'));
       if(mutable(row)){
         if(selected?.id===row.id)paintEdit(selected,article);
-        else article.append(button('Edit schedule',()=>{selected=row;editBody=row.body;editTime=localScheduleTime(new Date(row.due));removeFiles=false;review=null;approved=undefined;notice='';paint();},busy),button('Send now',()=>void action(()=>host.api('/api/schedule/send_now',{id:row.id,rev:row.rev})),busy),button('Cancel schedule',()=>void action(()=>host.api('/api/schedule/cancel',{id:row.id,rev:row.rev})),busy));
+        else article.append(button('Edit schedule',()=>{selected=row;editBody=row.body;editTime=localScheduleTime(new Date(row.due));removeFiles=false;review=null;approved=undefined;notice='';paint();},busy),button('Send now',()=>void action(row,'Preparing to send…',()=>host.api('/api/schedule/send_now',{id:row.id,rev:row.rev})),busy),button('Cancel schedule',()=>void action(row,'Cancelling…',()=>host.api('/api/schedule/cancel',{id:row.id,rev:row.rev})),busy));
       }
       return article;
     };
