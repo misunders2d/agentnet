@@ -27,9 +27,16 @@ await tap('htmlchoices.next',control('Next file',viewer()),brief(()=>loading('fi
  ()=>ready('fixture-notes.html','offline')&&!control('Next file',viewer())&&!!control('Previous file',viewer())&&reads(1)==='read');
 await tap('htmlchoices.previous-recovers',control('Previous file',viewer()),brief(()=>loading('fixture-report.html')),'title names the refused file at input while it is read again',
  ()=>ready('fixture-report.html','offline')&&!viewer().querySelector('[role=alert]')&&control('Download fixture-report.html',viewer())?.disabled===false&&reads(0)==='refused,read');
-// Capture the link before navigation. Android has a separate native export proof.
-const intents=[],capture=e=>{const a=e.composedPath().find(n=>n instanceof HTMLAnchorElement);if(!a)return;e.preventDefault();intents.push({download:a.download,href:a.href,target:a.target});};
-document.addEventListener('click',capture,true);
+// Catch the viewer's download before the desktop document listener creates
+// its own one-use anchor or saves to disk. Android exercises native export.
+const intents=[],capture=e=>{
+ const a=e.composedPath().find(n=>n instanceof HTMLAnchorElement);
+ if(!a||a.getRootNode()!==shadow)return;
+ e.preventDefault();
+ if(a.hasAttribute('download')&&!htmlAndroid)e.stopPropagation();
+ intents.push({download:a.download,href:a.href,target:a.target});
+};
+window.addEventListener('click',capture,true);
 try{
  await tap('htmlchoices.download',control('Download fixture-report.html',viewer()),()=>intents.some(i=>i.download==='fixture-report.html'),'download link for the exact file handed over at input',
   ()=>intents.length===1&&intents[0].href.startsWith('blob:')&&ready('fixture-report.html','offline'));
@@ -56,7 +63,7 @@ try{
  relay('https://fixture.invalid/next');await until(()=>offerBar()?.textContent.includes('https://fixture.invalid/next'),'second relayed link offered');
  await tap('htmlchoices.offer-open',offerBar().querySelector('a'),()=>!offerBar()&&intents.some(i=>i.href==='https://fixture.invalid/next'),'offer leaves and the exact link is handed to the browser at input',
   ()=>!offerBar()&&intents.filter(i=>i.href==='https://fixture.invalid/next'&&i.target===(htmlAndroid?'_self':'_blank')).length===1&&ready('fixture-report.html',mode));
-}finally{document.removeEventListener('click',capture,true);}
+}finally{window.removeEventListener('click',capture,true);}
 const open=viewer();
 await tap('htmlchoices.close',control('Close',open),()=>open.hasAttribute('data-ending-style')||!open.isConnected,'viewer starts closing at input',
  ()=>!open.isConnected&&!viewer()&&shadow.activeElement===viewRow('fixture-report.html')&&reports.fileCalls.filter(c=>c.id===htmlID).length===3);

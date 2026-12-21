@@ -56,8 +56,11 @@ const change=async(id,button,body,target,confirmed,{check,dismiss}={})=>{
  let refused=false;
  refuseAccess=true;
  await tap('identitychoices.'+id+'-refused',button,pending,'exact access change visible before response',()=>{
-  const w=writes();
+  // The error renders before useLoad starts refreshing access. Retry is
+  // disabled during that read. Require the fresh result, not the old button.
+  const w=writes(), refresh=reads().at(-1);
   return w.length===count+1&&exact(w.at(-1))&&w.at(-1).ok===false&&
+   refresh?.start>=w.at(-1).result&&refresh.ok===true&&
    onScreen(progress()?.querySelector('[role="alert"]'))&&progress().textContent.includes('Synthetic access change refused')&&
    control('Retry access change',progress())?.disabled===false&&JSON.stringify(access)===JSON.stringify(before);
  });
