@@ -59,9 +59,11 @@ if(host.platform==='daemon'){
  await until(()=>focusedStep('Choose your agents')&&control('Review changes')?.disabled===false,'ready exact setup review');
  const setupPi=active('input[aria-label="Set up Pi"]');
  if(setupPi?.checked){
-  setupPi.scrollIntoView({block:'center',behavior:'instant'});
+  // WebKitGTK can still be scrolling to the focused heading. Finish that
+  // frame before positioning the next input, then check its actual bounds.
   await frame();
-  assert(onScreen(setupPi),'Pi checkbox is visible before selecting the exact agent');
+  setupPi.scrollIntoView({block:'center',behavior:'instant'});
+  await until(()=>onScreen(setupPi),'Pi checkbox is visible before selecting the exact agent');
   await tap('agentmore.review-only-codex',setupPi,()=>onScreen(setupPi)&&!setupPi.checked,'only the configured exact Codex agent is selected');
  }
  await tap('agentmore.review',control('Review changes'),brief(()=>onScreen(control('Reading changes…'))),'review read visibly pending',()=>focusedStep('Check the changes')&&!!control('Apply changes'));
