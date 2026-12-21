@@ -128,8 +128,10 @@ export function Toasts() {
       {landing && !(landing.busy && landing.opening) && (
         <div role="status" data-status-popup aria-busy={landing.busy} className={notice + " w-full flex-wrap bg-surface text-ink"}>
           <span className="min-w-0 flex-1 basis-48 wrap-anywhere">{landing.error || "Opening the notified message…"}</span>
-          {!landing.busy && <Button size="sm" variant="outline" className="pointer-events-auto" onClick={() => void store.retryMessageLanding()}>Try again</Button>}
-          <Button size="sm" variant="outline" data-status-dismiss className="pointer-events-auto" onClick={() => store.dismissMessageLanding()}>Dismiss</Button>
+          <span className="ml-auto flex gap-2">
+            {!landing.busy && !landing.deleted && <Button size="sm" variant="outline" className="pointer-events-auto" onClick={() => void store.retryMessageLanding(false, true)}>Try again</Button>}
+            <Button size="sm" variant="outline" data-status-dismiss className="pointer-events-auto" onClick={() => store.dismissMessageLanding()}>Dismiss</Button>
+          </span>
         </div>
       )}
       {working && <div role="status" data-working data-status-popup className={notice + " pop-in bg-surface text-ink"}>

@@ -33,7 +33,7 @@ function render(count, { section = 'scheduled', remind = true, future = 0 } = {}
 const sectionButtons = tree => nodes(tree).find(node => node.tag === 'nav').props.children;
 const button = (tree, title) => sectionButtons(tree).find(node => words(node).startsWith(title));
 let tree = render(3);
-assert.match(words(button(tree, 'Reminders')), /3 due/, 'Reminders identifies the source of the rail badge even when Scheduled is empty');
+assert.match(words(button(tree, 'Reminders')), /3$/, 'Reminders identifies the source of the rail badge even when Scheduled is empty');
 assert.equal(nodes(tree).filter(node => node.tag === 'ScheduleDialogs').length, 1, 'the selected empty Scheduled pane remains selected');
 assert.equal(button(tree, 'Scheduled').props['aria-current'], 'page');
 assert.equal(button(tree, 'Reminders').props['aria-label'], 'Reminders, 3 reminders due');
@@ -49,7 +49,7 @@ for (const section of ['scheduled', 'drafts', 'reminders', 'unknown']) {
     assert.equal(button(tree, 'Scheduled').props['aria-label'], undefined);
     assert.equal(button(tree, 'Drafts').props['aria-label'], undefined, 'stored drafts never become unread attention');
     if (count) {
-      assert.equal(words(due[0]), `${count} due`);
+      assert.equal(words(due[0]), String(count));
       assert.equal(due[0].props['aria-hidden'], 'true', 'the accessible button name announces the count once');
     }
     assert.equal(buttons.filter(node => node.props['aria-current'] === 'page').length, 1);

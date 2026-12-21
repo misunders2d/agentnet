@@ -2,7 +2,7 @@
 // header now, but keep the prior visit and draft intact until one local
 // read proves the requested audience, message or topic. No history refresh.
 import type { Api, T } from "./api";
-import type { Open, State, View } from "./store.types";
+import type { MessageLanding, Open, State, View } from "./store.types";
 
 type Destination = NonNullable<Open>;
 type Binding = { open: Destination; row?: T.UnreadRow; topic?: string };
@@ -29,6 +29,63 @@ function checkLink(view: View, { open, topic }: Binding) {
     if (thread.topic?.id !== open.id || !thread.messages?.some(m => m.id === open.id && !m.deleted))
       throw Error("That exact conversation root is not available on this device.");
   }
+}
+
+/** The host answered with another chat than the one asked for. */
+export class MovedChat extends Error {
+  readonly to: string;
+  constructor(to: string) { super("This conversation is part of another chat now."); this.to = to; }
+}
+
+/** Read one conversation. The DMs of a person who recovered their account are
+ *  one chat under one id, and a read of any other of them answers with that
+ *  one. It is refused here, so it is never remembered, shown or written in as
+ *  the chat that was asked for. A reply's id answers with its own thread. */
+export async function readView(api: Api, o: Destination): Promise<View> {
+  if (o.kind !== "dm") return api.thread(o.id);
+  const view = await api.dm(o.id);
+  if (view.id !== o.id) throw new MovedChat(view.id);
+  return view;
+}
+
+/** A read of the shown chat was refused. What was remembered of a chat that is
+ *  part of another one now goes too: it must not be read or written in. */
+export function failedOpen(s: State, o: Destination, e: unknown, waiting: boolean): Partial<State> {
+  const movedOpen = e instanceof MovedChat ? e.to : "";
+  if (s.views[o.id] && !movedOpen) return {};
+  const views = { ...s.views };
+  delete views[o.id];
+  return { views, dm: null, thread: null, pending: null, failedOpen: waiting ? null : o, movedOpen, goneOpen: (e as { status?: number } | null)?.status === 404 };
+}
+
+/** No conversation: what closing one leaves. */
+export const nothingOpen = { open: null, pending: null, failedOpen: null, dm: null, thread: null, typing: null, readVisit: null, groupContextPending: "" };
+
+/** A chat with nothing loaded is not kept behind Outbox or a newer destination:
+ *  its late answer only fills the cache and never takes the screen back. */
+export function leaveUnloaded(s: State, leave: () => void): Partial<State> {
+  if (!s.open || s.views[s.open.id]) return {};
+  leave();
+  return nothingOpen;
+}
+
+const DELETED = "That message was deleted.";
+export const deletedMessage = new Error(DELETED);
+
+/** Follow a tap. A deletion this device already recorded is the answer: the
+ *  list stays where it is and nothing opens. */
+export function startLanding(s: State, target: MessageLanding["target"], deleted: boolean): Partial<State> {
+  const back = target.reminder && s.tab === "outbox" ? { tab: s.tab, section: s.section } : undefined;
+  return { ...(deleted ? {} : { tab: "chats" as const }), messageLanding: { target, back, opening: !!target.reminder && !deleted, busy: !deleted, error: deleted ? DELETED : "", deleted, returned: deleted } };
+}
+
+/** A reminder that did not open puts its Outbox list back, unless the chat it
+ *  belongs to is shown: that chat is useful without the message. A deletion
+ *  always goes back, so nobody lands in another conversation because of it. */
+export function failedLanding(s: State, error: string, deleted: boolean): Partial<State> {
+  const landing = s.messageLanding!, conv = landing.target.context?.conv;
+  const back = !deleted && conv && s.open?.id === conv && s.views[conv] ? undefined : landing.back;
+  return { ...back, messageLanding: { ...landing, busy: false, opening: false, error, deleted, returned: !!back } };
 }
 
 export function exactLanding(d: {

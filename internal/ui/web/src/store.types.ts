@@ -63,7 +63,9 @@ export interface MessageLanding {
   busy: boolean;
   error: string;
   legacyMiss?: boolean; // automatic retries check only the exact thread or a cached conversation
-  deleted?: boolean; // target was confirmed deleted; automatic pushes never overwrite this notice
+  deleted?: boolean; // target was confirmed deleted: a final answer, never looked up again
+  back?: Pick<State, "tab" | "section">; // the Outbox list a reminder was opened from
+  returned?: boolean; // that list is shown again: only the person's own retry leaves it
 }
 
 export type Tab = "chats" | "agents" | "oks" | "outbox" | "settings";
@@ -120,6 +122,8 @@ export interface State {
   verifying?: boolean;         // exact link or Review read in progress, no cached audience yet
   pending: Open;               // selected destination whose messages are still loading
   failedOpen?: Open;           // only this visit's rejected read can expose immediate retry
+  goneOpen?: boolean;          // that read said this device has no such conversation: asking again changes nothing
+  movedOpen?: string;          // or that its messages are part of this other chat now ("" for any other failure)
   views: Record<string, View>; // the last loaded view of recently opened conversations, by id
   dm: T.DMThread | null;
   thread: T.Thread | null;

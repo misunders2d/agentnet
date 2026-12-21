@@ -1,6 +1,7 @@
 import { maskSpoilers } from "../linkText";
 import { replyText, shownWithoutMarker, withQuoteOf } from "../reply-quote.mjs";
 import { useEffect, useRef, useState } from "react";
+import { IconChevronDown, IconClock, IconPaperclip, IconPencil, IconX } from "@tabler/icons-react";
 import type { T } from "../api";
 import { useApp } from "../context";
 import { useRetainedText } from "../retained-text";
@@ -9,16 +10,18 @@ import type { ScheduleSave } from "../schedule-saves";
 import { dueText } from "../model";
 import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
+import { Empty, SearchBox, chatName, foldLine, rowMeta, rowText, rowTitle, searchInput } from "./Outbox.parts";
 import { sendID } from "../optimistic.mjs";
 import { captureSchedule, localScheduleTime, scheduleDue, scheduleEdit, scheduleRefused, scheduleSummary, submitSchedule, type ScheduleAttempt } from "./Composer.schedule-model";
 
 export type SchedulePane = "create" | "list" | null;
 type Snapshot = {draft: Draft; body: string};
-const input = "mt-1 block min-h-11 w-full min-w-0 rounded-xl border border-outline bg-surface p-3 text-[16px] outline-none focus-visible:outline-3 focus-visible:outline-agent-ink";
+const input = "mt-1 block min-h-11 w-full min-w-0 rounded-xl font-normal border border-outline bg-surface p-3 text-[16px] outline-none focus-visible:outline-3 focus-visible:outline-agent-ink";
 const states: Record<string,string> = {pending:"Pending",dispatching:"Preparing to send",sent:"Queued to send",cancelled:"Cancelled",needs_review:"Needs review"};
 // The device's own safe words for why it stopped (MEL-908); older rows have none.
 const reviewReason = (row: T.ScheduledSend) => row.detail || "The chat, audience or attachments need review before sending.";
 const mutable = (row: T.ScheduledSend) => row.state === "pending" || row.state === "needs_review";
+const when = (due: string) => {const s=dueText(due);return s.charAt(0).toUpperCase()+s.slice(1);};
 const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
 // Keep a rejected edit beside its Save button even in a long list.
@@ -43,6 +46,9 @@ export function ScheduleDialogs({pane,onPane,conv,dm,capture,reason,page=false,r
   const [editTime,setEditTime] = useState("");
   const [editError,setEditError] = useState("");
   const [removeFiles,setRemoveFiles] = useState(false), [review,setReview] = useState<T.ScheduledAudience | "checking" | null>(null), [approved,setApproved] = useState<T.ScheduledAudience | undefined>();
+  // The list keeps its rows while a change reads it again: only a first read
+  // or a failed one is said, and a failed one never claims an empty list.
+  const [listed,setListed] = useState<"" | "active" | "all">(""), [listError,setListError] = useState(false), [again,setAgain] = useState(0);
   const [loading,setLoading] = useState(false), [busy,setBusy] = useState(false), busyRef = useRef(false);
   const [acting,setActing] = useState<Record<string,{text:string;patch:Partial<T.ScheduledSend>}>>({}), actingRef = useRef(new Set<string>());
   const epoch = useRef(0), mounted = useRef(true);
@@ -58,27 +64,26 @@ export function ScheduleDialogs({pane,onPane,conv,dm,capture,reason,page=false,r
   },[pane,conv,store,blocked,reviewOnly]);
   useEffect(() => {setHistoryOpen(false);},[pane,conv]);
   useEffect(() => {
-    if (pane !== "list") { epoch.current++;setSelected(null);setRows([]);setReview(null);setApproved(undefined);return; }
+    if (pane !== "list") { epoch.current++;setSelected(null);setRows([]);setListed("");setListError(false);setReview(null);setApproved(undefined);return; }
     if (!showing) { epoch.current++;return; }
-    let current = true;const request=++epoch.current;setLoading(true);
-    store.api.schedules(conv,historyOpen).then(list=>{if(current && request===epoch.current)setRows(list || []);},()=>{if(current)setNotice("Scheduled messages could not be loaded. Reopen Scheduled to try again.");}).finally(()=>{if(current)setLoading(false);});
+    let current = true;const request=++epoch.current;
+    store.api.schedules(conv,historyOpen).then(list=>{if(current && request===epoch.current)show(list);},()=>{if(current && request===epoch.current)setListError(true);});
     return ()=>{current=false;};
-  },[pane,conv,store,revision,historyOpen,showing]);
+  },[pane,conv,store,revision,historyOpen,showing,again]);
+  function show(list:T.ScheduledSend[] | null) { setRows(list || []);setListed(historyOpen?"all":"active");setListError(false); }
 
   const views = useStore(store,s=>s.views);
   const selectedDM = selected ? views?.[selected.conv] as T.DMThread | undefined : dm;
   const people = [overview?.person,...(overview?.people || []),...(selectedDM?.members || [])].filter((p):p is T.PersonView=>!!p && (p.state === "self" || p.state === "pinned"));
   function chatTitle(row:T.ScheduledSend) {
-    const summary = overview?.dms?.find(d=>d.id===row.conv);
-    const cached = views?.[row.conv] as T.DMThread | undefined;
-    return (summary?.kind === "group" || cached?.kind === "group" ? summary?.title || cached?.title : summary?.peer?.label || cached?.peer?.label) || summary?.title || cached?.title || "Chat "+row.conv.slice(0,8);
+    return chatName(row.conv,overview,views?.[row.conv]) || "Chat "+row.conv.slice(0,8);
   }
   function audienceText(a: T.ScheduledAudience) {
     const persons = (a.persons || []).map(id=>people.find(p=>p.person===id)?.label || "Verified participant ("+id.slice(0,8)+")");
     const pids = (a.pids || []).map(id=>{const guest=selectedDM?.guests?.find(g=>g.pid===id), agent=selectedDM?.agents?.find(g=>g.pid===id);return guest?.host.label || (agent ? (agent.host.label || "Verified host")+" · invited agent" : "Invited participant ("+id.slice(0,8)+")");});
     return [...persons,...pids].join(", ") || "No recipients";
   }
-  async function refresh() { if(page&&store.get().tab!=="outbox")return;const request=++epoch.current;const list=await store.api.schedules(conv,historyOpen);if(mounted.current&&store.isActive()&&request===epoch.current)setRows(list || []); }
+  async function refresh() { if(page&&store.get().tab!=="outbox")return;const request=++epoch.current;const list=await store.api.schedules(conv,historyOpen);if(mounted.current&&store.isActive()&&request===epoch.current)show(list); }
   async function save(attempt: ScheduleAttempt) {
     if (busyRef.current) return;
     try {store.beginScheduleSave(conv,attempt);}catch {setNotice("Resolve the original unconfirmed save before starting another schedule.");return;}
@@ -159,20 +164,23 @@ export function ScheduleDialogs({pane,onPane,conv,dm,capture,reason,page=false,r
     const act = acting[current.id];
     const row = expanded ? selected! : act ? {...current,...act.patch} : current;
     const status = states[(act ? row : current).state] || "Unavailable";
-    return <article key={row.id} className="border-b border-hairline py-3" aria-label={"Scheduled message: "+status}>
-    <div className="flex min-w-0 items-start gap-3">
+    return <article key={row.id} className="border-b border-hairline" aria-label={"Scheduled message: "+status}>
+    {/* The pencil answers for the whole line: a tap anywhere on it opens the details. */}
+    <div className="relative flex min-w-0 items-start rounded-xl py-2.5 pl-2 hover:bg-sunken">
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-semibold">{chatTitle(row)}</p>
-        <p className="mt-1 truncate text-sm">{maskSpoilers(shownWithoutMarker(row.body)).slice(0,180) || (row.files?.length ? row.files.length+" attachment"+(row.files.length===1?"":"s") : "Message")}</p>
-        <p className="mt-1 flex flex-wrap gap-x-2 text-[14px] text-text-2"><time className="whitespace-nowrap" dateTime={row.due}>{new Date(row.due).toLocaleString([], {dateStyle:"medium",timeStyle:"short"})}</time><span className="whitespace-nowrap" role={act?"status":undefined}>{act?.text || status}</span>{!!row.files?.length&&<span className="whitespace-nowrap">{row.files.length+" file"+(row.files.length===1?"":"s")}</span>}</p>
-        {row.state==="needs_review"&&!expanded&&!act&&<p className="mt-1 line-clamp-2 break-words text-sm text-text-2">{reviewReason(row)}</p>}
+        <p className={rowTitle}>{chatTitle(row)}</p>
+        {/* Why it needs review matters more than its second line. */}
+        <p className={row.state==="needs_review"?rowText.replace("line-clamp-2","line-clamp-1"):rowText}>{maskSpoilers(shownWithoutMarker(row.body)).slice(0,180) || (row.files?.length ? row.files.length+" attachment"+(row.files.length===1?"":"s") : "Message")}</p>
+        <p className={rowMeta}><time className="whitespace-nowrap tnum" dateTime={row.due}>{when(row.due)}</time>{(act||row.state!=="pending")&&<span className={"whitespace-nowrap font-semibold "+(row.state==="needs_review"&&!act?"text-approval-ink":"")} role={act?"status":undefined}>{act?.text || status}</span>}{!!row.files?.length&&<span className="inline-flex items-center gap-1 whitespace-nowrap"><IconPaperclip size={14} aria-hidden="true"/>{row.files.length+" file"+(row.files.length===1?"":"s")}</span>}</p>
+        {row.state==="needs_review"&&!expanded&&!act&&<p className="mt-0.5 line-clamp-2 break-words text-[14px] text-text-2">{reviewReason(row)}</p>}
       </div>
-      <Button size="sm" variant="ghost" disabled={busy||!!act} aria-expanded={expanded} onClick={()=>{if(expanded){retainedBody.discard();setSelected(null);}else edit(current);}}>{expanded?"Close details":mutable(row)?"Edit schedule":"View schedule"}</Button>
+      <Button size="sm" variant="ghost" className="w-11 shrink-0 !px-0 text-text-2 before:absolute before:inset-0 before:content-['']" disabled={busy||!!act} aria-expanded={expanded} aria-label={expanded?"Close details":mutable(row)?"Edit schedule":"View schedule"} title={expanded?"Close details":mutable(row)?"Edit schedule":"View schedule"} onClick={()=>{if(expanded){retainedBody.discard();setSelected(null);}else edit(current);}}>{expanded?<IconX size={20} aria-hidden="true"/>:mutable(row)?<IconPencil size={19} aria-hidden="true"/>:<IconChevronDown size={20} aria-hidden="true"/>}</Button>
     </div>
-    {expanded&&<div className="mt-3 rounded-xl bg-surface p-3 stroke">
-    <p className="font-semibold"><time dateTime={row.due}>{new Date(row.due).toLocaleString([], {dateStyle:"medium",timeStyle:"short"})}</time></p>
+    {expanded&&<div className="mb-3 mt-1 rounded-xl bg-surface p-3 stroke">
+    <p className="font-semibold">{new Date(row.due).toLocaleString([], {dateStyle:"medium",timeStyle:"short"})}</p>
     <p className="mt-1 text-sm text-text-2">{status}{row.topic && " · "+(selectedDM?.topics?.find(t=>t.id===row.topic)?.title || "Topic")}</p>
-    <p className="mt-2 whitespace-pre-wrap break-words text-sm">{maskSpoilers(shownWithoutMarker(row.body))}</p>
+    {/* An editable message is read in its own field below. */}
+    {!(mutable(row)&&mutable(current))&&<p className="mt-2 whitespace-pre-wrap break-words text-sm">{maskSpoilers(shownWithoutMarker(row.body))}</p>}
     {row.files?.map((f,i)=><p key={i} className="mt-1 break-all text-sm text-text-2">{f.name}</p>)}
     {current.state==="needs_review"&&<p className="mt-2 text-sm text-text-2">{reviewReason(current)}</p>}
     {current.state==="dispatching"&&<p className="mt-2 text-sm text-text-2">Preparing to send. Delivery is confirmed separately.</p>}
@@ -250,21 +258,24 @@ export function ScheduleDialogs({pane,onPane,conv,dm,capture,reason,page=false,r
       {found?.id===slot.id&&!slot.attempt&&<div className="mt-3 rounded-xl bg-surface p-3"><p className="whitespace-pre-wrap break-words">{maskSpoilers(shownWithoutMarker(found.body))}</p><p>{new Date(found.due).toLocaleString()} · {found.timezone} · {states[found.state] || "Unavailable"}</p>{found.files?.map((f,i)=><p key={i}>{f.name} · {f.size} bytes</p>)}<p>Compare this saved state with your draft. Attachment names and sizes do not prove identical contents.</p><Button size="sm" disabled={busy} onClick={()=>{store.forgetScheduleSave(conv,slot.id);setFound(null);onPane("list");setNotice("Saved-state review finished. Your draft is kept; compare it before saving another schedule.");}}>Keep draft and finish review</Button></div>}
       {forgetting&&<div className="mt-3"><p>It may already be scheduled. Check Scheduled messages before saving again.</p><Button size="sm" variant="danger" disabled={busy||slot.status==="saving"} onClick={()=>{store.forgetScheduleSave(conv,slot.id);setForgetting(false);setFound(null);}}>Forget unconfirmed save</Button></div>}
     </div>}
-    {pane==="list" && <div className="space-y-3 pt-3">
-      {page&&<><p className="text-sm text-text-2">{runningCopy}</p>{(activeRows.length>0||historyOpen&&historyRows.length>0||!!query)&&<label className="block text-sm font-semibold">Find scheduled messages<input type="search" className={input} value={query} onChange={e=>setQuery(e.target.value)} placeholder="Chat, message or attachment"/></label>}</>}
-      {loading && <p role="status">Loading scheduled messages…</p>}
-      <p className="text-sm text-text-2">This device · Local timezone: {localTimezone}</p>
-      {!loading&&!activeRows.length&&<p>{page?"No scheduled messages pending on this device.":"No scheduled messages pending in this chat on this device."}</p>}
-      {!!query.trim()&&!activeRows.some(matches)&&<p>No pending messages match your search.</p>}
-      <section aria-label="Active scheduled messages">
+    {pane==="list" && <div className={page?"":"pt-3"}>
+      {page&&(activeRows.length>0||historyOpen&&historyRows.length>0||!!query)&&<SearchBox><input type="search" aria-label="Find scheduled messages" className={searchInput} value={query} onChange={e=>setQuery(e.target.value)} placeholder="Chat, message or attachment"/></SearchBox>}
+      {listError ? <div role="alert" className="my-2 flex items-center gap-2 rounded-xl bg-sunken p-3 text-[14px]"><p className="min-w-0 flex-1">{listed?"This list could not be read again. It may be out of date.":"Scheduled messages could not be loaded."}</p><Button size="sm" onClick={()=>{setListError(false);setAgain(n=>n+1);}}>Try again</Button></div>
+        : !listed && <p role="status" className="py-6 text-center text-[14px] text-text-2">Loading scheduled messages…</p>}
+      {!!listed&&!activeRows.length&&<Empty icon={<IconClock size={24}/>} title={page?"No scheduled messages pending on this device.":"No scheduled messages pending in this chat on this device."}>{page&&"Choose Schedule… beside a message you are writing."}</Empty>}
+      {!!query.trim()&&!!activeRows.length&&!activeRows.some(matches)&&<p role="status" className="py-6 text-center text-[14px] text-text-2">No pending messages match your search.</p>}
+      <section aria-label="Active scheduled messages" className="mt-1">
       {activeRows.filter(matches).map(renderRow)}
       </section>
-      {<div className="space-y-3">
-        <Button size="sm" variant="ghost" aria-label={historyOpen?"Hide history":"Show history"} aria-expanded={historyOpen} onClick={()=>setHistoryOpen(open=>!open)}>{historyOpen?"Hide history":"Show history"}{historyOpen&&!loading&&" ("+historyRows.length+")"}</Button>
+      {!!listed&&<div className="mt-2">
+        <Button size="sm" variant="ghost" className={foldLine} aria-label={historyOpen?"Hide history":"Show history"} aria-expanded={historyOpen} onClick={()=>setHistoryOpen(open=>!open)}>History{historyOpen&&listed==="all"&&" ("+historyRows.length+")"}<IconChevronDown size={16} aria-hidden="true" className={"transition-transform motion-reduce:transition-none "+(historyOpen?"rotate-180":"")}/></Button>
         {historyOpen&&<section aria-label="Scheduled message history">{historyRows.filter(matches).map(renderRow)}</section>}
-        {historyOpen&&!loading&&!historyRows.length&&<p className="text-sm text-text-2">No scheduled message history on this device.</p>}
+        {historyOpen&&!listError&&(listed!=="all"?<p role="status" className="px-3 text-[14px] text-text-2">Loading history…</p>:!historyRows.length&&<p className="px-3 text-[14px] text-text-2">No scheduled message history on this device.</p>)}
       </div>}
+      <p className="mt-3 px-2 text-[14px] text-text-2">{page&&runningCopy+" "}Local timezone: {localTimezone}</p>
     </div>}
   </>;
-  return page ? <section aria-label="Scheduled messages">{content}</section> : <Sheet open={!!pane} onOpenChange={open=>{if(!open)close();}} title={pane==="create"?"Schedule message":"Scheduled messages"} description={runningCopy}>{content}</Sheet>;
+  return page ? <section aria-label="Scheduled messages">{content}</section>
+    // It closes a moment after "Scheduled messages" leaves for Outbox, and must not take the cursor back from there.
+    : <Sheet open={!!pane} finalFocus={()=>store.get().tab==="chats"} onOpenChange={open=>{if(!open)close();}} title={pane==="create"?"Schedule message":"Scheduled messages"} description={runningCopy}>{content}</Sheet>;
 }

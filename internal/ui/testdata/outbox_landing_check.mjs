@@ -1,0 +1,168 @@
+// Leaving Outbox and coming back, against the actual Comic Store: a held,
+// failed or deleted destination never strands the pane, takes the screen back
+// late, loses a draft or marks anything read.
+import assert from 'node:assert/strict';
+import { loadComicStore } from './comic_store_vm.mjs';
+
+const a = 'a'.repeat(64), b = 'b'.repeat(64), c = 'c'.repeat(64), mid = 'd'.repeat(32), other = 'e'.repeat(32), agent = 'f'.repeat(32);
+const tick = async () => { for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve)); };
+const from = { from: 'owner/agent' };
+function fixture() {
+  const values = new Map(), calls = [], gates = new Map();
+  const env = { document: { visibilityState: 'visible', hasFocus: () => true, addEventListener() {}, removeEventListener() {} },
+    window: { addEventListener() {}, removeEventListener() {} },
+    localStorage: { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: k => values.delete(k) },
+    setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); if (ms) t.unref(); return t; }, clearTimeout };
+  const message = (id, extra = {}) => ({ id, dir: 'in', kind: 'message', body: 'Body ' + id[0], unread: true, ...extra });
+  let listener, seq = 1;
+  const f = { calls, message, views: new Map([a, b, c].map((id, i) => [id, { id, kind: 'dm', messages: [message(String(i).repeat(32))], agents: [], topics: [] }])), threads: new Map() };
+  const host = { platform: 'daemon', workspace: { id: 'default', handle: '1'.repeat(32) }, listen: fn => { listener = fn; return () => {}; },
+    async api(path, body) {
+      calls.push({ path, body });
+      const id = new URL(path, 'https://fixture.test').searchParams.get('id');
+      const held = gates.get(id); if (held?.length) await held.shift();
+      if (path.startsWith('/api/overview')) return { seq, version: 'test', me: { address: 'me/laptop' }, dms: [a, b, c].map(id => ({ id })), threads: [], people: [] };
+      if (path.startsWith('/api/dm?')) { if (!f.views.has(id)) throw Error('Scope unavailable'); return structuredClone(f.views.get(id)); }
+      if (path.startsWith('/api/thread?')) { if (!f.threads.has(id)) throw Error('No such thread'); return structuredClone(f.threads.get(id)); }
+      if (path.startsWith('/api/agents')) return { agents: [] };
+      if (path.startsWith('/api/typing')) return { entries: [] };
+      return {};
+    } };
+  // hold queues one request for id; the returned function answers it.
+  f.hold = (id, error) => { let done; const p = new Promise((resolve, reject) => { done = () => error ? reject(Error(error)) : resolve(); }); p.catch(() => {}); (gates.get(id) || gates.set(id, []).get(id)).push(p); return done; };
+  f.store = new (loadComicStore({ ...env, brand: { storage: 'agentnet.messenger' } }))(host);
+  f.change = async () => { listener({ type: 'change', seq: ++seq }); await tick(); };
+  f.reconnect = async () => { await f.store.recover([0]); await tick(); };
+  f.reads = () => calls.filter(c => c.path === '/api/act' && c.body?.do === 'read' || /\/read/.test(c.path) && c.body).length;
+  return f;
+}
+async function check(name, run) { const f = fixture(); await f.store.start(); try { await run(f, f.store); console.log('PASS ' + name); } finally { f.store.stop(); } }
+const outbox = (s, section) => { const v = s.get(); assert.equal(v.tab, 'outbox'); assert.equal(v.section, section); };
+const text = 'Newest unsent words';
+
+await check('a held draft retires behind Outbox; its late answer only fills the cache', async (f, s) => {
+  s.setDraft(a, { text }); s.showTab('outbox', 'drafts');
+  const release = f.hold(a), opening = s.open({ kind: 'dm', id: a }); await tick();
+  assert.equal(s.get().tab, 'chats'); assert.equal(s.get().open.id, a); assert.equal(s.draft(a).text, text);
+  s.showTab('outbox', 'drafts');
+  assert.equal(s.get().open, null, 'no stalled skeleton stays behind Outbox'); assert.equal(s.get().pending, null);
+  s.setDraft(a, { text: text + '!' }); release(); await opening; await tick();
+  outbox(s, 'drafts'); assert.equal(s.get().open, null, 'the late answer does not reopen the chat');
+  assert.equal(f.reads(), 0, 'an unopened chat is not marked read');
+  assert.equal(s.draft(a).text, text + '!', 'newer words survive the late answer');
+  assert(s.get().views[a], 'the answer is kept for an instant reopen');
+});
+await check('a held draft asked for again reads afresh, not the stuck request', async (f, s) => {
+  s.showTab('outbox', 'drafts'); const release = f.hold(a), first = s.open({ kind: 'dm', id: a }); await tick();
+  s.showTab('outbox', 'drafts'); await s.open({ kind: 'dm', id: a });
+  assert.equal(s.get().dm?.id, a); release(); await first; await tick(); assert.equal(s.get().dm?.id, a);
+});
+await check('a second draft wins over the first held one', async (f, s) => {
+  s.showTab('outbox', 'drafts'); const release = f.hold(a), first = s.open({ kind: 'dm', id: a }); await tick();
+  await s.open({ kind: 'dm', id: b }); release(); await first; await tick();
+  assert.equal(s.get().open.id, b); assert.equal(s.get().dm.id, b);
+});
+await check('a failed chat is not kept behind Outbox; a loaded one is', async (f, s) => {
+  f.views.delete(a); await s.open({ kind: 'dm', id: a }); assert.equal(s.get().failedOpen.id, a);
+  s.showTab('outbox'); assert.equal(s.get().open, null); assert.equal(s.get().failedOpen, null);
+  await s.open({ kind: 'dm', id: b }); s.showTab('outbox', 'reminders'); assert.equal(s.get().open.id, b);
+});
+await check('a deleted reminder returns to its list and is final', async (f, s) => {
+  f.views.get(b).messages.push(f.message(mid, { deleted: true, body: '' }));
+  await s.open({ kind: 'dm', id: c }); const before = f.reads();
+  s.showTab('outbox', 'reminders'); const release = f.hold(b), opening = s.openMessage(mid, { conv: b }, from); await tick();
+  assert.equal(s.get().tab, 'chats'); assert.equal(s.get().open.id, b, 'the destination shows at once');
+  release(); await opening;
+  outbox(s, 'reminders'); assert.equal(s.get().open.id, c, 'the chat read before stays as it was');
+  const landing = s.get().messageLanding;
+  assert.equal(landing.error, 'That message was deleted.'); assert.equal(landing.deleted, true); assert.equal(landing.busy, false);
+  const calls = f.calls.filter(c => c.path.includes(b)).length;
+  await f.change(); await f.reconnect(); await s.retryMessageLanding(false, true);
+  outbox(s, 'reminders'); assert.equal(f.calls.filter(c => c.path.includes(b)).length, calls, 'a deletion is never looked up again');
+  assert.equal(f.reads(), before, 'nothing in the deleted message’s chat is marked read');
+});
+await check('a deletion already recorded here opens nothing', async (f, s) => {
+  f.views.get(b).messages.push(f.message(mid, { deleted: true, body: '' })); await s.prefetch({ kind: 'dm', id: b });
+  s.showTab('outbox', 'reminders'); const before = f.calls.length, tabs = [], stop = s.subscribe(() => tabs.push(s.get().tab));
+  await s.openMessage(mid, { conv: b }, from); stop();
+  assert(tabs.every(t => t === 'outbox'), 'the list never leaves'); assert.equal(f.calls.length, before);
+  assert.equal(s.get().messageLanding.error, 'That message was deleted.');
+});
+await check('a deleted agent message returns too', async (f, s) => {
+  f.threads.set(agent, { id: agent, peer: 'owner/agent', topic: { id: agent }, messages: [f.message(agent, { deleted: true })] });
+  s.showTab('outbox', 'reminders'); await s.openMessage(agent, undefined, from);
+  outbox(s, 'reminders'); assert.equal(s.get().messageLanding.deleted, true); assert.equal(s.get().open, null);
+});
+await check('a held chat never stays behind a deleted reminder', async (f, s) => {
+  f.views.get(b).messages.push(f.message(mid, { deleted: true })); const release = f.hold(a), first = s.open({ kind: 'dm', id: a }); await tick();
+  s.showTab('outbox', 'reminders'); await s.openMessage(mid, { conv: b }, from);
+  outbox(s, 'reminders'); assert.equal(s.get().open, null); release(); await first; await tick();
+  assert.equal(s.get().open, null); assert.equal(s.get().messageLanding.deleted, true);
+});
+await check('a reminder without words opens its message: no title is not a deletion', async (f, s) => {
+  f.views.get(b).messages.push(f.message(mid, { body: '', attachments: [{ name: 'plan.pdf' }] }));
+  s.showTab('outbox', 'reminders'); await s.openMessage(mid, { conv: b }, from);
+  assert.equal(s.get().tab, 'chats'); assert.equal(s.get().open.focus, mid); assert.equal(s.get().messageLanding, null);
+});
+await check('a reminder that fails to load returns, and only an asked retry leaves', async (f, s) => {
+  f.hold(b, 'Failed to fetch')(); f.views.get(b).messages.push(f.message(mid));
+  s.showTab('outbox', 'reminders'); await s.openMessage(mid, { conv: b }, from);
+  outbox(s, 'reminders'); assert.equal(s.get().messageLanding.error, 'Failed to fetch'); assert(!s.get().messageLanding.deleted);
+  await f.change(); await f.reconnect(); outbox(s, 'reminders');
+  await s.retryMessageLanding(false, true); assert.equal(s.get().open.focus, mid); assert.equal(s.get().messageLanding, null);
+});
+await check('a message its chat does not hold still shows that chat', async (f, s) => {
+  s.showTab('outbox', 'reminders'); await s.openMessage(mid, { conv: b }, from);
+  assert.equal(s.get().tab, 'chats'); assert.equal(s.get().open.id, b); assert.match(s.get().messageLanding.error, /not available in this chat/);
+  f.views.get(b).messages.push(f.message(mid)); await f.change(); assert.equal(s.get().open.focus, mid, 'it opens once it arrives');
+});
+await check('leaving a held reminder cancels it; rapid taps keep the last', async (f, s) => {
+  f.views.get(a).messages.push(f.message(other)); f.views.get(b).messages.push(f.message(mid));
+  s.showTab('outbox', 'reminders'); const release = f.hold(b), first = s.openMessage(mid, { conv: b }, from), again = s.openMessage(mid, { conv: b }, from); await tick();
+  const second = s.openMessage(other, { conv: a }, from); release(); await Promise.all([first, again, second]);
+  assert.equal(s.get().open.focus, other);
+  s.showTab('outbox', 'reminders'); s.set({ views: {} }); const late = f.hold(b), gone = s.openMessage(mid, { conv: b }, from); await tick();
+  s.showTab('outbox', 'scheduled'); late(); await gone; await tick(); outbox(s, 'scheduled'); assert.equal(s.get().messageLanding, null);
+});
+
+// A recovered person's DMs are one chat: a read of an older one answers with
+// the id they are all kept under now. That is not the chat that was asked for.
+const moves = (f, from, to) => { const real = f.views.get(from); f.views.set(from, f.views.get(to)); return () => f.views.set(from, real); };
+await check('a chat that is part of another now is never shown, kept or read as itself', async (f, s) => {
+  moves(f, a, b); const files = [{ key: 'k', name: 'order.pdf', size: 3, type: '', file: {} }], before = f.reads();
+  s.setDraft(a, { text, files }); s.showTab('outbox', 'drafts');
+  await s.open({ kind: 'dm', id: a }); const o = s.get().open;
+  assert.equal(o.id, a, 'nobody is taken to the other chat'); assert.equal(s.get().dm, null); assert.equal(s.get().views[a], undefined);
+  assert.equal(s.get().pending, null, 'not opening for ever'); assert.equal(s.get().failedOpen, o); assert.equal(s.get().movedOpen, b); assert.equal(s.get().toasts.length, 0);
+  await s.retryOpen(o); assert.equal(s.get().movedOpen, b); await f.change(); assert.equal(s.get().toasts.length, 0); assert.equal(s.get().views[a], undefined);
+  s.showTab('outbox', 'drafts'); assert.equal(s.get().open, null, 'nothing unloaded stays behind Outbox');
+  assert.equal(await s.prefetch({ kind: 'dm', id: a }), null); assert.equal(s.get().views[a], undefined, 'a prefetch does not remember it either');
+  await s.open({ kind: 'dm', id: a }); assert.equal(s.get().movedOpen, b, 'an open after the prefetch says the same');
+  assert.equal(s.draft(a).text, text); assert.equal(s.draft(a).files[0].name, 'order.pdf'); assert.equal(s.draft(b).text, '', 'the draft is not retargeted');
+  assert.equal(f.reads(), before, 'nothing in either chat is marked read');
+  await s.open({ kind: 'dm', id: s.get().movedOpen }); assert.equal(s.get().dm.id, b); assert.equal(s.draft(b).text, ''); assert.equal(s.draft(a).text, text);
+});
+await check('a chat that becomes part of another while it is open closes its composer', async (f, s) => {
+  await s.open({ kind: 'dm', id: a }); s.setDraft(a, { text }); assert.equal(s.get().dm.id, a);
+  const back = moves(f, a, b); await f.reconnect(); assert.equal(s.get().dm, null); assert.equal(s.get().views[a], undefined); assert.equal(s.get().movedOpen, b); assert.equal(s.draft(a).text, text);
+  back(); await f.reconnect(); assert.equal(s.get().dm?.id, a, 'its own answer opens it again'); assert.equal(s.draft(a).text, text);
+});
+await check('a late answer about another chat changes nothing', async (f, s) => {
+  const back = moves(f, a, b), late = f.hold(a), first = s.open({ kind: 'dm', id: a }); await tick();
+  // The held call answers with what the host says when released: keep that the other chat.
+  const real = f.views.get(a); await s.open({ kind: 'dm', id: c }); late(); await first; await tick(); assert(real);
+  assert.equal(s.get().open.id, c); assert.equal(s.get().dm.id, c); assert.equal(s.get().views[a], undefined); assert.equal(s.get().toasts.length, 0);
+  // Retried and answered properly before the first answer comes.
+  const slow = f.hold(a), second = s.open({ kind: 'dm', id: a }); await tick(); const o = s.get().open;
+  back(); await s.retryOpen(o); assert.equal(s.get().dm.id, a);
+  f.views.set(a, f.views.get(b)); slow(); await second; await tick();
+  assert.equal(s.get().dm.id, a, 'the newer answer stays'); assert.equal(s.get().views[a].id, a);
+});
+await check('a reply sent to a device still opens its own thread', async (f, s) => {
+  f.threads.set(agent, { id: agent, peer: 'owner/agent', topic: { id: other }, messages: [f.message(agent)] });
+  await s.open({ kind: 'thread', id: agent }); assert.equal(s.get().thread.id, agent);
+  // The browser host names the thread by its first message.
+  f.threads.set(mid, { id: other, peer: 'owner/agent', topic: { id: other }, messages: [f.message(other), f.message(mid)] });
+  s.showTab('outbox', 'reminders'); await s.openMessage(mid, undefined, from); assert.equal(s.get().thread.id, other); assert.equal(s.get().messageLanding, null);
+  await s.open({ kind: 'thread', id: mid }); assert.equal(s.get().thread.id, other); assert.equal(s.get().failedOpen, null);
+});

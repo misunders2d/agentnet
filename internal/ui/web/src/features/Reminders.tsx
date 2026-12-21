@@ -3,15 +3,15 @@
 // for their attention; the original message stays unchanged. Done, Cancel and
 // a reply end it. The host's remind capability controls availability.
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { IconAlarm, IconAlarmSnooze, IconCalendar, IconCheck } from "@tabler/icons-react";
+import { IconAlarm, IconAlarmSnooze, IconCalendar, IconCheck, IconChevronDown, IconDots } from "@tabler/icons-react";
 import type { T } from "../api";
 import { useAgentNames, useApp } from "../context";
-import { REMIND, agentName, dueText, firstLine, isMine, localInput, nameOf, personOf, reminderTimes, timeZone } from "../model";
+import { REMIND, agentName, deletedIn, dueText, firstLine, isMine, localInput, nameOf, personOf, reminderTimes, timeZone } from "../model";
 import { useStore, type Store } from "../store";
 import { useRetainedText } from "../retained-text";
-import { AgentAvatar, PersonAvatar } from "../ui/Avatar";
 import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
+import { Empty, SearchBox, foldLine, rowIcon, rowMeta, rowText, searchInput } from "./Outbox.parts";
 
 /** What a reminder is about: a received message, as the sheet names it. */
 export interface Remindable { id: string; text: string }
@@ -157,6 +157,29 @@ export function ReminderLine({ r, m, right }: { r: T.ReminderView; m: Remindable
 
 // ---- the dedicated Outbox view -----------------------------------------------------------
 
+/** useDeleted: which reminded messages are known here to be deleted: the host
+ *  says so, a loaded chat recorded it, or opening one just proved it. A
+ *  reminder without words proves nothing: it may be of a file, or not here. */
+function useDeleted() {
+  const store = useApp();
+  const views = useStore(store, s => s.views);
+  const found = useStore(store, s => s.messageLanding?.deleted ? s.messageLanding.target.id : "");
+  return (r: Pick<T.ReminderView, "message" | "conv"> & { deleted?: boolean }) =>
+    !!r.deleted || r.message === found || !!deletedIn(views[r.conv || r.message])?.has(r.message);
+}
+
+/** useReturn puts the cursor back on the reminder that did not open. */
+function useReturn<E extends HTMLElement>(message: string) {
+  const at = useRef<E>(null);
+  const back = useStore(useApp(), s => !!s.messageLanding?.returned && s.messageLanding.target.id === message);
+  useEffect(() => { if (back) at.current?.focus(); }, [back]);
+  return at;
+}
+
+const DELETED = "Deleted message";
+/** Words for a reminder whose message has none to show: whose it is. */
+const wordsOf = (r: Pick<T.ReminderView, "title">, from: string) => firstLine(r.title, REMIND.titleMax) || (from === "You" ? "Your message" : "Message from " + from);
+
 /** Reminders lists the pending reminders, the ones due first, each opening
  *  its message. Shown only where reminders are kept (a computer). */
 export function Reminders() {
@@ -164,32 +187,33 @@ export function Reminders() {
   const o = useStore(store, (s) => s.overview);
   const changes = useStore(store, s => s.reminderChanges);
   const names = useAgentNames();
+  const deleted = useDeleted();
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<T.ReminderView | null>(null);
   const rs = o?.remind ? o.reminders || [] : [];
   useEffect(() => {
     if (selected && !rs.some(r => r.message === selected.message)) setSelected(null);
   }, [rs, selected]);
-  if (!o?.remind) return <p className="py-5 text-text-2">Personal reminders are unavailable on this host.</p>;
+  if (!o?.remind) return <Empty icon={<IconAlarm size={24} />} title="Personal reminders are unavailable on this host." />;
   const sorted = [...rs].sort((a, b) => Number(b.overdue) - Number(a.overdue) || a.due.localeCompare(b.due));
   const due = rs.filter((r) => r.overdue).length;
-  const shown = sorted.filter(r => !query.trim() || (r.title+" "+reminderFrom(r,o,names)).toLowerCase().includes(query.trim().toLowerCase()));
+  const textOf = (r: T.ReminderView) => deleted(r) ? DELETED : wordsOf(r, reminderFrom(r, o, names));
+  const shown = sorted.filter(r => !query.trim() || (textOf(r)+" "+reminderFrom(r,o,names)).toLowerCase().includes(query.trim().toLowerCase()));
   return (
     <section aria-labelledby="outbox-reminders">
       {/* The Outbox tab above already says Reminders and its due count: the heading is for screen readers. */}
       <h2 id="outbox-reminders" className="sr-only">Reminders{due > 0 ? ", " + due + " due" : ""}</h2>
-      <p className="mb-3 text-sm text-text-2">Only you are reminded. Nothing is sent. Open a reminder to see its original message.</p>
       {Object.keys(changes).map(message => <ReminderChangeStatus key={message} message={message} />)}
-      {!!rs.length&&<label className="block text-sm font-semibold">Find reminders<input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Message or sender" className="my-2 block min-h-11 w-full rounded-xl border border-outline bg-surface px-3 text-[16px] outline-none focus-visible:outline-3 focus-visible:outline-agent-ink"/></label>}
-      {!rs.length&&<p className="py-5">No reminders pending on this device.</p>}
-      {!!rs.length&&!shown.length&&<p className="py-5">No reminders match your search.</p>}
-      <ul className="divide-y divide-hairline">
-        {shown.map((r) => <ReminderRow key={r.message} r={r} o={o} names={names} onChange={()=>setSelected(r)} />)}
+      {!!rs.length&&<SearchBox><input type="search" aria-label="Find reminders" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Message or sender" className={searchInput}/></SearchBox>}
+      {!rs.length&&<Empty icon={<IconAlarm size={24} />} title="No reminders pending on this device.">Choose Remind me later on a message. Only you are reminded.</Empty>}
+      {!!rs.length&&!shown.length&&<p role="status" className="py-6 text-center text-[14px] text-text-2">No reminders match your search.</p>}
+      <ul className="mt-2 divide-y divide-hairline">
+        {shown.map((r) => <ReminderRow key={r.message} r={r} from={reminderFrom(r, o, names)} text={textOf(r)} deleted={deleted(r)} onChange={()=>setSelected(r)} />)}
       </ul>
-      <ReminderHistory o={o} names={names} />
-      {selected&&rs.some(r=>r.message===selected.message)&&<Sheet open onOpenChange={open=>{if(!open)setSelected(null);}} title="Reminder" description={firstLine(selected.title,REMIND.titleMax)}>
-        <ReminderLine r={rs.find(r=>r.message===selected.message) || selected} m={{id:selected.message,text:selected.title}} />
-        <Button className="mt-4" onClick={()=>{void openReminder(store,selected);setSelected(null);}}>Open original message</Button>
+      <ReminderHistory o={o} names={names} deleted={deleted} />
+      {selected&&rs.some(r=>r.message===selected.message)&&<Sheet open onOpenChange={open=>{if(!open)setSelected(null);}} title="Reminder" description={textOf(selected)}>
+        <ReminderLine r={rs.find(r=>r.message===selected.message) || selected} m={{id:selected.message,text:deleted(selected)?"":selected.title}} />
+        {!deleted(selected)&&<Button className="mt-4" onClick={()=>{void openReminder(store,selected);setSelected(null);}}>Open original message</Button>}
       </Sheet>}
     </section>
   );
@@ -200,61 +224,66 @@ type PastReminder = T.ReminderHistoryView & { updated?: string };
 
 /** ReminderHistory: past reminders, done or cancelled, folded away below the
  *  pending ones; each still opens its message. Absent when the host keeps none. */
-function ReminderHistory({ o, names }: { o: T.Overview; names: Record<string, string> }) {
-  const store = useApp();
+function ReminderHistory({ o, names, deleted }: { o: T.Overview; names: Record<string, string>; deleted: (r: PastReminder) => boolean }) {
+  const landing = useStore(useApp(), s => s.messageLanding);
   const endedOf = (r: PastReminder) => r.ended || r.updated || "";
   const past = ((o.reminder_history || []) as PastReminder[])
     .filter(r => r.state === "done" || r.state === "cancelled")
     .sort((a, b) => (endedOf(b) || b.due).localeCompare(endedOf(a) || a.due));
+  // Coming back from one that did not open: its list is still unfolded.
+  const unfolded = useRef(!!landing?.returned && past.some(r => r.message === landing.target.id)).current;
   if (!past.length) return null;
   return (
-    <details data-reminder-history className="mt-4 border-t border-hairline pt-2">
-      <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-bold">History ({past.length})</summary>
+    <details data-reminder-history open={unfolded} className="group mt-2">
+      <summary className={foldLine + " list-none [&::-webkit-details-marker]:hidden"}>History ({past.length})<IconChevronDown size={16} aria-hidden="true" className="transition-transform group-open:rotate-180 motion-reduce:transition-none" /></summary>
       <ul className="divide-y divide-hairline">
         {past.map(r => {
           const ended = endedOf(r);
-          return <li key={r.message + "\n" + (ended || r.due) + "\n" + r.state} className="py-1">
-            <button type="button" onClick={() => void openReminder(store, r)}
-              className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-xl px-2 py-2 text-left text-text-2 hover:bg-sunken">
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-semibold text-ink">{firstLine(r.title, REMIND.titleMax) || "A message"}</span>
-                <span className="flex min-w-0 gap-1 text-[14px]">
-                  <span className="shrink-0">{r.state === "done" ? "Done" : "Cancelled"}{ended ? " " + dueText(ended) : ""}</span>
-                  <span className="min-w-0 truncate">· From {reminderFrom(r, o, names)}</span>
-                </span>
-              </span>
-            </button>
-          </li>;
+          return <PastRow key={r.message + "\n" + (ended || r.due) + "\n" + r.state} r={r} from={reminderFrom(r, o, names)} deleted={deleted(r)}
+            when={(r.state === "done" ? "Done" : "Cancelled") + (ended ? " " + dueText(ended) : "")} />;
         })}
       </ul>
     </details>
   );
 }
 
-function ReminderRow({ r, o, names, onChange }: { r: T.ReminderView; o: T.Overview | null; names: Record<string, string>; onChange:()=>void }) {
+function PastRow({ r, from, deleted, when }: { r: PastReminder; from: string; deleted: boolean; when: string }) {
   const store = useApp();
-  const busy = useStore(store, s => !!s.reminderChanges[r.message] && s.reminderChanges[r.message].status !== "failed");
-  const from = reminderFrom(r, o, names);
-  const p = personOf(r.from, o);
-  const face = r.conv ? <PersonAvatar name={from} seed={p?.person || r.from} size={36} /> : <AgentAvatar seed={r.from} size={36} mood={r.overdue ? "waiting" : "neutral"} />;
+  const row = useReturn<HTMLLIElement>(r.message);
+  const lines = <>
+    <span className={rowText + (deleted ? " italic" : " text-ink")}>{deleted ? DELETED : wordsOf(r, from)}</span>
+    <span className={rowMeta}><span>{when}</span>{(deleted || r.title) && <span className="min-w-0 truncate">From {from}</span>}</span>
+  </>;
+  const box = "block min-h-11 w-full min-w-0 rounded-xl px-2 py-2 text-left text-text-2 ";
   return (
-    <li className="flex items-center gap-1 py-2">
-      <button type="button" onClick={() => void openReminder(store, r)}
-        className={"flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-2 text-left press " + (r.overdue ? "bg-act/15 text-ink" : "hover:bg-sunken")}>
-        {face}
-        <span className="min-w-0 flex-1">
-          <span className="block truncate font-bold">{firstLine(r.title, REMIND.titleMax) || "A message"}</span>
-          {/* When first: it is what the list is for; who sent it may be cut short. */}
-          <span className={"flex min-w-0 gap-1 text-[14px] " + (r.overdue ? "font-semibold" : "text-text-2")}>
-            <span className="shrink-0 tnum">{r.overdue ? "Due " + dueText(r.due) : cap(dueText(r.due))}</span>
-            <span className="min-w-0 truncate">· From {from}</span>
-          </span>
-        </span>
-      </button>
-      <Button size="sm" variant="ghost" onClick={onChange}>Details</Button>
-      <button type="button" disabled={busy} aria-label={"Reminder done: " + (firstLine(r.title, 40) || "a message")} title="Done"
+    <li ref={row} tabIndex={-1} className="outline-none focus-visible:outline-3 focus-visible:outline-agent-ink">
+      {deleted ? <div className={box}>{lines}</div>
+        : <button type="button" onClick={() => void openReminder(store, r)} className={box + "hover:bg-sunken"}>{lines}</button>}
+    </li>
+  );
+}
+
+function ReminderRow({ r, from, text, deleted, onChange }: { r: T.ReminderView; from: string; text: string; deleted: boolean; onChange:()=>void }) {
+  const store = useApp();
+  const row = useReturn<HTMLLIElement>(r.message);
+  const busy = useStore(store, s => !!s.reminderChanges[r.message] && s.reminderChanges[r.message].status !== "failed");
+  const lines = <>
+    <span className={rowText + (deleted ? " italic text-text-2" : " font-semibold")}>{text}</span>
+    {/* When first: it is what the list is for. */}
+    <span className={rowMeta}>
+      <span className={"tnum " + (r.overdue ? "font-bold text-approval-ink" : "")}>{r.overdue ? "Due " + dueText(r.due) : cap(dueText(r.due))}</span>
+      {(deleted || r.title) && <span className="min-w-0 truncate">From {from}</span>}
+    </span>
+  </>;
+  const box = "block min-h-14 min-w-0 flex-1 rounded-xl px-2 py-2 text-left ";
+  return (
+    <li ref={row} tabIndex={-1} className="flex items-center py-0.5 outline-none focus-visible:outline-3 focus-visible:outline-agent-ink">
+      {deleted ? <div className={box}>{lines}</div>
+        : <button type="button" onClick={() => void openReminder(store, r)} className={box + "hover:bg-sunken"}>{lines}</button>}
+      <button type="button" aria-label="Details" title="Change or cancel" onClick={onChange} className={rowIcon}><IconDots size={20} /></button>
+      <button type="button" disabled={busy} aria-label={"Reminder done: " + (firstLine(text, 40) || "a message")} title="Done"
         onClick={() => void store.changeReminder({ action: "done", message: r.message }, "Reminder change saved")}
-        className="grid size-11 shrink-0 place-items-center rounded-full text-text-2 hover:bg-sunken hover:text-ink"><IconCheck size={20} /></button>
+        className={rowIcon}><IconCheck size={20} /></button>
     </li>
   );
 }
@@ -265,11 +294,15 @@ export function ReminderChangeStatus({ message }: { message: string }) {
   const p = useStore(store, s => s.reminderChanges[message]);
   if (!p) return null;
   return <div data-reminder-change={message} role={p.status === "failed" ? "alert" : "status"} className="my-2 flex flex-wrap items-center gap-2 text-sm text-text-2">
-    {p.intent.title && <span className="max-w-full truncate font-semibold">{firstLine(p.intent.title, REMIND.titleMax)}</span>}
+    {p.intent.title && <ChangeTitle message={message} conv={p.reminder?.conv} title={p.intent.title} />}
     <span>{p.status === "failed" ? "Reminder change failed: " + p.error : p.status === "confirming" ? (p.error ? "Reminder change saved." : "Reminder change saved; checking current state…") : p.intent.action === "set" ? "Saving reminder…" : "Removing reminder…"}</span>
     {p.status === "failed" && <><Button size="sm" onClick={() => void store.changeReminder(p.intent, "Reminder change saved")}>Retry reminder</Button><Button size="sm" variant="ghost" onClick={() => store.discardReminderError(message)}>Dismiss error</Button></>}
     {p.status === "confirming" && p.error && <><span>{p.error}</span><Button size="sm" onClick={() => void store.confirmReminder(message)}>Check reminder</Button></>}
   </div>;
+}
+
+function ChangeTitle({ message, conv, title }: { message: string; conv?: string; title: string }) {
+  return <span className="max-w-full truncate font-semibold">{useDeleted()({ message, conv }) ? DELETED : firstLine(title, REMIND.titleMax)}</span>;
 }
 
 /** latestReceived: the newest message in a conversation that can take a
