@@ -1058,9 +1058,17 @@ const sortChatTurns=g=>{const d=chatDepths(g);return g.sort((a,b)=>chatSent(a)==
 // Received turns take their signed send second. Local turns keep their
 // acceptance second when their queued send finishes (MEL-941). Within a
 // second, keep arrival order except where a reply needs its parent first.
+const displaySecond = m => m.copies?.length && m.at ? Math.floor(m.at / 1000) : chatSent(m);
+// chatActivity places a chat in the list by its newest shown turn's own time,
+// not a late arrival (MEL-952). A send dated later than its arrival counts
+// from the arrival, so no sender's clock can hold a chat at the top.
+const chatActivity = messages => messages.reduce((newest, m) => {
+  const sent = displaySecond(m) * 1000;
+  return Math.max(newest, m.at && Math.floor(m.at / 1000) * 1000 <= sent ? m.at : sent);
+}, 0);
 const sortChatDisplay = messages => {
   const second = new Map();
-  for (const m of messages) second.set(m, m.copies?.length && m.at ? Math.floor(m.at / 1000) : chatSent(m));
+  for (const m of messages) second.set(m, displaySecond(m));
   messages.sort((a, b) => second.get(a) - second.get(b) ||
     (a.at || 0) - (b.at || 0) ||
     String(a.lid || a.id || "").localeCompare(String(b.lid || b.id || "")));
@@ -12665,13 +12673,12 @@ export class Engine {
       dms.push({ id: view, ...(deleted.get(key) ? { frozen: deletedAccountFrozen } : {}), peer: this.personView(peer), ...(member ? {} : { members: originals.map(p => this.personView(p)) }), role: member ? "member" : participations.some(p => p.role === "human" && p.host?.address === this.address && p.host.fingerprint === this.fp) ? "human_guest" : "visitor", created: iso(c.created * 1000), mine: c.creator === this.address, count: msgs.length,
         title: msgs[0] ? line(msgs[0]) : "", last: msgs.length ? wire.topicOrganization(msgs.at(-1).topic_event)?await this.topicOrganizationNotice(c.id,msgs.at(-1).topic):line(msgs.at(-1)) : "",
         ...(msgs.length ? {last_id:previewMessageID(msgs,msgs.at(-1))} : {}),
-        last_at: iso(msgs.length ? msgs[msgs.length - 1].at : c.created * 1000),
+        last_at: iso(msgs.length ? chatActivity(msgs) : c.created * 1000),
         unread: unreadShown.length, held: heldCount,
         waiting: msgs.filter((m) => !!m.to && (m.delivery || m.state) === "waiting").length,
         guests: participations.filter((p) => p.state === "active").length, decide: 0, // who is present to help; decisions counted below
         ...(last ? { last_event: last } : {}) });
     }
-    dms.sort((a, b) => b.last_at.localeCompare(a.last_at));
     let myAgents=null; // the person's "My agents" room, also while deleted here (client.MyAgentsRoomIn): by its signed root, never its current title or members; the oldest by signed creation time, then ID (MEL-848)
     for(const g of (read.groups).filter(v=>v?.root&&v?.context&&Array.isArray(v.records))) {
       const packet=wire.parseGroupContext(g.context), conv=packet.state.conv, msgs=(await this.convMessages(conv,inbox,outbox,read));
@@ -12694,9 +12701,10 @@ export class Engine {
       const latestView = view.messages.at(-1);
       const latestText = !latestView ? "" : latestView.deleted ? "Message deleted" : latestView.edited ? (!latestView.text && (latestView.attachments || []).length ? "📎 " + latestView.attachments.map((a) => wire.safeName(a.name)).join(", ") : bodyPreview(latestView.text || "")) : latestView.event ? firstLine(latestView.event) : !latestView.body && (latestView.attachments || []).length ? "📎 " + latestView.attachments.map((a) => wire.safeName(a.name)).join(", ") : bodyPreview(latestView.body);
       const previewText=wire.topicOrganization(visible.at(-1)?.topic_event)?await this.topicOrganizationNotice(conv,visible.at(-1).topic):latestText;
-      dms.push({id:conv,kind:"group",title:packet.state.title,peer:{label:packet.state.title,address:"",state:""},members:view.members,role:view.role,frozen:view.frozen,created:iso(packet.root.created*1000),mine:packet.root.creator.address===this.address,count:visible.length,last:previewText,...(latestView?{last_id:previewMessageID(view.messages,latestView)}:{}),last_at:iso(visible.length?visible.at(-1).at:packet.root.created*1000),unread:view.messages.filter(m=>m.unread&&!m.deleted).length,held:0,waiting:visible.filter(m=>!!m.to&&["waiting","queued"].includes(m.delivery||m.state)).length,
+      dms.push({id:conv,kind:"group",title:packet.state.title,peer:{label:packet.state.title,address:"",state:""},members:view.members,role:view.role,frozen:view.frozen,created:iso(packet.root.created*1000),mine:packet.root.creator.address===this.address,count:visible.length,last:previewText,...(latestView?{last_id:previewMessageID(view.messages,latestView)}:{}),last_at:iso(visible.length?chatActivity(visible):packet.root.created*1000),unread:view.messages.filter(m=>m.unread&&!m.deleted).length,held:0,waiting:visible.filter(m=>!!m.to&&["waiting","queued"].includes(m.delivery||m.state)).length,
         guests:parts.filter(p=>p.state==="active").length,decide:0,...(last?{last_event:last}:{})});
     }
+    dms.sort((a, b) => b.last_at.localeCompare(a.last_at)); // direct and group chats together (live.go)
     for (const x of needsYou) if (x.continuation) x.continuation = await this.handledOf(x.continuation);
     // decide: a conversation's requests this person decides here (live.go
     // countDecisions); a browser runs no agent, so its items carry none.

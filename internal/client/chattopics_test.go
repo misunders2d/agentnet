@@ -699,3 +699,23 @@ func TestChatDepthsKeepAliasesCyclesAndInput(t *testing.T) {
 		t.Fatal("no reply in the page requires alias resolution")
 	}
 }
+
+// MEL-952: the list places a chat by its newest turn's own time. A late
+// arrival does not move it up, and a clock ahead of ours counts from arrival.
+func TestChatActivityFollowsSignedSend(t *testing.T) {
+	for name, c := range map[string]struct {
+		shown []ConvMessage
+		want  int64
+	}{
+		"late arrival":       {[]ConvMessage{{Dir: "in", Sent: 60, At: 240}}, 60},
+		"clock ahead":        {[]ConvMessage{{Dir: "in", Sent: 9000, At: 300}}, 300},
+		"after clock ahead":  {[]ConvMessage{{Dir: "out", Sent: 420, At: 420}, {Dir: "in", Sent: 9000, At: 300}}, 420},
+		"local queued send":  {[]ConvMessage{{Dir: "out", Sent: 500, At: 100}}, 100},
+		"own linked device":  {[]ConvMessage{{Dir: "out", Via: "self/phone", Sent: 80, At: 200}}, 80},
+		"nothing shown here": {nil, 0},
+	} {
+		if got := ChatActivity(c.shown); got != c.want {
+			t.Errorf("%s: activity %d, want %d", name, got, c.want)
+		}
+	}
+}
