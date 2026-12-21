@@ -31,6 +31,8 @@ host.api = async (path, body) => {
 // --- actions ---
 const domMessage = id => root.querySelector('[data-mid="' + id + '"]');
 const reminderList = () => active('section[aria-labelledby="outbox-reminders"]');
+const openingOriginal = r => !reminderList() && (onScreen(active('section[aria-busy="true"][aria-label="Opening '+peer.label+'"]')) || onScreen(domMessage(r.message)));
+const showingOriginal = r => !reminderList() && onScreen(domMessage(r.message)) && !!active('form[data-conv="' + r.conv + '"]');
 const outbox = async suffix => {
   if (innerWidth < 1024 && control('Back to chats')) await tap(
     'reminderchoices.back-' + suffix, control('Back to chats'),
@@ -54,8 +56,8 @@ const history = () => active('[data-reminder-history]');
 await tap('reminderchoices.history-expand', history()?.querySelector('summary'),
   () => history()?.open && onScreen(titleButton(past)), 'exact finished reminder becomes visible');
 await tap('reminderchoices.history-original', titleButton(past),
-  () => !reminderList() && onScreen(domMessage(past.message)), 'opens exact finished reminder original',
-  () => onScreen(domMessage(past.message)) && !!root.querySelector('form[data-conv="' + past.conv + '"]'));
+  () => openingOriginal(past), 'selects the finished reminder’s chat, then shows its exact original',
+  () => showingOriginal(past));
 await retire();
 await outbox('after-history');
 const otherRow = () => titleButton(other)?.closest('li');
@@ -71,8 +73,8 @@ await tap('reminderchoices.dismiss', control('Dismiss error', status(other)),
   () => !status(other) && onScreen(titleButton(other)), 'dismiss clears only the refusal',
   () => !status(other) && retained(other) && retained(target) && writes().length === 1);
 await tap('reminderchoices.pending-original', titleButton(target),
-  () => !reminderList() && onScreen(domMessage(target.message)), 'opens exact pending reminder original',
-  () => onScreen(domMessage(target.message)) && !!root.querySelector('form[data-conv="' + target.conv + '"]'));
+  () => openingOriginal(target), 'selects the pending reminder’s chat, then shows its exact original',
+  () => showingOriginal(target));
 await retire();
 await tap('reminderchoices.inline-done', control('Done', domMessage(target.message)),
   brief(() => statusShows(target, 'Removing reminder…') && exact(1, target, undefined)),

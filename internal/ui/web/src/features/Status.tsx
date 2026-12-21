@@ -125,7 +125,7 @@ export function Toasts() {
           <IconButton label="Dismiss status" data-status-dismiss className="pointer-events-auto shrink-0" onClick={() => store.dismissToast(t.id)}><IconX size={18} aria-hidden="true" /></IconButton>
         </div>
       ))}
-      {landing && (
+      {landing && !(landing.busy && landing.opening) && (
         <div role="status" data-status-popup aria-busy={landing.busy} className={notice + " w-full flex-wrap bg-surface text-ink"}>
           <span className="min-w-0 flex-1 basis-48 wrap-anywhere">{landing.error || "Opening the notified message…"}</span>
           {!landing.busy && <Button size="sm" variant="outline" className="pointer-events-auto" onClick={() => void store.retryMessageLanding()}>Try again</Button>}

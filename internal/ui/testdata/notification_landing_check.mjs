@@ -36,6 +36,34 @@ function fixture(workspace = 'default') {
   return f;
 }
 
+// A reminder selects its destination while the read is held. This is
+// presentation only: Back must cancel it without admitting the late read.
+{
+  const f=fixture();await f.store.start();
+  const gate=deferred();f.dmGates.set(conv,gate);
+  const opening=f.store.openMessage(mid,{conv},{from:'owner/agent'});await tick();
+  const s=f.store.get();
+  assert.equal(s.pending?.id,conv,'reminder immediately selects its exact conversation');
+  assert.equal(s.verifying,true);assert.equal(s.dm,null);assert(!s.views[conv]);
+  f.store.close();gate.resolve();await opening;
+  assert.equal(f.store.get().open,null);assert.equal(f.store.get().messageLanding,null);f.store.stop();
+}
+// Browser device replies resolve to their thread root. Keep the pane key
+// from the tap, even if the agent becomes known only after the read.
+{
+  const f=fixture();await f.store.start();
+  const gate=deferred();f.threads.set(mid,gate.promise);
+  const first=f.store.openMessage(mid,undefined,{from:'owner/agent'});await tick();
+  const repeat=f.store.openMessage(mid,undefined,{from:'owner/agent'});
+  assert.equal(f.store.get().pending?.id,mid);assert.equal(f.store.get().verifying,true);
+  gate.resolve({id:next,topic:{id:next},peer:'owner/agent',messages:[{id:mid,dir:'in'}]});
+  await Promise.all([first,repeat]);
+  assert.equal(f.store.get().open?.id,next);assert.equal(f.store.get().open?.focus,mid);
+  assert.equal(f.store.get().open?.peer,'owner/agent','the original sender keeps the same pane');
+  assert.equal(f.calls.filter(c=>c.path.startsWith('/api/thread?')).length,1);
+  assert(!f.calls.some(c=>c.path.startsWith('/api/dm?')));f.store.stop();
+}
+
 // The message is already stored. Only the first overview is delayed.
 {
   const f = fixture(); f.overviewGate = deferred();

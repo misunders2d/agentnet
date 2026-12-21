@@ -120,8 +120,8 @@ function OpenView({ open }: { open: NonNullable<Open> }) {
         void store.openUnread({kind:"dm",id:personMain});
       }}/> : <TopicBar thread={ctx.thread||undefined} dm={ctx.dm||undefined} />}
       <TopicContinuation dm={t ?? undefined} thread={th ?? undefined} topic={topic || ""} fresh={!!newTopic} open={continueTopic} onClose={() => setContinueTopic(false)} />
-      {/* Another topic swaps only the messages: header, topic bar and composer stay. */}
-      <Swap id={open.id} className="flex min-h-0 flex-1 flex-col" side="flex min-h-0 flex-1 flex-col" enter="an-topic-in" leave="an-topic-out" ms={MOTION.topic} label="timeline">
+      {/* Two reminders can point to different messages in the same device topic. */}
+      <Swap id={th?.topic?.id || open.id} className="flex min-h-0 flex-1 flex-col" side="flex min-h-0 flex-1 flex-col" enter="an-topic-in" leave="an-topic-out" ms={MOTION.topic} label="timeline">
       <Timeline key={open.id + ":" + (newTopic ? "new" : topic || "main")} ctx={msgCtx} messages={messages} focus={open.focus} focusSeq={open.focusSeq} unread={open.unread} readVisit={readVisit} selected={selected} onSelect={toggle} onMove={canMove ? moveMessage : undefined} start={<TopicStart ctx={ctx} messages={messages} />} end={<TopicEnd ctx={ctx} />}
         footer={left && (
           // The room panel's words; the timeline keeps its last lines clear of it.

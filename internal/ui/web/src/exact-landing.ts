@@ -1,4 +1,4 @@
-// Review and conversation links bind an exact destination. Show its chat
+// Review, reminders and conversation links bind an exact destination. Show its chat
 // header now, but keep the prior visit and draft intact until one local
 // read proves the requested audience, message or topic. No history refresh.
 import type { Api, T } from "./api";
@@ -42,13 +42,20 @@ export function exactLanding(d: {
   let shown: { source: State; value: State } | undefined;
   const clear = () => { pending = shown = undefined; };
   return {
+    // A device reply may be absent from the topic list. Its original sender
+    // identifies the incoming pane until the actual thread verifies the peer.
+    reminder(id: string, conv?: string, knownPeer?: string, from?: string, self?: string): Destination {
+      if (conv) return { kind: "dm", id: conv };
+      return { kind: "thread", id, peer: knownPeer || (from === self ? undefined : from) };
+    },
     get active() { return !!pending; },
     get review() { return !!pending?.row; },
     cancel(publish = true) { if (pending) { clear(); if (publish) d.publish(); } },
     present(s: State): State {
-      if (!pending) return s;
+      const landing = s.messageLanding;
+      const open = pending?.open ?? (landing?.opening && landing.busy ? landing.target.reminder : undefined);
+      if (!open) { shown = undefined; return s; }
       if (shown?.source === s) return shown.value;
-      const open = pending.open;
       const value: State = { ...s, verifying: true, open, pending: open, tab: "chats", dm: null, thread: null, typing: null };
       shown = { source: s, value };
       return value;

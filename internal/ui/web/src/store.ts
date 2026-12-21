@@ -1860,18 +1860,19 @@ export class Store {
 
   // Keep the exact destination until local views can prove it. Cached targets
   // open immediately; other enriched taps read just their bound DM.
-  async openMessage(id: string, context?: OpenContext) {
+  async openMessage(id: string, context?: OpenContext, source?: Pick<T.ReminderView, "from">) {
     if (!/^[0-9a-f]{32}$/.test(id) || context?.conv !== undefined && !/^[0-9a-f]{64}$/.test(context.conv) ||
       context?.dir !== undefined && context.dir !== "in" && context.dir !== "out") {
       this.dismissMessageLanding();
       this.toast("This notification destination is invalid.", "error"); return;
     }
     const previous = this.state.messageLanding;
-    if (previous?.busy && previous.target.id === id && previous.target.context?.conv === context?.conv && previous.target.context?.dir === context?.dir) {
+    if (previous?.busy && !!previous.target.reminder === !!source && previous.target.id === id && previous.target.context?.conv === context?.conv && previous.target.context?.dir === context?.dir) {
       await (this.messageRefresh?.promise || this.retryMessageLanding()); return;
     }
     this.dismissMessageLanding();
-    this.set({ tab: "chats", pending: null, messageLanding: { target: { id, context: context && { ...context } }, busy: true, error: "" } });
+    const reminder = source && this.landing.reminder(id, context?.conv, this.threadPeer(id), source.from, this.state.overview?.me.address);
+    this.set({ tab: "chats", pending: null, messageLanding: { target: { id, context: context && { ...context }, reminder }, opening: !!reminder, busy: true, error: "" } });
     await this.retryMessageLanding();
   }
 
@@ -1894,7 +1895,7 @@ export class Store {
         const pendingAutomatic = !run.manual;
         if (pendingAutomatic && this.state.messageLanding?.deleted) return;
         run.manual = false;
-        this.set({ messageLanding: { ...this.state.messageLanding!, busy: true, error: "" } });
+        this.set({ messageLanding: { ...this.state.messageLanding!, opening: !pendingAutomatic && !!run.target.reminder, busy: true, error: "" } });
         try { await this.resolveMessageLanding(run.target, current, pendingAutomatic); }
         catch (e) {
           if (current()) this.set({ messageLanding: { ...this.state.messageLanding!, busy: false, error: errorText(e) } });
@@ -1930,7 +1931,7 @@ export class Store {
       if (view.id === context.conv && deletedIn(view)) { if (current()) this.set({ messageLanding: { ...this.state.messageLanding!, deleted: true } }); throw new Error("That message was deleted."); }
       if (view.id !== context.conv || (view as T.DMThread).frozen || !contains(view)) { showContext(view); throw new Error("The notified message is not available in this chat. Try again after reconnecting."); }
     } else if (!view) {
-      try { const v = await this.api.thread(id); if (v.id === id && contains(v)) { view = v; kind = "thread"; } else if (v.id === id && deletedIn(v)) deletedTarget = true; }
+      try { const v = await this.api.thread(id); if ((v.id === id || target.reminder && v.topic?.id === v.id) && contains(v)) { view = v; kind = "thread"; } else if (v.id === id && deletedIn(v)) deletedTarget = true; }
       catch { /* A conversation message or legacy tap: search chats below. */ }
       if (!current()) return;
     }
@@ -1956,7 +1957,7 @@ export class Store {
     }
     if (!current()) return;
     const o: NonNullable<Open> = kind === "dm" ? { kind, id: view.id, focus: id, focusSeq: ++this.focusSeq }
-      : { kind, id: view.id, focus: id, focusSeq: ++this.focusSeq, peer: (view as T.Thread).peer };
+      : { kind, id: view.id, focus: id, focusSeq: ++this.focusSeq, peer: target.reminder?.kind === "thread" && !target.reminder.peer ? undefined : (view as T.Thread).peer };
     this.beginReadVisit(view);
     this.set({ ...this.viewPatch(o, view, this.state.open?.id === o.id), open: o, pending: null, tab: "chats", messageLanding: null });
     this.markOpenRead();

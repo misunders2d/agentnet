@@ -358,6 +358,9 @@ try {
      assert(body.person===peer.person&&typeof body.blocked==='boolean','block for the exact chosen person');
      await pause(35);overview.blocked=body.blocked?[body.person]:[];emit();return {...body,note:'Fixture block updated'};
     }
+    // AlertPresented acknowledges visible rows. It does not change a preference
+    // or publish an overview refresh in the middle of a notification retry.
+    if(p==='/api/notify/seen')return {};
     if(p.startsWith('/api/notify/')){await pause(25);if(notificationFailure)throw Error('Synthetic notification preference unavailable');if(p.endsWith('/enable'))overview.notify.enabled=true;if(p.endsWith('/disable'))overview.notify.enabled=false;if(p.endsWith('/preview'))overview.notify.preview=body.preview;emit();return{note:'Fixture notification preference saved'};}
     if(p==='/api/workspace')return clone(workspaceInfo);
     if(p==='/api/workspace/name'){await pause(25);workspaceInfo.name=body.name;overview.workspace={name:workspaceInfo.name,server:workspaceInfo.server};emit();return clone(workspaceInfo);}

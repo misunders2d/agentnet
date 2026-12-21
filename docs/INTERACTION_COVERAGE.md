@@ -1,5 +1,25 @@
 # Next-release interaction coverage and responsiveness
 
+## Opening a reminder, December 21, 2026
+
+The original message now selects its conversation at input, using the
+same header and exact destination check as Review. Device replies no
+longer need a second thread read. The returned thread must contain the
+selected message. A browser may identify it by its canonical topic.
+Switching between two reminders in that topic keeps one timeline.
+Back cancels the pending visit. Automatic retries leave the current
+screen alone. This reuses Telegram Web A `f67a408` for local feedback
+and TDLib `03220f6b` for resolving a specific message in its history.
+
+In Chromium, 32 real presses from pending reminders and history selected
+the chat in 3–12.1 ms, at 320, 360, 390 and 1440 px with normal and
+10× history, with and without delayed writes. The exact message and
+composer appeared within 1,534 ms including a 1,400 ms simulated read.
+`TestComicNotificationLanding` checks Back, repeated taps and browser
+thread IDs. `TestComicParityRendered` exercises both reminders in one
+agent chat. The notification fixture now mirrors the host's local
+dismissal of a notice, without inventing a second sync event.
+
 ## Gallery, edit conflicts and Android settings, December 21, 2026
 
 The gallery used to offer Install or Update again after the host stored

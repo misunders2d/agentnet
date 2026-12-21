@@ -27,15 +27,8 @@ export function reminderFrom(r: Pick<T.ReminderView, "from" | "conv">, o: T.Over
 
 /** openReminder opens the message a reminder is about: in its chat, or in
  *  its agent's conversation (the thread that holds it, with its agent). */
-export async function openReminder(store: Store, r: Pick<T.ReminderView, "message" | "conv">) {
-  if (r.conv) { await store.openMessage(r.message, { conv: r.conv }); return; }
-  try {
-    const t = await store.api.thread(r.message);
-    store.showTab("chats");
-    await store.open({ kind: "thread", id: t.id, focus: r.message, peer: t.peer });
-  } catch {
-    await store.openMessage(r.message); // says so when it is not on this device
-  }
+export function openReminder(store: Store, r: Pick<T.ReminderView, "message" | "conv" | "from">) {
+  return store.openMessage(r.message, r.conv ? { conv: r.conv } : undefined, r);
 }
 
 // ---- set or move -----------------------------------------------------------------------
