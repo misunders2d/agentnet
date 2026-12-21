@@ -62,7 +62,8 @@ if system == 'Linux' and (source.parent.parent/'lib/x86_64-linux-gnu/webkit2gtk-
         # mixing these libraries with the runner's system plugin/scanner ABI.
         scanner = fixture_cwd/'lib/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner'
         assert scanner.is_file(), 'Bundled GStreamer scanner is missing'
-        artifact_environment += ['GST_REGISTRY_REUSE_PLUGIN_SCANNER=no',
+        artifact_environment += ['APPDIR='+str(fixture_cwd.parent),
+            'GST_REGISTRY_REUSE_PLUGIN_SCANNER=no',
             'GST_PLUGIN_SYSTEM_PATH_1_0='+str(plugins), 'GST_PLUGIN_PATH_1_0='+str(plugins),
             'GST_PLUGIN_SCANNER_1_0='+str(scanner)]
 for name in ('home', 'config', 'data', 'cache', 'agentnet-home', 'appdata', 'localappdata'):
@@ -139,6 +140,12 @@ try:
                           'nativeOS': system, 'machine': platform.machine(), 'profiled': bool(profile_dir), 'diagnostic': bool(profile_dir or paint_diagnostic), **report}))
         if not report.get('ok'):
             raise RuntimeError('Native responsiveness fixture failed')
+        if system == 'Linux' and query.get('suite') == 'filechoices':
+            # Play can show Loading immediately and then freeze the WebView
+            # during plugin discovery. Check frames through the first decode.
+            play = next(a for a in report['actions'] if a['id'] == 'filechoices.audio-retry-play')
+            if not play['frameMaxMs'] < 1100:
+                raise RuntimeError(f"First audio decode blocked the UI for {play['frameMaxMs']} ms")
 finally:
     body_error = sys.exc_info()[1]
     try:

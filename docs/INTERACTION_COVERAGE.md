@@ -1,5 +1,31 @@
 # Next-release interaction coverage and responsiveness
 
+## First Play in the Linux AppImage, December 21, 2026
+
+The native `filechoices` test showed Loading within 5 ms on two 10×
+runs, then missed the five-second decode check. The extracted build
+from `9213d824` reproduced it locally with normal and 10× history.
+Playing the same WAV in a separate audio element first moved the wait
+to that element. The first media load stalled the WebView.
+
+The [linuxdeploy launcher](https://github.com/linuxdeploy/linuxdeploy-plugin-gstreamer/blob/master/linuxdeploy-plugin-gstreamer.sh)
+turns off [GStreamer scanner reuse](https://github.com/GStreamer/gstreamer/blob/1.20/subprojects/gstreamer/gst/gstregistry.c).
+Two fresh registries per setting with the packaged GStreamer 1.20.3
+needed 243 scanner launches each with the override and one each with
+the default. The sorted plugin names, blacklist flags, feature names
+and ranks matched exactly across all four runs (244 plugins, 1,687
+features, none blacklisted). Initialization took 1,753–2,092 ms and
+523–575 ms respectively in the standalone probe.
+
+Only a scanner at the AppImage's own path gets the default back,
+before WebKit starts. The app keeps the bundled plugins and the same
+media controls. The extracted-shell fixture supplies the launcher
+environment and now checks the frame gap through the first decode.
+With the new Rust setup run before the same extracted shell, three
+fresh profiles showed Play feedback in 3–6 ms and decoded the full
+one-second WAV. The longest frame gap was 816 ms. This measures
+decoding and UI response with silent test audio, not speaker output.
+
 ## Command replacement in short windows, December 21, 2026
 
 In a 1024 × 642 macOS app window, the Replace command button ended at

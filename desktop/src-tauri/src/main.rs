@@ -72,7 +72,10 @@ struct Shell {
 
 fn main() {
     #[cfg(target_os = "linux")]
-    let installation = install_appimage();
+    let installation = {
+        linux::configure_media();
+        install_appimage()
+    };
     let autostart = std::env::args().any(|a| a == AUTOSTART_ARG);
     tauri::Builder::default()
         // First: a second start hands its link to this one and shows the window.

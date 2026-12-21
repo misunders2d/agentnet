@@ -11,6 +11,19 @@ use std::path::{Path, PathBuf};
 
 const ICON: &[u8] = include_bytes!("../icons/128x128.png");
 
+/// linuxdeploy disables scanner reuse. That launches a helper for every
+/// plugin on the first Play. Restore GStreamer's default for this bundle
+/// only, before WebKit starts. Keep its scanner and plugin paths intact.
+pub fn configure_media() {
+    let Some(root) = std::env::var_os("APPDIR") else { return };
+    let scanner = Path::new(&root).join("usr/lib/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner");
+    if scanner.is_absolute()
+        && std::env::var_os("GST_PLUGIN_SCANNER_1_0").as_deref() == Some(scanner.as_os_str())
+    {
+        std::env::remove_var("GST_REGISTRY_REUSE_PLUGIN_SCANNER");
+    }
+}
+
 /// The launcher entry for the AppImage at appimage, with the icon at icon.
 pub fn desktop_entry(appimage: &str, icon: &Path) -> String {
     format!(
