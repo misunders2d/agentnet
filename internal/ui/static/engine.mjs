@@ -8103,6 +8103,7 @@ export class Engine {
         if(!historyPacket)throw Object.assign(new Hold("invalid","Retired own transport needs original historical proof."),{historicalEpoch:true});
         retiredEnd=true;
       }
+      if(!p&&e.conv===conv&&e.pid===h.pid&&![e,...events.map(x=>x.e)].some(x=>["invite","scope"].includes(x.type)))throw new Hold("proof_pending","Historical PID original invitation is missing."); // its host is not known here yet (MEL-952)
       if(h.kind!=="message"||e.conv!==conv||e.pid!==h.pid||p?.person!==author.person||!p?.hashes.includes(author.roster))throw new Hold("invalid","Historical group event original author admission differs.");
       if(author.group_admission&&author.group_admission!==members.epochs.get(author.fingerprint))throw Object.assign(new Hold("invalid","Historical event original epoch changed."),{historicalEpoch:true});
       const pin=await this.groupRead(checks,"pins",author.address);if(!pin||pin.pending||pin.fingerprint!==author.fingerprint)throw new Hold("invalid","Historical event exact source key changed.");
@@ -13346,14 +13347,22 @@ export class Engine {
     if(x)await this.checkParticipationTopic(x.topic,n,checks);
     const h = n.human;
     if (!n.pid || n.pid === (h.author_pid || "")) return this.humanAuthorization(h, evidence, from, fromFP, to, toFP, false, false, historical);
-    if (!x || x.role === "human" || !x.invite || !x.host) throw new Hold("invalid", "Addressed human turn names no assistant participation.");
+    // A relay that replays newest first brings a turn before the invitation and
+    // consent it names (MEL-952): evidence still missing here waits, as
+    // externalRole and client.admitHumanTurn hold it. A wrong host or agent and
+    // an ended participation are refused for good.
+    if (x && x.role !== "human" && !x.invite) throw new Hold("proof_pending", "Addressed human turn waits for its assistant invitation.");
+    if (!x || x.role === "human" || !x.host) throw new Hold("invalid", "Addressed human turn names no assistant participation.");
+    const waits = x.state === "invited" && !x.held && !x.conflict;
     const retained = historical && x.state === "dismissed" && !x.held && !x.conflict && !!x.decision;
     const live = x.state === "active" && !x.held || retained, exact = (a, f) => x.host.address === a && x.host.fingerprint === f;
     if (n.target) {
-      if (n.target.address !== x.host.address || n.target.fingerprint !== x.host.fingerprint || (n.target.agent_id || "") !== (x.agent_id || "") || !live) throw new Hold("invalid", "Request does not name the exact active assistant.");
+      if (n.target.address !== x.host.address || n.target.fingerprint !== x.host.fingerprint || (n.target.agent_id || "") !== (x.agent_id || "") || !live && !waits) throw new Hold("invalid", "Request does not name the exact active assistant.");
+      if (!live) throw new Hold("proof_pending", "Addressed human turn waits for its assistant's consent.");
       return this.humanAuthorization(h, evidence, from, fromFP, to, toFP, false, exact(to, toFP), historical);
     }
-    if (h.author_pid || !exact(from, fromFP) || (n.agent_id || "") !== (x.agent_id || "") || !live) throw new Hold("invalid", "Assistant output is not from its exact active host.");
+    if (h.author_pid || !exact(from, fromFP) || (n.agent_id || "") !== (x.agent_id || "") || !live && !waits) throw new Hold("invalid", "Assistant output is not from its exact active host.");
+    if (!live) throw new Hold("proof_pending", "Addressed human turn waits for its assistant's consent.");
     return this.humanAuthorization(h, evidence, from, fromFP, to, toFP, true, false, historical);
   }
   async assistantOf(c, n, checks) {
@@ -13745,7 +13754,15 @@ export class Engine {
     if (n.sub === "event") {
       const ev = wire.parseEvent(n.body);
       if(members.group && member && (ev.author.address!==address || ev.author.fingerprint!==fp) && ev.type==="dismiss" && info.state==="dismissed" && !info.held && info.dismissalEvent===wire.eventJSON(ev))return;
-      if (ev.author.address !== address || ev.author.fingerprint !== fp) throw new Hold("invalid", "event is not its sending device's own");
+      // An end whose predecessor (the consent it follows) has not come yet waits
+      // for it: refused for good, it would leave an ended helper active here
+      // when a relay replays newest first (MEL-952).
+      const early = ev.type === "dismiss" && ![info.invite, info.decision, info.dismissal].includes(ev.prev);
+      const later = () => new Hold("proof_pending", "Participation end waits for the event it follows.");
+      if (ev.author.address !== address || ev.author.fingerprint !== fp) {
+        if (early && members.group && member) throw later();
+        throw new Hold("invalid", "event is not its sending device's own");
+      }
       const author = members.get(ev.author.person);
       const memberAuthor = member && author?.hashes.includes(ev.author.roster) && author.devices.some((d) => d.address === address && d.fingerprint === fp) && (!members.group || members.epochs.get(fp)===ev.author.group_admission);
       const derived=ev.parent===info.parent && !!this.guestAuthor(ev,members) && members.guestParents.get(ev.parent)?.state==="active";
@@ -13758,7 +13775,8 @@ export class Engine {
       } else if (["accept", "decline"].includes(ev.type)) {
         const p = members.hosts.get(ev.author.person) || members.get(ev.author.person);
         if (!host || ev.author.person !== info.host.person || !p?.hashes.includes(ev.author.roster) || ev.prev !== info.invite || members.group && (member ? members.epochs.get(fp)!==ev.author.group_admission : !!ev.author.group_admission)) throw new Hold("invalid", "decision is not from the exact invited host for its invite");
-      } else if ((!memberAuthor && !((info.role === "human" || info.member && info.external) && host && info.dismissalEvent === wire.eventJSON(ev))) || ![info.invite, info.decision, info.dismissal].includes(ev.prev)) throw new Hold("invalid", "only a current member or exact accepted human host ends participation");
+      } else if (early && (memberAuthor || host)) throw later();
+      else if ((!memberAuthor && !((info.role === "human" || info.member && info.external) && host && info.dismissalEvent === wire.eventJSON(ev))) || ![info.invite, info.decision, info.dismissal].includes(ev.prev)) throw new Hold("invalid", "only a current member or exact accepted human host ends participation");
       return;
     }
     if (n.sub === "excerpt") {
