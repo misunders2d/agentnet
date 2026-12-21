@@ -2,7 +2,9 @@
 // skinbar.mjs, reached through host.controls; nothing is selected, installed, copied to the OS or approved.
 const slLink={id:'5'.repeat(32),name:'Fixture settings phone',address:'fixture/settings-phone',fingerprint:'8'.repeat(64),state:'pending',requested_at:now,expires:new Date(Date.now()+3600000).toISOString()};
 overview.links=[slLink];
-const slChosen=[],slBar=(await import('/assets/skinbar.mjs')).mountSkinBar(document.body,{skins:()=>host.skins,selected:{id:'comic',name:'Comic'},home:{id:'comic',name:'Comic'},choose:id=>slChosen.push(id),host:()=>host,workspaces:null});
+// The Android runner injects this script into WebView with no module base URL.
+const {mountSkinBar}=await import(new URL('/assets/skinbar.mjs',location.href).href);
+const slChosen=[],slBar=mountSkinBar(document.body,{skins:()=>host.skins,selected:{id:'comic',name:'Comic'},home:{id:'comic',name:'Comic'},choose:id=>slChosen.push(id),host:()=>host,workspaces:null});
 await slBar.ready;slBar.claim();
 host.controls={open:trigger=>slBar.open(trigger),claim:()=>()=>{}};
 // Each clipboard answer is held until the case releases it: first the fixture's refusal, then an
@@ -43,6 +45,7 @@ await tap('settinglinks.host-controls',slOpen,slChooser,'the host’s own choose
 slHost.querySelector('dialog[aria-label="AgentNet controls"]').dispatchEvent(new Event('cancel',{cancelable:true}));
 await until(()=>!slBar.busy()&&shadow.activeElement===slOpen,'chooser closes and returns focus to its opener');
 assert(!slChosen.length,'opening the chooser selects no skin');
+slBar.element.remove();
 
 if(slDaemon){
  await settings('Permissions');
