@@ -35,12 +35,12 @@ export function AssistantSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadin
   // Named-agent setup is primary; the legacy default routing stays subordinate.
   const setup = <div className="space-y-4"><AssistantSetup /></div>;
   if (browser) return <>{head}{setup}<AppControls command /></>;
-  const defaults = r.error && !r.data ? <Failed text={r.error} retry={r.reload} /> : r.data ? <AssistantForm view={r.data} saved={r.reload} /> : <Skeleton lines={4} />;
+  const defaults = r.error && !r.data ? <Failed text={r.error} retry={r.reload} /> : r.data ? <AssistantForm view={r.data} saved={r.accept} /> : <Skeleton lines={4} />;
   return <>{head}{setup}<div className="mt-6 space-y-4"><DesktopChats /><Details label="Default agent">{defaults}</Details><AppControls command /></div></>;
 
 }
 
-function AssistantForm({ view, saved }: { view: T.ResponderView; saved: () => void }) {
+function AssistantForm({ view, saved }: { view: T.ResponderView; saved: (view: T.ResponderView) => void }) {
   const store = useApp();
   const me = useStore(store, (s) => s.overview?.person);
   return (

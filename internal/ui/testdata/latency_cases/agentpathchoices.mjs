@@ -1,8 +1,13 @@
 // Invented folders and one synthetic default agent. No disk, native agent or real setting is touched.
 const pathAPI=host.api,pathReads=[],pathWrites=[],pathDirs={'/':['fixture','fixture-drive'],'/fixture':['work','closed'],'/fixture/work':[],'/fixture/closed':[],'/fixture-drive':[]};
-let pathClosed=true,pathRefusal=true,pathReread=null;
+let pathClosed=true,pathRefusal=true,pathReread=null,linkAttempts=0;
 host.api=async(path,body)=>{
  const u=new URL(path,location.origin);
+ if(u.pathname==='/api/device/link'){
+  assert(host.platform!=='daemon'&&body&&Object.keys(body).length===0,'only request a one-use link');
+  await pause(120);
+  if(++linkAttempts===1)throw Error('Synthetic app link refused');
+ }
  if(u.pathname==='/api/folders'){
   assert(body===undefined,'folder browsing only reads');
   const asked=u.searchParams.get('path');pathReads.push(asked);
@@ -24,6 +29,18 @@ host.api=async(path,body)=>{
 // Settings, Coding agents: the default agent's form (Undo and Save in its unsaved bar), the folder
 // browser it opens, and the same choice from Set up your agents.
 await settings('Coding agents');
+if(host.platform!=='daemon'){
+ const section=()=>active('section[aria-label="Connect an agent on your computer"]');
+ await until(section,'remote setup instructions on a device without local tools');
+ const link=()=>control('Link the installed app to me',section());
+ const pendingLink=brief(()=>control('Making a link…',section())?.disabled===true&&!section().querySelector('[role="alert"]'));
+ await tap('agentpathchoices.link-refused',link(),pendingLink,'link request pending without a grant',
+  ()=>section().querySelector('[role="alert"]')?.textContent.includes('Synthetic app link refused')&&link()?.disabled===false);
+ await tap('agentpathchoices.link-retry',link(),pendingLink,'retry retires the refusal before a link is issued',
+  ()=>linkAttempts===2&&!!control('Make a new app link',section())&&section().textContent.includes('Return here to approve'));
+ assert(!control('Default agent')&&!control('Find them')&&!pathWrites.length&&!pathReads.length&&
+  !reports.apiCalls.some(c=>c.path==='/api/device/decide'),'no local agent controls, folder reads or link approvals');
+}else{
 await until(()=>control('Default agent'),'default agent loaded');
 const folders=()=>sheet('Choose a folder');
 const field=()=>[...scope().querySelectorAll('[role="group"]')].find(g=>shown(g)&&g.querySelector('p')?.textContent==='Works in');
@@ -87,7 +104,7 @@ await tap('agentpathchoices.save-refused',control('Save',unsaved()),saving,'exac
  ()=>said('Synthetic default save refused')&&control('Save',unsaved()||root)?.disabled===false&&fieldAt('/fixture/work')&&responder.dir==='/fixture');
 let releaseReread;pathReread=new Promise(r=>{releaseReread=r;});
 await tap('agentpathchoices.save-retry',control('Save',unsaved()),saving,'same choice shown as saving again',
- ()=>said('Codex answers for you from now on.')&&!unsaved()&&responder.dir==='/fixture/work');
+ ()=>said('Codex answers for you from now on.')&&!said('Synthetic default save refused')&&!unsaved()&&responder.dir==='/fixture/work');
 assert(pathWrites.length===2&&pathWrites.every(w=>JSON.stringify(w)===JSON.stringify({manual:false,harness:'codex',dir:'/fixture/work'})),'refusal and retry each send the exact choice once');
 // The confirmed answer is known here while any follow-up read is still held.
 await frame();await frame();
@@ -103,3 +120,4 @@ await tap('agentpathchoices.panel-cancel',control('Cancel',panel()),()=>!active(
 assert(pathWrites.length===2,'opening and cancelling in setup saves nothing');
 // A confirmed save must not fall back to the previous folder until another read answers.
 assert(savedShown,'saved folder reverted to '+revertedTo+' after the confirmed save');
+}

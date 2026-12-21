@@ -164,6 +164,7 @@ are unchanged.
 - Use guestchoices and reportchoices to verify pending invitation changes and each report decision, including refusal and retry.
 - Use filechoices for held audio reads, cancellation, replay, and an attachment request with refusal and retry. The media suite uses its selected decoder for both a chat video and an album.
 - Use systemchoices, searchchoices and adminchoices for workspace names, update and notification feedback, scoped search, group creation and group administration.
+- Use agentpathchoices for the saved program folder on the daemon and app linking on other devices. Use sharechoices, transferchoices and headers for guest consent, history destination and chat menus.
 - Put new opt-in scenarios in `internal/ui/testdata/latency_cases/<suite>.mjs`.
   Before `// --- actions ---`, set up synthetic data and any host overrides.
   After that line use the fixture's measures and visible predicates. The

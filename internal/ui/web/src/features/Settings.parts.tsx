@@ -108,7 +108,7 @@ export function Failed({ text, retry }: { text: string; retry: () => void }) {
   );
 }
 
-interface Loaded<T> { data?: T; error?: string; loading: boolean; reload: () => void }
+interface Loaded<T> { data?: T; error?: string; loading: boolean; reload: () => void; accept: (data: T) => void }
 
 /** useLoad reads once when shown and again when a dependency changes. A
  *  result that arrives after a newer read started is dropped. */
@@ -122,5 +122,6 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): Loaded<T> {
       (e) => { if (gen.current === mine) setState({ error: errorText(e), loading: false }); });
   }, deps);
   useEffect(() => { run(); return () => { gen.current++; }; }, [run]);
-  return { ...state, reload: run };
+  // A complete write response supersedes any read begun before it.
+  return { ...state, reload: run, accept(data) { ++gen.current; setState({ data, loading: false }); } };
 }

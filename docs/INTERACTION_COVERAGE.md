@@ -1,5 +1,22 @@
 # Next-release interaction coverage and responsiveness
 
+## Default agent and working folder, December 21, 2026
+
+Settings used to drop the confirmed folder and wait for another read.
+On narrow screens, the restored folder could also land below the screen
+after Undo. Settings now uses the complete responder returned by Save,
+as the agent setup flow does. A read started before that response cannot
+overwrite it. The form brings the chosen folder back into view, retains
+the draft on refusal and removes that refusal on successful retry.
+This follows Telegram Web A `f67a408` for local feedback and reconciliation.
+The saved default only changes after confirmation.
+
+In `agentpathchoices`, trusted Chromium input at 320, 360, 390 and 1440 px
+covered ordinary and delayed writes with normal and 10× histories.
+The 48 Undo, refused Save and retry actions showed feedback in 1.3–5.6 ms.
+The slowest simulated result appeared after 1,492 ms. On devices without
+local agents the same scenario exercises link refusal and retry instead.
+
 ## Report decisions and file requests, December 21, 2026
 
 The report confirmation closed while Allow, Decline, Stop and Ask again

@@ -8,7 +8,7 @@
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { IconCheck } from "@tabler/icons-react";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { T } from "../api";
 import { useApp } from "../context";
 import { useRetainedText } from "../retained-text";
@@ -42,14 +42,27 @@ export function DefaultAgentChoice({ view, saved, extra, inline = false, onCance
   const harnesses = view.harnesses || [];
   const dirty = choice !== current || (choice !== MANUAL && dir.trim() !== (view.dir || ""));
   const canSave = dirty && !!choice && (choice === MANUAL || !!dir.trim());
-  const undo = () => { retainedChoice.discard(); retainedDir.discard(); };
+  // On short screens the sticky actions can disappear below the folder.
+  // Keep the selected value in view when the action bar goes away.
+  const result = useRef<HTMLElement>(null);
+  const reveal = useRef(false);
+  useLayoutEffect(() => {
+    if (!reveal.current || busy) return;
+    reveal.current = false;
+    result.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [busy, dirty]);
+  const undo = () => { reveal.current = !inline; retainedChoice.discard(); retainedDir.discard(); };
   const ask = !canSave && choice !== MANUAL ? "Choose the folder it works in" : choice === MANUAL ? "Answer yourself?" : "Use " + harnessName(choice) + "?";
 
   const save = async () => {
     const confirmedChoice = retainedChoice.capture(), confirmedDir = retainedDir.capture();
     setBusy(true);
     const change: T.ResponderChange = choice === MANUAL ? { manual: true, harness: "", dir: "" } : { manual: false, harness: choice, dir: dir.trim() };
-    const r = await store.run((a) => a.setResponder(change));
+    const r = await store.run(a => a.setResponder(change), undefined, undefined, message => {
+      store.toast(message, "error", "responder");
+      return true;
+    });
+    reveal.current = !inline;
     setBusy(false);
     if (r) { confirmedChoice(); confirmedDir(); store.toast(choice === MANUAL ? "Questions and tasks now wait for you." : harnessName(choice) + " answers for you from now on.", "ok", "responder"); saved(r); }
   };
@@ -62,7 +75,7 @@ export function DefaultAgentChoice({ view, saved, extra, inline = false, onCance
 
   return (
     <div className={inline ? "space-y-4" : "space-y-6"}>
-      <section aria-labelledby={id}>
+      <section aria-labelledby={id} ref={!choice || choice === MANUAL ? result : null}>
         <GroupLabel id={id}>Answers for you</GroupLabel>
         <RadioGroup value={choice} onValueChange={(v) => setChoice(String(v))} aria-labelledby={id} className="grid gap-2.5 @md:grid-cols-2">
           <Choice value={MANUAL} selected={choice === MANUAL} avatar={<PersonAvatar name={me?.label || "Me"} seed={me?.person || "me"} size={40} />} title="No agent" sub="I’ll answer myself" />
@@ -76,7 +89,7 @@ export function DefaultAgentChoice({ view, saved, extra, inline = false, onCance
       </section>
 
       {choice && choice !== MANUAL && (
-        <section className="fade-in">
+        <section ref={result} className="fade-in">
           <FolderField label="Works in" value={dir} onChange={setDir} hint="Requests from other people start in this folder. Your own sessions stay as they are. Tasks usually change files here, within your normal permissions." />
         </section>
       )}
