@@ -537,6 +537,7 @@ try {
   'agentnet:internal/ui/web/src/features/Approvals.reports.tsx#native/Collapsible.Trigger/#1':{primitive:'Collapsible.Trigger',kind:'disclose'},
   'agentnet:internal/ui/web/src/features/Approvals.sheets.tsx#Details/Collapsible.Trigger/#1':{primitive:'Collapsible.Trigger',kind:'disclose'},
   'agentnet:internal/ui/web/src/features/Approvals.card.tsx#dismiss/summary/#1':{primitive:'details/summary',kind:'toggle'},
+  'agentnet:internal/ui/web/src/features/Approvals.card.tsx#dismiss/summary/#2':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Approvals.card.tsx#ProposalConfirmation/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Approvals.held.tsx#archiveable/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Approvals.held.tsx#copies/summary/#1':{primitive:'details/summary',kind:'toggle'},

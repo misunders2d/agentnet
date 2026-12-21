@@ -93,17 +93,21 @@ const permission=async(name,label,confirm,word,op,result,check)=>{
  assert(last.request.do===op&&last.request.id===peer.address,'exact device permission operation');
 };
 const allow='Answer their questions automatically…', deny='Stop answering their questions automatically…';
-const approve=(name,result,check)=>permission(name,allow,'Answer automatically','Turning on automatic answers…','approve',result,check);
-await approve('approve-refused',false,()=>!deviceThread.approved&&visibleText('Synthetic device permission refused'));
-assert(writes().length===1,'one refused request');
-await dismissStatus('clear-refusal','Synthetic device permission refused');
-await approve('approve-retry',true,()=>deviceThread.approved);
-assert(writes().length===2,'one retry request');
-await permission('unapprove',deny,'Stop automatic answers','Turning off automatic answers…','unapprove',true,()=>!deviceThread.approved);
-await permission('revoke-tasks','Stop running their tasks without asking…','Remove permission','Removing task permission…','revoke_tasks',true,()=>!deviceThread.task_grant);
+// Native permissions belong to the daemon that runs this device's agents.
+const grants=host.platform==='daemon';
+if(grants){
+ const approve=(name,result,check)=>permission(name,allow,'Answer automatically','Turning on automatic answers…','approve',result,check);
+ await approve('approve-refused',false,()=>!deviceThread.approved&&visibleText('Synthetic device permission refused'));
+ assert(writes().length===1,'one refused request');
+ await dismissStatus('clear-refusal','Synthetic device permission refused');
+ await approve('approve-retry',true,()=>deviceThread.approved);
+ assert(writes().length===2,'one retry request');
+ await permission('unapprove',deny,'Stop automatic answers','Turning off automatic answers…','unapprove',true,()=>!deviceThread.approved);
+ await permission('revoke-tasks','Stop running their tasks without asking…','Remove permission','Removing task permission…','revoke_tasks',true,()=>!deviceThread.task_grant);
+}
 await menu('delete-chat','Delete chat…');
-assert(!!menuItem(allow)&&!menuItem(deny)&&!menuItem('Stop running their tasks without asking…'),'read-back menu shows both device permissions off');
+assert(!!menuItem(allow)===grants&&!menuItem(deny)&&!menuItem('Stop running their tasks without asking…'),'permissions off on daemon, absent on portable devices');
 const deleteTitle='Delete this whole chat from your devices?';
 await step('delete-chat',menuItem('Delete chat…'),()=>!!sheet(deleteTitle)&&sheet(deleteTitle).textContent.includes('one topic'),'exact whole-device-chat deletion scope is shown');
 await closeSheet('threadchoices.delete-cancel',deleteTitle);
-assert(writes().length===4&&!reports.apiCalls.some(c=>c.method==='write'&&c.path.includes('delete')),'only four synthetic permission writes; delete cancelled');
+assert(writes().length===(grants?4:0)&&!reports.apiCalls.some(c=>c.method==='write'&&c.path.includes('delete')),'only the daemon changes permissions; delete cancelled');

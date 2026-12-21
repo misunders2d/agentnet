@@ -156,6 +156,9 @@ are unchanged.
   state, exact refusal and successful retry. The Android HTML file case
   checks its offline-only controls and cancels the native export after
   verifying the filename, MIME type and original bytes.
+- Use `decisionchoices,inlinechoices,cardchoices` to check invitations, exact
+  replies and card decisions through a refusal and a retry. A portable
+  device must never offer another computer’s local permission controls.
 - Put new opt-in scenarios in `internal/ui/testdata/latency_cases/<suite>.mjs`.
   Before `// --- actions ---`, set up synthetic data and any host overrides.
   After that line use the fixture's measures and visible predicates. The

@@ -128,12 +128,12 @@ jobs:
             fi
           fi
           # Split added workloads rather than increasing any existing bound.
-          groups=(history,navigation,settings,unread,actions topics,groups,compose,media review,outbox,agents,teams profile,storage,workspaces,permissions chatmenu,messageactions,requestdetails scheduleedit,topicdetails,soundchoices requestcards,transferdetails invitechoices,workspacechoices messagechoices,linkchoices,deliverychoices,roomchoices,nativechoices contactchoices,teamchoices,profilechoices threadchoices,identitychoices,htmlchoices)
+          groups=(history,navigation,settings,unread,actions topics,groups,compose,media review,outbox,agents,teams profile,storage,workspaces,permissions chatmenu,messageactions,requestdetails scheduleedit,topicdetails,soundchoices requestcards,transferdetails invitechoices,workspacechoices messagechoices,linkchoices,deliverychoices,roomchoices,nativechoices contactchoices,teamchoices,profilechoices threadchoices,identitychoices,htmlchoices decisionchoices,inlinechoices,cardchoices soundchoices)
           if [[ -n "$REQUESTED_INTERACTION_SUITES" ]]; then
             IFS=, read -r -a groups <<< "$REQUESTED_INTERACTION_SUITES"
             for suites in "${groups[@]}"; do
               case "$suites" in
-                history|navigation|settings|unread|actions|topics|groups|compose|media|review|outbox|agents|teams|profile|storage|workspaces|permissions|chatmenu|messageactions|requestdetails|scheduleedit|topicdetails|soundchoices|requestcards|transferdetails|invitechoices|workspacechoices|messagechoices|linkchoices|deliverychoices|roomchoices|nativechoices|contactchoices|teamchoices|profilechoices|threadchoices|identitychoices|htmlchoices) ;;
+                history|navigation|settings|unread|actions|topics|groups|compose|media|review|outbox|agents|teams|profile|storage|workspaces|permissions|chatmenu|messageactions|requestdetails|scheduleedit|topicdetails|soundchoices|requestcards|transferdetails|invitechoices|workspacechoices|messagechoices|linkchoices|deliverychoices|roomchoices|nativechoices|contactchoices|teamchoices|profilechoices|threadchoices|identitychoices|htmlchoices|decisionchoices|inlinechoices|cardchoices|soundchoices) ;;
                 *) echo "Unknown interaction workload: $suites" >&2; exit 1 ;;
               esac
             done
@@ -173,7 +173,7 @@ jobs:
             # local agents or native grants, so also exercise the daemon UI.
             held_groups=(actions,outbox,permissions,storage)
             if [[ -z "$REQUESTED_INTERACTION_SUITES" ]]; then
-              held_groups+=(history,navigation,settings,unread topics groups,compose media review,profile teams workspaces agents,permissions chatmenu,messageactions,requestdetails scheduleedit,topicdetails,soundchoices requestcards,transferdetails invitechoices,workspacechoices messagechoices,linkchoices,deliverychoices,roomchoices,nativechoices contactchoices,teamchoices,profilechoices threadchoices,identitychoices,htmlchoices)
+              held_groups+=(history,navigation,settings,unread topics groups,compose media review,profile teams workspaces agents,permissions chatmenu,messageactions,requestdetails scheduleedit,topicdetails,soundchoices requestcards,transferdetails invitechoices,workspacechoices messagechoices,linkchoices,deliverychoices,roomchoices,nativechoices contactchoices,teamchoices,profilechoices threadchoices,identitychoices,htmlchoices decisionchoices,inlinechoices,cardchoices soundchoices)
             else
               for suites in "${groups[@]}"; do
                 case "$suites" in
@@ -184,7 +184,7 @@ jobs:
             fi
             for suites in "${held_groups[@]}"; do
               platform=browser
-              case "$suites" in agents|permissions|agents,permissions) platform=daemon ;; esac
+              case "$suites" in agents|permissions|agents,permissions|threadchoices|threadchoices,*) platform=daemon ;; esac
               held_log="$evidence/$platform-$mode-held-$suites.log"
               if ! AGENTNET_LATENCY_HELD=only AGENTNET_LATENCY_HOST_PLATFORM="$platform" \
                 AGENTNET_LATENCY_WRITE_SUITES="$suites" AGENTNET_LATENCY_LOG_SLOW=1 LATENCY_EVIDENCE="${held_log%.log}.png" \
