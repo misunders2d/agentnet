@@ -71,6 +71,13 @@ export function leaveUnloaded(s: State, leave: () => void): Partial<State> {
 
 const DELETED = "That message was deleted.";
 export const deletedMessage = new Error(DELETED);
+const movedMessage = new Error("This message’s chat is part of another chat now. It can’t be opened from here.");
+
+/** A message was asked for in a chat that is part of another one now. That chat
+ *  opens for it only when the chat list has it and it holds that very message. */
+export function checkMoved(s: State, view: View, holds: boolean) {
+  if (!holds || (view as T.DMThread).frozen || !s.overview?.dms?.some(d => d.id === view.id)) throw movedMessage;
+}
 
 /** Follow a tap. A deletion this device already recorded is the answer: the
  *  list stays where it is and nothing opens. */
@@ -82,10 +89,11 @@ export function startLanding(s: State, target: MessageLanding["target"], deleted
 /** A reminder that did not open puts its Outbox list back, unless the chat it
  *  belongs to is shown: that chat is useful without the message. A deletion
  *  always goes back, so nobody lands in another conversation because of it. */
-export function failedLanding(s: State, error: string, deleted: boolean): Partial<State> {
+export function failedLanding(s: State, error: string, e: unknown): Partial<State> {
+  const deleted = e === deletedMessage;
   const landing = s.messageLanding!, conv = landing.target.context?.conv;
   const back = !deleted && conv && s.open?.id === conv && s.views[conv] ? undefined : landing.back;
-  return { ...back, messageLanding: { ...landing, busy: false, opening: false, error, deleted, returned: !!back } };
+  return { ...back, messageLanding: { ...landing, busy: false, opening: false, error, deleted, final: e === movedMessage, returned: !!back } };
 }
 
 export function exactLanding(d: {

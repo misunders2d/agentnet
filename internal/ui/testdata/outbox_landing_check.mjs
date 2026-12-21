@@ -142,6 +142,16 @@ await check('a chat that is part of another now is never shown, kept or read as 
   assert.equal(f.reads(), before, 'nothing in either chat is marked read');
   await s.open({ kind: 'dm', id: s.get().movedOpen }); assert.equal(s.get().dm.id, b); assert.equal(s.draft(b).text, ''); assert.equal(s.draft(a).text, text);
 });
+await check('a reminder of a moved chat opens only in the listed chat that holds that message', async (f, s) => {
+  f.views.get(b).messages.push(f.message(mid)); moves(f, a, b);
+  s.showTab('outbox', 'reminders'); await s.openMessage(mid, { conv: a }, from);
+  assert.equal(s.get().tab, 'chats'); assert.equal(s.get().open.id, b); assert.equal(s.get().open.focus, mid); assert.equal(s.get().dm.id, b); assert.equal(s.get().messageLanding, null); assert.equal(s.get().views[a], undefined);
+  // Not in it, or not in the chat list: a final answer in the list it came from.
+  const final = async id => { s.showTab('outbox', 'reminders'); const before = f.reads(); await s.openMessage(id, { conv: a }, from); outbox(s, 'reminders');
+    const landing = s.get().messageLanding; assert.match(landing.error, /part of another chat now/); assert.equal(landing.final, true); assert.equal(landing.busy, false); assert.equal(f.reads(), before); s.dismissMessageLanding(); };
+  await final(other);
+  s.set({ overview: { ...s.get().overview, dms: s.get().overview.dms.filter(d => d.id !== b) } }); await final(mid);
+});
 await check('a chat that becomes part of another while it is open closes its composer', async (f, s) => {
   await s.open({ kind: 'dm', id: a }); s.setDraft(a, { text }); assert.equal(s.get().dm.id, a);
   const back = moves(f, a, b); await f.reconnect(); assert.equal(s.get().dm, null); assert.equal(s.get().views[a], undefined); assert.equal(s.get().movedOpen, b); assert.equal(s.draft(a).text, text);

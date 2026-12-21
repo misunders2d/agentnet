@@ -27,10 +27,12 @@ const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
 // Keep a rejected edit beside its Save button even in a long list.
 const revealEditError = (node: HTMLParagraphElement | null) => node?.scrollIntoView({block:"nearest",behavior:"instant"});
 
-export function ScheduleDialogs({pane,onPane,conv,dm,capture,reason,page=false,reviewOnly=false}: {
+export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page=false,reviewOnly=false}: {
   pane: SchedulePane; onPane:(pane:SchedulePane)=>void; conv:string; dm?:T.DMThread;
   capture:()=>Snapshot; reason:string; page?:boolean; reviewOnly?:boolean;
 }) {
+  // Its sheet closes a moment after "Scheduled messages" leaves for Outbox, and must not take the cursor back from there.
+  const left = useRef(false), onPane = (next:SchedulePane) => {left.current=next==="list"&&!reviewOnly;setPane(next);};
   const store = useApp(), revision = useStore(store,s=>s.contentRevision), overview = useStore(store,s=>s.overview);
   const tab = useStore(store,s=>s.tab), showing = !page || tab === "outbox";
   const [snapshot,setSnapshot] = useState<Snapshot | null>(null), [due,setDue] = useState(localScheduleTime);
@@ -276,6 +278,5 @@ export function ScheduleDialogs({pane,onPane,conv,dm,capture,reason,page=false,r
     </div>}
   </>;
   return page ? <section aria-label="Scheduled messages">{content}</section>
-    // It closes a moment after "Scheduled messages" leaves for Outbox, and must not take the cursor back from there.
-    : <Sheet open={!!pane} finalFocus={()=>store.get().tab==="chats"} onOpenChange={open=>{if(!open)close();}} title={pane==="create"?"Schedule message":"Scheduled messages"} description={runningCopy}>{content}</Sheet>;
+    : <Sheet open={!!pane} finalFocus={()=>!left.current} onOpenChange={open=>{if(!open)close();}} title={pane==="create"?"Schedule message":"Scheduled messages"} description={runningCopy}>{content}</Sheet>;
 }
