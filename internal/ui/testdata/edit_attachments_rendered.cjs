@@ -364,9 +364,22 @@ async function runScenario(browser, skinName, bundle, viewport) {
     // 2. File-only edit (text unchanged!): remove photo1.png, replace notes.txt with replaced.png, add 2 files.
     await openEditFor(page, m1, mobile);
     await row1.locator('[data-edit-remove="0"]').click();
-    await row1.locator('[data-edit-replace="0"]').click();
-    await row1.locator("[data-edit-replace-input]").setInputFiles({ name: "replaced.png", mimeType: "image/png", buffer: PNG_B });
-    await row1.locator("[data-edit-add-input]").setInputFiles([
+    // Exercise the visible buttons. Setting the hidden input directly would
+    // still pass if the editor stopped opening the picker.
+    const pickerMs = {};
+    async function pick(action, button, files) {
+      const start = Date.now();
+      const [picker] = await Promise.all([
+        page.waitForEvent("filechooser", { timeout: 1100 }), button.click(),
+      ]);
+      pickerMs[action] = Date.now() - start;
+      assert.ok(pickerMs[action] < 1100, action + " picker took " + pickerMs[action] + "ms");
+      const input = row1.locator(`[data-edit-${action}-input]`);
+      assert.ok(await input.evaluate((el, chosen) => el === chosen, picker.element()), action + " picked the wrong input");
+      await picker.setFiles(files);
+    }
+    await pick("replace", row1.locator('[data-edit-replace="0"]'), { name: "replaced.png", mimeType: "image/png", buffer: PNG_B });
+    await pick("add", row1.locator("[data-edit-add-files]"), [
       { name: "extra1.txt", mimeType: "text/plain", buffer: Buffer.from("one") },
       { name: "extra2.txt", mimeType: "text/plain", buffer: Buffer.from("two") },
     ]);
@@ -729,7 +742,7 @@ async function runScenario(browser, skinName, bundle, viewport) {
     await row9.locator("[data-message-change]").waitFor({ state: "detached" });
 
     assert.deepEqual(errors, [], `${skinName} ${viewport.width}: page errors`);
-    return { skin: skinName, viewport: `${viewport.width}x${viewport.height}`, feedbackMs, clearFeedbackMs };
+    return { skin: skinName, viewport: `${viewport.width}x${viewport.height}`, pickerMs, feedbackMs, clearFeedbackMs };
   } finally {
     await context.close();
     server.close();

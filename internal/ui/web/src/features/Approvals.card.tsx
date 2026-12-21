@@ -309,10 +309,9 @@ function OwnerCard({ m, dm, thread, o, names, phase, revealPending }: Props) {
 /** TurnOff: the other way to undo a standing permission, in a terminal on
  *  this computer, folded away (Settings → Permissions lists what it can see). */
 function TurnOff({ cmd, what }: { cmd: string; what: string }) {
-  const store = useApp();
   return (
     <Details label="Or turn it off in a terminal" className="mt-3">
-      <Command cmd={cmd} what={what} onCopied={(ok) => store.toast(ok ? "Copied." : "Copy didn’t work here. Select the words and copy them by hand.", ok ? "ok" : "error")} />
+      <Command cmd={cmd} what={what} />
     </Details>
   );
 }

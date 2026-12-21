@@ -523,6 +523,8 @@ try {
  // close: Dialog.Close onClick -> store.setOpen(false) (DialogClose.mjs:39,46) for the Dialog.Popup it is rendered in
  //   (Sheet.tsx:25-39; Message.actions.tsx:247-254 role alertdialog; DialogPopup.mjs:43,67-70, useRenderDialogRoot.mjs:29); that popup loses data-open and gains data-closed (dialog/utils/stateAttributesMapping.mjs:9-11 -> popupStateMapping) or unmounts.
  const PRIMITIVES={
+  'agentnet:internal/ui/web/src/features/BrowserAppSetup.tsx#others/summary/#1':{primitive:'details/summary',kind:'toggle'},
+  'agentnet:internal/ui/web/src/features/RoomPanel.rows.tsx#AboutAgents/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Conversation.organize.tsx#undo/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/features/Conversation.import.tsx#audienceLabel/summary/#1':{primitive:'details/summary',kind:'toggle'},
   'agentnet:internal/ui/web/src/ui/ImageViewer.tsx#step/Dialog.Close/#1':{primitive:'Dialog.Close',kind:'close'},

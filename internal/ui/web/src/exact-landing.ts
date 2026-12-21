@@ -60,6 +60,12 @@ export function exactLanding(d: {
       shown = { source: s, value };
       return value;
     },
+    async retry() {
+      if (!pending) return;
+      const binding = { ...pending, open: { ...pending.open } };
+      clear();
+      await this.start(binding);
+    },
     async start(binding: Binding) {
       const { open, row } = binding;
       if (row && pending?.row && pending.row.key === row.key && pending.open.id === open.id && pending.open.focus === open.focus) return false;

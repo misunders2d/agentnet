@@ -2,7 +2,7 @@
 // archived ones too (GET /api/topics), so an older conversation is found
 // without opening the agent first. The first TOPICS.chatSearchMax show at
 // once; "Show more" pages through the rest.
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { errorText } from "../api";
 import { useAgentNames, useApp } from "../context";
 import { TOPICS, chatList, deviceKind, firstLine, removedDevice, threadRow, topicOf, when, type Topic } from "../model";
@@ -12,7 +12,7 @@ import { Button } from "../ui/Button";
 import { usePagedChoices, useSteadyChoices, topicIdentity } from "./Conversation.choices";
 import { TopicMark, topicLabel } from "./Conversation.topics";
 
-export function TopicResults({ query, onCount }: { query: string; onCount: (n: number) => void }) {
+export function TopicResults({ query, onEmpty }: { query: string; onEmpty: (query: string) => void }) {
   const store = useApp();
   const overview = useStore(store, (s) => s.overview);
   const names = useAgentNames();
@@ -24,9 +24,10 @@ export function TopicResults({ query, onCount }: { query: string; onCount: (n: n
    const p=await store.api.topics({q,before,limit});return {rows:(p.topics||[]).map(topicOf),total:p.matched,next:p.next};
   });
   const stable=useSteadyChoices(page.rows,topicIdentity,"topic-search/"+q);
-  useEffect(()=>onCount(page.rows.length),[page.rows.length,q]);
+  const empty = !long || (page.loaded && !page.loading && !page.error && !page.rows.length);
+  useLayoutEffect(() => onEmpty(empty ? q : ""), [empty, q, onEmpty]);
   const hits={topics:page.rows,matched:page.total,next:page.next},failed=page.error,more=page.loading,showMore=page.more;
-  if (!long || (!hits?.topics.length && !failed)) return null;
+  if (empty) return null;
   const agents = new Map(chatList(overview, names).filter((i) => i.open.kind === "thread").map((i) => [i.peer || "", i.title]));
   for (const t of hits.topics) if (!agents.has(t.peer) && removedDevice(t.peer, overview)) agents.set(t.peer, threadRow(t.peer, overview, names).title); // history, not listed
   return (
@@ -34,7 +35,7 @@ export function TopicResults({ query, onCount }: { query: string; onCount: (n: n
       <h2 className="px-4 pb-1 text-[14px] font-semibold text-muted lg:px-3">
         Topics{hits && hits.matched > hits.topics.length ? " · " + hits.topics.length + " of " + hits.matched : ""}
       </h2>
-      {failed && <p role="alert" className="px-4 text-[14px] text-danger lg:px-3">Topics couldn’t be searched: {failed} <Button size="sm" onClick={page.retry}>Try again</Button></p>}
+      {more && !hits.topics.length && <p role="status" className="px-4 text-[14px] text-text-2 lg:px-3">Searching topics…</p>}
       <ul {...stable.bind} aria-label="Matching topics" className="px-2">
         {stable.choices.map(({row:t,present}) => (
           <li key={t.peer + "/" + t.id}>
@@ -55,9 +56,10 @@ export function TopicResults({ query, onCount }: { query: string; onCount: (n: n
           </li>
         ))}
       </ul>
-      {hits?.next && (
+      {failed && <p role="alert" className="px-4 text-[14px] text-danger lg:px-3">Topics couldn’t be searched: {failed} <Button size="sm" onClick={page.retry}>Try again</Button></p>}
+      {hits.next && !failed && (
         <div className="flex justify-center px-4 pt-1 lg:px-3">
-          <Button size="sm" variant="outline" disabled={more} onClick={showMore}>Show more topics ({hits.matched - hits.topics.length})</Button>
+          <Button size="sm" variant="outline" disabled={more} onClick={showMore}>{more ? "Loading topics…" : `Show more topics (${hits.matched - hits.topics.length})`}</Button>
         </div>
       )}
     </div>

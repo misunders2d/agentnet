@@ -4,7 +4,7 @@
 // and the text with the query highlighted; choosing one opens the chat at
 // that message). All, Links and Files narrow it, as Telegram's search
 // tabs do. Each device searches what it holds; nothing goes to the relay.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { useAgentNames, useApp } from "../context";
 import { useStore } from "../store";
 import type { T } from "../api";
@@ -39,9 +39,9 @@ export function Highlighted({ text, words }: { text: string; words: string[] }) 
   return <>{parts.map((p, i) => i % 2 ? <mark key={i} className="rounded-sm bg-act px-0.5 text-act-ink">{p}</mark> : p)}</>;
 }
 
-export function MessageResults({ query, scope, onState }: {
+export function MessageResults({ query, scope, onEmpty }: {
   query: string; scope: SearchScope;
-  onState: (s: { count: number; done: boolean }) => void;
+  onEmpty: (query: string) => void;
 }) {
   const store = useApp();
   const overview = useStore(store, (s) => s.overview);
@@ -57,7 +57,8 @@ export function MessageResults({ query, scope, onState }: {
     return { rows, total: rows.length + (p.next ? 1 : 0), next: p.next };
   });
   const settled = !long || (!page.loading && (page.loaded || !!page.error)) && q === query.trim();
-  useEffect(() => onState({ count: page.rows.length, done: settled }), [page.rows.length, settled]);
+  const empty = scope === "all" && settled && !page.error && !page.rows.length;
+  useLayoutEffect(() => onEmpty(empty ? q : ""), [empty, q, onEmpty]);
   const words = useMemo(() => q.toLowerCase().split(/\s+/).filter(Boolean), [q]);
   const agents = useMemo(() => new Map(chatList(overview, names).filter((i) => i.open.kind === "thread").map((i) => [i.peer || "", i.title])), [overview, names]);
   const chats = useMemo(() => {
@@ -80,11 +81,10 @@ export function MessageResults({ query, scope, onState }: {
     return { label: p?.label || "Someone", face: <PersonAvatar name={p?.label || "Someone"} seed={p?.person || p?.address || h.from} size={36} /> };
   };
   const heading = scope === "links" ? "Links" : scope === "files" ? "Files" : "Messages";
-  if (scope === "all" && settled && !page.error && !page.rows.length) return null; // the list says "Nothing matches" when nothing does
+  if (empty) return null; // the list says "Nothing matches" when nothing does
   return (
     <div className="px-2 pt-4 lg:px-1" data-part="message-results">
       <h2 className="px-4 pb-1 text-[14px] font-semibold text-muted lg:px-3">{heading}</h2>
-      {page.error && <p role="alert" className="px-4 text-[14px] text-danger lg:px-3">Messages couldn’t be searched: {page.error} <Button size="sm" onClick={page.retry}>Try again</Button></p>}
       {!page.error && page.loading && !page.rows.length && <p role="status" className="px-4 py-2 text-[14px] text-text-2 lg:px-3">Searching messages…</p>}
       {!page.error && settled && !page.rows.length && (
         <p className="px-4 py-2 text-[14px] text-text-2 [overflow-wrap:anywhere] lg:px-3">
@@ -127,9 +127,10 @@ export function MessageResults({ query, scope, onState }: {
           })}
         </ul>
       )}
+      {page.error && <p role="alert" className="px-4 text-[14px] text-danger lg:px-3">Messages couldn’t be searched: {page.error} <Button size="sm" onClick={page.retry}>Try again</Button></p>}
       {page.next && !page.error && (
         <div className="flex justify-center px-4 pt-1 lg:px-3">
-          <Button size="sm" variant="outline" disabled={page.loading} onClick={page.more}>Show more {heading.toLowerCase()}</Button>
+          <Button size="sm" variant="outline" disabled={page.loading} onClick={page.more}>{page.loading ? "Loading…" : "Show more " + heading.toLowerCase()}</Button>
         </div>
       )}
     </div>

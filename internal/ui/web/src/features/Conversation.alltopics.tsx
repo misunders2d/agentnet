@@ -156,9 +156,6 @@ export function AllTopics({ open, onOpenChange, peer,conv, binding, agent, curre
             <p role="status" className={q && !loading && !failed && items.length ? "px-3 pb-1 text-[14px] font-semibold text-text-2" : "sr-only"}>
               {q && !loading && !failed ? (matchedCount === 1 ? "1 topic matches across all statuses" : matchedCount + " topics match across all statuses") : ""}
             </p>
-            {failed && (
-              <div role="alert" className="mx-2 mt-2 rounded-2xl bg-danger-bg p-3 text-[14px] text-danger stroke">Topics didn’t load: {failed} {!flat&&<Button size="sm" onClick={page.retry}>Try again</Button>}</div>
-            )}
             {!failed && items.length === 0 && !loading && (
               <div className="px-4 py-10 text-center">
                 <p className="font-display text-[18px] font-bold">{q ? "Nothing here matches “" + q + "”" : f.none}</p>
@@ -189,9 +186,12 @@ export function AllTopics({ open, onOpenChange, peer,conv, binding, agent, curre
                 ))}
               </ul>
             )}
-            {next && (
+            {failed && (
+              <div role="alert" className="mx-2 mt-2 rounded-2xl bg-danger-bg p-3 text-[14px] text-danger stroke">Topics didn’t load: {failed} {!flat&&<Button size="sm" onClick={page.retry}>Try again</Button>}</div>
+            )}
+            {next && !failed && (
               <div className="flex justify-center pt-2">
-                <Button size="sm" variant="outline" disabled={loading} onClick={more}>Show more ({Math.max(0,matchedCount - latest.length)})</Button>
+                <Button size="sm" variant="outline" disabled={loading} onClick={more}>{loading ? "Loading topics…" : `Show more (${Math.max(0,matchedCount - latest.length)})`}</Button>
               </div>
             )}
             {loading && items.length === 0 && <p className="px-4 py-6 text-center text-[14px] text-text-2" role="status">Loading topics…</p>}

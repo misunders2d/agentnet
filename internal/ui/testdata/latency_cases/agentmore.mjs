@@ -75,25 +75,19 @@ if(host.platform==='daemon'){
  await tap('agentmore.create',control('Create agent',editor()),brief(()=>onScreen(control('Creating Fixture republish…',editor()||root))),'exact create pending',()=>!editor()&&!!retry());
  await retire();
 
- // Exercise both responses even when the first attempt has no visible pending state.
- const defects=[];
  for(const [attempt,id] of [[1,'publish-refused'],[2,'publish-retry']]){
   const row=retry().parentElement;
-  const pending=brief(()=>onScreen(row)&&!!control(/^(Sharing…|Publishing…)$/,row)?.disabled);
-  const completed=()=>reports.apiCalls.filter(c=>c.request?.action==='publish'&&c.result!=null).length===attempt&&(attempt===1?!!retry():!retry());
-  try {
-   await tap('agentmore.'+id,retry(),pending,'publication row visibly pending before the host answers',completed);
-  } catch(error) {
-   if(!String(error).includes('agentmore.'+id+' visible feedback')||!completed())throw error;
-   defects.push(id+': publication response settled without visible pending feedback');
-  }
+  const pending=brief(()=>onScreen(row)&&control('Sharing…',row)?.disabled===true&&!visibleText('Shared.'));
+  const completed=()=>reports.apiCalls.filter(c=>c.request?.action==='publish'&&c.result!=null).length===attempt&&
+   (attempt===1?retry()?.disabled===false&&visibleText('Sharing wasn’t confirmed. Try sharing again.'):!row.isConnected&&visibleText('Shared.'));
+  await tap('agentmore.'+id,retry(),pending,'publication row visibly pending before the host answers',completed);
   assert(moreWrites.filter(w=>w.action==='publish').length===attempt,'one publish request per explicit action');
  }
- reports.feedbackFailures.push(...defects);
 }
 
 // The configured-target recovery click has a separate rendered test. This
 // retired host has no current target and exposes the fallback navigation.
+if(!button(/^Requests/))await tap('agentmore.back-from-visit',control('Back to chats'),()=>!!button(/^Requests/),'phone navigation returns after visiting a chat');
 overview.threads.push(historyTopic);
 overview.review=[{id:historyId,peer:historyHost,kind:'question',reason:'needs_human',why:'Original fixture question',at:now}];
 emit();

@@ -92,19 +92,19 @@ function useStepClick(step: string) {
 }
 
 /** Show the exact destination before native identity checks/create complete. */
-export function useStartChat(active = true, onStarted?: () => void) {
+export function useStartChat<C extends Pick<Candidate, "address" | "chat"> = Candidate>(active = true, onStarted?: (id: string, candidate: C) => void) {
   const store = useApp();
-  const [pending, setPending] = useState<{ candidate: Candidate; error?: string } | null>(null);
-  const request = useRef<{ candidate: Candidate; current: () => boolean; failed?: boolean } | null>(null);
+  const [pending, setPending] = useState<{ candidate: C; error?: string } | null>(null);
+  const request = useRef<{ candidate: C; current: () => boolean; failed?: boolean } | null>(null);
   const cancel = () => { request.current = null; setPending(null); };
   useLayoutEffect(() => {
     if (!active) cancel();
     const stop = store.subscribe(() => { if (request.current && !request.current.current()) cancel(); });
     return () => { request.current = null; stop(); };
   }, [store, active]);
-  const start = async (candidate: Candidate) => {
+  const start = async (candidate: C) => {
     if (!active || !store.isActive() || request.current && !request.current.failed) return;
-    if (candidate.chat) { onStarted?.(); void store.open({ kind: "dm", id: candidate.chat }); return; }
+    if (candidate.chat) { onStarted?.(candidate.chat, candidate); void store.open({ kind: "dm", id: candidate.chat }); return; }
     const before = store.get(), owner = before.overview?.person?.person;
     const flight = { candidate, current: () => {
       const now = store.get();
@@ -114,7 +114,7 @@ export function useStartChat(active = true, onStarted?: () => void) {
     try {
       const result = await store.api.newDM(candidate.address);
       if (request.current !== flight || !flight.current()) return;
-      request.current = null; setPending(null); onStarted?.();
+      request.current = null; setPending(null); onStarted?.(result.id, candidate);
       void store.open({ kind: "dm", id: result.id });
     } catch (error) {
       if (request.current === flight && flight.current()) { request.current.failed = true; setPending({ candidate, error: errorText(error) }); }
@@ -124,7 +124,7 @@ export function useStartChat(active = true, onStarted?: () => void) {
   return { pending, start, cancel, onStepClick };
 }
 
-export function StartingChat({ flow }: { flow: ReturnType<typeof useStartChat> }) {
+export function StartingChat({ flow }: { flow: ReturnType<typeof useStartChat<Candidate>> }) {
   const p = flow.pending, region = useRef<HTMLElement>(null);
   useLayoutEffect(() => { region.current?.scrollIntoView({ block: "nearest", behavior: "instant" }); }, [p]);
   if (!p) return null;
@@ -241,7 +241,7 @@ function PickPeople({ overview, active, onGroup, onDone }: { overview: T.Overvie
   const wide = useWide();
   const agentNames = useAgentNames();
   const [query, setQuery] = useState("");
-  const starting = useStartChat(active, onDone);
+  const starting = useStartChat(active, () => onDone?.());
   // Bound the first render without limiting directory search or access.
   const pageSize = 40;
   const [peopleLimit, setPeopleLimit] = useState(pageSize);

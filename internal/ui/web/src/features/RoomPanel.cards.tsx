@@ -5,12 +5,13 @@ import { useState } from "react";
 import { IconArrowBackUp, IconEye } from "@tabler/icons-react";
 import type { T } from "../api";
 import { useAgentNames, useApp } from "../context";
-import { plain, when } from "../model";
+import { plain, preferredDMs, when } from "../model";
 import { useStore } from "../store";
 import { AgentAvatar, PersonAvatar, type Mood } from "../ui/Avatar";
 import { Button, IconButton } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { Tag } from "../ui/Tag";
+import { useStartChat } from "./NewChat";
 import { AgentModelReport } from "./AgentModelReport";
 import { callName, guestUpdateDraft, guestUpdatePeople, lineOf, plural, speaker, type Guest, type Waiting } from "./RoomPanel.model";
 
@@ -166,12 +167,21 @@ function SawList({ t, shared }: { t: T.DMThread; shared: T.DMMessage[] }) {
 function AskUpdate({ t, pid }: { t: T.DMThread; pid: string }) {
   const store = useApp(), o = useStore(store, s => s.overview);
   const guest = (t.guests || []).find(g => g.pid === pid);
+  const panel = useStore(store, s => s.panel);
+  const { pending, start } = useStartChat<{address: string; chat?: string; member: boolean}>(panel && !!guest, (id, target) => {
+    store.setPanel(false);
+    // Seed before opening. History may arrive after the reader starts typing.
+    const draft = store.draft(id);
+    if (draft.text || draft.files?.length || draft.replyTo || draft.agent || draft.quote || draft.topic || draft.newTopic) return;
+    store.setDraft(id, { ...draft, text: guestUpdateDraft(target.member) });
+  });
   if (!guest) return null;
   const people = guestUpdatePeople(guest.needs_update || [], [guest.host, t.peer, ...(t.members || []), o?.person], o?.person?.person);
-  return <>{people.map(p => <Button key={p.person || p.address} size="sm" onClick={() => void store.run(async api => {
-    const existing = o?.dms?.find(d => d.peer.person === p.person || d.peer.address === p.address);
-    const id = existing?.id || (await api.newDM(p.address)).id;
-    await store.open({kind: "dm", id});
-    store.setDraft(id, {...store.draft(id), text: guestUpdateDraft(t.peer.person === p.person || t.peer.address === p.address)});
-  })}>Ask {p.label} to update</Button>)}</>;
+  const busy = !!pending && !pending.error;
+  return <>{people.map(p => <Button key={p.person || p.address} size="sm" disabled={busy} onClick={() => void start({
+    address: p.address, chat: o ? preferredDMs(o.dms)(p) : undefined,
+    member: p.person ? t.peer.person === p.person : t.peer.address === p.address,
+  })}>{busy && pending.candidate.address === p.address ? "Opening chat…" : "Ask " + p.label + " to update"}</Button>)}
+    {pending?.error && <p role="alert" className="text-danger">{pending.error}</p>}
+  </>;
 }

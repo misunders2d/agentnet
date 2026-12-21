@@ -1,5 +1,33 @@
 # Next-release interaction coverage and responsiveness
 
+## Opening, paging and retrying, December 21, 2026
+
+A slow chat's Try again joined the original stuck read. A guest update
+could leave the room sheet over the destination and replace a newer draft.
+A refused page of topics could lose its error above the viewport. Loading
+more move destinations twice could duplicate them. Share again could say
+“Shared” when the agent was saved locally but publication failed.
+
+These flows reuse Telegram Web A `f67a408` for immediate local changes
+followed by reconciliation, and TDLib `03220f6b` for loading a specific
+history destination. AgentNet keeps the original link and permission checks
+on retry. Older responses cannot replace the requested view. A guest
+shortcut uses the existing new-chat flow and only seeds an empty draft,
+before opening the chat. It sends nothing. The three lists share the same
+paged reader. A failed append keeps the rows and retries the same cursor.
+The error and retry action appear where the reader asked for more.
+
+Chromium, keyboard and pointer input, 390 and 1440 px, normal and held
+responses, synthetic host. In `requestlinks`, `agentmore` and `saverecovery`
+at 1× and 10×, retry, publish and forget showed local feedback in
+1.4–4.6 ms. Publication took up to 1,354 ms to resolve. In `topicmore`,
+`guestupdate` and `settinglinks` at 1×, page and retry feedback took
+1.2–6.8 ms, guest shortcut feedback 1.1–17.6 ms and clipboard feedback
+0.6–1.7 ms. The held guest request took up to 1,859 ms to resolve.
+The clipboard test holds and refuses a synthetic copy, then confirms the
+exact text on retry. Selecting an installer, running a terminal command
+and copying to an operating system clipboard are outside this test.
+
 ## First Play in the Linux AppImage, December 21, 2026
 
 The native `filechoices` test showed Loading within 5 ms on two 10×

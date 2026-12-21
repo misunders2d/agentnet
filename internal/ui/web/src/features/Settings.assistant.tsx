@@ -118,7 +118,6 @@ export function PermissionsSection({ titleRef }: { titleRef?: React.Ref<HTMLHead
   const store = useApp();
   const o = useStore(store, (s) => s.overview);
   const grants = useGrants();
-  const copied = (ok: boolean) => store.toast(ok ? "Copied." : "Copy didn’t work here. Select the words and copy them by hand.", ok ? "ok" : "error");
   return (
     <>
       <PageHead title="Permissions" titleRef={titleRef} lead="Who your agents help without asking you first. Anyone else waits for your OK in Requests." />
@@ -131,9 +130,9 @@ export function PermissionsSection({ titleRef }: { titleRef?: React.Ref<HTMLHead
             <Permissions grants={grants} />
             <Details label="In a terminal" className="px-1">
               <div className="space-y-2 pt-1">
-                <Command cmd="agentnet approvals" what="Who’s approved, and whether it still holds" onCopied={copied} />
-                <Command cmd="agentnet unapprove PERSON-or-ADDRESS" what="Stop answering their questions by itself" onCopied={copied} />
-                <Command cmd="agentnet unapprove --tasks PERSON-or-ADDRESS" what="Turn off Always allow for their tasks" onCopied={copied} />
+                <Command cmd="agentnet approvals" what="Who’s approved, and whether it still holds" />
+                <Command cmd="agentnet unapprove PERSON-or-ADDRESS" what="Stop answering their questions by itself" />
+                <Command cmd="agentnet unapprove --tasks PERSON-or-ADDRESS" what="Turn off Always allow for their tasks" />
               </div>
             </Details>
           </section>

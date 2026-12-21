@@ -75,15 +75,23 @@ export async function copyText(text: string, android?: Host["android"]): Promise
 }
 
 /** Command: a terminal command with a Copy button (in Details only). */
-export function Command({ cmd, what, onCopied }: { cmd: string; what: string; onCopied: (ok: boolean) => void }) {
+export function Command({ cmd, what }: { cmd: string; what: string }) {
   const android = useApp().host.android;
+  const [copy, setCopy] = useState<{ cmd: string; status: string }>();
+  const status = copy?.cmd === cmd ? copy.status : "";
+  const copying = status === "Copying…";
   return (
     <div className="flex items-center gap-2 rounded-xl bg-sunken py-1 pl-3 pr-1">
       <div className="min-w-0 flex-1">
         <code className="block select-text break-all font-mono text-[14px] text-ink">{cmd}</code>
         <span className="text-[14px] text-muted">{what}</span>
+        {status && <span role="status" className="block text-[14px] font-semibold">{status}</span>}
       </div>
-      <button type="button" aria-label={"Copy " + cmd} title="Copy" onClick={async () => onCopied(await copyText(cmd, android))}
+      <button type="button" aria-label={"Copy " + cmd} title="Copy" disabled={copying} onClick={async () => {
+        setCopy({ cmd, status: "Copying…" });
+        const ok = await copyText(cmd, android);
+        setCopy({ cmd, status: ok ? "Copied." : "Copy didn’t work here. Select the words and copy them by hand." });
+      }}
         className="grid size-11 shrink-0 place-items-center rounded-full text-ink hover:bg-surface"><IconCopy size={18} /></button>
     </div>
   );

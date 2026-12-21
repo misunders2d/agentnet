@@ -37,7 +37,7 @@ export function useSteadyChoices<R>(rows:R[],key:(row:R)=>string,scope:string,se
  },onBlurCapture:(e:FocusEvent<HTMLElement>)=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))hold("focus",false);}}};
 }
 
-export interface ChoiceSnapshot<R>{scope:string;rows:R[];total:number;next:string;loading:boolean;error:string;loaded:boolean;seq?:number}
+export interface ChoiceSnapshot<R>{scope:string;rows:R[];total:number;next:string;loading:boolean;error:string;loaded:boolean;seq?:number;failedMore?:boolean}
 export interface ChoiceCache<R>{value?:ChoiceSnapshot<R>}
 interface Page<R>{rows:R[];total:number;next?:string;content?:number;seq?:number}
 export function usePagedChoices<R>(enabled:boolean,scope:string,revision:number,pageSize:number,key:(row:R)=>string,load:(after:string,limit:number)=>Promise<Page<R>>,initialTarget=pageSize,cache?:ChoiceCache<R>){
@@ -51,7 +51,7 @@ export function usePagedChoices<R>(enabled:boolean,scope:string,revision:number,
    const request=pending.current;pending.current=null;
    const config=current.current,valid=()=>live.current&&current.current.enabled&&request.epoch===epoch.current&&request.scope===current.current.scope;
    if(!valid())continue;
-   setState(s=>({...s,loading:true,error:""}));
+   setState(s=>({...s,loading:true,error:"",failedMore:false}));
    try{
     const prior=saved.current.scope===request.scope?saved.current:null;
     const rows=request.more?[...(prior?.rows||[])]:[],seen=new Set(rows.map(config.key)),cursors=new Set<string>();
@@ -74,7 +74,7 @@ export function usePagedChoices<R>(enabled:boolean,scope:string,revision:number,
      if(cache)cache.value=value;
      setState(value);
     }
-   }catch(error){if(valid())setState(s=>({...s,loading:false,error:error instanceof Error?error.message:String(error)}));}
+   }catch(error){if(valid())setState(s=>({...s,loading:false,failedMore:request.more,error:error instanceof Error?error.message:String(error)}));}
   }}finally{running.current=false;}
  };
  const request=(more=false)=>{
@@ -91,5 +91,7 @@ export function usePagedChoices<R>(enabled:boolean,scope:string,revision:number,
   return()=>{epoch.current++;pending.current=null;};
  },[enabled,scope,revision]);
  const shown=saved.current.scope===scope?saved.current:{scope,rows:[] as R[],total:0,next:"",loading:enabled,error:"",loaded:false};
- return {...shown,retry:()=>request(),more:()=>{if(!running.current&&shown.next)request(true);}};
+ // A failed append retains the listed rows and their exact continuation.
+ const more=()=>{if(!running.current&&shown.next)request(true);};
+ return {...shown,retry:shown.failedMore?more:()=>request(),more};
 }

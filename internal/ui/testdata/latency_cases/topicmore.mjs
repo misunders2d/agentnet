@@ -45,7 +45,7 @@ const paged=(box,list,size,total,more)=>{
  const alert=()=>[...(box()?.querySelectorAll('[role="alert"]')||[])].find(e=>shown(e)&&e.textContent.includes(refusalText));
  const next=n=>control(more+' ('+(total-n)+')',box());
  return {count,alert,next,retry:()=>alert()&&control('Try again',alert()),
-  held:n=>waiting()&&onScreen(next(n))&&next(n).disabled&&count()===n&&!alert(),
+  held:n=>{const pending=control('Loading topics…',box());return waiting()&&onScreen(pending)&&pending.disabled&&count()===n&&!alert();},
   ready:n=>count()===n&&!alert()&&next(n)?.disabled===false};
 };
 // Starts and refusals, in order: one input is one read of the exact page.
@@ -62,11 +62,10 @@ await openSearch('topicmore.search-open');
 await fill('topicmore.search',field(),topicWord,()=>field()?.value===topicWord,'exact topic query visible',()=>found.ready(8));
 pageRefusals=1;
 await tap('topicmore.search-more-refused',found.next(8),()=>found.held(8),'next-page control disabled and first page retained while pending',
- ()=>onScreen(found.alert())&&found.count()===8&&found.next(8)?.disabled===false);
-// Try again reloads what is listed; the next page needs its own input.
-await tap('topicmore.search-retry',found.retry(),()=>found.held(8),'refusal clears and the list shows it is loading',()=>found.ready(8));
-await tap('topicmore.search-more',found.next(8),()=>found.held(8),'next-page control disabled and first page retained while pending',()=>found.ready(16));
-reads('0,8 refused,0,8');
+ ()=>onScreen(found.alert())&&found.count()===8&&!!found.retry()&&!found.next(8));
+await tap('topicmore.search-retry',found.retry(),()=>found.held(8),'refusal clears while the exact next page is retried',()=>found.ready(16));
+await tap('topicmore.search-more',found.next(16),()=>found.held(16),'next-page control disabled and first pages retained while pending',()=>found.count()===20&&!found.next(20)&&!found.alert());
+reads('0,8 refused,8,16');
 await tap('topicmore.search-clear',control('Clear search')||control('Cancel'),()=>!field()?.value&&!found.count(),'query and its topics leave');
 
 await chat();
@@ -78,31 +77,17 @@ await tap('topicmore.all-retry',listed.retry(),()=>waiting()&&!listed.alert()&&v
 await tap('topicmore.all-more',listed.next(30),()=>listed.held(30),'next-page control disabled and first page retained while pending',()=>listed.ready(60));
 reads('0 refused,0,30');
 
-// Collect these so one run names every control that still leaves the person
-// without a visible pending state or refusal. A second after the answer is
-// late enough to call it missing.
-const silent=[];
-const check=async(id,el,pending,description,complete)=>{
- const before=topicReads.length;
- let answered;
- const within=(visible,what)=>()=>{
-  if(visible())return true;
-  if(topicReads.length>before&&!waiting()&&performance.now()-(answered??=performance.now())>1000)throw Error(id+': '+what);
-  return false;
- };
- try{await tap(id,el,within(pending,'no visible pending state before the answer'),description,within(complete,'answer never shown'));}
- catch(e){silent.push(e.message);}
- await until(()=>!waiting(),'topic read answered');
-};
 pageRefusals=1;
-await check('topicmore.all-more-refused',listed.next(60),()=>listed.held(60),'next-page control disabled and listed topics retained while pending',
- ()=>onScreen(listed.alert())&&listed.count()===60);
+await tap('topicmore.all-more-refused',listed.next(60),()=>listed.held(60),'next-page control disabled and listed topics retained while pending',
+ ()=>onScreen(listed.alert())&&listed.count()===60&&!!listed.retry()&&!listed.next(60));
+await tap('topicmore.all-more-retry',listed.retry(),()=>listed.held(60),'listed topics remain visible while retrying the exact page',()=>listed.count()===65&&!listed.next(65)&&!listed.alert());
+reads('60 refused,60');
 await closeSheet('topicmore.all-close','All topics');
 if(control('Back to chats'))await tap('topicmore.back',control('Back to chats'),()=>onScreen(control('Search chats'))||onScreen(field()),'chat list returns');
 await openSearch('topicmore.search-reopen');
 pageRefusals=1;
-await fill('topicmore.search-refused',field(),topicWord,()=>field()?.value===topicWord,'exact topic query visible',()=>onScreen(found.alert()));
-await check('topicmore.search-retry-empty',found.retry(),()=>waiting()&&!found.alert()&&!visibleText('Nothing matches'),'refusal clears without claiming that nothing matches while pending',
+await fill('topicmore.search-refused',field(),topicWord,()=>field()?.value===topicWord,'exact topic query visible',()=>onScreen(found.alert())&&!visibleText('Nothing matches'));
+await tap('topicmore.search-retry-empty',found.retry(),()=>waiting()&&!found.alert()&&visibleText('Searching topics…')&&!visibleText('Nothing matches'),'refusal clears without claiming that nothing matches while pending',
  ()=>found.ready(8));
 
 const original=()=>root.querySelector('[data-mid="'+foundTopics[0].id+'"] [data-message-bubble]');
@@ -115,11 +100,10 @@ await tap('topicmore.move-open',sheetAction('Move to topic…'),()=>!!move(),'mo
 await retire();
 const places=()=>[...move().querySelectorAll('select option')].map(o=>o.value).filter(v=>v&&v!=='new');
 const moveAlert=()=>[...move().querySelectorAll('[role="alert"]')].find(e=>e.textContent.includes(refusalText));
-const loading=()=>waiting()&&!moveAlert()&&(!load()||load().disabled);
+const loading=()=>{const pending=control('Loading topics…',move());return waiting()&&!moveAlert()&&onScreen(pending)&&pending.disabled;};
 topicReads.length=0;
 pageRefusals=1;
-await check('topicmore.move-more-refused',load(),loading,'next destinations shown pending',()=>onScreen(moveAlert())&&!!load()&&!load().disabled);
-await check('topicmore.move-more',load(),loading,'refusal clears and next destinations shown pending',
+await tap('topicmore.move-more-refused',load(),loading,'next destinations shown pending',()=>onScreen(moveAlert())&&!!load()&&!load().disabled);
+await tap('topicmore.move-more',load(),loading,'refusal clears and next destinations shown pending',
  ()=>places().length===205&&new Set(places()).size===205&&!load()&&!moveAlert());
 reads('200 refused,200');
-assert(!silent.length,silent.join('; '));

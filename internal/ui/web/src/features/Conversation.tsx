@@ -169,8 +169,13 @@ function Loading({ o }: { o: NonNullable<Open> }) {
   const overview = useStore(store, (s) => s.overview);
   const groupPending = useStore(store, (s) => s.groupContextPending === o.id);
   const names = useAgentNames();
-  const [slow, setSlow] = useState(false);
-  useEffect(() => { const x = setTimeout(() => setSlow(true), 6000); return () => clearTimeout(x); }, []);
+  const failed = useStore(store, s => s.failedOpen === o);
+  const [phase, setPhase] = useState<"opening" | "slow" | "retry">("opening");
+  useEffect(() => {
+    if (phase === "slow" || failed) return;
+    const timer = setTimeout(() => setPhase("slow"), 6000);
+    return () => clearTimeout(timer);
+  }, [phase, failed, o.id]);
   // Its header is the chat list's: who it is with, where the real header puts it.
   const item = useMemo(() => chatList(overview, names).find((i) => (o.kind === "dm" ? i.open.kind === "dm" && i.open.id === o.id : i.open.kind === "thread" && i.peer === o.peer)), [overview, names, o]);
   const size = wide ? 48 : 36;
@@ -205,10 +210,12 @@ function Loading({ o }: { o: NonNullable<Open> }) {
             className={"an-sketch h-10 rounded-[20px] border-[1.5px] border-outline/30 shadow-[2px_2px_0_0_rgb(27_21_48/.08)] " + w + (mine ? " self-end rounded-br-md bg-mine" : " rounded-bl-md bg-surface")} />
         ))}
         {groupPending && <p role="status" className="mt-2 self-center text-[14px] text-text-2">Updating verified group details. Sending is paused until verification finishes.</p>}
-        {slow && !groupPending && (
+        {!groupPending && (phase !== "opening" || failed) && (
           <p className="mt-2 self-center text-[14px] text-text-2">
-            Still opening…{" "}
-            <button type="button" onClick={() => { const c = store.get().open; if (c) void store.open({ ...c }); }} className="min-h-11 font-semibold text-agent-ink underline underline-offset-2">Try again</button>
+            {phase === "retry" && !failed ? "Trying again…" : <>
+              {failed ? "Couldn’t open this conversation." : "Still opening…"}{" "}
+              <button type="button" onClick={() => { setPhase("retry"); void store.retryOpen(o); }} className="min-h-11 font-semibold text-agent-ink underline underline-offset-2">Try again</button>
+            </>}
           </p>
         )}
       </div>

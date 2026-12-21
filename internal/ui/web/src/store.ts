@@ -27,25 +27,10 @@ import { invitationResult, type InvitationSend, type InvitationTarget } from "./
 import { readKey, readScope, topicRows, newVisit, armEntry, enterScope, clearScope, shownVisit, reportVisible, readable, type ReadVisit, type ReadVisitState } from "./read-visit";
 import { captureDismiss, pendingDismissFor, pendingDismissOffscreenFor, projectDismissedOverview, projectDismissedViews, pruneDismissPending } from "./dismiss-projection";
 
-import type * as ST from "./store.types";
-export type Conn = ST.Conn;
-export type Open = ST.Open;
-export type Draft = ST.Draft;
-export type StagedFile = ST.StagedFile;
-type PendingSendDraft = ST.PendingSendDraft;
-export type Toast = ST.Toast;
-export type MessageLanding = ST.MessageLanding;
-export type Tab = ST.Tab;
-export type View = ST.View;
-type ConfirmedRead = ST.ConfirmedRead;
-export type PendingReaction = ST.PendingReaction;
-export type ReminderIntent = ST.ReminderIntent;
-export type ReminderChange = ST.ReminderChange;
-type PendingDismiss = ST.PendingDismiss;
-export type AttentionReplyTarget = ST.AttentionReplyTarget;
-export type AttentionReply = ST.AttentionReply;
-export type State = ST.State;
-export type PendingGroupChange = ST.PendingGroupChange;
+import type { Conn, Open, Draft, StagedFile, PendingSendDraft, Toast, MessageLanding, Tab, View, ConfirmedRead,
+  PendingReaction, ReminderIntent, ReminderChange, PendingDismiss, AttentionReplyTarget, AttentionReply, State, PendingGroupChange } from "./store.types";
+export type { Conn, Open, Draft, StagedFile, Toast, MessageLanding, Tab, View, PendingReaction, ReminderIntent,
+  ReminderChange, AttentionReplyTarget, AttentionReply, State, PendingGroupChange };
 const WRITE_NOTICE_MS = 350; // defer the notice for quick writes while leaving time to paint on a busy renderer
 const VIEWS_KEPT = 24; // conversations kept for an instant reopen (loaded again when opened)
 const reminderVersion = (r?: T.ReminderView) => JSON.stringify(r ? [r.message, r.conv, r.from, r.due, r.revision, r.writer] : null);
@@ -1721,7 +1706,7 @@ export class Store {
 
   // A new destination appears on input; cached content is shown immediately,
   // otherwise its header/loading view appears while the exact request runs.
-  async open(o: Open) {
+  async open(o: Open, fresh = false) {
     this.unreadReturn=null;this.savedDrafts.flush();this.namesRead.clear();
     this.dismissMessageLanding();
     if (!o) { this.close(); return; }
@@ -1733,13 +1718,12 @@ export class Store {
     const differentPending = this.state.pending && (this.state.pending.kind !== o.kind || this.state.pending.id !== o.id);
     if (!cur || cur.kind !== o.kind || cur.id !== o.id || differentPending) this.beginReadVisit(undefined, o);
     else if (this.readAcknowledged.entering === cur) this.readAcknowledged.entering = o;
-    if ((cur && cur.kind === o.kind && cur.id === o.id) || cached) {
-      this.set({ tab: "chats", open: o, pending: null, ...this.viewPatch(o, cached ?? null, cur?.id === o.id) });
-      await this.loadOpen(o);
+    if (cached) {
+      this.set({ tab: "chats", open: o, pending: null, ...this.viewPatch(o, cached, cur?.id === o.id) });
     } else {
-      this.set({ tab: "chats", open: o, pending: o, dm: null, thread: null, typing: null });
-      await this.loadOpen(o);
+      this.set({ tab: "chats", open: o, pending: o, failedOpen: null, dm: null, thread: null, typing: null });
     }
+    await this.loadOpen(o, fresh);
     if (this.state.open === o && !this.refreshed.has(o.id)) { // once per open: receipts the server still holds
       this.refreshed.add(o.id);
       this.api.refresh(o.id).catch(() => {});
@@ -1768,6 +1752,20 @@ export class Store {
     const open: NonNullable<Open> = chat ? { kind: "dm", id: row.conv!, ...focus } : { kind: "thread", id: row.thread!, peer: row.peer, ...focus };
     try { return await this.landing.start({ open, row }); }
     catch (error) { this.toast(errorText(error), "error"); return false; }
+  }
+
+  // An explicit retry must neither join the stuck read nor drop a link's
+  // destination checks. New request identities retire late responses.
+  async retryOpen(o: NonNullable<Open>) {
+    if (this.get().open !== o) return;
+    if (this.landing.active) {
+      try { await this.landing.retry(); } catch (e) { this.toast(errorText(e), "error"); }
+      return;
+    }
+    const m = this.state.messageLanding;
+    if (m?.target.reminder !== o) return this.open({ ...o }, true);
+    this.set({ messageLanding: { ...m, target: { ...m.target, reminder: { ...o } } } });
+    await this.retryMessageLanding();
   }
 
   private threadPeer(id: string) {
@@ -2053,8 +2051,7 @@ export class Store {
       if (groupPending && this.latestFetch.get(o.id) !== request) return false;
       if (!this.fetching.has(o.id) && !this.state.views[o.id]) this.latestFetch.delete(o.id);
       if (!wanted()) return false;
-      // Its placeholder then says it is still opening, with Try again.
-      if (this.state.pending === o) this.set({ open: o, pending: null, dm: null, thread: null, typing: null });
+      if (!this.state.views[o.id]) this.set({ pending: null, failedOpen: groupPending ? null : o });
       if (groupPending) { this.set({groupContextPending: o.id}); return false; }
       this.toast(errorText(e), "error");
       return false;

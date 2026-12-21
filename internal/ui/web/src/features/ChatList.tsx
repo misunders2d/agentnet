@@ -82,9 +82,9 @@ export function ChatList() {
   const [mode, setMode] = useState(readListMode);
   const [collapsed, setCollapsed] = useState<Partial<Record<ChatItem["kind"], boolean>>>({});
   const [searching, setSearching] = useState(false);
-  const [topicHits, setTopicHits] = useState(0); // topics the search found (ChatList.topics.tsx)
+  const [emptyTopics, setEmptyTopics] = useState("");
   const [scope, setScope] = useState<SearchScope>("all"); // the search's All, Links or Files (ChatList.messages.tsx)
-  const [found, setFound] = useState({ count: 0, done: true }); // messages the search found
+  const [emptyMessages, setEmptyMessages] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLUListElement>(null);
   const messages = useRef<HTMLDivElement>(null);
@@ -294,8 +294,8 @@ export function ChatList() {
             </ul>
           )}
           {!q && !outbox && !items.length && overview.person && <NoChats />}
-          {q && chatsShown && overview.topic_list && <TopicResults query={q} onCount={setTopicHits} />}
-          {q && chatsShown && <SearchExtras query={q} overview={overview} none={!shown.length && !topicHits && found.done && !found.count} />}
+          {q && chatsShown && overview.topic_list && <TopicResults query={q} onEmpty={setEmptyTopics} />}
+          {q && chatsShown && <SearchExtras query={q} overview={overview} none={!shown.length && (!overview.topic_list || emptyTopics === q) && emptyMessages === q} />}
           {q && (
             <div ref={messages} onKeyDown={(e) => {
               if (e.defaultPrevented || e.key !== "ArrowUp" || hits()[0] !== e.target) return;
@@ -303,7 +303,7 @@ export function ChatList() {
               const rows = chatsShown ? results.current?.querySelectorAll<HTMLButtonElement>('[data-part="chat-row"]') : undefined;
               (rows?.[rows.length - 1] || search.current)?.focus();
             }}>
-              <MessageResults query={q} scope={scope} onState={setFound} />
+              <MessageResults query={q} scope={scope} onEmpty={setEmptyMessages} />
             </div>
           )}
         </>

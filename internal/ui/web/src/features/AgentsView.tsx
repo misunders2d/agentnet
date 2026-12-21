@@ -170,6 +170,7 @@ function NamedAgents({ o, data }: { o: T.Overview; data: ReturnType<typeof useAg
   const [sheet, setSheet] = useState<null | { agent?: T.CatalogAgent }>(null);
   const [off, setOff] = useState<T.CatalogAgent | null>(null);
   const [unshared, setUnshared] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const connect = useRef<HTMLButtonElement>(null);
   const c = catalog.v;
@@ -182,10 +183,15 @@ function NamedAgents({ o, data }: { o: T.Overview; data: ReturnType<typeof useAg
   const available=(c.harnesses||[]).filter(h=>h.found&&!occupied.has(h.name));
   const editable=(c.harnesses||[]).filter(h=>h.found&&(h.name===sheet?.agent?.record.harness||!occupied.has(h.name)));
   const change = async (body: T.AgentCatalogChange, ok: string) => {
+    const publish = body.action === "publish";
+    if (publish) setSharing(true);
     const r = await store.run((api) => api.changeAgents(body));
+    if (publish) setSharing(false);
     if (!r) return false;
     setUnshared(!r.published);
-    store.toast(r.published ? ok : ok + " Others can’t see the change yet.", r.published ? "ok" : undefined);
+    if (r.published) store.toast(ok, "ok");
+    else if (publish) store.toast("Sharing wasn’t confirmed. Try sharing again.", "error");
+    else store.toast(ok + " Sharing wasn’t confirmed.");
     return true;
   };
   const save = (s: AgentSetup) => {
@@ -203,8 +209,9 @@ function NamedAgents({ o, data }: { o: T.Overview; data: ReturnType<typeof useAg
         isDefault={making ? making === a.record.id : !!a.default} saving={turningOff.includes(a.record.id) ? "Turning off…" : making === a.record.id ? "Saving…" : ""} onDefault={making ? undefined : () => void makeDefault(a)} />)}
       {unshared && (
         <p className="flex flex-wrap items-center gap-x-3 rounded-2xl bg-guest-bg px-3.5 py-2 text-[14px] font-semibold text-guest-ink">
-          Saved here, but others can’t see the change yet.
-          <button type="button" className="min-h-11 font-bold underline underline-offset-2" onClick={() => change({ action: "publish" }, "Shared.")}>Share again</button>
+          Saved here. Sharing hasn’t been confirmed.
+          <button type="button" className="min-h-11 font-bold underline underline-offset-2" disabled={sharing}
+            onClick={() => change({ action: "publish" }, "Shared.")}>{sharing ? "Sharing…" : "Share again"}</button>
         </p>
       )}
       <div className="flex flex-wrap gap-2 pt-1">

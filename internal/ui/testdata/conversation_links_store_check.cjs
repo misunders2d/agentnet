@@ -47,6 +47,41 @@ const calls=[],host={workspace:{id:'default',handle:'a'.repeat(32)},platform:'da
  assert.equal(rebound.draft(conv).files,undefined,'retired binding never reuses staged files');assert.equal(rebound.get().open,null);
  back.stop();rebound.stop();
 
+ // Retrying a slow destination must repeat its original checks, even when
+ // the stale read later returns a perfectly usable view of that chat.
+ for(const kind of ['topic','unread','reminder']){
+  let release,attempts=0;
+  const message={id:root,lid:root,claimed_key:'author',dir:'in',topic};
+  const retry=new Store({...host,workspaces:undefined,api:async(path,body)=>{
+   assert.equal(path,'/api/dm?id='+conv+'&group_refs=0');assert.equal(body,undefined);
+   if(++attempts===1)return new Promise(resolve=>{release=resolve;});
+   if(kind==='topic')return{id:conv,topics:[],messages:[message]};
+   if(kind==='unread')return{id:conv,topics:[{id:topic}],messages:[{...message,claimed_key:'different'}]};
+   return{id:conv,topics:[{id:topic}],messages:[{...message,body:'Latest'}]};
+  }});
+  retry.setDraft(conv,draft);
+  const opening=kind==='topic'?retry.openLinkTarget(conv,'topic',{topic})
+   :kind==='unread'?retry.openUnreadRow({key:'one',kind:'chat',conv,author:'author',...message})
+   :retry.openMessage(root,{conv,dir:'in'},{from:'bob/desk'});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(retry.get().verifying,true);
+  const target=retry.get().open;
+  await Promise.all([retry.retryOpen(target),retry.retryOpen(target)]);
+  assert.equal(attempts,2);
+  release({id:conv,topics:[{id:topic}],messages:[{...message,body:'Old'}]});
+  await opening;
+  await retry.retryOpen(target); // obsolete control
+  assert.equal(attempts,2);
+  if(kind==='reminder'){
+   assert.equal(retry.get().open.focus,root);assert.equal(retry.get().views[conv].messages[0].body,'Latest');
+  }else{
+   assert.equal(retry.get().open,null,kind+' retry must reject an unavailable target');
+   assert.ok(retry.get().toasts.length,'the reader sees the refusal');
+  }
+  assert.equal(retry.draft(conv).files[0],file);
+  retry.stop();
+ }
+
  // A viewed device topic acknowledges exact outgoing and incoming IDs once.
  const ids={topic:'1'.repeat(32),question:'2'.repeat(32),answer:'3'.repeat(32),sibling:'4'.repeat(32)};
  const reads=[];let failRead=false;

@@ -51,13 +51,12 @@ if(slDaemon){
  const cmd='agentnet unapprove PERSON-or-ADDRESS',code=[...scope().querySelectorAll('code')].find(c=>c.textContent===cmd),row=code.parentElement.parentElement;
  // The clipboard may take time or refuse. The pressed command must say so itself: the shared
  // toast appears only after the answer and names no command.
- const own=()=>{const b=row.querySelector('button');return[label(b),b.disabled,b.getAttribute('aria-disabled'),b.getAttribute('aria-busy'),b.innerHTML,row.textContent].join('|');};
  for(const [id,done] of [['refused','Copy didn’t work here'],['retry','Copied']]){
-  const before=own(),count=reports.copyAttempts.length;
-  await tap('settinglinks.copy-'+id,row.querySelector('button'),()=>!!slAnswer&&own()!==before&&onScreen(row),'the exact command shows its own copy in progress while the clipboard has not answered');
-  const pendingState=own();assert(slAnswer&&reports.copyAttempts.length===count,'clipboard answer still held');
+  const status=()=>row.querySelector('[role=status]'),count=reports.copyAttempts.length;
+  await tap('settinglinks.copy-'+id,row.querySelector('button'),()=>!!slAnswer&&onScreen(status())&&status().textContent==='Copying…'&&row.querySelector('button').disabled,'the exact command shows its own copy in progress while the clipboard has not answered');
+  assert(slAnswer&&reports.copyAttempts.length===count,'clipboard answer still held');
   slAnswer();
-  await until(()=>reports.copyAttempts.length===count+1&&own()!==pendingState&&scope().textContent.includes(done),'exact copy outcome '+id);
+  await until(()=>reports.copyAttempts.length===count+1&&onScreen(status())&&status().textContent.includes(done)&&!row.querySelector('button').disabled,'exact copy outcome '+id);
   assert(reports.copyAttempts.at(-1).text===cmd,'exact command copied');
  }
  assert(!reports.apiCalls.some(c=>c.method==='write'),'copying a command runs and changes nothing');

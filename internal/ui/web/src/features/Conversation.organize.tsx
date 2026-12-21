@@ -8,21 +8,25 @@ import { sendID } from "../optimistic.mjs";
 import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { shownText } from "./Message.model";
+import { usePagedChoices } from "./Conversation.choices";
 import { shownWithoutMarker } from "../reply-quote.mjs";
 
 export function OrganizeMessages({ dm, thread, ids, merge, onClose, onDone }: {
   dm?: T.DMThread; thread?: T.Thread; ids: string[]; merge?: string; onClose: () => void; onDone: () => void;
 }) {
   const store = useApp(), [destination, setDestination] = useState(thread ? "" : "new"), [title, setTitle] = useState("");
-  const [directTopics,setDirectTopics]=useState<T.ThreadSummary[]>([]),[next,setNext]=useState<string|undefined>(),[moved,setMoved]=useState<string|null>(null);
+  const [moved,setMoved]=useState<string|null>(null);
   const [review, setReview] = useState<TopicOrganizationReview | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const fresh = useRef(sendID()), running = useRef(false), original = useRef(store.get().open), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const count = ids.length, tooMany = count > 200;
   const current = () => alive.current && store.isActive() && store.get().open === original.current && !store.get().pending;
-  const loadTopics=async(before?:string)=>{if(!thread)return;try{const page=await store.api.topics({peer:thread.peer,before,limit:200,agent_host:thread.topic?.agent_host,agent_key:thread.topic?.agent_key,agent_id:thread.topic?.agent_id||""});if(current()){setDirectTopics(prior=>before?[...prior,...(page.topics||[])]:page.topics||[]);setNext(page.next);}}catch(e){if(current())setError(errorText(e));}};
-  useEffect(()=>{void loadTopics();},[]);
-  const topics = (thread ? directTopics : dm?.topics || []).filter(t => (thread || t.state === "active") && t.id !== merge && t.id !== thread?.topic?.id && (!thread || t.agent_host === thread.topic?.agent_host && t.agent_key === thread.topic?.agent_key && (t.agent_id || "") === (thread.topic?.agent_id || "")));
+  const page = usePagedChoices<T.ThreadSummary>(!!thread, thread?.id || "", 0, 200, t => t.id, async (before, limit) => {
+    const p = await store.api.topics({peer:thread!.peer, before, limit, agent_host:thread!.topic?.agent_host,
+      agent_key:thread!.topic?.agent_key, agent_id:thread!.topic?.agent_id || ""});
+    return {rows:p.topics || [], total:p.matched, next:p.next};
+  });
+  const topics = (thread ? page.rows : dm?.topics || []).filter(t => (thread || t.state === "active") && t.id !== merge && t.id !== thread?.topic?.id && (!thread || t.agent_host === thread.topic?.agent_host && t.agent_key === thread.topic?.agent_key && (t.agent_id || "") === (thread.topic?.agent_id || "")));
   const destinationName = destination === "new" ? title.trim() : destination==="main"?"Main":topics.find(t => t.id === destination)?.title || "Selected topic";
   const prepare = async () => {
     if (running.current || !count || tooMany || !destination || destination === "new" && !title.trim() || !current()) return;
@@ -65,7 +69,10 @@ export function OrganizeMessages({ dm, thread, ids, merge, onClose, onDone }: {
         <label className="block font-semibold">Destination<select aria-label="Destination topic" value={destination} onChange={e => setDestination(e.target.value)} className="mt-1 h-12 w-full rounded-xl bg-surface px-3 stroke">
           {thread&&<option value="">Choose a topic</option>}<option value="new">A new topic</option>{!thread&&!merge&&<option value="main">Main flow</option>}{topics.map(t => <option key={t.id} value={t.id}>{t.title || "Untitled topic"}</option>)}
         </select></label>
-        {next&&<Button variant="ghost" onClick={()=>void loadTopics(next)}>Load more topics</Button>}
+        {page.error && <p role="alert" className="text-danger">Topics didn’t load: {page.error}</p>}
+        {(page.loading || page.next || page.error) && <Button variant="ghost" disabled={page.loading} onClick={page.error ? page.retry : page.more}>
+          {page.loading ? "Loading topics…" : page.next ? "Load more topics" : "Try again"}
+        </Button>}
         {destination === "new" && <label className="block font-semibold">New topic name<input autoFocus value={title} maxLength={TOPICS.titleMax} onChange={e => setTitle(e.target.value)} className="mt-1 h-12 w-full rounded-xl bg-surface px-3 stroke" /></label>}
       </fieldset>}
     <details className="mb-3"><summary className="min-h-11 cursor-pointer font-semibold">Selected messages ({count})</summary>
