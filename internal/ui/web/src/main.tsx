@@ -27,13 +27,19 @@ function HostControlsClaim({ host, root }: { host: Host; root: HTMLElement }) {
 export async function mount(root: HTMLElement, host: Host): Promise<void> {
   root.classList.add("an-root");
   root.lang = navigator.language || "en";
-  // Firefox on Windows resolves its first monospace family synchronously
-  // through the browser process. Do that before startup work there can
-  // stall the first review sheet. FontFaceSet.load alone left this cold.
+  // On Windows, Firefox asks the browser process synchronously for the
+  // first monospace text in Review and Tahoma in the schedule editor.
+  // Resolve both before that process gets busy. FontFaceSet.load left
+  // the first lookup cold.
   if (!live && /Windows.*Firefox\//.test(navigator.userAgent)) {
     try {
       const ctx = document.createElement("canvas").getContext("2d");
-      if (ctx) { ctx.font = "14px monospace"; ctx.measureText("0"); }
+      if (ctx) {
+        ctx.font = "14px monospace";
+        ctx.measureText("0");
+        ctx.font = "14px Tahoma";
+        ctx.measureText("0");
+      }
     } catch { /* Font warm-up is optional if canvas is unavailable. */ }
   }
   const app = document.createElement("div");
