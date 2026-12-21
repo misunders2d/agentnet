@@ -41,7 +41,34 @@ async function world(scope){
  const store=new Store(host);await store.start();await store.open({kind:'dm',id:conv});await pause(50);
  let seq=10;
  const send=async keys=>{dm=0;overview=0;fn({type:'change',seq:++seq,...(keys?{keys}:{})});await pause(50);return {dm,overview};};
- return {store,send};
+ return {store,send,disconnect:()=>fn({type:'disconnect'})};
+}
+{
+ // A tap during backoff wakes the same recovery loop. Another tap during
+ // the read must not open a second stream or leave a scheduled read behind.
+ const {store,disconnect}=await world();
+ const read=store.api.overview;
+ let reads=0,release;
+ const blocked=new Promise(resolve=>{release=resolve;});
+ store.api.overview=async()=>{reads++;await blocked;return read();};
+ disconnect();
+ assert.equal(reads,0);
+ store.retryNow();
+ await new Promise(setImmediate);
+ assert.equal(reads,1,'manual retry starts before the scheduled delay');
+ assert.equal(store.get().retrying,true);
+ store.retryNow();
+ release();
+ await new Promise(setImmediate);
+ assert.equal(store.get().conn,'live');
+ assert.equal(store.get().retrying,false);
+ assert.equal(store.wakeRecovery,undefined);
+ assert.equal(reads,1,'one in-flight reconnect');
+ disconnect();
+ store.stop();
+ await new Promise(setImmediate);
+ assert.equal(store.recovering,false,'workspace stop releases a delayed recovery');
+ assert.equal(reads,1,'no read after workspace stop');
 }
 {
  const w=await world(['c:'+conv,'c:'+old]);

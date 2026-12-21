@@ -146,10 +146,15 @@ outcomeSummary?.scrollIntoView({block:'center'});
 await tap('inlinechoices.outcomes',outcomeSummary,
  ()=>outcomes.open&&onScreen(secondaryActions()),
  'grouped send exposes its second exact agent outcome');
-await tap('inlinechoices.outcome-actions',secondaryActions(),
- ()=>onScreen(sheetAction('Details')),'the secondary outcome opens its own actions');
-
-const outcomeTitle=sheetAction('Details')?.closest('[role="dialog"]')?.querySelector('h2')?.textContent;
+// Details sits below the fold in a short window. Match the visible sheet
+// to the selected agent and original question, including duplicate names.
+const outcomeAgent=secondaryActions().getAttribute('aria-label').slice('Actions for '.length);
+const outcomeSheet=()=>sheetAction('Details')?.closest('[role="dialog"]');
+await tap('inlinechoices.outcome-actions',secondaryActions(),()=>{
+ const box=outcomeSheet(),heading=box?.querySelector('h2');
+ return onScreen(heading)&&heading.textContent.startsWith(outcomeAgent)&&box.textContent.includes(inlineSecondary.body)&&onScreen(control('Reply',box));
+},'the secondary outcome opens its own actions');
+const outcomeTitle=outcomeSheet().querySelector('h2').textContent;
 await closeSheet('inlinechoices.outcome-actions-close',outcomeTitle);
 const openOriginal=row(inlineForward)?.querySelector('[data-forwarded-item] button');
 await jump('inlinechoices.forward-original',openOriginal,inlineOriginal);

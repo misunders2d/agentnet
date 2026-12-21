@@ -8,6 +8,13 @@ import { errorText, type T } from "../api";
 import { unsentIn, useStore } from "../store";
 import { Button, IconButton } from "../ui/Button";
 
+export function ConnectionRetry({ className, large }: { className?: string; large?: boolean }) {
+  const store = useApp();
+  const retrying = useStore(store, s => s.retrying);
+  return <Button className={className} size={large ? "md" : "sm"} variant={large ? undefined : "outline"}
+    disabled={retrying} onClick={() => store.retryNow()}>{retrying ? "Connecting…" : "Try again"}</Button>;
+}
+
 export function ConnectionBanner() {
   const store = useApp();
   const conn = useStore(store, (s) => s.conn);
@@ -40,7 +47,7 @@ export function ConnectionBanner() {
   return (
     <div role="status" className="flex items-center gap-3 border-b-[1.5px] border-outline bg-guest-bg px-4 py-2 text-guest-ink">
       <span className="flex-1 text-sm font-semibold">{text}</span>
-      {conn !== "updating" && <Button size="sm" variant="outline" onClick={() => store.retryNow()}>Try again</Button>}
+      {conn !== "updating" && <ConnectionRetry />}
     </div>
   );
 }

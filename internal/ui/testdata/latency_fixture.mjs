@@ -1406,7 +1406,8 @@ try {
    : b.textContent.includes(p1==='direct'?'Portable Pi':'Vitalii');
   return match&&onScreen(b);
  });
- await until(initialChat,'visible initial chat row');await frame();await frame();assert(initialChat(),'initial chat control disappeared before input');reports.initialControl={visible:true,paintOpportunityFrames:2,readyAtMs:performance.now(),fonts:document.fonts.status};
+ const initialControl=suite==='connectchoices'?()=>buttons().find(b=>label(b)==='Try again'&&b.closest('[role="alert"]')&&onScreen(b)):initialChat;
+ await until(initialControl,'visible initial chat or retry control');await frame();await frame();assert(initialControl(),'initial chat control disappeared before input');reports.initialControl={visible:true,paintOpportunityFrames:2,readyAtMs:performance.now(),fonts:document.fonts.status};
  if(suite==='messageactions'){
   const [older,newer]=messageBatch;
   const row=m=>root.querySelector('[data-mid="'+m.id+'"]');

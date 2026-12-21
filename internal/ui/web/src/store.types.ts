@@ -124,6 +124,7 @@ export interface State {
   typing: T.TypingView | null;
   invitations: T.GroupInvitationView[];
   conn: Conn;
+  retrying?: boolean;
   version: string;           // the program serving this page when it loaded
   newVersion: string;        // a newer program now serves it (reload to use)
   unsent: boolean;           // a send begun here is not yet stored, or failed with its Retry (sends.unsent)

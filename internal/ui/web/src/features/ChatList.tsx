@@ -19,6 +19,7 @@ import { CandidateRow, NewChatButton, StartingChat, candidates, matches, useStar
 import { WorkspacePill } from "./WorkspaceSwitcher";
 import { AgentAvatar, PersonAvatar } from "../ui/Avatar";
 import { Button, IconButton } from "../ui/Button";
+import { ConnectionRetry } from "./Status";
 import { words } from "../skin/brand";
 import { outboxAttention } from "../outbox-attention";
 import { Outbox } from "./Outbox";
@@ -423,12 +424,11 @@ function NoName() {
 }
 
 function LoadFailed({ text }: { text: string }) {
-  const store = useApp();
   return (
     <div role="alert" className="mx-4 mt-6 rounded-2xl bg-danger-bg p-4 text-danger stroke lg:mx-3">
       <p className="font-bold">Your chats didn’t load</p>
       <p className="mt-1 text-[14px]">{text}</p>
-      <Button variant="outline" size="sm" className="mt-3" onClick={() => store.retryNow()}>Try again</Button>
+      <ConnectionRetry className="mt-3" />
     </div>
   );
 }

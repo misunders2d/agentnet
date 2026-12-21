@@ -61,7 +61,6 @@ const draftsKey = (ws: string) => brand.storage + ".drafts." + ws;
 export const unsentIn = (s: Pick<State, "drafts" | "unsent"> & Partial<Pick<State,"scheduleSaves" | "messageChanges" | "reminderChanges" | "pictureChange" | "personRename" | "personCreation" | "workspaceRename" | "googleAccessChange" | "deviceDecisions" | "deviceRemovals" | "agentDismissals" | "groupDecisions" | "groupChanges" | "groupCreation" | "invitationSends" | "teamCreation" | "teamChanges">>) => s.unsent || !!s.googleAccessChange && !s.googleAccessChange.saved && !s.googleAccessChange.error || !!s.workspaceRename && !s.workspaceRename.saved && !s.workspaceRename.error || !!s.personCreation && !s.personCreation.saved && !s.personCreation.error || !!s.personRename && !s.personRename.saved && !s.personRename.error || Object.values(s.invitationSends || {}).some(p => !p.done && !p.error) || !!s.groupCreation && !s.groupCreation.done && !s.groupCreation.error || Object.values(s.teamChanges || {}).some(p => !p.saved && !p.error) || !!s.teamCreation && !s.teamCreation.saved && !s.teamCreation.error || Object.values(s.groupChanges || {}).some(p => !p.saved && !p.error) || Object.values(s.groupDecisions || {}).some(p => !p.saved) || Object.values(s.deviceDecisions || {}).some(p => !p.saved) || Object.values(s.deviceRemovals || {}).some(p => !p.saved) || Object.values(s.agentDismissals || {}).some(p => !p.saved) || !!s.pictureChange && !s.pictureChange.saved || Object.keys(s.reminderChanges || {}).length > 0 || Object.values(s.messageChanges || {}).some(p => p.status === "pending" || p.status === "failed" && p.action === "edit") || Object.values(s.scheduleSaves || {}).some(slot=>!!slot.attempt && (slot.status==="saving" || slot.status==="uncertain")) || Object.values(s.drafts).some((d) => d.text || (d.files && d.files.length));
 
 const recovery = { update: [500, 1000, 2000, 4000, 8000, 15000, 30000], missed: [1000, 3000, 8000] };
-const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Store {
   unreadReviewSize = 50;
@@ -133,6 +132,7 @@ export class Store {
   private again = 0; private catalogsSeq = 0; private loadedSeq = 0; private loadedHistorySeq = 0; // overview target/shown seqs (full vs history-only)
   changeSeq = 0; // the last change heard of
   private recovering = false;
+  private wakeRecovery?: () => void;
   private refreshed = new Set<string>(); // conversations already asked about this open
   private toastSeq = 0;
   private focusSeq = 0;
@@ -1292,6 +1292,7 @@ export class Store {
     const saved=this.host.workspaces?.state?.(this.host.workspace.id);
     if(saved)saved.comicDrafts={handle:this.host.workspace.handle,drafts:this.state.drafts,draftWrites:this.draftWrites,open:this.state.open,dm:this.state.dm,thread:this.state.thread,tab:this.state.tab};
     this.alive = false;this.landing.cancel(false);this.savedDrafts.flush();
+    this.wakeRecovery?.();
     if (this.host.platform === "android") {
       document.removeEventListener("visibilitychange", this.mobileVisible);
       this.offNativeVisibility?.(); this.offNativeVisibility = undefined;
@@ -1654,7 +1655,11 @@ export class Store {
     this.recovering = true;
     try {
       for (const wait of schedule) {
-        if (wait) await pause(wait);
+        if (wait) await new Promise<void>(resolve => {
+          const timer = setTimeout(resolve, wait);
+          this.wakeRecovery = () => { clearTimeout(timer); resolve(); };
+        });
+        this.wakeRecovery = undefined;
         if (!this.alive) return;
         try {
           this.namesRead.clear();
@@ -1671,6 +1676,12 @@ export class Store {
             try { await this.host.reconnect(); } catch { /* next attempt */ }
             if (!this.alive) return; // mounted again over the new binding
           }
+          if (this.state.retrying) {
+            if (!this.state.overview) this.set({ loadError: errorText(e) });
+            else this.toast("Couldn’t reconnect. " + errorText(e), "error");
+          }
+        } finally {
+          if (this.state.retrying) this.set({ retrying: false });
         }
       }
       this.set({ conn: this.state.conn === "updating" ? "gone" : "lost" });
@@ -1679,7 +1690,12 @@ export class Store {
     }
   }
 
-  retryNow() { void this.recover([0]); }
+  retryNow() {
+    if (!this.alive || this.state.retrying) return;
+    this.set({ retrying: true });
+    if (this.recovering) this.wakeRecovery?.(); // join an active read or end its delay
+    else void this.recover([0]);
+  }
 
   // ---- the open conversation
   // A UI preference selects an existing signed Main root, never a new scope.

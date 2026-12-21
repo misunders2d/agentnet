@@ -1,5 +1,22 @@
 # Next-release interaction coverage and responsiveness
 
+## Retry during backoff, December 21, 2026
+
+Try again previously returned early while the connection was waiting
+to retry. A failed tap on the initial chat list could leave the old
+error in place without any feedback. The connection banner, Chats
+and Requests now show one current attempt. A tap wakes the bounded
+retry or joins the active read. Closing the workspace releases its
+wait. The message outbox, server acknowledgement and update policy
+are unchanged. This reuses the TDLib retry flow and the Telegram
+Web A `f67a408` local change and reconciliation described below.
+
+In Chromium the initial failed read reproduced the silent retry.
+With `connectchoices` at 320, 390 and 1440 px, the three Retry actions
+showed Connecting in 1–4 ms, then the new error or recovered view
+in 205–434 ms with a simulated slow read. The scoped store regression
+also checks a second tap, one read and closing during the next delay.
+
 ## Decisions, saved links and narrow settings, December 21, 2026
 
 A pending room action used to swallow the next guest's decision. Each

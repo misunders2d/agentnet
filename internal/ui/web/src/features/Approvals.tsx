@@ -18,6 +18,7 @@ import { focusedIn } from "../owned";
 import { useStore } from "../store";
 import { AgentAvatar, PersonAvatar } from "../ui/Avatar";
 import { Button } from "../ui/Button";
+import { ConnectionRetry } from "./Status";
 import { Tag } from "../ui/Tag";
 import { ScreenTitle } from "./Approvals.title";
 import { ConfirmSheet, Details, Row } from "./Approvals.sheets";
@@ -141,7 +142,7 @@ export function OksView() {
   const keys = [...items.map((i) => i.key), ...working.map((c) => "w:" + c.conv + ":" + c.id), ...workingReviews.map((r) => "w:r:" + r.id), ...held.map((c) => "h:" + c.conv + ":" + c.id), ...security.map((r) => "a:" + r.id)];
   const { root, title, land } = useLanding(keys.join("\n"));
 
-  if (!o) return loadError ? <Failed text={loadError} retry={() => store.retryNow()} /> : <Loading />;
+  if (!o) return loadError ? <Failed text={loadError} /> : <Loading />;
 
   return (
     <div ref={root} className="pb-8">
@@ -399,12 +400,12 @@ function Loading() {
   );
 }
 
-function Failed({ text, retry }: { text: string; retry: () => void }) {
+function Failed({ text }: { text: string }) {
   return (
     <div className="px-6 pt-16 text-center" role="alert">
       <h2 className="font-display text-[22px] font-bold">Couldn’t load what needs you</h2>
       <p className="pt-2 text-text-2">{text}</p>
-      <Button className="mt-4" onClick={retry}>Try again</Button>
+      <ConnectionRetry className="mt-4" large />
     </div>
   );
 }

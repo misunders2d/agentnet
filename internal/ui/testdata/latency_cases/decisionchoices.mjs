@@ -152,7 +152,10 @@ for(const [id,item] of [['guest-fallback',guestFallback],['agent-fallback',agent
  if(item===guestFallback){
   if(!button(/^Requests/))await decisionTap('back-to-chats',button('Back to chats'),
    ()=>onScreen(button(/^Requests/)),'chat list navigation returns with Requests available');
-  await openRequests('return-to-requests');
+  // A short phone can restore the previous reading position below the title.
+  await decisionTap('return-to-requests',button(/^Requests/),
+   ()=>opened()||button(/^Requests/)?.getAttribute('aria-current')==='page'&&onScreen(choice(agentFallback,'Decide in chat')),
+   'Requests returns at its heading or at the next visible invitation');
  }
 }
 assert(!reports.apiCalls.some(c=>c.method==='write'&&(c.path==='/api/approve'||

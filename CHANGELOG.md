@@ -6,6 +6,9 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- Try again reconnects immediately during a retry delay. Chats and
+  Requests show the current attempt and explain a new failure.
+
 - Decide on another guest while a room updates. Reopen a group or
   topic link immediately after saving and keep editing the saved version.
 - Reach the end of long workspace menus and see the latest settings
