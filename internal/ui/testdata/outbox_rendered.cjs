@@ -135,8 +135,12 @@ const server=http.createServer((req,res)=>{
   if(u.pathname==='/')return send('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><style>body{margin:0}#skin{height:100dvh}</style><div id="skin"></div><script type="module" src="/boot.mjs"></script>','text/html');
   if(u.pathname==='/boot.mjs')return send(boot,'text/javascript');
   if(u.pathname.startsWith('/assets/')){
-    let file=path.resolve(assets,'.'+u.pathname.slice(7));
-    if(!fs.existsSync(file))file=file.replace('/skins/office/','/skins/comic/'); // shared files are embedded once
+    const name=u.pathname.slice('/assets/'.length), office='skins/office/';
+    let file=path.join(assets,name);
+    // Match builtinSkin on URL segments, before Windows converts slashes.
+    if(name.startsWith(office)&&name!==office+'skin.json'&&!fs.existsSync(file)){
+      file=path.join(assets,'skins/comic',name.slice(office.length));
+    }
     if(file.startsWith(assets+path.sep)&&fs.existsSync(file)&&fs.statSync(file).isFile())return send(fs.readFileSync(file),file.endsWith('.mjs')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.json')?'application/json':file.endsWith('.woff2')?'font/woff2':'application/octet-stream');
   }
   res.statusCode=404;res.end('Outbox fixture route missing');

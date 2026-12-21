@@ -49,6 +49,9 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
       const label = [name, skin, theme, width].join(' ');
       const context = await browser.newContext({viewport:{width, height:900}, colorScheme:theme, timezoneId:'Europe/Kyiv', locale:'en-US', reducedMotion:'reduce', hasTouch:width < 1024});
       const page = await context.newPage(), errors = []; page.setDefaultTimeout(8000); page.on('pageerror', e => errors.push(e.stack));
+      page.on('response', r => {
+        if (r.status() >= 400 && r.url().startsWith(origin + '/assets/skins/')) errors.push(r.status() + ' ' + new URL(r.url()).pathname);
+      });
       try {
         await context.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
         await page.addInitScript(([source, arg, key, theme]) => { localStorage.setItem(key, theme); window.prepare = () => Function('return ' + source)()(arg); },
@@ -72,7 +75,7 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
         t.feedback = async (click, seen) => { const at = Date.now(); await (typeof click === 'function' ? click() : click.click()); await seen.waitFor(); const ms = Date.now() - at; assert(ms < LOCAL_FEEDBACK_MS, 'local feedback took ' + ms + ' ms'); };
         await body(t); assert.deepEqual(errors, []); results.push(label);
       } catch (error) {
-        failures.push(label + ': ' + error.stack); await page.screenshot({path:path.join(evidence, 'failure-' + label.replace(/ /g, '-') + '.png')}).catch(() => {});
+        failures.push([label + ': ' + error.stack, ...errors].join('\n')); await page.screenshot({path:path.join(evidence, 'failure-' + label.replace(/ /g, '-') + '.png')}).catch(() => {});
       } finally { await context.close(); }
     };
 
