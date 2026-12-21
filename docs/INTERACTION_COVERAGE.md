@@ -24,6 +24,23 @@ and agent. It never moves automatically with a returned chat ID.
 | Reminders, details, change, done and cancel | Keep pending actions distinct from confirmed changes and allow navigation. | `TestReminderChangesRendered`, Classic `reminder-immediate.test.mjs` |
 | Reminders, History, open, retry and dismiss | Confirmed deletions have no link or retry. Blank titles and missing originals do not prove deletion. Return to History on a newly discovered deletion. | `TestReminderTitleExactShownText`, `TestComicOutboxLanding`, `TestOutboxWorkflowsRendered`, Classic `v091-outbox.test.mjs` |
 
+The Linux desktop check used a private copy of the v0.11.34 Tauri shell
+with the candidate Comic and Office bundles at 1878 × 1138, an isolated
+Wayland session and a synthetic local host. All seven scenarios passed in
+each skin. The driver focused the controls and pressed Enter. It recorded
+138 trusted activations and 108 timed states, measured through two animation
+frames (6–216 ms). Draft previews took 34–56 ms, retry into the editor
+98–123 ms and return on a deleted original 49–98 ms. Both native file
+downloads matched the original bytes. This exercises the real WebKitGTK
+shell without reading a personal workspace or measuring relay delivery.
+
+The Chromium Outbox pass of `TestUIResponsivenessRendered` covered
+1440 × 960, 390 × 844 and 320 × 592. All 268 input events matched their
+targets. Local visible feedback took 1.2–86.6 ms normally and 1.1–97 ms
+with writes held for 1100 ms. The fixture checks the eventual result
+separately. This count includes repeated controls and widths. These timings
+do not cover physical phones or every other platform.
+
 ## Reconnect and local feedback, December 21, 2026
 
 With 6,000 saved messages on the ThinkPad Linux SSD, both send paths

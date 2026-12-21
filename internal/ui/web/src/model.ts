@@ -24,10 +24,30 @@ export function messageProof(view: { frozen?: string; messages?: (T.DMMessage | 
 
 const deletions = new WeakMap<object, Set<string>>();
 /** The deleted messages one loaded view holds: read once per version of it, for lists of many rows. */
-export function deletedIn(view: { messages?: (T.DMMessage | T.Message)[] | null } | undefined): Set<string> | undefined {
-  if (!view) return;
+export function deletedIn(view: { frozen?: string; messages?: (T.DMMessage | T.Message)[] | null } | undefined): Set<string> | undefined {
+  if (!view || view.frozen) return;
   let ids = deletions.get(view);
-  if (!ids) deletions.set(view, ids = new Set((view.messages || []).filter(m => m.deleted).map(m => m.id)));
+  if (ids) return ids;
+  const messages = view.messages || [];
+  ids = new Set<string>();
+  // As in messageTarget, an exact id wins and an ambiguous logical id proves nothing.
+  const aliases = new Set<string>();
+  for (const m of messages) if (m.deleted) {
+    ids.add(m.id);
+    if ("lid" in m && m.lid && m.id !== m.lid) aliases.add(m.lid);
+  }
+  if (aliases.size) {
+    const seen = new Set<string>();
+    for (const m of messages) {
+      aliases.delete(m.id);
+      if ("lid" in m && m.lid && aliases.has(m.lid)) {
+        if (seen.has(m.lid)) aliases.delete(m.lid);
+        else seen.add(m.lid);
+      }
+    }
+    for (const alias of aliases) ids.add(alias);
+  }
+  deletions.set(view, ids);
   return ids;
 }
 

@@ -84,6 +84,31 @@ const row=(state='pending',id='1'.repeat(32),rev=1)=>({id,conv,topic:'topic',bod
 const ambient=['window','document','fetch','IntersectionObserver','MutationObserver'];const descriptors=ambient.map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]);
 for(const key of ambient)Object.defineProperty(globalThis,key,{configurable:true,get(){throw Error('ambient '+key+' used');}});
 try{
+ // A confirmed mutation is newer than the last list, even if the next GET fails.
+ for(const change of ['Cancel schedule','Send now','Save schedule changes']){
+  const r=row();let offline=false;
+  const f=fixture({rows:new Map([[r.id,r]]),outbox:{},list:()=>{if(offline)throw Error('offline');return [structuredClone(r)];}});
+  await f.controller.openOutbox();await f.click('View scheduled message: Chat');
+  if(change==='Save schedule changes'){await f.click('Edit schedule');f.input('Scheduled message text','kept new text');}
+  offline=true;await f.click(change);
+  assert(words(f.root).includes('Could not refresh scheduled messages.'));
+  if(change==='Save schedule changes'){
+   assert(words(f.root).includes('kept new text'));await f.click('View scheduled message: Chat');await f.click('Cancel schedule');
+   assert.equal(f.calls.find(c=>c.path==='/api/schedule/cancel').body.rev,2);
+  }
+  assert.equal(visibleArticles(f).length,0,'no stale active row remains');
+  f.stop();checks++;
+ }
+ // An earlier uncertain intent can still be checked or forgotten in a paused chat.
+ {
+  const f=fixture({lose:true,outbox:{}});await f.controller.openCreate();await f.click('Save schedule');
+  f.controller.close();f.ctx.frozen=true;await f.controller.openCreate();
+  assert(f.button('Retry same save').disabled);
+  await f.click('Check saved state');assert(words(f.root).includes('Saved state found'));
+  await f.click('Forget…');await f.click('Forget unconfirmed save');
+  assert.equal(count(f,'/api/schedule/create'),1);assert.equal(f.clears.length,0);
+  f.stop();checks++;
+ }
  // Closing the destination or choosing another tab retires even a request
  // that later succeeds. The action guard belongs to one click, not a chat ID.
  {

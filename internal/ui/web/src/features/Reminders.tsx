@@ -163,9 +163,9 @@ export function ReminderLine({ r, m, right }: { r: T.ReminderView; m: Remindable
 function useDeleted() {
   const store = useApp();
   const views = useStore(store, s => s.views);
-  const found = useStore(store, s => s.messageLanding?.deleted ? s.messageLanding.target.id : "");
+  const found = useStore(store, s => s.deletedReminders);
   return (r: Pick<T.ReminderView, "message" | "conv"> & { deleted?: boolean }) =>
-    !!r.deleted || r.message === found || !!deletedIn(views[r.conv || r.message])?.has(r.message);
+    !!r.deleted || found?.get(r.message) === (r.conv || "") || !!deletedIn(views[r.conv || r.message])?.has(r.message);
 }
 
 /** useReturn puts the cursor back on the reminder that did not open. */

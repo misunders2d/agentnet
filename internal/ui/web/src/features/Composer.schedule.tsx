@@ -66,8 +66,8 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
   },[pane,conv,store,blocked,reviewOnly]);
   useEffect(() => {setHistoryOpen(false);},[pane,conv]);
   useEffect(() => {
-    if (pane !== "list") { epoch.current++;setSelected(null);setRows([]);setListed("");setListError(false);setReview(null);setApproved(undefined);return; }
-    if (!showing) { epoch.current++;return; }
+    if (pane !== "list") { epoch.current++;setSelected(null);setRows([]);setListed("");setListError(false);clearReview();return; }
+    if (!showing) { epoch.current++;if (checking.current) clearReview();return; }
     let current = true;const request=++epoch.current;
     store.api.schedules(conv,historyOpen).then(list=>{if(current && request===epoch.current)show(list);},()=>{if(current && request===epoch.current)setListError(true);});
     return ()=>{current=false;};
@@ -114,19 +114,36 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
     } catch {store.settleScheduleSave(conv,p.id,"uncertain","Saved state could not be confirmed. It may still be saved by an earlier request. This original intent is kept; no new ID was allocated.");}
     finally {busyRef.current=false;setBusy(false);}
   }
-  function edit(row:T.ScheduledSend) {setEditError("");setEditOrder(activeRows.map(r=>r.id));setSelected(row);setEditTime(localScheduleTime(new Date(row.due)));setRemoveFiles(false);setReview(null);setApproved(undefined);setNotice("");}
-  async function reviewAudience(row:T.ScheduledSend) {
-    if(busyRef.current)return;busyRef.current=true;setBusy(true);setNotice("");setEditError("");setReview("checking");
-    try {const fresh=await store.api.scheduleAudience(row.conv,row.topic);if(mounted.current&&store.isActive())setReview(fresh);}
-    catch {setReview(null);setEditError("The current audience could not be verified. The saved audience is unchanged.");}
-    finally {busyRef.current=false;setBusy(false);}
+  function edit(row:T.ScheduledSend) {setEditError("");setEditOrder(activeRows.map(r=>r.id));setSelected(row);setEditTime(localScheduleTime(new Date(row.due)));setRemoveFiles(false);clearReview();setNotice("");}
+  const checking = useRef<object | null>(null);
+  function clearReview() {
+    checking.current = null;
+    setReview(null);
+    setApproved(undefined);
+  }
+  async function reviewAudience(row: T.ScheduledSend) {
+    if (busyRef.current || checking.current) return;
+    const attempt = { row };
+    checking.current = attempt;
+    const current = () => checking.current === attempt && mounted.current && store.isActive();
+    setNotice(""); setEditError(""); setApproved(undefined); setReview("checking");
+    try {
+      const fresh = await store.api.scheduleAudience(row.conv, row.topic);
+      if (current()) setReview(fresh);
+    } catch {
+      if (!current()) return;
+      setReview(null);
+      setEditError("The current audience could not be verified. The saved audience is unchanged.");
+    } finally {
+      if (checking.current === attempt) checking.current = null;
+    }
   }
   // A row's action shows at once and waits on that row alone, as tdlib applies
   // a change locally before the server answers. The refreshed list then decides.
   async function action(id:string,text:string,patch:Partial<T.ScheduledSend>,done:Partial<T.ScheduledSend>,run:()=>Promise<T.ScheduledSend | void>) {
     if(busyRef.current||actingRef.current.has(id))return;
     actingRef.current.add(id);setActing(all=>({...all,[id]:{text,patch}}));setNotice("");
-    if(selected?.id===id){setSelected(null);setReview(null);setApproved(undefined);}
+    if(selected?.id===id){setSelected(null);clearReview();}
     let failed=false,unread=false;
     let result:T.ScheduledSend | void = undefined;
     try {result=await run();} catch {failed=true;}
@@ -158,7 +175,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
     : store.host.platform === "android"
     ? "Sends while AgentNet is running and online. Background limits can delay sending."
     : "Sends from this device while AgentNet is running and online.";
-  const close = () => {if(!busyRef.current){retainedBody.discard();onPane(null);setNotice("");setSelected(null);setReview(null);setApproved(undefined);}};
+  const close = () => {if(!busyRef.current){retainedBody.discard();onPane(null);setNotice("");setSelected(null);clearReview();}};
 
   const renderRow = (current:T.ScheduledSend) => {
     const expanded = selected?.id===current.id;
@@ -176,7 +193,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
         <p className={rowMeta}><time className="whitespace-nowrap tnum" dateTime={row.due}>{when(row.due)}</time>{(act||row.state!=="pending")&&<span className={"whitespace-nowrap font-semibold "+(row.state==="needs_review"&&!act?"text-approval-ink":"")} role={act?"status":undefined}>{act?.text || status}</span>}{!!row.files?.length&&<span className="inline-flex items-center gap-1 whitespace-nowrap"><IconPaperclip size={14} aria-hidden="true"/>{row.files.length+" file"+(row.files.length===1?"":"s")}</span>}</p>
         {row.state==="needs_review"&&!expanded&&!act&&<p className="mt-0.5 line-clamp-2 break-words text-[14px] text-text-2">{reviewReason(row)}</p>}
       </div>
-      <Button size="sm" variant="ghost" className="w-11 shrink-0 !px-0 text-text-2 before:absolute before:inset-0 before:content-['']" disabled={busy||!!act} aria-expanded={expanded} aria-label={expanded?"Close details":mutable(row)?"Edit schedule":"View schedule"} title={expanded?"Close details":mutable(row)?"Edit schedule":"View schedule"} onClick={()=>{if(expanded){retainedBody.discard();setSelected(null);}else edit(current);}}>{expanded?<IconX size={20} aria-hidden="true"/>:mutable(row)?<IconPencil size={19} aria-hidden="true"/>:<IconChevronDown size={20} aria-hidden="true"/>}</Button>
+      <Button size="sm" variant="ghost" className="w-11 shrink-0 !px-0 text-text-2 before:absolute before:inset-0 before:content-['']" disabled={busy||!!act} aria-expanded={expanded} aria-label={expanded?"Close details":mutable(row)?"Edit schedule":"View schedule"} title={expanded?"Close details":mutable(row)?"Edit schedule":"View schedule"} onClick={()=>{if(expanded){retainedBody.discard();setSelected(null);clearReview();}else edit(current);}}>{expanded?<IconX size={20} aria-hidden="true"/>:mutable(row)?<IconPencil size={19} aria-hidden="true"/>:<IconChevronDown size={20} aria-hidden="true"/>}</Button>
     </div>
     {expanded&&<div className="mb-3 mt-1 rounded-xl bg-surface p-3 stroke">
     <p className="font-semibold">{new Date(row.due).toLocaleString([], {dateStyle:"medium",timeStyle:"short"})}</p>
@@ -192,7 +209,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
       <p className="break-words">{audienceText(row.audience)}</p>
       {row.timezone!==localTimezone&&<p className="mt-1">Saved timezone: {row.timezone}</p>}
     </details>
-    {mutable(row)&&selected?.id===row.id&&<div className="mt-3 space-y-3 border-t border-hairline pt-3">
+    {mutable(row)&&mutable(current)&&selected?.id===row.id&&<div className="mt-3 space-y-3 border-t border-hairline pt-3">
       <label className="block text-sm font-semibold">Message<textarea aria-label="Scheduled message text" className={input} value={body} onChange={e=>{if(editError)setEditError("");setBody(e.target.value);}} disabled={busy}/></label>
       <fieldset className="min-w-0"><legend className="text-sm font-semibold">Change send time</legend>
         <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
@@ -203,11 +220,11 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
       </fieldset>
       {!!row.files?.length&&<label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={removeFiles} onChange={e=>{if(editError)setEditError("");setRemoveFiles(e.target.checked);}} disabled={busy}/>Remove all attachments</label>}
       <p className="text-sm text-text-2">{approved?"New audience explicitly confirmed: "+audienceText(approved):"Editing text or time keeps the saved audience ceiling and attachments unless explicitly removed."}</p>
-      <Button size="sm" disabled={busy} onClick={()=>void reviewAudience(row)}>{review==="checking"?"Checking audience…":"Review audience"}</Button>
+      <Button size="sm" disabled={busy||review==="checking"} onClick={()=>void reviewAudience(row)}>{review==="checking"?"Checking audience…":"Review audience"}</Button>
       {review&&review!=="checking"&&<div className="rounded-xl bg-sunken p-3 text-sm"><p>{audienceText(review)}</p><Button size="sm" disabled={busy} onClick={()=>{setApproved(review);setReview(null);}}>Confirm reviewed audience</Button></div>}
       {editError&&<p ref={revealEditError} role="alert" className="rounded-xl bg-sunken p-3 text-sm">{editError}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button variant="act" size="sm" disabled={busy} onClick={()=>{
+        <Button variant="act" size="sm" disabled={busy||review==="checking"} onClick={()=>{
           const typed=body.trim();
           if(!typed&&(removeFiles||!selected.files?.length)){
             setEditError("Include a message or keep an attachment. No change was saved.");
@@ -219,7 +236,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
             void action(row.id,"Saving…",patch,patch,async()=>{await store.api.editSchedule(change);confirmed();});
           } catch {setEditError("Choose a date and time in the future. No change was saved.");}
         }}>Save schedule changes</Button>
-        <Button variant="ghost" size="sm" disabled={busy} onClick={()=>{retainedBody.discard();setSelected(null);setReview(null);setApproved(undefined);}}>Keep saved schedule</Button>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={()=>{retainedBody.discard();setSelected(null);clearReview();}}>Keep saved schedule</Button>
       </div>
     </div>}
     </div>}

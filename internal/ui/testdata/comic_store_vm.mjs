@@ -17,7 +17,7 @@ import * as topicChanges from '../web/src/topic-changes.ts';
 import * as invitationSends from '../web/src/invitation-sends.ts';
 import * as readVisit from '../web/src/read-visit.ts';
 import * as dismissProjection from '../web/src/dismiss-projection.ts';
-import { checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, readView, startLanding } from '../web/src/exact-landing.ts';
+import { checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests } from '../web/src/exact-landing.ts';
 import { chatPreferences } from '../web/src/chat-preferences.ts';
 import { registerYouTubeMarkedFallback } from './youtube_marked_fixture.mjs';
 
@@ -59,7 +59,7 @@ const baseBindings = {
   ...editAttachments,
   ...topicChanges,
   ...invitationSends,
-  checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, readView, startLanding, chatPreferences,
+  checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests, chatPreferences,
   api,
   errorText,
   pendingSends,

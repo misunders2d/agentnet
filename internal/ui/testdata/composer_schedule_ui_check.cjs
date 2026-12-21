@@ -65,6 +65,29 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  await click('Hide history');assert(calls.slice(beforeToggle).every(c=>c[0]==='list'),'history visibility performs read-only API actions');assert.deepEqual(calls.slice(beforeToggle).map(c=>c[2]),[true,false],'history is loaded only on explicit open');assert.equal(find('input','Reschedule time').props.value,'14:45');assert.equal(captures,capturesAfterSave,'list and history changes never recapture draft');
  revision++;h.render();await drain();assert.equal(find('input','Reschedule date').props.value,'2030-10-20');assert.equal(find('input','Reschedule time').props.value,'14:45');
  await click('Save schedule changes');let change=calls.find(c=>c[0]==='edit')[1];assert.equal(change.due,new Date('2030-10-20T14:45').toISOString());assert.equal(change.rev,1);assert(!('audience'in change));assert(!('files'in change));
+ // Reading an audience is not a save. A late answer cannot bind to a reopened editor.
+ const readAudience=api.scheduleAudience;
+ for(const close of ['Close details','sheet']){
+  let release;api.scheduleAudience=()=>new Promise((resolve,reject)=>{release=()=>close==='sheet'?reject(Error('late')):resolve({persons:['stale'],pids:[]});});
+  await click('Edit schedule');await click('Review audience');
+  assert(find('Button','Checking audience…').props.disabled);
+  assert(find('Button','Save schedule changes').props.disabled);
+  assert(!find('Button','Close details').props.disabled);
+  if(close==='sheet'){
+   h.get().props.onOpenChange(false);await drain();assert.equal(pane,null);
+   props.pane=pane='list';h.render();await drain();
+  }else await click(close);
+  await click('Edit schedule');release();await drain();
+  assert(!words(h.get()).includes('Confirm reviewed audience'));
+  assert(!words(h.get()).includes('could not be verified'));
+  assert(!find('Button','Review audience').props.disabled);
+  await click('Keep saved schedule');
+ }
+ api.scheduleAudience=readAudience;
+ await click('Edit schedule');rows[0].state='dispatching';revision++;h.render();await drain();
+ assert(!nodes(h.get()).some(n=>n.tag==='textarea'),'dispatched rows are read-only after a push');
+ assert(!words(h.get()).includes('Save schedule changes'));
+ await click('Close details');rows[0].state='pending';revision++;h.render();await drain();
  await click('Edit schedule');audience={persons:['person','new-person'],pids:[]};await click('Review audience');assert(words(h.get()).includes('Confirm reviewed audience'));assert(!words(h.get()).includes('New audience explicitly confirmed'));
  await click('Confirm reviewed audience');assert(words(h.get()).includes('New audience explicitly confirmed'));await click('Save schedule changes');change=calls.filter(c=>c[0]==='edit').at(-1)[1];assert.deepEqual(Array.from(change.audience.persons),['person','new-person']);
  await click('Edit schedule');await click('Send now');assert.equal(calls.filter(c=>c[0]==='now').at(-1)[1].rev,3);assert.equal(articles().length,0);assert(words(h.get()).includes('No scheduled messages pending in this chat on this device.'));assert(!words(h.get()).includes('Queued to send'));

@@ -92,7 +92,11 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
     return epoch;
   }
   async function openCreate(){
-    if(!active())return;update();if(eligibility())return;
+    if(!active())return;
+    update();
+    // Eligibility controls new writes. A prior uncertain intent stays reviewable.
+    const previous=ledger.snapshot()[context().conv];
+    if(eligibility()&&(!previous||previous.status==='refused'))return;
     const version=show('create');if(slot()&&slot().status!=='refused')return;
     // Freeze the draft now; changes while the preview is open remain in the entry.
     const captured=capture(conv);snapshot={body:captured.body,draft:Object.freeze({...captured.draft,files:Object.freeze((captured.draft.files||[]).map(f=>Object.freeze({...f})))})};due=localScheduleTime();loading=true;paint();
@@ -173,7 +177,9 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
     try{
       const returned=await run();
       if(viewing(version)){
-        if(returned?.id&&returned.state==='needs_review')rows=rows.map(row=>row.id===returned.id&&row.rev<=returned.rev?returned:row);
+        // Reconcile the confirmed revision even if the follow-up list is offline.
+        if(returned?.id===row.id&&returned.conv===row.conv)
+          rows=rows.map(r=>r.id===row.id&&r.rev<=returned.rev?returned:r);
         selected=null;review=null;approved=undefined;await refresh();
       }
     }
@@ -267,16 +273,27 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
       article.append(open);content.append(article);
     }
   }
+  // Keep exact deletions after Back, even before the next overview catches up.
+  const deletedReminders=new Set();
+  function openOriginal(r){
+    void resume('Opening message in '+(r.chat||r.title)+'…',async current=>{
+      const result=await r.open(current);
+      if(current()&&r.id&&result?.deleted)deletedReminders.add(r.id);
+      return result;
+    });
+  }
   function paintReminders(){
     const reminders=getReminders();
     content.append(para('Personal reminders only. Nothing is sent.'));
     if(!reminders.length)content.append(para('No pending reminders.'));
-    for(const reminder of reminders){
+    for(const source of reminders){
+      const reminder=source.deleted||deletedReminders.has(source.id)?{...source,title:'Deleted message',open:null}:source;
       const article=node('article','',{className:'an-outbox-row'}),open=button('',()=>{selectedReminder=reminder.id;notice='';paint();});
       open.className+=' an-outbox-summary';open.setAttribute('aria-label','View reminder: '+reminder.title);
       open.append(node('time',reminder.when,{className:'an-schedule-when'}),node('strong',reminder.chat||reminder.title,{className:'an-outbox-chat'}),node('span',reminder.title+(reminder.detail?' · '+reminder.detail:''),{className:'an-outbox-preview'}),node('span',reminder.overdue?'Due':'Pending',{className:'hint an-outbox-status'}));article.append(open);
       if(selectedReminder===reminder.id){
-        const detail=node('section','',{className:'an-schedule-detail'});detail.setAttribute('aria-label','Reminder details');detail.append(para(reminder.title),button('Open message',()=>void resume('Opening message in '+(reminder.chat||reminder.title)+'…',reminder.open),!reminder.open));
+        const detail=node('section','',{className:'an-schedule-detail'});detail.setAttribute('aria-label','Reminder details');detail.append(para(reminder.title));
+        if(reminder.open)detail.append(button('Open message',()=>openOriginal(reminder)));
         for(const [label,run]of [['Change reminder',reminder.change],['Done',reminder.done],['Cancel reminder',reminder.cancel]])if(run)detail.append(button(label,()=>{Promise.resolve(run()).then(()=>{if(viewing())paint();},()=>{if(viewing()){notice='The reminder action was not confirmed. Refresh its current state before trying again.';paint();}});}));
         detail.append(button('Close details',()=>{selectedReminder=null;paint();}));article.append(detail);
       }
@@ -288,10 +305,11 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
     history.append(node('summary','History ('+past.length+')'));
     history.ontoggle=()=>{if(history.isConnected)historyOpen=history.open;};
     for(const r of past){
-      const row=r.deleted?node('div'):button('',()=>void resume('Opening message in '+r.chat+'…',r.open));
+      const deleted=r.deleted||deletedReminders.has(r.id);
+      const row=deleted?node('div'):button('',()=>openOriginal(r));
       row.className+=' an-outbox-summary';
       row.append(node('time',r.when,{className:'an-schedule-when'}),node('strong',r.chat,{className:'an-outbox-chat'}),
-        node('span',r.deleted?'Deleted message':r.title,{className:'an-outbox-preview'}),node('span',r.state==='done'?'Done':'Cancelled',{className:'an-outbox-status'}));
+        node('span',deleted?'Deleted message':r.title,{className:'an-outbox-preview'}),node('span',r.state==='done'?'Done':'Cancelled',{className:'an-outbox-status'}));
       const article=node('article','',{className:'an-outbox-row'});article.append(row);history.append(article);
     }
     content.append(history);

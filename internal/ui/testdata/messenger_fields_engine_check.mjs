@@ -26,6 +26,17 @@ async function fixture() {
   e.members = { listed: "listed", current: true, at: 1, list: [], truncated: false };
   return { e, store, conv, peer, peerAddress, peerKeys };
 }
+// Browser workspaces call Engine.api directly. A terminal miss must be
+// distinguishable from a transient store failure even after a cached read.
+{
+  const { e, conv } = await fixture();
+  const view = await e.api('/api/dm?id=' + conv);
+  check(view.id === conv && view.kind !== 'group' && !!view.peer.person, 'person DM identity from the browser host');
+  for (const route of ['/api/dm?id=' + '0'.repeat(64), '/api/thread?id=' + '0'.repeat(32)]) {
+    await assert.rejects(e.api(route), { status: 404 }); checks++;
+  }
+}
+
 const sent = (f, fields) => ({ conv: f.conv, kind: "message", body: "", reply_to: "", origin: "ui", sub: "", pid: "", target: null, at: now, own: false, state: "delivered", ...fields });
 const received = (f, fields) => ({ v: 2, from: f.peerAddress, fp: f.peer.fingerprint, kind: "message", body: "", reply_to: "", ts: Math.floor(now / 1000), at: now, read: true, status: "",
   conv: f.conv, sub: "", pid: "", origin: "", emotion: "", replica: false, target: null, own: false, state: "", ...fields });

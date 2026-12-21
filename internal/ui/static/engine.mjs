@@ -12795,7 +12795,7 @@ export class Engine {
     const family = read.family?.some(c => c.id === id) ? read.family : await this.continuityDMs(id, read.convs, aliases);
     id=family[0]?.id||id;
     const c = read.convs.find(c=>c.id===id);
-    if (!c) throw new Error("No conversation with that id.");
+    if (!c) throw Object.assign(new Error("No conversation with that id."), { status: 404 });
     const peer = read.persons.find(p=>p.person===(aliases.get(c.peer)||c.peer));
     const inbox = read.inbox, outbox = read.outbox;
     const privateReports = await this.ownNeedsYouReports(inbox, outbox);
@@ -15341,7 +15341,7 @@ export class Engine {
     }
     view.attentionTarget ||= id;
     const groups=await this.v1Threads(view),g = groups.find((x) => x[0].display_topic===id||x.some((m) => m.id === id));
-    if (!g) throw new Error("No message with that id.");
+    if (!g) throw Object.assign(new Error("No message with that id."), { status: 404 });
     const peer = g[0].peer;
     const pin = await this.store.get("pins", peer);
     const ctls = [...view.inbox.filter((r) => r.control && !r.conv && (deviceHistoryPeer(r,r.from)) === peer).map((r) => ({ ...r, author: r.fp, addr: r.from })),

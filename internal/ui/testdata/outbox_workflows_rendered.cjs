@@ -144,7 +144,17 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
       await page.evaluate(() => fixture.fail('/api/dm?', 'Failed to reach AgentNet')); await history.getByRole('button').filter({hasText:'Read after reconnecting'}).click();
       const notice = page.getByRole('status').filter({hasText:'Failed to reach AgentNet'}); await notice.waitFor(); await t.outbox.waitFor(); assert.equal(await t.retry.count(), 1); await t.shot('offline');
       await page.evaluate(() => { fixture.release(); fixture.push(); }); await page.waitForTimeout(200); await t.outbox.waitFor();
-      await t.retry.click(); await page.locator('[data-mid="' + offline + '"]').first().waitFor(); assert.equal(await notice.count(), 0);
+      // A manual retry can itself stall. Retry from the loading pane must
+      // start a fresh request. The first answer no longer owns the screen.
+      await page.evaluate(() => fixture.hold('/api/dm?'));
+      await t.feedback(t.retry,t.opening);
+      await page.getByText('Still opening…').waitFor({timeout:7500});
+      assert.equal(await t.retry.count(),1);
+      await page.evaluate(() => { fixture.intercept = undefined; });
+      await t.feedback(t.retry,page.locator('[data-mid="' + offline + '"]').first());
+      await page.evaluate(() => fixture.release()); await settle(page);
+      assert.equal(await notice.count(),0); assert.equal(await t.opening.count(),0);
+      assert.equal(await page.locator('[data-mid="' + offline + '"]').count(),1);
     };
     const scheduled = async t => {
       const {page} = t; await page.evaluate(() => fixture.fail('/api/schedules', 'Fixture list refused')); await t.open('Scheduled');
@@ -160,6 +170,20 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
       const words = await rows.first().getByText(/^Scheduled 00/).boundingBox();
       await t.feedback(() => page.mouse.click(words.x + 20, words.y + 8), rows.first().getByRole('button', {name:'Close details', exact:true}));
       assert.equal(await rows.first().getByText(/^Scheduled 00/).count(), 2, 'the row and its field'); await t.shot('editing');
+      // A held audience read owns no other row, tab or later edit of the same schedule.
+      const first = rows.first(), another = rows.nth(1), button = (row,name) => row.getByRole('button',{name,exact:true});
+      await page.evaluate(() => fixture.hold('/api/schedule/audience'));
+      await t.feedback(button(first,'Review audience'), button(first,'Checking audience…'));
+      assert(await button(first,'Save schedule changes').isDisabled());
+      await t.feedback(button(another,'Edit schedule'), button(another,'Close details'));
+      await button(first,'Edit schedule').click();
+      await page.evaluate(() => fixture.release()); await settle(page);
+      assert(await button(first,'Review audience').isEnabled());
+      assert.equal(await button(first,'Confirm reviewed audience').count(),0);
+      await page.evaluate(() => { fixture.schedules[0].state='dispatching'; fixture.push(); });
+      await first.getByText('Preparing to send. Delivery is confirmed separately.').waitFor();
+      assert.equal(await first.getByRole('textbox').count(),0);
+      assert.equal(await button(first,'Save schedule changes').count(),0);
     };
     const narrow = async t => {
       const {page} = t;
@@ -193,6 +217,9 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
       await history.getByRole('listitem').first().getByRole('button').click(); await page.getByRole('status').filter({hasText:'That message was deleted.'}).waitFor(); await t.opening.waitFor({state:'detached', timeout:LOCAL_FEEDBACK_MS});
       assert.equal(await t.retry.count(), 0, 'no retry for a deletion, and none left behind it'); await t.shot('deleted'); assert.equal(await page.evaluate(() => fixture.acts()), 0, 'nothing is marked read');
       await page.getByRole('status').getByRole('button', {name:'Dismiss', exact:true}).click();
+      const deletedRow = history.getByRole('listitem').first();
+      await deletedRow.getByText('Deleted message',{exact:true}).waitFor();
+      assert.equal(await deletedRow.getByRole('button').count(),0,'Dismiss cannot revive a deleted moved message');
       // A reminder of a message that chat holds opens there, at that message.
       await t.open('Reminders'); history = await t.history(); await history.getByRole('button').filter({hasText:'Kept in the chat of now'}).click(); await page.locator('form[data-conv="' + now + '"]').waitFor(); await page.locator('[data-mid="' + inside + '"]').first().waitFor(); assert.equal(await page.getByRole('status').filter({hasText:/chat/}).count(), 0);
       await t.open('Drafts'); await t.draft('Unsent order draft for Pi').click(); await go.click(); await page.getByText('Kept in the chat of now').first().waitFor();

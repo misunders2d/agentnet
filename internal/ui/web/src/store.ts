@@ -17,7 +17,7 @@ import { skin as brand } from "./skin/brand";
 import { share } from "./structural";
 import { scheduleSaves, type ScheduleSave } from "./schedule-saves";
 import { chatPreferences } from "./chat-preferences";
-import { checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, readView, startLanding } from "./exact-landing";
+import { checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests } from "./exact-landing";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
 import { replyText } from "./reply-quote.mjs";
 import { canRetireMessageChange, messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, queuedRev, type MessageChange } from "./message-changes";
@@ -112,7 +112,7 @@ export class Store {
   private messageViews?: { source: State["views"]; changes: State["messageChanges"]; value: State["views"] };
   private topicViews?: { source: State["views"]; overview: State["overview"]; previews: State["topicPreviews"]; views: State["views"]; shownOverview: State["overview"] };
   private messageWork = new Map<string, { action: MessageChange["action"]; text?: string; work: Promise<{ note: string }>; early?: { send: string; superseded?: boolean } }>();
-  private messageChangeSeq = 0; private viewFetchSeq = 0; private fetchSeqs = new WeakMap<Promise<View>, number>();
+  private messageChangeSeq = 0;
   private topicChanges = new Map<string, Promise<{ note: string } | undefined>>();
   private again = 0; private catalogsSeq = 0; private loadedSeq = 0; private loadedHistorySeq = 0; // overview target/shown seqs (full vs history-only)
   changeSeq = 0; // the last change heard of
@@ -1118,7 +1118,7 @@ export class Store {
           return result;
         }
         if (this.alive && this.state.messageChanges[key] === p) {
-          p = { ...p, status: "saved", ackFetchSeq: this.viewFetchSeq };
+          p = { ...p, status: "saved", ackFetchSeq: this.views.sequence };
           this.set({ messageChanges: { ...this.state.messageChanges, [key]: p } });
         }
         return result;
@@ -1765,7 +1765,7 @@ export class Store {
     const m = this.state.messageLanding;
     if (m?.target.reminder !== o) return this.open({ ...o }, true);
     this.set({ messageLanding: { ...m, target: { ...m.target, reminder: { ...o } } } });
-    await this.retryMessageLanding();
+    await this.retryMessageLanding(false, true);
   }
 
   private threadPeer(id: string) {
@@ -1799,22 +1799,16 @@ export class Store {
   // pause over its row), so that opening it shows it at once; an open that
   // follows uses the same request. A read only: nothing is marked read by
   // it. It answers the view (loaded before, or now), or null.
-  private fetching = new Map<string, Promise<View>>();
-  private latestFetch = new Map<string, Promise<View>>();
+  private views = viewRequests(id => this.state.views[id]);
   prefetch(o: Open): Promise<View | null> {
     if (!o) return Promise.resolve(null);
     const have = this.state.views[o.id];
     if (have) return Promise.resolve(have);
-    let f = this.fetching.get(o.id);
-    if (!f) {
-      f = readView(this.api, o);
-      this.fetching.set(o.id, f);
-      this.latestFetch.set(o.id, f);
-      f.then((v) => { if (this.latestFetch.get(o.id) === f && !this.state.views[o.id]) this.keep(o.id, v); }, () => {
-        if (this.latestFetch.get(o.id) === f && !this.state.views[o.id]) this.latestFetch.delete(o.id);
-      }).finally(() => { if (this.fetching.get(o.id) === f) this.fetching.delete(o.id); });
-    }
-    return f.catch(() => null);
+    const { result: f } = this.views.read(this.api, o);
+    return f.then(v => {
+      if (this.views.latest(o.id) === f && !this.state.views[o.id]) this.keep(o.id, v);
+      return v;
+    }, () => null);
   }
 
   // keep remembers a loaded view (the most recent VIEWS_KEPT, and the open one).
@@ -1835,7 +1829,7 @@ export class Store {
     for (const old of ids.slice(0, Math.max(0, ids.length - VIEWS_KEPT))) if (old !== this.state.open?.id) {
       delete views[old];
       this.localReads.delete(old);
-      if (!this.fetching.has(old)) this.latestFetch.delete(old);
+      this.views.forget(old);
     }
     this.reconcileUnreadReview(v);
     this.set({ views });
@@ -1871,7 +1865,8 @@ export class Store {
     }
     this.dismissMessageLanding();
     const reminder = source && this.landing.reminder(id, context?.conv, this.threadPeer(id), source.from, this.state.overview?.me.address);
-    const deleted = !!source && messageProof(this.state.views[context?.conv || id], id) === "deleted";
+    const deleted = !!source && (this.state.deletedReminders?.get(id) === (context?.conv || "") ||
+      messageProof(this.state.views[context?.conv || id], id) === "deleted");
     this.set({ ...this.leaveUnloaded(), pending: null, ...startLanding(this.state, { id, context: context && { ...context }, reminder }, deleted) });
     await this.retryMessageLanding();
   }
@@ -1880,7 +1875,7 @@ export class Store {
 
   retryMessageLanding(automatic = false, asked = false): Promise<void> {
     const landing = this.state.messageLanding;
-    if (!landing || !this.alive || landing.deleted || landing.returned && !asked) return Promise.resolve();
+    if (!landing || !this.alive || landing.deleted || landing.final || landing.returned && !asked) return Promise.resolve();
     if (this.messageRefresh?.target === landing.target) {
       this.messageRefresh.again = true;
       this.messageRefresh.manual ||= !automatic;
@@ -1894,10 +1889,10 @@ export class Store {
         if (!current()) return;
         const pendingAutomatic = !run.manual;
         run.manual = false;
-        this.set({ messageLanding: { ...this.state.messageLanding!, opening: !pendingAutomatic && !!run.target.reminder, busy: true, error: "" } });
+        this.set({ messageLanding: { ...this.state.messageLanding!, returned: false, opening: !pendingAutomatic && !!run.target.reminder, busy: true, error: "" } });
         try { await this.resolveMessageLanding(run.target, current, pendingAutomatic); }
         catch (e) { if (current()) this.set(failedLanding(this.state, errorText(e), e)); }
-      } while (current() && run.again && !this.state.messageLanding?.deleted);
+      } while (current() && run.again && !this.state.messageLanding?.deleted && !this.state.messageLanding?.final && !this.state.messageLanding?.returned);
     }).finally(() => { if (this.messageRefresh === run) this.messageRefresh = null; });
     this.messageRefresh = run;
     return run.promise;
@@ -1928,8 +1923,14 @@ export class Store {
       if (deletedIn(view)) throw deletedMessage; // that exact message, also when its chat is part of another now
       if (view.id !== context.conv) checkMoved(this.state, view, contains(view)); else if ((view as T.DMThread).frozen || !contains(view)) { showContext(view); throw new Error("The notified message is not available in this chat. Try again after reconnecting."); }
     } else if (!view) {
-      try { const v = await this.api.thread(id); if ((v.id === id || target.reminder && v.topic?.id === v.id) && contains(v)) { view = v; kind = "thread"; } else if (v.id === id && deletedIn(v)) deletedTarget = true; }
-      catch { /* A conversation message or legacy tap: search chats below. */ }
+      try {
+        const v = await this.api.thread(id);
+        if (!current()) return;
+        if (v.id === id || target.reminder && v.topic?.id === v.id) {
+          if (contains(v)) { view = v; kind = "thread"; }
+          else deletedTarget = deletedIn(v);
+        }
+      } catch { /* A conversation message or legacy tap: search chats below. */ }
       if (!current()) return;
     }
     if (!view && !deletedTarget && !context?.conv && !(automatic && this.state.messageLanding?.legacyMiss)) {
@@ -1992,27 +1993,15 @@ export class Store {
     if (!o) return false;
     const visit = this.readAcknowledged;
     const wanted = () => this.alive && (this.state.open === o || this.state.pending === o);
-    let request: Promise<View> | undefined;
+    const { result: ahead, seq: fetchSeq } = this.views.read(this.api, o, fresh);
     try {
-      // Being opened: a prefetch already under way for it is that load.
-      let ahead = fresh ? undefined : this.fetching.get(o.id);
-      if (!ahead) {
-        ahead = readView(this.api, o);
-        this.fetchSeqs.set(ahead, ++this.viewFetchSeq);
-        this.fetching.set(o.id, ahead);
-        this.latestFetch.set(o.id, ahead);
-        const loading = ahead;
-        void ahead.finally(() => { if (this.fetching.get(o.id) === loading) this.fetching.delete(o.id); }).catch(() => {});
-      }
-      request = ahead;
-      const fetchSeq = this.fetchSeqs.get(ahead) ?? 0;
       const loaded: View = await ahead;
       if (!this.alive) return false;
       // A newer same-ID load superseded this response: it is not applied, so
       // it proves nothing about a write made before that newer load.
-      const applied = this.latestFetch.get(o.id) === ahead;
+      const applied = this.views.latest(o.id) === ahead;
       if (applied) this.keep(o.id, loaded);
-      if (this.latestFetch.get(o.id) === ahead) {
+      if (this.views.latest(o.id) === ahead) {
         const changes = { ...this.state.messageChanges };
         for (const [key, p] of Object.entries(changes)) {
           if (p.view !== o.id || this.messageWork.has(key)) continue;
@@ -2033,7 +2022,7 @@ export class Store {
         armEntry(visit, v.messages);
       }
       this.set({ ...(first ? { open: o, pending: null } : {}),
-        ...(this.state.groupContextPending === o.id && this.latestFetch.get(o.id) === ahead ? {groupContextPending: ""} : {}),
+        ...(this.state.groupContextPending === o.id && this.views.latest(o.id) === ahead ? {groupContextPending: ""} : {}),
         ...this.viewPatch(o, v, this.state.open?.id === o.id) });
       this.settleReactions(o, v, ahead);
       this.pruneDismissals();
@@ -2047,8 +2036,7 @@ export class Store {
       return applied;
     } catch (e) {
       const groupPending = o.kind === "dm" && e !== null && typeof e === "object" && "code" in e && e.code === "group_context_pending";
-      if ((groupPending || this.latestFetch.has(o.id)) && this.latestFetch.get(o.id) !== request) return false;
-      if (!this.fetching.has(o.id) && !this.state.views[o.id]) this.latestFetch.delete(o.id);
+      if (this.views.latest(o.id) !== ahead) return false;
       if (!wanted()) return false;
       const said = this.state.failedOpen === o; // later changes read it again: say it once
       this.set(failedOpen(this.state, o, e, groupPending));
@@ -2065,7 +2053,7 @@ export class Store {
   private readAcknowledged: ReadVisitState<Open> = newVisit<Open>();
   private beginReadVisit(view?: View, entering: Open = null) {
     // A superseded entry's request must not become a later entry's baseline.
-    if (this.readAcknowledged.entering) this.fetching.delete(this.readAcknowledged.entering.id);
+    if (this.readAcknowledged.entering) this.views.detach(this.readAcknowledged.entering.id);
     this.readAcknowledged = newVisit(view, entering);
   }
 
@@ -2773,7 +2761,7 @@ export class Store {
       const m = view.messages?.find(m => m.id === p.change.id && m.dir === p.change.dir);
       // A newer authoritative linked-device change may disagree with this
       // write. A post-ack current read wins; a preexisting stale read does not.
-      const currentRead = !!request && request !== p.priorRead && this.latestFetch.get(o.id) === request;
+      const currentRead = !!request && request !== p.priorRead && this.views.latest(o.id) === request;
       if (currentRead || !m || m.deleted || !!m.reactions?.some(r => r.emoji === p.change.emoji && r.mine) === !p.confirmed) this.pendingReaction(p, true);
     }
   }
@@ -2804,7 +2792,7 @@ export class Store {
           const result = await this.api.react(sent);
           if (!this.reactionIsCurrent(slot.pending)) return undefined;
           if (!!slot.pending.change.remove === !!sent.remove) {
-            slot.pending = { ...slot.pending, confirmed: !!sent.remove, priorRead: this.latestFetch.get(selected.id) };
+            slot.pending = { ...slot.pending, confirmed: !!sent.remove, priorRead: this.views.latest(selected.id) };
             this.pendingReaction(slot.pending);
           }
           // R1: a pre-commit history request must not hold this fresh load.

@@ -2,6 +2,7 @@
 // failed or deleted destination never strands the pane, takes the screen back
 // late, loses a draft or marks anything read.
 import assert from 'node:assert/strict';
+import model from './comic_model.mjs';
 import { loadComicStore } from './comic_store_vm.mjs';
 
 const a = 'a'.repeat(64), b = 'b'.repeat(64), c = 'c'.repeat(64), mid = 'd'.repeat(32), other = 'e'.repeat(32), agent = 'f'.repeat(32);
@@ -207,4 +208,57 @@ await check('a reply sent to a device still opens its own thread', async (f, s) 
   s.showTab('outbox', 'reminders'); await s.openMessage(mid, undefined, from); assert.equal(s.get().thread.id, other); assert.equal(s.get().messageLanding, null);
   await s.open({ kind: 'thread', id: mid }); assert.equal(s.get().thread.id, other); assert.equal(s.get().failedOpen, null);
   assert(f.calls.some(c => c.path === '/api/refresh' && c.body.id === mid), 'a reply still refreshes its own thread receipts');
+});
+await check('the slow retry of a failed reminder starts a fresh read and retires the old one', async (f, s) => {
+  s.showTab('outbox', 'reminders'); f.hold(b, 'Failed to fetch')();
+  await s.openMessage(mid, { conv: b }, from); outbox(s, 'reminders');
+  const release = f.hold(b, 'Late failure'), first = s.retryMessageLanding(false, true); await tick();
+  assert.equal(s.get().open?.id, b); assert(s.get().messageLanding.busy);
+  f.views.get(b).messages.push(f.message(mid)); await s.retryOpen(s.get().open);
+  assert.equal(s.get().open?.focus, mid); assert.equal(s.get().messageLanding, null);
+  release(); await first; assert.equal(s.get().open?.focus, mid); assert.equal(s.get().messageLanding, null);
+});
+await check('a moved target marked final does not read again on queued or later pushes', async (f, s) => {
+  moves(f, a, b); const release = f.hold(a), first = s.openMessage(mid, { conv: a }); await tick();
+  const again = s.retryMessageLanding(true); release(); await first; await again;
+  assert.equal(s.get().messageLanding.final, true); await f.change(); await f.reconnect();
+  assert.equal(f.calls.filter(c => c.path.startsWith('/api/dm?id=' + a)).length, 1);
+});
+await check('a deleted device reply stays deleted after Dismiss without scanning DMs', async (f, s) => {
+  f.threads.set(mid, { id: other, peer: 'owner/agent', topic: { id: other }, messages: [f.message(other), f.message(mid, {deleted:true})] });
+  s.showTab('outbox','reminders'); await s.openMessage(mid, undefined, from);
+  assert.equal(s.get().messageLanding.deleted, true); assert.equal(f.calls.filter(c => c.path.startsWith('/api/dm?')).length, 0);
+  s.dismissMessageLanding(); const before = f.calls.length; await s.openMessage(mid, undefined, from);
+  outbox(s, 'reminders'); assert.equal(f.calls.length, before); assert(s.get().messageLanding.deleted);
+});
+await check('a deleted logical message in a recovered DM stays final only for that destination', async (f, s) => {
+  moves(f, a, b); f.views.get(b).messages.push(f.message(other, {lid:mid, deleted:true}));
+  s.showTab('outbox','reminders'); await s.openMessage(mid, {conv:a}, from);
+  assert(s.get().messageLanding.deleted); s.dismissMessageLanding(); const before = f.calls.length;
+  await s.openMessage(mid, {conv:a}, from); outbox(s,'reminders'); assert.equal(f.calls.length, before);
+  f.views.get(c).messages.push(f.message(mid)); await s.openMessage(mid, {conv:c}, from); assert.equal(s.get().dm.id, c);
+});
+await check('an older refusal cannot replace newer missing and moved answers', async (f, s) => {
+  for (const missing of [true,false]) {
+    s.close(); const release = f.hold(a, 'Stale network error'), first = s.open({kind:'dm',id:a}); await tick();
+    if (missing) f.hold(a, Object.assign(Error('Gone'),{status:404}))(); else moves(f, a, b);
+    await s.loadOpen(s.get().open, true);
+    const terminal = () => assert.equal(missing ? s.get().goneOpen : s.get().movedOpen, missing || b);
+    terminal(); release(); await first; await tick(); terminal(); assert.equal(s.get().toasts.length,0);
+  }
+});
+await check('a missing prefetched chat still answers the open that joined it', async (f, s) => {
+  const release = f.hold(a, Object.assign(Error('Gone'),{status:404})), o = {kind:'dm',id:a};
+  const first = s.prefetch(o), second = s.open(o); await tick(); release(); await Promise.all([first,second]);
+  assert(s.get().goneOpen); assert.equal(s.get().pending, null); assert.equal(s.get().failedOpen?.id,a);
+});
+
+await check('only non-frozen unambiguous deleted originals disable reminder links', async (f) => {
+  const removed = f.message(other,{lid:mid,deleted:true});
+  assert(model.deletedIn({messages:[removed]}).has(mid));
+  for(const extra of [f.message(mid),f.message(agent,{lid:mid})]) {
+    const known=model.deletedIn({messages:[removed,extra]});
+    assert(known.has(other));assert(!known.has(mid));
+  }
+  assert.equal(model.deletedIn({messages:[removed],frozen:'Unavailable'}),undefined);
 });

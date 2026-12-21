@@ -41,11 +41,41 @@ export class MovedChat extends Error {
  *  one chat under one id, and a read of any other of them answers with that
  *  one. It is refused here, so it is never remembered, shown or written in as
  *  the chat that was asked for. A reply's id answers with its own thread. */
-export async function readView(api: Api, o: Destination): Promise<View> {
+async function readView(api: Api, o: Destination): Promise<View> {
   if (o.kind !== "dm") return api.thread(o.id);
   const view = await api.dm(o.id);
   if (view.id !== o.id) throw new MovedChat(view.id);
   return view;
+}
+
+// A press may prefetch the same view an open needs. A deliberate retry
+// always starts a new read. Only the newest read can prove success or failure.
+export function viewRequests(cached: (id: string) => View | undefined) {
+  const inFlight = new Map<string, { result: Promise<View>; seq: number }>();
+  const latest = new Map<string, Promise<View>>();
+  let sequence = 0;
+  return {
+    get sequence() { return sequence; },
+    latest: (id: string) => latest.get(id),
+    detach(id: string) { inFlight.delete(id); },
+    forget(id: string) { if (!inFlight.has(id)) latest.delete(id); },
+    read(api: Api, o: Destination, fresh = false) {
+      const joined = !fresh && inFlight.get(o.id);
+      if (joined) return joined;
+      const result = readView(api, o);
+      const request = { result, seq: ++sequence };
+      inFlight.set(o.id, request);
+      latest.set(o.id, result);
+      // Stop taking joiners first. Existing consumers see the refusal
+      // before its identity retires. Older reads never regain ownership.
+      void result.finally(() => {
+        if (inFlight.get(o.id) === request) inFlight.delete(o.id);
+      }).catch(() => {
+        if (latest.get(o.id) === result && !cached(o.id)) latest.delete(o.id);
+      });
+      return request;
+    },
+  };
 }
 
 /** An outage leaves the saved view usable. A missing or moved chat no
@@ -94,7 +124,11 @@ export function failedLanding(s: State, error: string, e: unknown): Partial<Stat
   const deleted = e === deletedMessage;
   const landing = s.messageLanding!, conv = landing.target.context?.conv;
   const back = !deleted && conv && s.open?.id === conv && s.views[conv] ? undefined : landing.back;
-  return { ...back, messageLanding: { ...landing, busy: false, opening: false, error, deleted, final: e === movedMessage, returned: !!back } };
+  // A recovered chat or device reply is cached under its current root.
+  // Remember the original reminder too, independently of the dismissible notice.
+  const tombstone = deleted && landing.target.reminder
+    ? { deletedReminders: new Map(s.deletedReminders).set(landing.target.id, conv || "") } : {};
+  return { ...back, ...tombstone, messageLanding: { ...landing, busy: false, opening: false, error, deleted, final: e === movedMessage, returned: !!back } };
 }
 
 export function exactLanding(d: {

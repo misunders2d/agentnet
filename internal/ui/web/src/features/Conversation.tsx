@@ -45,7 +45,7 @@ export function Conversation({ o }: { o: NonNullable<Open> }) {
   const ready = useStore(useApp(), s => !(s.verifying && s.open === o) && !!s.views[o.id]);
   return (
     <Swap id={ready ? key : key + ":opening"} className="flex min-h-0 min-w-0 flex-1 flex-col" side="flex min-h-0 min-w-0 flex-1 flex-col" enter="" leave="an-ready-out" ms={MOTION.ready} label="opening">
-      {ready ? <OpenView open={o} /> : <Loading o={o} />}
+      {ready ? <OpenView open={o} /> : <Loading key={o.id} o={o} />}
     </Swap>
   );
 }
@@ -109,7 +109,7 @@ function OpenView({ open }: { open: NonNullable<Open> }) {
   useEffect(() => setContinueTopic(false), [open.id, topic, newTopic]);
 
   // An evicted view is fading out. Only the incoming pane owns the failure.
-  if (!t && !th) return leaving ? null : <Loading o={open} />;
+  if (!t && !th) return leaving ? null : <Loading key={open.id} o={open} />;
 
   const title = t ? (t.kind === "group" ? t.title || "this group" : roomTitle(t)) : threadAgentName(ctx);
 

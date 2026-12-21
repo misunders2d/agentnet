@@ -153,6 +153,7 @@ export interface State {
   dismissPending: Record<string, PendingDismiss>;
   messageChanges: Record<string, MessageChange>;
   reminderChanges: Record<string, ReminderChange>;
+  deletedReminders?: ReadonlyMap<string, string>; // exact message → original conversation (empty for device threads)
   blockPending: Record<string, { enabled: boolean }>; // person -> blocked, shown before the host confirms
   muteChanges: Record<string, { enabled: boolean }>; // conversation -> chosen mute, shown before the host confirms
   pictureChange?: { person: T.PersonView; seq: number; png: string; saved?: T.PersonView };
