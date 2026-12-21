@@ -306,7 +306,9 @@ const quiet = (e) => { for (const f of ["refreshTyping", "fillListed", "retryHel
       const prow = await e.store.get("outbox", pid);
       await e.store.write([{ s: "outbox", k: pid, v: { ...prow, body: "retract pending secret" } }]);
       assert.equal((await e.reminders()).find((r) => r.message === pid), undefined, "retracted message auto-cancels pending reminder");
-      assert.equal((await e.reminderHistory()).find((r) => r.message === pid)?.title, "", "retracted reminder history exposes no retained text");
+      const retracted = (await e.reminderHistory()).find((r) => r.message === pid);
+      assert.equal(retracted?.title, "", "retracted reminder history exposes no retained text");
+      assert.equal(retracted?.deleted, true, "the history row can stay visible without offering a dead link");
       const person = (await e.store.get("kv", "person")).person, marks = await e.store.prefix("kv", "reminder-mark/" + person + "/");
       const pmark = marks.find((m) => m.lid === prow.lid);
       if (pmark) await e.store.write([{ s: "kv", k: pmark.key, v: undefined }]);

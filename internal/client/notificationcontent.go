@@ -383,13 +383,10 @@ func (a *Agent) notificationMessageDirection(n *NativeNotification, id, wantDire
 	return
 }
 
-// MessageShownText is one exact stored message's text as the messenger shows
-// it now (its latest edit), by its stored id, received or sent. It is "" and
-// false when the message is not held here, is a control row, its turn was
-// erased here, it was deleted, or its controls cannot be checked: a deleted
-// message's text never comes back. One indexed row and its own controls; no
-// conversation is read (reminder titles, MEL-926).
-func (a *Agent) MessageShownText(id string) (string, bool) {
+// ReminderPreview reads one stored message and its controls by exact key.
+// Only a verified deletion makes the history link terminal. An empty body,
+// missing row, local erasure or failed lookup gives no such proof.
+func (a *Agent) ReminderPreview(id string) (text string, deleted bool) {
 	if !protocol.ValidID(id) {
 		return "", false
 	}
@@ -409,10 +406,13 @@ func (a *Agent) MessageShownText(id string) (string, bool) {
 		ref.ID = lid
 	}
 	controls, err := a.notificationControls(ref, from)
-	if err != nil || controls.Deleted {
+	if err != nil {
 		return "", false
 	}
-	return controls.Shown(body), true
+	if controls.Deleted {
+		return "", true
+	}
+	return controls.Shown(body), false
 }
 
 // Restrict the existing signed-control resolver to this exact message. Its

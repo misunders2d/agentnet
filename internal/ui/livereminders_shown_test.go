@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/misunders2d/agentnet/internal/client"
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
@@ -55,9 +56,15 @@ func TestReminderTitleExactShownText(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := 0
+	if title, deleted := live.reminderTitle(client.Reminder{Message: protocol.NewID()}); title != "" || deleted {
+		t.Fatalf("missing original returned %q, deleted %t", title, deleted)
+	}
 	for _, r := range history {
 		if w, ok := want[r.Message]; ok {
 			seen++
+			if r.Deleted != (r.Message == ids["deleted"]) {
+				t.Fatalf("unexpected deletion state for %s: %t", r.Message, r.Deleted)
+			}
 			if r.Title != w || strings.Contains(r.Title, "SECRET") || strings.Contains(r.Title, "typo") {
 				t.Fatalf("ended reminder %s titled %q, want %q", r.Message, r.Title, w)
 			}
