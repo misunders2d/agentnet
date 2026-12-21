@@ -6,6 +6,10 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- Decide on another guest while a room updates. Reopen a group or
+  topic link immediately after saving and keep editing the saved version.
+- Reach the end of long workspace menus and see the latest settings
+  result in narrow windows.
 - Chats, Agents, Requests and Settings are the four main destinations.
   Open Outbox from the clock in Chats. Requests shows decisions that
   need you. Ordinary unread messages stay in Chats.

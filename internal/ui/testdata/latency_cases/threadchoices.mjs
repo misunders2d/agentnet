@@ -6,7 +6,8 @@ Object.assign(overview.dms[0],{kind:view.kind,title:view.title,role:view.role});
 overview.my_agents=view.id;
 view.topics=[{id:fixtureTopic,conv:view.id,title:'Fixture plans',renamed:true,state:'active',count:1,last:fixtureBody,last_at:now}];
 view.messages.push({...view.messages.at(-1),id:fixtureTopic,lid:fixtureTopic,topic:fixtureTopic,body:fixtureBody});
-const deviceSummary={id:fixtureThread,peer:peer.address,title:'Fixture device chat',last:deviceBody,last_at:now,count:1,state:'active'};
+// The newer device row also contains the group contact's name.
+const deviceSummary={id:fixtureThread,peer:peer.address,title:'Fixture device chat',last:deviceBody,last_at:future,count:1,state:'active'};
 overview.threads=[deviceSummary];
 const deviceThread={id:fixtureThread,peer:peer.address,key:{pending:false},approved:false,task_grant:'device',topic:deviceSummary,
  messages:[{...view.messages.at(-1),id:fixtureThread,lid:fixtureThread,body:deviceBody,topic:undefined}]};

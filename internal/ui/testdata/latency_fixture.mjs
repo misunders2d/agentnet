@@ -1398,7 +1398,13 @@ try {
  // Each vector uses this same page and driver. Exercise every driver self-test
  // once per page, before the first action. All product vectors still run.
  if(named&&!p1)await namedSelfTests();
- const initialChat=()=>[...root.querySelectorAll('[data-part="chat-row"]')].find(b=>b.textContent.includes(p1==='direct'?'Portable Pi':'Vitalii')&&onScreen(b));
+ const initialChat=()=>[...root.querySelectorAll('[data-part="chat-row"]')].find(b=>{
+  // A newer device conversation may contain the same contact name.
+  const match=view.kind==='group'&&p1!=='direct'
+   ? b.querySelector('[data-part="chat-title"]')?.textContent===view.title
+   : b.textContent.includes(p1==='direct'?'Portable Pi':'Vitalii');
+  return match&&onScreen(b);
+ });
  await until(initialChat,'visible initial chat row');await frame();await frame();assert(initialChat(),'initial chat control disappeared before input');reports.initialControl={visible:true,paintOpportunityFrames:2,readyAtMs:performance.now(),fonts:document.fonts.status};
  if(suite==='messageactions'){
   const [older,newer]=messageBatch;

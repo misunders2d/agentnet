@@ -1,5 +1,35 @@
 # Next-release interaction coverage and responsiveness
 
+## Decisions, saved links and narrow settings, December 21, 2026
+
+A pending room action used to swallow the next guest's decision. Each
+guest now keeps a separate pending action. Repeated input on the same
+guest sends one request. Reopening a link editor during refresh uses
+the saved links and their returned revision. A different writer's
+change still requires review. These reuse Telegram Desktop `5ff61571`
+per-participant state and Web A `f67a408` local change followed by
+reconciliation. There is no new permission or delivery proof.
+
+The workspace list now scrolls within the available space. Check lists
+shows progress during the read. A status message no longer covers the
+topic menu. At 320 px the latest result stays in view even after
+earlier errors. The Windows sound card reveals progress on input
+without scrolling back on a late answer. Preview, save and retry keep
+the MEL-814 behavior from Telegram Desktop `0e79d7a4` described below.
+
+- Chromium, 1× and 10× history, 320, 360, 390 and 1440 px, ordinary
+  and 1,100 ms held writes. All 1,680 inputs for room actions, links,
+  delivery recovery and workspace choices qualified. The slowest local
+  response took 33.1 ms. Synthetic results took up to 1,610 ms.
+- The separate Windows sound host simulation at 320, 390 and 1440 px
+  qualified 60 inputs, ordinary and held. Local feedback peaked at
+  15.2 ms, the held result at 1,246.4 ms. The selected WAV bytes and
+  retry revision matched. This did not play audio on Windows.
+- The Android HTML viewer has no online mode. The fixture checks this
+  boundary and intercepts the native document intent before any
+  provider write. A device conversation and a room can contain the
+  same contact name. The test now opens the room by its exact title.
+
 ## Failed sends, guests and native answers, December 21, 2026
 
 On phones, Open Storage after a quota refusal changed tabs but left the
