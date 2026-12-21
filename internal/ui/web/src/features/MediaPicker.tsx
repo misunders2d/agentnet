@@ -257,7 +257,7 @@ function Tile({ instant, live, klipy, id, item, one, reduced, active, favorite, 
   const still = moves(item) && (reduced || !gif && !hot);
   const picture = gif ? "size-full object-cover" : "size-full object-contain";
   return (
-    <div ref={box} style={gif ? { flex: ratio + " 1 " + Math.round(ratio * 82) + "px" } : undefined} className={"group relative min-w-0 " + (gif ? "h-24" : "aspect-square")}
+    <div ref={box} style={gif ? { flex: ratio + " 1 " + Math.round(ratio * 82) + "px" } : undefined} className={"relative min-w-0 fine-only:hover:[--tile-star:grid] fine-only:focus-within:[--tile-star:grid] " + (gif ? "h-24" : "aspect-square")}
       onPointerEnter={(e) => { if (e.pointerType === "mouse") setHot(true); }} onPointerLeave={() => setHot(false)}>
       <button type="button" data-media-tile={id} data-media-state={!url ? "loading" : still || !moves(item) ? "still" : "moving"} tabIndex={active ? 0 : -1} aria-label={item.name + " " + one}
         title={url === null ? "Try again" : (instant ? "Send " : "Add ") + item.name} aria-disabled={url === undefined}
@@ -270,9 +270,11 @@ function Tile({ instant, live, klipy, id, item, one, reduced, active, favorite, 
       </button>
       {url && credit && <ProviderCredit credit={credit} />}
       {/* Beside the picture only while it is pointed at or focused; on a touch
-          screen the draft and the sent picture both have a star. */}
+          screen the draft and the sent picture both have a star. The tile hands
+          down the display: with group-focus-within, WebKit checks every message
+          in a long open chat whenever the focus moves. */}
       <button type="button" aria-pressed={favorite} aria-label={"Favorite " + item.name} title={favorite ? "Remove from favorites" : "Add to favorites"} tabIndex={active ? 0 : -1} onClick={onFavorite}
-        className="absolute top-0 right-0 hidden size-8 place-items-center fine-only:group-focus-within:grid fine-only:group-hover:grid">
+        className="absolute top-0 right-0 hidden size-8 place-items-center fine-only:[display:var(--tile-star,none)]">
         <span className="grid size-6 place-items-center rounded-full bg-black/65 text-white hover:bg-black/85">{favorite ? <IconStarFilled size={14} aria-hidden="true" /> : <IconStar size={14} stroke={2.2} aria-hidden="true" />}</span>
       </button>
     </div>
