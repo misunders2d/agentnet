@@ -1,6 +1,7 @@
 # Comic source: contracts between screens
 
-This is the source of **Comic**, AgentNet's default skin: a React app
+This is the shared source of **Comic** and the default **Office** overlay.
+Comic is a React app
 (`src/`) that `build.sh` builds into the standalone skin package
 `../static/skins/comic/` (`skin.json`, `entry.mjs`, `style.css`,
 `document.css` with its fonts' faces and Tailwind's registered properties,

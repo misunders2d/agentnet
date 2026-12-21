@@ -73,8 +73,9 @@ The release scope is tracked in
   address (`agentnet daemon --ui`), backed by `ui.Live` over the real client;
   the Android app hosts the same API. The page loads a skin through the host
   API ([UI_SKINS.md](UI_SKINS.md), [HOST_API_ROUTES.md](HOST_API_ROUTES.md)).
-  Comic, the default skin, is built from `internal/ui/web/src`; its screens,
-  shared foundation and ownership rules are in
+  Fresh installs open Office. It shares Comic's screens from
+  `internal/ui/web/src` and adds the Office overlay. Screen contracts and
+  ownership rules are in
   [internal/ui/web/CONTRACTS.md](../internal/ui/web/CONTRACTS.md). See
   `go doc ./internal/ui`.
 - **Apps**: `desktop/` is the desktop app shell (Tauri, `desktop/src-tauri`);

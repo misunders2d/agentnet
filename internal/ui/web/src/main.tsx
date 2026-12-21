@@ -1,4 +1,4 @@
-// Comic, AgentNet's default skin, as a skin package (docs/UI_SKINS.md).
+// Shared entry for Comic and the default Office overlay (docs/UI_SKINS.md).
 // The UI host (loader.js) calls mount with a root element inside a shadow
 // tree and its host API v1: every read and action goes through host.api,
 // host.listen, host.file and host.stage, exactly like any other skin. Comic
