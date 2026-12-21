@@ -17,7 +17,7 @@ import * as topicChanges from '../web/src/topic-changes.ts';
 import * as invitationSends from '../web/src/invitation-sends.ts';
 import * as readVisit from '../web/src/read-visit.ts';
 import * as dismissProjection from '../web/src/dismiss-projection.ts';
-import { exactLanding } from '../web/src/exact-landing.ts';
+import { deletedMessage, exactLanding, failedLanding, leaveUnloaded, nothingOpen, startLanding } from '../web/src/exact-landing.ts';
 import { chatPreferences } from '../web/src/chat-preferences.ts';
 import { registerYouTubeMarkedFallback } from './youtube_marked_fixture.mjs';
 
@@ -59,13 +59,14 @@ const baseBindings = {
   ...editAttachments,
   ...topicChanges,
   ...invitationSends,
-  exactLanding, chatPreferences,
+  deletedMessage, exactLanding, failedLanding, leaveUnloaded, nothingOpen, startLanding, chatPreferences,
   api,
   errorText,
   pendingSends,
   sendID,
   share,
   messageTarget: model.messageTarget,
+  messageProof: model.messageProof,
   currentCatalogAgents: model.currentCatalogAgents,
   directChatKey: model.directChatKey,
   latestReviewReport: model.latestReviewReport,

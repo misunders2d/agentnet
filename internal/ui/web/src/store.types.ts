@@ -63,7 +63,9 @@ export interface MessageLanding {
   busy: boolean;
   error: string;
   legacyMiss?: boolean; // automatic retries check only the exact thread or a cached conversation
-  deleted?: boolean; // target was confirmed deleted; automatic pushes never overwrite this notice
+  deleted?: boolean; // target was confirmed deleted: a final answer, never looked up again
+  back?: Pick<State, "tab" | "section">; // the Outbox list a reminder was opened from
+  returned?: boolean; // that list is shown again: only the person's own retry leaves it
 }
 
 export type Tab = "chats" | "agents" | "oks" | "outbox" | "settings";
