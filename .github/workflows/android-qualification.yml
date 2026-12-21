@@ -56,6 +56,19 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - name: pinned Android toolchain
         run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+      - name: prepare the emulator before building
+        shell: bash
+        run: |
+          set -euo pipefail
+          # sdkmanager occasionally receives an unreadable ZIP. Retry only
+          # that download here, before the signed build. Run the tests once.
+          for package in emulator 'system-images;android-35;google_apis;x86_64'; do
+            for attempt in 1 2 3; do
+              if sdkmanager --install "$package" --channel=0 2>&1 | tee "$RUNNER_TEMP/sdk-install.log"; then break; fi
+              if (( attempt == 3 )) || ! grep -qF 'Error reading Zip content from a SeekableByteChannel' "$RUNNER_TEMP/sdk-install.log"; then exit 1; fi
+              echo "::warning::Retrying unreadable SDK package $package"
+            done
+          done
       - name: build, lint, unit tests and signed upgrade fixture
         id: preview
         shell: bash
