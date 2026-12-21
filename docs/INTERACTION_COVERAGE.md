@@ -15,22 +15,30 @@ The daemon still replays oldest first.
   consent has not come yet now waits as `proof_pending` and is read again when
   evidence arrives. It was refused for good before. A dismissal that comes
   before the consent it follows also waits; before, the group copy was refused
-  and the ended assistant could stay active on that device.
+  and the ended assistant could stay active on that device. A consent that the
+  person's own computer discloses before the invitation waits too.
+- **Open:** an assistant invited, used and ended while the device was away. The
+  end always wins, and a live turn read after it is refused, because the relay
+  sends no custody order and a turn's date is only its sender's claim. Which of
+  those turns show depends on the retry order until the person's own device
+  sends its history, which then shows each once. A person with no other device
+  does not get that history. The oldest-first daemon has no such gap.
 - **Still refused:** output after or dated before a dismissal, a request to an
   ended assistant, another host, another agent, an unlisted person. A new
   invitation of the same assistant revives none of them.
 - **Recent:** a chat's place follows its newest shown turn's send time, capped
   at its arrival so a fast sender clock cannot hold a chat on top. Direct and
   group chats sort together. There is no pinned-chat feature to preserve.
-- **Reopening:** a new engine over the same store keeps what waits, then shows
-  each turn once, as an engine that stayed open does.
+- **Reopening:** a new engine over the same store keeps what waits, then, when
+  the consent comes, shows each turn once, as an engine that stayed open does.
 - **Alerts:** an assistant's host may alert the device only while its verified
   participation is active there. An assistant invited while the app was closed
-  therefore sends no push until the app has connected once.
+  therefore sends no push until the app has connected once (from reading the
+  sender list and Hub code, not from a delivery test).
 
 | Check | Result |
 | --- | --- |
-| `TestBrowserNewestFirstParticipation` (group and DM, 258 checks) | passes; the group part fails on `7cc6fbab` |
+| `TestBrowserNewestFirstParticipation` (group and DM) | passes; the group part fails on `7cc6fbab`, and it fails when any one of the five engine changes is undone |
 | `TestBrowserRecentFollowsSignedSend`, cold reload included | passes; fails on `7cc6fbab` |
 | `TestLiveRecentFollowsSignedSend`, `TestChatActivityFollowsSignedSend` | pass |
 | `internal/hub` Notify and Push tests, `TestServiceWorker` | pass, synthetic push service |
@@ -39,8 +47,8 @@ The daemon still replays oldest first.
 Not shown by these checks: an iPhone, a locked screen, Apple's push service or
 the build the reported phone ran. A push service accepting a push does not
 prove that the phone showed it. Copies already refused on a device stay
-refused; a live copy that first arrives after its assistant was dismissed is
-still refused, and shows only through the person's own device history.
+refused. The reported copies were refused while their messages showed through
+history; which check refused them is not known.
 
 ## Outbox recovery on Linux, December 21, 2026
 

@@ -9,8 +9,9 @@ This record starts with v0.8.1; earlier releases remain on the
 - Recent lists chats by when messages were sent. An old message that
   arrives late no longer moves its chat above newer ones (MEL-952).
 - In a browser or on the iPhone Home Screen, group messages for an agent
-  no longer go missing when they arrive before its invitation. An agent
-  that left the group no longer still looks present there (MEL-952).
+  that is still in the chat now wait when they arrive before its
+  invitation, then show. An agent dismissed while you were away no longer
+  looks present there (MEL-952).
 - Retry a stalled chat without waiting for the first request. If loading
   more topics fails, retry from the same place.
 - Asking a guest to update opens their chat without overwriting a draft.
