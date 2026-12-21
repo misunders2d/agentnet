@@ -413,8 +413,11 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
       atBottom.current = true;
       if (press.current) press.current.follow = true;
       else el.scrollTo({ top: el.scrollHeight, behavior: reduced() ? "auto" : "smooth" });
-    }
-    else setFresh((n) => n + added.filter((m) => !ev(m)).length);
+    } else if (!hasLater && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight) {
+      // A short unread or linked landing never scrolls. Nothing is below
+      // the viewport, and the jump button would cover the new message.
+      setFresh(0);
+    } else setFresh((n) => n + added.filter((m) => !ev(m)).length);
   }, [messages, items, first, through, gaps, target, readVisit, unread, focus]);
 
   useLayoutEffect(() => {

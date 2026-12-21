@@ -14,6 +14,7 @@ const msg=(i)=>({id:String(i).padStart(32,'0'),lid:String(i).padStart(32,'0'),di
 const unreadContract=${process.env.AGENTNET_INTERACTION_UNREAD_CONTRACT==='1'};
 const keyboardContract=${process.env.AGENTNET_INTERACTION_KEYBOARD==='1'};const popupContract=${process.env.AGENTNET_INTERACTION_POPUPS==='1'};
 let view={id:conv,peer:overview.people[0],messages:Array.from({length:unreadContract||keyboardContract?400:24},(_,i)=>msg(i+1)),can_send:true,agents:[],guests:[]};
+if(unreadContract&&location.search==='?short')view.messages=[{...msg(1),body:'First unread'}];
 if(unreadContract)view.messages[0].unread=true;
 if(keyboardContract)view.messages.at(-1).body+=' [Fixture documentation](https://example.invalid/fixture)';
 const contractVisit={scope:'fixture',firstUnread:unreadContract?view.messages[0].id:undefined};
@@ -30,6 +31,7 @@ const listeners=new Set();const host={version:1,platform:'daemon',workspace:{id:
 const store=new Store(host);store.alive=true;const initial=structuredClone(view);store.set({open:{kind:'dm',id:conv},dm:initial,views:{[conv]:initial},overview,conn:'live'});store.listen();fixture.store=store;
 fixture.stale=()=>{fixture.hold=true;void store.refreshOpen();};
 fixture.failure=async(code,admin)=>{overview.role=admin?'admin':'member';const m=view.messages.at(-1);Object.assign(m,{dir:'out',from:'alice/laptop',state:'failed',detail:'send_error:'+code+': Actual producer reason.',state_text:'Not sent'});await store.refreshOpen();};
+fixture.newArrival=async()=>{view.messages.push({...msg(view.messages.length+1),body:'Just arrived',unread:true});await store.refreshOpen();};
 fixture.many=()=>{view={...view,messages:Array.from({length:400},(_,i)=>msg(i+1))};void store.refreshOpen();};
 fixture.editable=async()=>{Object.assign(view.messages.at(-1),{dir:'out',from:'alice/laptop',can:['react','edit','delete']});await store.refreshOpen();};
 fixture.clear=async()=>{view.messages=[];await store.refreshOpen();};
@@ -96,7 +98,23 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
   const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(String(e)));await page.goto('http://127.0.0.1:'+server.address().port);await page.locator('[role=log]').waitFor();
   await page.waitForFunction(()=>document.querySelectorAll('[data-mid]').length>0);await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   const result=await page.evaluate(()=>{const id='1'.padStart(32,'0'),row=document.querySelector('[data-mid="'+id+'"]'),log=document.querySelector('[role=log]'),r=row?.getBoundingClientRect(),v=log.getBoundingClientRect();return{unreadPropOmitted:true,firstUnread:id,mounted:!!row,visible:!!r&&r.bottom>v.top&&r.top<v.bottom,divider:!!document.querySelector('[aria-label="Unread messages"]'),readWrites:fixture.calls.filter(c=>c.p==='/api/act'&&c.b?.do==='read'),mountedRows:document.querySelectorAll('[data-mid]').length};});
-  console.log(JSON.stringify({engine,...result,pageErrors:errors}));assert.deepEqual(errors,[]);assert.equal(result.readWrites.length,0,'unregistered component visit must not authorize reads');assert(result.visible&&result.divider,'authoritative firstUnread was ignored without legacy unread flag');assert(result.mountedRows<=80,'old entry bypassed the history page bound');await page.close();return;
+  console.log(JSON.stringify({engine,...result,pageErrors:errors}));assert.deepEqual(errors,[]);assert.equal(result.readWrites.length,0,'unregistered component visit must not authorize reads');assert(result.visible&&result.divider,'authoritative firstUnread was ignored without legacy unread flag');assert(result.mountedRows<=80,'old entry bypassed the history page bound');
+  await page.evaluate(()=>fixture.newArrival());
+  await page.getByRole('button',{name:'1 new',exact:true}).waitFor();
+  // MEL-952. A short unread landing never emits a scroll event. A new
+  // message already on screen must remain visible and clickable.
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(page.url()+'?short');
+  await page.getByRole('separator',{name:'Unread messages',exact:true}).waitFor();
+  await page.evaluate(()=>fixture.newArrival());
+  const newest=page.locator('[data-mid]').filter({hasText:'Just arrived'});
+  await newest.waitFor();
+  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  assert.equal(await page.getByRole('button',{name:'1 new',exact:true}).isVisible(),false,'new-message button covers the newest visible row');
+  assert(await newest.evaluate(row=>{const b=row.getBoundingClientRect(),scroller=row.closest('[role=log]').parentElement;
+   return scroller.scrollHeight===scroller.clientHeight&&row.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2));
+  }),'short unread entry must leave the new message unobstructed');
+  assert.deepEqual(errors,[]);await page.close();return;
  }
  if(process.env.AGENTNET_INTERACTION_REVIEW==='1'){
   assert.equal(engine,'chromium','CDP touch regression requires Chromium');const reports=[],errors=[];
