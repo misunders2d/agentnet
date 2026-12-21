@@ -3,13 +3,17 @@ overview.groups=true;
 const searchWord='Fixture compass';
 const searchReads=[];
 const agentPrefix='Compass session',remoteAgents=[];
+// Keep the seeded DM visible on narrow screens. These 41 saved sessions
+// belong behind it, regardless of the seed clock on the host.
+overview.dms[0].last_at=now;
+const sessionTime=new Date(Date.parse(now)-60000).toISOString();
 const agentKey=peer.devices?.find(d=>d.address===peer.address)?.fingerprint||peer.fingerprint||'33333333-44444444-55555555-66666666';
 const {record}=catalog.agents[0];
 for(let i=0;i<41;i++){
  const id=(i+500).toString(16).padStart(32,'0');
  const label=agentPrefix+' '+String(i+1).padStart(2,'0');
  remoteAgents.push({record:{...record,id,label,host:peer.address,host_key:agentKey,harness:'codex-chat'},enabled:true});
- overview.threads.push({id,peer:peer.address,agent_host:peer.address,agent_key:agentKey,agent_id:id,title:label,last_at:now,count:1,unread:0,running:0});
+ overview.threads.push({id,peer:peer.address,agent_host:peer.address,agent_key:agentKey,agent_id:id,title:label,last_at:sessionTime,count:1,unread:0,running:0});
 }
 
 const targetMessage=view.messages.at(-1);
