@@ -1,5 +1,7 @@
 import { maskSpoilers } from "../linkText";
 import { replyText, shownWithoutMarker, withQuoteOf } from "../reply-quote.mjs";
+import { joinMedia, mediaWords, splitMedia } from "./media-text.mjs";
+import { MediaDraft } from "./PackMedia";
 import { useEffect, useRef, useState } from "react";
 import { IconChevronDown, IconClock, IconPaperclip, IconPencil, IconX } from "@tabler/icons-react";
 import type { T } from "../api";
@@ -45,6 +47,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
   const [editOrder,setEditOrder] = useState<string[]>([]);
   const [query,setQuery] = useState("");
   const [body,setBody,retainedBody] = useRetainedText(JSON.stringify(["schedule-edit", conv, selected?.conv, selected?.id, selected?.rev, selected?.body]), replyText(selected?.body || ""));
+  const {typed:typedBody,media:bodyMedia} = splitMedia(body);
   const [editTime,setEditTime] = useState("");
   const [editError,setEditError] = useState("");
   const [removeFiles,setRemoveFiles] = useState(false), [review,setReview] = useState<T.ScheduledAudience | "checking" | null>(null), [approved,setApproved] = useState<T.ScheduledAudience | undefined>();
@@ -164,7 +167,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
   const previous = slot?.attempt;
   const same = !!previous && !!snapshot && previous.payload.body===snapshot.body && previous.draft.text===snapshot.draft.text && previous.payload.topic===(snapshot.draft.topic || "") && previous.payload.reply_to===snapshot.draft.replyTo && localScheduleTime(new Date(previous.payload.due))===due && JSON.stringify(previous.payload.audience)===JSON.stringify(audience) && previous.files.length===(snapshot.draft.files || []).length && previous.files.every((f,i)=>f.file===snapshot.draft.files?.[i].file);
   const localTimezone = pane ? timezone() : ""; // read only while shown: not on every keystroke
-  const matches = (row:T.ScheduledSend) => !query.trim() || (chatTitle(row)+" "+maskSpoilers(shownWithoutMarker(row.body))+" "+(row.files || []).map(f=>f.name).join(" ")).toLowerCase().includes(query.trim().toLowerCase());
+  const matches = (row:T.ScheduledSend) => !query.trim() || (chatTitle(row)+" "+maskSpoilers(mediaWords(shownWithoutMarker(row.body)))+" "+(row.files || []).map(f=>f.name).join(" ")).toLowerCase().includes(query.trim().toLowerCase());
   // Moving a keyed DOM row can still drop native input focus. Keep its place
   // while an editor is open; new pending rows append until the edit closes.
   const positions = new Map(selected ? editOrder.map((id,i)=>[id,i]) : []);
@@ -189,7 +192,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
       <div className="min-w-0 flex-1">
         <p className={rowTitle}>{chatTitle(row)}</p>
         {/* Why it needs review matters more than its second line. */}
-        <p className={row.state==="needs_review"?rowText.replace("line-clamp-2","line-clamp-1"):rowText}>{maskSpoilers(shownWithoutMarker(row.body)).slice(0,180) || (row.files?.length ? row.files.length+" attachment"+(row.files.length===1?"":"s") : "Message")}</p>
+        <p className={row.state==="needs_review"?rowText.replace("line-clamp-2","line-clamp-1"):rowText}>{maskSpoilers(mediaWords(shownWithoutMarker(row.body))).slice(0,180) || (row.files?.length ? row.files.length+" attachment"+(row.files.length===1?"":"s") : "Message")}</p>
         <p className={rowMeta}><time className="whitespace-nowrap tnum" dateTime={row.due}>{when(row.due)}</time>{(act||row.state!=="pending")&&<span className={"whitespace-nowrap font-semibold "+(row.state==="needs_review"&&!act?"text-approval-ink":"")} role={act?"status":undefined}>{act?.text || status}</span>}{!!row.files?.length&&<span className="inline-flex items-center gap-1 whitespace-nowrap"><IconPaperclip size={14} aria-hidden="true"/>{row.files.length+" file"+(row.files.length===1?"":"s")}</span>}</p>
         {row.state==="needs_review"&&!expanded&&!act&&<p className="mt-0.5 line-clamp-2 break-words text-[14px] text-text-2">{reviewReason(row)}</p>}
       </div>
@@ -199,7 +202,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
     <p className="font-semibold">{new Date(row.due).toLocaleString([], {dateStyle:"medium",timeStyle:"short"})}</p>
     <p className="mt-1 text-sm text-text-2">{status}{row.topic && " · "+(selectedDM?.topics?.find(t=>t.id===row.topic)?.title || "Topic")}</p>
     {/* An editable message is read in its own field below. */}
-    {!(mutable(row)&&mutable(current))&&<p className="mt-2 whitespace-pre-wrap break-words text-sm">{maskSpoilers(shownWithoutMarker(row.body))}</p>}
+    {!(mutable(row)&&mutable(current))&&<p className="mt-2 whitespace-pre-wrap break-words text-sm">{maskSpoilers(mediaWords(shownWithoutMarker(row.body)))}</p>}
     {row.files?.map((f,i)=><p key={i} className="mt-1 break-all text-sm text-text-2">{f.name}</p>)}
     {current.state==="needs_review"&&<p className="mt-2 text-sm text-text-2">{reviewReason(current)}</p>}
     {current.state==="dispatching"&&<p className="mt-2 text-sm text-text-2">Preparing to send. Delivery is confirmed separately.</p>}
@@ -210,7 +213,8 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
       {row.timezone!==localTimezone&&<p className="mt-1">Saved timezone: {row.timezone}</p>}
     </details>
     {mutable(row)&&mutable(current)&&selected?.id===row.id&&<div className="mt-3 space-y-3 border-t border-hairline pt-3">
-      <label className="block text-sm font-semibold">Message<textarea aria-label="Scheduled message text" className={input} value={body} onChange={e=>{if(editError)setEditError("");setBody(e.target.value);}} disabled={busy}/></label>
+      <MediaDraft items={bodyMedia} disabled={busy} onRemove={at=>setBody(joinMedia(typedBody,bodyMedia.filter((_,i)=>i!==at)))}/>
+      <label className="block text-sm font-semibold">Message<textarea aria-label="Scheduled message text" className={input} value={typedBody} onChange={e=>{if(editError)setEditError("");setBody(joinMedia(e.target.value,bodyMedia));}} disabled={busy}/></label>
       <fieldset className="min-w-0"><legend className="text-sm font-semibold">Change send time</legend>
         <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="min-w-0 text-sm">Reschedule date<input aria-label="Reschedule date" type="date" className={input} value={editTime.split("T")[0]} onChange={e=>{if(editError)setEditError("");setEditTime(e.target.value+"T"+(editTime.split("T")[1] || ""));}} disabled={busy}/></label>
@@ -251,7 +255,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
     {notice && <p role="status" className="my-3 rounded-xl bg-sunken p-3 text-sm">{notice}</p>}
     {pane==="create" && !blocked && !reviewOnly && <div className="space-y-4 pt-2">
       {reason && <p role="alert" className="text-sm text-danger">{reason}</p>}
-      <div className="rounded-xl bg-surface p-3 stroke"><p className="whitespace-pre-wrap break-words text-sm">{maskSpoilers(shownWithoutMarker(snapshot?.body || "")) || "Attachment message"}</p>{snapshot?.draft.files?.map(f=><p key={f.key} className="mt-1 break-all text-sm text-text-2">{f.name}</p>)}</div>
+      <div className="rounded-xl bg-surface p-3 stroke"><p className="whitespace-pre-wrap break-words text-sm">{maskSpoilers(mediaWords(shownWithoutMarker(snapshot?.body || ""))) || "Attachment message"}</p>{snapshot?.draft.files?.map(f=><p key={f.key} className="mt-1 break-all text-sm text-text-2">{f.name}</p>)}</div>
       <fieldset className="min-w-0"><legend className="text-sm font-semibold">When to send</legend>
         <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="min-w-0 text-sm">Send date<input aria-label="Send date" type="date" value={due.split("T")[0]} onChange={e=>setDue(e.target.value+"T"+(due.split("T")[1] || ""))} className={input} disabled={busy}/></label>
@@ -265,7 +269,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
     </div>}
     {slot && <div aria-label="Unconfirmed schedule save" className="mt-4 rounded-xl bg-sunken p-3 text-sm">
       <p className="font-semibold">{slot.status==="saving"?"Saving schedule…":slot.status==="refused"?"Save refused":"Unconfirmed save"}</p>
-      {slot.attempt && <><p className="whitespace-pre-wrap break-words">{maskSpoilers(shownWithoutMarker(slot.attempt.payload.body))}</p><p>{new Date(slot.attempt.payload.due).toLocaleString()} · {slot.attempt.payload.timezone}</p></>}
+      {slot.attempt && <><p className="whitespace-pre-wrap break-words">{maskSpoilers(mediaWords(shownWithoutMarker(slot.attempt.payload.body)))}</p><p>{new Date(slot.attempt.payload.due).toLocaleString()} · {slot.attempt.payload.timezone}</p></>}
       {slot.files.map((f,i)=><p key={i} className="break-all">{f.name} · {f.size} bytes</p>)}
       <p>{slot.note}</p>
       {!slot.durable&&<p role="status">This unconfirmed save won’t be remembered if the page reloads. Keep AgentNet open until you resolve it.</p>}
@@ -274,7 +278,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
         <Button size="sm" variant="ghost" disabled={busy||slot.status==="saving"} onClick={()=>void lookup(slot)}>Check saved state</Button>
         <Button size="sm" variant="ghost" disabled={busy||slot.status==="saving"} onClick={()=>setForgetting(true)}>Forget…</Button>
       </div>
-      {found?.id===slot.id&&!slot.attempt&&<div className="mt-3 rounded-xl bg-surface p-3"><p className="whitespace-pre-wrap break-words">{maskSpoilers(shownWithoutMarker(found.body))}</p><p>{new Date(found.due).toLocaleString()} · {found.timezone} · {states[found.state] || "Unavailable"}</p>{found.files?.map((f,i)=><p key={i}>{f.name} · {f.size} bytes</p>)}<p>Compare this saved state with your draft. Attachment names and sizes do not prove identical contents.</p><Button size="sm" disabled={busy} onClick={()=>{store.forgetScheduleSave(conv,slot.id);setFound(null);onPane("list");setNotice("Saved-state review finished. Your draft is kept; compare it before saving another schedule.");}}>Keep draft and finish review</Button></div>}
+      {found?.id===slot.id&&!slot.attempt&&<div className="mt-3 rounded-xl bg-surface p-3"><p className="whitespace-pre-wrap break-words">{maskSpoilers(mediaWords(shownWithoutMarker(found.body)))}</p><p>{new Date(found.due).toLocaleString()} · {found.timezone} · {states[found.state] || "Unavailable"}</p>{found.files?.map((f,i)=><p key={i}>{f.name} · {f.size} bytes</p>)}<p>Compare this saved state with your draft. Attachment names and sizes do not prove identical contents.</p><Button size="sm" disabled={busy} onClick={()=>{store.forgetScheduleSave(conv,slot.id);setFound(null);onPane("list");setNotice("Saved-state review finished. Your draft is kept; compare it before saving another schedule.");}}>Keep draft and finish review</Button></div>}
       {forgetting&&<div className="mt-3"><p>It may already be scheduled. Check Scheduled messages before saving again.</p><Button size="sm" variant="danger" disabled={busy||slot.status==="saving"} onClick={()=>{store.forgetScheduleSave(conv,slot.id);setForgetting(false);setFound(null);}}>Forget unconfirmed save</Button></div>}
     </div>}
     {pane==="list" && <div className={page?"":"pt-3"}>

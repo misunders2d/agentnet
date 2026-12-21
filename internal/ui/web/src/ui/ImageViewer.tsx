@@ -1,12 +1,13 @@
 // View the original bytes at any size, inside the skin's own modal tree.
-// Zoom uses the image's natural dimensions; no canvas or resized copy.
+// Zoom uses the original dimensions even when showing a paused animation.
 import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { IconChevronLeft, IconChevronRight, IconCopy, IconMinus, IconPlus, IconX } from "@tabler/icons-react";
+import { IconChevronLeft, IconChevronRight, IconCopy, IconMinus, IconPlayerPauseFilled, IconPlayerPlayFilled, IconPlus, IconX } from "@tabler/icons-react";
 import { useModal, usePortal } from "../owned";
 import { errorText } from "../api";
 import { Button, IconButton } from "./Button";
 import { copyImage } from "./image-clipboard.mjs";
+import { StillFrame, usePlayback } from "../features/AnimatedImage";
 
 type Point = { x: number; y: number };
 type View = Point & { zoom: number };
@@ -19,13 +20,15 @@ export type ImageNavigation = { index: number; total: number; step: (delta: -1 |
 // content replaces the picture (an album's video plays here): no zoom or
 // pan then, and a swipe that starts on the video's own controls seeks
 // instead of turning the page.
-export function ImageViewer({ src, blob, nativeCopy, name, imageKey, loadFailed, opener, navigation, onClose, actions, openInApp, content }: {
-  src?: string; blob?: Blob; nativeCopy?: (png: Promise<Blob>) => Promise<unknown>;
+export function ImageViewer({ src, blob, animated = false, nativeCopy, name, imageKey, loadFailed, opener, navigation, onClose, actions, openInApp, content }: {
+  src?: string; blob?: Blob; animated?: boolean; nativeCopy?: (png: Promise<Blob>) => Promise<unknown>;
   name: string; imageKey: string; loadFailed: boolean; opener: HTMLButtonElement;
   navigation?: ImageNavigation; onClose: () => void; actions?: ReactNode; openInApp?: () => Promise<unknown>;
   content?: ReactNode;
 }) {
   const portal = usePortal(), modal = useModal(true);
+  const { wantsPlay, playing, toggle } = usePlayback(imageKey, animated);
+  const stillImageRef = useRef<HTMLImageElement | null>(null);
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const [contentStage, setContentStage] = useState<HTMLDivElement | null>(null);
   const pointers = useRef(new Map<number, Point>());
@@ -41,7 +44,7 @@ export function ImageViewer({ src, blob, nativeCopy, name, imageKey, loadFailed,
   const [copyState, setCopyState] = useState<CopyState>();
   const copyStatus = copyState?.key === imageKey ? copyState.status : undefined;
   const copy = async () => {
-    const element = imageElement.current;
+    const element = imageElement.current || stillImageRef.current;
     if (copying.current || unavailable || !blob || !element?.naturalWidth) return;
     copying.current = true;
     setCopyState({ key: imageKey, status: "pending" });
@@ -232,7 +235,13 @@ export function ImageViewer({ src, blob, nativeCopy, name, imageKey, loadFailed,
               e.stopPropagation();
             }}>
             {failed ? <p role="alert">{src ? "Couldn’t display this image. Try Download." : "Couldn’t load this image."}</p>
-              : !src ? <p role="status">Loading image…</p> : <img key={imageKey} ref={imageElement} src={src} alt={name} draggable={false}
+              : !src ? <p role="status">Loading image…</p>
+              : animated && !playing
+                ? <StillFrame key={imageKey} src={src} alt={name} copySource={stillImageRef}
+                    className="block max-w-none shrink-0"
+                    style={{ width: image.width * fit * view.zoom, height: image.height * fit * view.zoom, transform: `translate(${view.x}px, ${view.y}px)` }}
+                    onReady={img => setImage({width: img.naturalWidth, height: img.naturalHeight})} onError={() => setDecodeFailed(true)} />
+              : <img key={imageKey} ref={imageElement} src={src} alt={name} draggable={false}
               className="block max-w-none shrink-0"
               style={{ width: image.width * fit * view.zoom, height: image.height * fit * view.zoom, transform: `translate(${view.x}px, ${view.y}px)` }}
               onLoad={e => setImage({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
@@ -240,6 +249,17 @@ export function ImageViewer({ src, blob, nativeCopy, name, imageKey, loadFailed,
           </div>}
           <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-hairline px-3 py-2 pb-[max(8px,env(safe-area-inset-bottom))]">
             {!content && <>
+            {animated && (
+              <Button
+                icon={wantsPlay ? <IconPlayerPauseFilled size={18} /> : <IconPlayerPlayFilled size={18} />}
+                aria-label={(wantsPlay ? "Pause " : "Play ") + name}
+                data-animated-control={wantsPlay ? "pause" : "play"}
+                disabled={unavailable || !image.width}
+                onClick={toggle}
+              >
+                {wantsPlay ? "Pause" : "Play"}
+              </Button>
+            )}
             <IconButton label="Zoom out" disabled={view.zoom <= 1 || unavailable} onClick={() => zoomBy(0.8)}><IconMinus size={20} /></IconButton>
             <output aria-label="Zoom level" className="min-w-12 text-center text-sm tnum">{Math.round(fit * view.zoom * 100)}%</output>
             <IconButton label="Zoom in" disabled={view.zoom >= maxZoom || unavailable} onClick={() => zoomBy(1.25)}><IconPlus size={20} /></IconButton>

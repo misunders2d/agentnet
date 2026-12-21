@@ -8,6 +8,9 @@ import { parseCollective } from '../collective-mentions.mjs';
 import { type Token, type Tokens } from "marked";
 import { createContext, Fragment, memo, useContext, useMemo, useState, type ReactNode } from "react";
 import { hasSpoilerPlaceholder, hiddenText, markdownInlineTokens, markdownText, markdownTokens, shortLinkLabel, spoilerFallback } from "../linkText";
+import { mediaFromText, mediaText, type MediaItem } from "./media-pack.mjs";
+import { mediaLabel } from "./media-text.mjs";
+import { PackMedia } from "./PackMedia";
 import { imageLink, InteractiveMarkdownLinks, Link, portableHref, sourceHref, webLink } from "./Message.links";
 
 export type MentionKind = "person" | "guest" | "agent" | "collective";
@@ -43,15 +46,40 @@ function Spoiler({ text, mention }: { text: string; mention?: RenderMention }) {
     }}>{open ? inline(content, mention) : hiddenText}</span>;
 }
 
-/** Markdown renders text; tail (a message's time) sits at the end of its last line when that line is text. */
-export const Markdown = memo(function Markdown({ text, mention, tail, className = "", spoilers = "mask", interactiveLinks = true, quoteRoot }: { text: string; mention?: RenderMention; tail?: ReactNode; className?: string; spoilers?: "mask" | "reveal" | "literal"; interactiveLinks?: boolean; quoteRoot?: boolean }) {
+type Media = "show" | "words";
+
+// A paragraph's lines, with each whole line that is exactly an item of the
+// built-in GIF and sticker pack taken out (media-pack.mjs, lookup only).
+function mediaLines(t: Tokens.Generic): (Token[] | MediaItem)[] | null {
+  if (!t.tokens || !String(t.text || "").split("\n").some(mediaFromText)) return null;
+  const out: (Token[] | MediaItem)[] = [];
+  let line: Token[] = [], words: Token[] = [], gap: Token | undefined;
+  const flush = () => { if (words.length) out.push(words); words = []; gap = undefined; };
+  const end = () => {
+    const item = mediaFromText(line.map((token) => token.raw).join(""));
+    if (item) { flush(); out.push(item); }
+    else if (line.length) words.push(...(gap ? [gap] : []), ...line);
+    line = [];
+  };
+  for (const token of t.tokens) {
+    if (token.type !== "br") { line.push(token); continue; }
+    end();
+    if (words.length) gap = token;
+  }
+  end(); flush();
+  return out;
+}
+
+/** Markdown renders text; tail (a message's time) sits at the end of its last line when that line is text.
+ *  media: a message bubble shows its GIFs and stickers; elsewhere they read as words. */
+export const Markdown = memo(function Markdown({ text, mention, tail, className = "", spoilers = "mask", interactiveLinks = true, quoteRoot, media = "words" }: { text: string; mention?: RenderMention; tail?: ReactNode; className?: string; spoilers?: "mask" | "reveal" | "literal"; interactiveLinks?: boolean; quoteRoot?: boolean; media?: Media }) {
   const tokens = useMemo(() => markdownTokens(text, spoilers).filter((t) => t.type !== "space" && t.type !== "def"), [text, spoilers]);
   const end = tokens[tokens.length - 1];
   const inlineEnd = !!end && ["paragraph", "text", "heading", "html"].includes(end.type);
   return (
     <InteractiveMarkdownLinks.Provider value={interactiveLinks}>
       <div data-quote-root={quoteRoot ? "" : undefined} className={"min-w-0 break-words [overflow-wrap:anywhere] [&>*+*]:mt-2 " + className}>
-        {tokens.map((t, i) => <Fragment key={i}>{block(t as Tokens.Generic, mention, inlineEnd && i === tokens.length - 1 ? tail : undefined)}</Fragment>)}
+        {tokens.map((t, i) => <Fragment key={i}>{block(t as Tokens.Generic, mention, inlineEnd && i === tokens.length - 1 ? tail : undefined, spoilers === "literal" ? undefined : media)}</Fragment>)}
         {tail && !inlineEnd && <div className="flow-root">{tail}</div>}
       </div>
     </InteractiveMarkdownLinks.Provider>
@@ -62,10 +90,20 @@ function blocks(tokens: Token[], mention?: RenderMention): ReactNode[] {
   return tokens.map((t, i) => <Fragment key={i}>{block(t as Tokens.Generic, mention)}</Fragment>);
 }
 
-function block(t: Tokens.Generic, mention?: RenderMention, tail?: ReactNode): ReactNode {
+function block(t: Tokens.Generic, mention?: RenderMention, tail?: ReactNode, media?: Media): ReactNode {
   switch (t.type) {
     case "space": case "def": return null;
-    case "paragraph": return <p className="flow-root">{inline(t.tokens || [], mention)}{tail}</p>;
+    case "paragraph": {
+      const parts = media && mediaLines(t);
+      if (!parts) return <p className="flow-root">{inline(t.tokens || [], mention)}{tail}</p>;
+      return <>
+        {parts.map((part, i) => Array.isArray(part) ? <p key={i} className="flow-root">{inline(part, mention)}{i === parts.length - 1 && tail}</p>
+          // Its written line is one unit for a quote (MEL-905), like a shortened link.
+          : media === "words" ? <p key={i}>{mediaLabel(part)}</p>
+            : <div key={i} data-quote-link={mediaText(part)} data-media-item={part.id}><span hidden>{mediaText(part)}</span><PackMedia item={part} /></div>)}
+        {tail && !Array.isArray(parts[parts.length - 1]) && <div className="flow-root">{tail}</div>}
+      </>;
+    }
     case "text": return <p className="flow-root">{t.tokens ? inline(t.tokens, mention) : decode(t.text)}{tail}</p>;
     case "heading": return <p className="flow-root font-display text-[1.05em] font-bold leading-snug">{inline(t.tokens || [], mention)}{tail}</p>;
     case "hr": return <hr className="border-0 border-t-[1.5px] border-current opacity-20" />;

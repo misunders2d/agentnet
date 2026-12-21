@@ -4,7 +4,7 @@
 export const skin = {
   id: "office",
   name: "Office",
-  blurb: "Plain and quiet, like a workplace messenger: no stickers, no noise.",
+  blurb: "A quiet workplace messenger with a compact layout.",
   storage: "office",
   themeKey: "office.theme",
 };

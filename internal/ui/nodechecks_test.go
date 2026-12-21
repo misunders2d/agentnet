@@ -22,6 +22,7 @@ func TestNodeModuleChecks(t *testing.T) {
 		{"--test", "web/src/send-journal.test.mjs"},
 		{"--test", "web/src/forwarded.test.mjs"},
 		{"--test", "web/src/read-visit.test.mjs"},
+		{"--test", "web/src/features/media_pack.test.mjs"},
 		{"--test", "web/src/reply-quote.test.mjs"},
 	} {
 		out, err := exec.Command(node, check...).CombinedOutput()
@@ -144,4 +145,15 @@ func stripComments(src string) string {
 		}
 	}
 	return out.String()
+}
+
+func TestAnimatedImageRendered(t *testing.T) {
+	if os.Getenv("AGENTNET_PLAYWRIGHT") == "" {
+		t.Skip("opt-in rendered GIF and animated WebP controls")
+	}
+	out, err := exec.CommandContext(t.Context(), "node", "testdata/animated_image_rendered.cjs").CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "animated_image_rendered PASS") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Logf("%s", out)
 }

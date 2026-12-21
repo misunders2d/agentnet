@@ -5,6 +5,7 @@ import {registerHooks, stripTypeScriptTypes} from 'node:module';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {composerQuoteEnv} from './composer_quote_env.mjs';
+import {mediaPack, mediaText} from '../web/src/features/media-pack.mjs';
 import { registerYouTubeMarkedFallback } from './youtube_marked_fixture.mjs';
 const root = new URL('../', import.meta.url);
 registerYouTubeMarkedFallback(root);
@@ -83,7 +84,7 @@ async function world(draft={text:' Original E\n'},platform='android',holdAdmissi
       return {};
     }};
   const store=new Store(host);await store.start();await store.open({kind:'dm',id:conv});store.setDraft(conv,draft);
-  const env={...composerQuoteEnv(),store,conv,dm:view(conv),thread:undefined,ready:true,overview:store.get().overview,names:{},words:{},
+  const env={...composerQuoteEnv(undefined,{decode,encode}),store,conv,dm:view(conv),thread:undefined,ready:true,overview:store.get().overview,names:{},words:{},
     target:config.target||{kind:'conversation'},participants:()=>[],scopeMatches:()=>true,selectedFollowup:()=>undefined,latest:()=>store.draft(conv),androidPreparing:{current:new Set()},EMPTY:{text:''},visible:{current:conv},
     decode,encode,agentTargets,guestAuthor,selectedTargetFollowup:()=>undefined,selectedPIDs:config.pids||[],takePreview:()=>undefined,youtubeDraft:undefined,youtube:{take:()=>undefined,takeShown:()=>undefined},youtubeLinks:()=>new Set(),messageOf:()=>({id:reply}),
     sendID:()=> (++serial).toString(16).padStart(32,'0'),localStorage,savedStorage:()=>localStorage,URL,
@@ -180,6 +181,14 @@ await check('restart recovers exact encoded text, mentions, Markdown and editor 
     for(const key of Object.keys(draft))assert.equal(next.draft(conv)[key],draft[key],'durable restored '+key);
     assert.equal(w.posts.length,1,'restoration and reopening never send');
   }finally{next?.stop();r?.stop();await w.stop();}
+});
+await check('Android sends a picked GIF or sticker as its exact line, and Cancel restores the picture',async()=>{
+  const line=mediaText(mediaPack.find(i=>i.kind==='sticker'));
+  for(const [text,body] of [['  Well done \n\n'+line,'Well done\n\n'+line],[line,line]]){
+    const w=await world({text});try{
+      assert.equal(w.posts[0].body,body);await w.queued()._discard();assert.equal(w.store.draft(conv).text,text);
+    }finally{await w.stop();}
+  }
 });
 await check('restart retains original new-topic editor choice rather than submitted topic',async()=>{
   const draft={text:'topic original',newTopic:true,plainReply:true};const w=await world(draft);let r;try{

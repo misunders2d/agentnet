@@ -11,7 +11,7 @@ function load(file,globals={},extra=''){
  vm.runInNewContext(esbuild.transformSync(source(file).replace(/^import[\s\S]*?from[^;]+;/gm,'')+extra,{loader:file.endsWith('tsx')?'tsx':'ts',jsxFactory:'jsx',jsxFragment:'Fragment',format:'cjs'}).code,env);
  return env.module.exports;
 }
-const model=load('model.ts',{collectivePlain:s=>s,previewText:s=>s});
+const model=load('model.ts',{collectivePlain:s=>s,previewText:s=>s,mediaWords:s=>s});
 const host='admin/thinkpad',key='host-key',old='a'.repeat(32),pi='b'.repeat(32),notReady='c'.repeat(32),remote='admin/bezos',remoteID='d'.repeat(32);
 const person={person:'owner',state:'self',address:host,label:'Sergey',devices:[{address:host,fingerprint:key},{address:remote,fingerprint:'remote-key'}]};
 const overview={me:{address:host,fingerprint:key,agent:true},person,people:[],agent_devices:[remote],dms:[],threads:[],topics:[]};

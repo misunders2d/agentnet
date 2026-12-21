@@ -7,6 +7,7 @@ import { useApp } from "../context";
 import { useStore } from "../store";
 import { useLeaving } from "../ui/Motion";
 import { decode } from "./Composer.mentions";
+import { mediaWords } from "./media-text.mjs";
 import { save } from "./Message.files";
 
 function saveFile(file: File, name: string, into: HTMLElement) {
@@ -17,7 +18,7 @@ function saveFile(file: File, name: string, into: HTMLElement) {
 
 export function SavedDraft({ conv }: { conv: string }) {
   const draft = useStore(useApp(), s => s.drafts[conv]);
-  const text = draft ? decode(draft.text).text : "", files = draft?.files || [];
+  const text = draft ? mediaWords(decode(draft.text).text) : "", files = draft?.files || [];
   // Once the chat is here its composer has it: never both, not even while this fades.
   if (useLeaving() || !text && !files.length) return null;
   return (

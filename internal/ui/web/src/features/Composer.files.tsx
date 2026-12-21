@@ -7,6 +7,7 @@ import type { T } from "../api";
 import type { StagedFile } from "../store";
 import type { DroppedFile, Host } from "../host";
 import { size } from "../model";
+import { LocalPicture } from "./AnimatedImage";
 import { mediaKind } from "./Composer.media";
 
 const pictures = ["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -65,7 +66,7 @@ export function FilesTray({ files, lim, onRemove, onMedia, busy }: { files: Stag
         );
         if (kind && onMedia) return <li key={f.key} className="relative w-64 shrink-0 rounded-xl bg-canvas p-2 stroke" aria-label={f.name}>
           <div className="flex items-center gap-2">
-            {kind === "photo" && f.url ? <img src={f.url} alt={f.name} className="size-16 shrink-0 rounded-lg bg-white object-cover" />
+            {kind === "photo" && f.url ? <LocalPicture src={f.url} alt={f.name} className="size-16 shrink-0 rounded-lg bg-white object-cover" />
               : kind === "video" && f.url ? <video src={f.url} controls playsInline preload="metadata" className="h-24 w-full rounded-lg bg-ink" aria-label={"Preview " + f.name} /> : null}
             {kind === "photo" && <span className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">{f.name}</span>}
           </div>
@@ -82,7 +83,7 @@ export function FilesTray({ files, lim, onRemove, onMedia, busy }: { files: Stag
         </li>;
         return f.url ? (
           <li key={f.key} className="relative shrink-0 pop-in" title={f.name + " · " + bytes(f.size)}>
-            <img src={f.url} alt={f.name} className={"size-16 rounded-xl bg-white object-cover stroke " + (tooBig ? "outline-2 outline-danger" : "")} />
+            <LocalPicture src={f.url} alt={f.name} className={"size-16 rounded-xl bg-white object-cover stroke " + (tooBig ? "outline-2 outline-danger" : "")} />
             {remove}
           </li>
         ) : (

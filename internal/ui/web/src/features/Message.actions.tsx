@@ -30,6 +30,8 @@ import { Markdown } from "./Markdown";
 import { ReactPopover, controlRef, useReact, useReactionView } from "./Message.reactions";
 import { QuickReactions } from "./Emoji";
 import { decode, encode, shift } from "./Composer.mentions";
+import { joinMedia, mediaWords, splitMedia } from "./media-text.mjs";
+import { MediaDraft } from "./PackMedia";
 import { focusComposer } from "./Composer.focus";
 import { copyText, deviceWords, isRequest, isThreadMsg, shownText, type AnyMsg, type Ctx } from "./Message.model";
 import { useModal, useOwned, usePortal } from "../owned";
@@ -148,7 +150,7 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
   };
   const react = useReact(m, ctx);
   const mine = useReactionView(m, ctx).list.filter((r) => r.mine).map((r) => r.emoji);
-  const snippet = plain(maskSpoilers(replyText(shownText(m)))).split("\n")[0];
+  const snippet = plain(maskSpoilers(mediaWords(replyText(shownText(m))))).split("\n")[0];
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={title || (who === "You" ? "Your message" : who + "’s message")}
       description={snippet ? <span className="line-clamp-2">{snippet}</span> : undefined}>
@@ -333,7 +335,9 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
       return resolved;
     });
   };
-  const { text, spans } = decode(draft);
+  const { typed, media } = splitMedia(draft); // a GIF or sticker shows as a picture above the words
+  const { text, spans } = decode(typed);
+  const setWords = (words: string) => setDraft(joinMedia(words, media));
   const discardFailedOriginKey = () => {
     if (!failedVersion) return;
     const oldKey = editDraftKeyFor(m, ctx, failedVersion);
@@ -366,7 +370,7 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
     if (carriedNew.length) setRetainedEditFiles(store, nextBase.draftKey, nextItems);
   };
   const area = useRef<HTMLTextAreaElement>(null);
-  const formatting = useTextFormatting(area, m.id, text, spans, (value, refs) => setDraft(encode(value, refs)), store.host.platform === "browser", text => store.toast(text, "error"));
+  const formatting = useTextFormatting(area, m.id, text, spans, (value, refs) => setWords(encode(value, refs)), store.host.platform === "browser", text => store.toast(text, "error"));
   useEffect(() => {
     const el = area.current;
     if (!el) return;
@@ -393,14 +397,14 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
     observer.observe(el);
     return () => observer.disconnect();
   }, [text]);
-  const change = (v: string) => setDraft(encode(v, shift(spans, text, v).kept));
+  const change = (v: string) => setWords(encode(v, shift(spans, text, v).kept));
   const filesChanged = attachmentsDiffer(base.initial.items, items);
   const lim = ctx.overview?.files;
   const newItems = items.filter((it): it is Extract<EditDraftItem, { kind: "new" }> => it.kind === "new");
   const limitError = !filesChanged ? ""
     : items.length > (lim?.max_count ?? 8) ? "One message takes at most " + (lim?.max_count ?? 8) + " files. Remove " + (items.length - (lim?.max_count ?? 8)) + " to save."
       : newItems.length ? overLimit(newItems, lim) : "";
-  const canSave = !staleBase && !m.deleted && !limitError && (!isBlankEditText(text) || items.length > 0);
+  const canSave = !staleBase && !m.deleted && !limitError && (!isBlankEditText(text) || media.length > 0 || items.length > 0);
   const addFiles = (picked: File[]) => {
     const valid = picked.filter((f) => f.size > 0);
     if (!valid.length) return;
@@ -423,7 +427,7 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
   const save = async () => {
     if (staleBase || m.deleted || messageVersion(m) !== base.version || !canSave) return;
     // A quote reply keeps its quote; only what the person wrote is edited (MEL-905).
-    const body = withQuoteOf(base.text, draft.trim());
+    const body = withQuoteOf(base.text, media.length && draft !== initialText ? joinMedia(typed.trim(), media) : draft.trim());
     if (body === base.text && !filesChanged) { cancel(); return; }
     const confirmed = retained.capture();
     const confirmedFiles = captureRetainedEditFiles(store, base.draftKey);
@@ -460,12 +464,13 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
           This message changed since the failed edit. Attachments show the latest version plus any new files you added; review before saving.
         </p>
       )}
+      <MediaDraft items={media} onRemove={(at) => setDraft(joinMedia(typed, media.filter((_, i) => i !== at)))} />
       <EditAttachmentsEditor m={m} items={items} limits={lim} limitError={limitError} stale={staleBase}
         onRemove={(key) => setItems((cur) => cur.filter((it) => it.key !== key))}
         onReplace={(key, file) => setItems((cur) => cur.map((it) => it.key === key ? { key: nextEditFileKey(), kind: "new", file, name: file.name || "file", size: file.size, replaced: true } : it))}
         onAdd={addFiles} />
       {formatting.controls(<textarea ref={area} value={text} onChange={(e) => change(e.target.value)} onPaste={onPaste} rows={3} aria-label="New text"
-        placeholder={items.length > 0 ? "Add a caption (optional)" : undefined}
+        placeholder={items.length > 0 || media.length > 0 ? "Add a caption (optional)" : undefined}
         onSelect={e => formatting.select(e.currentTarget)}
         onKeyDown={(e) => {
           if (formatting.key(e)) return;

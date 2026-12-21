@@ -33,6 +33,8 @@ import { YouTubeMessageCard } from "./YouTubePreview";
 import { HTML_VIEW_LIMIT, HtmlSender, HtmlViewButton, htmlViewName } from "./Message.files.html";
 import type { Who } from "./Message.model";
 import { canPreview, clearLocalPreviews, peekLocalPreview, releaseLocalPreview, retainLocalPreview } from "../local-previews";
+import { AnimatedImage, isAnimatedImageBytes, LocalPicture } from "./AnimatedImage";
+import { clearMediaURLs } from "./media-pack.mjs";
 
 interface FileItem { index: number; name: string; size: number; openable: boolean; availability?: string; note?: string; fetch?: string }
 
@@ -264,6 +266,7 @@ function PictureTile({ m, f, onKnown, onFailed, onOpen }: {
   const key = pictureKey(m, f);
   const known = pictures.get(key);
   const [url, setUrl] = useState(known?.picture ? known.url : "");
+  const [animated, setAnimated] = useState(!!known?.animated);
   const [shown, setShown] = useState(!!url && known?.ratio !== undefined);
   const local = !!m._local || isOptimisticEditFile(m, f.index);
   const preview = useLocalPreview(m, f, shown);
@@ -274,17 +277,41 @@ function PictureTile({ m, f, onKnown, onFailed, onOpen }: {
   const box = useNearScreen<HTMLButtonElement>(!url && !local, [key, local], () => {
     fetchPicture(store.api, m, f).then((p) => {
       if (!alive.current) return;
-      if (p.picture) setUrl(p.url); else onFailed(true);
+      if (p.picture) { setAnimated(!!p.animated); setUrl(p.url); } else onFailed(true);
     }).catch(() => { if (alive.current) onFailed(false); });
   });
   useEffect(() => { if (known?.ratio !== undefined) onKnown(known.ratio); }, [key]);
+  if (url && animated) {
+    return (
+      <AnimatedImage
+        src={url}
+        alt={f.name}
+        animated
+        previewSrc={preview}
+        busy={local}
+        tile className="size-full rounded-none border-0"
+        mediaClassName="block size-full object-cover"
+        onOpen={onOpen}
+        openLabel={"Open picture " + f.name}
+        openTitle={f.name}
+        onDimensions={(w, h) => {
+          const ratio = w / h;
+          const cached = pictures.get(key);
+          if (cached?.url === url) cached.ratio = ratio;
+          onKnown(ratio);
+          setShown(true);
+        }}
+        onError={() => onFailed(false)}
+      />
+    );
+  }
   return (
     <button ref={box} type="button" onClick={e => { if (url) onOpen(e.currentTarget); }} aria-label={"Open picture " + f.name} title={f.name}
       aria-busy={local || undefined} className={"relative block size-full overflow-hidden bg-sunken " + tileFocus}>
-      {preview && <img src={preview} alt={url ? "" : f.name} data-local-preview onLoad={({ currentTarget: image }) => {
+      {preview && <LocalPicture src={preview} alt={url ? "" : f.name} local onReady={image => {
         if (!pictures.get(key)?.ratio) onKnown(image.naturalWidth / image.naturalHeight);
         setPreviewShown(true);
-      }} onError={e => { e.currentTarget.hidden = true; }} decoding="async" className="absolute inset-0 size-full object-cover" />}
+      }} className="absolute inset-0 size-full object-cover" />}
       {url && <img src={url} alt={f.name} onLoad={({ currentTarget: image }) => {
         const ratio = image.naturalWidth / image.naturalHeight;
         const cached = pictures.get(key);
@@ -391,7 +418,7 @@ export function save(url: string, name: string, into: HTMLElement) {
 // fetches the newest pictures of a conversation about to open.
 const PICTURES_KEPT = 48;
 // url is what shows; download, when set, the bytes as sent (an SVG's).
-type Pic = { url: string; download?: string; blob?: Blob; picture: boolean; ratio?: number; youtube?: string };
+type Pic = { url: string; download?: string; blob?: Blob; picture: boolean; animated?: boolean; ratio?: number; youtube?: string };
 const pictures = new Map<string, Pic>();
 const fetchingPics = new Map<string, Promise<Pic>>();
 const inUse = new Map<string, number>(); // mounted Pictures per key
@@ -442,6 +469,7 @@ function useLocalPreview(m: AnyMsg, f: FileItem, shown: boolean): string | undef
 
 export function clearPictures() {
   clearLocalPreviews();
+  clearMediaURLs();
   notPictures.clear();
   svgProblems.clear();
   for (const p of pictures.values()) { URL.revokeObjectURL(p.url); if (p.download) URL.revokeObjectURL(p.download); }
@@ -514,7 +542,8 @@ function fetchPicture(api: Api, m: AnyMsg, f: FileItem): Promise<Pic> {
     p = api.file(m.id, m._fileSourceIndex?.[f.index] ?? f.index, m.dir).then(async ({ bytes: b }) => {
       const blob = await pictureBlob(m, f, b);
       const svg = !!blob && svgName.test(f.name);
-      const pic: Pic = { url: blob ? URL.createObjectURL(blob) : asSent(b), download: svg ? asSent(b) : undefined, blob, picture: !!blob,
+      const animated = !!blob && !svg && (blob.type === "image/gif" || blob.type === "image/webp") && isAnimatedImageBytes(b);
+      const pic: Pic = { url: blob ? URL.createObjectURL(blob) : asSent(b), download: svg ? asSent(b) : undefined, blob, picture: !!blob, animated,
         youtube: blob?.type === "image/jpeg" && youtubePreviewID(f.name) ? youtubeTitle(b) : undefined };
       if (fetchingPics.get(key) === p) rememberPicture(key, pic);
       return pic;
@@ -580,7 +609,7 @@ function MediaGallery({ m, f, inAlbum, opener, onClose, navigation }: {
   if (video) return <ImageViewer name={f.name} imageKey={key} loadFailed={false} onClose={onClose} opener={opener} navigation={navigation}
     content={<VideoFile key={key} m={m} f={f} inViewer />} actions={drive} />;
   const src = result?.picture ? result.url : undefined;
-  return <ImageViewer src={src} blob={result?.blob} nativeCopy={store.host.android?.copyImage} name={f.name} imageKey={key} loadFailed={result !== undefined && !src}
+  return <ImageViewer src={src} blob={result?.blob} animated={!!result?.animated} nativeCopy={store.host.android?.copyImage} name={f.name} imageKey={key} loadFailed={result !== undefined && !src}
     onClose={onClose} opener={opener} navigation={navigation}
     openInApp={src && store.api.host.platform === "daemon" && !svgName.test(f.name) ? () => store.api.openImage(m.id, m._fileSourceIndex?.[f.index] ?? f.index, m.dir) : undefined}
     actions={src && <><Button icon={<IconDownload size={20} />} onClick={() => save(result?.download || src, f.name, portal)}>Download</Button>
@@ -600,6 +629,7 @@ function Picture({ m, f, onFailed, onOpen }: { m: AnyMsg; f: FileItem; onFailed:
   const key = pictureKey(m, f);
   const known = pictures.get(key);
   const [url, setUrl] = useState(known?.picture ? known.url : "");
+  const [animated, setAnimated] = useState(!!known?.animated);
   const [shown, setShown] = useState(!!url); // a picture seen before shows at once; a new one fades in
   const local = !!m._local || isOptimisticEditFile(m, f.index);
   // While sending (and until the stored picture is drawn) its own bytes show.
@@ -614,12 +644,36 @@ function Picture({ m, f, onFailed, onOpen }: { m: AnyMsg; f: FileItem; onFailed:
       io.disconnect();
       fetchPicture(store.api, m, f).then((p) => {
         if (!alive) return;
-        if (p.picture) setUrl(p.url); else onFailed(true);
+        if (p.picture) { setAnimated(!!p.animated); setUrl(p.url); } else onFailed(true);
       }).catch(() => { if (alive) onFailed(false); });
     }, { rootMargin: "200px" });
     io.observe(el);
     return () => { alive = false; io.disconnect(); };
   }, [key, local]);
+  if (url && animated) {
+    return (
+      <div className="min-w-0 space-y-1">
+        <AnimatedImage
+          src={url}
+          alt={f.name}
+          animated
+          previewSrc={preview}
+          busy={local}
+          mediaClassName="block h-auto max-h-[min(60dvh,480px)] w-auto max-w-full object-contain"
+          onOpen={onOpen}
+          openLabel={"Open picture " + f.name}
+          openTitle={"Open full image: " + f.name}
+          onDimensions={(w, h) => {
+            const cached = pictures.get(key);
+            if (cached?.url === url) cached.ratio = w / h;
+            if (!shown) layout(() => setShown(true));
+          }}
+          onError={() => onFailed(false)}
+        />
+        {!isThreadMsg(m) && <SaveToDrive m={m} index={f.index} />}
+      </div>
+    );
+  }
   // Keep a placeholder while loading; a single picture keeps its whole
   // aspect ratio, bounded by the conversation and viewport.
   // The fetch above already waits until the picture is near the screen, so
@@ -634,8 +688,8 @@ function Picture({ m, f, onFailed, onOpen }: { m: AnyMsg; f: FileItem; onFailed:
         className="relative flex max-w-full items-center justify-center overflow-hidden rounded-xl border border-outline/30 bg-sunken"
         aria-busy={local || undefined}
         style={sized ? { width: "fit-content" } : { width: "min(360px, 100%)", aspectRatio: "4 / 3" }}>
-        {preview && <img src={preview} alt={url ? "" : f.name} aria-hidden={url ? true : undefined} data-local-preview decoding="async"
-          onError={e => { e.currentTarget.hidden = true; }} className="block h-auto max-h-[min(60dvh,480px)] w-auto max-w-full object-contain" />}
+        {preview && <LocalPicture src={preview} alt={url ? "" : f.name} local
+          className="block h-auto max-h-[min(60dvh,480px)] w-auto max-w-full object-contain" />}
         {url && <img src={url} alt={f.name} onLoad={({ currentTarget: image }) => {
           const cached = pictures.get(key);
           if (cached?.url === url) cached.ratio = image.naturalWidth / image.naturalHeight;

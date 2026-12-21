@@ -122,8 +122,9 @@ for (const [dir, p] of Object.entries(lock.packages)) {
     text += "\n---- " + what + ", " + file + "\n\n" + fs.readFileSync(path.join(dir, "wasm", file), "utf8").trim() + "\n";
 }
 text += "\n==== AgentNet Twemoji 15.0.3, m/fonts/twemoji.woff2 (OFL-1.1 font; CC-BY-4.0 Twemoji art), from twemoji-colr-font 15.0.3, see fonts/twemoji-patch.py\n\n" + fs.readFileSync(process.argv[2], "utf8").trim() + "\n";
+text += "\n==== AgentNet Starter Media Pack (an1), Google Noto Emoji (CC-BY-4.0 animated; Apache-2.0 static), from https://googlefonts.github.io/noto-emoji-files/?view=docs\n\n" + fs.readFileSync(process.argv[3], "utf8").trim() + "\n";
 fs.writeFileSync(process.argv[1], text);
-'  "$licenses" "$here/fonts/TWEMOJI-LICENSE.txt"
+'  "$licenses" "$here/fonts/TWEMOJI-LICENSE.txt" "$here/media-pack/LICENSE.txt"
 cd "$out" && node -e '
 const fs = require("node:fs"), {execFileSync} = require("node:child_process");
 const files = fs.readdirSync(".", {recursive:true}).filter(file => fs.statSync(file).isFile()).sort();

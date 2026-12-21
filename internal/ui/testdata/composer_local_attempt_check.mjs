@@ -69,7 +69,8 @@ if(clarify){
  const original=clarify.thread.messages.find(m=>m.lid===fixture.original),dm=clarify.thread;
  let draft={text:'@Pi',replyTo:original.id,files:[{key:'kept',name:'answer.md',file:{}}]};
  const {runInNewContext:runTag}=await import('node:vm');
- const env={trig:{start:0},caret:3,mentionRange:null,text:draft.text,spans:[],dm,latest:()=>draft,
+ const {splitMedia,joinMedia}=composerQuoteEnv();
+ const env={splitMedia,joinMedia,trig:{start:0},caret:3,mentionRange:null,text:draft.text,spans:[],dm,latest:()=>draft,
   followupContext:{conv:dm.id,dm,thread:null,overview:clarify.overview,names:{},canReply:true},composerReplyFollowup,
   shift:()=>({kept:[]}),agentTargets:(_text,spans,fallback)=>spans.filter(s=>s.kind==='agent').map(s=>s.id).concat(fallback||[]).slice(0,1),
   setMentionRange:()=>{},write:next=>draft=next,encode:text=>text,announce:()=>{},collectiveHref:()=>''};

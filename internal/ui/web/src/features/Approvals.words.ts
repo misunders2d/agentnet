@@ -2,6 +2,7 @@
 // you allow it. Everything is read from the server's views; the phase of a
 // request comes from its actions[] (what may be done now) and stored state.
 import type { T } from "../api";
+import { mediaWords } from "./media-text.mjs";
 import { agentName, agentWhere, askerWords, chatName, deviceWho, firstLine, isMine, latestReviewReport, nameOf, niceDevice, personName, personOf, plain, whoName } from "../model";
 
 // The words shared with the chat list live in model.ts; re-exported for this screen's files.
@@ -143,7 +144,7 @@ export function waitsElsewhere(m: Req): boolean {
   return isRequest(m) && !(m.actions || []).length && !!m.exec && ["awaiting", "held"].includes(m.exec.state) && !m.exec.stale;
 }
 
-export const requestText = (m: Req) => plain(m.deleted ? "" : m.edited ? m.text || "" : m.body);
+export const requestText = (m: Req) => plain(mediaWords(m.deleted ? "" : m.edited ? m.text || "" : m.body));
 export const headlineOf = (m: Req) => firstLine(requestText(m), 140);
 export const longer = (m: Req) => requestText(m).trim() !== headlineOf(m);
 

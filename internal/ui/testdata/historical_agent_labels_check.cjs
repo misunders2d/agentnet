@@ -12,7 +12,7 @@ function load(file,globals,extra=''){
  vm.runInNewContext(esbuild.transformSync(source(file).replace(/^import[\s\S]*?from[^;]+;/gm,'')+extra,{loader:file.endsWith('tsx')?'tsx':'ts',jsxFactory:'jsx',jsxFragment:'Fragment',format:'cjs'}).code,env);
  return env.module.exports;
 }
-const model=load('model.ts',{collectivePlain:s=>s,previewText:s=>s}),message=load('features/Message.model.ts',model);
+const model=load('model.ts',{collectivePlain:s=>s,previewText:s=>s,mediaWords:s=>s}),message=load('features/Message.model.ts',model);
 const view=load('features/Message.tsx',{memo:f=>f,historicalTargetLabel:message.historicalTargetLabel,whoWrote:message.whoWrote,isThreadMsg:message.isThreadMsg,personName:model.personName,Markdown:'Markdown',AgentAvatar:'AgentAvatar',AnswerSheet:'AnswerSheet',AttentionReplyStatus:'AttentionReplyStatus',IconArrowBackUp:'IconArrowBackUp',deviceWords:h=>h,requestResultText:s=>s,
  dismissMessageKey:load('dismiss-projection.ts',{}).dismissMessageKey,
  useApp:()=>({attentionReplyVersion:()=>'',attentionReply:()=>null,pendingDismiss:()=>null}),useOwned:()=>({}),useStore:(_,f)=>f(),useState:i=>[i,()=>{}],useEffect:()=>{},focusComposer:()=>{}});

@@ -11,6 +11,7 @@ import { parseCollective } from "../collective-mentions.mjs";
 import { sendID } from "../optimistic.mjs";
 import { localRunningDetail } from "../runningDetail";
 import { maskSpoilers } from "../linkText";
+import { mediaWords } from "./media-text.mjs";
 import { parseQuote, quoteMatches, replyText, sliceQuote, type ReplyQuote as Picked } from "../reply-quote.mjs";
 import { quoteLeaves } from "../quote-source";
 import { QuoteFragment } from "./Markdown";
@@ -201,7 +202,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           {who.agent ? <AgentAvatar seed={who.seed} size={32} guest={who.guest} device={who.device} /> : <PersonAvatar name={who.name} seed={who.seed} size={32} guest={who.guest} />}
         </span>
       )}
-      {link && <button type="button" className="mb-1 block max-w-full truncate text-left text-[14px] text-muted" onClick={()=>onJump?.(request!.id)}>↳ {m.kind==="message"?"update on":"answer to"} {plain(maskSpoilers(replyText(shownText(request!)))).split("\n")[0]}</button>}
+      {link && <button type="button" className="mb-1 block max-w-full truncate text-left text-[14px] text-muted" onClick={()=>onJump?.(request!.id)}>↳ {m.kind==="message"?"update on":"answer to"} {plain(maskSpoilers(mediaWords(replyText(shownText(request!))))).split("\n")[0]}</button>}
       {!grouped && m._local && <div className="text-[14px] text-muted" role="status" data-local-send={m._failed ? "stopped" : "waiting"}>{sendFailure(m.state_text, ctx.overview?.role === "admin")?.reason || m.state_text}<LocalSendActions m={m} /></div>}
       {!grouped && !m.deleted && !isThreadMsg(m) && isRequest(m) && m.pid && <p className="mb-1 text-[14px]" data-agent-recipient title={m.pid}>To {mention("agent", m.pid, agentOf(ctx, m.pid) ? agentLabel(agentOf(ctx, m.pid)!, ctx) : "agent")}</p>}
       {!m.deleted && approved && <p className="mb-1 text-[14px] text-muted" data-proposal-provenance>{m.proposal?.edited ? (who.mine ? "You edited and sent this task" : "Edited and sent this task") : (who.mine ? "You approved this task" : "Approved this task")} · suggested by {!isThreadMsg(m) && agentOf(ctx, m.pid) ? agentLabel(agentOf(ctx, m.pid)!, ctx) : "the agent"}</p>}
@@ -213,16 +214,16 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
             {proposal && !proposal.deleted && onJump && <button type="button" className="block min-h-11 text-left text-[14px] underline" onClick={() => onJump(proposal.id)}>View proposal</button>}
             <details data-approved-task-text>
               <summary className="min-h-11 cursor-pointer py-2.5 text-[14px] underline">Approved task text</summary>
-              <Markdown text={m.body} mention={mention} spoilers="reveal" />
-              {m.edited && <><p className="mt-2 text-[14px] text-muted">Edited message</p><Markdown text={shownText(m)} mention={mention} spoilers="reveal" /></>}
+              <Markdown text={m.body} mention={mention} spoilers="reveal" media="show" />
+              {m.edited && <><p className="mt-2 text-[14px] text-muted">Edited message</p><Markdown text={shownText(m)} mention={mention} spoilers="reveal" media="show" /></>}
             </details>
             <div className="flow-root">{time}</div>
           </> : !compact && forward ? <Forwarded items={forward} ctx={ctx} mention={mention} tail={time} formatTime={formatTime} />
           : !compact && marked && !forward ? <>
             {!verified && <Markdown text={marked.quoted} mention={mention} spoilers="reveal" className={filesFirst ? "mt-1.5" : undefined} />}
-            <Markdown text={text} mention={mention} tail={time} spoilers="reveal" quoteRoot className={filesFirst || !verified ? "mt-1.5" : undefined} />
+            <Markdown text={text} mention={mention} tail={time} spoilers="reveal" media="show" quoteRoot className={filesFirst || !verified ? "mt-1.5" : undefined} />
           </>
-          : !compact && text ? <Markdown text={text} mention={mention} tail={time} spoilers="reveal" quoteRoot className={filesFirst ? "mt-1.5" : undefined} />
+          : !compact && text ? <Markdown text={text} mention={mention} tail={time} spoilers="reveal" media="show" quoteRoot className={filesFirst ? "mt-1.5" : undefined} />
             : null}
       {!filesFirst && !m.deleted && !editing && <MessageFiles m={m} who={who} />}
       {m._change && <p role="status" className="mt-1 text-[14px] text-muted" data-message-change={m._change.status}>
@@ -505,7 +506,7 @@ function selectedQuote(bubble: HTMLElement | null, m: AnyMsg, rendered: string):
 function ReplyQuote({ parent, fragment, ctx, onJump }: { parent?: AnyMsg; fragment?: string; ctx: Ctx; onJump?: (id: string) => void }) {
   if (!parent) return <p className="mb-1.5 rounded-lg border-l-[3px] border-outline/30 bg-ink/[.05] px-2 py-1 text-[14px] text-muted">Reply to a message not shown here</p>;
   const who = whoWrote(parent, ctx);
-  const line = parent.deleted ? "Message deleted" : plain(maskSpoilers(replyText(shownText(parent)))).split("\n")[0] || "Files";
+  const line = parent.deleted ? "Message deleted" : plain(maskSpoilers(mediaWords(replyText(shownText(parent))))).split("\n")[0] || "Files";
   return (
     <button type="button" data-reply-quote={fragment ? "fragment" : "message"} onClick={(e) => { e.stopPropagation(); onJump?.(parent.id); }}
       className="mb-1.5 block w-full min-w-0 rounded-lg border-l-[3px] border-agent-ink/60 bg-ink/[.05] px-2 py-1 text-left text-[14px] leading-snug hover:bg-ink/[.08]">
@@ -725,7 +726,7 @@ function Forwarded({ items, ctx, mention, tail, formatTime }: { items: ForwardIt
     {items.map(i => <div key={i.id} data-forwarded-item className="mt-1.5 border-l-2 border-hairline pl-2.5">
       <p className="text-[14px] font-semibold">{forwardName(i.label, nameOf)} <button type="button" className="font-normal text-muted hover:underline" title={fullStamp(i.at) + " · open original"}
         aria-label={"Open original, " + formatTime(i.at)} onClick={() => { void store.openMessage(i.id, { conv: i.conv || undefined }); }}>{formatTime(i.at)}</button></p>
-      <Markdown text={i.body} mention={mention} spoilers="reveal" />
+      <Markdown text={i.body} mention={mention} spoilers="reveal" media="show" />
       {i.notes.map(n => <p key={n} className="text-[14px] text-muted">{n}</p>)}
     </div>)}
     <div className="flow-root">{tail}</div>

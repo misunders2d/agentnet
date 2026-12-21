@@ -12,7 +12,7 @@ import { pastePictures, pasteTable } from "../pictures.mjs";
 // through askAgent, and an owner's OK is never given from text.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
 import { Popover } from "@base-ui/react/popover";
-import { IconAlertCircle, IconAt, IconChevronUp, IconClock, IconCloudOff, IconLock, IconMoodSmile, IconPaperclip } from "@tabler/icons-react";
+import { IconAlertCircle, IconAt, IconChevronUp, IconClock, IconCloudOff, IconLock, IconMoodSmile, IconSticker2, IconPaperclip } from "@tabler/icons-react";
 import { errorText, type T } from "../api";
 import { useAgentNames, useApp, useWide } from "../context";
 import { agentHistoryThread, agentName, deviceTarget, deviceWho, firstLine, niceDevice, participants, personName, scopeMatches, threadAgentHost, threadAgentKey, threadAgentID, threadAuthor, whoName } from "../model";
@@ -41,6 +41,10 @@ import { YouTubeDraftCard, useYouTubeDraft } from "./YouTubePreview";
 import { youtubeLinks } from "../youtube";
 import { inlineQuote, quotedBody, replyText } from "../reply-quote.mjs";
 import { previewText } from "../linkText";
+import { MediaPicker } from "./MediaPicker";
+import { MediaDraft } from "./PackMedia";
+import { joinMedia, mediaWords, splitMedia } from "./media-text.mjs";
+import type { MediaItem } from "./media-pack.mjs";
 
 // The quote a reply carries (MEL-905), only while it still replies to that
 // message. It rides with typed text or files (a file-only reply keeps it);
@@ -62,6 +66,12 @@ const withQuote = (d: Draft, typed: string, dm?: T.DMThread, carries = true) => 
 const draftShape = (d: Draft) => JSON.stringify([d.text || "", d.replyTo || "", d.quote || null, d.agent || "", d.topic || "", !!d.newTopic, d.mediaMode || "", (d.files || []).map(f => f.key)]);
 // The same quote in the same reply: what a send or schedule may clear from a newer draft.
 const sameQuote = (a: Draft, b: Draft) => JSON.stringify(draftQuote(a) || null) === JSON.stringify(draftQuote(b) || null);
+
+// A draft's text ends with the GIF or sticker it carries (media-text.mjs), so
+// the journal, retries and schedules keep it as they keep words. The field
+// edits only the words; every write from the field keeps the item.
+const readDraft = (s: string) => { const { typed, media } = splitMedia(s); return { ...decode(typed), media }; };
+const sentText = ({ text, spans, media }: ReturnType<typeof readDraft>) => joinMedia(encode(text, spans, true).trim(), media);
 
 const EMPTY: Draft = { text: "" };
 type SendPreview = { file: File; stage?: unknown };
@@ -131,6 +141,9 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   const [droppedAgent, setDroppedAgent] = useState<{ conv: string; name: string; draftText: string } | null>(null);
   useEffect(() => { setMentionRange(null); setDroppedAgent(null); composingRef.current = null; }, [conv]);
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const mediaButton = useRef<HTMLButtonElement>(null);
+  const [mediaHandle] = useState(() => Popover.createHandle());
+  const [mediaOpen, setMediaOpen] = useState(false);
   const [emojiWarm, setEmojiWarm] = useState(false); // load emoji data before the first open
   const [schedulePane, setSchedulePane] = useState<SchedulePane>(null);
   const [audienceOpen, setAudienceOpen] = useState(false);
@@ -138,13 +151,14 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   const [phoneFormat, setPhoneFormat] = useState(false);        // phone/short: strip in place of the tools
   const short = useShort();
   useEffect(() => setPhoneFormat(false), [conv]);
+  useEffect(() => setMediaOpen(false), [conv]);
   useEffect(() => setSchedulePane(null), [conv]);
   useEffect(() => setAudienceOpen(false), [conv]);
   const [zone, setZone] = useState<HTMLElement | null>(null);
   const [edited, setEdited] = useState<{ conv: string; text: string }>();
   useEmojiPreload(emojiWarm, store.host.platform !== "browser");
 
-  const { text, spans } = useMemo(() => decode(draft.text), [draft.text]);
+  const { text, spans, media } = useMemo(() => readDraft(draft.text), [draft.text]);
   const write = (d: Draft, at?: number) => {
     if (at != null) caretNext.current = at;
     if (d.text !== draft.text) setEdited({ conv, text: d.text });
@@ -158,7 +172,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   const formatting = useTextFormatting(field, formattingScope, text, spans, (value, refs) => {
     setMentionRange(null);
     setCaret(null);
-    write({ ...latest(), text: encode(value, refs) });
+    write({ ...latest(), text: joinMedia(encode(value, refs), splitMedia(latest().text).media) });
     typing.typed(!!value.trim());
   }, store.host.platform === "browser", text => store.toast(text, "error"));
 
@@ -238,7 +252,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   const sending = store.host.platform === "android" && !!busy[conv]; // Local preparation/submission never proves native admission
   const gone = target.kind === "agent" && !target.canAsk;
   const needsAgent = visitor && target.kind !== "agent";
-  const ready = !closed && !sending && !files.some(f => f.preparing || f.nativeReading || f.nativeError) && !gone && !needsAgent && !handled && !missingReply && !missingTopic && !limit && (!!text.trim() || (files.length > 0 && target.kind !== "answer"));
+  const ready = !closed && !sending && !files.some(f => f.preparing || f.nativeReading || f.nativeError) && !gone && !needsAgent && !handled && !missingReply && !missingTopic && !limit && (!!text.trim() || media.length > 0 || (files.length > 0 && target.kind !== "answer"));
   const youtubeID = useMemo(() => edited?.conv === conv && edited.text === draft.text
     ? youtubeLinks(text).values().next().value : undefined, [conv, draft.text, edited, text]);
   // Every send that can carry files can carry a link's preview (owner,
@@ -333,9 +347,9 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
 
   function edit(cur: string, at?: number, composing = false) {
     const d = latest();
-    const was = decode(d.text);
+    const was = readDraft(d.text);
     const { kept, dropped } = shift(was.spans, was.text, cur, at);
-    const next: Draft = { ...d, text: encode(cur, kept) };
+    const next: Draft = { ...d, text: joinMedia(encode(cur, kept), was.media) };
     const droppedAgents = dropped.filter((s) => spanAgentTargets(s).length > 0);
     if (droppedAgents.length) {
       next.agent = agentTargets(cur, kept)[0];
@@ -360,7 +374,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     const { kept, dropped } = shift(snap.spans, snap.text, cur, at);
     const droppedAgents = dropped.filter((s) => spanAgentTargets(s).length > 0);
     const nextAgent = droppedAgents.length ? agentTargets(cur, kept)[0] : (agentTargets(cur, kept)[0] ?? snap.agent);
-    const nextText = encode(cur, kept);
+    const nextText = joinMedia(encode(cur, kept), splitMedia(d.text).media);
     if (nextText !== d.text || nextAgent !== d.agent) {
       write({ ...d, text: nextText, agent: nextAgent }, at);
     }
@@ -380,14 +394,14 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       field.current?.focus({ preventScroll: true });
       return;
     }
-    const c = match.matches[0], d = latest(), was = decode(d.text);
+    const c = match.matches[0], d = latest(), was = readDraft(d.text);
     const token = "@" + c.name;
     if (was.text.slice(match.start, match.end).toLowerCase() !== token.toLowerCase()) return;
     const cur = was.text.slice(0, match.start) + token + was.text.slice(match.end);
     const added: Span = { start: match.start, name: c.name, kind: "agent", id: c.id };
     const kept = was.spans.filter((s) => s.start + s.name.length + 1 <= match.start || s.start >= match.end);
     setDroppedAgent(null);
-    write({ ...d, text: encode(cur, [...kept, added]), agent: agentTargets(cur, [...kept, added])[0] });
+    write({ ...d, text: joinMedia(encode(cur, [...kept, added]), was.media), agent: agentTargets(cur, [...kept, added])[0] });
     announce("Asking " + c.name + ".");
     focusField();
   }
@@ -404,7 +418,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     const {kept}=shift(spans,text,cur,trig.start+token.length);
     const added:Span=c.kind==='collective'?{start:trig.start+prefix.length,name:c.name,kind:'collective',id:'',refs:selected.map(p=>({kind:p.kind,id:p.id}))}:{start:trig.start+prefix.length,name:c.name,kind:c.kind,id:c.id};
     const agent=agentTargets(cur,[...kept,added],d.agent)[0];
-    write({...d,text:encode(cur,[...kept,added]),agent},trig.start+token.length);
+    write({...d,text:joinMedia(encode(cur,[...kept,added]),splitMedia(d.text).media),agent},trig.start+token.length);
     if(c.kind==='collective')announce('@'+c.name+' selects '+selected.length+' exact recipients.');
     else if(agent)announce('Asking '+c.name+'.');
   }
@@ -419,8 +433,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
 
   function stopAsking() {
     const d = latest();
-    const was = decode(d.text);
-    write({ ...d, text: encode(was.text, withoutAgents(was.spans)), agent: undefined, ...(d.replyTo ? { plainReply: true } : {}) });
+    const was = readDraft(d.text);
+    write({ ...d, text: joinMedia(encode(was.text, withoutAgents(was.spans)), was.media), agent: undefined, ...(d.replyTo ? { plainReply: true } : {}) });
   }
 
 
@@ -428,6 +442,19 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     const ta = field.current;
     const from = ta ? ta.selectionStart : text.length, to = ta ? ta.selectionEnd : text.length;
     edit(text.slice(0, from) + s + text.slice(to), from + s.length);
+  }
+
+  // ---- GIFs and stickers: a choice waits above the field until Send; one per
+  // message, so another choice takes its place.
+  function setMedia(next: readonly MediaItem[]) {
+    const d = latest();
+    write({ ...d, text: joinMedia(splitMedia(d.text).typed, next) });
+  }
+  function chooseItem(item: MediaItem) {
+    setNotice(null);
+    setMedia([item]);
+    setMediaOpen(false);
+    announce(item.name + (item.kind === "gif" ? " GIF" : " sticker") + " added. Send when ready.");
   }
 
   // ---- files
@@ -543,11 +570,11 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     // The paste goes where the person pasted: a native read can resolve
     // later, so the text and selection are taken now, and an edit made
     // meanwhile cancels it with a notice rather than replacing other text.
-    const pastedInto = decode(latest().text).text;
+    const pastedInto = readDraft(latest().text).text;
     const from = ta?.selectionStart ?? 0, to = ta?.selectionEnd ?? 0;
     const insertText = (s: string) => {
       if (!here() || !ta) return;
-      const value = decode(latest().text).text;
+      const value = readDraft(latest().text).text;
       if (value !== pastedInto) { setNotice({ conv, text: "The text changed while pasting. Paste again." }); return; }
       edit(value.slice(0, from) + s + value.slice(to), from + s.length);
     };
@@ -583,7 +610,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
           return {id:sendID(),c:conv,d,to,here:dm,fanout:true,group,followup:selectedFollowup(pid,captured)} as NonNullable<Parameters<typeof send>[0]>;
         }); } catch(e) { setNotice({conv,text:errorText(e)}); return; }
         // One lookup, taken once the plans stand; each request stages its own copy.
-        const previewWait = takePreview(decode(captured.text).text, captured.files || []);
+        const previewWait = takePreview(readDraft(captured.text).text, captured.files || []);
         plans.forEach((plan, index) => { plan.previewWait = previewWait?.then(p => p && (index === 0 ? p : { file: p.file })); });
         // Each non-followup target's original is prepared against one shared clear revision.
         const retainPlans = plans.filter(p => !p.followup);
@@ -619,9 +646,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     const retain = !retry && !!here && (to.kind === "conversation" || to.kind === "agent") && !followup;
     const original = retain ? store.captureOriginalDraft(c,captured) : undefined;
     let recovery = original;
-    const was = decode(d.text);
     // A retry names the exact words to send again (see its Retry below).
-    let body = retry?.body ?? withQuote(d, encode(was.text, was.spans, true).trim(), here, to.kind !== "answer");
+    let body = retry?.body ?? withQuote(d, sentText(readDraft(d.text)), here, to.kind !== "answer");
     const sent = d.files || [];
     const progress = (s: string) => setBusy((b) => ({ ...b, [c]: s }));
     const title = here ? (here.kind === "group" ? here.title || "the group" : personName(here.peer)) : to.kind === "device" ? to.name : "that chat";
@@ -809,7 +835,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     let journaled:string[]=[];
     let device = thread;
     const host = store.host, workspace = host.workspace.id;
-    const decoded = decode(captured.text), body = withQuote(captured, encode(decoded.text, decoded.spans, true).trim(), here, target.kind !== "answer");
+    const body = withQuote(captured, sentText(readDraft(captured.text)), here, target.kind !== "answer");
     const pids = here ? selectedPIDs : [];
     const topic = here && captured.newTopic ? sendID() : captured.topic;
     const group = pids.length > 1 ? sendID() : undefined;
@@ -1149,12 +1175,12 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     fileReason:files.length && store.host.platform === "android" ? "File scheduling is unavailable in this mobile interface. Remove the files to schedule text." : limit});
   const showSchedule = (pane: SchedulePane) => { if (pane === "list") { setSchedulePane(null); store.showTab("outbox", "scheduled"); } else setSchedulePane(pane); };
   const scheduleDialogs = <ScheduleDialogs key={conv} pane={schedulePane} onPane={showSchedule} conv={conv} dm={dm} reason={scheduleWhy}
-    capture={() => {const current=latest(), decoded=decode(current.text);return {draft:{...current,files:[...(current.files || [])]},body:withQuote(current,encode(decoded.text,decoded.spans,true).trim(),dm)};}} />;
+    capture={() => {const current=latest();return {draft:{...current,files:[...(current.files || [])]},body:withQuote(current,sentText(readDraft(current.text)),dm)};}} />;
   // Bring in lives in the conversation header; the paperclip attaches files
   // directly; Schedule is the phone's clock and the desktop Send menu.
   const fileWhy = filesAllowed ? "" : target.kind === "answer" ? "Files can’t go with an answer" : "Files can’t be sent here";
   const fileHint = filesAllowed && lim ? "Attach a file: up to " + lim.max_count + " at once, " + bytes(lim.max_file) + " each" : fileWhy;
-  const openSchedule = () => showSchedule(text.trim() || files.length ? "create" : "list");
+  const openSchedule = () => showSchedule(text.trim() || media.length || files.length ? "create" : "list");
   const actions: MenuAction[] = [
     { label: "Schedule…", sub:scheduleWhy || undefined, disabled:!!scheduleWhy, icon:menuIcons.clock, tone:"bg-agent text-agent-ink", run:openSchedule },
   ];
@@ -1199,12 +1225,13 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         ? <ReplyChip title={"Answering " + replyMsg.who} text={replyMsg.text} cancel="Don’t answer it here"
             note={target.task ? "You reply yourself; your agent won’t run this task." : "You answer this yourself; your agent won’t."}
             onCancel={() => { write({ ...latest(), replyTo: undefined, quote: undefined }); focusField(); }} />
-        : <ReplyChip title={"Replying to " + replyMsg.who} text={draftQuote(draft) ? previewText(draftQuote(draft)!.text).trim() : replyMsg.text} cancel="Cancel reply"
+        : <ReplyChip title={"Replying to " + replyMsg.who} text={draftQuote(draft) ? previewText(mediaWords(draftQuote(draft)!.text)).trim() : replyMsg.text} cancel="Cancel reply"
             onCancel={() => { write({ ...latest(), replyTo: undefined, quote: undefined }); focusField(); }} />)}
       {(thread || dm) && draft.newTopic && !replyMsg && (
         <ReplyChip title={"New topic" + ("name" in target ? " with " + target.name : "")} text="Your next message starts a separate conversation." cancel="Keep this conversation"
           onCancel={() => { write({ ...latest(), newTopic: false }); focusField(); }} />
       )}
+      <MediaDraft items={media} disabled={sending} onRemove={(at) => { setMedia(media.filter((_, i) => i !== at)); focusField(); }} />
       <FilesTray files={files} lim={lim} busy={sending} onRemove={removeFile} onMedia={chooseMedia} />
       {youtubeDraft && <YouTubeDraftCard title={youtubeDraft.title} url={youtubeDraft.url} remove={() => { youtube.remove(); focusField(); }} />}
       {(target.kind === "agent" || (target.kind === "device" && target.ask)) && !handled && (
@@ -1255,7 +1282,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
           aria-autocomplete="list" aria-controls={open && offered.length ? listId : undefined}
           aria-activedescendant={open && offered.length ? optionId(listId, Math.min(active, offered.length - 1)) : undefined}
           onChange={(e) => { const composing = !!(e.nativeEvent as InputEvent).isComposing; setMentionRange(null); edit(e.target.value, composing ? undefined : e.target.selectionStart, composing); setCaret(e.target.selectionStart); setDismissed(-1); typing.typed(!!e.target.value.trim()); }}
-          onCompositionStart={() => { const d = latest(); const was = decode(d.text); composingRef.current = was.spans.length ? { conv, text: was.text, spans: was.spans, agent: d.agent, draftText: d.text } : null; }}
+          onCompositionStart={() => { const d = latest(); const was = readDraft(d.text); composingRef.current = was.spans.length ? { conv, text: was.text, spans: was.spans, agent: d.agent, draftText: d.text } : null; }}
           onCompositionEnd={(e) => { finishComposition(e.currentTarget.value, e.currentTarget.selectionStart); setCaret(e.currentTarget.selectionStart); }}
           onSelect={(e) => { formatting.select(e.currentTarget); setCaret(e.currentTarget.selectionStart === e.currentTarget.selectionEnd ? e.currentTarget.selectionStart : null); }}
           onBlur={() => { composingRef.current = null; setCaret(null); setMentionRange(null); typing.stop(); }}
@@ -1267,8 +1294,9 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
             <span aria-hidden="true" className="text-[15px] font-bold leading-none">Aa</span>
           </button>
           {/* On a phone the strip takes the tools' place in this row; the tools
-              stay mounted (the smiley anchors the emoji picker), only hidden. */}
-          <div className={"min-w-0 flex-1 items-center gap-0.5 " + (inline && formatOpen ? "hidden" : "flex")}>
+              stay mounted (the smiley anchors the emoji picker), only hidden.
+              On the narrowest phones they scroll sideways, never under Send. */}
+          <div className={"min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none] " + (inline && formatOpen ? "hidden" : "flex")}>
             <button type="button" aria-label="Attach a file" title={fileHint} aria-disabled={!filesAllowed || sending} onMouseDown={keep}
               onClick={() => { if (sending) return; if (!filesAllowed) refuse(fileWhy); else picker.current?.click(); }} className={toolButton}>
               <IconPaperclip size={21} stroke={2} aria-hidden="true" />
@@ -1281,6 +1309,10 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
             <Popover.Trigger handle={emojiHandle} ref={emojiButton} aria-label="Emoji" title="Emoji" disabled={sending}
               onMouseDown={keep} onPointerEnter={() => setEmojiWarm(true)} onClick={() => setEmojiWarm(true)} className={toolButton}>
               <IconMoodSmile size={21} stroke={2} aria-hidden="true" />
+            </Popover.Trigger>
+            <Popover.Trigger handle={mediaHandle} ref={mediaButton} aria-label="GIFs and stickers" title="GIFs and stickers" disabled={sending}
+              onMouseDown={keep} className={toolButton}>
+              <IconSticker2 size={21} stroke={2} aria-hidden="true" />
             </Popover.Trigger>
           </div>
           {inline && formatOpen && strip("flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none]")}
@@ -1305,6 +1337,18 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
             <Popover.Popup finalFocus={field} aria-label="Emoji"
               className="origin-[var(--transform-origin)] outline-none transition-[transform,opacity] duration-200 ease-out-soft data-[ending-style]:scale-95 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
               <EmojiPicker onPick={(e) => { insert(e); setEmojiOpen(false); }} onClose={() => setEmojiOpen(false)} />
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+      <Popover.Root open={mediaOpen} onOpenChange={setMediaOpen} handle={mediaHandle}>
+        <Popover.Portal container={portal}>
+          <Popover.Positioner anchor={mediaButton} side="top" align="end" sideOffset={12} collisionPadding={12} className="z-40">
+            {/* On a phone the cursor stays out of the field: the keyboard would cover the choice waiting for Send. */}
+            <Popover.Popup finalFocus={() => (coarse() ? mediaButton.current : field.current)} aria-label="GIFs and stickers"
+              className="origin-[var(--transform-origin)] outline-none transition-[transform,opacity] duration-200 ease-out-soft data-[ending-style]:scale-95 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
+              <MediaPicker onPick={chooseItem} onClose={() => setMediaOpen(false)} fileWhy={fileWhy}
+                onFile={() => { setMediaOpen(false); if (!filesAllowed) refuse(fileWhy); else picker.current?.click(); }} />
             </Popover.Popup>
           </Popover.Positioner>
         </Popover.Portal>

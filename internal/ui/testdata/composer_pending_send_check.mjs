@@ -63,7 +63,7 @@ const store = {host, get:() => state, isActive:() => true,
   api:{sendDM:body => host.api('/api/dm/send', body)},
   sends:pendingSends(host), toast:() => {}, refetch:async () => {},
 };
-const env = {...composerQuoteEnv(), store, conv, dm, thread:undefined, ready:true, overview, names:{}, words:{}, visible:{current:conv}, EMPTY:{text:''},
+const env = {...composerQuoteEnv(undefined, {decode, encode}), store, conv, dm, thread:undefined, ready:true, overview, names:{}, words:{}, visible:{current:conv}, EMPTY:{text:''},
   target:{kind:'agent', pid, name:'Fixture agent'}, selectedPIDs:[pid], replyTag:undefined, latest:() => state.drafts[conv],
   followupContext:{conv, dm, thread:null, overview, names:{}, canReply:true}, currentComposerFollowup,
   sendID:() => (++serial).toString(16).padStart(32, '0'),

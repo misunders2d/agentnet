@@ -10,6 +10,7 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
 (async()=>{
  const {maskSpoilers}=await import('../static/spoilers.mjs');
  const quoteCodec=await import('../web/src/reply-quote.mjs');
+ const pack=await import('../web/src/features/media-pack.mjs'),mediaText=await import('../web/src/features/media-text.mjs');
  const model=load('features/Composer.schedule-model.ts',{}),h=hooks();let revision=1,pane='create',sequence=0,saved=[],calls=[],stages=0,lose=true,conflict=false,rows=[],audience={persons:['person'],pids:[]},captures=0;
  const file=new File(['actual'],'draft.txt');let draft={text:'Captured exact encoded body',files:[{key:'f1',file,name:file.name,size:file.size,type:''}]};
  const api={stage:async f=>{assert(f instanceof File);stages++;return 'handle-'+stages;},discard:async()=>{},scheduleAudience:async()=>{calls.push(['audience']);return structuredClone(audience);},
@@ -25,7 +26,7 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  const notices=[];const store={api,host,get:()=>({overview:{me:{address:'owner/device',fingerprint:'fixture-key'}}}),toast:(text,tone)=>notices.push({text,tone}),isActive:()=>true,beginScheduleSave:(c,a)=>ledger.begin(c,a),settleScheduleSave:(c,id,status,note)=>ledger.settle(c,id,status,note),forgetScheduleSave:(c,id)=>ledger.forget(c,id)};let props={pane,onPane:p=>{pane=p;props.pane=p;h.render();},conv:'a'.repeat(64),dm:{members:[],agents:[],guests:[],topics:[]},capture:()=>{captures++;return {draft:{...draft,files:[...draft.files]},body:draft.text};},reason:'',onSaved:a=>saved.push(a)};
  const retained=load('retained-text.ts',{...h.react,useApp:()=>store});
  const icons=Object.fromEntries(['ChevronDown','Clock','Paperclip','Pencil','Search','X'].map(n=>['Icon'+n,'icon'])),parts=load('features/Outbox.parts.tsx',{...icons,personName:p=>p?.label||'Someone'});
- const component=load('features/Composer.schedule.tsx',{...icons,...parts,...h.react,...model,...retained,...quoteCodec,maskSpoilers,dueText:d=>new Date(d).toISOString(),useApp:()=>store,useStore:(_s,select)=>select({scheduleSaves:slots,contentRevision:revision,overview:{person:{person:'person',label:'Verified Casey',state:'self'},people:[]}}),Button:'Button',Sheet:'Sheet',sendID:()=>String(++sequence).padStart(32,'0')});
+ const component=load('features/Composer.schedule.tsx',{...icons,...parts,...h.react,...model,...retained,...quoteCodec,...mediaText,MediaDraft:'MediaDraft',maskSpoilers,dueText:d=>new Date(d).toISOString(),useApp:()=>store,useStore:(_s,select)=>select({scheduleSaves:slots,contentRevision:revision,overview:{person:{person:'person',label:'Verified Casey',state:'self'},people:[]}}),Button:'Button',Sheet:'Sheet',sendID:()=>String(++sequence).padStart(32,'0')});
  const find=(tag,label)=>{const n=nodes(h.get()).find(n=>n.tag===tag&&(n.props['aria-label']===label||words(n).trim()===label));assert(n,tag+' '+label+' not found');return n;};
  const click=async label=>{const b=find('Button',label);assert(!b.props.disabled,label+' disabled');b.props.onClick();await drain();};
  h.start(()=>component.ScheduleDialogs(props));await drain();assert.equal(calls.filter(c=>c[0]==='audience').length,1);assert.equal(calls.filter(c=>c[0]==='create').length,0);
@@ -118,7 +119,7 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  rows.push(...Array.from({length:200},(_,i)=>({...seed,id:'history-'+i,state:'cancelled',body:'Hidden history '+i})));
  let pageTab='outbox';const pageStore={...store,get:()=>({tab:pageTab})};
  const pageRetained=load('retained-text.ts',{...ph.react,useApp:()=>pageStore});
- const page=load('features/Composer.schedule.tsx',{...icons,...parts,dueText:d=>new Date(d).toISOString(),...ph.react,...model,...pageRetained,...quoteCodec,maskSpoilers,useApp:()=>pageStore,useStore:(_s,select)=>select({tab:pageTab,scheduleSaves:slots,contentRevision:revision,overview:{dms:[{id:'a'.repeat(64),kind:'group',title:'Atlas team'},{id:'b'.repeat(64),kind:'group',title:'Second chat'}],people:[]},views:{}}),Button:'Button',Sheet:'Sheet',sendID:()=>{throw Error('listing allocates no send ID');}});
+ const page=load('features/Composer.schedule.tsx',{...icons,...parts,dueText:d=>new Date(d).toISOString(),...ph.react,...model,...pageRetained,...quoteCodec,...mediaText,MediaDraft:'MediaDraft',maskSpoilers,useApp:()=>pageStore,useStore:(_s,select)=>select({tab:pageTab,scheduleSaves:slots,contentRevision:revision,overview:{dms:[{id:'a'.repeat(64),kind:'group',title:'Atlas team'},{id:'b'.repeat(64),kind:'group',title:'Second chat'}],people:[]},views:{}}),Button:'Button',Sheet:'Sheet',sendID:()=>{throw Error('listing allocates no send ID');}});
  ph.start(()=>page.ScheduleDialogs({page:true,pane:'list',onPane:()=>{},conv:'',reason:'',capture:()=>{throw Error('page never captures a new draft');}}));await drain();
  const pn=()=>nodes(ph.get()),pf=(tag,label)=>{const n=pn().find(n=>n.tag===tag&&(n.props['aria-label']===label||words(n).trim()===label));assert(n,tag+' '+label+' not found on Outbox');return n;};
  assert.deepEqual(calls.filter(c=>c[0]==='list').at(-1),['list','',false]);assert.equal(pn().filter(n=>n.tag==='article').length,20);assert(!pn().some(n=>n.tag==='textarea'||n.tag==='details'||n.tag==='img'||n.tag==='Sheet'));assert(!words(ph.get()).includes('Hidden history'));assert(words(ph.get()).includes('Atlas team'));assert(!words(ph.get()).includes('long text '.repeat(30)),'full bodies are not repeated in compact rows');
@@ -152,6 +153,16 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  assert(words(stoppedArticle()).includes(noDevice),'a returned stopped row shows its latest reason');assert(!words(stoppedArticle()).includes(keyWords));
  assert(words(ph.get()).includes('This message still needs review. The list could not refresh.'));
  api.schedules=readSchedules;
+ // MEL-951: a scheduled GIF or sticker reads as words in the row and as a
+ // removable picture in the editor; changing the words keeps the exact item.
+ const gif=pack.mediaPack.find(i=>i.kind==='gif');
+ rows.unshift({...rows[2],id:'media',rev:1,state:'pending',detail:'',body:'Picture later\n\n'+pack.mediaText(gif),due:new Date(Date.UTC(2034,0,1)).toISOString()});revision++;ph.render();await drain();
+ const search2=pn().find(n=>n.tag==='input'&&n.props.type==='search');search2.props.onChange({target:{value:'Picture later'}});await drain();
+ assert(words(ph.get()).includes(gif.name+' GIF'));assert(!words(ph.get()).includes(gif.id),'no marker in the list');
+ pf('Button','Edit schedule').props.onClick();await drain();
+ assert.equal(pf('textarea','Scheduled message text').props.value,'Picture later');assert.equal(pn().find(n=>n.tag==='MediaDraft').props.items[0].id,gif.id);
+ pf('textarea','Scheduled message text').props.onChange({target:{value:'Picture later, edited'}});await drain();pf('Button','Save schedule changes').props.onClick();await drain();
+ assert.equal(calls.filter(c=>c[0]==='edit').at(-1)[1].body,'Picture later, edited\n\n'+pack.mediaText(gif));
  const beforeLeave=calls.length;pageTab='chats';ph.render();await drain();revision++;ph.render();await drain();assert.equal(calls.length,beforeLeave,'leaving animation never fetches schedules after switching tabs');ph.stop();
  // Execute the original shared clearSent guard after the actual schedule scope/file guard.
  const composer=source('features/Composer.tsx'),fn=composer.match(/^  function clearSent\([\s\S]*?^  }/m)[0];
