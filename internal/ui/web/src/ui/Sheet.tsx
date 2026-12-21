@@ -11,7 +11,7 @@ import { IconX } from "@tabler/icons-react";
 import { useModal, usePortal } from "../owned";
 
 export function Sheet({ open, onOpenChange, title, description, children, footer, wide, finalFocus }: {
-  open: boolean; onOpenChange: (open: boolean) => void; title: ReactNode; description?: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean; finalFocus?: RefObject<HTMLElement | null>;
+  open: boolean; onOpenChange: (open: boolean) => void; title: ReactNode; description?: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean; finalFocus?: RefObject<HTMLElement | null> | (() => boolean);
 }) {
   const portal = usePortal();
   // Visibility follows the click in this commit. A paused renderer can leave

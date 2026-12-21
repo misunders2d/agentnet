@@ -5,6 +5,7 @@
 import { IconPaperclip } from "@tabler/icons-react";
 import { useApp } from "../context";
 import { useStore } from "../store";
+import { useLeaving } from "../ui/Motion";
 import { decode } from "./Composer.mentions";
 import { save } from "./Message.files";
 
@@ -17,7 +18,8 @@ function saveFile(file: File, name: string, into: HTMLElement) {
 export function SavedDraft({ conv }: { conv: string }) {
   const draft = useStore(useApp(), s => s.drafts[conv]);
   const text = draft ? decode(draft.text).text : "", files = draft?.files || [];
-  if (!text && !files.length) return null;
+  // Once the chat is here its composer has it: never both, not even while this fades.
+  if (useLeaving() || !text && !files.length) return null;
   return (
     // At most two fifths of the pane, however long: the way back and the retry stay on screen.
     <section aria-label="Your draft" className="flex max-h-[40%] shrink-0 flex-col border-t-[1.5px] border-outline bg-surface py-3">

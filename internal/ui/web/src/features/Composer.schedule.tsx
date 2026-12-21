@@ -275,5 +275,7 @@ export function ScheduleDialogs({pane,onPane,conv,dm,capture,reason,page=false,r
       <p className="mt-3 px-2 text-[14px] text-text-2">{page&&runningCopy+" "}Local timezone: {localTimezone}</p>
     </div>}
   </>;
-  return page ? <section aria-label="Scheduled messages">{content}</section> : <Sheet open={!!pane} onOpenChange={open=>{if(!open)close();}} title={pane==="create"?"Schedule message":"Scheduled messages"} description={runningCopy}>{content}</Sheet>;
+  return page ? <section aria-label="Scheduled messages">{content}</section>
+    // It closes a moment after "Scheduled messages" leaves for Outbox, and must not take the cursor back from there.
+    : <Sheet open={!!pane} finalFocus={()=>store.get().tab==="chats"} onOpenChange={open=>{if(!open)close();}} title={pane==="create"?"Schedule message":"Scheduled messages"} description={runningCopy}>{content}</Sheet>;
 }

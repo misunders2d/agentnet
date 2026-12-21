@@ -172,7 +172,9 @@ function Loading({ o }: { o: NonNullable<Open> }) {
   const names = useAgentNames();
   const failed = useStore(store, s => s.failedOpen === o), gone = useStore(store, s => s.failedOpen === o && !!s.goneOpen);
   // Its messages are part of another chat now. That chat opens only when asked, and a draft here is not carried into it.
-  const moved = useStore(store, s => s.failedOpen === o && s.movedOpen ? s.overview?.dms?.find(d => d.id === s.movedOpen) : undefined);
+  // Until the chat list has it, it has no name to give and is not opened; asking for this one again changes nothing.
+  const movedTo = useStore(store, s => s.failedOpen === o && s.movedOpen || "");
+  const moved = useStore(store, s => movedTo ? s.overview?.dms?.find(d => d.id === movedTo) : undefined);
   const drafted = useStore(store, s => !!s.drafts[o.id]?.text || !!s.drafts[o.id]?.files?.length);
   const [phase, setPhase] = useState<"opening" | "slow" | "retry">("opening");
   useEffect(() => {
@@ -216,9 +218,9 @@ function Loading({ o }: { o: NonNullable<Open> }) {
         {groupPending && <p role="status" className="mt-2 self-center text-[14px] text-text-2">Updating verified group details. Sending is paused until verification finishes.</p>}
         {!groupPending && (phase !== "opening" || failed) && (
           <p role="status" className="mt-2 self-center text-center text-[14px] text-text-2">
-            {gone ? "This conversation isn’t on this device." : moved ? <>
-              These messages are part of your chat with {personName(moved.peer)} now.{drafted && " Your draft stays here, unsent."}{" "}
-              <button type="button" onClick={() => void store.open({ kind: "dm", id: moved.id })} className="min-h-11 font-semibold text-agent-ink underline underline-offset-2">Open that chat</button>
+            {gone ? "This conversation isn’t on this device." : movedTo ? <>
+              {moved ? "These messages are part of your chat with " + personName(moved.peer) + " now." : "These messages are part of another chat now. It isn’t in your chat list."}{drafted && " Your draft stays here, unsent."}{" "}
+              {moved && <button type="button" onClick={() => void store.open({ kind: "dm", id: moved.id })} className="min-h-11 font-semibold text-agent-ink underline underline-offset-2">Open that chat</button>}
             </> : phase === "retry" && !failed ? "Trying again…" : <>
               {failed ? "Couldn’t open this conversation." : "Still opening…"}{" "}
               <button type="button" onClick={() => { setPhase("retry"); void store.retryOpen(o); }} className="min-h-11 font-semibold text-agent-ink underline underline-offset-2">Try again</button>

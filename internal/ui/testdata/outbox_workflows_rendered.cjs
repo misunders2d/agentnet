@@ -19,9 +19,10 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
   fixture.held = [];
   if (moved) {
     // Briar recovered an account: the host keeps their DMs under another id.
-    const part = o.dms.find(d => d.id === human), shown = {...fixture.human, id:now, topics:[], agents:[], messages:[message(moved, {body:'Kept in the chat of now'}), message(gone, {deleted:true})]};
-    o.dms = [{...part, id:now}, ...o.dms.filter(d => d !== part)];
-    o.reminder_history = [past(gone, '', {conv:human}), past(moved, 'Kept in the chat of now', {conv:human})];
+    const part = o.dms.find(d => d.id === human), shown = {...fixture.human, id:now, topics:[], agents:[], messages:[message(moved.message, {body:'Kept in the chat of now'}), message(gone, {deleted:true})]};
+    fixture.list = () => { o.dms = [{...part, id:now}, ...o.dms.filter(d => d !== part)]; };
+    if (moved.listed) fixture.list();
+    o.reminder_history = [past(gone, '', {conv:human}), past(moved.message, 'Kept in the chat of now', {conv:human})];
     fixture.bag.comicDrafts.drafts[human].files = Array.from({length:12}, (_, n) => { const file = new File(['bytes ' + n], 'order-' + n + '.txt', {type:'text/plain'}); return {key:'many-' + n, name:file.name, size:file.size, type:file.type, file}; });
     fixture.moves = () => { fixture.intercept = p => p.startsWith('/api/dm?') && (p.includes(human) || p.includes(now)) ? structuredClone(shown) : undefined; };
     fixture.moves();
@@ -44,7 +45,7 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
       try {
         await context.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
         await page.addInitScript(([source, arg, key, theme]) => { localStorage.setItem(key, theme); window.prepare = () => Function('return ' + source)()(arg); },
-          [prepare.toString(), {gone, files, offline, marked, titled, group:ids.group, human:ids.human, now, moved:name === 'moved' && inside}, (skin === 'comic' ? 'agentnet' : skin) + '.theme', theme]);
+          [prepare.toString(), {gone, files, offline, marked, titled, group:ids.group, human:ids.human, now, moved:{moved:{message:inside, listed:true}, unlisted:{message:inside}}[name]}, (skin === 'comic' ? 'agentnet' : skin) + '.theme', theme]);
         await page.goto(origin + '/?skin=' + skin); await page.waitForFunction(() => window.ready);
         const t = {page, width, wide:width >= 1024};
         t.outbox = page.getByRole('region', {name:'Outbox', exact:true});
@@ -179,7 +180,21 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
       assert.equal(await page.locator('form[data-conv="' + now + '"]').getByRole('textbox').inputValue(), '', 'the draft is not carried into the other chat');
       await t.open('Drafts'); await t.draft('Unsent order draft for Pi').waitFor();
     };
-    const flows = {moved, held, rapid, failed, deleted, reminders, scheduled}, work = [];
+    // The same answer before the chat list has that chat.
+    const unlisted = async t => {
+      const {page} = t; if (!t.wide) await page.setViewportSize({width:320, height:592});
+      await t.open('Drafts'); const go = page.getByRole('button', {name:'Open that chat', exact:true}), said = page.getByText(/These messages are part of another chat now\. It isn’t in your chat list\. Your draft stays here, unsent\./);
+      await t.feedback(t.draft('Unsent order draft for Pi'), said); assert.equal(await go.count(), 0, 'a chat that is not listed is not offered'); assert.equal(await t.retry.count(), 0, 'nor a retry that cannot help');
+      const reads = () => page.evaluate(now => fixture.requests.filter(r => r.path.startsWith('/api/dm?') && r.path.includes(now)).length, now);
+      await page.waitForTimeout(6300); assert.equal(await page.getByText('Still opening…').count() + await t.retry.count(), 0, 'it stays final'); assert.match(await t.saved.innerText(), /Unsent order draft for Pi/); assert.equal(await reads(), 0, 'the unlisted chat is not read'); await t.shot('named');
+      await t.open('Drafts'); await t.opening.waitFor({state:'detached', timeout:LOCAL_FEEDBACK_MS}); await t.draft('Unsent order draft for Pi').click(); await said.waitFor();
+      // An ordinary change to the chat list brings the way there; nothing opens by itself.
+      await page.evaluate(() => { fixture.list(); fixture.push(); }); await go.waitFor(); await page.getByText(/part of your chat with Briar now\./).waitFor();
+      assert.equal(await page.locator('form[data-conv]').count(), 0); assert.equal(await page.evaluate(() => fixture.acts()), 0); assert.equal(await page.getByRole('alert').count(), 0);
+      await go.click(); await page.getByText('Kept in the chat of now').first().waitFor(); assert.equal(await page.locator('form[data-conv="' + now + '"]').getByRole('textbox').inputValue(), '', 'the draft is not carried over');
+      await t.open('Drafts'); await t.draft('Unsent order draft for Pi').waitFor();
+    };
+    const flows = {moved, unlisted, held, rapid, failed, deleted, reminders, scheduled}, work = [];
     for (const [skin, theme, width] of [['office', 'dark', 1280], ['comic', 'light', 390]]) for (const [name, body] of Object.entries(flows)) work.push(() => run(name, skin, theme, width, body));
     for (const [skin, theme, width] of [['office', 'light', 1280], ['comic', 'dark', 1280], ['office', 'dark', 390], ['comic', 'light', 320]]) work.push(() => run('narrow', skin, theme, width, narrow));
     await Promise.all(Array.from({length:4}, async () => { for (let next; (next = work.shift());) await next(); }));
