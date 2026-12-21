@@ -27,10 +27,9 @@ function HostControlsClaim({ host, root }: { host: Host; root: HTMLElement }) {
 export async function mount(root: HTMLElement, host: Host): Promise<void> {
   root.classList.add("an-root");
   root.lang = navigator.language || "en";
-  // On Windows, Firefox asks the browser process synchronously for the
-  // first monospace text in Review and Tahoma in the schedule editor.
-  // Resolve both before that process gets busy. FontFaceSet.load left
-  // the first lookup cold.
+  // Windows Firefox resolves these families synchronously on first use
+  // in Review, the schedule editor and the emoji picker. Do it before
+  // the browser process gets busy. FontFaceSet.load left them cold.
   if (!live && /Windows.*Firefox\//.test(navigator.userAgent)) {
     try {
       const ctx = document.createElement("canvas").getContext("2d");
@@ -39,6 +38,8 @@ export async function mount(root: HTMLElement, host: Host): Promise<void> {
         ctx.measureText("0");
         ctx.font = "14px Tahoma";
         ctx.measureText("0");
+        ctx.font = '26px "Segoe UI Emoji"';
+        ctx.measureText("✋");
       }
     } catch { /* Font warm-up is optional if canvas is unavailable. */ }
   }

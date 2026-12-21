@@ -3,10 +3,18 @@
 // argv: page address, skins. Synthetic chats only (composer_media_picker_rendered_test.go).
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const {chromium} = require(process.env.AGENTNET_PLAYWRIGHT);
+const {chromium, webkit} = require(process.env.AGENTNET_PLAYWRIGHT);
 const shots = process.env.AGENTNET_SCREENSHOTS;
 const mediaButton = /^(GIFs and stickers|Stickers)$/; // GIFs only where the relay has a key
 const start = new URL(process.argv[2]), skins = process.argv[3].split(',');
+const scenario = process.argv[4] || 'all';
+
+// Establish the fixture cookie before loading the chosen skin. Navigating
+// away from a half-loaded Comic aborts its module imports in WebKit.
+async function openSkin(page, skin) {
+  assert((await page.request.get(start.href)).ok());
+  await page.goto(start.origin + '/?skin=' + skin);
+}
 
 // The items come from the pack itself: any catalog with two
 // animated stickers and two others will do. This page has no KLIPY key, so there is no GIF tab.
@@ -34,8 +42,7 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
   };
   try {
     await fixture('reset', {gif: mediaText(seen), sticker: mediaText(still), listed: mediaText(listed)});
-    await page.goto(start.href);
-    if (skin !== 'comic') await page.goto(start.origin + '/?skin=' + skin);
+    await openSkin(page, skin);
     const open = async name => {
       const back = page.getByRole('button', {name: /^(Back|All chats|Back to chats)/}).first();
       if (phone && await back.isVisible()) await back.click();
@@ -52,6 +59,23 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
     const tile = item => picker.locator('[data-media-tile]').and(page.getByRole('button', exact(item)));
     const openPicker = async kind => { await button.click(); await panel.waitFor(); if (kind) await tab(kind).click(); };
     await field.waitFor();
+    const star = item => picker.getByRole('button', {name: 'Favorite ' + item.name, exact: true, includeHidden: true});
+    const search = picker.getByRole('searchbox'), results = picker.getByRole('region', {name: 'Results'});
+    const keyFavorite = async () => {
+      // WebKit drops focus if the star disappears between blur and focus.
+      await tab('Stickers').hover(); await tile(clip).focus(); await page.keyboard.press('Tab');
+      assert.equal(await focused(), 'Favorite ' + clip.name);
+      await timed('favorite-key', () => page.keyboard.press('Space'), star(clip).and(picker.locator('[aria-pressed="true"]')));
+      await page.keyboard.press('Enter'); await star(clip).and(picker.locator('[aria-pressed="false"]')).waitFor();
+      await search.focus(); assert.equal(await star(clip).isVisible(), false);
+    };
+    if (scenario === 'webkit-favorite') {
+      await openPicker('Stickers'); await search.fill(clip.name); await results.waitFor();
+      await keyFavorite();
+      assert.deepEqual(errors, []); assert.deepEqual(outside, []);
+      console.log(JSON.stringify({tag, ms}));
+      return;
+    }
 
     // What arrived: exact whole lines are pictures, among their captions;
     // anything else is the readable text it is, and asks for nothing.
@@ -115,7 +139,6 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
     const across = await first.evaluate(r => { const tops = [...r.querySelectorAll('[data-media-tile]')].map(t => Math.round(t.getBoundingClientRect().top)); return tops.filter(t => t === tops[0]).length; });
     assert.equal(across, Math.min(5, stickers.filter(i => (i.pack || 'Stickers') === packs[0]).length));
     await tile(clip).and(picker.locator('[data-media-state="still"]')).waitFor();
-    const star = item => picker.getByRole('button', {name: 'Favorite ' + item.name, exact: true, includeHidden: true});
     if (!phone) {
       await tab('Stickers').hover(); assert.equal(await star(clip).first().isVisible(), false, 'no star over a sticker at rest');
       await tile(clip).hover(); await tile(clip).and(picker.locator('[data-media-state="moving"]')).waitFor(); await tab('Stickers').hover();
@@ -129,11 +152,11 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
     }
 
     // Search, favorite, choose. Choosing never sends.
-    const search = picker.getByRole('searchbox'), results = picker.getByRole('region', {name: 'Results'});
     await timed('search', () => search.pressSequentially(clip.name), results);
     assert.equal(await picker.locator('[data-media-tile]').count(), stickers.filter(i => finds(i, clip.name)).length);
     const favorites = picker.getByRole('region', {name: 'Favorites', exact: true});
     if (!phone) {
+      await keyFavorite();
       await tile(clip).hover();
       await timed('favorite', () => star(clip).click(), picker.locator('[aria-pressed="true"]'));
     }
@@ -365,8 +388,7 @@ async function online(browser, skin, phone, picture, pack) {
   const searches = () => asked.filter(a => a !== 'media' && a !== 'saved');
   try {
     await context.request.get(start.origin + '/fixture-media/reset', {params: {gif: '🎞️ [GIF · KLIPY · bird-8]'}});
-    await page.goto(start.href);
-    if (skin !== 'comic') await page.goto(start.origin + '/?skin=' + skin);
+    await openSkin(page, skin);
     await page.getByRole('button', {name: /^Bob/}).first().click();
     const composer = page.locator('form[data-part="composer"]'), panel = page.locator('[data-composer-picker]'), picker = panel.locator('[data-picker-pane]:not(.invisible)');
     const tab = name => panel.getByRole('tab', {name, exact: true}), named = name => picker.getByRole('button', {name, exact: true}), box = picker.getByRole('searchbox');
@@ -563,8 +585,18 @@ async function online(browser, skin, phone, picture, pack) {
 (async () => {
   const pack = await import('../web/src/features/media-pack.mjs'), {mediaPackData} = await import('../web/src/features/media-pack-data.mjs');
   const picture = Buffer.from(mediaPackData[pack.mediaPack.find(i => i.animated && i.src.endsWith(".webp")).src], 'base64');
-  const browser = await chromium.launch({headless: true, executablePath: process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium', args: ['--disable-dev-shm-usage']});
-  try { for (const skin of skins) for (const phone of [false, true]) { await check(browser, skin, phone, pack); await online(browser, skin, phone, picture, pack.mediaPack.find(i => i.kind === 'sticker').pack || 'Stickers'); } }
+  assert(['all', 'webkit-favorite'].includes(scenario));
+  const browser = scenario === 'webkit-favorite' ? await webkit.launch({headless: true}) :
+    await chromium.launch({headless: true, executablePath: process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium', args: ['--disable-dev-shm-usage']});
+  try {
+    for (const skin of skins) {
+      if (scenario === 'webkit-favorite') { await check(browser, skin, false, pack); continue; }
+      for (const phone of [false, true]) {
+        await check(browser, skin, phone, pack);
+        await online(browser, skin, phone, picture, pack.mediaPack.find(i => i.kind === 'sticker').pack || 'Stickers');
+      }
+    }
+  }
   finally { await browser.close(); }
-  console.log('composer media picker rendered PASS');
+  console.log('composer media picker rendered PASS ' + scenario);
 })().catch(error => { console.error(error); process.exit(1); });

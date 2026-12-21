@@ -146,6 +146,18 @@ func (f *mediaPickerFixture) EditMessage(a ControlAction) (string, error) {
 // sent, and what a received line shows. AGENTNET_COMPOSER_MEDIA_SKIN serves
 // one built package (a gallery skin) in place of Comic's files.
 func TestComposerMediaPickerRendered(t *testing.T) {
+	renderMediaPicker(t, "all")
+}
+
+func TestMediaFavoriteWebKitRendered(t *testing.T) {
+	if os.Getenv("AGENTNET_INTERACTION_ENGINE") != "webkit" {
+		t.Skip("opt-in: set AGENTNET_INTERACTION_ENGINE=webkit")
+	}
+	renderMediaPicker(t, "webkit-favorite")
+}
+
+func renderMediaPicker(t *testing.T, scenario string) {
+	t.Helper()
 	if os.Getenv("AGENTNET_PLAYWRIGHT") == "" {
 		t.Skip("opt-in rendered GIF and sticker picker")
 	}
@@ -202,8 +214,8 @@ func TestComposerMediaPickerRendered(t *testing.T) {
 	if other != "" {
 		skins = "comic"
 	}
-	out := browserCheck(t, "testdata/composer_media_picker_rendered.cjs", ts.URL+"/?t="+testToken, skins)
-	if !strings.Contains(out, "composer media picker rendered PASS") {
+	out := browserCheck(t, "testdata/composer_media_picker_rendered.cjs", ts.URL+"/?t="+testToken, skins, scenario)
+	if !strings.Contains(out, "composer media picker rendered PASS "+scenario) {
 		t.Fatalf("no pass line:\n%s", out)
 	}
 	t.Log(out)

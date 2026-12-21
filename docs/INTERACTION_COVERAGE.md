@@ -1,5 +1,38 @@
 # Next-release interaction coverage and responsiveness
 
+## Opening emoji and navigating past a long chat, December 21, 2026
+
+MEL-951 and MEL-953 keep the Telegram picker flows described below.
+The Favorite button used a descendant selector that made WebKit check
+thousands of unrelated messages on a focus change. Even with the picker
+closed, disabling that rule took a measured focus move from 209 to 1 ms.
+In the [10× run](https://github.com/misunders2d/agentnet/actions/runs/50880545520)
+WebKitGTK took 1,279 ms to leave the chat and the browser history test
+timed out. Each tile now sets a scale for its own star on hover or focus.
+The star stays in the keyboard order of the active tile on fine pointers.
+Changing its display instead lost focus between the two buttons in WebKit.
+
+On Linux Playwright WebKit, `TestMediaFavoriteWebKitRendered` got body
+focus instead of Favorite on the old bundle. Tab, Space, Enter and leaving
+the tile passed twice in both rebuilt skins, with 24–30 ms to toggle.
+The same path runs in the Chromium picker test. At 1440 and 390 px, the
+4,000-message WebKit history check kept all 50 Earlier presses and the
+scroll and order checks. The slowest local feedback across 122 actions
+was 274 ms. These are local synthetic browser measurements.
+
+In [Windows Firefox](https://github.com/misunders2d/agentnet/actions/runs/50886240478)
+the first emoji picker opened in 47 ms in the normal pass and 1,770 ms
+in the held pass. Dispatch itself took 1,753 ms with no API call.
+In [five fresh launches with font logging](https://github.com/misunders2d/agentnet/actions/runs/50891861013)
+the three slow dispatches took 4,479, 1,587 and 1,024 ms. In each one
+Firefox first resolved Segoe UI Emoji during that delay. The same
+Windows Firefox startup path used for Tahoma now measures one glyph in
+the system emoji family. It requests no additional web font.
+In [five more launches](https://github.com/misunders2d/agentnet/actions/runs/50893641181)
+the first open took 42–46 ms at 1440 px. Measuring the glyph took
+2–5 ms four times and 227 ms once. Total mount call times were
+19–276 ms. These measure the mount call, not a full page load.
+
 ## Picker focus, short categories and reduced motion, December 21, 2026
 
 MEL-951 and MEL-953 reuse the Telegram Desktop tab and section flows
