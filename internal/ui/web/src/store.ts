@@ -2053,7 +2053,7 @@ export class Store {
       const said = this.state.failedOpen === o; // later changes read it again: say it once
       if (!this.state.views[o.id]) this.set({ pending: null, failedOpen: groupPending ? null : o, goneOpen: (e as { status?: number } | null)?.status === 404 });
       if (groupPending) { this.set({groupContextPending: o.id}); return false; }
-      if (!said) this.toast(errorText(e), "error");
+      if (!said && !(this.state.goneOpen && this.state.failedOpen === o)) this.toast(errorText(e), "error"); // a missing chat says so in its place
       return false;
     }
   }

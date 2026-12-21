@@ -220,7 +220,7 @@ export function Reminders() {
 }
 
 // A finished reminder (MEL-926) as the host reports it: done or cancelled.
-type PastReminder = T.ReminderHistoryView & { updated?: string; deleted?: boolean };
+type PastReminder = T.ReminderHistoryView & { updated?: string };
 
 /** ReminderHistory: past reminders, done or cancelled, folded away below the
  *  pending ones; each still opens its message. Absent when the host keeps none. */

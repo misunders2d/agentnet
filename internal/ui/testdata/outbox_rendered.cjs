@@ -35,6 +35,7 @@ const summary = dm => ({id:dm.id, kind:dm.kind, title:dm.title, peer:dm.peer, ro
 const overview = {version:'fixture', seq:1, topic_list:true, schedules:true, remind:true, me:{address:local, fingerprint:keys.local, agent:false}, person:me, people:[peer], persons:true, agents:true, role:'person', agent_devices:[agentHost], threads:[piSummary, claudeSummary], topics:[{peer:agentHost, agent_host:agentHost, agent_key:keys.host, agent_id:ids.piAgent, total:1, archived:0, archived_unread:0, latest:piSummary}, {peer:agentHost, agent_host:agentHost, agent_key:keys.host, agent_id:ids.claudeAgent, total:1, archived:0, archived_unread:0, latest:claudeSummary}], dms:[summary(human), summary(group)], review:[], links:[], quarantine:[], reminders, directory:{current:true, members:[{address:local,presence:'connected'},{address:agentHost,presence:'connected'},{address:peer.address,presence:'connected'}]}, files:{max_count:8,max_file:1048576,max_message:2097152}};
 
 async function bootFixture(seed) {
+  const skin = new URLSearchParams(location.search).get('skin') || 'comic';
   const {ids, local, agentHost, keys} = seed;
   const humanFile = new File(['The original human file bytes'], 'human-file-only.txt', {type:'text/plain'});
   const agentFile = new File(['The original Claude file bytes'], 'claude-file-only.txt', {type:'text/plain'});
@@ -51,7 +52,7 @@ async function bootFixture(seed) {
   const draftWrites = new Map();
   for (const [conv, d] of Object.entries(drafts)) {
     const revision = 'fixture-revision-' + conv, {files, ...scalar} = d;
-    localStorage.setItem('agentnet.messenger.drafts.' + workspace.id + '.draft.v1.' + conv, JSON.stringify({...scalar, __an_draft_revision:revision, __an_draft_write:'fixture-write-' + conv}));
+    localStorage.setItem((skin==='comic'?'agentnet.messenger':skin)+'.drafts.' + workspace.id + '.draft.v1.' + conv, JSON.stringify({...scalar, __an_draft_revision:revision, __an_draft_write:'fixture-write-' + conv}));
     draftWrites.set(conv, revision);
   }
   const bag = {comicDrafts:{handle:workspace.handle, drafts, draftWrites, open:null, dm:null, thread:null, tab:'chats'}};
@@ -66,6 +67,8 @@ async function bootFixture(seed) {
     api:async(p,body)=>{
       fixture.requests.push({path:p, body:structuredClone(body)});
       const u = new URL(p, location.origin), conv=u.searchParams.get('id');
+      // outbox_workflows_rendered.cjs holds, fails or answers a call itself.
+      const own = await fixture.intercept?.(p, body);if(own!==undefined)return own;
       if(body!==undefined){
         if(p==='/api/remind/done'){
           if(Object.keys(body).some(k=>k!=='id'&&k!=='expected')||!fixture.overview.reminders.some(r=>r.message===body.id&&r.overdue))throw Error('Done must name one current overdue reminder');
@@ -108,13 +111,15 @@ async function bootFixture(seed) {
       throw Error('Unexpected Outbox read '+p);
     },
   };
+  fixture.push = () => changed({type:'change', seq:++fixture.overview.seq});
+  window.prepare?.();
   fixture.pushChangedSchedule = () => {
     const row=fixture.schedules[0];row.body='Host changed Scheduled 00 while editing';row.rev++;
     row.due=new Date(new Date(row.due).getTime()+7200000).toISOString();
     fixture.schedules.reverse();
     changed({type:'change', seq:++fixture.overview.seq});
   };
-  const base='/assets/skins/comic/', manifest=await(await fetch(base+'skin.json')).json();
+  const base='/assets/skins/'+skin+'/', manifest=await(await fetch(base+'skin.json')).json();
   if(manifest.document){const css=new CSSStyleSheet();css.replaceSync(await(await fetch(base+manifest.document)).text());document.adoptedStyleSheets=[css];}
   const shadow=document.querySelector('#skin').attachShadow({mode:'open'}), css=new CSSStyleSheet();
   css.replaceSync(await(await fetch(base+manifest.style)).text());shadow.adoptedStyleSheets=[css];
@@ -130,7 +135,8 @@ const server=http.createServer((req,res)=>{
   if(u.pathname==='/')return send('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><style>body{margin:0}#skin{height:100dvh}</style><div id="skin"></div><script type="module" src="/boot.mjs"></script>','text/html');
   if(u.pathname==='/boot.mjs')return send(boot,'text/javascript');
   if(u.pathname.startsWith('/assets/')){
-    const file=path.resolve(assets,'.'+u.pathname.slice(7));
+    let file=path.resolve(assets,'.'+u.pathname.slice(7));
+    if(!fs.existsSync(file))file=file.replace('/skins/office/','/skins/comic/'); // shared files are embedded once
     if(file.startsWith(assets+path.sep)&&fs.existsSync(file)&&fs.statSync(file).isFile())return send(fs.readFileSync(file),file.endsWith('.mjs')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.json')?'application/json':file.endsWith('.woff2')?'font/woff2':'application/octet-stream');
   }
   res.statusCode=404;res.end('Outbox fixture route missing');
@@ -139,7 +145,8 @@ const settle=async page=>{
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   await page.evaluate(async()=>{await document.fonts.ready;const root=document.querySelector('#skin').shadowRoot.querySelector('.skin-root');await Promise.all(root.getAnimations({subtree:true}).filter(a=>a.effect.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})));});
 };
-(async()=>{
+module.exports={server,settle,chromium,evidence,ids,id};
+if(require.main===module)(async()=>{
   let browser,current;const results=[];
   try{
     await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
