@@ -387,6 +387,13 @@ func TestConversationWaitsForSupport(t *testing.T) {
 		}
 	}
 	publish(time.Now().Unix() + 100) // no conversations
+	// The Hub can acknowledge the downgrade before Alice's members push
+	// invalidates the supported profile she used to open the DM.
+	eventually(t, "sender observes the signed conversation downgrade", func() bool {
+		p, err := w.alice.peerProfile(tctx(t), w.bob.Address)
+		return err == nil && p.Advertised(w.bob.Address, w.bob.Self().SignKey) &&
+			!p.Supports(w.bob.Address, w.bob.Self().SignKey, protocol.CapPerson)
+	})
 	s, err := w.alice.SendConv(tctx(t), conv, ConvOutgoing{Body: "kept for later"})
 	if err != nil || s.State != stateConvWaiting || !strings.Contains(s.Detail, "needs to update AgentNet") {
 		t.Fatalf("send while unsupported: %+v %v", s, err)
