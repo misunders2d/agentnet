@@ -67,7 +67,7 @@ func WithBrowserOrigins(next http.Handler, ownOrigin string, origins []string) (
 			http.Error(w, "browser method not approved", 403)
 			return
 		}
-		w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, "+protocol.MembersHeader+", "+protocol.TeamsHeader+", "+protocol.SignalsHeader)
+		w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, "+protocol.MembersHeader+", "+protocol.TeamsHeader+", "+protocol.SignalsHeader+", "+protocol.KlipyHeader)
 		next.ServeHTTP(w, r)
 	}), nil
 }

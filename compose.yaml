@@ -11,6 +11,9 @@ services:
       - "8443:8443"
     environment:
       AGENTNET_PUBLIC_URL: "https://hub.example.com:8443"
+      # Optional public KLIPY client key from the operator's environment.
+      # Leave unset for local stickers only. See docs/revival/INSTALL.md.
+      AGENTNET_KLIPY_CLIENT_KEY: "${AGENTNET_KLIPY_CLIENT_KEY:-}"
       # AGENTNET_MAX_FILE: 100MiB
       # AGENTNET_QUOTA: 1GiB
     volumes:

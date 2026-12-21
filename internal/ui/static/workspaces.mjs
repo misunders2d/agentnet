@@ -361,3 +361,51 @@ function qualifyPictureURLs(value, prefix) {
  for (const child of Object.values(value)) if (child && typeof child === "object") qualifyPictureURLs(child,prefix);
  return value;
 }
+
+// Optional media discovery belongs to one workspace and one device. Learn
+// availability from ordinary overview reads. Never delay startup, expose a
+// relay key through the skin API or reuse a retired connection's requests.
+export function bindKlipy(workspace, load) {
+  let key = "", scope = "", seq = -1, client, lifetime, off;
+  const listeners = new Set();
+  const notify = () => { for (const fn of [...listeners]) { try { fn(); } catch { /* skin subscriber */ } } };
+  const run = (method) => async (...args) => {
+    if (!client) throw new Error("KLIPY is off for this workspace.");
+    return client[method](...args);
+  };
+  const api = Object.freeze({
+    get configured() { return !!client?.configured; },
+    enabled: () => !!client?.enabled(),
+    consent: (allow) => client?.consent(allow),
+    subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    search: run("search"), resolve: run("resolve"), image: run("image"),
+  });
+  const reset = () => {
+    lifetime?.abort();
+    off?.();
+    client = off = lifetime = undefined;
+    key = scope = "";
+  };
+  function accept(view) {
+    if (!Number.isSafeInteger(view.seq) || view.seq < seq) return;
+    seq = view.seq;
+    const next = view.me?.fingerprint && typeof view.klipy_client_key === "string" ? view.klipy_client_key : "";
+    if (!key && !next) return;
+    const device = JSON.stringify([workspace.id, workspace.realm || workspace.endpoint, view.me?.fingerprint]);
+    if (next === key && scope === device) return;
+    reset();
+    notify();
+    if (!next) return;
+    scope = device;
+    key = next;
+    lifetime = new AbortController();
+    const { signal } = lifetime;
+    load().then(({ createKlipy }) => {
+      if (signal.aborted) return;
+      client = createKlipy(key, { scope, signal });
+      off = client.subscribe(notify);
+      notify();
+    }).catch(() => { if (!signal.aborted) reset(); });
+  }
+  return { api, accept, close() { seq = Infinity; reset(); notify(); listeners.clear(); } };
+}

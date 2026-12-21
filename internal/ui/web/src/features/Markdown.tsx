@@ -46,7 +46,7 @@ function Spoiler({ text, mention }: { text: string; mention?: RenderMention }) {
     }}>{open ? inline(content, mention) : hiddenText}</span>;
 }
 
-type Media = "show" | "words";
+type Media = "show" | "sending" | "words";
 
 // A paragraph's lines, with each whole line that is exactly an item of the
 // built-in GIF and sticker pack taken out (media-pack.mjs, lookup only).
@@ -100,7 +100,7 @@ function block(t: Tokens.Generic, mention?: RenderMention, tail?: ReactNode, med
         {parts.map((part, i) => Array.isArray(part) ? <p key={i} className="flow-root">{inline(part, mention)}{i === parts.length - 1 && tail}</p>
           // Its written line is one unit for a quote (MEL-905), like a shortened link.
           : media === "words" ? <p key={i}>{mediaLabel(part)}</p>
-            : <div key={i} data-quote-link={mediaText(part)} data-media-item={part.id}><span hidden>{mediaText(part)}</span><PackMedia item={part} /></div>)}
+            : <div key={i} data-quote-link={mediaText(part)} data-media-item={part.id}><span hidden>{mediaText(part)}</span><PackMedia key={part.id} item={part} sending={media === "sending"} /></div>)}
         {tail && !Array.isArray(parts[parts.length - 1]) && <div className="flow-root">{tail}</div>}
       </>;
     }

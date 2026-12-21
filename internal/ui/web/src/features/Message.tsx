@@ -221,9 +221,9 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           </> : !compact && forward ? <Forwarded items={forward} ctx={ctx} mention={mention} tail={time} formatTime={formatTime} />
           : !compact && marked && !forward ? <>
             {!verified && <Markdown text={marked.quoted} mention={mention} spoilers="reveal" className={filesFirst ? "mt-1.5" : undefined} />}
-            <Markdown text={text} mention={mention} tail={time} spoilers="reveal" media="show" quoteRoot className={filesFirst || !verified ? "mt-1.5" : undefined} />
+            <Markdown text={text} mention={mention} tail={time} spoilers="reveal" media={m._local ? "sending" : "show"} quoteRoot className={filesFirst || !verified ? "mt-1.5" : undefined} />
           </>
-          : !compact && text ? <Markdown text={text} mention={mention} tail={time} spoilers="reveal" media="show" quoteRoot className={filesFirst ? "mt-1.5" : undefined} />
+          : !compact && text ? <Markdown text={text} mention={mention} tail={time} spoilers="reveal" media={m._local ? "sending" : "show"} quoteRoot className={filesFirst ? "mt-1.5" : undefined} />
             : null}
       {!filesFirst && !m.deleted && !editing && <MessageFiles m={m} who={who} />}
       {m._change && <p role="status" className="mt-1 text-[14px] text-muted" data-message-change={m._change.status}>

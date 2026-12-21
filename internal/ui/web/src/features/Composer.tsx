@@ -41,10 +41,11 @@ import { YouTubeDraftCard, useYouTubeDraft } from "./YouTubePreview";
 import { youtubeLinks } from "../youtube";
 import { inlineQuote, quotedBody, replyText } from "../reply-quote.mjs";
 import { previewText } from "../linkText";
+import { useKlipy } from "./OnlineMedia";
 import { ComposerPicker, pickerLabel, type PickerTab } from "./MediaPicker";
 import { MediaDraft } from "./PackMedia";
 import { joinMedia, mediaWords, splitMedia } from "./media-text.mjs";
-import type { MediaItem } from "./media-pack.mjs";
+import { mediaText, type MediaItem } from "./media-pack.mjs";
 
 // The quote a reply carries (MEL-905), only while it still replies to that
 // message. It rides with typed text or files (a file-only reply keeps it);
@@ -143,6 +144,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   const [mentionRange, setMentionRange] = useState<{from: number; to: number} | null>(null);
   const [droppedAgent, setDroppedAgent] = useState<{ conv: string; name: string; draftText: string } | null>(null);
   useEffect(() => { setMentionRange(null); setDroppedAgent(null); composingRef.current = null; }, [conv]);
+  const { klipy } = useKlipy();
+  const mediaLabel = klipy ? "GIFs and stickers" : "Stickers";
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerTab, setPickerTab] = useState<PickerTab>("emoji");
   const showTab = (tab: PickerTab) => { if (tab !== "emoji") mediaTab = tab; else setEmojiWarm(true); setPickerTab(tab); };
@@ -254,7 +257,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   const sending = store.host.platform === "android" && !!busy[conv]; // Local preparation/submission never proves native admission
   const gone = target.kind === "agent" && !target.canAsk;
   const needsAgent = visitor && target.kind !== "agent";
-  const ready = !closed && !sending && !files.some(f => f.preparing || f.nativeReading || f.nativeError) && !gone && !needsAgent && !handled && !missingReply && !missingTopic && !limit && (!!text.trim() || media.length > 0 || (files.length > 0 && target.kind !== "answer"));
+  const canSend = !closed && !sending && !files.some(f => f.preparing || f.nativeReading || f.nativeError) && !gone && !needsAgent && !handled && !missingReply && !missingTopic && !limit;
+  const ready = canSend && (!!text.trim() || media.length > 0 || (files.length > 0 && target.kind !== "answer"));
   const youtubeID = useMemo(() => edited?.conv === conv && edited.text === draft.text
     ? youtubeLinks(text).values().next().value : undefined, [conv, draft.text, edited, text]);
   // Every send that can carry files can carry a link's preview (owner,
@@ -446,16 +450,21 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     edit(text.slice(0, from) + s + text.slice(to), from + s.length);
   }
 
-  // ---- GIFs and stickers: a choice waits above the field until Send; one per
-  // message, so another choice takes its place.
+  // One tap sends into an empty ordinary chat. A caption, reply, new topic
+  // or an agent request stays in the composer for explicit review.
+  const instantPick = canSend && !!dm && target.kind === "conversation" && !draft.text && !files.length &&
+    !draft.replyTo && !draft.quote && !draft.agent && !draft.newTopic && !selectedPIDs.length;
   function setMedia(next: readonly MediaItem[]) {
     const d = latest();
     write({ ...d, text: joinMedia(splitMedia(d.text).typed, next) });
   }
   function chooseItem(item: MediaItem) {
+    if (!store.isActive() || store.get().open?.id !== conv || closed || sending || !pickerOpen) return;
+    const instant = instantPick && !composingRef.current && latest() === draft;
     setNotice(null);
     setMedia([item]);
     setPickerOpen(false);
+    if (instant) { void send(undefined, item); return; }
     announce(item.name + (item.kind === "gif" ? " GIF" : " sticker") + " added. Send when ready.");
   }
 
@@ -593,10 +602,10 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   };
 
   // ---- sending
-  async function send(retry?: { id: string; c: string; d: Draft; to: Target; here?: T.DMThread; device?: T.Thread; fanout?: boolean; group?: string; at?: string; followup?: ComposerFollowup; preview?: SendPreview; previewWait?: Promise<SendPreview | undefined>; body?: string }) {
+  async function send(retry?: { id: string; c: string; d: Draft; to: Target; here?: T.DMThread; device?: T.Thread; fanout?: boolean; group?: string; at?: string; followup?: ComposerFollowup; preview?: SendPreview; previewWait?: Promise<SendPreview | undefined>; body?: string }, picked?: MediaItem) {
     if (!retry && target.kind === "readonly") { setNotice({ conv, text: target.note }); return; }
+    if (!retry && ((!dm && !thread) || !(picked ? instantPick && latest().text === mediaText(picked) : ready))) return;
     if (store.host.platform === "android") { if (!retry) await sendAndroid(); return; }
-    if (!retry && (!ready || (!dm && !thread))) return;
     if (!retry && dm) {
       const captured = latest();
       const pids = selectedPIDs;
@@ -831,7 +840,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   // Android freezes the complete native request journal before clearing any
   // draft. Recovery retries these payloads explicitly; it never recreates IDs.
   async function sendAndroid() {
-    if (!ready || (!dm && !thread) || androidPreparing.current.has(conv)) return;
+    if (androidPreparing.current.has(conv)) return;
     const c = conv, captured = {...latest(),files:latest().files?.map(f=>({...f}))}, here = dm, selectedView = store.get().open;
     const original = here && (target.kind === "conversation" || target.kind === "agent") ? store.captureOriginalDraft(c,captured) : undefined;
     let journaled:string[]=[];
@@ -1312,7 +1321,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
               onMouseDown={keep} onPointerEnter={() => setEmojiWarm(true)} onClick={() => setEmojiWarm(true)} className={toolButton}>
               <IconMoodSmile size={21} stroke={2} aria-hidden="true" />
             </Popover.Trigger>
-            <Popover.Trigger handle={pickerHandle} ref={mediaButton} aria-label="GIFs and stickers" title="GIFs and stickers" disabled={sending}
+            <Popover.Trigger handle={pickerHandle} ref={mediaButton} aria-label={mediaLabel} title={mediaLabel} disabled={sending}
               onMouseDown={keep} className={toolButton}>
               <IconSticker2 size={21} stroke={2} aria-hidden="true" />
             </Popover.Trigger>
@@ -1335,15 +1344,15 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
 
       {/* One panel for both buttons: the smiley opens its emoji, the sticker its GIFs or stickers. */}
       <Popover.Root open={pickerOpen} handle={pickerHandle}
-        onOpenChange={(open, { trigger }) => { if (open) showTab(trigger === mediaButton.current ? mediaTab : "emoji"); setPickerOpen(open); }}>
+        onOpenChange={(open, { trigger }) => { if (open) showTab(trigger === mediaButton.current ? (klipy ? mediaTab : "sticker") : "emoji"); setPickerOpen(open); }}>
         <Popover.Portal container={portal}>
           <Popover.Positioner anchor={emojiButton} side="top" align="end" sideOffset={12} collisionPadding={12} collisionAvoidance={{ fallbackAxisSide: "none" }} className="z-40">
             {/* On a phone the cursor stays out of the field after a GIF or sticker: the keyboard would cover the choice waiting for Send. */}
-            <Popover.Popup ref={pickerPopup} aria-label={pickerLabel(pickerTab)}
+            <Popover.Popup ref={pickerPopup} aria-label={pickerLabel(!klipy && pickerTab === "gif" ? "sticker" : pickerTab)}
               initialFocus={(how) => (how === "touch" ? pickerPopup.current : pickerPopup.current?.querySelector<HTMLElement>("input")) ?? true}
               finalFocus={() => (pickerTab !== "emoji" && coarse() ? mediaButton.current : field.current)}
               className="origin-[var(--transform-origin)] outline-none transition-[transform,opacity] duration-200 ease-out-soft data-[ending-style]:scale-95 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
-              <ComposerPicker tab={pickerTab} onTab={showTab} onEmoji={(e) => { insert(e); setPickerOpen(false); }} onPick={chooseItem} onClose={() => setPickerOpen(false)} fileWhy={fileWhy}
+              <ComposerPicker instant={instantPick} tab={pickerTab} onTab={showTab} onEmoji={(e) => { insert(e); setPickerOpen(false); }} onPick={chooseItem} onClose={() => setPickerOpen(false)} fileWhy={fileWhy}
                 onFile={() => { setPickerOpen(false); if (!filesAllowed) refuse(fileWhy); else picker.current?.click(); }} />
             </Popover.Popup>
           </Popover.Positioner>

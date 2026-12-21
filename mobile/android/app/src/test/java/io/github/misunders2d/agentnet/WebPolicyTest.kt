@@ -60,6 +60,22 @@ class WebPolicyTest {
             assertFalse(url, policy.youtubePreview(url, "GET", false))
         }
     }
+    @Test fun klipyAllowsOnlySearchAndMediaSubresources() {
+        val api = "https://api.klipy.com/api/v1/sample_app/gifs/search?q=cats"
+        val media = "https://static.klipy.com/ii/pack/short/Item_03.webp?delivery=1"
+        for (url in listOf(api, api.replace("gifs/search", "stickers/trending"), api.replace("search", "items"),
+            media, media.replace("static.", "static1."), media.replace("static.", "static2.").replace(".webp", ".gif"))) {
+            assertTrue(url, policy.klipyRead(url, "GET", false))
+            assertFalse(url, policy.klipyRead(url, "POST", false))
+            assertFalse(url, policy.klipyRead(url, "GET", true))
+            assertFalse(url, policy.bridge(url, true))
+        }
+        for (url in listOf(api.replace("api.", "bad@api."), api.replace("https:", "http:"), api.replace("search", "share"),
+            api.replace("klipy.com", "klipy.com.example"), media.replace("static.", "static3."), media.replace(".webp", ".js"),
+            media.replace("/ii/", "/ii/../"), media.replace(".com", ".com:8888"), media + "#other")) {
+            assertFalse(url, policy.klipyRead(url, "GET", false))
+        }
+    }
     @Test fun notificationDestinationsKeepExactWorkspaceAndDirection() {
         val workspace = "a".repeat(32); val conv = "b".repeat(64); val msg = "c".repeat(32)
         assertEquals("msg=$msg&conv=$conv&dir=out&workspace=$workspace", WebPolicy.notificationDestination(workspace, "msg=$msg&conv=$conv&dir=out"))

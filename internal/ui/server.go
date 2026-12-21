@@ -193,7 +193,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		h := w.Header()
 		// Native downloads and Android exports fetch owned Blob URLs. Their
 		// native bridges still verify the page and Blob origin before handover.
-		connect := "connect-src 'self' " + static.GalleryConnectSources + " " + static.YouTubeConnectSources + " blob:"
+		connect := "connect-src 'self' " + static.GalleryConnectSources + " " + static.YouTubeConnectSources + " " + static.KlipyConnectSources + " blob:"
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "+
 			"img-src 'self' blob:; media-src blob:; "+connect+"; frame-src "+static.PageFrameSources+"; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -290,6 +290,7 @@ func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
 		"drivespace-setup.mjs": "text/javascript; charset=utf-8",
 		"assistant-setup.mjs":  "text/javascript; charset=utf-8",
 		"assistant-setup.css":  "text/css; charset=utf-8",
+		"klipy.mjs":            "text/javascript; charset=utf-8",
 		"drivespace.mjs":       "text/javascript; charset=utf-8", "drivespace.css": "text/css; charset=utf-8", "workspaces.mjs": "text/javascript; charset=utf-8", "workspaces.css": "text/css; charset=utf-8", "teams.mjs": "text/javascript; charset=utf-8", "typing.mjs": "text/javascript; charset=utf-8", "local-skins.mjs": "text/javascript; charset=utf-8", "skin-gallery.mjs": "text/javascript; charset=utf-8", "optimistic.mjs": "text/javascript; charset=utf-8", "pictures.mjs": "text/javascript; charset=utf-8", "sw.js": "text/javascript; charset=utf-8"}
 	ct, ok := types[name]
 	if !ok {

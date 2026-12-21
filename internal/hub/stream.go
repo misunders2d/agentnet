@@ -228,6 +228,9 @@ func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(protocol.MembersHeader, "1")
 		w.Header().Set(protocol.TeamsHeader, "1") // the team directory rides on the members generation (teams.go)
 		w.Header().Set(protocol.SignalsHeader, "1")
+		if h.cfg.KlipyClientKey != "" {
+			w.Header().Set(protocol.KlipyHeader, h.cfg.KlipyClientKey)
+		}
 	}
 	w.WriteHeader(http.StatusOK)
 	http.NewResponseController(w).Flush()

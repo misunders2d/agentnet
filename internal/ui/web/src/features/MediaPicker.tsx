@@ -5,16 +5,16 @@
 // names five across with a strip of packs below, and GIFs in justified rows
 // that keep each clip's own shape. Sticker packs come with the package and ask
 // nobody. GIFs, and more stickers, are KLIPY's: there only where the relay has a
-// key, and asked for only once the person turned it on (OnlineMedia.tsx). A GIF or sticker
-// joins the draft; only Send sends it.
+// key, and asked for only once the person turned it on (OnlineMedia.tsx). An empty ordinary chat
+// sends one pick immediately. Otherwise it joins the draft for review.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { IconClock, IconConfetti, IconHeart, IconMoodSad, IconMoodSmile, IconPhotoPlus, IconSearch, IconStar, IconStarFilled, IconThumbDown, IconThumbUp, IconWorldSearch, IconX, type Icon } from "@tabler/icons-react";
 import { StillFrame, useReducedMotion } from "./AnimatedImage";
 import { EmojiPicker, pickerSize } from "./Emoji";
 import { mediaPack, mediaPackAttribution, savedItem, type MediaItem, type MediaKind } from "./media-pack.mjs";
-import { readChoices, recordRecent, searchMedia, toggleFavorite } from "./media-choices";
+import { searchMedia } from "./media-choices";
 import { OnlineOffer, OnlineStatus, useKlipy, useOnline, type Klipy } from "./OnlineMedia";
-import { moves, useFavorites, usePackURL } from "./PackMedia";
+import { moves, useMediaChoices, usePackPicture, ProviderCredit } from "./PackMedia";
 
 export type PickerTab = "emoji" | MediaKind;
 const tabs: { id: PickerTab; label: string }[] = [{ id: "emoji", label: "Emoji" }, { id: "sticker", label: "Stickers" }, { id: "gif", label: "GIFs" }];
@@ -28,8 +28,8 @@ const shortcuts: { word: string; Icon: Icon }[] = [
 
 const finePointer = () => matchMedia("(pointer: fine) and (not (any-pointer: coarse))").matches;
 
-export function ComposerPicker({ tab: chosen, onTab, onEmoji, onPick, onClose, onFile, fileWhy }: {
-  tab: PickerTab; onTab: (tab: PickerTab) => void; onEmoji: (emoji: string) => void; onPick: (item: MediaItem) => void;
+export function ComposerPicker({ instant, tab: chosen, onTab, onEmoji, onPick, onClose, onFile, fileWhy }: {
+  instant: boolean; tab: PickerTab; onTab: (tab: PickerTab) => void; onEmoji: (emoji: string) => void; onPick: (item: MediaItem) => void;
   onClose: () => void; onFile: () => void; fileWhy?: string;
 }) {
   const { klipy, on } = useKlipy();
@@ -80,7 +80,7 @@ export function ComposerPicker({ tab: chosen, onTab, onEmoji, onPick, onClose, o
         {offered.filter((t) => visited.includes(t.id)).map((t) => (
           <div key={t.id} role="tabpanel" aria-label={t.label} data-picker-pane={t.id} className={"absolute inset-0 " + (t.id === tab ? "" : "invisible")}>
             {t.id === "emoji" ? <EmojiPicker embedded onPick={onEmoji} onClose={onClose} />
-              : <MediaPane kind={t.id} live={t.id === tab} klipy={klipy} on={on} label={t.label} search={search} onSearch={setSearch} onPick={onPick} onClose={onClose} onFile={onFile} fileWhy={fileWhy} />}
+              : <MediaPane instant={instant} kind={t.id} live={t.id === tab} klipy={klipy} on={on} label={t.label} search={search} onSearch={setSearch} onPick={onPick} onClose={onClose} onFile={onFile} fileWhy={fileWhy} />}
           </div>
         ))}
       </div>
@@ -90,12 +90,15 @@ export function ComposerPicker({ tab: chosen, onTab, onEmoji, onPick, onClose, o
 
 interface Section { title: string; items: MediaItem[]; icon: ReactNode; online?: boolean }
 
-function MediaPane({ kind, live, klipy, on, label, search, onSearch, onPick, onClose, onFile, fileWhy }: {
-  kind: MediaKind; live: boolean; klipy?: Klipy; on: boolean; label: string; search: string; onSearch: (s: string) => void;
+// KLIPY may include the same clip twice, even on adjacent pages.
+const tileKey = (section: Section, item: MediaItem, i: number) =>
+  section.title + "/" + (section.online ? i + "/" : "") + item.id;
+
+function MediaPane({ instant, kind, live, klipy, on, label, search, onSearch, onPick, onClose, onFile, fileWhy }: {
+  instant: boolean; kind: MediaKind; live: boolean; klipy?: Klipy; on: boolean; label: string; search: string; onSearch: (s: string) => void;
   onPick: (item: MediaItem) => void; onClose: () => void; onFile: () => void; fileWhy?: string;
 }) {
-  const favorites = useFavorites();
-  const [recent] = useState(() => readChoices().recent); // as it opened: a pick moves nothing under the pointer
+  const { favorites, recent, favorite, recentPick } = useMediaChoices();
   const [current, setCurrent] = useState(""); // the one tile in the Tab order; arrows move it
   const [at, setAt] = useState(0);            // the section in view
   const reduced = useReducedMotion();
@@ -111,17 +114,21 @@ function MediaPane({ kind, live, klipy, on, label, search, onSearch, onPick, onC
     const klipySection: Section[] = on ? [{ title: asked ? "From KLIPY" : "Trending on KLIPY", items: online.items, online: true, icon: <IconWorldSearch size={20} aria-hidden="true" /> }] : [];
     if (asked) return [{ title: "Results", items: local, icon: null }, ...klipySection];
     const known = (ids: string[]) => ids.flatMap((id) => { const item = on || !id.startsWith("klipy/") ? savedItem(id) : undefined; return item?.kind === kind ? [item] : []; });
+    const saved = (title: string, items: MediaItem[], icon: ReactNode) => gif ? [{ title, items, icon }] : [
+      { title, items: items.filter((item) => item.src), icon },
+      { title: title + " · KLIPY", items: items.filter((item) => !item.src), icon },
+    ];
     const packs = new Map<string, MediaItem[]>();
     for (const item of local) { const name = item.pack || "Stickers"; packs.set(name, [...packs.get(name) || [], item]); }
     return [
-      { title: "Favorites", items: known(favorites), icon: <IconStar size={20} aria-hidden="true" /> },
-      { title: "Recent", items: known(recent).slice(0, gif ? 4 : 5), icon: <IconClock size={20} aria-hidden="true" /> },
+      ...saved("Favorites", known(favorites), <IconStar size={20} aria-hidden="true" />),
+      ...saved("Recent", known(recent).slice(0, gif ? 4 : 5), <IconClock size={20} aria-hidden="true" />),
       ...[...packs].map(([title, items]) => ({ title, items, icon: <PackIcon item={items[0]} /> })),
       ...klipySection,
     ];
   }, [all, asked, favorites, recent, gif, kind, on, online.items]);
   const shown = sections.filter((s) => s.items.length || s.online);
-  const keys = shown.flatMap((s) => s.items.map((item) => s.title + "/" + item.id));
+  const keys = shown.flatMap((s) => s.items.map((item, i) => tileKey(s, item, i)));
   const active = keys.includes(current) ? current : keys[0];
   const words = shortcuts.filter((s) => on || searchMedia(all, s.word).length);
 
@@ -180,10 +187,10 @@ function MediaPane({ kind, live, klipy, on, label, search, onSearch, onPick, onC
               {s.online && <button type="button" onClick={() => klipy!.consent(false)} className="min-h-11 shrink-0 px-1 underline hover:text-ink fine-only:min-h-8">Turn off KLIPY</button>}
             </div>
             <div className={gif ? "flex flex-wrap gap-[3px]" : "grid grid-cols-[repeat(auto-fill,minmax(4rem,1fr))] gap-1"}>
-              {s.items.map((item) => {
-                const key = s.title + "/" + item.id;
-                return <Tile key={key} id={key} item={item} one={one} reduced={reduced} active={key === active} favorite={favorites.includes(item.id)}
-                  onPick={() => { recordRecent(item); onPick(item); }} onMove={move} onFocus={() => setCurrent(key)} onFavorite={() => toggleFavorite(item)} />;
+              {s.items.map((item, i) => {
+                const key = tileKey(s, item, i);
+                return <Tile key={key} instant={instant} live={live} klipy={on ? klipy : undefined} id={key} item={item} one={one} reduced={reduced} active={key === active} favorite={favorites.includes(item.id)}
+                  onPick={() => { recentPick(item); onPick(item); }} onMove={move} onFocus={() => setCurrent(key)} onFavorite={() => favorite(item)} />;
               })}
               {gif && <span aria-hidden="true" className="h-0 grow-[3]" />}
             </div>
@@ -215,7 +222,7 @@ function MediaPane({ kind, live, klipy, on, label, search, onSearch, onPick, onC
 }
 
 function PackIcon({ item }: { item: MediaItem }) {
-  const url = usePackURL(item);
+  const {url} = usePackPicture(item);
   if (!url) return <span aria-hidden="true" className="text-[20px] leading-none">{item.emoji}</span>;
   const size = "size-6 object-contain";
   return <span aria-hidden="true">{moves(item) ? <StillFrame src={url} alt="" className={size} /> : <img src={url} alt="" draggable={false} className={size} />}</span>;
@@ -227,15 +234,16 @@ function PackIcon({ item }: { item: MediaItem }) {
 // play in view; a moving sticker plays under the pointer or the focus; neither does for a
 // person who asked for less motion. Only the button takes the pointer: the still
 // gives way to the moving picture under it, which must not lose the click.
-function Tile({ id, item, one, reduced, active, favorite, onPick, onMove, onFocus, onFavorite }: {
-  id: string; item: MediaItem; one: string; reduced: boolean; active: boolean; favorite: boolean;
+function Tile({ instant, live, klipy, id, item, one, reduced, active, favorite, onPick, onMove, onFocus, onFavorite }: {
+  instant: boolean; live: boolean; klipy?: Klipy; id: string; item: MediaItem; one: string; reduced: boolean; active: boolean; favorite: boolean;
   onPick: () => void; onMove: (e: KeyboardEvent<HTMLButtonElement>) => void; onFocus: () => void; onFavorite: () => void;
 }) {
   const gif = item.kind === "gif";
   const box = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   const [hot, setHot] = useState(false);
-  const url = usePackURL(near ? item : undefined);
+  const [attempt, setAttempt] = useState(0);
+  const {url, credit} = usePackPicture(live && near ? item : undefined, klipy, attempt);
   useEffect(() => {
     const el = box.current!;
     const io = new IntersectionObserver((seen) => setNear(seen[seen.length - 1].isIntersecting), { root: el.closest("[data-media-list]"), rootMargin: "160px" });
@@ -248,15 +256,17 @@ function Tile({ id, item, one, reduced, active, favorite, onPick, onMove, onFocu
   return (
     <div ref={box} style={gif ? { flex: ratio + " 1 " + Math.round(ratio * 82) + "px" } : undefined} className={"group relative min-w-0 " + (gif ? "h-24" : "aspect-square")}
       onPointerEnter={(e) => { if (e.pointerType === "mouse") setHot(true); }} onPointerLeave={() => setHot(false)}>
-      <button type="button" data-media-tile={id} data-media-state={!url ? "loading" : still || !moves(item) ? "still" : "moving"} tabIndex={active ? 0 : -1} aria-label={item.name + " " + one} title={item.name}
-        onClick={onPick} onKeyDown={onMove} onFocus={() => { onFocus(); setHot(true); }} onBlur={() => setHot(false)}
+      <button type="button" data-media-tile={id} data-media-state={!url ? "loading" : still || !moves(item) ? "still" : "moving"} tabIndex={active ? 0 : -1} aria-label={item.name + " " + one}
+        title={url === null ? "Try again" : (instant ? "Send " : "Add ") + item.name} aria-disabled={url === undefined}
+        onClick={() => { if (url) onPick(); else if (url === null) setAttempt(n => n + 1); }} onKeyDown={onMove} onFocus={() => { onFocus(); setHot(true); }} onBlur={() => setHot(false)}
         className={"grid size-full place-items-center overflow-hidden [&_*]:pointer-events-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-agent-ink "
           + (gif ? "rounded-md bg-sunken" : "rounded-xl p-1 hover:bg-sunken")}>
         {url && near ? still ? <StillFrame src={url} alt="" className={picture} /> : <img src={url} alt="" draggable={false} decoding="async" className={picture} />
-          : url === null && <span className="px-1 text-center text-[14px] text-text-2">{item.name}</span>}
+          : url === null && <span className="px-1 text-center text-[14px] text-text-2">Try again</span>}
       </button>
+      {url && credit && <ProviderCredit credit={credit} />}
       {/* Beside the picture only while it is pointed at or focused; on a touch
-          screen the star is on the choice above the field (MediaDraft). */}
+          screen the draft and the sent picture both have a star. */}
       <button type="button" aria-pressed={favorite} aria-label={"Favorite " + item.name} title={favorite ? "Remove from favorites" : "Add to favorites"} tabIndex={active ? 0 : -1} onClick={onFavorite}
         className="absolute top-0 right-0 hidden size-8 place-items-center fine-only:group-focus-within:grid fine-only:group-hover:grid">
         <span className="grid size-6 place-items-center rounded-full bg-black/65 text-white hover:bg-black/85">{favorite ? <IconStarFilled size={14} aria-hidden="true" /> : <IconStar size={14} stroke={2.2} aria-hidden="true" />}</span>

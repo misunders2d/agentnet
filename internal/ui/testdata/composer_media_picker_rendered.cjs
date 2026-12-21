@@ -153,12 +153,16 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
     assert.equal(await chip.getAttribute('data-media-item'), clip.id);
     assert.equal(await field.inputValue(), 'Release **done**', 'typed words stay, with no marker in the field');
     assert(!(await composer.innerText()).includes(clip.id), 'no technical text beside the draft');
-    assert.deepEqual(await fixture('sent'), [], 'a choice never sends');
+    assert.deepEqual(await fixture('sent'), [], 'a choice with a typed caption waits for Send');
     await shot('draft');
 
     // Another choice takes its place; words go on around it; keyboard on a desktop.
     await openPicker();
-    if (phone) await tile(still).click();
+    if (phone) {
+      await tile(still).scrollIntoViewIfNeeded();
+      await tile(still).locator('img').waitFor();
+      await tile(still).tap();
+    }
     else {
       await tab('Stickers').focus(); await page.keyboard.press('ArrowLeft');
       assert.equal(await tab('Emoji').getAttribute('aria-selected'), 'true');
@@ -209,6 +213,7 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
     // Beside typed words it waits for Send; a refusal gives the same draft back.
     await openPicker('Stickers');
     await picker.getByRole('region', {name: 'Recent', exact: true}).getByRole('button', exact(still)).waitFor();
+    await tile(seen).first().scrollIntoViewIfNeeded();
     await tile(seen).first().click();
     await fixture('refuse');
     await send.click();
@@ -338,14 +343,14 @@ async function online(browser, skin, phone, picture, pack) {
     if (mode === 'fail') return route.fulfill({status: 503, headers: cors, body: '{}'}).catch(() => {});
     const data = q === 'nothing' ? [] : (saved || Array(24).fill()).map((slug, i) => { // the last of a page comes again on the next
       const at = saved ? +slug.split('-')[1] : (n - 1) * 23 + i, file = {url: 'https://static.klipy.com/' + at + '.webp', width: [320, 200, 480][at % 3], height: 240};
-      return {slug: slug || (q || what) + '-' + at, title: saved ? slug.replace('-', ' ') : (q || 'Trend') + ' ' + at, type: kind.slice(0, -1), file: {sm: {webp: file}}};
+      return {creator: at === 8 ? 'Test studio' : undefined, slug: slug || (q || what) + '-' + at, title: saved ? slug.replace('-', ' ') : (q || 'Trend') + ' ' + at, type: kind.slice(0, -1), file: {sm: {webp: file}}};
     });
     return route.fulfill({contentType: 'application/json', headers: cors, body: JSON.stringify({result: true, data: {data, has_next: !!data.length && n < 3}})}).catch(() => {});
   });
   const shot = name => page.screenshot({path: path.join(shots, 'media-picker-' + tag + '-' + name + '.png')});
   const searches = () => asked.filter(a => a !== 'media' && a !== 'saved');
   try {
-    await context.request.get(start.origin + '/fixture-media/reset');
+    await context.request.get(start.origin + '/fixture-media/reset', {params: {gif: '🎞️ [GIF · KLIPY · bird-8]'}});
     await page.goto(start.href);
     if (skin !== 'comic') await page.goto(start.origin + '/?skin=' + skin);
     await page.getByRole('button', {name: /^Bob/}).first().click();
@@ -360,7 +365,7 @@ async function online(browser, skin, phone, picture, pack) {
     await openPicker(); await tab('Stickers').click();
     await tiles(pack).first().waitFor();
     assert.equal(await box.getAttribute('placeholder'), 'Search');
-    const notice = picker.getByText('KLIPY will see searches and media requests from this device, including when you view shared clips. It won’t receive your chats.', {exact: true});
+    const notice = picker.getByText('KLIPY sees your IP address and searches. It can link what you view to your IP and use it for ads. Shared clips load on tap. Chat text stays private.', {exact: true});
     await named('Search online').click(); await notice.waitFor(); await shot('notice');
     await named('Cancel').click(); await named('Search online').waitFor();
     await box.fill('only here'); await page.waitForTimeout(400);
@@ -393,6 +398,23 @@ async function online(browser, skin, phone, picture, pack) {
     assert.equal(await picker.locator('[data-media-state="moving"]').count() > 0, !phone);
     await shot('trending');
 
+    // A sender can supply an ID. Only the reader can disclose a view.
+    const received = page.locator('[data-mid="m-mixed"] [data-media-item="klipy/gif/bird-8"]');
+    assert(!asked.includes('saved'), 'a received clip made no lookup when consent changed');
+    await page.keyboard.press('Escape'); await panel.waitFor({state:'detached'});
+    const loadReceived = received.getByRole('button', {name:/Load from KLIPY/});
+    await loadReceived.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(200);
+    assert(!asked.includes('saved'), 'bringing received media into view makes no provider request');
+    mode = 'fail'; await loadReceived.click();
+    await received.getByText('Show again').waitFor();
+    mode = 'ok'; await received.getByText('Show again').click();
+    await received.locator('img,canvas').first().waitFor();
+    await received.getByText('KLIPY · Test studio').waitFor();
+    assert.equal(asked.filter(x => x === 'saved').length, 2, 'one lookup per explicit attempt');
+    await openPicker(); await tab('GIFs').click();
+    await tiles('Trending on KLIPY').first().waitFor();
+
     // Typing settles into one search; the next page comes on scrolling, without repeats.
     asked.length = 0;
     await box.pressSequentially('cat', {delay: 30});
@@ -402,7 +424,8 @@ async function online(browser, skin, phone, picture, pack) {
     await section('From KLIPY').locator('[data-media-tile]').last().scrollIntoViewIfNeeded();
     await tiles('From KLIPY').nth(46).waitFor();
     assert.deepEqual(searches(), ['gifs search cat 1', 'gifs search cat 2']);
-    const got = await ids('From KLIPY'); assert.equal(new Set(got).size, got.length);
+    const got = await ids('From KLIPY');
+    assert.deepEqual(got, Array.from({length:48}, (_,i) => 'cat-' + (i < 24 ? i : i-1)), 'keep the exact sequence including overlapping results');
     await shot('results');
     await named('Clear search').click(); await tiles('Trending on KLIPY').first().waitFor();
     await box.fill('cat'); await tiles('From KLIPY').first().waitFor();
@@ -441,11 +464,51 @@ async function online(browser, skin, phone, picture, pack) {
     await openPicker(); await tab('GIFs').click();
     await section('Favorites').getByRole('button', bird).waitFor(); await section('Recent').getByRole('button', bird).waitFor();
 
+    // An empty ordinary chat sends one pick, through the usual pending bubble.
+    // A held request cannot take words typed after the tap or force another send.
+    const sent = async () => (await (await context.request.get(start.origin + '/fixture-media/sent')).json()) || [];
+    assert.deepEqual(await sent(), []);
+    await page.keyboard.press('Escape'); await panel.waitFor({state:'detached'});
+    await composer.getByRole('button', {name:'Remove bird 1', exact:true}).click();
+    const field = composer.locator('textarea');
+    await field.fill('');
+    await openPicker(); await tab('GIFs').click();
+    const pick = section('Favorites').getByRole('button', bird);
+    await pick.locator('img, canvas').first().waitFor();
+    assert.equal(await pick.getAttribute('title'), 'Send bird 1');
+    const mine = page.locator('[data-from="me"] [data-media-item="klipy/gif/bird-1"]');
+    await context.request.get(start.origin + '/fixture-media/hold');
+    let elapsed;
+    try {
+      await page.evaluate(() => addEventListener('pointerdown', ev => {window.pickAt = ev.timeStamp;}, {capture:true, once:true}));
+      if (phone) await pick.tap(); else await pick.click();
+      await mine.waitFor();
+      elapsed = Math.round(await mine.evaluate(() => new Promise(done => requestAnimationFrame(() => done(performance.now() - window.pickAt)))));
+      assert(elapsed >= 0 && elapsed < 1100, 'pick to pending ' + elapsed);
+      await panel.waitFor({state:'detached'});
+      assert.equal(await composer.locator('[data-composer-media]').count(), 0);
+      await field.fill('Next draft');
+      assert.deepEqual(await sent(), []);
+    } finally { await context.request.get(start.origin + '/fixture-media/release'); }
+    await mine.locator('img, canvas').first().waitFor();
+    const saved = mine.getByRole('button', {name:'Favorite bird 1', exact:true});
+    if (!phone) await mine.hover();
+    await saved.click();
+    await mine.locator('[aria-pressed="false"][aria-label="Favorite bird 1"]').waitFor();
+    assert.equal(await field.inputValue(), 'Next draft');
+    assert.deepEqual((await sent()).map(x => [x.via, x.body, x.files]), [['dm', '🎞️ [GIF · KLIPY · bird-1]', '']]);
+    await openPicker(); await tab('GIFs').click();
+    await section('Recent').getByRole('button', bird).waitFor();
+    assert.equal(await section('Favorites').count(), 0);
+
     // Off again, at once and for later visits.
     await tiles('Trending on KLIPY').first().waitFor();
     await named('Turn off KLIPY').click();
     await section('Trending on KLIPY').waitFor({state: 'detached'}); await notice.waitFor();
     assert.equal(await picker.locator('[data-media-tile]').count(), 0, 'KLIPY’s saved clips wait with it');
+    await mine.getByText(/KLIPY is off on this device/).waitFor();
+    await received.getByText(/KLIPY is off on this device/).waitFor();
+    assert.equal(await mine.locator('img, canvas').count(), 0);
     asked.length = 0;
     await tab('Stickers').click();
     await box.fill('later'); await page.waitForTimeout(500);
@@ -465,14 +528,14 @@ async function online(browser, skin, phone, picture, pack) {
     await tiles(pack).first().waitFor(); assert.equal(await named('Search online').count(), 0);
     assert.deepEqual(asked, []);
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({tag}));
+    console.log(JSON.stringify({tag, pickToPendingMs:elapsed}));
   } catch (error) { await shot('failed').catch(() => {}); error.message = tag + ': ' + error.message + ' ' + errors.join('; ') + ' asked ' + JSON.stringify(searches()); throw error; }
   finally { held.splice(0).forEach(done => done()); await context.close(); }
 }
 
 (async () => {
   const pack = await import('../web/src/features/media-pack.mjs'), {mediaPackData} = await import('../web/src/features/media-pack-data.mjs');
-  const picture = Buffer.from(mediaPackData[pack.mediaPack.find(i => i.animated).src], 'base64');
+  const picture = Buffer.from(mediaPackData[pack.mediaPack.find(i => i.animated && i.src.endsWith(".webp")).src], 'base64');
   const browser = await chromium.launch({headless: true, executablePath: process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium', args: ['--disable-dev-shm-usage']});
   try { for (const skin of skins) for (const phone of [false, true]) { await check(browser, skin, phone, pack); await online(browser, skin, phone, picture, pack.mediaPack.find(i => i.kind === 'sticker').pack || 'Stickers'); } }
   finally { await browser.close(); }

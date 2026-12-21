@@ -412,9 +412,65 @@ physical-phone qualification.
 | `--public-url` | `AGENTNET_PUBLIC_URL` | `https://LISTEN` |
 | `--platform-tls` | `AGENTNET_PLATFORM_TLS=1` | off |
 | `--max-file` | `AGENTNET_MAX_FILE` | `100MiB` |
+| Environment only | `AGENTNET_KLIPY_CLIENT_KEY` | unset (online GIFs and stickers off) |
 | `--quota` | `AGENTNET_QUOTA` | `1GiB` (all attachment ciphertext) |
 | `--upload-ttl` | `AGENTNET_UPLOAD_TTL` | `24h` (unfinished uploads) |
 | `--update-grace` | `AGENTNET_UPDATE_GRACE` | `168h` (seven days; `0` disables grace) |
+
+### Optional online GIFs and stickers
+
+Leave `AGENTNET_KLIPY_CLIENT_KEY` unset for the default installation. The
+GIFs tab and online sticker search stay hidden. AgentNet makes no KLIPY
+requests. Bundled sticker packs and sending your own files, including GIFs,
+still work.
+
+**Relay operator setup**
+
+1. Create your own app in the [KLIPY Partner Panel](https://partner.klipy.com/).
+   Use a descriptive name and your public project or app URL. Leave Ads API
+   off. Follow the [quickstart](https://docs.klipy.com/getting-started) for
+   testing and production approval. Configure filtering in the Partner Panel.
+   The testing quota of 100 API calls per hour is shared across the relay.
+   Before production, confirm coverage for your platforms and intended use
+   with KLIPY. Its [API terms](https://klipy.com/support/api-terms) incorporate
+   [general terms](https://klipy.com/support/terms-services) restricting
+   personal use to non-commercial purposes. Ask about company use explicitly.
+2. Set `AGENTNET_KLIPY_CLIENT_KEY` in the environment of the process running
+   `agentnet hub serve`. Use only a client app key intended for distribution.
+   Enrolled clients can inspect it. Never supply a private server credential,
+   commit the value, or put it in an invite. The key belongs to this relay.
+   There is no built-in key or fallback to another operator.
+3. With the repository's Compose file, set the variable in your deployment
+   environment or in a private, untracked Docker Compose environment file.
+   Run `docker compose up -d hub` to apply the new environment to a Hub
+   image supporting this feature. With systemd, put the setting in the Hub
+   service's environment file and restart that service. Keep its existing
+   data volume, keys, address and other settings. No client rebuild is needed.
+4. Verify on a current, ordinary member device. Once connected, open the
+   composer's sticker button and choose **GIFs**. The device shows a privacy
+   choice before the first online request. Choose **Enable KLIPY**, search
+   for a clip and confirm that previews appear. No member needs an admin
+   role, an individual API key or a KLIPY login.
+
+**Privacy and removal**
+
+- After consent, the device contacts KLIPY directly for searches, trending
+  results and previews. Received clips and chat history wait for a tap.
+  KLIPY sees IP addresses, queries and media requests. Its
+  [privacy policy](https://klipy.com/support/privacy-policy) allows IP-linked
+  viewing history to be used for advertising even with the Ads API off.
+  The relay never proxies those reads.
+  Networks restricting outbound HTTPS must allow
+  [KLIPY’s API and media hosts](https://docs.klipy.com/network-requirements).
+- The encrypted chat carries the item reference. Favorites and recents keep
+  IDs on the device. Online playback requires the provider to have the item
+  and the recipient to allow KLIPY. An unavailable clip may stop playing.
+  To share a private file, attach it normally instead.
+- For one device, choose **Turn off KLIPY** in the picker. To disable online
+  media for everyone, unset the variable and recreate or restart the Hub
+  as above. Connected clients lose the option on reconnect. To rotate a key,
+  replace the value, restart the Hub and retire the old key in the Partner
+  Panel. Removing the setting alone does not revoke a distributed key.
 
 ### A coding agent on the Hub server
 

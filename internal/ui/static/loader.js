@@ -311,10 +311,11 @@
   // The daemon's page lists its memberships from the program; a browser
   // device brings its own shell and enrollments (device.mjs). Without the
   // module there is one workspace on the single transport.
-  let shell = null;
+  let shell = null, bindKlipy, activeMedia;
   const memberships = window.agentnetWorkspaces || null;
   try {
     const ws = await workspacesModule;
+    bindKlipy = ws?.bindKlipy;
     if (ws && memberships) shell = memberships.shell;
     else if (!browser && ws) { shell = new ws.WorkspaceShell({ fetch: pageFetch }); await shell.load(); }
   } catch (e) { shell = null; }
@@ -354,15 +355,19 @@
   const overviewSeen = new Set();
   const canRebind = !!shell && !memberships && !browser && typeof shell.recoverNative === "function";
   let remount = null, rebinding = null;
-  const hostFor = (id) => {
+  const hostFor = (id, active = false) => {
     const bound = shell ? shell.bind(id) : single;
     const wid = bound.workspace.id;
+    const media = active ? bindKlipy?.(bound.workspace, () => import("/assets/klipy.mjs")) : undefined;
+    if (active) { activeMedia?.close(); activeMedia = media; }
     const write = tracked((path, body) => bound.api(path, body));
     const api = async (path, body) => {
-      const r = await (body === undefined ? bound.api(path, body) : write(path, body));
+      let r = await (body === undefined ? bound.api(path, body) : write(path, body));
       // Any overview read (with or without query) proves this membership's
       // identity for reconnect and names it in the switcher.
       if (body === undefined && path.split("?")[0] === "/api/overview" && r) {
+        if (window.agentnet === host) media?.accept(r);
+        if ("klipy_client_key" in r) { const { klipy_client_key, ...view } = r; r = view; }
         if (typeof r.version === "string") { runningVersion = r.version; updateGallerySkins(); }
         if (r.me && r.me.fingerprint) known.set(wid, { address: r.me.address, fingerprint: r.me.fingerprint });
         for (const fn of [...overviewSeen]) { try { fn(wid, r); } catch (_) { /* the bar's own */ } }
@@ -374,7 +379,7 @@
     const writes = { ...(typeof bound.stage === "function" ? { stage: tracked((...a) => bound.stage(...a)) } : {}),
       ...(typeof bound.prepareVideo === "function" ? { prepareVideo: tracked((...a) => bound.prepareVideo(...a)) } : {}),
       ...(bound.drive && typeof bound.drive.driveUpload === "function" ? { drive: Object.freeze({ ...bound.drive, driveUpload: tracked((...a) => bound.drive.driveUpload(...a)) }) } : {}) };
-    const host = Object.freeze(Object.assign({}, bound, common, writes, { api, workspaces, linkTo: (target) => linkTo(workspaces?.list().find(w=>w.id===wid)?.realm || bound.workspace.realm, target) }, bar ? { controls } : {}, nativeFileDrop && bound.platform === "daemon" ? { onFileDrop: handler => nativeFileDrop(drop => window.agentnet === host && handler(drop)) } : {}, canRebind && bound.platform === "daemon" ? { reconnect: () => rebind(host) } : {}));
+    const host = Object.freeze(Object.assign({}, bound, common, writes, { api, klipy: media?.api, workspaces, linkTo: (target) => linkTo(workspaces?.list().find(w=>w.id===wid)?.realm || bound.workspace.realm, target) }, bar ? { controls } : {}, nativeFileDrop && bound.platform === "daemon" ? { onFileDrop: handler => nativeFileDrop(drop => window.agentnet === host && handler(drop)) } : {}, canRebind && bound.platform === "daemon" ? { reconnect: () => rebind(host) } : {}));
     return host;
   };
   // rebind: this computer's program restarted and retired the membership's
@@ -392,13 +397,13 @@
       await shell.recoverNative(id, known.get(id));
       if (shell.active !== id) throw new Error("Workspace changed during reconnect");
       if (entryOf(id) === before) return; // the same binding still holds
-      window.agentnet = hostFor(id);
+      window.agentnet = hostFor(id, true);
       if (remount) await remount();
     })().finally(() => { rebinding = null; });
     return rebinding;
   };
-  window.agentnet = hostFor(shell ? shell.active : "default"); // the host bound to the workspace shown now (the host's own pointer)
-  if (shell) shell.onChange((e) => { window.agentnet = hostFor(e.id); }); // new operations take the new host; ones under way keep theirs
+  window.agentnet = hostFor(shell ? shell.active : "default", true); // the host bound to the workspace shown now (the host's own pointer)
+  if (shell) shell.onChange((e) => { window.agentnet = hostFor(e.id, true); }); // new operations take the new host; ones under way keep theirs
 
   // ---- the host's own pages and parts
   const text = (tag, value, cls) => { const e = document.createElement(tag); e.textContent = value; if (cls) e.className = cls; return e; };
@@ -555,7 +560,7 @@
         manage: common.manageLocalSkins || null, overviews: (fn) => { overviewSeen.add(fn); return () => overviewSeen.delete(fn); },
       });
       await bar.ready; // No unstyled host controls before the skin’s first paint.
-      window.agentnet = hostFor(shell ? shell.active : "default");
+      window.agentnet = hostFor(shell ? shell.active : "default", true);
     }
 
     let trusted = isTrusted(selected, null);

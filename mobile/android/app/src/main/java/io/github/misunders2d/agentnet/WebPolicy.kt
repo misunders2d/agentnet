@@ -36,8 +36,19 @@ class WebPolicy(val origin: String) {
             else -> false
         }
     }.getOrDefault(false)
+    /** The opted-in picker can fetch these subresources, never navigate or use the bridge. */
+    fun klipyRead(url: String, method: String, mainFrame: Boolean): Boolean = !mainFrame && method == "GET" && runCatching {
+        val u = URI(url)
+        u.scheme == "https" && u.rawUserInfo == null && u.port in setOf(-1, 443) && u.rawFragment == null && when (u.host) {
+            "api.klipy.com" -> u.rawPath.matches(klipyEndpoint)
+            "static.klipy.com", "static1.klipy.com", "static2.klipy.com" -> u.rawPath.matches(klipyImage)
+            else -> false
+        }
+    }.getOrDefault(false)
     fun bridge(source: String, mainFrame: Boolean) = mainFrame && internal(source) && runCatching { URI(source).rawPath.isNullOrEmpty() || URI(source).rawPath == "/" }.getOrDefault(false)
     companion object {
+        private val klipyEndpoint = Regex("/api/v1/[A-Za-z0-9._-]{8,256}/(gifs|stickers)/(search|trending|items)")
+        private val klipyImage = Regex("/ii/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.](webp|gif)")
         private val youtubeOEmbed = Regex("url=https%3A%2F%2Fwww\\.youtube\\.com%2Fwatch%3Fv%3D[A-Za-z0-9_-]{11}&format=json")
         private val youtubeThumbnail = Regex("/vi/[A-Za-z0-9_-]{11}/[A-Za-z0-9_-]+\\.jpg")
 

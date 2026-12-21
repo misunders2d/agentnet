@@ -47,9 +47,10 @@ type Simulator interface {
 
 // Overview is what the page shows around the open thread.
 type Overview struct {
-	UnreadTotal      *int                  `json:"unread_total,omitempty"` // nil: provider has not projected it
-	AlertTotal       *int                  `json:"alert_total,omitempty"`  // local conversation mutes only
-	Groups           bool                  `json:"groups"`                 // explicit human group operations; never agent execution
+	KlipyClientKey   string                `json:"klipy_client_key,omitempty"` // loader only, absent by default
+	UnreadTotal      *int                  `json:"unread_total,omitempty"`     // nil: provider has not projected it
+	AlertTotal       *int                  `json:"alert_total,omitempty"`      // local conversation mutes only
+	Groups           bool                  `json:"groups"`                     // explicit human group operations; never agent execution
 	GroupInvitations []GroupInvitationView `json:"group_invitations,omitempty"`
 	ReplyReceivers   bool                  `json:"reply_receivers"` // native local continuation selection/read-only state
 	ReplySessions    bool                  `json:"reply_sessions"`  // safe native registration catalog, not process liveness
@@ -92,8 +93,7 @@ type Overview struct {
 	Persons bool        `json:"persons"`
 	Agents  bool        `json:"agents"`           // agents can be invited into DMs here (Participants)
 	Notify  *NotifyView `json:"notify,omitempty"` // optional DM alerts, where the provider has them (Alerts)
-	// Reminders are the pending "remind me later" reminders, soonest
-	// first (Reminders providers only; absent elsewhere).
+	// Pending reminders, soonest first, where the provider supports them.
 	Reminders []ReminderView `json:"reminders,omitempty"`
 	// ReminderHistory lists ended reminders (done or cancelled, newest first,
 	// MEL-926; absent when none are kept).

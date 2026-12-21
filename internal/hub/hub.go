@@ -31,10 +31,11 @@ const bootstrapTTL = 7 * 24 * time.Hour
 
 // Config configures a Hub.
 type Config struct {
-	DataDir    string
-	PublicURL  string // https URL clients use; its host goes into the certificate
-	AdminLabel string // person label for the bootstrap admin invite
-	Logf       func(format string, args ...any)
+	DataDir        string
+	PublicURL      string // https URL clients use; its host goes into the certificate
+	KlipyClientKey string // optional public client app key, distributed to enrolled devices
+	AdminLabel     string // person label for the bootstrap admin invite
+	Logf           func(format string, args ...any)
 
 	MaxFileSize  int64         // plaintext bytes per attachment (default 100 MiB)
 	StorageQuota int64         // total ciphertext bytes held (default 1 GiB)
@@ -136,6 +137,9 @@ type Hub struct {
 // Open prepares the data directory, database, TLS certificate, and — for a
 // Hub with no agents yet — a fresh bootstrap admin invite.
 func Open(cfg Config) (*Hub, error) {
+	if cfg.KlipyClientKey != "" && !protocol.ValidKlipyKey(cfg.KlipyClientKey) {
+		return nil, errors.New("invalid AGENTNET_KLIPY_CLIENT_KEY: expected a KLIPY client app key")
+	}
 	if cfg.Logf == nil {
 		cfg.Logf = log.Printf
 	}

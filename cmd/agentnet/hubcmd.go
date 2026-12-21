@@ -257,6 +257,7 @@ func hubServe(ctx context.Context, fs *flag.FlagSet, data *string, args []string
 	h, err := hub.Open(hub.Config{DataDir: *data, PublicURL: *public, AdminLabel: *adminLabel, PlatformTLS: *platformTLS, Web: *web,
 		GoogleWebClientID: *googleWeb, GoogleDesktopClientID: *googleDesktop, GoogleDesktopClientSecret: env("GOOGLE_DESKTOP_CLIENT_SECRET", ""),
 		AttachmentDriveOAuthFile: *attachmentDriveOAuth,
+		KlipyClientKey:           strings.TrimSpace(env("KLIPY_CLIENT_KEY", "")),
 		MaxFileSize:              maxBytes, StorageQuota: quotaBytes, UploadTTL: *uploadTTL, UpdateGrace: grace, PushHosts: extra, BrowserOrigins: []string(browserOrigins)})
 	if err != nil {
 		return err

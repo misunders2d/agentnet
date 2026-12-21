@@ -11,7 +11,7 @@
 
 const API_ORIGIN = 'https://api.klipy.com';
 const MEDIA_HOSTS = new Set(['static.klipy.com', 'static1.klipy.com', 'static2.klipy.com']);
-const CONSENT_KEY = 'agentnet.klipy.consent.v1';
+
 
 const PAGE_SIZE = 24;
 const MAX_PAGE = 1000;
@@ -24,7 +24,7 @@ const MAX_MEDIA_BYTES = 4 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 12_000;
 
 const KEY_RE = /^[A-Za-z0-9._-]{8,256}$/;
-const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,127}$/;
+const SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
 const PLACEHOLDER_KEYS = new Set([
   'your_api_key', 'your-api-key', 'your_app_key', 'your-app-key',
   'klipy_api_key', 'klipy-api-key', 'klipy_app_key', 'klipy-app-key',
@@ -49,7 +49,6 @@ function validKey(raw) {
   const lower = key.toLowerCase();
   if (PLACEHOLDER_KEYS.has(lower)) return '';
   if (/^(.)\1+$/.test(lower)) return '';
-  if (/^(?:xxx+|test+|demo+|fake+|dummy+|placeholder|changeme|your[_-]?key)/i.test(lower)) return '';
   return key;
 }
 
@@ -178,12 +177,14 @@ function mapHttpStatus(status, forMedia) {
 }
 
 /**
- * Create a direct browser KLIPY client bound to a fixed build-time key.
+ * Use the relay operator’s client app key for one live workspace binding.
  * Callers cannot mutate the key after creation; media URLs remain private
  * inside the returned closure and are invalidated whenever consent is revoked.
  */
 export function createKlipy(clientKey = '', deps = {}) {
+  const CONSENT_KEY = 'agentnet.klipy.consent.v1' + (deps.scope ? ':' + deps.scope : '');
   const key = validKey(clientKey);
+  let blocked = false;
   const configured = key.length > 0;
   const fetcher = typeof deps.fetcher === 'function'
     ? deps.fetcher
@@ -210,7 +211,7 @@ export function createKlipy(clientKey = '', deps = {}) {
   let storageBound = false;
 
   function readStoredConsent() {
-    if (!configured || !storage) return false;
+    if (!configured || !storage || blocked || deps.signal?.aborted) return false;
     try {
       return storage.getItem(CONSENT_KEY) === '1';
     } catch {
@@ -242,6 +243,7 @@ export function createKlipy(clientKey = '', deps = {}) {
   }
 
   lastEnabled = readStoredConsent();
+  deps.signal?.addEventListener('abort', revokeActive, { once: true });
 
   function onStorageEvent(ev) {
     if (!ev) return;
@@ -252,6 +254,7 @@ export function createKlipy(clientKey = '', deps = {}) {
 
   function bindStorageEvents() {
     if (storageBound || !eventTarget || typeof eventTarget.addEventListener !== 'function') return;
+    syncState(false);
     eventTarget.addEventListener('storage', onStorageEvent);
     storageBound = true;
   }
@@ -263,20 +266,23 @@ export function createKlipy(clientKey = '', deps = {}) {
   }
 
   function enabled() {
-    return syncState(false);
+    // React reads this per visible tile. Storage events update the snapshot.
+    // Each outbound request still checks storage directly.
+    return storageBound ? lastEnabled && !deps.signal?.aborted : syncState(false);
   }
 
   function consent(allow) {
     const next = allow === true;
     const prev = syncState(false);
     if (next) {
-      if (!configured) return;
+      if (!configured || deps.signal?.aborted) return;
       if (!storage) throw new Error('This browser cannot save KLIPY consent.');
       try {
         storage.setItem(CONSENT_KEY, '1');
       } catch {
         throw new Error('This browser cannot save KLIPY consent.');
       }
+      blocked = false;
       lastEnabled = true;
       if (!prev) notify();
       return;
@@ -284,7 +290,8 @@ export function createKlipy(clientKey = '', deps = {}) {
     try {
       storage?.removeItem(CONSENT_KEY);
     } catch {
-      // Fail closed in memory even if storage removal throws.
+      blocked = true;
+      try { storage?.setItem(CONSENT_KEY, '0'); } catch { /* This visit stays off. */ }
     }
     revokeActive();
     lastEnabled = false;
@@ -305,7 +312,7 @@ export function createKlipy(clientKey = '', deps = {}) {
   }
 
   function requireEnabled() {
-    if (!configured) throw new Error('KLIPY is not configured in this build.');
+    if (!configured) throw new Error('KLIPY is not configured on this relay.');
     if (!syncState(true)) throw new Error('KLIPY is turned off on this device.');
   }
 
@@ -454,19 +461,30 @@ export function createKlipy(clientKey = '', deps = {}) {
       if (typeof raw.title !== 'string') {
         throw new Error('KLIPY returned an invalid response.');
       }
+      // Search includes a ten-character suffix that /items omits. Send
+      // the original slug verbatim. Bind the answer back to that exact
+      // request, never a partial title match or its position in the page.
+      let slug = raw.slug;
       if (expectedSlugs) {
-        if (!expectedSlugs.has(raw.slug) || seenSlugs.has(raw.slug)) {
-          throw new Error('KLIPY returned an invalid response.');
+        if (!expectedSlugs.has(slug)) {
+          const originals = [...expectedSlugs].filter(s => s.startsWith(raw.slug + '-') &&
+            /^[a-zA-Z0-9_-]{10}$/.test(s.slice(raw.slug.length + 1)));
+          if (originals.length !== 1) throw new Error('KLIPY returned an invalid response.');
+          slug = originals[0];
         }
-        seenSlugs.add(raw.slug);
+        if (seenSlugs.has(slug)) throw new Error('KLIPY returned an invalid response.');
+        seenSlugs.add(slug);
       }
       const rendition = pickRendition(raw.file);
       if (!rendition) {
         throw new Error('KLIPY returned an invalid response.');
       }
+      // Optional provider credit is display text, never an address to fetch.
+      const credit = [raw.creator, raw.username, raw.source].find(t => typeof t === 'string' && t.trim());
       const item = Object.freeze({
+        ...(credit ? { credit: credit.trim().slice(0, 120) } : {}),
         kind,
-        slug: raw.slug,
+        slug,
         title: raw.title.trim().slice(0, 200),
         width: rendition.width,
         height: rendition.height,

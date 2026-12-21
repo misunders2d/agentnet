@@ -10105,6 +10105,7 @@ export class Engine {
       return true;
     }
     this.connected = true;
+    this.klipyKey = this.waitingLink ? "" : r.headers.get("Agentnet-Klipy") || "";
     this.resetTyping(!this.waitingLink, !this.waitingLink && r.headers.get("Agentnet-Signals") === "1");
     // A device waiting for approval is no member yet: its server lists it
     // nothing, which says nothing about the server.
@@ -10185,7 +10186,7 @@ export class Engine {
       await Promise.all([read().catch(fail), consume().catch(fail)]);
     } finally {
       clearTimeout(watchdog);
-      this.connected = false;
+      this.connected = false; this.klipyKey = "";
       this.resetTyping();
       if (this.teamsSvc) this.teamsSvc.disconnected();
       this.members = { ...this.members, current: false };
@@ -15694,7 +15695,10 @@ export class Engine {
       return this.sendTyping(scope, !!body.active);
     }
     case "/api/typing/preferences": return this.setTypingPreferences(body);
-    case "/api/overview": return this.overview(u.searchParams.get("topics") !== "1");
+    case "/api/overview": {
+      const view = await this.overview(u.searchParams.get("topics") !== "1");
+      return this.klipyKey ? { ...view, klipy_client_key: this.klipyKey } : view;
+    }
     case "/api/unread": return this.unreadPage(u.searchParams);
     case "/api/dm": {
       const page = dmPageQuery(u.searchParams);

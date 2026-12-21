@@ -63,8 +63,9 @@ type MemberView struct {
 }
 
 type memberState struct {
-	mu   sync.Mutex
-	view MemberView
+	klipy string // optional app key for this live connection only
+	mu    sync.Mutex
+	view  MemberView
 }
 
 // MemberView returns what the push stream last said about members.
@@ -117,6 +118,14 @@ func (a *Agent) listedRoster(device func(protocol.Member) bool) (personRow, bool
 	return p, err == nil && ok && p.info.State != personConflict && p.info.Seq == ref.Seq && p.info.Roster == ref.Hash
 }
 
+// KlipyClientKey returns the current relay's public picker configuration.
+// Never persist it in history, settings or the member snapshot.
+func (a *Agent) KlipyClientKey() string {
+	a.members.mu.Lock()
+	defer a.members.mu.Unlock()
+	return a.members.klipy
+}
+
 // membersConnected records that the push stream opened, with the Hub's
 // response headers: a Hub that lists members says so there and sends the
 // list next.
@@ -124,6 +133,10 @@ func (a *Agent) membersConnected(h http.Header) {
 	a.relay.reset(true)
 	a.members.mu.Lock()
 	a.members.view.Current = false
+	a.members.klipy = ""
+	if key := h.Get(protocol.KlipyHeader); protocol.ValidKlipyKey(key) {
+		a.members.klipy = key
+	}
 	if h.Get(protocol.MembersHeader) == "1" {
 		a.members.view.Listed = MembersListed
 	} else {
@@ -139,6 +152,7 @@ func (a *Agent) membersDisconnected() {
 	a.profiles.reset(false)
 	a.relay.reset(false)
 	a.members.mu.Lock()
+	a.members.klipy = ""
 	a.members.view.Current = false
 	a.members.mu.Unlock()
 	a.changes.bump()

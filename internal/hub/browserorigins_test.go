@@ -110,7 +110,7 @@ func TestBrowserOriginsExposesStreamCapabilitiesWithoutOpeningAuthority(t *testi
 			}
 			continue
 		}
-		want := "Content-Length, Content-Range, " + protocol.MembersHeader + ", " + protocol.TeamsHeader + ", " + protocol.SignalsHeader
+		want := "Content-Length, Content-Range, " + protocol.MembersHeader + ", " + protocol.TeamsHeader + ", " + protocol.SignalsHeader + ", " + protocol.KlipyHeader
 		if exposed != want || rec.Header().Get("Access-Control-Allow-Origin") != c.origin {
 			t.Fatalf("exposure=%q", exposed)
 		}

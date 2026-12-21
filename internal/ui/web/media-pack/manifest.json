@@ -1,7 +1,247 @@
 [
   {
+    "slug": "ablobfoxbongo",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/blobfox_1703c01b78.zip",
+    "file": "ablobfoxbongo.png",
+    "license": "Apache-2.0",
+    "bytes": 9376,
+    "frames": 2,
+    "sha256": "cb43c8bc990bc6eb295e6e0b46ecf42d04d2698aa8da94580f8b834d13dc6df8"
+  },
+  {
+    "slug": "blobfoxcomfycomputer",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/blobfox_1703c01b78.zip",
+    "file": "blobfoxcomfycomputer.png",
+    "license": "Apache-2.0",
+    "bytes": 4684,
+    "frames": 1,
+    "sha256": "1c3c4343aaeb99620f9bf17605da4a5d5b25ebdd9ba1f681522181f1c1963a26"
+  },
+  {
+    "slug": "blobfoxcofe",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/blobfox_1703c01b78.zip",
+    "file": "blobfoxcofe.png",
+    "license": "Apache-2.0",
+    "bytes": 4072,
+    "frames": 1,
+    "sha256": "09cc197b3d6f969fd5b33b9691a935f9a41aad4c6b35eadcff89204d6e6491d3"
+  },
+  {
+    "slug": "blobfoxbonk",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/blobfox_1703c01b78.zip",
+    "file": "blobfoxbonk.png",
+    "license": "Apache-2.0",
+    "bytes": 3476,
+    "frames": 1,
+    "sha256": "982ea5e6b3e76dbaeb687910edbbed6706ff71d87950189ed6275ef542de3b78"
+  },
+  {
+    "slug": "blobfoxfacepalm",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/blobfox_1703c01b78.zip",
+    "file": "blobfoxfacepalm.png",
+    "license": "Apache-2.0",
+    "bytes": 3806,
+    "frames": 1,
+    "sha256": "da1890fb51381813e3154ab46fe702b09c2673b8f1e907134a3c1e2e52f90390"
+  },
+  {
+    "slug": "blobfoxdealwithit",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/blobfox_1703c01b78.zip",
+    "file": "blobfoxdealwithit.png",
+    "license": "Apache-2.0",
+    "bytes": 4234,
+    "frames": 1,
+    "sha256": "6c0f629d015e699b7d06b36252ab8db93c07918d6d73c740e2f4bc74dc96cd31"
+  },
+  {
+    "slug": "blobfoxlurk",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/blobfox_1703c01b78.zip",
+    "file": "blobfoxlurk.png",
+    "license": "Apache-2.0",
+    "bytes": 2853,
+    "frames": 1,
+    "sha256": "d156fe509170c86efb14c86d7eda8e9a4fc0f9ec38c4c1fa4a98aa15f299a8c8"
+  },
+  {
+    "slug": "blobfoxdrakedislike",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/blobfox_1703c01b78.zip",
+    "file": "blobfoxdrakedislike.png",
+    "license": "Apache-2.0",
+    "bytes": 3800,
+    "frames": 1,
+    "sha256": "7514dd52148c0402ab80d87de607b6ea43de953458f4a1de65898110c439fb8d"
+  },
+  {
+    "slug": "blobfoxdrakelike",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/blobfox_1703c01b78.zip",
+    "file": "blobfoxdrakelike.png",
+    "license": "Apache-2.0",
+    "bytes": 3846,
+    "frames": 1,
+    "sha256": "bc953499a2e4202c649a02eed62d0910270ebd3ddc71ba349850cda659afc31b"
+  },
+  {
+    "slug": "blobfoxcry",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/blobfox_1703c01b78.zip",
+    "file": "blobfoxcry.png",
+    "license": "Apache-2.0",
+    "bytes": 3790,
+    "frames": 1,
+    "sha256": "ae33dc88f4f2f5070199e9f1b53d35cc49cdad8c856b66945747350e603a65ad"
+  },
+  {
+    "slug": "blobfoxcheer",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/blobfox_1703c01b78.zip",
+    "file": "blobfoxcheer.png",
+    "license": "Apache-2.0",
+    "bytes": 3998,
+    "frames": 1,
+    "sha256": "8ac7dafdf4826e62f540ae1ba364dde68b88ae2b6d55e391b6a45dbe7fcff6fa"
+  },
+  {
+    "slug": "blobfoxdoubt",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/blobfox_1703c01b78.zip",
+    "file": "blobfoxdoubt.png",
+    "license": "Apache-2.0",
+    "bytes": 3826,
+    "frames": 1,
+    "sha256": "e78f7345930c982bb45e991c234b0b04f05219fe6ea738356368a37b033b44cc"
+  },
+  {
+    "slug": "abunhdhappyhop",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/bunhd_cf2a62ba99.zip",
+    "file": "abunhdhappyhop.png",
+    "license": "Apache-2.0",
+    "bytes": 26678,
+    "frames": 4,
+    "sha256": "0b18a096adf6fe6da5ae39ff2f154596e6dc03a27209f751e29c8ef6f45f43e6"
+  },
+  {
+    "slug": "bunhdheart",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/bunhd_cf2a62ba99.zip",
+    "file": "bunhdheart.png",
+    "license": "Apache-2.0",
+    "bytes": 10009,
+    "frames": 1,
+    "sha256": "510a06ac9073c7f622f38d087d1ea53d653f03e5f634e3673697355848b92797"
+  },
+  {
+    "slug": "bunhdcomfysleep",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/bunhd_cf2a62ba99.zip",
+    "file": "bunhdcomfysleep.png",
+    "license": "Apache-2.0",
+    "bytes": 9723,
+    "frames": 1,
+    "sha256": "c2842a6f6775b56c0d9107b922be6c769ec42f56f43b7377df17463830734290"
+  },
+  {
+    "slug": "bunhdcry",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/bunhd_cf2a62ba99.zip",
+    "file": "bunhdcry.png",
+    "license": "Apache-2.0",
+    "bytes": 9023,
+    "frames": 1,
+    "sha256": "ba45dba2ff8bd58b2e39e86d461ff212823c0f07048a55cd7e7365cba7f04315"
+  },
+  {
+    "slug": "bunhdgrumpy",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/bunhd_cf2a62ba99.zip",
+    "file": "bunhdgrumpy.png",
+    "license": "Apache-2.0",
+    "bytes": 9621,
+    "frames": 1,
+    "sha256": "c6027295f341632e688513bf2726e7e528e223100b14ee301061af42c4c38b98"
+  },
+  {
+    "slug": "bunhdhappy",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/bunhd_cf2a62ba99.zip",
+    "file": "bunhdhappy.png",
+    "license": "Apache-2.0",
+    "bytes": 9161,
+    "frames": 1,
+    "sha256": "ad60616c95d54844f6225fabc91ecc9275770edb8d3cecc4ed171971c8b54f29"
+  },
+  {
+    "slug": "bunhdlurk",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/bunhd_cf2a62ba99.zip",
+    "file": "bunhdlurk.png",
+    "license": "Apache-2.0",
+    "bytes": 7342,
+    "frames": 1,
+    "sha256": "2d96b4dcb263ac9bc2b7ec2617588279d782a39a5bb4abefa70131c69e8281f5"
+  },
+  {
+    "slug": "bunhdpeek",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/bunhd_cf2a62ba99.zip",
+    "file": "bunhdpeek.png",
+    "license": "Apache-2.0",
+    "bytes": 6348,
+    "frames": 1,
+    "sha256": "c41863043c1a64a262eb71512ae3d2e25c02c004c1e57cf367fc00938979213c"
+  },
+  {
+    "slug": "bunhdsmug",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/bunhd_cf2a62ba99.zip",
+    "file": "bunhdsmug.png",
+    "license": "Apache-2.0",
+    "bytes": 9276,
+    "frames": 1,
+    "sha256": "af28ee6d96160e8f7fbb013eff62205cc30b4f007f4ff032244ef0b7188cbf54"
+  },
+  {
+    "slug": "bunhdprelurkcofe",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/bunhd_cf2a62ba99.zip",
+    "file": "bunhdprelurkcofe.png",
+    "license": "Apache-2.0",
+    "bytes": 4273,
+    "frames": 1,
+    "sha256": "62c310bf1cacb6d10f2e349c396ce38dc53fd3f60d04ab4de50a86513f372ef1"
+  },
+  {
+    "slug": "bunhdthinking",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/bunhd_cf2a62ba99.zip",
+    "file": "bunhdthinking.png",
+    "license": "Apache-2.0",
+    "bytes": 10645,
+    "frames": 1,
+    "sha256": "fffee715c0c6c5726582e33c3a484bb859e21cd5d152d0d8796361a787512c39"
+  },
+  {
+    "slug": "bunhdaww",
+    "kind": "sticker",
+    "source": "https://strapi.volpeon.ink/uploads/bunhd_cf2a62ba99.zip",
+    "file": "bunhdaww.png",
+    "license": "Apache-2.0",
+    "bytes": 9496,
+    "frames": 1,
+    "sha256": "b1142c5c5ab0a2d033b2c5873949d51d3673b7be2f9e6577d375e76c1f532374"
+  },
+  {
     "slug": "grin",
-    "kind": "gif",
+    "kind": "sticker",
     "codepoint": "1f604",
     "source": "https://fonts.gstatic.com/s/e/notoemoji/latest/1f604/512.webp",
     "license": "CC-BY-4.0",
@@ -13,7 +253,7 @@
   },
   {
     "slug": "laugh",
-    "kind": "gif",
+    "kind": "sticker",
     "codepoint": "1f602",
     "source": "https://fonts.gstatic.com/s/e/notoemoji/latest/1f602/512.webp",
     "license": "CC-BY-4.0",
@@ -25,7 +265,7 @@
   },
   {
     "slug": "wave",
-    "kind": "gif",
+    "kind": "sticker",
     "codepoint": "1f44b",
     "source": "https://fonts.gstatic.com/s/e/notoemoji/latest/1f44b/512.webp",
     "license": "CC-BY-4.0",
@@ -37,7 +277,7 @@
   },
   {
     "slug": "thumbs-up",
-    "kind": "gif",
+    "kind": "sticker",
     "codepoint": "1f44d",
     "source": "https://fonts.gstatic.com/s/e/notoemoji/latest/1f44d/512.webp",
     "license": "CC-BY-4.0",
@@ -49,7 +289,7 @@
   },
   {
     "slug": "clap",
-    "kind": "gif",
+    "kind": "sticker",
     "codepoint": "1f44f",
     "source": "https://fonts.gstatic.com/s/e/notoemoji/latest/1f44f/512.webp",
     "license": "CC-BY-4.0",
@@ -61,7 +301,7 @@
   },
   {
     "slug": "party",
-    "kind": "gif",
+    "kind": "sticker",
     "codepoint": "1f389",
     "source": "https://fonts.gstatic.com/s/e/notoemoji/latest/1f389/512.webp",
     "license": "CC-BY-4.0",
@@ -73,7 +313,7 @@
   },
   {
     "slug": "fire",
-    "kind": "gif",
+    "kind": "sticker",
     "codepoint": "1f525",
     "source": "https://fonts.gstatic.com/s/e/notoemoji/latest/1f525/512.webp",
     "license": "CC-BY-4.0",
@@ -85,7 +325,7 @@
   },
   {
     "slug": "heart",
-    "kind": "gif",
+    "kind": "sticker",
     "codepoint": "2764_fe0f",
     "source": "https://fonts.gstatic.com/s/e/notoemoji/latest/2764_fe0f/512.webp",
     "license": "CC-BY-4.0",
@@ -97,7 +337,7 @@
   },
   {
     "slug": "thinking",
-    "kind": "gif",
+    "kind": "sticker",
     "codepoint": "1f914",
     "source": "https://fonts.gstatic.com/s/e/notoemoji/latest/1f914/512.webp",
     "license": "CC-BY-4.0",
@@ -109,7 +349,7 @@
   },
   {
     "slug": "mind-blown",
-    "kind": "gif",
+    "kind": "sticker",
     "codepoint": "1f92f",
     "source": "https://fonts.gstatic.com/s/e/notoemoji/latest/1f92f/512.webp",
     "license": "CC-BY-4.0",
@@ -121,7 +361,7 @@
   },
   {
     "slug": "cool",
-    "kind": "gif",
+    "kind": "sticker",
     "codepoint": "1f60e",
     "source": "https://fonts.gstatic.com/s/e/notoemoji/latest/1f60e/512.webp",
     "license": "CC-BY-4.0",
@@ -133,7 +373,7 @@
   },
   {
     "slug": "thanks",
-    "kind": "gif",
+    "kind": "sticker",
     "codepoint": "1f64f",
     "source": "https://fonts.gstatic.com/s/e/notoemoji/latest/1f64f/512.webp",
     "license": "CC-BY-4.0",

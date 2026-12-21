@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-//go:embed browser-back.mjs conversation-links.mjs android.js pictures.mjs index.html loader.js core.css skin-base.css skinbar.mjs skinbar.css skin-choice.mjs skins device.mjs engine.mjs spoilers.mjs chatprojection.mjs directtopics.mjs devicehistory.mjs historyarchive.mjs historywindow.mjs historycontribution.mjs topictransfer.mjs wire.mjs optimistic.mjs vendor/age.mjs vendor/qr.mjs vendor/idb.mjs vendor/sse.mjs manifest.webmanifest sw.js workspaces-sw.js drivespace.mjs drivespace.css drivespace-setup.mjs assistant-setup.mjs assistant-setup.css typing.mjs local-skins.mjs skin-gallery.mjs teams.mjs workspaces.mjs workspaces.css setup.mjs getapp.json getapp.mjs landing.mjs landing.css google-signin.mjs
+//go:embed klipy.mjs browser-back.mjs conversation-links.mjs android.js pictures.mjs index.html loader.js core.css skin-base.css skinbar.mjs skinbar.css skin-choice.mjs skins device.mjs engine.mjs spoilers.mjs chatprojection.mjs directtopics.mjs devicehistory.mjs historyarchive.mjs historywindow.mjs historycontribution.mjs topictransfer.mjs wire.mjs optimistic.mjs vendor/age.mjs vendor/qr.mjs vendor/idb.mjs vendor/sse.mjs manifest.webmanifest sw.js workspaces-sw.js drivespace.mjs drivespace.css drivespace-setup.mjs assistant-setup.mjs assistant-setup.css typing.mjs local-skins.mjs skin-gallery.mjs teams.mjs workspaces.mjs workspaces.css setup.mjs getapp.json getapp.mjs landing.mjs landing.css google-signin.mjs
 var files embed.FS
 
 // Open Exchange artwork, kept byte-for-byte in sync with the desktop icon.
@@ -47,6 +47,7 @@ var relayFiles = map[string]string{
 	"/assets/core.css":                "core.css",
 	"/assets/conversation-links.mjs":  "conversation-links.mjs",
 	"/assets/browser-back.mjs":        "browser-back.mjs",
+	"/assets/klipy.mjs":               "klipy.mjs",
 	"/assets/loader.js":               "loader.js",
 	"/assets/skin-base.css":           "skin-base.css", // the host's base sheet in every skin's shadow tree
 	"/assets/skinbar.mjs":             "skinbar.mjs",   // the switcher over every skin but the default
@@ -221,6 +222,10 @@ var relayContent = sync.OnceValue(func() map[string][2]string {
 // repository (skin-gallery.mjs LATEST and RAW). Nothing is sent there.
 const GalleryConnectSources = "https://api.github.com/repos/misunders2d/agentnet-skins/releases/latest https://raw.githubusercontent.com/misunders2d/agentnet-skins/"
 
+// KlipyConnectSources permit direct opt-in reads only. Images use checked
+// blobs. No external frame, script or image origin is added.
+const KlipyConnectSources = "https://api.klipy.com/api/v1/ https://static.klipy.com https://static1.klipy.com https://static2.klipy.com"
+
 // YouTubeConnectSources are sender-side preview reads. The player is a
 // separate frame and is only created by the recipient's play action.
 const YouTubeConnectSources = "https://www.youtube.com/oembed https://i.ytimg.com/vi/"
@@ -233,7 +238,7 @@ const PageFrameSources = YouTubeFrameSource + " 'self'"
 
 // relayCSP lets the page run only its own origin's files and talk only to
 // its own origin and the skin gallery's fixed sources.
-const relayCSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; media-src blob:; connect-src 'self' " + GalleryConnectSources + " " + YouTubeConnectSources + "; frame-src " + PageFrameSources + "; manifest-src 'self'; worker-src 'self'; " +
+const relayCSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; media-src blob:; connect-src 'self' " + GalleryConnectSources + " " + YouTubeConnectSources + " " + KlipyConnectSources + "; frame-src " + PageFrameSources + "; manifest-src 'self'; worker-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // Relay serves the browser page and its files on a relay's origin, for GET

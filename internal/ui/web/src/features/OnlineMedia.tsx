@@ -33,7 +33,7 @@ export function OnlineOffer({ klipy, told }: { klipy: Klipy; told?: boolean }) {
   );
   return (
     <div ref={read} role="group" tabIndex={-1} aria-label="Search online with KLIPY" className="mx-2 mb-1 shrink-0 rounded-xl bg-sunken p-3 text-left text-[14px] text-ink">
-      <p>KLIPY will see searches and media requests from this device, including when you view shared clips. It won’t receive your chats.</p>
+      <p>KLIPY sees your IP address and searches. It can link what you view to your IP and use it for ads. Shared clips load on tap. Chat text stays private.</p>
       {why && <p role="alert" className="mt-1 font-semibold">{why}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
         <button type="button" className={button + "bg-act text-act-ink"} onClick={() => {
@@ -68,8 +68,8 @@ export function useOnline(klipy: Klipy | undefined, on: boolean, live: boolean, 
       try {
         const answer = await klipy.search(kind, query, page, stop.signal);
         if (stop.signal.aborted) return;
-        const seen = new Set(have.items.map((item) => item.id));
-        const fresh = answer.items.map(onlineItem).filter((item) => !seen.has(item.id) && seen.add(item.id));
+        // Preserve the provider's exact page order, including an overlapping result.
+        const fresh = answer.items.map(onlineItem);
         setGot({ query, page, items: [...have.items, ...fresh], more: answer.more });
       } catch (e) {
         if (!stop.signal.aborted) setFailed({ query, text: e instanceof Error ? e.message : String(e) });

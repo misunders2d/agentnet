@@ -58,8 +58,13 @@ const online = "klipy/sticker/" + "a".repeat(128); // KLIPY's longest name is re
 assert.deepEqual(recordRecent({ id: online }, store).recent[0], online);
 assert.equal(readChoices(store).recent[0], online);
 
+toggleFavorite(first, store, 'alpha');
+assert.deepEqual(readChoices(store, 'alpha').favorites, [first.id]);
+assert.deepEqual(readChoices(store, 'beta').favorites, []);
+
 // A refused write keeps the choice for this visit (last: it is per page).
 const full = () => ({ getItem: () => null, setItem: () => { throw new Error("QuotaExceededError"); } });
 assert.deepEqual(toggleFavorite(first, full).favorites, [first.id]);
 assert.deepEqual(readChoices(full).favorites, [first.id]);
+assert.deepEqual(readChoices(full, 'beta').favorites, []);
 console.log("composer media picker check PASS");

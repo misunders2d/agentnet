@@ -175,7 +175,8 @@ class MainActivity : Activity() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val url = request.url.toString()
                 if (guard.internal(url) || guard.gallery(url, request.method, request.isForMainFrame) ||
-                    guard.youtubePreview(url, request.method, request.isForMainFrame)) return null
+                    guard.youtubePreview(url, request.method, request.isForMainFrame) ||
+                    guard.klipyRead(url, request.method, request.isForMainFrame)) return null
                 return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
             }
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) { handler.cancel() }

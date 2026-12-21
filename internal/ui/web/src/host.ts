@@ -96,7 +96,23 @@ export interface AndroidNotificationStatus {
 export interface DroppedFile { name: string; read(): Promise<File>; discard(): void }
 export interface FileDrop { x: number; y: number; files: DroppedFile[]; error?: string }
 
+export type KlipyItem = Readonly<{
+  kind: "gif" | "sticker"; slug: string; title: string; credit?: string; width: number; height: number;
+}>;
+
+/** Optional relay-owned integration. Only the host can turn a provider reply into a picture. */
+export interface Klipy {
+  readonly configured: boolean;
+  enabled(): boolean;
+  consent(allow: boolean): void;
+  subscribe(listener: () => void): () => void;
+  search(kind: KlipyItem["kind"], query: string, page: number, signal?: AbortSignal): Promise<Readonly<{ items: readonly KlipyItem[]; more: boolean }>>;
+  resolve(kind: KlipyItem["kind"], slugs: string[], signal?: AbortSignal): Promise<readonly KlipyItem[]>;
+  image(item: KlipyItem, signal?: AbortSignal): Promise<Blob>;
+}
+
 export interface Host {
+  readonly klipy?: Klipy;
   /** Native shell fallback, read only in response to paste; absent in browsers. */
   clipboardImage?(): Promise<File | null>;
   /** Native shell fallback, read only in response to a paste whose event carried no text; absent in browsers. */

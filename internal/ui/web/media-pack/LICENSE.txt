@@ -1,10 +1,18 @@
 AgentNet Curated Starter Media Pack (an1)
 
-Source: Google Noto Emoji Files
+Blobfox and BunHD stickers
+  Copyright Volpeon
+  https://volpeon.ink/emojis/blobfox/
+  https://volpeon.ink/emojis/bunhd/
+  License: Apache License, Version 2.0 (full text below)
+  12 PNG files from each archive, including one animated PNG per pack.
+  Original bytes, with local names. Source files listed in manifest.json.
+
+Google Noto Emoji Files
   https://googlefonts.github.io/noto-emoji-files/?view=docs
   https://fonts.gstatic.com/s/e/notoemoji/latest/
 
-1. Animated WebP GIF reactions (12 files: grin, laugh, wave, thumbs-up, clap,
+1. Animated WebP stickers (12 files: grin, laugh, wave, thumbs-up, clap,
    party, fire, heart, thinking, mind-blown, cool, thanks)
    Copyright Google LLC
    License: Creative Commons Attribution 4.0 International (CC BY 4.0)

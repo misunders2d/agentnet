@@ -916,6 +916,7 @@ export interface NotifyView {
 }
 
 export interface Overview {
+  klipy_client_key?: string;
   unread_total?: number;
   alert_total?: number;
   groups: boolean;

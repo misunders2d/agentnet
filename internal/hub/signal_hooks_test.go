@@ -186,6 +186,7 @@ func TestTypingHooksHubStreamSessionExpiryAndReconnect(t *testing.T) {
 
 func TestTypingHooksPendingStreamAndSignalAdmission(t *testing.T) {
 	h, _, _ := testHub(t)
+	h.cfg.KlipyClientKey = "fixture_klipy_42"
 	a, b := enroll(t, h, "alice"), enroll(t, h, "bob")
 	if _, err := h.store.db.Exec(`UPDATE agents SET pending_person=?, pending_until=? WHERE address=?`, protocol.NewID(), time.Now().Add(time.Minute).Unix(), b.addr); err != nil {
 		t.Fatal(err)
@@ -193,6 +194,9 @@ func TestTypingHooksPendingStreamAndSignalAdmission(t *testing.T) {
 	server := httptest.NewServer(h.routes())
 	t.Cleanup(server.Close)
 	resp, _, cancel := signalHookStream(t, server, b, protocol.NewID())
+	if resp.Header.Get(protocol.KlipyHeader) != "" {
+		t.Fatal("pending device received a provider key")
+	}
 	if resp.Header.Get(protocol.SignalsHeader) != "" {
 		t.Fatal("pending device was offered live signals")
 	}

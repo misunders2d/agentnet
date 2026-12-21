@@ -610,6 +610,14 @@ const MaxMembers = 1000
 // neither send it nor list members.
 const MembersHeader = "Agentnet-Members"
 
+// KlipyHeader is present only on enrolled streams of relays offering the
+// optional picker. The public app key is never a relay credential.
+const KlipyHeader = "Agentnet-Klipy"
+
+var klipyKeyPattern = regexp.MustCompile(`^[a-zA-Z0-9._-]{8,256}$`)
+
+func ValidKlipyKey(key string) bool { return klipyKeyPattern.MatchString(key) }
+
 // Valid reports whether m is a member list a Hub may send: bounded, with
 // well-formed unique addresses and known presence values.
 func (m Members) Valid() error {

@@ -108,7 +108,9 @@ func (l *Live) TopicOverview() (Overview, error) { return l.overview(false) }
 func (l *Live) overview(listArchived bool) (Overview, error) {
 	l.overviewMu.Lock()
 	defer l.overviewMu.Unlock()
-	return l.overviewLocked(listArchived)
+	view, err := l.overviewLocked(listArchived)
+	view.KlipyClientKey = l.a.KlipyClientKey() // connection state, never part of the cached projection
+	return view, err
 }
 
 func (l *Live) overviewLocked(listArchived bool) (Overview, error) {

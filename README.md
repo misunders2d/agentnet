@@ -498,6 +498,12 @@ Configure a reachable HTTPS address, durable storage and the appropriate
 sign-in/invitation policy before inviting colleagues. The example container
 runs as a non-root user; keep the data volume writable by that user.
 
+**Online GIFs and stickers are off by default.** Each relay operator can
+[enable KLIPY for their members](docs/revival/INSTALL.md#optional-online-gifs-and-stickers)
+with their own client key. Members need no account or key. Each device asks
+before contacting KLIPY. Bundled stickers and encrypted file attachments
+work without the integration.
+
 For an existing deployment, preserve its configured data volume, sign-in
 secrets, TLS identity and realm. Stop the service for a consistent backup,
 verify the backup, replace the binary/image, and restart through the existing

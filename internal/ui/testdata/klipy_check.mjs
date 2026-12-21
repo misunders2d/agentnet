@@ -57,7 +57,7 @@ function jsonResp(body, status = 200) {
 function klipyEntry(overrides = {}) {
   return {
     id: 12345,
-    slug: 'happy-cat-1',
+    slug: 'happy-Cat-B2cX',
     title: 'Happy Cat',
     type: 'gif',
     file: {
@@ -96,7 +96,7 @@ test('unconfigured, missing, and placeholder keys stay disabled and make zero re
     k.consent(true);
     assert.equal(k.enabled(), false);
     await assert.rejects(() => k.search('gif', 'cat', 1), /not configured/);
-    await assert.rejects(() => k.resolve('gif', ['happy-cat-1']), /not configured/);
+    await assert.rejects(() => k.resolve('gif', ['happy-Cat-B2cX']), /not configured/);
     assert.equal(calls, 0);
   }
 
@@ -119,8 +119,8 @@ test('negative proof: unconsented device makes zero network requests and default
   assert.equal(k.enabled(), false);
   await assert.rejects(() => k.search('gif', '', 1), /turned off/);
   await assert.rejects(() => k.search('sticker', 'hi', 1), /turned off/);
-  await assert.rejects(() => k.resolve('gif', ['happy-cat-1']), /turned off/);
-  await assert.rejects(() => k.image({ kind: 'gif', slug: 'happy-cat-1', title: 'x', width: 10, height: 10 }), /turned off/);
+  await assert.rejects(() => k.resolve('gif', ['happy-Cat-B2cX']), /turned off/);
+  await assert.rejects(() => k.image({ kind: 'gif', slug: 'happy-Cat-B2cX', title: 'x', width: 10, height: 10 }), /turned off/);
   assert.equal(calls, 0, 'zero fetch calls when consent is off');
 });
 
@@ -191,7 +191,7 @@ test('search, trending, stickers, resolve, private URLs, exact fetch constraints
   const trending = await k.search('gif', '   ', 1);
   assert.equal(trending.more, true);
   assert.equal(trending.items.length, 2);
-  assert.deepEqual(trending.items.map((x) => x.slug), ['happy-cat-1', 'md-only-3'], 'provider order preserved');
+  assert.deepEqual(trending.items.map((x) => x.slug), ['happy-Cat-B2cX', 'md-only-3'], 'provider order preserved');
 
   const trendUrl = new URL(seen[0].url);
   assert.equal(trendUrl.origin, 'https://api.klipy.com');
@@ -239,11 +239,11 @@ test('search, trending, stickers, resolve, private URLs, exact fetch constraints
   assert.equal(seen[4].url, 'https://static.klipy.com/ii/stk/sm.gif?token=abc&fmt=1');
 
   // Resolve preserves provider order and issues valid private handles
-  const resolved = await k.resolve('gif', ['happy-cat-1', 'md-only-3']);
-  assert.deepEqual(resolved.map((x) => x.slug), ['md-only-3', 'happy-cat-1']);
+  const resolved = await k.resolve('gif', ['happy-Cat-B2cX', 'md-only-3']);
+  assert.deepEqual(resolved.map((x) => x.slug), ['md-only-3', 'happy-Cat-B2cX']);
   const resUrl = new URL(seen[5].url);
   assert.equal(resUrl.pathname, `/api/v1/${MOCK_KEY}/gifs/items`);
-  assert.equal(resUrl.searchParams.get('slugs'), 'happy-cat-1,md-only-3');
+  assert.equal(resUrl.searchParams.get('slugs'), 'happy-Cat-B2cX,md-only-3');
   const resolvedBlob = await k.image(resolved[0]);
   assert.equal(resolvedBlob.type, 'image/webp');
 
@@ -263,7 +263,7 @@ test('slug validation rejects bad slugs before any network request', async () =>
 
   await assert.rejects(() => k.resolve('gif', []), /1 and 24/);
   await assert.rejects(() => k.resolve('gif', Array.from({ length: 25 }, (_, i) => `s${i}`)), /1 and 24/);
-  for (const bad of ['', 'UPPER', '-leading-dash', '_leading_under', '../escape', 'a/b', 'has space', 'a?b=1', 'a'.repeat(129), 42]) {
+  for (const bad of ['', 'dot.com', '-leading-dash', '_leading_under', '../escape', 'a/b', 'has space', 'a?b=1', 'a'.repeat(129), 42]) {
     await assert.rejects(() => k.resolve('gif', [bad]), /Invalid KLIPY slug/, `reject ${JSON.stringify(bad)}`);
   }
   assert.equal(calls, 0, 'invalid slugs fail before network');
@@ -308,7 +308,7 @@ test('malformed, ad, mismatched, or wrong-origin responses fail closed instead o
 
   // Resolve returning an unrequested slug -> rejected
   await assert.rejects(
-    () => makeClient({ result: true, data: { data: [klipyEntry({ slug: 'other-slug' })] } }).resolve('gif', ['happy-cat-1']),
+    () => makeClient({ result: true, data: { data: [klipyEntry({ slug: 'other-slug' })] } }).resolve('gif', ['happy-Cat-B2cX']),
     /invalid response/,
   );
 
@@ -568,4 +568,76 @@ test('truthful error mapping for invalid key, missing, throttling, server error,
   });
   await assert.rejects(() => noFetch.search('gif', 'cat', 1, preAborted.signal), { name: 'AbortError' });
   assert.equal(called, 0);
+});
+
+test('mixed-case search slugs survive canonical items replies without guessing positions', async () => {
+  const saved = 'happy-cat-Az12345678';
+  const request = async (slugs) => {
+    const k = createKlipy(MOCK_KEY, {
+      storage: makeStorage({ 'agentnet.klipy.consent.v1': '1' }), events: makeEvents(),
+      fetcher: async url => {
+        assert.equal(new URL(url).searchParams.get('slugs'), slugs.join(','));
+        return jsonResp({ result: true, data: { data: [klipyEntry({slug:'second'}), klipyEntry({slug:'happy-cat'})] } });
+      },
+    });
+    return k.resolve('gif', slugs);
+  };
+  assert.deepEqual((await request([saved,'second'])).map(item => item.slug), ['second',saved]);
+  await assert.rejects(() => request(['happy-cat-short','second']), /invalid response/);
+  await assert.rejects(() => request([saved,'happy-cat-AA12345678','second']), /invalid response/);
+});
+
+test('relay opt-in isolates device consent, survives reconnect and turns off on retirement', async () => {
+  const { bindKlipy } = await import('../static/workspaces.mjs');
+  const events = makeEvents(), storage = makeStorage();
+  let imports = 0, calls = 0;
+  const load = async () => {
+    imports++;
+    return { createKlipy: (key, opts) => createKlipy(key, { ...opts, storage, events,
+      fetcher: async (url, options) => {
+        calls++;
+        return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(), { once:true }));
+      } }) };
+  };
+  const view = {seq:2, me:{fingerprint:'phone-a'}, klipy_client_key:MOCK_KEY};
+  const a = bindKlipy({id:'default', realm:'one'},load);
+  const b = bindKlipy({id:'default', realm:'two'},load);
+  a.accept({seq:1,me:view.me});
+  assert.equal(imports, 0, 'no integration loaded on an ordinary relay');
+  assert.equal(a.api.configured, false);
+  await assert.rejects(a.api.search('gif','cat',1),/off/);
+  a.accept(view); b.accept(view);
+  await Promise.resolve();
+  assert.equal(a.api.configured, true);
+  assert.equal(a.api.enabled(), false);
+  a.api.consent(true);
+  assert.equal(a.api.enabled(), true);
+  assert.equal(b.api.enabled(), false);
+  assert.equal(calls,0, 'enabling by itself does not fetch');
+  assert.ok(!JSON.stringify([...storage.map]).includes(MOCK_KEY));
+  const pending = a.api.search('gif','cat',1);
+  assert.equal(calls,1);
+  a.accept({seq:3,me:view.me});
+  await assert.rejects(pending,/turned off/);
+  a.accept(view); // delayed older overview cannot undo removal
+  await Promise.resolve();
+  assert.equal(a.api.configured,false);
+  a.accept({...view,seq:4}); await Promise.resolve();
+  assert.equal(a.api.enabled(),true);
+  a.accept({...view,seq:5,me:{fingerprint:'phone-b'}}); await Promise.resolve();
+  assert.equal(a.api.enabled(),false);
+  a.close(); b.close();
+  assert.equal(events.count('storage'),0);
+  assert.equal(a.api.configured,false);
+  assert.equal(calls,1);
+});
+
+test('blocked removal cannot silently turn consent back on', async () => {
+  const storage = makeStorage();
+  storage.removeItem = () => {throw Error('locked')};
+  const k = createKlipy(MOCK_KEY, { storage, events: makeEvents() });
+  k.consent(true);
+  k.consent(false);
+  assert.equal(k.enabled(),false);
+  await assert.rejects(k.search('gif', 'cats'), /turned off/);
 });
