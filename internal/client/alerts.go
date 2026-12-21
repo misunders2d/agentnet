@@ -356,8 +356,13 @@ func (a *Agent) showDueAlerts(now time.Time) (time.Time, error) {
 	if err := tx.QueryRow(`SELECT min(due_ms) FROM alerts`).Scan(&next); err != nil {
 		return time.Time{}, err
 	}
-	if err := a.store.done(tx.Commit()); err != nil {
+	if err := tx.Commit(); err != nil {
 		return time.Time{}, err
+	}
+	// A wake can just recheck the next deadline. Only removing rows
+	// invalidates the cached overview and the mobile unread count.
+	if due > 0 {
+		a.store.changed()
 	}
 	for _, target := range show {
 		fragment := "conv=" + target.conv

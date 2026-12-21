@@ -78,6 +78,34 @@ func inboxlessCount(t *testing.T, a *Agent, table string) int {
 	return n
 }
 
+func TestAlertCheckOnlyInvalidatesContentWhenDue(t *testing.T) {
+	w := newWorld(t, "")
+	a := w.bob
+	now := time.Unix(1700000000, 0)
+	due := now.Add(time.Minute)
+	check := func(at, wantNext time.Time, wantChange bool) {
+		t.Helper()
+		before, _ := a.ViewChanges()
+		next, err := a.showDueAlerts(at)
+		if err != nil || !next.Equal(wantNext) {
+			t.Fatalf("next alert = %v, %v, want %v", next, err, wantNext)
+		}
+		after, _ := a.ViewChanges()
+		if (after.Content != before.Content) != wantChange {
+			t.Fatalf("content revision %d to %d, want change %t", before.Content, after.Content, wantChange)
+		}
+	}
+	check(now, time.Time{}, false)
+	// Alerts are off. Dropping an ineligible due row is still a real change.
+	if _, err := a.store.db.Exec(`INSERT INTO alerts(conv,sender,last_id,count,due_ms) VALUES(?,?,?,1,?)`,
+		strings.Repeat("a", 64), w.alice.Address, strings.Repeat("b", 32), due.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	check(now, due, false)
+	check(due, time.Time{}, true)
+	check(due, time.Time{}, false)
+}
+
 // Off by default; on, a DM turn from an allowed exact key alerts once,
 // after the grace, with fixed text and a click on that conversation;
 // later messages of it within the grace add to that one alert. The grace
