@@ -30,10 +30,8 @@ servers use the command line.
 
 ## Current state
 
-- The latest release is `v0.11.33`. Check `git tag` and the
-  [releases page](https://github.com/misunders2d/agentnet/releases). Work
-  merged since the last release is listed under "Unreleased" in
-  [CHANGELOG.md](../CHANGELOG.md).
+- Check the [latest published release](https://github.com/misunders2d/agentnet/releases/latest)
+  for downloadable builds. See [CHANGELOG.md](../CHANGELOG.md) for changes.
 - Every release must pass the gates in AGENTS.md (mixed-version, skins,
   responsiveness) and the full suite in [TESTING.md](TESTING.md).
 - [NEXT_RELEASE.md](NEXT_RELEASE.md) and `docs/plans/` hold earlier release
@@ -42,7 +40,7 @@ servers use the command line.
 - Interaction acceptance evidence (controls, latency, platforms) is kept in
   [INTERACTION_COVERAGE.md](INTERACTION_COVERAGE.md).
 
-The next release after v0.11.33 requires newest-first offline delivery and
+The v0.11.34 reconnect contract requires newest-first offline delivery and
 stable sent-time display order. Show cached chats immediately. As the reader
 approaches older history, fetch a small end-to-end encrypted page from the
 existing Hub. A page already uploaded for the exact authorized recipient

@@ -1,5 +1,57 @@
 # Next-release interaction coverage and responsiveness
 
+## Reconnect and local feedback, December 21, 2026
+
+With 6,000 saved messages on the ThinkPad Linux SSD, both send paths
+kept live delivery below 1,100 ms. The first run used the unmodified
+reconnect test at `cc990956`. The second used a test-only Go overlay at
+`88f46962` to enter through the app's durable queue and time its return.
+Both used the same client and Hub code, SQLite FULL, the normal encrypted
+history pages and a linked client. The receiver had to store each exact
+live message. These are local fixture measurements.
+
+| Send path | First useful message | Live messages | Median | p95 | Max | History drained |
+| --- | --- | --- | --- | --- | --- | --- |
+| SendConv | 406 ms | 82 | 36 ms | 140 ms | 413 ms | 13.146 s |
+| QueueSend | 418 ms | 76 | 52 ms | 162 ms | 371 ms | 13.486 s |
+
+The local QueueSend call returned in 9.4 ms at the median, 44.4 ms at
+p95 and 276 ms at worst, including the idle samples. A pending bubble
+can precede that return. The [Windows transport limit](#mel-942-windows-delivery-during-catch-up-december-21-2026)
+applies only to that system's 6,000-row delivery test.
+
+### Short windows and retries
+
+At 1024 × 642 the guest explanation started at y=642. A failed
+chat open could likewise put the reason below the button. Both now
+use the same nearest-edge reveal as the new-chat panel. The setup
+wizard gives each step a distinct heading and focuses it before paint.
+Back previously left the focused heading 302 px above the 390 px view.
+The fixture waits for that focus before scrolling to the next choice.
+
+The host publishes one agent catalog. Its latest response replaces the
+previous status, using the same scoped notices as the default-agent
+setting. Previously a successful retry left two failure notices over
+the next request. The existing Telegram Web A `f67a408` local change
+and reconciliation pattern still requires the host to confirm sharing.
+
+On tagged Chromium at 390, 1024 and 1440 px, normal and 10× history,
+normal and delayed responses, 60 setup and publication actions showed
+feedback in 0.5–10.5 ms. The 36 guest disclosure and refusal actions
+took 0.5–2.9 ms. Results arrived up to 1,354 and 1,859 ms after input
+respectively. At 390 and 1440 px the 48 named workspace actions took
+0.8–9.2 ms, with confirmation up to 1,170 ms. The new join check
+requires the exact name, no early switch and one switch on Go to.
+
+The accumulated 917 tagged Chromium reports contain 23,385 qualified
+input observations across 691 candidate definitions, with a maximum
+of 257.1 ms. Twenty focus, notification, typing-burst and simulated
+sync steps get no trusted input credit. The other 549 of 1,240 static
+definitions have no qualifying observation in this measurement.
+This count includes component wrappers, disabled and retired paths.
+It measures one input method across successive builds. Separate feature
+tests, platform runs and skin checks cover other interactions.
+
 ## Opening, paging and retrying, December 21, 2026
 
 A slow chat's Try again joined the original stuck read. A guest update
@@ -738,7 +790,8 @@ presses and sharing the adjacent control census reduced total test time
 from 20.03 to 17.71 s. Both runs checked the same 61 actions and complete
 message order. Those times include the test driver.
 
-**Publication remains blocked.** In the [Windows 6,000-row reconnect
+**December 20 checkpoint.** See the [later Windows runs](#mel-942-windows-delivery-during-catch-up-december-21-2026)
+for the integrated result. In the [Windows 6,000-row reconnect
 run](https://github.com/misunders2d/agentnet/actions/runs/50647593134)
 at `c9c5aa64`, history was still incomplete after three minutes. Of 557
 live deliveries, seven exceeded 1.1 s. Median, p95 and worst delivery

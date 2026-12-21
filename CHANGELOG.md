@@ -9,7 +9,10 @@ This record starts with v0.8.1; earlier releases remain on the
 - Retry a stalled chat without waiting for the first request. If loading
   more topics fails, retry from the same place.
 - Asking a guest to update opens their chat without overwriting a draft.
-  Share again now says when the agent could not be published.
+  If opening fails, the reason stays in view. Share again replaces an
+  earlier failure when the host confirms the agent was shared.
+- Back in agent setup returns to the visible heading. Expanding the
+  guest explanation reveals the text even in a short window.
 - Try again reconnects immediately during a retry delay. Chats and
   Requests show the current attempt and explain a new failure.
 - When you decide a request on another device, the row shows that
